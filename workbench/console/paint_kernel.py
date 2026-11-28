@@ -823,6 +823,40 @@ def material_texture_kernel():
 
 
 @lru_cache(maxsize=1)
+def uv_gutter_kernel():
+    from ctypes import POINTER, Structure, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_extend_uv_gutter_v1',None)
+    if solve is None:
+        return None
+
+    class Atlas(Structure):
+        _fields_ = [('pixels',c_void_p),('channels',c_size_t)]
+
+    owners = np.ctypeslib.ndpointer(dtype=np.int32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    mask = np.ctypeslib.ndpointer(dtype=np.bool_,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    solve.argtypes = [owners,mask,mask,mask,c_size_t,c_size_t,c_size_t,POINTER(Atlas),c_size_t]
+    solve.restype = None
+
+    def extend(owner,allowed,protected,conflict,shape,radius,buffers):
+        height,width = shape
+        count = width*height
+        if owner.dtype!=np.int32 or any(a.shape!=(count,) or not a.flags.c_contiguous
+                                        for a in (owner,allowed,protected,conflict)):
+            return False
+        if any(a.dtype!=np.uint8 or a.ndim!=2 or len(a)!=count or not a.flags.carray for a in buffers):
+            return False
+        if any(np.may_share_memory(a,b) for i,a in enumerate(buffers) for b in buffers[:i]):
+            return False
+        atlases = (Atlas*len(buffers))(*(Atlas(a.ctypes.data,a.shape[1]) for a in buffers))
+        solve(owner,allowed,protected,conflict,width,height,radius,atlases,len(buffers))
+        return True
+
+    return extend
+
+
+@lru_cache(maxsize=1)
 def fill_geometry_kernel():
     from ctypes import c_size_t, c_void_p
     import numpy as np
@@ -1270,7 +1304,7 @@ def require_native_paint():
         transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
-        material_document_sampler, fill_geometry_kernel, fill_plane_kernel,
+        material_document_sampler, fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,
     )

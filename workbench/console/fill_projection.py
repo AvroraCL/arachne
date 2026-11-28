@@ -5,7 +5,7 @@ import numpy as np
 
 from model_glb import Model, normalize
 from paint_channels import RGB
-from paint_kernel import fill_geometry_kernel, fill_plane_kernel
+from paint_kernel import fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel
 
 
 def native_face_uv(surface, source):
@@ -159,6 +159,10 @@ def extend_uv_gutter(owner, allowed, protected, conflict, shape, radius, *buffer
     Copy a single donor, including its encoded tangent normal; blending donors
     from different UV islands could cancel the tangent-space slope.
     """
+    if radius<=0 or not buffers:
+        return
+    if (extend := uv_gutter_kernel()) is not None and extend(owner,allowed,protected,conflict,shape,radius,buffers):
+        return
     height,width = shape
     empty = ((owner < 0) & ~protected & ~conflict).reshape(shape)
     near = np.zeros(shape,bool)

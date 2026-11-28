@@ -138,6 +138,7 @@ mod filters;
 mod mask;
 mod material_mix;
 mod fill_projection;
+mod uv_gutter;
 mod morphology;
 mod paint_channel;
 mod paint_sample;

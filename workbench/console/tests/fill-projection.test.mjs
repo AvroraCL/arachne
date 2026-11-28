@@ -189,3 +189,46 @@ assert np.all(buf[2:5,5]==0) and np.all(buf[0]==0)
 assert np.all(buf[owner==0]==[15,88,232,194,127,236]) and np.all(buf[owner==1]==[220,99,33,61,128,236])
 `],{cwd:new URL('..',import.meta.url)});
 });
+
+test('native UV gutter preserves donor priority, blockers and atlas bytes over multiple rings',t=>{
+  const result=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from fill_projection import extend_uv_gutter
+from paint_kernel import uv_gutter_kernel
+
+native=uv_gutter_kernel()
+if native is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(25)
+for shape in ((1,1),(1,50),(23,1),(4,7),(63,57),(135,204)):
+    count=np.prod(shape)
+    for occupancy in (.07,.42,.91):
+        owner=np.where(rng.random(count)<occupancy,rng.integers(0,11,count),-1).astype(np.int32)
+        protected=rng.random(count)<.08
+        conflict=rng.random(count)<.09
+        allowed=(owner>=0)&~protected&~conflict
+        layers=[rng.integers(0,256,(count,stride),dtype=np.uint8) for stride in (6,14,15)]
+        blocked=(owner>=0)|protected|conflict
+        for radius in (0,1,4,32):
+            reference=[layer.copy() for layer in layers]
+            actual=[layer.copy() for layer in layers]
+            with patch('fill_projection.uv_gutter_kernel',return_value=None):
+                extend_uv_gutter(owner,allowed,protected,conflict,shape,radius,*reference)
+            assert native(owner,allowed,protected,conflict,shape,radius,actual)
+            for src,old,new in zip(layers,reference,actual):
+                np.testing.assert_array_equal(new,old,err_msg=(shape,occupancy,radius,src.shape[1]))
+                np.testing.assert_array_equal(new[blocked],src[blocked])
+
+owner=np.array([6,-1,7],np.int32)
+allowed=owner>=0
+mask=np.zeros(3,bool)
+color=np.array([[4,5,6,255],[0,0,0,0],[97,98,99,255]],np.uint8)
+extend_uv_gutter(owner,allowed,mask,mask,(1,3),1,color)
+np.testing.assert_array_equal(color[1],color[0])
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+  if(result==='unbuilt')t.skip('build the native paint kernel for UV gutter checks');
+  else if(result!=='native')throw Error(result);
+});
