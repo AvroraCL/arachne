@@ -38,6 +38,55 @@ print('native')
   else if(result!=='native')throw Error(result);
 });
 
+test('Rust projector compaction preserves atlas IDs and UVs for oblique rectangular decals',t=>{
+  const result=execFileSync(pythonExecutable(),['-B','-c',`
+from types import SimpleNamespace
+from unittest.mock import patch
+import numpy as np
+from paint_kernel import projector_sample_kernels
+from paint_surface import Surface
+
+kernels=projector_sample_kernels()
+if kernels is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+rng=np.random.default_rng(491)
+positions=rng.uniform(-.7,.7,(45,3,3)).astype(np.float32)
+normals=rng.uniform(-1,1,(26,3)).astype(np.float32)
+xyz=rng.uniform(-.8,.8,(30960,3)).astype(np.float32)
+owners=rng.integers(0,len(normals),len(xyz))
+ids=np.flatnonzero(rng.random(len(xyz))>.35)
+for indexes,owner_type in ((np.int32,np.int64),(np.int64,np.int32)):
+    for subset in (ids[:0],ids[:1],ids[:7],ids):
+        surface=SimpleNamespace(positions=positions,normals=normals,ids=subset.astype(indexes),
+                                owner=owners.astype(owner_type),xyz=xyz)
+        for rotation in (0,29.5,129):
+            options=dict(center=[.07,-.09,.15],normal=[-.25,.62,.78],up=[.2,.9,-.31],
+                         size=1.2,depth=.19,rotation=rotation)
+            shape=(132,481)
+            with patch('paint_surface.projector_sample_kernels',return_value=None):
+                expected=Surface._project(surface,options,shape)
+            with patch('paint_surface.projector_visibility',side_effect=AssertionError('Python projector ran')):
+                actual=Surface._project(surface,options,shape)
+            assert actual[0].dtype==indexes and actual[1].dtype==np.float32
+            np.testing.assert_array_equal(actual[0],expected[0])
+            np.testing.assert_array_equal(actual[1],expected[1])
+            if len(subset)>100:
+                assert 10<len(actual[0])<len(subset)
+# Bounds stay inclusive and a sample immediately outside is excluded.
+points=np.array([[.5,-.5,.375],[0,0,np.nextafter(np.float32(.375),np.float32(1))],
+                 [np.nextafter(np.float32(.5),np.float32(1)),0,0],[0,0,-.375]],dtype=np.float32)
+indices=np.array([28,20,11,9],np.int32)
+order,uv=kernels[1](indices,points,np.empty((0,3,3),np.float32),.375)
+np.testing.assert_array_equal(order,[28,9])
+np.testing.assert_array_equal(uv,[[1,0],[.5,.5]])
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+  if(result==='unbuilt')t.skip('build the native paint kernel for projector compaction checks');
+  else if(result!=='native')throw Error(result);
+});
+
 test('Rust layer UVs preserve atlas conventions, mirrored decals and rotated tangent normals',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch

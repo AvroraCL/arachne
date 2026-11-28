@@ -1375,6 +1375,57 @@ def projector_visibility_kernel():
 
 
 @lru_cache(maxsize=1)
+def projector_sample_kernels():
+    from ctypes import c_bool, c_float, c_size_t, c_void_p
+    import numpy as np
+
+    library = native_paint_library()
+    gather = getattr(library, 'arachne_projector_receivers_v1', None)
+    clip = getattr(library, 'arachne_projector_uvs_v1', None)
+    if gather is None or clip is None:
+        return None
+    gather.argtypes = [c_void_p, c_size_t, c_bool, c_void_p, c_bool, c_void_p,
+                       c_size_t, c_void_p, c_size_t, c_void_p, c_void_p, c_void_p]
+    gather.restype = c_size_t
+    clip.argtypes = [c_void_p, c_size_t, c_bool, c_void_p, c_void_p, c_size_t, c_float, c_void_p, c_void_p]
+    clip.restype = c_size_t
+    indexes = (np.int32, np.int64)
+
+    def receivers(ids, owners, points, facing, center):
+        if (ids.ndim != 1 or ids.dtype not in indexes or owners.ndim != 1 or owners.dtype not in indexes
+                or points.shape != (len(owners),3) or points.dtype != np.float32
+                or facing.ndim != 1 or facing.dtype != np.bool_ or center.shape != (3,) or center.dtype != np.float32
+                or not all(array.flags.carray for array in (ids, owners, points, facing, center))):
+            return None
+        selected = np.empty_like(ids)
+        offsets = np.empty((len(ids),3),dtype=np.float32)
+        used = gather(ids.ctypes.data, len(ids), ids.itemsize == 8, owners.ctypes.data, owners.itemsize == 8,
+                      points.ctypes.data, len(points), facing.ctypes.data, len(facing), center.ctypes.data,
+                      selected.ctypes.data, offsets.ctypes.data)
+        if used > len(ids):
+            return None
+        return selected[:used], offsets[:used]
+
+    def coordinates(ids, points, triangles, depth):
+        if (ids.ndim != 1 or ids.dtype not in indexes or points.shape != (len(ids),3)
+                or triangles.shape[1:] != (3,3) or points.dtype != np.float32 or triangles.dtype != np.float32
+                or not all(array.flags.carray for array in (ids, points, triangles))):
+            return None
+        selected = np.empty_like(ids)
+        uv = np.empty((len(ids),2),dtype=np.float32)
+        used = clip(ids.ctypes.data, len(ids), ids.itemsize == 8, points.ctypes.data,
+                    triangles.ctypes.data, len(triangles), depth, selected.ctypes.data, uv.ctypes.data)
+        if used < len(ids):
+            # Compact results own their buffers. In-place resizing caused
+            # rising RSS on repeated large projections on macOS.
+            selected = selected[:used].copy()
+            uv = uv[:used].copy()
+        return selected,uv
+
+    return receivers,coordinates
+
+
+@lru_cache(maxsize=1)
 def material_mask_blend_kernel():
     from ctypes import POINTER, byref, c_bool, c_double, c_size_t, c_uint8, c_void_p
     import numpy as np
@@ -2065,7 +2116,7 @@ def require_native_paint():
         material_color_mix_kernel, material_combine_rgb_kernel, material_math_kernel,
         material_texel_uvs_kernel, material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel,
         material_uv_mapping_kernel,
-        material_surface_kernel, projector_visibility_kernel,
+        material_surface_kernel, projector_visibility_kernel, projector_sample_kernels,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, material_stroke_samples_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,

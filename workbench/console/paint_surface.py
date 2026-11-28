@@ -11,7 +11,8 @@ from pathlib import Path
 
 import numpy as np
 from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, paint_selection_sampling_kernel,
-                          pixel_lower_bounds_kernel, pixel_union_kernel, projector_visibility_kernel)
+                          pixel_lower_bounds_kernel, pixel_union_kernel, projector_sample_kernels,
+                          projector_visibility_kernel)
 from PIL import Image, ImageFilter
 
 
@@ -290,6 +291,20 @@ class Surface:
         height, width = image_shape[:2]
         extent = projector['size'] * np.array([width,height],dtype=np.float32) / max(width,height)
         basis = np.stack([right/extent[0],-up/extent[1],normal],axis=1)
+        kernels = projector_sample_kernels()
+        if kernels is not None and self.positions.dtype == np.float32:
+            facing = np.einsum('ij,j->i',self.normals,normal)>.15
+            prepared = kernels[0](self.ids,self.owner,self.xyz,facing,center)
+            if prepared is not None:
+                ids, offsets = prepared
+                if not len(ids):
+                    return np.empty(0,ids.dtype), np.empty((0,2),dtype=np.float32)
+                # The original matrix batch preserves rounding on decal edges.
+                coords = offsets @ basis
+                del prepared, offsets
+                result = kernels[1](ids,coords,(self.positions-center) @ basis,projector['depth'])
+                if result is not None:
+                    return result
         ids = self.ids[np.einsum('ij,j->i',self.normals[self.owner[self.ids]],normal)>.15]
         coords = (self.xyz[ids]-center) @ basis
         inside = (np.abs(coords[:,:2])<=.5).all(axis=1)&(np.abs(coords[:,2])<=projector['depth'])
