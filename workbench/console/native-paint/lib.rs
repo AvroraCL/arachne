@@ -129,6 +129,7 @@ pub unsafe extern "C" fn arachne_inverse_smooth_grid_v1(
     }
 }
 
+mod adjustments;
 mod brush;
 mod color_pixels;
 mod composite;

@@ -15,7 +15,7 @@ from itertools import groupby
 import numpy as np
 from PIL import Image, ImageDraw, PngImagePlugin, ImageFilter
 from paint_surface import Surface, iter_strokes
-from image_adjustments import adjust_rgb, blend_rgb, neutral_adjustment
+from image_adjustments import adjustment_operation, blend_rgb, neutral_adjustment
 from paint_text import shadow_mask, gradient_axes
 from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
                           color_selection_kernel, composite_tile_kernel, edge_color_kernel, flat_rectangle_kernel,
@@ -850,6 +850,8 @@ def apply_adjustment(result, layer, surface, space, clipped=False):
         return
     if mode == 'normal' and neutral_adjustment(params):
         return
+    adjust = adjustment_operation(params)
+    encoded = space != 'linear' and params['type'] != 'exposure'
     mask = image_mask(layer, surface) if layer['maskEnabled'] else None
     for start in range(0, len(result), 131072):
         tile = result[start:start+131072]
@@ -865,8 +867,7 @@ def apply_adjustment(result, layer, surface, space, clipped=False):
         back = result[ids]
         alpha = back[:, 3:]
         base = back[:, :3] / alpha
-        encoded = space != 'linear' and params['type'] != 'exposure'
-        adjusted = adjust_rgb(encode(base,space) if encoded else base, params)
+        adjusted = adjust(encode(base,space) if encoded else base)
         if encoded:
             adjusted = decode(adjusted,space)
         mixed = blend_rgb(base, adjusted, mode) * alpha

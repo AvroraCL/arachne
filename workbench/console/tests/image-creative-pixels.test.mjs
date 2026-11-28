@@ -8,7 +8,7 @@ import {pythonExecutable} from '../python-runtime.mjs';
 import {layoutDamage} from '../public/image-layout.mjs';
 import {imageOpacityPlan} from '../public/image-opacity-plan.mjs';
 import {imageDocumentOperation} from '../public/image-documents.mjs';
-import {imageBlendModes} from '../public/image-adjustments.mjs';
+import {imageBlendModes,newImageAdjustment} from '../public/image-adjustments.mjs';
 import {writeDisplayRGB,workingHexToLab,labToWorkingHex} from '../public/image-display-rgb.mjs';
 import {createSmoothMesh,smoothMesh,validImageWarp,warpPoint} from '../public/image-warp.mjs';
 
@@ -384,6 +384,52 @@ for mode in names:
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8',input:JSON.stringify(imageBlendModes)});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare every image blend mode');
+  else assert.equal(outcome.trim(),'native');
+});
+
+test('native point adjustments match stored color ranges, ramps and next-to-boundary pixels',t=>{
+  const cases=[
+    {...newImageAdjustment('brightnessContrast'),brightness:27,contrast:100},
+    {...newImageAdjustment('brightnessContrast'),brightness:-48,contrast:-69},
+    {...newImageAdjustment('hueSaturation'),hue:167,saturation:34,lightness:-12},
+    {...newImageAdjustment('hueSaturation'),hue:-143,saturation:-55,lightness:27,range:'custom',center:357,width:24,falloff:31},
+    {...newImageAdjustment('hueSaturation'),hue:113,saturation:15,lightness:9,range:'green',falloff:0},
+    {...newImageAdjustment('gradientMap'),shadow:'#1c3d67',middle:'#fa7005',highlight:'#e8cfc4',midpoint:23},
+    {...newImageAdjustment('gradientMap'),shadow:'#ce1f82',middle:'#1bda07',highlight:'#fafafb',midpoint:99,reverse:true},
+    {...newImageAdjustment('curves'),points:{rgb:[[0,0],[34,52],[145,117],[255,252]],
+      red:[[0,5],[31,80],[158,12],[255,252]],green:[[0,5],[30,84],[255,222]],blue:[[0,0],[255,255]]}},
+    newImageAdjustment('invert'),{type:'posterize',steps:8},{type:'posterize',steps:256}
+  ];
+  for(const method of ['relative','absolute']){
+    const params=newImageAdjustment('selectiveColor');params.method=method;
+    Object.values(params.tones).forEach((tone,i)=>Object.assign(tone,{cyan:19-i*11,magenta:-51+i*16,yellow:70-i*15,black:23-i*8}));
+    cases.push(params);
+  }
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+import json,sys
+from unittest.mock import patch
+import numpy as np
+from image_adjustments import adjust_rgb, adjustment_operation
+from paint_kernel import point_adjustment_kernel
+if point_adjustment_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+rng=np.random.default_rng(333)
+pixels=rng.random((131072,3),dtype=np.float32)
+edges=np.linspace(0,1,4096,dtype=np.float32)
+pixels[:4096]=np.repeat(edges[:,None],3,axis=1)
+pixels[4096:8192]=np.column_stack((edges,np.nextafter(edges,1),np.nextafter(edges,0)))
+pixels[8192:8199]=[[0,0,0],[1,1,1],[.5,.5,.5],[1,0,0],[0,1,0],[0,0,1],[.25,.5,.75]]
+for params in json.load(sys.stdin):
+    expected=adjust_rgb(pixels,params)
+    native=adjustment_operation(params)
+    with patch('image_adjustments.adjust_rgb',side_effect=AssertionError('fell back to NumPy')):
+        np.testing.assert_array_equal(native(pixels),expected,err_msg=repr(params))
+        np.testing.assert_array_equal(native(pixels[8191:7000:-3]),expected[8191:7000:-3])
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8',input:JSON.stringify(cases)});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare point adjustments');
   else assert.equal(outcome.trim(),'native');
 });
 

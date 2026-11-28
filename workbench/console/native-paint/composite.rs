@@ -82,11 +82,11 @@ fn blend_channel<const MODE: u8>(back: f32, source: f32) -> f32 {
     }
 }
 
-fn range([r,g,b]: [f32; 3]) -> (f32, f32) {
+pub(crate) fn range([r,g,b]: [f32; 3]) -> (f32, f32) {
     (r.min(g).min(b), r.max(g).max(b))
 }
 
-fn luminance([r,g,b]: [f32; 3]) -> f32 {
+pub(crate) fn luminance([r,g,b]: [f32; 3]) -> f32 {
     r * 0.3 + g * 0.59 + b * 0.11
 }
 

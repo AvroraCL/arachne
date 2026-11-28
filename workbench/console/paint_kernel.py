@@ -328,6 +328,37 @@ def blend_rgb_kernel():
 
 
 @lru_cache(maxsize=1)
+def point_adjustment_kernel():
+    from ctypes import POINTER, c_double, c_float, c_size_t, c_uint8
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_adjust_rgb_v1', None)
+    if solve is None:
+        return None
+    rgb = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    floats = POINTER(c_float)
+    solve.argtypes = [rgb,output,c_size_t,c_uint8,POINTER(c_double),POINTER(floats)]
+    solve.restype = None
+
+    def prepare(operation,values=(),curves=None):
+        parameters = (c_double*len(values))(*values)
+
+        def run(pixels):
+            if pixels.dtype!=np.float32 or pixels.ndim!=2 or pixels.shape[1]!=3:
+                return None
+            luts = None if curves is None else (floats*4)(
+                *(table.ctypes.data_as(floats) if table is not None else None for table in curves))
+            result = np.zeros(pixels.shape,dtype=np.float32)
+            solve(np.require(pixels,requirements=('C','A')),result,len(pixels),operation,parameters,luts)
+            return result
+
+        return run
+
+    return prepare
+
+
+@lru_cache(maxsize=1)
 def pixel_lower_bounds_kernel():
     from ctypes import c_size_t
     import numpy as np
@@ -763,7 +794,7 @@ def require_native_paint():
     kernels = (
         inverse_grid_kernel, brush_coverage_kernel, connected_area_kernel, color_selection_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel,
-        gaussian_blur_kernel, composite_tile_kernel, blend_rgb_kernel, pixel_lower_bounds_kernel,
+        gaussian_blur_kernel, composite_tile_kernel, blend_rgb_kernel, point_adjustment_kernel, pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,

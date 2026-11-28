@@ -1,7 +1,7 @@
 """Color transforms and compositing math for editable image layers."""
 from functools import lru_cache
 import numpy as np
-from paint_kernel import blend_rgb_kernel
+from paint_kernel import blend_rgb_kernel, point_adjustment_kernel
 
 
 def luminosity(rgb):
@@ -207,6 +207,49 @@ def apply_curve(values, points):
     left = scaled.astype(np.int32)
     fraction = scaled-left
     return (lut[left] + fraction*(lut[np.minimum(left+1, len(lut)-1)]-lut[left])).astype(np.float32)
+
+
+def adjustment_operation(params):
+    prepare = point_adjustment_kernel()
+    native = None
+    kind = params['type']
+    if prepare is not None:
+        if kind == 'brightnessContrast':
+            contrast = params['contrast']/100
+            gain = 1+contrast if contrast<=0 else 1/max(1/16,1-contrast)
+            native = prepare(0,(gain,params['brightness']/200))
+        elif kind == 'hueSaturation':
+            region = params.get('range','all')
+            center = -1 if region=='all' else HUE_CENTERS.get(region,params.get('center',0))
+            native = prepare(1,(params['hue'],params['saturation']/100,params['lightness']/100,
+                                center,params.get('width',30),params.get('falloff',20)))
+        elif kind == 'selectiveColor':
+            bank = params['tones']
+            tones = [[bank[name][key] for key in ('cyan','magenta','yellow','black')]
+                     for name in (*HUE_CENTERS,'white','black','neutral')]
+            tones = np.asarray(tones,dtype=np.float32)/100
+            native = prepare(2,(*(tones[:,:3]+tones[:,3:]).ravel(),params['method']=='relative'))
+        elif kind == 'gradientMap':
+            colors = [list(bytes.fromhex(params[key][1:])) for key in ('shadow','middle','highlight')]
+            shades = (np.asarray(colors,dtype=np.float32)/255).ravel()
+            native = prepare(3,(*shades,params['midpoint']/100,params['reverse']))
+        elif kind == 'invert':
+            native = prepare(4)
+        elif kind == 'posterize':
+            native = prepare(5,(params['steps']-1,))
+        elif kind == 'curves':
+            curves = tuple(params['points'][key] for key in ('rgb','red','green','blue'))
+            native = prepare(6,curves=tuple(curve_lut(tuple(map(tuple,points)))
+                if any(x!=y for x,y in points) else None for points in curves))
+
+    def apply(rgb):
+        if native is not None:
+            result = native(rgb)
+            if result is not None:
+                return result
+        return adjust_rgb(rgb,params)
+
+    return apply
 
 
 def adjust_rgb(rgb, params):
