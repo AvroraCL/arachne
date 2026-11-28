@@ -7,12 +7,8 @@ import os
 import tempfile
 import numpy as np
 from PIL import Image
-from image_color_spaces import convert_image, gray16_to_working_bytes, profile_bytes, png_source_space
+from image_color_spaces import convert_image, decode, gray16_to_working_bytes, profile_bytes, png_source_space
 from material_noise import uv_noise
-
-
-def decode(c):
-    return np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
 
 
 def uv_wave(uv, scale, phase, pattern, profile):

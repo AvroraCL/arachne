@@ -841,6 +841,44 @@ np.testing.assert_allclose(actual,expected,rtol=0,atol=2e-5)
 `],{cwd:new URL('..',import.meta.url)});
 });
 
+test('native float transfer preserves authored profile toes, grayscale and extended values',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+import numpy as np
+import platform,sys
+from unittest.mock import patch
+from image_color_spaces import PROFILE_FILES, LINEAR_RGB, decode, encode, reference_decode, reference_encode
+from paint_kernel import transfer_rgb_kernel
+if transfer_rgb_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+rng=np.random.default_rng(662)
+pixels=rng.random((32768,3),dtype=np.float32)*1.3-.07
+cutoffs=np.array([0,.0031308,.04045,(6/29)**3,.08,.018,.081,1/512,1/32,1],np.float32)
+pixels[:len(cutoffs)]=np.column_stack((np.nextafter(cutoffs,-1),cutoffs,np.nextafter(cutoffs,2)))
+pixels[16:20]=[[-1,-2,-3],[1.24,1.5,2.1],[0,0,0],[1,1,1]]
+srgb=np.arange(256,dtype=np.float32)/255
+strict = sys.platform=='darwin' and platform.machine()=='arm64'
+with np.errstate(invalid='ignore'):
+    for space in (*PROFILE_FILES,'linear'):
+        for data in (pixels,pixels[5000:3:-7,::-1],srgb,srgb[:,None]):
+            for run,reference,name in [(encode,reference_encode,'encode'),(decode,reference_decode,'decode')]:
+                expected=reference(data,space)
+                with patch('image_color_spaces.reference_'+name,side_effect=AssertionError('fell back to NumPy')):
+                    got=run(data,space)
+                if strict or space in LINEAR_RGB:
+                    np.testing.assert_array_equal(got,expected,err_msg=(space,name))
+                else:
+                    np.testing.assert_allclose(got,expected,rtol=4*np.finfo(np.float32).eps,
+                                               atol=4*np.finfo(np.float32).eps,err_msg=(space,name))
+    small=pixels[:11].astype(np.float64)
+    np.testing.assert_array_equal(encode(small,'rec2020'),reference_encode(small,'rec2020'))
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare working-space transfer curves');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('working RGB preserves native samples and alpha while the canvas matches the embedded PNG profile',()=>{
   const samples=JSON.parse(execFileSync(pythonExecutable(),['-B','-c',`
 from io import BytesIO

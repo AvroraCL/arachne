@@ -6,6 +6,7 @@ import struct
 
 import numpy as np
 from PIL import Image, ImageCms
+from paint_kernel import transfer_rgb_kernel
 
 PROFILE_FILES = {'srgb':'sRGB-v4.icc','gray-g22':'Gray-g22.icc','gray-linear':'Gray-linear.icc','display-p3':'DisplayP3-v4.icc',
                  'adobe-rgb':'AdobeCompat-v2.icc','prophoto-rgb':'ProPhoto-v4.icc',
@@ -106,7 +107,44 @@ def neutral_light(c):
     return c
 
 
+@lru_cache
+def transfer_parameters(space, encoding):
+    # Transfer kind and coefficients match the Rust drawing kernel ABI.
+    if space == 'gray-linear':
+        return 0,0,0,0
+    if space == 'gray-g22' or space in POWER_TRC:
+        gamma = 2.2 if space=='gray-g22' else POWER_TRC[space]
+        return 2,0,0,1/gamma if encoding else gamma
+    if space in VIDEO_TRC:
+        return 3,*VIDEO_TRC[space],0
+    if space == 'eci-rgb-v2':
+        return 4,0,0,0
+    if space == 'prophoto-rgb':
+        return 5,0,0,0
+    return 1,0,0,0
+
+
+def working_transfer(c, space, encoding):
+    if space in LINEAR_RGB:
+        return c
+    if isinstance(c,np.ndarray) and c.dtype==np.float32 and (native := transfer_rgb_kernel()) is not None:
+        gray = space in GRAY_SPACES and c.shape[-1:]==(3,)
+        if space=='gray-linear' and not gray:
+            return c
+        kind,a,b,exponent = transfer_parameters(space,encoding)
+        return native(c,kind,encoding,gray,a,b,exponent)
+    return (reference_encode if encoding else reference_decode)(c,space)
+
+
 def decode(c, space='srgb'):
+    return working_transfer(c,space,False)
+
+
+def encode(c, space='srgb'):
+    return working_transfer(c,space,True)
+
+
+def reference_decode(c, space):
     if space in GRAY_SPACES:
         return neutral_light(np.maximum(c,0)**2.2 if space=='gray-g22' else c)
     if space in LINEAR_RGB:
@@ -123,7 +161,7 @@ def decode(c, space='srgb'):
     return np.where(c<=.04045,c/12.92,((c+.055)/1.055)**2.4)
 
 
-def encode(c, space='srgb'):
+def reference_encode(c, space):
     if space in GRAY_SPACES:
         gray=neutral_light(c)
         return np.maximum(gray,0)**(1/2.2) if space=='gray-g22' else gray

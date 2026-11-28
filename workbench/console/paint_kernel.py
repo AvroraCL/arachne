@@ -390,6 +390,28 @@ def curve_lut_kernel():
 
 
 @lru_cache(maxsize=1)
+def transfer_rgb_kernel():
+    from ctypes import c_bool, c_float, c_size_t, c_uint8
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_color_transfer_v1', None)
+    if solve is None:
+        return None
+    vector = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [vector,output,c_size_t,c_uint8,c_bool,c_bool,c_float,c_float,c_float]
+    solve.restype = None
+
+    def transfer(pixels,kind,encoding,gray,a,b,exponent):
+        source = np.require(pixels,requirements=('C','A')).reshape(-1)
+        result = np.empty_like(source)
+        solve(source,result,source.size,kind,encoding,gray,a,b,exponent)
+        return result.reshape(pixels.shape)
+
+    return transfer
+
+
+@lru_cache(maxsize=1)
 def pixel_lower_bounds_kernel():
     from ctypes import c_size_t
     import numpy as np
@@ -826,6 +848,7 @@ def require_native_paint():
         inverse_grid_kernel, brush_coverage_kernel, connected_area_kernel, color_selection_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel,
         gaussian_blur_kernel, composite_tile_kernel, blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
+        transfer_rgb_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,

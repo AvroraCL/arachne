@@ -19,17 +19,8 @@ from paint_surface import Surface, registered_surface
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
 from paint_mask_generators import preview_generator, smooth
 from material_graph import MaterialGraph, MaterialImages, PreviewImages
-from image_color_spaces import display_pixels
-from image_color_spaces import profiled_copy
+from image_color_spaces import decode, display_pixels, encode, profiled_copy
 from image_documents import embedded_image_assets,document_pixels,document_pixel,framed_composite,framed_pixels,composite_document,clipboard_png,png_bytes,layout_probe,image_selection_sample,image_edge_view,exact_stroke_window,brush_tile,opacity_preview
-
-
-def decode(srgb):
-    return np.where(srgb <= .04045, srgb / 12.92, ((srgb + .055) / 1.055) ** 2.4)
-
-
-def encode(linear):
-    return np.where(linear <= .0031308, linear * 12.92, 1.055 * linear ** (1 / 2.4) - .055)
 
 
 def color(text):
