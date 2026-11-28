@@ -1,8 +1,80 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {pythonExecutable} from '../python-runtime.mjs';
 import {projectionIsCurrent} from '../public/paint-surface-state.mjs';
 import {encodeStrokeBlock,unpackStrokeBlock} from '../stroke-compaction.mjs';
 import {freezeOriginalBinding,pinSurfaceInputs,surfaceBindingKey,validateSurfaceBindings} from '../paint-surface-bindings.mjs';
+
+test('Rust mesh picks retain face priority and region masks stop at UV seams',t=>{
+  const result=execFileSync(pythonExecutable(),['-B','-c',`
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import numpy as np
+from paint_kernel import paint_face_components_kernel,paint_face_pick_kernel
+from paint_surface import Surface,face_components
+
+pick=paint_face_pick_kernel()
+components=paint_face_components_kernel()
+if pick is None or components is None:
+    print('unbuilt')
+    raise SystemExit(0)
+triangle=np.array([[0,0,0],[1,0,0],[0,1,0]],np.float32)
+faces=np.array([triangle,triangle,triangle,triangle[[0,1,1]],triangle+[0,0,.001]],np.float32)
+facing=np.array([1,1,-1,1,1],np.float32)
+point=np.array([.5,.5,0],np.float32)
+for kind in (np.int32,np.int64):
+    ids=np.array([2,3,4,1,0],dtype=kind)
+    assert pick(faces,ids,facing[ids],point,.0005)==1
+    assert pick(faces,ids[:3],facing[ids[:3]],point,.0005)==-1
+
+# Exercise the indexed hit path on an oblique tessellated surface.
+rng=np.random.default_rng(281)
+centers=np.stack(np.meshgrid(np.linspace(-2,2,41),np.linspace(-1,1,31)),axis=-1).reshape(-1,2)
+triangles3=(np.c_[centers,centers[:,0]*.17+centers[:,1]*.31][:,None,:]
+             +np.array([[0,0,0],[.1,0,.017],[0,.066,.02046]])).astype(np.float32)
+normal=np.array([-.17,-.31,1.],np.float32)
+normal/=np.linalg.norm(normal)
+face_normals=np.tile(normal,(len(triangles3),1))
+face_normals[::13]*=-1
+vertex=triangles3[rng.integers(0,len(triangles3),512)]
+probes=vertex.mean(axis=1)+rng.uniform(-.0006,.0006,(512,1)).astype(np.float32)*normal
+surface=Surface(triangles3,np.ones(len(triangles3),bool),face_normals,np.zeros(len(triangles3),np.int32),
+                np.empty((0,3),np.float32),np.empty(0,np.int32),np.empty(0,bool))
+with patch('paint_surface.paint_face_pick_kernel',return_value=None):
+    reference=[surface.hit_face(p,normal) for p in probes]
+assert surface.hit_index is not None and any(face is None for face in reference)
+assert [surface.hit_face(p,normal) for p in probes]==reference
+
+edges=np.array([[0,1],[1,2],[2,3],[0,3],[4,5],[5,6]],dtype=np.int32)
+seams=np.array([0,0,1,1,0,1],dtype=np.uint8)
+assert list(components(edges,seams,8))==[2,2,2,3,5,5,6,7]
+assert list(components(edges,None,8))==[3,3,3,3,6,6,6,7]
+with TemporaryDirectory() as temporary:
+    path=Path(temporary)/'edges.npz'
+    np.savez(path,faces=edges,seam=seams)
+    owners=np.arange(8,dtype=np.int32)
+    tiles=np.repeat(triangle[None],8,axis=0)+np.arange(8,dtype=np.float32)[:,None,None]*np.array([2,0,0],np.float32)
+    region=Surface(tiles,np.ones(8,bool),np.tile([0,0,1.],(8,1)).astype(np.float32),np.zeros(8,np.int32),
+                   np.zeros((8,3),np.float32),owners,np.ones(8,bool),protected=owners==7,
+                   polygons=np.arange(8),edges_path=path)
+    for mode,expected in [('triangle',[0]),('polygon',[0]),('island',[0,1,2]),('mesh',[0,1,2,3])]:
+        stroke=dict(hit=[.2,.2,0,0,0,1],region=mode,opacity=.75)
+        face_components.cache_clear()
+        with patch('paint_surface.paint_face_components_kernel',return_value=None):
+            old_ids,old_alpha=region._region(stroke)
+        face_components.cache_clear()
+        ids,alpha=region._region(stroke)
+        np.testing.assert_array_equal(ids,expected)
+        np.testing.assert_array_equal(ids,old_ids)
+        np.testing.assert_array_equal(alpha,old_alpha)
+    assert not len(region._region(dict(hit=[14.2,.2,0,0,0,1],region='mesh',opacity=1))[0])
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+  if(result==='unbuilt')t.skip('build the native paint kernel for surface picking checks');
+  else assert.equal(result,'native');
+});
 
 const modeling=distance=>{
   const matrix=[1,0,0,0,0,1,0,0,0,0,1,0,distance,0,0,1];

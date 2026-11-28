@@ -10,9 +10,9 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, paint_selection_sampling_kernel,
-                          pixel_lower_bounds_kernel, pixel_union_kernel, projector_sample_kernels,
-                          projector_visibility_kernel)
+from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, paint_face_components_kernel,
+                          paint_face_pick_kernel, paint_selection_sampling_kernel, pixel_lower_bounds_kernel,
+                          pixel_union_kernel, projector_sample_kernels, projector_visibility_kernel)
 from PIL import Image, ImageFilter
 
 
@@ -158,8 +158,14 @@ def registered_surface(bundle, faces_path, binding):
 def face_components(edges_path, count, island):
     with np.load(edges_path) as archive:
         edges = archive['faces']
-        if island:
-            edges = edges[archive['seam']==0]
+        seams = archive['seam'] if island else None
+    native = paint_face_components_kernel()
+    if native is not None:
+        labels = native(edges,seams,count)
+        if labels is not None:
+            return labels
+    if seams is not None:
+        edges = edges[seams==0]
     parents = list(range(count))
 
     def root(face):
@@ -611,6 +617,12 @@ class Surface:
             ids = ids[((lo[ids]<=high)&(hi[ids]>=low)).all(axis=1)]
         if not len(ids):
             return None
+        facing = self.normals[ids] @ normal
+        native = paint_face_pick_kernel()
+        if native is not None:
+            hit = native(triangles,ids,facing,point,tolerance)
+            if hit is not None:
+                return hit if hit >= 0 else None
         a,b,c = triangles[ids].transpose(1,0,2)
         x,y,p = b-a,c-a,point-a
         cross = np.cross(x,y)
@@ -620,7 +632,6 @@ class Surface:
         u = np.einsum('ij,ij->i',np.cross(p,y),cross)/denominator
         v = np.einsum('ij,ij->i',np.cross(x,p),cross)/denominator
         distance = np.abs(np.einsum('ij,ij->i',p,cross))/np.sqrt(denominator)
-        facing = self.normals[ids] @ normal
         valid &= (u>=-.01)&(v>=-.01)&(u+v<=1.01)&(distance<tolerance)&(facing>.6)
         if not valid.any():
             return None

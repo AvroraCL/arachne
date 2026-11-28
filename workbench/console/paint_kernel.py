@@ -1426,6 +1426,55 @@ def projector_sample_kernels():
 
 
 @lru_cache(maxsize=1)
+def paint_face_pick_kernel():
+    from ctypes import c_bool, c_float, c_int64, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_pick_paint_face_v1',None)
+    if solve is None:
+        return None
+    solve.argtypes = [c_void_p,c_size_t,c_void_p,c_size_t,c_bool,c_void_p,c_void_p,c_float]
+    solve.restype = c_int64
+
+    def pick(triangles, ids, facing, point, tolerance):
+        if (triangles.shape[1:] != (3,3) or triangles.dtype != np.float32 or ids.ndim != 1
+                or ids.dtype not in (np.int32,np.int64) or facing.shape != ids.shape or facing.dtype != np.float32
+                or point.shape != (3,) or point.dtype != np.float32
+                or not all(array.flags.carray for array in (triangles,ids,facing,point))):
+            return None
+        return solve(triangles.ctypes.data,len(triangles),ids.ctypes.data,len(ids),ids.itemsize==8,
+                     facing.ctypes.data,point.ctypes.data,tolerance)
+
+    return pick
+
+
+@lru_cache(maxsize=1)
+def paint_face_components_kernel():
+    from ctypes import c_bool, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_paint_face_components_v1',None)
+    if solve is None:
+        return None
+    solve.argtypes = [c_void_p,c_void_p,c_size_t,c_void_p,c_size_t]
+    solve.restype = c_bool
+
+    def components(edges, seams, count):
+        if (edges.shape[1:] != (2,) or edges.dtype != np.int32 or not edges.flags.carray
+                or count > np.iinfo(np.int32).max or count < 0):
+            return None
+        if seams is not None and (seams.shape != (len(edges),) or seams.dtype not in (np.uint8,np.bool_)
+                                  or not seams.flags.carray):
+            return None
+        parents = np.zeros(count,dtype=np.int32)
+        if solve(edges.ctypes.data,seams.ctypes.data if seams is not None else None,len(edges),parents.ctypes.data,count):
+            return parents
+        return None
+
+    return components
+
+
+@lru_cache(maxsize=1)
 def material_mask_blend_kernel():
     from ctypes import POINTER, byref, c_bool, c_double, c_size_t, c_uint8, c_void_p
     import numpy as np
@@ -2117,6 +2166,7 @@ def require_native_paint():
         material_texel_uvs_kernel, material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel,
         material_uv_mapping_kernel,
         material_surface_kernel, projector_visibility_kernel, projector_sample_kernels,
+        paint_face_pick_kernel, paint_face_components_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, material_stroke_samples_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,
