@@ -455,7 +455,7 @@ def composite_layers(cfg, step, material_images, live_stride):
         if not (layer.get('maskEnabled', True) or inspection):
             return None, None, 1, [], False, False
         image = art(layer['mask'], 'mask') if layer.get('mask') else None
-        strokes = surface.mask(layer.get('maskStrokes', []), stroke_sample)
+        strokes = surface.mask(layer.get('maskStrokes', []), reference=lambda stroke: reference_geometry(stroke)[0])
         effects = [e for e in layer.get('maskEffects', []) if e['enabled'] and e['opacity']]
         generated = any(e['kind'] in ('height', 'facing', 'edgeWear', 'surfaceNoise', 'anchor') for e in effects)
         return image, strokes, layer.get('maskBase', 1), effects, layer.get('maskStrokeOrder')=='after', generated

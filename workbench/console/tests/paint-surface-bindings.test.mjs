@@ -76,6 +76,67 @@ print('native')
   else assert.equal(result,'native');
 });
 
+test('Rust region replay respects historical receivers and preserves mixed spatial brush coverage',t=>{
+  const result=execFileSync(pythonExecutable(),['-B','-c',`
+from base64 import b64encode
+from gzip import compress
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import numpy as np
+from paint_kernel import paint_region_kernel,spatial_coverage_kernel,spatial_stamp_bounds_kernel
+from paint_surface import Surface,face_components
+
+if any(kernel() is None for kernel in (paint_region_kernel,spatial_coverage_kernel,spatial_stamp_bounds_kernel)):
+    print('unbuilt')
+    raise SystemExit(0)
+count=3600
+owners=np.arange(count,dtype=np.int32)%3
+n=np.tile([0,0,1.],(3,1)).astype(np.float32)
+triangle=np.array([[0,0,0],[1,0,0],[0,1,0]],np.float32)
+triangles=triangle[None]+np.arange(3,dtype=np.float32)[:,None,None]*np.array([2,0,0],np.float32)
+rng=np.random.default_rng(735)
+xyz=np.c_[rng.uniform(.02,.4,(count,2)),np.zeros(count)].astype(np.float32)
+xyz[:,0]+=2*owners
+allowed=np.arange(count)%5!=0
+old_allowed=np.arange(count)%7!=0
+def make_surface(path,allowed,owner_type):
+    return Surface(triangles,np.ones(3,bool),n,np.array([2,2,9]),xyz,owners.astype(owner_type),
+                   allowed,polygons=np.array([8,8,8]),protected=np.array([False,False,True]),edges_path=path)
+first=dict(region='polygon',hit=[.1,.1,0,0,0,1],opacity=.65,value=.86,surfaceBinding='old')
+brush=dict(stamps=[[.18,.17,0,0,0,1,.35],[.24,.23,0,0,0,1,0],[.24,.23,0,0,0,1,.7],
+                   [.18,.17,0,0,0,1,1]],radius=.28,hardness=.55,opacity=.64,value=.19)
+strokes=[first,brush,dict(region='island',hit=[.2,.2,0,0,0,1],opacity=.43,value=.12),
+         dict(region='mesh',hit=[2.12,.2,0,0,0,1],opacity=.21,value=.78,surfaceBinding='old'),
+         dict(region='triangle',hit=[4.12,.2,0,0,0,1],opacity=1,value=1)]
+block=dict(strokeBlock=b64encode(compress(json.dumps(strokes[2:]).encode())).decode(),count=3)
+with TemporaryDirectory() as folder:
+    path=Path(folder)/'edges.npz'
+    np.savez(path,faces=np.array([[0,1],[1,2]],np.int32),seam=np.array([0,1],np.uint8))
+    current=make_surface(path,allowed,np.int32)
+    history=make_surface(path,old_allowed,np.int64)
+    source=lambda stroke: history if stroke.get('surfaceBinding')=='old' else current
+    selected,_,_=current.mask([first],reference=source)
+    np.testing.assert_array_equal(selected,np.flatnonzero(allowed&old_allowed&(owners!=2)))
+    for changes in (strokes,[*strokes[:2],block]):
+        with (patch('paint_surface.paint_region_kernel',return_value=None),
+              patch('paint_surface.spatial_coverage_kernel',return_value=None),
+              patch('paint_surface.spatial_stamp_bounds_kernel',return_value=None)):
+            expected=current.mask(changes,reference=source)
+            brush_reference=current._stroke(brush)
+        for actual,reference in zip(current.mask(changes,reference=source),expected):
+            np.testing.assert_array_equal(actual,reference)
+        for actual,reference in zip(current._stroke(brush),brush_reference):
+            np.testing.assert_array_equal(actual,reference)
+        assert len(brush_reference[0])>500
+    face_components.cache_clear()
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+  if(result==='unbuilt')t.skip('build the native paint kernel for region replay checks');
+  else assert.equal(result,'native');
+});
+
 const modeling=distance=>{
   const matrix=[1,0,0,0,0,1,0,0,0,0,1,0,distance,0,0,1];
   return {version:1,binding:'a'.repeat(32),modelSha256:'b'.repeat(64),

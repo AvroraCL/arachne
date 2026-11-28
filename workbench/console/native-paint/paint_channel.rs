@@ -4,6 +4,72 @@ use crate::transfer::linear_luminance64;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
+/// Gather receiver samples that pass the Y/Z bounds of a spatial stamp.
+///
+/// # Safety
+/// IDs has count valid indices into the aligned atlas of triples. Point has
+/// three coordinates. Both writable outputs have count slots and only the
+/// returned prefix is initialized. No buffers alias.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_bound_spatial_stamp_v1(
+    atlas: *const [f32; 3], atlas_count: usize, ids: *const i32, count: usize,
+    point: &[f32; 3], radius: f32, selected: *mut MaybeUninit<i32>, offsets: *mut MaybeUninit<[f32; 3]>,
+) -> usize {
+    let (atlas, ids, selected, offsets) = unsafe {
+        (from_raw_parts(atlas, atlas_count), from_raw_parts(ids, count),
+         from_raw_parts_mut(selected, count), from_raw_parts_mut(offsets, count))
+    };
+    let mut used = 0;
+    for &id in ids {
+        let sample = atlas[id as usize];
+        let y = sample[1] - point[1];
+        let z = sample[2] - point[2];
+        if y.abs() < radius && z.abs() < radius {
+            selected[used].write(id);
+            offsets[used].write([sample[0] - point[0], y, z]);
+            used += 1;
+        }
+    }
+    used
+}
+
+/// Accumulate the strongest coverage per texel in first-touch order.
+///
+/// # Safety
+/// Slots has atlas_count entries, initially zero. Positive entries are
+/// one-based offsets into Order and Maxima. Both output arrays have
+/// atlas_count slots and their first used entries are initialized.
+/// Atlas count fits in u32. IDs and coverage are independent arrays with
+/// count entries. Every ID is in range and no buffers overlap.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_record_spatial_coverage_v1(
+    slots: *mut u32, atlas_count: usize, order: *mut MaybeUninit<i32>,
+    maxima: *mut MaybeUninit<f32>, mut used: usize,
+    ids: *const i32, coverage: *const f32, count: usize,
+) -> usize {
+    let (slots, order, maxima, ids, coverage) = unsafe {
+        (from_raw_parts_mut(slots, atlas_count), from_raw_parts_mut(order, atlas_count),
+         from_raw_parts_mut(maxima, atlas_count),
+         from_raw_parts(ids, count), from_raw_parts(coverage, count))
+    };
+    for (&id, &weight) in ids.iter().zip(coverage) {
+        let slot = &mut slots[id as usize];
+        if *slot == 0 {
+            order[used].write(id);
+            maxima[used].write(if weight > 0.0 { weight } else { 0.0 });
+            used += 1;
+            *slot = used as u32;
+        } else {
+            // Only offsets written above can be stored in slots.
+            let best = unsafe { maxima[*slot as usize - 1].assume_init_mut() };
+            if weight > *best {
+                *best = weight;
+            }
+        }
+    }
+    used
+}
+
 fn apply<const CHANNELS: usize>(
     alpha: &mut [f32],
     channel: &mut [f32],

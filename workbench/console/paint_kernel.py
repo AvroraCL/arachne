@@ -1475,6 +1475,49 @@ def paint_face_components_kernel():
 
 
 @lru_cache(maxsize=1)
+def paint_region_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_float, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_apply_paint_region_v1',None)
+    if solve is None:
+        return None
+
+    class Region(Structure):
+        _fields_ = [('face',c_size_t),('groups',c_void_p),('objects',c_void_p),('faces',c_size_t),
+                    ('permitted',c_void_p),('opacity',c_float),('ink',c_float)]
+
+    target = np.ctypeslib.ndpointer(dtype=np.float32, ndim=1, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [target,target,c_size_t,c_void_p,c_size_t,c_void_p,c_bool,POINTER(Region)]
+    solve.restype = None
+
+    def apply(alpha,value,ids,owners,permitted,selection,opacity,ink):
+        if (ids.ndim != 1 or ids.dtype != np.int32 or owners.dtype not in (np.int32,np.int64)
+                or owners.shape != alpha.shape or value.shape != alpha.shape
+                or not ids.flags.carray or not owners.flags.carray):
+            return False
+        if permitted is not None and (permitted.dtype != np.bool_ or permitted.shape != alpha.shape
+                                     or not permitted.flags.carray):
+            return False
+        face, groups, objects = selection
+        if groups is not None:
+            groups = np.require(groups,np.int64,('C','A'))
+            if not 0 <= face < len(groups):
+                return False
+        if objects is not None:
+            objects = np.require(objects,np.int64,('C','A'))
+            if objects.shape != groups.shape:
+                return False
+        region = Region(face,groups.ctypes.data if groups is not None else None,
+                        objects.ctypes.data if objects is not None else None,len(groups) if groups is not None else 0,
+                        permitted.ctypes.data if permitted is not None else None,opacity,ink)
+        solve(alpha,value,len(alpha),ids.ctypes.data,len(ids),owners.ctypes.data,owners.itemsize==8,byref(region))
+        return True
+
+    return apply
+
+
+@lru_cache(maxsize=1)
 def material_mask_blend_kernel():
     from ctypes import POINTER, byref, c_bool, c_double, c_size_t, c_uint8, c_void_p
     import numpy as np
@@ -1929,6 +1972,43 @@ def paint_selection_sampling_kernel():
 
 
 @lru_cache(maxsize=1)
+def spatial_stamp_bounds_kernel():
+    from ctypes import c_float, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_bound_spatial_stamp_v1',None)
+    if solve is None:
+        return None
+    solve.argtypes = [c_void_p,c_size_t,c_void_p,c_size_t,c_void_p,c_float,c_void_p,c_void_p]
+    solve.restype = c_size_t
+
+    def bounds(atlas,ids,point,radius):
+        selected = np.empty_like(ids)
+        offsets = np.empty((len(ids),3),dtype=np.float32)
+        used = solve(atlas.ctypes.data,len(atlas),ids.ctypes.data,len(ids),point.ctypes.data,radius,
+                     selected.ctypes.data,offsets.ctypes.data)
+        return selected[:used], offsets[:used]
+
+    return bounds
+
+
+@lru_cache(maxsize=1)
+def spatial_coverage_kernel():
+    from ctypes import c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_record_spatial_coverage_v1',None)
+    if solve is None:
+        return None
+    vector = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    indices = np.ctypeslib.ndpointer(dtype=np.int32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    slots = np.ctypeslib.ndpointer(dtype=np.uint32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [slots,c_size_t,indices,vector,c_size_t,indices,vector,c_size_t]
+    solve.restype = c_size_t
+    return solve
+
+
+@lru_cache(maxsize=1)
 def apply_paint_channel_kernel():
     from ctypes import c_bool, c_size_t
     import numpy as np
@@ -2166,9 +2246,10 @@ def require_native_paint():
         material_texel_uvs_kernel, material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel,
         material_uv_mapping_kernel,
         material_surface_kernel, projector_visibility_kernel, projector_sample_kernels,
-        paint_face_pick_kernel, paint_face_components_kernel,
+        paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
-        apply_paint_channel_kernel, material_stroke_samples_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
+        apply_paint_channel_kernel, spatial_stamp_bounds_kernel, spatial_coverage_kernel, material_stroke_samples_kernel,
+        paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,
     )
     if platform == 'darwin' and machine() == 'arm64':

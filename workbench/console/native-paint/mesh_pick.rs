@@ -113,3 +113,74 @@ pub unsafe extern "C" fn arachne_paint_face_components_v1(
     }
     true
 }
+
+#[repr(C)]
+pub struct Region {
+    face: usize,
+    groups: *const i64,
+    objects: *const i64,
+    faces: usize,
+    permitted: *const u8,
+    opacity: f32,
+    ink: f32,
+}
+
+fn fill_region<O: Copy + Into<i64>, const GROUPED: bool, const OBJECT_BOUND: bool>(
+    alpha: &mut [f32], value: &mut [f32], ids: &[i32], owners: &[O],
+    groups: &[i64], objects: &[i64], permitted: Option<&[u8]>, region: &Region,
+) {
+    let group = if GROUPED { groups[region.face] } else { 0 };
+    let object = if OBJECT_BOUND { objects[region.face] } else { 0 };
+    let remaining = 1.0 - region.opacity;
+    let ink = region.ink * region.opacity;
+    for &id in ids {
+        let index = id as usize;
+        let owner = owners[index].into() as usize;
+        let selected = if GROUPED {
+            groups.get(owner) == Some(&group) && (!OBJECT_BOUND || objects[owner] == object)
+        } else {
+            owner == region.face
+        };
+        if selected && permitted.is_none_or(|flags| flags[index] != 0) {
+            value[index] = value[index] * remaining + ink;
+            alpha[index] = alpha[index] * remaining + region.opacity;
+        }
+    }
+}
+
+/// Replay a uniform region fill in the authored order without materializing
+/// UV IDs or per-pixel opacity for the fill.
+///
+/// # Safety
+/// Alpha and value each have atlas_count disjoint slots. Owners has that
+/// many aligned signed integers. IDs has count valid nonnegative indices
+/// into the atlas. The optional permitted mask has atlas_count bytes.
+/// When groups is non-null, it and any non-null objects have faces entries
+/// and include the chosen face.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_apply_paint_region_v1(
+    alpha: *mut f32, value: *mut f32, atlas_count: usize, ids: *const i32, count: usize,
+    owners: *const c_void, wide: bool, region: &Region,
+) {
+    let (alpha, value, ids) = unsafe {
+        (from_raw_parts_mut(alpha, atlas_count), from_raw_parts_mut(value, atlas_count),
+         from_raw_parts(ids, count))
+    };
+    let permitted = (!region.permitted.is_null()).then(|| unsafe { from_raw_parts(region.permitted, atlas_count) });
+    let groups = (!region.groups.is_null()).then(|| unsafe { from_raw_parts(region.groups, region.faces) });
+    let objects = (!region.objects.is_null()).then(|| unsafe { from_raw_parts(region.objects, region.faces) });
+    macro_rules! fill {
+        ($owner:ty) => {{
+            let owners = unsafe { from_raw_parts(owners.cast::<$owner>(), atlas_count) };
+            match (groups, objects) {
+                (Some(groups), Some(objects)) => fill_region::<$owner, true, true>(
+                    alpha, value, ids, owners, groups, objects, permitted, region),
+                (Some(groups), None) => fill_region::<$owner, true, false>(
+                    alpha, value, ids, owners, groups, &[], permitted, region),
+                (None, _) => fill_region::<$owner, false, false>(
+                    alpha, value, ids, owners, &[], &[], permitted, region),
+            }
+        }};
+    }
+    if wide { fill!(i64) } else { fill!(i32) }
+}

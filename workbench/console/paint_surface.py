@@ -11,8 +11,9 @@ from pathlib import Path
 
 import numpy as np
 from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, paint_face_components_kernel,
-                          paint_face_pick_kernel, paint_selection_sampling_kernel, pixel_lower_bounds_kernel,
-                          pixel_union_kernel, projector_sample_kernels, projector_visibility_kernel)
+                          paint_face_pick_kernel, paint_region_kernel, paint_selection_sampling_kernel,
+                          pixel_lower_bounds_kernel, pixel_union_kernel, projector_sample_kernels,
+                          projector_visibility_kernel, spatial_coverage_kernel, spatial_stamp_bounds_kernel)
 from PIL import Image, ImageFilter
 
 
@@ -637,20 +638,27 @@ class Surface:
             return None
         return ids[valid][np.argmin(distance[valid]+(1-facing[valid])*.0005)]
 
-    def _region(self, stroke):
+    def _region_faces(self, stroke):
         point,normal = np.asarray(stroke['hit'],dtype=np.float32).reshape(2,3)
         face = self.hit_face(point,normal/np.linalg.norm(normal))
         if face is None or self.protected[face]:
-            return np.empty(0,dtype=np.int32),np.empty(0,dtype=np.float32)
+            return None
         region = stroke['region']
-        owners = self.owner[self.ids]
         if region=='triangle':
-            match = owners==face
-        elif region=='polygon':
-            match = (self.objects[owners]==self.objects[face])&(self.polygons[owners]==self.polygons[face])
-        else:
-            labels = face_components(self.edges_path,len(self.objects),region=='island')
-            match = labels[owners]==labels[face]
+            return face,None,None
+        if region=='polygon':
+            return face,self.polygons,self.objects
+        return face,face_components(self.edges_path,len(self.objects),region=='island'),None
+
+    def _region(self, stroke):
+        selection = self._region_faces(stroke)
+        if selection is None:
+            return np.empty(0,dtype=np.int32),np.empty(0,dtype=np.float32)
+        face,groups,objects = selection
+        owners = self.owner[self.ids]
+        match = owners==face if groups is None else groups[owners]==groups[face]
+        if objects is not None:
+            match &= objects[owners]==objects[face]
         ids = self.ids[match].astype(np.int32)
         return ids,np.full(len(ids),stroke['opacity'],dtype=np.float32)
 
@@ -684,6 +692,12 @@ class Surface:
             self.order = self.ids[np.argsort(self.xyz[self.ids,0])]
             self.x = self.xyz[self.order,0]
         stamps, weights = stroke['stamps'], {}
+        supported = (self.order.dtype==np.int32 and self.order.flags.carray and self.xyz.dtype==np.float32
+                     and self.xyz.shape==(len(self.allowed),3) and self.xyz.flags.carray)
+        bound = spatial_stamp_bounds_kernel() if supported else None
+        record = spatial_coverage_kernel() if key is None and supported else None
+        slots = order = maxima = None
+        written = 0
         if key is not None and self.brush_prefix is not None:
             previous, known_weights = self.brush_prefix
             count = len(previous[-1])
@@ -694,17 +708,30 @@ class Surface:
             hit_object = self.objects[hit]
             lo,hi = np.searchsorted(self.x,[point[0]-radius,point[0]+radius])
             ids = self.order[lo:hi]
-            offsets = self.xyz[ids]-point
-            in_box = (np.abs(offsets[:,1:])<radius).all(axis=1)
-            ids, offsets = ids[in_box], offsets[in_box]
+            if bound is None:
+                offsets = self.xyz[ids]-point
+                in_box = (np.abs(offsets[:,1:])<radius).all(axis=1)
+                ids, offsets = ids[in_box], offsets[in_box]
+            else:
+                ids, offsets = bound(self.xyz,ids,point,radius)
             distance = np.linalg.norm(offsets,axis=1)/radius
             keep = (distance<1)&(np.abs(offsets @ normal)<radius*.43)
             ids, distance = ids[keep], distance[keep]
             face = self.owner[ids]
             keep = (self.normals[face] @ normal > .25)&(self.objects[face]==hit_object)
             alpha = np.clip((1-distance[keep])/max(.001,1-stroke['hardness']),0,1)*(stroke['opacity']*pressure)
-            for i,a in zip(ids[keep],alpha):
-                weights[i] = max(weights.get(i,0),a)
+            selected = ids[keep]
+            if record is not None and len(selected):
+                if slots is None:
+                    slots = np.zeros(len(self.allowed),dtype=np.uint32)
+                    order = np.empty(len(self.allowed),dtype=np.int32)
+                    maxima = np.empty(len(self.allowed),dtype=np.float32)
+                written = record(slots,len(slots),order,maxima,written,selected,alpha,len(selected))
+            else:
+                for i,a in zip(selected,alpha):
+                    weights[i] = max(weights.get(i,0),a)
+        if slots is not None:
+            return order[:written].copy(), maxima[:written].copy()
         if key is not None:
             self.brush_prefix = key,weights
         return np.fromiter(weights.keys(),dtype=np.int32), np.fromiter(weights.values(),dtype=np.float32)
@@ -930,22 +957,39 @@ class Surface:
                     premult[target] += value[source]*contribution[:,None]
         return present,samples
 
-    def mask(self, strokes, sampler=None):
+    def mask(self, strokes, *, reference=None):
         if not strokes:
             return None
+        def source_for(stroke):
+            return self if reference is None else reference(stroke)
+        def sample(stroke, source):
+            ids, opacity = source.stroke(stroke)
+            if source is self:
+                return ids, opacity
+            keep = self.allowed[ids]
+            return ids[keep], opacity[keep]
+
         apply = apply_paint_channel_kernel()
         if any('region' in stroke or 'strokeBlock' in stroke for stroke in strokes):
             alpha = np.zeros(len(self.allowed),dtype=np.float32)
             value = np.zeros_like(alpha)
+            fill = paint_region_kernel()
             for stroke in iter_strokes(strokes):
-                ids,opacity = (sampler or self.stroke)(stroke)
+                source = source_for(stroke)
+                if fill is not None and 'region' in stroke:
+                    selection = source._region_faces(stroke)
+                    allowed = self.allowed if source is not self else None
+                    if selection is None or fill(alpha,value,source.ids,source.owner,allowed,selection,
+                                                 stroke['opacity'],stroke['value']):
+                        continue
+                ids,opacity = sample(stroke, source)
                 if apply is not None and apply(alpha,value[:,None],ids,opacity,stroke['value']):
                     continue
                 value[ids] = value[ids]*(1-opacity)+stroke['value']*opacity
                 alpha[ids] = alpha[ids]*(1-opacity)+opacity
             affected = np.flatnonzero(alpha).astype(np.int32)
             return affected,alpha[affected],value[affected]
-        samples = [(stroke,*(sampler or self.stroke)(stroke)) for stroke in strokes]
+        samples = [(stroke,*sample(stroke,source_for(stroke))) for stroke in strokes]
         affected = unique_paint_pixels([ids for _,ids,_ in samples],len(self.allowed))
         alpha = np.zeros(len(affected),dtype=np.float32)
         value = np.zeros_like(alpha)
