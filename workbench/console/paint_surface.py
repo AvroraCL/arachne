@@ -14,7 +14,7 @@ from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, pai
                           paint_face_pick_kernel, paint_region_kernel, paint_selection_sampling_kernel,
                           pixel_lower_bounds_kernel, pixel_union_kernel, projector_sample_kernels,
                           projector_visibility_kernel, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
-                          spatial_stamp_falloff_kernels)
+                          spatial_stamp_falloff_kernels, spatial_stamp_index_kernel)
 from PIL import Image, ImageFilter
 
 
@@ -689,12 +689,16 @@ class Surface:
             yield point-np.dot(point-a,plane)*plane,normal,hit,pressure
 
     def _stroke(self, stroke, key=None):
-        if self.order is None:
-            self.order = self.ids[np.argsort(self.xyz[self.ids,0])]
-            self.x = self.xyz[self.order,0]
-        stamps, weights = stroke['stamps'], {}
-        supported = (self.order.dtype==np.int32 and self.order.flags.carray and self.xyz.dtype==np.float32
+        supported = (self.ids.dtype==np.int32 and self.ids.flags.carray and self.xyz.dtype==np.float32
                      and self.xyz.shape==(len(self.allowed),3) and self.xyz.flags.carray)
+        if self.order is None:
+            index = spatial_stamp_index_kernel() if supported else None
+            if index is None:
+                self.order = self.ids[np.argsort(self.xyz[self.ids,0])]
+                self.x = self.xyz[self.order,0]
+            else:
+                self.order,self.x = index(self.xyz,self.ids)
+        stamps, weights = stroke['stamps'], {}
         bound = spatial_stamp_bounds_kernel() if supported else None
         integers = (np.int32,np.int64)
         falloff = spatial_stamp_falloff_kernels() if (

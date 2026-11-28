@@ -85,11 +85,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import numpy as np
-from paint_kernel import paint_region_kernel,spatial_coverage_kernel,spatial_stamp_bounds_kernel,spatial_stamp_falloff_kernels
+from paint_kernel import (paint_region_kernel,spatial_coverage_kernel,spatial_stamp_bounds_kernel,
+                          spatial_stamp_falloff_kernels,spatial_stamp_index_kernel)
 from paint_surface import Surface,face_components
 
 if any(kernel() is None for kernel in (paint_region_kernel,spatial_coverage_kernel,spatial_stamp_bounds_kernel,
-                                       spatial_stamp_falloff_kernels)):
+                                       spatial_stamp_falloff_kernels,spatial_stamp_index_kernel)):
     print('unbuilt')
     raise SystemExit(0)
 count=3600
@@ -99,6 +100,7 @@ triangle=np.array([[0,0,0],[1,0,0],[0,1,0]],np.float32)
 triangles=triangle[None]+np.arange(3,dtype=np.float32)[:,None,None]*np.array([2,0,0],np.float32)
 rng=np.random.default_rng(735)
 xyz=np.c_[rng.uniform(.02,.4,(count,2)),np.zeros(count)].astype(np.float32)
+xyz[:,0]=np.rint(xyz[:,0]*128)/128
 xyz[:,0]+=2*owners
 allowed=np.arange(count)%5!=0
 old_allowed=np.arange(count)%7!=0
@@ -121,18 +123,37 @@ with TemporaryDirectory() as folder:
     selected,_,_=current.mask([first],reference=source)
     np.testing.assert_array_equal(selected,np.flatnonzero(allowed&old_allowed&(owners!=2)))
     for changes in (strokes,[*strokes[:2],block]):
+        current.order=None
         with (patch('paint_surface.paint_region_kernel',return_value=None),
               patch('paint_surface.spatial_coverage_kernel',return_value=None),
               patch('paint_surface.spatial_stamp_bounds_kernel',return_value=None),
-              patch('paint_surface.spatial_stamp_falloff_kernels',return_value=None)):
+              patch('paint_surface.spatial_stamp_falloff_kernels',return_value=None),
+              patch('paint_surface.spatial_stamp_index_kernel',return_value=None)):
             expected=current.mask(changes,reference=source)
             brush_reference=current._stroke(brush)
+        current.order=None
         for actual,reference in zip(current.mask(changes,reference=source),expected):
             np.testing.assert_array_equal(actual,reference)
-        for actual,reference in zip(current._stroke(brush),brush_reference):
-            np.testing.assert_array_equal(actual,reference)
+        ids,values=current._stroke(brush)
+        old_ids,old_values=brush_reference
+        order,old_order=np.argsort(ids),np.argsort(old_ids)
+        np.testing.assert_array_equal(ids[order],old_ids[old_order])
+        np.testing.assert_array_equal(values[order],old_values[old_order])
         assert len(brush_reference[0])>500
     face_components.cache_clear()
+
+# A tiled atlas has many identical X positions. Tie ordering is stable by
+# ID and neither signed zeros nor NaNs change the search windows.
+index=spatial_stamp_index_kernel()
+atlas=np.zeros((4099,3),np.float32)
+atlas[:,0]=rng.choice(np.array([-np.inf,-.5,-.0,0.,.1875,.2,.5,np.inf,np.nan],np.float32),len(atlas))
+selection=rng.permutation(len(atlas)).astype(np.int32)[::2].copy()
+order,x=index(atlas,selection)
+expected=selection[np.lexsort((selection,atlas[selection,0]))]
+np.testing.assert_array_equal(order,expected)
+np.testing.assert_array_equal(x,atlas[expected,0])
+probes=np.array([-np.inf,-.5,-.0,.1875,np.nextafter(np.float32(.1875),np.float32(1)),np.inf,np.nan],np.float32)
+np.testing.assert_array_equal(np.searchsorted(x,probes),np.searchsorted(atlas[expected,0],probes))
 
 # The depth, radius and facing limits are strict, including one-ULP neighbours.
 clip,falloff=spatial_stamp_falloff_kernels()
