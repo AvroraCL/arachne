@@ -16,7 +16,10 @@ import numpy as np
 from PIL import Image
 
 from paint_surface import Surface, registered_surface
-from paint_kernel import material_document_sampler, material_mask_blend_kernel, material_mix_kernel, material_preview_kernel
+from paint_kernel import (
+    material_document_sampler, material_mask_blend_kernel, material_mask_geometry_kernel,
+    material_mask_levels_kernel, material_mix_kernel, material_preview_kernel,
+)
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
 from paint_mask_generators import preview_generator, smooth
 from material_graph import MaterialGraph, MaterialImages, PreviewImages
@@ -272,6 +275,8 @@ def mask_effects(coverage, effects, generated, surface, ids, read_anchor=None):
         return np.zeros_like(coverage) if generated else coverage
     previous = coverage[eligible]
     native = material_mask_blend_kernel()
+    levels = material_mask_levels_kernel()
+    geometry = material_mask_geometry_kernel()
     for effect in effects:
         kind = effect['kind']
         if kind=='invert':
@@ -280,19 +285,27 @@ def mask_effects(coverage, effects, generated, surface, ids, read_anchor=None):
             value = read_anchor(effect, selected)
         elif kind=='levels':
             black,white = effect['black'],effect['white']
-            value = np.clip((previous-black)/(white-black),0,1)**(1/effect['gamma'])
+            span, power = white-black, 1/effect['gamma']
+            value = levels(previous,black,span,power) if levels is not None else None
+            if value is None:
+                value = np.clip((previous-black)/span,0,1)**power
         elif kind in ('edgeWear','surfaceNoise'):
             value = preview_generator(surface, selected, effect)
         else:
             axis = 'xyz'.index(effect['axis'][-1])
+            reverse = effect['axis'].startswith('-')
+            center, feather = effect['center'], effect['feather']
             if kind=='height':
                 low, high = surface.low[axis], surface.high[axis]
-                value = (surface.xyz[selected,axis]-low)/max(1e-6,high-low)
+                span = max(1e-6,high-low)
+                source, owners = surface.xyz, None
             else:
-                value = (surface.normals[surface.owner[selected],axis]+1)*.5
-            if effect['axis'].startswith('-'):
-                value = 1-value
-            value = smooth((value-effect['center'])/effect['feather']+.5)
+                low, span = 0, 1
+                source, owners = surface.normals, surface.owner
+            value = geometry(source,owners,selected,axis,reverse,low,span,center,feather) if geometry is not None else None
+            if value is None:
+                value = (source[selected,axis]-low)/span if owners is None else (source[owners[selected],axis]+1)*.5
+                value = smooth(((1-value if reverse else value)-center)/feather+.5)
         mode, opacity = effect.get('blend'), effect['opacity']
         combined = native(previous,value,mode,opacity) if native is not None else None
         if combined is None:

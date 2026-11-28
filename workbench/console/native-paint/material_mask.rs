@@ -113,6 +113,75 @@ pub unsafe extern "C" fn arachne_material_mask_blend_v1(
     }
 }
 
+/// Remap a coverage tile through its black point, white point and gamma.
+///
+/// # Safety
+/// Coverage describes count readable f32/f64 values. Output has count
+/// aligned writable values of the same precision, disjoint from coverage.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_material_mask_levels_v1(
+    coverage: &GraphSamples, count: usize, black: f64, span: f64, power: f64, output: *mut c_void,
+) {
+    macro_rules! levels {
+        ($kind:ty) => {{
+            let output = unsafe { from_raw_parts_mut(output.cast::<MaybeUninit<$kind>>(), count) };
+            let (black, span, power) = (black as $kind, span as $kind, power as $kind);
+            for (row, result) in output.iter_mut().enumerate() {
+                let sample = unsafe { coverage.sample::<$kind>(row, 0) };
+                let linear = ((sample - black) / span).clamp(0.0, 1.0);
+                // Match NumPy's scalar-exponent shortcuts before its general power path.
+                let value = match power {
+                    0.5 => linear.sqrt(),
+                    1.0 => linear,
+                    2.0 => linear * linear,
+                    _ => linear.powf(power),
+                };
+                result.write(value);
+            }
+        }};
+    }
+    if coverage.kind == 0 { levels!(f32) } else { levels!(f64) }
+}
+
+unsafe fn read_owner(owners: *const c_void, wide: bool, index: usize) -> usize {
+    let value = unsafe {
+        if wide { *owners.cast::<i64>().add(index) }
+        else { i64::from(*owners.cast::<i32>().add(index)) }
+    };
+    value as usize
+}
+
+/// Sample height or facing and evaluate the authored transition in one pass.
+///
+/// # Safety
+/// Source describes source_count f32 triples. If present, owners describes
+/// atlas_count i32/i64 entries. Otherwise atlas_count equals source_count.
+/// IDs and disjoint output each have count entries, and axis is in [0, 2].
+#[no_mangle]
+pub unsafe extern "C" fn arachne_material_mask_geometry_v1(
+    source: &GraphSamples, source_count: usize, owners: *const c_void, wide: bool, atlas_count: usize,
+    ids: *const isize, count: usize, axis: u8, reverse: bool, low: f32, span: f32,
+    center: f32, feather: f32, output: *mut MaybeUninit<f32>,
+) -> bool {
+    let (ids, output) = unsafe { (from_raw_parts(ids, count), from_raw_parts_mut(output, count)) };
+    let facing = !owners.is_null();
+    for (&id, result) in ids.iter().zip(output) {
+        let id = id as usize;
+        if id >= atlas_count {
+            return false;
+        }
+        let row = if facing { unsafe { read_owner(owners, wide, id) } } else { id };
+        if row >= source_count {
+            return false;
+        }
+        let sample = unsafe { source.sample::<f32>(row, usize::from(axis)) };
+        let value = if facing { (sample + 1.0) * 0.5 } else { (sample - low) / span };
+        let value = if reverse { 1.0 - value } else { value };
+        result.write(smooth((value - center) / feather + 0.5));
+    }
+    true
+}
+
 fn hash_cell(x: u32, y: u32, z: u32, seed: u32) -> f32 {
     let hash = x.wrapping_mul(374761393)
         ^ y.wrapping_mul(668265263)
@@ -327,10 +396,7 @@ pub unsafe extern "C" fn arachne_material_edge_wear_v1(
         if index >= point_count {
             return false;
         }
-        let owner = unsafe {
-            if owners_wide { *owners.cast::<i64>().add(index) }
-            else { i64::from(*owners.cast::<i32>().add(index)) }
-        } as usize;
+        let owner = unsafe { read_owner(owners, owners_wide, index) };
         let (Some(triangle), Some(angles)) = (triangles.get(owner), angles.get(owner)) else {
             return false;
         };

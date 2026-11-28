@@ -8,7 +8,8 @@ test('mask blending interpolates in grayscale and post-effect paint cannot revea
 from types import SimpleNamespace
 from unittest.mock import patch
 from paint_worker import blend_mask_value, mask_effects, mask_coverage
-from paint_kernel import material_mask_blend_kernel
+from paint_kernel import material_mask_blend_kernel,material_mask_geometry_kernel,material_mask_levels_kernel
+from paint_mask_generators import smooth
 import json
 import numpy as np
 
@@ -60,6 +61,37 @@ if native is not None:
             np.testing.assert_array_equal(actual,reference,err_msg=mode)
             np.testing.assert_array_equal(np.signbit(actual[actual==0]),np.signbit(reference[reference==0]),
                                           err_msg=mode)
+
+levels=material_mask_levels_kernel()
+geometry=material_mask_geometry_kernel()
+if levels is not None and geometry is not None:
+    rng=np.random.default_rng(81)
+    for dtype in (np.float32,np.float64):
+        cutoffs=np.array([0.,.15,.85,1.],dtype=dtype)
+        values=np.r_[cutoffs,np.nextafter(cutoffs,-np.inf),np.nextafter(cutoffs,np.inf),
+                     rng.uniform(-.2,1.2,8193).astype(dtype)][::-1]
+        for gamma in (0.1,.35,.5,.73,1.,1.35,2.,2.4,5.):
+            span,power=.85-.15,1/gamma
+            reference=np.clip((values-.15)/span,0,1)**power
+            actual=levels(values,.15,span,power)
+            assert actual.dtype==reference.dtype
+            np.testing.assert_array_equal(actual,reference,err_msg=(dtype,gamma))
+    points=rng.uniform(-1,1,(4400,6)).astype(np.float32)[:,::-2]
+    normals=rng.uniform(-1,1,(17,6)).astype(np.float32)[::-1,::2]
+    ids=rng.permutation(len(points))[::-2]
+    for dtype in (np.int32,np.int64):
+        owners=rng.integers(len(normals),size=len(points),dtype=dtype)
+        for axis in (0,1,2):
+            for reverse in (False,True):
+                for source,lookup in ((points,None),(normals,owners)):
+                    low,high=map(np.float32,(-.4,.8))
+                    span=high-low
+                    field=(source[ids,axis]-low)/span if lookup is None else (source[lookup[ids],axis]+1)*.5
+                    if reverse:
+                        field=1-field
+                    reference=smooth((field-.47)/.39+.5)
+                    actual=geometry(source,lookup,ids,axis,reverse,low,span,.47,.39)
+                    np.testing.assert_array_equal(actual,reference,err_msg=(dtype,axis,reverse))
 print(json.dumps(dict(curves=curves,before=rounded(before),after=rounded(after))))
 `;
   const result=JSON.parse(execFileSync(pythonExecutable(),['-B','-X','utf8','-c',script],
