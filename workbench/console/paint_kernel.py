@@ -823,6 +823,36 @@ def material_texture_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_ramp_kernel():
+    from ctypes import c_bool, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_ramp_v1',None)
+    if solve is None:
+        return None
+    rgb = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    solve.argtypes = [c_void_p,c_size_t,c_bool,c_void_p,c_size_t,rgb,c_void_p,c_bool]
+    solve.restype = None
+    # Match the installed NumPy build's multiply-add rounding for stop
+    # interpolation. This midpoint separates the fused and unfused results.
+    fused = np.interp(.193,[0.0,.91],[.25,.75]) != (.75-.25)/.91*.193+.25
+
+    def ramp(factor,positions,colors):
+        factor = np.asarray(factor)
+        if factor.ndim>1 or factor.dtype not in (np.float32,np.float64):
+            return None
+        scalar = factor.ndim==0
+        factor = np.require(factor,requirements=('C','A')).reshape(-1)
+        output_dtype = np.float64 if positions is not None else factor.dtype
+        result = np.empty((len(factor),3),output_dtype)
+        solve(factor.ctypes.data,len(factor),factor.dtype==np.float64,
+              None if positions is None else positions.ctypes.data,len(colors),colors,result.ctypes.data,fused)
+        return result[0] if scalar else result
+
+    return ramp
+
+
+@lru_cache(maxsize=1)
 def material_noise_kernel():
     from ctypes import c_double, c_size_t
     import numpy as np
@@ -1332,7 +1362,8 @@ def require_native_paint():
         transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
-        material_document_sampler, material_noise_kernel, fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
+        material_document_sampler, material_noise_kernel, material_ramp_kernel,
+        fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,
     )

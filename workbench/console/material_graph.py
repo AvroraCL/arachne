@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image
 from image_color_spaces import convert_image, decode, gray16_to_working_bytes, profile_bytes, png_source_space
 from material_noise import uv_noise
+from paint_kernel import material_ramp_kernel
 
 
 def uv_wave(uv, scale, phase, pattern, profile):
@@ -128,12 +129,13 @@ class MaterialGraph:
                 space = node['params'].get('colorSpace','srgb')
                 profile = None if space in ('srgb','linear') else space
                 self.images[node['id']] = cache.load(asset,profile=profile)
-            elif node['type'] == 'ramp' and node['params'].get('stops'):
+            elif node['type'] == 'ramp':
                 p = node['params']
-                positions = [0, *(stop['position'] for stop in p['stops']), 1]
-                colors = [p['low'], *(stop['color'] for stop in p['stops']), p['high']]
+                stops = p.get('stops',())
+                positions = np.array([0,*(stop['position'] for stop in stops),1],np.float64) if stops else None
+                colors = [p['low'],*(stop['color'] for stop in stops),p['high']]
                 linear = decode(np.array([list(bytes.fromhex(c[1:])) for c in colors],dtype=np.float32)/255)
-                self.ramps[node['id']] = np.array(positions), linear
+                self.ramps[node['id']] = positions,linear
 
     def evaluate(self, paint, indices, width, height, uv=None):
         if not self.plan:
@@ -211,14 +213,18 @@ class MaterialGraph:
                     value = {'add':np.add, 'subtract':np.subtract, 'multiply':np.multiply, 'minimum':np.minimum, 'maximum':np.maximum}[operation](a, b)
                 out = dict(value=value)
             elif kind == 'ramp':
-                factor = np.clip(get('value', p['value']), 0, 1)
-                if node['id'] in self.ramps:
-                    positions, colors = self.ramps[node['id']]
-                    value = np.stack([np.interp(factor,positions,channel) for channel in colors.T],axis=-1)
-                else:
-                    if np.ndim(factor):
-                        factor = factor[:, None]
-                    value = rgb(p['low']) * (1-factor) + rgb(p['high']) * factor
+                factor = get('value', p['value'])
+                positions,colors = self.ramps[node['id']]
+                native = material_ramp_kernel()
+                value = native(factor,positions,colors) if native is not None else None
+                if value is None:
+                    factor = np.clip(factor,0,1)
+                    if positions is not None:
+                        value = np.stack([np.interp(factor,positions,channel) for channel in colors.T],axis=-1)
+                    else:
+                        if np.ndim(factor):
+                            factor = factor[:,None]
+                        value = colors[0]*(1-factor)+colors[1]*factor
                 out = dict(color=value)
             elif kind == 'pbr':
                 surface = np.empty_like(paint)

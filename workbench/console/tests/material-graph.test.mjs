@@ -290,6 +290,39 @@ np.testing.assert_array_equal(out[:,:3],expected)
   assert.equal(run.status,0,run.stderr);
 });
 
+test('Rust material ramps preserve two-color precision, stop boundaries and nonfinite factors',t=>{
+  const run=spawnSync(pythonExecutable(),['-B','-c',`
+import numpy as np
+from paint_kernel import material_ramp_kernel
+
+ramp=material_ramp_kernel()
+if ramp is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(725)
+for dtype in (np.float32,np.float64):
+    for stops in (None,np.array([0,.07,.25,.375,.891,1]),np.array([0,2e-310,.4,1]),np.r_[0,np.sort(rng.random(27)),1]):
+        colors=rng.random((2 if stops is None else len(stops),3),dtype=np.float32)
+        knots=np.array([0,1],dtype=dtype) if stops is None else stops.astype(dtype)
+        edges=np.concatenate([knots,np.nextafter(knots,-np.inf),np.nextafter(knots,np.inf)])
+        batch=np.concatenate([edges,np.array([-np.inf,np.inf,np.nan],dtype=dtype),rng.uniform(-.2,1.2,5100).astype(dtype)])[::-1]
+        for factors in (batch,batch[:0],dtype(.327),dtype(np.nan),dtype(0),dtype(1)):
+            clipped=np.clip(factors,0,1)
+            if stops is None:
+                if np.ndim(clipped):clipped=clipped[:,None]
+                expected=colors[0]*(1-clipped)+colors[1]*clipped
+            else:
+                expected=np.stack([np.interp(clipped,stops,channel) for channel in colors.T],axis=-1)
+            actual=ramp(factors,stops,colors)
+            assert actual.dtype==expected.dtype
+            np.testing.assert_array_equal(actual,expected,err_msg=(dtype,stops))
+print('native')
+`],{cwd:new URL('../',import.meta.url),encoding:'utf8'});
+  assert.equal(run.status,0,run.stderr);
+  if(run.stdout.trim()==='unbuilt')t.skip('build the native paint kernel for material ramp checks');
+  else assert.equal(run.stdout.trim(),'native');
+});
+
 test('normalized 2D noise agrees with Cycles samples and remains invariant to tile boundaries',()=>{
   const graph=defaultMaterialGraph(),noise=makeNode('noise',0,0,'texture');
   graph.nodes.push(noise);
