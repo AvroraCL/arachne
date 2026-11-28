@@ -823,6 +823,44 @@ def material_texture_kernel():
 
 
 @lru_cache(maxsize=1)
+def fill_plane_kernel():
+    from ctypes import c_bool, c_size_t, c_uint8, c_void_p
+    import numpy as np
+
+    library = native_paint_library()
+    accumulate = getattr(library,'arachne_accumulate_fill_plane_v1',None)
+    finish = getattr(library,'arachne_finish_fill_plane_v1',None)
+    if accumulate is None or finish is None:
+        return None
+    values = np.ctypeslib.ndpointer(dtype=np.float32,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    ids = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    accumulate.argtypes = [values,c_size_t,c_size_t,ids,c_size_t,*([c_void_p]*7),c_size_t,c_uint8]
+    accumulate.restype = None
+    finish.argtypes = [values,c_void_p,c_size_t,c_size_t,c_bool]
+    finish.restype = None
+
+    def add(target,indices,weight,field,alpha,coverage,axis,sign,tangent,bitangent):
+        channels = 1 if target.ndim==1 else 3
+        if field.shape!=(len(indices),)+target.shape[1:]:
+            return False
+        inputs = (weight,field,alpha,tangent,bitangent)
+        if any(item is not None and item.dtype not in (np.float32,np.float64) for item in inputs):
+            return False
+        contiguous = [None if item is None else np.require(item,requirements=('C','A')) for item in inputs]
+        pointers = [None if item is None else item.ctypes.data for item in contiguous]
+        precision = sum(1<<i for i,item in enumerate(contiguous) if item is not None and item.itemsize==8)
+        accumulate(target,len(target),channels,indices,len(indices),*pointers[:3],
+                   None if coverage is None else coverage.ctypes.data,
+                   None if sign is None else sign.ctypes.data,*pointers[3:],axis,precision)
+        return True
+
+    def finalize(target,coverage,normal):
+        finish(target,None if coverage is None else coverage.ctypes.data,len(target),1 if target.ndim==1 else 3,normal)
+
+    return add,finalize
+
+
+@lru_cache(maxsize=1)
 def material_document_sampler():
     from ctypes import c_bool, c_size_t, c_ssize_t, c_uint8, c_void_p
     import numpy as np
@@ -1168,7 +1206,7 @@ def require_native_paint():
         transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
-        material_document_sampler,
+        material_document_sampler, fill_plane_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,
     )

@@ -5,6 +5,7 @@ import numpy as np
 
 from model_glb import Model, normalize
 from paint_channels import RGB
+from paint_kernel import fill_plane_kernel
 
 
 def native_face_uv(surface, source):
@@ -88,6 +89,7 @@ def projected_channels(surface, geometry, ids, settings, channels, read_plane):
         bitangent = np.cross(n,t)*handed[faces,None]
     values = {key:np.zeros((len(ids),3) if key in RGB else len(ids),np.float32) for key in channels}
     alphas = {}
+    accumulate, finalize = fill_plane_kernel() or (None,None)
     for axis in range(3):
         indices = np.flatnonzero(weights[:,axis]>0)
         if not len(indices):
@@ -99,15 +101,23 @@ def projected_channels(surface, geometry, ids, settings, channels, read_plane):
         samples = read_plane(indices,u,v)
         weight = weights[indices,axis]
         for key,field in samples.items():
-            strength = weight
+            alpha = coverage = None
             if isinstance(field,tuple):
                 field,alpha = field
-                strength = weight*alpha
                 if key not in alphas:
                     alphas[key] = np.zeros(len(ids),np.float32)
-                alphas[key][indices] += strength
+                coverage = alphas[key]
+            normal_map = key=='normal'
+            if accumulate is not None and accumulate(values[key],indices,weight,field,alpha,coverage,axis,
+                                                       sign if normal_map else None,t if normal_map else None,
+                                                       bitangent if normal_map else None):
+                continue
+            strength = weight
+            if alpha is not None:
+                strength = weight*alpha
+                coverage[indices] += strength
             field = field.astype(np.float32,copy=False)
-            if key=='normal':
+            if normal_map:
                 # Plane slopes expressed in the original UV tangent basis. A flat
                 # tangent normal stays flat even on angled or mirrored UV islands.
                 x,y,z = (field*2-1).T
@@ -115,11 +125,15 @@ def projected_channels(surface, geometry, ids, settings, channels, read_plane):
                 field = np.column_stack((x*t[indices,a]+y*t[indices,b],
                                          x*bitangent[indices,a]+y*bitangent[indices,b],z))
             values[key][indices] += field*(strength[:,None] if key in RGB else strength)
-    for key,alpha in alphas.items():
-        divisor = alpha[:,None] if key in RGB else alpha
-        np.divide(values[key],divisor,out=values[key],where=divisor>0)
-    if 'normal' in channels:
-        values['normal'] = normalize(values['normal'])*.5+.5
+    if finalize is not None:
+        for key in alphas.keys() | ({'normal'} if 'normal' in channels else set()):
+            finalize(values[key],alphas.get(key),key=='normal')
+    else:
+        for key,alpha in alphas.items():
+            divisor = alpha[:,None] if key in RGB else alpha
+            np.divide(values[key],divisor,out=values[key],where=divisor>0)
+        if 'normal' in channels:
+            values['normal'] = normalize(values['normal'])*.5+.5
     return values,alphas
 
 

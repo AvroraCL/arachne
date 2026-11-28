@@ -115,6 +115,50 @@ print('native')
   else if(result!=='native')throw Error(result);
 });
 
+test('native triplanar accumulation preserves signed tangent slopes and alpha rounding',t=>{
+  const result=execFileSync(pythonExecutable(),['-B','-c',`
+from types import SimpleNamespace
+from unittest.mock import patch
+import numpy as np
+from fill_projection import projected_channels
+from paint_kernel import fill_plane_kernel
+
+if fill_plane_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(94)
+for dtype in (np.float32,np.float64):
+    triangles=np.array([[[0,0,0],[1,0,0],[0,1,0]]]*3,dtype=dtype)
+    points=rng.random((1003,3),dtype=np.float32).astype(dtype)
+    points[:,2]=0
+    shading=rng.uniform(-1,1,(3,3,3)).astype(dtype)
+    s=SimpleNamespace(owner=np.arange(len(points))%3,xyz=points,target_triangles=triangles,
+                      low=np.zeros(3,dtype),high=np.ones(3,dtype))
+    gradients=np.array([[[1,0,0],[0,1,0]]]*3,dtype=dtype)
+    tangents=np.array([[1,0,0],[0,1,0],[-1,0,0]],dtype=dtype)
+    geometry=shading,gradients,tangents,np.array([1,-1,1],np.float32)
+    for sample_dtype in (np.float32,np.float64):
+        def read(index,u,v):
+            mix=(u*v)%1
+            rgba=np.stack((u%1,v%1,mix),axis=1).astype(sample_dtype)
+            alpha=np.where(index%5==0,0,v%1).astype(sample_dtype)
+            return dict(color=(rgba,alpha),normal=(rgba,alpha[::-1]),roughness=mix.astype(sample_dtype))
+        for blend in (0,.35,1):
+            settings=dict(scale=1.2,rotation=[22,-16,35],blend=blend)
+            args=(s,geometry,np.arange(len(points)),settings,['color','roughness','normal'],read)
+            with patch('fill_projection.fill_plane_kernel',return_value=None):
+                expected=projected_channels(*args)
+            actual=projected_channels(*args)
+            for result,reference in zip(actual,expected):
+                assert result.keys()==reference.keys()
+                for key in result:
+                    np.testing.assert_array_equal(result[key],reference[key],err_msg=(dtype,sample_dtype,blend,key))
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+  if(result==='unbuilt')t.skip('build the native paint kernel for triplanar accumulation checks');
+  else if(result!=='native')throw Error(result);
+});
+
 test('UV gutter copies complete texels and never writes protected, overlapping or occupied atlas cells',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 from fill_projection import extend_uv_gutter
