@@ -106,9 +106,9 @@ pub unsafe extern "C" fn arachne_material_mix_v1(
     }
 }
 
-fn pack<const NORMALIZE_NORMALS: bool>(
+fn pack<const NORMALIZE_NORMALS: bool, const STRIDE: usize>(
     source: &[[f32; WIDTH]],
-    output: &mut [MaybeUninit<[u8; WIDTH]>],
+    output: &mut [MaybeUninit<[u8; STRIDE]>],
     codes: &[u8; BUCKETS + 1],
     boundaries: &[f32; 256],
 ) {
@@ -117,45 +117,108 @@ fn pack<const NORMALIZE_NORMALS: bool>(
     for (&[r, g, b, metallic, roughness, nx, ny, nz, height, er, eg, eb, alpha, ao], destination)
         in source.iter().zip(output)
     {
-        let normal = [nx, ny, nz];
-        let [nx, ny, nz] = if NORMALIZE_NORMALS {
-            normal32(normal.map(|c| c * 2.0 - 1.0)).map(|c| c as f32)
-        } else {
-            normal
-        };
-        destination.write([
-            srgb(r), srgb(g), srgb(b), linear(metallic), linear(roughness),
-            linear(nx), linear(ny), linear(nz), linear(height),
-            srgb(er), srgb(eg), srgb(eb), linear(alpha), linear(ao),
-        ]);
+        let mut pixel = [0; STRIDE];
+        pixel[..5].copy_from_slice(&[srgb(r), srgb(g), srgb(b), linear(metallic), linear(roughness)]);
+        if STRIDE != 6 {
+            let normal = [nx, ny, nz];
+            let [nx, ny, nz] = if NORMALIZE_NORMALS {
+                normal32(normal.map(|c| c * 2.0 - 1.0)).map(|c| c as f32)
+            } else {
+                normal
+            };
+            let start = STRIDE - 9;
+            pixel[start..].copy_from_slice(&[
+                linear(nx), linear(ny), linear(nz), linear(height),
+                srgb(er), srgb(eg), srgb(eb), linear(alpha), linear(ao),
+            ]);
+        }
+        destination.write(pixel);
     }
 }
 
 /// Pack all PBR channels directly into the preview or bake byte buffer.
 /// The graph's paint inputs retain the tangent components as authored.
 /// # Safety
-/// Input and output each have count interleaved 14-component pixels and
-/// do not overlap. The lookup tables follow the sRGB encoder's contract.
+/// Input has count 14-component pixels. Output has count pixels of stride
+/// 6, 14, or 15, and does not overlap the input. The lookup tables follow
+/// the sRGB encoder's contract.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_pack_material_v1(
+pub unsafe extern "C" fn arachne_pack_material_v2(
     input: *const [f32; WIDTH],
-    output: *mut [u8; WIDTH],
+    output: *mut u8,
     count: usize,
+    stride: usize,
     codes: *const [u8; BUCKETS + 1],
     boundaries: *const [f32; 256],
     normalize_normals: bool,
 ) {
-    let (input, output, codes, boundaries) = unsafe {
-        (
-            from_raw_parts(input, count),
-            from_raw_parts_mut(output.cast::<MaybeUninit<[u8; WIDTH]>>(), count),
-            &*codes,
-            &*boundaries,
-        )
+    let (input, codes, boundaries) = unsafe { (from_raw_parts(input, count), &*codes, &*boundaries) };
+    unsafe fn write<const NORMALIZE: bool, const STRIDE: usize>(
+        input: &[[f32; WIDTH]], output: *mut u8, codes: &[u8; BUCKETS + 1], boundaries: &[f32; 256],
+    ) {
+        let output = unsafe { from_raw_parts_mut(output.cast::<MaybeUninit<[u8; STRIDE]>>(), input.len()) };
+        pack::<NORMALIZE, STRIDE>(input, output, codes, boundaries);
+    }
+    unsafe {
+        match (stride, normalize_normals) {
+            (6, _) => write::<false, 6>(input, output, codes, boundaries),
+            (14, false) => write::<false, 14>(input, output, codes, boundaries),
+            (14, true) => write::<true, 14>(input, output, codes, boundaries),
+            (15, false) => write::<false, 15>(input, output, codes, boundaries),
+            (15, true) => write::<true, 15>(input, output, codes, boundaries),
+            _ => unreachable!(),
+        }
+    }
+}
+
+fn finish_live<const STRIDE: usize>(
+    pixels: &mut [[u8; STRIDE]], width: usize, height: usize,
+    protected: &[u8], conflict: &[u8], written: &[u8], eligible: Option<&[u8]>,
+) {
+    let flags = |row: &mut [[u8; STRIDE]], y: usize| {
+        let first = y * width;
+        for (i, pixel) in row.iter_mut().enumerate() {
+            let at = first + i;
+            let status = if written[at] != 0 { 3 } else if conflict[at] != 0 { 2 }
+                else { (protected[at] != 0) as u8 };
+            let guide = eligible.is_some_and(|eligible| eligible[at] != 0);
+            pixel[5] = status | ((guide as u8) << 2);
+        }
     };
-    if normalize_normals {
-        pack::<true>(input, output, codes, boundaries);
+    // Gutter padding propagates PBR texels, while diagnostics always refer to
+    // their original atlas cells. Fill them here and flip the rows for HTTP.
+    let half = height / 2;
+    let (lower, upper) = pixels.split_at_mut(half * width);
+    let mut upper = upper.rchunks_exact_mut(width);
+    for (y, (a, b)) in lower.chunks_exact_mut(width).zip(&mut upper).enumerate() {
+        flags(a, y);
+        flags(b, height - y - 1);
+        a.swap_with_slice(b);
+    }
+    if let Some(center) = upper.next() {
+        flags(center, half);
+    }
+}
+
+/// # Safety
+/// Pixels contain width * height initialized records of stride 6 or 15
+/// and do not overlap the input masks. Every mask covers width * height
+/// Boolean bytes. A null eligible pointer omits the UV guide.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_finish_material_preview_v1(
+    pixels: *mut u8, width: usize, height: usize, stride: usize,
+    protected: *const u8, conflict: *const u8, written: *const u8, eligible: *const u8,
+) {
+    let count = width * height;
+    let (protected, conflict, written, eligible) = unsafe {
+        (from_raw_parts(protected, count), from_raw_parts(conflict, count),
+         from_raw_parts(written, count), (!eligible.is_null()).then(|| from_raw_parts(eligible, count)))
+    };
+    if stride == 6 {
+        let pixels = unsafe { from_raw_parts_mut(pixels.cast::<[u8; 6]>(), count) };
+        finish_live(pixels, width, height, protected, conflict, written, eligible);
     } else {
-        pack::<false>(input, output, codes, boundaries);
+        let pixels = unsafe { from_raw_parts_mut(pixels.cast::<[u8; 15]>(), count) };
+        finish_live(pixels, width, height, protected, conflict, written, eligible);
     }
 }

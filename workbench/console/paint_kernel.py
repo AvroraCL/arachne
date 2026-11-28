@@ -471,25 +471,51 @@ def material_pixels_kernel():
     from ctypes import c_bool, c_size_t
     import numpy as np
 
-    solve = getattr(native_paint_library(), 'arachne_pack_material_v1', None)
+    solve = getattr(native_paint_library(), 'arachne_pack_material_v2', None)
     if solve is None:
         return None
     pixels = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
     output = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     table = np.ctypeslib.ndpointer(dtype=np.uint8,shape=(4097,),flags=('C_CONTIGUOUS','ALIGNED'))
     edges = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
-    solve.argtypes = [pixels,output,c_size_t,table,edges,c_bool]
+    solve.argtypes = [pixels,output,c_size_t,c_size_t,table,edges,c_bool]
     solve.restype = None
     codes,boundaries = srgb_quantization()
 
     def pack(source,destination,normalize_normals):
         if (source.dtype!=np.float32 or source.shape[1:]!=(14,) or not source.flags.c_contiguous
-                or destination.shape!=source.shape):
+                or len(destination)!=len(source) or destination.shape[1:] not in ((6,),(14,),(15,))):
             return False
-        solve(source,destination,len(source),codes,boundaries,normalize_normals)
+        solve(source,destination,len(source),destination.shape[1],codes,boundaries,normalize_normals)
         return True
 
     return pack
+
+
+@lru_cache(maxsize=1)
+def material_preview_kernel():
+    from ctypes import c_size_t, c_void_p
+    import numpy as np
+
+    finish = getattr(native_paint_library(), 'arachne_finish_material_preview_v1', None)
+    if finish is None:
+        return None
+    data = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    mask = np.ctypeslib.ndpointer(dtype=np.bool_,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    finish.argtypes = [data,c_size_t,c_size_t,c_size_t,mask,mask,mask,c_void_p]
+    finish.restype = None
+
+    def preview(pixels,shape,protected,conflict,written,eligible):
+        height,width = shape
+        count,stride = pixels.shape
+        masks = (protected,conflict,written) if eligible is None else (protected,conflict,written,eligible)
+        if stride not in (6,15) or width<1 or height<1 or count!=width*height or any(m.shape!=(count,) for m in masks):
+            raise ValueError('材质预览缓冲区尺寸不匹配')
+        guide = None if eligible is None else np.require(eligible,np.bool_,('C','A'))
+        finish(pixels,width,height,stride,protected,conflict,written,None if guide is None else guide.ctypes.data)
+        return memoryview(pixels).cast('B')
+
+    return preview
 
 
 @lru_cache(maxsize=1)
@@ -1062,7 +1088,7 @@ def require_native_paint():
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
-        transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_pixels_kernel,
+        transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,

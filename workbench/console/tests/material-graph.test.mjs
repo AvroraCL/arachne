@@ -91,6 +91,46 @@ print('native')
   else assert.equal(result.stdout.trim(),'native');
 });
 
+test('live material packets preserve UV flags and row order in both wire formats',t=>{
+  const result=spawnSync(pythonExecutable(),['-B','-c',`
+import numpy as np
+from paint_channels import write_material_pixels
+from paint_kernel import material_pixels_kernel,material_preview_kernel
+from paint_worker import diagnostic_codes
+
+finish=material_preview_kernel()
+if finish is None or material_pixels_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(91)
+for height,width in ((1,6),(3,7),(4,5)):
+    count=height*width
+    source=rng.random((count,14),dtype=np.float32)
+    unframed=np.empty((count,14),np.uint8)
+    write_material_pixels(source,unframed,normalize=True)
+    references=unframed.reshape(height,width,14)[::-1]
+    bits=np.arange(count)
+    protected,conflict,written,eligible=(bits & n != 0 for n in (1,2,4,8))
+    for stride in (6,15):
+        for guide in (False,True):
+            output=np.empty((count,stride),np.uint8)
+            write_material_pixels(source,output,normalize=True)
+            flags=diagnostic_codes(protected,conflict,written)
+            if guide:
+                flags[eligible]|=4
+            fields=[references[:,:,:5],flags.reshape(height,width,1)[::-1]]
+            if stride==15:
+                fields.append(references[:,:,5:])
+            notice=finish(output,(height,width),protected,conflict,written,eligible if guide else None)
+            assert notice.obj is output
+            assert notice == np.concatenate(fields,axis=2).tobytes()
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+  if(result.stdout.trim()==='unbuilt')t.skip('build the native paint kernel for material reply checks');
+  else assert.equal(result.stdout.trim(),'native');
+});
+
 test('default graph retains eight independent paint channels and compiles only connected nodes',()=>{
   const g=defaultMaterialGraph();g.nodes.push(makeNode('value',0,0,'unused'));
   const plan=compileMaterialGraph(g);

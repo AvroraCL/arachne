@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image
 
 from paint_surface import Surface, registered_surface
-from paint_kernel import material_mix_kernel
+from paint_kernel import material_mix_kernel, material_preview_kernel
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
 from paint_mask_generators import preview_generator, smooth
 from material_graph import MaterialGraph, MaterialImages, PreviewImages
@@ -324,12 +324,12 @@ def finish_layer_groups(stack, keep, result, written, surface, ids, u, v, read_a
 preview_images = PreviewImages()
 
 
-def composite(cfg, step):
+def composite(cfg, step, *, live_stride=None):
     with MaterialImages(cfg['assets'], preview=preview_images if step>=8 else None) as material_images:
-        return composite_layers(cfg, step, material_images)
+        return composite_layers(cfg, step, material_images, live_stride)
 
 
-def composite_layers(cfg, step, material_images):
+def composite_layers(cfg, step, material_images, live_stride):
     source, paint = cfg['source'], cfg['paint']
     surface, protected, conflict, valid, uv, shape = geometry(
         source['cacheRun'],source['bundle'],source['material'],cfg['bindingFingerprint'],step)
@@ -457,9 +457,9 @@ def composite_layers(cfg, step, material_images):
         projection_data = projection_geometry(surface, source, projection_normals)
     base = enabled_base(paint)
     graph = MaterialGraph(cfg.get('materialPlan') if not inspect else None,cfg['assets'],material_images)
-    combined = np.empty((len(valid),14),dtype=np.uint8)
+    combined = np.empty((len(valid),live_stride or 14),dtype=np.uint8)
     if graph.plan and cfg.get('_captureGraphPaint'):
-        cfg['_graphPaint'] = np.empty_like(combined)
+        cfg['_graphPaint'] = np.empty((len(valid),14),dtype=np.uint8)
     written = np.zeros(len(valid),dtype=bool)
     chunk = 32768 if graph.plan or fill_graphs or triplanar else 200000
     mix = material_mix_kernel()
@@ -632,7 +632,10 @@ def composite_layers(cfg, step, material_images):
     surface_scope = bool(triplanar) or has_generator or any(layer.get('projector') or layer.get('space')=='uv' or
                                          layer['kind']=='paint' for layer in paint['layers'])
     eligible = surface.allowed if surface_scope or cfg.get('uvGuide') else valid
-    return combined.reshape((*shape,14))[::-1], (protected,conflict,written,eligible)
+    masks = (protected,conflict,written,eligible)
+    if live_stride is not None:
+        return combined,shape,masks
+    return combined.reshape((*shape,14))[::-1],masks
 
 
 def main(cfg):
@@ -790,6 +793,10 @@ def live_pixels(cfg):
         # buffer and let stdout/base64 consume it without another bytes copy.
         return memoryview(np.ascontiguousarray(pixels)).cast('B')
     step = 4096//cfg.get('liveResolution',256)
+    if (finish := material_preview_kernel()) is not None:
+        stride = 15 if cfg.get('liveFormat')=='pbr8' else 6
+        packed,shape,(protected,conflict,written,eligible) = composite(cfg,step,live_stride=stride)
+        return finish(packed,shape,protected,conflict,written,eligible if cfg.get('uvGuide') else None)
     pixels,(protected,conflict,written,eligible) = composite(cfg,step)
     codes = diagnostic_codes(protected,conflict,written)
     if cfg.get('uvGuide'):

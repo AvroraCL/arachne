@@ -37,9 +37,17 @@ def write_material_pixels(source, destination, *, normalize):
     if (pack := material_pixels_kernel()) is not None and pack(source,destination,normalize):
         return
     working = source.copy()
-    if normalize:
+    stride = destination.shape[1]
+    if normalize and stride!=6:
         normalize_normals(working)
     for name in SRGB:
         part = CHANNELS[name]
         working[:,part] = encode(np.clip(working[:,part],0,1))
-    destination[:] = np.rint(np.clip(working,0,1)*255)
+    packed = np.rint(np.clip(working,0,1)*255)
+    if stride==14:
+        destination[:] = packed
+    else:
+        destination[:,:5] = packed[:,:5]
+        destination[:,5] = 0
+        if stride==15:
+            destination[:,6:] = packed[:,5:]
