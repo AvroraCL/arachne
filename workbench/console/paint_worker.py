@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image
 
 from paint_surface import Surface, registered_surface
-from paint_kernel import material_mix_kernel, material_preview_kernel
+from paint_kernel import material_document_sampler, material_mix_kernel, material_preview_kernel
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
 from paint_mask_generators import preview_generator, smooth
 from material_graph import MaterialGraph, MaterialImages, PreviewImages
@@ -89,6 +89,11 @@ def sample(field, u, v, kind, repeat=False):
 
 
 def sample_document(field,u,v,name,repeat=False,linear=False):
+    if (sample := material_document_sampler()) is not None:
+        transfer = SRGB_BYTES if name in SRGB and not linear else LINEAR_BYTES
+        result = sample(field,u,v,repeat,transfer,LINEAR_BYTES,name not in RGB)
+        if result is not None:
+            return result
     h,w=field.shape[:2]
     x,y=(np.mod(u,1)*w-.5,np.mod(v,1)*h-.5) if repeat else (np.clip(u,0,1)*(w-1),np.clip(v,0,1)*(h-1))
     ix,iy=np.floor(x).astype(int),np.floor(y).astype(int);fx,fy=x-ix,y-iy

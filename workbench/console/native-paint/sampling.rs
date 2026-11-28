@@ -241,3 +241,74 @@ pub unsafe extern "C" fn arachne_sample_texture_v1(
         _ => unreachable!(),
     }
 }
+
+unsafe fn sample_document<const C: usize, const MODE: u8>(
+    image: *const u8, pitch: isize, width: usize, height: usize, u: TextureAxis, v: TextureAxis,
+    color: &[f32; 256], linear: &[f32; 256],
+    values: &mut [MaybeUninit<[f32; C]>], opacity: &mut [MaybeUninit<f32>],
+) {
+    for (i, (value, opacity)) in values.iter_mut().zip(opacity).enumerate() {
+        let (x0, x1, x) = u.texels::<MODE>(i, width).unwrap();
+        let (y0, y1, y) = v.texels::<MODE>(i, height).unwrap();
+        // Cropped or reversed documents can have physical rows wider than
+        // the logical bounds. Only borrow the active pixels of each row.
+        let row = |y| unsafe { from_raw_parts(image.offset(y as isize * pitch).cast::<[u8; 4]>(), width) };
+        let (top, bottom) = (row(y0), row(y1));
+        let taps = [
+            (top[x0], (1.0 - x) * (1.0 - y)),
+            (top[x1], x * (1.0 - y)),
+            (bottom[x0], (1.0 - x) * y),
+            (bottom[x1], x * y),
+        ];
+        let mut alpha = 0.0_f32;
+        let mut premultiplied = [0.0_f32; C];
+        for ([r, g, b, a], weight) in taps {
+            let weight = f64::from(linear[a as usize]) * weight;
+            alpha = (f64::from(alpha) + weight) as f32;
+            let [r, g, b] = [r, g, b].map(|c| color[c as usize]);
+            let components = if C == 1 { [r * 0.299 + g * 0.587 + b * 0.114, 0.0, 0.0] }
+                else { [r, g, b] };
+            for (destination, component) in premultiplied.iter_mut().zip(components) {
+                *destination = (f64::from(*destination) + f64::from(component) * weight) as f32;
+            }
+        }
+        opacity.write(alpha);
+        value.write(if alpha > 0.0 { premultiplied.map(|c| c / alpha) } else { [0.0; C] });
+    }
+}
+
+/// Sample straight drawing-document RGBA through an alpha-weighted filter.
+/// # Safety
+/// Image points to the first logical row. Each later row is offset by
+/// pitch bytes and has width initialized RGBA pixels. Dimensions are positive.
+/// UVs contain count finite coordinates each. The color and linear
+/// tables contain 256 floats. Values and opacity each have count
+/// independent slots, with 1 or 3 components per value.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_sample_material_document_v1(
+    image: *const u8, pitch: isize, width: usize, height: usize,
+    u: *const c_void, v: *const c_void, count: usize, coordinate_precision: u8, repeat: bool,
+    color: *const [f32; 256], linear: *const [f32; 256],
+    values: *mut f32, opacity: *mut f32, scalar: bool,
+) {
+    let (u, v, color, linear, opacity) = unsafe {
+        (TextureAxis::borrow(u, count, coordinate_precision & 1 != 0),
+         TextureAxis::borrow(v, count, coordinate_precision & 2 != 0), &*color, &*linear,
+         from_raw_parts_mut(opacity.cast::<MaybeUninit<f32>>(), count))
+    };
+    macro_rules! sample {
+        ($components:literal) => {{
+            let values = unsafe {
+                from_raw_parts_mut(values.cast::<MaybeUninit<[f32; $components]>>(), count)
+            };
+            unsafe {
+                if repeat {
+                    sample_document::<$components, 1>(image, pitch, width, height, u, v, color, linear, values, opacity);
+                } else {
+                    sample_document::<$components, 0>(image, pitch, width, height, u, v, color, linear, values, opacity);
+                }
+            }
+        }};
+    }
+    if scalar { sample!(1); } else { sample!(3); }
+}

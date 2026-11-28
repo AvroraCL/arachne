@@ -82,6 +82,38 @@ for blend,alpha in [(1,[1,1/(1+.6*.896),.5]),(.5,[1,1/(1+.36*.896),.5])]:
 `],{cwd:new URL('..',import.meta.url)});
 });
 
+test('native drawing-document sampling preserves alpha and data channels on cropped rows',t=>{
+  const result=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from paint_kernel import material_document_sampler
+from paint_worker import sample_document
+
+if material_document_sampler() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(12)
+art=rng.integers(0,256,(12,27,4),dtype=np.uint8)
+art[:,:9,3]=0
+art[:,16:,3]=255
+art[::2,12:14,3]=1
+for field in (art,art[::-1,3:24],art[:1,3:24],art[:,:1]):
+    for u_type,v_type in ((np.float64,np.float64),(np.float32,np.float32),(np.float32,np.float64)):
+        u=np.concatenate([np.array([0,1,-1,2,.5]),rng.uniform(-3,3,1061)]).astype(u_type)
+        v=np.concatenate([np.array([1,0,-1,2,.5]),rng.uniform(-3,3,1061)]).astype(v_type)[::-1]
+        for repeat in (False,True):
+            for name,linear in (('color',False),('emission',True),('normal',False),('roughness',False)):
+                with patch('paint_worker.material_document_sampler',return_value=None):
+                    reference=sample_document(field,u,v,name,repeat=repeat,linear=linear)
+                actual=sample_document(field,u,v,name,repeat=repeat,linear=linear)
+                for sampled,expected in zip(actual,reference):
+                    np.testing.assert_array_equal(sampled,expected,err_msg=(field.shape,field.strides,u_type,v_type,name,repeat,linear))
+                assert (actual[0][actual[1]==0]==0).all()
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+  if(result==='unbuilt')t.skip('build the native paint kernel for drawing-document texture checks');
+  else if(result!=='native')throw Error(result);
+});
 
 test('UV gutter copies complete texels and never writes protected, overlapping or occupied atlas cells',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`

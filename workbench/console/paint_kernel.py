@@ -777,6 +777,17 @@ def rgba_decoding_kernel():
     return unpack
 
 
+def material_texture_axes(u,v):
+    import numpy as np
+
+    if (u.dtype not in (np.float32,np.float64) or v.dtype not in (np.float32,np.float64)
+            or u.ndim!=1 or v.shape!=u.shape):
+        return None
+    u,v = (np.require(axis,requirements=('C','A')) for axis in (u,v))
+    precision = (u.itemsize==8)|((v.itemsize==8)<<1)
+    return u,v,precision
+
+
 @lru_cache(maxsize=1)
 def material_texture_kernel():
     from ctypes import c_bool, c_size_t, c_uint8, c_void_p
@@ -790,23 +801,55 @@ def material_texture_kernel():
     solve.argtypes = [c_void_p,c_size_t,c_size_t,c_size_t,c_void_p,c_void_p,c_size_t,
                       c_uint8,c_uint8,c_bool,table,table,pixels]
     solve.restype = c_bool
-    precision = {np.dtype('float32'):0,np.dtype('float64'):1}
 
     def sample(image,u,v,mode,color,linear,*,premultiply=False):
         if image.dtype!=np.uint8 or image.ndim not in (2,3) or min(image.shape[:2])<1:
             return None
         channels = 1 if image.ndim==2 else image.shape[2]
-        if (channels not in (1,3,4) or mode not in (0,1,2) or premultiply and channels!=4 or u.dtype not in precision
-                or v.dtype not in precision or u.ndim!=1 or v.shape!=u.shape):
+        if channels not in (1,3,4) or mode not in (0,1,2) or premultiply and channels!=4:
             return None
+        axes = material_texture_axes(u,v)
+        if axes is None:
+            return None
+        u,v,flags = axes
         height,width = image.shape[:2]
         source = np.ascontiguousarray(image)
-        axes = [np.require(axis,requirements=('C','A')) for axis in (u,v)]
         output = np.empty((len(u),)+image.shape[2:],dtype=np.float64)
-        flags = precision[u.dtype]|(precision[v.dtype]<<1)
-        if solve(source.ctypes.data,width,height,channels,axes[0].ctypes.data,axes[1].ctypes.data,
+        if solve(source.ctypes.data,width,height,channels,u.ctypes.data,v.ctypes.data,
                  len(u),flags,mode,premultiply,color,linear,output):
             return output
+
+    return sample
+
+
+@lru_cache(maxsize=1)
+def material_document_sampler():
+    from ctypes import c_bool, c_size_t, c_ssize_t, c_uint8, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_sample_material_document_v1', None)
+    if solve is None:
+        return None
+    table = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float32,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [c_void_p,c_ssize_t,c_size_t,c_size_t,c_void_p,c_void_p,c_size_t,c_uint8,
+                      c_bool,table,table,output,output,c_bool]
+    solve.restype = None
+
+    def sample(image,u,v,repeat,color,linear,scalar):
+        if (image.dtype!=np.uint8 or image.shape[2:]!=(4,) or min(image.shape[:2])<1
+                or image.strides[1:]!=(4,1)):
+            return None
+        axes = material_texture_axes(u,v)
+        if axes is None:
+            return None
+        u,v,flags = axes
+        height,width = image.shape[:2]
+        texels = np.empty(len(u) if scalar else (len(u),3),dtype=np.float32)
+        alpha = np.empty(len(u),dtype=np.float32)
+        solve(image.ctypes.data,image.strides[0],width,height,u.ctypes.data,v.ctypes.data,len(u),
+              flags,repeat,color,linear,texels,alpha,scalar)
+        return texels,alpha
 
     return sample
 
@@ -1125,6 +1168,7 @@ def require_native_paint():
         transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
+        material_document_sampler,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,
     )
