@@ -144,16 +144,24 @@ with TemporaryDirectory() as folder:
 
 # A tiled atlas has many identical X positions. Tie ordering is stable by
 # ID and neither signed zeros nor NaNs change the search windows.
-index=spatial_stamp_index_kernel()
+index,query=spatial_stamp_index_kernel()
 atlas=np.zeros((4099,3),np.float32)
 atlas[:,0]=rng.choice(np.array([-np.inf,-.5,-.0,0.,.1875,.2,.5,np.inf,np.nan],np.float32),len(atlas))
+atlas[:,1:]=rng.uniform(-.5,.5,(len(atlas),2))
 selection=rng.permutation(len(atlas)).astype(np.int32)[::2].copy()
-order,x=index(atlas,selection)
+records=index(atlas,selection)
 expected=selection[np.lexsort((selection,atlas[selection,0]))]
-np.testing.assert_array_equal(order,expected)
-np.testing.assert_array_equal(x,atlas[expected,0])
-probes=np.array([-np.inf,-.5,-.0,.1875,np.nextafter(np.float32(.1875),np.float32(1)),np.inf,np.nan],np.float32)
-np.testing.assert_array_equal(np.searchsorted(x,probes),np.searchsorted(atlas[expected,0],probes))
+np.testing.assert_array_equal(records.astype(np.int32),expected)
+x=atlas[expected,0]
+for center,radius in ((-.25,.25),(0.,.1875),(.25,.0625),(.01,.23),(np.nan,.25)):
+    point=np.array([center,.02,-.07],np.float32)
+    lo,hi=np.searchsorted(x,[point[0]-radius,point[0]+radius])
+    ids=expected[lo:hi]
+    offsets=atlas[ids]-point
+    keep=(np.abs(offsets[:,1:])<radius).all(axis=1)
+    actual,actual_offsets=query(atlas,records,point,radius)
+    np.testing.assert_array_equal(actual,ids[keep])
+    np.testing.assert_array_equal(actual_offsets,offsets[keep])
 
 # The depth, radius and facing limits are strict, including one-ULP neighbours.
 clip,falloff=spatial_stamp_falloff_kernels()

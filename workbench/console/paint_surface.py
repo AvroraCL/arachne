@@ -691,15 +691,15 @@ class Surface:
     def _stroke(self, stroke, key=None):
         supported = (self.ids.dtype==np.int32 and self.ids.flags.carray and self.xyz.dtype==np.float32
                      and self.xyz.shape==(len(self.allowed),3) and self.xyz.flags.carray)
+        index = spatial_stamp_index_kernel() if supported else None
         if self.order is None:
-            index = spatial_stamp_index_kernel() if supported else None
             if index is None:
                 self.order = self.ids[np.argsort(self.xyz[self.ids,0])]
                 self.x = self.xyz[self.order,0]
             else:
-                self.order,self.x = index(self.xyz,self.ids)
+                self.order = index[0](self.xyz,self.ids)
         stamps, weights = stroke['stamps'], {}
-        bound = spatial_stamp_bounds_kernel() if supported else None
+        bound = spatial_stamp_bounds_kernel() if supported and index is None else None
         integers = (np.int32,np.int64)
         falloff = spatial_stamp_falloff_kernels() if (
             supported and self.owner.dtype in integers and self.objects.dtype in integers
@@ -716,14 +716,17 @@ class Surface:
         softness = max(.001,1-stroke['hardness'])
         for point,normal,hit,pressure in self._brush_hits(stroke,stamps):
             hit_object = self.objects[hit]
-            lo,hi = np.searchsorted(self.x,[point[0]-radius,point[0]+radius])
-            ids = self.order[lo:hi]
-            if bound is None:
-                offsets = self.xyz[ids]-point
-                in_box = (np.abs(offsets[:,1:])<radius).all(axis=1)
-                ids, offsets = ids[in_box], offsets[in_box]
+            if index is not None:
+                ids, offsets = index[1](self.xyz,self.order,point,radius)
             else:
-                ids, offsets = bound(self.xyz,ids,point,radius)
+                lo,hi = np.searchsorted(self.x,[point[0]-radius,point[0]+radius])
+                ids = self.order[lo:hi]
+                if bound is None:
+                    offsets = self.xyz[ids]-point
+                    in_box = (np.abs(offsets[:,1:])<radius).all(axis=1)
+                    ids, offsets = ids[in_box], offsets[in_box]
+                else:
+                    ids, offsets = bound(self.xyz,ids,point,radius)
             # Keep the existing dot-product batches for rounding at cutoff faces.
             depths = offsets @ normal
             if falloff is None:

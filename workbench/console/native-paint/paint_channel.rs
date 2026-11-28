@@ -13,33 +13,60 @@ fn spatial_coordinate_key(value: f32) -> u32 {
     if bits & (1 << 31) == 0 { bits ^ (1 << 31) } else { !bits }
 }
 
-fn spatial_coordinate(key: u32) -> f32 {
-    f32::from_bits(if key & (1 << 31) == 0 { !key } else { key ^ (1 << 31) })
-}
-
-/// Index the atlas by X and order equal coordinates by atlas ID.
+/// Index the atlas by X and order equal coordinates by atlas ID. Each entry
+/// packs the coordinate key in the high bits and its ID in the low bits.
 ///
 /// # Safety
 /// IDs contains count valid nonnegative indices into atlas_count aligned
-/// triples. The two disjoint outputs each have count writable slots.
+/// triples. Records has count writable slots disjoint from both inputs.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_index_spatial_stamps_v1(
+pub unsafe extern "C" fn arachne_index_spatial_stamps_v2(
     atlas: *const [f32; 3], atlas_count: usize, ids: *const i32, count: usize,
-    sorted_ids: *mut MaybeUninit<i32>, sorted_x: *mut MaybeUninit<f32>,
+    records: *mut MaybeUninit<u64>,
 ) {
-    let (atlas, ids, sorted_ids, sorted_x) = unsafe {
+    let (atlas, ids, keys) = unsafe {
         (from_raw_parts(atlas, atlas_count), from_raw_parts(ids, count),
-         from_raw_parts_mut(sorted_ids, count), from_raw_parts_mut(sorted_x, count))
+         from_raw_parts_mut(records, count))
     };
-    // Sort packed coordinates and IDs so comparisons never gather from the atlas.
-    let mut keys: Vec<_> = ids.iter().map(|&id| {
-        (u64::from(spatial_coordinate_key(atlas[id as usize][0])) << 32) | id as u64
-    }).collect();
-    keys.sort_unstable();
-    for ((key, id), x) in keys.into_iter().zip(sorted_ids).zip(sorted_x) {
-        id.write(key as i32);
-        x.write(spatial_coordinate((key >> 32) as u32));
+    for (&id, key) in ids.iter().zip(keys) {
+        key.write((u64::from(spatial_coordinate_key(atlas[id as usize][0])) << 32) | id as u64);
     }
+    // Every output slot has been initialized and can now be sorted in place.
+    unsafe { from_raw_parts_mut(records.cast::<u64>(), count) }.sort_unstable();
+}
+
+/// Find the half-open index range for a stamp's two X limits.
+///
+/// # Safety
+/// Sorted records are readable for count entries. Span has two writable
+/// entries disjoint from the input.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_spatial_stamp_span_v2(
+    records: *const u64, count: usize, x: f32, radius: f32, span: &mut [usize; 2],
+) {
+    let records = unsafe { from_raw_parts(records, count) };
+    *span = [x - radius, x + radius].map(|limit| {
+        let first = u64::from(spatial_coordinate_key(limit)) << 32;
+        records.partition_point(|&record| record < first)
+    });
+}
+
+fn bound_spatial(
+    atlas: &[[f32; 3]], ids: impl Iterator<Item = i32>, point: &[f32; 3], radius: f32,
+    selected: &mut [MaybeUninit<i32>], offsets: &mut [MaybeUninit<[f32; 3]>],
+) -> usize {
+    let mut used = 0;
+    for id in ids {
+        let sample = atlas[id as usize];
+        let y = sample[1] - point[1];
+        let z = sample[2] - point[2];
+        if y.abs() < radius && z.abs() < radius {
+            selected[used].write(id);
+            offsets[used].write([sample[0] - point[0], y, z]);
+            used += 1;
+        }
+    }
+    used
 }
 
 /// Gather receiver samples that pass the Y/Z bounds of a spatial stamp.
@@ -57,18 +84,24 @@ pub unsafe extern "C" fn arachne_bound_spatial_stamp_v1(
         (from_raw_parts(atlas, atlas_count), from_raw_parts(ids, count),
          from_raw_parts_mut(selected, count), from_raw_parts_mut(offsets, count))
     };
-    let mut used = 0;
-    for &id in ids {
-        let sample = atlas[id as usize];
-        let y = sample[1] - point[1];
-        let z = sample[2] - point[2];
-        if y.abs() < radius && z.abs() < radius {
-            selected[used].write(id);
-            offsets[used].write([sample[0] - point[0], y, z]);
-            used += 1;
-        }
-    }
-    used
+    bound_spatial(atlas, ids.iter().copied(), point, radius, selected, offsets)
+}
+
+/// Gather samples from a slice of the packed index.
+///
+/// # Safety
+/// Records contains count entries with valid atlas IDs in their low bits.
+/// The remaining buffer requirements match arachne_bound_spatial_stamp_v1.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_bound_spatial_stamp_v2(
+    atlas: *const [f32; 3], atlas_count: usize, records: *const u64, count: usize,
+    point: &[f32; 3], radius: f32, selected: *mut MaybeUninit<i32>, offsets: *mut MaybeUninit<[f32; 3]>,
+) -> usize {
+    let (atlas, records, selected, offsets) = unsafe {
+        (from_raw_parts(atlas, atlas_count), from_raw_parts(records, count),
+         from_raw_parts_mut(selected, count), from_raw_parts_mut(offsets, count))
+    };
+    bound_spatial(atlas, records.iter().map(|&record| record as i32), point, radius, selected, offsets)
 }
 
 /// Clip a stamp by projection depth and normalized Euclidean radius.

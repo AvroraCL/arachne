@@ -1973,43 +1973,56 @@ def paint_selection_sampling_kernel():
 
 @lru_cache(maxsize=1)
 def spatial_stamp_index_kernel():
-    from ctypes import c_size_t, c_void_p
+    from ctypes import POINTER, c_float, c_size_t, c_void_p
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_index_spatial_stamps_v1',None)
-    if solve is None:
+    library = native_paint_library()
+    solve = getattr(library,'arachne_index_spatial_stamps_v2',None)
+    span = getattr(library,'arachne_spatial_stamp_span_v2',None)
+    gather = getattr(library,'arachne_bound_spatial_stamp_v2',None)
+    if solve is None or span is None or gather is None:
         return None
-    solve.argtypes = [c_void_p,c_size_t,c_void_p,c_size_t,c_void_p,c_void_p]
+    solve.argtypes = [c_void_p,c_size_t,c_void_p,c_size_t,c_void_p]
     solve.restype = None
+    Span = c_size_t * 2
+    span.argtypes = [c_void_p,c_size_t,c_float,c_float,POINTER(Span)]
+    span.restype = None
+    bounds = spatial_stamp_gather(gather)
 
     def index(atlas,ids):
-        order = np.empty_like(ids)
-        coordinates = np.empty(len(ids),dtype=np.float32)
-        solve(atlas.ctypes.data,len(atlas),ids.ctypes.data,len(ids),order.ctypes.data,coordinates.ctypes.data)
-        return order, coordinates
+        records = np.empty(len(ids),dtype=np.uint64)
+        solve(atlas.ctypes.data,len(atlas),ids.ctypes.data,len(ids),records.ctypes.data)
+        return records
 
-    return index
+    def query(atlas,records,point,radius):
+        limits = Span()
+        span(records.ctypes.data,len(records),point[0],radius,limits)
+        return bounds(atlas,records[limits[0]:limits[1]],point,radius)
+
+    return index,query
 
 
-@lru_cache(maxsize=1)
-def spatial_stamp_bounds_kernel():
+def spatial_stamp_gather(solve):
     from ctypes import c_float, c_size_t, c_void_p
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_bound_spatial_stamp_v1',None)
-    if solve is None:
-        return None
     solve.argtypes = [c_void_p,c_size_t,c_void_p,c_size_t,c_void_p,c_float,c_void_p,c_void_p]
     solve.restype = c_size_t
 
     def bounds(atlas,ids,point,radius):
-        selected = np.empty_like(ids)
+        selected = np.empty(len(ids),dtype=np.int32)
         offsets = np.empty((len(ids),3),dtype=np.float32)
         used = solve(atlas.ctypes.data,len(atlas),ids.ctypes.data,len(ids),point.ctypes.data,radius,
                      selected.ctypes.data,offsets.ctypes.data)
         return selected[:used], offsets[:used]
 
     return bounds
+
+
+@lru_cache(maxsize=1)
+def spatial_stamp_bounds_kernel():
+    solve = getattr(native_paint_library(),'arachne_bound_spatial_stamp_v1',None)
+    return spatial_stamp_gather(solve) if solve is not None else None
 
 
 @lru_cache(maxsize=1)
