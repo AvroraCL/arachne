@@ -1993,6 +1993,40 @@ def spatial_stamp_bounds_kernel():
 
 
 @lru_cache(maxsize=1)
+def spatial_stamp_falloff_kernels():
+    from ctypes import c_bool, c_float, c_int64, c_size_t, c_void_p
+    import numpy as np
+
+    library = native_paint_library()
+    clip = getattr(library,'arachne_clip_spatial_stamp_v1',None)
+    shade = getattr(library,'arachne_spatial_stamp_falloff_v1',None)
+    if clip is None or shade is None:
+        return None
+    clip.argtypes = [c_void_p,c_void_p,c_void_p,c_size_t,c_float,c_float,c_void_p,c_void_p]
+    clip.restype = c_size_t
+    shade.argtypes = [c_void_p,c_void_p,c_bool,c_size_t,c_void_p,c_bool,c_size_t,c_int64,
+                      c_void_p,c_void_p,c_float,c_float,c_void_p,c_void_p]
+    shade.restype = c_size_t
+
+    def clip_samples(ids,offsets,depths,radius):
+        selected = np.empty_like(ids)
+        distance = np.empty(len(ids),dtype=np.float32)
+        used = clip(ids.ctypes.data,offsets.ctypes.data,depths.ctypes.data,len(ids),radius,radius*.43,
+                    selected.ctypes.data,distance.ctypes.data)
+        return selected[:used], distance[:used]
+
+    def falloff(ids,faces,objects,hit_object,distance,facing,softness,pressure_opacity):
+        selected = np.empty_like(ids)
+        opacity = np.empty(len(ids),dtype=np.float32)
+        used = shade(ids.ctypes.data,faces.ctypes.data,faces.itemsize==8,len(ids),
+                     objects.ctypes.data,objects.itemsize==8,len(objects),hit_object,distance.ctypes.data,
+                     facing.ctypes.data,softness,pressure_opacity,selected.ctypes.data,opacity.ctypes.data)
+        return selected[:used], opacity[:used]
+
+    return clip_samples,falloff
+
+
+@lru_cache(maxsize=1)
 def spatial_coverage_kernel():
     from ctypes import c_size_t
     import numpy as np
@@ -2248,7 +2282,8 @@ def require_native_paint():
         material_surface_kernel, projector_visibility_kernel, projector_sample_kernels,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
-        apply_paint_channel_kernel, spatial_stamp_bounds_kernel, spatial_coverage_kernel, material_stroke_samples_kernel,
+        apply_paint_channel_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
+        spatial_coverage_kernel, material_stroke_samples_kernel,
         paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,
     )

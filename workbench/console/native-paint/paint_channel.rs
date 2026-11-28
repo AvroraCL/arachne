@@ -1,6 +1,7 @@
 //! Apply one stroke's opacity to a sparse premultiplied paint channel.
 
 use crate::transfer::linear_luminance64;
+use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -31,6 +32,76 @@ pub unsafe extern "C" fn arachne_bound_spatial_stamp_v1(
         }
     }
     used
+}
+
+/// Clip a stamp by projection depth and normalized Euclidean radius.
+///
+/// # Safety
+/// The inputs contain count aligned entries each, the disjoint outputs
+/// have count writable slots each, and only the returned prefix is initialized.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_clip_spatial_stamp_v1(
+    ids: *const i32, offsets: *const [f32; 3], depths: *const f32, count: usize,
+    radius: f32, depth_limit: f32, selected: *mut MaybeUninit<i32>, distance: *mut MaybeUninit<f32>,
+) -> usize {
+    let (ids, offsets, depths, selected, distance) = unsafe {
+        (from_raw_parts(ids, count), from_raw_parts(offsets, count), from_raw_parts(depths, count),
+         from_raw_parts_mut(selected, count), from_raw_parts_mut(distance, count))
+    };
+    let mut used = 0;
+    for ((&id, &[x, y, z]), &depth) in ids.iter().zip(offsets).zip(depths) {
+        if !(depth.abs() < depth_limit) {
+            continue;
+        }
+        let normalized = (x * x + y * y + z * z).sqrt() / radius;
+        if normalized < 1.0 {
+            selected[used].write(id);
+            distance[used].write(normalized);
+            used += 1;
+        }
+    }
+    used
+}
+
+/// Apply object membership, facing, hardness and pressure to a clipped stamp.
+///
+/// # Safety
+/// IDs, faces, distances and facing have count aligned elements. The face and
+/// object arrays use the signed integer widths indicated by their flags.
+/// The disjoint outputs each have count writable slots.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_spatial_stamp_falloff_v1(
+    ids: *const i32, faces: *const c_void, faces_wide: bool, count: usize,
+    objects: *const c_void, objects_wide: bool, face_count: usize, hit_object: i64,
+    distances: *const f32, facing: *const f32, softness: f32, pressure_opacity: f32,
+    selected: *mut MaybeUninit<i32>, opacity: *mut MaybeUninit<f32>,
+) -> usize {
+    let (ids, distances, facing, selected, opacity) = unsafe {
+        (from_raw_parts(ids, count), from_raw_parts(distances, count), from_raw_parts(facing, count),
+         from_raw_parts_mut(selected, count), from_raw_parts_mut(opacity, count))
+    };
+    macro_rules! fill {
+        ($face:ty, $object:ty) => {{
+            let (faces, objects) = unsafe {
+                (from_raw_parts(faces.cast::<$face>(), count), from_raw_parts(objects.cast::<$object>(), face_count))
+            };
+            let mut used = 0;
+            for (((&id, &face), &distance), &facing) in ids.iter().zip(faces).zip(distances).zip(facing) {
+                if facing > 0.25 && objects.get(face as usize).is_some_and(|&object| i64::from(object) == hit_object) {
+                    selected[used].write(id);
+                    opacity[used].write(((1.0 - distance) / softness).clamp(0.0, 1.0) * pressure_opacity);
+                    used += 1;
+                }
+            }
+            used
+        }};
+    }
+    match (faces_wide, objects_wide) {
+        (false, false) => fill!(i32, i32),
+        (false, true) => fill!(i32, i64),
+        (true, false) => fill!(i64, i32),
+        (true, true) => fill!(i64, i64),
+    }
 }
 
 /// Accumulate the strongest coverage per texel in first-touch order.

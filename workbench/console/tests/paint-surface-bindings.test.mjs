@@ -85,10 +85,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import numpy as np
-from paint_kernel import paint_region_kernel,spatial_coverage_kernel,spatial_stamp_bounds_kernel
+from paint_kernel import paint_region_kernel,spatial_coverage_kernel,spatial_stamp_bounds_kernel,spatial_stamp_falloff_kernels
 from paint_surface import Surface,face_components
 
-if any(kernel() is None for kernel in (paint_region_kernel,spatial_coverage_kernel,spatial_stamp_bounds_kernel)):
+if any(kernel() is None for kernel in (paint_region_kernel,spatial_coverage_kernel,spatial_stamp_bounds_kernel,
+                                       spatial_stamp_falloff_kernels)):
     print('unbuilt')
     raise SystemExit(0)
 count=3600
@@ -122,7 +123,8 @@ with TemporaryDirectory() as folder:
     for changes in (strokes,[*strokes[:2],block]):
         with (patch('paint_surface.paint_region_kernel',return_value=None),
               patch('paint_surface.spatial_coverage_kernel',return_value=None),
-              patch('paint_surface.spatial_stamp_bounds_kernel',return_value=None)):
+              patch('paint_surface.spatial_stamp_bounds_kernel',return_value=None),
+              patch('paint_surface.spatial_stamp_falloff_kernels',return_value=None)):
             expected=current.mask(changes,reference=source)
             brush_reference=current._stroke(brush)
         for actual,reference in zip(current.mask(changes,reference=source),expected):
@@ -131,6 +133,31 @@ with TemporaryDirectory() as folder:
             np.testing.assert_array_equal(actual,reference)
         assert len(brush_reference[0])>500
     face_components.cache_clear()
+
+# The depth, radius and facing limits are strict, including one-ULP neighbours.
+clip,falloff=spatial_stamp_falloff_kernels()
+for radius in (.1,.173,1.):
+    r=np.float32(radius)
+    edge=np.float32(radius*.43)
+    offsets=rng.uniform(-radius*1.05,radius*1.05,(4099,3)).astype(np.float32)
+    offsets[:4]=[[r,0,0],[np.nextafter(r,np.float32(0)),0,0],[0,0,0],[0,0,0]]
+    depths=rng.uniform(-radius,radius,len(offsets)).astype(np.float32)
+    depths[:4]=[0,0,edge,np.nextafter(edge,np.float32(0))]
+    query=rng.permutation(len(offsets)).astype(np.int32)
+    distance=np.linalg.norm(offsets,axis=1)/radius
+    mask=(distance<1)&(np.abs(depths)<radius*.43)
+    selected,values=clip(query,offsets,depths,radius)
+    np.testing.assert_array_equal(selected,query[mask])
+    np.testing.assert_array_equal(values,distance[mask])
+    facing=rng.uniform(-1,1,len(selected)).astype(np.float32)
+    facing[:2]=[.25,np.nextafter(np.float32(.25),np.float32(1))]
+    faces=rng.integers(0,6,len(selected))
+    objects=np.array([2,303,2,4,19,2])
+    keep=(facing>.25)&(objects[faces]==2)
+    for a,b in ((np.int32,np.int64),(np.int64,np.int32)):
+        ids,opacity=falloff(selected,faces.astype(a),objects.astype(b),2,values,facing,.47,.37)
+        np.testing.assert_array_equal(ids,selected[keep])
+        np.testing.assert_array_equal(opacity,np.clip((1-values[keep])/.47,0,1)*.37)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
   if(result==='unbuilt')t.skip('build the native paint kernel for region replay checks');

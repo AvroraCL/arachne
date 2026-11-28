@@ -13,7 +13,8 @@ import numpy as np
 from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, paint_face_components_kernel,
                           paint_face_pick_kernel, paint_region_kernel, paint_selection_sampling_kernel,
                           pixel_lower_bounds_kernel, pixel_union_kernel, projector_sample_kernels,
-                          projector_visibility_kernel, spatial_coverage_kernel, spatial_stamp_bounds_kernel)
+                          projector_visibility_kernel, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
+                          spatial_stamp_falloff_kernels)
 from PIL import Image, ImageFilter
 
 
@@ -695,6 +696,10 @@ class Surface:
         supported = (self.order.dtype==np.int32 and self.order.flags.carray and self.xyz.dtype==np.float32
                      and self.xyz.shape==(len(self.allowed),3) and self.xyz.flags.carray)
         bound = spatial_stamp_bounds_kernel() if supported else None
+        integers = (np.int32,np.int64)
+        falloff = spatial_stamp_falloff_kernels() if (
+            supported and self.owner.dtype in integers and self.objects.dtype in integers
+            and self.objects.flags.carray and self.normals.dtype==np.float32) else None
         record = spatial_coverage_kernel() if key is None and supported else None
         slots = order = maxima = None
         written = 0
@@ -704,6 +709,7 @@ class Surface:
             if key[:-1]==previous[:-1] and key[-1][:count]==previous[-1]:
                 stamps, weights = stamps[count:], known_weights.copy()
         radius = stroke['radius']
+        softness = max(.001,1-stroke['hardness'])
         for point,normal,hit,pressure in self._brush_hits(stroke,stamps):
             hit_object = self.objects[hit]
             lo,hi = np.searchsorted(self.x,[point[0]-radius,point[0]+radius])
@@ -714,13 +720,22 @@ class Surface:
                 ids, offsets = ids[in_box], offsets[in_box]
             else:
                 ids, offsets = bound(self.xyz,ids,point,radius)
-            distance = np.linalg.norm(offsets,axis=1)/radius
-            keep = (distance<1)&(np.abs(offsets @ normal)<radius*.43)
-            ids, distance = ids[keep], distance[keep]
+            # Keep the existing dot-product batches for rounding at cutoff faces.
+            depths = offsets @ normal
+            if falloff is None:
+                distance = np.linalg.norm(offsets,axis=1)/radius
+                keep = (distance<1)&(np.abs(depths)<radius*.43)
+                ids, distance = ids[keep], distance[keep]
+            else:
+                ids, distance = falloff[0](ids,offsets,depths,radius)
             face = self.owner[ids]
-            keep = (self.normals[face] @ normal > .25)&(self.objects[face]==hit_object)
-            alpha = np.clip((1-distance[keep])/max(.001,1-stroke['hardness']),0,1)*(stroke['opacity']*pressure)
-            selected = ids[keep]
+            facing = self.normals[face] @ normal
+            strength = stroke['opacity']*pressure
+            if falloff is None:
+                keep = (facing>.25)&(self.objects[face]==hit_object)
+                selected, alpha = ids[keep], np.clip((1-distance[keep])/softness,0,1)*strength
+            else:
+                selected, alpha = falloff[1](ids,face,self.objects,hit_object,distance,facing,softness,strength)
             if record is not None and len(selected):
                 if slots is None:
                     slots = np.zeros(len(self.allowed),dtype=np.uint32)
