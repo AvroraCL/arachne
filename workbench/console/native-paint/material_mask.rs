@@ -1,6 +1,7 @@
-//! Model-space value noise for an editable material mask.
+//! Model-space generators for editable material masks.
 
 use crate::material_ramp::GraphSamples;
+use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -74,6 +75,78 @@ pub unsafe extern "C" fn arachne_surface_mask_noise_v1(
             return false;
         };
         destination.write(smooth((value - threshold) / softness + 0.5));
+    }
+    true
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn edge_coverage(
+    point: [f32; 3], triangle: &[[f32; 3]; 3], angles: &[f32; 3],
+    direction: u8, minimum: f32, width: f32, softness: f32, weight_angle: bool,
+) -> f32 {
+    let mut coverage = 0.0_f32;
+    for (side, &signed_angle) in angles.iter().enumerate() {
+        let angle = match direction {
+            0 => signed_angle,
+            1 => -signed_angle,
+            _ => signed_angle.abs(),
+        };
+        if !(angle >= minimum) {
+            continue;
+        }
+        let start = triangle[side];
+        let end = triangle[(side + 1) % 3];
+        let edge = std::array::from_fn(|axis| end[axis] - start[axis]);
+        let delta = std::array::from_fn(|axis| point[axis] - start[axis]);
+        let along = (dot(delta, edge) / dot(edge, edge).max(1e-30)).clamp(0.0, 1.0);
+        let offset = std::array::from_fn(|axis| delta[axis] - along * edge[axis]);
+        let distance = dot(offset, offset).sqrt();
+        let mut value = smooth((1.0 - distance / width) / softness);
+        if weight_angle {
+            value *= (angle / 90.0).min(1.0);
+        }
+        if value.is_nan() {
+            return value;
+        }
+        coverage = coverage.max(value);
+    }
+    coverage
+}
+
+/// Evaluate distance to eligible creases in a single pass over the tile.
+///
+/// # Safety
+/// Points describe point_count aligned, initialized f32 triples, and owners
+/// holds point_count i32 or i64 entries. Triangles and angles have face_count
+/// entries each. IDs and output have count entries and output is disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_material_edge_wear_v1(
+    points: &GraphSamples, point_count: usize, owners: *const c_void, owners_wide: bool,
+    triangles: *const [[f32; 3]; 3], angles: *const [f32; 3], face_count: usize,
+    ids: *const isize, count: usize, direction: u8, minimum: f32, width: f32, softness: f32,
+    weight_angle: bool, output: *mut MaybeUninit<f32>,
+) -> bool {
+    let (ids, triangles, angles, output) = unsafe {
+        (from_raw_parts(ids, count), from_raw_parts(triangles, face_count),
+         from_raw_parts(angles, face_count), from_raw_parts_mut(output, count))
+    };
+    for (&index, destination) in ids.iter().zip(output) {
+        let index = index as usize;
+        if index >= point_count {
+            return false;
+        }
+        let owner = unsafe {
+            if owners_wide { *owners.cast::<i64>().add(index) }
+            else { i64::from(*owners.cast::<i32>().add(index)) }
+        } as usize;
+        let (Some(triangle), Some(angles)) = (triangles.get(owner), angles.get(owner)) else {
+            return false;
+        };
+        let point = std::array::from_fn(|axis| unsafe { points.sample::<f32>(index, axis) });
+        destination.write(edge_coverage(point, triangle, angles, direction, minimum, width, softness, weight_angle));
     }
     true
 }

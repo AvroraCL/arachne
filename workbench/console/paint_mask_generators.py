@@ -1,7 +1,7 @@
 """Editable mesh-space masks evaluated on the registered UV samples."""
 from collections import OrderedDict
 import numpy as np
-from paint_kernel import surface_mask_noise_kernel
+from paint_kernel import material_edge_wear_kernel, surface_mask_noise_kernel
 
 
 def smooth(value):
@@ -51,8 +51,14 @@ def crease_angles(surface):
 def edge_wear(surface, indexes, effect, *, weight_angle=False):
     if not hasattr(surface, 'crease_angles'):
         surface.crease_angles = crease_angles(surface)
-    owners, points = surface.owner[indexes], surface.xyz[indexes]
     width = effect['width'] * .01 * extent(surface)
+    native = material_edge_wear_kernel()
+    if native is not None:
+        values = native(surface.xyz,surface.owner,surface.target_triangles,surface.crease_angles,
+                        indexes,effect,width,weight_angle)
+        if values is not None:
+            return values
+    owners, points = surface.owner[indexes], surface.xyz[indexes]
     output = np.zeros(len(indexes), dtype=np.float32)
     for side in range(3):
         angles = surface.crease_angles[owners, side]

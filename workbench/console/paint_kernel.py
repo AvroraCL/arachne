@@ -1148,6 +1148,41 @@ def surface_mask_noise_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_edge_wear_kernel():
+    from ctypes import POINTER, byref, c_bool, c_float, c_size_t, c_uint8, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_edge_wear_v1',None)
+    if solve is None:
+        return None
+    samples = graph_samples_type()
+    ids = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    faces = np.ctypeslib.ndpointer(dtype=np.float32,ndim=3,flags=('C_CONTIGUOUS','ALIGNED'))
+    angles = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [POINTER(samples),c_size_t,c_void_p,c_bool,faces,angles,c_size_t,ids,c_size_t,
+                      c_uint8,c_float,c_float,c_float,c_bool,output]
+    solve.restype = c_bool
+    directions = {'convex':0,'concave':1,'both':2}
+
+    def edge_wear(points,owners,triangles,creases,indexes,effect,width,weight_angle):
+        if (points.shape[1:]!=(3,) or points.dtype!=np.float32 or not points.flags.aligned
+                or owners.shape!=(len(points),) or owners.dtype not in (np.int32,np.int64) or not owners.flags.carray
+                or triangles.shape[1:]!=(3,3) or triangles.dtype!=np.float32 or not triangles.flags.carray
+                or creases.shape!=(len(triangles),3) or creases.dtype!=np.float32 or not creases.flags.carray
+                or indexes.ndim!=1 or indexes.dtype.kind!='i'):
+            return None
+        rows = np.require(indexes,np.intp,('C','A'))
+        result = np.empty(len(rows),np.float32)
+        coords = samples(points.ctypes.data,*points.strides,0)
+        if solve(byref(coords),len(points),owners.ctypes.data,owners.itemsize==8,triangles,creases,len(triangles),
+                 rows,len(rows),directions[effect['edge']],effect['angle'],width,effect['softness'],weight_angle,result):
+            return result
+
+    return edge_wear
+
+
+@lru_cache(maxsize=1)
 def material_wave_kernel():
     from ctypes import c_size_t, c_uint8
     import numpy as np
@@ -1661,7 +1696,8 @@ def require_native_paint():
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
         material_graph_texture_kernel,
-        material_document_sampler, material_noise_kernel, surface_mask_noise_kernel, material_wave_kernel, material_ramp_kernel,
+        material_document_sampler, material_noise_kernel, surface_mask_noise_kernel, material_edge_wear_kernel,
+        material_wave_kernel, material_ramp_kernel,
         material_color_mix_kernel, material_combine_rgb_kernel, material_math_kernel,
         material_texel_uvs_kernel, material_uv_mapping_kernel,
         material_surface_kernel,

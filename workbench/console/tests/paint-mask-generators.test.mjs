@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
 from paint_mask_generators import crease_angles,edge_wear,surface_noise
-from paint_kernel import surface_mask_noise_kernel
+from paint_kernel import material_edge_wear_kernel,surface_mask_noise_kernel
 from paint_worker import mask_effects
 tris = np.array([[[0,0,0],[1,0,0],[0,1,0]],[[1,0,0],[0,0,0],[0,0,-1]]],dtype=np.float32)
 surface = SimpleNamespace(target_triangles=tris,normals=np.array([[0,0,1],[0,-1,0]],dtype=np.float32),
@@ -27,6 +27,28 @@ assert np.array_equal(mask_effects(np.full(4,.6,dtype=np.float32),[edge],True,su
 tris[1,2,2]=1
 surface.normals[1,1]=1
 np.testing.assert_array_equal(crease_angles(surface),[[-90,0,0],[-90,0,0]])
+if material_edge_wear_kernel() is not None:
+    rng=np.random.default_rng(16)
+    triangles=rng.uniform(-.7,.9,(7,3,3)).astype(np.float32)
+    owners=rng.integers(0,len(triangles),9033)
+    weights=rng.dirichlet([.25,.5,.75],len(owners)).astype(np.float32)
+    points=(triangles[owners]*weights[:,:,None]).sum(axis=1)
+    angles=rng.uniform(-120,140,(len(triangles),3)).astype(np.float32)
+    angles[0]=[-90,0,90]
+    test_surface=SimpleNamespace(xyz=points[::-1],owner=owners[::-1].copy(),
+                                target_triangles=triangles,crease_angles=angles,
+                                low=triangles.min(axis=(0,1)),high=triangles.max(axis=(0,1)))
+    ids=rng.permutation(len(points))[::-2]
+    for dtype in (np.int32,np.int64):
+        test_surface.owner=test_surface.owner.astype(dtype)
+        for direction in ('convex','concave','both'):
+            settings={**edge,'edge':direction,'width':18.2,'softness':.41}
+            for weighted in (False,True):
+                with patch('paint_mask_generators.material_edge_wear_kernel',return_value=None):
+                    reference=edge_wear(test_surface,ids,settings,weight_angle=weighted)
+                actual=edge_wear(test_surface,ids,settings,weight_angle=weighted)
+                np.testing.assert_array_equal(actual,reference,err_msg=(direction,weighted,dtype))
+                np.testing.assert_array_equal(edge_wear(test_surface,ids[::2],settings,weight_angle=weighted),actual[::2])
 noise=dict(kind='surfaceNoise',scale=18,threshold=.45,softness=.7,seed=10)
 values=surface_noise(surface,np.arange(5),noise)
 assert values[0]==values[1] and np.array_equal(values,surface_noise(surface,np.arange(5),noise))
