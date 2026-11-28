@@ -421,6 +421,73 @@ def blend_rgb_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_mix_kernel():
+    from ctypes import POINTER, byref, c_bool, c_float, c_size_t, c_uint8, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_material_mix_v1', None)
+    if solve is None:
+        return None
+    target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    weights = np.ctypeslib.ndpointer(dtype=np.float64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    solve.argtypes = [target,c_size_t,indices,weights,c_size_t,c_size_t,c_size_t,
+                      c_void_p,c_bool,c_bool,c_uint8,POINTER(c_float)]
+    solve.restype = None
+    modes = {name:BLEND_MODE_CODES[name] for name in
+             ('normal','multiply','screen','overlay','subtract','darken','lighten','difference')}
+    modes.update(add=BLEND_MODE_CODES['linearDodge'],normalCombine=20)
+
+    def mix(result,ids,weight,column,value,mode):
+        operation = modes.get(mode)
+        if (operation is None or result.dtype!=np.float32 or result.shape[1:]!=(14,) or
+                not result.flags.carray or weight.dtype!=np.float64 or weight.shape!=(len(ids),)):
+            return False
+        first,components = (column.start,column.stop-column.start) if isinstance(column,slice) else (column,1)
+        if not (0<=first<=14-components and components in (1,3)) or operation==20 and components!=3:
+            return False
+        # A material slider is a Python scalar. Against a f32 layer NumPy
+        # uses f32 for the blend, but the final double-weighted mix is f64.
+        weak = type(value) in (float,int)
+        dtype = (np.float32 if operation!=0 else np.float64) if weak else None
+        complement = c_float(1-value) if weak and components==1 and mode=='overlay' else None
+        value = np.asarray(value,dtype=dtype)
+        constant = value.shape==(() if components==1 else (3,))
+        if ((not constant and value.shape!=((len(ids),) if components==1 else (len(ids),3)))
+                or value.dtype not in (np.float32,np.float64)):
+            return False
+        value = np.require(value,requirements=('C','A'))
+        ids = np.require(ids,np.intp,('C','A'))
+        weight = np.require(weight,requirements=('C','A'))
+        solve(result,len(result),ids,weight,len(ids),first,components,value.ctypes.data,
+              value.dtype==np.float64,constant,operation,None if complement is None else byref(complement))
+        return True
+
+    return mix
+
+
+@lru_cache(maxsize=1)
+def material_normals_kernel():
+    from ctypes import c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_normalize_material_normals_v1', None)
+    if solve is None:
+        return None
+    target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [target,c_size_t]
+    solve.restype = None
+
+    def normalize(result):
+        if result.dtype!=np.float32 or result.shape[1:]!=(14,) or not result.flags.carray:
+            return False
+        solve(result,len(result))
+        return True
+
+    return normalize
+
+
+@lru_cache(maxsize=1)
 def point_adjustment_kernel():
     from ctypes import POINTER, c_double, c_float, c_size_t, c_uint8
     import numpy as np
@@ -985,7 +1052,7 @@ def require_native_paint():
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
-        transfer_rgb_kernel, adjustment_layer_kernel,
+        transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_normals_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,

@@ -136,6 +136,7 @@ mod composite;
 mod edge;
 mod filters;
 mod mask;
+mod material_mix;
 mod morphology;
 mod paint_channel;
 mod paint_sample;

@@ -51,37 +51,53 @@ macro_rules! dispatch {
     }
 }
 
-fn blend_channel<const MODE: u8>(back: f32, source: f32) -> f32 {
-    match MODE {
-        NORMAL => source,
-        MULTIPLY => back * source,
-        SCREEN => back + source - back * source,
-        OVERLAY if back <= 0.5 => 2.0 * back * source,
-        HARD_LIGHT if source <= 0.5 => 2.0 * back * source,
-        OVERLAY | HARD_LIGHT => 1.0 - 2.0 * (1.0 - back) * (1.0 - source),
-        SOFT_LIGHT if source <= 0.5 => back - (1.0 - 2.0 * source) * back * (1.0 - back),
-        SOFT_LIGHT => {
-            let curve = if back <= 0.25 {
-                ((16.0 * back - 12.0) * back + 4.0) * back
-            } else {
-                back.max(0.0).sqrt()
-            };
-            back + (2.0 * source - 1.0) * (curve - back)
+macro_rules! channel_blend {
+    ($function:ident, $ty:ty) => {
+        fn $function<const MODE: u8>(back: $ty, source: $ty) -> $ty {
+            match MODE {
+                NORMAL => source,
+                MULTIPLY => back * source,
+                SCREEN => back + source - back * source,
+                OVERLAY if back <= 0.5 => 2.0 * back * source,
+                HARD_LIGHT if source <= 0.5 => 2.0 * back * source,
+                OVERLAY | HARD_LIGHT => 1.0 - 2.0 * (1.0 - back) * (1.0 - source),
+                SOFT_LIGHT if source <= 0.5 => back - (1.0 - 2.0 * source) * back * (1.0 - back),
+                SOFT_LIGHT => {
+                    let curve = if back <= 0.25 {
+                        ((16.0 * back - 12.0) * back + 4.0) * back
+                    } else {
+                        back.max(0.0).sqrt()
+                    };
+                    back + (2.0 * source - 1.0) * (curve - back)
+                }
+                DARKEN => back.min(source),
+                LIGHTEN => back.max(source),
+                COLOR_DODGE if back <= 0.0 => 0.0,
+                COLOR_DODGE => (back / (1.0 - source).max(1e-8)).min(1.0),
+                COLOR_BURN if back >= 1.0 => 1.0,
+                COLOR_BURN => 1.0 - ((1.0 - back) / source.max(1e-8)).min(1.0),
+                LINEAR_DODGE => (back + source).min(1.0),
+                LINEAR_BURN => (back + source - 1.0).max(0.0),
+                DIFFERENCE => (back - source).abs(),
+                EXCLUSION => back + source - 2.0 * back * source,
+                SUBTRACT => (back - source).max(0.0),
+                DIVIDE => (back / source.max(1e-8)).min(1.0),
+                _ => unreachable!(),
+            }
         }
-        DARKEN => back.min(source),
-        LIGHTEN => back.max(source),
-        COLOR_DODGE if back <= 0.0 => 0.0,
-        COLOR_DODGE => (back / (1.0 - source).max(1e-8)).min(1.0),
-        COLOR_BURN if back >= 1.0 => 1.0,
-        COLOR_BURN => 1.0 - ((1.0 - back) / source.max(1e-8)).min(1.0),
-        LINEAR_DODGE => (back + source).min(1.0),
-        LINEAR_BURN => (back + source - 1.0).max(0.0),
-        DIFFERENCE => (back - source).abs(),
-        EXCLUSION => back + source - 2.0 * back * source,
-        SUBTRACT => (back - source).max(0.0),
-        DIVIDE => (back / source.max(1e-8)).min(1.0),
-        _ => unreachable!(),
+    };
+}
+channel_blend!(blend_channel, f32);
+channel_blend!(blend_channel_f64, f64);
+
+pub(crate) type ChannelBlend32 = fn(f32, f32) -> f32;
+pub(crate) type ChannelBlend64 = fn(f64, f64) -> f64;
+
+pub(crate) fn select_channel_blend(mode: u8) -> (ChannelBlend32, ChannelBlend64) {
+    fn pair<const MODE: u8>() -> (ChannelBlend32, ChannelBlend64) {
+        (blend_channel::<MODE>, blend_channel_f64::<MODE>)
     }
+    dispatch!(mode, pair())
 }
 
 pub(crate) fn range([r,g,b]: [f32; 3]) -> (f32, f32) {

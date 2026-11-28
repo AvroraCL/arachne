@@ -16,6 +16,7 @@ import numpy as np
 from PIL import Image
 
 from paint_surface import Surface, registered_surface
+from paint_kernel import material_mix_kernel
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
 from paint_mask_generators import preview_generator, smooth
 from material_graph import MaterialGraph, MaterialImages, PreviewImages
@@ -461,6 +462,7 @@ def composite_layers(cfg, step, material_images):
         cfg['_graphPaint'] = np.empty_like(combined)
     written = np.zeros(len(valid),dtype=bool)
     chunk = 32768 if graph.plan or fill_graphs or triplanar else 200000
+    mix = material_mix_kernel()
     for start in range(0,len(valid),chunk):
         end = min(start+chunk,len(valid))
         base_values = base_material_values(dict(color='#000000',metallic=0,roughness=.5) if inspect else base,color)
@@ -562,7 +564,6 @@ def composite_layers(cfg, step, material_images):
                 if name not in opacity:
                     continue
                 channel_weight = weight * opacity[name]
-                backdrop = result[selected,col]
                 if strokes is not None:
                     if name not in strokes[1]:
                         continue
@@ -601,6 +602,9 @@ def composite_layers(cfg, step, material_images):
                     if name=='normal' and tiling and tiling['rotation']:
                         value = rotated_normal(value, tiling['rotation'])
                 blend = layer.get('blend','normal') if name=='color' else layer.get('channelBlend',{}).get(name,'normal')
+                if mix is not None and mix(result,selected,channel_weight,col,value,blend):
+                    continue
+                backdrop = result[selected,col]
                 if blend!='normal':
                     value = blend_channel(backdrop,value,blend)
                 alpha = channel_weight[:,None] if name in RGB else channel_weight

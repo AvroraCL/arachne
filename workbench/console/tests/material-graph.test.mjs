@@ -2,7 +2,62 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {compileMaterialGraph,defaultMaterialGraph,makeNode} from '../public/material-graph.mjs';
+import {channelBlendChoices} from '../public/paint-channels.mjs';
 import {pythonExecutable} from '../python-runtime.mjs';
+
+test('native PBR channel blending preserves material precision, weights and tangent normals',t=>{
+  const choices=channel=>channelBlendChoices(channel).map(([mode])=>mode);
+  const result=spawnSync(pythonExecutable(),['-B','-c',`
+import json,sys
+from unittest.mock import patch
+import numpy as np
+from paint_channels import normalize_normals
+from paint_kernel import material_mix_kernel,material_normals_kernel
+from paint_worker import blend_channel
+
+mix=material_mix_kernel()
+if mix is None or material_normals_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(424)
+target=rng.random((7800,14),dtype=np.float32)
+target[:512,4]=np.linspace(0,1,512,dtype=np.float32)
+target[3:12,5:8]=[[.5,.5,.5],[.5,.5,1],[128/255,128/255,1]]*3
+ids=np.arange(3,7749,2,dtype=np.intp)
+weights=rng.random(len(ids))
+weights[::17]=0
+weights[::11]=1
+rgb_modes,normal_modes=json.load(sys.stdin)
+for col,modes in [(4,rgb_modes),(0,rgb_modes),(5,normal_modes),(9,rgb_modes)]:
+    component=col!=4
+    part=slice(col,col+3) if component else col
+    back=target[ids,part]
+    alpha=weights[:,None] if component else weights
+    inputs=[rng.random(back.shape,dtype=np.float32),rng.random(back.shape)]
+    if component:
+        inputs.extend([np.array([.51,.76,.9],dtype=dtype) for dtype in (np.float32,np.float64)])
+        inputs.extend([np.array([128,128,255],dtype=np.float32)/255,
+                       rng.random((len(ids)*2,3),dtype=np.float32)[::2]])
+    else:
+        inputs.extend([0,1,.4,.18,.8,.99999,np.float32(.4),np.float64(.4)])
+    for mode in modes:
+        for ink in inputs:
+            actual,expected=target.copy(),target.copy()
+            expected[ids,part]=back*(1-alpha)+blend_channel(back,ink,mode)*alpha
+            assert mix(actual,ids,weights,part,ink,mode)
+            np.testing.assert_array_equal(actual,expected,err_msg=(col,mode,type(ink),np.asarray(ink).dtype))
+expected,actual=target.copy(),target.copy()
+with patch('paint_channels.material_normals_kernel',return_value=None):
+    normalize_normals(expected)
+normalize_normals(actual)
+np.testing.assert_array_equal(actual,expected)
+np.testing.assert_array_equal(actual[3,5:8],[.5,.5,1])
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8',input:JSON.stringify([choices('color'),choices('normal')])});
+  assert.equal(result.status,0,result.stderr);
+  if(result.stdout.trim()==='unbuilt')t.skip('build the native paint kernel for PBR blend parity checks');
+  else assert.equal(result.stdout.trim(),'native');
+});
 
 test('default graph retains eight independent paint channels and compiles only connected nodes',()=>{
   const g=defaultMaterialGraph();g.nodes.push(makeNode('value',0,0,'unused'));
