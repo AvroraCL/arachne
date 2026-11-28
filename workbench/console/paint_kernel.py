@@ -857,6 +857,31 @@ def material_texel_uvs_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_uv_mapping_kernel():
+    from ctypes import POINTER, byref, c_double, c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_map_uvs_v1',None)
+    if solve is None:
+        return None
+    samples = graph_samples_type()
+    output = np.ctypeslib.ndpointer(dtype=np.float64,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [POINTER(samples),c_size_t,c_double,c_double,c_double,c_double,output]
+    solve.restype = None
+
+    def map_uvs(uv,scale,degrees,x,y):
+        if (uv.shape[1:]!=(2,) or uv.dtype not in (np.float32,np.float64)
+                or not uv.flags.aligned or np.result_type(uv,scale)!=uv.dtype):
+            return None
+        source = samples(uv.ctypes.data,*uv.strides,uv.itemsize==8)
+        result = np.empty((len(uv),2),np.float64)
+        solve(byref(source),len(uv),scale,degrees,x,y,result)
+        return result
+
+    return map_uvs
+
+
+@lru_cache(maxsize=1)
 def material_surface_kernel():
     from ctypes import POINTER, Structure, c_bool, c_size_t, c_void_p
     import numpy as np
@@ -1548,7 +1573,8 @@ def require_native_paint():
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
         material_document_sampler, material_noise_kernel, material_wave_kernel, material_ramp_kernel,
-        material_color_mix_kernel, material_math_kernel, material_texel_uvs_kernel, material_surface_kernel,
+        material_color_mix_kernel, material_math_kernel, material_texel_uvs_kernel, material_uv_mapping_kernel,
+        material_surface_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,

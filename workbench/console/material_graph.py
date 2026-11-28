@@ -10,7 +10,7 @@ from PIL import Image
 from image_color_spaces import convert_image, decode, gray16_to_working_bytes, profile_bytes, png_source_space
 from material_noise import uv_noise
 from paint_kernel import material_color_mix_kernel, material_math_kernel, material_ramp_kernel, material_wave_kernel
-from paint_kernel import material_surface_kernel, material_texel_uvs_kernel
+from paint_kernel import material_surface_kernel, material_texel_uvs_kernel, material_uv_mapping_kernel
 
 
 def rgb(text):
@@ -177,10 +177,14 @@ class MaterialGraph:
             elif kind == 'uv':
                 out = dict(uv=uv)
             elif kind == 'mapping':
-                coords = get('uv', uv) * p['scale']
-                angle = p['rotation'] * np.pi / 180
-                matrix = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
-                out = dict(uv=coords @ matrix.T + [p['x'], p['y']])
+                coords = get('uv',uv)
+                native = material_uv_mapping_kernel()
+                mapped = native(coords,p['scale'],p['rotation'],p['x'],p['y']) if native is not None else None
+                if mapped is None:
+                    angle = p['rotation'] * np.pi / 180
+                    matrix = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
+                    mapped = (coords * p['scale']) @ matrix.T + [p['x'], p['y']]
+                out = dict(uv=mapped)
             elif kind == 'wave':
                 value = uv_wave(get('uv',uv),get('scale',p['scale']),get('phase',p['phase']),p['pattern'],p['profile'])
                 out = dict(value=value,color=np.broadcast_to(value[:,None],(len(value),3)))

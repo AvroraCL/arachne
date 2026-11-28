@@ -299,6 +299,68 @@ print('native')
   else assert.equal(run.stdout.trim(),'native');
 });
 
+test('native UV mapping retains scaling precision and packed texels across repeat boundaries',t=>{
+  const graph=defaultMaterialGraph(),mapping=makeNode('mapping',0,0,'map');
+  const texture=makeNode('image',0,0,'texture'),asset='f'.repeat(64);
+  texture.params={asset,colorSpace:'srgb'};
+  graph.nodes.push(mapping,texture);
+  graph.links=graph.links.filter(link=>!['color','alpha','roughness'].includes(link.to.port));
+  graph.links.push({from:{node:'map',port:'uv'},to:{node:'texture',port:'uv'}},
+    ...[['color','color'],['alpha','alpha'],['value','roughness']]
+      .map(([source,target])=>({from:{node:'texture',port:source},to:{node:'pbr',port:target}})));
+  const run=spawnSync(pythonExecutable(),['-B','-c',`
+import json,sys,tempfile
+from pathlib import Path
+from unittest.mock import patch
+import numpy as np
+from PIL import Image
+from material_graph import MaterialGraph
+from paint_channels import write_material_pixels
+from paint_kernel import material_uv_mapping_kernel
+
+mapping=material_uv_mapping_kernel()
+if mapping is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(91)
+plan=json.load(sys.stdin)
+params=next(node['params'] for node in plan['nodes'] if node['id']=='map')
+grid=np.array([-2,-1,-.5,0,1/14,.5,1,2])
+with tempfile.TemporaryDirectory() as folder:
+    file=Path(folder)/'repeat.png'
+    Image.fromarray(rng.integers(0,256,(5,7,4),dtype=np.uint8)).save(file)
+    graph=MaterialGraph(plan,{'f'*64:file})
+    for dtype in (np.float32,np.float64):
+        edges=grid.astype(dtype)
+        edges=np.concatenate([edges,np.nextafter(edges,-np.inf),np.nextafter(edges,np.inf)])
+        samples=np.concatenate([np.stack((edges,edges[::-1]),axis=1),
+                                rng.uniform(-2,2,(1031,2))]).astype(dtype)
+        for uv in (samples[::-1,::-1],np.asfortranarray(samples),samples[:1],samples[:0]):
+            for scale,rotation,x,y in ((1,0,0,0),(-2.71,23.5,-.43,1.125),(.875,90.,1.,.75),(4.,-720.,-.125,0.)):
+                angle=rotation*np.pi/180
+                transform=np.array([[np.cos(angle),-np.sin(angle)],[np.sin(angle),np.cos(angle)]])
+                scaled=uv*scale
+                reference=scaled@transform.T+[x,y]
+                actual=mapping(uv,scale,rotation,x,y)
+                # BLAS can fuse the two products. Bound the final f64 rounding
+                # using the scale of the inputs, including near cancellation.
+                bound=4*np.finfo(np.float64).eps*(np.sum(np.abs(scaled.astype(np.float64)),axis=1)[:,None]+abs(x)+abs(y))
+                assert actual.dtype==np.float64 and np.all(np.abs(actual-reference)<=bound)
+                params.update(scale=scale,rotation=rotation,x=x,y=y)
+                paint=np.zeros((len(uv),14),np.float32)
+                args=paint,np.arange(len(uv)),7,5,uv
+                before,after=(np.empty(paint.shape,np.uint8) for _ in range(2))
+                with patch('material_graph.material_uv_mapping_kernel',return_value=None):
+                    write_material_pixels(graph.evaluate(*args),before,normalize=True)
+                write_material_pixels(graph.evaluate(*args),after,normalize=True)
+                np.testing.assert_array_equal(after,before)
+print('native')
+`],{cwd:new URL('../',import.meta.url),input:JSON.stringify(compileMaterialGraph(graph,{[asset]:{}})),encoding:'utf8'});
+  assert.equal(run.status,0,run.stderr);
+  if(run.stdout.trim()==='unbuilt')t.skip('build the native paint kernel for UV mapping checks');
+  else assert.equal(run.stdout.trim(),'native');
+});
+
 test('Rust graph math preserves NumPy promotion, signed zero and guarded division',t=>{
   const run=spawnSync(pythonExecutable(),['-B','-c',`
 import itertools

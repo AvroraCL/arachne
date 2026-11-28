@@ -1,4 +1,4 @@
-//! Generate texel-center UVs and assemble the terminal PBR surface.
+//! Generate and transform material UVs and assemble the terminal PBR surface.
 
 use crate::material_ramp::GraphSamples;
 use std::ffi::c_void;
@@ -21,6 +21,43 @@ pub unsafe extern "C" fn arachne_material_texel_uvs_v1(
         let column = index.rem_euclid(width);
         let row = index.div_euclid(width);
         pixel.write([(column as f64 + 0.5) / width as f64, (row as f64 + 0.5) / height as f64]);
+    }
+}
+
+/// Apply the material mapping node's scale, rotation and offset to a UV tile.
+///
+/// # Safety
+/// The input describes count aligned pairs in f32 or f64. The output has
+/// count aligned pairs in f64 and does not overlap the input.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_material_map_uvs_v1(
+    input: &GraphSamples,
+    count: usize,
+    scale: f64,
+    degrees: f64,
+    offset_u: f64,
+    offset_v: f64,
+    output: *mut MaybeUninit<[f64; 2]>,
+) {
+    let (sin, cos) = (degrees * std::f64::consts::PI / 180.0).sin_cos();
+    let output = unsafe { from_raw_parts_mut(output, count) };
+    let transform = |u: f64, v: f64| {
+        [u * cos + v * -sin + offset_u, u * sin + v * cos + offset_v]
+    };
+    if input.kind == 0 {
+        // The Python node scaled f32 inputs before promoting for rotation.
+        let scale = scale as f32;
+        for (row, destination) in output.iter_mut().enumerate() {
+            let u = unsafe { input.sample::<f32>(row, 0) } * scale;
+            let v = unsafe { input.sample::<f32>(row, 1) } * scale;
+            destination.write(transform(u.into(), v.into()));
+        }
+    } else {
+        for (row, destination) in output.iter_mut().enumerate() {
+            let u = unsafe { input.sample::<f64>(row, 0) } * scale;
+            let v = unsafe { input.sample::<f64>(row, 1) } * scale;
+            destination.write(transform(u, v));
+        }
     }
 }
 
