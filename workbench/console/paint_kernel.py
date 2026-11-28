@@ -823,18 +823,66 @@ def material_texture_kernel():
 
 
 @lru_cache(maxsize=1)
+def graph_samples_type():
+    from ctypes import Structure, c_ssize_t, c_uint8, c_void_p
+
+    class Samples(Structure):
+        _fields_ = [('samples',c_void_p),('row_stride',c_ssize_t),('channel_stride',c_ssize_t),('kind',c_uint8)]
+
+    return Samples
+
+
+@lru_cache(maxsize=1)
+def material_math_kernel():
+    from ctypes import POINTER, c_bool, c_size_t, c_uint8, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_math_v1',None)
+    if solve is None:
+        return None
+    samples = graph_samples_type()
+    solve.argtypes = [POINTER(samples),c_size_t,c_uint8,c_uint8,c_void_p]
+    solve.restype = c_bool
+    kinds = {np.dtype(dtype):i for i,dtype in enumerate((np.float32,np.float64,np.int64))}
+    operations = {name:i for i,name in enumerate(('add','subtract','multiply','divide','minimum','maximum'))}
+
+    def math(a,b,operation):
+        division = operation=='divide'
+        dtype = np.dtype(np.float64) if division else np.result_type(a,b)
+        # Division originally broadcasts first, turning authored Python
+        # constants into strong NumPy scalars. Other ops use weak promotion.
+        a,b = (np.asarray(value,dtype=dtype if not division and type(value) in (int,float) else None)
+               for value in (a,b))
+        if (dtype not in kinds or operation not in operations or
+                any(v.ndim>1 or v.dtype not in kinds or not v.flags.aligned for v in (a,b))):
+            return None
+        lengths = {a.size,b.size}-{1}
+        if len(lengths)>1:
+            return None
+        count = next(iter(lengths),1)
+        inputs = (samples*2)(*(samples(v.ctypes.data,v.strides[0] if v.ndim and v.size!=1 else 0,0,kinds[v.dtype])
+                               for v in (a,b)))
+        result = np.empty(count,dtype)
+        if not solve(inputs,count,operations[operation],kinds[dtype],result.ctypes.data):
+            return None
+        if a.ndim or b.ndim:
+            return result
+        return result.reshape(()) if division else result[0]
+
+    return math
+
+
+@lru_cache(maxsize=1)
 def material_color_mix_kernel():
-    from ctypes import POINTER, Structure, c_bool, c_size_t, c_ssize_t, c_void_p
+    from ctypes import POINTER, c_size_t, c_void_p
     import numpy as np
 
     solve = getattr(native_paint_library(),'arachne_mix_material_colors_v1',None)
     if solve is None:
         return None
 
-    class Samples(Structure):
-        _fields_ = [('samples',c_void_p),('row_stride',c_ssize_t),('channel_stride',c_ssize_t),('wide',c_bool)]
-
-    solve.argtypes = [POINTER(Samples),c_size_t,c_void_p]
+    samples = graph_samples_type()
+    solve.argtypes = [POINTER(samples),c_size_t,c_void_p]
     solve.restype = None
 
     def mix(a,b,factor):
@@ -846,12 +894,12 @@ def material_color_mix_kernel():
         if len(sizes)>1:
             return None
         count = next(iter(sizes),1)
-        left,right = (Samples(value.ctypes.data,value.strides[0] if value.ndim==2 and len(value)!=1 else 0,
+        left,right = (samples(value.ctypes.data,value.strides[0] if value.ndim==2 and len(value)!=1 else 0,
                               value.strides[-1],value.itemsize==8) for value in (a,b))
-        weight = Samples(factor.ctypes.data,factor.strides[0] if factor.ndim and factor.size!=1 else 0,0,factor.itemsize==8)
-        dtype = np.float64 if left.wide or right.wide or weight.wide else np.float32
+        weight = samples(factor.ctypes.data,factor.strides[0] if factor.ndim and factor.size!=1 else 0,0,factor.itemsize==8)
+        dtype = np.float64 if left.kind or right.kind or weight.kind else np.float32
         result = np.empty((count,3),dtype)
-        solve((Samples*3)(left,right,weight),count,result.ctypes.data)
+        solve((samples*3)(left,right,weight),count,result.ctypes.data)
         return result[0] if a.ndim==b.ndim==1 and factor.ndim==0 else result
 
     return mix
@@ -1397,7 +1445,7 @@ def require_native_paint():
         transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
-        material_document_sampler, material_noise_kernel, material_ramp_kernel, material_color_mix_kernel,
+        material_document_sampler, material_noise_kernel, material_ramp_kernel, material_color_mix_kernel, material_math_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,

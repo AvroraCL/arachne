@@ -254,6 +254,77 @@ with tempfile.TemporaryDirectory() as temp:
   assert.equal(result.status,0,result.stderr);
 });
 
+test('Rust graph math preserves NumPy promotion, signed zero and guarded division',t=>{
+  const run=spawnSync(pythonExecutable(),['-B','-c',`
+import itertools
+from unittest.mock import patch
+import numpy as np
+from material_graph import MaterialGraph
+from paint_kernel import material_math_kernel
+
+math=material_math_kernel()
+if math is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(17)
+ops=dict(add=np.add,subtract=np.subtract,multiply=np.multiply,minimum=np.minimum,maximum=np.maximum)
+def inputs(dtype):
+    if dtype is np.int64:
+        edges=[np.iinfo(dtype).min,np.iinfo(dtype).max,-5,0,1,-1]
+        return np.r_[np.array(edges,dtype),rng.integers(-7,7,1025,dtype=dtype)]
+    floor=dtype(1e-12)
+    edges=[0.,-0.,np.nan,np.inf,-np.inf,floor,-floor,np.nextafter(floor,dtype(0)),
+           np.nextafter(floor,dtype(1)),dtype(-1)]
+    return np.r_[np.array(edges,dtype),rng.normal(size=1021).astype(dtype)]
+
+def check(a,b):
+    for key in (*ops,'divide'):
+        with np.errstate(all='ignore'):
+            if key=='divide':
+                aa,bb=np.broadcast_arrays(a,b)
+                expected=np.divide(aa,bb,out=np.zeros_like(aa,dtype=float),where=np.abs(bb)>1e-12)
+            else:
+                expected=ops[key](a,b)
+        actual=math(a,b,key)
+        if actual is None:
+            aa,bb=np.broadcast_arrays(a,b)
+            assert key in ('minimum','maximum') and np.any((aa==0)&(bb==0)&(np.signbit(aa)!=np.signbit(bb)))
+            continue
+        assert actual.dtype==expected.dtype,(key,actual.dtype,expected.dtype)
+        np.testing.assert_array_equal(actual,expected,err_msg=(key,np.asarray(a).dtype,np.asarray(b).dtype))
+        np.testing.assert_array_equal(np.signbit(actual)[expected==0],np.signbit(expected)[expected==0])
+
+for x,y in itertools.product((np.float32,np.float64,np.int64),repeat=2):
+    a,b=inputs(x),inputs(y)[::-1]
+    check(a[::-1],b)
+    check(a[::2],b[::2])
+    check(a[:1],b)
+    check(a[2:3],b[:0])
+    check(a[3],b[6])
+    check(0.41,b)
+    check(a,3)
+    check(a,.81)
+for a,b in ((.3,.8),(5,3),(0.,-0.),(-0.,0.),(np.float32(0),np.float32(-0.))):
+    check(a,b)
+plan={'nodes':[
+    {'id':'paint','type':'paint','params':{},'inputs':{}},
+    {'id':'math','type':'math','params':{'operation':'minimum','a':0.,'b':-0.},
+     'inputs':{'a':{'node':'paint','port':'roughness'}}},
+    {'id':'pbr','type':'pbr','params':{},'inputs':{'roughness':{'node':'math','port':'value'}}},
+    {'id':'output','type':'output','params':{},'inputs':{'surface':{'node':'pbr','port':'surface'}}},
+]}
+paint=np.zeros((3,14),np.float32)
+graph=MaterialGraph(plan,{})
+args=(paint,np.arange(3),3,1)
+with patch('material_graph.material_math_kernel',return_value=None):reference=graph.evaluate(*args)
+np.testing.assert_array_equal(graph.evaluate(*args),reference)
+print('native')
+`],{cwd:new URL('../',import.meta.url),encoding:'utf8'});
+  assert.equal(run.status,0,run.stderr);
+  if(run.stdout.trim()==='unbuilt')t.skip('build the native paint kernel for material math checks');
+  else assert.equal(run.stdout.trim(),'native');
+});
+
 test('Rust graph mixing preserves each input’s precision and broadcasts strided channels',t=>{
   const run=spawnSync(pythonExecutable(),['-B','-c',`
 import itertools

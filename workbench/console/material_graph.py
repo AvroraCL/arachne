@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 from image_color_spaces import convert_image, decode, gray16_to_working_bytes, profile_bytes, png_source_space
 from material_noise import uv_noise
-from paint_kernel import material_color_mix_kernel, material_ramp_kernel
+from paint_kernel import material_color_mix_kernel, material_math_kernel, material_ramp_kernel
 
 
 def uv_wave(uv, scale, phase, pattern, profile):
@@ -216,11 +216,14 @@ class MaterialGraph:
             elif kind == 'math':
                 a, b = get('a', p['a']), get('b', p['b'])
                 operation = p['operation']
-                if operation == 'divide':
-                    a, b = np.broadcast_arrays(a, b)
-                    value = np.divide(a, b, out=np.zeros_like(a, dtype=float), where=np.abs(b)>1e-12)
-                else:
-                    value = {'add':np.add, 'subtract':np.subtract, 'multiply':np.multiply, 'minimum':np.minimum, 'maximum':np.maximum}[operation](a, b)
+                native = material_math_kernel()
+                value = native(a,b,operation) if native is not None else None
+                if value is None:
+                    if operation == 'divide':
+                        a, b = np.broadcast_arrays(a, b)
+                        value = np.divide(a, b, out=np.zeros_like(a, dtype=float), where=np.abs(b)>1e-12)
+                    else:
+                        value = {'add':np.add, 'subtract':np.subtract, 'multiply':np.multiply, 'minimum':np.minimum, 'maximum':np.maximum}[operation](a, b)
                 out = dict(value=value)
             elif kind == 'ramp':
                 factor = get('value', p['value'])

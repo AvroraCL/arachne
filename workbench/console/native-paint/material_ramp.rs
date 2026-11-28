@@ -96,15 +96,15 @@ pub unsafe extern "C" fn arachne_material_ramp_v1(
 }
 
 #[repr(C)]
-pub struct MixSamples {
+pub struct GraphSamples {
     samples: *const u8,
-    row_stride: isize,
+    pub(crate) row_stride: isize,
     channel_stride: isize,
-    wide: bool,
+    pub(crate) kind: u8,
 }
 
-impl MixSamples {
-    unsafe fn sample<T: Copy>(&self, row: usize, channel: usize) -> T {
+impl GraphSamples {
+    pub(crate) unsafe fn sample<T: Copy>(&self, row: usize, channel: usize) -> T {
         let offset = row as isize * self.row_stride + channel as isize * self.channel_stride;
         unsafe { *self.samples.offset(offset).cast::<T>() }
     }
@@ -114,7 +114,7 @@ impl MixSamples {
     }
 
     unsafe fn weighted(&self, row: usize, weight: f64, factor_wide: bool) -> [f64; 3] {
-        if self.wide {
+        if self.kind == 1 {
             unsafe { self.rgb::<f64>(row) }.map(|c| c * weight)
         } else {
             let pixel = unsafe { self.rgb::<f32>(row) };
@@ -137,10 +137,10 @@ impl MixSamples {
 /// using f64 when any input is f64. There is no input/output overlap.
 #[no_mangle]
 pub unsafe extern "C" fn arachne_mix_material_colors_v1(
-    inputs: *const [MixSamples; 3], count: usize, output: *mut c_void,
+    inputs: *const [GraphSamples; 3], count: usize, output: *mut c_void,
 ) {
     let [a, b, factor] = unsafe { &*inputs };
-    if !a.wide && !b.wide && !factor.wide {
+    if a.kind == 0 && b.kind == 0 && factor.kind == 0 {
         let output = unsafe { from_raw_parts_mut(output.cast::<MaybeUninit<[f32; 3]>>(), count) };
         for (row, destination) in output.iter_mut().enumerate() {
             let weight = unsafe { factor.sample::<f32>(row, 0) }.clamp(0.0, 1.0);
@@ -149,14 +149,15 @@ pub unsafe extern "C" fn arachne_mix_material_colors_v1(
     } else {
         let output = unsafe { from_raw_parts_mut(output.cast::<MaybeUninit<[f64; 3]>>(), count) };
         for (row, destination) in output.iter_mut().enumerate() {
-            let (left, right) = if factor.wide {
+            let factor_wide = factor.kind == 1;
+            let (left, right) = if factor_wide {
                 let weight = unsafe { factor.sample::<f64>(row, 0) }.clamp(0.0, 1.0);
                 (1.0 - weight, weight)
             } else {
                 let weight = unsafe { factor.sample::<f32>(row, 0) }.clamp(0.0, 1.0);
                 (f64::from(1.0 - weight), f64::from(weight))
             };
-            let (lo, hi) = unsafe { (a.weighted(row, left, factor.wide), b.weighted(row, right, factor.wide)) };
+            let (lo, hi) = unsafe { (a.weighted(row, left, factor_wide), b.weighted(row, right, factor_wide)) };
             destination.write(std::array::from_fn(|c| lo[c] + hi[c]));
         }
     }
