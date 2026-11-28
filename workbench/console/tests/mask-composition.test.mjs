@@ -7,8 +7,8 @@ test('mask blending interpolates in grayscale and post-effect paint cannot revea
   const script=`
 from types import SimpleNamespace
 from unittest.mock import patch
-from paint_worker import blend_mask_value, mask_effects, mask_coverage
-from paint_kernel import material_mask_blend_kernel,material_mask_geometry_kernel,material_mask_levels_kernel
+from paint_worker import blend_mask_value, mask_effects, mask_coverage, mask_strokes
+from paint_kernel import material_mask_blend_kernel,material_mask_geometry_kernel,material_mask_levels_kernel,material_mask_strokes_kernel
 from paint_mask_generators import smooth
 import json
 import numpy as np
@@ -29,6 +29,34 @@ strokes = (np.array([0,2]), np.array([1.,1.]), np.array([0.,1.]))
 uv = np.zeros(3)
 before = mask_coverage((None,strokes,.5,[height],False,True),surface,ids,uv,uv)
 after = mask_coverage((None,strokes,.5,[height],True,True),surface,ids,uv,uv)
+
+replay=material_mask_strokes_kernel()
+if replay is not None:
+    rng=np.random.default_rng(122)
+    ids=np.sort(rng.integers(17,4430,3709,dtype=np.int32))
+    weights=rng.random((2,len(ids)),dtype=np.float32)
+    stroke_mask=(ids,*weights)
+    queries=np.sort(rng.integers(-16,5001,7730,dtype=np.int64))
+    for query_dtype in (np.int32,np.int64):
+        for coverage_dtype in (np.float32,np.float64):
+            for sample_ids in (queries,queries[:11],queries[-7:],queries[:0],queries[::2]):
+                sample_ids=np.ascontiguousarray(sample_ids,dtype=query_dtype)
+                original=rng.random(len(sample_ids)).astype(coverage_dtype)
+                with patch('paint_worker.material_mask_strokes_kernel',return_value=None):
+                    reference=mask_strokes(original.copy(),stroke_mask,sample_ids)
+                actual=original.copy()
+                assert replay(actual,stroke_mask,sample_ids)
+                np.testing.assert_array_equal(actual,reference)
+    # A bitmap mask keeps its f64 coverage while the premultiplied strokes
+    # are f32, including when an effect runs before or after the stroke.
+    image=np.array([[80,230],[148,210]],np.uint8)
+    sparse=(np.array([0,2],np.int32),np.array([.721,.62],np.float32),np.array([.32,.07],np.float32))
+    tile=np.arange(3)
+    for late in (False,True):
+        args=((image,sparse,.5,[height],late,True),surface,tile,uv,uv)
+        with patch('paint_worker.material_mask_strokes_kernel',return_value=None):
+            reference=mask_coverage(*args)
+        np.testing.assert_array_equal(mask_coverage(*args),reference)
 
 native=material_mask_blend_kernel()
 if native is not None:

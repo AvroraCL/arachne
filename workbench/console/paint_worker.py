@@ -18,7 +18,7 @@ from PIL import Image
 from paint_surface import Surface, registered_surface
 from paint_kernel import (
     material_document_sampler, material_mask_blend_kernel, material_mask_geometry_kernel,
-    material_mask_levels_kernel, material_mix_kernel, material_preview_kernel,
+    material_mask_levels_kernel, material_mask_strokes_kernel, material_mix_kernel, material_preview_kernel,
 )
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
 from paint_mask_generators import preview_generator, smooth
@@ -243,6 +243,9 @@ def at_range(ids, start, end):
 
 def mask_strokes(initial, surface_mask, ids):
     if surface_mask is None or not len(ids):
+        return initial
+    native = material_mask_strokes_kernel()
+    if native is not None and native(initial,surface_mask,ids):
         return initial
     indexes, opacity, value = surface_mask
     span = at_range(indexes,ids[0],ids[-1]+1)

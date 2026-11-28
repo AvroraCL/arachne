@@ -1,17 +1,21 @@
 //! Lower bounds for batches of pixel IDs, which commonly arrive in scan order.
 
 pub(crate) fn lower_bound(table: &[i32], key: i32, current: usize) -> usize {
-    if current > 0 && table[current - 1] >= key {
-        table[..current].partition_point(|&value| value < key)
-    } else if current < table.len() && table[current] < key {
+    lower_bound_by(table, current, |&value| value < key)
+}
+
+pub(crate) fn lower_bound_by<T>(table: &[T], current: usize, before: impl Fn(&T) -> bool) -> usize {
+    if current > 0 && !before(&table[current - 1]) {
+        table[..current].partition_point(before)
+    } else if current < table.len() && before(&table[current]) {
         let tail = &table[current + 1..];
         let mut span = 1;
-        while span <= tail.len() && tail[span - 1] < key {
+        while span <= tail.len() && before(&tail[span - 1]) {
             span *= 2;
         }
         let start = (span / 2).min(tail.len());
         let end = span.min(tail.len());
-        current + 1 + start + tail[start..end].partition_point(|&value| value < key)
+        current + 1 + start + tail[start..end].partition_point(before)
     } else {
         current
     }

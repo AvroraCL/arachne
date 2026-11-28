@@ -1148,6 +1148,35 @@ def surface_mask_noise_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_mask_strokes_kernel():
+    from ctypes import c_bool, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_apply_material_mask_strokes_v1',None)
+    if solve is None:
+        return None
+    ids = np.ctypeslib.ndpointer(dtype=np.int32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    weights = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    solve.argtypes = [ids,weights,weights,c_size_t,c_void_p,c_size_t,c_bool,c_void_p,c_bool]
+    solve.restype = None
+
+    def apply(coverage,mask,queries):
+        affected,alpha,value = mask
+        if (coverage.dtype not in (np.float32,np.float64) or coverage.shape!=queries.shape
+                or not coverage.flags.carray or not coverage.flags.writeable
+                or queries.ndim!=1 or queries.dtype not in (np.int32,np.int64) or not queries.flags.carray
+                or affected.ndim!=1 or affected.dtype!=np.int32 or not affected.flags.carray
+                or any(field.shape!=affected.shape or field.dtype!=np.float32 or not field.flags.carray
+                       for field in (alpha,value))):
+            return False
+        solve(affected,alpha,value,len(affected),queries.ctypes.data,len(queries),queries.itemsize==8,
+              coverage.ctypes.data,coverage.itemsize==8)
+        return True
+
+    return apply
+
+
+@lru_cache(maxsize=1)
 def material_mask_blend_kernel():
     from ctypes import POINTER, byref, c_bool, c_double, c_size_t, c_uint8, c_void_p
     import numpy as np
@@ -1830,7 +1859,7 @@ def require_native_paint():
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
         material_graph_texture_kernel,
         material_document_sampler, material_noise_kernel, surface_mask_noise_kernel,
-        material_mask_blend_kernel, material_mask_levels_kernel, material_mask_geometry_kernel,
+        material_mask_strokes_kernel, material_mask_blend_kernel, material_mask_levels_kernel, material_mask_geometry_kernel,
         material_crease_angles_kernel, material_edge_wear_kernel,
         material_wave_kernel, material_ramp_kernel,
         material_color_mix_kernel, material_combine_rgb_kernel, material_math_kernel,

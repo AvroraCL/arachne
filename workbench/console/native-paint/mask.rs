@@ -1,6 +1,7 @@
-//! Apply and sample sparse document masks without materializing index gathers.
+//! Apply and sample sparse masks without materializing index gathers.
 
-use crate::pixel_index::lower_bound;
+use crate::pixel_index::{lower_bound, lower_bound_by};
+use std::ffi::c_void;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 struct Mask<'a> {
@@ -52,6 +53,65 @@ pub unsafe extern "C" fn arachne_apply_sparse_mask_v1(
             *base = *base * (1.0 - alpha) + value;
         }
     }
+}
+
+fn replay_material_mask<I: Copy + Into<i64>, T>(
+    mask: &Mask<'_>, queries: &[I], output: &mut [T], blend: impl Fn(&mut T, f32, f32),
+) {
+    let (Some(&first), Some(&last)) = (queries.first(), queries.last()) else { return };
+    let (first, last) = (first.into(), last.into());
+    let start = mask.ids.partition_point(|&id| i64::from(id) < first);
+    let mut row = 0;
+    for index in start..mask.ids.len() {
+        let id = mask.ids[index];
+        let key = i64::from(id);
+        if key > last {
+            break;
+        }
+        // NumPy writes the last authored entry to the first matching query.
+        if mask.ids.get(index + 1) == Some(&id) {
+            continue;
+        }
+        row = lower_bound_by(queries, row, |&query| query.into() < key);
+        if queries.get(row).is_some_and(|&query| query.into() == key) {
+            blend(&mut output[row], 1.0 - mask.alpha[index], mask.value[index]);
+        }
+    }
+}
+
+/// Replay accumulated material mask strokes on the intersecting tile samples.
+///
+/// # Safety
+/// The three mask buffers have mask_len entries, and IDs in both inputs are
+/// sorted. Queries has count i32 or i64 entries. Output has count aligned
+/// f32 or f64 entries, initialized and disjoint from all inputs.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_apply_material_mask_strokes_v1(
+    ids: *const i32, alpha: *const f32, value: *const f32, mask_len: usize,
+    queries: *const c_void, count: usize, wide_ids: bool, coverage: *mut c_void, wide_coverage: bool,
+) {
+    let mask = unsafe { Mask {
+        ids: from_raw_parts(ids, mask_len),
+        alpha: from_raw_parts(alpha, mask_len),
+        value: from_raw_parts(value, mask_len),
+    } };
+    macro_rules! replay {
+        ($id:ty) => {{
+            let queries = unsafe { from_raw_parts(queries.cast::<$id>(), count) };
+            if wide_coverage {
+                let output = unsafe { from_raw_parts_mut(coverage.cast::<f64>(), count) };
+                replay_material_mask(&mask, queries, output, |base, inverse, value| {
+                    *base = *base * f64::from(inverse) + f64::from(value);
+                });
+            } else {
+                let output = unsafe { from_raw_parts_mut(coverage.cast::<f32>(), count) };
+                replay_material_mask(&mask, queries, output, |base, inverse, value| {
+                    *base = *base * inverse + value;
+                });
+            }
+        }};
+    }
+    if wide_ids { replay!(i64) } else { replay!(i32) }
 }
 
 /// # Safety
