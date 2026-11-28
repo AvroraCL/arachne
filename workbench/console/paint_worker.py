@@ -17,9 +17,10 @@ from PIL import Image
 
 from paint_surface import Surface, registered_surface
 from paint_kernel import (
-    material_document_sampler, material_finish_group_kernel, material_mask_blend_kernel, material_mask_geometry_kernel,
+    material_atlas_uvs_kernel, material_document_sampler, material_finish_group_kernel, material_layer_uv_kernel,
+    material_mask_blend_kernel, material_mask_geometry_kernel,
     material_mask_levels_kernel, material_mask_strokes_kernel, material_mix_kernel, material_preview_kernel,
-    material_stroke_samples_kernel,
+    material_normal_uv_kernel, material_stroke_samples_kernel,
 )
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
 from paint_mask_generators import preview_generator, smooth
@@ -114,12 +115,18 @@ def sample_document(field,u,v,name,repeat=False,linear=False):
 
 def coordinates(u, v, layer, shape):
     a = math.radians(layer['rotation'])
-    x, y = u-layer['x'], v-layer['y']
+    cos, sin = math.cos(a), math.sin(a)
     width, height = shape[1], shape[0]
     scale = layer['scale'] / max(width, height)
     sx,sy = layer.get('uvScale',(1,1))
-    return ((x*math.cos(a)+y*math.sin(a))/(width*scale*sx)+.5,
-            (-x*math.sin(a)+y*math.cos(a))/(height*scale*sy)+.5)
+    scale_x, scale_y = width*scale*sx, height*scale*sy
+    native = material_layer_uv_kernel()
+    if native is not None:
+        mapped = native(u,v,(layer['x'],layer['y']),(scale_x,scale_y),(0,0),cos,sin,True)
+        if mapped is not None:
+            return mapped
+    x, y = u-layer['x'], v-layer['y']
+    return ((x*cos+y*sin)/scale_x+.5,(-x*sin+y*cos)/scale_y+.5)
 
 
 def canvas_decal_bounds(layer, image_shape, shape):
@@ -155,19 +162,44 @@ def texture_coords(u, v, tiling):
     if tiling is None:
         return u, v
     angle = math.radians(tiling['rotation'])
+    cos, sin = math.cos(angle), math.sin(angle)
+    repeat_x = tiling['repeat']
+    repeat_y = tiling.get('repeatY',repeat_x)
+    offsets = tiling['offsetX'],tiling['offsetY']
+    native = material_layer_uv_kernel()
+    if native is not None:
+        mapped = native(u,v,(.5,.5),(repeat_x,repeat_y),offsets,cos,sin,False)
+        if mapped is not None:
+            return mapped
     x, y = u-.5, v-.5
-    repeat = tiling['repeat']
-    return ((x*math.cos(angle)+y*math.sin(angle))*repeat+.5+tiling['offsetX'],
-            (-x*math.sin(angle)+y*math.cos(angle))*tiling.get('repeatY', repeat)+.5+tiling['offsetY'])
+    return ((x*cos+y*sin)*repeat_x+.5+offsets[0],(-x*sin+y*cos)*repeat_y+.5+offsets[1])
 
 
 def rotated_normal(value, angle):
     angle = math.radians(angle)
+    cos, sin = math.cos(angle), math.sin(angle)
+    native = material_normal_uv_kernel()
+    if native is not None:
+        mapped = native(value,cos,sin)
+        if mapped is not None:
+            return mapped
     x, y = (value[:, :2] - .5).T
     result = value.copy()
-    result[:, 0] = x*math.cos(angle)+y*math.sin(angle)+.5
-    result[:, 1] = -x*math.sin(angle)+y*math.cos(angle)+.5
+    result[:, 0] = x*cos+y*sin+.5
+    result[:, 1] = -x*sin+y*cos+.5
     return result
+
+
+def atlas_uv(ids, shape, *, centers=False):
+    height,width = shape
+    native = material_atlas_uvs_kernel()
+    if native is not None:
+        result = native(ids,width,height,centers)
+        if result is not None:
+            return result
+    if centers:
+        return (ids%width+.5)/width,1-(ids//width+.5)/height
+    return (ids%width)/(width-1),1-(ids//width)/(height-1)
 
 
 @lru_cache(maxsize=2)
@@ -511,7 +543,7 @@ def composite_layers(cfg, step, material_images, live_stride):
             if not input_only and (stack or scopes):
                 if scope_args is None:
                     ids = np.arange(start, end)
-                    scope_args = (surface, ids, (ids%shape[1])/(shape[1]-1), 1-(ids//shape[1])/(shape[0]-1), read_anchor)
+                    scope_args = (surface, ids, *atlas_uv(ids,shape), read_anchor)
                 common = 0
                 for opened, required in zip(stack, scopes):
                     if opened[0] is not required:
@@ -530,7 +562,7 @@ def composite_layers(cfg, step, material_images, live_stride):
             elif image is not None:
                 if canvas_bounds is not None:
                     ids = canvas_decal_texels(surface.allowed,start,end,shape[1],canvas_bounds)
-                    coords = ((ids%shape[1]+.5)/shape[1],1-(ids//shape[1]+.5)/shape[0])
+                    coords = atlas_uv(ids,shape,centers=True)
                 else:
                     ids = np.flatnonzero(reference_valid[start:end]&surface.allowed[start:end])+start
                     coords = reference_uv[ids].T
@@ -546,12 +578,9 @@ def composite_layers(cfg, step, material_images, live_stride):
                     stroke_ids,_ = strokes
                     stroke_span = at_range(stroke_ids,start,end)
                     ids = stroke_ids[stroke_span]
-                u = (ids%shape[1])/(shape[1]-1)
-                v = 1-(ids//shape[1])/(shape[0]-1)
+                u,v = atlas_uv(ids,shape)
             selected = ids-start
-            uu = (ids%shape[1])/(shape[1]-1)
-            vv = 1-(ids//shape[1])/(shape[0]-1)
-            mask_u,mask_v = (uu,vv) if projection is not None else (u,v)
+            mask_u,mask_v = atlas_uv(ids,shape) if projection is not None else (u,v)
             coverage = mask_coverage(mask, surface, ids, mask_u, mask_v, read_anchor)
             if layer['id']==inspect:
                 result[selected,:3] = decode(coverage[:,None])
@@ -571,7 +600,7 @@ def composite_layers(cfg, step, material_images, live_stride):
             tiling=layer.get('tiling')
             graph_uv = None
             if material and not projected and tiling is not None:
-                gu, gv = texture_coords((ids%shape[1]+.5)/shape[1], 1-(ids//shape[1]+.5)/shape[0], tiling)
+                gu, gv = texture_coords(*atlas_uv(ids,shape,centers=True),tiling)
                 graph_uv = np.column_stack((gu, 1-gv))
             material_values = material.evaluate(result[selected],ids,shape[1],shape[0],graph_uv) if material and not projected else None
             map_u,map_v=texture_coords(u,v,tiling) if maps and not projected else (u,v)
@@ -651,8 +680,7 @@ def composite_layers(cfg, step, material_images, live_stride):
             finish_layer_groups(stack, 0, result, chunk_written, *scope_args)
         if inspected_folder is not None:
             ids = np.arange(start, end)
-            u = (ids%shape[1])/(shape[1]-1)
-            v = 1-(ids//shape[1])/(shape[0]-1)
+            u,v = atlas_uv(ids,shape)
             result[:, :3] = decode(mask_coverage(inspected_folder, surface, ids, u, v, read_anchor)[:, None])
         if graph.plan:
             if '_graphPaint' in cfg:

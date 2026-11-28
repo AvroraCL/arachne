@@ -5,6 +5,16 @@ use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
+fn texel_uv(index: i64, width: i64, height: i64, centers: bool) -> [f64; 2] {
+    let column = index.rem_euclid(width) as f64;
+    let row = index.div_euclid(width) as f64;
+    if centers {
+        [(column + 0.5) / width as f64, (row + 0.5) / height as f64]
+    } else {
+        [column / (width - 1) as f64, row / (height - 1) as f64]
+    }
+}
+
 /// # Safety
 /// The input and output are disjoint, aligned and valid for count elements.
 /// Dimensions are positive.
@@ -18,10 +28,115 @@ pub unsafe extern "C" fn arachne_material_texel_uvs_v1(
 ) {
     let (indices, output) = unsafe { (from_raw_parts(indices, count), from_raw_parts_mut(output, count)) };
     for (&index, pixel) in indices.iter().zip(output) {
-        let column = index.rem_euclid(width);
-        let row = index.div_euclid(width);
-        pixel.write([(column as f64 + 0.5) / width as f64, (row as f64 + 0.5) / height as f64]);
+        pixel.write(texel_uv(index, width, height, true));
     }
+}
+
+/// Write planar layer UVs, with V measured from the top of the texture.
+///
+/// # Safety
+/// IDs has count i32 or i64 elements according to wide. U and V are disjoint
+/// aligned output slices of count elements. Edge coordinates require both
+/// dimensions to be larger than one.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_material_atlas_uvs_v1(
+    ids: *const c_void, count: usize, wide: bool, width: i64, height: i64, centers: bool,
+    u: *mut MaybeUninit<f64>, v: *mut MaybeUninit<f64>,
+) {
+    let (u, v) = unsafe { (from_raw_parts_mut(u, count), from_raw_parts_mut(v, count)) };
+    macro_rules! coordinates {
+        ($kind:ty) => {{
+            let ids = unsafe { from_raw_parts(ids.cast::<$kind>(), count) };
+            for ((&id, u), v) in ids.iter().zip(u).zip(v) {
+                let [x, y] = texel_uv(i64::from(id), width, height, centers);
+                u.write(x);
+                v.write(1.0 - y);
+            }
+        }};
+    }
+    if wide { coordinates!(i64) } else { coordinates!(i32) }
+}
+
+#[repr(C)]
+pub struct LayerUv {
+    origin: [f64; 2],
+    scale: [f64; 2],
+    offset: [f64; 2],
+    cos: f64,
+    sin: f64,
+}
+
+macro_rules! rotated_pair {
+    ($x:expr, $y:expr, $cos:expr, $sin:expr) => {
+        [$x * $cos + $y * $sin, -$x * $sin + $y * $cos]
+    }
+}
+
+/// Transform layer UVs for either a bounded decal or a repeating texture.
+///
+/// # Safety
+/// Axes are descriptors for count aligned f32 or f64 samples (same precision),
+/// and u/v each have count writable disjoint outputs of that precision.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_material_layer_uv_v1(
+    axes: &[GraphSamples; 2], count: usize, transform: &LayerUv, decal: bool,
+    u: *mut c_void, v: *mut c_void,
+) {
+    macro_rules! map {
+        ($kind:ty, $decal:expr) => {{
+            let [x0, y0] = transform.origin.map(|x| x as $kind);
+            let [sx, sy] = transform.scale.map(|x| x as $kind);
+            let [ox, oy] = transform.offset.map(|x| x as $kind);
+            let (cos, sin) = (transform.cos as $kind, transform.sin as $kind);
+            let (u, v) = unsafe {
+                (from_raw_parts_mut(u.cast::<MaybeUninit<$kind>>(), count),
+                 from_raw_parts_mut(v.cast::<MaybeUninit<$kind>>(), count))
+            };
+            for (row, (u, v)) in u.iter_mut().zip(v).enumerate() {
+                let x = unsafe { axes[0].sample::<$kind>(row, 0) } - x0;
+                let y = unsafe { axes[1].sample::<$kind>(row, 0) } - y0;
+                let [x, y] = rotated_pair!(x, y, cos, sin);
+                if $decal {
+                    u.write(x / sx + 0.5);
+                    v.write(y / sy + 0.5);
+                } else {
+                    u.write(x * sx + 0.5 + ox);
+                    v.write(y * sy + 0.5 + oy);
+                }
+            }
+        }};
+    }
+    match (axes[0].kind, decal) {
+        (0, true) => map!(f32, true),
+        (0, false) => map!(f32, false),
+        (_, true) => map!(f64, true),
+        (_, false) => map!(f64, false),
+    }
+}
+
+/// Rotate the XY components of an encoded tangent-space normal map.
+///
+/// # Safety
+/// Input describes count aligned f32/f64 triples. Output has count separate
+/// aligned triples of the same precision and does not overlap the input.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_material_normal_uv_v1(
+    input: &GraphSamples, count: usize, cos: f64, sin: f64, output: *mut c_void,
+) {
+    macro_rules! rotate {
+        ($kind:ty) => {{
+            let output = unsafe { from_raw_parts_mut(output.cast::<MaybeUninit<[$kind; 3]>>(), count) };
+            let (cos, sin) = (cos as $kind, sin as $kind);
+            for (row, destination) in output.iter_mut().enumerate() {
+                let x = unsafe { input.sample::<$kind>(row, 0) } - 0.5;
+                let y = unsafe { input.sample::<$kind>(row, 1) } - 0.5;
+                let z = unsafe { input.sample::<$kind>(row, 2) };
+                let [x, y] = rotated_pair!(x, y, cos, sin);
+                destination.write([x + 0.5, y + 0.5, z]);
+            }
+        }};
+    }
+    if input.kind == 0 { rotate!(f32) } else { rotate!(f64) }
 }
 
 /// Apply the material mapping node's scale, rotation and offset to a UV tile.

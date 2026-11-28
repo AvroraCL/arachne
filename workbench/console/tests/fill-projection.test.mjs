@@ -2,6 +2,47 @@ import test from 'node:test';
 import {execFileSync} from 'node:child_process';
 import {pythonExecutable} from '../python-runtime.mjs';
 
+test('Rust layer UVs preserve atlas conventions, mirrored decals and rotated tangent normals',t=>{
+  const result=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from paint_kernel import material_atlas_uvs_kernel,material_layer_uv_kernel,material_normal_uv_kernel
+from paint_worker import atlas_uv,coordinates,texture_coords,rotated_normal
+
+if any(kernel() is None for kernel in (material_atlas_uvs_kernel,material_layer_uv_kernel,material_normal_uv_kernel)):
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(451)
+for dtype in (np.int32,np.int64):
+    ids=np.array([-1,0,1,16,17,18,822,*rng.integers(0,8192,4027)],dtype=dtype)
+    for shape in ((5,17),(4096,4096),(32,71)):
+        for centers in (True,False):
+            with patch('paint_worker.material_atlas_uvs_kernel',return_value=None):
+                expected=atlas_uv(ids,shape,centers=centers)
+            np.testing.assert_array_equal(atlas_uv(ids,shape,centers=centers),expected)
+
+for dtype in (np.float32,np.float64):
+    boundary=np.array([0.,.5,1.,-1.],dtype=dtype)
+    axes=np.r_[boundary,np.nextafter(boundary,-np.inf),np.nextafter(boundary,np.inf),rng.random(2077).astype(dtype)]
+    u,v=axes[::-2],axes[::2]
+    normal=rng.random((len(u),6)).astype(dtype)[::-1,::2]
+    for angle in (-720.,-90.,0.,37.25,90.,133.):
+        decal=dict(x=.23,y=.59,rotation=angle,scale=.74,uvScale=(-.92,1.2))
+        tiling=dict(repeat=2.3,repeatY=.7,rotation=angle,offsetX=-.447,offsetY=.713)
+        with patch('paint_worker.material_layer_uv_kernel',return_value=None):
+            expected_decal=coordinates(u,v,decal,(43,71))
+            expected_tiling=texture_coords(u,v,tiling)
+        with patch('paint_worker.material_normal_uv_kernel',return_value=None):
+            expected_normal=rotated_normal(normal,angle)
+        np.testing.assert_array_equal(coordinates(u,v,decal,(43,71)),expected_decal)
+        np.testing.assert_array_equal(texture_coords(u,v,tiling),expected_tiling)
+        np.testing.assert_array_equal(rotated_normal(normal,angle),expected_normal)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+  if(result==='unbuilt')t.skip('build the native paint kernel for layer UV checks');
+  else if(result!=='native')throw Error(result);
+});
+
 test('native texture sampling preserves atlas, tiled, and graph addressing exactly',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch

@@ -941,6 +941,80 @@ def material_texel_uvs_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_atlas_uvs_kernel():
+    from ctypes import c_bool, c_int64, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_atlas_uvs_v1',None)
+    if solve is None:
+        return None
+    solve.argtypes = [c_void_p,c_size_t,c_bool,c_int64,c_int64,c_bool,c_void_p,c_void_p]
+    solve.restype = None
+
+    def uvs(ids,width,height,centers):
+        if (ids.ndim!=1 or ids.dtype not in (np.int32,np.int64) or not ids.flags.carray
+                or min(width,height)<(1 if centers else 2)):
+            return None
+        u,v = np.empty(len(ids),np.float64),np.empty(len(ids),np.float64)
+        solve(ids.ctypes.data,len(ids),ids.itemsize==8,width,height,centers,u.ctypes.data,v.ctypes.data)
+        return u,v
+
+    return uvs
+
+
+@lru_cache(maxsize=1)
+def material_layer_uv_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_layer_uv_v1',None)
+    if solve is None:
+        return None
+    samples = graph_samples_type()
+
+    class Transform(Structure):
+        _fields_ = [('origin',c_double*2),('scale',c_double*2),('offset',c_double*2),('cos',c_double),('sin',c_double)]
+
+    solve.argtypes = [POINTER(samples),c_size_t,POINTER(Transform),c_bool,c_void_p,c_void_p]
+    solve.restype = None
+
+    def map_axes(u,v,origin,scale,offset,cos,sin,decal):
+        if (u.dtype not in (np.float32,np.float64) or u.dtype!=v.dtype or u.ndim!=1 or v.shape!=u.shape
+                or not u.flags.aligned or not v.flags.aligned):
+            return None
+        axes = (samples*2)(*(samples(a.ctypes.data,a.strides[0],0,a.itemsize==8) for a in (u,v)))
+        transform = Transform((c_double*2)(*origin),(c_double*2)(*scale),(c_double*2)(*offset),cos,sin)
+        out_u,out_v = np.empty_like(u),np.empty_like(v)
+        solve(axes,len(u),byref(transform),decal,out_u.ctypes.data,out_v.ctypes.data)
+        return out_u,out_v
+
+    return map_axes
+
+
+@lru_cache(maxsize=1)
+def material_normal_uv_kernel():
+    from ctypes import POINTER, byref, c_double, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_normal_uv_v1',None)
+    if solve is None:
+        return None
+    samples = graph_samples_type()
+    solve.argtypes = [POINTER(samples),c_size_t,c_double,c_double,c_void_p]
+    solve.restype = None
+
+    def rotate(value,cos,sin):
+        if value.shape[1:]!=(3,) or value.dtype not in (np.float32,np.float64) or not value.flags.aligned:
+            return None
+        source = samples(value.ctypes.data,*value.strides,value.itemsize==8)
+        result = np.empty(value.shape,value.dtype)
+        solve(byref(source),len(value),cos,sin,result.ctypes.data)
+        return result
+
+    return rotate
+
+
+@lru_cache(maxsize=1)
 def material_uv_mapping_kernel():
     from ctypes import POINTER, byref, c_double, c_size_t
     import numpy as np
@@ -1920,7 +1994,8 @@ def require_native_paint():
         material_crease_angles_kernel, material_edge_wear_kernel,
         material_wave_kernel, material_ramp_kernel,
         material_color_mix_kernel, material_combine_rgb_kernel, material_math_kernel,
-        material_texel_uvs_kernel, material_uv_mapping_kernel,
+        material_texel_uvs_kernel, material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel,
+        material_uv_mapping_kernel,
         material_surface_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, material_stroke_samples_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
