@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {sameSurfaceMarkPixels,applySourceFactors,createUnlitMaterial,livePaintTextureSpaces,updateLivePaintTextures,fillLivePaintTextures} from '../public/viewport-materials.mjs';
+import {readFile} from 'node:fs/promises';
+import {bindMoveKernel} from '../public/image-move-kernel.mjs';
 
 test('a projected mark only needs a new map when its pigment or underlying color changes', () => {
   const cap = {mark:{coverage:'mask-a'},color:'#202020'};
@@ -95,6 +97,27 @@ test('live viewport keeps byte packing and legacy defaults with optional maps', 
   assert.deepEqual(output(full),{...output(standard),normal:[60,70,80,255],detail:[90,130,0,255],emission:[100,110,120,255]});
   fillLivePaintTextures(frame.slice(0,6),1,full,Uint8Array.of(2,4,6,255));
   assert.deepEqual(output(full),{color:[2,4,6,255],scalar:[255,50,40,255],normal:[128,128,255,255],detail:[128,255,0,255],emission:[0,0,0,255]});
+});
+
+test('Rust viewport packing matches the live texture bytes across strips',async()=>{
+  const {instance}=await WebAssembly.instantiate(await readFile(new URL('../public/image-move-kernel.wasm',import.meta.url)));
+  const {liveTextures}=bindMoveKernel(instance.exports);
+  const size=257,count=size*size;
+  const names=['color','scalar','detail','normal','emission'];
+  const cases=[names.slice(0,2),names.slice(0,3),['color','scalar','emission'],names];
+  const pattern=(length,seed)=>Uint8Array.from({length},(_,i)=>(i*29+Math.floor(i/103)+seed)%256);
+  for(const stride of [6,15]){
+    const pixels=pattern(count*stride,17);
+    for(const active of cases)for(const solo of [null,pattern(count*4,91)]){
+      const maps=()=>Object.fromEntries(active.map(name=>[name,{image:{data:pattern(count*4,34)}}]));
+      const expected=maps(),actual=maps();
+      fillLivePaintTextures(pixels,size,expected,solo);
+      const targets=names.map(name=>actual[name]?.image.data);
+      assert.ok(liveTextures(pixels,stride,...targets,solo));
+      assert.deepEqual(actual,expected);
+    }
+  }
+  assert.ok(instance.exports.memory.buffer.byteLength<=3*1024**2,'working memory is bounded by one strip');
 });
 
 test('channel and resolution changes reuse active textures and dispose released slots once', () => {

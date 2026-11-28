@@ -1,4 +1,5 @@
 import {materialImageSources} from './image-documents.mjs';
+import {prepareMoveKernel} from './image-move-kernel.mjs';
 import {createLiveView} from './paint-live-view.mjs';
 import {channelSpecs,activePaintChannels,renderChannel} from './paint-channels.mjs';
 import {applyModelState} from './paint-model-state.mjs';
@@ -20,6 +21,7 @@ import {createViewportModelLoader} from './viewport-model-loader.mjs';
 
 // This module displays registered UV color only; it never pretends the 2D board is already baked.
 export function createViewport({host,onStatus=()=>{},onMaterials=()=>{},onSelect=()=>{},onRenderPreviewStatus=()=>{},onModelingPick,animateAxes=false,localUI=false}){
+  void prepareMoveKernel();
   let colorWatcher,displayColorPreference='auto';
   let resizeObserver,stopWatchingScale,pixelRatio=1;let disposed=false,sceneCursor=null,cursorMark=null;
   let renderer,scene,camera,controls,model,previewModel,manifest,doc,sequence=0,active=false,pending=false,sceneChanged=true;

@@ -3,6 +3,8 @@
 
 use core::slice::{from_raw_parts, from_raw_parts_mut};
 
+mod live_textures;
+
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     core::arch::wasm32::unreachable()

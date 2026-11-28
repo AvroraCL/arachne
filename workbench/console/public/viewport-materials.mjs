@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {liveStride} from './paint-channels.mjs';
+import {packLiveTextures} from './image-move-kernel.mjs';
 
 // Display-only alternate. The imported PBR material remains available unchanged.
 export function createUnlitMaterial(source) {
@@ -159,6 +160,7 @@ export function fillLivePaintTextures(pixels, size, maps, solo = null) {
   const color = maps.color.image.data, scalar = maps.scalar.image.data;
   const detail = maps.detail?.image.data, normal = maps.normal?.image.data, emission = maps.emission?.image.data;
   const stride = liveStride(pixels,size), extended = stride === 15;
+  if (packLiveTextures(pixels,stride,color,scalar,detail,normal,emission,solo)) return;
   for (let i = 0, j = 0; i < pixels.length; i += stride, j += 4) {
     color[j] = solo ? solo[j] : pixels[i];
     color[j+1] = solo ? solo[j+1] : pixels[i+1];

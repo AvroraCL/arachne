@@ -13,12 +13,15 @@ function copyPixels(target, offset, source, stride, x, y, width, height){
 const blendMode={normal:0,multiply:1,screen:2,overlay:3};
 const noUnderlay=0xffffffff;
 
-export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack}){
+export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,pack_live_textures}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
   let previousTransfer;
-  function buffer(end,transfer){
+  function scratch(end){
     if(end>memory.buffer.byteLength)memory.grow(Math.ceil((end-memory.buffer.byteLength)/65536));
-    const bytes=new Uint8Array(memory.buffer);
+    return new Uint8Array(memory.buffer);
+  }
+  function buffer(end,transfer){
+    const bytes=scratch(end);
     if(previousTransfer!==transfer){
       new Float32Array(memory.buffer,linear,256).set(transfer.linear);
       bytes.set(transfer.byte,encoded);
@@ -102,7 +105,31 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
       data.set(bytes.subarray(patchAt,patchAt+length),first);
     }
   }
-  return {band,stack};
+  function liveTextures(pixels,stride,color,scalar,detail,normal,emission,solo){
+    if(!pack_live_textures||![6,15].includes(stride))return false;
+    const count=pixels.length/stride,capacity=Math.min(count,65536),mapBytes=capacity*4;
+    let end=spriteAt+capacity*stride;
+    const outputs=[color,scalar,detail,normal,emission];
+    const locations=outputs.map(map=>{
+      if(!map)return 0;
+      const offset=end;end+=mapBytes;return offset;
+    });
+    const soloAt=solo?end:0;
+    const bytes=scratch(end+(solo?mapBytes:0));
+    for(let first=0;first<count;first+=capacity){
+      const length=Math.min(capacity,count-first),input=first*stride,output=first*4,limit=output+length*4;
+      bytes.set(pixels.subarray(input,input+length*stride),spriteAt);
+      if(detail)bytes.set(detail.subarray(output,limit),locations[2]);
+      if(solo)bytes.set(solo.subarray(output,limit),soloAt);
+      pack_live_textures(spriteAt,length,stride,...locations,soloAt);
+      for(const [index,map] of outputs.entries()){
+        const offset=locations[index];
+        if(map)map.set(bytes.subarray(offset,offset+length*4),output);
+      }
+    }
+    return true;
+  }
+  return {band,stack,liveTextures};
 }
 
 let loading,composite;
@@ -119,3 +146,4 @@ export function blendOverlayBand(...inputs){
 
 export function blendMoveStack(...inputs){composite.stack(...inputs);}
 export function moveKernelReady(){return Boolean(composite);}
+export function packLiveTextures(...inputs){return composite?.liveTextures(...inputs)??false;}
