@@ -823,6 +823,34 @@ def material_texture_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_noise_kernel():
+    from ctypes import c_double, c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_noise_v1',None)
+    if solve is None:
+        return None
+    coords = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    scale = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [coords,c_size_t,scale,c_size_t,c_double,c_double,output]
+    solve.restype = None
+
+    def noise(uv,scale,detail,roughness):
+        if not 0<=detail<=15 or not 0<=roughness<=1:
+            return None
+        uv = np.require(uv,np.float32,('C','A'))
+        scale = np.require(scale,np.float32,('C','A')).reshape(-1)
+        if uv.shape[1:]!=(2,) or len(scale) not in (1,len(uv)):
+            return None
+        result = np.empty(len(uv),np.float32)
+        solve(uv,len(uv),scale,len(scale),detail,roughness,result)
+        return result
+
+    return noise
+
+
+@lru_cache(maxsize=1)
 def uv_gutter_kernel():
     from ctypes import POINTER, Structure, c_size_t, c_void_p
     import numpy as np
@@ -1304,7 +1332,7 @@ def require_native_paint():
         transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
-        material_document_sampler, fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
+        material_document_sampler, material_noise_kernel, fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,
     )

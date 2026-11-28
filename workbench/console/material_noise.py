@@ -35,6 +35,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 """
 import numpy as np
+from paint_kernel import material_noise_kernel
 
 
 def _rotate(word, bits):
@@ -71,6 +72,10 @@ def _perlin(coords):
 
 
 def uv_noise(uv, scale, detail, roughness):
+    if (native := material_noise_kernel()) is not None:
+        value = native(uv,scale,detail,roughness)
+        if value is not None:
+            return value
     coords = np.asarray(uv,dtype=np.float32)*np.asarray(scale,dtype=np.float32).reshape(-1,1)
     total = _perlin(coords)
     weight,amplitude = 1.,1.

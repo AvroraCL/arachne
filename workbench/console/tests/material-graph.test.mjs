@@ -319,6 +319,40 @@ np.testing.assert_array_equal(uv_noise(uv,0,15,1),np.full(6,.5))
   assert.equal(run.status,0,run.stderr);
 });
 
+test('Rust material noise preserves octave rounding, linked scales and periodic addressing',t=>{
+  const run=spawnSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from material_noise import uv_noise
+from paint_kernel import material_noise_kernel
+
+if material_noise_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(921)
+limits=np.array([-1000000,-100000,-1,-.5,0,.5,1,100000,1000000],np.float32)
+edges=np.concatenate([limits,np.nextafter(limits,-np.inf),np.nextafter(limits,np.inf)])
+uv=np.concatenate([np.stack((edges,edges[::-1]),axis=1),rng.uniform(-11,11,(4097,2))])[::-1]
+for scale in (1,-7.3,rng.uniform(-10000,10000,len(uv))[::-1]):
+    for detail in (0,.35,2,2.6,14.875,15):
+        for roughness in (0,.37,.99,1):
+            with patch('material_noise.material_noise_kernel',return_value=None):
+                expected=uv_noise(uv,scale,detail,roughness)
+            actual=uv_noise(uv,scale,detail,roughness)
+            assert actual.dtype==np.float32
+            np.testing.assert_array_equal(actual,expected,err_msg=(detail,roughness))
+            cut=1701
+            first=scale[:cut] if np.ndim(scale) else scale
+            last=scale[cut:] if np.ndim(scale) else scale
+            np.testing.assert_array_equal(np.concatenate([uv_noise(uv[:cut],first,detail,roughness),
+                                                          uv_noise(uv[cut:],last,detail,roughness)]),expected)
+print('native')
+`],{cwd:new URL('../',import.meta.url),encoding:'utf8'});
+  assert.equal(run.status,0,run.stderr);
+  if(run.stdout.trim()==='unbuilt')t.skip('build the native paint kernel for material noise checks');
+  else assert.equal(run.stdout.trim(),'native');
+});
+
 test('wave mode, profile, linked scale and phase match fixed Cycles samples',()=>{
   const graph=defaultMaterialGraph(),wave=makeNode('wave',0,0,'wave');
   graph.nodes.push(wave);

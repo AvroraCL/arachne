@@ -137,6 +137,7 @@ mod edge;
 mod filters;
 mod mask;
 mod material_mix;
+mod material_noise;
 mod fill_projection;
 mod uv_gutter;
 mod morphology;
