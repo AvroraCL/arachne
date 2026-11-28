@@ -1,5 +1,5 @@
 """Evaluate the validated PBR instruction plan in bounded-size linear-light tiles."""
-from paint_channels import CHANNELS, DEFAULTS, RGB, SRGB
+from paint_channels import CHANNELS, DEFAULTS, RGB, SRGB, sample_texture
 from collections import OrderedDict
 from contextlib import ExitStack
 import mmap
@@ -175,16 +175,20 @@ class MaterialGraph:
                     out = dict(color=np.zeros(3), alpha=0., value=0.)
                 else:
                     coords = get('uv', uv)
-                    h, w = image.shape[:2]
-                    x, y = coords[:, 0] * w - .5, (1 - coords[:, 1]) * h - .5
-                    ix, iy = np.floor(x).astype(int), np.floor(y).astype(int)
-                    fx, fy = (x - ix)[:, None], (y - iy)[:, None]
-                    def texel(x,y):
-                        result = image[y % h,x % w].astype(np.float32) / 255
-                        if p.get('colorSpace','srgb') != 'linear':
-                            result[:,:3] = decode(result[:,:3])
-                        return result
-                    pixels = (texel(ix,iy) * (1-fx) + texel(ix+1,iy) * fx) * (1-fy) + (texel(ix,iy+1) * (1-fx) + texel(ix+1,iy+1) * fx) * fy
+                    u,v = coords[:,0],1-coords[:,1]
+                    srgb = p.get('colorSpace','srgb') != 'linear'
+                    pixels = sample_texture(image,u,v,srgb=srgb,image_node=True)
+                    if pixels is None:
+                        h,w = image.shape[:2]
+                        x,y = u*w-.5,v*h-.5
+                        ix,iy = np.floor(x).astype(int),np.floor(y).astype(int)
+                        fx,fy = (x-ix)[:,None],(y-iy)[:,None]
+                        def texel(x,y):
+                            result = image[y%h,x%w].astype(np.float32)/255
+                            if srgb:
+                                result[:,:3] = decode(result[:,:3])
+                            return result
+                        pixels = (texel(ix,iy)*(1-fx)+texel(ix+1,iy)*fx)*(1-fy)+(texel(ix,iy+1)*(1-fx)+texel(ix+1,iy+1)*fx)*fy
                     out = dict(color=pixels[:, :3], alpha=pixels[:, 3], value=pixels[:, :3] @ [.2126, .7152, .0722])
             elif kind == 'separateColor':
                 color = get('color', rgb(p['color']))

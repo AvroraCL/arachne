@@ -2,6 +2,59 @@ import test from 'node:test';
 import {execFileSync} from 'node:child_process';
 import {pythonExecutable} from '../python-runtime.mjs';
 
+test('native texture sampling preserves atlas, tiled, and graph addressing exactly',t=>{
+  const result=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from material_graph import MaterialGraph
+from paint_kernel import material_texture_kernel
+from paint_worker import sample
+
+if material_texture_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(67)
+def coordinates(dtype):
+    edges=np.array([-7,-1,-.5,0,1/7,.5,1,2,7],dtype=dtype)
+    return np.concatenate([edges,np.nextafter(edges,-np.inf),np.nextafter(edges,np.inf),rng.uniform(-7,7,1400).astype(dtype)])
+
+for h,w in ((13,7),(1,7),(8,1),(1,1)):
+    fields={kind:rng.integers(0,256,(h,w)+suffix,dtype=np.uint8)
+            for kind,suffix in [('mask',()),('normal',(3,)),('color',(3,)),('decal',(4,))]}
+    for u_type,v_type in ((np.float32,np.float32),(np.float64,np.float64),(np.float32,np.float64),(np.float64,np.float32)):
+        u,v=coordinates(u_type),coordinates(v_type)[::-1]
+        for kind,field in fields.items():
+            for repeat in (False,True):
+                with patch('paint_worker.sample_texture',return_value=None):
+                    reference=sample(field,u,v,kind,repeat=repeat)
+                actual=sample(field,u,v,kind,repeat=repeat)
+                np.testing.assert_array_equal(actual,reference,err_msg=(u_type,v_type,kind,repeat,field.shape))
+
+rgba=rng.integers(0,256,(13,7,4),dtype=np.uint8)
+texture={'node':'texture','port':'color'}
+for space in ('srgb','linear'):
+    nodes=[dict(id='texture',type='image',params=dict(colorSpace=space),inputs={}),
+           dict(id='pbr',type='pbr',params={},inputs=dict(color=texture,alpha=dict(node='texture',port='alpha'))),
+           dict(id='output',type='output',params={},inputs=dict(surface=dict(node='pbr',port='surface')))]
+    graph=MaterialGraph(None,{})
+    graph.plan=dict(nodes=nodes)
+    graph.images['texture']=rgba
+    for dtype in (np.float32,np.float64):
+        regular=np.column_stack((coordinates(dtype),coordinates(dtype)[::-1]))
+        overflow=np.array([[1e20,.75],[.5,-1e20]],dtype=dtype)
+        for uv in (regular,overflow):
+            paint=np.zeros((len(uv),14),np.float32)
+            with np.errstate(invalid='ignore'):
+                with patch('material_graph.sample_texture',return_value=None):
+                    reference=graph.evaluate(paint,np.arange(len(uv)),1,1,uv)
+                actual=graph.evaluate(paint,np.arange(len(uv)),1,1,uv)
+            np.testing.assert_array_equal(actual,reference,err_msg=(space,dtype))
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+  if(result==='unbuilt')t.skip('build the native paint kernel for texture sampling checks');
+  else if(result!=='native')throw Error(result);
+});
+
 test('smooth vertex normals control axis weights, with alpha-correct projected document colors',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 from types import SimpleNamespace

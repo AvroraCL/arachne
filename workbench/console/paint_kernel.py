@@ -778,6 +778,40 @@ def rgba_decoding_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_texture_kernel():
+    from ctypes import c_bool, c_size_t, c_uint8, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_sample_texture_v1', None)
+    if solve is None:
+        return None
+    table = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
+    pixels = np.ctypeslib.ndpointer(dtype=np.float64,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [c_void_p,c_size_t,c_size_t,c_size_t,c_void_p,c_void_p,c_size_t,
+                      c_uint8,c_uint8,c_bool,table,table,pixels]
+    solve.restype = c_bool
+    precision = {np.dtype('float32'):0,np.dtype('float64'):1}
+
+    def sample(image,u,v,mode,color,linear,*,premultiply=False):
+        if image.dtype!=np.uint8 or image.ndim not in (2,3) or min(image.shape[:2])<1:
+            return None
+        channels = 1 if image.ndim==2 else image.shape[2]
+        if (channels not in (1,3,4) or mode not in (0,1,2) or premultiply and channels!=4 or u.dtype not in precision
+                or v.dtype not in precision or u.ndim!=1 or v.shape!=u.shape):
+            return None
+        height,width = image.shape[:2]
+        source = np.ascontiguousarray(image)
+        axes = [np.require(axis,requirements=('C','A')) for axis in (u,v)]
+        output = np.empty((len(u),)+image.shape[2:],dtype=np.float64)
+        flags = precision[u.dtype]|(precision[v.dtype]<<1)
+        if solve(source.ctypes.data,width,height,channels,axes[0].ctypes.data,axes[1].ctypes.data,
+                 len(u),flags,mode,premultiply,color,linear,output):
+            return output
+
+    return sample
+
+
+@lru_cache(maxsize=1)
 def bilinear_sampling_kernel():
     from ctypes import c_size_t
     import numpy as np
@@ -1090,7 +1124,7 @@ def require_native_paint():
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
         transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
-        pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel,
+        pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,
     )

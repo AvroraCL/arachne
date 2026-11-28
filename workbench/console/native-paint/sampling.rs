@@ -1,4 +1,8 @@
-//! Bilinear sampling of premultiplied RGBA sources for editable transforms.
+//! Bilinear sampling for editable image transforms and material textures.
+
+use std::ffi::c_void;
+use std::mem::MaybeUninit;
+use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 fn sample_axis(coordinate: f64, size: usize) -> (usize, usize, f64) {
     let source = (coordinate * size as f64 - 0.5).clamp(0.0, (size - 1) as f64);
@@ -112,5 +116,128 @@ pub unsafe extern "C" fn arachne_sample_affine_v1(
                 pixel[channel] = (lo - hi).mul_add(dy, hi) as f32;
             }
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TextureAxis<'a> {
+    Single(&'a [f32]),
+    Double(&'a [f64]),
+}
+
+impl<'a> TextureAxis<'a> {
+    unsafe fn borrow(data: *const c_void, count: usize, double: bool) -> Self {
+        if double {
+            Self::Double(unsafe { from_raw_parts(data.cast::<f64>(), count) })
+        } else {
+            Self::Single(unsafe { from_raw_parts(data.cast::<f32>(), count) })
+        }
+    }
+
+    fn texels<const MODE: u8>(self, i: usize, size: usize) -> Option<(usize, usize, f64)> {
+        // Widen only after applying the addressing transform. Direct and
+        // graph textures both accept f32 coordinates, but interpolate in f64.
+        macro_rules! scale {
+            ($coordinate:expr, $kind:ty) => {
+                match MODE {
+                    0 => $coordinate.clamp(0.0, 1.0) * (size - 1) as $kind,
+                    1 => ($coordinate - $coordinate.floor()) * size as $kind - 0.5,
+                    2 => $coordinate * size as $kind - 0.5,
+                    _ => unreachable!(),
+                }
+            };
+        }
+        let source = match self {
+            Self::Single(values) => f64::from(scale!(values[i], f32)),
+            Self::Double(values) => scale!(values[i], f64),
+        };
+        let near = source.floor();
+        if MODE == 2 && !(i64::MIN as f64..i64::MAX as f64).contains(&near) {
+            // NumPy's integer overflow behavior depends on the platform.
+            return None;
+        }
+        let index = match MODE {
+            0 => near as usize,
+            1 if near < 0.0 => size - 1,
+            1 => near as usize,
+            2 => (near as i64).rem_euclid(size as i64) as usize,
+            _ => unreachable!(),
+        };
+        let far = if index + 1 < size { index + 1 } else if MODE == 0 { index } else { 0 };
+        Some((index, far, source - near))
+    }
+}
+
+fn sample_texture<const C: usize, const MODE: u8, const PREMULTIPLY: bool>(
+    pixels: &[[u8; C]], width: usize, height: usize, u: TextureAxis, v: TextureAxis,
+    output: &mut [MaybeUninit<[f64; C]>], color: &[f32; 256], linear: &[f32; 256],
+) -> bool {
+    let texel = |pixel: &[u8; C], channel| {
+        if C == 4 && channel == 3 {
+            linear[pixel[3] as usize]
+        } else if PREMULTIPLY {
+            color[pixel[channel] as usize] * linear[pixel[3] as usize]
+        } else {
+            color[pixel[channel] as usize]
+        }
+    };
+    for (i, destination) in output.iter_mut().enumerate() {
+        let (Some((x0, x1, x)), Some((y0, y1, y))) =
+            (u.texels::<MODE>(i, width), v.texels::<MODE>(i, height))
+        else {
+            return false;
+        };
+        let top = &pixels[y0 * width..(y0 + 1) * width];
+        let bottom = &pixels[y1 * width..(y1 + 1) * width];
+        destination.write(std::array::from_fn(|c| {
+            let hi = f64::from(texel(&top[x0], c)) * (1.0 - x) + f64::from(texel(&top[x1], c)) * x;
+            let lo = f64::from(texel(&bottom[x0], c)) * (1.0 - x) + f64::from(texel(&bottom[x1], c)) * x;
+            hi * (1.0 - y) + lo * y
+        }));
+    }
+    true
+}
+
+/// Sample an 8-bit material texture in one batch. Modes are clamped UV,
+/// modulo-first tiled UV, and the graph's direct half-texel addressing.
+/// Returns false when graph coordinates exceed its integer address range.
+/// # Safety
+/// Pixels contain width * height initialized records with channels in
+/// {1, 3, 4}. Width and height are positive. Both coordinate buffers hold
+/// count finite values of the specified precision. Output covers count
+/// writable records of f64 with no overlap. The lookup tables contain
+/// 256 floats each. Premultiplication is valid only for RGBA.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_sample_texture_v1(
+    image: *const u8, width: usize, height: usize, channels: usize,
+    u: *const c_void, v: *const c_void, count: usize, coordinate_precision: u8,
+    mode: u8, premultiply: bool, color: *const [f32; 256], linear: *const [f32; 256],
+    output: *mut f64,
+) -> bool {
+    let (u, v, color, linear) = unsafe {
+        (TextureAxis::borrow(u, count, coordinate_precision & 1 != 0),
+         TextureAxis::borrow(v, count, coordinate_precision & 2 != 0),
+         &*color, &*linear)
+    };
+    macro_rules! sample {
+        ($channels:literal, $premultiply:literal) => {{
+            let (image, output) = unsafe {
+                (from_raw_parts(image.cast::<[u8; $channels]>(), width * height),
+                 from_raw_parts_mut(output.cast::<MaybeUninit<[f64; $channels]>>(), count))
+            };
+            match mode {
+                0 => sample_texture::<$channels, 0, $premultiply>(image, width, height, u, v, output, color, linear),
+                1 => sample_texture::<$channels, 1, $premultiply>(image, width, height, u, v, output, color, linear),
+                2 => sample_texture::<$channels, 2, $premultiply>(image, width, height, u, v, output, color, linear),
+                _ => unreachable!(),
+            }
+        }};
+    }
+    match (channels, premultiply) {
+        (1, false) => sample!(1, false),
+        (3, false) => sample!(3, false),
+        (4, false) => sample!(4, false),
+        (4, true) => sample!(4, true),
+        _ => unreachable!(),
     }
 }

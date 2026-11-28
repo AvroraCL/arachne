@@ -1,5 +1,5 @@
 """Composite a frozen PBR stack in original UV coordinates."""
-from paint_channels import CHANNELS, DEFAULTS, RGB, SRGB, channel_value, material_values as base_material_values, write_material_pixels, enabled_base
+from paint_channels import CHANNELS, DEFAULTS, LINEAR_BYTES, RGB, SRGB, SRGB_BYTES, channel_value, material_values as base_material_values, sample_texture, write_material_pixels, enabled_base
 import base64
 import gzip
 import hashlib
@@ -26,10 +26,6 @@ from image_documents import embedded_image_assets,document_pixels,document_pixel
 
 def color(text):
     return decode(np.array(list(bytes.fromhex(text[1:]))) / 255)
-
-
-LINEAR_BYTES = np.arange(256, dtype=np.float32) / 255
-SRGB_BYTES = decode(LINEAR_BYTES)
 
 
 def blend_channel(backdrop, paint, mode):
@@ -64,6 +60,9 @@ def blend_channel(backdrop, paint, mode):
 
 
 def sample(field, u, v, kind, repeat=False):
+    result = sample_texture(field,u,v,repeat=repeat,srgb=kind in SRGB or kind=='decal',premultiply=kind=='decal')
+    if result is not None:
+        return result
     h, w = field.shape[:2]
     if repeat:
         x, y = np.mod(u,1)*w-.5, np.mod(v,1)*h-.5
