@@ -155,6 +155,32 @@ def color_selection_kernel():
 
 
 @lru_cache(maxsize=1)
+def selection_morphology_kernel():
+    from ctypes import c_bool, c_size_t, c_ssize_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_selection_morphology_v1', None)
+    if solve is None:
+        return None
+    source = np.ctypeslib.ndpointer(dtype=np.uint8, ndim=2, flags=('ALIGNED',))
+    output = np.ctypeslib.ndpointer(dtype=np.uint8, ndim=2, flags=('C_CONTIGUOUS','WRITEABLE'))
+    solve.argtypes = [source,c_size_t,c_size_t,c_ssize_t,c_size_t,c_bool,output]
+    solve.restype = None
+
+    def morph(pixels,radius,expand):
+        height,width = pixels.shape
+        if not (height and width and radius >= 0):
+            raise ValueError('选区尺寸或修改半径无效')
+        if pixels.strides[1]!=1:
+            pixels = np.ascontiguousarray(pixels)
+        result = np.zeros((height,width),dtype=np.uint8)
+        solve(pixels,width,height,pixels.strides[0],radius,expand,result)
+        return result
+
+    return morph
+
+
+@lru_cache(maxsize=1)
 def gaussian_blur_kernel():
     from ctypes import c_double, c_size_t
     import numpy as np
@@ -648,6 +674,7 @@ def require_native_paint():
     from sys import platform
     kernels = (
         inverse_grid_kernel, brush_coverage_kernel, connected_area_kernel, color_selection_kernel,
+        selection_morphology_kernel,
         gaussian_blur_kernel, composite_tile_kernel, pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,

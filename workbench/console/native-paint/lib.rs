@@ -134,6 +134,7 @@ mod color_pixels;
 mod composite;
 mod filters;
 mod mask;
+mod morphology;
 mod paint_channel;
 mod paint_sample;
 mod pixel_index;

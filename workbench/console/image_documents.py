@@ -19,7 +19,7 @@ from image_adjustments import adjust_rgb, blend_rgb, neutral_adjustment
 from paint_text import shadow_mask, gradient_axes
 from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
                           color_selection_kernel, composite_tile_kernel, flat_rectangle_kernel, inverse_grid_kernel, rgba_decoding_kernel,
-                          sparse_mask_kernels, srgb_encoding_kernel, translated_rect_mask_kernel)
+                          selection_morphology_kernel, sparse_mask_kernels, srgb_encoding_kernel, translated_rect_mask_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from image_raster_tools import flood_layer, clone_layer, connected_area, healing_inputs
 
@@ -1644,6 +1644,8 @@ def selection_outline(pixels):
 
 
 def grow_selection(pixels, radius, expand):
+    if (morph := selection_morphology_kernel()) is not None:
+        return morph(pixels,radius,expand)
     combine = np.maximum if expand else np.minimum
     for axis in (0,1):
         lines = np.moveaxis(pixels,axis,0)

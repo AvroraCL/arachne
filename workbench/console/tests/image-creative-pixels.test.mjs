@@ -1129,6 +1129,56 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native selection expansion and contraction preserve soft coverage at artwork and canvas edges',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from image_documents import grow_selection, composite_document
+from paint_kernel import selection_morphology_kernel
+
+if selection_morphology_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+rng=np.random.default_rng(718)
+wide=np.zeros((82,769),np.uint8)
+wide[:4,:23]=rng.integers(1,223,(4,23))
+wide[-19:,-22:]=rng.integers(1,223,(19,22))
+center=np.zeros_like(wide)
+center[12:33,92:632]=rng.integers(0,256,(21,540))
+fixtures=[wide,wide[::-1],wide[:,::-2],center,np.zeros_like(wide),
+          np.full((33,535),89,np.uint8),rng.integers(0,256,(39,535),dtype=np.uint8),
+          np.array([[0,97,153,0,65]],np.uint8),np.array([[0],[97],[153]],np.uint8)]
+for mask in fixtures:
+    for radius in [0,1,2,7,12,24,81,256,900]:
+        for expand in [True,False]:
+            with patch('image_documents.selection_morphology_kernel',return_value=None):
+                expected=grow_selection(mask,radius,expand)
+            actual=grow_selection(mask,radius,expand)
+            np.testing.assert_array_equal(actual,expected)
+single=np.zeros((5,5),np.uint8)
+single[0,0]=183
+expected=np.zeros_like(single)
+expected[:2,:2]=183
+np.testing.assert_array_equal(grow_selection(single,1,True),expected)
+assert not grow_selection(single,1,False).any()
+
+# An editable layer style uses fractional coverage from the neighboring
+# integer radii. The rest of its alpha pipeline must see the same masks.
+layers=[dict(id='ink',kind='pixel',opacity=.8,blend='normal',visible=True,maskEnabled=False,
+             strokes=[dict(uv=True,rect=[.2,.2,.68,.63],color='#975a24',opacity=.66,erase=False)],
+             styles=dict(outline=dict(enabled=True,color='#f4d58d',width=25.5,
+                                      position='center',opacity=72)))]
+document=dict(colorSpace='srgb',layers=layers)
+with patch('image_documents.selection_morphology_kernel',return_value=None):
+    expected=composite_document(document,{},512)
+np.testing.assert_array_equal(composite_document(document,{},512),expected)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run mask morphology parity checks');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native Gaussian passes preserve float pixels for strided masks and premultiplied color',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
