@@ -467,6 +467,31 @@ def material_mix_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_finish_group_kernel():
+    from ctypes import c_bool, c_double, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_finish_group_v1',None)
+    if solve is None:
+        return None
+    solve.argtypes = [c_void_p,c_void_p,c_void_p,c_void_p,c_void_p,c_size_t,c_double,c_bool,c_bool]
+    solve.restype = None
+
+    def finish(result,backdrop,coverage,child,parent,opacity,generated):
+        count = len(result)
+        if (any(tile.shape!=(count,14) or tile.dtype!=np.float32 or not tile.flags.carray for tile in (result,backdrop))
+                or any(flags.shape!=(count,) or flags.dtype!=np.bool_ or not flags.flags.carray for flags in (child,parent))
+                or coverage.shape!=(count,) or coverage.dtype not in (np.float32,np.float64) or not coverage.flags.carray
+                or type(opacity) not in (int,float)):
+            return False
+        solve(result.ctypes.data,backdrop.ctypes.data,coverage.ctypes.data,child.ctypes.data,parent.ctypes.data,
+              count,opacity,coverage.itemsize==8,generated)
+        return True
+
+    return finish
+
+
+@lru_cache(maxsize=1)
 def material_stroke_samples_kernel():
     from ctypes import c_bool, c_size_t, c_void_p
     import numpy as np
@@ -1885,7 +1910,8 @@ def require_native_paint():
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
-        transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_pixels_kernel, material_preview_kernel,
+        transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_finish_group_kernel,
+        material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
         material_graph_texture_kernel,

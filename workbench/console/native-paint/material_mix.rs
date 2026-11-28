@@ -2,6 +2,7 @@
 
 use crate::color_pixels::{srgb_byte, BUCKETS};
 use crate::composite::{select_channel_blend, NORMAL};
+use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -104,6 +105,55 @@ pub unsafe extern "C" fn arachne_material_mix_v1(
     } else {
         mix!(f32,blend32,combine_normal32);
     }
+}
+
+fn finish_group<A: Copy>(
+    pixels: &mut [[f32; WIDTH]], backdrop: &[[f32; WIDTH]], coverage: &[A],
+    child: &mut [bool], parent: &mut [bool], generated: bool,
+    resolve: impl Fn(&mut [f32; WIDTH], &[f32; WIDTH], A) -> bool,
+) {
+    for ((pixel, back), (&coverage, (child, parent))) in pixels.iter_mut().zip(backdrop)
+        .zip(coverage.iter().zip(child.iter_mut().zip(parent)))
+    {
+        if generated {
+            *child |= pixel != back;
+        }
+        let visible = resolve(pixel, back, coverage);
+        *parent |= *child && visible;
+    }
+}
+
+/// Apply the group's mask and opacity and propagate its written-texel flags.
+///
+/// # Safety
+/// All buffers hold count entries in the declared format. Pixels and backdrop
+/// contain 14 f32 channels, and all mutable buffers are disjoint from the inputs
+/// and one another. Coverage uses f32 or f64 according to wide.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_material_finish_group_v1(
+    pixels: *mut [f32; WIDTH], backdrop: *const [f32; WIDTH], coverage: *const c_void,
+    child: *mut bool, parent: *mut bool, count: usize, opacity: f64, wide: bool, generated: bool,
+) {
+    let (pixels, backdrop, child, parent) = unsafe {
+        (from_raw_parts_mut(pixels, count), from_raw_parts(backdrop, count),
+         from_raw_parts_mut(child, count), from_raw_parts_mut(parent, count))
+    };
+    macro_rules! apply {
+        ($kind:ty) => {{
+            let coverage = unsafe { from_raw_parts(coverage.cast::<$kind>(), count) };
+            let opacity = opacity as $kind;
+            finish_group(pixels, backdrop, coverage, child, parent, generated, |pixel, backdrop, coverage| {
+                let amount = opacity * coverage;
+                for (channel, &back) in pixel.iter_mut().zip(backdrop) {
+                    // The original subtraction was done before promoting to the mask precision.
+                    let delta = (*channel - back) as $kind;
+                    *channel = (back as $kind + delta * amount) as f32;
+                }
+                amount > 0.0
+            });
+        }};
+    }
+    if wide { apply!(f64) } else { apply!(f32) }
 }
 
 fn pack<const NORMALIZE_NORMALS: bool, const STRIDE: usize>(

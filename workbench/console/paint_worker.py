@@ -17,7 +17,7 @@ from PIL import Image
 
 from paint_surface import Surface, registered_surface
 from paint_kernel import (
-    material_document_sampler, material_mask_blend_kernel, material_mask_geometry_kernel,
+    material_document_sampler, material_finish_group_kernel, material_mask_blend_kernel, material_mask_geometry_kernel,
     material_mask_levels_kernel, material_mask_strokes_kernel, material_mix_kernel, material_preview_kernel,
     material_stroke_samples_kernel,
 )
@@ -337,13 +337,17 @@ def mask_coverage(prepared, surface, ids, u, v, read_anchor=None):
 
 
 def finish_layer_groups(stack, keep, result, written, surface, ids, u, v, read_anchor):
+    native = material_finish_group_kernel()
     while len(stack) > keep:
         (_, opacity, mask), backdrop, child_writes = stack.pop()
-        amount = opacity * mask_coverage(mask, surface, ids, u, v, read_anchor)
+        coverage = mask_coverage(mask, surface, ids, u, v, read_anchor)
+        parent_writes = stack[-1][2] if stack else written
+        if native is not None and native(result,backdrop,coverage,child_writes,parent_writes,opacity,mask[-1]):
+            continue
+        amount = opacity * coverage
         if mask[-1]:
             child_writes |= np.any(result != backdrop, axis=1)
         result[:] = backdrop + (result - backdrop) * amount[:, None]
-        parent_writes = stack[-1][2] if stack else written
         parent_writes |= child_writes & (amount > 0)
 
 

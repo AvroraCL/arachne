@@ -171,3 +171,54 @@ print('native')
   if(py==='unbuilt')t.skip('build the native paint kernel for anchor sampling checks');
   else assert.equal(py,'native');
 });
+
+test('Rust group finish preserves channel precision and nested texel write flags',t=>{
+  const py=execFileSync(pythonExecutable(),['-B','-c',`
+import numpy as np
+from paint_kernel import material_finish_group_kernel
+
+finish=material_finish_group_kernel()
+if finish is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(91)
+rows=3511
+pixels=rng.random((rows,14),dtype=np.float32)
+inner=rng.random((rows,14),dtype=np.float32)
+outer=rng.random((rows,14),dtype=np.float32)
+pixels[1,0],inner[1,0]=np.nan,np.nan
+pixels[2],inner[2]=inner[2],inner[2]
+pixels[3,0],inner[3,0]=-0.,0.
+child=(np.arange(rows)%17==0)
+parent=(np.arange(rows)%199==0)
+grand=(np.arange(rows)%211==0)
+
+def legacy(target,backdrop,coverage,kids,roots,opacity,generated):
+    amount=opacity*coverage
+    if generated:
+        kids |= np.any(target!=backdrop,axis=1)
+    target[:] = backdrop + (target-backdrop)*amount[:,None]
+    roots |= kids & (amount>0)
+
+for dtype,other in ((np.float32,np.float64),(np.float64,np.float32)):
+    a,b=(rng.random(rows).astype(kind) for kind in (dtype,other))
+    a[::4]=0
+    b[::7]=0
+    a[1]=np.nan
+    for opacity in (0.,.3910184,1.):
+        for generated in (True,False):
+            cold,mid,root,target=(child.copy(),parent.copy(),grand.copy(),pixels.copy())
+            warm,expected_mid,expected_root,expected_target=(child.copy(),parent.copy(),grand.copy(),pixels.copy())
+            for mask,backdrop,kids,roots,oldkids,oldroots,native_generated in (
+                (a,inner,cold,mid,warm,expected_mid,generated),(b,outer,mid,root,expected_mid,expected_root,not generated)):
+                legacy(expected_target,backdrop,mask,oldkids,oldroots,opacity,native_generated)
+                assert finish(target,backdrop,mask,kids,roots,opacity,native_generated)
+                np.testing.assert_array_equal(target,expected_target)
+                np.testing.assert_array_equal(np.signbit(target[target==0]),np.signbit(expected_target[expected_target==0]))
+                np.testing.assert_array_equal(kids,oldkids)
+                np.testing.assert_array_equal(roots,oldroots)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+  if(py==='unbuilt')t.skip('build the native paint kernel for grouped material checks');
+  else assert.equal(py,'native');
+});
