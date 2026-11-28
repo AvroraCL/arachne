@@ -1148,6 +1148,35 @@ def surface_mask_noise_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_crease_angles_kernel():
+    from ctypes import c_bool, c_float, c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_crease_angles_v1',None)
+    if solve is None:
+        return None
+    triangles = np.ctypeslib.ndpointer(dtype=np.float32,ndim=3,flags=('C_CONTIGUOUS','ALIGNED'))
+    normals = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    objects = np.ctypeslib.ndpointer(dtype=np.int64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    vector = np.ctypeslib.ndpointer(dtype=np.float32,shape=(3,),flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [triangles,normals,objects,c_size_t,vector,c_float,output]
+    solve.restype = c_bool
+
+    def creases(positions,axes,object_ids,low,tolerance,result):
+        count = len(positions)
+        if (positions.shape!=(count,3,3) or axes.shape!=(count,3) or low.shape!=(3,)
+                or any(array.dtype!=np.float32 for array in (positions,axes,low))
+                or object_ids.shape!=(count,) or object_ids.dtype.kind!='i' or result.shape!=(count,3)):
+            return False
+        positions,axes,low = (np.require(array,requirements=('C','A')) for array in (positions,axes,low))
+        object_ids = np.require(object_ids,np.int64,('C','A'))
+        return solve(positions,axes,object_ids,count,low,tolerance,result)
+
+    return creases
+
+
+@lru_cache(maxsize=1)
 def material_edge_wear_kernel():
     from ctypes import POINTER, byref, c_bool, c_float, c_size_t, c_uint8, c_void_p
     import numpy as np
@@ -1696,7 +1725,8 @@ def require_native_paint():
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
         material_graph_texture_kernel,
-        material_document_sampler, material_noise_kernel, surface_mask_noise_kernel, material_edge_wear_kernel,
+        material_document_sampler, material_noise_kernel, surface_mask_noise_kernel,
+        material_crease_angles_kernel, material_edge_wear_kernel,
         material_wave_kernel, material_ramp_kernel,
         material_color_mix_kernel, material_combine_rgb_kernel, material_math_kernel,
         material_texel_uvs_kernel, material_uv_mapping_kernel,

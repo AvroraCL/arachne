@@ -1,6 +1,7 @@
 //! Model-space generators for editable material masks.
 
 use crate::material_ramp::GraphSamples;
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -81,6 +82,92 @@ pub unsafe extern "C" fn arachne_surface_mask_noise_v1(
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+type Triangle = [[f32; 3]; 3];
+
+#[derive(Clone, Copy)]
+struct Edge {
+    vertices: [usize; 2],
+    face: usize,
+    side: usize,
+}
+
+fn welded_edges(triangles: &[Triangle], objects: &[i64], low: &[f32; 3], tolerance: f32) -> Option<Vec<Edge>> {
+    let mut vertices = HashMap::with_capacity(triangles.len() / 2);
+    let mut edges = Vec::with_capacity(triangles.len() * 3);
+    for (face, (triangle, &object)) in triangles.iter().zip(objects).enumerate() {
+        let mut corners = [0; 3];
+        for (point, corner) in triangle.iter().zip(&mut corners) {
+            let rounded = std::array::from_fn::<_, 3, _>(|axis| {
+                ((point[axis] - low[axis]) / tolerance).round_ties_even()
+            });
+            if !rounded.iter().all(|coord| (-2147483648.0..2147483648.0).contains(coord)) {
+                return None;
+            }
+            let index = vertices.len();
+            *corner = *vertices.entry((object, rounded.map(|coord| coord as i32))).or_insert(index);
+        }
+        for side in 0..3 {
+            let (a, b) = (corners[side], corners[(side + 1) % 3]);
+            if a != b {
+                edges.push(Edge { vertices: [a.min(b), a.max(b)], face, side });
+            }
+        }
+    }
+    edges.sort_unstable_by_key(|edge| edge.vertices);
+    Some(edges)
+}
+
+fn signed_crease(a: Edge, b: Edge, triangles: &[Triangle], normals: &[[f32; 3]], tolerance: f32) -> f32 {
+    let na = normals[a.face];
+    let nb = normals[b.face];
+    let offset = |base: Edge, opposite: Edge| {
+        std::array::from_fn(|axis| {
+            triangles[opposite.face][(opposite.side + 2) % 3][axis] - triangles[base.face][base.side][axis]
+        })
+    };
+    let offset_a = dot(offset(a, b), na);
+    let offset_b = dot(offset(b, a), nb);
+    let sign = if offset_a < -tolerance && offset_b < -tolerance {
+        1.0
+    } else if offset_a > tolerance && offset_b > tolerance {
+        -1.0
+    } else {
+        return 0.0;
+    };
+    // Round pi in f32 before division, as np.degrees does on these normals.
+    const DEGREES: f32 = 180.0 / std::f32::consts::PI;
+    sign * (dot(na, nb).clamp(-1.0, 1.0).acos() * DEGREES)
+}
+
+/// Weld coincident corners within each object and record signed manifold creases.
+///
+/// # Safety
+/// All four arrays are aligned and hold count entries. Low has three values
+/// and tolerance is positive. Output is zero-initialized, writable and disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_material_crease_angles_v1(
+    triangles: *const Triangle, normals: *const [f32; 3], objects: *const i64, count: usize,
+    low: &[f32; 3], tolerance: f32, output: *mut [f32; 3],
+) -> bool {
+    let (triangles, normals, objects, output) = unsafe {
+        (from_raw_parts(triangles, count), from_raw_parts(normals, count), from_raw_parts(objects, count),
+         from_raw_parts_mut(output, count))
+    };
+    let Some(edges) = welded_edges(triangles, objects, low, tolerance) else {
+        return false;
+    };
+    for group in edges.chunk_by(|a, b| a.vertices == b.vertices) {
+        if let &[a, b] = group {
+            if a.face != b.face {
+                let angle = signed_crease(a, b, triangles, normals, tolerance);
+                output[a.face][a.side] = angle;
+                output[b.face][b.side] = angle;
+            }
+        }
+    }
+    true
 }
 
 fn edge_coverage(

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
 from paint_mask_generators import crease_angles,edge_wear,surface_noise
-from paint_kernel import material_edge_wear_kernel,surface_mask_noise_kernel
+from paint_kernel import material_crease_angles_kernel,material_edge_wear_kernel,surface_mask_noise_kernel
 from paint_worker import mask_effects
 tris = np.array([[[0,0,0],[1,0,0],[0,1,0]],[[1,0,0],[0,0,0],[0,0,-1]]],dtype=np.float32)
 surface = SimpleNamespace(target_triangles=tris,normals=np.array([[0,0,1],[0,-1,0]],dtype=np.float32),
@@ -27,6 +27,38 @@ assert np.array_equal(mask_effects(np.full(4,.6,dtype=np.float32),[edge],True,su
 tris[1,2,2]=1
 surface.normals[1,1]=1
 np.testing.assert_array_equal(crease_angles(surface),[[-90,0,0],[-90,0,0]])
+if material_crease_angles_kernel() is not None:
+    # Exact threshold comparisons can change when an angle rounds differently.
+    theta=np.radians(np.arange(1,171,dtype=np.float32))
+    a=np.zeros((len(theta),3,3),np.float32)
+    b=np.zeros_like(a)
+    a[:,1,0]=1
+    a[:,2,1]=1
+    b[:,0,0]=1
+    b[:,2,1]=-np.cos(theta)
+    b[:,2,2]=np.sin(theta)
+    pairs=np.stack((a,b),axis=1).reshape(-1,3,3)
+    axes=np.zeros((len(theta),2,3),np.float32)
+    axes[:,0,2]=1
+    axes[:,1,1]=np.sin(theta)
+    axes[:,1,2]=np.cos(theta)
+    axes=axes.reshape(-1,3)
+    objects=np.repeat(np.arange(len(theta),dtype=np.int32),2)
+    # A third face makes the edge non-manifold. A degenerate face can
+    # have two matching sides, but it cannot form a crease with itself.
+    degenerate=np.array([[0,0,0],[1,0,0],[0,0,0]],np.float32)
+    needs_no_crease=len(pairs)
+    pairs=np.concatenate((pairs,pairs[:2],pairs[:1],degenerate[None]))
+    axes=np.concatenate((axes,axes[:2],axes[:1],axes[:1]))
+    objects=np.r_[objects,[len(theta)]*3+[len(theta)+1]]
+    sample=SimpleNamespace(target_triangles=pairs[::-1],normals=axes[::-1],objects=objects[::-1],
+                           low=pairs.min(axis=(0,1)),high=pairs.max(axis=(0,1)))
+    result=crease_angles(sample)
+    with patch('paint_mask_generators.material_crease_angles_kernel',return_value=None):
+        reference=crease_angles(sample)
+    np.testing.assert_array_equal(result,reference)
+    assert np.count_nonzero(result)>300
+    assert not np.any(result[::-1][needs_no_crease:])
 if material_edge_wear_kernel() is not None:
     rng=np.random.default_rng(16)
     triangles=rng.uniform(-.7,.9,(7,3,3)).astype(np.float32)

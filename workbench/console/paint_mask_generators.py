@@ -1,7 +1,7 @@
 """Editable mesh-space masks evaluated on the registered UV samples."""
 from collections import OrderedDict
 import numpy as np
-from paint_kernel import material_edge_wear_kernel, surface_mask_noise_kernel
+from paint_kernel import material_crease_angles_kernel, material_edge_wear_kernel, surface_mask_noise_kernel
 
 
 def smooth(value):
@@ -19,6 +19,9 @@ def crease_angles(surface):
     if not len(triangles):
         return result
     tolerance = extent(surface) * 1e-6
+    native = material_crease_angles_kernel()
+    if native is not None and native(triangles,surface.normals,surface.objects,surface.low,tolerance,result):
+        return result
     # Weld coincident corners within each object so an authored UV seam does
     # not create a false edge. Coincident edges on separate objects stay apart.
     quantized = np.rint((triangles - surface.low) / tolerance).astype(np.int64).reshape(-1, 3)
