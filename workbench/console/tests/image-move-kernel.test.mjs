@@ -28,7 +28,7 @@ function curve(space){
 
 test('Rust drag compositor keeps the original RGBA bytes across strip boundaries and clipping',async()=>{
   const {instance}=await WebAssembly.instantiate(await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url)));
-  const composite=bindMoveKernel(instance.exports);
+  const {band:composite}=bindMoveKernel(instance.exports);
   const sprite={width:320,height:217,data:pixels(320*217,524)};
   const side=180;
   const band={window:[2070,1810,side],ink:pixels(side*side,915),underlay:pixels(side*side,390)};
@@ -52,4 +52,36 @@ test('Rust drag compositor keeps the original RGBA bytes across strip boundaries
     ink:band.ink.subarray(0,side*rows*4),underlay:band.underlay.subarray(0,side*rows*4)};
   composite(sprite,{width,height,data},1982,1768,left,top,rectangle,curve(space));
   assert.equal(createHash('sha256').update(data).digest('hex'),hash);
+});
+
+test('Rust drag compositor preserves layered foreground order, transparency and color transfer',async()=>{
+  const {instance}=await WebAssembly.instantiate(await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url)));
+  const {stack}=bindMoveKernel(instance.exports);
+  const width=277,height=195,left=1999,top=1775,x=1982,y=1768;
+  const sprite={width:320,height:217,data:pixels(320*217,524)};
+  const plane=(blend,window,seed,withGround=false)=>{
+    const [,,w,h=w]=window;
+    return {blend,window,ink:pixels(w*h,seed),...(withGround&&{underlay:pixels(w*h,seed+7)})};
+  };
+  const multiply=plane('multiply',[2002,1742,260,131],641);
+  const screen=plane('screen',[2142,1828,175,114],562);
+  const normal=plane('normal',[2050,1811,148],985);
+  const lowerOverlay=plane('overlay',[2014,1800,138,104],239,true);
+  const upperOverlay=plane('overlay',[2120,1821,120,117],602,true);
+  const packet=({ink,window:[x,y,width,height=width],blend})=>({bytes:ink,bounds:[x,y,x+width,y+height],stride:width,blend});
+  const lower=plane('normal',[2110,1830,89,64],851);
+  const ordered=[packet(lower),{bytes:sprite.data,bounds:[x,y,x+sprite.width,y+sprite.height],stride:sprite.width,blend:'normal'},
+    packet(lowerOverlay),packet(multiply),packet(upperOverlay)];
+  // SHA-256 from the previous JS loops, with identical sprites and patch origins.
+  const cases=[
+    [[],null,'ebe5b6c3aefc7cfe440f039c49f146a53dcca6978fd1203d06e2d6012d480f30','673eacfadf6faa2e673d37bff89bd646299cc020477502de151939d7d5bf13ac'],
+    [[multiply],null,'f2c620e6b676a322c3f9a800545d3edbec02972b6e59ac7a5fc3fd55dc4de7af','135009982c066b57b78f56dd5734e0d136446b45c60b42d5819ac106801731a1'],
+    [[normal,multiply,screen],null,'ffefa6dc04b09bb9159655675ff0b675a13f8f3d0b2e18b8fb5551d08607a6a2','30fed4eaf57b1ff5171c67cd65d574c5058fae6a90623fad394bc53dc02fe4cd'],
+    [[lowerOverlay,multiply,upperOverlay],ordered,'f5ff73be01c783d52d632b7bcaa583f11a2bc20c60c6c5a471c04bbd313cbc12','4cac885626f8ae07aa6a3e4b2f85975d907195e59140236248b3a230242eb5b5']
+  ];
+  for(const [front,layers,srgb,linear] of cases)for(const [space,expected] of [['srgb',srgb],['linear',linear]]){
+    const data=pixels(width*height,730);
+    stack(sprite,{width,height,data},x,y,left,top,front,layers,curve(space));
+    assert.equal(createHash('sha256').update(data).digest('hex'),expected);
+  }
 });

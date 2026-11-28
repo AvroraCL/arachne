@@ -3,7 +3,7 @@
 import {placedImageBounds,unionImageBounds} from './image-layout.mjs';
 import {documentFrame,editingSide as grid} from './image-document-size.mjs';
 import {decodeComponent,encodeComponent} from './image-display-rgb.mjs';
-import {blendOverlayBand,prepareMoveKernel} from './image-move-kernel.mjs';
+import {blendMoveStack,blendOverlayBand,moveKernelReady,prepareMoveKernel} from './image-move-kernel.mjs';
 
 const overlaps=(a,b)=>a[0]<b[2]&&b[0]<a[2]&&a[1]<b[3]&&b[1]<a[3];
 const enabledStyle=l=>Object.values(l.styles??{}).some(style=>style.enabled);
@@ -133,31 +133,6 @@ export function isMoveSelection(source,tr){
   return source&&tr&&tr.scale===1&&!tr.angle&&tr.layerIds.length===source.ids.size&&tr.layerIds.every(id=>source.ids.has(id));
 }
 
-// Recompose just the intersection of the dragged sprite and the overlay
-// tile. The underlay omits everything from the lowest selected layer upward.
-function replayOverlay(plate,layers,x,y,color,curve,output,offset){
-  const [tx,ty,width]=plate.window,pos=4*((y-ty)*width+x-tx);
-  let alpha=plate.underlay[pos+3]/255;
-  for(let c=0;c<3;c++)color[c]=curve.linear[plate.underlay[pos+c]];
-  for(const {bytes,bounds:[l,t,r,b],stride,blend} of layers){
-    if(x<l||x>=r||y<t||y>=b)continue;
-    const i=4*((y-t)*stride+x-l),cover=bytes[i+3]/255;
-    if(!cover)continue;
-    const back=alpha*(1-cover),sum=cover+back;
-    for(let c=0;c<3;c++){
-      const dst=color[c],src=curve.linear[bytes[i+c]];
-      let mix=src;
-      if(blend==='overlay')mix=dst<=.5?2*dst*src:1-2*(1-dst)*(1-src);
-      else if(blend==='screen')mix=dst+src-dst*src;
-      else if(blend==='multiply')mix=dst*src;
-      color[c]=(back*dst+cover*(src+alpha*(mix-src)))/sum;
-    }
-    alpha=sum;
-  }
-  for(let c=0;c<3;c++)output[offset+c]=curve.byte[Math.min(65535,Math.round(color[c]*65535))];
-  output[offset+3]=255*alpha;
-}
-
 export function createMovePreview(onReady){
   let cache=null,next=null;
   function clear(){
@@ -184,7 +159,7 @@ export function createMovePreview(onReady){
       if(plane&&plane.window.join(',')===layer.window.join(','))entry.front.set(layer.id,plane);
     }
     if(upcoming)next=entry;else cache=entry;
-    if(source.stack)void prepareMoveKernel();
+    if(!moveKernelReady())void prepareMoveKernel().then(()=>{if(entry===cache&&moveKernelReady())onReady();});
     const valid=()=>entry===cache||entry===next;
     if(!source.front.size&&source.parts.every(p=>p.separate))return;
     const controller=entry.controller=new AbortController();
@@ -286,7 +261,7 @@ export function createMovePreview(onReady){
 
   function draw(state,op,ctx,image,base,beforeDraw){
     const tr=op?.action==='layoutLayers'&&op.transforms.length===1&&op.transforms[0];
-    if(!isMoveSelection(state.moveSource,tr))return;
+    if(!isMoveSelection(state.moveSource,tr)||!moveKernelReady())return;
     prepare(state);
     const [ox,oy]=documentFrame(state.imageGeometry);
     const [dx,dy]=tr.offset.map(n=>Math.round(n*grid));
@@ -347,7 +322,7 @@ export function createMovePreview(onReady){
       const width=right-left,height=bottom-top;
       const patch=part.patch?.width===width&&part.patch.height===height?part.patch:
         (part.patch=ctx.createImageData(width,height,{colorSpace:image.colorSpace}));
-      const output=patch.data,src=part.sprite.data;
+      const output=patch.data;
       // Reuse saved pixels for stationary artwork. Inside a vacated area use
       // the backdrop with that item hidden, even when it belongs to a sibling.
       for(let row=0;row<height;row++){
@@ -379,72 +354,10 @@ export function createMovePreview(onReady){
       const overlays=front.filter(layer=>layer.underlay);
       // Higher selected sprites are drawn in their own pass.
       const layers=overlays.length?stack.filter(l=>l.order===undefined||l.order<=order):null;
-      const handled=front.length===1&&layers?.length===2&&
-        blendOverlayBand(part.sprite,patch,x,y,left,top,front[0],colorCurve(state.colorSpace));
-      if(!handled){
-        const color=[0,0,0];
-        // A single band often has long flat runs. Reuse a result only when
-        // every contributing RGBA value matches.
-        const band=front.length===1&&!layers?front[0]:null;
-        const band32=band&&new Uint32Array(band.ink.buffer);
-        const [bx,by,side]=band?.window??[0,0,0];
-        let curve,lastInk=-1,lastBack=-1,lastBand=-1,lastMix=0;
-        const ink32=new Uint32Array(src.buffer),out32=new Uint32Array(output.buffer);
-        for(let row=top,k=0;row<bottom;row++)for(let col=left;col<right;col++,k+=4){
-          const a=((row-y)*part.sprite.width+col-x)*4;
-          if(!src[a+3])continue;
-          if(band){
-            const pos=col>=bx&&row>=by&&col<bx+side&&row<by+side?(row-by)*side+col-bx:-1;
-            const tint=band32[pos]??0,ink=ink32[a/4],back=out32[k/4];
-            if(ink===lastInk&&back===lastBack&&tint===lastBand){
-              out32[k/4]=lastMix;continue;
-            }
-            lastInk=ink;lastBack=back;lastBand=tint;
-          }
-          if(overlays.length){
-            const plate=overlays.find(({window:[tx,ty,width,height=width]})=>col>=tx&&col<tx+width&&row>=ty&&row<ty+height);
-            if(plate){
-              curve??=colorCurve(state.colorSpace);
-              replayOverlay(plate,layers,col,row,color,curve,output,k);
-              continue;
-            }
-          }
-          if(!front.length){
-            const ink=ink32[a/4],back=out32[k/4];
-            if(src[a+3]===255||!output[k+3]){out32[k/4]=ink;continue;}
-            // Flat fills and lettering commonly repeat the same RGBA pair in a row.
-            if(ink===lastInk&&back===lastBack){out32[k/4]=lastMix;continue;}
-            lastInk=ink;lastBack=back;
-          }
-          // For normal, multiply and screen, the foreground stack is affine in the
-          // backdrop's premultiplied RGB and alpha. Blend the saved composite
-          // with that same stack over opaque moving ink, using the ink's masked
-          // alpha. This also works when the underlying document is transparent.
-          const alpha=src[a+3]/255,bg=output[k+3]/255*(1-alpha),sum=alpha+bg;
-          curve??=colorCurve(state.colorSpace);
-          let red=curve.linear[src[a]],green=curve.linear[src[a+1]],blue=curve.linear[src[a+2]];
-          for(const {ink,blend,window:[tx,ty,width,height=width]} of front){
-            if(col<tx||col>=tx+width||row<ty||row>=ty+height)continue;
-            const i=4*((row-ty)*width+col-tx),cover=ink[i+3]/255;
-            if(!cover)continue;
-            const r=curve.linear[ink[i]],g=curve.linear[ink[i+1]],b=curve.linear[ink[i+2]];
-            if(blend==='multiply'){
-              red*=1+cover*(r-1);green*=1+cover*(g-1);blue*=1+cover*(b-1);
-            }else if(blend==='screen'){
-              red+=cover*r*(1-red);green+=cover*g*(1-green);blue+=cover*b*(1-blue);
-            }else{
-              red+=cover*(r-red);green+=cover*(g-green);blue+=cover*(b-blue);
-            }
-          }
-          output[k+3]=sum*255;
-          for(let c=0;c<3;c++){
-            const overInk=c===0?red:c===1?green:blue;
-            const value=overInk*alpha+curve.linear[output[k+c]]*bg;
-            output[k+c]=curve.byte[Math.min(65535,Math.round(65535*value/sum))];
-          }
-          if(!front.length||band)lastMix=out32[k/4];
-        }
-      }
+      const transfer=colorCurve(state.colorSpace);
+      if(front.length===1&&layers?.length===2)
+        blendOverlayBand(part.sprite,patch,x,y,left,top,front[0],transfer);
+      else blendMoveStack(part.sprite,patch,x,y,left,top,front,layers,transfer);
       ctx.putImageData(patch,left-ox,top-oy);
       if(cache.source.interleaved)composited.push({patch,left,top});
     }

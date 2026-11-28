@@ -1,4 +1,4 @@
-//! Browser compositor for a masked moving sprite under a single overlay layer.
+//! Browser compositor for masked moving layers and stationary foregrounds.
 #![no_std]
 
 use core::slice::{from_raw_parts, from_raw_parts_mut};
@@ -28,11 +28,184 @@ fn clamped_byte(value: f64) -> u8 {
 }
 
 fn encode(value: f64, transfer: &[u8; 65536]) -> u8 {
-    let scaled = value * 65535.0;
+    encode_scaled(value * 65535.0, transfer)
+}
+
+fn encode_scaled(scaled: f64, transfer: &[u8; 65536]) -> u8 {
     let index = scaled as usize;
     // JavaScript's Math.round chooses the larger integer on a tie.
     let rounded = index + ((scaled - index as f64) >= 0.5) as usize;
     transfer[rounded.min(65535)]
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Plane {
+    pixels: u32,
+    underlay: u32,
+    left: u32,
+    top: u32,
+    width: u32,
+    height: u32,
+    mode: u32,
+}
+
+impl Plane {
+    fn index(&self, col: u32, row: u32) -> Option<usize> {
+        let x = col.wrapping_sub(self.left);
+        let y = row.wrapping_sub(self.top);
+        (x < self.width && y < self.height).then(|| (y * self.width + x) as usize)
+    }
+
+    fn at(&self, arena: &[u32], col: u32, row: u32) -> u32 {
+        self.index(col, row).map_or(0, |p| arena[self.pixels as usize + p])
+    }
+}
+
+fn rgb(pixel: u32, linear: &[f32; 256]) -> [f64; 3] {
+    [0, 8, 16].map(|shift| linear_rgb(pixel, shift, linear))
+}
+
+fn replay(
+    ground: u32,
+    stack: &[Plane],
+    arena: &[u32],
+    col: u32,
+    row: u32,
+    linear: &[f32; 256],
+    encoded: &[u8; 65536],
+) -> u32 {
+    let mut alpha = coverage(ground);
+    let mut accumulated = rgb(ground, linear);
+    for layer in stack {
+        let pixel = layer.at(arena, col, row);
+        let cover = coverage(pixel);
+        if cover == 0.0 {
+            continue;
+        }
+        let back = alpha * (1.0 - cover);
+        let sum = cover + back;
+        for (dst, src) in accumulated.iter_mut().zip(rgb(pixel, linear)) {
+            let mix = match layer.mode {
+                1 => *dst * src,
+                2 => *dst + src - *dst * src,
+                3 if *dst <= 0.5 => 2.0 * *dst * src,
+                3 => 1.0 - 2.0 * (1.0 - *dst) * (1.0 - src),
+                _ => src,
+            };
+            *dst = (back * *dst + cover * (src + alpha * (mix - src))) / sum;
+        }
+        alpha = sum;
+    }
+    let mut output = u32::from(clamped_byte(255.0 * alpha)) << 24;
+    for (channel, value) in accumulated.into_iter().enumerate() {
+        output |= u32::from(encode(value, encoded)) << (8 * channel);
+    }
+    output
+}
+
+fn composite_affine(
+    source: u32,
+    ground: u32,
+    front: &[Plane],
+    arena: &[u32],
+    col: u32,
+    row: u32,
+    linear: &[f32; 256],
+    encoded: &[u8; 65536],
+) -> u32 {
+    let alpha = coverage(source);
+    let back = coverage(ground) * (1.0 - alpha);
+    let sum = alpha + back;
+    let mut accumulated = rgb(source, linear);
+    for layer in front {
+        let pixel = layer.at(arena, col, row);
+        let cover = coverage(pixel);
+        if cover == 0.0 {
+            continue;
+        }
+        for (dst, src) in accumulated.iter_mut().zip(rgb(pixel, linear)) {
+            match layer.mode {
+                1 => *dst *= 1.0 + cover * (src - 1.0),
+                2 => *dst += cover * src * (1.0 - *dst),
+                _ => *dst += cover * (src - *dst),
+            }
+        }
+    }
+    let mut output = u32::from(clamped_byte(sum * 255.0)) << 24;
+    for (channel, (value, ground)) in accumulated.into_iter().zip(rgb(ground, linear)).enumerate() {
+        let value = value * alpha + ground * back;
+        output |= u32::from(encode_scaled(65535.0 * value / sum, encoded)) << (8 * channel);
+    }
+    output
+}
+
+/// # Safety
+/// The input and writable output contain width * height pixels with positive
+/// width. Plane records contain front_count + stack_count elements. Each
+/// nonempty plane fits entirely in the arena at its specified offset; the
+/// underlay offset is either valid for that same extent or u32::MAX.
+/// Inputs do not overlap the output.
+#[no_mangle]
+pub unsafe extern "C" fn blend_move_stack(
+    sprite: *const u32,
+    output: *mut u32,
+    width: usize,
+    height: usize,
+    planes: *const Plane,
+    front_count: usize,
+    stack_count: usize,
+    arena: *const u32,
+    pixels: usize,
+    linear: *const [f32; 256],
+    encoded: *const [u8; 65536],
+) {
+    let (sprite, output, planes, arena, linear, encoded) = unsafe {
+        (
+            from_raw_parts(sprite, width * height),
+            from_raw_parts_mut(output, width * height),
+            from_raw_parts(planes, front_count + stack_count),
+            from_raw_parts(arena, pixels),
+            &*linear,
+            &*encoded,
+        )
+    };
+    let (front, stack) = planes.split_at(front_count);
+    let can_cache = stack.is_empty() && front.len() <= 1;
+    let mut previous = (0, 0, 0);
+    let mut mixed = 0;
+    for (row, (source, destination)) in sprite.chunks_exact(width)
+        .zip(output.chunks_exact_mut(width)).enumerate() {
+        let row = row as u32;
+        for (col, (&source, out)) in source.iter().zip(destination).enumerate() {
+            if alpha(source) == 0 {
+                continue;
+            }
+            if front.is_empty() && (alpha(source) == 255 || alpha(*out) == 0) {
+                *out = source;
+                continue;
+            }
+            let col = col as u32;
+            if !stack.is_empty() {
+                if let Some(ground) = front.iter().filter(|p| p.underlay != u32::MAX)
+                    .find_map(|p| p.index(col, row).map(|i| arena[p.underlay as usize + i])) {
+                    *out = replay(ground, stack, arena, col, row, linear, encoded);
+                    continue;
+                }
+            }
+            if can_cache {
+                let tint = front.first().map_or(0, |p| p.at(arena, col, row));
+                let inputs = (source, *out, tint);
+                if inputs != previous {
+                    previous = inputs;
+                    mixed = composite_affine(source, *out, front, arena, col, row, linear, encoded);
+                }
+                *out = mixed;
+            } else {
+                *out = composite_affine(source, *out, front, arena, col, row, linear, encoded);
+            }
+        }
+    }
 }
 
 fn blend(
