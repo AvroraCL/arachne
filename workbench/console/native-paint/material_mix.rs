@@ -1,6 +1,8 @@
 //! Mix the PBR material stack in its interleaved working channels.
 
+use crate::color_pixels::{srgb_byte, BUCKETS};
 use crate::composite::{select_channel_blend, NORMAL};
+use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 const WIDTH: usize = 14;
@@ -104,15 +106,56 @@ pub unsafe extern "C" fn arachne_material_mix_v1(
     }
 }
 
+fn pack<const NORMALIZE_NORMALS: bool>(
+    source: &[[f32; WIDTH]],
+    output: &mut [MaybeUninit<[u8; WIDTH]>],
+    codes: &[u8; BUCKETS + 1],
+    boundaries: &[f32; 256],
+) {
+    let linear = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
+    let srgb = |c| srgb_byte(c, codes, boundaries);
+    for (&[r, g, b, metallic, roughness, nx, ny, nz, height, er, eg, eb, alpha, ao], destination)
+        in source.iter().zip(output)
+    {
+        let normal = [nx, ny, nz];
+        let [nx, ny, nz] = if NORMALIZE_NORMALS {
+            normal32(normal.map(|c| c * 2.0 - 1.0)).map(|c| c as f32)
+        } else {
+            normal
+        };
+        destination.write([
+            srgb(r), srgb(g), srgb(b), linear(metallic), linear(roughness),
+            linear(nx), linear(ny), linear(nz), linear(height),
+            srgb(er), srgb(eg), srgb(eb), linear(alpha), linear(ao),
+        ]);
+    }
+}
+
+/// Pack all PBR channels directly into the preview or bake byte buffer.
+/// The graph's paint inputs retain the tangent components as authored.
 /// # Safety
-/// Target has count writable, initialized, interleaved material pixels.
+/// Input and output each have count interleaved 14-component pixels and
+/// do not overlap. The lookup tables follow the sRGB encoder's contract.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_normalize_material_normals_v1(target: *mut [f32; WIDTH], count: usize) {
-    for pixel in unsafe { from_raw_parts_mut(target, count) } {
-        let normal = [pixel[5],pixel[6],pixel[7]];
-        let mapped = normal32(normal.map(|c| c * 2.0 - 1.0));
-        for (channel, value) in pixel[5..8].iter_mut().zip(mapped) {
-            *channel = value as f32;
-        }
+pub unsafe extern "C" fn arachne_pack_material_v1(
+    input: *const [f32; WIDTH],
+    output: *mut [u8; WIDTH],
+    count: usize,
+    codes: *const [u8; BUCKETS + 1],
+    boundaries: *const [f32; 256],
+    normalize_normals: bool,
+) {
+    let (input, output, codes, boundaries) = unsafe {
+        (
+            from_raw_parts(input, count),
+            from_raw_parts_mut(output.cast::<MaybeUninit<[u8; WIDTH]>>(), count),
+            &*codes,
+            &*boundaries,
+        )
+    };
+    if normalize_normals {
+        pack::<true>(input, output, codes, boundaries);
+    } else {
+        pack::<false>(input, output, codes, boundaries);
     }
 }

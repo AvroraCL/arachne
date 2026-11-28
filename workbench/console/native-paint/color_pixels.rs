@@ -1,8 +1,8 @@
 //! Convert between straight bytes and linear premultiplied document pixels.
 
-const BUCKETS: usize = 4096;
+pub(crate) const BUCKETS: usize = 4096;
 
-fn srgb_byte(value: f32, codes: &[u8; BUCKETS + 1], boundaries: &[f32; 256]) -> u8 {
+pub(crate) fn srgb_byte(value: f32, codes: &[u8; BUCKETS + 1], boundaries: &[f32; 256]) -> u8 {
     let value = value.max(0.0).min(1.0);
     let bucket = (value * BUCKETS as f32) as usize;
     let code = codes[bucket];

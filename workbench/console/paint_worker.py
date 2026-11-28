@@ -1,5 +1,5 @@
 """Composite a frozen PBR stack in original UV coordinates."""
-from paint_channels import CHANNELS, DEFAULTS, RGB, SRGB, channel_value, material_values as base_material_values, normalize_normals, enabled_base
+from paint_channels import CHANNELS, DEFAULTS, RGB, SRGB, channel_value, material_values as base_material_values, write_material_pixels, enabled_base
 import base64
 import gzip
 import hashlib
@@ -20,7 +20,7 @@ from paint_kernel import material_mix_kernel
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
 from paint_mask_generators import preview_generator, smooth
 from material_graph import MaterialGraph, MaterialImages, PreviewImages
-from image_color_spaces import decode, display_pixels, encode, profiled_copy
+from image_color_spaces import decode, display_pixels, profiled_copy
 from image_documents import embedded_image_assets,document_pixels,document_pixel,framed_composite,framed_pixels,composite_document,clipboard_png,png_bytes,layout_probe,image_selection_sample,image_edge_view,exact_stroke_window,brush_tile,opacity_preview
 
 
@@ -618,15 +618,9 @@ def composite_layers(cfg, step, material_images):
             result[:, :3] = decode(mask_coverage(inspected_folder, surface, ids, u, v, read_anchor)[:, None])
         if graph.plan:
             if '_graphPaint' in cfg:
-                original = result.copy()
-                for name in SRGB:
-                    part=CHANNELS[name];original[:,part]=encode(np.clip(original[:,part],0,1))
-                cfg['_graphPaint'][start:end] = np.rint(np.clip(original,0,1)*255)
+                write_material_pixels(result,cfg['_graphPaint'][start:end],normalize=False)
             result = graph.evaluate(result,np.arange(start,end),shape[1],shape[0])
-        normalize_normals(result)
-        for name in SRGB:
-            part=CHANNELS[name];result[:,part]=encode(np.clip(result[:,part],0,1))
-        combined[start:end] = np.rint(np.clip(result,0,1)*255)
+        write_material_pixels(result,combined[start:end],normalize=True)
     if triplanar and not inspect:
         buffers = [combined]
         if '_graphPaint' in cfg:

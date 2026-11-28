@@ -467,24 +467,29 @@ def material_mix_kernel():
 
 
 @lru_cache(maxsize=1)
-def material_normals_kernel():
-    from ctypes import c_size_t
+def material_pixels_kernel():
+    from ctypes import c_bool, c_size_t
     import numpy as np
 
-    solve = getattr(native_paint_library(), 'arachne_normalize_material_normals_v1', None)
+    solve = getattr(native_paint_library(), 'arachne_pack_material_v1', None)
     if solve is None:
         return None
-    target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [target,c_size_t]
+    pixels = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    table = np.ctypeslib.ndpointer(dtype=np.uint8,shape=(4097,),flags=('C_CONTIGUOUS','ALIGNED'))
+    edges = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
+    solve.argtypes = [pixels,output,c_size_t,table,edges,c_bool]
     solve.restype = None
+    codes,boundaries = srgb_quantization()
 
-    def normalize(result):
-        if result.dtype!=np.float32 or result.shape[1:]!=(14,) or not result.flags.carray:
+    def pack(source,destination,normalize_normals):
+        if (source.dtype!=np.float32 or source.shape[1:]!=(14,) or not source.flags.c_contiguous
+                or destination.shape!=source.shape):
             return False
-        solve(result,len(result))
+        solve(source,destination,len(source),codes,boundaries,normalize_normals)
         return True
 
-    return normalize
+    return pack
 
 
 @lru_cache(maxsize=1)
@@ -669,14 +674,9 @@ def pixel_union_kernel():
 
 
 @lru_cache(maxsize=1)
-def srgb_encoding_kernel():
-    from ctypes import c_size_t
+def srgb_quantization():
     import numpy as np
     from image_color_spaces import encode
-
-    solve = getattr(native_paint_library(), 'arachne_encode_srgb_v1', None)
-    if solve is None:
-        return None
 
     def quantize(linear):
         return np.rint(np.clip(encode(linear,'srgb'),0,1)*255).astype(np.uint8)
@@ -693,7 +693,17 @@ def srgb_encoding_kernel():
         low = np.where(below,mid+1,low)
         high = np.where(below,high,mid)
     boundaries = np.concatenate((low.view(np.float32),np.array([np.inf],dtype=np.float32)))
+    return codes,boundaries
 
+@lru_cache(maxsize=1)
+def srgb_encoding_kernel():
+    from ctypes import c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_encode_srgb_v1', None)
+    if solve is None:
+        return None
+    codes,boundaries = srgb_quantization()
     pixels = np.ctypeslib.ndpointer(dtype=np.float32, ndim=2, flags=('C_CONTIGUOUS','ALIGNED'))
     table = np.ctypeslib.ndpointer(dtype=np.uint8, shape=(4097,), flags=('C_CONTIGUOUS','ALIGNED'))
     edges = np.ctypeslib.ndpointer(dtype=np.float32, shape=(256,), flags=('C_CONTIGUOUS','ALIGNED'))
@@ -1052,7 +1062,7 @@ def require_native_paint():
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
-        transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_normals_kernel,
+        transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_pixels_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,

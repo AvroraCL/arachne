@@ -1,6 +1,7 @@
 """Eight-channel storage: encoded tangent normal, linear scalars, sRGB colors."""
 import numpy as np
-from paint_kernel import material_normals_kernel
+from image_color_spaces import encode
+from paint_kernel import material_pixels_kernel
 
 CHANNELS = dict(color=slice(0,3), metallic=3, roughness=4, normal=slice(5,8),
                 height=8, emission=slice(9,12), alpha=12, ao=13)
@@ -27,9 +28,18 @@ def material_values(values, decode_color):
     return result
 
 def normalize_normals(result):
-    if (native := material_normals_kernel()) is not None and native(result):
-        return
     normal=result[:,5:8]*2-1
     length=np.linalg.norm(normal,axis=1,keepdims=True)
     normal=np.divide(normal,length,out=np.tile([0.,0.,1.],(len(result),1)),where=length>1e-8)
     result[:,5:8]=normal*.5+.5
+
+def write_material_pixels(source, destination, *, normalize):
+    if (pack := material_pixels_kernel()) is not None and pack(source,destination,normalize):
+        return
+    working = source.copy()
+    if normalize:
+        normalize_normals(working)
+    for name in SRGB:
+        part = CHANNELS[name]
+        working[:,part] = encode(np.clip(working[:,part],0,1))
+    destination[:] = np.rint(np.clip(working,0,1)*255)

@@ -9,14 +9,12 @@ test('native PBR channel blending preserves material precision, weights and tang
   const choices=channel=>channelBlendChoices(channel).map(([mode])=>mode);
   const result=spawnSync(pythonExecutable(),['-B','-c',`
 import json,sys
-from unittest.mock import patch
 import numpy as np
-from paint_channels import normalize_normals
-from paint_kernel import material_mix_kernel,material_normals_kernel
+from paint_kernel import material_mix_kernel
 from paint_worker import blend_channel
 
 mix=material_mix_kernel()
-if mix is None or material_normals_kernel() is None:
+if mix is None:
     print('unbuilt')
     raise SystemExit(0)
 rng=np.random.default_rng(424)
@@ -46,16 +44,50 @@ for col,modes in [(4,rgb_modes),(0,rgb_modes),(5,normal_modes),(9,rgb_modes)]:
             expected[ids,part]=back*(1-alpha)+blend_channel(back,ink,mode)*alpha
             assert mix(actual,ids,weights,part,ink,mode)
             np.testing.assert_array_equal(actual,expected,err_msg=(col,mode,type(ink),np.asarray(ink).dtype))
-expected,actual=target.copy(),target.copy()
-with patch('paint_channels.material_normals_kernel',return_value=None):
-    normalize_normals(expected)
-normalize_normals(actual)
-np.testing.assert_array_equal(actual,expected)
-np.testing.assert_array_equal(actual[3,5:8],[.5,.5,1])
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8',input:JSON.stringify([choices('color'),choices('normal')])});
   assert.equal(result.status,0,result.stderr);
   if(result.stdout.trim()==='unbuilt')t.skip('build the native paint kernel for PBR blend parity checks');
+  else assert.equal(result.stdout.trim(),'native');
+});
+
+test('native PBR packing preserves byte boundaries and raw graph-input normals',t=>{
+  const result=spawnSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from paint_channels import write_material_pixels
+from paint_kernel import material_pixels_kernel,srgb_quantization
+
+if material_pixels_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+_,edges=srgb_quantization()
+linear=(np.arange(255,dtype=np.float32)+.5)/255
+def around(values):
+    return np.concatenate([np.nextafter(values,-np.inf),values,np.nextafter(values,np.inf)])
+
+target=np.random.default_rng(25).uniform(-.2,1.2,(1200,14)).astype(np.float32)
+for channel in (0,1,2,9,10,11):
+    target[:765,channel]=around(edges[:255])
+for channel in (3,4,8,12,13):
+    target[:765,channel]=around(linear)
+target[-3:,5:8]=[[.5,.5,.5],[.5,.5,1],[.7,.5,.6]]
+original=target.copy()
+output=np.empty((len(target)+2,14),dtype=np.uint8)
+for normalize in (False,True):
+    output.fill(109)
+    expected=np.empty_like(target,dtype=np.uint8)
+    with patch('paint_channels.material_pixels_kernel',return_value=None):
+        write_material_pixels(target,expected,normalize=normalize)
+    write_material_pixels(target,output[1:-1],normalize=normalize)
+    np.testing.assert_array_equal(output[1:-1],expected)
+    np.testing.assert_array_equal(output[[0,-1]],np.full((2,14),109))
+    np.testing.assert_array_equal(output[-4,5:8],[128,128,255 if normalize else 128])
+np.testing.assert_array_equal(target,original)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+  if(result.stdout.trim()==='unbuilt')t.skip('build the native paint kernel for PBR byte packing checks');
   else assert.equal(result.stdout.trim(),'native');
 });
 
