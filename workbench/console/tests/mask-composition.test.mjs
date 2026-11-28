@@ -130,3 +130,44 @@ print(json.dumps(dict(curves=curves,before=rounded(before),after=rounded(after))
     before:[1,1,0],after:[0,1,0]
   });
 });
+
+test('native anchor coverage and luminance use the composited stroke weight and straight linear color',t=>{
+  const py=execFileSync(pythonExecutable(),['-B','-c',`
+import numpy as np
+from paint_kernel import material_stroke_samples_kernel
+
+prepare=material_stroke_samples_kernel()
+if prepare is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(47)
+count=70811
+alpha=rng.random(count,dtype=np.float32)
+alpha[::17]=0
+indices=np.arange(2,count*2+2,2,dtype=np.int32)
+base_weight=rng.random(count)
+for channels in (1,3):
+    premult=rng.random((count,channels),dtype=np.float32)*alpha[:,None]
+    np.divide(premult,alpha[:,None],out=(expected:=np.zeros_like(premult)),where=alpha[:,None]>0)
+    references=((),) if channels==1 else ((),('coverage',),('luminance',),('coverage','luminance'))
+    for requested in references:
+        weight=base_weight.copy()
+        straight,tiles=prepare(alpha,premult,weight,indices,count*2+4,requested)
+        np.testing.assert_array_equal(straight,expected)
+        np.testing.assert_array_equal(weight,base_weight*alpha)
+        assert tiles.keys()==set(requested)
+        for name,tile in tiles.items():
+            out=np.zeros(len(tile),np.float32)
+            out[indices]=weight if name=='coverage' else weight*(expected@[.2126,.7152,.0722])
+            np.testing.assert_array_equal(tile,out)
+    if channels==3:
+        invalid=indices.copy()
+        invalid[-1]=-1
+        weight=base_weight.copy()
+        assert prepare(alpha,premult,weight,invalid,count*2+4,('coverage',)) is None
+        np.testing.assert_array_equal(weight,base_weight)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+  if(py==='unbuilt')t.skip('build the native paint kernel for anchor sampling checks');
+  else assert.equal(py,'native');
+});

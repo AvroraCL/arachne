@@ -1,6 +1,7 @@
 //! Bilinear sampling for editable image transforms and material textures.
 
 use crate::material_ramp::GraphSamples;
+use crate::transfer::linear_luminance64;
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -266,7 +267,7 @@ pub unsafe extern "C" fn arachne_sample_graph_texture_v1(
     color: &[f32; 256], linear: &[f32; 256], output: *mut MaybeUninit<[f64; 5]>,
 ) -> bool {
     let (image, output) = unsafe { (from_raw_parts(image, width * height), from_raw_parts_mut(output, count)) };
-    let finish = |[r, g, b, a]: [f64; 4]| [r, g, b, a, r * 0.2126 + g * 0.7152 + b * 0.0722];
+    let finish = |[r, g, b, a]: [f64; 4]| [r, g, b, a, linear_luminance64([r, g, b])];
     macro_rules! sample {
         ($kind:ty) => {{
             sample_texture::<4, false, 5>(image, width, output, color, linear, |row| {

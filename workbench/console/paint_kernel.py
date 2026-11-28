@@ -467,6 +467,37 @@ def material_mix_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_stroke_samples_kernel():
+    from ctypes import c_bool, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_prepare_material_strokes_v1',None)
+    if solve is None:
+        return None
+    solve.argtypes = [c_void_p,c_void_p,c_void_p,c_size_t,c_size_t,c_void_p,c_void_p,c_size_t,c_void_p,c_void_p]
+    solve.restype = c_bool
+
+    def prepare(alpha,premult,weight,selection,tile_size,channels):
+        count = len(alpha)
+        if (alpha.dtype!=np.float32 or alpha.shape!=(count,) or not alpha.flags.carray
+                or premult.dtype!=np.float32 or premult.shape not in ((count,1),(count,3)) or not premult.flags.carray
+                or weight.dtype!=np.float64 or weight.shape!=(count,) or not weight.flags.carray):
+            return None
+        if channels and (premult.shape[1]!=3 or selection.shape!=(count,) or selection.dtype not in (np.int32,np.int64)):
+            return None
+        samples = np.empty_like(premult)
+        tiles = {name:np.zeros(tile_size,np.float32) for name in channels}
+        selection = np.require(selection,np.intp,('C','A')) if tiles else None
+        def pointer(name):
+            return tiles[name].ctypes.data if name in tiles else None
+        if solve(alpha.ctypes.data,premult.ctypes.data,weight.ctypes.data,count,premult.shape[1],samples.ctypes.data,
+                 None if selection is None else selection.ctypes.data,tile_size,pointer('coverage'),pointer('luminance')):
+            return samples,tiles
+
+    return prepare
+
+
+@lru_cache(maxsize=1)
 def material_pixels_kernel():
     from ctypes import c_bool, c_size_t
     import numpy as np
@@ -1866,7 +1897,7 @@ def require_native_paint():
         material_texel_uvs_kernel, material_uv_mapping_kernel,
         material_surface_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
-        apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
+        apply_paint_channel_kernel, material_stroke_samples_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,
     )
     if platform == 'darwin' and machine() == 'arm64':

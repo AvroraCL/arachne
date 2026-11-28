@@ -43,6 +43,10 @@ pub(crate) fn gray([r, g, b]: [f32; 3]) -> f32 {
     r * 0.2126 + g * 0.7152 + b * 0.0722
 }
 
+pub(crate) fn linear_luminance64([r, g, b]: [f64; 3]) -> f64 {
+    r * 0.2126 + g * 0.7152 + b * 0.0722
+}
+
 fn rgb<const KIND: u8, const ENCODE: bool>(color: [f32; 3], params: [f32; 3], gray_rgb: bool) -> [f32; 3] {
     let convert = |c| sample::<KIND, ENCODE>(c, params);
     if gray_rgb {

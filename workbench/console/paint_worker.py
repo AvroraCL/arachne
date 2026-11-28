@@ -19,6 +19,7 @@ from paint_surface import Surface, registered_surface
 from paint_kernel import (
     material_document_sampler, material_mask_blend_kernel, material_mask_geometry_kernel,
     material_mask_levels_kernel, material_mask_strokes_kernel, material_mix_kernel, material_preview_kernel,
+    material_stroke_samples_kernel,
 )
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
 from paint_mask_generators import preview_generator, smooth
@@ -488,6 +489,7 @@ def composite_layers(cfg, step, material_images, live_stride):
     written = np.zeros(len(valid),dtype=bool)
     chunk = 32768 if graph.plan or fill_graphs or triplanar else 200000
     mix = material_mix_kernel()
+    prepare_strokes = material_stroke_samples_kernel()
     for start in range(0,len(valid),chunk):
         end = min(start+chunk,len(valid))
         base_values = base_material_values(dict(color='#000000',metallic=0,roughness=.5) if inspect else base,color)
@@ -592,18 +594,25 @@ def composite_layers(cfg, step, material_images, live_stride):
                 if strokes is not None:
                     if name not in strokes[1]:
                         continue
+                    requested = anchor_channels.get(layer['id'], ()) if name=='color' else ()
+                    if input_only and not requested:
+                        continue
                     stroke_alpha,premult = (part[stroke_span] for part in strokes[1][name])
-                    value = np.divide(premult,stroke_alpha[:,None],out=np.zeros_like(premult),where=stroke_alpha[:,None]>0)
+                    sampled = prepare_strokes(stroke_alpha,premult,channel_weight,selected,end-start,requested) if prepare_strokes is not None else None
+                    if sampled is not None:
+                        value,tiles = sampled
+                    else:
+                        value = np.divide(premult,stroke_alpha[:,None],out=np.zeros_like(premult),where=stroke_alpha[:,None]>0)
+                        channel_weight *= stroke_alpha
+                        tiles = {}
+                        for channel in requested:
+                            tile = np.zeros(end-start, dtype=np.float32)
+                            tile[selected] = channel_weight if channel=='coverage' else channel_weight*(value @ [0.2126,0.7152,0.0722])
+                            tiles[channel] = tile
+                    for channel,tile in tiles.items():
+                        anchor_tiles[layer['id'],channel] = tile
                     if name not in RGB:
                         value = value[:,0]
-                    channel_weight *= stroke_alpha
-                    if name=='color':
-                        for channel in anchor_channels.get(layer['id'], ()):
-                            tile = np.zeros(end-start, dtype=np.float32)
-                            # Stroke colors are straight linear RGB here. Weight already
-                            # includes the source mask, stroke and layer/channel opacities.
-                            tile[selected] = channel_weight if channel=='coverage' else channel_weight*(value @ [0.2126,0.7152,0.0722])
-                            anchor_tiles[layer['id'],channel] = tile
                     if input_only:
                         continue
                     layer_writes[selected[channel_weight>0]] = True
