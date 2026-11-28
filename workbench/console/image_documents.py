@@ -18,7 +18,7 @@ from paint_surface import Surface, iter_strokes
 from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_operation, neutral_adjustment
 from paint_text import shadow_mask, gradient_axes
 from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
-                          color_selection_kernel, composite_tile_kernel, edge_color_kernel, flat_rectangle_kernel,
+                          color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel, edge_color_kernel, flat_rectangle_kernel,
                           guided_edge_kernel, inverse_grid_kernel, rgba_decoding_kernel,
                           selection_morphology_kernel, sparse_mask_kernels, srgb_encoding_kernel, translated_rect_mask_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
@@ -1002,6 +1002,10 @@ def composite_tile(result, ids, pixels, opacity, mode, clipped=False, blend_if=N
             return
     back = None
     if blend_if:
+        if (tone := composite_tone_tile_kernel()) is not None:
+            value = tone(result,ids,pixels,opacity,mode,clipped,blend_if,space,sample)
+            if value is not None:
+                return value if value>=0 else None
         back = result[ids]
         back_alpha = back[:, 3:]
         source = tone_coverage(pixels,blend_if['source'],space)

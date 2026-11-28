@@ -370,6 +370,7 @@ for mode in names:
                                      (weights,tone,int(ids[211])),(.72,tone,None)):
             expected=target.copy()
             with patch('image_documents.composite_tile_kernel',return_value=None), \\
+                 patch('image_documents.composite_tone_tile_kernel',return_value=None), \\
                  patch('image_adjustments.blend_rgb_kernel',return_value=None):
                 ref=composite_tile(expected,ids,ink,opacity,mode,clipped,gates,'srgb',sample)
             actual=target.copy()
@@ -384,6 +385,57 @@ for mode in names:
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8',input:JSON.stringify(imageBlendModes)});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare every image blend mode');
+  else assert.equal(outcome.trim(),'native');
+});
+
+test('native tone gates match soft and hard thresholds and canvas pick coverage',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from image_documents import composite_tile
+from paint_kernel import composite_tone_tile_kernel
+if composite_tone_tile_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(401)
+size=8192
+target=rng.random((size,4),dtype=np.float32)
+target[::17,3]=0
+target[::13,3]=1
+target[:256,:3]=np.arange(256,dtype=np.float32)[:,None]/255
+target[:256,3]=1
+target[:,:3]*=target[:,3:]
+ids=np.arange(1,size,2,dtype=np.intp)
+pixels=rng.random((len(ids),4),dtype=np.float32)
+pixels[:64,:3]=[.125,.25,.5]
+pixels[:64,3]=np.tile([.25,.5,.75,1],16)
+pixels[:,:3]*=pixels[:,3:]
+weights=rng.random((len(ids),1),dtype=np.float32)
+weights[::19]=0
+tones=[
+    dict(source=[55,94,194,240],backdrop=[0,0,255,255]),
+    dict(source=[0,0,255,255],backdrop=[30,30,210,210]),
+    dict(source=[19,19,210,242],backdrop=[34,80,198,226]),
+    dict(source=[124,124,124,124],backdrop=[10,50,200,240]),
+]
+for space in ('srgb','display-p3','gray-g22','gray-linear','rec2020','linear','eci-rgb-v2','prophoto-rgb'):
+    for i,tone in enumerate(tones):
+        for clipped in (False,True):
+            for sample in (None,-1,4,127,255,621):
+                mode=('normal','overlay','color','softLight')[i]
+                opacity=.67 if i%2==0 else weights
+                expected,actual=target.copy(),target.copy()
+                with patch('image_documents.composite_tone_tile_kernel',return_value=None):
+                    ref=composite_tile(expected,ids,pixels,opacity,mode,clipped,tone,space,sample)
+                with patch('image_documents.tone_coverage',side_effect=AssertionError('used separate tone planes')):
+                    result=composite_tile(actual,ids,pixels,opacity,mode,clipped,tone,space,sample)
+                assert result==ref, (i,space,sample,result,ref)
+                np.testing.assert_array_equal(actual,expected,err_msg=(i,space,clipped,sample))
+                if clipped:
+                    np.testing.assert_array_equal(actual[:,3],target[:,3])
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare fused tone gates');
   else assert.equal(outcome.trim(),'native');
 });
 

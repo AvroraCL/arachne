@@ -1,5 +1,7 @@
 //! Drawing-layer blending in straight RGB and premultiplied RGBA.
 
+use crate::transfer::{gray, select_transfer, TransferRgb};
+
 pub(crate) const NORMAL: u8 = 0;
 const MULTIPLY: u8 = 1;
 const SCREEN: u8 = 2;
@@ -144,8 +146,8 @@ pub(crate) fn composite<const MODE: u8>(
             back[channel] = back[channel] * remaining + source[channel] * opacity;
         }
     } else {
-        let ink = std::array::from_fn(|c| if source[3] > 0.0 { source[c] / source[3] } else { 0.0 });
-        let base = std::array::from_fn(|c| if back_alpha > 0.0 { back[c] / back_alpha } else { 0.0 });
+        let ink = straight(source);
+        let base = straight(back);
         for (channel, mixed) in blend::<MODE>(base, ink).into_iter().enumerate() {
             if clipped {
                 back[channel] += (mixed * back_alpha - back[channel]) * source_alpha;
@@ -158,6 +160,11 @@ pub(crate) fn composite<const MODE: u8>(
     if !clipped {
         back[3] = source_alpha + back_alpha * remaining;
     }
+}
+
+fn straight(pixel: &[f32; 4]) -> [f32; 3] {
+    let [r,g,b,a] = *pixel;
+    if a > 0.0 { [r / a, g / a, b / a] } else { [0.0; 3] }
 }
 
 fn tile<const MODE: u8>(
@@ -217,6 +224,103 @@ pub unsafe extern "C" fn arachne_composite_tile_v1(
     count: usize, opacity: f32, mask: *const f32, mode: u8, clipped: bool,
 ) {
     unsafe { arachne_composite_tile_v2(target, target_len, ids, source, count, opacity, mask, mode, clipped) };
+}
+
+#[repr(C)]
+pub struct ToneOptions {
+    transfer: [f32; 3],
+    source: [u8; 4],
+    backdrop: [u8; 4],
+    kind: u8,
+    gray: bool,
+}
+
+struct ToneRange {
+    stops: [f32; 4],
+    neutral: bool,
+    previous: Option<([u32; 3], f32)>,
+}
+
+impl ToneRange {
+    fn new(stops: [u8; 4]) -> Self {
+        Self {
+            stops: stops.map(f32::from),
+            neutral: stops == [0, 0, 255, 255],
+            previous: None,
+        }
+    }
+
+    fn coverage(&mut self, pixel: &[f32; 4], transfer: TransferRgb, options: &ToneOptions) -> f32 {
+        if self.neutral {
+            return 1.0;
+        }
+        let rgb = straight(pixel);
+        let key = rgb.map(f32::to_bits);
+        if let Some((previous, coverage)) = self.previous {
+            if previous == key {
+                return coverage;
+            }
+        }
+        let light = gray(transfer(rgb, options.transfer, options.gray)) * 255.0;
+        let [low, full_low, full_high, high] = self.stops;
+        let dark = if full_low > low {
+            ((light - low) / (full_low - low)).clamp(0.0, 1.0)
+        } else {
+            u8::from(light >= low) as f32
+        };
+        let bright = if high > full_high {
+            ((high - light) / (high - full_high)).clamp(0.0, 1.0)
+        } else {
+            u8::from(light <= high) as f32
+        };
+        let coverage = dark.min(bright);
+        self.previous = Some((key, coverage));
+        coverage
+    }
+}
+
+fn tone_tile<const MODE: u8>(
+    target: &mut [[f32; 4]], ids: &[isize], source: &[[f32; 4]], opacity: f32,
+    mask: Option<&[f32]>, clipped: bool, options: &ToneOptions, sample: isize,
+) -> f32 {
+    let convert = select_transfer::<true>(options.kind);
+    let mut source_gate = ToneRange::new(options.source);
+    let mut backdrop_gate = ToneRange::new(options.backdrop);
+    let mut sample_coverage = -1.0;
+    for (i, (&id, ink)) in ids.iter().zip(source).enumerate() {
+        let back = &mut target[id as usize];
+        let weight = mask.map_or(opacity, |mask| mask[i]);
+        let source_weight = source_gate.coverage(ink, convert, options);
+        let backdrop_weight = backdrop_gate.coverage(back, convert, options);
+        // Empty backdrop must provide full coverage regardless of its gate.
+        let a = back[3];
+        let alpha = weight * source_weight * (1.0 - a + a * backdrop_weight);
+        if id == sample {
+            sample_coverage = ink[3] * alpha;
+        }
+        composite::<MODE>(back, ink, alpha, clipped);
+    }
+    sample_coverage
+}
+
+/// Composite a tile subject to the source and backdrop tone gates. Returns
+/// coverage for the requested pixel, or -1 if it was outside this tile.
+/// # Safety
+/// Buffers and mode follow arachne_composite_tile_v2. Options is readable and
+/// contains a valid transfer kind. A negative sample disables picking.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_composite_tone_tile_v1(
+    target: *mut [f32; 4], target_len: usize, ids: *const isize, source: *const [f32; 4],
+    count: usize, opacity: f32, mask: *const f32, mode: u8, clipped: bool,
+    options: *const ToneOptions, sample: isize,
+) -> f32 {
+    use std::slice::{from_raw_parts, from_raw_parts_mut};
+    let (target, ids, source, options) = unsafe {
+        (from_raw_parts_mut(target, target_len), from_raw_parts(ids, count),
+         from_raw_parts(source, count), &*options)
+    };
+    let weights = if mask.is_null() { None } else { Some(unsafe { from_raw_parts(mask, count) }) };
+    dispatch!(mode, tone_tile(target, ids, source, opacity, weights, clipped, options, sample))
 }
 
 fn blend_pixels<const MODE: u8>(base: &[[f32; 3]], source: &[[f32; 3]], output: &mut [[f32; 3]]) {

@@ -39,7 +39,7 @@ fn sample<const KIND: u8, const ENCODE: bool>(c: f32, [a, b, exponent]: [f32; 3]
     }
 }
 
-fn gray([r, g, b]: [f32; 3]) -> f32 {
+pub(crate) fn gray([r, g, b]: [f32; 3]) -> f32 {
     r * 0.2126 + g * 0.7152 + b * 0.0722
 }
 
