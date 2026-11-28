@@ -1,5 +1,9 @@
 //! Extended box passes shared by Gaussian adjustments and feathered masks.
 
+use crate::composite::{select_blend, straight, NORMAL};
+use crate::transfer::select_transfer;
+use std::slice::{from_raw_parts, from_raw_parts_mut};
+
 struct BoxPass {
     padding: usize,
     width: usize,
@@ -119,6 +123,120 @@ pub unsafe extern "C" fn arachne_gaussian_blur_v1(
 ) {
     let pixels = unsafe { std::slice::from_raw_parts_mut(pixels, height * width * channels) };
     blur(pixels, height, width, channels, half, edge);
+}
+
+#[repr(C)]
+pub struct SpatialOptions {
+    encode_params: [f32; 3],
+    decode_params: [f32; 3],
+    opacity: f32,
+    amount: f32,
+    threshold: f32,
+    kind: u8,
+    gray: bool,
+    mode: u8,
+    clipped: bool,
+    sharpen: bool,
+}
+
+fn mix(back: &mut [f32; 4], filtered: [f32; 4], opacity: f32) {
+    for (target, sample) in back.iter_mut().zip(filtered) {
+        *target += (sample - *target) * opacity;
+    }
+}
+
+fn process_rows<'a>(
+    mut original: impl FnMut(usize) -> &'a mut [[f32; 4]],
+    blurred: impl Fn(usize) -> &'a [[f32; 4]],
+    [width, height]: [usize; 2],
+    mask: Option<&[f32]>,
+    options: &SpatialOptions,
+    mut filter: impl FnMut(&[f32; 4], &[f32; 4]) -> [f32; 4],
+) {
+    for y in 0..height {
+        if let Some(weights) = mask {
+            let weights = &weights[y * width..(y + 1) * width];
+            for ((back, low), &weight) in original(y).iter_mut().zip(blurred(y)).zip(weights) {
+                if weight != 0.0 {
+                    let value = filter(back, low);
+                    mix(back, value, options.opacity * weight);
+                }
+            }
+        } else {
+            for (back, low) in original(y).iter_mut().zip(blurred(y)) {
+                let value = filter(back, low);
+                mix(back, value, options.opacity);
+            }
+        }
+    }
+}
+
+/// Composite a Gaussian or unsharp mask pass onto its original pixels.
+/// # Safety
+/// At each signed row stride, both planes hold width initialized RGBA
+/// pixels and are disjoint. Target rows are writable and do not overlap.
+/// Mask is null or holds width * height initialized f32 coverage values.
+/// Options is readable and its color and blend codes are valid.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_spatial_composite_v1(
+    target: *mut [f32; 4], target_stride: isize, blurred: *const [f32; 4], blurred_stride: isize,
+    width: usize, height: usize, mask: *const f32, options: *const SpatialOptions,
+) {
+    let original = |y| unsafe { from_raw_parts_mut(target.offset(y as isize * target_stride), width) };
+    let blurred = |y| unsafe { from_raw_parts(blurred.offset(y as isize * blurred_stride), width) };
+    let mask = if mask.is_null() { None } else { Some(unsafe { from_raw_parts(mask, width * height) }) };
+    let options = unsafe { &*options };
+    let blend = select_blend(options.mode);
+    if options.sharpen {
+        let encode = select_transfer::<true>(options.kind);
+        let decode = select_transfer::<false>(options.kind);
+        let encoded = options.kind != 0 || options.gray;
+        let mut prior = None;
+        process_rows(original, blurred, [width, height], mask, options, |back, low| {
+            let base = straight(back);
+            let smooth = if low[3] > 0.0 { straight(low) } else { base };
+            let key = [base, smooth].map(|color| color.map(f32::to_bits));
+            let color = match prior {
+                Some((last, color)) if last == key => color,
+                _ => {
+                    let [signal, smooth] = if encoded {
+                        [base, smooth].map(|rgb| encode(rgb, options.encode_params, options.gray))
+                    } else {
+                        [base, smooth]
+                    };
+                    let detail: [f32; 3] = std::array::from_fn(|i| signal[i] - smooth[i]);
+                    let active = options.threshold == 0.0 ||
+                        detail.iter().any(|value| value.abs() >= options.threshold);
+                    let sharpened = std::array::from_fn(|i| {
+                        let delta = if active { detail[i] * options.amount } else { 0.0 };
+                        (signal[i] + delta).clamp(0.0, 1.0)
+                    });
+                    let color = if encoded { decode(sharpened, options.decode_params, options.gray) } else { sharpened };
+                    let color = if options.mode == NORMAL { color } else { blend(base, color) };
+                    prior = Some((key, color));
+                    color
+                }
+            };
+            let a = back[3];
+            [color[0] * a, color[1] * a, color[2] * a, a]
+        });
+    } else if options.clipped || options.mode != NORMAL {
+        process_rows(original, blurred, [width, height], mask, options, |back, low| {
+            let base = straight(back);
+            let mut color = if low[3] > 0.0 { straight(low) } else { base };
+            let a = back[3];
+            if options.mode != NORMAL {
+                let mixed = blend(base,color);
+                for (channel, mixed) in color.iter_mut().zip(mixed) {
+                    *channel += a * (mixed - *channel);
+                }
+            }
+            let alpha = if options.clipped { a } else { low[3] };
+            [color[0] * alpha, color[1] * alpha, color[2] * alpha, alpha]
+        });
+    } else {
+        process_rows(original, blurred, [width, height], mask, options, |_, low| *low);
+    }
 }
 
 fn include_row<T: PartialOrd + Default + Copy>(

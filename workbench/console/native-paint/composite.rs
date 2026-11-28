@@ -162,7 +162,7 @@ pub(crate) fn composite<const MODE: u8>(
     }
 }
 
-fn straight(pixel: &[f32; 4]) -> [f32; 3] {
+pub(crate) fn straight(pixel: &[f32; 4]) -> [f32; 3] {
     let [r,g,b,a] = *pixel;
     if a > 0.0 { [r / a, g / a, b / a] } else { [0.0; 3] }
 }

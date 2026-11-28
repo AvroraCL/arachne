@@ -259,6 +259,54 @@ def gaussian_blur_kernel():
 
 
 @lru_cache(maxsize=1)
+def spatial_composite_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_float, c_size_t, c_ssize_t, c_uint8
+    import numpy as np
+    from image_color_spaces import GRAY_SPACES, transfer_parameters
+
+    solve = getattr(native_paint_library(), 'arachne_spatial_composite_v1', None)
+    if solve is None:
+        return None
+    class Options(Structure):
+        _fields_ = [('encode',c_float*3),('decode',c_float*3),('opacity',c_float),('amount',c_float),
+                    ('threshold',c_float),('kind',c_uint8),('gray',c_bool),('mode',c_uint8),
+                    ('clipped',c_bool),('sharpen',c_bool)]
+
+    target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=3,flags=('ALIGNED','WRITEABLE'))
+    source = np.ctypeslib.ndpointer(dtype=np.float32,ndim=3,flags=('ALIGNED',))
+    weights = POINTER(c_float)
+    solve.argtypes = [target,c_ssize_t,source,c_ssize_t,c_size_t,c_size_t,weights,POINTER(Options)]
+    solve.restype = None
+
+    def prepare(params,mode,space,clipped,opacity):
+        kind,*encode = transfer_parameters(space,True)
+        _,*decode = transfer_parameters(space,False)
+        sharpen = params['type']=='unsharpMask'
+        options = Options((c_float*3)(*encode),(c_float*3)(*decode),opacity,
+                          params.get('amount',0)/100,params.get('threshold',0)/255,
+                          kind,space in GRAY_SPACES,BLEND_MODE_CODES[mode],clipped,sharpen)
+
+        def composite(back,blurred,coverage):
+            if (back.dtype!=np.float32 or blurred.dtype!=np.float32 or
+                    back.shape!=blurred.shape or back.shape[-1:]!=(4,) or
+                    back.strides[1:]!=(16,4) or blurred.strides[1:]!=(16,4) or
+                    back.strides[0]%16 or blurred.strides[0]%16):
+                return False
+            height,width = back.shape[:2]
+            if coverage is not None:
+                if coverage.dtype!=np.float32 or coverage.size!=width*height:
+                    return False
+                coverage = np.require(coverage,requirements=('C','A'))
+            solve(back,back.strides[0]//16,blurred,blurred.strides[0]//16,width,height,
+                  None if coverage is None else coverage.ctypes.data_as(weights),byref(options))
+            return True
+
+        return composite
+
+    return prepare
+
+
+@lru_cache(maxsize=1)
 def composite_tile_kernel():
     from ctypes import POINTER, c_bool, c_float, c_size_t, c_uint8
     import numpy as np
@@ -935,7 +983,7 @@ def require_native_paint():
     kernels = (
         inverse_grid_kernel, brush_coverage_kernel, connected_area_kernel, color_selection_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel,
-        gaussian_blur_kernel, composite_tile_kernel, composite_tone_tile_kernel,
+        gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
         transfer_rgb_kernel, adjustment_layer_kernel,
         pixel_lower_bounds_kernel,

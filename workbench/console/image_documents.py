@@ -20,7 +20,8 @@ from paint_text import shadow_mask, gradient_axes
 from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
                           color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel, edge_color_kernel, flat_rectangle_kernel,
                           guided_edge_kernel, inverse_grid_kernel, rgba_decoding_kernel,
-                          selection_morphology_kernel, sparse_mask_kernels, srgb_encoding_kernel, translated_rect_mask_kernel)
+                          selection_morphology_kernel, sparse_mask_kernels, spatial_composite_kernel,
+                          srgb_encoding_kernel, translated_rect_mask_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from image_raster_tools import flood_layer, clone_layer, connected_area, healing_inputs
 
@@ -911,6 +912,8 @@ def apply_spatial_filter(result, layer, surface, space, clipped):
     source = canvas[top:bottom, left:right]
     opacity, mode = layer['opacity'], layer['blend']
     mask = image_mask(layer, surface) if layer['maskEnabled'] else None
+    prepare = spatial_composite_kernel()
+    native = prepare(params,mode,space,clipped,opacity) if prepare is not None else None
     columns = np.arange(left, right)
     with composite_buffer(source, 1) as filtered:
         filtered[:] = source
@@ -918,11 +921,14 @@ def apply_spatial_filter(result, layer, surface, space, clipped):
         for start in range(0, len(source), 32):
             back = source[start:start + 32]
             pixels = filtered[start:start + 32]
-            amount = opacity
+            coverage = None
             if mask is not None:
                 rows = np.arange(top + start, top + start + len(back))
                 ids = (rows[:, None] * width + columns).ravel()
-                amount = opacity * mask(ids).reshape(*back.shape[:2], 1)
+                coverage = mask(ids)
+            if native is not None and native(back,pixels,coverage):
+                continue
+            amount = opacity if coverage is None else opacity * coverage.reshape(*back.shape[:2], 1)
             if sharpen:
                 sharpen_tile(back, pixels, params, space, mode)
             elif clipped or mode != 'normal':

@@ -439,6 +439,52 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native spatial filters match masked blur and threshold sharpening without changing USM alpha',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from image_documents import apply_spatial_filter, ImageSurface
+from paint_kernel import spatial_composite_kernel
+
+if spatial_composite_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(434)
+size=144
+surface=ImageSurface(size)
+pixels=np.zeros((size,size,4),np.float32)
+pixels[17:128,13:126]=rng.random((111,113,4),dtype=np.float32)
+pixels[39:93,51:92]=[.41,.23,.66,.64]
+pixels[:,:,:3]*=pixels[:,:,3:]
+weights=rng.random(size*size,dtype=np.float32)
+weights[::6]=0
+weights[::17]=1
+pixels=pixels.reshape(-1,4)
+params=[dict(type='gaussianBlur',radius=42),dict(type='unsharpMask',radius=58,amount=170,threshold=53),
+        dict(type='unsharpMask',radius=72,amount=275,threshold=0)]
+for space in ('srgb','display-p3','gray-g22','gray-linear','linear','eci-rgb-v2','rec2020'):
+    for setup in params:
+        for blend in ('normal','overlay','luminosity'):
+            for clipped,masked in [(False,False),(False,True),(True,True)]:
+                layer=dict(adjustment=setup,opacity=.58,blend=blend,maskEnabled=masked)
+                expected,actual=pixels.copy(),pixels.copy()
+                with patch('image_documents.image_mask',return_value=lambda ids:weights[ids]):
+                    with patch('image_documents.spatial_composite_kernel',return_value=None):
+                        apply_spatial_filter(expected,layer,surface,space,clipped)
+                    with patch('image_documents.sharpen_tile',side_effect=AssertionError('used the old USM compositor')):
+                        apply_spatial_filter(actual,layer,surface,space,clipped)
+                np.testing.assert_array_equal(actual,expected,err_msg=(space,setup,blend,clipped,masked))
+                if setup['type']=='unsharpMask' or clipped:
+                    np.testing.assert_array_equal(actual[:,3],pixels[:,3])
+                if masked:
+                    np.testing.assert_array_equal(actual[weights==0],pixels[weights==0])
+                assert np.any(pixels!=actual)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare spatial filter compositing');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native point adjustments match stored color ranges, ramps and next-to-boundary pixels',t=>{
   const cases=[
     {...newImageAdjustment('brightnessContrast'),brightness:27,contrast:100},
