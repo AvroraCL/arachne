@@ -1,6 +1,7 @@
 """Composite a frozen PBR stack in original UV coordinates."""
 from paint_channels import CHANNELS, DEFAULTS, RGB, SRGB, channel_value, material_values as base_material_values, normalize_normals, enabled_base
 import base64
+import gzip
 import hashlib
 import json
 import math
@@ -8,6 +9,8 @@ import sys
 import zlib
 from pathlib import Path
 from functools import lru_cache
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 
 import numpy as np
 from PIL import Image
@@ -713,9 +716,35 @@ def uv_layout(cfg):
     return png_bytes(pixels)
 
 
+def move_tile_pixels(jobs):
+    # Both small windows are independent snapshots of the same revision.
+    # Share the warm worker process and bound concurrent compositing to two.
+    def render(pair):
+        pixels = []
+        for task in pair:
+            tile = live_pixels(task)
+            if not tile or tile[0]!=87:
+                return None
+            pixels.append(memoryview(tile)[1:])
+        return pixels
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        pairs = list(executor.map(render,jobs))
+    if any(pair is None for pair in pairs):
+        return b''
+    stream = BytesIO()
+    with gzip.GzipFile(fileobj=stream,mode='wb',compresslevel=1,mtime=0) as compressed:
+        for pair in pairs:
+            for plane in pair:
+                compressed.write(plane)
+    return stream.getvalue()
+
+
 def live_pixels(cfg):
     if cfg.get('uvLayout'):
         return uv_layout(cfg)
+    if 'imageMoveTiles' in cfg:
+        return move_tile_pixels(cfg['imageMoveTiles'])
     if cfg.get('imageDocumentId'):
         doc=cfg['paint']['imageDocuments'][cfg['imageDocumentId']]
         layers = doc['layers']

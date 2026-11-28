@@ -90,7 +90,9 @@ function draftTarget(operation){
 }
 
 export function createLiveView({viewport,canvas,guide,context:readContext,localBrush,opacityPreview=false,onStatus,onFrame=()=>{},renderCanvas=true,rgba=false,retryDelays=defaultRetryDelays}){
-  const ctx=canvas.getContext('2d',{alpha:rgba,...(rgba?{colorSpace:preferredDisplaySpace()}:{})});
+  // The image editor draws CPU-generated patches. Prefer a CPU-backed canvas
+  // so each putImageData doesn't queue an upload on software GPU renderers.
+  const ctx=canvas.getContext('2d',{alpha:rgba,...(rgba?{colorSpace:preferredDisplaySpace(),willReadFrequently:true}:{})});
   const canvasSpace=ctx.getContextAttributes?.().colorSpace??'srgb';
   const guideContext=guide.getContext('2d');
   const page=canvas.ownerDocument;
@@ -99,7 +101,10 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
   let localInk=null,moveDirty=null;
   const moves=rgba&&createMovePreview(()=>{
     const state=context();
-    if(state&&intent?.key===state.key)drawMove(state,intent.operation);
+    if(!state||intent?.key!==state.key)return;
+    if(drawMove(state,intent.operation)){intent.waitingMove=false;return;}
+    if(intent.waitingMove&&!moves.waitingForFront(state,intent.operation))
+      requestFrame(state,intent.operation);
   });
   function restoreMove(next){
     if(!moveDirty)return;
@@ -432,6 +437,11 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       opacity?.restore(state);
     }
     if(drawMove(state,operation))return;
+    if(operation?.action==='layoutLayers'&&moveDirty?.source===state.moveSource&&moves?.waitingForFront(state,operation)){
+      // The exact foreground is already queued. Obsolete transform drafts
+      // would make that same worker finish a render before it can supply it.
+      intent.waitingMove=true;queued=null;inFlight?.controller.abort();return;
+    }
     if(operation&&localBrush){
       const sameCanvas=frame?.request.id===state.id&&frame.request.documentId===state.documentId&&frame.request.inspectMask===state.inspectMask;
       const patch=localBrush(strokes);

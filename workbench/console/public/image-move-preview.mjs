@@ -3,6 +3,7 @@
 import {placedImageBounds,unionImageBounds} from './image-layout.mjs';
 import {documentFrame,editingSide as grid} from './image-document-size.mjs';
 import {decodeComponent,encodeComponent} from './image-display-rgb.mjs';
+import {blendOverlayBand,prepareMoveKernel} from './image-move-kernel.mjs';
 
 const overlaps=(a,b)=>a[0]<b[2]&&b[0]<a[2]&&a[1]<b[3]&&b[1]<a[3];
 const enabledStyle=l=>Object.values(l.styles??{}).some(style=>style.enabled);
@@ -21,6 +22,16 @@ function nativeWindow(rect){
   if(side)return [Math.max(0,Math.min(rect[0],grid-side)),Math.max(0,Math.min(rect[1],grid-side)),side];
 }
 
+function overlayWindow(bounds,window){
+  const [left,top,right,bottom]=bounds.map(n=>Math.max(0,Math.min(grid,n)));
+  const width=right-left,height=bottom-top;
+  // A wide strip fits in two small render tiles. Keep just its actual
+  // footprint instead of allocating two 2048-square planes on the client.
+  if(window?.[2]===2048&&width>0&&height>0&&Math.min(width,height)<=1024)
+    return [left,top,width,height];
+  return window;
+}
+
 function placedSource(image,layer,selection,assets){
   if(!layer?.visible||layer.locked||!layer.opacity||layer.parentId||layer.clipped||layer.blend!=='normal'||layer.blendIf||layer.edgeDecontaminate||
      layer.maskEnabled&&layer.maskLinked===false||enabledStyle(layer)||layer.warp||!['shape','image'].includes(layer.kind))return;
@@ -37,7 +48,8 @@ function placedSource(image,layer,selection,assets){
     const b=placedImageBounds(l,assets);
     if(!b||l.clipped||enabledStyle(l)||l.warp||l.gradient?.feather)return;
     const bounds=pixelBounds(b);
-    const window=selection.size>1&&['normal','multiply','screen','overlay'].includes(l.blend)&&!l.blendIf&&!l.edgeDecontaminate&&nativeWindow(bounds);
+    let window=selection.size>1&&['normal','multiply','screen','overlay'].includes(l.blend)&&!l.blendIf&&!l.edgeDecontaminate&&nativeWindow(bounds);
+    if(l.blend==='overlay')window=overlayWindow(bounds,window);
     front.push({id:l.id,blend:l.blend,bounds,window});
   }
   const window=nativeWindow(rect);
@@ -104,14 +116,17 @@ export function moveSource(image,ids,assets){
   let pixels=0;
   for(const part of parts)for(const layer of part.front){
     if(!layer.window||front.has(layer.id))continue;
-    const area=layer.window[2]**2*(layer.blend==='overlay'?2:1);
+    const [,,width,height=width]=layer.window;
+    const area=width*height*(layer.blend==='overlay'?2:1);
     if(pixels+area<=grid**2){front.set(layer.id,layer);pixels+=area;}
   }
   // Overlay branches on the backdrop color. Keep the ordering above the
   // lowest moving layer so the soft edge can be blended before that decision.
   const stack=[...front.values()].some(l=>l.blend==='overlay')
     ?image.layers.slice(image.layers.findIndex(l=>selection.has(l.id))).map(l=>l.id):null;
-  return {ids:selection,parts,front,stack,interleaved,bounds:unionImageBounds(parts.map(p=>p.bounds))};
+  const moveTiles=parts.length===2&&parts.every(p=>!p.separate&&!p.members&&p.window?.[2]<=1024)&&
+    !image.layers.some(layer=>layer.embedded)?{parts:parts.map(({id,window})=>({id,window})),interleaved}:null;
+  return {ids:selection,parts,front,stack,interleaved,moveTiles,bounds:unionImageBounds(parts.map(p=>p.bounds))};
 }
 
 export function isMoveSelection(source,tr){
@@ -121,7 +136,7 @@ export function isMoveSelection(source,tr){
 // Recompose just the intersection of the dragged sprite and the overlay
 // tile. The underlay omits everything from the lowest selected layer upward.
 function replayOverlay(plate,layers,x,y,color,curve,output,offset){
-  const [tx,ty,side]=plate.window,pos=4*((y-ty)*side+x-tx);
+  const [tx,ty,width]=plate.window,pos=4*((y-ty)*width+x-tx);
   let alpha=plate.underlay[pos+3]/255;
   for(let c=0;c<3;c++)color[c]=curve.linear[plate.underlay[pos+c]];
   for(const {bytes,bounds:[l,t,r,b],stride,blend} of layers){
@@ -141,50 +156,6 @@ function replayOverlay(plate,layers,x,y,color,curve,output,offset){
   }
   for(let c=0;c<3;c++)output[offset+c]=curve.byte[Math.min(65535,Math.round(color[c]*65535))];
   output[offset+3]=255*alpha;
-}
-
-// The common single-overlay stack is underlay -> masked sprite -> band.
-// Walk the native buffers together. Keep the first blend in linear float
-// until the second blend is complete, even at partially transparent edges.
-function blendOverlayBand(sprite,patch,x,y,left,top,band,curve){
-  const {ink,underlay,window:[bx,by,side]}=band;
-  const src=sprite.data;
-  const {data:out,width,height}=patch;
-  const src32=new Uint32Array(src.buffer),out32=new Uint32Array(out.buffer);
-  const ink32=new Uint32Array(ink.buffer),under32=new Uint32Array(underlay.buffer);
-  let lastInk=-1,lastUnder=-1,lastTint=-1,lastMix=0;
-  for(let rowOffset=0,outPixel=0;rowOffset<height;rowOffset++){
-    const row=top+rowOffset;
-    const onBandRow=row>=by&&row<by+side;
-    let spritePixel=(row-y)*sprite.width+left-x,bandPixel=(row-by)*side+left-bx;
-    for(let col=left;col<left+width;col++,spritePixel++,bandPixel++,outPixel++){
-      const alphaByte=src[4*spritePixel+3];
-      if(!alphaByte)continue;
-      const inside=onBandRow&&col>=bx&&col<bx+side;
-      const back=inside?under32[bandPixel]:out32[outPixel];
-      const tint=inside?ink32[bandPixel]:0,source=src32[spritePixel];
-      if(source===lastInk&&back===lastUnder&&tint===lastTint){out32[outPixel]=lastMix;continue;}
-      lastInk=source;lastUnder=back;lastTint=tint;
-      const ground=inside?underlay:out,backOffset=4*(inside?bandPixel:outPixel);
-      const bandAlpha=inside?ink[4*bandPixel+3]/255:0;
-      if(!bandAlpha&&(alphaByte===255||!ground[backOffset+3])){lastMix=out32[outPixel]=source;continue;}
-      const spriteAlpha=alphaByte/255,underWeight=ground[backOffset+3]/255*(1-spriteAlpha);
-      const baseAlpha=spriteAlpha+underWeight;
-      const resultAlpha=bandAlpha+baseAlpha*(1-bandAlpha);
-      for(let c=0;c<3;c++){
-        const base=(curve.linear[src[4*spritePixel+c]]*spriteAlpha+curve.linear[ground[backOffset+c]]*underWeight)/baseAlpha;
-        let value=base;
-        if(bandAlpha){
-          const color=curve.linear[ink[4*bandPixel+c]];
-          const mixed=base<=.5?2*base*color:1-2*(1-base)*(1-color);
-          value=(base*baseAlpha*(1-bandAlpha)+bandAlpha*(color+baseAlpha*(mixed-color)))/resultAlpha;
-        }
-        out[4*outPixel+c]=curve.byte[Math.min(65535,Math.round(65535*value))];
-      }
-      out[4*outPixel+3]=255*resultAlpha;
-      lastMix=out32[outPixel];
-    }
-  }
 }
 
 export function createMovePreview(onReady){
@@ -213,6 +184,7 @@ export function createMovePreview(onReady){
       if(plane&&plane.window.join(',')===layer.window.join(','))entry.front.set(layer.id,plane);
     }
     if(upcoming)next=entry;else cache=entry;
+    if(source.stack)void prepareMoveKernel();
     const valid=()=>entry===cache||entry===next;
     if(!source.front.size&&source.parts.every(p=>p.separate))return;
     const controller=entry.controller=new AbortController();
@@ -225,10 +197,46 @@ export function createMovePreview(onReady){
       const pixels=new Uint8Array(await response.arrayBuffer());
       return pixels.length===window[2]**2*4?pixels:null;
     }
+    async function readPlane(window,fields){
+      if(window.length===3)return read(window,fields);
+      const [left,top,width,height]=window,side=1024;
+      const pixels=new Uint8Array(width*height*4);
+      for(let row=0;row<height;row+=side)for(let col=0;col<width;col+=side){
+        const x=Math.min(left+col,grid-side),y=Math.min(top+row,grid-side);
+        const tile=await read([x,y,side],{...fields,windowOnly:true});
+        if(!tile||!valid())return null;
+        const rows=Math.min(side,height-row),cols=Math.min(side,width-col);
+        for(let j=0;j<rows;j++){
+          const start=4*((top+row-y+j)*side+left+col-x);
+          pixels.set(tile.subarray(start,start+cols*4),4*((row+j)*width+col));
+        }
+      }
+      return pixels;
+    }
+    async function readMoveTiles(){
+      const response=await fetch('/api/projects/'+state.id+'/paint/image-live',{method:'POST',signal:controller.signal,
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:state.revision,documentId:state.documentId,moveTiles:source.moveTiles})});
+      if(!response.ok||response.headers.get('X-Paint-Revision')!==String(state.revision)){
+        await response.body?.cancel();return false;
+      }
+      const pixels=new Uint8Array(await response.arrayBuffer());
+      const expected=source.moveTiles.parts.reduce((bytes,{window})=>bytes+window[2]**2*8,0);
+      if(pixels.length!==expected||!valid())return false;
+      let offset=0;
+      for(const part of entry.parts){
+        const bytes=part.source.window[2]**2*4;
+        part.back=pixels.subarray(offset,offset+bytes);
+        part.ink=pixels.subarray(offset+bytes,offset+2*bytes);
+        offset+=2*bytes;
+      }
+      return true;
+    }
     // A layer over transparent pixels can be lifted directly from the saved canvas.
     // Only request an isolated copy when something is actually underneath it.
     async function load(){
-      for(const part of entry.parts){
+      const prepared=source.moveTiles&&await readMoveTiles();
+      if(!valid())return;
+      for(const part of prepared?[]:entry.parts){
         const {id,window,bounds,separate,front}=part.source;
         if(separate)continue;
         const members=part.source.members;
@@ -250,16 +258,19 @@ export function createMovePreview(onReady){
         if(entry.front.has(layer.id))continue;
         let underlay;
         if(layer.blend==='overlay'){
-          underlay=await read(layer.window,{movePlane:{ids:[...source.ids],plane:'underlay'}});
+          underlay=await readPlane(layer.window,{movePlane:{ids:[...source.ids],plane:'underlay'}});
           if(!underlay||!valid())return;
         }
-        const ink=await read(layer.window,{isolatedImageLayer:layer.id});
+        const ink=await readPlane(layer.window,{isolatedImageLayer:layer.id});
         if(!valid())return;
         if(ink)entry.front.set(layer.id,{ink,underlay,blend:layer.blend,window:layer.window});
       }
-      if(entry===cache&&source.front.size)onReady();
     }
-    entry.loaded=load().catch(error=>{if(!controller.signal.aborted)console.warn('无法预备移动图层像素',error);});
+    entry.loading=true;
+    entry.loaded=load().catch(error=>{if(!controller.signal.aborted)console.warn('无法预备移动图层像素',error);}).finally(()=>{
+      entry.loading=false;
+      if(entry===cache&&source.front.size)onReady();
+    });
     return entry.loaded;
   }
 
@@ -314,7 +325,7 @@ export function createMovePreview(onReady){
       if(!part.back)ctx.clearRect(l-ox,t-oy,r-l,b-t);
       else{
         const [tx,ty,side]=part.source.window;
-        const background=part.background??=new ImageData(new Uint8ClampedArray(part.back.buffer),side,side);
+        const background=part.background??=new ImageData(new Uint8ClampedArray(part.back.buffer,part.back.byteOffset,part.back.byteLength),side,side);
         ctx.putImageData(background,tx-ox,ty-oy,l-tx,t-ty,r-l,b-t);
       }
     }
@@ -324,8 +335,8 @@ export function createMovePreview(onReady){
       if(item)return {bytes:item.part.sprite.data,bounds:item.dst,stride:item.part.sprite.width,blend:'normal',order:moving.indexOf(item)};
       const layer=cache.front.get(id);
       if(layer){
-        const [x,y,side]=layer.window;
-        return {bytes:layer.ink,bounds:[x,y,x+side,y+side],stride:side,blend:layer.blend};
+        const [x,y,width,height=width]=layer.window;
+        return {bytes:layer.ink,bounds:[x,y,x+width,y+height],stride:width,blend:layer.blend};
       }
     }).filter(Boolean);
     for(const [order,{part,dst,front,empty}] of moving.entries()){
@@ -368,9 +379,9 @@ export function createMovePreview(onReady){
       const overlays=front.filter(layer=>layer.underlay);
       // Higher selected sprites are drawn in their own pass.
       const layers=overlays.length?stack.filter(l=>l.order===undefined||l.order<=order):null;
-      if(front.length===1&&layers?.length===2){
+      const handled=front.length===1&&layers?.length===2&&
         blendOverlayBand(part.sprite,patch,x,y,left,top,front[0],colorCurve(state.colorSpace));
-      }else{
+      if(!handled){
         const color=[0,0,0];
         // A single band often has long flat runs. Reuse a result only when
         // every contributing RGBA value matches.
@@ -391,7 +402,7 @@ export function createMovePreview(onReady){
             lastInk=ink;lastBack=back;lastBand=tint;
           }
           if(overlays.length){
-            const plate=overlays.find(({window:[tx,ty,side]})=>col>=tx&&col<tx+side&&row>=ty&&row<ty+side);
+            const plate=overlays.find(({window:[tx,ty,width,height=width]})=>col>=tx&&col<tx+width&&row>=ty&&row<ty+height);
             if(plate){
               curve??=colorCurve(state.colorSpace);
               replayOverlay(plate,layers,col,row,color,curve,output,k);
@@ -412,9 +423,9 @@ export function createMovePreview(onReady){
           const alpha=src[a+3]/255,bg=output[k+3]/255*(1-alpha),sum=alpha+bg;
           curve??=colorCurve(state.colorSpace);
           let red=curve.linear[src[a]],green=curve.linear[src[a+1]],blue=curve.linear[src[a+2]];
-          for(const {ink,blend,window:[tx,ty,side]} of front){
-            if(col<tx||col>=tx+side||row<ty||row>=ty+side)continue;
-            const i=4*((row-ty)*side+col-tx),cover=ink[i+3]/255;
+          for(const {ink,blend,window:[tx,ty,width,height=width]} of front){
+            if(col<tx||col>=tx+width||row<ty||row>=ty+height)continue;
+            const i=4*((row-ty)*width+col-tx),cover=ink[i+3]/255;
             if(!cover)continue;
             const r=curve.linear[ink[i]],g=curve.linear[ink[i+1]],b=curve.linear[ink[i+2]];
             if(blend==='multiply'){
@@ -444,5 +455,21 @@ export function createMovePreview(onReady){
     return cache?.source===source&&cache.parts.every(p=>p.source.separate||p.back)&&
       source.parts.every(p=>p.front.every(layer=>cache.front.has(layer.id)));
   }
-  return {prepare,draw,clear,readyForRepeat};
+  function waitingForFront(state,operation){
+    const source=state.moveSource,tr=operation?.transforms?.length===1&&operation.transforms[0];
+    if(!source?.moveTiles||cache?.source!==source||!cache.loading||!isMoveSelection(source,tr))return false;
+    const [dx,dy]=tr.offset.map(n=>Math.round(n*grid));
+    let pending=false;
+    for(const part of cache.parts){
+      const [l,t,r,b]=part.painted??part.source.bounds;
+      const destination=[l+dx,t+dy,r+dx,b+dy];
+      for(const layer of part.source.front){
+        if(cache.front.has(layer.id)||!overlaps(layer.bounds,destination))continue;
+        if(!source.front.has(layer.id))return false;
+        pending=true;
+      }
+    }
+    return pending;
+  }
+  return {prepare,draw,clear,readyForRepeat,waitingForFront};
 }

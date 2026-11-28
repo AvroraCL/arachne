@@ -7,7 +7,7 @@ import {embedGltf} from './gltf-embed.mjs';
 import {createPersonalLibrary} from './personal-library-store.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from './public/app-version.mjs';
 import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
-import {prepareTextureSetMaps,textureSetDocument,placeSourceMark,PAINT,createPaint,savePaintCopy,editPaint,importPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint} from './paint.mjs';
+import {prepareTextureSetMaps,textureSetDocument,placeSourceMark,PAINT,createPaint,savePaintCopy,editPaint,importPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint} from './paint.mjs';
 import {livePaint,stopLivePaint} from './paint-live.mjs';
 import {assetPreview} from './asset-preview.mjs';
 import {cyclesDevices,stopCyclesDeviceProbe} from './blender-runtime.mjs';
@@ -476,7 +476,8 @@ const server=http.createServer(async(req,res)=>{
         return;
       }
       if(['image-live','image-clipboard','image-export'].includes(operation)){
-        const inputFor={'image-live':imageDocumentInput,'image-clipboard':imageClipboardInput,'image-export':imageExportInput}[operation];
+        const inputFor={'image-live':b.moveTiles===undefined?imageDocumentInput:imageMoveTilesInput,
+          'image-clipboard':imageClipboardInput,'image-export':imageExportInput}[operation];
         if(b.revision!==doc.revision){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
         const textDraft=operation==='image-live'&&b.textDraft!==undefined;
         const input=textDraft?null:inputFor(doc,b);
@@ -501,7 +502,8 @@ const server=http.createServer(async(req,res)=>{
         const window=input?.imageWindow&&pixels.length===input.imageWindow[2]**2*4+1&&pixels[0]===87?input.imageWindow:null;
         res.writeHead(200,{'Content-Type':operation==='image-live'||input?.imageProof?.point?'application/octet-stream':input?.imageTiff?'image/tiff':'image/png','Cache-Control':'no-store',
           'X-Paint-Resolution':String(input?.liveResolution??b.resolution),'X-Paint-Revision':String(b.revision),
-          ...(input?.imageBrushTile?{'X-Paint-Brush-Tile':'1',...(pixels.length?{'Content-Encoding':'gzip'}:{})}:{}),
+          ...(input?.imageBrushTile?{'X-Paint-Brush-Tile':'1'}:{}),
+          ...((input?.imageBrushTile||input?.imageMoveTiles)&&pixels.length?{'Content-Encoding':'gzip'}:{}),
           ...(window?{'X-Paint-Window':window.join(',')}:{})});
         res.end(window?pixels.subarray(1):pixels);return;
       }

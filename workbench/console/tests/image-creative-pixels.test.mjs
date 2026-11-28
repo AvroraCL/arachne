@@ -963,7 +963,7 @@ assert np.array_equal(before,final)
 `],{cwd:new URL('..',import.meta.url),input:JSON.stringify([original,after,box])});
 });
 
-test('a long translated fill outside a changed layer does not force a full draft or hide its destination',()=>{
+test('a wide native tile includes a distant translated fill and its active adjustment',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
 from image_documents import exact_stroke_window,composite_document
@@ -972,15 +972,21 @@ def layer(id,strokes,**extra):
 def fill(rect,color):
     return dict(uv=True,rect=rect,color=color,opacity=.6,erase=False)
 moved=layer('ink',[fill([.45,.50,.53,.56],'#ee22bb'),dict(transformUV=dict(rect=[0,0,1,1],
-    offset=[-.36,.105],scale=[1,1],angle=0,interpolation='linear'))])
-doc=dict(colorSpace='srgb',layers=[moved,layer('overlay',[fill([.6,.5,.65,.55],'#11aa55')])])
+    offset=[-.36,.105],scale=[1,1],angle=0,interpolation='linear'))],parentId='group')
+group=dict(id='group',kind='group',opacity=1,blend='passThrough',visible=True,maskEnabled=False)
+tone=dict(id='tone',kind='adjustment',parentId='group',opacity=.65,blend='normal',visible=True,
+    adjustment=dict(type='invert'),maskEnabled=True,maskBase=0,
+    maskStrokes=[dict(uv=True,rect=[.15,.6,.18,.68],value=1,opacity=.8)])
+doc=dict(colorSpace='srgb',layers=[group,moved,tone,layer('overlay',[fill([.6,.5,.65,.55],'#11aa55')])])
 full=composite_document(doc,{},4096)
 x,y,s=2100,1700,1024
 tile=exact_stroke_window(doc,{},[x,y,s],None)
 assert tile is not None and np.any(tile[:,:,3]) and np.array_equal(tile,full[y:y+s,x:x+s])
-x,y=0,2100
+x,y,s=400,1000,2048
 dest=exact_stroke_window(doc,{},[x,y,s],None)
-assert np.any(full[y:y+s,x:x+s,3]) and (dest is None or np.array_equal(dest,full[y:y+s,x:x+s]))
+assert dest is not None and np.array_equal(dest,full[y:y+s,x:x+s])
+marked,plain = (dest[int(.63*4096)-y,int(u*4096)-x] for u in (.16,.12))
+assert marked[3]==plain[3]>0 and np.any(marked[:3]!=plain[:3])
 `],{cwd:new URL('..',import.meta.url)});
 });
 
@@ -1433,6 +1439,45 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('flat rectangle compositing matches tiled source-over at fractional edges and opacity',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from image_documents import ImageSurface, composite_layer
+from paint_kernel import flat_rectangle_kernel
+
+if flat_rectangle_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(851)
+color=lambda ink: np.asarray(ink,dtype=np.float32)
+shape=dict(kind='rectangle',width=143,height=83,fill=(.25,.56,.43),stroke=None,strokeWidth=0,cornerRadius=0)
+base=dict(kind='shape',visible=True,opacity=1,blend='normal',maskEnabled=False,
+          shape=shape,x=.5173,y=.4744,rotation=0,scale=.045,stretch=[-1.27,.89])
+cases=[
+    (ImageSurface(197),base),
+    (ImageSurface(288,{},(2025,1853,288)),dict(base,opacity=.47)),
+    (ImageSurface(97),dict(base,x=.2215,y=.5,scale=.006)),
+    (ImageSurface(512),dict(base,x=.5,y=np.nextafter(.5,0),scale=1,stretch=[1,1],shape=dict(shape,width=512,height=512))),
+]
+for surface,layer in cases:
+    size=surface.uv_shape[0]
+    background=rng.random((size*size,4),dtype=np.float32)
+    background[:,:3]*=background[:,3:]
+    reference=background.copy()
+    with patch('image_documents.flat_rectangle_kernel',return_value=None):
+        composite_layer(reference,layer,surface,{},'srgb',color)
+    actual=background.copy()
+    with patch('image_documents.shape_tiles',side_effect=AssertionError('rectangle was expanded into tiles')):
+        composite_layer(actual,layer,surface,{},'srgb',color)
+    assert np.any(actual!=background)
+    np.testing.assert_array_equal(actual,reference)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run flat rectangle parity checks');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('cropped translated feather matches full mask convolution at the canvas boundary',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
@@ -1458,4 +1503,35 @@ for size,window,dx,dy,base in [
     for block in np.array_split(ids,max(1,len(ids)//131072)):
         np.testing.assert_array_equal(cropped(block),reference[block])
 `],{cwd:new URL('..',import.meta.url)});
+});
+
+test('translated feathered rectangle replays exact coverage in native windows',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from image_documents import ImageSurface,image_mask
+from paint_kernel import translated_rect_mask_kernel
+
+if translated_rect_mask_kernel() is None:
+    print('unbuilt')
+    raise SystemExit
+
+for size,window,rect,shift,authored in [
+    (1024,(2104,2476,1024),[.44,.39,.615,.72],[.0441920962,.1450001253],[0,0]),
+    (512,(0,1540,512),[.01,.37,.138,.58],[-.0142,.0217],[.0025,-.0312]),
+    (512,None,[.16,.2,.82,.74],[.03391,-.07455],[0,0]),
+]:
+    surface=ImageSurface(size,{},window)
+    stroke=dict(uv=True,rect=rect,opacity=.69,value=.17,maskSpace=[1,0,0,1,*authored])
+    layer=dict(maskBase=.43,maskDensity=.82,maskFeather=72,maskTransform=[1,0,0,1,*shift],maskStrokes=[stroke])
+    with patch('image_documents.translated_rect_mask_kernel',return_value=None):
+        reference=image_mask(layer,surface)
+    with patch('image_documents.feather_translated_mask',side_effect=AssertionError('rectangle replayed as sparse IDs')):
+        actual=image_mask(layer,surface)
+    for ids in np.array_split(np.arange(size*size),max(1,size*size//131072)):
+        np.testing.assert_array_equal(actual(ids),reference(ids))
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run translated rectangle parity checks');
+  else assert.equal(outcome.trim(),'native');
 });

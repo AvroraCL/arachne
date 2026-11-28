@@ -1,6 +1,6 @@
 //! Premultiplied compositing for common drawing-layer modes.
 
-const NORMAL: u8 = 0;
+pub(crate) const NORMAL: u8 = 0;
 const MULTIPLY: u8 = 1;
 const SCREEN: u8 = 2;
 const OVERLAY: u8 = 3;
@@ -16,7 +16,7 @@ fn blend<const MODE: u8>(back: f32, source: f32) -> f32 {
     }
 }
 
-fn composite<const MODE: u8>(
+pub(crate) fn composite<const MODE: u8>(
     back: &mut [f32; 4],
     source: &[f32; 4],
     opacity: f32,

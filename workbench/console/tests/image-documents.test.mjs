@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {imageDocumentOperation,validateImageDocuments,surfaceToImageCommand,hasImageLayerMask,imageDocumentLimit,imageClippingBase} from '../public/image-documents.mjs';
-import {imageDocumentInput,materialFingerprint} from '../paint.mjs';
+import {imageDocumentInput,imageMoveTilesInput,materialFingerprint} from '../paint.mjs';
 import {newImageAdjustment,checkImageAdjustment,imageBlendModes} from '../public/image-adjustments.mjs';
 import {mapImageMaskPoint} from '../public/image-warp.mjs';
 test('sparse replay keeps opacity, erasing, and transform order across batch flushes',()=>{
@@ -300,6 +300,31 @@ test('RGBA live input includes only the layers and assets required for the reque
  assert.throws(()=>input({isolatedImageLayer:'missing'}),/图像图层不存在/);
  assert.throws(()=>input({inspectMask:'missing'}),/图像蒙版不存在/);
 });
+test('paired move snapshot keeps individual native pixels and layer order',()=>{
+ const paint=defaults();edit(paint,'create');
+ for(const [layerId,x,fill] of [['mark',.48,'#dc7a35'],['label',.51,'#a7d3e1']]){
+   edit(paint,'addLayer',{layerId,kind:'shape',patch:{x,y:.5,scale:.16,opacity:.56,
+     shape:{kind:'rectangle',width:128,height:82,fill,stroke:null,strokeWidth:0,cornerRadius:0}}});
+ }
+ const doc={id:'move-planes',revision:3,paint};
+ const parts=[{id:'mark',window:[1700,1900,512]},{id:'label',window:[1800,1900,512]}];
+ const request={documentId:'doc',revision:3,moveTiles:{parts,interleaved:false}};
+ const input=imageMoveTilesInput(doc,request);
+ assert.deepEqual(input.imageMoveTiles.map(pair=>pair.map(tile=>tile.paint.imageDocuments.doc.layers.map(l=>l.id))),
+   [[['label'],['mark']],[['mark'],['label']]]);
+ assert.throws(()=>imageMoveTilesInput(doc,{...request,moveTiles:{...request.moveTiles,parts:[parts[0],{...parts[1],window:[0,0,1536]}]}}),
+   /移动图层准备参数无效/);
+ const result=spawnSync(process.env.ARACHNE_PYTHON||'python3',['-B','-c',`
+import gzip,json,sys
+from paint_worker import live_pixels
+cfg=json.load(sys.stdin)
+expected=[live_pixels(tile) for pair in cfg['imageMoveTiles'] for tile in pair]
+assert all(tile[:1]==b'W' and any(tile[1:]) for tile in expected)
+assert gzip.decompress(live_pixels(cfg))==b''.join(tile[1:] for tile in expected)
+`],{cwd:new URL('..',import.meta.url),input:JSON.stringify(input),encoding:'utf8'});
+ assert.equal(result.status,0,result.stderr);
+});
+
 test('image folders preserve sibling order, clipping ownership, nested masks and inherited locks',()=>{
  const paint=defaults();edit(paint,'create');
  for(const layerId of ['base','clip','other'])edit(paint,'addLayer',{layerId,kind:'pixel'});

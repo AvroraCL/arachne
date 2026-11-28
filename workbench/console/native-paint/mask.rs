@@ -117,3 +117,45 @@ pub unsafe extern "C" fn arachne_sample_sparse_mask_v1(
         out_value[index] = coverage;
     }
 }
+
+/// Rasterize a translated uniform rectangle from its two bilinear axes.
+///
+/// # Safety
+/// Width and height are positive. The axes contain width and height pairs.
+/// The writable output contains width * height floats and does not alias them.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_translated_rect_mask_v1(
+    columns: *const [f64; 2],
+    rows: *const [f64; 2],
+    width: usize,
+    height: usize,
+    base: f32,
+    opacity: f32,
+    value: f32,
+    output: *mut f32,
+) {
+    let (columns, rows, output) = unsafe {
+        (
+            from_raw_parts(columns, width),
+            from_raw_parts(rows, height),
+            from_raw_parts_mut(output, width * height),
+        )
+    };
+    let authored = f64::from(value * opacity);
+    let opacity = f64::from(opacity);
+    for (row, y) in output.chunks_exact_mut(width).zip(rows) {
+        for (pixel, x) in row.iter_mut().zip(columns) {
+            let mut alpha = 0_f32;
+            let mut ink = 0_f32;
+            // Preserve the corner order and intermediate f32 rounding of
+            // the sparse mask sampler.
+            for &wy in y {
+                for &wx in x {
+                    alpha = (f64::from(alpha) + opacity * wx * wy) as f32;
+                    ink = (f64::from(ink) + authored * wx * wy) as f32;
+                }
+            }
+            *pixel = base * (1.0 - alpha) + ink;
+        }
+    }
+}

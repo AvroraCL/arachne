@@ -532,13 +532,29 @@ def sparse_mask_kernels():
 
 
 @lru_cache(maxsize=1)
-def affine_shape_kernel():
-    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t
+def translated_rect_mask_kernel():
+    from ctypes import c_float, c_size_t
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_raster_shape_v1',None)
-    if solve is None:
+    raster = getattr(native_paint_library(),'arachne_translated_rect_mask_v1',None)
+    if raster is None:
         return None
+    axis = np.ctypeslib.ndpointer(dtype=np.float64, ndim=2, flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float32, ndim=3, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    raster.argtypes = [axis,axis,c_size_t,c_size_t,c_float,c_float,c_float,output]
+    raster.restype = None
+
+    def fill(x,y,base,opacity,value):
+        tile = np.empty((len(y),len(x),1),dtype=np.float32)
+        raster(x,y,len(x),len(y),base,opacity,value,tile)
+        return tile
+
+    return fill
+
+
+@lru_cache(maxsize=1)
+def native_shape_type():
+    from ctypes import Structure, c_bool, c_double, c_float, c_size_t
 
     class Shape(Structure):
         _fields_ = [(name,c_size_t) for name in ('raster','tile','left','bottom')] + [
@@ -546,6 +562,18 @@ def affine_shape_kernel():
                                        'half_height','radius','antialias','stroke_width')] + [
             ('fill',c_float*3),('stroke',c_float*3),('filled',c_bool),('rectangle',c_bool)]
 
+    return Shape
+
+
+@lru_cache(maxsize=1)
+def affine_shape_kernel():
+    from ctypes import POINTER, byref, c_float, c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_raster_shape_v1',None)
+    if solve is None:
+        return None
+    Shape = native_shape_type()
     ids = np.ctypeslib.ndpointer(dtype=np.intp, ndim=1, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     rgba = np.ctypeslib.ndpointer(dtype=np.float32, ndim=2, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     solve.argtypes = [POINTER(Shape),c_size_t,c_size_t,c_size_t,c_size_t,ids,rgba]
@@ -564,6 +592,27 @@ def affine_shape_kernel():
     return bind
 
 
+@lru_cache(maxsize=1)
+def flat_rectangle_kernel():
+    from ctypes import POINTER, byref, c_float, c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_composite_flat_rectangle_v1',None)
+    if solve is None:
+        return None
+    Shape = native_shape_type()
+    target = np.ctypeslib.ndpointer(dtype=np.float32, ndim=2, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [POINTER(Shape),target,c_size_t,c_size_t,c_size_t,c_size_t,c_float]
+    solve.restype = None
+    no_stroke = (c_float*3)()
+
+    def composite(result, frame, parameters, bounds, fill, opacity):
+        shape = Shape(*frame,*parameters,0,(c_float*3)(*fill),no_stroke,True,True)
+        solve(byref(shape),result,*bounds,opacity)
+
+    return composite
+
+
 def require_native_paint():
     """Verify the bundled library before an installer is published."""
     from platform import machine
@@ -573,7 +622,7 @@ def require_native_paint():
         gaussian_blur_kernel, composite_tile_kernel, pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
-        affine_shape_kernel,
+        affine_shape_kernel, flat_rectangle_kernel,
     )
     if platform == 'darwin' and machine() == 'arm64':
         kernels += (affine_sampling_kernel,)

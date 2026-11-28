@@ -18,8 +18,8 @@ from paint_surface import Surface, iter_strokes
 from image_adjustments import adjust_rgb, blend_rgb, neutral_adjustment
 from paint_text import shadow_mask, gradient_axes
 from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
-                          composite_tile_kernel, inverse_grid_kernel, rgba_decoding_kernel,
-                          sparse_mask_kernels, srgb_encoding_kernel)
+                          composite_tile_kernel, flat_rectangle_kernel, inverse_grid_kernel, rgba_decoding_kernel,
+                          sparse_mask_kernels, srgb_encoding_kernel, translated_rect_mask_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from image_raster_tools import flood_layer, clone_layer, connected_area, healing_inputs
 
@@ -40,7 +40,7 @@ class ImageSurface(Surface):
             x,y,side=window
             self.uv_window=(4096,x,4096-y-side)
         self.nominal_size=4096 if window else size
-        self.allowed=np.ones(size*size,dtype=bool)
+        self.allowed=np.broadcast_to(True,(size*size,))
         self.live=False
         self.uv_selection_cache=None
         self.assets=assets or {}
@@ -273,6 +273,49 @@ def feather_translated_mask(layer, surface, masks, mapping, half, edge):
     return mask_tile_sampler(tile,(top,bottom,left,right),size,base)
 
 
+def translated_mask_surface(surface,current,authored):
+    if not surface.window or authored==current:
+        return surface
+    # Replay the inverse-translated footprint plus a bilinear halo.
+    x,y,side = surface.window
+    side += 2
+    sx,sy = (math.floor(pos+(old-new)*4096)-1 for pos,old,new in zip((x,y),authored[4:],current[4:]))
+    return ImageSurface(side,surface.assets,(max(0,min(4096-side,sx)),max(0,min(4096-side,sy)),side))
+
+
+def feather_translated_rectangle(layer, surface, stroke, current, authored, fill):
+    source = translated_mask_surface(surface,current,authored)
+    row0,row1,col0,col1 = source._uv_pixel_rect(stroke['rect'])
+    if row0>=row1 or col0>=col1:
+        return None
+    size = surface.uv_shape[0]
+    raster,left,bottom = getattr(surface,'uv_window',(size,0,0))
+    _,src_left,src_bottom = getattr(source,'uv_window',(size,0,0))
+    half,edge = gaussian_box(layer['maskFeather']*raster/4096)
+    padding = 3*(half+1)+2
+    dx = src_left-left+(current[4]-authored[4])*raster
+    dy = src_bottom-bottom+(authored[5]-current[5])*raster
+    y0,y1 = max(0,math.floor(row0+dy)-padding),min(size,math.ceil(row1+dy)+padding)
+    x0,x1 = max(0,math.floor(col0+dx)-padding),min(size,math.ceil(col1+dx)+padding)
+    if x0>=x1 or y0>=y1:
+        return None
+
+    def weight(coords,start,stop):
+        first = np.floor(coords)
+        frac = coords-first
+        return np.column_stack(((1-frac)*((first>=start)&(first<stop)),
+                                frac*((first+1>=start)&(first+1<stop))))
+
+    u = (np.arange(x0,x1)+left+.5)/raster
+    v = 1-(np.arange(y0,y1)+bottom+.5)/raster
+    x = (u-current[4]+authored[4])*raster-.5-src_left
+    y = (1-(v-current[5]+authored[5]))*raster-.5-src_bottom
+    base = layer.get('maskBase',1)
+    tile = fill(weight(x,col0,col1),weight(y,row0,row1),base,stroke['opacity'],stroke['value'])
+    blur_gaussian(tile,half,edge)
+    return mask_tile_sampler(tile,(y0,y1,x0,x1),size,base)
+
+
 def image_mask(layer, surface):
     density = layer.get('maskDensity', 1)
     if not density:
@@ -299,25 +342,27 @@ def image_mask(layer, surface):
         return from_space(u,v,space)
     gradient_space=space_of(layer.get('maskGradient') or {})
     transformed = 'maskTransform' in layer or bool(steps)
+    feather = layer.get('maskFeather', 0)
+    if feather and transformed and not steps and not layer.get('maskGradient') and len(strokes)==1:
+        stroke = strokes[0]
+        authored,_ = space_of(stroke)
+        if (current!=authored and current[:4]==authored[:4]==IDENTITY_MASK[:4] and stroke.get('opacity') and
+                'rect' in stroke and not stroke.keys()-{'rect','uv','value','opacity','maskSpace','maskWarpIndex'}):
+            fill = translated_rect_mask_kernel()
+            if fill is not None:
+                sample = feather_translated_rectangle(layer,surface,stroke,current,authored,fill)
+                if sample is not None:
+                    return sample if density == 1 else lambda ids: 1-density*(1-sample(ids))
     if transformed:
         masks=[]
         for authored,group in groupby(iter_strokes(strokes),key=space_of):
-            source=surface
-            if surface.window and authored[0]!=current:
-                # Stroke coordinates belong to the mask's space at paint time.
-                # Replay the inverse-translated footprint plus a bilinear halo.
-                x,y,side=surface.window
-                side+=2
-                sx,sy=(math.floor(pos+(old-new)*4096)-1 for pos,old,new in
-                       zip((x,y),authored[0][4:],current[4:]))
-                source=ImageSurface(side,surface.assets,(max(0,min(4096-side,sx)),max(0,min(4096-side,sy)),side))
+            source=translated_mask_surface(surface,current,authored[0])
             mask=source.mask(list(group))
             if mask is not None and len(mask[0]):
                 masks.append((authored,mask,source.window))
     else:
         mask=surface.mask(strokes)
         masks=[((IDENTITY_MASK,0),mask,surface.window)] if mask is not None and len(mask[0]) else []
-    feather = layer.get('maskFeather', 0)
     size = surface.uv_shape[0]
     if feather and (masks or layer.get('maskGradient')):
         half, edge = gaussian_box(feather*surface.nominal_size/4096)
@@ -712,12 +757,8 @@ def gradient_tiles(surface, gradient, color, transform=None):
         yield ids, (first + (last-first)*t)*weight
 
 
-def shape_tiles(surface, layer, color):
+def shape_placement(surface, layer):
     shape = layer['shape']
-    fill, stroke = shape['fill'], shape['stroke']
-    stroke_width = shape['strokeWidth'] if stroke else 0
-    if fill is None and not stroke_width:
-        return
     width, height = shape['width'], shape['height']
     half_width, half_height = width/2, height/2
     scale = layer['scale']/max(width, height)
@@ -730,18 +771,47 @@ def shape_tiles(surface, layer, color):
     vertical = abs(s)*a+abs(c)*b+1/surface.nominal_size
     cx, cy = layer['x'], layer['y']
     bounds = (max(0, cx-horizontal), max(0, cy-vertical), min(1, cx+horizontal), min(1, cy+vertical))
-    row0, row1, col0, col1 = surface._uv_pixel_rect(bounds)
-    columns = np.arange(col0, col1)
-    rows_per_tile = max(1, 131072//max(1, len(columns)))
     aa = max(.001, 1/(surface.nominal_size*scale*min(abs(stretch_x), abs(stretch_y))))
     radius = min(shape['cornerRadius'], half_width, half_height)
+    parameters = (c,s,cx,cy,scale*stretch_x,scale*stretch_y,half_width,half_height,radius,aa)
+    return surface._uv_pixel_rect(bounds), parameters
+
+
+def composite_flat_rectangle(result, surface, layer, color):
+    shape = layer['shape']
+    if (shape['kind']!='rectangle' or not shape['fill'] or shape['cornerRadius'] or
+            shape['stroke'] and shape['strokeWidth'] or layer['rotation'] or layer.get('warp')):
+        return False
+    native = flat_rectangle_kernel()
+    if native is None:
+        return False
+    size = surface.uv_shape[0]
+    raster,left,bottom = getattr(surface,'uv_window',(size,0,0))
+    bounds,parameters = shape_placement(surface,layer)
+    row0,row1,col0,col1 = bounds
+    if row0<row1 and col0<col1:
+        native(result,(raster,size,left,bottom),parameters,bounds,color(shape['fill']),layer['opacity'])
+    return True
+
+
+def shape_tiles(surface, layer, color):
+    shape = layer['shape']
+    fill, stroke = shape['fill'], shape['stroke']
+    stroke_width = shape['strokeWidth'] if stroke else 0
+    if fill is None and not stroke_width:
+        return
+    (row0,row1,col0,col1), parameters = shape_placement(surface,layer)
+    c,s,cx,cy,scale_x,scale_y,half_width,half_height,radius,aa = parameters
+    width,height = shape['width'],shape['height']
+    size = surface.uv_shape[0]
+    columns = np.arange(col0, col1)
+    rows_per_tile = max(1, 131072//max(1, len(columns)))
     fill_color = color(fill) if fill else np.zeros(3, dtype=np.float32)
     stroke_color = color(stroke) if stroke_width else np.zeros(3, dtype=np.float32)
     native = affine_shape_kernel() if not layer.get('warp') else None
     if native is not None and row0<row1 and col0<col1:
         raster,left,bottom = getattr(surface,'uv_window',(size,0,0))
-        render = native((raster,size,left,bottom),
-                        (c,s,cx,cy,scale*stretch_x,scale*stretch_y,half_width,half_height,radius,aa,stroke_width),
+        render = native((raster,size,left,bottom),(*parameters,stroke_width),
                         fill_color,stroke_color,fill is not None,shape['kind']=='rectangle')
         for start in range(row0,row1,rows_per_tile):
             yield render(start,min(start+rows_per_tile,row1),col0,col1)
@@ -753,7 +823,7 @@ def shape_tiles(surface, layer, color):
             ids = (rows[:,None]*size+columns).ravel()
             u,v = surface._texel_uv(ids)
             u,v = u-cx,v-cy
-            yield ids,(c*u+s*v)/(scale*stretch_x),(-s*u+c*v)/(scale*stretch_y)
+            yield ids,(c*u+s*v)/scale_x,(-s*u+c*v)/scale_y
     coordinates = ((ids,(u-.5)*width,(v-.5)*height) for ids,u,v in warp_tiles(surface,layer,width,height)) if layer.get('warp') else affine_tiles()
     for ids,x,y in coordinates:
         if shape['kind']=='rectangle':
@@ -1056,6 +1126,16 @@ def composite_layer(result, layer, surface, assets, space, color, clipped=False,
                 return clone_layer(surface, ids, paint, stroke, source, healing)
             return flood_layer(surface, ids, paint, stroke, color, None if space=='linear' else lambda rgb: encode(rgb,space))
         strokes = layer.get('strokes', [])
+        paint_surface = surface
+        translated = surface.window and translated_fill_bounds(layer,ImageSurface.paint_batch_pixels)
+        if translated:
+            left,top,side = surface.window
+            if (translated[0]>=left+side or translated[2]<=left or
+                translated[1]>=top+side or translated[3]<=top):
+                return
+            # Replay only this layer's sparse paint on the native coordinate
+            # grid. Its source can be far outside the current compositing tile.
+            paint_surface = ImageSurface(surface.nominal_size,assets)
         backing = None
         sampler = None
         if pick and pick[2] and not styled and not layer.get('raster'):
@@ -1073,15 +1153,25 @@ def composite_layer(result, layer, surface, assets, space, color, clipped=False,
                 ids = np.flatnonzero(backing[:, 3]).astype(np.int32)
                 initial = ids, {'color': (backing[ids, 3], backing[ids, :3])}
                 del backing
-            ids, paint = surface.paint(strokes, {'color':True}, color, sampler=sampler, raster_edit=raster_edit,
-                                       convert=converted, initial=initial)
+            ids, paint = paint_surface.paint(strokes, {'color':True}, color, sampler=sampler, raster_edit=raster_edit,
+                                             convert=converted, initial=initial)
             if 'color' not in paint:
                 return
             alpha, premult = paint['color']
+            if translated:
+                grid, ox, oy = surface.uv_window
+                cols, rows = ids%grid-ox, ids//grid-oy
+                inside = (cols>=0)&(cols<side)&(rows>=0)&(rows<side)
+                ids = rows[inside]*side+cols[inside]
+                alpha,premult = alpha[inside],premult[inside]
             ranges = pixel_tiles(ids, alpha, premult)
     elif layer['kind']=='gradient':
         ranges = gradient_tiles(surface, layer['gradient'], color, layer.get('gradientTransform'))
     elif layer['kind']=='shape':
+        if (layer['blend']=='normal' and
+                not (styled or layer['maskEnabled'] or layer.get('blendIf') or clipped or group_base or pick) and
+                composite_flat_rectangle(result,surface,layer,color)):
+            return
         ranges = shape_tiles(surface, layer, color)
     elif layer.get('warp'):
         ranges = warped_image_tiles(surface,layer,placed_layer_pixels(layer,assets,space))
@@ -1217,6 +1307,7 @@ def stroke_window_padding(document):
     # preview. A window shares the 4K brush and blend math for everything else.
     padding = 0
     for layer in document['layers']:
+        sparse_translation = translated_fill_bounds(layer,ImageSurface.paint_batch_pixels)
         active = {key:effect for key,effect in layer.get('styles',{}).items() if effect['enabled']}
         transform = layer.get('maskTransform')
         if transform and (tuple(transform[:4])!=IDENTITY_MASK[:4] or layer.get('maskGradient')):
@@ -1238,7 +1329,8 @@ def stroke_window_padding(document):
                     if (key!='strokes' or t['scale']!=[1,1] or t['angle'] or t.get('coverage') or t.get('feather')):
                         return None
                     # Replay prior moves with enough source pixels for inverse sampling.
-                    padding += math.ceil(max(map(abs,t['offset']))*4096)+1
+                    if not sparse_translation:
+                        padding += math.ceil(max(map(abs,t['offset']))*4096)+1
         padding += active.get('outline',{}).get('width',0)
         if 'shadow' in active:
             shadow = active['shadow']
@@ -1249,7 +1341,7 @@ def stroke_window_padding(document):
     return padding
 
 
-def translated_fill_bounds(layer):
+def translated_fill_bounds(layer,max_pixels=None):
     # A moved selection fill may be far outside the requested tile. Track a
     # conservative pixel box for this sparse history, including bilinear taps.
     if layer['kind']!='pixel' or layer.get('raster'):
@@ -1272,6 +1364,8 @@ def translated_fill_bounds(layer):
                                               max(box[2],rect[2]),max(box[3],rect[3])]
         else:
             return None
+        if max_pixels is not None and (box[2]-box[0])*(box[3]-box[1])>max_pixels:
+            return None
     return box if moved else None
 
 
@@ -1282,8 +1376,8 @@ def exact_stroke_window(document,assets,window,inspect_mask):
     x,y,side = window
     wide = side+2*padding
     if wide>2048:
-        # Keep the group and clipping stack intact. Omit only strokes proven
-        # empty throughout the tile AND its filter/style neighbourhood.
+        # Large translated histories still use neighbourhood padding. Omit
+        # them only when their final coverage is outside the whole tile.
         layers = document['layers']
         boxes = [translated_fill_bounds(layer) for layer in layers]
         if not any(boxes):

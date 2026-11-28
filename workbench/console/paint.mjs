@@ -969,6 +969,26 @@ export function imageDocumentInput(doc,{revision,documentId,operation,operations
     liveFormat:'rgba'
   };
 }
+export function imageMoveTilesInput(doc,{revision,documentId,moveTiles}){
+  const layers=doc.paint.imageDocuments?.[documentId]?.layers;
+  const {parts,interleaved}=moveTiles??{};
+  const ids=Array.isArray(parts)?parts.map(part=>part?.id):[];
+  if(!layers||ids.length!==2||ids[0]===ids[1]||typeof interleaved!=='boolean'||parts.some(part=>
+    !layers.some(l=>l.id===part?.id&&l.visible&&!l.parentId&&['shape','image'].includes(l.kind))||
+    !Array.isArray(part?.window)||part.window[2]>1024))
+    throw Error('移动图层准备参数无效');
+  const jobs=parts.map(({id,window})=>{
+    const input={revision,documentId,window,windowOnly:true};
+    return [
+      imageDocumentInput(doc,{...input,movePlane:{ids:interleaved?ids:[id],plane:'background'}}),
+      imageDocumentInput(doc,{...input,isolatedImageLayer:id})
+    ];
+  });
+  if(jobs.some(pair=>pair.some(input=>input.embeddedDocuments)))throw Error('内嵌图像应单独准备移动像素');
+  const assets=Object.assign({},...jobs.flat().map(input=>input.assets));
+  return {imageDocumentId:documentId,imageMoveTiles:jobs,assets,liveResolution:256};
+}
+
 export function imageClipboardInput(doc,request){
   const {revision,documentId,layerId,rect,merged=false,cut=false,coverage}=fields(request,['revision','documentId','layerId','rect','merged','cut',...imageSelectionFields]);
   if(!validUVRect(rect)||!validUVSelection(request,rect,true))throw Error('图像复制选区无效');

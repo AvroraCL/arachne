@@ -8,4 +8,4 @@
 - Windows 桌面构建保留 Electron、Chromium、Python、NumPy、Pillow、fontTools 和内置 Blender 的许可。Blender 5.2.3 对应的源代码由 Blender 基金会提供。[源码归档](https://download.blender.org/source/blender-5.2.3.tar.xz)
 - macOS 和从源码运行的浏览器工作台使用本机安装的 Blender。
 
-桌面发布包的平滑网格原生库链接 Rust 标准库。Rust 的 Apache-2.0 和 MIT 许可文本随包放在 `Resources/licenses`（macOS）或 `resources/licenses`（Windows）。
+绘制原生库和浏览器的图层拖动 WebAssembly 使用 Rust 运行库。[Rust 的 Apache-2.0 和 MIT 许可文本](workbench/console/release-support/licenses/)也随桌面包放在 `Resources/licenses`（macOS）或 `resources/licenses`（Windows）。
