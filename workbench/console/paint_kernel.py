@@ -964,6 +964,37 @@ def material_noise_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_wave_kernel():
+    from ctypes import c_size_t, c_uint8
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_wave_v1',None)
+    if solve is None:
+        return None
+    coords = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    scalar = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [coords,c_size_t,scalar,c_size_t,scalar,c_size_t,c_uint8,c_uint8,output]
+    solve.restype = None
+    patterns = {'bands-x':0,'bands-y':1,'diagonal':2,'rings':3}
+    profiles = {'sine':0,'triangle':1,'saw':2}
+
+    def wave(uv,scale,phase,pattern,profile):
+        uv = np.require(uv,np.float32,('C','A'))
+        scale = np.require(scale,np.float32,('C','A')).reshape(-1)
+        phase = np.require(phase,np.float32,('C','A'))
+        if uv.shape[1:]!=(2,) or phase.ndim>1:
+            return None
+        if len(scale) not in (1,len(uv)) or phase.size not in (1,len(uv)):
+            return None
+        result = np.empty(len(uv),np.float32)
+        solve(uv,len(uv),scale,len(scale),phase.reshape(-1),phase.size,patterns[pattern],profiles[profile],result)
+        return result
+
+    return wave
+
+
+@lru_cache(maxsize=1)
 def uv_gutter_kernel():
     from ctypes import POINTER, Structure, c_size_t, c_void_p
     import numpy as np
@@ -1445,7 +1476,8 @@ def require_native_paint():
         transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
-        material_document_sampler, material_noise_kernel, material_ramp_kernel, material_color_mix_kernel, material_math_kernel,
+        material_document_sampler, material_noise_kernel, material_wave_kernel, material_ramp_kernel,
+        material_color_mix_kernel, material_math_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,

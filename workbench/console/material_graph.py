@@ -9,10 +9,15 @@ import numpy as np
 from PIL import Image
 from image_color_spaces import convert_image, decode, gray16_to_working_bytes, profile_bytes, png_source_space
 from material_noise import uv_noise
-from paint_kernel import material_color_mix_kernel, material_math_kernel, material_ramp_kernel
+from paint_kernel import material_color_mix_kernel, material_math_kernel, material_ramp_kernel, material_wave_kernel
 
 
 def uv_wave(uv, scale, phase, pattern, profile):
+    native = material_wave_kernel()
+    if native is not None:
+        value = native(uv,scale,phase,pattern,profile)
+        if value is not None:
+            return value
     # Blender's Wave Texture uses radians, and a small coordinate bias at exact
     # period boundaries. Unconnected vectors in Arachne use the model's UVs.
     coords = np.asarray(uv,dtype=np.float32)*np.asarray(scale,dtype=np.float32).reshape(-1,1)

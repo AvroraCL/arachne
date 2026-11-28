@@ -507,9 +507,11 @@ test('wave mode, profile, linked scale and phase match fixed Cycles samples',()=
     const invalid=structuredClone(graph);invalid.nodes.at(-1).params[name]=value;
     assert.throws(()=>compileMaterialGraph(invalid),/波纹/);
   }
-  const run=spawnSync(pythonExecutable(),['-c',`
+  const run=spawnSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
 import numpy as np
 from material_graph import uv_wave
+from paint_kernel import material_wave_kernel
 # Expected shader inputs were independently compared via paired CPU Cycles
 # float EXRs for these twelve configurations (linear RGB error below 2e-6).
 expected=[[.3928533,.0757643,.8601367],[.6527259,.124147,.5886862],
@@ -523,6 +525,29 @@ uv=np.array([[.1,.2],[.5,.7],[-.2,.4]])
 scale=np.array([2.3,0,-1.5]);phase=np.array([.3,-1.7,2.8])
 scalar=[uv_wave(p[None,:],s,h,'rings','triangle')[0] for p,s,h in zip(uv,scale,phase)]
 np.testing.assert_array_equal(uv_wave(uv,scale,phase,'rings','triangle'),scalar)
+
+if material_wave_kernel() is not None:
+    rng=np.random.default_rng(571)
+    uv=rng.uniform(-20,12,(8194,2))[::2]
+    scale=rng.uniform(-17,17,len(uv)*2)[::2]
+    phase=rng.uniform(-100,100,len(uv)*2)[1::2]
+    periods=np.arange(-512,513,dtype=np.float32)*np.float32(2*np.pi)
+    for pattern in ('bands-x','bands-y','diagonal','rings'):
+        for profile in ('sine','triangle','saw'):
+            for coords,s,p in ((uv,7.3,-.12),(uv,scale,phase),(uv,scale,0),(uv,0,phase),
+                               (np.zeros((periods.size*3,2)),0,
+                                np.concatenate([periods,np.nextafter(periods,-np.inf),np.nextafter(periods,np.inf)]))):
+                with patch('material_graph.material_wave_kernel',return_value=None):
+                    reference=uv_wave(coords,s,p,pattern,profile)
+                native=uv_wave(coords,s,p,pattern,profile)
+                assert native.dtype==reference.dtype==np.float32
+                if profile=='sine':
+                    # NumPy's vectorized cosine and the platform cosine can
+                    # round differently before the final f32 scale and bias.
+                    np.testing.assert_allclose(native,reference,rtol=0,atol=np.finfo(np.float32).eps)
+                else:
+                    np.testing.assert_array_equal(native,reference)
+    assert uv_wave(np.empty((0,2)),np.empty(0),0,'bands-x','saw').shape==(0,)
 `],{cwd:new URL('../',import.meta.url),encoding:'utf8'});
   assert.equal(run.status,0,run.stderr);
 });
