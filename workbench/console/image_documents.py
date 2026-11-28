@@ -18,7 +18,7 @@ from paint_surface import Surface, iter_strokes
 from image_adjustments import adjust_rgb, blend_rgb, neutral_adjustment
 from paint_text import shadow_mask, gradient_axes
 from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
-                          composite_tile_kernel, flat_rectangle_kernel, inverse_grid_kernel, rgba_decoding_kernel,
+                          color_selection_kernel, composite_tile_kernel, flat_rectangle_kernel, inverse_grid_kernel, rgba_decoding_kernel,
                           sparse_mask_kernels, srgb_encoding_kernel, translated_rect_mask_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from image_raster_tools import flood_layer, clone_layer, connected_area, healing_inputs
@@ -1773,12 +1773,19 @@ def document_frame(document):
     return document.get('frame',[(4096-width)//2,(4096-height)//2,width,height])
 
 
-def clear_outside_frame(pixels,document):
+def selection_frame(document,size):
     x,y,w,h=document_frame(document)
     if (x,y,w,h)==(0,0,4096,4096):
+        return 0,0,size,size
+    scale=size/4096
+    return tuple(max(0,min(size,math.ceil(edge*scale-.5))) for edge in (x,y,x+w,y+h))
+
+
+def clear_outside_frame(pixels,document):
+    size=pixels.shape[0]
+    left,top,right,bottom=selection_frame(document,size)
+    if (left,top,right,bottom)==(0,0,size,size):
         return pixels
-    scale=pixels.shape[0]/4096
-    left,top,right,bottom=(max(0,min(pixels.shape[0],math.ceil(edge*scale-.5))) for edge in (x,y,x+w,y+h))
     if not pixels.flags.writeable:
         pixels=pixels.copy()
     pixels[:top]=0
@@ -1847,6 +1854,10 @@ def image_selection_sample(document,assets,options,size):
         rgba = composite_document(document,assets,size,options.get('maskId'))
         if source in ('alpha','mask'):
             pixels = rgba[:,:,0 if source=='mask' else 3].copy()
+        elif (select_color := color_selection_kernel()) is not None:
+            x,y = (min(size-1,int(n*size)) for n in options['point'])
+            pixels = select_color(rgba,x,y,selection_frame(document,size),options['tolerance'],
+                                  source=='colorRange',options.get('contiguous',False))
         elif source=='colorRange':
             x,y = (min(size-1,int(n*size)) for n in options['point'])
             seed = rgba[y,x,:3].astype(np.int16)

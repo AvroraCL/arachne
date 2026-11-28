@@ -1065,6 +1065,70 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native color selection preserves clipped wand connectivity and soft alpha bytes',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from io import BytesIO
+from unittest.mock import patch
+from PIL import Image
+import numpy as np
+from image_documents import image_selection_sample
+from paint_kernel import color_selection_kernel
+
+native=color_selection_kernel()
+if native is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+# All pairs of RGB distance and source alpha, and all accepted fuzziness values.
+raster=np.zeros((256,256,4),dtype=np.uint8)
+distance=np.arange(256)
+raster[:,:,0]=distance[:,None]
+raster[:,:,3]=distance
+for tolerance in range(256):
+    weight=np.maximum(0,1-distance/tolerance) if tolerance else distance==0
+    expected=np.rint(weight[:,None]*raster[:,:,3]).astype(np.uint8)
+    np.testing.assert_array_equal(native(raster,255,0,(0,0,256,256),tolerance,True,False),expected)
+assert not native(raster,0,0,(0,0,256,256),255,True,False).any()
+
+# The two orange islands only connect via a bridge outside the canvas frame.
+# Green/blue agree in RGB, but the center sample in the right island differs
+# in alpha and must respect the wand's tolerance.
+raster=np.zeros((16,16,4),dtype=np.uint8)
+raster[1,3:13]=[200,90,25,220]
+raster[1:8,3:5]=[200,90,25,220]
+raster[1:8,11:13]=[200,90,25,220]
+raster[4,11]=[200,90,25,120]
+raster[10,10]=[195,90,25,180]
+raster=raster[::-1].copy()[::-1]
+document={'frame':[0,512,4096,3584]}
+def sample(source,x,y,tolerance,contiguous=False,reference=False):
+    options=dict(source=source,operation='replace',point=[(x+.5)/16,(y+.5)/16],tolerance=tolerance,
+                 contiguous=contiguous)
+    with patch('image_documents.composite_document',return_value=raster), \\
+         patch('image_documents.color_selection_kernel',return_value=None if reference else native):
+        data=image_selection_sample(document,{},options,16)
+    offset=4+int.from_bytes(data[:4],'big')
+    return np.asarray(Image.open(BytesIO(data[offset:]))) if offset<len(data) else np.zeros((16,16),np.uint8)
+
+for source,x,y,contiguous in [('wand',3,4,True),('wand',3,4,False),('wand',8,1,True),
+                              ('colorRange',3,4,False),('colorRange',0,0,False)]:
+    for tolerance in [0,10,100,255]:
+        np.testing.assert_array_equal(sample(source,x,y,tolerance,contiguous),
+                                      sample(source,x,y,tolerance,contiguous,True))
+cropped=sample('wand',3,4,10,True)
+assert cropped[4,3]==255 and cropped[4,12]==0 and not cropped[:2].any()
+global_wand=sample('wand',3,4,10)
+assert global_wand[4,12]==255 and global_wand[4,11]==0
+soft=sample('colorRange',3,4,10)
+assert soft[4,11]==120 and soft[10,10]==90
+raster=raster[:,::-1].copy()[:,::-1]
+np.testing.assert_array_equal(sample('colorRange',3,4,10),soft)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run color selection parity checks');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native Gaussian passes preserve float pixels for strided masks and premultiplied color',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch

@@ -126,6 +126,35 @@ def connected_area_kernel():
 
 
 @lru_cache(maxsize=1)
+def color_selection_kernel():
+    from ctypes import POINTER, c_size_t, c_ssize_t, c_uint8
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_color_selection_v1', None)
+    if solve is None:
+        return None
+    rgba = np.ctypeslib.ndpointer(dtype=np.uint8, ndim=3, flags=('ALIGNED',))
+    output = np.ctypeslib.ndpointer(dtype=np.uint8, ndim=2, flags=('C_CONTIGUOUS','WRITEABLE'))
+    solve.argtypes = [rgba,c_size_t,c_size_t,c_ssize_t,c_size_t,c_size_t,POINTER(c_size_t),c_uint8,c_uint8,output]
+    solve.restype = None
+
+    def select(pixels,x,y,frame,tolerance,soft,contiguous):
+        height,width,channels = pixels.shape
+        left,top,right,bottom = frame
+        if (channels!=4 or not (0<=x<width and 0<=y<height) or
+            not (0<=left<=right<=width and 0<=top<=bottom<=height) or not 0<=tolerance<=255):
+            raise ValueError('颜色选区取样坐标或容差无效')
+        coverage = np.zeros((height,width),dtype=np.uint8)
+        mode = 2 if soft else int(contiguous)
+        if pixels.strides[1:]!=(4,1) or pixels.strides[0]%4:
+            pixels = np.ascontiguousarray(pixels)
+        solve(pixels,width,height,pixels.strides[0]//4,x,y,(c_size_t*4)(*frame),tolerance,mode,coverage)
+        return coverage
+
+    return select
+
+
+@lru_cache(maxsize=1)
 def gaussian_blur_kernel():
     from ctypes import c_double, c_size_t
     import numpy as np
@@ -618,7 +647,7 @@ def require_native_paint():
     from platform import machine
     from sys import platform
     kernels = (
-        inverse_grid_kernel, brush_coverage_kernel, connected_area_kernel,
+        inverse_grid_kernel, brush_coverage_kernel, connected_area_kernel, color_selection_kernel,
         gaussian_blur_kernel, composite_tile_kernel, pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
