@@ -1,6 +1,6 @@
 //! Pointwise adjustments for the drawing workspace's authored RGB encoding.
 
-use crate::composite::{luminance, range};
+use crate::composite::{luminance, range, set_luminance};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 type Rgb = [f32; 3];
@@ -98,14 +98,37 @@ fn curve(value: f32, lut: Option<&Curve>) -> f32 {
     (f64::from(lut[left]) + fraction * f64::from(delta)) as f32
 }
 
+fn gamma(value: f32, exponent: f32) -> f32 {
+    match exponent {
+        1.0 => value,
+        0.5 => value.sqrt(),
+        2.0 => value * value,
+        _ => value.powf(exponent),
+    }
+}
+
+fn color_balance(rgb: Rgb, shifts: &[Rgb; 3], preserve: bool) -> Rgb {
+    let light = luminance(rgb);
+    let shadows = (1.0 - 2.0 * light).clamp(0.0, 1.0);
+    let highlights = (2.0 * light - 1.0).clamp(0.0, 1.0);
+    let midtones = 1.0 - shadows - highlights;
+    let color = std::array::from_fn(|c| {
+        // Accumulate the three tone banks with the same f32 rounding as
+        // the matrix product in the previous compositor.
+        let shift = highlights.mul_add(shifts[2][c], midtones.mul_add(shifts[1][c], shadows * shifts[0][c]));
+        rgb[c] + shift
+    });
+    if preserve { set_luminance(color, light) } else { color }
+}
+
 /// Run a prepared adjustment on one batch of RGB pixels.
 /// # Safety
 /// Input and output each hold count initialized RGB triples and do not
-/// overlap. For the given operation, params has 2, 6, 28, 11, 0, 1, or 0
-/// double values respectively. Curve mode also supplies four optional
-/// pointers to fixed-size lookup tables (null means identity).
+/// overlap. For the given operation, params has 2, 6, 28, 11, 0, 1, 0,
+/// 6, 3, 3, or 10 double values respectively. Curve mode also supplies
+/// four optional fixed-size lookup table pointers (null means identity).
 #[no_mangle]
-pub unsafe extern "C" fn arachne_adjust_rgb_v1(
+pub unsafe extern "C" fn arachne_adjust_rgb_v2(
     input: *const Rgb, output: *mut Rgb, count: usize, operation: u8,
     params: *const f64, curves: *const [*const Curve; 4],
 ) {
@@ -155,6 +178,83 @@ pub unsafe extern "C" fn arachne_adjust_rgb_v1(
                 [curve(r, red), curve(g, green), curve(b, blue)]
             });
         }
+        7 => {
+            let [low, span, out_low, out_span, exponent, channel] = unsafe { *params.cast::<[f64; 6]>() };
+            let [low, span, out_low, out_span, exponent] = [low, span, out_low, out_span, exponent].map(|x| x as f32);
+            let adjust = |c: f32| out_low + gamma(((c - low) / span).clamp(0.0, 1.0), exponent) * out_span;
+            if channel == -1.0 {
+                apply(input, output, |rgb| rgb.map(adjust));
+            } else {
+                let channel = channel as usize;
+                apply(input, output, |mut rgb| { rgb[channel] = adjust(rgb[channel]); rgb });
+            }
+        }
+        8 => {
+            let [gain, offset, exponent] = unsafe { *params.cast::<[f64; 3]>() }.map(|x| x as f32);
+            apply(input, output, |rgb| rgb.map(|c| gamma((c * gain + offset).max(0.0), exponent)));
+        }
+        9 => {
+            let [r, g, b] = unsafe { *params.cast::<[f64; 3]>() }.map(|x| x as f32);
+            apply(input, output, |[x, y, z]| [x * r + y * g + z * b; 3]);
+        }
+        10 => {
+            let p = unsafe { from_raw_parts(params, 10) };
+            let shifts = std::array::from_fn(|i| std::array::from_fn(|c| p[i * 3 + c] as f32));
+            apply(input, output, |rgb| color_balance(rgb, &shifts, p[9] != 0.0));
+        }
         _ => unreachable!(),
+    }
+}
+
+/// # Safety
+/// Same buffers as V2. Only modes 0 through 6 are requested by V1 callers.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_adjust_rgb_v1(
+    input: *const Rgb, output: *mut Rgb, count: usize, operation: u8,
+    params: *const f64, curves: *const [*const Curve; 4],
+) {
+    unsafe { arachne_adjust_rgb_v2(input, output, count, operation, params, curves) };
+}
+
+/// Build the monotone cubic table for an authored master or channel curve.
+/// # Safety
+/// Points contain count pairs with strictly increasing x from 0 to 255.
+/// Count is at least two. The independent output is a writable 4096-value
+/// table.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_curve_lut_v1(
+    points: *const [f64; 2], count: usize, output: *mut Curve,
+) {
+    let points = unsafe { from_raw_parts(points, count) };
+    let output = unsafe { &mut *output };
+    let spans: Vec<_> = points.windows(2).map(|part| part[1][0] - part[0][0]).collect();
+    let slopes: Vec<_> = points.windows(2).zip(&spans).map(|(part, h)| (part[1][1] - part[0][1]) / h).collect();
+    let mut tangents = vec![0.0; count];
+    tangents[0] = slopes[0];
+    tangents[count - 1] = slopes[count - 2];
+    for i in 1..count - 1 {
+        if slopes[i - 1] * slopes[i] > 0.0 {
+            let a = 2.0 * spans[i] + spans[i - 1];
+            let b = spans[i] + 2.0 * spans[i - 1];
+            tangents[i] = (a + b) / (a / slopes[i - 1] + b / slopes[i]);
+        }
+    }
+    let mut i = 0;
+    let last = output.len() - 1;
+    let step = 255.0 / last as f64;
+    for (index, value) in output.iter_mut().enumerate() {
+        let x = if index == last { 255.0 } else { index as f64 * step };
+        while i + 1 < count - 1 && points[i + 1][0] <= x {
+            i += 1;
+        }
+        let h = spans[i];
+        let t = (x - points[i][0]) / h;
+        let t2 = t * t;
+        let t3 = t2 * t;
+        let y = (2.0 * t3 - 3.0 * t2 + 1.0) * points[i][1]
+            + (t3 - 2.0 * t2 + t) * h * tangents[i]
+            + (-2.0 * t3 + 3.0 * t2) * points[i + 1][1]
+            + (t3 - t2) * h * tangents[i + 1];
+        *value = (y / 255.0).clamp(0.0, 1.0) as f32;
     }
 }

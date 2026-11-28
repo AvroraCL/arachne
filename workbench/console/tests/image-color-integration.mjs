@@ -209,11 +209,34 @@ print(json.dumps([im.getpixel((x*8+4,y*8+4)) for x,y in [(220,380),(356,376),(23
   const linear=v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4;
   const linearLum=pixel=>lum(pixel.slice(0,3).map(n=>linear(n/255)));
   assert.ok(Math.abs(linearLum(tinted[0])-linearLum(balanced[0]))<.005);
+
+  await add('色阶');
+  await option('通道','蓝色');await waitRevision('切换蓝色通道');
+  await enterNumber('中间调',2);await waitRevision('编辑蓝色伽马');
+  const leveled=samples(await exportImage('costume-blue-levels'));
+  assert.deepEqual(leveled[0].slice(0,2),tinted[0].slice(0,2));
+  assert.ok(leveled[0][2]>tinted[0][2]);
+
+  await add('曝光度');
+  await enterNumber('曝光补偿',.6);await waitRevision('调整曝光补偿');
+  const exposed=samples(await exportImage('costume-exposure'));
+  assert.ok(linearLum(exposed[0])>linearLum(leveled[0]));
+  assert.deepEqual(exposed.map(pixel=>pixel[3]),before.map(pixel=>pixel[3]));
+
+  await add('黑白');
+  const gray=samples(await exportImage('costume-black-white'));
+  assert.ok(gray.slice(0,4).every(([r,g,b])=>r===g&&g===b));
+  assert.deepEqual(gray.map(pixel=>pixel[3]),before.map(pixel=>pixel[3]));
+  await canvas.focus();await page.keyboard.press(mod+'+z');await waitRevision('撤销黑白');
+  assert.deepEqual(samples(await exportImage('costume-exposure-after-undo')),exposed);
+  await canvas.focus();await page.keyboard.press(mod+'+Shift+z');await waitRevision('重做黑白');
+  assert.deepEqual(samples(await exportImage('costume-black-white-after-redo')),gray);
+
   const result=await exportImage('costume-final');
   await page.reload();await canvas.waitFor();
   assert.deepEqual(await fs.readFile(await exportImage('costume-reopened')),await fs.readFile(result));
   assert.deepEqual(errors,[]);
-  console.log('PASS canvas hue sampling, skin and alpha preservation, color banks, gradient map, component blend, 4K, undo and reopen:',data);
+  console.log('PASS color banks, gradient and component blend, levels, exposure, black/white, 4K alpha, undo and reopen:',data);
 }finally{
   try{await browser?.close();}finally{
     if(server.exitCode===null&&server.signalCode===null){const stopped=once(server,'exit');server.kill();await stopped;}

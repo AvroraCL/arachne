@@ -1,7 +1,7 @@
 """Color transforms and compositing math for editable image layers."""
 from functools import lru_cache
 import numpy as np
-from paint_kernel import blend_rgb_kernel, point_adjustment_kernel
+from paint_kernel import blend_rgb_kernel, curve_lut_kernel, point_adjustment_kernel
 
 
 def luminosity(rgb):
@@ -180,6 +180,12 @@ def gradient_map(rgb, params):
 
 @lru_cache(maxsize=128)
 def curve_lut(points):
+    if (generate := curve_lut_kernel()) is not None:
+        return generate(points)
+    return reference_curve_lut(points)
+
+
+def reference_curve_lut(points):
     x, y = np.asarray(points, dtype=np.float64).T
     dx = np.diff(x)
     slope = np.diff(y) / dx
@@ -241,6 +247,19 @@ def adjustment_operation(params):
             curves = tuple(params['points'][key] for key in ('rgb','red','green','blue'))
             native = prepare(6,curves=tuple(curve_lut(tuple(map(tuple,points)))
                 if any(x!=y for x,y in points) else None for points in curves))
+        elif kind == 'levels':
+            low,high = params['inputBlack']/255,params['inputWhite']/255
+            out_low,out_high = params['outputBlack']/255,params['outputWhite']/255
+            channel = ('rgb','red','green','blue').index(params['channel'])-1
+            native = prepare(7,(low,high-low,out_low,out_high-out_low,1/params['gamma'],channel))
+        elif kind == 'exposure':
+            native = prepare(8,(2**params['exposure'],params['offset'],1/params['gamma']))
+        elif kind == 'blackWhite':
+            native = prepare(9,tuple(params[key]/100 for key in ('red','green','blue')))
+        elif kind == 'colorBalance':
+            shifts = tuple(params['tones'][tone][key]/200
+                           for tone in ('shadows','midtones','highlights') for key in ('red','green','blue'))
+            native = prepare(10,(*shifts,params['preserve']))
 
     def apply(rgb):
         if native is not None:

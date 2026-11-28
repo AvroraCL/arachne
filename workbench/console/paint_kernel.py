@@ -332,7 +332,11 @@ def point_adjustment_kernel():
     from ctypes import POINTER, c_double, c_float, c_size_t, c_uint8
     import numpy as np
 
-    solve = getattr(native_paint_library(), 'arachne_adjust_rgb_v1', None)
+    library = native_paint_library()
+    solve = getattr(library, 'arachne_adjust_rgb_v2', None)
+    extended = solve is not None
+    if solve is None:
+        solve = getattr(library, 'arachne_adjust_rgb_v1', None)
     if solve is None:
         return None
     rgb = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
@@ -342,6 +346,8 @@ def point_adjustment_kernel():
     solve.restype = None
 
     def prepare(operation,values=(),curves=None):
+        if operation>6 and not extended:
+            return None
         parameters = (c_double*len(values))(*values)
 
         def run(pixels):
@@ -356,6 +362,31 @@ def point_adjustment_kernel():
         return run
 
     return prepare
+
+
+@lru_cache(maxsize=1)
+def curve_lut_kernel():
+    from ctypes import c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_curve_lut_v1', None)
+    if solve is None:
+        return None
+    points = np.ctypeslib.ndpointer(dtype=np.float64,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [points,c_size_t,output]
+    solve.restype = None
+
+    def generate(knots):
+        knots = np.asarray(knots,dtype=np.float64,order='C')
+        if (knots.ndim!=2 or knots.shape[1]!=2 or len(knots)<2 or knots[0,0]!=0 or knots[-1,0]!=255
+                or not np.all(knots[1:,0]>knots[:-1,0])):
+            raise ValueError('曲线横轴需从 0 到 255 递增')
+        lut = np.zeros(4096,dtype=np.float32)
+        solve(knots,len(knots),lut)
+        return lut
+
+    return generate
 
 
 @lru_cache(maxsize=1)
@@ -794,7 +825,8 @@ def require_native_paint():
     kernels = (
         inverse_grid_kernel, brush_coverage_kernel, connected_area_kernel, color_selection_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel,
-        gaussian_blur_kernel, composite_tile_kernel, blend_rgb_kernel, point_adjustment_kernel, pixel_lower_bounds_kernel,
+        gaussian_blur_kernel, composite_tile_kernel, blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
+        pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,

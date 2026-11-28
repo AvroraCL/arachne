@@ -433,6 +433,72 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native levels, exposure, balance and curve tables preserve color adjustment values',t=>{
+  const cases=[
+    ...[.1,.5,.83,1,1.17,2,5].flatMap(gamma=>[
+      {...newImageAdjustment('levels'),gamma,inputBlack:19,inputWhite:227,
+        outputBlack:9,outputWhite:249},
+      {...newImageAdjustment('levels'),gamma,channel:'green',inputBlack:153,inputWhite:220,
+        outputBlack:249,outputWhite:23},
+      {type:'exposure',gamma,exposure:-.7,offset:.08},
+      {type:'exposure',gamma,exposure:1.5,offset:-.05}
+    ]),
+    {type:'blackWhite',red:21,green:72,blue:7},
+    {type:'blackWhite',red:-46,green:155,blue:50}
+  ];
+  for(const preserve of [true,false]){
+    const balance=newImageAdjustment('colorBalance');balance.preserve=preserve;
+    balance.tones.shadows={red:-22,green:75,blue:-41};
+    balance.tones.midtones={red:80,green:-30,blue:40};
+    balance.tones.highlights={red:42,green:37,blue:-26};
+    cases.push(balance);
+  }
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import json,sys
+import numpy as np
+from image_adjustments import adjust_rgb, adjustment_operation, curve_lut, reference_curve_lut
+from paint_kernel import curve_lut_kernel
+
+if curve_lut_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(365)
+pixels=rng.random((131072,3),dtype=np.float32)
+pixels[:4096]=np.linspace(0,1,4096,dtype=np.float32)[:,None]
+pixels[4096:8192]=np.linspace(0,1.3,4096,dtype=np.float32)[:,None]
+pixels[8192:12288]=np.nextafter(pixels[:4096],1)
+
+def compare(actual,expected):
+    if sys.platform=='darwin':
+        np.testing.assert_array_equal(actual,expected)
+    else:
+        # The NumPy BLAS and powf implementations can round differently
+        # across platforms. The working range is normalized to [0,1].
+        np.testing.assert_allclose(actual,expected,rtol=0,atol=4*np.finfo(np.float32).eps)
+
+for params in json.load(sys.stdin):
+    for sample in (pixels,pixels[8192:64:-7],pixels[:1]):
+        # The compositor supplies packed RGB. Strided views in the BLAS
+        # reference can select a different accumulation order for black/white.
+        expected=adjust_rgb(np.ascontiguousarray(sample),params)
+        native=adjustment_operation(params)
+        with patch('image_adjustments.adjust_rgb',side_effect=AssertionError('fell back to NumPy')):
+            try:
+                compare(native(sample),expected)
+            except AssertionError as err:
+                raise AssertionError(params) from err
+
+for i in range(48):
+    interior=sorted(rng.choice(np.arange(1,255),size=i%15,replace=False))
+    points=tuple(zip([0,*interior,255],rng.integers(0,256,len(interior)+2)))
+    np.testing.assert_array_equal(curve_lut(points),reference_curve_lut(points))
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8',input:JSON.stringify(cases)});
+  if(outcome.trim()==='unbuilt')t.skip('build the extended native paint kernel to compare these color adjustments');
+  else assert.equal(outcome.trim(),'native');
+});
+
 
 test('native smooth grid matches the NumPy reference for linked masks and 4K pixels',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`

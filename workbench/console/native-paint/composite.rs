@@ -90,7 +90,7 @@ pub(crate) fn luminance([r,g,b]: [f32; 3]) -> f32 {
     r * 0.3 + g * 0.59 + b * 0.11
 }
 
-fn set_luminance(rgb: [f32; 3], target: f32) -> [f32; 3] {
+pub(crate) fn set_luminance(rgb: [f32; 3], target: f32) -> [f32; 3] {
     let shift = target - luminance(rgb);
     let mut shifted = rgb.map(|value| value + shift);
     let (low, high) = range(shifted);
