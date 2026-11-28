@@ -11,6 +11,94 @@ fn smooth(value: f32) -> f32 {
     value * value * (3.0 - 2.0 * value)
 }
 
+fn gather_tile<I: Copy + Into<i64>, T: Copy>(
+    ids: &[I], coverage: &[T], allowed: &[u8], eligible: &mut [MaybeUninit<u8>],
+    selected: &mut [MaybeUninit<I>], values: &mut [MaybeUninit<T>],
+) -> usize {
+    let mut used = 0;
+    for ((&id, &value), flag) in ids.iter().zip(coverage).zip(eligible) {
+        let idx = id.into();
+        // Match NumPy indexing, including negative indices into the atlas.
+        let idx = if idx < 0 { idx + allowed.len() as i64 } else { idx };
+        let Some(&valid) = allowed.get(idx as usize) else { return usize::MAX };
+        flag.write(u8::from(valid != 0));
+        if valid != 0 {
+            selected[used].write(id);
+            values[used].write(value);
+            used += 1;
+        }
+    }
+    used
+}
+
+/// Gather the coverage and atlas IDs that participate in a mask effect tile.
+///
+/// # Safety
+/// Allowed holds atlas_count bytes. IDs and coverage each hold count elements
+/// of the indicated precision. The three separate, aligned outputs have count
+/// slots each. Only the first returned number of selected IDs and values is
+/// initialized. An out-of-range atlas index returns usize::MAX.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_gather_material_mask_tile_v1(
+    ids: *const c_void, wide_ids: bool, coverage: *const c_void, wide_values: bool,
+    count: usize, allowed: *const u8, atlas_count: usize, eligible: *mut MaybeUninit<u8>,
+    selected: *mut c_void, values: *mut c_void,
+) -> usize {
+    let allowed = unsafe { from_raw_parts(allowed, atlas_count) };
+    let eligible = unsafe { from_raw_parts_mut(eligible, count) };
+    macro_rules! gather {
+        ($id:ty, $value:ty) => {{
+            let (ids, coverage, selected, values) = unsafe {
+                (from_raw_parts(ids.cast::<$id>(), count), from_raw_parts(coverage.cast::<$value>(), count),
+                 from_raw_parts_mut(selected.cast::<MaybeUninit<$id>>(), count),
+                 from_raw_parts_mut(values.cast::<MaybeUninit<$value>>(), count))
+            };
+            gather_tile(ids, coverage, allowed, eligible, selected, values)
+        }};
+    }
+    match (wide_ids, wide_values) {
+        (false, false) => gather!(i32, f32),
+        (false, true) => gather!(i32, f64),
+        (true, false) => gather!(i64, f32),
+        (true, true) => gather!(i64, f64),
+    }
+}
+
+/// Scatter a compact tile back into coverage and clear unpaintable texels for
+/// generated masks. Ordinary masks retain coverage outside the geometry.
+///
+/// # Safety
+/// Coverage, eligibility and values are disjoint and aligned. Coverage and
+/// eligibility have count entries. Values has one entry per enabled flag.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_restore_material_mask_tile_v1(
+    coverage: *mut c_void, wide: bool, count: usize, eligible: *const u8,
+    values: &GraphSamples, clear: bool,
+) {
+    let eligible = unsafe { from_raw_parts(eligible, count) };
+    macro_rules! restore {
+        ($kind:ty, $value:expr) => {{
+            let coverage = unsafe { from_raw_parts_mut(coverage.cast::<$kind>(), count) };
+            let mut row = 0;
+            for (value, &flag) in coverage.iter_mut().zip(eligible) {
+                if flag != 0 {
+                    *value = $value(row);
+                    row += 1;
+                } else if clear {
+                    *value = 0.0;
+                }
+            }
+        }};
+    }
+    if wide {
+        restore!(f64, |row| unsafe { values.scalar_f64(row) });
+    } else if values.kind == 0 {
+        restore!(f32, |row| unsafe { values.sample::<f32>(row, 0) });
+    } else {
+        restore!(f32, |row| unsafe { values.sample::<f64>(row, 0) as f32 });
+    }
+}
+
 const REPLACE: u8 = 0;
 const MULTIPLY: u8 = 1;
 const ADD: u8 = 2;

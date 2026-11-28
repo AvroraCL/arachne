@@ -19,7 +19,8 @@ from paint_surface import Surface, registered_surface
 from paint_kernel import (
     material_atlas_uvs_kernel, material_document_sampler, material_finish_group_kernel, material_layer_uv_kernel,
     material_mask_blend_kernel, material_mask_geometry_kernel,
-    material_mask_levels_kernel, material_mask_strokes_kernel, material_mix_kernel, material_preview_kernel,
+    material_mask_levels_kernel, material_mask_strokes_kernel, material_mask_tile_kernels,
+    material_mix_kernel, material_preview_kernel,
     material_normal_uv_kernel, material_stroke_samples_kernel,
 )
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
@@ -305,11 +306,16 @@ def blend_mask_value(previous, value, mode):
 
 
 def mask_effects(coverage, effects, generated, surface, ids, read_anchor=None):
-    eligible = surface.allowed[ids]
-    selected = ids[eligible]
+    tile = material_mask_tile_kernels()
+    gathered = tile[0](coverage, surface.allowed, ids) if tile is not None else None
+    if gathered is None:
+        eligible = surface.allowed[ids]
+        selected = ids[eligible]
+        previous = coverage[eligible]
+    else:
+        eligible, selected, previous = gathered
     if not len(selected):
         return np.zeros_like(coverage) if generated else coverage
-    previous = coverage[eligible]
     native = material_mask_blend_kernel()
     levels = material_mask_levels_kernel()
     geometry = material_mask_geometry_kernel()
@@ -348,9 +354,12 @@ def mask_effects(coverage, effects, generated, surface, ids, read_anchor=None):
             value = blend_mask_value(previous,1-previous if kind=='invert' else value,mode)
             combined = previous*(1-opacity)+value*opacity
         previous = combined
-    coverage[eligible] = previous
-    if generated:
-        coverage[~eligible] = 0
+    if gathered is None:
+        coverage[eligible] = previous
+        if generated:
+            coverage[~eligible] = 0
+    else:
+        tile[1](coverage, eligible, previous, generated)
     return coverage
 
 

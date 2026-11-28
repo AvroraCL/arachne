@@ -1307,6 +1307,47 @@ def material_mask_strokes_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_mask_tile_kernels():
+    from ctypes import POINTER, byref, c_bool, c_size_t, c_void_p
+    import numpy as np
+
+    library = native_paint_library()
+    gather = getattr(library, 'arachne_gather_material_mask_tile_v1', None)
+    restore = getattr(library, 'arachne_restore_material_mask_tile_v1', None)
+    if gather is None or restore is None:
+        return None
+    samples = graph_samples_type()
+    gather.argtypes = [c_void_p, c_bool, c_void_p, c_bool, c_size_t, c_void_p, c_size_t,
+                       c_void_p, c_void_p, c_void_p]
+    gather.restype = c_size_t
+    restore.argtypes = [c_void_p, c_bool, c_size_t, c_void_p, POINTER(samples), c_bool]
+    restore.restype = None
+
+    def read(coverage, allowed, ids):
+        if (ids.ndim != 1 or ids.dtype not in (np.int32, np.int64) or coverage.shape != ids.shape
+                or coverage.dtype not in (np.float32, np.float64)
+                or not coverage.flags.writeable or allowed.ndim != 1 or allowed.dtype != np.bool_
+                or not all(array.flags.carray for array in (ids, coverage, allowed))):
+            return None
+        eligible = np.empty(len(ids), np.bool_)
+        selected = np.empty_like(ids)
+        values = np.empty_like(coverage)
+        count = gather(ids.ctypes.data, ids.itemsize == 8, coverage.ctypes.data, coverage.itemsize == 8,
+                       len(ids), allowed.ctypes.data, len(allowed), eligible.ctypes.data,
+                       selected.ctypes.data, values.ctypes.data)
+        if count > len(ids):
+            return None
+        return eligible, selected[:count], values[:count]
+
+    def write(coverage, eligible, values, clear):
+        source = samples(values.ctypes.data, values.strides[0], 0, values.itemsize == 8)
+        restore(coverage.ctypes.data, coverage.itemsize == 8, len(coverage), eligible.ctypes.data,
+                byref(source), clear)
+
+    return read, write
+
+
+@lru_cache(maxsize=1)
 def material_mask_blend_kernel():
     from ctypes import POINTER, byref, c_bool, c_double, c_size_t, c_uint8, c_void_p
     import numpy as np
@@ -1990,7 +2031,8 @@ def require_native_paint():
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
         material_graph_texture_kernel,
         material_document_sampler, material_noise_kernel, surface_mask_noise_kernel,
-        material_mask_strokes_kernel, material_mask_blend_kernel, material_mask_levels_kernel, material_mask_geometry_kernel,
+        material_mask_strokes_kernel, material_mask_tile_kernels, material_mask_blend_kernel,
+        material_mask_levels_kernel, material_mask_geometry_kernel,
         material_crease_angles_kernel, material_edge_wear_kernel,
         material_wave_kernel, material_ramp_kernel,
         material_color_mix_kernel, material_combine_rgb_kernel, material_math_kernel,

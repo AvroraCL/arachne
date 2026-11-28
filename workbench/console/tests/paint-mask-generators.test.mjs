@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
 from paint_mask_generators import crease_angles,edge_wear,surface_noise
-from paint_kernel import material_crease_angles_kernel,material_edge_wear_kernel,surface_mask_noise_kernel
+from paint_kernel import material_crease_angles_kernel,material_edge_wear_kernel,material_mask_tile_kernels,surface_mask_noise_kernel
 from paint_worker import mask_effects
 tris = np.array([[[0,0,0],[1,0,0],[0,1,0]],[[1,0,0],[0,0,0],[0,0,-1]]],dtype=np.float32)
 surface = SimpleNamespace(target_triangles=tris,normals=np.array([[0,0,1],[0,-1,0]],dtype=np.float32),
@@ -24,6 +24,32 @@ edge=dict(kind='edgeWear',edge='convex',angle=30,width=10,softness=.75,blend='mu
 assert np.array_equal(edge_wear(surface,np.arange(5),edge)[:3],[1,1,0])
 assert np.array_equal(mask_effects(np.full(4,.6,dtype=np.float32),[edge],True,surface,np.arange(4)),
                       np.array([.6,.6,0,0],dtype=np.float32))
+if (tile := material_mask_tile_kernels()) is not None:
+    # Keep query order, duplicate samples and coverage precision through the
+    # gather/effect/scatter path, including an anchor that promotes to f64.
+    rng=np.random.default_rng(343)
+    flags=SimpleNamespace(allowed=rng.random(4889)<.19)
+    queries=rng.integers(-len(flags.allowed),len(flags.allowed),8200)
+    stack=[dict(kind='anchor',blend='add',opacity=.71),dict(kind='invert',blend='replace',opacity=.27)]
+    anchor=lambda effect,ids: (ids%21).astype(np.float64)/20
+    for index_type in (np.int32,np.int64):
+        ids=queries.astype(index_type)
+        for dtype in (np.float32,np.float64):
+            coverage=rng.random(len(ids)).astype(dtype)
+            gathered=tile[0](coverage,flags.allowed,ids)
+            eligible=flags.allowed[ids]
+            np.testing.assert_array_equal(gathered[0],eligible)
+            np.testing.assert_array_equal(gathered[1],ids[eligible])
+            np.testing.assert_array_equal(gathered[2],coverage[eligible])
+            for generated in (False,True):
+                with patch('paint_worker.material_mask_tile_kernels',return_value=None):
+                    reference=mask_effects(coverage.copy(),stack,generated,flags,ids,anchor)
+                actual=mask_effects(coverage.copy(),stack,generated,flags,ids,anchor)
+                np.testing.assert_array_equal(actual,reference)
+                np.testing.assert_array_equal(actual[~eligible],0 if generated else coverage[~eligible])
+    excluded=np.flatnonzero(~flags.allowed)[:10]
+    np.testing.assert_array_equal(mask_effects(np.ones(len(excluded)),stack,True,flags,excluded,anchor),0)
+    np.testing.assert_array_equal(mask_effects(np.ones(len(excluded)),stack,False,flags,excluded,anchor),1)
 tris[1,2,2]=1
 surface.normals[1,1]=1
 np.testing.assert_array_equal(crease_angles(surface),[[-90,0,0],[-90,0,0]])
