@@ -823,6 +823,70 @@ def material_texture_kernel():
 
 
 @lru_cache(maxsize=1)
+def fill_geometry_kernel():
+    from ctypes import c_size_t, c_void_p
+    import numpy as np
+
+    library = native_paint_library()
+    project = getattr(library,'arachne_fill_geometry_v1',None)
+    weight_axes = getattr(library,'arachne_fill_axis_weights_v1',None)
+    normalize = getattr(library,'arachne_normalize_fill_weights_v1',None)
+    read_axis = getattr(library,'arachne_fill_axis_samples_v1',None)
+    if any(fn is None for fn in (project,weight_axes,normalize,read_axis)):
+        return None
+    project.argtypes = [c_void_p,c_void_p,c_size_t,*([c_void_p]*4),c_size_t,c_void_p,c_size_t,*([c_void_p]*4)]
+    project.restype = None
+    weight_axes.argtypes = [c_void_p,c_void_p,c_void_p,c_size_t,c_void_p,c_void_p,c_void_p,c_size_t,c_void_p,c_void_p,c_size_t]
+    weight_axes.restype = None
+    normalize.argtypes = [c_void_p,c_void_p,c_size_t]
+    normalize.restype = None
+    read_axis.argtypes = [c_void_p,c_void_p,c_void_p,c_size_t,c_size_t,*([c_void_p]*5)]
+    read_axis.restype = c_size_t
+
+    def pointer(array):
+        return None if array is None else array.ctypes.data
+
+    def frame(surface,geometry,ids,basis,scale,blend,normal_map):
+        shading,gradients,tangents,handed = geometry
+        triangles,positions,owners = surface.target_triangles,surface.xyz,surface.owner
+        fields = (triangles,positions,shading,gradients)
+        if normal_map:
+            fields += (tangents,handed)
+        center = (surface.high+surface.low)*.5
+        if (owners.dtype!=np.int32 or not owners.flags.carray or center.dtype!=np.float32
+                or any(a.dtype!=np.float32 or not a.flags.c_contiguous for a in fields)):
+            return None
+        ids = np.require(ids,np.intp,('C','A'))
+        count = len(ids)
+        points,normals,weights = (np.empty((count,3),np.float32) for _ in range(3))
+        tangent,bitangent = (np.empty_like(normals),np.empty_like(normals)) if normal_map else (None,None)
+        project(pointer(positions),pointer(owners),len(positions),pointer(triangles),pointer(gradients),pointer(shading),
+                pointer(tangents if normal_map else None),len(triangles),pointer(ids),count,pointer(center),
+                pointer(points),pointer(normals),pointer(tangent))
+        # Keep the existing platform's matrix rounding and SIMD power path.
+        coordinates = (points @ basis)/(max(np.max(surface.high-surface.low),1e-12)*scale)
+        normals = normals @ basis
+        if normal_map:
+            tangent = tangent @ basis
+        confidence = np.empty_like(weights) if blend else None
+        weight_axes(pointer(normals),pointer(weights),pointer(confidence),count,pointer(tangent),pointer(bitangent),
+                    pointer(owners),len(positions),pointer(ids),pointer(handed if normal_map else None),len(triangles))
+        if confidence is not None:
+            weights **= 1/blend
+            normalize(pointer(weights),pointer(confidence),count)
+        buffers = [np.empty(count,dtype) for dtype in (np.intp,np.float64,np.float64,np.float64,np.float32)]
+        workspace = [pointer(a) for a in buffers]
+
+        def axis(index):
+            used = read_axis(pointer(normals),pointer(coordinates),pointer(weights),count,index,*workspace)
+            return tuple(a[:used] for a in buffers)
+
+        return tangent,bitangent,axis
+
+    return frame
+
+
+@lru_cache(maxsize=1)
 def fill_plane_kernel():
     from ctypes import c_bool, c_size_t, c_uint8, c_void_p
     import numpy as np
@@ -1206,7 +1270,7 @@ def require_native_paint():
         transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
-        material_document_sampler, fill_plane_kernel,
+        material_document_sampler, fill_geometry_kernel, fill_plane_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,
     )

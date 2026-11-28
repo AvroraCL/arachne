@@ -120,10 +120,10 @@ test('native triplanar accumulation preserves signed tangent slopes and alpha ro
 from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
-from fill_projection import projected_channels
-from paint_kernel import fill_plane_kernel
+from fill_projection import projected_channels, projected_frame, rotation_basis
+from paint_kernel import fill_geometry_kernel, fill_plane_kernel
 
-if fill_plane_kernel() is None:
+if fill_geometry_kernel() is None or fill_plane_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 rng=np.random.default_rng(94)
@@ -132,7 +132,7 @@ for dtype in (np.float32,np.float64):
     points=rng.random((1003,3),dtype=np.float32).astype(dtype)
     points[:,2]=0
     shading=rng.uniform(-1,1,(3,3,3)).astype(dtype)
-    s=SimpleNamespace(owner=np.arange(len(points))%3,xyz=points,target_triangles=triangles,
+    s=SimpleNamespace(owner=np.arange(len(points),dtype=np.int32)%3,xyz=points,target_triangles=triangles,
                       low=np.zeros(3,dtype),high=np.ones(3,dtype))
     gradients=np.array([[[1,0,0],[0,1,0]]]*3,dtype=dtype)
     tangents=np.array([[1,0,0],[0,1,0],[-1,0,0]],dtype=dtype)
@@ -145,8 +145,20 @@ for dtype in (np.float32,np.float64):
             return dict(color=(rgba,alpha),normal=(rgba,alpha[::-1]),roughness=mix.astype(sample_dtype))
         for blend in (0,.35,1):
             settings=dict(scale=1.2,rotation=[22,-16,35],blend=blend)
-            args=(s,geometry,np.arange(len(points)),settings,['color','roughness','normal'],read)
-            with patch('fill_projection.fill_plane_kernel',return_value=None):
+            ids=np.arange(len(points))
+            frame_args=s,geometry,ids,rotation_basis(settings['rotation']),settings['scale'],blend,True
+            if dtype==np.float32:
+                native=fill_geometry_kernel()(*frame_args)
+                assert native is not None
+                with patch('fill_projection.fill_geometry_kernel',return_value=None):
+                    old=projected_frame(*frame_args)
+                for a,b in zip(native[:2],old[:2]):
+                    np.testing.assert_array_equal(a,b)
+                for axis in range(3):
+                    for a,b in zip(native[2](axis),old[2](axis)):
+                        np.testing.assert_array_equal(a,b)
+            args=(s,geometry,ids,settings,['color','roughness','normal'],read)
+            with patch('fill_projection.fill_geometry_kernel',return_value=None),patch('fill_projection.fill_plane_kernel',return_value=None):
                 expected=projected_channels(*args)
             actual=projected_channels(*args)
             for result,reference in zip(actual,expected):

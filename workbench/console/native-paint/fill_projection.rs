@@ -1,7 +1,157 @@
 //! Accumulate sampled triplanar fields in atlas coordinates.
 
 use std::ffi::c_void;
+use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
+
+type Vector = [f32; 3];
+type Output<T> = MaybeUninit<T>;
+
+fn dot(a: Vector, b: Vector) -> f32 {
+    (a[0] * b[0] + a[1] * b[1]) + a[2] * b[2]
+}
+
+fn unit(a: Vector) -> Vector {
+    let length = dot(a, a).sqrt().max(1e-20);
+    a.map(|component| component / length)
+}
+
+/// Gather the tile's points and interpolate its normal and original UV tangent.
+/// # Safety
+/// Source buffers contain the declared point and face counts. IDs index both
+/// point buffers and their owners index the face buffers. Outputs cover count
+/// vectors; tangent inputs and outputs can both be null. Buffers are disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_fill_geometry_v1(
+    positions: *const Vector, owners: *const i32, points: usize,
+    triangles: *const [Vector; 3], gradients: *const [Vector; 2],
+    shading: *const [Vector; 3], tangents: *const Vector, faces: usize,
+    ids: *const isize, count: usize, center: *const Vector,
+    local: *mut Output<Vector>, normals: *mut Output<Vector>, output_tangents: *mut Output<Vector>,
+) {
+    let (positions, owners, triangles, gradients, shading, ids, center, local, normals) = unsafe {
+        (from_raw_parts(positions, points), from_raw_parts(owners, points),
+         from_raw_parts(triangles, faces), from_raw_parts(gradients, faces),
+         from_raw_parts(shading, faces), from_raw_parts(ids, count), *center,
+         from_raw_parts_mut(local, count), from_raw_parts_mut(normals, count))
+    };
+    let mut tangents = (!tangents.is_null()).then(|| unsafe {
+        (from_raw_parts(tangents, faces), from_raw_parts_mut(output_tangents, count))
+    });
+    for (i, &id) in ids.iter().enumerate() {
+        let id = id as usize;
+        let point = positions[id];
+        let face = owners[id] as usize;
+        let delta = std::array::from_fn(|c| point[c] - triangles[face][0][c]);
+        let [db, dc] = gradients[face];
+        let b = dot(db, delta);
+        let c = dot(dc, delta);
+        let a = (1.0 - b) - c;
+        let [p, q, r] = shading[face];
+        let n = unit(std::array::from_fn(|i| (p[i] * a + q[i] * b) + r[i] * c));
+        local[i].write(std::array::from_fn(|c| point[c] - center[c]));
+        normals[i].write(n);
+        if let Some((faces, output)) = &mut tangents {
+            let tangent = faces[face];
+            let parallel = dot(tangent, n);
+            output[i].write(unit(std::array::from_fn(|c| tangent[c] - n[c] * parallel)));
+        }
+    }
+}
+
+/// Prepare axis weights and the rotated bitangent for the tile.
+/// # Safety
+/// Normals and outputs cover count vectors. For normal maps, tangents and
+/// bitangents cover count vectors, and owners for each ID index handedness.
+/// For a hard projection confidence can be null. Buffers are disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_fill_axis_weights_v1(
+    normals: *const Vector, weights: *mut Output<Vector>, confidence: *mut Output<Vector>,
+    count: usize, tangent: *const Vector, bitangent: *mut Output<Vector>,
+    owners: *const i32, points: usize, ids: *const isize, handed: *const f32, faces: usize,
+) {
+    let (normals, weights) = unsafe { (from_raw_parts(normals, count), from_raw_parts_mut(weights, count)) };
+    if confidence.is_null() {
+        for (&n, output) in normals.iter().zip(weights) {
+            let [x, y, z] = n.map(f32::abs);
+            let axis = if x >= y && x >= z { 0 } else if y >= z { 1 } else { 2 };
+            let mut weights = [0.0; 3];
+            weights[axis] = 1.0;
+            output.write(weights);
+        }
+    } else {
+        let confidence = unsafe { from_raw_parts_mut(confidence, count) };
+        for ((&n, output), confidence) in normals.iter().zip(weights).zip(confidence) {
+            let [x, y, z] = n.map(f32::abs);
+            let maximum = x.max(y).max(z).max(1e-12);
+            let weights = [x, y, z].map(|component| component / maximum);
+            confidence.write(weights.map(|w| {
+                // Fade grazing projections between 1/3 and 2/3 of the best area.
+                let distance = (3.0 * w - 1.0).clamp(0.0, 1.0);
+                distance * distance * (3.0 - 2.0 * distance)
+            }));
+            output.write(weights);
+        }
+    }
+    if !tangent.is_null() {
+        let (tangents, bitangents, owners, ids, handed) = unsafe {
+            (from_raw_parts(tangent, count), from_raw_parts_mut(bitangent, count),
+             from_raw_parts(owners, points), from_raw_parts(ids, count), from_raw_parts(handed, faces))
+        };
+        for (i, output) in bitangents.iter_mut().enumerate() {
+            let [x, y, z] = normals[i];
+            let [a, b, c] = tangents[i];
+            let sign = handed[owners[ids[i] as usize] as usize];
+            output.write([(y * c - z * b) * sign, (z * a - x * c) * sign, (x * b - y * a) * sign]);
+        }
+    }
+}
+
+/// # Safety
+/// Both buffers contain count initialized vectors. They do not overlap.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_normalize_fill_weights_v1(
+    weights: *mut Vector, confidence: *const Vector, count: usize,
+) {
+    let (weights, confidence) = unsafe { (from_raw_parts_mut(weights, count), from_raw_parts(confidence, count)) };
+    for (weight, &[x, y, z]) in weights.iter_mut().zip(confidence) {
+        let w = [weight[0] * x, weight[1] * y, weight[2] * z];
+        let sum = ((w[0] + w[1]) + w[2]).max(1e-12);
+        *weight = w.map(|component| component / sum);
+    }
+}
+
+/// Compact one axis in traversal order and produce normalized texture UVs.
+/// # Safety
+/// Each input and output has rows entries, and all outputs are disjoint.
+/// axis is 0 through 2. Only the returned prefix of the outputs is written.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_fill_axis_samples_v1(
+    normals: *const Vector, coordinates: *const Vector, weights: *const Vector, rows: usize, axis: usize,
+    ids: *mut Output<isize>, u: *mut Output<f64>, v: *mut Output<f64>,
+    signs: *mut Output<f64>, strength: *mut Output<f32>,
+) -> usize {
+    let (normals, coordinates, weights, ids, u, v, signs, strength) = unsafe {
+        (from_raw_parts(normals, rows), from_raw_parts(coordinates, rows), from_raw_parts(weights, rows),
+         from_raw_parts_mut(ids, rows), from_raw_parts_mut(u, rows), from_raw_parts_mut(v, rows),
+         from_raw_parts_mut(signs, rows), from_raw_parts_mut(strength, rows))
+    };
+    let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+    let mut out = 0;
+    for i in 0..rows {
+        let weight = weights[i][axis];
+        if weight > 0.0 {
+            let sign = if normals[i][axis] < 0.0 { -1.0 } else { 1.0 };
+            ids[out].write(i as isize);
+            u[out].write(0.5 + sign * f64::from(coordinates[i][a]));
+            v[out].write(0.5 + f64::from(coordinates[i][b]));
+            signs[out].write(sign);
+            strength[out].write(weight);
+            out += 1;
+        }
+    }
+    out
+}
 
 #[derive(Clone, Copy)]
 enum Samples<'a> {

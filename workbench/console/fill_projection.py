@@ -5,7 +5,7 @@ import numpy as np
 
 from model_glb import Model, normalize
 from paint_channels import RGB
-from paint_kernel import fill_plane_kernel
+from paint_kernel import fill_geometry_kernel, fill_plane_kernel
 
 
 def native_face_uv(surface, source):
@@ -59,8 +59,11 @@ def rotation_basis(degrees):
                      [sz*cy,sz*sy*sx+cz*cx,sz*sy*cx-cz*sx],[-sy,cy*sx,cy*cx]],np.float32)
 
 
-def projected_channels(surface, geometry, ids, settings, channels, read_plane):
-    """Evaluate only contributing axes on this tile; mix light in linear space."""
+def projected_frame(surface, geometry, ids, basis, scale, blend, normal_map):
+    if (native := fill_geometry_kernel()) is not None:
+        frame = native(surface,geometry,ids,basis,scale,blend,normal_map)
+        if frame is not None:
+            return frame
     shading,gradients,tangents,handed = geometry
     faces = surface.owner[ids]
     points = surface.xyz[ids]
@@ -68,11 +71,10 @@ def projected_channels(surface, geometry, ids, settings, channels, read_plane):
     bary_b,bary_c = np.einsum('nji,ni->jn',gradients[faces],delta)
     corners = shading[faces]
     normal = normalize(corners[:,0]*(1-bary_b-bary_c)[:,None]+corners[:,1]*bary_b[:,None]+corners[:,2]*bary_c[:,None])
-    basis = rotation_basis(settings['rotation'])
-    coords = ((points-(surface.high+surface.low)*.5) @ basis)/(max(np.max(surface.high-surface.low),1e-12)*settings['scale'])
+    coords = ((points-(surface.high+surface.low)*.5) @ basis)/(max(np.max(surface.high-surface.low),1e-12)*scale)
     n = normal @ basis
     weights = np.abs(n)
-    if settings['blend']==0:
+    if blend==0:
         weights = np.eye(3,dtype=np.float32)[np.argmax(weights,axis=1)]
     else:
         weights /= np.maximum(weights.max(axis=1,keepdims=True),1e-12)
@@ -80,26 +82,39 @@ def projected_channels(surface, geometry, ids, settings, channels, read_plane):
         # projections with less than 2/3 of the best projected area, reaching
         # zero at 1/3. Equally facing axes retain the user's full blend.
         confidence = np.clip(3*weights-1,0,1)
-        weights **= 1/settings['blend']
+        weights **= 1/blend
         weights *= confidence*confidence*(3-2*confidence)
         weights /= np.maximum(weights.sum(axis=1,keepdims=True),1e-12)
-    if 'normal' in channels:
+    t = bitangent = None
+    if normal_map:
         t = tangents[faces]
         t = normalize(t-normal*np.sum(t*normal,axis=1,keepdims=True)) @ basis
         bitangent = np.cross(n,t)*handed[faces,None]
+
+    def axis(index):
+        indices = np.flatnonzero(weights[:,index]>0)
+        a,b = (index+1)%3,(index+2)%3
+        sign = np.where(n[indices,index]<0,-1.,1.)
+        u = .5+sign*coords[indices,a]
+        v = .5+coords[indices,b].astype(np.float64)
+        return indices,u,v,sign,weights[indices,index]
+
+    return t,bitangent,axis
+
+
+def projected_channels(surface, geometry, ids, settings, channels, read_plane):
+    """Evaluate only contributing axes on this tile; mix light in linear space."""
+    basis = rotation_basis(settings['rotation'])
+    t,bitangent,project_axis = projected_frame(surface,geometry,ids,basis,settings['scale'],
+                                               settings['blend'],'normal' in channels)
     values = {key:np.zeros((len(ids),3) if key in RGB else len(ids),np.float32) for key in channels}
     alphas = {}
     accumulate, finalize = fill_plane_kernel() or (None,None)
     for axis in range(3):
-        indices = np.flatnonzero(weights[:,axis]>0)
+        indices,u,v,sign,weight = project_axis(axis)
         if not len(indices):
             continue
-        a,b = (axis+1)%3,(axis+2)%3
-        sign = np.where(n[indices,axis]<0,-1.,1.)
-        u = .5+sign*coords[indices,a]
-        v = .5+coords[indices,b].astype(np.float64)
         samples = read_plane(indices,u,v)
-        weight = weights[indices,axis]
         for key,field in samples.items():
             alpha = coverage = None
             if isinstance(field,tuple):
@@ -118,6 +133,7 @@ def projected_channels(surface, geometry, ids, settings, channels, read_plane):
                 coverage[indices] += strength
             field = field.astype(np.float32,copy=False)
             if normal_map:
+                a,b = (axis+1)%3,(axis+2)%3
                 # Plane slopes expressed in the original UV tangent basis. A flat
                 # tangent normal stays flat even on angled or mirrored UV islands.
                 x,y,z = (field*2-1).T
