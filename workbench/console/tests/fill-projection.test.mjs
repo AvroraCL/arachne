@@ -7,10 +7,11 @@ test('native texture sampling preserves atlas, tiled, and graph addressing exact
 from unittest.mock import patch
 import numpy as np
 from material_graph import MaterialGraph
-from paint_kernel import material_texture_kernel
+from paint_channels import sample_graph_texture, sample_texture
+from paint_kernel import material_graph_texture_kernel,material_texture_kernel
 from paint_worker import sample
 
-if material_texture_kernel() is None:
+if material_texture_kernel() is None or material_graph_texture_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 rng=np.random.default_rng(67)
@@ -34,7 +35,8 @@ rgba=rng.integers(0,256,(13,7,4),dtype=np.uint8)
 texture={'node':'texture','port':'color'}
 for space in ('srgb','linear'):
     nodes=[dict(id='texture',type='image',params=dict(colorSpace=space),inputs={}),
-           dict(id='pbr',type='pbr',params={},inputs=dict(color=texture,alpha=dict(node='texture',port='alpha'))),
+           dict(id='pbr',type='pbr',params={},inputs=dict(color=texture,alpha=dict(node='texture',port='alpha'),
+                                                        roughness=dict(node='texture',port='value'))),
            dict(id='output',type='output',params={},inputs=dict(surface=dict(node='pbr',port='surface')))]
     graph=MaterialGraph(None,{})
     graph.plan=dict(nodes=nodes)
@@ -42,10 +44,19 @@ for space in ('srgb','linear'):
     for dtype in (np.float32,np.float64):
         regular=np.column_stack((coordinates(dtype),coordinates(dtype)[::-1]))
         overflow=np.array([[1e20,.75],[.5,-1e20]],dtype=dtype)
-        for uv in (regular,overflow):
+        for uv in (regular,regular[::-2,::-1],np.asfortranarray(regular),regular[:0],overflow):
+            srgb=space=='srgb'
+            sample_result=sample_graph_texture(rgba,uv,srgb)
+            if uv is overflow:
+                assert sample_result is None
+            else:
+                expected=sample_texture(rgba,uv[:,0],1-uv[:,1],srgb=srgb,image_node=True)
+                np.testing.assert_array_equal(sample_result[:,:4],expected)
+                np.testing.assert_allclose(sample_result[:,4],expected[:,:3]@[.2126,.7152,.0722],
+                                           atol=np.finfo(np.float64).eps,rtol=0)
             paint=np.zeros((len(uv),14),np.float32)
             with np.errstate(invalid='ignore'):
-                with patch('material_graph.sample_texture',return_value=None):
+                with patch('material_graph.sample_graph_texture',return_value=None):
                     reference=graph.evaluate(paint,np.arange(len(uv)),1,1,uv)
                 actual=graph.evaluate(paint,np.arange(len(uv)),1,1,uv)
             np.testing.assert_array_equal(actual,reference,err_msg=(space,dtype))

@@ -1,5 +1,5 @@
 """Evaluate the validated PBR instruction plan in bounded-size linear-light tiles."""
-from paint_channels import CHANNELS, DEFAULTS, channel_value, sample_texture
+from paint_channels import CHANNELS, DEFAULTS, channel_value, sample_graph_texture
 from collections import OrderedDict
 from contextlib import ExitStack
 import mmap
@@ -196,10 +196,10 @@ class MaterialGraph:
                     out = dict(color=np.zeros(3), alpha=0., value=0.)
                 else:
                     coords = get('uv', uv)
-                    u,v = coords[:,0],1-coords[:,1]
                     srgb = p.get('colorSpace','srgb') != 'linear'
-                    pixels = sample_texture(image,u,v,srgb=srgb,image_node=True)
+                    pixels = sample_graph_texture(image,coords,srgb)
                     if pixels is None:
+                        u,v = coords[:,0],1-coords[:,1]
                         h,w = image.shape[:2]
                         x,y = u*w-.5,v*h-.5
                         ix,iy = np.floor(x).astype(int),np.floor(y).astype(int)
@@ -210,7 +210,10 @@ class MaterialGraph:
                                 result[:,:3] = decode(result[:,:3])
                             return result
                         pixels = (texel(ix,iy)*(1-fx)+texel(ix+1,iy)*fx)*(1-fy)+(texel(ix,iy+1)*(1-fx)+texel(ix+1,iy+1)*fx)*fy
-                    out = dict(color=pixels[:, :3], alpha=pixels[:, 3], value=pixels[:, :3] @ [.2126, .7152, .0722])
+                        luminance = pixels[:, :3] @ [.2126, .7152, .0722]
+                    else:
+                        luminance = pixels[:, 4]
+                    out = dict(color=pixels[:, :3], alpha=pixels[:, 3], value=luminance)
             elif kind == 'separateColor':
                 color = get('color', rgb(p['color']))
                 out = {name:color[..., i] for i, name in enumerate(('red', 'green', 'blue'))}

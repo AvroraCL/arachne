@@ -833,6 +833,34 @@ def graph_samples_type():
 
 
 @lru_cache(maxsize=1)
+def material_graph_texture_kernel():
+    from ctypes import POINTER, byref, c_bool, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_sample_graph_texture_v1',None)
+    if solve is None:
+        return None
+    samples = graph_samples_type()
+    table = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float64,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [c_void_p,c_size_t,c_size_t,POINTER(samples),c_size_t,table,table,output]
+    solve.restype = c_bool
+
+    def sample(image,uv,color,linear):
+        if (image.dtype!=np.uint8 or image.shape[2:]!=(4,) or min(image.shape[:2])<1
+                or uv.shape[1:]!=(2,) or uv.dtype not in (np.float32,np.float64) or not uv.flags.aligned):
+            return None
+        height,width,_ = image.shape
+        source = np.ascontiguousarray(image)
+        coords = samples(uv.ctypes.data,*uv.strides,uv.itemsize==8)
+        result = np.empty((len(uv),5),np.float64)
+        if solve(source.ctypes.data,width,height,byref(coords),len(uv),color,linear,result):
+            return result
+
+    return sample
+
+
+@lru_cache(maxsize=1)
 def material_texel_uvs_kernel():
     from ctypes import c_int64, c_size_t
     import numpy as np
@@ -1572,6 +1600,7 @@ def require_native_paint():
         transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
+        material_graph_texture_kernel,
         material_document_sampler, material_noise_kernel, material_wave_kernel, material_ramp_kernel,
         material_color_mix_kernel, material_math_kernel, material_texel_uvs_kernel, material_uv_mapping_kernel,
         material_surface_kernel,
