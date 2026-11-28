@@ -1,6 +1,7 @@
 """Editable mesh-space masks evaluated on the registered UV samples."""
 from collections import OrderedDict
 import numpy as np
+from paint_kernel import surface_mask_noise_kernel
 
 
 def smooth(value):
@@ -79,7 +80,13 @@ def hash_cell(x, y, z, seed):
 
 
 def surface_noise(surface, indexes, effect):
-    coordinate = (surface.xyz[indexes] - surface.low) * (effect['scale'] / extent(surface))
+    scale = effect['scale'] / extent(surface)
+    native = surface_mask_noise_kernel()
+    if native is not None:
+        values = native(surface.xyz,indexes,surface.low,scale,effect['threshold'],effect['softness'],effect['seed'])
+        if values is not None:
+            return values
+    coordinate = (surface.xyz[indexes] - surface.low) * scale
     cells = np.floor(coordinate)
     x,y,z = cells.T.astype(np.uint32)
     fx,fy,fz = smooth(coordinate - cells).T

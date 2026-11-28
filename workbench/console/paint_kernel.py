@@ -1119,6 +1119,35 @@ def material_noise_kernel():
 
 
 @lru_cache(maxsize=1)
+def surface_mask_noise_kernel():
+    from ctypes import POINTER, byref, c_bool, c_float, c_size_t, c_uint32
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_surface_mask_noise_v1',None)
+    if solve is None:
+        return None
+    samples = graph_samples_type()
+    ids = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    vector = np.ctypeslib.ndpointer(dtype=np.float32,shape=(3,),flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [POINTER(samples),c_size_t,ids,c_size_t,vector,c_float,c_float,c_float,c_uint32,output]
+    solve.restype = c_bool
+
+    def noise(points,indexes,low,scale,threshold,softness,seed):
+        if (points.shape[1:]!=(3,) or points.dtype!=np.float32 or not points.flags.aligned
+                or low.shape!=(3,) or low.dtype!=np.float32 or indexes.ndim!=1 or indexes.dtype.kind!='i'):
+            return None
+        rows = np.require(indexes,np.intp,('C','A'))
+        low = np.require(low,requirements=('C','A'))
+        result = np.empty(len(rows),np.float32)
+        coords = samples(points.ctypes.data,*points.strides,0)
+        if solve(byref(coords),len(points),rows,len(rows),low,scale,threshold,softness,seed,result):
+            return result
+
+    return noise
+
+
+@lru_cache(maxsize=1)
 def material_wave_kernel():
     from ctypes import c_size_t, c_uint8
     import numpy as np
@@ -1632,7 +1661,7 @@ def require_native_paint():
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
         material_graph_texture_kernel,
-        material_document_sampler, material_noise_kernel, material_wave_kernel, material_ramp_kernel,
+        material_document_sampler, material_noise_kernel, surface_mask_noise_kernel, material_wave_kernel, material_ramp_kernel,
         material_color_mix_kernel, material_combine_rgb_kernel, material_math_kernel,
         material_texel_uvs_kernel, material_uv_mapping_kernel,
         material_surface_kernel,

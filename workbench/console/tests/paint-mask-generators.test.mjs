@@ -6,8 +6,10 @@ import {pythonExecutable} from '../python-runtime.mjs';
 test('mesh generators find convex and concave edges, keep UV seams continuous and skip protected texels',()=>{
   const script=String.raw`
 from types import SimpleNamespace
+from unittest.mock import patch
 import numpy as np
 from paint_mask_generators import crease_angles,edge_wear,surface_noise
+from paint_kernel import surface_mask_noise_kernel
 from paint_worker import mask_effects
 tris = np.array([[[0,0,0],[1,0,0],[0,1,0]],[[1,0,0],[0,0,0],[0,0,-1]]],dtype=np.float32)
 surface = SimpleNamespace(target_triangles=tris,normals=np.array([[0,0,1],[0,-1,0]],dtype=np.float32),
@@ -29,6 +31,35 @@ noise=dict(kind='surfaceNoise',scale=18,threshold=.45,softness=.7,seed=10)
 values=surface_noise(surface,np.arange(5),noise)
 assert values[0]==values[1] and np.array_equal(values,surface_noise(surface,np.arange(5),noise))
 assert not np.array_equal(values,surface_noise(surface,np.arange(5),{**noise,'seed':12}))
+if surface_mask_noise_kernel() is not None:
+    rng=np.random.default_rng(923)
+    positions=np.zeros((8200,6),np.float32)
+    surface.xyz=positions[:,::2]
+    surface.xyz[:]=rng.uniform(0,1.025,surface.xyz.shape)
+    boundaries=np.array([0,1/128,.5,1],np.float32)
+    points=np.r_[boundaries,np.nextafter(boundaries[1:],-np.inf),np.nextafter(boundaries,np.inf)]
+    surface.xyz[:len(points),:]=points[:,None]
+    surface.low=np.zeros(3,np.float32)
+    surface.high=np.ones(3,np.float32)
+    ids=rng.permutation(len(surface.xyz)).astype(np.int32)[::-2]
+    cases=[(1,0,1,0),(128,.45,.7,10),(36.5,.48,.35,247),(256,1,.01,65535)]
+    for scale,threshold,softness,seed in cases:
+        params=dict(kind='surfaceNoise',scale=scale,threshold=threshold,softness=softness,seed=seed)
+        for subset in (ids,np.arange(len(points)),ids[:0]):
+            with patch('paint_mask_generators.surface_mask_noise_kernel',return_value=None):
+                reference=surface_noise(surface,subset,params)
+            actual=surface_noise(surface,subset,params)
+            assert surface_mask_noise_kernel()(surface.xyz,subset,surface.low,scale,threshold,softness,seed) is not None
+            np.testing.assert_array_equal(actual,reference,err_msg=params)
+            np.testing.assert_array_equal(surface_noise(surface,subset[::2],params),actual[::2])
+    surface.xyz[0,0]=-.01
+    ids=np.arange(15)
+    params=dict(kind='surfaceNoise',scale=18,threshold=.45,softness=.7,seed=10)
+    assert surface_mask_noise_kernel()(surface.xyz,ids,surface.low,18,.45,.7,10) is None
+    with np.errstate(invalid='ignore'):
+        with patch('paint_mask_generators.surface_mask_noise_kernel',return_value=None):
+            reference=surface_noise(surface,ids,params)
+        np.testing.assert_array_equal(surface_noise(surface,ids,params),reference)
 `;
   const result=spawnSync(pythonExecutable(),['-X','utf8','-c',script],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   assert.equal(result.status,0,result.stderr);

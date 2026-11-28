@@ -142,6 +142,7 @@ mod material_ramp;
 mod material_math;
 mod material_wave;
 mod material_surface;
+mod material_mask;
 mod fill_projection;
 mod uv_gutter;
 mod morphology;
