@@ -365,6 +365,49 @@ def point_adjustment_kernel():
 
 
 @lru_cache(maxsize=1)
+def adjustment_layer_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_ssize_t, c_uint8
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_adjust_layer_v1', None)
+    if solve is None:
+        return None
+
+    class Options(Structure):
+        _fields_ = [('encode',c_float*3),('decode',c_float*3),('opacity',c_float),('kind',c_uint8),
+                    ('gray',c_bool),('blend',c_uint8)]
+
+    target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    floats,indices = POINTER(c_float),POINTER(c_ssize_t)
+    solve.argtypes = [target,c_size_t,indices,floats,c_size_t,POINTER(Options),c_uint8,
+                      POINTER(c_double),POINTER(floats)]
+    solve.restype = None
+
+    def prepare(operation,values,curves,kind,encode,decode,gray,blend,opacity):
+        parameters = (c_double*len(values))(*values)
+        options = Options((c_float*3)(*encode),(c_float*3)(*decode),opacity,kind,gray,BLEND_MODE_CODES[blend])
+
+        def apply(result,ids=None,weights=None):
+            if result.dtype!=np.float32 or not result.flags.carray or result.shape[1:]!=(4,):
+                return False
+            if ids is not None:
+                if weights.dtype!=np.float32:
+                    return False
+                weights = np.require(weights,requirements=('C','A'))
+                ids = np.require(ids,np.intp,('C','A'))
+            luts = None if curves is None else (floats*4)(
+                *(table.ctypes.data_as(floats) if table is not None else None for table in curves))
+            solve(result,len(result),ids.ctypes.data_as(indices) if ids is not None else None,
+                  weights.ctypes.data_as(floats) if weights is not None else None,0 if ids is None else len(ids),
+                  byref(options),operation,parameters,luts)
+            return True
+
+        return apply
+
+    return prepare
+
+
+@lru_cache(maxsize=1)
 def curve_lut_kernel():
     from ctypes import c_size_t
     import numpy as np
@@ -848,7 +891,7 @@ def require_native_paint():
         inverse_grid_kernel, brush_coverage_kernel, connected_area_kernel, color_selection_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel,
         gaussian_blur_kernel, composite_tile_kernel, blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
-        transfer_rgb_kernel,
+        transfer_rgb_kernel, adjustment_layer_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,

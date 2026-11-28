@@ -1,7 +1,8 @@
 """Color transforms and compositing math for editable image layers."""
 from functools import lru_cache
 import numpy as np
-from paint_kernel import blend_rgb_kernel, curve_lut_kernel, point_adjustment_kernel
+from image_color_spaces import GRAY_SPACES, transfer_parameters
+from paint_kernel import adjustment_layer_kernel, blend_rgb_kernel, curve_lut_kernel, point_adjustment_kernel
 
 
 def luminosity(rgb):
@@ -215,51 +216,65 @@ def apply_curve(values, points):
     return (lut[left] + fraction*(lut[np.minimum(left+1, len(lut)-1)]-lut[left])).astype(np.float32)
 
 
+def adjustment_program(params):
+    kind = params['type']
+    if kind == 'brightnessContrast':
+        contrast = params['contrast']/100
+        gain = 1+contrast if contrast<=0 else 1/max(1/16,1-contrast)
+        return 0,(gain,params['brightness']/200),None
+    if kind == 'hueSaturation':
+        region = params.get('range','all')
+        center = -1 if region=='all' else HUE_CENTERS.get(region,params.get('center',0))
+        return 1,(params['hue'],params['saturation']/100,params['lightness']/100,
+                  center,params.get('width',30),params.get('falloff',20)),None
+    if kind == 'selectiveColor':
+        bank = params['tones']
+        tones = [[bank[name][key] for key in ('cyan','magenta','yellow','black')]
+                 for name in (*HUE_CENTERS,'white','black','neutral')]
+        tones = np.asarray(tones,dtype=np.float32)/100
+        return 2,(*(tones[:,:3]+tones[:,3:]).ravel(),params['method']=='relative'),None
+    if kind == 'gradientMap':
+        colors = [list(bytes.fromhex(params[key][1:])) for key in ('shadow','middle','highlight')]
+        shades = (np.asarray(colors,dtype=np.float32)/255).ravel()
+        return 3,(*shades,params['midpoint']/100,params['reverse']),None
+    if kind == 'invert':
+        return 4,(),None
+    if kind == 'posterize':
+        return 5,(params['steps']-1,),None
+    if kind == 'curves':
+        curves = tuple(params['points'][key] for key in ('rgb','red','green','blue'))
+        return 6,(),tuple(curve_lut(tuple(map(tuple,points)))
+             if any(x!=y for x,y in points) else None for points in curves)
+    if kind == 'levels':
+        low,high = params['inputBlack']/255,params['inputWhite']/255
+        out_low,out_high = params['outputBlack']/255,params['outputWhite']/255
+        channel = ('rgb','red','green','blue').index(params['channel'])-1
+        return 7,(low,high-low,out_low,out_high-out_low,1/params['gamma'],channel),None
+    if kind == 'exposure':
+        return 8,(2**params['exposure'],params['offset'],1/params['gamma']),None
+    if kind == 'blackWhite':
+        return 9,tuple(params[key]/100 for key in ('red','green','blue')),None
+    if kind == 'colorBalance':
+        shifts = tuple(params['tones'][tone][key]/200
+                       for tone in ('shadows','midtones','highlights') for key in ('red','green','blue'))
+        return 10,(*shifts,params['preserve']),None
+    raise ValueError('Unknown image adjustment')
+
+
+def layer_adjustment_operation(params,mode,space,opacity):
+    prepare = adjustment_layer_kernel()
+    if prepare is None:
+        return None
+    if params['type']=='exposure':
+        space = 'linear'
+    kind,*encode = transfer_parameters(space,True)
+    _,*decode = transfer_parameters(space,False)
+    return prepare(*adjustment_program(params),kind,encode,decode,space in GRAY_SPACES,mode,opacity)
+
+
 def adjustment_operation(params):
     prepare = point_adjustment_kernel()
-    native = None
-    kind = params['type']
-    if prepare is not None:
-        if kind == 'brightnessContrast':
-            contrast = params['contrast']/100
-            gain = 1+contrast if contrast<=0 else 1/max(1/16,1-contrast)
-            native = prepare(0,(gain,params['brightness']/200))
-        elif kind == 'hueSaturation':
-            region = params.get('range','all')
-            center = -1 if region=='all' else HUE_CENTERS.get(region,params.get('center',0))
-            native = prepare(1,(params['hue'],params['saturation']/100,params['lightness']/100,
-                                center,params.get('width',30),params.get('falloff',20)))
-        elif kind == 'selectiveColor':
-            bank = params['tones']
-            tones = [[bank[name][key] for key in ('cyan','magenta','yellow','black')]
-                     for name in (*HUE_CENTERS,'white','black','neutral')]
-            tones = np.asarray(tones,dtype=np.float32)/100
-            native = prepare(2,(*(tones[:,:3]+tones[:,3:]).ravel(),params['method']=='relative'))
-        elif kind == 'gradientMap':
-            colors = [list(bytes.fromhex(params[key][1:])) for key in ('shadow','middle','highlight')]
-            shades = (np.asarray(colors,dtype=np.float32)/255).ravel()
-            native = prepare(3,(*shades,params['midpoint']/100,params['reverse']))
-        elif kind == 'invert':
-            native = prepare(4)
-        elif kind == 'posterize':
-            native = prepare(5,(params['steps']-1,))
-        elif kind == 'curves':
-            curves = tuple(params['points'][key] for key in ('rgb','red','green','blue'))
-            native = prepare(6,curves=tuple(curve_lut(tuple(map(tuple,points)))
-                if any(x!=y for x,y in points) else None for points in curves))
-        elif kind == 'levels':
-            low,high = params['inputBlack']/255,params['inputWhite']/255
-            out_low,out_high = params['outputBlack']/255,params['outputWhite']/255
-            channel = ('rgb','red','green','blue').index(params['channel'])-1
-            native = prepare(7,(low,high-low,out_low,out_high-out_low,1/params['gamma'],channel))
-        elif kind == 'exposure':
-            native = prepare(8,(2**params['exposure'],params['offset'],1/params['gamma']))
-        elif kind == 'blackWhite':
-            native = prepare(9,tuple(params[key]/100 for key in ('red','green','blue')))
-        elif kind == 'colorBalance':
-            shifts = tuple(params['tones'][tone][key]/200
-                           for tone in ('shadows','midtones','highlights') for key in ('red','green','blue'))
-            native = prepare(10,(*shifts,params['preserve']))
+    native = prepare(*adjustment_program(params)) if prepare is not None else None
 
     def apply(rgb):
         if native is not None:

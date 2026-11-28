@@ -499,6 +499,66 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native layer adjustments preserve alpha, working space and mask weights in place',t=>{
+  const balance=newImageAdjustment('colorBalance');
+  balance.tones.midtones={red:43,green:-19,blue:8};
+  const selective=newImageAdjustment('selectiveColor');
+  selective.tones.blue={cyan:26,magenta:34,yellow:-57,black:19};
+  const specs=[
+    {...newImageAdjustment('brightnessContrast'),contrast:58,brightness:-39},
+    {...newImageAdjustment('hueSaturation'),hue:54,range:'blue',saturation:33,falloff:23},
+    {...newImageAdjustment('gradientMap'),shadow:'#231540',middle:'#89a2c9',highlight:'#f1fdab',reverse:true},
+    {...newImageAdjustment('curves'),points:{rgb:[[0,0],[91,126],[255,255]],
+      red:[[0,24],[255,222]],green:[[0,0],[255,255]],blue:[[0,6],[255,254]]}},
+    {...newImageAdjustment('levels'),gamma:1.17,channel:'blue',inputBlack:16,inputWhite:227},
+    {...newImageAdjustment('exposure'),exposure:-.51,offset:.032,gamma:1.5},
+    newImageAdjustment('blackWhite'),newImageAdjustment('invert'),newImageAdjustment('posterize'),balance,selective
+  ];
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import json,sys
+import numpy as np
+from image_documents import apply_adjustment, ImageSurface
+from paint_kernel import adjustment_layer_kernel
+
+if adjustment_layer_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+surface=ImageSurface(96)
+rng=np.random.default_rng(393)
+pixels=rng.random((96*96,4),dtype=np.float32)
+pixels[::13,3]=0
+pixels[::17,3]=1
+pixels[:48,:3]=[.25,.5,.75]
+pixels[:48,3]=np.tile(np.array([.25,.5,1],np.float32),16)
+pixels[:,:3]*=pixels[:,3:]
+weights=rng.random(len(pixels),dtype=np.float32)
+weights[::4]=0
+weights[::11]=1
+specs=json.load(sys.stdin)
+for space in ('srgb','display-p3','gray-g22','linear','gray-linear','rec2020','prophoto-rgb','eci-rgb-v2'):
+    for i,params in enumerate(specs):
+        for masked in (False,True):
+            mode=('normal','color','overlay','screen','softLight','luminosity')[i%6]
+            layer=dict(adjustment=params,opacity=.73,blend=mode,maskEnabled=masked)
+            expected,actual=pixels.copy(),pixels.copy()
+            with patch('image_documents.image_mask',return_value=lambda ids:weights[ids]):
+                with patch('image_documents.layer_adjustment_operation',return_value=None):
+                    apply_adjustment(expected,layer,surface,space)
+                with patch('image_documents.adjustment_operation',side_effect=AssertionError('ran split compositor')):
+                    apply_adjustment(actual,layer,surface,space)
+            np.testing.assert_array_equal(actual,expected,err_msg=(space,params['type'],masked))
+            np.testing.assert_array_equal(actual[:,3],pixels[:,3])
+            np.testing.assert_array_equal(actual[pixels[:,3]==0],pixels[pixels[:,3]==0])
+            if masked:
+                np.testing.assert_array_equal(actual[weights==0],pixels[weights==0])
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8',input:JSON.stringify(specs)});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare fused adjustment layers');
+  else assert.equal(outcome.trim(),'native');
+});
+
 
 test('native smooth grid matches the NumPy reference for linked masks and 4K pixels',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`

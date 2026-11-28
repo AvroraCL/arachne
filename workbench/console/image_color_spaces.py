@@ -110,7 +110,7 @@ def neutral_light(c):
 @lru_cache
 def transfer_parameters(space, encoding):
     # Transfer kind and coefficients match the Rust drawing kernel ABI.
-    if space == 'gray-linear':
+    if space == 'gray-linear' or space in LINEAR_RGB:
         return 0,0,0,0
     if space == 'gray-g22' or space in POWER_TRC:
         gamma = 2.2 if space=='gray-g22' else POWER_TRC[space]

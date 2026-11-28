@@ -15,7 +15,7 @@ from itertools import groupby
 import numpy as np
 from PIL import Image, ImageDraw, PngImagePlugin, ImageFilter
 from paint_surface import Surface, iter_strokes
-from image_adjustments import adjustment_operation, blend_rgb, neutral_adjustment
+from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_operation, neutral_adjustment
 from paint_text import shadow_mask, gradient_axes
 from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
                           color_selection_kernel, composite_tile_kernel, edge_color_kernel, flat_rectangle_kernel,
@@ -850,15 +850,20 @@ def apply_adjustment(result, layer, surface, space, clipped=False):
         return
     if mode == 'normal' and neutral_adjustment(params):
         return
-    adjust = adjustment_operation(params)
+    adjust = None
+    native = layer_adjustment_operation(params,mode,space,layer['opacity'])
     encoded = space != 'linear' and params['type'] != 'exposure'
     mask = image_mask(layer, surface) if layer['maskEnabled'] else None
     for start in range(0, len(result), 131072):
         tile = result[start:start+131072]
+        if native is not None and mask is None and native(tile):
+            continue
         ids = np.flatnonzero(tile[:, 3] > 0) + start
         opacity = layer['opacity']
         if mask is not None:
             coverage = mask(ids)
+            if native is not None and native(result,ids,coverage):
+                continue
             affected = coverage>0
             ids = ids[affected]
             opacity = opacity * coverage[affected,None]
@@ -867,6 +872,8 @@ def apply_adjustment(result, layer, surface, space, clipped=False):
         back = result[ids]
         alpha = back[:, 3:]
         base = back[:, :3] / alpha
+        if adjust is None:
+            adjust = adjustment_operation(params)
         adjusted = adjust(encode(base,space) if encoded else base)
         if encoded:
             adjusted = decode(adjusted,space)

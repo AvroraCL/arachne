@@ -43,15 +43,38 @@ fn gray([r, g, b]: [f32; 3]) -> f32 {
     r * 0.2126 + g * 0.7152 + b * 0.0722
 }
 
+fn rgb<const KIND: u8, const ENCODE: bool>(color: [f32; 3], params: [f32; 3], gray_rgb: bool) -> [f32; 3] {
+    let convert = |c| sample::<KIND, ENCODE>(c, params);
+    if gray_rgb {
+        let light = if ENCODE { convert(gray(color)) } else { gray(color.map(convert)) };
+        [light; 3]
+    } else {
+        color.map(convert)
+    }
+}
+
+pub(crate) type TransferRgb = fn([f32; 3], [f32; 3], bool) -> [f32; 3];
+
+pub(crate) fn select_transfer<const ENCODE: bool>(kind: u8) -> TransferRgb {
+    match kind {
+        LINEAR => rgb::<LINEAR, ENCODE>,
+        SRGB => rgb::<SRGB, ENCODE>,
+        POWER => rgb::<POWER, ENCODE>,
+        VIDEO => rgb::<VIDEO, ENCODE>,
+        ECI => rgb::<ECI, ENCODE>,
+        PROPHOTO => rgb::<PROPHOTO, ENCODE>,
+        _ => unreachable!(),
+    }
+}
+
 fn transfer<const KIND: u8, const ENCODE: bool>(
     input: &[f32], output: &mut [MaybeUninit<f32>], params: [f32; 3], gray_rgb: bool,
 ) {
     let convert = |c| sample::<KIND, ENCODE>(c, params);
     if gray_rgb {
         for (source, destination) in input.chunks_exact(3).zip(output.chunks_exact_mut(3)) {
-            let [r, g, b] = [source[0], source[1], source[2]];
-            let light = if ENCODE { convert(gray([r, g, b])) } else { gray([r, g, b].map(convert)) };
-            destination.fill(MaybeUninit::new(light));
+            let converted = rgb::<KIND, ENCODE>([source[0], source[1], source[2]], params, true);
+            destination.fill(MaybeUninit::new(converted[0]));
         }
     } else {
         for (&c, result) in input.iter().zip(output) {

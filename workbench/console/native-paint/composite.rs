@@ -22,28 +22,28 @@ const HUE: u8 = 18;
 const SATURATION: u8 = 19;
 
 macro_rules! dispatch {
-    ($mode:expr, $kernel:ident($($argument:expr),+)) => {
+    ($mode:expr, $kernel:ident($($argument:expr),*)) => {
         match $mode {
-            NORMAL => $kernel::<NORMAL>($($argument),+),
-            MULTIPLY => $kernel::<MULTIPLY>($($argument),+),
-            SCREEN => $kernel::<SCREEN>($($argument),+),
-            OVERLAY => $kernel::<OVERLAY>($($argument),+),
-            HARD_LIGHT => $kernel::<HARD_LIGHT>($($argument),+),
-            SOFT_LIGHT => $kernel::<SOFT_LIGHT>($($argument),+),
-            DARKEN => $kernel::<DARKEN>($($argument),+),
-            LIGHTEN => $kernel::<LIGHTEN>($($argument),+),
-            COLOR_DODGE => $kernel::<COLOR_DODGE>($($argument),+),
-            COLOR_BURN => $kernel::<COLOR_BURN>($($argument),+),
-            LINEAR_DODGE => $kernel::<LINEAR_DODGE>($($argument),+),
-            LINEAR_BURN => $kernel::<LINEAR_BURN>($($argument),+),
-            DIFFERENCE => $kernel::<DIFFERENCE>($($argument),+),
-            EXCLUSION => $kernel::<EXCLUSION>($($argument),+),
-            SUBTRACT => $kernel::<SUBTRACT>($($argument),+),
-            DIVIDE => $kernel::<DIVIDE>($($argument),+),
-            COLOR => $kernel::<COLOR>($($argument),+),
-            LUMINOSITY => $kernel::<LUMINOSITY>($($argument),+),
-            HUE => $kernel::<HUE>($($argument),+),
-            SATURATION => $kernel::<SATURATION>($($argument),+),
+            NORMAL => $kernel::<NORMAL>($($argument),*),
+            MULTIPLY => $kernel::<MULTIPLY>($($argument),*),
+            SCREEN => $kernel::<SCREEN>($($argument),*),
+            OVERLAY => $kernel::<OVERLAY>($($argument),*),
+            HARD_LIGHT => $kernel::<HARD_LIGHT>($($argument),*),
+            SOFT_LIGHT => $kernel::<SOFT_LIGHT>($($argument),*),
+            DARKEN => $kernel::<DARKEN>($($argument),*),
+            LIGHTEN => $kernel::<LIGHTEN>($($argument),*),
+            COLOR_DODGE => $kernel::<COLOR_DODGE>($($argument),*),
+            COLOR_BURN => $kernel::<COLOR_BURN>($($argument),*),
+            LINEAR_DODGE => $kernel::<LINEAR_DODGE>($($argument),*),
+            LINEAR_BURN => $kernel::<LINEAR_BURN>($($argument),*),
+            DIFFERENCE => $kernel::<DIFFERENCE>($($argument),*),
+            EXCLUSION => $kernel::<EXCLUSION>($($argument),*),
+            SUBTRACT => $kernel::<SUBTRACT>($($argument),*),
+            DIVIDE => $kernel::<DIVIDE>($($argument),*),
+            COLOR => $kernel::<COLOR>($($argument),*),
+            LUMINOSITY => $kernel::<LUMINOSITY>($($argument),*),
+            HUE => $kernel::<HUE>($($argument),*),
+            SATURATION => $kernel::<SATURATION>($($argument),*),
             _ => unreachable!(),
         }
     }
@@ -119,6 +119,15 @@ fn blend<const MODE: u8>(base: [f32; 3], source: [f32; 3]) -> [f32; 3] {
         SATURATION => set_luminance(set_saturation(base, source), luminance(base)),
         _ => std::array::from_fn(|c| blend_channel::<MODE>(base[c], source[c])),
     }
+}
+
+pub(crate) type BlendRgb = fn([f32; 3], [f32; 3]) -> [f32; 3];
+
+pub(crate) fn select_blend(mode: u8) -> BlendRgb {
+    fn function<const MODE: u8>() -> BlendRgb {
+        blend::<MODE>
+    }
+    dispatch!(mode, function())
 }
 
 pub(crate) fn composite<const MODE: u8>(
