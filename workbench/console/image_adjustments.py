@@ -1,6 +1,7 @@
 """Color transforms and compositing math for editable image layers."""
 from functools import lru_cache
 import numpy as np
+from paint_kernel import blend_rgb_kernel
 
 
 def luminosity(rgb):
@@ -27,6 +28,12 @@ def set_saturation(rgb, span, desired):
 def blend_rgb(base, source, mode):
     if mode == 'normal':
         return source
+    if (native := blend_rgb_kernel()) is not None:
+        result = native(base,source,mode)
+        if result is not None:
+            return result
+    if mode in ('color','luminosity','hue','saturation') and base.ndim>2:
+        return blend_rgb(base.reshape(-1,3),source.reshape(-1,3),mode).reshape(base.shape)
     if mode == 'multiply':
         return base * source
     if mode == 'screen':

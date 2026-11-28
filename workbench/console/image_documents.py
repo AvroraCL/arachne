@@ -988,13 +988,14 @@ def tone_coverage(pixels, stops, space):
 def composite_tile(result, ids, pixels, opacity, mode, clipped=False, blend_if=None, space='srgb', sample=None):
     if not len(ids):
         return
+    native = composite_tile_kernel()
     if not blend_if and sample is None:
-        native = composite_tile_kernel()
         if native is not None and native(result,ids,pixels,opacity,mode,clipped):
             return
-    back = result[ids]
-    back_alpha = back[:, 3:]
+    back = None
     if blend_if:
+        back = result[ids]
+        back_alpha = back[:, 3:]
         source = tone_coverage(pixels,blend_if['source'],space)
         backdrop = tone_coverage(back,blend_if['backdrop'],space)
         opacity = opacity * source * (1-back_alpha+back_alpha*backdrop)
@@ -1004,6 +1005,11 @@ def composite_tile(result, ids, pixels, opacity, mode, clipped=False, blend_if=N
         pos = np.searchsorted(ids, sample)
         if ids[pos] == sample:
             coverage = float(source_alpha[pos,0])
+    if (blend_if or sample is not None) and native is not None and native(result,ids,pixels,opacity,mode,clipped):
+        return coverage
+    if back is None:
+        back = result[ids]
+    back_alpha = back[:, 3:]
     if clipped or mode != 'normal':
         source = np.divide(pixels[:, :3], pixels[:, 3:], out=np.zeros_like(pixels[:, :3]), where=pixels[:, 3:]>0)
         base = np.divide(back[:, :3], back_alpha, out=np.zeros_like(back[:, :3]), where=back_alpha>0)

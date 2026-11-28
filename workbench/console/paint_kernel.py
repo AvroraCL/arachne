@@ -5,6 +5,12 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
+# Shared with the C ABI in native-paint/composite.rs.
+BLEND_MODE_CODES = {name:index for index,name in enumerate((
+    'normal','multiply','screen','overlay','hardLight','softLight','darken','lighten','colorDodge','colorBurn',
+    'linearDodge','linearBurn','difference','exclusion','subtract','divide','color','luminosity','hue','saturation',
+))}
+
 
 @lru_cache(maxsize=1)
 def native_paint_library():
@@ -257,7 +263,11 @@ def composite_tile_kernel():
     from ctypes import POINTER, c_bool, c_float, c_size_t, c_uint8
     import numpy as np
 
-    solve = getattr(native_paint_library(), 'arachne_composite_tile_v1', None)
+    library = native_paint_library()
+    solve = getattr(library, 'arachne_composite_tile_v2', None)
+    count_modes = len(BLEND_MODE_CODES) if solve is not None else 4
+    if solve is None:
+        solve = getattr(library, 'arachne_composite_tile_v1', None)
     if solve is None:
         return None
     target = np.ctypeslib.ndpointer(dtype=np.float32, ndim=2, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
@@ -267,11 +277,9 @@ def composite_tile_kernel():
     solve.argtypes = [target,c_size_t,indices,source,c_size_t,c_float,weights,c_uint8,c_bool]
     solve.restype = None
 
-    modes = {'normal':0,'multiply':1,'screen':2,'overlay':3}
-
     def composite(result, ids, pixels, opacity, mode, clipped):
-        operation = modes.get(mode)
-        if operation is None:
+        operation = BLEND_MODE_CODES.get(mode, count_modes)
+        if operation >= count_modes:
             return False
         if not (result.dtype==pixels.dtype==np.float32 and result.flags.carray and
                 result.shape[1:]==(4,) and pixels.shape==(len(ids),4)):
@@ -291,6 +299,32 @@ def composite_tile_kernel():
         return True
 
     return composite
+
+
+@lru_cache(maxsize=1)
+def blend_rgb_kernel():
+    from ctypes import c_size_t, c_uint8
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_blend_rgb_v1', None)
+    if solve is None:
+        return None
+    rgb = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [rgb,rgb,c_size_t,c_uint8,output]
+    solve.restype = None
+
+    def blend(base,source,mode):
+        code = BLEND_MODE_CODES.get(mode)
+        if (code is None or base.dtype!=source.dtype or base.dtype!=np.float32 or
+                base.shape!=source.shape or base.shape[-1:]!=(3,)):
+            return None
+        out = np.zeros((base.size//3,3),dtype=np.float32)
+        a,b = (np.require(array,requirements=('C','A')).reshape(-1,3) for array in (base,source))
+        solve(a,b,len(out),code,out)
+        return out.reshape(base.shape)
+
+    return blend
 
 
 @lru_cache(maxsize=1)
@@ -729,7 +763,7 @@ def require_native_paint():
     kernels = (
         inverse_grid_kernel, brush_coverage_kernel, connected_area_kernel, color_selection_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel,
-        gaussian_blur_kernel, composite_tile_kernel, pixel_lower_bounds_kernel,
+        gaussian_blur_kernel, composite_tile_kernel, blend_rgb_kernel, pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,

@@ -8,6 +8,7 @@ import {pythonExecutable} from '../python-runtime.mjs';
 import {layoutDamage} from '../public/image-layout.mjs';
 import {imageOpacityPlan} from '../public/image-opacity-plan.mjs';
 import {imageDocumentOperation} from '../public/image-documents.mjs';
+import {imageBlendModes} from '../public/image-adjustments.mjs';
 import {writeDisplayRGB,workingHexToLab,labToWorkingHex} from '../public/image-display-rgb.mjs';
 import {createSmoothMesh,smoothMesh,validImageWarp,warpPoint} from '../public/image-warp.mjs';
 
@@ -322,6 +323,67 @@ assert np.count_nonzero(actual!=untreated)>100
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run edge tool parity checks');
+  else assert.equal(outcome.trim(),'native');
+});
+
+test('native blends match the color modes exposed by the workbench, including masked and clipped tiles',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import json,sys
+import numpy as np
+from image_adjustments import blend_rgb
+from image_documents import composite_tile
+from paint_kernel import BLEND_MODE_CODES, blend_rgb_kernel, composite_tile_kernel
+
+if blend_rgb_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+names=json.load(sys.stdin)
+assert set(names)==set(BLEND_MODE_CODES)
+rng=np.random.default_rng(539)
+base=rng.random((19,71,3),dtype=np.float32)
+source=rng.random((19,71,3),dtype=np.float32)
+edges=[[0,0,0],[1,1,1],[.5,.5,.5],[1,0,0],[0,1,0],[0,0,1],[.25,.5,.75]]
+base[0,:7]=edges
+source[0,:7]=edges[::-1]
+target=rng.random((2816,4),dtype=np.float32)
+target[::23,3]=0
+target[::13,3]=1
+target[:,:3]*=target[:,3:]
+ids=np.arange(11,2703,2,dtype=np.intp)
+ink=rng.random((len(ids),4),dtype=np.float32)
+ink[::13,3]=0
+ink[::17,3]=1
+ink[:,:3]*=ink[:,3:]
+weights=rng.random((len(ids),1),dtype=np.float32)
+weights[:3,0]=[0,1,0.5]
+tone=dict(source=[17,65,211,241],backdrop=[11,11,187,231])
+
+for mode in names:
+    with patch('image_adjustments.blend_rgb_kernel',return_value=None):
+        expected=blend_rgb(base.reshape(-1,3),source.reshape(-1,3),mode).reshape(base.shape)
+    actual=blend_rgb(base,source,mode)
+    np.testing.assert_array_equal(actual,expected,err_msg=mode)
+    np.testing.assert_array_equal(blend_rgb(base[::-1],source[::-1],mode),expected[::-1])
+    for clipped in (False,True):
+        for opacity,gates,sample in ((.72,None,None),(weights,None,None),
+                                     (weights,tone,int(ids[211])),(.72,tone,None)):
+            expected=target.copy()
+            with patch('image_documents.composite_tile_kernel',return_value=None), \\
+                 patch('image_adjustments.blend_rgb_kernel',return_value=None):
+                ref=composite_tile(expected,ids,ink,opacity,mode,clipped,gates,'srgb',sample)
+            actual=target.copy()
+            value=composite_tile(actual,ids,ink,opacity,mode,clipped,gates,'srgb',sample)
+            assert value==ref, (mode,value,ref)
+            np.testing.assert_array_equal(actual,expected,err_msg=mode)
+            if clipped:
+                np.testing.assert_array_equal(actual[:,3],target[:,3])
+
+    target_copy=target.copy()
+    assert composite_tile_kernel()(target_copy,ids,ink,weights,mode,False), mode
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8',input:JSON.stringify(imageBlendModes)});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare every image blend mode');
   else assert.equal(outcome.trim(),'native');
 });
 
