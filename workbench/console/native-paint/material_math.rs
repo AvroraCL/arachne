@@ -48,16 +48,6 @@ fn integer_math<const OP: u8>(a: i64, b: i64) -> i64 {
     }
 }
 
-unsafe fn as_double(input: &GraphSamples, row: usize) -> f64 {
-    unsafe {
-        match input.kind {
-            0 => f64::from(input.sample::<f32>(row, 0)),
-            1 => input.sample::<f64>(row, 0),
-            _ => input.sample::<i64>(row, 0) as f64,
-        }
-    }
-}
-
 unsafe fn divide(a: &GraphSamples, b: &GraphSamples, row: usize) -> f64 {
     // The denominator's comparison uses its own precision. Two f32
     // inputs also round the quotient to f32 before writing the f64 output.
@@ -67,9 +57,9 @@ unsafe fn divide(a: &GraphSamples, b: &GraphSamples, row: usize) -> f64 {
             f64::from(unsafe { a.sample::<f32>(row, 0) } / denominator)
         } else { 0.0 };
     }
-    let denominator = unsafe { as_double(b, row) };
+    let denominator = unsafe { b.scalar_f64(row) };
     if unsafe { valid_divisor(b, row, denominator) } {
-        (unsafe { as_double(a, row) }) / denominator
+        (unsafe { a.scalar_f64(row) }) / denominator
     } else {
         0.0
     }
@@ -99,7 +89,7 @@ unsafe fn evaluate<const OP: u8>(a: &GraphSamples, b: &GraphSamples, result: *mu
             return true;
         }
         if b.row_stride == 0 {
-            let denominator = unsafe { as_double(b, 0) };
+            let denominator = unsafe { b.scalar_f64(0) };
             if !unsafe { valid_divisor(b, 0, denominator) } {
                 return write!(f64, |_| Some(0.0));
             }
@@ -114,7 +104,7 @@ unsafe fn evaluate<const OP: u8>(a: &GraphSamples, b: &GraphSamples, result: *mu
     }
     match kind {
         0 => write!(f32, |row| unsafe { math32::<OP>(a.sample(row, 0), b.sample(row, 0)) }),
-        1 => write!(f64, |row| unsafe { math64::<OP>(as_double(a, row), as_double(b, row)) }),
+        1 => write!(f64, |row| unsafe { math64::<OP>(a.scalar_f64(row), b.scalar_f64(row)) }),
         _ => write!(i64, |row| unsafe { Some(integer_math::<OP>(a.sample(row, 0), b.sample(row, 0))) }),
     }
 }

@@ -361,6 +361,59 @@ print('native')
   else assert.equal(run.stdout.trim(),'native');
 });
 
+test('Rust RGB assembly preserves channel order, scalar broadcasts and dtype promotion',t=>{
+  const graph=defaultMaterialGraph();
+  graph.nodes.push(makeNode('separateColor',120,20,'split'),makeNode('combineColor',260,20,'combine'));
+  graph.nodes.find(node=>node.id==='combine').params.green=.4;
+  graph.links=graph.links.filter(link=>link.to.port!=='color');
+  graph.links.push({from:{node:'paint',port:'color'},to:{node:'split',port:'color'}},
+    {from:{node:'split',port:'red'},to:{node:'combine',port:'blue'}},
+    {from:{node:'split',port:'blue'},to:{node:'combine',port:'red'}},
+    {from:{node:'combine',port:'color'},to:{node:'pbr',port:'color'}});
+  const run=spawnSync(pythonExecutable(),['-B','-c',`
+import itertools,json,sys
+from unittest.mock import patch
+import numpy as np
+from material_graph import MaterialGraph
+from paint_kernel import material_combine_rgb_kernel
+
+combine=material_combine_rgb_kernel()
+if combine is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(48)
+def channels(dtype):
+    if dtype is np.int64:
+        return np.r_[np.iinfo(dtype).min,np.iinfo(dtype).max,rng.integers(-100,100,1025)]
+    return np.r_[np.array([np.nan,np.inf,-np.inf,0.,-0.],dtype),rng.random(1022).astype(dtype)]
+
+for r,g,b in itertools.product(map(channels,(np.float32,np.float64,np.int64)),repeat=3):
+    for inputs in ((r[::-1],g,b),(r[::2],g[::-2],b[-1]),(r[-1],g[0],b[1]),(r[:0],g[1],b[:1]),
+                   (r[:1],g[1],.54),(0.25,g[1],7)):
+        reference=np.stack(np.broadcast_arrays(*inputs),axis=-1)
+        actual=combine(*inputs)
+        assert actual.dtype==reference.dtype
+        np.testing.assert_array_equal(actual,reference)
+        np.testing.assert_array_equal(np.signbit(actual),np.signbit(reference))
+
+plan=json.load(sys.stdin)
+paint=rng.uniform(0,1,(290*2,28)).astype(np.float32)[::-2,::2]
+graph=MaterialGraph(plan,{})
+args=paint,np.arange(len(paint)),29,10
+with patch('material_graph.material_combine_rgb_kernel',return_value=None):
+    reference=graph.evaluate(*args)
+actual=graph.evaluate(*args)
+expected=paint.copy()
+expected[:,0],expected[:,1],expected[:,2]=paint[:,2],.4,paint[:,0]
+np.testing.assert_array_equal(actual,reference)
+np.testing.assert_array_equal(actual,expected)
+print('native')
+`],{cwd:new URL('../',import.meta.url),input:JSON.stringify(compileMaterialGraph(graph)),encoding:'utf8'});
+  assert.equal(run.status,0,run.stderr);
+  if(run.stdout.trim()==='unbuilt')t.skip('build the native paint kernel for RGB assembly checks');
+  else assert.equal(run.stdout.trim(),'native');
+});
+
 test('Rust graph math preserves NumPy promotion, signed zero and guarded division',t=>{
   const run=spawnSync(pythonExecutable(),['-B','-c',`
 import itertools

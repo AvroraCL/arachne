@@ -1030,6 +1030,37 @@ def material_color_mix_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_combine_rgb_kernel():
+    from ctypes import POINTER, c_size_t, c_uint8, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_combine_material_rgb_v1',None)
+    if solve is None:
+        return None
+    samples = graph_samples_type()
+    solve.argtypes = [POINTER(samples),c_size_t,c_uint8,c_void_p]
+    solve.restype = None
+    kinds = {np.dtype(dtype):kind for kind,dtype in enumerate((np.float32,np.float64,np.int64))}
+
+    def combine(red,green,blue):
+        planes = tuple(np.asarray(value) for value in (red,green,blue))
+        if any(part.ndim>1 or part.dtype not in kinds or not part.flags.aligned for part in planes):
+            return None
+        sizes = {part.size for part in planes}-{1}
+        if len(sizes)>1:
+            return None
+        count = next(iter(sizes),1)
+        dtype = np.result_type(*planes)
+        result = np.empty((count,3),dtype)
+        inputs = (samples*3)(*(samples(part.ctypes.data,part.strides[0] if part.ndim and part.size!=1 else 0,
+                                      0,kinds[part.dtype]) for part in planes))
+        solve(inputs,count,kinds[dtype],result.ctypes.data)
+        return result if any(part.ndim for part in planes) else result[0]
+
+    return combine
+
+
+@lru_cache(maxsize=1)
 def material_ramp_kernel():
     from ctypes import c_bool, c_size_t, c_void_p
     import numpy as np
@@ -1602,7 +1633,8 @@ def require_native_paint():
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
         material_graph_texture_kernel,
         material_document_sampler, material_noise_kernel, material_wave_kernel, material_ramp_kernel,
-        material_color_mix_kernel, material_math_kernel, material_texel_uvs_kernel, material_uv_mapping_kernel,
+        material_color_mix_kernel, material_combine_rgb_kernel, material_math_kernel,
+        material_texel_uvs_kernel, material_uv_mapping_kernel,
         material_surface_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,

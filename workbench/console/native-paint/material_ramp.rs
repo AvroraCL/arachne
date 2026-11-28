@@ -109,6 +109,16 @@ impl GraphSamples {
         unsafe { *self.samples.offset(offset).cast::<T>() }
     }
 
+    pub(crate) unsafe fn scalar_f64(&self, row: usize) -> f64 {
+        unsafe {
+            match self.kind {
+                0 => f64::from(self.sample::<f32>(row, 0)),
+                1 => self.sample::<f64>(row, 0),
+                _ => self.sample::<i64>(row, 0) as f64,
+            }
+        }
+    }
+
     unsafe fn rgb<T: Copy>(&self, row: usize) -> [T; 3] {
         std::array::from_fn(|c| unsafe { self.sample(row, c) })
     }
@@ -126,6 +136,31 @@ impl GraphSamples {
                 pixel.map(|c| f64::from(c * weight as f32))
             }
         }
+    }
+}
+
+/// Combine separately authored or connected scalar channels into RGB.
+///
+/// # Safety
+/// Each input has count readable aligned scalar samples at its declared stride,
+/// or one broadcast sample at zero stride. Output is disjoint and writable
+/// for count RGB values. An f32 or i64 output requires all inputs to match it.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_combine_material_rgb_v1(
+    inputs: &[GraphSamples; 3], count: usize, output_kind: u8, output: *mut c_void,
+) {
+    macro_rules! pack {
+        ($kind:ty, $read:expr) => {{
+            let output = unsafe { from_raw_parts_mut(output.cast::<MaybeUninit<[$kind; 3]>>(), count) };
+            for (row, rgb) in output.iter_mut().enumerate() {
+                rgb.write(std::array::from_fn(|c| $read(&inputs[c], row)));
+            }
+        }};
+    }
+    match output_kind {
+        0 => pack!(f32, |input: &GraphSamples, row| unsafe { input.sample::<f32>(row, 0) }),
+        1 => pack!(f64, |input: &GraphSamples, row| unsafe { input.scalar_f64(row) }),
+        _ => pack!(i64, |input: &GraphSamples, row| unsafe { input.sample::<i64>(row, 0) }),
     }
 }
 

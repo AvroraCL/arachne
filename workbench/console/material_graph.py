@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 from image_color_spaces import convert_image, decode, gray16_to_working_bytes, profile_bytes, png_source_space
 from material_noise import uv_noise
-from paint_kernel import material_color_mix_kernel, material_math_kernel, material_ramp_kernel, material_wave_kernel
+from paint_kernel import material_color_mix_kernel, material_combine_rgb_kernel, material_math_kernel, material_ramp_kernel, material_wave_kernel
 from paint_kernel import material_surface_kernel, material_texel_uvs_kernel, material_uv_mapping_kernel
 
 
@@ -215,11 +215,17 @@ class MaterialGraph:
                         luminance = pixels[:, 4]
                     out = dict(color=pixels[:, :3], alpha=pixels[:, 3], value=luminance)
             elif kind == 'separateColor':
-                color = get('color', rgb(p['color']))
+                color = get('color',None)
+                if color is None:
+                    color = rgb(p['color'])
                 out = {name:color[..., i] for i, name in enumerate(('red', 'green', 'blue'))}
             elif kind == 'combineColor':
-                parts = np.broadcast_arrays(*(get(name,p[name]) for name in ('red', 'green', 'blue')))
-                out = dict(color=np.stack(parts,axis=-1))
+                parts = tuple(get(name,p[name]) for name in ('red','green','blue'))
+                native = material_combine_rgb_kernel()
+                color = native(*parts) if native is not None else None
+                if color is None:
+                    color = np.stack(np.broadcast_arrays(*parts),axis=-1)
+                out = dict(color=color)
             elif kind == 'mix':
                 low,high = self.mix_colors[node['id']]
                 a,b,factor = get('a',low),get('b',high),get('factor',p['factor'])
