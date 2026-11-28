@@ -171,6 +171,28 @@ tip.filter(ImageFilter.GaussianBlur(3)).save(sys.argv[2])`,markFile,path.join(da
   await editor.getByRole('button',{name:'应用到蒙版',exact:true}).click();await saved('写回图层蒙版');
   assert.notDeepEqual(layer(logo).maskStrokes,mask);
 
+  const originalEdge=await exportPng('guided-edge');
+  await row(logo).locator('.document-layer-mask').click();
+  await properties.locator('summary').filter({hasText:/^边缘去杂色$/}).click();
+  const strength=properties.locator('input[aria-label="去杂色强度"]').locator('..');
+  await strength.dblclick();
+  const value=strength.getByRole('spinbutton',{name:'输入数值'});
+  await value.fill('80');await value.press('Enter');await saved('保存边缘去杂色');
+  assert.equal(layer(logo).edgeDecontaminate.amount,.8);
+  const cleanedEdge=await exportPng('cleaned-edge');
+  python(`import sys,numpy as np
+from PIL import Image
+a,b=[np.asarray(Image.open(p).convert('RGBA')) for p in sys.argv[1:]]
+np.testing.assert_array_equal(a[:,:,3],b[:,:,3])
+assert np.count_nonzero(a[:,:,:3]!=b[:,:,:3])>20`,originalEdge,cleanedEdge);
+  const key=process.platform==='darwin'?'Meta':'Control';
+  await canvas.focus();await page.keyboard.press(key+'+z');await saved('撤销边缘去杂色');
+  assert.ok(!layer(logo).edgeDecontaminate);
+  await canvas.focus();await page.keyboard.press(key+'+Shift+z');await saved('重做边缘去杂色');
+  assert.equal(layer(logo).edgeDecontaminate.amount,.8);
+  await page.reload();await canvas.waitFor();await wait4K();
+  assert.deepEqual(await fs.readFile(await exportPng('cleaned-edge-reopened')),await fs.readFile(cleanedEdge));
+
   await commands(op('groupLayers',{layerId:'marks',layerIds:[logo],patch:{name:'标志组'}}),
     update(logo,{maskLinked:false}),
     op('layoutLayers',{transforms:[{layerIds:['marks'],pivot:[.5,.5],offset:[0,0],scale:1.04,angle:1}]}),
@@ -185,7 +207,6 @@ tip.filter(ImageFilter.GaussianBlur(3)).save(sys.argv[2])`,markFile,path.join(da
   const handle=editor.locator('[data-warp-handle="6"]'),anchor=await handle.boundingBox();
   await page.mouse.move(anchor.x+anchor.width/2,anchor.y+anchor.height/2);await page.mouse.down();
   await page.mouse.move(anchor.x+anchor.width/2+3,anchor.y+anchor.height/2-2,{steps:6});await page.mouse.up();
-  const key=process.platform==='darwin'?'Meta':'Control';
   const dragged=await handle.getAttribute('cx');
   await canvas.focus();await page.keyboard.press(key+'+z');
   assert.notEqual(await handle.getAttribute('cx'),dragged);

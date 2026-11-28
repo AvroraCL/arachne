@@ -18,7 +18,8 @@ from paint_surface import Surface, iter_strokes
 from image_adjustments import adjust_rgb, blend_rgb, neutral_adjustment
 from paint_text import shadow_mask, gradient_axes
 from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
-                          color_selection_kernel, composite_tile_kernel, flat_rectangle_kernel, inverse_grid_kernel, rgba_decoding_kernel,
+                          color_selection_kernel, composite_tile_kernel, edge_color_kernel, flat_rectangle_kernel,
+                          guided_edge_kernel, inverse_grid_kernel, rgba_decoding_kernel,
                           selection_morphology_kernel, sparse_mask_kernels, srgb_encoding_kernel, translated_rect_mask_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from image_raster_tools import flood_layer, clone_layer, connected_area, healing_inputs
@@ -1090,10 +1091,12 @@ def styled_tiles(buffer, surface, styles, color):
 
 
 def clean_edge_colors(pixels, coverage, treatment, color):
+    background = np.asarray(color(treatment['color']))
+    if (clean := edge_color_kernel()) is not None and clean(pixels,coverage,background,treatment['amount']):
+        return pixels
     coverage = coverage[:,None]
     weight = np.clip((coverage-.02)/.12,0,1)*(coverage<.999)*treatment['amount']
     alpha = pixels[:,3:]
-    background = color(treatment['color'])
     cleaned = np.clip((pixels[:,:3]-alpha*background*(1-coverage))/np.maximum(.02,coverage),0,alpha)
     pixels[:,:3] += (cleaned-pixels[:,:3])*weight
     return pixels
@@ -1715,32 +1718,44 @@ def refine_local_edge(pixels, edge, rgba=None):
     for x,y in local:
         r = radius*.8
         draw.ellipse((x-r,y-r,x+r,y+r),fill=255)
-    weight = np.asarray(stencil.filter(ImageFilter.GaussianBlur(radius*.12))).astype(np.float32)/255
-    target = (grow_selection(crop,abs(amount),amount>0) if amount else
-              np.asarray(Image.fromarray(crop).filter(ImageFilter.GaussianBlur(3))))
+    stencil = np.asarray(stencil.filter(ImageFilter.GaussianBlur(radius*.12)))
     if rgba is not None:
         read = rgba if callable(rgba) else lambda x,y,w,h: rgba[y:y+h,x:x+w]
         tile = read(x0,y0,x1-x0,y1-y0)
+        def swatch(key):
+            if key not in edge:
+                return (0,0,0,0)
+            x,y = np.minimum(size-1,(np.asarray(edge[key])*size).astype(int))
+            return read(x,y,1,1)[0,0]
+
+        keys = ('foreground','background')
+        anchors = [swatch(key) for key in keys]
+        reach = max(2,abs(amount))
+        interior = max(1,reach//3)
+        blur = gaussian_box(max(3,reach*.65))
+        if (refine := guided_edge_kernel()) is not None:
+            masks = [stencil,grow_selection(crop,interior,False),grow_selection(crop,interior,True),
+                     grow_selection(crop,reach,True),grow_selection(crop,reach,False)]
+            anchored = sum(1<<i for i,key in enumerate(keys) if key in edge)
+            if not refine(tile,crop,masks,anchors,anchored,blur):
+                raise ValueError('请在原图取样前景和背景，再拖动需要细化的边缘')
+            return pixels
+
+        weight = stencil.astype(np.float32)/255
         image = tile[:,:,:3].astype(np.float32)/255
         alpha = tile[:,:,3]
         original = crop.astype(np.float32)/255
-        def reference(key,eligible):
-            if key in edge:
-                x,y = np.minimum(size-1,(np.asarray(edge[key])*size).astype(int))
-                pixel = read(x,y,1,1)[0,0]
-                if pixel[3]:
-                    return pixel[:3].astype(np.float32)/255
+        def reference(anchor,eligible):
+            if anchor[3]:
+                return anchor[:3].astype(np.float32)/255
             samples = image[(weight>.05)&(alpha>0)&eligible][::4]
             return np.median(samples,axis=0) if len(samples) else None
-        foreground = reference('foreground',original>.90)
-        background = reference('background',original<.10)
+        foreground = reference(anchors[0],original>.90)
+        background = reference(anchors[1],original<.10)
         if foreground is None or background is None:
             raise ValueError('请在原图取样前景和背景，再拖动需要细化的边缘')
-        reach = max(2,abs(amount))
-        interior = max(1,reach//3)
         eroded = grow_selection(crop,interior,False)
         dilated = grow_selection(crop,interior,True)
-        blur = gaussian_box(max(3,reach*.65))
 
         def local_reference(known, sample, anchored):
             weights = known.astype(np.float32)
@@ -1766,6 +1781,10 @@ def refine_local_edge(pixels, edge, rgba=None):
         # edge band. Model disagreement leaves the original alpha alone.
         weight *= (band/255)*confidence*(alpha>0)
         target = blend*255
+    else:
+        weight = stencil.astype(np.float32)/255
+        target = (grow_selection(crop,abs(amount),amount>0) if amount else
+                  np.asarray(Image.fromarray(crop).filter(ImageFilter.GaussianBlur(3))))
     crop[:] = np.rint(crop+(target.astype(np.float32)-crop)*weight).astype(np.uint8)
     return pixels
 

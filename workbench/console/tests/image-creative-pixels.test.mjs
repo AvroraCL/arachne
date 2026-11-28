@@ -248,6 +248,83 @@ assert np.array_equal(edited[:24],coarse[:24])
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
 });
 
+test('native edge tools retain selection bytes, swatch fallbacks and premultiplied alpha',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from image_documents import clean_edge_colors, composite_document, refine_local_edge
+from paint_kernel import edge_color_kernel, guided_edge_kernel
+
+if guided_edge_kernel() is None or edge_color_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+size=512
+rng=np.random.default_rng(450)
+y,x=np.mgrid[:size,:size]
+amount=np.clip((x-244+12*np.cos(y/31))/26,0,1)
+rgb=np.array([45,79,114])+(np.array([217,155,66])-np.array([45,79,114]))*amount[:,:,None]
+rgb+=rng.integers(-4,5,rgb.shape)
+alpha=np.where(x<251,255,np.clip((x-251)*9,0,255)).astype(np.uint8)
+guide=np.dstack((rgb,alpha)).astype(np.uint8)
+guide[256,240,3]=0
+source=np.clip((x-246)*37,0,255).astype(np.uint8)
+settings=dict(points=[[.48,0],[.51,.5],[.49,1]],radius=35,amount=19)
+for options in ({},{'foreground':[.62,.5],'background':[.4,.5]},
+                {'foreground':[240.5/size,256.5/size],'amount':-24},{'amount':0}):
+    edge={**settings,**options}
+    reversed_guide=guide[::-1].copy()[::-1]
+    with patch('image_documents.guided_edge_kernel',return_value=None):
+        expected=refine_local_edge(source.copy(),edge,guide)
+    actual=refine_local_edge(source.copy(),edge,reversed_guide)
+    np.testing.assert_array_equal(actual,expected)
+    np.testing.assert_array_equal(actual[alpha==0],source[alpha==0])
+    assert np.count_nonzero(actual!=source)>100
+for enabled in (True,False):
+    if enabled:
+        get=guided_edge_kernel()
+    else:
+        get=None
+    with patch('image_documents.guided_edge_kernel',return_value=get):
+        try:
+            refine_local_edge(source.copy(),settings,np.zeros_like(guide))
+        except ValueError as error:
+            assert '取样前景和背景' in str(error)
+        else:
+            raise AssertionError('transparent image cannot provide edge reference samples')
+
+points=rng.random((4096,4),dtype=np.float32)
+points[:,:3]*=points[:,3:]
+coverage=rng.random(4096,dtype=np.float32)
+coverage[:7]=[0,.02,.021,.5,.998,.999,1]
+treatment=dict(color='#ffead7',amount=.72)
+matte=lambda _:np.array([1,.89,.73],np.float32)
+with patch('image_documents.edge_color_kernel',return_value=None):
+    expected=clean_edge_colors(points.copy(),coverage,treatment,matte)
+actual=clean_edge_colors(points.copy(),coverage,treatment,matte)
+np.testing.assert_array_equal(actual,expected)
+np.testing.assert_array_equal(actual[:,3],points[:,3])
+np.testing.assert_array_equal(actual[[0,1,5,6]],points[[0,1,5,6]])
+assert not np.array_equal(actual[3,:3],points[3,:3])
+
+layer=dict(id='badge',kind='pixel',opacity=.76,blend='normal',visible=True,maskEnabled=True,maskBase=0,
+           strokes=[dict(uv=True,rect=[.12,.18,.79,.82],color='#eeccac',opacity=.68,erase=False)],
+           maskStrokes=[dict(rect=[.24,.26,.65,.68],uv=True,opacity=1,value=1)],
+           maskFeather=20,edgeDecontaminate=treatment)
+document=dict(colorSpace='srgb',layers=[layer])
+with patch('image_documents.edge_color_kernel',return_value=None):
+    expected=composite_document(document,{},512)
+actual=composite_document(document,{},512)
+np.testing.assert_array_equal(actual,expected)
+untreated=composite_document(dict(document,layers=[dict(layer,edgeDecontaminate=None)]),{},512)
+np.testing.assert_array_equal(actual[:,:,3],untreated[:,:,3])
+assert np.count_nonzero(actual!=untreated)>100
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run edge tool parity checks');
+  else assert.equal(outcome.trim(),'native');
+});
+
 
 test('native smooth grid matches the NumPy reference for linked masks and 4K pixels',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`

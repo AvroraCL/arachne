@@ -181,6 +181,60 @@ def selection_morphology_kernel():
 
 
 @lru_cache(maxsize=1)
+def guided_edge_kernel():
+    from ctypes import POINTER, c_bool, c_double, c_size_t, c_ssize_t, c_uint8, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_guided_edge_v1', None)
+    if solve is None:
+        return None
+    rgba = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=3)
+    coverage = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('WRITEABLE',))
+    solve.argtypes = [rgba,c_ssize_t,coverage,c_ssize_t,c_size_t,c_size_t,POINTER(c_void_p),
+                      POINTER(c_uint8),c_uint8,c_size_t,c_double]
+    solve.restype = c_bool
+
+    def refine(tile,crop,masks,anchors,anchored,blur):
+        height,width = crop.shape
+        if not (height and width and crop.strides[1]==1 and abs(crop.strides[0])>=width
+                and tile.shape==(height,width,4) and all(mask.shape==crop.shape for mask in masks)):
+            raise ValueError('修边图像和选区尺寸不一致')
+        if tile.strides[1:]!=(4,1) or tile.strides[0]%4:
+            tile = np.ascontiguousarray(tile)
+        masks = [np.ascontiguousarray(mask,dtype=np.uint8) for mask in masks]
+        planes = (c_void_p*5)(*(mask.ctypes.data for mask in masks))
+        swatches = (c_uint8*8)(*(value for anchor in anchors for value in anchor))
+        return solve(tile,tile.strides[0]//4,crop,crop.strides[0],width,height,
+                     planes,swatches,anchored,*blur)
+
+    return refine
+
+
+@lru_cache(maxsize=1)
+def edge_color_kernel():
+    from ctypes import c_float, c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_clean_edge_colors_v1', None)
+    if solve is None:
+        return None
+    rgba = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    vector = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    solve.argtypes = [rgba,vector,c_size_t,vector,c_float]
+    solve.restype = None
+
+    def clean(pixels,coverage,background,amount):
+        if (pixels.dtype!=np.float32 or not pixels.flags.carray or pixels.shape!=(len(coverage),4)
+                or coverage.dtype!=np.float32 or background.dtype!=np.float32 or background.shape!=(3,)):
+            return False
+        solve(pixels,np.require(coverage,requirements=('C','A')),len(pixels),
+              np.require(background,requirements=('C','A')),amount)
+        return True
+
+    return clean
+
+
+@lru_cache(maxsize=1)
 def gaussian_blur_kernel():
     from ctypes import c_double, c_size_t
     import numpy as np
@@ -674,7 +728,7 @@ def require_native_paint():
     from sys import platform
     kernels = (
         inverse_grid_kernel, brush_coverage_kernel, connected_area_kernel, color_selection_kernel,
-        selection_morphology_kernel,
+        selection_morphology_kernel, guided_edge_kernel, edge_color_kernel,
         gaussian_blur_kernel, composite_tile_kernel, pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,

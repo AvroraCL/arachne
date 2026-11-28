@@ -75,7 +75,7 @@ impl BoxPass {
     }
 }
 
-fn blur(pixels: &mut [f32], height: usize, width: usize, channels: usize, half: usize, edge: f64) {
+pub(crate) fn blur(pixels: &mut [f32], height: usize, width: usize, channels: usize, half: usize, edge: f64) {
     let padding = half + 1;
     let box_width = 2 * half + 1;
     let row_length = width * channels;
