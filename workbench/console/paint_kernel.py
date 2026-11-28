@@ -823,6 +823,41 @@ def material_texture_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_color_mix_kernel():
+    from ctypes import POINTER, Structure, c_bool, c_size_t, c_ssize_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_mix_material_colors_v1',None)
+    if solve is None:
+        return None
+
+    class Samples(Structure):
+        _fields_ = [('samples',c_void_p),('row_stride',c_ssize_t),('channel_stride',c_ssize_t),('wide',c_bool)]
+
+    solve.argtypes = [POINTER(Samples),c_size_t,c_void_p]
+    solve.restype = None
+
+    def mix(a,b,factor):
+        a,b,factor = (np.asarray(value) for value in (a,b,factor))
+        if (a.ndim not in (1,2) or b.ndim not in (1,2) or a.shape[-1]!=3 or b.shape[-1]!=3 or factor.ndim>1
+                or any(value.dtype not in (np.float32,np.float64) or not value.flags.aligned for value in (a,b,factor))):
+            return None
+        sizes = {len(a) if a.ndim==2 else 1,len(b) if b.ndim==2 else 1,factor.size}-{1}
+        if len(sizes)>1:
+            return None
+        count = next(iter(sizes),1)
+        left,right = (Samples(value.ctypes.data,value.strides[0] if value.ndim==2 and len(value)!=1 else 0,
+                              value.strides[-1],value.itemsize==8) for value in (a,b))
+        weight = Samples(factor.ctypes.data,factor.strides[0] if factor.ndim and factor.size!=1 else 0,0,factor.itemsize==8)
+        dtype = np.float64 if left.wide or right.wide or weight.wide else np.float32
+        result = np.empty((count,3),dtype)
+        solve((Samples*3)(left,right,weight),count,result.ctypes.data)
+        return result[0] if a.ndim==b.ndim==1 and factor.ndim==0 else result
+
+    return mix
+
+
+@lru_cache(maxsize=1)
 def material_ramp_kernel():
     from ctypes import c_bool, c_size_t, c_void_p
     import numpy as np
@@ -1362,7 +1397,7 @@ def require_native_paint():
         transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
-        material_document_sampler, material_noise_kernel, material_ramp_kernel,
+        material_document_sampler, material_noise_kernel, material_ramp_kernel, material_color_mix_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,

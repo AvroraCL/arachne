@@ -254,6 +254,49 @@ with tempfile.TemporaryDirectory() as temp:
   assert.equal(result.status,0,result.stderr);
 });
 
+test('Rust graph mixing preserves each input’s precision and broadcasts strided channels',t=>{
+  const run=spawnSync(pythonExecutable(),['-B','-c',`
+import itertools
+import numpy as np
+from paint_kernel import material_color_mix_kernel
+
+mix=material_color_mix_kernel()
+if mix is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(871)
+def cells(dtype):
+    data=rng.uniform(-2,2,(1027,14)).astype(dtype)
+    data[0,:3]*=np.inf
+    data[1,:3]=np.nan
+    return data
+
+for left,right,weight in itertools.product((np.float32,np.float64),repeat=3):
+    a,b=cells(left),cells(right)
+    factors=rng.uniform(-.2,1.2,2054).astype(weight)[::2][::-1]
+    factors[:6]=[0,1,np.nan,-np.inf,np.inf,.37]
+    for x,y,z in (
+        (a[:,:3],b[::-1,2::-1],factors),
+        (a[7,:3],b[:,5:8],factors),
+        (a[::-1,:3],b[1:2,9:12],weight(.17)),
+        (a[7,:3],b[4,:3],weight(.1)),
+        (a[7,:3],b[4,:3],factors[:1]),
+        (a[:0,:3],b[4,:3],factors[:0]),
+        (np.broadcast_to(a[:,4:5],(len(a),3)),b[:,:3],factors),
+    ):
+        w=np.clip(z,0,1)
+        if np.ndim(w):w=w[:,None]
+        with np.errstate(invalid='ignore'):expected=x*(1-w)+y*w
+        actual=mix(x,y,z)
+        assert actual.dtype==expected.dtype
+        np.testing.assert_array_equal(actual,expected,err_msg=(left,right,weight,x.shape,y.shape))
+print('native')
+`],{cwd:new URL('../',import.meta.url),encoding:'utf8'});
+  assert.equal(run.status,0,run.stderr);
+  if(run.stdout.trim()==='unbuilt')t.skip('build the native paint kernel for graph color mixing checks');
+  else assert.equal(run.stdout.trim(),'native');
+});
+
 test('color ramp knots preserve old plans and interpolate linear light across every interval',()=>{
   const graph=defaultMaterialGraph(),ramp=makeNode('ramp',0,0,'ramp'),driver=makeNode('value',0,0,'driver');
   graph.nodes.push(ramp,driver);

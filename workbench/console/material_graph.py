@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 from image_color_spaces import convert_image, decode, gray16_to_working_bytes, profile_bytes, png_source_space
 from material_noise import uv_noise
-from paint_kernel import material_ramp_kernel
+from paint_kernel import material_color_mix_kernel, material_ramp_kernel
 
 
 def uv_wave(uv, scale, phase, pattern, profile):
@@ -119,7 +119,7 @@ class MaterialImages:
 
 class MaterialGraph:
     def __init__(self, plan, assets, image_cache=None):
-        self.plan, self.images, self.ramps = plan, {}, {}
+        self.plan, self.images, self.ramps, self.mix_colors = plan, {}, {}, {}
         if not plan:
             return
         cache = image_cache if image_cache is not None else MaterialImages(assets)
@@ -136,6 +136,10 @@ class MaterialGraph:
                 colors = [p['low'],*(stop['color'] for stop in stops),p['high']]
                 linear = decode(np.array([list(bytes.fromhex(c[1:])) for c in colors],dtype=np.float32)/255)
                 self.ramps[node['id']] = positions,linear
+            elif node['type'] == 'mix':
+                p = node['params']
+                colors = [list(bytes.fromhex(p[name][1:])) for name in ('a','b')]
+                self.mix_colors[node['id']] = decode(np.array(colors,dtype=np.float32)/255)
 
     def evaluate(self, paint, indices, width, height, uv=None):
         if not self.plan:
@@ -199,10 +203,16 @@ class MaterialGraph:
                 parts = np.broadcast_arrays(*(get(name,p[name]) for name in ('red', 'green', 'blue')))
                 out = dict(color=np.stack(parts,axis=-1))
             elif kind == 'mix':
-                factor = np.clip(get('factor', p['factor']), 0, 1)
-                if np.ndim(factor):
-                    factor = factor[:, None]
-                out = dict(color=get('a', rgb(p['a'])) * (1-factor) + get('b', rgb(p['b'])) * factor)
+                low,high = self.mix_colors[node['id']]
+                a,b,factor = get('a',low),get('b',high),get('factor',p['factor'])
+                native = material_color_mix_kernel()
+                value = native(a,b,factor) if native is not None else None
+                if value is None:
+                    factor = np.clip(factor,0,1)
+                    if np.ndim(factor):
+                        factor = factor[:,None]
+                    value = a*(1-factor)+b*factor
+                out = dict(color=value)
             elif kind == 'math':
                 a, b = get('a', p['a']), get('b', p['b'])
                 operation = p['operation']

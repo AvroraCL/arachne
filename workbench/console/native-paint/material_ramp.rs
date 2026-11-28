@@ -1,8 +1,20 @@
-//! Evaluate linear-light color ramps for material graph tiles.
+//! Evaluate linear-light color nodes for material graph tiles.
 
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
+
+macro_rules! mix_rgb {
+    ($name:ident, $kind:ty) => {
+        fn $name(a: [$kind; 3], b: [$kind; 3], factor: $kind) -> [$kind; 3] {
+            let inverse = 1.0 - factor;
+            std::array::from_fn(|c| a[c] * inverse + b[c] * factor)
+        }
+    };
+}
+
+mix_rgb!(mix_rgb32, f32);
+mix_rgb!(mix_rgb64, f64);
 
 fn multi_stop<F: Copy + Into<f64>, const FUSED: bool>(
     factors: &[F], output: &mut [MaybeUninit<[f64; 3]>],
@@ -55,16 +67,13 @@ pub unsafe extern "C" fn arachne_material_ramp_v1(
     fused: bool,
 ) {
     macro_rules! blend {
-        ($kind:ty) => {{
+        ($kind:ty, $mix:ident) => {{
             let factors = unsafe { from_raw_parts(factors.cast::<$kind>(), count) };
             if stops.is_null() {
                 let [low, high] = unsafe { *colors.cast::<[[f32; 3]; 2]>() };
                 let output = unsafe { from_raw_parts_mut(output.cast::<MaybeUninit<[$kind; 3]>>(), count) };
                 for (&factor, destination) in factors.iter().zip(output) {
-                    let factor = factor.clamp(0.0, 1.0);
-                    destination.write(std::array::from_fn(|c| {
-                        <$kind>::from(low[c]) * (1.0 - factor) + <$kind>::from(high[c]) * factor
-                    }));
+                    destination.write($mix(low.map(<$kind>::from), high.map(<$kind>::from), factor.clamp(0.0, 1.0)));
                 }
             } else {
                 let (stops, colors, output) = unsafe {
@@ -80,8 +89,75 @@ pub unsafe extern "C" fn arachne_material_ramp_v1(
         }};
     }
     if factors_f64 {
-        blend!(f64);
+        blend!(f64, mix_rgb64);
     } else {
-        blend!(f32);
+        blend!(f32, mix_rgb32);
+    }
+}
+
+#[repr(C)]
+pub struct MixSamples {
+    samples: *const u8,
+    row_stride: isize,
+    channel_stride: isize,
+    wide: bool,
+}
+
+impl MixSamples {
+    unsafe fn sample<T: Copy>(&self, row: usize, channel: usize) -> T {
+        let offset = row as isize * self.row_stride + channel as isize * self.channel_stride;
+        unsafe { *self.samples.offset(offset).cast::<T>() }
+    }
+
+    unsafe fn rgb<T: Copy>(&self, row: usize) -> [T; 3] {
+        std::array::from_fn(|c| unsafe { self.sample(row, c) })
+    }
+
+    unsafe fn weighted(&self, row: usize, weight: f64, factor_wide: bool) -> [f64; 3] {
+        if self.wide {
+            unsafe { self.rgb::<f64>(row) }.map(|c| c * weight)
+        } else {
+            let pixel = unsafe { self.rgb::<f32>(row) };
+            if factor_wide {
+                pixel.map(|c| f64::from(c) * weight)
+            } else {
+                // A f32 color and a f32 factor round before adding a
+                // second color, even when the final output is f64.
+                pixel.map(|c| f64::from(c * weight as f32))
+            }
+        }
+    }
+}
+
+/// Mix two RGB inputs, each constant or sampled, with clamped factors.
+/// # Safety
+/// Inputs are descriptors for colors A and B and the scalar factor. Each
+/// sampled element is aligned and initialized at the given byte stride;
+/// broadcast inputs use a zero row stride. Output has count RGB pixels,
+/// using f64 when any input is f64. There is no input/output overlap.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_mix_material_colors_v1(
+    inputs: *const [MixSamples; 3], count: usize, output: *mut c_void,
+) {
+    let [a, b, factor] = unsafe { &*inputs };
+    if !a.wide && !b.wide && !factor.wide {
+        let output = unsafe { from_raw_parts_mut(output.cast::<MaybeUninit<[f32; 3]>>(), count) };
+        for (row, destination) in output.iter_mut().enumerate() {
+            let weight = unsafe { factor.sample::<f32>(row, 0) }.clamp(0.0, 1.0);
+            destination.write(mix_rgb32(unsafe { a.rgb(row) }, unsafe { b.rgb(row) }, weight));
+        }
+    } else {
+        let output = unsafe { from_raw_parts_mut(output.cast::<MaybeUninit<[f64; 3]>>(), count) };
+        for (row, destination) in output.iter_mut().enumerate() {
+            let (left, right) = if factor.wide {
+                let weight = unsafe { factor.sample::<f64>(row, 0) }.clamp(0.0, 1.0);
+                (1.0 - weight, weight)
+            } else {
+                let weight = unsafe { factor.sample::<f32>(row, 0) }.clamp(0.0, 1.0);
+                (f64::from(1.0 - weight), f64::from(weight))
+            };
+            let (lo, hi) = unsafe { (a.weighted(row, left, factor.wide), b.weighted(row, right, factor.wide)) };
+            destination.write(std::array::from_fn(|c| lo[c] + hi[c]));
+        }
     }
 }
