@@ -1,5 +1,5 @@
 """Evaluate the validated PBR instruction plan in bounded-size linear-light tiles."""
-from paint_channels import CHANNELS, DEFAULTS, RGB, SRGB, sample_texture
+from paint_channels import CHANNELS, DEFAULTS, channel_value, sample_texture
 from collections import OrderedDict
 from contextlib import ExitStack
 import mmap
@@ -10,6 +10,11 @@ from PIL import Image
 from image_color_spaces import convert_image, decode, gray16_to_working_bytes, profile_bytes, png_source_space
 from material_noise import uv_noise
 from paint_kernel import material_color_mix_kernel, material_math_kernel, material_ramp_kernel, material_wave_kernel
+from paint_kernel import material_surface_kernel, material_texel_uvs_kernel
+
+
+def rgb(text):
+    return decode(np.array(list(bytes.fromhex(text[1:])), dtype=np.float32) / 255)
 
 
 def uv_wave(uv, scale, phase, pattern, profile):
@@ -149,13 +154,14 @@ class MaterialGraph:
     def evaluate(self, paint, indices, width, height, uv=None):
         if not self.plan:
             return paint
-        if uv is None:
-            uv = np.stack(((indices % width + .5) / width, (indices // width + .5) / height), axis=-1)
         values = {}
-        def rgb(text):
-            return decode(np.array(list(bytes.fromhex(text[1:])), dtype=np.float32) / 255)
         for node in self.plan['nodes']:
             p, kind, links = node['params'], node['type'], node['inputs']
+            if uv is None and kind in ('uv','mapping','wave','noise','image'):
+                native = material_texel_uvs_kernel()
+                uv = native(indices,width,height) if native is not None else None
+                if uv is None:
+                    uv = np.stack(((indices % width + .5) / width, (indices // width + .5) / height), axis=-1)
             def get(key, fallback):
                 link = links.get(key)
                 return values[link['node']][link['port']] if link else fallback
@@ -245,16 +251,29 @@ class MaterialGraph:
                         value = colors[0]*(1-factor)+colors[1]*factor
                 out = dict(color=value)
             elif kind == 'pbr':
-                surface = np.empty_like(paint)
+                # The typed surface socket can only reach the output (possibly
+                # through reroutes). Keep input views until final packing.
+                channels = []
                 for name,part in CHANNELS.items():
-                    if (part.stop if isinstance(part,slice) else part+1)>paint.shape[1]:continue
-                    value=p.get(name,DEFAULTS[name])
-                    if name in RGB:
-                        value=rgb(value) if name in SRGB else np.array(list(bytes.fromhex(value[1:])),dtype=np.float32)/255
-                    surface[:,part]=get(name,value)
-                out = dict(surface=surface)
+                    if (part.stop if isinstance(part,slice) else part+1)>paint.shape[1]:
+                        continue
+                    value = get(name,None)
+                    if value is None:
+                        value = channel_value(name,p.get(name,DEFAULTS[name]),rgb)
+                    channels.append((part,value))
+                out = dict(surface=tuple(channels))
             elif kind == 'output':
-                return np.clip(np.nan_to_num(get('surface', paint)), 0, 1)
+                surface = get('surface',paint)
+                if isinstance(surface,tuple):
+                    native = material_surface_kernel()
+                    packed = native(paint,surface) if native is not None else None
+                    if packed is not None:
+                        return packed
+                    packed = np.empty_like(paint)
+                    for part,value in surface:
+                        packed[:,part] = value
+                    surface = packed
+                return np.clip(np.nan_to_num(surface),0,1)
             values[node['id']] = out
         raise ValueError('节点材质缺少输出')
 

@@ -254,6 +254,51 @@ with tempfile.TemporaryDirectory() as temp:
   assert.equal(result.status,0,result.stderr);
 });
 
+test('native PBR output preserves authored and connected channels, and rectangular texel UVs',t=>{
+  const graph=defaultMaterialGraph(),route=makeNode('reroute',0,0,'surface-route');
+  graph.nodes.push(route);
+  graph.links=graph.links.filter(link=>!['height','emission','surface'].includes(link.to.port));
+  graph.links.push({from:{node:'pbr',port:'surface'},to:{node:route.id,port:'input'}},
+    {from:{node:route.id,port:'output'},to:{node:'output',port:'surface'}});
+  graph.nodes.find(node=>node.id==='pbr').params.emission='#20b68a';
+  const run=spawnSync(pythonExecutable(),['-B','-c',`
+import json,sys
+from unittest.mock import patch
+import numpy as np
+from material_graph import MaterialGraph
+from paint_kernel import material_surface_kernel,material_texel_uvs_kernel
+
+uvs=material_texel_uvs_kernel()
+if uvs is None or material_surface_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(109)
+ids=np.r_[np.array([-7,-1,0,6,7,8]),rng.integers(0,91,123)][::-2]
+for width,height in ((7,13),(4,17),(1,9)):
+    expected=np.column_stack(((ids%width+.5)/width,(ids//width+.5)/height))
+    np.testing.assert_array_equal(uvs(ids,width,height),expected)
+
+graph=MaterialGraph(json.load(sys.stdin),{})
+for dtype in (np.float32,np.float64):
+    for stride in (5,14):
+        paint=rng.uniform(-.2,1.2,(len(ids)*2,stride*2)).astype(dtype)[::-2,::2]
+        paint[0,:5]=[np.nan,np.inf,-np.inf,-0.0,0.0]
+        for source in (paint,paint[:0]):
+            args=source,ids[:len(source)],7,13
+            actual=graph.evaluate(*args)
+            with patch('material_graph.material_surface_kernel',return_value=None):
+                reference=graph.evaluate(*args)
+            np.testing.assert_array_equal(actual,reference)
+            np.testing.assert_array_equal(np.signbit(actual),np.signbit(reference))
+            assert actual.dtype==dtype
+        assert np.isnan(paint[0,0]) and np.isposinf(paint[0,1]) and np.isneginf(paint[0,2])
+print('native')
+`],{cwd:new URL('../',import.meta.url),input:JSON.stringify(compileMaterialGraph(graph)),encoding:'utf8'});
+  assert.equal(run.status,0,run.stderr);
+  if(run.stdout.trim()==='unbuilt')t.skip('build the native paint kernel for material output checks');
+  else assert.equal(run.stdout.trim(),'native');
+});
+
 test('Rust graph math preserves NumPy promotion, signed zero and guarded division',t=>{
   const run=spawnSync(pythonExecutable(),['-B','-c',`
 import itertools

@@ -833,6 +833,77 @@ def graph_samples_type():
 
 
 @lru_cache(maxsize=1)
+def material_texel_uvs_kernel():
+    from ctypes import c_int64, c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_texel_uvs_v1',None)
+    if solve is None:
+        return None
+    indices = np.ctypeslib.ndpointer(dtype=np.int64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float64,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [indices,c_size_t,c_int64,c_int64,output]
+    solve.restype = None
+
+    def uvs(ids,width,height):
+        if ids.dtype!=np.int64 or ids.ndim!=1 or width<=0 or height<=0:
+            return None
+        ids = np.require(ids,requirements=('C','A'))
+        result = np.empty((len(ids),2),np.float64)
+        solve(ids,len(ids),width,height,result)
+        return result
+
+    return uvs
+
+
+@lru_cache(maxsize=1)
+def material_surface_kernel():
+    from ctypes import POINTER, Structure, c_bool, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_surface_v1',None)
+    if solve is None:
+        return None
+    samples = graph_samples_type()
+
+    class Input(Structure):
+        _fields_ = [('samples',samples),('components',c_size_t)]
+
+    solve.argtypes = [POINTER(Input),c_size_t,c_size_t,c_size_t,c_void_p,c_bool]
+    solve.restype = None
+    kinds = {np.dtype(dtype):i for i,dtype in enumerate((np.float32,np.float64,np.int64))}
+
+    def pack(paint,values):
+        if paint.ndim!=2 or paint.dtype not in (np.float32,np.float64):
+            return None
+        count,width = paint.shape
+        views = []
+        inputs = []
+        for part,value in values:
+            value = np.asarray(value)
+            shape = (count,part.stop-part.start) if isinstance(part,slice) else (count,)
+            if value.dtype not in kinds or not value.flags.aligned:
+                return None
+            if value.shape==shape:
+                row_stride = value.strides[0]
+            elif value.shape==shape[1:]:
+                row_stride = 0
+            else:
+                return None
+            views.append(value)
+            components = shape[1] if len(shape)==2 else 1
+            inputs.append(Input(samples(value.ctypes.data,row_stride,
+                                        value.strides[-1] if components>1 else 0,kinds[value.dtype]),components))
+        if sum(i.components for i in inputs)!=width or width==0:
+            return None
+        result = np.empty((count,width),paint.dtype)
+        solve((Input*len(inputs))(*inputs),len(inputs),count,width,result.ctypes.data,paint.itemsize==8)
+        return result
+
+    return pack
+
+
+@lru_cache(maxsize=1)
 def material_math_kernel():
     from ctypes import POINTER, c_bool, c_size_t, c_uint8, c_void_p
     import numpy as np
@@ -1477,7 +1548,7 @@ def require_native_paint():
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
         material_document_sampler, material_noise_kernel, material_wave_kernel, material_ramp_kernel,
-        material_color_mix_kernel, material_math_kernel,
+        material_color_mix_kernel, material_math_kernel, material_texel_uvs_kernel, material_surface_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,
