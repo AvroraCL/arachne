@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, paint_selection_sampling_kernel,
-                          pixel_lower_bounds_kernel, pixel_union_kernel)
+                          pixel_lower_bounds_kernel, pixel_union_kernel, projector_visibility_kernel)
 from PIL import Image, ImageFilter
 
 
@@ -194,6 +194,11 @@ def projector_visibility(triangles, coords):
     Partition the projector plane into bins to find possible occluders.
     Barycentric tests use the sample ray, not the center of the bin.
     """
+    native = projector_visibility_kernel()
+    if native is not None:
+        visible = native(triangles, coords)
+        if visible is not None:
+            return visible
     bins = 64 if len(coords)>500000 else 32
     low = np.maximum(np.floor((triangles[:,:,:2].min(axis=1)+.5)*bins).astype(int),0)
     high = np.minimum(np.floor((triangles[:,:,:2].max(axis=1)+.5)*bins).astype(int),bins-1)

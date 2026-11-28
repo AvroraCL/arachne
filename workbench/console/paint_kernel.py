@@ -1348,6 +1348,33 @@ def material_mask_tile_kernels():
 
 
 @lru_cache(maxsize=1)
+def projector_visibility_kernel():
+    from ctypes import c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_projector_visibility_v1', None)
+    if solve is None:
+        return None
+    triangles = np.ctypeslib.ndpointer(dtype=np.float32, ndim=3, flags=('C_CONTIGUOUS','ALIGNED'))
+    points = np.ctypeslib.ndpointer(dtype=np.float32, ndim=2, flags=('C_CONTIGUOUS','ALIGNED'))
+    flags = np.ctypeslib.ndpointer(dtype=np.bool_, ndim=1, flags=('C_CONTIGUOUS','WRITEABLE'))
+    solve.argtypes = [triangles, c_size_t, points, c_size_t, flags]
+    solve.restype = None
+
+    def visibility(triangles, points):
+        if (triangles.shape[1:] != (3, 3) or points.shape[1:] != (3,)
+                or triangles.dtype != np.float32 or points.dtype != np.float32):
+            return None
+        triangles = np.require(triangles, requirements=('C','A'))
+        points = np.require(points, requirements=('C','A'))
+        visible = np.empty(len(points), dtype=np.bool_)
+        solve(triangles, len(triangles), points, len(points), visible)
+        return visible
+
+    return visibility
+
+
+@lru_cache(maxsize=1)
 def material_mask_blend_kernel():
     from ctypes import POINTER, byref, c_bool, c_double, c_size_t, c_uint8, c_void_p
     import numpy as np
@@ -2038,7 +2065,7 @@ def require_native_paint():
         material_color_mix_kernel, material_combine_rgb_kernel, material_math_kernel,
         material_texel_uvs_kernel, material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel,
         material_uv_mapping_kernel,
-        material_surface_kernel,
+        material_surface_kernel, projector_visibility_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, material_stroke_samples_kernel, paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,

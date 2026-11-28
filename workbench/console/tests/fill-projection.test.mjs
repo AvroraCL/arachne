@@ -2,6 +2,42 @@ import test from 'node:test';
 import {execFileSync} from 'node:child_process';
 import {pythonExecutable} from '../python-runtime.mjs';
 
+test('Rust orthographic decals respect front faces, shared edges and the depth tolerance',t=>{
+  const result=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from paint_kernel import projector_visibility_kernel
+from paint_surface import projector_visibility
+
+native=projector_visibility_kernel()
+if native is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+front=np.array([[0.,0.,0.],[.4375,0.,0.],[0.,.4375,0.]],dtype=np.float32)
+behind=np.nextafter(np.float32(-.0002),np.float32(-1))
+points=np.array([
+    [.125,.125,0.],[.125,.125,-.0002],[.125,.125,behind],
+    [.125,.125,-1.],[.375,.375,-1.],[0.,.25,-1.],[.5,.5,-1.]
+],dtype=np.float32)
+np.testing.assert_array_equal(native(front[None],points),[True,True,False,False,True,False,True])
+
+rng=np.random.default_rng(392)
+triangles=rng.uniform(-.58,.58,(78,1,3)).astype(np.float32)+rng.uniform(-.09,.09,(78,3,3)).astype(np.float32)
+triangles=np.concatenate((triangles,front[None],front[::-1][None],np.tile(front[0],(1,3,1)),(front+[2,0,0])[None])).astype(np.float32)
+queries=rng.uniform(-.5,.5,(500001,3)).astype(np.float32)
+queries[:len(points)]=points
+for faces,samples in ((triangles[::-1],queries[:9001][::-1]),(triangles,queries),(triangles[:0],queries[:2]),
+                      (triangles,queries[:0])):
+    with patch('paint_surface.projector_visibility_kernel',return_value=None):
+        reference=projector_visibility(faces,samples)
+    np.testing.assert_array_equal(projector_visibility(faces,samples),reference)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+  if(result==='unbuilt')t.skip('build the native paint kernel for decal visibility checks');
+  else if(result!=='native')throw Error(result);
+});
+
 test('Rust layer UVs preserve atlas conventions, mirrored decals and rotated tangent normals',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
