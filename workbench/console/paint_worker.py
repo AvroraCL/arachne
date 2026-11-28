@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image
 
 from paint_surface import Surface, registered_surface
-from paint_kernel import material_document_sampler, material_mix_kernel, material_preview_kernel
+from paint_kernel import material_document_sampler, material_mask_blend_kernel, material_mix_kernel, material_preview_kernel
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
 from paint_mask_generators import preview_generator, smooth
 from material_graph import MaterialGraph, MaterialImages, PreviewImages
@@ -271,10 +271,11 @@ def mask_effects(coverage, effects, generated, surface, ids, read_anchor=None):
     if not len(selected):
         return np.zeros_like(coverage) if generated else coverage
     previous = coverage[eligible]
+    native = material_mask_blend_kernel()
     for effect in effects:
         kind = effect['kind']
         if kind=='invert':
-            value = 1-previous
+            value = None
         elif kind=='anchor':
             value = read_anchor(effect, selected)
         elif kind=='levels':
@@ -292,8 +293,12 @@ def mask_effects(coverage, effects, generated, surface, ids, read_anchor=None):
             if effect['axis'].startswith('-'):
                 value = 1-value
             value = smooth((value-effect['center'])/effect['feather']+.5)
-        value = blend_mask_value(previous, value, effect.get('blend'))
-        previous = previous*(1-effect['opacity'])+value*effect['opacity']
+        mode, opacity = effect.get('blend'), effect['opacity']
+        combined = native(previous,value,mode,opacity) if native is not None else None
+        if combined is None:
+            value = blend_mask_value(previous,1-previous if kind=='invert' else value,mode)
+            combined = previous*(1-opacity)+value*opacity
+        previous = combined
     coverage[eligible] = previous
     if generated:
         coverage[~eligible] = 0

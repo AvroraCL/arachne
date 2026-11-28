@@ -1148,6 +1148,49 @@ def surface_mask_noise_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_mask_blend_kernel():
+    from ctypes import POINTER, byref, c_bool, c_double, c_size_t, c_uint8, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_mask_blend_v1',None)
+    if solve is None:
+        return None
+    samples = graph_samples_type()
+    solve.argtypes = [POINTER(samples),POINTER(samples),c_size_t,c_double,c_bool,c_uint8,c_void_p]
+    solve.restype = c_bool
+    modes = {mode:i for i,mode in enumerate(('replace','multiply','add','subtract','max','min'))}
+
+    def blend(previous,value,mode,opacity):
+        if previous.dtype not in (np.float32,np.float64) or previous.ndim!=1 or not previous.flags.aligned:
+            return None
+        if type(opacity) not in (int,float):
+            return None
+        mode = modes.get(mode,0)
+        before = samples(previous.ctypes.data,previous.strides[0],0,previous.itemsize==8)
+        other = None
+        dtype = previous.dtype
+        preweighted = False
+        if value is not None:
+            if type(value) in (int,float):
+                preweighted = mode==0
+                value = np.asarray(value*opacity if preweighted else value,dtype=previous.dtype)
+            else:
+                value = np.asarray(value)
+            if (value.dtype not in (np.float32,np.float64) or value.ndim>1 or not value.flags.aligned
+                    or value.size not in (1,len(previous))):
+                return None
+            other = samples(value.ctypes.data,value.strides[0] if value.ndim and value.size!=1 else 0,
+                            0,value.itemsize==8)
+            dtype = np.result_type(previous,value)
+        result = np.empty(len(previous),dtype)
+        if solve(byref(before),None if other is None else byref(other),len(previous),opacity,
+                 preweighted,mode,result.ctypes.data):
+            return result
+
+    return blend
+
+
+@lru_cache(maxsize=1)
 def material_crease_angles_kernel():
     from ctypes import c_bool, c_float, c_size_t
     import numpy as np
@@ -1726,7 +1769,7 @@ def require_native_paint():
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
         material_graph_texture_kernel,
         material_document_sampler, material_noise_kernel, surface_mask_noise_kernel,
-        material_crease_angles_kernel, material_edge_wear_kernel,
+        material_mask_blend_kernel, material_crease_angles_kernel, material_edge_wear_kernel,
         material_wave_kernel, material_ramp_kernel,
         material_color_mix_kernel, material_combine_rgb_kernel, material_math_kernel,
         material_texel_uvs_kernel, material_uv_mapping_kernel,

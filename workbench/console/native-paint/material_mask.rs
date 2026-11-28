@@ -11,6 +11,108 @@ fn smooth(value: f32) -> f32 {
     value * value * (3.0 - 2.0 * value)
 }
 
+const REPLACE: u8 = 0;
+const MULTIPLY: u8 = 1;
+const ADD: u8 = 2;
+const SUBTRACT: u8 = 3;
+const MAXIMUM: u8 = 4;
+const MINIMUM: u8 = 5;
+
+macro_rules! mask_blend {
+    ($name:ident, $kind:ty) => {
+        fn $name<const MODE: u8>(a: $kind, b: $kind) -> Option<$kind> {
+            if matches!(MODE, MAXIMUM | MINIMUM) && a == 0.0 && b == 0.0
+                && a.is_sign_negative() != b.is_sign_negative()
+            {
+                // The NumPy scalar and SIMD paths can select different zero signs.
+                return None;
+            }
+            Some(match MODE {
+                REPLACE => b,
+                MULTIPLY => a * b,
+                ADD => {
+                    let sum = a + b;
+                    if sum > 1.0 { 1.0 } else { sum }
+                }
+                SUBTRACT => {
+                    let difference = a - b;
+                    if difference == 0.0 && difference.is_sign_negative() {
+                        return None;
+                    }
+                    if difference < 0.0 { 0.0 } else { difference }
+                }
+                MAXIMUM => if a.is_nan() || a > b { a } else { b },
+                MINIMUM => if a.is_nan() || a < b { a } else { b },
+                _ => unreachable!(),
+            })
+        }
+    };
+}
+
+mask_blend!(blend_f32, f32);
+mask_blend!(blend_f64, f64);
+
+unsafe fn compose_mask<const MODE: u8>(
+    previous: &GraphSamples, value: Option<&GraphSamples>, count: usize,
+    opacity: f64, preweighted: bool, output: *mut c_void,
+) -> bool {
+    let inverse = 1.0 - opacity;
+    let amount = if preweighted { 1.0 } else { opacity };
+    let previous_wide = previous.kind == 1;
+    let value_wide = value.is_some_and(|value| value.kind == 1);
+    if !previous_wide && !value_wide {
+        let (inverse, amount) = (inverse as f32, amount as f32);
+        let output = unsafe { from_raw_parts_mut(output.cast::<MaybeUninit<f32>>(), count) };
+        for (row, result) in output.iter_mut().enumerate() {
+            let a = unsafe { previous.sample::<f32>(row, 0) };
+            let b = value.map_or_else(|| 1.0 - a, |value| unsafe { value.sample::<f32>(row, 0) });
+            let Some(blended) = blend_f32::<MODE>(a, b) else { return false };
+            result.write(a * inverse + blended * amount);
+        }
+    } else {
+        let output = unsafe { from_raw_parts_mut(output.cast::<MaybeUninit<f64>>(), count) };
+        for (row, result) in output.iter_mut().enumerate() {
+            let a = unsafe { previous.scalar_f64(row) };
+            let b = value.map_or_else(|| 1.0 - a, |value| unsafe { value.scalar_f64(row) });
+            let Some(blended) = blend_f64::<MODE>(a, b) else { return false };
+            // Preserve each NumPy product's precision before the final addition.
+            let left = if previous_wide { a * inverse } else { f64::from(a as f32 * inverse as f32) };
+            let right = if MODE == REPLACE && !value_wide && value.is_some() {
+                f64::from(blended as f32 * amount as f32)
+            } else {
+                blended * amount
+            };
+            result.write(left + right);
+        }
+    }
+    true
+}
+
+/// Combine one effect with the current tile. A null value denotes inversion.
+///
+/// # Safety
+/// Inputs describe aligned f32/f64 scalars or strided arrays. Output has count
+/// disjoint slots in the widest input precision. Mode is in [0, 5].
+#[no_mangle]
+pub unsafe extern "C" fn arachne_material_mask_blend_v1(
+    previous: &GraphSamples, value: *const GraphSamples, count: usize,
+    opacity: f64, preweighted: bool, mode: u8, output: *mut c_void,
+) -> bool {
+    let value = unsafe { value.as_ref() };
+    macro_rules! compose {
+        ($mode:ident) => { unsafe { compose_mask::<$mode>(previous, value, count, opacity, preweighted, output) } };
+    }
+    match mode {
+        REPLACE => compose!(REPLACE),
+        MULTIPLY => compose!(MULTIPLY),
+        ADD => compose!(ADD),
+        SUBTRACT => compose!(SUBTRACT),
+        MAXIMUM => compose!(MAXIMUM),
+        MINIMUM => compose!(MINIMUM),
+        _ => unreachable!(),
+    }
+}
+
 fn hash_cell(x: u32, y: u32, z: u32, seed: u32) -> f32 {
     let hash = x.wrapping_mul(374761393)
         ^ y.wrapping_mul(668265263)
