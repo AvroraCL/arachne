@@ -3,6 +3,7 @@
 use crate::pixel_index::lower_bound;
 use crate::sampling::sample_transparent;
 use crate::uv_selection::UvMask;
+use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -12,39 +13,46 @@ use std::slice::{from_raw_parts, from_raw_parts_mut};
 /// `affected` has source_len sorted unique IDs. Alpha and premultiplied
 /// values hold source_len pixels each. Targets, opacity and color hold
 /// count entries, with each target unique within the batch. Outputs may
-/// not alias any other buffer. RGB arrays contain three floats per pixel.
+/// not alias any other buffer. Color contains three f64 or f32 components
+/// per pixel depending on wide. The destination channels are always f32.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_apply_clone_batch_v1(
+pub unsafe extern "C" fn arachne_apply_clone_batch_v2(
     affected: *const i32, alpha: *mut f32, premult: *mut [f32; 3], source_len: usize,
-    targets: *const i32, opacity: *const f32, color: *const [f32; 3], count: usize,
-    preserve_alpha: bool,
+    targets: *const i32, opacity: *const f32, color: *const c_void, count: usize,
+    preserve_alpha: bool, wide: bool,
 ) {
-    let (affected, alpha, premult, targets, opacity, color) = unsafe {
+    let (affected, alpha, premult, targets, opacity) = unsafe {
         (from_raw_parts(affected, source_len), from_raw_parts_mut(alpha, source_len),
          from_raw_parts_mut(premult, source_len), from_raw_parts(targets, count),
-         from_raw_parts(opacity, count), from_raw_parts(color, count))
+         from_raw_parts(opacity, count))
     };
-    let mut cursor = 0;
-    for ((&id, &opacity), &color) in targets.iter().zip(opacity).zip(color) {
-        cursor = lower_bound(affected, id, cursor);
-        if affected.get(cursor) != Some(&id) {
-            continue;
-        }
-        let rest = 1.0 - opacity;
-        let scale = if preserve_alpha { alpha[cursor] } else { 1.0 };
-        for (part, src) in premult[cursor].iter_mut().zip(color) {
-            *part = *part * rest + src * scale;
-        }
-        if !preserve_alpha {
-            alpha[cursor] = alpha[cursor] * rest + opacity;
-        }
+    macro_rules! apply {
+        ($float:ty) => {{
+            let colors = unsafe { from_raw_parts(color.cast::<[$float; 3]>(), count) };
+            let mut cursor = 0;
+            for ((&id, &opacity), &color) in targets.iter().zip(opacity).zip(colors) {
+                cursor = lower_bound(affected, id, cursor);
+                if affected.get(cursor) != Some(&id) {
+                    continue;
+                }
+                let rest = 1.0 - opacity;
+                let scale = if preserve_alpha { alpha[cursor] } else { 1.0 };
+                for (part, src) in premult[cursor].iter_mut().zip(color) {
+                    *part = ((*part * rest) as $float + src * scale as $float) as f32;
+                }
+                if !preserve_alpha {
+                    alpha[cursor] = alpha[cursor] * rest + opacity;
+                }
+            }
+        }};
     }
+    if wide { apply!(f64) } else { apply!(f32) }
 }
 
 #[repr(C)]
 pub struct PaintFrame {
-    width: usize,
-    height: usize,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
     raster_width: usize,
     raster_height: usize,
     left: usize,
@@ -232,7 +240,41 @@ pub unsafe extern "C" fn arachne_sample_paint_selection_v1(
 pub struct CloneSamples {
     texels: *mut MaybeUninit<i32>,
     alpha: *mut MaybeUninit<f32>,
-    color: *mut MaybeUninit<[f32; 3]>,
+    color: *mut c_void,
+}
+
+/// # Safety
+/// Source targets, weights and destination buffers have count entries;
+/// output color elements contain three values of T.
+pub(crate) unsafe fn stage_samples<T>(
+    frame: &PaintFrame,
+    targets: *const i32,
+    coverage: *const f32,
+    count: usize,
+    output: &CloneSamples,
+    mut sample: impl FnMut(f64, f64, f32) -> Option<(f32, [T; 3])>,
+) -> usize {
+    let (targets, coverage, out_texels, out_alpha, out_color) = unsafe {
+        (from_raw_parts(targets, count), from_raw_parts(coverage, count),
+         from_raw_parts_mut(output.texels, count), from_raw_parts_mut(output.alpha, count),
+         from_raw_parts_mut(output.color.cast::<MaybeUninit<[T; 3]>>(), count))
+    };
+    let mut used = 0;
+    for (&id, &weight) in targets.iter().zip(coverage) {
+        let i = id as usize;
+        let (u, v) = frame.uv(i % frame.width, i / frame.width);
+        if let Some((alpha, color)) = sample(u, v, weight) {
+            out_texels[used].write(id);
+            out_alpha[used].write(alpha);
+            out_color[used].write(color);
+            used += 1;
+        }
+    }
+    used
+}
+
+fn weight_clone([r, g, b, alpha]: [f32; 4], weight: f32) -> Option<(f32, [f32; 3])> {
+    (alpha > 0.0).then(|| (alpha * weight, [r * weight, g * weight, b * weight]))
 }
 
 /// Stage the entire clone stroke against a single unchanged source.
@@ -257,41 +299,23 @@ pub unsafe extern "C" fn arachne_stage_clone_v1(
     source_len: usize,
     output: &CloneSamples,
 ) -> usize {
-    let (targets, coverage, out_texels, out_alpha, out_color) = unsafe {
-        (from_raw_parts(targets, count), from_raw_parts(coverage, count),
-         from_raw_parts_mut(output.texels, count), from_raw_parts_mut(output.alpha, count),
-         from_raw_parts_mut(output.color, count))
-    };
-    let mut stage = |sample: &mut dyn FnMut(f64, f64) -> [f32; 4]| {
-        let mut used = 0;
-        for (&id, &weight) in targets.iter().zip(coverage) {
-            let id = id as usize;
-            let (u, v) = frame.uv(id % frame.width, id / frame.width);
-            let [r, g, b, alpha] = sample(u + offset[0], v + offset[1]);
-            if alpha > 0.0 {
-                out_texels[used].write(id as i32);
-                out_alpha[used].write(alpha * weight);
-                out_color[used].write([r * weight, g * weight, b * weight]);
-                used += 1;
-            }
-        }
-        used
-    };
     if !frozen.is_null() {
         let pixels = unsafe { from_raw_parts(frozen, frame.width * frame.height) };
         let (w, h) = (frame.width, frame.height);
-        return stage(&mut |u, v| sample_transparent(
-            u * w as f64 - 0.5, (1.0 - v) * h as f64 - 0.5, w, h,
-            |row, col| pixels[row * w + col],
-        ));
+        return unsafe { stage_samples(frame, targets, coverage, count, output, |u, v, weight| {
+            let (u, v) = (u + offset[0], v + offset[1]);
+            let rgba = sample_transparent(u * w as f64 - 0.5, (1.0 - v) * h as f64 - 0.5, w, h,
+                |row, col| pixels[row * w + col]);
+            weight_clone(rgba, weight)
+        }) };
     }
     let (texels, alpha, color) = unsafe {
         (from_raw_parts(texels, source_len), from_raw_parts(alpha, source_len), from_raw_parts(color, source_len))
     };
     let selection = Selection { frame, texels, selected: Membership::PositiveAlpha(alpha), coverage: None };
     let mut cursors = [[0; 2]; 2];
-    stage(&mut |u, v| {
-        let (taps, count) = selection.bilinear(u, v, &mut cursors);
+    unsafe { stage_samples(frame, targets, coverage, count, output, |u, v, coverage| {
+        let (taps, count) = selection.bilinear(u + offset[0], v + offset[1], &mut cursors);
         let mut rgba = [0.0; 4];
         for &(i, weight) in &taps[..count] {
             for (part, value) in rgba[..3].iter_mut().zip(color[i]) {
@@ -299,8 +323,8 @@ pub unsafe extern "C" fn arachne_stage_clone_v1(
             }
             rgba[3] += alpha[i] * weight;
         }
-        rgba
-    })
+        weight_clone(rgba, coverage)
+    }) }
 }
 
 #[repr(C)]

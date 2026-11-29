@@ -2955,6 +2955,66 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native repair stages healing and spot strokes with exact coverage and alpha lock',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from image_documents import ImageSurface
+from image_raster_tools import clone_layer
+from paint_kernel import clone_writeback_kernel,repair_staging_kernel
+
+if repair_staging_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+side=121
+rng=np.random.default_rng(7891)
+source=rng.integers(0,256,(side,side,4),dtype=np.uint8)
+source[:16,:,3]=0
+source[26:34,:,3]=np.arange(8,dtype=np.uint8)[:,None]*17
+table=(np.arange(256,dtype=np.float32)/255)**2.2
+backdrop=np.roll(source,6,axis=1).copy()
+y,x=np.indices((side,side))
+interior=(x-60)**2+(y-60)**2<11**2
+transparent_ring=backdrop.copy()
+transparent_ring[~interior,3]=0
+targets=np.flatnonzero(((x-59)**2+(y-58)**2<22**2)&(x>43)).astype(np.int32)
+footprint=np.flatnonzero((x-59)**2+(y-58)**2<22**2).astype(np.int32)
+coverage=np.linspace(.03,.81,len(targets),dtype=np.float32)
+ids=targets[targets%7<4]
+alpha=np.linspace(.1,.87,len(ids),dtype=np.float32)
+rgb=alpha[:,None]*rng.random((len(ids),3),dtype=np.float32)
+surface=ImageSurface(side)
+surface.stroke=lambda stroke:(targets,coverage) if 'coverage' in stroke else (footprint,None)
+current_write=clone_writeback_kernel()
+stamps=[[.495+i*.00003,.501-i*.00002] for i in range(257)]
+
+for kind,base,precision in (('heal',backdrop,np.float32),('heal',transparent_ring,np.float64),('spot',backdrop,np.float32)):
+    for lock in (False,True):
+        stroke=dict(clone=dict(kind=kind,offset=(-.075,.04)),radius=.14,stamps=stamps,coverage='selection',preserveAlpha=lock)
+        def paint():return {'color':(alpha.copy(),rgb.copy())}
+        with (patch('image_raster_tools.repair_staging_kernel',return_value=None),
+              patch('image_raster_tools.clone_writeback_kernel',return_value=None)):
+            expected_ids,expected=clone_layer(surface,ids,paint(),stroke,(source,table),backdrop=(base,table))
+        precisions=[]
+        def write(affected,a,premult,targets,opacity,color,preserve):
+            precisions.append(color.dtype)
+            assert current_write(affected,a,premult,targets,opacity,color,preserve)
+            return True
+        with (patch('image_raster_tools.healing_inputs',side_effect=AssertionError('used Python ring or repair mask')),
+              patch('image_raster_tools.clone_writeback_kernel',return_value=write)):
+            actual_ids,actual=clone_layer(surface,ids,paint(),stroke,(source,table),backdrop=(base,table))
+        assert precisions==[precision],(kind,precisions)
+        np.testing.assert_array_equal(actual_ids,expected_ids)
+        for a,b in zip(actual['color'],expected['color']):
+            np.testing.assert_array_equal(a,b)
+        if lock:np.testing.assert_array_equal(actual['color'][0],alpha)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare complete repair strokes');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native spot repair keeps visible samples, transparent gaps and axis priority',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from types import SimpleNamespace

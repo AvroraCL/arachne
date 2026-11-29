@@ -2,7 +2,7 @@
 import numpy as np
 from image_color_spaces import encode
 from paint_kernel import (bucket_coverage_kernel, clone_sampling_kernel, clone_staging_kernel, clone_writeback_kernel, connected_area_kernel,
-                          heal_tone_kernel, sparse_flood_kernel, spot_repair_kernel)
+                          heal_tone_kernel, repair_staging_kernel, sparse_flood_kernel, spot_repair_kernel)
 
 
 def rgba_bytes(alpha, premult, encode):
@@ -111,7 +111,7 @@ def flood_layer(surface, affected, paint, stroke, color, space):
     return surface._paint_strokes([(stroke, ids, weights)], {'color':True}, color, affected, paint)
 
 
-def clone_layer(surface, affected, paint, stroke, source=None, healing=None):
+def clone_layer(surface, affected, paint, stroke, source=None, *, backdrop=None):
     if source is None and (not len(affected) or 'color' not in paint):
         return affected, paint
     if stroke.get('preserveAlpha') and not len(affected):
@@ -119,15 +119,22 @@ def clone_layer(surface, affected, paint, stroke, source=None, healing=None):
     ids, brush = surface.stroke(stroke)
     if not len(ids):
         return affected, paint
-    native_stage = clone_staging_kernel() if healing is None else None
+    spec = stroke['clone']
+    repair = spec.get('kind')
+    native_stage = repair_staging_kernel() if repair else clone_staging_kernel()
     staged = None
     if native_stage is not None:
         height,width = surface.uv_shape
         raster_x,ox,oy = getattr(surface,'uv_window',(width,0,0))
         raster_y = raster_x if hasattr(surface,'uv_window') else height
-        staged = native_stage((width,height,raster_x,raster_y,ox,oy),stroke['clone']['offset'],
-                              ids,brush,affected,paint.get('color'),source)
+        frame = (width,height,raster_x,raster_y,ox,oy)
+        if repair:
+            occupied = spot_occupied_ids(surface,stroke) if repair=='spot' else None
+            staged = native_stage(frame,stroke,ids,brush,source,backdrop,occupied)
+        else:
+            staged = native_stage(frame,spec['offset'],ids,brush,affected,paint.get('color'),source)
     if staged is None:
+        healing = healing_inputs(surface,stroke,source,backdrop) if repair else None
         samples = clone_sample_batches(surface,affected,paint,stroke,source,healing,ids,brush)
     else:
         samples = [staged] if len(staged[0]) else []
@@ -215,6 +222,11 @@ def sample_repair_source(source,u,v):
     return sample_bilinear(height,width,premultiply,u,1-v)
 
 
+def spot_occupied_ids(surface,stroke):
+    footprint = {key:value for key,value in stroke.items() if key not in ('clip','coverage','regions','polygon','feather')}
+    return surface.stroke(footprint)[0]
+
+
 def healing_inputs(surface, stroke, source, backdrop):
     kind = stroke['clone']['kind']
     radius = stroke['radius']
@@ -245,7 +257,7 @@ def healing_inputs(surface, stroke, source, backdrop):
 
     # Find clean pixels on opposite sides of the stroke. Prefer the pair with
     # similar color, which follows existing stripes and edges where possible.
-    ids,_ = surface.stroke({key:value for key,value in stroke.items() if key not in ('clip','coverage','regions','polygon','feather')})
+    ids = spot_occupied_ids(surface,stroke)
     height,width = surface.uv_shape
     occupied = np.zeros((height,width),dtype=bool)
     occupied.flat[ids] = True

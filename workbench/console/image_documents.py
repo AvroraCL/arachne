@@ -28,7 +28,7 @@ from paint_kernel import (affine_mask_kernel, affine_sampling_kernel, affine_sha
                           srgb_encoding_kernel, style_mask_planes_kernel, styled_image_tiles_kernel,
                           translated_rect_mask_kernel, warped_mask_mapping_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
-from image_raster_tools import flood_layer, clone_layer, connected_area, healing_inputs
+from image_raster_tools import flood_layer, clone_layer, connected_area
 
 
 from image_color_spaces import (GRAY_SPACES, PROFILED_SPACES, convert_image, decode, encode, image_input, profile_bytes)
@@ -1295,8 +1295,7 @@ def composite_layer(result, layer, surface, assets, space, color, clipped=False,
                         file = assets[key[0]]
                         snapshots[key] = repair_pixels(file,space) if repair else raster_pixels(file,surface.uv_shape[0],space)
                 source,backdrop = (snapshots.get(key) for key in sources)
-                healing = healing_inputs(surface,stroke,source,backdrop) if repair else None
-                return clone_layer(surface, ids, paint, stroke, source, healing)
+                return clone_layer(surface, ids, paint, stroke, source, backdrop=backdrop)
             return flood_layer(surface, ids, paint, stroke, color, space)
         strokes = layer.get('strokes', [])
         paint_surface = surface
