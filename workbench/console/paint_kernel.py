@@ -2821,61 +2821,62 @@ def registered_fill_frames_kernel():
 
 @lru_cache(maxsize=1)
 def fill_geometry_kernel():
-    from ctypes import c_size_t, c_void_p
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_void_p
     import numpy as np
 
     library = native_paint_library()
-    project = getattr(library,'arachne_fill_geometry_v1',None)
-    weight_axes = getattr(library,'arachne_fill_axis_weights_v1',None)
-    normalize = getattr(library,'arachne_normalize_fill_weights_v1',None)
-    read_axis = getattr(library,'arachne_fill_axis_samples_v1',None)
-    if any(fn is None for fn in (project,weight_axes,normalize,read_axis)):
+    project = getattr(library,'arachne_project_fill_tile_v2',None)
+    read_axis = getattr(library,'arachne_fill_axis_samples_v2',None)
+    if project is None or read_axis is None:
         return None
-    project.argtypes = [c_void_p,c_void_p,c_size_t,*([c_void_p]*4),c_size_t,c_void_p,c_size_t,*([c_void_p]*4)]
-    project.restype = None
-    weight_axes.argtypes = [c_void_p,c_void_p,c_void_p,c_size_t,c_void_p,c_void_p,c_void_p,c_size_t,c_void_p,c_void_p,c_size_t]
-    weight_axes.restype = None
-    normalize.argtypes = [c_void_p,c_void_p,c_size_t]
-    normalize.restype = None
-    read_axis.argtypes = [c_void_p,c_void_p,c_void_p,c_size_t,c_size_t,*([c_void_p]*5)]
+
+    class Tile(Structure):
+        _fields_ = [(name,c_void_p) for name in ('positions','owners','triangles','gradients','shading','tangents','handed','ids')]+[
+            ('points',c_size_t),('faces',c_size_t),('rows',c_size_t),('low',c_float*3),('high',c_float*3),
+            ('rotation',c_double*3),('scale',c_double),('blend',c_double),
+            ('wide_owners',c_bool),('wide_positions',c_bool),('wide_tangents',c_bool)]
+
+    class Axis(Structure):
+        _fields_ = [(name,c_void_p) for name in ('ids','u','v','sign','weight')]
+
+    project.argtypes = [POINTER(Tile),c_void_p,c_void_p,c_void_p]
+    project.restype = c_bool
+    read_axis.argtypes = [c_void_p,c_size_t,c_size_t,c_bool,POINTER(Axis)]
     read_axis.restype = c_size_t
 
     def pointer(array):
         return None if array is None else array.ctypes.data
 
-    def frame(surface,geometry,ids,basis,scale,blend,normal_map):
+    def frame(surface,geometry,ids,rotation,scale,blend,normal_map):
         shading,gradients,tangents,handed = geometry
         triangles,positions,owners = surface.target_triangles,surface.xyz,surface.owner
-        fields = (triangles,positions,shading,gradients)
+        fields = (triangles,shading,gradients)
         if normal_map:
-            fields += (tangents,handed)
-        center = (surface.high+surface.low)*.5
-        if (owners.dtype!=np.int32 or not owners.flags.carray or center.dtype!=np.float32
-                or any(a.dtype!=np.float32 or not a.flags.c_contiguous for a in fields)):
-            return None
+            fields += (handed,)
+        else:
+            tangents = handed = None
+        if (owners.dtype not in (np.int32,np.int64) or any(a.dtype!=np.float32 for a in fields)
+                or any(a is not None and a.dtype not in (np.float32,np.float64) for a in (positions,tangents))
+                or any(a is not None and not (a.flags.c_contiguous and a.flags.aligned)
+                       for a in (*fields,owners,positions,tangents))):
+            raise ValueError('三平面投影的采样位置或三角面格式无效')
         ids = np.require(ids,np.intp,('C','A'))
         count = len(ids)
-        points,normals,weights = (np.empty((count,3),np.float32) for _ in range(3))
-        tangent,bitangent = (np.empty_like(normals),np.empty_like(normals)) if normal_map else (None,None)
-        project(pointer(positions),pointer(owners),len(positions),pointer(triangles),pointer(gradients),pointer(shading),
-                pointer(tangents if normal_map else None),len(triangles),pointer(ids),count,pointer(center),
-                pointer(points),pointer(normals),pointer(tangent))
-        # Keep the existing platform's matrix rounding and SIMD power path.
-        coordinates = (points @ basis)/(max(np.max(surface.high-surface.low),1e-12)*scale)
-        normals = normals @ basis
-        if normal_map:
-            tangent = tangent @ basis
-        confidence = np.empty_like(weights) if blend else None
-        weight_axes(pointer(normals),pointer(weights),pointer(confidence),count,pointer(tangent),pointer(bitangent),
-                    pointer(owners),len(positions),pointer(ids),pointer(handed if normal_map else None),len(triangles))
-        if confidence is not None:
-            weights **= 1/blend
-            normalize(pointer(weights),pointer(confidence),count)
-        buffers = [np.empty(count,dtype) for dtype in (np.intp,np.float64,np.float64,np.float64,np.float32)]
-        workspace = [pointer(a) for a in buffers]
+        wide_positions = positions.dtype==np.float64
+        wide_tangents = tangents is not None and tangents.dtype==np.float64
+        tangent_type = np.float64 if wide_positions or wide_tangents else np.float32
+        pixels = np.empty((count,3,3),positions.dtype)
+        tangent,bitangent = (np.empty((count,3),tangent_type) for _ in range(2)) if normal_map else (None,None)
+        source = Tile(*(pointer(a) for a in (positions,owners,triangles,gradients,shading,tangents,handed,ids)),
+                      len(positions),len(triangles),count,(c_float*3)(*surface.low),(c_float*3)(*surface.high),
+                      (c_double*3)(*rotation),scale,blend,owners.dtype==np.int64,wide_positions,wide_tangents)
+        if not project(byref(source),pointer(pixels),pointer(tangent),pointer(bitangent)):
+            raise ValueError('三平面投影的原 UV 图集索引与登记三角面不一致')
+        buffers = [np.empty(count,dtype) for dtype in (np.intp,np.float64,np.float64,np.float64,positions.dtype)]
+        output = Axis(*(pointer(a) for a in buffers))
 
         def axis(index):
-            used = read_axis(pointer(normals),pointer(coordinates),pointer(weights),count,index,*workspace)
+            used = read_axis(pointer(pixels),count,index,wide_positions,byref(output))
             return tuple(a[:used] for a in buffers)
 
         return tangent,bitangent,axis

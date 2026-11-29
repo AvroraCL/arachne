@@ -402,8 +402,8 @@ from types import SimpleNamespace
 import numpy as np
 from fill_projection import projected_channels
 points=np.array([[.25,.25,0],[.375,.25,0],[.5,.25,0]],np.float32)
-s=SimpleNamespace(owner=np.zeros(3,int),xyz=points,target_triangles=np.array([[[0,0,0],[1,0,0],[0,1,0]]]),
-                  low=np.zeros(3),high=np.ones(3))
+s=SimpleNamespace(owner=np.zeros(3,np.int32),xyz=points,target_triangles=np.float32([[[0,0,0],[1,0,0],[0,1,0]]]),
+                  low=np.zeros(3,np.float32),high=np.ones(3,np.float32))
 # X and Z contributions interpolate over one triangle's smooth corner normals.
 shading=np.array([[[0,0,1],[1,0,0],[0,0,1]]],np.float32)
 gradients=np.array([[[1,0,0],[0,1,0]]],np.float32)
@@ -593,56 +593,134 @@ with TemporaryDirectory() as folder:
 `],{cwd:new URL('..',import.meta.url)});
 });
 
-test('native triplanar accumulation preserves signed tangent slopes and alpha rounding',t=>{
+test('native triplanar tiles preserve hard-axis IDs, mixed precision, tangent slopes and alpha',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
+from itertools import product
 from types import SimpleNamespace
-from unittest.mock import patch
 import numpy as np
-from fill_projection import projected_channels, projected_frame, rotation_basis
+from fill_projection import projected_channels
+from model_glb import normalize
 from paint_kernel import fill_geometry_kernel, fill_plane_kernel
 
-if fill_geometry_kernel() is None or fill_plane_kernel() is None:
+native=fill_geometry_kernel()
+if native is None or fill_plane_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
+
+def reference_frame(surface, geometry, ids, settings):
+    sx,sy,sz=np.sin(np.radians(settings['rotation']))
+    cx,cy,cz=np.cos(np.radians(settings['rotation']))
+    basis=np.float32([[cz*cy,cz*sy*sx-sz*cx,cz*sy*cx+sz*sx],
+                      [sz*cy,sz*sy*sx+cz*cx,sz*sy*cx-cz*sx],[-sy,cy*sx,cy*cx]])
+    shading,gradients,tangents,handed=geometry
+    faces=surface.owner[ids]
+    points=surface.xyz[ids]
+    delta=points-surface.target_triangles[faces,0]
+    b,c=np.einsum('nji,ni->jn',gradients[faces],delta)
+    corners=shading[faces]
+    normal=normalize(corners[:,0]*(1-b-c)[:,None]+corners[:,1]*b[:,None]+corners[:,2]*c[:,None])
+    coords=((points-(surface.high+surface.low)*.5)@basis)/(max(np.max(surface.high-surface.low),1e-12)*settings['scale'])
+    n=normal@basis
+    weights=np.abs(n)
+    if settings['blend']==0:
+        selected=np.argmax(weights,axis=1)
+        weights=np.zeros_like(weights)
+        weights[np.arange(len(weights)),selected]=1
+    else:
+        weights/=np.maximum(weights.max(axis=1,keepdims=True),1e-12)
+        confidence=np.clip(3*weights-1,0,1)
+        weights**=1/settings['blend']
+        weights*=confidence*confidence*(3-2*confidence)
+        weights/=np.maximum(weights.sum(axis=1,keepdims=True),1e-12)
+    t=tangents[faces]
+    t=normalize(t-normal*np.sum(t*normal,axis=1,keepdims=True))@basis
+    bitangent=np.cross(n,t)*handed[faces,None]
+    def axis(index):
+        rows=np.flatnonzero(weights[:,index]>0)
+        a,b=(index+1)%3,(index+2)%3
+        sign=np.where(n[rows,index]<0,-1.,1.)
+        return rows,.5+sign*coords[rows,a],.5+coords[rows,b].astype(np.float64),sign,weights[rows,index]
+    return t,bitangent,axis
+
+def reference_blend(frame, count, read):
+    tangent,bitangent,project_axis=frame
+    values=dict(color=np.zeros((count,3),np.float32),normal=np.zeros((count,3),np.float32),
+                roughness=np.zeros(count,np.float32))
+    coverage={name:np.zeros(count,np.float32) for name in ('color','normal')}
+    for axis in range(3):
+        rows,u,v,sign,weight=project_axis(axis)
+        for name,sample in read(rows,u,v).items():
+            strength=weight
+            if name in coverage:
+                sample,alpha=sample
+                strength=weight*alpha
+                coverage[name][rows]+=strength
+            field=sample.astype(np.float32,copy=False)
+            if name=='normal':
+                a,b=(axis+1)%3,(axis+2)%3
+                x,y,z=(field*2-1).T
+                x=x*sign
+                field=np.column_stack((x*tangent[rows,a]+y*tangent[rows,b],
+                                       x*bitangent[rows,a]+y*bitangent[rows,b],z))
+            values[name][rows]+=field*(strength if name=='roughness' else strength[:,None])
+    for name,alpha in coverage.items():
+        np.divide(values[name],alpha[:,None],out=values[name],where=alpha[:,None]>0)
+    values['normal']=normalize(values['normal'])*.5+.5
+    return values,coverage
+
 rng=np.random.default_rng(94)
-for dtype in (np.float32,np.float64):
-    triangles=np.array([[[0,0,0],[1,0,0],[0,1,0]]]*3,dtype=dtype)
-    points=rng.random((1003,3),dtype=np.float32).astype(dtype)
-    points[:,2]=0
-    shading=rng.uniform(-1,1,(3,3,3)).astype(dtype)
-    s=SimpleNamespace(owner=np.arange(len(points),dtype=np.int32)%3,xyz=points,target_triangles=triangles,
-                      low=np.zeros(3,dtype),high=np.ones(3,dtype))
-    gradients=np.array([[[1,0,0],[0,1,0]]]*3,dtype=dtype)
-    tangents=np.array([[1,0,0],[0,1,0],[-1,0,0]],dtype=dtype)
-    geometry=shading,gradients,tangents,np.array([1,-1,1],np.float32)
-    for sample_dtype in (np.float32,np.float64):
-        def read(index,u,v):
-            mix=(u*v)%1
-            rgba=np.stack((u%1,v%1,mix),axis=1).astype(sample_dtype)
-            alpha=np.where(index%5==0,0,v%1).astype(sample_dtype)
-            return dict(color=(rgba,alpha),normal=(rgba,alpha[::-1]),roughness=mix.astype(sample_dtype))
-        for blend in (0,.35,1):
-            settings=dict(scale=1.2,rotation=[22,-16,35],blend=blend)
-            ids=np.arange(len(points))
-            frame_args=s,geometry,ids,rotation_basis(settings['rotation']),settings['scale'],blend,True
-            if dtype==np.float32:
-                native=fill_geometry_kernel()(*frame_args)
-                assert native is not None
-                with patch('fill_projection.fill_geometry_kernel',return_value=None):
-                    old=projected_frame(*frame_args)
-                for a,b in zip(native[:2],old[:2]):
-                    np.testing.assert_array_equal(a,b)
-                for axis in range(3):
-                    for a,b in zip(native[2](axis),old[2](axis)):
-                        np.testing.assert_array_equal(a,b)
-            args=(s,geometry,ids,settings,['color','roughness','normal'],read)
-            with patch('fill_projection.fill_geometry_kernel',return_value=None),patch('fill_projection.fill_plane_kernel',return_value=None):
-                expected=projected_channels(*args)
-            actual=projected_channels(*args)
-            for result,reference in zip(actual,expected):
-                assert result.keys()==reference.keys()
-                for key in result:
-                    np.testing.assert_array_equal(result[key],reference[key],err_msg=(dtype,sample_dtype,blend,key))
+triangles=np.float32([[[0,0,0],[1,0,0],[0,1,0]]]*3)
+gradients=np.float32([[[1,0,0],[0,1,0]]]*3)
+shading=rng.uniform(-1,1,(3,3,3)).astype(np.float32)
+points=rng.random((1003,3),dtype=np.float32)
+points[:,2]=0
+ids=rng.permutation(len(points))
+for position_type,tangent_type,sample_type,owner_type in product(
+        (np.float32,np.float64),(np.float32,np.float64),(np.float32,np.float64),(np.int32,np.int64)):
+    s=SimpleNamespace(owner=np.arange(len(points),dtype=owner_type)%3,xyz=points.astype(position_type),
+                      target_triangles=triangles,low=np.float32([0,-.125,0]),high=np.float32([.9,1,.75]))
+    tangents=np.array([[1,0,.255],[0,1,0],[-1,0,.375]],dtype=tangent_type)
+    geometry=shading,gradients,tangents,np.float32([1,-1,1])
+    for array in (*geometry,s.owner,s.xyz,triangles):
+        array.flags.writeable=False
+    def read(rows,u,v):
+        mix=(u*v)%1
+        rgba=np.stack((u%1,v%1,mix),axis=1).astype(sample_type)
+        alpha=np.where(rows%5==0,0,v%1).astype(sample_type)
+        return dict(color=(rgba,alpha),normal=(rgba,alpha[::-1]),roughness=mix.astype(sample_type))
+    for mix in (0,.04,.35,1):
+        settings=dict(scale=1.137,rotation=[22,-16,35],blend=mix)
+        expected=reference_frame(s,geometry,ids,settings)
+        actual=native(s,geometry,ids,settings['rotation'],settings['scale'],mix,True)
+        precision=np.result_type(position_type,tangent_type)
+        for a,b in zip(actual[:2],expected[:2]):
+            assert a.dtype==precision
+            np.testing.assert_allclose(a,b,rtol=1e-6,atol=2e-7)
+        for axis in range(3):
+            rows,u,v,sign,strength=actual[2](axis)
+            ref_rows,ref_u,ref_v,ref_sign,ref_strength=expected[2](axis)
+            np.testing.assert_array_equal(rows,ref_rows)
+            np.testing.assert_array_equal(sign,ref_sign)
+            assert strength.dtype==position_type
+            if mix==0:
+                np.testing.assert_array_equal(strength,ref_strength)
+            np.testing.assert_allclose([u,v,strength],[ref_u,ref_v,ref_strength],rtol=5e-6,atol=1e-7)
+        args=(s,geometry,ids,settings,['color','roughness','normal'],read)
+        for result,reference in zip(projected_channels(*args),reference_blend(expected,len(ids),read)):
+            assert result.keys()==reference.keys()
+            for key in result:
+                np.testing.assert_allclose(result[key],reference[key],rtol=5e-6,atol=6e-7,
+                                           err_msg=(position_type,tangent_type,sample_type,mix,key))
+bad=s.owner.copy()
+bad[0]=len(triangles)
+s.owner=bad
+for invalid in (0,len(points)):
+    try:
+        native(s,geometry,np.array([ids[0],invalid]),[0,0,0],1,.5,True)
+    except ValueError as error:
+        assert '原 UV 图集索引' in str(error)
+    else:
+        raise AssertionError('invalid texel or face escaped the native boundary')
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
   if(result==='unbuilt')t.skip('build the native paint kernel for triplanar accumulation checks');

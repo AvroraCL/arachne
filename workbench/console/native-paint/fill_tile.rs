@@ -1,0 +1,372 @@
+//! Model-space triplanar coordinates and tangent frames for each shaded tile.
+
+use std::ffi::c_void;
+use std::mem::MaybeUninit;
+use std::ops::{Add, Div, Mul, Sub};
+use std::slice::{from_raw_parts, from_raw_parts_mut};
+
+type Output<T> = MaybeUninit<T>;
+type Vector<T> = [T; 3];
+
+trait Float:
+    From<f32>
+    + Copy
+    + PartialOrd
+    + Add<Output = Self>
+    + Sub<Output = Self>
+    + Mul<Output = Self>
+    + Div<Output = Self>
+{
+    fn f64(self) -> f64;
+    fn from_f64(value: f64) -> Self;
+    fn abs(self) -> Self;
+    fn sqrt(self) -> Self;
+    fn max(self, other: Self) -> Self;
+    fn powf(self, exponent: Self) -> Self;
+    fn mul_add(self, multiplier: Self, offset: Self) -> Self;
+}
+
+macro_rules! projection_float {
+    ($type:ty) => {
+        impl Float for $type {
+            fn f64(self) -> f64 {
+                f64::from(self)
+            }
+            fn from_f64(value: f64) -> Self {
+                value as Self
+            }
+            fn abs(self) -> Self {
+                self.abs()
+            }
+            fn sqrt(self) -> Self {
+                self.sqrt()
+            }
+            fn max(self, other: Self) -> Self {
+                self.max(other)
+            }
+            fn powf(self, exponent: Self) -> Self {
+                self.powf(exponent)
+            }
+            fn mul_add(self, multiplier: Self, offset: Self) -> Self {
+                self.mul_add(multiplier, offset)
+            }
+        }
+    };
+}
+
+projection_float!(f32);
+projection_float!(f64);
+
+fn dot<T: Float>(a: Vector<T>, b: Vector<T>) -> T {
+    (a[0] * b[0] + a[1] * b[1]) + a[2] * b[2]
+}
+
+fn unit<T: Float>(v: Vector<T>) -> Vector<T> {
+    let length = dot(v, v).sqrt().max(T::from_f64(1e-20));
+    v.map(|component| component / length)
+}
+
+fn rotation([x, y, z]: [f64; 3]) -> [Vector<f32>; 3] {
+    let (sx, cx) = x.to_radians().sin_cos();
+    let (sy, cy) = y.to_radians().sin_cos();
+    let (sz, cz) = z.to_radians().sin_cos();
+    [
+        [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+        [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+        [-sy, cy * sx, cy * cx],
+    ]
+    .map(|row| row.map(|value| value as f32))
+}
+
+fn rotate<T: Float>([x, y, z]: Vector<T>, basis: &[Vector<T>; 3]) -> Vector<T> {
+    std::array::from_fn(|i| z.mul_add(basis[2][i], y.mul_add(basis[1][i], x * basis[0][i])))
+}
+
+fn weights<T: Float>(normal: Vector<T>, exponent: Option<T>) -> Vector<T> {
+    let [x, y, z] = normal.map(Float::abs);
+    let Some(exponent) = exponent else {
+        let axis = if x >= y && x >= z {
+            0
+        } else if y >= z {
+            1
+        } else {
+            2
+        };
+        let mut w = [T::from(0.0); 3];
+        w[axis] = T::from(1.0);
+        return w;
+    };
+    let maximum = x.max(y).max(z).max(T::from_f64(1e-12));
+    let w = [x, y, z].map(|component| {
+        let ratio = component / maximum;
+        if ratio == T::from(1.0) {
+            return ratio;
+        }
+        // Fade grazing axes between one and two thirds of the best projected area.
+        let distance = (T::from(3.0) * ratio - T::from(1.0)).max(T::from(0.0));
+        if distance == T::from(0.0) {
+            return distance;
+        }
+        let distance = if distance > T::from(1.0) {
+            T::from(1.0)
+        } else {
+            distance
+        };
+        let confidence = distance * distance * (T::from(3.0) - T::from(2.0) * distance);
+        ratio.powf(exponent) * confidence
+    });
+    let sum = ((w[0] + w[1]) + w[2]).max(T::from_f64(1e-12));
+    w.map(|component| component / sum)
+}
+
+#[repr(C)]
+pub struct TileInput {
+    positions: *const c_void,
+    owners: *const c_void,
+    triangles: *const [Vector<f32>; 3],
+    gradients: *const [Vector<f32>; 2],
+    shading: *const [Vector<f32>; 3],
+    tangents: *const c_void,
+    handed: *const f32,
+    ids: *const isize,
+    points: usize,
+    faces: usize,
+    rows: usize,
+    low: Vector<f32>,
+    high: Vector<f32>,
+    rotation: [f64; 3],
+    scale: f64,
+    blend: f64,
+    wide_owners: bool,
+    wide_positions: bool,
+    wide_tangents: bool,
+}
+
+#[repr(C)]
+struct Pixel<T> {
+    coordinates: Vector<T>,
+    normal: Vector<T>,
+    weights: Vector<T>,
+}
+
+enum Owners<'a> {
+    Narrow(&'a [i32]),
+    Wide(&'a [i64]),
+}
+
+impl Owners<'_> {
+    fn face(&self, id: usize) -> usize {
+        match self {
+            Self::Narrow(owners) => owners[id] as usize,
+            Self::Wide(owners) => owners[id] as usize,
+        }
+    }
+}
+
+enum Tangents<'a> {
+    Single(&'a [Vector<f32>]),
+    Double(&'a [Vector<f64>]),
+}
+
+impl Tangents<'_> {
+    fn at<T: Float>(&self, face: usize) -> Vector<T> {
+        match self {
+            Self::Single(input) => input[face].map(T::from),
+            Self::Double(input) => input[face].map(T::from_f64),
+        }
+    }
+}
+
+struct NormalMap<'a, T> {
+    tangents: Tangents<'a>,
+    handed: &'a [f32],
+    axes: &'a mut [Output<Vector<T>>],
+    bitangents: &'a mut [Output<Vector<T>>],
+    basis: [Vector<T>; 3],
+}
+
+fn orthogonal_tangent<T: Float>(tangent: Vector<T>, normal: Vector<T>) -> Vector<T> {
+    let parallel = dot(tangent, normal);
+    unit(std::array::from_fn(|i| tangent[i] - normal[i] * parallel))
+}
+
+fn rotated_bitangent<T: Float>([x, y, z]: Vector<T>, [a, b, c]: Vector<T>, handed: T) -> Vector<T> {
+    [y * c - z * b, z * a - x * c, x * b - y * a].map(|part| part * handed)
+}
+
+unsafe fn tile<P: Float, T: Float + From<P>>(
+    source: &TileInput,
+    pixels: *mut c_void,
+    output_tangent: *mut c_void,
+    output_bitangent: *mut c_void,
+) -> bool {
+    let (positions, owners, triangles, gradients, shading, ids, pixels) = unsafe {
+        (
+            from_raw_parts(source.positions.cast::<Vector<P>>(), source.points),
+            if source.wide_owners {
+                Owners::Wide(from_raw_parts(source.owners.cast(), source.points))
+            } else {
+                Owners::Narrow(from_raw_parts(source.owners.cast(), source.points))
+            },
+            from_raw_parts(source.triangles, source.faces),
+            from_raw_parts(source.gradients, source.faces),
+            from_raw_parts(source.shading, source.faces),
+            from_raw_parts(source.ids, source.rows),
+            from_raw_parts_mut(pixels.cast::<Output<Pixel<P>>>(), source.rows),
+        )
+    };
+    let basis = rotation(source.rotation);
+    let mut normal_map = (!source.tangents.is_null()).then(|| unsafe {
+        NormalMap {
+            tangents: if source.wide_tangents {
+                Tangents::Double(from_raw_parts(source.tangents.cast(), source.faces))
+            } else {
+                Tangents::Single(from_raw_parts(source.tangents.cast(), source.faces))
+            },
+            handed: from_raw_parts(source.handed, source.faces),
+            axes: from_raw_parts_mut(output_tangent.cast(), source.rows),
+            bitangents: from_raw_parts_mut(output_bitangent.cast(), source.rows),
+            basis: basis.map(|row| row.map(<T as From<f32>>::from)),
+        }
+    });
+    let basis = basis.map(|row| row.map(P::from));
+    let [low, high] = [source.low, source.high];
+    let center: Vector<P> = std::array::from_fn(|i| P::from((high[i] + low[i]) * 0.5));
+    let span = (0..3).map(|i| high[i] - low[i]).fold(0.0, f32::max);
+    let divisor = if span >= 1e-12 {
+        P::from(span * source.scale as f32)
+    } else {
+        // Preserve collapsed models' scale floor.
+        P::from_f64(1e-12 * source.scale)
+    };
+    let exponent = (source.blend != 0.0).then(|| P::from_f64(1.0 / source.blend));
+
+    for (row, (&id, pixel)) in ids.iter().zip(pixels).enumerate() {
+        let id = id as usize;
+        let Some(&point) = positions.get(id) else {
+            return false;
+        };
+        let face = owners.face(id);
+        if face >= triangles.len() {
+            return false;
+        }
+        let delta = std::array::from_fn(|i| point[i] - P::from(triangles[face][0][i]));
+        let [b, c] = gradients[face].map(|g| dot(g.map(P::from), delta));
+        let a = (P::from(1.0) - b) - c;
+        let [p, q, r] = shading[face];
+        let normal = unit(std::array::from_fn(|i| {
+            (P::from(p[i]) * a + P::from(q[i]) * b) + P::from(r[i]) * c
+        }));
+        let rotated = rotate(normal, &basis);
+        let local = std::array::from_fn(|i| point[i] - center[i]);
+        pixel.write(Pixel {
+            coordinates: rotate(local, &basis).map(|coordinate| coordinate / divisor),
+            normal: rotated,
+            weights: weights(rotated, exponent),
+        });
+        if let Some(map) = &mut normal_map {
+            let tangent =
+                orthogonal_tangent(map.tangents.at(face), normal.map(<T as From<P>>::from));
+            let tangent = rotate(tangent, &map.basis);
+            let bitangent = rotated_bitangent(
+                rotated.map(<T as From<P>>::from),
+                tangent,
+                <T as From<f32>>::from(map.handed[face]),
+            );
+            map.axes[row].write(tangent);
+            map.bitangents[row].write(bitangent);
+        }
+    }
+    true
+}
+
+/// Compute triplanar spot coordinates and weights for one tile.
+/// # Safety
+/// Owners and positions have points entries. ID and face indices are checked.
+/// Triangles, gradients, shading and optional tangents and handedness have
+/// faces entries. All outputs have rows entries and are disjoint. Tangent
+/// output uses double precision when either positions or source tangents do.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_project_fill_tile_v2(
+    source: &TileInput,
+    pixels: *mut c_void,
+    tangent: *mut c_void,
+    bitangent: *mut c_void,
+) -> bool {
+    unsafe {
+        if source.wide_positions {
+            tile::<f64, f64>(source, pixels, tangent, bitangent)
+        } else if source.wide_tangents {
+            tile::<f32, f64>(source, pixels, tangent, bitangent)
+        } else {
+            tile::<f32, f32>(source, pixels, tangent, bitangent)
+        }
+    }
+}
+
+#[repr(C)]
+pub struct AxisOutput {
+    ids: *mut Output<isize>,
+    u: *mut Output<f64>,
+    v: *mut Output<f64>,
+    signs: *mut Output<f64>,
+    strength: *mut c_void,
+}
+
+unsafe fn axis_samples<T: Float>(
+    pixels: *const c_void,
+    rows: usize,
+    axis: usize,
+    output: &AxisOutput,
+) -> usize {
+    let (pixels, ids, u, v, signs, strength) = unsafe {
+        (
+            from_raw_parts(pixels.cast::<Pixel<T>>(), rows),
+            from_raw_parts_mut(output.ids, rows),
+            from_raw_parts_mut(output.u, rows),
+            from_raw_parts_mut(output.v, rows),
+            from_raw_parts_mut(output.signs, rows),
+            from_raw_parts_mut(output.strength.cast::<Output<T>>(), rows),
+        )
+    };
+    let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+    let mut out = 0;
+    for (i, pixel) in pixels.iter().enumerate() {
+        let weight = pixel.weights[axis];
+        if weight > T::from(0.0) {
+            let sign = if pixel.normal[axis] < T::from(0.0) {
+                -1.0
+            } else {
+                1.0
+            };
+            ids[out].write(i as isize);
+            u[out].write(0.5 + sign * pixel.coordinates[a].f64());
+            v[out].write(0.5 + pixel.coordinates[b].f64());
+            signs[out].write(sign);
+            strength[out].write(weight);
+            out += 1;
+        }
+    }
+    out
+}
+
+/// Compact a projected axis in traversal order.
+/// # Safety
+/// Input is a tile of rows Pixel values of the indicated precision. Outputs
+/// have rows entries, are disjoint, and strength has the same precision.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_fill_axis_samples_v2(
+    pixels: *const c_void,
+    rows: usize,
+    axis: usize,
+    wide: bool,
+    output: &AxisOutput,
+) -> usize {
+    unsafe {
+        if wide {
+            axis_samples::<f64>(pixels, rows, axis, output)
+        } else {
+            axis_samples::<f32>(pixels, rows, axis, output)
+        }
+    }
+}
