@@ -254,7 +254,7 @@ async function executeJob(entry){
     const doc=JSON.parse(fs.readFileSync(snapshot,'utf8'));
     if(doc.id!==job.projectId||doc.revision!==job.revision)throw Error('任务快照与冻结修订不一致');
     const registerBrowser=browser=>{entry.browser=browser;};
-    const action=()=>runPaintJob(job,doc,{stage,update,runProcess,getJob,listJobs,signal,registerBrowser});
+    const action=()=>runPaintJob(job,doc,{stage,update,runProcess,getJob,listJobs,signal,registerBrowser,snapshot});
     if(lane==='file')await action();
     else await cyclesResource.run('production',action,{signal,onQueued:()=>stage(job,'等待当前渲染任务释放设备')});
     cancelled(job);

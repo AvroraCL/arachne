@@ -4,6 +4,10 @@ use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 use std::fmt;
 
+pub(crate) fn is_digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 struct Json(Value);
 
 impl<'de> Deserialize<'de> for Json {

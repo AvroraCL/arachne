@@ -10,17 +10,17 @@ use std::path::{Component, Path};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Source {
-    material: String,
+pub(crate) struct Source {
+    pub(crate) material: String,
     binding_version: u64,
-    format: Option<String>,
-    review_source: String,
+    pub(crate) format: Option<String>,
+    pub(crate) review_source: String,
     base_image: Option<String>,
     fin_image: Option<String>,
     fin_mapping: Option<String>,
     bundle: String,
     cache_run: String,
-    files: BTreeMap<String, String>,
+    pub(crate) files: BTreeMap<String, String>,
 }
 
 #[derive(Serialize)]
@@ -69,7 +69,7 @@ fn below(root: &[String], file: &[String], windows: bool) -> Option<String> {
     Some(child.join("/"))
 }
 
-fn fingerprint(source: &Source) -> io::Result<String> {
+pub(crate) fn fingerprint(source: &Source) -> io::Result<String> {
     let bundle = absolute_parts(Path::new(&source.bundle))?;
     let cache = absolute_parts(Path::new(&source.cache_run))?;
     let registration = if source.format.as_deref() == Some("glb") {

@@ -36,7 +36,7 @@ import {resolveSource} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
 import {cyclesOptions} from './cycles-options.mjs';
 import {pngSizeIs,exrMatches} from './cycles-output.mjs';
-import {extractGlbTextureMaps,glbRegistrationFiles,installGlbRegistration} from './model-registration.mjs';
+import {extractGlbTextureMaps,installGlbRegistration} from './model-registration.mjs';
 import {primitiveRegistration} from './primitive-model.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
 import {renderSceneObjects} from './render-scene-objects.mjs';
@@ -1849,48 +1849,6 @@ export async function restorePaint(archive,scratch){
   });
   throw Error('本机没有与交付包模型和 UV 缓存一致的登记工程');
 }
-async function prepareEditableFiles(doc,out,files,signal){
-  const manifestPath='editable/manifest.json',assets={};
-  const entries=Object.entries(doc.paint.assets);
-  if(entries.length>32000)throw Error('可编辑涂装素材数量超出打包限制');
-  for(const [id,item] of entries){
-    const name='paint-'+id+'.png';
-    assets[id]={name:item.name,path:'assets/'+name,sha256:id,...(item.purpose?{purpose:item.purpose}:{})};
-    files['editable/'+assets[id].path]=assetPath(doc,id);
-  }
-  files[manifestPath]=path.join(out,manifestPath);
-  const editable=path.dirname(files[manifestPath]);
-  await fsp.mkdir(editable,{recursive:true});
-  const [registrationSha256]=await registrationFingerprints([doc.source],editable,signal);
-  if(!registrationSha256)throw Error('无法计算模型登记指纹');
-  const geometry={material:doc.source.material,modelSha256:doc.source.files[doc.source.reviewSource],
-    registrationSha256,...(doc.modeling?{modelFingerprint:modelFingerprint(doc)}:{})};
-  const images=Object.values(doc.paint.imageDocuments??{});
-  const needsModernImageLayers=images.some(image=>image.selections?.length)||[...doc.paint.layers,...images.flatMap(image=>image.layers)]
-    .some(layer=>layer.raster||layer.warp||layer.maskDensity!==undefined||layer.maskFeather!==undefined||layer.maskLinked!==undefined||
-      layer.maskTransform||layer.maskWarpSteps?.length||layer.selectionSources?.length||layer.brushSources?.length||
-      layer.cloneSources?.length||layer.strokes?.some(isStrokeBlock)||layer.maskStrokes?.some(isStrokeBlock));
-  const manifest={
-    format:archiveFormat,version:needsModernImageLayers?2:1,name:doc.name,revision:doc.revision,geometry,...(doc.modeling?{modeling:doc.modeling}:{}),
-    paint:{base:doc.paint.base,...(doc.paint.textureSets?{textureSets:doc.paint.textureSets}:{}),...(doc.paint.sourceMaterials?{sourceMaterials:doc.paint.sourceMaterials}:{}),...(doc.paint.objectNames?{objectNames:doc.paint.objectNames}:{}),...(doc.paint.sceneCursor?{sceneCursor:doc.paint.sceneCursor}:{}),...(doc.paint.renderCamera?{renderCamera:doc.paint.renderCamera}:{}),...(doc.paint.renderBookmarks?{renderBookmarks:doc.paint.renderBookmarks}:{}),...(doc.paint.renderAppearance?{renderAppearance:doc.paint.renderAppearance}:{}),...(doc.paint.renderLighting?{renderLighting:doc.paint.renderLighting}:{}),...(doc.paint.renderOptics?{renderOptics:doc.paint.renderOptics}:{}),...(doc.paint.renderPreset?{renderPreset:doc.paint.renderPreset}:{}),...(doc.paint.renderRegion?{renderRegion:doc.paint.renderRegion}:{}),...(doc.paint.renderVisibility?{renderVisibility:doc.paint.renderVisibility}:{}),...(doc.paint.imageDocuments?{imageDocuments:doc.paint.imageDocuments}:{}),...(doc.paint.baseChannels!==undefined?{baseChannels:doc.paint.baseChannels}:{}),layers:doc.paint.layers,assets,...(doc.paint.textFonts?{textFonts:doc.paint.textFonts}:{}),...(doc.paint.materials?{materials:doc.paint.materials}:{}),...(doc.paint.brushes?{brushes:doc.paint.brushes}:{}),...(doc.paint.materialGraph?{materialGraph:doc.paint.materialGraph}:{}),...(doc.paint.surfaceBindings?{surfaceBindings:doc.paint.surfaceBindings}:{})}
-  };
-  const metadata=JSON.stringify(manifest)+'\n';
-  if(Buffer.byteLength(metadata)>64*1024*1024)throw Error('可编辑工程清单超过 64 MiB，无法生成可恢复的 ZIP');
-  await fsp.writeFile(files[manifestPath],metadata,{flag:'wx'});
-  return {manifestPath,assetCount:Object.keys(assets).length,geometry};
-}
-function prepareRegistrationFiles(source,files){
-  if(source.format!=='glb')return null;
-  const registration={};
-  for(const name of glbRegistrationFiles(source.preservedSurface,source.history)){
-    const file=path.join(path.dirname(source.reviewSource),name),member='registration/'+name;
-    const digest=source.files[file];
-    if(!sha256(digest))throw Error('缺少可恢复的 GLB 登记文件');
-    files[member]=file;
-    registration[member]=digest;
-  }
-  return registration;
-}
 const channelsForReport=report=>channels.filter(k=>Object.hasOwn(report.files,channelSpecs[k].file));
 function setBakeDirectory(name){
   return 'sets/'+crypto.createHash('sha256').update(name).digest('hex');
@@ -2069,7 +2027,7 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
   return render;
 }
 
-export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs,signal,registerBrowser}){
+export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs,signal,registerBrowser,snapshot}){
   stage(j,'核对登记模型、原 UV 与素材');
   const binding=await verifyPaint(doc,{signal}),folder=path.join(projectDir(doc.id),'jobs',j.id);
   const python=process.env.ARACHNE_PYTHON||'python';
@@ -2078,6 +2036,13 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
     const file=path.join(folder,name+'.json');atomic(file,cfg);
     await runProcess(j,exe,[...args,file]);
   };
+  async function prepareEditableFiles(out,files){
+    await run('editable-config',{snapshot,assetRoot:path.join(projectDir(doc.id),'assets'),out},
+      paintToolsExecutable(),['prepare-editable']);
+    const plan=JSON.parse(await fsp.readFile(path.join(out,'editable','inputs.json'),{encoding:'utf8',signal}));
+    Object.assign(files,plan.files);
+    return plan;
+  }
   async function packTexturePreset(bake,input,out,archiveFiles,prefix){
     const preset=checkedTexturePreset(j.texturePreset),recipes=textureExportPresets[preset].files;
     if(!recipes)return null;
@@ -2142,20 +2107,15 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
     stage(j,withTextures?'核对 4K 贴图并打包工程':'保存可编辑工程副本');
     let portable=false;
     try{
-      const editable=await prepareEditableFiles(doc,out,files,signal);
-      const report={format:archiveFormat,revision:doc.revision,editable};
-      const registration=prepareRegistrationFiles(doc.source,files);
-      if(registration){
-        if(!sha256(doc.source.uvSha256))throw Error('缺少登记模型的原 UV 指纹');
-        report.registration={version:1,uvSha256:doc.source.uvSha256,files:registration};
-        portable=true;
-      }
+      const {editable,registration}=await prepareEditableFiles(out,files);
+      const report={format:archiveFormat,revision:doc.revision,editable,...(registration?{registration}:{})};
+      portable=Boolean(registration);
       if(withTextures){
         const preview=getJob(doc.id,j.paintPreviewId);
         const input=await checkPaintPreview(doc,preview,{binding,signal});
         Object.assign(report,await archiveTextureSets(preview,input,out,files));
       }
-      await run('backup-config',{out,files,report,expected:registration??{}},
+      await run('backup-config',{out,files,report,expected:registration?.files??{}},
         paintToolsExecutable(),['pack-project']);
       signal?.throwIfAborted();
       if(withTextures&&read(doc.id).revision!==doc.revision)
@@ -2250,15 +2210,14 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
         const {report}=preview.textureSetBakes[name];
         return [name,{channels:channelManifest(report,directory+'/',report.activeChannels)}];
       }))}:{})});
-    const registration=prepareRegistrationFiles(doc.source,files);
-    Object.assign(expected,registration);
-    const editable=await prepareEditableFiles(doc,pending,files,signal);
+    const {editable,registration}=await prepareEditableFiles(pending,files);
+    Object.assign(expected,registration?.files);
     const report={format:archiveFormat,revision:doc.revision,editable,...stacks,
       delivery:{version:1,confirmedAt:j.paintConfirmedAt,model:{file:'model.glb',sha256:modelSha256,
         sourceGlbSha256:model.sha256,uvSha256:model.uvSha256},material:'materials.json',render:{
         file:render.exrSha256?'render.exr':'render.png',preview:'render.png',report:'render-report.json',engine:render.engine,resolution:render.resolution,
         sha256:render.sha256,pngSha256:render.pngSha256
-      },...(registration?{registration}:{})}};
+      },...(registration?{registration:registration.files}:{})}};
     await run('package-config',{out:pending,files,report,expected,writeReport:true},paintToolsExecutable(),['pack-project']);
     signal?.throwIfAborted();
     await fsp.rm(path.join(pending,'editable'),{recursive:true,force:true});

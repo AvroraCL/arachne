@@ -1,6 +1,8 @@
 //! Restore portable project and historical delivery ZIPs into a staging directory.
 
 use crate::archive_json;
+use crate::archive_json::is_digest;
+use crate::editable_manifest::{MANIFEST, PAINT_FIELDS, PROJECT_FORMAT, REGISTRATION, SURFACE};
 use arachne_paint::registered_uv_matches;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -13,10 +15,8 @@ use zip::{read::ZipFile, ZipArchive};
 
 const MIB: u64 = 1 << 20;
 const MAX_ENTRIES: usize = 32768;
-const MANIFEST: &str = "editable/manifest.json";
 const PROJECT: &str = "project-report.json";
 const DELIVERY: &str = "delivery-report.json";
-const PROJECT_FORMAT: &str = "arachne-pbr-paint-project";
 const INVALID: &str = "涂装 ZIP 的可编辑清单无效";
 const BAD_ZIP: &str = "涂装交付包损坏或格式无效";
 const FINGERPRINT: &str = "交付包内容指纹不一致";
@@ -26,15 +26,6 @@ const ASSET_LIMIT: u64 = 64 * MIB;
 const INVALID_ASSET_PNG: &str = "素材须为完整的 PNG，且不超过 64 MiB 和 8192 像素宽高";
 const RESTORE_ASSET_HASH: &str = "恢复时素材指纹变化";
 const MAPS: [&str; 8] = ["BaseColor", "metallic", "roughness", "normal", "height", "emission", "alpha", "ao"];
-const REGISTRATION: [(&str, u64); 4] = [("model.glb", 128), ("base.png", 72),
-    ("metadata.json", 1), ("registration.json", 1)];
-const SURFACE: [(&str, u64); 10] = [
-    ("cache/geometry_report.json", 8), ("cache/resolved_config.json", 8),
-    ("cache/mapping/surface.npz", 320), ("cache/mapping/faces.npz", 128),
-    ("cache/mapping/edges.npz", 64), ("guides/cameras.json", 8),
-    ("guides/surfaces.npz", 160), ("guides/top/receiver.png", 8),
-    ("guides/top/protected.png", 8), ("guides/top/silhouette.png", 8),
-];
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Object = Map<String, Value>;
@@ -50,10 +41,6 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a Value> {
 fn object(value: &Value) -> Result<&Object> { value.as_object().ok_or_else(|| INVALID.into()) }
 fn text(value: &Value) -> Result<&str> { value.as_str().ok_or_else(|| INVALID.into()) }
 fn number(value: &Value) -> Result<u64> { value.as_u64().ok_or_else(|| INVALID.into()) }
-
-fn is_digest(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
-}
 
 fn digest(value: &Value) -> Result<&str> {
     let value = text(value)?;
@@ -91,12 +78,7 @@ fn check_editable_manifest(manifest: &Value, project: bool) -> Result<()> {
             && preview.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')), INVALID)?;
         digest(field(geometry, "uvSha256")?)?;
     }
-    supported_fields(field(manifest, "paint")?, &[
-        "base", "baseChannels", "layers", "assets", "textFonts", "surfaceBindings", "materialGraph", "materials",
-        "brushes", "imageDocuments", "objectNames", "sceneCursor", "renderCamera", "renderBookmarks",
-        "renderAppearance", "renderLighting", "renderOptics", "renderPreset", "renderRegion", "renderVisibility",
-        "sourceMaterials", "textureSets",
-    ])
+    supported_fields(field(manifest, "paint")?, PAINT_FIELDS)
 }
 
 fn zip_count(file: &mut BufReader<File>) -> Result<usize> {
