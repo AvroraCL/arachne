@@ -1408,11 +1408,15 @@ async function normalizeImageFiles(files,scratch,{materialMaps=false}={}){
   const manifest=path.join(scratch,'maps.json');
   await fsp.writeFile(manifest,JSON.stringify(files),{flag:'wx'});
   try{
-    const native=materialMaps?'material-images':files[0].name.endsWith('.tiff')?null:'document-photo';
-    const tool=native?paintToolsExecutable():process.env.ARACHNE_PYTHON||'python';
-    const args=native?[native,manifest,'--owned']:
-      ['-X','utf8',path.join(ROOT,'tiff_image_import.py'),manifest];
-    const {stdout}=await renderTextFile(tool,args,{windowsHide:true,timeout:90000,maxBuffer:64*1024});
+    const options={windowsHide:true,timeout:90000,maxBuffer:64*1024};
+    const command=materialMaps?'material-images':'document-photo';
+    const {stdout}=await renderTextFile(paintToolsExecutable(),[command,manifest,'--owned'],options)
+      .catch(error=>{
+        // Exit 4 reports an unsupported TIFF codec or sample layout before any output is written.
+        if(materialMaps||!files[0].name.endsWith('.tiff')||error.code!==4)throw error;
+        return renderTextFile(process.env.ARACHNE_PYTHON||'python',
+          ['-X','utf8',path.join(ROOT,'tiff_image_import.py'),manifest],options);
+      });
     const converted=JSON.parse(stdout);
     if(!Array.isArray(converted)||converted.length!==files.length||converted.some((file,i)=>file!==files[i].source&&file!==files[i].destination))
       throw Error('贴图转换结果不完整');

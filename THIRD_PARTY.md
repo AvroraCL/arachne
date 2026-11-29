@@ -16,6 +16,8 @@ OBJ 与 MTL 导入使用 `encoding_rs` 读取 GB18030 文本。文件名匹配�
 
 绘制区照片导入的 ICC 转换使用静态链接的 Little CMS，由 Rust 的 `lcms2` 绑定调用。[版权与许可](workbench/console/release-support/licenses/Rust-ICC-LICENSES.txt)随两种桌面包分发。
 
+原生 TIFF 照片解码使用 `rusty_tiff` 及其 JPEG 解码依赖 `rusty_jpeg`。This software is based in part on the work of the Independent JPEG Group. [版权与许可](workbench/console/release-support/licenses/Rust-TIFF-LICENSES.txt)随两种桌面包分发。
+
 ## 选区栅格化和采样
 
 原生选区沿用 Pillow 13.0.0 的多边形端点规则、双线性仿射采样和 BOX 重采样约定。

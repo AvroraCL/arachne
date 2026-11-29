@@ -16,7 +16,7 @@ pub(crate) fn checked_size(width: u32, height: u32) -> Result<[usize; 2]> {
 }
 
 enum Pixels {
-    Rgba(Vec<[u8; 4]>),
+    Rgba(Vec<u8>),
     Packed { bytes: Vec<u8>, format: PixelFormat },
 }
 
@@ -36,7 +36,7 @@ impl Image {
     pub(crate) fn decode(data: &[u8]) -> Result<Self> {
         if data.starts_with(b"\x89PNG\r\n\x1a\n") {
             let (size, pixels) = glb_png_rgba(data)?;
-            return Ok(Self { size, pixels: Pixels::Rgba(pixels) });
+            return Ok(Self::from_rgba(size, pixels));
         }
         if data.starts_with(b"\xff\xd8") {
             return Ok(Self::jpeg(data, false, checked_size)?.0);
@@ -71,8 +71,8 @@ impl Image {
         let bytes = decoder.output_buffer_size().ok_or(UNSUPPORTED)?;
         // Allocate the final image in its decoded layout, including WebP alpha.
         let pixels = if decoder.has_alpha() {
-            let mut pixels = vec![[0; 4]; bytes / 4];
-            decoder.read_image(pixels.as_flattened_mut())?;
+            let mut pixels = vec![0; bytes];
+            decoder.read_image(&mut pixels)?;
             Pixels::Rgba(pixels)
         } else {
             let mut pixels = vec![0; bytes];
@@ -86,7 +86,19 @@ impl Image {
     }
 
     pub(crate) fn from_rgba(size: [usize; 2], pixels: Vec<[u8; 4]>) -> Self {
+        Self::from_rgba_bytes(size, pixels.into_flattened())
+    }
+
+    pub(crate) fn from_rgba_bytes(size: [usize; 2], pixels: Vec<u8>) -> Self {
         Self { size, pixels: Pixels::Rgba(pixels) }
+    }
+
+    pub(crate) fn from_rgb(size: [usize; 2], bytes: Vec<u8>) -> Self {
+        Self { size, pixels: Pixels::Packed { bytes, format: PixelFormat::RGB24 } }
+    }
+
+    pub(crate) fn from_cmyk(size: [usize; 2], bytes: Vec<u8>) -> Self {
+        Self { size, pixels: Pixels::Packed { bytes, format: PixelFormat::CMYK32 } }
     }
 
     pub(crate) fn cmyk(&self) -> Option<&[[u8; 4]]> {
@@ -107,7 +119,7 @@ impl Image {
     pub(crate) fn direct_row(&self, y: usize) -> Option<&[u8]> {
         let width = self.size[0];
         match &self.pixels {
-            Pixels::Rgba(pixels) => Some(pixels[y * width..(y + 1) * width].as_flattened()),
+            Pixels::Rgba(pixels) => Some(&pixels[y * width * 4..(y + 1) * width * 4]),
             Pixels::Packed { bytes, format: PixelFormat::L8 } => Some(&bytes[y * width..(y + 1) * width]),
             Pixels::Packed { bytes, format: PixelFormat::RGB24 } => Some(&bytes[y * width * 3..(y + 1) * width * 3]),
             _ => None,
@@ -118,7 +130,7 @@ impl Image {
     pub(crate) fn pixel(&self, x: usize, y: usize) -> [u8; 4] {
         let i = y * self.size[0] + x;
         match &self.pixels {
-            Pixels::Rgba(pixels) => pixels[i],
+            Pixels::Rgba(pixels) => pixels.as_chunks::<4>().0[i],
             Pixels::Packed { bytes, format: PixelFormat::RGB24 } =>
                 [bytes[3 * i], bytes[3 * i + 1], bytes[3 * i + 2], 255],
             Pixels::Packed { bytes, format: PixelFormat::L8 } =>

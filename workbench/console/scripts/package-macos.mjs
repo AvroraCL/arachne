@@ -31,7 +31,7 @@ try{
   await fs.mkdir(consoleOut,{recursive:true});
   for(const entry of await fs.readdir(root))if(/\.(mjs|py)$/.test(entry)||['package.json','package-lock.json'].includes(entry))await copy(path.join(root,entry),path.join(consoleOut,entry));
   await buildPaintKernel(consoleOut);
-  for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt','Rust-ICC-LICENSES.txt'])
+  for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt','Rust-ICC-LICENSES.txt','Rust-TIFF-LICENSES.txt'])
     await copy(path.join(root,'release-support/licenses',name),path.join(licenses,name));
   await tree(path.join(root,'public'),path.join(consoleOut,'public'));
   for(const name of ['release-runtime.mjs','release-mcp.mjs'])await copy(path.join(import.meta.dirname,name),path.join(consoleOut,'scripts',name));

@@ -15,6 +15,22 @@ import {imageBlendModes,newImageAdjustment} from '../public/image-adjustments.mj
 import {writeDisplayRGB,workingHexToLab,labToWorkingHex} from '../public/image-display-rgb.mjs';
 import {createSmoothMesh,smoothMesh,validImageWarp,warpPoint} from '../public/image-warp.mjs';
 
+const photoTool=paintToolsPath();
+const nativePhoto = `
+from pathlib import Path
+import json, subprocess, sys
+
+def native_photo(params):
+    dest=Path(params['destination'])
+    dest.unlink(missing_ok=True)
+    manifest=dest.with_suffix('.request.json')
+    manifest.write_text(json.dumps([params],default=str),encoding='utf8')
+    result=subprocess.run([sys.argv[-1],'document-photo',manifest],capture_output=True,encoding='utf8')
+    if result.returncode:
+        raise ValueError(result.stderr.strip())
+
+`;
+
 test('local exact preview uses the 4K pixels for paint, low flow, tip grain, erasure and a soft mask',()=>{
   const result=JSON.parse(execFileSync(pythonExecutable(),['-B','-c',`
 import tempfile, json, time, sys
@@ -1149,13 +1165,12 @@ print(json.dumps(rows))`],{cwd:new URL('..',import.meta.url)}));
   assert.equal(labToWorkingHex([50,127,-128],'srgb').clipped,true);
 });
 
-test('D50 TIFF encodes signed Lab components and composites fractional coverage on linear-light white',()=>{
-  execFileSync(pythonExecutable(),['-B','-c',`
+test('D50 TIFF encodes signed Lab components and composites fractional coverage on linear-light white',{skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',nativePhoto+`
 from io import BytesIO
 from pathlib import Path
 import numpy as np, tempfile
 from PIL import Image,ImageCms,TiffImagePlugin
-from tiff_image_import import convert
 from image_color_spaces import profiled_copy,profile_bytes
 icc=Path('public/color-profiles/Lab-D50.icc').read_bytes()
 raw=np.array([[[27,60,225,0],[202,40,99,128],[54,160,89,255]]],dtype=np.uint8)
@@ -1168,12 +1183,12 @@ with tempfile.TemporaryDirectory() as folder:
     # A photometric CIELAB TIFF with no explicit white point uses D50.
     unt=Image.frombytes('LAB',im.size,im.tobytes());unt.save(path,format='TIFF')
     item=dict(source=str(path),name=path.name,destination=str(out),workingSpace='gray-g22')
-    convert(item)
+    native_photo(item)
     target=profile_bytes('gray-g22')
     placed=Image.open(out)
     expected=ImageCms.profileToProfile(im,BytesIO(icc),BytesIO(target),outputMode='L',renderingIntent=1)
     assert placed.mode=='L' and placed.info['icc_profile']==target and placed.tobytes()==expected.tobytes()
-`],{cwd:new URL('..',import.meta.url)});
+`,photoTool],{cwd:new URL('..',import.meta.url)});
 });
 
 test('packaged ACES colorants implement the published AP0 to AP1 matrix',()=>{
@@ -1310,50 +1325,51 @@ for x,y in [(13,4065),(4043,0)]:
 });
 
 const cmykProfile=process.env.ARACHNE_TEST_CMYK_PROFILE||'/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc';
-test('placing TIFF artwork respects its gray sample range, transparency and embedded working profile',()=>{
-  execFileSync(pythonExecutable(),['-B','-c',`import tempfile
+test('placing TIFF artwork respects its gray sample range, transparency and embedded working profile',{skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',nativePhoto+`import tempfile
 from pathlib import Path
 from PIL import Image
 import numpy as np
 from image_color_spaces import profile_bytes
-from tiff_image_import import convert
 with tempfile.TemporaryDirectory() as folder:
     source=Path(folder)/'原稿.tif'; dest=source.with_suffix('.png')
     args=dict(name=source.name,source=source,destination=dest,workingSpace='display-p3')
     for order in ('<','>'):
         Image.fromarray(np.array([[0,256,16384,32768,49152,65535]],dtype=order+'u2')).save(source)
-        convert(args)
+        native_photo(args)
         with Image.open(dest) as im:
             assert list(im.getdata())==[0,1,64,128,191,255]
     photo=Image.new('RGBA',(7,3),(238,0,88,97));p3=profile_bytes('display-p3')
-    photo.save(source,icc_profile=p3,compression='tiff_deflate');convert(args)
+    photo.save(source,icc_profile=p3,compression='tiff_deflate');native_photo(args)
     with Image.open(dest) as im:
         assert im.mode=='RGBA' and im.info['icc_profile']==p3 and im.tobytes()==photo.tobytes()
+    # The old importer keeps stored 16-bit samples even with WhiteIsZero.
+    Image.fromarray(np.array([[0,257,65535]],dtype=np.uint16)).save(source,tiffinfo={262:0})
+    native_photo(args)
+    with Image.open(dest) as im:
+        assert list(im.getdata())==[0,1,255]
+    palette=Image.new('P',(7,3));palette.putpalette([12,70,83,255,5,96]+[0]*762)
+    palette.putdata([i%2 for i in range(21)])
+    palette.save(source,compression='packbits',tiffinfo={274:6})
+    native_photo(args)
+    with Image.open(dest) as im:
+        assert im.size==(3,7) and im.tobytes()==palette.convert('RGB').transpose(Image.Transpose.ROTATE_270).tobytes()
+    fax=Image.new('1',(23,5));fax.putdata([(i%3)==0 for i in range(115)])
+    for codec in ('tiff_ccitt','group3','group4'):
+        fax.save(source,compression=codec)
+        native_photo(args)
+        with Image.open(dest) as im:
+            assert im.tobytes()==fax.convert('RGB').tobytes()
     photo.save(source,save_all=True,append_images=[photo])
-    try: convert(args)
+    try: native_photo(args)
     except ValueError as e: assert '单帧' in str(e)
     else: raise AssertionError('multipage TIFF dropped a page')
     Image.new('CMYK',(1,1)).save(source)
-    try: convert(args)
+    try: native_photo(args)
     except ValueError as e: assert '缺少 ICC' in str(e)
     else: raise AssertionError('untagged ink silently assigned a printing condition')
-`],{cwd:new URL('..',import.meta.url)});
+`,photoTool],{cwd:new URL('..',import.meta.url)});
 });
-const photoTool=paintToolsPath();
-const nativePhoto = `
-from pathlib import Path
-import json, subprocess, sys
-
-def native_photo(params):
-    dest=Path(params['destination'])
-    dest.unlink(missing_ok=True)
-    manifest=dest.with_suffix('.request.json')
-    manifest.write_text(json.dumps([params],default=str),encoding='utf8')
-    result=subprocess.run([sys.argv[-1],'document-photo',manifest],capture_output=True,encoding='utf8')
-    if result.returncode:
-        raise ValueError(result.stderr.strip())
-
-`;
 
 test('a tagged CMYK photo converts directly into the working RGB space while its four ink channels are intact',
   {skip:!existsSync(photoTool)?'build the Rust workbench tools':!existsSync(cmykProfile)?'requires a local CMYK ICC profile':false},()=>{
@@ -1609,15 +1625,13 @@ from io import BytesIO
 from pathlib import Path
 import numpy as np
 from PIL import Image,ImageCms,ImageOps
-from tiff_image_import import convert
 from image_color_spaces import profile_bytes
 
 with tempfile.TemporaryDirectory() as folder:
     root=Path(folder)
     dest=root/'opened.png'
     def open_file(file,target='auto',**extra):
-        backend=convert if file.suffix=='.tif' else native_photo
-        backend(dict(source=str(file),destination=str(dest),name=file.name,
+        native_photo(dict(source=str(file),destination=str(dest),name=file.name,
                      openWorkingSpace=target,documentInfo=str(root/'info.json'),**extra))
         return Image.open(dest),json.loads((root/'info.json').read_text())
     source=root/'gray.tif'

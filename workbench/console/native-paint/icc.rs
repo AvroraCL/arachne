@@ -46,7 +46,10 @@ pub(crate) fn profile_bytes(space: &str) -> Result<&'static [u8], &'static str> 
 pub(crate) fn profile(bytes: &[u8]) -> Result<Profile, &'static str> {
     // The C API returns this header field as a Rust enum. Reject unsupported
     // signatures before calling color_space() on an uploaded profile.
-    if !matches!(bytes.get(16..20), Some(b"RGB " | b"GRAY" | b"CMYK")) {
+    if !matches!(
+        bytes.get(16..20),
+        Some(b"RGB " | b"GRAY" | b"CMYK" | b"Lab ")
+    ) {
         return Err(INVALID_ICC);
     }
     Profile::new_icc(bytes).map_err(|_| INVALID_ICC)

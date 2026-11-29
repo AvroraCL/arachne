@@ -19,6 +19,7 @@ dependencies = [
  "jpeg-decoder",
  "lcms2",
  "png",
+ "rusty_tiff",
  "serde",
  "serde_json",
  "sha2",
@@ -367,6 +368,23 @@ name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+
+[[package]]
+name = "rusty_jpeg"
+version = "0.4.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e14595f8d6be7c650e6ccc5aa73f8ecd42368e975516c1f46e11ccde91675972"
+
+[[package]]
+name = "rusty_tiff"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4e2f4c4aa3b3065559cc20057c9dceb97cfefb72a337d5a4f044ba43cad8efd0"
+dependencies = [
+ "bytemuck",
+ "flate2",
+ "rusty_jpeg",
+]
 
 [[package]]
 name = "serde"

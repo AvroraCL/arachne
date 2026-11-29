@@ -82,6 +82,7 @@ fn main() -> ExitCode {
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
+        Err(error) if error.is::<arachne_paint::LegacyTiff>() => ExitCode::from(4),
         Err(error) => {
             eprintln!("{error}");
             ExitCode::FAILURE

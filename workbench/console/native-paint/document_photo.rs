@@ -4,6 +4,7 @@ use crate::document_png::{encode_scanlines, open_png, read_png_rgba};
 use crate::glb_image::{checked_size, Image, ImageMetadata};
 use crate::icc::{known_space, profile, profile_bytes, transform, Transform8};
 use crate::material_images::{image_orientation, platform_format_error, source_coordinates};
+use crate::tiff_photo::{self, LegacyTiff};
 use lcms2::{ColorSpaceSignature, InfoType, Locale, PixelFormat};
 use png::ColorType;
 use serde::{Deserialize, Serialize};
@@ -13,6 +14,7 @@ use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const LAB_D50: &[u8] = include_bytes!("../public/color-profiles/Lab-D50.icc");
 const UNREADABLE: &str = "无法读取贴图";
 const OPEN_SIZE: &str = "绘制文档宽高须在 4096 像素以内，可先缩小图片或置入现有图像";
 const BATCH_SIZE: &str = "转换后每张贴图须在 64 MiB 内，整批须在 128 MiB 内";
@@ -41,7 +43,10 @@ struct Photo {
     image: Image,
     tags: ImageMetadata,
     gray: bool,
-    alpha: bool,
+    place_color: ColorType,
+    orientation: Option<u8>,
+    lab_d50: Option<bool>,
+    tiff: bool,
     srgb: bool,
     linear_gamma: bool,
     cicp: Option<[u8; 4]>,
@@ -68,6 +73,28 @@ impl Photo {
         let extension = Path::new(&entry.name).extension().and_then(|e| e.to_str());
         match extension {
             Some("png") => Self::read_png(&entry.source),
+            Some("tif" | "tiff") => {
+                let open = entry.open_working_space.is_some();
+                let size =
+                    |width, height| photo_size(width, height, open).map_err(photo_read_error);
+                let decoded = tiff_photo::decode(&entry.source, size, open)?;
+                Ok(Self {
+                    image: decoded.image,
+                    tags: ImageMetadata {
+                        icc: decoded.icc,
+                        exif: None,
+                        xmp: decoded.xmp,
+                    },
+                    gray: decoded.gray,
+                    place_color: decoded.place_color,
+                    orientation: decoded.orientation,
+                    lab_d50: decoded.lab_d50,
+                    tiff: true,
+                    srgb: false,
+                    linear_gamma: false,
+                    cicp: None,
+                })
+            }
             Some("jpeg" | "jpg" | "webp") => {
                 let source = fs::read(&entry.source).map_err(|_| UNREADABLE)?;
                 let size =
@@ -82,7 +109,10 @@ impl Photo {
                     image,
                     tags,
                     gray: color == ColorType::Grayscale,
-                    alpha: color == ColorType::Rgba,
+                    place_color: color,
+                    orientation: None,
+                    lab_d50: None,
+                    tiff: false,
                     srgb: false,
                     linear_gamma: false,
                     cicp: None,
@@ -132,7 +162,16 @@ impl Photo {
             image: Image::from_rgba(size, pixels),
             tags,
             gray,
-            alpha,
+            place_color: if alpha {
+                ColorType::Rgba
+            } else if gray {
+                ColorType::Grayscale
+            } else {
+                ColorType::Rgb
+            },
+            orientation: None,
+            lab_d50: None,
+            tiff: false,
             srgb,
             linear_gamma,
             cicp,
@@ -169,6 +208,8 @@ impl Photo {
     fn input_format(&self) -> PixelFormat {
         if self.image.cmyk().is_some() {
             PixelFormat::CMYK_8
+        } else if self.lab_d50.is_some() {
+            PixelFormat::Lab_8
         } else if self.gray {
             PixelFormat::GRAY_8
         } else {
@@ -183,7 +224,9 @@ impl Photo {
         color: ColorType,
         converter: Option<&Transform8>,
     ) -> Result<()> {
-        let orientation = image_orientation(&self.tags);
+        let orientation = self
+            .orientation
+            .unwrap_or_else(|| image_orientation(&self.tags));
         let [width, height] = if (5..=8).contains(&orientation) {
             [self.image.size[1], self.image.size[0]]
         } else {
@@ -195,7 +238,7 @@ impl Photo {
         info.icc_profile = icc.map(Cow::Borrowed);
         let output = BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path)?);
         let out_gray = matches!(color, ColorType::Grayscale | ColorType::GrayscaleAlpha);
-        let input_step = if self.gray { 1 } else { 4 };
+        let input_step = self.input_format().bytes_per_pixel();
         let output_step = if out_gray { 1 } else { 4 };
         encode_scanlines(info, output, |stream| {
             let mut rgba = vec![[0u8; 4]; width];
@@ -256,7 +299,7 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str) -> Result<()> {
     } else {
         photo.named_png_space()?
     };
-    let embedded = if let Some(name) = entry.source_space.as_deref().or(named) {
+    let mut embedded = if let Some(name) = entry.source_space.as_deref().or(named) {
         Some(Cow::Borrowed(profile_bytes(name)?))
     } else if let Some(file) = &entry.profile_file {
         Some(Cow::Owned(fs::read(file)?))
@@ -272,10 +315,13 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str) -> Result<()> {
         photo.gray = false;
     }
     let cmyk = photo.image.cmyk().is_some();
+    let device_color = cmyk || photo.lab_d50.is_some();
     let (source_space, description) = if let Some(embedded) = &embedded {
         let embedded_profile = profile(embedded)?;
         let expected = if cmyk {
             ColorSpaceSignature::CmykData
+        } else if photo.lab_d50.is_some() {
+            ColorSpaceSignature::LabData
         } else if photo.gray {
             ColorSpaceSignature::GrayData
         } else {
@@ -308,6 +354,12 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str) -> Result<()> {
         (source_space, format!("{prefix}{description}"))
     } else if cmyk {
         return Err("CMYK 图片缺少印刷 ICC，请在源配置中指定此图片使用的印刷配置".into());
+    } else if let Some(d50) = photo.lab_d50 {
+        if !d50 {
+            return Err("此 Lab 图片使用其他白点，请先嵌入 ICC".into());
+        }
+        embedded = Some(Cow::Borrowed(LAB_D50));
+        ("prophoto-rgb", "Lab D50".to_string())
     } else {
         let pair = match (photo.gray, photo.linear_gamma && !photo.srgb) {
             (true, true) => ("gray-linear", "线性灰度"),
@@ -323,7 +375,7 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str) -> Result<()> {
         working
     };
     if color_space == "linear" {
-        if cmyk {
+        if device_color {
             return Err("CMYK 和 Lab 文件须选择颜色工作空间".into());
         }
         photo.write(&entry.destination, None, ColorType::Rgba, None)?;
@@ -342,7 +394,7 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str) -> Result<()> {
                 format,
             )?)
         };
-        let color = match (format == PixelFormat::GRAY_8, cmyk) {
+        let color = match (format == PixelFormat::GRAY_8, device_color) {
             (true, true) => ColorType::Grayscale,
             (true, false) => ColorType::GrayscaleAlpha,
             (false, true) => ColorType::Rgb,
@@ -365,15 +417,31 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str) -> Result<()> {
 }
 
 fn place_photo(mut photo: Photo, entry: &Entry) -> Result<()> {
-    let embedded = photo.tags.icc.take().filter(|icc| !icc.is_empty());
+    let mut embedded = photo
+        .tags
+        .icc
+        .take()
+        .filter(|icc| !icc.is_empty())
+        .map(Cow::Owned);
+    let device_color = photo.image.cmyk().is_some() || photo.lab_d50.is_some();
+    if embedded.is_none() {
+        if let Some(d50) = photo.lab_d50 {
+            if !d50 {
+                return Err("此 Lab TIFF 指定了其他白点，请先嵌入对应的 ICC 配置".into());
+            }
+            embedded = Some(Cow::Borrowed(LAB_D50));
+        } else if device_color && photo.tiff {
+            return Err("CMYK TIFF 缺少 ICC 配置，请在原软件中嵌入印刷配置再置入".into());
+        }
+    }
     let working = entry.working_space.as_deref().unwrap_or("srgb");
     if let Some(source) = &embedded {
-        if photo.image.cmyk().is_some() {
+        if device_color {
             let target = profile_bytes(if working == "linear" { "srgb" } else { working })?;
             let format = output_format(working);
             let converter = transform(
                 &profile(source)?,
-                PixelFormat::CMYK_8,
+                photo.input_format(),
                 &profile(target)?,
                 format,
             )?;
@@ -399,14 +467,12 @@ fn place_photo(mut photo: Photo, entry: &Entry) -> Result<()> {
             )?;
         }
     }
-    let color = if photo.gray {
-        ColorType::Grayscale
-    } else if photo.alpha {
-        ColorType::Rgba
-    } else {
-        ColorType::Rgb
-    };
-    photo.write(&entry.destination, embedded.as_deref(), color, None)
+    photo.write(
+        &entry.destination,
+        embedded.as_deref(),
+        photo.place_color,
+        None,
+    )
 }
 
 pub fn normalize_document_photo(config: &Path) -> Result<Vec<PathBuf>> {
@@ -423,6 +489,12 @@ pub fn normalize_document_photo(config: &Path) -> Result<Vec<PathBuf>> {
         }
         Ok(())
     };
-    convert().map_err(|error| format!("{error}：{}", entry.name))?;
+    convert().map_err(|error| -> Box<dyn std::error::Error> {
+        if error.is::<LegacyTiff>() {
+            error
+        } else {
+            format!("{error}：{}", entry.name).into()
+        }
+    })?;
     Ok(vec![entry.destination])
 }
