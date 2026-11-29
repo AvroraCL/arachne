@@ -1,7 +1,8 @@
 """Editable mesh-space masks evaluated on the registered UV samples."""
 from collections import OrderedDict
 import numpy as np
-from paint_kernel import material_crease_angles_kernel, material_edge_wear_kernel, surface_mask_noise_kernel
+from paint_kernel import material_crease_angles_kernel
+from tests.material_mask_kernel_reference import material_edge_wear_kernel, surface_mask_noise_kernel
 
 
 def smooth(value):

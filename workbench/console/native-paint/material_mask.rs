@@ -108,8 +108,8 @@ const MINIMUM: u8 = 5;
 
 macro_rules! mask_blend {
     ($name:ident, $kind:ty) => {
-        fn $name<const MODE: u8>(a: $kind, b: $kind) -> Option<$kind> {
-            if matches!(MODE, MAXIMUM | MINIMUM) && a == 0.0 && b == 0.0
+        fn $name<const MODE: u8, const CHECK_ZERO: bool>(a: $kind, b: $kind) -> Option<$kind> {
+            if CHECK_ZERO && matches!(MODE, MAXIMUM | MINIMUM) && a == 0.0 && b == 0.0
                 && a.is_sign_negative() != b.is_sign_negative()
             {
                 // The NumPy scalar and SIMD paths can select different zero signs.
@@ -124,7 +124,7 @@ macro_rules! mask_blend {
                 }
                 SUBTRACT => {
                     let difference = a - b;
-                    if difference == 0.0 && difference.is_sign_negative() {
+                    if CHECK_ZERO && difference == 0.0 && difference.is_sign_negative() {
                         return None;
                     }
                     if difference < 0.0 { 0.0 } else { difference }
@@ -140,7 +140,7 @@ macro_rules! mask_blend {
 mask_blend!(blend_f32, f32);
 mask_blend!(blend_f64, f64);
 
-unsafe fn compose_mask<const MODE: u8>(
+unsafe fn compose_mask<const MODE: u8, const CHECK_ZERO: bool>(
     previous: &GraphSamples, value: Option<&GraphSamples>, count: usize,
     opacity: f64, preweighted: bool, output: *mut c_void,
 ) -> bool {
@@ -154,7 +154,7 @@ unsafe fn compose_mask<const MODE: u8>(
         for (row, result) in output.iter_mut().enumerate() {
             let a = unsafe { previous.sample::<f32>(row, 0) };
             let b = value.map_or_else(|| 1.0 - a, |value| unsafe { value.sample::<f32>(row, 0) });
-            let Some(blended) = blend_f32::<MODE>(a, b) else { return false };
+            let Some(blended) = blend_f32::<MODE, CHECK_ZERO>(a, b) else { return false };
             result.write(a * inverse + blended * amount);
         }
     } else {
@@ -162,7 +162,7 @@ unsafe fn compose_mask<const MODE: u8>(
         for (row, result) in output.iter_mut().enumerate() {
             let a = unsafe { previous.scalar_f64(row) };
             let b = value.map_or_else(|| 1.0 - a, |value| unsafe { value.scalar_f64(row) });
-            let Some(blended) = blend_f64::<MODE>(a, b) else { return false };
+            let Some(blended) = blend_f64::<MODE, CHECK_ZERO>(a, b) else { return false };
             // Preserve each NumPy product's precision before the final addition.
             let left = if previous_wide { a * inverse } else { f64::from(a as f32 * inverse as f32) };
             let right = if MODE == REPLACE && !value_wide && value.is_some() {
@@ -186,9 +186,15 @@ pub unsafe extern "C" fn arachne_material_mask_blend_v1(
     previous: &GraphSamples, value: *const GraphSamples, count: usize,
     opacity: f64, preweighted: bool, mode: u8, output: *mut c_void,
 ) -> bool {
-    let value = unsafe { value.as_ref() };
+    unsafe { combine::<true>(previous, value.as_ref(), count, opacity, preweighted, mode, output) }
+}
+
+pub(crate) unsafe fn combine<const CHECK_ZERO: bool>(
+    previous: &GraphSamples, value: Option<&GraphSamples>, count: usize,
+    opacity: f64, preweighted: bool, mode: u8, output: *mut c_void,
+) -> bool {
     macro_rules! compose {
-        ($mode:ident) => { unsafe { compose_mask::<$mode>(previous, value, count, opacity, preweighted, output) } };
+        ($mode:ident) => { unsafe { compose_mask::<$mode, CHECK_ZERO>(previous, value, count, opacity, preweighted, output) } };
     }
     match mode {
         REPLACE => compose!(REPLACE),
@@ -279,14 +285,15 @@ fn hash_cell(x: u32, y: u32, z: u32, seed: u32) -> f32 {
     ((hash ^ (hash >> 16)) >> 8) as f32 / 16777215.0
 }
 
-fn noise(coordinates: [f32; 3], seed: u32) -> Option<f32> {
+fn noise<const ALLOW_NEGATIVE: bool>(coordinates: [f32; 3], seed: u32, saturating: bool) -> Option<f32> {
     let cells = coordinates.map(f32::floor);
     // NumPy's float-to-unsigned cast for negative and overflow values
     // depends on the platform and input layout.
-    if !cells.iter().all(|cell| (0.0..4294967296.0).contains(cell)) {
+    let low = if ALLOW_NEGATIVE { i32::MIN as f32 } else { 0.0 };
+    if !cells.iter().all(|cell| (low..4294967296.0).contains(cell)) {
         return None;
     }
-    let [x, y, z] = cells.map(|cell| cell as u32);
+    let [x, y, z] = cells.map(|cell| if ALLOW_NEGATIVE && saturating { cell as u32 } else { cell as i64 as u32 });
     let factors = std::array::from_fn::<_, 3, _>(|axis| smooth(coordinates[axis] - cells[axis]));
     let weights = factors.map(|value| [1.0 - value, value]);
     let mut total = 0.0;
@@ -331,12 +338,19 @@ pub unsafe extern "C" fn arachne_surface_mask_noise_v1(
             let point = unsafe { points.sample::<f32>(index as usize, axis) };
             (point - low[axis]) * scale
         });
-        let Some(value) = noise(coordinates, seed) else {
+        let Some(value) = noise::<false>(coordinates, seed, false) else {
             return false;
         };
         destination.write(smooth((value - threshold) / softness + 0.5));
     }
     true
+}
+
+pub(crate) fn noise_mask(
+    point: [f32; 3], low: [f32; 3], scale: f32, threshold: f32, softness: f32, seed: u32, saturating: bool,
+) -> Option<f32> {
+    let coordinates = std::array::from_fn(|axis| (point[axis] - low[axis]) * scale);
+    noise::<true>(coordinates, seed, saturating).map(|value| smooth((value - threshold) / softness + 0.5))
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {

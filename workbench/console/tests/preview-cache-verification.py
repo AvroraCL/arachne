@@ -9,7 +9,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from material_graph import MaterialImages, PreviewImages
-from paint_mask_generators import preview_generator, surface_noise
+from tests.paint_mask_generators_reference import preview_generator, surface_noise
 
 
 with TemporaryDirectory(prefix='arachne-preview-cache-') as temp:

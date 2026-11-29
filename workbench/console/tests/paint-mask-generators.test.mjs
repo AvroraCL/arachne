@@ -8,9 +8,10 @@ test('mesh generators find convex and concave edges, keep UV seams continuous an
 from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
-from paint_mask_generators import crease_angles,edge_wear,surface_noise
-from paint_kernel import material_crease_angles_kernel,material_edge_wear_kernel,material_mask_tile_kernels,surface_mask_noise_kernel
-from paint_worker import mask_effects
+from tests.paint_mask_generators_reference import crease_angles,edge_wear,surface_noise
+from paint_kernel import material_crease_angles_kernel
+from tests.material_mask_kernel_reference import material_edge_wear_kernel,material_mask_tile_kernels,surface_mask_noise_kernel
+from tests.material_mask_reference import mask_effects
 tris = np.array([[[0,0,0],[1,0,0],[0,1,0]],[[1,0,0],[0,0,0],[0,0,-1]]],dtype=np.float32)
 surface = SimpleNamespace(target_triangles=tris,normals=np.array([[0,0,1],[0,-1,0]],dtype=np.float32),
                           low=tris.min(axis=(0,1)),high=tris.max(axis=(0,1)),objects=np.array([0,0]),
@@ -42,7 +43,7 @@ if (tile := material_mask_tile_kernels()) is not None:
             np.testing.assert_array_equal(gathered[1],ids[eligible])
             np.testing.assert_array_equal(gathered[2],coverage[eligible])
             for generated in (False,True):
-                with patch('paint_worker.material_mask_tile_kernels',return_value=None):
+                with patch('tests.material_mask_reference.material_mask_tile_kernels',return_value=None):
                     reference=mask_effects(coverage.copy(),stack,generated,flags,ids,anchor)
                 actual=mask_effects(coverage.copy(),stack,generated,flags,ids,anchor)
                 np.testing.assert_array_equal(actual,reference)
@@ -80,7 +81,7 @@ if material_crease_angles_kernel() is not None:
     sample=SimpleNamespace(target_triangles=pairs[::-1],normals=axes[::-1],objects=objects[::-1],
                            low=pairs.min(axis=(0,1)),high=pairs.max(axis=(0,1)))
     result=crease_angles(sample)
-    with patch('paint_mask_generators.material_crease_angles_kernel',return_value=None):
+    with patch('tests.paint_mask_generators_reference.material_crease_angles_kernel',return_value=None):
         reference=crease_angles(sample)
     np.testing.assert_array_equal(result,reference)
     assert np.count_nonzero(result)>300
@@ -102,7 +103,7 @@ if material_edge_wear_kernel() is not None:
         for direction in ('convex','concave','both'):
             settings={**edge,'edge':direction,'width':18.2,'softness':.41}
             for weighted in (False,True):
-                with patch('paint_mask_generators.material_edge_wear_kernel',return_value=None):
+                with patch('tests.paint_mask_generators_reference.material_edge_wear_kernel',return_value=None):
                     reference=edge_wear(test_surface,ids,settings,weight_angle=weighted)
                 actual=edge_wear(test_surface,ids,settings,weight_angle=weighted)
                 np.testing.assert_array_equal(actual,reference,err_msg=(direction,weighted,dtype))
@@ -126,7 +127,7 @@ if surface_mask_noise_kernel() is not None:
     for scale,threshold,softness,seed in cases:
         params=dict(kind='surfaceNoise',scale=scale,threshold=threshold,softness=softness,seed=seed)
         for subset in (ids,np.arange(len(points)),ids[:0]):
-            with patch('paint_mask_generators.surface_mask_noise_kernel',return_value=None):
+            with patch('tests.paint_mask_generators_reference.surface_mask_noise_kernel',return_value=None):
                 reference=surface_noise(surface,subset,params)
             actual=surface_noise(surface,subset,params)
             assert surface_mask_noise_kernel()(surface.xyz,subset,surface.low,scale,threshold,softness,seed) is not None
@@ -137,7 +138,7 @@ if surface_mask_noise_kernel() is not None:
     params=dict(kind='surfaceNoise',scale=18,threshold=.45,softness=.7,seed=10)
     assert surface_mask_noise_kernel()(surface.xyz,ids,surface.low,18,.45,.7,10) is None
     with np.errstate(invalid='ignore'):
-        with patch('paint_mask_generators.surface_mask_noise_kernel',return_value=None):
+        with patch('tests.paint_mask_generators_reference.surface_mask_noise_kernel',return_value=None):
             reference=surface_noise(surface,ids,params)
         np.testing.assert_array_equal(surface_noise(surface,ids,params),reference)
 `;

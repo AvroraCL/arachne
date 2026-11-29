@@ -158,6 +158,7 @@ mod material_math;
 mod material_wave;
 mod material_surface;
 mod material_mask;
+mod material_mask_stack;
 mod material_images;
 mod material_bake_output;
 mod material_eval;

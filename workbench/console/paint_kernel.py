@@ -1700,102 +1700,143 @@ def material_normal_uv_kernel():
 
 
 @lru_cache(maxsize=1)
-def surface_mask_noise_kernel():
-    from ctypes import POINTER, byref, c_bool, c_float, c_size_t, c_uint32
-    import numpy as np
-
-    solve = getattr(native_paint_library(),'arachne_surface_mask_noise_v1',None)
-    if solve is None:
-        return None
-    samples = graph_samples_type()
-    ids = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
-    vector = np.ctypeslib.ndpointer(dtype=np.float32,shape=(3,),flags=('C_CONTIGUOUS','ALIGNED'))
-    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [POINTER(samples),c_size_t,ids,c_size_t,vector,c_float,c_float,c_float,c_uint32,output]
-    solve.restype = c_bool
-
-    def noise(points,indexes,low,scale,threshold,softness,seed):
-        if (points.shape[1:]!=(3,) or points.dtype!=np.float32 or not points.flags.aligned
-                or low.shape!=(3,) or low.dtype!=np.float32 or indexes.ndim!=1 or indexes.dtype.kind!='i'):
-            return None
-        rows = np.require(indexes,np.intp,('C','A'))
-        low = np.require(low,requirements=('C','A'))
-        result = np.empty(len(rows),np.float32)
-        coords = samples(points.ctypes.data,*points.strides,0)
-        if solve(byref(coords),len(points),rows,len(rows),low,scale,threshold,softness,seed,result):
-            return result
-
-    return noise
-
-
-@lru_cache(maxsize=1)
-def material_mask_strokes_kernel():
-    from ctypes import c_bool, c_size_t, c_void_p
-    import numpy as np
-
-    solve = getattr(native_paint_library(),'arachne_apply_material_mask_strokes_v1',None)
-    if solve is None:
-        return None
-    ids = np.ctypeslib.ndpointer(dtype=np.int32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
-    weights = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
-    solve.argtypes = [ids,weights,weights,c_size_t,c_void_p,c_size_t,c_bool,c_void_p,c_bool]
-    solve.restype = None
-
-    def apply(coverage,mask,queries):
-        affected,alpha,value = mask
-        if (coverage.dtype not in (np.float32,np.float64) or coverage.shape!=queries.shape
-                or not coverage.flags.carray or not coverage.flags.writeable
-                or queries.ndim!=1 or queries.dtype not in (np.int32,np.int64) or not queries.flags.carray
-                or affected.ndim!=1 or affected.dtype!=np.int32 or not affected.flags.carray
-                or any(field.shape!=affected.shape or field.dtype!=np.float32 or not field.flags.carray
-                       for field in (alpha,value))):
-            return False
-        solve(affected,alpha,value,len(affected),queries.ctypes.data,len(queries),queries.itemsize==8,
-              coverage.ctypes.data,coverage.itemsize==8)
-        return True
-
-    return apply
-
-
-@lru_cache(maxsize=1)
-def material_mask_tile_kernels():
-    from ctypes import POINTER, byref, c_bool, c_size_t, c_void_p
+def material_mask_stack_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_float, c_size_t, c_ssize_t, c_uint8, c_void_p
+    from weakref import finalize
+    import json
     import numpy as np
 
     library = native_paint_library()
-    gather = getattr(library, 'arachne_gather_material_mask_tile_v1', None)
-    restore = getattr(library, 'arachne_restore_material_mask_tile_v1', None)
-    if gather is None or restore is None:
+    compile_mask = getattr(library,'arachne_compile_material_mask_v1',None)
+    if compile_mask is None:
         return None
+    solve = library.arachne_evaluate_material_mask_v1
+    free_mask = library.arachne_free_material_mask_v1
+    create_cache = library.arachne_create_mask_preview_v1
+    free_cache = library.arachne_free_mask_preview_v1
+    cache_count = library.arachne_mask_preview_count_v1
     samples = graph_samples_type()
-    gather.argtypes = [c_void_p, c_bool, c_void_p, c_bool, c_size_t, c_void_p, c_size_t,
-                       c_void_p, c_void_p, c_void_p]
-    gather.restype = c_size_t
-    restore.argtypes = [c_void_p, c_bool, c_size_t, c_void_p, POINTER(samples), c_bool]
-    restore.restype = None
+    point = c_float*3
+    with np.errstate(invalid='ignore'):
+        saturating_cells = np.array([-1],dtype=np.float32).astype(np.uint32)[0]==0
 
-    def read(coverage, allowed, ids):
-        if (ids.ndim != 1 or ids.dtype not in (np.int32, np.int64) or coverage.shape != ids.shape
-                or coverage.dtype not in (np.float32, np.float64)
-                or not coverage.flags.writeable or allowed.ndim != 1 or allowed.dtype != np.bool_
-                or not all(array.flags.carray for array in (ids, coverage, allowed))):
-            return None
-        eligible = np.empty(len(ids), np.bool_)
-        selected = np.empty_like(ids)
-        values = np.empty_like(coverage)
-        count = gather(ids.ctypes.data, ids.itemsize == 8, coverage.ctypes.data, coverage.itemsize == 8,
-                       len(ids), allowed.ctypes.data, len(allowed), eligible.ctypes.data,
-                       selected.ctypes.data, values.ctypes.data)
-        if count > len(ids):
-            return None
-        return eligible, selected[:count], values[:count]
+    class Geometry(Structure):
+        _fields_ = [('allowed',c_void_p),('count',c_size_t),('points',samples),('normals',samples),
+                    ('owners',c_void_p),('wide_owners',c_bool),('saturating_cells',c_bool),('triangles',c_void_p),('angles',c_void_p),
+                    ('face_count',c_size_t),('low',point),('high',point)]
 
-    def write(coverage, eligible, values, clear):
-        source = samples(values.ctypes.data, values.strides[0], 0, values.itemsize == 8)
-        restore(coverage.ctypes.data, coverage.itemsize == 8, len(coverage), eligible.ctypes.data,
-                byref(source), clear)
+    class Sources(Structure):
+        _fields_ = [('image',c_void_p),('width',c_size_t),('height',c_size_t),('indices',c_void_p),
+                    ('alpha',c_void_p),('value',c_void_p),('size',c_size_t)]
 
-    return read, write
+    class Tile(Structure):
+        _fields_ = [('ids',c_void_p),('count',c_size_t),('u',c_void_p),('v',c_void_p),('precision',c_uint8)]
+
+    class Anchor(Structure):
+        _fields_ = [('values',c_void_p),('first',c_ssize_t),('count',c_size_t)]
+
+    table = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
+    compile_mask.argtypes,compile_mask.restype = [c_char_p,c_size_t],c_void_p
+    solve.argtypes = [c_void_p,POINTER(Geometry),c_void_p,POINTER(Sources),POINTER(Tile),
+                      POINTER(Anchor),table,c_void_p]
+    solve.restype = c_bool
+    free_mask.argtypes,free_mask.restype = [c_void_p],None
+    create_cache.argtypes,create_cache.restype = [],c_void_p
+    free_cache.argtypes,free_cache.restype = [c_void_p],None
+    cache_count.argtypes,cache_count.restype = [c_void_p],c_size_t
+
+    def field(array,size):
+        if array.shape!=(size,3) or array.dtype!=np.float32 or not array.flags.aligned:
+            raise ValueError('材质蒙版表面格式无效')
+        return samples(array.ctypes.data,*array.strides,0)
+
+    class SurfaceMasks:
+        def __init__(self,surface,linear):
+            self.surface,self.linear = surface,linear
+            allowed,owners = surface.allowed,surface.owner
+            triangles = surface.target_triangles
+            if (allowed.ndim!=1 or allowed.dtype!=np.bool_ or owners.shape!=allowed.shape or
+                owners.dtype not in (np.int32,np.int64) or triangles.shape[1:]!=(3,3) or
+                triangles.dtype!=np.float32 or
+                not all(a.flags.c_contiguous and a.flags.aligned for a in (allowed,owners,triangles))):
+                raise ValueError('材质蒙版表面格式无效')
+            self.geometry = Geometry(allowed.ctypes.data,len(allowed),field(surface.xyz,len(allowed)),
+                field(surface.normals,len(triangles)),owners.ctypes.data,owners.itemsize==8,saturating_cells,
+                triangles.ctypes.data,None,len(triangles),point(*surface.low),point(*surface.high))
+            if not hasattr(surface,'native_mask_preview'):
+                cache = create_cache()
+                finalize(surface,free_cache,cache)
+                surface.native_mask_preview = cache
+            self.cache = surface.native_mask_preview
+
+        @property
+        def cached_generators(self):
+            return cache_count(self.cache)
+
+        def compile(self,image,strokes,base,effects,after):
+            if any(e['kind']=='edgeWear' for e in effects) and not self.geometry.angles:
+                surface = self.surface
+                if not hasattr(surface,'crease_angles'):
+                    angles = np.empty((self.geometry.face_count,3),np.float32)
+                    tolerance = max(float(np.max(surface.high-surface.low)),1e-8)*1e-6
+                    build = material_crease_angles_kernel()
+                    if build is None or not build(surface.target_triangles,surface.normals,surface.objects,
+                                                  surface.low,tolerance,angles):
+                        raise ValueError('无法计算材质蒙版的模型折角')
+                    surface.crease_angles = angles
+                self.geometry.angles = surface.crease_angles.ctypes.data
+            return PreparedMask(self,image,strokes,base,effects,after)
+
+    class PreparedMask:
+        def __init__(self,scene,image,strokes,base,effects,after):
+            self.scene,self.image,self.strokes = scene,image,strokes
+            self.generated = any(e['kind'] not in ('invert','levels') for e in effects)
+            self.active = image is not None or strokes is not None or base!=1 or bool(effects)
+            self.anchors = tuple((e['source'],e['channel']) if e['kind']=='anchor' else None for e in effects)
+            inputs = Sources()
+            if image is not None:
+                if image.dtype!=np.uint8 or image.ndim!=2 or not image.flags.c_contiguous or min(image.shape)<1:
+                    raise ValueError('材质蒙版图片格式无效')
+                inputs.image = image.ctypes.data
+                inputs.height,inputs.width = image.shape
+            if strokes is not None:
+                indices,alpha,value = strokes
+                if (indices.ndim!=1 or indices.dtype!=np.int32 or any(a.shape!=indices.shape or a.dtype!=np.float32
+                    for a in (alpha,value)) or not all(a.flags.c_contiguous and a.flags.aligned for a in strokes)):
+                    raise ValueError('材质蒙版笔触格式无效')
+                inputs.indices,inputs.alpha,inputs.value = (a.ctypes.data for a in strokes)
+                inputs.size = len(indices)
+            config = json.dumps(dict(base=base,effects=effects,after=after),separators=(',',':')).encode('utf8')
+            self.plan = compile_mask(config,len(config))
+            if not self.plan:
+                raise ValueError('材质蒙版效果参数无效')
+            finalize(self,free_mask,self.plan)
+            self.inputs = inputs
+
+        def __call__(self,ids,u,v,anchor_tiles,start):
+            ids = np.require(ids,np.intp,('C','A'))
+            axes = (None,None,0)
+            if self.image is not None:
+                coordinates = material_texture_axes(u,v)
+                if coordinates is None or len(u)!=len(ids):
+                    raise ValueError('材质蒙版 UV 格式无效')
+                u,v,flags = coordinates
+                axes = (u.ctypes.data,v.ctypes.data,flags)
+            tile = Tile(ids.ctypes.data,len(ids),*axes)
+            inputs = (Anchor*len(self.anchors))()
+            for i,key in enumerate(self.anchors):
+                values = anchor_tiles.get(key) if key is not None else None
+                if values is not None:
+                    if values.ndim!=1 or values.dtype!=np.float32 or not values.flags.carray:
+                        raise ValueError('材质蒙版锚点格式无效')
+                    inputs[i] = Anchor(values.ctypes.data,start,len(values))
+            result = np.empty(len(ids),np.float32 if self.image is None else np.float64)
+            if not solve(self.plan,byref(self.scene.geometry),self.scene.cache,byref(self.inputs),
+                         byref(tile),inputs,self.scene.linear,result.ctypes.data):
+                raise ValueError('材质蒙版像素计算失败')
+            return result
+
+    return SurfaceMasks
 
 
 @lru_cache(maxsize=1)
@@ -2303,110 +2344,6 @@ def paint_region_kernel():
 
 
 @lru_cache(maxsize=1)
-def material_mask_blend_kernel():
-    from ctypes import POINTER, byref, c_bool, c_double, c_size_t, c_uint8, c_void_p
-    import numpy as np
-
-    solve = getattr(native_paint_library(),'arachne_material_mask_blend_v1',None)
-    if solve is None:
-        return None
-    samples = graph_samples_type()
-    solve.argtypes = [POINTER(samples),POINTER(samples),c_size_t,c_double,c_bool,c_uint8,c_void_p]
-    solve.restype = c_bool
-    modes = {mode:i for i,mode in enumerate(('replace','multiply','add','subtract','max','min'))}
-
-    def blend(previous,value,mode,opacity):
-        if previous.dtype not in (np.float32,np.float64) or previous.ndim!=1 or not previous.flags.aligned:
-            return None
-        if type(opacity) not in (int,float):
-            return None
-        mode = modes.get(mode,0)
-        before = samples(previous.ctypes.data,previous.strides[0],0,previous.itemsize==8)
-        other = None
-        dtype = previous.dtype
-        preweighted = False
-        if value is not None:
-            if type(value) in (int,float):
-                preweighted = mode==0
-                value = np.asarray(value*opacity if preweighted else value,dtype=previous.dtype)
-            else:
-                value = np.asarray(value)
-            if (value.dtype not in (np.float32,np.float64) or value.ndim>1 or not value.flags.aligned
-                    or value.size not in (1,len(previous))):
-                return None
-            other = samples(value.ctypes.data,value.strides[0] if value.ndim and value.size!=1 else 0,
-                            0,value.itemsize==8)
-            dtype = np.result_type(previous,value)
-        result = np.empty(len(previous),dtype)
-        if solve(byref(before),None if other is None else byref(other),len(previous),opacity,
-                 preweighted,mode,result.ctypes.data):
-            return result
-
-    return blend
-
-
-@lru_cache(maxsize=1)
-def material_mask_levels_kernel():
-    from ctypes import POINTER, byref, c_double, c_size_t, c_void_p
-    import numpy as np
-
-    solve = getattr(native_paint_library(),'arachne_material_mask_levels_v1',None)
-    if solve is None:
-        return None
-    samples = graph_samples_type()
-    solve.argtypes = [POINTER(samples),c_size_t,c_double,c_double,c_double,c_void_p]
-    solve.restype = None
-
-    def levels(previous,black,span,power):
-        if previous.dtype not in (np.float32,np.float64) or previous.ndim!=1 or not previous.flags.aligned:
-            return None
-        if any(type(number) not in (int,float) for number in (black,span,power)):
-            return None
-        source = samples(previous.ctypes.data,previous.strides[0],0,previous.itemsize==8)
-        result = np.empty_like(previous)
-        solve(byref(source),len(previous),black,span,power,result.ctypes.data)
-        return result
-
-    return levels
-
-
-@lru_cache(maxsize=1)
-def material_mask_geometry_kernel():
-    from ctypes import POINTER, byref, c_bool, c_float, c_size_t, c_uint8, c_void_p
-    import numpy as np
-
-    solve = getattr(native_paint_library(),'arachne_material_mask_geometry_v1',None)
-    if solve is None:
-        return None
-    samples = graph_samples_type()
-    ids = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
-    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [POINTER(samples),c_size_t,c_void_p,c_bool,c_size_t,ids,c_size_t,
-                      c_uint8,c_bool,c_float,c_float,c_float,c_float,output]
-    solve.restype = c_bool
-
-    def geometry(source,owners,indexes,axis,reverse,low,span,center,feather):
-        if (source.shape[1:]!=(3,) or source.dtype!=np.float32 or not source.flags.aligned
-                or indexes.ndim!=1 or indexes.dtype.kind!='i' or axis not in (0,1,2)):
-            return None
-        if owners is not None and (owners.ndim!=1 or owners.dtype not in (np.int32,np.int64) or not owners.flags.carray):
-            return None
-        if owners is None and any(type(number) not in (int,float,np.float32) for number in (low,span)):
-            return None
-        rows = np.require(indexes,np.intp,('C','A'))
-        coords = samples(source.ctypes.data,*source.strides,0)
-        result = np.empty(len(rows),np.float32)
-        owner_pointer = None if owners is None else owners.ctypes.data
-        owner_wide = owners is not None and owners.itemsize==8
-        atlas_count = len(source) if owners is None else len(owners)
-        if solve(byref(coords),len(source),owner_pointer,owner_wide,atlas_count,rows,len(rows),
-                 axis,reverse,low,span,center,feather,result):
-            return result
-
-    return geometry
-
-
-@lru_cache(maxsize=1)
 def material_crease_angles_kernel():
     from ctypes import c_bool, c_float, c_size_t
     import numpy as np
@@ -2433,41 +2370,6 @@ def material_crease_angles_kernel():
         return solve(positions,axes,object_ids,count,low,tolerance,result)
 
     return creases
-
-
-@lru_cache(maxsize=1)
-def material_edge_wear_kernel():
-    from ctypes import POINTER, byref, c_bool, c_float, c_size_t, c_uint8, c_void_p
-    import numpy as np
-
-    solve = getattr(native_paint_library(),'arachne_material_edge_wear_v1',None)
-    if solve is None:
-        return None
-    samples = graph_samples_type()
-    ids = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
-    faces = np.ctypeslib.ndpointer(dtype=np.float32,ndim=3,flags=('C_CONTIGUOUS','ALIGNED'))
-    angles = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
-    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [POINTER(samples),c_size_t,c_void_p,c_bool,faces,angles,c_size_t,ids,c_size_t,
-                      c_uint8,c_float,c_float,c_float,c_bool,output]
-    solve.restype = c_bool
-    directions = {'convex':0,'concave':1,'both':2}
-
-    def edge_wear(points,owners,triangles,creases,indexes,effect,width,weight_angle):
-        if (points.shape[1:]!=(3,) or points.dtype!=np.float32 or not points.flags.aligned
-                or owners.shape!=(len(points),) or owners.dtype not in (np.int32,np.int64) or not owners.flags.carray
-                or triangles.shape[1:]!=(3,3) or triangles.dtype!=np.float32 or not triangles.flags.carray
-                or creases.shape!=(len(triangles),3) or creases.dtype!=np.float32 or not creases.flags.carray
-                or indexes.ndim!=1 or indexes.dtype.kind!='i'):
-            return None
-        rows = np.require(indexes,np.intp,('C','A'))
-        result = np.empty(len(rows),np.float32)
-        coords = samples(points.ctypes.data,*points.strides,0)
-        if solve(byref(coords),len(points),owners.ctypes.data,owners.itemsize==8,triangles,creases,len(triangles),
-                 rows,len(rows),directions[effect['edge']],effect['angle'],width,effect['softness'],weight_angle,result):
-            return result
-
-    return edge_wear
 
 
 @lru_cache(maxsize=1)
@@ -4127,10 +4029,7 @@ def require_native_paint():
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
         material_texture_kernel, material_raster_kernel, material_bake_output_kernel,
         material_plan_kernel,
-        material_document_sampler, surface_mask_noise_kernel,
-        material_mask_strokes_kernel, material_mask_tile_kernels, material_mask_blend_kernel,
-        material_mask_levels_kernel, material_mask_geometry_kernel,
-        material_crease_angles_kernel, material_edge_wear_kernel,
+        material_document_sampler, material_mask_stack_kernel, material_crease_angles_kernel,
         material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel,
         projector_visibility_kernel, projector_sample_kernels,
         registration_topology_kernels, registration_guides_kernel, registration_view_kernel,

@@ -16,13 +16,11 @@ import numpy as np
 from paint_surface import Surface, registered_surface
 from paint_kernel import (
     material_atlas_uvs_kernel, material_bake_output_kernel, material_document_sampler, material_finish_group_kernel, material_layer_uv_kernel,
-    material_mask_blend_kernel, material_mask_geometry_kernel,
-    material_mask_levels_kernel, material_mask_strokes_kernel, material_mask_tile_kernels,
+    material_mask_stack_kernel,
     material_mix_kernel, material_preview_kernel,
     material_normal_uv_kernel, material_stroke_samples_kernel, read_registration_cache,
 )
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
-from paint_mask_generators import preview_generator, smooth
 from material_graph import MaterialGraph, MaterialImages, PreviewImages, decode_image
 from image_color_spaces import decode, display_pixels, profiled_copy
 from image_documents import embedded_image_assets,document_pixels,document_pixel,framed_composite,framed_pixels,composite_document,clipboard_png,png_bytes,layout_probe,image_selection_sample,image_edge_view,exact_stroke_window,brush_tile,opacity_preview
@@ -273,118 +271,16 @@ def at_range(ids, start, end):
     return slice(*np.searchsorted(ids,[start,end]))
 
 
-def mask_strokes(initial, surface_mask, ids):
-    if surface_mask is None or not len(ids):
-        return initial
-    native = material_mask_strokes_kernel()
-    if native is not None and native(initial,surface_mask,ids):
-        return initial
-    indexes, opacity, value = surface_mask
-    span = at_range(indexes,ids[0],ids[-1]+1)
-    wanted = indexes[span]
-    local = np.searchsorted(ids,wanted)
-    match = (local<len(ids))&(ids[np.minimum(local,len(ids)-1)]==wanted)
-    selected = local[match]
-    initial[selected] = initial[selected]*(1-opacity[span][match])+value[span][match]
-    return initial
-
-
-def blend_mask_value(previous, value, mode):
-    if mode=='multiply':
-        return previous*value
-    if mode=='add':
-        return np.minimum(1,previous+value)
-    if mode=='subtract':
-        return np.maximum(0,previous-value)
-    if mode=='max':
-        return np.maximum(previous,value)
-    if mode=='min':
-        return np.minimum(previous,value)
-    return value
-
-
-def mask_effects(coverage, effects, generated, surface, ids, read_anchor=None):
-    tile = material_mask_tile_kernels()
-    gathered = tile[0](coverage, surface.allowed, ids) if tile is not None else None
-    if gathered is None:
-        eligible = surface.allowed[ids]
-        selected = ids[eligible]
-        previous = coverage[eligible]
-    else:
-        eligible, selected, previous = gathered
-    if not len(selected):
-        return np.zeros_like(coverage) if generated else coverage
-    native = material_mask_blend_kernel()
-    levels = material_mask_levels_kernel()
-    geometry = material_mask_geometry_kernel()
-    for effect in effects:
-        kind = effect['kind']
-        if kind=='invert':
-            value = None
-        elif kind=='anchor':
-            value = read_anchor(effect, selected)
-        elif kind=='levels':
-            black,white = effect['black'],effect['white']
-            span, power = white-black, 1/effect['gamma']
-            value = levels(previous,black,span,power) if levels is not None else None
-            if value is None:
-                value = np.clip((previous-black)/span,0,1)**power
-        elif kind in ('edgeWear','surfaceNoise'):
-            value = preview_generator(surface, selected, effect)
-        else:
-            axis = 'xyz'.index(effect['axis'][-1])
-            reverse = effect['axis'].startswith('-')
-            center, feather = effect['center'], effect['feather']
-            if kind=='height':
-                low, high = surface.low[axis], surface.high[axis]
-                span = max(1e-6,high-low)
-                source, owners = surface.xyz, None
-            else:
-                low, span = 0, 1
-                source, owners = surface.normals, surface.owner
-            value = geometry(source,owners,selected,axis,reverse,low,span,center,feather) if geometry is not None else None
-            if value is None:
-                value = (source[selected,axis]-low)/span if owners is None else (source[owners[selected],axis]+1)*.5
-                value = smooth(((1-value if reverse else value)-center)/feather+.5)
-        mode, opacity = effect.get('blend'), effect['opacity']
-        combined = native(previous,value,mode,opacity) if native is not None else None
-        if combined is None:
-            value = blend_mask_value(previous,1-previous if kind=='invert' else value,mode)
-            combined = previous*(1-opacity)+value*opacity
-        previous = combined
-    if gathered is None:
-        coverage[eligible] = previous
-        if generated:
-            coverage[~eligible] = 0
-    else:
-        tile[1](coverage, eligible, previous, generated)
-    return coverage
-
-
-def mask_coverage(prepared, surface, ids, u, v, read_anchor=None):
-    image, strokes, base, effects, after, generated = prepared
-    coverage = sample(image,u,v,'mask') if image is not None else np.full(len(ids),base,dtype=np.float32)
-    if not after:
-        coverage = mask_strokes(coverage, strokes, ids)
-    if effects:
-        coverage = mask_effects(coverage, effects, generated, surface, ids, read_anchor)
-    if after and strokes is not None:
-        coverage = mask_strokes(coverage, strokes, ids)
-        if generated:
-            coverage[~surface.allowed[ids]] = 0
-    return coverage
-
-
-def finish_layer_groups(stack, keep, result, written, surface, ids, u, v, read_anchor):
+def finish_layer_groups(stack, keep, result, written, ids, u, v, anchor_tiles, start):
     native = material_finish_group_kernel()
     while len(stack) > keep:
         (_, opacity, mask), backdrop, child_writes = stack.pop()
-        coverage = mask_coverage(mask, surface, ids, u, v, read_anchor)
+        coverage = mask(ids, u, v, anchor_tiles, start)
         parent_writes = stack[-1][2] if stack else written
-        if native is not None and native(result,backdrop,coverage,child_writes,parent_writes,opacity,mask[-1]):
+        if native is not None and native(result,backdrop,coverage,child_writes,parent_writes,opacity,mask.generated):
             continue
         amount = opacity * coverage
-        if mask[-1]:
+        if mask.generated:
             child_writes |= np.any(result != backdrop, axis=1)
         result[:] = backdrop + (result - backdrop) * amount[:, None]
         parent_writes |= child_writes & (amount > 0)
@@ -449,14 +345,19 @@ def composite_layers(cfg, step, material_images, live_stride):
         mode = 'RGBA' if kind=='decal' else 'RGB' if kind in RGB else 'L'
         return preview_images.load(cfg['assets'][asset], mode, max_edge=2048) if step>=8 else material_images.load(asset, mode)
 
+    compile_masks = material_mask_stack_kernel()
+    if compile_masks is None:
+        raise RuntimeError('缺少材质蒙版栈原生内核，请重新构建原生组件或更新桌面版')
+    masks = compile_masks(surface, LINEAR_BYTES)
+    unmasked = masks.compile(None, None, 1, [], False)
+
     def prepare_mask(layer, inspection):
         if not (layer.get('maskEnabled', True) or inspection):
-            return None, None, 1, [], False, False
+            return unmasked
         image = art(layer['mask'], 'mask') if layer.get('mask') else None
         strokes = surface.mask(layer.get('maskStrokes', []), reference=lambda stroke: reference_geometry(stroke)[0])
         effects = [e for e in layer.get('maskEffects', []) if e['enabled'] and e['opacity']]
-        generated = any(e['kind'] in ('height', 'facing', 'edgeWear', 'surfaceNoise', 'anchor') for e in effects)
-        return image, strokes, layer.get('maskBase', 1), effects, layer.get('maskStrokeOrder')=='after', generated
+        return masks.compile(image, strokes, layer.get('maskBase', 1), effects, layer.get('maskStrokeOrder')=='after')
 
     for layer in paint['layers']:
         parent = layer.get('parentId')
@@ -469,11 +370,10 @@ def composite_layers(cfg, step, material_images, live_stride):
             folder_visibility[layer['id']] = visible and opacity > 0
             if inspection or (not inspect and visible and opacity > 0):
                 prepared = prepare_mask(layer, inspection)
-                image, strokes, base, effects, _, generated = prepared
-                has_generator |= generated
+                has_generator |= prepared.generated
                 if inspection:
                     inspected_folder = prepared
-                elif opacity != 1 or image is not None or strokes is not None or base != 1 or effects:
+                elif opacity != 1 or prepared.active:
                     scopes += ((layer['id'], opacity, prepared),)
             folder_scopes[layer['id']] = scopes
             continue
@@ -503,7 +403,7 @@ def composite_layers(cfg, step, material_images, live_stride):
                 source['display']=display_pixels(source['raw'],image_doc['colorSpace'])
             maps[name]={'document':source['display' if name in SRGB else 'raw'],'colorSpace':image_doc['colorSpace']}
         mask = prepare_mask(layer, inspection)
-        has_generator |= mask[-1]
+        has_generator |= mask.generated
         projector = layer.get('projector')
         projection_surface, reference_valid, reference_uv = reference_geometry(layer) if image is not None else (surface,valid,uv)
         projection = projection_surface.project(projector,image.shape) if projector else None
@@ -542,15 +442,12 @@ def composite_layers(cfg, step, material_images, live_stride):
         scope_args = None
         # Keep only the requested scalar channels for this tile. No full-size anchor images.
         anchor_tiles = {}
-        def read_anchor(effect, ids):
-            tile = anchor_tiles.get((effect['source'],effect['channel']))
-            return 0.0 if tile is None else tile[ids-start]
 
         for layer,image,mask,maps,opacity,projection,canvas_bounds,strokes,reference_valid,reference_uv,scopes,input_only in layers:
             if not input_only and (stack or scopes):
                 if scope_args is None:
                     ids = np.arange(start, end)
-                    scope_args = (surface, ids, *atlas_uv(ids,shape), read_anchor)
+                    scope_args = (ids, *atlas_uv(ids,shape), anchor_tiles, start)
                 common = 0
                 for opened, required in zip(stack, scopes):
                     if opened[0] is not required:
@@ -588,7 +485,7 @@ def composite_layers(cfg, step, material_images, live_stride):
                 u,v = atlas_uv(ids,shape)
             selected = ids-start
             mask_u,mask_v = atlas_uv(ids,shape) if projection is not None else (u,v)
-            coverage = mask_coverage(mask, surface, ids, mask_u, mask_v, read_anchor)
+            coverage = mask(ids, mask_u, mask_v, anchor_tiles, start)
             if layer['id']==inspect:
                 result[selected,:3] = decode(coverage[:,None])
                 continue
@@ -601,7 +498,7 @@ def composite_layers(cfg, step, material_images, live_stride):
             else:
                 rgb = color(layer['values']['color'])
             weight *= coverage
-            if projected or image is not None or mask[-1] and layer['kind']=='fill':
+            if projected or image is not None or mask.generated and layer['kind']=='fill':
                 layer_writes[selected[weight>0]] = True
             material = fill_graphs.get(layer.get('materialId'))
             tiling=layer.get('tiling')
@@ -688,7 +585,7 @@ def composite_layers(cfg, step, material_images, live_stride):
         if inspected_folder is not None:
             ids = np.arange(start, end)
             u,v = atlas_uv(ids,shape)
-            result[:, :3] = decode(mask_coverage(inspected_folder, surface, ids, u, v, read_anchor)[:, None])
+            result[:, :3] = decode(inspected_folder(ids, u, v, anchor_tiles, start)[:, None])
         if graph.plan:
             if '_graphPaint' in cfg:
                 write_material_pixels(result,cfg['_graphPaint'][start:end],normalize=False)

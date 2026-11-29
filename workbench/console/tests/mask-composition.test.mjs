@@ -3,13 +3,72 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {pythonExecutable} from '../python-runtime.mjs';
 
+test('Rust mask stacks match the legacy coverage for bitmap, anchors, generators and protected texels',()=>{
+  const script=`
+import numpy as np
+from paint_channels import LINEAR_BYTES
+from paint_kernel import material_mask_stack_kernel
+from tests.material_mask_reference import mask_coverage
+
+class Surface:
+    pass
+rng=np.random.default_rng(313)
+surface=Surface()
+n=256**2
+surface.low=np.array([0,0,0],np.float32)
+surface.high=np.array([1,1,1],np.float32)
+surface.xyz=rng.random((n,3),dtype=np.float32)
+surface.xyz[1,0]=-1e-10
+surface.normals=np.array([[0,0,1],[0,1,0]],np.float32)
+surface.target_triangles=np.array([[[0,0,0],[1,0,0],[0,0,1]],[[0,0,0],[0,0,1],[0,1,0]]],np.float32)
+surface.crease_angles=np.array([[0,90,-30],[50,0,-90]],np.float32)
+surface.owner=rng.integers(0,2,n,dtype=np.int32)
+surface.allowed=np.arange(n)%5!=0
+compiled=material_mask_stack_kernel()(surface,LINEAR_BYTES)
+source=('undercoat','luminance')
+anchors={source:rng.random(n-1,dtype=np.float32)}
+ids=np.arange(1,n,3)
+strokes=(ids[::4].astype(np.int32),rng.random(len(ids[::4]),dtype=np.float32),rng.random(len(ids[::4]),dtype=np.float32))
+u=np.asfortranarray(rng.random((len(ids),2),dtype=np.float32))[:,1]
+v=rng.random(len(ids))
+effects=[
+    dict(kind='height',axis='-x',center=.6,feather=.45,blend='max',opacity=.8),
+    dict(kind='edgeWear',edge='both',angle=20,width=17,softness=.54,blend='add',opacity=.6),
+    dict(kind='surfaceNoise',scale=19,threshold=.48,softness=.39,seed=7,blend='subtract',opacity=.4),
+    dict(kind='levels',black=.06,white=.94,gamma=.73,blend='min',opacity=.8),
+    dict(kind='facing',axis='z',center=.6,feather=.45,blend='multiply',opacity=.26),
+    dict(kind='anchor',source=source[0],channel=source[1],blend='max',opacity=.7),
+    dict(kind='invert',blend='replace',opacity=.11),
+]
+bitmap=rng.integers(0,256,(57,29),dtype=np.uint8)
+for image in (None,bitmap):
+    for after in (False,True):
+        for tiles in ({},anchors):
+            for stack in ([],effects):
+                with np.errstate(invalid='ignore'):
+                    reference=mask_coverage((image,strokes,.63,stack,after,bool(stack)),
+                        surface,ids,u,v,lambda _,q:tiles[source][q-1] if source in tiles else 0.)
+                mask=compiled.compile(image,strokes,.63,stack,after)
+                actual=mask(ids,u,v,tiles,1)
+                np.testing.assert_array_equal(actual,reference)
+                assert actual.dtype==reference.dtype
+                assert mask(ids[:0],u[:0],v[:0],tiles,1).size==0
+                if stack: assert not actual[~surface.allowed[ids]].any()
+assert compiled.cached_generators==2
+again=compiled.compile(None,None,1,[{**effects[2],'opacity':.31,'blend':'max'}],False)
+again(ids[:10],u[:10],v[:10],{},1)
+assert compiled.cached_generators==2
+`;
+  execFileSync(pythonExecutable(),['-B','-X','utf8','-c',script],{cwd:new URL('..',import.meta.url)});
+});
+
 test('mask blending interpolates in grayscale and post-effect paint cannot reveal protected texels',()=>{
   const script=`
 from types import SimpleNamespace
 from unittest.mock import patch
-from paint_worker import blend_mask_value, mask_effects, mask_coverage, mask_strokes
-from paint_kernel import material_mask_blend_kernel,material_mask_geometry_kernel,material_mask_levels_kernel,material_mask_strokes_kernel
-from paint_mask_generators import smooth
+from tests.material_mask_reference import blend_mask_value, mask_effects, mask_coverage, mask_strokes
+from tests.material_mask_kernel_reference import material_mask_blend_kernel,material_mask_geometry_kernel,material_mask_levels_kernel,material_mask_strokes_kernel
+from tests.paint_mask_generators_reference import smooth
 import json
 import numpy as np
 
@@ -42,7 +101,7 @@ if replay is not None:
             for sample_ids in (queries,queries[:11],queries[-7:],queries[:0],queries[::2]):
                 sample_ids=np.ascontiguousarray(sample_ids,dtype=query_dtype)
                 original=rng.random(len(sample_ids)).astype(coverage_dtype)
-                with patch('paint_worker.material_mask_strokes_kernel',return_value=None):
+                with patch('tests.material_mask_reference.material_mask_strokes_kernel',return_value=None):
                     reference=mask_strokes(original.copy(),stroke_mask,sample_ids)
                 actual=original.copy()
                 assert replay(actual,stroke_mask,sample_ids)
@@ -54,7 +113,7 @@ if replay is not None:
     tile=np.arange(3)
     for late in (False,True):
         args=((image,sparse,.5,[height],late,True),surface,tile,uv,uv)
-        with patch('paint_worker.material_mask_strokes_kernel',return_value=None):
+        with patch('tests.material_mask_reference.material_mask_strokes_kernel',return_value=None):
             reference=mask_coverage(*args)
         np.testing.assert_array_equal(mask_coverage(*args),reference)
 
@@ -83,7 +142,7 @@ if native is not None:
             effect=dict(kind='anchor',opacity=.4,blend=mode)
             args=([effect],True,surface,np.arange(len(left)),lambda *_:right)
             with np.errstate(invalid='ignore'):
-                with patch('paint_worker.material_mask_blend_kernel',return_value=None):
+                with patch('tests.material_mask_reference.material_mask_blend_kernel',return_value=None):
                     reference=mask_effects(left.copy(),*args)
                 actual=mask_effects(left.copy(),*args)
             np.testing.assert_array_equal(actual,reference,err_msg=mode)
