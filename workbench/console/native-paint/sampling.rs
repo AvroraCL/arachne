@@ -439,7 +439,7 @@ unsafe fn mask_coordinates(
     }
 }
 
-fn sample_transparent<const N: usize>(
+pub(crate) fn sample_transparent<const N: usize>(
     x: f64, y: f64, width: usize, height: usize, read: impl Fn(usize, usize) -> [f32; N],
 ) -> [f32; N] {
     let left = x.floor();

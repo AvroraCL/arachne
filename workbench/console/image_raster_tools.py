@@ -1,7 +1,7 @@
 """Raster operations that sample the active pixel layer at the time of the edit."""
 import numpy as np
 from image_color_spaces import encode
-from paint_kernel import (bucket_coverage_kernel, clone_sampling_kernel, clone_writeback_kernel, connected_area_kernel,
+from paint_kernel import (bucket_coverage_kernel, clone_sampling_kernel, clone_staging_kernel, clone_writeback_kernel, connected_area_kernel,
                           heal_tone_kernel, sparse_flood_kernel, spot_repair_kernel)
 
 
@@ -119,6 +119,44 @@ def clone_layer(surface, affected, paint, stroke, source=None, healing=None):
     ids, brush = surface.stroke(stroke)
     if not len(ids):
         return affected, paint
+    native_stage = clone_staging_kernel() if healing is None else None
+    staged = None
+    if native_stage is not None:
+        height,width = surface.uv_shape
+        raster_x,ox,oy = getattr(surface,'uv_window',(width,0,0))
+        raster_y = raster_x if hasattr(surface,'uv_window') else height
+        staged = native_stage((width,height,raster_x,raster_y,ox,oy),stroke['clone']['offset'],
+                              ids,brush,affected,paint.get('color'),source)
+    if staged is None:
+        samples = clone_sample_batches(surface,affected,paint,stroke,source,healing,ids,brush)
+    else:
+        samples = [staged] if len(staged[0]) else []
+    if not samples:
+        return affected, paint
+    preserve = bool(stroke.get('preserveAlpha'))
+    if not preserve:
+        targets = samples[0][0] if len(samples)==1 else np.concatenate([tile[0] for tile in samples])
+        affected, paint = surface._expand_paint(affected, paint, targets)
+    if 'color' not in paint:
+        paint['color'] = (np.zeros(len(affected), dtype=np.float32), np.zeros((len(affected), 3), dtype=np.float32))
+    alpha, premult = paint['color']
+    native = clone_writeback_kernel()
+    for targets, opacity, color in samples:
+        if native is not None and native(affected,alpha,premult,targets,opacity,color,preserve):
+            continue
+        index = np.searchsorted(affected, targets)
+        if preserve:
+            index = np.minimum(len(affected)-1, index)
+            keep = affected[index] == targets
+            index, opacity, color = index[keep], opacity[keep], color[keep]
+            premult[index] = premult[index]*(1-opacity[:, None])+color*alpha[index, None]
+        else:
+            premult[index] = premult[index]*(1-opacity[:, None])+color
+            alpha[index] = alpha[index]*(1-opacity)+opacity
+    return affected, paint
+
+
+def clone_sample_batches(surface, affected, paint, stroke, source, healing, ids, brush):
     dx, dy = stroke['clone']['offset']
     if source is None:
         active_color = paint['color']
@@ -141,28 +179,7 @@ def clone_layer(surface, affected, paint, stroke, source=None, healing=None):
         if np.any(keep):
             weight = coverage[keep]
             samples.append((batch[keep], alpha[keep]*weight, premult[keep]*weight[:, None]))
-    if not samples:
-        return affected, paint
-    preserve = bool(stroke.get('preserveAlpha'))
-    if not preserve:
-        affected, paint = surface._expand_paint(affected, paint, np.concatenate([tile[0] for tile in samples]))
-    if 'color' not in paint:
-        paint['color'] = (np.zeros(len(affected), dtype=np.float32), np.zeros((len(affected), 3), dtype=np.float32))
-    alpha, premult = paint['color']
-    native = clone_writeback_kernel()
-    for targets, opacity, color in samples:
-        if native is not None and native(affected,alpha,premult,targets,opacity,color,preserve):
-            continue
-        index = np.searchsorted(affected, targets)
-        if preserve:
-            index = np.minimum(len(affected)-1, index)
-            keep = affected[index] == targets
-            index, opacity, color = index[keep], opacity[keep], color[keep]
-            premult[index] = premult[index]*(1-opacity[:, None])+color*alpha[index, None]
-        else:
-            premult[index] = premult[index]*(1-opacity[:, None])+color
-            alpha[index] = alpha[index]*(1-opacity)+opacity
-    return affected, paint
+    return samples
 
 
 def sample_bilinear(height, width, pixels, u, v):

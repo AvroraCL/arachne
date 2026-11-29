@@ -2236,6 +2236,53 @@ def material_document_sampler():
 
 
 @lru_cache(maxsize=1)
+def clone_staging_kernel():
+    from ctypes import POINTER, Structure, byref, c_double, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_stage_clone_v1',None)
+    if solve is None:
+        return None
+    frame_type = c_size_t*6
+    offset_type = c_double*2
+
+    class Samples(Structure):
+        _fields_ = [('texels',c_void_p),('alpha',c_void_p),('color',c_void_p)]
+
+    solve.argtypes = [frame_type,offset_type,c_void_p,c_void_p,c_size_t,
+                      c_void_p,c_void_p,c_void_p,c_void_p,c_size_t,POINTER(Samples)]
+    solve.restype = c_size_t
+
+    def stage(frame,offset,targets,coverage,affected,active,source):
+        if (targets.dtype!=np.int32 or coverage.dtype!=np.float32 or targets.ndim!=1 or
+                coverage.shape!=targets.shape or not all(a.flags.c_contiguous and a.flags.aligned
+                                                        for a in (targets,coverage))):
+            return None
+        if source is None:
+            alpha,color = active
+            if (affected.dtype!=np.int32 or affected.ndim!=1 or
+                    alpha.shape!=affected.shape or color.shape!=(len(affected),3) or
+                    alpha.dtype!=np.float32 or color.dtype!=np.float32 or
+                    not all(a.flags.c_contiguous and a.flags.aligned for a in (affected,alpha,color))):
+                return None
+            original = (None,affected.ctypes.data,alpha.ctypes.data,color.ctypes.data,len(affected))
+        else:
+            if (source.shape!=(frame[0]*frame[1],4) or source.dtype!=np.float32 or
+                    not source.flags.c_contiguous or not source.flags.aligned):
+                return None
+            original = (source.ctypes.data,None,None,None,0)
+        ids = np.empty(len(targets),dtype=np.int32)
+        opacity = np.empty(len(targets),dtype=np.float32)
+        premult = np.empty((len(targets),3),dtype=np.float32)
+        buffers = Samples(ids.ctypes.data,opacity.ctypes.data,premult.ctypes.data)
+        count = solve(frame_type(*frame),offset_type(*offset),targets.ctypes.data,coverage.ctypes.data,
+                      len(targets),*original,byref(buffers))
+        return (ids[:count],opacity[:count],premult[:count])
+
+    return stage
+
+
+@lru_cache(maxsize=1)
 def clone_writeback_kernel():
     from ctypes import c_bool, c_size_t
     import numpy as np

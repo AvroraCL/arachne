@@ -2815,16 +2815,16 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
-test('native current-layer clone reads the original pixels across batches and respects alpha lock',t=>{
+test('native clone stages original and frozen layer pixels before writing overlapping targets',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import Mock,patch
 import numpy as np
 from image_documents import ImageSurface
 from image_raster_tools import clone_layer
-from paint_kernel import clone_writeback_kernel,paint_selection_sampling_kernel
+from paint_kernel import clone_staging_kernel,clone_writeback_kernel,paint_selection_sampling_kernel
 
 apply=clone_writeback_kernel()
-if apply is None or paint_selection_sampling_kernel() is None:
+if apply is None or clone_staging_kernel() is None or paint_selection_sampling_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 rng=np.random.default_rng(7649)
@@ -2844,26 +2844,34 @@ def fresh():
 def must_apply(*args):
     assert apply(*args), 'native writeback rejected clone buffers'
     return True
-for preserve in (False,True):
-    stroke={'clone':{'offset':[-.003,17.25/4096]},'preserveAlpha':preserve}
-    with (patch('paint_surface.paint_selection_sampling_kernel',return_value=None),
-          patch('paint_surface.pixel_union_kernel',return_value=None),
-          patch('image_raster_tools.clone_writeback_kernel',return_value=None)):
-        old,expected=clone_layer(surface,affected,fresh(),stroke)
-    write=Mock(side_effect=must_apply)
-    with (patch.object(surface,'_sample_uv_paint',side_effect=AssertionError('used Python sampler')),
-          patch('image_raster_tools.clone_writeback_kernel',return_value=write)):
-        new,actual=clone_layer(surface,affected,fresh(),stroke)
-    assert write.call_count==2
-    assert new.tobytes()==old.tobytes()
-    for name in actual:
-        for result,reference in zip(actual[name],expected[name]):
-            assert result.tobytes()==reference.tobytes()
-    if preserve:
-        np.testing.assert_array_equal(new,affected)
-        np.testing.assert_array_equal(actual['color'][0],alpha)
-    else:
-        assert len(new)>len(affected)
+frozen=np.zeros((side*side,4),dtype=np.float32)
+frozen[affected,:3],frozen[affected,3]=premult,alpha
+frozen_surface=ImageSurface(side)
+frozen_surface.stroke=surface.stroke
+for clone_surface,source in ((surface,None),(frozen_surface,frozen)):
+    for preserve in (False,True):
+        stroke={'clone':{'offset':[-.003,17.25/4096]},'preserveAlpha':preserve}
+        with (patch('paint_surface.paint_selection_sampling_kernel',return_value=None),
+              patch('paint_surface.pixel_union_kernel',return_value=None),
+              patch('image_raster_tools.clone_sampling_kernel',return_value=None),
+              patch('image_raster_tools.clone_staging_kernel',return_value=None),
+              patch('image_raster_tools.clone_writeback_kernel',return_value=None)):
+            old,expected=clone_layer(clone_surface,affected,fresh(),stroke,source)
+        write=Mock(side_effect=must_apply)
+        with (patch.object(clone_surface,'_texel_uv',side_effect=AssertionError('built Python coordinates')),
+              patch('image_raster_tools.clone_sample_batches',side_effect=AssertionError('used Python clone sampling')),
+              patch('image_raster_tools.clone_writeback_kernel',return_value=write)):
+            new,actual=clone_layer(clone_surface,affected,fresh(),stroke,source)
+        assert write.call_count==1
+        assert new.tobytes()==old.tobytes()
+        for name in actual:
+            for result,reference in zip(actual[name],expected[name]):
+                assert result.tobytes()==reference.tobytes()
+        if preserve:
+            np.testing.assert_array_equal(new,affected)
+            np.testing.assert_array_equal(actual['color'][0],alpha)
+        else:
+            assert len(new)>len(affected)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare current-layer clone pixels');
