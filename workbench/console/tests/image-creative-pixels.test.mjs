@@ -309,7 +309,7 @@ test('group outline follows masked union and edge cleaning preserves coverage',(
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
 from image_documents import composite_document
-from paint_kernel import styled_source_kernel
+from paint_kernel import styled_source_kernel, drawing_mask_kernel
 from tests.selection_reference import guided_bitmap_reply
 
 def ink(id,parent,rect,color):
@@ -333,7 +333,7 @@ coverage=np.array([.25,.5,.75],np.float32)
 foreground=np.array([.08,.2,.55],np.float32)
 pixels=np.column_stack((foreground[None,:]*coverage[:,None]+(1-coverage[:,None]),np.ones(len(coverage),np.float32)))
 cleaned=np.zeros_like(pixels)
-styled_source_kernel()(cleaned,[(np.arange(len(pixels)),pixels)],coverage.__getitem__,(1,1,1,1))
+styled_source_kernel()(cleaned,[(np.arange(len(pixels)),pixels)],drawing_mask_kernel()[1](coverage),(1,1,1,1))
 assert np.allclose(cleaned[:,:3],foreground*coverage[:,None],atol=1e-6)
 assert np.array_equal(cleaned[:,3],pixels[:,3]*coverage)
 
@@ -353,7 +353,7 @@ test('nested drawing groups retain clipping order, pass-through masks and canvas
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
 from image_documents import composite_document, layout_probe
-from paint_kernel import document_group_kernels
+from paint_kernel import document_group_kernels, drawing_mask_kernel
 
 def ink(id, color, rect, **fields):
     return dict(dict(id=id,kind='pixel',visible=True,opacity=1,blend='normal',maskEnabled=False,
@@ -392,7 +392,7 @@ for mask in (None,rng.random(len(source),dtype=np.float32)):
     expected=source.copy()
     expected+=(group-expected)*(.67 if mask is None else .67*mask[:,None])
     actual=source.copy()
-    mix(actual,group,.67,mask.__getitem__ if mask is not None else None)
+    mix(actual,group,.67,drawing_mask_kernel()[1](mask) if mask is not None else None)
     np.testing.assert_array_equal(actual,expected)
 `],{cwd:new URL('..',import.meta.url)});
 });
@@ -401,7 +401,7 @@ test('flattened drawing groups resolve directly from the RGBA plane with exact t
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
 from image_documents import composite_tile, image_tiles, point_tiles
-from paint_kernel import document_group_kernels
+from paint_kernel import document_group_kernels, drawing_mask_kernel
 
 composite,_,_=document_group_kernels()
 count=131141
@@ -430,7 +430,7 @@ for mode in ('normal','overlay','hue'):
                 if hit is not None:
                     expected_coverage=hit
             actual=back.copy()
-            weight=composite(actual,source,.47,mode,mask=coverage.__getitem__ if coverage is not None else None,
+            weight=composite(actual,source,.47,mode,mask=drawing_mask_kernel()[1](coverage) if coverage is not None else None,
                              tone=gate,space='display-p3',pick=pick)
             np.testing.assert_array_equal(actual,expected)
             assert weight==expected_coverage,(weight,expected_coverage)
@@ -441,7 +441,7 @@ test('style preparation and group masks match premultiplied pixels across native
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
 from image_documents import image_tiles
-from paint_kernel import document_group_kernels, styled_source_kernel
+from paint_kernel import document_group_kernels, styled_source_kernel, drawing_mask_kernel
 from tests.blend_reference import clean_edge_colors
 
 _,mix,mask_group=document_group_kernels()
@@ -465,20 +465,15 @@ for pick in (None,(count-6,[],True)):
     expected=target.copy()
     expected[indices]+=(source[indices]-expected[indices])*(.71*weights[indices,None])
     actual=target.copy()
-    mix(actual,source,.71,weights.__getitem__,pick)
+    mix(actual,source,.71,drawing_mask_kernel()[1](weights),pick)
     np.testing.assert_array_equal(actual,expected)
 
 active=np.flatnonzero(source[:,3]>0)
 expected=source.copy()
 expected[active]*=weights[active,None]
 actual=source.copy()
-queries=[]
-def mask(ids):
-    queries.append((ids[0],ids[-1],len(ids)))
-    assert np.all(source[ids,3]>0)
-    return weights[ids]
+mask=drawing_mask_kernel()[1](weights)
 mask_group(actual,mask)
-assert len(queries)==2 and queries[1][0]>=131072,queries
 np.testing.assert_array_equal(actual,expected)
 
 expected=np.zeros_like(source)
@@ -488,14 +483,41 @@ prepare(actual,image_tiles(source),mask,(*matte,edge['amount']))
 np.testing.assert_array_equal(actual,expected)
 np.testing.assert_array_equal(source,original)
 
-def bad_mask(_):
-    raise ValueError('蒙版测试失败')
-try:
-    prepare(actual,image_tiles(source),bad_mask)
-except ValueError as error:
-    assert str(error)=='蒙版测试失败'
-else:
-    raise AssertionError('蒙版错误被忽略')
+`],{cwd:new URL('..',import.meta.url)});
+});
+
+test('drawing mask extraction preserves density rounding, row order and alpha',()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`
+import numpy as np
+from image_documents import ImageSurface, image_mask, composite_document
+from paint_kernel import drawing_mask_kernel
+
+dense=drawing_mask_kernel()[1]
+size=384
+count=size*size
+values=np.random.default_rng(981).random(count,dtype=np.float32)
+values[:256]=(np.arange(256,dtype=np.float32)+.5)/255
+for density in (1,1-1e-9,.62):
+    mask=dense(values).set_density(density)
+    expected=values if density==1 else 1-density*(1-values)
+    np.testing.assert_array_equal(mask(np.arange(count)[::-3]),expected[::-3])
+    expected=np.rint(np.clip(expected,0,1)*255).astype(np.uint8)
+    np.testing.assert_array_equal(mask.bytes(),expected)
+    rgba=np.empty((count,4),np.uint8)
+    rgba[:,3]=np.arange(count)%251
+    mask.bytes(rgba)
+    np.testing.assert_array_equal(rgba[:,:3],np.broadcast_to(expected[:,None],(count,3)))
+    np.testing.assert_array_equal(rgba[:,3],np.arange(count)%251)
+stroke=dict(uv=True,rect=[.21,.26,.82,.73],opacity=.76,value=.17)
+for feather,transform in ((0,None),(23,None),(26,[1.01,.04,0,.99,.01,-.006])):
+    layer=dict(id='mask',maskDensity=.88,maskBase=.62,maskStrokes=[stroke],maskFeather=feather)
+    if transform:
+        layer['maskTransform']=transform
+    mask=image_mask(layer,ImageSurface(size))
+    expected=np.rint(np.clip(mask(np.arange(count)),0,1)*255).astype(np.uint8).reshape(size,size)[::-1]
+    pixels=composite_document(dict(colorSpace='display-p3',layers=[layer]),{},size,inspect_mask='mask')
+    np.testing.assert_array_equal(pixels[:,:,0],expected)
+    np.testing.assert_array_equal(pixels[:,:,3],np.full(expected.shape,255,np.uint8))
 `],{cwd:new URL('..',import.meta.url)});
 });
 
@@ -562,7 +584,7 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 from image_documents import composite_document, ImageSurface
-from paint_kernel import edge_stencil_kernel, guided_selection_kernel, styled_source_kernel
+from paint_kernel import edge_stencil_kernel, guided_selection_kernel, styled_source_kernel, drawing_mask_kernel
 from tests import selection_reference as reference
 
 if guided_selection_kernel() is None or styled_source_kernel() is None or edge_stencil_kernel() is None:
@@ -651,7 +673,7 @@ matte=lambda _:np.array([1,.89,.73],np.float32)
 from tests.blend_reference import clean_edge_colors as reference_cleanup
 expected=reference_cleanup(points.copy(),coverage,treatment,matte)*coverage[:,None]
 actual=np.zeros_like(points)
-styled_source_kernel()(actual,[(np.arange(len(points)),points)],coverage.__getitem__,(*matte(None),treatment['amount']))
+styled_source_kernel()(actual,[(np.arange(len(points)),points)],drawing_mask_kernel()[1](coverage),(*matte(None),treatment['amount']))
 untreated=points*coverage[:,None]
 np.testing.assert_array_equal(actual,expected)
 np.testing.assert_array_equal(actual[:,3],untreated[:,3])
@@ -790,11 +812,11 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
-test('clipped drawing tile samples visible mask pixels and cleans the edge before blend-if',t=>{
+test('clipped drawing tile respects mask coverage and cleans the edge before blend-if',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
 from image_documents import blend_image_tiles
-from paint_kernel import composite_tile_kernel
+from paint_kernel import composite_tile_kernel, drawing_mask_kernel
 from tests.blend_reference import clean_edge_colors, composite_tile
 
 if composite_tile_kernel() is None:
@@ -818,10 +840,6 @@ for sample,point_only in ((3,False),(1,True),(3,True),(10,True)):
     visible=ids[back[ids,3]>0]
     if point_only:
         visible=visible[visible==sample]
-    calls=[]
-    def mask(request):
-        calls.append(request.copy())
-        return coverage[request]
     source=ink.copy()
     expected=back.copy()
     cleaned=clean_edge_colors(ink[np.searchsorted(ids,visible)],coverage[visible],edge,color)
@@ -829,13 +847,10 @@ for sample,point_only in ((3,False),(1,True),(3,True),(10,True)):
                                   layer['blend'],True,tone,'display-p3',sample)
     picked=[]
     actual=back.copy()
-    blend_image_tiles(actual,layer,[(ids,source)],mask,'display-p3',clipped=True,
+    blend_image_tiles(actual,layer,[(ids,source)],drawing_mask_kernel()[1](coverage),'display-p3',clipped=True,
                       pick=(sample,picked,point_only),color=color)
     np.testing.assert_array_equal(actual,expected)
     np.testing.assert_array_equal(source,ink)
-    assert len(calls)==bool(len(visible))
-    if calls:
-        np.testing.assert_array_equal(calls[0],visible)
     assert picked==([('clipped',expected_alpha)] if expected_alpha else [])
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
@@ -848,7 +863,7 @@ test('native spatial filters match masked blur and threshold sharpening without 
 from unittest.mock import patch
 import numpy as np
 from image_documents import apply_spatial_filter, ImageSurface
-from paint_kernel import spatial_filter_kernel
+from paint_kernel import spatial_filter_kernel, drawing_mask_kernel
 from tests.spatial_filter_reference import spatial_filter as reference
 
 if spatial_filter_kernel() is None:
@@ -874,7 +889,7 @@ for space in ('srgb','display-p3','gray-g22','gray-linear','linear','eci-rgb-v2'
                 layer=dict(adjustment=setup,opacity=.58,blend=blend,maskEnabled=masked)
                 expected,actual=pixels.copy(),pixels.copy()
                 reference(expected,layer,surface.uv_shape,space,clipped,weights if masked else None)
-                with patch('image_documents.image_mask',return_value=lambda ids:weights[ids]):
+                with patch('image_documents.image_mask',return_value=drawing_mask_kernel()[1](weights)):
                     apply_spatial_filter(actual,layer,surface,space,clipped)
                 np.testing.assert_array_equal(actual,expected,err_msg=(space,setup,blend,clipped,masked))
                 if setup['type']=='unsharpMask' or clipped:
@@ -1029,7 +1044,7 @@ import numpy as np
 from image_documents import apply_adjustment, ImageSurface
 from tests.blend_reference import blend_rgb
 from image_color_spaces import decode,encode
-from paint_kernel import adjustment_kernels
+from paint_kernel import adjustment_kernels, drawing_mask_kernel
 from tests.adjustment_reference import neutral_adjustment
 
 if adjustment_kernels() is None:
@@ -1073,7 +1088,7 @@ for space in ('srgb','display-p3','gray-g22','linear','gray-linear','rec2020','p
             layer=dict(adjustment=params,opacity=.73,blend=mode,maskEnabled=masked)
             expected=reference(pixels,params,mode,space,weights if masked else None)
             actual=pixels.copy()
-            with patch('image_documents.image_mask',return_value=lambda ids:weights[ids]):
+            with patch('image_documents.image_mask',return_value=drawing_mask_kernel()[1](weights)):
                 apply_adjustment(actual,layer,surface,space)
             np.testing.assert_array_equal(actual,expected,err_msg=(space,params['type'],masked))
             np.testing.assert_array_equal(actual[:,3],pixels[:,3])
@@ -1085,15 +1100,10 @@ params=next(p for p in specs if p['type']=='curves')
 layer=dict(adjustment=params,opacity=.73,blend='normal',maskEnabled=True)
 long=np.tile(pixels,(16,1))
 mask=np.tile(weights,16)
-visited=[]
-def sample(ids):
-    visited.append((int(ids[0]),int(ids[-1])))
-    return mask[ids]
 expected=reference(long,params,'normal','display-p3',mask)
-with patch('image_documents.image_mask',return_value=sample):
+with patch('image_documents.image_mask',return_value=drawing_mask_kernel()[1](mask)):
     apply_adjustment(long,layer,surface,'display-p3')
 np.testing.assert_array_equal(long,expected)
-assert len(visited)==2 and visited[0][1]<131072<=visited[1][0],visited
 
 identity=dict(type='brightnessContrast',brightness=0,contrast=0)
 layer=dict(adjustment=identity,opacity=.73,blend='normal',maskEnabled=True)
@@ -1263,8 +1273,16 @@ with TemporaryDirectory() as tmp:
             'placement':[sx,0,0,sy,.5-sx/2,.5-sy/2]}])
     doc=dict(colorSpace='srgb',layers=[layer])
     assets={'logo':str(filename)}
+    from tests.blend_reference import composite_tile as reference_blend
+    def blend_with(mask_sampler):
+        def blend(result,ids,ink,opacity,mode,clipped,tone,space,sample,*,mask,treatment):
+            assert treatment is None
+            amount=opacity if mask is None else opacity*mask_sampler(ids)[:,None]
+            return reference_blend(result,ids,ink,amount,mode,clipped,tone,space,sample)
+        return blend
+    source_mask=reference_document_mask(layer,ImageSurface(4096,assets))
     with (patch('image_documents.warped_layer_tiles',side_effect=reference_tiles),
-          patch('image_documents.image_mask',side_effect=reference_document_mask)):
+          patch('image_documents.composite_tile',side_effect=blend_with(source_mask))):
         expected=composite_document(doc,assets,4096)
     actual=composite_document(doc,assets,4096)
     assert actual.tobytes()==expected.tobytes(), 'native warp changed linked-mask output'
@@ -1302,7 +1320,7 @@ with TemporaryDirectory() as tmp:
         layer['maskFeather']=6.75
         expected=reference_document_mask(layer,surface)
         np.testing.assert_array_equal(image_mask(layer,surface)(ids),expected(ids))
-        with patch('image_documents.image_mask',return_value=expected):
+        with patch('image_documents.composite_tile',side_effect=blend_with(expected)):
             reference=composite_document(doc,assets,size,window=window)
         actual=composite_document(doc,assets,size,window=window)
         assert np.count_nonzero(actual[:,:,3])>1000

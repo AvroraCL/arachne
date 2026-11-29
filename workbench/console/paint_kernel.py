@@ -726,38 +726,70 @@ def gaussian_blur_kernel():
 
 
 @lru_cache(maxsize=1)
-def _document_mask_reader():
-    from ctypes import CFUNCTYPE, POINTER, c_bool, c_float, c_size_t, c_ssize_t
+def _drawing_mask_type():
+    from ctypes import Structure, c_double, c_uint8, c_void_p
 
-    return CFUNCTYPE(c_bool,POINTER(c_ssize_t),c_size_t,POINTER(POINTER(c_float)))
+    class Descriptor(Structure):
+        _fields_ = [('data',c_void_p),('density',c_double),('kind',c_uint8)]
+
+    return Descriptor
 
 
-def _run_with_document_mask(solve,args,mask):
-    from ctypes import POINTER, c_float
+def _drawing_mask_arg(mask):
+    from ctypes import byref
+
+    return byref(mask.descriptor) if mask is not None else None
+
+
+@lru_cache(maxsize=1)
+def drawing_mask_kernel():
+    from ctypes import POINTER, byref, c_bool, c_size_t, c_void_p
     import numpy as np
 
-    reader = _document_mask_reader()
-    if mask is None:
-        solve(*args,reader())
-        return
-    held = failure = None
+    library = native_paint_library()
+    sample = getattr(library,'arachne_sample_drawing_mask_v1',None)
+    if sample is None:
+        return None
+    encode = library.arachne_drawing_mask_bytes_v1
+    Descriptor = _drawing_mask_type()
+    indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    values = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    sample.argtypes,sample.restype = [POINTER(Descriptor),indices,c_size_t,values],None
+    encode.argtypes,encode.restype = [POINTER(Descriptor),c_void_p,c_size_t,c_bool],None
 
-    @reader
-    def read(ids,count,output):
-        nonlocal held,failure
-        try:
-            held = mask(np.ctypeslib.as_array(ids,shape=(count,)))
-            if held.shape!=(count,) or held.dtype!=np.float32:
-                raise ValueError('绘制文档蒙版覆盖格式无效')
-            held = np.require(held,requirements=('C','A'))
-            output[0] = held.ctypes.data_as(POINTER(c_float))
-            return True
-        except BaseException as error:
-            failure = error
-            return False
+    class BoundMask:
+        def __init__(self,kind,pointer,owner,length):
+            self.descriptor = Descriptor(pointer,1,kind)
+            self.owner = owner
+            self.length = length
 
-    if not solve(*args,read):
-        raise failure
+        def __call__(self,ids):
+            ids = np.require(ids,np.intp,('C','A'))
+            coverage = np.empty(ids.size,np.float32)
+            sample(byref(self.descriptor),ids,ids.size,coverage)
+            return coverage
+
+        def set_density(self,density):
+            self.descriptor.density = density
+            return self
+
+        def bytes(self,output=None):
+            if output is None:
+                output = np.empty(self.length,np.uint8)
+            rgba = output.ndim == 2
+            shape = (self.length,4) if rgba else (self.length,)
+            if output.dtype!=np.uint8 or output.shape!=shape or not output.flags.carray:
+                raise ValueError('绘制蒙版输出缓冲区格式无效')
+            encode(byref(self.descriptor),output.ctypes.data,self.length,rgba)
+            return output
+
+    def dense(values):
+        values = np.require(values,np.float32,('C','A'))
+        if values.ndim!=1:
+            raise ValueError('绘制蒙版覆盖格式无效')
+        return BoundMask(2,values.ctypes.data,values,len(values))
+
+    return BoundMask,dense
 
 
 @lru_cache(maxsize=1)
@@ -770,7 +802,9 @@ def spatial_filter_kernel():
     plan = getattr(library,'arachne_plan_spatial_filter_v1',None)
     if plan is None:
         return None
-    solve = library.arachne_apply_spatial_filter_v1
+    solve = getattr(library,'arachne_apply_spatial_filter_v2',None)
+    if solve is None:
+        return None
 
     class Options(Structure):
         _fields_ = [('encode',c_float*3),('decode',c_float*3),('opacity',c_float),('amount',c_float),
@@ -781,11 +815,11 @@ def spatial_filter_kernel():
         _fields_ = [(name,c_size_t) for name in ('top','left','width','height','half')]+[('edge',c_double)]
 
     pixels = np.ctypeslib.ndpointer(dtype=np.float32,ndim=3,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    read_mask = _document_mask_reader()
+    drawing_mask = POINTER(_drawing_mask_type())
     plan.argtypes = [pixels,c_size_t,c_size_t,c_double,POINTER(Options),POINTER(Region)]
     plan.restype = c_bool
-    solve.argtypes = [pixels,c_size_t,pixels,POINTER(Region),POINTER(Options),read_mask]
-    solve.restype = c_bool
+    solve.argtypes = [pixels,c_size_t,pixels,POINTER(Region),POINTER(Options),drawing_mask]
+    solve.restype = None
 
     def prepare(canvas,params,mode,space,clipped,opacity):
         if canvas.ndim!=3 or canvas.shape[2]!=4 or not all(canvas.shape[:2]):
@@ -805,7 +839,7 @@ def spatial_filter_kernel():
         def apply(scratch,mask):
             if scratch.shape!=crop.shape:
                 raise ValueError('空间滤镜临时缓冲区尺寸无效')
-            _run_with_document_mask(solve,(canvas,width,scratch,byref(region),byref(options)),mask)
+            solve(canvas,width,scratch,byref(region),byref(options),_drawing_mask_arg(mask))
 
         return crop,apply
 
@@ -834,7 +868,7 @@ def composite_tile_kernel():
     from ctypes import POINTER, Structure, byref, c_bool, c_float, c_size_t, c_ssize_t, c_uint8, pointer
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_blend_drawing_tile_v1',None)
+    solve = getattr(native_paint_library(),'arachne_blend_drawing_tile_v2',None)
     if solve is None:
         return None
     ToneOptions,tone_options = _composite_tone_options()
@@ -849,8 +883,8 @@ def composite_tile_kernel():
     indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
     weights = POINTER(c_float)
     solve.argtypes = [target,c_size_t,indices,source,c_size_t,weights,POINTER(Options),POINTER(c_float),
-                      _document_mask_reader()]
-    solve.restype = c_bool
+                      POINTER(_drawing_mask_type())]
+    solve.restype = None
 
     def composite(result,ids,pixels,opacity,mode,clipped,tone,space,sample,*,mask=None,treatment=None):
         if result.shape[1:]!=(4,) or pixels.shape!=(len(ids),4):
@@ -868,8 +902,8 @@ def composite_tile_kernel():
         ids = np.require(ids,np.intp,('C','A'))
         pixels = np.require(pixels,requirements=('C','A'))
         picked = c_float()
-        _run_with_document_mask(solve,(result,len(result),ids,pixels,len(ids),weight_ptr,byref(options),
-                                       byref(picked)),mask)
+        solve(result,len(result),ids,pixels,len(ids),weight_ptr,byref(options),
+              byref(picked),_drawing_mask_arg(mask))
         return picked.value if picked.value>=0 else None
 
     return composite
@@ -877,24 +911,24 @@ def composite_tile_kernel():
 
 @lru_cache(maxsize=1)
 def document_group_kernels():
-    from ctypes import POINTER, byref, c_bool, c_float, c_size_t, c_ssize_t, c_uint8
+    from ctypes import POINTER, byref, c_float, c_size_t, c_ssize_t, c_uint8
     import numpy as np
 
     library = native_paint_library()
-    blend = getattr(library,'arachne_composite_document_buffer_v2',None)
-    interpolate = getattr(library,'arachne_resolve_document_group_v2',None)
-    trim = getattr(library,'arachne_mask_document_buffer_v1',None)
+    blend = getattr(library,'arachne_composite_document_buffer_v3',None)
+    interpolate = getattr(library,'arachne_resolve_document_group_v3',None)
+    trim = getattr(library,'arachne_mask_document_buffer_v2',None)
     if blend is None or interpolate is None or trim is None:
         return None
     Options,tone_options = _composite_tone_options()
     source = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
     target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    read_mask = _document_mask_reader()
+    drawing_mask = POINTER(_drawing_mask_type())
     blend.argtypes = [target,source,c_size_t,c_size_t,c_float,c_uint8,POINTER(Options),
-                      c_ssize_t,POINTER(c_float),read_mask]
-    blend.restype = interpolate.restype = trim.restype = c_bool
-    interpolate.argtypes = [target,source,c_size_t,c_size_t,c_float,read_mask]
-    trim.argtypes = [target,c_size_t,read_mask]
+                      c_ssize_t,POINTER(c_float),drawing_mask]
+    blend.restype = interpolate.restype = trim.restype = None
+    interpolate.argtypes = [target,source,c_size_t,c_size_t,c_float,drawing_mask]
+    trim.argtypes = [target,c_size_t,drawing_mask]
 
     def plane_window(result,pixels,pick):
         if result.shape!=pixels.shape or result.shape[1:]!=(4,):
@@ -909,44 +943,45 @@ def document_group_kernels():
         options = tone_options(tone,space) if tone and mask is None else None
         sample = pick[0]-offset if pick else -1
         picked = c_float()
-        _run_with_document_mask(blend,(result,pixels,len(result),offset,opacity,BLEND_MODE_CODES[mode],
-                                       byref(options) if options is not None else None,sample,byref(picked)),mask)
+        blend(result,pixels,len(result),offset,opacity,BLEND_MODE_CODES[mode],
+              byref(options) if options is not None else None,sample,byref(picked),_drawing_mask_arg(mask))
         return picked.value if picked.value>=0 else None
 
     def mix(result,pixels,opacity,mask=None,pick=None):
         result,pixels,offset = plane_window(result,pixels,pick)
-        _run_with_document_mask(interpolate,(result,pixels,len(result),offset,opacity),mask)
+        interpolate(result,pixels,len(result),offset,opacity,_drawing_mask_arg(mask))
 
     def mask_group(pixels,mask):
-        _run_with_document_mask(trim,(pixels,len(pixels)),mask)
+        trim(pixels,len(pixels),byref(mask.descriptor))
 
     return composite,mix,mask_group
 
 
 @lru_cache(maxsize=1)
 def styled_source_kernel():
-    from ctypes import POINTER, byref, c_bool, c_float, c_size_t
+    from ctypes import POINTER, byref, c_float, c_size_t
     import numpy as np
 
-    write = getattr(native_paint_library(),'arachne_prepare_styled_drawing_tile_v1',None)
+    write = getattr(native_paint_library(),'arachne_prepare_styled_drawing_tile_v2',None)
     if write is None:
         return None
     source = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
     target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
     Edge = c_float*4
-    write.argtypes = [target,c_size_t,indices,source,c_size_t,POINTER(Edge),_document_mask_reader()]
-    write.restype = c_bool
+    write.argtypes = [target,c_size_t,indices,source,c_size_t,POINTER(Edge),POINTER(_drawing_mask_type())]
+    write.restype = None
 
     def prepare(target,tiles,mask=None,treatment=None):
         edge = byref(Edge(*treatment)) if treatment is not None else None
+        mask_arg = _drawing_mask_arg(mask)
         for ids,pixels in tiles:
             if not len(ids):
                 continue
             if target.shape[1:]!=(4,) or pixels.shape!=(len(ids),4):
                 raise ValueError('图层样式的颜色缓冲区格式无效')
-            _run_with_document_mask(write,(target,len(target),np.require(ids,np.intp,('C','A')),
-                                          np.require(pixels,requirements=('C','A')),len(ids),edge),mask)
+            write(target,len(target),np.require(ids,np.intp,('C','A')),
+                  np.require(pixels,requirements=('C','A')),len(ids),edge,mask_arg)
 
     return prepare
 
@@ -1414,7 +1449,9 @@ def adjustment_kernels():
     if prepare is None:
         return None
     point = library.arachne_apply_adjustment_rgb_v1
-    layer = library.arachne_apply_adjustment_layer_v1
+    layer = getattr(library,'arachne_apply_adjustment_layer_v2',None)
+    if layer is None:
+        return None
     release = library.arachne_free_adjustment_v1
 
     class Options(Structure):
@@ -1425,7 +1462,7 @@ def adjustment_kernels():
     target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     prepare.argtypes,prepare.restype = [c_char_p,c_size_t,POINTER(c_bool)],c_void_p
     point.argtypes,point.restype = [c_void_p,source,target,c_size_t],None
-    layer.argtypes,layer.restype = [c_void_p,target,c_size_t,POINTER(Options),_document_mask_reader()],c_bool
+    layer.argtypes,layer.restype = [c_void_p,target,c_size_t,POINTER(Options),POINTER(_drawing_mask_type())],None
     release.argtypes,release.restype = [c_void_p],None
 
     @contextmanager
@@ -1462,7 +1499,7 @@ def adjustment_kernels():
             options = Options((c_float*3)(*encode),(c_float*3)(*decode),opacity,
                               kind,space in GRAY_SPACES,BLEND_MODE_CODES[mode])
             mask = prepare_mask() if prepare_mask is not None else None
-            _run_with_document_mask(layer,(handle,pixels,len(pixels),byref(options)),mask)
+            layer(handle,pixels,len(pixels),byref(options),_drawing_mask_arg(mask))
 
     return adjust_rgb,adjust_layer
 
@@ -4040,14 +4077,15 @@ def image_warp_tiles_kernel():
 
 @lru_cache(maxsize=1)
 def document_mask_kernel():
-    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_void_p, pointer
+    from ctypes import POINTER, Structure, addressof, byref, c_bool, c_double, c_float, c_size_t, c_void_p, pointer
     import numpy as np
 
     library = native_paint_library()
-    sample = getattr(library,'arachne_sample_document_mask_v1',None)
-    if sample is None:
+    feather = getattr(library,'arachne_feather_document_mask_v1',None)
+    kernels = drawing_mask_kernel()
+    if feather is None or kernels is None:
         return None
-    feather = library.arachne_feather_document_mask_v1
+    BoundMask,dense = kernels
 
     grid_type = c_size_t*4
     space_type = c_double*6
@@ -4076,9 +4114,7 @@ def document_mask_kernel():
         _fields_ = [('grid',grid_type),('current',space_type),('steps',POINTER(Step)),('step_count',c_size_t),
                     ('sources',POINTER(Source)),('source_count',c_size_t),('gradient',POINTER(Gradient)),('base',c_float)]
 
-    indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
     output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    sample.argtypes, sample.restype = [POINTER(Plan),indices,c_size_t,output],None
     feather.argtypes, feather.restype = [POINTER(Plan),c_size_t,c_double,output],None
 
     def bind(grid,current,steps,sources,gradient,base,blur=None):
@@ -4117,15 +4153,8 @@ def document_mask_kernel():
         if blur is not None:
             values = np.zeros(grid[0]*grid[0],dtype=np.float32)
             feather(byref(plan),*blur,values)
-            return values.__getitem__
-
-        def at(ids):
-            ids = np.require(ids,np.intp,('C','A'))
-            values = np.zeros(ids.size,dtype=np.float32)
-            sample(byref(plan),ids,ids.size,values)
-            return values
-
-        return at
+            return dense(values)
+        return BoundMask(0,addressof(plan),plan,grid[0]*grid[0])
 
     return bind
 
@@ -4749,16 +4778,16 @@ def sparse_mask_buffers(mask):
 @lru_cache(maxsize=1)
 def feathered_mask_kernels():
     from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_void_p
-    import numpy as np
 
     library = native_paint_library()
     prepare = getattr(library,'arachne_prepare_feathered_mask_v1',None)
     rectangle = getattr(library,'arachne_prepare_translated_rect_mask_v1',None)
     source_window = getattr(library,'arachne_translated_mask_window_v1',None)
-    if prepare is None or rectangle is None or source_window is None:
+    kernels = drawing_mask_kernel()
+    if prepare is None or rectangle is None or source_window is None or kernels is None:
         return None
+    BoundMask,_ = kernels
     free = library.arachne_free_feathered_mask_v1
-    sample = library.arachne_sample_feathered_mask_v1
     grid_type = c_size_t*4
     shift_type = c_double*2
     rect_type = c_double*4
@@ -4776,7 +4805,6 @@ def feathered_mask_kernels():
     source_window.argtypes = [grid_type,shift_type,shift_type,window_type]
     source_window.restype = None
     free.argtypes,free.restype = [c_void_p],None
-    sample.argtypes,sample.restype = [c_void_p,c_void_p,c_size_t,c_void_p],None
 
     def build(grid,shift,sources,base,half,edge,translated=False):
         inputs = [(sparse_mask_buffers(mask),origin,offset) for mask,origin,offset in sources]
@@ -4786,23 +4814,12 @@ def feathered_mask_kernels():
                                     grid_type(*origin),shift_type(*offset),shift==offset and grid==origin)
         handle = prepare(byref(grid_type(*grid)),byref(shift_type(*shift)),descriptors,len(inputs),
                          base,half,edge,translated)
-        return sampler(handle)
-
-    def sampler(handle):
-        backing = _RegisteredBuffers(handle,free)
-
-        def at(ids):
-            indices = np.require(ids,np.int32,('C','A'))
-            coverage = np.empty(indices.shape,np.float32)
-            sample(backing.handle,indices.ctypes.data,indices.size,coverage.ctypes.data)
-            return coverage
-
-        return at
+        return BoundMask(1,handle,_RegisteredBuffers(handle,free),grid[0]*grid[0])
 
     def build_rectangle(grid,current,authored,stroke,base,blur):
         handle = rectangle(grid_type(*grid),shift_type(*current),shift_type(*authored),
                            rect_type(*stroke['rect']),paint_type(base,stroke['opacity'],stroke['value']),*blur)
-        return sampler(handle) if handle else None
+        return BoundMask(1,handle,_RegisteredBuffers(handle,free),grid[0]*grid[0]) if handle else None
 
     def authored_window(grid,current,authored):
         window = window_type()
@@ -4890,7 +4907,7 @@ def require_native_paint():
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
         bicubic_resize_kernel, bilinear_sampling_kernel, document_exr_kernel, document_raster_kernel,
-        warp_setup_kernel, image_warp_tiles_kernel, document_mask_kernel, image_gradient_kernel,
+        warp_setup_kernel, image_warp_tiles_kernel, drawing_mask_kernel, document_mask_kernel, image_gradient_kernel,
         styled_image_tiles_kernel, byte_mask_blur_kernel, document_png_kernels, profiled_copy_kernel, icc_rgba_kernel,
         clone_sampling_kernel, clone_staging_kernel, repair_staging_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,

@@ -176,7 +176,7 @@ def image_mask(layer, surface):
             _,rectangle,_ = require_feathered_mask()
             sample = rectangle(grid,current[4:],authored[4:],stroke,base,blur)
             if sample is not None:
-                return sample if density == 1 else lambda ids: 1-density*(1-sample(ids))
+                return sample.set_density(density)
     if transformed:
         masks=[]
         for authored,group in groupby(iter_strokes(strokes),key=space_of):
@@ -209,7 +209,7 @@ def image_mask(layer, surface):
             ramp = gradient,space_of(gradient),mask_gradient_stops(gradient,base),selection
         sources = [(authored,mask_grid(size,window),mask) for authored,mask,window in masks]
         sample = native(grid,current,parameters,sources,ramp,base,blur)
-    return sample if density == 1 else lambda ids: 1-density*(1-sample(ids))
+    return sample.set_density(density)
 
 
 def packed_warp(warp,inverse):
@@ -877,9 +877,7 @@ def composite_document(document,assets,size=4096,inspect_mask=None,alpha_only=Fa
         pixels=np.full((size*size,4),255 if layer is not None else 0,np.uint8)
         mask=image_mask(layer,surface) if layer is not None else None
         if mask is not None:
-            for start in range(0,len(pixels),131072):
-                ids=np.arange(start,min(start+131072,len(pixels)))
-                pixels[start:start+len(ids),:3]=np.rint(np.clip(mask(ids),0,1)*255).astype(np.uint8)[:,None]
+            mask.bytes(pixels)
         return pixels.reshape(size,size,4)[::-1]
     result=np.zeros((size*size,4),dtype=np.float32)
     space=document['colorSpace']
@@ -911,11 +909,7 @@ def opacity_preview(document, assets, planes):
             mask = image_mask(layer, surface) if layer['maskEnabled'] else None
             if mask is None:
                 return plane['opacity']
-            coverage = np.empty(4096*4096, dtype=np.uint8)
-            for start in range(0,len(coverage),131072):
-                ids = np.arange(start,min(start+131072,len(coverage)))
-                coverage[ids] = np.rint(np.clip(mask(ids),0,1)*255)
-            return 0,0,coverage.reshape(4096,4096)[::-1]
+            return 0,0,mask.bytes().reshape(4096,4096)[::-1]
 
         source = {**document,'layers':[{**layer,'parentId':None,'blend':'normal'} for layer in layers]}
         if plane.get('bounds'):

@@ -1,7 +1,8 @@
 //! Pointwise adjustments for the drawing workspace's authored RGB encoding.
 
 use crate::composite::{luminance, range, select_blend, set_luminance, NORMAL};
-use crate::mask::ReadDocumentMask;
+use crate::feather_mask::DrawingMask;
+use crate::mask::{occupied_ids, DOCUMENT_TILE_PIXELS};
 use crate::transfer::select_transfer;
 use std::ptr::null_mut;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -271,35 +272,28 @@ pub unsafe extern "C" fn arachne_apply_adjustment_rgb_v1(
 
 /// # Safety
 /// Target has count writable RGBA pixels and options holds valid color
-/// and blend codes. A successful callback provides as many readable
-/// mask weights as supplied IDs, live until the next call.
+/// and blend codes. Mask data, if present, is valid for target IDs and
+/// disjoint from target.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_apply_adjustment_layer_v1(
+pub unsafe extern "C" fn arachne_apply_adjustment_layer_v2(
     program: &PreparedAdjustment, target: *mut [f32; 4], count: usize,
-    options: &LayerOptions, read_mask: Option<ReadDocumentMask>,
-) -> bool {
+    options: &LayerOptions, mask: Option<&DrawingMask>,
+) {
     let target = unsafe { from_raw_parts_mut(target, count) };
-    let Some(read_mask) = read_mask else {
+    let Some(mask) = mask else {
         run(Batch::Layer { target, mask: None, options }, &program.0);
-        return true;
+        return;
     };
-    let tile_size = 131072;
-    let mut ids = Vec::with_capacity(count.min(tile_size));
-    for start in (0..count).step_by(tile_size) {
-        let end = (start + tile_size).min(count);
-        ids.clear();
-        ids.extend((start..end).filter(|&id| target[id][3] > 0.0).map(|id| id as isize));
-        if ids.is_empty() {
-            continue;
+    let mut scratch = Vec::new();
+    let mut ids = Vec::with_capacity(count.min(DOCUMENT_TILE_PIXELS));
+    for start in (0..count).step_by(DOCUMENT_TILE_PIXELS) {
+        let end = (start + DOCUMENT_TILE_PIXELS).min(count);
+        occupied_ids(&target[start..end], start, &mut ids);
+        if !ids.is_empty() {
+            let weights = unsafe { mask.weights(&ids, &mut scratch) };
+            run(Batch::Layer { target, mask: Some((&ids, weights)), options }, &program.0);
         }
-        let mut values = std::ptr::null();
-        if !unsafe { read_mask(ids.as_ptr(), ids.len(), &mut values) } {
-            return false;
-        }
-        let weights = unsafe { from_raw_parts(values, ids.len()) };
-        run(Batch::Layer { target, mask: Some((&ids, weights)), options }, &program.0);
     }
-    true
 }
 
 /// # Safety

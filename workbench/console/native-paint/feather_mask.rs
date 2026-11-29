@@ -2,9 +2,10 @@
 
 use crate::filters::blur;
 use crate::image_gradient::{mask_gradient_value, texel, Gradient};
-use crate::mask::{rasterize_translated_rectangle, Mask};
+use crate::mask::{rasterize_translated_rectangle, Mask, DOCUMENT_TILE_PIXELS};
 use crate::sampling::{blend_mapped_mask, MaskProjection, MaskWarpStep, MASK_REPLAY_BLOCK};
 use crate::uv_selection::UvMask;
+use std::ffi::c_void;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 #[repr(C)]
@@ -276,8 +277,7 @@ impl FeatheredMask {
         })
     }
 
-    fn sample(&self, id: i32) -> f32 {
-        let id = id as usize;
+    fn sample(&self, id: usize) -> f32 {
         let row = id / self.side;
         let col = id % self.side;
         let bounds = self.bounds;
@@ -349,26 +349,6 @@ pub extern "C" fn arachne_prepare_translated_rect_mask_v1(
 #[no_mangle]
 pub unsafe extern "C" fn arachne_free_feathered_mask_v1(mask: *mut FeatheredMask) {
     drop(unsafe { Box::from_raw(mask) });
-}
-
-/// # Safety
-/// IDs and output cover count disjoint, aligned entries.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_sample_feathered_mask_v1(
-    mask: &FeatheredMask,
-    ids: *const i32,
-    count: usize,
-    output: *mut f32,
-) {
-    let (ids, output) = unsafe {
-        (
-            from_raw_parts(ids, count),
-            from_raw_parts_mut(output, count),
-        )
-    };
-    for (&id, pixel) in ids.iter().zip(output) {
-        *pixel = mask.sample(id);
-    }
 }
 
 #[repr(C)]
@@ -578,23 +558,87 @@ pub unsafe extern "C" fn arachne_feather_document_mask_v1(
     blur(pixels, side, side, 1, half, edge);
 }
 
-/// Sample only the requested pixels, in query order.
+/// Borrow an authored plan, a cropped feathered mask, or a dense coverage plane.
+#[repr(C)]
+pub struct DrawingMask {
+    data: *const c_void,
+    density: f64,
+    kind: u8,
+}
+
+impl DrawingMask {
+    /// # Safety
+    /// The descriptor and its mask data are live. IDs belong to its raster.
+    /// A plan obeys the invariants of arachne_feather_document_mask_v1.
+    unsafe fn read(&self, query: impl Fn(usize) -> isize, output: &mut [f32]) {
+        match self.kind {
+            0 => unsafe { (&*self.data.cast::<DocumentMask>()).replay(&query, output, false) },
+            1 => {
+                let mask = unsafe { &*self.data.cast::<FeatheredMask>() };
+                for (index, value) in output.iter_mut().enumerate() {
+                    *value = mask.sample(query(index) as usize);
+                }
+            }
+            2 => {
+                let pixels = self.data.cast::<f32>();
+                for (index, value) in output.iter_mut().enumerate() {
+                    *value = unsafe { *pixels.offset(query(index)) };
+                }
+            }
+            _ => unreachable!("invalid drawing mask kind"),
+        }
+        if self.density != 1.0 {
+            let density = self.density as f32;
+            for value in output {
+                *value = 1.0 - density * (1.0 - *value);
+            }
+        }
+    }
+
+    /// # Safety
+    /// Same descriptor and query invariants as read.
+    pub(crate) unsafe fn weights<'a>(&self, ids: &[isize], scratch: &'a mut Vec<f32>) -> &'a [f32] {
+        scratch.resize(ids.len(), 0.0);
+        unsafe { self.read(|i| ids[i], scratch) };
+        scratch
+    }
+}
+
+/// Sample the mask's coverage at selected pixels, in query order.
 /// # Safety
-/// The plan obeys the same requirements as for arachne_feather_document_mask_v1.
-/// IDs and initialized output have count disjoint entries, with IDs inside
-/// the target raster.
+/// IDs and initialized output hold count disjoint entries. The mask's data
+/// remains live, and IDs are within the source raster.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_sample_document_mask_v1(
-    plan: &DocumentMask,
-    ids: *const isize,
-    count: usize,
-    output: *mut f32,
+pub unsafe extern "C" fn arachne_sample_drawing_mask_v1(
+    mask: &DrawingMask, ids: *const isize, count: usize, output: *mut f32,
 ) {
-    let (ids, pixels) = unsafe {
-        (
-            from_raw_parts(ids, count),
-            from_raw_parts_mut(output, count),
-        )
-    };
-    unsafe { plan.replay(|index| ids[index], pixels, false) };
+    let (ids, output) = unsafe { (from_raw_parts(ids, count), from_raw_parts_mut(output, count)) };
+    unsafe { mask.read(|i| ids[i], output) };
+}
+
+/// Quantize coverage independently of working space. A single-channel target
+/// stores coverage only, and an RGBA target retains its existing alpha.
+/// # Safety
+/// The mask's raster has at least count pixels. Output has count writable
+/// bytes for coverage, or count RGBA pixels when rgba is true.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_drawing_mask_bytes_v1(
+    mask: &DrawingMask, output: *mut u8, count: usize, rgba: bool,
+) {
+    let stride = if rgba { 4 } else { 1 };
+    let output = unsafe { from_raw_parts_mut(output, count * stride) };
+    let mut weights = vec![0.0; count.min(DOCUMENT_TILE_PIXELS)];
+    for (tile, pixels) in output.chunks_mut(stride * DOCUMENT_TILE_PIXELS).enumerate() {
+        let start = tile * DOCUMENT_TILE_PIXELS;
+        let weights = &mut weights[..pixels.len() / stride];
+        unsafe { mask.read(|i| (start + i) as isize, weights) };
+        for (pixel, &weight) in pixels.chunks_exact_mut(stride).zip(weights.iter()) {
+            let encoded = (weight.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
+            if rgba {
+                pixel[..3].fill(encoded);
+            } else {
+                pixel[0] = encoded;
+            }
+        }
+    }
 }

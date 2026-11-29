@@ -1,7 +1,7 @@
 //! Extended box passes shared by Gaussian adjustments and feathered masks.
 
 use crate::composite::{select_blend, straight, NORMAL};
-use crate::mask::ReadDocumentMask;
+use crate::feather_mask::DrawingMask;
 use crate::transfer::select_transfer;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -290,13 +290,13 @@ pub unsafe extern "C" fn arachne_plan_spatial_filter_v1(
 /// # Safety
 /// Region was obtained for this canvas, canvas rows are width RGBA pixels
 /// each, and writable scratch contains region.width * region.height disjoint
-/// RGBA pixels. A successful callback provides readable mask weights, live
-/// until the next call. Options comes from the same validated adjustment.
+/// RGBA pixels. Mask data is valid for the full canvas and disjoint from the
+/// buffers. Options comes from the same validated adjustment.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_apply_spatial_filter_v1(
+pub unsafe extern "C" fn arachne_apply_spatial_filter_v2(
     canvas: *mut [f32; 4], width: usize, scratch: *mut [f32; 4],
-    region: &SpatialRegion, options: &SpatialOptions, read_mask: Option<ReadDocumentMask>,
-) -> bool {
+    region: &SpatialRegion, options: &SpatialOptions, mask: Option<&DrawingMask>,
+) {
     let SpatialRegion { top, left, width: crop_width, height, half, edge } = *region;
     let canvas = unsafe { from_raw_parts_mut(canvas.add(top * width), height * width) };
     let scratch = unsafe { from_raw_parts_mut(scratch, crop_width * height) };
@@ -304,10 +304,11 @@ pub unsafe extern "C" fn arachne_apply_spatial_filter_v1(
         row.copy_from_slice(&original[left..left + crop_width]);
     }
     blur(scratch.as_flattened_mut(), height, crop_width, 4, half, edge);
-    let Some(read_mask) = read_mask else {
+    let Some(mask) = mask else {
         composite_spatial_rows(canvas, width, left, crop_width, scratch, None, options);
-        return true;
+        return;
     };
+    let mut weights = Vec::new();
     let strip = 32;
     let mut ids = Vec::with_capacity(crop_width * strip.min(height));
     for (tile, (target, blurred)) in canvas.chunks_mut(width * strip)
@@ -319,14 +320,9 @@ pub unsafe extern "C" fn arachne_apply_spatial_filter_v1(
             let first = (y * width + left) as isize;
             ids.extend(first..first + crop_width as isize);
         }
-        let mut coverage = std::ptr::null();
-        if !unsafe { read_mask(ids.as_ptr(), ids.len(), &mut coverage) } {
-            return false;
-        }
-        let weights = unsafe { from_raw_parts(coverage, ids.len()) };
-        composite_spatial_rows(target, width, left, crop_width, blurred, Some(weights), options);
+        let coverage = unsafe { mask.weights(&ids, &mut weights) };
+        composite_spatial_rows(target, width, left, crop_width, blurred, Some(coverage), options);
     }
-    true
 }
 
 fn include_row<T: PartialOrd + Default + Copy>(

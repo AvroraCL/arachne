@@ -2,7 +2,8 @@
 
 use serde::Deserialize;
 use std::collections::HashMap;
-use crate::mask::{document_weights, ReadDocumentMask, DOCUMENT_TILE_PIXELS};
+use crate::feather_mask::DrawingMask;
+use crate::mask::DOCUMENT_TILE_PIXELS;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -118,24 +119,25 @@ pub unsafe extern "C" fn arachne_plan_document_stack_v1(
 /// Both arrays contain count initialized RGBA pixels, are disjoint, and
 /// represent the same range of canvas pixels starting at offset.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_resolve_document_group_v2(
+pub unsafe extern "C" fn arachne_resolve_document_group_v3(
     target: *mut [f32; 4], group: *const [f32; 4], count: usize, offset: usize,
-    opacity: f32, read_mask: Option<ReadDocumentMask>,
-) -> bool {
+    opacity: f32, mask: Option<&DrawingMask>,
+) {
     let target = unsafe { from_raw_parts_mut(target, count) };
     let group = unsafe { from_raw_parts(group, count) };
-    let Some(read_mask) = read_mask else {
+    let Some(mask) = mask else {
         for (backdrop, result) in target.iter_mut().flatten().zip(group.iter().flatten()) {
             *backdrop += (*result - *backdrop) * opacity;
         }
-        return true;
+        return;
     };
+    let mut scratch = Vec::new();
     let mut ids = Vec::with_capacity(count.min(DOCUMENT_TILE_PIXELS));
     for (tile, (target, group)) in target.chunks_mut(DOCUMENT_TILE_PIXELS).zip(group.chunks(DOCUMENT_TILE_PIXELS)).enumerate() {
         let start = (offset + tile * DOCUMENT_TILE_PIXELS) as isize;
         ids.clear();
         ids.extend(start..start + target.len() as isize);
-        let Some(weights) = (unsafe { document_weights(read_mask, &ids) }) else { return false };
+        let weights = unsafe { mask.weights(&ids, &mut scratch) };
         for ((backdrop, result), &coverage) in target.iter_mut().zip(group).zip(weights) {
             let amount = opacity * coverage;
             for (back, new) in backdrop.iter_mut().zip(result) {
@@ -143,5 +145,4 @@ pub unsafe extern "C" fn arachne_resolve_document_group_v2(
             }
         }
     }
-    true
 }

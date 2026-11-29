@@ -4,21 +4,7 @@ use crate::pixel_index::{lower_bound, lower_bound_by};
 use std::ffi::c_void;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
-// The caller borrows one contiguous coverage batch until the next request.
-pub(crate) type ReadDocumentMask = unsafe extern "C" fn(*const isize, usize, &mut *const f32) -> bool;
-
 pub(crate) const DOCUMENT_TILE_PIXELS: usize = 131_072;
-
-/// # Safety
-/// The callback lends readable values until the next call. Callers must
-/// consume the returned weights before another call to that callback.
-pub(crate) unsafe fn document_weights(read: ReadDocumentMask, ids: &[isize]) -> Option<&[f32]> {
-    let mut weights = std::ptr::null();
-    if !unsafe { read(ids.as_ptr(), ids.len(), &mut weights) } {
-        return None;
-    }
-    Some(unsafe { from_raw_parts(weights, ids.len()) })
-}
 
 pub(crate) fn occupied_ids(tile: &[[f32; 4]], offset: usize, output: &mut Vec<isize>) {
     output.clear();
