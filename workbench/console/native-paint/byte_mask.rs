@@ -19,18 +19,21 @@ impl BoxWeights {
         let next = half + 1.0;
         let extra = (2.0 * half + 1.0) * (half * next - 3.0 * variance)
             / (6.0 * (variance - next * next));
-        let extended = half + extra;
+        Self::for_radius(half + extra)
+    }
+
+    fn for_radius(extended: f32) -> Self {
         let radius = extended as usize;
         let center = ((1 << 24) as f32 / (2.0 * extended + 1.0)) as u32;
         let fringe = ((1 << 24) - (2 * radius as u32 + 1) * center) / 2;
         Self { radius, center, fringe }
     }
 
-    fn passes(&self, pixels: &mut [u8], width: usize) {
+    fn passes(&self, pixels: &mut [u8], width: usize, passes: usize) {
         let window = 2 * self.radius + 1;
         let padding = self.radius + 1;
         let mut line = vec![0; width + 2 * padding];
-        for _ in 0..3 {
+        for _ in 0..passes {
             for row in pixels.chunks_exact_mut(width) {
                 line[..padding].fill(row[0]);
                 line[padding..padding + width].copy_from_slice(row);
@@ -47,6 +50,23 @@ impl BoxWeights {
                 }
             }
         }
+    }
+}
+
+fn separable(pixels: &mut [u8], [width, height]: [usize; 2], weights: BoxWeights, passes: usize) {
+    weights.passes(pixels, width, passes);
+    let mut transposed = vec![0; pixels.len()];
+    transpose(pixels, &mut transposed, width, height);
+    weights.passes(&mut transposed, height, passes);
+    transpose(&transposed, pixels, height, width);
+}
+
+pub(crate) fn smooth_selection(pixels: &mut [u8], size: usize, radius: f32) {
+    if radius != 0.0 {
+        separable(pixels, [size, size], BoxWeights::for_radius(radius), 1);
+    }
+    for value in pixels {
+        *value = ((i16::from(*value) - 96) * 4).clamp(0, 255) as u8;
     }
 }
 
@@ -83,12 +103,7 @@ pub(crate) fn shifted_blur(
     if sigma == 0.0 {
         return;
     }
-    let weights = BoxWeights::for_gaussian(sigma);
-    weights.passes(result, width);
-    let mut transposed = vec![0; result.len()];
-    transpose(result, &mut transposed, width, height);
-    weights.passes(&mut transposed, height);
-    transpose(&transposed, result, height, width);
+    separable(result, [width, height], BoxWeights::for_gaussian(sigma), 3);
 }
 
 /// Translate and blur one packed mask, clipping the shift to its raster.

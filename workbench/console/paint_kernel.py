@@ -2349,6 +2349,58 @@ def byte_mask_blur_kernel():
 
 
 @lru_cache(maxsize=1)
+def selection_mask_kernels():
+    from ctypes import c_float, c_size_t, c_uint8, c_void_p, create_string_buffer
+    import numpy as np
+
+    library = native_paint_library()
+    encode = getattr(library,'arachne_selection_outline_v1',None)
+    merge = getattr(library,'arachne_combine_selection_v1',None)
+    smooth = getattr(library,'arachne_smooth_selection_v1',None)
+    if encode is None or merge is None or smooth is None:
+        return None
+    mask = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    encode.argtypes = [mask,c_size_t,c_size_t,c_size_t,c_void_p,c_size_t]
+    encode.restype = c_size_t
+    merge.argtypes = [mask,c_void_p,c_size_t,c_uint8,output]
+    merge.restype = None
+    smooth.argtypes = [output,c_size_t,c_float]
+    smooth.restype = None
+    operations = {name:i for i,name in enumerate(('add','subtract','intersect','subtractCoverage','invert'))}
+
+    def outline(pixels,top,left):
+        pixels = np.require(pixels,np.uint8,('C','A'))
+        # Each of the 513 lines in each direction can contain up to 256
+        # alternating runs. Even three-digit coordinates need only 12 bytes.
+        capacity = 512*513*12
+        path = create_string_buffer(capacity)
+        used = encode(pixels,len(pixels),top,left,path,capacity)
+        if not used:
+            raise RuntimeError('无法生成选区轮廓')
+        return path[:used].decode('ascii')
+
+    def combine(base,b,operation):
+        base = np.require(base,np.uint8,('C','A'))
+        if b is None and operation!='invert':
+            raise ValueError('缺少要合并的选区')
+        if b is not None:
+            b = np.require(b,np.uint8,('C','A'))
+            if b.shape != base.shape:
+                raise ValueError('选区尺寸不一致')
+        result = np.zeros(base.shape,dtype=np.uint8)
+        merge(base,b.ctypes.data if b is not None else None,base.size,operations[operation],result)
+        return result
+
+    def soften(pixels,radius):
+        pixels = np.require(pixels,np.uint8,('C','A','W'))
+        smooth(pixels,len(pixels),radius)
+        return pixels
+
+    return outline,combine,soften
+
+
+@lru_cache(maxsize=1)
 def style_mask_planes_kernel():
     from ctypes import c_double, c_float, c_size_t, c_ssize_t, c_void_p
     import numpy as np
@@ -3170,7 +3222,7 @@ def require_native_paint():
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
         bilinear_sampling_kernel, image_warp_tiles_kernel, warped_mask_mapping_kernel, image_gradient_kernels,
-        styled_image_tiles_kernel, style_mask_planes_kernel, byte_mask_blur_kernel,
+        styled_image_tiles_kernel, style_mask_planes_kernel, byte_mask_blur_kernel, selection_mask_kernels,
         clone_sampling_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
         material_texture_kernel,

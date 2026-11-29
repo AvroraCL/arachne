@@ -161,6 +161,7 @@ mod pixel_index;
 mod projector;
 mod sampling;
 mod selection;
+mod selection_masks;
 mod shapes;
 mod transfer;
 mod uv_selection;

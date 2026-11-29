@@ -17,11 +17,11 @@ from PIL import Image, ImageDraw, PngImagePlugin, ImageFilter
 from paint_surface import Surface, iter_strokes
 from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_operation, neutral_adjustment
 from paint_text import shadow_mask, gradient_axes
-from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
+from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel, byte_mask_blur_kernel,
                           color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel, document_encoding_kernel,
                           edge_color_kernel, flat_rectangle_kernel,
                           guided_edge_kernel, image_gradient_kernels, image_warp_tiles_kernel, inverse_grid_kernel, rgba_decoding_kernel,
-                          selection_morphology_kernel, sparse_mask_kernels, spatial_composite_kernel,
+                          selection_mask_kernels, selection_morphology_kernel, sparse_mask_kernels, spatial_composite_kernel,
                           srgb_encoding_kernel, style_mask_planes_kernel, styled_image_tiles_kernel,
                           translated_rect_mask_kernel, warped_mask_mapping_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
@@ -1771,6 +1771,14 @@ def selection_pixels(surface, shape):
 
 def selection_outline(pixels):
     size = len(pixels)
+    native = selection_mask_kernels()
+    if native is not None:
+        bounds = alpha_bounds(pixels,0)
+        if bounds is None:
+            return None
+        top,bottom,left,right = bounds
+        return {'rect':[left/size,top/size,right/size,bottom/size],
+                'outline':{'size':512,'path':native[0](pixels,top,left)}}
     ys = np.flatnonzero(np.any(pixels,axis=1))
     if not len(ys):
         return None
@@ -1812,11 +1820,33 @@ def grow_selection(pixels, radius, expand):
 
 
 def combine_selection_pixels(base, sampled, operation):
+    native = selection_mask_kernels()
+    if native is not None:
+        return native[1](base,sampled,operation)
+    if operation=='invert':
+        return 255-base
     if operation=='add':
         return np.maximum(base,sampled)
     if operation=='subtract':
         return np.minimum(base,255-sampled)
+    if operation=='subtractCoverage':
+        return base-np.minimum(base,sampled)
     return np.minimum(base,sampled)
+
+
+def smooth_selection_pixels(pixels,radius):
+    native = selection_mask_kernels()
+    if native is not None:
+        return native[2](pixels,radius)
+    filtered = Image.fromarray(pixels).filter(ImageFilter.BoxBlur(radius))
+    return np.clip((np.asarray(filtered).astype(np.int16)-96)*4,0,255).astype(np.uint8)
+
+
+def feather_selection_pixels(pixels,radius):
+    native = byte_mask_blur_kernel()
+    if native is not None:
+        return native(pixels,radius)
+    return np.asarray(Image.fromarray(pixels).filter(ImageFilter.GaussianBlur(radius)))
 
 
 def path_selection(vertices, size, feather):
@@ -1833,7 +1863,7 @@ def path_selection(vertices, size, feather):
         ImageDraw.Draw(tile).polygon([(x,y-start*scale) for x,y in points],fill=255)
         result[start:start+height] = np.asarray(tile.resize((size,height),Image.Resampling.BOX))
     if feather:
-        return np.asarray(Image.fromarray(result).filter(ImageFilter.GaussianBlur(feather)))
+        return feather_selection_pixels(result,feather)
     return result
 
 
@@ -1866,7 +1896,7 @@ def refine_local_edge(pixels, edge, rgba=None):
     for x,y in local:
         r = radius*.8
         draw.ellipse((x-r,y-r,x+r,y+r),fill=255)
-    stencil = np.asarray(stencil.filter(ImageFilter.GaussianBlur(radius*.12)))
+    stencil = feather_selection_pixels(np.asarray(stencil),radius*.12)
     if rgba is not None:
         read = rgba if callable(rgba) else lambda x,y,w,h: rgba[y:y+h,x:x+w]
         tile = read(x0,y0,x1-x0,y1-y0)
@@ -1931,8 +1961,7 @@ def refine_local_edge(pixels, edge, rgba=None):
         target = blend*255
     else:
         weight = stencil.astype(np.float32)/255
-        target = (grow_selection(crop,abs(amount),amount>0) if amount else
-                  np.asarray(Image.fromarray(crop).filter(ImageFilter.GaussianBlur(3))))
+        target = grow_selection(crop,abs(amount),amount>0) if amount else feather_selection_pixels(crop,3)
     crop[:] = np.rint(crop+(target.astype(np.float32)-crop)*weight).astype(np.uint8)
     return pixels
 
@@ -1975,12 +2004,11 @@ def image_selection_sample(document,assets,options,size):
     elif source=='refine':
         pixels = selection_pixels(surface,previous)
         if operation=='invert':
-            pixels = 255-pixels
+            pixels = combine_selection_pixels(pixels,None,'invert')
         elif operation in ('expand','contract'):
             pixels = grow_selection(pixels,options['pixels'],operation=='expand')
         elif operation=='smooth':
-            filtered = Image.fromarray(pixels).filter(ImageFilter.BoxBlur(options['pixels']))
-            pixels = np.clip((np.asarray(filtered).astype(np.int16)-96)*4,0,255).astype(np.uint8)
+            pixels = smooth_selection_pixels(pixels,options['pixels'])
         elif operation=='localEdge':
             edge = options['edge']
             rgba = edge_pixels(document,assets,size) if 'layerId' in edge else None
@@ -2053,7 +2081,7 @@ def image_selection_sample(document,assets,options,size):
         if operation!='replace':
             base = selection_pixels(surface,previous)
             if source=='colorRange' and operation=='subtract':
-                pixels = base-np.minimum(base,pixels)
+                pixels = combine_selection_pixels(base,pixels,'subtractCoverage')
             else:
                 pixels = combine_selection_pixels(base,pixels,operation)
     pixels = clear_outside_frame(pixels,document)

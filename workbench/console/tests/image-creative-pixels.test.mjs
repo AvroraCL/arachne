@@ -2451,6 +2451,48 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native selection contours and edits match byte coverage for holes, soft edges and isolated pixels',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from image_documents import combine_selection_pixels, selection_outline, smooth_selection_pixels
+from paint_kernel import selection_mask_kernels
+
+if selection_mask_kernels() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+def reference(call,*args):
+    with patch('image_documents.selection_mask_kernels',return_value=None):
+        return call(*args)
+rng=np.random.default_rng(2264)
+for size in (16,257,511,512,513,768,1025,4096):
+    columns=np.arange(size)
+    distance=np.hypot(columns[None,:]-size*.51,columns[:,None]-size*.48)
+    ring=np.rint(np.clip((distance-size*.18)*.33,0,1)*np.clip((size*.36-distance)*.36,0,1)*255).astype(np.uint8)
+    ring[0,0]=19
+    np.testing.assert_equal(selection_outline(ring),reference(selection_outline,ring))
+    if size<=1025:
+        for radius in (0,1,3.75,32):
+            np.testing.assert_array_equal(smooth_selection_pixels(ring.copy(),radius),
+                                          reference(smooth_selection_pixels,ring.copy(),radius))
+    if size in (16,513):
+        other=rng.integers(0,256,ring.shape,dtype=np.uint8)
+        for operation in ('add','subtract','intersect','subtractCoverage','invert'):
+            candidate=None if operation=='invert' else other
+            np.testing.assert_array_equal(combine_selection_pixels(ring,candidate,operation),
+                                          reference(combine_selection_pixels,ring,candidate,operation))
+sparse=np.zeros((4096,4096),dtype=np.uint8)
+assert selection_outline(sparse) is None
+sparse[1479,2392]=1
+np.testing.assert_equal(selection_outline(sparse),reference(selection_outline,sparse))
+checkerboard=((np.arange(512)[:,None]+np.arange(512))%2*255).astype(np.uint8)
+np.testing.assert_equal(selection_outline(checkerboard),reference(selection_outline,checkerboard))
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel for selection parity');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native nine-point and perspective tiles match reference pixels across deformed and clipped edges',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
