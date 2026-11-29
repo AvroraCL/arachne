@@ -145,14 +145,14 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
     Ok(serde_json::from_reader(BufReader::new(File::open(path)?))?)
 }
 
-fn write_json(path: &Path, value: impl Serialize) -> Result<()> {
+pub(crate) fn write_json(path: &Path, value: impl Serialize) -> Result<()> {
     let mut writer = BufWriter::new(File::create(path)?);
     serde_json::to_writer(&mut writer, &value)?;
     writer.flush()?;
     Ok(())
 }
 
-fn digest_file(path: &Path) -> Result<String> {
+pub(crate) fn digest_file(path: &Path) -> Result<String> {
     let mut digest = Sha256::new();
     io::copy(&mut BufReader::new(File::open(path)?), &mut digest)?;
     Ok(format!("{:x}", digest.finalize()))

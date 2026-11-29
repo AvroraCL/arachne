@@ -190,6 +190,40 @@ test('native GLB registration preserves embedded data, selects drawable UVs and 
   assert.match(wrongGuide.stderr.toString(),/UV 参考与登记模型的原 UV 不一致/);
   assert.equal(wrongGuide.stdout.length,0);
 
+  const converted=path.join(temp,'旧工程转换'),migration=path.join(temp,'迁移.json');
+  const staged=path.join(temp,'迁移登记'),bundle=path.join(cache,'guides');
+  const baseImage=path.join(first.out,'base.png'),audit=path.join(converted,'migration-audit.json');
+  fs.mkdirSync(converted);
+  fs.mkdirSync(staged);
+  fs.copyFileSync(baseline,path.join(converted,'model.glb'));
+  fs.writeFileSync(audit,JSON.stringify({
+    legacyUvSha256:meta.uv_before,rawGlbSha256:meta.source_sha256,textureCoordinate:0,
+    verifiedTriangles:1,objects:['物体 1'],render_visibility:{'物体 1':true}
+  }));
+  const files=Object.fromEntries(Object.entries(report.files).map(([name,digest])=>[path.join(cache,name),digest]));
+  files[baseImage]=sha(fs.readFileSync(baseImage));
+  const sourceSha256='8'.repeat(64);
+  const install=files=>{
+    fs.writeFileSync(migration,JSON.stringify({input:converted,out:staged,base:meta.base,sourceSha256,
+      source:{baseImage,cacheRun,bundle,material:meta.material,files}}));
+    return spawnSync(tools,['install-legacy-glb',migration],{encoding:'utf8',
+      env:{...process.env,ARACHNE_PYTHON:path.join(temp,'missing-python')}});
+  };
+  const damaged=install({...files,[path.join(cacheRun,'mapping/faces.npz')]:'0'.repeat(64)});
+  assert.notEqual(damaged.status,0);
+  assert.match(damaged.stderr,/指纹变化：faces\.npz/);
+  assert.equal(fs.existsSync(path.join(staged,'metadata.json')),false);
+  fs.rmSync(staged,{recursive:true});
+  fs.mkdirSync(staged);
+  const installed=install(files);
+  assert.equal(installed.status,0,installed.stderr);
+  assert.equal(json(staged,'metadata').legacyModelSha256,sourceSha256);
+  assert.equal(json(staged,'metadata').uv_before,meta.uv_before);
+  assert.equal(sha(fs.readFileSync(path.join(staged,'model.glb'))),meta.source_sha256);
+  assert.deepEqual(json(staged,'topology'),topology);
+  const faces='cache/mapping/faces.npz';
+  assert.equal(sha(fs.readFileSync(path.join(staged,'surface',faces))),report.files[faces]);
+
   fs.mkdirSync(bakeDir);
   fs.writeFileSync(path.join(bakeDir,'input.json'),JSON.stringify({
     source:{format:'glb',cacheRun,bundle:path.join(cache,'guides'),material:meta.material,reviewSource:baseline},

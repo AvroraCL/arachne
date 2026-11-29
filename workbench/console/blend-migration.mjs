@@ -5,7 +5,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {ROOT,DATA,atomic,forkProject,hash,list,projectDir,read} from './store.mjs';
 import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
-import {pythonExecutable} from './python-runtime.mjs';
+import {paintToolsExecutable} from './paint-tools.mjs';
 import {installGlbRegistration} from './model-registration.mjs';
 import {verifyPaint} from './paint.mjs';
 import {registeredViewportModel} from './viewport.mjs';
@@ -89,9 +89,9 @@ async function migrate(doc,signal){
       throw Error(reason||'旧模型转换失败。请确认本机 Blender 可用，原工程未修改。');
     }
     await fs.mkdir(staging);
-    atomic(registration,{input:converted,out:staging,source,sourceSha256,base:doc.paint.base,ownerPid:process.pid});
+    atomic(registration,{input:converted,out:staging,source,sourceSha256,base:doc.paint.base});
     try{
-      await execute(pythonExecutable(),['-X','utf8',path.join(ROOT,'model_migrate.py'),registration],
+      await execute(paintToolsExecutable(),['install-legacy-glb',registration,'--owned'],
         {cwd:ROOT,windowsHide:true,signal,timeout:10*60_000,maxBuffer:256*1024});
     }catch(error){
       signal.throwIfAborted();

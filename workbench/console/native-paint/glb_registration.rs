@@ -17,7 +17,7 @@ use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-type Object = IndexMap<String, Box<RawValue>>;
+pub(crate) type Object = IndexMap<String, Box<RawValue>>;
 const LAYOUT_CHANGED: &str = "物体层级、网格或材质槽已改变。请从同一源稿导出并保持原有名称和顺序";
 const EDIT_TARGET: &str = "GLB 建模命令或目标索引无效";
 
@@ -44,11 +44,11 @@ enum Selection {
     Default(String),
 }
 
-fn field<T: DeserializeOwned>(object: &Object, name: &str) -> Result<Option<T>> {
+pub(crate) fn field<T: DeserializeOwned>(object: &Object, name: &str) -> Result<Option<T>> {
     Ok(object.get(name).map(|raw| serde_json::from_str(raw.get())).transpose()?)
 }
 
-fn set(object: &mut Object, name: &str, value: impl Serialize) -> Result<()> {
+pub(crate) fn set(object: &mut Object, name: &str, value: impl Serialize) -> Result<()> {
     object.insert(name.to_owned(), to_raw_value(&value)?);
     Ok(())
 }

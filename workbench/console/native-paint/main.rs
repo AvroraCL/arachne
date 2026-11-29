@@ -50,6 +50,11 @@ fn main() -> ExitCode {
             if !flags.is_empty() { watch_owner(); }
             arachne_paint::register_glb(Path::new(config))
         }
+        [command, config, flags @ ..] if command == "install-legacy-glb"
+            && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
+            if !flags.is_empty() { watch_owner(); }
+            arachne_paint::install_legacy_glb(Path::new(config))
+        }
         [command, config, flags @ ..] if command == "obj-import"
             && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
             if !flags.is_empty() { watch_owner(); }
@@ -93,7 +98,7 @@ fn main() -> ExitCode {
         [command, path] if command == "hold-service-lock" => service_lock::hold(Path::new(path)).map_err(Into::into),
         _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project CONFIG、unpack-project ZIP OUTPUT、",
             "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、",
-            "demo-glb GLB、primitive-glb KIND NAME、glb-register CONFIG、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
+            "demo-glb GLB、primitive-glb KIND NAME、glb-register CONFIG、install-legacy-glb CONFIG、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
             "material-images|document-photo CONFIG、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 或 hold-service-lock PATH").into()),
     };
     match result {

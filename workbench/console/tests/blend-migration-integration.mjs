@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
-import {blenderExecutable} from '../blender-runtime.mjs';
+import {blenderExecutable,blenderScriptArgs} from '../blender-runtime.mjs';
 import {demoProjectId} from '../demo-source.mjs';
 import {nativeModelSteps} from '../model-binding.mjs';
 import {pythonExecutable} from '../python-runtime.mjs';
@@ -19,6 +19,7 @@ const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-blend-migrate-'));
 const legacy=path.join(data,'legacy-input'),fixture=path.join(root,'.demo');
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const real=blenderExecutable(),calls=path.join(data,'blender-calls');
+const secondaryUv=process.env.ARACHNE_TEST_LEGACY_SECONDARY_UV==='1';
 const disabled=path.join(data,'blender-disabled'),probe=path.join(data,process.platform==='win32'?'missing-blender.exe':'blender-probe');
 const env={...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1',ARACHNE_PYTHON:python};
 if(process.platform!=='win32'){
@@ -64,6 +65,44 @@ async function job(doc,op,fields={}){
   });
 }
 
+async function useSecondaryUv(source){
+  const script=path.join(data,'second-uv-fixture.py');
+  await fs.writeFile(script,`
+import bpy, hashlib, struct, sys
+from pathlib import Path
+file, digest = map(Path, sys.argv[sys.argv.index('--')+1:])
+bpy.ops.wm.open_mainfile(filepath=str(file))
+uv_hash=hashlib.sha256()
+for obj in sorted(bpy.context.scene.objects, key=lambda obj: obj.name):
+    if obj.type != 'MESH':
+        continue
+    layers=obj.data.uv_layers
+    original=layers[0]
+    layers.new(name='Paint UV', do_init=True)
+    for loop in original.data:
+        loop.uv.x=1-loop.uv.x
+    original.active_render=True
+    layers.active_index=0
+    uv_hash.update(obj.name.encode())
+    for layer in layers:
+        uv_hash.update(layer.name.encode())
+        for loop in layer.data:
+            uv_hash.update(struct.pack('<ff',*loop.uv))
+bpy.ops.wm.save_as_mainfile(filepath=str(file),check_existing=False)
+digest.write_text(uv_hash.hexdigest(),encoding='utf-8')
+`);
+  const digest=path.join(data,'legacy-uv.txt');
+  execFileSync(real,blenderScriptArgs(script,[source.reviewSource,digest]),{cwd:root,timeout:120_000});
+  const uv=await fs.readFile(digest,'utf8');
+  const reportFile=path.join(source.cacheRun,'geometry_report.json'),settingsFile=path.join(source.cacheRun,'resolved_config.json');
+  const report=JSON.parse(await fs.readFile(reportFile,'utf8'));
+  const settings=JSON.parse(await fs.readFile(settingsFile,'utf8'));
+  // The projection cache still describes the same coordinates, now in Paint UV.
+  await fs.writeFile(reportFile,JSON.stringify({...report,uv_before_sha256:uv,uv_after_sha256:uv}));
+  await fs.writeFile(settingsFile,JSON.stringify({...settings,uv_layer:'Paint UV'}));
+  for(const file of [source.reviewSource,reportFile,settingsFile])source.files[file]=hash(await fs.readFile(file));
+}
+
 try{
   execFileSync(process.execPath,['scripts/seed-demo.mjs'],{cwd:root,env,stdio:'inherit',timeout:180_000});
   const oldProjectFile=path.join(data,'projects',demoProjectId,'project.json');
@@ -75,6 +114,7 @@ try{
   }
   seed.source={...source,...Object.fromEntries(['reviewSource','baseImage','cacheRun','bundle'].map(key=>[key,relocate(source[key])])),
     files:Object.fromEntries(Object.entries(source.files).map(([file,digest])=>[relocate(file),digest]))};
+  if(secondaryUv)await useSecondaryUv(seed.source);
   await fs.writeFile(oldProjectFile,JSON.stringify(seed));
   await fs.rm(path.join(data,'viewport'),{recursive:true,force:true});
   const originalBlend=seed.source.reviewSource,blendSha=hash(await fs.readFile(originalBlend));
@@ -129,6 +169,7 @@ try{
   assert.ok(manifest.metadata.verifiedTriangles>0);
   assert.equal(manifest.metadata.legacyUvSha256,legacyUV);
   assert.equal(manifest.metadata.uv_before,manifest.metadata.uv_after);
+  if(secondaryUv)assert.notEqual(manifest.metadata.rawGlbSha256,manifest.modelSha256,'the audited secondary UV must rewrite the exported GLB');
   const glb=Buffer.from(await (await fetch(origin+manifest.modelUrl)).arrayBuffer());
   const gltf=JSON.parse(glb.toString('utf8',20,20+glb.readUInt32LE(12)));
   const materials=gltf.materials.map(m=>m.extras.sourceMaterial);

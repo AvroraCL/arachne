@@ -183,6 +183,8 @@ pub use primitive_glb::write_primitive_glb;
 mod glb_image;
 mod glb_registration;
 pub use glb_registration::register_glb;
+mod legacy_glb;
+pub use legacy_glb::install_legacy_glb;
 mod glb_surface_cache;
 pub use glb_surface_cache::rebuild_glb_surface;
 mod glb_texture_maps;
