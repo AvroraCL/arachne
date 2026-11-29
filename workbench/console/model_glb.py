@@ -5,7 +5,8 @@ from pathlib import Path
 
 import numpy as np
 
-from paint_glb import glb_binary, read_glb, write_glb
+from paint_glb import glb_binary, glb_parts, write_glb
+from paint_kernel import glb_scene_kernel
 
 
 def checksum(path):
@@ -64,19 +65,6 @@ def local_trs(matrix):
     return result
 
 
-def transform(node):
-    if 'matrix' in node:
-        result = np.asarray(node['matrix'],dtype=float).reshape(4,4).T
-    else:
-        x,y,z,w = normalize(np.array(node.get('rotation',[0,0,0,1]),dtype=float))
-        result = np.eye(4)
-        result[:3,:3] = rotation_matrix(x,y,z,w)*node.get('scale',[1,1,1])
-        result[:3,3] = node.get('translation',[0,0,0])
-    if not np.isfinite(result).all() or not np.allclose(result[3],[0,0,0,1]) or abs(np.linalg.det(result[:3,:3])) < 1e-18:
-        raise ValueError('GLB 物体变换无效')
-    return result
-
-
 def index(items, key):
     if type(key) is not int or not 0 <= key < len(items):
         raise ValueError('GLB 引用超出范围')
@@ -94,34 +82,42 @@ def authored_groups(entry, key, count):
 
 class Model:
     def __init__(self, file, registration=False):
-        self.scene,self.binary = read_glb(Path(file).read_bytes(),mutable=False)
+        self.scene,self.binary,metadata = glb_parts(Path(file).read_bytes())
+        plan = glb_scene_kernel()
+        if plan is None:
+            raise ValueError('读取 GLB 场景需要新版 Rust 内核，请重新构建原生库或更新桌面版')
+        nodes,primitives,self.root_ids,fallback,self.triangle_count = plan(metadata,registration)
         scene = self.scene
-        if scene.get('skins') or any(node.get('extensions',{}).get('EXT_mesh_gpu_instancing') for node in scene['nodes']):
-            raise ValueError('请先将骨骼或 GPU 实例转换成静态网格')
-        unsupported = set(scene.get('extensionsRequired',[])) & {
-            'KHR_draco_mesh_compression','EXT_meshopt_compression','KHR_texture_basisu'
-        }
-        if unsupported:
-            raise ValueError('请导出未使用 Draco、Meshopt 或 KTX2 压缩的 GLB')
-        self.default_material_index = None
+        self.default_material_index = fallback if fallback>=0 else None
         if registration:
             names(scene['nodes'],'物体')
             names(scene.setdefault('materials',[]),'材质')
-            if not scene['materials'] or any('material' not in p for mesh in scene['meshes'] for p in mesh['primitives']):
-                fallback = self.default_material_index = len(scene['materials'])
+            if fallback>=0:
                 scene['materials'].append({})
                 names(scene['materials'],'材质')
                 for mesh in scene['meshes']:
                     for primitive in mesh['primitives']:
                         primitive.setdefault('material',fallback)
-        self.nodes,self.primitives = {},[]
+
+        self.nodes = {key:dict(parent=parent if parent>=0 else None,local=local,
+                               name=scene['nodes'][key].get('name') or f'Node {key}')
+                      for key,parent,local in nodes}
+        self.primitives = []
         self.accessors = {}
-        self.triangle_count = 0
-        self.root_ids = index(scene['scenes'],scene.get('scene',0))['nodes']
-        for node in self.root_ids:
-            self.visit(node,None)
-        if not self.primitives:
-            raise ValueError('GLB 中没有可登记的三角网格')
+        for node,mesh,part,position,indices,uv,normal,material in primitives:
+            positions = self.accessor(position,'VEC3')
+            raw = self.accessor(indices,'SCALAR').ravel() if indices>=0 else np.arange(len(positions))
+            if raw.dtype.kind not in 'iu' or raw.min()<0 or raw.max()>=len(positions):
+                raise ValueError('GLB 三角形索引无效')
+            texcoords = self.accessor(uv,'VEC2') if uv>=0 else None
+            normals = self.accessor(normal,'VEC3') if normal>=0 else None
+            if any(values is not None and len(values)!=len(positions) for values in (texcoords,normals)):
+                raise ValueError('GLB 顶点、法线或 UV 数量不一致')
+            slot = scene['materials'][material] if material>=0 else {}
+            label = slot.get('extras',{}).get('sourceMaterial') or slot.get('name','(none)')
+            self.primitives.append(dict(node=node,key=f'{mesh}:{part}',positions=positions.astype(float),
+                indices=raw.reshape(-1,3),uv=texcoords,normals=normals,label=label,material=slot,
+                position_accessor=position))
 
     def accessor(self, key, kind):
         if (key,kind) in self.accessors:
@@ -136,41 +132,6 @@ class Model:
         values = glb_binary()[2](self.binary,entry,view,columns)
         self.accessors[key,kind] = values
         return values
-
-    def visit(self, key, parent):
-        if key in self.nodes or len(self.nodes) >= 10000:
-            raise ValueError('GLB 场景层级存在循环、重复节点或过多节点')
-        node = index(self.scene['nodes'],key)
-        self.nodes[key] = dict(parent=parent, local=transform(node), name=node.get('name') or f'Node {key}')
-        if 'mesh' in node:
-            mesh_id = node['mesh']
-            mesh = index(self.scene['meshes'],mesh_id)
-            for primitive_id, primitive in enumerate(mesh['primitives']):
-                if primitive.get('mode',4) != 4 or primitive.get('targets') or primitive.get('extensions',{}).get('KHR_draco_mesh_compression'):
-                    raise ValueError('GLB 只支持静态三角网格')
-                attributes = primitive['attributes']
-                position_accessor = attributes['POSITION']
-                if index(self.scene['accessors'],position_accessor)['componentType']!=5126:
-                    raise ValueError('请将量化顶点位置转换为浮点数后再导入')
-                positions = self.accessor(position_accessor,'VEC3')
-                raw = self.accessor(primitive['indices'],'SCALAR').ravel() if 'indices' in primitive else np.arange(len(positions))
-                if raw.dtype.kind not in 'iu' or len(raw)%3 or raw.min()<0 or raw.max()>=len(positions):
-                    raise ValueError('GLB 三角形索引无效')
-                self.triangle_count += len(raw)//3
-                if self.triangle_count > 1_000_000:
-                    raise ValueError('GLB 场景最多支持 100 万个三角形')
-                uv = self.accessor(attributes['TEXCOORD_0'],'VEC2') if 'TEXCOORD_0' in attributes else None
-                normals = self.accessor(attributes['NORMAL'],'VEC3') if 'NORMAL' in attributes else None
-                if any(values is not None and len(values)!=len(positions) for values in (uv,normals)):
-                    raise ValueError('GLB 顶点、法线或 UV 数量不一致')
-                mat = primitive.get('material')
-                material = index(self.scene['materials'],mat) if mat is not None else {}
-                label = material.get('extras',{}).get('sourceMaterial') or material.get('name','(none)')
-                self.primitives.append(dict(node=key,key=f'{mesh_id}:{primitive_id}',positions=positions.astype(float),
-                    indices=raw.reshape(-1,3),uv=uv,normals=normals,label=label,material=material,
-                    position_accessor=position_accessor))
-        for child in node.get('children',[]):
-            self.visit(child,key)
 
     def uv_digest(self):
         digest = hashlib.sha256()

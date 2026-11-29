@@ -100,3 +100,109 @@ print('native')
   if(result==='unbuilt')t.skip('build the native paint kernel for GLB binary parity checks');
   else assert.equal(result,'native');
 });
+
+test('Rust scene plans keep depth-first IDs, mesh instances and legacy topology bindings',t=>{
+  const result=execFileSync(pythonExecutable(),['-B','-c',`
+from copy import deepcopy
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import numpy as np
+from model_glb import Model
+from paint_glb import write_glb
+from paint_kernel import glb_scene_kernel
+
+plan=glb_scene_kernel()
+if plan is None:
+    print('unbuilt')
+    raise SystemExit(0)
+positions=np.array([[0,0,0],[1,0,0],[0,0,1]],dtype='<f4')
+uv=np.array([[0,0],[1,0],[0,1]],dtype='<f4')
+payload=positions.tobytes()+uv.tobytes()
+primitive=dict(attributes=dict(POSITION=0,TEXCOORD_0=1))
+scene=dict(asset=dict(version='2.0'),scene=1,
+    scenes=[dict(nodes=[2]),dict(nodes=[0])],
+    nodes=[dict(children=[3,1],translation=[1,2,3]),
+           dict(mesh=0,children=[4],matrix=[1,0,0,0,0,1,0,0,0,0,1,0,0,8,0,1]),
+           dict(mesh=1,name='非活动场景'),
+           dict(mesh=0,rotation=[0,0,3,4],scale=[-1,2,1]),
+           dict(mesh=1,name='镜座')],
+    meshes=[dict(primitives=[primitive,{**primitive,'material':0}]),
+            dict(primitives=[{**primitive,'material':1}])],
+    materials=[dict(name='同名',extras=dict(comment='保留')),dict(name='同名')],
+    buffers=[dict(byteLength=len(payload))],
+    bufferViews=[dict(buffer=0,byteLength=positions.nbytes),
+                 dict(buffer=0,byteOffset=positions.nbytes,byteLength=uv.nbytes)],
+    accessors=[dict(bufferView=0,componentType=5126,count=3,type='VEC3'),
+               dict(bufferView=1,componentType=5126,count=3,type='VEC2')])
+
+unknown='原始扩展'
+for _ in range(160):
+    unknown=[unknown]
+scene['nodes'][3]['extras']={'preserve':unknown}
+
+def parse(doc):
+    return plan(json.dumps(doc).encode(),True)
+
+def invalid(doc,message):
+    try:
+        parse(doc)
+    except ValueError as error:
+        assert message in str(error),(message,error)
+    else:
+        raise AssertionError(message+' was not reported')
+
+with TemporaryDirectory() as d:
+    file=Path(d)/'多场景共享网格.glb'
+    write_glb(file,scene,payload)
+    model=Model(file,registration=True)
+    assert list(model.nodes)==[0,3,1,4]
+    assert [node['parent'] for node in model.nodes.values()]==[None,0,0,1]
+    assert model.default_material_index==2 and model.triangle_count==5
+    assert model.scene['nodes'][3]['extras']['preserve']==unknown
+    assert model.scene['materials'][0]['extras']['comment']=='保留'
+    assert [part['label'] for part in model.primitives]==['材质 3','同名','材质 3','同名','同名 (2)']
+    assert [(part['key'],part['node']) for part in model.primitives]==[
+        ('0:0',3),('0:1',3),('0:0',1),('0:1',1),('1:0',4)]
+    assert model.topology()=={
+        '0:0':dict(vertices=[0,1,2],polygons=[0]),
+        '0:1':dict(vertices=[0,1,2],polygons=[1]),
+        '1:0':dict(vertices=[3,4,5],polygons=[2]),
+    }
+    np.testing.assert_array_equal(model.worlds()[4][:3,3],[1,10,3])
+    np.testing.assert_allclose(model.nodes[3]['local'][:3,:3],
+        [[-.28,-1.92,0],[-.96,.56,0],[0,0,1]],rtol=1e-15,atol=1e-15)
+    digest=model.uv_digest()
+    model.edit([dict(type='vertexPositions',targets=[dict(mesh=0,vertices=[0],positions=[.5,0,0])])])
+    assert model.primitives[0]['positions'][0,0]==.5
+    assert model.primitives[2]['positions'][0,0]==0.
+    assert model.uv_digest()==digest
+
+cycle=deepcopy(scene)
+cycle['nodes'][4]['children']=[0]
+invalid(cycle,'循环')
+duplicate=deepcopy(scene)
+duplicate['scenes'][1]['nodes'].append(3)
+invalid(duplicate,'重复节点')
+bad_matrix=deepcopy(scene)
+bad_matrix['nodes'][0]['scale']=[0,1,1]
+invalid(bad_matrix,'物体变换')
+too_many=deepcopy(scene)
+too_many['accessors'][0]['count']=3_000_000
+invalid(too_many,'100 万')
+out_of_range=deepcopy(scene)
+out_of_range['nodes'][3]['mesh']=12
+invalid(out_of_range,'引用超出范围')
+
+deep=deepcopy(scene)
+deep['scene']=0
+deep['scenes']=[dict(nodes=[0])]
+deep['nodes']=[dict(children=[i+1]) for i in range(1400)]+[dict(mesh=1)]
+nodes,primitives,roots,fallback,faces=parse(deep)
+assert len(nodes)==1401 and nodes[-1][:2]==(1400,1399)
+assert roots==[0] and len(primitives)==faces==1
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+  if(result==='unbuilt')t.skip('build the native paint kernel for GLB scene parity checks');
+  else assert.equal(result,'native');
+});

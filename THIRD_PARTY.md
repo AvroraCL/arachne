@@ -10,7 +10,7 @@
 
 绘制原生库和浏览器的图层拖动 WebAssembly 使用 Rust 运行库。[Rust 的 Apache-2.0 和 MIT 许可文本](workbench/console/release-support/licenses/)也随桌面包放在 `Resources/licenses`（macOS）或 `resources/licenses`（Windows）。
 
-绘制区 PNG 编码和选区灰度 PNG 读取使用 Rust 的 `png` 和 `zlib-rs` 实现。二维 OpenEXR 导出使用 `zlib-rs` 压缩扫描线。模型登记的 NPZ 缓存使用 Rust 的 `zip` 与 `zlib-rs`。[依赖版权与许可](workbench/console/release-support/licenses/Rust-PNG-LICENSES.txt)随两种桌面包分发。
+绘制区 PNG 编码和选区灰度 PNG 读取使用 Rust 的 `png` 和 `zlib-rs` 实现。二维 OpenEXR 导出使用 `zlib-rs` 压缩扫描线。模型登记的 NPZ 缓存使用 Rust 的 `zip` 与 `zlib-rs`，GLB 场景解析使用 Serde 和 `serde_json`。[依赖版权与许可](workbench/console/release-support/licenses/Rust-PNG-LICENSES.txt)随两种桌面包分发。
 
 ## 选区栅格化和采样
 

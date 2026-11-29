@@ -28,17 +28,22 @@ def glb_binary():
     return kernels
 
 
-def read_glb(data, *, mutable=True):
+def glb_parts(data):
     json_end, binary_start = glb_binary()[0](data)
-    scene = json.loads(data[20:json_end])
+    metadata = data[20:json_end]
+    scene = json.loads(metadata)
     binary_size = len(data)-binary_start
     buffers = scene.get('buffers', [])
     if (len(buffers) != 1 or 'uri' in buffers[0] or
             not binary_size - 3 <= buffers[0]['byteLength'] <= binary_size or
             any('uri' in image for image in scene.get('images', []))):
         raise ValueError('请使用不依赖外部文件的登记 GLB')
-    binary = memoryview(data)[binary_start:]
-    return scene, bytearray(binary) if mutable else binary.toreadonly()
+    return scene, memoryview(data)[binary_start:], metadata
+
+
+def read_glb(data):
+    scene,binary,_ = glb_parts(data)
+    return scene,bytearray(binary)
 
 
 def append_texture(scene, binary, png, name):

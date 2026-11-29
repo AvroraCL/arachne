@@ -104,6 +104,55 @@ def glb_binary_kernels():
 
 
 @lru_cache(maxsize=1)
+def glb_scene_kernel():
+    from ctypes import (POINTER, Structure, byref, c_bool, c_char_p, c_double, c_size_t, c_ssize_t,
+                        c_void_p, create_string_buffer)
+    import numpy as np
+
+    library = native_paint_library()
+    parse = getattr(library,'arachne_plan_glb_scene_v1',None)
+    release = getattr(library,'arachne_release_glb_scene_v1',None)
+    if parse is None or release is None:
+        return None
+
+    class Node(Structure):
+        _fields_ = [('id',c_size_t),('parent',c_ssize_t),('local',c_double*16)]
+
+    class Primitive(Structure):
+        _fields_ = [(name,c_size_t) for name in ('node','mesh','primitive','position')] + [
+            (name,c_ssize_t) for name in ('indices','uv','normal','material')]
+
+    class Bindings(Structure):
+        _fields_ = [('roots',POINTER(c_size_t)),('root_count',c_size_t),
+                    ('nodes',POINTER(Node)),('node_count',c_size_t),
+                    ('primitives',POINTER(Primitive)),('primitive_count',c_size_t),
+                    ('fallback',c_ssize_t),('triangle_count',c_size_t)]
+
+    parse.argtypes = [c_char_p,c_size_t,c_bool,POINTER(Bindings),c_void_p,c_size_t]
+    parse.restype = c_void_p
+    release.argtypes, release.restype = [c_void_p], None
+
+    def plan(metadata, registration):
+        view = Bindings()
+        error = create_string_buffer(512)
+        handle = parse(metadata,len(metadata),registration,byref(view),error,len(error))
+        if not handle:
+            raise ValueError(error.value.decode('utf-8','replace'))
+        try:
+            roots = view.roots[:view.root_count]
+            nodes = [(node.id,node.parent,np.array(node.local).reshape(4,4))
+                     for node in view.nodes[:view.node_count]]
+            fields = [key for key,_ in Primitive._fields_]
+            primitives = [tuple(getattr(primitive,key) for key in fields)
+                          for primitive in view.primitives[:view.primitive_count]]
+            return nodes,primitives,roots,view.fallback,view.triangle_count
+        finally:
+            release(handle)
+
+    return plan
+
+
+@lru_cache(maxsize=1)
 def inverse_grid_kernel():
     from ctypes import c_size_t
     import numpy as np
@@ -4271,7 +4320,7 @@ def flat_rectangle_kernel():
 def require_native_paint():
     """Verify the bundled library before an installer is published."""
     kernels = (
-        glb_binary_kernels, inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
+        glb_binary_kernels, glb_scene_kernel, inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
