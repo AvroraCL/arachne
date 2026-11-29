@@ -1263,13 +1263,37 @@ assert im.getextrema()[3]==(0,255)`,pngPath]);
   const cubeViewport=cubeEditor.locator('.editor-viewport[data-state=ready]');
   await cubeViewport.waitFor();
   const cubeCanvas=cubeViewport.locator('canvas').first();
-  await cubeCanvas.click();
+  async function dragModelBox(subtract=false){
+    await cubeEditor.getByRole('button',{name:'框选',exact:true}).click();
+    const box=await cubeCanvas.boundingBox();
+    await reopened.mouse.move(box.x+box.width*.02,box.y+box.height*.02);
+    if(subtract)await reopened.keyboard.down('Shift');
+    try{
+      await reopened.mouse.down();
+      await reopened.mouse.move(box.x+box.width*.98,box.y+box.height*.98,{steps:4});
+      await reopened.mouse.up();
+    }finally{
+      if(subtract)await reopened.keyboard.up('Shift');
+    }
+  }
+  await dragModelBox();
   await cubeEditor.getByRole('button',{name:'交互模式',exact:true}).click();
   await reopened.getByRole('option',{name:'编辑模式',exact:true}).click();
   await cubeEditor.getByRole('button',{name:'选择类型',exact:true}).click();
   await reopened.getByRole('option',{name:'面',exact:true}).click();
   const selectionStatus=cubeEditor.locator('.editor-message');
   await selectionStatus.filter({hasText:'已选 0 面'}).waitFor();
+  for(const [kind,count] of [['面',6],['边',12],['点',8]]){
+    await cubeEditor.getByRole('button',{name:'选择类型',exact:true}).click();
+    await reopened.getByRole('option',{name:kind,exact:true}).click();
+    await dragModelBox();
+    await selectionStatus.filter({hasText:'已选 '+count+' '+kind}).waitFor();
+    await dragModelBox(true);
+    await selectionStatus.filter({hasText:'已选 0 '+kind}).waitFor();
+  }
+  await cubeEditor.getByRole('button',{name:'选择类型',exact:true}).click();
+  await reopened.getByRole('option',{name:'面',exact:true}).click();
+  console.log('PASS viewport box selection hits objects, polygon faces, boundary edges and welded vertices, with Shift subtraction');
   await cubeCanvas.click();
   await selectionStatus.filter({hasText:'已选 1 面'}).waitFor();
   await cubeEditor.getByRole('button',{name:'建模选择',exact:true}).click();

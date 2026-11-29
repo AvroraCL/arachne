@@ -6,11 +6,10 @@ import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {axisColors} from './viewport-colors.mjs';
 import {createObjectOrigins,objectOriginCenter} from './viewport-origins.mjs';
 import {loadModelTopology,primitiveTopology,mergePrimitiveAliases,linkedVertexGroups} from './paint-model-topology.mjs';
-import {prepareMoveKernel} from './image-move-kernel.mjs';
+import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-kernel.mjs';
 import {modelStepForSource,writeVertexPositions} from './model-edit-steps.mjs';
 import {smoothSelectedVertices} from './mesh-smoothing.mjs';
-import {projectMarqueeVertices,vertexInMarquee,edgeInMarquee,faceCenterInMarquee,meshInMarquee,visitTriangles}
-  from './paint-model-marquee.mjs';
+import {visitTriangles} from './paint-model-marquee.mjs';
 
 const elementNames = {vertex:'点',edge:'边',face:'面'};
 const identity = new THREE.Matrix4();
@@ -382,31 +381,33 @@ export function createPaintModeling(report, project = {}) {
     updateSelection();
   }
 
-  function visitElements(mesh,points,rect,choose){
+  function visitElements(mesh,hits,choose){
     const {geometry}=mesh,topology=meshTopology(mesh);
     if(element==='vertex'){
-      for(let i=0;i<geometry.attributes.position.count;i++)if(!rect||vertexInMarquee(points,i,rect))choose(vertexKey(mesh,i),[i]);
+      for(let i=0;i<geometry.attributes.position.count;i++)if(!hits||hits[i])choose(vertexKey(mesh,i),[i]);
       return;
     }
     if(element==='edge'){
+      let row=0;
       const edge=(a,b)=>{
-        if(!rect||edgeInMarquee(points,a,b,rect))choose([vertexKey(mesh,a),vertexKey(mesh,b)].sort().join(','),[a,b]);
+        if(!hits||hits[row++])choose([vertexKey(mesh,a),vertexKey(mesh,b)].sort().join(','),[a,b]);
       };
       if(topology?.edgeIndices){
         for(let i=0;i<topology.edgeIndices.length;i+=2)edge(topology.edgeIndices[i],topology.edgeIndices[i+1]);
       }else visitTriangles(geometry,(a,b,c)=>{edge(a,b);edge(b,c);edge(c,a);});
       return;
     }
-    const face=(id,vertices,triangles)=>{
-      if(!rect||faceCenterInMarquee(points,vertices,rect))choose(mesh.id+':face:'+id,triangles);
+    let row=0;
+    const face=(id,triangles)=>{
+      if(!hits||hits[row++])choose(mesh.id+':face:'+id,triangles);
     };
     if(topology?.faces){
-      for(const [id,polygon] of topology.faces)face(id,polygon.vertices,polygon.triangles);
-    }else visitTriangles(geometry,(a,b,c,id)=>{const indices=[a,b,c];face(id,indices,indices);});
+      for(const [id,polygon] of topology.faces)face(id,polygon.triangles);
+    }else visitTriangles(geometry,(a,b,c,id)=>{face(id,[a,b,c]);});
   }
 
-  function selectElements(mesh,points,rect,subtract){
-    visitElements(mesh,points,rect,(key,indices)=>{
+  function selectElements(mesh,hits,subtract){
+    visitElements(mesh,hits,(key,indices)=>{
       if(subtract)selected.delete(key);
       else selected.set(key,{mesh,indices});
     });
@@ -439,7 +440,7 @@ export function createPaintModeling(report, project = {}) {
       const id=group(mesh,i);
       if(id!==undefined)groups.add(id);
     }
-    for(const mesh of edit)visitElements(mesh,null,null,(key,indices)=>{
+    for(const mesh of edit)visitElements(mesh,null,(key,indices)=>{
       if(!groups.has(group(mesh,indices[0])))return;
       if(subtract)selected.delete(key);
       else if(!selected.has(key))selected.set(key,{mesh,indices});
@@ -453,7 +454,7 @@ export function createPaintModeling(report, project = {}) {
       if(!canEditSelection())return false;
       const previous=new Set(selected.keys());
       selected.clear();
-      for(const mesh of editMeshes())visitElements(mesh,null,null,(key,indices)=>{
+      for(const mesh of editMeshes())visitElements(mesh,null,(key,indices)=>{
         if(!previous.has(key)&&!selected.has(key))selected.set(key,{mesh,indices});
       });
     }else{
@@ -468,6 +469,7 @@ export function createPaintModeling(report, project = {}) {
 
   function boxSelect(rect,action){
     if(!active||gesture||saving||gizmo.dragging||(mode==='edit'&&(!object||topologyState==='loading')))return false;
+    if(!moveKernelReady()){error='无法加载框选计算';notify();return false;}
     const camera=context.getCamera();
     camera.updateMatrixWorld();
     root.updateMatrixWorld(true);
@@ -482,9 +484,9 @@ export function createPaintModeling(report, project = {}) {
       if(!isVisible(mesh)||!inLocalView(mesh))continue;
       const owner=ownerOf(mesh);
       if(!owner||(mode==='edit'?owner!==object:hits.has(owner)))continue;
-      const points=projectMarqueeVertices(mesh.geometry.attributes.position,transform.multiplyMatrices(clip,mesh.matrixWorld));
-      if(mode==='edit')selectElements(mesh,points,rect,subtract);
-      else if(meshInMarquee(points,mesh.geometry,rect))hits.add(owner);
+      const matrix=transform.multiplyMatrices(clip,mesh.matrixWorld);
+      if(mode==='edit')selectElements(mesh,queryModelMarquee(mesh.geometry,meshTopology(mesh),element,matrix,rect),subtract);
+      else if(queryModelMarquee(mesh.geometry,null,'object',matrix,rect))hits.add(owner);
     }
     if(mode==='object'){
       for(const owner of hits){
@@ -504,7 +506,7 @@ export function createPaintModeling(report, project = {}) {
       if(!object||topologyState==='loading')return false;
       selected.clear();
       if(include)for(const mesh of meshes){
-        if(ownerOf(mesh)===object&&isVisible(mesh)&&inLocalView(mesh))selectElements(mesh,null,null,false);
+        if(ownerOf(mesh)===object&&isVisible(mesh)&&inLocalView(mesh))selectElements(mesh,null,false);
       }
     }else{
       selectedObjects.clear();

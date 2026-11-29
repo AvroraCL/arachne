@@ -1,12 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {BufferGeometry,Float32BufferAttribute,Matrix4,Vector3,Quaternion,Euler,Object3D} from 'three';
+import {BufferGeometry,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Vector3,Quaternion,Euler,Object3D} from 'three';
 import {numericModelDelta,modelOrientation} from '../public/paint-modeling.mjs';
 import {primitiveTopology,mergePrimitiveAliases} from '../public/paint-model-topology.mjs';
 import {bindMoveKernel} from '../public/image-move-kernel.mjs';
-import {edgeInMarquee,faceCenterInMarquee,meshInMarquee,projectMarqueeVertices,vertexInMarquee}
-  from '../public/paint-model-marquee.mjs';
 
 const pivot=new Vector3(2,4,-3);
 const verify=(actual,expected)=>assert.ok(actual.distanceTo(expected)<1e-9,actual.toArray().join(','));
@@ -108,16 +106,34 @@ test('Rust linked selection joins source aliases across primitives and keeps loc
   assert.equal(linkedVertices([{count:3,source:[1,2,3],indices:new Uint16Array([0,1,3])}]),null);
 });
 
-test('model marquee intersects projected edges and filled triangles without selecting clipped vertices',()=>{
+test('Rust model marquee preserves clipping, authored polygons and their boundary edges',async()=>{
+  const wasm=await readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
+  const {instance}=await WebAssembly.instantiate(wasm);
+  const {marquee}=bindMoveKernel(instance.exports);
   const geometry=new BufferGeometry();
   geometry.setAttribute('position',new Float32BufferAttribute([-1,-1,0,1,-1,0,0,1,0,0,0,2],3));
   geometry.setIndex([0,1,2]);
-  const points=projectMarqueeVertices(geometry.attributes.position,new Matrix4());
+  const matrix=new Matrix4();
   const middle=[-.1,-.1,.1,.1];
-  assert.equal(vertexInMarquee(points,3,middle),false);
-  assert.equal(edgeInMarquee(points,0,2,middle),false);
-  assert.equal(edgeInMarquee(points,0,1,[-.1,-1,.1,-.95]),true);
-  assert.equal(faceCenterInMarquee(points,[0,1,2],[-.2,-.5,.2,-.2]),true);
-  assert.equal(meshInMarquee(points,geometry,middle),true);
-  assert.equal(meshInMarquee(points,geometry,[.8,.8,.95,.95]),false);
+  assert.deepEqual([...marquee(geometry,null,'vertex',matrix,middle)],[0,0,0,0]);
+  assert.deepEqual([...marquee(geometry,null,'edge',matrix,middle)],[0,0,0]);
+  assert.deepEqual([...marquee(geometry,null,'edge',matrix,[-.1,-1,.1,-.95])],[1,0,0]);
+  assert.deepEqual([...marquee(geometry,null,'face',matrix,[-.2,-.5,.2,-.2])],[1]);
+  assert.equal(marquee(geometry,null,'object',matrix,middle),true);
+  assert.equal(marquee(geometry,null,'object',matrix,[.8,.8,.95,.95]),false);
+  geometry.setIndex(null);
+  assert.equal(marquee(geometry,null,'object',matrix,middle),true);
+
+  geometry.setAttribute('position',new Float32BufferAttribute([-1,-1,0,1,-1,0,1,1,0,-1,1,0],3));
+  geometry.setIndex([0,1,2,0,2,3]);
+  const topology=primitiveTopology(geometry,{vertices:[5,6,7,8],polygons:[19,19]});
+  assert.deepEqual([...marquee(geometry,topology,'face',matrix,middle)],[1]);
+  assert.deepEqual([...marquee(geometry,null,'face',matrix,middle)],[0,0]);
+  assert.deepEqual([...marquee(geometry,topology,'edge',matrix,middle)],[0,0,0,0]);
+  assert.deepEqual([...marquee(geometry,null,'edge',matrix,middle)],[0,0,1,1,0,0]);
+
+  const interleaved=new InterleavedBuffer(new Int16Array([9,0,0,0, 9,0,0,32767, 9,32767,0,0]),4);
+  geometry.setAttribute('position',new InterleavedBufferAttribute(interleaved,3,1,true));
+  geometry.setIndex(null);
+  assert.deepEqual([...marquee(geometry,null,'vertex',new Matrix4().makeScale(1,1,2),middle)],[1,0,0]);
 });

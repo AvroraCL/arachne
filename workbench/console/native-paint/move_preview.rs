@@ -13,6 +13,7 @@ mod png_scanlines;
 mod model_connectivity;
 #[allow(dead_code)] mod mesh_vectors;
 mod mesh_smoothing;
+mod model_marquee;
 
 fn alpha(pixel: u32) -> u8 {
     (pixel >> 24) as u8

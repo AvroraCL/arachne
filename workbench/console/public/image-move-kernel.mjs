@@ -13,6 +13,7 @@ function copyPixels(target, offset, source, stride, x, y, width, height){
 }
 
 const blendMode={normal:0,multiply:1,screen:2,overlay:3};
+const marqueeMode={object:0,vertex:1,edge:2,face:3};
 const noUnderlay=0xffffffff;
 const pixelsPerStrip=32768;
 
@@ -29,7 +30,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,pack_live_textures,
   compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
   decode_brush_tile_rgba,convert_display_rgba,raster_live_channel,write_exr_header,write_exr_scanlines,pack_render_png_rows,
-  link_model_vertices,smooth_model_vertices}){
+  link_model_vertices,smooth_model_vertices,query_model_marquee}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
   let previousTransfer;
   function scratch(end){
@@ -79,6 +80,46 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
       linksAt,firstAt,secondAt,factor,iterations,axisMask,Boolean(keepBoundary)))
       throw Error('平滑会折叠部分面，请减小系数或重复次数');
     return new Float64Array(memory.buffer,iterations%2?secondAt:firstAt,positions.length).slice();
+  }
+  function marquee(geometry,topology,operation,matrix,rect){
+    const position=geometry.attributes.position,count=position.count,index=geometry.index;
+    const edges=operation==='edge'?topology?.edgeIndices:null;
+    const faces=operation==='face'?topology?.faces:null;
+    const elements=edges??(operation==='vertex'||faces?null:index?.array);
+    let elementCount=elements?.length??0;
+    if(faces)for(const face of faces.values())elementCount+=face.vertices.length;
+    const offsetCount=faces?faces.size+1:0,triangles=Math.floor((index?.count??count)/3);
+    const hitCount=operation==='object'?1:operation==='vertex'?count:
+      operation==='edge'?(edges?edges.length/2:triangles*3):faces?.size??triangles;
+    const matrixAt=spriteAt,rectAt=matrixAt+16*8,positionAt=rectAt+4*8;
+    const projectedAt=positionAt+count*3*8,elementsAt=projectedAt+count*2*4;
+    const offsetsAt=elementsAt+elementCount*4,hitsAt=offsetsAt+offsetCount*4;
+    const bytes=scratch(hitsAt+hitCount);
+    new Float64Array(memory.buffer,matrixAt,16).set(matrix.elements);
+    new Float64Array(memory.buffer,rectAt,4).set(rect);
+    const positions=new Float64Array(memory.buffer,positionAt,count*3);
+    if(!position.isInterleavedBufferAttribute&&!position.normalized&&!position.isFloat16BufferAttribute&&position.itemSize===3)
+      positions.set(position.array);
+    else for(let i=0;i<count;i++){
+      positions[i*3]=position.getX(i);
+      positions[i*3+1]=position.getY(i);
+      positions[i*3+2]=position.getZ(i);
+    }
+    const vertices=new Uint32Array(memory.buffer,elementsAt,elementCount);
+    if(elements)vertices.set(elements);
+    if(faces){
+      const rows=new Uint32Array(memory.buffer,offsetsAt,offsetCount);
+      rows[0]=0;
+      let row=1,start=0;
+      for(const face of faces.values()){
+        vertices.set(face.vertices,start);
+        start+=face.vertices.length;
+        rows[row++]=start;
+      }
+    }
+    query_model_marquee(positionAt,count,matrixAt,rectAt,marqueeMode[operation],Boolean(index),
+      Boolean(edges||faces),elementsAt,elementCount,offsetsAt,offsetCount,projectedAt,hitsAt,hitCount);
+    return operation==='object'?bytes[hitsAt]===1:bytes.slice(hitsAt,hitsAt+hitCount);
   }
   function buffer(end,transfer){
     const bytes=scratch(end);
@@ -403,7 +444,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     return true;
   }
   return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile,displayRGB,liveRaster,
-    exr,pngStrip,linkedVertices,smoothVertices};
+    exr,pngStrip,linkedVertices,smoothVertices,marquee};
 }
 
 let loading,composite;
@@ -428,6 +469,7 @@ export function decodeBrushTile(...inputs){return composite?.decodeBrushTile(...
 export function convertDisplayRGB(...inputs){return composite?.displayRGB(...inputs);}
 export function rasterLiveChannel(...inputs){return composite?.liveRaster(...inputs);}
 export function linkModelVertices(parts){return composite?.linkedVertices(parts);}
+export function queryModelMarquee(...inputs){return composite.marquee(...inputs);}
 export function smoothModelVertices(...inputs){
   if(!composite)throw Error('无法加载顶点平滑计算');
   return composite.smoothVertices(...inputs);
