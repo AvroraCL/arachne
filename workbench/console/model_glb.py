@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from paint_glb import glb_binary, glb_parts, write_glb
-from paint_kernel import glb_scene_kernel, glb_transform_kernel
+from paint_kernel import glb_scene_kernel, glb_topology_kernel, glb_transform_kernel
 
 
 def checksum(path):
@@ -52,6 +52,7 @@ def authored_groups(entry, key, count):
 class Model:
     def __init__(self, file, registration=False):
         self.scene,self.binary,metadata = glb_parts(Path(file).read_bytes())
+        self._metadata = metadata
         plan = glb_scene_kernel()
         if plan is None:
             raise ValueError('读取 GLB 场景需要新版 Rust 内核，请重新构建原生库或更新桌面版')
@@ -115,29 +116,11 @@ class Model:
                 digest.update(primitive['uv'].astype('<f4').tobytes())
         return digest.hexdigest()
 
-    def topology(self):
-        entries,starts,polygon,vertex = {},{},0,0
-        for primitive in self.primitives:
-            key = primitive['key']
-            if key in entries:
-                continue
-            mesh, primitive_id = map(int,key.split(':'))
-            accessor = (mesh,primitive['position_accessor'])
-            count,faces = len(primitive['positions']),len(primitive['indices'])
-            if accessor not in starts:
-                starts[accessor] = vertex
-                vertex += count
-            start = starts[accessor]
-            shared = authored_groups(self.scene['accessors'][accessor[1]],'arachneVertexGroups',count)
-            positions = primitive['positions']
-            if shared is not None and not np.array_equal(positions,positions[shared]):
-                raise ValueError('GLB 建模顶点组包含不同位置的顶点')
-            mesh_primitive = self.scene['meshes'][mesh]['primitives'][primitive_id]
-            groups = authored_groups(mesh_primitive,'arachneFaceGroups',faces)
-            entries[key] = dict(vertices=[start+i for i in shared] if shared is not None else list(range(start,start+count)),
-                                polygons=[polygon+i for i in groups] if groups is not None else list(range(polygon,polygon+faces)))
-            polygon += faces
-        return entries
+    def save_topology(self, file, digest):
+        write = glb_topology_kernel()
+        if write is None:
+            raise ValueError('写入 GLB 建模拓扑需要新版 Rust 内核，请重新构建原生库或更新桌面版')
+        write(file,digest,self._metadata,self.primitives)
 
     def _local_matrices(self):
         return np.array([node['local'] for node in self.nodes.values()],dtype=np.float64,order='C')

@@ -116,7 +116,7 @@ def main(config):
     write(save_cache/'resolved_config.json',options)
     write(save_guides/'cameras.json',cameras)
     write(out/'registration.json',dict(cameras=cameras,settings=options))
-    write(out/'topology.json',dict(modelSha256=digest,primitives=model.topology()))
+    model.save_topology(out/'topology.json',digest)
     write(out/'metadata.json',dict(source_sha256=digest,uv_before=uv,uv_after=uv,uv_unchanged=True,
          legacySurface=True,legacyUvSha256=legacy,legacyModelSha256=config['sourceSha256'],
          rawGlbSha256=audit['rawGlbSha256'],verifiedTriangles=audit['verifiedTriangles'],

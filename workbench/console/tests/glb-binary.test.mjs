@@ -110,10 +110,10 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from model_glb import Model
 from paint_glb import write_glb
-from paint_kernel import glb_scene_kernel
+from paint_kernel import glb_scene_kernel, glb_topology_kernel
 
 plan=glb_scene_kernel()
-if plan is None:
+if plan is None or glb_topology_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 positions=np.array([[0,0,0],[1,0,0],[0,0,1]],dtype='<f4')
@@ -164,11 +164,14 @@ with TemporaryDirectory() as d:
     assert [part['label'] for part in model.primitives]==['材质 3','同名','材质 3','同名','同名 (2)']
     assert [(part['key'],part['node']) for part in model.primitives]==[
         ('0:0',3),('0:1',3),('0:0',1),('0:1',1),('1:0',4)]
-    assert model.topology()=={
+    expected={
         '0:0':dict(vertices=[0,1,2],polygons=[0]),
         '0:1':dict(vertices=[0,1,2],polygons=[1]),
         '1:0':dict(vertices=[3,4,5],polygons=[2]),
     }
+    topology=Path(d)/'原拓扑.json'
+    model.save_topology(topology,'a'*64)
+    assert topology.read_bytes()==json.dumps(dict(modelSha256='a'*64,primitives=expected)).encode()
     np.testing.assert_array_equal(model.worlds()[4][:3,3],[1,10,3])
     np.testing.assert_allclose(model.nodes[3]['local'][:3,:3],
         [[-.28,-1.92,0],[-.96,.56,0],[0,0,1]],rtol=1e-15,atol=1e-15)
@@ -207,6 +210,48 @@ with TemporaryDirectory() as d:
     for previous,item in zip(old_local,model.nodes.values()):
         np.testing.assert_array_equal(item['local'],previous)
     np.testing.assert_array_equal(mesh['positions'],old_positions)
+
+    # Seam vertices may have different UVs, but authored aliases must
+    # share positions. Face groups may share a polygon ID across triangles.
+    points=positions[[0,1,2,0,2,1]]
+    texcoords=np.concatenate((uv,uv*.5+.5))
+    data=points.tobytes()+texcoords.tobytes()
+    aliased=deepcopy(scene)
+    aliased['buffers'][0]['byteLength']=len(data)
+    aliased['bufferViews'][0]['byteLength']=points.nbytes
+    aliased['bufferViews'][1].update(byteOffset=points.nbytes,byteLength=texcoords.nbytes)
+    for accessor in aliased['accessors']:
+        accessor['count']=len(points)
+    aliased['accessors'][0]['extras']={'特殊\t属性':unknown,'arachneVertexGroups':[0,1,2,0,2,1]}
+    aliased['meshes'][1]['primitives'][0]['extras']={'arachneFaceGroups':[0,0]}
+    aliases=Path(d)/'有接缝的网格.glb'
+    write_glb(aliases,aliased,data)
+    Model(aliases).save_topology(topology,'b'*64)
+    expected={
+        '0:0':dict(vertices=[0,1,2,0,2,1],polygons=[0,1]),
+        '0:1':dict(vertices=[0,1,2,0,2,1],polygons=[2,3]),
+        '1:0':dict(vertices=[6,7,8,6,8,7],polygons=[4,4]),
+    }
+    assert topology.read_bytes()==json.dumps(dict(modelSha256='b'*64,primitives=expected)).encode()
+    for index,(key,value,message) in enumerate([
+        ('vertices',[0,1,2,False,2,1],'拓扑标记无效'),
+        ('vertices',[0,1,2,1,2,1],'不同位置'),
+        ('polygons',[0,2],'拓扑标记无效'),
+    ]):
+        broken=deepcopy(aliased)
+        if key=='vertices':
+            broken['accessors'][0]['extras']['arachneVertexGroups']=value
+        else:
+            broken['meshes'][1]['primitives'][0]['extras']['arachneFaceGroups']=value
+        bad_file=Path(d)/f'invalid-groups-{index}.glb'
+        write_glb(bad_file,broken,data)
+        try:
+            Model(bad_file).save_topology(topology,'c'*64)
+        except ValueError as error:
+            assert message in str(error),error
+        else:
+            raise AssertionError('invalid groups were accepted')
+        assert topology.read_bytes()==json.dumps(dict(modelSha256='b'*64,primitives=expected)).encode()
 
 cycle=deepcopy(scene)
 cycle['nodes'][4]['children']=[0]

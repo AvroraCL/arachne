@@ -153,6 +153,42 @@ def glb_scene_kernel():
 
 
 @lru_cache(maxsize=1)
+def glb_topology_kernel():
+    from ctypes import POINTER, Structure, c_char_p, c_size_t, c_void_p, create_string_buffer
+    import numpy as np
+
+    write = getattr(native_paint_library(),'arachne_write_glb_topology_v1',None)
+    if write is None:
+        return None
+
+    class Primitive(Structure):
+        _fields_ = [('mesh',c_size_t),('part',c_size_t),('accessor',c_size_t),
+                    ('positions',c_void_p),('vertices',c_size_t),('faces',c_size_t)]
+
+    write.argtypes = [c_char_p,c_char_p,c_char_p,c_size_t,POINTER(Primitive),c_size_t,c_void_p,c_size_t]
+    write.restype = c_size_t
+
+    def save(path, digest, metadata, primitives):
+        arrays = []
+        entries = (Primitive*len(primitives))()
+        for i, primitive in enumerate(primitives):
+            mesh, part = map(int,primitive['key'].split(':'))
+            points = np.require(primitive['positions'],np.float64,('C','A'))
+            if points.shape != (len(points),3):
+                raise ValueError('GLB 建模拓扑顶点缓冲区无效')
+            entries[i] = Primitive(mesh,part,primitive['position_accessor'],points.ctypes.data,
+                                   len(points),len(primitive['indices']))
+            arrays.append(points)
+        error = create_string_buffer(1024)
+        size = write(str(path).encode(),digest.encode(),metadata,len(metadata),
+                     entries,len(entries),error,len(error))
+        if size:
+            raise ValueError('写入 GLB 建模拓扑失败：'+error.raw[:size].decode(errors='replace'))
+
+    return save
+
+
+@lru_cache(maxsize=1)
 def glb_transform_kernel():
     import json
     from ctypes import (POINTER, Structure, byref, c_bool, c_char_p,
@@ -4453,7 +4489,8 @@ def flat_rectangle_kernel():
 def require_native_paint():
     """Verify the bundled library before an installer is published."""
     kernels = (
-        glb_binary_kernels, glb_scene_kernel, glb_transform_kernel, inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
+        glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_transform_kernel,
+        inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,

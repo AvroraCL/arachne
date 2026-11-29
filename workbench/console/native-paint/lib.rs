@@ -159,6 +159,7 @@ mod mesh_pick;
 mod fill_projection;
 mod glb_binary;
 mod glb_scene;
+mod glb_topology;
 mod uv_gutter;
 mod mesh_vectors;
 mod model_transform;

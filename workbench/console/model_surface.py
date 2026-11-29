@@ -113,7 +113,7 @@ def register(config):
          uv_before=uv_digest,uv_after=uv_digest,uv_unchanged=True,
          mesh_count=len(model.primitives),vertex_count=sum(len(p['positions']) for p in model.primitives),
          material=material,base=base,**({'importedMaps':maps} if maps else {})))
-    save(out/'topology.json',dict(modelSha256=digest,primitives=model.topology()))
+    model.save_topology(out/'topology.json',digest)
     if 'color' in maps:
         with Image.open(texture_output/'color.png') as image:
             image.resize((4096,4096),Image.Resampling.BILINEAR).save(out/'base.png',compress_level=3)
@@ -257,7 +257,7 @@ if __name__=='__main__':
             if checksum(config['baseline'])!=config['modelSha256']:
                 raise ValueError('登记 GLB 指纹变化')
             out = Path(config['out'])
-            save(out.with_suffix('.tmp'),dict(modelSha256=config['modelSha256'],primitives=model.topology()))
+            model.save_topology(out.with_suffix('.tmp'),config['modelSha256'])
             out.with_suffix('.tmp').replace(out)
         else:
             with cache_lock(config['out']):
