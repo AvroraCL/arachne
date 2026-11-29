@@ -17,16 +17,16 @@ from PIL import Image, ImageDraw, PngImagePlugin, ImageFilter
 from paint_surface import Surface, iter_strokes
 from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_operation, neutral_adjustment
 from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bicubic_resize_kernel, bilinear_sampling_kernel,
-                          byte_mask_blur_kernel, color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel,
+                          byte_mask_blur_kernel, composite_tile_kernel, composite_tone_tile_kernel,
                           document_encoding_kernel, document_raster_kernel, edge_color_kernel, edge_inspection_kernel, flat_rectangle_kernel,
                           document_png_kernels, edge_stencil_kernel, guided_edge_kernel, image_gradient_kernels, image_warp_tiles_kernel,
                           inverse_grid_kernel, rgba_decoding_kernel,
-                          path_selection_kernel, selection_mask_kernels, selection_morphology_kernel,
+                          raster_selection_kernel, selection_morphology_kernel,
                           sparse_mask_kernels, spatial_composite_kernel,
                           srgb_encoding_kernel, style_mask_planes_kernel, styled_image_tiles_kernel,
                           translated_rect_mask_kernel, warped_mask_mapping_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
-from image_raster_tools import flood_layer, clone_layer, connected_area
+from image_raster_tools import flood_layer, clone_layer
 
 
 from image_color_spaces import (GRAY_SPACES, PROFILED_SPACES, convert_pixels, decode, encode, image_input, profile_bytes)
@@ -1814,39 +1814,6 @@ def selection_pixels(surface, shape):
     return pixels
 
 
-def selection_outline(pixels):
-    size = len(pixels)
-    native = selection_mask_kernels()
-    if native is not None:
-        bounds = alpha_bounds(pixels,0)
-        if bounds is None:
-            return None
-        top,bottom,left,right = bounds
-        return {'rect':[left/size,top/size,right/size,bottom/size],
-                'outline':{'size':512,'path':native[0](pixels,top,left)}}
-    ys = np.flatnonzero(np.any(pixels,axis=1))
-    if not len(ys):
-        return None
-    xs = np.flatnonzero(np.any(pixels,axis=0))
-    # Marching ants are a display proxy. The stored coverage keeps all 4K values.
-    steps = 512
-    proxy = np.asarray(Image.fromarray(pixels).resize((steps,steps),Image.Resampling.BOX))
-    selected = proxy >= min(128,max(1,int(proxy.max())//2))
-    if not selected.any():
-        selected[min(steps-1,ys[0]*steps//size),min(steps-1,xs[0]*steps//size)] = True
-    edges = []
-    for axis,command in [(0,'H'),(1,'V')]:
-        grid = selected if axis==0 else selected.T
-        borders = np.diff(np.pad(grid,((1,1),(0,0))),axis=0)
-        for line,row in enumerate(borders):
-            corners = np.flatnonzero(np.diff(row,prepend=False,append=False))
-            for start,end in zip(corners[::2],corners[1::2]):
-                x,y = (start,line) if axis==0 else (line,start)
-                edges.append(f'M{x} {y}{command}{end}')
-    return {'rect':[xs[0]/size,ys[0]/size,(xs[-1]+1)/size,(ys[-1]+1)/size],
-            'outline':{'size':steps,'path':''.join(edges)}}
-
-
 def grow_selection(pixels, radius, expand):
     if (morph := selection_morphology_kernel()) is not None:
         return morph(pixels,radius,expand)
@@ -1864,55 +1831,11 @@ def grow_selection(pixels, radius, expand):
     return pixels
 
 
-def combine_selection_pixels(base, sampled, operation):
-    native = selection_mask_kernels()
-    if native is not None:
-        return native[1](base,sampled,operation)
-    if operation=='invert':
-        return 255-base
-    if operation=='add':
-        return np.maximum(base,sampled)
-    if operation=='subtract':
-        return np.minimum(base,255-sampled)
-    if operation=='subtractCoverage':
-        return base-np.minimum(base,sampled)
-    return np.minimum(base,sampled)
-
-
-def smooth_selection_pixels(pixels,radius):
-    native = selection_mask_kernels()
-    if native is not None:
-        return native[2](pixels,radius)
-    filtered = Image.fromarray(pixels).filter(ImageFilter.BoxBlur(radius))
-    return np.clip((np.asarray(filtered).astype(np.int16)-96)*4,0,255).astype(np.uint8)
-
-
 def feather_selection_pixels(pixels,radius):
     native = byte_mask_blur_kernel()
     if native is not None:
         return native(pixels,radius)
     return np.asarray(Image.fromarray(pixels).filter(ImageFilter.GaussianBlur(radius)))
-
-
-def path_selection(vertices, size, feather):
-    if (native := path_selection_kernel()) is not None:
-        result = native(vertices,size)
-        return feather_selection_pixels(result,feather) if feather else result
-    # Supersample the curved boundary in strips to keep the 4K mask's edges
-    # independent of the editor zoom and bound the temporary allocation.
-    scale = 4
-    points = [(x*size*scale,y*size*scale) for x,y in vertices]
-    result = np.zeros((size,size),dtype=np.uint8)
-    top = max(0,math.floor(min(y for _,y in points)/scale))
-    bottom = min(size,math.ceil(max(y for _,y in points)/scale))
-    for start in range(top,bottom,128):
-        height = min(128,bottom-start)
-        tile = Image.new('L',(size*scale,height*scale))
-        ImageDraw.Draw(tile).polygon([(x,y-start*scale) for x,y in points],fill=255)
-        result[start:start+height] = np.asarray(tile.resize((size,height),Image.Resampling.BOX))
-    if feather:
-        return feather_selection_pixels(result,feather)
-    return result
 
 
 def edge_pixels(document,assets,size):
@@ -2018,98 +1941,38 @@ def document_frame(document):
     return document.get('frame',[(4096-width)//2,(4096-height)//2,width,height])
 
 
-def selection_frame(document,size):
-    x,y,w,h=document_frame(document)
-    if (x,y,w,h)==(0,0,4096,4096):
-        return 0,0,size,size
-    scale=size/4096
-    return tuple(max(0,min(size,math.ceil(edge*scale-.5))) for edge in (x,y,x+w,y+h))
-
-
-def clear_outside_frame(pixels,document):
-    size=pixels.shape[0]
-    left,top,right,bottom=selection_frame(document,size)
-    if (left,top,right,bottom)==(0,0,size,size):
-        return pixels
-    if not pixels.flags.writeable:
-        pixels=pixels.copy()
-    pixels[:top]=0
-    pixels[bottom:]=0
-    pixels[:,:left]=0
-    pixels[:,right:]=0
-    return pixels
-
-
 def image_selection_sample(document,assets,options,size):
-    surface = ImageSurface(size,assets)
-    source,operation = options['source'],options['operation']
-    previous = options.get('previous')
-    if source=='refine' and operation=='localEdge':
-        edge = options['edge']
-        rgba = edge_pixels(document,assets,size)
-        pixels = refine_local_edge(selection_pixels(surface,previous),edge,rgba)
+    sample = raster_selection_kernel()
+    if sample is None:
+        raise RuntimeError('缺少图像选区原生内核，请重新构建工作台')
+    source = options['source']
+    if source=='refine':
+        surface = ImageSurface(size,assets)
+        previous = selection_pixels(surface,options.get('previous'))
+        pixels = refine_local_edge(previous,options['edge'],edge_pixels(document,assets,size))
+        options = {'source':'coverage','operation':'replace'}
     elif source=='visibleAlpha':
         spec=options['alphaInput']
         ancestors=spec['ancestors']
         if any(not group['visible'] or not group['opacity'] for group in ancestors):
-            pixels=np.zeros((size,size),dtype=np.uint8)
+            pixels=np.zeros((size,size),dtype=np.float32)
         else:
-            alpha=composite_document(document,assets,size,alpha_only=True)
+            pixels=composite_document(document,assets,size,alpha_only=True)
             if 'base' in spec:
-                alpha*=composite_document({**document,'layers':spec['base']},assets,size,alpha_only=True)
+                pixels*=composite_document({**document,'layers':spec['base']},assets,size,alpha_only=True)
+            surface = ImageSurface(size,assets) if ancestors else None
             for group in ancestors:
-                alpha*=group['opacity']
+                pixels*=group['opacity']
                 mask=image_mask(group,surface) if group['maskEnabled'] else None
                 if mask is not None:
-                    flat=alpha[::-1]
+                    flat=pixels[::-1]
                     for row in range(0,size,32):
                         stop=min(row+32,size)
                         ids=np.arange(row*size,stop*size)
                         flat[row:stop]*=mask(ids).reshape(stop-row,size)
-            pixels=np.rint(np.clip(alpha,0,1)*255).astype(np.uint8)
-        if operation!='replace':
-            pixels=combine_selection_pixels(selection_pixels(surface,previous),pixels,operation)
     else:
-        rgba = composite_document(document,assets,size,options.get('maskId'))
-        if source in ('alpha','mask'):
-            pixels = rgba[:,:,0 if source=='mask' else 3].copy()
-        elif (select_color := color_selection_kernel()) is not None:
-            x,y = (min(size-1,int(n*size)) for n in options['point'])
-            pixels = select_color(rgba,x,y,selection_frame(document,size),options['tolerance'],
-                                  source=='colorRange',options.get('contiguous',False))
-        elif source=='colorRange':
-            x,y = (min(size-1,int(n*size)) for n in options['point'])
-            seed = rgba[y,x,:3].astype(np.int16)
-            fuzziness = options['tolerance']
-            pixels = np.zeros((size,size),dtype=np.uint8)
-            if rgba[y,x,3]:
-                # Process scanline blocks to keep scratch memory bounded at 4K.
-                for start in range(0,size,128):
-                    tile = rgba[start:start+128]
-                    distance = np.max(np.abs(tile[:,:,:3].astype(np.int16)-seed),axis=2)
-                    weight = np.maximum(0,1-distance/fuzziness) if fuzziness else distance==0
-                    pixels[start:start+128] = np.rint(weight*tile[:,:,3]).astype(np.uint8)
-        else:
-            x,y = (min(size-1,int(n*size)) for n in options['point'])
-            seed = rgba[y,x].astype(np.int16)
-            matching = np.ones((size,size),dtype=bool)
-            for index,value in enumerate(seed):
-                low,high = max(0,value-options['tolerance']),min(255,value+options['tolerance'])
-                matching &= (rgba[:,:,index]>=low)&(rgba[:,:,index]<=high)
-            if options['contiguous']:
-                matching = connected_area(clear_outside_frame(matching,document),y,x)
-            pixels = matching.astype(np.uint8)*255
-        del rgba
-        if operation!='replace':
-            base = selection_pixels(surface,previous)
-            if source=='colorRange' and operation=='subtract':
-                pixels = combine_selection_pixels(base,pixels,'subtractCoverage')
-            else:
-                pixels = combine_selection_pixels(base,pixels,operation)
-    pixels = clear_outside_frame(pixels,document)
-    outline = selection_outline(pixels)
-    metadata = json.dumps(outline,separators=(',',':')).encode()
-    return struct.pack('>I',len(metadata))+metadata+(png_bytes(pixels) if outline is not None else b'')
+        pixels = composite_document(document,assets,size,options.get('maskId'))
+    return sample(pixels,document_frame(document),options,assets)
 
 
 def edge_inspection_pixels(pixels,mask,view):

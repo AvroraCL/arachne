@@ -20,8 +20,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image,ImageDraw
 from image_documents import (composite_document, composite_tile, encode_document_pixels,
-                             exact_stroke_window, grow_selection, image_pixels, path_selection,
+                             exact_stroke_window, grow_selection, image_pixels,
                              premultiplied_rgba, smooth_warp_map)
+from selection_reference import path_selection
 from image_raster_tools import connected_area
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from paint_surface import paint_pixel_indices, unique_paint_pixels

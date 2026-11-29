@@ -2289,10 +2289,11 @@ from unittest.mock import patch
 from PIL import Image
 import numpy as np
 from image_documents import image_selection_sample
-from paint_kernel import color_selection_kernel
+from image_raster_tools import connected_area
+from paint_kernel import color_selection_kernel, raster_selection_kernel
 
 native=color_selection_kernel()
-if native is None:
+if native is None or raster_selection_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 
@@ -2319,10 +2320,22 @@ raster[10,10]=[195,90,25,180]
 raster=raster[::-1].copy()[::-1]
 document={'frame':[0,512,4096,3584]}
 def sample(source,x,y,tolerance,contiguous=False,reference=False):
+    if reference:
+        seed=raster[y,x]
+        distance=np.abs(raster.astype(np.int16)-seed)
+        if source=='colorRange':
+            distance=distance[:,:,:3].max(axis=2)
+            weight=np.maximum(0,1-distance/tolerance) if tolerance else distance==0
+            coverage=np.rint(weight*raster[:,:,3]).astype(np.uint8) if seed[3] else np.zeros((16,16),np.uint8)
+        else:
+            matching=distance.max(axis=2)<=tolerance
+            matching[:2]=False
+            coverage=(connected_area(matching,y,x) if contiguous else matching).astype(np.uint8)*255
+        coverage[:2]=0
+        return coverage
     options=dict(source=source,operation='replace',point=[(x+.5)/16,(y+.5)/16],tolerance=tolerance,
                  contiguous=contiguous)
-    with patch('image_documents.composite_document',return_value=raster), \\
-         patch('image_documents.color_selection_kernel',return_value=None if reference else native):
+    with patch('image_documents.composite_document',return_value=raster):
         data=image_selection_sample(document,{},options,16)
     offset=4+int.from_bytes(data[:4],'big')
     return np.asarray(Image.open(BytesIO(data[offset:]))) if offset<len(data) else np.zeros((16,16),np.uint8)
@@ -3158,14 +3171,16 @@ test('native selection contours and edits match byte coverage for holes, soft ed
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
 import numpy as np
-from image_documents import combine_selection_pixels, selection_outline, smooth_selection_pixels
+import sys
+sys.path.insert(0,'tests')
+from selection_reference import combine_selection_pixels, selection_outline, smooth_selection_pixels
 from paint_kernel import selection_mask_kernels
 
 if selection_mask_kernels() is None:
     print('unbuilt')
     raise SystemExit(0)
 def reference(call,*args):
-    with patch('image_documents.selection_mask_kernels',return_value=None):
+    with patch('selection_reference.selection_mask_kernels',return_value=None):
         return call(*args)
 rng=np.random.default_rng(2264)
 for size in (16,257,511,512,513,768,1025,4096):
@@ -3200,7 +3215,9 @@ test('native pen path rasterization matches existing coverage across corners and
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
 import numpy as np
-from image_documents import path_selection
+import sys
+sys.path.insert(0,'tests')
+from selection_reference import path_selection
 from paint_kernel import path_selection_kernel
 
 if path_selection_kernel() is None:
@@ -3218,7 +3235,7 @@ for side in (129,513,4096):
     ]
     for vertices in points:
         for feather in (0,7.25):
-            with patch('image_documents.path_selection_kernel',return_value=None):
+            with patch('selection_reference.path_selection_kernel',return_value=None):
                 expected=path_selection(vertices,side,feather)
             np.testing.assert_array_equal(path_selection(vertices,side,feather),expected)
     assert np.any((expected>0)&(expected<255))

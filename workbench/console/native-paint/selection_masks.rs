@@ -99,11 +99,15 @@ pub(crate) fn combine(base: &[u8], sampled: &[u8], operation: u8, output: &mut [
         return;
     }
     let pairs = output.iter_mut().zip(base.iter().copied().zip(sampled.iter().copied()));
+    pairs.for_each(|(value, (a, b))| *value = combined_coverage(a, b, operation));
+}
+
+pub(crate) fn combined_coverage(a: u8, b: u8, operation: u8) -> u8 {
     match operation {
-        0 => pairs.for_each(|(value, (a, b))| *value = a.max(b)),
-        1 => pairs.for_each(|(value, (a, b))| *value = a.min(255 - b)),
-        3 => pairs.for_each(|(value, (a, b))| *value = a.saturating_sub(b)),
-        _ => pairs.for_each(|(value, (a, b))| *value = a.min(b)),
+        0 => a.max(b),
+        1 => a.min(255 - b),
+        3 => a.saturating_sub(b),
+        _ => a.min(b),
     }
 }
 

@@ -2,7 +2,7 @@
 
 use crate::{
     bicubic_resize, byte_mask, document_png, edge, filters, local_edge, morphology, path_selection,
-    pen_geometry, sampling, selection_masks, uv_selection::SelectionFrame,
+    pen_geometry, sampling, selection, selection_masks, uv_selection::SelectionFrame,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -277,24 +277,21 @@ impl MaskGrid {
     }
 }
 
-impl Request {
-    fn clip(&self, pixels: &mut [u8]) {
-        let [x, y, w, h] = self.frame;
-        let [left, top, right, bottom] = [x, y, x + w, y + h].map(|value| {
-            (value * self.grid.size as f64 / DOCUMENT_SIZE as f64 - 0.5)
-                .ceil()
-                .clamp(0.0, self.grid.size as f64) as usize
-        });
-        pixels[..top * self.grid.size].fill(0);
-        pixels[bottom * self.grid.size..].fill(0);
-        for row in
-            pixels[top * self.grid.size..bottom * self.grid.size].chunks_exact_mut(self.grid.size)
-        {
-            row[..left].fill(0);
-            row[right..].fill(0);
-        }
-    }
+fn raster_frame(size: usize, [x, y, w, h]: [f64; 4]) -> [usize; 4] {
+    let scale = size as f64 / DOCUMENT_SIZE as f64;
+    [x, y, x + w, y + h].map(|value| (value * scale - 0.5).ceil().clamp(0.0, size as f64) as usize)
+}
 
+fn clip(pixels: &mut [u8], size: usize, [left, top, right, bottom]: [usize; 4]) {
+    pixels[..top * size].fill(0);
+    pixels[bottom * size..].fill(0);
+    for row in pixels[top * size..bottom * size].chunks_exact_mut(size) {
+        row[..left].fill(0);
+        row[right..].fill(0);
+    }
+}
+
+impl Request {
     fn reshape(&self) -> Result<Vec<u8>> {
         let spec = self.selection.transform.as_ref().ok_or(INVALID)?;
         if !spec.pivot.iter().copied().all(normalized) || spec.scale.iter().any(|&n| n == 0.0) {
@@ -480,7 +477,11 @@ pub fn write_selection_reply(input: impl Read, mut output: impl Write) -> Result
         return Err(INVALID.into());
     }
     let mut pixels = config.render()?;
-    config.clip(&mut pixels);
+    clip(&mut pixels, size, raster_frame(size, config.frame));
+    encode_reply(&pixels, size, &mut output)
+}
+
+fn encode_reply(pixels: &[u8], size: usize, mut output: impl Write) -> Result<()> {
     let [top, bottom, left, right] =
         filters::alpha_bounds_from_rows(pixels.chunks_exact(size), size, size, 1);
     if bottom == 0 {
@@ -488,7 +489,7 @@ pub fn write_selection_reply(input: impl Read, mut output: impl Write) -> Result
         return Ok(output.flush()?);
     }
     let mut path = Vec::new();
-    selection_masks::write_outline(&pixels, size, top, left, &mut path)?;
+    selection_masks::write_outline(pixels, size, top, left, &mut path)?;
     let meta = serde_json::to_vec(&Coverage {
         rect: [left, top, right, bottom].map(|edge| edge as f64 / size as f64),
         outline: Outline {
@@ -500,8 +501,156 @@ pub fn write_selection_reply(input: impl Read, mut output: impl Write) -> Result
     output.write_all(&meta)?;
     let mut info = png::Info::with_size(size as u32, size as u32);
     info.color_type = png::ColorType::Grayscale;
-    document_png::encode_scanlines(info, &mut output, |writer| writer.write_all(&pixels))?;
+    document_png::encode_scanlines(info, &mut output, |writer| writer.write_all(pixels))?;
     Ok(output.flush()?)
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum RasterSource {
+    Wand,
+    ColorRange,
+    Alpha,
+    Mask,
+    VisibleAlpha,
+    Coverage,
+}
+
+#[derive(Deserialize)]
+struct RasterRequest {
+    frame: [f64; 4],
+    assets: BTreeMap<String, PathBuf>,
+    source: RasterSource,
+    operation: Operation,
+    previous: Option<Shape>,
+    point: Option<Point>,
+    tolerance: Option<u8>,
+    #[serde(default)]
+    contiguous: bool,
+}
+
+// The caller owns the borrowed row storage described by RasterSource.
+unsafe fn raster_reply(
+    request: RasterRequest,
+    size: usize,
+    input: *const u8,
+    stride: isize,
+) -> Result<Vec<u8>> {
+    if request.frame[2] <= 0.0 || request.frame[3] <= 0.0 {
+        return Err(INVALID.into());
+    }
+    let source = request.source;
+    let frame = raster_frame(size, request.frame);
+    let mut pixels = vec![0; size * size];
+    match source {
+        RasterSource::Wand | RasterSource::ColorRange => {
+            let [x, y] = request
+                .point
+                .filter(|p| p.iter().copied().all(normalized))
+                .ok_or(INVALID)?
+                .map(|v| ((v * size as f64) as usize).min(size - 1));
+            let tolerance = request.tolerance.ok_or(INVALID)?;
+            let mode = if matches!(source, RasterSource::ColorRange) {
+                2
+            } else {
+                u8::from(request.contiguous)
+            };
+            let row = |y| unsafe {
+                std::slice::from_raw_parts(input.offset(y as isize * stride).cast(), size)
+            };
+            selection::sample_colors(
+                row,
+                [size, size],
+                [x, y],
+                frame,
+                tolerance,
+                mode,
+                &mut pixels,
+            );
+        }
+        _ => {
+            for (y, dst) in pixels.chunks_exact_mut(size).enumerate() {
+                let row = unsafe { input.offset(y as isize * stride) };
+                match source {
+                    RasterSource::VisibleAlpha => {
+                        let alpha = unsafe { std::slice::from_raw_parts(row.cast::<f32>(), size) };
+                        for (pixel, &value) in dst.iter_mut().zip(alpha) {
+                            *pixel = crate::color_pixels::unit_byte(value);
+                        }
+                    }
+                    RasterSource::Coverage => {
+                        dst.copy_from_slice(unsafe { std::slice::from_raw_parts(row, size) });
+                    }
+                    _ => {
+                        let channel = if matches!(source, RasterSource::Mask) {
+                            0
+                        } else {
+                            3
+                        };
+                        let rgba =
+                            unsafe { std::slice::from_raw_parts(row.cast::<[u8; 4]>(), size) };
+                        for (pixel, values) in dst.iter_mut().zip(rgba) {
+                            *pixel = values[channel];
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mode = match request.operation {
+        Operation::Replace => None,
+        Operation::Add => Some(0),
+        Operation::Subtract if matches!(source, RasterSource::ColorRange) => Some(3),
+        Operation::Subtract => Some(1),
+        Operation::Intersect => Some(2),
+        _ => return Err(INVALID.into()),
+    };
+    if let Some(mode) = mode {
+        let grid = MaskGrid {
+            size,
+            assets: request.assets,
+        };
+        let base = grid.mask(request.previous.as_ref())?;
+        for (pixel, old) in pixels.iter_mut().zip(base) {
+            *pixel = selection_masks::combined_coverage(old, *pixel, mode);
+        }
+    }
+    clip(&mut pixels, size, frame);
+    let mut reply = Vec::new();
+    encode_reply(&pixels, size, &mut reply)?;
+    Ok(reply)
+}
+
+/// Pick and merge document coverage on the source's existing rows.
+///
+/// # Safety
+/// The caller supplies size readable rows with the declared signed byte stride.
+/// Each row holds RGBA8, aligned f32 alpha or u8 coverage, as named by source.
+/// Config is a readable slice and both independent output parameters are writable.
+/// The result is released with arachne_free_document_png_v1.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_raster_selection_v1(
+    input: *const u8,
+    size: usize,
+    stride: isize,
+    config: *const u8,
+    config_len: usize,
+    length: &mut usize,
+    success: &mut bool,
+) -> *mut u8 {
+    let render = || -> Result<Vec<u8>> {
+        if !(1..=DOCUMENT_SIZE).contains(&size) {
+            return Err(INVALID.into());
+        }
+        let config =
+            serde_json::from_slice(unsafe { std::slice::from_raw_parts(config, config_len) })?;
+        unsafe { raster_reply(config, size, input, stride) }
+    };
+    let result = render();
+    *success = result.is_ok();
+    let reply = result.unwrap_or_else(|error| error.to_string().into_bytes());
+    *length = reply.len();
+    Box::into_raw(reply.into_boxed_slice()).cast::<u8>()
 }
 
 #[derive(Deserialize)]

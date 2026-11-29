@@ -518,6 +518,47 @@ def bucket_coverage_kernel():
 
 
 @lru_cache(maxsize=1)
+def raster_selection_kernel():
+    from ctypes import POINTER, byref, c_bool, c_char_p, c_size_t, c_ssize_t, c_void_p, string_at
+    import json
+    import numpy as np
+
+    library = native_paint_library()
+    render = getattr(library,'arachne_raster_selection_v1',None)
+    if render is None:
+        return None
+    render.argtypes = [c_void_p,c_size_t,c_ssize_t,c_char_p,c_size_t,POINTER(c_size_t),POINTER(c_bool)]
+    render.restype = c_void_p
+    release = library.arachne_free_document_png_v1
+    release.argtypes = [c_void_p,c_size_t]
+    release.restype = None
+
+    def sample(pixels,frame,options,assets):
+        source = options['source']
+        planar = source in ('coverage','visibleAlpha')
+        size = len(pixels)
+        dtype = np.float32 if source=='visibleAlpha' else np.uint8
+        if pixels.dtype!=dtype or pixels.shape!=((size,size) if planar else (size,size,4)):
+            raise ValueError('选区输入像素格式无效')
+        if not pixels.flags.aligned or pixels.strides[1:]!=((pixels.itemsize,) if planar else (4,1)):
+            pixels = np.require(pixels,requirements=('C','A'))
+        previous = options.get('previous')
+        path_id = previous.get('coverage') if previous and options['operation']!='replace' else None
+        config = json.dumps(dict(options,frame=frame,assets={path_id:assets[path_id]} if path_id else {})).encode()
+        length, success = c_size_t(), c_bool()
+        reply = render(pixels.ctypes.data,size,pixels.strides[0],config,len(config),byref(length),byref(success))
+        try:
+            data = string_at(reply,length.value)
+            if not success.value:
+                raise ValueError(data.decode())
+            return data
+        finally:
+            release(reply,length.value)
+
+    return sample
+
+
+@lru_cache(maxsize=1)
 def color_selection_kernel():
     from ctypes import POINTER, c_size_t, c_ssize_t, c_uint8
     import numpy as np
@@ -4316,7 +4357,7 @@ def require_native_paint():
     """Verify the bundled library before an installer is published."""
     kernels = (
         glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_transform_kernel, stroke_block_kernel,
-        inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
+        inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, raster_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
@@ -4327,8 +4368,7 @@ def require_native_paint():
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
         bicubic_resize_kernel, bilinear_sampling_kernel, document_exr_kernel, document_raster_kernel,
         image_warp_tiles_kernel, warped_mask_mapping_kernel, image_gradient_kernels,
-        styled_image_tiles_kernel, style_mask_planes_kernel, byte_mask_blur_kernel, selection_mask_kernels,
-        path_selection_kernel, document_png_kernels, profiled_copy_kernel, icc_rgba_kernel,
+        styled_image_tiles_kernel, style_mask_planes_kernel, byte_mask_blur_kernel, document_png_kernels, profiled_copy_kernel, icc_rgba_kernel,
         clone_sampling_kernel, clone_staging_kernel, repair_staging_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
         material_texture_kernel, material_raster_kernel, material_bake_output_kernel,

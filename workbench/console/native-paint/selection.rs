@@ -109,10 +109,18 @@ pub unsafe extern "C" fn arachne_color_selection_v1(
     let (output, [left, top, right, bottom]) = unsafe {
         (from_raw_parts_mut(output, width * height), *frame)
     };
+    let row = |row| unsafe { from_raw_parts(rgba.offset(row as isize * row_stride), width) };
+    sample_colors(row, [width, height], [x, y], [left, top, right, bottom], tolerance, mode, output);
+}
+
+pub(crate) fn sample_colors<'rows>(
+    rgba_row: impl Fn(usize) -> &'rows [[u8; 4]], [width,height]: [usize; 2],
+    [x,y]: [usize; 2], [left,top,right,bottom]: [usize; 4], tolerance: u8, mode: u8,
+    output: &mut [u8],
+) {
     if left >= right || top >= bottom {
         return;
     }
-    let rgba_row = |row| unsafe { from_raw_parts(rgba.offset(row as isize * row_stride), width) };
     let seed = rgba_row(y)[x];
     let rgb_distance = |pixel: [u8; 4]| {
         pixel[0].abs_diff(seed[0]).max(pixel[1].abs_diff(seed[1])).max(pixel[2].abs_diff(seed[2]))
