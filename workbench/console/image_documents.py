@@ -31,7 +31,7 @@ from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from image_raster_tools import flood_layer, clone_layer, connected_area, healing_inputs
 
 
-from image_color_spaces import (GRAY_SPACES, PROFILED_SPACES, convert_image, decode, encode, image_input, image_input_space, profile_bytes)
+from image_color_spaces import (GRAY_SPACES, PROFILED_SPACES, convert_image, decode, encode, image_input, profile_bytes)
 
 
 class ImageSurface(Surface):
@@ -756,19 +756,15 @@ def image_pixels(layer,assets,size,space,sample=None,window=None,raw=None):
 
 
 def raster_pixels(file, size, space, window=None):
+    if (native := document_raster_kernel()) is not None:
+        result = native(file,size,space,window)
+        if result is not None:
+            return result.reshape(-1,4)
     with Image.open(file) as image:
         box = None
-        rect = (0,0,*image.size)
         if window:
             x,y,side = window
             box = (x,y,x+side,y+side)
-            rect = (x,y,side,side)
-        if image.format=='PNG' and image.mode in ('RGBA','LA') and (native := document_raster_kernel()) is not None:
-            transfer,conversion = image_input_space(image,space)
-            if conversion is None:
-                result = native(image.fp,rect,size,transfer)
-                if result is not None:
-                    return result.reshape(-1,4)
         pixels, transfer = image_input(image,space,box)
     step = len(pixels) // size
     if step == 1:

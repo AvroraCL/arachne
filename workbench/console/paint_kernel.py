@@ -1048,34 +1048,66 @@ def rgba_decoding_kernel():
 
 @lru_cache(maxsize=1)
 def document_raster_kernel():
-    from ctypes import c_bool, c_char_p, c_size_t, c_uint8, c_uint32
+    from ctypes import Structure, byref, c_bool, c_char_p, c_size_t, c_uint8, c_uint32, c_void_p, string_at
     import numpy as np
+    from image_color_spaces import input_space_from_tags, png_cicp_space
 
-    solve = getattr(native_paint_library(),'arachne_decode_document_raster_v1',None)
+    library = native_paint_library()
+    solve = getattr(library,'arachne_decode_document_raster_v2',None)
     if solve is None:
         return None
+    open_raster = library.arachne_open_document_raster_v1
+    close_raster = library.arachne_close_document_raster_v1
+
+    class Tags(Structure):
+        _fields_ = [('width',c_uint32),('height',c_uint32),('cicp',c_uint8*4),('flags',c_uint8),
+                    ('profile',c_void_p),('profile_length',c_size_t)]
+
     table = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
     output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=3,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     crop = c_uint32*4
-    solve.argtypes = [c_char_p,c_size_t,crop,c_size_t,table,table,c_bool,output]
+    open_raster.argtypes = [c_char_p,c_size_t,c_void_p]
+    open_raster.restype = c_void_p
+    close_raster.argtypes = [c_void_p]
+    close_raster.restype = None
+    solve.argtypes = [c_void_p,crop,c_size_t,table,table,c_bool,output]
     solve.restype = c_uint8
 
-    def load(stream,box,side,space):
-        x,y,width,height = box
-        if x<0 or y<0 or side<1 or width!=height or not (width==side or width>=2*side):
+    def load(file,side,space,window=None):
+        if not isinstance(file,(str,bytes,os.PathLike)):
             return None
-        position = stream.tell()
         try:
-            stream.seek(0)
-            raw = stream.read()
+            path = os.fsdecode(file).encode('utf-8')
+        except UnicodeEncodeError:
+            return None
+        tags = Tags()
+        reader = open_raster(path,len(path),byref(tags))
+        if not reader:
+            return None
+        try:
+            if window:
+                x,y,width = window
+                height = width
+            else:
+                x,y,width,height = 0,0,tags.width,tags.height
+            if x<0 or y<0 or side<1 or width!=height or not (width==side or width>=2*side):
+                return None
+            if x+width>tags.width or y+height>tags.height:
+                return None
+            source = string_at(tags.profile,tags.profile_length) if tags.profile_length else None
+            srgb,linear,cicp = (bool(tags.flags & bit) for bit in (1,2,4))
+            named = png_cicp_space(tags.cicp,source or srgb) if cicp and space!='linear' else None
+            transfer,conversion = input_space_from_tags(space,source,named,srgb,linear)
+            if conversion is not None:
+                return None
+            result = np.empty((side,side,4),dtype=np.float32)
+            color,alpha,gray = _rgba_decode_tables(transfer)
+            status = solve(reader,crop(x,y,width,height),side,color,alpha,gray,result)
+            if status==2:
+                raise ValueError('像素快照 PNG 数据损坏')
+            return result if status==1 else None
         finally:
-            stream.seek(position)
-        result = np.empty((side,side,4),dtype=np.float32)
-        color,alpha,gray = _rgba_decode_tables(space)
-        status = solve(raw,len(raw),crop(x,y,width,height),side,color,alpha,gray,result)
-        if status==2:
-            raise ValueError('像素快照 PNG 数据损坏')
-        return result if status==1 else None
+            close_raster(reader)
 
     return load
 

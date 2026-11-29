@@ -30,6 +30,18 @@ _PNG_SPACES = {(1,13):'srgb', (12,13):'display-p3', (1,8):'linear-srgb',
                (9,14):'rec2020', (9,15):'rec2020'}
 
 
+def png_cicp_space(codes, tagged):
+    primaries,transfer,matrix,full = codes
+    if matrix==0 and full==1 and (space := _PNG_SPACES.get((primaries,transfer))):
+        return space
+    if tagged:
+        return None
+    if transfer in (16,18):
+        curve = 'PQ' if transfer==16 else 'HLG'
+        raise ValueError('此 PNG 使用 HDR '+curve+'，请先转为 SDR，或用数据模式读取原始通道')
+    raise ValueError('PNG cICP 颜色编码暂不支持，请指定对应的源配置或转为全范围 RGB')
+
+
 def png_source_space(image):
     """Read before Pillow consumes IDAT; this Pillow discards public cICP."""
     if image.format != 'PNG' or image.fp is None:
@@ -51,17 +63,7 @@ def png_source_space(image):
                 codes = stream.read(4)
                 if len(codes) != 4:
                     return None
-                primaries, transfer, matrix, full = codes
-                if matrix == 0 and full == 1:
-                    space = _PNG_SPACES.get((primaries, transfer))
-                    if space:
-                        return space
-                if image.info.get('icc_profile') or 'srgb' in image.info:
-                    return None
-                if transfer in (16,18):
-                    curve = 'PQ' if transfer == 16 else 'HLG'
-                    raise ValueError('此 PNG 使用 HDR '+curve+'，请先转为 SDR，或用数据模式读取原始通道')
-                raise ValueError('PNG cICP 颜色编码暂不支持，请指定对应的源配置或转为全范围 RGB')
+                return png_cicp_space(codes,image.info.get('icc_profile') or 'srgb' in image.info)
             stream.seek(size + 4, 1)
     finally:
         stream.seek(original)
@@ -196,16 +198,14 @@ def gray16_to_working_bytes(image):
     return output
 
 
-def image_input_space(image, space, authored=False):
-    """Resolve the transfer and any ICC conversion before decoding pixels."""
+def input_space_from_tags(space,source,named,srgb,linear,authored=False):
     if space == 'linear':
         return 'linear',None
-    info = image.info
-    named = png_source_space(image) if not authored else None
-    source = profile_bytes(named) if named else info.get('icc_profile')
+    if named:
+        source = profile_bytes(named)
     if authored and not source:
         return space,None
-    if not source and info.get('gamma') == 1 and 'srgb' not in info:
+    if not source and linear and not srgb:
         if space not in PROFILED_SPACES:
             return 'linear',None
         source = profile_bytes('linear-srgb')
@@ -213,12 +213,15 @@ def image_input_space(image, space, authored=False):
         target = space if space in PROFILED_SPACES else 'srgb'
         source,target_profile = source or profile_bytes('srgb'),profile_bytes(target)
         return target,None if source==target_profile else (source,target_profile)
-    return ('srgb' if 'srgb' in info else space),None
+    return ('srgb' if srgb else space),None
 
 
 def image_input(image, space, box=None, authored=False):
     """Return straight RGBA bytes and their transfer function. Untagged photos assume sRGB."""
-    transfer,conversion = image_input_space(image,space,authored)
+    info = image.info
+    named = png_source_space(image) if space!='linear' and not authored else None
+    transfer,conversion = input_space_from_tags(space,info.get('icc_profile'),named,'srgb' in info,
+                                                info.get('gamma')==1,authored)
     rgba = gray16_to_working_bytes(image.crop(box) if box else image).convert('RGBA')
     if conversion is not None:
         rgba = convert_image(rgba,*conversion)

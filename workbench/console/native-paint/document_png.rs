@@ -4,9 +4,10 @@ use crate::byte_box::BoxFilter;
 use crate::color_pixels::DecodeRgba;
 use png::{BitDepth, ColorType, Decoder, DeflateCompression, Encoder, Filter, Info, ScaledFloat, SrgbRenderingIntent};
 use std::borrow::Cow;
-use std::io::{Cursor, Error, ErrorKind, Write};
+use std::fs::File;
+use std::io::{BufReader, Cursor, Error, ErrorKind, Write};
 use std::mem::MaybeUninit;
-use std::ptr::{null_mut, slice_from_raw_parts_mut};
+use std::ptr::{null, null_mut, slice_from_raw_parts_mut};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 fn encode<'pixels>(
@@ -90,8 +91,69 @@ pub unsafe extern "C" fn arachne_free_document_png_v1(data: *mut u8, length: usi
     drop(unsafe { Box::from_raw(slice_from_raw_parts_mut(data, length)) });
 }
 
+pub type RasterReader = png::Reader<BufReader<File>>;
+
+#[repr(C)]
+pub struct RasterTags {
+    width: u32,
+    height: u32,
+    cicp: [u8; 4],
+    flags: u8,
+    profile: *const u8,
+    profile_length: usize,
+}
+
+/// Open a supported raster and expose its color tags until decoding or closing.
+///
+/// # Safety
+/// Path has path_length readable UTF-8 bytes. Tags is a writable slot. A
+/// successful handle must be closed exactly once and is not shared between
+/// threads. The profile pointer borrows the reader and is null when absent.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_open_document_raster_v1(
+    path: *const u8,
+    path_length: usize,
+    tags: &mut MaybeUninit<RasterTags>,
+) -> *mut RasterReader {
+    let path = unsafe { from_raw_parts(path, path_length) };
+    let Ok(path) = std::str::from_utf8(path) else { return null_mut() };
+    let Ok(file) = File::open(path) else { return null_mut() };
+    let Ok(reader) = Decoder::new(BufReader::new(file)).read_info() else { return null_mut() };
+    let info = reader.info();
+    if info.interlaced || info.animation_control.is_some() || info.bit_depth != BitDepth::Eight
+        || !matches!(info.color_type, ColorType::Rgba | ColorType::GrayscaleAlpha)
+    {
+        return null_mut();
+    }
+    let cicp = info.coding_independent_code_points;
+    let flags = u8::from(info.srgb.is_some())
+        | (u8::from(info.gama_chunk.is_some_and(|gamma| gamma.into_scaled() == 100_000)) << 1)
+        | (u8::from(cicp.is_some()) << 2);
+    let (profile, profile_length) = info.icc_profile.as_deref().map_or((null(), 0), |icc| (icc.as_ptr(), icc.len()));
+    tags.write(RasterTags {
+        width: info.width,
+        height: info.height,
+        cicp: cicp.map_or([0; 4], |tag| [
+            tag.color_primaries, tag.transfer_function, tag.matrix_coefficients,
+            u8::from(tag.is_video_full_range_image),
+        ]),
+        flags,
+        profile,
+        profile_length,
+    });
+    Box::into_raw(Box::new(reader))
+}
+
+/// # Safety
+/// The pointer came from arachne_open_document_raster_v1 and is still owned
+/// by the caller.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_close_document_raster_v1(reader: *mut RasterReader) {
+    drop(unsafe { Box::from_raw(reader) });
+}
+
 fn raster_rows<const GRAY: bool, const CHANNELS: usize>(
-    png: &mut png::Reader<Cursor<&[u8]>>,
+    png: &mut RasterReader,
     [left, top]: [usize; 2],
     side: usize,
     step: usize,
@@ -148,25 +210,22 @@ fn missing_raster_row() -> png::DecodingError {
 }
 
 fn decode_raster<const GRAY: bool>(
-    data: &[u8],
+    png: &mut RasterReader,
     [x, y, width, height]: [u32; 4],
     side: usize,
     transfer: DecodeRgba<'_>,
     output: &mut [MaybeUninit<[f32; 4]>],
 ) -> Result<bool, png::DecodingError> {
-    let mut png = Decoder::new(Cursor::new(data)).read_info()?;
     let info = png.info();
-    if info.interlaced || info.animation_control.is_some() || info.bit_depth != BitDepth::Eight
-        || x + width > info.width || y + height > info.height
-        || width != height
+    if x + width > info.width || y + height > info.height || width != height
     {
         return Ok(false);
     }
     let step = height as usize / side;
     let origin = [x as usize, y as usize];
     match info.color_type {
-        ColorType::Rgba => raster_rows::<GRAY, 4>(&mut png, origin, side, step, transfer, output)?,
-        ColorType::GrayscaleAlpha => raster_rows::<GRAY, 2>(&mut png, origin, side, step, transfer, output)?,
+        ColorType::Rgba => raster_rows::<GRAY, 4>(png, origin, side, step, transfer, output)?,
+        ColorType::GrayscaleAlpha => raster_rows::<GRAY, 2>(png, origin, side, step, transfer, output)?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -176,14 +235,13 @@ fn decode_raster<const GRAY: bool>(
 /// compositor's bottom-up, premultiplied raster, optionally at preview size.
 ///
 /// # Safety
-/// The PNG has length readable bytes. The crop is square and the positive
-/// output side is <= crop side. Output is disjoint and holds side * side
+/// Reader is a fresh handle from arachne_open_document_raster_v1. The crop
+/// is square and the positive output side is <= crop side. Output holds side * side
 /// writable slots. Both transfer tables hold 256 initialized floats.
 /// Returns 0 for an unsupported format, 1 on success, or 2 for corrupt PNG.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_decode_document_raster_v1(
-    data: *const u8,
-    length: usize,
+pub unsafe extern "C" fn arachne_decode_document_raster_v2(
+    reader: &mut RasterReader,
     crop: &[u32; 4],
     side: usize,
     color: &[f32; 256],
@@ -191,13 +249,12 @@ pub unsafe extern "C" fn arachne_decode_document_raster_v1(
     gray: bool,
     output: *mut MaybeUninit<[f32; 4]>,
 ) -> u8 {
-    let data = unsafe { from_raw_parts(data, length) };
     let output = unsafe { from_raw_parts_mut(output, side * side) };
     let transfer = DecodeRgba { color, alpha };
     let result = if gray {
-        decode_raster::<true>(data, *crop, side, transfer, output)
+        decode_raster::<true>(reader, *crop, side, transfer, output)
     } else {
-        decode_raster::<false>(data, *crop, side, transfer, output)
+        decode_raster::<false>(reader, *crop, side, transfer, output)
     };
     match result {
         Ok(valid) => u8::from(valid),

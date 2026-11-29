@@ -2303,12 +2303,16 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
-test('native document raster streams PNG rows into full, cropped and reduced snapshots',t=>{
+test('native document raster reads PNG color tags and streams full, cropped and reduced snapshots',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from io import BytesIO
-from unittest.mock import Mock,patch
+from pathlib import Path
+from struct import pack
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from zlib import crc32
 import numpy as np
-from PIL import Image
+from PIL import Image,PngImagePlugin
 from image_color_spaces import profile_bytes
 from image_documents import raster_pixels
 from paint_kernel import document_raster_kernel
@@ -2321,30 +2325,52 @@ rgba=np.random.default_rng(913).integers(0,256,(256,256,4),dtype=np.uint8)
 rgba[0,:,3]=0
 rgba[-1,:,3]=255
 la=np.ascontiguousarray(rgba[:,:,(0,3)])
-for pixels,space in ((rgba,'display-p3'),(la,'gray-linear')):
-    source=BytesIO()
-    Image.fromarray(pixels).save(source,'PNG',icc_profile=profile_bytes(space))
-    encoded=source.getvalue()
-    for size,window in ((256,None),(128,None),(61,None),(85,(16,53,85)),(96,(160,160,96))):
-        with patch('image_documents.document_raster_kernel',return_value=None):
-            expected=raster_pixels(BytesIO(encoded),size,space,window)
-        with patch('image_documents.image_input',side_effect=AssertionError('decoded checkpoint through Pillow')):
-            actual=raster_pixels(BytesIO(encoded),size,space,window)
-        np.testing.assert_array_equal(actual,expected)
 
-    with np.testing.assert_raises_regex(ValueError,'像素快照 PNG 数据损坏'):
-        raster_pixels(BytesIO(encoded[:-32]),64,space,(0,0,64))
+def png(pixels,profile=None,tag=None,data=None):
+    target=BytesIO()
+    meta=PngImagePlugin.PngInfo()
+    if tag:
+        meta.add(tag,data)
+    Image.fromarray(pixels).save(target,'PNG',icc_profile=profile,pnginfo=meta)
+    return target.getvalue()
 
-with patch('image_documents.document_raster_kernel',return_value=Mock(
-        side_effect=AssertionError('converted ICC through raster shortcut'))):
-    converted=raster_pixels(BytesIO(encoded),128,'display-p3')
-assert converted.shape==(128*128,4)
+def add_cicp(encoded,codes):
+    chunk=b'cICP'+bytes(codes)
+    return encoded[:33]+pack('>I',4)+chunk+pack('>I',crc32(chunk))+encoded[33:]
 
-animated=BytesIO()
-Image.fromarray(rgba).save(animated,'PNG',save_all=True,append_images=[Image.fromarray(rgba[::-1])],duration=100)
-with patch('image_documents.document_raster_kernel',return_value=None):
-    expected=raster_pixels(animated,64,'srgb')
-np.testing.assert_array_equal(raster_pixels(animated,64,'srgb'),expected)
+def reference(file,size,space,window=None):
+    with patch('image_documents.document_raster_kernel',return_value=None):
+        return raster_pixels(file,size,space,window)
+
+with TemporaryDirectory() as folder:
+    file=Path(folder)/'像素快照 的副本.png'
+    for encoded,space in ((png(rgba,profile_bytes('display-p3')),'display-p3'),
+                          (png(la,profile_bytes('gray-linear')),'gray-linear'),
+                          (png(rgba,tag=b'sRGB',data=bytes([0])),'srgb'),
+                          (png(rgba,tag=b'gAMA',data=pack('>I',100000)),'srgb'),
+                          (add_cicp(png(rgba,profile_bytes('srgb')),(12,13,0,1)),'display-p3')):
+        file.write_bytes(encoded)
+        for size,window in ((256,None),(128,None),(61,None),(85,(16,53,85)),(96,(160,160,96))):
+            expected=reference(file,size,space,window)
+            with patch('image_documents.Image.open',side_effect=AssertionError('opened a supported snapshot with Pillow')):
+                actual=raster_pixels(file,size,space,window)
+            np.testing.assert_array_equal(actual,expected)
+        file.write_bytes(encoded[:-32])
+        with np.testing.assert_raises_regex(ValueError,'像素快照 PNG 数据损坏'):
+            raster_pixels(file,64,space,(0,0,64))
+
+    file.write_bytes(png(la,profile_bytes('gray-linear')))
+    assert document_raster_kernel()(file,128,'display-p3') is None
+    np.testing.assert_array_equal(raster_pixels(file,128,'display-p3'),reference(file,128,'display-p3'))
+
+    file.write_bytes(add_cicp(png(rgba),(9,16,0,1)))
+    with np.testing.assert_raises_regex(ValueError,'HDR PQ'):
+        raster_pixels(file,64,'srgb')
+    np.testing.assert_array_equal(raster_pixels(file,64,'linear'),reference(file,64,'linear'))
+
+    Image.fromarray(rgba).save(file,'PNG',save_all=True,append_images=[Image.fromarray(rgba[::-1])],duration=100)
+    assert document_raster_kernel()(file,64,'srgb') is None
+    np.testing.assert_array_equal(raster_pixels(file,64,'srgb'),reference(file,64,'srgb'))
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare raster checkpoint pixels');
