@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from paint_glb import write_glb
+from tests.glb_fixtures import write_glb
 
 
 def make_panel(file, turned_tip=False):

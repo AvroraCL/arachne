@@ -123,7 +123,7 @@ pub(crate) struct Step {
 
 #[derive(Clone, Deserialize)]
 pub(crate) struct Target {
-    id: Option<usize>,
+    pub(crate) id: Option<usize>,
     pub(crate) mesh: Option<usize>,
     pub(crate) vertices: Option<Vec<usize>>,
     positions: Option<Vec<f64>>,

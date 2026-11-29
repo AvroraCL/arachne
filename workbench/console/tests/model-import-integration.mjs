@@ -362,7 +362,7 @@ function prepareTexturedModel(){
     'import sys',
     'from pathlib import Path',
     'from PIL import Image',
-    'from paint_glb import read_glb, append_texture, png_bytes, write_glb',
+    'from tests.glb_fixtures import read_glb, append_texture, png_bytes, write_glb',
     'scene, binary = read_glb(Path(sys.argv[1]).read_bytes())',
     'def texture(colors, name):',
     ' image = Image.new("RGBA",(2,2))',

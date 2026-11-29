@@ -127,6 +127,10 @@ impl<'a> RegisteredGlb<'a> {
 
     fn parse_with_images(glb: &'a [u8], registration: bool, embedded: bool) -> Result<Self, &'static str> {
         let (metadata, binary) = split_glb(glb).map_err(|_| "登记模型不是有效的 GLB 2.0")?;
+        Self::parse_chunks(metadata, binary, registration, embedded)
+    }
+
+    pub(crate) fn parse_chunks(metadata: &'a [u8], binary: &'a [u8], registration: bool, embedded: bool) -> Result<Self, &'static str> {
         let document: Document = serde_json::from_slice(metadata).map_err(|_| "GLB 场景数据无效")?;
         if embedded && (!matches!(document.buffers.as_slice(), [buffer] if !buffer.uri &&
             (binary.len().saturating_sub(3)..=binary.len()).contains(&buffer.byte_length)) ||

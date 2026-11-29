@@ -14,7 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import numpy as np
 from model_glb import Model
-from paint_glb import read_glb,write_glb
+from tests.glb_fixtures import read_glb,write_glb
 from paint_kernel import glb_binary_kernels
 
 kernels=glb_binary_kernels()
@@ -116,11 +116,11 @@ import sys
 from tempfile import TemporaryDirectory
 import numpy as np
 from model_glb import Model
-from paint_glb import apply_modeling, read_glb, write_glb
-from paint_kernel import glb_mesh_export_kernel, glb_scene_kernel, glb_topology_kernel
+from tests.glb_fixtures import read_glb, write_glb
+from paint_kernel import glb_scene_kernel, glb_topology_kernel
 
 plan=glb_scene_kernel()
-if plan is None or glb_topology_kernel() is None or glb_mesh_export_kernel() is None:
+if plan is None or glb_topology_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 positions=np.array([[0,0,0],[1,0,0],[0,0,1]],dtype='<f4')
@@ -261,14 +261,23 @@ with TemporaryDirectory() as d:
     assert json.loads(standalone.read_text())['modelSha256']==source_hash
 
     original=Model(aliases)
+    named=deepcopy(aliased)
+    named['materials'][1]['name']='镜座'
+    delivery_source=Path(d)/'可交付的接缝网格.glb'
+    write_glb(delivery_source,named,data)
+    delivery_sha=sha256(delivery_source.read_bytes()).hexdigest()
     for name, ids, keep in [('welded',[0,3],True),('split',[3],False)]:
-        scene_export, binary=read_glb(aliases.read_bytes())
         command=dict(type='vertexPositions',targets=[dict(mesh=0,vertices=ids,positions=[0,.25,0]*len(ids))])
-        result=apply_modeling(dict(model={'file':str(aliases)},modeling={'steps':[command]}),scene_export,binary)
-        assert result==original.uv_digest()
-        scene_export['buffers'][0]['byteLength']=len(binary)
         deliver=Path(d)/(name+'.glb')
-        write_glb(deliver,scene_export,binary)
+        export=deliver.with_suffix('.json')
+        export.write_text(json.dumps(dict(
+            model={'file':str(delivery_source),'sha256':delivery_sha,'uvSha256':original.uv_digest()},
+            modeling={'modelSha256':delivery_sha,'steps':[command]},verifyNativeUV=True,
+            revision=4, material='同名',maps={},activeChannels=[],out=str(deliver)
+        )),encoding='utf8')
+        result=subprocess.run([sys.argv[1],'paint-glb',export],capture_output=True,text=True,encoding='utf8')
+        assert result.returncode==0,result.stderr
+        scene_export,_=read_glb(deliver.read_bytes())
         edited=Model(deliver)
         assert edited.uv_digest()==original.uv_digest()
         assert scene_export['nodes'][3]['mesh']!=scene_export['nodes'][1]['mesh']
@@ -285,22 +294,15 @@ with TemporaryDirectory() as d:
         normal/=np.linalg.norm(normal,axis=1)[:,None]
         np.testing.assert_array_equal(part['normals'],np.repeat(normal,3,axis=0).astype(np.float32))
 
-    saved=bytearray(b'original bytes')
-    part=original.primitives[0]
-    sparse_part=dict(part,indices=np.array([[0,1,2],[0,0,0]],np.uint32))
-    sparse=bytearray()
-    [(start,count,_,_,_)]=glb_mesh_export_kernel()(original._metadata,[sparse_part],sparse)
-    packed=np.frombuffer(sparse,dtype='<f4',offset=start+12*count).reshape(-1,3)
-    np.testing.assert_array_equal(packed[:3],[[0,-1,0]]*3)
-    np.testing.assert_array_equal(packed[3:],[[0,0,1]]*3)
-    broken_part=dict(part,indices=np.array([[0,1,len(points)]],np.uint32))
-    try:
-        glb_mesh_export_kernel()(original._metadata,[part,broken_part],saved)
-    except ValueError as error:
-        assert '无效顶点或法线' in str(error)
-    else:
-        raise AssertionError('out of bounds triangle was accepted')
-    assert saved==b'original bytes'
+    # Publish neither a model nor a partial file if its expected UV changed.
+    rejected=Path(d)/'错误 UV.glb'
+    wrong=json.loads(export.read_text(encoding='utf8'))
+    wrong['model']['uvSha256']='c'*64
+    wrong['out']=str(rejected)
+    export.write_text(json.dumps(wrong),encoding='utf8')
+    result=subprocess.run([sys.argv[1],'paint-glb',export],capture_output=True,text=True,encoding='utf8')
+    assert result.returncode and 'UV 与登记指纹不一致' in result.stderr,result.stderr
+    assert not rejected.exists()
 
     for index,(key,value,message) in enumerate([
         ('vertices',[0,1,2,False,2,1],'拓扑标记无效'),

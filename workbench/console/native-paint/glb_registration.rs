@@ -141,6 +141,8 @@ impl Hierarchy {
         if !compose(&self.locals, &self.parents, &mut worlds) { return Err("GLB 物体层级顺序无效".into()); }
         Ok(worlds)
     }
+
+    pub(crate) fn local(&self, id: usize) -> Matrix { self.locals[self.rows[&id]] }
 }
 
 struct Summary {

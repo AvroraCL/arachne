@@ -189,56 +189,6 @@ def glb_topology_kernel():
 
 
 @lru_cache(maxsize=1)
-def glb_mesh_export_kernel():
-    from ctypes import POINTER, Structure, addressof, c_bool, c_char, c_char_p, c_float, c_size_t, c_uint8, c_void_p
-    import numpy as np
-
-    pack = getattr(native_paint_library(),'arachne_pack_glb_meshes_v1',None)
-    if pack is None:
-        return None
-    vector = c_float*3
-
-    class Mesh(Structure):
-        _fields_ = [('positions',c_void_p),('vertices',c_size_t),('indices',c_void_p),('faces',c_size_t),
-                    ('accessor',c_size_t),('bytes',c_void_p),('low',vector),('high',vector),('keep_groups',c_bool)]
-
-    pack.argtypes = [c_char_p,c_size_t,POINTER(Mesh),c_size_t]
-    pack.restype = c_uint8
-
-    def append(metadata, primitives, binary):
-        if not primitives:
-            return []
-        original = len(binary)
-        end = original + (-original % 4)
-        offsets, arrays = [], []
-        meshes = (Mesh*len(primitives))()
-        for index, part in enumerate(primitives):
-            positions = np.require(part['positions'],np.float64,('C','A'))
-            indices = np.require(part['indices'],np.uint32,('C','A'))
-            if positions.shape!=(len(positions),3) or indices.shape!=(len(indices),3):
-                raise ValueError('GLB 建模导出的顶点或三角索引缓冲区无效')
-            meshes[index] = Mesh(positions.ctypes.data,len(positions),indices.ctypes.data,len(indices),
-                                 part['position_accessor'])
-            arrays.append((positions, indices))
-            offsets.append(end)
-            end += len(positions) * 24
-        binary.extend(bytearray(end-original))
-        target = (c_char*(end-original)).from_buffer(binary,original)
-        address = addressof(target)
-        for offset, mesh in zip(offsets,meshes):
-            mesh.bytes = address + offset - original
-        status = pack(metadata,len(metadata),meshes,len(meshes))
-        del target
-        if status:
-            del binary[original:]
-            message = 'GLB 建模拓扑标记无效' if status==2 else '建模结果包含无效顶点或法线'
-            raise ValueError(message)
-        return [(offset,mesh.vertices,list(mesh.low),list(mesh.high),mesh.keep_groups) for offset,mesh in zip(offsets,meshes)]
-
-    return append
-
-
-@lru_cache(maxsize=1)
 def glb_transform_kernel():
     import json
     from ctypes import (POINTER, Structure, byref, c_bool, c_char_p,
@@ -4340,7 +4290,7 @@ def flat_rectangle_kernel():
 def require_native_paint():
     """Verify the bundled library before an installer is published."""
     kernels = (
-        glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_mesh_export_kernel, glb_transform_kernel,
+        glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_transform_kernel,
         inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,

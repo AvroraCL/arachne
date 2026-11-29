@@ -4,8 +4,8 @@ from pathlib import Path
 
 import numpy as np
 
-from paint_glb import glb_binary, glb_parts
-from paint_kernel import glb_mesh_export_kernel, glb_scene_kernel, glb_topology_kernel, glb_transform_kernel
+from glb_io import glb_binary, glb_parts
+from paint_kernel import glb_scene_kernel, glb_topology_kernel, glb_transform_kernel
 
 
 def checksum(path):
@@ -84,12 +84,6 @@ class Model:
         if write is None:
             raise ValueError('写入 GLB 建模拓扑需要新版 Rust 内核，请重新构建原生库或更新桌面版')
         write(file,digest,self._metadata,self.primitives)
-
-    def append_edited_meshes(self, parts, binary):
-        pack = glb_mesh_export_kernel()
-        if pack is None:
-            raise ValueError('写入 GLB 建模网格需要新版 Rust 内核，请重新构建原生库或更新桌面版')
-        return pack(self._metadata,[self.primitives[key] for key in parts],binary)
 
     def _local_matrices(self):
         return np.array([node['local'] for node in self.nodes.values()],dtype=np.float64,order='C')

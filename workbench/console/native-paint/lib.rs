@@ -197,6 +197,8 @@ pub use glb_surface_cache::rebuild_glb_surface;
 mod glb_texture_maps;
 pub use glb_texture_maps::extract_glb_texture_maps;
 mod glb_mesh_export;
+mod paint_glb_export;
+pub use paint_glb_export::export_paint_glb;
 mod glb_scene;
 mod glb_topology;
 mod registered_glb;

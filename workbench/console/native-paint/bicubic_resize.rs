@@ -237,11 +237,20 @@ pub(crate) fn lanczos_rgba(
 pub(crate) fn bilinear_rgb(
     source: &[[u8; 4]], shape: [usize; 2], target: [usize; 2],
 ) -> Vec<[u8; 3]> {
+    bilinear_rgb_pixels(shape,target,|x,y| {
+        let [r,g,b,_] = source[y*shape[0]+x];
+        [r,g,b]
+    })
+}
+
+pub(crate) fn bilinear_rgb_pixels(
+    shape: [usize; 2], target: [usize; 2], pixel: impl Fn(usize,usize) -> [u8; 3],
+) -> Vec<[u8; 3]> {
     let [width, height] = shape;
     let mut output = vec![[0; 3]; target[0] * target[1]];
     resize(|y, row| {
-        for (p, &[r, g, b, _]) in row.iter_mut().zip(&source[y * width..(y + 1) * width]) {
-            *p = [r, g, b];
+        for (x,p) in row.iter_mut().enumerate() {
+            *p = pixel(x,y);
         }
     }, shape, target, [0.0, 0.0, width as f32, height as f32], Kernel::Bilinear,
         |index, pixel| output[index] = pixel);

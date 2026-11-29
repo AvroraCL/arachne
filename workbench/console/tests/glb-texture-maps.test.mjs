@@ -11,7 +11,7 @@ test('embedded GLB textures seed editable maps with the right channels, alpha an
 import io,json,struct,subprocess,sys,tempfile
 from pathlib import Path
 from PIL import Image
-from paint_glb import write_glb
+from tests.glb_fixtures import write_glb
 
 name='材质 "原色"'
 points=struct.pack('<9f',0,0,0,1,0,0,0,1,0)

@@ -181,7 +181,7 @@ print(json.dumps([int(red.sum()),int(blue.sum()),*points]))`,path.join(data,'bot
   const quality=JSON.parse(execFileSync(pythonExecutable(),['-c',`import io,json,sys
 from pathlib import Path
 from PIL import Image
-from paint_glb import read_glb
+from tests.glb_fixtures import read_glb
 root,slot,out=sys.argv[1:]
 scene,data=read_glb(Path(out).read_bytes())
 def embedded(key):
@@ -261,8 +261,10 @@ print(json.dumps(outputs))`,zip,damaged],{encoding:'utf8'}));
   await fs.writeFile(packageFile,Buffer.from(await (await fetch(new URL(delivery.packageUrl,origin))).arrayBuffer()));
   const nativeCheck=JSON.parse(execFileSync(pythonExecutable(),['-c',`from zipfile import ZipFile
 from PIL import Image
+from pathlib import Path
 import hashlib,json,io,sys
 with ZipFile(sys.argv[1]) as z:
+ assert z.read('model.glb')==Path(sys.argv[2]).read_bytes()
  material=json.loads(z.read('materials.json'))
  report=json.loads(z.read('project-report.json'))
  slots=report['textureSets']['Latch']
@@ -271,7 +273,7 @@ with ZipFile(sys.argv[1]) as z:
  mask=Image.open(io.BytesIO(z.read(slots['directory']+'/presets/unity-hdrp/MaskMap.png')))
  rendered=Image.open(io.BytesIO(z.read('render.png')))
  assert mask.size==(4096,4096) and rendered.size==(384,256)
- print(json.dumps([mask.getpixel((x*16+8,2056)) for x in (69,186,248)]))`,packageFile],{encoding:'utf8'}));
+ print(json.dumps([mask.getpixel((x*16+8,2056)) for x in (69,186,248)]))`,packageFile,path.join(jobFolder(glb.id),'model.glb')],{encoding:'utf8'}));
   for(const [i,[,,,metal,rough]] of quality.Latch.entries())assert.deepEqual(nativeCheck[i],[metal,255,0,255-rough]);
   const nativeCopy=await restore(await fs.readFile(packageFile));assert.deepEqual(nativeCopy.paint.textureSets.Latch,latch);
   console.log('PASS 原生交付包保留副槽的材质清单、HDRP 通道、成片与可继续编辑的工程');

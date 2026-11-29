@@ -1,22 +1,22 @@
 //! Pack edited positions and freshly accumulated normals for GLB delivery.
 
-use crate::glb_topology::{group_positions_agree, Document};
 use crate::mesh_vectors::{cross, difference, dot, Point};
-use std::slice::{from_raw_parts, from_raw_parts_mut};
 
-type EncodedVector = [[u8; 4]; 3];
+type EncodedVector = [u8; 12];
 
-#[repr(C)]
-pub struct Mesh {
-    positions: *const Point,
-    vertex_count: usize,
-    indices: *const [u32; 3],
-    face_count: usize,
-    accessor: usize,
-    bytes: *mut EncodedVector,
-    low: [f32; 3],
-    high: [f32; 3],
-    keep_groups: bool,
+pub(crate) fn append_vectors(
+    points: &[Point],
+    faces: &[[u32; 3]],
+    binary: &mut Vec<u8>,
+) -> Result<([f32; 3], [f32; 3]), &'static str> {
+    let start = binary.len();
+    binary.resize(start + points.len() * 24, 0);
+    let output = binary[start..].as_chunks_mut::<12>().0;
+    let result = pack(points, faces, output, &mut Vec::new(), &mut Vec::new());
+    if result.is_none() {
+        binary.truncate(start);
+    }
+    result.ok_or("GLB 建模网格包含无效的顶点或索引")
 }
 
 fn pack(
@@ -42,7 +42,7 @@ fn pack(
                 high[axis] = value;
             }
         }
-        *encoded = values.map(f32::to_le_bytes);
+        encoded.copy_from_slice(values.map(f32::to_le_bytes).as_flattened());
     }
     face_normals.clear();
     for [a, b, c] in faces.iter().map(|face| face.map(|index| index as usize)) {
@@ -68,44 +68,35 @@ fn pack(
         } else {
             normal.map(|component| (component / length) as f32)
         };
-        *encoded = values.map(f32::to_le_bytes);
+        encoded.copy_from_slice(values.map(f32::to_le_bytes).as_flattened());
     }
     Some((low, high))
 }
 
-/// Write only the positions and normals reserved by the caller. UV and
-/// index accessors still point to the original GLB data.
-///
-/// # Safety
-/// Metadata and mesh descriptors are initialized for the given lengths.
-/// Positions and indices have their declared counts. Each writable bytes
-/// buffer holds twice vertex_count vectors and is disjoint from all inputs
-/// and other outputs. The caller discards the appended bytes on failure.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_pack_glb_meshes_v1(
-    metadata: *const u8,
-    metadata_size: usize,
-    meshes: *mut Mesh,
-    mesh_count: usize,
-) -> u8 {
-    let Ok(document) = serde_json::from_slice::<Document<'_>>(unsafe { from_raw_parts(metadata, metadata_size) }) else {
-        return 2;
-    };
-    let mut face_normals = Vec::new();
-    let mut normals = Vec::new();
-    for mesh in unsafe { from_raw_parts_mut(meshes, mesh_count) } {
-        let points = unsafe { from_raw_parts(mesh.positions, mesh.vertex_count) };
-        let faces = unsafe { from_raw_parts(mesh.indices, mesh.face_count) };
-        let output = unsafe { from_raw_parts_mut(mesh.bytes, mesh.vertex_count * 2) };
-        let Ok(groups) = document.vertex_groups(mesh.accessor, points.len()) else {
-            return 2;
-        };
-        let Some((low,high)) = pack(points, faces, output, &mut face_normals, &mut normals) else {
-            return 1;
-        };
-        mesh.low = low;
-        mesh.high = high;
-        mesh.keep_groups = groups.is_some_and(|ids| group_positions_agree(points, &ids));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_unused_normals_and_rejects_bad_faces_without_appending() {
+        let points = [[0., 0., 0.], [1., 0., 0.], [0., 0., 1.], [4., 0., 0.]];
+        let mut binary = b"original".to_vec();
+        append_vectors(&points, &[[0, 1, 2], [0, 0, 0]], &mut binary).unwrap();
+        let bytes = &binary[8 + 12 * points.len()..];
+        let normals: Vec<_> = bytes
+            .chunks_exact(12)
+            .map(|normal| {
+                std::array::from_fn(|i| {
+                    f32::from_le_bytes(normal[i * 4..(i + 1) * 4].try_into().unwrap())
+                })
+            })
+            .collect();
+        assert_eq!(
+            normals,
+            [[0., -1., 0.], [0., -1., 0.], [0., -1., 0.], [0., 0., 1.]]
+        );
+        let before = binary.clone();
+        assert!(append_vectors(&points, &[[0, 1, 4]], &mut binary).is_err());
+        assert_eq!(binary, before);
     }
-    0
 }

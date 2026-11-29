@@ -1998,13 +1998,13 @@ function glbStackMaps(bake,input){
   return {maps,activeChannels};
 }
 
-async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,run,python,signal}){
+async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,run,signal}){
   stage(j,'将已确认的 4K 贴图与建模修改写入 GLB');
   const {maps,activeChannels}=glbStackMaps(bake,input);
   const textureSets=Object.fromEntries(Object.entries(textureSetBakes??{}).map(([name,{report}])=>
     [name,glbStackMaps(report,path.join(input,setBakeDirectory(name)))]));
   await run('glb-input',{model,maps,activeChannels,textureSets,out,material:doc.source.material,revision:doc.revision,
-    modeling:doc.modeling,sourceMaterials:doc.paint.sourceMaterials,marks:Object.fromEntries(Object.values(doc.paint.sourceMaterials||{}).filter(m=>m.mark).map(({mark})=>[mark.coverage,assetPath(doc,mark.coverage)])),verifyNativeUV:doc.source.format==='glb'},python,['-X','utf8',path.join(ROOT,'paint_glb.py')]);
+    modeling:doc.modeling,sourceMaterials:doc.paint.sourceMaterials,marks:Object.fromEntries(Object.values(doc.paint.sourceMaterials||{}).filter(m=>m.mark).map(({mark})=>[mark.coverage,assetPath(doc,mark.coverage)])),verifyNativeUV:doc.source.format==='glb'},paintToolsExecutable(),['paint-glb']);
   return {sha256:await sha256File(out,{signal}),activeChannels};
 }
 
@@ -2137,7 +2137,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
     const model=(await import('./viewport.mjs')).registeredViewportModel(doc);
     const out=path.join(folder,'model.glb'),pending=out+'.tmp';
     try{
-      const {sha256}=await writePaintGlb(doc,{bake:preview.paintReport,textureSetBakes:preview.textureSetBakes,input,model,out:pending,stage,j,run,python,signal});
+      const {sha256}=await writePaintGlb(doc,{bake:preview.paintReport,textureSetBakes:preview.textureSetBakes,input,model,out:pending,stage,j,run,signal});
       signal?.throwIfAborted();
       if(read(doc.id).revision!==doc.revision)throw Error('工程已变化，请预览并确认当前修订');
       fs.renameSync(pending,out);
@@ -2237,7 +2237,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
     const bake=preview.paintReport;
     const model=(await import('./viewport.mjs')).registeredViewportModel(doc);
     const modelFile=path.join(pending,'model.glb');
-    const {sha256:modelSha256,activeChannels}=await writePaintGlb(doc,{bake,textureSetBakes:preview.textureSetBakes,input,model,out:modelFile,stage,j,run,python,signal});
+    const {sha256:modelSha256,activeChannels}=await writePaintGlb(doc,{bake,textureSetBakes:preview.textureSetBakes,input,model,out:modelFile,stage,j,run,signal});
     const render=await renderPaintFrame(j,doc,{model,report:bake,textureSetBakes:preview.textureSetBakes,input,out:path.join(pending,'frame'),binding,stage,update,signal,registerBrowser});
     stage(j,'核对模型、材质、贴图与渲染并打包');
     const files={'model.glb':modelFile,'materials.json':path.join(pending,'materials.json'),
