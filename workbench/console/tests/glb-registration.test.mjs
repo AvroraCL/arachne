@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {test} from 'node:test';
+import {paintToolsPath} from '../paint-tools.mjs';
+
+const tools=paintToolsPath();
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+const f32=values=>{
+  const bytes=Buffer.alloc(values.length*4);
+  values.forEach((value,i)=>bytes.writeFloatLE(value,i*4));
+  return bytes;
+};
+const packed=(bytes,padding=0)=>Buffer.concat([bytes,Buffer.alloc((4-bytes.length%4)%4,padding)]);
+
+test('native GLB registration preserves embedded data, selects drawable UVs and checks update history',{
+  skip:fs.existsSync(tools)?false:'build the Rust workbench tools for model registration'
+},t=>{
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-native-glb-'));
+  t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
+  const make=(name,{x=1,v=1}={})=>{
+    const positions=f32([0,0,0,x,0,0,0,0,1,400,400,400]);
+    const uv=f32([0,0,1,0,0,v,.5,.5]);
+    const indices=Buffer.from([0,0,1,0,2,0]);
+    const bytes=packed(Buffer.concat([positions,uv,indices]));
+    let nested='自定义资料';
+    for(let level=0;level<160;level++)nested=[nested];
+    const scene={
+      asset:{version:'2.0',extras:{nested}},
+      scenes:[{nodes:[0]}],
+      nodes:[{name:'__proto__',mesh:0,translation:[1,2,3]},{name:'物体 1'}],
+      meshes:[{primitives:[{attributes:{POSITION:0,TEXCOORD_0:1},indices:2}]}],
+      materials:[{name:'材质 2',extras:{note:'保留'}}],
+      buffers:[{byteLength:positions.length+uv.length+indices.length}],
+      bufferViews:[{buffer:0,byteLength:positions.length},{buffer:0,byteOffset:positions.length,byteLength:uv.length},
+        {buffer:0,byteOffset:positions.length+uv.length,byteLength:indices.length}],
+      accessors:[{type:'VEC3',componentType:5126,bufferView:0,count:4},
+        {type:'VEC2',componentType:5126,bufferView:1,count:4},{type:'SCALAR',componentType:5123,bufferView:2,count:3}]
+    };
+    const json=packed(Buffer.from(JSON.stringify(scene)),32);
+    const header=Buffer.alloc(20);header.write('glTF');header.writeUInt32LE(2,4);
+    header.writeUInt32LE(header.length+json.length+8+bytes.length,8);
+    header.writeUInt32LE(json.length,12);header.write('JSON',16);
+    const binHeader=Buffer.alloc(8);binHeader.writeUInt32LE(bytes.length,0);binHeader.write('BIN\0',4);
+    const file=path.join(temp,name+'.glb');fs.writeFileSync(file,Buffer.concat([header,json,binHeader,bytes]));
+    return {file,bytes,scene,uv};
+  };
+  const register=(source,folder,options={})=>{
+    const out=path.join(temp,folder),config=out+'.json';
+    fs.mkdirSync(out);
+    fs.writeFileSync(config,JSON.stringify({input:source.file,out,...options}));
+    const command=spawnSync(tools,['glb-register',config],{encoding:'utf8',
+      env:{...process.env,ARACHNE_PYTHON:path.join(temp,'missing-python')}});
+    assert.ifError(command.error);
+    return {out,...command};
+  };
+  const json=(out,name)=>JSON.parse(fs.readFileSync(path.join(out,name+'.json'),'utf8'));
+  const source=make('原始模型');
+  const first=register(source,'首次登记',{material:'default'});
+  assert.equal(first.status,0,first.stderr);
+  const baseline=path.join(first.out,'model.glb'),registered=fs.readFileSync(baseline);
+  const jsonEnd=20+registered.readUInt32LE(12);
+  const scene=JSON.parse(registered.subarray(20,jsonEnd));
+  assert.deepEqual(registered.subarray(jsonEnd+8),source.bytes);
+  assert.deepEqual(scene.asset,source.scene.asset);
+  assert.deepEqual(scene.nodes.map(node=>node.name),['物体 1','物体 1 (2)']);
+  assert.deepEqual(scene.materials.map(material=>material.extras.sourceMaterial),['材质 2','材质 2 (2)']);
+  assert.equal(scene.materials[0].extras.note,'保留');
+  assert.equal(scene.meshes[0].primitives[0].material,1);
+  const meta=json(first.out,'metadata'),topology=json(first.out,'topology');
+  assert.equal(meta.source_sha256,sha(registered));
+  assert.equal(meta.input_sha256,sha(fs.readFileSync(source.file)));
+  assert.equal(meta.material,'材质 2 (2)');
+  const uvBytes=Buffer.alloc(16);[0,0,1,2].forEach((id,i)=>uvBytes.writeUInt32LE(id,i*4));
+  assert.equal(meta.uv_before,sha(Buffer.concat([uvBytes,source.uv])));
+  assert.deepEqual(topology,{modelSha256:meta.source_sha256,primitives:{'0:0':{vertices:[0,1,2,3],polygons:[0]}}});
+  assert.deepEqual(json(first.out,'registration').cameras.center,[1.5,-3.5,2]);
+
+  const options={previousModel:baseline,targetMaterial:meta.material};
+  const updated=make('移动一个顶点',{x:2});
+  const allowed=register(updated,'允许更新',{...options,
+    positionReplay:[{type:'vertexPositions',targets:[{mesh:0,vertices:[0],positions:[.25,0,0]}]}]});
+  assert.equal(allowed.status,0,allowed.stderr);
+  assert.equal(json(allowed.out,'metadata').uv_before,meta.uv_before);
+  assert.deepEqual(json(allowed.out,'registration').cameras.center,[2,-3.5,2]);
+  const conflicted=register(updated,'冲突更新',{...options,
+    positionReplay:[{type:'vertexPositions',targets:[{mesh:0,vertices:[1],positions:[.25,0,0]}]}]});
+  assert.notEqual(conflicted.status,0);
+  assert.match(conflicted.stderr,/同时修改了「物体 1」/);
+  assert.deepEqual(fs.readdirSync(conflicted.out),[]);
+  const uvChanged=register(make('UV 已改变',{v:.75}),'拒绝 UV',options);
+  assert.notEqual(uvChanged.status,0);
+  assert.match(uvChanged.stderr,/三角形索引或原 UV 已改变/);
+  assert.deepEqual(fs.readdirSync(uvChanged.out),[]);
+});

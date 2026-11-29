@@ -46,13 +46,13 @@ export async function extractGlbTextureMaps(folder,input,name,out,{allChannels,o
   return JSON.parse(stdout);
 }
 
-export async function registerGlb(input,scratch,{python=pythonExecutable(),material,textureOutput,previousModel,targetMaterial,positionReplay,markedMaterials,transmissionMaterials}={}){
+export async function registerGlb(input,scratch,{material,textureOutput,previousModel,targetMaterial,positionReplay,markedMaterials,transmissionMaterials}={}){
   const staging=path.join(scratch,'registration');
   const config=path.join(scratch,'input.json');
   await fs.mkdir(staging);
-  atomic(config,{input,out:staging,material,previousModel,targetMaterial,positionReplay,markedMaterials,transmissionMaterials,ownerPid:process.pid});
+  atomic(config,{input,out:staging,material,previousModel,targetMaterial,positionReplay,markedMaterials,transmissionMaterials});
   try{
-    await execute(python,['-X','utf8',path.join(ROOT,'model_surface.py'),'register',config],
+    await execute(paintToolsExecutable(),['glb-register',config,'--owned'],
       {cwd:ROOT,windowsHide:true,timeout:180000});
   }catch(error){
     const reason=error.stderr?.trim();
@@ -138,7 +138,9 @@ export async function updateProjectGlb(doc,revision,input,scratch){
     transmissionMaterials:Object.entries(doc.paint.sourceMaterials||{}).filter(([,m])=>m.transmission!==undefined).map(([name])=>name)
   });
   const metadata=JSON.parse(await fs.readFile(path.join(staging,'metadata.json'),'utf8'));
-  if(metadata.source_sha256===doc.source.files[doc.source.reviewSource])throw Error('所选模型与当前工程相同');
+  const previous=JSON.parse(await fs.readFile(path.join(path.dirname(doc.source.reviewSource),'metadata.json'),'utf8'));
+  if(metadata.source_sha256===oldSha||metadata.input_sha256===oldSha||metadata.input_sha256===previous.input_sha256)
+    throw Error('所选模型与当前工程相同');
   const history=new Set(Object.entries(doc.paint.surfaceBindings||{}).map(([key,state])=>
     state?.modelSha256??(key==='original'?oldSha:key)));
   history.delete(metadata.source_sha256);

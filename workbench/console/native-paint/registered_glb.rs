@@ -3,6 +3,7 @@
 use crate::glb_binary::{split_glb, AccessorDirectory, Component, Rows, ACCESSOR_RANGE};
 use crate::glb_scene::{PrimitiveBinding, ScenePlan};
 use serde::{de::IgnoredAny, Deserialize, Deserializer};
+use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
@@ -36,6 +37,7 @@ fn present<'de, D: Deserializer<'de>>(input: D) -> Result<bool, D::Error> {
 
 #[derive(Deserialize)]
 struct Material {
+    #[serde(default, deserialize_with = "optional_name")]
     name: Option<String>,
     extras: Option<Extras>,
 }
@@ -43,7 +45,13 @@ struct Material {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Extras {
+    #[serde(default, deserialize_with = "optional_name")]
     source_material: Option<String>,
+}
+
+fn optional_name<'de, D: Deserializer<'de>>(source: D) -> Result<Option<String>, D::Error> {
+    let raw = <&RawValue>::deserialize(source)?;
+    Ok(serde_json::from_str(raw.get()).ok())
 }
 
 fn label(slot: Option<&Material>) -> &str {
@@ -62,11 +70,43 @@ pub(crate) struct RegisteredGlb<'a> {
 pub(crate) struct ValidPrimitive<'a> {
     pub(crate) positions: Rows<'a>,
     pub(crate) indices: Option<Rows<'a>>,
-    uv: Option<Rows<'a>>,
+    pub(crate) uv: Option<Rows<'a>>,
+    pub(crate) normals: Option<Rows<'a>>,
+}
+
+impl ValidPrimitive<'_> {
+    pub(crate) fn vertex_order(&self) -> impl Iterator<Item = usize> + '_ {
+        let count = self.indices.as_ref().map_or(self.positions.shape.count, |rows| rows.shape.count);
+        (0..count).map(|i| self.indices.as_ref().map_or(i, |rows| rows.vertex_index(i).unwrap()))
+    }
+
+    pub(crate) fn hash_uv(&self, node: usize, digest: &mut Sha256) {
+        digest.update((node as u32).to_le_bytes());
+        for index in self.vertex_order() {
+            digest.update((index as u32).to_le_bytes());
+        }
+        if let Some(uv) = &self.uv {
+            if uv.component == Component::F32 {
+                for row in uv.rows() {
+                    digest.update(row);
+                }
+            } else {
+                for i in 0..uv.shape.count {
+                    for value in uv.vector::<2>(i) {
+                        digest.update((value as f32).to_le_bytes());
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl<'a> RegisteredGlb<'a> {
     pub(crate) fn parse(glb: &'a [u8]) -> Result<Self, &'static str> {
+        Self::parse_mode(glb, false)
+    }
+
+    pub(crate) fn parse_mode(glb: &'a [u8], registration: bool) -> Result<Self, &'static str> {
         let (metadata, binary) = split_glb(glb).map_err(|_| "登记模型不是有效的 GLB 2.0")?;
         let document: Document = serde_json::from_slice(metadata).map_err(|_| "GLB 场景数据无效")?;
         if !matches!(document.buffers.as_slice(), [buffer] if !buffer.uri &&
@@ -76,8 +116,20 @@ impl<'a> RegisteredGlb<'a> {
             return Err("请使用不依赖外部文件的登记 GLB");
         }
         let directory = serde_json::from_slice(metadata).map_err(|_| "GLB 顶点数据结构无效")?;
-        let plan = ScenePlan::parse(metadata, false)?;
+        let plan = ScenePlan::parse(metadata, registration)?;
         Ok(Self { metadata, binary, document, directory, plan })
+    }
+
+    pub(crate) fn material_label(&self, index: isize) -> &str {
+        label(self.document.materials.get(index as usize))
+    }
+
+    pub(crate) fn uv_digest(&self) -> Result<String, &'static str> {
+        let mut digest = Sha256::new();
+        for part in &self.plan.primitives {
+            self.primitive(part)?.hash_uv(part.node, &mut digest);
+        }
+        Ok(format!("{:x}", digest.finalize()))
     }
 
     fn read(&self, id: usize, kind: &str, columns: usize) -> Result<Rows<'a>, &'static str> {
@@ -108,7 +160,7 @@ impl<'a> RegisteredGlb<'a> {
         if uv.iter().chain(normals.iter()).any(|rows| rows.shape.count != vertices) {
             return Err("GLB 顶点、法线或 UV 数量不一致");
         }
-        Ok(ValidPrimitive { positions, indices, uv })
+        Ok(ValidPrimitive { positions, indices, uv, normals })
     }
 }
 
@@ -117,31 +169,9 @@ fn uv_signature(glb: &[u8], material: Option<&str>) -> Result<(String, bool), &'
     let mut digest = Sha256::new();
     let mut has_material = material.is_none();
     for part in &mesh.plan.primitives {
-        let ValidPrimitive { positions, indices, uv } = mesh.primitive(part)?;
-        digest.update((part.node as u32).to_le_bytes());
-        if let Some(indices) = indices {
-            for bytes in indices.rows() {
-                digest.update((indices.component.integer(bytes).unwrap() as u32).to_le_bytes());
-            }
-        } else {
-            for index in 0..positions.shape.count as u32 {
-                digest.update(index.to_le_bytes());
-            }
-        }
-        if let Some(uv) = uv {
-            if uv.component == Component::F32 {
-                for row in uv.rows() {
-                    digest.update(row);
-                }
-            } else {
-                for value in uv.rows().flat_map(|row| row.chunks_exact(uv.component.size())) {
-                    let v = if uv.shape.normalized { uv.component.normalize(value) as f32 }
-                            else { uv.component.integer(value).unwrap() as f32 };
-                    digest.update(v.to_le_bytes());
-                }
-            }
-            has_material |= material.is_some_and(|name| label(mesh.document.materials.get(part.material as usize)) == name);
-        }
+        let primitive = mesh.primitive(part)?;
+        primitive.hash_uv(part.node, &mut digest);
+        has_material |= primitive.uv.is_some() && material.is_some_and(|name| mesh.material_label(part.material) == name);
     }
     Ok((format!("{:x}", digest.finalize()), has_material))
 }

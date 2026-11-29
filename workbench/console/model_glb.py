@@ -4,30 +4,13 @@ from pathlib import Path
 
 import numpy as np
 
-from paint_glb import glb_binary, glb_parts, write_glb
+from paint_glb import glb_binary, glb_parts
 from paint_kernel import glb_mesh_export_kernel, glb_scene_kernel, glb_topology_kernel, glb_transform_kernel
 
 
 def checksum(path):
     with Path(path).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
-
-
-def names(items, prefix):
-    used = set()
-    for index, item in enumerate(items):
-        value = item.get('name')
-        value = ''.join(c for c in value if ord(c) >= 32 and ord(c) != 127).strip()[:220] if isinstance(value,str) else ''
-        base = value if value and value not in ('constructor','prototype','__proto__') else f'{prefix} {index+1}'
-        value = base
-        counter = 1
-        while value in used:
-            counter += 1
-            value = f'{base} ({counter})'
-        used.add(value)
-        item['name'] = value
-        if prefix == '材质':
-            item.setdefault('extras', {})['sourceMaterial'] = value
 
 
 def normalize(vector):
@@ -41,25 +24,14 @@ def index(items, key):
 
 
 class Model:
-    def __init__(self, file, registration=False):
+    def __init__(self, file):
         self.scene,self.binary,metadata = glb_parts(Path(file).read_bytes())
         self._metadata = metadata
         plan = glb_scene_kernel()
         if plan is None:
             raise ValueError('读取 GLB 场景需要新版 Rust 内核，请重新构建原生库或更新桌面版')
-        nodes,primitives,self.root_ids,fallback,self.triangle_count = plan(metadata,registration)
+        nodes,primitives,self.root_ids,_,self.triangle_count = plan(metadata,False)
         scene = self.scene
-        self.default_material_index = fallback if fallback>=0 else None
-        if registration:
-            names(scene['nodes'],'物体')
-            names(scene.setdefault('materials',[]),'材质')
-            if fallback>=0:
-                scene['materials'].append({})
-                names(scene['materials'],'材质')
-                for mesh in scene['meshes']:
-                    for primitive in mesh['primitives']:
-                        primitive.setdefault('material',fallback)
-
         self.nodes = {key:dict(parent=parent if parent>=0 else None,local=local,
                                name=scene['nodes'][key].get('name') or f'Node {key}')
                       for key,parent,local in nodes}
@@ -138,6 +110,3 @@ class Model:
         kernels[1](local,self._parent_rows,self._node_keys,self._mesh_rows,self.primitives,steps)
         for node, matrix in zip(self.nodes.values(),local):
             node['local'] = matrix
-
-    def save(self, file):
-        write_glb(file,self.scene,self.binary)

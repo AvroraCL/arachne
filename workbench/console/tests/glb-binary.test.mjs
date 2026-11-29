@@ -162,10 +162,16 @@ def invalid(doc,message):
 with TemporaryDirectory() as d:
     file=Path(d)/'多场景共享网格.glb'
     write_glb(file,scene,payload)
-    model=Model(file,registration=True)
+    registration=Path(d)/'已登记'
+    registration.mkdir()
+    config=registration.with_suffix('.json')
+    config.write_text(json.dumps(dict(input=str(file),out=str(registration))),encoding='utf8')
+    native=subprocess.run([sys.argv[1],'glb-register',config],capture_output=True,text=True,encoding='utf8')
+    assert native.returncode==0,native.stderr
+    model=Model(registration/'model.glb')
     assert list(model.nodes)==[0,3,1,4]
     assert [node['parent'] for node in model.nodes.values()]==[None,0,0,1]
-    assert model.default_material_index==2 and model.triangle_count==5
+    assert parse(scene)[3]==2 and model.triangle_count==5
     assert model.scene['nodes'][3]['extras']['preserve']==unknown
     assert model.scene['materials'][0]['extras']['comment']=='保留'
     assert [part['label'] for part in model.primitives]==['材质 3','同名','材质 3','同名','同名 (2)']

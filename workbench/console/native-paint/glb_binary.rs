@@ -5,6 +5,7 @@ use std::ffi::{c_char, CStr};
 use std::fs::OpenOptions;
 use std::io::{self, BufWriter, Error, ErrorKind, Write};
 use std::mem::MaybeUninit;
+use std::path::Path;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 fn word(bytes: &[u8]) -> u32 {
@@ -53,7 +54,7 @@ pub unsafe extern "C" fn arachne_glb_ranges_v1(
     }
 }
 
-fn write_glb(path: &str, json: &[u8], binary: &[u8]) -> io::Result<()> {
+pub(crate) fn write_glb(path: &Path, json: &[u8], binary: &[u8]) -> io::Result<()> {
     let too_large = || Error::new(ErrorKind::InvalidInput, "GLB exceeds the 32-bit length fields");
     let padding = (4 - json.len() % 4) % 4;
     let json_length = json.len().checked_add(padding).ok_or_else(too_large)?;
@@ -90,7 +91,7 @@ pub unsafe extern "C" fn arachne_write_glb_v1(
     let (json, binary) = unsafe { (from_raw_parts(json, json_size), from_raw_parts(binary, binary_size)) };
     let result = path.to_str()
         .map_err(|e| Error::new(ErrorKind::InvalidInput, e))
-        .and_then(|path| write_glb(path, json, binary));
+        .and_then(|path| write_glb(Path::new(path), json, binary));
     match result {
         Ok(()) => 0,
         Err(e) if e.kind() == ErrorKind::AlreadyExists => usize::MAX,
@@ -154,6 +155,14 @@ impl Component {
             Self::U32 => i64::from(word(bytes)),
             Self::F32 => return None,
         })
+    }
+
+    fn float(self, bytes: &[u8], normalized: bool) -> f64 {
+        match self {
+            Self::F32 => f64::from(f32::from_le_bytes(bytes.try_into().unwrap())),
+            _ if normalized => self.normalize(bytes),
+            _ => self.integer(bytes).unwrap() as f64,
+        }
     }
 }
 
@@ -270,6 +279,13 @@ impl<'a> Rows<'a> {
 
     pub(crate) fn vertex_index(&self, index: usize) -> Option<usize> {
         usize::try_from(self.component.integer(self.row(index)?)?).ok()
+    }
+
+    pub(crate) fn vector<const N: usize>(&self, index: usize) -> [f64; N] {
+        debug_assert_eq!(self.shape.columns, N);
+        let stride = self.component.size();
+        let row = self.row(index).unwrap();
+        std::array::from_fn(|i| self.component.float(&row[i * stride..(i + 1) * stride], self.shape.normalized))
     }
 
     pub(crate) fn rows(&self) -> impl Iterator<Item = &[u8]> {

@@ -1,4 +1,4 @@
-"""Register a GLB and rebuild UV, visibility, and guide caches without Blender."""
+"""Rebuild UV, visibility, and guide caches without Blender."""
 import json
 import shutil
 import sys
@@ -32,95 +32,6 @@ def surface(model, *, frames_only=False, settings=None):
     if assemble is None:
         raise ValueError('生成模型表面需要新版 Rust 内核，请重新构建原生库或更新桌面版')
     return assemble(model.primitives,model.worlds(),model.nodes,settings or {},frames_only)
-
-
-def binding_layout(model):
-    nodes = [(key, node['name'], node['parent']) for key, node in model.nodes.items()]
-    surfaces = [(p['node'], p['key'], p['label'], len(p['positions'])) for p in model.primitives]
-    return nodes, surfaces
-
-
-def register(config):
-    incoming,out = Path(config['input']),Path(config['out'])
-    model = Model(incoming,registration=True)
-    uv_digest = model.uv_digest()
-    if config.get('previousModel'):
-        previous = Model(config['previousModel'])
-        if binding_layout(previous) != binding_layout(model):
-            raise ValueError('物体层级、网格或材质槽已改变。请从同一源稿导出并保持原有名称和顺序')
-        if previous.uv_digest() != uv_digest:
-            raise ValueError('三角形索引或原 UV 已改变。请保留拓扑与 UV 后再更新，或另建工程')
-        marked = set(config.get('markedMaterials') or [])
-        transmission = set(config.get('transmissionMaterials') or [])
-        for material in model.scene['materials']:
-            if material['name'] in transmission and 'KHR_materials_transmission' not in material.get('extensions', {}):
-                raise ValueError(f'「{material["name"]}」已调整透射，请保留源材质的透射通道或先恢复材质参数')
-            if material['name'] in marked and 'baseColorTexture' in material.get('pbrMetallicRoughness', {}):
-                raise ValueError(f'「{material["name"]}」已使用附属材质标记，请保留纯色底材或先移除标记')
-        if config.get('positionReplay'):
-            # Use scratch models: registration must store the unedited new GLB.
-            replay = Model(incoming, registration=True)
-            for step in config['positionReplay']:
-                if step.get('type') == 'vertexPositions':
-                    for target in step['targets']:
-                        mesh, ids = target['mesh'], target['vertices']
-                        old = previous.primitives[mesh]
-                        new = replay.primitives[mesh]
-                        if not np.array_equal(old['positions'][ids], new['positions'][ids]):
-                            name = previous.nodes[old['node']]['name']
-                            raise ValueError(f'源稿与工作台同时修改了「{name}」的同一组顶点，请先协调两处顶点修改')
-                previous.edit([step])
-                replay.edit([step])
-            del replay
-        del previous
-    geometry = surface(model)
-    points, eligible = geometry.points, geometry.eligible_materials
-    del geometry
-    if not eligible:
-        raise ValueError('请选择至少有一个材质使用有效 TEXCOORD_0 且 UV 位于 0–1 内的 GLB')
-    chosen = config.get('material')
-    if config.get('previousModel'):
-        material = config['targetMaterial']
-        if material not in eligible:
-            raise ValueError('原涂装材质已无有效 UV 面，不能更新工程模型')
-    elif chosen is None:
-        material = eligible[0]
-    else:
-        material_index = model.default_material_index if chosen == 'default' else chosen
-        materials = model.scene['materials']
-        if type(material_index) is not int or not 0 <= material_index < len(materials):
-            raise ValueError('所选 GLB 材质不存在')
-        material = materials[material_index]['name']
-        if material not in eligible:
-            raise ValueError('所选材质没有有效 TEXCOORD_0 或 UV 超出 0–1')
-    selected = next(p['material'] for p in model.primitives if p['label']==material)
-    props = selected.get('pbrMetallicRoughness',{})
-    factor = np.clip(np.asarray(props.get('baseColorFactor',[1,1,1,1]),dtype=float),0,1)
-    rgb = np.where(factor[:3]<=.0031308,factor[:3]*12.92,1.055*factor[:3]**(1/2.4)-.055)
-    color = '#'+''.join(f'{int(v):02x}' for v in np.rint(rgb*255))
-    base = dict(color=color,metallic=float(props.get('metallicFactor',1)),roughness=float(props.get('roughnessFactor',1)))
-    if not np.isfinite(list(base.values())[1:]).all() or any(not 0<=v<=1 for v in (base['metallic'],base['roughness'])):
-        raise ValueError('GLB 基础材质参数无效')
-    if factor[3]<1 and selected.get('alphaMode','OPAQUE')!='OPAQUE':
-        base['alpha'] = float(factor[3])
-    original = out/'model.glb'
-    model.save(original)
-    digest = checksum(original)
-    save(out/'metadata.json',dict(source_sha256=digest,input_sha256=checksum(incoming),
-         uv_before=uv_digest,uv_after=uv_digest,uv_unchanged=True,
-         mesh_count=len(model.primitives),vertex_count=sum(len(p['positions']) for p in model.primitives),
-         material=material,base=base))
-    model.save_topology(out/'topology.json',digest)
-    Image.new('RGB',(4096,4096),color).save(out/'base.png')
-    minimum,maximum = points.min(axis=(0,1)),points.max(axis=(0,1))
-    center = (minimum+maximum)/2
-    span = max(.001,np.linalg.norm(maximum-minimum)*1.12)
-    cameras = dict(center=center.tolist(),views={'top':dict(right=[1,0,0],up=[0,1,0],dir=[0,0,1],
-        span=span,cam_loc=(center+[0,0,span*2]).tolist())})
-    settings = dict(designs={'top':dict(flip_u=False,flip_v=False)},mode='baseline',angle_margin=.08,
-                    min_projection_cos=.2,grazing_cos=.2,projection_exclude_objects=[],
-                    projection_exclude_regions=[],projection_exclude_materials=[],guide=dict(facing_power=3))
-    save(out/'registration.json',dict(cameras=cameras,settings=settings))
 
 
 def material_atlas(points, uv, protected_faces, selection, baseline=None):
@@ -229,10 +140,7 @@ if __name__=='__main__':
     try:
         config = read(sys.argv[2])
         watch_parent(config.get('ownerPid'))
-        if sys.argv[1]=='register':
-            register(config)
-        else:
-            with cache_lock(config['out']):
-                rebuild(config)
+        with cache_lock(config['out']):
+            rebuild(config)
     except (ValueError,KeyError,IndexError,TypeError,RecursionError) as error:
         sys.exit(str(error))

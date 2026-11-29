@@ -57,11 +57,11 @@ fn to_paint([x, y, z]: Point) -> Point {
     [x, -z, y]
 }
 
-fn transform([x, y, z]: Point, world: &[[f64; 4]; 3]) -> Point {
+pub(crate) fn transform([x, y, z]: Point, world: &[[f64; 4]; 3]) -> Point {
     to_paint(world.map(|[a, b, c, translation]| dot([x, y, z], [a, b, c]) + translation))
 }
 
-fn normal_basis(world: &[[f64; 4]; 3]) -> Option<([Point; 3], bool)> {
+pub(crate) fn normal_basis(world: &[[f64; 4]; 3]) -> Option<([Point; 3], bool)> {
     // Pivoted Gauss-Jordan handles nonuniform and mirrored node transforms.
     let mut rows = world.map(|[a, b, c, _]| [a, b, c, 0., 0., 0.]);
     let mut mirrored = false;
@@ -97,6 +97,19 @@ fn normal_basis(world: &[[f64; 4]; 3]) -> Option<([Point; 3], bool)> {
     // An authored row-vector normal multiplies the inverse linear basis.
     let inverse_transposed = std::array::from_fn(|axis| rows.map(|row| row[axis + 3]));
     Some((inverse_transposed, mirrored))
+}
+
+pub(crate) fn paint_uv([u, v]: [f64; 2]) -> [f64; 2] {
+    [u + 0., 1. - v]
+}
+
+pub(crate) fn uv_in_range(uv: Uv) -> bool {
+    uv.iter().flatten().all(|coordinate| (0.0..=1.0).contains(coordinate))
+}
+
+pub(crate) fn drawable_uv(normal: Point, [[u, v], [u1, v1], [u2, v2]]: Uv) -> bool {
+    dot(normal, normal).sqrt() > 0.5 &&
+        ((u1 - u) * (v2 - v) - (v1 - v) * (u2 - u)).abs() > 1e-12
 }
 
 struct Atlas<'a> {
@@ -187,16 +200,13 @@ pub unsafe extern "C" fn arachne_registration_surface_v2(
             positions[face].write(corners);
             shading[face].write(if authored.is_some() { ids.map(|id| normals[id]) } else { [normal; 3] });
             if let Some(atlas) = &mut atlas {
-                let uv = uvs.map_or([[-1.; 2]; 3], |uvs| ids.map(|index| {
-                    let [u, v] = uvs[index];
-                    [u + 0., 1. - v]
-                }));
+                let uv = uvs.map_or([[-1.; 2]; 3], |uvs| ids.map(|index| paint_uv(uvs[index])));
                 atlas.normals[face].write(normal);
                 atlas.uv[face].write(uv);
                 atlas.objects[face].write(primitive.object);
                 atlas.polygons[face].write(polygon);
                 atlas.materials[face].write(primitive.material);
-                let valid = uv.iter().flatten().all(|coordinate| (0.0..=1.0).contains(coordinate));
+                let valid = uv_in_range(uv);
                 atlas.valid[face].write(u8::from(valid));
                 atlas.protected[face].write(u8::from(primitive.protected ||
                     regions.iter().any(|region| region.overlaps(corners))));
@@ -205,9 +215,8 @@ pub unsafe extern "C" fn arachne_registration_surface_v2(
                 }));
                 // Registration needs a drawable UV triangle. Existing
                 // atlases still include every in-range UV row in face order.
-                if !usable && valid && dot(normal, normal).sqrt() > 0.5 {
-                    let [[u, v], [u1, v1], [u2, v2]] = uv;
-                    usable = ((u1 - u) * (v2 - v) - (v1 - v) * (u2 - u)).abs() > 1e-12;
+                if !usable && valid {
+                    usable = drawable_uv(normal, uv);
                 }
                 polygon += 1;
             }

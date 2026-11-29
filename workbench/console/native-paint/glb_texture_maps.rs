@@ -431,7 +431,15 @@ pub fn extract_glb_texture_maps(path: &Path) -> Result<Vec<&'static str>> {
     let registered = RegisteredGlb::parse(&data)?;
     let doc: Document<'_> = serde_json::from_slice(registered.metadata)?;
     let named = doc.materials.iter().find(|raw| serde_json::from_str::<Named>(raw.get())
-        .is_ok_and(|name| name.name.as_deref() == Some(config.name.as_str()))).ok_or("找不到指定的 GLB 源材质")?;
+        .is_ok_and(|name| name.name.as_deref() == Some(config.name.as_str())));
+    let Some(named) = named else {
+        if config.all_channels && config.name == "(none)" &&
+            registered.plan.primitives.iter().any(|part| part.material < 0)
+        {
+            return Ok(Vec::new());
+        }
+        return Err("找不到指定的 GLB 源材质".into());
+    };
     let material: Material = serde_json::from_str(named.get())?;
     let [r, g, b, a] = material.pbr_metallic_roughness.base_color_factor;
     let color = config.overrides.color.as_deref().map(color_override).transpose()?.unwrap_or([r, g, b]);

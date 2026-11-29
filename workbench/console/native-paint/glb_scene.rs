@@ -16,9 +16,9 @@ type SceneResult<T> = Result<T, &'static str>;
 
 #[repr(C)]
 pub struct NodeBinding {
-    id: usize,
-    parent: isize,
-    local: Matrix,
+    pub(crate) id: usize,
+    pub(crate) parent: isize,
+    pub(crate) local: Matrix,
 }
 
 #[repr(C)]
@@ -35,9 +35,9 @@ pub struct PrimitiveBinding {
 
 pub struct ScenePlan {
     roots: Vec<usize>,
-    nodes: Vec<NodeBinding>,
+    pub(crate) nodes: Vec<NodeBinding>,
     pub(crate) primitives: Vec<PrimitiveBinding>,
-    fallback: isize,
+    pub(crate) fallback: isize,
     triangle_count: usize,
 }
 

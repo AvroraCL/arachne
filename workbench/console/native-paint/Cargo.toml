@@ -21,6 +21,7 @@ zlib-rs = "=0.6.9"
 zip = { version = "=8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 sha2 = "=0.10.9"
 image-webp = "=0.2.4"
+indexmap = { version = "=2.14.2", features = ["serde"] }
 jpeg-decoder = { version = "=0.3.2", default-features = false }
 
 [profile.release]

@@ -163,6 +163,8 @@ mod mesh_pick;
 mod fill_projection;
 mod glb_binary;
 mod glb_image;
+mod glb_registration;
+pub use glb_registration::register_glb;
 mod glb_texture_maps;
 pub use glb_texture_maps::extract_glb_texture_maps;
 mod glb_mesh_export;

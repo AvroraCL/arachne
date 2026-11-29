@@ -24,7 +24,7 @@ fn multiply(left: Matrix, right: Matrix) -> Matrix {
     }))
 }
 
-fn compose(locals: &[Matrix], parents: &[isize], worlds: &mut [Matrix]) -> bool {
+pub(crate) fn compose(locals: &[Matrix], parents: &[isize], worlds: &mut [Matrix]) -> bool {
     for (row, (&local, &parent)) in locals.iter().zip(parents).enumerate() {
         worlds[row] = if parent == -1 {
             local
@@ -113,19 +113,19 @@ fn local_trs(mut matrix: Matrix) -> Option<Matrix> {
     matrix.iter().flatten().all(|value| value.is_finite()).then_some(matrix)
 }
 
-#[derive(Deserialize)]
-struct Step {
+#[derive(Clone, Deserialize)]
+pub(crate) struct Step {
     #[serde(rename = "type")]
-    kind: Option<String>,
+    pub(crate) kind: Option<String>,
     matrix: Option<[f64; 16]>,
-    targets: Vec<Target>,
+    pub(crate) targets: Vec<Target>,
 }
 
-#[derive(Deserialize)]
-struct Target {
+#[derive(Clone, Deserialize)]
+pub(crate) struct Target {
     id: Option<usize>,
-    mesh: Option<usize>,
-    vertices: Option<Vec<usize>>,
+    pub(crate) mesh: Option<usize>,
+    pub(crate) vertices: Option<Vec<usize>>,
     positions: Option<Vec<f64>>,
 }
 
@@ -157,7 +157,8 @@ struct VertexEdit {
 }
 
 fn plan(
-    steps: Vec<Step>, locals: &mut [Matrix], parents: &[isize], keys: &[usize], meshes: &[EditableMesh]
+    steps: impl IntoIterator<Item = Step>, locals: &mut [Matrix], parents: &[isize], keys: &[usize],
+    mesh_at: impl Fn(usize) -> Option<(usize, usize)>,
 ) -> Result<Vec<VertexEdit>, u8> {
     let rows: std::collections::HashMap<_, _> = keys.iter().enumerate().map(|(row, &key)| (key, row)).collect();
     let mut edits = Vec::new();
@@ -185,9 +186,9 @@ fn plan(
                 continue;
             }
             let mesh = target.mesh.ok_or(1_u8)?;
-            let binding = meshes.get(mesh).ok_or(1_u8)?;
+            let (node_row, count) = mesh_at(mesh).ok_or(1_u8)?;
             let ids = target.vertices.ok_or(1_u8)?;
-            if ids.iter().any(|&id| id >= binding.count) {
+            if ids.iter().any(|&id| id >= count) {
                 return Err(1);
             }
             let change = if absolute {
@@ -198,7 +199,7 @@ fn plan(
                 Vertices::Absolute(points)
             } else {
                 if target.positions.is_some() { return Err(1); }
-                let world = *worlds.get(binding.node_row).ok_or(1_u8)?;
+                let world = *worlds.get(node_row).ok_or(1_u8)?;
                 let [x, y, z, _] = solve(world, multiply(delta, world)).ok_or(2_u8)?;
                 Vertices::Transform([x, y, z])
             };
@@ -206,6 +207,36 @@ fn plan(
         }
     }
     Ok(edits)
+}
+
+fn edit_vertices(edit: VertexEdit, vertices: &mut [Point]) {
+    match edit.change {
+        Vertices::Absolute(points) => {
+            for (id, point) in edit.ids.into_iter().zip(points.chunks_exact(3)) {
+                vertices[id] = [point[0] as f32 as f64, point[1] as f32 as f64, point[2] as f32 as f64];
+            }
+        }
+        Vertices::Transform(matrix) => {
+            for id in edit.ids {
+                let [x, y, z] = vertices[id];
+                vertices[id] = matrix.map(|[a, b, c, offset]| {
+                    (dot([x, y, z], [a, b, c]) + offset) as f32 as f64
+                });
+            }
+        }
+    }
+}
+
+pub(crate) fn replay_step(
+    step: Step, locals: &mut [Matrix], parents: &[isize], keys: &[usize],
+    node_rows: &[usize], vertices: &mut [Vec<Point>],
+) -> Result<(), u8> {
+    let edits = plan([step], locals, parents, keys, |i| Some((*node_rows.get(i)?, vertices.get(i)?.len())))?;
+    for edit in edits {
+        let mesh = edit.mesh;
+        edit_vertices(edit, &mut vertices[mesh]);
+    }
+    Ok(())
 }
 
 /// # Safety
@@ -241,28 +272,14 @@ pub unsafe extern "C" fn arachne_glb_replay_edits_v1(
         (from_raw_parts_mut(hierarchy.local, count), from_raw_parts(hierarchy.parents, count),
          from_raw_parts(hierarchy.keys, count), from_raw_parts_mut(meshes, mesh_count))
     };
-    let edits = match plan(steps, local, parents, keys, meshes) {
+    let edits = match plan(steps, local, parents, keys, |i| meshes.get(i).map(|mesh| (mesh.node_row, mesh.count))) {
         Ok(edits) => edits,
         Err(status) => return status,
     };
     for edit in edits {
         let mesh = &mut meshes[edit.mesh];
         let vertices = unsafe { from_raw_parts_mut(mesh.positions, mesh.count) };
-        match edit.change {
-            Vertices::Absolute(points) => {
-                for (id, point) in edit.ids.into_iter().zip(points.chunks_exact(3)) {
-                    vertices[id] = [point[0] as f32 as f64, point[1] as f32 as f64, point[2] as f32 as f64];
-                }
-            }
-            Vertices::Transform(matrix) => {
-                for id in edit.ids {
-                    let [x, y, z] = vertices[id];
-                    vertices[id] = matrix.map(|[a, b, c, offset]| {
-                        (dot([x, y, z], [a, b, c]) + offset) as f32 as f64
-                    });
-                }
-            }
-        }
+        edit_vertices(edit, vertices);
         mesh.changed = true;
     }
     0

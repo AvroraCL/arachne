@@ -252,6 +252,12 @@ pub fn write_registered_topology(
         return Err("登记 GLB 指纹变化".into());
     }
     let model = RegisteredGlb::parse(&data)?;
+    write_model_topology(&model, digest, output)
+}
+
+pub(crate) fn write_model_topology(model: &RegisteredGlb<'_>, digest: &str, output: &Path)
+    -> Result<(), Box<dyn std::error::Error>>
+{
     let document = serde_json::from_slice(model.metadata).map_err(|_| INVALID_GROUPS)?;
     let parts = model.plan.primitives.iter().map(|part| {
         let primitive = model.primitive(part)?;

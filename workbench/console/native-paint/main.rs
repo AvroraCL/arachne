@@ -5,9 +5,16 @@ mod service_lock;
 mod texture_pack;
 
 use std::env::args_os;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
+
+fn watch_registration_owner() {
+    std::thread::spawn(|| {
+        let _ = io::stdin().lock().read(&mut [0]);
+        std::process::exit(3);
+    });
+}
 
 fn main() -> ExitCode {
     let args: Vec<_> = args_os().skip(1).collect();
@@ -23,6 +30,11 @@ fn main() -> ExitCode {
             .and_then(|png| io::stdout().lock().write_all(&png).map_err(Into::into)),
         [command, config] if command == "glb-maps" => arachne_paint::extract_glb_texture_maps(Path::new(config))
             .and_then(|names| serde_json::to_writer(io::stdout().lock(), &names).map_err(Into::into)),
+        [command, config, flags @ ..] if command == "glb-register"
+            && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
+            if !flags.is_empty() { watch_registration_owner(); }
+            arachne_paint::register_glb(Path::new(config))
+        }
         [command, baseline, digest, output] if command == "build-topology" => digest.to_str()
             .ok_or_else(|| "登记 GLB 指纹无效".into())
             .and_then(|digest| arachne_paint::write_registered_topology(Path::new(baseline), digest, Path::new(output))),
@@ -34,7 +46,7 @@ fn main() -> ExitCode {
         }
         [command, path] if command == "hold-service-lock" => service_lock::hold(Path::new(path)).map_err(Into::into),
         _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project CONFIG、unpack-project ZIP OUTPUT、",
-            "glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
+            "glb-register CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
             "extract-mesh-mask PNG MODE OUTPUT [COLOR] 或 hold-service-lock PATH").into()),
     };
     match result {
