@@ -1470,6 +1470,40 @@ def material_raster_kernel():
     return load
 
 
+@lru_cache(maxsize=1)
+def material_bake_output_kernel():
+    from ctypes import c_bool, c_char_p, c_size_t, c_void_p, create_string_buffer
+    import json
+    import numpy as np
+
+    write = getattr(native_paint_library(), 'arachne_write_material_bake_v1', None)
+    if write is None:
+        return None
+    mask_ptrs = c_void_p * 4
+    write.argtypes = [c_void_p, c_void_p, mask_ptrs, c_size_t, c_size_t,
+                      c_char_p, c_size_t, c_void_p, c_size_t]
+    write.restype = c_bool
+
+    def validated(array, shape, dtype):
+        if array.shape != shape or array.dtype != dtype or not array.flags.c_contiguous:
+            raise ValueError('烘焙像素缓冲格式无效')
+        return array.ctypes.data
+
+    def save(pixels, graph, masks, config):
+        height, width = pixels.shape[:2]
+        packed = validated(pixels, (height, width, 14), np.uint8)
+        graph_address = None if graph is None else validated(graph, (height * width, 14), np.uint8)
+        if len(masks) != 4:
+            raise ValueError('烘焙覆盖缓冲格式无效')
+        addresses = mask_ptrs(*(validated(mask, (height * width,), np.bool_) for mask in masks))
+        settings = json.dumps(config, ensure_ascii=False, separators=(',', ':')).encode('utf8')
+        error = create_string_buffer(768)
+        if not write(packed, graph_address, addresses, width, height, settings, len(settings), error, len(error)):
+            raise ValueError('无法保存烘焙贴图：' + error.value.decode('utf8'))
+
+    return save
+
+
 def material_texture_axes(u,v):
     import numpy as np
 
@@ -4342,7 +4376,7 @@ def require_native_paint():
         path_selection_kernel, document_png_kernels, profiled_copy_kernel, icc_rgba_kernel,
         clone_sampling_kernel, clone_staging_kernel, repair_staging_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
-        material_texture_kernel, material_raster_kernel,
+        material_texture_kernel, material_raster_kernel, material_bake_output_kernel,
         material_graph_texture_kernel,
         material_document_sampler, material_noise_kernel, surface_mask_noise_kernel,
         material_mask_strokes_kernel, material_mask_tile_kernels, material_mask_blend_kernel,

@@ -159,6 +159,7 @@ mod material_wave;
 mod material_surface;
 mod material_mask;
 mod material_images;
+mod material_bake_output;
 pub use material_images::normalize_material_images;
 mod material_raster;
 pub use material_raster::stage_material_profiles;

@@ -2,7 +2,6 @@
 from paint_channels import CHANNELS, DEFAULTS, LINEAR_BYTES, RGB, SRGB, SRGB_BYTES, channel_value, material_values as base_material_values, sample_texture, write_material_pixels, enabled_base
 import base64
 import gzip
-import hashlib
 import json
 import math
 import sys
@@ -13,11 +12,10 @@ from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 
 import numpy as np
-from PIL import Image
 
 from paint_surface import Surface, registered_surface
 from paint_kernel import (
-    material_atlas_uvs_kernel, material_document_sampler, material_finish_group_kernel, material_layer_uv_kernel,
+    material_atlas_uvs_kernel, material_bake_output_kernel, material_document_sampler, material_finish_group_kernel, material_layer_uv_kernel,
     material_mask_blend_kernel, material_mask_geometry_kernel,
     material_mask_levels_kernel, material_mask_strokes_kernel, material_mask_tile_kernels,
     material_mix_kernel, material_preview_kernel,
@@ -25,7 +23,7 @@ from paint_kernel import (
 )
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
 from paint_mask_generators import preview_generator, smooth
-from material_graph import MaterialGraph, MaterialImages, PreviewImages
+from material_graph import MaterialGraph, MaterialImages, PreviewImages, decode_image
 from image_color_spaces import decode, display_pixels, profiled_copy
 from image_documents import embedded_image_assets,document_pixels,document_pixel,framed_composite,framed_pixels,composite_document,clipboard_png,png_bytes,layout_probe,image_selection_sample,image_edge_view,exact_stroke_window,brush_tile,opacity_preview
 
@@ -235,8 +233,8 @@ def geometry(cache, bundle, material, binding, step, surface_only=False):
         candidates = np.flatnonzero(allowed)
         candidates = candidates[faces['choice'][owner[candidates]] == view_index]
         scores = faces['scores']
-        receiver = np.array(Image.open(bundle/'top/receiver.png').convert('L')) > 127
-        protected_view = np.array(Image.open(bundle/'top/protected.png').convert('L')) > 127
+        receiver = decode_image(bundle/'top/receiver.png','L') > 127
+        protected_view = decode_image(bundle/'top/protected.png','L') > 127
         valid = np.zeros(owner.size,dtype=bool)
         uv = np.zeros((owner.size,2),dtype=np.float32)
         for indexes in np.array_split(candidates, max(1, len(candidates)//200000+1)):
@@ -714,44 +712,22 @@ def composite_layers(cfg, step, material_images, live_stride):
 
 
 def main(cfg):
-    out = Path(cfg['out'])
+    save = material_bake_output_kernel()
+    if save is None:
+        raise RuntimeError('缺少材质烘焙输出原生内核，请重新构建原生组件或更新桌面版')
     draft = cfg.get('draft',False)
     render_view = cfg.get('renderView',False)
     cfg['_captureGraphPaint'] = not render_view or bool(cfg.get('materialPlan'))
-    combined, (protected,conflict,written,valid) = composite(cfg,4 if draft else 1)
-    shape = combined.shape[:2]
-    base = enabled_base(cfg['paint'])
-    out.mkdir(parents=True,exist_ok=False)
-    names = {('f_16xl_BaseColor.png' if name=='color' else 'f_16xl_'+name+'.png'):combined[:,:,part] for name,part in CHANNELS.items()}
-    files = {}
-    for name,pixels in names.items():
-        Image.fromarray(pixels).save(out/name)
-        files[name] = hashlib.sha256((out/name).read_bytes()).hexdigest()
-    graph_files = {}
-    if '_graphPaint' in cfg:
-        original = cfg.pop('_graphPaint').reshape((*shape,14))[::-1]
-        for channel,part in CHANNELS.items():
-            name = 'node-paint-'+channel+'.png'
-            Image.fromarray(original[:,:,part]).save(out/name)
-            graph_files[name] = hashlib.sha256((out/name).read_bytes()).hexdigest()
-    if not render_view:
-        Image.new('RGB',(shape[1],shape[0]),base['color']).save(out/'base.png')
-        for name in CHANNELS:
-            if name!='color':
-                value=base.get(name,DEFAULTS[name])
-                Image.new('RGB' if name in RGB else 'L',(shape[1],shape[0]),value if name in RGB else round(value*255)).save(out/f'base-{name}.png')
-        status = diagnostic_codes(protected,conflict,written)
-        palette = np.array([[0,0,0],[232,92,72],[235,169,60],[63,215,182]],dtype=np.uint8)
-        Image.fromarray(palette[status].reshape((*shape,3))[::-1]).save(out/'coverage.png')
-    report = {**({'bakeFingerprint':cfg['bakeFingerprint']} if cfg.get('bakeFingerprint') else {}),
-              **({'modelFingerprint':cfg['modelFingerprint']} if cfg.get('modelFingerprint') else {}),
-              **({'materialFingerprint':cfg['materialFingerprint'],'graphSourceFiles':graph_files} if cfg.get('materialFingerprint') else {}),
-              'activeChannels':cfg.get('activeChannels',list(CHANNELS)),
-              'revision':cfg['revision'],'bindingFingerprint':cfg['bindingFingerprint'],'files':files,
-              'assetFingerprints':list(cfg['assets']),'resolution':list(shape),'draft':draft,'uv_unchanged':True,
-              'writtenTexels':int(written.sum()),'eligibleTexels':int(valid.sum()),'protectedTexelsWritten':int((written&protected).sum()),
-              'conflictTexelsWritten':int((written&conflict).sum()),'conflictTexels':int(conflict.sum())}
-    (out/'report.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
+    combined, masks = composite(cfg,4 if draft else 1)
+    base = []
+    for name, value in enabled_base(cfg['paint']).items():
+        base.extend(bytes.fromhex(value[1:]) if name in RGB else (round(value*255),))
+    inputs = {name:cfg[name] for name in ('bakeFingerprint','modelFingerprint','materialFingerprint') if cfg.get(name)}
+    inputs.update(out=cfg['out'],renderView=render_view,base=base,draft=draft,
+                  revision=cfg['revision'],bindingFingerprint=cfg['bindingFingerprint'],
+                  assetFingerprints=list(cfg['assets']),activeChannels=cfg.get('activeChannels',list(CHANNELS)))
+    # Undo the display row order without copying the shared UV buffer.
+    save(combined[::-1],cfg.pop('_graphPaint',None),masks,inputs)
 
 
 def diagnostic_codes(protected,conflict,written):

@@ -6,6 +6,65 @@ import {channelBlendChoices} from '../public/paint-channels.mjs';
 import {pythonExecutable} from '../python-runtime.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
 
+test('Rust material bake writes packed channels and top-down UV diagnostics with verified hashes',()=>{
+  const result=spawnSync(pythonExecutable(),['-B','-c',`
+import hashlib,json,tempfile
+from pathlib import Path
+import numpy as np
+from PIL import Image
+from paint_channels import CHANNELS
+from paint_kernel import material_bake_output_kernel
+
+write=material_bake_output_kernel()
+assert write is not None
+with tempfile.TemporaryDirectory() as folder:
+    root=Path(folder)
+    pixels=(np.arange(3*5*14,dtype=np.uint8).reshape(3,5,14)*3).astype(np.uint8)
+    graph=(255-pixels).reshape(15,14)
+    masks=tuple(np.zeros(15,dtype=bool) for _ in range(4))
+    protected,conflict,written,eligible=masks
+    protected[[0,1,2]]=True
+    conflict[[1,3,4]]=True
+    written[[2,4,12]]=True
+    eligible[[2,4,7,12]]=True
+    base=list(range(51,65))
+    for render in (False,True):
+        target=root/('仅材质' if render else '浏览器贴图')
+        config=dict(out=str(target),renderView=render,base=base,draft=not render,
+            revision=17,bindingFingerprint='original-uv',materialFingerprint='material',
+            bakeFingerprint='frozen-stack',modelFingerprint='model',
+            activeChannels=['color','alpha'],assetFingerprints=['z','a'])
+        write(pixels,graph,masks,config)
+        report=json.loads((target/'report.json').read_text())
+        assert report['resolution']==[3,5] and report['uv_unchanged'] and report['draft'] is not render
+        assert [report[k] for k in ('writtenTexels','eligibleTexels','protectedTexelsWritten','conflictTexelsWritten','conflictTexels')]==[3,4,1,1,3]
+        assert report['assetFingerprints']==['z','a'] and report['activeChannels']==['color','alpha']
+        assert report['bindingFingerprint']=='original-uv' and report['bakeFingerprint']=='frozen-stack'
+        assert report['modelFingerprint']=='model' and report['materialFingerprint']=='material'
+        for name,part in CHANNELS.items():
+            baked='f_16xl_BaseColor.png' if name=='color' else f'f_16xl_{name}.png'
+            source=f'node-paint-{name}.png'
+            for f,texels,hashes in [(baked,pixels,report['files']),(source,graph.reshape(3,5,14),report['graphSourceFiles'])]:
+                assert hashlib.sha256((target/f).read_bytes()).hexdigest()==hashes[f]
+                with Image.open(target/f) as png:
+                    np.testing.assert_array_equal(np.asarray(png),texels[::-1,:,part])
+            if not render:
+                f='base.png' if name=='color' else f'base-{name}.png'
+                with Image.open(target/f) as png:
+                    np.testing.assert_array_equal(np.asarray(png),np.broadcast_to(np.array(base)[part],np.asarray(png).shape))
+        if render:
+            assert len(list(target.glob('*.png')))==16
+        else:
+            with Image.open(target/'coverage.png') as im:
+                assert np.asarray(im)[::-1][0].tolist()==[[232,92,72],[235,169,60],[63,215,182],[235,169,60],[63,215,182]]
+                assert im.getpixel((2,0))==(63,215,182)
+        try: write(pixels,graph,masks,config)
+        except ValueError: pass
+        else: raise AssertionError('An existing bake result was replaced')
+`],{cwd:new URL('../',import.meta.url),encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+});
+
 test('native PBR channel blending preserves material precision, weights and tangent normals',t=>{
   const choices=channel=>channelBlendChoices(channel).map(([mode])=>mode);
   const result=spawnSync(pythonExecutable(),['-B','-c',`
