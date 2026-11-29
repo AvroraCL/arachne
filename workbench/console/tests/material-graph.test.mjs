@@ -70,10 +70,11 @@ test('native PBR channel blending preserves material precision, weights and tang
   const result=spawnSync(pythonExecutable(),['-B','-c',`
 import json,sys
 import numpy as np
-from paint_kernel import material_mix_kernel
-from paint_worker import blend_channel
+from paint_kernel import material_layer_mix_kernel
+sys.path.insert(0,'tests')
+from material_kernel_reference import blend_channel
 
-mix=material_mix_kernel()
+mix=material_layer_mix_kernel()
 if mix is None:
     print('unbuilt')
     raise SystemExit(0)
@@ -102,12 +103,81 @@ for col,modes in [(4,rgb_modes),(0,rgb_modes),(5,normal_modes),(9,rgb_modes)]:
         for ink in inputs:
             actual,expected=target.copy(),target.copy()
             expected[ids,part]=back*(1-alpha)+blend_channel(back,ink,mode)*alpha
-            assert mix(actual,ids,weights,part,ink,mode)
+            written=np.zeros(len(actual),bool)
+            assert mix(actual,written,ids,weights,1,None,False,
+                       [(part,ink,mode,1,None,None,None,False,False)])=={}
+            assert not written.any()
             np.testing.assert_array_equal(actual,expected,err_msg=(col,mode,type(ink),np.asarray(ink).dtype))
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8',input:JSON.stringify([choices('color'),choices('normal')])});
   assert.equal(result.status,0,result.stderr);
   if(result.stdout.trim()==='unbuilt')t.skip('build the native paint kernel for PBR blend parity checks');
+  else assert.equal(result.stdout.trim(),'native');
+});
+
+test('batched material layers preserve decal coverage, document alpha and rotated normal overlays',t=>{
+  const result=spawnSync(pythonExecutable(),['-B','-c',`
+import numpy as np
+from paint_kernel import material_layer_mix_kernel
+import sys
+sys.path.insert(0,'tests')
+from material_kernel_reference import rotated_normal
+
+mix=material_layer_mix_kernel()
+if mix is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(1021)
+tile_size=11003
+target=rng.random((tile_size,14),dtype=np.float32)
+ids=np.arange(2,tile_size,2,dtype=np.intp)
+count=len(ids)
+coverage=rng.random(count*2,dtype=np.float32)[::2]
+rgba=rng.random((count,4))
+rgba[::31,3]=0
+alpha=rgba[:,3]
+rgba[:,:3]*=alpha[:,None]
+color=np.divide(rgba[:,:3],alpha[:,None],out=np.zeros_like(rgba[:,:3]),where=alpha[:,None]>0)
+document_alpha=rng.random(count,dtype=np.float32)
+ink=rng.random((count,10),dtype=np.float64)[:,4:7]
+overlay=rng.random((count,3),dtype=np.float32)
+normal_alpha=rng.random(count*2,dtype=np.float32)[::2]
+roughness=rng.random(count,dtype=np.float32)
+angle=-37.25
+drawn_normal=rotated_normal(ink,angle)*(1-normal_alpha[:,None])+overlay*normal_alpha[:,None]
+layer_opacity=.47
+inputs=[
+    (slice(0,3),rgba[:,:3],'normal',.53,None,None,None,True,False),
+    (4,roughness,'normal',.91,document_alpha,None,None,False,False),
+    (slice(5,8),ink,'normal',.33,None,overlay,normal_alpha,False,True),
+]
+written=np.zeros(tile_size,bool)
+written[::7]=True
+base=np.full(count,layer_opacity,np.float64)
+base*=alpha
+base*=coverage
+expected_flags=written.copy()
+expected_flags[ids[base>0]]=True
+expected=target.copy()
+for (column,_,_,opacity,source_alpha,*_),value in zip(inputs,(color,roughness,drawn_normal)):
+    weight=base*opacity
+    if source_alpha is not None:
+        weight*=source_alpha
+    if isinstance(column,slice):
+        weight=weight[:,None]
+    expected[ids,column]=target[ids,column]*(1-weight)+value*weight
+assert mix(target,written,ids,coverage,layer_opacity,alpha,True,inputs,rotation=angle)=={}
+np.testing.assert_array_equal(target,expected)
+np.testing.assert_array_equal(written,expected_flags)
+
+# Disabled channels can still mark visible decal cells for the UV guide.
+written.fill(False)
+mix(target,written,ids,coverage,layer_opacity,alpha,True,[])
+np.testing.assert_array_equal(np.flatnonzero(written),ids[base>0])
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+  if(result.stdout.trim()==='unbuilt')t.skip('build the native paint kernel for material layer parity checks');
   else assert.equal(result.stdout.trim(),'native');
 });
 

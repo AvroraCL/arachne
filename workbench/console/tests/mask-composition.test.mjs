@@ -193,10 +193,10 @@ print(json.dumps(dict(curves=curves,before=rounded(before),after=rounded(after))
 test('native anchor coverage and luminance use the composited stroke weight and straight linear color',t=>{
   const py=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from paint_kernel import material_stroke_samples_kernel
+from paint_kernel import material_layer_mix_kernel
 
-prepare=material_stroke_samples_kernel()
-if prepare is None:
+mix=material_layer_mix_kernel()
+if mix is None:
     print('unbuilt')
     raise SystemExit(0)
 rng=np.random.default_rng(47)
@@ -204,27 +204,50 @@ count=70811
 alpha=rng.random(count,dtype=np.float32)
 alpha[::17]=0
 indices=np.arange(2,count*2+2,2,dtype=np.int32)
-base_weight=rng.random(count)
+mask=rng.random(count)
+mask[::19]=0
+layer_opacity=.73
+channel_opacity=.61
+target=rng.random((count*2+4,14),dtype=np.float32)
 for channels in (1,3):
     premult=rng.random((count,channels),dtype=np.float32)*alpha[:,None]
-    np.divide(premult,alpha[:,None],out=(expected:=np.zeros_like(premult)),where=alpha[:,None]>0)
+    expected=np.divide(premult,alpha[:,None],out=np.zeros_like(premult),where=alpha[:,None]>0)
+    column=slice(0,3) if channels==3 else 4
+    weight=(layer_opacity*mask)*channel_opacity*alpha
+    ink=premult if channels==3 else premult[:,0]
+    inputs=[(column,ink,'normal',channel_opacity,alpha,None,None,True,False)]
+    flags=np.zeros(len(target),bool)
+    flags[indices[weight>0]]=True
+    edited=target.copy()
+    if channels==3:
+        edited[indices,column]=target[indices,column]*(1-weight[:,None])+expected*weight[:,None]
+    else:
+        edited[indices,column]=target[indices,column]*(1-weight)+expected[:,0]*weight
     references=((),) if channels==1 else ((),('coverage',),('luminance',),('coverage','luminance'))
     for requested in references:
-        weight=base_weight.copy()
-        straight,tiles=prepare(alpha,premult,weight,indices,count*2+4,requested)
-        np.testing.assert_array_equal(straight,expected)
-        np.testing.assert_array_equal(weight,base_weight*alpha)
-        assert tiles.keys()==set(requested)
-        for name,tile in tiles.items():
-            out=np.zeros(len(tile),np.float32)
-            out[indices]=weight if name=='coverage' else weight*(expected@[.2126,.7152,.0722])
-            np.testing.assert_array_equal(tile,out)
-    if channels==3:
-        invalid=indices.copy()
-        invalid[-1]=-1
-        weight=base_weight.copy()
-        assert prepare(alpha,premult,weight,invalid,count*2+4,('coverage',)) is None
-        np.testing.assert_array_equal(weight,base_weight)
+        for input_only in ((False,True) if requested else (False,)):
+            actual=target.copy()
+            written=np.zeros(len(actual),bool)
+            tiles=mix(actual,written,indices,mask,layer_opacity,None,False,inputs,
+                      strokes=True,input_only=input_only,requested=requested)
+            np.testing.assert_array_equal(actual,target if input_only else edited)
+            np.testing.assert_array_equal(written,np.zeros(len(target),bool) if input_only else flags)
+            assert tiles.keys()==set(requested)
+            for name,tile in tiles.items():
+                out=np.zeros(len(tile),np.float32)
+                out[indices]=weight if name=='coverage' else weight*(expected@[.2126,.7152,.0722])
+                np.testing.assert_array_equal(tile,out)
+    invalid=indices.copy()
+    invalid[-1]=-1
+    untouched=target.copy()
+    written=np.zeros(len(target),bool)
+    try:
+        mix(untouched,written,invalid,mask,layer_opacity,None,False,inputs,strokes=True)
+    except ValueError:
+        np.testing.assert_array_equal(untouched,target)
+        assert not written.any()
+    else:
+        raise AssertionError('invalid sparse index was accepted')
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
   if(py==='unbuilt')t.skip('build the native paint kernel for anchor sampling checks');

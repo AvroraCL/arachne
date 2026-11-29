@@ -17,8 +17,8 @@ from paint_surface import Surface, registered_surface
 from paint_kernel import (
     material_atlas_uvs_kernel, material_bake_output_kernel, material_document_sampler, material_finish_group_kernel, material_layer_uv_kernel,
     material_mask_stack_kernel,
-    material_mix_kernel, material_preview_kernel,
-    material_normal_uv_kernel, material_stroke_samples_kernel, read_registration_cache,
+    material_layer_mix_kernel, material_preview_kernel,
+    read_registration_cache,
 )
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
 from material_graph import MaterialGraph, MaterialImages, PreviewImages, decode_image
@@ -28,37 +28,6 @@ from image_documents import embedded_image_assets,document_pixels,document_pixel
 
 def color(text):
     return decode(np.array(list(bytes.fromhex(text[1:]))) / 255)
-
-
-def blend_channel(backdrop, paint, mode):
-    if mode == 'multiply':
-        return backdrop * paint
-    if mode == 'screen':
-        return backdrop + paint - backdrop * paint
-    if mode == 'overlay':
-        return np.where(backdrop <= .5, 2 * backdrop * paint, 1 - 2 * (1 - backdrop) * (1 - paint))
-    if mode == 'add':
-        return np.minimum(1, backdrop + paint)
-    if mode == 'subtract':
-        return np.maximum(0, backdrop - paint)
-    if mode == 'darken':
-        return np.minimum(backdrop, paint)
-    if mode == 'lighten':
-        return np.maximum(backdrop, paint)
-    if mode == 'difference':
-        return np.abs(backdrop - paint)
-    if mode == 'normalCombine':
-        # Whiteout blending preserves the tangent direction of either input
-        # when the other is flat.
-        base, detail = backdrop * 2 - 1, paint * 2 - 1
-        base_xy, detail_xy = base[..., :2], detail[..., :2]
-        base_xy = np.where(np.abs(base_xy) <= 1 / 255 + 1e-6, 0, base_xy)
-        detail_xy = np.where(np.abs(detail_xy) <= 1 / 255 + 1e-6, 0, detail_xy)
-        combined = np.concatenate((base_xy + detail_xy, base[..., 2:] * detail[..., 2:]), axis=-1)
-        length = np.linalg.norm(combined, axis=-1, keepdims=True)
-        return np.divide(combined, length, out=np.broadcast_to([0., 0., 1.], combined.shape).copy(),
-                         where=length > 1e-8) * .5 + .5
-    return paint
 
 
 def sample(field, u, v, kind, repeat=False):
@@ -174,21 +143,6 @@ def texture_coords(u, v, tiling):
             return mapped
     x, y = u-.5, v-.5
     return ((x*cos+y*sin)*repeat_x+.5+offsets[0],(-x*sin+y*cos)*repeat_y+.5+offsets[1])
-
-
-def rotated_normal(value, angle):
-    angle = math.radians(angle)
-    cos, sin = math.cos(angle), math.sin(angle)
-    native = material_normal_uv_kernel()
-    if native is not None:
-        mapped = native(value,cos,sin)
-        if mapped is not None:
-            return mapped
-    x, y = (value[:, :2] - .5).T
-    result = value.copy()
-    result[:, 0] = x*cos+y*sin+.5
-    result[:, 1] = -x*sin+y*cos+.5
-    return result
 
 
 def atlas_uv(ids, shape, *, centers=False):
@@ -431,8 +385,9 @@ def composite_layers(cfg, step, material_images, live_stride):
         cfg['_graphPaint'] = np.empty((len(valid),14),dtype=np.uint8)
     written = np.zeros(len(valid),dtype=bool)
     chunk = 32768 if graph.plan or fill_graphs or triplanar else 200000
-    mix = material_mix_kernel()
-    prepare_strokes = material_stroke_samples_kernel()
+    mix_layer = material_layer_mix_kernel()
+    if mix_layer is None:
+        raise RuntimeError('缺少材质图层合成的 Rust 内核，请重新构建工作台。')
     for start in range(0,len(valid),chunk):
         end = min(start+chunk,len(valid))
         base_values = base_material_values(dict(color='#000000',metallic=0,roughness=.5) if inspect else base,color)
@@ -489,17 +444,13 @@ def composite_layers(cfg, step, material_images, live_stride):
             if layer['id']==inspect:
                 result[selected,:3] = decode(coverage[:,None])
                 continue
-            weight = np.full(len(ids),layer['opacity'],dtype=float)
+            decal_alpha = None
             if image is not None:
                 sampled = sample(image,u,v,'decal')
-                alpha = sampled[:,3]
-                rgb = np.divide(sampled[:,:3],alpha[:,None],out=np.zeros_like(sampled[:,:3]),where=alpha[:,None]>0)
-                weight *= alpha
+                decal_alpha, rgb = sampled[:,3], sampled[:,:3]
             else:
                 rgb = color(layer['values']['color'])
-            weight *= coverage
-            if projected or image is not None or mask.generated and layer['kind']=='fill':
-                layer_writes[selected[weight>0]] = True
+            mark_coverage = bool(projected or image is not None or mask.generated and layer['kind']=='fill')
             material = fill_graphs.get(layer.get('materialId'))
             tiling=layer.get('tiling')
             graph_uv = None
@@ -523,63 +474,49 @@ def composite_layers(cfg, step, material_images, live_stride):
                             samples[key] = sample(texture,plane_u,1-plane_v,key,repeat=True)
                     return samples
                 plane_values,plane_alpha = projected_channels(surface,projection_data,ids,layer['fillProjection'],projected,read_plane)
+            inputs = []
+            requested = ()
+            rotation = tiling['rotation'] if tiling else 0
             for name,col in CHANNELS.items():
-                value = rgb if name=='color' else channel_value(name,layer['values'].get(name,DEFAULTS[name]),color)
                 if name not in opacity:
                     continue
-                channel_weight = weight * opacity[name]
+                alpha = overlay = overlay_alpha = None
+                normalize_ink = rotate = False
                 if strokes is not None:
                     if name not in strokes[1]:
                         continue
-                    requested = anchor_channels.get(layer['id'], ()) if name=='color' else ()
-                    if input_only and not requested:
+                    wants_anchor = anchor_channels.get(layer['id'], ()) if name=='color' else ()
+                    if input_only and not wants_anchor:
                         continue
-                    stroke_alpha,premult = (part[stroke_span] for part in strokes[1][name])
-                    sampled = prepare_strokes(stroke_alpha,premult,channel_weight,selected,end-start,requested) if prepare_strokes is not None else None
-                    if sampled is not None:
-                        value,tiles = sampled
-                    else:
-                        value = np.divide(premult,stroke_alpha[:,None],out=np.zeros_like(premult),where=stroke_alpha[:,None]>0)
-                        channel_weight *= stroke_alpha
-                        tiles = {}
-                        for channel in requested:
-                            tile = np.zeros(end-start, dtype=np.float32)
-                            tile[selected] = channel_weight if channel=='coverage' else channel_weight*(value @ [0.2126,0.7152,0.0722])
-                            tiles[channel] = tile
-                    for channel,tile in tiles.items():
-                        anchor_tiles[layer['id'],channel] = tile
-                    if name not in RGB:
-                        value = value[:,0]
-                    if input_only:
-                        continue
-                    layer_writes[selected[channel_weight>0]] = True
+                    alpha,premult = (part[stroke_span] for part in strokes[1][name])
+                    value = premult if name in RGB else premult[:,0]
+                    normalize_ink = True
+                    if wants_anchor:
+                        requested = wants_anchor
                 elif material_values is not None or projected and name in projected:
                     value = plane_values[name] if projected else material_values[:,col]
-                    if projected and name in plane_alpha:
-                        channel_weight *= plane_alpha[name]
-                    if not projected and name=='normal' and tiling and tiling['rotation']:
-                        value = rotated_normal(value, tiling['rotation'])
-                    overlay=maps.get(name) if material else None
-                    if isinstance(overlay,dict):
-                        drawing,alpha=sample_document(overlay['document'],u,v,name,linear=overlay['colorSpace']=='linear')
-                        alpha=alpha[:,None] if name in RGB else alpha
-                        value=value*(1-alpha)+drawing*alpha
-                elif name in maps:
-                    texture=maps[name]
+                    alpha = plane_alpha.get(name) if projected else None
+                    rotate = not projected and name=='normal' and bool(rotation)
+                    texture = maps.get(name) if material else None
                     if isinstance(texture,dict):
-                        value,document_alpha=sample_document(texture['document'],map_u,map_v,name,repeat=tiling is not None,linear=texture['colorSpace']=='linear')
-                        channel_weight*=document_alpha
-                    else:value = sample(texture,map_u,map_v,name,repeat=tiling is not None)
-                    if name=='normal' and tiling and tiling['rotation']:
-                        value = rotated_normal(value, tiling['rotation'])
+                        overlay,overlay_alpha = sample_document(texture['document'],u,v,name,linear=texture['colorSpace']=='linear')
+                elif name in maps:
+                    texture = maps[name]
+                    if isinstance(texture,dict):
+                        value,alpha = sample_document(texture['document'],map_u,map_v,name,repeat=tiling is not None,linear=texture['colorSpace']=='linear')
+                    else:
+                        value = sample(texture,map_u,map_v,name,repeat=tiling is not None)
+                    # Preserve rotation on textured channels outside the projected set.
+                    rotate = name=='normal' and bool(rotation)
+                else:
+                    value = rgb if name=='color' else channel_value(name,layer['values'].get(name,DEFAULTS[name]),color)
+                    normalize_ink = image is not None and name=='color'
                 blend = layer.get('blend','normal') if name=='color' else layer.get('channelBlend',{}).get(name,'normal')
-                if mix is not None and mix(result,selected,channel_weight,col,value,blend):
-                    continue
-                backdrop = result[selected,col]
-                if blend!='normal':
-                    value = blend_channel(backdrop,value,blend)
-                alpha = channel_weight[:,None] if name in RGB else channel_weight
-                result[selected,col] = backdrop*(1-alpha)+value*alpha
+                inputs.append((col,value,blend,opacity[name],alpha,overlay,overlay_alpha,normalize_ink,rotate))
+            tiles = mix_layer(result,layer_writes,selected,coverage,layer['opacity'],decal_alpha,mark_coverage,inputs,
+                              strokes=strokes is not None,input_only=input_only,rotation=rotation,requested=requested)
+            for channel,tile in tiles.items():
+                anchor_tiles[layer['id'],channel] = tile
         if stack:
             finish_layer_groups(stack, 0, result, chunk_written, *scope_args)
         if inspected_folder is not None:

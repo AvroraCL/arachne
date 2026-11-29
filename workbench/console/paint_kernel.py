@@ -810,47 +810,80 @@ def blend_rgb_kernel():
 
 
 @lru_cache(maxsize=1)
-def material_mix_kernel():
-    from ctypes import POINTER, byref, c_bool, c_float, c_size_t, c_uint8, c_void_p
+def material_layer_mix_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_uint8, c_void_p
     import numpy as np
 
-    solve = getattr(native_paint_library(), 'arachne_material_mix_v1', None)
+    solve = getattr(native_paint_library(), 'arachne_mix_material_layer_v1', None)
     if solve is None:
         return None
+    Samples = graph_samples_type()
+
+    class Channel(Structure):
+        _fields_ = [('ink',Samples),('alpha',Samples),('overlay',Samples),('overlay_alpha',Samples),
+                    ('column',c_size_t),('components',c_size_t),('opacity',c_double),('mode',c_uint8),
+                    ('normalize_ink',c_bool),('rotate',c_bool),('weak_overlay',c_bool),('complement',c_float)]
+
+    class Layer(Structure):
+        _fields_ = [('mask',Samples),('decal_alpha',Samples),('opacity',c_double),('cos',c_double),('sin',c_double),
+                    ('mark_coverage',c_bool),('strokes',c_bool),('input_only',c_bool)]
+
+    class Anchors(Structure):
+        _fields_ = [('coverage',c_void_p),('luminance',c_void_p)]
+
     target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
-    weights = np.ctypeslib.ndpointer(dtype=np.float64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
-    solve.argtypes = [target,c_size_t,indices,weights,c_size_t,c_size_t,c_size_t,
-                      c_void_p,c_bool,c_bool,c_uint8,POINTER(c_float)]
-    solve.restype = None
+    flags = np.ctypeslib.ndpointer(dtype=np.bool_,ndim=1,flags=('C_CONTIGUOUS','WRITEABLE'))
+    ids_type = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    solve.argtypes = [target,flags,c_size_t,ids_type,c_size_t,POINTER(Layer),POINTER(Channel),c_size_t,POINTER(Anchors)]
+    solve.restype = c_bool
     modes = {name:BLEND_MODE_CODES[name] for name in
              ('normal','multiply','screen','overlay','subtract','darken','lighten','difference')}
     modes.update(add=BLEND_MODE_CODES['linearDodge'],normalCombine=20)
 
-    def mix(result,ids,weight,column,value,mode):
-        operation = modes.get(mode)
-        if (operation is None or result.dtype!=np.float32 or result.shape[1:]!=(14,) or
-                not result.flags.carray or weight.dtype!=np.float64 or weight.shape!=(len(ids),)):
-            return False
-        first,components = (column.start,column.stop-column.start) if isinstance(column,slice) else (column,1)
-        if not (0<=first<=14-components and components in (1,3)) or operation==20 and components!=3:
-            return False
-        # A material slider is a Python scalar. Against a f32 layer NumPy
-        # uses f32 for the blend, but the final double-weighted mix is f64.
-        weak = type(value) in (float,int)
-        dtype = (np.float32 if operation!=0 else np.float64) if weak else None
-        complement = c_float(1-value) if weak and components==1 and mode=='overlay' else None
-        value = np.asarray(value,dtype=dtype)
-        constant = value.shape==(() if components==1 else (3,))
-        if ((not constant and value.shape!=((len(ids),) if components==1 else (len(ids),3)))
-                or value.dtype not in (np.float32,np.float64)):
-            return False
-        value = np.require(value,requirements=('C','A'))
+    def mix(result,written,ids,coverage,opacity,decal_alpha,mark_coverage,inputs,*,
+            strokes=False,input_only=False,rotation=0,requested=()):
+        if result.shape!=(len(written),14):
+            raise ValueError('Invalid material layer destination')
         ids = np.require(ids,np.intp,('C','A'))
-        weight = np.require(weight,requirements=('C','A'))
-        solve(result,len(result),ids,weight,len(ids),first,components,value.ctypes.data,
-              value.dtype==np.float64,constant,operation,None if complement is None else byref(complement))
-        return True
+        count = len(ids)
+        buffers = []
+
+        def samples(value,components=1,dtype=None):
+            if value is None:
+                return Samples()
+            array = np.require(value,dtype,('A',))
+            constant = () if components==1 else (components,)
+            rows = (count,) if components==1 else (count,components)
+            if array.shape not in (constant,rows) or array.dtype not in (np.float32,np.float64):
+                raise ValueError(f'Invalid material layer samples: {array.shape}, {array.dtype}')
+            buffers.append(array)
+            row_stride = 0 if array.shape==constant else array.strides[0]
+            channel_stride = array.strides[-1] if components>1 else 0
+            return Samples(array.ctypes.data,row_stride,channel_stride,array.itemsize==8)
+
+        angle = math.radians(rotation)
+        layer = Layer(samples(coverage),samples(decal_alpha),opacity,math.cos(angle),math.sin(angle),
+                      mark_coverage,strokes,input_only)
+        channels = []
+        for column,value,blend,amount,alpha,overlay,overlay_alpha,normalize_ink,rotate in inputs:
+            first,components = (column.start,column.stop-column.start) if isinstance(column,slice) else (column,1)
+            mode = modes[blend]
+            if components not in (1,3) or not 0<=first<=14-components or mode==20 and components!=3:
+                raise ValueError('Invalid material layer channel')
+            # A scalar slider uses float32 inside blend modes and float64 in the final mix.
+            weak = type(value) in (float,int)
+            dtype = (np.float32 if mode else np.float64) if weak else None
+            weak_overlay = weak and components==1 and blend=='overlay'
+            channels.append(Channel(samples(value,components,dtype),samples(alpha),
+                                    samples(overlay,components,np.float32),samples(overlay_alpha,dtype=np.float32),
+                                    first,components,amount,mode,normalize_ink,rotate,
+                                    weak_overlay,1-value if weak_overlay else 0))
+        descriptors = (Channel*len(channels))(*channels)
+        tiles = {name:np.zeros(len(result),np.float32) for name in requested}
+        anchors = Anchors(*(tiles[name].ctypes.data if name in tiles else None for name in ('coverage','luminance')))
+        if not solve(result,written,len(result),ids,count,byref(layer),descriptors,len(channels),byref(anchors)):
+            raise ValueError('Invalid material layer coordinates')
+        return tiles
 
     return mix
 
@@ -878,37 +911,6 @@ def material_finish_group_kernel():
         return True
 
     return finish
-
-
-@lru_cache(maxsize=1)
-def material_stroke_samples_kernel():
-    from ctypes import c_bool, c_size_t, c_void_p
-    import numpy as np
-
-    solve = getattr(native_paint_library(),'arachne_prepare_material_strokes_v1',None)
-    if solve is None:
-        return None
-    solve.argtypes = [c_void_p,c_void_p,c_void_p,c_size_t,c_size_t,c_void_p,c_void_p,c_size_t,c_void_p,c_void_p]
-    solve.restype = c_bool
-
-    def prepare(alpha,premult,weight,selection,tile_size,channels):
-        count = len(alpha)
-        if (alpha.dtype!=np.float32 or alpha.shape!=(count,) or not alpha.flags.carray
-                or premult.dtype!=np.float32 or premult.shape not in ((count,1),(count,3)) or not premult.flags.carray
-                or weight.dtype!=np.float64 or weight.shape!=(count,) or not weight.flags.carray):
-            return None
-        if channels and (premult.shape[1]!=3 or selection.shape!=(count,) or selection.dtype not in (np.int32,np.int64)):
-            return None
-        samples = np.empty_like(premult)
-        tiles = {name:np.zeros(tile_size,np.float32) for name in channels}
-        selection = np.require(selection,np.intp,('C','A')) if tiles else None
-        def pointer(name):
-            return tiles[name].ctypes.data if name in tiles else None
-        if solve(alpha.ctypes.data,premult.ctypes.data,weight.ctypes.data,count,premult.shape[1],samples.ctypes.data,
-                 None if selection is None else selection.ctypes.data,tile_size,pointer('coverage'),pointer('luminance')):
-            return samples,tiles
-
-    return prepare
 
 
 @lru_cache(maxsize=1)
@@ -4017,7 +4019,7 @@ def require_native_paint():
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
-        transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_finish_group_kernel,
+        transfer_rgb_kernel, adjustment_layer_kernel, material_layer_mix_kernel, material_finish_group_kernel,
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
@@ -4037,7 +4039,7 @@ def require_native_paint():
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
-        spatial_coverage_kernel, material_stroke_samples_kernel,
+        spatial_coverage_kernel,
         uv_selection_raster_kernel, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
         alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,

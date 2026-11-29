@@ -2,6 +2,8 @@
 
 use crate::color_pixels::{srgb_byte, BUCKETS};
 use crate::composite::{select_channel_blend, NORMAL};
+use crate::material_ramp::GraphSamples;
+use crate::transfer::linear_luminance64;
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -30,82 +32,6 @@ macro_rules! normals {
 }
 normals!(combine_normal32, normal32, f32);
 normals!(combine_normal64, normal64, f64);
-
-fn blend_ink<const CHANNELS: usize>(
-    target: &mut [[f32; WIDTH]], ids: &[isize], weights: &[f64], column: usize,
-    color: impl Fn(usize, &[f32]) -> [f64; CHANNELS],
-) {
-    for (i, (&id, &weight)) in ids.iter().zip(weights).enumerate() {
-        let back = &mut target[id as usize][column..column + CHANNELS];
-        let ink = color(i, back);
-        for (back, ink) in back.iter_mut().zip(ink) {
-            *back = (f64::from(*back) * (1.0 - weight) + ink * weight) as f32;
-        }
-    }
-}
-
-/// Blend one material channel into the interleaved destination.
-/// # Safety
-/// Target has target_len independent writable 14-channel pixels. Inputs
-/// do not alias target. IDs and weights have count elements and IDs are
-/// in bounds. Value contains one or count samples of 1 or 3 components
-/// at the declared precision. Column plus components is at most 14.
-/// A non-null weak_overlay contains the pre-rounded scalar complement
-/// for a constant f32 overlay channel.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_material_mix_v1(
-    target: *mut [f32; WIDTH], target_len: usize, ids: *const isize, weights: *const f64,
-    count: usize, column: usize, components: usize, value: *const std::ffi::c_void,
-    float64: bool, constant: bool, mode: u8, weak_overlay: *const f32,
-) {
-    let (target, ids, weights) = unsafe {
-        (from_raw_parts_mut(target, target_len), from_raw_parts(ids, count),
-         from_raw_parts(weights, count))
-    };
-    let samples = if constant { 1 } else { count };
-    let at = |index| if constant { 0 } else { index };
-    if let Some(&inverse) = unsafe { weak_overlay.as_ref() } {
-        let ink = unsafe { *value.cast::<f32>() };
-        blend_ink(target, ids, weights, column, |_, back| {
-            let back = back[0];
-            let color = if back <= 0.5 { 2.0 * back * ink } else { 1.0 - 2.0 * (1.0 - back) * inverse };
-            [f64::from(color)]
-        });
-        return;
-    }
-    macro_rules! mix {
-        ($ty:ty,$blend:ident,$normal:ident) => {{
-            if mode == NORMAL_COMBINE {
-                let ink = unsafe { from_raw_parts(value.cast::<[$ty; 3]>(), samples) };
-                blend_ink(target, ids, weights, column, |i, back| {
-                    $normal([back[0],back[1],back[2]], ink[at(i)])
-                });
-            } else {
-                match components {
-                    1 => {
-                        let ink = unsafe { from_raw_parts(value.cast::<$ty>(), samples) };
-                        blend_ink(target, ids, weights, column, |i, back| {
-                            [f64::from($blend(<$ty>::from(back[0]), ink[at(i)]))]
-                        });
-                    }
-                    3 => {
-                        let ink = unsafe { from_raw_parts(value.cast::<[$ty; 3]>(), samples) };
-                        blend_ink::<3>(target, ids, weights, column, |i, back| {
-                            std::array::from_fn(|c| f64::from($blend(<$ty>::from(back[c]), ink[at(i)][c])))
-                        });
-                    }
-                    _ => unreachable!(),
-                }
-            }
-        }};
-    }
-    let (blend32, blend64) = select_channel_blend(if mode == NORMAL_COMBINE { NORMAL } else { mode });
-    if float64 {
-        mix!(f64,blend64,combine_normal64);
-    } else {
-        mix!(f32,blend32,combine_normal32);
-    }
-}
 
 fn finish_group<A: Copy>(
     pixels: &mut [[f32; WIDTH]], backdrop: &[[f32; WIDTH]], coverage: &[A],
@@ -271,4 +197,230 @@ pub unsafe extern "C" fn arachne_finish_material_preview_v1(
         let pixels = unsafe { from_raw_parts_mut(pixels.cast::<[u8; 15]>(), count) };
         finish_live(pixels, width, height, protected, conflict, written, eligible);
     }
+}
+
+#[repr(C)]
+pub struct MaterialChannel {
+    ink: GraphSamples,
+    alpha: GraphSamples,
+    overlay: GraphSamples,
+    overlay_alpha: GraphSamples,
+    column: usize,
+    components: usize,
+    opacity: f64,
+    mode: u8,
+    normalize_ink: bool,
+    rotate: bool,
+    weak_overlay: bool,
+    complement: f32,
+}
+
+#[repr(C)]
+pub struct MaterialLayer {
+    mask: GraphSamples,
+    decal_alpha: GraphSamples,
+    opacity: f64,
+    cos: f64,
+    sin: f64,
+    mark_coverage: bool,
+    strokes: bool,
+    input_only: bool,
+}
+
+#[repr(C)]
+pub struct AnchorTiles {
+    coverage: *mut f32,
+    luminance: *mut f32,
+}
+
+macro_rules! prepare_ink {
+    ($channel:expr, $ty:ty, $row:expr, $components:expr, $divisor:expr, $rotation:expr) => {{
+        let field = &$channel.ink;
+        let mut ink =
+            std::array::from_fn::<_, $components, _>(|i| unsafe { field.sample::<$ty>($row, i) });
+        if $channel.normalize_ink {
+            let alpha = $divisor as $ty;
+            ink = if alpha > 0.0 {
+                ink.map(|component| component / alpha)
+            } else {
+                [0.0; $components]
+            };
+        }
+        if $channel.rotate && $components == 3 {
+            let (cos, sin) = ($rotation.cos as $ty, $rotation.sin as $ty);
+            let (x, y) = (ink[0] - 0.5, ink[1] - 0.5);
+            ink[0] = x * cos + y * sin + 0.5;
+            ink[1] = -x * sin + y * cos + 0.5;
+        }
+        if !$channel.overlay.samples.is_null() {
+            let alpha = unsafe { $channel.overlay_alpha.sample::<f32>($row, 0) };
+            for (component, ink) in ink.iter_mut().enumerate() {
+                let drawing = unsafe { $channel.overlay.sample::<f32>($row, component) };
+                *ink = *ink * ((1.0 - alpha) as $ty) + (drawing * alpha) as $ty;
+            }
+        }
+        ink
+    }};
+}
+
+fn write_channel<const C: usize, const WIDE: bool>(
+    target: &mut [[f32; WIDTH]],
+    written: &mut [u8],
+    ids: &[isize],
+    weights: &[f64],
+    row_start: usize,
+    layer: &MaterialLayer,
+    channel: &MaterialChannel,
+    anchors: &AnchorTiles,
+) {
+    let (blend32, blend64) = select_channel_blend(if channel.mode == NORMAL_COMBINE {
+        NORMAL
+    } else {
+        channel.mode
+    });
+    let has_alpha = !channel.alpha.samples.is_null();
+    let anchor_color = C == 3 && channel.column == 0 && layer.strokes;
+    for (i, (&id, &coverage)) in ids.iter().zip(weights).enumerate() {
+        let row = row_start + i;
+        let id = id as usize;
+        let alpha = if has_alpha {
+            unsafe { channel.alpha.scalar_f64(row) }
+        } else {
+            1.0
+        };
+        let weight = coverage * channel.opacity;
+        let weight = if has_alpha { weight * alpha } else { weight };
+        let divisor = if channel.normalize_ink && channel.column == 0 && !layer.strokes {
+            unsafe { layer.decal_alpha.scalar_f64(row) }
+        } else {
+            alpha
+        };
+        let backdrop = &mut target[id][channel.column..channel.column + C];
+        let ink = if WIDE {
+            let ink = prepare_ink!(channel, f64, row, C, divisor, layer);
+            blend_prepared(ink, backdrop, channel, blend64, combine_normal64)
+        } else {
+            let ink = prepare_ink!(channel, f32, row, C, divisor, layer);
+            if anchor_color {
+                if !anchors.coverage.is_null() {
+                    unsafe {
+                        *anchors.coverage.add(id) = weight as f32;
+                    }
+                }
+                if !anchors.luminance.is_null() {
+                    let color = [ink[0], ink[1], ink[2]].map(f64::from);
+                    unsafe {
+                        *anchors.luminance.add(id) = (weight * linear_luminance64(color)) as f32;
+                    }
+                }
+            }
+            if layer.input_only {
+                continue;
+            }
+            if channel.weak_overlay {
+                let back = backdrop[0];
+                let adjusted = if back <= 0.5 {
+                    2.0 * back * ink[0]
+                } else {
+                    1.0 - 2.0 * (1.0 - back) * channel.complement
+                };
+                std::array::from_fn(|_| f64::from(adjusted))
+            } else {
+                blend_prepared(ink, backdrop, channel, blend32, combine_normal32)
+            }
+        };
+        if layer.input_only {
+            continue;
+        }
+        if layer.strokes && weight > 0.0 {
+            written[id] = 1;
+        }
+        for (back, ink) in backdrop.iter_mut().zip(ink) {
+            *back = (f64::from(*back) * (1.0 - weight) + ink * weight) as f32;
+        }
+    }
+}
+
+fn blend_prepared<T: Copy + From<f32> + Into<f64>, const C: usize>(
+    ink: [T; C],
+    backdrop: &[f32],
+    channel: &MaterialChannel,
+    blend: impl Fn(T, T) -> T,
+    normal: impl Fn([f32; 3], [T; 3]) -> [f64; 3],
+) -> [f64; C] {
+    if channel.mode == NORMAL_COMBINE {
+        let value = normal(
+            [backdrop[0], backdrop[1], backdrop[2]],
+            [ink[0], ink[1], ink[2]],
+        );
+        std::array::from_fn(|c| value[c])
+    } else {
+        std::array::from_fn(|c| blend(T::from(backdrop[c]), ink[c]).into())
+    }
+}
+
+/// Blend all enabled channels of one prepared layer and publish its anchor tiles.
+///
+/// # Safety
+/// Target and flags contain target_len elements. Every ID is in this range.
+/// The enabled input descriptors are strided, aligned f32/f64 samples with
+/// count rows or a broadcast row. Channel columns are part of the 14-channel
+/// layout. A stroke has f32 ink and alpha. A decal uses f64 premultiplied color.
+/// Optional anchors have target_len writable entries and all mutable buffers
+/// are disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_mix_material_layer_v1(
+    target: *mut [f32; WIDTH],
+    written: *mut u8,
+    target_len: usize,
+    ids: *const isize,
+    count: usize,
+    layer: &MaterialLayer,
+    channels: *const MaterialChannel,
+    channel_count: usize,
+    anchors: &AnchorTiles,
+) -> bool {
+    let ids = unsafe { from_raw_parts(ids, count) };
+    if ids.iter().any(|&id| id as usize >= target_len) {
+        return false;
+    }
+    let target = unsafe { from_raw_parts_mut(target, target_len) };
+    let written = unsafe { from_raw_parts_mut(written, target_len) };
+    let channels = unsafe { from_raw_parts(channels, channel_count) };
+    // Keep the destination and common opacity weights hot across channel passes.
+    const BLOCK: usize = 2048;
+    let mut weights = [0.0; BLOCK];
+    for (block, ids) in ids.chunks(BLOCK).enumerate() {
+        let start = block * BLOCK;
+        let weights = &mut weights[..ids.len()];
+        for (i, (weight, &id)) in weights.iter_mut().zip(ids).enumerate() {
+            let row = start + i;
+            *weight = layer.opacity;
+            if !layer.decal_alpha.samples.is_null() {
+                *weight *= unsafe { layer.decal_alpha.scalar_f64(row) };
+            }
+            *weight *= unsafe { layer.mask.scalar_f64(row) };
+            if layer.mark_coverage && *weight > 0.0 {
+                written[id as usize] = 1;
+            }
+        }
+        for channel in channels {
+            match (channel.components, channel.ink.kind) {
+                (1, 0) => write_channel::<1, false>(
+                    target, written, ids, weights, start, layer, channel, anchors,
+                ),
+                (1, 1) => write_channel::<1, true>(
+                    target, written, ids, weights, start, layer, channel, anchors,
+                ),
+                (3, 0) => write_channel::<3, false>(
+                    target, written, ids, weights, start, layer, channel, anchors,
+                ),
+                (3, 1) => write_channel::<3, true>(
+                    target, written, ids, weights, start, layer, channel, anchors,
+                ),
+                _ => return false,
+            }
+        }
+    }
+    true
 }

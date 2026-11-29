@@ -115,7 +115,10 @@ test('Rust layer UVs preserve atlas conventions, mirrored decals and rotated tan
 from unittest.mock import patch
 import numpy as np
 from paint_kernel import material_atlas_uvs_kernel,material_layer_uv_kernel,material_normal_uv_kernel
-from paint_worker import atlas_uv,coordinates,texture_coords,rotated_normal
+from paint_worker import atlas_uv,coordinates,texture_coords
+import sys
+sys.path.insert(0,'tests')
+from material_kernel_reference import rotated_normal
 
 if any(kernel() is None for kernel in (material_atlas_uvs_kernel,material_layer_uv_kernel,material_normal_uv_kernel)):
     print('unbuilt')
@@ -140,7 +143,7 @@ for dtype in (np.float32,np.float64):
         with patch('paint_worker.material_layer_uv_kernel',return_value=None):
             expected_decal=coordinates(u,v,decal,(43,71))
             expected_tiling=texture_coords(u,v,tiling)
-        with patch('paint_worker.material_normal_uv_kernel',return_value=None):
+        with patch('material_kernel_reference.material_normal_uv_kernel',return_value=None):
             expected_normal=rotated_normal(normal,angle)
         np.testing.assert_array_equal(coordinates(u,v,decal,(43,71)),expected_decal)
         np.testing.assert_array_equal(texture_coords(u,v,tiling),expected_tiling)
