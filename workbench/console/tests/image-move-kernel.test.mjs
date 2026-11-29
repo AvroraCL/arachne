@@ -121,3 +121,26 @@ test('Rust brush image strips preserve source alpha, luminance rounding and sele
   assert.equal(instance.exports.memory.buffer.byteLength,memory,'scratch size is independent of source size');
   assert.deepEqual(decoded,expected,'subsequent calls do not overwrite decoded samples');
 });
+
+test('Rust brush tile decode keeps cropped working-space colors and hidden RGB exact',async()=>{
+  const {instance}=await WebAssembly.instantiate(await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url)));
+  const {decodeBrushTile}=bindMoveKernel(instance.exports);
+  const stride=623,rows=149,rgba=pixels(stride*rows,1049);
+  const tile=(x,y,width,height,transfer)=>{
+    const reference=new Float32Array(width*height*4);
+    for(let row=0;row<height;row++)for(let col=0;col<width;col++){
+      const src=4*((y+row)*stride+x+col),dst=4*(row*width+col),a=rgba[src+3]/255;
+      for(let channel=0;channel<3;channel++)reference[dst+channel]=transfer.linear[rgba[src+channel]]*a;
+      reference[dst+3]=a;
+    }
+    const actual=decodeBrushTile(rgba,stride,x,y,width,height,transfer);
+    assert.deepEqual(actual,reference);
+    return {actual,reference};
+  };
+  const {actual,reference}=tile(stride-512,rows-85,512,85,curve('srgb'));
+  const memory=instance.exports.memory.buffer.byteLength;
+  tile(0,0,stride,19,curve('linear'));
+  tile(53,13,512,128,curve('srgb'));
+  assert.equal(instance.exports.memory.buffer.byteLength,memory,'strip arena does not grow with tile height');
+  assert.deepEqual(actual,reference,'later tiles do not overwrite pixels already held by the brush');
+});

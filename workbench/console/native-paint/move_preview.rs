@@ -20,6 +20,27 @@ fn linear_rgb(pixel: u32, shift: u32, transfer: &[f32; 256]) -> f64 {
     f64::from(transfer[((pixel >> shift) as u8) as usize])
 }
 
+/// Decode the saved RGBA bytes into the browser brush's premultiplied plane.
+/// Preserve the f64 alpha multiplication of the JavaScript canvas preview.
+///
+/// # Safety
+/// Input and output are aligned, disjoint and hold count pixels each.
+#[no_mangle]
+pub unsafe extern "C" fn decode_brush_tile_rgba(
+    pixels: *const u32, count: usize, transfer: &[f32; 256], output: *mut [f32; 4],
+) {
+    let (pixels, output) = unsafe { (from_raw_parts(pixels, count), from_raw_parts_mut(output, count)) };
+    for (&pixel, dest) in pixels.iter().zip(output) {
+        let a = coverage(pixel);
+        *dest = [
+            (linear_rgb(pixel, 0, transfer) * a) as f32,
+            (linear_rgb(pixel, 8, transfer) * a) as f32,
+            (linear_rgb(pixel, 16, transfer) * a) as f32,
+            a as f32,
+        ];
+    }
+}
+
 fn clamped_byte(value: f64) -> u8 {
     let integer = value as u8;
     let fraction = value - f64::from(integer);

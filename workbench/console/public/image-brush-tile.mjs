@@ -1,5 +1,5 @@
 import {decodeComponent,encodeComponent} from './image-display-rgb.mjs';
-import {compositeBrushTile,decodeBrushImage,prepareMoveKernel} from './image-move-kernel.mjs';
+import {compositeBrushTile,decodeBrushImage,decodeBrushTile,prepareMoveKernel} from './image-move-kernel.mjs';
 
 // Only the pixels below the brush are mutable here. The compositor supplies the
 // saved layer, its mask and the composites on either side in linear premultiplied RGBA.
@@ -38,6 +38,21 @@ function sampleTip(tip,x,y){
     }
   }
   return sum;
+}
+
+function savedBrushTile(pixels,x,y,transfer){
+  const native=decodeBrushTile(pixels,grid,x,y,side,side,transfer);
+  if(native)return native;
+  const active=new Float32Array(area*4),curve=transfer.linear;
+  for(let row=0;row<side;row++){
+    let src=((y+row)*grid+x)*4,dst=row*side*4;
+    for(let col=0;col<side;col++,src+=4,dst+=4){
+      const alpha=pixels[src+3]/255;
+      for(let c=0;c<3;c++)active[dst+c]=curve[pixels[src+c]]*alpha;
+      active[dst+3]=alpha;
+    }
+  }
+  return active;
 }
 
 function dabPoints(stroke,visit){
@@ -260,16 +275,7 @@ export function createBrushTiles(read){
       return;
     }
     if(flat?.revision===state.revision){
-      const active=new Float32Array(area*4),curve=colorCurve(state.space).linear;
-      for(let row=0;row<side;row++){
-        let src=((y+row)*grid+x)*4,dst=row*side*4;
-        for(let col=0;col<side;col++,src+=4,dst+=4){
-          const alpha=flat.frame.pixels[src+3]/255;
-          for(let c=0;c<3;c++)active[dst+c]=curve[flat.frame.pixels[src+c]]*alpha;
-          active[dst+3]=alpha;
-        }
-      }
-      const candidate={key,x,y,active};
+      const candidate={key,x,y,active:savedBrushTile(flat.frame.pixels,x,y,colorCurve(state.space))};
       if(flat.edits.every(edit=>renderBrushTile(candidate,[edit],state,images,true,true))){
         previous=tile?.key===identity?tile:null;tile=candidate;return;
       }

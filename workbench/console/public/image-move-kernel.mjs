@@ -27,7 +27,8 @@ function copyTexturePatch(target,texture,x,y,width,height){
 }
 
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,pack_live_textures,
-  compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask}){
+  compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
+  decode_brush_tile_rgba}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
   let previousTransfer;
   function scratch(end){
@@ -178,6 +179,20 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return visible;
   }
+  function decodeBrushTile(pixels,stride,x,y,width,height,transfer){
+    if(!decode_brush_tile_rgba)return;
+    const output=new Float32Array(width*height*4);
+    const rows=Math.min(32,height),count=width*rows,decodedAt=spriteAt+count*4;
+    const bytes=buffer(decodedAt+count*16,transfer);
+    const decoded=new Float32Array(memory.buffer,decodedAt,count*4);
+    for(let row=0;row<height;row+=rows){
+      const validRows=Math.min(rows,height-row),length=validRows*width;
+      copyPixels(bytes,spriteAt,pixels,stride,x,y+row,width,validRows);
+      decode_brush_tile_rgba(spriteAt,length,linear,decodedAt);
+      output.set(decoded.subarray(0,length*4),row*width*4);
+    }
+    return output;
+  }
   function brush(tile,edits,state,box,output,images,referenceWeights,inks,transfer,maskEdit,feather,half,edge,commit){
     if(!compose_brush_tile)return;
     const [x,y,w,h]=box,[left,top,right,bottom]=output;
@@ -273,7 +288,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return true;
   }
-  return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask};
+  return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile};
 }
 
 let loading,composite;
@@ -294,3 +309,4 @@ export function packLiveTextures(...inputs){return composite?.liveTextures(...in
 export function compositeBrushTile(...inputs){return composite?.brush(...inputs);}
 export function decodeBrushImage(...inputs){return composite?.decodeBrushImage(...inputs);}
 export function selectionBrushMask(...inputs){return composite?.selectionBrushMask(...inputs);}
+export function decodeBrushTile(...inputs){return composite?.decodeBrushTile(...inputs);}
