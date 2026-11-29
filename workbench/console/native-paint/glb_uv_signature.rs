@@ -1,0 +1,164 @@
+//! Verify a registered GLB without expanding geometry into worker arrays.
+
+use crate::glb_binary::{split_glb, AccessorDirectory, Component, Rows, ACCESSOR_RANGE};
+use crate::glb_scene::ScenePlan;
+use serde::{de::IgnoredAny, Deserialize, Deserializer};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::path::Path;
+
+#[derive(Deserialize)]
+struct Document {
+    #[serde(flatten)]
+    directory: AccessorDirectory,
+    buffers: Vec<Buffer>,
+    #[serde(default)]
+    images: Vec<Image>,
+    #[serde(default)]
+    materials: Vec<Material>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Buffer {
+    byte_length: usize,
+    #[serde(default, deserialize_with = "present")]
+    uri: bool,
+}
+
+#[derive(Deserialize)]
+struct Image {
+    #[serde(default, deserialize_with = "present")]
+    uri: bool,
+}
+
+fn present<'de, D: Deserializer<'de>>(input: D) -> Result<bool, D::Error> {
+    IgnoredAny::deserialize(input).map(|_| true)
+}
+
+#[derive(Deserialize)]
+struct Material {
+    name: Option<String>,
+    extras: Option<Extras>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Extras {
+    source_material: Option<String>,
+}
+
+fn label(slot: Option<&Material>) -> &str {
+    slot.and_then(|slot| slot.extras.as_ref().and_then(|extra| extra.source_material.as_deref())
+        .filter(|name| !name.is_empty()).or(slot.name.as_deref())).unwrap_or("(none)")
+}
+
+fn uv_signature(glb: &[u8], material: Option<&str>) -> Result<(String, bool), &'static str> {
+    let (metadata, binary) = split_glb(glb).map_err(|_| "登记模型不是有效的 GLB 2.0")?;
+    let document: Document = serde_json::from_slice(metadata).map_err(|_| "GLB 场景数据无效")?;
+    if !matches!(document.buffers.as_slice(), [buffer] if !buffer.uri &&
+        (binary.len().saturating_sub(3)..=binary.len()).contains(&buffer.byte_length)) ||
+        document.images.iter().any(|image| image.uri)
+    {
+        return Err("请使用不依赖外部文件的登记 GLB");
+    }
+    let plan = ScenePlan::parse(metadata, false)?;
+    let read = |id: usize, kind: &str, columns: usize| {
+        let entry = document.directory.accessors.get(id).ok_or(ACCESSOR_RANGE)?;
+        if entry.kind != kind {
+            return Err("GLB 顶点数据格式无效或使用了稀疏访问器");
+        }
+        Rows::read(binary, &document.directory, entry, columns)
+    };
+    let mut digest = Sha256::new();
+    let mut has_material = material.is_none();
+    for part in plan.primitives {
+        let vertices = read(part.position, "VEC3", 3)?.shape.count;
+        digest.update((part.node as u32).to_le_bytes());
+        if part.indices >= 0 {
+            let indices = read(part.indices as usize, "SCALAR", 1)?;
+            if indices.shape.normalized || indices.component == Component::F32 {
+                return Err("GLB 三角形索引无效");
+            }
+            for bytes in indices.rows() {
+                let index = indices.component.integer(bytes).unwrap();
+                if index < 0 || index as usize >= vertices {
+                    return Err("GLB 三角形索引无效");
+                }
+                digest.update((index as u32).to_le_bytes());
+            }
+        } else {
+            for index in 0..vertices as u32 {
+                digest.update(index.to_le_bytes());
+            }
+        }
+        if part.uv >= 0 {
+            let uv = read(part.uv as usize, "VEC2", 2)?;
+            if uv.shape.count != vertices {
+                return Err("GLB 顶点、法线或 UV 数量不一致");
+            }
+            if uv.component == Component::F32 {
+                for row in uv.rows() {
+                    digest.update(row);
+                }
+            } else {
+                for value in uv.rows().flat_map(|row| row.chunks_exact(uv.component.size())) {
+                    let v = if uv.shape.normalized { uv.component.normalize(value) as f32 }
+                            else { uv.component.integer(value).unwrap() as f32 };
+                    digest.update(v.to_le_bytes());
+                }
+            }
+            has_material |= material.is_some_and(|name| label(document.materials.get(part.material as usize)) == name);
+        }
+        if part.normal >= 0 && read(part.normal as usize, "VEC3", 3)?.shape.count != vertices {
+            return Err("GLB 顶点、法线或 UV 数量不一致");
+        }
+    }
+    Ok((format!("{:x}", digest.finalize()), has_material))
+}
+
+/// Recompute the registered UV hash, optionally requiring a named material with UVs.
+pub fn registered_uv_matches(
+    path: &Path, expected: &str, material: Option<&str>,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let (actual, has_material) = uv_signature(&fs::read(path)?, material)?;
+    Ok(has_material && actual == expected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn hash_interleaved_normalized_uvs_in_original_index_order() {
+        let mut binary = Vec::new();
+        let positions = [[0.0_f32, 0., 0.], [1., 0., 0.], [0., 0., 1.]];
+        for (position, uv) in positions.into_iter().zip([[0_u16, 0], [65535, 0], [31337, 65535]]) {
+            binary.extend(position.into_iter().flat_map(f32::to_le_bytes));
+            binary.extend(uv.into_iter().flat_map(u16::to_le_bytes));
+        }
+        binary.extend([2_u16, 0, 1, 0].into_iter().flat_map(u16::to_le_bytes));
+        let mut json = serde_json::to_vec(&json!({
+            "asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0}]}],
+            "materials":[{"name":"历史名称","extras":{"sourceMaterial":"外壳"}}],
+            "buffers":[{"byteLength":56}],
+            "bufferViews":[{"buffer":0,"byteLength":48,"byteStride":16},{"buffer":0,"byteOffset":48,"byteLength":6}],
+            "accessors":[{"bufferView":0,"count":3,"type":"VEC3","componentType":5126},
+                {"bufferView":0,"byteOffset":12,"count":3,"type":"VEC2","componentType":5123,"normalized":true},
+                {"bufferView":1,"count":3,"type":"SCALAR","componentType":5123}]
+        })).unwrap();
+        json.resize(json.len().next_multiple_of(4), b' ');
+        let mut glb = b"glTF".to_vec();
+        glb.extend([2, (28 + json.len() + binary.len()) as u32, json.len() as u32].into_iter().flat_map(u32::to_le_bytes));
+        glb.extend(b"JSON");
+        glb.extend(json);
+        glb.extend((binary.len() as u32).to_le_bytes());
+        glb.extend(b"BIN\0");
+        glb.extend(binary);
+        let expected = "fbdb5ecefcc022e28461674acdf7a7e22a6bfe5e9e9f31330de94e57bb37368d".to_owned();
+        assert_eq!(uv_signature(&glb, Some("外壳")).unwrap(), (expected.clone(), true));
+        assert_eq!(uv_signature(&glb, Some("历史名称")).unwrap(), (expected, false));
+    }
+}

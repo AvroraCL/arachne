@@ -7,7 +7,7 @@ publish = false
 
 [lib]
 path = "lib.rs"
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [[bin]]
 name = "arachne-paint-tools"

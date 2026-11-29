@@ -1,7 +1,7 @@
 //! ID palettes for the writable faces of a registered GLB.
 
-use crate::glb_binary::{split_glb, view_bytes, Accessor, Component};
-use serde::{de::IgnoredAny, Deserialize};
+use crate::glb_binary::{split_glb, AccessorDirectory, Component, Entry, Rows, ACCESSOR_RANGE};
+use serde::Deserialize;
 use std::ffi::{c_char, CStr};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -13,15 +13,14 @@ const COLOR_FORMAT: &str = "目标模型的 COLOR_0 顶点色格式无效";
 const MISSING_COLOR: &str = "目标材质缺少 COLOR_0 顶点色，请改用物体 ID 或材质槽 ID";
 const GRADIENT_COLOR: &str = "顶点色 ID 要求每个三角面颜色一致，渐变顶点色请改用物体 ID";
 const INDEX_FORMAT: &str = "GLB 三角形索引无效";
-const ACCESSOR_RANGE: &str = "GLB 顶点数据越界";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Document {
     nodes: Vec<Node>,
     meshes: Vec<Mesh>,
-    accessors: Vec<Entry>,
-    buffer_views: Vec<BufferView>,
+    #[serde(flatten)]
+    directory: AccessorDirectory,
 }
 
 #[derive(Deserialize)]
@@ -48,92 +47,7 @@ struct Attributes {
     color: Option<usize>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Entry {
-    #[serde(rename = "type")]
-    kind: String,
-    count: usize,
-    component_type: u32,
-    buffer_view: Option<usize>,
-    #[serde(default)]
-    byte_offset: usize,
-    #[serde(default)]
-    normalized: bool,
-    sparse: Option<IgnoredAny>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct BufferView {
-    #[serde(default)]
-    buffer: usize,
-    #[serde(default)]
-    byte_offset: usize,
-    byte_length: usize,
-    byte_stride: Option<usize>,
-    #[serde(default)]
-    extensions: ViewExtensions,
-}
-
-#[derive(Default, Deserialize)]
-struct ViewExtensions {
-    #[serde(rename = "EXT_meshopt_compression")]
-    meshopt: Option<IgnoredAny>,
-}
-
-struct Rows<'a> {
-    bytes: &'a [u8],
-    shape: Accessor,
-    component: Component,
-}
-
-impl<'a> Rows<'a> {
-    fn read(binary: &'a [u8], document: &Document, entry: &Entry, columns: usize) -> Result<Self, &'static str> {
-        if entry.sparse.is_some() {
-            return Err("GLB 顶点数据格式无效或使用了稀疏访问器");
-        }
-        let component = Component::from_gltf(entry.component_type)
-            .ok_or("GLB 顶点数据的分量类型无效")?;
-        let view = entry.buffer_view.and_then(|index| document.buffer_views.get(index)).ok_or(ACCESSOR_RANGE)?;
-        if view.buffer != 0 || view.extensions.meshopt.is_some() {
-            return Err("请使用内嵌未压缩的 GLB 网格");
-        }
-        let row_size = columns * component.size();
-        let shape = Accessor {
-            view_start: view.byte_offset,
-            view_size: view.byte_length,
-            offset: entry.byte_offset,
-            count: entry.count,
-            columns,
-            stride: view.byte_stride.unwrap_or(row_size),
-            component: entry.component_type,
-            normalized: entry.normalized && component != Component::F32,
-        };
-        if !(1..=3_000_000).contains(&shape.count) {
-            return Err(ACCESSOR_RANGE);
-        }
-        let bytes = view_bytes(binary, &shape, row_size).ok_or(ACCESSOR_RANGE)?;
-        if component == Component::F32 && bytes.chunks(shape.stride).any(|row|
-            row[..row_size].chunks_exact(4).any(|v| !f32::from_le_bytes(v.try_into().unwrap()).is_finite()))
-        {
-            return Err("GLB 顶点数据包含无效数值");
-        }
-        Ok(Self { bytes, shape, component })
-    }
-
-    fn row(&self, index: usize) -> Option<&[u8]> {
-        if index >= self.shape.count {
-            return None;
-        }
-        let start = index * self.shape.stride;
-        Some(&self.bytes[start..start + self.shape.columns * self.component.size()])
-    }
-
-    fn vertex_index(&self, index: usize) -> Option<usize> {
-        usize::try_from(self.component.integer(self.row(index)?)?).ok()
-    }
-
+impl Rows<'_> {
     fn color(&self, vertex: usize) -> Result<Color, &'static str> {
         let row = self.row(vertex).ok_or(INDEX_FORMAT)?;
         let size = self.component.size();
@@ -172,7 +86,7 @@ fn reached_faces(ids: &[i32], owners: &[i32], nodes: &[i32], polygons: &[i32]) -
 fn vertex_palette(glb: &[u8], faces: &[Face], output: &mut [Color]) -> Result<(), &'static str> {
     let (json, binary) = split_glb(glb).map_err(|_| "登记模型不是有效的 GLB 2.0")?;
     let document: Document = serde_json::from_slice(json).map_err(|_| "GLB 场景结构无效")?;
-    let entry = |key| document.accessors.get(key).ok_or(ACCESSOR_RANGE);
+    let entry = |key| document.directory.accessors.get(key).ok_or(ACCESSOR_RANGE);
     for mut faces in faces.chunk_by(|a, b| a.node == b.node) {
         let mesh = document.nodes.get(faces[0].node as usize).and_then(|node| node.mesh)
             .and_then(|id| document.meshes.get(id)).ok_or(FACE_BINDING)?;
@@ -199,9 +113,9 @@ fn vertex_palette(glb: &[u8], faces: &[Face], output: &mut [Color]) -> Result<()
                 if color.count != position.count {
                     return Err(COLOR_FORMAT);
                 }
-                let colors = Rows::read(binary, &document, color, columns)?;
+                let colors = Rows::read(binary, &document.directory, color, columns)?;
                 let indices = if let Some(indices) = indices {
-                    let rows = Rows::read(binary, &document, indices, 1)?;
+                    let rows = Rows::read(binary, &document.directory, indices, 1)?;
                     if indices.kind != "SCALAR" || rows.shape.normalized || rows.component == Component::F32 {
                         return Err(INDEX_FORMAT);
                     }

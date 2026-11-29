@@ -23,20 +23,20 @@ pub struct NodeBinding {
 
 #[repr(C)]
 pub struct PrimitiveBinding {
-    node: usize,
+    pub(crate) node: usize,
     mesh: usize,
     primitive: usize,
-    position: usize,
-    indices: isize,
-    uv: isize,
-    normal: isize,
-    material: isize,
+    pub(crate) position: usize,
+    pub(crate) indices: isize,
+    pub(crate) uv: isize,
+    pub(crate) normal: isize,
+    pub(crate) material: isize,
 }
 
 pub struct ScenePlan {
     roots: Vec<usize>,
     nodes: Vec<NodeBinding>,
-    primitives: Vec<PrimitiveBinding>,
+    pub(crate) primitives: Vec<PrimitiveBinding>,
     fallback: isize,
     triangle_count: usize,
 }
@@ -177,7 +177,7 @@ fn transform(node: &Node) -> SceneResult<Matrix> {
 }
 
 impl ScenePlan {
-    fn parse(data: &[u8], registration: bool) -> SceneResult<Self> {
+    pub(crate) fn parse(data: &[u8], registration: bool) -> SceneResult<Self> {
         let doc: Document = serde_json::from_slice(data).map_err(|_| INVALID)?;
         let nodes = &doc.nodes;
         if !doc.skins.is_empty() || nodes.iter().any(|node| node.extensions.gpu_instancing.is_some()) {

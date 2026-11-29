@@ -1745,8 +1745,8 @@ export async function restorePaint(archive,scratch){
   const folder=path.join(scratch,'editable');
   fs.mkdirSync(folder);
   try{
-    await renderTextFile(process.env.ARACHNE_PYTHON||'python',
-      ['-X','utf8',path.join(ROOT,'paint_archive.py'),'unpack',archive,folder],
+    await renderTextFile(paintToolsExecutable(),
+      ['unpack-project',archive,folder],
       {windowsHide:true,timeout:120_000,maxBuffer:256*1024});
   }catch(error){
     const reason=error.stderr?.trim().split(/\r?\n/).at(-1);

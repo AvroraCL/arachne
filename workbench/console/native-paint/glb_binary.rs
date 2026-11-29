@@ -1,5 +1,6 @@
 //! Binary framing and strided numeric accessors for registered glTF 2.0 assets.
 
+use serde::{de::IgnoredAny, Deserialize};
 use std::ffi::{c_char, CStr};
 use std::fs::OpenOptions;
 use std::io::{self, BufWriter, Error, ErrorKind, Write};
@@ -174,6 +175,106 @@ pub(crate) fn view_bytes<'a>(data: &'a [u8], spec: &Accessor, row_size: usize) -
     let view_end = spec.view_start.checked_add(spec.view_size)?;
     (local_end <= spec.view_size && view_end <= data.len() && row_size <= spec.stride)
         .then(|| &data[spec.view_start + spec.offset..spec.view_start + local_end])
+}
+
+pub(crate) const ACCESSOR_RANGE: &str = "GLB 顶点数据越界";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AccessorDirectory {
+    pub(crate) accessors: Vec<Entry>,
+    buffer_views: Vec<BufferView>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Entry {
+    #[serde(rename = "type")]
+    pub(crate) kind: String,
+    pub(crate) count: usize,
+    component_type: u32,
+    buffer_view: Option<usize>,
+    #[serde(default)]
+    byte_offset: usize,
+    #[serde(default)]
+    normalized: bool,
+    sparse: Option<IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BufferView {
+    #[serde(default)]
+    buffer: usize,
+    #[serde(default)]
+    byte_offset: usize,
+    byte_length: usize,
+    byte_stride: Option<usize>,
+    #[serde(default)]
+    extensions: ViewExtensions,
+}
+
+#[derive(Default, Deserialize)]
+struct ViewExtensions {
+    #[serde(rename = "EXT_meshopt_compression")]
+    meshopt: Option<IgnoredAny>,
+}
+
+pub(crate) struct Rows<'a> {
+    bytes: &'a [u8],
+    pub(crate) shape: Accessor,
+    pub(crate) component: Component,
+}
+
+impl<'a> Rows<'a> {
+    pub(crate) fn read(binary: &'a [u8], directory: &AccessorDirectory, entry: &Entry, columns: usize) -> Result<Self, &'static str> {
+        if entry.sparse.is_some() {
+            return Err("GLB 顶点数据格式无效或使用了稀疏访问器");
+        }
+        let component = Component::from_gltf(entry.component_type)
+            .ok_or("GLB 顶点数据的分量类型无效")?;
+        let view = entry.buffer_view.and_then(|index| directory.buffer_views.get(index)).ok_or(ACCESSOR_RANGE)?;
+        if view.buffer != 0 || view.extensions.meshopt.is_some() {
+            return Err("请使用内嵌未压缩的 GLB 网格");
+        }
+        let row_size = columns * component.size();
+        let shape = Accessor {
+            view_start: view.byte_offset,
+            view_size: view.byte_length,
+            offset: entry.byte_offset,
+            count: entry.count,
+            columns,
+            stride: view.byte_stride.unwrap_or(row_size),
+            component: entry.component_type,
+            normalized: entry.normalized && component != Component::F32,
+        };
+        if !(1..=3_000_000).contains(&shape.count) {
+            return Err(ACCESSOR_RANGE);
+        }
+        let bytes = view_bytes(binary, &shape, row_size).ok_or(ACCESSOR_RANGE)?;
+        if component == Component::F32 && bytes.chunks(shape.stride).any(|row|
+            row[..row_size].chunks_exact(4).any(|v| !f32::from_le_bytes(v.try_into().unwrap()).is_finite()))
+        {
+            return Err("GLB 顶点数据包含无效数值");
+        }
+        Ok(Self { bytes, shape, component })
+    }
+
+    pub(crate) fn row(&self, index: usize) -> Option<&[u8]> {
+        if index >= self.shape.count {
+            return None;
+        }
+        let start = index * self.shape.stride;
+        Some(&self.bytes[start..start + self.shape.columns * self.component.size()])
+    }
+
+    pub(crate) fn vertex_index(&self, index: usize) -> Option<usize> {
+        usize::try_from(self.component.integer(self.row(index)?)?).ok()
+    }
+
+    pub(crate) fn rows(&self) -> impl Iterator<Item = &[u8]> {
+        self.bytes.chunks(self.shape.stride).map(|row| &row[..self.shape.columns * self.component.size()])
+    }
 }
 
 /// Copy packed or interleaved numeric data with optional integer normalization.

@@ -162,6 +162,8 @@ mod glb_binary;
 mod glb_mesh_export;
 mod glb_scene;
 mod glb_topology;
+mod glb_uv_signature;
+pub use glb_uv_signature::registered_uv_matches;
 mod uv_gutter;
 mod mesh_vectors;
 mod model_transform;
