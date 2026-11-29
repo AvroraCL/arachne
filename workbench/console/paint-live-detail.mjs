@@ -1,6 +1,8 @@
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {ROOT} from './store.mjs';
+import {paintToolsExecutable} from './paint-tools.mjs';
+import {documentFrame} from './public/image-document-size.mjs';
 
 // Full UV surfaces are large. Run one disposable detail compositor at a time;
 // interactive strokes keep their own small, persistent worker.
@@ -11,8 +13,7 @@ const abortError=()=>Object.assign(Error('4K 实时预览已取消'),{name:'Abor
 function pump(){
   if(active||!queue.length)return;
   const task=active=queue.shift();
-  const child=task.child=spawn(process.env.ARACHNE_PYTHON||'python',
-    ['-X','utf8',path.join(ROOT,'paint_worker.py'),'--live-detail'],
+  const child=task.child=spawn(task.executable,task.args,
     {cwd:ROOT,stdio:['pipe','pipe','pipe'],windowsHide:true,env:{...process.env,OPENBLAS_NUM_THREADS:'1'}});
   const clipboard=!!task.config.clipboardRegion,selection=!!task.config.imageSelectionSample;
   const encoded=clipboard||task.config.imagePng||task.config.imageTiff||selection||task.config.imageOpacityPlanes;
@@ -39,14 +40,25 @@ function pump(){
     else task.resolve(encoded?Buffer.concat(pixels,offset):pixels);
     pixels=null;pump();
   });
-  child.stdin.end(JSON.stringify(task.config));
+  child.stdin.end(JSON.stringify(task.input));
 }
 
 export function livePaintDetail(config,{signal}={}){
   if(signal?.aborted)return Promise.reject(abortError());
   if(queue.length>=3)return Promise.reject(Object.assign(Error('4K 实时合成忙，请重试'),{status:503}));
+  const selection=config.imageSelectionSample;
+  const native=selection&&(selection.source==='path'||selection.source==='refine'&&selection.operation!=='localEdge');
+  let executable=process.env.ARACHNE_PYTHON||'python';
+  let args=['-X','utf8',path.join(ROOT,'paint_worker.py'),'--live-detail'],input=config;
+  if(native){
+    try{executable=paintToolsExecutable();}
+    catch(error){return Promise.reject(error);}
+    args=['image-selection'];
+    const document=config.paint.imageDocuments[config.imageDocumentId];
+    input={size:config.liveResolution,frame:documentFrame(document),assets:config.assets,selection};
+  }
   return new Promise((resolve,reject)=>{
-    const task={config,signal,resolve,reject};
+    const task={config,signal,resolve,reject,executable,args,input};
     task.abort=()=>{
       if(active===task)task.cancel(abortError());
       else{

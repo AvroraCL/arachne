@@ -4,9 +4,10 @@ import fs from 'node:fs/promises';
 import test from 'node:test';
 import {decodeComponent,encodeComponent,writeDisplayRGB} from '../public/image-display-rgb.mjs';
 import {bindMoveKernel,moveKernelReady,prepareMoveKernel} from '../public/image-move-kernel.mjs';
-import {encodePenPathVertices} from '../pen-path-kernel.mjs';
 
-test('Rust pen subdivision preserves the open and closed path vertices sent to the worker',()=>{
+test('Rust pen subdivision preserves the open and closed path vertices',async()=>{
+  const wasm=await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
+  const {instance:{exports:{memory,__heap_base,flatten_pen_path_v1:flatten}}}=await WebAssembly.instantiate(wasm);
   const open={closed:false,anchors:[{point:[.22,.31],outgoing:[.43,-.15]},
     {point:[.82,.65],incoming:[-.52,.42]},{point:[.45,.66],incoming:[.4,-.45]}]};
   const closed={closed:true,anchors:Array.from({length:17},(_,i)=>({
@@ -16,7 +17,15 @@ test('Rust pen subdivision preserves the open and closed path vertices sent to t
     [open,244,'542a44a6142f85a16df2392ffb7718ccee14a119902055cbcf65df891d92ffc4'],
     [closed,2471,'7aa5d615036b913db1b3f80fc23ceb0f6a1020fd3d560482ff0239c4d85b7251']
   ]){
-    const bytes=Buffer.from(encodePenPathVertices(path),'base64');
+    const input=Math.ceil(Number(__heap_base.value)/8)*8;
+    const output=input+path.anchors.length*48;
+    const pages=Math.ceil((output+count*16-memory.buffer.byteLength)/65536);
+    if(pages>0)memory.grow(pages);
+    new Float64Array(memory.buffer,input,path.anchors.length*6).set(
+      path.anchors.flatMap(({point,incoming=[0,0],outgoing=[0,0]})=>[...point,...incoming,...outgoing]));
+    const used=flatten(input,path.anchors.length,path.closed,output,count);
+    assert.equal(used,count);
+    const bytes=Buffer.from(memory.buffer,output,used*16);
     assert.equal(bytes.length,count*16);
     assert.equal(createHash('sha256').update(bytes).digest('hex'),expected);
     const [x,y]=path.anchors[path.closed?0:path.anchors.length-1].point;

@@ -69,17 +69,22 @@ pub unsafe extern "C" fn flatten_pen_path_v1(
     let (anchors, vertices) = unsafe {
         (from_raw_parts(anchors, count), from_raw_parts_mut(vertices, capacity))
     };
-    let Some(&[first, _, _]) = anchors.first() else {
-        return 0;
-    };
     let mut used = 0;
-    let mut emit = |point| {
+    flatten(anchors, closed, |point| {
         if let Some(slot) = vertices.get_mut(used) {
             slot.write(point);
         }
         used += 1;
+    });
+    used
+}
+
+pub(crate) fn flatten(anchors: &[[Point; 3]], closed: bool, mut emit: impl FnMut(Point)) {
+    let Some(&[first, _, _]) = anchors.first() else {
+        return;
     };
     emit(first);
+    let count = anchors.len();
     let segments = if closed { count } else { count - 1 };
     for (&[a, _, outgoing], &[d, incoming, _]) in
         anchors.iter().zip(anchors.iter().cycle().skip(1)).take(segments)
@@ -88,5 +93,4 @@ pub unsafe extern "C" fn flatten_pen_path_v1(
         let c = [d[0] + incoming[0], d[1] + incoming[1]];
         subdivide([a, b, c, d], 0, &mut emit);
     }
-    used
 }

@@ -14,10 +14,9 @@ from collections import OrderedDict
 from itertools import groupby
 import numpy as np
 from PIL import Image, ImageDraw, PngImagePlugin, ImageFilter
-from base64 import b64decode
 from paint_surface import Surface, iter_strokes
 from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_operation, neutral_adjustment
-from paint_kernel import (affine_mask_kernel, affine_sampling_kernel, affine_shape_kernel, bicubic_resize_kernel, bilinear_sampling_kernel,
+from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bicubic_resize_kernel, bilinear_sampling_kernel,
                           byte_mask_blur_kernel, color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel,
                           document_encoding_kernel, document_raster_kernel, edge_color_kernel, edge_inspection_kernel, flat_rectangle_kernel,
                           document_png_kernels, guided_edge_kernel, image_gradient_kernels, image_warp_tiles_kernel,
@@ -2042,51 +2041,14 @@ def clear_outside_frame(pixels,document):
     return pixels
 
 
-def reshape_selection(surface,shape,spec):
-    size = surface.uv_shape[0]
-    if shape is None:
-        return np.zeros((size,size),dtype=np.uint8)
-    sx,sy = spec['scale']
-    cx,cy = (n*size for n in spec['pivot'])
-    dx,dy = (n*size for n in spec['offset'])
-    angle = np.radians(spec['angle'])
-    c,s = np.cos(angle),np.sin(angle)
-    a,b,d,e = c/sx,s/sx,-s/sy,c/sy
-    inverse = (a,b,cx-a*(cx+dx)-b*(cy+dy),d,e,cy-d*(cx+dx)-e*(cy+dy))
-    sample = affine_mask_kernel()
-    if sample is None:
-        pixels = Image.fromarray(selection_pixels(surface,shape))
-        return np.asarray(pixels.transform((size,size),Image.Transform.AFFINE,inverse,Image.Resampling.BILINEAR))
-    tile,origin = selection_tile(surface,shape)
-    return sample(tile,(size,size),inverse,origin=origin,canvas=(size,size))
-
-
 def image_selection_sample(document,assets,options,size):
     surface = ImageSurface(size,assets)
     source,operation = options['source'],options['operation']
     previous = options.get('previous')
-    if source=='path':
-        vertices = np.frombuffer(b64decode(options['packedVertices']),dtype='<f8').reshape(-1,2)
-        pixels = path_selection(vertices,size,options.get('feather',0))
-        if operation!='replace':
-            pixels = combine_selection_pixels(selection_pixels(surface,previous),pixels,operation)
-    elif source=='refine' and operation=='reshape':
-        pixels = reshape_selection(surface,previous,options['transform'])
-    elif source=='refine':
-        pixels = selection_pixels(surface,previous)
-        if operation=='invert':
-            pixels = combine_selection_pixels(pixels,None,'invert')
-        elif operation in ('expand','contract'):
-            pixels = grow_selection(pixels,options['pixels'],operation=='expand')
-        elif operation=='smooth':
-            pixels = smooth_selection_pixels(pixels,options['pixels'])
-        elif operation=='localEdge':
-            edge = options['edge']
-            rgba = edge_pixels(document,assets,size) if 'layerId' in edge else None
-            pixels = refine_local_edge(pixels,edge,rgba)
-        elif operation in ('add','subtract','intersect'):
-            sampled = selection_pixels(surface,options['candidate'])
-            pixels = combine_selection_pixels(pixels,sampled,operation)
+    if source=='refine' and operation=='localEdge':
+        edge = options['edge']
+        rgba = edge_pixels(document,assets,size) if 'layerId' in edge else None
+        pixels = refine_local_edge(selection_pixels(surface,previous),edge,rgba)
     elif source=='visibleAlpha':
         spec=options['alphaInput']
         ancestors=spec['ancestors']

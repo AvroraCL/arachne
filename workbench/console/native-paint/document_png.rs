@@ -551,7 +551,7 @@ fn raster_status(result: Result<bool, png::DecodingError>) -> u8 {
     }
 }
 
-fn decode_selection(
+pub(crate) fn decode_selection(
     bytes: &[u8],
     size: u32,
     [left, top, width, height]: [u32; 4],

@@ -5,7 +5,7 @@ use crate::byte_mask::smooth_selection;
 use std::io::{Cursor, Write};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
-const PROXY: usize = 512;
+pub(crate) const PROXY: usize = 512;
 
 fn display_proxy(pixels: &[u8], size: usize) -> Vec<u8> {
     if size == PROXY {
@@ -53,6 +53,14 @@ pub unsafe extern "C" fn arachne_selection_outline_v1(
     pixels: *const u8, size: usize, top: usize, left: usize, output: *mut u8, capacity: usize,
 ) -> usize {
     let pixels = unsafe { from_raw_parts(pixels, size * size) };
+    let mut path = Cursor::new(unsafe { from_raw_parts_mut(output, capacity) });
+    if write_outline(pixels, size, top, left, &mut path).is_err() {
+        return 0;
+    }
+    path.position() as usize
+}
+
+pub(crate) fn write_outline(pixels: &[u8], size: usize, top: usize, left: usize, path: &mut impl Write) -> std::io::Result<()> {
     let mut proxy = display_proxy(pixels, size);
     let maximum = proxy.iter().copied().max().unwrap_or(0);
     if maximum == 0 {
@@ -65,11 +73,8 @@ pub unsafe extern "C" fn arachne_selection_outline_v1(
             *value = u8::from(*value >= threshold);
         }
     }
-    let mut path = Cursor::new(unsafe { from_raw_parts_mut(output, capacity) });
-    if write_runs::<true>(&proxy, &mut path).is_err() || write_runs::<false>(&proxy, &mut path).is_err() {
-        return 0;
-    }
-    path.position() as usize
+    write_runs::<true>(&proxy, path)?;
+    write_runs::<false>(&proxy, path)
 }
 
 /// Combine selection coverage without creating intermediate masks.
@@ -82,13 +87,17 @@ pub unsafe extern "C" fn arachne_combine_selection_v1(
     base: *const u8, sampled: *const u8, count: usize, operation: u8, output: *mut u8,
 ) {
     let (base, output) = unsafe { (from_raw_parts(base, count), from_raw_parts_mut(output, count)) };
+    let sampled = if operation == 4 { &[] } else { unsafe { from_raw_parts(sampled, count) } };
+    combine(base, sampled, operation, output);
+}
+
+pub(crate) fn combine(base: &[u8], sampled: &[u8], operation: u8, output: &mut [u8]) {
     if operation == 4 {
         for (value, &a) in output.iter_mut().zip(base) {
             *value = 255 - a;
         }
         return;
     }
-    let sampled = unsafe { from_raw_parts(sampled, count) };
     let pairs = output.iter_mut().zip(base.iter().copied().zip(sampled.iter().copied()));
     match operation {
         0 => pairs.for_each(|(value, (a, b))| *value = a.max(b)),

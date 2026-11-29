@@ -6,7 +6,6 @@ import {outputProfileLimit,outputProfileMode} from './public/image-output-profil
 import {documentFrame,editingSide,previewDimensions,thumbnailDimensions} from './public/image-document-size.mjs';
 import {libraryFill,insertMaterialLayers} from './public/smart-material-placement.mjs';
 import {validPenPath} from './public/image-pen-path.mjs';
-import {encodePenPathVertices} from './pen-path-kernel.mjs';
 import {textDefaults,textFonts,textEffects,checkStyleFields,hasImageStyle,paragraphOrigin} from './public/image-text-style.mjs';
 import {imageColorSpaces,materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,imageLayersBeforeAdjustment,visibleImageLayers,imageLayerDefaults,imageClippingBase,imageLayerAssets,clearImageLayerMask,imageCoverageSources,hasImageLayerMask} from './public/image-documents.mjs';
 import {layoutKinds} from './public/image-layout.mjs';
@@ -1266,7 +1265,7 @@ export async function sampleImageSelection(doc,request,{signal}={}){
     input.assets={...coverageInputs,...Object.fromEntries(layers.flatMap(imageLayerAssets).map(id=>[id,assetPath(doc,id)]))};
   }
   const result=await livePaint({...input,imageSelectionSample:{source,point,tolerance,contiguous,operation,previous,pixels,candidate,transform,edge,
-    ...(pen?{packedVertices:encodePenPathVertices(curve),feather}:{}),...(source==='mask'?{maskId:layerId}:{}),
+    ...(pen?{path:curve,feather}:{}),...(source==='mask'?{maskId:layerId}:{}),
     ...(alphaInput?{alphaInput}:{})}},{signal});
   signal?.throwIfAborted();
   const latest=read(doc.id);

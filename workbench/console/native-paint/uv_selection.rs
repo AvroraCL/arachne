@@ -13,13 +13,13 @@ struct Edge {
 
 #[repr(C)]
 pub struct SelectionFrame {
-    raster: usize,
-    origin_x: usize,
-    origin_y: usize,
-    left: usize,
-    right: usize,
-    top: usize,
-    bottom: usize,
+    pub(crate) raster: usize,
+    pub(crate) origin_x: usize,
+    pub(crate) origin_y: usize,
+    pub(crate) left: usize,
+    pub(crate) right: usize,
+    pub(crate) top: usize,
+    pub(crate) bottom: usize,
 }
 
 impl SelectionFrame {
@@ -79,17 +79,23 @@ pub unsafe extern "C" fn arachne_raster_uv_regions_v1(
          from_raw_parts(regions, region_count + 1),
          from_raw_parts_mut(output, (frame.right - frame.left) * (frame.bottom - frame.top)))
     };
-    let mut edges = Vec::new();
-    let mut crossings = Vec::new();
-    for region in regions.windows(2) {
-        edges.clear();
-        for ring in rings[region[0]..=region[1]].windows(2) {
-            let points = &vertices[ring[0]..ring[1]];
-            for (&start, &end) in points.iter().zip(points.iter().cycle().skip(1)) {
-                edges.push(Edge { start, end });
+    frame.fill_regions(vertices, rings, regions, output);
+}
+
+impl SelectionFrame {
+    pub(crate) fn fill_regions(&self, vertices: &[Point], rings: &[usize], regions: &[usize], output: &mut [u8]) {
+        let mut edges = Vec::new();
+        let mut crossings = Vec::new();
+        for region in regions.windows(2) {
+            edges.clear();
+            for ring in rings[region[0]..=region[1]].windows(2) {
+                let points = &vertices[ring[0]..ring[1]];
+                for (&start, &end) in points.iter().zip(points.iter().cycle().skip(1)) {
+                    edges.push(Edge { start, end });
+                }
             }
+            self.rasterize(&edges, &mut crossings, output);
         }
-        frame.rasterize(&edges, &mut crossings, output);
     }
 }
 

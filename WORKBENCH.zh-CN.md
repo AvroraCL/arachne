@@ -242,6 +242,8 @@ Windows 验收覆盖示例、4K 烘焙、贴图和工程 ZIP 回导、建模后�
 
 桌面启动时由 Rust 工具检查随包绘制库和运行时文件。仍使用 Python 的绘制与烘焙任务按需启动随包解释器。
 
+绘制区的钢笔转选区、选区合并、扩张、收缩、平滑、反选和变换边界由 Rust 直接生成 4K 覆盖图。需要读取图层合成像素的取样和修边沿用现有绘制进程。
+
 ## 构建 Mac 应用
 
 运行 `npm --prefix workbench/console exec -- playwright-core install chromium` 安装 Chromium。将 `ARACHNE_PACKAGE_BROWSER` 设为 Playwright 安装的 `chrome-headless-shell-mac-arm64` 目录。保持上面的 Python 环境已激活，运行 `npm run package:mac`。应用、压缩包和校验文件生成在 `workbench/console/release`。

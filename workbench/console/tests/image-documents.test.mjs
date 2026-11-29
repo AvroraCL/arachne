@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
+import {existsSync} from 'node:fs';
+import {paintToolsPath} from '../paint-tools.mjs';
 import {imageDocumentOperation,validateImageDocuments,surfaceToImageCommand,hasImageLayerMask,imageDocumentLimit,imageClippingBase} from '../public/image-documents.mjs';
 import {imageDocumentInput,imageMoveTilesInput,materialFingerprint} from '../paint.mjs';
 import {newImageAdjustment,checkImageAdjustment,imageBlendModes} from '../public/image-adjustments.mjs';
@@ -455,21 +457,28 @@ test('canvas anchors retain the selected source edge; nonuniform resize keeps pa
  }
 });
 
-test('inverting a coverage selection on a banner only selects visible document pixels',()=>{
- const script=`import json, struct
+test('inverting a coverage selection on a banner only selects visible document pixels',{
+ skip:!existsSync(paintToolsPath())&&'build the Rust workbench tools'
+},()=>{
+ const request={size:64,frame:[1024,1792,2048,512],assets:{},selection:{
+   source:'refine',operation:'invert',previous:{rect:[.375,.46875,.5,.5]}
+ }};
+ const coverage=spawnSync(paintToolsPath(),['image-selection'],{input:JSON.stringify(request),windowsHide:true});
+ assert.equal(coverage.status,0,coverage.stderr.toString());
+ const script=`import sys, struct
 from io import BytesIO
 import numpy as np
 from PIL import Image
-from image_documents import image_selection_sample
-doc=dict(width=2048,height=512,colorSpace='srgb',layers=[])
-out=image_selection_sample(doc,{},dict(source='refine',operation='invert',previous=dict(rect=[.375,.46875,.5,.5])),64)
+out=sys.stdin.buffer.read()
 offset=4+struct.unpack('>I',out[:4])[0]
 mask=np.asarray(Image.open(BytesIO(out[offset:])))
 expected=np.zeros((64,64),dtype=np.uint8)
 expected[28:36,16:48]=255
 expected[30:32,24:32]=0
 assert np.array_equal(mask,expected)`;
- const result=spawnSync(process.env.ARACHNE_PYTHON||'python',['-B','-c',script],{cwd:new URL('../',import.meta.url),encoding:'utf8'});
+ const result=spawnSync(process.env.ARACHNE_PYTHON||'python',['-B','-c',script],{
+   cwd:new URL('../',import.meta.url),encoding:'utf8',input:coverage.stdout
+ });
  assert.equal(result.status,0,result.stderr);
 });
 

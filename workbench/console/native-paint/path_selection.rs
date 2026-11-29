@@ -191,6 +191,10 @@ pub unsafe extern "C" fn arachne_path_selection_v1(
 ) {
     let vertices = unsafe { from_raw_parts(vertices, count) };
     let output = unsafe { from_raw_parts_mut(output, side * side) };
+    fill_path(vertices, side, output);
+}
+
+pub(crate) fn fill_path(vertices: &[[f64; 2]], side: usize, output: &mut [u8]) {
     let points: Vec<_> = vertices.iter()
         .map(|&[x, y]| [x * side as f64 * SCALE as f64, y * side as f64 * SCALE as f64])
         .collect();
