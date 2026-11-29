@@ -3598,17 +3598,34 @@ def document_png_kernels():
     library = native_paint_library()
     encode = getattr(library,'arachne_encode_document_png_v1',None)
     decode = getattr(library,'arachne_decode_gray_selection_png_v2',None)
-    if encode is None or decode is None:
+    encode_clipboard = getattr(library,'arachne_encode_clipboard_png_v1',None)
+    if encode is None or decode is None or encode_clipboard is None:
         return None
     release = library.arachne_free_document_png_v1
     output = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     crop_type = c_uint32*4
     encode.argtypes = [c_void_p,c_ssize_t,c_uint32,c_uint32,c_uint8,c_uint8,c_char_p,c_size_t,c_void_p]
     encode.restype = c_void_p
+    encode_clipboard.argtypes = [c_void_p,c_ssize_t,c_uint32,c_uint32,c_void_p,c_ssize_t,
+                                 c_bool,c_bool,c_uint8,c_char_p,c_size_t,c_void_p,c_void_p]
+    encode_clipboard.restype = c_void_p
     release.argtypes = [c_void_p,c_size_t]
     release.restype = None
     decode.argtypes = [c_char_p,c_size_t,c_uint32,crop_type,c_uint32,output]
     decode.restype = c_bool
+
+    def tags(space):
+        tag = 1 if space=='srgb' else 2 if space=='linear' else 0
+        profile = profile_bytes(space) if space in PROFILED_SPACES else b''
+        return tag,profile,len(profile)
+
+    def png_bytes(address, length):
+        if not address:
+            raise ValueError('无法编码 PNG')
+        try:
+            return string_at(address,length.value)
+        finally:
+            release(address,length.value)
 
     def save(pixels,space=None):
         pixels = np.asarray(pixels,dtype=np.uint8)
@@ -3620,16 +3637,31 @@ def document_png_kernels():
         if pixels.strides[1:]!=expected:
             pixels = np.ascontiguousarray(pixels)
         format = 5 if space in GRAY_SPACES and components==4 else components
-        tag = 1 if space=='srgb' else 2 if space=='linear' else 0
-        profile = profile_bytes(space) if space in PROFILED_SPACES else b''
         length = c_size_t()
-        address = encode(pixels.ctypes.data,pixels.strides[0],width,height,format,tag,profile,len(profile),byref(length))
-        if not address:
-            raise ValueError('无法编码 PNG')
-        try:
-            return string_at(address,length.value)
-        finally:
-            release(address,length.value)
+        address = encode(pixels.ctypes.data,pixels.strides[0],width,height,format,*tags(space),byref(length))
+        return png_bytes(address,length)
+
+    def save_clipboard(pixels,space,mask,weighted):
+        if pixels.ndim!=3 or pixels.shape[2]!=4 or pixels.dtype!=np.uint8:
+            raise ValueError('剪贴板像素格式无效')
+        height,width = pixels.shape[:2]
+        if not width or not height:
+            raise ValueError('选区内没有可复制的像素')
+        if pixels.strides[1:]!=(4,1):
+            pixels = np.ascontiguousarray(pixels)
+        if mask is not None:
+            if mask.shape!=(height,width) or mask.dtype!=(np.uint8 if weighted else np.bool_):
+                raise ValueError('选区覆盖范围无效')
+            if mask.strides[1]!=1:
+                mask = np.ascontiguousarray(mask)
+        length,empty = c_size_t(),c_bool()
+        address = encode_clipboard(pixels.ctypes.data,pixels.strides[0],width,height,
+                                   mask.ctypes.data if mask is not None else None,
+                                   mask.strides[0] if mask is not None else 0,
+                                   weighted,space in GRAY_SPACES,*tags(space),byref(length),byref(empty))
+        if empty.value:
+            raise ValueError('选区内没有可复制的像素')
+        return png_bytes(address,length)
 
     def load(file,size,crop=None,*,resize=None):
         left,top,width,height = crop or (0,0,size,size)
@@ -3645,7 +3677,7 @@ def document_png_kernels():
             raise ValueError('选区覆盖图格式无效')
         return pixels
 
-    return save,load
+    return save,load,save_clipboard
 
 
 @lru_cache(maxsize=1)

@@ -3874,6 +3874,68 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('clipboard PNG crops masked rows with exact alpha and working-space metadata',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import numpy as np
+from PIL import Image
+from image_documents import ImageSurface, clipboard_png, png_bytes
+from paint_kernel import document_png_kernels
+from tests import uv_selection_reference as reference
+
+if document_png_kernels() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+size=64
+rgba=np.random.default_rng(642).integers(0,256,(size,size,4),dtype=np.uint8)[::-1]
+rgba[::3,:,3]=0
+outer=[(.12,.08),(.87,.09),(.92,.74),(.16,.92)]
+hole=[(.32,.22),(.61,.22),(.61,.58),(.32,.58)]
+rect=(.1,.05,.94,.93)
+with TemporaryDirectory() as folder:
+    file=Path(folder)/'coverage.png'
+    gray=np.zeros((4096,4096),dtype=np.uint8)
+    gray[600:3400,450:3600]=241
+    gray[900:1800,2100:2800]=124
+    gray[1800:2330,800:1550]=0
+    Image.fromarray(gray).save(file)
+    surface=ImageSurface(size)
+    surface.selection_image='coverage',np.asarray(
+        Image.fromarray(gray).resize((size,size),Image.Resampling.BOX))[::-1]
+    cases=[({},"srgb"),(dict(regions=[[outer,hole]]),"gray-g22"),
+           (dict(regions=[[outer,hole]],feather=128),"display-p3"),(dict(coverage='coverage'),"linear"),
+           (dict(coverage='coverage',feather=256),"gray-linear")]
+    for mask,space in cases:
+        y0,y1,x0,x1=reference.bounds(surface,rect,mask.get('feather',0))
+        expected=rgba[size-y1:size-y0,x0:x1].copy()
+        if mask:
+            cover=reference.tile(surface,rect,mask)[::-1]
+            if cover.dtype==np.bool_:
+                expected[~cover]=0
+            else:
+                expected[:,:,3]=(expected[:,:,3].astype(np.uint16)*cover+127)//255
+                expected[expected[:,:,3]==0]=0
+        encoded=clipboard_png(rgba,dict(rect=rect,**mask),space,{'coverage':file})
+        # The ordinary PNG encoder independently serializes the expected crop.
+        assert encoded==png_bytes(expected,space)
+        with Image.open(BytesIO(encoded)) as image:
+            assert image.size==(x1-x0,y1-y0)
+            np.testing.assert_array_equal(np.asarray(image)[...,-1],expected[:,:,3])
+    empty=np.zeros_like(rgba)
+    empty[:,:,:3]=127
+    outside=[(.97,.97),(.99,.97),(.99,.99)]
+    for source,shape in ((empty,dict(rect=rect)),(rgba,dict(rect=(.1,.1,.101,.101))),
+                         (rgba,dict(rect=rect,regions=[[outside]]))):
+        with np.testing.assert_raises_regex(ValueError,'选区内没有可复制的像素'):
+            clipboard_png(source,shape,'srgb')
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare clipboard PNGs');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native gray PNG preserves full, cropped and resized coverage from legacy projects',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from io import BytesIO

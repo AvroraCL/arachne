@@ -1256,18 +1256,12 @@ def layout_probe(document, assets, size, probe):
 def clipboard_png(pixels, region, color_space, assets=None):
     height, width = pixels.shape[:2]
     surface = ImageSurface(width,assets)
-    rect = region['rect']
-    row0, row1, col0, col1 = surface._selection_bounds(rect, region)
-    cropped = pixels[height-row1:height-row0, col0:col1].copy()
-    if region.get('feather') or 'coverage' in region:
-        coverage = (surface._feathered_selection(rect, region) if region.get('feather') else surface._selection_bytes(rect,region))[::-1]
-        cropped[:, :, 3] = (cropped[:, :, 3].astype(np.uint16)*coverage+127)//255
-        cropped[cropped[:, :, 3] == 0] = 0
-    elif 'polygon' in region or 'regions' in region:
-        cropped[~surface._selection_tile(rect, region)[::-1]] = 0
-    if not cropped.size or not cropped[:, :, 3].any():
-        raise ValueError('选区内没有可复制的像素')
-    return png_bytes(cropped, color_space)
+    native = document_png_kernels()
+    if native is None:
+        raise RuntimeError('复制选区需要新版 Rust 内核，请重新构建工作台')
+    mask,(col0,col1,row0,row1),weighted = surface._selection_mask(region['rect'],region)
+    return native[2](pixels[height-row1:height-row0,col0:col1], color_space,
+                     mask[::-1] if mask is not None else None,weighted)
 
 
 def selection_tile(surface, shape):

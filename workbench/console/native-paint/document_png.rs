@@ -62,6 +62,16 @@ pub(crate) fn encode_filtered_scanlines(
     Ok(())
 }
 
+fn document_png_info(width: u32, height: u32, color: ColorType, tag: u8, profile: &[u8]) -> Info<'_> {
+    let mut info = Info::with_size(width, height);
+    info.color_type = color;
+    info.bit_depth = BitDepth::Eight;
+    info.srgb = (tag == 1).then_some(SrgbRenderingIntent::Perceptual);
+    info.source_gamma = (tag == 2).then_some(ScaledFloat::from_scaled(100_000));
+    info.icc_profile = (!profile.is_empty()).then_some(Cow::Borrowed(profile));
+    info
+}
+
 /// # Safety
 /// Pixels points to height readable rows with the given signed byte stride.
 /// Each row has width * channels bytes (four channels when format is 5,
@@ -89,14 +99,8 @@ pub unsafe extern "C" fn arachne_encode_document_png_v1(
         5 => (ColorType::GrayscaleAlpha, 4),
         _ => return null_mut(),
     };
-    let mut info = Info::with_size(width, height);
-    info.color_type = color;
-    info.bit_depth = BitDepth::Eight;
-    info.srgb = (tag == 1).then_some(SrgbRenderingIntent::Perceptual);
-    info.source_gamma = (tag == 2).then_some(ScaledFloat::from_scaled(100_000));
-    if profile_length != 0 {
-        info.icc_profile = Some(Cow::Borrowed(unsafe { from_raw_parts(profile, profile_length) }));
-    }
+    let profile = if profile_length == 0 { &[] } else { unsafe { from_raw_parts(profile, profile_length) } };
+    let info = document_png_info(width, height, color, tag, profile);
     let Ok(bytes) = encode(info, format == 5, |y| {
         unsafe { from_raw_parts(pixels.offset(y as isize * stride), width as usize * channels) }
     }) else {
@@ -106,9 +110,79 @@ pub unsafe extern "C" fn arachne_encode_document_png_v1(
     Box::into_raw(bytes.into_boxed_slice()).cast::<u8>()
 }
 
+/// Stream an already bounded selection as clipboard PNG scanlines.
+///
 /// # Safety
-/// Data and length were returned by arachne_encode_document_png_v1 or
-/// arachne_profiled_copy_v1, arachne_decode_stroke_block_v1 or
+/// Pixels points to the first logical row of the crop with width * 4 readable
+/// bytes per row. A non-null mask has width readable bytes per row for the same
+/// crop. Both row strides are signed. A non-empty profile contains readable ICC
+/// bytes. Length and empty are writable. Free a result with
+/// arachne_free_document_png_v1.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_encode_clipboard_png_v1(
+    pixels: *const u8, stride: isize, width: u32, height: u32,
+    mask: *const u8, mask_stride: isize, weighted: bool, gray: bool, tag: u8,
+    profile: *const u8, profile_length: usize, length: &mut usize, empty: &mut bool,
+) -> *mut u8 {
+    *length = 0;
+    *empty = false;
+    let profile = if profile_length == 0 { &[] } else { unsafe { from_raw_parts(profile, profile_length) } };
+    let color = if gray { ColorType::GrayscaleAlpha } else { ColorType::Rgba };
+    let info = document_png_info(width, height, color, tag, profile);
+    let channels = if gray { 2 } else { 4 };
+    let mut has_alpha = false;
+    let mut bytes = Vec::new();
+    let encoded = encode_scanlines(info, &mut bytes, |stream| {
+        let width = width as usize;
+        let mut row = if mask.is_null() && !gray { Vec::new() } else { vec![0; width * channels] };
+        for y in 0..height as isize {
+            let source = unsafe { from_raw_parts(pixels.offset(y * stride), width * 4) };
+            if row.is_empty() {
+                has_alpha |= source[3..].iter().step_by(4).any(|&alpha| alpha != 0);
+                stream.write_all(source)?;
+                continue;
+            }
+            let coverage = (!mask.is_null()).then(|| unsafe {
+                from_raw_parts(mask.offset(y * mask_stride), width)
+            });
+            for (x, (input, target)) in source.chunks_exact(4).zip(row.chunks_exact_mut(channels)).enumerate() {
+                let mut pixel = <[u8; 4]>::try_from(input).unwrap();
+                if let Some(coverage) = coverage {
+                    if weighted {
+                        let alpha = (u16::from(pixel[3]) * u16::from(coverage[x]) + 127) / 255;
+                        pixel[3] = alpha as u8;
+                        if alpha == 0 {
+                            pixel = [0; 4];
+                        }
+                    } else if coverage[x] == 0 {
+                        pixel = [0; 4];
+                    }
+                }
+                has_alpha |= pixel[3] != 0;
+                if gray {
+                    target.copy_from_slice(&[pixel[0], pixel[3]]);
+                } else {
+                    target.copy_from_slice(&pixel);
+                }
+            }
+            stream.write_all(&row)?;
+        }
+        Ok(())
+    });
+    if encoded.is_err() {
+        return null_mut();
+    }
+    if !has_alpha {
+        *empty = true;
+        return null_mut();
+    }
+    *length = bytes.len();
+    Box::into_raw(bytes.into_boxed_slice()).cast::<u8>()
+}
+
+/// # Safety
+/// Data and length were returned by arachne_encode_document_png_v1,
+/// arachne_encode_clipboard_png_v1, arachne_profiled_copy_v1, arachne_decode_stroke_block_v1 or
 /// arachne_raster_selection_v1 and have not been released.
 #[no_mangle]
 pub unsafe extern "C" fn arachne_free_document_png_v1(data: *mut u8, length: usize) {
