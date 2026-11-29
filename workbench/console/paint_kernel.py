@@ -1004,12 +1004,18 @@ def document_encoding_kernel():
     return pack
 
 
+@lru_cache
+def _rgba_decode_tables(space):
+    import numpy as np
+    from image_color_spaces import GRAY_SPACES, decode
+    alpha = np.arange(256,dtype=np.float32)/255
+    return np.ascontiguousarray(decode(alpha,space),dtype=np.float32),alpha,space in GRAY_SPACES
+
+
 @lru_cache(maxsize=1)
 def rgba_decoding_kernel():
     from ctypes import c_bool, c_size_t, c_ssize_t, c_void_p
     import numpy as np
-    from image_color_spaces import GRAY_SPACES, decode
-
     solve = getattr(native_paint_library(), 'arachne_decode_rgba_v2', None)
     if solve is None:
         return None
@@ -1018,12 +1024,6 @@ def rgba_decoding_kernel():
     output = np.ctypeslib.ndpointer(dtype=np.float32, ndim=3, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     solve.argtypes = [c_void_p,c_ssize_t,c_size_t,c_size_t,c_size_t,c_size_t,table,table,c_bool,c_bool,output]
     solve.restype = None
-    alpha = np.arange(256,dtype=np.float32)/255
-
-    @lru_cache
-    def color_table(space):
-        return np.ascontiguousarray(decode(alpha,space),dtype=np.float32)
-
     def unpack(pixels,space,size=None):
         if pixels.shape[2:]!=(4,) or not pixels.size or pixels.dtype!=np.uint8:
             return None
@@ -1038,11 +1038,46 @@ def rgba_decoding_kernel():
         if pixels.strides[1:]!=(4,1):
             pixels = np.ascontiguousarray(pixels)
         result = np.empty((height,width,4),dtype=np.float32)
+        color,alpha,gray = _rgba_decode_tables(space)
         solve(pixels.ctypes.data,pixels.strides[0],source_w,width,height,step,
-              color_table(space),alpha,space in GRAY_SPACES,size is not None,result)
+              color,alpha,gray,size is not None,result)
         return result
 
     return unpack
+
+
+@lru_cache(maxsize=1)
+def document_raster_kernel():
+    from ctypes import c_bool, c_char_p, c_size_t, c_uint8, c_uint32
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_decode_document_raster_v1',None)
+    if solve is None:
+        return None
+    table = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=3,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    crop = c_uint32*4
+    solve.argtypes = [c_char_p,c_size_t,crop,c_size_t,table,table,c_bool,output]
+    solve.restype = c_uint8
+
+    def load(stream,box,side,space):
+        x,y,width,height = box
+        if x<0 or y<0 or side<1 or width!=height or not (width==side or width>=2*side):
+            return None
+        position = stream.tell()
+        try:
+            stream.seek(0)
+            raw = stream.read()
+        finally:
+            stream.seek(position)
+        result = np.empty((side,side,4),dtype=np.float32)
+        color,alpha,gray = _rgba_decode_tables(space)
+        status = solve(raw,len(raw),crop(x,y,width,height),side,color,alpha,gray,result)
+        if status==2:
+            raise ValueError('像素快照 PNG 数据损坏')
+        return result if status==1 else None
+
+    return load
 
 
 def material_texture_axes(u,v):
@@ -3377,7 +3412,7 @@ def require_native_paint():
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
-        bilinear_sampling_kernel, image_warp_tiles_kernel, warped_mask_mapping_kernel, image_gradient_kernels,
+        bilinear_sampling_kernel, document_raster_kernel, image_warp_tiles_kernel, warped_mask_mapping_kernel, image_gradient_kernels,
         styled_image_tiles_kernel, style_mask_planes_kernel, byte_mask_blur_kernel, selection_mask_kernels,
         path_selection_kernel, document_png_kernels,
         clone_sampling_kernel,

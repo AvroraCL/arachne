@@ -20,7 +20,7 @@ from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_
 from paint_text import shadow_mask, gradient_axes
 from paint_kernel import (affine_mask_kernel, affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
                           byte_mask_blur_kernel, color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel,
-                          document_encoding_kernel, edge_color_kernel, edge_inspection_kernel, flat_rectangle_kernel,
+                          document_encoding_kernel, document_raster_kernel, edge_color_kernel, edge_inspection_kernel, flat_rectangle_kernel,
                           document_png_kernels, guided_edge_kernel, image_gradient_kernels, image_warp_tiles_kernel,
                           inverse_grid_kernel, rgba_decoding_kernel,
                           path_selection_kernel, selection_mask_kernels, selection_morphology_kernel,
@@ -31,7 +31,7 @@ from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from image_raster_tools import flood_layer, clone_layer, connected_area, healing_inputs
 
 
-from image_color_spaces import (GRAY_SPACES, PROFILED_SPACES, convert_image, decode, encode, image_input, profile_bytes)
+from image_color_spaces import (GRAY_SPACES, PROFILED_SPACES, convert_image, decode, encode, image_input, image_input_space, profile_bytes)
 
 
 class ImageSurface(Surface):
@@ -758,9 +758,17 @@ def image_pixels(layer,assets,size,space,sample=None,window=None,raw=None):
 def raster_pixels(file, size, space, window=None):
     with Image.open(file) as image:
         box = None
+        rect = (0,0,*image.size)
         if window:
             x,y,side = window
             box = (x,y,x+side,y+side)
+            rect = (x,y,side,side)
+        if image.format=='PNG' and image.mode in ('RGBA','LA') and (native := document_raster_kernel()) is not None:
+            transfer,conversion = image_input_space(image,space)
+            if conversion is None:
+                result = native(image.fp,rect,size,transfer)
+                if result is not None:
+                    return result.reshape(-1,4)
         pixels, transfer = image_input(image,space,box)
     step = len(pixels) // size
     if step == 1:

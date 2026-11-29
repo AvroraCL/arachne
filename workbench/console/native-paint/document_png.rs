@@ -1,9 +1,11 @@
 //! Write drawing PNGs and decode eight-bit selection coverage.
 
 use crate::byte_box::BoxFilter;
+use crate::color_pixels::DecodeRgba;
 use png::{BitDepth, ColorType, Decoder, DeflateCompression, Encoder, Filter, Info, ScaledFloat, SrgbRenderingIntent};
 use std::borrow::Cow;
 use std::io::{Cursor, Error, ErrorKind, Write};
+use std::mem::MaybeUninit;
 use std::ptr::{null_mut, slice_from_raw_parts_mut};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -86,6 +88,121 @@ pub unsafe extern "C" fn arachne_encode_document_png_v1(
 #[no_mangle]
 pub unsafe extern "C" fn arachne_free_document_png_v1(data: *mut u8, length: usize) {
     drop(unsafe { Box::from_raw(slice_from_raw_parts_mut(data, length)) });
+}
+
+fn raster_rows<const GRAY: bool, const CHANNELS: usize>(
+    png: &mut png::Reader<Cursor<&[u8]>>,
+    [left, top]: [usize; 2],
+    side: usize,
+    step: usize,
+    transfer: DecodeRgba<'_>,
+    output: &mut [MaybeUninit<[f32; 4]>],
+) -> Result<(), png::DecodingError> {
+    let get = |row: &[u8], x: usize| {
+        let x = x * CHANNELS;
+        if CHANNELS == 2 {
+            [row[x], row[x], row[x], row[x + 1]]
+        } else {
+            [row[x], row[x + 1], row[x + 2], row[x + 3]]
+        }
+    };
+    if step == 1 {
+        for _ in 0..top {
+            png.next_row()?;
+        }
+        for target in output.chunks_exact_mut(side).rev() {
+            let row = png.next_row()?.ok_or_else(missing_raster_row)?;
+            for (x, dst) in target.iter_mut().enumerate() {
+                dst.write(transfer.pixel::<GRAY>(get(row.data(), left + x)));
+            }
+        }
+    } else {
+        let mut next = 0;
+        let mut previous = Vec::new();
+        for (y, target) in output.chunks_exact_mut(side).rev().enumerate() {
+            let first = top + y * step + step / 2 - 1;
+            while next < first {
+                png.next_row()?;
+                next += 1;
+            }
+            previous.clear();
+            previous.extend_from_slice(png.next_row()?.ok_or_else(missing_raster_row)?.data());
+            let row = png.next_row()?.ok_or_else(missing_raster_row)?;
+            next += 2;
+            for (x, dst) in target.iter_mut().enumerate() {
+                let x = left + x * step + step / 2;
+                dst.write(transfer.center::<GRAY>([
+                    get(&previous, x - 1), get(&previous, x),
+                    get(row.data(), x - 1), get(row.data(), x),
+                ]));
+            }
+        }
+    }
+    // Validate the rest of the compressed image even for a small crop.
+    while png.next_row()?.is_some() {}
+    png.finish()
+}
+
+fn missing_raster_row() -> png::DecodingError {
+    Error::new(ErrorKind::UnexpectedEof, "Missing raster row").into()
+}
+
+fn decode_raster<const GRAY: bool>(
+    data: &[u8],
+    [x, y, width, height]: [u32; 4],
+    side: usize,
+    transfer: DecodeRgba<'_>,
+    output: &mut [MaybeUninit<[f32; 4]>],
+) -> Result<bool, png::DecodingError> {
+    let mut png = Decoder::new(Cursor::new(data)).read_info()?;
+    let info = png.info();
+    if info.interlaced || info.animation_control.is_some() || info.bit_depth != BitDepth::Eight
+        || x + width > info.width || y + height > info.height
+        || width != height
+    {
+        return Ok(false);
+    }
+    let step = height as usize / side;
+    let origin = [x as usize, y as usize];
+    match info.color_type {
+        ColorType::Rgba => raster_rows::<GRAY, 4>(&mut png, origin, side, step, transfer, output)?,
+        ColorType::GrayscaleAlpha => raster_rows::<GRAY, 2>(&mut png, origin, side, step, transfer, output)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// Decode a noninterlaced straight RGBA or gray-alpha snapshot into the
+/// compositor's bottom-up, premultiplied raster, optionally at preview size.
+///
+/// # Safety
+/// The PNG has length readable bytes. The crop is square and the positive
+/// output side is <= crop side. Output is disjoint and holds side * side
+/// writable slots. Both transfer tables hold 256 initialized floats.
+/// Returns 0 for an unsupported format, 1 on success, or 2 for corrupt PNG.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_decode_document_raster_v1(
+    data: *const u8,
+    length: usize,
+    crop: &[u32; 4],
+    side: usize,
+    color: &[f32; 256],
+    alpha: &[f32; 256],
+    gray: bool,
+    output: *mut MaybeUninit<[f32; 4]>,
+) -> u8 {
+    let data = unsafe { from_raw_parts(data, length) };
+    let output = unsafe { from_raw_parts_mut(output, side * side) };
+    let transfer = DecodeRgba { color, alpha };
+    let result = if gray {
+        decode_raster::<true>(data, *crop, side, transfer, output)
+    } else {
+        decode_raster::<false>(data, *crop, side, transfer, output)
+    };
+    match result {
+        Ok(valid) => u8::from(valid),
+        Err(_) => 2,
+    }
 }
 
 fn decode_selection(

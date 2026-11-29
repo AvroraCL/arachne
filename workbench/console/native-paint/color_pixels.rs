@@ -79,17 +79,28 @@ pub unsafe extern "C" fn arachne_encode_working_rgba_v1(
     }
 }
 
-struct DecodeRgba<'a> {
-    color: &'a [f32; 256],
-    alpha: &'a [f32; 256],
+pub(crate) struct DecodeRgba<'a> {
+    pub(crate) color: &'a [f32; 256],
+    pub(crate) alpha: &'a [f32; 256],
 }
 
 impl DecodeRgba<'_> {
-    fn pixel<const GRAY: bool>(&self, [r, g, b, a]: [u8; 4]) -> [f32; 4] {
+    pub(crate) fn pixel<const GRAY: bool>(&self, [r, g, b, a]: [u8; 4]) -> [f32; 4] {
         let rgb = [r, g, b].map(|c| self.color[c as usize]);
         let [r, g, b] = if GRAY { [gray(rgb); 3] } else { rgb };
         let a = self.alpha[a as usize];
         [r * a, g * a, b * a, a]
+    }
+
+    pub(crate) fn center<const GRAY: bool>(&self, pixels: [[u8; 4]; 4]) -> [f32; 4] {
+        let mut rgba = [0.0; 4];
+        // Match the existing four center taps and the f32 addition order.
+        for pixel in pixels {
+            for (value, sample) in rgba.iter_mut().zip(self.pixel::<GRAY>(pixel)) {
+                *value += sample * 0.25;
+            }
+        }
+        rgba
     }
 }
 
@@ -111,14 +122,9 @@ fn decode_rows<const GRAY: bool>(
             let rows = [source(y - 1), source(y)];
             for (x, destination) in target.iter_mut().enumerate() {
                 let x = x * step + step / 2;
-                let mut rgba = [0.0; 4];
-                // Match the existing four center taps and the f32 addition order.
-                for pixel in [rows[0][x - 1], rows[0][x], rows[1][x - 1], rows[1][x]] {
-                    for (value, sample) in rgba.iter_mut().zip(transfer.pixel::<GRAY>(pixel)) {
-                        *value += sample * 0.25;
-                    }
-                }
-                destination.write(rgba);
+                destination.write(transfer.center::<GRAY>([
+                    rows[0][x - 1], rows[0][x], rows[1][x - 1], rows[1][x],
+                ]));
             }
         }
     }

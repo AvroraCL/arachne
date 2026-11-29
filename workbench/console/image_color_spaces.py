@@ -196,25 +196,33 @@ def gray16_to_working_bytes(image):
     return output
 
 
-def image_input(image, space, box=None, authored=False):
-    """Return straight RGBA bytes and their transfer function. Untagged photos assume sRGB."""
-    info = image.info
-    named = png_source_space(image) if space != 'linear' and not authored else None
-    source = profile_bytes(named) if named else info.get('icc_profile')
-    rgba = gray16_to_working_bytes(image.crop(box) if box else image).convert('RGBA')
+def image_input_space(image, space, authored=False):
+    """Resolve the transfer and any ICC conversion before decoding pixels."""
     if space == 'linear':
-        return np.asarray(rgba), 'linear'
+        return 'linear',None
+    info = image.info
+    named = png_source_space(image) if not authored else None
+    source = profile_bytes(named) if named else info.get('icc_profile')
     if authored and not source:
-        return np.asarray(rgba), space
+        return space,None
     if not source and info.get('gamma') == 1 and 'srgb' not in info:
         if space not in PROFILED_SPACES:
-            return np.asarray(rgba), 'linear'
+            return 'linear',None
         source = profile_bytes('linear-srgb')
     if source or space in PROFILED_SPACES:
         target = space if space in PROFILED_SPACES else 'srgb'
-        rgba = convert_image(rgba, source or profile_bytes('srgb'), profile_bytes(target))
-        return np.asarray(rgba), target
-    return np.asarray(rgba), 'srgb' if 'srgb' in info else space
+        source,target_profile = source or profile_bytes('srgb'),profile_bytes(target)
+        return target,None if source==target_profile else (source,target_profile)
+    return ('srgb' if 'srgb' in info else space),None
+
+
+def image_input(image, space, box=None, authored=False):
+    """Return straight RGBA bytes and their transfer function. Untagged photos assume sRGB."""
+    transfer,conversion = image_input_space(image,space,authored)
+    rgba = gray16_to_working_bytes(image.crop(box) if box else image).convert('RGBA')
+    if conversion is not None:
+        rgba = convert_image(rgba,*conversion)
+    return np.asarray(rgba),transfer
 
 
 _intents = {'perceptual': ImageCms.Intent.PERCEPTUAL, 'relative': ImageCms.Intent.RELATIVE_COLORIMETRIC,
