@@ -3,9 +3,9 @@ from pathlib import Path
 
 import numpy as np
 
-from model_glb import Model, normalize
-from model_surface import surface, xyz
-from paint_kernel import normal_atlas_kernel, read_registration_cache, write_mesh_png
+from model_glb import Model
+from model_surface import surface
+from paint_kernel import normal_atlas_kernel, read_registration_cache, registration_tangent_kernel, write_mesh_png
 
 
 class HighSurface:
@@ -13,36 +13,7 @@ class HighSurface:
         bake = normal_atlas_kernel()
         if bake is None:
             raise ValueError('高低模法线烘焙需要新版 Rust 内核，请重新构建原生库或更新桌面版')
-        points,shading = surface(model,frames_only=True)
-        shading = shading.astype(np.float32)
-        lower, upper = points.min(axis=1), points.max(axis=1)
-        centers = (lower+upper)*.5
-        triangles = np.ascontiguousarray(points)
-        triangles[:,1:] -= points[:,:1]
-        bounds, nodes, faces = [], [], []
-
-        def build(ids):
-            node = len(nodes)
-            bounds.append((lower[ids].min(axis=0), upper[ids].max(axis=0)))
-            nodes.append(None)
-            first = end = 0
-            if len(ids) <= 8:
-                first = len(faces)
-                faces.extend(ids)
-                end = len(faces)
-            else:
-                spread = np.ptp(centers[ids], axis=0)
-                half = len(ids)//2
-                order = np.argpartition(centers[ids,np.argmax(spread)], half)
-                # The previous traversal popped the right subtree first.
-                # Preserve that order for triangles at equal ray distances.
-                build(ids[order[half:]])
-                build(ids[order[:half]])
-            nodes[node] = (len(nodes), first, end)
-
-        build(np.arange(len(triangles)))
-        self.bake = bake(triangles, shading, np.asarray(bounds, np.float64),
-                         np.asarray(nodes, np.uintp), np.asarray(faces, np.uintp))
+        self.bake = bake(*surface(model,frames_only=True))
 
 
 def authored_frames(model_file, steps, objects, polygons):
@@ -50,6 +21,9 @@ def authored_frames(model_file, steps, objects, polygons):
     model = Model(model_file)
     if not any('TANGENT' in primitive['attributes'] for mesh in model.scene['meshes'] for primitive in mesh['primitives']):
         return None
+    scatter = registration_tangent_kernel()
+    if scatter is None:
+        raise ValueError('计算低模切线需要新版 Rust 内核，请重新构建原生库或更新桌面版')
     if steps:
         model.edit(steps)
     worlds = model.worlds()
@@ -67,12 +41,9 @@ def authored_frames(model_file, steps, objects, polygons):
         if not len(ids):
             continue
         tangents = model.accessor(attribute,'VEC4')
-        if len(tangents)!=len(part['positions']) or not np.isin(tangents[:,3],[-1,1]).all():
-            raise ValueError('低模 TANGENT 与顶点或手性不一致')
-        linear = worlds[node][:3,:3]
-        corners = indices[polygons[ids]-start]
-        frames[ids,:,:3] = normalize(xyz(tangents[:,:3] @ linear.T))[corners]
-        frames[ids,:,3] = tangents[corners,3]*np.sign(np.linalg.det(linear))
+        if len(tangents)!=len(part['positions']):
+            raise ValueError('低模 TANGENT 与顶点数量不一致')
+        scatter(tangents,indices,ids,polygons,start,worlds[node],frames)
     return frames
 
 

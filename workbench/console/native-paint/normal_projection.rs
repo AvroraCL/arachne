@@ -38,6 +38,7 @@ struct Ray {
     inverse: Point,
     best: f64,
     detail: Option<Point>,
+    face: Option<usize>,
 }
 
 impl Ray {
@@ -59,7 +60,7 @@ impl Ray {
         entry <= exit
     }
 
-    fn sample(&mut self, [origin, e1, e2]: Triangle, [n0, n1, n2]: Shading) {
+    fn sample(&mut self, face: usize, [origin, e1, e2]: Triangle, [n0, n1, n2]: Shading) {
         let h = cross(self.direction, e2);
         let det = dot(h, e1);
         if det == 0.0 {
@@ -71,22 +72,112 @@ impl Ray {
         let q = cross(delta, e1);
         let v = dot(q, self.direction) * reciprocal;
         let t = dot(q, e2) * reciprocal;
-        if u >= -1e-8 && v >= -1e-8 && u + v <= 1.0 + 1e-8 && t >= 0.0 && t <= self.best {
+        let closer = t < self.best || (t == self.best && self.face.is_none_or(|current| face > current));
+        if u >= -1e-8 && v >= -1e-8 && u + v <= 1.0 + 1e-8 && t >= 0.0 && closer {
             // The authored corner normal differences are calculated at source f32 precision.
             let normal = std::array::from_fn(|i| {
                 f64::from(n0[i]) + u * f64::from(n1[i] - n0[i]) + v * f64::from(n2[i] - n0[i])
             });
             if dot(normal, self.direction) < 0.0 {
                 self.best = t;
+                self.face = Some(face);
                 self.detail = Some(normal);
             }
         }
     }
 }
 
+struct Node {
+    bounds: [Point; 2],
+    escape: usize,
+    start: usize,
+    end: usize,
+}
+
+pub struct HighIndex {
+    nodes: Vec<Node>,
+    faces: Vec<usize>,
+}
+
+fn triangle_bounds([a, b, c]: Triangle) -> [Point; 2] {
+    [
+        std::array::from_fn(|axis| a[axis].min(b[axis]).min(c[axis])),
+        std::array::from_fn(|axis| a[axis].max(b[axis]).max(c[axis])),
+    ]
+}
+
+fn include([low, high]: &mut [Point; 2], [a, b]: [Point; 2]) {
+    for axis in 0..3 {
+        low[axis] = low[axis].min(a[axis]);
+        high[axis] = high[axis].max(b[axis]);
+    }
+}
+
+impl HighIndex {
+    fn from_triangles(triangles: &mut [Triangle]) -> Option<Self> {
+        if triangles.is_empty() {
+            return None;
+        }
+        let mut bounds = Vec::with_capacity(triangles.len());
+        let mut centers = Vec::with_capacity(triangles.len());
+        for triangle in triangles.iter_mut() {
+            if !triangle.iter().flatten().all(|value| value.is_finite()) {
+                return None;
+            }
+            let [low, high] = triangle_bounds(*triangle);
+            bounds.push([low, high]);
+            centers.push(std::array::from_fn(|axis| (low[axis] + high[axis]) * 0.5));
+            triangle[1] = difference(triangle[1], triangle[0]);
+            triangle[2] = difference(triangle[2], triangle[0]);
+        }
+        let mut index = Self {
+            nodes: Vec::new(),
+            faces: (0..triangles.len()).collect(),
+        };
+        Self::partition(&mut index.nodes, &mut index.faces, 0, &bounds, &centers);
+        Some(index)
+    }
+
+    fn partition(
+        nodes: &mut Vec<Node>,
+        faces: &mut [usize],
+        offset: usize,
+        bounds: &[[Point; 2]],
+        centers: &[Point],
+    ) {
+        let first = faces[0];
+        let mut limits = bounds[first];
+        let mut center_limits = [centers[first]; 2];
+        for &face in &faces[1..] {
+            include(&mut limits, bounds[face]);
+            include(&mut center_limits, [centers[face]; 2]);
+        }
+        let node = nodes.len();
+        nodes.push(Node { bounds: limits, escape: node + 1, start: offset, end: offset });
+        if faces.len() <= 8 {
+            nodes[node].end += faces.len();
+            return;
+        }
+        let spread = difference(center_limits[1], center_limits[0]);
+        let mut axis = 0;
+        for candidate in 1..3 {
+            if spread[candidate] > spread[axis] {
+                axis = candidate;
+            }
+        }
+        let half = faces.len() / 2;
+        faces.select_nth_unstable_by(half, |&a, &b| {
+            centers[a][axis].total_cmp(&centers[b][axis]).then_with(|| a.cmp(&b))
+        });
+        let (left, right) = faces.split_at_mut(half);
+        Self::partition(nodes, right, offset + half, bounds, centers);
+        Self::partition(nodes, left, offset, bounds, centers);
+        nodes[node].escape = nodes.len();
+    }
+}
+
 struct Surface<'a> {
-    bounds: &'a [[Point; 2]],
-    nodes: &'a [[usize; 3]],
+    nodes: &'a [Node],
     faces: &'a [usize],
     triangles: &'a [Triangle],
     shading: &'a [Shading],
@@ -94,22 +185,45 @@ struct Surface<'a> {
 
 impl Surface<'_> {
     fn project(&self, origin: Point, direction: Point, distance: f64) -> Option<Point> {
-        let mut ray = Ray { origin, direction, inverse: direction.map(f64::recip), best: distance, detail: None };
+        let mut ray = Ray { origin, direction, inverse: direction.map(f64::recip),
+                            best: distance, detail: None, face: None };
         let mut index = 0;
-        while let Some(&[escape, first, end]) = self.nodes.get(index) {
-            if !ray.reaches(self.bounds[index]) {
-                index = escape;
+        while let Some(node) = self.nodes.get(index) {
+            if !ray.reaches(node.bounds) {
+                index = node.escape;
                 continue;
             }
-            // Interior nodes have an empty face span. The following node is
-            // their first child in traversal order.
-            for &face in &self.faces[first..end] {
-                ray.sample(self.triangles[face], self.shading[face]);
+            // Equal-distance hits use original face order, independent of
+            // median partition and the order in which Ray reaches a leaf.
+            for &face in &self.faces[node.start..node.end] {
+                ray.sample(face, self.triangles[face], self.shading[face]);
             }
             index += 1;
         }
         ray.detail.map(unit)
     }
+}
+
+/// Builds the spatial index and changes triangle corners into relative edges.
+///
+/// # Safety
+/// Triangles is an aligned writable buffer of initialized triples. Keep the
+/// same buffer order when passing the returned index to the atlas baker.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_prepare_normal_high_v1(
+    triangles: *mut Triangle,
+    count: usize,
+) -> *mut HighIndex {
+    let triangles = unsafe { from_raw_parts_mut(triangles, count) };
+    HighIndex::from_triangles(triangles)
+        .map_or(std::ptr::null_mut(), |index| Box::into_raw(Box::new(index)))
+}
+
+/// # Safety
+/// Pass a live index returned by arachne_prepare_normal_high_v1 exactly once.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_release_normal_high_v1(index: *mut HighIndex) {
+    drop(unsafe { Box::from_raw(index) });
 }
 
 #[repr(C)]
@@ -139,19 +253,16 @@ pub struct HighMesh {
     triangles: *const Triangle,
     shading: *const Shading,
     face_count: usize,
-    bounds: *const [Point; 2],
-    nodes: *const [usize; 3],
-    node_count: usize,
-    faces: *const usize,
+    index: *const HighIndex,
 }
 
 impl HighMesh {
     unsafe fn surface(&self) -> Surface<'_> {
         unsafe {
+            let index = &*self.index;
             Surface {
-                bounds: from_raw_parts(self.bounds, self.node_count),
-                nodes: from_raw_parts(self.nodes, self.node_count),
-                faces: from_raw_parts(self.faces, self.face_count),
+                nodes: &index.nodes,
+                faces: &index.faces,
                 triangles: from_raw_parts(self.triangles, self.face_count),
                 shading: from_raw_parts(self.shading, self.face_count),
             }
@@ -252,13 +363,12 @@ fn uv_basis<T: Copy + Into<f64> + Sub<Output = T> + Mul<Output = T>>(
 
 /// Bake the valid texels into an output buffer in PNG row order.
 /// # Safety
-/// HighMesh contains aligned arrays of the declared lengths, with forward
-/// escapes and valid face ranges. LowMesh arrays have face_count entries;
+/// HighMesh borrows a live prepared index and its aligned triangle and shading buffers. LowMesh arrays have face_count entries;
 /// tangents can be null. Atlas positions, owners and the disjoint writable
 /// output have width * height entries. IDs has valid_count entries. Float
 /// widths match the arrays. A return of usize::MAX signals corrupt indices.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_bake_normal_atlas_v1(
+pub unsafe extern "C" fn arachne_bake_normal_atlas_v2(
     high: &HighMesh,
     low: &LowMesh,
     atlas: &Atlas,
@@ -327,8 +437,11 @@ mod tests {
             [[0., 0., 0.], [1., 1., 0.]],
         ];
         let surface = Surface {
-            bounds: &bounds,
-            nodes: &[[3, 0, 0], [2, 0, 2], [3, 2, 3]],
+            nodes: &[
+                Node { bounds: bounds[0], escape: 3, start: 0, end: 0 },
+                Node { bounds: bounds[1], escape: 2, start: 0, end: 2 },
+                Node { bounds: bounds[2], escape: 3, start: 2, end: 3 },
+            ],
             faces: &[0, 1, 2],
             triangles: &[triangle(1.), triangle(0.), triangle(0.)],
             shading: &[[[0., 0., -1.]; 3], [[0., 0., 1.]; 3], [[0., 1., 1.]; 3]],
@@ -341,10 +454,25 @@ mod tests {
     }
 
     #[test]
+    fn partitioned_mesh_picks_last_source_face_at_equal_depth() {
+        let plane = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+        let mut triangles = [plane; 19];
+        let mut shading = [[[0., 0., 1.]; 3]; 19];
+        shading[17] = [[0., 1., 1.]; 3];
+        shading[18] = [[0., 0., -1.]; 3];
+        let index = HighIndex::from_triangles(&mut triangles).unwrap();
+        let surface = Surface {
+            nodes: &index.nodes, faces: &index.faces, triangles: &triangles, shading: &shading,
+        };
+        let n = 2.0_f64.sqrt().recip();
+        assert_eq!(surface.project([0.5, 0.5, 1.], [0., 0., -1.], 1.), Some([0., n, n]));
+        assert_eq!(surface.project([1.5, 0.5, 1.], [0., 0., -1.], 1.), None);
+    }
+
+    #[test]
     fn output_uses_atlas_v_and_authored_tangent_handedness() {
         let mesh = Surface {
-            bounds: &[[[0., 0., 0.1], [1., 1., 0.1]]],
-            nodes: &[[1, 0, 1]],
+            nodes: &[Node { bounds: [[0., 0., 0.1], [1., 1., 0.1]], escape: 1, start: 0, end: 1 }],
             faces: &[0],
             triangles: &[[[0., 0., 0.1], [1., 0., 0.], [0., 1., 0.]]],
             shading: &[[[0.4, 0.3, 1.]; 3]],

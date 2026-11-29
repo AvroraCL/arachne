@@ -32,11 +32,6 @@ def stage(label):
     print('ARACHNE_MODEL_STAGE '+json.dumps({'stage':label},ensure_ascii=False),flush=True)
 
 
-def xyz(points):
-    # The paint tools use X-right, Y-back, Z-up world coordinates.
-    return points[..., [0,2,1]] * [1,-1,1]
-
-
 def surface(model, *, frames_only=False):
     assemble = registration_surface_kernel()
     if assemble is None:

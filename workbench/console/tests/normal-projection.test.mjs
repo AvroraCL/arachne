@@ -30,6 +30,9 @@ with tempfile.TemporaryDirectory() as d:
  low=SimpleNamespace(target_triangles=points[:1],uv_shape=(1,3),ids=np.arange(3,dtype=np.int32),
                      owner=np.zeros(3,np.int32),xyz=np.array([[0,0,.4],[0,0,.15],[0,0,-.1]]))
  frames=authored_frames(file,(),objects,polygons)
+ np.testing.assert_array_equal(frames,np.broadcast_to([0,-1,0,1],frames.shape))
+ rows=np.array([2,0])
+ np.testing.assert_array_equal(authored_frames(file,(),objects[rows],polygons[rows]),frames[rows])
  pixels,hits=high.bake(low,normals[:1],uv[:1],frames[:1],0.,.6)
  assert hits==2
  # Mirroring flips the authored tangent's handedness. The first texel

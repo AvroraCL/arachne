@@ -1739,18 +1739,24 @@ def material_mask_tile_kernels():
 @lru_cache(maxsize=1)
 def normal_atlas_kernel():
     from ctypes import Structure, POINTER, byref, c_bool, c_double, c_size_t, c_void_p
+    from weakref import finalize
     import numpy as np
 
-    solve = getattr(native_paint_library(), 'arachne_bake_normal_atlas_v1', None)
-    if solve is None:
+    library = native_paint_library()
+    solve = getattr(library,'arachne_bake_normal_atlas_v2',None)
+    prepare = getattr(library,'arachne_prepare_normal_high_v1',None)
+    release = getattr(library,'arachne_release_normal_high_v1',None)
+    if solve is None or prepare is None or release is None:
         return None
+    prepare.argtypes, prepare.restype = [c_void_p,c_size_t], c_void_p
+    release.argtypes, release.restype = [c_void_p], None
 
     class FloatArray(Structure):
         _fields_ = [('data', c_void_p), ('wide', c_bool)]
 
     class HighMesh(Structure):
         _fields_ = [('triangles', c_void_p), ('shading', c_void_p), ('face_count', c_size_t),
-                    ('bounds', c_void_p), ('nodes', c_void_p), ('node_count', c_size_t), ('faces', c_void_p)]
+                    ('index', c_void_p)]
 
     class LowMesh(Structure):
         _fields_ = [('triangles', c_void_p), ('shading', FloatArray), ('uv', FloatArray),
@@ -1772,14 +1778,17 @@ def normal_atlas_kernel():
             raise ValueError('法线烘焙缓存的浮点格式不受支持')
         return FloatArray(data.ctypes.data, data.dtype == np.float64)
 
-    def bind(triangles, shading, bounds, nodes, faces):
-        high_arrays = (contiguous(triangles, np.float64), contiguous(shading, np.float32),
-                       contiguous(bounds, np.float64), contiguous(nodes, np.uintp), contiguous(faces, np.uintp))
+    def bind(triangles, shading):
+        points = np.require(triangles,np.float64,('C','A','W'))
+        high_shade = contiguous(shading,np.float32)
+        if points.shape!=(len(points),3,3) or high_shade.shape!=points.shape:
+            raise ValueError('高模三角面与着色法线尺寸不一致')
+        index = prepare(points.ctypes.data,len(points))
+        if not index:
+            raise ValueError('高模中没有有效的三角面')
 
         def bake(surface, shading, uv, tangents, front, rear):
-            points, high_shade, bounds, nodes, faces = high_arrays
-            high = HighMesh(points.ctypes.data, high_shade.ctypes.data, len(points),
-                            bounds.ctypes.data, nodes.ctypes.data, len(nodes), faces.ctypes.data)
+            high = HighMesh(points.ctypes.data,high_shade.ctypes.data,len(points),index)
             low_triangles = contiguous(surface.target_triangles, np.float32)
             shading, uv = contiguous(shading), contiguous(uv)
             if tangents is not None:
@@ -1802,6 +1811,7 @@ def normal_atlas_kernel():
             if hits == invalid:
                 raise ValueError('法线烘焙缓存的像素与三角面索引不一致')
             return pixels, hits
+        finalize(bake,release,index)
         return bake
     return bind
 
@@ -2045,6 +2055,41 @@ def registration_surface_kernel():
         return results
 
     return assemble
+
+
+@lru_cache(maxsize=1)
+def registration_tangent_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_int32, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_registration_tangents_v1',None)
+    if solve is None:
+        return None
+    matrix = c_double*12
+
+    class Part(Structure):
+        _fields_ = [('vectors',c_void_p),('vertex_count',c_size_t),('indices',c_void_p),
+                    ('triangle_count',c_size_t),('selected',c_void_p),('selected_count',c_size_t),
+                    ('polygon_start',c_int32),('world',matrix)]
+
+    solve.argtypes = [POINTER(Part),c_void_p,c_void_p,c_size_t]
+    solve.restype = c_bool
+
+    def scatter(tangents, indices, selected, polygons, start, world, frames):
+        tangents = np.require(tangents,np.float64,('C','A'))
+        indices = np.require(indices,np.uint32,('C','A'))
+        selected = np.require(selected,np.uintp,('C','A'))
+        polygons = np.require(polygons,np.int32,('C','A'))
+        if (tangents.shape!=(len(tangents),4) or indices.shape!=(len(indices),3)
+                or polygons.ndim!=1 or selected.ndim!=1 or frames.shape!=(len(polygons),3,4)
+                or frames.dtype!=np.float32 or not frames.flags.carray):
+            raise ValueError('低模切线缓存的缓冲区格式不一致')
+        part = Part(tangents.ctypes.data,len(tangents),indices.ctypes.data,len(indices),
+                    selected.ctypes.data,len(selected),start,matrix(*world[:3].ravel()))
+        if not solve(byref(part),polygons.ctypes.data,frames.ctypes.data,len(frames)):
+            raise ValueError('低模 TANGENT 与顶点、面编号或手性不一致')
+
+    return scatter
 
 
 @lru_cache(maxsize=1)
@@ -4177,7 +4222,7 @@ def require_native_paint():
         material_surface_kernel, projector_visibility_kernel, projector_sample_kernels, normal_atlas_kernel,
         ambient_occlusion_kernel, mesh_atlases_kernel, mesh_mask_png_kernel,
         registration_atlas_kernel, registration_topology_kernels, registration_guides_kernel,
-        registration_cache_writer, registration_cache_reader, registration_surface_kernel,
+        registration_cache_writer, registration_cache_reader, registration_surface_kernel, registration_tangent_kernel,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
