@@ -835,7 +835,7 @@ class Surface:
     def _expand_paint(self, affected, paint, extra):
         if not len(affected):
             return extra, {}
-        return self._reindex_paint(affected,paint,np.union1d(affected,extra))
+        return self._reindex_paint(affected,paint,unique_paint_pixels([affected,extra],len(self.allowed)))
 
     @staticmethod
     def _reindex_paint(affected,paint,combined):
@@ -1003,6 +1003,16 @@ class Surface:
                 alpha[dst] = alpha[dst]*(1-incoming_alpha)+incoming_alpha
         used = np.logical_or.reduce([alpha>0 for alpha,_ in paint.values()])
         return self._subset_paint(combined, paint, used)
+
+    def _uv_paint_sampler(self, affected, selected, paint):
+        if (native := paint_selection_sampling_kernel()) is not None:
+            height,width = self.uv_shape
+            raster_x,ox,oy = getattr(self,'uv_window',(width,0,0))
+            raster_y = raster_x if hasattr(self,'uv_window') else height
+            sample = native((width,height,raster_x,raster_y,ox,oy),affected,selected,paint,None)
+            if sample is not None:
+                return sample
+        return lambda u,v: self._sample_uv_paint(u,v,affected,selected,paint)
 
     def _sample_uv_paint(self, u, v, affected, selected, paint, coverage=None):
         # Interpolate premultiplied material values against transparent pixels

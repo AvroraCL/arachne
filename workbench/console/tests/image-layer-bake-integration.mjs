@@ -132,7 +132,7 @@ im.save(sys.stdout.buffer,format='PNG')
   assert.equal(await editor.locator('.area-selection-overlay').getAttribute('data-transforming'),null);
   assert.equal(await editor.locator('.document-layout-handles[data-transforming]').count(),0);
   await menu('artwork','栅格化图层');
-  assert.equal(await transformButton.isEnabled(),true);
+  await until(()=>transformButton.isEnabled(),'栅格化后变换工具就绪');
   await canvas.focus();await page.keyboard.press(modifier+'+t');
   await editor.locator('.area-selection-overlay[data-transforming]').waitFor();
   await page.keyboard.press('Escape');

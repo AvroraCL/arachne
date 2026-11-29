@@ -1944,6 +1944,36 @@ def material_document_sampler():
 
 
 @lru_cache(maxsize=1)
+def clone_writeback_kernel():
+    from ctypes import c_bool, c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_apply_clone_batch_v1',None)
+    if solve is None:
+        return None
+    ids = np.ctypeslib.ndpointer(dtype=np.int32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    alpha = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    rgb = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    opacity = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    color = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    solve.argtypes = [ids,alpha,rgb,c_size_t,ids,opacity,color,c_size_t,c_bool]
+    solve.restype = None
+
+    def apply(affected,alpha,premult,targets,opacity,color,preserve):
+        size,count = len(affected),len(targets)
+        if (targets.dtype!=np.int32 or affected.dtype!=np.int32 or
+                alpha.shape!=(size,) or premult.shape!=(size,3) or
+                opacity.shape!=(count,) or color.shape!=(count,3) or
+                any(item.dtype!=np.float32 for item in (alpha,premult,opacity,color)) or
+                not all(item.flags.carray for item in (affected,alpha,premult,targets,opacity,color))):
+            return False
+        solve(affected,alpha,premult,size,targets,opacity,color,count,preserve)
+        return True
+
+    return apply
+
+
+@lru_cache(maxsize=1)
 def clone_sampling_kernel():
     from ctypes import c_size_t, c_ssize_t, c_void_p
     import numpy as np
@@ -2625,6 +2655,7 @@ def require_native_paint():
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, clone_sampling_kernel,
+        clone_writeback_kernel,
         material_texture_kernel,
         material_graph_texture_kernel,
         material_document_sampler, material_noise_kernel, surface_mask_noise_kernel,

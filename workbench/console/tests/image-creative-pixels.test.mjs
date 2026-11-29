@@ -2174,6 +2174,61 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native current-layer clone reads the original pixels across batches and respects alpha lock',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import Mock,patch
+import numpy as np
+from image_documents import ImageSurface
+from image_raster_tools import clone_layer
+from paint_kernel import clone_writeback_kernel,paint_selection_sampling_kernel
+
+apply=clone_writeback_kernel()
+if apply is None or paint_selection_sampling_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(7649)
+side=480
+surface=ImageSurface(side,{},(908,1267,side))
+grid=np.arange(side*side,dtype=np.int32)
+affected=grid[(grid%13!=0)&(grid//side<402)]
+alpha=rng.random(len(affected),dtype=np.float32)
+alpha[::7]=0
+premult=rng.random((len(affected),3),dtype=np.float32)*alpha[:,None]
+rough=rng.random((len(affected),1),dtype=np.float32)*alpha[:,None]
+targets=grid[(grid//side>=54)&(grid//side<444)&(grid%side<447)]
+brush=np.linspace(.1,.9,len(targets),dtype=np.float32)
+surface.stroke=lambda stroke:(targets,brush)
+def fresh():
+    return {'color':(alpha.copy(),premult.copy()),'roughness':(alpha.copy(),rough.copy())}
+def must_apply(*args):
+    assert apply(*args), 'native writeback rejected clone buffers'
+    return True
+for preserve in (False,True):
+    stroke={'clone':{'offset':[-.003,17.25/4096]},'preserveAlpha':preserve}
+    with (patch('paint_surface.paint_selection_sampling_kernel',return_value=None),
+          patch('paint_surface.pixel_union_kernel',return_value=None),
+          patch('image_raster_tools.clone_writeback_kernel',return_value=None)):
+        old,expected=clone_layer(surface,affected,fresh(),stroke)
+    write=Mock(side_effect=must_apply)
+    with (patch.object(surface,'_sample_uv_paint',side_effect=AssertionError('used Python sampler')),
+          patch('image_raster_tools.clone_writeback_kernel',return_value=write)):
+        new,actual=clone_layer(surface,affected,fresh(),stroke)
+    assert write.call_count==2
+    assert new.tobytes()==old.tobytes()
+    for name in actual:
+        for result,reference in zip(actual[name],expected[name]):
+            assert result.tobytes()==reference.tobytes()
+    if preserve:
+        np.testing.assert_array_equal(new,affected)
+        np.testing.assert_array_equal(actual['color'][0],alpha)
+    else:
+        assert len(new)>len(affected)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare current-layer clone pixels');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native clone and repair snapshots match transparent edges, flipped rows and soft alpha',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from types import SimpleNamespace

@@ -1,6 +1,6 @@
 """Raster operations that sample the active pixel layer at the time of the edit."""
 import numpy as np
-from paint_kernel import clone_sampling_kernel, connected_area_kernel
+from paint_kernel import clone_sampling_kernel, clone_writeback_kernel, connected_area_kernel
 
 
 def rgba_bytes(alpha, premult, encode):
@@ -96,8 +96,12 @@ def clone_layer(surface, affected, paint, stroke, source=None, healing=None):
     if stroke.get('preserveAlpha') and not len(affected):
         return affected, paint
     ids, brush = surface.stroke(stroke)
+    if not len(ids):
+        return affected, paint
     dx, dy = stroke['clone']['offset']
-    visible = paint['color'][0] > 0 if source is None else None
+    if source is None:
+        active_color = paint['color']
+        sample_active = surface._uv_paint_sampler(affected, active_color[0]>0, {'color':active_color})
     samples = []
     # Sample the entire stroke before writing any pixel. When source and
     # destination overlap, the brush cannot pick up its own new pixels.
@@ -108,7 +112,7 @@ def clone_layer(surface, affected, paint, stroke, source=None, healing=None):
         if healing is not None:
             alpha, premult = healing(u,v)
         elif source is None:
-            _, sampled = surface._sample_uv_paint(u+dx, v+dy, affected, visible, paint)
+            _, sampled = sample_active(u+dx, v+dy)
             alpha, premult = sampled['color']
         else:
             alpha, premult = sample_clone_source(surface, source, u+dx, v+dy)
@@ -118,13 +122,16 @@ def clone_layer(surface, affected, paint, stroke, source=None, healing=None):
             samples.append((batch[keep], alpha[keep]*weight, premult[keep]*weight[:, None]))
     if not samples:
         return affected, paint
-    preserve = stroke.get('preserveAlpha')
+    preserve = bool(stroke.get('preserveAlpha'))
     if not preserve:
         affected, paint = surface._expand_paint(affected, paint, np.concatenate([tile[0] for tile in samples]))
     if 'color' not in paint:
         paint['color'] = (np.zeros(len(affected), dtype=np.float32), np.zeros((len(affected), 3), dtype=np.float32))
     alpha, premult = paint['color']
+    native = clone_writeback_kernel()
     for targets, opacity, color in samples:
+        if native is not None and native(affected,alpha,premult,targets,opacity,color,preserve):
+            continue
         index = np.searchsorted(affected, targets)
         if preserve:
             index = np.minimum(len(affected)-1, index)

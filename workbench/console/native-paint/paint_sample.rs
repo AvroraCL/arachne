@@ -5,6 +5,41 @@ use crate::uv_selection::UvMask;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
+/// Composite one prepared batch after the entire clone stroke has sampled.
+///
+/// # Safety
+/// `affected` has source_len sorted unique IDs. Alpha and premultiplied
+/// values hold source_len pixels each. Targets, opacity and color hold
+/// count entries, with each target unique within the batch. Outputs may
+/// not alias any other buffer. RGB arrays contain three floats per pixel.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_apply_clone_batch_v1(
+    affected: *const i32, alpha: *mut f32, premult: *mut [f32; 3], source_len: usize,
+    targets: *const i32, opacity: *const f32, color: *const [f32; 3], count: usize,
+    preserve_alpha: bool,
+) {
+    let (affected, alpha, premult, targets, opacity, color) = unsafe {
+        (from_raw_parts(affected, source_len), from_raw_parts_mut(alpha, source_len),
+         from_raw_parts_mut(premult, source_len), from_raw_parts(targets, count),
+         from_raw_parts(opacity, count), from_raw_parts(color, count))
+    };
+    let mut cursor = 0;
+    for ((&id, &opacity), &color) in targets.iter().zip(opacity).zip(color) {
+        cursor = lower_bound(affected, id, cursor);
+        if affected.get(cursor) != Some(&id) {
+            continue;
+        }
+        let rest = 1.0 - opacity;
+        let scale = if preserve_alpha { alpha[cursor] } else { 1.0 };
+        for (part, src) in premult[cursor].iter_mut().zip(color) {
+            *part = *part * rest + src * scale;
+        }
+        if !preserve_alpha {
+            alpha[cursor] = alpha[cursor] * rest + opacity;
+        }
+    }
+}
+
 #[repr(C)]
 pub struct PaintFrame {
     width: usize,
