@@ -2008,6 +2008,63 @@ def clone_sampling_kernel():
 
 
 @lru_cache(maxsize=1)
+def heal_tone_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_size_t, c_ssize_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_heal_tone_v1',None)
+    if solve is None:
+        return None
+
+    class Image(Structure):
+        _fields_ = [('pixels',c_void_p),('pitch',c_ssize_t),('width',c_size_t),('height',c_size_t),('decode',c_void_p)]
+
+    offset_type = c_double*2
+    coordinates = np.ctypeslib.ndpointer(dtype=np.float64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    weights = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [POINTER(Image),POINTER(Image),POINTER(offset_type),c_void_p,c_bool,
+                      coordinates,coordinates,c_size_t,weights,c_void_p]
+    solve.restype = None
+
+    def describe(pixels,table):
+        height,width = pixels.shape[:2]
+        return Image(pixels.ctypes.data,pixels.strides[0],width,height,table.ctypes.data)
+
+    def bind(source,backdrop,offset,correction):
+        foreground,background = (_packed_repair_source(*image) for image in (source,backdrop))
+        if (foreground is None or background is None or correction.shape!=(3,) or
+                correction.dtype not in (np.float32,np.float64)):
+            return None
+        shift = offset_type(*offset)
+        correction = np.require(correction,requirements=('C','A'))
+        wide = correction.dtype==np.float64
+
+        def sample(u,v):
+            if u.dtype!=np.float64 or v.dtype!=np.float64 or u.ndim!=1 or u.shape!=v.shape:
+                return None
+            u = np.require(u,requirements=('C','A'))
+            v = np.require(v,requirements=('C','A'))
+            alpha = np.empty(len(u),dtype=np.float32)
+            color = np.empty((len(u),3),dtype=correction.dtype)
+            solve(byref(describe(*foreground)),byref(describe(*background)),byref(shift),correction.ctypes.data,wide,
+                  u,v,len(u),alpha,color.ctypes.data)
+            return alpha,color
+
+        return sample
+
+    return bind
+
+
+def _packed_repair_source(pixels,decode):
+    import numpy as np
+
+    if (pixels.shape[2:]!=(4,) or pixels.dtype!=np.uint8 or min(pixels.shape[:2])<1 or
+            pixels.strides[1:]!=(4,1) or decode.dtype!=np.float32 or decode.shape!=(256,)):
+        return None
+    return pixels,np.require(decode,requirements=('C','A'))
+
+
+@lru_cache(maxsize=1)
 def spot_repair_kernel():
     from ctypes import c_double, c_size_t, c_ssize_t, c_void_p
     import numpy as np
@@ -2023,11 +2080,10 @@ def spot_repair_kernel():
     solve.restype = None
 
     def bind(pixels,decode,occupied,radius):
-        if (pixels.shape[2:]!=(4,) or pixels.dtype!=np.uint8 or min(pixels.shape[:2])<1 or
-                pixels.strides[1:]!=(4,1) or decode.dtype!=np.float32 or decode.shape!=(256,) or
-                occupied.ndim!=2 or occupied.dtype!=np.bool_ or not occupied.flags.carray):
+        source = _packed_repair_source(pixels,decode)
+        if source is None or occupied.ndim!=2 or occupied.dtype!=np.bool_ or not occupied.flags.carray:
             return None
-        table = np.require(decode,requirements=('C','A'))
+        pixels,table = source
         height,width = pixels.shape[:2]
         mask_h,mask_w = occupied.shape
 
@@ -2695,7 +2751,7 @@ def require_native_paint():
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, clone_sampling_kernel,
-        clone_writeback_kernel, spot_repair_kernel,
+        clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
         material_texture_kernel,
         material_graph_texture_kernel,
         material_document_sampler, material_noise_kernel, surface_mask_noise_kernel,

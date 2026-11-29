@@ -1,6 +1,6 @@
 """Raster operations that sample the active pixel layer at the time of the edit."""
 import numpy as np
-from paint_kernel import clone_sampling_kernel, clone_writeback_kernel, connected_area_kernel, spot_repair_kernel
+from paint_kernel import clone_sampling_kernel, clone_writeback_kernel, connected_area_kernel, heal_tone_kernel, spot_repair_kernel
 
 
 def rgba_bytes(alpha, premult, encode):
@@ -191,8 +191,12 @@ def healing_inputs(surface, stroke, source, backdrop):
         target_alpha,target = sample_repair_source(backdrop,u,v)
         valid = (sampled_alpha>.1)&(target_alpha>.1)
         correction = np.median(target[valid]/target_alpha[valid,None]-sampled[valid]/sampled_alpha[valid,None],axis=0) if valid.any() else np.zeros(3)
+        native = heal_tone_kernel()
+        correct = native(source,backdrop,(dx,dy),correction) if native is not None else None
 
         def heal(u,v):
+            if correct is not None and (result := correct(u,v)) is not None:
+                return result
             alpha,premult = sample_repair_source(source,u+dx,v+dy)
             target_alpha,_ = sample_repair_source(backdrop,u,v)
             rgb = np.divide(premult,alpha[:,None],out=np.zeros_like(premult),where=alpha[:,None]>0)

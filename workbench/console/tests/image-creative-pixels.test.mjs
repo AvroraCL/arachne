@@ -2268,6 +2268,44 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native healing tone keeps the Python correction precision and transparent edges',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from image_color_spaces import decode
+from image_raster_tools import healing_inputs
+from paint_kernel import heal_tone_kernel
+
+if heal_tone_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(2119)
+source=rng.integers(0,256,(83,119,4),dtype=np.uint8)[::-1,7:104]
+backdrop=rng.integers(0,256,(69,149,4),dtype=np.uint8)[:,8:131]
+source[:,:,3]=np.maximum(32,source[:,:,3])
+backdrop[:,:,3]=np.maximum(32,backdrop[:,:,3])
+u,v=rng.uniform(-.05,1.05,(2,19034))
+u[:4],v[:4]=[0,0,1,1],[0,1,0,1]
+inputs=(source,decode(np.arange(256,dtype=np.float32)/255,'display-p3'))
+target=(backdrop,decode(np.arange(256,dtype=np.float32)/255,'adobe-rgb'))
+for offset,stamps,color_dtype in [((.07,-.13),[(.46,.52),(.53,.48)],np.float32),
+                                ((-.4,.12),[(.025,.07)],np.float64)]:
+    stroke=dict(radius=.04,stamps=stamps,clone=dict(kind='heal',offset=offset))
+    with patch('image_raster_tools.heal_tone_kernel',return_value=None):
+        reference=healing_inputs(None,stroke,inputs,target)(u[::2],v[::2])
+    heal=healing_inputs(None,stroke,inputs,target)
+    with patch('image_raster_tools.sample_repair_source',side_effect=AssertionError('used Python healing')):
+        alpha,color=heal(u[::2],v[::2])
+    assert color.dtype==color_dtype and alpha.dtype==np.float32
+    assert np.any(alpha==0) and np.any((alpha>0)&(alpha<1))
+    for actual,expected in zip((alpha,color),reference):
+        assert actual.tobytes()==expected.tobytes()
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare healing tone pixels');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native spot repair keeps visible samples, transparent gaps and axis priority',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from types import SimpleNamespace

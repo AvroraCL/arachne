@@ -83,6 +83,50 @@ fn sample_transparent<const N: usize>(
     pixel
 }
 
+#[repr(C)]
+pub struct RepairImage {
+    pixels: *const u8,
+    pitch: isize,
+    width: usize,
+    height: usize,
+    decode: *const [f32; 256],
+}
+
+impl RepairImage {
+    fn pixel(&self, row: usize, col: usize) -> [u8; 4] {
+        // The entry point borrows the frozen buffer for the whole operation.
+        unsafe { *self.pixels.offset(row as isize * self.pitch).cast::<[u8; 4]>().add(col) }
+    }
+
+    fn rgb(&self, rgb: [u8; 3]) -> [f32; 3] {
+        let decode = unsafe { &*self.decode };
+        rgb.map(|c| decode[c as usize])
+    }
+
+    fn sample<const N: usize>(
+        &self, u: f64, v: f64, convert: impl Fn([u8; 4]) -> [f32; N],
+    ) -> [f32; N] {
+        // Preserve the pair of complements used by the top-down Python snapshot.
+        let y = (1.0 - (1.0 - v)) * self.height as f64 - 0.5;
+        sample_transparent(u * self.width as f64 - 0.5, y, self.width, self.height, |row, col| {
+            convert(self.pixel(row, col))
+        })
+    }
+
+    fn premultiplied(&self, u: f64, v: f64) -> [f32; 4] {
+        self.sample(u, v, |[r, g, b, a]| {
+            let alpha = f32::from(a) / 255.0;
+            let [r, g, b] = self.rgb([r, g, b]);
+            [r * alpha, g * alpha, b * alpha, alpha]
+        })
+    }
+
+    fn alpha(&self, u: f64, v: f64) -> f32 {
+        let [alpha] = self.sample(u, v, |pixel| [f32::from(pixel[3]) / 255.0]);
+        alpha
+    }
+}
+
 /// Sample a frozen clone or healing source with transparent edges.
 ///
 /// # Safety
@@ -100,16 +144,10 @@ pub unsafe extern "C" fn arachne_sample_clone_source_v1(
     let (u, v, output) = unsafe {
         (from_raw_parts(u, count), from_raw_parts(v, count), from_raw_parts_mut(output, count))
     };
-    if let Some(decode) = unsafe { decode.as_ref() } {
+    if !decode.is_null() {
+        let source = RepairImage { pixels: source, pitch, width, height, decode };
         for ((&u, &v), pixel) in u.iter().zip(v).zip(output) {
-            // A healing snapshot's logical rows run opposite to the clone buffer.
-            let y = (1.0 - (1.0 - v)) * height as f64 - 0.5;
-            pixel.write(sample_transparent(u * width as f64 - 0.5, y, width, height, |row, col| {
-                let [r, g, b, a] = unsafe { *source.offset(row as isize * pitch).cast::<[u8; 4]>().add(col) };
-                let alpha = f32::from(a) / 255.0;
-                [decode[r as usize] * alpha, decode[g as usize] * alpha,
-                 decode[b as usize] * alpha, alpha]
-            }));
+            pixel.write(source.premultiplied(u, v));
         }
     } else {
         for ((&u, &v), pixel) in u.iter().zip(v).zip(output) {
@@ -121,23 +159,50 @@ pub unsafe extern "C" fn arachne_sample_clone_source_v1(
     }
 }
 
+/// Sample a healing source and apply the stroke's local tone correction.
+///
+/// # Safety
+/// Both descriptors hold packed RGBA rows and 256 aligned decoding values.
+/// Coordinates and both non-overlapping outputs have count entries. The
+/// correction contains three floats and the color output three floats per
+/// pixel, both f64 when wide is true and f32 otherwise. Alpha is always f32.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_heal_tone_v1(
+    source: &RepairImage, backdrop: &RepairImage, offset: &[f64; 2], correction: *const c_void,
+    wide: bool, u: *const f64, v: *const f64, count: usize,
+    alpha: *mut MaybeUninit<f32>, color: *mut c_void,
+) {
+    let (u, v, alpha) = unsafe {
+        (from_raw_parts(u, count), from_raw_parts(v, count), from_raw_parts_mut(alpha, count))
+    };
+    macro_rules! heal {
+        ($storage:ty) => {{
+            let (correction, color) = unsafe {
+                (&*correction.cast::<[$storage; 3]>(),
+                 from_raw_parts_mut(color.cast::<MaybeUninit<[$storage; 3]>>(), count))
+            };
+            for ((&u, &v), (alpha, color)) in u.iter().zip(v).zip(alpha.iter_mut().zip(color)) {
+                let [r, g, b, opacity] = source.premultiplied(u + offset[0], v + offset[1]);
+                let weight = opacity.min(backdrop.alpha(u, v));
+                let rgb = if opacity > 0.0 { [r / opacity, g / opacity, b / opacity] } else { [0.0; 3] };
+                alpha.write(weight);
+                color.write([0, 1, 2].map(|i| {
+                    (rgb[i] as $storage + correction[i]).clamp(0.0, 1.0) * weight as $storage
+                }));
+            }
+        }};
+    }
+    if wide { heal!(f64) } else { heal!(f32) }
+}
+
 struct SpotRepair<'a> {
-    image: *const u8,
-    pitch: isize,
-    width: usize,
-    height: usize,
-    decode: &'a [f32; 256],
+    image: RepairImage,
     occupied: &'a [u8],
     mask_width: usize,
     mask_height: usize,
 }
 
 impl SpotRepair<'_> {
-    fn pixel(&self, row: usize, col: usize) -> [u8; 4] {
-        // The caller retains the source and supplies its logical row stride.
-        unsafe { *self.image.offset(row as isize * self.pitch).cast::<[u8; 4]>().add(col) }
-    }
-
     fn neighbor(&self, [u, v]: [f64; 2], [dx, dy]: [f64; 2]) -> Option<([f32; 3], f32)> {
         for step in [1.0, 1.5, 2.25, 3.5, 5.0] {
             let x = u + dx * step;
@@ -149,11 +214,11 @@ impl SpotRepair<'_> {
             {
                 continue;
             }
-            let col = ((x * self.width as f64).floor() as usize).min(self.width - 1);
-            let row = ((y * self.height as f64).floor() as usize).min(self.height - 1);
-            let [r, g, b, a] = self.pixel(row, col);
+            let col = ((x * self.image.width as f64).floor() as usize).min(self.image.width - 1);
+            let row = ((y * self.image.height as f64).floor() as usize).min(self.image.height - 1);
+            let [r, g, b, a] = self.image.pixel(row, col);
             if a >= 26 {
-                return Some(([r, g, b].map(|c| self.decode[c as usize]), step as f32));
+                return Some((self.image.rgb([r, g, b]), step as f32));
             }
         }
         None
@@ -178,10 +243,7 @@ impl SpotRepair<'_> {
         if !best.is_finite() {
             return (0.0, [0.0; 3]);
         }
-        let y = (1.0 - (1.0 - v)) * self.height as f64 - 0.5;
-        let [alpha] = sample_transparent(u * self.width as f64 - 0.5, y, self.width, self.height, |row, col| {
-            [f32::from(self.pixel(row, col)[3]) / 255.0]
-        });
+        let alpha = self.image.alpha(u, v);
         (alpha, color.map(|component| component * alpha))
     }
 }
@@ -202,7 +264,8 @@ pub unsafe extern "C" fn arachne_spot_repair_v1(
     alpha: *mut MaybeUninit<f32>, color: *mut MaybeUninit<[f32; 3]>,
 ) {
     let occupied = unsafe { from_raw_parts(occupied, mask_width * mask_height) };
-    let source = SpotRepair { image, pitch, width, height, decode, occupied, mask_width, mask_height };
+    let image = RepairImage { pixels: image, pitch, width, height, decode };
+    let source = SpotRepair { image, occupied, mask_width, mask_height };
     let (u, v, alpha, color) = unsafe {
         (from_raw_parts(u, count), from_raw_parts(v, count),
          from_raw_parts_mut(alpha, count), from_raw_parts_mut(color, count))
