@@ -1,13 +1,19 @@
 //! Bake mesh maps from the registered UV samples used by material painting.
 
 use crate::document_png::encode;
-use crate::glb_surface_cache::{member, ATLAS};
+use crate::glb_registration::{Hierarchy, Replay};
+use crate::glb_surface_cache::{load_surface_frames, member, ATLAS};
 use crate::material_mask::{bake_mesh_atlases, crease_angles};
 use crate::mesh_ids::{object_id_palette, vertex_id_palette};
+use crate::model_transform::Step;
+use crate::normal_projection::{bake_normal_atlas, HighMesh, LowMesh};
 use crate::projector::bake_ao_atlas;
+use crate::registered_glb::RegisteredGlb;
 use crate::registration_cache::CacheReader;
+use crate::registration_surface::{align_tangent_frames, TangentPart};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::{fs, path::{Path, PathBuf}};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -21,6 +27,17 @@ struct Config {
     source: Source,
     resolution: usize,
     id_source: IdSource,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NormalConfig {
+    source: Source,
+    resolution: usize,
+    high_model: PathBuf,
+    front: f64,
+    rear: f64,
+    steps: Vec<Step>,
 }
 
 #[derive(Deserialize)]
@@ -85,6 +102,7 @@ struct BakeGeometry {
     normals: Vec<Point>,
     nodes: Vec<i32>,
     polygons: Vec<i32>,
+    valid: Vec<u8>,
     low: Point,
     extent: f64,
 }
@@ -103,8 +121,8 @@ impl BakeGeometry {
         let polygons = select(surface.array("polygon_ids", &[count], 1)?);
         let normals = surface.array::<[f64; 3]>("polygon_normals", &[count, Some(3)], 1)?.into_iter().zip(&valid)
             .filter_map(|(normal, &flag)| (flag != 0).then(|| normal.map(|value| value as f32))).collect();
-        let receivers: Vec<_> = triangles.iter().zip(valid)
-            .filter_map(|(&triangle, flag)| (flag != 0).then_some(triangle)).collect();
+        let receivers: Vec<_> = triangles.iter().zip(&valid)
+            .filter_map(|(&triangle, &flag)| (flag != 0).then_some(triangle)).collect();
         let mut faces = CacheReader::open(&source.cache_run.join("mapping/faces.npz"))?;
         let centers = faces.array::<Point>("centers", &[Some(receivers.len()), Some(3)], 1)?;
         let aligned = receivers.iter().zip(centers).all(|(triangle, center)| {
@@ -124,8 +142,63 @@ impl BakeGeometry {
             }
         }
         let extent = (0..3).map(|i| f64::from(high[i] - low[i])).fold(1e-8, f64::max);
-        Ok(Self { triangles, receivers, normals, nodes, polygons, low, extent })
+        Ok(Self { triangles, receivers, normals, nodes, polygons, valid, low, extent })
     }
+}
+
+type TangentFrames = Vec<[[f32; 4]; 3]>;
+
+fn authored_frames(file: &Path, steps: Vec<Step>, nodes: &[i32], polygons: &[i32]) -> Result<Option<TangentFrames>> {
+    #[derive(Deserialize)]
+    struct Scene { meshes: Vec<Mesh> }
+    #[derive(Deserialize)]
+    struct Mesh { primitives: Vec<Primitive> }
+    #[derive(Deserialize)]
+    struct Primitive { attributes: Attributes }
+    #[derive(Deserialize)]
+    struct Attributes { #[serde(rename = "TANGENT")] tangent: Option<usize> }
+    let data = fs::read(file)?;
+    let model = RegisteredGlb::parse(&data)?;
+    let scene: Scene = serde_json::from_slice(model.metadata)?;
+    if !scene.meshes.iter().flat_map(|mesh| &mesh.primitives).any(|part| part.attributes.tangent.is_some()) {
+        return Ok(None);
+    }
+    let hierarchy = if steps.is_empty() { Hierarchy::from_model(&model) } else {
+        let mut replay = Replay::new(&model)?;
+        replay.apply(steps)?;
+        replay.hierarchy
+    };
+    let worlds = hierarchy.worlds()?;
+    let mut by_node = HashMap::<i32, Vec<usize>>::new();
+    for (row, &node) in nodes.iter().enumerate() {
+        by_node.entry(node).or_default().push(row);
+    }
+    for rows in by_node.values_mut() { rows.sort_unstable_by_key(|&row| polygons[row]); }
+    let mut offsets = HashMap::new();
+    let mut frames = vec![[[0.; 4]; 3]; nodes.len()];
+    for binding in &model.plan.primitives {
+        let Some(rows) = by_node.get(&(binding.node as i32)) else { continue };
+        let primitive = model.primitive(binding)?;
+        let offset = offsets.entry(binding.node).or_insert(0_i32);
+        let start = *offset;
+        *offset += primitive.triangle_count() as i32;
+        let Some(tangent) = scene.meshes[binding.mesh].primitives[binding.primitive].attributes.tangent else { continue };
+        let selected = &rows[rows.partition_point(|&row| polygons[row] < start)..
+            rows.partition_point(|&row| polygons[row] < *offset)];
+        if selected.is_empty() { continue; }
+        let vectors = model.read(tangent, "VEC4", 4)?;
+        if vectors.shape.count != primitive.positions.shape.count {
+            return Err("低模 TANGENT 与顶点数量不一致".into());
+        }
+        let vectors: Vec<_> = (0..vectors.shape.count).map(|i| vectors.vector::<4>(i)).collect();
+        let [a, b, c, _] = worlds[hierarchy.rows[&binding.node]];
+        let part = TangentPart { vectors: &vectors, indices: &primitive.triangle_indices(),
+            polygon_start: start, world: [a, b, c] };
+        if !align_tangent_frames(part, selected, polygons, &mut frames) {
+            return Err("低模 TANGENT 与顶点、面编号或手性不一致".into());
+        }
+    }
+    Ok(Some(frames))
 }
 
 fn png_info(side: usize, color: png::ColorType) -> png::Info<'static> {
@@ -165,4 +238,104 @@ pub fn bake_mesh_maps(folder: &Path) -> Result<()> {
     let ao = bake_ao_atlas(&geometry.triangles, &geometry.normals, &atlas);
     fs::write(folder.join("ao.png"), encode(png_info(resolution, png::ColorType::Grayscale), false, |y| &ao[row(y)])?)?;
     Ok(())
+}
+
+pub fn bake_mesh_normal(folder: &Path) -> Result<()> {
+    let NormalConfig { source, resolution, high_model, front, rear, steps } =
+        serde_json::from_slice(&fs::read(folder.join("input.json"))?)?;
+    if !matches!(resolution, 512 | 1024 | 2048 | 4096) || front < 0.0 || rear < 0.0 ||
+        !(front + rear).is_finite() || front + rear == 0.0 {
+        return Err("请选择有效的分辨率与投射距离".into());
+    }
+    let atlas = BakeUv::read(&source, resolution)?;
+    let geometry = BakeGeometry::read(&source, &atlas)?;
+    let high = {
+        let data = fs::read(high_model)?;
+        let model = RegisteredGlb::parse_geometry(&data)?;
+        let frames = load_surface_frames(&model)?;
+        HighMesh::new(frames.positions,
+            frames.shading.into_iter().map(|triangle| triangle.map(|point| point.map(|value| value as f32))).collect())?
+    };
+    let mut surface = CacheReader::open(&source.bundle.join("surfaces.npz"))?;
+    let count = Some(geometry.valid.len());
+    let shading = surface.array::<[[f64; 3]; 3]>("shading_normals", &[count, Some(3), Some(3)], 1)?
+        .into_iter().zip(&geometry.valid).filter_map(|(value, &flag)| (flag != 0).then_some(value)).collect();
+    let uv = surface.array::<[[f32; 2]; 3]>("uv", &[count, Some(3), Some(2)], 1)?
+        .into_iter().zip(&geometry.valid).filter_map(|(value, &flag)| (flag != 0).then_some(value)).collect();
+    let tangents = if source.format.as_deref() == Some("glb") {
+        authored_frames(source.review_source.as_deref().ok_or("缺少登记 GLB")?, steps,
+            &geometry.nodes, &geometry.polygons)?
+    } else { None };
+    let low = LowMesh { triangles: &geometry.receivers, shading, uv, tangents };
+    let (pixels, hits) = bake_normal_atlas(&high, &low, &atlas, front, rear);
+    if hits == 0 { return Err("没有命中高模，请检查两个模型的坐标与投射距离".into()); }
+    fs::write(folder.join("normal.png"), encode(png_info(resolution, png::ColorType::Rgb), false,
+        |row| pixels[row * resolution..(row + 1) * resolution].as_flattened())?)?;
+    fs::write(folder.join("coverage.json"), serde_json::to_vec(
+        &serde_json::json!({ "hits": hits, "valid": atlas.ids.len() }))?)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::glb_binary::write_glb;
+    use serde_json::json;
+
+    #[test]
+    fn mirrored_authored_tangents_and_high_detail_follow_the_registered_faces() {
+        let mut data = Vec::new();
+        let mut views = Vec::new();
+        let mut accessors = Vec::new();
+        let mut attribute = |values: &[f32], size: usize| {
+            let index = views.len();
+            views.push(json!({"buffer":0,"byteOffset":data.len(),"byteLength":size_of_val(values)}));
+            accessors.push(json!({"bufferView":index,"componentType":5126,"count":values.len()/size,
+                "type":format!("VEC{size}")}));
+            data.extend(values.iter().flat_map(|value| value.to_le_bytes()));
+            index
+        };
+        let parts: Vec<_> = [(0.0, [0., 1., 0.]), (0.2, [0.48, 0.8, 0.36]), (0.3, [0., -1., 0.])]
+            .into_iter().map(|(y, normal)| json!({"attributes":{
+                "POSITION":attribute(&[-1.,y,-1., 0.,y,1., 1.,y,-1.],3),
+                "NORMAL":attribute(&[normal;3].as_flattened(),3),
+                "TANGENT":attribute(&[[0.,0.,1.,-1.];3].as_flattened(),4),
+                "TEXCOORD_0":attribute(&[0.,0., 0.5,1., 1.,0.],2)
+            }})).collect();
+        let scene = json!({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
+            "nodes":[{"mesh":0,"scale":[-1,1,1]}],"meshes":[{"primitives":parts}],
+            "bufferViews":views,"accessors":accessors,"buffers":[{"byteLength":data.len()}]});
+        let folder = std::env::temp_dir().join(format!("arachne-authored-normal-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let file = folder.join("stack.glb");
+        write_glb(&file, &serde_json::to_vec(&scene).unwrap(), &data).unwrap();
+        let frames = authored_frames(&file, Vec::new(), &[0, 0], &[2, 0]).unwrap().unwrap();
+        assert_eq!(frames, vec![[[0., -1., 0., 1.]; 3]; 2]);
+        let steps = serde_json::from_value(json!([{
+            "matrix":[-1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1], "targets":[{"id":0}]
+        }])).unwrap();
+        assert_eq!(authored_frames(&file, steps, &[0], &[2]).unwrap().unwrap(), vec![[[0., -1., 0., -1.]; 3]]);
+
+        let mut high_scene = scene;
+        // High-only geometry is usable even if its unrelated source
+        // texture exists in a different directory.
+        high_scene["images"] = json!([{"uri":"missing-high-mesh-texture.png"}]);
+        let file = folder.join("high.glb");
+        write_glb(&file, &serde_json::to_vec(&high_scene).unwrap(), &data).unwrap();
+        let glb = fs::read(file).unwrap();
+        fs::remove_dir_all(folder).unwrap();
+        let model = RegisteredGlb::parse_geometry(&glb).unwrap();
+        let geometry = load_surface_frames(&model).unwrap();
+        let faces: Vec<_> = geometry.positions.iter().map(|&tri| tri.map(|p| p.map(|n| n as f32))).collect();
+        let low = LowMesh { triangles: &faces[..1], shading: geometry.shading[..1].to_vec(),
+            uv: vec![[[0., 1.], [0.5, 0.], [1., 1.]]], tangents: Some(frames[..1].to_vec()) };
+        let high = HighMesh::new(geometry.positions, geometry.shading.into_iter()
+            .map(|tri| tri.map(|p| p.map(|n| n as f32))).collect()).unwrap();
+        let atlas = BakeUv { side: 2, ids: vec![0, 1, 2], owners: vec![0; 4],
+            points: vec![[0., 0., 0.4], [0., 0., 0.15], [0., 0., -0.1], [0.; 3]] };
+        let (pixels, hits) = bake_normal_atlas(&high, &low, &atlas, 0., 0.6);
+        assert_eq!(hits, 2);
+        assert_eq!(pixels, [[128,128,255], [128,128,255], [173,66,230], [128,128,255]]);
+        assert_eq!(bake_normal_atlas(&high, &low, &atlas, 0., 0.05).1, 0);
+    }
 }

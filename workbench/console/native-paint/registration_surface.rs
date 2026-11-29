@@ -54,7 +54,7 @@ pub(crate) struct Surface {
     pub(crate) centers: Vec<[f32; 3]>,
 }
 
-pub(crate) fn collect_surface(sources: &[SurfaceSource<'_>]) -> Result<Surface, &'static str> {
+pub(crate) fn collect_surface(sources: &[SurfaceSource<'_>], frames_only: bool) -> Result<Surface, &'static str> {
     let faces = sources.iter().map(|source| source.indices.len()).sum();
     let descriptors: Vec<_> = sources.iter().map(|source| Primitive {
         positions: source.positions.as_ptr(), position_count: source.positions.len(),
@@ -64,16 +64,18 @@ pub(crate) fn collect_surface(sources: &[SurfaceSource<'_>]) -> Result<Surface, 
         world: source.world, object: source.object, material: source.material, protected: source.protected,
         regions: source.regions.as_ptr(), region_count: source.regions.len(),
     }).collect();
+    let atlas = if frames_only { 0 } else { faces };
     let mut surface = Surface {
         positions: vec![[[0.; 3]; 3]; faces], shading: vec![[[0.; 3]; 3]; faces],
-        normals: vec![[0.; 3]; faces], uv: vec![[[0.; 2]; 3]; faces],
-        objects: vec![0; faces], polygons: vec![0; faces], materials: vec![0; faces],
-        valid: vec![0; faces], protected: vec![0; faces], centers: vec![[0.; 3]; faces],
+        normals: vec![[0.; 3]; atlas], uv: vec![[[0.; 2]; 3]; atlas],
+        objects: vec![0; atlas], polygons: vec![0; atlas], materials: vec![0; atlas],
+        valid: vec![0; atlas], protected: vec![0; atlas], centers: vec![[0.; 3]; atlas],
     };
     let mut usable = vec![MaybeUninit::uninit(); sources.len()];
     let buffers = SurfaceBuffers {
         positions: surface.positions.as_mut_ptr().cast(), shading: surface.shading.as_mut_ptr().cast(),
-        normals: surface.normals.as_mut_ptr().cast(), uv: surface.uv.as_mut_ptr().cast(),
+        normals: if frames_only { std::ptr::null_mut() } else { surface.normals.as_mut_ptr().cast() },
+        uv: surface.uv.as_mut_ptr().cast(),
         objects: surface.objects.as_mut_ptr().cast(), polygons: surface.polygons.as_mut_ptr().cast(),
         materials: surface.materials.as_mut_ptr().cast(), valid: surface.valid.as_mut_ptr().cast(),
         protected: surface.protected.as_mut_ptr().cast(), centers: surface.centers.as_mut_ptr().cast(),
@@ -293,53 +295,30 @@ pub unsafe extern "C" fn arachne_registration_surface_v2(
     u8::from(offset != face_count)
 }
 
-#[repr(C)]
-pub struct Tangents {
-    vectors: *const [f64; 4],
-    vertex_count: usize,
-    indices: *const [u32; 3],
-    triangle_count: usize,
-    selected: *const usize,
-    selected_count: usize,
-    polygon_start: i32,
-    world: [[f64; 4]; 3],
+pub(crate) struct TangentPart<'a> {
+    pub(crate) vectors: &'a [[f64; 4]],
+    pub(crate) indices: &'a [[u32; 3]],
+    pub(crate) polygon_start: i32,
+    pub(crate) world: [[f64; 4]; 3],
 }
 
 /// Align authored directions with the registered low-mesh polygon rows.
-///
-/// # Safety
-/// The source pointers have their stated counts. Polygons and frames have
-/// frame_count entries, and the initialized output is disjoint from inputs.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_registration_tangents_v1(
-    part: &Tangents,
-    polygons: *const i32,
-    frames: *mut [[f32; 4]; 3],
-    frame_count: usize,
+pub(crate) fn align_tangent_frames(
+    part: TangentPart<'_>, selected: &[usize], polygons: &[i32], frames: &mut [[[f32; 4]; 3]],
 ) -> bool {
-    let (vectors, indices, selected, polygons, frames) = unsafe {
-        (
-            from_raw_parts(part.vectors, part.vertex_count),
-            from_raw_parts(part.indices, part.triangle_count),
-            from_raw_parts(part.selected, part.selected_count),
-            from_raw_parts(polygons, frame_count),
-            from_raw_parts_mut(frames, frame_count),
-        )
-    };
-    if vectors.iter().any(|vector| vector[3].abs() != 1.) {
+    if part.vectors.iter().any(|vector| vector[3].abs() != 1.) {
         return false;
     }
     let sign = normal_basis(&part.world).map_or(0., |(_, mirrored)| if mirrored { -1. } else { 1. });
     let linear = part.world.map(|[a, b, c, _]| [a, b, c]);
-    let tangents: Vec<_> = vectors.iter().map(|&[x, y, z, w]| {
+    let tangents: Vec<_> = part.vectors.iter().map(|&[x, y, z, w]| {
         let [x, y, z] = unit(to_paint(linear.map(|row| dot([x, y, z], row))));
         [x as f32, y as f32, z as f32, (w * sign) as f32]
     }).collect();
 
     for &row in selected {
-        let Some(&polygon) = polygons.get(row) else { return false };
-        let face = (i64::from(polygon) - i64::from(part.polygon_start)) as usize;
-        let Some(&corners) = indices.get(face) else { return false };
+        let face = (i64::from(polygons[row]) - i64::from(part.polygon_start)) as usize;
+        let Some(&corners) = part.indices.get(face) else { return false };
         if corners.iter().any(|&index| index as usize >= tangents.len()) {
             return false;
         }

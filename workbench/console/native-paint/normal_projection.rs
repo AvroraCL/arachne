@@ -1,10 +1,7 @@
 //! Bake high-mesh shading into the registered low-mesh UV atlas.
 
 use crate::mesh_vectors::{cross, difference, dot, unit, Point, Triangle};
-use std::ffi::c_void;
-use std::mem::MaybeUninit;
 use std::ops::{Mul, Sub};
-use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 type Shading = [[f32; 3]; 3];
 type Authored = [[f32; 4]; 3];
@@ -94,7 +91,7 @@ struct Node {
     end: usize,
 }
 
-pub struct HighIndex {
+struct HighIndex {
     nodes: Vec<Node>,
     faces: Vec<usize>,
 }
@@ -204,90 +201,29 @@ impl Surface<'_> {
     }
 }
 
-/// Builds the spatial index and changes triangle corners into relative edges.
-///
-/// # Safety
-/// Triangles is an aligned writable buffer of initialized triples. Keep the
-/// same buffer order when passing the returned index to the atlas baker.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_prepare_normal_high_v1(
-    triangles: *mut Triangle,
-    count: usize,
-) -> *mut HighIndex {
-    let triangles = unsafe { from_raw_parts_mut(triangles, count) };
-    HighIndex::from_triangles(triangles)
-        .map_or(std::ptr::null_mut(), |index| Box::into_raw(Box::new(index)))
-}
-
-/// # Safety
-/// Pass a live index returned by arachne_prepare_normal_high_v1 exactly once.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_release_normal_high_v1(index: *mut HighIndex) {
-    drop(unsafe { Box::from_raw(index) });
-}
-
-#[repr(C)]
-pub struct FloatArray {
-    data: *const c_void,
-    wide: bool,
-}
-
-enum Floats<'a, F, D> {
-    Narrow(&'a [F]),
-    Wide(&'a [D]),
-}
-
-impl FloatArray {
-    // The caller supplies aligned storage of the declared layout and length.
-    unsafe fn borrow<F, D>(&self, count: usize) -> Floats<'_, F, D> {
-        if self.wide {
-            Floats::Wide(unsafe { from_raw_parts(self.data.cast(), count) })
-        } else {
-            Floats::Narrow(unsafe { from_raw_parts(self.data.cast(), count) })
-        }
-    }
-}
-
-#[repr(C)]
-pub struct HighMesh {
-    triangles: *const Triangle,
-    shading: *const Shading,
-    face_count: usize,
-    index: *const HighIndex,
+pub(crate) struct HighMesh {
+    triangles: Vec<Triangle>,
+    shading: Vec<Shading>,
+    index: HighIndex,
 }
 
 impl HighMesh {
-    unsafe fn surface(&self) -> Surface<'_> {
-        unsafe {
-            let index = &*self.index;
-            Surface {
-                nodes: &index.nodes,
-                faces: &index.faces,
-                triangles: from_raw_parts(self.triangles, self.face_count),
-                shading: from_raw_parts(self.shading, self.face_count),
-            }
-        }
+    pub(crate) fn new(mut triangles: Vec<Triangle>, shading: Vec<Shading>) -> Result<Self, &'static str> {
+        let index = HighIndex::from_triangles(&mut triangles).ok_or("高模中没有有效的三角面")?;
+        Ok(Self { triangles, shading, index })
+    }
+
+    fn surface(&self) -> Surface<'_> {
+        Surface { nodes: &self.index.nodes, faces: &self.index.faces,
+            triangles: &self.triangles, shading: &self.shading }
     }
 }
 
-#[repr(C)]
-pub struct LowMesh {
-    triangles: *const Shading,
-    shading: FloatArray,
-    uv: FloatArray,
-    tangents: *const Authored,
-    face_count: usize,
-}
-
-#[repr(C)]
-pub struct Atlas {
-    ids: *const i32,
-    valid_count: usize,
-    owners: *const i32,
-    positions: FloatArray,
-    width: usize,
-    height: usize,
-    pixels: *mut MaybeUninit<[u8; 3]>,
+pub(crate) struct LowMesh<'a> {
+    pub(crate) triangles: &'a [Shading],
+    pub(crate) shading: Vec<Triangle>,
+    pub(crate) uv: Vec<[[f32; 2]; 3]>,
+    pub(crate) tangents: Option<Vec<Authored>>,
 }
 
 enum Tangent {
@@ -361,67 +297,32 @@ fn uv_basis<T: Copy + Into<f64> + Sub<Output = T> + Mul<Output = T>>(
     ([du1.into(), dv1.into()], [du2.into(), dv2.into()], direction)
 }
 
-/// Bake the valid texels into an output buffer in PNG row order.
-/// # Safety
-/// HighMesh borrows a live prepared index and its aligned triangle and shading buffers. LowMesh arrays have face_count entries;
-/// tangents can be null. Atlas positions, owners and the disjoint writable
-/// output have width * height entries. IDs has valid_count entries. Float
-/// widths match the arrays. A return of usize::MAX signals corrupt indices.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_bake_normal_atlas_v2(
-    high: &HighMesh,
-    low: &LowMesh,
-    atlas: &Atlas,
-    front: f64,
-    rear: f64,
-) -> usize {
-    let length = atlas.width * atlas.height;
-    let (high, triangles, shading, uv, tangents, positions, ids, owners, output) = unsafe {
-        (
-            high.surface(),
-            from_raw_parts(low.triangles, low.face_count),
-            low.shading.borrow::<Shading, Triangle>(low.face_count),
-            low.uv.borrow::<[[f32; 2]; 3], [[f64; 2]; 3]>(low.face_count),
-            (!low.tangents.is_null()).then(|| from_raw_parts(low.tangents, low.face_count)),
-            atlas.positions.borrow::<[f32; 3], Point>(length),
-            from_raw_parts(atlas.ids, atlas.valid_count),
-            from_raw_parts(atlas.owners, length),
-            from_raw_parts_mut(atlas.pixels, length),
-        )
-    };
-    output.fill(MaybeUninit::new([128, 128, 255]));
+/// Bake the valid texels into a tangent-space normal map in PNG row order.
+pub(crate) fn bake_normal_atlas(
+    high: &HighMesh, low: &LowMesh<'_>, atlas: &crate::mesh_bake::BakeUv, front: f64, rear: f64,
+) -> (Vec<[u8; 3]>, usize) {
+    let high = high.surface();
+    let mut output = vec![[128, 128, 255]; atlas.side * atlas.side];
     let mut previous_face = usize::MAX;
     let mut prepared = None;
     let mut hits = 0;
-    for &id in ids {
+    for &id in &atlas.ids {
         let id = id as usize;
-        let Some(&face) = owners.get(id) else { return usize::MAX };
-        let face = face as usize;
-        if face != previous_face || prepared.is_none() {
-            let Some(&triangle) = triangles.get(face) else { return usize::MAX };
-            let corners = match shading {
-                Floats::Narrow(values) => Interpolation::from_corners(values[face]),
-                Floats::Wide(values) => Interpolation::from_corners(values[face]),
-            };
-            let uv = match uv {
-                Floats::Narrow(values) => uv_basis(values[face]),
-                Floats::Wide(values) => uv_basis(values[face]),
-            };
-            let tangents = tangents.map_or([[0.0; 4]; 3], |values| values[face]);
-            prepared = Some(LowFace::new(triangle, corners, uv, tangents));
+        let face = atlas.owners[id] as usize;
+        if face != previous_face {
+            let corners = Interpolation::from_corners(low.shading[face]);
+            let uv = uv_basis(low.uv[face]);
+            let tangents = low.tangents.as_ref().map_or([[0.0; 4]; 3], |values| values[face]);
+            prepared = Some(LowFace::new(low.triangles[face], corners, uv, tangents));
             previous_face = face;
         }
-        let xyz = match positions {
-            Floats::Narrow(values) => values[id].map(f64::from),
-            Floats::Wide(values) => values[id],
-        };
+        let xyz = atlas.points[id].map(f64::from);
         if let Some(pixel) = prepared.as_ref().unwrap().bake(xyz, &high, front, front + rear) {
-            let row = atlas.height - 1 - id / atlas.width;
-            output[row * atlas.width + id % atlas.width].write(pixel);
+            output[atlas.png_index(id)] = pixel;
             hits += 1;
         }
     }
-    hits
+    (output, hits)
 }
 
 #[cfg(test)]

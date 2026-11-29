@@ -160,7 +160,7 @@ mod material_surface;
 mod material_mask;
 mod mesh_ids;
 mod mesh_bake;
-pub use mesh_bake::bake_mesh_maps;
+pub use mesh_bake::{bake_mesh_maps, bake_mesh_normal};
 mod mesh_pick;
 mod fill_projection;
 mod glb_binary;

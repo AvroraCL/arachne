@@ -172,6 +172,17 @@ fn rows<const N: usize>(input: &Rows<'_>) -> Vec<[f64; N]> {
 pub(crate) fn load_surface<'a>(
     model: &'a RegisteredGlb<'_>, modeling: Option<Modeling>, settings: &SurfaceSettings,
 ) -> Result<(Surface, HashMap<&'a str, i32>)> {
+    load_model_surface(model, modeling, settings, false)
+}
+
+pub(crate) fn load_surface_frames(model: &RegisteredGlb<'_>) -> Result<Surface> {
+    let (surface, _) = load_model_surface(model, None, &SurfaceSettings::default(), true)?;
+    Ok(surface)
+}
+
+fn load_model_surface<'a>(
+    model: &'a RegisteredGlb<'_>, modeling: Option<Modeling>, settings: &SurfaceSettings, frames_only: bool,
+) -> Result<(Surface, HashMap<&'a str, i32>)> {
     #[derive(Deserialize)]
     struct Nodes { nodes: Vec<NodeName> }
     let node_names: Nodes = serde_json::from_slice(model.metadata)?;
@@ -203,21 +214,17 @@ pub(crate) fn load_surface<'a>(
         let next_id = labels.len() as i32;
         let material = *labels.entry(label).or_insert(next_id);
         let [a, b, c, _] = worlds[node_rows[&binding.node]];
-        let mut indices = primitive.vertex_order();
-        let mut faces = Vec::new();
-        while let (Some(a), Some(b), Some(c)) = (indices.next(), indices.next(), indices.next()) {
-            faces.push([a as u32, b as u32, c as u32]);
-        }
         let (positions, changed) = if let Some(replay) = edited.as_mut() {
             (std::mem::take(&mut replay.vertices[i]), replay.changed[i])
         } else { (rows(&primitive.positions), false) };
-        inputs.push(SurfaceSource { positions, indices: faces,
+        inputs.push(SurfaceSource { positions, indices: primitive.triangle_indices(),
             normals: primitive.normals.as_ref().filter(|_| !changed).map(rows),
-            uv: primitive.uv.as_ref().map(rows), world: [a, b, c], object: binding.node as i32,
+            uv: if frames_only { None } else { primitive.uv.as_ref().map(rows) },
+            world: [a, b, c], object: binding.node as i32,
             material, protected: settings.projection_exclude_materials.iter().any(|name| name == label) ||
                 settings.projection_exclude_objects.contains(name), regions: &regions[binding.node] });
     }
-    Ok((collect_surface(&inputs)?, labels))
+    Ok((collect_surface(&inputs, frames_only)?, labels))
 }
 
 struct Receivers {

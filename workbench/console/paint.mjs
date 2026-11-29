@@ -51,7 +51,6 @@ import {uvShapeFields,imageSelectionFields,uvShapePayload,uvRegionLimits,maxUVFe
 import {checkStrokeBlock,isStrokeBlock} from './public/stroke-blocks.mjs';
 import {compactPaintStrokes,unpackStrokeBlock} from './stroke-compaction.mjs';
 import {livePaint} from './paint-live.mjs';
-import {pythonExecutable} from './python-runtime.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 
 export const PAINT='pbr_paint';
@@ -1372,15 +1371,13 @@ export async function meshMapOperation(doc,request,operation,signal,highModel){
   }
   const scratch=await fsp.mkdtemp(path.join(projectDir(doc.id),'.mesh-bake-'));
   try{
-    if(!target)await fsp.writeFile(path.join(scratch,'input.json'),JSON.stringify({...config,ownerPid:process.pid}));
+    if(!target)await fsp.writeFile(path.join(scratch,'input.json'),JSON.stringify(config));
     try{
       if(target){
         await renderTextFile(paintToolsExecutable(),['extract-mesh-mask',config.file,config.mode,path.join(scratch,'mask.png'),
           ...(config.mode==='id'?[config.color]:[])],{windowsHide:true,signal});
-      }else if(operation==='mesh-normal'){
-        await renderTextFile(pythonExecutable(),['-X','utf8',path.join(ROOT,'mesh_maps.py'),scratch],{windowsHide:true,signal});
       }else{
-        await renderTextFile(paintToolsExecutable(),['mesh-bake',scratch,'--owned'],{windowsHide:true,signal});
+        await renderTextFile(paintToolsExecutable(),[operation,scratch,'--owned'],{windowsHide:true,signal});
       }
     }catch(error){
       if(signal?.aborted)throw error;

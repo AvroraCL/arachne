@@ -80,6 +80,15 @@ impl ValidPrimitive<'_> {
         (0..count).map(|i| self.indices.as_ref().map_or(i, |rows| rows.vertex_index(i).unwrap()))
     }
 
+    pub(crate) fn triangle_count(&self) -> usize {
+        self.indices.as_ref().map_or(self.positions.shape.count, |rows| rows.shape.count) / 3
+    }
+
+    pub(crate) fn triangle_indices(&self) -> Vec<[u32; 3]> {
+        let mut vertices = self.vertex_order();
+        (0..self.triangle_count()).map(|_| std::array::from_fn(|_| vertices.next().unwrap() as u32)).collect()
+    }
+
     pub(crate) fn hash_uv(&self, node: usize, digest: &mut Sha256) {
         digest.update((node as u32).to_le_bytes());
         for index in self.vertex_order() {
@@ -107,11 +116,21 @@ impl<'a> RegisteredGlb<'a> {
     }
 
     pub(crate) fn parse_mode(glb: &'a [u8], registration: bool) -> Result<Self, &'static str> {
+        Self::parse_with_images(glb, registration, true)
+    }
+
+    pub(crate) fn parse_geometry(glb: &'a [u8]) -> Result<Self, &'static str> {
+        // A projection ray uses only the embedded mesh, even if the high
+        // model still references textures on disk.
+        Self::parse_with_images(glb, false, false)
+    }
+
+    fn parse_with_images(glb: &'a [u8], registration: bool, embedded: bool) -> Result<Self, &'static str> {
         let (metadata, binary) = split_glb(glb).map_err(|_| "登记模型不是有效的 GLB 2.0")?;
         let document: Document = serde_json::from_slice(metadata).map_err(|_| "GLB 场景数据无效")?;
-        if !matches!(document.buffers.as_slice(), [buffer] if !buffer.uri &&
+        if embedded && (!matches!(document.buffers.as_slice(), [buffer] if !buffer.uri &&
             (binary.len().saturating_sub(3)..=binary.len()).contains(&buffer.byte_length)) ||
-            document.images.iter().any(|image| image.uri)
+            document.images.iter().any(|image| image.uri))
         {
             return Err("请使用不依赖外部文件的登记 GLB");
         }
@@ -132,7 +151,7 @@ impl<'a> RegisteredGlb<'a> {
         Ok(format!("{:x}", digest.finalize()))
     }
 
-    fn read(&self, id: usize, kind: &str, columns: usize) -> Result<Rows<'a>, &'static str> {
+    pub(crate) fn read(&self, id: usize, kind: &str, columns: usize) -> Result<Rows<'a>, &'static str> {
         let directory = &self.directory;
         let entry = directory.accessors.get(id).ok_or(ACCESSOR_RANGE)?;
         if entry.kind != kind {
