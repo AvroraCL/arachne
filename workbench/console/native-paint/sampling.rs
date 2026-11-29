@@ -304,71 +304,195 @@ pub struct MaskWarpStep {
     forward: WarpParameters,
 }
 
-// Coordinates are computed in short runs to keep both the coordinate scratch
-// and the sparse mask reads in cache.
+// Keep the coordinate and sparse coverage reads in short runs.
 pub(crate) const MASK_REPLAY_BLOCK: usize = 1024;
 
-pub(crate) unsafe fn blend_mapped_mask(
-    grid: [usize; 4],
-    current: Space,
-    authored: Space,
+pub(crate) fn blend_mapped_mask(
+    projection: &mut MaskProjection<'_>,
     ids: impl Iterator<Item = isize>,
-    steps: &[MaskWarpStep],
     source: [usize; 4],
     mask: &Mask<'_>,
     cursors: &mut [[usize; 2]; 2],
     output: &mut [f32],
 ) {
     let mut coords = [(0.0, 0.0); MASK_REPLAY_BLOCK];
-    unsafe {
-        mask_coordinates(grid, current, authored, ids, steps, |i, point| {
-            coords[i] = point;
-        });
-    }
+    projection.coordinates(ids, |i, point| coords[i] = point);
     for (base, &point) in output.iter_mut().zip(&coords) {
         let (alpha, value) = mask.sample(source, point, cursors);
         *base = *base * (1.0 - alpha) + value;
     }
 }
 
-// Warp descriptors borrow packed coefficients owned by the caller.
-#[inline]
-pub(crate) unsafe fn mask_coordinates(
-    [size, raster, left, bottom]: [usize; 4],
-    current: Space,
-    authored: Space,
-    ids: impl Iterator<Item = isize>,
-    steps: &[MaskWarpStep],
-    mut consume: impl FnMut(usize, (f64, f64)),
-) {
-    let mut maps: Vec<_> = steps
-        .iter()
-        .rev()
-        .map(|step| unsafe {
-            (step, step.inverse.borrow(), step.forward.borrow(), (0, 0), (0, 0))
-        })
-        .collect();
-    let size = size as isize;
-    let raster = raster as f64;
-    for (i, id) in ids.enumerate() {
-        let u = ((id.rem_euclid(size) + left as isize) as f64 + 0.5) / raster;
-        let v = 1.0 - ((id.div_euclid(size) + bottom as isize) as f64 + 0.5) / raster;
-        let (mut u, mut v) = to_space(u, v, current);
-        for (step, inverse, forward, inverse_cell, forward_cell) in &mut maps {
-            let (x, y) = from_space(u, v, step.frame);
-            let (x, y) = to_space(x, y, step.placement);
-            let Some((x, y)) = inverse.project(x, y, true, inverse_cell) else {
-                continue;
-            };
-            if !(-1e-9..=1.0 + 1e-9).contains(&x) || !(-1e-9..=1.0 + 1e-9).contains(&y) {
-                continue;
-            }
-            if let Some((x, y)) = forward.project(x, y, false, forward_cell) {
-                let (x, y) = from_space(x, y, step.placement);
-                (u, v) = to_space(x, y, step.frame);
+// A padded Bézier hull encloses all points the inverse is allowed to retain,
+// including overshoot between grid nodes. Outside it the Newton solve cannot
+// contribute any coverage.
+const MASK_EDGE: f64 = 1e-9;
+
+fn smooth_mask_bounds(grid: &Grid<'_>) -> [f64; 4] {
+    let gap = |knots: &[f64]| {
+        knots
+            .windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .fold(1.0, f64::min)
+    };
+    let pad = MASK_EDGE / gap(grid.u).min(gap(grid.v));
+    let low = -pad;
+    let high = 1.0 + pad;
+    let controls = |[a, b, c, d]: [f64; 4]| {
+        let evaluate = |x| a + x * (b + x * (c + x * d));
+        let slope = |x| b + x * (2.0 * c + x * (3.0 * d));
+        let width = (high - low) / 3.0;
+        let first = evaluate(low);
+        let last = evaluate(high);
+        [
+            first,
+            first + slope(low) * width,
+            last - slope(high) * width,
+            last,
+        ]
+    };
+    let mut bounds = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for cell in grid.cells {
+        for axis in 0..2 {
+            let rows = cell.map(|row| controls(row.map(|pair| pair[axis])));
+            // Include the permitted solver residual and the roundoff of the
+            // polynomial and basis conversion at the scale of the cell.
+            let magnitude = cell
+                .iter()
+                .flatten()
+                .map(|pair| pair[axis].abs())
+                .sum::<f64>();
+            let error = crate::RESIDUAL + 256.0 * f64::EPSILON * magnitude * high.powi(6);
+            for col in 0..4 {
+                for edge in controls(rows.map(|row| row[col])) {
+                    bounds[axis] = bounds[axis].min(edge - error);
+                    bounds[2 + axis] = bounds[2 + axis].max(edge + error);
+                }
             }
         }
-        consume(i, from_space(u, v, authored));
+    }
+    bounds
+}
+
+#[test]
+fn smooth_mask_bounds_include_between_node_overshoot_and_tolerated_edges() {
+    let knots = [0.0, 1.0];
+    let mut cell = [[[0.0; 2]; 4]; 4];
+    // The corners are the unit square, but x = u + .4*v*(1-v).
+    cell[0][1][0] = 1.0;
+    cell[1][0] = [0.4, 1.0];
+    cell[2][0][0] = -0.4;
+    let grid = Grid { u: &knots, v: &knots, cells: &[cell] };
+    let [left, bottom, right, top] = smooth_mask_bounds(&grid);
+    let (u, v, valid) = grid.inverse(1.09, 0.5, &mut (0, 0));
+    assert_eq!(valid, 1);
+    assert!((u - 0.99).abs() < 1e-8 && (v - 0.5).abs() < 1e-8);
+    assert!(left <= -MASK_EDGE && bottom <= -MASK_EDGE && top >= 1.0 + MASK_EDGE);
+    assert!((1.09..1.134).contains(&right));
+}
+
+struct MaskProjectionStep<'a> {
+    step: &'a MaskWarpStep,
+    inverse: WarpMap<'a>,
+    forward: WarpMap<'a>,
+    bounds: Option<[f64; 4]>,
+    inverse_cell: (usize, usize),
+    forward_cell: (usize, usize),
+}
+
+pub(crate) struct MaskProjection<'a> {
+    grid: [usize; 4],
+    current: Space,
+    authored: Space,
+    steps: Vec<MaskProjectionStep<'a>>,
+}
+
+impl<'a> MaskProjection<'a> {
+    // The warp descriptors borrow packed coefficients owned by the caller.
+    pub(crate) unsafe fn new(
+        grid: [usize; 4],
+        current: Space,
+        authored: Space,
+        steps: &'a [MaskWarpStep],
+    ) -> Self {
+        let steps = steps
+            .iter()
+            .rev()
+            .map(|step| {
+                let inverse = unsafe { step.inverse.borrow() };
+                let bounds = match &inverse {
+                    WarpMap::Smooth(grid) => Some(smooth_mask_bounds(grid)),
+                    _ => None,
+                };
+                MaskProjectionStep {
+                    step,
+                    inverse,
+                    forward: unsafe { step.forward.borrow() },
+                    bounds,
+                    inverse_cell: (0, 0),
+                    forward_cell: (0, 0),
+                }
+            })
+            .collect();
+        Self {
+            grid,
+            current,
+            authored,
+            steps,
+        }
+    }
+
+    pub(crate) fn coordinates(
+        &mut self,
+        ids: impl Iterator<Item = isize>,
+        mut consume: impl FnMut(usize, (f64, f64)),
+    ) {
+        let [size, raster, left, bottom] = self.grid;
+        let size = size as isize;
+        let raster = raster as f64;
+        for step in &mut self.steps {
+            step.inverse_cell = (0, 0);
+            step.forward_cell = (0, 0);
+        }
+        for (i, id) in ids.enumerate() {
+            let u = ((id.rem_euclid(size) + left as isize) as f64 + 0.5) / raster;
+            let v = 1.0 - ((id.div_euclid(size) + bottom as isize) as f64 + 0.5) / raster;
+            let (mut u, mut v) = to_space(u, v, self.current);
+            for mapping in &mut self.steps {
+                let step = mapping.step;
+                let (x, y) = from_space(u, v, step.frame);
+                let (x, y) = to_space(x, y, step.placement);
+                if mapping.bounds.is_some_and(|[left, bottom, right, top]| {
+                    x < left || x > right || y < bottom || y > top
+                }) {
+                    continue;
+                }
+                let Some((x, y)) = mapping
+                    .inverse
+                    .project(x, y, true, &mut mapping.inverse_cell)
+                else {
+                    continue;
+                };
+                let domain = -MASK_EDGE..=1.0 + MASK_EDGE;
+                if !domain.contains(&x) || !domain.contains(&y) {
+                    continue;
+                }
+                if let Some((x, y)) =
+                    mapping
+                        .forward
+                        .project(x, y, false, &mut mapping.forward_cell)
+                {
+                    let (x, y) = from_space(x, y, step.placement);
+                    (u, v) = to_space(x, y, step.frame);
+                }
+            }
+            consume(i, from_space(u, v, self.authored));
+        }
     }
 }
 

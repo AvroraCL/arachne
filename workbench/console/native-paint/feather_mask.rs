@@ -3,7 +3,7 @@
 use crate::filters::blur;
 use crate::image_gradient::{mask_gradient_value, texel, Gradient};
 use crate::mask::{rasterize_translated_rectangle, Mask};
-use crate::sampling::{blend_mapped_mask, mask_coordinates, MaskWarpStep, MASK_REPLAY_BLOCK};
+use crate::sampling::{blend_mapped_mask, MaskProjection, MaskWarpStep, MASK_REPLAY_BLOCK};
 use crate::uv_selection::UvMask;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -488,23 +488,19 @@ impl DocumentMask {
                     }
                 }
             } else {
+                let mut projection = unsafe {
+                    MaskProjection::new(
+                        self.grid,
+                        self.current,
+                        source.authored,
+                        &steps[source.step..],
+                    )
+                };
                 let mut cursors = [[0; 2]; 2];
                 for (band_index, band) in pixels.chunks_mut(MASK_REPLAY_BLOCK).enumerate() {
                     let start = band_index * MASK_REPLAY_BLOCK;
                     let ids = (start..start + band.len()).map(&query);
-                    unsafe {
-                        blend_mapped_mask(
-                            self.grid,
-                            self.current,
-                            source.authored,
-                            ids,
-                            &steps[source.step..],
-                            source.grid,
-                            &mask,
-                            &mut cursors,
-                            band,
-                        );
-                    }
+                    blend_mapped_mask(&mut projection, ids, source.grid, &mask, &mut cursors, band);
                 }
             }
         }
@@ -523,6 +519,14 @@ impl DocumentMask {
         let clip = unsafe { source.clip.as_ref() };
         let mask = clip.and_then(|clip| unsafe { UvMask::from_raw(clip.pixels, &clip.window) });
         let mapped = source.step != steps.len() || self.current != source.authored;
+        let mut projection = mapped.then(|| unsafe {
+            MaskProjection::new(
+                self.grid,
+                self.current,
+                source.authored,
+                &steps[source.step..],
+            )
+        });
         const BAND_PIXELS: usize = 131072;
         for (band_index, band) in pixels.chunks_mut(BAND_PIXELS).enumerate() {
             let start = band_index * BAND_PIXELS;
@@ -541,17 +545,8 @@ impl DocumentMask {
                     band[index] = mask_gradient_value(&gradient, uv, stops, weight);
                 }
             };
-            if mapped {
-                unsafe {
-                    mask_coordinates(
-                        self.grid,
-                        self.current,
-                        source.authored,
-                        (start..start + len).map(&query),
-                        &steps[source.step..],
-                        write,
-                    );
-                }
+            if let Some(projection) = projection.as_mut() {
+                projection.coordinates((start..start + len).map(&query), write);
             } else {
                 for index in 0..len {
                     let id = query(start + index) as usize;
