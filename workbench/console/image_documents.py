@@ -2139,17 +2139,10 @@ def image_edge_view(document,assets,size,options):
     view = options['view']
     def preview(pixels, space=None):
         return png_bytes(framed_pixels(pixels, document, limit=size), space)
-    if view == 'coverage':
-        # Compute feather and asset masks on their authored grid before reducing for display.
-        mask = selection_pixels(ImageSurface(4096,assets), options.get('selection'))
-        alpha = framed_pixels(mask,document,limit=size)
-        return png_bytes(edge_inspection_pixels(None,alpha,view))
     if view == 'original':
         return preview(composite_document(document,assets,size),document['colorSpace'])
     surface = ImageSurface(size,assets)
     mask = selection_pixels(surface,options['selection']) if options.get('selection') else np.full((size,size),255,np.uint8)
-    if view == 'mask':
-        return preview(mask)
     rgba = composite_document(document,assets,size)
     space = document['colorSpace']
     if view=='overlay' and space in GRAY_SPACES:

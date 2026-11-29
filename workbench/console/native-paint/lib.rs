@@ -242,7 +242,7 @@ mod selection;
 mod selection_masks;
 mod selection_request;
 mod pen_geometry;
-pub use selection_request::write_selection_reply;
+pub use selection_request::{write_selection_preview, write_selection_reply};
 mod shapes;
 mod source_material_mark;
 pub use source_material_mark::project_source_material_mark;

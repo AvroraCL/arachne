@@ -103,40 +103,39 @@ try{
   await editor.getByRole('button',{name:'局部修边',exact:true}).click();
   const maskFile=id=>path.join(data,'projects',doc.id,'assets','paint-'+id+'.png');
   const edgeView=editor.getByRole('button',{name:'边缘检查',exact:true});
-  const previewResponse=page.waitForResponse(r=>r.url().endsWith('/image-edge-view')&&r.request().postDataJSON()?.view==='mask');
-  await edgeView.click();
-  await page.getByRole('option',{name:'蒙版',exact:true}).click();
-  const preview=await previewResponse;
-  assert.equal(preview.status(),200,preview.ok()?'':await preview.text());
+  const inspection=editor.locator('.document-edge-inspection');
+  async function visibleInspection(view,label,file){
+    const previous=await inspection.getAttribute('src');
+    const response=page.waitForResponse(r=>r.url().endsWith('/image-edge-view')&&r.request().postDataJSON()?.view===view);
+    await edgeView.click();
+    await page.getByRole('option',{name:label,exact:true}).click();
+    const reply=await response;
+    assert.equal(reply.status(),200);
+    await inspection.waitFor();
+    const shown=await until(()=>inspection.evaluate((img,before)=>
+      img.currentSrc!==before&&img.complete&&img.naturalWidth===1024&&img.currentSrc,previous),'边缘检查画面更新');
+    const pixels=await page.evaluate(async src=>Array.from(new Uint8Array(await (await fetch(src)).arrayBuffer())),shown);
+    await fs.writeFile(file,Buffer.from(pixels));
+  }
   const previewPath=path.join(data,'coverage-preview.png');
-  await fs.writeFile(previewPath,await preview.body());
-  await editor.locator('.document-edge-inspection').waitFor();
+  await visibleInspection('mask','蒙版',previewPath);
   execFileSync(pythonExecutable(),['-B','-c',`
-from io import BytesIO
-import json,sys
-from unittest.mock import patch
+import sys
 import numpy as np
 from PIL import Image
-from image_documents import image_edge_view
 
-rect,coverage,preview=sys.argv[1:]
-with patch('image_documents.document_png_kernels',return_value=None):
-    expected=image_edge_view({}, {'mask':coverage},1024,
-        {'view':'mask','selection':{'rect':json.loads(rect),'coverage':'mask'}})
+coverage,preview=sys.argv[1:]
+with Image.open(coverage) as image:
+    expected=np.asarray(image.resize((1024,1024),Image.Resampling.BOX))
 actual=np.asarray(Image.open(preview))
 assert actual.shape==(1024,1024)
 assert ((actual>0)&(actual<255)).any()
-np.testing.assert_array_equal(actual,np.asarray(Image.open(BytesIO(expected))))
-`,JSON.stringify(selected.rect),maskFile(selected.coverage),previewPath],{stdio:'inherit'});
+np.testing.assert_array_equal(actual,expected)
+`,maskFile(selected.coverage),previewPath],{stdio:'inherit'});
   for(const [view,label,outside] of [['black','黑底',[0,0,0,255]],['white','白底',[255,255,255,255]],
                                      ['overlay','红色叠加',[209,42,49,148]]]){
-    const changed=page.waitForResponse(r=>r.url().endsWith('/image-edge-view')&&r.request().postDataJSON()?.view===view);
-    await edgeView.click();
-    await page.getByRole('option',{name:label,exact:true}).click();
-    const reply=await changed;
-    assert.equal(reply.status(),200,reply.ok()?'':await reply.text());
     const file=path.join(data,view+'-preview.png');
-    await fs.writeFile(file,await reply.body());
+    await visibleInspection(view,label,file);
     execFileSync(pythonExecutable(),['-B','-c',`
 from PIL import Image
 import json,sys

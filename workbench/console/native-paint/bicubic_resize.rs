@@ -271,6 +271,20 @@ pub(crate) fn bilinear_gray(
     output
 }
 
+pub(crate) fn bicubic_gray<'pixels>(
+    shape: [usize; 2], target: [usize; 2], region: [f32; 4],
+    row_at: impl Fn(usize) -> &'pixels [u8],
+) -> Vec<u8> {
+    let mut output = vec![0; target[0] * target[1]];
+    resize(|y, row: &mut [[u8; 1]]| {
+        for (value, &sample) in row.iter_mut().zip(row_at(y)) {
+            *value = [sample];
+        }
+    }, shape, target, region, Kernel::Bicubic,
+        |index, [value]| output[index] = value);
+    output
+}
+
 /// Reduce a material preview with the same aspect and straight-alpha
 /// conventions used when opening that artwork in the workbench.
 pub(crate) fn bilinear_thumbnail<const N: usize>(

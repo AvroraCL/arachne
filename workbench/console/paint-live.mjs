@@ -4,6 +4,8 @@ import {inflate} from 'node:zlib';
 import path from 'node:path';
 import {execFile,spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
+import {Readable} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
 import {ROOT,hash} from './store.mjs';
 import {livePaintDetail,stopLivePaintDetails} from './paint-live-detail.mjs';
 import {createPaintLiveQueue,paintAbortError} from './paint-live-queue.mjs';
@@ -70,6 +72,26 @@ const uvGuideQueue=createPaintLiveQueue(({result})=>{
     stop(){controller?.abort();}
   };
 });
+const selectionPreviewQueue=createPaintLiveQueue(({result})=>{
+  let child;
+  async function render(config){
+    const task=run(paintToolsExecutable(),['image-selection-preview'],
+      {cwd:ROOT,encoding:'buffer',windowsHide:true,maxBuffer:8*1024*1024});
+    child=task.child;
+    const input=child.stdin?pipeline(Readable.from([JSON.stringify(config)]),child.stdin):Promise.resolve();
+    const [processResult,sent]=await Promise.allSettled([task,input]);
+    if(processResult.status==='rejected'){
+      const error=processResult.reason;
+      throw Error(error.stderr?.toString().trim()||'无法生成选区预览',{cause:error});
+    }
+    if(sent.status==='rejected')throw Error('无法提交选区预览',{cause:sent.reason});
+    return processResult.value.stdout;
+  }
+  return {
+    request(id,config){render(config).then(bytes=>result(id,bytes),error=>result(id,null,error));},
+    stop(){child?.kill();}
+  };
+});
 
 export function liveUvGuide(source,options={}){
   if(options.signal?.aborted)return Promise.reject(paintAbortError());
@@ -83,6 +105,7 @@ export function livePaint(config,options={}){
   if(config.pickUv)return uvPickQueue.submit(config,options);
   if(config.embeddedAssets)config={...config,assets:{...config.embeddedAssets,...config.assets}};
   for(const [id,file] of Object.entries(config.assets))checkFile(file,id);
+  if(config.selectionPreview)return selectionPreviewQueue.submit({...config.selectionPreview,assets:config.assets},options);
   if(config.liveResolution===4096)return livePaintDetail(config,options);
   const queue=config.imageLayoutProbe?layoutQueue:fastQueue;
   return queue.submit(config,options).then(({pixels,deflated})=>{
@@ -97,4 +120,5 @@ export function stopLivePaint(){
   layoutQueue.stop();
   uvGuideQueue.stop();
   uvPickQueue.stop();
+  selectionPreviewQueue.stop();
 }

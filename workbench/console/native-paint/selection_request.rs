@@ -1,8 +1,8 @@
 //! Execute drawing selections that do not require a composed image.
 
 use crate::{
-    byte_mask, document_png, filters, morphology, path_selection, pen_geometry, sampling,
-    selection_masks, uv_selection::SelectionFrame,
+    bicubic_resize, byte_mask, document_png, edge, filters, morphology, path_selection,
+    pen_geometry, sampling, selection_masks, uv_selection::SelectionFrame,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -17,10 +17,16 @@ const DOCUMENT_SIZE: usize = 4096;
 const INVALID: &str = "选区修改参数无效";
 
 #[derive(Deserialize)]
-struct Request {
+struct MaskGrid {
     size: usize,
-    frame: [f64; 4],
     assets: BTreeMap<String, PathBuf>,
+}
+
+#[derive(Deserialize)]
+struct Request {
+    #[serde(flatten)]
+    grid: MaskGrid,
+    frame: [f64; 4],
     selection: Selection,
 }
 
@@ -107,22 +113,7 @@ fn normalized(value: f64) -> bool {
     (0.0..=1.0).contains(&value)
 }
 
-impl Request {
-    fn clip(&self, pixels: &mut [u8]) {
-        let [x, y, w, h] = self.frame;
-        let [left, top, right, bottom] = [x, y, x + w, y + h].map(|value| {
-            (value * self.size as f64 / DOCUMENT_SIZE as f64 - 0.5)
-                .ceil()
-                .clamp(0.0, self.size as f64) as usize
-        });
-        pixels[..top * self.size].fill(0);
-        pixels[bottom * self.size..].fill(0);
-        for row in pixels[top * self.size..bottom * self.size].chunks_exact_mut(self.size) {
-            row[..left].fill(0);
-            row[right..].fill(0);
-        }
-    }
-
+impl MaskGrid {
     fn render_tile(&self, shape: &Shape) -> Result<Tile> {
         if !shape.rect.iter().copied().all(normalized)
             || shape.rect[0] >= shape.rect[2]
@@ -274,18 +265,37 @@ impl Request {
         }
         Ok(pixels)
     }
+}
+
+impl Request {
+    fn clip(&self, pixels: &mut [u8]) {
+        let [x, y, w, h] = self.frame;
+        let [left, top, right, bottom] = [x, y, x + w, y + h].map(|value| {
+            (value * self.grid.size as f64 / DOCUMENT_SIZE as f64 - 0.5)
+                .ceil()
+                .clamp(0.0, self.grid.size as f64) as usize
+        });
+        pixels[..top * self.grid.size].fill(0);
+        pixels[bottom * self.grid.size..].fill(0);
+        for row in
+            pixels[top * self.grid.size..bottom * self.grid.size].chunks_exact_mut(self.grid.size)
+        {
+            row[..left].fill(0);
+            row[right..].fill(0);
+        }
+    }
 
     fn reshape(&self) -> Result<Vec<u8>> {
         let spec = self.selection.transform.as_ref().ok_or(INVALID)?;
         if !spec.pivot.iter().copied().all(normalized) || spec.scale.iter().any(|&n| n == 0.0) {
             return Err(INVALID.into());
         }
-        let mut pixels: Vec<u8> = vec![0; self.size * self.size];
+        let mut pixels: Vec<u8> = vec![0; self.grid.size * self.grid.size];
         let Some(shape) = &self.selection.previous else {
             return Ok(pixels);
         };
-        let src = self.render_tile(shape)?;
-        let size = self.size as f64;
+        let src = self.grid.render_tile(shape)?;
+        let size = self.grid.size as f64;
         let [dx, dy] = spec.offset.map(|axis| axis * size);
         let [cx, cy] = spec.pivot.map(|axis| axis * size);
         let [sx, sy] = spec.scale;
@@ -309,10 +319,10 @@ impl Request {
                 src.bytes.as_ptr(),
                 src.width as isize,
                 &[src.left, src.top, src.width, src.height],
-                &[self.size, self.size],
+                &[self.grid.size, self.grid.size],
                 &inverse,
-                self.size,
-                self.size,
+                self.grid.size,
+                self.grid.size,
                 pixels.as_mut_ptr().cast(),
             );
         }
@@ -342,8 +352,8 @@ impl Request {
             .collect();
         let mut points = Vec::new();
         pen_geometry::flatten(&anchors, true, |point| points.push(point));
-        let mut pixels = vec![0; self.size * self.size];
-        path_selection::fill_path(&points, self.size, &mut pixels);
+        let mut pixels = vec![0; self.grid.size * self.grid.size];
+        path_selection::fill_path(&points, self.grid.size, &mut pixels);
         if self.selection.feather == 0 {
             return Ok(pixels);
         }
@@ -351,7 +361,7 @@ impl Request {
         byte_mask::shifted_blur(
             &pixels,
             &mut soft,
-            [self.size, self.size],
+            [self.grid.size, self.grid.size],
             [0, 0],
             f32::from(self.selection.feather),
         );
@@ -360,7 +370,7 @@ impl Request {
 
     fn render(&self) -> Result<Vec<u8>> {
         let selection = &self.selection;
-        let previous = || self.mask(selection.previous.as_ref());
+        let previous = || self.grid.mask(selection.previous.as_ref());
         match (selection.source, selection.operation) {
             (Source::Path, Operation::Replace) => self.path(),
             (Source::Refine, Operation::Replace) => previous(),
@@ -372,15 +382,25 @@ impl Request {
                     .ok_or(INVALID)?;
                 let mut pixels = previous()?;
                 if matches!(selection.operation, Operation::Smooth) {
-                    byte_mask::smooth_selection(&mut pixels, self.size, radius as f32);
+                    byte_mask::smooth_selection(&mut pixels, self.grid.size, radius as f32);
                     return Ok(pixels);
                 }
                 let mut output = vec![0; pixels.len()];
-                let row = |y: usize| &pixels[y * self.size..(y + 1) * self.size];
+                let row = |y: usize| &pixels[y * self.grid.size..(y + 1) * self.grid.size];
                 if matches!(selection.operation, Operation::Expand) {
-                    morphology::morph::<true>(row, &mut output, [self.size, self.size], radius);
+                    morphology::morph::<true>(
+                        row,
+                        &mut output,
+                        [self.grid.size, self.grid.size],
+                        radius,
+                    );
                 } else {
-                    morphology::morph::<false>(row, &mut output, [self.size, self.size], radius);
+                    morphology::morph::<false>(
+                        row,
+                        &mut output,
+                        [self.grid.size, self.grid.size],
+                        radius,
+                    );
                 }
                 Ok(output)
             }
@@ -388,9 +408,9 @@ impl Request {
                 let base = previous()?;
                 let other = match source {
                     Source::Path => self.path()?,
-                    Source::Refine => {
-                        self.mask(Some(selection.candidate.as_ref().ok_or(INVALID)?))?
-                    }
+                    Source::Refine => self
+                        .grid
+                        .mask(Some(selection.candidate.as_ref().ok_or(INVALID)?))?,
                 };
                 let mode = match selection.operation {
                     Operation::Add => 0,
@@ -425,7 +445,7 @@ struct Coverage {
 
 pub fn write_selection_reply(input: impl Read, mut output: impl Write) -> Result<()> {
     let config: Request = serde_json::from_reader(input)?;
-    let size = config.size;
+    let size = config.grid.size;
     if !(1..=DOCUMENT_SIZE).contains(&size) || config.frame[2] <= 0.0 || config.frame[3] <= 0.0 {
         return Err(INVALID.into());
     }
@@ -451,5 +471,110 @@ pub fn write_selection_reply(input: impl Read, mut output: impl Write) -> Result
     let mut info = png::Info::with_size(size as u32, size as u32);
     info.color_type = png::ColorType::Grayscale;
     document_png::encode_scanlines(info, &mut output, |writer| writer.write_all(&pixels))?;
+    Ok(output.flush()?)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum PreviewView {
+    Mask,
+    Coverage,
+}
+
+#[derive(Deserialize)]
+struct PreviewRequest {
+    view: PreviewView,
+    frame: [f64; 4],
+    width: usize,
+    height: usize,
+    assets: BTreeMap<String, PathBuf>,
+    selection: Option<Shape>,
+}
+
+/// Encode an inspection preview that only uses selection coverage.
+pub fn write_selection_preview(input: impl Read, mut output: impl Write) -> Result<()> {
+    const LIMIT: usize = 1024;
+    let request: PreviewRequest = serde_json::from_reader(input)?;
+    let [x, y, width, height] = request.frame;
+    let coverage = matches!(request.view, PreviewView::Coverage);
+    // Coverage is authored and feathered at full resolution. The mask inspection
+    // view works on the same reduced grid used by the other inspection modes.
+    let size = if coverage { DOCUMENT_SIZE } else { LIMIT };
+    let factor = size as f64 / DOCUMENT_SIZE as f64;
+    let bounds = [
+        (x * factor).max(0.0),
+        (y * factor).max(0.0),
+        ((x + width) * factor).min(size as f64),
+        ((y + height) * factor).min(size as f64),
+    ];
+    if bounds[0] >= bounds[2]
+        || bounds[1] >= bounds[3]
+        || !(1..=DOCUMENT_SIZE).contains(&request.width)
+        || !(1..=DOCUMENT_SIZE).contains(&request.height)
+    {
+        return Err(INVALID.into());
+    }
+    let scale = (LIMIT as f64 / request.width.max(request.height) as f64).min(1.0);
+    let target = [request.width, request.height]
+        .map(|dim| (dim as f64 * scale).round_ties_even().max(1.0) as usize);
+    let grid = MaskGrid {
+        size,
+        assets: request.assets,
+    };
+    let pixels = if request.selection.is_none() && !coverage {
+        vec![255; size * size]
+    } else {
+        grid.mask(request.selection.as_ref())?
+    };
+
+    // An integral crop is resized independently so its border pixels clamp
+    // there. Fractional framing samples the original grid across the border.
+    let integral = bounds.iter().all(|n| n.fract() == 0.0);
+    let (origin, shape, region) = if integral {
+        let [left, top, right, bottom] = bounds.map(|n| n as usize);
+        let shape = [right - left, bottom - top];
+        (
+            [left, top],
+            shape,
+            [0.0, 0.0, shape[0] as f32, shape[1] as f32],
+        )
+    } else {
+        ([0, 0], [size, size], bounds.map(|n| n as f32))
+    };
+    let row_at = |row| {
+        let offset = (origin[1] + row) * size + origin[0];
+        &pixels[offset..offset + shape[0]]
+    };
+    let mut info = png::Info::with_size(target[0] as u32, target[1] as u32);
+    info.color_type = if coverage {
+        png::ColorType::Rgba
+    } else {
+        png::ColorType::Grayscale
+    };
+    let scaled = (shape != target || !integral)
+        .then(|| bicubic_resize::bicubic_gray(shape, target, region, &row_at));
+    document_png::encode_scanlines(info, &mut output, |writer| {
+        let mut tinted = if coverage {
+            vec![0; target[0] * 4]
+        } else {
+            Vec::new()
+        };
+        for y in 0..target[1] {
+            let row = if let Some(scaled) = &scaled {
+                &scaled[y * target[0]..(y + 1) * target[0]]
+            } else {
+                row_at(y)
+            };
+            if coverage {
+                for (pixel, &mask) in tinted.chunks_exact_mut(4).zip(row) {
+                    pixel.copy_from_slice(&edge::coverage_tint(mask));
+                }
+                writer.write_all(&tinted)?;
+            } else {
+                writer.write_all(row)?;
+            }
+        }
+        Ok(())
+    })?;
     Ok(output.flush()?)
 }

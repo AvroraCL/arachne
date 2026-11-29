@@ -6,6 +6,20 @@ use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 const RED: [u8; 3] = [209, 42, 49];
+const OPACITY: [u8; 256] = {
+    let mut values = [0; 256];
+    let mut index = 0;
+    while index < values.len() {
+        values[index] = (index as f64 * 0.58).round_ties_even() as u8;
+        index += 1;
+    }
+    values
+};
+
+pub(crate) fn coverage_tint(mask: u8) -> [u8; 4] {
+    let [r, g, b] = RED;
+    [r, g, b, OPACITY[usize::from(mask)]]
+}
 
 /// Render black (0), white (1), red outside the mask (2), or the separate
 /// coverage tint (3) without creating intermediate RGBA images.
@@ -27,20 +41,18 @@ pub unsafe extern "C" fn arachne_inspect_edge_v1(
     output: *mut MaybeUninit<[u8; 4]>,
 ) {
     let output = unsafe { from_raw_parts_mut(output, width * height) };
-    let opacity: [u8; 256] = std::array::from_fn(|value| (value as f64 * 0.58).round_ties_even() as u8);
     for (y, row) in output.chunks_exact_mut(width).enumerate() {
         let mask = unsafe { from_raw_parts(mask.offset(y as isize * mask_stride), width) };
         if mode == 3 {
             for (pixel, &mask) in row.iter_mut().zip(mask) {
-                let [r, g, b] = RED;
-                pixel.write([r, g, b, opacity[usize::from(mask)]]);
+                pixel.write(coverage_tint(mask));
             }
             continue;
         }
         let pixels = unsafe { from_raw_parts(image.offset(y as isize * image_stride), width) };
         if mode == 2 {
             for ((pixel, &color), &mask) in row.iter_mut().zip(pixels).zip(mask) {
-                pixel.write(straight_rgba8_over(color, RED, opacity[usize::from(255 - mask)]));
+                pixel.write(straight_rgba8_over(color, RED, OPACITY[usize::from(255 - mask)]));
             }
         } else {
             let background = u32::from(mode == 1) * 255;

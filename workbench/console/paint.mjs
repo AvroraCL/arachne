@@ -1179,15 +1179,23 @@ function edgeSourceLayers(image,layerId){
 export function imageEdgeViewInput(doc,request){
   const {revision,documentId,layerId,view,selection}=fields(request,['revision','documentId','layerId','view','selection']);
   if(!['original','black','white','overlay','mask','coverage'].includes(view))throw Error('检查视图无效');
-  const input=imageDocumentInput(doc,{revision,documentId,resolution:1024});
-  const layers=view==='coverage'?[]:edgeSourceLayers(doc.paint.imageDocuments[documentId],layerId);
-  input.paint.imageDocuments[documentId].layers=layers;
-  input.assets=Object.fromEntries(layers.flatMap(imageLayerAssets).map(id=>[id,assetPath(doc,id)]));
+  if(doc.revision!==revision)throw revisionError(doc);
+  if(!Object.hasOwn(doc.paint.imageDocuments??{},documentId))throw Error('图像文档不存在');
+  const image=doc.paint.imageDocuments[documentId];
+  const layers=view==='coverage'?[]:edgeSourceLayers(image,layerId);
+  const selectionAssets={};
   if(selection){
     fields(selection,['rect',...imageSelectionFields]);
     if(!validUVRect(selection.rect)||!validUVSelection(selection,selection.rect,true))throw Error('当前选区无效');
-    if(selection.coverage)input.assets[selection.coverage]=imageSnapshotPath(doc,selection.coverage,'选区覆盖图',true);
+    if(selection.coverage)selectionAssets[selection.coverage]=imageSnapshotPath(doc,selection.coverage,'选区覆盖图',true);
   }
+  if(view==='coverage'||view==='mask'){
+    return {imageDocumentId:documentId,assets:selectionAssets,
+      selectionPreview:{view,selection,frame:documentFrame(image),width:image.width,height:image.height}};
+  }
+  const input=imageDocumentInput(doc,{revision,documentId,resolution:1024});
+  input.paint.imageDocuments[documentId].layers=layers;
+  input.assets={...Object.fromEntries(layers.flatMap(imageLayerAssets).map(id=>[id,assetPath(doc,id)])),...selectionAssets};
   return {...input,imageEdgeView:{view,selection}};
 }
 export async function sampleImageSelection(doc,request,{signal}={}){
