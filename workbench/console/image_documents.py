@@ -139,12 +139,16 @@ def sparse_mask(mask, ids):
     return alpha[index]*keep,value[index]*keep
 
 
-def transformed_mask(mask, ids, size, window, coords):
-    u,v = coords
-    raster,left,bottom = size,0,0
+def mask_grid(size,window):
     if window:
         left,top,size=window
-        raster,bottom=4096,4096-top-size
+        return size,4096,left,4096-top-size
+    return size,size,0,0
+
+
+def transformed_mask(mask, ids, size, window, coords):
+    u,v = coords
+    size,raster,left,bottom = mask_grid(size,window)
     native = sparse_mask_kernels()
     if native is not None:
         return native[1](mask,size,raster,left,bottom,u,v)
@@ -161,7 +165,7 @@ def transformed_mask(mask, ids, size, window, coords):
     return alpha,value
 
 
-def mask_values(layer,masks,ids,surface,mapping,gradient_space):
+def mask_values(layer,masks,ids,surface,mapping,gradient_space,replay=None):
     base=layer.get('maskBase',1)
     result=np.full(len(ids),base,dtype=np.float32)
     gradient=layer.get('maskGradient')
@@ -184,6 +188,8 @@ def mask_values(layer,masks,ids,surface,mapping,gradient_space):
         result[valid]=values if coverage is None else base+(values-base)*coverage[valid]
     if len(ids):
         for authored,mask,source_window in masks:
+            if replay is not None and replay(ids,authored,source_window,mask,result):
+                continue
             coords=mapping(ids,authored)
             if coords is None:
                 native = sparse_mask_kernels()
@@ -327,12 +333,18 @@ def image_mask(layer, surface):
     current=tuple(layer.get('maskTransform',IDENTITY_MASK))
     steps=layer.get('maskWarpSteps',[])
     bind=warped_mask_mapping_kernel() if steps else None
+    replay=None
     if bind is not None:
         size=surface.uv_shape[0]
-        raster,left,bottom=surface.uv_window if surface.window else (size,0,0)
         parameters=[(step['space'],step['placement'],packed_warp(step['to'],True),packed_warp(step['from'],False))
                     for step in steps]
-        project=bind((size,raster,left,bottom),current,parameters)
+        project,apply=bind(mask_grid(size,surface.window),current,parameters)
+        def replay(ids,authored,window,mask,result):
+            space,index=authored
+            if index==len(steps) and current==space:
+                return False
+            apply(ids,space,index,mask_grid(size,window),mask,result)
+            return True
     else:
         maps=[(step['space'],step['placement'],warp_map(step['to'],True),warp_map(step['from'],False))
               for step in steps]
@@ -389,12 +401,12 @@ def image_mask(layer, surface):
             values = np.empty(size*size, dtype=np.float32)
             for start in range(0, len(values), 131072):
                 ids = np.arange(start, min(start+131072, len(values)))
-                values[ids] = mask_values(layer, masks, ids, surface, mapping, gradient_space)
+                values[ids] = mask_values(layer, masks, ids, surface, mapping, gradient_space,replay)
             blur_gaussian(values.reshape(size,size,1), half, edge)
             sample = values.__getitem__
     elif masks or layer.get('maskGradient') or layer.get('maskBase', 1) != 1:
         def sample(ids):
-            return mask_values(layer, masks, ids, surface, mapping, gradient_space)
+            return mask_values(layer, masks, ids, surface, mapping, gradient_space,replay)
     else:
         return None
     return sample if density == 1 else lambda ids: 1-density*(1-sample(ids))

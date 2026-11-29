@@ -1,6 +1,7 @@
 //! Bilinear sampling for editable image transforms and material textures.
 
 use crate::material_ramp::GraphSamples;
+use crate::mask::Mask;
 use crate::transfer::linear_luminance64;
 use crate::{Cell, Grid};
 use std::ffi::c_void;
@@ -320,7 +321,7 @@ pub unsafe extern "C" fn arachne_map_warped_mask_v1(
     output_u: *mut f64,
     output_v: *mut f64,
 ) {
-    let ([size, raster, left, bottom], current, authored, ids, steps, us, vs) = unsafe {
+    let (grid, current, authored, ids, steps, us, vs) = unsafe {
         (
             *grid,
             *current,
@@ -331,6 +332,81 @@ pub unsafe extern "C" fn arachne_map_warped_mask_v1(
             from_raw_parts_mut(output_v, count),
         )
     };
+    unsafe {
+        mask_coordinates(grid, current, authored, ids, steps, |i, coords| {
+            (us[i], vs[i]) = coords;
+        });
+    }
+}
+
+/// Replay the authored sparse mask on the destination after mapping each
+/// query into the mask's original raster.
+///
+/// # Safety
+/// The destination inputs follow arachne_map_warped_mask_v1. The sorted
+/// source buffers contain mask_len entries and the initialized output
+/// contains count entries, disjoint from every input.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_replay_warped_mask_v1(
+    grid: *const [usize; 4],
+    ids: *const isize,
+    count: usize,
+    current: *const Space,
+    authored: *const Space,
+    steps: *const MaskWarpStep,
+    step_count: usize,
+    source_grid: *const [usize; 4],
+    mask_ids: *const i32,
+    alpha: *const f32,
+    value: *const f32,
+    mask_len: usize,
+    output: *mut f32,
+) {
+    let (grid, current, authored, ids, steps, source_grid, mask, output) = unsafe {
+        (
+            *grid,
+            *current,
+            *authored,
+            from_raw_parts(ids, count),
+            from_raw_parts(steps, step_count),
+            *source_grid,
+            Mask {
+                ids: from_raw_parts(mask_ids, mask_len),
+                alpha: from_raw_parts(alpha, mask_len),
+                value: from_raw_parts(value, mask_len),
+            },
+            from_raw_parts_mut(output, count),
+        )
+    };
+    // Keep the coordinate math and sparse reads in short runs. This fits
+    // the scratch coordinates in the cache without interleaving both loops.
+    const BLOCK: usize = 1024;
+    let mut coords = [(0.0, 0.0); BLOCK];
+    let mut cursors = [[0; 2]; 2];
+    for (ids, output) in ids.chunks(BLOCK).zip(output.chunks_mut(BLOCK)) {
+        unsafe {
+            mask_coordinates(grid, current, authored, ids, steps, |i, point| {
+                coords[i] = point;
+            });
+        }
+        for (base, &point) in output.iter_mut().zip(&coords) {
+            let (alpha, value) = mask.sample(source_grid, point, &mut cursors);
+            *base = *base * (1.0 - alpha) + value;
+        }
+    }
+}
+
+// The warp descriptors borrow the same packed coefficient storage as the
+// exported functions that validate their lifetime.
+#[inline]
+unsafe fn mask_coordinates(
+    [size, raster, left, bottom]: [usize; 4],
+    current: Space,
+    authored: Space,
+    ids: &[isize],
+    steps: &[MaskWarpStep],
+    mut consume: impl FnMut(usize, (f64, f64)),
+) {
     let mut maps: Vec<_> = steps
         .iter()
         .rev()
@@ -358,7 +434,7 @@ pub unsafe extern "C" fn arachne_map_warped_mask_v1(
                 (u, v) = to_space(x, y, step.frame);
             }
         }
-        (us[i], vs[i]) = from_space(u, v, authored);
+        consume(i, from_space(u, v, authored));
     }
 }
 

@@ -4,10 +4,10 @@ use crate::pixel_index::{lower_bound, lower_bound_by};
 use std::ffi::c_void;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
-struct Mask<'a> {
-    ids: &'a [i32],
-    alpha: &'a [f32],
-    value: &'a [f32],
+pub(crate) struct Mask<'a> {
+    pub(crate) ids: &'a [i32],
+    pub(crate) alpha: &'a [f32],
+    pub(crate) value: &'a [f32],
 }
 
 impl Mask<'_> {
@@ -19,6 +19,39 @@ impl Mask<'_> {
         } else {
             None
         }
+    }
+
+    #[inline]
+    pub(crate) fn sample(
+        &self,
+        [size, raster, left, bottom]: [usize; 4],
+        (u, v): (f64, f64),
+        cursors: &mut [[usize; 2]; 2],
+    ) -> (f32, f32) {
+        let x = u * raster as f64 - 0.5 - left as f64;
+        let y = (1.0 - v) * raster as f64 - 0.5 - bottom as f64;
+        let (col, row) = (x.floor() as isize, y.floor() as isize);
+        let (fx, fy) = (x - col as f64, y - row as f64);
+        let mut opacity = 0.0_f32;
+        let mut coverage = 0.0_f32;
+        for (dy, wy) in [1.0 - fy, fy].into_iter().enumerate() {
+            let y = (row + dy as isize) as usize;
+            if y >= size {
+                continue;
+            }
+            for (dx, wx) in [1.0 - fx, fx].into_iter().enumerate() {
+                let x = (col + dx as isize) as usize;
+                if x >= size {
+                    continue;
+                }
+                let key = (y * size + x) as i32;
+                if let Some((a, b)) = self.lookup(key, &mut cursors[dy][dx]) {
+                    opacity = (f64::from(opacity) + f64::from(a) * wx * wy) as f32;
+                    coverage = (f64::from(coverage) + f64::from(b) * wx * wy) as f32;
+                }
+            }
+        }
+        (opacity, coverage)
     }
 }
 
@@ -150,31 +183,8 @@ pub unsafe extern "C" fn arachne_sample_sparse_mask_v1(
     };
     let mut cursors = [[0; 2]; 2];
     for index in 0..count {
-        let x = us[index] * raster as f64 - 0.5 - left as f64;
-        let y = (1.0 - vs[index]) * raster as f64 - 0.5 - bottom as f64;
-        let (col, row) = (x.floor() as isize, y.floor() as isize);
-        let (fx, fy) = (x - col as f64, y - row as f64);
-        let mut opacity = 0.0_f32;
-        let mut coverage = 0.0_f32;
-        for (dy, wy) in [1.0 - fy, fy].into_iter().enumerate() {
-            let y = (row + dy as isize) as usize;
-            if y >= size {
-                continue;
-            }
-            for (dx, wx) in [1.0 - fx, fx].into_iter().enumerate() {
-                let x = (col + dx as isize) as usize;
-                if x >= size {
-                    continue;
-                }
-                let key = (y * size + x) as i32;
-                if let Some((a,b)) = mask.lookup(key, &mut cursors[dy][dx]) {
-                    opacity = (f64::from(opacity) + f64::from(a) * wx * wy) as f32;
-                    coverage = (f64::from(coverage) + f64::from(b) * wx * wy) as f32;
-                }
-            }
-        }
-        out_alpha[index] = opacity;
-        out_value[index] = coverage;
+        (out_alpha[index], out_value[index]) =
+            mask.sample([size, raster, left, bottom], (us[index], vs[index]), &mut cursors);
     }
 }
 

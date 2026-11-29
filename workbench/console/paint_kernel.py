@@ -2310,8 +2310,10 @@ def warped_mask_mapping_kernel():
     from ctypes import POINTER, Structure, byref, c_double, c_size_t, c_void_p, sizeof
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_map_warped_mask_v1',None)
-    if solve is None:
+    library = native_paint_library()
+    solve = getattr(library,'arachne_map_warped_mask_v1',None)
+    apply = getattr(library,'arachne_replay_warped_mask_v1',None)
+    if solve is None or apply is None:
         return None
 
     grid_type = c_size_t*4
@@ -2326,8 +2328,14 @@ def warped_mask_mapping_kernel():
 
     indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
     coords = np.ctypeslib.ndpointer(dtype=np.float64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [grid_type,indices,c_size_t,space_type,space_type,c_void_p,c_size_t,coords,coords]
+    keys = np.ctypeslib.ndpointer(dtype=np.int32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    values = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    inputs = [grid_type,indices,c_size_t,space_type,space_type,c_void_p,c_size_t]
+    solve.argtypes = [*inputs,coords,coords]
     solve.restype = None
+    apply.argtypes = [*inputs,grid_type,keys,values,values,c_size_t,output]
+    apply.restype = None
 
     def bind(grid,current,steps):
         grid = grid_type(*grid)
@@ -2342,16 +2350,22 @@ def warped_mask_mapping_kernel():
                                          descriptor(*inverse),descriptor(*forward))
                                      for frame,placement,inverse,forward in steps))
 
-        def project(ids,space,start):
+        def arguments(ids,space,start):
             count = len(buffers)//2
             if not 0<=start<=count:
                 raise ValueError('蒙版变形起点无效')
             ids = np.require(ids,np.intp,('C','A'))
+            return grid,ids,len(ids),current,space_type(*space),byref(native,start*sizeof(Step)),count-start
+
+        def project(ids,space,start):
             u,v = np.empty(len(ids),dtype=np.float64),np.empty(len(ids),dtype=np.float64)
-            solve(grid,ids,len(ids),current,space_type(*space),byref(native,start*sizeof(Step)),count-start,u,v)
+            solve(*arguments(ids,space,start),u,v)
             return u,v
 
-        return project
+        def replay(ids,space,start,source,mask,result):
+            apply(*arguments(ids,space,start),grid_type(*source),*sparse_mask_buffers(mask),result)
+
+        return project,replay
 
     return bind
 
@@ -2843,6 +2857,14 @@ def alpha_bounds_kernel():
     return find
 
 
+def sparse_mask_buffers(mask):
+    import numpy as np
+
+    affected,alpha,value = mask
+    return (np.require(affected,np.int32,('C','A')),np.require(alpha,np.float32,('C','A')),
+            np.require(value,np.float32,('C','A')),len(affected))
+
+
 @lru_cache(maxsize=1)
 def sparse_mask_kernels():
     from ctypes import c_size_t
@@ -2862,22 +2884,17 @@ def sparse_mask_kernels():
     sample.argtypes = [ids,values,values,c_size_t,c_size_t,c_size_t,c_size_t,c_size_t,coord,coord,c_size_t,output,output]
     sample.restype = None
 
-    def parameters(mask):
-        affected,alpha,value = mask
-        return (np.require(affected,np.int32,('C','A')),np.require(alpha,np.float32,('C','A')),
-                np.require(value,np.float32,('C','A')),len(affected))
-
     def blend(mask,queries,result):
         # Pixel IDs come from the 4K editing atlas.
         queries = np.require(queries,np.int32,('C','A'))
-        apply(*parameters(mask),queries,result,len(queries))
+        apply(*sparse_mask_buffers(mask),queries,result,len(queries))
 
     def transformed(mask,size,raster,left,bottom,u,v):
         u = np.require(u,np.float64,('C','A'))
         v = np.require(v,np.float64,('C','A'))
         alpha = np.empty(len(u),dtype=np.float32)
         value = np.empty(len(u),dtype=np.float32)
-        sample(*parameters(mask),size,raster,left,bottom,u,v,len(u),alpha,value)
+        sample(*sparse_mask_buffers(mask),size,raster,left,bottom,u,v,len(u),alpha,value)
         return alpha,value
 
     return blend,transformed
