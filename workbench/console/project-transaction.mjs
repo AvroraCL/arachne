@@ -55,11 +55,11 @@ function projectKernel(){
   return kernel;
 }
 
-export function callHistoryKernel(operation,input,consume){
+export function callProjectKernel(entry,operation,input,consume){
   const core=projectKernel(),address=core.transaction_alloc(input.length);
   try{
     view(address,input.length).set(input);
-    const result=core.history_call(operation,address,input.length);
+    const result=core[entry](operation,address,input.length);
     if(!result)return undefined;
     const offset=Number(result&0xffffffffn),length=Number(result>>32n);
     try{return consume(view(offset,length));}

@@ -1,4 +1,5 @@
 use crate::file_hash::digest_hex;
+use crate::output;
 use flate2::{bufread::GzDecoder, write::GzEncoder, Compression};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue};
@@ -174,16 +175,6 @@ fn decompress(input: &[u8]) -> Option<Vec<u8>> {
         gzip = &gzip[gzip.iter().take_while(|&&byte| byte == 0).count()..];
     }
     (digest_hex(Sha256::digest(&json)).as_bytes() == hash).then_some(json)
-}
-
-// The low and high words return a wasm32 allocation and its exact length.
-fn output(bytes: Option<Vec<u8>>) -> u64 {
-    let Some(bytes) = bytes else {
-        return 0;
-    };
-    let length = bytes.len() as u64;
-    let pointer = Box::into_raw(bytes.into_boxed_slice()).cast::<u8>() as u32;
-    (length << 32) | u64::from(pointer)
 }
 
 /// # Safety

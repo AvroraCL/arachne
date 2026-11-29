@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {portableSource,resolveSource} from './workspace-paths.mjs';
 import {changedGlbSource,describePaintChange,paintHistoryEntries} from './public/paint-history-state.mjs';
-import {callHistoryKernel} from './project-transaction.mjs';
+import {callProjectKernel} from './project-transaction.mjs';
 
 const limit=50;
 const directions=['undo','redo'];
@@ -14,7 +14,7 @@ const snapshotFile=(folder,hash)=>path.join(snapshotFolder(folder),hash+'.json.g
 const invalid=()=>Object.assign(Error('工程历史记录无法读取，已保存的工程内容仍可打开'),{status:422,code:'EINVALIDHISTORY'});
 const parse=bytes=>JSON.parse(bytes.toString('utf8'));
 function useKernel(action,input,consume=parse){
-  const result=callHistoryKernel(actions[action],input,consume);
+  const result=callProjectKernel('history_call',actions[action],input,consume);
   if(result===undefined)throw invalid();
   return result;
 }

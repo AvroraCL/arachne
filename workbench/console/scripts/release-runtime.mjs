@@ -9,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {demoProjectId,nativeDemoProjectId} from '../demo-source.mjs';
 import {APP_VERSION} from '../public/app-version.mjs';
 import {ownerIsRunning,readServiceOwner} from '../service-owner.mjs';
-import {desktopUserRoot} from '../release-paths.mjs';
+import {checkedRootAliases,desktopUserRoot} from '../release-paths.mjs';
 import {paintToolsName} from '../paint-tools.mjs';
 
 const consoleRoot=path.resolve(import.meta.dirname,'..'),workspace=path.resolve(consoleRoot,'../..');
@@ -67,9 +67,9 @@ export async function startRelease({signal}={}){
     if(!current||current.version!==APP_VERSION||current.buildId!==build.buildId)throw Error('另一个构建正在使用工程目录，请先退出该版本');
     const result={url:owner.url+'/paint.html',version:APP_VERSION,data,owned:false};await write(record,result);return result;
   }
-  const aliasesFile=path.join(userRoot,'install-roots.json');let previous=[];
-  if(await exists(aliasesFile)){const value=await json(aliasesFile);if(!Array.isArray(value.roots)||value.roots.length>32)throw Error('安装路径记录无效');previous=value.roots;}
-  const roots=[...new Set([...previous,workspace])].filter(p=>typeof p==='string'&&path.isAbsolute(p)&&p!==path.parse(p).root).slice(-32);
+  const aliasesFile=path.join(userRoot,'install-roots.json');
+  const previous=await exists(aliasesFile)?(await json(aliasesFile)).roots:[];
+  const roots=checkedRootAliases(previous,workspace);
   await write(aliasesFile,{roots});
   const python=path.join(resources,windows?'runtime/python/python.exe':'runtime/python/bin/python3.12');
   const browser=path.join(resources,'runtime/browser',windows?'chrome-headless-shell.exe':'chrome-headless-shell');

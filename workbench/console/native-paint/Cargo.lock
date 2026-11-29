@@ -41,9 +41,11 @@ name = "arachne_project_transaction"
 version = "0.0.0"
 dependencies = [
  "flate2",
+ "indexmap",
  "serde",
  "serde_json",
  "sha2",
+ "typed-path",
 ]
 
 [[package]]

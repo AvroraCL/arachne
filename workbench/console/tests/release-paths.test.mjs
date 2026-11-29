@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {dataDirectory,checkedRootAliases} from '../release-paths.mjs';
+import {callPathKernel,dataDirectory,checkedRootAliases} from '../release-paths.mjs';
+import {portableSource,resolveSource,workspaceRoot} from '../workspace-paths.mjs';
 import {APP_VERSION,PACKAGE_VERSION,RELEASE_TAG} from '../public/app-version.mjs';
 
 test('release version agrees across display, package and lockfile',()=>{
@@ -21,4 +22,44 @@ test('saved install aliases are bounded absolute non-root paths',()=>{
   const root=path.parse(process.cwd()).root,alias=path.join(root,'Applications','阿拉克涅.app');
   assert.deepEqual(checkedRootAliases([alias,root,null,12,'relative']),[alias]);
   assert.throws(()=>checkedRootAliases({}));assert.throws(()=>checkedRootAliases(Array(33).fill('/app')));
+  const current=path.join(alias,'current');
+  const previous=Array.from({length:32},(_,i)=>path.join(alias,String(i)));
+  assert.deepEqual(checkedRootAliases(previous,current),[...previous.slice(1),current]);
+});
+
+test('saving package references twice preserves model and file digests, including older doubled references',()=>{
+  const suffix='workbench/console/中文 工程/model.glb';
+  const packagePath='arachne-package:/'+suffix;
+  const absolute=path.join(workspaceRoot,suffix);
+  const doubled='arachne-package:/workbench/console/'+packagePath;
+  const original={format:'glb',reviewSource:absolute,files:{[absolute]:'content hash'},material:'镁灰外壳'};
+  const stored=portableSource(original);
+  assert.deepEqual(stored,{...original,reviewSource:packagePath,files:{[packagePath]:'content hash'}});
+  assert.deepEqual(portableSource(stored),stored);
+  assert.deepEqual(resolveSource(stored),original);
+  const prior={...stored,reviewSource:doubled,files:{[doubled]:'content hash'}};
+  assert.deepEqual(resolveSource(prior),original);
+  assert.deepEqual(portableSource(prior),stored);
+  assert.throws(()=>resolveSource({reviewSource:'arachne-package:/../outside.glb'}),/越出工作区/);
+});
+
+test('Windows path mapping restores mixed-case aliases and rejects workspace ancestors',()=>{
+  const layout={
+    windows:true,workspace:'D:/新 版本/Workspace',cwd:'D:/新 版本/Workspace/Console',
+    roots:['C:/旧版本/Workspace','D:/新 版本/Workspace'],files:{'C:/Old/File.bin':'Assets/缓存.bin'}
+  };
+  const map=(operation,value)=>callPathKernel(operation,[layout,value],'invalid source path');
+  const model='C:/旧版本/WorkSpace/Assets/模型.glb',file='C:/Old/File.bin';
+  const resolved=map(0,{reviewSource:model,files:{[model]:'a',[file]:'b'}});
+  const current=path.win32.join(layout.workspace,'Assets/模型.glb');
+  const cache=path.win32.join(layout.workspace,'Assets/缓存.bin');
+  assert.deepEqual(resolved,{reviewSource:current,files:{[current]:'a',[cache]:'b'}});
+  const canonical='arachne-package:/Assets/模型.glb';
+  assert.deepEqual(map(1,resolved),{reviewSource:canonical,files:{[canonical]:'a','arachne-package:/Assets/缓存.bin':'b'}});
+  assert.deepEqual(map(0,{reviewSource:'C:/旧版本/Workspace-Other/模型.glb'}),{reviewSource:'C:/旧版本/Workspace-Other/模型.glb'});
+  assert.throws(()=>map(0,{reviewSource:'arachne-package:/D:/outside.glb'}),/invalid source path/);
+  assert.match(callPathKernel(2,[true,'D:/App/Console','d:/app',true,true],'invalid path'),/覆盖程序/);
+  assert.equal(callPathKernel(2,[true,'D:/App/Console','D:/App/Console/data',false,false],'invalid path'),null);
+  assert.deepEqual(callPathKernel(3,[true,['D:/','//server/share/','D:/App','//server/share/Arachne'],null],'invalid aliases'),
+    ['D:/App','//server/share/Arachne']);
 });

@@ -7,6 +7,19 @@ mod file_hash;
 mod history;
 #[cfg(target_arch = "wasm32")]
 mod transaction;
+#[cfg(target_arch = "wasm32")]
+mod workspace_paths;
 
 #[cfg(target_arch = "wasm32")]
 pub use transaction::*;
+
+// The low and high words return a wasm32 allocation and its exact length.
+#[cfg(target_arch = "wasm32")]
+fn output(bytes: Option<Vec<u8>>) -> u64 {
+    let Some(bytes) = bytes else {
+        return 0;
+    };
+    let length = bytes.len() as u64;
+    let pointer = Box::into_raw(bytes.into_boxed_slice()).cast::<u8>() as u32;
+    (length << 32) | u64::from(pointer)
+}

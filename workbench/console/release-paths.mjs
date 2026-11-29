@@ -1,5 +1,14 @@
 import os from 'node:os';
 import path from 'node:path';
+import {callProjectKernel} from './project-transaction.mjs';
+
+const windows=process.platform==='win32';
+
+export function callPathKernel(operation,args,message){
+  const result=callProjectKernel('workspace_paths_call',operation,Buffer.from(JSON.stringify(args)),bytes=>JSON.parse(bytes.toString('utf8')));
+  if(result===undefined)throw Error(message);
+  return result;
+}
 
 export function desktopUserRoot(env=process.env){
   const home=os.homedir();
@@ -11,14 +20,12 @@ export function desktopUserRoot(env=process.env){
 
 export function dataDirectory(root,env=process.env){
   const external=env.ARACHNE_ALLOW_EXTERNAL_DATA==='1',configured=env.ARACHNE_DATA_DIR;
-  if(external&&(!configured||!path.isAbsolute(configured)))throw Error('独立数据目录必须使用绝对路径');
   const data=path.resolve(configured||path.join(root,'data'));
-  if(data===path.parse(data).root||data===root||root.startsWith(data+path.sep))throw Error('数据目录不能覆盖程序目录');
-  if(!data.startsWith(root+path.sep)&&!external)throw Error('数据目录必须位于工作台目录内');
+  const error=callPathKernel(2,[windows,root,data,external,Boolean(configured&&path.isAbsolute(configured))],'数据目录无效');
+  if(error)throw Error(error);
   return data;
 }
 
-export function checkedRootAliases(values){
-  if(!Array.isArray(values)||values.length>32)throw Error('安装路径记录无效');
-  return values.filter(value=>typeof value==='string'&&path.isAbsolute(value)&&value!==path.parse(value).root);
+export function checkedRootAliases(values,current=null){
+  return callPathKernel(3,[windows,values,current],'安装路径记录无效');
 }
