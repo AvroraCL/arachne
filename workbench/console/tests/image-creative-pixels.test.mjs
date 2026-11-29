@@ -2843,6 +2843,20 @@ for mask in (feathered,feathered[:,::-1],feathered[:1,:],
         np.testing.assert_array_equal(sample(mask,(91,105),affine),expected)
         if mask is feathered and affine[0]==.83:
             assert (0<expected).any() and ((expected>0)&(expected<255)).any()
+
+# A coverage tile can be a strided slice of an authored PNG or the flipped
+# view of a feathered mask. Clamp at the canvas boundary only.
+backing=rng.integers(1,256,(28,30),dtype=np.uint8)
+tile=backing[22:3:-1,5:28]
+for x,y in ((0,0),(11,9),(68-23,61-19)):
+    full=np.zeros((61,68),dtype=np.uint8)
+    full[y:y+19,x:x+23]=tile
+    for affine in ((1,0,-.75,0,1,-.75),(.83,-.27,7.45,.38,1.12,-10.13),
+                   (-1,0,68.25,0,-1,61.25),edge):
+        expected=np.asarray(Image.fromarray(full).transform(
+            (68,61),Image.Transform.AFFINE,affine,Image.Resampling.BILINEAR))
+        np.testing.assert_array_equal(sample(tile,(68,61),affine,origin=(x,y),canvas=(68,61)),expected)
+assert not sample(tile[:0],(68,61),edge,origin=(8,11),canvas=(68,61)).any()
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to test selection transform coverage');

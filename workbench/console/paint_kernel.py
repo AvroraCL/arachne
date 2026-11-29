@@ -3084,27 +3084,34 @@ def affine_sampling_kernel():
 
 @lru_cache(maxsize=1)
 def affine_mask_kernel():
-    from ctypes import c_double, c_size_t
+    from ctypes import c_double, c_size_t, c_ssize_t, c_void_p
     import numpy as np
 
     if not _supports_bundled_affine():
         return None
-    solve = getattr(native_paint_library(),'arachne_sample_affine_mask_v2',None)
+    solve = getattr(native_paint_library(),'arachne_sample_affine_mask_v3',None)
     if solve is None:
         return None
 
-    source_plane = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
     output_plane = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    coefficients = c_double*6
-    solve.argtypes = [source_plane,c_size_t,c_size_t,coefficients,c_size_t,c_size_t,output_plane]
+    tile_type,dimensions,coefficients = c_size_t*4,c_size_t*2,c_double*6
+    solve.argtypes = [c_void_p,c_ssize_t,tile_type,dimensions,coefficients,c_size_t,c_size_t,output_plane]
     solve.restype = None
 
-    def sample(mask,extent,affine):
-        height,width = mask.shape
+    def sample(mask,extent,affine,*,origin=(0,0),canvas=None):
+        source = np.asarray(mask,dtype=np.uint8)
+        if source.strides[1]!=1:
+            source = np.ascontiguousarray(source)
+        height,width = source.shape
         out_width,out_height = extent
-        source = np.require(mask,np.uint8,('C','A'))
+        x,y = origin
+        canvas_width,canvas_height = canvas or (width,height)
+        if not (out_width>0 and out_height>0 and canvas_width>0 and canvas_height>0 and
+                0<=x<=canvas_width-width and 0<=y<=canvas_height-height):
+            raise ValueError('选区采样区域超出画布')
         result = np.empty((out_height,out_width),dtype=np.uint8)
-        solve(source,width,height,coefficients(*affine),out_width,out_height,result)
+        solve(source.ctypes.data,source.strides[0],tile_type(x,y,width,height),
+              dimensions(canvas_width,canvas_height),coefficients(*affine),out_width,out_height,result)
         return result
 
     return sample

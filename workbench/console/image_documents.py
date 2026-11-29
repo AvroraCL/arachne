@@ -1760,14 +1760,21 @@ def clipboard_png(pixels, region, color_space, assets=None):
     return png_bytes(cropped, color_space)
 
 
+def selection_tile(surface, shape):
+    size = surface.uv_shape[0]
+    rect = shape['rect']
+    _,y1,x0,_ = surface._selection_bounds(rect,shape)
+    tile = surface._feathered_selection(rect,shape) if shape.get('feather') else surface._selection_bytes(rect,shape)
+    return tile[::-1],(x0,size-y1)
+
+
 def selection_pixels(surface, shape):
     size = surface.uv_shape[0]
     pixels = np.zeros((size,size), dtype=np.uint8)
     if shape is not None:
-        rect = shape['rect']
-        y0,y1,x0,x1 = surface._selection_bounds(rect,shape)
-        tile = surface._feathered_selection(rect,shape) if shape.get('feather') else surface._selection_bytes(rect,shape)
-        pixels[size-y1:size-y0,x0:x1] = tile[::-1]
+        tile,(x,y) = selection_tile(surface,shape)
+        height,width = tile.shape
+        pixels[y:y+height,x:x+width] = tile
     return pixels
 
 
@@ -1998,6 +2005,25 @@ def clear_outside_frame(pixels,document):
     return pixels
 
 
+def reshape_selection(surface,shape,spec):
+    size = surface.uv_shape[0]
+    if shape is None:
+        return np.zeros((size,size),dtype=np.uint8)
+    sx,sy = spec['scale']
+    cx,cy = (n*size for n in spec['pivot'])
+    dx,dy = (n*size for n in spec['offset'])
+    angle = np.radians(spec['angle'])
+    c,s = np.cos(angle),np.sin(angle)
+    a,b,d,e = c/sx,s/sx,-s/sy,c/sy
+    inverse = (a,b,cx-a*(cx+dx)-b*(cy+dy),d,e,cy-d*(cx+dx)-e*(cy+dy))
+    sample = affine_mask_kernel()
+    if sample is None:
+        pixels = Image.fromarray(selection_pixels(surface,shape))
+        return np.asarray(pixels.transform((size,size),Image.Transform.AFFINE,inverse,Image.Resampling.BILINEAR))
+    tile,origin = selection_tile(surface,shape)
+    return sample(tile,(size,size),inverse,origin=origin,canvas=(size,size))
+
+
 def image_selection_sample(document,assets,options,size):
     surface = ImageSurface(size,assets)
     source,operation = options['source'],options['operation']
@@ -2007,6 +2033,8 @@ def image_selection_sample(document,assets,options,size):
         pixels = path_selection(vertices,size,options.get('feather',0))
         if operation!='replace':
             pixels = combine_selection_pixels(selection_pixels(surface,previous),pixels,operation)
+    elif source=='refine' and operation=='reshape':
+        pixels = reshape_selection(surface,previous,options['transform'])
     elif source=='refine':
         pixels = selection_pixels(surface,previous)
         if operation=='invert':
@@ -2019,20 +2047,6 @@ def image_selection_sample(document,assets,options,size):
             edge = options['edge']
             rgba = edge_pixels(document,assets,size) if 'layerId' in edge else None
             pixels = refine_local_edge(pixels,edge,rgba)
-        elif operation=='reshape':
-            spec = options['transform']
-            sx,sy = spec['scale']
-            cx,cy = (n*size for n in spec['pivot'])
-            dx,dy = (n*size for n in spec['offset'])
-            angle = np.radians(spec['angle'])
-            c,s = np.cos(angle),np.sin(angle)
-            a,b,d,e = c/sx,s/sx,-s/sy,c/sy
-            matrix = (a,b,cx-a*(cx+dx)-b*(cy+dy),d,e,cy-d*(cx+dx)-e*(cy+dy))
-            sample = affine_mask_kernel()
-            if sample is None:
-                pixels = np.asarray(Image.fromarray(pixels).transform((size,size),Image.Transform.AFFINE,matrix,Image.Resampling.BILINEAR))
-            else:
-                pixels = sample(pixels,(size,size),matrix)
         elif operation in ('add','subtract','intersect'):
             sampled = selection_pixels(surface,options['candidate'])
             pixels = combine_selection_pixels(pixels,sampled,operation)

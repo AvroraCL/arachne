@@ -815,31 +815,38 @@ pub unsafe extern "C" fn arachne_sample_affine_v3(
     }
 }
 
-/// Sample a selection mask with the packaged Pillow wheel's bilinear rounding and
-/// pixel-center convention. The output retains top-to-bottom row order.
+/// Sample a tile of a selection mask in full-canvas coordinates. Missing
+/// source pixels are transparent and the canvas edges retain Pillow clamping.
 ///
 /// # Safety
-/// The source and disjoint output hold the specified pixel counts. All
-/// dimensions are positive and transformed coordinates are finite.
+/// Starting at source, each of tile_height rows at the signed byte stride
+/// contains tile_width bytes. The tile fits inside the source canvas. The
+/// disjoint output holds out_width * out_height bytes. Both canvases have
+/// positive dimensions and transformed coordinates are finite.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_sample_affine_mask_v2(
+pub unsafe extern "C" fn arachne_sample_affine_mask_v3(
     source: *const u8,
-    width: usize,
-    height: usize,
+    stride: isize,
+    tile: &[usize; 4],
+    canvas: &[usize; 2],
     coefficients: *const [f64; 6],
     out_width: usize,
     out_height: usize,
     output: *mut MaybeUninit<u8>,
 ) {
-    let (source, [a, b, c, d, e, f], output) = unsafe {
-        (
-            from_raw_parts(source, width * height),
-            *coefficients,
-            from_raw_parts_mut(output, out_width * out_height),
-        )
-    };
-    let [top, bottom, left, right] = alpha_bounds_from_rows(source.chunks_exact(width), width, height, 1);
+    let [tile_x, tile_y, tile_width, tile_height] = *tile;
+    let [width, height] = *canvas;
+    let [a, b, c, d, e, f] = unsafe { *coefficients };
+    let output = unsafe { from_raw_parts_mut(output, out_width * out_height) };
     output.fill(MaybeUninit::new(0));
+    if tile_width == 0 || tile_height == 0 {
+        return;
+    }
+    let tile_row = |y: usize| unsafe {
+        from_raw_parts(source.offset(y as isize * stride), tile_width)
+    };
+    let rows = (0..tile_height).map(tile_row);
+    let [top, bottom, left, right] = alpha_bounds_from_rows(rows, tile_width, tile_height, 1);
     if bottom == 0 {
         return;
     }
@@ -847,8 +854,21 @@ pub unsafe extern "C" fn arachne_sample_affine_mask_v2(
     let footprint = |start: usize, end: usize, size: usize| {
         (start as f64 - 0.5).max(0.0)..(end as f64 + 0.5).min(size as f64)
     };
-    let (x_span, y_span) = (footprint(left, right, width), footprint(top, bottom, height));
+    let x_span = footprint(tile_x + left, tile_x + right, width);
+    let y_span = footprint(tile_y + top, tile_y + bottom, height);
     let lerp = |first: f64, second: f64, fraction: f64| affine_multiply_add(second - first, fraction, first);
+    let full_canvas = tile_width == width && tile_height == height;
+    let source_row = |y: usize| {
+        if full_canvas {
+            return tile_row(y);
+        }
+        let local = y.wrapping_sub(tile_y);
+        if local < tile_height { tile_row(local) } else { &[] }
+    };
+    let sample_row = |row: &[u8], x: usize| {
+        let value = if full_canvas { row[x] } else { row.get(x.wrapping_sub(tile_x)).copied().unwrap_or(0) };
+        f64::from(value)
+    };
     for (row, destination) in output.chunks_exact_mut(out_width).enumerate() {
         let y = row as f64 + 0.5;
         let u = |x: usize| affine_multiply_add(a, x as f64 + 0.5, b * y) + c;
@@ -863,8 +883,9 @@ pub unsafe extern "C" fn arachne_sample_affine_mask_v2(
         for (x, pixel) in (start..end).zip(span) {
             let (left, right, dx) = affine_axis(u(x), width);
             let (top, bottom, dy) = affine_axis(v(x), height);
-            let upper = lerp(f64::from(source[top * width + left]), f64::from(source[top * width + right]), dx);
-            let lower = lerp(f64::from(source[bottom * width + left]), f64::from(source[bottom * width + right]), dx);
+            let (top, bottom) = (source_row(top), source_row(bottom));
+            let upper = lerp(sample_row(top, left), sample_row(top, right), dx);
+            let lower = lerp(sample_row(bottom, left), sample_row(bottom, right), dx);
             pixel.write(lerp(upper, lower, dy) as u8);
         }
     }
