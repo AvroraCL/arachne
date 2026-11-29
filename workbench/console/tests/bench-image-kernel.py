@@ -220,9 +220,12 @@ if action=='compare':
         kernel_name='image_filters.alpha_bounds_kernel'
         kernel=alpha_bounds_kernel
     elif mode=='stroke-full':
-        from paint_kernel import apply_paint_channel_kernel
-        kernel_name='paint_surface.apply_paint_channel_kernel'
-        kernel=apply_paint_channel_kernel
+        from paint_kernel import paint_replay_kernel
+        from paint_surface import Surface
+        from tests.paint_replay_reference import replay_reference
+        kernel_name='paint_surface.Surface._paint_strokes'
+        kernel=paint_replay_kernel
+        production_replay=Surface._paint_strokes
     elif mode=='paint-transform':
         from paint_kernel import paint_selection_sampling_kernel
         kernel_name='paint_surface.paint_selection_sampling_kernel'
@@ -242,7 +245,10 @@ if action=='compare':
     digest=None
     for backend in ('numpy','rust','rust','numpy')*3:
         measured=job
-        with patch(kernel_name,side_effect=kernel if backend=='rust' else lambda:None):
+        implementation = (patch(kernel_name,new=production_replay if backend=='rust' else replay_reference)
+                          if mode=='stroke-full' else
+                          patch(kernel_name,side_effect=kernel if backend=='rust' else lambda:None))
+        with implementation:
             if mode=='warp' and backend=='numpy':
                 measured=lambda:reference(xs,ys)
             start=time.perf_counter()

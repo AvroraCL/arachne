@@ -1,12 +1,11 @@
 """Surface operations on the registered mesh and original UV samples."""
-from paint_channels import RGB, DEFAULTS, channel_value
 import math
 from collections import OrderedDict
 from functools import lru_cache
 
 import numpy as np
 from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, byte_mask_blur_kernel, material_mesh_kernel, paint_face_components_kernel,
-                          paint_face_pick_kernel, paint_region_kernel, paint_selection_sampling_kernel,
+                          paint_face_pick_kernel, paint_region_kernel, paint_replay_kernel, paint_selection_sampling_kernel,
                           paint_transform_writeback_kernel, pixel_lower_bounds_kernel, pixel_union_kernel, spatial_projector_kernel,
                           projector_visibility_kernel, read_registration_cache, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
                           spatial_stamp_falloff_kernels, spatial_stamp_index_kernel, stroke_block_kernel, uv_brush_samples_kernel,
@@ -15,7 +14,8 @@ from PIL import Image, ImageFilter
 
 
 def paint_pixel_indices(affected, ids):
-    if (affected.dtype==ids.dtype==np.int32 and affected.flags.carray and ids.flags.carray and
+    if (affected.dtype==ids.dtype==np.int32 and
+            all(a.flags.c_contiguous and a.flags.aligned for a in (affected,ids)) and
             (native := pixel_lower_bounds_kernel()) is not None):
         return native(affected,ids)
     return np.searchsorted(affected,ids)
@@ -25,7 +25,7 @@ def unique_paint_pixels(parts, pixels):
     # Those arrays come from this atlas. A dense bitmap is worthwhile for
     # large batches, while short brush strokes avoid scanning the full atlas.
     if (sum(map(len,parts))*32>=pixels and
-            all(part.dtype==np.int32 and part.flags.carray for part in parts) and
+            all(part.dtype==np.int32 and part.flags.c_contiguous and part.flags.aligned for part in parts) and
             (native := pixel_union_kernel()) is not None):
         return native(parts,pixels)
     return np.unique(np.concatenate(parts))
@@ -756,45 +756,12 @@ class Surface:
         return combined, expanded
 
     def _paint_strokes(self, samples, channels, color, affected, paint):
-        # Each channel has its own stroke opacity and premultiplied value.
         if not samples:
             return affected,paint
-        expanding = [ids for stroke,ids,_ in samples if not stroke.get('preserveAlpha')]
-        if expanding:
-            combined = unique_paint_pixels([affected,*expanding],len(self.allowed))
-            affected,paint = self._reindex_paint(affected,paint,combined)
-        apply = apply_paint_channel_kernel()
-        for stroke, ids, opacity in samples:
-            if not len(ids) or not len(affected):
-                continue
-            if stroke.get('preserveAlpha'):
-                lookup = np.minimum(len(affected)-1, paint_pixel_indices(affected,ids))
-                found = affected[lookup] == ids
-                ids, opacity = lookup[found], opacity[found]
-            else:
-                ids = paint_pixel_indices(affected,ids)
-            for name, enabled in stroke['channels'].items():
-                if not enabled or name not in channels:
-                    continue
-                count = 3 if name in RGB else 1
-                if name not in paint:
-                    paint[name] = (np.zeros(len(affected),dtype=np.float32),
-                                   np.zeros((len(affected),count),dtype=np.float32))
-                alpha, premult = paint[name]
-                lock_alpha = bool(stroke.get('preserveAlpha'))
-                erase = not lock_alpha and stroke['erase']
-                value = None if erase else channel_value(name,stroke['values'].get(name,DEFAULTS[name]),color)
-                if apply is not None and apply(alpha,premult,ids,opacity,value,erase,lock_alpha):
-                    continue
-                if lock_alpha:
-                    premult[ids] = premult[ids]*(1-opacity[:,None])+alpha[ids,None]*opacity[:,None]*value
-                    continue
-                premult[ids] *= 1-opacity[:,None]
-                alpha[ids] *= 1-opacity
-                if not erase:
-                    premult[ids] += opacity[:,None]*value
-                    alpha[ids] += opacity
-        return affected,paint
+        replay = paint_replay_kernel()
+        if replay is None:
+            raise RuntimeError('笔触重放需要新版 Rust 内核，请重新构建工作台')
+        return replay(samples,channels,color,affected,paint,len(self.allowed))
 
     def _texel_uv(self, ids):
         height,width = self.uv_shape

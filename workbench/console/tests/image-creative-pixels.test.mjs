@@ -2494,10 +2494,11 @@ test('native pixel union and lookup preserve sorted IDs and full 4K stroke repla
 from unittest.mock import patch
 import numpy as np
 from image_documents import composite_document
-from paint_kernel import apply_paint_channel_kernel,pixel_lower_bounds_kernel,pixel_union_kernel
-from paint_surface import paint_pixel_indices,unique_paint_pixels
+from paint_kernel import paint_replay_kernel,pixel_lower_bounds_kernel,pixel_union_kernel
+from paint_surface import Surface,paint_pixel_indices,unique_paint_pixels
+from tests.paint_replay_reference import replay_reference
 
-if not all(k() for k in (pixel_lower_bounds_kernel,pixel_union_kernel,apply_paint_channel_kernel)):
+if not all(k() for k in (pixel_lower_bounds_kernel,pixel_union_kernel,paint_replay_kernel)):
     print('unbuilt')
     raise SystemExit(0)
 
@@ -2509,6 +2510,42 @@ for size in (0,1,3,128,22311):
 parts=[rng.integers(0,4096*4096,170000,dtype=np.int32) for _ in range(4)]
 parts.append(parts[0])
 np.testing.assert_array_equal(unique_paint_pixels(parts,4096*4096),np.unique(np.concatenate(parts)))
+
+surface=object.__new__(Surface)
+surface.allowed=np.ones(16384,bool)
+target=np.array([3,19,32,97,104],np.int32)
+base={'color':(rng.random(len(target),dtype=np.float32),
+               rng.random((len(target),3),dtype=np.float32))}
+def clone(paint):
+    return {name:(alpha.copy(),values.copy()) for name,(alpha,values) in paint.items()}
+def ink(text):
+    return np.float64(list(bytes.fromhex(text[1:])))/255
+
+def sample(ids,dtype,*,lock=False,erase=False,enabled=None):
+    options=dict(values=dict(color='#619634',normal='#8ae2ff',roughness=.41273,metallic=.1),
+                 channels=enabled or dict(color=True,normal=True,roughness=True,metallic=False),
+                 preserveAlpha=lock,erase=erase)
+    # Exercise reversed or non-contiguous weights and IDs on the FFI boundary.
+    return options,ids,rng.random(len(ids)*2).astype(dtype)[::-2]
+
+ids=rng.permutation(np.arange(2048,dtype=np.int32))
+batch=[sample(target[::-1],np.float64,lock=True,erase=True),
+       sample(ids[::2],np.float32),sample(ids[1::2],np.float64),
+       sample(target,np.float32,erase=True),sample(np.arange(15500,15507,dtype=np.int32),np.float64,lock=True)]
+channels=dict(color=True,normal=True,roughness=True)
+expected=replay_reference(surface,batch,channels,ink,target,clone(base))
+actual=surface._paint_strokes(batch,channels,ink,target,clone(base))
+assert not actual[0].flags.writeable
+np.testing.assert_array_equal(actual[0],expected[0])
+assert list(actual[1])==list(expected[1])
+for name in actual[1]:
+    for a,b in zip(actual[1][name],expected[1][name]):
+        np.testing.assert_array_equal(a,b)
+held=actual[0]
+next_ids,next_paint=surface._paint_strokes(batch[:1],channels,ink,*actual)
+assert next_ids is held and next_paint is actual[1]
+assert np.all(next_ids<2048),'Lock Alpha must not expand the painted area'
+
 cases=[
     dict(uv=True,rect=[.1,.1,.8,.7],color='#734a29',opacity=.91,erase=False),
     dict(uv=True,rect=[.25,.11,.9,.9],color='#843ca7',opacity=.35,erase=False),
@@ -2524,6 +2561,7 @@ doc=dict(colorSpace='srgb',layers=[dict(id='work',kind='pixel',visible=True,opac
 with (patch('paint_surface.pixel_lower_bounds_kernel',return_value=None),
       patch('paint_surface.pixel_union_kernel',return_value=None),
       patch('paint_surface.apply_paint_channel_kernel',return_value=None),
+      patch.object(Surface,'_paint_strokes',replay_reference),
       patch('paint_surface.paint_transform_writeback_kernel',return_value=None),
       patch('paint_surface.paint_selection_sampling_kernel',return_value=None)):
     expected=composite_document(doc,{})

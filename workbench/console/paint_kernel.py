@@ -4195,6 +4195,103 @@ def spatial_coverage_kernel():
 
 
 @lru_cache(maxsize=1)
+def paint_replay_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_int32, c_size_t, c_uint8, c_void_p
+    from paint_channels import CHANNELS, DEFAULTS, RGB, channel_value
+    import numpy as np
+
+    library = native_paint_library()
+    prepare = getattr(library,'arachne_plan_paint_replay_v1',None)
+    if prepare is None:
+        return None
+    apply = library.arachne_apply_paint_replay_v1
+    release = library.arachne_free_paint_replay_v1
+    release.argtypes,release.restype = [c_void_p],None
+
+    class Ink(Structure):
+        _fields_ = [('values',c_double*3),('wide',c_bool)]
+
+    class Stroke(Structure):
+        _fields_ = [('ids',c_void_p),('coverage',c_void_p),('count',c_size_t),('ink',Ink*len(CHANNELS)),
+                    ('active',c_uint8),('wide_coverage',c_bool),('erase',c_bool),('preserve_alpha',c_bool)]
+
+    class View(Structure):
+        _fields_ = [('expanded',c_void_p),('count',c_size_t),('active',c_uint8)]
+
+    class Channel(Structure):
+        _fields_ = [('alpha',c_void_p),('values',c_void_p)]
+
+    prepare.argtypes = [c_void_p,c_size_t,c_size_t,POINTER(Stroke),c_size_t,POINTER(View)]
+    prepare.restype = c_void_p
+    apply.argtypes = [c_void_p,c_void_p,c_size_t,POINTER(Channel),POINTER(Channel),POINTER(Stroke),c_size_t]
+    apply.restype = None
+    channel_index = {name:index for index,name in enumerate(CHANNELS)}
+
+    def replay(samples,channels,color,affected,paint,atlas):
+        initial = np.require(affected,np.int32,('C','A'))
+        inputs = (Stroke*len(samples))()
+        arrays = []
+        names = dict.fromkeys(paint)
+        for entry,(stroke,ids,opacity) in zip(inputs,samples):
+            if not len(ids):
+                continue
+            if opacity.dtype not in (np.float32,np.float64) or opacity.shape!=ids.shape:
+                raise ValueError('笔触覆盖率的格式无效')
+            ids = np.require(ids,np.int32,('C','A'))
+            opacity = np.require(opacity,requirements=('C','A'))
+            arrays.extend((ids,opacity))
+            entry.ids,entry.coverage,entry.count = ids.ctypes.data,opacity.ctypes.data,len(ids)
+            entry.wide_coverage = opacity.itemsize==8
+            entry.preserve_alpha = bool(stroke.get('preserveAlpha'))
+            entry.erase = not entry.preserve_alpha and stroke['erase']
+            for name,enabled in stroke['channels'].items():
+                if not enabled or name not in channels:
+                    continue
+                names[name] = None
+                index = channel_index[name]
+                entry.active |= 1<<index
+                if not entry.erase:
+                    value = channel_value(name,stroke['values'].get(name,DEFAULTS[name]),color)
+                    components = np.atleast_1d(value)
+                    entry.ink[index] = Ink((c_double*3)(*components),
+                                           isinstance(value,np.ndarray) and value.dtype==np.float64)
+
+        view = View()
+        handle = prepare(initial.ctypes.data,len(initial),atlas,inputs,len(inputs),byref(view))
+        if handle is None:
+            raise ValueError('笔触像素索引超出画布')
+        backing = _RegisteredBuffers(handle,release)
+        expanded = _registered_array(view.expanded,c_int32,(view.count,),backing)
+        before,out = (Channel*len(CHANNELS))(),(Channel*len(CHANNELS))()
+        result = {} if expanded is not None else paint
+        for name in names:
+            index = channel_index[name]
+            previous = paint.get(name)
+            if previous is None and not view.active & (1<<index):
+                continue
+            components = 3 if name in RGB else 1
+            if previous is not None:
+                alpha,values = previous
+                if (alpha.shape!=(len(initial),) or values.shape!=(len(initial),components)
+                        or alpha.dtype!=np.float32 or values.dtype!=np.float32):
+                    raise ValueError('已有涂装和笔触像素索引不匹配')
+                requirements = ('C','A','W') if expanded is None else ('C','A')
+                previous = tuple(np.require(array,requirements=requirements) for array in previous)
+                arrays.extend(previous)
+                before[index] = Channel(*(a.ctypes.data for a in previous))
+            if expanded is not None or previous is None:
+                result[name] = (np.zeros(view.count,np.float32),
+                                np.zeros((view.count,components),np.float32))
+            else:
+                result[name] = previous
+            out[index] = Channel(*(a.ctypes.data for a in result[name]))
+        apply(handle,initial.ctypes.data,len(initial),before,out,inputs,len(inputs))
+        return (affected if expanded is None else expanded),result
+
+    return replay
+
+
+@lru_cache(maxsize=1)
 def apply_paint_channel_kernel():
     from ctypes import c_bool, c_size_t
     import numpy as np
@@ -4482,7 +4579,7 @@ def require_native_paint():
         registration_cache_writer, registration_cache_reader, registration_surface_kernel,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
         registered_fill_frames_kernel, fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
-        apply_paint_channel_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
+        apply_paint_channel_kernel, paint_replay_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel,
         uv_selection_raster_kernel, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
         alpha_bounds_kernel, sparse_mask_kernels,

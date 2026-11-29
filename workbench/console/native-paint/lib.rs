@@ -229,6 +229,7 @@ mod morphology;
 mod obj_import;
 mod obj_material;
 pub use obj_import::import_obj;
+mod paint_batch;
 mod paint_channel;
 mod paint_replay;
 mod paint_sample;

@@ -59,6 +59,28 @@ pub struct PixelBatch {
     len: usize,
 }
 
+pub(crate) fn mark_union_pixel(bitmap: &mut [u64], id: usize) -> bool {
+    let mask = 1_u64 << (id % 64);
+    let word = &mut bitmap[id / 64];
+    let added = *word & mask == 0;
+    *word |= mask;
+    added
+}
+
+pub(crate) fn union_pixels(bitmap: &[u64]) -> impl Iterator<Item = i32> + '_ {
+    bitmap.iter().enumerate().flat_map(|(index, &word)| {
+        let mut remaining = word;
+        std::iter::from_fn(move || {
+            if remaining == 0 {
+                return None;
+            }
+            let id = index * 64 + remaining.trailing_zeros() as usize;
+            remaining &= remaining - 1;
+            Some(id as i32)
+        })
+    })
+}
+
 /// Fill a bitmap and return the number of distinct pixel IDs.
 ///
 /// # Safety
@@ -80,11 +102,7 @@ pub unsafe extern "C" fn arachne_mark_pixel_union_v1(
     for batch in batches {
         let ids = unsafe { from_raw_parts(batch.ids, batch.len) };
         for &id in ids {
-            let id = id as usize;
-            let mask = 1_u64 << (id % 64);
-            let word = &mut bitmap[id / 64];
-            count += (*word & mask == 0) as usize;
-            *word |= mask;
+            count += usize::from(mark_union_pixel(bitmap, id as usize));
         }
     }
     count
@@ -106,12 +124,7 @@ pub unsafe extern "C" fn arachne_read_pixel_union_v1(
     let (bitmap, output) = unsafe {
         (from_raw_parts(bitmap, word_count), from_raw_parts_mut(output, output_len))
     };
-    let mut next = output.iter_mut();
-    for (index, &word) in bitmap.iter().enumerate() {
-        let mut remaining = word;
-        while remaining != 0 {
-            *next.next().unwrap() = (index * 64 + remaining.trailing_zeros() as usize) as i32;
-            remaining &= remaining - 1;
-        }
+    for (destination, id) in output.iter_mut().zip(union_pixels(bitmap)) {
+        *destination = id;
     }
 }

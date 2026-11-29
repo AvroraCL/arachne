@@ -1,0 +1,329 @@
+//! Replay an ordered batch on the sorted sparse PBR paint tile.
+
+use crate::pixel_index::{lower_bound, mark_union_pixel, union_pixels};
+use std::ffi::c_void;
+use std::ptr::null_mut;
+use std::slice::{from_raw_parts, from_raw_parts_mut};
+
+const CHANNELS: usize = 8;
+const COMPONENTS: [usize; CHANNELS] = [3, 1, 1, 3, 1, 3, 1, 1];
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Ink {
+    values: [f64; 3],
+    wide: bool,
+}
+
+#[repr(C)]
+pub struct Stroke {
+    ids: *const i32,
+    coverage: *const c_void,
+    count: usize,
+    ink: [Ink; CHANNELS],
+    active: u8,
+    wide_coverage: bool,
+    erase: bool,
+    preserve_alpha: bool,
+}
+
+impl Stroke {
+    unsafe fn ids(&self) -> &[i32] {
+        unsafe { from_raw_parts(self.ids, self.count) }
+    }
+}
+
+pub struct ReplayPlan {
+    expanded: Option<Vec<i32>>,
+    active: u8,
+}
+
+#[repr(C)]
+pub struct ReplayView {
+    expanded: *const i32,
+    count: usize,
+    active: u8,
+}
+
+fn union<'a>(
+    atlas: usize,
+    initial: &'a [i32],
+    additions: &[&'a [i32]],
+) -> Option<Option<Vec<i32>>> {
+    let all = || {
+        std::iter::once(initial)
+            .chain(additions.iter().copied())
+            .flatten()
+            .copied()
+    };
+    let rows = initial.len() + additions.iter().map(|ids| ids.len()).sum::<usize>();
+    if additions.is_empty() {
+        return Some(None);
+    }
+    if rows >= atlas.div_ceil(32) {
+        let mut words = vec![0_u64; atlas.div_ceil(64)];
+        let mut count = 0;
+        for id in all() {
+            let index = id as usize;
+            if index >= atlas {
+                return None;
+            }
+            count += usize::from(mark_union_pixel(&mut words, index));
+        }
+        if count == initial.len() {
+            return Some(None);
+        }
+        let mut ids = Vec::with_capacity(count);
+        ids.extend(union_pixels(&words));
+        Some(Some(ids))
+    } else {
+        let mut ids: Vec<_> = all().collect();
+        if ids.iter().any(|&id| id as usize >= atlas) {
+            return None;
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        Some((ids.len() != initial.len()).then_some(ids))
+    }
+}
+
+/// Identify the channels needed by the batch and prepare a new destination
+/// table only when pixels must be added to the sparse paint.
+/// # Safety
+/// The sorted unique initial IDs, stroke descriptors and their ID arrays
+/// are readable for the declared counts. The view is writable.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_plan_paint_replay_v1(
+    initial: *const i32,
+    count: usize,
+    atlas: usize,
+    strokes: *const Stroke,
+    stroke_count: usize,
+    view: &mut ReplayView,
+) -> *mut ReplayPlan {
+    let (initial, strokes) = unsafe {
+        (
+            from_raw_parts(initial, count),
+            from_raw_parts(strokes, stroke_count),
+        )
+    };
+    let additions = strokes
+        .iter()
+        .filter(|s| !s.preserve_alpha && s.count != 0)
+        .map(|s| unsafe { s.ids() })
+        .collect::<Vec<_>>();
+    let Some(expanded) = union(atlas, initial, &additions) else {
+        return null_mut();
+    };
+    let rows = expanded.as_ref().map_or(count, Vec::len);
+    let active = if rows == 0 {
+        0
+    } else {
+        strokes
+            .iter()
+            .filter(|stroke| stroke.count != 0)
+            .fold(0, |mask, stroke| mask | stroke.active)
+    };
+    *view = ReplayView {
+        expanded: expanded
+            .as_ref()
+            .map_or(std::ptr::null(), |ids| ids.as_ptr()),
+        count: rows,
+        active,
+    };
+    Box::into_raw(Box::new(ReplayPlan { expanded, active }))
+}
+
+/// # Safety
+/// Release only a live handle returned by arachne_plan_paint_replay_v1.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_free_paint_replay_v1(plan: *mut ReplayPlan) {
+    drop(unsafe { Box::from_raw(plan) });
+}
+
+#[repr(C)]
+pub struct Channel {
+    alpha: *mut f32,
+    values: *mut f32,
+}
+
+struct ChannelView<'a> {
+    alpha: &'a mut [f32],
+    values: &'a mut [f32],
+    components: usize,
+}
+
+impl ChannelView<'_> {
+    fn apply32(&mut self, slot: usize, weight: f32, stroke: &Stroke, ink: Ink) {
+        let alpha = &mut self.alpha[slot];
+        let first = slot * self.components;
+        let pixels = &mut self.values[first..first + self.components];
+        let remaining = 1.0 - weight;
+        if stroke.preserve_alpha {
+            let amount = *alpha * weight;
+            for (pixel, component) in pixels.iter_mut().zip(ink.values) {
+                let kept = *pixel * remaining;
+                *pixel = if ink.wide {
+                    (f64::from(kept) + f64::from(amount) * component) as f32
+                } else {
+                    kept + amount * component as f32
+                };
+            }
+        } else {
+            for (pixel, component) in pixels.iter_mut().zip(ink.values) {
+                let kept = *pixel * remaining;
+                *pixel = if stroke.erase {
+                    kept
+                } else if ink.wide {
+                    (f64::from(kept) + f64::from(weight) * component) as f32
+                } else {
+                    kept + weight * component as f32
+                };
+            }
+            *alpha *= remaining;
+            if !stroke.erase {
+                *alpha += weight;
+            }
+        }
+    }
+
+    fn apply64(&mut self, slot: usize, weight: f64, stroke: &Stroke, ink: Ink) {
+        let alpha = &mut self.alpha[slot];
+        let first = slot * self.components;
+        let pixels = &mut self.values[first..first + self.components];
+        let remaining = 1.0 - weight;
+        if stroke.preserve_alpha {
+            let amount = f64::from(*alpha) * weight;
+            for (pixel, component) in pixels.iter_mut().zip(ink.values) {
+                *pixel = (f64::from(*pixel) * remaining + amount * component) as f32;
+            }
+        } else {
+            // The multiply assignment rounded before the separate source-over add.
+            for (pixel, component) in pixels.iter_mut().zip(ink.values) {
+                let kept = (f64::from(*pixel) * remaining) as f32;
+                *pixel = if stroke.erase {
+                    kept
+                } else {
+                    (f64::from(kept) + weight * component) as f32
+                };
+            }
+            *alpha = (f64::from(*alpha) * remaining) as f32;
+            if !stroke.erase {
+                *alpha = (f64::from(*alpha) + weight) as f32;
+            }
+        }
+    }
+}
+
+fn apply_weights<T: Copy>(
+    ids: &[i32],
+    table: &[i32],
+    weights: &[T],
+    mut apply: impl FnMut(usize, T),
+) {
+    if ids == table {
+        for (slot, &weight) in weights.iter().enumerate() {
+            apply(slot, weight);
+        }
+        return;
+    }
+    let mut slot = 0;
+    for (&id, &weight) in ids.iter().zip(weights) {
+        slot = lower_bound(table, id, slot);
+        if table.get(slot) == Some(&id) {
+            apply(slot, weight);
+        }
+    }
+}
+
+/// Reindex existing paint when the union grows and apply each ordered stroke.
+/// # Safety
+/// The plan and stroke descriptors are the same inputs used to prepare the
+/// batch. For each present channel, output contains one alpha and the
+/// appropriate one or three initialized premultiplied components per row.
+/// When expanding, initial buffers cover the initial IDs and do not overlap
+/// output. Output channels are mutually disjoint. Within a stroke IDs are
+/// distinct, with one aligned weight each, in either f32 or f64 precision.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_apply_paint_replay_v1(
+    plan: &ReplayPlan,
+    initial: *const i32,
+    initial_count: usize,
+    before: &[Channel; CHANNELS],
+    outputs: &[Channel; CHANNELS],
+    strokes: *const Stroke,
+    stroke_count: usize,
+) {
+    let (initial, strokes) = unsafe {
+        (
+            from_raw_parts(initial, initial_count),
+            from_raw_parts(strokes, stroke_count),
+        )
+    };
+    let table = plan.expanded.as_deref().unwrap_or(initial);
+    let rows = table.len();
+    let mut channels: [Option<ChannelView>; CHANNELS] = std::array::from_fn(|i| {
+        let channel = &outputs[i];
+        if channel.alpha.is_null() {
+            return None;
+        }
+        let components = COMPONENTS[i];
+        Some(unsafe {
+            ChannelView {
+                alpha: from_raw_parts_mut(channel.alpha, rows),
+                values: from_raw_parts_mut(channel.values, rows * components),
+                components,
+            }
+        })
+    });
+    if plan.expanded.is_some() {
+        let mut kept: Vec<_> = channels
+            .iter_mut()
+            .zip(before)
+            .filter_map(|(output, previous)| {
+                let output = output.as_mut().filter(|_| !previous.alpha.is_null())?;
+                let alpha = unsafe { from_raw_parts(previous.alpha, initial_count) };
+                let pixels =
+                    unsafe { from_raw_parts(previous.values, initial_count * output.components) };
+                Some((output, alpha, pixels))
+            })
+            .collect();
+        let mut target = 0;
+        for (src, &id) in initial.iter().enumerate() {
+            target = lower_bound(table, id, target);
+            for (out, alpha, pixels) in &mut kept {
+                let n = out.components;
+                out.alpha[target] = alpha[src];
+                out.values[target * n..(target + 1) * n]
+                    .copy_from_slice(&pixels[src * n..(src + 1) * n]);
+            }
+        }
+    }
+    for stroke in strokes {
+        if stroke.active & plan.active == 0 || stroke.count == 0 {
+            continue;
+        }
+        let ids = unsafe { stroke.ids() };
+        let indices: Vec<_> = (0..CHANNELS)
+            .filter(|&i| stroke.active & (1 << i) != 0)
+            .collect();
+        macro_rules! apply {
+            ($weight:ty, $method:ident) => {{
+                let weights =
+                    unsafe { from_raw_parts(stroke.coverage.cast::<$weight>(), stroke.count) };
+                apply_weights(ids, table, weights, |slot, weight| {
+                    for &i in &indices {
+                        if let Some(channel) = &mut channels[i] {
+                            channel.$method(slot, weight, stroke, stroke.ink[i]);
+                        }
+                    }
+                })
+            }};
+        }
+        if stroke.wide_coverage {
+            apply!(f64, apply64);
+        } else {
+            apply!(f32, apply32);
+        }
+    }
+}
