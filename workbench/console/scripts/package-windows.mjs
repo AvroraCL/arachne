@@ -138,7 +138,7 @@ try{
   const native=path.join(root,'release-support/windows'),app=path.join(resources,'app');
   await copy(path.join(native,'app.json'),path.join(app,'package.json'));
   for(const name of ['main.mjs','preload.cjs','window-state.mjs','download-target.mjs','close-check.mjs'])await copy(path.join(native,name),path.join(app,name));
-  run(python,['-c','from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.argv[2], format="ICO")',
+  run(hostTool,['release-ico',
     path.join(root,'public/arachne-icon.png'),path.join(app,'arachne.ico')]);
   const mcp=await fs.readFile(path.join(native,'ArachneMCP.cmd'),'utf8');
   await fs.writeFile(path.join(bundle,'ArachneMCP.cmd'),mcp.replace(/\r?\n/g,'\r\n'));

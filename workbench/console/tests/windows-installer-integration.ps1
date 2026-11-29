@@ -39,6 +39,22 @@ public static class ShortcutPath {
         } finally { Marshal.FinalReleaseComObject(instance); }
     }
 }
+
+public static class ShellIcon {
+    private const uint IMAGE_ICON = 1;
+    private const uint LR_LOADFROMFILE = 0x10;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr LoadImage(IntPtr module, string path, uint type, int width, int height, uint flags);
+    [DllImport("user32.dll")]
+    private static extern bool DestroyIcon(IntPtr icon);
+
+    public static void Verify(string path, int size) {
+        var icon = LoadImage(IntPtr.Zero, path, IMAGE_ICON, size, size, LR_LOADFROMFILE);
+        if (icon == IntPtr.Zero) throw new InvalidOperationException("Cannot load installed " + size + "px icon");
+        DestroyIcon(icon);
+    }
+}
 '@
 
 function Install-Arachne {
@@ -67,6 +83,12 @@ try {
     Write-Host 'PASS installer, Chinese install location, executable hash and Start menu shortcut'
 
     $resources = Join-Path $app 'resources'
+    $icon = Join-Path $resources 'app\arachne.ico'
+    if ((Get-ItemProperty -LiteralPath $uninstallKey).DisplayIcon -ne $icon) {
+        throw 'The Windows uninstall entry points to a different icon'
+    }
+    foreach ($size in 16,24,32,48,64,128,256) { [ShellIcon]::Verify($icon, $size) }
+    Write-Host 'PASS Windows loaded the installed ICO at all seven sizes'
     $env:ARACHNE_PYTHON = Join-Path $resources 'runtime\python\python.exe'
     $env:ARACHNE_PAINT_KERNEL = Join-Path $resources 'workspace\workbench\console\arachne_paint.dll'
     try {

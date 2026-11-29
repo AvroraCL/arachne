@@ -10,6 +10,23 @@ const UNIT: i32 = 1 << BITS;
 const HALF: i32 = UNIT / 2;
 type Pixel<const N: usize> = [u8; N];
 
+pub(crate) fn fit_square([width, height]: [usize; 2], side: usize) -> [usize; 2] {
+    if width <= side && height <= side {
+        return [width, height];
+    }
+    let aspect = width as f64 / height as f64;
+    let closest = |value: f64, error: &dyn Fn(f64) -> f64| {
+        let (lo, hi) = (value.floor(), value.ceil());
+        (if error(lo) <= error(hi) { lo } else { hi }).max(1.0) as usize
+    };
+    let bound = side as f64;
+    if width <= height {
+        [closest(bound * aspect, &|w| (aspect - w / bound).abs()), side]
+    } else {
+        [side, closest(bound / aspect, &|h| if h == 0.0 { 0.0 } else { (aspect - bound / h).abs() })]
+    }
+}
+
 pub(crate) struct Window<T> {
     pub(crate) start: usize,
     pub(crate) weights: Vec<T>,

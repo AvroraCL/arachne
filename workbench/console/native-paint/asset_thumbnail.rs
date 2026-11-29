@@ -1,6 +1,6 @@
 //! Decode immutable project PNG assets into small, aspect-correct previews.
 
-use crate::bicubic_resize::{lanczos_rgba, premultiply, unpremultiply, windows, Kernel, Window};
+use crate::bicubic_resize::{fit_square, lanczos_rgba, premultiply, unpremultiply, windows, Kernel, Window};
 use crate::document_png::{encode, open_raster, rgba8, RasterReader};
 use png::{BitDepth, ColorType, DecodingError, Info};
 use std::borrow::Cow;
@@ -9,23 +9,6 @@ use std::path::Path;
 
 const SIDE: usize = 128;
 type Pixel = [u8; 4];
-
-fn dimensions([width, height]: [usize; 2]) -> [usize; 2] {
-    if width <= SIDE && height <= SIDE {
-        return [width, height];
-    }
-    let aspect = width as f64 / height as f64;
-    let closest = |value: f64, error: &dyn Fn(f64) -> f64| {
-        let (lo, hi) = (value.floor(), value.ceil());
-        (if error(lo) <= error(hi) { lo } else { hi }).max(1.0) as usize
-    };
-    let side = SIDE as f64;
-    if width <= height {
-        [closest(side * aspect, &|w| (aspect - w / side).abs()), SIDE]
-    } else {
-        [SIDE, closest(side / aspect, &|h| if h == 0.0 { 0.0 } else { (aspect - side / h).abs() })]
-    }
-}
 
 fn rows(png: &mut RasterReader, height: usize, mut row: impl FnMut(usize, &[u8])) -> Result<(), DecodingError> {
     let missing = || Error::new(ErrorKind::UnexpectedEof, "素材 PNG 像素数据不完整");
@@ -173,7 +156,7 @@ pub fn asset_thumbnail(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error
         return Err("素材 PNG 尺寸无效".into());
     }
     let size = [info.width as usize, info.height as usize];
-    let target = dimensions(size);
+    let target = fit_square(size, SIDE);
     let key = rgb_key(info);
     let icc = info.icc_profile.as_deref().map(<[u8]>::to_vec);
     let gray = info.color_type == ColorType::Grayscale;
