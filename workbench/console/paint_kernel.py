@@ -1807,6 +1807,52 @@ def normal_atlas_kernel():
 
 
 @lru_cache(maxsize=1)
+def registration_topology_kernels():
+    from ctypes import c_bool, c_float, c_size_t, c_void_p
+    import numpy as np
+
+    library = native_paint_library()
+    weld = getattr(library, 'arachne_registration_edges_v1', None)
+    choose = getattr(library, 'arachne_choose_registration_views_v1', None)
+    if weld is None or choose is None:
+        return None
+    weld.argtypes = [c_void_p, c_void_p, c_void_p, c_void_p, c_void_p, c_size_t, c_void_p, c_void_p]
+    weld.restype = c_size_t
+    choose.argtypes = [c_void_p, c_void_p, c_size_t, c_size_t, c_void_p, c_size_t, c_bool, c_float, c_void_p]
+    choose.restype = c_bool
+
+    def adjacency(points, uv, normals, objects, labels):
+        count = len(points)
+        if (points.shape != (count, 3, 3) or uv.shape != (count, 3, 2) or normals.shape != (count, 3)
+                or objects.shape != (count,) or labels.shape != (count,)):
+            raise ValueError('原 UV 拓扑的三角面和材质尺寸不一致')
+        points, uv, normals = (np.require(array, np.float64, ('C', 'A')) for array in (points, uv, normals))
+        objects = np.require(objects, np.int32, ('C', 'A'))
+        materials = np.require(np.unique(labels, return_inverse=True)[1], np.int32, ('C', 'A'))
+        capacity = count * 3 // 2
+        pairs = np.empty((capacity, 2), np.int32)
+        seams = np.empty(capacity, np.uint8)
+        used = weld(points.ctypes.data, uv.ctypes.data, normals.ctypes.data, objects.ctypes.data,
+                    materials.ctypes.data, count, pairs.ctypes.data, seams.ctypes.data)
+        return pairs[:used], seams[:used]
+
+    def select_views(scores, candidates, edges, mode, margin):
+        if scores.ndim != 2 or candidates.shape != scores.shape or edges.shape[1:] != (2,):
+            raise ValueError('投影视图的候选和相邻面尺寸不一致')
+        scores = np.require(scores, np.float32, ('C', 'A'))
+        candidates = np.require(candidates, np.uint8, ('C', 'A'))
+        edges = np.require(edges, np.int32, ('C', 'A'))
+        count, view_count = scores.shape
+        choices = np.zeros(count, np.int16)
+        if not choose(scores.ctypes.data, candidates.ctypes.data, count, view_count,
+                      edges.ctypes.data, len(edges), mode == 'adjacency', margin, choices.ctypes.data):
+            raise ValueError('无法根据相邻面选择有效的投影视图')
+        return choices
+
+    return adjacency,select_views
+
+
+@lru_cache(maxsize=1)
 def registration_atlas_kernel():
     from ctypes import POINTER, Structure, byref, c_size_t, c_uint8, c_void_p
     import numpy as np
@@ -3923,7 +3969,8 @@ def require_native_paint():
         material_texel_uvs_kernel, material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel,
         material_uv_mapping_kernel,
         material_surface_kernel, projector_visibility_kernel, projector_sample_kernels, normal_atlas_kernel,
-        ambient_occlusion_kernel, mesh_atlases_kernel, mesh_mask_png_kernel, registration_atlas_kernel,
+        ambient_occlusion_kernel, mesh_atlases_kernel, mesh_mask_png_kernel,
+        registration_atlas_kernel, registration_topology_kernels,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,

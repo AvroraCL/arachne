@@ -166,6 +166,7 @@ mod path_selection;
 mod pixel_index;
 mod projector;
 mod registration_atlas;
+mod registration_topology;
 mod normal_projection;
 mod sampling;
 mod selection;

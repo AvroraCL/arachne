@@ -12,12 +12,11 @@ from model_glb import Model, checksum, normalize
 from glb_texture_maps import extract_texture_maps
 from native_worker_lock import cache_lock, watch_parent
 from paint_surface import projector_visibility
-from paint_kernel import registration_atlas_kernel
+from paint_kernel import registration_atlas_kernel, registration_topology_kernels
 
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'tools'))
 from guide_raster import raster
 from projection_scope import is_protected
-from view_select import choose
 
 
 def read(path):
@@ -171,32 +170,6 @@ def register(config):
     save(out/'registration.json',dict(cameras=cameras,settings=settings))
 
 
-def adjacency(points, uv, normals, objects, labels):
-    edges = {}
-    quantized = np.rint(points*100000).astype(np.int64)
-    for face,triangle in enumerate(quantized):
-        for a,b in ((0,1),(1,2),(2,0)):
-            left,right = tuple(triangle[a]),tuple(triangle[b])
-            if left == right:
-                continue
-            if left>right:
-                left,right,a,b = right,left,b,a
-            edges.setdefault((objects[face],left,right),[]).append((face,a,b))
-    neighbors = [[] for _ in points]
-    pairs,seams = [],[]
-    for group in edges.values():
-        if len(group)!=2:
-            continue
-        (a,al,ar),(b,bl,br) = group
-        if a==b or normals[a] @ normals[b]<0:
-            continue
-        pairs.append([a,b])
-        seams.append(labels[a]!=labels[b] or not np.allclose(uv[a,[al,ar]],uv[b,[bl,br]],atol=1e-5))
-        neighbors[a].append(b)
-        neighbors[b].append(a)
-    return neighbors,np.asarray(pairs,dtype=np.int32).reshape(-1,2),np.asarray(seams,dtype=np.uint8)
-
-
 def material_atlas(points, uv, protected_faces, selection, baseline=None):
     rasterize = registration_atlas_kernel()
     if rasterize is None:
@@ -254,7 +227,11 @@ def build(config, out, model):
         polygon_normals=normals,object_ids=objects,polygon_ids=polygons,protected=protected,uv_valid=valid,uv=uv.astype(np.float32))
     geometry, norm, tex, ids, names, excludes = (v[valid] for v in (points,normals,uv,objects,labels,protected))
     centers = geometry.astype(np.float32).mean(axis=1)
-    neighbors,edges,seams = adjacency(geometry,tex,norm,ids,names)
+    topology = registration_topology_kernels()
+    if topology is None:
+        raise ValueError('原 UV 拓扑重建需要新版 Rust 内核，请重新构建原生库或更新桌面版')
+    adjacency, choose_views = topology
+    edges,seams = adjacency(geometry,tex,norm,ids,names)
     np.savez_compressed(mapping/'edges.npz',faces=edges,seam=seams)
     scores = np.zeros((len(geometry),len(settings['designs'])),dtype=np.float32)
     candidates = np.zeros_like(scores,dtype=np.uint8)
@@ -287,7 +264,7 @@ def build(config, out, model):
         for filename,pixels in images.items():
             Image.fromarray(pixels).save(folder/f'{filename}.png')
         np.savez_compressed(folder/'raster.npz',**buffers)
-    choices = choose(scores,candidates,neighbors,settings.get('mode','baseline'),settings.get('angle_margin',.08))
+    choices = choose_views(scores,candidates,edges,settings.get('mode','baseline'),settings.get('angle_margin',.08))
     np.savez_compressed(mapping/'faces.npz',centers=centers,projection_excluded=excludes,
                         candidates=candidates,partial=partial,scores=scores,choice=choices)
     stage('栅格化原 UV 并核对保护区')
