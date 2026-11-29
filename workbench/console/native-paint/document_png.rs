@@ -123,7 +123,7 @@ pub(crate) fn open_raster(path: impl AsRef<Path>) -> Result<RasterReader, png::D
     open_png(BufReader::new(File::open(path)?))
 }
 
-fn open_png<R: BufRead + Seek>(reader: R) -> Result<png::Reader<R>, png::DecodingError> {
+pub(crate) fn open_png<R: BufRead + Seek>(reader: R) -> Result<png::Reader<R>, png::DecodingError> {
     let mut decoder = Decoder::new(reader);
     if decoder.read_header_info()?.bit_depth != BitDepth::Sixteen {
         decoder.set_transformations(Transformations::EXPAND);
@@ -396,16 +396,21 @@ pub(crate) fn png_asset_rgba(input: &[u8], require_still: bool) -> Result<([usiz
     if require_still && info.animation_control.is_some_and(|ac| ac.num_frames != 1 || info.frame_control.is_none()) {
         return Err("GLB 源贴图须为静态图像".into());
     }
-    let count = size[0] * size[1];
+    Ok((size, read_png_rgba(&mut png, true)?))
+}
+
+pub(crate) fn read_png_rgba(png: &mut png::Reader<impl BufRead + Seek>, mask_samples: bool) -> Result<Vec<[u8; 4]>, Box<dyn std::error::Error>> {
+    let [width, height] = [png.info().width, png.info().height];
+    let count = width as usize * height as usize;
     let mut pixels = Vec::with_capacity(count);
-    let decoded = decode_raster(&mut png, [0, 0, width, height], [width, height], false, true,
+    let decoded = decode_raster(png, [0, 0, width, height], [width, height], false, mask_samples,
         &mut pixels.spare_capacity_mut()[..count], |pixel| pixel, |_| unreachable!("source texture decoded at its own size"))?;
     if !decoded {
-        return Err("GLB 内嵌 PNG 像素格式无效".into());
+        return Err("PNG 像素格式无效".into());
     }
     // A successful full-size decode initializes every declared pixel.
     unsafe { pixels.set_len(count) };
-    Ok((size, pixels))
+    Ok(pixels)
 }
 
 /// Decode the default PNG image into premultiplied pixels in compositor order.

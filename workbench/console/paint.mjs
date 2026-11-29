@@ -1408,9 +1408,10 @@ async function normalizeImageFiles(files,scratch,{materialMaps=false}={}){
   const manifest=path.join(scratch,'maps.json');
   await fsp.writeFile(manifest,JSON.stringify(files),{flag:'wx'});
   try{
-    const tool=materialMaps?paintToolsExecutable():process.env.ARACHNE_PYTHON||'python';
-    const args=materialMaps?['material-images',manifest,'--owned']:
-      ['-X','utf8',path.join(ROOT,'material_image_import.py'),manifest];
+    const native=materialMaps?'material-images':files[0].name.endsWith('.tiff')?null:'document-photo';
+    const tool=native?paintToolsExecutable():process.env.ARACHNE_PYTHON||'python';
+    const args=native?[native,manifest,'--owned']:
+      ['-X','utf8',path.join(ROOT,'tiff_image_import.py'),manifest];
     const {stdout}=await renderTextFile(tool,args,{windowsHide:true,timeout:90000,maxBuffer:64*1024});
     const converted=JSON.parse(stdout);
     if(!Array.isArray(converted)||converted.length!==files.length||converted.some((file,i)=>file!==files[i].source&&file!==files[i].destination))

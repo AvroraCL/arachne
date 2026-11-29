@@ -39,20 +39,20 @@ impl Image {
             return Ok(Self { size, pixels: Pixels::Rgba(pixels) });
         }
         if data.starts_with(b"\xff\xd8") {
-            return Ok(Self::jpeg(data, false)?.0);
+            return Ok(Self::jpeg(data, false, checked_size)?.0);
         }
         if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
-            return Ok(Self::webp(data, false)?.0);
+            return Ok(Self::webp(data, false, checked_size)?.0);
         }
         Err(UNSUPPORTED.into())
     }
 
-    pub(crate) fn jpeg(data: &[u8], metadata: bool) -> Result<(Self, ImageMetadata)> {
+    pub(crate) fn jpeg(data: &[u8], metadata: bool, size: impl FnOnce(u32, u32) -> Result<[usize; 2]>) -> Result<(Self, ImageMetadata)> {
         let mut decoder = Decoder::new(data);
         decoder.read_info()?;
         let info = decoder.info().ok_or(UNSUPPORTED)?;
-        let size = checked_size(u32::from(info.width), u32::from(info.height))?;
-        decoder.set_max_decoding_buffer_size(8192 * 8192 * 4);
+        let size = size(u32::from(info.width), u32::from(info.height))?;
+        decoder.set_max_decoding_buffer_size(size[0] * size[1] * 4);
         let bytes = decoder.decode()?;
         let tags = if metadata {
             ImageMetadata { icc: decoder.icc_profile(), exif: decoder.exif_data().map(ToOwned::to_owned),
@@ -61,10 +61,10 @@ impl Image {
         Ok((Self { size, pixels: Pixels::Packed { bytes, format: info.pixel_format } }, tags))
     }
 
-    pub(crate) fn webp(data: &[u8], metadata: bool) -> Result<(Self, ImageMetadata)> {
+    pub(crate) fn webp(data: &[u8], metadata: bool, size: impl FnOnce(u32, u32) -> Result<[usize; 2]>) -> Result<(Self, ImageMetadata)> {
         let mut decoder = image_webp::WebPDecoder::new(Cursor::new(data))?;
         let (width, height) = decoder.dimensions();
-        let size = checked_size(width, height)?;
+        let size = size(width, height)?;
         if decoder.is_animated() && decoder.num_frames() != 1 {
             return Err(if metadata { "请选择单帧贴图" } else { "GLB 源贴图须为静态图像" }.into());
         }
@@ -87,6 +87,13 @@ impl Image {
 
     pub(crate) fn from_rgba(size: [usize; 2], pixels: Vec<[u8; 4]>) -> Self {
         Self { size, pixels: Pixels::Rgba(pixels) }
+    }
+
+    pub(crate) fn cmyk(&self) -> Option<&[[u8; 4]]> {
+        match &self.pixels {
+            Pixels::Packed { bytes, format: PixelFormat::CMYK32 } => Some(bytes.as_chunks::<4>().0),
+            _ => None,
+        }
     }
 
     pub(crate) fn color_type(&self) -> png::ColorType {

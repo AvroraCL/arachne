@@ -26,6 +26,7 @@ jpeg-decoder = { version = "=0.3.2", default-features = false }
 encoding_rs = "=0.8.35"
 unicode-normalization = "=0.1.24"
 caseless = "=0.2.2"
+lcms2 = { version = "=6.3.0", default-features = false, features = ["static"] }
 
 [profile.release]
 panic = "abort"

@@ -1,7 +1,7 @@
 //! Normalize explicitly uploaded material maps, preserving channel values and profiles.
 
 use crate::document_png::encode_scanlines;
-use crate::glb_image::{Image, ImageMetadata, UNSUPPORTED};
+use crate::glb_image::{checked_size, Image, ImageMetadata, UNSUPPORTED};
 use png::ColorType;
 use serde::Deserialize;
 use std::borrow::Cow;
@@ -77,7 +77,7 @@ fn xmp_orientation(data: &[u8]) -> Option<u8> {
     })
 }
 
-fn source_coordinates(orientation: u8, [w, h]: [usize; 2], x: usize, y: usize) -> [usize; 2] {
+pub(crate) fn source_coordinates(orientation: u8, [w, h]: [usize; 2], x: usize, y: usize) -> [usize; 2] {
     match orientation {
         2 => [w - 1 - x, y],
         3 => [w - 1 - x, h - 1 - y],
@@ -90,9 +90,13 @@ fn source_coordinates(orientation: u8, [w, h]: [usize; 2], x: usize, y: usize) -
     }
 }
 
+pub(crate) fn image_orientation(tags: &ImageMetadata) -> u8 {
+    tags.exif.as_deref().and_then(exif_orientation)
+        .or_else(|| tags.xmp.as_deref().and_then(xmp_orientation)).unwrap_or(1)
+}
+
 fn write_image(path: &Path, image: &Image, color: ColorType, tags: ImageMetadata) -> Result<()> {
-    let orientation = tags.exif.as_deref().and_then(exif_orientation)
-        .or_else(|| tags.xmp.as_deref().and_then(xmp_orientation)).unwrap_or(1);
+    let orientation = image_orientation(&tags);
     let [width, height] = if (5..=8).contains(&orientation) { [image.size[1], image.size[0]] } else { image.size };
     let mut info = png::Info::with_size(width as u32, height as u32);
     info.color_type = color;
@@ -120,7 +124,7 @@ fn write_image(path: &Path, image: &Image, color: ColorType, tags: ImageMetadata
     Ok(())
 }
 
-fn platform_format_error(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
+pub(crate) fn platform_format_error(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
     let message = error.to_string();
     if message == UNSUPPORTED { SIZE.into() }
     else if message == SINGLE_FRAME { error }
@@ -137,12 +141,12 @@ fn convert(entry: &Entry) -> Result<PathBuf> {
     let source = fs::read(&entry.source).map_err(|_| UNREADABLE)?;
     let (image, color, tags) = match extension {
         "jpg" | "jpeg" => {
-            let (image, tags) = Image::jpeg(&source, true).map_err(platform_format_error)?;
+            let (image, tags) = Image::jpeg(&source, true, checked_size).map_err(platform_format_error)?;
             let color = image.color_type();
             (image, color, tags)
         }
         "webp" => {
-            let (image, tags) = Image::webp(&source, true).map_err(platform_format_error)?;
+            let (image, tags) = Image::webp(&source, true, checked_size).map_err(platform_format_error)?;
             let color = image.color_type();
             (image, color, tags)
         }

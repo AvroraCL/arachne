@@ -7,6 +7,7 @@ import {gunzipSync} from 'node:zlib';
 import {createBrushTiles,renderBrushTile} from '../public/image-brush-tile.mjs';
 import {bindMoveKernel,moveKernelReady,prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {pythonExecutable} from '../python-runtime.mjs';
+import {paintToolsPath} from '../paint-tools.mjs';
 import {layoutDamage} from '../public/image-layout.mjs';
 import {imageOpacityPlan} from '../public/image-opacity-plan.mjs';
 import {imageDocumentOperation} from '../public/image-documents.mjs';
@@ -1154,7 +1155,7 @@ from io import BytesIO
 from pathlib import Path
 import numpy as np, tempfile
 from PIL import Image,ImageCms,TiffImagePlugin
-from material_image_import import convert
+from tiff_image_import import convert
 from image_color_spaces import profiled_copy,profile_bytes
 icc=Path('public/color-profiles/Lab-D50.icc').read_bytes()
 raw=np.array([[[27,60,225,0],[202,40,99,128],[54,160,89,255]]],dtype=np.uint8)
@@ -1315,7 +1316,7 @@ from pathlib import Path
 from PIL import Image
 import numpy as np
 from image_color_spaces import profile_bytes
-from material_image_import import convert
+from tiff_image_import import convert
 with tempfile.TemporaryDirectory() as folder:
     source=Path(folder)/'原稿.tif'; dest=source.with_suffix('.png')
     args=dict(name=source.name,source=source,destination=dest,workingSpace='display-p3')
@@ -1338,28 +1339,43 @@ with tempfile.TemporaryDirectory() as folder:
     else: raise AssertionError('untagged ink silently assigned a printing condition')
 `],{cwd:new URL('..',import.meta.url)});
 });
+const photoTool=paintToolsPath();
+const nativePhoto = `
+from pathlib import Path
+import json, subprocess, sys
+
+def native_photo(params):
+    dest=Path(params['destination'])
+    dest.unlink(missing_ok=True)
+    manifest=dest.with_suffix('.request.json')
+    manifest.write_text(json.dumps([params],default=str),encoding='utf8')
+    result=subprocess.run([sys.argv[-1],'document-photo',manifest],capture_output=True,encoding='utf8')
+    if result.returncode:
+        raise ValueError(result.stderr.strip())
+
+`;
+
 test('a tagged CMYK photo converts directly into the working RGB space while its four ink channels are intact',
-  {skip:existsSync(cmykProfile)?false:'requires a local CMYK ICC profile'},()=>{
-  execFileSync(pythonExecutable(),['-B','-c',`
+  {skip:!existsSync(photoTool)?'build the Rust workbench tools':!existsSync(cmykProfile)?'requires a local CMYK ICC profile':false},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',nativePhoto+`
 from io import BytesIO
 from pathlib import Path
 import sys,tempfile
 from PIL import Image,ImageCms
 from image_color_spaces import profile_bytes
-from material_image_import import convert
 with tempfile.TemporaryDirectory() as folder:
     source=Path(folder)/'inks.jpg'
     colors=Image.new('CMYK',(3,1));colors.putdata([(220,100,0,20),(0,163,207,33),(0,0,0,140)])
     colors.save(source,quality=100,icc_profile=Path(sys.argv[1]).read_bytes())
     for space in ('srgb','display-p3','acescg'):
         target=profile_bytes(space);dest=Path(folder)/'converted.png'
-        convert(dict(name='照片.jpeg',source=source,destination=dest,workingSpace=space))
+        native_photo(dict(name='照片.jpeg',source=source,destination=dest,workingSpace=space))
         with Image.open(source) as im:
             proof=ImageCms.profileToProfile(im,BytesIO(im.info['icc_profile']),BytesIO(target),
                 outputMode='RGB',renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC)
         with Image.open(dest) as out:
             assert out.info['icc_profile']==target and out.tobytes()==proof.tobytes()
-`,cmykProfile],{cwd:new URL('..',import.meta.url)});
+`,cmykProfile,photoTool],{cwd:new URL('..',import.meta.url)});
 });
 
 test('a press-profile TIFF puts transparency on white in linear light before producing four ink channels',
@@ -1586,21 +1602,22 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
-test('opening source artwork chooses its actual profile and converts oriented, gray and raw pixels correctly',()=>{
-  execFileSync(pythonExecutable(),['-B','-c',`
+test('opening source artwork chooses its actual profile and converts oriented, gray and raw pixels correctly',{skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',nativePhoto+`
 import json,tempfile,sys
 from io import BytesIO
 from pathlib import Path
 import numpy as np
 from PIL import Image,ImageCms,ImageOps
-from material_image_import import convert
+from tiff_image_import import convert
 from image_color_spaces import profile_bytes
 
 with tempfile.TemporaryDirectory() as folder:
     root=Path(folder)
     dest=root/'opened.png'
     def open_file(file,target='auto',**extra):
-        convert(dict(source=str(file),destination=str(dest),name=file.name,
+        backend=convert if file.suffix=='.tif' else native_photo
+        backend(dict(source=str(file),destination=str(dest),name=file.name,
                      openWorkingSpace=target,documentInfo=str(root/'info.json'),**extra))
         return Image.open(dest),json.loads((root/'info.json').read_text())
     source=root/'gray.tif'
@@ -1624,6 +1641,18 @@ with tempfile.TemporaryDirectory() as folder:
     with open_file(source,'linear')[0] as output, Image.open(source) as original:
         np.testing.assert_array_equal(np.asarray(output),np.asarray(ImageOps.exif_transpose(original).convert('RGBA')))
         assert 'icc_profile' not in output.info
+    source=root/'oriented.webp'
+    cover=Image.new('RGBA',(2,3));cover.putdata([(22,70,103,121),(6,17,4,53),(0,2,45,82),
+        (21,117,5,134),(29,68,37,166),(32,17,98,202)])
+    cover.save(source,lossless=True,icc_profile=profile_bytes('display-p3'),exif=exif)
+    output,info=open_file(source)
+    with output:
+        assert info['colorSpace']=='display-p3' and output.size==(3,2)
+        assert output.tobytes()==cover.transpose(Image.Transpose.ROTATE_270).tobytes()
+    native_photo(dict(name=source.name,source=source,destination=dest,workingSpace='srgb'))
+    with Image.open(dest) as placed:
+        assert placed.info['icc_profile']==profile_bytes('display-p3')
+        assert placed.tobytes()==cover.transpose(Image.Transpose.ROTATE_270).tobytes()
     source=root/'lab.tif'
     lab=ImageCms.ImageCmsProfile(ImageCms.createProfile('LAB')).tobytes()
     Image.new('LAB',(3,2),(180,160,132)).save(source,icc_profile=lab)
@@ -1646,18 +1675,17 @@ with tempfile.TemporaryDirectory() as folder:
     try:open_file(source)
     except ValueError as error:assert '4096' in str(error)
     else:raise AssertionError('oversize image silently resized')
-`],{cwd:new URL('..',import.meta.url)});
+`,photoTool],{cwd:new URL('..',import.meta.url)});
 });
 
-test('PNG cICP primaries reach document pixels and automatic material sampling ahead of a fallback ICC',()=>{
-  execFileSync(pythonExecutable(),['-B','-c',`
+test('PNG cICP primaries reach document pixels and automatic material sampling ahead of a fallback ICC',{skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',nativePhoto+`
 import json,tempfile
 from io import BytesIO
 from pathlib import Path
 import numpy as np
 from PIL import Image,ImageCms,PngImagePlugin
 from image_color_spaces import image_input,profile_bytes
-from material_image_import import convert
 from material_graph import decode_image
 with tempfile.TemporaryDirectory() as folder:
  root=Path(folder);file=root/'art.png';dest=root/'opened.png';info=root/'info.json'
@@ -1666,7 +1694,7 @@ with tempfile.TemporaryDirectory() as folder:
   meta=PngImagePlugin.PngInfo();meta.add(b'cICP',bytes(code))
   Image.fromarray(rgba).save(file,pnginfo=meta,icc_profile=icc)
  def open_as(target):
-  convert(dict(name=file.name,source=str(file),destination=str(dest),documentInfo=str(info),openWorkingSpace=target))
+  native_photo(dict(name=file.name,source=str(file),destination=str(dest),documentInfo=str(info),openWorkingSpace=target))
  for code,space in [((12,13,0,1),'display-p3'),((9,8,0,1),'linear-rec2020'),((1,1,0,1),'rec709')]:
   save(code,profile_bytes('srgb'))
   open_as('auto')
@@ -1683,17 +1711,16 @@ with tempfile.TemporaryDirectory() as folder:
  try:open_as('auto')
  except ValueError as error:assert 'HDR PQ' in str(error)
  else:raise AssertionError('untagged HDR was treated as SDR')
-`],{cwd:new URL('..',import.meta.url)});
+`,photoTool],{cwd:new URL('..',import.meta.url)});
 });
 
-test('16-bit gray ramps and coverage survive opening, placement, and material sampling',()=>{
-  execFileSync(pythonExecutable(),['-B','-c',`
+test('16-bit gray ramps and coverage survive opening, placement, and material sampling',{skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',nativePhoto+`
 import json, struct, tempfile, zlib
 from pathlib import Path
 import numpy as np
 from PIL import Image
 from image_color_spaces import image_input, profile_bytes
-from material_image_import import convert
 from material_graph import decode_image
 def chunk(kind, data):
     return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data))
@@ -1712,12 +1739,12 @@ with tempfile.TemporaryDirectory() as temp:
         gray=(values.astype(np.uint32)//256 if explicit_alpha else (values.astype(np.uint32)+128)//257).astype(np.uint8)
         alpha=gray[::-1] if explicit_alpha else np.where(values==32767,0,255).astype(np.uint8)
         expected=np.stack([gray,gray,gray,alpha],axis=1)[None,:,:]
-        convert(dict(source=str(source),name=source.name,destination=str(dest),documentInfo=str(info),openWorkingSpace='auto'))
+        native_photo(dict(source=str(source),name=source.name,destination=str(dest),documentInfo=str(info),openWorkingSpace='auto'))
         assert json.loads(info.read_text())['colorSpace']=='gray-linear'
         with Image.open(dest) as im:np.testing.assert_array_equal(np.asarray(im.convert('RGBA')),expected)
         with Image.open(source) as im:np.testing.assert_array_equal(image_input(im,'linear',(1,0,5,1))[0],expected[:,1:5])
         np.testing.assert_array_equal(decode_image(source,'RGBA'),expected)
-`],{cwd:new URL('..',import.meta.url)});
+`,photoTool],{cwd:new URL('..',import.meta.url)});
 });
 
 
