@@ -87,7 +87,10 @@ class ImageSurface(Surface):
     def stroke_at(self, stroke, ids):
         if 'rect' in stroke:
             weight = self._selection_weights(ids, stroke['rect'], stroke)
-            return ids[weight>0], weight[weight>0]*stroke['opacity']
+            inside = weight>0
+            if weight.dtype == np.bool_:
+                return ids[inside], np.full(np.count_nonzero(inside), stroke['opacity'], dtype=np.float64)
+            return ids[inside], weight[inside]*stroke['opacity']
         affected, weight = self.stroke(stroke)
         pos = np.searchsorted(affected, ids[0])
         if pos<len(affected) and affected[pos]==ids[0]:

@@ -3856,6 +3856,17 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('canvas hit testing replays an opaque rectangle with integer opacity',()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`
+from image_documents import layout_probe
+ink=dict(kind='pixel',id='ink',visible=True,opacity=1,blend='normal',maskEnabled=False,
+         strokes=[dict(uv=True,rect=[.2,.2,.6,.6],color='#aa55dd',opacity=1,erase=False)])
+document=dict(colorSpace='srgb',layers=[ink])
+assert layout_probe(document,{},64,{'point':[.38,.38]})=={'hit':'ink'}
+assert layout_probe(document,{},64,{'point':[.15,.38]})=={'hit':None}
+`],{cwd:new URL('..',import.meta.url)});
+});
+
 test('native cropped feather matches full mask convolution for direct and translated strokes',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
