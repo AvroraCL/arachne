@@ -1443,6 +1443,99 @@ for frame in [None,[1987.25,2026.75,106.5,69.5]]:
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
 });
 
+test('native document EXR preserves ZIP rows, linear color, soft alpha and float precision',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from pathlib import Path
+from struct import unpack_from
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from zlib import decompress
+import numpy as np
+from image_exr import write_document_exr
+from paint_kernel import document_exr_kernel
+
+if document_exr_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+def read(file,width,height,bits):
+    data=file.read_bytes()
+    assert unpack_from('<II',data)==(20000630,2)
+    at=8; attrs={}
+    while data[at]:
+        end=data.index(0,at)
+        name=data[at:end].decode()
+        at=data.index(0,end+1)+1
+        length,=unpack_from('<I',data,at)
+        attrs[name]=data[at+4:at+4+length]
+        at+=4+length
+    at+=1
+    assert attrs['compression']==bytes([3])
+    assert unpack_from('<4i',attrs['dataWindow'])==(0,0,width-1,height-1)
+    assert unpack_from('<4i',attrs['displayWindow'])==(0,0,width-1,height-1)
+    rows=[]; formats=[]
+    for i,y in enumerate(range(0,height,16)):
+        offset,=unpack_from('<Q',data,at+i*8)
+        line,length=unpack_from('<iI',data,offset)
+        assert line==y
+        pixels=min(16,height-y)*width*4
+        raw=data[offset+8:offset+8+length]
+        formats.append(length!=pixels*bits//8)
+        if formats[-1]:
+            delta=np.frombuffer(decompress(raw),dtype=np.uint8).copy()
+            delta[1:]-=np.uint8(128)
+            shuffled=np.cumsum(delta,dtype=np.uint8)
+            unshuffled=np.empty_like(shuffled)
+            unshuffled[::2]=shuffled[:len(shuffled)//2]
+            unshuffled[1::2]=shuffled[len(shuffled)//2:]
+            raw=unshuffled.tobytes()
+        rows.append(np.frombuffer(raw,dtype='<f'+str(bits//8)).reshape(-1,4,width))
+    return attrs,np.concatenate(rows),formats
+
+rng=np.random.default_rng(870)
+rgba=rng.integers(0,256,(51,47,4),dtype=np.uint8)
+rgba[:16,:,0:3]=80
+rgba[:16,:,3]=128
+rgba[18::3,:,3]=0
+identity=np.eye(3,dtype=np.float32)
+matrix=np.array([[1.46,-.18,-.28],[-.09,1.49,-.4],[-.08,-.2,1.28]],dtype=np.float32)
+with TemporaryDirectory() as directory:
+    file=Path(directory)/'二维浮点 画布.exr'
+    covered=set()
+    for pixels in (rgba[::-1,2:45],rgba[:1,:1],rgba[:,::2]):
+        for bits in (16,32):
+            for transform in (identity,matrix):
+                settings=dict(bitDepth=bits,space='lin_ap1_scene',primaries=[.713,.293,.165,.830,.128,.044,.32168,.33767],
+                              matrix=transform.flatten().tolist())
+                h,w=pixels.shape[:2]
+                with patch('image_exr.document_exr_kernel',return_value=None):
+                    write_document_exr(file,pixels,'display-p3',settings)
+                tags,reference,_=read(file,w,h,bits)
+                with patch('image_exr.zip_block',side_effect=AssertionError('used Python ZIP')):
+                    write_document_exr(file,pixels,'display-p3',settings)
+                actual_tags,actual,formats=read(file,w,h,bits)
+                covered.update(formats)
+                assert actual_tags==tags and tags['colorInteropID']==b'lin_ap1_scene'
+                np.testing.assert_array_equal(actual[:,0],reference[:,0])
+                if transform is identity:
+                    assert actual.tobytes()==reference.tobytes()
+                elif bits==32:
+                    # Dot products may fuse multiply/add on different BLAS
+                    # kernels. Bound the error by the sum of absolute terms.
+                    limit=4*np.finfo('f4').eps*np.abs(transform).sum(axis=1)[::-1]
+                    assert np.all(np.abs(actual[:,1:]-reference[:,1:])<=limit[None,:,None])
+                else:
+                    assert np.all((actual==reference)|(actual==np.nextafter(reference,np.float16(np.inf)))|
+                                  (actual==np.nextafter(reference,np.float16(-np.inf))))
+    assert covered=={False,True}
+    with np.testing.assert_raises_regex(OSError,'写入 OpenEXR 失败'):
+        write_document_exr(file.parent/'缺失目录'/file.name,rgba,'display-p3',settings)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to verify document EXR parity');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native bicubic resize preserves framed pixels, soft alpha and coverage',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch

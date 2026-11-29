@@ -4,6 +4,7 @@ import zlib
 
 import numpy as np
 from image_color_spaces import decode
+from paint_kernel import document_exr_kernel
 
 
 def attribute(name, kind, value):
@@ -20,6 +21,9 @@ def zip_block(raw):
 
 
 def write_document_exr(destination, pixels, source_space, settings):
+    lut=decode(np.arange(256,dtype=np.float32)[:,None]/255,source_space).reshape(-1)
+    if (native := document_exr_kernel()) is not None and native(destination,pixels,lut,settings):
+        return
     height,width=pixels.shape[:2]
     bits=settings['bitDepth']
     dtype='<f2' if bits==16 else '<f4'
@@ -34,7 +38,6 @@ def write_document_exr(destination, pixels, source_space, settings):
         attribute('colorInteropID','string',settings['space'].encode()),b'\0'))
     offsets=[]
     matrix=np.asarray(settings['matrix'],dtype=np.float32).reshape(3,3)
-    lut=decode(np.arange(256,dtype=np.float32)[:,None]/255,source_space).reshape(-1)
     with open(destination,'wb') as f:
         f.write(header)
         f.write(bytes(8*((height+15)//16)))

@@ -1047,6 +1047,44 @@ def rgba_decoding_kernel():
 
 
 @lru_cache(maxsize=1)
+def document_exr_kernel():
+    from ctypes import c_bool, c_char_p, c_float, c_size_t, c_ssize_t, c_void_p, create_string_buffer
+    import numpy as np
+
+    write = getattr(native_paint_library(),'arachne_write_document_exr_v1',None)
+    if write is None:
+        return None
+    dimensions = c_size_t*2
+    table = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
+    matrix,primaries = c_float*9,c_float*8
+    write.argtypes = [c_char_p,c_size_t,c_void_p,c_ssize_t,dimensions,c_bool,
+                      table,matrix,primaries,c_char_p,c_size_t,c_void_p,c_size_t]
+    write.restype = c_size_t
+
+    def export(destination,pixels,linear,settings):
+        if pixels.dtype!=np.uint8 or pixels.ndim!=3 or pixels.shape[2]!=4 or min(pixels.shape[:2])<1:
+            return False
+        try:
+            path = os.fsdecode(destination).encode('utf-8')
+        except UnicodeEncodeError:
+            return False
+        if pixels.strides[1:]!=(4,1):
+            pixels = np.ascontiguousarray(pixels)
+        height,width = pixels.shape[:2]
+        color_id = settings['space'].encode('ascii')
+        error = create_string_buffer(512)
+        count = write(path,len(path),pixels.ctypes.data,pixels.strides[0],dimensions(width,height),
+                      settings['bitDepth']==16,np.ascontiguousarray(linear,dtype=np.float32),
+                      matrix(*settings['matrix']),primaries(*settings['primaries']),
+                      color_id,len(color_id),error,len(error))
+        if count:
+            raise OSError('写入 OpenEXR 失败：'+error.raw[:count].decode('utf-8','replace'))
+        return True
+
+    return export
+
+
+@lru_cache(maxsize=1)
 def bicubic_resize_kernel():
     from ctypes import c_float, c_size_t, c_ssize_t, c_uint8, c_void_p
     import numpy as np
@@ -3641,7 +3679,8 @@ def require_native_paint():
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
-        bicubic_resize_kernel, bilinear_sampling_kernel, document_raster_kernel, image_warp_tiles_kernel, warped_mask_mapping_kernel, image_gradient_kernels,
+        bicubic_resize_kernel, bilinear_sampling_kernel, document_exr_kernel, document_raster_kernel,
+        image_warp_tiles_kernel, warped_mask_mapping_kernel, image_gradient_kernels,
         styled_image_tiles_kernel, style_mask_planes_kernel, byte_mask_blur_kernel, selection_mask_kernels,
         path_selection_kernel, document_png_kernels,
         clone_sampling_kernel, clone_staging_kernel, repair_staging_kernel,

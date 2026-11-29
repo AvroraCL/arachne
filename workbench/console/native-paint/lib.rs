@@ -143,6 +143,8 @@ mod composite;
 mod edge;
 mod filters;
 mod document_png;
+mod document_exr;
+mod exr_scanlines;
 mod image_gradient;
 mod layer_styles;
 mod mask;
