@@ -1,0 +1,173 @@
+//! Batched geometry for live selection gestures.
+
+use std::ptr::slice_from_raw_parts_mut;
+use std::slice::{from_raw_parts, from_raw_parts_mut};
+
+type Point = [f64; 2];
+const RESOLUTION: f64 = 4096.;
+
+fn clamp(value: f64, low: f64, high: f64) -> f64 {
+    value.max(low).min(high)
+}
+
+#[no_mangle]
+pub extern "C" fn allocate_coordinates(length: usize) -> *mut f64 {
+    Box::into_raw(vec![0.; length].into_boxed_slice()).cast()
+}
+
+/// # Safety
+/// The pointer and length come from allocate_coordinates and are unborrowed.
+#[no_mangle]
+pub unsafe extern "C" fn release_coordinates(pointer: *mut f64, length: usize) {
+    drop(unsafe { Box::from_raw(slice_from_raw_parts_mut(pointer, length)) });
+}
+
+/// # Safety
+/// The buffer starts with four writable bounds coordinates followed by
+/// count readable xy pairs.
+#[no_mangle]
+pub unsafe extern "C" fn selection_bounds(buffer: *mut f64, count: usize) {
+    let values = unsafe { from_raw_parts_mut(buffer, 4 + 2 * count) };
+    let (bounds, points) = values.split_at_mut(4);
+    bounds.copy_from_slice(&[1., 1., 0., 0.]);
+    for pair in points.chunks_exact(2) {
+        let [x, y] = [pair[0], pair[1]];
+        bounds[0] = bounds[0].min(x);
+        bounds[1] = bounds[1].min(y);
+        bounds[2] = bounds[2].max(x);
+        bounds[3] = bounds[3].max(y);
+    }
+}
+
+/// # Safety
+/// Points has count writable xy pairs.
+#[no_mangle]
+pub unsafe extern "C" fn translate_selection(points: *mut Point, count: usize, dx: f64, dy: f64) {
+    let points = unsafe { from_raw_parts_mut(points, count) };
+    for [x, y] in points {
+        *x = (*x + dx).clamp(0., 1.);
+        *y = (*y + dy).clamp(0., 1.);
+    }
+}
+
+fn round_for_drag(value: f64) -> f64 {
+    // JavaScript rounds ties toward positive infinity, including -0.5.
+    let lower = value.floor();
+    let rounded = if value - lower >= 0.5 {
+        lower + 1.
+    } else {
+        lower
+    };
+    if rounded == 0. {
+        0.0_f64.copysign(value)
+    } else {
+        rounded
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn selection_drag_delta(bounds: &mut [f64; 4], dx: f64, dy: f64, snap_pixels: bool) {
+    for (axis, delta) in [dx, dy].into_iter().enumerate() {
+        let delta = clamp(delta, -bounds[axis], 1. - bounds[axis + 2]);
+        bounds[axis] = if snap_pixels {
+            round_for_drag(delta * RESOLUTION) / RESOLUTION
+        } else {
+            delta
+        };
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn selection_marquee(
+    values: &mut [f64; 6],
+    x: f64,
+    y: f64,
+    centered: bool,
+    square: bool,
+) {
+    let start = [values[0], values[1]];
+    let mut end = [(x - values[2]).clamp(0., 1.), (y - values[3]).clamp(0., 1.)];
+    let limits = start.map(|n| n.min(1. - n));
+    if centered {
+        for i in 0..2 {
+            end[i] = clamp(end[i], start[i] - limits[i], start[i] + limits[i]);
+        }
+    }
+    if square {
+        let delta = [end[0] - start[0], end[1] - start[1]];
+        let signs = delta.map(|n| if n < 0. { -1. } else { 1. });
+        let mut side = delta[0].abs().max(delta[1].abs());
+        for i in 0..2 {
+            let limit = if centered {
+                limits[i]
+            } else if signs[i] < 0. {
+                start[i]
+            } else {
+                1. - start[i]
+            };
+            side = side.min(limit);
+        }
+        end = [start[0] + signs[0] * side, start[1] + signs[1] * side];
+    }
+    let first = if centered {
+        [2. * start[0] - end[0], 2. * start[1] - end[1]]
+    } else {
+        start
+    };
+    *values = [
+        end[0],
+        end[1],
+        first[0].min(end[0]),
+        first[1].min(end[1]),
+        first[0].max(end[0]),
+        first[1].max(end[1]),
+    ];
+}
+
+fn decimal(bytes: &[u8]) -> Option<(f64, &[u8])> {
+    let mut end = 0;
+    let mut value = 0.;
+    for &byte in bytes {
+        if !byte.is_ascii_digit() {
+            break;
+        }
+        value = value * 10. + f64::from(byte - b'0');
+        end += 1;
+    }
+    (end != 0).then(|| (value, &bytes[end..]))
+}
+
+/// # Safety
+/// Path contains length readable bytes. The marching-ants format uses
+/// independent horizontal and vertical runs, with 'M' starting each run.
+#[no_mangle]
+pub unsafe extern "C" fn hit_selection_outline(
+    path: *const u8,
+    length: usize,
+    x: f64,
+    y: f64,
+) -> bool {
+    let bytes = unsafe { from_raw_parts(path, length) };
+    let mut inside = false;
+    for run in bytes.split(|&byte| byte == b'M').skip(1) {
+        let Some((col, rest)) = decimal(run) else {
+            continue;
+        };
+        if col <= x {
+            continue;
+        }
+        let Some(rest) = rest.strip_prefix(b" ") else {
+            continue;
+        };
+        let Some((top, rest)) = decimal(rest) else {
+            continue;
+        };
+        let Some(rest) = rest.strip_prefix(b"V") else {
+            continue;
+        };
+        if let Some((bottom, _)) = decimal(rest) {
+            inside ^= top <= y && y < bottom;
+        }
+    }
+    inside
+}

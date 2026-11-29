@@ -8,6 +8,8 @@ use i_overlay::{
 };
 use serde::{Deserialize, Serialize};
 
+mod draft;
+
 type Point = [f64; 2];
 type Ring = Vec<Point>;
 type Regions = Vec<Vec<Ring>>;

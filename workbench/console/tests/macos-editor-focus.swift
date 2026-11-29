@@ -39,12 +39,16 @@ import WebKit
             return (try? await js("return !!window.arachneNativeHost && !!document.querySelector('.editor-viewport[data-state=ready]')")) as? Bool == true
         }
         let vectorSelection = try await js("""
-            const {combineUVSelections,transformUVSelection}=await import('/uv-selection-geometry.mjs');
+            const {combineUVSelections,transformUVSelection,insideSelectionOutline,selectionDragDelta}=await import('/uv-selection-geometry.mjs');
             const canvas={rect:[0,0,1,1]},cut={rect:[.25,.25,.75,.75]};
             const hole=combineUVSelections(canvas,cut,'subtract');
             const clipped=transformUVSelection(cut,{pivot:[.5,.5],scale:[-1,1],angle:0,offset:[.5,0]});
+            const outline={size:8,path:'M1 1V7M7 1V7M3 3V5M5 3V5'};
+            const [dx,dy]=selectionDragDelta(cut.rect,-.5/4096,1.5/4096,true);
             return hole.regions[0].length===2&&combineUVSelections(hole,cut,'intersect')===null&&
-                   clipped.rect.join(',')==='0.75,0.25,1,0.75';
+                   clipped.rect.join(',')==='0.75,0.25,1,0.75'&&
+                   insideSelectionOutline(outline,[.25,.5])&&!insideSelectionOutline(outline,[.5,.5])&&
+                   Object.is(dx,-0)&&dy===2/4096;
             """) as? Bool
         precondition(vectorSelection == true, "WebKit should execute the Rust vector selection kernel")
         print("PASS native WebKit vector selection")

@@ -422,8 +422,36 @@ assert at(.9,.9)==(0,0,0,0),at(.9,.9)
   await canvas.focus();await page.keyboard.press(cmd+'+Shift+z');
   await saved('重做可见范围调整图层');
   assert.deepEqual(await readMask(targeted.id,checks),expected);
+
+  await editor.getByRole('button',{name:'椭圆选区',exact:true}).click();
+  await editor.getByRole('button',{name:'新建选区',exact:true}).click();
+  await canvas.focus();await page.keyboard.press(cmd+'+d');
+  const currentBox=await canvas.boundingBox();
+  const imagePoint=([u,v])=>[currentBox.x+u*currentBox.width,currentBox.y+v*currentBox.height];
+  await page.mouse.move(...imagePoint([.16,.17]));await page.mouse.down();
+  await page.mouse.move(...imagePoint([.41,.45]),{steps:6});await page.mouse.up();
+  const vectorPath=await outline.getAttribute('d'),vectorMatrix=await outline.getAttribute('transform');
+  const moveVector=async()=>{
+    await page.mouse.move(...imagePoint([.28,.31]));await page.mouse.down();
+    await page.mouse.move(...imagePoint([.39,.37]),{steps:7});
+    await overlay.locator('xpath=self::*[@data-moving]').waitFor();
+    assert.equal(await outline.getAttribute('d'),vectorPath);
+    assert.notEqual(await outline.getAttribute('transform'),vectorMatrix);
+  };
+  await moveVector();
+  await page.keyboard.press('Escape');await page.mouse.up();
+  assert.equal(await outline.getAttribute('d'),vectorPath);
+  assert.equal(await outline.getAttribute('transform'),vectorMatrix);
+  await moveVector();
+  const draggingBox=await outline.boundingBox();
+  await page.mouse.up();
+  assert.notEqual(await outline.getAttribute('d'),vectorPath);
+  assert.equal(await outline.getAttribute('transform'),vectorMatrix);
+  const releasedBox=await outline.boundingBox();
+  assert.ok(Math.abs(draggingBox.x-releasedBox.x)<.25&&Math.abs(draggingBox.y-releasedBox.y)<.25);
+  assert.equal((await api(route)).revision,doc.revision);
   assert.deepEqual(errors,[]);
-  console.log('PASS 4K wand, sampled selection drag, mask transform, fuzzy color range, clipped visible coverage and masks after reopen:',data);
+  console.log('PASS 4K wand, sampled and vector selection drag, mask transform, fuzzy color range, clipped coverage and reopen:',data);
 }finally{
   try{await browser?.close();}finally{
     if(server.exitCode===null&&server.signalCode===null){const stopped=once(server,'exit');server.kill();await stopped;}

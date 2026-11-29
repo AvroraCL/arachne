@@ -1,6 +1,6 @@
 import {canvasCoordinates,canvasPoint,svgCanvasMatrix} from './image-canvas-coordinates.mjs';
 import {uvShapePayload,maxUVFeather} from './uv-selection-region.mjs';
-import {canvasUVRect,uvBounds,uvCorners,uvSelectionModes,selectionContours,combineUVSelections,offsetUVSelection,transformUVSelection,insideSelectionOutline} from './uv-selection-geometry.mjs';
+import {canvasUVRect,uvBounds,uvCorners,uvSelectionModes,selectionContours,selectionDragDelta,marqueeGeometry,combineUVSelections,offsetUVSelection,transformUVSelection,insideSelectionOutline} from './uv-selection-geometry.mjs';
 
 const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
 const radians=degrees=>degrees*Math.PI/180;
@@ -30,6 +30,12 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
   const overlay=$('uv-selection-overlay'), border=$('uv-selection-border'), handles=$('uv-selection-handles');
   const lassoBorder=$('uv-lasso-border');
   const baseBorder=elements?.['uv-selection-base'];
+  for(const path of [lassoBorder,baseBorder])path?.setAttribute('vector-effect','non-scaling-stroke');
+  const contourPaths=new WeakMap();
+  function contourPath(selection,contours){
+    if(!contourPaths.has(selection))contourPaths.set(selection,shapePath(contours,point=>point));
+    return contourPaths.get(selection);
+  }
   const modeControls=elements?.selectionModes||[];
   const inverseButton=elements?.['uv-selection-inverse'];
   const transformBoundaryButton=elements?.['uv-transform-boundary'];
@@ -106,9 +112,12 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
     return canvasPoint(canvas,event);
   }
   function selectionShift(selection,start,end){
-    const {rect}=selection;
-    return end.map((n,i)=>clamp(n-start[i],-rect[i],1-rect[i+2]))
-      .map(n=>selection.coverage?Math.round(n*resolution)/resolution:n);
+    return selectionDragDelta(selection.rect,end[0]-start[0],end[1]-start[1],!!selection.coverage);
+  }
+  function currentSelection(){
+    const selected=selectedRegion(context());
+    return selected&&!selected.coverage&&gesture?.kind==='move-selection'
+      ? offsetUVSelection(selected,gesture.shift):selected;
   }
   function changed(){
     return draft&&(draft.angle!==0||draft.offset.some(n=>n!==0)||draft.scale.some(n=>n!==1));
@@ -207,7 +216,7 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
     const host=pane.getBoundingClientRect(),project=canvasCoordinates(canvas).toLocal(host);
     const bounds=draft?.region.rect||rect;
     const [cx,cy]=center(bounds);
-    const shift=gesture?.kind==='move-selection'&&selected?.coverage?gesture.shift:null;
+    const shift=gesture?.kind==='move-selection'?gesture.shift:null;
     const transform=point=>project(draft?transformPoint(draft,point):shift?point.map((n,i)=>n+shift[i]):point);
     const points=uvCorners(bounds).map(transform);
     border.setAttribute('points',points.map(p=>p.join(',')).join(' '));
@@ -225,7 +234,10 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
     }else if(outline){
       lassoBorder.setAttribute('d',outline.path);
       lassoBorder.setAttribute('transform',svgCanvasMatrix(transform,outline.size));
-    }else if(contours.length)lassoBorder.setAttribute('d',shapePath(contours,transform));
+    }else if(contours.length){
+      lassoBorder.setAttribute('d',contourPath(boundary,contours));
+      lassoBorder.setAttribute('transform',svgCanvasMatrix(transform,1));
+    }
     const selectionGesture=gesture||trace;
     const base=selectionGesture?.combination&&selectionGesture.combination!=='replace'?selectionGesture.before?.region:null;
     if(baseBorder){
@@ -238,7 +250,8 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
           baseBorder.setAttribute('transform',svgCanvasMatrix(project,base.outline.size));
         }else{
           const rings=selectionContours(base);
-          baseBorder.setAttribute('d',shapePath(rings.length?rings:[uvCorners(base.rect)],project));
+          baseBorder.setAttribute('d',contourPath(base,rings.length?rings:[uvCorners(base.rect)]));
+          baseBorder.setAttribute('transform',svgCanvasMatrix(project,1));
         }
       }
     }
@@ -420,7 +433,7 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
       const selected=selectedRegion(state);
       if(!selected)return false;
       const {rect}=selected;
-      const shift=move.map((value,i)=>clamp(value,-rect[i],1-rect[i+2]));
+      const shift=selectionDragDelta(rect,move[0],move[1],false);
       if(selected.coverage){
         if(shift.some(value=>value!==0))void sample({source:'refine',operation:'reshape',
           transform:{offset:shift,scale:[1,1],angle:0,pivot:center(rect)}},state,selected);
@@ -506,20 +519,11 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
       region=offsetUVSelection(region,shift);
       return;
     }
-    const {start,offset}=gesture,end=p.map((n,i)=>clamp(n-offset[i],0,1));
+    const {start,offset}=gesture;
     if(!event.altKey)gesture.altMode=false;
     const centered=event.altKey&&!gesture.altMode;
-    const limits=start.map(n=>Math.min(n,1-n));
-    if(centered)for(let i=0;i<2;i++)end[i]=clamp(end[i],start[i]-limits[i],start[i]+limits[i]);
-    const shift=lockShape(event);
-    if(shift){
-      const deltas=end.map((n,i)=>n-start[i]);
-      const signs=deltas.map(n=>n<0?-1:1);
-      const size=Math.min(Math.max(...deltas.map(Math.abs)),...(centered?limits:start.map((n,i)=>signs[i]<0?n:1-n)));
-      for(let i=0;i<2;i++)end[i]=start[i]+signs[i]*size;
-    }
+    const {end,rect}=marqueeGeometry(start,p,offset,centered,lockShape(event));
     gesture.end=end;
-    const rect=rectFrom(centered?start.map((n,i)=>2*n-end[i]):start,end);
     region=kind==='ellipse'?{rect,polygon:ellipse(rect)}:{rect};
   }
   function repositionMarquee(held){
@@ -645,7 +649,6 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
       updateMarquee(p,event);render();
     }else if(kind==='move-selection'){
       gesture.shift=selectionShift(before.region,start,p);
-      if(!before.region.coverage)region=offsetUVSelection(before.region,gesture.shift);
       render();
     }else if(kind==='move'){
       const delta=p.map((n,i)=>n-start[i]);
@@ -730,8 +733,8 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
     refine:(operation,pixels)=>{const state=context(),selected=selectedRegion(state);return !!selected&&!busySelection()&&!draft&&state.interactive&&
       sample({source:'refine',operation,pixels},state,selected);},
     getFeather:()=>feather,isTracing:()=>!!trace,finishTrace,removeTracePoint,repositionMarquee,
-    clip:()=>{const selected=!trace&&selectedRegion(context());return selected?{clip:selected.rect.slice(),...uvShapePayload(selected)}:null;},
-    snapshot:()=>{const selected=selectedRegion(context());return selected?{...payload(selected),...(selected.outline?{outline:selected.outline}:{})}:null;},
+    clip:()=>{const selected=!trace&&currentSelection();return selected?{clip:selected.rect.slice(),...uvShapePayload(selected)}:null;},
+    snapshot:()=>{const selected=currentSelection();return selected?{...payload(selected),...(selected.outline?{outline:selected.outline}:{})}:null;},
     pendingSample:()=>request,
     getCombination:()=>combination,hasSelection:()=>!!region&&!trace,isTransforming:()=>!!draft,
     isTransformingBoundary:()=>draft?.boundary===true,isDragging:busySelection};

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {combineUVSelections,transformUVSelection,uvCorners} from '../public/uv-selection-geometry.mjs';
+import {combineUVSelections,transformUVSelection,uvCorners,uvBounds,
+  insideSelectionOutline,selectionDragDelta,offsetUVSelection,marqueeGeometry} from '../public/uv-selection-geometry.mjs';
 
 const region=(...rect)=>({rect});
 const halfTexel=texel=>(texel+.5)/4096;
@@ -38,4 +39,39 @@ test('vector selection reports the existing output complexity limit',()=>{
     return [uvCorners([x,.125,x+1/256,.75])];
   })});
   assert.throws(()=>combineUVSelections(stripes(0),stripes(1),'add'),/选区轮廓过于复杂/);
+});
+
+test('raster outline hit detects disconnected regions and holes with half-open edges',()=>{
+  const outline={size:512,path:'M0 4H512M32 64V448M480 64V448M160 160V352M352 160V352M1 470V498M20 470V498'};
+  const hit=(x,y)=>insideSelectionOutline(outline,[x/512,y/512]);
+  assert.equal(hit(32,64),true);
+  assert.equal(hit(479,447),true);
+  assert.equal(hit(480,447),false);
+  assert.equal(hit(32,448),false);
+  assert.equal(hit(160,160),false);
+  assert.equal(hit(352,160),true);
+  assert.equal(hit(160,352),true);
+  assert.equal(hit(18,100),false);
+  assert.equal(hit(10,480),true);
+  assert.equal(hit(10,460),false);
+});
+
+test('draft movement keeps the original contours and snaps negative half pixels',()=>{
+  const rect=[.125,.25,.875,.75];
+  const points=uvCorners(rect);
+  const selection={rect,regions:[[points]],feather:19};
+  assert.deepEqual(selectionDragDelta(rect,-.8,.8,false),[-.125,.25]);
+  assert.deepEqual(selectionDragDelta(rect,-.5/4096,1.5/4096,true),[-0,2/4096]);
+  const moved=offsetUVSelection(selection,[-.125,.25]);
+  assert.deepEqual(moved,{rect:[0,.5,.75,1],regions:[[uvCorners([0,.5,.75,1])]],feather:19});
+  assert.deepEqual(uvBounds(points),rect);
+  assert.deepEqual(uvBounds([]),[1,1,0,0]);
+  assert.deepEqual(selection.regions,[[uvCorners(rect)]]);
+});
+
+test('marquee keeps centered square and repositioned anchor inside the canvas',()=>{
+  assert.deepEqual(marqueeGeometry([.25,.5],[.75,.875],[0,0],true,true),
+    {end:[.5,.75],rect:[0,.25,.5,.75]});
+  assert.deepEqual(marqueeGeometry([.25,.5],[.25,.375],[.125,.125],false,true),
+    {end:[0,.25],rect:[0,.25,.25,.5]});
 });
