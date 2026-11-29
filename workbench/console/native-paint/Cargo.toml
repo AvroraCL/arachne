@@ -23,6 +23,9 @@ sha2 = "=0.10.9"
 image-webp = "=0.2.4"
 indexmap = { version = "=2.14.2", features = ["serde"] }
 jpeg-decoder = { version = "=0.3.2", default-features = false }
+encoding_rs = "=0.8.35"
+unicode-normalization = "=0.1.24"
+caseless = "=0.2.2"
 
 [profile.release]
 panic = "abort"

@@ -12,6 +12,8 @@
 
 绘制区 PNG 编码和选区灰度 PNG 读取使用 Rust 的 `png` 和 `zlib-rs` 实现。二维 OpenEXR 导出使用 `zlib-rs` 压缩扫描线。模型登记的 NPZ 缓存和工程 ZIP 读写使用 Rust 的 `zip` 与 `zlib-rs`，工程归档和恢复的 SHA-256 由 RustCrypto `sha2` 计算，GLB 场景解析使用 Serde 和 `serde_json`。[依赖版权与许可](workbench/console/release-support/licenses/Rust-PNG-LICENSES.txt)随两种桌面包分发。
 
+OBJ 与 MTL 导入使用 `encoding_rs` 读取 GB18030 文本。文件名匹配使用 `unicode-normalization` 和 `caseless`，相关版权及 Unicode 数据许可也随桌面包分发。
+
 ## 选区栅格化和采样
 
 原生选区沿用 Pillow 13.0.0 的多边形端点规则、双线性仿射采样和 BOX 重采样约定。

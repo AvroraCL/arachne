@@ -231,6 +231,20 @@ pub(crate) fn bilinear_rgb(
     output
 }
 
+pub(crate) fn bilinear_gray(
+    shape: [usize; 2], target: [usize; 2], pixel: impl Fn(usize, usize) -> u8,
+) -> Vec<u8> {
+    let [width, height] = shape;
+    let mut output = vec![0; target[0] * target[1]];
+    resize(|y, row: &mut [[u8; 1]]| {
+        for (x, value) in row.iter_mut().enumerate() {
+            *value = [pixel(x, y)];
+        }
+    }, shape, target, [0.0, 0.0, width as f32, height as f32], Kernel::Bilinear,
+        |index, [value]| output[index] = value);
+    output
+}
+
 unsafe fn resize_document<const N: usize>(
     input: *const u8, pitch: isize, shape: [usize; 2], target: [usize; 2], region: [f32; 4], output: *mut u8,
 ) {

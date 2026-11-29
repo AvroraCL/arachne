@@ -11,6 +11,10 @@ use std::path::Path;
 use std::ptr::{null, null_mut, slice_from_raw_parts_mut};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
+pub(crate) fn luma_byte([r, g, b]: [u8; 3]) -> u8 {
+    ((19595 * u32::from(r) + 38470 * u32::from(g) + 7471 * u32::from(b) + 32768) >> 16) as u8
+}
+
 pub(crate) fn encode<'pixels>(
     info: Info<'_>,
     gray_from_rgba: bool,
@@ -489,8 +493,7 @@ pub fn extract_mesh_mask(path: &Path, mode: &str, color: Option<&str>) -> Result
             255 * u8::from([r, g, b] == rgb && a != 0)
         } else {
             // Keep the original integer luminance, including hidden RGB.
-            let light = (19595 * u32::from(r) + 38470 * u32::from(g) + 7471 * u32::from(b) + 32768) >> 16;
-            table[light as usize]
+            table[luma_byte([r, g, b]) as usize]
         }
     };
     if !matches!(decode_raster(&mut png, [0, 0, width, height], [width, height], false, true,

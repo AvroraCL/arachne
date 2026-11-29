@@ -4,7 +4,6 @@ import {randomUUID} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {ROOT,DATA,atomic,forkProject,commit} from './store.mjs';
-import {pythonExecutable} from './python-runtime.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {sha256File} from './file-fingerprint.mjs';
 import {validateModelState,verifyModelStepTargets} from './model-binding.mjs';
@@ -70,10 +69,10 @@ export async function registerGlb(input,scratch,{material,textureOutput,previous
 }
 export async function importObjProject(input,scratch,name,{material,attachments,upAxis,preserveTextures}){
   const output=path.join(scratch,'converted.glb'),config=path.join(scratch,'obj.json');
-  atomic(config,{obj:input,out:output,material,attachments,upAxis,preserveTextures,ownerPid:process.pid});
+  atomic(config,{obj:input,out:output,material,attachments,upAxis,preserveTextures});
   let converted;
   try{
-    const {stdout}=await execute(pythonExecutable(),['-X','utf8',path.join(ROOT,'obj_model.py'),config],
+    const {stdout}=await execute(paintToolsExecutable(),['obj-import',config,'--owned'],
       {cwd:ROOT,windowsHide:true,timeout:180000});
     converted=JSON.parse(stdout);
   }catch(error){
