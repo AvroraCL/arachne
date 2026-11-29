@@ -231,6 +231,8 @@ Windows 验收覆盖示例、4K 烘焙、贴图和工程 ZIP 回导、建模后�
 
 性能复测可在 `workbench/console` 下运行 `PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -B tests/bench-image-kernel.py stack measure`，或把场景换成 `full`、`brush`、`selection`。先在未构建原生库的源码目录测 NumPy，再给构建脚本传入临时输出目录，用 `ARACHNE_PAINT_KERNEL` 指向该库复测同一场景。笔刷专项使用 `PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -B tests/bench-brush-coverage.py` 测覆盖率、4K 合成和峰值内存，再运行 `node tests/image-brush-kernel-integration.mjs` 用同一份稿测浏览器绘制和历史恢复。
 
+从源码使用「渲染 → 高低模法线烘焙」前，需按上文构建当前版本的 Rust 原生库。桌面版已包含该库。
+
 浏览器的图层移动、笔刷局部合成和蒙版羽化使用随工作台分发的 WebAssembly 模块。改动 `workbench/console/native-paint/move_preview.rs` 或其中引入的计算模块后，先用 `rustup target add wasm32-unknown-unknown` 安装编译目标，再运行 `node workbench/console/scripts/build-image-move-kernel.mjs` 更新分发文件。
 
 ## 构建 Mac 应用

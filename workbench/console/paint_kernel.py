@@ -1737,6 +1737,37 @@ def material_mask_tile_kernels():
 
 
 @lru_cache(maxsize=1)
+def high_normal_projection_kernel():
+    from ctypes import c_double, c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_project_high_normals_v1', None)
+    if solve is None:
+        return None
+
+    def array(dtype, ndim, writable=False):
+        flags = ('C_CONTIGUOUS', 'ALIGNED')
+        return np.ctypeslib.ndpointer(dtype=dtype, ndim=ndim, flags=flags+('WRITEABLE',) if writable else flags)
+
+    vectors = array(np.float64, 2)
+    solve.argtypes = [array(np.float64, 3), array(np.float32, 3), c_size_t, array(np.float64, 3),
+                      array(np.uintp, 2), c_size_t, array(np.uintp, 1), vectors, vectors,
+                      c_size_t, c_double, array(np.bool_, 1, True), array(np.float64, 2, True)]
+    solve.restype = None
+
+    def bind(triangles, shading, bounds, nodes, faces):
+        def project(origins, directions, distance):
+            origins = np.require(origins, np.float64, ('C', 'A'))
+            directions = np.require(directions, np.float64, ('C', 'A'))
+            hit, normal = np.empty(len(origins), np.bool_), np.empty_like(origins)
+            solve(triangles, shading, len(triangles), bounds, nodes, len(bounds), faces,
+                  origins, directions, len(origins), distance, hit, normal)
+            return hit, normal
+        return project
+    return bind
+
+
+@lru_cache(maxsize=1)
 def projector_visibility_kernel():
     from ctypes import c_size_t
     import numpy as np
@@ -3695,7 +3726,7 @@ def require_native_paint():
         material_color_mix_kernel, material_combine_rgb_kernel, material_math_kernel,
         material_texel_uvs_kernel, material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel,
         material_uv_mapping_kernel,
-        material_surface_kernel, projector_visibility_kernel, projector_sample_kernels,
+        material_surface_kernel, projector_visibility_kernel, projector_sample_kernels, high_normal_projection_kernel,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,

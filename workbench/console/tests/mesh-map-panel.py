@@ -56,12 +56,15 @@ def make_panel(file, turned_tip=False):
 
 
 def make_high(file):
-    # Two inclined patches over the panel and its rotated UV island, without source UVs.
+    # Tessellate both inclined patches so normal baking traverses multiple BVH levels.
     points = []
+    divisions = 16
     for center in (-.55,.85):
-        for x,y in [(-1,-1),(1,-1),(1,1),(-1,-1),(1,1),(-1,1)]:
-            dx,dy = .1*x,.12*y
-            points.append((center+dx,.12+.4*dx+.3*dy,-dy))
+        for row in range(divisions):
+            for col in range(divisions):
+                for x,y in [(0,0),(1,0),(1,1),(0,0),(1,1),(0,1)]:
+                    dx,dy = .1*(2*(col+x)/divisions-1),.12*(2*(row+y)/divisions-1)
+                    points.append((center+dx,.12+.4*dx+.3*dy,-dy))
     vertices = np.asarray(points,dtype='<f4')
     scene = dict(asset=dict(version='2.0'),scene=0,scenes=[dict(nodes=[0])],
                  nodes=[dict(mesh=0)],meshes=[dict(primitives=[dict(attributes={'POSITION':0})])],

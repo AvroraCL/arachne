@@ -1,5 +1,4 @@
 """Project high-poly GLB shading normals onto the registered low mesh's UV atlas."""
-from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -7,89 +6,52 @@ from PIL import Image
 
 from model_glb import Model, normalize
 from model_surface import world_triangle_frames, xyz
-
-
-@dataclass
-class Bounds:
-    low: np.ndarray
-    high: np.ndarray
-    children: tuple
-    faces: np.ndarray | None
+from paint_kernel import high_normal_projection_kernel
 
 
 class HighSurface:
     def __init__(self, model):
-        frames = []
+        project = high_normal_projection_kernel()
+        if project is None:
+            raise ValueError('高低模法线烘焙需要新版 Rust 内核，请重新构建原生库或更新桌面版')
         worlds = model.worlds()
-        for primitive in model.primitives:
-            frames.append(world_triangle_frames(primitive,worlds[primitive['node']]))
+        frames = [world_triangle_frames(part, worlds[part['node']]) for part in model.primitives]
         if not frames:
             raise ValueError('高模中没有三角面')
         points = np.concatenate([part[0] for part in frames])
-        self.shading = np.concatenate([part[2] for part in frames]).astype(np.float32)
-        self.v0 = np.ascontiguousarray(points[:,0])
-        self.e1 = points[:,1]-points[:,0]
-        self.e2 = points[:,2]-points[:,0]
-        lower,upper = points.min(axis=1),points.max(axis=1)
+        shading = np.concatenate([part[2] for part in frames]).astype(np.float32)
+        del frames
+        lower, upper = points.min(axis=1), points.max(axis=1)
         centers = (lower+upper)*.5
-        del points,frames
+        triangles = np.ascontiguousarray(points)
+        triangles[:,1:] -= points[:,:1]
+        bounds, nodes, faces = [], [], []
+
         def build(ids):
-            low,high = lower[ids].min(axis=0),upper[ids].max(axis=0)
-            if len(ids)<=8:
-                return Bounds(low,high,(),ids)
-            spread = np.ptp(centers[ids],axis=0)
-            half = len(ids)//2
-            order = np.argpartition(centers[ids,np.argmax(spread)],half)
-            return Bounds(low,high,(build(ids[order[:half]]),build(ids[order[half:]])),None)
-        self.root = build(np.arange(len(self.v0)))
+            node = len(nodes)
+            bounds.append((lower[ids].min(axis=0), upper[ids].max(axis=0)))
+            nodes.append(None)
+            first = end = 0
+            if len(ids) <= 8:
+                first = len(faces)
+                faces.extend(ids)
+                end = len(faces)
+            else:
+                spread = np.ptp(centers[ids], axis=0)
+                half = len(ids)//2
+                order = np.argpartition(centers[ids,np.argmax(spread)], half)
+                # The previous traversal popped the right subtree first.
+                # Preserve that order for triangles at equal ray distances.
+                build(ids[order[half:]])
+                build(ids[order[:half]])
+            nodes[node] = (len(nodes), first, end)
+
+        build(np.arange(len(triangles)))
+        self._project = project(triangles, shading, np.asarray(bounds, np.float64),
+                                np.asarray(nodes, np.uintp), np.asarray(faces, np.uintp))
 
     def project(self, origins, directions, distance):
-        """First front-facing surface along each finite ray from outside the low mesh."""
-        parallel = directions==0
-        inverse = np.divide(1.,directions,out=np.zeros_like(directions),where=~parallel)
-        best = np.full(len(origins),distance,dtype=float)
-        faces = np.full(len(origins),-1,dtype=np.intp)
-        normals = np.zeros_like(origins)
-        stack = [(self.root,np.arange(len(origins)))]
-        while stack:
-            node,ids = stack.pop()
-            origin,inv,flat = origins[ids],inverse[ids],parallel[ids]
-            a,b = (node.low-origin)*inv,(node.high-origin)*inv
-            entry = np.maximum(0,np.where(flat,-np.inf,np.minimum(a,b)).max(axis=1))
-            exit_at = np.minimum(best[ids],np.where(flat,np.inf,np.maximum(a,b)).min(axis=1))
-            covered = (entry<=exit_at)&~(flat&((origin<node.low)|(origin>node.high))).any(axis=1)
-            ids = ids[covered]
-            if not len(ids):
-                continue
-            if node.children:
-                stack.extend((child,ids) for child in node.children)
-                continue
-            direction,origin = directions[ids],origins[ids]
-            for face in node.faces:
-                e1,e2 = self.e1[face],self.e2[face]
-                h = np.cross(direction,e2)
-                det = h @ e1
-                # The interpolated authored normal determines facing, including mirrored nodes.
-                usable = det!=0
-                if not usable.any():
-                    continue
-                reciprocal = np.divide(1.,det,out=np.zeros_like(det),where=usable)
-                s = origin-self.v0[face]
-                u = np.einsum('ij,ij->i',s,h)*reciprocal
-                q = np.cross(s,e1)
-                v = np.einsum('ij,ij->i',direction,q)*reciprocal
-                t = (q @ e2)*reciprocal
-                take = usable&(u>=-1e-8)&(v>=-1e-8)&(u+v<=1+1e-8)&(t>=0)&(t<=best[ids])
-                if not take.any():
-                    continue
-                n0,n1,n2 = self.shading[face]
-                normal = n0+u[take,None]*(n1-n0)+v[take,None]*(n2-n0)
-                front = np.einsum('ij,ij->i',normal,direction[take])<0
-                chosen = ids[take][front]
-                best[chosen] = t[take][front]
-                normals[chosen] = normal[front]
-                faces[chosen] = face
-        return faces>=0, normalize(normals)
+        return self._project(origins, directions, distance)
 
 
 def authored_frames(model_file, steps, objects, polygons):
