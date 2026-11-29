@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::ffi::c_void;
+use crate::mask::{document_weights, ReadDocumentMask, DOCUMENT_TILE_PIXELS};
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -115,39 +115,33 @@ pub unsafe extern "C" fn arachne_plan_document_stack_v1(
 /// Interpolate the group result against the original premultiplied backdrop.
 ///
 /// # Safety
-/// Both arrays contain count initialized RGBA pixels and are disjoint.
-/// A non-null weight array has count readable floats of the indicated width.
+/// Both arrays contain count initialized RGBA pixels, are disjoint, and
+/// represent the same range of canvas pixels starting at offset.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_resolve_document_group_v1(
-    target: *mut [f32; 4],
-    group: *const [f32; 4],
-    count: usize,
-    opacity: f64,
-    weights: *const c_void,
-    wide: bool,
-) {
+pub unsafe extern "C" fn arachne_resolve_document_group_v2(
+    target: *mut [f32; 4], group: *const [f32; 4], count: usize, offset: usize,
+    opacity: f32, read_mask: Option<ReadDocumentMask>,
+) -> bool {
     let target = unsafe { from_raw_parts_mut(target, count) };
     let group = unsafe { from_raw_parts(group, count) };
-    if weights.is_null() {
-        let amount = opacity as f32;
+    let Some(read_mask) = read_mask else {
         for (backdrop, result) in target.iter_mut().flatten().zip(group.iter().flatten()) {
-            *backdrop += (*result - *backdrop) * amount;
+            *backdrop += (*result - *backdrop) * opacity;
         }
-    } else if wide {
-        let weights = unsafe { from_raw_parts(weights.cast::<f64>(), count) };
-        for ((backdrop, result), coverage) in target.iter_mut().zip(group).zip(weights) {
+        return true;
+    };
+    let mut ids = Vec::with_capacity(count.min(DOCUMENT_TILE_PIXELS));
+    for (tile, (target, group)) in target.chunks_mut(DOCUMENT_TILE_PIXELS).zip(group.chunks(DOCUMENT_TILE_PIXELS)).enumerate() {
+        let start = (offset + tile * DOCUMENT_TILE_PIXELS) as isize;
+        ids.clear();
+        ids.extend(start..start + target.len() as isize);
+        let Some(weights) = (unsafe { document_weights(read_mask, &ids) }) else { return false };
+        for ((backdrop, result), &coverage) in target.iter_mut().zip(group).zip(weights) {
             let amount = opacity * coverage;
-            for (back, new) in backdrop.iter_mut().zip(result) {
-                *back = (f64::from(*back) + f64::from(*new - *back) * amount) as f32;
-            }
-        }
-    } else {
-        let weights = unsafe { from_raw_parts(weights.cast::<f32>(), count) };
-        for ((backdrop, result), coverage) in target.iter_mut().zip(group).zip(weights) {
-            let amount = opacity as f32 * coverage;
             for (back, new) in backdrop.iter_mut().zip(result) {
                 *back += (*new - *back) * amount;
             }
         }
     }
+    true
 }

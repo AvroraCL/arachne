@@ -8,7 +8,7 @@ use crate::{
     local_edge, morphology,
 };
 use std::ptr::null_mut;
-use std::slice::{from_raw_parts, from_raw_parts_mut};
+use std::slice::from_raw_parts;
 
 const RED: [u8; 3] = [209, 42, 49];
 const OPACITY: [u8; 256] = {
@@ -320,19 +320,5 @@ pub(crate) fn clean_edge_pixel(pixel: &mut [f32; 4], cover: f32, background: [f3
             let cleaned = ((*channel - alpha * matte * (1.0 - cover)) / cover).max(0.0).min(alpha);
             *channel += (cleaned - *channel) * weight;
         }
-    }
-}
-
-/// # Safety
-/// Pixels and coverage contain count initialized entries and do not
-/// overlap. Background points to three working-space f32 values.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_clean_edge_colors_v1(
-    pixels: *mut [f32; 4], coverage: *const f32, count: usize, background: *const [f32; 3], amount: f32,
-) {
-    let (pixels, coverage, background) =
-        unsafe { (from_raw_parts_mut(pixels, count), from_raw_parts(coverage, count), *background) };
-    for (pixel, &cover) in pixels.iter_mut().zip(coverage) {
-        clean_edge_pixel(pixel, cover, background, amount);
     }
 }

@@ -308,7 +308,8 @@ test('smooth net is continuous across cell boundaries and keeps invertible local
 test('group outline follows masked union and edge cleaning preserves coverage',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import composite_document, clean_edge_colors
+from image_documents import composite_document
+from paint_kernel import styled_source_kernel
 from tests.selection_reference import guided_bitmap_reply
 
 def ink(id,parent,rect,color):
@@ -331,9 +332,10 @@ assert out[128,175,3]==0
 coverage=np.array([.25,.5,.75],np.float32)
 foreground=np.array([.08,.2,.55],np.float32)
 pixels=np.column_stack((foreground[None,:]*coverage[:,None]+(1-coverage[:,None]),np.ones(len(coverage),np.float32)))
-cleaned=clean_edge_colors(pixels.copy(),coverage,dict(color='#ffffff',amount=1),lambda ink: np.ones(3,np.float32))
-assert np.allclose(cleaned[:,:3],foreground,atol=1e-6)
-assert np.array_equal(cleaned[:,3],pixels[:,3])
+cleaned=np.zeros_like(pixels)
+styled_source_kernel()(cleaned,[(np.arange(len(pixels)),pixels)],coverage.__getitem__,(1,1,1,1))
+assert np.allclose(cleaned[:,:3],foreground*coverage[:,None],atol=1e-6)
+assert np.array_equal(cleaned[:,3],pixels[:,3]*coverage)
 
 actual=np.tile(np.clip((np.arange(size)-110)/32,0,1),(size,1))
 pixel=(.15+.7*actual)*255
@@ -351,7 +353,7 @@ test('nested drawing groups retain clipping order, pass-through masks and canvas
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
 from image_documents import composite_document, layout_probe
-from paint_kernel import document_stack_kernels
+from paint_kernel import document_group_kernels
 
 def ink(id, color, rect, **fields):
     return dict(dict(id=id,kind='pixel',visible=True,opacity=1,blend='normal',maskEnabled=False,
@@ -382,15 +384,15 @@ masked=composite_document(document,{},256)
 assert list(masked[128,128])==[19,10,236,255],masked[128,128]
 assert layout_probe(document,{},256,dict(point=[.5,.5]))=={'hit':'tint'}
 
-_,mix=document_stack_kernels()
+_,mix,_=document_group_kernels()
 rng=np.random.default_rng(2061)
 source=rng.random((2048,4),dtype=np.float32)
 group=rng.random(source.shape,dtype=np.float32)
-for mask in (None,rng.random(len(source),dtype=np.float32),rng.random(len(source))):
+for mask in (None,rng.random(len(source),dtype=np.float32)):
     expected=source.copy()
     expected+=(group-expected)*(.67 if mask is None else .67*mask[:,None])
     actual=source.copy()
-    mix(actual,group,.67,mask)
+    mix(actual,group,.67,mask.__getitem__ if mask is not None else None)
     np.testing.assert_array_equal(actual,expected)
 `],{cwd:new URL('..',import.meta.url)});
 });
@@ -399,9 +401,9 @@ test('flattened drawing groups resolve directly from the RGBA plane with exact t
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
 from image_documents import composite_tile, image_tiles, point_tiles
-from paint_kernel import composite_document_buffer_kernel
+from paint_kernel import document_group_kernels
 
-composite=composite_document_buffer_kernel()
+composite,_,_=document_group_kernels()
 count=131141
 sample=131090
 rng=np.random.default_rng(309)
@@ -432,6 +434,68 @@ for mode in ('normal','overlay','hue'):
                              tone=gate,space='display-p3',pick=pick)
             np.testing.assert_array_equal(actual,expected)
             assert weight==expected_coverage,(weight,expected_coverage)
+`],{cwd:new URL('..',import.meta.url)});
+});
+
+test('style preparation and group masks match premultiplied pixels across native batches',()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`
+import numpy as np
+from image_documents import image_tiles
+from paint_kernel import document_group_kernels, styled_source_kernel
+from tests.blend_reference import clean_edge_colors
+
+_,mix,mask_group=document_group_kernels()
+prepare=styled_source_kernel()
+rng=np.random.default_rng(860)
+count=131072+43
+source=rng.random((count,4),dtype=np.float32)
+target=rng.random(source.shape,dtype=np.float32)
+source[::7,3]=0
+target[::11,3]=0
+source[:,:3]*=source[:,3:]
+target[:,:3]*=target[:,3:]
+weights=rng.random(count,dtype=np.float32)
+weights[::29]=0
+weights[::17]=1
+edge=dict(color='#edb9a4',amount=.73)
+matte=np.array((.87,.48,.26),np.float32)
+original=source.copy()
+for pick in (None,(count-6,[],True)):
+    indices=slice(None) if pick is None else slice(pick[0],pick[0]+1)
+    expected=target.copy()
+    expected[indices]+=(source[indices]-expected[indices])*(.71*weights[indices,None])
+    actual=target.copy()
+    mix(actual,source,.71,weights.__getitem__,pick)
+    np.testing.assert_array_equal(actual,expected)
+
+active=np.flatnonzero(source[:,3]>0)
+expected=source.copy()
+expected[active]*=weights[active,None]
+actual=source.copy()
+queries=[]
+def mask(ids):
+    queries.append((ids[0],ids[-1],len(ids)))
+    assert np.all(source[ids,3]>0)
+    return weights[ids]
+mask_group(actual,mask)
+assert len(queries)==2 and queries[1][0]>=131072,queries
+np.testing.assert_array_equal(actual,expected)
+
+expected=np.zeros_like(source)
+expected[active]=clean_edge_colors(source[active],weights[active],edge,lambda _:matte)*weights[active,None]
+actual=np.zeros_like(source)
+prepare(actual,image_tiles(source),mask,(*matte,edge['amount']))
+np.testing.assert_array_equal(actual,expected)
+np.testing.assert_array_equal(source,original)
+
+def bad_mask(_):
+    raise ValueError('蒙版测试失败')
+try:
+    prepare(actual,image_tiles(source),bad_mask)
+except ValueError as error:
+    assert str(error)=='蒙版测试失败'
+else:
+    raise AssertionError('蒙版错误被忽略')
 `],{cwd:new URL('..',import.meta.url)});
 });
 
@@ -497,11 +561,11 @@ test('native edge tools retain selection bytes, swatch fallbacks and premultipli
 from unittest.mock import patch
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
-from image_documents import clean_edge_colors, composite_document, ImageSurface
-from paint_kernel import edge_color_kernel, edge_stencil_kernel, guided_selection_kernel
+from image_documents import composite_document, ImageSurface
+from paint_kernel import edge_stencil_kernel, guided_selection_kernel, styled_source_kernel
 from tests import selection_reference as reference
 
-if guided_selection_kernel() is None or edge_color_kernel() is None or edge_stencil_kernel() is None:
+if guided_selection_kernel() is None or styled_source_kernel() is None or edge_stencil_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 
@@ -585,12 +649,14 @@ coverage[:7]=[0,.02,.021,.5,.998,.999,1]
 treatment=dict(color='#ffead7',amount=.72)
 matte=lambda _:np.array([1,.89,.73],np.float32)
 from tests.blend_reference import clean_edge_colors as reference_cleanup
-expected=reference_cleanup(points.copy(),coverage,treatment,matte)
-actual=clean_edge_colors(points.copy(),coverage,treatment,matte)
+expected=reference_cleanup(points.copy(),coverage,treatment,matte)*coverage[:,None]
+actual=np.zeros_like(points)
+styled_source_kernel()(actual,[(np.arange(len(points)),points)],coverage.__getitem__,(*matte(None),treatment['amount']))
+untreated=points*coverage[:,None]
 np.testing.assert_array_equal(actual,expected)
-np.testing.assert_array_equal(actual[:,3],points[:,3])
-np.testing.assert_array_equal(actual[[0,1,5,6]],points[[0,1,5,6]])
-assert not np.array_equal(actual[3,:3],points[3,:3])
+np.testing.assert_array_equal(actual[:,3],untreated[:,3])
+np.testing.assert_array_equal(actual[[0,1,5,6]],untreated[[0,1,5,6]])
+assert not np.array_equal(actual[3,:3],untreated[3,:3])
 
 layer=dict(id='badge',kind='pixel',opacity=.76,blend='normal',visible=True,maskEnabled=True,maskBase=0,
            strokes=[dict(uv=True,rect=[.12,.18,.79,.82],color='#eeccac',opacity=.68,erase=False)],

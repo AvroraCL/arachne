@@ -1,7 +1,7 @@
 //! Drawing-layer blending in straight RGB and premultiplied RGBA.
 
 use crate::edge::clean_edge_pixel;
-use crate::mask::ReadDocumentMask;
+use crate::mask::{document_weights, occupied_ids, ReadDocumentMask, DOCUMENT_TILE_PIXELS};
 use crate::transfer::{gray, select_transfer, TransferRgb};
 
 pub(crate) const NORMAL: u8 = 0;
@@ -355,11 +355,8 @@ pub unsafe extern "C" fn arachne_blend_drawing_tile_v1(
             *picked = -1.0;
             return true;
         }
-        let mut values = std::ptr::null();
-        if !unsafe { read_mask(request.as_ptr(), request.len(), &mut values) } {
-            return false;
-        }
-        Some(unsafe { from_raw_parts(values, request.len()) }.iter())
+        let Some(weights) = (unsafe { document_weights(read_mask, request) }) else { return false };
+        Some(weights.iter())
     } else {
         None
     };
@@ -369,16 +366,10 @@ pub unsafe extern "C" fn arachne_blend_drawing_tile_v1(
 
 fn flattened_tile<const MODE: u8>(
     target: &mut [[f32; 4]], source: &[[f32; 4]], opacity: f32,
-    mask: Option<(&[usize], &[f32])>, options: Option<&ToneOptions>,
-    sample: usize,
+    options: Option<&ToneOptions>, sample: usize,
 ) -> f32 {
     let mut coverage = -1.0;
-    if let Some((ids, weights)) = mask {
-        for (&id, &weight) in ids.iter().zip(weights) {
-            let ink = &source[id];
-            composite::<MODE>(&mut target[id], ink, opacity * weight, false);
-        }
-    } else if let Some(options) = options {
+    if let Some(options) = options {
         let mut gates = ToneGates::new(options);
         for (id, (back, ink)) in target.iter_mut().zip(source).enumerate() {
             if ink[3] > 0.0 {
@@ -402,50 +393,103 @@ fn flattened_tile<const MODE: u8>(
     coverage
 }
 
-/// Composite a flattened layer group from its existing full RGBA plane.
+fn flattened_masked_tile<const MODE: u8>(
+    target: &mut [[f32; 4]], source: &[[f32; 4]], opacity: f32,
+    ids: &[isize], weights: &[f32], offset: usize,
+) {
+    for (&id, &weight) in ids.iter().zip(weights) {
+        let id = id as usize - offset;
+        composite::<MODE>(&mut target[id], &source[id], opacity * weight, false);
+    }
+}
+
+/// Composite a flattened layer group with optional mask coverage or tone gates.
 /// # Safety
 /// Target and source are disjoint buffers of length pixels, with target
-/// writable. Optional ids and weights contain selected entries. Those
-/// indices are distinct, in range, and point at positive source alpha.
-/// A null ids pointer selects the contiguous path without group weights,
-/// where options may point to a valid tone gate. Mode is valid.
+/// writable. Offset locates these pixels in the full canvas. Mode is valid.
+/// Without a mask, a non-null options pointer must describe a valid tone gate.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_composite_document_buffer_v1(
-    target: *mut [f32; 4], source: *const [f32; 4], length: usize,
-    opacity: f32, mode: u8, ids: *const usize, weights: *const f32,
-    selected: usize, options: *const ToneOptions, sample: isize,
-) -> f32 {
+pub unsafe extern "C" fn arachne_composite_document_buffer_v2(
+    target: *mut [f32; 4], source: *const [f32; 4], length: usize, offset: usize,
+    opacity: f32, mode: u8, options: *const ToneOptions, sample: isize,
+    picked: &mut f32, read_mask: Option<ReadDocumentMask>,
+) -> bool {
     use std::slice::{from_raw_parts, from_raw_parts_mut};
     let (target, source, options) = unsafe {
         (from_raw_parts_mut(target, length), from_raw_parts(source, length), options.as_ref())
     };
-    let mask = (!ids.is_null()).then(|| unsafe {
-        (from_raw_parts(ids, selected), from_raw_parts(weights, selected))
-    });
-    dispatch!(mode, flattened_tile(target, source, opacity, mask, options, sample as usize))
-}
-
-/// Locate the pixels that need group mask evaluation without copying RGBA.
-/// # Safety
-/// Source contains count pixels and output has room for count independent
-/// indices. Returns the number of initialized indices.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_document_buffer_indices_v1(
-    source: *const [f32; 4], count: usize, offset: usize,
-    output: *mut std::mem::MaybeUninit<usize>,
-) -> usize {
-    use std::slice::{from_raw_parts, from_raw_parts_mut};
-    let (source, output) = unsafe {
-        (from_raw_parts(source, count), from_raw_parts_mut(output, count))
+    *picked = -1.0;
+    let Some(read_mask) = read_mask else {
+        *picked = dispatch!(mode, flattened_tile(target, source, opacity, options, sample as usize));
+        return true;
     };
-    let mut used = 0;
-    for (index, ink) in source.iter().enumerate() {
-        if ink[3] > 0.0 {
-            output[used].write(offset + index);
-            used += 1;
+    let mut ids = Vec::with_capacity(length.min(DOCUMENT_TILE_PIXELS));
+    for (tile, (dest, ink)) in target.chunks_mut(DOCUMENT_TILE_PIXELS).zip(source.chunks(DOCUMENT_TILE_PIXELS)).enumerate() {
+        let start = offset + tile * DOCUMENT_TILE_PIXELS;
+        occupied_ids(ink, start, &mut ids);
+        if !ids.is_empty() {
+            let Some(weights) = (unsafe { document_weights(read_mask, &ids) }) else { return false };
+            dispatch!(mode, flattened_masked_tile(dest, ink, opacity, &ids, weights, start));
         }
     }
-    used
+    true
+}
+
+/// Apply the group mask to the existing premultiplied plane before effects.
+/// # Safety
+/// The canvas contains count writable pixels. The callback provides mask
+/// weights for the requested canvas IDs and does not access the canvas.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_mask_document_buffer_v1(
+    canvas: *mut [f32; 4], count: usize, read_mask: Option<ReadDocumentMask>,
+) -> bool {
+    let Some(read_mask) = read_mask else { return true };
+    let canvas = unsafe { std::slice::from_raw_parts_mut(canvas, count) };
+    let mut ids = Vec::with_capacity(count.min(DOCUMENT_TILE_PIXELS));
+    for (tile, pixels) in canvas.chunks_mut(DOCUMENT_TILE_PIXELS).enumerate() {
+        let start = tile * DOCUMENT_TILE_PIXELS;
+        occupied_ids(pixels, start, &mut ids);
+        if !ids.is_empty() {
+            let Some(weights) = (unsafe { document_weights(read_mask, &ids) }) else { return false };
+            for (&id, &weight) in ids.iter().zip(weights) {
+                for channel in &mut pixels[id as usize - start] {
+                    *channel *= weight;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Prepare a transparent buffer's input pixels before drawing layer styles.
+/// # Safety
+/// Source and indices hold count entries. IDs are distinct valid target
+/// indices. Target is writable and disjoint from all inputs. Edge, if set,
+/// points to four f32 values containing the matte in working space and amount.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_prepare_styled_drawing_tile_v1(
+    target: *mut [f32; 4], length: usize, ids: *const isize, source: *const [f32; 4],
+    count: usize, edge: *const [f32; 4], read_mask: Option<ReadDocumentMask>,
+) -> bool {
+    use std::slice::{from_raw_parts, from_raw_parts_mut};
+    let (target, ids, source, edge) = unsafe {
+        (from_raw_parts_mut(target, length), from_raw_parts(ids, count), from_raw_parts(source, count), edge.as_ref())
+    };
+    if let Some(read_mask) = read_mask {
+        let Some(weights) = (unsafe { document_weights(read_mask, ids) }) else { return false };
+        for ((&id, &value), &coverage) in ids.iter().zip(source).zip(weights) {
+            let mut ink = value;
+            if let Some(&[r, g, b, amount]) = edge {
+                clean_edge_pixel(&mut ink, coverage, [r, g, b], amount);
+            }
+            target[id as usize] = ink.map(|channel| channel * coverage);
+        }
+    } else {
+        for (&id, &ink) in ids.iter().zip(source) {
+            target[id as usize] = ink;
+        }
+    }
+    true
 }
 
 fn blend_pixels<const MODE: u8>(base: &[[f32; 3]], source: &[[f32; 3]], output: &mut [[f32; 3]]) {

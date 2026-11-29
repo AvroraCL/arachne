@@ -689,30 +689,6 @@ def guided_selection_kernel():
 
 
 @lru_cache(maxsize=1)
-def edge_color_kernel():
-    from ctypes import c_float, c_size_t
-    import numpy as np
-
-    solve = getattr(native_paint_library(), 'arachne_clean_edge_colors_v1', None)
-    if solve is None:
-        return None
-    rgba = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    vector = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
-    solve.argtypes = [rgba,vector,c_size_t,vector,c_float]
-    solve.restype = None
-
-    def clean(pixels,coverage,background,amount):
-        if (pixels.dtype!=np.float32 or not pixels.flags.carray or pixels.shape!=(len(coverage),4)
-                or coverage.dtype!=np.float32 or background.dtype!=np.float32 or background.shape!=(3,)):
-            return False
-        solve(pixels,np.require(coverage,requirements=('C','A')),len(pixels),
-              np.require(background,requirements=('C','A')),amount)
-        return True
-
-    return clean
-
-
-@lru_cache(maxsize=1)
 def gaussian_box_kernel():
     from ctypes import POINTER, byref, c_double, c_size_t
 
@@ -900,54 +876,79 @@ def composite_tile_kernel():
 
 
 @lru_cache(maxsize=1)
-def composite_document_buffer_kernel():
-    from ctypes import POINTER, byref, c_float, c_size_t, c_ssize_t, c_uint8, c_void_p
+def document_group_kernels():
+    from ctypes import POINTER, byref, c_bool, c_float, c_size_t, c_ssize_t, c_uint8
     import numpy as np
 
     library = native_paint_library()
-    solve = getattr(library,'arachne_composite_document_buffer_v1',None)
-    indices = getattr(library,'arachne_document_buffer_indices_v1',None)
-    if solve is None or indices is None:
+    blend = getattr(library,'arachne_composite_document_buffer_v2',None)
+    interpolate = getattr(library,'arachne_resolve_document_group_v2',None)
+    trim = getattr(library,'arachne_mask_document_buffer_v1',None)
+    if blend is None or interpolate is None or trim is None:
         return None
     Options,tone_options = _composite_tone_options()
     source = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
     target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    output = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [target,source,c_size_t,c_float,c_uint8,c_void_p,c_void_p,c_size_t,POINTER(Options),c_ssize_t]
-    solve.restype = c_float
-    indices.argtypes,indices.restype = [source,c_size_t,c_size_t,output],c_size_t
+    read_mask = _document_mask_reader()
+    blend.argtypes = [target,source,c_size_t,c_size_t,c_float,c_uint8,POINTER(Options),
+                      c_ssize_t,POINTER(c_float),read_mask]
+    blend.restype = interpolate.restype = trim.restype = c_bool
+    interpolate.argtypes = [target,source,c_size_t,c_size_t,c_float,read_mask]
+    trim.argtypes = [target,c_size_t,read_mask]
+
+    def plane_window(result,pixels,pick):
+        if result.shape!=pixels.shape or result.shape[1:]!=(4,):
+            raise ValueError('绘制图层组的颜色缓冲区格式无效')
+        if pick and pick[2]:
+            offset = pick[0]
+            return result[offset:offset+1],pixels[offset:offset+1],offset
+        return result,pixels,0
 
     def composite(result,pixels,opacity,mode,*,mask=None,tone=None,space='srgb',pick=None):
-        if result.shape!=pixels.shape or result.ndim!=2 or result.shape[1]!=4:
-            raise ValueError('绘制图层组的颜色缓冲区格式无效')
-        code = BLEND_MODE_CODES[mode]
-        start,stop,sample = 0,len(result),-1
-        if pick:
-            sample = pick[0]
-            if pick[2]:
-                start,stop = sample,sample+1
-        if mask is None:
-            options = tone_options(tone,space) if tone else None
-            coverage = solve(result[start:stop],pixels[start:stop],stop-start,opacity,code,None,None,0,
-                             byref(options) if options is not None else None,sample-start)
-            return coverage if coverage>=0 else None
+        result,pixels,offset = plane_window(result,pixels,pick)
+        options = tone_options(tone,space) if tone and mask is None else None
+        sample = pick[0]-offset if pick else -1
+        picked = c_float()
+        _run_with_document_mask(blend,(result,pixels,len(result),offset,opacity,BLEND_MODE_CODES[mode],
+                                       byref(options) if options is not None else None,sample,byref(picked)),mask)
+        return picked.value if picked.value>=0 else None
 
-        tile_size = min(131072,stop-start)
-        if not tile_size:
-            return None
-        scratch = np.empty(tile_size,dtype=np.intp)
-        for left in range(start,stop,tile_size):
-            tile = pixels[left:min(left+tile_size,stop)]
-            count = indices(tile,len(tile),left,scratch)
-            if count:
-                ids = scratch[:count]
-                coverage = mask(ids)
-                if coverage.shape!=(count,) or coverage.dtype!=np.float32:
-                    raise ValueError('绘制图层组的蒙版缓冲区格式无效')
-                weights = np.require(coverage,requirements=('C','A'))
-                solve(result,pixels,len(result),opacity,code,ids.ctypes.data,weights.ctypes.data,count,None,-1)
+    def mix(result,pixels,opacity,mask=None,pick=None):
+        result,pixels,offset = plane_window(result,pixels,pick)
+        _run_with_document_mask(interpolate,(result,pixels,len(result),offset,opacity),mask)
 
-    return composite
+    def mask_group(pixels,mask):
+        _run_with_document_mask(trim,(pixels,len(pixels)),mask)
+
+    return composite,mix,mask_group
+
+
+@lru_cache(maxsize=1)
+def styled_source_kernel():
+    from ctypes import POINTER, byref, c_bool, c_float, c_size_t
+    import numpy as np
+
+    write = getattr(native_paint_library(),'arachne_prepare_styled_drawing_tile_v1',None)
+    if write is None:
+        return None
+    source = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    Edge = c_float*4
+    write.argtypes = [target,c_size_t,indices,source,c_size_t,POINTER(Edge),_document_mask_reader()]
+    write.restype = c_bool
+
+    def prepare(target,tiles,mask=None,treatment=None):
+        edge = byref(Edge(*treatment)) if treatment is not None else None
+        for ids,pixels in tiles:
+            if not len(ids):
+                continue
+            if target.shape[1:]!=(4,) or pixels.shape!=(len(ids),4):
+                raise ValueError('图层样式的颜色缓冲区格式无效')
+            _run_with_document_mask(write,(target,len(target),np.require(ids,np.intp,('C','A')),
+                                          np.require(pixels,requirements=('C','A')),len(ids),edge),mask)
+
+    return prepare
 
 
 @lru_cache(maxsize=1)
@@ -1137,24 +1138,19 @@ def legacy_top_atlas_kernel():
 
 
 @lru_cache(maxsize=1)
-def document_stack_kernels():
-    from ctypes import POINTER, Structure, c_bool, c_char_p, c_double, c_size_t, c_uint8, c_void_p
+def document_stack_kernel():
+    from ctypes import POINTER, Structure, c_char_p, c_size_t, c_uint8
     from json import dumps
-    import numpy as np
 
     library = native_paint_library()
     compile_stack = getattr(library,'arachne_plan_document_stack_v1',None)
-    resolve_group = getattr(library,'arachne_resolve_document_group_v1',None)
-    if compile_stack is None or resolve_group is None:
+    if compile_stack is None:
         return None
 
     class Step(Structure):
         _fields_ = [('layer',c_size_t),('end',c_size_t),('action',c_uint8)]
 
     compile_stack.argtypes,compile_stack.restype = [c_char_p,c_size_t,POINTER(Step),c_size_t],c_size_t
-    source = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
-    target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    resolve_group.argtypes,resolve_group.restype = [target,source,c_size_t,c_double,c_void_p,c_bool],None
     fields = ('id','parentId','kind','visible','opacity','clipped')
     actions = ('draw','group','clipStack','clipped')
     invalid = c_size_t(-1).value
@@ -1168,18 +1164,7 @@ def document_stack_kernels():
             raise ValueError('无法读取绘制图层合成顺序')
         return [(row.layer,row.end,actions[row.action]) for row in steps[:length]]
 
-    def interpolate(result,group,opacity,coverage=None):
-        if result.shape!=group.shape or result.ndim!=2 or result.shape[1]!=4:
-            raise ValueError('绘制图层组的颜色缓冲区格式无效')
-        if coverage is not None:
-            if coverage.shape!=(len(result),) or coverage.dtype not in (np.float32,np.float64):
-                raise ValueError('绘制图层组的蒙版缓冲区格式无效')
-            coverage = np.require(coverage,requirements=('C','A'))
-        resolve_group(result,group,len(result),opacity,
-                      coverage.ctypes.data if coverage is not None else None,
-                      coverage is not None and coverage.dtype==np.float64)
-
-    return plan,interpolate
+    return plan
 
 
 @lru_cache(maxsize=1)
@@ -4897,7 +4882,7 @@ def require_native_paint():
         glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_transform_kernel, stroke_block_kernel,
         inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, raster_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
-        selection_morphology_kernel, guided_selection_kernel, edge_color_kernel,
+        selection_morphology_kernel, guided_selection_kernel,
         gaussian_box_kernel, gaussian_blur_kernel, spatial_filter_kernel, composite_tile_kernel,
         blend_rgb_kernel, adjustment_kernels, curve_lut_kernel,
         transfer_rgb_kernel, material_atlas_kernel, material_mesh_kernel, material_stack_kernel, material_layer_mix_kernel, material_group_workspace_kernel,
@@ -4921,7 +4906,7 @@ def require_native_paint():
         mask_replay_kernel, paint_replay_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel,
         uv_selection_tile_kernels, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
-        alpha_bounds_kernel, document_stack_kernels, composite_document_buffer_kernel, opacity_planes_kernel, feathered_mask_kernels,
+        alpha_bounds_kernel, document_stack_kernel, document_group_kernels, styled_source_kernel, opacity_planes_kernel, feathered_mask_kernels,
         shape_kernels,
     )
     if _supports_bundled_affine():

@@ -16,13 +16,13 @@ import numpy as np
 from PIL import Image, PngImagePlugin
 from paint_surface import Surface, iter_strokes
 from paint_kernel import (adjustment_kernels, affine_sampling_kernel, bicubic_resize_kernel,
-                          composite_document_buffer_kernel, composite_tile_kernel,
-                          document_encoding_kernel, document_raster_kernel, document_stack_kernels, edge_color_kernel,
+                          document_group_kernels, composite_tile_kernel,
+                          document_encoding_kernel, document_raster_kernel, document_stack_kernel,
                           document_png_kernels, guided_selection_kernel, image_gradient_kernel, image_warp_tiles_kernel,
                           feathered_mask_kernels, rgba_decoding_kernel, warp_setup_kernel,
                           opacity_planes_kernel, raster_selection_kernel, selection_morphology_kernel,
                           document_mask_kernel, shape_kernels, spatial_filter_kernel,
-                          srgb_encoding_kernel, styled_image_tiles_kernel)
+                          srgb_encoding_kernel, styled_image_tiles_kernel, styled_source_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from image_raster_tools import flood_layer, clone_layer
 
@@ -527,14 +527,9 @@ def styled_tiles(buffer, surface, styles, color):
     return native(buffer,surface.uv_shape[0],surface.nominal_size,styles,color)
 
 
-def clean_edge_colors(pixels, coverage, treatment, color):
-    clean = edge_color_kernel()
-    if clean is None:
-        raise RuntimeError('图像边缘去杂色需要新版 Rust 内核，请重新构建工作台')
-    background = color(treatment['color'])
-    if not clean(pixels,coverage,background,treatment['amount']):
-        raise ValueError('图像边缘去杂色的像素或覆盖格式无效')
-    return pixels
+def edge_treatment(layer, mask, color):
+    treatment = layer.get('edgeDecontaminate') if mask is not None else None
+    return (*color(treatment['color']),treatment['amount']) if treatment else None
 
 
 def composite_layer(result, layer, surface, assets, space, color, clipped=False, group_base=False, pick=None):
@@ -617,14 +612,12 @@ def composite_layer(result, layer, surface, assets, space, color, clipped=False,
     else:
         ranges = placed_image_tiles(layer,surface,assets,space)
     mask = image_mask(layer, surface) if layer['maskEnabled'] else None
-    treatment = layer.get('edgeDecontaminate')
     if styled:
+        prepare = styled_source_kernel()
+        if prepare is None:
+            raise RuntimeError('图层样式需要新版 Rust 内核，请重新构建工作台')
         with composite_buffer(result, 1) as buffer:
-            for ids,pixels in ranges:
-                coverage = mask(ids) if mask is not None else None
-                if coverage is not None and treatment:
-                    pixels = clean_edge_colors(pixels.copy(),coverage,treatment,color)
-                buffer[ids] = pixels if coverage is None else pixels*coverage[:,None]
+            prepare(buffer,ranges,mask,edge_treatment(layer,mask,color))
             tiles = styled_tiles(buffer,surface,styles,color)
             blend_image_tiles(result,layer,tiles,None,space,clipped,group_base,pick)
     else:
@@ -638,8 +631,7 @@ def blend_image_tiles(result, layer, ranges, mask, space, clipped=False, group_b
     opacity = 1 if group_base else layer['opacity']
     mode = 'normal' if group_base else layer['blend']
     tone = None if group_base else layer.get('blendIf')
-    edge = layer.get('edgeDecontaminate') if mask is not None else None
-    treatment = (*color(edge['color']),edge['amount']) if edge else None
+    treatment = edge_treatment(layer,mask,color)
     for ids, pixels in ranges:
         coverage = composite_tile(result,ids,pixels,opacity,mode,clipped,tone,space,sample,
                                   mask=mask,treatment=treatment)
@@ -663,11 +655,11 @@ def composite_buffer(result, depth):
 
 
 def composite_stack(result, layers, surface, assets, space, color, pick=None):
-    native = document_stack_kernels()
-    flatten = composite_document_buffer_kernel()
-    if native is None or flatten is None:
+    plan = document_stack_kernel()
+    native = document_group_kernels()
+    if plan is None or native is None:
         raise RuntimeError('绘制图层组需要新版 Rust 内核，请重新构建工作台')
-    plan, interpolate = native
+    flatten,interpolate,mask_group = native
     steps = plan(layers)
 
     def paint(target, first, last, depth, sample):
@@ -697,19 +689,12 @@ def composite_stack(result, layers, surface, assets, space, color, pick=None):
                 buffer[:] = target
             paint(buffer, first, last, depth + 1, group_pick)
             if pass_through:
-                start, stop = (sample[0],sample[0]+1) if sample and sample[2] else (0,len(target))
-                if mask is None:
-                    interpolate(target[start:stop],buffer[start:stop],opacity)
-                else:
-                    for left in range(start,stop,131072):
-                        right = min(left+131072,stop)
-                        interpolate(target[left:right],buffer[left:right],opacity,mask(np.arange(left,right)))
+                interpolate(target,buffer,opacity,mask,sample)
             else:
                 mode = 'normal' if group['blend']=='passThrough' else group['blend']
                 if styled:
                     if mask is not None:
-                        for ids,pixels in image_tiles(buffer):
-                            buffer[ids] = pixels*mask(ids)[:,None]
+                        mask_group(buffer,mask)
                     tiles = styled_tiles(buffer,surface,styles,color)
                     if sample and sample[2]:
                         tiles = point_tiles(tiles, sample[0])
