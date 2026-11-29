@@ -45,14 +45,14 @@ export function read(id){
   doc.source=resolveSource(doc.source);
   return doc;
 }
-export function list(){
+export function list({includeSource=false}={}){
   const projects=[];
   for(const entry of fs.readdirSync(path.join(DATA,'projects'),{withFileTypes:true})){
     if(!projectIdPattern.test(entry.name)||!entry.isDirectory()&&!entry.isSymbolicLink())continue;
     try{
-      const {id,name,workflowType,revision,updated}=readProjectFile(entry.name);
+      const {id,name,workflowType,revision,updated,source}=readProjectFile(entry.name);
       const created=fs.statSync(projectDir(id)).birthtimeMs;
-      projects.push({id,name,workflowType,revision,updated,created});
+      projects.push({id,name,workflowType,revision,updated,created,...(includeSource?{source}:{})});
     }catch(error){
       if(!['ENOENT','EINVALIDPROJECT'].includes(error.code))throw error;
     }

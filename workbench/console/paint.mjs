@@ -32,6 +32,7 @@ import {isDeepStrictEqual,promisify} from 'node:util';
 import {execFile} from 'node:child_process';
 import {crc32} from 'node:zlib';
 import {ROOT,list,read,commit,forkProject,projectDir,hash,atomic} from './store.mjs';
+import {resolveSource} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
 import {cyclesOptions} from './cycles-options.mjs';
 import {pngSizeIs,exrMatches} from './cycles-output.mjs';
@@ -1710,26 +1711,6 @@ export async function verifyPaint(doc,{signal}={}){
   if(doc.modeling)validateModelState(doc.modeling);
   return paintBinding(doc);
 }
-function registrationFingerprint(source){
-  const role=file=>{
-    for(const key of ['reviewSource','baseImage','finImage','finMapping'])if(file===source[key])return key;
-    for(const [key,prefix] of [['bundle','guide'],['cacheRun','cache']]){
-      const relative=path.relative(source[key],file);
-      if(relative&&!path.isAbsolute(relative)&&relative!=='..'&&!relative.startsWith('..'+path.sep))
-        return prefix+'/'+relative.split(path.sep).join('/');
-    }
-    if(source.format==='glb'){
-      const relative=path.relative(path.dirname(source.reviewSource),file).split(path.sep).join('/');
-      if(relative.startsWith('history/'))return relative;
-    }
-    return 'registered/'+path.basename(file);
-  };
-  const files=Object.entries(source.files).map(([file,digest])=>[role(file),digest]);
-  files.sort(([a,x],[b,y])=>a<b?-1:a>b?1:x<y?-1:x>y?1:0);
-  return crypto.createHash('sha256').update(JSON.stringify({
-    material:source.material,bindingVersion:source.bindingVersion,files
-  })).digest('hex');
-}
 function validateRestoredLayers(layers){
   if(!Array.isArray(layers)||layers.length>64)throw Error('图层数量无效');
   const validId=id=>typeof id==='string'&&/^[\w-]{1,100}$/.test(id);
@@ -1758,13 +1739,27 @@ function validateRestoredLayers(layers){
     }
   }
 }
-async function restoreArchiveFiles(args,fallback){
+async function restoreArchiveFiles(args,fallback,{signal,maxBuffer=256*1024}={}){
   try{
-    await renderTextFile(paintToolsExecutable(),args,{windowsHide:true,timeout:120_000,maxBuffer:256*1024});
+    const {stdout}=await renderTextFile(paintToolsExecutable(),args,{windowsHide:true,timeout:120_000,maxBuffer,signal});
+    return stdout;
   }catch(error){
+    signal?.throwIfAborted();
     const reason=error.stderr?.trim().split(/\r?\n/).at(-1);
     throw Error(reason&&/^[\u4e00-\u9fff]/.test(reason)?reason:fallback);
   }
+}
+async function registrationFingerprints(sources,folder,signal){
+  if(!sources.length)return [];
+  const file=path.join(folder,'.registration-fingerprints.json');
+  const config=await fsp.open(file,'wx');
+  try{
+    try{await config.writeFile(JSON.stringify(sources),{signal});}
+    finally{await config.close();}
+    const output=await restoreArchiveFiles(['registration-fingerprints',file],'无法计算模型登记指纹',
+      {signal,maxBuffer:Math.max(256*1024,68*sources.length+2)});
+    return JSON.parse(output);
+  }finally{await fsp.rm(file,{force:true});}
 }
 export async function restorePaint(archive,scratch){
   const folder=path.join(scratch,'editable');
@@ -1796,14 +1791,25 @@ export async function restorePaint(archive,scratch){
     if(Object.keys(visibility).length)paint.renderVisibility=visibility;
   }
   validate({paint},{unpackBlocks:true});
+  const candidates=[];
+  const knownSources=new Map(list({includeSource:true}).map(({id,source})=>[id,source]));
+  for(const id of new Set([nativeDemoProjectId,demoProjectId,...knownSources.keys()])){
+    const stored=knownSources.get(id);
+    if(stored&&(stored.material!==geometry.material||stored.bindingVersion!==2))continue;
+    let s;
+    try{s=stored?resolveSource(stored):read(id).source;}
+    catch(error){if(['ENOENT','EINVALIDPROJECT'].includes(error.code))continue;throw error;}
+    if(s.material===geometry.material&&s.bindingVersion===2&&s.files?.[s.reviewSource]===geometry.modelSha256)
+      candidates.push({id,source:s});
+  }
+  const fingerprints=await registrationFingerprints(candidates.map(candidate=>candidate.source),folder);
   let source;
-  for(const id of new Set([nativeDemoProjectId,demoProjectId,...list().map(project=>project.id)])){
+  for(const [index,{id,source:registered}] of candidates.entries()){
+    if(fingerprints[index]!==geometry.registrationSha256)continue;
     let candidate;
     try{candidate=read(id);}
     catch(error){if(['ENOENT','EINVALIDPROJECT'].includes(error.code))continue;throw error;}
-    const s=candidate.source;
-    if(s.material!==geometry.material||s.bindingVersion!==2||
-       s.files[s.reviewSource]!==geometry.modelSha256||registrationFingerprint(s)!==geometry.registrationSha256)continue;
+    if(!isDeepStrictEqual(candidate.source,registered))continue;
     try{await checkRegisteredSource(candidate);}
     catch{continue;}
     source=candidate;
@@ -1835,14 +1841,15 @@ export async function restorePaint(archive,scratch){
   const registration=path.join(folder,'registration');
   if(fs.existsSync(registration))return installGlbRegistration(registration,async candidate=>{
     const s=candidate.source;
+    const [fingerprint]=await registrationFingerprints([s],folder);
     if(s.material!==geometry.material||s.files[s.reviewSource]!==geometry.modelSha256||
-       registrationFingerprint(s)!==geometry.registrationSha256)throw Error('包内登记模型与工程清单不一致');
+       fingerprint!==geometry.registrationSha256)throw Error('包内登记模型与工程清单不一致');
     await checkRegisteredSource(candidate);
     return restore(candidate);
   });
   throw Error('本机没有与交付包模型和 UV 缓存一致的登记工程');
 }
-async function prepareEditableFiles(doc,out,files){
+async function prepareEditableFiles(doc,out,files,signal){
   const manifestPath='editable/manifest.json',assets={};
   const entries=Object.entries(doc.paint.assets);
   if(entries.length>32000)throw Error('可编辑涂装素材数量超出打包限制');
@@ -1852,8 +1859,12 @@ async function prepareEditableFiles(doc,out,files){
     files['editable/'+assets[id].path]=assetPath(doc,id);
   }
   files[manifestPath]=path.join(out,manifestPath);
+  const editable=path.dirname(files[manifestPath]);
+  await fsp.mkdir(editable,{recursive:true});
+  const [registrationSha256]=await registrationFingerprints([doc.source],editable,signal);
+  if(!registrationSha256)throw Error('无法计算模型登记指纹');
   const geometry={material:doc.source.material,modelSha256:doc.source.files[doc.source.reviewSource],
-    registrationSha256:registrationFingerprint(doc.source),...(doc.modeling?{modelFingerprint:modelFingerprint(doc)}:{})};
+    registrationSha256,...(doc.modeling?{modelFingerprint:modelFingerprint(doc)}:{})};
   const images=Object.values(doc.paint.imageDocuments??{});
   const needsModernImageLayers=images.some(image=>image.selections?.length)||[...doc.paint.layers,...images.flatMap(image=>image.layers)]
     .some(layer=>layer.raster||layer.warp||layer.maskDensity!==undefined||layer.maskFeather!==undefined||layer.maskLinked!==undefined||
@@ -1865,7 +1876,6 @@ async function prepareEditableFiles(doc,out,files){
   };
   const metadata=JSON.stringify(manifest)+'\n';
   if(Buffer.byteLength(metadata)>64*1024*1024)throw Error('可编辑工程清单超过 64 MiB，无法生成可恢复的 ZIP');
-  await fsp.mkdir(path.dirname(files[manifestPath]),{recursive:true});
   await fsp.writeFile(files[manifestPath],metadata,{flag:'wx'});
   return {manifestPath,assetCount:Object.keys(assets).length,geometry};
 }
@@ -2132,7 +2142,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
     stage(j,withTextures?'核对 4K 贴图并打包工程':'保存可编辑工程副本');
     let portable=false;
     try{
-      const editable=await prepareEditableFiles(doc,out,files);
+      const editable=await prepareEditableFiles(doc,out,files,signal);
       const report={format:archiveFormat,revision:doc.revision,editable};
       const registration=prepareRegistrationFiles(doc.source,files);
       if(registration){
@@ -2242,7 +2252,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
       }))}:{})});
     const registration=prepareRegistrationFiles(doc.source,files);
     Object.assign(expected,registration);
-    const editable=await prepareEditableFiles(doc,pending,files);
+    const editable=await prepareEditableFiles(doc,pending,files,signal);
     const report={format:archiveFormat,revision:doc.revision,editable,...stacks,
       delivery:{version:1,confirmedAt:j.paintConfirmedAt,model:{file:'model.glb',sha256:modelSha256,
         sourceGlbSha256:model.sha256,uvSha256:model.uvSha256},material:'materials.json',render:{
