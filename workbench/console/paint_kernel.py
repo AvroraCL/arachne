@@ -2448,6 +2448,70 @@ def uv_gutter_kernel():
 
 
 @lru_cache(maxsize=1)
+def fill_face_frames_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_size_t, c_void_p, create_string_buffer
+    import numpy as np
+
+    library = native_paint_library()
+    prepare = getattr(library,'arachne_prepare_fill_faces_v1',None)
+    restore_uv = getattr(library,'arachne_legacy_fill_face_uv_v1',None)
+    if prepare is None or restore_uv is None:
+        return None
+
+    class Faces(Structure):
+        _fields_ = [(name,c_void_p) for name in ('triangles','normals','shading','uv','valid')]+[
+            ('faces',c_size_t),('cached_faces',c_size_t),('wide_shading',c_bool),('wide_uv',c_bool),('selected_uv',c_bool)]
+
+    class Frames(Structure):
+        _fields_ = [(name,c_void_p) for name in ('shading','gradients','tangents','handed')]
+
+    prepare.argtypes,prepare.restype = [POINTER(Faces),POINTER(Frames)],c_bool
+    restore_uv.argtypes = [c_char_p,c_void_p,c_void_p,c_size_t,c_void_p,c_void_p,c_size_t]
+    restore_uv.restype = c_bool
+
+    def legacy_uv(path, objects, polygons):
+        if polygons.shape != objects.shape or objects.ndim != 1:
+            raise ValueError('旧表面缓存的原 UV 索引无效')
+        objects,polygons = (np.require(a,np.int32,('C','A')) for a in (objects,polygons))
+        result = np.empty((len(objects),3,2),np.float32)
+        error = create_string_buffer(512)
+        if not restore_uv(os.fsdecode(path).encode(),objects.ctypes.data,polygons.ctypes.data,len(objects),
+                          result.ctypes.data,error,len(error)):
+            raise ValueError(error.value.decode(errors='replace'))
+        return result
+
+    def build(surface,cached_shading,valid,uv=None,selected_uv=False):
+        count = len(surface.target_triangles)
+        if cached_shading.shape!=(len(valid),3,3) or valid.ndim!=1 or surface.target_triangles.shape!=(count,3,3):
+            raise ValueError('三平面投影的三角面或顶点法线格式无效')
+        triangles = np.require(surface.target_triangles,np.float32,('C','A'))
+        shading_type = np.float64 if cached_shading.itemsize==8 else np.float32
+        shading = np.require(cached_shading,shading_type,('C','A'))
+        valid = np.require(valid,np.bool_,('C','A'))
+        normals = tangents = handed = None
+        if uv is not None:
+            if uv.shape!=(count if selected_uv else len(valid),3,2) or surface.normals.shape!=(count,3):
+                raise ValueError('三平面投影的原 UV 或三角面法线格式无效')
+            uv_type = np.float64 if uv.itemsize==8 else np.float32
+            uv = np.require(uv,uv_type,('C','A'))
+            normals = np.require(surface.normals,np.float32,('C','A'))
+            tangents = np.empty((count,3),uv_type)
+            handed = np.empty(count,np.float32)
+        output_shading = np.empty_like(triangles)
+        gradients = np.empty((count,2,3),np.float32)
+        def pointer(array):
+            return None if array is None else array.ctypes.data
+        source = Faces(*(pointer(a) for a in (triangles,normals,shading,uv,valid)),count,len(valid),
+                       shading.itemsize==8,uv is not None and uv.itemsize==8,selected_uv)
+        output = Frames(*(pointer(a) for a in (output_shading,gradients,tangents,handed)))
+        if not prepare(byref(source),byref(output)):
+            raise ValueError('三平面投影的三角面与原 UV 登记不一致')
+        return output_shading,gradients,tangents,handed
+
+    return build,legacy_uv
+
+
+@lru_cache(maxsize=1)
 def fill_geometry_kernel():
     from ctypes import c_size_t, c_void_p
     import numpy as np
@@ -4076,7 +4140,7 @@ def require_native_paint():
         registration_topology_kernels, registration_guides_kernel, registration_view_kernel,
         registration_cache_writer, registration_cache_reader, registration_surface_kernel,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
-        fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
+        fill_face_frames_kernel, fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel,
         uv_selection_raster_kernel, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,

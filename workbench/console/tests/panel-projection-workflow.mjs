@@ -96,6 +96,7 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   if(process.env.ARACHNE_PROJECTION_EVIDENCE){
     const evidence=process.env.ARACHNE_PROJECTION_EVIDENCE;
     await fs.mkdir(evidence,{recursive:true});
-    for(const name of ['uv-view','tri-view','rotated-view'])await fs.copyFile(path.join(folder,name+'.png'),path.join(evidence,name+'.png'));
+    const files=['uv-view.png','tri-view.png','rotated-view.png','final.raw','baked-color.png','baked-normal.png'];
+    for(const name of files)await fs.copyFile(path.join(folder,name),path.join(evidence,name));
   }
 }

@@ -282,6 +282,111 @@ print('native')
   else if(result!=='native')throw Error(result);
 });
 
+test('Rust triplanar face preparation preserves cache order, gradients and mirrored UV tangents',()=>{
+  execFileSync(pythonExecutable(),['-B','-X','utf8','-c',`
+from itertools import product
+from types import SimpleNamespace
+import numpy as np
+from fill_projection import projection_geometry
+from model_glb import normalize
+from paint_kernel import fill_face_frames_kernel
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+rng=np.random.default_rng(917)
+rows=231
+valid=(np.arange(rows)%3)!=1
+triangles=rng.normal(size=(rows,3,3)).astype(np.float32)
+triangles[0]=0
+triangles[2,2]=triangles[2,0]+np.float32(1e-18)
+surface=SimpleNamespace(target_triangles=triangles[valid],normals=rng.normal(size=(valid.sum(),3)).astype(np.float32))
+edges=surface.target_triangles[:,1:]-surface.target_triangles[:,:1]
+face=np.cross(edges[:,0],edges[:,1])
+dual=face/np.maximum(np.sum(face*face,axis=1,keepdims=True),1e-30)
+expected_grad=np.stack((np.cross(edges[:,1],dual),np.cross(dual,edges[:,0])),axis=1)
+build,_=fill_face_frames_kernel()
+for shading_type,uv_type in product((np.float32,np.float64),repeat=2):
+    shading=np.asfortranarray(rng.normal(size=(rows,3,3)).astype(shading_type))
+    uv=rng.random((rows*2,3,2)).astype(uv_type)[::2]
+    uv[0]=0
+    uv[2,2]=uv[2,0]
+    uv[3::11]=uv[3::11,::-1].copy()
+    selected=uv[valid]
+    du,dv=(selected[:,1:]-selected[:,:1]).transpose(2,0,1)
+    det=du[:,0]*dv[:,1]-du[:,1]*dv[:,0]
+    expected_tangent=normalize((edges[:,0]*dv[:,1,None]-edges[:,1]*dv[:,0,None])*np.sign(det[:,None]))
+    expected_handed=np.where(np.sum(face*surface.normals,axis=1)*det<0,-1.,1.).astype(np.float32)
+    expected=(shading[valid].astype(np.float32),expected_grad,expected_tangent,expected_handed)
+    for source,select in ((uv,False),(selected,True)):
+        for actual,wanted in zip(build(surface,shading,valid,source,select),expected):
+            np.testing.assert_array_equal(actual,wanted)
+            assert actual.dtype==wanted.dtype
+    with TemporaryDirectory() as folder:
+        np.savez(Path(folder)/'surfaces.npz',shading_normals=shading,uv_valid=valid,uv=uv)
+        surface.fill_projection_geometry=None
+        color=projection_geometry(surface,dict(bundle=folder),False)
+        assert color[2:]==(None,None)
+        normal=projection_geometry(surface,dict(bundle=folder),True)
+        assert projection_geometry(surface,dict(bundle=folder),False) is normal
+        for actual,wanted in zip(normal,expected):
+            np.testing.assert_array_equal(actual,wanted)
+try:
+    build(surface,shading,np.zeros(rows,bool))
+except ValueError as error:
+    assert '原 UV' in str(error)
+else:
+    raise AssertionError('material face cache with wrong count was accepted')
+`],{cwd:new URL('..',import.meta.url)});
+});
+
+test('Rust recovers the original UVs of legacy GLB faces by node and primitive polygon offset',()=>{
+  execFileSync(pythonExecutable(),['-B','-X','utf8','-c',`
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import numpy as np
+from model_glb import Model
+from paint_kernel import fill_face_frames_kernel
+from tests.glb_fixtures import write_glb
+
+positions=np.array([[0,0,0],[1,0,0],[0,1,0],[1,1,0]],dtype='<f4')
+indices=np.array([1,3,2,2,0,1],dtype='<u2')
+uv=np.array([[3571,10647],[16000,43961],[65535,61022],[1083,10000]],dtype='<u2')
+extra=np.array([[0,.25],[.375,.625],[.5,.9375],[1,.125]],dtype='<f4')
+arrays=[positions,indices,uv,extra]
+payload=b''
+views=[]
+for array in arrays:
+    views.append(dict(buffer=0,byteOffset=len(payload),byteLength=array.nbytes))
+    payload+=array.tobytes()
+def accessor(view,kind,component,**options):
+    return dict(bufferView=view,componentType=component,count=len(arrays[view]),type=kind,**options)
+scene=dict(asset=dict(version='2.0'),scene=0,scenes=[dict(nodes=[1,0])],
+   nodes=[dict(mesh=0),dict(mesh=0,scale=[-1,1,1])],
+   meshes=[dict(primitives=[dict(attributes=dict(POSITION=0,TEXCOORD_0=2),indices=1),
+                            dict(attributes=dict(POSITION=0,TEXCOORD_0=3),indices=1)])],
+   buffers=[dict(byteLength=len(payload))],bufferViews=views,
+   accessors=[accessor(0,'VEC3',5126),accessor(1,'SCALAR',5123),
+              accessor(2,'VEC2',5123,normalized=True),accessor(3,'VEC2',5126)])
+with TemporaryDirectory() as folder:
+    model=Path(folder)/'较早版本 · 双实例.glb'
+    write_glb(model,scene,payload)
+    _,restore=fill_face_frames_kernel()
+    objects=np.array([0,1,0,1,1,0,0],np.int32)[::-1]
+    polygons=np.array([3,2,0,0,3,2,3],np.int32)[::-1]
+    order={}
+    for part in Model(model).primitives:
+        order.setdefault(part['node'],[]).extend(part['uv'][part['indices']])
+    expected=np.float32([order[node][poly]*[1,-1]+[0,1] for node,poly in zip(objects,polygons)])
+    np.testing.assert_array_equal(restore(model,objects,polygons),expected)
+    try:
+        restore(model,objects,polygons+17)
+    except ValueError as error:
+        assert '原 UV' in str(error)
+    else:
+        raise AssertionError('invalid legacy polygon ID was accepted')
+`],{cwd:new URL('..',import.meta.url)});
+});
+
 test('native triplanar accumulation preserves signed tangent slopes and alpha rounding',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
 from types import SimpleNamespace

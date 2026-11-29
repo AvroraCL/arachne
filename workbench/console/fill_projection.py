@@ -3,52 +3,33 @@ from pathlib import Path
 
 import numpy as np
 
-from model_glb import Model, normalize
+from model_glb import normalize
 from paint_channels import RGB
-from paint_kernel import fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel
-
-
-def native_face_uv(surface, source):
-    # Earlier native surface caches kept triangle IDs. UVs are immutable in modeling edits.
-    if source.get('format') != 'glb' or source.get('preservedSurface'):
-        raise ValueError('此旧表面缓存缺少法线投影所需的 UV 切线数据，请以原生 GLB 重新登记模型')
-    model = Model(source['reviewSource'])
-    parts = {}
-    for part in model.primitives:
-        parts.setdefault(part['node'], []).append(part)
-    result = np.zeros((len(surface.objects),3,2),np.float32)
-    for node in np.unique(surface.objects):
-        faces = np.flatnonzero(surface.objects==node)
-        offset = 0
-        for part in parts[node]:
-            stop = offset+len(part['indices'])
-            selected = faces[(surface.polygons[faces]>=offset)&(surface.polygons[faces]<stop)]
-            if len(selected):
-                coords = part['uv'][part['indices'][surface.polygons[selected]-offset]]
-                result[selected] = coords*[1,-1]+[0,1]
-            offset = stop
-    return result
+from paint_kernel import fill_face_frames_kernel, fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel
 
 
 def projection_geometry(surface, source, normals_needed):
     cached = getattr(surface,'fill_projection_geometry',None)
     if cached is not None and (not normals_needed or cached[2] is not None):
         return cached
+    native = fill_face_frames_kernel()
+    if native is None:
+        raise ValueError('三平面投影需要新版 Rust 内核，请重新构建工作台')
+    build, legacy_uv = native
     with np.load(Path(source['bundle'])/'surfaces.npz') as data:
-        valid = data['uv_valid']
-        shading = data['shading_normals'][valid].astype(np.float32)
-        uv = (data['uv'][valid] if 'uv' in data else native_face_uv(surface,source)) if normals_needed else None
-    edges = surface.target_triangles[:,1:]-surface.target_triangles[:,:1]
-    face = np.cross(edges[:,0],edges[:,1])
-    dual = face / np.maximum(np.sum(face*face,axis=1,keepdims=True),1e-30)
-    gradients = np.stack((np.cross(edges[:,1],dual),np.cross(dual,edges[:,0])),axis=1)
-    tangent = handed = None
-    if normals_needed:
-        du,dv = (uv[:,1:]-uv[:,:1]).transpose(2,0,1)
-        det = du[:,0]*dv[:,1]-du[:,1]*dv[:,0]
-        tangent = normalize((edges[:,0]*dv[:,1,None]-edges[:,1]*dv[:,0,None])*np.sign(det[:,None]))
-        handed = np.where(np.sum(face*surface.normals,axis=1)*det<0,-1.,1.).astype(np.float32)
-    surface.fill_projection_geometry = shading,gradients,tangent,handed
+        uv = None
+        selected = False
+        if normals_needed:
+            if 'uv' in data:
+                uv = data['uv']
+            else:
+                # Earlier native caches kept polygon IDs. Modeling replay does
+                # not change the original UVs associated with those IDs.
+                if source.get('format') != 'glb' or source.get('preservedSurface'):
+                    raise ValueError('此旧表面缓存缺少法线投影所需的 UV 切线数据，请以原生 GLB 重新登记模型')
+                uv = legacy_uv(source['reviewSource'],surface.objects,surface.polygons)
+                selected = True
+        surface.fill_projection_geometry = build(surface,data['shading_normals'],data['uv_valid'],uv,selected)
     return surface.fill_projection_geometry
 
 
