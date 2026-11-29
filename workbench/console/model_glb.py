@@ -5,9 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from paint_glb import read_glb, write_glb
-
-TYPES = {5120:'i1',5121:'u1',5122:'<i2',5123:'<u2',5125:'<u4',5126:'<f4'}
+from paint_glb import glb_binary, read_glb, write_glb
 
 
 def checksum(path):
@@ -96,7 +94,7 @@ def authored_groups(entry, key, count):
 
 class Model:
     def __init__(self, file, registration=False):
-        self.scene,self.binary = read_glb(Path(file).read_bytes())
+        self.scene,self.binary = read_glb(Path(file).read_bytes(),mutable=False)
         scene = self.scene
         if scene.get('skins') or any(node.get('extensions',{}).get('EXT_mesh_gpu_instancing') for node in scene['nodes']):
             raise ValueError('请先将骨骼或 GPU 实例转换成静态网格')
@@ -134,22 +132,8 @@ class Model:
         view = index(self.scene['bufferViews'],entry['bufferView'])
         if view.get('buffer',0) != 0 or view.get('extensions',{}).get('EXT_meshopt_compression'):
             raise ValueError('请使用内嵌未压缩的 GLB 网格')
-        dtype = np.dtype(TYPES[entry['componentType']])
         columns = {'SCALAR':1,'VEC2':2,'VEC3':3,'VEC4':4}[kind]
-        item_size = dtype.itemsize*columns
-        stride = view.get('byteStride',item_size)
-        start = view.get('byteOffset',0)
-        offset,count = entry.get('byteOffset',0),entry['count']
-        end = offset+(count-1)*stride+item_size
-        if (not 0 < count <= 3_000_000 or start < 0 or offset < 0 or stride < item_size or
-                end > view['byteLength'] or start+end > len(self.binary)):
-            raise ValueError('GLB 顶点数据越界')
-        values = np.ndarray((count,columns),dtype=dtype,buffer=self.binary,
-                            offset=start+offset,strides=(stride,dtype.itemsize)).copy()
-        if entry.get('normalized') and dtype.kind in 'iu':
-            values = np.maximum(values.astype(float)/np.iinfo(dtype).max,-1)
-        if not np.isfinite(values).all():
-            raise ValueError('GLB 顶点数据包含无效数值')
+        values = glb_binary()[2](self.binary,entry,view,columns)
         self.accessors[key,kind] = values
         return values
 

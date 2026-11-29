@@ -3,15 +3,14 @@ import copy
 import hashlib
 import io
 import json
-import struct
 import sys
 from pathlib import Path
 
 from PIL import Image
 
 
-JSON = b'JSON'
-BIN = b'BIN\0'
+from paint_kernel import glb_binary_kernels
+
 SIZE = (4096, 4096)
 
 
@@ -22,21 +21,24 @@ def checked(file, digest):
     return data
 
 
-def read_glb(data):
-    if len(data) < 28 or struct.unpack_from('<4sII', data) != (b'glTF', 2, len(data)):
-        raise ValueError('登记模型不是有效的 GLB 2.0')
-    length, kind = struct.unpack_from('<I4s', data, 12)
-    end = 20 + length
-    if kind != JSON or length % 4 or end + 8 > len(data):
-        raise ValueError('GLB 场景数据无效')
-    scene = json.loads(data[20:end])
-    binary_size, kind = struct.unpack_from('<I4s', data, end)
+def glb_binary():
+    kernels = glb_binary_kernels()
+    if kernels is None:
+        raise ValueError('读写 GLB 需要新版 Rust 内核，请重新构建原生库或更新桌面版')
+    return kernels
+
+
+def read_glb(data, *, mutable=True):
+    json_end, binary_start = glb_binary()[0](data)
+    scene = json.loads(data[20:json_end])
+    binary_size = len(data)-binary_start
     buffers = scene.get('buffers', [])
-    if (kind != BIN or end + 8 + binary_size != len(data) or len(buffers) != 1 or
-            'uri' in buffers[0] or not binary_size - 3 <= buffers[0]['byteLength'] <= binary_size or
+    if (len(buffers) != 1 or 'uri' in buffers[0] or
+            not binary_size - 3 <= buffers[0]['byteLength'] <= binary_size or
             any('uri' in image for image in scene.get('images', []))):
         raise ValueError('请使用不依赖外部文件的登记 GLB')
-    return scene, bytearray(data[end + 8:])
+    binary = memoryview(data)[binary_start:]
+    return scene, bytearray(binary) if mutable else binary.toreadonly()
 
 
 def append_texture(scene, binary, png, name):
@@ -249,13 +251,7 @@ def main(config):
 def write_glb(file, scene, binary):
     scene['buffers'][0]['byteLength'] = len(binary)
     metadata = json.dumps(scene, ensure_ascii=False, separators=(',', ':')).encode()
-    metadata += b' ' * (-len(metadata) % 4)
-    length = 28 + len(metadata) + len(binary)
-    with Path(file).open('xb') as output:
-        output.write(struct.pack('<4sIII4s', b'glTF', 2, length, len(metadata), JSON))
-        output.write(metadata)
-        output.write(struct.pack('<I4s', len(binary), BIN))
-        output.write(binary)
+    glb_binary()[1](file,metadata,binary)
 
 
 if __name__ == '__main__':

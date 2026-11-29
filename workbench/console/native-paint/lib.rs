@@ -157,6 +157,7 @@ mod material_surface;
 mod material_mask;
 mod mesh_pick;
 mod fill_projection;
+mod glb_binary;
 mod uv_gutter;
 mod mesh_vectors;
 mod morphology;

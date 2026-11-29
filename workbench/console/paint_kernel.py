@@ -27,6 +27,83 @@ def native_paint_library():
 
 
 @lru_cache(maxsize=1)
+def glb_binary_kernels():
+    from ctypes import (POINTER, Structure, byref, c_bool, c_char_p,
+                        c_size_t, c_uint8, c_uint32, c_void_p, create_string_buffer)
+    from errno import EEXIST
+    import numpy as np
+
+    library = native_paint_library()
+    ranges = getattr(library, 'arachne_glb_ranges_v1', None)
+    write = getattr(library, 'arachne_write_glb_v1', None)
+    read = getattr(library, 'arachne_glb_accessor_v1', None)
+    if ranges is None or write is None or read is None:
+        return None
+
+    class Accessor(Structure):
+        _fields_ = [(field,c_size_t) for field in ('view_start','view_size','offset','count','columns','stride')] + [
+            ('component',c_uint32),('normalized',c_bool)]
+
+    bounds = c_size_t*2
+    ranges.argtypes, ranges.restype = [c_void_p,c_size_t,bounds], c_uint8
+    write.argtypes = [c_char_p,c_void_p,c_size_t,c_void_p,c_size_t,c_void_p,c_size_t]
+    write.restype = c_size_t
+    read.argtypes = [c_void_p,c_size_t,POINTER(Accessor),c_void_p,c_size_t]
+    read.restype = c_uint8
+    exists = c_size_t(-1).value
+    types = {5120:'i1',5121:'u1',5122:'<i2',5123:'<u2',5125:'<u4',5126:'<f4'}
+
+    def buffer(data):
+        return data if isinstance(data,bytes) else np.frombuffer(data,np.uint8).ctypes.data_as(c_void_p)
+
+    def chunks(data):
+        result = bounds()
+        status = ranges(buffer(data),len(data),result)
+        if status:
+            raise ValueError((
+                '登记模型不是有效的 GLB 2.0',
+                'GLB 场景数据无效',
+                '请使用不依赖外部文件的登记 GLB',
+            )[status-1])
+        return tuple(result)
+
+    def save(path, json, binary):
+        filename = os.fsdecode(path)
+        if '\0' in filename:
+            raise ValueError('GLB 文件路径包含空字符')
+        error = create_string_buffer(512)
+        count = write(filename.encode('utf-8'),json,len(json),buffer(binary),len(binary),error,len(error))
+        if count == exists:
+            raise FileExistsError(EEXIST,os.strerror(EEXIST),filename)
+        if count:
+            raise OSError('写入 GLB 失败：'+error.raw[:count].decode('utf-8','replace'))
+
+    def accessor(binary, entry, view, columns):
+        component = entry['componentType']
+        if component not in types:
+            raise ValueError('GLB 顶点数据的分量类型无效')
+        dtype = np.dtype(types[component])
+        count = entry['count']
+        start, size, offset = view.get('byteOffset',0), view['byteLength'], entry.get('byteOffset',0)
+        stride = view.get('byteStride',dtype.itemsize*columns)
+        numeric = (start,size,offset,count,stride)
+        if (any(type(value) is not int or not 0<=value<=sys.maxsize for value in numeric)
+                or not 1<=count<=3_000_000):
+            raise ValueError('GLB 顶点数据越界')
+        normalized = bool(entry.get('normalized')) and dtype.kind in 'iu'
+        values = np.empty((count,columns),np.float64 if normalized else dtype)
+        spec = Accessor(start,size,offset,count,columns,stride,component,normalized)
+        status = read(buffer(binary),len(binary),byref(spec),values.ctypes.data,values.nbytes)
+        if status == 1:
+            raise ValueError('GLB 顶点数据越界')
+        if status == 2:
+            raise ValueError('GLB 顶点数据包含无效数值')
+        return values
+
+    return chunks, save, accessor
+
+
+@lru_cache(maxsize=1)
 def inverse_grid_kernel():
     from ctypes import c_size_t
     import numpy as np
@@ -4194,7 +4271,7 @@ def flat_rectangle_kernel():
 def require_native_paint():
     """Verify the bundled library before an installer is published."""
     kernels = (
-        inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
+        glb_binary_kernels, inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
