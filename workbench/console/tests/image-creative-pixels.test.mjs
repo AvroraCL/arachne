@@ -1516,6 +1516,70 @@ with tempfile.TemporaryDirectory() as folder:
 `,frames,photoTool],{cwd:new URL('..',import.meta.url)});
 });
 
+test('native TIFF opens indexed coverage and keeps palette colors through orientation and placement',
+  {skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',nativePhoto+nativeTiffFixture+`
+import lzma
+
+with tempfile.TemporaryDirectory() as folder:
+    source=Path(folder)/'索引和透明度.tif'
+    dest=source.with_suffix('.png')
+    p3=profile_bytes('display-p3')
+    palette=[(i*31%256,i*87%256,i*13%256) for i in range(256)]
+    samples=[(i*11%256,i*17%256) for i in range(77)]
+    image=Image.new('PA',(11,7))
+    image.putpalette([channel for entry in palette for channel in entry])
+    image.putdata(samples)
+    expected=Image.frombytes('RGBA',image.size,bytes(c for index,a in samples for c in (*palette[index],a)))
+    expected=expected.transpose(Image.Transpose.ROTATE_270)
+    place=dict(name=source.name,source=source,destination=dest,workingSpace='display-p3')
+    open_doc=dict(name=source.name,source=source,destination=dest,
+                  openWorkingSpace='auto',documentInfo=dest.with_suffix('.info.json'))
+
+    def check():
+        for operation in (place,open_doc):
+            native_photo(operation)
+            with Image.open(dest) as result:
+                assert result.mode=='RGBA' and result.size==expected.size
+                assert result.info['icc_profile']==p3 and result.tobytes()==expected.tobytes()
+
+    for options in (dict(compression='tiff_lzw'),dict(big_tiff=True)):
+        image.save(source,tiffinfo={274:6},icc_profile=p3,**options)
+        check()
+    # LZMA, big-endian TIFF, two planes and a short final strip.
+    table=[c*257 for plane in zip(*palette) for c in plane]
+    blocks=[lzma.compress(bytes(sample[band] for sample in samples[row*11:(row+4)*11]))
+            for band in (0,1) for row in (0,4)]
+    write_tiff(source,{256:11,257:7,258:(8,8),262:3,274:6,277:2,278:4,284:2,
+                       320:table,338:2,34675:p3},blocks,big_endian=True)
+    check()
+`,photoTool],{cwd:new URL('..',import.meta.url)});
+});
+
+test('native TIFF preserves raw and compressed full-resolution YCbCr color through ICC and orientation',
+  {skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',nativePhoto+nativeTiffFixture+`
+from PIL import ImageOps
+
+with tempfile.TemporaryDirectory() as folder:
+    source=Path(folder)/'色度.tif'
+    dest=source.with_suffix('.png')
+    p3=profile_bytes('display-p3')
+    pixels=bytes(c for i in range(37*53) for c in (i*17%256,i*71%256,i*107%256))
+    image=Image.frombytes('YCbCr',(37,53),pixels)
+    limited={529:tuple(map(TiffImagePlugin.IFDRational,(.2126,.7152,.0722))),
+             532:(16,235,128,240,128,240)}
+    args=dict(name=source.name,source=source,destination=dest,workingSpace='display-p3')
+    for options in (('raw',{}),('tiff_deflate',{}),('tiff_deflate',limited)):
+        codec, color=options
+        image.save(source,compression=codec,tiffinfo={530:(1,1),274:6,**color},icc_profile=p3)
+        native_photo(args)
+        with Image.open(source) as reference, Image.open(dest) as result:
+            expected=ImageOps.exif_transpose(reference).convert('RGB')
+            assert result.size==(53,37) and result.info['icc_profile']==p3 and result.tobytes()==expected.tobytes()
+`,photoTool],{cwd:new URL('..',import.meta.url)});
+});
+
 test('a tagged CMYK photo converts directly into the working RGB space while its four ink channels are intact',
   {skip:!existsSync(photoTool)?'build the Rust workbench tools':!existsSync(cmykProfile)?'requires a local CMYK ICC profile':false},()=>{
   execFileSync(pythonExecutable(),['-B','-c',nativePhoto+`

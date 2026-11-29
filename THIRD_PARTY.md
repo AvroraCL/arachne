@@ -18,6 +18,8 @@ OBJ 与 MTL 导入使用 `encoding_rs` 读取 GB18030 文本。文件名匹配�
 
 原生 TIFF 读写使用 `rusty_tiff` 及其 JPEG 解码依赖 `rusty_jpeg`，LZMA2、Zstandard 和 WebP 解码分别使用 `lzma-rust2`、`ruzstd` 和 `image-webp`。This software is based in part on the work of the Independent JPEG Group. [版权与许可](workbench/console/release-support/licenses/Rust-TIFF-LICENSES.txt)随两种桌面包分发。
 
+TIFF 的 YCbCr 转换沿用 [Pillow](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/ConvertYCbCr.c) 与 [LibTIFF](https://gitlab.com/libtiff/libtiff/-/blob/v4.7.2/libtiff/tif_color.c) 的舍入约定，以保留已有导入结果。
+
 ## 选区栅格化和采样
 
 原生选区沿用 Pillow 13.0.0 的多边形端点规则、双线性仿射采样和 BOX 重采样约定。

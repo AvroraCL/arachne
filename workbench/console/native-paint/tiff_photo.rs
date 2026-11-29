@@ -1,6 +1,6 @@
 //! TIFF sample ordering and color interpretation at the photo import boundary.
 
-use crate::{glb_image::Image, tiff_chunks};
+use crate::{glb_image::Image, tiff_chunks, tiff_color, tiff_palette};
 use png::ColorType;
 use rusty_tiff::{
     tags::{compression, photometric},
@@ -8,7 +8,7 @@ use rusty_tiff::{
 };
 use std::fmt;
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Read, Seek};
 use std::path::Path;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -44,7 +44,7 @@ fn read_error(error: TiffError) -> Box<dyn std::error::Error> {
 }
 
 fn read_samples(
-    decoder: &mut Decoder<BufReader<File>>,
+    decoder: &mut Decoder<impl Read + Seek>,
     path: &Path,
     info: &rusty_tiff::ImageInfo,
     limits: Limits,
@@ -86,7 +86,35 @@ pub(crate) fn decode(
     if decoder.more_images() {
         return Err("请选择单帧贴图".into());
     }
+    let ifd = decoder.current_ifd();
+    if ifd.contains(Tag::PhotometricInterpretation)
+        && ifd.contains(Tag::SamplesPerPixel)
+        && decoder
+            .get_tag_u32(Tag::PhotometricInterpretation)
+            .map_err(read_error)?
+            == u32::from(photometric::PALETTE)
+        && decoder
+            .get_tag_u32(Tag::SamplesPerPixel)
+            .map_err(read_error)?
+            == 2
+    {
+        let view = tiff_palette::indices_view(path, &decoder).map_err(read_error)?;
+        let samples = Decoder::new(view)
+            .map_err(read_error)?
+            .with_limits(limits.clone());
+        return decode_image(samples, path, size, limits, open, true);
+    }
+    decode_image(decoder, path, size, limits, open, false)
+}
 
+fn decode_image(
+    mut decoder: Decoder<impl Read + Seek>,
+    path: &Path,
+    size: [usize; 2],
+    limits: Limits,
+    open: bool,
+    indexed_alpha: bool,
+) -> Result<TiffPhoto> {
     let info = decoder.info().map_err(read_error)?;
     let count = usize::from(info.samples_per_pixel);
     let bits = info.bits_per_sample;
@@ -114,14 +142,26 @@ pub(crate) fn decode(
         None
     };
     let extra = info.extra_samples.first().copied();
-    let gray = matches!(
-        info.photometric,
-        photometric::WHITE_IS_ZERO | photometric::BLACK_IS_ZERO
-    ) || (info.photometric == photometric::YCBCR && count == 1);
+    let gray = !indexed_alpha
+        && (matches!(
+            info.photometric,
+            photometric::WHITE_IS_ZERO | photometric::BLACK_IS_ZERO
+        ) || (info.photometric == photometric::YCBCR && count == 1));
     let lab = info.photometric == photometric::CIELAB;
     let cmyk = info.photometric == photometric::SEPARATED;
-    let palette = info.photometric == photometric::PALETTE;
+    let palette = indexed_alpha || info.photometric == photometric::PALETTE;
+    let ycbcr = info.photometric == photometric::YCBCR
+        && !matches!(info.compression, compression::JPEG | compression::OLD_JPEG)
+        && info.sample_kind == SampleKind::Uint
+        && bits == 8
+        && count == 3
+        && decoder.current_ifd().contains(Tag::YCbCrSubSampling)
+        && decoder
+            .get_tag_u16_vec(Tag::YCbCrSubSampling)
+            .map_err(read_error)?
+            == [1, 1];
     let rgb = info.photometric == photometric::RGB
+        || ycbcr
         || (info.photometric == photometric::YCBCR
             && info.compression == compression::JPEG
             && count == 3);
@@ -197,8 +237,14 @@ pub(crate) fn decode(
     } else {
         // The existing 16-bit grayscale importer reads stored samples even
         // for WhiteIsZero TIFF. Keep those values stable when reimporting.
-        let decoded = read_samples(&mut decoder, path, &info, limits, gray && bits == 16)?;
-        let data = match decoded {
+        let decoded = read_samples(
+            &mut decoder,
+            path,
+            &info,
+            limits,
+            gray && bits == 16 || ycbcr,
+        )?;
+        let mut data = match decoded {
             DecodingResult::U8(values) if bits < 8 => {
                 let step = 255 / ((1u8 << bits) - 1);
                 let data = unpack(&values, size, bits, |v| [v * step, v * step, v * step, 255])?;
@@ -223,6 +269,10 @@ pub(crate) fn decode(
         };
         if data.len() != size[0] * size[1] * count {
             return Err(UNREADABLE.into());
+        }
+        if ycbcr {
+            tiff_color::ycbcr_to_rgb(&mut data, &mut decoder, info.compression)
+                .map_err(read_error)?;
         }
         if cmyk {
             let inks = if count == 4 {

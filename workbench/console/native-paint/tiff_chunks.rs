@@ -35,7 +35,7 @@ impl Codec {
 
 pub(crate) fn uncompressed_view(
     path: &Path,
-    decoder: &mut Decoder<BufReader<File>>,
+    decoder: &mut Decoder<impl Read + Seek>,
     info: &ImageInfo,
     limits: &Limits,
     codec: Codec,
