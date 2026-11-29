@@ -114,29 +114,15 @@ pub unsafe extern "C" fn arachne_apply_material_mask_strokes_v1(
     if wide_ids { replay!(i64) } else { replay!(i32) }
 }
 
-/// Rasterize a translated uniform rectangle from its two bilinear axes.
-///
-/// # Safety
-/// Width and height are positive. The axes contain width and height pairs.
-/// The writable output contains width * height floats and does not alias them.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_translated_rect_mask_v1(
-    columns: *const [f64; 2],
-    rows: *const [f64; 2],
-    width: usize,
-    height: usize,
+pub(crate) fn rasterize_translated_rectangle(
+    columns: &[[f64; 2]],
+    rows: &[[f64; 2]],
     base: f32,
     opacity: f32,
     value: f32,
-    output: *mut f32,
+    output: &mut [f32],
 ) {
-    let (columns, rows, output) = unsafe {
-        (
-            from_raw_parts(columns, width),
-            from_raw_parts(rows, height),
-            from_raw_parts_mut(output, width * height),
-        )
-    };
+    let width = columns.len();
     let authored = f64::from(value * opacity);
     let opacity = f64::from(opacity);
     for (row, y) in output.chunks_exact_mut(width).zip(rows) {

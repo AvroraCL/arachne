@@ -4472,18 +4472,23 @@ def sparse_mask_buffers(mask):
 
 
 @lru_cache(maxsize=1)
-def feathered_mask_kernel():
+def feathered_mask_kernels():
     from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_void_p
     import numpy as np
 
     library = native_paint_library()
     prepare = getattr(library,'arachne_prepare_feathered_mask_v1',None)
-    if prepare is None:
+    rectangle = getattr(library,'arachne_prepare_translated_rect_mask_v1',None)
+    source_window = getattr(library,'arachne_translated_mask_window_v1',None)
+    if prepare is None or rectangle is None or source_window is None:
         return None
     free = library.arachne_free_feathered_mask_v1
     sample = library.arachne_sample_feathered_mask_v1
     grid_type = c_size_t*4
     shift_type = c_double*2
+    rect_type = c_double*4
+    paint_type = c_float*3
+    window_type = c_size_t*3
 
     class Source(Structure):
         _fields_ = [(name,c_void_p) for name in ('ids','alpha','value')]+[
@@ -4491,6 +4496,10 @@ def feathered_mask_kernel():
 
     prepare.argtypes = [POINTER(grid_type),POINTER(shift_type),POINTER(Source),c_size_t,c_float,c_size_t,c_double,c_bool]
     prepare.restype = c_void_p
+    rectangle.argtypes = [grid_type,shift_type,shift_type,rect_type,paint_type,c_size_t,c_double]
+    rectangle.restype = c_void_p
+    source_window.argtypes = [grid_type,shift_type,shift_type,window_type]
+    source_window.restype = None
     free.argtypes,free.restype = [c_void_p],None
     sample.argtypes,sample.restype = [c_void_p,c_void_p,c_size_t,c_void_p],None
 
@@ -4502,6 +4511,9 @@ def feathered_mask_kernel():
                                     grid_type(*origin),shift_type(*offset),shift==offset and grid==origin)
         handle = prepare(byref(grid_type(*grid)),byref(shift_type(*shift)),descriptors,len(inputs),
                          base,half,edge,translated)
+        return sampler(handle)
+
+    def sampler(handle):
         backing = _RegisteredBuffers(handle,free)
 
         def at(ids):
@@ -4512,28 +4524,17 @@ def feathered_mask_kernel():
 
         return at
 
-    return build
+    def build_rectangle(grid,current,authored,stroke,base,blur):
+        handle = rectangle(grid_type(*grid),shift_type(*current),shift_type(*authored),
+                           rect_type(*stroke['rect']),paint_type(base,stroke['opacity'],stroke['value']),*blur)
+        return sampler(handle) if handle else None
 
+    def authored_window(grid,current,authored):
+        window = window_type()
+        source_window(grid_type(*grid),shift_type(*current),shift_type(*authored),window)
+        return tuple(window)
 
-@lru_cache(maxsize=1)
-def translated_rect_mask_kernel():
-    from ctypes import c_float, c_size_t
-    import numpy as np
-
-    raster = getattr(native_paint_library(),'arachne_translated_rect_mask_v1',None)
-    if raster is None:
-        return None
-    axis = np.ctypeslib.ndpointer(dtype=np.float64, ndim=2, flags=('C_CONTIGUOUS','ALIGNED'))
-    output = np.ctypeslib.ndpointer(dtype=np.float32, ndim=3, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    raster.argtypes = [axis,axis,c_size_t,c_size_t,c_float,c_float,c_float,output]
-    raster.restype = None
-
-    def fill(x,y,base,opacity,value):
-        tile = np.empty((len(y),len(x),1),dtype=np.float32)
-        raster(x,y,len(x),len(y),base,opacity,value,tile)
-        return tile
-
-    return fill
+    return build,build_rectangle,authored_window
 
 
 @lru_cache(maxsize=1)
@@ -4627,7 +4628,7 @@ def require_native_paint():
         mask_replay_kernel, paint_replay_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel,
         uv_selection_raster_kernel, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
-        alpha_bounds_kernel, feathered_mask_kernel,
+        alpha_bounds_kernel, feathered_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,
     )
     if _supports_bundled_affine():

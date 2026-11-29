@@ -2,7 +2,7 @@
 
 use crate::filters::blur;
 use crate::image_gradient::{mask_gradient_value, texel, Gradient};
-use crate::mask::Mask;
+use crate::mask::{rasterize_translated_rectangle, Mask};
 use crate::sampling::{blend_mapped_mask, mask_coordinates, MaskWarpStep, MASK_REPLAY_BLOCK};
 use crate::uv_selection::UvMask;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -84,6 +84,40 @@ pub struct FeatheredMask {
     pixels: Vec<f32>,
     side: usize,
     base: f32,
+}
+
+// Move the destination window back to the stroke's authored space. The
+// source needs one extra sample on each edge for bilinear interpolation.
+fn translated_source_grid(grid: [usize; 4], current: [f64; 2], authored: [f64; 2]) -> [usize; 4] {
+    let [side, raster, left, bottom] = grid;
+    if side == raster {
+        return grid;
+    }
+    let source_side = (side + 2).min(raster);
+    let max_origin = (raster - source_side) as isize;
+    let origin = |position: usize, old: f64, new: f64| {
+        ((((old - new) * raster as f64 + position as f64).floor() as isize) - 1)
+            .clamp(0, max_origin) as usize
+    };
+    let source_left = origin(left, authored[0], current[0]);
+    let top = raster - bottom - side;
+    let source_top = origin(top, authored[1], current[1]);
+    [
+        source_side,
+        raster,
+        source_left,
+        raster - source_top - source_side,
+    ]
+}
+
+fn rectangle_weights(coordinate: f64, start: usize, stop: usize) -> [f64; 2] {
+    let first = coordinate.floor();
+    let fraction = coordinate - first;
+    let contains = |pixel| pixel >= start as f64 && pixel < stop as f64;
+    [
+        if contains(first) { 1.0 - fraction } else { 0.0 },
+        if contains(first + 1.0) { fraction } else { 0.0 },
+    ]
 }
 
 impl FeatheredMask {
@@ -176,6 +210,72 @@ impl FeatheredMask {
         }
     }
 
+    fn from_rectangle(
+        grid: [usize; 4],
+        current: [f64; 2],
+        authored: [f64; 2],
+        [left, low_v, right, high_v]: [f64; 4],
+        paint: [f32; 3],
+        half: usize,
+        edge: f64,
+    ) -> Option<Self> {
+        let [side, raster, ox, oy] = grid;
+        let [source_side, _, sx, sy] = translated_source_grid(grid, current, authored);
+        let raster = raster as f64;
+        let sample_edge = |uv: f64| (uv * raster - 0.5).ceil() as isize;
+        let col = |u| (sample_edge(u) - sx as isize).clamp(0, source_side as isize) as usize;
+        let row = |v| {
+            (raster as isize - sample_edge(v) - sy as isize).clamp(0, source_side as isize) as usize
+        };
+        let (top, bottom, left, right) = (row(high_v), row(low_v), col(left), col(right));
+        if top >= bottom || left >= right {
+            return None;
+        }
+
+        let dx = sx as f64 - ox as f64 + (current[0] - authored[0]) * raster;
+        let dy = sy as f64 - oy as f64 + (authored[1] - current[1]) * raster;
+        let bounds = Bounds::clipped(
+            [
+                top as f64 + dy,
+                bottom as f64 + dy,
+                left as f64 + dx,
+                right as f64 + dx,
+            ],
+            side,
+            3 * (half + 1) + 2,
+        );
+        let [base, opacity, ink] = paint;
+        if bounds.empty() {
+            return Some(Self {
+                bounds,
+                pixels: Vec::new(),
+                side,
+                base,
+            });
+        }
+        let columns: Vec<_> = (bounds.left..bounds.right)
+            .map(|col| {
+                let u = ((col + ox) as f64 + 0.5) / raster - current[0] + authored[0];
+                rectangle_weights(u * raster - 0.5 - sx as f64, left, right)
+            })
+            .collect();
+        let rows: Vec<_> = (bounds.top..bounds.bottom)
+            .map(|row| {
+                let v = 1.0 - ((row + oy) as f64 + 0.5) / raster - current[1] + authored[1];
+                rectangle_weights((1.0 - v) * raster - 0.5 - sy as f64, top, bottom)
+            })
+            .collect();
+        let mut pixels = vec![0.0; columns.len() * rows.len()];
+        rasterize_translated_rectangle(&columns, &rows, base, opacity, ink, &mut pixels);
+        blur(&mut pixels, rows.len(), columns.len(), 1, half, edge);
+        Some(Self {
+            bounds,
+            pixels,
+            side,
+            base,
+        })
+    }
+
     fn sample(&self, id: i32) -> f32 {
         let id = id as usize;
         let row = id / self.side;
@@ -209,6 +309,39 @@ pub unsafe extern "C" fn arachne_prepare_feathered_mask_v1(
     Box::into_raw(Box::new(FeatheredMask::from_sources(
         *grid, *shift, sources, base, half, edge, translated,
     )))
+}
+
+/// Determine the authored raster window of a translated mask.
+/// # Safety
+/// Grid describes a positive square window lying within the raster.
+#[no_mangle]
+pub extern "C" fn arachne_translated_mask_window_v1(
+    grid: &[usize; 4],
+    current: &[f64; 2],
+    authored: &[f64; 2],
+    window: &mut [usize; 3],
+) {
+    let [side, raster, left, bottom] = translated_source_grid(*grid, *current, *authored);
+    *window = [left, raster - bottom - side, side];
+}
+
+/// Build a feathered uniform rectangle without expanding its covered texels.
+/// # Safety
+/// The target grid follows arachne_translated_mask_window_v1. Shifts and UV
+/// edges are finite. The caller owns any non-null result.
+#[no_mangle]
+pub extern "C" fn arachne_prepare_translated_rect_mask_v1(
+    grid: &[usize; 4],
+    current: &[f64; 2],
+    authored: &[f64; 2],
+    rect: &[f64; 4],
+    paint: &[f32; 3],
+    half: usize,
+    edge: f64,
+) -> *mut FeatheredMask {
+    FeatheredMask::from_rectangle(*grid, *current, *authored, *rect, *paint, half, edge)
+        .map(|mask| Box::into_raw(Box::new(mask)))
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// # Safety

@@ -20,11 +20,10 @@ from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bicubic_r
                           byte_mask_blur_kernel, composite_tile_kernel, composite_tone_tile_kernel,
                           document_encoding_kernel, document_raster_kernel, edge_color_kernel, edge_inspection_kernel, flat_rectangle_kernel,
                           document_png_kernels, edge_stencil_kernel, guided_edge_kernel, image_gradient_kernel, image_warp_tiles_kernel,
-                          feathered_mask_kernel, inverse_grid_kernel, rgba_decoding_kernel,
+                          feathered_mask_kernels, inverse_grid_kernel, rgba_decoding_kernel,
                           raster_selection_kernel, selection_morphology_kernel,
                           document_mask_kernel, spatial_composite_kernel,
-                          srgb_encoding_kernel, style_mask_planes_kernel, styled_image_tiles_kernel,
-                          translated_rect_mask_kernel)
+                          srgb_encoding_kernel, style_mask_planes_kernel, styled_image_tiles_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from image_raster_tools import flood_layer, clone_layer
 
@@ -146,34 +145,22 @@ def mask_gradient_stops(gradient, base):
     return tuple(int(ink[1:3],16)/255*a+base*(1-a) for ink,a in zip(gradient['colors'],gradient['alpha']))
 
 
-def mask_tile_sampler(tile, bounds, size, base):
-    if tile.shape[:2] == (size,size):
-        return tile.ravel().__getitem__
-
-    row0,row1,col0,col1 = bounds
-    def sample(ids):
-        rows,cols = np.divmod(ids,size)
-        inside = (rows>=row0)&(rows<row1)&(cols>=col0)&(cols<col1)
-        values = np.full(len(ids),base,dtype=np.float32)
-        values[inside] = tile[rows[inside]-row0,cols[inside]-col0,0]
-        return values
-
-    return sample
+def require_feathered_mask():
+    kernels = feathered_mask_kernels()
+    if kernels is None:
+        raise RuntimeError('绘制蒙版羽化需要新版 Rust 内核，请重新构建工作台')
+    return kernels
 
 
 def feather_stroke_mask(mask, size, base, half, edge):
-    prepare = feathered_mask_kernel()
-    if prepare is None:
-        raise RuntimeError('绘制蒙版羽化需要新版 Rust 内核，请重新构建工作台')
+    prepare,_,_ = require_feathered_mask()
     grid = (size,size,0,0)
     shift = (0,0)
     return prepare(grid,shift,[(mask,grid,shift)],base,half,edge)
 
 
 def feather_translated_mask(layer, surface, masks, half, edge):
-    prepare = feathered_mask_kernel()
-    if prepare is None:
-        raise RuntimeError('绘制蒙版羽化需要新版 Rust 内核，请重新构建工作台')
+    prepare,_,_ = require_feathered_mask()
     size = surface.uv_shape[0]
     current = layer.get('maskTransform',IDENTITY_MASK)
     sources = [(mask,mask_grid(size,window),space[4:]) for (space,_),mask,window in masks]
@@ -183,44 +170,9 @@ def feather_translated_mask(layer, surface, masks, half, edge):
 def translated_mask_surface(surface,current,authored):
     if not surface.window or authored==current:
         return surface
-    # Replay the inverse-translated footprint plus a bilinear halo.
-    x,y,side = surface.window
-    side += 2
-    sx,sy = (math.floor(pos+(old-new)*4096)-1 for pos,old,new in zip((x,y),authored[4:],current[4:]))
-    return ImageSurface(side,surface.assets,(max(0,min(4096-side,sx)),max(0,min(4096-side,sy)),side))
-
-
-def feather_translated_rectangle(layer, surface, stroke, current, authored, fill):
-    source = translated_mask_surface(surface,current,authored)
-    row0,row1,col0,col1 = source._uv_pixel_rect(stroke['rect'])
-    if row0>=row1 or col0>=col1:
-        return None
-    size = surface.uv_shape[0]
-    raster,left,bottom = getattr(surface,'uv_window',(size,0,0))
-    _,src_left,src_bottom = getattr(source,'uv_window',(size,0,0))
-    half,edge = gaussian_box(layer['maskFeather']*raster/4096)
-    padding = 3*(half+1)+2
-    dx = src_left-left+(current[4]-authored[4])*raster
-    dy = src_bottom-bottom+(authored[5]-current[5])*raster
-    y0,y1 = max(0,math.floor(row0+dy)-padding),min(size,math.ceil(row1+dy)+padding)
-    x0,x1 = max(0,math.floor(col0+dx)-padding),min(size,math.ceil(col1+dx)+padding)
-    if x0>=x1 or y0>=y1:
-        return None
-
-    def weight(coords,start,stop):
-        first = np.floor(coords)
-        frac = coords-first
-        return np.column_stack(((1-frac)*((first>=start)&(first<stop)),
-                                frac*((first+1>=start)&(first+1<stop))))
-
-    u = (np.arange(x0,x1)+left+.5)/raster
-    v = 1-(np.arange(y0,y1)+bottom+.5)/raster
-    x = (u-current[4]+authored[4])*raster-.5-src_left
-    y = (1-(v-current[5]+authored[5]))*raster-.5-src_bottom
-    base = layer.get('maskBase',1)
-    tile = fill(weight(x,col0,col1),weight(y,row0,row1),base,stroke['opacity'],stroke['value'])
-    blur_gaussian(tile,half,edge)
-    return mask_tile_sampler(tile,(y0,y1,x0,x1),size,base)
+    _,_,authored_window = require_feathered_mask()
+    window = authored_window(mask_grid(surface.uv_shape[0],surface.window),current[4:],authored[4:])
+    return ImageSurface(window[2],surface.assets,window)
 
 
 def image_mask(layer, surface):
@@ -232,20 +184,24 @@ def image_mask(layer, surface):
     steps=layer.get('maskWarpSteps',[])
     feather = layer.get('maskFeather',0)
     gradient=layer.get('maskGradient')
+    base=layer.get('maskBase',1)
+    size=surface.uv_shape[0]
+    grid=mask_grid(size,surface.window)
+    blur=gaussian_box(feather*surface.nominal_size/4096) if feather else None
+
     def space_of(edit):
         return tuple(edit.get('maskSpace',IDENTITY_MASK)),edit.get('maskWarpIndex',0)
 
     transformed = 'maskTransform' in layer or bool(steps)
-    if feather and transformed and not steps and not layer.get('maskGradient') and len(strokes)==1:
+    if blur is not None and transformed and not steps and not gradient and len(strokes)==1:
         stroke = strokes[0]
         authored,_ = space_of(stroke)
         if (current!=authored and current[:4]==authored[:4]==IDENTITY_MASK[:4] and stroke.get('opacity') and
                 'rect' in stroke and not stroke.keys()-{'rect','uv','value','opacity','maskSpace','maskWarpIndex'}):
-            fill = translated_rect_mask_kernel()
-            if fill is not None:
-                sample = feather_translated_rectangle(layer,surface,stroke,current,authored,fill)
-                if sample is not None:
-                    return sample if density == 1 else lambda ids: 1-density*(1-sample(ids))
+            _,rectangle,_ = require_feathered_mask()
+            sample = rectangle(grid,current[4:],authored[4:],stroke,base,blur)
+            if sample is not None:
+                return sample if density == 1 else lambda ids: 1-density*(1-sample(ids))
     if transformed:
         masks=[]
         for authored,group in groupby(iter_strokes(strokes),key=space_of):
@@ -256,12 +212,10 @@ def image_mask(layer, surface):
     else:
         mask=surface.mask(strokes)
         masks=[((IDENTITY_MASK,0),mask,surface.window)] if mask is not None and len(mask[0]) else []
-    base = layer.get('maskBase',1)
-    if not (masks or gradient or base!=1):
-        return None
-
-    size = surface.uv_shape[0]
-    blur = gaussian_box(feather*surface.nominal_size/4096) if feather and (masks or gradient) else None
+    if not (masks or gradient):
+        if base==1:
+            return None
+        blur = None
     if blur is not None and not gradient and not transformed:
         sample = feather_stroke_mask(masks[0][1],size,base,*blur)
     elif (blur is not None and not gradient and not steps and current[:4]==IDENTITY_MASK[:4] and
@@ -279,7 +233,7 @@ def image_mask(layer, surface):
             selection = (clip,surface._selection_mask(clip,gradient)) if clip is not None else None
             ramp = gradient,space_of(gradient),mask_gradient_stops(gradient,base),selection
         sources = [(authored,mask_grid(size,window),mask) for authored,mask,window in masks]
-        sample = native(mask_grid(size,surface.window),current,parameters,sources,ramp,base,blur)
+        sample = native(grid,current,parameters,sources,ramp,base,blur)
     return sample if density == 1 else lambda ids: 1-density*(1-sample(ids))
 
 

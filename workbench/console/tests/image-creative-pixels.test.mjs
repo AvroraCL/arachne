@@ -4044,9 +4044,10 @@ test('translated feathered rectangle replays exact coverage in native windows',t
 from unittest.mock import patch
 import numpy as np
 from image_documents import ImageSurface,image_mask
-from paint_kernel import translated_rect_mask_kernel
+from paint_kernel import feathered_mask_kernels
 
-if translated_rect_mask_kernel() is None:
+kernels=feathered_mask_kernels()
+if kernels is None:
     print('unbuilt')
     raise SystemExit
 
@@ -4058,12 +4059,21 @@ for size,window,rect,shift,authored in [
     surface=ImageSurface(size,{},window)
     stroke=dict(uv=True,rect=rect,opacity=.69,value=.17,maskSpace=[1,0,0,1,*authored])
     layer=dict(maskBase=.43,maskDensity=.82,maskFeather=72,maskTransform=[1,0,0,1,*shift],maskStrokes=[stroke])
-    with patch('image_documents.translated_rect_mask_kernel',return_value=None):
+    with patch('image_documents.feathered_mask_kernels',return_value=(kernels[0],lambda *args: None,kernels[2])):
         reference=image_mask(layer,surface)
     with patch('image_documents.feather_translated_mask',side_effect=AssertionError('rectangle replayed as sparse IDs')):
         actual=image_mask(layer,surface)
     for ids in np.array_split(np.arange(size*size),max(1,size*size//131072)):
         np.testing.assert_array_equal(actual(ids),reference(ids))
+
+# A full-resolution inset cannot grow beyond the canvas when adding the halo.
+assert kernels[2]((4095,4096,0,1),(-.01,.02),(.03,-.04))==(0,0,4096)
+assert kernels[2]((512,4096,0,2048),(.0625,-.03125),(0,0))==(0,1663,514)
+outside=dict(maskBase=.42,maskFeather=9,maskStrokes=[dict(stroke,rect=[.2,.2,.4,.4])],
+             maskTransform=[1,0,0,1,2.,0])
+with patch('image_documents.feather_translated_mask',side_effect=AssertionError('rasterized an off-canvas rectangle')):
+    np.testing.assert_array_equal(image_mask(outside,ImageSurface(128))(np.array([0,321,16383])),
+                                  np.full(3,.42,np.float32))
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run translated rectangle parity checks');
