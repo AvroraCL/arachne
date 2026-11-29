@@ -6,9 +6,8 @@ from pathlib import Path
 
 import numpy as np
 
-from model_glb import Model
 from paint_mask_generators import crease_angles, extent
-from paint_kernel import ambient_occlusion_kernel, mesh_atlases_kernel, mesh_id_faces_kernel, mesh_mask_png_kernel, write_mesh_png
+from paint_kernel import ambient_occlusion_kernel, mesh_atlases_kernel, mesh_id_palette_kernel, mesh_mask_png_kernel, write_mesh_png
 from paint_worker import geometry
 from native_worker_lock import watch_parent
 
@@ -21,50 +20,16 @@ def ambient_occlusion(surface):
 
 
 def face_colors(surface, source, mode):
-    if mode == 'object':
-        # Odd multiplier permutes 24-bit keys without palette collisions.
-        keys = (surface.objects.astype(np.uint32)+1)*0x79b951
-        return np.column_stack([keys >> 16, keys >> 8, keys]).astype(np.uint8)
     if mode == 'material':
         # Only the registered material has writable UVs in this texture set.
         rgb = np.frombuffer(hashlib.sha256(source['material'].encode('utf-8')).digest()[:3], np.uint8)
         return np.broadcast_to(rgb, (len(surface.objects), 3))
-    if source.get('format') != 'glb':
+    if mode != 'object' and source.get('format') != 'glb':
         raise ValueError('顶点色 ID 需要原生 GLB 工程')
-    visible_faces = mesh_id_faces_kernel()
-    if visible_faces is None:
+    palette = mesh_id_palette_kernel()
+    if palette is None:
         raise ValueError('网格贴图烘焙需要新版 Rust 内核，请重新构建原生库或更新桌面版')
-    model = Model(source['reviewSource'])
-    palette = np.zeros((len(surface.objects), 3), np.uint8)
-    by_node = {}
-    for part in model.primitives:
-        by_node.setdefault(part['node'], []).append(part)
-    owners = visible_faces(surface)
-    for node in np.unique(surface.objects[owners]):
-        faces = owners[surface.objects[owners] == node]
-        local = surface.polygons[faces]
-        offset = 0
-        for part in by_node[node]:
-            stop = offset + len(part['indices'])
-            included = (local >= offset) & (local < stop)
-            if included.any():
-                mesh, primitive = map(int, part['key'].split(':'))
-                attributes = model.scene['meshes'][mesh]['primitives'][primitive]['attributes']
-                if 'COLOR_0' not in attributes:
-                    raise ValueError('目标材质缺少 COLOR_0 顶点色，请改用物体 ID 或材质槽 ID')
-                key = attributes['COLOR_0']
-                values = model.accessor(key, model.scene['accessors'][key]['type'])
-                if values.shape[1] not in (3,4) or len(values) != len(part['positions']):
-                    raise ValueError('目标模型的 COLOR_0 顶点色格式无效')
-                rgb = np.rint(np.clip(values[:, :3],0,1)*255).astype(np.uint8)
-                colors = rgb[part['indices'][local[included]-offset]]
-                if (colors != colors[:, :1]).any():
-                    raise ValueError('顶点色 ID 要求每个三角面颜色一致，渐变顶点色请改用物体 ID')
-                palette[faces[included]] = colors[:,0]
-            offset = stop
-        if np.any(local >= offset):
-            raise ValueError('当前几何与登记模型的面编号不一致')
-    return palette
+    return palette(surface, None if mode == 'object' else source['reviewSource'])
 
 
 def mesh_atlases(surface, source, mode):

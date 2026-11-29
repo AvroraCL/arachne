@@ -155,6 +155,7 @@ mod material_math;
 mod material_wave;
 mod material_surface;
 mod material_mask;
+mod mesh_ids;
 mod mesh_pick;
 mod fill_projection;
 mod glb_binary;

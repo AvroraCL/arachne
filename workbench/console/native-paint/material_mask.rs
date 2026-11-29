@@ -573,34 +573,6 @@ pub unsafe extern "C" fn arachne_bake_mesh_atlases_v1(
     true
 }
 
-/// Mark faces reached by writable UV texels for vertex-color ID baking.
-/// # Safety
-/// IDs and owners have their declared lengths. Seen is zeroed, writable
-/// for face_count bytes, and disjoint from both initialized input buffers.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_mesh_id_faces_v1(
-    ids: *const i32,
-    count: usize,
-    owners: *const i32,
-    pixels: usize,
-    seen: *mut u8,
-    face_count: usize,
-) -> bool {
-    let (ids, owners, seen) = unsafe {
-        (
-            from_raw_parts(ids, count),
-            from_raw_parts(owners, pixels),
-            from_raw_parts_mut(seen, face_count),
-        )
-    };
-    for &id in ids {
-        let Some(&face) = owners.get(id as usize) else { return false };
-        let Some(slot) = seen.get_mut(face as usize) else { return false };
-        *slot = 1;
-    }
-    true
-}
-
 #[cfg(test)]
 mod mesh_atlas_tests {
     use super::*;
@@ -613,21 +585,5 @@ mod mesh_atlas_tests {
         assert_eq!(curvature(corner, &triangle, &[45., 0., 0.], 0.01), 192);
         assert_eq!(curvature(corner, &triangle, &[0., -90., 0.], 0.01), 0);
         assert_eq!(curvature([0.75, 0.25, 0.], &triangle, &[90., -90., 0.], 0.01), 128);
-    }
-
-    #[test]
-    fn mesh_id_faces_ignore_unwritable_texels_and_report_invalid_owners() {
-        let owners = [3, -1, 2, 1, 2, 0];
-        let ids = [0, 2, 4];
-        let mut seen = [0; 4];
-        assert!(unsafe {
-            arachne_mesh_id_faces_v1(ids.as_ptr(), ids.len(), owners.as_ptr(), owners.len(),
-                seen.as_mut_ptr(), seen.len())
-        });
-        assert_eq!(seen, [0, 0, 1, 1]);
-        assert!(!unsafe {
-            arachne_mesh_id_faces_v1([1].as_ptr(), 1, owners.as_ptr(), owners.len(),
-                seen.as_mut_ptr(), seen.len())
-        });
     }
 }

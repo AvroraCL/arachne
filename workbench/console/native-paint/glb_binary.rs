@@ -29,6 +29,11 @@ fn chunk_ranges(data: &[u8]) -> Result<[usize; 2], u8> {
     Ok([json_end, binary_start])
 }
 
+pub(crate) fn split_glb(data: &[u8]) -> Result<(&[u8], &[u8]), u8> {
+    let [json_end, binary_start] = chunk_ranges(data)?;
+    Ok((&data[20..json_end], &data[binary_start..]))
+}
+
 /// # Safety
 /// Data is an initialized buffer of the supplied length. Ranges is a
 /// disjoint output array. Its contents are only set on success.
@@ -98,7 +103,7 @@ pub unsafe extern "C" fn arachne_write_glb_v1(
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Component {
+pub(crate) enum Component {
     I8,
     U8,
     I16,
@@ -108,7 +113,7 @@ enum Component {
 }
 
 impl Component {
-    fn from_gltf(code: u32) -> Option<Self> {
+    pub(crate) fn from_gltf(code: u32) -> Option<Self> {
         Some(match code {
             5120 => Self::I8,
             5121 => Self::U8,
@@ -120,7 +125,7 @@ impl Component {
         })
     }
 
-    fn size(self) -> usize {
+    pub(crate) fn size(self) -> usize {
         match self {
             Self::I8 | Self::U8 => 1,
             Self::I16 | Self::U16 => 2,
@@ -128,7 +133,7 @@ impl Component {
         }
     }
 
-    fn normalize(self, bytes: &[u8]) -> f64 {
+    pub(crate) fn normalize(self, bytes: &[u8]) -> f64 {
         match self {
             Self::I8 => (f64::from(bytes[0] as i8) / 127.0).max(-1.0),
             Self::U8 => f64::from(bytes[0]) / 255.0,
@@ -138,21 +143,32 @@ impl Component {
             Self::F32 => unreachable!(),
         }
     }
+
+    pub(crate) fn integer(self, bytes: &[u8]) -> Option<i64> {
+        Some(match self {
+            Self::I8 => i64::from(bytes[0] as i8),
+            Self::U8 => i64::from(bytes[0]),
+            Self::I16 => i64::from(i16::from_le_bytes(bytes.try_into().unwrap())),
+            Self::U16 => i64::from(u16::from_le_bytes(bytes.try_into().unwrap())),
+            Self::U32 => i64::from(word(bytes)),
+            Self::F32 => return None,
+        })
+    }
 }
 
 #[repr(C)]
 pub struct Accessor {
-    view_start: usize,
-    view_size: usize,
-    offset: usize,
-    count: usize,
-    columns: usize,
-    stride: usize,
-    component: u32,
-    normalized: bool,
+    pub(crate) view_start: usize,
+    pub(crate) view_size: usize,
+    pub(crate) offset: usize,
+    pub(crate) count: usize,
+    pub(crate) columns: usize,
+    pub(crate) stride: usize,
+    pub(crate) component: u32,
+    pub(crate) normalized: bool,
 }
 
-fn view_bytes<'a>(data: &'a [u8], spec: &Accessor, row_size: usize) -> Option<&'a [u8]> {
+pub(crate) fn view_bytes<'a>(data: &'a [u8], spec: &Accessor, row_size: usize) -> Option<&'a [u8]> {
     let span = spec.count.checked_sub(1)?.checked_mul(spec.stride)?.checked_add(row_size)?;
     let local_end = spec.offset.checked_add(span)?;
     let view_end = spec.view_start.checked_add(spec.view_size)?;

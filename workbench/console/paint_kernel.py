@@ -2481,25 +2481,48 @@ def registration_atlas_kernel():
 
 
 @lru_cache(maxsize=1)
-def mesh_id_faces_kernel():
-    from ctypes import c_bool, c_size_t, c_void_p
+def mesh_id_palette_kernel():
+    from ctypes import POINTER, Structure, byref, c_char_p, c_size_t, c_void_p, create_string_buffer
     import numpy as np
 
-    solve = getattr(native_paint_library(), 'arachne_mesh_id_faces_v1', None)
-    if solve is None:
+    library = native_paint_library()
+    vertex = getattr(library, 'arachne_vertex_id_palette_v1', None)
+    object_id = getattr(library, 'arachne_object_id_palette_v1', None)
+    if vertex is None or object_id is None:
         return None
-    solve.argtypes = [c_void_p, c_size_t, c_void_p, c_size_t, c_void_p, c_size_t]
-    solve.restype = c_bool
 
-    def visible_faces(surface):
+    class Surface(Structure):
+        _fields_ = [('texels', c_void_p), ('texel_count', c_size_t), ('owners', c_void_p), ('pixel_count', c_size_t),
+                    ('nodes', c_void_p), ('polygons', c_void_p), ('face_count', c_size_t)]
+
+    vertex.argtypes = [c_char_p, POINTER(Surface), c_void_p, c_void_p, c_size_t]
+    vertex.restype = c_size_t
+    object_id.argtypes = [c_void_p, c_size_t, c_void_p]
+    object_id.restype = None
+
+    def palette(surface, file=None):
+        nodes = np.require(surface.objects, np.int32, ('C', 'A')).ravel()
+        output = np.empty((len(nodes), 3), np.uint8)
+        if file is None:
+            object_id(nodes.ctypes.data, len(nodes), output.ctypes.data)
+            return output
+        filename = os.fsdecode(file)
+        if '\0' in filename:
+            raise ValueError('登记模型路径包含空字符')
         ids = np.require(surface.ids, np.int32, ('C', 'A'))
         owners = np.require(surface.owner, np.int32, ('C', 'A'))
-        seen = np.zeros(len(surface.objects), np.uint8)
-        if not solve(ids.ctypes.data, len(ids), owners.ctypes.data, len(owners), seen.ctypes.data, len(seen)):
+        polygons = np.require(surface.polygons, np.int32, ('C', 'A'))
+        if ids.ndim != 1 or owners.ndim != 1 or polygons.shape != nodes.shape:
             raise ValueError('网格烘焙缓存的像素与三角面索引不一致')
-        return np.flatnonzero(seen)
+        inputs = Surface(ids.ctypes.data, len(ids), owners.ctypes.data, len(owners),
+                         nodes.ctypes.data, polygons.ctypes.data, len(nodes))
+        error = create_string_buffer(512)
+        length = vertex(filename.encode('utf-8'), byref(inputs), output.ctypes.data, error, len(error))
+        if length:
+            raise ValueError(error.raw[:length].decode('utf-8', 'replace'))
+        return output
 
-    return visible_faces
+    return palette
 
 
 @lru_cache(maxsize=1)
@@ -4588,7 +4611,7 @@ def require_native_paint():
         material_texel_uvs_kernel, material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel,
         material_uv_mapping_kernel,
         material_surface_kernel, projector_visibility_kernel, projector_sample_kernels, normal_atlas_kernel,
-        ambient_occlusion_kernel, mesh_id_faces_kernel, mesh_atlases_kernel, mesh_mask_png_kernel,
+        ambient_occlusion_kernel, mesh_id_palette_kernel, mesh_atlases_kernel, mesh_mask_png_kernel,
         registration_atlas_kernel, registration_topology_kernels, registration_guides_kernel, registration_view_kernel,
         registration_cache_writer, registration_cache_reader, registration_surface_kernel, registration_tangent_kernel,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
