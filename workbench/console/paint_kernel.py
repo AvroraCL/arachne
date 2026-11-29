@@ -2036,6 +2036,51 @@ def registration_guides_kernel():
 
 
 @lru_cache(maxsize=1)
+def registration_view_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_registration_view_v1',None)
+    if solve is None:
+        return None
+    point = c_double*3
+
+    class View(Structure):
+        _fields_ = [(name,point) for name in ('center','right','up','direction','location')] + [
+            ('span',c_double),('cutoff',c_double)]
+
+    class Buffers(Structure):
+        _fields_ = [(name,c_void_p) for name in ('valid','normals','centers','excluded')] + [
+            ('count',c_size_t)] + [(name,c_void_p) for name in ('scores','candidates','partial')]
+
+    solve.argtypes = [c_void_p,c_size_t,POINTER(View),POINTER(Buffers)]
+    solve.restype = c_bool
+
+    def project(points, valid, normals, centers, excluded, center, view, cutoff):
+        count = len(centers)
+        if (points.shape!=(len(points),3,3) or valid.shape!=(len(points),)
+                or normals.shape!=(count,3) or centers.shape!=(count,3) or excluded.shape!=(count,)):
+            raise ValueError('投影采样的原 UV 面和三角面缓冲区不一致')
+        points = np.require(points,np.float64,('C','A'))
+        valid = np.require(valid,np.bool_,('C','A'))
+        normals = np.require(normals,np.float64,('C','A'))
+        centers = np.require(centers,np.float32,('C','A'))
+        excluded = np.require(excluded,np.bool_,('C','A'))
+        frame = View(point(*center),point(*view['right']),point(*view['up']),point(*view['dir']),
+                     point(*view['cam_loc']),view['span'],cutoff)
+        scores = np.zeros(count,np.float32)
+        candidates = np.zeros(count,np.uint8)
+        partial = np.zeros_like(candidates)
+        buffers = Buffers(valid.ctypes.data,normals.ctypes.data,centers.ctypes.data,excluded.ctypes.data,
+                          count,scores.ctypes.data,candidates.ctypes.data,partial.ctypes.data)
+        if not solve(points.ctypes.data,len(points),byref(frame),byref(buffers)):
+            raise ValueError('投影采样的原 UV 面和三角面数量不一致')
+        return {**view,'cam_loc':list(frame.location)}, scores, candidates, partial
+
+    return project
+
+
+@lru_cache(maxsize=1)
 def registration_topology_kernels():
     from ctypes import c_bool, c_float, c_size_t, c_void_p
     import numpy as np
@@ -4398,7 +4443,7 @@ def require_native_paint():
         material_uv_mapping_kernel,
         material_surface_kernel, projector_visibility_kernel, projector_sample_kernels, normal_atlas_kernel,
         ambient_occlusion_kernel, mesh_atlases_kernel, mesh_mask_png_kernel,
-        registration_atlas_kernel, registration_topology_kernels, registration_guides_kernel,
+        registration_atlas_kernel, registration_topology_kernels, registration_guides_kernel, registration_view_kernel,
         registration_cache_writer, registration_cache_reader, registration_surface_kernel, registration_tangent_kernel,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,

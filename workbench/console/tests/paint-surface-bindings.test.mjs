@@ -309,6 +309,61 @@ print('native')
   else assert.equal(result,'native');
 });
 
+test('Rust registration projection keeps hidden blockers, partial coverage and the recorded view frame',t=>{
+  const result=execFileSync(pythonExecutable(),['-B','-c',`
+import numpy as np
+from paint_kernel import registration_view_kernel, projector_visibility_kernel
+
+project=registration_view_kernel()
+if project is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+triangle=np.array([[0,0,0],[.19,0,0],[0,.19,0]])
+shift=np.array([.1,-.08,.3])
+points=np.array([
+    triangle, triangle+[.32,0,0], triangle+[.65,0,0],
+    triangle+[0,.35,0], triangle+[.32,.35,0],
+    [[.005,.005,.04],[.074,.005,.04],[.005,.074,.04]],
+    triangle+[.32,0,.04],
+])+shift
+valid=np.array([1,1,1,1,1,0,0],bool)
+normals=np.array([[0,0,1],[0,0,1],[0,0,1],[0,0,1],[0,1,0.1]],float)
+centers=points[valid].astype(np.float32).mean(axis=1)
+excluded=np.array([0,0,0,1,0],bool)
+angle=.271
+directions=[[np.cos(angle),np.sin(angle),0],[-np.sin(angle),np.cos(angle),0],[0,0,1.]]
+view=dict(right=directions[0],up=directions[1],dir=directions[2],cam_loc=shift.tolist(),span=1.0)
+frame,scores,candidates,partial=project(points,valid,normals,centers,excluded,shift,view,.2)
+
+matrix=np.asarray(directions).T
+coord=(centers-shift)@matrix
+occluders=(points-shift)@matrix
+cosine=normals@directions[2]
+ids=np.flatnonzero(~excluded & (cosine>=.2) & (np.abs(coord[:,:2])<=.5).all(axis=1))
+visibility=projector_visibility_kernel()
+visible=ids[visibility(occluders,coord[ids])]
+expected=np.zeros(len(centers),np.uint8)
+expected[visible]=1
+insets=points[valid][visible]*.7+centers[visible,None,:]*.3
+expected_partial=np.zeros_like(expected)
+expected_partial[visible]=~visibility(occluders,((insets-shift)@matrix).reshape(-1,3)).reshape(-1,3).all(axis=1)
+np.testing.assert_array_equal(candidates,expected)
+np.testing.assert_array_equal(partial,expected_partial)
+np.testing.assert_array_equal(scores,(cosine*expected).astype(np.float32))
+assert visible.tolist()==[0] and partial[0]==1
+assert frame['right']==view['right'] and frame['up']==view['up'] and frame['span']==view['span']
+np.testing.assert_array_equal(frame['cam_loc'],shift+[0,0,occluders[:,:,2].max()+1.])
+
+farther={**view,'cam_loc':[.1,-.08,2.]}
+frame,*empty=project(points,valid & False,normals[:0],centers[:0],excluded[:0],shift,farther,.2)
+assert frame==farther and all(len(array)==0 for array in empty)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+  if(result==='unbuilt')t.skip('build the native paint kernel for registration projection checks');
+  else assert.equal(result,'native');
+});
+
 test('Rust reads legacy and native caches with exact sampled UVs and rejects damaged payloads',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
 from io import BytesIO

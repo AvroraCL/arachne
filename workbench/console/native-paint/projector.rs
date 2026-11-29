@@ -183,6 +183,134 @@ pub unsafe extern "C" fn arachne_projector_visibility_f32_f64_v1(
     }
 }
 
+#[repr(C)]
+pub struct RegistrationView {
+    center: double::Point,
+    right: double::Point,
+    up: double::Point,
+    direction: double::Point,
+    location: double::Point,
+    span: f64,
+    cutoff: f64,
+}
+
+#[repr(C)]
+pub struct RegistrationViewBuffers {
+    valid: *const u8,
+    normals: *const double::Point,
+    centers: *const single::Point,
+    excluded: *const u8,
+    receiver_count: usize,
+    scores: *mut f32,
+    candidates: *mut u8,
+    partial: *mut u8,
+}
+
+/// Evaluate the center and inset samples in the same orthographic frame.
+///
+/// # Safety
+/// Triangles and the validity mask have face_count entries. Other arrays
+/// have receiver_count entries, in the order of the nonzero validity flags.
+/// Outputs are initialized to zero, disjoint from the inputs and each other.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_registration_view_v1(
+    triangles: *const double::Triangle,
+    face_count: usize,
+    view: &mut RegistrationView,
+    buffers: &RegistrationViewBuffers,
+) -> bool {
+    use crate::mesh_vectors::{difference, dot};
+
+    let count = buffers.receiver_count;
+    let (triangles, valid, normals, centers, excluded, scores, candidates, partial) = unsafe {
+        (
+            from_raw_parts(triangles, face_count),
+            from_raw_parts(buffers.valid, face_count),
+            from_raw_parts(buffers.normals, count),
+            from_raw_parts(buffers.centers, count),
+            from_raw_parts(buffers.excluded, count),
+            from_raw_parts_mut(buffers.scores, count),
+            from_raw_parts_mut(buffers.candidates, count),
+            from_raw_parts_mut(buffers.partial, count),
+        )
+    };
+    let center = view.center;
+    let direction = view.direction;
+    let frame = [
+        view.right.map(|value| value / view.span),
+        view.up.map(|value| value / view.span),
+        direction,
+    ];
+    let project = |point| {
+        let delta = difference(point, center);
+        frame.map(|axis| dot(delta, axis))
+    };
+    let mut depth = f64::NEG_INFINITY;
+    let projected = triangles.iter().map(|triangle| {
+        triangle.map(|point| {
+            let sample = project(point);
+            depth = depth.max(sample[2]);
+            sample
+        })
+    }).collect::<Vec<_>>();
+    // Keep the stored frame and move only the eye past any edited geometry.
+    if dot(difference(view.location, center), direction) <= depth + 1e-7 {
+        view.location = std::array::from_fn(|i| center[i] + direction[i] * (depth + view.span));
+    }
+
+    let mut samples = Vec::new();
+    let mut row = 0;
+    for (face, &has_uv) in valid.iter().enumerate() {
+        if has_uv == 0 {
+            continue;
+        }
+        let Some(&normal) = normals.get(row) else { return false };
+        let cosine = dot(normal, direction);
+        if excluded[row] == 0 && cosine >= view.cutoff.max(1e-6) {
+            let coords = project(centers[row].map(f64::from));
+            if coords[..2].iter().all(|value| value.abs() <= 0.5) {
+                samples.push((row, face, coords, cosine as f32));
+            }
+        }
+        row += 1;
+    }
+    if row != count {
+        return false;
+    }
+    if samples.is_empty() {
+        return true;
+    }
+    let dense = samples.len() > DENSE_SAMPLES;
+    let mut occluders = double::Occluders::new(projected.iter().copied(), dense);
+    samples.retain(|&(row, _, coords, cosine)| {
+        if occluders.blocks(coords) {
+            return false;
+        }
+        scores[row] = cosine;
+        candidates[row] = 1;
+        true
+    });
+    if samples.is_empty() {
+        return true;
+    }
+    // The previous passes chose bin counts from their own sample counts.
+    // Reuse the same index when both passes would choose the same resolution.
+    let dense_insets = samples.len() > DENSE_SAMPLES / 3;
+    if dense_insets != dense {
+        drop(occluders);
+        occluders = double::Occluders::new(projected.into_iter(), dense_insets);
+    }
+    for (row, face, _, _) in samples {
+        // Match the rounding of the stored f32 centroids before adding the corner.
+        let inset_center = centers[row].map(|value| f64::from(value * 0.3_f32));
+        partial[row] = u8::from(triangles[face].iter().any(|&corner| {
+            let inset = std::array::from_fn(|i| corner[i] * 0.7 + inset_center[i]);
+            occluders.blocks(project(inset))
+        }));
+    }
+    true
+}
+
 use single::{Occluders, Point, Triangle};
 
 fn dot(a: Point, b: Point) -> f32 {

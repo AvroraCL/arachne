@@ -11,10 +11,10 @@ from PIL import Image
 from model_glb import Model, checksum
 from glb_texture_maps import extract_texture_maps
 from native_worker_lock import cache_lock, watch_parent
-from paint_surface import projector_visibility
 from paint_kernel import (registration_atlas_kernel, registration_cache_writer,
                           registration_guides_kernel, registration_surface_kernel,
-                          registration_topology_kernels, read_registration_cache)
+                          registration_topology_kernels, registration_view_kernel,
+                          read_registration_cache)
 
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'tools'))
 from projection_scope import is_protected
@@ -199,7 +199,8 @@ def build(config, out, model):
     centers = geometry.astype(np.float32).mean(axis=1)
     topology = registration_topology_kernels()
     raster_guides = registration_guides_kernel()
-    if topology is None or raster_guides is None:
+    project_view = registration_view_kernel()
+    if topology is None or raster_guides is None or project_view is None:
         raise ValueError('原 UV 拓扑重建需要新版 Rust 内核，请重新构建原生库或更新桌面版')
     adjacency, choose_views = topology
     edges,seams = adjacency(geometry,tex,norm,ids,names)
@@ -208,28 +209,12 @@ def build(config, out, model):
     candidates = np.zeros_like(scores,dtype=np.uint8)
     partial = np.zeros_like(candidates)
     stage('计算投影与遮挡')
+    cutoff = settings.get('min_projection_cos',0)
     for column,(name,options) in enumerate(settings['designs'].items()):
-        view = dict(cameras['views'][name])
-        # Keep the recorded projection frame, but place its orthographic eye beyond moved geometry.
-        direction = np.asarray(view['dir'])
-        center = np.asarray(cameras['center'])
-        depths = (points-center) @ direction
-        if (np.asarray(view['cam_loc'])-center) @ direction <= depths.max()+1e-7:
-            view['cam_loc'] = (center+direction*(depths.max()+view['span'])).tolist()
-        matrix = np.stack((np.asarray(view['right'])/view['span'],np.asarray(view['up'])/view['span'],direction),axis=1)
-        coords = (centers-center) @ matrix
-        cosine = norm @ direction
-        indexes = np.flatnonzero(~excludes & (cosine>=max(1e-6,settings.get('min_projection_cos',0))) &
-                               (np.abs(coords[:,:2])<=.5).all(axis=1))
-        occluders = (points-center) @ matrix
-        visible = indexes[projector_visibility(occluders,coords[indexes])] if len(indexes) else indexes
-        scores[visible,column] = cosine[visible]
-        candidates[visible,column] = 1
-        if len(visible):
-            inset = geometry[visible]*.7+centers[visible,None,:]*.3
-            partial[visible,column] = ~projector_visibility(occluders,((inset-center) @ matrix).reshape(-1,3)).reshape(-1,3).all(axis=1)
+        view, scores[:,column], candidates[:,column], partial[:,column] = project_view(
+            points,valid,norm,centers,excludes,cameras['center'],cameras['views'][name],cutoff)
         images,buffers = raster_guides(points,shading,normals,protected,valid,cameras,view,options,512,
-                                      settings.get('guide',{}).get('facing_power',3),settings.get('min_projection_cos',0))
+                                      settings.get('guide',{}).get('facing_power',3),cutoff)
         folder = guides/name
         folder.mkdir()
         for filename,pixels in images.items():
