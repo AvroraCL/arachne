@@ -199,49 +199,11 @@ def face_bin_index(low, high, bins):
 
 
 def projector_visibility(triangles, coords):
-    """Find orthographic occluders at the original UV sample positions.
-
-    Partition the projector plane into bins to find possible occluders.
-    Barycentric tests use the sample ray, not the center of the bin.
-    """
+    """Find occluders at original UV sample positions."""
     native = projector_visibility_kernel()
-    if native is not None:
-        visible = native(triangles, coords)
-        if visible is not None:
-            return visible
-    bins = 64 if len(coords)>500000 else 32
-    low = np.maximum(np.floor((triangles[:,:,:2].min(axis=1)+.5)*bins).astype(int),0)
-    high = np.minimum(np.floor((triangles[:,:,:2].max(axis=1)+.5)*bins).astype(int),bins-1)
-    faces,face_offsets = face_bin_index(low,high,bins)
-    if not len(faces):
-        return np.ones(len(coords),dtype=bool)
-    xy = np.clip(np.floor((coords[:,:2]+.5)*bins).astype(int),0,bins-1)
-    sample_bins = xy[:,1]*bins+xy[:,0]
-    sample_order = np.argsort(sample_bins)
-    sample_offsets = np.searchsorted(sample_bins[sample_order],np.arange(bins*bins+1))
-    visible = np.ones(len(coords),dtype=bool)
-
-    for cell in np.flatnonzero(np.diff(sample_offsets)):
-        candidates = faces[face_offsets[cell]:face_offsets[cell+1]]
-        samples = sample_order[sample_offsets[cell]:sample_offsets[cell+1]]
-        a,b,c = triangles[candidates].transpose(1,0,2)
-        den = (b[:,1]-c[:,1])*(a[:,0]-c[:,0])+(c[:,0]-b[:,0])*(a[:,1]-c[:,1])
-        valid = np.abs(den)>1e-12
-        a,b,c,den = a[valid],b[valid],c[valid],den[valid]
-        if not len(den):
-            continue
-        chunk = max(1,120000//len(den))
-        for start in range(0,len(samples),chunk):
-            ids = samples[start:start+chunk]
-            x,y,z = coords[ids].T[:,:,None]
-            dx,dy = x-c[:,0],y-c[:,1]
-            wa = ((b[:,1]-c[:,1])*dx+(c[:,0]-b[:,0])*dy)/den
-            wb = ((c[:,1]-a[:,1])*dx+(a[:,0]-c[:,0])*dy)/den
-            wc = 1-wa-wb
-            depth = wa*a[:,2]+wb*b[:,2]+wc*c[:,2]
-            blocked = (wa>=-1e-6)&(wb>=-1e-6)&(wc>=-1e-6)&(depth>z+.0002)
-            visible[ids] = ~blocked.any(axis=1)
-    return visible
+    if native is None:
+        raise ValueError('投影遮挡计算需要新版 Rust 内核，请重新构建原生库或更新桌面版')
+    return native(triangles, coords)
 
 
 class Surface:

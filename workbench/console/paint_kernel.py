@@ -2014,19 +2014,30 @@ def projector_visibility_kernel():
     from ctypes import c_size_t
     import numpy as np
 
-    solve = getattr(native_paint_library(), 'arachne_projector_visibility_v1', None)
-    if solve is None:
-        return None
-    triangles = np.ctypeslib.ndpointer(dtype=np.float32, ndim=3, flags=('C_CONTIGUOUS','ALIGNED'))
-    points = np.ctypeslib.ndpointer(dtype=np.float32, ndim=2, flags=('C_CONTIGUOUS','ALIGNED'))
+    library = native_paint_library()
+    f32, f64 = np.dtype(np.float32), np.dtype(np.float64)
+    symbols = {
+        (f32, f32): 'arachne_projector_visibility_v1',
+        (f64, f64): 'arachne_projector_visibility_f64_v1',
+        (f64, f32): 'arachne_projector_visibility_f64_f32_v1',
+        (f32, f64): 'arachne_projector_visibility_f32_f64_v1',
+    }
     flags = np.ctypeslib.ndpointer(dtype=np.bool_, ndim=1, flags=('C_CONTIGUOUS','WRITEABLE'))
-    solve.argtypes = [triangles, c_size_t, points, c_size_t, flags]
-    solve.restype = None
+    kernels = {}
+    for (triangle_type, point_type), symbol in symbols.items():
+        solve = getattr(library, symbol, None)
+        if solve is None:
+            return None
+        triangles = np.ctypeslib.ndpointer(dtype=triangle_type, ndim=3, flags=('C_CONTIGUOUS','ALIGNED'))
+        points = np.ctypeslib.ndpointer(dtype=point_type, ndim=2, flags=('C_CONTIGUOUS','ALIGNED'))
+        solve.argtypes = [triangles, c_size_t, points, c_size_t, flags]
+        solve.restype = None
+        kernels[triangle_type, point_type] = solve
 
     def visibility(triangles, points):
-        if (triangles.shape[1:] != (3, 3) or points.shape[1:] != (3,)
-                or triangles.dtype != np.float32 or points.dtype != np.float32):
-            return None
+        solve = kernels.get((triangles.dtype, points.dtype))
+        if triangles.shape[1:] != (3, 3) or points.shape[1:] != (3,) or solve is None:
+            raise ValueError('投影遮挡的三角面与采样点缓冲区格式不一致')
         triangles = np.require(triangles, requirements=('C','A'))
         points = np.require(points, requirements=('C','A'))
         visible = np.empty(len(points), dtype=np.bool_)

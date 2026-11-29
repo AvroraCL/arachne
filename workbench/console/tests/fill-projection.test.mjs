@@ -2,9 +2,8 @@ import test from 'node:test';
 import {execFileSync} from 'node:child_process';
 import {pythonExecutable} from '../python-runtime.mjs';
 
-test('Rust orthographic decals respect front faces, shared edges and the depth tolerance',t=>{
+test('Rust orthographic visibility preserves shared edges and depth tolerance with single, double and mixed precision',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
 import numpy as np
 from paint_kernel import projector_visibility_kernel
 from paint_surface import projector_visibility
@@ -14,24 +13,48 @@ if native is None:
     print('unbuilt')
     raise SystemExit(0)
 
-front=np.array([[0.,0.,0.],[.4375,0.,0.],[0.,.4375,0.]],dtype=np.float32)
-behind=np.nextafter(np.float32(-.0002),np.float32(-1))
-points=np.array([
-    [.125,.125,0.],[.125,.125,-.0002],[.125,.125,behind],
-    [.125,.125,-1.],[.375,.375,-1.],[0.,.25,-1.],[.5,.5,-1.]
-],dtype=np.float32)
-np.testing.assert_array_equal(native(front[None],points),[True,True,False,False,True,False,True])
+def reference(triangles, samples, bins):
+    # Compare every ray and triangle in one small batch, then apply projector
+    # plane limits. Production only visits the triangles indexed for the ray.
+    a,b,c=triangles.transpose(1,0,2)
+    wa0,wa1=b[:,1]-c[:,1],c[:,0]-b[:,0]
+    wb0,wb1=c[:,1]-a[:,1],a[:,0]-c[:,0]
+    den=wa0*(a[:,0]-c[:,0])+wa1*(a[:,1]-c[:,1])
+    x,y,z=samples.T[:,:,None]
+    dx,dy=x-c[:,0],y-c[:,1]
+    valid=np.abs(den)>1e-12
+    denominator=np.where(valid,den,1)
+    wa=(wa0*dx+wa1*dy)/denominator
+    wb=(wb0*dx+wb1*dy)/denominator
+    wc=1-wa-wb
+    depth=wa*a[:,2]+wb*b[:,2]+wc*c[:,2]
+    low=np.maximum(np.floor((triangles[:,:,:2].min(axis=1)+.5)*bins),0)
+    high=np.minimum(np.floor((triangles[:,:,:2].max(axis=1)+.5)*bins),bins-1)
+    bin_pos=np.clip(np.floor((samples[:,:2]+.5)*bins),0,bins-1)
+    possible=((bin_pos[:,None]>=low)&(bin_pos[:,None]<=high)).all(axis=2)
+    blocks=possible&valid&(wa>=-1e-6)&(wb>=-1e-6)&(wc>=-1e-6)&(depth>z+.0002)
+    return ~blocks.any(axis=1)
 
-rng=np.random.default_rng(392)
-triangles=rng.uniform(-.58,.58,(78,1,3)).astype(np.float32)+rng.uniform(-.09,.09,(78,3,3)).astype(np.float32)
-triangles=np.concatenate((triangles,front[None],front[::-1][None],np.tile(front[0],(1,3,1)),(front+[2,0,0])[None])).astype(np.float32)
-queries=rng.uniform(-.5,.5,(500001,3)).astype(np.float32)
-queries[:len(points)]=points
-for faces,samples in ((triangles[::-1],queries[:9001][::-1]),(triangles,queries),(triangles[:0],queries[:2]),
-                      (triangles,queries[:0])):
-    with patch('paint_surface.projector_visibility_kernel',return_value=None):
-        reference=projector_visibility(faces,samples)
-    np.testing.assert_array_equal(projector_visibility(faces,samples),reference)
+from itertools import product
+for geometry_type,dtype in product((np.float32,np.float64),repeat=2):
+    front=np.array([[0.,0.,0.],[.4375,0.,0.],[0.,.4375,0.]],dtype=geometry_type)
+    behind=np.nextafter(dtype(-.0002),dtype(-1))
+    points=np.array([
+        [.125,.125,0.],[.125,.125,-.0002],[.125,.125,behind],
+        [.125,.125,-1.],[.375,.375,-1.],[0.,.25,-1.],[.5,.5,-1.]
+    ],dtype=dtype)
+    np.testing.assert_array_equal(projector_visibility(front[None],points),[True,True,False,False,True,False,True])
+
+    rng=np.random.default_rng(392)
+    triangles=rng.uniform(-.58,.58,(78,1,3)).astype(geometry_type)+rng.uniform(-.09,.09,(78,3,3)).astype(geometry_type)
+    triangles=np.concatenate((triangles,front[None],front[::-1][None],np.tile(front[0],(1,3,1)),(front+[2,0,0])[None])).astype(geometry_type)
+    queries=rng.uniform(-.5,.5,(9001,3)).astype(dtype)
+    queries[:len(points)]=points
+    np.testing.assert_array_equal(projector_visibility(triangles[::-1],queries[::-1]),reference(triangles[::-1],queries[::-1],32))
+    dense=np.resize(queries,(500001,3))
+    np.testing.assert_array_equal(projector_visibility(triangles,dense),np.resize(reference(triangles,queries,64),len(dense)))
+    np.testing.assert_array_equal(projector_visibility(triangles[:0],queries[:2]),[True,True])
+    assert not len(projector_visibility(triangles,queries[:0]))
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
   if(result==='unbuilt')t.skip('build the native paint kernel for decal visibility checks');
