@@ -13,6 +13,7 @@ name = "arachne_paint"
 version = "0.0.0"
 dependencies = [
  "caseless",
+ "crc32fast",
  "encoding_rs",
  "freetype-rs",
  "image-webp",

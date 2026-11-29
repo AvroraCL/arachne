@@ -2,6 +2,7 @@
 
 use crate::archive_json;
 use arachne_paint::registered_uv_matches;
+use serde::Serialize;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,6 +22,8 @@ const BAD_ZIP: &str = "涂装交付包损坏或格式无效";
 const FINGERPRINT: &str = "交付包内容指纹不一致";
 const ENTRY_LIMIT: &str = "交付包文件超出导入大小限制";
 const PNG_LIMIT: u64 = 72 * MIB;
+const ASSET_LIMIT: u64 = 64 * MIB;
+const INVALID_ASSET_PNG: &str = "素材须为完整的 PNG，且不超过 64 MiB 和 8192 像素宽高";
 const MAPS: [&str; 8] = ["BaseColor", "metallic", "roughness", "normal", "height", "emission", "alpha", "ao"];
 const REGISTRATION: [(&str, u64); 4] = [("model.glb", 128), ("base.png", 72),
     ("metadata.json", 1), ("registration.json", 1)];
@@ -324,22 +327,105 @@ fn registration(
     base_png(&folder.join("base.png"), preserved)
 }
 
+#[derive(Serialize)]
+struct RestoredAsset<'a> {
+    id: &'a str,
+    file: String,
+    sha256: &'a str,
+    name: &'a str,
+    width: u32,
+    height: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    purpose: Option<&'a str>,
+}
+
+fn asset_label(asset: &Value) -> Result<(&str, Option<&str>)> {
+    let asset = object(asset)?;
+    require(
+        asset.keys().all(|key| matches!(key.as_str(), "name" | "path" | "sha256" | "purpose")),
+        "不支持的属性",
+    )?;
+    let invalid = "交付包素材记录无效";
+    let name = asset.get("name").and_then(Value::as_str).ok_or(invalid)?;
+    // Match the existing JavaScript trim and string length when restoring labels.
+    let label = name.trim_matches(|ch: char| ch == '\u{feff}' || (ch != '\u{85}' && ch.is_whitespace()));
+    require(!label.is_empty() && name.encode_utf16().count() <= 100, invalid)?;
+    let purpose = asset.get("purpose");
+    require(purpose.is_none_or(|value| value == "selection"), "交付包素材用途无效")?;
+    Ok((label, purpose.map(|_| "selection")))
+}
+
+fn asset_png_dimensions(mut reader: impl Read, size: u64, buffer: &mut [u8]) -> Result<(u32, u32)> {
+    let mut signature = [0; 8];
+    require((45..=ASSET_LIMIT).contains(&size), INVALID_ASSET_PNG)?;
+    reader.read_exact(&mut signature).map_err(|_| INVALID_ASSET_PNG)?;
+    require(signature == *b"\x89PNG\r\n\x1a\n", INVALID_ASSET_PNG)?;
+    let mut remaining = size - 8;
+    let mut dimensions = None;
+    let mut image_data = false;
+    while remaining >= 12 {
+        let mut header = [0; 8];
+        reader.read_exact(&mut header).map_err(|_| INVALID_ASSET_PNG)?;
+        let length = u32::from_be_bytes(header[..4].try_into().unwrap());
+        let kind = &header[4..];
+        remaining = remaining.checked_sub(u64::from(length) + 12).ok_or(INVALID_ASSET_PNG)?;
+        let mut crc = crc32fast::Hasher::new();
+        crc.update(kind);
+        if dimensions.is_none() {
+            require(kind == b"IHDR" && length == 13, INVALID_ASSET_PNG)?;
+            let mut info = [0; 13];
+            reader.read_exact(&mut info).map_err(|_| INVALID_ASSET_PNG)?;
+            let width = u32::from_be_bytes(info[..4].try_into().unwrap());
+            let height = u32::from_be_bytes(info[4..8].try_into().unwrap());
+            require((1..=8192).contains(&width) && (1..=8192).contains(&height), INVALID_ASSET_PNG)?;
+            dimensions = Some((width, height));
+            crc.update(&info);
+        } else {
+            let mut unread = length as usize;
+            while unread > 0 {
+                let count = unread.min(buffer.len());
+                reader.read_exact(&mut buffer[..count]).map_err(|_| INVALID_ASSET_PNG)?;
+                crc.update(&buffer[..count]);
+                unread -= count;
+            }
+        }
+        let mut checksum = [0; 4];
+        reader.read_exact(&mut checksum).map_err(|_| INVALID_ASSET_PNG)?;
+        require(crc.finalize() == u32::from_be_bytes(checksum), INVALID_ASSET_PNG)?;
+        image_data |= kind == b"IDAT" && length > 0;
+        if kind == b"IEND" {
+            require(length == 0 && image_data && remaining == 0, INVALID_ASSET_PNG)?;
+            return dimensions.ok_or_else(|| INVALID_ASSET_PNG.into());
+        }
+    }
+    Err(INVALID_ASSET_PNG.into())
+}
+
 fn unpack_assets(input: &mut Input, output: &Path, paint: &Value, editable: &Value, hashes: &Object) -> Result<()> {
     let assets = object(field(paint, "assets")?)?;
     require(number(field(editable, "assetCount")?)? == assets.len() as u64, INVALID)?;
+    let mut index = BTreeMap::new();
     let mut size = 0;
     for (id, asset) in assets {
         require(is_digest(id), INVALID)?;
+        let (name, purpose) = asset_label(asset)?;
         let file = format!("paint-{id}.png");
         let member = format!("editable/assets/{file}");
         require(text(field(asset, "path")?)? == format!("assets/{file}") && field(asset, "sha256")? == id.as_str()
             && hash_of(hashes, &member)? == id, "交付包素材名称或指纹不一致")?;
         let bytes = input.size(&member)?;
-        require((1..=64 * MIB).contains(&bytes), ENTRY_LIMIT)?;
+        require((1..=ASSET_LIMIT).contains(&bytes), ENTRY_LIMIT)?;
         size += bytes;
         require(size <= 512 * MIB, "交付包的可编辑素材总计不能超过 512 MiB")?;
-        input.extract(&member, 64 * MIB, id, &output.join(&file))?;
+        let path = output.join(&file);
+        input.extract(&member, ASSET_LIMIT, id, &path)?;
+        let (width, height) = asset_png_dimensions(BufReader::new(File::open(path)?), bytes, &mut input.buffer)?;
+        index.insert(id, RestoredAsset { id, file, sha256: id, name, width, height, purpose });
     }
+    let metadata = OpenOptions::new().write(true).create_new(true).open(output.join("assets.json"))?;
+    let mut metadata = io::BufWriter::new(metadata);
+    serde_json::to_writer(&mut metadata, &index)?;
+    metadata.flush()?;
     Ok(())
 }
 
@@ -385,6 +471,50 @@ mod tests {
     use super::*;
     use serde_json::json;
     use zip::{write::SimpleFileOptions, ZipWriter};
+
+    #[test]
+    fn restore_asset_png_with_checked_dimensions_and_label() {
+        let folder = std::env::temp_dir().join(format!("arachne-restore-assets-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let archive = folder.join("assets.zip");
+        let dst = folder.join("restored");
+        fs::create_dir(&dst).unwrap();
+        let mut pixels = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut pixels, 3, 2);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.write_header().unwrap().write_image_data(&[127; 24]).unwrap();
+        }
+        let restore = |bytes: &[u8], name: &str, purpose: Value| {
+            let id = format!("{:x}", Sha256::digest(bytes));
+            let file = format!("paint-{id}.png");
+            let member = format!("editable/assets/{file}");
+            let mut zip = ZipWriter::new(File::create(&archive).unwrap());
+            zip.start_file(&member, SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+            zip.finish().unwrap();
+            unpack_assets(
+                &mut Input::open(&archive).unwrap(), &dst,
+                &json!({"assets":{(&id):{"path":format!("assets/{file}"),"sha256":id,"name":name,"purpose":purpose}}}),
+                &json!({"assetCount":1}), json!({(member):id}).as_object().unwrap(),
+            )?;
+            Ok::<_, Box<dyn std::error::Error>>((id, file))
+        };
+        assert_eq!(restore(&pixels, "😀".repeat(51).as_str(), json!("selection")).unwrap_err().to_string(), "交付包素材记录无效");
+        assert_eq!(restore(&pixels, "蒙版", Value::Null).unwrap_err().to_string(), "交付包素材用途无效");
+        // A valid archive fingerprint must never conceal damaged PNG chunks.
+        assert_eq!(restore(&pixels[..pixels.len() - 1], "蒙版", json!("selection")).unwrap_err().to_string(), INVALID_ASSET_PNG);
+        let mut corrupted = pixels.clone();
+        let pos = corrupted.windows(4).position(|bytes| bytes == b"IDAT").unwrap() + 4;
+        corrupted[pos] ^= 1;
+        assert_eq!(restore(&corrupted, "蒙版", json!("selection")).unwrap_err().to_string(), INVALID_ASSET_PNG);
+        assert!(!dst.join("assets.json").exists());
+        let (id, file) = restore(&pixels, "\u{feff} 蒙版 ", json!("selection")).unwrap();
+        assert_eq!(fs::read(dst.join(&file)).unwrap(), pixels);
+        assert_eq!(read_local_json(&dst.join("assets.json")).unwrap(),
+            json!({(&id):{"id":id,"file":file,"sha256":id,"name":"蒙版","width":3,"height":2,"purpose":"selection"}}));
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn restore_legacy_delivery_and_reject_duplicate_zip_members() {

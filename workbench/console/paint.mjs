@@ -1779,19 +1779,11 @@ export async function restorePaint(archive,scratch){
      (!projectOnly&&(typeof manifest.previewId!=='string'||!/^[\w-]{1,100}$/.test(manifest.previewId)||
        !sha256(geometry.uvSha256))))
     throw Error('涂装 ZIP 的可编辑清单无效');
-  const {base,baseChannels,layers,assets,textFonts:projectFonts,surfaceBindings,materialGraph,materials,brushes,imageDocuments,objectNames,sceneCursor,renderCamera,renderBookmarks,renderAppearance,renderLighting,renderOptics,renderPreset,renderRegion,renderVisibility,sourceMaterials,textureSets}=fields(manifest.paint,['base','baseChannels','layers','assets','textFonts','surfaceBindings','materialGraph','materials','brushes','imageDocuments','objectNames','sceneCursor','renderCamera','renderBookmarks','renderAppearance','renderLighting','renderOptics','renderPreset','renderRegion','renderVisibility','sourceMaterials','textureSets']);
+  const {base,baseChannels,layers,textFonts:projectFonts,surfaceBindings,materialGraph,materials,brushes,imageDocuments,objectNames,sceneCursor,renderCamera,renderBookmarks,renderAppearance,renderLighting,renderOptics,renderPreset,renderRegion,renderVisibility,sourceMaterials,textureSets}=fields(manifest.paint,['base','baseChannels','layers','assets','textFonts','surfaceBindings','materialGraph','materials','brushes','imageDocuments','objectNames','sceneCursor','renderCamera','renderBookmarks','renderAppearance','renderLighting','renderOptics','renderPreset','renderRegion','renderVisibility','sourceMaterials','textureSets']);
   validateRestoredLayers(layers);
-  const paint={base,...(projectFonts?{textFonts:projectFonts}:{}),...(imageDocuments?{imageDocuments}:{}),...(baseChannels!==undefined?{baseChannels}:{}),layers,assets:{},...(materials?{materials}:{}),...(brushes?{brushes}:{}),...(materialGraph?{materialGraph}:{}),...(surfaceBindings?{surfaceBindings}:{})};
-  for(const [id,item] of Object.entries(assets)){
-    fields(item,['name','path','sha256','purpose']);
-    if(!sha256(id)||item.sha256!==id||typeof item.name!=='string'||!item.name.trim()||item.name.length>100)
-      throw Error('交付包素材记录无效');
-    if(item.purpose!==undefined&&item.purpose!=='selection')throw Error('交付包素材用途无效');
-    const file=path.join(folder,'paint-'+id+'.png');
-    const png=describePng({paint},fs.readFileSync(file),item.name,64);
-    if(png.entry.id!==id)throw Error('交付包素材指纹变化');
-    paint.assets[id]={...png.entry,...(item.purpose?{purpose:item.purpose}:{})};
-  }
+  const checkedAssets=JSON.parse(await fsp.readFile(path.join(folder,'assets.json'),'utf8'));
+  const assets=Object.fromEntries(Object.keys(manifest.paint.assets).map(id=>[id,checkedAssets[id]]));
+  const paint={base,...(projectFonts?{textFonts:projectFonts}:{}),...(imageDocuments?{imageDocuments}:{}),...(baseChannels!==undefined?{baseChannels}:{}),layers,assets,...(materials?{materials}:{}),...(brushes?{brushes}:{}),...(materialGraph?{materialGraph}:{}),...(surfaceBindings?{surfaceBindings}:{})};
   if(textureSets!==undefined){
     for(const set of Object.values(textureSets))validateRestoredLayers(set.layers);
     paint.textureSets=textureSets;
