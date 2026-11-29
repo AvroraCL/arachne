@@ -3,7 +3,8 @@ import math
 from functools import lru_cache
 
 import numpy as np
-from paint_channels import LINEAR_BYTES, SRGB_BYTES
+from image_color_spaces import decode
+from paint_channels import LINEAR_BYTES, RGB, SRGB, SRGB_BYTES
 from paint_kernel import graph_samples_type, material_normal_uv_kernel, native_paint_library
 
 
@@ -410,3 +411,76 @@ def spatial_decal(surface,projector,image_shape):
         return ids,coords[:,:2]
     visible = projector_visibility((surface.positions-center)@basis,coords)
     return ids[visible],coords[visible,:2]+.5
+
+
+def sample_material_reference(field, u, v, kind, repeat=False):
+    h, w = field.shape[:2]
+    if repeat:
+        x, y = np.mod(u,1)*w-.5, np.mod(v,1)*h-.5
+        ix, iy = np.floor(x).astype(int), np.floor(y).astype(int)
+        nx, ny = (ix+1)%w, (iy+1)%h
+    else:
+        x, y = np.clip(u,0,1)*(w-1), np.clip(v,0,1)*(h-1)
+        ix, iy = x.astype(int), y.astype(int)
+        nx, ny = np.minimum(ix+1,w-1), np.minimum(iy+1,h-1)
+    dx, dy = x - ix, y - iy
+    if repeat:
+        ix, iy = ix%w, iy%h
+    if field.ndim == 3:
+        dx, dy = dx[:, None], dy[:, None]
+    def texel(row, column):
+        raw = field[row, column]
+        if kind in SRGB:
+            return SRGB_BYTES[raw]
+        value = LINEAR_BYTES[raw]
+        if kind == 'decal':
+            value[:, :3] = SRGB_BYTES[raw[:, :3]] * value[:, 3:]
+        return value
+    return (texel(iy, ix) * (1-dx) + texel(iy, nx) * dx) * (1-dy) + (texel(ny, ix) * (1-dx) + texel(ny, nx) * dx) * dy
+
+
+def sample_document_reference(field,u,v,name,repeat=False,linear=False):
+    h,w=field.shape[:2]
+    x,y=(np.mod(u,1)*w-.5,np.mod(v,1)*h-.5) if repeat else (np.clip(u,0,1)*(w-1),np.clip(v,0,1)*(h-1))
+    ix,iy=np.floor(x).astype(int),np.floor(y).astype(int);fx,fy=x-ix,y-iy
+    alpha=np.zeros(len(u),dtype=np.float32);premult=np.zeros((len(u),3) if name in RGB else len(u),dtype=np.float32)
+    for dx,dy,weight in [(0,0,(1-fx)*(1-fy)),(1,0,fx*(1-fy)),(0,1,(1-fx)*fy),(1,1,fx*fy)]:
+        col,row=ix+dx,iy+dy
+        col,row=(col%w,row%h) if repeat else (np.clip(col,0,w-1),np.clip(row,0,h-1))
+        rgba=field[row,col].astype(np.float32)/255;rgb=rgba[:,:3]
+        if name in RGB:
+            value=decode(rgb) if name in SRGB and not linear else rgb
+        else:
+            # Match the native sampler's float32 evaluation order independently of BLAS.
+            value=rgb[:,0]*np.float32(.299)+rgb[:,1]*np.float32(.587)+rgb[:,2]*np.float32(.114)
+        a=rgba[:,3]*weight;alpha+=a;premult+=value*(a[:,None] if name in RGB else a)
+    denominator=alpha[:,None] if name in RGB else alpha
+    return np.divide(premult,denominator,out=np.zeros_like(premult),where=denominator>0),alpha
+
+
+def extend_uv_gutter_reference(owner, allowed, protected, conflict, shape, radius, *buffers):
+    height,width = shape
+    empty = ((owner < 0) & ~protected & ~conflict).reshape(shape)
+    near = np.zeros(shape,bool)
+    near[1:] |= empty[:-1]
+    near[:-1] |= empty[1:]
+    near[:,1:] |= empty[:,:-1]
+    near[:,:-1] |= empty[:,1:]
+    frontier = np.flatnonzero(near.ravel() & allowed)
+    available = empty.ravel()
+    for _ in range(radius):
+        if not len(frontier):
+            break
+        y,x = np.divmod(frontier,width)
+        outer = []
+        for dy,dx in ((0,1),(0,-1),(1,0),(-1,0),(1,1),(1,-1),(-1,1),(-1,-1)):
+            inside = (x+dx>=0)&(x+dx<width)&(y+dy>=0)&(y+dy<height)
+            donor = frontier[inside]
+            dest = donor+dy*width+dx
+            keep = available[dest]
+            donor,dest = donor[keep],dest[keep]
+            available[dest] = False
+            for pixels in buffers:
+                pixels[dest] = pixels[donor]
+            outer.append(dest)
+        frontier = np.concatenate(outer)

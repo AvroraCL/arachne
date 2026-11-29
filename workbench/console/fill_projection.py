@@ -56,30 +56,7 @@ def extend_uv_gutter(owner, allowed, protected, conflict, shape, radius, *buffer
     """
     if radius<=0 or not buffers:
         return
-    if (extend := uv_gutter_kernel()) is not None and extend(owner,allowed,protected,conflict,shape,radius,buffers):
-        return
-    height,width = shape
-    empty = ((owner < 0) & ~protected & ~conflict).reshape(shape)
-    near = np.zeros(shape,bool)
-    near[1:] |= empty[:-1]
-    near[:-1] |= empty[1:]
-    near[:,1:] |= empty[:,:-1]
-    near[:,:-1] |= empty[:,1:]
-    frontier = np.flatnonzero(near.ravel() & allowed)
-    available = empty.ravel()
-    for _ in range(radius):
-        if not len(frontier):
-            break
-        y,x = np.divmod(frontier,width)
-        outer = []
-        for dy,dx in ((0,1),(0,-1),(1,0),(-1,0),(1,1),(1,-1),(-1,1),(-1,-1)):
-            inside = (x+dx>=0)&(x+dx<width)&(y+dy>=0)&(y+dy<height)
-            donor = frontier[inside]
-            dest = donor+dy*width+dx
-            keep = available[dest]
-            donor,dest = donor[keep],dest[keep]
-            available[dest] = False
-            for pixels in buffers:
-                pixels[dest] = pixels[donor]
-            outer.append(dest)
-        frontier = np.concatenate(outer)
+    extend = uv_gutter_kernel()
+    if extend is None:
+        raise ValueError('UV 补边需要新版 Rust 内核，请重新构建工作台')
+    extend(owner,allowed,protected,conflict,shape,radius,buffers)

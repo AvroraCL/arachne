@@ -96,8 +96,8 @@ source=('undercoat','luminance')
 anchors={source:rng.random(n-1,dtype=np.float32)}
 ids=np.arange(1,n,3)
 strokes=(ids[::4].astype(np.int32),rng.random(len(ids[::4]),dtype=np.float32),rng.random(len(ids[::4]),dtype=np.float32))
-u=np.asfortranarray(rng.random((len(ids),2),dtype=np.float32))[:,1]
-v=rng.random(len(ids))
+u=rng.random((len(ids),2),dtype=np.float32)[:,1]
+v=rng.random(len(ids))[::-1]
 effects=[
     dict(kind='height',axis='-x',center=.6,feather=.45,blend='max',opacity=.8),
     dict(kind='edgeWear',edge='both',angle=20,width=17,softness=.54,blend='add',opacity=.6),
@@ -108,7 +108,7 @@ effects=[
     dict(kind='invert',blend='replace',opacity=.11),
 ]
 bitmap=rng.integers(0,256,(57,29),dtype=np.uint8)
-for image in (None,bitmap):
+for image in (None,bitmap,bitmap[::-2,::2]):
     for after in (False,True):
         for tiles in ({},anchors):
             for stack in ([],effects):

@@ -12,10 +12,12 @@ SRGB = {'color','emission'}
 LINEAR_BYTES = np.arange(256,dtype=np.float32)/255
 SRGB_BYTES = decode(LINEAR_BYTES)
 
-def sample_texture(image,u,v,*,srgb,repeat=False,image_node=False,premultiply=False):
-    if (sample := material_texture_kernel()) is not None:
-        mode = 2 if image_node else int(repeat)
-        return sample(image,u,v,mode,SRGB_BYTES if srgb else LINEAR_BYTES,LINEAR_BYTES,premultiply=premultiply)
+def sample_texture(image,u,v,*,srgb,repeat=False,image_node=False,premultiply=False,flip_v=False):
+    sample = material_texture_kernel()
+    if sample is None:
+        raise ValueError('材质贴图采样需要新版 Rust 内核，请重新构建工作台')
+    return sample(image,u,v,2 if image_node else int(repeat),SRGB_BYTES if srgb else LINEAR_BYTES,
+                  LINEAR_BYTES,premultiply=premultiply,flip_v=flip_v)
 
 def enabled_base(paint):
     return {name:paint['base'].get(name,DEFAULTS[name]) if paint.get('baseChannels',{}).get(name,True) else DEFAULTS[name]

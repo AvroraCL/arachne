@@ -1018,17 +1018,49 @@ pub unsafe extern "C" fn arachne_sample_affine_mask_v3(
     }
 }
 
-#[derive(Clone, Copy)]
-enum TextureAxis<'a> {
-    Single(&'a [f32]),
-    Double(&'a [f64]),
+#[repr(C)]
+pub struct TextureImage {
+    pixels: *const u8,
+    strides: [isize; 3],
+    width: usize,
+    height: usize,
+}
+
+impl TextureImage {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.pixels.is_null()
+    }
+
+    unsafe fn read<const C: usize>(&self, y: usize, x: usize) -> [u8; C] {
+        let [row, column, channel] = self.strides;
+        let pixel = unsafe { self.pixels.offset(y as isize * row + x as isize * column) };
+        if channel == 1 {
+            unsafe { *pixel.cast::<[u8; C]>() }
+        } else {
+            std::array::from_fn(|i| unsafe { *pixel.offset(i as isize * channel) })
+        }
+    }
+}
+
+#[repr(C)]
+pub struct TextureCoordinates {
+    u: GraphSamples,
+    v: GraphSamples,
+    flip_v: bool,
+}
+
+impl TextureCoordinates {
+    fn locate<const MODE: u8>(&self, row: usize, image: &TextureImage) -> Option<(TextureAddress, TextureAddress)> {
+        Some((texture_axis::<MODE>(&self.u, row, image.width, false)?,
+              texture_axis::<MODE>(&self.v, row, image.height, self.flip_v)?))
+    }
 }
 
 type TextureAddress = (usize, usize, f64);
 
 fn texture_address<const MODE: u8>(source: f64, size: usize) -> Option<TextureAddress> {
     let near = source.floor();
-    if MODE == 2 && !(i64::MIN as f64..i64::MAX as f64).contains(&near) {
+    if !source.is_finite() || MODE == 2 && !(i64::MIN as f64..i64::MAX as f64).contains(&near) {
         // NumPy's integer overflow behavior depends on the platform.
         return None;
     }
@@ -1039,6 +1071,7 @@ fn texture_address<const MODE: u8>(source: f64, size: usize) -> Option<TextureAd
         2 => (near as i64).rem_euclid(size as i64) as usize,
         _ => unreachable!(),
     };
+    if index >= size { return None; }
     let far = if index + 1 < size { index + 1 } else if MODE == 0 { index } else { 0 };
     Some((index, far, source - near))
 }
@@ -1047,40 +1080,28 @@ fn clamped_texel(coordinate: f32, size: usize) -> TextureAddress {
     texture_address::<0>(f64::from(coordinate.clamp(0.0, 1.0) * (size - 1) as f32), size).unwrap()
 }
 
-impl<'a> TextureAxis<'a> {
-    unsafe fn borrow(data: *const c_void, count: usize, double: bool) -> Self {
-        if double {
-            Self::Double(unsafe { from_raw_parts(data.cast::<f64>(), count) })
-        } else {
-            Self::Single(unsafe { from_raw_parts(data.cast::<f32>(), count) })
-        }
+fn texture_axis<const MODE: u8>(axis: &GraphSamples, row: usize, size: usize, flip: bool) -> Option<TextureAddress> {
+    // Preserve the input precision for the V flip and the half-texel address.
+    macro_rules! address {
+        ($kind:ty) => {{
+            let coordinate = unsafe { axis.sample::<$kind>(row, 0) };
+            let value = if flip { 1.0 - coordinate } else { coordinate };
+            f64::from(match MODE {
+                0 => value.clamp(0.0, 1.0) * (size - 1) as $kind,
+                1 => (value - value.floor()) * size as $kind - 0.5,
+                2 => value * size as $kind - 0.5,
+                _ => unreachable!(),
+            })
+        }};
     }
-
-    fn texels<const MODE: u8>(self, i: usize, size: usize) -> Option<TextureAddress> {
-        // Widen only after applying the addressing transform. Direct and
-        // graph textures both accept f32 coordinates, but interpolate in f64.
-        macro_rules! scale {
-            ($coordinate:expr, $kind:ty) => {
-                match MODE {
-                    0 => $coordinate.clamp(0.0, 1.0) * (size - 1) as $kind,
-                    1 => ($coordinate - $coordinate.floor()) * size as $kind - 0.5,
-                    2 => $coordinate * size as $kind - 0.5,
-                    _ => unreachable!(),
-                }
-            };
-        }
-        let source = match self {
-            Self::Single(values) => f64::from(scale!(values[i], f32)),
-            Self::Double(values) => scale!(values[i], f64),
-        };
-        texture_address::<MODE>(source, size)
-    }
+    let source = if axis.kind == 0 { address!(f32) } else { address!(f64) };
+    texture_address::<MODE>(source, size)
 }
 
 fn sample_texture<const C: usize, const PREMULTIPLY: bool, const OUTPUT: usize>(
-    pixels: &[[u8; C]], width: usize,
+    read: impl Fn(usize, usize) -> [u8; C],
     output: &mut [MaybeUninit<[f64; OUTPUT]>], color: &[f32; 256], linear: &[f32; 256],
-    locate: impl Fn(usize) -> (Option<TextureAddress>, Option<TextureAddress>),
+    locate: impl Fn(usize) -> Option<(TextureAddress, TextureAddress)>,
     finish: impl Fn([f64; C]) -> [f64; OUTPUT],
 ) -> bool {
     let texel = |pixel: &[u8; C], channel| {
@@ -1093,14 +1114,13 @@ fn sample_texture<const C: usize, const PREMULTIPLY: bool, const OUTPUT: usize>(
         }
     };
     for (i, destination) in output.iter_mut().enumerate() {
-        let (Some((x0, x1, x)), Some((y0, y1, y))) = locate(i) else {
+        let Some(((x0, x1, x), (y0, y1, y))) = locate(i) else {
             return false;
         };
-        let top = &pixels[y0 * width..(y0 + 1) * width];
-        let bottom = &pixels[y1 * width..(y1 + 1) * width];
+        let (p00, p01, p10, p11) = (read(y0, x0), read(y0, x1), read(y1, x0), read(y1, x1));
         let pixel = std::array::from_fn(|c| {
-            let hi = f64::from(texel(&top[x0], c)) * (1.0 - x) + f64::from(texel(&top[x1], c)) * x;
-            let lo = f64::from(texel(&bottom[x0], c)) * (1.0 - x) + f64::from(texel(&bottom[x1], c)) * x;
+            let hi = f64::from(texel(&p00, c)) * (1.0 - x) + f64::from(texel(&p01, c)) * x;
+            let lo = f64::from(texel(&p10, c)) * (1.0 - x) + f64::from(texel(&p11, c)) * x;
             hi * (1.0 - y) + lo * y
         });
         destination.write(finish(pixel));
@@ -1108,42 +1128,30 @@ fn sample_texture<const C: usize, const PREMULTIPLY: bool, const OUTPUT: usize>(
     true
 }
 
-/// Sample an 8-bit material texture in one batch. Modes are clamped UV,
-/// modulo-first tiled UV, and the graph's direct half-texel addressing.
-/// Returns false when graph coordinates exceed its integer address range.
+/// Sample 8-bit material texels with clamped, tiled or graph addressing.
 /// # Safety
-/// Pixels contain width * height initialized records with channels in
-/// {1, 3, 4}. Width and height are positive. Both coordinate buffers hold
-/// count finite values of the specified precision. Output covers count
-/// writable records of f64 with no overlap. The lookup tables contain
-/// 256 floats each. Premultiplication is valid only for RGBA.
+/// Image and coordinate views describe valid element-aligned buffers in their
+/// declared stride and precision, including negative strides. Dimensions are
+/// positive. Output is disjoint and has count records of 1, 3 or 4 components.
+/// Premultiplication requires RGBA.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_sample_texture_v1(
-    image: *const u8, width: usize, height: usize, channels: usize,
-    u: *const c_void, v: *const c_void, count: usize, coordinate_precision: u8,
-    mode: u8, premultiply: bool, color: *const [f32; 256], linear: *const [f32; 256],
-    output: *mut f64,
+pub unsafe extern "C" fn arachne_sample_texture_v2(
+    image: &TextureImage, axes: &TextureCoordinates, count: usize, channels: usize,
+    mode: u8, premultiply: bool, color: &[f32; 256], linear: &[f32; 256], output: *mut f64,
 ) -> bool {
-    let (u, v, color, linear) = unsafe {
-        (TextureAxis::borrow(u, count, coordinate_precision & 1 != 0),
-         TextureAxis::borrow(v, count, coordinate_precision & 2 != 0),
-         &*color, &*linear)
-    };
     macro_rules! sample {
-        ($channels:literal, $premultiply:literal, $mode:literal, $image:expr, $output:expr) => {{
-            sample_texture::<$channels, $premultiply, $channels>($image, width, $output, color, linear,
-                |i| (u.texels::<$mode>(i, width), v.texels::<$mode>(i, height)), |pixel| pixel)
+        ($channels:literal, $premultiply:literal, $mode:literal, $output:expr) => {{
+            let read = |y, x| unsafe { image.read::<$channels>(y, x) };
+            sample_texture::<$channels, $premultiply, $channels>(read, $output, color, linear,
+                |row| axes.locate::<$mode>(row, image), |pixel| pixel)
         }};
         ($channels:literal, $premultiply:literal) => {{
-            let (image, output) = unsafe {
-                (from_raw_parts(image.cast::<[u8; $channels]>(), width * height),
-                 from_raw_parts_mut(output.cast::<MaybeUninit<[f64; $channels]>>(), count))
-            };
+            let output = unsafe { from_raw_parts_mut(output.cast::<MaybeUninit<[f64; $channels]>>(), count) };
             match mode {
-                0 => sample!($channels, $premultiply, 0, image, output),
-                1 => sample!($channels, $premultiply, 1, image, output),
-                2 => sample!($channels, $premultiply, 2, image, output),
-                _ => unreachable!(),
+                0 => sample!($channels, $premultiply, 0, output),
+                1 => sample!($channels, $premultiply, 1, output),
+                2 => sample!($channels, $premultiply, 2, output),
+                _ => false,
             }
         }};
     }
@@ -1152,7 +1160,7 @@ pub unsafe extern "C" fn arachne_sample_texture_v1(
         (3, false) => sample!(3, false),
         (4, false) => sample!(4, false),
         (4, true) => sample!(4, true),
-        _ => unreachable!(),
+        _ => false,
     }
 }
 
@@ -1171,13 +1179,13 @@ pub unsafe extern "C" fn arachne_sample_graph_texture_v1(
     let finish = |[r, g, b, a]: [f64; 4]| [r, g, b, a, linear_luminance64([r, g, b])];
     macro_rules! sample {
         ($kind:ty) => {{
-            sample_texture::<4, false, 5>(image, width, output, color, linear, |row| {
+            sample_texture::<4, false, 5>(|y,x| image[y*width+x], output, color, linear, |row| {
                 let u = unsafe { uv.sample::<$kind>(row, 0) };
                 let v = unsafe { uv.sample::<$kind>(row, 1) };
                 // Flip V before the half-texel shift, in the original UV precision.
                 let x = u * width as $kind - 0.5;
                 let y = (1.0 - v) * height as $kind - 0.5;
-                (texture_address::<2>(f64::from(x), width), texture_address::<2>(f64::from(y), height))
+                Some((texture_address::<2>(f64::from(x), width)?, texture_address::<2>(f64::from(y), height)?))
             }, finish)
         }};
     }
@@ -1185,21 +1193,20 @@ pub unsafe extern "C" fn arachne_sample_graph_texture_v1(
 }
 
 unsafe fn sample_document<const C: usize, const MODE: u8>(
-    image: *const u8, pitch: isize, width: usize, height: usize, u: TextureAxis, v: TextureAxis,
-    color: &[f32; 256], linear: &[f32; 256],
+    image: &TextureImage, axes: &TextureCoordinates, color: &[f32; 256], linear: &[f32; 256],
     values: &mut [MaybeUninit<[f32; C]>], opacity: &mut [MaybeUninit<f32>],
-) {
+) -> bool {
     for (i, (value, opacity)) in values.iter_mut().zip(opacity).enumerate() {
-        let (x0, x1, x) = u.texels::<MODE>(i, width).unwrap();
-        let (y0, y1, y) = v.texels::<MODE>(i, height).unwrap();
-        // Cropped or reversed documents can have physical rows wider than
-        // the logical bounds. Only borrow the active pixels of each row.
-        let row = |y| unsafe { from_raw_parts(image.offset(y as isize * pitch).cast::<[u8; 4]>(), width) };
-        let (top, bottom) = (row(y0), row(y1));
-        let (rgb, alpha) = filter_document::<C>([top[x0], top[x1], bottom[x0], bottom[x1]], x, y, color, linear);
+        let Some(((x0, x1, x), (y0, y1, y))) = axes.locate::<MODE>(i, image) else {
+            return false;
+        };
+        let read = |y, x| unsafe { image.read::<4>(y, x) };
+        let (rgb, alpha) = filter_document::<C>([read(y0, x0), read(y0, x1), read(y1, x0), read(y1, x1)],
+                                                x, y, color, linear);
         opacity.write(alpha);
         value.write(rgb);
     }
+    true
 }
 
 fn filter_document<const C: usize>(
@@ -1231,38 +1238,27 @@ pub(crate) fn sample_clamped_document_rgba(
         pixels[y1 * width + x0], pixels[y1 * width + x1]], x, y, color, linear)
 }
 
-/// Sample straight drawing-document RGBA through an alpha-weighted filter.
+/// Sample drawing-document RGBA through an alpha-weighted filter.
 /// # Safety
-/// Image points to the first logical row. Each later row is offset by
-/// pitch bytes and has width initialized RGBA pixels. Dimensions are positive.
-/// UVs contain count finite coordinates each. The color and linear
-/// tables contain 256 floats. Values and opacity each have count
-/// independent slots, with 1 or 3 components per value.
+/// Image and UV views follow the texture sampler's stride requirements.
+/// Values and opacity have count disjoint entries with 1 or 3 components per value.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_sample_material_document_v1(
-    image: *const u8, pitch: isize, width: usize, height: usize,
-    u: *const c_void, v: *const c_void, count: usize, coordinate_precision: u8, repeat: bool,
-    color: *const [f32; 256], linear: *const [f32; 256],
-    values: *mut f32, opacity: *mut f32, scalar: bool,
-) {
-    let (u, v, color, linear, opacity) = unsafe {
-        (TextureAxis::borrow(u, count, coordinate_precision & 1 != 0),
-         TextureAxis::borrow(v, count, coordinate_precision & 2 != 0), &*color, &*linear,
-         from_raw_parts_mut(opacity.cast::<MaybeUninit<f32>>(), count))
-    };
+pub unsafe extern "C" fn arachne_sample_material_document_v2(
+    image: &TextureImage, axes: &TextureCoordinates, count: usize, repeat: bool,
+    color: &[f32; 256], linear: &[f32; 256], values: *mut f32, opacity: *mut f32, scalar: bool,
+) -> bool {
+    let opacity = unsafe { from_raw_parts_mut(opacity.cast::<MaybeUninit<f32>>(), count) };
     macro_rules! sample {
         ($components:literal) => {{
-            let values = unsafe {
-                from_raw_parts_mut(values.cast::<MaybeUninit<[f32; $components]>>(), count)
-            };
+            let values = unsafe { from_raw_parts_mut(values.cast::<MaybeUninit<[f32; $components]>>(), count) };
             unsafe {
                 if repeat {
-                    sample_document::<$components, 1>(image, pitch, width, height, u, v, color, linear, values, opacity);
+                    sample_document::<$components, 1>(image, axes, color, linear, values, opacity)
                 } else {
-                    sample_document::<$components, 0>(image, pitch, width, height, u, v, color, linear, values, opacity);
+                    sample_document::<$components, 0>(image, axes, color, linear, values, opacity)
                 }
             }
         }};
     }
-    if scalar { sample!(1); } else { sample!(3); }
+    if scalar { sample!(1) } else { sample!(3) }
 }

@@ -6,7 +6,7 @@ use crate::material_mask::{
     arachne_material_mask_levels_v1, combine, noise_mask,
 };
 use crate::material_ramp::GraphSamples;
-use crate::sampling::arachne_sample_texture_v1;
+use crate::sampling::{arachne_sample_texture_v2, TextureCoordinates, TextureImage};
 use serde::Deserialize;
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -135,9 +135,7 @@ pub struct Scene {
 
 #[repr(C)]
 pub struct Sources {
-    image: *const u8,
-    width: usize,
-    height: usize,
+    image: TextureImage,
     strokes: *const i32,
     alpha: *const f32,
     value: *const f32,
@@ -148,9 +146,7 @@ pub struct Sources {
 pub struct Tile {
     ids: *const isize,
     count: usize,
-    u: *const c_void,
-    v: *const c_void,
-    coordinate_precision: u8,
+    coordinates: TextureCoordinates,
 }
 
 #[repr(C)]
@@ -597,7 +593,7 @@ pub extern "C" fn arachne_mask_preview_count_v1(cache: &PreviewMasks) -> usize {
 /// The cache is exclusive and belongs to this immutable registered surface.
 /// Output points to count writable float32 slots or float64 for bitmap masks.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_evaluate_material_mask_v1(
+pub unsafe extern "C" fn arachne_evaluate_material_mask_v2(
     plan: &MaskPlan,
     scene: &Scene,
     cache: &mut PreviewMasks,
@@ -609,7 +605,7 @@ pub unsafe extern "C" fn arachne_evaluate_material_mask_v1(
 ) -> bool {
     let ids = unsafe { from_raw_parts(tile.ids, tile.count) };
     let anchors = unsafe { from_raw_parts(anchors, plan.effects.len()) };
-    if sources.image.is_null() {
+    if sources.image.is_empty() {
         let target = unsafe { from_raw_parts_mut(output.cast::<MaybeUninit<f32>>(), tile.count) };
         for value in target {
             value.write(plan.base);
@@ -618,15 +614,11 @@ pub unsafe extern "C" fn arachne_evaluate_material_mask_v1(
         stack(plan, sources, scene, cache, ids, anchors, output)
     } else {
         if !unsafe {
-            arachne_sample_texture_v1(
-                sources.image,
-                sources.width,
-                sources.height,
-                1,
-                tile.u,
-                tile.v,
+            arachne_sample_texture_v2(
+                &sources.image,
+                &tile.coordinates,
                 tile.count,
-                tile.coordinate_precision,
+                1,
                 0,
                 false,
                 linear,

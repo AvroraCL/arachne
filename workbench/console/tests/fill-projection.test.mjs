@@ -335,7 +335,7 @@ import numpy as np
 from material_graph import MaterialGraph
 from tests.material_graph_reference import ReferenceMaterialGraph
 from paint_channels import sample_texture
-from tests.material_kernel_reference import sample_graph_texture
+from tests.material_kernel_reference import sample_graph_texture,sample_material_reference
 from paint_kernel import material_texture_kernel
 from tests.material_kernel_reference import material_graph_texture_kernel
 from paint_worker import sample
@@ -352,13 +352,14 @@ for h,w in ((13,7),(1,7),(8,1),(1,1)):
     fields={kind:rng.integers(0,256,(h,w)+suffix,dtype=np.uint8)
             for kind,suffix in [('mask',()),('normal',(3,)),('color',(3,)),('decal',(4,))]}
     for u_type,v_type in ((np.float32,np.float32),(np.float64,np.float64),(np.float32,np.float64),(np.float64,np.float32)):
-        u,v=coordinates(u_type),coordinates(v_type)[::-1]
+        u,v=coordinates(u_type)[::2],coordinates(v_type)[::-2]
         for kind,field in fields.items():
             for repeat in (False,True):
-                with patch('paint_worker.sample_texture',return_value=None):
-                    reference=sample(field,u,v,kind,repeat=repeat)
-                actual=sample(field,u,v,kind,repeat=repeat)
-                np.testing.assert_array_equal(actual,reference,err_msg=(u_type,v_type,kind,repeat,field.shape))
+                for pixels in (field,field[::-1,::-2],np.swapaxes(field,0,1)):
+                    for flip in (False,True):
+                        reference=sample_material_reference(pixels,u,1-v if flip else v,kind,repeat)
+                        actual=sample(pixels,u,v,kind,repeat=repeat,flip_v=flip)
+                        np.testing.assert_array_equal(actual,reference,err_msg=(u_type,v_type,kind,repeat,flip,pixels.strides))
 
 rgba=rng.integers(0,256,(13,7,4),dtype=np.uint8)
 texture={'node':'texture','port':'color'}
@@ -425,10 +426,10 @@ for blend,alpha in [(1,[1,1/(1+.6*.896),.5]),(.5,[1,1/(1+.36*.896),.5])]:
 
 test('native drawing-document sampling preserves alpha and data channels on cropped rows',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
 import numpy as np
 from paint_kernel import material_document_sampler
 from paint_worker import sample_document
+from tests.material_kernel_reference import sample_document_reference
 
 if material_document_sampler() is None:
     print('unbuilt')
@@ -438,18 +439,19 @@ art=rng.integers(0,256,(12,27,4),dtype=np.uint8)
 art[:,:9,3]=0
 art[:,16:,3]=255
 art[::2,12:14,3]=1
-for field in (art,art[::-1,3:24],art[:1,3:24],art[:,:1]):
+for field in (art,art[::-1,3:24],art[:1,3:24],art[:,:1],art[::-2,::3,::-1],np.swapaxes(art,0,1)):
     for u_type,v_type in ((np.float64,np.float64),(np.float32,np.float32),(np.float32,np.float64)):
         u=np.concatenate([np.array([0,1,-1,2,.5]),rng.uniform(-3,3,1061)]).astype(u_type)
         v=np.concatenate([np.array([1,0,-1,2,.5]),rng.uniform(-3,3,1061)]).astype(v_type)[::-1]
         for repeat in (False,True):
             for name,linear in (('color',False),('emission',True),('normal',False),('roughness',False)):
-                with patch('paint_worker.material_document_sampler',return_value=None):
-                    reference=sample_document(field,u,v,name,repeat=repeat,linear=linear)
-                actual=sample_document(field,u,v,name,repeat=repeat,linear=linear)
-                for sampled,expected in zip(actual,reference):
-                    np.testing.assert_array_equal(sampled,expected,err_msg=(field.shape,field.strides,u_type,v_type,name,repeat,linear))
-                assert (actual[0][actual[1]==0]==0).all()
+                for flip in (False,True):
+                    reference=sample_document_reference(field,u,1-v if flip else v,name,repeat,linear)
+                    actual=sample_document(field,u,v,name,repeat=repeat,linear=linear,flip_v=flip)
+                    for sampled,expected in zip(actual,reference):
+                        np.testing.assert_array_equal(sampled,expected,
+                            err_msg=(field.shape,field.strides,u_type,v_type,name,repeat,linear,flip))
+                    assert (actual[0][actual[1]==0]==0).all()
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
   if(result==='unbuilt')t.skip('build the native paint kernel for drawing-document texture checks');
@@ -748,10 +750,10 @@ assert np.all(buf[owner==0]==[15,88,232,194,127,236]) and np.all(buf[owner==1]==
 
 test('native UV gutter preserves donor priority, blockers and atlas bytes over multiple rings',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
 import numpy as np
 from fill_projection import extend_uv_gutter
 from paint_kernel import uv_gutter_kernel
+from tests.material_kernel_reference import extend_uv_gutter_reference
 
 native=uv_gutter_kernel()
 if native is None:
@@ -769,13 +771,17 @@ for shape in ((1,1),(1,50),(23,1),(4,7),(63,57),(135,204)):
         blocked=(owner>=0)|protected|conflict
         for radius in (0,1,4,32):
             reference=[layer.copy() for layer in layers]
-            actual=[layer.copy() for layer in layers]
-            with patch('fill_projection.uv_gutter_kernel',return_value=None):
-                extend_uv_gutter(owner,allowed,protected,conflict,shape,radius,*reference)
-            assert native(owner,allowed,protected,conflict,shape,radius,actual)
-            for src,old,new in zip(layers,reference,actual):
-                np.testing.assert_array_equal(new,old,err_msg=(shape,occupancy,radius,src.shape[1]))
-                np.testing.assert_array_equal(new[blocked],src[blocked])
+            extend_uv_gutter_reference(owner,allowed,protected,conflict,shape,radius,*reference)
+            for dtype in (np.int32,np.int64):
+                actual=[layer.copy() for layer in layers]
+                indices=owner.astype(dtype)
+                if dtype==np.int64:
+                    indices[indices>=0]+=1<<36
+                indices.flags.writeable=False
+                extend_uv_gutter(indices,allowed,protected,conflict,shape,radius,*actual)
+                for src,old,new in zip(layers,reference,actual):
+                    np.testing.assert_array_equal(new,old,err_msg=(shape,occupancy,radius,src.shape[1],dtype))
+                    np.testing.assert_array_equal(new[blocked],src[blocked])
 
 owner=np.array([6,-1,7],np.int32)
 allowed=owner>=0
