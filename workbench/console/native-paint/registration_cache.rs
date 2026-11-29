@@ -334,6 +334,48 @@ impl CacheReader {
         Ok(Self(ZipArchive::new(BufReader::with_capacity(256 * 1024, File::open(path)?))?))
     }
 
+    pub(crate) fn uv_guide_cells(&mut self, atlas: usize, step: usize) -> CacheResult<Vec<u8>> {
+        let side = atlas / step;
+        let mut cells = vec![0; side * side];
+        for (name, bit) in [("owner", 1), ("protected", 2), ("collision", 4)] {
+            let mut member = self.0.by_name(&format!("{name}.npy"))?;
+            let (header, offset) = ArrayHeader::read(&mut member)?;
+            let sign = match (name, header.dtype.to_bytes()) {
+                ("owner", [endian @ (b'<' | b'>' | b'=' | b'|'), b'i', ..]) => {
+                    let little = *endian == b'<' || (*endian == b'=' && cfg!(target_endian = "little"));
+                    Some(if little { header.item_size - 1 } else { 0 })
+                }
+                ("protected" | "collision", b"|u1" | b"|b1") => None,
+                _ => return Err(invalid(&format!("原 UV 缓存数组 {name} 的格式无效")).into()),
+            };
+            if header.dimensions != [atlas, atlas] {
+                return Err(invalid(&format!("原 UV 缓存数组 {name} 的尺寸无效")).into());
+            }
+            validate_member_size(&header, member.size(), offset)?;
+            let mut line = vec![0; atlas * header.item_size];
+            for row in 0..atlas {
+                member.read_exact(&mut line)?;
+                for (col, block) in line.chunks_exact(step * header.item_size).enumerate() {
+                    let mut texels = block.chunks_exact(header.item_size);
+                    let used = if let Some(sign) = sign {
+                        texels.any(|texel| texel[sign] & 128 == 0)
+                    } else {
+                        texels.any(|texel| texel[0] != 0)
+                    };
+                    if used {
+                        // Fortran members contain columns. The canvas origin is top-left.
+                        let (x, y) = if header.fortran_order { (row / step, col) } else { (col, row / step) };
+                        cells[(side - 1 - y) * side + x] |= bit;
+                    }
+                }
+            }
+            if member.read(&mut [0])? != 0 {
+                return Err(invalid("extra bytes after the NPY payload").into());
+            }
+        }
+        Ok(cells)
+    }
+
     pub(crate) fn array<T: Numeric>(
         &mut self, name: &str, shape: &[Option<usize>], step: usize,
     ) -> CacheResult<Vec<T>> {
@@ -471,6 +513,32 @@ pub unsafe extern "C" fn arachne_read_registration_npz_v1(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uv_guide_marks_any_texel_per_block_and_flips_mixed_storage_orders() {
+        let folder = std::env::temp_dir().join(format!("arachne-guide-atlas-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("atlas.npz");
+        let shape = [4, 4];
+        let mut owner = [-1_i32; 16];
+        owner[1] = 0;
+        owner[15] = 32768;
+        let mut protected = [0_u8; 16];
+        protected[7] = 1;
+        protected[8] = 1;
+        let mut collision = [0_u8; 16];
+        collision[11] = 1;
+        write_npz(&file, [
+            Ok(("owner", NumericArray::new(&owner, &shape))),
+            Ok(("protected", NumericArray { fortran_order: true, ..NumericArray::flags(&protected, &shape) })),
+            Ok(("collision", NumericArray::flags(&collision, &shape))),
+        ]).unwrap();
+        let mut cache = CacheReader::open(&file).unwrap();
+        assert_eq!(cache.uv_guide_cells(4, 2).unwrap(), [2, 5, 1, 2]);
+        assert!(cache.uv_guide_cells(6, 2).is_err());
+        drop(cache);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn atlas_masks_from_legacy_fortran_bool_members_keep_the_same_texels() {

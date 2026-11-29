@@ -8,7 +8,7 @@ import {createPersonalLibrary} from './personal-library-store.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from './public/app-version.mjs';
 import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
 import {prepareTextureSetMaps,textureSetDocument,placeSourceMark,PAINT,createPaint,savePaintCopy,editPaint,importPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint} from './paint.mjs';
-import {livePaint,stopLivePaint} from './paint-live.mjs';
+import {livePaint,liveUvGuide,stopLivePaint} from './paint-live.mjs';
 import {assetPreview} from './asset-preview.mjs';
 import {cyclesDevices,stopCyclesDeviceProbe} from './blender-runtime.mjs';
 import {resolvePaintRenderSettings} from './cycles-options.mjs';
@@ -419,7 +419,7 @@ const server=http.createServer(async(req,res)=>{
         try{
           const geometry=await prepareModelGeometry(doc,{signal:controller.signal});
           if(res.destroyed||controller.signal.aborted)return;
-          const png=await livePaint({source:geometry.source,assets:{},uvLayout:true},{signal:controller.signal});
+          const png=await liveUvGuide(geometry.source,{signal:controller.signal});
           if(res.destroyed||controller.signal.aborted)return;
           res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-store','X-UV-Sha256':doc.source.uvSha256||''});
           res.end(png);return;

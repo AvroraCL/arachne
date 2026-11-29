@@ -179,6 +179,17 @@ test('native GLB registration preserves embedded data, selects drawable UVs and 
   assert.equal(geometry.triangles,1);
 
   const bakeDir=path.join(temp,'网格烘焙'),cacheRun=path.join(cache,'cache');
+  const guide=hash=>spawnSync(tools,['uv-guide',cacheRun,meta.material,hash],{
+    env:{...process.env,ARACHNE_PYTHON:path.join(temp,'missing-python')}
+  });
+  const guidePng=guide(meta.uv_before);
+  assert.equal(guidePng.status,0,guidePng.stderr.toString());
+  assert.deepEqual([guidePng.stdout.readUInt32BE(16),guidePng.stdout.readUInt32BE(20),guidePng.stdout[25]],[1024,1024,6]);
+  const wrongGuide=guide('0'.repeat(64));
+  assert.notEqual(wrongGuide.status,0);
+  assert.match(wrongGuide.stderr.toString(),/UV 参考与登记模型的原 UV 不一致/);
+  assert.equal(wrongGuide.stdout.length,0);
+
   fs.mkdirSync(bakeDir);
   fs.writeFileSync(path.join(bakeDir,'input.json'),JSON.stringify({
     source:{format:'glb',cacheRun,bundle:path.join(cache,'guides'),material:meta.material,reviewSource:baseline},

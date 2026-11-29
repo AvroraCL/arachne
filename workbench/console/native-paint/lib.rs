@@ -196,6 +196,8 @@ pub use release_icon::write_release_ico;
 pub use registered_glb::registered_uv_matches;
 pub use glb_topology::write_registered_topology;
 mod uv_gutter;
+mod uv_guide;
+pub use uv_guide::write_uv_guide;
 mod mesh_vectors;
 mod model_transform;
 mod morphology;

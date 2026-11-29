@@ -30,6 +30,11 @@ fn main() -> ExitCode {
         [command, archive, output] if command == "unpack-release" => release_zip::extract(Path::new(archive), Path::new(output)),
         [command, directory, archive] if command == "pack-release" => release_zip::pack(Path::new(directory), Path::new(archive)),
         [command, png, ico] if command == "release-ico" => arachne_paint::write_release_ico(Path::new(png), Path::new(ico)),
+        [command, cache, material, hash @ ..] if command == "uv-guide" && hash.len() <= 1 => {
+            let mut output = io::BufWriter::new(io::stdout().lock());
+            arachne_paint::write_uv_guide(Path::new(cache), material.to_str().unwrap_or_default(), hash.first().and_then(|value| value.to_str()), &mut output)
+                .and_then(|()| output.flush().map_err(Into::into))
+        }
         [command, output] if command == "demo-glb" => arachne_paint::write_demo_glb(Path::new(output)),
         [command, kind, name] if command == "primitive-glb" => {
             let mut output = io::BufWriter::new(io::stdout().lock());
@@ -87,7 +92,7 @@ fn main() -> ExitCode {
         }
         [command, path] if command == "hold-service-lock" => service_lock::hold(Path::new(path)).map_err(Into::into),
         _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project CONFIG、unpack-project ZIP OUTPUT、",
-            "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、",
+            "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、",
             "demo-glb GLB、primitive-glb KIND NAME、glb-register CONFIG、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
             "material-images|document-photo CONFIG、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 或 hold-service-lock PATH").into()),
     };

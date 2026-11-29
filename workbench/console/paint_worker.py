@@ -762,28 +762,6 @@ def diagnostic_codes(protected,conflict,written):
     return status
 
 
-def uv_layout(cfg):
-    source = cfg['source']
-    cache = Path(source['cacheRun'])
-    report = json.loads((cache/'geometry_report.json').read_bytes())
-    if not report.get('uv_unchanged') or source.get('uvSha256',report['uv_before_sha256'])!=report['uv_before_sha256']:
-        raise ValueError('UV 参考与登记模型的原 UV 不一致')
-    stem = next(item['file'] for item in report['materials'] if item['name']==source['material'])
-    data = read_registration_cache(cache/'mapping'/f'{stem}.npz','owner','protected','collision')
-    # Raster coordinates in the image editor are top-down.
-    used = (data.pop('owner')[::-1].reshape(1024,4,1024,4)>=0).any(axis=(1,3))
-    protected,conflict = (data[name][::-1].reshape(1024,4,1024,4).any(axis=(1,3))
-                          for name in ('protected','collision'))
-    del data
-    padded = np.pad(used,1,constant_values=False)
-    inside = padded[1:-1,:-2]&padded[1:-1,2:]&padded[:-2,1:-1]&padded[2:,1:-1]
-    pixels = np.zeros((1024,1024,4),dtype=np.uint8)
-    pixels[used & ~inside] = (167,219,253,234)
-    pixels[protected] = (244,170,68,105)
-    pixels[conflict] = (253,100,115,112)
-    return png_bytes(pixels)
-
-
 def move_tile_pixels(jobs):
     # Both small windows are independent snapshots of the same revision.
     # Share the warm worker process and bound concurrent compositing to two.
@@ -809,8 +787,6 @@ def move_tile_pixels(jobs):
 
 
 def live_pixels(cfg):
-    if cfg.get('uvLayout'):
-        return uv_layout(cfg)
     if 'imageMoveTiles' in cfg:
         return move_tile_pixels(cfg['imageMoveTiles'])
     if cfg.get('imageDocumentId'):
