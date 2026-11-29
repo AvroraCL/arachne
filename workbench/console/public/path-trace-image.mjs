@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {usesPackedPng} from './cycles-limits.mjs';
 import {downloadPngScanlines,setPngOutputSpace} from './render-png-pixels.mjs';
 import {defaultExrSpace,exrSpaces} from './render-exr-color.mjs';
-import {createExrScanlines} from './image-move-kernel.mjs';
+import {createExrScanlines,prepareMoveKernel} from './image-move-kernel.mjs';
 import {createViewportModelLoader} from './viewport-model-loader.mjs';
 import {applySurfaceMarks,applySourceFactors} from './viewport-materials.mjs';
 import {applyModelState} from './paint-model-state.mjs';
@@ -35,7 +35,10 @@ async function loadModel(input){
       materials.get(name)?.add(material);
     }
   });
-  if(input.modeling?.steps?.length)applyModelState(root,input.modeling);
+  if(input.modeling?.steps?.length){
+    await prepareMoveKernel();
+    applyModelState(root,input.modeling);
+  }
   const loader=new THREE.TextureLoader();
   for(const [name,paths] of stacks){
     const targets=materials.get(name);

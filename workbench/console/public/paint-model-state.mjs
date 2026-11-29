@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {writeVertexPositions} from './model-edit-steps.mjs';
+import {captureVertexPositions,transformVertexPositions,writeVertexPositions} from './model-edit-steps.mjs';
 
 // Keep an immutable browser baseline: modeling and material preview replay the
 // same world-space commands, including vertices split at UV/material seams.
@@ -55,7 +55,7 @@ export function applyModelState(root,state){
       }else{
         edited.add(node);
         const local=inverse.multiply(delta).multiply(world),attribute=node.geometry.attributes.position;
-        for(const id of target.vertices){const p=new THREE.Vector3().fromBufferAttribute(attribute,id).applyMatrix4(local);attribute.setXYZ(id,p.x,p.y,p.z);}
+        transformVertexPositions(attribute,target.vertices,captureVertexPositions(attribute,target.vertices),local);
       }
     }
     root.updateMatrixWorld(true);

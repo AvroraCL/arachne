@@ -7,7 +7,7 @@ import {axisColors} from './viewport-colors.mjs';
 import {createObjectOrigins,objectOriginCenter} from './viewport-origins.mjs';
 import {loadModelTopology,primitiveTopology,mergePrimitiveAliases,linkedVertexGroups} from './paint-model-topology.mjs';
 import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-kernel.mjs';
-import {modelStepForSource,writeVertexPositions} from './model-edit-steps.mjs';
+import {captureVertexPositions,modelStepForSource,transformVertexPositions,writeVertexPositions} from './model-edit-steps.mjs';
 import {smoothSelectedVertices} from './mesh-smoothing.mjs';
 import {visitTriangles} from './paint-model-marquee.mjs';
 
@@ -659,7 +659,7 @@ export function createPaintModeling(report, project = {}) {
       const mesh = meshes[target.mesh], geometry = mesh.geometry, position = geometry.attributes.position;
       if (!geometry.boundingBox) geometry.computeBoundingBox();
       return {mesh,position,bounds:geometry.boundingBox.clone(),world:mesh.matrixWorld.clone(),inverse:mesh.matrixWorld.clone().invert(),
-        vertices:target.vertices, start:target.vertices.map(i=>new THREE.Vector3().fromBufferAttribute(position,i))};
+        vertices:target.vertices,start:captureVertexPositions(position,target.vertices)};
     });
   }
 
@@ -675,12 +675,7 @@ export function createPaintModeling(report, project = {}) {
         // moved vertices during a gesture. Reset from the captured box each
         // frame so reversing a gesture does not retain its previous extent.
         if (!finish) geometry.boundingBox.copy(entry.bounds);
-        for (const [offset,i] of entry.vertices.entries()) {
-          point.copy(entry.start[offset]).applyMatrix4(local);
-          entry.position.setXYZ(i,point.x,point.y,point.z);
-          if (!finish) geometry.boundingBox.expandByPoint(point);
-        }
-        entry.position.needsUpdate = true;
+        transformVertexPositions(entry.position,entry.vertices,entry.start,local,finish?null:geometry.boundingBox);
         if (finish) {
           if (normals) geometry.computeVertexNormals();
           geometry.computeBoundingBox();

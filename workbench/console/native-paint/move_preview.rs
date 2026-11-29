@@ -15,6 +15,7 @@ mod model_connectivity;
 mod mesh_smoothing;
 mod model_marquee;
 mod viewport_topology;
+mod viewport_transform;
 
 fn alpha(pixel: u32) -> u8 {
     (pixel >> 24) as u8

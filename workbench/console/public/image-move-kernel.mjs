@@ -30,12 +30,33 @@ function copyTexturePatch(target,texture,x,y,width,height){
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,pack_live_textures,
   compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
   decode_brush_tile_rgba,convert_display_rgba,raster_live_channel,write_exr_header,write_exr_scanlines,pack_render_png_rows,
-  link_model_vertices,smooth_model_vertices,query_model_marquee,group_viewport_aliases,build_viewport_polygons}){
+  link_model_vertices,smooth_model_vertices,query_model_marquee,group_viewport_aliases,build_viewport_polygons,
+  transform_viewport_vertices}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
   let previousTransfer;
   function scratch(end){
     if(end>memory.buffer.byteLength)memory.grow(Math.ceil((end-memory.buffer.byteLength)/65536));
     return new Uint8Array(memory.buffer);
+  }
+  function vertexTransform(from,matrix,bounds,vertices,packed){
+    const matrixAt=spriteAt,boundsAt=matrixAt+16*8,valuesAt=boundsAt+6*8;
+    const indexAt=valuesAt+from.length*8,meshAt=indexAt+(packed?vertices.length*4:0);
+    scratch(meshAt+(packed?.byteLength??0));
+    new Float64Array(memory.buffer,matrixAt,16).set(matrix.elements);
+    const geometry=new Float64Array(memory.buffer,boundsAt,6);
+    if(bounds){bounds.min.toArray(geometry);bounds.max.toArray(geometry,3);}
+    const values=new Float64Array(memory.buffer,valuesAt,from.length);
+    values.set(from);
+    const mesh=packed?new Float32Array(memory.buffer,meshAt,packed.length):null;
+    if(mesh){
+      new Uint32Array(memory.buffer,indexAt,vertices.length).set(vertices);
+      mesh.set(packed);
+    }
+    transform_viewport_vertices(valuesAt,values.length/3,matrixAt,bounds?boundsAt:0,
+      mesh?indexAt:0,mesh?meshAt:0,mesh?mesh.length/3:0);
+    if(bounds){bounds.min.fromArray(geometry);bounds.max.fromArray(geometry,3);}
+    if(mesh){packed.set(mesh);return null;}
+    return values;
   }
   function primitiveTopology(geometry,vertices,polygonIds){
     const count=vertices.length,triangles=polygonIds?.length??0,index=geometry.index;
@@ -491,7 +512,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     return true;
   }
   return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile,displayRGB,liveRaster,
-    exr,pngStrip,linkedVertices,smoothVertices,marquee,primitiveTopology};
+    exr,pngStrip,linkedVertices,smoothVertices,marquee,primitiveTopology,vertexTransform};
 }
 
 let loading,composite;
@@ -516,6 +537,10 @@ export function decodeBrushTile(...inputs){return composite?.decodeBrushTile(...
 export function convertDisplayRGB(...inputs){return composite?.displayRGB(...inputs);}
 export function rasterLiveChannel(...inputs){return composite?.liveRaster(...inputs);}
 export function linkModelVertices(parts){return composite?.linkedVertices(parts);}
+export function transformViewportVertices(...inputs){
+  if(!composite)throw Error('无法加载顶点变换计算');
+  return composite.vertexTransform(...inputs);
+}
 export function buildPrimitiveTopology(...inputs){return composite?.primitiveTopology(...inputs);}
 export function queryModelMarquee(...inputs){return composite.marquee(...inputs);}
 export function smoothModelVertices(...inputs){

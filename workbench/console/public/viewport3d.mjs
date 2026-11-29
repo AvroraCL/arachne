@@ -22,7 +22,7 @@ import {createViewportModelLoader} from './viewport-model-loader.mjs';
 
 // This module displays registered UV color only; it never pretends the 2D board is already baked.
 export function createViewport({host,onStatus=()=>{},onMaterials=()=>{},onSelect=()=>{},onRenderPreviewStatus=()=>{},onModelingPick,animateAxes=false,localUI=false}){
-  void prepareMoveKernel();
+  const modelKernel = prepareMoveKernel();
   let colorWatcher,displayColorPreference='auto';
   let resizeObserver,stopWatchingScale,pixelRatio=1;let disposed=false,sceneCursor=null,cursorMark=null;
   let renderer,scene,camera,controls,model,previewModel,manifest,doc,sequence=0,active=false,pending=false,sceneChanged=true;
@@ -536,7 +536,7 @@ export function createViewport({host,onStatus=()=>{},onMaterials=()=>{},onSelect
           if(source.aoMap)sourceChannels.add('ao');
         });
       });
-      await updateSurfaceMarks({},doc.paint.sourceMaterials);
+      await Promise.all([updateSurfaceMarks({},doc.paint.sourceMaterials),modelKernel]);
       if(token!==sequence)return;
       if(doc.modeling?.steps?.length&&doc.modeling.modelSha256!==next.modelSha256)throw Error('工程建模绑定与当前模型不一致，无法重放');
       applyModelState(model,doc.modeling);

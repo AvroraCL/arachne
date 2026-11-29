@@ -1,14 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {Group,Mesh,BufferGeometry,Float32BufferAttribute,Matrix4,Vector3,Box3,Color,Path,Shape,Raycaster} from 'three';
+import {Group,Mesh,BufferGeometry,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Vector3,Box3,Color,Path,Shape,Raycaster} from 'three';
 import {applyModelState} from '../public/paint-model-state.mjs';
 import {nativeModelSteps,validateModelState,modelFingerprint} from '../project-model.mjs';
 import {primitiveTopology} from '../public/paint-model-topology.mjs';
 import {smoothSelectedVertices} from '../public/mesh-smoothing.mjs';
 import {prepareMoveKernel} from '../public/image-move-kernel.mjs';
+import {captureVertexPositions,transformVertexPositions} from '../public/model-edit-steps.mjs';
 
 import {profileScene} from '../public/profile-model.mjs';
+
+test.before(async()=>{
+  const originalFetch=globalThis.fetch;
+  try{
+    const wasm=await readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
+    globalThis.fetch=async()=>new Response(wasm,{headers:{'Content-Type':'application/wasm'}});
+    await prepareMoveKernel();
+  }finally{
+    globalThis.fetch=originalFetch;
+  }
+});
 
 const matrix=new Matrix4().makeTranslation(2,3,4).toArray();
 test('material geometry replays object then vertex commands without accumulating on polling',()=>{
@@ -70,15 +82,7 @@ test('object transforms preserve authored shading normals and undo restores them
   assert.deepEqual(Array.from(geometry.attributes.normal.array),authored);
 });
 
-test('smoothing follows authored polygon boundaries and preserves open edges and locked axes',async()=>{
-  const originalFetch=globalThis.fetch;
-  try{
-    const wasm=await readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
-    globalThis.fetch=async()=>new Response(wasm,{headers:{'Content-Type':'application/wasm'}});
-    await prepareMoveKernel();
-  }finally{
-    globalThis.fetch=originalFetch;
-  }
+test('smoothing follows authored polygon boundaries and preserves open edges and locked axes',()=>{
   const geometry=new BufferGeometry();
   geometry.setAttribute('position',new Float32BufferAttribute([0,0,0,2,0,0,2,2,0,0,2,0],3));
   geometry.setIndex([0,1,2,0,2,3]);
@@ -104,6 +108,33 @@ test('smoothing follows authored polygon boundaries and preserves open edges and
   assert.deepEqual([...joint.keys()],[4]);
   assert.deepEqual(joint.get(4).toArray(),[Math.fround(.75+Math.fround(.6)/4),Math.fround(.8),
     Math.fround(Math.fround(.02)/4)]);
+});
+
+test('Rust vertex batches preserve captured positions, exact preview bounds and normalized attributes',()=>{
+  const regular=()=>new Float32BufferAttribute([0.2,0.5,-0.11,0.11,0.2,0.3,0.6,0.1,0.4,0.7,0.2,0.3],3);
+  const normalized=()=>new InterleavedBufferAttribute(
+    new InterleavedBuffer(new Int16Array([7,2400,512,-331,7,1941,313,872,7,5120,730,342,7,90,130,210]),4),3,1,true);
+  const vertices=[3,0,2];
+  for(const create of [regular,normalized]){
+    const target=create(),reference=create(),captured=captureVertexPositions(target,vertices);
+    const origin=new Box3(new Vector3(-.001,-.002,-.003),new Vector3(.004,.003,.002));
+    for(const matrix of [
+      new Matrix4().makeTranslation(.13,-.04,.078),
+      new Matrix4().makeRotationY(.47).scale(new Vector3(-.22,1.31,.75)),
+      new Matrix4().set(.2,.1,.3,.13, -.5,-.4,.1,.024, .5,.3,.7,-.09, .04,.02,.1,1.12),
+      new Matrix4(),
+    ]){
+      const expectedBounds=origin.clone(),actualBounds=origin.clone();
+      for(let i=0;i<vertices.length;i++){
+        const point=new Vector3().fromArray(captured,i*3).applyMatrix4(matrix);
+        expectedBounds.expandByPoint(point);
+        reference.setXYZ(vertices[i],point.x,point.y,point.z);
+      }
+      transformVertexPositions(target,vertices,captured,matrix,actualBounds);
+      assert.deepEqual(actualBounds,expectedBounds);
+      assert.deepEqual(target.array,reference.array);
+    }
+  }
 });
 
 test('native smoothing positions cannot separate UV seam aliases and replay from the saved baseline',()=>{

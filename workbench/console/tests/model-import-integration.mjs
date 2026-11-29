@@ -1319,6 +1319,28 @@ assert im.getextrema()[3]==(0,255)`,pngPath]);
   // The server can already expose the new revision while the editing viewport
   // is still applying it and ignores selection shortcuts.
   await until(()=>cubeEditor.getByRole('button',{name:'建模选择',exact:true}).isEnabled());
+  const canvasBox=await cubeCanvas.boundingBox();
+  await cubeCanvas.hover();
+  await cubeCanvas.press('g');
+  await selectionStatus.filter({hasText:'Enter 确认 / Esc 取消'}).waitFor();
+  await reopened.mouse.move(canvasBox.x+canvasBox.width*.61,canvasBox.y+canvasBox.height*.5,{steps:3});
+  await reopened.mouse.move(canvasBox.x+canvasBox.width*.42,canvasBox.y+canvasBox.height*.5,{steps:3});
+  await reopened.keyboard.press('Escape');
+  await selectionStatus.filter({hasText:'已选 1 面'}).waitFor();
+  assert.deepEqual((await api(cubeRoute)).modeling,cubeEdited.modeling);
+
+  await cubeCanvas.press('r');
+  await selectionStatus.filter({hasText:'Enter 确认 / Esc 取消'}).waitFor();
+  for(const key of ['z','2','5','Enter'])await reopened.keyboard.press(key);
+  const rotated=await until(async()=>{const doc=await api(cubeRoute);return doc.modeling?.steps.length===2&&doc;});
+  assert.equal(rotated.modeling.nativeSteps[1].targets[0].vertices.length,4);
+  assert.equal(rotated.source.uvSha256,cube.source.uvSha256);
+  await until(()=>cubeEditor.getByRole('button',{name:'建模选择',exact:true}).isEnabled());
+  await reopened.keyboard.press('Control+z');
+  await until(async()=>JSON.stringify((await api(cubeRoute)).modeling)===JSON.stringify(cubeEdited.modeling));
+  await until(()=>cubeEditor.getByRole('button',{name:'建模选择',exact:true}).isEnabled());
+  console.log('PASS live vertex movement, reverse preview, Escape cancellation, rotation commit and undo');
+
   await cubeCanvas.press('a');
   await selectionStatus.filter({hasText:'已选 6 面'}).waitFor();
   const smoothDialog=reopened.getByRole('dialog',{name:'平滑顶点',exact:true});
