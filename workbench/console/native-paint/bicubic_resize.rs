@@ -1,6 +1,7 @@
 //! Straight RGBA and coverage resize with the document's existing 8-bit rounding.
 
 use std::collections::VecDeque;
+use std::f64::consts::PI;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -9,9 +10,36 @@ const UNIT: i32 = 1 << BITS;
 const HALF: i32 = UNIT / 2;
 type Pixel<const N: usize> = [u8; N];
 
-struct Window {
-    start: usize,
-    weights: Vec<i32>,
+pub(crate) struct Window<T> {
+    pub(crate) start: usize,
+    pub(crate) weights: Vec<T>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Kernel {
+    Bicubic,
+    Lanczos,
+}
+
+impl Kernel {
+    fn radius(self) -> f64 {
+        match self {
+            Self::Bicubic => 2.0,
+            Self::Lanczos => 3.0,
+        }
+    }
+
+    fn weight(self, distance: f64) -> f64 {
+        match self {
+            Self::Bicubic => cubic(distance),
+            Self::Lanczos if (-3.0..3.0).contains(&distance) => sinc(distance) * sinc(distance / 3.0),
+            Self::Lanczos => 0.0,
+        }
+    }
+}
+
+fn sinc(x: f64) -> f64 {
+    if x == 0.0 { 1.0 } else { (x * PI).sin() / (x * PI) }
 }
 
 fn cubic(distance: f64) -> f64 {
@@ -25,21 +53,23 @@ fn cubic(distance: f64) -> f64 {
     }
 }
 
-fn windows(length: usize, output: usize, start: f32, end: f32) -> Vec<Window> {
+pub(crate) fn windows<T>(
+    length: usize, output: usize, start: f32, end: f32, kernel: Kernel, weight_type: impl Fn(f64) -> T,
+) -> Vec<Window<T>> {
     let scale = f64::from(end - start) / output as f64;
     let inverse = 1.0 / scale.max(1.0);
-    let radius = 2.0 * scale.max(1.0);
+    let radius = kernel.radius() * scale.max(1.0);
     (0..output)
         .map(|p| {
             let center = f64::from(start) + (p as f64 + 0.5) * scale;
             let first = (center - radius + 0.5) as usize;
             let last = length.min((center + radius + 0.5) as usize);
             let weights: Vec<_> = (first..last)
-                .map(|i| cubic((i as f64 - center + 0.5) * inverse))
+                .map(|i| kernel.weight((i as f64 - center + 0.5) * inverse))
                 .collect();
             let total: f64 = weights.iter().sum();
             let weights = weights.into_iter()
-                .map(|value| ((value / total) * f64::from(UNIT)).round() as i32)
+                .map(|value| weight_type(value / total))
                 .collect();
             Window { start: first, weights }
         })
@@ -52,7 +82,7 @@ fn rounded<const N: usize>(sums: [i32; N]) -> Pixel<N> {
 }
 
 #[inline]
-fn premultiply<const N: usize>(mut pixel: Pixel<N>) -> Pixel<N> {
+pub(crate) fn premultiply<const N: usize>(mut pixel: Pixel<N>) -> Pixel<N> {
     if N == 4 {
         let alpha = u32::from(pixel[3]);
         for channel in &mut pixel[..3] {
@@ -63,7 +93,7 @@ fn premultiply<const N: usize>(mut pixel: Pixel<N>) -> Pixel<N> {
 }
 
 #[inline]
-fn unpremultiply<const N: usize>(mut pixel: Pixel<N>) -> Pixel<N> {
+pub(crate) fn unpremultiply<const N: usize>(mut pixel: Pixel<N>) -> Pixel<N> {
     if N == 4 && pixel[3] != 0 && pixel[3] != 255 {
         let alpha = u32::from(pixel[3]);
         for channel in &mut pixel[..3] {
@@ -74,7 +104,7 @@ fn unpremultiply<const N: usize>(mut pixel: Pixel<N>) -> Pixel<N> {
 }
 
 fn horizontal<const N: usize>(
-    row: &[Pixel<N>], axis: &[Window], mut write: impl FnMut(usize, Pixel<N>),
+    row: &[Pixel<N>], axis: &[Window<i32>], mut write: impl FnMut(usize, Pixel<N>),
 ) {
     if axis.is_empty() {
         for (x, &pixel) in row.iter().enumerate() {
@@ -96,7 +126,7 @@ fn horizontal<const N: usize>(
 /// Accumulate each vertical convolution over contiguous rows, retaining only
 /// first-pass rows that overlap the next output row.
 fn vertical<const N: usize>(
-    axis: &[Window],
+    axis: &[Window<i32>],
     width: usize,
     mut prepare: impl FnMut(usize, &mut [Pixel<N>]),
     mut write: impl FnMut(usize, &[[i32; N]]),
@@ -133,51 +163,70 @@ fn vertical<const N: usize>(
 }
 
 fn resize<const N: usize>(
-    row_at: impl Fn(usize) -> *const Pixel<N>,
+    mut prepare: impl FnMut(usize, &mut [Pixel<N>]),
     [width, height]: [usize; 2],
     [out_w, out_h]: [usize; 2],
     [left, top, right, bottom]: [f32; 4],
-    output: &mut [MaybeUninit<Pixel<N>>],
+    kernel: Kernel,
+    mut write: impl FnMut(usize, Pixel<N>),
 ) {
-    // The caller guarantees width initialized pixels in each logical row.
-    let row = |y| unsafe { from_raw_parts(row_at(y), width) };
     let need_x = width != out_w || left != 0.0 || right != width as f32;
     let need_y = height != out_h || top != 0.0 || bottom != height as f32;
-    let x = if need_x { windows(width, out_w, left, right) } else { Vec::new() };
-    let y = if need_y { windows(height, out_h, top, bottom) } else { Vec::new() };
+    let fixed = |weight: f64| (weight * f64::from(UNIT)).round() as i32;
+    let x = if need_x { windows(width, out_w, left, right, kernel, fixed) } else { Vec::new() };
+    let y = if need_y { windows(height, out_h, top, bottom, kernel, fixed) } else { Vec::new() };
     let mut source = vec![[0; N]; width];
-    let prepare = |i, line: &mut [Pixel<N>]| {
-        for (dst, &pixel) in line.iter_mut().zip(row(i)) {
-            *dst = premultiply(pixel);
-        }
-    };
     let dy = height as isize - out_h as isize;
     let dx = width as isize - out_w as isize;
     // Pillow 13 chooses pass order from the source and target dimensions.
     // Each pass rounds to bytes, so exchanging the passes changes pixels.
     if !need_y {
-        for (i, target) in output.chunks_exact_mut(out_w).enumerate() {
+        for i in 0..out_h {
             prepare(i, &mut source);
-            horizontal(&source, &x, |j, pixel| { target[j].write(unpremultiply(pixel)); });
+            horizontal(&source, &x, |j, pixel| { write(i * out_w + j, pixel); });
         }
     } else if need_x && dy > 0 && dy > 2 * dx {
         vertical(&y, width, prepare, |i, sums| {
             for (dst, &sum) in source.iter_mut().zip(sums) {
                 *dst = rounded(sum);
             }
-            let target = &mut output[i * out_w..(i + 1) * out_w];
-            horizontal(&source, &x, |j, pixel| { target[j].write(unpremultiply(pixel)); });
+            horizontal(&source, &x, |j, pixel| { write(i * out_w + j, pixel); });
         });
     } else {
         vertical(&y, out_w, |i, line| {
             prepare(i, &mut source);
             horizontal(&source, &x, |j, pixel| { line[j] = pixel; });
         }, |i, sums| {
-            for (dst, &sum) in output[i * out_w..(i + 1) * out_w].iter_mut().zip(sums) {
-                dst.write(unpremultiply(rounded(sum)));
+            for (j, &sum) in sums.iter().enumerate() {
+                write(i * out_w + j, rounded(sum));
             }
         });
     }
+}
+
+pub(crate) fn lanczos_rgba(
+    source: &[[u8; 4]], shape: [usize; 2], target: [usize; 2], region: [f32; 4],
+) -> Vec<[u8; 4]> {
+    let [width, _] = shape;
+    let mut output = vec![[0; 4]; target[0] * target[1]];
+    resize(|y, row| row.copy_from_slice(&source[y * width..(y + 1) * width]), shape, target,
+        region, Kernel::Lanczos, |index, pixel| output[index] = pixel);
+    output
+}
+
+unsafe fn resize_document<const N: usize>(
+    input: *const u8, pitch: isize, shape: [usize; 2], target: [usize; 2], region: [f32; 4], output: *mut u8,
+) {
+    let output = unsafe { from_raw_parts_mut(output.cast::<MaybeUninit<Pixel<N>>>(), target[0] * target[1]) };
+    let prepare = |y, row: &mut [Pixel<N>]| {
+        let source = unsafe { from_raw_parts(input.offset(y as isize * pitch).cast::<Pixel<N>>(), shape[0]) };
+        for (dst, &pixel) in row.iter_mut().zip(source) {
+            *dst = premultiply(pixel);
+        }
+    };
+    resize(prepare, shape, target, region, Kernel::Bicubic, |index, pixel| {
+        output[index].write(unpremultiply(pixel));
+    });
 }
 
 /// # Safety
@@ -195,14 +244,9 @@ pub unsafe extern "C" fn arachne_bicubic_resize_v1(
     channels: u8,
     output: *mut u8,
 ) {
-    let count = target[0] * target[1];
     if channels == 1 {
-        let row = |y: usize| unsafe { input.offset(y as isize * pitch).cast::<[u8; 1]>() };
-        let output = unsafe { from_raw_parts_mut(output.cast(), count) };
-        resize(row, *shape, *target, *region, output);
+        unsafe { resize_document::<1>(input, pitch, *shape, *target, *region, output) };
     } else {
-        let row = |y: usize| unsafe { input.offset(y as isize * pitch).cast::<[u8; 4]>() };
-        let output = unsafe { from_raw_parts_mut(output.cast(), count) };
-        resize(row, *shape, *target, *region, output);
+        unsafe { resize_document::<4>(input, pitch, *shape, *target, *region, output) };
     }
 }

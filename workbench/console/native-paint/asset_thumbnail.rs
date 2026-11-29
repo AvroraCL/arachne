@@ -1,0 +1,214 @@
+//! Decode immutable project PNG assets into small, aspect-correct previews.
+
+use crate::bicubic_resize::{lanczos_rgba, premultiply, unpremultiply, windows, Kernel, Window};
+use crate::document_png::{encode, open_raster, rgba8, RasterReader};
+use png::{BitDepth, ColorType, DecodingError, Info};
+use std::borrow::Cow;
+use std::io::{Error, ErrorKind};
+use std::path::Path;
+
+const SIDE: usize = 128;
+type Pixel = [u8; 4];
+
+fn dimensions([width, height]: [usize; 2]) -> [usize; 2] {
+    if width <= SIDE && height <= SIDE {
+        return [width, height];
+    }
+    let aspect = width as f64 / height as f64;
+    let closest = |value: f64, error: &dyn Fn(f64) -> f64| {
+        let (lo, hi) = (value.floor(), value.ceil());
+        (if error(lo) <= error(hi) { lo } else { hi }).max(1.0) as usize
+    };
+    let side = SIDE as f64;
+    if width <= height {
+        [closest(side * aspect, &|w| (aspect - w / side).abs()), SIDE]
+    } else {
+        [SIDE, closest(side / aspect, &|h| if h == 0.0 { 0.0 } else { (aspect - side / h).abs() })]
+    }
+}
+
+fn rows(png: &mut RasterReader, height: usize, mut row: impl FnMut(usize, &[u8])) -> Result<(), DecodingError> {
+    let missing = || Error::new(ErrorKind::UnexpectedEof, "素材 PNG 像素数据不完整");
+    if png.info().interlaced {
+        let mut frame = vec![0; png.output_buffer_size().ok_or_else(missing)?];
+        let stride = png.next_frame(&mut frame)?.line_size;
+        for (y, bytes) in frame.chunks_exact(stride).enumerate() {
+            row(y, bytes);
+        }
+    } else {
+        for y in 0..height {
+            row(y, png.next_row()?.ok_or_else(missing)?.data());
+        }
+    }
+    png.finish()
+}
+
+fn rgb_key(info: &Info<'_>) -> Option<[u8; 3]> {
+    let key = info.trns.as_deref()?;
+    match (info.color_type, info.bit_depth, key) {
+        (ColorType::Rgb, BitDepth::Sixteen, [0, r, 0, g, 0, b, ..]) => Some([*r, *g, *b]),
+        (ColorType::Rgb, BitDepth::Sixteen, _) => None,
+        (ColorType::Rgb, _, [r, g, b, ..]) => Some([*r, *g, *b]),
+        (ColorType::Grayscale, BitDepth::Sixteen, [_, gray, ..]) => Some([*gray; 3]),
+        (ColorType::Grayscale, BitDepth::One, [gray]) => Some([if *gray == 0 { 0 } else { 255 }; 3]),
+        (ColorType::Grayscale, _, [gray]) => Some([*gray; 3]),
+        _ => None,
+    }
+}
+
+fn pixel(format: (ColorType, BitDepth), row: &[u8], x: usize) -> Pixel {
+    match format {
+        (ColorType::Rgba, BitDepth::Eight) => rgba8::<4>(row, x),
+        (ColorType::Rgb, BitDepth::Eight) => rgba8::<3>(row, x),
+        (ColorType::GrayscaleAlpha, BitDepth::Eight) => rgba8::<2>(row, x),
+        (ColorType::Grayscale, BitDepth::Eight) => rgba8::<1>(row, x),
+        (ColorType::Rgba, BitDepth::Sixteen) => [row[8 * x], row[8 * x + 2], row[8 * x + 4], row[8 * x + 6]],
+        (ColorType::Rgb, BitDepth::Sixteen) => [row[6 * x], row[6 * x + 2], row[6 * x + 4], 255],
+        (ColorType::GrayscaleAlpha, BitDepth::Sixteen) => [row[4 * x], row[4 * x], row[4 * x], row[4 * x + 2]],
+        _ => unreachable!("the PNG decoder expands palette/packed rows and handles Gray16 separately"),
+    }
+}
+
+fn sample_axis(length: usize, target: usize) -> impl Iterator<Item = usize> {
+    let scale = length as f64 / target as f64;
+    (0..target).scan(-scale / 2.0, move |center, _| {
+        *center += scale;
+        Some((*center as usize).min(length - 1))
+    })
+}
+
+fn nearest(
+    png: &mut RasterReader, [width, height]: [usize; 2], [out_w, out_h]: [usize; 2],
+) -> Result<Vec<Pixel>, DecodingError> {
+    let format = png.output_color_type();
+    let xs: Vec<_> = sample_axis(width, out_w).collect();
+    let mut ys = sample_axis(height, out_h).peekable();
+    let mut pixels = Vec::with_capacity(out_w * out_h);
+    rows(png, height, |y, data| {
+        if ys.next_if_eq(&y).is_some() {
+            pixels.extend(xs.iter().map(|&x| pixel(format, data, x)));
+        }
+    })?;
+    Ok(pixels)
+}
+
+fn reduce(
+    png: &mut RasterReader, [width, height]: [usize; 2], [out_w, out_h]: [usize; 2],
+    [step_x, step_y]: [usize; 2], alpha: bool,
+) -> Result<Vec<Pixel>, DecodingError> {
+    let format = png.output_color_type();
+    let mut output = Vec::with_capacity(out_w * out_h);
+    let mut sums = vec![[0_u32; 4]; out_w];
+    let read = if alpha {
+        |format, data: &[u8], x| premultiply(pixel(format, data, x))
+    } else {
+        |format, data: &[u8], x| {
+            let [r, g, b, _] = pixel(format, data, x);
+            [r, g, b, 255]
+        }
+    };
+    rows(png, height, |y, data| {
+        for (i, sum) in sums.iter_mut().enumerate() {
+            for x in i * step_x..width.min((i + 1) * step_x) {
+                let sample = read(format, data, x);
+                for channel in 0..4 {
+                    sum[channel] += u32::from(sample[channel]);
+                }
+            }
+        }
+        let end = y + 1;
+        if end % step_y == 0 || end == height {
+            let block_height = (y % step_y + 1) as u32;
+            output.extend(sums.iter_mut().enumerate().map(|(i, sum)| {
+                let count = block_height * step_x.min(width - i * step_x) as u32;
+                let multiplier = ((1_u32 << 24) as f32 / count as f32) as u64;
+                std::mem::take(sum).map(|total| ((u64::from(total + count / 2) * multiplier) >> 24) as u8)
+            }));
+        }
+    })?;
+    Ok(output)
+}
+
+fn gray16(png: &mut RasterReader, [width, height]: [usize; 2], target: [usize; 2]) -> Result<Vec<Pixel>, DecodingError> {
+    let mut input = Vec::with_capacity(width * height);
+    rows(png, height, |_, data| {
+        input.extend(data.chunks_exact(2).map(|b| u16::from_be_bytes([b[0], b[1]])));
+    })?;
+    fn apply(window: &Window<f64>, value: impl Fn(usize) -> u16) -> u16 {
+        window.weights.iter().enumerate()
+            .map(|(i, &weight)| f64::from(value(window.start + i)) * weight)
+            .sum::<f64>().round() as u16
+    }
+    let [out_w, out_h] = target;
+    let x = windows(width, out_w, 0.0, width as f32, Kernel::Lanczos, |w| w);
+    let y = windows(height, out_h, 0.0, height as f32, Kernel::Lanczos, |w| w);
+    let mut scaled = Vec::with_capacity(out_w * out_h);
+    if height - out_h > 2 * (width - out_w) {
+        let mut reduced = vec![0; width];
+        for window in &y {
+            for (i, pixel) in reduced.iter_mut().enumerate() {
+                *pixel = apply(window, |row| input[row * width + i]);
+            }
+            scaled.extend(x.iter().map(|window| apply(window, |col| reduced[col])));
+        }
+    } else {
+        let reduced: Vec<_> = input.chunks_exact(width)
+            .flat_map(|row| x.iter().map(move |window| apply(window, |col| row[col])))
+            .collect();
+        for window in &y {
+            scaled.extend((0..out_w).map(|i| apply(window, |row| reduced[row * out_w + i])));
+        }
+    }
+    Ok(scaled.into_iter().map(|v| {
+        let v = v.min(255) as u8;
+        [v, v, v, 255]
+    }).collect())
+}
+
+pub fn asset_thumbnail(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut png = open_raster(path)?;
+    let info = png.info();
+    // Project PNGs are limited by asset import to 8192 pixels on either axis.
+    if info.width == 0 || info.height == 0 || info.width > 8192 || info.height > 8192 {
+        return Err("素材 PNG 尺寸无效".into());
+    }
+    let size = [info.width as usize, info.height as usize];
+    let target = dimensions(size);
+    let key = rgb_key(info);
+    let icc = info.icc_profile.as_deref().map(<[u8]>::to_vec);
+    let gray = info.color_type == ColorType::Grayscale;
+    let has_alpha = matches!(info.color_type, ColorType::Rgba | ColorType::GrayscaleAlpha);
+    let palette = info.color_type == ColorType::Indexed;
+    let gray_16 = gray && info.bit_depth == BitDepth::Sixteen;
+    let nearest_only = palette || gray && info.bit_depth == BitDepth::One;
+    let mut pixels = if gray_16 {
+        gray16(&mut png, size, target)?
+    } else if target == size || nearest_only {
+        nearest(&mut png, size, target)?
+    } else {
+        // Average whole blocks first, then resample the fractional extent.
+        // Only the reduced image is kept for ordinary non-interlaced assets.
+        let steps = std::array::from_fn(|i| (size[i] / (2 * target[i])).max(1));
+        let reduced = std::array::from_fn(|i| size[i].div_ceil(steps[i]));
+        let source = reduce(&mut png, size, reduced, steps, has_alpha)?;
+        let extent = [0., 0., size[0] as f32 / steps[0] as f32, size[1] as f32 / steps[1] as f32];
+        let mut preview = lanczos_rgba(&source, reduced, target, extent);
+        if has_alpha {
+            for pixel in &mut preview {
+                *pixel = unpremultiply(*pixel);
+            }
+        }
+        preview
+    };
+    if !has_alpha && !palette {
+        for [r, g, b, a] in &mut pixels {
+            *a = if key == Some([*r, *g, *b]) { 0 } else { 255 };
+        }
+    }
+    let [width, height] = target;
+    let mut info = Info::with_size(width as u32, height as u32);
+    info.color_type = ColorType::Rgba;
+    info.icc_profile = icc.map(Cow::Owned);
+    let bytes = pixels.as_flattened();
+    Ok(encode(info, false, |y| &bytes[y * width * 4..(y + 1) * width * 4])?)
+}

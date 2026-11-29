@@ -11,7 +11,7 @@ use std::path::Path;
 use std::ptr::{null, null_mut, slice_from_raw_parts_mut};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
-fn encode<'pixels>(
+pub(crate) fn encode<'pixels>(
     info: Info<'_>,
     gray_from_rgba: bool,
     read_row: impl Fn(usize) -> &'pixels [u8],
@@ -104,7 +104,7 @@ pub struct RasterTags {
     profile_length: usize,
 }
 
-fn open_raster(path: impl AsRef<Path>) -> Result<RasterReader, png::DecodingError> {
+pub(crate) fn open_raster(path: impl AsRef<Path>) -> Result<RasterReader, png::DecodingError> {
     let mut decoder = Decoder::new(BufReader::new(File::open(path)?));
     if decoder.read_header_info()?.bit_depth != BitDepth::Sixteen {
         decoder.set_transformations(Transformations::EXPAND);
@@ -164,7 +164,7 @@ pub unsafe extern "C" fn arachne_close_document_raster_v1(reader: *mut RasterRea
 }
 
 #[inline]
-fn rgba8<const CHANNELS: usize>(row: &[u8], x: usize) -> [u8; 4] {
+pub(crate) fn rgba8<const CHANNELS: usize>(row: &[u8], x: usize) -> [u8; 4] {
     let x = x * CHANNELS;
     match CHANNELS {
         1 => [row[x], row[x], row[x], 255],

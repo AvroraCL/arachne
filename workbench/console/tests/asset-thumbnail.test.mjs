@@ -1,0 +1,91 @@
+import {execFileSync} from 'node:child_process';
+import {existsSync} from 'node:fs';
+import {test} from 'node:test';
+import {paintToolsPath} from '../paint-tools.mjs';
+import {pythonExecutable} from '../python-runtime.mjs';
+
+test('native asset thumbnails retain reference pixels, alpha, dimensions and ICC',{
+  skip:existsSync(paintToolsPath())?false:'build the Rust workbench tools for thumbnail verification'
+},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',String.raw`
+import io,struct,subprocess,sys,tempfile,zlib
+from pathlib import Path
+import numpy as np
+from PIL import Image,ImageCms
+
+def chunk(tag,data):
+    return struct.pack('>I',len(data))+tag+data+struct.pack('>I',zlib.crc32(tag+data))
+
+def png(size,bits,mode,raw,extra=b'',interlace=0):
+    header=struct.pack('>IIBBBBB',*size,bits,mode,0,0,interlace)
+    return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',header)+extra+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
+
+def thumbnail(path):
+    return subprocess.run([sys.argv[1],'asset-thumbnail',path],capture_output=True)
+
+def compare(path):
+    reference=Image.open(path)
+    reference.thumbnail((128,128),Image.Resampling.LANCZOS)
+    reference=reference.convert('RGBA')
+    result=thumbnail(path)
+    assert result.returncode==0,(path.name,result.stderr)
+    with Image.open(io.BytesIO(result.stdout)) as actual:
+        assert actual.mode==reference.mode and actual.size==reference.size,(path.name,actual.size,reference.size)
+        assert actual.info.get('icc_profile')==reference.info.get('icc_profile'),path.name
+        delta=np.abs(np.asarray(actual).astype('int16')-np.asarray(reference))
+        assert not delta.any(),(path.name,delta.max(),np.count_nonzero(delta))
+
+rng=np.random.default_rng(321)
+with tempfile.TemporaryDirectory() as folder:
+    root=Path(folder)
+    icc=ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB')).tobytes()
+    for mode,channels,size in [
+        ('RGBA',4,(41,60)),('RGBA',4,(1537,769)),('RGBA',4,(131,1025)),
+        ('RGB',3,(1001,333)),('RGB',3,(255,253)),('LA',2,(315,513)),('L',1,(77,502)),
+    ]:
+        w,h=size
+        values=rng.integers(0,256,(h,w,channels) if channels>1 else (h,w),np.uint8)
+        im=Image.fromarray(values)
+        assert im.mode==mode
+        file=root/f'示例 {mode} {w}×{h}.png'
+        options={'icc_profile':icc} if mode=='RGBA' else {'transparency':128} if mode=='L' else {}
+        im.save(file,**options)
+        compare(file)
+
+    indexed=Image.fromarray(rng.integers(0,4,(183,913),np.uint8)).convert('P')
+    indexed.putpalette([255,0,0,0,255,0,0,0,255,255,255,255])
+    palette=root/'调色板.png'
+    indexed.save(palette,bits=2,transparency=bytes((0,70,128,255)))
+    compare(palette)
+    binary=root/'二值灰度.png'
+    indexed.convert('1').save(binary,transparency=0)
+    compare(binary)
+
+    # Every distinct channel survives the two byte depths and the default
+    # frame can be encoded in any of the seven Adam7 passes.
+    for color,n,depth in [(0,1,16),(2,3,16),(4,2,16),(6,4,16)]:
+        h,w=87,243
+        values=rng.integers(0,360 if color==0 else 65536,(h,w,n),np.uint16).astype('>u2')
+        file=root/f'16 位 PNG {color}.png'
+        file.write_bytes(png((w,h),depth,color,b''.join(b'\0'+row.tobytes() for row in values)))
+        compare(file)
+    gray16=root/'16 位大图.png'
+    Image.fromarray(np.full((1024,1024),123,dtype=np.uint16)).save(gray16)
+    result=thumbnail(gray16)
+    assert result.returncode==0,result.stderr
+    with Image.open(io.BytesIO(result.stdout)) as preview:
+        assert preview.size==(128,128) and preview.getextrema()==((123,123),(123,123),(123,123),(255,255))
+
+    data=rng.integers(0,256,(191,209,4),np.uint8)
+    passes=((0,0,8,8),(4,0,8,8),(0,4,4,8),(2,0,4,4),(0,2,2,4),(1,0,2,2),(0,1,1,2))
+    adam7=b''.join(b'\0'+row.tobytes() for x,y,dx,dy in passes for row in data[y::dy,x::dx])
+    interlaced=root/'隔行 PNG.png'
+    interlaced.write_bytes(png((209,191),8,6,adam7,interlace=1))
+    compare(interlaced)
+
+    damaged=root/'损坏 PNG.png'
+    damaged.write_bytes(interlaced.read_bytes()[:-20])
+    result=thumbnail(damaged)
+    assert result.returncode and not result.stdout
+`,paintToolsPath()],{cwd:new URL('..',import.meta.url),stdio:'pipe'});
+});
