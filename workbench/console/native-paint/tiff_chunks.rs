@@ -40,6 +40,19 @@ pub(crate) fn uncompressed_view(
     limits: &Limits,
     codec: Codec,
 ) -> TiffResult<impl Read + Seek> {
+    let source = File::open(path)?;
+    let file_size = source.metadata()?.len();
+    uncompressed_source(source, file_size, decoder, info, limits, codec)
+}
+
+pub(crate) fn uncompressed_source<R: Read + Seek>(
+    source: R,
+    file_size: u64,
+    decoder: &mut Decoder<impl Read + Seek>,
+    info: &ImageInfo,
+    limits: &Limits,
+    codec: Codec,
+) -> TiffResult<impl Read + Seek> {
     if matches!(codec, Codec::Webp)
         && (info.planar
             || info.bits_per_sample != 8
@@ -50,8 +63,6 @@ pub(crate) fn uncompressed_view(
     {
         return Err(TiffError::Unsupported("WebP TIFF sample layout".into()));
     }
-    let source = File::open(path)?;
-    let file_size = source.metadata()?.len();
     let reverse_bits = info.fill_order == 2;
     let swap_words = info.bits_per_sample == 16 && decoder.byte_order() == ByteOrder::BigEndian;
     let (offset_tag, count_tag) = if info.tiled {
@@ -162,7 +173,7 @@ pub(crate) fn uncompressed_view(
     })
 }
 
-fn directory(tags: &[(Tag, Value)]) -> TiffResult<Vec<u8>> {
+pub(crate) fn directory(tags: &[(Tag, Value)]) -> TiffResult<Vec<u8>> {
     let mut encoder = TiffEncoder::new_big(Cursor::new(Vec::new()))?;
     let ifd = encoder.write_directory(tags)?;
     let mut bytes = encoder.into_inner().into_inner();
@@ -179,8 +190,8 @@ struct Chunk {
     rows: u32,
 }
 
-struct UncompressedView {
-    source: BufReader<File>,
+struct UncompressedView<R> {
+    source: BufReader<R>,
     header: Vec<u8>,
     chunks: Vec<Chunk>,
     len: u64,
@@ -196,7 +207,7 @@ struct UncompressedView {
     swap_words: bool,
 }
 
-impl UncompressedView {
+impl<R: Read + Seek> UncompressedView<R> {
     fn load_chunk(&mut self, index: usize) -> io::Result<()> {
         if self.current == Some(index) {
             return Ok(());
@@ -305,7 +316,7 @@ fn read_webp(
     Ok(())
 }
 
-impl Read for UncompressedView {
+impl<R: Read + Seek> Read for UncompressedView<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if buf.is_empty() || self.position >= self.len {
             return Ok(0);
@@ -324,7 +335,7 @@ impl Read for UncompressedView {
     }
 }
 
-impl Seek for UncompressedView {
+impl<R> Seek for UncompressedView<R> {
     fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
         self.position = match from {
             SeekFrom::Start(offset) => Some(offset),

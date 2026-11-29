@@ -176,6 +176,7 @@ mod tiff_chunks;
 mod tiff_color;
 mod tiff_palette;
 mod tiff_photo;
+mod tiff_ycbcr;
 pub use tiff_photo::LegacyTiff;
 mod icc;
 mod icc_pixels;

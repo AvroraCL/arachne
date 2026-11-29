@@ -1580,6 +1580,66 @@ with tempfile.TemporaryDirectory() as folder:
 `,photoTool],{cwd:new URL('..',import.meta.url)});
 });
 
+test('native TIFF decodes subsampled YCbCr strips and tiles including partial data units',
+  {skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',nativePhoto+nativeTiffFixture+`
+from io import BytesIO
+import lzma, zlib
+from PIL import ImageOps
+
+def raw_units(width,height,h,v,seed):
+    units=((width+h-1)//h)*((height+v-1)//v)
+    return bytes((i*29+seed*17)%256 for i in range(units*(h*v+2)))
+
+def compressed(payload,codec):
+    if codec==8: return zlib.compress(payload)
+    if codec==34925: return lzma.compress(payload)
+    stream=BytesIO()
+    Image.frombytes('L',(len(payload),1),payload).save(stream,format='TIFF',
+        compression={5:'tiff_lzw',32773:'packbits'}[codec])
+    with Image.open(stream) as tags:
+        offset,=tags.tag_v2[273]
+        length,=tags.tag_v2[279]
+        return stream.getvalue()[offset:offset+length]
+
+with tempfile.TemporaryDirectory() as folder:
+    source=Path(folder)/'相片.tiff'
+    dest=source.with_suffix('.png')
+    info=source.with_suffix('.json')
+    p3=profile_bytes('display-p3')
+    args=dict(name=source.name,source=source,destination=dest,workingSpace='display-p3')
+    for codec,h,v,tiled in [(8,2,2,False),(5,2,1,False),(32773,2,2,False),(34925,2,2,False),(8,4,2,True)]:
+        width,height=21,17
+        tags={256:width,257:height,258:(8,8,8),262:6,274:6,277:3,34675:p3}
+        if codec!=34925: tags[530]=(h,v) # The TIFF default is 2×2.
+        if codec==8: tags[532]=(16,235,128,240,128,240)
+        if tiled:
+            tags.update({322:16,323:16})
+            blocks=[raw_units(16,16,h,v,i) for i in range(4)]
+        else:
+            tags[278]=8
+            blocks=[raw_units(width,min(8,height-y),h,v,y) for y in range(0,height,8)]
+        write_tiff(source,tags,[compressed(block,codec) for block in blocks],tiled=tiled,
+                   big_endian=codec==5,codec=codec)
+        with Image.open(source) as reference:
+            expected=ImageOps.exif_transpose(reference).convert('RGB')
+        native_photo(args)
+        with Image.open(dest) as actual:
+            assert actual.size==(height,width) and actual.info['icc_profile']==p3
+            assert actual.tobytes()==expected.tobytes(), (codec,h,v,tiled)
+        native_photo(dict(args,openWorkingSpace='auto',documentInfo=info))
+        with Image.open(dest) as actual:
+            assert actual.info['icc_profile']==p3 and actual.convert('RGB').tobytes()==expected.tobytes()
+            assert json.loads(info.read_bytes())['colorSpace']=='display-p3'
+        if codec==8 and not tiled:
+            write_tiff(source,tags,[compressed(block,codec) for block in blocks[:-1]]+
+                       [compressed(blocks[-1][:-1],codec)],codec=codec)
+            try: native_photo(args)
+            except ValueError as error: assert '无法读取贴图' in str(error),str(error)
+            else: raise AssertionError('truncated subsampled block accepted')
+`,photoTool],{cwd:new URL('..',import.meta.url)});
+});
+
 test('a tagged CMYK photo converts directly into the working RGB space while its four ink channels are intact',
   {skip:!existsSync(photoTool)?'build the Rust workbench tools':!existsSync(cmykProfile)?'requires a local CMYK ICC profile':false},()=>{
   execFileSync(pythonExecutable(),['-B','-c',nativePhoto+`

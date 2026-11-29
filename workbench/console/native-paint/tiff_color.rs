@@ -1,14 +1,14 @@
-//! Convert 8-bit, full-resolution YCbCr TIFF samples without a Python decoder.
+//! Convert 8-bit YCbCr TIFF samples without a Python decoder.
 
-use rusty_tiff::{tags::compression, Decoder, Tag, TiffError, TiffResult};
+use rusty_tiff::{Decoder, Tag, TiffError, TiffResult};
 use std::io::{Read, Seek};
 
 pub(crate) fn ycbcr_to_rgb(
     samples: &mut [u8],
     decoder: &mut Decoder<impl Read + Seek>,
-    compression: u16,
+    legacy_full_resolution_raw: bool,
 ) -> TiffResult<()> {
-    let tables = if compression == compression::NONE {
+    let tables = if legacy_full_resolution_raw {
         // The legacy reader uses the full-range JFIF transform for raw TIFFs.
         let scale = |sample: usize, factor: f64| {
             ((sample as i32 - 128) as f64 * factor * 64.0 + 0.5) as i32

@@ -1,6 +1,6 @@
 //! TIFF sample ordering and color interpretation at the photo import boundary.
 
-use crate::{glb_image::Image, tiff_chunks, tiff_color, tiff_palette};
+use crate::{glb_image::Image, tiff_chunks, tiff_color, tiff_palette, tiff_ycbcr};
 use png::ColorType;
 use rusty_tiff::{
     tags::{compression, photometric},
@@ -154,12 +154,22 @@ fn decode_image(
         && !matches!(info.compression, compression::JPEG | compression::OLD_JPEG)
         && info.sample_kind == SampleKind::Uint
         && bits == 8
-        && count == 3
-        && decoder.current_ifd().contains(Tag::YCbCrSubSampling)
-        && decoder
-            .get_tag_u16_vec(Tag::YCbCrSubSampling)
-            .map_err(read_error)?
-            == [1, 1];
+        && count == 3;
+    let subsampling = if ycbcr {
+        let sampling = if decoder.current_ifd().contains(Tag::YCbCrSubSampling) {
+            decoder
+                .get_tag_u16_vec(Tag::YCbCrSubSampling)
+                .map_err(read_error)?
+        } else {
+            vec![2, 2]
+        };
+        let [horizontal @ (1 | 2 | 4), vertical @ (1 | 2 | 4)] = sampling.as_slice() else {
+            return Err(UNREADABLE.into());
+        };
+        [*horizontal, *vertical]
+    } else {
+        [1, 1]
+    };
     let rgb = info.photometric == photometric::RGB
         || ycbcr
         || (info.photometric == photometric::YCBCR
@@ -237,13 +247,20 @@ fn decode_image(
     } else {
         // The existing 16-bit grayscale importer reads stored samples even
         // for WhiteIsZero TIFF. Keep those values stable when reimporting.
-        let decoded = read_samples(
-            &mut decoder,
-            path,
-            &info,
-            limits,
-            gray && bits == 16 || ycbcr,
-        )?;
+        let decoded = if subsampling == [1, 1] {
+            read_samples(
+                &mut decoder,
+                path,
+                &info,
+                limits,
+                gray && bits == 16 || ycbcr,
+            )?
+        } else {
+            DecodingResult::U8(
+                tiff_ycbcr::read(path, &mut decoder, &info, &limits, subsampling)
+                    .map_err(read_error)?,
+            )
+        };
         let mut data = match decoded {
             DecodingResult::U8(values) if bits < 8 => {
                 let step = 255 / ((1u8 << bits) - 1);
@@ -271,8 +288,12 @@ fn decode_image(
             return Err(UNREADABLE.into());
         }
         if ycbcr {
-            tiff_color::ycbcr_to_rgb(&mut data, &mut decoder, info.compression)
-                .map_err(read_error)?;
+            tiff_color::ycbcr_to_rgb(
+                &mut data,
+                &mut decoder,
+                subsampling == [1, 1] && info.compression == compression::NONE,
+            )
+            .map_err(read_error)?;
         }
         if cmyk {
             let inks = if count == 4 {
