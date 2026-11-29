@@ -1,38 +1,13 @@
 //! Read the lossless stroke blocks already stored by the workbench.
 
-use base64::{engine::general_purpose::STANDARD, Engine};
-use flate2::bufread::GzDecoder;
+use crate::stroke_inflate::{inflate, MAX_ENCODED, MAX_STROKES};
 use indexmap::IndexMap;
 use serde::de::{self, Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde_json::value::{to_raw_value, RawValue};
 use serde_json::Number;
 use std::fmt;
-use std::io::Read;
 use std::ptr::null_mut;
 use std::slice::from_raw_parts;
-
-const MAX_BYTES: usize = 8 * 1024 * 1024;
-const MAX_ENCODED: usize = MAX_BYTES.div_ceil(3) * 4;
-const MAX_STROKES: usize = 64;
-
-fn inflate(encoded: &[u8]) -> Option<Vec<u8>> {
-    let compressed = STANDARD.decode(encoded).ok()?;
-    let mut rest = compressed.as_slice();
-    let mut json = Vec::new();
-    while !rest.is_empty() {
-        let remaining = MAX_BYTES + 1 - json.len();
-        GzDecoder::new(&mut rest)
-            .take(remaining as u64)
-            .read_to_end(&mut json)
-            .ok()?;
-        if json.len() > MAX_BYTES {
-            return None;
-        }
-        // Preserve the zero padding accepted by gzip's previous reader.
-        rest = &rest[rest.iter().take_while(|&&byte| byte == 0).count()..];
-    }
-    Some(json)
-}
 
 type Stroke<'a> = IndexMap<String, &'a RawValue>;
 
@@ -72,7 +47,7 @@ impl<'de> Deserialize<'de> for PlainStroke {
 }
 
 fn decode(encoded: &[u8], count: usize, inverted: bool) -> Option<Vec<u8>> {
-    if encoded.is_empty() || encoded.len() > MAX_ENCODED || !(1..=MAX_STROKES).contains(&count) {
+    if !(1..=MAX_STROKES).contains(&count) {
         return None;
     }
     let json = inflate(encoded)?;
@@ -132,6 +107,8 @@ pub unsafe extern "C" fn arachne_decode_stroke_block_v1(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stroke_inflate::MAX_BYTES;
+    use base64::{engine::general_purpose::STANDARD, Engine};
     use flate2::{write::GzEncoder, Compression};
     use std::io::Write;
 

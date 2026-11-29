@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {gzipSync,gunzipSync} from 'node:zlib';
 import {encodeStrokeBlock,unpackStrokeBlock,compactPaintStrokes} from '../stroke-compaction.mjs';
 import {strokeCount} from '../public/stroke-blocks.mjs';
 
@@ -18,6 +19,11 @@ test('stroke blocks preserve complete operations and reject corrupt or oversized
   assert.equal(strokeCount(stored),401);
   assert.ok(stored.length<64);
   assert.deepEqual(stored.flatMap(stroke=>stroke.strokeBlock?unpackStrokeBlock(stroke,{spatial:true}):[stroke]),before);
+  const legacy=strokes.slice(0,64);
+  const legacyBlock={strokeBlock:gzipSync(Buffer.from(JSON.stringify(legacy)),{level:1}).toString('base64'),count:64,bindings:['original']};
+  assert.deepEqual(unpackStrokeBlock(legacyBlock,{spatial:true}),legacy);
+  assert.deepEqual(JSON.parse(gunzipSync(Buffer.from(stored[0].strokeBlock,'base64'))),legacy);
+  assert.throws(()=>unpackStrokeBlock({...legacyBlock,bindings:['a'.repeat(64)]},{spatial:true}),/原始工程未修改/);
   assert.deepEqual(strokes,before);
   assert.throws(()=>unpackStrokeBlock({...stored[0],strokeBlock:'not gzip'},{spatial:true}),/原始工程未修改/);
   assert.throws(()=>encodeStrokeBlock([{data:'x'.repeat(8*1024*1024)}]),error=>
@@ -31,8 +37,6 @@ test('a compaction failure leaves the project and undo history byte-for-byte int
     import assert from 'node:assert/strict';
     import fs from 'node:fs';
     import path from 'node:path';
-    import zlib from 'node:zlib';
-    import {syncBuiltinESMExports} from 'node:module';
     import {editPaint} from './paint.mjs';
     import {projectDir,read} from './store.mjs';
     import {nativeDemoTemplate} from './scripts/seed-native-demo.mjs';
@@ -47,11 +51,11 @@ test('a compaction failure leaves the project and undo history byte-for-byte int
     ]});
     const project=path.join(projectDir(doc.id),'project.json'),history=path.join(projectDir(doc.id),'history.json');
     const before=[fs.readFileSync(project),fs.readFileSync(history)];
-    const gzip=zlib.gzipSync;
-    zlib.gzipSync=()=>{throw Error('simulated encoder failure');};syncBuiltinESMExports();
+    const Module=WebAssembly.Module;
+    WebAssembly.Module=function(){throw Error('simulated codec load failure');};
     assert.throws(()=>editPaint(doc,{revision:doc.revision,operations:[brush]}),/笔触压实失败.*重试保存/);
     assert.deepEqual([fs.readFileSync(project),fs.readFileSync(history)],before);
-    zlib.gzipSync=gzip;syncBuiltinESMExports();
+    WebAssembly.Module=Module;
     doc=editPaint(doc,{revision:doc.revision,operations:[brush]});
     assert.equal(doc.paint.imageDocuments.image.layers[0].strokes[0].count,64);
   `;

@@ -5,6 +5,16 @@ edition = "2021"
 rust-version = "1.89"
 publish = false
 
+[workspace]
+members = ["stroke-wasm"]
+
+[workspace.dependencies]
+base64 = "=0.22.1"
+flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.151", features = ["float_roundtrip", "raw_value"] }
+indexmap = { version = "=2.14.2", features = ["serde"] }
+
 [lib]
 path = "lib.rs"
 crate-type = ["cdylib", "rlib"]
@@ -14,17 +24,17 @@ name = "arachne-paint-tools"
 path = "main.rs"
 
 [dependencies]
-base64 = "=0.22.1"
-flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
+base64.workspace = true
+flate2.workspace = true
 png = { version = "=0.18.1", features = ["zlib-rs"] }
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = { version = "=1.0.151", features = ["float_roundtrip", "raw_value"] }
+serde.workspace = true
+serde_json.workspace = true
 zlib-rs = "=0.6.9"
 zip = { version = "=8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 sha2 = "=0.11.2"
 crc32fast = "=1.5.6"
 image-webp = "=0.2.4"
-indexmap = { version = "=2.14.2", features = ["serde"] }
+indexmap.workspace = true
 jpeg-decoder = { version = "=0.3.2", default-features = false }
 encoding_rs = "=0.8.35"
 unicode-normalization = "=0.1.24"

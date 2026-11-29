@@ -1,14 +1,26 @@
-import {gzipSync,gunzipSync} from 'node:zlib';
+import {readFileSync} from 'node:fs';
 import {checkStrokeBlock,isStrokeBlock,maxStrokeBlockBytes,strokeBlockSize} from './public/stroke-blocks.mjs';
 
-const bindings=strokes=>[...new Set(strokes.map(stroke=>stroke.surfaceBinding).filter(Boolean))];
+let codec;
+function strokeCodec(operation,input){
+  codec??=new WebAssembly.Instance(new WebAssembly.Module(readFileSync(new URL('./public/stroke-kernel.wasm',import.meta.url)))).exports;
+  const address=codec.stroke_alloc(input.length);
+  try{
+    new Uint8Array(codec.memory.buffer,address,input.length).set(input);
+    const output=codec[operation](address,input.length);
+    if(!output)throw Error('笔触块编码或内容无效');
+    const offset=Number(output&0xffffffffn),length=Number(output>>32n);
+    try{return JSON.parse(Buffer.from(codec.memory.buffer,offset,length).toString('utf8'));}
+    finally{codec.stroke_free(offset,length);}
+  }finally{codec.stroke_free(address,input.length);}
+}
+
 export function encodeStrokeBlock(strokes){
   try{
     if(!strokes.length||strokes.length>strokeBlockSize)throw Error('笔触块数量无效');
     const json=Buffer.from(JSON.stringify(strokes));
     if(json.length>maxStrokeBlockBytes)throw Error('笔触块过大');
-    const refs=bindings(strokes);
-    return {strokeBlock:gzipSync(json,{level:1}).toString('base64'),count:strokes.length,...(refs.length?{bindings:refs}:{})};
+    return strokeCodec('stroke_encode',json);
   }catch(error){
     throw Object.assign(Error('笔触压实失败，已保存的绘制未更改。请保留待保存笔触，重试保存。',{cause:error}),{status:503});
   }
@@ -48,11 +60,6 @@ export function compactPaintStrokes(paint){
 export function unpackStrokeBlock(block,options){
   checkStrokeBlock(block,options);
   try{
-    const bytes=Buffer.from(block.strokeBlock,'base64');
-    if(bytes.toString('base64')!==block.strokeBlock)throw Error('编码无效');
-    const strokes=JSON.parse(gunzipSync(bytes,{maxOutputLength:maxStrokeBlockBytes}).toString('utf8'));
-    if(!Array.isArray(strokes)||strokes.length!==block.count||strokes.some(stroke=>!stroke||typeof stroke!=='object'||Array.isArray(stroke)||isStrokeBlock(stroke))||
-       JSON.stringify(bindings(strokes))!==JSON.stringify(block.bindings??[]))throw Error('记录不一致');
-    return strokes;
+    return strokeCodec('stroke_decode',Buffer.from(JSON.stringify(block)));
   }catch(error){throw Error('无法读取压实笔触，原始工程未修改',{cause:error});}
 }

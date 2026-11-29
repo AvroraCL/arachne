@@ -145,6 +145,7 @@ mod composite;
 mod edge;
 mod filters;
 mod stroke_blocks;
+mod stroke_inflate;
 pub mod file_hash;
 mod document_png;
 pub use document_png::extract_mesh_mask;

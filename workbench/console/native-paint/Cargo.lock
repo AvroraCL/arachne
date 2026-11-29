@@ -37,6 +37,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "arachne_stroke_codec"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "flate2",
+ "indexmap",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

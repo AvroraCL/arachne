@@ -1,0 +1,16 @@
+[package]
+name = "arachne_stroke_codec"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.89"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+base64.workspace = true
+flate2.workspace = true
+indexmap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
