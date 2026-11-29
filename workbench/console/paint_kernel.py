@@ -1053,7 +1053,7 @@ def document_raster_kernel():
     from image_color_spaces import input_space_from_tags, png_cicp_space
 
     library = native_paint_library()
-    solve = getattr(library,'arachne_decode_document_raster_v2',None)
+    solve = getattr(library,'arachne_decode_document_raster_v3',None)
     if solve is None:
         return None
     open_raster = library.arachne_open_document_raster_v1
@@ -1066,14 +1066,15 @@ def document_raster_kernel():
     table = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
     output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=3,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     crop = c_uint32*4
+    extent = c_uint32*2
     open_raster.argtypes = [c_char_p,c_size_t,c_void_p]
     open_raster.restype = c_void_p
     close_raster.argtypes = [c_void_p]
     close_raster.restype = None
-    solve.argtypes = [c_void_p,crop,c_size_t,table,table,c_bool,output]
+    solve.argtypes = [c_void_p,crop,extent,table,table,c_bool,c_bool,output]
     solve.restype = c_uint8
 
-    def load(file,side,space,window=None):
+    def load(file,side,space,window=None,*,authored=False):
         if not isinstance(file,(str,bytes,os.PathLike)):
             return None
         try:
@@ -1090,21 +1091,23 @@ def document_raster_kernel():
                 height = width
             else:
                 x,y,width,height = 0,0,tags.width,tags.height
-            if x<0 or y<0 or side<1 or width!=height or not (width==side or width>=2*side):
+            if side is not None and (side<1 or width!=height or not (width==side or width>=2*side)):
                 return None
-            if x+width>tags.width or y+height>tags.height:
+            if x<0 or y<0 or x+width>tags.width or y+height>tags.height:
                 return None
             source = string_at(tags.profile,tags.profile_length) if tags.profile_length else None
             srgb,linear,cicp = (bool(tags.flags & bit) for bit in (1,2,4))
-            named = png_cicp_space(tags.cicp,source or srgb) if cicp and space!='linear' else None
-            transfer,conversion = input_space_from_tags(space,source,named,srgb,linear)
+            named = png_cicp_space(tags.cicp,source or srgb) if cicp and space!='linear' and not authored else None
+            transfer,conversion = input_space_from_tags(space,source,named,srgb,linear,authored)
             if conversion is not None:
                 return None
-            result = np.empty((side,side,4),dtype=np.float32)
+            out_width,out_height = (width,height) if side is None else (side,side)
+            result = np.empty((out_height,out_width,4),dtype=np.float32)
             color,alpha,gray = _rgba_decode_tables(transfer)
-            status = solve(reader,crop(x,y,width,height),side,color,alpha,gray,result)
+            status = solve(reader,crop(x,y,width,height),extent(out_width,out_height),
+                           color,alpha,gray,side is not None,result)
             if status==2:
-                raise ValueError('像素快照 PNG 数据损坏')
+                raise ValueError('置入图像 PNG 数据损坏' if side is None else '像素快照 PNG 数据损坏')
             return result if status==1 else None
         finally:
             close_raster(reader)

@@ -668,6 +668,10 @@ def premultiplied_rgba(pixels, transfer):
 
 
 def read_placed_image(file, space, authored=False):
+    if (native := document_raster_kernel()) is not None:
+        result = native(file,None,space,authored=authored)
+        if result is not None:
+            return result
     with Image.open(file) as im:
         pixels, transfer = image_input(im, space, authored=authored)
     return premultiplied_rgba(pixels,transfer)
@@ -695,15 +699,21 @@ def embedded_image_assets(layers, documents, files, space='srgb'):
             child = documents[key[0]]
             child_space = child['colorSpace']
             resolve(child['layers'],child_space)
-            image = Image.fromarray(document_pixels(child,assets,4096))
-            if image.size != key[1:3]:
-                image = image.resize(key[1:3],Image.Resampling.BICUBIC)
+            pixels = document_pixels(child,assets,4096)
+            height,width = pixels.shape[:2]
             transfer = child_space
-            if child_space != target and (child_space in PROFILED_SPACES or target in PROFILED_SPACES):
-                source_profile = 'linear-srgb' if child_space == 'linear' else child_space
-                transfer = 'linear-srgb' if target == 'linear' else target
-                image = convert_image(image,profile_bytes(source_profile),profile_bytes(transfer))
-            assets[key] = premultiplied_rgba(np.asarray(image),transfer)
+            resize = (width,height) != key[1:3]
+            convert = child_space != target and (child_space in PROFILED_SPACES or target in PROFILED_SPACES)
+            if resize or convert:
+                image = Image.fromarray(pixels)
+                if resize:
+                    image = image.resize(key[1:3],Image.Resampling.BICUBIC)
+                if convert:
+                    source_profile = 'linear-srgb' if child_space == 'linear' else child_space
+                    transfer = 'linear-srgb' if target == 'linear' else target
+                    image = convert_image(image,profile_bytes(source_profile),profile_bytes(transfer))
+                pixels = np.asarray(image)
+            assets[key] = premultiplied_rgba(pixels,transfer)
     resolve(layers,space)
     return assets
 

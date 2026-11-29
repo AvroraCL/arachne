@@ -2303,7 +2303,7 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
-test('native document raster reads PNG color tags and streams full, cropped and reduced snapshots',t=>{
+test('native document raster streams tagged snapshots and rectangular placed PNGs',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from io import BytesIO
 from pathlib import Path
@@ -2314,7 +2314,7 @@ from zlib import crc32
 import numpy as np
 from PIL import Image,PngImagePlugin
 from image_color_spaces import profile_bytes
-from image_documents import raster_pixels
+from image_documents import raster_pixels,read_placed_image
 from paint_kernel import document_raster_kernel
 
 if document_raster_kernel() is None:
@@ -2371,6 +2371,40 @@ with TemporaryDirectory() as folder:
     Image.fromarray(rgba).save(file,'PNG',save_all=True,append_images=[Image.fromarray(rgba[::-1])],duration=100)
     assert document_raster_kernel()(file,64,'srgb') is None
     np.testing.assert_array_equal(raster_pixels(file,64,'srgb'),reference(file,64,'srgb'))
+
+    placed=np.ascontiguousarray(rgba[:,:103])
+    gray=Image.fromarray(placed[:,:,0])
+    rgb=Image.fromarray(placed[:,:,:3])
+    palette=Image.fromarray(placed[:,:,0]%4)
+    palette.putpalette([249,39,91,0,0,111,250,250,247,18,240,23])
+    samples=[
+        (Image.fromarray(placed),{},'srgb',False),
+        (Image.fromarray(placed),{'icc_profile':profile_bytes('display-p3')},'display-p3',False),
+        (Image.fromarray(placed),{},'display-p3',True),
+        (rgb,{},'linear',False),
+        (rgb,{'transparency':tuple(int(c) for c in placed[0,0,:3])},'srgb',False),
+        (gray,{'transparency':int(placed[0,0,0])},'srgb',False),
+        (gray.point(lambda x: 255 if x>128 else 0,mode='1'),{},'srgb',False),
+        (Image.fromarray(la[:,:103]),{'icc_profile':profile_bytes('gray-linear')},'gray-linear',False),
+        (palette,{'bits':2,'transparency':bytes([0,91,188])},'srgb',False),
+    ]
+    for image,options,space,authored in samples:
+        image.save(file,**options)
+        with patch('image_documents.document_raster_kernel',return_value=None):
+            expected=read_placed_image(file,space,authored=authored)
+        with patch('image_documents.Image.open',side_effect=AssertionError('opened a supported placed image with Pillow')):
+            actual=read_placed_image(file,space,authored=authored)
+        assert actual.shape==(256,103,4)
+        np.testing.assert_array_equal(actual,expected)
+
+    Image.fromarray(placed).save(file,icc_profile=profile_bytes('display-p3'))
+    assert document_raster_kernel()(file,None,'srgb') is None
+    with patch('image_documents.document_raster_kernel',return_value=None):
+        expected=read_placed_image(file,'srgb')
+    np.testing.assert_array_equal(read_placed_image(file,'srgb'),expected)
+    file.write_bytes(file.read_bytes()[:-32])
+    with np.testing.assert_raises_regex(ValueError,'置入图像 PNG 数据损坏'):
+        read_placed_image(file,'display-p3')
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare raster checkpoint pixels');
