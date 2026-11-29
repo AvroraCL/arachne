@@ -61,8 +61,10 @@ test('a compaction failure leaves the project and undo history byte-for-byte int
     atomic(path.join(projectDir(template.id),'project.json'),template);
     const Instance=WebAssembly.Instance;
     let failedExport;
-    WebAssembly.Instance=function(module){
-      const {exports}=new Instance(module);
+    WebAssembly.Instance=function(...arguments_){
+      const instance=new Instance(...arguments_);
+      const {exports}=instance;
+      if(!exports.stroke_plan)return instance;
       return {exports:{...exports,
         stroke_plan:(...args)=>failedExport==='plan'?0n:exports.stroke_plan(...args),
         stroke_encode:(...args)=>failedExport==='encode'?0n:exports.stroke_encode(...args)}};

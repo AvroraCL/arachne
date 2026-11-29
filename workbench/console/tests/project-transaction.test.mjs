@@ -66,3 +66,20 @@ test('recovery refuses a corrupted replacement before changing either destinatio
   assert.deepEqual(read('project.json'),before);
   assert.deepEqual(read('history.json'),{undo:[],redo:[]});
 });
+
+test('a failed staged write discards the unpublished transaction and allows a retry',t=>{
+  const {dir,read}=fixture(t);
+  const write=fs.writeFileSync;
+  const fail=t.mock.method(fs,'writeFileSync',(file,...args)=>{
+    if(path.basename(file)==='project.json')throw Object.assign(Error('simulated full disk'),{code:'ENOSPC'});
+    return write(file,...args);
+  });
+  assert.throws(()=>saveProjectTransaction(dir,after,history),{code:'ENOSPC'});
+  assert.deepEqual(read('project.json'),before);
+  assert.deepEqual(read('history.json'),{undo:[],redo:[]});
+  assert.deepEqual(fs.readdirSync(dir).sort(),['history.json','project.json']);
+  fail.mock.restore();
+  saveProjectTransaction(dir,after,history);
+  assert.deepEqual(read('project.json'),after);
+  assert.deepEqual(read('history.json'),history);
+});

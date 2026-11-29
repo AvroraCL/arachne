@@ -1,0 +1,230 @@
+use crate::file_hash::{digest_hex, sha256_reader};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::io::{self, Read};
+use std::mem::MaybeUninit;
+use std::ptr::slice_from_raw_parts_mut;
+use std::slice::from_raw_parts;
+
+const PENDING: &str = ".save-pending.json";
+const HISTORY: &str = "history.json";
+const PROJECT: &str = "project.json";
+const STAGE_LEN: usize = 12;
+
+#[link(wasm_import_module = "files")]
+extern "C" {
+    fn new_stage(name: *mut u8) -> i32;
+    fn open_read(path: *const u8, length: usize) -> i32;
+    fn read(fd: i32, data: *mut u8, length: usize) -> i32;
+    fn close(fd: i32);
+    fn write_synced(path: *const u8, length: usize, data: *const u8, bytes: usize) -> i32;
+    fn rename(from: *const u8, from_length: usize, to: *const u8, to_length: usize) -> i32;
+    fn remove_marker(path: *const u8, length: usize) -> i32;
+    fn remove_stage(path: *const u8, length: usize, unpublished: i32);
+    fn exists(path: *const u8, length: usize) -> i32;
+}
+
+struct HostReader(i32);
+
+impl HostReader {
+    fn open(path: &str) -> Result<Option<Self>, Failure> {
+        match unsafe { open_read(path.as_ptr(), path.len()) } {
+            -2 => Ok(None),
+            -1 => Err(Failure::Host),
+            fd => Ok(Some(Self(fd))),
+        }
+    }
+}
+
+impl Read for HostReader {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let count = unsafe { read(self.0, bytes.as_mut_ptr(), bytes.len()) };
+        usize::try_from(count).map_err(|_| io::Error::other("host read failed"))
+    }
+}
+
+impl Drop for HostReader {
+    fn drop(&mut self) {
+        unsafe { close(self.0) };
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct Transaction {
+    version: u32,
+    stage: String,
+    files: Fingerprints,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Fingerprints {
+    #[serde(rename = "history.json")]
+    history: String,
+    #[serde(rename = "project.json")]
+    project: String,
+}
+
+enum Failure {
+    Invalid,
+    Host,
+}
+
+fn valid_stage(stage: &str) -> bool {
+    stage.len() == STAGE_LEN
+        && stage.as_bytes()[..6].eq_ignore_ascii_case(b".save-")
+        && stage.as_bytes()[6..].iter().all(u8::is_ascii_alphanumeric)
+}
+
+fn valid_digest(digest: &str) -> bool {
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn host_result(value: i32) -> Result<(), Failure> {
+    if value == 0 {
+        Ok(())
+    } else {
+        Err(Failure::Host)
+    }
+}
+
+fn sync_write(path: &str, bytes: &[u8]) -> Result<(), Failure> {
+    host_result(unsafe { write_synced(path.as_ptr(), path.len(), bytes.as_ptr(), bytes.len()) })
+}
+
+fn replace(from: &str, to: &str) -> Result<(), Failure> {
+    host_result(unsafe { rename(from.as_ptr(), from.len(), to.as_ptr(), to.len()) })
+}
+
+fn apply(record: &Transaction, recovering: bool) -> Result<(), Failure> {
+    let entries = [
+        (HISTORY, &record.files.history),
+        (PROJECT, &record.files.project),
+    ]
+    .map(|(name, hash)| {
+        let source = format!("{}/{name}", record.stage);
+        let staged = unsafe { exists(source.as_ptr(), source.len()) } != 0;
+        (name, source, staged, hash)
+    });
+    if recovering {
+        for (name, source, staged, expected) in &entries {
+            let actual = if *staged { source.as_str() } else { name };
+            let file = HostReader::open(actual)?.ok_or(Failure::Invalid)?;
+            if &sha256_reader(file).map_err(|_| Failure::Host)? != *expected {
+                return Err(Failure::Invalid);
+            }
+        }
+    }
+    for (name, source, staged, _) in entries {
+        if staged {
+            replace(&source, name)?;
+        }
+    }
+    host_result(unsafe { remove_marker(PENDING.as_ptr(), PENDING.len()) })?;
+    unsafe { remove_stage(record.stage.as_ptr(), record.stage.len(), 0) };
+    Ok(())
+}
+
+fn recover() -> Result<bool, Failure> {
+    let Some(file) = HostReader::open(PENDING)? else {
+        return Ok(false);
+    };
+    let record: Transaction =
+        serde_json::from_reader(io::BufReader::new(file)).map_err(|error| {
+            if error.is_io() {
+                Failure::Host
+            } else {
+                Failure::Invalid
+            }
+        })?;
+    if record.version != 1
+        || !valid_stage(&record.stage)
+        || !valid_digest(&record.files.history)
+        || !valid_digest(&record.files.project)
+    {
+        return Err(Failure::Invalid);
+    }
+    apply(&record, true)?;
+    Ok(true)
+}
+
+fn save(history: &[u8], project: &[u8]) -> Result<bool, Failure> {
+    recover()?;
+    let mut name = [0; STAGE_LEN];
+    host_result(unsafe { new_stage(name.as_mut_ptr()) })?;
+    let stage = std::str::from_utf8(&name).map_err(|_| Failure::Host)?;
+    let prepare = || -> Result<Transaction, Failure> {
+        sync_write(&format!("{stage}/{HISTORY}"), history)?;
+        sync_write(&format!("{stage}/{PROJECT}"), project)?;
+        let record = Transaction {
+            version: 1,
+            stage: stage.to_owned(),
+            files: Fingerprints {
+                history: digest_hex(Sha256::digest(history)),
+                project: digest_hex(Sha256::digest(project)),
+            },
+        };
+        let mut journal = serde_json::to_vec(&record).map_err(|_| Failure::Invalid)?;
+        journal.push(b'\n');
+        let staged = format!("{stage}/{PENDING}");
+        sync_write(&staged, &journal)?;
+        replace(&staged, PENDING)?;
+        Ok(record)
+    };
+    let record = match prepare() {
+        Ok(record) => record,
+        Err(error) => {
+            unsafe { remove_stage(stage.as_ptr(), stage.len(), 1) };
+            return Err(error);
+        }
+    };
+    apply(&record, false)?;
+    Ok(true)
+}
+
+fn status(result: Result<bool, Failure>) -> i32 {
+    match result {
+        Ok(recovered) => i32::from(recovered),
+        Err(Failure::Invalid) => 2,
+        Err(Failure::Host) => 3,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn transaction_alloc(length: usize) -> *mut u8 {
+    Box::into_raw(Box::<[u8]>::new_uninit_slice(length)).cast()
+}
+
+/// # Safety
+/// `data` must own a buffer of exactly `length` bytes from transaction_alloc.
+#[no_mangle]
+pub unsafe extern "C" fn transaction_free(data: *mut u8, length: usize) {
+    drop(unsafe {
+        Box::from_raw(slice_from_raw_parts_mut(
+            data.cast::<MaybeUninit<u8>>(),
+            length,
+        ))
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn transaction_recover() -> i32 {
+    status(recover())
+}
+
+/// # Safety
+/// Both buffers must be readable for their given lengths.
+#[no_mangle]
+pub unsafe extern "C" fn transaction_save(
+    history: *const u8,
+    history_len: usize,
+    project: *const u8,
+    project_len: usize,
+) -> i32 {
+    status(save(
+        unsafe { from_raw_parts(history, history_len) },
+        unsafe { from_raw_parts(project, project_len) },
+    ))
+}
