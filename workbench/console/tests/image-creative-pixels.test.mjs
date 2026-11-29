@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
+import {readFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {test} from 'node:test';
 import {gunzipSync} from 'node:zlib';
 import {createBrushTiles,renderBrushTile} from '../public/image-brush-tile.mjs';
+import {moveKernelReady,prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {pythonExecutable} from '../python-runtime.mjs';
 import {layoutDamage} from '../public/image-layout.mjs';
 import {imageOpacityPlan} from '../public/image-opacity-plan.mjs';
@@ -115,7 +117,21 @@ test('moving the brush between tiles preserves acknowledged ink until the native
   tiles.dispose();
 });
 
-test('brush contact blends against both neighbours and promotes feathered mask edits once',()=>{
+test('a stroke at the edge of the previous brush tile shows its available pixels',()=>{
+  const layer={id:'ink',visible:true,opacity:1,blend:'normal'};
+  const state={id:'p',doc:'d',revision:3,space:'srgb',layer,empty:true};
+  const tiles=createBrushTiles(()=>state);
+  tiles.prepare([.5,.54]); // Ends at row 2496.
+  tiles.prepare([.5,.45]); // New prefetch is well above the pen.
+  const patch=tiles.render([{action:'stroke',layerId:'ink',target:'pixels',stroke:{
+    stamps:[[.5,2494.5/4096]],radius:9/4096,flow:1,hardness:1,opacity:1,spacing:.18,color:'#d84b39'
+  }}]);
+  assert.equal(patch.box[1]+patch.box[3],2496);
+  assert.ok(patch.pixels.some((value,index)=>index%4===3&&value>0));
+  tiles.dispose();
+});
+
+test('Rust brush contact blends against both neighbours and promotes feathered mask edits once',async t=>{
   const layer={id:'ink',opacity:.76,maskEnabled:true,maskDensity:.8,maskFeather:4};
   const state={layer,space:'srgb'},images=new Map();
   const stroke={uv:true,radius:.004,hardness:.65,opacity:.73,flow:.25,spacing:.18,stamps:[[.489,.496],[.50,.501],[.51,.504]]};
@@ -146,16 +162,33 @@ print(json.dumps([pack(tile),pack(pixels.tobytes())]))
   let offset=0;
   function plane(n){const result=floats.slice(offset,offset+n*512**2);offset+=result.length;return result;}
   const tile={x:1792,y:1792,active:plane(4),below:plane(4),above:plane(4),raw:plane(1),soft:plane(1)};
-  const patch=renderBrushTile(tile,edits,state,images);
+  const nativeTile=Object.fromEntries(Object.entries(tile).map(([key,value])=>[key,value.slice?.()??value]));
+  const before=renderBrushTile(tile,edits,state,images);
   function check({box:[left,top,width,height],pixels}){
     for(let y=0;y<height;y++)for(let x=0;x<width;x++){
       const p=4*(y*width+x),q=4*((top+y-1920)*256+left+x-1920);
       for(let c=0;c<4;c++)assert.ok(Math.abs(pixels[p+c]-reference[q+c])<=1,'display byte for layered stroke at '+[left+x,top+y,c]);
     }
   }
-  check(patch);
+  check(before);
   for(const edit of edits.slice(0,2))assert.ok(renderBrushTile(tile,[edit],state,images,true));
-  check(renderBrushTile(tile,edits.slice(2),state,images));
+  const promoted=renderBrushTile(tile,edits.slice(2),state,images);
+  check(promoted);
+
+  const wasmURL=new URL('../public/image-move-kernel.wasm',import.meta.url);
+  const wasm=await readFile(wasmURL);
+  assert.ok(WebAssembly.Module.exports(new WebAssembly.Module(wasm)).some(e=>e.name==='compose_brush_tile'));
+  const fetch=t.mock.method(globalThis,'fetch',async url=>{
+    assert.equal(url.href,wasmURL.href);
+    return new Response(wasm,{headers:{'Content-Type':'application/wasm'}});
+  });
+  await prepareMoveKernel();
+  fetch.mock.restore();
+  assert.ok(moveKernelReady());
+  assert.deepEqual(renderBrushTile(nativeTile,edits,state,images),before);
+  for(const edit of edits.slice(0,2))assert.ok(renderBrushTile(nativeTile,[edit],state,images,true));
+  assert.deepEqual(renderBrushTile(nativeTile,edits.slice(2),state,images),promoted);
+  assert.deepEqual(nativeTile,tile);
 });
 
 test('feathered brush crossing tile edges agrees with an uncut preview at every published pixel',()=>{

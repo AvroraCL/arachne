@@ -1,4 +1,5 @@
 import {decodeComponent,encodeComponent} from './image-display-rgb.mjs';
+import {compositeBrushTile,prepareMoveKernel} from './image-move-kernel.mjs';
 
 // Only the pixels below the brush are mutable here. The compositor supplies the
 // saved layer, its mask and the composites on either side in linear premultiplied RGBA.
@@ -7,8 +8,8 @@ const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
 const curves=new Map();
 function colorCurve(space){
   if(!curves.has(space))curves.set(space,{
-    decode:Float32Array.from({length:256},(_,i)=>space==='linear'?i/255:decodeComponent(i/255,space)),
-    encode:Uint8ClampedArray.from({length:65536},(_,i)=>255*(space==='linear'?i/65535:encodeComponent(i/65535,space)))
+    linear:Float32Array.from({length:256},(_,i)=>space==='linear'?i/255:decodeComponent(i/255,space)),
+    byte:Uint8ClampedArray.from({length:65536},(_,i)=>255*(space==='linear'?i/65535:encodeComponent(i/65535,space)))
   });
   return curves.get(space);
 }
@@ -134,10 +135,13 @@ export function renderBrushTile(tile,edits,state,images,commit=false,clipToTile=
   const box=[l,t,w,h],amounts=edits.map(e=>weights(e.stroke,images,box));
   const curve=colorCurve(space);
   const inks=edits.map(({stroke:s})=>{
-    const rgb=s.color?.slice(1).match(/../g).map(v=>curve.decode[parseInt(v,16)]);
+    const rgb=s.color?.slice(1).match(/../g).map(v=>curve.linear[parseInt(v,16)]);
     if(rgb&&space.startsWith('gray-'))rgb.fill(.2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2]);
     return rgb;
   });
+  const native=compositeBrushTile(tile,edits,state,box,[left,top,right,bottom],amounts,inks,curve,
+    maskEdit,feather,half,edge,commit);
+  if(native)return native;
   const maskDelta=maskEdit?new Float32Array(w*h):null;
   function weight(n,i,j,k){
     const {clip,opacity}=edits[n].stroke;
@@ -178,13 +182,14 @@ export function renderBrushTile(tile,edits,state,images,commit=false,clipToTile=
     pixels[q+3]=255*alpha;
     for(let c=0;c<3;c++){
       const v=alpha?clamp(((rgb[c]*opacity+(tile.below?.[a+c]??0)*rest)*front+(tile.above?.[a+c]??0))/alpha,0,1):0;
-      pixels[q+c]=curve.encode[Math.round(v*65535)];
+      pixels[q+c]=curve.byte[Math.round(v*65535)];
     }
   }
   return commit?true:{pixels,box:[left,top,right-left,bottom-top]};
 }
 
 export function createBrushTiles(read){
+  if(typeof window!=='undefined')void prepareMoveKernel();
   const images=new Map();
   let tile=null,previous=null,key='',loading=null,point=null,flat=null;
   function loadImage(state,id,isTip){
@@ -242,7 +247,7 @@ export function createBrushTiles(read){
       return;
     }
     if(flat?.revision===state.revision){
-      const active=new Float32Array(area*4),curve=colorCurve(state.space).decode;
+      const active=new Float32Array(area*4),curve=colorCurve(state.space).linear;
       for(let row=0;row<side;row++){
         let src=((y+row)*grid+x)*4,dst=row*side*4;
         for(let col=0;col<side;col++,src+=4,dst+=4){
@@ -304,9 +309,13 @@ export function createBrushTiles(read){
         if(patch)return {...patch,empty:state.empty};
       }
     }
-    if(tile?.active&&tile.key===identity){
-      const patch=renderBrushTile(tile,edits,state,images,false,true);
-      if(patch)return {...patch,empty:state.empty};
+    // A prefetched tile can land ahead of the brush; still use the previous
+    // tile's valid pixels until the full patch for the new location is ready.
+    for(const candidate of [tile,previous]){
+      if(candidate?.active&&candidate.key===identity){
+        const patch=renderBrushTile(candidate,edits,state,images,false,true);
+        if(patch)return {...patch,empty:state.empty};
+      }
     }
   },dispose(){loading?.abort();images.clear();tile=null;previous=null;flat=null;}};
 }

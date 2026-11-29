@@ -4,6 +4,7 @@
 use core::slice::{from_raw_parts, from_raw_parts_mut};
 
 mod live_textures;
+mod brush_preview;
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {

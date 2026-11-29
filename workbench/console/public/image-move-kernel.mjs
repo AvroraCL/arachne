@@ -13,7 +13,7 @@ function copyPixels(target, offset, source, stride, x, y, width, height){
 const blendMode={normal:0,multiply:1,screen:2,overlay:3};
 const noUnderlay=0xffffffff;
 
-export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,pack_live_textures}){
+export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,pack_live_textures,compose_brush_tile}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
   let previousTransfer;
   function scratch(end){
@@ -129,7 +129,55 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return true;
   }
-  return {band,stack,liveTextures};
+  function brush(tile,edits,state,box,output,amounts,inks,transfer,maskEdit,feather,half,edge,commit){
+    if(!compose_brush_tile)return;
+    const [x,y,w,h]=box,[left,top,right,bottom]=output;
+    const stride=512,area=w*h;
+    const settingsAt=spriteAt+32,editsAt=settingsAt+32,amountsAt=editsAt+80*edits.length;
+    let end=amountsAt+area*4*edits.length;
+    function reserve(length){
+      const start=end;end+=length;return start;
+    }
+    const planes=[tile.active,commit?null:tile.below,commit?null:tile.above,tile.raw,tile.soft];
+    const lanes=[4,4,4,1,1];
+    const locations=planes.map((plane,i)=>plane?reserve(area*4*lanes[i]):0);
+    const delta=maskEdit?reserve(area*4):0,temp=feather?reserve(area*4):0;
+    const outputLength=(right-left)*(bottom-top)*4;
+    const pixels=commit?0:reserve(outputLength);
+    buffer(end,transfer);
+    new Uint32Array(memory.buffer,spriteAt,8).set([x,y,w,h,left-x,top-y,right-x,bottom-y]);
+    new Float64Array(memory.buffer,settingsAt,4).set([
+      state.layer.opacity,state.layer.maskEnabled?(state.layer.maskDensity??1):0,+Boolean(state.inspect),edge]);
+    const descriptors=new Float64Array(memory.buffer,editsAt,10*edits.length);
+    for(const [index,{target,stroke}] of edits.entries()){
+      const clip=stroke.clip?.map(v=>v*4096)??[0,0,4096,4096];
+      const kind=target==='mask'?4:(stroke.erase?1:0)+((state.layer.alphaLocked||stroke.preserveAlpha)?2:0);
+      descriptors.set([...clip,stroke.opacity,stroke.value??0,...(inks[index]??[0,0,0]),kind],index*10);
+    }
+    const weights=new Float32Array(memory.buffer,amountsAt,area*edits.length);
+    for(const [i,amount] of amounts.entries())weights.set(amount,i*area);
+    const packed=locations.map((at,i)=>at?new Float32Array(memory.buffer,at,area*lanes[i]):null);
+    const offset=(y-tile.y)*stride+x-tile.x;
+    for(const [i,plane] of packed.entries()){
+      if(!plane)continue;
+      const step=w*lanes[i];
+      for(let row=0;row<h;row++){
+        const first=(offset+row*stride)*lanes[i];
+        plane.set(planes[i].subarray(first,first+step),row*step);
+      }
+    }
+    compose_brush_tile(spriteAt,settingsAt,...locations,amountsAt,editsAt,edits.length,delta,temp,half,encoded,pixels);
+    if(!commit)return {pixels:new Uint8ClampedArray(memory.buffer,pixels,outputLength).slice(),
+      box:[left,top,right-left,bottom-top]};
+    for(const i of maskEdit?[0,3,4]:[0]){
+      const plane=packed[i];
+      if(!plane)continue;
+      const step=w*lanes[i];
+      for(let row=0;row<h;row++)planes[i].set(plane.subarray(row*step,(row+1)*step),(offset+row*stride)*lanes[i]);
+    }
+    return true;
+  }
+  return {band,stack,liveTextures,brush};
 }
 
 let loading,composite;
@@ -147,3 +195,4 @@ export function blendOverlayBand(...inputs){
 export function blendMoveStack(...inputs){composite.stack(...inputs);}
 export function moveKernelReady(){return Boolean(composite);}
 export function packLiveTextures(...inputs){return composite?.liveTextures(...inputs)??false;}
+export function compositeBrushTile(...inputs){return composite?.brush(...inputs);}
