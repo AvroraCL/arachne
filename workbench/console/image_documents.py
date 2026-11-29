@@ -14,6 +14,7 @@ from collections import OrderedDict
 from itertools import groupby
 import numpy as np
 from PIL import Image, ImageDraw, PngImagePlugin, ImageFilter
+from base64 import b64decode
 from paint_surface import Surface, iter_strokes
 from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_operation, neutral_adjustment
 from paint_text import shadow_mask, gradient_axes
@@ -2002,7 +2003,8 @@ def image_selection_sample(document,assets,options,size):
     source,operation = options['source'],options['operation']
     previous = options.get('previous')
     if source=='path':
-        pixels = path_selection(options['vertices'],size,options.get('feather',0))
+        vertices = np.frombuffer(b64decode(options['packedVertices']),dtype='<f8').reshape(-1,2)
+        pixels = path_selection(vertices,size,options.get('feather',0))
         if operation!='replace':
             pixels = combine_selection_pixels(selection_pixels(surface,previous),pixels,operation)
     elif source=='refine':

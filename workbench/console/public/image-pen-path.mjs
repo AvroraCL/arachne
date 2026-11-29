@@ -20,20 +20,3 @@ export function penSegments(path){
     return [a.point,penHandle(a,'outgoing'),penHandle(b,'incoming'),b.point];
   });
 }
-
-const middle=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2];
-const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
-export function flattenPenPath(path){
-  const vertices=[path.anchors[0].point];
-  function split(a,b,c,d,depth){
-    const dx=d[0]-a[0],dy=d[1]-a[1],chord=Math.hypot(dx,dy);
-    const excess=distance(a,b)+distance(b,c)+distance(c,d)-chord;
-    const error=chord?Math.max(Math.abs(dx*(b[1]-a[1])-dy*(b[0]-a[0])),Math.abs(dx*(c[1]-a[1])-dy*(c[0]-a[0])))/chord:excess;
-    if(depth===14||Math.max(error,excess)<=.2/4096){vertices.push(d);return;}
-    const ab=middle(a,b),bc=middle(b,c),cd=middle(c,d);
-    const abc=middle(ab,bc),bcd=middle(bc,cd),point=middle(abc,bcd);
-    split(a,ab,abc,point,depth+1);split(point,bcd,cd,d,depth+1);
-  }
-  for(const segment of penSegments(path))split(...segment,0);
-  return vertices;
-}

@@ -4,6 +4,26 @@ import fs from 'node:fs/promises';
 import test from 'node:test';
 import {decodeComponent,encodeComponent,writeDisplayRGB} from '../public/image-display-rgb.mjs';
 import {bindMoveKernel,moveKernelReady,prepareMoveKernel} from '../public/image-move-kernel.mjs';
+import {encodePenPathVertices} from '../pen-path-kernel.mjs';
+
+test('Rust pen subdivision preserves the open and closed path vertices sent to the worker',()=>{
+  const open={closed:false,anchors:[{point:[.22,.31],outgoing:[.43,-.15]},
+    {point:[.82,.65],incoming:[-.52,.42]},{point:[.45,.66],incoming:[.4,-.45]}]};
+  const closed={closed:true,anchors:Array.from({length:17},(_,i)=>({
+    point:[(i*7%17)/16,(i*5%17)/16],incoming:[.5,-.7],outgoing:[1,-.4]
+  }))};
+  for(const [path,count,expected] of [
+    [open,244,'542a44a6142f85a16df2392ffb7718ccee14a119902055cbcf65df891d92ffc4'],
+    [closed,2471,'7aa5d615036b913db1b3f80fc23ceb0f6a1020fd3d560482ff0239c4d85b7251']
+  ]){
+    const bytes=Buffer.from(encodePenPathVertices(path),'base64');
+    assert.equal(bytes.length,count*16);
+    assert.equal(createHash('sha256').update(bytes).digest('hex'),expected);
+    const [x,y]=path.anchors[path.closed?0:path.anchors.length-1].point;
+    assert.equal(bytes.readDoubleLE(bytes.length-16),x);
+    assert.equal(bytes.readDoubleLE(bytes.length-8),y);
+  }
+});
 
 function pixels(count,seed){
   const data=new Uint8ClampedArray(count*4);
