@@ -746,9 +746,9 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image,ImageDraw
 from image_documents import composite_document,smooth_warp_map
-from paint_kernel import inverse_grid_kernel
+from paint_kernel import image_warp_tiles_kernel,inverse_grid_kernel
 
-if inverse_grid_kernel() is None:
+if inverse_grid_kernel() is None or image_warp_tiles_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 knots=[0.,.167,.333,.666,1.]
@@ -781,11 +781,21 @@ with TemporaryDirectory() as tmp:
             'placement':[sx,0,0,sy,.5-sx/2,.5-sy/2]}])
     doc=dict(colorSpace='srgb',layers=[layer])
     assets={'logo':str(filename)}
-    with patch('image_documents.inverse_grid_kernel',return_value=None):
+    with patch('image_documents.inverse_grid_kernel',return_value=None),\
+         patch('image_documents.image_warp_tiles_kernel',return_value=None):
         expected=composite_document(doc,assets,4096)
     actual=composite_document(doc,assets,4096)
     assert actual.tobytes()==expected.tobytes(), 'native warp changed linked-mask output'
     assert actual[1950:2220,1700:2450,3].max()>140
+    for warp in (grid,dict(grid,points=[[u,v] for v in knots for u in knots])):
+        layer['warp']=warp
+        layer['maskWarpSteps'][0]['to']=warp
+        window=(1780,1920,544)
+        with patch('image_documents.image_warp_tiles_kernel',return_value=None):
+            expected=composite_document(doc,assets,544,window=window)
+        actual=composite_document(doc,assets,544,window=window)
+        assert actual[:,:,3].min()<actual[:,:,3].max()
+        np.testing.assert_array_equal(actual,expected)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8',env:{...process.env,OPENBLAS_NUM_THREADS:'1'}});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run parity checks');
@@ -2306,9 +2316,9 @@ test('native nine-point and perspective tiles match reference pixels across defo
 from unittest.mock import patch
 import numpy as np
 from image_documents import ImageSurface, warped_image_tiles
-from paint_kernel import planar_warp_tiles_kernel
+from paint_kernel import image_warp_tiles_kernel
 
-if planar_warp_tiles_kernel() is None:
+if image_warp_tiles_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 rng=np.random.default_rng(6941)
@@ -2325,7 +2335,7 @@ for mode,points in [('perspective',quad),('mesh',mesh)]:
         def sample():
             tiles=list(warped_image_tiles(surface,layer,raw))
             return tuple(np.concatenate(plane) for plane in zip(*tiles))
-        with patch('image_documents.planar_warp_tiles_kernel',return_value=None):
+        with patch('image_documents.image_warp_tiles_kernel',return_value=None):
             expected=sample()
         ids,pixels=sample()
         assert len(ids)>1000 and np.all(np.diff(ids)>0)

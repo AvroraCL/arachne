@@ -2,6 +2,7 @@
 
 use crate::material_ramp::GraphSamples;
 use crate::transfer::linear_luminance64;
+use crate::{Cell, Grid};
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::ops::Range;
@@ -123,7 +124,7 @@ fn warp_sample_tile(
     frame: &WarpFrame,
     rows: Range<usize>,
     columns: Range<usize>,
-    project: impl Fn(f64, f64) -> Option<(f64, f64)>,
+    mut project: impl FnMut(f64, f64) -> Option<(f64, f64)>,
     sample: impl Fn(f64, f64) -> ([f32; 4], bool),
     ids: &mut [MaybeUninit<isize>],
     output: &mut [MaybeUninit<[f32; 4]>],
@@ -158,18 +159,22 @@ fn warp_sample_tile(
 ///
 /// # Safety
 /// Image storage has width * height pixels and positive dimensions. The
-/// frame and tile describe valid ranges in the output raster. With a zero
-/// triangle count the parameters hold nine projective coefficients. Otherwise
-/// they hold triangle records in original traversal order. Both output
-/// buffers are disjoint and have (row1 - row0) * (col1 - col0) slots.
+/// frame and tile describe valid ranges in the output raster. For a smooth
+/// grid, parameters hold nu horizontal knots, nv vertical knots and then
+/// (nu - 1) * (nv - 1) row-major cells. For a planar warp, nu and nv are
+/// zero and parameters hold a projective matrix or packed triangles in
+/// traversal order. No parameters represents an identity map. Both
+/// outputs are disjoint and have (row1 - row0) * (col1 - col0) slots.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_sample_planar_warp_v1(
+pub unsafe extern "C" fn arachne_sample_image_warp_v1(
     image: *const [f32; 4],
     width: usize,
     height: usize,
     frame: *const WarpFrame,
     parameters: *const f64,
-    triangles: usize,
+    parameter_count: usize,
+    nu: usize,
+    nv: usize,
     row0: usize,
     row1: usize,
     col0: usize,
@@ -187,13 +192,31 @@ pub unsafe extern "C" fn arachne_sample_planar_warp_v1(
         )
     };
     let sample = |u, v| bilinear_pixel(image, width, height, u, v);
-    if triangles == 0 {
+    if nu != 0 {
+        let grid = unsafe {
+            Grid {
+                u: from_raw_parts(parameters, nu),
+                v: from_raw_parts(parameters.add(nu), nv),
+                cells: from_raw_parts(parameters.add(nu + nv).cast::<Cell>(), (nu - 1) * (nv - 1)),
+            }
+        };
+        let mut cached = (0, 0);
+        let project = |x, y| {
+            let (u, v, valid) = grid.inverse(x, y, &mut cached);
+            (valid != 0).then_some((u, v))
+        };
+        warp_sample_tile(frame, row0..row1, col0..col1, project, sample, ids, output)
+    } else if parameter_count == 0 {
+        warp_sample_tile(frame, row0..row1, col0..col1, |u, v| Some((u, v)), sample, ids, output)
+    } else if parameter_count == 9 {
         let matrix = unsafe { &*parameters.cast::<[f64; 9]>() };
         warp_sample_tile(
             frame, row0..row1, col0..col1, |u, v| project_quad(matrix, u, v), sample, ids, output,
         )
     } else {
-        let triangles = unsafe { from_raw_parts(parameters.cast::<WarpTriangle>(), triangles) };
+        let triangles = unsafe {
+            from_raw_parts(parameters.cast::<WarpTriangle>(), parameter_count / 12)
+        };
         warp_sample_tile(
             frame, row0..row1, col0..col1, |u, v| project_mesh(triangles, u, v), sample, ids, output,
         )

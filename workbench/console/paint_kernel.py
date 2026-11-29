@@ -2251,11 +2251,11 @@ def bilinear_sampling_kernel():
 
 
 @lru_cache(maxsize=1)
-def planar_warp_tiles_kernel():
+def image_warp_tiles_kernel():
     from ctypes import POINTER, Structure, byref, c_double, c_size_t
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_sample_planar_warp_v1',None)
+    solve = getattr(native_paint_library(),'arachne_sample_image_warp_v1',None)
     if solve is None:
         return None
 
@@ -2267,23 +2267,28 @@ def planar_warp_tiles_kernel():
     coefficients = np.ctypeslib.ndpointer(dtype=np.float64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
     ids = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     pixels = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [image,c_size_t,c_size_t,POINTER(Frame),coefficients,c_size_t,
-                      c_size_t,c_size_t,c_size_t,c_size_t,ids,pixels]
+    solve.argtypes = [image,c_size_t,c_size_t,POINTER(Frame),coefficients,
+                      c_size_t,c_size_t,c_size_t,c_size_t,c_size_t,c_size_t,c_size_t,ids,pixels]
     solve.restype = c_size_t
 
-    def bind(raw,parameters,triangles,frame):
+    def bind(raw,parameters,frame,knots=(0,0)):
         height,width,_ = raw.shape
         raw = np.require(raw,np.float32,('C','A'))
         parameters = np.require(parameters,np.float64,('C','A')).ravel()
-        if parameters.size != (12*triangles if triangles else 9):
-            raise ValueError('平面变形系数尺寸无效')
+        nu,nv = knots
+        if nu or nv:
+            valid = min(nu,nv)>=2 and parameters.size==nu+nv+32*(nu-1)*(nv-1)
+        else:
+            valid = parameters.size==9 or parameters.size%12==0
+        if not valid:
+            raise ValueError('图层变形系数尺寸无效')
         frame = Frame(*frame)
 
         def sample(row0,row1,col0,col1):
             capacity = (row1-row0)*(col1-col0)
             indices = np.empty(capacity,dtype=np.intp)
             output = np.empty((capacity,4),dtype=np.float32)
-            used = solve(raw,width,height,byref(frame),parameters,triangles,
+            used = solve(raw,width,height,byref(frame),parameters,parameters.size,nu,nv,
                          row0,row1,col0,col1,indices,output)
             return indices[:used],output[:used]
 
@@ -2915,7 +2920,7 @@ def require_native_paint():
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
-        bilinear_sampling_kernel, planar_warp_tiles_kernel, clone_sampling_kernel,
+        bilinear_sampling_kernel, image_warp_tiles_kernel, clone_sampling_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
         material_texture_kernel,
         material_graph_texture_kernel,

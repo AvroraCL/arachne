@@ -20,7 +20,7 @@ from paint_text import shadow_mask, gradient_axes
 from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
                           color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel, document_encoding_kernel,
                           edge_color_kernel, flat_rectangle_kernel,
-                          guided_edge_kernel, inverse_grid_kernel, planar_warp_tiles_kernel, rgba_decoding_kernel,
+                          guided_edge_kernel, image_warp_tiles_kernel, inverse_grid_kernel, rgba_decoding_kernel,
                           selection_morphology_kernel, sparse_mask_kernels, spatial_composite_kernel,
                           srgb_encoding_kernel, translated_rect_mask_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
@@ -394,12 +394,12 @@ MESH = tuple((i%3/2,i//3/2) for i in range(9))
 MESH_TRIANGLES = ((0,1,4),(0,4,3),(1,2,5),(1,5,4),(3,4,7),(3,7,6),(4,5,8),(4,8,7))
 
 
-def smooth_warp_map(warp, inverse):
+def smooth_warp_parameters(warp):
     u_knots,v_knots = (np.asarray(warp[key]) for key in ('u','v'))
     points = np.asarray(warp['points']).reshape(len(v_knots),len(u_knots),2)
     if np.array_equal(points[:,:,0],np.broadcast_to(u_knots,points.shape[:2])) and\
        np.array_equal(points[:,:,1],np.broadcast_to(v_knots[:,None],points.shape[:2])):
-        return warp_map(None,inverse)
+        return None
 
     def basis(knots):
         i = np.arange(len(knots)-1)
@@ -413,6 +413,14 @@ def smooth_warp_map(warp, inverse):
     rows,y = basis(v_knots)
     vertices = points[rows[:,None,:,None],cols[None,:,None,:]]
     coefficients = np.einsum('ikm,jln,ijmnd->ijkld',y,x,vertices,optimize=True)
+    return u_knots,v_knots,coefficients
+
+
+def smooth_warp_map(warp, inverse):
+    parameters = smooth_warp_parameters(warp)
+    if parameters is None:
+        return warp_map(None,inverse)
+    u_knots,v_knots,coefficients = parameters
     if inverse and (native := inverse_grid_kernel()) is not None:
         return native(u_knots,v_knots,coefficients)
     widths,heights = np.diff(u_knots),np.diff(v_knots)
@@ -563,16 +571,25 @@ def warp_tiles(surface,layer,width,height):
 def warped_image_tiles(surface, layer, raw):
     height,width = raw.shape[:2]
     warp = layer['warp']
-    if warp['mode'] != 'smooth' and (bind := planar_warp_tiles_kernel()) is not None:
+    if (bind := image_warp_tiles_kernel()) is not None:
         transform,(row0,row1,col0,col1) = warp_frame(surface,layer,width,height)
         size = surface.uv_shape[0]
         raster,left,bottom = surface.uv_window if surface.window else (size,0,0)
-        parameters = planar_warp_parameters(warp,True)
-        triangles = len(parameters) if warp['mode']=='mesh' else 0
-        if triangles:
-            parameters = np.concatenate([part.ravel() for triangle in parameters for part in triangle])
-        sample = bind(raw,parameters,triangles,(size,raster,left,bottom,*transform))
-        step = max(1,131072//max(1,col1-col0))
+        knots = (0,0)
+        if warp['mode']=='smooth':
+            grid = smooth_warp_parameters(warp)
+            parameters = ()
+            if grid is not None:
+                u,v,cells = grid
+                knots = (len(u),len(v))
+                parameters = np.concatenate((u,v,cells.ravel()))
+        else:
+            parameters = planar_warp_parameters(warp,True)
+            if warp['mode']=='mesh':
+                parameters = np.concatenate([part.ravel() for triangle in parameters for part in triangle])
+        sample = bind(raw,parameters,(size,raster,left,bottom,*transform),knots)
+        budget = 32768 if warp['mode']=='smooth' else 131072
+        step = max(1,budget//max(1,col1-col0))
         for start in range(row0,row1,step):
             ids,pixels = sample(start,min(start+step,row1),col0,col1)
             if len(ids):
