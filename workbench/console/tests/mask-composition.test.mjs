@@ -321,15 +321,16 @@ print('native')
   else assert.equal(py,'native');
 });
 
-test('Rust group finish preserves channel precision and nested texel write flags',t=>{
+test('Rust material groups preserve nested coverage, late mask inputs and fresh tile flags',t=>{
   const py=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from paint_kernel import material_finish_group_kernel
+from paint_kernel import material_group_workspace_kernel
 
-finish=material_finish_group_kernel()
-if finish is None:
+create=material_group_workspace_kernel()
+if create is None:
     print('unbuilt')
     raise SystemExit(0)
+workspace=create()
 rng=np.random.default_rng(91)
 rows=3511
 pixels=rng.random((rows,14),dtype=np.float32)
@@ -341,6 +342,9 @@ pixels[3,0],inner[3,0]=-0.,0.
 child=(np.arange(rows)%17==0)
 parent=(np.arange(rows)%199==0)
 grand=(np.arange(rows)%211==0)
+root_scope=np.empty(0,np.uintp)
+outer_scope=np.array([3],np.uintp)
+inner_scope=np.array([3,8],np.uintp)
 
 def legacy(target,backdrop,coverage,kids,roots,opacity,generated):
     amount=opacity*coverage
@@ -356,16 +360,50 @@ for dtype,other in ((np.float32,np.float64),(np.float64,np.float32)):
     a[1]=np.nan
     for opacity in (0.,.3910184,1.):
         for generated in (True,False):
-            cold,mid,root,target=(child.copy(),parent.copy(),grand.copy(),pixels.copy())
-            warm,expected_mid,expected_root,expected_target=(child.copy(),parent.copy(),grand.copy(),pixels.copy())
-            for mask,backdrop,kids,roots,oldkids,oldroots,native_generated in (
-                (a,inner,cold,mid,warm,expected_mid,generated),(b,outer,mid,root,expected_mid,expected_root,not generated)):
-                legacy(expected_target,backdrop,mask,oldkids,oldroots,opacity,native_generated)
-                assert finish(target,backdrop,mask,kids,roots,opacity,native_generated)
-                np.testing.assert_array_equal(target,expected_target)
-                np.testing.assert_array_equal(np.signbit(target[target==0]),np.signbit(expected_target[expected_target==0]))
-                np.testing.assert_array_equal(kids,oldkids)
-                np.testing.assert_array_equal(roots,oldroots)
+            root=grand.copy()
+            target=outer.copy()
+            calls=[]
+            def load(group):
+                calls.append(group)
+                return (a,opacity,generated) if group==8 else (b,opacity,not generated)
+            level_one=workspace.move(target,root,outer_scope,load)
+            assert not level_one.any()
+            level_one[:]=parent
+            target[:]=inner
+            level_two=workspace.move(target,root,inner_scope,load)
+            assert not level_two.any() and not calls
+            level_two[:]=child
+            target[:]=pixels
+
+            warm,expected_mid,expected_root,expected=(child.copy(),parent.copy(),grand.copy(),pixels.copy())
+            legacy(expected,inner,a,warm,expected_mid,opacity,generated)
+            level_one=workspace.move(target,root,outer_scope,load)
+            assert calls==[8]
+            np.testing.assert_array_equal(level_one,expected_mid)
+            np.testing.assert_array_equal(root,grand)
+            np.testing.assert_array_equal(target,expected)
+            legacy(expected,outer,b,expected_mid,expected_root,opacity,not generated)
+            assert workspace.move(target,root,root_scope,load) is root
+            assert calls==[8,3]
+            np.testing.assert_array_equal(target,expected)
+            np.testing.assert_array_equal(np.signbit(target[target==0]),np.signbit(expected[expected==0]))
+            np.testing.assert_array_equal(root,expected_root)
+
+# The same storage can seed a smaller, unrelated tile in the next iteration.
+target=np.empty((rows,14),np.float32)
+base=np.linspace(0,1,14,dtype=np.float32)
+workspace.seed(target,base)
+np.testing.assert_array_equal(target,np.broadcast_to(base,target.shape))
+short=target[:5]
+root=np.zeros(5,bool)
+assert not workspace.move(short,root,inner_scope,load).any()
+closures=[]
+def late_mask(group):
+    closures.append(group)
+    return np.zeros(5,np.float32),1.,False
+workspace.move(short,root,root_scope,late_mask)
+assert closures==[8,3] and not root.any()
+np.testing.assert_array_equal(short,np.broadcast_to(base,short.shape))
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
   if(py==='unbuilt')t.skip('build the native paint kernel for grouped material checks');

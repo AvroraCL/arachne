@@ -1182,28 +1182,67 @@ def material_layer_mix_kernel():
 
 
 @lru_cache(maxsize=1)
-def material_finish_group_kernel():
-    from ctypes import c_bool, c_double, c_size_t, c_void_p
+def material_group_workspace_kernel():
+    from ctypes import CFUNCTYPE, POINTER, Structure, c_bool, c_double, c_size_t, c_ubyte, c_void_p
+    from weakref import finalize
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_material_finish_group_v1',None)
-    if solve is None:
+    library = native_paint_library()
+    create = getattr(library,'arachne_create_material_groups_v1',None)
+    if create is None:
         return None
-    solve.argtypes = [c_void_p,c_void_p,c_void_p,c_void_p,c_void_p,c_size_t,c_double,c_bool,c_bool]
-    solve.restype = None
+    release = library.arachne_free_material_groups_v1
+    seed = library.arachne_seed_material_tile_v1
+    move = library.arachne_transition_material_groups_v1
 
-    def finish(result,backdrop,coverage,child,parent,opacity,generated):
-        count = len(result)
-        if (any(tile.shape!=(count,14) or tile.dtype!=np.float32 or not tile.flags.carray for tile in (result,backdrop))
-                or any(flags.shape!=(count,) or flags.dtype!=np.bool_ or not flags.flags.carray for flags in (child,parent))
-                or coverage.shape!=(count,) or coverage.dtype not in (np.float32,np.float64) or not coverage.flags.carray
-                or type(opacity) not in (int,float)):
-            return False
-        solve(result.ctypes.data,backdrop.ctypes.data,coverage.ctypes.data,child.ctypes.data,parent.ctypes.data,
-              count,opacity,coverage.itemsize==8,generated)
-        return True
+    class Mask(Structure):
+        _fields_ = [('values',c_void_p),('opacity',c_double),('wide',c_bool),('generated',c_bool)]
 
-    return finish
+    read_mask = CFUNCTYPE(c_bool,c_size_t,POINTER(Mask))
+    create.argtypes,create.restype = [],c_void_p
+    release.argtypes,release.restype = [c_void_p],None
+    seed.argtypes,seed.restype = [c_void_p,c_size_t,c_void_p],None
+    move.argtypes,move.restype = [c_void_p,c_void_p,c_size_t,c_void_p,c_void_p,c_size_t,read_mask],c_void_p
+
+    class Workspace:
+        def __init__(self):
+            self.handle = create()
+            finalize(self,release,self.handle)
+
+        @staticmethod
+        def seed(pixels,base):
+            seed(pixels.ctypes.data,len(pixels),base.ctypes.data)
+
+        def move(self,pixels,root,target,load_mask):
+            held = failure = None
+            count = len(pixels)
+
+            @read_mask
+            def load(group,output):
+                nonlocal held,failure
+                try:
+                    held,opacity,generated = load_mask(group)
+                    if (held.shape!=(count,) or held.dtype not in (np.float32,np.float64)
+                            or not held.flags.c_contiguous or not held.flags.aligned):
+                        raise ValueError('材质图层组的覆盖缓冲区格式无效')
+                    output[0] = Mask(held.ctypes.data,opacity,held.itemsize==8,generated)
+                    return True
+                except BaseException as error:
+                    failure = error
+                    return False
+
+            flags = move(self.handle,target.ctypes.data,len(target),pixels.ctypes.data,root.ctypes.data,count,load)
+            if failure is not None:
+                raise failure
+            if flags==root.ctypes.data:
+                return root
+            if flags is None:
+                raise ValueError('无法完成材质图层组切换')
+            storage = (c_ubyte*count).from_address(flags)
+            storage.owner = self
+            return np.ctypeslib.as_array(storage).view(np.bool_)
+
+    return Workspace
 
 
 @lru_cache(maxsize=1)
@@ -4442,7 +4481,7 @@ def require_native_paint():
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
-        transfer_rgb_kernel, adjustment_layer_kernel, material_atlas_kernel, material_mesh_kernel, material_stack_kernel, material_layer_mix_kernel, material_finish_group_kernel,
+        transfer_rgb_kernel, adjustment_layer_kernel, material_atlas_kernel, material_mesh_kernel, material_stack_kernel, material_layer_mix_kernel, material_group_workspace_kernel,
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,

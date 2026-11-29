@@ -49,37 +49,133 @@ fn finish_group<A: Copy>(
     }
 }
 
-/// Apply the group's mask and opacity and propagate its written-texel flags.
-///
-/// # Safety
-/// All buffers hold count entries in the declared format. Pixels and backdrop
-/// contain 14 f32 channels, and all mutable buffers are disjoint from the inputs
-/// and one another. Coverage uses f32 or f64 according to wide.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_material_finish_group_v1(
-    pixels: *mut [f32; WIDTH], backdrop: *const [f32; WIDTH], coverage: *const c_void,
-    child: *mut bool, parent: *mut bool, count: usize, opacity: f64, wide: bool, generated: bool,
-) {
-    let (pixels, backdrop, child, parent) = unsafe {
-        (from_raw_parts_mut(pixels, count), from_raw_parts(backdrop, count),
-         from_raw_parts_mut(child, count), from_raw_parts_mut(parent, count))
-    };
-    macro_rules! apply {
-        ($kind:ty) => {{
-            let coverage = unsafe { from_raw_parts(coverage.cast::<$kind>(), count) };
-            let opacity = opacity as $kind;
-            finish_group(pixels, backdrop, coverage, child, parent, generated, |pixel, backdrop, coverage| {
-                let amount = opacity * coverage;
-                for (channel, &back) in pixel.iter_mut().zip(backdrop) {
-                    // The original subtraction was done before promoting to the mask precision.
-                    let delta = (*channel - back) as $kind;
-                    *channel = (back as $kind + delta * amount) as f32;
-                }
-                amount > 0.0
-            });
-        }};
+#[repr(C)]
+pub struct GroupMask {
+    values: *const c_void,
+    opacity: f64,
+    wide: bool,
+    generated: bool,
+}
+
+impl GroupMask {
+    unsafe fn apply(
+        &self,
+        pixels: &mut [[f32; WIDTH]],
+        backdrop: &[[f32; WIDTH]],
+        child: &mut [bool],
+        parent: &mut [bool],
+    ) {
+        macro_rules! apply {
+            ($kind:ty) => {{
+                let coverage = unsafe { from_raw_parts(self.values.cast::<$kind>(), pixels.len()) };
+                let opacity = self.opacity as $kind;
+                finish_group(pixels, backdrop, coverage, child, parent, self.generated,
+                    |pixel, backdrop, coverage| {
+                        let amount = opacity * coverage;
+                        for (channel, &back) in pixel.iter_mut().zip(backdrop) {
+                            // Subtract before promoting to the mask's precision.
+                            let delta = (*channel - back) as $kind;
+                            *channel = (back as $kind + delta * amount) as f32;
+                        }
+                        amount > 0.0
+                    });
+            }};
+        }
+        if self.wide { apply!(f64) } else { apply!(f32) }
     }
-    if wide { apply!(f64) } else { apply!(f32) }
+}
+
+#[derive(Default)]
+struct Group {
+    layer: usize,
+    backdrop: Vec<[f32; WIDTH]>,
+    written: Vec<bool>,
+}
+
+#[derive(Default)]
+pub struct MaterialGroups {
+    depth: usize,
+    groups: Vec<Group>,
+}
+
+#[no_mangle]
+pub extern "C" fn arachne_create_material_groups_v1() -> *mut MaterialGroups {
+    Box::into_raw(Box::new(MaterialGroups::default()))
+}
+
+/// # Safety
+/// Only free a live handle returned by arachne_create_material_groups_v1.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_free_material_groups_v1(groups: *mut MaterialGroups) {
+    drop(unsafe { Box::from_raw(groups) });
+}
+
+/// Initialize the next 14-channel material tile.
+/// # Safety
+/// The output contains count writable pixels, disjoint from base.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_seed_material_tile_v1(
+    pixels: *mut MaybeUninit<[f32; WIDTH]>, count: usize, base: &[f32; WIDTH],
+) {
+    unsafe { from_raw_parts_mut(pixels, count) }.fill(MaybeUninit::new(*base));
+}
+
+type ReadGroupMask = unsafe extern "C" fn(usize, &mut GroupMask) -> bool;
+
+/// Close finished groups from the inside out, then open the incoming groups.
+/// The callback supplies each mask at close time, after the child anchors exist.
+/// The returned flags belong to the innermost group, or the root when ungrouped.
+/// # Safety
+/// Pixels and root_written are disjoint, initialized arrays with count entries.
+/// Target contains outer-to-inner group IDs. A successful callback provides an
+/// aligned, initialized coverage array of count entries, valid until the next
+/// callback. The written flags may be used until the next group transition.
+/// Do not reenter the same workspace from its callback.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_transition_material_groups_v1(
+    workspace: &mut MaterialGroups,
+    target: *const usize,
+    target_depth: usize,
+    pixels: *mut [f32; WIDTH],
+    root_written: *mut bool,
+    count: usize,
+    read_mask: ReadGroupMask,
+) -> *mut bool {
+    let (target, pixels, root) = unsafe {
+        (from_raw_parts(target, target_depth), from_raw_parts_mut(pixels, count),
+         from_raw_parts_mut(root_written, count))
+    };
+    let shared = workspace.groups[..workspace.depth].iter().zip(target)
+        .take_while(|(group, &layer)| group.layer == layer)
+        .count();
+    while workspace.depth > shared {
+        workspace.depth -= 1;
+        let (parents, rest) = workspace.groups.split_at_mut(workspace.depth);
+        let group = &mut rest[0];
+        let parent = parents.last_mut().map_or(&mut *root, |parent| parent.written.as_mut_slice());
+        let mut mask = GroupMask { values: std::ptr::null(), opacity: 0.0, wide: false, generated: false };
+        if !unsafe { read_mask(group.layer, &mut mask) } {
+            return std::ptr::null_mut();
+        }
+        unsafe { mask.apply(pixels, &group.backdrop, &mut group.written, parent) };
+    }
+    for &layer in &target[shared..] {
+        if workspace.depth == workspace.groups.len() {
+            workspace.groups.push(Group::default());
+        }
+        let group = &mut workspace.groups[workspace.depth];
+        group.layer = layer;
+        group.backdrop.clear();
+        group.backdrop.extend_from_slice(pixels);
+        group.written.clear();
+        group.written.resize(count, false);
+        workspace.depth += 1;
+    }
+    if workspace.depth == 0 {
+        root.as_mut_ptr()
+    } else {
+        workspace.groups[workspace.depth - 1].written.as_mut_ptr()
+    }
 }
 
 fn pack<const NORMALIZE_NORMALS: bool, const STRIDE: usize>(

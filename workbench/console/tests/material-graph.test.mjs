@@ -183,9 +183,9 @@ print('native')
 
 test('native PBR packing preserves byte boundaries and raw graph-input normals',t=>{
   const result=spawnSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
 import numpy as np
 from paint_channels import write_material_pixels
+from tests.material_kernel_reference import pack_material_reference
 from paint_kernel import material_pixels_kernel,srgb_quantization
 
 if material_pixels_kernel() is None:
@@ -207,8 +207,7 @@ output=np.empty((len(target)+2,14),dtype=np.uint8)
 for normalize in (False,True):
     output.fill(109)
     expected=np.empty_like(target,dtype=np.uint8)
-    with patch('paint_channels.material_pixels_kernel',return_value=None):
-        write_material_pixels(target,expected,normalize=normalize)
+    pack_material_reference(target,expected,normalize=normalize)
     write_material_pixels(target,output[1:-1],normalize=normalize)
     np.testing.assert_array_equal(output[1:-1],expected)
     np.testing.assert_array_equal(output[[0,-1]],np.full((2,14),109))

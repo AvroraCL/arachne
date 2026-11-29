@@ -91,7 +91,8 @@ test('legacy PBR graph parameters remain accepted and new scalar values stay bou
 });
 test('Python graph preserves encoded normals, decodes emissive sRGB, and composes all new stroke channels',()=>{
   const script=`import numpy as np
-from paint_channels import material_values,normalize_normals,enabled_base
+from paint_channels import material_values,enabled_base
+from tests.material_kernel_reference import normalize_normals
 b=dict(base=dict(height=.83,alpha=.2),baseChannels=dict(height=False,alpha=False));assert enabled_base(b)['height']==.5 and enabled_base(b)['alpha']==1 and b['base']['height']==.83
 from material_graph import MaterialGraph
 from image_color_spaces import decode

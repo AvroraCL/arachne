@@ -1,6 +1,6 @@
 """Eight-channel storage: encoded tangent normal, linear scalars, sRGB colors."""
 import numpy as np
-from image_color_spaces import decode, encode
+from image_color_spaces import decode
 from paint_kernel import material_pixels_kernel, material_texture_kernel
 
 CHANNELS = dict(color=slice(0,3), metallic=3, roughness=4, normal=slice(5,8),
@@ -36,27 +36,9 @@ def material_values(values, decode_color):
         result[part]=channel_value(name,values.get(name,DEFAULTS[name]),decode_color)
     return result
 
-def normalize_normals(result):
-    normal=result[:,5:8]*2-1
-    length=np.linalg.norm(normal,axis=1,keepdims=True)
-    normal=np.divide(normal,length,out=np.tile([0.,0.,1.],(len(result),1)),where=length>1e-8)
-    result[:,5:8]=normal*.5+.5
-
 def write_material_pixels(source, destination, *, normalize):
-    if (pack := material_pixels_kernel()) is not None and pack(source,destination,normalize):
-        return
-    working = source.copy()
-    stride = destination.shape[1]
-    if normalize and stride!=6:
-        normalize_normals(working)
-    for name in SRGB:
-        part = CHANNELS[name]
-        working[:,part] = encode(np.clip(working[:,part],0,1))
-    packed = np.rint(np.clip(working,0,1)*255)
-    if stride==14:
-        destination[:] = packed
-    else:
-        destination[:,:5] = packed[:,:5]
-        destination[:,5] = 0
-        if stride==15:
-            destination[:,6:] = packed[:,5:]
+    pack = material_pixels_kernel()
+    if pack is None:
+        raise ValueError('材质像素编码需要新版 Rust 内核，请重新构建工作台')
+    if not pack(source,destination,normalize):
+        raise ValueError('材质像素输出缓冲区格式无效')

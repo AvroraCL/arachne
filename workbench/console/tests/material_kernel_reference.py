@@ -3,8 +3,8 @@ import math
 from functools import lru_cache
 
 import numpy as np
-from image_color_spaces import decode
-from paint_channels import LINEAR_BYTES, RGB, SRGB, SRGB_BYTES
+from image_color_spaces import decode, encode
+from paint_channels import CHANNELS, LINEAR_BYTES, RGB, SRGB, SRGB_BYTES
 from paint_kernel import graph_samples_type, material_normal_uv_kernel, native_paint_library
 
 
@@ -484,3 +484,27 @@ def extend_uv_gutter_reference(owner, allowed, protected, conflict, shape, radiu
                 pixels[dest] = pixels[donor]
             outer.append(dest)
         frontier = np.concatenate(outer)
+
+
+def normalize_normals(result):
+    normal=result[:,5:8]*2-1
+    length=np.linalg.norm(normal,axis=1,keepdims=True)
+    normal=np.divide(normal,length,out=np.tile([0.,0.,1.],(len(result),1)),where=length>1e-8)
+    result[:,5:8]=normal*.5+.5
+
+def pack_material_reference(source, destination, *, normalize):
+    working = source.copy()
+    stride = destination.shape[1]
+    if normalize and stride!=6:
+        normalize_normals(working)
+    for name in SRGB:
+        part = CHANNELS[name]
+        working[:,part] = encode(np.clip(working[:,part],0,1))
+    packed = np.rint(np.clip(working,0,1)*255)
+    if stride==14:
+        destination[:] = packed
+    else:
+        destination[:,:5] = packed[:,:5]
+        destination[:,5] = 0
+        if stride==15:
+            destination[:,6:] = packed[:,5:]

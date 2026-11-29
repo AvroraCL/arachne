@@ -16,7 +16,7 @@ import numpy as np
 from paint_surface import Surface, registered_surface
 from paint_kernel import (
     decal_sample_kernel, material_atlas_kernel,
-    material_atlas_uvs_kernel, material_bake_output_kernel, material_document_sampler, material_finish_group_kernel, material_layer_uv_kernel,
+    material_atlas_uvs_kernel, material_bake_output_kernel, material_document_sampler, material_group_workspace_kernel, material_layer_uv_kernel,
     material_mask_stack_kernel,
     material_layer_mix_kernel, material_preview_kernel, material_stack_kernel,
 )
@@ -90,21 +90,6 @@ def at_range(ids, start, end):
     return slice(*np.searchsorted(ids,[start,end]))
 
 
-def finish_layer_groups(stack, keep, result, written, ids, u, v, anchor_tiles, start):
-    native = material_finish_group_kernel()
-    while len(stack) > keep:
-        (_, opacity, mask), backdrop, child_writes = stack.pop()
-        coverage = mask(ids, u, v, anchor_tiles, start)
-        parent_writes = stack[-1][2] if stack else written
-        if native is not None and native(result,backdrop,coverage,child_writes,parent_writes,opacity,mask.generated):
-            continue
-        amount = opacity * coverage
-        if mask.generated:
-            child_writes |= np.any(result != backdrop, axis=1)
-        result[:] = backdrop + (result - backdrop) * amount[:, None]
-        parent_writes |= child_writes & (amount > 0)
-
-
 preview_images = PreviewImages()
 
 
@@ -148,6 +133,7 @@ def composite_layers(cfg, step, material_images, live_stride):
     projection_normals = False
     has_generator = False
     folder_scopes = [()] * len(planned)
+    groups = {}
     inspected_folder = None
     def art(asset, kind):
         mode = 'RGBA' if kind=='decal' else 'RGB' if kind in RGB else 'L'
@@ -179,7 +165,8 @@ def composite_layers(cfg, step, material_images, live_stride):
             else:
                 amount = layer.get('opacity',1)
                 if amount != 1 or prepared.active:
-                    scopes += ((layer['id'], amount, prepared),)
+                    scopes += (index,)
+                    groups[index] = (amount,prepared)
             folder_scopes[index] = scopes
             continue
         inspection = action=='inspect'
@@ -222,10 +209,11 @@ def composite_layers(cfg, step, material_images, live_stride):
             if projected:
                 triplanar[layer['id']] = projected
                 projection_normals |= 'normal' in projected
-        layers.append((layer,image,mask,maps,opacity,projection,decal,strokes,scopes,input_only,anchors))
+        layers.append((layer,image,mask,maps,opacity,projection,decal,strokes,np.asarray(scopes,dtype=np.uintp),input_only,anchors))
     if triplanar:
         projection_data = projection_geometry(surface, source, projection_normals)
-    base = enabled_base(paint)
+    base = dict(color='#000000',metallic=0,roughness=.5) if inspect else enabled_base(paint)
+    base_values = base_material_values(base,color)
     graph = MaterialGraph(cfg.get('materialPlan') if not inspect else None,cfg['assets'],material_images)
     combined = np.empty((len(valid),live_stride or 14),dtype=np.uint8)
     if graph.plan and cfg.get('_captureGraphPaint'):
@@ -233,32 +221,33 @@ def composite_layers(cfg, step, material_images, live_stride):
     written = np.zeros(len(valid),dtype=bool)
     chunk = 32768 if graph.plan or fill_graphs or triplanar else 200000
     mix_layer = material_layer_mix_kernel()
-    if mix_layer is None:
+    workspace = material_group_workspace_kernel()
+    if mix_layer is None or workspace is None:
         raise RuntimeError('缺少材质图层合成的 Rust 内核，请重新构建工作台。')
+    groups_workspace = workspace()
+    working = np.empty((min(chunk,len(valid)),len(base_values)),np.float32)
+    root_scope = np.empty(0,np.uintp)
     for start in range(0,len(valid),chunk):
         end = min(start+chunk,len(valid))
-        base_values = base_material_values(dict(color='#000000',metallic=0,roughness=.5) if inspect else base,color)
-        result = np.tile(base_values,(end-start,1))
-        chunk_written = written[start:end]
-        stack = []
+        result = working[:end-start]
+        groups_workspace.seed(result,base_values)
+        chunk_written = layer_writes = written[start:end]
+        grouped = False
         scope_args = None
-        # Keep only the requested scalar channels for this tile. No full-size anchor images.
+        # Keep only the requested scalar channels for this tile.
         anchor_tiles = {}
 
+        def group_mask(index):
+            opacity,mask = groups[index]
+            return mask(*scope_args),opacity,mask.generated
+
         for layer,image,mask,maps,opacity,projection,decal,strokes,scopes,input_only,anchors in layers:
-            if not input_only and (stack or scopes):
+            if not input_only and (grouped or len(scopes)):
                 if scope_args is None:
                     ids = np.arange(start, end)
                     scope_args = (ids, *atlas_uv(ids,shape), anchor_tiles, start)
-                common = 0
-                for opened, required in zip(stack, scopes):
-                    if opened[0] is not required:
-                        break
-                    common += 1
-                finish_layer_groups(stack, common, result, chunk_written, *scope_args)
-                for scope in scopes[common:]:
-                    stack.append((scope, result.copy(), np.zeros(end-start, dtype=bool)))
-            layer_writes = stack[-1][2] if stack else chunk_written
+                layer_writes = groups_workspace.move(result,chunk_written,scopes,group_mask)
+                grouped = bool(len(scopes))
             projected = triplanar.get(layer['id'])
             if projection is not None:
                 projected_ids, projected_uv = projection
@@ -356,8 +345,8 @@ def composite_layers(cfg, step, material_images, live_stride):
                               strokes=strokes is not None,input_only=input_only,rotation=rotation,requested=requested)
             for channel,tile in tiles.items():
                 anchor_tiles[layer['id'],channel] = tile
-        if stack:
-            finish_layer_groups(stack, 0, result, chunk_written, *scope_args)
+        if grouped:
+            groups_workspace.move(result,chunk_written,root_scope,group_mask)
         if inspected_folder is not None:
             ids = np.arange(start, end)
             u,v = atlas_uv(ids,shape)
