@@ -77,12 +77,13 @@ fn verify_centers(target: &[Triangle], cache: &mut CacheReader) -> Result<()> {
 }
 
 pub struct MaterialMesh {
+    pub(crate) bundle: PathBuf,
     positions: Vec<Triangle>,
-    valid: Vec<u8>,
-    target: Vec<Triangle>,
-    normals: Vec<Point>,
-    objects: FaceIndices,
-    polygons: FaceIndices,
+    pub(crate) valid: Vec<u8>,
+    pub(crate) target: Vec<Triangle>,
+    pub(crate) normals: Vec<Point>,
+    pub(crate) objects: FaceIndices,
+    pub(crate) polygons: FaceIndices,
     protected: Vec<u8>,
     bounds: [Point; 2],
 }
@@ -152,6 +153,7 @@ impl MaterialMesh {
         objects.retain_valid(&valid);
         polygons.retain_valid(&valid);
         Ok(Self {
+            bundle: bundle.to_owned(),
             positions,
             valid,
             target,

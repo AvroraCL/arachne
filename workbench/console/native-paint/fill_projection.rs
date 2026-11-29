@@ -27,29 +27,7 @@ fn cross([x, y, z]: Vector, [a, b, c]: Vector) -> Vector {
     [y * c - z * b, z * a - x * c, x * b - y * a]
 }
 
-#[repr(C)]
-pub struct FillFaces {
-    triangles: *const Triangle,
-    normals: *const Vector,
-    shading: *const c_void,
-    uv: *const c_void,
-    valid: *const u8,
-    faces: usize,
-    cached_faces: usize,
-    wide_shading: bool,
-    wide_uv: bool,
-    selected_uv: bool,
-}
-
-#[repr(C)]
-pub struct FillFrames {
-    shading: *mut Output<Triangle>,
-    gradients: *mut Output<[Vector; 2]>,
-    tangents: *mut c_void,
-    handed: *mut Output<f32>,
-}
-
-fn gradients([a, b, c]: Triangle) -> ([Vector; 2], [Vector; 2], Vector) {
+pub(crate) fn gradients([a, b, c]: Triangle) -> ([Vector; 2], [Vector; 2], Vector) {
     let edges = [difference(b, a), difference(c, a)];
     let face = cross(edges[0], edges[1]);
     let area = dot(face, face);
@@ -60,7 +38,7 @@ fn gradients([a, b, c]: Triangle) -> ([Vector; 2], [Vector; 2], Vector) {
 
 macro_rules! tangent_frames {
     ($name:ident, $ty:ty) => {
-        fn $name(
+        pub(crate) fn $name(
             edges: [Vector; 2],
             face: Vector,
             normal: Vector,
@@ -95,63 +73,7 @@ macro_rules! tangent_frames {
 tangent_frames!(tangent_frame32, f32);
 tangent_frames!(tangent_frame64, f64);
 
-/// Build cropped shading normals, barycentric gradients and optional tangent frames.
-///
-/// # Safety
-/// Triangles, face normals and output frames are parallel arrays of faces rows.
-/// Cache flags and shading contain cached_faces rows. Input UVs, when provided,
-/// contain faces rows if already selected and cached_faces otherwise. The
-/// wide flags describe the element precision of shading and UVs. Tangent
-/// output uses the UV precision. All output buffers are disjoint from inputs.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_prepare_fill_faces_v1(
-    source: &FillFaces,
-    output: &FillFrames,
-) -> bool {
-    let valid = unsafe { from_raw_parts(source.valid, source.cached_faces) };
-    if valid.iter().filter(|&&used| used != 0).count() != source.faces {
-        return false;
-    }
-    let selected = valid
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &used)| (used != 0).then_some(i));
-    let triangles = unsafe { from_raw_parts(source.triangles, source.faces) };
-    let shading = unsafe { from_raw_parts_mut(output.shading, source.faces) };
-    let output_gradients = unsafe { from_raw_parts_mut(output.gradients, source.faces) };
-    let normals =
-        (!source.uv.is_null()).then(|| unsafe { from_raw_parts(source.normals, source.faces) });
-    let input_shading =
-        unsafe { Samples::borrow(source.shading, source.cached_faces * 9, source.wide_shading) };
-    let uv_pointer = |cached, face| if source.selected_uv { face } else { cached };
-    for (face, cached) in selected.enumerate() {
-        shading[face].write(std::array::from_fn(|corner| {
-            std::array::from_fn(|c| input_shading.at(cached * 9 + corner * 3 + c) as f32)
-        }));
-        let (grad, edges, normal) = gradients(triangles[face]);
-        output_gradients[face].write(grad);
-        if let Some(normals) = normals {
-            let uv = uv_pointer(cached, face);
-            // A legacy double-precision UV cache still produces double tangents,
-            // even though the registered face positions are single precision.
-            let handed = if source.wide_uv {
-                let uv = unsafe { *source.uv.cast::<FaceUv<f64>>().add(uv) };
-                let (value, handed) = tangent_frame64(edges, normal, normals[face], uv);
-                unsafe { (*output.tangents.cast::<Output<[f64; 3]>>().add(face)).write(value) };
-                handed
-            } else {
-                let uv = unsafe { *source.uv.cast::<FaceUv<f32>>().add(uv) };
-                let (value, handed) = tangent_frame32(edges, normal, normals[face], uv);
-                unsafe { (*output.tangents.cast::<Output<Vector>>().add(face)).write(value) };
-                handed
-            };
-            unsafe { (*output.handed.add(face)).write(handed) };
-        }
-    }
-    true
-}
-
-fn legacy_face_uv(
+pub(crate) fn legacy_face_uv(
     glb: &[u8],
     nodes: &[i32],
     polygons: &[i32],
@@ -199,54 +121,6 @@ fn legacy_face_uv(
         return Err("旧表面缓存与模型的原 UV 三角面不一致");
     }
     Ok(output)
-}
-
-/// Recover original per-corner UVs for a native GLB cache created before UVs
-/// were stored with the shading normals. Polygon offsets are per instance.
-///
-/// # Safety
-/// Path points to a NUL-terminated UTF-8 string. Nodes, polygons and UV output
-/// contain count records each. The writable buffers are disjoint from inputs.
-/// The caller zero-initializes the error buffer.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_legacy_fill_face_uv_v1(
-    path: *const std::ffi::c_char,
-    nodes: *const i32,
-    polygons: *const i32,
-    count: usize,
-    uv: *mut Output<FaceUv<f32>>,
-    error: *mut u8,
-    capacity: usize,
-) -> bool {
-    let (path, nodes, polygons) = unsafe {
-        (
-            std::ffi::CStr::from_ptr(path),
-            from_raw_parts(nodes, count),
-            from_raw_parts(polygons, count),
-        )
-    };
-    let result = path
-        .to_str()
-        .map_err(|err| err.to_string())
-        .and_then(|path| std::fs::read(path).map_err(|err| err.to_string()))
-        .and_then(|bytes| legacy_face_uv(&bytes, nodes, polygons).map_err(str::to_owned));
-    match result {
-        Ok(values) => {
-            for (out, value) in unsafe { from_raw_parts_mut(uv, count) }
-                .iter_mut()
-                .zip(values)
-            {
-                out.write(value);
-            }
-            true
-        }
-        Err(message) => {
-            let length = message.len().min(capacity.saturating_sub(1));
-            unsafe { from_raw_parts_mut(error, length) }
-                .copy_from_slice(&message.as_bytes()[..length]);
-            false
-        }
-    }
 }
 
 /// Gather the tile's points and interpolate its normal and original UV tangent.

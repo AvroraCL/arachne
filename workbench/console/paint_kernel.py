@@ -914,14 +914,14 @@ class _RegisteredBuffers:
         self.release(self.handle)
 
 
-def _registration_view(read,release,layout,request):
+def _registration_view(read,release,layout,request,*inputs):
     from ctypes import byref, create_string_buffer
     import json
     import numpy as np
 
     request = json.dumps(request).encode('utf-8')
     error,view = create_string_buffer(1024),layout()
-    handle = read(request,len(request),byref(view),error,len(error))
+    handle = read(*inputs,request,len(request),byref(view),error,len(error))
     if handle is None:
         raise ValueError('无法读取涂装表面：'+error.value.decode('utf-8','replace'))
     backing = _RegisteredBuffers(handle,release)
@@ -938,7 +938,7 @@ def _registration_view(read,release,layout,request):
         pixels.flags.writeable = False
         return pixels
 
-    return view,array
+    return backing,view,array
 
 
 @lru_cache(maxsize=1)
@@ -962,7 +962,7 @@ def material_atlas_kernel():
     read.argtypes,read.restype = [c_char_p,c_size_t,POINTER(AtlasView),c_void_p,c_size_t],c_void_p
 
     def load(cache,bundle,material,step,surface_only=False):
-        view,array = _registration_view(read,release,AtlasView,dict(
+        _,view,array = _registration_view(read,release,AtlasView,dict(
             cache=os.fspath(cache),bundle=os.fspath(bundle),material=material,step=step,surface_only=surface_only))
         shape = (view.side,view.side)
         count = view.side**2
@@ -995,16 +995,16 @@ def material_mesh_kernel():
             ('triangle_count',c_size_t),('target_count',c_size_t),('objects_wide',c_bool),('polygons_wide',c_bool)]
 
     read.argtypes,read.restype = [c_char_p,c_size_t,POINTER(MeshView),c_void_p,c_size_t],c_void_p
-    Mesh = namedtuple('Mesh','positions valid target normals objects polygons protected bounds')
+    Mesh = namedtuple('Mesh','positions valid target normals objects polygons protected bounds backing')
 
     def load(bundle,faces):
-        view,array = _registration_view(read,release,MeshView,dict(bundle=os.fspath(bundle),faces=os.fspath(faces)))
+        backing,view,array = _registration_view(read,release,MeshView,dict(bundle=os.fspath(bundle),faces=os.fspath(faces)))
         count, target = view.triangle_count, view.target_count
         return Mesh(array('positions',c_float,(count,3,3)),array('valid',c_ubyte,(count,)).view(np.bool_),
                     array('target',c_float,(target,3,3)),array('normals',c_float,(target,3)),
                     array('objects',c_int64 if view.objects_wide else c_int32,(target,)),
                     array('polygons',c_int64 if view.polygons_wide else c_int32,(target,)),
-                    array('protected',c_ubyte,(target,)).view(np.bool_),array('bounds',c_float,(2,3)))
+                    array('protected',c_ubyte,(target,)).view(np.bool_),array('bounds',c_float,(2,3)),backing)
 
     return load
 
@@ -2791,67 +2791,32 @@ def uv_gutter_kernel():
 
 
 @lru_cache(maxsize=1)
-def fill_face_frames_kernel():
-    from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_size_t, c_void_p, create_string_buffer
-    import numpy as np
+def registered_fill_frames_kernel():
+    from ctypes import POINTER, Structure, c_bool, c_char_p, c_double, c_float, c_size_t, c_void_p
 
     library = native_paint_library()
-    prepare = getattr(library,'arachne_prepare_fill_faces_v1',None)
-    restore_uv = getattr(library,'arachne_legacy_fill_face_uv_v1',None)
-    if prepare is None or restore_uv is None:
+    read = getattr(library,'arachne_load_registered_fill_frames_v1',None)
+    if read is None:
         return None
+    release = library.arachne_free_registered_fill_frames_v1
+    release.argtypes,release.restype = [c_void_p],None
 
-    class Faces(Structure):
-        _fields_ = [(name,c_void_p) for name in ('triangles','normals','shading','uv','valid')]+[
-            ('faces',c_size_t),('cached_faces',c_size_t),('wide_shading',c_bool),('wide_uv',c_bool),('selected_uv',c_bool)]
+    class FramesView(Structure):
+        _fields_ = [(name,c_void_p) for name in ('shading','gradients','tangents','handed')]+[
+            ('count',c_size_t),('wide_tangents',c_bool)]
 
-    class Frames(Structure):
-        _fields_ = [(name,c_void_p) for name in ('shading','gradients','tangents','handed')]
+    read.argtypes,read.restype = [c_void_p,c_char_p,c_size_t,POINTER(FramesView),c_void_p,c_size_t],c_void_p
 
-    prepare.argtypes,prepare.restype = [POINTER(Faces),POINTER(Frames)],c_bool
-    restore_uv.argtypes = [c_char_p,c_void_p,c_void_p,c_size_t,c_void_p,c_void_p,c_size_t]
-    restore_uv.restype = c_bool
+    def load(mesh,source,normals):
+        request = dict(normals=normals,format=source.get('format'),reviewSource=source.get('reviewSource'),
+                       preservedSurface=bool(source.get('preservedSurface')))
+        _,view,array = _registration_view(read,release,FramesView,request,mesh.backing.handle)
+        count = view.count
+        return (array('shading',c_float,(count,3,3)),array('gradients',c_float,(count,2,3)),
+                array('tangents',c_double if view.wide_tangents else c_float,(count,3)),
+                array('handed',c_float,(count,)))
 
-    def legacy_uv(path, objects, polygons):
-        if polygons.shape != objects.shape or objects.ndim != 1:
-            raise ValueError('旧表面缓存的原 UV 索引无效')
-        objects,polygons = (np.require(a,np.int32,('C','A')) for a in (objects,polygons))
-        result = np.empty((len(objects),3,2),np.float32)
-        error = create_string_buffer(512)
-        if not restore_uv(os.fsdecode(path).encode(),objects.ctypes.data,polygons.ctypes.data,len(objects),
-                          result.ctypes.data,error,len(error)):
-            raise ValueError(error.value.decode(errors='replace'))
-        return result
-
-    def build(surface,cached_shading,valid,uv=None,selected_uv=False):
-        count = len(surface.target_triangles)
-        if cached_shading.shape!=(len(valid),3,3) or valid.ndim!=1 or surface.target_triangles.shape!=(count,3,3):
-            raise ValueError('三平面投影的三角面或顶点法线格式无效')
-        triangles = np.require(surface.target_triangles,np.float32,('C','A'))
-        shading_type = np.float64 if cached_shading.itemsize==8 else np.float32
-        shading = np.require(cached_shading,shading_type,('C','A'))
-        valid = np.require(valid,np.bool_,('C','A'))
-        normals = tangents = handed = None
-        if uv is not None:
-            if uv.shape!=(count if selected_uv else len(valid),3,2) or surface.normals.shape!=(count,3):
-                raise ValueError('三平面投影的原 UV 或三角面法线格式无效')
-            uv_type = np.float64 if uv.itemsize==8 else np.float32
-            uv = np.require(uv,uv_type,('C','A'))
-            normals = np.require(surface.normals,np.float32,('C','A'))
-            tangents = np.empty((count,3),uv_type)
-            handed = np.empty(count,np.float32)
-        output_shading = np.empty_like(triangles)
-        gradients = np.empty((count,2,3),np.float32)
-        def pointer(array):
-            return None if array is None else array.ctypes.data
-        source = Faces(*(pointer(a) for a in (triangles,normals,shading,uv,valid)),count,len(valid),
-                       shading.itemsize==8,uv is not None and uv.itemsize==8,selected_uv)
-        output = Frames(*(pointer(a) for a in (output_shading,gradients,tangents,handed)))
-        if not prepare(byref(source),byref(output)):
-            raise ValueError('三平面投影的三角面与原 UV 登记不一致')
-        return output_shading,gradients,tangents,handed
-
-    return build,legacy_uv
+    return load
 
 
 @lru_cache(maxsize=1)
@@ -4482,7 +4447,7 @@ def require_native_paint():
         registration_topology_kernels, registration_guides_kernel, registration_view_kernel,
         registration_cache_writer, registration_cache_reader, registration_surface_kernel,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
-        fill_face_frames_kernel, fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
+        registered_fill_frames_kernel, fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel,
         uv_selection_raster_kernel, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,

@@ -1,35 +1,19 @@
 """Model-space fill projection. UV masks and document overlays are composed by the caller."""
-from pathlib import Path
-
 import numpy as np
 
 from model_glb import normalize
 from paint_channels import RGB
-from paint_kernel import fill_face_frames_kernel, fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel
+from paint_kernel import fill_geometry_kernel, fill_plane_kernel, registered_fill_frames_kernel, uv_gutter_kernel
 
 
 def projection_geometry(surface, source, normals_needed):
     cached = getattr(surface,'fill_projection_geometry',None)
     if cached is not None and (not normals_needed or cached[2] is not None):
         return cached
-    native = fill_face_frames_kernel()
-    if native is None:
+    load = registered_fill_frames_kernel()
+    if load is None:
         raise ValueError('三平面投影需要新版 Rust 内核，请重新构建工作台')
-    build, legacy_uv = native
-    with np.load(Path(source['bundle'])/'surfaces.npz') as data:
-        uv = None
-        selected = False
-        if normals_needed:
-            if 'uv' in data:
-                uv = data['uv']
-            else:
-                # Earlier native caches kept polygon IDs. Modeling replay does
-                # not change the original UVs associated with those IDs.
-                if source.get('format') != 'glb' or source.get('preservedSurface'):
-                    raise ValueError('此旧表面缓存缺少法线投影所需的 UV 切线数据，请以原生 GLB 重新登记模型')
-                uv = legacy_uv(source['reviewSource'],surface.objects,surface.polygons)
-                selected = True
-        surface.fill_projection_geometry = build(surface,data['shading_normals'],surface.triangle_valid,uv,selected)
+    surface.fill_projection_geometry = load(surface.mesh,source,normals_needed)
     return surface.fill_projection_geometry
 
 

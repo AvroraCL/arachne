@@ -183,8 +183,8 @@ class Surface:
     paint_batch_pixels = 0
 
     def __init__(self, mesh, xyz, owner, allowed, ids, live=False, *, edges_path, uv_shape):
+        self.mesh = mesh
         self.positions = mesh.positions
-        self.triangle_valid = mesh.valid
         self.low, self.high = mesh.bounds
         self.target_triangles = mesh.target
         self.normals = mesh.normals

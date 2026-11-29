@@ -410,6 +410,10 @@ impl CacheReader {
         Ok((header.dtype.to_bytes()[1], header.item_size, header.dimensions))
     }
 
+    pub(crate) fn has_array(&self, name: &str) -> bool {
+        self.0.index_for_name(&format!("{name}.npy")).is_some()
+    }
+
     pub(crate) fn uv_guide_cells(&mut self, atlas: usize, step: usize) -> CacheResult<Vec<u8>> {
         let side = atlas / step;
         let mut cells = vec![0; side * side];

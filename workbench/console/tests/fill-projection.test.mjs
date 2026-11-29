@@ -463,7 +463,7 @@ from types import SimpleNamespace
 import numpy as np
 from fill_projection import projection_geometry
 from model_glb import normalize
-from paint_kernel import fill_face_frames_kernel
+from paint_kernel import material_mesh_kernel
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -473,13 +473,13 @@ valid=(np.arange(rows)%3)!=1
 triangles=rng.normal(size=(rows,3,3)).astype(np.float32)
 triangles[0]=0
 triangles[2,2]=triangles[2,0]+np.float32(1e-18)
-surface=SimpleNamespace(target_triangles=triangles[valid],normals=rng.normal(size=(valid.sum(),3)).astype(np.float32),
-                        triangle_valid=valid)
-edges=surface.target_triangles[:,1:]-surface.target_triangles[:,:1]
+target=triangles[valid]
+normals=rng.normal(size=(rows,3)).astype(np.float32)
+edges=target[:,1:]-target[:,:1]
 face=np.cross(edges[:,0],edges[:,1])
 dual=face/np.maximum(np.sum(face*face,axis=1,keepdims=True),1e-30)
 expected_grad=np.stack((np.cross(edges[:,1],dual),np.cross(dual,edges[:,0])),axis=1)
-build,_=fill_face_frames_kernel()
+load=material_mesh_kernel()
 for shading_type,uv_type in product((np.float32,np.float64),repeat=2):
     shading=np.asfortranarray(rng.normal(size=(rows,3,3)).astype(shading_type))
     uv=rng.random((rows*2,3,2)).astype(uv_type)[::2]
@@ -490,27 +490,35 @@ for shading_type,uv_type in product((np.float32,np.float64),repeat=2):
     du,dv=(selected[:,1:]-selected[:,:1]).transpose(2,0,1)
     det=du[:,0]*dv[:,1]-du[:,1]*dv[:,0]
     expected_tangent=normalize((edges[:,0]*dv[:,1,None]-edges[:,1]*dv[:,0,None])*np.sign(det[:,None]))
-    expected_handed=np.where(np.sum(face*surface.normals,axis=1)*det<0,-1.,1.).astype(np.float32)
+    expected_handed=np.where(np.sum(face*normals[valid],axis=1)*det<0,-1.,1.).astype(np.float32)
     expected=(shading[valid].astype(np.float32),expected_grad,expected_tangent,expected_handed)
-    for source,select in ((uv,False),(selected,True)):
-        for actual,wanted in zip(build(surface,shading,valid,source,select),expected):
-            np.testing.assert_array_equal(actual,wanted)
-            assert actual.dtype==wanted.dtype
     with TemporaryDirectory() as folder:
-        np.savez(Path(folder)/'surfaces.npz',shading_normals=shading,uv=uv)
-        surface.fill_projection_geometry=None
+        root=Path(folder)
+        ids=np.arange(rows,dtype=np.int32)
+        geometry=dict(positions=triangles,polygon_normals=normals,uv_valid=valid,object_ids=ids,
+                      polygon_ids=ids,shading_normals=shading)
+        np.savez(root/'surfaces.npz',**geometry,uv=uv)
+        faces=root/'faces.npz'
+        np.savez(faces,centers=target.mean(axis=1),projection_excluded=np.zeros(len(target),bool))
+        surface=SimpleNamespace(mesh=load(root,faces))
         color=projection_geometry(surface,dict(bundle=folder),False)
         assert color[2:]==(None,None)
         normal=projection_geometry(surface,dict(bundle=folder),True)
         assert projection_geometry(surface,dict(bundle=folder),False) is normal
+        del surface
         for actual,wanted in zip(normal,expected):
             np.testing.assert_array_equal(actual,wanted)
-try:
-    build(surface,shading,np.zeros(rows,bool))
-except ValueError as error:
-    assert '原 UV' in str(error)
-else:
-    raise AssertionError('material face cache with wrong count was accepted')
+            assert actual.dtype==wanted.dtype and not actual.flags.writeable
+        np.savez(root/'surfaces.npz',**geometry,uv=uv[:-1])
+        surface=SimpleNamespace(mesh=load(root,faces))
+        color=projection_geometry(surface,dict(bundle=folder),False)
+        try:
+            projection_geometry(surface,dict(bundle=folder),True)
+        except ValueError as error:
+            assert '模型缓存数组 uv' in str(error),str(error)
+        else:
+            raise AssertionError('material face cache with wrong count was accepted')
+        assert projection_geometry(surface,dict(bundle=folder),False) is color
 `],{cwd:new URL('..',import.meta.url)});
 });
 
@@ -518,9 +526,11 @@ test('Rust recovers the original UVs of legacy GLB faces by node and primitive p
   execFileSync(pythonExecutable(),['-B','-X','utf8','-c',`
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import numpy as np
+from fill_projection import projection_geometry
 from model_glb import Model
-from paint_kernel import fill_face_frames_kernel
+from paint_kernel import material_mesh_kernel
 from tests.glb_fixtures import write_glb
 
 positions=np.array([[0,0,0],[1,0,0],[0,1,0],[1,1,0]],dtype='<f4')
@@ -543,18 +553,39 @@ scene=dict(asset=dict(version='2.0'),scene=0,scenes=[dict(nodes=[1,0])],
    accessors=[accessor(0,'VEC3',5126),accessor(1,'SCALAR',5123),
               accessor(2,'VEC2',5123,normalized=True),accessor(3,'VEC2',5126)])
 with TemporaryDirectory() as folder:
-    model=Path(folder)/'较早版本 · 双实例.glb'
+    root=Path(folder)
+    model=root/'较早版本 · 双实例.glb'
     write_glb(model,scene,payload)
-    _,restore=fill_face_frames_kernel()
     objects=np.array([0,1,0,1,1,0,0],np.int32)[::-1]
     polygons=np.array([3,2,0,0,3,2,3],np.int32)[::-1]
     order={}
     for part in Model(model).primitives:
         order.setdefault(part['node'],[]).extend(part['uv'][part['indices']])
-    expected=np.float32([order[node][poly]*[1,-1]+[0,1] for node,poly in zip(objects,polygons)])
-    np.testing.assert_array_equal(restore(model,objects,polygons),expected)
+    uv=np.float32([order[node][poly]*[1,-1]+[0,1] for node,poly in zip(objects,polygons)])
+    triangles=np.broadcast_to(positions[[0,1,2]],(len(objects),3,3))
+    normals=np.broadcast_to(np.float32([0,0,1]),(len(objects),3))
+    faces=root/'faces.npz'
+    np.savez(faces,centers=triangles.mean(axis=1),projection_excluded=np.zeros(len(objects),bool))
+    geometry=dict(positions=triangles,polygon_normals=normals,object_ids=objects,polygon_ids=polygons,
+                  uv_valid=np.ones(len(objects),bool),shading_normals=np.repeat(normals[:,None,:],3,axis=1))
+    load=material_mesh_kernel()
+    source=dict(format='glb',reviewSource=str(model))
+    np.savez(root/'surfaces.npz',**geometry,uv=uv)
+    expected=projection_geometry(SimpleNamespace(mesh=load(root,faces)),source,True)
+    np.savez(root/'surfaces.npz',**geometry)
+    surface=SimpleNamespace(mesh=load(root,faces))
+    assert projection_geometry(surface,source,False)[2:]==(None,None)
     try:
-        restore(model,objects,polygons+17)
+        projection_geometry(surface,dict(source,preservedSurface=True),True)
+    except ValueError as error:
+        assert '请以原生 GLB 重新登记模型' in str(error)
+    else:
+        raise AssertionError('unrelated replacement GLB was used for preserved geometry')
+    for actual,wanted in zip(projection_geometry(surface,source,True),expected):
+        np.testing.assert_array_equal(actual,wanted)
+    np.savez(root/'surfaces.npz',**dict(geometry,polygon_ids=polygons+17))
+    try:
+        projection_geometry(SimpleNamespace(mesh=load(root,faces)),source,True)
     except ValueError as error:
         assert '原 UV' in str(error)
     else:
