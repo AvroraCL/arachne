@@ -14,7 +14,8 @@ from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, pai
                           paint_face_pick_kernel, paint_region_kernel, paint_selection_sampling_kernel,
                           paint_transform_writeback_kernel, pixel_lower_bounds_kernel, pixel_union_kernel, projector_sample_kernels,
                           projector_visibility_kernel, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
-                          spatial_stamp_falloff_kernels, spatial_stamp_index_kernel, uv_selection_raster_kernel)
+                          spatial_stamp_falloff_kernels, spatial_stamp_index_kernel,
+                          uv_selection_coverage_kernels, uv_selection_raster_kernel)
 from PIL import Image, ImageFilter
 
 
@@ -435,7 +436,31 @@ class Surface:
         self.uv_feather_cache = key, softened
         return softened
 
+    def _selection_mask(self, rect, shape, ids=None):
+        if shape.get('feather'):
+            row0,row1,col0,col1 = self._selection_bounds(rect,shape)
+            width = self.uv_shape[1]
+            if ids is not None and (not len(ids) or ids.max()<row0*width or ids.min()>=row1*width):
+                return np.empty((0,0),dtype=np.uint8),(0,0,0,0),True
+            mask = self._feathered_selection(rect,shape)
+            return mask,(col0,col1,row0,row1),True
+        row0,row1,col0,col1 = self._uv_pixel_rect(rect)
+        window = col0,col1,row0,row1
+        if 'coverage' in shape:
+            return self._selection_bytes(rect,shape),window,True
+        if 'polygon' in shape or 'regions' in shape:
+            return self._selection_tile(rect,shape),window,False
+        return None,window,False
+
     def _selection_weights(self, ids, rect, shape):
+        native = uv_selection_coverage_kernels()
+        if native is not None:
+            height,width = self.uv_shape
+            raster_x,ox,oy = getattr(self,'uv_window',(width,0,0))
+            raster_y = raster_x if hasattr(self,'uv_window') else height
+            weights = native[0](ids,rect,(width,height,raster_x,raster_y,ox,oy),self._selection_mask(rect,shape,ids))
+            if weights is not None:
+                return weights
         if not shape.get('feather'):
             if 'coverage' in shape:
                 row0,row1,col0,col1 = self._uv_pixel_rect(rect)
@@ -457,23 +482,21 @@ class Surface:
 
     def _rect_stroke(self, stroke):
         height, width = self.uv_shape
-        rect = stroke['rect']
-        min_row,max_row,min_col,max_col = self._selection_bounds(rect, stroke)
+        selection = self._selection_mask(stroke['rect'],stroke)
+        native = uv_selection_coverage_kernels()
+        if native is not None:
+            result = native[1](width,height,self.allowed,selection,stroke['opacity'])
+            if result is not None:
+                return result
+        mask,(min_col,max_col,min_row,max_row),weighted = selection
         tile = self.allowed.reshape(height,width)[min_row:max_row,min_col:max_col]
-        soft = None
-        if stroke.get('feather'):
-            soft = self._feathered_selection(rect, stroke)
-            tile = tile & (soft > 0)
-        elif 'coverage' in stroke:
-            soft = self._selection_bytes(rect,stroke)
-            tile = tile & (soft > 0)
-        elif 'polygon' in stroke or 'regions' in stroke:
-            tile = tile & self._selection_tile(rect,stroke)
+        if mask is not None:
+            tile = tile & (mask>0)
         rows, cols = np.nonzero(tile)
         ids = ((rows+min_row)*width+cols+min_col).astype(np.int32)
         opacity = np.full(len(ids),stroke['opacity'],dtype=np.float32)
-        if soft is not None:
-            opacity *= soft[rows, cols] / 255
+        if weighted:
+            opacity *= mask[rows, cols] / 255
         return ids, opacity
 
     def _uv_stroke(self, stroke, key):
@@ -875,24 +898,6 @@ class Surface:
     def _subset_paint(ids, paint, keep):
         return ids[keep],{name:(alpha[keep],value[keep]) for name,(alpha,value) in paint.items()}
 
-    def _transform_selection(self, affected, transform, soft):
-        rect = transform['rect']
-        if transform.get('feather'):
-            row0,row1,col0,col1 = self._selection_bounds(rect,transform)
-            first,last = np.searchsorted(affected,[row0*self.uv_shape[1],row1*self.uv_shape[1]])
-            if first==last:
-                return np.empty((0,0),dtype=np.uint8),(0,0,0,0),True
-            mask = self._feathered_selection(rect,transform)
-        elif soft:
-            row0,row1,col0,col1 = self._uv_pixel_rect(rect)
-            mask = self._selection_bytes(rect,transform)
-        elif 'polygon' in transform or 'regions' in transform:
-            row0,row1,col0,col1 = self._uv_pixel_rect(rect)
-            mask = self._selection_tile(rect,transform)
-        else:
-            return None,(0,0,0,0),False
-        return mask,(col0,col1,row0,row1),soft
-
     def _transform_paint(self, affected, paint, transform):
         if not len(affected) or not paint:
             return affected,paint
@@ -913,7 +918,7 @@ class Surface:
         if native is not None:
             prepared = native((width,height,raster_x,raster_y,ox,oy),affected,None,paint,None,
                               transform=((cx,cy),(dx,dy),(sx,sy),c,s,bounds),allowed=self.allowed,
-                              linear=linear,selection=self._transform_selection(affected,transform,soft))
+                              linear=linear,selection=self._selection_mask(transform['rect'],transform,affected))
         if prepared is not None:
             selected,coverage,window,tile = prepared
             if selected is None:

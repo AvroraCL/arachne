@@ -1,6 +1,7 @@
 //! Sampling and inverse UV transforms of sparse, premultiplied paint.
 
 use crate::pixel_index::lower_bound;
+use crate::uv_selection::UvMask;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -238,10 +239,9 @@ pub unsafe extern "C" fn arachne_prepare_paint_transform_v1(
     linear: bool, selected: *mut MaybeUninit<u8>, coverage: *mut MaybeUninit<f32>,
     window: &mut [usize; 4],
 ) -> bool {
-    let [x0, x1, y0, y1] = *mask_window;
     let (ids, selected, mask, mut coverage) = unsafe {
         (from_raw_parts(ids, count), from_raw_parts_mut(selected, count),
-         (!mask.is_null()).then(|| from_raw_parts(mask, (x1 - x0) * (y1 - y0))),
+         UvMask::from_raw(mask, mask_window),
          (!coverage.is_null()).then(|| from_raw_parts_mut(coverage, count)))
     };
     let planes: Vec<_> = unsafe { from_raw_parts(alpha, plane_count) }.iter()
@@ -250,12 +250,8 @@ pub unsafe extern "C" fn arachne_prepare_paint_transform_v1(
     let [mut min_col, mut max_col, mut min_row, mut max_row] = [usize::MAX, 0, usize::MAX, 0];
     for (index, (&id, select)) in ids.iter().zip(selected).enumerate() {
         let (col, row) = (id as usize % frame.width, id as usize / frame.width);
-        let value = if let Some(mask) = mask {
-            if col >= x0 && col < x1 && row >= y0 && row < y1 {
-                mask[(row - y0) * (x1 - x0) + col - x0]
-            } else {
-                0
-            }
+        let value = if let Some(mask) = &mask {
+            mask.at(col, row)
         } else {
             let (u, v) = frame.uv(col, row);
             u8::from(u >= left && u < right && v >= low_v && v < high_v)

@@ -1794,6 +1794,63 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native UV coverage and fills preserve clipped masks and fractional opacity',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from image_documents import ImageSurface
+from paint_kernel import uv_selection_coverage_kernels
+
+if uv_selection_coverage_kernels() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(4327)
+flat=ImageSurface(83)
+flat.uv_shape=(57,83)
+for surface in (flat,ImageSurface(83,window=(1094,2371,83))):
+    h,w=surface.uv_shape
+    raster,ox,oy=getattr(surface,'uv_window',(w,0,0))
+    raster_h=raster if surface.window else h
+    def uv(x,y):
+        return [(ox+x)/raster,1-(oy+y)/raster_h]
+    def ring(left,top,right,bottom):
+        return [uv(left,top),uv(right,top),uv(right,bottom),uv(left,bottom)]
+    outer=ring(2.5,4.5,74.5,51.5)
+    bounds=[*outer[3],*outer[1]]
+    regions=[[outer,ring(13.5,15.5,45.5,39.5)],[ring(29.5,17.5,62.5,43.5)]]
+    bitmap=rng.integers(0,256,(h,w),dtype=np.uint8)
+    bitmap[::5]=0
+    surface.selection_image='coverage.png',bitmap[::-1]
+    surface.allowed=(rng.random(w*h*2)>.2)[::2]
+    allowed=surface.allowed
+    ids=np.arange(-w,w*(h+1),dtype=np.int32)
+    shuffled=ids.astype(np.int64)[rng.permutation(len(ids))][::2]
+    for shape in ({},dict(regions=regions),dict(regions=regions,feather=96),
+                  dict(coverage='coverage.png'),dict(coverage='coverage.png',feather=96)):
+        stroke=dict(**shape,rect=bounds,opacity=.731123)
+        for samples in (ids,shuffled,ids[:0],ids[:w]):
+            with patch('paint_surface.uv_selection_coverage_kernels',return_value=None):
+                expected=surface._selection_weights(samples,bounds,shape)
+            actual=surface._selection_weights(samples,bounds,shape)
+            assert actual.dtype==expected.dtype
+            np.testing.assert_array_equal(actual,expected)
+        for valid in (allowed,np.broadcast_to(True,(w*h,)),np.zeros(w*h,dtype=bool)):
+            surface.allowed=valid
+            with patch('paint_surface.uv_selection_coverage_kernels',return_value=None):
+                expected=surface._rect_stroke(stroke)
+            actual=surface._rect_stroke(stroke)
+            for current,reference in zip(actual,expected):
+                assert current.dtype==reference.dtype
+                np.testing.assert_array_equal(current,reference)
+            assert np.all(valid[actual[0]]) and np.all(actual[0][1:]>actual[0][:-1])
+            if valid is allowed and 'coverage' in shape:
+                assert np.any((actual[1]>0)&(actual[1]<stroke['opacity']))
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare UV coverage and fills');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native paint selection sampling matches soft coverage in cropped and non-square rasters',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch

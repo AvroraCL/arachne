@@ -1957,6 +1957,70 @@ def uv_selection_raster_kernel():
 
 
 @lru_cache(maxsize=1)
+def uv_selection_coverage_kernels():
+    from ctypes import POINTER, c_bool, c_double, c_float, c_size_t, c_void_p
+    import numpy as np
+
+    library = native_paint_library()
+    read = getattr(library,'arachne_lookup_uv_coverage_v1',None)
+    fill = getattr(library,'arachne_fill_uv_selection_v1',None)
+    if read is None or fill is None:
+        return None
+
+    Frame, Rect, Window = c_size_t*6, c_double*4, c_size_t*4
+    read.argtypes = [POINTER(Frame),POINTER(Rect),c_void_p,POINTER(Window),c_void_p,c_size_t,c_bool,c_bool,c_void_p]
+    read.restype = None
+    fill.argtypes = [c_size_t,c_size_t,POINTER(Window),c_void_p,c_void_p,c_bool,c_float,c_void_p,c_void_p,c_size_t]
+    fill.restype = c_size_t
+
+    def mask_data(mask,window,weighted):
+        if mask is None:
+            return None
+        x0,x1,y0,y1 = window
+        if mask.shape!=(y1-y0,x1-x0) or mask.dtype!=(np.uint8 if weighted else np.bool_):
+            return None
+        return np.require(mask,requirements=('C','A'))
+
+    def lookup(ids,rectangle,frame,selection):
+        if ids.ndim!=1 or ids.dtype not in (np.int32,np.int64) or min(frame[:4])<=0:
+            return None
+        mask,window,weighted = selection
+        data = mask_data(mask,window,weighted)
+        if mask is not None and data is None:
+            return None
+        ids = np.require(ids,requirements=('C','A'))
+        result = np.empty(len(ids),dtype=np.float32 if weighted else np.bool_)
+        read(Frame(*frame),Rect(*rectangle),data.ctypes.data if data is not None else None,Window(*window),
+             ids.ctypes.data,len(ids),ids.itemsize==8,weighted,result.ctypes.data)
+        return result
+
+    def selected_pixels(width,height,allowed,selection,opacity):
+        if width*height > np.iinfo(np.int32).max or allowed.dtype!=np.bool_ or allowed.shape!=(width*height,):
+            return None
+        mask,window,weighted = selection
+        x0,x1,y0,y1 = window
+        if not (0<=x0<=x1<=width and 0<=y0<=y1<=height):
+            return None
+        data = mask_data(mask,window,weighted)
+        if mask is not None and data is None:
+            return None
+        if allowed.strides==(0,) and allowed[0]:
+            allowed = None
+        else:
+            allowed = np.require(allowed,requirements=('C','A'))
+        args = (width,height,Window(*window),allowed.ctypes.data if allowed is not None else None,
+                data.ctypes.data if data is not None else None,weighted,opacity)
+        count = fill(*args,None,None,0)
+        ids = np.empty(count,dtype=np.int32)
+        values = np.empty(count,dtype=np.float32)
+        if count:
+            fill(*args,ids.ctypes.data,values.ctypes.data,count)
+        return ids,values
+
+    return lookup,selected_pixels
+
+
+@lru_cache(maxsize=1)
 def paint_selection_sampling_kernel():
     from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_void_p
     import numpy as np
@@ -2481,7 +2545,7 @@ def require_native_paint():
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel, material_stroke_samples_kernel,
-        uv_selection_raster_kernel, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
+        uv_selection_raster_kernel, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
         alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,
     )
