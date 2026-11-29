@@ -5,8 +5,8 @@
 - Three.js、three-gpu-pathtracer、three-mesh-bvh、xatlas-web、Playwright 和 polygon-clipping 按各自 npm 包附带的许可证分发。polygon-clipping 的浏览器构建保留内嵌依赖的版权声明。
 - 原生基础几何模板沿用 Three.js 0.180.0 的网格布局。相关 MIT 许可见下文。
 - Source Han Sans SC、Sarasa UI SC 和 IBM Plex Mono 遵循 SIL Open Font License 1.1，版权声明随字体保留。
-- Mac 构建保留 Node.js、Python、NumPy、Pillow、fontTools 和 Chromium 随附的许可证与声明。
-- Windows 桌面构建保留 Electron、Chromium、Python、NumPy、Pillow、fontTools 和内置 Blender 的许可。Blender 5.2.3 对应的源代码由 Blender 基金会提供。[源码归档](https://download.blender.org/source/blender-5.2.3.tar.xz)
+- Mac 构建保留 Node.js、Python、NumPy、Pillow 和 Chromium 随附的许可证与声明。
+- Windows 桌面构建保留 Electron、Chromium、Python、NumPy、Pillow 和内置 Blender 的许可。Blender 5.2.3 对应的源代码由 Blender 基金会提供。[源码归档](https://download.blender.org/source/blender-5.2.3.tar.xz)
 - macOS 和从源码运行的浏览器工作台使用本机安装的 Blender。
 
 绘制原生库和浏览器的图层拖动 WebAssembly 使用 Rust 运行库。[Rust 的 Apache-2.0 和 MIT 许可文本](workbench/console/release-support/licenses/)也随桌面包放在 `Resources/licenses`（macOS）或 `resources/licenses`（Windows）。
@@ -14,6 +14,8 @@
 绘制区 PNG 编码和选区灰度 PNG 读取使用 Rust 的 `png` 和 `zlib-rs` 实现。二维 OpenEXR 导出使用 `zlib-rs` 压缩扫描线。模型登记的 NPZ 缓存和工程 ZIP 读写使用 Rust 的 `zip` 与 `zlib-rs`，工程归档和恢复的 SHA-256 由 RustCrypto `sha2` 计算，GLB 场景解析使用 Serde 和 `serde_json`。[依赖版权与许可](workbench/console/release-support/licenses/Rust-PNG-LICENSES.txt)随两种桌面包分发。
 
 OBJ 与 MTL 导入使用 `encoding_rs` 读取 GB18030 文本。文件名匹配使用 `unicode-normalization` 和 `caseless`，相关版权及 Unicode 数据许可也随桌面包分发。
+
+工程字体使用 Rust 的 `ttf-parser` 检查 Unicode 字形覆盖。[版权与许可](workbench/console/release-support/licenses/Rust-PNG-LICENSES.txt)随两种桌面包分发。
 
 绘制区和材质工作流的原生 ICC 转换使用静态链接的 Little CMS，由 Rust 的 `lcms2` 绑定调用。[版权与许可](workbench/console/release-support/licenses/Rust-ICC-LICENSES.txt)随两种桌面包分发。
 

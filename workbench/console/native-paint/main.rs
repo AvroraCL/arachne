@@ -43,6 +43,7 @@ fn main() -> ExitCode {
         }
         [command, path] if command == "asset-thumbnail" => arachne_paint::asset_thumbnail(Path::new(path))
             .and_then(|png| io::stdout().lock().write_all(&png).map_err(Into::into)),
+        [command, path] if command == "font-metadata" => arachne_paint::write_font_metadata(Path::new(path), io::stdout().lock()),
         [command, config] if command == "glb-maps" => arachne_paint::extract_glb_texture_maps(Path::new(config))
             .and_then(|names| serde_json::to_writer(io::stdout().lock(), &names).map_err(Into::into)),
         [command, config, flags @ ..] if command == "glb-register"
@@ -99,7 +100,7 @@ fn main() -> ExitCode {
         _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project CONFIG、unpack-project ZIP OUTPUT、",
             "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、",
             "demo-glb GLB、primitive-glb KIND NAME、glb-register CONFIG、install-legacy-glb CONFIG、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
-            "material-images|document-photo CONFIG、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 或 hold-service-lock PATH").into()),
+            "material-images|document-photo CONFIG、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 或 hold-service-lock PATH").into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

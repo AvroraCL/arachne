@@ -48,7 +48,7 @@ try{
   const inputs=await stageReleaseDemo(workspace,path.join(consoleOut,paintToolsName()));
 
   console.log('Bundling Node, Python and the local render browser');
-  const py=JSON.parse(run(python,['-c','import sys,numpy,PIL,fontTools,json; print(json.dumps({"prefix":sys.base_prefix,"version":sys.version.split()[0],"packages":[numpy.__path__[0],PIL.__path__[0],fontTools.__path__[0]]}))']));
+  const py=JSON.parse(run(python,['-c','import sys,numpy,PIL,json; print(json.dumps({"prefix":sys.base_prefix,"version":sys.version.split()[0],"packages":[numpy.__path__[0],PIL.__path__[0]]}))']));
   const pyOut=path.join(resources,'runtime/python');
   await copy(await fs.realpath(process.execPath),path.join(resources,'runtime/node/bin/node'));
   await copy(path.join(py.prefix,'bin/python3.12'),path.join(pyOut,'bin/python3.12'));
@@ -62,7 +62,7 @@ try{
   const pyEnv={...process.env,PYTHONHOME:pyOut,PYTHONNOUSERSITE:'1',PYTHONDONTWRITEBYTECODE:'1'};delete pyEnv.PYTHONPATH;delete pyEnv.VIRTUAL_ENV;
   delete pyEnv.ARACHNE_PAINT_KERNEL;
   run(path.join(pyOut,'bin/python3.12'),['-c',
-    'import numpy,PIL,fontTools,ssl;from paint_kernel import require_native_paint;require_native_paint();print("Embedded Python and Rust drawing kernel imports passed")'],
+    'import numpy,PIL,ssl;from paint_kernel import require_native_paint;require_native_paint();print("Embedded Python and Rust drawing kernel imports passed")'],
     {env:pyEnv,cwd:consoleOut});
   const browsers=process.env.PLAYWRIGHT_BROWSERS_PATH;
   let browser=process.env.ARACHNE_PACKAGE_BROWSER;
@@ -71,7 +71,7 @@ try{
   await tree(browser,path.join(resources,'runtime/browser'));
   await copy(path.join(root,'release-support/licenses/Node-LICENSE.txt'),path.join(licenses,'Node-LICENSE.txt'));
   await copy(path.join(py.prefix,'lib/python3.12/LICENSE.txt'),path.join(licenses,'Python-LICENSE.txt'));
-  await fs.writeFile(path.join(licenses,'README.txt'),'Bundled component notices remain beside their components:\nNode: Node-LICENSE.txt\nPython: Python-LICENSE.txt\nNumPy, Pillow, fontTools: runtime/python/lib/python3.12/site-packages/*dist-info/\nChromium: runtime/browser/LICENSE.headless_shell\nJavaScript dependencies: workspace/workbench/console/node_modules/*/LICENSE*\nInterface fonts: workspace/workbench/console/public/fonts/\nBlender is installed separately and is not redistributed.\n');
+  await fs.writeFile(path.join(licenses,'README.txt'),'Bundled component notices remain beside their components:\nNode: Node-LICENSE.txt\nPython: Python-LICENSE.txt\nNumPy, Pillow: runtime/python/lib/python3.12/site-packages/*dist-info/\nChromium: runtime/browser/LICENSE.headless_shell\nJavaScript dependencies: workspace/workbench/console/node_modules/*/LICENSE*\nInterface fonts: workspace/workbench/console/public/fonts/\nBlender is installed separately and is not redistributed.\n');
 
   console.log('Building the native Mac launcher and application icon');
   await fs.mkdir(path.join(contents,'MacOS'),{recursive:true});

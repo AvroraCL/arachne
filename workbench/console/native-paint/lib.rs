@@ -175,6 +175,8 @@ mod mesh_bake;
 pub use mesh_bake::{bake_mesh_maps, bake_mesh_normal};
 mod mesh_pick;
 mod fill_projection;
+mod font_metadata;
+pub use font_metadata::write_font_metadata;
 mod glb_binary;
 mod demo_glb;
 pub use demo_glb::write_demo_glb;

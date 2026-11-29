@@ -27,6 +27,41 @@ def native_paint_library():
 
 
 @lru_cache(maxsize=1)
+def font_layout_kernel():
+    from ctypes import POINTER, byref, c_bool, c_char_p, c_double, c_size_t, c_uint8, c_uint32
+
+    library = native_paint_library()
+    read = getattr(library,'arachne_font_layout_v1',None)
+    if read is None:
+        return None
+    release = library.arachne_free_font_axes_v1
+    axes_pointer = POINTER(c_double)
+    read.argtypes = [c_char_p,POINTER(c_uint32),c_size_t,POINTER(c_uint8),c_double,
+                     POINTER(axes_pointer),POINTER(c_size_t)]
+    read.restype = c_bool
+    release.argtypes = [axes_pointer,c_size_t]
+    release.restype = None
+
+    def layout(path,text,weight):
+        codes = sorted(set(map(ord,text)))
+        length = len(codes)
+        coverage = (c_uint8*length)()
+        axes, count = axes_pointer(), c_size_t()
+        if not read(str(path).encode('utf8'),(c_uint32*length)(*codes),length,coverage,weight,byref(axes),byref(count)):
+            raise ValueError('无法读取所选字体的字符映射或可变轴')
+        if axes:
+            try:
+                values = list(axes[:count.value])
+            finally:
+                release(axes,count.value)
+        else:
+            values = []
+        return {code for code,present in zip(codes,coverage) if present}, values
+
+    return layout
+
+
+@lru_cache(maxsize=1)
 def glb_binary_kernels():
     from ctypes import (POINTER, Structure, byref, c_bool, c_char_p,
                         c_size_t, c_uint8, c_uint32, c_void_p, create_string_buffer)
@@ -4340,7 +4375,7 @@ def flat_rectangle_kernel():
 def require_native_paint():
     """Verify the bundled library before an installer is published."""
     kernels = (
-        glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_mesh_export_kernel, glb_transform_kernel,
+        glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_mesh_export_kernel, glb_transform_kernel, font_layout_kernel,
         inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,

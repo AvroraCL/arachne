@@ -7,36 +7,8 @@ import unicodedata
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageFont
-from fontTools.ttLib import TTFont
 import numpy as np
-from paint_kernel import byte_mask_blur_kernel
-
-
-def inspect_font(file):
-    with TTFont(file, lazy=True) as font:
-        names = font['name']
-        family = names.getBestFamilyName()
-        style = names.getBestSubFamilyName()
-        if not family or not style:
-            raise ValueError('字体缺少家族或字形名称')
-        weight = font['OS/2'].usWeightClass
-        axis = next((axis for axis in font['fvar'].axes if axis.axisTag == 'wght'), None) if 'fvar' in font else None
-        weights = {weight: style}
-        if axis is not None:
-            weight = round(axis.defaultValue)
-            weights = {weight: style}
-            for instance in font['fvar'].instances:
-                if any(instance.coordinates[a.axisTag] != a.defaultValue for a in font['fvar'].axes if a != axis):
-                    continue
-                label = names.getDebugName(instance.subfamilyNameID)
-                if label:
-                    weights[round(instance.coordinates['wght'])] = label
-            if len(weights) == 1:
-                for number in (round(axis.minValue), round(axis.maxValue)):
-                    weights.setdefault(number, str(number))
-        return {'family': family, 'style': style, 'weight': weight,
-                'italic': bool(font['OS/2'].fsSelection & 1 or font['post'].italicAngle),
-                'weights': [[number, label] for number, label in sorted(weights.items())]}
+from paint_kernel import byte_mask_blur_kernel, font_layout_kernel
 
 
 def render_legacy_text(style, font_path, output):
@@ -83,11 +55,12 @@ def text_layout(style, fallback_path, primary_path):
         primary, supported = fallback, None
     else:
         primary = ImageFont.truetype(str(primary_path), size)
-        with TTFont(primary_path, lazy=True) as source:
-            supported = source.getBestCmap() or {}
-            if 'fvar' in source:
-                primary.set_variation_by_axes([style['weight'] if axis.axisTag == 'wght' else axis.defaultValue
-                                               for axis in source['fvar'].axes])
+        layout = font_layout_kernel()
+        if layout is None:
+            raise ValueError('读取工程字体需要重新构建 Rust 内核或更新桌面版')
+        supported, axes = layout(primary_path, style['content'], style['weight'])
+        if axes:
+            primary.set_variation_by_axes(axes)
 
     private_font = primary_path.name.startswith('font-')
     if private_font:
@@ -249,13 +222,6 @@ def render_text(style, fallback_path, output, primary_path=None):
 
 
 if __name__=='__main__':
-    if sys.argv[1] == '--inspect':
-        try:
-            print(json.dumps(inspect_font(Path(sys.argv[2]))))
-        except (OSError, KeyError, ValueError) as error:
-            print(str(error), file=sys.stderr)
-            sys.exit(1)
-        sys.exit(0)
     try:
         style = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
         origin = render_text(style, Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]) if len(sys.argv)>4 else None)

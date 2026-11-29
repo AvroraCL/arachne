@@ -1554,8 +1554,8 @@ export async function importPaintFont(doc,request){
     await fsp.writeFile(temporary,bytes);
     let metadata;
     try{
-      const {stdout}=await renderTextFile(process.env.ARACHNE_PYTHON||'python',
-        ['-X','utf8',path.join(ROOT,'paint_text.py'),'--inspect',temporary],{windowsHide:true,timeout:10_000,maxBuffer:256*1024});
+      const {stdout}=await renderTextFile(paintToolsExecutable(),
+        ['font-metadata',temporary],{windowsHide:true,timeout:10_000,maxBuffer:256*1024});
       metadata=JSON.parse(stdout);
     }catch(error){
       if(error.code==='ENOENT')throw error;

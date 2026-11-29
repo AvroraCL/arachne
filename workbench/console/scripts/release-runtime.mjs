@@ -84,7 +84,7 @@ export async function startRelease({signal}={}){
   if(await exists(browser))env.ARACHNE_BROWSER=browser;
   if(!windows)env.PYTHONHOME=path.dirname(path.dirname(python));
   execFileSync(python,['-B','-X','utf8','-c',
-    'import numpy,PIL,fontTools;from paint_kernel import inverse_grid_kernel,brush_coverage_kernel;inverse_grid_kernel();brush_coverage_kernel()'],
+    'import numpy,PIL;from paint_kernel import inverse_grid_kernel,brush_coverage_kernel;inverse_grid_kernel();brush_coverage_kernel()'],
     {cwd:consoleRoot,env,stdio:'pipe',windowsHide:true,timeout:15000});
   const seed=path.join(consoleRoot,'seed');
   let seedId;
