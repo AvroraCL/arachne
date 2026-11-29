@@ -21,7 +21,7 @@ from paint_text import shadow_mask, gradient_axes
 from paint_kernel import (affine_mask_kernel, affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
                           byte_mask_blur_kernel, color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel,
                           document_encoding_kernel, edge_color_kernel, edge_inspection_kernel, flat_rectangle_kernel,
-                          gray_png_kernels, guided_edge_kernel, image_gradient_kernels, image_warp_tiles_kernel,
+                          document_png_kernels, guided_edge_kernel, image_gradient_kernels, image_warp_tiles_kernel,
                           inverse_grid_kernel, rgba_decoding_kernel,
                           path_selection_kernel, selection_mask_kernels, selection_morphology_kernel,
                           sparse_mask_kernels, spatial_composite_kernel,
@@ -103,7 +103,7 @@ class ImageSurface(Surface):
         if self.selection_image is None or self.selection_image[0]!=source:
             file = self.assets[source]
             size = self.uv_shape[0]
-            native = gray_png_kernels()
+            native = document_png_kernels()
             if native is not None:
                 if self.window:
                     x,y,side = self.window
@@ -2171,13 +2171,12 @@ def image_edge_view(document,assets,size,options):
 
 
 def png_bytes(pixels, color_space=None, output_space=None):
-    if pixels.ndim==2 and pixels.dtype==np.uint8 and color_space is None and output_space is None:
-        if (native := gray_png_kernels()) is not None:
-            return native[0](pixels)
-    image = Image.fromarray(pixels)
     if output_space and output_space!=color_space:
-        image = convert_image(image,profile_bytes(color_space),profile_bytes(output_space))
+        pixels = np.asarray(convert_image(Image.fromarray(pixels),profile_bytes(color_space),profile_bytes(output_space)))
         color_space = output_space
+    if pixels.dtype==np.uint8 and (native := document_png_kernels()) is not None:
+        return native[0](pixels,color_space)
+    image = Image.fromarray(pixels)
     if color_space in GRAY_SPACES:
         image = Image.merge('LA',(image.getchannel('R'),image.getchannel('A')))
     metadata = PngImagePlugin.PngInfo()

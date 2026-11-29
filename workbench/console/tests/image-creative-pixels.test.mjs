@@ -2906,6 +2906,42 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native document PNG retains straight alpha, scanline order and export color metadata',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from io import BytesIO
+from unittest.mock import patch
+import numpy as np
+from PIL import Image
+from image_documents import png_bytes
+from paint_kernel import document_png_kernels
+
+if document_png_kernels() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+rng=np.random.default_rng(941)
+raw=rng.integers(0,256,(37,118,4),dtype=np.uint8)
+raw[0,:,3]=0
+raw[-1,:,3]=255
+for pixels in (raw,raw[::-1,11:95],raw[::3,::-2]):
+    for working,export in ((None,None),('srgb',None),('linear',None),('display-p3',None),
+                           ('gray-linear',None),('srgb','display-p3'),('display-p3','gray-g22')):
+        actual=png_bytes(pixels,working,export)
+        with patch('image_documents.document_png_kernels',return_value=None):
+            expected=png_bytes(pixels,working,export)
+        with Image.open(BytesIO(actual)) as new, Image.open(BytesIO(expected)) as previous:
+            assert new.info==previous.info and new.mode==previous.mode
+            np.testing.assert_array_equal(np.asarray(new),np.asarray(previous))
+            np.testing.assert_array_equal(np.asarray(new)[:,:,-1],pixels[:,:,3])
+for pixels in (raw[:,:,1],raw[:,:,:2],raw[:,:,:3]):
+    with Image.open(BytesIO(png_bytes(pixels))) as saved:
+        np.testing.assert_array_equal(np.asarray(saved),pixels)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare document PNGs');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native gray PNG preserves full, cropped and resized coverage from legacy projects',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from io import BytesIO
@@ -2915,9 +2951,9 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 from image_documents import ImageSurface, png_bytes
-from paint_kernel import gray_png_kernels
+from paint_kernel import document_png_kernels
 
-native=gray_png_kernels()
+native=document_png_kernels()
 if native is None:
     print('unbuilt')
     raise SystemExit(0)
@@ -2929,7 +2965,7 @@ raw[29:621,13:942]=np.random.default_rng(281).integers(0,256,(592,929),dtype=np.
 raw[-2:,-9:]=127
 with TemporaryDirectory() as folder:
     file=Path(folder)/'覆盖图.png'
-    with patch('image_documents.gray_png_kernels',return_value=None):
+    with patch('image_documents.document_png_kernels',return_value=None):
         legacy=png_bytes(raw)
     current=png_bytes(raw)
     with Image.open(BytesIO(current)) as decoded:
@@ -2945,7 +2981,7 @@ with TemporaryDirectory() as folder:
             np.testing.assert_array_equal(actual,expected)
         cover={'rect':(.01,.019,.83,.85),'coverage':'cover'}
         surface=ImageSurface(513,{'cover':file})
-        with patch('image_documents.gray_png_kernels',return_value=None):
+        with patch('image_documents.document_png_kernels',return_value=None):
             expected=ImageSurface(513,{'cover':file})._selection_bytes(cover['rect'],cover)
         np.testing.assert_array_equal(surface._selection_bytes(cover['rect'],cover),expected)
     file.write_bytes(current[:-15])

@@ -120,7 +120,7 @@ from PIL import Image
 from image_documents import image_edge_view
 
 rect,coverage,preview=sys.argv[1:]
-with patch('image_documents.gray_png_kernels',return_value=None):
+with patch('image_documents.document_png_kernels',return_value=None):
     expected=image_edge_view({}, {'mask':coverage},1024,
         {'view':'mask','selection':{'rect':json.loads(rect),'coverage':'mask'}})
 actual=np.asarray(Image.open(preview))

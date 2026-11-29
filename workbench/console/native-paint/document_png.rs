@@ -1,39 +1,79 @@
-//! Read and write unprofiled, eight-bit coverage PNGs.
+//! Write drawing PNGs and decode eight-bit selection coverage.
 
 use crate::byte_box::BoxFilter;
-use png::{BitDepth, ColorType, Decoder, DeflateCompression, Encoder, Filter};
+use png::{BitDepth, ColorType, Decoder, DeflateCompression, Encoder, Filter, Info, ScaledFloat, SrgbRenderingIntent};
+use std::borrow::Cow;
 use std::io::{Cursor, Error, ErrorKind, Write};
 use std::ptr::{null_mut, slice_from_raw_parts_mut};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
-fn encode(pixels: &[u8], width: u32, height: u32) -> Result<Vec<u8>, png::EncodingError> {
+fn encode<'pixels>(
+    info: Info<'_>,
+    gray_from_rgba: bool,
+    read_row: impl Fn(usize) -> &'pixels [u8],
+) -> Result<Vec<u8>, png::EncodingError> {
+    let (width, height, color) = (info.width, info.height, info.color_type);
     let mut bytes = Vec::new();
-    let mut encoder = Encoder::new(&mut bytes, width, height);
-    encoder.set_color(ColorType::Grayscale);
-    encoder.set_depth(BitDepth::Eight);
-    encoder.set_filter(Filter::Up);
+    let mut encoder = Encoder::with_info(&mut bytes, info)?;
+    encoder.set_filter(if color == ColorType::Grayscale { Filter::Up } else { Filter::Adaptive });
     encoder.set_deflate_compression(DeflateCompression::Level(3));
     let mut png = encoder.write_header()?;
     let mut stream = png.stream_writer()?;
-    stream.write_all(pixels)?;
+    let mut graya = if gray_from_rgba { vec![0; 2 * width as usize] } else { Vec::new() };
+    for y in 0..height as usize {
+        let row = read_row(y);
+        if gray_from_rgba {
+            for (target, pixel) in graya.chunks_exact_mut(2).zip(row.chunks_exact(4)) {
+                target.copy_from_slice(&[pixel[0], pixel[3]]);
+            }
+            stream.write_all(&graya)?;
+        } else {
+            stream.write_all(row)?;
+        }
+    }
     stream.finish()?;
     png.finish()?;
     Ok(bytes)
 }
 
 /// # Safety
-/// Pixels has width * height bytes and length is writable. Release a
-/// successful result with arachne_free_gray_png_v1 and the returned length.
+/// Pixels points to height readable rows with the given signed byte stride.
+/// Each row has width * channels bytes (four channels when format is 5,
+/// which takes gray and alpha from an RGBA input). A positive profile length
+/// means profile points to those readable ICC bytes. Length is writable.
+/// Release a successful result with arachne_free_document_png_v1.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_encode_gray_png_v1(
+pub unsafe extern "C" fn arachne_encode_document_png_v1(
     pixels: *const u8,
+    stride: isize,
     width: u32,
     height: u32,
+    format: u8,
+    tag: u8,
+    profile: *const u8,
+    profile_length: usize,
     length: &mut usize,
 ) -> *mut u8 {
     *length = 0;
-    let pixels = unsafe { from_raw_parts(pixels, width as usize * height as usize) };
-    let Ok(bytes) = encode(pixels, width, height) else {
+    let (color, channels) = match format {
+        1 => (ColorType::Grayscale, 1),
+        2 => (ColorType::GrayscaleAlpha, 2),
+        3 => (ColorType::Rgb, 3),
+        4 => (ColorType::Rgba, 4),
+        5 => (ColorType::GrayscaleAlpha, 4),
+        _ => return null_mut(),
+    };
+    let mut info = Info::with_size(width, height);
+    info.color_type = color;
+    info.bit_depth = BitDepth::Eight;
+    info.srgb = (tag == 1).then_some(SrgbRenderingIntent::Perceptual);
+    info.source_gamma = (tag == 2).then_some(ScaledFloat::from_scaled(100_000));
+    if profile_length != 0 {
+        info.icc_profile = Some(Cow::Borrowed(unsafe { from_raw_parts(profile, profile_length) }));
+    }
+    let Ok(bytes) = encode(info, format == 5, |y| {
+        unsafe { from_raw_parts(pixels.offset(y as isize * stride), width as usize * channels) }
+    }) else {
         return null_mut();
     };
     *length = bytes.len();
@@ -41,10 +81,10 @@ pub unsafe extern "C" fn arachne_encode_gray_png_v1(
 }
 
 /// # Safety
-/// Data and length were returned by arachne_encode_gray_png_v1 and have not
+/// Data and length were returned by arachne_encode_document_png_v1 and have not
 /// been released.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_free_gray_png_v1(data: *mut u8, length: usize) {
+pub unsafe extern "C" fn arachne_free_document_png_v1(data: *mut u8, length: usize) {
     drop(unsafe { Box::from_raw(slice_from_raw_parts_mut(data, length)) });
 }
 

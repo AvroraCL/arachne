@@ -2461,33 +2461,42 @@ def selection_mask_kernels():
 
 
 @lru_cache(maxsize=1)
-def gray_png_kernels():
-    from ctypes import byref, c_bool, c_char_p, c_size_t, c_uint32, c_void_p, string_at
+def document_png_kernels():
+    from ctypes import byref, c_bool, c_char_p, c_size_t, c_ssize_t, c_uint8, c_uint32, c_void_p, string_at
     import numpy as np
+    from image_color_spaces import GRAY_SPACES, PROFILED_SPACES, profile_bytes
 
     library = native_paint_library()
-    encode = getattr(library,'arachne_encode_gray_png_v1',None)
+    encode = getattr(library,'arachne_encode_document_png_v1',None)
     decode = getattr(library,'arachne_decode_gray_selection_png_v2',None)
     if encode is None or decode is None:
         return None
-    release = library.arachne_free_gray_png_v1
-    plane = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    release = library.arachne_free_document_png_v1
     output = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     crop_type = c_uint32*4
-    encode.argtypes = [plane,c_uint32,c_uint32,c_void_p]
+    encode.argtypes = [c_void_p,c_ssize_t,c_uint32,c_uint32,c_uint8,c_uint8,c_char_p,c_size_t,c_void_p]
     encode.restype = c_void_p
     release.argtypes = [c_void_p,c_size_t]
     release.restype = None
     decode.argtypes = [c_char_p,c_size_t,c_uint32,crop_type,c_uint32,output]
     decode.restype = c_bool
 
-    def save(pixels):
-        height,width = pixels.shape
-        pixels = np.require(pixels,np.uint8,('C','A'))
+    def save(pixels,space=None):
+        pixels = np.asarray(pixels,dtype=np.uint8)
+        if pixels.ndim!=2 and (pixels.ndim!=3 or pixels.shape[2] not in (2,3,4)):
+            raise ValueError('PNG 像素格式无效')
+        height,width = pixels.shape[:2]
+        components = pixels.shape[2] if pixels.ndim==3 else 1
+        expected = (components,1) if pixels.ndim==3 else (1,)
+        if pixels.strides[1:]!=expected:
+            pixels = np.ascontiguousarray(pixels)
+        format = 5 if space in GRAY_SPACES and components==4 else components
+        tag = 1 if space=='srgb' else 2 if space=='linear' else 0
+        profile = profile_bytes(space) if space in PROFILED_SPACES else b''
         length = c_size_t()
-        address = encode(pixels,width,height,byref(length))
+        address = encode(pixels.ctypes.data,pixels.strides[0],width,height,format,tag,profile,len(profile),byref(length))
         if not address:
-            raise ValueError('无法编码灰度 PNG')
+            raise ValueError('无法编码 PNG')
         try:
             return string_at(address,length.value)
         finally:
@@ -3370,7 +3379,7 @@ def require_native_paint():
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
         bilinear_sampling_kernel, image_warp_tiles_kernel, warped_mask_mapping_kernel, image_gradient_kernels,
         styled_image_tiles_kernel, style_mask_planes_kernel, byte_mask_blur_kernel, selection_mask_kernels,
-        path_selection_kernel, gray_png_kernels,
+        path_selection_kernel, document_png_kernels,
         clone_sampling_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
         material_texture_kernel,

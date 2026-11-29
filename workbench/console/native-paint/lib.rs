@@ -141,7 +141,7 @@ mod color_pixels;
 mod composite;
 mod edge;
 mod filters;
-mod gray_png;
+mod document_png;
 mod image_gradient;
 mod layer_styles;
 mod mask;
