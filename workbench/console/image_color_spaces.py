@@ -6,7 +6,7 @@ import struct
 
 import numpy as np
 from PIL import Image, ImageCms
-from paint_kernel import transfer_rgb_kernel
+from paint_kernel import profiled_copy_kernel, transfer_rgb_kernel
 
 PROFILE_FILES = {'srgb':'sRGB-v4.icc','gray-g22':'Gray-g22.icc','gray-linear':'Gray-linear.icc','display-p3':'DisplayP3-v4.icc',
                  'adobe-rgb':'AdobeCompat-v2.icc','prophoto-rgb':'ProPhoto-v4.icc',
@@ -228,65 +228,11 @@ def image_input(image, space, box=None, authored=False):
     return np.asarray(rgba),transfer
 
 
-_intents = {'perceptual': ImageCms.Intent.PERCEPTUAL, 'relative': ImageCms.Intent.RELATIVE_COLORIMETRIC,
-            'saturation': ImageCms.Intent.SATURATION, 'absolute': ImageCms.Intent.ABSOLUTE_COLORIMETRIC}
-
-
 def profiled_copy(pixels, space, target, mode, intent, proof=None, black_point=False):
-    """Convert the composited document once; CMYK output represents ink on white paper."""
-    image = Image.fromarray(pixels)
-    rgb = image.convert('RGB')
-    opaque_output = mode in ('CMYK','LAB')
-    if opaque_output and image.getchannel('A').getextrema()[0] < 255:
-        # Blend onto paper in the document's linear working light, in strips.
-        for top in range(0,pixels.shape[0],128):
-            strip = pixels[top:top+128]
-            alpha = strip[:,:,3:4].astype(np.float32)/255
-            if np.all(alpha == 1):
-                continue
-            color = decode(strip[:,:,:3].astype(np.float32)/255,space)
-            paper = encode(color*alpha+1-alpha,space)
-            rgb.paste(Image.fromarray(np.rint(np.clip(paper,0,1)*255).astype(np.uint8)),(0,top))
-    try:
-        input_image = rgb.getchannel('R') if space in GRAY_SPACES else rgb
-        converted = ImageCms.profileToProfile(input_image,BytesIO(profile_bytes(space)),BytesIO(target),
-            outputMode={'RGB':'RGB','GRAY':'L','CMYK':'CMYK','LAB':'LAB'}[mode],
-            renderingIntent=_intents[intent], flags=ImageCms.Flags.BLACKPOINTCOMPENSATION if black_point else 0)
-        if proof and 'point' in proof:
-            return bytes(converted.getpixel((0,0)))
-        if proof:
-            display=profile_bytes(proof['space'])
-            # Display exactly the device codes used in the exported file, including
-            # its quantization. Absolute colorimetry retains the target paper white.
-            plate = proof.get('plate')
-            if plate in ('C','M','Y','K'):
-                right = converted.getchannel(plate).point(lambda ink:255-ink).convert('RGB')
-            else:
-                right=ImageCms.profileToProfile(converted,BytesIO(target),BytesIO(display),outputMode='RGB',
-                    renderingIntent=ImageCms.Intent.ABSOLUTE_COLORIMETRIC if proof['paper'] else ImageCms.Intent.RELATIVE_COLORIMETRIC)
-                if plate == 'limit':
-                    total = np.asarray(converted).sum(axis=2,dtype=np.uint16)
-                    over = Image.fromarray(total > proof['inkLimit']*255/100)
-                    right = right.convert('L').convert('RGB')
-                    right.paste((241,113,46),(0,0,*right.size),over)
-            left=convert_image(rgb.convert('RGBA'),profile_bytes(space),display)
-            if not opaque_output:
-                alpha=image.getchannel('A')
-                left.putalpha(alpha)
-                right.putalpha(alpha)
-            pair=Image.new('RGBA',(image.width*2,image.height))
-            pair.paste(left,(0,0))
-            pair.paste(right,(image.width,0))
-            out=BytesIO()
-            pair.save(out,format='PNG',compress_level=3,icc_profile=display)
-            return out.getvalue()
-    except (ImageCms.PyCMSError, OSError) as error:
-        message='此 ICC 缺少校样所需的颜色转换，可直接尝试导出副本' if proof else 'ICC 配置不支持所选输出转换，请使用有效的目标设备配置'
-        raise ValueError(message) from error
-    out = BytesIO()
-    if opaque_output:
-        converted.save(out,format='TIFF',compression='tiff_deflate',icc_profile=target)
-    else:
-        converted.putalpha(image.getchannel('A'))
-        converted.save(out,format='PNG',compress_level=3,icc_profile=target)
-    return out.getvalue()
+    convert = profiled_copy_kernel()
+    if convert is None:
+        raise RuntimeError('缺少 ICC 输出内核，请重新构建原生组件或更新桌面版')
+    options = dict(sourceSpace=space,mode=mode,intent=intent,blackPoint=black_point,proof=proof)
+    if mode in ('CMYK','LAB'):
+        options['paperTransfer'] = [transfer_parameters(space,False),transfer_parameters(space,True)]
+    return convert(pixels,target,options)

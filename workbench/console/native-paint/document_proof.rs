@@ -1,0 +1,523 @@
+//! ICC image copies, ink inspection and exported device pixels.
+
+use crate::color_pixels::unit_byte;
+use crate::document_png::{encode_scanlines, luma_byte};
+use crate::icc::{profile, profile_bytes, transform, Transform8};
+use crate::transfer::{select_transfer, TransferRgb};
+use lcms2::{ColorSpaceSignature, Flags, Intent, PixelFormat, Transform};
+use png::{ColorType, Info};
+use rusty_tiff::encoder::{colortype, ColorType as TiffColor, Compression, TiffEncoder};
+use rusty_tiff::{tags::photometric, Tag, Value};
+use serde::Deserialize;
+use std::borrow::Cow;
+use std::io::Cursor;
+use std::ptr::null_mut;
+use std::slice::from_raw_parts;
+
+#[derive(Clone, Copy, Deserialize)]
+enum Mode {
+    #[serde(rename = "RGB")]
+    Rgb,
+    #[serde(rename = "GRAY")]
+    Gray,
+    #[serde(rename = "CMYK")]
+    Cmyk,
+    #[serde(rename = "LAB")]
+    Lab,
+}
+
+impl Mode {
+    fn format(self) -> PixelFormat {
+        match self {
+            Self::Rgb => PixelFormat::RGBA_8,
+            Self::Gray => PixelFormat::GRAY_8,
+            Self::Cmyk => PixelFormat::CMYK_8,
+            Self::Lab => PixelFormat::Lab_8,
+        }
+    }
+
+    fn signature(self) -> ColorSpaceSignature {
+        match self {
+            Self::Rgb => ColorSpaceSignature::RgbData,
+            Self::Gray => ColorSpaceSignature::GrayData,
+            Self::Cmyk => ColorSpaceSignature::CmykData,
+            Self::Lab => ColorSpaceSignature::LabData,
+        }
+    }
+
+    fn opaque(self) -> bool {
+        matches!(self, Self::Cmyk | Self::Lab)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Rendering {
+    Perceptual,
+    Relative,
+    Saturation,
+    Absolute,
+}
+
+impl From<Rendering> for Intent {
+    fn from(value: Rendering) -> Self {
+        match value {
+            Rendering::Perceptual => Self::Perceptual,
+            Rendering::Relative => Self::RelativeColorimetric,
+            Rendering::Saturation => Self::Saturation,
+            Rendering::Absolute => Self::AbsoluteColorimetric,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+enum Plate {
+    C,
+    M,
+    Y,
+    K,
+    #[serde(rename = "limit")]
+    Limit,
+}
+
+impl Plate {
+    fn ink(self) -> Option<usize> {
+        match self {
+            Self::C => Some(0),
+            Self::M => Some(1),
+            Self::Y => Some(2),
+            Self::K => Some(3),
+            Self::Limit => None,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Proof {
+    Point {
+        #[serde(rename = "point")]
+        _point: [u32; 2],
+    },
+    View {
+        space: String,
+        paper: bool,
+        plate: Option<Plate>,
+        #[serde(rename = "inkLimit")]
+        ink_limit: Option<f64>,
+    },
+}
+
+type Transfer = (u8, f32, f32, f32);
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Options {
+    source_space: String,
+    mode: Mode,
+    intent: Rendering,
+    black_point: bool,
+    proof: Option<Proof>,
+    paper_transfer: Option<[Transfer; 2]>,
+}
+
+#[derive(Clone, Copy)]
+enum Error {
+    Conversion = 1,
+    Encoding = 2,
+}
+
+type Result<T> = std::result::Result<T, Error>;
+
+struct Paper {
+    linear: [f32; 256],
+    encode: TransferRgb,
+    params: [f32; 3],
+    gray: bool,
+    lookup: Option<Vec<[u8; 256]>>,
+}
+
+impl Paper {
+    fn new(
+        [(decode, a, b, power), (encode, x, y, exponent)]: [Transfer; 2],
+        gray: bool,
+        count: usize,
+    ) -> Result<Self> {
+        if decode > 5 || encode > 5 {
+            return Err(Error::Conversion);
+        }
+        let curve = select_transfer::<false>(decode);
+        let mut linear = [0.0; 256];
+        for (code, sample) in linear.iter_mut().enumerate() {
+            *sample = curve([code as f32 / 255.0; 3], [a, b, power], false)[0];
+        }
+        let mut paper = Self {
+            linear,
+            encode: select_transfer::<true>(encode),
+            params: [x, y, exponent],
+            gray,
+            lookup: None,
+        };
+        // For large colored images there are only 256 * 256 possible
+        // straight-byte/coverage pairs for each independent channel.
+        if count > 65536 {
+            paper.lookup = Some(
+                (0..=255)
+                    .map(|alpha| std::array::from_fn(|c| paper.blend([c as u8; 3], alpha)[0]))
+                    .collect(),
+            );
+        }
+        Ok(paper)
+    }
+
+    fn blend(&self, rgb: [u8; 3], alpha: u8) -> [u8; 3] {
+        let alpha = f32::from(alpha) / 255.0;
+        let mut light = rgb.map(|v| self.linear[usize::from(v)]);
+        if self.gray {
+            light = [crate::transfer::gray(light); 3];
+        }
+        let on_paper = light.map(|c| c * alpha + 1.0 - alpha);
+        (self.encode)(on_paper, self.params, self.gray).map(unit_byte)
+    }
+
+    fn pixel(&self, [r, g, b, a]: [u8; 4]) -> [u8; 3] {
+        match a {
+            0 => [255; 3],
+            255 if !self.gray => [r, g, b],
+            _ => match &self.lookup {
+                Some(table) if !self.gray || r == g && g == b => {
+                    [r, g, b].map(|v| table[a as usize][v as usize])
+                }
+                _ => self.blend([r, g, b], a),
+            },
+        }
+    }
+}
+
+struct SourceRow {
+    gray: bool,
+    paper: Option<Paper>,
+    gray_paper_strips: Vec<bool>,
+    scratch: Vec<u8>,
+}
+
+const PAPER_STRIP_ROWS: usize = 128;
+
+impl SourceRow {
+    fn prepare<'a>(&'a mut self, pixels: &'a [[u8; 4]], y: usize) -> &'a [u8] {
+        let paper = self.paper.as_ref().filter(|_| {
+            !self.gray || self.gray_paper_strips.get(y / PAPER_STRIP_ROWS) == Some(&true)
+        });
+        match (paper, self.gray) {
+            (None, false) => pixels.as_flattened(),
+            (None, true) => {
+                for (out, pixel) in self.scratch.iter_mut().zip(pixels) {
+                    *out = pixel[0];
+                }
+                &self.scratch
+            }
+            (Some(paper), true) => {
+                for (out, &pixel) in self.scratch.iter_mut().zip(pixels) {
+                    *out = paper.pixel(pixel)[0];
+                }
+                &self.scratch
+            }
+            (Some(paper), false) => {
+                for (out, &pixel) in self.scratch.as_chunks_mut::<4>().0.iter_mut().zip(pixels) {
+                    let [r, g, b] = paper.pixel(pixel);
+                    *out = [r, g, b, 255];
+                }
+                &self.scratch
+            }
+        }
+    }
+}
+
+type ReadRow<'a> = dyn Fn(usize) -> &'a [[u8; 4]] + 'a;
+
+fn format_copy(
+    size: [u32; 2],
+    read_row: &ReadRow<'_>,
+    options: Options,
+    target_bytes: &[u8],
+) -> Result<Vec<u8>> {
+    let [width, height] = size;
+    let source_bytes = profile_bytes(&options.source_space).map_err(|_| Error::Conversion)?;
+    let source = profile(source_bytes).map_err(|_| Error::Conversion)?;
+    let target = profile(target_bytes).map_err(|_| Error::Conversion)?;
+    let mode = options.mode;
+    if target.color_space() != mode.signature() {
+        return Err(Error::Conversion);
+    }
+    let gray = source.color_space() == ColorSpaceSignature::GrayData;
+    let source_format = if gray {
+        PixelFormat::GRAY_8
+    } else {
+        PixelFormat::RGBA_8
+    };
+    let target_format = mode.format();
+    let target_step = target_format.bytes_per_pixel();
+    let flags = if options.black_point {
+        Flags::BLACKPOINT_COMPENSATION
+    } else {
+        Flags::default()
+    };
+    let to_device: Transform8 = Transform::new_flags(
+        &source,
+        source_format,
+        &target,
+        target_format,
+        options.intent.into(),
+        flags,
+    )
+    .map_err(|_| Error::Conversion)?;
+    let opaque = mode.opaque();
+    let paper = if opaque {
+        Some(Paper::new(
+            options.paper_transfer.ok_or(Error::Conversion)?,
+            gray,
+            width as usize * height as usize,
+        )?)
+    } else {
+        None
+    };
+    // Match the grayscale paper path's strip boundary. It neutralizes the
+    // whole strip if one row contains coverage below 255.
+    let gray_paper_strips = if gray && opaque {
+        (0..height as usize)
+            .step_by(PAPER_STRIP_ROWS)
+            .map(|first| {
+                (first..(first + PAPER_STRIP_ROWS).min(height as usize))
+                    .any(|y| read_row(y).iter().any(|pixel| pixel[3] != 255))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut source_row = SourceRow {
+        gray,
+        paper,
+        gray_paper_strips,
+        scratch: vec![0; width as usize * source_format.bytes_per_pixel()],
+    };
+
+    if let Some(proof) = options.proof {
+        match proof {
+            Proof::Point { .. } => {
+                if width != 1 || height != 1 || !matches!(mode, Mode::Cmyk) {
+                    return Err(Error::Conversion);
+                }
+                let mut ink = vec![0; target_step];
+                to_device.transform_pixels(source_row.prepare(read_row(0), 0), &mut ink);
+                return Ok(ink);
+            }
+            Proof::View {
+                space,
+                paper,
+                plate,
+                ink_limit,
+            } => {
+                let display_bytes = profile_bytes(&space).map_err(|_| Error::Conversion)?;
+                let display = profile(display_bytes).map_err(|_| Error::Conversion)?;
+                if display.color_space() != ColorSpaceSignature::RgbData {
+                    return Err(Error::Conversion);
+                }
+                let left = if source_bytes == display_bytes {
+                    None
+                } else {
+                    Some(
+                        transform(&source, source_format, &display, PixelFormat::RGBA_8)
+                            .map_err(|_| Error::Conversion)?,
+                    )
+                };
+                let ink = plate.and_then(Plate::ink);
+                let right: Option<Transform8> = if ink.is_some() {
+                    None
+                } else {
+                    let intent = if paper {
+                        Intent::AbsoluteColorimetric
+                    } else {
+                        Intent::RelativeColorimetric
+                    };
+                    Some(
+                        Transform::new(
+                            &target,
+                            target_format,
+                            &display,
+                            PixelFormat::RGBA_8,
+                            intent,
+                        )
+                        .map_err(|_| Error::Conversion)?,
+                    )
+                };
+                if (ink.is_some() || ink_limit.is_some()) && !matches!(mode, Mode::Cmyk) {
+                    return Err(Error::Conversion);
+                }
+                let mut info = Info::with_size(width * 2, height);
+                info.color_type = ColorType::Rgba;
+                info.icc_profile = Some(Cow::Borrowed(display_bytes));
+                let mut output = Vec::new();
+                encode_scanlines(info, &mut output, |stream| {
+                    let mut pair = vec![[0u8; 4]; 2 * width as usize];
+                    let mut device = vec![0; width as usize * target_step];
+                    let threshold = ink_limit.map(|limit| limit * 255.0 / 100.0);
+                    for y in 0..height as usize {
+                        let source = read_row(y);
+                        let prepared = source_row.prepare(source, y);
+                        to_device.transform_pixels(prepared, &mut device);
+                        let (before, after) = pair.split_at_mut(width as usize);
+                        if let Some(convert) = &left {
+                            convert.transform_pixels(prepared, before.as_flattened_mut());
+                        } else {
+                            before.as_flattened_mut().copy_from_slice(prepared);
+                        }
+                        if let Some(ink) = ink {
+                            for (out, pixel) in after.iter_mut().zip(device.as_chunks::<4>().0) {
+                                out.fill(255 - pixel[ink]);
+                            }
+                        } else if let Some(convert) = &right {
+                            convert.transform_pixels(&device, after.as_flattened_mut());
+                        }
+                        if let Some(threshold) = threshold {
+                            for (color, inks) in after.iter_mut().zip(device.as_chunks::<4>().0) {
+                                let total = inks.iter().map(|&v| u16::from(v)).sum::<u16>();
+                                let gray = luma_byte([color[0], color[1], color[2]]);
+                                *color = if f64::from(total) > threshold {
+                                    [241, 113, 46, 255]
+                                } else {
+                                    [gray, gray, gray, 255]
+                                };
+                            }
+                        }
+                        for ((before, after), pixel) in before.iter_mut().zip(after).zip(source) {
+                            let a = if opaque { 255 } else { pixel[3] };
+                            before[3] = a;
+                            after[3] = a;
+                        }
+                        stream.write_all(pair.as_flattened())?;
+                    }
+                    Ok(())
+                })
+                .map_err(|_| Error::Encoding)?;
+                return Ok(output);
+            }
+        }
+    }
+
+    if opaque {
+        let line = width as usize * target_step;
+        let mut device = vec![0; line * height as usize];
+        for (y, out) in device.chunks_exact_mut(line).enumerate() {
+            to_device.transform_pixels(source_row.prepare(read_row(y), y), out);
+        }
+        if matches!(mode, Mode::Cmyk) {
+            write_tiff::<colortype::CMYK8>(size, &device, target_bytes, photometric::SEPARATED)
+        } else {
+            for cell in device.as_chunks_mut::<3>().0 {
+                // TIFF CIELab stores signed a/b rather than biased ICC Lab bytes.
+                cell[1] ^= 0x80;
+                cell[2] ^= 0x80;
+            }
+            write_tiff::<colortype::RGB8>(size, &device, target_bytes, photometric::CIELAB)
+        }
+    } else {
+        let mut png = Info::with_size(width, height);
+        let gray = matches!(mode, Mode::Gray);
+        png.color_type = if gray {
+            ColorType::GrayscaleAlpha
+        } else {
+            ColorType::Rgba
+        };
+        png.icc_profile = Some(Cow::Borrowed(target_bytes));
+        let mut output = Vec::new();
+        encode_scanlines(png, &mut output, |stream| {
+            let mut device = vec![0; width as usize * target_step];
+            let mut gray_alpha = vec![[0; 2]; if gray { width as usize } else { 0 }];
+            for y in 0..height as usize {
+                let pixels = read_row(y);
+                to_device.transform_pixels(source_row.prepare(pixels, y), &mut device);
+                if gray {
+                    for ((out, &light), pixel) in gray_alpha.iter_mut().zip(&device).zip(pixels) {
+                        *out = [light, pixel[3]];
+                    }
+                    stream.write_all(gray_alpha.as_flattened())?;
+                } else {
+                    for (out, pixel) in device.as_chunks_mut::<4>().0.iter_mut().zip(pixels) {
+                        out[3] = pixel[3];
+                    }
+                    stream.write_all(&device)?;
+                }
+            }
+            Ok(())
+        })
+        .map_err(|_| Error::Encoding)?;
+        Ok(output)
+    }
+}
+
+fn write_tiff<C: TiffColor<Inner = u8>>(
+    [width, height]: [u32; 2],
+    pixels: &[u8],
+    icc: &[u8],
+    color: u16,
+) -> Result<Vec<u8>> {
+    let mut output = Cursor::new(Vec::new());
+    let mut encoder = TiffEncoder::new(&mut output)
+        .map_err(|_| Error::Encoding)?
+        .with_compression(Compression::deflate());
+    let mut image = encoder
+        .new_image::<C>(width, height)
+        .map_err(|_| Error::Encoding)?;
+    image.icc_profile(icc.to_vec());
+    image.photometric(color);
+    if color == photometric::SEPARATED {
+        image.add_tag(Tag::InkSet, Value::Short(vec![1]));
+    }
+    image.write_data(pixels).map_err(|_| Error::Encoding)?;
+    Ok(output.into_inner())
+}
+
+/// Convert document rows to a tagged output or soft proof. A nonzero status
+/// on failure distinguishes conversion (1) from encoding (2).
+/// # Safety
+/// Pixels addresses height readable rows at the given signed byte stride;
+/// each row holds width straight RGBA pixels. Both raw buffers are readable
+/// for their declared lengths and the two result slots are writable.
+/// Release the output with arachne_free_document_png_v1.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_profiled_copy_v1(
+    pixels: *const u8,
+    stride: isize,
+    width: u32,
+    height: u32,
+    target: *const u8,
+    target_length: usize,
+    options: *const u8,
+    options_length: usize,
+    length: &mut usize,
+    status: &mut u8,
+) -> *mut u8 {
+    *length = 0;
+    *status = Error::Conversion as u8;
+    if !(1..=4096).contains(&width) || !(1..=4096).contains(&height) {
+        return null_mut();
+    }
+    let target = unsafe { from_raw_parts(target, target_length) };
+    let options = unsafe { from_raw_parts(options, options_length) };
+    let Ok(options) = serde_json::from_slice(options) else {
+        return null_mut();
+    };
+    let read_row =
+        |y| unsafe { from_raw_parts(pixels.offset(y as isize * stride).cast(), width as usize) };
+    match format_copy([width, height], &read_row, options, target) {
+        Ok(output) => {
+            *length = output.len();
+            *status = 0;
+            Box::into_raw(output.into_boxed_slice()).cast()
+        }
+        Err(error) => {
+            *status = error as u8;
+            null_mut()
+        }
+    }
+}

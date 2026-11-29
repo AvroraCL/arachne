@@ -1104,7 +1104,7 @@ assert raw.info['gamma']==1.0 and 'icc_profile' not in raw.info
 `],{cwd:new URL('..',import.meta.url)});
 });
 
-test('grayscale layers, soft mask, placed P3 and PNG copies keep independent gray and alpha values',()=>{
+test('grayscale layers, soft mask, placed P3 and PNG copies keep independent gray and alpha values',{skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 from io import BytesIO
 import numpy as np
@@ -1395,14 +1395,14 @@ with tempfile.TemporaryDirectory() as folder:
 });
 
 test('a press-profile TIFF puts transparency on white in linear light before producing four ink channels',
-  {skip:existsSync(cmykProfile)?false:'requires a local CMYK ICC profile'},()=>{
+  {skip:!existsSync(photoTool)?'build the Rust workbench tools':!existsSync(cmykProfile)?'requires a local CMYK ICC profile':false},()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 from io import BytesIO
 from pathlib import Path
 import sys
 import numpy as np
 from PIL import Image,ImageCms
-from image_color_spaces import profiled_copy,profile_bytes
+from image_color_spaces import decode,encode,profiled_copy,profile_bytes
 target=Path(sys.argv[1]).read_bytes()
 # Black at 128/255 on white gives sRGB 187. Direct mixing in encoded space would give 127.
 rgba=np.array([[[12,39,78,0],[0,0,0,128],[15,155,220,255]]],np.uint8)
@@ -1427,10 +1427,24 @@ for key,intent,bpc in [('perceptual',0,False),('relative',1,False),('relative',1
             warning=proof({'plate':'limit','inkLimit':limit})
             np.testing.assert_array_equal(np.all(warning==[241,113,46],axis=2),total>limit)
             assert np.all(warning[:,:,0][total<=limit]==warning[:,:,2][total<=limit])
+
+# An opaque patch in a mixed-coverage gray strip uses neutral working
+# light, while an entirely opaque strip retains its existing input codes.
+gray=np.broadcast_to(np.array([12,210,77,255],np.uint8),(129,2,4)).copy()
+gray[0,0,3]=127
+alpha=gray[:128,:,3:4].astype(np.float32)/255
+light=decode(gray[:128,:,:3].astype(np.float32)/255,'gray-g22')
+matte=np.rint(encode(light*alpha+1-alpha,'gray-g22')[:,:,0]*255).astype(np.uint8)
+gray_samples=gray[:,:,0].copy()
+gray_samples[:128]=matte
+reference=ImageCms.profileToProfile(Image.fromarray(gray_samples),BytesIO(profile_bytes('gray-g22')),
+                                   BytesIO(target),outputMode='CMYK',renderingIntent=1)
+with Image.open(BytesIO(profiled_copy(gray,'gray-g22',target,'CMYK','relative'))) as actual:
+    assert actual.tobytes()==reference.tobytes()
 `,cmykProfile],{cwd:new URL('..',import.meta.url)});
 });
 
-test('RGB output profile applies all four intents to straight color and retains the full alpha byte',()=>{
+test('RGB output profile applies all four intents to straight color and retains the full alpha byte',{skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 from io import BytesIO
 import numpy as np
@@ -1448,6 +1462,23 @@ for key,intent in [('relative',1),('perceptual',0),('saturation',2),('absolute',
             assert pair.size==(6,1) and pair.info['icc_profile']==target
             assert pair.crop((3,0,6,1)).tobytes()==actual.tobytes()
             assert list(pair.getchannel('A').getdata())==[0,47,255]*2
+# Proof uses the exact quantized gray device codes and preserves source alpha,
+# including reversed row views from the compositor.
+stacked=np.concatenate((rgba,np.roll(rgba,1,axis=1)),axis=0)[::-1]
+gray=profile_bytes('gray-g22')
+prepared=Image.fromarray(stacked)
+expected=ImageCms.profileToProfile(prepared.convert('RGB'),BytesIO(source),BytesIO(gray),
+                                   outputMode='L',renderingIntent=1)
+with Image.open(BytesIO(profiled_copy(stacked,'acescg',gray,'GRAY','relative'))) as out:
+    assert out.mode=='LA' and out.info['icc_profile']==gray
+    assert out.getchannel('L').tobytes()==expected.tobytes()
+    assert out.getchannel('A').tobytes()==prepared.getchannel('A').tobytes()
+with Image.open(BytesIO(profiled_copy(stacked,'acescg',gray,'GRAY','relative',
+                                     {'space':'display-p3','paper':False}))) as proof:
+    right=proof.crop((3,0,6,2))
+    preview=ImageCms.profileToProfile(expected,BytesIO(gray),BytesIO(target),outputMode='RGB',renderingIntent=1)
+    preview.putalpha(prepared.getchannel('A'))
+    assert right.tobytes()==preview.tobytes()
 `],{cwd:new URL('..',import.meta.url)});
 });
 

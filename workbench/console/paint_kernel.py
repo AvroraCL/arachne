@@ -3360,6 +3360,48 @@ def selection_mask_kernels():
 
 
 @lru_cache(maxsize=1)
+def profiled_copy_kernel():
+    from ctypes import POINTER, byref, c_char_p, c_size_t, c_ssize_t, c_uint8, c_uint32, c_void_p, string_at
+    import json
+    import numpy as np
+
+    library = native_paint_library()
+    convert = getattr(library,'arachne_profiled_copy_v1',None)
+    if convert is None:
+        return None
+    release = library.arachne_free_document_png_v1
+    convert.argtypes = [c_void_p,c_ssize_t,c_uint32,c_uint32,c_char_p,c_size_t,
+                        c_char_p,c_size_t,POINTER(c_size_t),POINTER(c_uint8)]
+    convert.restype = c_void_p
+    release.argtypes = [c_void_p,c_size_t]
+    release.restype = None
+
+    def save(pixels,target,options):
+        pixels = np.asarray(pixels,dtype=np.uint8)
+        if pixels.ndim!=3 or pixels.shape[2]!=4:
+            raise ValueError('ICC 输出需要 RGBA 图像')
+        if pixels.strides[1:]!=(4,1):
+            pixels = np.ascontiguousarray(pixels)
+        height,width = pixels.shape[:2]
+        settings = json.dumps(options,separators=(',',':')).encode('utf8')
+        length,status = c_size_t(),c_uint8()
+        address = convert(pixels.ctypes.data,pixels.strides[0],width,height,target,len(target),
+                          settings,len(settings),byref(length),byref(status))
+        if not address:
+            if status.value==2:
+                raise ValueError('无法编码 ICC 输出图像')
+            if options.get('proof'):
+                raise ValueError('此 ICC 缺少校样所需的颜色转换，可直接尝试导出副本')
+            raise ValueError('ICC 配置不支持所选输出转换，请使用有效的目标设备配置')
+        try:
+            return string_at(address,length.value)
+        finally:
+            release(address,length.value)
+
+    return save
+
+
+@lru_cache(maxsize=1)
 def document_png_kernels():
     from ctypes import byref, c_bool, c_char_p, c_size_t, c_ssize_t, c_uint8, c_uint32, c_void_p, string_at
     import numpy as np
@@ -4280,7 +4322,7 @@ def require_native_paint():
         bicubic_resize_kernel, bilinear_sampling_kernel, document_exr_kernel, document_raster_kernel,
         image_warp_tiles_kernel, warped_mask_mapping_kernel, image_gradient_kernels,
         styled_image_tiles_kernel, style_mask_planes_kernel, byte_mask_blur_kernel, selection_mask_kernels,
-        path_selection_kernel, document_png_kernels,
+        path_selection_kernel, document_png_kernels, profiled_copy_kernel,
         clone_sampling_kernel, clone_staging_kernel, repair_staging_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
         material_texture_kernel,
