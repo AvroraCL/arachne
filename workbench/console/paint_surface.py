@@ -515,9 +515,6 @@ class Surface:
         extent = radius * (footprint + tip['scatter']) if tip else radius
         custom_tip = self.brush_image(tip['tipAsset'],True) if tip and 'tipAsset' in tip else None
         texture = self.brush_image(tip['textureAsset'],False) if tip and 'textureAsset' in tip and tip['grain'] else None
-        if tip:
-            radians = math.radians(tip['angle'])
-            c,s = math.cos(radians),math.sin(radians)
         if flow is None and self.live and self.brush_prefix is not None:
             previous, known = self.brush_prefix
             count = len(previous[-1])
@@ -541,17 +538,16 @@ class Surface:
             weights = np.zeros((max_row-min_row,max_col-min_col),dtype=np.float32)
         elif weights is None:
             weights = np.zeros((height,width),dtype=np.float32)
-        if flow is not None:
-            dabs = uv_dabs(stroke, drawing_brush_stamps(stroke))
-            native = brush_coverage_kernel()
-        else:
-            dabs = uv_dabs(stroke, stamps)
-            native = None
+        native = brush_coverage_kernel()
         if native is not None:
             clip = min_col+col_offset, min_row+row_offset, max_col+col_offset, max_row+row_offset
-            native(weights,dabs,raster,col_origin+col_offset,row_origin+row_offset,clip,
-                   footprint,stroke['hardness'],flow,tip,custom_tip,texture)
+            native(weights,stamps,raster,col_origin+col_offset,row_origin+row_offset,clip,
+                   footprint,stroke,custom_tip,texture)
         else:
+            if tip:
+                radians = math.radians(tip['angle'])
+                c,s = math.cos(radians),math.sin(radians)
+            dabs = uv_dabs(stroke, drawing_brush_stamps(stroke) if flow is not None else stamps)
             for u,v,stamp_radius,strength in dabs:
                 pad = stamp_radius*footprint
                 left, right = max(min_col, math.floor((u-pad)*raster)-col_offset), min(max_col, math.ceil((u+pad)*raster)-col_offset)

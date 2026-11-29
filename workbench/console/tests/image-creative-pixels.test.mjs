@@ -712,7 +712,7 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
-test('native brush coverage is exact for ordered dabs, clipping, grains and custom tip edges',t=>{
+test('native UV brush paths preserve spacing, pressure, scatter, legacy stamps and clipped coverage',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from collections import OrderedDict
 from pathlib import Path
@@ -731,7 +731,7 @@ with TemporaryDirectory() as tmp:
     rng=np.random.default_rng(1900)
     for key in assets:
         Image.fromarray(rng.integers(0,256,size=(37,53),dtype=np.uint8)).save(assets[key])
-    stamps=[[.48,.48,.0],[.485,.49,.13],[.51,.51,.97],[.52,.5,.31],[.48,.49,.4]]
+    stamps=[[.48,.48,.0],[.485,.49,.13],[.51,.51],[.51,.51],[.52,.5,.31],[.48,.49,.4]]
     common=dict(uv=True,radius=.006,hardness=.42,opacity=.73,flow=.19,spacing=.22,stamps=stamps,breaks=[4],
         clip=[.47,.475,.525,.53],polygon=[[.47,.48],[.515,.475],[.525,.53],[.48,.53]])
     tip=dict(angle=47,roundness=.63,grain=.71,scatter=.4,seed=2819457)
@@ -743,6 +743,14 @@ with TemporaryDirectory() as tmp:
         value.strokes=OrderedDict()
         value.brush_prefix=None
         return value
+    def check(stroke,size,window,live):
+        with patch('paint_surface.brush_coverage_kernel',return_value=None), patch('paint_surface.uv_brush_samples_kernel',return_value=None):
+            expected=surface(size,window,live).stroke(stroke)
+        actual=surface(size,window,live).stroke(stroke)
+        for a,b in zip(actual,expected):
+            np.testing.assert_array_equal(a,b)
+        return actual
+
     for size,window,live in [(256,None,False),(512,None,False),(1024,None,False),
                              (256,(1871,1904,256),False),(512,None,True)]:
         for mode in modes:
@@ -750,14 +758,20 @@ with TemporaryDirectory() as tmp:
                 stroke={**common,'pressureMode':mode}
                 if t:
                     stroke['tip']=t
-                if live:
-                    del stroke['polygon'] # Rectangle clipping alone in the live UV path
-                with patch('paint_surface.brush_coverage_kernel',return_value=None), \
-                     patch('paint_surface.uv_brush_samples_kernel',return_value=None):
-                    expected=surface(size,window,live).stroke(stroke)
-                actual=surface(size,window,live).stroke(stroke)
-                for a,b in zip(actual,expected):
-                    np.testing.assert_array_equal(a,b)
+                check(stroke,size,window,live)
+                legacy={k:v for k,v in stroke.items() if k not in ('flow','spacing','breaks')}
+                check(legacy,size,window,live)
+
+    # The adaptive budget and exact-distance step must retain all segment ends.
+    long_path={**common,'stamps':[[.47+(.05 if n%2 else 0),.48+(n%7)*.003,(n%11)/10] for n in range(470)],
+               'radius':.04,'spacing':.05,'breaks':[201,400], 'pressureMode':'both',
+               'tip':{**tip,'tipAsset':'tip','textureAsset':'texture'}}
+    assert len(check(long_path,256,None,False)[0])>0
+    x,y=1966.5/4096,2048.5/4096
+    axis_steps={**common,'stamps':[[x,y],[x+1/4096,y],[x+2/4096,y],[x+5/4096,y,0],[x+6/4096,y]],
+                'radius':.5/4096,'spacing':1,'breaks':[3],'clip':[.46,.47,.54,.53]}
+    del axis_steps['polygon']
+    assert len(check(axis_steps,4096,None,False)[0])==4
 
     # Apply soft selection and atlas membership to the same sparse coverage
     # in a full live image and in a cropped final tile with a nonzero origin.

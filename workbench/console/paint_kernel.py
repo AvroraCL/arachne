@@ -67,40 +67,52 @@ def inverse_grid_kernel():
 
 @lru_cache(maxsize=1)
 def brush_coverage_kernel():
-    from ctypes import POINTER, Structure, byref, c_double, c_size_t, c_ssize_t
+    from ctypes import POINTER, Structure, byref, c_double, c_size_t, c_ssize_t, c_uint32, c_uint8
     import numpy as np
 
-    library = native_paint_library()
-    if library is None:
+    solve = getattr(native_paint_library(),'arachne_rasterize_uv_brush_v1',None)
+    if solve is None:
         return None
 
     class Brush(Structure):
         _fields_ = [(name,c_size_t) for name in ('width','height','raster','left','bottom')] + [
             (name,c_ssize_t) for name in ('clip_left','clip_bottom','clip_right','clip_top')] + [
-            (name,c_double) for name in ('footprint','softness','flow','roundness','cos','sin','grain')]
+            (name,c_double) for name in ('footprint','softness','gain','roundness','cos','sin','grain')]
+
+    class Stroke(Structure):
+        _fields_ = [('radius',c_double),('spacing',c_double),('scatter',c_double),('seed',c_uint32),
+                    ('pressure_mode',c_uint8)]
 
     class ImageView(Structure):
         _fields_ = [(name,c_size_t) for name in ('width','height')]
 
-    solve = library.arachne_accumulate_brush_v1
-    dabs_pointer = np.ctypeslib.ndpointer(dtype=np.float64,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    points_pointer = np.ctypeslib.ndpointer(dtype=np.float64,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    breaks_pointer = np.ctypeslib.ndpointer(dtype=np.uintp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
     image_pointer = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
     output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [POINTER(Brush),dabs_pointer,c_size_t,POINTER(ImageView),image_pointer,
-                      POINTER(ImageView),image_pointer,output]
+    solve.argtypes = [POINTER(Brush),POINTER(Stroke),points_pointer,c_size_t,breaks_pointer,c_size_t,
+                      POINTER(ImageView),image_pointer,POINTER(ImageView),image_pointer,output]
     solve.restype = None
     empty_image = np.empty((0,0),np.float32)
 
-    def accumulate(weights,dabs,raster,left,bottom,clip,footprint,hardness,flow,tip,custom_tip,texture):
-        dabs = np.asarray(list(dabs),dtype=np.float64).reshape(-1,4)
-        tip = tip or {}
+    def accumulate(weights,stamps,raster,left,bottom,clip,footprint,stroke,custom_tip,texture):
+        points = np.asarray([(p[0],p[1],p[2] if len(p)==3 else 1.) for p in stamps],dtype=np.float64).reshape(-1,3)
+        flow = stroke.get('flow')
+        breaks = stroke.get('breaks',()) if flow is not None else ()
+        if breaks and any(not a<b<len(points) for a,b in zip((0,*breaks),breaks)):
+            raise ValueError('笔触断点无效')
+        breaks = np.asarray(breaks,dtype=np.uintp)
+        tip = stroke.get('tip') or {}
         radians = math.radians(tip.get('angle',0))
         height,width = weights.shape
-        brush = Brush(width,height,raster,left,bottom,*clip,footprint,max(.001,1-hardness),flow,
+        gain = stroke['opacity'] if flow is None else flow
+        brush = Brush(width,height,raster,left,bottom,*clip,footprint,max(.001,1-stroke['hardness']),gain,
                       tip.get('roundness',1),math.cos(radians),math.sin(radians),tip.get('grain',0))
+        path = Stroke(stroke['radius'],stroke['spacing'] if flow is not None else 0,tip.get('scatter',0),
+                      tip.get('seed',0),{'size':1,'both':2}.get(stroke.get('pressureMode'),0))
         custom_tip = empty_image if custom_tip is None else np.require(custom_tip,np.float32,('C','A'))
         texture = empty_image if texture is None else np.require(texture,np.float32,('C','A'))
-        solve(byref(brush),dabs,len(dabs),byref(ImageView(*custom_tip.shape[::-1])),custom_tip,
+        solve(byref(brush),byref(path),points,len(points),breaks,len(breaks),byref(ImageView(*custom_tip.shape[::-1])),custom_tip,
               byref(ImageView(*texture.shape[::-1])),texture,weights)
 
     return accumulate

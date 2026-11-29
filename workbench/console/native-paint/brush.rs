@@ -15,7 +15,7 @@ pub struct Brush {
     clip_top: isize,
     footprint: f64,
     softness: f64,
-    flow: f64,
+    gain: f64,
     roundness: f64,
     cos: f64,
     sin: f64,
@@ -26,6 +26,125 @@ pub struct Brush {
 pub struct ImageView {
     width: usize,
     height: usize,
+}
+
+#[repr(C)]
+pub struct Stroke {
+    radius: f64,
+    spacing: f64,
+    scatter: f64,
+    seed: u32,
+    pressure_mode: u8,
+}
+
+impl Stroke {
+    fn size_pressure(&self) -> bool {
+        self.pressure_mode != 0
+    }
+
+    fn dab(&self, [mut u, mut y, pressure]: [f64; 3], index: u32) -> Option<[f64; 4]> {
+        if pressure == 0.0 {
+            return None;
+        }
+        let radius = if self.size_pressure() { self.radius * pressure.max(0.05) } else { self.radius };
+        if self.scatter != 0.0 {
+            let hash = self.seed.wrapping_add(0x9e37_79b9u32.wrapping_mul(index + 1));
+            let hash = (hash ^ (hash >> 16)).wrapping_mul(0x7feb_352d);
+            let hash = (hash ^ (hash >> 15)).wrapping_mul(0x846c_a68b);
+            let hash = hash ^ (hash >> 16);
+            let angle = f64::from(hash & 0xffff) * (std::f64::consts::TAU / 65536.0);
+            let distance = self.scatter * radius * (f64::from(hash >> 16) / 65535.0).sqrt();
+            u += angle.cos() * distance;
+            y += angle.sin() * distance;
+        }
+        let strength = if self.pressure_mode == 1 { 1.0 } else { pressure };
+        Some([u, 1.0 - y, radius, strength])
+    }
+
+    fn for_each_dab(&self, points: &[[f64; 3]], breaks: &[usize], mut draw: impl FnMut([f64; 4])) {
+        let mut index = 0;
+        let mut visit = |point| {
+            if let Some(dab) = self.dab(point, index) {
+                draw(dab);
+            }
+            // A zero-pressure point still consumes its original scatter index.
+            index += 1;
+        };
+        if self.spacing == 0.0 {
+            for &point in points {
+                visit(point);
+            }
+            return;
+        }
+
+        let distances = segment_lengths(points, breaks);
+        let length = sum_lengths(&distances);
+        let diameter = 2.0 * self.radius;
+        let nominal_pixels = diameter * 4096.0;
+        let budget = (128_000_000.0 / (nominal_pixels * nominal_pixels)).clamp(256.0, 16000.0);
+        let minimum = (1.0 / 4096.0_f64).max(length / budget);
+        let spacing = diameter * self.spacing;
+        let step = |pressure: f64| {
+            let size = if self.size_pressure() { pressure.max(0.05) } else { 1.0 };
+            minimum.max(spacing * size)
+        };
+        for (start, end) in sections(points.len(), breaks) {
+            let path = &points[start..end];
+            visit(path[0]);
+            let mut remaining = step(path[0][2]);
+            for (pair, &distance) in path.windows(2).zip(&distances[start..end - 1]) {
+                let [ax, ay, ap] = pair[0];
+                let [bx, by, bp] = pair[1];
+                while remaining <= distance {
+                    let t = remaining / distance;
+                    let pressure = ap + (bp - ap) * t;
+                    visit([ax + (bx - ax) * t, ay + (by - ay) * t, pressure]);
+                    remaining += step(pressure);
+                }
+                remaining -= distance;
+            }
+        }
+    }
+}
+
+fn sections(count: usize, breaks: &[usize]) -> impl Iterator<Item = (usize, usize)> + '_ {
+    std::iter::once(0).chain(breaks.iter().copied())
+        .zip(breaks.iter().copied().chain(std::iter::once(count)))
+}
+
+fn segment_lengths(points: &[[f64; 3]], breaks: &[usize]) -> Vec<f64> {
+    let mut distances = vec![0.0; points.len() - 1];
+    for (start, end) in sections(points.len(), breaks) {
+        for (distance, pair) in distances[start..end - 1].iter_mut().zip(points[start..end].windows(2)) {
+            let x = pair[1][0] - pair[0][0];
+            let y = pair[1][1] - pair[0][1];
+            let (a, b) = (x.abs().max(y.abs()), x.abs().min(y.abs()));
+            let aa = a * a;
+            let bb = b * b;
+            let squared = aa + bb;
+            if squared < f64::MIN_POSITIVE {
+                *distance = a.hypot(b);
+                continue;
+            }
+            // Correct the rounded square root with the errors of both
+            // products and their sum. Spacing includes a dab at exact ends.
+            let error = ((aa - squared) + bb) + a.mul_add(a, -aa) + b.mul_add(b, -bb);
+            let root = squared.sqrt();
+            *distance = root + ((-root).mul_add(root, squared) + error) / (2.0 * root);
+        }
+    }
+    distances
+}
+
+fn sum_lengths(distances: &[f64]) -> f64 {
+    // Neumaier sum keeps the adaptive spacing stable on long strokes.
+    let (mut sum, mut correction) = (0.0, 0.0);
+    for &value in distances {
+        let next = sum + value;
+        correction += if sum >= value { (sum - next) + value } else { (value - next) + sum };
+        sum = next;
+    }
+    sum + correction
 }
 
 struct Image<'a> {
@@ -71,7 +190,9 @@ impl Image<'_> {
     }
 }
 
-fn stamp(brush: &Brush, weights: &mut [f32], tip: &Image<'_>, texture: &Image<'_>, dab: [f64; 4]) {
+fn stamp<const FLOW: bool>(
+    brush: &Brush, weights: &mut [f32], tip: &Image<'_>, texture: &Image<'_>, dab: [f64; 4],
+) {
     let [u, v, radius, strength] = dab;
     let pad = radius * brush.footprint;
     let raster = brush.raster as f64;
@@ -90,7 +211,7 @@ fn stamp(brush: &Brush, weights: &mut [f32], tip: &Image<'_>, texture: &Image<'_
     let radius_f32 = radius as f32;
     let tip_height = (radius * brush.roundness) as f32;
     let raster_f32 = raster as f32;
-    let gain = (brush.flow * strength) as f32;
+    let gain = (brush.gain * strength) as f32;
     let softness = brush.softness as f32;
     let grain = brush.grain as f32;
     for row in row0 as usize..row1 as usize {
@@ -114,36 +235,50 @@ fn stamp(brush: &Brush, weights: &mut [f32], tip: &Image<'_>, texture: &Image<'_
                 coverage *= texture.grain(column, row, brush.raster, grain);
             }
             let weight = &mut row_weights[column - brush.left];
-            *weight += (1.0 - *weight) * coverage * gain;
+            if FLOW {
+                *weight += (1.0 - *weight) * coverage * gain;
+            } else {
+                *weight = (*weight).max(coverage * gain);
+            }
         }
     }
 }
 
 /// # Safety
-/// The caller retains the contiguous arrays for this call. Dabs hold four
-/// f64s per row. Tip and texture arrays fit their read-only views. Weights
-/// holds width * height writable float32s, disjoint from the inputs.
+/// The caller retains the contiguous arrays for this call. Points holds
+/// count nonempty triples (x, y, pressure). Breaks holds sorted unique
+/// offsets strictly between zero and count. Tip and texture fit their
+/// views. Weights holds width * height writable float32s, disjoint from inputs.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_accumulate_brush_v1(
+pub unsafe extern "C" fn arachne_rasterize_uv_brush_v1(
     brush: &Brush,
-    dabs: *const [f64; 4],
+    stroke: &Stroke,
+    points: *const [f64; 3],
     count: usize,
+    breaks: *const usize,
+    break_count: usize,
     tip_view: &ImageView,
     tip: *const f32,
     texture_view: &ImageView,
     texture: *const f32,
     weights: *mut f32,
 ) {
-    let (dabs, tip, texture, weights) = unsafe {
+    let (points, breaks, tip, texture, weights) = unsafe {
         (
-            from_raw_parts(dabs, count),
+            from_raw_parts(points, count),
+            from_raw_parts(breaks, break_count),
             Image { view: tip_view, pixels: from_raw_parts(tip, tip_view.width * tip_view.height) },
             Image { view: texture_view, pixels: from_raw_parts(texture, texture_view.width * texture_view.height) },
             from_raw_parts_mut(weights, brush.width * brush.height),
         )
     };
-    for &dab in dabs {
-        stamp(brush, weights, &tip, &texture, dab);
+    if points.is_empty() {
+        return;
+    }
+    if stroke.spacing != 0.0 {
+        stroke.for_each_dab(points, breaks, |dab| stamp::<true>(brush, weights, &tip, &texture, dab));
+    } else {
+        stroke.for_each_dab(points, breaks, |dab| stamp::<false>(brush, weights, &tip, &texture, dab));
     }
 }
 
