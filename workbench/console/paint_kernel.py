@@ -1807,6 +1807,49 @@ def normal_atlas_kernel():
 
 
 @lru_cache(maxsize=1)
+def registration_atlas_kernel():
+    from ctypes import POINTER, Structure, byref, c_size_t, c_uint8, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_rasterize_registration_atlas_v1', None)
+    if solve is None:
+        return None
+
+    class Atlas(Structure):
+        _fields_ = [('size', c_size_t), ('owner', c_void_p), ('xyz', c_void_p),
+                    ('protected', c_void_p), ('collision', c_void_p)]
+
+    solve.argtypes = [c_void_p, c_void_p, c_void_p, c_size_t, c_void_p, c_size_t, POINTER(Atlas)]
+    solve.restype = c_uint8
+
+    def rasterize(points, uv, flags, selection, protected=None, collision=None):
+        size = 4096
+        shape = (size, size)
+        points = np.require(points, np.float64, ('C', 'A'))
+        uv = np.require(uv, np.float64, ('C', 'A'))
+        flags = np.require(flags, np.uint8, ('C', 'A'))
+        selection = np.require(selection, np.int32, ('C', 'A'))
+        protected = np.zeros(shape, np.uint8) if protected is None else np.require(protected, np.uint8, ('C', 'A', 'W'))
+        collision = np.zeros(shape, np.uint8) if collision is None else np.require(collision, np.uint8, ('C', 'A', 'W'))
+        face_count = len(points)
+        if (points.shape != (face_count, 3, 3) or uv.shape != (face_count, 3, 2) or flags.shape != (face_count,)
+                or selection.ndim != 1 or protected.shape != shape or collision.shape != shape):
+            raise ValueError('原 UV 缓存的三角面或像素尺寸不一致')
+        owner = np.empty(shape, np.int32)
+        xyz = np.empty((*shape, 3), np.float32)
+        atlas = Atlas(size, owner.ctypes.data, xyz.ctypes.data, protected.ctypes.data, collision.ctypes.data)
+        status = solve(points.ctypes.data, uv.ctypes.data, flags.ctypes.data, face_count,
+                       selection.ctypes.data, len(selection), byref(atlas))
+        if status == 0:
+            raise ValueError('目标材质没有可烘焙的 UV 像素')
+        if status == 2:
+            raise ValueError('原 UV 缓存引用了无效的三角面')
+        return dict(owner=owner, xyz=xyz, collision=collision, protected=protected)
+
+    return rasterize
+
+
+@lru_cache(maxsize=1)
 def mesh_atlases_kernel():
     from ctypes import POINTER, Structure, byref, c_bool, c_float, c_size_t, c_void_p
     import numpy as np
@@ -3880,7 +3923,7 @@ def require_native_paint():
         material_texel_uvs_kernel, material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel,
         material_uv_mapping_kernel,
         material_surface_kernel, projector_visibility_kernel, projector_sample_kernels, normal_atlas_kernel,
-        ambient_occlusion_kernel, mesh_atlases_kernel, mesh_mask_png_kernel,
+        ambient_occlusion_kernel, mesh_atlases_kernel, mesh_mask_png_kernel, registration_atlas_kernel,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,

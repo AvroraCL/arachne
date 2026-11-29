@@ -2,6 +2,7 @@ import {execFileSync,spawnSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import path from 'node:path';
 import {windowsVenv,windowsVenvPython} from '../python-runtime.mjs';
+import {buildPaintKernel} from './build-paint-kernel.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
 const python=process.env.ARACHNE_PYTHON||windowsVenvPython;
@@ -16,7 +17,7 @@ function check(executable,args,help){
   if(result.status!==0)throw Error(help);
 }
 
-function setup(){
+async function setup(){
   if(!process.env.ARACHNE_PYTHON&&!existsSync(python)){
     const version='import sys; sys.exit(sys.version_info[:2] != (3, 12))';
     const candidates=[['py.exe','-3.12'],['python.exe']];
@@ -32,6 +33,7 @@ function setup(){
   if(!npm)throw Error('请在仓库根目录运行 npm run setup:win。');
   run(process.execPath,[npm,'ci']);
   run(python,['-m','pip','install','-r','requirements.txt']);
+  await buildPaintKernel();
   process.env.ARACHNE_PYTHON=python;
   run(process.execPath,['scripts/seed-native-demo.mjs']);
 }
@@ -49,7 +51,7 @@ async function start(){
 try{
   if(process.platform!=='win32')throw Error('这个命令用于 Windows。macOS 请使用 npm start。');
   if(Number(process.versions.node.split('.')[0])<24)throw Error('请安装 Node.js 24 或更新版本。');
-  if(action==='setup')setup();
+  if(action==='setup')await setup();
   else if(action==='start')await start();
   else throw Error('请使用 npm run setup:win 或 npm run start:win。');
 }catch(error){

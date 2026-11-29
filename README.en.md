@@ -55,7 +55,7 @@ Clone the repository, then run the commands for your platform from its root.
 
 ### Apple Silicon macOS
 
-The documented environment is macOS 14 or later, Node.js 24 and Python 3.12.
+The documented environment is macOS 14 or later, Node.js 24, Python 3.12, Rust with Cargo, and the Xcode Command Line Tools.
 
 ```sh
 npm --prefix workbench/console ci
@@ -63,13 +63,14 @@ python3.12 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r workbench/console/requirements.txt
 export ARACHNE_PYTHON="$PWD/.venv/bin/python"
+node workbench/console/scripts/build-paint-kernel.mjs
 npm run seed:demo
 npm start
 ```
 
 ### Windows x64
 
-Install Node.js 24 and Python 3.12 x64 with the Python launcher or Python on your PATH. Open PowerShell in the repository root.
+Install Node.js 24, Python 3.12 x64 with the Python launcher or Python on your PATH, the Rust MSVC toolchain with Cargo, and Visual Studio C++ Build Tools. Open PowerShell in the repository root. The setup command builds the Rust library.
 
 ```powershell
 npm.cmd run setup:win

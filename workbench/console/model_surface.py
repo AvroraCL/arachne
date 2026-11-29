@@ -12,11 +12,11 @@ from model_glb import Model, checksum, normalize
 from glb_texture_maps import extract_texture_maps
 from native_worker_lock import cache_lock, watch_parent
 from paint_surface import projector_visibility
+from paint_kernel import registration_atlas_kernel
 
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'tools'))
 from guide_raster import raster
 from projection_scope import is_protected
-from uv_raster import pixel_bounds, sample_coordinates
 from view_select import choose
 
 
@@ -198,40 +198,13 @@ def adjacency(points, uv, normals, objects, labels):
 
 
 def material_atlas(points, uv, protected_faces, selection, baseline=None):
-    res = 4096
-    owner = np.full((res,res),-1,dtype=np.int32)
-    xyz_map = np.zeros((res,res,3),dtype=np.float32)
-    protected = np.zeros((res,res),dtype=np.uint8)
-    collision = np.zeros_like(protected)
-    for face in selection:
-        a,b,c = uv[face]
-        low,high = pixel_bounds(uv[face],res)
-        den = (b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1])
-        if abs(den)<1e-12:
-            continue
-        for row in range(low[1],high[1]+1,64):
-            xx,yy = np.meshgrid(np.arange(low[0],high[0]+1),np.arange(row,min(row+64,high[1]+1)))
-            x,y = sample_coordinates(xx,yy,res)
-            wa = ((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/den
-            wb = ((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/den
-            wc = 1-wa-wb
-            inside = (wa>=-1e-6)&(wb>=-1e-6)&(wc>=-1e-6)
-            x,y = xx[inside],yy[inside]
-            position = np.column_stack((wa[inside],wb[inside],wc[inside])) @ points[face]
-            if protected_faces[face]:
-                protected[y,x] = 1
-            fresh = owner[y,x]<0
-            disagree = ~fresh & (np.linalg.norm(xyz_map[y,x]-position,axis=1)>1e-4)
-            collision[y[disagree],x[disagree]] = 1
-            owner[y[fresh],x[fresh]] = face
-            xyz_map[y[fresh],x[fresh]] = position[fresh]
-    if baseline is not None:
-        with np.load(baseline) as original:
-            np.maximum(protected,original['protected'],out=protected)
-            np.maximum(collision,original['collision'],out=collision)
-    if not (owner>=0).any():
-        raise ValueError('目标材质没有可烘焙的 UV 像素')
-    return dict(owner=owner,xyz=xyz_map,collision=collision,protected=protected)
+    rasterize = registration_atlas_kernel()
+    if rasterize is None:
+        raise ValueError('原 UV 缓存重建需要新版 Rust 内核，请重新构建原生库或更新桌面版')
+    if baseline is None:
+        return rasterize(points, uv, protected_faces, selection)
+    with np.load(baseline) as original:
+        return rasterize(points, uv, protected_faces, selection, original['protected'], original['collision'])
 
 
 def map_material(file, points, uv, protected_faces, selection, baseline):

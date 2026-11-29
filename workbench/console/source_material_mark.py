@@ -6,10 +6,11 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from image_color_spaces import encode
 from model_glb import Model
 from model_surface import material_atlas, surface
 from paint_surface import Surface
-from paint_worker import sample_document, encode
+from paint_worker import sample_document
 
 
 def project(cfg):

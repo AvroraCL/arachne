@@ -178,7 +178,7 @@ Windows 桌面包默认内置原生 GLB 示例。需要随包分发 Blender 以�
 
 ### Apple Silicon macOS
 
-验收环境为 Apple Silicon、macOS 14 或更新版本、Node.js 24 和 Python 3.12。如需生成旧版示例或迁移旧 `.blend` 工程，安装 Blender 到「应用程序」，或设置 `ARACHNE_BLENDER` 指向 Blender 可执行文件。构建 Mac 应用还需安装 Xcode Command Line Tools。
+源码环境需要 Apple Silicon、macOS 14 或更新版本、Node.js 24、Python 3.12、Rust（含 Cargo）和 Xcode Command Line Tools。如需生成旧版示例或迁移旧 `.blend` 工程，安装 Blender 到「应用程序」，或设置 `ARACHNE_BLENDER` 指向 Blender 可执行文件。
 
 在仓库根目录执行：
 
@@ -188,6 +188,7 @@ python3.12 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r workbench/console/requirements.txt
 export ARACHNE_PYTHON="$PWD/.venv/bin/python"
+node workbench/console/scripts/build-paint-kernel.mjs
 npm run seed:demo
 npm start
 ```
@@ -212,7 +213,7 @@ npm start
 
 ### Windows x64 开发环境
 
-安装 Node.js 24 和 Python 3.12 x64。Python 安装时启用 Python 启动器或将 Python 加入 PATH。迁移旧工程时可使用本机 Blender，也可将 `$env:ARACHNE_BLENDER` 设为 `blender.exe` 的完整路径。
+安装 Node.js 24、Python 3.12 x64、Rust MSVC 工具链（含 Cargo）和 Visual Studio C++ 生成工具。Python 安装时启用 Python 启动器或将 Python 加入 PATH。迁移旧工程时可使用本机 Blender，也可将 `$env:ARACHNE_BLENDER` 设为 `blender.exe` 的完整路径。
 
 在仓库根目录打开 PowerShell：
 
@@ -221,17 +222,17 @@ npm.cmd run setup:win
 npm.cmd run start:win
 ```
 
-首次运行 `setup:win` 会安装依赖、建立 `.venv` 并生成示例模型。后续用 `start:win` 启动，打开 [本机工作台](http://127.0.0.1:8766/)，按 Ctrl+C 退出。可以通过 `npm.cmd run start:win -- --port 8770` 更换端口。工程默认保存在 `workbench/console/data`。
+首次运行 `setup:win` 会安装依赖、建立 `.venv`、构建 Rust 原生库并生成示例模型。后续用 `start:win` 启动，打开 [本机工作台](http://127.0.0.1:8766/)，按 Ctrl+C 退出。可以通过 `npm.cmd run start:win -- --port 8770` 更换端口。工程默认保存在 `workbench/console/data`。
 
 Windows 验收覆盖示例、4K 烘焙、贴图和工程 ZIP 回导、建模后原 UV 校验及路径追踪出图。
 
 ### 绘制原生计算
 
-安装包含 Cargo 的 Rust 工具链后，在仓库根目录运行 `node workbench/console/scripts/build-paint-kernel.mjs`，然后重启源码工作台。首次构建由 Cargo 按 `Cargo.lock` 下载固定版本的依赖；可用 `ARACHNE_RUSTC` 指定编译器。源码环境未构建时沿用 NumPy 和 Pillow。Mac 和 Windows 桌面构建会把原生库放进安装包，使用者无需安装 Rust。跨平台打包 Windows 时，需要用 `ARACHNE_WINDOWS_PAINT_KERNEL` 指定在 Windows x64 构建的 DLL。
+在仓库根目录运行 `node workbench/console/scripts/build-paint-kernel.mjs` 可以更新原生库，构建后重启源码工作台。首次构建由 Cargo 按 `Cargo.lock` 下载固定版本的依赖，可用 `ARACHNE_RUSTC` 指定编译器。Mac 和 Windows 桌面构建会把原生库放进安装包，使用者无需安装 Rust。跨平台打包 Windows 时，需要用 `ARACHNE_WINDOWS_PAINT_KERNEL` 指定在 Windows x64 构建的 DLL。
 
 性能复测可在 `workbench/console` 下运行 `PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -B tests/bench-image-kernel.py stack measure`，或把场景换成 `full`、`brush`、`selection`。先在未构建原生库的源码目录测 NumPy，再给构建脚本传入临时输出目录，用 `ARACHNE_PAINT_KERNEL` 指向该库复测同一场景。笔刷专项使用 `PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -B tests/bench-brush-coverage.py` 测覆盖率、4K 合成和峰值内存，再运行 `node tests/image-brush-kernel-integration.mjs` 用同一份稿测浏览器绘制和历史恢复。
 
-从源码使用网格贴图烘焙或「渲染 → 高低模法线烘焙」前，需按上文构建当前版本的 Rust 原生库。桌面版已包含该库。
+原 UV 缓存重建、网格贴图烘焙和「渲染 → 高低模法线烘焙」使用当前版本的 Rust 原生库。
 
 浏览器的图层移动、笔刷局部合成和蒙版羽化使用随工作台分发的 WebAssembly 模块。改动 `workbench/console/native-paint/move_preview.rs` 或其中引入的计算模块后，先用 `rustup target add wasm32-unknown-unknown` 安装编译目标，再运行 `node workbench/console/scripts/build-image-move-kernel.mjs` 更新分发文件。
 
