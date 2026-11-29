@@ -15,7 +15,7 @@ import numpy as np
 
 from paint_surface import Surface, registered_surface
 from paint_kernel import (
-    legacy_top_atlas_kernel,
+    decal_sample_kernel, legacy_top_atlas_kernel,
     material_atlas_uvs_kernel, material_bake_output_kernel, material_document_sampler, material_finish_group_kernel, material_layer_uv_kernel,
     material_mask_stack_kernel,
     material_layer_mix_kernel, material_preview_kernel, material_stack_kernel,
@@ -82,51 +82,6 @@ def sample_document(field,u,v,name,repeat=False,linear=False):
         a=rgba[:,3]*weight;alpha+=a;premult+=value*(a[:,None] if name in RGB else a)
     denominator=alpha[:,None] if name in RGB else alpha
     return np.divide(premult,denominator,out=np.zeros_like(premult),where=denominator>0),alpha
-
-
-def coordinates(u, v, layer, shape):
-    a = math.radians(layer['rotation'])
-    cos, sin = math.cos(a), math.sin(a)
-    width, height = shape[1], shape[0]
-    scale = layer['scale'] / max(width, height)
-    sx,sy = layer.get('uvScale',(1,1))
-    scale_x, scale_y = width*scale*sx, height*scale*sy
-    native = material_layer_uv_kernel()
-    if native is not None:
-        mapped = native(u,v,(layer['x'],layer['y']),(scale_x,scale_y),(0,0),cos,sin,True)
-        if mapped is not None:
-            return mapped
-    x, y = u-layer['x'], v-layer['y']
-    return ((x*cos+y*sin)/scale_x+.5,(-x*sin+y*cos)/scale_y+.5)
-
-
-def canvas_decal_bounds(layer, image_shape, shape):
-    height, width = shape
-    image_height, image_width = image_shape[:2]
-    sx, sy = layer.get('uvScale', (1, 1))
-    scale = layer['scale'] / (2*max(image_width, image_height))
-    half_width = image_width*scale*abs(sx)
-    half_height = image_height*scale*abs(sy)
-    angle = math.radians(layer['rotation'])
-    c, s = abs(math.cos(angle)), abs(math.sin(angle))
-    dx, dy = half_width*c + half_height*s, half_width*s + half_height*c
-    x, y = layer['x'], 1-layer['y']
-    # Round outward. The exact transformed rectangle still rejects its corners.
-    return (max(0, math.floor((x-dx)*width-.5)), min(width, math.ceil((x+dx)*width-.5)+1),
-            max(0, math.floor((y-dy)*height-.5)), min(height, math.ceil((y+dy)*height-.5)+1))
-
-
-def canvas_decal_texels(allowed, start, end, width, bounds):
-    left, right, bottom, top = bounds
-    first, last = max(bottom, start//width), min(top, (end-1)//width+1)
-    if first >= last or left >= right:
-        return np.empty(0, dtype=np.intp)
-    if left == 0 and right == width:
-        begin, finish = max(start, first*width), min(end, last*width)
-        return np.flatnonzero(allowed[begin:finish]) + begin
-    rows, cols = np.nonzero(allowed.reshape(-1,width)[first:last,left:right])
-    ids = (rows+first)*width + cols + left
-    return ids[(ids>=start)&(ids<end)]
 
 
 def texture_coords(u, v, tiling):
@@ -330,7 +285,12 @@ def composite_layers(cfg, step, material_images, live_stride):
             projected_ids, projected_uv = projection
             keep = surface.allowed[projected_ids]
             projection = projected_ids[keep], projected_uv[keep]
-        canvas_bounds = canvas_decal_bounds(layer,image.shape,shape) if layer.get('space')=='uv' else None
+        decal = None
+        if image is not None and projection is None:
+            build_decal = decal_sample_kernel()
+            if build_decal is None:
+                raise RuntimeError('平面贴花需要新版 Rust 内核，请重新构建工作台')
+            decal = build_decal(layer,image.shape,shape,surface.allowed,reference_valid,reference_uv)
         strokes = surface.paint(layer.get('strokes',[]),opacity,color,stroke_sample) if layer['kind']=='paint' and not inspection else None
         if material_id and material_id not in fill_graphs and not inspection:
             fill_graphs[material_id] = MaterialGraph(cfg['fillMaterialPlans'][material_id],cfg['assets'],material_images)
@@ -340,7 +300,7 @@ def composite_layers(cfg, step, material_images, live_stride):
             if projected:
                 triplanar[layer['id']] = projected
                 projection_normals |= 'normal' in projected
-        layers.append((layer,image,mask,maps,opacity,projection,canvas_bounds,strokes,reference_valid,reference_uv,scopes,input_only,anchors))
+        layers.append((layer,image,mask,maps,opacity,projection,decal,strokes,scopes,input_only,anchors))
     if triplanar:
         projection_data = projection_geometry(surface, source, projection_normals)
     base = enabled_base(paint)
@@ -363,7 +323,7 @@ def composite_layers(cfg, step, material_images, live_stride):
         # Keep only the requested scalar channels for this tile. No full-size anchor images.
         anchor_tiles = {}
 
-        for layer,image,mask,maps,opacity,projection,canvas_bounds,strokes,reference_valid,reference_uv,scopes,input_only,anchors in layers:
+        for layer,image,mask,maps,opacity,projection,decal,strokes,scopes,input_only,anchors in layers:
             if not input_only and (stack or scopes):
                 if scope_args is None:
                     ids = np.arange(start, end)
@@ -383,16 +343,8 @@ def composite_layers(cfg, step, material_images, live_stride):
                 span = at_range(projected_ids,start,end)
                 ids = projected_ids[span]
                 u,v = projected_uv[span].T
-            elif image is not None:
-                if canvas_bounds is not None:
-                    ids = canvas_decal_texels(surface.allowed,start,end,shape[1],canvas_bounds)
-                    coords = atlas_uv(ids,shape,centers=True)
-                else:
-                    ids = np.flatnonzero(reference_valid[start:end]&surface.allowed[start:end])+start
-                    coords = reference_uv[ids].T
-                u,v = coordinates(*coords,layer,image.shape)
-                visible = (u>=0)&(u<=1)&(v>=0)&(v<=1)
-                ids,u,v = ids[visible],u[visible],v[visible]
+            elif decal is not None:
+                ids,u,v = decal(start,end)
             else:
                 if projected:
                     ids = np.flatnonzero(surface.allowed[start:end])+start

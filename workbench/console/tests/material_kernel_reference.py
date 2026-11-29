@@ -373,3 +373,14 @@ def rotated_normal(value, angle):
     result[:, 0] = x*cos+y*sin+.5
     result[:, 1] = -x*sin+y*cos+.5
     return result
+
+
+
+def decal_coordinates(u,v,layer,shape):
+    angle = math.radians(layer['rotation'])
+    cos,sin = math.cos(angle),math.sin(angle)
+    height,width = shape[:2]
+    scale = layer['scale']/max(width,height)
+    sx,sy = layer.get('uvScale',(1,1))
+    x,y = u-layer['x'],v-layer['y']
+    return ((x*cos+y*sin)/(width*scale*sx)+.5,(-x*sin+y*cos)/(height*scale*sy)+.5)

@@ -1743,8 +1743,76 @@ def material_atlas_uvs_kernel():
 
 
 @lru_cache(maxsize=1)
-def material_layer_uv_kernel():
+def material_layer_transform_type():
+    from ctypes import Structure, c_double
+
+    class Transform(Structure):
+        _fields_ = [('origin',c_double*2),('scale',c_double*2),('offset',c_double*2),('cos',c_double),('sin',c_double)]
+
+    return Transform
+
+
+@lru_cache(maxsize=1)
+def decal_sample_kernel():
     from ctypes import POINTER, Structure, byref, c_bool, c_double, c_size_t, c_void_p
+    import numpy as np
+
+    library = native_paint_library()
+    prepare = getattr(library,'arachne_prepare_decal_map_v1',None)
+    collect = getattr(library,'arachne_collect_decal_samples_v1',None)
+    if prepare is None or collect is None:
+        return None
+
+    class Plan(Structure):
+        _fields_ = [('transform',material_layer_transform_type()),('width',c_size_t),('height',c_size_t),
+                    ('bounds',c_size_t*4),('canvas',c_bool)]
+
+    pair = c_double*2
+    prepare.argtypes = [POINTER(Plan),POINTER(pair),POINTER(pair),c_double,c_double,*([c_size_t]*4),c_bool]
+    prepare.restype = None
+    collect.argtypes = [POINTER(Plan),c_void_p,c_void_p,c_void_p,c_size_t,c_size_t,c_void_p,c_void_p,c_void_p]
+    collect.restype = c_size_t
+
+    def build(layer,image_shape,shape,allowed,reference_valid=None,reference_uv=None):
+        height,width = shape
+        image_height,image_width = image_shape[:2]
+        canvas = layer.get('space')=='uv'
+        atlas_count = len(allowed)
+        if (allowed.shape != (height*width,) or allowed.dtype!=np.bool_ or
+                min(height,width,image_height,image_width)<1):
+            raise ValueError('平面贴花的图集或图像尺寸无效')
+        if not canvas and (reference_valid is None or reference_uv is None
+                           or reference_valid.shape!=(atlas_count,) or reference_valid.dtype!=np.bool_
+                           or reference_uv.shape!=(atlas_count,2) or reference_uv.dtype!=np.float32):
+            raise ValueError('旧顶视贴花的投影数据无效')
+        allowed = np.require(allowed,requirements=('C','A'))
+        if not canvas:
+            reference_valid = np.require(reference_valid,requirements=('C','A'))
+            reference_uv = np.require(reference_uv,requirements=('C','A'))
+        plan = Plan()
+        origin,axes = pair(layer['x'],layer['y']),pair(*layer.get('uvScale',(1,1)))
+        prepare(byref(plan),byref(origin),byref(axes),layer['scale'],layer['rotation'],
+                width,height,image_width,image_height,canvas)
+        dtype = np.float64 if canvas else np.float32
+
+        def samples(start,end):
+            if not 0<=start<=end<=atlas_count:
+                raise ValueError('平面贴花的图集块超出范围')
+            count = end-start
+            ids = np.empty(count,np.intp)
+            u,v = np.empty(count,dtype),np.empty(count,dtype)
+            used = collect(byref(plan),allowed.ctypes.data,None if canvas else reference_valid.ctypes.data,
+                           None if canvas else reference_uv.ctypes.data,start,end,ids.ctypes.data,u.ctypes.data,v.ctypes.data)
+            return ids[:used],u[:used],v[:used]
+
+        return samples
+
+    return build
+
+
+@lru_cache(maxsize=1)
+def material_layer_uv_kernel():
+    from ctypes import POINTER, byref, c_bool, c_double, c_size_t, c_void_p
     import numpy as np
 
     solve = getattr(native_paint_library(),'arachne_material_layer_uv_v1',None)
@@ -1752,8 +1820,7 @@ def material_layer_uv_kernel():
         return None
     samples = graph_samples_type()
 
-    class Transform(Structure):
-        _fields_ = [('origin',c_double*2),('scale',c_double*2),('offset',c_double*2),('cos',c_double),('sin',c_double)]
+    Transform = material_layer_transform_type()
 
     solve.argtypes = [POINTER(samples),c_size_t,POINTER(Transform),c_bool,c_void_p,c_void_p]
     solve.restype = None
@@ -4189,7 +4256,7 @@ def require_native_paint():
         material_texture_kernel, material_raster_kernel, material_bake_output_kernel,
         material_plan_kernel,
         material_document_sampler, material_mask_stack_kernel, material_crease_angles_kernel,
-        material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel,
+        material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel, decal_sample_kernel,
         projector_visibility_kernel, projector_sample_kernels,
         registration_topology_kernels, registration_guides_kernel, registration_view_kernel,
         registration_cache_writer, registration_cache_reader, registration_surface_kernel,

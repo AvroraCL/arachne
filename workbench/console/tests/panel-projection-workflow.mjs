@@ -80,23 +80,63 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   for(let i=0;i<bytes.length;i++)maxima[i%15]=Math.max(maxima[i%15],Math.abs(bytes[i]-final[i]));
   assert.deepEqual(maxima,Array(15).fill(0),'direct maps versus library: '+maxima);
   doc=await api(paint+'/undo',{revision:direct.revision});
-  const job=await api(paint+'/preview',{revision:doc.revision,requestId:'triplanar-fold'});
-  let result;
-  for(let n=0;n<900;n++){
-    result=await api(url+'/jobs/'+job.id);if(result.status==='failed')throw Error(result.error);
-    if(result.status==='completed')break;await delay(200);
+  async function bake(current,requestId){
+    const job=await api(paint+'/preview',{revision:current.revision,requestId});
+    let result;
+    for(let n=0;n<900;n++){
+      result=await api(url+'/jobs/'+job.id);
+      if(result.status==='failed')throw Error(result.error);
+      if(result.status==='completed')break;
+      await delay(200);
+    }
+    assert.equal(result.status,'completed');
+    assert.equal(result.paintReport.uv_unchanged,true);
+    return result;
   }
-  assert.equal(result.status,'completed');assert.equal(result.paintReport.uv_unchanged,true);
+  const result=await bake(doc,'triplanar-fold');
   assert.equal(result.paintReport.protectedTexelsWritten,0);
   for(const [name,location] of [['color',result.colorUrl],['normal',result.materialUrls.normal]]){
     const response=await fetch(origin+location);assert.ok(response.ok,location);
     await fs.writeFile(path.join(folder,'baked-'+name+'.png'),Buffer.from(await response.arrayBuffer()));
   }
   console.log(execFileSync(python,[pixels,'check',folder],{encoding:'utf8'}).trim());
+  const decalName='画布贴花样张.png';
+  const placed=(await api(paint+'/assets',{revision:doc.revision,name:decalName,
+    data:(await fs.readFile(path.join(folder,'color.png'))).toString('base64'),placement:{x:.37,y:.40}})).document;
+  const decal=placed.paint.layers.find(layer=>layer.name===decalName);
+  assert.equal(decal.space,'uv');
+  const placedPixels=await sample(placed);
+  assert.ok(!placedPixels.equals(final));
+  await page.reload();
+  await page.getByRole('button',{name:decalName,exact:true}).click();
+  const projection=page.locator('details[data-property-section=projection]:visible').first();
+  if(await projection.getAttribute('open')===null)await projection.locator('summary').click();
+  const rotation=projection.getByRole('spinbutton',{name:'旋转角度',exact:true});
+  const savingDecal=page.waitForResponse(response=>response.url().endsWith('/paint/commands'));
+  await rotation.fill('37.25');await rotation.press('Tab');
+  const decalResponse=await savingDecal;
+  assert.ok(decalResponse.ok(),await decalResponse.text());
+  const turnedDecal=await decalResponse.json();
+  assert.equal(turnedDecal.paint.layers.find(layer=>layer.id===decal.id).rotation,37.25);
+  const turnedPixels=await sample(turnedDecal,'canvas-decal');
+  assert.ok(!turnedPixels.equals(placedPixels));
+  const decalUndo=await api(paint+'/undo',{revision:turnedDecal.revision});
+  assert.ok((await sample(decalUndo)).equals(placedPixels));
+  const decalRedo=await api(paint+'/redo',{revision:decalUndo.revision});
+  await page.goto(origin);await page.goto(origin+'/paint.html?project='+decalRedo.id);
+  assert.ok((await sample(decalRedo)).equals(turnedPixels));
+  await shown(decalRedo,'canvas-decal-view');
+  const decalBake=await bake(decalRedo,'canvas-decal');
+  assert.equal(decalBake.paintReport.protectedTexelsWritten,0);
+  const canvasColor=await fetch(origin+decalBake.colorUrl);
+  assert.ok(canvasColor.ok);
+  await fs.writeFile(path.join(folder,'canvas-decal-color.png'),Buffer.from(await canvasColor.arrayBuffer()));
+  console.log('Canvas decal placement, UI rotation, exact undo/redo, reopen and 4K bake passed.');
   if(process.env.ARACHNE_PROJECTION_EVIDENCE){
     const evidence=process.env.ARACHNE_PROJECTION_EVIDENCE;
     await fs.mkdir(evidence,{recursive:true});
-    const files=['uv-view.png','tri-view.png','rotated-view.png','final.raw','baked-color.png','baked-normal.png'];
+    const files=['uv-view.png','tri-view.png','rotated-view.png','final.raw','baked-color.png','baked-normal.png',
+      'canvas-decal.raw','canvas-decal-view.png','canvas-decal-color.png'];
     for(const name of files)await fs.copyFile(path.join(folder,name),path.join(evidence,name));
   }
 }

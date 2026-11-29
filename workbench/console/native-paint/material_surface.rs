@@ -211,6 +211,187 @@ macro_rules! rotated_pair {
     }
 }
 
+#[repr(C)]
+pub struct DecalMap {
+    transform: LayerUv,
+    width: usize,
+    height: usize,
+    bounds: [usize; 4],
+    canvas: bool,
+}
+
+/// Prepare a planar decal at its saved size, rotation and mirroring.
+///
+/// # Safety
+/// Origin and axes contain two finite f64 elements each. Dimensions and
+/// scale are positive, and axes cannot be zero. Output is disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_prepare_decal_map_v1(
+    output: &mut MaybeUninit<DecalMap>,
+    origin: &[f64; 2],
+    axes: &[f64; 2],
+    size: f64,
+    degrees: f64,
+    width: usize,
+    height: usize,
+    image_width: usize,
+    image_height: usize,
+    canvas: bool,
+) {
+    let amount = size / image_width.max(image_height) as f64;
+    let scale = [
+        (image_width as f64 * amount) * axes[0],
+        (image_height as f64 * amount) * axes[1],
+    ];
+    let angle = degrees.to_radians();
+    let (cos, sin) = (angle.cos(), angle.sin());
+    let transform = LayerUv {
+        origin: *origin,
+        scale,
+        offset: [0.0; 2],
+        cos,
+        sin,
+    };
+    let bounds = if canvas {
+        let [x, y] = *origin;
+        let y = 1.0 - y;
+        let [w, h] = scale.map(|x| x.abs() * 0.5);
+        let (c, s) = (cos.abs(), sin.abs());
+        let (dx, dy) = (w * c + h * s, w * s + h * c);
+        // Round outward before rejection by the transformed rectangle.
+        let lower = |edge: f64, count: usize| (edge * count as f64 - 0.5).floor().max(0.0) as usize;
+        let upper = |edge: f64, count: usize| {
+            ((edge * count as f64 - 0.5).ceil() + 1.0).min(count as f64) as usize
+        };
+        [
+            lower(x - dx, width),
+            upper(x + dx, width),
+            lower(y - dy, height),
+            upper(y + dy, height),
+        ]
+    } else {
+        [0, width, 0, height]
+    };
+    output.write(DecalMap {
+        transform,
+        width,
+        height,
+        bounds,
+        canvas,
+    });
+}
+
+fn compact_decal<T: Copy + PartialOrd + From<f32>>(
+    ids: impl Iterator<Item = (usize, [T; 2])>,
+    map: impl Fn([T; 2]) -> [T; 2],
+    output_ids: &mut [MaybeUninit<isize>],
+    u: &mut [MaybeUninit<T>],
+    v: &mut [MaybeUninit<T>],
+) -> usize {
+    let interval = T::from(0.0)..=T::from(1.0);
+    let mut used = 0;
+    for (id, coords) in ids {
+        let [x, y] = map(coords);
+        if interval.contains(&x) && interval.contains(&y) {
+            output_ids[used].write(id as isize);
+            u[used].write(x);
+            v[used].write(y);
+            used += 1;
+        }
+    }
+    used
+}
+
+/// Collect visible planar decal samples in atlas order, fusing the UV
+/// transform with clipping and geometry coverage.
+///
+/// # Safety
+/// Allowed covers width times height bytes. In fixed-top mode the original
+/// projection buffers cover the same number of cells. Start and end are
+/// ordered within the atlas. Disjoint outputs have end minus start rows,
+/// using f64 coordinates for canvas decals and f32 for fixed-top decals.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_collect_decal_samples_v1(
+    plan: &DecalMap,
+    allowed: *const u8,
+    reference_valid: *const u8,
+    reference_uv: *const [f32; 2],
+    start: usize,
+    end: usize,
+    ids: *mut MaybeUninit<isize>,
+    u: *mut c_void,
+    v: *mut c_void,
+) -> usize {
+    if start == end {
+        return 0;
+    }
+    let count = end - start;
+    let allowed = unsafe { from_raw_parts(allowed.add(start), count) };
+    let ids = unsafe { from_raw_parts_mut(ids, count) };
+    let LayerUv {
+        origin,
+        scale,
+        cos,
+        sin,
+        ..
+    } = plan.transform;
+    macro_rules! collect {
+        ($kind:ty, $inputs:expr) => {{
+            let [x0, y0] = origin.map(|x| x as $kind);
+            let [sx, sy] = scale.map(|x| x as $kind);
+            let (cos, sin) = (cos as $kind, sin as $kind);
+            let (u, v) = unsafe {
+                (
+                    from_raw_parts_mut(u.cast::<MaybeUninit<$kind>>(), count),
+                    from_raw_parts_mut(v.cast::<MaybeUninit<$kind>>(), count),
+                )
+            };
+            compact_decal(
+                $inputs,
+                |[u, v]| {
+                    let [x, y] = rotated_pair!(u - x0, v - y0, cos, sin);
+                    [x / sx + 0.5, y / sy + 0.5]
+                },
+                ids,
+                u,
+                v,
+            )
+        }};
+    }
+    if plan.canvas {
+        let [left, right, bottom, top] = plan.bounds;
+        if left >= right {
+            return 0;
+        }
+        let width = plan.width;
+        let rows = (start / width).max(bottom)..((end - 1) / width + 1).min(top);
+        let inputs = rows.flat_map(|row| {
+            let first = row * width;
+            let v = 1.0 - (row as f64 + 0.5) / plan.height as f64;
+            ((first + left).max(start)..(first + right).min(end))
+                .filter(|&id| allowed[id - start] != 0)
+                .map(move |id| {
+                    let u = ((id - first) as f64 + 0.5) / width as f64;
+                    (id, [u, v])
+                })
+        });
+        collect!(f64, inputs)
+    } else {
+        let (valid, uv) = unsafe {
+            (
+                from_raw_parts(reference_valid.add(start), count),
+                from_raw_parts(reference_uv.add(start), count),
+            )
+        };
+        let inputs = allowed.iter().zip(valid).zip(uv).enumerate().filter_map(
+            |(i, ((&allowed, &valid), &uv))| {
+                (allowed != 0 && valid != 0).then_some((start + i, uv))
+            },
+        );
+        collect!(f32, inputs)
+    }
+}
+
 /// Transform layer UVs for either a bounded decal or a repeating texture.
 ///
 /// # Safety

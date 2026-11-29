@@ -184,12 +184,13 @@ print('native')
 test('Rust layer UVs preserve atlas conventions, mirrored decals and rotated tangent normals',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
+import math
 import numpy as np
 from paint_kernel import material_atlas_uvs_kernel,material_layer_uv_kernel,material_normal_uv_kernel
-from paint_worker import atlas_uv,coordinates,texture_coords
+from paint_worker import atlas_uv,texture_coords
 import sys
 sys.path.insert(0,'tests')
-from material_kernel_reference import rotated_normal
+from material_kernel_reference import decal_coordinates,rotated_normal
 
 if any(kernel() is None for kernel in (material_atlas_uvs_kernel,material_layer_uv_kernel,material_normal_uv_kernel)):
     print('unbuilt')
@@ -211,18 +212,62 @@ for dtype in (np.float32,np.float64):
     for angle in (-720.,-90.,0.,37.25,90.,133.):
         decal=dict(x=.23,y=.59,rotation=angle,scale=.74,uvScale=(-.92,1.2))
         tiling=dict(repeat=2.3,repeatY=.7,rotation=angle,offsetX=-.447,offsetY=.713)
+        expected_decal=decal_coordinates(u,v,decal,(43,71))
+        origin=(decal['x'],decal['y'])
+        angle_rad=math.radians(angle)
+        scale=decal['scale']/71
+        actual_decal=material_layer_uv_kernel()(u,v,origin,(71*scale*-.92,43*scale*1.2),
+                                                (0,0),math.cos(angle_rad),math.sin(angle_rad),True)
         with patch('paint_worker.material_layer_uv_kernel',return_value=None):
-            expected_decal=coordinates(u,v,decal,(43,71))
             expected_tiling=texture_coords(u,v,tiling)
         with patch('material_kernel_reference.material_normal_uv_kernel',return_value=None):
             expected_normal=rotated_normal(normal,angle)
-        np.testing.assert_array_equal(coordinates(u,v,decal,(43,71)),expected_decal)
+        np.testing.assert_array_equal(actual_decal,expected_decal)
         np.testing.assert_array_equal(texture_coords(u,v,tiling),expected_tiling)
         np.testing.assert_array_equal(rotated_normal(normal,angle),expected_normal)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
   if(result==='unbuilt')t.skip('build the native paint kernel for layer UV checks');
   else if(result!=='native')throw Error(result);
+});
+
+test('Rust planar decals compact tiled UV canvas and saved top projection exactly',()=>{
+  execFileSync(pythonExecutable(),['-B','-X','utf8','-c',`
+from itertools import product
+import numpy as np
+from paint_kernel import decal_sample_kernel
+from tests.material_kernel_reference import decal_coordinates
+
+build=decal_sample_kernel()
+rng=np.random.default_rng(4901)
+shape=(117,231)
+height,width=shape
+count=height*width
+ids=np.arange(count)
+allowed=rng.random(count)>.25
+valid=(rng.random(count)>.43)&allowed
+old_uv=rng.random((count,2),dtype=np.float32)
+old_uv[111:115]=[[.5,.5],[np.nan,0],[0,np.inf],[1,1]]
+uv_center=((ids%width+.5)/width,1-(ids//width+.5)/height)
+starts=(0,1,width-2,width+3,8*width-1,49*width,112*width+17,count)
+with np.errstate(invalid='ignore'):
+    for canvas,angle,image in product((False,True),(-720.,-90.,0.,37.25,90.,133.),((43,71,4),(37,4,4),(1,1,4))):
+        layer=dict(x=.23,y=.59,scale=.74,rotation=angle,uvScale=(-.92,1.2))
+        if canvas:
+            layer['space']='uv'
+        sample=build(layer,image,shape,allowed,valid,old_uv)
+        u,v=decal_coordinates(*(uv_center if canvas else old_uv.T),layer,image)
+        visible=(u>=0)&(u<=1)&(v>=0)&(v<=1)&allowed
+        if not canvas:
+            visible&=valid
+        for start,end in zip(starts,starts[1:]):
+            active=ids[visible&(ids>=start)&(ids<end)]
+            observed=sample(start,end)
+            for values,expected in zip(observed,(active,u[active],v[active])):
+                np.testing.assert_array_equal(values,expected)
+                assert values.dtype==expected.dtype
+        assert all(not len(output) for output in sample(count,count))
+`],{cwd:new URL('..',import.meta.url)});
 });
 
 test('native texture sampling preserves atlas, tiled, and graph addressing exactly',t=>{
