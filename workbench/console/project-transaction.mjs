@@ -49,7 +49,8 @@ function projectKernel(){
   if(!kernel){
     try{
       const module=new WebAssembly.Module(fs.readFileSync(new URL('./public/project-transaction-kernel.wasm',import.meta.url)));
-      kernel=new WebAssembly.Instance(module,{files}).exports;
+      const clock={valid_timestamp:(address,length)=>Number(Number.isFinite(Date.parse(view(address,length).toString('utf8'))))};
+      kernel=new WebAssembly.Instance(module,{files,clock}).exports;
     }catch(cause){throw Error('无法加载 Rust 工程保存组件，请重新构建或更新桌面版',{cause});}
   }
   return kernel;

@@ -9,23 +9,25 @@ import {pathTraceOptions} from './path-trace-render.mjs';
 import {cyclesResource} from './cycles-resource.mjs';
 import {renderBookmarkLimit} from './public/paint-delivery-options.mjs';
 import {checkedTexturePreset} from './public/texture-export-presets.mjs';
+import {callProjectKernel} from './project-transaction.mjs';
 
 const PYTHON=process.env.ARACHNE_PYTHON||'python';
 export const paintExportTypes=['paint-export','paint-texture-export','paint-glb-export'];
-let baseUrl='',stopping=false,generation=0;
-const queue=[],active=new Map();
-// Run one memory-heavy render or bake at a time. File tasks have a separate
-// bounded slot so a render does not hold up an independent project backup.
-const laneOf=type=>['paint-render','paint-export'].includes(type)?'render':
-  ['paint-preview','paint-draft'].includes(type)?'bake':'file';
+let baseUrl='',stopping=false,generation=0,queue=[];
+const active=new Map();
+const encode=value=>Buffer.from(JSON.stringify(value));
+function jobKernel(operation,input){
+  const result=callProjectKernel('jobs_call',operation,input,bytes=>JSON.parse(bytes.toString('utf8')));
+  if(result===undefined)throw Error('后台任务状态无效');
+  return result;
+}
+const transition=(event,status=null,reason=null)=>jobKernel(2,encode([event,status,reason]));
 export const setBaseUrl=url=>{baseUrl=url;};
 export const jobUpdates=()=>generation;
 export const hasPendingJobs=()=>active.size>0||queue.some(job=>!job.cancelRequested);
 const validJobId=id=>typeof id==='string'&&/^[\w-]{1,100}$/.test(id);
 const safe=id=>{if(!validJobId(id))throw Error('任务ID无效');return id;};
 export const jobDir=(pid,jid)=>path.join(projectDir(pid),'jobs',safe(jid));
-const jobTypes=new Set([...paintExportTypes,'paint-preview','paint-draft','paint-backup','paint-render']);
-const jobStatuses=new Set(['queued','running','completed','failed','cancelled','interrupted']);
 const failedRecovery=new Map();
 function damagedJob(pid,jid,reason){
   return {id:jid,projectId:pid,status:'corrupt',stage:'任务记录无法恢复',
@@ -33,35 +35,18 @@ function damagedJob(pid,jid,reason){
 }
 export function getJob(pid,jid){
   const folder=jobDir(pid,jid),file=path.join(folder,'job.json');
-  let job;
+  let bytes;
   try{
     const stat=fs.lstatSync(file);
     if(!stat.isFile()||stat.size>32*1024*1024)return damagedJob(pid,jid,'记录文件类型或大小无效');
-    job=JSON.parse(fs.readFileSync(file,'utf8'));
+    bytes=Buffer.from(fs.readFileSync(file,'utf8'));
   }
   catch(error){
     if(error.code==='ENOENT'||error.code==='ENOTDIR')throw error;
-    return damagedJob(pid,jid,error instanceof SyntaxError?'JSON 格式无效或文件不完整':`无法读取记录（${error.code||'读取失败'}）`);
+    return damagedJob(pid,jid,`无法读取记录（${error.code||'读取失败'}）`);
   }
-  if(!job||typeof job!=='object'||Array.isArray(job))return damagedJob(pid,jid,'记录必须是 JSON 对象');
-  const checks={
-    id:job.id===jid,projectId:job.projectId===pid,type:jobTypes.has(job.type),
-    status:jobStatuses.has(job.status),revision:Number.isSafeInteger(job.revision)&&job.revision>=0,
-    created:typeof job.created==='string'&&Number.isFinite(Date.parse(job.created)),
-    stage:typeof job.stage==='string',
-    progress:job.progress===undefined||job.progress&&typeof job.progress==='object'&&!Array.isArray(job.progress)
-  };
-  if(job.status==='completed'){
-    const outputs={
-      'paint-draft':'colorUrl','paint-preview':'colorUrl','paint-render':'renderUrl','paint-backup':'archiveUrl',
-      'paint-export':'packageUrl','paint-texture-export':'packageUrl','paint-glb-export':'glbUrl'
-    };
-    const key=outputs[job.type];
-    const url=key&&job[key];
-    if(typeof url!=='string'||!url.startsWith(`/api/projects/${pid}/jobs/${jid}/files/`))checks.output=false;
-  }
-  const invalid=Object.keys(checks).filter(key=>!checks[key]);
-  if(invalid.length)return damagedJob(pid,jid,'字段缺失或无效：'+invalid.join('、'));
+  const {job,reason}=jobKernel(0,Buffer.concat([Buffer.from(JSON.stringify([pid,jid])+'\n'),bytes]));
+  if(reason)return damagedJob(pid,jid,reason);
   return failedRecovery.get(file)||job;
 }
 export function listJobs(pid){
@@ -224,20 +209,20 @@ export function submit(pid,type,revision,requestId,task=null,retryOf=null,render
   enqueue(doc,[j]);
   return j;
 }
-export function retryJob(pid,jid,requestId,task=null){const old=getJob(pid,jid);if(!['failed','cancelled','interrupted'].includes(old.status))throw Error('只有失败、取消或中断任务可重试');return submit(pid,old.type,old.revision,requestId,task,jid);}
+export function retryJob(pid,jid,requestId,task=null){
+  const old=getJob(pid,jid);
+  if(!transition('retry',old.status))throw Error('只有失败、取消或中断任务可重试');
+  return submit(pid,old.type,old.revision,requestId,task,jid);
+}
 function drain(){
-  if(stopping||!baseUrl)return;
-  const lanes=new Set([...active.values()].map(entry=>entry.lane));
-  let heavy=lanes.has('render')||lanes.has('bake');
-  for(let i=0;i<queue.length;){
-    const job=queue[i],lane=laneOf(job.type);
-    if(job.cancelRequested){queue.splice(i,1);continue;}
-    if(lanes.has(lane)||(lane!=='file'&&heavy)){i++;continue;}
-    queue.splice(i,1);
-    lanes.add(lane);
-    if(lane!=='file')heavy=true;
-    const entry={job,lane,controller:new AbortController()};
-    active.set(job.id,entry);
+  if(stopping||!baseUrl||!queue.length)return;
+  const occupied=Array.from(active.values(),entry=>entry.lane).filter(Boolean);
+  const {keep,start}=jobKernel(1,encode([occupied,queue.map(job=>[job.type,Boolean(job.cancelRequested)])]));
+  const ready=start.map(({index,lane})=>({job:queue[index],lane,controller:new AbortController()}));
+  queue=keep.map(index=>queue[index]);
+  for(const entry of ready)active.set(entry.job.id,entry);
+  for(const entry of ready){
+    const {job}=entry;
     entry.done=executeJob(entry).catch(error=>{
       console.error(`无法记录任务 ${job.id} 的最终状态：${error.message}`);
       const file=path.join(jobDir(job.projectId,job.id),'job.json');
@@ -249,7 +234,7 @@ function drain(){
 async function executeJob(entry){
   const {job,lane,controller}=entry,signal=controller.signal;
   try{
-    update(job,{status:'running'});
+    update(job,transition('start'));
     const snapshot=path.join(jobDir(job.projectId,job.id),'snapshot.json');
     const doc=JSON.parse(fs.readFileSync(snapshot,'utf8'));
     if(doc.id!==job.projectId||doc.revision!==job.revision)throw Error('任务快照与冻结修订不一致');
@@ -258,23 +243,24 @@ async function executeJob(entry){
     if(lane==='file')await action();
     else await cyclesResource.run('production',action,{signal,onQueued:()=>stage(job,'等待当前渲染任务释放设备')});
     cancelled(job);
-    update(job,{status:'completed',stage:'已完成'});
+    update(job,transition('complete'));
   }catch(error){
-    if(job.cancelRequested||error.cancelled)update(job,{status:'cancelled',stage:'已取消'});
+    if(job.cancelRequested||error.cancelled)update(job,transition('abort'));
     else{
       try{log(job,'\nERROR '+error.stack+'\n');}catch(logError){console.warn('无法记录任务日志',logError.code);}
-      update(job,{status:'failed',stage:error.message,error:error.message});
+      update(job,transition('fail',null,error.message));
     }
   }
 }
 export async function cancel(pid,jid){
   const q=queue.find(j=>j.id===jid&&j.projectId===pid);
   const current=active.get(jid),live=q||(current?.job.projectId===pid?current.job:null);
-  const j=live||getJob(pid,jid);if(!['running','queued'].includes(j.status))return j;
+  const j=live||getJob(pid,jid),patch=transition('cancel',j.status);
+  if(!patch)return j;
   j.cancelRequested=true;
   const a=current?.job===j?current:null;
   let failure;
-  try{update(j,{cancelRequested:true,status:'cancelled',stage:'已取消'});}catch(error){failure=error;}
+  try{update(j,patch);}catch(error){failure=error;}
   a?.controller?.abort();
   if(a?.browser)await a.browser.close().catch(()=>{});
   if(a?.child){
@@ -297,8 +283,9 @@ export function recover(){
     catch(error){console.warn(`无法读取工程 ${project.id} 的任务目录：${error.code||error.message}`);continue;}
     for(const job of jobs){
       if(job.status==='corrupt'){console.warn(`工程 ${project.id}：${job.error}`);continue;}
-      if(!['queued','running'].includes(job.status))continue;
-      try{update(job,{status:'interrupted',stage:'服务重启，任务已中断；未自动重跑'});}
+      const patch=transition('interrupt',job.status);
+      if(!patch)continue;
+      try{update(job,patch);}
       catch(error){
         const diagnostic=damagedJob(project.id,job.id,`无法写入中断状态（${error.code||'写入失败'}）`);
         failedRecovery.set(path.join(jobDir(project.id,job.id),'job.json'),diagnostic);
