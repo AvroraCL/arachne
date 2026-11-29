@@ -1807,6 +1807,40 @@ def normal_atlas_kernel():
 
 
 @lru_cache(maxsize=1)
+def ambient_occlusion_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_bake_ao_atlas_v1', None)
+    if solve is None:
+        return None
+
+    class Atlas(Structure):
+        _fields_ = [('width', c_size_t), ('height', c_size_t), ('ids', c_void_p), ('count', c_size_t),
+                    ('owners', c_void_p), ('positions', c_void_p), ('pixels', c_void_p)]
+
+    solve.argtypes = [c_void_p, c_size_t, c_void_p, c_size_t, POINTER(Atlas)]
+    solve.restype = c_bool
+
+    def bake(surface):
+        height, width = surface.uv_shape
+        triangles = np.require(surface.positions, np.float32, ('C', 'A'))
+        normals = np.require(surface.normals, np.float32, ('C', 'A'))
+        ids = np.require(surface.ids, np.int32, ('C', 'A'))
+        owners = np.require(surface.owner, np.int32, ('C', 'A'))
+        positions = np.require(surface.xyz, np.float32, ('C', 'A'))
+        if (triangles.shape != (len(triangles), 3, 3) or normals.shape != (len(normals), 3)
+                or ids.ndim != 1 or owners.shape != (width*height,) or positions.shape != (width*height, 3)):
+            raise ValueError('网格烘焙缓存的像素与三角面尺寸不一致')
+        pixels = np.empty((height, width), np.uint8)
+        atlas = Atlas(width, height, ids.ctypes.data, len(ids), owners.ctypes.data, positions.ctypes.data, pixels.ctypes.data)
+        if not solve(triangles.ctypes.data, len(triangles), normals.ctypes.data, len(normals), byref(atlas)):
+            raise ValueError('网格烘焙缓存的像素与三角面索引不一致')
+        return pixels
+    return bake
+
+
+@lru_cache(maxsize=1)
 def projector_visibility_kernel():
     from ctypes import c_size_t
     import numpy as np
@@ -3766,6 +3800,7 @@ def require_native_paint():
         material_texel_uvs_kernel, material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel,
         material_uv_mapping_kernel,
         material_surface_kernel, projector_visibility_kernel, projector_sample_kernels, normal_atlas_kernel,
+        ambient_occlusion_kernel,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,

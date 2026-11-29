@@ -9,37 +9,16 @@ from PIL import Image
 
 from model_glb import Model
 from paint_mask_generators import edge_wear
-from paint_surface import projector_visibility
+from paint_kernel import ambient_occlusion_kernel
 from paint_worker import geometry
 from native_worker_lock import watch_parent
 
 
-def accessibility(surface):
-    # Deterministic, cosine-weighted integration over visible sky directions.
-    # All triangles cast shadows, including parts without valid target UVs.
-    ids = surface.ids
-    span = max(float(np.linalg.norm(surface.high - surface.low)) * 1.01, 1e-12)
-    center = (surface.high + surface.low) * .5
-    triangles = (surface.positions - center) / span
-    points = (surface.xyz[ids] - center) / span
-    normals = surface.normals[surface.owner[ids]]
-    visible = np.zeros(len(ids), np.float32)
-    weights = np.zeros_like(visible)
-    count = 32
-    for i in range(count):
-        z = 1 - 2 * (i + .5) / count
-        angle = i * np.pi * (3 - np.sqrt(5))
-        radius = np.sqrt(1 - z*z)
-        sky = np.array([radius*np.cos(angle), radius*np.sin(angle), z], np.float32)
-        right = np.array([-np.sin(angle), np.cos(angle), 0], np.float32)
-        basis = np.column_stack((right, np.cross(sky, right), sky))
-        weight = np.maximum(normals @ sky, 0)
-        facing = np.flatnonzero(weight > 0)
-        if len(facing):
-            clear = projector_visibility(triangles @ basis, points[facing] @ basis)
-            visible[facing] += weight[facing] * clear
-            weights[facing] += weight[facing]
-    return visible / np.maximum(weights, 1e-8)
+def ambient_occlusion(surface):
+    bake = ambient_occlusion_kernel()
+    if bake is None:
+        raise ValueError('网格贴图烘焙需要新版 Rust 内核，请重新构建原生库或更新桌面版')
+    return bake(surface)
 
 
 def face_colors(surface, source, mode):
@@ -97,9 +76,7 @@ def bake(source, resolution, mode, dest):
     id_map[ids,:3] = palette[surface.owner[ids]]
     id_map[ids,3] = 255
     Image.fromarray(id_map.reshape((*shape,4))[::-1]).save(dest/'id.png')
-    ao = np.full(resolution**2,255,np.uint8)
-    ao[ids] = np.rint(accessibility(surface)*255).astype(np.uint8)
-    Image.fromarray(ao.reshape(shape)[::-1]).save(dest/'ao.png')
+    Image.fromarray(ambient_occlusion(surface)).save(dest/'ao.png')
     curvature = np.full(resolution**2,128,np.uint8)
     for start in range(0,len(ids),65536):
         chunk = ids[start:start+65536]
