@@ -2481,6 +2481,28 @@ def registration_atlas_kernel():
 
 
 @lru_cache(maxsize=1)
+def mesh_id_faces_kernel():
+    from ctypes import c_bool, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_mesh_id_faces_v1', None)
+    if solve is None:
+        return None
+    solve.argtypes = [c_void_p, c_size_t, c_void_p, c_size_t, c_void_p, c_size_t]
+    solve.restype = c_bool
+
+    def visible_faces(surface):
+        ids = np.require(surface.ids, np.int32, ('C', 'A'))
+        owners = np.require(surface.owner, np.int32, ('C', 'A'))
+        seen = np.zeros(len(surface.objects), np.uint8)
+        if not solve(ids.ctypes.data, len(ids), owners.ctypes.data, len(owners), seen.ctypes.data, len(seen)):
+            raise ValueError('网格烘焙缓存的像素与三角面索引不一致')
+        return np.flatnonzero(seen)
+
+    return visible_faces
+
+
+@lru_cache(maxsize=1)
 def mesh_atlases_kernel():
     from ctypes import POINTER, Structure, byref, c_bool, c_float, c_size_t, c_void_p
     import numpy as np
@@ -4566,7 +4588,7 @@ def require_native_paint():
         material_texel_uvs_kernel, material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel,
         material_uv_mapping_kernel,
         material_surface_kernel, projector_visibility_kernel, projector_sample_kernels, normal_atlas_kernel,
-        ambient_occlusion_kernel, mesh_atlases_kernel, mesh_mask_png_kernel,
+        ambient_occlusion_kernel, mesh_id_faces_kernel, mesh_atlases_kernel, mesh_mask_png_kernel,
         registration_atlas_kernel, registration_topology_kernels, registration_guides_kernel, registration_view_kernel,
         registration_cache_writer, registration_cache_reader, registration_surface_kernel, registration_tangent_kernel,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,

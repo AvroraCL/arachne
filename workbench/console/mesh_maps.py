@@ -8,7 +8,7 @@ import numpy as np
 
 from model_glb import Model
 from paint_mask_generators import crease_angles, extent
-from paint_kernel import ambient_occlusion_kernel, mesh_atlases_kernel, mesh_mask_png_kernel, write_mesh_png
+from paint_kernel import ambient_occlusion_kernel, mesh_atlases_kernel, mesh_id_faces_kernel, mesh_mask_png_kernel, write_mesh_png
 from paint_worker import geometry
 from native_worker_lock import watch_parent
 
@@ -31,12 +31,15 @@ def face_colors(surface, source, mode):
         return np.broadcast_to(rgb, (len(surface.objects), 3))
     if source.get('format') != 'glb':
         raise ValueError('顶点色 ID 需要原生 GLB 工程')
+    visible_faces = mesh_id_faces_kernel()
+    if visible_faces is None:
+        raise ValueError('网格贴图烘焙需要新版 Rust 内核，请重新构建原生库或更新桌面版')
     model = Model(source['reviewSource'])
     palette = np.zeros((len(surface.objects), 3), np.uint8)
     by_node = {}
     for part in model.primitives:
         by_node.setdefault(part['node'], []).append(part)
-    owners = np.unique(surface.owner[surface.ids])
+    owners = visible_faces(surface)
     for node in np.unique(surface.objects[owners]):
         faces = owners[surface.objects[owners] == node]
         local = surface.polygons[faces]
