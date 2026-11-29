@@ -3,7 +3,7 @@ import {existsSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {test} from 'node:test';
-import {gunzipSync} from 'node:zlib';
+import {constants as zlibConstants,gunzipSync,zstdCompressSync} from 'node:zlib';
 import {createBrushTiles,renderBrushTile} from '../public/image-brush-tile.mjs';
 import {bindMoveKernel,moveKernelReady,prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {pythonExecutable} from '../python-runtime.mjs';
@@ -1405,25 +1405,30 @@ with tempfile.TemporaryDirectory() as folder:
 `,photoTool],{cwd:new URL('..',import.meta.url)});
 });
 
-test('native LZMA TIFF preserves predicted 16-bit strips, oriented planar RGBA tiles and their ICC profile',
-  {skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
-  execFileSync(pythonExecutable(),['-B','-c',nativePhoto+`
-import itertools, lzma, tempfile
-import numpy as np
+const nativeTiffFixture = `
+import itertools, tempfile
 from PIL import Image, TiffImagePlugin
 from image_color_spaces import profile_bytes
 
-def write_tiff(path, tags, blocks, tiled=False, big_endian=False):
+def write_tiff(path, tags, blocks, tiled=False, big_endian=False, codec=34925):
     header=bytes.fromhex('4d4d002a00000008' if big_endian else '49492a0008000000')
     directory=TiffImagePlugin.ImageFileDirectory_v2(header)
     offsets=tuple(itertools.accumulate(map(len,blocks[:-1]),initial=0))
-    for tag,value in {259:34925,**tags}.items(): directory[tag]=value
+    for tag,value in {259:codec,**tags}.items(): directory[tag]=value
     directory[325 if tiled else 279]=tuple(map(len,blocks))
     directory[324 if tiled else 273]=offsets
     if tiled:
         start=len(header)+len(directory.tobytes(len(header)))
         directory[324]=tuple(start+offset for offset in offsets)
     path.write_bytes(header+directory.tobytes(len(header))+b''.join(blocks))
+
+`;
+
+test('native LZMA TIFF preserves predicted 16-bit strips, oriented planar RGBA tiles and their ICC profile',
+  {skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',nativePhoto+nativeTiffFixture+`
+import lzma
+import numpy as np
 
 with tempfile.TemporaryDirectory() as folder:
     source=Path(folder)/'素材.tiff'; dest=source.with_suffix('.png')
@@ -1459,6 +1464,56 @@ with tempfile.TemporaryDirectory() as folder:
         except ValueError as error: assert '无法读取贴图' in str(error)
         else: raise AssertionError('invalid LZMA tile accepted')
 `,photoTool],{cwd:new URL('..',import.meta.url)});
+});
+
+test('native TIFF decodes Zstandard checksummed strips and WebP RGBA strips with an opaque RGB chunk',
+  {skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
+  const rgbRow=Buffer.from(Array.from({length:60},(_,i)=>[21,44,58,52,66,190][i%6]));
+  const redRow=Buffer.from(Array.from({length:60},(_,i)=>[226,1,22,82,60,242][i%6]));
+  const frame=(row,rows,contentSize)=>zstdCompressSync(Buffer.concat(Array(rows).fill(row)),{
+    params:{[zlibConstants.ZSTD_c_checksumFlag]:1,[zlibConstants.ZSTD_c_contentSizeFlag]:contentSize}
+  }).toString('base64');
+  const frames=JSON.stringify([frame(rgbRow,48,1),frame(redRow,17,0)]);
+  execFileSync(pythonExecutable(),['-B','-c',nativePhoto+nativeTiffFixture+`
+import base64, io
+
+def webp(image):
+    encoded=io.BytesIO()
+    image.save(encoded,'WEBP',lossless=True,exact=True)
+    return encoded.getvalue()
+
+with tempfile.TemporaryDirectory() as folder:
+    source=Path(folder)/'素材.tif'; dest=source.with_suffix('.png')
+    p3=profile_bytes('display-p3')
+    args=dict(name=source.name,source=source,destination=dest,workingSpace='display-p3')
+    zstd_blocks=list(map(base64.b64decode,json.loads(sys.argv[1])))
+    rgb={256:20,257:65,258:(8,)*3,262:2,277:3,278:48,34675:p3}
+    write_tiff(source,rgb,zstd_blocks,codec=50000)
+    native_photo(args)
+    with Image.open(dest) as im:
+        assert im.mode=='RGB' and im.size==(20,65) and im.info['icc_profile']==p3
+        assert im.tobytes()==bytes([21,44,58,52,66,190])*10*48+bytes([226,1,22,82,60,242])*10*17
+    for bad in (zstd_blocks[1][:-1],zstd_blocks[1][:-1]+bytes([zstd_blocks[1][-1]^1]),zstd_blocks[0]):
+        write_tiff(source,rgb,[zstd_blocks[0],bad],codec=50000)
+        try: native_photo(args)
+        except ValueError as error: assert '无法读取贴图' in str(error)
+        else: raise AssertionError('invalid Zstandard TIFF block accepted')
+
+    opaque=Image.new('RGB',(7,4),(228,29,80))
+    alpha=Image.frombytes('RGBA',(7,1),bytes([11,30,100,72,196,90,37,218,28,220,81,39,210,9,106,181,
+                                              254,251,30,51,54,49,212,11,153,26,97,249]))
+    rgba={256:7,257:5,258:(8,)*4,262:2,277:4,278:4,338:2,34675:p3}
+    write_tiff(source,rgba,[webp(opaque),webp(alpha)],codec=50001)
+    native_photo(args)
+    with Image.open(dest) as im:
+        assert im.mode=='RGBA' and im.size==(7,5) and im.info['icc_profile']==p3
+        assert im.tobytes()==opaque.convert('RGBA').tobytes()+alpha.tobytes()
+    # The same pixel count with the wrong strip dimensions must be rejected.
+    write_tiff(source,rgba,[webp(opaque),webp(alpha.transpose(Image.Transpose.TRANSPOSE))],codec=50001)
+    try: native_photo(args)
+    except ValueError as error: assert '无法读取贴图' in str(error)
+    else: raise AssertionError('incorrect WebP geometry accepted')
+`,frames,photoTool],{cwd:new URL('..',import.meta.url)});
 });
 
 test('a tagged CMYK photo converts directly into the working RGB space while its four ink channels are intact',

@@ -29,6 +29,7 @@ caseless = "=0.2.2"
 lcms2 = { version = "=6.3.0", default-features = false, features = ["static"] }
 rusty_tiff = "=0.1.8"
 lzma-rust2 = { version = "=0.25.0", default-features = false, features = ["std", "xz"] }
+ruzstd = "=0.9.1"
 
 [profile.release]
 panic = "abort"

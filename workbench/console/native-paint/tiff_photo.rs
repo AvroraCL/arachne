@@ -1,6 +1,6 @@
 //! TIFF sample ordering and color interpretation at the photo import boundary.
 
-use crate::{glb_image::Image, tiff_lzma};
+use crate::{glb_image::Image, tiff_chunks};
 use png::ColorType;
 use rusty_tiff::{
     tags::{compression, photometric},
@@ -50,9 +50,9 @@ fn read_samples(
     limits: Limits,
     raw: bool,
 ) -> Result<DecodingResult> {
-    if info.compression == tiff_lzma::COMPRESSION {
-        let input =
-            tiff_lzma::uncompressed_view(path, decoder, info, &limits).map_err(read_error)?;
+    if let Some(codec) = tiff_chunks::Codec::for_tag(info.compression) {
+        let input = tiff_chunks::uncompressed_view(path, decoder, info, &limits, codec)
+            .map_err(read_error)?;
         let mut decoder = Decoder::new(input).map_err(read_error)?.with_limits(limits);
         return if raw {
             decoder.read_image_raw()

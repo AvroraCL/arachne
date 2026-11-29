@@ -1,24 +1,55 @@
-//! Expose the decoded XZ chunks to the TIFF decoder as uncompressed strips
+//! Expose chunks from additional codecs to the TIFF decoder as uncompressed strips
 //! or tiles. The TIFF decoder still handles layout and horizontal prediction.
 
+use image_webp::WebPDecoder;
 use lzma_rust2::XzReader;
 use rusty_tiff::{
-    ByteOrder, Decoder, ImageInfo, Limits, Tag, TiffEncoder, TiffError, TiffResult, Value,
+    tags::{photometric, predictor},
+    ByteOrder, Decoder, ImageInfo, Limits, SampleKind, Tag, TiffEncoder, TiffError, TiffResult,
+    Value,
 };
+use ruzstd::decoding::StreamingDecoder;
 use std::{
     fs::File,
     io::{self, BufReader, Cursor, Read, Seek, SeekFrom},
     path::Path,
 };
 
-pub(crate) const COMPRESSION: u16 = 34925;
+#[derive(Clone, Copy)]
+pub(crate) enum Codec {
+    Lzma,
+    Zstd,
+    Webp,
+}
+
+impl Codec {
+    pub(crate) fn for_tag(tag: u16) -> Option<Self> {
+        match tag {
+            34925 => Some(Self::Lzma),
+            50000 => Some(Self::Zstd),
+            50001 => Some(Self::Webp),
+            _ => None,
+        }
+    }
+}
 
 pub(crate) fn uncompressed_view(
     path: &Path,
     decoder: &mut Decoder<BufReader<File>>,
     info: &ImageInfo,
     limits: &Limits,
+    codec: Codec,
 ) -> TiffResult<impl Read + Seek> {
+    if matches!(codec, Codec::Webp)
+        && (info.planar
+            || info.bits_per_sample != 8
+            || info.sample_kind != SampleKind::Uint
+            || info.photometric != photometric::RGB
+            || !matches!(info.samples_per_pixel, 3 | 4)
+            || info.predictor != predictor::NONE)
+    {
+        return Err(TiffError::Unsupported("WebP TIFF sample layout".into()));
+    }
     let source = File::open(path)?;
     let file_size = source.metadata()?.len();
     let reverse_bits = info.fill_order == 2;
@@ -53,13 +84,13 @@ pub(crate) fn uncompressed_view(
         let decoded = row_size(width)
             .checked_mul(u64::from(chunk_rows))
             .filter(|&n| n <= limits.intermediate_buffer_size as u64)
-            .ok_or_else(|| TiffError::Limits("LZMA TIFF chunk exceeds the decode budget".into()))?;
+            .ok_or_else(|| TiffError::Limits("TIFF chunk exceeds the decode budget".into()))?;
         if offset > file_size || size == 0 || size > file_size - offset {
-            return Err(TiffError::Format("incomplete LZMA TIFF chunk".into()));
+            return Err(TiffError::Format("incomplete TIFF chunk".into()));
         }
         if size > limits.intermediate_buffer_size as u64 {
             return Err(TiffError::Limits(
-                "LZMA TIFF chunk exceeds the decode budget".into(),
+                "TIFF chunk exceeds the decode budget".into(),
             ));
         }
         chunks.push(Chunk {
@@ -67,6 +98,7 @@ pub(crate) fn uncompressed_view(
             size,
             start: decoded_size,
             decoded,
+            rows: chunk_rows,
         });
         decoded_size += decoded;
     }
@@ -120,7 +152,11 @@ pub(crate) fn uncompressed_view(
         position: 0,
         current: None,
         decoded: Vec::new(),
-        memory_kib: (limits.intermediate_buffer_size / 1024) as u32,
+        compressed: Vec::new(),
+        limit: limits.intermediate_buffer_size,
+        codec,
+        width,
+        samples,
         reverse_bits,
         swap_words,
     })
@@ -140,6 +176,7 @@ struct Chunk {
     size: u64,
     start: u64,
     decoded: u64,
+    rows: u32,
 }
 
 struct UncompressedView {
@@ -150,7 +187,11 @@ struct UncompressedView {
     position: u64,
     current: Option<usize>,
     decoded: Vec<u8>,
-    memory_kib: u32,
+    compressed: Vec<u8>,
+    limit: usize,
+    codec: Codec,
+    width: u32,
+    samples: usize,
     reverse_bits: bool,
     swap_words: bool,
 }
@@ -173,15 +214,40 @@ impl UncompressedView {
             }
             Ok(count)
         };
-        let mut input = XzReader::new_mem_limit(ReadFn(read), false, self.memory_kib);
+        let mut source = ReadFn(read);
         self.decoded.resize(chunk.decoded as usize, 0);
-        input.read_exact(&mut self.decoded)?;
-        // Reading up to the end also verifies the block check and stream footer.
-        if input.read(&mut [0])? != 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "oversized LZMA TIFF chunk",
-            ));
+        match self.codec {
+            Codec::Lzma => {
+                let mut input = XzReader::new_mem_limit(source, false, (self.limit / 1024) as u32);
+                read_chunk(&mut input, &mut self.decoded)?;
+            }
+            Codec::Zstd => {
+                let mut input =
+                    StreamingDecoder::new_with_max_window_size(source, self.limit as u64)
+                        .map_err(invalid_data)?;
+                read_chunk(&mut input, &mut self.decoded)?;
+                let frame = &input.decoder;
+                let declared = frame.content_size();
+                if declared != 0 && declared != chunk.decoded {
+                    return Err(invalid_data("incorrect Zstandard TIFF frame size"));
+                }
+                if let Some(checksum) = frame.get_checksum_from_data() {
+                    if Some(checksum) != frame.get_calculated_checksum() {
+                        return Err(invalid_data("incorrect Zstandard TIFF checksum"));
+                    }
+                }
+            }
+            Codec::Webp => {
+                self.compressed.resize(chunk.size as usize, 0);
+                source.read_exact(&mut self.compressed)?;
+                read_webp(
+                    &self.compressed,
+                    &mut self.decoded,
+                    (self.width, chunk.rows),
+                    self.samples,
+                    self.limit,
+                )?;
+            }
         }
         if self.swap_words {
             for word in self.decoded.chunks_exact_mut(2) {
@@ -191,6 +257,52 @@ impl UncompressedView {
         self.current = Some(index);
         Ok(())
     }
+}
+
+fn invalid_data(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error)
+}
+
+fn read_chunk(input: &mut impl Read, output: &mut [u8]) -> io::Result<()> {
+    input.read_exact(output)?;
+    // Consume the footer and reject any decompressed bytes past the TIFF chunk.
+    if input.read(&mut [0])? != 0 {
+        return Err(invalid_data("oversized TIFF chunk"));
+    }
+    Ok(())
+}
+
+fn read_webp(
+    source: &[u8],
+    output: &mut [u8],
+    size: (u32, u32),
+    samples: usize,
+    limit: usize,
+) -> io::Result<()> {
+    let mut decoder = WebPDecoder::new(Cursor::new(source)).map_err(invalid_data)?;
+    decoder.set_memory_limit(limit);
+    if decoder.dimensions() != size
+        || decoder.is_animated()
+        || (samples == 3 && decoder.has_alpha())
+    {
+        return Err(invalid_data(
+            "WebP block does not match the TIFF chunk layout",
+        ));
+    }
+    if samples == 4 && !decoder.has_alpha() {
+        // An RGBA TIFF can store fully opaque chunks as RGB WebP bitstreams.
+        let pixels = output.len() / 4;
+        decoder
+            .read_image(&mut output[..pixels * 3])
+            .map_err(invalid_data)?;
+        for i in (0..pixels).rev() {
+            output.copy_within(i * 3..i * 3 + 3, i * 4);
+            output[i * 4 + 3] = 255;
+        }
+    } else {
+        decoder.read_image(output).map_err(invalid_data)?;
+    }
+    Ok(())
 }
 
 impl Read for UncompressedView {

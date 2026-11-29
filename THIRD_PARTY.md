@@ -16,7 +16,7 @@ OBJ 与 MTL 导入使用 `encoding_rs` 读取 GB18030 文本。文件名匹配�
 
 绘制区和材质工作流的原生 ICC 转换使用静态链接的 Little CMS，由 Rust 的 `lcms2` 绑定调用。[版权与许可](workbench/console/release-support/licenses/Rust-ICC-LICENSES.txt)随两种桌面包分发。
 
-原生 TIFF 读写使用 `rusty_tiff` 及其 JPEG 解码依赖 `rusty_jpeg`，LZMA2 解码使用 `lzma-rust2`。This software is based in part on the work of the Independent JPEG Group. [版权与许可](workbench/console/release-support/licenses/Rust-TIFF-LICENSES.txt)随两种桌面包分发。
+原生 TIFF 读写使用 `rusty_tiff` 及其 JPEG 解码依赖 `rusty_jpeg`，LZMA2、Zstandard 和 WebP 解码分别使用 `lzma-rust2`、`ruzstd` 和 `image-webp`。This software is based in part on the work of the Independent JPEG Group. [版权与许可](workbench/console/release-support/licenses/Rust-TIFF-LICENSES.txt)随两种桌面包分发。
 
 ## 选区栅格化和采样
 
