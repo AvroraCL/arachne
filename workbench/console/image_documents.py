@@ -22,7 +22,7 @@ from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_
                           edge_color_kernel, flat_rectangle_kernel,
                           guided_edge_kernel, image_gradient_kernels, image_warp_tiles_kernel, inverse_grid_kernel, rgba_decoding_kernel,
                           selection_morphology_kernel, sparse_mask_kernels, spatial_composite_kernel,
-                          srgb_encoding_kernel, translated_rect_mask_kernel, warped_mask_mapping_kernel)
+                          srgb_encoding_kernel, styled_image_tiles_kernel, translated_rect_mask_kernel, warped_mask_mapping_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from image_raster_tools import flood_layer, clone_layer, connected_area, healing_inputs
 
@@ -1156,10 +1156,9 @@ def styled_tiles(buffer, surface, styles, color):
     top,bottom,left,right = bounds
     y0,y1 = max(0,top-padding),min(size,bottom+padding)
     x0,x1 = max(0,left-padding),min(size,right+padding)
-    crop = alpha[y0:y1,x0:x1]
     # Keep morphology in 8-bit mask space. Layer content remains premultiplied
     # float, including subpixel alpha at opaque and antialiased edges.
-    mask = np.rint(crop*255).astype(np.uint8)
+    mask = np.rint(alpha[y0:y1,x0:x1]*255).astype(np.uint8) if outline or shadow else None
     inner,outer = (width,0) if outline and outline['position']=='inside' else (0,width)
     if outline and outline['position']=='center':
         inner = outer = width/2
@@ -1185,8 +1184,19 @@ def styled_tiles(buffer, surface, styles, color):
     if gradient:
         gx,gy = gradient_axes(xs,np.arange(-y0,-y1,-1),(left,1-bottom,right,1-top),gradient['angle'])
         start,end = color(gradient['start']),color(gradient['end'])
-    for start_y in range(y0,y1,max(1,131072//len(xs))):
-        end_y = min(y1,start_y+max(1,131072//len(xs)))
+    step = max(1,131072//len(xs))
+    native = styled_image_tiles_kernel()
+    if native is not None:
+        fill = (start,end,gx,gy) if gradient else None
+        sample = native(buffer,size,(y0,y1,x0,x1),fill,tint,edge_color,shade_color,
+                        shadow['opacity']/25500 if shadow else 0,(mask,eroded,expanded,shade))
+        for start_y in range(y0,y1,step):
+            ids,pixels = sample(start_y,min(y1,start_y+step))
+            if len(ids):
+                yield ids,pixels
+        return
+    for start_y in range(y0,y1,step):
+        end_y = min(y1,start_y+step)
         ids = np.arange(start_y,end_y)[:,None]*size+xs
         pixels = buffer[ids]
         a = pixels[:,:,3]

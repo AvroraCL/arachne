@@ -2324,6 +2324,52 @@ def image_gradient_kernels():
     return shading,fill
 
 
+@lru_cache(maxsize=1)
+def styled_image_tiles_kernel():
+    from ctypes import POINTER, Structure, byref, c_double, c_float, c_size_t, c_uint32, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_style_image_tile_v1',None)
+    if solve is None:
+        return None
+
+    rgb = c_float*3
+    crop_type = c_size_t*4
+
+    class Styles(Structure):
+        _fields_ = [('fill',c_uint32),('start',rgb),('end',rgb),('edge',rgb),('shadow',rgb),
+                    ('shadow_opacity',c_double)] + [
+            (name,c_void_p) for name in ('gradient_x','gradient_y','mask','eroded','expanded','shade')]
+
+    image = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    ids = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [image,c_size_t,crop_type,POINTER(Styles),c_size_t,c_size_t,ids,output]
+    solve.restype = c_size_t
+
+    def bind(buffer,size,bounds,gradient,tint,edge,shadow,opacity,masks):
+        buffer = np.require(buffer,np.float32,('C','A'))
+        crop = crop_type(*bounds)
+        width = bounds[3]-bounds[2]
+        start,end,gx,gy = gradient if gradient is not None else (tint,None,None,None)
+        inputs = [np.require(axis,np.float64,('C','A')) if axis is not None else None for axis in (gx,gy)]
+        inputs.extend(np.require(mask,np.uint8,('C','A')) if mask is not None else None for mask in masks)
+        fill = 2 if gradient is not None else int(tint is not None)
+        colors = [rgb(*values) if values is not None else rgb() for values in (start,end,edge,shadow)]
+
+        def sample(row0,row1):
+            capacity = (row1-row0)*width
+            indices = np.empty(capacity,dtype=np.intp)
+            pixels = np.empty((capacity,4),dtype=np.float32)
+            styles = Styles(fill,*colors,opacity,*(item.ctypes.data if item is not None else None for item in inputs))
+            used = solve(buffer,size,crop,byref(styles),row0,row1,indices,pixels)
+            return indices[:used],pixels[:used]
+
+        return sample
+
+    return bind
+
+
 def packed_warp_array(parameters,knots):
     import numpy as np
 
@@ -3071,6 +3117,7 @@ def require_native_paint():
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
         bilinear_sampling_kernel, image_warp_tiles_kernel, warped_mask_mapping_kernel, image_gradient_kernels,
+        styled_image_tiles_kernel,
         clone_sampling_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
         material_texture_kernel,

@@ -140,6 +140,7 @@ mod composite;
 mod edge;
 mod filters;
 mod image_gradient;
+mod layer_styles;
 mod mask;
 mod material_mix;
 mod material_noise;

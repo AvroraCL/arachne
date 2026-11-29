@@ -2380,6 +2380,50 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native layer styles preserve premultiplied gradient, outline and shadow pixels',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from image_documents import ImageSurface, styled_tiles
+from image_color_spaces import decode
+from paint_kernel import styled_image_tiles_kernel
+
+if styled_image_tiles_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+color=lambda ink:decode(np.array(list(bytes.fromhex(ink[1:])),dtype=np.float32)/255,'display-p3')
+rng=np.random.default_rng(5642)
+for size,window in ((768,None),(576,(1190,1444,576))):
+    surface=ImageSurface(size,{},window)
+    source=np.zeros((size,size,4),dtype=np.float32)
+    source[52:-63,21:-45]=rng.random((size-115,size-66,4),dtype=np.float32)
+    source[190:250,190:264]=0
+    source[:,:,:3]*=source[:,:,3:]
+    buffer=source.reshape(-1,4)
+    overlay=dict(enabled=True,color='#7e5ca3')
+    gradient=dict(enabled=True,start='#261736',end='#cea665',angle=-38.25)
+    shadow=dict(enabled=True,color='#100714',opacity=79,x=-9,y=11,blur=11)
+    def tiles(styles):
+        batches=list(styled_tiles(buffer,surface,styles,color))
+        return tuple(np.concatenate(plane) for plane in zip(*batches))
+    for styles in (dict(gradient=gradient,overlay=overlay),dict(overlay=overlay),
+                   *(dict(gradient=gradient,shadow=shadow,
+                          outline=dict(enabled=True,color='#efb397',width=18.5,position=position))
+                     for position in ('inside','outside','center'))):
+        with patch('image_documents.styled_image_tiles_kernel',return_value=None):
+            ids,pixels=tiles(styles)
+        actual=tiles(styles)
+        assert np.any((pixels[:,3]>0)&(pixels[:,3]<.05))
+        if 'shadow' in styles:
+            assert np.any(buffer[ids,3]==0)
+        np.testing.assert_array_equal(actual[0],ids)
+        np.testing.assert_array_equal(actual[1],pixels)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel for layer style parity');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native nine-point and perspective tiles match reference pixels across deformed and clipped edges',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
