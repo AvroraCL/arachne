@@ -34,6 +34,9 @@ jobs:
           npm ci
           python -m pip install -r requirements.txt
           npx --no-install playwright-core install --only-shell chromium
+      - name: Build drawing kernel
+        working-directory: workbench/console
+        run: node scripts/build-paint-kernel.mjs
       - name: Run unit tests on Windows
         working-directory: workbench/console
         run: npm test
