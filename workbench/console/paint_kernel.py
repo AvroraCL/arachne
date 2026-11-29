@@ -2008,6 +2008,46 @@ def clone_sampling_kernel():
 
 
 @lru_cache(maxsize=1)
+def spot_repair_kernel():
+    from ctypes import c_double, c_size_t, c_ssize_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_spot_repair_v1',None)
+    if solve is None:
+        return None
+    coordinates = np.ctypeslib.ndpointer(dtype=np.float64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    weights = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    colors = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [c_void_p,c_ssize_t,c_size_t,c_size_t,c_void_p,c_void_p,c_size_t,c_size_t,c_double,
+                      coordinates,coordinates,c_size_t,weights,colors]
+    solve.restype = None
+
+    def bind(pixels,decode,occupied,radius):
+        if (pixels.shape[2:]!=(4,) or pixels.dtype!=np.uint8 or min(pixels.shape[:2])<1 or
+                pixels.strides[1:]!=(4,1) or decode.dtype!=np.float32 or decode.shape!=(256,) or
+                occupied.ndim!=2 or occupied.dtype!=np.bool_ or not occupied.flags.carray):
+            return None
+        table = np.require(decode,requirements=('C','A'))
+        height,width = pixels.shape[:2]
+        mask_h,mask_w = occupied.shape
+
+        def sample(u,v):
+            if u.dtype!=np.float64 or v.dtype!=np.float64 or u.ndim!=1 or u.shape!=v.shape:
+                return None
+            u = np.require(u,requirements=('C','A'))
+            v = np.require(v,requirements=('C','A'))
+            alpha = np.empty(len(u),dtype=np.float32)
+            premult = np.empty((len(u),3),dtype=np.float32)
+            solve(pixels.ctypes.data,pixels.strides[0],width,height,table.ctypes.data,occupied.ctypes.data,
+                  mask_w,mask_h,radius,u,v,len(u),alpha,premult)
+            return alpha,premult
+
+        return sample
+
+    return bind
+
+
+@lru_cache(maxsize=1)
 def bilinear_sampling_kernel():
     from ctypes import c_size_t
     import numpy as np
@@ -2655,7 +2695,7 @@ def require_native_paint():
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, clone_sampling_kernel,
-        clone_writeback_kernel,
+        clone_writeback_kernel, spot_repair_kernel,
         material_texture_kernel,
         material_graph_texture_kernel,
         material_document_sampler, material_noise_kernel, surface_mask_noise_kernel,

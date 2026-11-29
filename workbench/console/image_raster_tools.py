@@ -1,6 +1,6 @@
 """Raster operations that sample the active pixel layer at the time of the edit."""
 import numpy as np
-from paint_kernel import clone_sampling_kernel, clone_writeback_kernel, connected_area_kernel
+from paint_kernel import clone_sampling_kernel, clone_writeback_kernel, connected_area_kernel, spot_repair_kernel
 
 
 def rgba_bytes(alpha, premult, encode):
@@ -209,6 +209,8 @@ def healing_inputs(surface, stroke, source, backdrop):
     occupied.flat[ids] = True
     pixels,decode = source
     source_h,source_w = pixels.shape[:2]
+    native = spot_repair_kernel()
+    sample = native(pixels,decode,occupied,radius) if native is not None else None
 
     def nearby(u,v,dx,dy):
         color = np.zeros((len(u),3),dtype=np.float32)
@@ -229,6 +231,8 @@ def healing_inputs(surface, stroke, source, backdrop):
         return color,reach
 
     def spot(u,v):
+        if sample is not None and (result := sample(u,v)) is not None:
+            return result
         alpha,_ = sample_repair_source(source,u,v)
         score = np.full(len(u),np.inf,dtype=np.float32)
         result = np.zeros((len(u),3),dtype=np.float32)

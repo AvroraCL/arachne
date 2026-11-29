@@ -2268,6 +2268,57 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native spot repair keeps visible samples, transparent gaps and axis priority',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from types import SimpleNamespace
+from unittest.mock import patch
+import numpy as np
+from image_color_spaces import decode
+from image_raster_tools import healing_inputs
+from paint_kernel import spot_repair_kernel
+
+if spot_repair_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(6021)
+table=decode(np.arange(256,dtype=np.float32)/255,'display-p3')
+u,v=rng.uniform(-.025,1.025,(2,18000))
+u[:5],v[:5]=[0,1,0,1,.5],[0,0,1,1,.5]
+pixels=rng.integers(0,256,(73,121,4),dtype=np.uint8)[::-1,3:118]
+pixels[::5,:,3]=25
+ids=np.flatnonzero(rng.random((47,101))<.55)
+def compare(pixels,table,shape,ids,radius,u,v):
+    surface=SimpleNamespace(uv_shape=shape,stroke=lambda _:(ids,None))
+    stroke=dict(radius=radius,clone=dict(kind='spot'))
+    source=(pixels,table)
+    with patch('image_raster_tools.spot_repair_kernel',return_value=None):
+        reference=healing_inputs(surface,stroke,source,source)(u,v)
+    with patch('image_raster_tools.sample_repair_source',side_effect=AssertionError('used Python spot repair')):
+        actual=healing_inputs(surface,stroke,source,source)(u,v)
+    for result,expected in zip(actual,reference):
+        assert result.tobytes()==expected.tobytes()
+    return actual
+
+for radius in (1.4/101,.031,.0625):
+    alpha,color=compare(pixels,table,(47,101),ids,radius,u[::2],v[::2])
+    assert np.any(alpha>0) and np.any(alpha==0)
+    assert not color[alpha==0].any()
+alpha,color=compare(pixels,table,(47,101),np.arange(47*101),.03,u,v)
+assert not alpha.any() and not color.any()
+
+# Both axes have the minimum score. Horizontal red wins over vertical green.
+tie=np.zeros((11,11,4),dtype=np.uint8)
+tie[5,[3,7]]=(255,0,0,255)
+tie[[3,7],5]=(0,255,0,255)
+tie[5,5,3]=100
+alpha,color=compare(tie,table,(11,11),[60],2/11,np.array([.5]),np.array([.5]))
+np.testing.assert_array_equal(color[0],[alpha[0],0,0])
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare spot repair pixels');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native affine transforms preserve transparent edges, rectangular crops and single-pixel reads',{
   skip:process.platform!=='darwin'||process.arch!=='arm64'
 },t=>{

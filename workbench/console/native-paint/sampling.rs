@@ -56,14 +56,14 @@ pub unsafe extern "C" fn arachne_sample_bilinear_v1(
     }
 }
 
-fn sample_transparent_rgba(
-    x: f64, y: f64, width: usize, height: usize, read: impl Fn(usize, usize) -> [f32; 4],
-) -> [f32; 4] {
+fn sample_transparent<const N: usize>(
+    x: f64, y: f64, width: usize, height: usize, read: impl Fn(usize, usize) -> [f32; N],
+) -> [f32; N] {
     let left = x.floor();
     let top = y.floor();
     let (fx, fy) = (x - left, y - top);
     let (left, top) = (left as isize, top as isize);
-    let mut pixel = [0.0_f32; 4];
+    let mut pixel = [0.0_f32; N];
     // Match the original column-first tap order and round to float32 after
     // each sum. Missing taps outside the image contribute transparent black.
     for (col, wx) in [(left, 1.0 - fx), (left.saturating_add(1), fx)] {
@@ -104,7 +104,7 @@ pub unsafe extern "C" fn arachne_sample_clone_source_v1(
         for ((&u, &v), pixel) in u.iter().zip(v).zip(output) {
             // A healing snapshot's logical rows run opposite to the clone buffer.
             let y = (1.0 - (1.0 - v)) * height as f64 - 0.5;
-            pixel.write(sample_transparent_rgba(u * width as f64 - 0.5, y, width, height, |row, col| {
+            pixel.write(sample_transparent(u * width as f64 - 0.5, y, width, height, |row, col| {
                 let [r, g, b, a] = unsafe { *source.offset(row as isize * pitch).cast::<[u8; 4]>().add(col) };
                 let alpha = f32::from(a) / 255.0;
                 [decode[r as usize] * alpha, decode[g as usize] * alpha,
@@ -114,10 +114,103 @@ pub unsafe extern "C" fn arachne_sample_clone_source_v1(
     } else {
         for ((&u, &v), pixel) in u.iter().zip(v).zip(output) {
             let y = (1.0 - v) * height as f64 - 0.5;
-            pixel.write(sample_transparent_rgba(u * width as f64 - 0.5, y, width, height, |row, col| {
+            pixel.write(sample_transparent(u * width as f64 - 0.5, y, width, height, |row, col| {
                 unsafe { *source.offset(row as isize * pitch).cast::<[f32; 4]>().add(col) }
             }));
         }
+    }
+}
+
+struct SpotRepair<'a> {
+    image: *const u8,
+    pitch: isize,
+    width: usize,
+    height: usize,
+    decode: &'a [f32; 256],
+    occupied: &'a [u8],
+    mask_width: usize,
+    mask_height: usize,
+}
+
+impl SpotRepair<'_> {
+    fn pixel(&self, row: usize, col: usize) -> [u8; 4] {
+        // The caller retains the source and supplies its logical row stride.
+        unsafe { *self.image.offset(row as isize * self.pitch).cast::<[u8; 4]>().add(col) }
+    }
+
+    fn neighbor(&self, [u, v]: [f64; 2], [dx, dy]: [f64; 2]) -> Option<([f32; 3], f32)> {
+        for step in [1.0, 1.5, 2.25, 3.5, 5.0] {
+            let x = u + dx * step;
+            let y = v + dy * step;
+            let col = (x * self.mask_width as f64).floor() as isize;
+            let row = ((1.0 - y) * self.mask_height as f64).floor() as isize;
+            if !(0..self.mask_width as isize).contains(&col) || !(0..self.mask_height as isize).contains(&row)
+                || self.occupied[row as usize * self.mask_width + col as usize] != 0
+            {
+                continue;
+            }
+            let col = ((x * self.width as f64).floor() as usize).min(self.width - 1);
+            let row = ((y * self.height as f64).floor() as usize).min(self.height - 1);
+            let [r, g, b, a] = self.pixel(row, col);
+            if a >= 26 {
+                return Some(([r, g, b].map(|c| self.decode[c as usize]), step as f32));
+            }
+        }
+        None
+    }
+
+    fn repair(&self, u: f64, v: f64, radius: f64) -> (f32, [f32; 3]) {
+        let mut best = f32::INFINITY;
+        let mut color = [0.0; 3];
+        for [x, y] in [[1.0, 0.0], [0.0, 1.0], [0.707, 0.707], [0.707, -0.707]] {
+            let (dx, dy) = (x * radius, y * radius);
+            let Some((first, d)) = self.neighbor([u, v], [dx, dy]) else { continue };
+            let Some((second, e)) = self.neighbor([u, v], [-dx, -dy]) else { continue };
+            let [r, g, b] = [0, 1, 2].map(|i| first[i] - second[i]);
+            let distance = d + e;
+            let cost = (r * r + g * g + b * b).sqrt() + 0.012 * distance;
+            // A tie keeps the previous axis, in the authored search order.
+            if cost < best {
+                best = cost;
+                color = [0, 1, 2].map(|i| (first[i] * e + second[i] * d) / distance);
+            }
+        }
+        if !best.is_finite() {
+            return (0.0, [0.0; 3]);
+        }
+        let y = (1.0 - (1.0 - v)) * self.height as f64 - 0.5;
+        let [alpha] = sample_transparent(u * self.width as f64 - 0.5, y, self.width, self.height, |row, col| {
+            [f32::from(self.pixel(row, col)[3]) / 255.0]
+        });
+        (alpha, color.map(|component| component * alpha))
+    }
+}
+
+/// Estimate premultiplied repair color from opposite clean regions.
+///
+/// # Safety
+/// The packed image and occupied mask cover their declared positive
+/// dimensions. The image has four initialized bytes per pixel and supports
+/// the signed row pitch. Occupied contains one byte per mask pixel. The
+/// coordinate and output arrays have count elements and the outputs are
+/// aligned and disjoint from each other and from every input.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_spot_repair_v1(
+    image: *const u8, pitch: isize, width: usize, height: usize, decode: &[f32; 256],
+    occupied: *const u8, mask_width: usize, mask_height: usize, radius: f64,
+    u: *const f64, v: *const f64, count: usize,
+    alpha: *mut MaybeUninit<f32>, color: *mut MaybeUninit<[f32; 3]>,
+) {
+    let occupied = unsafe { from_raw_parts(occupied, mask_width * mask_height) };
+    let source = SpotRepair { image, pitch, width, height, decode, occupied, mask_width, mask_height };
+    let (u, v, alpha, color) = unsafe {
+        (from_raw_parts(u, count), from_raw_parts(v, count),
+         from_raw_parts_mut(alpha, count), from_raw_parts_mut(color, count))
+    };
+    for ((&u, &v), (alpha, color)) in u.iter().zip(v).zip(alpha.iter_mut().zip(color)) {
+        let (weight, premult) = source.repair(u, v, radius);
+        alpha.write(weight);
+        color.write(premult);
     }
 }
 
