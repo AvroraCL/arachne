@@ -17,6 +17,7 @@ pub(crate) struct Window<T> {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Kernel {
+    Bilinear,
     Bicubic,
     Lanczos,
 }
@@ -24,6 +25,7 @@ pub(crate) enum Kernel {
 impl Kernel {
     fn radius(self) -> f64 {
         match self {
+            Self::Bilinear => 1.0,
             Self::Bicubic => 2.0,
             Self::Lanczos => 3.0,
         }
@@ -31,6 +33,7 @@ impl Kernel {
 
     fn weight(self, distance: f64) -> f64 {
         match self {
+            Self::Bilinear => (1.0 - distance.abs()).max(0.0),
             Self::Bicubic => cubic(distance),
             Self::Lanczos if (-3.0..3.0).contains(&distance) => sinc(distance) * sinc(distance / 3.0),
             Self::Lanczos => 0.0,
@@ -211,6 +214,20 @@ pub(crate) fn lanczos_rgba(
     let mut output = vec![[0; 4]; target[0] * target[1]];
     resize(|y, row| row.copy_from_slice(&source[y * width..(y + 1) * width]), shape, target,
         region, Kernel::Lanczos, |index, pixel| output[index] = pixel);
+    output
+}
+
+pub(crate) fn bilinear_rgb(
+    source: &[[u8; 4]], shape: [usize; 2], target: [usize; 2],
+) -> Vec<[u8; 3]> {
+    let [width, height] = shape;
+    let mut output = vec![[0; 3]; target[0] * target[1]];
+    resize(|y, row| {
+        for (p, &[r, g, b, _]) in row.iter_mut().zip(&source[y * width..(y + 1) * width]) {
+            *p = [r, g, b];
+        }
+    }, shape, target, [0.0, 0.0, width as f32, height as f32], Kernel::Bilinear,
+        |index, pixel| output[index] = pixel);
     output
 }
 

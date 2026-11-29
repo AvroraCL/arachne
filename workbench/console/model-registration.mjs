@@ -5,6 +5,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {ROOT,DATA,atomic,forkProject,commit} from './store.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
+import {paintToolsExecutable} from './paint-tools.mjs';
 import {sha256File} from './file-fingerprint.mjs';
 import {validateModelState,verifyModelStepTargets} from './model-binding.mjs';
 import {freezeOriginalBinding} from './paint-surface-bindings.mjs';
@@ -37,11 +38,19 @@ export function historicalSource(source,sha){
     files:Object.fromEntries(coreRegistrationFiles.map(name=>[file(name),source.files[file(name)]]))};
 }
 
+export async function extractGlbTextureMaps(folder,input,name,out,{allChannels,overrides,basePath}={}){
+  const file=path.join(folder,'glb-maps.json');
+  atomic(file,{input,name,out,allChannels,overrides,basePath});
+  const {stdout}=await execute(paintToolsExecutable(),['glb-maps',file],{windowsHide:true,timeout:120000})
+    .catch(error=>{throw Error(error.stderr?.trim()||'源材质贴图读取失败');});
+  return JSON.parse(stdout);
+}
+
 export async function registerGlb(input,scratch,{python=pythonExecutable(),material,textureOutput,previousModel,targetMaterial,positionReplay,markedMaterials,transmissionMaterials}={}){
   const staging=path.join(scratch,'registration');
   const config=path.join(scratch,'input.json');
   await fs.mkdir(staging);
-  atomic(config,{input,out:staging,material,textureOutput,previousModel,targetMaterial,positionReplay,markedMaterials,transmissionMaterials,ownerPid:process.pid});
+  atomic(config,{input,out:staging,material,previousModel,targetMaterial,positionReplay,markedMaterials,transmissionMaterials,ownerPid:process.pid});
   try{
     await execute(python,['-X','utf8',path.join(ROOT,'model_surface.py'),'register',config],
       {cwd:ROOT,windowsHide:true,timeout:180000});
@@ -49,6 +58,13 @@ export async function registerGlb(input,scratch,{python=pythonExecutable(),mater
     const reason=error.stderr?.trim();
     if(reason&&!/[\r\n]/.test(reason))throw Error(reason.slice(0,400));
     throw Error('GLB 登记失败，请检查文件格式和原 UV');
+  }
+  if(textureOutput){
+    const file=path.join(staging,'metadata.json');
+    const metadata=JSON.parse(await fs.readFile(file,'utf8'));
+    const importedMaps=await extractGlbTextureMaps(scratch,path.join(staging,'model.glb'),metadata.material,textureOutput,
+      {allChannels:true,basePath:path.join(staging,'base.png')});
+    if(importedMaps.length)atomic(file,{...metadata,importedMaps});
   }
   return staging;
 }

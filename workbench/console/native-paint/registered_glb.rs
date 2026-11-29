@@ -53,7 +53,7 @@ fn label(slot: Option<&Material>) -> &str {
 
 pub(crate) struct RegisteredGlb<'a> {
     pub(crate) metadata: &'a [u8],
-    binary: &'a [u8],
+    pub(crate) binary: &'a [u8],
     document: Document,
     directory: AccessorDirectory,
     pub(crate) plan: ScenePlan,

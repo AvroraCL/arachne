@@ -35,7 +35,7 @@ import {ROOT,list,read,commit,forkProject,projectDir,hash,atomic} from './store.
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
 import {cyclesOptions} from './cycles-options.mjs';
 import {pngSizeIs,exrMatches} from './cycles-output.mjs';
-import {glbRegistrationFiles,installGlbRegistration} from './model-registration.mjs';
+import {extractGlbTextureMaps,glbRegistrationFiles,installGlbRegistration} from './model-registration.mjs';
 import {primitiveRegistration} from './primitive-model.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
 import {renderSceneObjects} from './render-scene-objects.mjs';
@@ -362,12 +362,9 @@ export async function prepareTextureSetMaps(doc,request){
     if(!slots[name]?.textured||doc.paint.sourceMaterials?.[name]?.mark)continue;
     const folder=await fsp.mkdtemp(path.join(projectDir(doc.id),'slot-maps-'));
     try{
-      const file=path.join(folder,'input.json');
-      atomic(file,{input:doc.source.reviewSource,name,out:folder,overrides:doc.paint.sourceMaterials?.[name]??{},ownerPid:process.pid});
-      const {stdout}=await renderTextFile(pythonExecutable(),['-X','utf8',path.join(ROOT,'model_surface.py'),'slot-maps',file],{windowsHide:true,timeout:120000})
-        .catch(error=>{throw Error(error.stderr?.trim()||'源材质贴图读取失败');});
+      const channels=await extractGlbTextureMaps(folder,doc.source.reviewSource,name,folder,{overrides:doc.paint.sourceMaterials?.[name]});
       const entries=new Map();
-      for(const channel of JSON.parse(stdout)){
+      for(const channel of channels){
         const bytes=await fsp.readFile(path.join(folder,channel+'.png'));
         entries.set(channel,describePng(doc,bytes,name+' · '+channelSpecs[channel].name,64));
       }

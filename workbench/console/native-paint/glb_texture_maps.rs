@@ -1,0 +1,466 @@
+//! Convert embedded GLB material maps to the paint stack's UV0 PNG assets.
+
+use crate::bicubic_resize::bilinear_rgb;
+use crate::document_png::{encode, glb_png_rgba};
+use crate::glb_image::Image;
+use crate::registered_glb::RegisteredGlb;
+use png::{ColorType, DeflateCompression, Encoder, Filter};
+use serde::Deserialize;
+use serde_json::value::RawValue;
+use std::fs::{self, File};
+use std::io::{BufReader, BufWriter, Write};
+use std::path::{Path, PathBuf};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const UV_ERROR: &str = "所选材质的源贴图使用其他 UV 通道。请转换到 TEXCOORD_0，或关闭「保留源贴图」";
+const REF_ERROR: &str = "GLB 引用超出范围";
+const VALUE_ERROR: &str = "GLB 源材质贴图含有无效数值";
+const MAP_SIDE: usize = 4096;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Config {
+    input: PathBuf,
+    name: String,
+    out: PathBuf,
+    #[serde(default)]
+    overrides: Overrides,
+    #[serde(default)]
+    all_channels: bool,
+    base_path: Option<PathBuf>,
+}
+
+#[derive(Default, Deserialize)]
+struct Overrides {
+    color: Option<String>,
+    metallic: Option<f64>,
+    roughness: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Document<'a> {
+    #[serde(borrow)]
+    materials: Vec<&'a RawValue>,
+    #[serde(default)]
+    textures: Vec<Texture>,
+    #[serde(default)]
+    images: Vec<EmbeddedImage>,
+    #[serde(default)]
+    buffer_views: Vec<View>,
+    #[serde(default)]
+    samplers: Vec<Sampler>,
+}
+
+#[derive(Deserialize)]
+struct Named {
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Material {
+    #[serde(default)]
+    pbr_metallic_roughness: Pbr,
+    #[serde(default)]
+    emissive_factor: [f32; 3],
+    emissive_texture: Option<TextureInfo>,
+    normal_texture: Option<TextureInfo>,
+    occlusion_texture: Option<TextureInfo>,
+    alpha_mode: Option<String>,
+    #[serde(default)]
+    extensions: MaterialExtensions,
+}
+
+#[derive(Default, Deserialize)]
+struct MaterialExtensions {
+    #[serde(rename = "KHR_materials_emissive_strength")]
+    emissive_strength: Option<Emission>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Emission {
+    #[serde(default = "one")]
+    emissive_strength: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Pbr {
+    #[serde(default = "white")]
+    base_color_factor: [f32; 4],
+    #[serde(default = "one")]
+    metallic_factor: f64,
+    #[serde(default = "one")]
+    roughness_factor: f64,
+    base_color_texture: Option<TextureInfo>,
+    metallic_roughness_texture: Option<TextureInfo>,
+}
+
+impl Default for Pbr {
+    fn default() -> Self {
+        Self { base_color_factor: white(), metallic_factor: 1.0, roughness_factor: 1.0,
+            base_color_texture: None, metallic_roughness_texture: None }
+    }
+}
+
+fn white() -> [f32; 4] { [1.0; 4] }
+fn one() -> f64 { 1.0 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TextureInfo {
+    index: usize,
+    #[serde(default)]
+    tex_coord: usize,
+    #[serde(default = "one")]
+    scale: f64,
+    #[serde(default = "one")]
+    strength: f64,
+    #[serde(default)]
+    extensions: InfoExtensions,
+}
+
+#[derive(Default, Deserialize)]
+struct InfoExtensions {
+    #[serde(rename = "KHR_texture_transform")]
+    transform: Option<Transform>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Transform {
+    #[serde(default)]
+    offset: [f64; 2],
+    #[serde(default = "unit")]
+    scale: [f64; 2],
+    #[serde(default)]
+    rotation: f64,
+    tex_coord: Option<usize>,
+}
+
+fn unit() -> [f64; 2] { [1.0; 2] }
+
+impl Default for Transform {
+    fn default() -> Self {
+        Self { offset: [0.0; 2], scale: unit(), rotation: 0.0, tex_coord: None }
+    }
+}
+
+#[derive(Deserialize)]
+struct Texture {
+    source: Option<usize>,
+    sampler: Option<usize>,
+    #[serde(default)]
+    extensions: TextureExtensions,
+}
+
+#[derive(Default, Deserialize)]
+struct TextureExtensions {
+    #[serde(rename = "EXT_texture_webp")]
+    webp: Option<Webp>,
+}
+
+#[derive(Deserialize)]
+struct Webp { source: usize }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EmbeddedImage { buffer_view: usize }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct View {
+    #[serde(default)]
+    buffer: usize,
+    #[serde(default)]
+    byte_offset: usize,
+    byte_length: usize,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Sampler {
+    #[serde(default = "repeat")]
+    wrap_s: u32,
+    #[serde(default = "repeat")]
+    wrap_t: u32,
+    mag_filter: Option<u32>,
+}
+
+fn repeat() -> u32 { 10497 }
+
+impl Default for Sampler {
+    fn default() -> Self {
+        Self { wrap_s: repeat(), wrap_t: repeat(), mag_filter: None }
+    }
+}
+
+impl Document<'_> {
+    fn image(&self, bin: &[u8], texture: &Texture) -> Result<Image> {
+        let index = texture.source.or_else(|| texture.extensions.webp.as_ref().map(|ext| ext.source))
+            .ok_or("所选材质含有无法读取的压缩贴图。请导出为 PNG／JPEG，或关闭「保留源贴图」")?;
+        let image = self.images.get(index).ok_or(REF_ERROR)?;
+        let view = self.buffer_views.get(image.buffer_view).ok_or(REF_ERROR)?;
+        let start = view.byte_offset;
+        let data = start.checked_add(view.byte_length).and_then(|end| bin.get(start..end))
+            .filter(|data| view.buffer == 0 && !data.is_empty()).ok_or("GLB 内嵌贴图数据越界")?;
+        Image::decode(data)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Layer {
+    Color([f32; 3]),
+    Alpha(f32),
+    Metallic(f64),
+    Roughness(f64),
+    Normal(f64),
+    Ao(f64),
+    Emission([f32; 3], f64),
+}
+
+impl Layer {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Color(_) => "color",
+            Self::Alpha(_) => "alpha",
+            Self::Metallic(_) => "metallic",
+            Self::Roughness(_) => "roughness",
+            Self::Normal(_) => "normal",
+            Self::Ao(_) => "ao",
+            Self::Emission(..) => "emission",
+        }
+    }
+
+    fn rgb(self) -> bool {
+        matches!(self, Self::Color(_) | Self::Normal(_) | Self::Emission(..))
+    }
+
+    fn direct(self, [r, g, b, a]: [f32; 4]) -> Result<[u8; 3]> {
+        let values = match self {
+            Self::Color(f) => rgb([r, g, b], f, |pixel, factor| encode32(pixel * factor)),
+            Self::Emission(f, strength) => rgb([r, g, b], f, |pixel, factor| encode32(pixel * factor * strength as f32)),
+            Self::Alpha(f) => [a * f; 3],
+            Self::Metallic(f) => [b * f as f32; 3],
+            Self::Roughness(f) => [g * f as f32; 3],
+            Self::Ao(f) => [1.0 + f as f32 * (r - 1.0); 3],
+            Self::Normal(f) => {
+                let f = f as f32;
+                let [x, y, z] = [(r * 2.0 - 1.0) * f, (g * 2.0 - 1.0) * f, b * 2.0 - 1.0];
+                let length = (x * x + y * y + z * z).sqrt();
+                if !length.is_finite() { return Err(VALUE_ERROR.into()); }
+                let normal = if length > 1e-8 { [x / length, y / length, z / length] } else { [0.0, 0.0, 1.0] };
+                return pack64(normal.map(|v| f64::from(v) * 0.5 + 0.5));
+            }
+        };
+        if !values.iter().all(|v| v.is_finite()) { return Err(VALUE_ERROR.into()); }
+        Ok(values.map(|v| (v.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8))
+    }
+
+    fn filtered(self, [r, g, b, a]: [f64; 4]) -> Result<[u8; 3]> {
+        let values = match self {
+            Self::Color(f) => rgb([r, g, b], f, |pixel, factor| encode64(pixel * f64::from(factor))),
+            Self::Emission(f, strength) => rgb([r, g, b], f, |pixel, factor| encode64(pixel * f64::from(factor) * strength)),
+            Self::Alpha(f) => [a * f64::from(f); 3],
+            Self::Metallic(f) => [b * f; 3],
+            Self::Roughness(f) => [g * f; 3],
+            Self::Ao(f) => [1.0 + f * (r - 1.0); 3],
+            Self::Normal(f) => {
+                let [x, y, z] = [(r * 2.0 - 1.0) * f, (g * 2.0 - 1.0) * f, b * 2.0 - 1.0];
+                let length = (x * x + y * y + z * z).sqrt();
+                if !length.is_finite() { return Err(VALUE_ERROR.into()); }
+                let normal = if length > 1e-8 { [x / length, y / length, z / length] } else { [0.0, 0.0, 1.0] };
+                normal.map(|v| v * 0.5 + 0.5)
+            }
+        };
+        pack64(values)
+    }
+}
+
+fn rgb<T: Copy>(pixels: [T; 3], factors: [f32; 3], apply: impl Fn(T, f32) -> T) -> [T; 3] {
+    std::array::from_fn(|i| apply(pixels[i], factors[i]))
+}
+
+fn pack64(values: [f64; 3]) -> Result<[u8; 3]> {
+    if !values.iter().all(|v| v.is_finite()) { return Err(VALUE_ERROR.into()); }
+    Ok(values.map(|v| (v.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8))
+}
+
+fn decode32(v: f32) -> f32 { if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }
+fn encode32(v: f32) -> f32 {
+    let v = v.clamp(0.0, 1.0);
+    if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+}
+fn encode64(v: f64) -> f64 {
+    let v = v.clamp(0.0, 1.0);
+    if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+}
+
+fn wrap(index: i64, size: usize, mode: u32) -> usize {
+    let size = size as i64;
+    (match mode {
+        10497 => index.rem_euclid(size),
+        33648 => {
+            let at = index.rem_euclid(2 * size);
+            at.min(2 * size - 1 - at)
+        }
+        _ => index.clamp(0, size - 1),
+    }) as usize
+}
+
+struct MapWriter {
+    layer: Layer,
+    png: png::StreamWriter<'static, BufWriter<File>>,
+    row: Vec<u8>,
+}
+
+impl MapWriter {
+    fn new(layer: Layer, size: [usize; 2], output: &Path) -> Result<Self> {
+        let file = File::create(output.join(format!("{}.png", layer.name())))?;
+        let mut encoder = Encoder::new(BufWriter::new(file), size[0] as u32, size[1] as u32);
+        encoder.set_color(if layer.rgb() { ColorType::Rgb } else { ColorType::Grayscale });
+        encoder.set_filter(Filter::Adaptive);
+        encoder.set_deflate_compression(DeflateCompression::Level(3));
+        let png = encoder.write_header()?.into_stream_writer()?;
+        Ok(Self { layer, png, row: Vec::with_capacity(size[0] * if layer.rgb() { 3 } else { 1 }) })
+    }
+
+    fn push(&mut self, pixels: [u8; 3]) { self.row.extend_from_slice(&pixels[..if self.layer.rgb() { 3 } else { 1 }]); }
+    fn flush_row(&mut self) -> Result<()> { self.png.write_all(&self.row)?; self.row.clear(); Ok(()) }
+}
+
+fn maps_for_texture(
+    doc: &Document<'_>, bin: &[u8], info: &TextureInfo, layers: &[Layer], color: bool, out: &Path,
+) -> Result<()> {
+    let fallback = Transform::default();
+    let transform = info.extensions.transform.as_ref().unwrap_or(&fallback);
+    if transform.tex_coord.unwrap_or(info.tex_coord) != 0 { return Err(UV_ERROR.into()); }
+    if !transform.offset.into_iter().chain(transform.scale).chain([transform.rotation]).all(|x| x.abs() < 1e6) {
+        return Err("GLB 源贴图的 UV 变换无效".into());
+    }
+    let texture = doc.textures.get(info.index).ok_or(REF_ERROR)?;
+    let image = doc.image(bin, texture)?;
+    let sampler = texture.sampler.map(|index| doc.samplers.get(index).copied().ok_or(REF_ERROR))
+        .transpose()?.unwrap_or_default();
+    if ![sampler.wrap_s, sampler.wrap_t].iter().all(|mode| [10497, 33648, 33071].contains(mode)) {
+        return Err("GLB 源贴图的采样器无效".into());
+    }
+    let [width, height] = image.size;
+    let largest = width.max(height);
+    let identity = transform.offset == [0.0; 2] && transform.scale == unit() && transform.rotation == 0.0;
+    let size = if !identity { [MAP_SIDE; 2] } else if largest <= MAP_SIDE { image.size } else {
+        image.size.map(|value| ((value * MAP_SIDE) as f64 / largest as f64).round_ties_even().max(1.0) as usize)
+    };
+    fs::create_dir_all(out)?;
+    let mut writers = layers.iter().map(|&layer| MapWriter::new(layer, size, out)).collect::<Result<Vec<_>>>()?;
+    let lut: [f32; 256] = std::array::from_fn(|byte| decode32(byte as f32 / 255.0));
+    let value = |x, y| {
+        let [r, g, b, a] = image.pixel(x, y);
+        if color { [lut[r as usize], lut[g as usize], lut[b as usize], f32::from(a) / 255.0] }
+        else { [r, g, b, a].map(|v| f32::from(v) / 255.0) }
+    };
+    let c = transform.rotation.cos() as f32;
+    let s = transform.rotation.sin() as f32;
+    let [su, sv] = transform.scale.map(|v| v as f32);
+    let [du, dv] = transform.offset.map(|v| v as f32);
+    let [out_w, out_h] = size;
+    let columns: Vec<_> = (0..out_w).map(|i| ((i as f32 + 0.5) / out_w as f32) * su).collect();
+    let direct = identity && size == image.size;
+    for y in 0..out_h {
+        let v = ((y as f32 + 0.5) / out_h as f32) * sv;
+        for (x, &u) in columns.iter().enumerate() {
+            if direct {
+                let value = value(x, y);
+                for writer in &mut writers { writer.push(writer.layer.direct(value)?); }
+                continue;
+            }
+            let tx = (c * u - s * v + du) * width as f32 - 0.5;
+            let ty = (s * u + c * v + dv) * height as f32 - 0.5;
+            let wrap_x = |x| wrap(x, width, sampler.wrap_s);
+            let wrap_y = |y| wrap(y, height, sampler.wrap_t);
+            if sampler.mag_filter == Some(9728) {
+                let value = value(wrap_x((tx + 0.5).floor() as i64), wrap_y((ty + 0.5).floor() as i64));
+                for writer in &mut writers { writer.push(writer.layer.direct(value)?); }
+            } else {
+                let (ix, iy) = (tx.floor() as i64, ty.floor() as i64);
+                let (fx, fy) = (f64::from(tx) - ix as f64, f64::from(ty) - iy as f64);
+                let (x0, x1, y0, y1) = (wrap_x(ix), wrap_x(ix + 1), wrap_y(iy), wrap_y(iy + 1));
+                let [a, b, c, d] = [value(x0,y0), value(x1,y0), value(x0,y1), value(x1,y1)];
+                let value = std::array::from_fn(|i| {
+                    (f64::from(a[i]) * (1.0 - fx) + f64::from(b[i]) * fx) * (1.0 - fy)
+                        + (f64::from(c[i]) * (1.0 - fx) + f64::from(d[i]) * fx) * fy
+                });
+                for writer in &mut writers { writer.push(writer.layer.filtered(value)?); }
+            }
+        }
+        for writer in &mut writers { writer.flush_row()?; }
+    }
+    for writer in writers { writer.png.finish()?; }
+    Ok(())
+}
+
+fn color_override(value: &str) -> Result<[f32; 3]> {
+    let hex = value.strip_prefix('#').filter(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or("GLB 源材质颜色无效")?;
+    Ok([0, 2, 4].map(|i| {
+        let v = f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap()) / 255.0;
+        (if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }) as f32
+    }))
+}
+
+fn base_image(source: &Path, output: &Path) -> Result<()> {
+    let bytes = fs::read(source)?;
+    let (size, pixels) = glb_png_rgba(&bytes)?;
+    if size == [MAP_SIDE; 2] {
+        fs::copy(source, output)?;
+        return Ok(());
+    }
+    let rgb = bilinear_rgb(&pixels, size, [MAP_SIDE; 2]);
+    let mut info = png::Info::with_size(MAP_SIDE as u32, MAP_SIDE as u32);
+    info.color_type = ColorType::Rgb;
+    let bytes = rgb.as_flattened();
+    fs::write(output, encode(info, false, |y| &bytes[y * MAP_SIDE * 3..(y + 1) * MAP_SIDE * 3])?)?;
+    Ok(())
+}
+
+pub fn extract_glb_texture_maps(path: &Path) -> Result<Vec<&'static str>> {
+    let config: Config = serde_json::from_reader(BufReader::new(File::open(path)?))?;
+    let data = fs::read(&config.input)?;
+    let registered = RegisteredGlb::parse(&data)?;
+    let doc: Document<'_> = serde_json::from_slice(registered.metadata)?;
+    let named = doc.materials.iter().find(|raw| serde_json::from_str::<Named>(raw.get())
+        .is_ok_and(|name| name.name.as_deref() == Some(config.name.as_str()))).ok_or("找不到指定的 GLB 源材质")?;
+    let material: Material = serde_json::from_str(named.get())?;
+    let [r, g, b, a] = material.pbr_metallic_roughness.base_color_factor;
+    let color = config.overrides.color.as_deref().map(color_override).transpose()?.unwrap_or([r, g, b]);
+    let metallic = config.overrides.metallic.unwrap_or(material.pbr_metallic_roughness.metallic_factor);
+    let roughness = config.overrides.roughness.unwrap_or(material.pbr_metallic_roughness.roughness_factor);
+    let mut output = Vec::new();
+    let mut convert = |info: Option<&TextureInfo>, layers: &[Layer], color| -> Result<()> {
+        if let Some(info) = info {
+            maps_for_texture(&doc, registered.binary, info, layers, color, &config.out)?;
+            output.extend(layers.iter().map(|layer| layer.name()));
+        }
+        Ok(())
+    };
+    let rgba = [Layer::Color(color), Layer::Alpha(a)];
+    let alpha = material.alpha_mode.as_deref().is_some_and(|mode| mode != "OPAQUE");
+    convert(material.pbr_metallic_roughness.base_color_texture.as_ref(), &rgba[..if alpha { 2 } else { 1 }], true)?;
+    convert(material.pbr_metallic_roughness.metallic_roughness_texture.as_ref(),
+        &[Layer::Metallic(metallic), Layer::Roughness(roughness)], false)?;
+    if config.all_channels {
+        if let Some(info) = &material.normal_texture { convert(Some(info), &[Layer::Normal(info.scale)], false)?; }
+        if let Some(info) = &material.occlusion_texture { convert(Some(info), &[Layer::Ao(info.strength)], false)?; }
+        let strength = material.extensions.emissive_strength.map_or(1.0, |ext| ext.emissive_strength);
+        let peak = material.emissive_factor.into_iter().reduce(f32::max).unwrap();
+        if f64::from(peak) * strength <= 1.0 {
+            convert(material.emissive_texture.as_ref(), &[Layer::Emission(material.emissive_factor, strength)], true)?;
+        }
+    }
+    if let Some(base) = config.base_path.filter(|_| output.contains(&"color")) {
+        base_image(&config.out.join("color.png"), &base)?;
+    }
+    Ok(output)
+}

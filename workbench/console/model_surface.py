@@ -9,7 +9,6 @@ import numpy as np
 from PIL import Image
 
 from model_glb import Model, checksum
-from glb_texture_maps import extract_texture_maps
 from native_worker_lock import cache_lock, watch_parent
 from paint_kernel import (registration_atlas_kernel, registration_cache_writer,
                           registration_guides_kernel, registration_surface_kernel,
@@ -107,18 +106,12 @@ def register(config):
     original = out/'model.glb'
     model.save(original)
     digest = checksum(original)
-    texture_output = Path(config['textureOutput']) if config.get('textureOutput') else None
-    maps = extract_texture_maps(model, selected, texture_output) if texture_output else []
     save(out/'metadata.json',dict(source_sha256=digest,input_sha256=checksum(incoming),
          uv_before=uv_digest,uv_after=uv_digest,uv_unchanged=True,
          mesh_count=len(model.primitives),vertex_count=sum(len(p['positions']) for p in model.primitives),
-         material=material,base=base,**({'importedMaps':maps} if maps else {})))
+         material=material,base=base))
     model.save_topology(out/'topology.json',digest)
-    if 'color' in maps:
-        with Image.open(texture_output/'color.png') as image:
-            image.resize((4096,4096),Image.Resampling.BILINEAR).save(out/'base.png',compress_level=3)
-    else:
-        Image.new('RGB',(4096,4096),color).save(out/'base.png')
+    Image.new('RGB',(4096,4096),color).save(out/'base.png')
     minimum,maximum = points.min(axis=(0,1)),points.max(axis=(0,1))
     center = (minimum+maximum)/2
     span = max(.001,np.linalg.norm(maximum-minimum)*1.12)
@@ -238,20 +231,6 @@ if __name__=='__main__':
         watch_parent(config.get('ownerPid'))
         if sys.argv[1]=='register':
             register(config)
-        elif sys.argv[1]=='slot-maps':
-            model = Model(config['input'])
-            material = next(m for m in model.scene['materials'] if m['name']==config['name'])
-            pbr = material.setdefault('pbrMetallicRoughness', {})
-            overrides = config['overrides']
-            if 'color' in overrides:
-                encoded = np.array(list(bytes.fromhex(overrides['color'][1:])), dtype=float)/255
-                linear = np.where(encoded <= .04045, encoded/12.92, ((encoded+.055)/1.055)**2.4)
-                pbr['baseColorFactor'] = [*linear.tolist(),pbr.get('baseColorFactor',[1,1,1,1])[3]]
-            for channel in ('roughness','metallic'):
-                if channel in overrides:
-                    pbr[channel+'Factor'] = overrides[channel]
-            maps = extract_texture_maps(model,material,Path(config['out']),{'color','metallic','roughness','alpha'})
-            print(json.dumps(maps))
         else:
             with cache_lock(config['out']):
                 rebuild(config)

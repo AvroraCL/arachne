@@ -5,7 +5,7 @@ use crate::color_pixels::DecodeRgba;
 use png::{BitDepth, ColorType, Decoder, DeflateCompression, Encoder, Filter, Info, ScaledFloat, SrgbRenderingIntent, Transformations};
 use std::borrow::Cow;
 use std::fs::File;
-use std::io::{BufReader, Cursor, Error, ErrorKind, Write};
+use std::io::{BufRead, BufReader, Cursor, Error, ErrorKind, Seek, Write};
 use std::mem::MaybeUninit;
 use std::path::Path;
 use std::ptr::{null, null_mut, slice_from_raw_parts_mut};
@@ -105,7 +105,11 @@ pub struct RasterTags {
 }
 
 pub(crate) fn open_raster(path: impl AsRef<Path>) -> Result<RasterReader, png::DecodingError> {
-    let mut decoder = Decoder::new(BufReader::new(File::open(path)?));
+    open_png(BufReader::new(File::open(path)?))
+}
+
+fn open_png<R: BufRead + Seek>(reader: R) -> Result<png::Reader<R>, png::DecodingError> {
+    let mut decoder = Decoder::new(reader);
     if decoder.read_header_info()?.bit_depth != BitDepth::Sixteen {
         decoder.set_transformations(Transformations::EXPAND);
     }
@@ -216,7 +220,7 @@ fn write_raster_row<T>(
 }
 
 fn raster_rows<T>(
-    png: &mut RasterReader,
+    png: &mut png::Reader<impl BufRead + Seek>,
     [left, top]: [usize; 2],
     width: usize,
     step: usize,
@@ -282,7 +286,7 @@ fn missing_raster_row() -> png::DecodingError {
 }
 
 fn decode_raster<T>(
-    png: &mut RasterReader,
+    png: &mut png::Reader<impl BufRead + Seek>,
     [x, y, width, height]: [u32; 4],
     [out_width, out_height]: [u32; 2],
     bottom_up: bool,
@@ -361,6 +365,27 @@ fn decode_raster<T>(
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+/// Decode an embedded still using the asset importer's byte and alpha convention.
+pub(crate) fn glb_png_rgba(input: &[u8]) -> Result<([usize; 2], Vec<[u8; 4]>), Box<dyn std::error::Error>> {
+    let mut png = open_png(Cursor::new(input))?;
+    let info = png.info();
+    let [width, height] = [info.width, info.height];
+    let size = crate::glb_image::checked_size(width, height)?;
+    if info.animation_control.is_some_and(|ac| ac.num_frames != 1 || info.frame_control.is_none()) {
+        return Err("GLB 源贴图须为静态图像".into());
+    }
+    let count = size[0] * size[1];
+    let mut pixels = Vec::with_capacity(count);
+    let decoded = decode_raster(&mut png, [0, 0, width, height], [width, height], false, true,
+        &mut pixels.spare_capacity_mut()[..count], |pixel| pixel, |_| unreachable!("source texture decoded at its own size"))?;
+    if !decoded {
+        return Err("GLB 内嵌 PNG 像素格式无效".into());
+    }
+    // A successful full-size decode initializes every declared pixel.
+    unsafe { pixels.set_len(count) };
+    Ok((size, pixels))
 }
 
 /// Decode the default PNG image into premultiplied pixels in compositor order.
