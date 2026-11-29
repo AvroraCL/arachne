@@ -2380,15 +2380,40 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
-test('native layer styles preserve premultiplied gradient, outline and shadow pixels',t=>{
+test('native byte mask blur matches shifted and clipped Pillow shadows and feathered edges',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+import numpy as np
+from PIL import Image,ImageFilter
+from paint_kernel import byte_mask_blur_kernel
+
+blur=byte_mask_blur_kernel()
+if blur is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(7950)
+for height,width in ((1,40),(33,1),(26,49),(95,117),(624,799)):
+    source=rng.integers(0,256,(height,width),dtype=np.uint8)
+    for offset in ((0,0),(7,-4),(-11,8),(width,0)):
+        shifted=Image.new('L',(width,height))
+        shifted.paste(Image.fromarray(source),offset)
+        for radius in (0,.001,.3,1,1.5,7.75,19.13,74.5,128):
+            expected=np.asarray(shifted.filter(ImageFilter.GaussianBlur(radius)))
+            np.testing.assert_array_equal(blur(source,radius,offset),expected)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel for byte mask parity');
+  else assert.equal(outcome.trim(),'native');
+});
+
+test('native layer style preparation and composition preserve gradient, outline and shadow pixels',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
 import numpy as np
 from image_documents import ImageSurface, styled_tiles
 from image_color_spaces import decode
-from paint_kernel import styled_image_tiles_kernel
+from paint_kernel import style_mask_planes_kernel,styled_image_tiles_kernel
 
-if styled_image_tiles_kernel() is None:
+if style_mask_planes_kernel() is None or styled_image_tiles_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 color=lambda ink:decode(np.array(list(bytes.fromhex(ink[1:])),dtype=np.float32)/255,'display-p3')
@@ -2410,7 +2435,9 @@ for size,window in ((768,None),(576,(1190,1444,576))):
                    *(dict(gradient=gradient,shadow=shadow,
                           outline=dict(enabled=True,color='#efb397',width=18.5,position=position))
                      for position in ('inside','outside','center'))):
-        with patch('image_documents.styled_image_tiles_kernel',return_value=None):
+        with (patch('image_documents.styled_image_tiles_kernel',return_value=None),
+              patch('image_documents.style_mask_planes_kernel',return_value=None),
+              patch('paint_text.byte_mask_blur_kernel',return_value=None)):
             ids,pixels=tiles(styles)
         actual=tiles(styles)
         assert np.any((pixels[:,3]>0)&(pixels[:,3]<.05))

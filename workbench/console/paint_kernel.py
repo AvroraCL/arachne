@@ -2325,6 +2325,59 @@ def image_gradient_kernels():
 
 
 @lru_cache(maxsize=1)
+def byte_mask_blur_kernel():
+    from ctypes import c_float, c_size_t, c_ssize_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_blur_byte_mask_v1',None)
+    if solve is None:
+        return None
+    mask = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [mask,c_size_t,c_size_t,c_ssize_t,c_ssize_t,c_float,output]
+    solve.restype = None
+
+    def blur(source,radius,offset=(0,0)):
+        source = np.require(source,np.uint8,('C','A'))
+        result = np.zeros(source.shape,dtype=np.uint8)
+        if source.size:
+            height,width = source.shape
+            solve(source,width,height,*offset,radius,result)
+        return result
+
+    return blur
+
+
+@lru_cache(maxsize=1)
+def style_mask_planes_kernel():
+    from ctypes import c_double, c_float, c_size_t, c_ssize_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_prepare_style_masks_v1',None)
+    if solve is None:
+        return None
+    bounds_type = c_size_t*4
+    image = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    solve.argtypes = [image,c_size_t,bounds_type,c_double,c_double,c_ssize_t,c_ssize_t,c_float,
+                      c_void_p,c_void_p,c_void_p,c_void_p]
+    solve.restype = None
+
+    def prepare(buffer,size,bounds,inner,outer,shadow):
+        top,bottom,left,right = bounds
+        shape = (bottom-top,right-left)
+        buffer = np.require(buffer,np.float32,('C','A'))
+        planes = tuple(np.zeros(shape,dtype=np.uint8) if needed else None
+                       for needed in (True,inner,outer,shadow is not None))
+        if shadow is None:
+            shadow = (0,0,0)
+        solve(buffer,size,bounds_type(*bounds),inner,outer,*shadow,
+              *(plane.ctypes.data if plane is not None else None for plane in planes))
+        return planes
+
+    return prepare
+
+
+@lru_cache(maxsize=1)
 def styled_image_tiles_kernel():
     from ctypes import POINTER, Structure, byref, c_double, c_float, c_size_t, c_uint32, c_void_p
     import numpy as np
@@ -3117,7 +3170,7 @@ def require_native_paint():
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
         bilinear_sampling_kernel, image_warp_tiles_kernel, warped_mask_mapping_kernel, image_gradient_kernels,
-        styled_image_tiles_kernel,
+        styled_image_tiles_kernel, style_mask_planes_kernel, byte_mask_blur_kernel,
         clone_sampling_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
         material_texture_kernel,

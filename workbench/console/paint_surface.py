@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, paint_face_components_kernel,
+from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, byte_mask_blur_kernel, paint_face_components_kernel,
                           paint_face_pick_kernel, paint_region_kernel, paint_selection_sampling_kernel,
                           paint_transform_writeback_kernel, pixel_lower_bounds_kernel, pixel_union_kernel, projector_sample_kernels,
                           projector_visibility_kernel, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
@@ -432,7 +432,9 @@ class Surface:
         pixels = np.zeros((row1-row0, col1-col0), dtype=np.uint8)
         pixels[inner_row0-row0:inner_row1-row0, inner_col0-col0:inner_col1-col0] = self._selection_bytes(rect,shape)
         radius = shape['feather'] * self.uv_shape[1] / 4096
-        softened = np.asarray(Image.fromarray(pixels).filter(ImageFilter.GaussianBlur(radius)))
+        native = byte_mask_blur_kernel()
+        softened = native(pixels,radius) if native is not None else np.asarray(
+            Image.fromarray(pixels).filter(ImageFilter.GaussianBlur(radius)))
         self.uv_feather_cache = key, softened
         return softened
 

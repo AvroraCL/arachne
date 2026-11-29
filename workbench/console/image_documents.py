@@ -22,7 +22,8 @@ from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_
                           edge_color_kernel, flat_rectangle_kernel,
                           guided_edge_kernel, image_gradient_kernels, image_warp_tiles_kernel, inverse_grid_kernel, rgba_decoding_kernel,
                           selection_morphology_kernel, sparse_mask_kernels, spatial_composite_kernel,
-                          srgb_encoding_kernel, styled_image_tiles_kernel, translated_rect_mask_kernel, warped_mask_mapping_kernel)
+                          srgb_encoding_kernel, style_mask_planes_kernel, styled_image_tiles_kernel,
+                          translated_rect_mask_kernel, warped_mask_mapping_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from image_raster_tools import flood_layer, clone_layer, connected_area, healing_inputs
 
@@ -1142,6 +1143,29 @@ def composite_tile(result, ids, pixels, opacity, mode, clipped=False, blend_if=N
     return coverage
 
 
+def style_mask_planes(buffer,size,bounds,inner,outer,shadow):
+    prepare = style_mask_planes_kernel()
+    if prepare is not None:
+        return prepare(buffer,size,bounds,inner,outer,shadow)
+    top,bottom,left,right = bounds
+    mask = np.rint(buffer[:,3].reshape(size,size)[top:bottom,left:right]*255).astype(np.uint8)
+    def edge(radius,expand):
+        steps = int(radius)
+        near = grow_selection(mask,steps,expand) if steps else mask
+        fraction = radius-steps
+        if not fraction:
+            return near
+        far = grow_selection(mask,steps+1,expand)
+        return np.rint(near*(1-fraction)+far*fraction).astype(np.uint8)
+    eroded = edge(inner,False) if inner else None
+    expanded = edge(outer,True) if outer else None
+    shade = None
+    if shadow is not None:
+        x,y,blur = shadow
+        shade = np.asarray(shadow_mask(Image.fromarray(expanded if expanded is not None else mask),(x,y),blur))
+    return mask,eroded,expanded,shade
+
+
 def styled_tiles(buffer, surface, styles, color):
     size = surface.uv_shape[0]
     active = {key:value for key,value in styles.items() if value['enabled']}
@@ -1158,24 +1182,12 @@ def styled_tiles(buffer, surface, styles, color):
     x0,x1 = max(0,left-padding),min(size,right+padding)
     # Keep morphology in 8-bit mask space. Layer content remains premultiplied
     # float, including subpixel alpha at opaque and antialiased edges.
-    mask = np.rint(alpha[y0:y1,x0:x1]*255).astype(np.uint8) if outline or shadow else None
     inner,outer = (width,0) if outline and outline['position']=='inside' else (0,width)
     if outline and outline['position']=='center':
         inner = outer = width/2
-    def edge(radius,expand):
-        steps = int(radius)
-        near = grow_selection(mask,steps,expand) if steps else mask
-        fraction = radius-steps
-        if not fraction:
-            return near
-        far = grow_selection(mask,steps+1,expand)
-        return np.rint(near*(1-fraction)+far*fraction).astype(np.uint8)
-    eroded = edge(inner,False) if inner else None
-    expanded = edge(outer,True) if outer else None
-    shade = None
-    if shadow:
-        shade = np.asarray(shadow_mask(Image.fromarray(expanded if expanded is not None else mask),
-                          (round(shadow['x']*scale),-round(shadow['y']*scale)),shadow['blur']*scale))
+    shift = (round(shadow['x']*scale),-round(shadow['y']*scale),shadow['blur']*scale) if shadow else None
+    mask,eroded,expanded,shade = (style_mask_planes(buffer,size,(y0,y1,x0,x1),inner,outer,shift)
+                                  if outline or shadow else (None,None,None,None))
     tint = color(active['overlay']['color']) if 'overlay' in active else None
     edge_color = color(outline['color']) if outline else None
     shade_color = color(shadow['color']) if shadow else None

@@ -67,7 +67,7 @@ fn support<'a>(row: &impl Fn(usize) -> &'a [u8], width: usize, height: usize) ->
     (bounds[2] != 0).then_some(bounds)
 }
 
-fn morph<'a, const EXPAND: bool>(
+pub(crate) fn morph<'a, const EXPAND: bool>(
     row: impl Fn(usize) -> &'a [u8], output: &mut [u8], [width, height]: [usize; 2], radius: usize,
 ) {
     if radius == 0 {

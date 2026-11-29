@@ -9,6 +9,7 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageFont
 from fontTools.ttLib import TTFont
 import numpy as np
+from paint_kernel import byte_mask_blur_kernel
 
 
 def inspect_font(file):
@@ -158,6 +159,8 @@ def text_layout(style, fallback_path, primary_path):
 
 
 def shadow_mask(mask, offset, blur):
+    if (native := byte_mask_blur_kernel()) is not None:
+        return Image.fromarray(native(np.asarray(mask),blur,offset))
     shifted = Image.new('L',mask.size)
     shifted.paste(mask,offset)
     return shifted.filter(ImageFilter.GaussianBlur(blur))

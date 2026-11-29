@@ -1,7 +1,83 @@
 //! Draw layer styles on linear premultiplied RGBA tiles.
 
+use crate::byte_mask::shifted_blur;
+use crate::morphology::morph;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
+
+fn outline_mask<const EXPAND: bool>(
+    source: &[u8], result: &mut [u8], [width, height]: [usize; 2], radius: f64,
+) {
+    let row = |y| &source[y * width..(y + 1) * width];
+    let whole = radius as usize;
+    result.fill(0);
+    morph::<EXPAND>(row, result, [width, height], whole);
+    let fraction = radius - whole as f64;
+    if fraction > 0.0 {
+        let mut next = vec![0; source.len()];
+        morph::<EXPAND>(row, &mut next, [width, height], whole + 1);
+        for (near, far) in result.iter_mut().zip(next) {
+            *near = (f64::from(*near) * (1.0 - fraction) + f64::from(far) * fraction)
+                .round_ties_even() as u8;
+        }
+    }
+}
+
+/// Prepare the byte coverage planes consumed by the style compositor.
+///
+/// # Safety
+/// The RGBA source contains size * size pixels with normalized alpha. Crop
+/// is positive and within the source. All outputs hold exactly the crop
+/// area and are disjoint from one another and the input. Optional outputs
+/// may be null. Radii and offsets are bounded, valid style parameters.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_prepare_style_masks_v1(
+    source: *const [f32; 4],
+    size: usize,
+    crop: *const [usize; 4],
+    inner: f64,
+    outer: f64,
+    offset_x: isize,
+    offset_y: isize,
+    blur: f32,
+    mask: *mut u8,
+    eroded: *mut u8,
+    expanded: *mut u8,
+    shade: *mut u8,
+) {
+    let ([top, bottom, left, right], pixels) = unsafe {
+        (*crop, from_raw_parts(source, size * size))
+    };
+    let extent = [right - left, bottom - top];
+    let [width, height] = extent;
+    let len = width * height;
+    let (mask, eroded, expanded, shade) = unsafe {
+        (
+            from_raw_parts_mut(mask, len),
+            (!eroded.is_null()).then(|| from_raw_parts_mut(eroded, len)),
+            (!expanded.is_null()).then(|| from_raw_parts_mut(expanded, len)),
+            (!shade.is_null()).then(|| from_raw_parts_mut(shade, len)),
+        )
+    };
+    for (y, row) in mask.chunks_exact_mut(width).enumerate() {
+        let start = (top + y) * size + left;
+        for (to, pixel) in row.iter_mut().zip(&pixels[start..start + width]) {
+            *to = (pixel[3] * 255.0).round_ties_even() as u8;
+        }
+    }
+    if let Some(eroded) = eroded {
+        outline_mask::<false>(mask, eroded, extent, inner);
+    }
+    let shadow_source = if let Some(expanded) = expanded {
+        outline_mask::<true>(mask, expanded, extent, outer);
+        expanded
+    } else {
+        mask
+    };
+    if let Some(shade) = shade {
+        shifted_blur(shadow_source, shade, extent, [offset_x, offset_y], blur);
+    }
+}
 
 #[repr(C)]
 pub struct LayerStyles {
