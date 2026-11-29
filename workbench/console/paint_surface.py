@@ -900,26 +900,32 @@ class Surface:
         x0,x1 = max(0,math.floor(min(cols)*raster_x)-ox),min(width,math.ceil(max(cols)*raster_x)-ox)
         y0,y1 = max(0,math.floor((1-max(rows))*raster_y)-oy),min(height,math.ceil((1-min(rows))*raster_y)-oy)
         weights = coverage if soft else None
-        native = paint_selection_sampling_kernel() if linear else None
-        sample = native((width,height,raster_x,raster_y,ox,oy),affected,selected,paint,weights) if native is not None else None
+        bounds = (0,0,1,1) if soft else (left,top,right,bottom)
+        native = paint_selection_sampling_kernel()
+        tile = native((width,height,raster_x,raster_y,ox,oy),affected,selected,paint,weights,
+                      transform=((cx,cy),(dx,dy),(sx,sy),c,s,bounds),allowed=self.allowed,
+                      linear=linear) if native is not None and x0<x1 else None
         tiles = []
-        columns = np.arange(x0,x1,dtype=np.int32)
+        if tile is None:
+            columns = np.arange(x0,x1,dtype=np.int32)
         for row in range(y0,y1,64):
-            rows = np.arange(row,min(row+64,y1),dtype=np.int32)
+            end = min(row+64,y1)
+            if tile is not None:
+                ids,incoming = tile(x0,x1,row,end)
+                if len(ids):
+                    tiles.append((ids,incoming))
+                continue
+            rows = np.arange(row,end,dtype=np.int32)
             ids = (rows[:,None]*width+columns).ravel()
             ids = ids[self.allowed[ids]]
             u,v = self._texel_uv(ids)
             u,v = u-cx-dx,v-cy-dy
             src_x,src_y = (u*c+v*s)/sx+cx,(-u*s+v*c)/sy+cy
             if linear:
-                if sample is not None:
-                    present,incoming = sample(src_x,src_y)
-                else:
-                    present,incoming = self._sample_uv_paint(src_x,src_y,affected,selected,paint,weights)
+                present,incoming = self._sample_uv_paint(src_x,src_y,affected,selected,paint,weights)
                 if np.any(present):
                     tiles.append((ids[present],{name:(a[present],v[present]) for name,(a,v) in incoming.items()}))
             else:
-                bounds = (0,0,1,1) if soft else (left,top,right,bottom)
                 keep = self._inside_uv(src_x, src_y, bounds)
                 cols = (src_x*raster_x).astype(int)-ox
                 rows = np.minimum(raster_y-1,((1-src_y)*raster_y).astype(int))-oy

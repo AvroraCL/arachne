@@ -1916,11 +1916,13 @@ def bilinear_sampling_kernel():
 
 @lru_cache(maxsize=1)
 def paint_selection_sampling_kernel():
-    from ctypes import POINTER, Structure, byref, c_float, c_size_t
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_void_p
     import numpy as np
 
-    solve = getattr(native_paint_library(), 'arachne_sample_paint_selection_v1', None)
-    if solve is None:
+    library = native_paint_library()
+    solve = getattr(library, 'arachne_sample_paint_selection_v1', None)
+    transform_tile = getattr(library, 'arachne_transform_paint_selection_v1', None)
+    if solve is None or transform_tile is None:
         return None
 
     floats = POINTER(c_float)
@@ -1933,14 +1935,22 @@ def paint_selection_sampling_kernel():
         _fields_ = [('alpha',floats),('pixels',floats),('components',c_size_t),
                     ('out_alpha',floats),('out_pixels',floats)]
 
+    class Transform(Structure):
+        _fields_ = [('pivot',c_double*2),('offset',c_double*2),('scale',c_double*2),
+                    ('cos',c_double),('sin',c_double),('nearest_bounds',c_double*4)]
+
     ids = np.ctypeslib.ndpointer(dtype=np.int32, ndim=1, flags=('C_CONTIGUOUS','ALIGNED'))
     coord = np.ctypeslib.ndpointer(dtype=np.float64, ndim=1, flags=('C_CONTIGUOUS','ALIGNED'))
     flags = np.ctypeslib.ndpointer(dtype=np.bool_, ndim=1, flags=('C_CONTIGUOUS','ALIGNED'))
     solve.argtypes = [POINTER(Frame),ids,flags,floats,c_size_t,coord,coord,c_size_t,
                       POINTER(Plane),c_size_t,flags]
     solve.restype = None
+    Window = c_size_t * 4
+    transform_tile.argtypes = [POINTER(Frame),POINTER(Transform),POINTER(Window),c_bool,
+                               ids,flags,floats,c_size_t,c_void_p,POINTER(Plane),c_size_t,ids]
+    transform_tile.restype = c_size_t
 
-    def bind(bounds, affected, selected, paint, coverage):
+    def bind(bounds, affected, selected, paint, coverage, *, transform=None, allowed=None, linear=True):
         if affected.dtype!=np.int32 or any(a.dtype!=np.float32 or p.dtype!=np.float32 for a,p in paint.values()):
             return None
         frame = Frame(*bounds)
@@ -1950,19 +1960,43 @@ def paint_selection_sampling_kernel():
         source = {name:(np.require(a,requirements=('C','A')),np.require(p,requirements=('C','A')))
                   for name,(a,p) in paint.items()}
 
-        def sample(u, v):
-            u = np.require(u,np.float64,('C','A'))
-            v = np.require(v,np.float64,('C','A'))
-            occupied = np.empty(len(u),dtype=np.bool_)
+        def allocate(count):
             result = {}
             planes = (Plane*len(source))()
             for index,(name,(alpha,pixels)) in enumerate(source.items()):
                 components = pixels.shape[1]
-                out_alpha = np.empty(len(u),dtype=np.float32)
-                out_pixels = np.empty((len(u),components),dtype=np.float32)
+                out_alpha = np.empty(count,dtype=np.float32)
+                out_pixels = np.empty((count,components),dtype=np.float32)
                 result[name] = out_alpha,out_pixels
                 planes[index] = Plane(alpha.ctypes.data_as(floats),pixels.ctypes.data_as(floats),components,
                                       out_alpha.ctypes.data_as(floats),out_pixels.ctypes.data_as(floats))
+            return result,planes
+
+        if transform is not None:
+            pivot,offset,scale,cos,sin,clip = transform
+            affine = Transform((c_double*2)(*pivot),(c_double*2)(*offset),(c_double*2)(*scale),
+                               cos,sin,(c_double*4)(*clip))
+            mask = (None if allowed.strides==(0,) and allowed[0] else np.require(allowed,requirements=('C','A')))
+
+            def tile(x0,x1,y0,y1):
+                count = (x1-x0)*(y1-y0)
+                result,planes = allocate(count)
+                destination = np.empty(count,dtype=np.int32)
+                used = transform_tile(byref(frame),byref(affine),Window(x0,x1,y0,y1),linear,
+                                      affected,selected,weights,len(affected),mask.ctypes.data if mask is not None else None,
+                                      planes,len(source),destination)
+                if used==count:
+                    return destination,result
+                return destination[:used].copy(),{name:(a[:used].copy(),v[:used].copy())
+                                                  for name,(a,v) in result.items()}
+
+            return tile
+
+        def sample(u, v):
+            u = np.require(u,np.float64,('C','A'))
+            v = np.require(v,np.float64,('C','A'))
+            occupied = np.empty(len(u),dtype=np.bool_)
+            result,planes = allocate(len(u))
             solve(byref(frame),affected,selected,weights,len(affected),u,v,len(u),planes,len(source),occupied)
             return occupied,result
 

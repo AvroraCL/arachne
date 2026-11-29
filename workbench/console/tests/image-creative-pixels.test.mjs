@@ -1752,17 +1752,17 @@ print('native')
 
 test('native paint selection sampling matches soft coverage in cropped and non-square rasters',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
 import numpy as np
 from image_documents import ImageSurface
 from paint_kernel import paint_selection_sampling_kernel
-from paint_surface import Surface
 
 bind=paint_selection_sampling_kernel()
 if bind is None:
     print('unbuilt')
     raise SystemExit(0)
 rng=np.random.default_rng(9401)
-flat=object.__new__(Surface)
+flat=ImageSurface(193,{})
 flat.uv_shape=(121,193)
 for surface in (flat,ImageSurface(192,{},(1696,1892,192))):
     h,w=surface.uv_shape
@@ -1792,6 +1792,28 @@ for surface in (flat,ImageSurface(192,{},(1696,1892,192))):
                 for a,b in zip(actual[channel],reference[channel]):
                     np.testing.assert_array_equal(a,b)
         assert sampler(u,v)[0].any()
+
+    surface.allowed=rng.random(w*h)>.17
+    left,top=(left/raster_x,1-(bottom+h)/raster_y)
+    right,base=(left+w/raster_x,top+h/raster_y)
+    rectangle=[left+(right-left)*.11,top+(base-top)*.16,right-(right-left)*.1,base-(base-top)*.11]
+    pivot=[(rectangle[0]+rectangle[2])*.5,(rectangle[1]+rectangle[3])*.5]
+    def original():
+        return {name:(a.copy(),v.copy()) for name,(a,v) in paint.items()}
+    for interpolation in ('linear','nearest'):
+        for softness,copy,scale,shift in ((0,False,[1,1],[1/raster_x,0]),
+                                          (13.5,True,[-1.07,.73],[8.3/raster_x,-10/raster_y]),
+                                          (3.5,False,[.76,1.12],[2,0])):
+            transform=dict(rect=rectangle,pivot=pivot,scale=scale,offset=shift,
+                           angle=0 if softness==0 else 27.1,interpolation=interpolation,
+                           copy=copy,feather=softness)
+            with patch('paint_surface.paint_selection_sampling_kernel',return_value=None):
+                expected,old=surface._transform_paint(affected,original(),transform)
+            actual,new=surface._transform_paint(affected,original(),transform)
+            np.testing.assert_array_equal(actual,expected)
+            for name in old:
+                for a,b in zip(new[name],old[name]):
+                    np.testing.assert_array_equal(a,b)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare selection sampling');
