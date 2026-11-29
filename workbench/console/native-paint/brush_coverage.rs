@@ -22,6 +22,7 @@ struct Plane<'a> {
     data: &'a [f32],
     width: usize,
     height: usize,
+    origin: [usize; 2],
 }
 
 impl Plane<'_> {
@@ -46,7 +47,9 @@ impl Plane<'_> {
 
     fn grain(&self, x: usize, y: usize) -> f64 {
         if !self.data.is_empty() {
-            return 1.0 - f64::from(self.data[(y % self.height) * self.width + x % self.width]);
+            let col = (x - self.origin[0]) % self.width;
+            let row = (y - self.origin[1]) % self.height;
+            return 1.0 - f64::from(self.data[row * self.width + col]);
         }
         let hash = ((x >> 2) as u32).wrapping_mul(2246822519)
             ^ (((4095 - y) >> 2) as u32).wrapping_mul(3266489917);
@@ -110,11 +113,12 @@ impl Patch<'_> {
 /// Coverage has frame width * height floats. Points has count aligned
 /// quadruples (document x, y, pressure, starts a new subpath). The two
 /// asset pointers hold width * height floats and are disjoint from coverage.
+/// The texture origin precedes every document pixel in the rasterized frame.
 #[no_mangle]
-pub unsafe extern "C" fn rasterize_brush_coverage(
+pub unsafe extern "C" fn rasterize_brush_coverage_v2(
     frame: &[u32; 4], stroke: &Stroke, points: *const [f64; 4], count: usize,
     tip: *const f32, tip_width: usize, tip_height: usize, texture: *const f32, texture_width: usize,
-    texture_height: usize, coverage: *mut f32,
+    texture_height: usize, texture_x: usize, texture_y: usize, coverage: *mut f32,
 ) {
     let [x, y, width, height] = frame.map(|v| v as usize);
     let coverage = unsafe { from_raw_parts_mut(coverage, width * height) };
@@ -122,10 +126,11 @@ pub unsafe extern "C" fn rasterize_brush_coverage(
     let points = unsafe { from_raw_parts(points, count) };
     let tip = Plane {
         data: unsafe { from_raw_parts(tip, tip_width * tip_height) }, width: tip_width, height: tip_height,
+        origin: [0, 0],
     };
     let texture = Plane {
         data: unsafe { from_raw_parts(texture, texture_width * texture_height) },
-        width: texture_width, height: texture_height,
+        width: texture_width, height: texture_height, origin: [texture_x, texture_y],
     };
     let mut patch = Patch { coverage, x, y, width, height };
     let mut length = 0.0;

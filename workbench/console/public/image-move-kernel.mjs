@@ -13,8 +13,18 @@ function copyPixels(target, offset, source, stride, x, y, width, height){
 const blendMode={normal:0,multiply:1,screen:2,overlay:3};
 const noUnderlay=0xffffffff;
 
+function copyTexturePatch(target,texture,x,y,width,height){
+  // Copy at most one period on each axis, starting at the patch origin.
+  const left=x%texture.w,first=Math.min(width,texture.w-left);
+  for(let row=0;row<height;row++){
+    const source=((y+row)%texture.h)*texture.w,at=row*width;
+    target.set(texture.data.subarray(source+left,source+left+first),at);
+    if(first<width)target.set(texture.data.subarray(source,source+width-first),at+first);
+  }
+}
+
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,pack_live_textures,
-  compose_brush_tile,rasterize_brush_coverage}){
+  compose_brush_tile,rasterize_brush_coverage_v2}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
   let previousTransfer;
   function scratch(end){
@@ -146,14 +156,18 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     const outputLength=(right-left)*(bottom-top)*4;
     const pixels=commit?0:reserve(outputLength);
     const sources=edits.map(({stroke})=>{
-      if(!rasterize_brush_coverage)return null;
+      if(!rasterize_brush_coverage_v2)return null;
       const tip=images.get('tip:'+stroke.tip?.tipAsset);
       const texture=stroke.tip?.grain?images.get('texture:'+stroke.tip.textureAsset):null;
-      const floats=(tip?.data.length??0)+(texture?.data.length??0);
-      // Copy at most one preview tile of source pixels into the grow-only
-      // Wasm arena. Larger tips still use their full-resolution JS samples.
+      const tipFloats=tip?.data.length??0,textureFloats=texture?.data.length??0;
+      const cropped=tipFloats+textureFloats>stride*stride&&textureFloats>0;
+      const textureWidth=cropped?Math.min(texture.w,w):texture?.w??0;
+      const textureHeight=cropped?Math.min(texture.h,h):texture?.h??0;
+      const floats=tipFloats+textureWidth*textureHeight;
+      // Tip coordinates rotate with each dab. Keep exceptionally large tips
+      // on the original sampler so the arena never needs a full extra image.
       if(floats>stride*stride)return null;
-      return {tip,texture,bytes:88+32*stroke.stamps.length+4*floats};
+      return {tip,texture,textureWidth,textureHeight,cropped,bytes:88+32*stroke.stamps.length+4*floats};
     });
     end=Math.ceil(end/8)*8;
     const inputAt=reserve(Math.max(...sources.map(source=>source?.bytes??0)));
@@ -174,7 +188,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
         weights.set(referenceWeights(stroke),i*area);
         continue;
       }
-      const {tip,texture}=source,shape=stroke.tip;
+      const {tip,texture,textureWidth,textureHeight,cropped}=source,shape=stroke.tip;
       const angle=(shape?.angle??0)*Math.PI/180;
       new Float64Array(memory.buffer,inputAt,11).set([
         stroke.radius*4096,stroke.spacing,stroke.flow,Math.max(.001,1-stroke.hardness),
@@ -191,9 +205,13 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
       }
       const tipAt=pointsAt+32*count,textureAt=tipAt+(tip?.data.byteLength??0);
       if(tip)new Float32Array(memory.buffer,tipAt,tip.data.length).set(tip.data);
-      if(texture)new Float32Array(memory.buffer,textureAt,texture.data.length).set(texture.data);
-      rasterize_brush_coverage(spriteAt,inputAt,pointsAt,count,tipAt,tip?.w??0,tip?.h??0,
-        textureAt,texture?.w??0,texture?.h??0,amountsAt+i*area*4);
+      if(texture){
+        const target=new Float32Array(memory.buffer,textureAt,textureWidth*textureHeight);
+        if(cropped)copyTexturePatch(target,texture,x,y,textureWidth,textureHeight);
+        else target.set(texture.data);
+      }
+      rasterize_brush_coverage_v2(spriteAt,inputAt,pointsAt,count,tipAt,tip?.w??0,tip?.h??0,
+        textureAt,textureWidth,textureHeight,cropped?x:0,cropped?y:0,amountsAt+i*area*4);
     }
     const packed=locations.map((at,i)=>at?new Float32Array(memory.buffer,at,area*lanes[i]):null);
     const offset=(y-tile.y)*stride+x-tile.x;

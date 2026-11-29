@@ -5,7 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {test} from 'node:test';
 import {gunzipSync} from 'node:zlib';
 import {createBrushTiles,renderBrushTile} from '../public/image-brush-tile.mjs';
-import {moveKernelReady,prepareMoveKernel} from '../public/image-move-kernel.mjs';
+import {bindMoveKernel,moveKernelReady,prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {pythonExecutable} from '../python-runtime.mjs';
 import {layoutDamage} from '../public/image-layout.mjs';
 import {imageOpacityPlan} from '../public/image-opacity-plan.mjs';
@@ -168,6 +168,8 @@ print(json.dumps([pack(tile),pack(pixels.tobytes())]))
   images.set('tip:speckled',asset(31,23));
   images.set('tip:large',asset(513,512));
   images.set('texture:paper',asset(19,37));
+  images.set('texture:large-paper',asset(1024,997));
+  images.set('texture:narrow-paper',asset(97,4096));
   const tip={angle:37,roundness:.61,grain:.7,scatter:.42,seed:0xfffffff1};
   const route={stamps:[[.482,.477,0],[.489,.484,.75],[.496,.49,.87],[.496,.49,.23],[.507,.503],[.516,.513,.3]],
     breaks:[3],flow:.12,spacing:.11,clip:[.484,.481,.514,.512]};
@@ -176,6 +178,8 @@ print(json.dumps([pack(tile),pack(pixels.tobytes())]))
     op('pixels',{...route,tip:{...tip,tipAsset:'speckled',textureAsset:'paper'},pressureMode:'both',color:'#cd4588'}),
     op('mask',{...route,tip:{...tip,tipAsset:'speckled'},pressureMode:'both',value:.16}),
     op('pixels',{...route,tip:{...tip,tipAsset:'large',textureAsset:'paper'},color:'#69a46e'}),
+    op('pixels',{...route,tip:{...tip,tipAsset:'speckled',textureAsset:'large-paper'},pressureMode:'both',color:'#69a46e'}),
+    op('mask',{...route,tip:{...tip,tipAsset:'speckled',textureAsset:'narrow-paper'},pressureMode:'both',value:.24}),
   ].map(edit=>{
     const expected=clone(),actual=clone();
     const patch=renderBrushTile(expected,[edit],state,images);
@@ -197,7 +201,7 @@ print(json.dumps([pack(tile),pack(pixels.tobytes())]))
   const wasmURL=new URL('../public/image-move-kernel.wasm',import.meta.url);
   const wasm=await readFile(wasmURL);
   const symbols=WebAssembly.Module.exports(new WebAssembly.Module(wasm)).map(entry=>entry.name);
-  assert.ok(symbols.includes('compose_brush_tile')&&symbols.includes('rasterize_brush_coverage'));
+  assert.ok(symbols.includes('compose_brush_tile')&&symbols.includes('rasterize_brush_coverage_v2'));
   const fetch=t.mock.method(globalThis,'fetch',async url=>{
     assert.equal(url.href,wasmURL.href);
     return new Response(wasm,{headers:{'Content-Type':'application/wasm'}});
@@ -214,6 +218,18 @@ print(json.dumps([pack(tile),pack(pixels.tobytes())]))
     assert.ok(renderBrushTile(actual,[edit],state,images,true));
     assert.deepEqual(actual,expected);
   }
+  const {instance}=await WebAssembly.instantiate(wasm);
+  const kernel=bindMoveKernel(instance.exports);
+  const {edit}=weighted.at(-2);
+  const box=[1952,1936,192,208],output=[1952,1936,2144,2144];
+  const transfer={linear:new Float32Array(256),byte:new Uint8Array(65536)};
+  const draw=()=>kernel.brush(nativeTile,[edit],state,box,output,images,()=>assert.fail('used JS for large grain'),
+    [[.2,.6,.35]],transfer,false,0,0,0,false);
+  assert.ok(draw().pixels.some((value,i)=>i%4===3&&value>0));
+  const bytes=instance.exports.memory.buffer.byteLength;
+  images.set('texture:large-paper',asset(2048,2048));
+  assert.ok(draw().pixels.some((value,i)=>i%4===3&&value>0));
+  assert.equal(instance.exports.memory.buffer.byteLength,bytes,'source texture dimensions cannot grow the patch arena');
 });
 
 test('feathered brush crossing tile edges agrees with an uncut preview at every published pixel',()=>{
