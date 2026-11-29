@@ -3,6 +3,73 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {pythonExecutable} from '../python-runtime.mjs';
 
+test('Rust material stack resolves solo folders, disabled masks and transitive paint anchors',()=>{
+  execFileSync(pythonExecutable(),['-B','-X','utf8','-c',`
+from paint_kernel import material_stack_kernel
+
+plan=material_stack_kernel()
+assert plan is not None
+
+def layer(id,kind='fill',parentId=None,**overrides):
+    return dict(id=id,kind=kind,parentId=parentId,
+                **(dict(visible=True,opacity=1,channels={'color':True,'roughness':True},
+                        channelOpacity={'color':.42,'roughness':0})|overrides))
+
+def anchor(source,channel='coverage',enabled=True,opacity=1):
+    return dict(kind='anchor',source=source,channel=channel,enabled=enabled,opacity=opacity)
+
+layers=[
+    layer('hidden','group',visible=False),
+    layer('plain','group','hidden'),
+    layer('undercoat','paint','plain'),
+    layer('wear','paint','plain',maskEffects=[anchor('undercoat','luminance')]),
+    layer('gloss','fill','plain',maskEffects=[
+        anchor('wear','luminance'),anchor('wear'),anchor('undercoat',enabled=False),
+        dict(kind='invert',enabled=True,opacity=.6),anchor('undercoat',opacity=0),
+    ],maskEnabled=False,visible=False),
+    layer('child','group','plain',opacity=.5),
+    layer('empty','fill','child',channels={'color':False,'ao':True},channelOpacity={'ao':0}),
+    layer('topcoat','fill','child',channels={'color':False,'roughness':True},channelOpacity={'roughness':.63}),
+    layer('outside'),
+    layer('source','paint',visible=False),
+    layer('overlay',maskEffects=[anchor('source')]),
+    layer('zero','group',opacity=0),
+    layer('belowZero','fill','zero'),
+]
+
+def by_id(result):
+    keys=('action','scope','mask','effects','channels','anchors')
+    return {layer['id']:dict(zip(keys,row)) for layer,row in zip(layers,result)}
+
+normal=by_id(plan(layers))
+assert [key for key,row in normal.items() if row['action']=='draw']==['outside','overlay']
+assert normal['source']['anchors']==('coverage',) and normal['source']['action']=='skip'
+assert normal['gloss']['effects']==[] and not normal['gloss']['mask']
+assert normal['belowZero']['action']=='skip'
+
+solo=by_id(plan(layers,isolated='plain'))
+assert [key for key,row in solo.items() if row['action']!='skip']==['plain','undercoat','wear','child','topcoat']
+assert solo['plain']['action']=='group' and solo['plain']['scope']==-1
+assert solo['undercoat']['scope']==1
+assert solo['topcoat']['scope']==5 and solo['topcoat']['channels']=={'roughness':.63}
+assert solo['undercoat']['anchors']==('luminance',)
+
+inspected=by_id(plan(layers,inspect='gloss'))
+assert [key for key,row in inspected.items() if row['action']!='skip']==['undercoat','wear','gloss']
+assert inspected['gloss']['action']=='inspect' and inspected['gloss']['mask']
+assert inspected['gloss']['effects']==[layers[4]['maskEffects'][i] for i in (0,1,3)]
+assert inspected['wear']['action']=='anchor' and inspected['wear']['anchors']==('coverage','luminance')
+assert inspected['wear']['channels']=={'color':.42}
+assert inspected['undercoat']['action']=='anchor' and inspected['undercoat']['anchors']==('luminance',)
+
+group=by_id(plan(layers,inspect='hidden'))
+assert group['hidden']['action']=='inspectGroup'
+assert all(row['action']=='skip' for key,row in group.items() if key!='hidden')
+assert by_id(plan(layers,inspect='empty'))['empty']['action']=='inspect'
+assert plan([])==[]
+`],{cwd:new URL('..',import.meta.url)});
+});
+
 test('Rust mask stacks match the legacy coverage for bitmap, anchors, generators and protected texels',()=>{
   const script=`
 import numpy as np

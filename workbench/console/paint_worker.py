@@ -17,7 +17,7 @@ from paint_surface import Surface, registered_surface
 from paint_kernel import (
     material_atlas_uvs_kernel, material_bake_output_kernel, material_document_sampler, material_finish_group_kernel, material_layer_uv_kernel,
     material_mask_stack_kernel,
-    material_layer_mix_kernel, material_preview_kernel,
+    material_layer_mix_kernel, material_preview_kernel, material_stack_kernel,
     read_registration_cache,
 )
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
@@ -273,27 +273,16 @@ def composite_layers(cfg, step, material_images, live_stride):
         return ids[keep], opacity[keep]
 
     inspect = cfg.get('inspectMask')
-    isolated = cfg.get('isolatedLayer')
-    # In solo/mask inspection include upstream paint layers as read-only inputs.
-    # The saved stack is ordered bottom to top, with each folder before its children.
-    wanted = {inspect or isolated} if inspect or isolated else {layer['id'] for layer in paint['layers']}
-    if isolated:
-        for layer in paint['layers']:
-            if layer.get('parentId') in wanted:
-                wanted.add(layer['id'])
-    anchor_channels = {}
-    for layer in reversed(paint['layers']):
-        if layer['id'] in wanted and (layer.get('maskEnabled', True) or layer['id']==inspect):
-            for effect in layer.get('maskEffects', []):
-                if effect['kind']=='anchor' and effect['enabled'] and effect['opacity']:
-                    wanted.add(effect['source'])
-                    anchor_channels.setdefault(effect['source'], set()).add(effect['channel'])
+    plan = material_stack_kernel()
+    if plan is None:
+        raise RuntimeError('缺少材质图层栈的 Rust 内核，请重新构建工作台。')
+    planned = plan(paint['layers'],inspect,cfg.get('isolatedLayer'))
     layers = []
     fill_graphs = {}
     triplanar = {}
     projection_normals = False
     has_generator = False
-    folder_visibility, folder_scopes = {}, {}
+    folder_scopes = [()] * len(planned)
     inspected_folder = None
     def art(asset, kind):
         mode = 'RGBA' if kind=='decal' else 'RGB' if kind in RGB else 'L'
@@ -305,43 +294,31 @@ def composite_layers(cfg, step, material_images, live_stride):
     masks = compile_masks(surface, LINEAR_BYTES)
     unmasked = masks.compile(None, None, 1, [], False)
 
-    def prepare_mask(layer, inspection):
-        if not (layer.get('maskEnabled', True) or inspection):
+    def prepare_mask(layer, enabled, effects):
+        if not enabled:
             return unmasked
         image = art(layer['mask'], 'mask') if layer.get('mask') else None
         strokes = surface.mask(layer.get('maskStrokes', []), reference=lambda stroke: reference_geometry(stroke)[0])
-        effects = [e for e in layer.get('maskEffects', []) if e['enabled'] and e['opacity']]
         return masks.compile(image, strokes, layer.get('maskBase', 1), effects, layer.get('maskStrokeOrder')=='after')
 
-    for layer in paint['layers']:
-        parent = layer.get('parentId')
-        parent_visible = folder_visibility.get(parent, not isolated)
-        visible = layer['id']==isolated or (parent_visible and layer['visible'])
-        inspection = inspect==layer['id']
-        scopes = folder_scopes.get(parent, ()) if parent_visible else ()
-        if layer['kind']=='group':
-            opacity = layer.get('opacity', 1)
-            folder_visibility[layer['id']] = visible and opacity > 0
-            if inspection or (not inspect and visible and opacity > 0):
-                prepared = prepare_mask(layer, inspection)
-                has_generator |= prepared.generated
-                if inspection:
-                    inspected_folder = prepared
-                elif opacity != 1 or prepared.active:
-                    scopes += ((layer['id'], opacity, prepared),)
-            folder_scopes[layer['id']] = scopes
+    for index,(layer, entry) in enumerate(zip(paint['layers'], planned)):
+        action,parent,mask_enabled,effects,opacity,anchors = entry
+        if action=='skip':
             continue
-        input_only = bool(inspect or isolated and not visible) and not inspection
-        if input_only:
-            if layer['id'] not in anchor_channels or not layer['visible'] or not layer['opacity']:
-                continue
-        elif not inspection and (not visible or not layer['opacity']):
+        scopes = folder_scopes[parent] if parent>=0 else ()
+        if action in ('group','inspectGroup'):
+            prepared = prepare_mask(layer,mask_enabled,effects)
+            has_generator |= prepared.generated
+            if action=='inspectGroup':
+                inspected_folder = prepared
+            else:
+                amount = layer.get('opacity',1)
+                if amount != 1 or prepared.active:
+                    scopes += ((layer['id'], amount, prepared),)
+            folder_scopes[index] = scopes
             continue
-        opacity = {name: layer.get('channelOpacity', {}).get(name, 1)
-                   for name, enabled in layer['channels'].items() if enabled}
-        opacity = {name: value for name, value in opacity.items() if value > 0}
-        if not opacity and not inspection:
-            continue
+        inspection = action=='inspect'
+        input_only = action=='anchor'
         image = art(layer['image'],'decal') if layer['kind']=='decal' else None
         material_id = layer.get('materialId')
         maps = {} if material_id else {name: art(asset_id,name) for name,asset_id in layer.get('maps',{}).items() if name in opacity and name not in layer.get('documentMaps',{})}
@@ -356,7 +333,7 @@ def composite_layers(cfg, step, material_images, live_stride):
             if name in SRGB and 'display' not in source:
                 source['display']=display_pixels(source['raw'],image_doc['colorSpace'])
             maps[name]={'document':source['display' if name in SRGB else 'raw'],'colorSpace':image_doc['colorSpace']}
-        mask = prepare_mask(layer, inspection)
+        mask = prepare_mask(layer,mask_enabled,effects)
         has_generator |= mask.generated
         projector = layer.get('projector')
         projection_surface, reference_valid, reference_uv = reference_geometry(layer) if image is not None else (surface,valid,uv)
@@ -375,7 +352,7 @@ def composite_layers(cfg, step, material_images, live_stride):
             if projected:
                 triplanar[layer['id']] = projected
                 projection_normals |= 'normal' in projected
-        layers.append((layer,image,mask,maps,opacity,projection,canvas_bounds,strokes,reference_valid,reference_uv,scopes,input_only))
+        layers.append((layer,image,mask,maps,opacity,projection,canvas_bounds,strokes,reference_valid,reference_uv,scopes,input_only,anchors))
     if triplanar:
         projection_data = projection_geometry(surface, source, projection_normals)
     base = enabled_base(paint)
@@ -398,7 +375,7 @@ def composite_layers(cfg, step, material_images, live_stride):
         # Keep only the requested scalar channels for this tile. No full-size anchor images.
         anchor_tiles = {}
 
-        for layer,image,mask,maps,opacity,projection,canvas_bounds,strokes,reference_valid,reference_uv,scopes,input_only in layers:
+        for layer,image,mask,maps,opacity,projection,canvas_bounds,strokes,reference_valid,reference_uv,scopes,input_only,anchors in layers:
             if not input_only and (stack or scopes):
                 if scope_args is None:
                     ids = np.arange(start, end)
@@ -485,7 +462,7 @@ def composite_layers(cfg, step, material_images, live_stride):
                 if strokes is not None:
                     if name not in strokes[1]:
                         continue
-                    wants_anchor = anchor_channels.get(layer['id'], ()) if name=='color' else ()
+                    wants_anchor = anchors if name=='color' else ()
                     if input_only and not wants_anchor:
                         continue
                     alpha,premult = (part[stroke_span] for part in strokes[1][name])

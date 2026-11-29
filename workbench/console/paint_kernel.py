@@ -810,6 +810,45 @@ def blend_rgb_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_stack_kernel():
+    from ctypes import POINTER, Structure, c_bool, c_char_p, c_double, c_size_t, c_ssize_t, c_uint8, c_uint64, c_void_p, create_string_buffer
+    from paint_channels import CHANNELS
+    import json
+
+    solve = getattr(native_paint_library(),'arachne_plan_material_stack_v1',None)
+    if solve is None:
+        return None
+
+    class Layer(Structure):
+        _fields_ = [('channels',c_double*len(CHANNELS)),('effects',c_uint64),('scope_from',c_ssize_t),
+                    ('action',c_uint8),('anchors',c_uint8),('mask_enabled',c_bool)]
+
+    solve.argtypes = [c_char_p,c_size_t,POINTER(Layer),c_size_t,c_void_p,c_size_t]
+    solve.restype = c_bool
+    fields = ('id','kind','parentId','visible','opacity','maskEnabled','maskEffects','channels','channelOpacity')
+    actions = ('skip','draw','anchor','inspect','group','inspectGroup')
+
+    def plan(layers,inspect=None,isolated=None):
+        # Large stroke bodies and image documents stay with the existing loaders.
+        metadata = [{key:layer[key] for key in fields if key in layer} for layer in layers]
+        payload = json.dumps(dict(layers=metadata,inspect=inspect or None,isolated=isolated or None),
+                             separators=(',',':')).encode()
+        output = (Layer*len(layers))()
+        error = create_string_buffer(512)
+        if not solve(payload,len(payload),output,len(layers),error,len(error)):
+            raise ValueError(error.value.decode(errors='replace'))
+        return [
+            (actions[row.action],row.scope_from,row.mask_enabled,
+             [effect for index,effect in enumerate(layer.get('maskEffects',())) if row.effects & (1<<index)],
+             {name:amount for name,amount in zip(CHANNELS,row.channels) if amount>0},
+             tuple(name for index,name in enumerate(('coverage','luminance')) if row.anchors & (1<<index)))
+            for layer,row in zip(layers,output)
+        ]
+
+    return plan
+
+
+@lru_cache(maxsize=1)
 def material_layer_mix_kernel():
     from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_uint8, c_void_p
     import numpy as np
@@ -4019,7 +4058,7 @@ def require_native_paint():
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
-        transfer_rgb_kernel, adjustment_layer_kernel, material_layer_mix_kernel, material_finish_group_kernel,
+        transfer_rgb_kernel, adjustment_layer_kernel, material_stack_kernel, material_layer_mix_kernel, material_finish_group_kernel,
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,

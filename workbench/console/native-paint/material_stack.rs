@@ -1,0 +1,225 @@
+//! Resolve the ordered material stack before opening images or evaluating tiles.
+
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::slice::{from_raw_parts, from_raw_parts_mut};
+
+const CHANNELS: [&str; 8] = [
+    "color",
+    "metallic",
+    "roughness",
+    "normal",
+    "height",
+    "emission",
+    "alpha",
+    "ao",
+];
+const SKIP: u8 = 0;
+const DRAW: u8 = 1;
+const ANCHOR_INPUT: u8 = 2;
+const INSPECT_MASK: u8 = 3;
+const GROUP: u8 = 4;
+const INSPECT_GROUP: u8 = 5;
+
+fn one() -> f64 {
+    1.0
+}
+
+fn enabled() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Layer {
+    id: String,
+    kind: String,
+    parent_id: Option<String>,
+    visible: bool,
+    #[serde(default = "one")]
+    opacity: f64,
+    #[serde(default = "enabled")]
+    mask_enabled: bool,
+    #[serde(default)]
+    mask_effects: Vec<Effect>,
+    #[serde(default)]
+    channels: HashMap<String, bool>,
+    #[serde(default)]
+    channel_opacity: HashMap<String, f64>,
+}
+
+#[derive(Deserialize)]
+struct Effect {
+    kind: String,
+    enabled: bool,
+    opacity: f64,
+    source: Option<String>,
+    channel: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Stack {
+    layers: Vec<Layer>,
+    inspect: Option<String>,
+    isolated: Option<String>,
+}
+
+#[repr(C)]
+pub struct PlannedLayer {
+    channels: [f64; CHANNELS.len()],
+    effects: u64,
+    scope_from: isize,
+    action: u8,
+    anchors: u8,
+    mask_enabled: bool,
+}
+
+impl Default for PlannedLayer {
+    fn default() -> Self {
+        Self {
+            channels: [0.0; CHANNELS.len()],
+            effects: 0,
+            scope_from: -1,
+            action: SKIP,
+            anchors: 0,
+            mask_enabled: false,
+        }
+    }
+}
+
+fn plan(stack: Stack, output: &mut [PlannedLayer]) -> Result<(), &'static str> {
+    let Stack {
+        layers,
+        inspect,
+        isolated,
+    } = stack;
+    if layers.len() != output.len() {
+        return Err("材质图层数量和执行缓冲区不一致");
+    }
+    let by_id: HashMap<_, _> = layers
+        .iter()
+        .enumerate()
+        .map(|(index, layer)| (layer.id.as_str(), index))
+        .collect();
+    let index_of = |id: Option<&str>| id.and_then(|id| by_id.get(id).copied());
+    let parents: Vec<_> = layers
+        .iter()
+        .map(|layer| index_of(layer.parent_id.as_deref()))
+        .collect();
+    let inspect = index_of(inspect.as_deref());
+    let isolated = index_of(isolated.as_deref());
+    let target = inspect.or(isolated);
+    let mut wanted: Vec<_> = (0..layers.len())
+        .map(|i| target.is_none_or(|target| target == i))
+        .collect();
+    if isolated.is_some() {
+        for (i, parent) in parents.iter().enumerate() {
+            wanted[i] |= parent.is_some_and(|parent| wanted[parent]);
+        }
+    }
+
+    // Effect references point down the stack. Reverse iteration expands transitive
+    // dependencies before their source rows are considered for rendering.
+    for (i, layer) in layers.iter().enumerate().rev() {
+        let mut row = PlannedLayer::default();
+        row.anchors = output[i].anchors;
+        row.mask_enabled = layer.mask_enabled || inspect == Some(i);
+        if row.mask_enabled {
+            // Project validation limits each stack to 12 effects.
+            if layer.mask_effects.len() > u64::BITS as usize {
+                return Err("材质蒙版效果超过执行计划的容量");
+            }
+            for (effect_index, effect) in layer.mask_effects.iter().enumerate() {
+                if !effect.enabled || effect.opacity == 0.0 {
+                    continue;
+                }
+                row.effects |= 1 << effect_index;
+                if wanted[i] && effect.kind == "anchor" {
+                    if let Some(source) = index_of(effect.source.as_deref()) {
+                        wanted[source] = true;
+                        output[source].anchors |= match effect.channel.as_deref() {
+                            Some("coverage") => 1,
+                            Some("luminance") => 2,
+                            _ => return Err("材质蒙版锚点通道无效"),
+                        };
+                    }
+                }
+            }
+        }
+        output[i] = row;
+    }
+
+    let mut folder_visible = vec![None; layers.len()];
+    for (i, (layer, row)) in layers.iter().zip(output).enumerate() {
+        let parent = parents[i];
+        let parent_visible = parent
+            .and_then(|index| folder_visible[index])
+            .unwrap_or(isolated.is_none());
+        let visible = isolated == Some(i) || parent_visible && layer.visible;
+        row.scope_from = parent
+            .filter(|&id| parent_visible && id < i)
+            .map_or(-1, |id| id as isize);
+        let inspection = inspect == Some(i);
+        if layer.kind == "group" {
+            folder_visible[i] = Some(visible && layer.opacity > 0.0);
+            row.action = if inspection {
+                INSPECT_GROUP
+            } else if inspect.is_none() && visible && layer.opacity > 0.0 {
+                GROUP
+            } else {
+                SKIP
+            };
+            continue;
+        }
+
+        let input_only = (inspect.is_some() || isolated.is_some() && !visible) && !inspection;
+        row.action = if inspection {
+            INSPECT_MASK
+        } else if input_only {
+            if row.anchors == 0 || !layer.visible || layer.opacity == 0.0 {
+                continue;
+            }
+            ANCHOR_INPUT
+        } else {
+            if !visible || layer.opacity == 0.0 {
+                continue;
+            }
+            DRAW
+        };
+        for (value, name) in row.channels.iter_mut().zip(CHANNELS) {
+            if layer.channels.get(name) == Some(&true) {
+                *value = layer.channel_opacity.get(name).copied().unwrap_or(1.0);
+            }
+        }
+        if !inspection && !row.channels.iter().any(|&value| value > 0.0) {
+            row.action = SKIP;
+        }
+    }
+    Ok(())
+}
+
+/// # Safety
+/// The JSON, output rows and error buffer must be valid for their declared
+/// lengths and disjoint. The caller zeroes the error buffer and output rows.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_plan_material_stack_v1(
+    input: *const u8,
+    size: usize,
+    output: *mut PlannedLayer,
+    count: usize,
+    error: *mut u8,
+    capacity: usize,
+) -> bool {
+    let source = unsafe { from_raw_parts(input, size) };
+    let rows = unsafe { from_raw_parts_mut(output, count) };
+    rows.fill_with(PlannedLayer::default);
+    let result = serde_json::from_slice(source)
+        .map_err(|error| error.to_string())
+        .and_then(|stack| plan(stack, rows).map_err(str::to_owned));
+    if let Err(message) = result {
+        let limit = message.len().min(capacity.saturating_sub(1));
+        unsafe { from_raw_parts_mut(error, limit) }.copy_from_slice(&message.as_bytes()[..limit]);
+        return false;
+    }
+    true
+}

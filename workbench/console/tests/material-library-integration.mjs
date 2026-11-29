@@ -737,6 +737,26 @@ try{
   assert.equal(maskBytes[(128*256+64)*15],255);
   assert.equal(maskBytes[(128*256+192)*15],0);
   await outerMask.click({modifiers:['Alt']});
+  // Alt-clicking the inner folder omits the parent mask and sibling layers,
+  // while the isolated folder keeps its own bitmap and half opacity.
+  const soloFolderRow=packedPage.locator('[data-layer-id="'+inner.id+'"]');
+  const soloEye=soloFolderRow.getByRole('button',{name:'隐藏 局部反光',exact:true});
+  const isolatedRow=packedPage.locator('[data-layer-id="'+inner.id+'"][data-isolated-layer]');
+  const soloResponse=packedPage.waitForResponse(response=>{
+    const request=response.request();
+    return response.url()===origin+maskingPaint+'/live'&&request.method()==='POST'&&
+      request.postDataJSON().isolatedLayer===inner.id;
+  });
+  await soloEye.click({modifiers:['Alt']});
+  await isolatedRow.waitFor();
+  const solo=await soloResponse;
+  assert.equal(solo.status(),200);
+  const soloPixels=await solo.body(),soloSize=solo.request().postDataJSON().resolution;
+  assert.equal(soloPixels.length,soloSize**2*15);
+  const colorAt=(x,y)=>soloPixels[(Math.floor(y*soloSize)*soloSize+Math.floor(x*soloSize))*15];
+  assert.deepEqual([colorAt(.25,.25),colorAt(.75,.25),colorAt(.25,.75)],[188,188,0]);
+  await soloEye.click({modifiers:['Alt']});
+  await isolatedRow.waitFor({state:'detached'});
   const folderPreview=await job(maskingRoute,'preview',{revision:groupMask.revision,requestId:'folder-mask-4k'});
   const folderMaps=await Promise.all([folderPreview.colorUrl,folderPreview.materialUrls.roughness].map(async(url,i)=>{
     const target=path.join(data,'folder-mask-'+i+'.png');
@@ -761,7 +781,7 @@ try{
   const restoredFolder=await restoredMask.json();
   assert.equal(restoredMask.status,201,JSON.stringify(restoredFolder));
   assert.deepEqual(restoredFolder.paint.layers,groupMask.paint.layers);
-  console.log('PASS nested material folder masks, color and roughness at 4K, mask inspection, disable, undo and clean restore');
+  console.log('PASS nested material folder masks, color and roughness at 4K, folder isolation, mask inspection, disable, undo and clean restore');
 
   await packedPage.setViewportSize({width:1100,height:940});
   await packedPage.reload();
