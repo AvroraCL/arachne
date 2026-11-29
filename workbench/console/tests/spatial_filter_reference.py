@@ -1,7 +1,7 @@
 """Array reference for spatial filter cropping and compositing."""
 import numpy as np
 
-from image_adjustments import blend_rgb
+from tests.blend_reference import blend_rgb
 from image_color_spaces import decode, encode
 from tests.selection_reference import blur_gaussian, gaussian_box
 

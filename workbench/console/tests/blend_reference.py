@@ -1,6 +1,6 @@
-"""Color transforms and compositing math for editable image layers."""
+"""NumPy reference for editable drawing blend modes and tone gates."""
 import numpy as np
-from paint_kernel import blend_rgb_kernel
+from image_color_spaces import encode
 
 
 def luminosity(rgb):
@@ -27,10 +27,6 @@ def set_saturation(rgb, span, desired):
 def blend_rgb(base, source, mode):
     if mode == 'normal':
         return source
-    if (native := blend_rgb_kernel()) is not None:
-        result = native(base,source,mode)
-        if result is not None:
-            return result
     if mode in ('color','luminosity','hue','saturation') and base.ndim>2:
         return blend_rgb(base.reshape(-1,3),source.reshape(-1,3),mode).reshape(base.shape)
     if mode == 'multiply':
@@ -73,3 +69,68 @@ def blend_rgb(base, source, mode):
         hue = set_saturation(source,source_span,back_span) if mode=='hue' else set_saturation(base,back_span,source_span)
         return set_luminosity(hue,luminosity(base))
     raise ValueError('Unknown image blend mode')
+
+
+def tone_coverage(pixels, stops, space):
+    if stops == [0,0,255,255]:
+        return 1
+    alpha = pixels[:,3:]
+    rgb = np.divide(pixels[:,:3],alpha,out=np.zeros_like(pixels[:,:3]),where=alpha>0)
+    if space != 'linear':
+        rgb = encode(rgb,space)
+    gray = (.2126*rgb[:,0]+.7152*rgb[:,1]+.0722*rgb[:,2])*255
+    low,full_low,full_high,high = stops
+    dark = np.clip((gray-low)/(full_low-low),0,1) if full_low>low else gray>=low
+    light = np.clip((high-gray)/(high-full_high),0,1) if high>full_high else gray<=high
+    return np.minimum(dark,light)[:,None]
+
+
+def composite_tile(result, ids, pixels, opacity, mode, clipped=False, blend_if=None, space='srgb', sample=None):
+    if not len(ids):
+        return
+    if clipped:
+        keep = result[ids,3]>0
+        ids,pixels = ids[keep],pixels[keep]
+        if isinstance(opacity,np.ndarray):
+            opacity = opacity[keep]
+        if not len(ids):
+            return
+    back = None
+    if blend_if:
+        back = result[ids]
+        back_alpha = back[:, 3:]
+        source = tone_coverage(pixels,blend_if['source'],space)
+        backdrop = tone_coverage(back,blend_if['backdrop'],space)
+        opacity = opacity * source * (1-back_alpha+back_alpha*backdrop)
+    source_alpha = pixels[:, 3:]*opacity
+    coverage = None
+    if sample is not None and ids[0] <= sample <= ids[-1]:
+        pos = np.searchsorted(ids, sample)
+        if ids[pos] == sample:
+            coverage = float(source_alpha[pos,0])
+    if back is None:
+        back = result[ids]
+    back_alpha = back[:, 3:]
+    if clipped or mode != 'normal':
+        source = np.divide(pixels[:, :3], pixels[:, 3:], out=np.zeros_like(pixels[:, :3]), where=pixels[:, 3:]>0)
+        base = np.divide(back[:, :3], back_alpha, out=np.zeros_like(back[:, :3]), where=back_alpha>0)
+        mixed = blend_rgb(base, source, mode)
+        if clipped:
+            result[ids, :3] = back[:, :3] + (mixed*back_alpha-back[:, :3])*source_alpha
+            return coverage
+        premult = source_alpha*((1-back_alpha)*source+back_alpha*mixed)
+    else:
+        premult = pixels[:, :3]*opacity
+    result[ids, :3] = back[:, :3]*(1-source_alpha)+premult
+    result[ids, 3:] = source_alpha+back_alpha*(1-source_alpha)
+    return coverage
+
+
+def clean_edge_colors(pixels, coverage, treatment, color):
+    background = np.asarray(color(treatment['color']))
+    coverage = coverage[:,None]
+    weight = np.clip((coverage-.02)/.12,0,1)*(coverage<.999)*treatment['amount']
+    alpha = pixels[:,3:]
+    cleaned = np.clip((pixels[:,:3]-alpha*background*(1-coverage))/np.maximum(.02,coverage),0,alpha)
+    pixels[:,:3] += (cleaned-pixels[:,:3])*weight
+    return pixels

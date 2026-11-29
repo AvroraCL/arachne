@@ -206,7 +206,7 @@ if action=='compare':
         kernel=gaussian_blur_kernel
     elif mode.startswith('blend-'):
         from paint_kernel import composite_tile_kernel
-        kernel_name='image_documents.composite_tile_kernel'
+        from tests.blend_reference import composite_tile as reference_tile
         kernel=composite_tile_kernel
     elif mode.startswith('lookup-'):
         from paint_kernel import pixel_lower_bounds_kernel
@@ -261,6 +261,8 @@ if action=='compare':
         measured=job
         if mode=='warp':
             implementation=nullcontext()
+        elif mode.startswith('blend-'):
+            implementation=nullcontext() if backend=='rust' else patch('__main__.composite_tile',new=reference_tile)
         elif mode=='sample-full':
             implementation=patch(kernel_name,new=production_tiles if backend=='rust' else reference_tiles)
         elif mode=='stroke-full':

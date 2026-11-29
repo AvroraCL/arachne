@@ -1,5 +1,7 @@
 //! Drawing-layer blending in straight RGB and premultiplied RGBA.
 
+use crate::edge::clean_edge_pixel;
+use crate::mask::ReadDocumentMask;
 use crate::transfer::{gray, select_transfer, TransferRgb};
 
 pub(crate) const NORMAL: u8 = 0;
@@ -202,46 +204,6 @@ fn tile<const MODE: u8>(
     }
 }
 
-/// # Safety
-/// The target is aligned and writable for target_len pixels and does not
-/// overlap its inputs. IDs are distinct, valid target indices. Other arrays
-/// have count elements. Mask may be null for a constant opacity. Mode is
-/// a valid mode code. V1 implementations before the extended modes only
-/// accept the first four codes.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_composite_tile_v2(
-    target: *mut [f32; 4],
-    target_len: usize,
-    ids: *const isize,
-    source: *const [f32; 4],
-    count: usize,
-    opacity: f32,
-    mask: *const f32,
-    mode: u8,
-    clipped: bool,
-) {
-    use std::slice::{from_raw_parts, from_raw_parts_mut};
-    let (target, ids, source) = unsafe {
-        (
-            from_raw_parts_mut(target, target_len),
-            from_raw_parts(ids, count),
-            from_raw_parts(source, count),
-        )
-    };
-    let weights = if mask.is_null() { None } else { Some(unsafe { from_raw_parts(mask, count) }) };
-    dispatch!(mode, tile(target, ids, source, opacity, weights, clipped));
-}
-
-/// # Safety
-/// Same buffers as V2. Only modes 0 through 3 are used by V1 callers.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_composite_tile_v1(
-    target: *mut [f32; 4], target_len: usize, ids: *const isize, source: *const [f32; 4],
-    count: usize, opacity: f32, mask: *const f32, mode: u8, clipped: bool,
-) {
-    unsafe { arachne_composite_tile_v2(target, target_len, ids, source, count, opacity, mask, mode, clipped) };
-}
-
 #[repr(C)]
 pub struct ToneOptions {
     transfer: [f32; 3],
@@ -321,42 +283,88 @@ impl<'a> ToneGates<'a> {
     }
 }
 
-fn tone_tile<const MODE: u8>(
-    target: &mut [[f32; 4]], ids: &[isize], source: &[[f32; 4]], opacity: f32,
-    mask: Option<&[f32]>, clipped: bool, options: &ToneOptions, sample: isize,
-) -> f32 {
-    let mut gates = ToneGates::new(options);
-    let mut sample_coverage = -1.0;
-    for (i, (&id, ink)) in ids.iter().zip(source).enumerate() {
-        let back = &mut target[id as usize];
-        let weight = mask.map_or(opacity, |mask| mask[i]);
-        let alpha = gates.opacity(back, ink, weight);
-        if id == sample {
-            sample_coverage = ink[3] * alpha;
-        }
-        composite::<MODE>(back, ink, alpha, clipped);
-    }
-    sample_coverage
+#[repr(C)]
+pub struct TileBlend {
+    opacity: f32,
+    mode: u8,
+    clipped: bool,
+    sample: isize,
+    tone: *const ToneOptions,
+    edge: *const [f32; 4],
 }
 
-/// Composite a tile subject to the source and backdrop tone gates. Returns
-/// coverage for the requested pixel, or -1 if it was outside this tile.
-/// # Safety
-/// Buffers and mode follow arachne_composite_tile_v2. Options is readable and
-/// contains a valid transfer kind. A negative sample disables picking.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_composite_tone_tile_v1(
-    target: *mut [f32; 4], target_len: usize, ids: *const isize, source: *const [f32; 4],
-    count: usize, opacity: f32, mask: *const f32, mode: u8, clipped: bool,
-    options: *const ToneOptions, sample: isize,
+fn raster_tile<const MODE: u8>(
+    target: &mut [[f32; 4]], ids: &[isize], source: &[[f32; 4]], weights: Option<&[f32]>,
+    mut mask: Option<std::slice::Iter<'_, f32>>, options: &TileBlend,
+    tone: Option<&ToneOptions>, edge: Option<&[f32; 4]>,
 ) -> f32 {
+    if !options.clipped && options.sample < 0 && tone.is_none() && edge.is_none() && mask.is_none() {
+        tile::<MODE>(target, ids, source, options.opacity, weights, false);
+        return -1.0;
+    }
+    let mut gates = tone.map(ToneGates::new);
+    let mut sample = -1.0;
+    for (index, (&id, &source)) in ids.iter().zip(source).enumerate() {
+        let back = &mut target[id as usize];
+        if options.clipped && !(back[3] > 0.0) {
+            continue;
+        }
+        let coverage = mask.as_mut().map_or(1.0, |weights| *weights.next().unwrap());
+        let mut ink = source;
+        if let Some(&[r, g, b, amount]) = edge {
+            clean_edge_pixel(&mut ink, coverage, [r, g, b], amount);
+        }
+        let weight = weights.map_or(options.opacity * coverage, |weights| weights[index]);
+        let opacity = gates.as_mut().map_or(weight, |gates| gates.opacity(back, &ink, weight));
+        if id == options.sample {
+            sample = ink[3] * opacity;
+        }
+        composite::<MODE>(back, &ink, opacity, options.clipped);
+    }
+    sample
+}
+
+/// Draw a sparse raster tile and optionally return hit-test alpha. Clipped
+/// pixels sample their mask only where the clipping base has coverage.
+/// # Safety
+/// Source and indices hold count entries. IDs are distinct valid target
+/// indices. Target is writable and disjoint from all inputs. Optional
+/// weights has count entries and replaces the scalar opacity and mask.
+/// The callback lends readable values until it is called again. Optional
+/// tone and edge settings point to initialized data. Mode is valid.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_blend_drawing_tile_v1(
+    target: *mut [f32; 4], target_len: usize, ids: *const isize, source: *const [f32; 4],
+    count: usize, weights: *const f32, options: &TileBlend, picked: &mut f32,
+    read_mask: Option<ReadDocumentMask>,
+) -> bool {
     use std::slice::{from_raw_parts, from_raw_parts_mut};
-    let (target, ids, source, options) = unsafe {
-        (from_raw_parts_mut(target, target_len), from_raw_parts(ids, count),
-         from_raw_parts(source, count), &*options)
+    let (target, ids, source, weights, tone, edge) = unsafe {
+        (from_raw_parts_mut(target, target_len), from_raw_parts(ids, count), from_raw_parts(source, count),
+         (!weights.is_null()).then(|| from_raw_parts(weights, count)), options.tone.as_ref(), options.edge.as_ref())
     };
-    let weights = if mask.is_null() { None } else { Some(unsafe { from_raw_parts(mask, count) }) };
-    dispatch!(mode, tone_tile(target, ids, source, opacity, weights, clipped, options, sample))
+    let selected: Vec<_>;
+    let mask = if let Some(read_mask) = read_mask {
+        let request: &[isize] = if options.clipped {
+            selected = ids.iter().copied().filter(|&id| target[id as usize][3] > 0.0).collect();
+            &selected
+        } else {
+            ids
+        };
+        if request.is_empty() {
+            *picked = -1.0;
+            return true;
+        }
+        let mut values = std::ptr::null();
+        if !unsafe { read_mask(request.as_ptr(), request.len(), &mut values) } {
+            return false;
+        }
+        Some(unsafe { from_raw_parts(values, request.len()) }.iter())
+    } else {
+        None
+    };
+    *picked = dispatch!(options.mode, raster_tile(target, ids, source, weights, mask, options, tone, edge));
+    true
 }
 
 fn flattened_tile<const MODE: u8>(

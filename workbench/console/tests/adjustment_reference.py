@@ -1,7 +1,7 @@
 """NumPy references for pointwise color adjustments and authored curves."""
 import numpy as np
 
-from image_adjustments import luminosity, set_luminosity
+from tests.blend_reference import luminosity, set_luminosity
 
 def neutral_adjustment(params):
     kind = params['type']

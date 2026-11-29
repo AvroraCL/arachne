@@ -312,6 +312,17 @@ pub(crate) fn refine_guided<'a>(
     true
 }
 
+pub(crate) fn clean_edge_pixel(pixel: &mut [f32; 4], cover: f32, background: [f32; 3], amount: f32) {
+    if cover > 0.02 && cover < 0.999 {
+        let weight = ((cover - 0.02) / 0.12).clamp(0.0, 1.0) * amount;
+        let alpha = pixel[3];
+        for (channel, matte) in pixel[..3].iter_mut().zip(background) {
+            let cleaned = ((*channel - alpha * matte * (1.0 - cover)) / cover).max(0.0).min(alpha);
+            *channel += (cleaned - *channel) * weight;
+        }
+    }
+}
+
 /// # Safety
 /// Pixels and coverage contain count initialized entries and do not
 /// overlap. Background points to three working-space f32 values.
@@ -322,13 +333,6 @@ pub unsafe extern "C" fn arachne_clean_edge_colors_v1(
     let (pixels, coverage, background) =
         unsafe { (from_raw_parts_mut(pixels, count), from_raw_parts(coverage, count), *background) };
     for (pixel, &cover) in pixels.iter_mut().zip(coverage) {
-        if cover > 0.02 && cover < 0.999 {
-            let weight = ((cover - 0.02) / 0.12).clamp(0.0, 1.0) * amount;
-            let alpha = pixel[3];
-            for (channel, matte) in pixel[..3].iter_mut().zip(background) {
-                let cleaned = ((*channel - alpha * matte * (1.0 - cover)) / cover).max(0.0).min(alpha);
-                *channel += (cleaned - *channel) * weight;
-            }
-        }
+        clean_edge_pixel(pixel, cover, background, amount);
     }
 }

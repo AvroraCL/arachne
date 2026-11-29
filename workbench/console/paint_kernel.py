@@ -837,57 +837,6 @@ def spatial_filter_kernel():
 
 
 @lru_cache(maxsize=1)
-def composite_tile_kernel():
-    from ctypes import POINTER, c_bool, c_float, c_size_t, c_uint8
-    import numpy as np
-
-    library = native_paint_library()
-    solve = getattr(library, 'arachne_composite_tile_v2', None)
-    count_modes = len(BLEND_MODE_CODES) if solve is not None else 4
-    if solve is None:
-        solve = getattr(library, 'arachne_composite_tile_v1', None)
-    if solve is None:
-        return None
-    target = np.ctypeslib.ndpointer(dtype=np.float32, ndim=2, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    source = np.ctypeslib.ndpointer(dtype=np.float32, ndim=2, flags=('C_CONTIGUOUS','ALIGNED'))
-    indices = np.ctypeslib.ndpointer(dtype=np.intp, ndim=1, flags=('C_CONTIGUOUS','ALIGNED'))
-    weights = POINTER(c_float)
-    solve.argtypes = [target,c_size_t,indices,source,c_size_t,c_float,weights,c_uint8,c_bool]
-    solve.restype = None
-
-    def composite(result, ids, pixels, opacity, mode, clipped):
-        operation = BLEND_MODE_CODES.get(mode, count_modes)
-        if operation >= count_modes:
-            return False
-        args = _composite_buffers(result,ids,pixels,opacity)
-        if args is None:
-            return False
-        ids,pixels,scalar,mask = args
-        pointer = None if mask is None else mask.ctypes.data_as(weights)
-        solve(result,len(result),ids,pixels,len(ids),scalar,pointer,operation,clipped)
-        return True
-
-    return composite
-
-
-def _composite_buffers(result,ids,pixels,opacity):
-    import numpy as np
-
-    if not (result.dtype==pixels.dtype==np.float32 and result.flags.carray and
-            result.shape[1:]==(4,) and pixels.shape==(len(ids),4)):
-        return None
-    if isinstance(opacity,np.ndarray):
-        if opacity.shape!=(len(ids),1) or opacity.dtype!=np.float32:
-            return None
-        mask,scalar = np.require(opacity,requirements=('C','A')),0.
-    elif type(opacity) in (int,float,np.float32):
-        mask,scalar = None,opacity
-    else:
-        return None
-    return np.require(ids,np.intp,('C','A')),np.require(pixels,requirements=('C','A')),scalar,mask
-
-
-@lru_cache(maxsize=1)
 def _composite_tone_options():
     from ctypes import Structure, c_bool, c_float, c_uint8
     from image_color_spaces import GRAY_SPACES, transfer_parameters
@@ -905,32 +854,47 @@ def _composite_tone_options():
 
 
 @lru_cache(maxsize=1)
-def composite_tone_tile_kernel():
-    from ctypes import POINTER, byref, c_bool, c_float, c_size_t, c_ssize_t, c_uint8
+def composite_tile_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_float, c_size_t, c_ssize_t, c_uint8, pointer
     import numpy as np
 
-    solve = getattr(native_paint_library(), 'arachne_composite_tone_tile_v1', None)
+    solve = getattr(native_paint_library(),'arachne_blend_drawing_tile_v1',None)
     if solve is None:
         return None
-    Options,tone_options = _composite_tone_options()
+    ToneOptions,tone_options = _composite_tone_options()
+    Edge = c_float*4
+
+    class Options(Structure):
+        _fields_ = [('opacity',c_float),('mode',c_uint8),('clipped',c_bool),('sample',c_ssize_t),
+                    ('tone',POINTER(ToneOptions)),('edge',POINTER(Edge))]
+
     target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     source = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
     indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
     weights = POINTER(c_float)
-    solve.argtypes = [target,c_size_t,indices,source,c_size_t,c_float,weights,c_uint8,
-                      c_bool,POINTER(Options),c_ssize_t]
-    solve.restype = c_float
+    solve.argtypes = [target,c_size_t,indices,source,c_size_t,weights,POINTER(Options),POINTER(c_float),
+                      _document_mask_reader()]
+    solve.restype = c_bool
 
-    def composite(result,ids,pixels,opacity,mode,clipped,tone,space,sample):
-        operation = BLEND_MODE_CODES.get(mode)
-        args = _composite_buffers(result,ids,pixels,opacity)
-        if operation is None or args is None:
-            return None
-        ids,pixels,scalar,mask = args
-        options = tone_options(tone,space)
-        pointer = None if mask is None else mask.ctypes.data_as(weights)
-        return solve(result,len(result),ids,pixels,len(ids),scalar,pointer,operation,
-                     clipped,byref(options),-1 if sample is None else sample)
+    def composite(result,ids,pixels,opacity,mode,clipped,tone,space,sample,*,mask=None,treatment=None):
+        if result.shape[1:]!=(4,) or pixels.shape!=(len(ids),4):
+            raise ValueError('绘制图层混合的颜色缓冲区格式无效')
+        options = Options(0,BLEND_MODE_CODES[mode],clipped,-1 if sample is None else sample,
+                          pointer(tone_options(tone,space)) if tone else None,
+                          pointer(Edge(*treatment)) if treatment is not None else None)
+        weight_ptr = None
+        if isinstance(opacity,np.ndarray):
+            if opacity.shape!=(len(ids),1) or opacity.dtype!=np.float32:
+                raise ValueError('绘制图层混合的覆盖格式无效')
+            weight_ptr = np.require(opacity,requirements=('C','A')).ctypes.data_as(weights)
+        else:
+            options.opacity = opacity
+        ids = np.require(ids,np.intp,('C','A'))
+        pixels = np.require(pixels,requirements=('C','A'))
+        picked = c_float()
+        _run_with_document_mask(solve,(result,len(result),ids,pixels,len(ids),weight_ptr,byref(options),
+                                       byref(picked)),mask)
+        return picked.value if picked.value>=0 else None
 
     return composite
 
@@ -4934,7 +4898,7 @@ def require_native_paint():
         inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, raster_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
         selection_morphology_kernel, guided_selection_kernel, edge_color_kernel,
-        gaussian_box_kernel, gaussian_blur_kernel, spatial_filter_kernel, composite_tile_kernel, composite_tone_tile_kernel,
+        gaussian_box_kernel, gaussian_blur_kernel, spatial_filter_kernel, composite_tile_kernel,
         blend_rgb_kernel, adjustment_kernels, curve_lut_kernel,
         transfer_rgb_kernel, material_atlas_kernel, material_mesh_kernel, material_stack_kernel, material_layer_mix_kernel, material_group_workspace_kernel,
         material_pixels_kernel, material_preview_kernel,

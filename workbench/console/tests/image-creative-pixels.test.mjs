@@ -330,8 +330,8 @@ assert out[128,175,3]==0
 
 coverage=np.array([.25,.5,.75],np.float32)
 foreground=np.array([.08,.2,.55],np.float32)
-pixels=np.column_stack((foreground[None,:]*coverage[:,None]+(1-coverage[:,None]),np.ones(len(coverage))))
-cleaned=clean_edge_colors(pixels.copy(),coverage,dict(color='#ffffff',amount=1),lambda ink: np.ones(3))
+pixels=np.column_stack((foreground[None,:]*coverage[:,None]+(1-coverage[:,None]),np.ones(len(coverage),np.float32)))
+cleaned=clean_edge_colors(pixels.copy(),coverage,dict(color='#ffffff',amount=1),lambda ink: np.ones(3,np.float32))
 assert np.allclose(cleaned[:,:3],foreground,atol=1e-6)
 assert np.array_equal(cleaned[:,3],pixels[:,3])
 
@@ -584,8 +584,8 @@ coverage=rng.random(4096,dtype=np.float32)
 coverage[:7]=[0,.02,.021,.5,.998,.999,1]
 treatment=dict(color='#ffead7',amount=.72)
 matte=lambda _:np.array([1,.89,.73],np.float32)
-with patch('image_documents.edge_color_kernel',return_value=None):
-    expected=clean_edge_colors(points.copy(),coverage,treatment,matte)
+from tests.blend_reference import clean_edge_colors as reference_cleanup
+expected=reference_cleanup(points.copy(),coverage,treatment,matte)
 actual=clean_edge_colors(points.copy(),coverage,treatment,matte)
 np.testing.assert_array_equal(actual,expected)
 np.testing.assert_array_equal(actual[:,3],points[:,3])
@@ -597,7 +597,16 @@ layer=dict(id='badge',kind='pixel',opacity=.76,blend='normal',visible=True,maskE
            maskStrokes=[dict(rect=[.24,.26,.65,.68],uv=True,opacity=1,value=1)],
            maskFeather=20,edgeDecontaminate=treatment)
 document=dict(colorSpace='srgb',layers=[layer])
-with patch('image_documents.edge_color_kernel',return_value=None):
+from tests.blend_reference import composite_tile as reference_blend
+def reference_tile(result,ids,pixels,opacity,mode,clipped,tone,space,sample,*,mask,treatment):
+    if mask is not None:
+        weights=mask(ids)
+        if treatment is not None:
+            pixels=reference_cleanup(pixels.copy(),weights,edge,lambda _: np.asarray(treatment[:3],np.float32))
+        opacity=opacity*weights[:,None]
+    return reference_blend(result,ids,pixels,opacity,mode,clipped,tone,space,sample)
+edge=layer['edgeDecontaminate']
+with patch('image_documents.composite_tile',side_effect=reference_tile):
     expected=composite_document(document,{},512)
 actual=composite_document(document,{},512)
 np.testing.assert_array_equal(actual,expected)
@@ -612,14 +621,14 @@ print('native')
 
 test('native blends match the color modes exposed by the workbench, including masked and clipped tiles',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
 import json,sys
 import numpy as np
-from image_adjustments import blend_rgb
+from tests.blend_reference import blend_rgb as reference_rgb, composite_tile as reference
 from image_documents import composite_tile
 from paint_kernel import BLEND_MODE_CODES, blend_rgb_kernel, composite_tile_kernel
 
-if blend_rgb_kernel() is None:
+blend_rgb=blend_rgb_kernel()
+if blend_rgb is None or composite_tile_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 names=json.load(sys.stdin)
@@ -644,8 +653,7 @@ weights[:3,0]=[0,1,0.5]
 tone=dict(source=[17,65,211,241],backdrop=[11,11,187,231])
 
 for mode in names:
-    with patch('image_adjustments.blend_rgb_kernel',return_value=None):
-        expected=blend_rgb(base.reshape(-1,3),source.reshape(-1,3),mode).reshape(base.shape)
+    expected=reference_rgb(base,source,mode)
     actual=blend_rgb(base,source,mode)
     np.testing.assert_array_equal(actual,expected,err_msg=mode)
     np.testing.assert_array_equal(blend_rgb(base[::-1],source[::-1],mode),expected[::-1])
@@ -653,10 +661,7 @@ for mode in names:
         for opacity,gates,sample in ((.72,None,None),(weights,None,None),
                                      (weights,tone,int(ids[211])),(.72,tone,None)):
             expected=target.copy()
-            with patch('image_documents.composite_tile_kernel',return_value=None), \\
-                 patch('image_documents.composite_tone_tile_kernel',return_value=None), \\
-                 patch('image_adjustments.blend_rgb_kernel',return_value=None):
-                ref=composite_tile(expected,ids,ink,opacity,mode,clipped,gates,'srgb',sample)
+            ref=reference(expected,ids,ink,opacity,mode,clipped,gates,'srgb',sample)
             actual=target.copy()
             value=composite_tile(actual,ids,ink,opacity,mode,clipped,gates,'srgb',sample)
             assert value==ref, (mode,value,ref)
@@ -664,8 +669,6 @@ for mode in names:
             if clipped:
                 np.testing.assert_array_equal(actual[:,3],target[:,3])
 
-    target_copy=target.copy()
-    assert composite_tile_kernel()(target_copy,ids,ink,weights,mode,False), mode
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8',input:JSON.stringify(imageBlendModes)});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare every image blend mode');
@@ -674,11 +677,11 @@ print('native')
 
 test('native tone gates match soft and hard thresholds and canvas pick coverage',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
 import numpy as np
 from image_documents import composite_tile
-from paint_kernel import composite_tone_tile_kernel
-if composite_tone_tile_kernel() is None:
+from paint_kernel import composite_tile_kernel
+from tests.blend_reference import composite_tile as reference
+if composite_tile_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 rng=np.random.default_rng(401)
@@ -709,10 +712,8 @@ for space in ('srgb','display-p3','gray-g22','gray-linear','rec2020','linear','e
                 mode=('normal','overlay','color','softLight')[i]
                 opacity=.67 if i%2==0 else weights
                 expected,actual=target.copy(),target.copy()
-                with patch('image_documents.composite_tone_tile_kernel',return_value=None):
-                    ref=composite_tile(expected,ids,pixels,opacity,mode,clipped,tone,space,sample)
-                with patch('image_documents.tone_coverage',side_effect=AssertionError('used separate tone planes')):
-                    result=composite_tile(actual,ids,pixels,opacity,mode,clipped,tone,space,sample)
+                ref=reference(expected,ids,pixels,opacity,mode,clipped,tone,space,sample)
+                result=composite_tile(actual,ids,pixels,opacity,mode,clipped,tone,space,sample)
                 assert result==ref, (i,space,sample,result,ref)
                 np.testing.assert_array_equal(actual,expected,err_msg=(i,space,clipped,sample))
                 if clipped:
@@ -720,6 +721,59 @@ for space in ('srgb','display-p3','gray-g22','gray-linear','rec2020','linear','e
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare fused tone gates');
+  else assert.equal(outcome.trim(),'native');
+});
+
+test('clipped drawing tile samples visible mask pixels and cleans the edge before blend-if',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+import numpy as np
+from image_documents import blend_image_tiles
+from paint_kernel import composite_tile_kernel
+from tests.blend_reference import clean_edge_colors, composite_tile
+
+if composite_tile_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+back=np.zeros((12,4),np.float32)
+back[3]=[.18,.28,.32,.6]
+back[6]=[.4,.4,.4,1]
+back[10]=[.2,.1,.05,.5]
+ids=np.array([1,3,6,10,11],np.intp)
+ink=np.array([[.4,.3,.3,.6],[.3,.2,.15,.8],[.4,.3,.7,1],[.3,.2,.3,.9],[.6,.5,.3,1]],np.float32)
+coverage=np.zeros(len(back),np.float32)
+coverage[ids]=[.1,.41,.8,.25,.99]
+edge=dict(color='#eac69f',amount=.72)
+tone=dict(source=[0,77,181,247],backdrop=[0,63,211,239])
+layer=dict(id='clipped',opacity=.73,blend='overlay',blendIf=tone,edgeDecontaminate=edge)
+def color(_):
+    return np.array([.82,.59,.31],np.float32)
+
+for sample,point_only in ((3,False),(1,True),(3,True),(10,True)):
+    visible=ids[back[ids,3]>0]
+    if point_only:
+        visible=visible[visible==sample]
+    calls=[]
+    def mask(request):
+        calls.append(request.copy())
+        return coverage[request]
+    source=ink.copy()
+    expected=back.copy()
+    cleaned=clean_edge_colors(ink[np.searchsorted(ids,visible)],coverage[visible],edge,color)
+    expected_alpha=composite_tile(expected,visible,cleaned,layer['opacity']*coverage[visible,None],
+                                  layer['blend'],True,tone,'display-p3',sample)
+    picked=[]
+    actual=back.copy()
+    blend_image_tiles(actual,layer,[(ids,source)],mask,'display-p3',clipped=True,
+                      pick=(sample,picked,point_only),color=color)
+    np.testing.assert_array_equal(actual,expected)
+    np.testing.assert_array_equal(source,ink)
+    assert len(calls)==bool(len(visible))
+    if calls:
+        np.testing.assert_array_equal(calls[0],visible)
+    assert picked==([('clipped',expected_alpha)] if expected_alpha else [])
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare clipped mask and edge colors');
   else assert.equal(outcome.trim(),'native');
 });
 
@@ -907,7 +961,7 @@ from unittest.mock import patch
 import json,sys
 import numpy as np
 from image_documents import apply_adjustment, ImageSurface
-from image_adjustments import blend_rgb
+from tests.blend_reference import blend_rgb
 from image_color_spaces import decode,encode
 from paint_kernel import adjustment_kernels
 from tests.adjustment_reference import neutral_adjustment
@@ -2758,10 +2812,10 @@ print('native')
 
 test('native layer blending preserves alpha, clipping and masked pixel values',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
 import numpy as np
 from image_documents import composite_tile
 from paint_kernel import composite_tile_kernel
+from tests.blend_reference import composite_tile as reference
 
 if composite_tile_kernel() is None:
     print('unbuilt')
@@ -2780,8 +2834,7 @@ for selection in (ids.astype(np.int32),ids):
     expected=back.copy()
     actual=back.copy()
     for strength in (1,.42,mask,0,.97,mask):
-        with patch('image_documents.composite_tile_kernel',return_value=None):
-            composite_tile(expected,selection,ink,strength,'normal')
+        reference(expected,selection,ink,strength,'normal')
         composite_tile(actual,selection,ink,strength,'normal')
         np.testing.assert_array_equal(actual,expected)
     untouched=np.setdiff1d(np.arange(len(back)),selection)
@@ -2791,8 +2844,7 @@ for style in [dict(mode='multiply'),dict(mode='screen'),dict(mode='overlay'),
               dict(mode='overlay',clipped=True),dict(mode='normal',clipped=True),
               dict(mode='normal',blend_if={'source':[32,50,140,177],'backdrop':[0,0,255,255]})]:
     expected=back.copy()
-    with patch('image_documents.composite_tile_kernel',return_value=None):
-        composite_tile(expected,ids,ink,mask,**style)
+    reference(expected,ids,ink,mask,**style)
     actual=back.copy()
     composite_tile(actual,ids,ink,mask,**style)
     np.testing.assert_array_equal(actual,expected)

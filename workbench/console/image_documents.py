@@ -15,9 +15,8 @@ from itertools import groupby
 import numpy as np
 from PIL import Image, PngImagePlugin
 from paint_surface import Surface, iter_strokes
-from image_adjustments import blend_rgb
 from paint_kernel import (adjustment_kernels, affine_sampling_kernel, bicubic_resize_kernel,
-                          composite_document_buffer_kernel, composite_tile_kernel, composite_tone_tile_kernel,
+                          composite_document_buffer_kernel, composite_tile_kernel,
                           document_encoding_kernel, document_raster_kernel, document_stack_kernels, edge_color_kernel,
                           document_png_kernels, guided_selection_kernel, image_gradient_kernel, image_warp_tiles_kernel,
                           feathered_mask_kernels, rgba_decoding_kernel, warp_setup_kernel,
@@ -510,62 +509,15 @@ def point_tiles(tiles, sample):
                 return
 
 
-def tone_coverage(pixels, stops, space):
-    if stops == [0,0,255,255]:
-        return 1
-    alpha = pixels[:,3:]
-    rgb = np.divide(pixels[:,:3],alpha,out=np.zeros_like(pixels[:,:3]),where=alpha>0)
-    if space != 'linear':
-        rgb = encode(rgb,space)
-    gray = (.2126*rgb[:,0]+.7152*rgb[:,1]+.0722*rgb[:,2])*255
-    low,full_low,full_high,high = stops
-    dark = np.clip((gray-low)/(full_low-low),0,1) if full_low>low else gray>=low
-    light = np.clip((high-gray)/(high-full_high),0,1) if high>full_high else gray<=high
-    return np.minimum(dark,light)[:,None]
-
-
-def composite_tile(result, ids, pixels, opacity, mode, clipped=False, blend_if=None, space='srgb', sample=None):
+def composite_tile(result, ids, pixels, opacity, mode, clipped=False, blend_if=None, space='srgb',
+                   sample=None, *, mask=None, treatment=None):
     if not len(ids):
         return
     native = composite_tile_kernel()
-    if not blend_if and sample is None:
-        if native is not None and native(result,ids,pixels,opacity,mode,clipped):
-            return
-    back = None
-    if blend_if:
-        if (tone := composite_tone_tile_kernel()) is not None:
-            value = tone(result,ids,pixels,opacity,mode,clipped,blend_if,space,sample)
-            if value is not None:
-                return value if value>=0 else None
-        back = result[ids]
-        back_alpha = back[:, 3:]
-        source = tone_coverage(pixels,blend_if['source'],space)
-        backdrop = tone_coverage(back,blend_if['backdrop'],space)
-        opacity = opacity * source * (1-back_alpha+back_alpha*backdrop)
-    source_alpha = pixels[:, 3:]*opacity
-    coverage = None
-    if sample is not None and ids[0] <= sample <= ids[-1]:
-        pos = np.searchsorted(ids, sample)
-        if ids[pos] == sample:
-            coverage = float(source_alpha[pos,0])
-    if (blend_if or sample is not None) and native is not None and native(result,ids,pixels,opacity,mode,clipped):
-        return coverage
-    if back is None:
-        back = result[ids]
-    back_alpha = back[:, 3:]
-    if clipped or mode != 'normal':
-        source = np.divide(pixels[:, :3], pixels[:, 3:], out=np.zeros_like(pixels[:, :3]), where=pixels[:, 3:]>0)
-        base = np.divide(back[:, :3], back_alpha, out=np.zeros_like(back[:, :3]), where=back_alpha>0)
-        mixed = blend_rgb(base, source, mode)
-        if clipped:
-            result[ids, :3] = back[:, :3] + (mixed*back_alpha-back[:, :3])*source_alpha
-            return coverage
-        premult = source_alpha*((1-back_alpha)*source+back_alpha*mixed)
-    else:
-        premult = pixels[:, :3]*opacity
-    result[ids, :3] = back[:, :3]*(1-source_alpha)+premult
-    result[ids, 3:] = source_alpha+back_alpha*(1-source_alpha)
-    return coverage
+    if native is None:
+        raise RuntimeError('绘制图层混合需要新版 Rust 内核，请重新构建工作台')
+    return native(result,ids,pixels,opacity,mode,clipped,blend_if,space,sample,
+                  mask=mask,treatment=treatment)
 
 
 def styled_tiles(buffer, surface, styles, color):
@@ -576,14 +528,12 @@ def styled_tiles(buffer, surface, styles, color):
 
 
 def clean_edge_colors(pixels, coverage, treatment, color):
-    background = np.asarray(color(treatment['color']))
-    if (clean := edge_color_kernel()) is not None and clean(pixels,coverage,background,treatment['amount']):
-        return pixels
-    coverage = coverage[:,None]
-    weight = np.clip((coverage-.02)/.12,0,1)*(coverage<.999)*treatment['amount']
-    alpha = pixels[:,3:]
-    cleaned = np.clip((pixels[:,:3]-alpha*background*(1-coverage))/np.maximum(.02,coverage),0,alpha)
-    pixels[:,:3] += (cleaned-pixels[:,:3])*weight
+    clean = edge_color_kernel()
+    if clean is None:
+        raise RuntimeError('图像边缘去杂色需要新版 Rust 内核，请重新构建工作台')
+    background = color(treatment['color'])
+    if not clean(pixels,coverage,background,treatment['amount']):
+        raise ValueError('图像边缘去杂色的像素或覆盖格式无效')
     return pixels
 
 
@@ -682,20 +632,17 @@ def composite_layer(result, layer, surface, assets, space, color, clipped=False,
 
 
 def blend_image_tiles(result, layer, ranges, mask, space, clipped=False, group_base=False, pick=None, color=None):
+    sample = pick[0] if pick else None
     if pick and pick[2]:
-        ranges = point_tiles(ranges, pick[0])
+        ranges = point_tiles(ranges, sample)
+    opacity = 1 if group_base else layer['opacity']
+    mode = 'normal' if group_base else layer['blend']
+    tone = None if group_base else layer.get('blendIf')
+    edge = layer.get('edgeDecontaminate') if mask is not None else None
+    treatment = (*color(edge['color']),edge['amount']) if edge else None
     for ids, pixels in ranges:
-        if clipped:
-            keep = result[ids, 3] > 0
-            ids, pixels = ids[keep], pixels[keep]
-        opacity = 1 if group_base else layer['opacity']
-        if mask is not None:
-            coverage = mask(ids)
-            if layer.get('edgeDecontaminate'):
-                pixels = clean_edge_colors(pixels.copy(),coverage,layer['edgeDecontaminate'],color)
-            opacity = opacity * coverage[:,None]
-        coverage = composite_tile(result, ids, pixels, opacity, 'normal' if group_base else layer['blend'], clipped,
-                                  None if group_base else layer.get('blendIf'), space, pick[0] if pick else None)
+        coverage = composite_tile(result,ids,pixels,opacity,mode,clipped,tone,space,sample,
+                                  mask=mask,treatment=treatment)
         if coverage:
             pick[1].append((layer['id'],coverage))
 
