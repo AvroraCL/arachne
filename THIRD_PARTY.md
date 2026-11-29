@@ -15,6 +15,8 @@
 
 压实笔触的编码和读取使用 Rust 的 `base64` 和 `flate2`，后者通过 `zlib-rs` 读写 GZIP。[版权与许可](workbench/console/release-support/licenses/Rust-PNG-LICENSES.txt)随两种桌面包分发。
 
+桌面启动使用 Rust 的 `libloading` 检查随包绘制库。[版权与许可](workbench/console/release-support/licenses/Rust-PNG-LICENSES.txt)随两种桌面包分发。
+
 OBJ 与 MTL 导入使用 `encoding_rs` 读取 GB18030 文本。文件名匹配使用 `unicode-normalization` 和 `caseless`，相关版权及 Unicode 数据许可也随桌面包分发。
 
 工程字体使用 Rust 的 `ttf-parser` 检查 Unicode 字形覆盖，文字排版使用 `unicode-general-category` 识别组合附标和格式控制字符。[版权与许可](workbench/console/release-support/licenses/Rust-PNG-LICENSES.txt)随两种桌面包分发。

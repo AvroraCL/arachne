@@ -1,6 +1,7 @@
 mod archive_json;
 mod editable_manifest;
 mod file_checks;
+mod native_runtime;
 mod paint_archive;
 mod registration_fingerprint;
 mod release_zip;
@@ -24,6 +25,9 @@ fn main() -> ExitCode {
     let args: Vec<_> = args_os().skip(1).collect();
     let result = match args.as_slice() {
         [command] if command == "verify-files" => file_checks::verify(io::stdin().lock(), io::stdout().lock()),
+        [command, kernel, required @ ..] if command == "check-runtime" => {
+            native_runtime::check(Path::new(kernel), required.iter().map(Path::new))
+        }
         [version] if version == "--version" => {
             println!("arachne-paint-tools {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -112,7 +116,7 @@ fn main() -> ExitCode {
         }
         [command, path] if command == "hold-service-lock" => service_lock::hold(Path::new(path)).map_err(Into::into),
         _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project|prepare-editable|paint-glb|registration-fingerprints CONFIG、unpack-project ZIP OUTPUT、copy-restored-assets STAGING OUTPUT、",
-            "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、verify-files、",
+            "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、verify-files、check-runtime KERNEL [FILE ...]、",
             "demo-glb GLB、primitive-glb KIND NAME、glb-register CONFIG、install-legacy-glb CONFIG、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
             "material-images|material-profiles|document-photo CONFIG、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 或 hold-service-lock PATH").into()),
     };

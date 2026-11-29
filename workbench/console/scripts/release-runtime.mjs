@@ -1,11 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import net from 'node:net';
-import {spawn,execFileSync} from 'node:child_process';
+import {spawn,execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
+import {promisify} from 'node:util';
 import {demoProjectId,nativeDemoProjectId} from '../demo-source.mjs';
 import {APP_VERSION} from '../public/app-version.mjs';
 import {ownerIsRunning,readServiceOwner} from '../service-owner.mjs';
@@ -15,6 +16,7 @@ import {paintToolsName} from '../paint-tools.mjs';
 const consoleRoot=path.resolve(import.meta.dirname,'..'),workspace=path.resolve(consoleRoot,'../..');
 const resources=path.resolve(workspace,'..');
 const windows=process.platform==='win32';
+const execute=promisify(execFile);
 export const userRoot=desktopUserRoot();
 const data=path.join(userRoot,'data'),record=path.join(userRoot,'current-server.json');
 async function json(file){return JSON.parse(await fs.readFile(file,'utf8'));}
@@ -67,25 +69,29 @@ export async function startRelease({signal}={}){
     if(!current||current.version!==APP_VERSION||current.buildId!==build.buildId)throw Error('另一个构建正在使用工程目录，请先退出该版本');
     const result={url:owner.url+'/paint.html',version:APP_VERSION,data,owned:false};await write(record,result);return result;
   }
+  const python=path.join(resources,windows?'runtime/python/python.exe':'runtime/python/bin/python3.12');
+  const site=path.join(resources,windows?'runtime/python/Lib/site-packages':'runtime/python/lib/python3.12/site-packages');
+  const browser=path.join(resources,'runtime/browser',windows?'chrome-headless-shell.exe':'chrome-headless-shell');
+  const bundledBlender=path.join(resources,'runtime/blender/blender.exe');
+  const tool=path.join(consoleRoot,paintToolsName());
+  if(!await exists(tool))
+    throw Error('内置运行时不完整，请重新解压完整发布包');
+  const kernel=path.join(consoleRoot,windows?'arachne_paint.dll':'libarachne_paint.dylib');
+  await execute(tool,['check-runtime',kernel,python,path.join(site,'numpy/__init__.py'),path.join(site,'PIL/__init__.py'),
+    ...(!windows?[browser]:[])],{cwd:consoleRoot,windowsHide:true,timeout:15000,signal}).catch(error=>{
+    signal?.throwIfAborted();
+    throw Error(error.stderr?.trim()||'无法核验内置运行时，请重新解压完整发布包',{cause:error});
+  });
   const aliasesFile=path.join(userRoot,'install-roots.json');
   const previous=await exists(aliasesFile)?(await json(aliasesFile)).roots:[];
   const roots=checkedRootAliases(previous,workspace);
   await write(aliasesFile,{roots});
-  const python=path.join(resources,windows?'runtime/python/python.exe':'runtime/python/bin/python3.12');
-  const browser=path.join(resources,'runtime/browser',windows?'chrome-headless-shell.exe':'chrome-headless-shell');
-  const bundledBlender=path.join(resources,'runtime/blender/blender.exe');
-  if(!await exists(python)||(!windows&&!await exists(browser))||!await exists(path.join(consoleRoot,paintToolsName())))
-    throw Error('内置运行时不完整，请重新解压完整发布包');
-  const kernel=path.join(consoleRoot,windows?'arachne_paint.dll':'libarachne_paint.dylib');
   const env={...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1',ARACHNE_PATH_ALIASES:aliasesFile,
     ARACHNE_PYTHON:python,ARACHNE_PAINT_KERNEL:kernel,ARACHNE_BUILD_ID:build.buildId,PYTHONNOUSERSITE:'1',PYTHONDONTWRITEBYTECODE:'1'};
   if(windows&&!env.ARACHNE_BLENDER&&await exists(bundledBlender))env.ARACHNE_BLENDER=bundledBlender;
   for(const name of ['PYTHONPATH','PYTHONHOME','VIRTUAL_ENV','ELECTRON_RUN_AS_NODE'])delete env[name];
   if(await exists(browser))env.ARACHNE_BROWSER=browser;
   if(!windows)env.PYTHONHOME=path.dirname(path.dirname(python));
-  execFileSync(python,['-B','-X','utf8','-c',
-    'import numpy,PIL;from paint_kernel import inverse_grid_kernel,brush_coverage_kernel;inverse_grid_kernel();brush_coverage_kernel()'],
-    {cwd:consoleRoot,env,stdio:'pipe',windowsHide:true,timeout:15000});
   const seed=path.join(consoleRoot,'seed');
   let seedId;
   for(const id of [nativeDemoProjectId,demoProjectId]){

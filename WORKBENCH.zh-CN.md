@@ -240,6 +240,8 @@ Windows 验收覆盖示例、4K 烘焙、贴图和工程 ZIP 回导、建模后�
 
 工程保存、恢复、撤销与重做历史、工程路径映射和后台任务调度使用 `workbench/console/native-paint/transaction-wasm` 的 Rust WebAssembly。修改后运行 `node workbench/console/scripts/build-project-transaction-kernel.mjs` 更新分发文件。
 
+桌面启动时由 Rust 工具检查随包绘制库和运行时文件。仍使用 Python 的绘制与烘焙任务按需启动随包解释器。
+
 ## 构建 Mac 应用
 
 运行 `npm --prefix workbench/console exec -- playwright-core install chromium` 安装 Chromium。将 `ARACHNE_PACKAGE_BROWSER` 设为 Playwright 安装的 `chrome-headless-shell-mac-arm64` 目录。保持上面的 Python 环境已激活，运行 `npm run package:mac`。应用、压缩包和校验文件生成在 `workbench/console/release`。

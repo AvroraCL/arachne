@@ -1,10 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {callPathKernel,dataDirectory,checkedRootAliases} from '../release-paths.mjs';
 import {portableSource,resolveSource,workspaceRoot} from '../workspace-paths.mjs';
+import {paintToolsPath} from '../paint-tools.mjs';
+import {paintKernelName} from '../scripts/build-paint-kernel.mjs';
 import {APP_VERSION,PACKAGE_VERSION,RELEASE_TAG} from '../public/app-version.mjs';
+
+test('native runtime preflight loads the drawing library and diagnoses missing or damaged components',{
+  skip:!fs.existsSync(paintToolsPath())&&'build the Rust workbench tools'
+},t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'阿拉克涅 运行时-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const tool=paintToolsPath(),kernel=path.join(path.dirname(tool),paintKernelName());
+  const check=(library,...required)=>spawnSync(tool,['check-runtime',library,...required],{encoding:'utf8',windowsHide:true});
+  const valid=check(kernel);
+  assert.equal(valid.status,0,valid.stderr);
+  const missingRuntime=check(kernel,path.join(dir,'缺少的 组件'));
+  assert.equal(missingRuntime.status,1);
+  assert.match(missingRuntime.stderr,/内置运行时不完整.*缺少的 组件/);
+  const absent=check(path.join(dir,paintKernelName()));
+  assert.equal(absent.status,1);
+  assert.match(absent.stderr,/找不到内置绘制库/);
+  const damaged=path.join(dir,paintKernelName());
+  fs.writeFileSync(damaged,'incomplete native component');
+  const invalid=check(damaged);
+  assert.equal(invalid.status,1);
+  assert.match(invalid.stderr,/内置绘制库无法加载/);
+});
 
 test('release version agrees across display, package and lockfile',()=>{
   const pkg=JSON.parse(fs.readFileSync(new URL('../package.json',import.meta.url))),lock=JSON.parse(fs.readFileSync(new URL('../package-lock.json',import.meta.url)));
