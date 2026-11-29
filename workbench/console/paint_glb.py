@@ -136,31 +136,21 @@ def paint_material(scene, binary, material, maps, active):
 
 
 def apply_modeling(config, scene, binary):
-    import numpy as np
-    from model_glb import Model, authored_groups, normalize
+    from model_glb import Model
 
     model = Model(config['model']['file'])
     steps = config['modeling']['steps']
     model.edit(steps)
 
-    def vector_accessor(values, bounds=False, extras=None):
-        data = np.asarray(values,dtype='<f4')
-        if not np.isfinite(data).all():
-            raise ValueError('建模结果包含无效顶点或法线')
-        binary.extend(b'\0' * (-len(binary) % 4))
-        offset = len(binary)
-        binary.extend(data.tobytes())
+    def vector_accessor(offset, count, **fields):
         views = scene['bufferViews']
-        views.append(dict(buffer=0,byteOffset=offset,byteLength=data.nbytes,target=34962))
-        entry = dict(bufferView=len(views)-1,componentType=5126,count=len(data),type='VEC3')
-        if bounds:
-            entry.update(min=data.min(axis=0).tolist(),max=data.max(axis=0).tolist())
-        if extras:
-            entry['extras'] = extras
+        views.append(dict(buffer=0,byteOffset=offset,byteLength=count*12,target=34962))
         accessors = scene['accessors']
-        accessors.append(entry)
+        accessors.append(dict(bufferView=len(views)-1,componentType=5126,count=count,type='VEC3',**fields))
         return len(accessors)-1
 
+    changed_meshes = sorted({t['mesh'] for step in steps for t in step['targets'] if 'mesh' in t})
+    packed = model.append_edited_meshes(changed_meshes,binary) if changed_meshes else []
     changed_nodes = {t['id'] for step in steps for t in step['targets'] if 'id' in t}
     for key in changed_nodes:
         node = scene['nodes'][key]
@@ -168,9 +158,8 @@ def apply_modeling(config, scene, binary):
             node.pop(field,None)
         node['matrix'] = model.nodes[key]['local'].T.reshape(-1).tolist()
 
-    changed_meshes = {t['mesh'] for step in steps for t in step['targets'] if 'mesh' in t}
     clones = {}
-    for key in sorted(changed_meshes):
+    for key,(offset,count,low,high,keep_groups) in zip(changed_meshes,packed):
         item = model.primitives[key]
         node_id = item['node']
         mesh_id,primitive_id = map(int,item['key'].split(':'))
@@ -179,21 +168,12 @@ def apply_modeling(config, scene, binary):
             scene['nodes'][node_id]['mesh'] = len(scene['meshes'])
             scene['meshes'].append(clones[node_id])
         attributes = clones[node_id]['primitives'][primitive_id]['attributes']
-        vertices,indices = item['positions'],item['indices']
-        triangle = vertices[indices]
-        face = np.cross(triangle[:,1]-triangle[:,0],triangle[:,2]-triangle[:,0])
-        normals = np.zeros_like(vertices)
-        for corner in range(3):
-            np.add.at(normals,indices[:,corner],face)
-        unreferenced = np.linalg.norm(normals,axis=1)<1e-20
-        normals[unreferenced] = [0,0,1]
-        source_position = scene['accessors'][attributes['POSITION']]
-        groups = authored_groups(source_position,'arachneVertexGroups',len(vertices))
-        if groups is not None and np.array_equal(vertices,vertices[groups]):
-            attributes['POSITION'] = vector_accessor(vertices,bounds=True,extras={'arachneVertexGroups':groups})
-        else:
-            attributes['POSITION'] = vector_accessor(vertices,bounds=True)
-        attributes['NORMAL'] = vector_accessor(normalize(normals))
+        fields = dict(min=low,max=high)
+        if keep_groups:
+            groups = scene['accessors'][attributes['POSITION']]['extras']['arachneVertexGroups']
+            fields['extras'] = {'arachneVertexGroups':groups}
+        attributes['POSITION'] = vector_accessor(offset,count,**fields)
+        attributes['NORMAL'] = vector_accessor(offset+count*12,count)
         attributes.pop('TANGENT',None)
     return model.uv_digest()
 

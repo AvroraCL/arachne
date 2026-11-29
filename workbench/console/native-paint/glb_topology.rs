@@ -13,11 +13,21 @@ use std::slice::{from_raw_parts, from_raw_parts_mut};
 const INVALID_GROUPS: &str = "GLB 建模拓扑标记无效";
 
 #[derive(Deserialize)]
-struct Document<'a> {
+pub(crate) struct Document<'a> {
     #[serde(borrow)]
     accessors: Vec<Entry<'a>>,
     #[serde(borrow)]
     meshes: Vec<Mesh<'a>>,
+}
+
+impl Document<'_> {
+    pub(crate) fn vertex_groups(&self, accessor: usize, count: usize) -> Result<Option<Vec<usize>>, &'static str> {
+        self.accessors.get(accessor).ok_or(INVALID_GROUPS)?.groups("arachneVertexGroups", count)
+    }
+}
+
+pub(crate) fn group_positions_agree(points: &[Point], ids: &[usize]) -> bool {
+    points.iter().zip(ids).all(|(point, &id)| *point == points[id])
 }
 
 #[derive(Deserialize)]
@@ -141,11 +151,10 @@ unsafe fn number(document: &Document<'_>, parts: &[Primitive]) -> Result<Parts, 
             vertex += part.vertex_count;
             start
         });
-        let accessor = document.accessors.get(part.accessor).ok_or(INVALID_GROUPS)?;
-        let shared = accessor.groups("arachneVertexGroups", part.vertex_count)?;
+        let shared = document.vertex_groups(part.accessor, part.vertex_count)?;
         if let Some(ids) = &shared {
             let points = unsafe { from_raw_parts(part.positions, part.vertex_count) };
-            if points.iter().zip(ids).any(|(point, &id)| *point != points[id]) {
+            if !group_positions_agree(points, ids) {
                 return Err("GLB 建模顶点组包含不同位置的顶点");
             }
         }

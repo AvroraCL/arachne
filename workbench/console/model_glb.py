@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from paint_glb import glb_binary, glb_parts, write_glb
-from paint_kernel import glb_scene_kernel, glb_topology_kernel, glb_transform_kernel
+from paint_kernel import glb_mesh_export_kernel, glb_scene_kernel, glb_topology_kernel, glb_transform_kernel
 
 
 def checksum(path):
@@ -38,15 +38,6 @@ def index(items, key):
     if type(key) is not int or not 0 <= key < len(items):
         raise ValueError('GLB 引用超出范围')
     return items[key]
-
-
-def authored_groups(entry, key, count):
-    extras = entry.get('extras')
-    groups = extras.get(key) if isinstance(extras,dict) else None
-    if groups is not None and (not isinstance(groups,list) or len(groups)!=count or
-            any(type(value) is not int or not 0<=value<count for value in groups)):
-        raise ValueError('GLB 建模拓扑标记无效')
-    return groups
 
 
 class Model:
@@ -121,6 +112,12 @@ class Model:
         if write is None:
             raise ValueError('写入 GLB 建模拓扑需要新版 Rust 内核，请重新构建原生库或更新桌面版')
         write(file,digest,self._metadata,self.primitives)
+
+    def append_edited_meshes(self, parts, binary):
+        pack = glb_mesh_export_kernel()
+        if pack is None:
+            raise ValueError('写入 GLB 建模网格需要新版 Rust 内核，请重新构建原生库或更新桌面版')
+        return pack(self._metadata,[self.primitives[key] for key in parts],binary)
 
     def _local_matrices(self):
         return np.array([node['local'] for node in self.nodes.values()],dtype=np.float64,order='C')

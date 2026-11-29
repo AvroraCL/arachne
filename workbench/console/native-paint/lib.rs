@@ -158,6 +158,7 @@ mod material_mask;
 mod mesh_pick;
 mod fill_projection;
 mod glb_binary;
+mod glb_mesh_export;
 mod glb_scene;
 mod glb_topology;
 mod uv_gutter;

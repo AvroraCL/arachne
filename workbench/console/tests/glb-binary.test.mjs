@@ -109,11 +109,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import numpy as np
 from model_glb import Model
-from paint_glb import write_glb
-from paint_kernel import glb_scene_kernel, glb_topology_kernel
+from paint_glb import apply_modeling, read_glb, write_glb
+from paint_kernel import glb_mesh_export_kernel, glb_scene_kernel, glb_topology_kernel
 
 plan=glb_scene_kernel()
-if plan is None or glb_topology_kernel() is None:
+if plan is None or glb_topology_kernel() is None or glb_mesh_export_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 positions=np.array([[0,0,0],[1,0,0],[0,0,1]],dtype='<f4')
@@ -233,6 +233,48 @@ with TemporaryDirectory() as d:
         '1:0':dict(vertices=[6,7,8,6,8,7],polygons=[4,4]),
     }
     assert topology.read_bytes()==json.dumps(dict(modelSha256='b'*64,primitives=expected)).encode()
+    original=Model(aliases)
+    for name, ids, keep in [('welded',[0,3],True),('split',[3],False)]:
+        scene_export, binary=read_glb(aliases.read_bytes())
+        command=dict(type='vertexPositions',targets=[dict(mesh=0,vertices=ids,positions=[0,.25,0]*len(ids))])
+        result=apply_modeling(dict(model={'file':str(aliases)},modeling={'steps':[command]}),scene_export,binary)
+        assert result==original.uv_digest()
+        scene_export['buffers'][0]['byteLength']=len(binary)
+        deliver=Path(d)/(name+'.glb')
+        write_glb(deliver,scene_export,binary)
+        edited=Model(deliver)
+        assert edited.uv_digest()==original.uv_digest()
+        assert scene_export['nodes'][3]['mesh']!=scene_export['nodes'][1]['mesh']
+        np.testing.assert_array_equal(edited.primitives[2]['positions'],original.primitives[2]['positions'])
+        part=edited.primitives[0]
+        accessor=scene_export['accessors'][part['position_accessor']]
+        assert ('arachneVertexGroups' in accessor.get('extras',{}))==keep
+        vertices=points.astype(float).copy()
+        vertices[ids]=[0,.25,0]
+        np.testing.assert_array_equal(part['positions'],vertices)
+        np.testing.assert_array_equal(accessor['min'],vertices.min(axis=0))
+        np.testing.assert_array_equal(accessor['max'],vertices.max(axis=0))
+        normal=np.cross(vertices[1::3]-vertices[::3],vertices[2::3]-vertices[::3])
+        normal/=np.linalg.norm(normal,axis=1)[:,None]
+        np.testing.assert_array_equal(part['normals'],np.repeat(normal,3,axis=0).astype(np.float32))
+
+    saved=bytearray(b'original bytes')
+    part=original.primitives[0]
+    sparse_part=dict(part,indices=np.array([[0,1,2],[0,0,0]],np.uint32))
+    sparse=bytearray()
+    [(start,count,_,_,_)]=glb_mesh_export_kernel()(original._metadata,[sparse_part],sparse)
+    packed=np.frombuffer(sparse,dtype='<f4',offset=start+12*count).reshape(-1,3)
+    np.testing.assert_array_equal(packed[:3],[[0,-1,0]]*3)
+    np.testing.assert_array_equal(packed[3:],[[0,0,1]]*3)
+    broken_part=dict(part,indices=np.array([[0,1,len(points)]],np.uint32))
+    try:
+        glb_mesh_export_kernel()(original._metadata,[part,broken_part],saved)
+    except ValueError as error:
+        assert '无效顶点或法线' in str(error)
+    else:
+        raise AssertionError('out of bounds triangle was accepted')
+    assert saved==b'original bytes'
+
     for index,(key,value,message) in enumerate([
         ('vertices',[0,1,2,False,2,1],'拓扑标记无效'),
         ('vertices',[0,1,2,1,2,1],'不同位置'),
