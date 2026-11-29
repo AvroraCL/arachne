@@ -45,16 +45,33 @@ const files={
   }
 };
 
-function transact(folder,operation){
+function projectKernel(){
   if(!kernel){
     try{
       const module=new WebAssembly.Module(fs.readFileSync(new URL('./public/project-transaction-kernel.wasm',import.meta.url)));
       kernel=new WebAssembly.Instance(module,{files}).exports;
     }catch(cause){throw Error('无法加载 Rust 工程保存组件，请重新构建或更新桌面版',{cause});}
   }
+  return kernel;
+}
+
+export function callHistoryKernel(operation,input,consume){
+  const core=projectKernel(),address=core.transaction_alloc(input.length);
+  try{
+    view(address,input.length).set(input);
+    const result=core.history_call(operation,address,input.length);
+    if(!result)return undefined;
+    const offset=Number(result&0xffffffffn),length=Number(result>>32n);
+    try{return consume(view(offset,length));}
+    finally{core.transaction_free(offset,length);}
+  }finally{core.transaction_free(address,input.length);}
+}
+
+function transact(folder,operation){
+  const core=projectKernel();
   active={folder,error:null};
   try{
-    const result=operation(kernel);
+    const result=operation(core);
     if(result===2)throw invalid();
     if(active.error)throw active.error;
     if(result===3)throw Error('无法写入或恢复工程保存记录');

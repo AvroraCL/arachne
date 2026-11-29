@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import {gzipSync,gunzipSync} from 'node:zlib';
 import {appendProjectHistory,listProjectHistory,restoreProjectHistory,storedProjectHistory,pruneHistorySnapshots} from '../project-history-store.mjs';
 import {saveProjectTransaction} from '../project-transaction.mjs';
 import {paintHistoryEntries,travelPaintHistory} from '../public/paint-history-state.mjs';
@@ -73,4 +75,28 @@ test('an unreadable snapshot does not modify the saved project or other undo ent
   const later=project(2,.5),updated=appendProjectHistory(folder,after,later);
   publish(folder,later,updated);
   assert.equal(restoreProjectHistory(folder,later,'undo').restored.paint.layers[0].opacity,.8);
+});
+
+test('history can read older gzip snapshots and respects inline saves from a downgraded app',t=>{
+  const folder=testFolder(t),historyFile=path.join(folder,'history.json');
+  const snapshots=path.join(folder,'history-snapshots');
+  const before=project(0),current=project(1,.8);
+  const {revision,...content}=before;
+  const json=Buffer.from(JSON.stringify(content));
+  const hash=createHash('sha256').update(json).digest('hex');
+  fs.mkdirSync(snapshots);
+  fs.writeFileSync(path.join(snapshots,hash+'.json.gz'),gzipSync(json,{level:1}));
+  const prior=storedProjectHistory({undo:[{hash,label:'旧版快照',detail:''}],redo:[]});
+  fs.writeFileSync(historyFile,JSON.stringify(prior));
+  const undo=restoreProjectHistory(folder,current,'undo');
+  assert.deepEqual(undo.restored,content);
+  const nextHash=undo.index.redo[0].hash;
+  const nextBytes=gunzipSync(fs.readFileSync(path.join(snapshots,nextHash+'.json.gz')));
+  assert.equal(createHash('sha256').update(nextBytes).digest('hex'),nextHash);
+  assert.equal(JSON.parse(nextBytes).paint.layers[0].opacity,.8);
+
+  const inline={undo:[project(1,.75)],redo:[]};
+  fs.writeFileSync(historyFile,JSON.stringify({...prior,...inline}));
+  assert.deepEqual(listProjectHistory(folder,current),paintHistoryEntries(current,inline));
+  assert.equal(restoreProjectHistory(folder,current,'undo').restored.paint.layers[0].opacity,.75);
 });

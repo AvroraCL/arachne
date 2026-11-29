@@ -238,7 +238,7 @@ Windows 验收覆盖示例、4K 烘焙、贴图和工程 ZIP 回导、建模后�
 
 工作台保存和恢复压实笔触时使用随源码分发的 Rust WebAssembly。改动 `workbench/console/native-paint/stroke-wasm` 或其中引用的解压模块后，用同一编译目标运行 `node workbench/console/scripts/build-stroke-kernel.mjs` 更新分发文件。
 
-工程保存和恢复使用 `workbench/console/native-paint/transaction-wasm` 的 Rust WebAssembly。修改后运行 `node workbench/console/scripts/build-project-transaction-kernel.mjs` 更新分发文件。
+工程保存、恢复以及撤销与重做的历史索引、快照校验和压缩使用 `workbench/console/native-paint/transaction-wasm` 的 Rust WebAssembly。修改后运行 `node workbench/console/scripts/build-project-transaction-kernel.mjs` 更新分发文件。
 
 ## 构建 Mac 应用
 
