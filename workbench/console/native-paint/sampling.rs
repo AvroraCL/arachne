@@ -1043,6 +1043,10 @@ fn texture_address<const MODE: u8>(source: f64, size: usize) -> Option<TextureAd
     Some((index, far, source - near))
 }
 
+fn clamped_texel(coordinate: f32, size: usize) -> TextureAddress {
+    texture_address::<0>(f64::from(coordinate.clamp(0.0, 1.0) * (size - 1) as f32), size).unwrap()
+}
+
 impl<'a> TextureAxis<'a> {
     unsafe fn borrow(data: *const c_void, count: usize, double: bool) -> Self {
         if double {
@@ -1192,27 +1196,39 @@ unsafe fn sample_document<const C: usize, const MODE: u8>(
         // the logical bounds. Only borrow the active pixels of each row.
         let row = |y| unsafe { from_raw_parts(image.offset(y as isize * pitch).cast::<[u8; 4]>(), width) };
         let (top, bottom) = (row(y0), row(y1));
-        let taps = [
-            (top[x0], (1.0 - x) * (1.0 - y)),
-            (top[x1], x * (1.0 - y)),
-            (bottom[x0], (1.0 - x) * y),
-            (bottom[x1], x * y),
-        ];
-        let mut alpha = 0.0_f32;
-        let mut premultiplied = [0.0_f32; C];
-        for ([r, g, b, a], weight) in taps {
-            let weight = f64::from(linear[a as usize]) * weight;
-            alpha = (f64::from(alpha) + weight) as f32;
-            let [r, g, b] = [r, g, b].map(|c| color[c as usize]);
-            let components = if C == 1 { [r * 0.299 + g * 0.587 + b * 0.114, 0.0, 0.0] }
-                else { [r, g, b] };
-            for (destination, component) in premultiplied.iter_mut().zip(components) {
-                *destination = (f64::from(*destination) + f64::from(component) * weight) as f32;
-            }
-        }
+        let (rgb, alpha) = filter_document::<C>([top[x0], top[x1], bottom[x0], bottom[x1]], x, y, color, linear);
         opacity.write(alpha);
-        value.write(if alpha > 0.0 { premultiplied.map(|c| c / alpha) } else { [0.0; C] });
+        value.write(rgb);
     }
+}
+
+fn filter_document<const C: usize>(
+    taps: [[u8; 4]; 4], x: f64, y: f64, color: &[f32; 256], linear: &[f32; 256],
+) -> ([f32; C], f32) {
+    let weights = [(1.0 - x) * (1.0 - y), x * (1.0 - y), (1.0 - x) * y, x * y];
+    let mut alpha = 0.0_f32;
+    let mut premultiplied = [0.0_f32; C];
+    for ([r, g, b, a], weight) in taps.into_iter().zip(weights) {
+        let weight = f64::from(linear[a as usize]) * weight;
+        alpha = (f64::from(alpha) + weight) as f32;
+        let [r, g, b] = [r, g, b].map(|c| color[c as usize]);
+        let components = if C == 1 { [r * 0.299 + g * 0.587 + b * 0.114, 0.0, 0.0] }
+            else { [r, g, b] };
+        for (destination, component) in premultiplied.iter_mut().zip(components) {
+            *destination = (f64::from(*destination) + f64::from(component) * weight) as f32;
+        }
+    }
+    (if alpha > 0.0 { premultiplied.map(|c| c / alpha) } else { [0.0; C] }, alpha)
+}
+
+pub(crate) fn sample_clamped_document_rgba(
+    pixels: &[[u8; 4]], [width, height]: [usize; 2], [u, v]: [f32; 2],
+    color: &[f32; 256], linear: &[f32; 256],
+) -> ([f32; 3], f32) {
+    let (x0, x1, x) = clamped_texel(u, width);
+    let (y0, y1, y) = clamped_texel(v, height);
+    filter_document([pixels[y0 * width + x0], pixels[y0 * width + x1],
+        pixels[y1 * width + x0], pixels[y1 * width + x1]], x, y, color, linear)
 }
 
 /// Sample straight drawing-document RGBA through an alpha-weighted filter.

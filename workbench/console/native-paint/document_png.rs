@@ -369,11 +369,16 @@ fn decode_raster<T>(
 
 /// Decode an embedded still using the asset importer's byte and alpha convention.
 pub(crate) fn glb_png_rgba(input: &[u8]) -> Result<([usize; 2], Vec<[u8; 4]>), Box<dyn std::error::Error>> {
+    png_asset_rgba(input, true)
+}
+
+/// A placed PNG uses its default image, including when it has animation frames.
+pub(crate) fn png_asset_rgba(input: &[u8], require_still: bool) -> Result<([usize; 2], Vec<[u8; 4]>), Box<dyn std::error::Error>> {
     let mut png = open_png(Cursor::new(input))?;
     let info = png.info();
     let [width, height] = [info.width, info.height];
     let size = crate::glb_image::checked_size(width, height)?;
-    if info.animation_control.is_some_and(|ac| ac.num_frames != 1 || info.frame_control.is_none()) {
+    if require_still && info.animation_control.is_some_and(|ac| ac.num_frames != 1 || info.frame_control.is_none()) {
         return Err("GLB 源贴图须为静态图像".into());
     }
     let count = size[0] * size[1];

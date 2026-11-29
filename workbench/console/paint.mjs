@@ -2279,9 +2279,10 @@ export async function placeSourceMark(doc,{revision,name,image,projector},{signa
   try{
     const input=path.join(scratch,'input.json'),output=path.join(scratch,'mark.png');
     atomic(input,{model:doc.source.reviewSource,steps:doc.modeling?.steps||[],name,projector,image:assetPath(doc,image),output});
-    try{await renderTextFile(pythonExecutable(),['-X','utf8',path.join(ROOT,'source_material_mark.py'),input],{signal,windowsHide:true});}
+    try{await renderTextFile(paintToolsExecutable(),['source-mark',input,'--owned'],{signal,windowsHide:true});}
     catch(error){signal?.throwIfAborted();throw Error(error.stderr?.trim()||'投影标记计算失败');}
     const png=describePng(doc,await fsp.readFile(output),name+' · 标记覆盖',64);
+    signal?.throwIfAborted();
     return commit(doc.id,revision,next=>{
       ensurePaintAsset(next,png);next.paint.assets[png.entry.id]=png.entry;
       next.paint.sourceMaterials??={};

@@ -1,8 +1,6 @@
 //! Rasterize the original UV texel centers used by the registered surface.
 
-use std::mem::MaybeUninit;
 use std::ops::RangeInclusive;
-use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 type Point = [f64; 3];
 type Triangle = [Point; 3];
@@ -104,52 +102,6 @@ pub(crate) fn rasterize(
         1 => Ok(atlas),
         _ => Err("原 UV 缓存引用了无效的三角面"),
     }
-}
-
-#[repr(C)]
-pub struct AtlasBuffers {
-    size: usize,
-    owner: *mut MaybeUninit<i32>,
-    xyz: *mut MaybeUninit<[f32; 3]>,
-    protected: *mut u8,
-    collision: *mut u8,
-}
-
-/// Rasterize selected faces in input order. UV rows remain bottom-up.
-/// Returns 0 without covered texels, 1 on success, or 2 for an invalid face.
-/// # Safety
-/// Points, UVs, and flags have face_count aligned entries. Selection holds
-/// selected_count indices. The four disjoint atlas outputs have size * size
-/// entries. Protected/collision are initialized (including any prior masks).
-#[no_mangle]
-pub unsafe extern "C" fn arachne_rasterize_registration_atlas_v1(
-    points: *const Triangle,
-    uv: *const UvTriangle,
-    protected_faces: *const u8,
-    face_count: usize,
-    selection: *const i32,
-    selected_count: usize,
-    buffers: &AtlasBuffers,
-) -> u8 {
-    let length = buffers.size * buffers.size;
-    let (points, uv, flags, selection, mut atlas) = unsafe {
-        from_raw_parts_mut(buffers.owner, length).fill(MaybeUninit::new(-1));
-        from_raw_parts_mut(buffers.xyz, length).fill(MaybeUninit::new([0.0; 3]));
-        (
-            from_raw_parts(points, face_count),
-            from_raw_parts(uv, face_count),
-            from_raw_parts(protected_faces, face_count),
-            from_raw_parts(selection, selected_count),
-            Raster {
-                size: buffers.size,
-                owner: from_raw_parts_mut(buffers.owner.cast(), length),
-                xyz: from_raw_parts_mut(buffers.xyz.cast(), length),
-                protected: from_raw_parts_mut(buffers.protected, length),
-                collision: from_raw_parts_mut(buffers.collision, length),
-            },
-        )
-    };
-    atlas.draw(points, uv, flags, selection)
 }
 
 #[cfg(test)]

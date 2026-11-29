@@ -782,7 +782,21 @@ async function verifyMarkedMaterialInspection(){
       transfer.setData('application/x-arachne-asset-origin',JSON.stringify({projectId:id,revision}));
       el.dispatchEvent(new DragEvent('drop',{clientX:x,clientY:y,dataTransfer:transfer,bubbles:true,cancelable:true}));
     },{id:project.id,revision:document.revision,image:asset.id,x,y});
-    const result=await added;assert.ok(result.ok(),await result.text());
+    const result=await added,marked=await result.json();
+    assert.ok(result.ok(),JSON.stringify(marked));
+    const markState=marked.paint.sourceMaterials['表面材料'].mark;
+    const coverage=await fetch(origin+path+'/assets/'+markState.coverage);
+    assert.ok(coverage.ok);
+    const coveragePng=Buffer.from(await coverage.arrayBuffer());
+    assert.deepEqual([coveragePng.readUInt32BE(16),coveragePng.readUInt32BE(20)],[4096,4096]);
+    const missed=await fetch(origin+path+'/source-mark',{
+      method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+      body:JSON.stringify({revision:marked.revision,name:'表面材料',image:asset.id,
+        projector:{...markState.projector,center:[100,100,100]}})
+    });
+    assert.equal(missed.status,400);
+    assert.match((await missed.json()).error,/标记没有命中/);
+    assert.equal((await api('/api/projects/'+project.id)).revision,marked.revision);
     const mark=[250,192,64],blue=[58,112,180],rgbAt=(dx=0)=>pixelAt(page,x+dx,y);
     const shows=(dx,color)=>until(async()=>JSON.stringify(await rgbAt(dx))===JSON.stringify(color),10000);
     await shows(0,mark);
@@ -1940,7 +1954,10 @@ assert im.getextrema()[3]==(0,255)`,pngPath]);
 try{
   origin=await start(data);
   if(process.argv.includes('--model-update-only'))await verifyModelUpdate();
-  else if(process.argv.includes('--material-inspection-only')){
+  else if(process.argv.includes('--source-mark-only')){
+    browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+    await verifyMarkedMaterialInspection();
+  }else if(process.argv.includes('--material-inspection-only')){
     const response=await fetch(origin+'/api/projects/model-import?material=1',{
       method:'POST',headers:{'Content-Type':'model/gltf-binary',Origin:origin},body:model.bytes
     });

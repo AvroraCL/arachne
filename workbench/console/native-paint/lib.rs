@@ -195,5 +195,7 @@ mod sampling;
 mod selection;
 mod selection_masks;
 mod shapes;
+mod source_material_mark;
+pub use source_material_mark::project_source_material_mark;
 mod transfer;
 mod uv_selection;

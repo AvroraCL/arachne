@@ -24,7 +24,7 @@ use std::time::SystemTime;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Uv = [[f64; 2]; 3];
-const ATLAS: usize = 4096;
+pub(crate) const ATLAS: usize = 4096;
 const GUIDE: usize = 512;
 const CHANGED: &str = "原模型或登记 GLB 指纹变化";
 
@@ -52,7 +52,7 @@ struct Source {
 }
 
 #[derive(Deserialize)]
-struct Modeling { steps: Vec<Step> }
+pub(crate) struct Modeling { pub(crate) steps: Vec<Step> }
 
 #[derive(Deserialize)]
 struct Registration {
@@ -85,6 +85,12 @@ struct Settings {
     min_projection_cos: f64,
     #[serde(default)]
     guide: Guide,
+    #[serde(flatten)]
+    surface: SurfaceSettings,
+}
+
+#[derive(Default, Deserialize)]
+pub(crate) struct SurfaceSettings {
     registered_objects: Option<Vec<String>>,
     #[serde(default)]
     projection_exclude_objects: Vec<String>,
@@ -163,8 +169,8 @@ fn rows<const N: usize>(input: &Rows<'_>) -> Vec<[f64; N]> {
     (0..input.shape.count).map(|i| input.vector::<N>(i)).collect()
 }
 
-fn load_surface<'a>(
-    model: &'a RegisteredGlb<'_>, modeling: Option<Modeling>, settings: &Settings,
+pub(crate) fn load_surface<'a>(
+    model: &'a RegisteredGlb<'_>, modeling: Option<Modeling>, settings: &SurfaceSettings,
 ) -> Result<(Surface, HashMap<&'a str, i32>)> {
     #[derive(Deserialize)]
     struct Nodes { nodes: Vec<NodeName> }
@@ -319,7 +325,7 @@ fn build(output: &Path, source: &Source, model: &RegisteredGlb<'_>, modeling: Op
     let cameras: Cameras = serde_json::from_str(registration.cameras.get())?;
     let settings: Settings = serde_json::from_str(registration.settings.get())?;
     let edited = modeling.is_some();
-    let (surface, labels) = load_surface(model, modeling, &settings)?;
+    let (surface, labels) = load_surface(model, modeling, &settings.surface)?;
     let cache = output.join("cache");
     let guide = output.join("guides");
     let mapping = cache.join("mapping");

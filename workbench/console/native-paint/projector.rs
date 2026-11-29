@@ -131,6 +131,20 @@ macro_rules! projected_occluders {
 projected_occluders!(single, f32, arachne_projector_visibility_v1);
 projected_occluders!(double, f64, arachne_projector_visibility_f64_v1);
 
+pub(crate) struct MixedVisibility(double::Occluders);
+
+impl MixedVisibility {
+    pub(crate) fn new(triangles: impl IntoIterator<Item = double::Triangle>, count: usize) -> Self {
+        Self(double::Occluders::new(triangles, count > DENSE_SAMPLES))
+    }
+
+    pub(crate) fn visible(&self, [x, y, z]: [f32; 3]) -> bool {
+        let xy = [x, y];
+        let indices = xy.map(|value| single::bin(value, self.0.bins));
+        !self.0.blocks_in_cell(xy.map(f64::from), indices, f64::from(z + 0.0002))
+    }
+}
+
 // Geometry coefficients and sample bounds round independently before
 // mixed-precision barycentric interpolation, as in the NumPy arrays.
 #[no_mangle]
@@ -146,12 +160,9 @@ pub unsafe extern "C" fn arachne_projector_visibility_f64_f32_v1(
         (from_raw_parts(triangles, triangle_count), from_raw_parts(points, point_count),
          from_raw_parts_mut(visible, point_count))
     };
-    let occluders = double::Occluders::new(triangles.iter().copied(), point_count > DENSE_SAMPLES);
-    for (&[x, y, z], flag) in points.iter().zip(visible) {
-        let xy = [x, y];
-        let indices = xy.map(|value| single::bin(value, occluders.bins));
-        let blocked = occluders.blocks_in_cell(xy.map(f64::from), indices, f64::from(z + 0.0002));
-        flag.write(u8::from(!blocked));
+    let visibility = MixedVisibility::new(triangles.iter().copied(), point_count);
+    for (&point, flag) in points.iter().zip(visible) {
+        flag.write(u8::from(visibility.visible(point)));
     }
 }
 
@@ -530,7 +541,7 @@ pub unsafe extern "C" fn arachne_projector_receivers_v1(
     }
 }
 
-fn inside([x, y, z]: Point, depth: f32) -> bool {
+pub(crate) fn inside([x, y, z]: Point, depth: f32) -> bool {
     x.abs() <= 0.5 && y.abs() <= 0.5 && z.abs() <= depth
 }
 
