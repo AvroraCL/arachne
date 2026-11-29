@@ -14,9 +14,10 @@
 
 ## 选区栅格化和采样
 
-原生选区沿用 Pillow 13.0.0 的多边形端点规则及双线性仿射采样约定。
+原生选区沿用 Pillow 13.0.0 的多边形端点规则、双线性仿射采样和 BOX 重采样约定。
 [路径栅格化](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/Draw.c)
 [仿射采样](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/Geometry.c)
+[BOX 重采样](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/Resample.c)
 
 ```text
 The Python Imaging Library (PIL) is

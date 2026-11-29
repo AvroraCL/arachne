@@ -2431,10 +2431,10 @@ def gray_png_kernels():
 
     library = native_paint_library()
     encode = getattr(library,'arachne_encode_gray_png_v1',None)
-    if encode is None:
+    decode = getattr(library,'arachne_decode_gray_selection_png_v2',None)
+    if encode is None or decode is None:
         return None
     release = library.arachne_free_gray_png_v1
-    decode = library.arachne_decode_gray_selection_png_v1
     plane = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
     output = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     crop_type = c_uint32*4
@@ -2442,7 +2442,7 @@ def gray_png_kernels():
     encode.restype = c_void_p
     release.argtypes = [c_void_p,c_size_t]
     release.restype = None
-    decode.argtypes = [c_char_p,c_size_t,c_uint32,crop_type,output]
+    decode.argtypes = [c_char_p,c_size_t,c_uint32,crop_type,c_uint32,output]
     decode.restype = c_bool
 
     def save(pixels):
@@ -2457,13 +2457,17 @@ def gray_png_kernels():
         finally:
             release(address,length.value)
 
-    def load(file,size,crop=None):
+    def load(file,size,crop=None,*,resize=None):
         left,top,width,height = crop or (0,0,size,size)
         if not (0<=left<left+width<=size and 0<=top<top+height<=size):
             raise ValueError('选区覆盖图读取区域超出画布')
+        if resize is not None and (crop is not None or not 0<resize<=size):
+            raise ValueError('选区覆盖图重采样尺寸无效')
         raw = Path(file).read_bytes()
-        pixels = np.zeros((height,width),dtype=np.uint8)
-        if not decode(raw,len(raw),size,crop_type(left,top,width,height),pixels):
+        dimensions = (resize,resize) if resize is not None else (height,width)
+        pixels = np.zeros(dimensions,dtype=np.uint8)
+        resized = resize if resize is not None and resize!=size else 0
+        if not decode(raw,len(raw),size,crop_type(left,top,width,height),resized,pixels):
             raise ValueError('选区覆盖图格式无效')
         return pixels
 

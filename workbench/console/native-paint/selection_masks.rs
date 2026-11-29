@@ -1,72 +1,18 @@
 //! Selection byte arithmetic and the marching-ants display contour.
 
+use crate::byte_box::BoxFilter;
 use crate::byte_mask::smooth_selection;
 use std::io::{Cursor, Write};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 const PROXY: usize = 512;
-const WEIGHT_BITS: u32 = 22;
-
-fn box_axis(size: usize) -> Vec<(std::ops::Range<usize>, u32)> {
-    let scale = size as f64 / PROXY as f64;
-    let inverse_width = 1.0 / scale.max(1.0);
-    let radius = 0.5 * scale.max(1.0);
-    (0..PROXY)
-        .map(|i| {
-            let center = (i as f64 + 0.5) * scale;
-            let mut start = (center - radius + 0.5) as usize;
-            let mut end = ((center + radius + 0.5) as usize).min(size);
-            let inside = |index: usize| {
-                let distance = (index as f64 - center + 0.5) * inverse_width;
-                distance > -0.5 && distance <= 0.5
-            };
-            // BOX is uniform over an interval, including the right endpoint.
-            while start < end && !inside(start) {
-                start += 1;
-            }
-            while start < end && !inside(end - 1) {
-                end -= 1;
-            }
-            let weight = if start == end {
-                0
-            } else {
-                ((1 << WEIGHT_BITS) as f64 / (end - start) as f64 + 0.5) as u32
-            };
-            (start..end, weight)
-        })
-        .collect()
-}
-
-fn byte_average(sum: u32, weight: u32) -> u8 {
-    ((sum * weight + (1 << (WEIGHT_BITS - 1))) >> WEIGHT_BITS).min(255) as u8
-}
 
 fn display_proxy(pixels: &[u8], size: usize) -> Vec<u8> {
     if size == PROXY {
         return pixels.to_vec();
     }
-    // Round between the horizontal and vertical passes to preserve the
-    // display contour produced by the original 8-bit BOX resampler.
-    let axis = box_axis(size);
-    let mut horizontal = vec![0; size * PROXY];
-    for (source, row) in pixels.chunks_exact(size).zip(horizontal.chunks_exact_mut(PROXY)) {
-        for (value, (range, weight)) in row.iter_mut().zip(&axis) {
-            let sum = source[range.clone()].iter().map(|&v| u32::from(v)).sum();
-            *value = byte_average(sum, *weight);
-        }
-    }
     let mut proxy = vec![0; PROXY * PROXY];
-    for (row, (range, weight)) in proxy.chunks_exact_mut(PROXY).zip(axis) {
-        let mut sums = [0_u32; PROXY];
-        for source in horizontal[range.start * PROXY..range.end * PROXY].chunks_exact(PROXY) {
-            for (sum, &value) in sums.iter_mut().zip(source) {
-                *sum += u32::from(value);
-            }
-        }
-        for (value, sum) in row.iter_mut().zip(sums) {
-            *value = byte_average(sum, weight);
-        }
-    }
+    BoxFilter::new(size, PROXY).resize_pixels(pixels, size, &mut proxy);
     proxy
 }
 

@@ -104,12 +104,12 @@ class ImageSurface(Surface):
             file = self.assets[source]
             size = self.uv_shape[0]
             native = gray_png_kernels()
-            if native is not None and (self.window or size==4096):
-                crop = None
+            if native is not None:
                 if self.window:
                     x,y,side = self.window
-                    crop = x,y,side,side
-                pixels = native[1](file,4096,crop)
+                    pixels = native[1](file,4096,(x,y,side,side))
+                else:
+                    pixels = native[1](file,4096,resize=size)
             else:
                 with Image.open(file) as image:
                     if image.mode!='L' or image.size!=(4096,4096):

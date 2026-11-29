@@ -101,6 +101,35 @@ try{
   assert.equal((await api(route)).revision,doc.revision);
 
   await editor.getByRole('button',{name:'局部修边',exact:true}).click();
+  const maskFile=id=>path.join(data,'projects',doc.id,'assets','paint-'+id+'.png');
+  const edgeView=editor.getByRole('button',{name:'边缘检查',exact:true});
+  const previewResponse=page.waitForResponse(r=>r.url().endsWith('/image-edge-view')&&r.request().postDataJSON()?.view==='mask');
+  await edgeView.click();
+  await page.getByRole('option',{name:'蒙版',exact:true}).click();
+  const preview=await previewResponse;
+  assert.equal(preview.status(),200,preview.ok()?'':await preview.text());
+  const previewPath=path.join(data,'coverage-preview.png');
+  await fs.writeFile(previewPath,await preview.body());
+  await editor.locator('.document-edge-inspection').waitFor();
+  execFileSync(pythonExecutable(),['-B','-c',`
+from io import BytesIO
+import json,sys
+from unittest.mock import patch
+import numpy as np
+from PIL import Image
+from image_documents import image_edge_view
+
+rect,coverage,preview=sys.argv[1:]
+with patch('image_documents.gray_png_kernels',return_value=None):
+    expected=image_edge_view({}, {'mask':coverage},1024,
+        {'view':'mask','selection':{'rect':json.loads(rect),'coverage':'mask'}})
+actual=np.asarray(Image.open(preview))
+assert actual.shape==(1024,1024)
+assert ((actual>0)&(actual<255)).any()
+np.testing.assert_array_equal(actual,np.asarray(Image.open(BytesIO(expected))))
+`,JSON.stringify(selected.rect),maskFile(selected.coverage),previewPath],{stdio:'inherit'});
+  await edgeView.click();
+  await page.getByRole('option',{name:'画布',exact:true}).click();
   async function localEdge(start,end){
     const response=page.waitForResponse(r=>r.url().endsWith('/image-select')&&r.request().postDataJSON()?.operation==='localEdge');
     await drag(start,end);
@@ -158,7 +187,6 @@ assert np.count_nonzero((a>0)&(a<255))>1000
   assert.equal(image().layers[0].maskStrokes,undefined);
   await canvas.focus();await page.keyboard.press(mod+'+Shift+z');await saved('重做应用路径蒙版');
   assert.deepEqual(await png('curve-redone'),before);
-  const maskFile=id=>path.join(data,'projects',doc.id,'assets','paint-'+id+'.png');
   execFileSync(pythonExecutable(),['-B','-c',`
 from PIL import Image
 import sys,numpy as np
