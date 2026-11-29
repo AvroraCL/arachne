@@ -52,6 +52,7 @@ import {checkStrokeBlock,isStrokeBlock} from './public/stroke-blocks.mjs';
 import {compactPaintStrokes,unpackStrokeBlock} from './stroke-compaction.mjs';
 import {livePaint} from './paint-live.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
+import {paintToolsExecutable} from './paint-tools.mjs';
 
 export const PAINT='pbr_paint';
 const archiveFormat='arachne-pbr-paint-project';
@@ -2078,7 +2079,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
     const sources=Object.fromEntries(paintChannels.map(key=>[key,path.join(input,channelSpecs[key].file)]));
     const directory=path.join(out,'packed');
     await run('texture-pack-config',{out:directory,sources,resolution:bake.resolution,files:recipes},
-      python,['-X','utf8',path.join(ROOT,'paint_texture_pack.py')]);
+      paintToolsExecutable(),['pack-textures']);
     const files={};
     for(const {name,colorSpace,bands,copy} of recipes){
       const file=path.join(directory,name),member=prefix+'presets/'+preset+'/'+name;

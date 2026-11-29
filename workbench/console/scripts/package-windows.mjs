@@ -7,6 +7,7 @@ import path from 'node:path';
 import {registry} from 'playwright-core/lib/server/registry/index';
 import {stageReleaseDemo} from './release-demo.mjs';
 import {buildPaintKernel,paintKernelName} from './build-paint-kernel.mjs';
+import {paintToolsName} from '../paint-tools.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from '../public/app-version.mjs';
 import {workspaceRoot} from '../workspace-paths.mjs';
 import {pythonExecutable} from '../python-runtime.mjs';
@@ -124,6 +125,9 @@ try{
     const kernel=process.env.ARACHNE_WINDOWS_PAINT_KERNEL;
     if(!kernel)throw Error('跨平台打包需要设置 ARACHNE_WINDOWS_PAINT_KERNEL，指向已构建的 Windows x64 原生库');
     await copy(kernel,path.join(consoleOut,paintKernelName('win32')));
+    const tools=paintToolsName('win32'),tool=path.join(path.dirname(kernel),tools);
+    if(!await exists(tool))throw Error('Windows x64 原生库旁缺少 '+tools+'，请重新构建原生组件');
+    await copy(tool,path.join(consoleOut,tools));
   }
   for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt'])
     await copy(path.join(root,'release-support/licenses',name),path.join(resources,'licenses',name));

@@ -228,7 +228,7 @@ Windows 验收覆盖示例、4K 烘焙、贴图和工程 ZIP 回导、建模后�
 
 ### 绘制原生计算
 
-在仓库根目录运行 `node workbench/console/scripts/build-paint-kernel.mjs` 可以更新原生库，构建后重启源码工作台。首次构建由 Cargo 按 `Cargo.lock` 下载固定版本的依赖，可用 `ARACHNE_RUSTC` 指定编译器。Mac 和 Windows 桌面构建会把原生库放进安装包，使用者无需安装 Rust。跨平台打包 Windows 时，需要用 `ARACHNE_WINDOWS_PAINT_KERNEL` 指定在 Windows x64 构建的 DLL。
+在仓库根目录运行 `node workbench/console/scripts/build-paint-kernel.mjs` 可以更新原生库和贴图工具，构建后重启源码工作台。首次构建由 Cargo 按 `Cargo.lock` 下载固定版本的依赖，可用 `ARACHNE_RUSTC` 指定编译器。Mac 和 Windows 桌面构建会把这两个组件放进安装包，使用者无需安装 Rust。跨平台打包 Windows 时，用 `ARACHNE_WINDOWS_PAINT_KERNEL` 指定 Windows x64 构建的 DLL，并将同次构建产生的 `arachne-paint-tools.exe` 放在 DLL 旁。
 
 性能复测可在 `workbench/console` 下运行 `PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -B tests/bench-image-kernel.py stack measure`，或把场景换成 `full`、`brush`、`selection`。先在未构建原生库的源码目录测 NumPy，再给构建脚本传入临时输出目录，用 `ARACHNE_PAINT_KERNEL` 指向该库复测同一场景。笔刷专项使用 `PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -B tests/bench-brush-coverage.py` 测覆盖率、4K 合成和峰值内存，再运行 `node tests/image-brush-kernel-integration.mjs` 用同一份稿测浏览器绘制和历史恢复。
 

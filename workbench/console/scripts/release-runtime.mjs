@@ -10,6 +10,7 @@ import {demoProjectId,nativeDemoProjectId} from '../demo-source.mjs';
 import {APP_VERSION} from '../public/app-version.mjs';
 import {ownerIsRunning,readServiceOwner} from '../service-owner.mjs';
 import {desktopUserRoot} from '../release-paths.mjs';
+import {paintToolsName} from '../paint-tools.mjs';
 
 const consoleRoot=path.resolve(import.meta.dirname,'..'),workspace=path.resolve(consoleRoot,'../..');
 const resources=path.resolve(workspace,'..');
@@ -73,7 +74,8 @@ export async function startRelease({signal}={}){
   const python=path.join(resources,windows?'runtime/python/python.exe':'runtime/python/bin/python3.12');
   const browser=path.join(resources,'runtime/browser',windows?'chrome-headless-shell.exe':'chrome-headless-shell');
   const bundledBlender=path.join(resources,'runtime/blender/blender.exe');
-  if(!await exists(python)||(!windows&&!await exists(browser)))throw Error('内置运行时不完整，请重新解压完整发布包');
+  if(!await exists(python)||(!windows&&!await exists(browser))||!await exists(path.join(consoleRoot,paintToolsName())))
+    throw Error('内置运行时不完整，请重新解压完整发布包');
   const kernel=path.join(consoleRoot,windows?'arachne_paint.dll':'libarachne_paint.dylib');
   const env={...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1',ARACHNE_PATH_ALIASES:aliasesFile,
     ARACHNE_PYTHON:python,ARACHNE_PAINT_KERNEL:kernel,ARACHNE_BUILD_ID:build.buildId,PYTHONNOUSERSITE:'1',PYTHONDONTWRITEBYTECODE:'1'};

@@ -8,6 +8,10 @@ publish = false
 path = "lib.rs"
 crate-type = ["cdylib"]
 
+[[bin]]
+name = "arachne-paint-tools"
+path = "main.rs"
+
 [dependencies]
 png = { version = "=0.18.1", features = ["zlib-rs"] }
 serde = { version = "=1.0.229", features = ["derive"] }
