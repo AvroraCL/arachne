@@ -22,7 +22,7 @@ from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_
                           edge_color_kernel, flat_rectangle_kernel,
                           guided_edge_kernel, image_warp_tiles_kernel, inverse_grid_kernel, rgba_decoding_kernel,
                           selection_morphology_kernel, sparse_mask_kernels, spatial_composite_kernel,
-                          srgb_encoding_kernel, translated_rect_mask_kernel)
+                          srgb_encoding_kernel, translated_rect_mask_kernel, warped_mask_mapping_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from image_raster_tools import flood_layer, clone_layer, connected_area, healing_inputs
 
@@ -325,16 +325,27 @@ def image_mask(layer, surface):
         return None
     strokes = layer.get('maskStrokes', [])
     current=tuple(layer.get('maskTransform',IDENTITY_MASK))
-    steps=[(step['space'],step['placement'],warp_map(step['to'],True),warp_map(step['from'],False))
-           for step in layer.get('maskWarpSteps',[])]
+    steps=layer.get('maskWarpSteps',[])
+    bind=warped_mask_mapping_kernel() if steps else None
+    if bind is not None:
+        size=surface.uv_shape[0]
+        raster,left,bottom=surface.uv_window if surface.window else (size,0,0)
+        parameters=[(step['space'],step['placement'],packed_warp(step['to'],True),packed_warp(step['from'],False))
+                    for step in steps]
+        project=bind((size,raster,left,bottom),current,parameters)
+    else:
+        maps=[(step['space'],step['placement'],warp_map(step['to'],True),warp_map(step['from'],False))
+              for step in steps]
     def space_of(edit):
         return tuple(edit.get('maskSpace',IDENTITY_MASK)),edit.get('maskWarpIndex',0)
     def mapping(ids,authored):
         space,index=authored
         if not len(ids) or index==len(steps) and current==space:
             return None
+        if bind is not None:
+            return project(ids,space,index)
         u,v=to_space(*surface._texel_uv(ids),current)
-        for frame,placement,inverse,forward in reversed(steps[index:]):
+        for frame,placement,inverse,forward in reversed(maps[index:]):
             x,y=to_space(*from_space(u,v,frame),placement)
             x,y,inside=inverse(x,y)
             inside &= (x>=-1e-9)&(x<=1+1e-9)&(y>=-1e-9)&(y<=1+1e-9)
@@ -487,6 +498,21 @@ def planar_warp_parameters(warp,inverse):
     return triangles
 
 
+def packed_warp(warp,inverse):
+    if warp is None:
+        return (),(0,0)
+    if warp['mode']=='smooth':
+        grid=smooth_warp_parameters(warp)
+        if grid is None:
+            return (),(0,0)
+        u,v,cells=grid
+        return np.concatenate((u,v,cells.ravel())),(len(u),len(v))
+    parameters=planar_warp_parameters(warp,inverse)
+    if warp['mode']=='mesh':
+        parameters=np.concatenate([part.ravel() for triangle in parameters for part in triangle])
+    return parameters,(0,0)
+
+
 def warp_map(warp,inverse):
     """Map between normalized source coordinates and the deformed layer."""
     if warp is None:
@@ -575,18 +601,7 @@ def warped_image_tiles(surface, layer, raw):
         transform,(row0,row1,col0,col1) = warp_frame(surface,layer,width,height)
         size = surface.uv_shape[0]
         raster,left,bottom = surface.uv_window if surface.window else (size,0,0)
-        knots = (0,0)
-        if warp['mode']=='smooth':
-            grid = smooth_warp_parameters(warp)
-            parameters = ()
-            if grid is not None:
-                u,v,cells = grid
-                knots = (len(u),len(v))
-                parameters = np.concatenate((u,v,cells.ravel()))
-        else:
-            parameters = planar_warp_parameters(warp,True)
-            if warp['mode']=='mesh':
-                parameters = np.concatenate([part.ravel() for triangle in parameters for part in triangle])
+        parameters,knots = packed_warp(warp,True)
         sample = bind(raw,parameters,(size,raster,left,bottom,*transform),knots)
         budget = 32768 if warp['mode']=='smooth' else 131072
         step = max(1,budget//max(1,col1-col0))

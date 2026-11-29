@@ -22,6 +22,9 @@ fn interval(knots: &[f64], value: f64, current: usize) -> usize {
 }
 
 impl Grid<'_> {
+    // Inline the cell polynomial in both callers so the forward map can
+    // omit derivatives and the inverse solver can keep them in registers.
+    #[inline(always)]
     fn evaluate(&self, u: f64, v: f64, cached: &mut (usize,usize)) -> ([f64; 2], [f64; 2], [f64; 2]) {
         let i = interval(self.u, u, cached.0);
         let j = interval(self.v, v, cached.1);

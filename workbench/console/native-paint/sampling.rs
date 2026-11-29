@@ -91,6 +91,59 @@ struct WarpTriangle {
     edge_v: [f64; 2],
 }
 
+enum WarpMap<'a> {
+    Identity,
+    Quad(&'a [f64; 9]),
+    Mesh(&'a [WarpTriangle]),
+    Smooth(Grid<'a>),
+}
+
+impl<'a> WarpMap<'a> {
+    fn from_packed(parameters: &'a [f64], nu: usize, nv: usize) -> Self {
+        if nu != 0 {
+            let (u, rest) = parameters.split_at(nu);
+            let (v, coefficients) = rest.split_at(nv);
+            // Cell is a row-major array of 32 doubles.
+            let cells = unsafe {
+                from_raw_parts(coefficients.as_ptr().cast::<Cell>(), coefficients.len() / 32)
+            };
+            Self::Smooth(Grid { u, v, cells })
+        } else if parameters.is_empty() {
+            Self::Identity
+        } else if let Ok(matrix) = parameters.try_into() {
+            Self::Quad(matrix)
+        } else {
+            // WarpTriangle is a repr(C) record of 12 doubles.
+            Self::Mesh(unsafe {
+                from_raw_parts(parameters.as_ptr().cast::<WarpTriangle>(), parameters.len() / 12)
+            })
+        }
+    }
+
+    fn project(
+        &self, x: f64, y: f64, inverse: bool, cached: &mut (usize, usize),
+    ) -> Option<(f64, f64)> {
+        match self {
+            Self::Identity => Some((x, y)),
+            Self::Quad(matrix) => project_quad(matrix, x, y),
+            Self::Mesh(triangles) => project_mesh(triangles, x, y),
+            Self::Smooth(grid) if inverse => project_smooth_inverse(grid, x, y, cached),
+            Self::Smooth(grid) => {
+                let ([u, v], _, _) = grid.evaluate(x, y, cached);
+                Some((u, v))
+            }
+        }
+    }
+}
+
+#[inline]
+fn project_smooth_inverse(
+    grid: &Grid<'_>, x: f64, y: f64, cached: &mut (usize, usize),
+) -> Option<(f64, f64)> {
+    let (u, v, valid) = grid.inverse(x, y, cached);
+    (valid != 0).then_some((u, v))
+}
+
 fn project_mesh(triangles: &[WarpTriangle], u: f64, v: f64) -> Option<(f64, f64)> {
     for triangle in triangles {
         let x = u - triangle.origin[0];
@@ -111,7 +164,7 @@ fn project_mesh(triangles: &[WarpTriangle], u: f64, v: f64) -> Option<(f64, f64)
 
 fn project_quad(matrix: &[f64; 9], u: f64, v: f64) -> Option<(f64, f64)> {
     let denominator = matrix[6] * u + matrix[7] * v + matrix[8];
-    if denominator.abs() <= 1e-10 {
+    if !(denominator.abs() > 1e-10) {
         return None;
     }
     Some((
@@ -192,34 +245,120 @@ pub unsafe extern "C" fn arachne_sample_image_warp_v1(
         )
     };
     let sample = |u, v| bilinear_pixel(image, width, height, u, v);
-    if nu != 0 {
-        let grid = unsafe {
-            Grid {
-                u: from_raw_parts(parameters, nu),
-                v: from_raw_parts(parameters.add(nu), nv),
-                cells: from_raw_parts(parameters.add(nu + nv).cast::<Cell>(), (nu - 1) * (nv - 1)),
+    let parameters = unsafe { from_raw_parts(parameters, parameter_count) };
+    let rows = row0..row1;
+    let columns = col0..col1;
+    match WarpMap::from_packed(parameters, nu, nv) {
+        WarpMap::Smooth(grid) => {
+            let mut cached = (0, 0);
+            let project = |x, y| project_smooth_inverse(&grid, x, y, &mut cached);
+            warp_sample_tile(frame, rows, columns, project, sample, ids, output)
+        }
+        WarpMap::Identity =>
+            warp_sample_tile(frame, rows, columns, |u, v| Some((u, v)), sample, ids, output),
+        WarpMap::Quad(matrix) => warp_sample_tile(
+            frame, rows, columns, |u, v| project_quad(matrix, u, v), sample, ids, output,
+        ),
+        WarpMap::Mesh(triangles) => warp_sample_tile(
+            frame, rows, columns, |u, v| project_mesh(triangles, u, v), sample, ids, output,
+        ),
+    }
+}
+
+type Space = [f64; 6];
+
+fn to_space(u: f64, v: f64, [a, b, d, e, x, y]: Space) -> (f64, f64) {
+    let determinant = a * e - b * d;
+    (
+        (e * (u - x) - d * (v - y)) / determinant,
+        (-b * (u - x) + a * (v - y)) / determinant,
+    )
+}
+
+fn from_space(u: f64, v: f64, [a, b, d, e, x, y]: Space) -> (f64, f64) {
+    (a * u + d * v + x, b * u + e * v + y)
+}
+
+#[repr(C)]
+struct WarpParameters {
+    data: *const f64,
+    count: usize,
+    nu: usize,
+    nv: usize,
+}
+
+impl WarpParameters {
+    unsafe fn borrow(&self) -> WarpMap<'_> {
+        WarpMap::from_packed(unsafe { from_raw_parts(self.data, self.count) }, self.nu, self.nv)
+    }
+}
+
+#[repr(C)]
+pub struct MaskWarpStep {
+    frame: Space,
+    placement: Space,
+    inverse: WarpParameters,
+    forward: WarpParameters,
+}
+
+/// Map a tile to the canvas coordinates in which its mask edit was authored.
+///
+/// # Safety
+/// Grid has positive side and raster sizes, IDs and disjoint outputs have
+/// count slots, current and authored each have six doubles. Steps contain
+/// finite invertible spaces and packed warp parameters as in image sampling.
+/// All buffers remain live for the call.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_map_warped_mask_v1(
+    grid: *const [usize; 4],
+    ids: *const isize,
+    count: usize,
+    current: *const Space,
+    authored: *const Space,
+    steps: *const MaskWarpStep,
+    step_count: usize,
+    output_u: *mut f64,
+    output_v: *mut f64,
+) {
+    let ([size, raster, left, bottom], current, authored, ids, steps, us, vs) = unsafe {
+        (
+            *grid,
+            *current,
+            *authored,
+            from_raw_parts(ids, count),
+            from_raw_parts(steps, step_count),
+            from_raw_parts_mut(output_u, count),
+            from_raw_parts_mut(output_v, count),
+        )
+    };
+    let mut maps: Vec<_> = steps
+        .iter()
+        .rev()
+        .map(|step| unsafe {
+            (step, step.inverse.borrow(), step.forward.borrow(), (0, 0), (0, 0))
+        })
+        .collect();
+    let size = size as isize;
+    let raster = raster as f64;
+    for (i, id) in ids.iter().enumerate() {
+        let u = ((id.rem_euclid(size) + left as isize) as f64 + 0.5) / raster;
+        let v = 1.0 - ((id.div_euclid(size) + bottom as isize) as f64 + 0.5) / raster;
+        let (mut u, mut v) = to_space(u, v, current);
+        for (step, inverse, forward, inverse_cell, forward_cell) in &mut maps {
+            let (x, y) = from_space(u, v, step.frame);
+            let (x, y) = to_space(x, y, step.placement);
+            let Some((x, y)) = inverse.project(x, y, true, inverse_cell) else {
+                continue;
+            };
+            if !(-1e-9..=1.0 + 1e-9).contains(&x) || !(-1e-9..=1.0 + 1e-9).contains(&y) {
+                continue;
             }
-        };
-        let mut cached = (0, 0);
-        let project = |x, y| {
-            let (u, v, valid) = grid.inverse(x, y, &mut cached);
-            (valid != 0).then_some((u, v))
-        };
-        warp_sample_tile(frame, row0..row1, col0..col1, project, sample, ids, output)
-    } else if parameter_count == 0 {
-        warp_sample_tile(frame, row0..row1, col0..col1, |u, v| Some((u, v)), sample, ids, output)
-    } else if parameter_count == 9 {
-        let matrix = unsafe { &*parameters.cast::<[f64; 9]>() };
-        warp_sample_tile(
-            frame, row0..row1, col0..col1, |u, v| project_quad(matrix, u, v), sample, ids, output,
-        )
-    } else {
-        let triangles = unsafe {
-            from_raw_parts(parameters.cast::<WarpTriangle>(), parameter_count / 12)
-        };
-        warp_sample_tile(
-            frame, row0..row1, col0..col1, |u, v| project_mesh(triangles, u, v), sample, ids, output,
-        )
+            if let Some((x, y)) = forward.project(x, y, false, forward_cell) {
+                let (x, y) = from_space(x, y, step.placement);
+                (u, v) = to_space(x, y, step.frame);
+            }
+        }
+        (us[i], vs[i]) = from_space(u, v, authored);
     }
 }
 

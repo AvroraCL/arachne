@@ -746,9 +746,10 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image,ImageDraw
 from image_documents import composite_document,smooth_warp_map
-from paint_kernel import image_warp_tiles_kernel,inverse_grid_kernel
+from paint_kernel import image_warp_tiles_kernel,inverse_grid_kernel,warped_mask_mapping_kernel
 
-if inverse_grid_kernel() is None or image_warp_tiles_kernel() is None:
+if any(kernel() is None for kernel in
+       (inverse_grid_kernel,image_warp_tiles_kernel,warped_mask_mapping_kernel)):
     print('unbuilt')
     raise SystemExit(0)
 knots=[0.,.167,.333,.666,1.]
@@ -781,8 +782,9 @@ with TemporaryDirectory() as tmp:
             'placement':[sx,0,0,sy,.5-sx/2,.5-sy/2]}])
     doc=dict(colorSpace='srgb',layers=[layer])
     assets={'logo':str(filename)}
-    with patch('image_documents.inverse_grid_kernel',return_value=None),\
-         patch('image_documents.image_warp_tiles_kernel',return_value=None):
+    with (patch('image_documents.inverse_grid_kernel',return_value=None),
+          patch('image_documents.image_warp_tiles_kernel',return_value=None),
+          patch('image_documents.warped_mask_mapping_kernel',return_value=None)):
         expected=composite_document(doc,assets,4096)
     actual=composite_document(doc,assets,4096)
     assert actual.tobytes()==expected.tobytes(), 'native warp changed linked-mask output'
@@ -795,6 +797,26 @@ with TemporaryDirectory() as tmp:
             expected=composite_document(doc,assets,544,window=window)
         actual=composite_document(doc,assets,544,window=window)
         assert actual[:,:,3].min()<actual[:,:,3].max()
+        np.testing.assert_array_equal(actual,expected)
+
+    perspective=dict(mode='perspective',points=[[.04,.06],[.92,.015],[.96,.92],[.01,.97]])
+    mesh=dict(mode='mesh',points=[[.04,.06],[.48,-.03],[.92,.015],[-.02,.52],[.49,.56],
+                                 [1,.52],[.01,.97],[.53,1.04],[.96,.92]])
+    layer.update(warp=mesh,maskFeather=6.75,maskDensity=.8,
+                 maskTransform=[1.03,.06,-.02,.995,.01,-.009])
+    frame=[.99,-.019,.01,1,.014,-.01]
+    placement=[sx,.01,-.015,sy,.5-sx/2,.5-sy/2]
+    layer['maskWarpSteps']=[{'from':before,'to':after,'space':frame,'placement':placement}
+                            for before,after in zip((None,perspective,grid),(perspective,grid,mesh))]
+    layer['maskStrokes']=[mask,dict(mask,maskWarpIndex=2,rect=[.54,.49,.58,.58]),
+                          dict(mask,maskSpace=frame,maskWarpIndex=3,rect=[.45,.52,.49,.6])]
+    layer['maskGradient']=dict(kind='linear',start=[.45,.5],end=[.58,.55],
+                               colors=['#000000','#ffffff'],alpha=[.61,.85],maskWarpIndex=1)
+    for size,window in ((768,None),(544,(1780,1920,544))):
+        with patch('image_documents.warped_mask_mapping_kernel',return_value=None):
+            expected=composite_document(doc,assets,size,window=window)
+        actual=composite_document(doc,assets,size,window=window)
+        assert np.count_nonzero(actual[:,:,3])>1000
         np.testing.assert_array_equal(actual,expected)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8',env:{...process.env,OPENBLAS_NUM_THREADS:'1'}});

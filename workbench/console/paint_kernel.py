@@ -2250,6 +2250,20 @@ def bilinear_sampling_kernel():
     return bind
 
 
+def packed_warp_array(parameters,knots):
+    import numpy as np
+
+    parameters = np.require(parameters,np.float64,('C','A')).ravel()
+    nu,nv = knots
+    if nu or nv:
+        valid = min(nu,nv)>=2 and parameters.size==nu+nv+32*(nu-1)*(nv-1)
+    else:
+        valid = parameters.size==9 or parameters.size%12==0
+    if not valid:
+        raise ValueError('图层变形系数尺寸无效')
+    return parameters
+
+
 @lru_cache(maxsize=1)
 def image_warp_tiles_kernel():
     from ctypes import POINTER, Structure, byref, c_double, c_size_t
@@ -2274,14 +2288,8 @@ def image_warp_tiles_kernel():
     def bind(raw,parameters,frame,knots=(0,0)):
         height,width,_ = raw.shape
         raw = np.require(raw,np.float32,('C','A'))
-        parameters = np.require(parameters,np.float64,('C','A')).ravel()
+        parameters = packed_warp_array(parameters,knots)
         nu,nv = knots
-        if nu or nv:
-            valid = min(nu,nv)>=2 and parameters.size==nu+nv+32*(nu-1)*(nv-1)
-        else:
-            valid = parameters.size==9 or parameters.size%12==0
-        if not valid:
-            raise ValueError('图层变形系数尺寸无效')
         frame = Frame(*frame)
 
         def sample(row0,row1,col0,col1):
@@ -2293,6 +2301,57 @@ def image_warp_tiles_kernel():
             return indices[:used],output[:used]
 
         return sample
+
+    return bind
+
+
+@lru_cache(maxsize=1)
+def warped_mask_mapping_kernel():
+    from ctypes import POINTER, Structure, byref, c_double, c_size_t, c_void_p, sizeof
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_map_warped_mask_v1',None)
+    if solve is None:
+        return None
+
+    grid_type = c_size_t*4
+    space_type = c_double*6
+
+    class Parameters(Structure):
+        _fields_ = [('data',POINTER(c_double)),('count',c_size_t),('nu',c_size_t),('nv',c_size_t)]
+
+    class Step(Structure):
+        _fields_ = [('frame',space_type),('placement',space_type),
+                    ('inverse',Parameters),('forward',Parameters)]
+
+    indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    coords = np.ctypeslib.ndpointer(dtype=np.float64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [grid_type,indices,c_size_t,space_type,space_type,c_void_p,c_size_t,coords,coords]
+    solve.restype = None
+
+    def bind(grid,current,steps):
+        grid = grid_type(*grid)
+        current = space_type(*current)
+        # The descriptors borrow these arrays for the lifetime of project().
+        buffers = []
+        def descriptor(parameters,knots):
+            array = packed_warp_array(parameters,knots)
+            buffers.append(array)
+            return Parameters(array.ctypes.data_as(POINTER(c_double)),array.size,*knots)
+        native = (Step*len(steps))(*(Step(space_type(*frame),space_type(*placement),
+                                         descriptor(*inverse),descriptor(*forward))
+                                     for frame,placement,inverse,forward in steps))
+
+        def project(ids,space,start):
+            count = len(buffers)//2
+            if not 0<=start<=count:
+                raise ValueError('蒙版变形起点无效')
+            ids = np.require(ids,np.intp,('C','A'))
+            u,v = np.empty(len(ids),dtype=np.float64),np.empty(len(ids),dtype=np.float64)
+            solve(grid,ids,len(ids),current,space_type(*space),byref(native,start*sizeof(Step)),count-start,u,v)
+            return u,v
+
+        return project
 
     return bind
 
@@ -2920,7 +2979,7 @@ def require_native_paint():
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
-        bilinear_sampling_kernel, image_warp_tiles_kernel, clone_sampling_kernel,
+        bilinear_sampling_kernel, image_warp_tiles_kernel, warped_mask_mapping_kernel, clone_sampling_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
         material_texture_kernel,
         material_graph_texture_kernel,
