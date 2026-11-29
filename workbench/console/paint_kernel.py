@@ -1807,6 +1807,44 @@ def normal_atlas_kernel():
 
 
 @lru_cache(maxsize=1)
+def mesh_atlases_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_float, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_bake_mesh_atlases_v1', None)
+    if solve is None:
+        return None
+
+    class Atlas(Structure):
+        _fields_ = [('width', c_size_t), ('height', c_size_t), ('ids', c_void_p), ('count', c_size_t),
+                    ('owners', c_void_p), ('points', c_void_p), ('color', c_void_p), ('curvature', c_void_p)]
+
+    solve.argtypes = [POINTER(Atlas), c_void_p, c_void_p, c_void_p, c_size_t, c_float]
+    solve.restype = c_bool
+
+    def bake(surface, angles, palette, crease_width):
+        height, width = surface.uv_shape
+        triangles = np.require(surface.target_triangles, np.float32, ('C', 'A'))
+        angles = np.require(angles, np.float32, ('C', 'A'))
+        palette = np.require(palette, np.uint8, ('C', 'A'))
+        ids = np.require(surface.ids, np.int32, ('C', 'A'))
+        owners = np.require(surface.owner, np.int32, ('C', 'A'))
+        points = np.require(surface.xyz, np.float32, ('C', 'A'))
+        count = len(triangles)
+        if (triangles.shape != (count, 3, 3) or angles.shape != (count, 3) or palette.shape != (count, 3)
+                or ids.ndim != 1 or owners.shape != (height*width,) or points.shape != (height*width, 3)):
+            raise ValueError('网格烘焙缓存的像素与三角面尺寸不一致')
+        colors = np.empty((height, width, 4), np.uint8)
+        curvature = np.empty((height, width), np.uint8)
+        atlas = Atlas(width, height, ids.ctypes.data, len(ids), owners.ctypes.data, points.ctypes.data,
+                      colors.ctypes.data, curvature.ctypes.data)
+        if not solve(byref(atlas), triangles.ctypes.data, angles.ctypes.data, palette.ctypes.data, count, crease_width):
+            raise ValueError('网格烘焙缓存的像素与三角面索引不一致')
+        return colors, curvature
+    return bake
+
+
+@lru_cache(maxsize=1)
 def ambient_occlusion_kernel():
     from ctypes import POINTER, Structure, byref, c_bool, c_size_t, c_void_p
     import numpy as np
@@ -3800,7 +3838,7 @@ def require_native_paint():
         material_texel_uvs_kernel, material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel,
         material_uv_mapping_kernel,
         material_surface_kernel, projector_visibility_kernel, projector_sample_kernels, normal_atlas_kernel,
-        ambient_occlusion_kernel,
+        ambient_occlusion_kernel, mesh_atlases_kernel,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,

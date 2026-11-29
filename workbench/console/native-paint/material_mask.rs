@@ -429,6 +429,17 @@ pub unsafe extern "C" fn arachne_material_crease_angles_v1(
     true
 }
 
+fn edge_falloff(point: [f32; 3], triangle: &Triangle, side: usize, width: f32, softness: f32) -> f32 {
+    let start = triangle[side];
+    let end = triangle[(side + 1) % 3];
+    let edge = std::array::from_fn(|axis| end[axis] - start[axis]);
+    let delta = std::array::from_fn(|axis| point[axis] - start[axis]);
+    let along = (dot(delta, edge) / dot(edge, edge).max(1e-30)).clamp(0.0, 1.0);
+    let offset = std::array::from_fn(|axis| delta[axis] - along * edge[axis]);
+    let distance = dot(offset, offset).sqrt();
+    smooth((1.0 - distance / width) / softness)
+}
+
 fn edge_coverage(
     point: [f32; 3], triangle: &[[f32; 3]; 3], angles: &[f32; 3],
     direction: u8, minimum: f32, width: f32, softness: f32, weight_angle: bool,
@@ -443,14 +454,7 @@ fn edge_coverage(
         if !(angle >= minimum) {
             continue;
         }
-        let start = triangle[side];
-        let end = triangle[(side + 1) % 3];
-        let edge = std::array::from_fn(|axis| end[axis] - start[axis]);
-        let delta = std::array::from_fn(|axis| point[axis] - start[axis]);
-        let along = (dot(delta, edge) / dot(edge, edge).max(1e-30)).clamp(0.0, 1.0);
-        let offset = std::array::from_fn(|axis| delta[axis] - along * edge[axis]);
-        let distance = dot(offset, offset).sqrt();
-        let mut value = smooth((1.0 - distance / width) / softness);
+        let mut value = edge_falloff(point, triangle, side, width, softness);
         if weight_angle {
             value *= (angle / 90.0).min(1.0);
         }
@@ -492,4 +496,94 @@ pub unsafe extern "C" fn arachne_material_edge_wear_v1(
         destination.write(edge_coverage(point, triangle, angles, direction, minimum, width, softness, weight_angle));
     }
     true
+}
+
+fn curvature(point: [f32; 3], triangle: &Triangle, angles: &[f32; 3], width: f32) -> u8 {
+    let mut coverage = [0.0_f32; 2];
+    // Each eligible crease belongs to exactly one sign. Measure the distance
+    // once and keep the largest contribution of each sign.
+    for (side, &signed) in angles.iter().enumerate() {
+        let angle = signed.abs();
+        if angle >= 1.0 {
+            let value = edge_falloff(point, triangle, side, width, 1.0) * (angle / 90.0).min(1.0);
+            if value.is_nan() {
+                return 0;
+            }
+            let channel = &mut coverage[usize::from(signed < 0.0)];
+            *channel = channel.max(value);
+        }
+    }
+    let [convex, concave] = coverage;
+    (128.0 + 127.0 * convex - 128.0 * concave).round_ties_even() as u8
+}
+
+#[repr(C)]
+pub struct MeshMapAtlas {
+    width: usize,
+    height: usize,
+    ids: *const i32,
+    count: usize,
+    owners: *const i32,
+    points: *const [f32; 3],
+    color: *mut MaybeUninit<[u8; 4]>,
+    curvature: *mut MaybeUninit<u8>,
+}
+
+/// Write the face IDs and signed curvature in PNG row order.
+/// # Safety
+/// IDs holds count entries. All other atlas arrays have width * height
+/// entries. The outputs are writable and disjoint; all inputs are aligned
+/// and initialized. Triangles, angles, and palette each have face_count
+/// entries. The crease width is positive.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_bake_mesh_atlases_v1(
+    atlas: &MeshMapAtlas,
+    triangles: *const Triangle,
+    angles: *const [f32; 3],
+    palette: *const [u8; 3],
+    face_count: usize,
+    crease_width: f32,
+) -> bool {
+    let len = atlas.width * atlas.height;
+    let (ids, owners, points, triangles, angles, palette, colors, result) = unsafe {
+        (
+            from_raw_parts(atlas.ids, atlas.count),
+            from_raw_parts(atlas.owners, len),
+            from_raw_parts(atlas.points, len),
+            from_raw_parts(triangles, face_count),
+            from_raw_parts(angles, face_count),
+            from_raw_parts(palette, face_count),
+            from_raw_parts_mut(atlas.color, len),
+            from_raw_parts_mut(atlas.curvature, len),
+        )
+    };
+    colors.fill(MaybeUninit::new([0; 4]));
+    result.fill(MaybeUninit::new(128));
+    for &id in ids {
+        let index = id as usize;
+        let Some(&face) = owners.get(index) else { return false };
+        let face = face as usize;
+        let Some(triangle) = triangles.get(face) else { return false };
+        let row = atlas.height - 1 - index / atlas.width;
+        let offset = row * atlas.width + index % atlas.width;
+        let [r, g, b] = palette[face];
+        colors[offset].write([r, g, b, 255]);
+        result[offset].write(curvature(points[index], triangle, &angles[face], crease_width));
+    }
+    true
+}
+
+#[cfg(test)]
+mod mesh_atlas_tests {
+    use super::*;
+
+    #[test]
+    fn signed_curvature_combines_convex_and_concave_sides() {
+        let triangle = [[0., 0., 0.], [1., 0., 0.], [1., 1., 0.]];
+        let corner = triangle[1];
+        assert_eq!(curvature(corner, &triangle, &[90., -45., 0.], 0.01), 191);
+        assert_eq!(curvature(corner, &triangle, &[45., 0., 0.], 0.01), 192);
+        assert_eq!(curvature(corner, &triangle, &[0., -90., 0.], 0.01), 0);
+        assert_eq!(curvature([0.75, 0.25, 0.], &triangle, &[90., -90., 0.], 0.01), 128);
+    }
 }

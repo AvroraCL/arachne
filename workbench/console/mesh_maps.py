@@ -8,8 +8,8 @@ import numpy as np
 from PIL import Image
 
 from model_glb import Model
-from paint_mask_generators import edge_wear
-from paint_kernel import ambient_occlusion_kernel
+from paint_mask_generators import crease_angles, extent
+from paint_kernel import ambient_occlusion_kernel, mesh_atlases_kernel
 from paint_worker import geometry
 from native_worker_lock import watch_parent
 
@@ -65,26 +65,23 @@ def face_colors(surface, source, mode):
     return palette
 
 
+def mesh_atlases(surface, source, mode):
+    bake = mesh_atlases_kernel()
+    if bake is None:
+        raise ValueError('网格贴图烘焙需要新版 Rust 内核，请重新构建原生库或更新桌面版')
+    return bake(surface, crease_angles(surface), face_colors(surface, source, mode), .01 * extent(surface))
+
+
 def bake(source, resolution, mode, dest):
-    surface, _, _, _, _, shape = geometry(source['cacheRun'], source['bundle'], source['material'],
-                                            'mesh-bake', 4096//resolution, surface_only=True)
-    ids = surface.ids
-    if not len(ids):
+    surface, *_ = geometry(source['cacheRun'], source['bundle'], source['material'],
+                           'mesh-bake', 4096//resolution, surface_only=True)
+    if not len(surface.ids):
         raise ValueError('当前分辨率没有可烘焙的有效 UV 像素')
-    palette = face_colors(surface, source, mode)
-    id_map = np.zeros((resolution**2,4), np.uint8)
-    id_map[ids,:3] = palette[surface.owner[ids]]
-    id_map[ids,3] = 255
-    Image.fromarray(id_map.reshape((*shape,4))[::-1]).save(dest/'id.png')
+    id_map, curvature = mesh_atlases(surface, source, mode)
+    Image.fromarray(id_map).save(dest/'id.png')
+    Image.fromarray(curvature).save(dest/'curvature.png')
+    del id_map, curvature
     Image.fromarray(ambient_occlusion(surface)).save(dest/'ao.png')
-    curvature = np.full(resolution**2,128,np.uint8)
-    for start in range(0,len(ids),65536):
-        chunk = ids[start:start+65536]
-        params = dict(angle=1, width=1, softness=1)
-        convex = edge_wear(surface,chunk,{**params,'edge':'convex'}, weight_angle=True)
-        concave = edge_wear(surface,chunk,{**params,'edge':'concave'}, weight_angle=True)
-        curvature[chunk] = np.rint(128+127*convex-128*concave).astype(np.uint8)
-    Image.fromarray(curvature.reshape(shape)[::-1]).save(dest/'curvature.png')
 
 
 def extract_mask(source, mode, color):
