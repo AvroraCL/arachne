@@ -157,6 +157,7 @@ mod morphology;
 mod paint_channel;
 mod paint_replay;
 mod paint_sample;
+mod path_selection;
 mod pixel_index;
 mod projector;
 mod sampling;

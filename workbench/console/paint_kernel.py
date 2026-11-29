@@ -2349,6 +2349,30 @@ def byte_mask_blur_kernel():
 
 
 @lru_cache(maxsize=1)
+def path_selection_kernel():
+    from ctypes import c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_path_selection_v1',None)
+    if solve is None:
+        return None
+    points = np.ctypeslib.ndpointer(dtype=np.float64,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    mask = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [points,c_size_t,c_size_t,mask]
+    solve.restype = None
+
+    def raster(vertices,side):
+        vertices = np.require(vertices,np.float64,('C','A'))
+        if vertices.ndim!=2 or vertices.shape[1]!=2 or len(vertices)<2:
+            raise ValueError('路径至少需要两个有效顶点')
+        result = np.zeros((side,side),dtype=np.uint8)
+        solve(vertices,len(vertices),side,result)
+        return result
+
+    return raster
+
+
+@lru_cache(maxsize=1)
 def selection_mask_kernels():
     from ctypes import c_float, c_size_t, c_uint8, c_void_p, create_string_buffer
     import numpy as np
@@ -3223,6 +3247,7 @@ def require_native_paint():
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
         bilinear_sampling_kernel, image_warp_tiles_kernel, warped_mask_mapping_kernel, image_gradient_kernels,
         styled_image_tiles_kernel, style_mask_planes_kernel, byte_mask_blur_kernel, selection_mask_kernels,
+        path_selection_kernel,
         clone_sampling_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
         material_texture_kernel,

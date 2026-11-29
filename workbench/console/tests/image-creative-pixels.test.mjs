@@ -2493,6 +2493,38 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native pen path rasterization matches existing coverage across corners and strip boundaries',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from image_documents import path_selection
+from paint_kernel import path_selection_kernel
+
+if path_selection_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+for side in (129,513,4096):
+    strip=128/side
+    points=[
+        [[0,0],[1,0],[1,1],[0,1]],
+        [[.17,.88],[.9,.77]],
+        [[-.12,.11],[.5,.45],[1.15,.22],[.71,.82],[.28,.86],[.71,.15]],
+        [[.19,.3],[.19,.3],[.65,.3],[.91,.3],[.41,.8],[.28,.77],[.19,.3]],
+        [[.5,.31/side],[.68,strip-.23/side],[.85,strip+.37/side],
+         [.72,2*strip+.41/side],[.29,2*strip-.31/side],[.05,strip+.29/side]]
+    ]
+    for vertices in points:
+        for feather in (0,7.25):
+            with patch('image_documents.path_selection_kernel',return_value=None):
+                expected=path_selection(vertices,side,feather)
+            np.testing.assert_array_equal(path_selection(vertices,side,feather),expected)
+    assert np.any((expected>0)&(expected<255))
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel for pen path parity');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native nine-point and perspective tiles match reference pixels across deformed and clipped edges',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch

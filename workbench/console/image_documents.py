@@ -21,7 +21,8 @@ from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_
                           color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel, document_encoding_kernel,
                           edge_color_kernel, flat_rectangle_kernel,
                           guided_edge_kernel, image_gradient_kernels, image_warp_tiles_kernel, inverse_grid_kernel, rgba_decoding_kernel,
-                          selection_mask_kernels, selection_morphology_kernel, sparse_mask_kernels, spatial_composite_kernel,
+                          path_selection_kernel, selection_mask_kernels, selection_morphology_kernel,
+                          sparse_mask_kernels, spatial_composite_kernel,
                           srgb_encoding_kernel, style_mask_planes_kernel, styled_image_tiles_kernel,
                           translated_rect_mask_kernel, warped_mask_mapping_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
@@ -1850,6 +1851,9 @@ def feather_selection_pixels(pixels,radius):
 
 
 def path_selection(vertices, size, feather):
+    if (native := path_selection_kernel()) is not None:
+        result = native(vertices,size)
+        return feather_selection_pixels(result,feather) if feather else result
     # Supersample the curved boundary in strips to keep the 4K mask's edges
     # independent of the editor zoom and bound the temporary allocation.
     scale = 4
