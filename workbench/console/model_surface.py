@@ -12,10 +12,9 @@ from model_glb import Model, checksum, normalize
 from glb_texture_maps import extract_texture_maps
 from native_worker_lock import cache_lock, watch_parent
 from paint_surface import projector_visibility
-from paint_kernel import registration_atlas_kernel, registration_topology_kernels
+from paint_kernel import registration_atlas_kernel, registration_guides_kernel, registration_topology_kernels
 
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'tools'))
-from guide_raster import raster
 from projection_scope import is_protected
 
 
@@ -228,7 +227,8 @@ def build(config, out, model):
     geometry, norm, tex, ids, names, excludes = (v[valid] for v in (points,normals,uv,objects,labels,protected))
     centers = geometry.astype(np.float32).mean(axis=1)
     topology = registration_topology_kernels()
-    if topology is None:
+    raster_guides = registration_guides_kernel()
+    if topology is None or raster_guides is None:
         raise ValueError('原 UV 拓扑重建需要新版 Rust 内核，请重新构建原生库或更新桌面版')
     adjacency, choose_views = topology
     edges,seams = adjacency(geometry,tex,norm,ids,names)
@@ -257,8 +257,8 @@ def build(config, out, model):
         if len(visible):
             inset = geometry[visible]*.7+centers[visible,None,:]*.3
             partial[visible,column] = ~projector_visibility(occluders,((inset-center) @ matrix).reshape(-1,3)).reshape(-1,3).all(axis=1)
-        images,buffers,_ = raster(points,shading,normals,protected,valid,cameras,view,options,512,
-                                  settings.get('guide',{}).get('facing_power',3),settings.get('min_projection_cos',0))
+        images,buffers = raster_guides(points,shading,normals,protected,valid,cameras,view,options,512,
+                                      settings.get('guide',{}).get('facing_power',3),settings.get('min_projection_cos',0))
         folder = guides/name
         folder.mkdir()
         for filename,pixels in images.items():

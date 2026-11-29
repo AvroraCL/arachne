@@ -1807,6 +1807,48 @@ def normal_atlas_kernel():
 
 
 @lru_cache(maxsize=1)
+def registration_guides_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_rasterize_registration_guides_v1', None)
+    if solve is None:
+        return None
+    point = c_double * 3
+
+    class Camera(Structure):
+        _fields_ = [('center', point), ('right', point), ('up', point), ('direction', point), ('location', point),
+                    ('span', c_double), ('power', c_double), ('cutoff', c_double), ('flip_u', c_bool), ('flip_v', c_bool)]
+
+    class Buffers(Structure):
+        _fields_ = [('side', c_size_t), ('images', c_void_p), ('owner', c_void_p), ('depth', c_void_p)]
+
+    solve.argtypes = [c_void_p, c_void_p, c_void_p, c_void_p, c_void_p, c_size_t, POINTER(Camera), POINTER(Buffers)]
+    solve.restype = c_bool
+
+    def raster(points, shading, normals, protected, valid_uv, meta, view, options, res, power, cutoff):
+        count = len(points)
+        if (points.shape != (count, 3, 3) or shading.shape != points.shape or normals.shape != (count, 3)
+                or protected.shape != (count,) or valid_uv.shape != (count,)):
+            raise ValueError('投影导引的三角面、法线与保护区尺寸不一致')
+        points, shading, normals = (np.require(array, np.float64, ('C', 'A')) for array in (points, shading, normals))
+        protected, valid_uv = (np.require(array, np.uint8, ('C', 'A')) for array in (protected, valid_uv))
+        camera = Camera(point(*meta['center']), point(*view['right']), point(*view['up']), point(*view['dir']),
+                        point(*view['cam_loc']), view['span'], power, cutoff,
+                        options.get('flip_u', False), options.get('flip_v', False))
+        images = np.zeros((5, res, res), np.uint8)
+        owner = np.full((res, res), -1, np.int32)
+        depth = np.empty((res, res), np.float32)
+        buffers = Buffers(res, images.ctypes.data, owner.ctypes.data, depth.ctypes.data)
+        if not solve(points.ctypes.data, shading.ctypes.data, normals.ctypes.data, protected.ctypes.data,
+                     valid_uv.ctypes.data, count, byref(camera), byref(buffers)):
+            raise ValueError('投影相机位于模型内部或背面，请将相机移到模型前方')
+        return dict(zip(('silhouette', 'facing', 'protected', 'receiver', 'layout_guide'), images)), dict(owner=owner, depth=depth)
+
+    return raster
+
+
+@lru_cache(maxsize=1)
 def registration_topology_kernels():
     from ctypes import c_bool, c_float, c_size_t, c_void_p
     import numpy as np
@@ -3970,7 +4012,7 @@ def require_native_paint():
         material_uv_mapping_kernel,
         material_surface_kernel, projector_visibility_kernel, projector_sample_kernels, normal_atlas_kernel,
         ambient_occlusion_kernel, mesh_atlases_kernel, mesh_mask_png_kernel,
-        registration_atlas_kernel, registration_topology_kernels,
+        registration_atlas_kernel, registration_topology_kernels, registration_guides_kernel,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
