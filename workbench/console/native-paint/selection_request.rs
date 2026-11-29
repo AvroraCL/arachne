@@ -214,14 +214,11 @@ impl MaskGrid {
                 top: size - y1,
                 bottom: size - y0,
             }
-            .fill_regions(&points, &rings, &regions, &mut bytes);
+            .fill_regions(&points, &rings, &regions, &mut bytes, width, 255);
             for row in 0..height / 2 {
                 let lower = height - row - 1;
                 let (top, bottom) = bytes.split_at_mut(lower * width);
                 top[row * width..(row + 1) * width].swap_with_slice(&mut bottom[..width]);
-            }
-            for value in &mut bytes {
-                *value *= 255;
             }
         } else {
             bytes.fill(255);

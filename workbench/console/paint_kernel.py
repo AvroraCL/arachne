@@ -392,12 +392,7 @@ def uv_brush_samples_kernel():
         if not allow_all and not allowed.flags.c_contiguous:
             allowed = np.ascontiguousarray(allowed)
         mask,window,weighted = selection if selection is not None else (None,None,False)
-        if mask is not None:
-            data = _uv_selection_mask_array(mask,window,weighted)
-            if data is None:
-                return None
-        else:
-            data = None
+        data = _uv_selection_mask_array(mask,window,weighted)
         args = (Frame(atlas_width,atlas_height,left,bottom,width,height),weights.ctypes.data,
                 None if allow_all else allowed.ctypes.data,data.ctypes.data if data is not None else None,
                 Window(*window) if data is not None else no_window,weighted,opacity)
@@ -3938,53 +3933,73 @@ def document_mask_kernel():
 
 
 @lru_cache(maxsize=1)
-def uv_selection_raster_kernel():
-    from ctypes import POINTER, Structure, byref, c_size_t, c_void_p
+def uv_selection_tile_kernels():
+    from ctypes import POINTER, c_double, c_size_t, c_ssize_t, c_uint8, c_void_p
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_raster_uv_regions_v1',None)
-    if solve is None:
-        return None
+    library = native_paint_library()
+    find_bounds = getattr(library,'arachne_uv_selection_bounds_v1',None)
+    solve = getattr(library,'arachne_prepare_uv_selection_v1',None)
+    if find_bounds is None or solve is None:
+        raise RuntimeError('选区栅格化需要新版 Rust 内核，请重新构建工作台')
 
-    class Frame(Structure):
-        _fields_ = [(name,c_size_t) for name in ('raster','origin_x','origin_y','left','right','top','bottom')]
-
-    solve.argtypes = [POINTER(Frame),c_void_p,c_size_t,c_void_p,c_size_t,c_void_p,c_size_t,c_void_p]
+    Frame, Rect, Bounds = c_size_t*6, c_double*4, (c_size_t*4)*2
+    find_bounds.argtypes = [POINTER(Frame),POINTER(Rect),c_double,POINTER(Bounds)]
+    find_bounds.restype = None
+    solve.argtypes = [POINTER(Frame),POINTER(Bounds),c_double,c_void_p,c_ssize_t,c_uint8,
+                      c_void_p,c_size_t,c_void_p,c_size_t,c_void_p,c_size_t,c_void_p]
     solve.restype = None
 
-    def rasterize(regions,raster,origin_x,origin_y,row0,row1,col0,col1):
+    def bounds(frame,rect,feather):
+        left,bottom,right,top = rect
+        if not (left<=right and bottom<=top and 0<=feather<=256):
+            raise ValueError('选区边界或羽化半径无效')
+        result = Bounds()
+        find_bounds(Frame(*frame),Rect(*rect),feather,result)
+        return result
+
+    def prepare(frame,bounds,regions,source,weighted,feather):
+        row0,row1,col0,col1 = bounds[1]
+        output = np.zeros((row1-row0,col1-col0),dtype=np.uint8 if weighted else np.bool_)
+        if source is not None:
+            if not weighted or source.shape!=(frame[1],frame[0]) or source.dtype!=np.uint8:
+                raise ValueError('选区覆盖图格式无效')
+            if source.strides[1]!=1:
+                source = np.ascontiguousarray(source)
         points = []
         rings = [0]
         groups = [0]
         for region in regions:
             for ring in region:
                 if not ring:
-                    return None
+                    raise ValueError('选区轮廓为空')
                 points.extend(ring)
                 rings.append(len(points))
             if groups[-1]==len(rings)-1:
-                return None
+                raise ValueError('选区区域为空')
             groups.append(len(rings)-1)
-        vertices = np.array(points,dtype=np.float64)
-        if vertices.shape!=(len(points),2) or not ((vertices>=0)&(vertices<=1)).all():
-            return None
-        rings = np.array(rings,dtype=np.uintp)
-        groups = np.array(groups,dtype=np.uintp)
-        frame = Frame(raster,origin_x,origin_y,col0,col1,row0,row1)
-        output = np.zeros((row1-row0,col1-col0),dtype=np.bool_)
-        solve(byref(frame),vertices.ctypes.data,len(vertices),rings.ctypes.data,len(rings)-1,
+        vertices = np.asarray(points,dtype=np.float64)
+        if points and (vertices.shape!=(len(points),2) or not np.isfinite(vertices).all()):
+            raise ValueError('选区坐标无效')
+        rings = np.asarray(rings,dtype=np.uintp)
+        groups = np.asarray(groups,dtype=np.uintp)
+        solve(Frame(*frame),bounds,feather,source.ctypes.data if source is not None else None,
+              source.strides[0] if source is not None else 0,255 if weighted else 1,
+              vertices.ctypes.data,len(vertices),rings.ctypes.data,len(rings)-1,
               groups.ctypes.data,len(groups)-1,output.ctypes.data)
         return output
 
-    return rasterize
+    return bounds,prepare
 
 
 def _uv_selection_mask_array(mask,window,weighted):
     import numpy as np
 
+    if mask is None:
+        return None
     x0,x1,y0,y1 = window
     if mask.shape!=(y1-y0,x1-x0) or mask.dtype!=(np.uint8 if weighted else np.bool_):
-        return None
+        raise ValueError('选区覆盖范围无效')
     return np.require(mask,requirements=('C','A'))
 
 
@@ -3997,7 +4012,7 @@ def uv_selection_coverage_kernels():
     read = getattr(library,'arachne_lookup_uv_coverage_v1',None)
     fill = getattr(library,'arachne_fill_uv_selection_v1',None)
     if read is None or fill is None:
-        return None
+        raise RuntimeError('选区像素采样需要新版 Rust 内核，请重新构建工作台')
 
     Frame, Rect, Window = c_size_t*6, c_double*4, c_size_t*4
     read.argtypes = [POINTER(Frame),POINTER(Rect),c_void_p,POINTER(Window),c_void_p,c_size_t,c_bool,c_bool,c_void_p]
@@ -4007,11 +4022,9 @@ def uv_selection_coverage_kernels():
 
     def lookup(ids,rectangle,frame,selection):
         if ids.ndim!=1 or ids.dtype not in (np.int32,np.int64) or min(frame[:4])<=0:
-            return None
+            raise ValueError('选区采样索引无效')
         mask,window,weighted = selection
-        data = _uv_selection_mask_array(mask,window,weighted) if mask is not None else None
-        if mask is not None and data is None:
-            return None
+        data = _uv_selection_mask_array(mask,window,weighted)
         ids = np.require(ids,requirements=('C','A'))
         result = np.empty(len(ids),dtype=np.float32 if weighted else np.bool_)
         read(Frame(*frame),Rect(*rectangle),data.ctypes.data if data is not None else None,Window(*window),
@@ -4020,14 +4033,12 @@ def uv_selection_coverage_kernels():
 
     def selected_pixels(width,height,allowed,selection,opacity):
         if width*height > np.iinfo(np.int32).max or allowed.dtype!=np.bool_ or allowed.shape!=(width*height,):
-            return None
+            raise ValueError('选区填充尺寸无效')
         mask,window,weighted = selection
         x0,x1,y0,y1 = window
         if not (0<=x0<=x1<=width and 0<=y0<=y1<=height):
-            return None
-        data = _uv_selection_mask_array(mask,window,weighted) if mask is not None else None
-        if mask is not None and data is None:
-            return None
+            raise ValueError('选区填充范围无效')
+        data = _uv_selection_mask_array(mask,window,weighted)
         if allowed.strides==(0,) and allowed[0]:
             allowed = None
         else:
@@ -4696,7 +4707,7 @@ def require_native_paint():
         registered_fill_frames_kernel, fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         mask_replay_kernel, paint_replay_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel,
-        uv_selection_raster_kernel, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
+        uv_selection_tile_kernels, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
         alpha_bounds_kernel, feathered_mask_kernels,
         shape_kernels,
     )

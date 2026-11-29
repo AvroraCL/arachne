@@ -2693,12 +2693,12 @@ print('native')
 
 test('native UV region rasterization preserves holes, overlapping regions and edge pixels',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
+from tests import uv_selection_reference as reference
 import numpy as np
 from image_documents import ImageSurface
-from paint_kernel import uv_selection_raster_kernel
+from paint_kernel import native_paint_library
 
-if uv_selection_raster_kernel() is None:
+if not hasattr(native_paint_library(),'arachne_prepare_uv_selection_v1'):
     print('unbuilt')
     raise SystemExit(0)
 flat=ImageSurface(64)
@@ -2719,10 +2719,7 @@ for surface in (flat,ImageSurface(64,window=(1186,2453,64))):
            uv(5.5,56.5),uv(5.5,56.5)]
     for shape in (dict(regions=[[outer,hole],[overlap]]),dict(polygon=pinch),
                   dict(regions=[[outer,hole[::-1]],[pinch]])):
-        surface.uv_selection_cache=None
-        with patch('paint_surface.uv_selection_raster_kernel',return_value=None):
-            expected=surface._selection_tile(bounds,shape)
-        surface.uv_selection_cache=None
+        expected=reference.polygon(surface,bounds,shape)
         actual=surface._selection_tile(bounds,shape)
         np.testing.assert_array_equal(actual,expected)
         assert actual.any() and not actual.all()
@@ -2736,12 +2733,12 @@ print('native')
 
 test('native UV coverage and fills preserve clipped masks and fractional opacity',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
+from tests import uv_selection_reference as reference
 import numpy as np
 from image_documents import ImageSurface
-from paint_kernel import uv_selection_coverage_kernels
+from paint_kernel import native_paint_library
 
-if uv_selection_coverage_kernels() is None:
+if not hasattr(native_paint_library(),'arachne_prepare_uv_selection_v1'):
     print('unbuilt')
     raise SystemExit(0)
 rng=np.random.default_rng(4327)
@@ -2765,23 +2762,26 @@ for surface in (flat,ImageSurface(83,window=(1094,2371,83))):
     allowed=surface.allowed
     ids=np.arange(-w,w*(h+1),dtype=np.int32)
     shuffled=ids.astype(np.int64)[rng.permutation(len(ids))][::2]
-    for shape in ({},dict(regions=regions),dict(regions=regions,feather=96),
+    for shape in ({},dict(feather=96),dict(regions=regions),dict(regions=regions,feather=96),
                   dict(coverage='coverage.png'),dict(coverage='coverage.png',feather=96)):
         stroke=dict(**shape,rect=bounds,opacity=.731123)
+        # Feather padding at the edge, a partial crop and a wholly outside crop.
+        for rect in (bounds,[*uv(-9,h+11),*uv(45,-8)],[.98,.98,1,1]):
+            assert surface._selection_bounds(rect,shape)==reference.bounds(surface,rect,shape.get('feather',0))
+            if shape.get('feather'):
+                np.testing.assert_array_equal(surface._feathered_selection(rect,shape),reference.tile(surface,rect,shape))
         for samples in (ids,shuffled,ids[:0],ids[:w]):
-            with patch('paint_surface.uv_selection_coverage_kernels',return_value=None):
-                expected=surface._selection_weights(samples,bounds,shape)
+            expected=reference.weights(surface,samples,bounds,shape)
             actual=surface._selection_weights(samples,bounds,shape)
             assert actual.dtype==expected.dtype
             np.testing.assert_array_equal(actual,expected)
         for valid in (allowed,np.broadcast_to(True,(w*h,)),np.zeros(w*h,dtype=bool)):
             surface.allowed=valid
-            with patch('paint_surface.uv_selection_coverage_kernels',return_value=None):
-                expected=surface._rect_stroke(stroke)
+            expected=reference.stroke(surface,stroke)
             actual=surface._rect_stroke(stroke)
-            for current,reference in zip(actual,expected):
-                assert current.dtype==reference.dtype
-                np.testing.assert_array_equal(current,reference)
+            for current,legacy in zip(actual,expected):
+                assert current.dtype==legacy.dtype
+                np.testing.assert_array_equal(current,legacy)
             assert np.all(valid[actual[0]]) and np.all(actual[0][1:]>actual[0][:-1])
             if valid is allowed and 'coverage' in shape:
                 assert np.any((actual[1]>0)&(actual[1]<stroke['opacity']))
@@ -3913,9 +3913,13 @@ with TemporaryDirectory() as folder:
             np.testing.assert_array_equal(actual,expected)
         cover={'rect':(.01,.019,.83,.85),'coverage':'cover'}
         surface=ImageSurface(513,{'cover':file})
-        with patch('image_documents.document_png_kernels',return_value=None):
-            expected=ImageSurface(513,{'cover':file})._selection_bytes(cover['rect'],cover)
+        from tests.uv_selection_reference import bounds
+        y0,y1,x0,x1 = bounds(surface,cover['rect'])
+        expected = np.asarray(Image.fromarray(raw).resize((513,513),Image.Resampling.BOX))[::-1][y0:y1,x0:x1]
         np.testing.assert_array_equal(surface._selection_bytes(cover['rect'],cover),expected)
+        window = ImageSurface(64,{'cover':file},window=(753,1882,64))
+        full_rect = (0,0,1,1)
+        np.testing.assert_array_equal(window._selection_bytes(full_rect,cover),raw[1882:1946,753:817][::-1])
     file.write_bytes(current[:-15])
     with np.testing.assert_raises_regex(ValueError,'选区覆盖图格式无效'):
         native[1](file,4096,(753,1882,98,53))

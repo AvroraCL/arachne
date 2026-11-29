@@ -4,13 +4,13 @@ from collections import OrderedDict
 from functools import lru_cache
 
 import numpy as np
-from paint_kernel import (brush_coverage_kernel, byte_mask_blur_kernel, mask_replay_kernel, material_mesh_kernel, paint_face_components_kernel,
+from paint_kernel import (brush_coverage_kernel, mask_replay_kernel, material_mesh_kernel, paint_face_components_kernel,
                           paint_face_pick_kernel, paint_replay_kernel, paint_selection_sampling_kernel,
                           paint_transform_writeback_kernel, pixel_lower_bounds_kernel, pixel_union_kernel, spatial_projector_kernel,
                           projector_visibility_kernel, read_registration_cache, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
                           spatial_stamp_falloff_kernels, spatial_stamp_index_kernel, stroke_block_kernel, uv_brush_samples_kernel,
-                          uv_selection_coverage_kernels, uv_selection_raster_kernel)
-from PIL import Image, ImageFilter
+                          uv_selection_coverage_kernels, uv_selection_tile_kernels)
+from PIL import Image
 
 
 def paint_pixel_indices(affected, ids):
@@ -249,12 +249,15 @@ class Surface:
             self.strokes.move_to_end(key)
         return self.strokes[key]
 
+    def _selection_frame(self):
+        height,width = self.uv_shape
+        if hasattr(self,'uv_window'):
+            raster,x,y = self.uv_window
+            return width,height,raster,raster,x,y
+        return width,height,width,height,0,0
+
     def _uv_pixel_rect(self, rect):
-        height, width = self.uv_shape
-        left, top, right, bottom = rect
-        min_col,max_col = (math.ceil(edge*width-.5) for edge in (left,right))
-        min_row,max_row = (height-math.ceil(edge*height-.5) for edge in (bottom,top))
-        return min_row,max_row,min_col,max_col
+        return self._selection_bounds(rect, {})
 
     @staticmethod
     def _selection_key(shape):
@@ -264,80 +267,35 @@ class Surface:
             regions = [[polygon]] if polygon is not None else []
         return tuple(tuple(tuple(map(tuple, ring)) for ring in region) for region in regions)
 
+    def _selection_bounds(self, rect, shape):
+        bounds,_ = uv_selection_tile_kernels()
+        return tuple(bounds(self._selection_frame(),rect,shape.get('feather',0))[1])
+
     def _selection_cache_key(self, shape):
         return (shape['coverage'],) if 'coverage' in shape else self._selection_key(shape)
 
-    def _selection_bytes(self, rect, shape):
-        return self._selection_tile(rect,shape).astype(np.uint8)*255
+    def _prepared_selection(self, rect, shape, weighted, feather=0):
+        key = tuple(rect),self._selection_cache_key(shape),weighted,feather
+        slot = 'uv_feather_cache' if feather else 'uv_selection_cache'
+        cached = getattr(self,slot,None)
+        if cached is not None and cached[0]==key:
+            return cached[1]
+        bounds,prepare = uv_selection_tile_kernels()
+        frame = self._selection_frame()
+        source = self._selection_source(shape['coverage']) if 'coverage' in shape else None
+        regions = () if source is not None else key[1]
+        tile = prepare(frame,bounds(frame,rect,feather),regions,source,weighted,feather)
+        setattr(self,slot,(key,tile))
+        return tile
 
     def _selection_tile(self, rect, shape):
-        regions = self._selection_key(shape)
-        key = tuple(rect),regions
-        if self.uv_selection_cache is not None and self.uv_selection_cache[0] == key:
-            return self.uv_selection_cache[1]
-        height,width = self.uv_shape
-        raster, col_offset, row_offset = getattr(self,'uv_window',(width,0,0))
-        row0,row1,col0,col1 = self._uv_pixel_rect(rect)
-        rasterize = uv_selection_raster_kernel() if regions else None
-        if rasterize is not None:
-            mask = rasterize(regions,raster,col_offset,row_offset,row0,row1,col0,col1)
-            if mask is not None:
-                self.uv_selection_cache = key,mask
-                return mask
-        mask = np.full((row1-row0,col1-col0), not regions, dtype=bool)
-        # Each polygon uses even-odd fill for its outer contour and holes.
-        # Multiple polygons contribute to the same selection.
-        for region in regions:
-            rings = [np.asarray(ring) for ring in region]
-            x,y = np.concatenate(rings).T
-            next_x,next_y = np.concatenate([np.roll(ring,-1,axis=0) for ring in rings]).T
-            first_row = max(row0, raster-math.ceil(y.max()*raster-.5)-row_offset)
-            last_row = min(row1, raster-math.ceil(y.min()*raster-.5)-row_offset)
-            for row in range(first_row,last_row):
-                v = 1-(row+row_offset+.5)/raster
-                crossed = (y>v)!=(next_y>v)
-                xs = x[crossed]+(v-y[crossed])*(next_x[crossed]-x[crossed])/(next_y[crossed]-y[crossed])
-                columns = np.clip(np.ceil(np.sort(xs)*raster-.5).astype(int)-col_offset,col0,col1)-col0
-                for left,right in zip(columns[::2],columns[1::2]):
-                    mask[row-row0,left:right] = True
-        self.uv_selection_cache = key,mask
-        return mask
+        return self._prepared_selection(rect,shape,False)
 
-    def _selection_contains(self, ids, rect, shape):
-        if 'polygon' not in shape and 'regions' not in shape and 'coverage' not in shape:
-            return self._inside_uv(*self._texel_uv(ids),rect)
-        width = self.uv_shape[1]
-        row0,row1,col0,col1 = self._uv_pixel_rect(rect)
-        rows,cols = np.divmod(ids,width)
-        in_tile = (rows>=row0)&(rows<row1)&(cols>=col0)&(cols<col1)
-        mask = self._selection_tile(rect,shape)
-        result = in_tile.copy()
-        result[in_tile] = mask[rows[in_tile]-row0,cols[in_tile]-col0]
-        return result
-
-    def _selection_bounds(self, rect, shape):
-        row0, row1, col0, col1 = self._uv_pixel_rect(rect)
-        if not shape.get('feather'):
-            return row0, row1, col0, col1
-        height, width = self.uv_shape
-        pad = math.ceil(3 * shape['feather'] * width / 4096) + 1
-        return max(0, row0-pad), min(height, row1+pad), max(0, col0-pad), min(width, col1+pad)
+    def _selection_bytes(self, rect, shape):
+        return self._prepared_selection(rect,shape,True)
 
     def _feathered_selection(self, rect, shape):
-        key = tuple(rect), self._selection_cache_key(shape), shape['feather']
-        previous = getattr(self, 'uv_feather_cache', None)
-        if previous and previous[0] == key:
-            return previous[1]
-        row0, row1, col0, col1 = self._selection_bounds(rect, shape)
-        inner_row0, inner_row1, inner_col0, inner_col1 = self._uv_pixel_rect(rect)
-        pixels = np.zeros((row1-row0, col1-col0), dtype=np.uint8)
-        pixels[inner_row0-row0:inner_row1-row0, inner_col0-col0:inner_col1-col0] = self._selection_bytes(rect,shape)
-        radius = shape['feather'] * self.uv_shape[1] / 4096
-        native = byte_mask_blur_kernel()
-        softened = native(pixels,radius) if native is not None else np.asarray(
-            Image.fromarray(pixels).filter(ImageFilter.GaussianBlur(radius)))
-        self.uv_feather_cache = key, softened
-        return softened
+        return self._prepared_selection(rect,shape,True,shape['feather'])
 
     def _selection_mask(self, rect, shape, ids=None):
         if shape.get('feather'):
@@ -356,51 +314,13 @@ class Surface:
         return None,window,False
 
     def _selection_weights(self, ids, rect, shape):
-        native = uv_selection_coverage_kernels()
-        if native is not None:
-            height,width = self.uv_shape
-            raster_x,ox,oy = getattr(self,'uv_window',(width,0,0))
-            raster_y = raster_x if hasattr(self,'uv_window') else height
-            weights = native[0](ids,rect,(width,height,raster_x,raster_y,ox,oy),self._selection_mask(rect,shape,ids))
-            if weights is not None:
-                return weights
-        if not shape.get('feather'):
-            if 'coverage' in shape:
-                row0,row1,col0,col1 = self._uv_pixel_rect(rect)
-                rows,cols = np.divmod(ids,self.uv_shape[1])
-                keep = (rows>=row0)&(rows<row1)&(cols>=col0)&(cols<col1)
-                weights = np.zeros(len(ids),dtype=np.float32)
-                tile = self._selection_bytes(rect,shape)
-                weights[keep] = tile[rows[keep]-row0,cols[keep]-col0]/255
-                return weights
-            return self._selection_contains(ids, rect, shape)
-        row0, row1, col0, col1 = self._selection_bounds(rect, shape)
-        rows, cols = np.divmod(ids, self.uv_shape[1])
-        in_tile = (rows>=row0)&(rows<row1)&(cols>=col0)&(cols<col1)
-        coverage = np.zeros(len(ids), dtype=np.float32)
-        if np.any(in_tile):
-            mask = self._feathered_selection(rect, shape)
-            coverage[in_tile] = mask[rows[in_tile]-row0, cols[in_tile]-col0] / 255
-        return coverage
+        lookup,_ = uv_selection_coverage_kernels()
+        return lookup(ids,rect,self._selection_frame(),self._selection_mask(rect,shape,ids))
 
     def _rect_stroke(self, stroke):
-        height, width = self.uv_shape
-        selection = self._selection_mask(stroke['rect'],stroke)
-        native = uv_selection_coverage_kernels()
-        if native is not None:
-            result = native[1](width,height,self.allowed,selection,stroke['opacity'])
-            if result is not None:
-                return result
-        mask,(min_col,max_col,min_row,max_row),weighted = selection
-        tile = self.allowed.reshape(height,width)[min_row:max_row,min_col:max_col]
-        if mask is not None:
-            tile = tile & (mask>0)
-        rows, cols = np.nonzero(tile)
-        ids = ((rows+min_row)*width+cols+min_col).astype(np.int32)
-        opacity = np.full(len(ids),stroke['opacity'],dtype=np.float32)
-        if weighted:
-            opacity *= mask[rows, cols] / 255
-        return ids, opacity
+        height,width = self.uv_shape
+        _,fill = uv_selection_coverage_kernels()
+        return fill(width,height,self.allowed,self._selection_mask(stroke['rect'],stroke),stroke['opacity'])
 
     def _uv_stroke(self, stroke, key):
         if self.live and key in self.strokes:

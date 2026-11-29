@@ -1,5 +1,6 @@
-//! Even-odd rasterization of UV selection regions.
+//! Rasterization and sampling of authored UV selections.
 
+use crate::byte_mask;
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -9,12 +10,32 @@ type Point = [f64; 2];
 /// Convert lower-left UV bounds to row-major bounds of a document window.
 pub(crate) fn uv_pixel_bounds(
     [size, raster, left, bottom]: [usize; 4],
+    rect: [f64; 4],
+) -> [usize; 4] {
+    pixel_bounds([size, size, raster, raster, left, bottom], rect)
+}
+
+fn pixel_bounds(
+    [width, height, raster_x, raster_y, left, bottom]: [usize; 6],
     [u0, v0, u1, v1]: [f64; 4],
 ) -> [usize; 4] {
-    let edge = |uv: f64| (uv.clamp(0.0, 1.0) * raster as f64 - 0.5).ceil() as isize;
-    let column = |u| (edge(u) - left as isize).clamp(0, size as isize) as usize;
-    let row = |v| (raster as isize - edge(v) - bottom as isize).clamp(0, size as isize) as usize;
+    let edge = |uv: f64, raster: usize| (uv.clamp(0.0, 1.0) * raster as f64 - 0.5).ceil() as isize;
+    let column = |u| (edge(u, raster_x) - left as isize).clamp(0, width as isize) as usize;
+    let row = |v| (raster_y as isize - edge(v, raster_y) - bottom as isize).clamp(0, height as isize) as usize;
     [row(v1), row(v0), column(u0), column(u1)]
+}
+
+/// Return tight and feather-padded bounds, ordered as row start/end and column start/end.
+#[no_mangle]
+pub extern "C" fn arachne_uv_selection_bounds_v1(
+    frame: &[usize; 6], rect: &[f64; 4], feather: f64, bounds: &mut [[usize; 4]; 2],
+) {
+    let [width, height, ..] = *frame;
+    let [y0, y1, x0, x1] = pixel_bounds(*frame, *rect);
+    bounds[0] = [y0, y1, x0, x1];
+    let pad = if feather > 0.0 { (3.0 * feather * width as f64 / 4096.0).ceil() as usize + 1 } else { 0 };
+    bounds[1] = [y0.saturating_sub(pad), (y1 + pad).min(height),
+                 x0.saturating_sub(pad), (x1 + pad).min(width)];
 }
 
 struct Edge {
@@ -43,7 +64,7 @@ impl SelectionFrame {
         column.clamp(self.left as isize, self.right as isize) as usize - self.left
     }
 
-    fn rasterize(&self, edges: &[Edge], crossings: &mut Vec<f64>, output: &mut [u8]) {
+    fn rasterize(&self, edges: &[Edge], crossings: &mut Vec<f64>, output: &mut [u8], stride: usize, value: u8) {
         let (min_v, max_v) = edges.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), edge| {
             (low.min(edge.start[1]), high.max(edge.start[1]))
         });
@@ -61,40 +82,71 @@ impl SelectionFrame {
                 }
             }
             crossings.sort_unstable_by(f64::total_cmp);
-            let offset = (row as usize - self.top) * width;
+            let offset = (row as usize - self.top) * stride;
             let pixels = &mut output[offset..offset + width];
             // Each region pairs its own crossings, so holes are respected
             // within a region and overlapping regions are combined by union.
             for span in crossings.chunks_exact(2) {
-                pixels[self.column_at(span[0])..self.column_at(span[1])].fill(1);
+                pixels[self.column_at(span[0])..self.column_at(span[1])].fill(value);
             }
         }
     }
 }
 
-/// Rasterize polygon rings into an existing selection tile.
+/// Prepare a selection tile from a rectangle, even-odd regions, or a grayscale image.
 ///
 /// # Safety
-/// Vertices has vertex_count aligned points with finite normalized coordinates.
-/// Rings has ring_count + 1 ascending vertex offsets. Regions has region_count
-/// + 1 ascending ring offsets. Each ring and region is nonempty. Output is
-/// independently writable, zero-initialized, and sized to the frame's area.
+/// Bounds come from arachne_uv_selection_bounds_v1 for this frame and feather.
+/// A non-null source points to logical row 0 of a width by height grayscale
+/// image with unit column stride and the given signed row stride in bytes.
+/// With no source and a positive region count, vertices has vertex_count
+/// aligned finite points, and rings and regions have ring_count + 1 and
+/// region_count + 1 increasing offsets respectively, starting at 0.
+/// Output is a disjoint writable zero-initialized buffer with the padded tile's area.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_raster_uv_regions_v1(
-    frame: &SelectionFrame, vertices: *const Point, vertex_count: usize,
+pub unsafe extern "C" fn arachne_prepare_uv_selection_v1(
+    frame: &[usize; 6], bounds: &[[usize; 4]; 2], feather: f64,
+    source: *const u8, source_stride: isize, value: u8, vertices: *const Point, vertex_count: usize,
     rings: *const usize, ring_count: usize, regions: *const usize, region_count: usize,
     output: *mut u8,
 ) {
-    let (vertices, rings, regions, output) = unsafe {
-        (from_raw_parts(vertices, vertex_count), from_raw_parts(rings, ring_count + 1),
-         from_raw_parts(regions, region_count + 1),
-         from_raw_parts_mut(output, (frame.right - frame.left) * (frame.bottom - frame.top)))
-    };
-    frame.fill_regions(vertices, rings, regions, output);
+    let [[y0, y1, x0, x1], [top, bottom, left, right]] = *bounds;
+    let (stride, rows) = (right - left, bottom - top);
+    if stride == 0 || rows == 0 {
+        return;
+    }
+    let output = unsafe { from_raw_parts_mut(output, stride * rows) };
+    let [width, _, raster, _, origin_x, origin_y] = *frame;
+    let columns = x1 - x0;
+    if columns != 0 && y0 != y1 {
+        if !source.is_null() || region_count == 0 {
+            for row in y0..y1 {
+                let offset = (row - top) * stride + x0 - left;
+                let inner = &mut output[offset..offset + columns];
+                if source.is_null() {
+                    inner.fill(value);
+                } else {
+                    let start = unsafe { source.offset(row as isize * source_stride + x0 as isize) };
+                    inner.copy_from_slice(unsafe { from_raw_parts(start, columns) });
+                }
+            }
+        } else {
+            let (vertices, rings, regions) = unsafe {
+                (from_raw_parts(vertices, vertex_count), from_raw_parts(rings, ring_count + 1),
+                 from_raw_parts(regions, region_count + 1))
+            };
+            let start = (y0 - top) * stride + x0 - left;
+            SelectionFrame { raster, origin_x, origin_y, left: x0, right: x1, top: y0, bottom: y1 }
+                .fill_regions(vertices, rings, regions, &mut output[start..], stride, value);
+        }
+    }
+    byte_mask::gaussian(output, [stride, rows], (feather * width as f64 / 4096.0) as f32);
 }
 
 impl SelectionFrame {
-    pub(crate) fn fill_regions(&self, vertices: &[Point], rings: &[usize], regions: &[usize], output: &mut [u8]) {
+    pub(crate) fn fill_regions(
+        &self, vertices: &[Point], rings: &[usize], regions: &[usize], output: &mut [u8], stride: usize, value: u8,
+    ) {
         let mut edges = Vec::new();
         let mut crossings = Vec::new();
         for region in regions.windows(2) {
@@ -105,7 +157,7 @@ impl SelectionFrame {
                     edges.push(Edge { start, end });
                 }
             }
-            self.rasterize(&edges, &mut crossings, output);
+            self.rasterize(&edges, &mut crossings, output, stride, value);
         }
     }
 }

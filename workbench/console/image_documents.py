@@ -51,16 +51,6 @@ class ImageSurface(Surface):
         self.selection_image=None
         self.brush_images={}
 
-    def _uv_pixel_rect(self, rect):
-        if not self.window:
-            return super()._uv_pixel_rect(rect)
-        size = self.uv_shape[0]
-        raster,x,y = self.uv_window
-        left,top,right,bottom = rect
-        col0,col1 = (min(size,max(0,math.ceil(edge*raster-.5)-x)) for edge in (left,right))
-        row0,row1 = (min(size,max(0,raster-math.ceil(edge*raster-.5)-y)) for edge in (bottom,top))
-        return row0,row1,col0,col1
-
     def _texel_uv(self, ids):
         if not self.window:
             return super()._texel_uv(ids)
@@ -96,33 +86,19 @@ class ImageSurface(Surface):
             return affected[pos:pos+1], weight[pos:pos+1]
         return affected[:0], weight[:0]
 
-    def _selection_bytes(self,rect,shape):
-        if 'coverage' not in shape:
-            return super()._selection_bytes(rect,shape)
-        source=shape['coverage']
+    def _selection_source(self, source):
         if self.selection_image is None or self.selection_image[0]!=source:
-            file = self.assets[source]
-            size = self.uv_shape[0]
             native = document_png_kernels()
-            if native is not None:
-                if self.window:
-                    x,y,side = self.window
-                    pixels = native[1](file,4096,(x,y,side,side))
-                else:
-                    pixels = native[1](file,4096,resize=size)
+            if native is None:
+                raise RuntimeError('读取选区覆盖图需要新版 Rust 内核，请重新构建工作台')
+            file = self.assets[source]
+            if self.window:
+                x,y,side = self.window
+                pixels = native[1](file,4096,(x,y,side,side))
             else:
-                with Image.open(file) as image:
-                    if image.mode!='L' or image.size!=(4096,4096):
-                        raise ValueError('选区覆盖图格式无效')
-                    if self.window:
-                        x,y,side = self.window
-                        image=image.crop((x,y,x+side,y+side))
-                    elif size!=4096:
-                        image=image.resize((size,size),Image.Resampling.BOX)
-                    pixels = np.asarray(image)
-            self.selection_image=source,pixels[::-1]
-        y0,y1,x0,x1=self._uv_pixel_rect(rect)
-        return self.selection_image[1][y0:y1,x0:x1]
+                pixels = native[1](file,4096,resize=self.uv_shape[0])
+            self.selection_image = source,pixels[::-1]
+        return self.selection_image[1]
 
 
 def converted(stroke):
