@@ -2310,7 +2310,7 @@ from pathlib import Path
 from struct import pack
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from zlib import crc32
+from zlib import compress,crc32
 import numpy as np
 from PIL import Image,PngImagePlugin
 from image_color_spaces import profile_bytes
@@ -2334,9 +2334,21 @@ def png(pixels,profile=None,tag=None,data=None):
     Image.fromarray(pixels).save(target,'PNG',icc_profile=profile,pnginfo=meta)
     return target.getvalue()
 
+def chunk(tag,data):
+    return pack('>I',len(data))+tag+data+pack('>I',crc32(tag+data))
+
 def add_cicp(encoded,codes):
-    chunk=b'cICP'+bytes(codes)
-    return encoded[:33]+pack('>I',4)+chunk+pack('>I',crc32(chunk))+encoded[33:]
+    return encoded[:33]+chunk(b'cICP',bytes(codes))+encoded[33:]
+
+def raw_png(samples,mode,interlaced,transparency=None):
+    height,width=samples.shape[:2]
+    depth=samples.dtype.itemsize*8
+    header=pack('>IIBBBBB',width,height,depth,mode,0,0,interlaced)
+    passes=((0,0,8,8),(4,0,8,8),(0,4,4,8),(2,0,4,4),(0,2,2,4),(1,0,2,2),(0,1,1,2)) if interlaced else ((0,0,1,1),)
+    rows=b''.join(bytes([0])+row[x::dx].tobytes()
+                  for x,y,dx,dy in passes if x<width for row in samples[y::dy])
+    trns=chunk(b'tRNS',pack('>'+'H'*len(transparency),*transparency)) if transparency else b''
+    return bytes.fromhex('89504e470d0a1a0a')+chunk(b'IHDR',header)+trns+chunk(b'IDAT',compress(rows))+chunk(b'IEND',b'')
 
 def reference(file,size,space,window=None):
     with patch('image_documents.document_raster_kernel',return_value=None):
@@ -2405,6 +2417,30 @@ with TemporaryDirectory() as folder:
     file.write_bytes(file.read_bytes()[:-32])
     with np.testing.assert_raises_regex(ValueError,'置入图像 PNG 数据损坏'):
         read_placed_image(file,'display-p3')
+
+    deep=np.random.default_rng(527).integers(0,65536,(11,11,4),dtype=np.uint16).astype('>u2')
+    # Round single-channel gray across the 8-bit threshold, with exact tRNS matching.
+    deep[0,:4,0]=[127,128,129,130]
+    # RGB16 matches the historical alpha key on the narrowed RGB triplet.
+    deep[1,0,:3]=[10,300,65500]
+    deep[1,1,:3]=[0,1,255]
+    formats=[(deep[:,:,:1],0,None),(deep[:,:,:1],0,(129,)),
+             (deep[:,:,(0,3)],4,None),(deep[:,:,:3],2,None),
+             (deep[:,:,:3],2,(0,1,255)),(deep[:,:,:3],2,(10,300,65500)),
+             (deep,6,None),(rgba[:11,:11],6,None)]
+    for pixels,mode,key in formats:
+        for interlaced in (0,1):
+            file.write_bytes(raw_png(pixels[:,:9],mode,interlaced,key))
+            with patch('image_documents.document_raster_kernel',return_value=None):
+                expected=read_placed_image(file,'srgb')
+            with patch('image_documents.Image.open',side_effect=AssertionError('opened a deep or Adam7 PNG with Pillow')):
+                np.testing.assert_array_equal(read_placed_image(file,'srgb'),expected)
+
+            file.write_bytes(raw_png(pixels,mode,interlaced,key))
+            for size,window in ((11,None),(4,None),(7,(3,2,7)),(2,(3,2,7))):
+                expected=reference(file,size,'linear',window)
+                with patch('image_documents.Image.open',side_effect=AssertionError('opened a deep or Adam7 snapshot with Pillow')):
+                    np.testing.assert_array_equal(raster_pixels(file,size,'linear',window),expected)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare raster checkpoint pixels');

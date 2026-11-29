@@ -119,11 +119,13 @@ pub unsafe extern "C" fn arachne_open_document_raster_v1(
     let Ok(path) = std::str::from_utf8(path) else { return null_mut() };
     let Ok(file) = File::open(path) else { return null_mut() };
     let mut decoder = Decoder::new(BufReader::new(file));
-    decoder.set_transformations(Transformations::EXPAND);
+    let Ok(header) = decoder.read_header_info() else { return null_mut() };
+    if header.bit_depth != BitDepth::Sixteen {
+        decoder.set_transformations(Transformations::EXPAND);
+    }
     let Ok(reader) = decoder.read_info() else { return null_mut() };
     let info = reader.info();
-    if info.interlaced || info.animation_control.is_some() || reader.output_color_type().1 != BitDepth::Eight
-    {
+    if info.animation_control.is_some() {
         return null_mut();
     }
     let cicp = info.coding_independent_code_points;
@@ -153,7 +155,52 @@ pub unsafe extern "C" fn arachne_close_document_raster_v1(reader: *mut RasterRea
     drop(unsafe { Box::from_raw(reader) });
 }
 
-fn raster_rows<const GRAY: bool, const CHANNELS: usize>(
+#[inline]
+fn rgba8<const CHANNELS: usize>(row: &[u8], x: usize) -> [u8; 4] {
+    let x = x * CHANNELS;
+    match CHANNELS {
+        1 => [row[x], row[x], row[x], 255],
+        2 => [row[x], row[x], row[x], row[x + 1]],
+        3 => [row[x], row[x + 1], row[x + 2], 255],
+        _ => [row[x], row[x + 1], row[x + 2], row[x + 3]],
+    }
+}
+
+#[inline]
+fn gray16(row: &[u8], x: usize, transparent: Option<u16>) -> [u8; 4] {
+    let x = x * 2;
+    let sample = u16::from_be_bytes([row[x], row[x + 1]]);
+    let gray = ((u32::from(sample) + 128) / 257) as u8;
+    let alpha = if transparent == Some(sample) { 0 } else { 255 };
+    [gray, gray, gray, alpha]
+}
+
+#[inline]
+fn write_raster_row<const GRAY: bool>(
+    target: &mut [MaybeUninit<[f32; 4]>],
+    row: &[u8],
+    previous: Option<&[u8]>,
+    left: usize,
+    step: usize,
+    transfer: &DecodeRgba<'_>,
+    get: &impl Fn(&[u8], usize) -> [u8; 4],
+) {
+    if let Some(previous) = previous {
+        for (x, dst) in target.iter_mut().enumerate() {
+            let x = left + x * step + step / 2;
+            dst.write(transfer.center::<GRAY>([
+                get(previous, x - 1), get(previous, x),
+                get(row, x - 1), get(row, x),
+            ]));
+        }
+    } else {
+        for (x, dst) in target.iter_mut().enumerate() {
+            dst.write(transfer.pixel::<GRAY>(get(row, left + x)));
+        }
+    }
+}
+
+fn raster_rows<const GRAY: bool>(
     png: &mut RasterReader,
     [left, top]: [usize; 2],
     width: usize,
@@ -161,30 +208,36 @@ fn raster_rows<const GRAY: bool, const CHANNELS: usize>(
     bottom_up: bool,
     transfer: DecodeRgba<'_>,
     output: &mut [MaybeUninit<[f32; 4]>],
+    get: impl Fn(&[u8], usize) -> [u8; 4],
 ) -> Result<(), png::DecodingError> {
-    let get = |row: &[u8], x: usize| {
-        let x = x * CHANNELS;
-        match CHANNELS {
-            1 => [row[x], row[x], row[x], 255],
-            2 => [row[x], row[x], row[x], row[x + 1]],
-            3 => [row[x], row[x + 1], row[x + 2], 255],
-            _ => [row[x], row[x + 1], row[x + 2], row[x + 3]],
-        }
-    };
     let height = output.len() / width;
     let mut output = output.chunks_exact_mut(width);
     let mut next_target = || {
         if bottom_up { output.next_back() } else { output.next() }
     };
+    if png.info().interlaced {
+        // The decoder reconstructs Adam7 into packed, top-down rows.
+        let mut frame = vec![0; png.output_buffer_size().ok_or_else(missing_raster_row)?];
+        let stride = png.next_frame(&mut frame)?.line_size;
+        let row = |y| &frame[y * stride..(y + 1) * stride];
+        for y in 0..height {
+            let target = next_target().unwrap();
+            if step == 1 {
+                write_raster_row::<GRAY>(target, row(top + y), None, left, step, &transfer, &get);
+            } else {
+                let y = top + y * step + step / 2;
+                write_raster_row::<GRAY>(target, row(y), Some(row(y - 1)), left, step, &transfer, &get);
+            }
+        }
+        return png.finish();
+    }
     if step == 1 {
         for _ in 0..top {
             png.next_row()?;
         }
         while let Some(target) = next_target() {
             let row = png.next_row()?.ok_or_else(missing_raster_row)?;
-            for (x, dst) in target.iter_mut().enumerate() {
-                dst.write(transfer.pixel::<GRAY>(get(row.data(), left + x)));
-            }
+            write_raster_row::<GRAY>(target, row.data(), None, left, step, &transfer, &get);
         }
     } else {
         let mut next = 0;
@@ -200,13 +253,7 @@ fn raster_rows<const GRAY: bool, const CHANNELS: usize>(
             previous.extend_from_slice(png.next_row()?.ok_or_else(missing_raster_row)?.data());
             let row = png.next_row()?.ok_or_else(missing_raster_row)?;
             next += 2;
-            for (x, dst) in target.iter_mut().enumerate() {
-                let x = left + x * step + step / 2;
-                dst.write(transfer.center::<GRAY>([
-                    get(&previous, x - 1), get(&previous, x),
-                    get(row.data(), x - 1), get(row.data(), x),
-                ]));
-            }
+            write_raster_row::<GRAY>(target, row.data(), Some(&previous), left, step, &transfer, &get);
         }
     }
     // Validate the rest of the compressed image even for a small crop.
@@ -239,17 +286,54 @@ fn decode_raster<const GRAY: bool>(
     };
     let origin = [x as usize, y as usize];
     let width = out_width as usize;
-    match png.output_color_type().0 {
-        ColorType::Rgba => raster_rows::<GRAY, 4>(png, origin, width, step, bottom_up, transfer, output)?,
-        ColorType::Rgb => raster_rows::<GRAY, 3>(png, origin, width, step, bottom_up, transfer, output)?,
-        ColorType::GrayscaleAlpha => raster_rows::<GRAY, 2>(png, origin, width, step, bottom_up, transfer, output)?,
-        ColorType::Grayscale => raster_rows::<GRAY, 1>(png, origin, width, step, bottom_up, transfer, output)?,
+    let format = png.output_color_type();
+    match format {
+        (ColorType::Rgba, BitDepth::Eight) =>
+            raster_rows::<GRAY>(png, origin, width, step, bottom_up, transfer, output, rgba8::<4>)?,
+        (ColorType::Rgb, BitDepth::Eight) =>
+            raster_rows::<GRAY>(png, origin, width, step, bottom_up, transfer, output, rgba8::<3>)?,
+        (ColorType::GrayscaleAlpha, BitDepth::Eight) =>
+            raster_rows::<GRAY>(png, origin, width, step, bottom_up, transfer, output, rgba8::<2>)?,
+        (ColorType::Grayscale, BitDepth::Eight) =>
+            raster_rows::<GRAY>(png, origin, width, step, bottom_up, transfer, output, rgba8::<1>)?,
+        (ColorType::Grayscale, BitDepth::Sixteen) => {
+            let transparent = match info.trns.as_deref() {
+                Some([hi, lo, ..]) => Some(u16::from_be_bytes([*hi, *lo])),
+                _ => None,
+            };
+            raster_rows::<GRAY>(png, origin, width, step, bottom_up, transfer, output, |row, x| {
+                gray16(row, x, transparent)
+            })?;
+        }
+        (ColorType::GrayscaleAlpha, BitDepth::Sixteen) =>
+            raster_rows::<GRAY>(png, origin, width, step, bottom_up, transfer, output, |row, x| {
+                let x = x * 4;
+                [row[x], row[x], row[x], row[x + 2]]
+            })?,
+        (ColorType::Rgb, BitDepth::Sixteen) => {
+            // Existing RGB16 documents compare the tRNS key to the converted 8-bit RGB.
+            let transparent = match info.trns.as_deref() {
+                Some([0, r, 0, g, 0, b, ..]) => Some([*r, *g, *b]),
+                _ => None,
+            };
+            raster_rows::<GRAY>(png, origin, width, step, bottom_up, transfer, output, |row, x| {
+                let x = x * 6;
+                let rgb = [row[x], row[x + 2], row[x + 4]];
+                let alpha = if transparent == Some(rgb) { 0 } else { 255 };
+                [rgb[0], rgb[1], rgb[2], alpha]
+            })?;
+        }
+        (ColorType::Rgba, BitDepth::Sixteen) =>
+            raster_rows::<GRAY>(png, origin, width, step, bottom_up, transfer, output, |row, x| {
+                let x = x * 8;
+                [row[x], row[x + 2], row[x + 4], row[x + 6]]
+            })?,
         _ => return Ok(false),
     }
     Ok(true)
 }
 
-/// Decode a noninterlaced PNG into premultiplied pixels in compositor order.
+/// Decode a static PNG into premultiplied pixels in compositor order.
 /// A smaller square extent uses legacy preview sampling.
 ///
 /// # Safety
