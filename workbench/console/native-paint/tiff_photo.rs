@@ -1,6 +1,6 @@
 //! TIFF sample ordering and color interpretation at the photo import boundary.
 
-use crate::glb_image::Image;
+use crate::{glb_image::Image, tiff_lzma};
 use png::ColorType;
 use rusty_tiff::{
     tags::{compression, photometric},
@@ -43,6 +43,32 @@ fn read_error(error: TiffError) -> Box<dyn std::error::Error> {
     }
 }
 
+fn read_samples(
+    decoder: &mut Decoder<BufReader<File>>,
+    path: &Path,
+    info: &rusty_tiff::ImageInfo,
+    limits: Limits,
+    raw: bool,
+) -> Result<DecodingResult> {
+    if info.compression == tiff_lzma::COMPRESSION {
+        let input =
+            tiff_lzma::uncompressed_view(path, decoder, info, &limits).map_err(read_error)?;
+        let mut decoder = Decoder::new(input).map_err(read_error)?.with_limits(limits);
+        return if raw {
+            decoder.read_image_raw()
+        } else {
+            decoder.read_image()
+        }
+        .map_err(read_error);
+    }
+    if raw {
+        decoder.read_image_raw()
+    } else {
+        decoder.read_image()
+    }
+    .map_err(read_error)
+}
+
 pub(crate) fn decode(
     path: &Path,
     dimensions: impl FnOnce(u32, u32) -> Result<[usize; 2]>,
@@ -53,7 +79,7 @@ pub(crate) fn decode(
     limits.max_fill_ratio = 0;
     let mut decoder = Decoder::new(reader)
         .map_err(read_error)?
-        .with_limits(limits);
+        .with_limits(limits.clone());
     let width = decoder.get_tag_u32(Tag::ImageWidth).map_err(read_error)?;
     let height = decoder.get_tag_u32(Tag::ImageLength).map_err(read_error)?;
     let size = dimensions(width, height)?;
@@ -143,7 +169,8 @@ pub(crate) fn decode(
         if table.len() != 3 * entries {
             return Err(UNREADABLE.into());
         }
-        let DecodingResult::U8(indices) = decoder.read_image_raw().map_err(read_error)? else {
+        let DecodingResult::U8(indices) = read_samples(&mut decoder, path, &info, limits, true)?
+        else {
             return Err(LegacyTiff.into());
         };
         let color = |index: u8, coverage| {
@@ -170,12 +197,7 @@ pub(crate) fn decode(
     } else {
         // The existing 16-bit grayscale importer reads stored samples even
         // for WhiteIsZero TIFF. Keep those values stable when reimporting.
-        let decoded = if gray && bits == 16 {
-            decoder.read_image_raw()
-        } else {
-            decoder.read_image()
-        }
-        .map_err(read_error)?;
+        let decoded = read_samples(&mut decoder, path, &info, limits, gray && bits == 16)?;
         let data = match decoded {
             DecodingResult::U8(values) if bits < 8 => {
                 let step = 255 / ((1u8 << bits) - 1);

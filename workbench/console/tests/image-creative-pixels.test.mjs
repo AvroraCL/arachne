@@ -1405,6 +1405,62 @@ with tempfile.TemporaryDirectory() as folder:
 `,photoTool],{cwd:new URL('..',import.meta.url)});
 });
 
+test('native LZMA TIFF preserves predicted 16-bit strips, oriented planar RGBA tiles and their ICC profile',
+  {skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',nativePhoto+`
+import itertools, lzma, tempfile
+import numpy as np
+from PIL import Image, TiffImagePlugin
+from image_color_spaces import profile_bytes
+
+def write_tiff(path, tags, blocks, tiled=False, big_endian=False):
+    header=bytes.fromhex('4d4d002a00000008' if big_endian else '49492a0008000000')
+    directory=TiffImagePlugin.ImageFileDirectory_v2(header)
+    offsets=tuple(itertools.accumulate(map(len,blocks[:-1]),initial=0))
+    for tag,value in {259:34925,**tags}.items(): directory[tag]=value
+    directory[325 if tiled else 279]=tuple(map(len,blocks))
+    directory[324 if tiled else 273]=offsets
+    if tiled:
+        start=len(header)+len(directory.tobytes(len(header)))
+        directory[324]=tuple(start+offset for offset in offsets)
+    path.write_bytes(header+directory.tobytes(len(header))+b''.join(blocks))
+
+with tempfile.TemporaryDirectory() as folder:
+    source=Path(folder)/'素材.tiff'; dest=source.with_suffix('.png')
+    p3=profile_bytes('display-p3')
+    args=dict(name=source.name,source=source,destination=dest,workingSpace='display-p3')
+    gray=np.array([[0,256,16384,32768], [65535,49152,256,0], [512,16384,65535,42]],dtype='>u2')
+    encoded=gray.copy()
+    encoded[:,1:]-=gray[:,:-1]
+    bit_reverse=bytes(int(f'{b:08b}'[::-1],2) for b in range(256))
+    strips=[lzma.compress(rows.tobytes()).translate(bit_reverse) for rows in (encoded[:2],encoded[2:])]
+    tags={256:4,257:3,258:16,262:1,266:2,278:2,317:2}
+    write_tiff(source,tags,strips,big_endian=True)
+    native_photo(args)
+    with Image.open(dest) as im:
+        assert im.mode=='L' and im.size==(4,3)
+        assert im.tobytes()==((gray.astype('uint32')+128)//257).astype('uint8').tobytes()
+
+    rgba=np.random.default_rng(65).integers(1,256,(19,21,4),dtype='uint8')
+    padded=np.pad(rgba,((0,13),(0,11),(0,0)))
+    tiles=[lzma.compress(padded[y:y+16,x:x+16,c].tobytes()) for c in range(4)
+           for y in (0,16) for x in (0,16)]
+    tags={256:21,257:19,258:(8,)*4,262:2,274:6,277:4,284:2,322:16,323:16,
+          338:2,34675:p3}
+    write_tiff(source,tags,tiles,tiled=True)
+    native_photo(args)
+    with Image.open(dest) as im:
+        expected=Image.fromarray(rgba).transpose(Image.Transpose.ROTATE_270)
+        assert im.mode=='RGBA' and im.size==expected.size
+        assert im.info['icc_profile']==p3 and im.tobytes()==expected.tobytes()
+    for bad in (tiles[-1][:-1],lzma.compress(bytes(255)),lzma.compress(bytes(257))):
+        write_tiff(source,tags,tiles[:-1]+[bad],tiled=True)
+        try: native_photo(args)
+        except ValueError as error: assert '无法读取贴图' in str(error)
+        else: raise AssertionError('invalid LZMA tile accepted')
+`,photoTool],{cwd:new URL('..',import.meta.url)});
+});
+
 test('a tagged CMYK photo converts directly into the working RGB space while its four ink channels are intact',
   {skip:!existsSync(photoTool)?'build the Rust workbench tools':!existsSync(cmykProfile)?'requires a local CMYK ICC profile':false},()=>{
   execFileSync(pythonExecutable(),['-B','-c',nativePhoto+`

@@ -163,6 +163,7 @@ pub use material_images::normalize_material_images;
 mod document_photo;
 mod document_proof;
 pub use document_photo::normalize_document_photo;
+mod tiff_lzma;
 mod tiff_photo;
 pub use tiff_photo::LegacyTiff;
 mod icc;
