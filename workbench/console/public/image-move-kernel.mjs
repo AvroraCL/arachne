@@ -28,7 +28,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
 
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,pack_live_textures,
   compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
-  decode_brush_tile_rgba,convert_display_rgba,raster_live_channel,write_exr_header,write_exr_scanlines}){
+  decode_brush_tile_rgba,convert_display_rgba,raster_live_channel,write_exr_header,write_exr_scanlines,pack_render_png_rows}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
   let previousTransfer;
   function scratch(end){
@@ -84,6 +84,16 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
         return new Blob([bytes.subarray(outputAt,outputAt+length)]);
       }
     };
+  }
+  function pngStrip(high,low,width,rows,bounds,opaque){
+    const inputAt=spriteAt+4*4,length=width*rows*4;
+    const lowAt=low?inputAt+length:0,outputAt=inputAt+length*(low?2:1);
+    const end=outputAt+rows*(1+width*(low?8:4)),bytes=scratch(end);
+    new Int32Array(memory.buffer,spriteAt,4).set(bounds);
+    bytes.set(high.subarray(0,length),inputAt);
+    if(low)bytes.set(low.subarray(0,length),lowAt);
+    pack_render_png_rows(inputAt,lowAt,width,rows,spriteAt,opaque,outputAt);
+    return bytes.slice(outputAt,end);
   }
   function band(sprite,patch,x,y,left,top,plane,transfer){
     const {width,height,data}=patch;
@@ -347,7 +357,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return true;
   }
-  return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile,displayRGB,liveRaster,exr};
+  return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile,displayRGB,liveRaster,exr,pngStrip};
 }
 
 let loading,composite;
@@ -375,4 +385,9 @@ export async function createExrScanlines(...inputs){
   await prepareMoveKernel();
   if(!composite)throw Error('无法加载 OpenEXR 编码器');
   return composite.exr(...inputs);
+}
+export async function pngScanlinePacker(){
+  await prepareMoveKernel();
+  if(!composite)throw Error('无法加载 PNG 扫描线编码器');
+  return composite.pngStrip;
 }

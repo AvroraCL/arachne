@@ -39,6 +39,42 @@ function pixels(count,seed){
   return data;
 }
 
+test('Rust PNG strips preserve sample bytes, row order and render region alpha',async()=>{
+  const wasm=await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
+  const {instance}=await WebAssembly.instantiate(wasm);
+  const {pngStrip}=bindMoveKernel(instance.exports);
+  const width=5,height=7;
+  const high=pixels(width*height,184),lower=pixels(width*height,781);
+  for(const low of [null,lower])for(const opaque of [false,true]){
+    const bytesPerPixel=low?8:4,stride=1+width*bytesPerPixel;
+    for(const [left,top,right,bottom] of [[0,0,width,height],[1,2,4,6],[-1,1,3,4]]){
+      const strips=[];
+      for(let y=0;y<height;y+=2){
+        const rows=Math.min(2,height-y);
+        const start=(height-y-rows)*width*4,end=(height-y)*width*4;
+        strips.push(pngStrip(high.subarray(start,end),low?.subarray(start,end),width,rows,
+          [left,top-y,right,bottom-y],opaque));
+      }
+      const bytes=Buffer.concat(strips);
+      assert.equal(bytes.length,height*stride);
+      for(let y=0;y<height;y++){
+        const row=bytes.subarray(y*stride,(y+1)*stride);
+        assert.equal(row[0],1);
+        const decoded=new Uint8Array(row.subarray(1));
+        for(let i=bytesPerPixel;i<decoded.length;i++)decoded[i]+=decoded[i-bytesPerPixel];
+        for(let x=0;x<width;x++){
+          const i=((height-y-1)*width+x)*4;
+          const visible=x>=left&&x<right&&y>=top&&y<bottom;
+          const expected=visible?[...high.subarray(i,i+4)]:[0,0,0,opaque?255:0];
+          const expectedLow=visible&&low?low.subarray(i,i+4):expected;
+          const sample=low?expected.flatMap((byte,c)=>[byte,expectedLow[c]]):expected;
+          assert.deepEqual([...decoded.subarray(x*bytesPerPixel,(x+1)*bytesPerPixel)],sample);
+        }
+      }
+    }
+  }
+});
+
 function curve(space){
   return {
     linear:Float32Array.from({length:256},(_,i)=>space==='linear'?i/255:decodeComponent(i/255,space)),

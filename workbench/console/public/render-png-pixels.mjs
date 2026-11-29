@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {completedPathTraceTarget} from './path-trace-display.mjs';
 import {linearSRGBToWorkingMatrix} from './image-display-rgb.mjs';
 import {projectTone} from './path-trace-lighting.mjs';
+import {pngScanlinePacker} from './image-move-kernel.mjs';
 
 // Encode the shared display look into the selected output primaries. Only
 // sRGB and Display P3 share the sRGB display curve.
@@ -35,7 +36,7 @@ export async function downloadPngScanlines(renderer,engine,settings,region,appea
   const sourceX=region?.crop?left:0,sourceTop=region?.crop?top:0;
   const quad=engine._quad,material=quad.material,anchor='#include <premultiplied_alpha_fragment>';
   if(!material.fragmentShader.includes(anchor))throw Error('路径追踪输出着色器不兼容');
-  const bytesPerPixel=wide?8:4;
+  const pack=await pngScanlinePacker();
   const stripHeight=Math.min(64,outHeight);
   const high=new Uint8Array(outWidth*stripHeight*4),low=wide?new Uint8Array(high.length):null;
   material.uniforms.map.value=completedPathTraceTarget(engine).texture;
@@ -62,23 +63,8 @@ export async function downloadPngScanlines(renderer,engine,settings,region,appea
     draw(high,false);
     if(wide)draw(low,true);
     if(gl.isContextLost())throw Error('读取 PNG 时图形设备连接中断');
-    const stride=1+outWidth*bytesPerPixel,scanlines=new Uint8Array(stride*rows);
-    for(let y=0;y<rows;y++){
-      let dest=y*stride+1,src=(rows-y-1)*outWidth*4;
-      const maskedRow=sourceTop+row+y<top||sourceTop+row+y>=bottom;
-      for(let x=0;x<outWidth;x++){
-        const outside=maskedRow||sourceX+x<left||sourceX+x>=right;
-        for(let c=0;c<4;c++,src++){
-          const blank=c===3&&!settings.transparent?255:0;
-          scanlines[dest++]=outside?blank:high[src];
-          if(wide)scanlines[dest++]=outside?blank:low[src];
-        }
-      }
-      // PNG Sub filtering is bytewise and uses the original previous pixel.
-      for(let i=dest-1;i>=y*stride+1+bytesPerPixel;i--)scanlines[i]-=scanlines[i-bytesPerPixel];
-      scanlines[y*stride]=1;
-    }
-    await writer.write(scanlines);
+    const bounds=[left-sourceX,top-sourceTop-row,right-sourceX,bottom-sourceTop-row];
+    await writer.write(pack(high,low,outWidth,rows,bounds,!settings.transparent));
   }
   await writer.close();
   const anchorElement=document.createElement('a');

@@ -9,6 +9,7 @@ mod brush_coverage;
 mod brush_scatter;
 mod pen_geometry;
 mod exr_scanlines;
+mod png_scanlines;
 
 fn alpha(pixel: u32) -> u8 {
     (pixel >> 24) as u8
