@@ -1,0 +1,198 @@
+//! Write the portable project ZIP with the frozen member fingerprints.
+
+use serde::Deserialize;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufReader, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipWriter};
+
+const REPORT: &str = "project-report.json";
+const MIB: u64 = 1024 * 1024;
+const ARCHIVE_LIMIT: u64 = 1024 * MIB;
+const ASSET_LIMIT: u64 = 64 * MIB;
+const ALL_ASSETS_LIMIT: u64 = 512 * MIB;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+type Hashes = BTreeMap<String, String>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PackConfig {
+    out: PathBuf,
+    files: BTreeMap<String, PathBuf>,
+    report: Value,
+    #[serde(default)]
+    expected: Hashes,
+    #[serde(default)]
+    write_report: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TextureStack {
+    bake: Option<Bake>,
+    texture_output: Option<TextureOutput>,
+}
+
+#[derive(Deserialize)]
+struct Bake {
+    files: Hashes,
+}
+
+#[derive(Deserialize)]
+struct TextureOutput {
+    files: BTreeMap<String, OutputImage>,
+}
+
+#[derive(Deserialize)]
+struct OutputImage {
+    sha256: String,
+}
+
+fn expected_hashes(config: &PackConfig) -> Result<Hashes> {
+    let mut expected = config.expected.clone();
+    let secondary = config.report.get("textureSets").and_then(Value::as_object)
+        .into_iter().flat_map(|sets| sets.values());
+    for stack in std::iter::once(&config.report).chain(secondary) {
+        let TextureStack { bake, texture_output } = TextureStack::deserialize(stack)?;
+        if let Some(bake) = bake {
+            expected.extend(bake.files);
+        }
+        if let Some(output) = texture_output {
+            expected.extend(output.files.into_iter().map(|(name, item)| (name, item.sha256)));
+        }
+    }
+    if expected.keys().any(|name| !config.files.contains_key(name)) {
+        return Err("交付包缺少文件".into());
+    }
+    Ok(expected)
+}
+
+fn valid_member(name: &str) -> bool {
+    !name.contains(['\\', '\0', ':'])
+        && name.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
+fn write_member(
+    archive: &mut ZipWriter<BufWriter<File>>, name: &str, file: &mut File,
+    length: u64, options: SimpleFileOptions, buf: &mut [u8],
+) -> Result<String> {
+    archive.start_file(name, options)?;
+    let mut remaining = length;
+    let mut digest = Sha256::new();
+    loop {
+        let count = file.read(buf)?;
+        if count == 0 {
+            break;
+        }
+        remaining = remaining.checked_sub(count as u64).ok_or("打包时交付文件大小变化")?;
+        digest.update(&buf[..count]);
+        archive.write_all(&buf[..count])?;
+    }
+    if remaining != 0 {
+        return Err("打包时交付文件大小变化".into());
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+pub(crate) fn pack_config(file: &Path) -> Result<()> {
+    pack(serde_json::from_reader(BufReader::new(File::open(file)?))?)
+}
+
+fn pack(mut config: PackConfig) -> Result<()> {
+    let expected = expected_hashes(&config)?;
+    let output = config.out.join("project.zip");
+    let file = OpenOptions::new().write(true).create_new(true).open(&output)?;
+    let mut archive = ZipWriter::new(BufWriter::new(file));
+    let deflate = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated)
+        .compression_level(Some(3));
+    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let (mut asset_bytes, mut history_bytes) = (0, 0);
+    let mut hashes = Hashes::new();
+    let mut buf = vec![0; MIB as usize];
+    for (name, source) in &config.files {
+        if !valid_member(name) || name == REPORT {
+            return Err("交付包的文件名无效".into());
+        }
+        let mut file = File::open(source)?;
+        let length = file.metadata()?.len();
+        if name.starts_with("registration/history/") {
+            history_bytes += length;
+            if history_bytes > ARCHIVE_LIMIT {
+                return Err("工程副本的历史投影登记文件超过 1 GiB".into());
+            }
+        }
+        let asset = name.starts_with("editable/assets/");
+        if asset {
+            if !(1..=ASSET_LIMIT).contains(&length) {
+                return Err("工程副本包含超过 64 MiB 的素材".into());
+            }
+            asset_bytes += length;
+            if asset_bytes > ALL_ASSETS_LIMIT {
+                return Err("工程副本的可编辑素材总计不能超过 512 MiB".into());
+            }
+        }
+        let digest = write_member(&mut archive, name, &mut file, length, if asset { stored } else { deflate }, &mut buf)?;
+        if expected.get(name).is_some_and(|hash| hash != &digest) {
+            return Err("打包时交付文件指纹变化".into());
+        }
+        if asset && *name != format!("editable/assets/paint-{digest}.png") {
+            return Err("打包时涂装素材指纹变化".into());
+        }
+        hashes.insert(name.clone(), digest);
+    }
+    config.report["fileSha256"] = serde_json::to_value(hashes)?;
+    let report = serde_json::to_vec_pretty(&config.report)?;
+    archive.start_file(REPORT, deflate)?;
+    archive.write_all(&report)?;
+    archive.finish()?.flush()?;
+    if fs::metadata(output)?.len() > ARCHIVE_LIMIT {
+        return Err("涂装 ZIP 超过 1 GiB，无法恢复".into());
+    }
+    if config.write_report {
+        fs::write(config.out.join(REPORT), report)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use zip::ZipArchive;
+
+    #[test]
+    fn pack_records_frozen_digests_and_rejects_changed_members() {
+        let folder = std::env::temp_dir().join(format!("arachne-zip-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let source = folder.join("图层.png");
+        fs::write(&source, b"abc").unwrap();
+        let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let asset = format!("editable/assets/paint-{digest}.png");
+        let texture = "texture-sets/01-外壳/textures/f_16xl_normal.png";
+        let config = |out, expected| PackConfig {
+            out,
+            files: BTreeMap::from([(asset.clone(), source.clone()), (texture.into(), source.clone())]),
+            report: json!({"textureSets":{"外壳":{"bake":{"files":{(texture):expected}}}}}),
+            expected: Hashes::new(),
+            write_report: true,
+        };
+        pack(config(folder.clone(), digest)).unwrap();
+        let mut zip = ZipArchive::new(File::open(folder.join("project.zip")).unwrap()).unwrap();
+        let report: Value = serde_json::from_reader(zip.by_name(REPORT).unwrap()).unwrap();
+        assert_eq!(report["fileSha256"][&asset], digest);
+        assert_eq!(report["fileSha256"][texture], digest);
+        assert_eq!(zip.by_name(&asset).unwrap().compression(), CompressionMethod::Stored);
+        assert_eq!(zip.by_name(texture).unwrap().compression(), CompressionMethod::Deflated);
+        assert_eq!(report, serde_json::from_slice::<Value>(&fs::read(folder.join(REPORT)).unwrap()).unwrap());
+        drop(zip);
+        let other = folder.join("changed");
+        fs::create_dir(&other).unwrap();
+        assert_eq!(pack(config(other, "outdated")).unwrap_err().to_string(), "打包时交付文件指纹变化");
+        fs::remove_dir_all(folder).unwrap();
+    }
+}

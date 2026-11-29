@@ -1,3 +1,4 @@
+mod paint_archive;
 mod texture_pack;
 
 use std::env::args_os;
@@ -12,7 +13,8 @@ fn main() -> ExitCode {
             Ok(())
         }
         [command, config] if command == "pack-textures" => texture_pack::pack_config(Path::new(config)),
-        _ => Err("用法：arachne-paint-tools pack-textures CONFIG".into()),
+        [command, config] if command == "pack-project" => paint_archive::pack_config(Path::new(config)),
+        _ => Err("用法：arachne-paint-tools pack-textures|pack-project CONFIG".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -2148,7 +2148,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
         Object.assign(report,await archiveTextureSets(preview,input,out,files));
       }
       await run('backup-config',{out,files,report,expected:registration??{}},
-        python,['-X','utf8',path.join(ROOT,'paint_archive.py'),'pack']);
+        paintToolsExecutable(),['pack-project']);
       signal?.throwIfAborted();
       if(withTextures&&read(doc.id).revision!==doc.revision)
         throw Error('工程已变化，请预览并确认当前修订');
@@ -2251,7 +2251,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
         file:render.exrSha256?'render.exr':'render.png',preview:'render.png',report:'render-report.json',engine:render.engine,resolution:render.resolution,
         sha256:render.sha256,pngSha256:render.pngSha256
       },...(registration?{registration}:{})}};
-    await run('package-config',{out:pending,files,report,expected,writeReport:true},python,['-X','utf8',path.join(ROOT,'paint_archive.py'),'pack']);
+    await run('package-config',{out:pending,files,report,expected,writeReport:true},paintToolsExecutable(),['pack-project']);
     signal?.throwIfAborted();
     await fsp.rm(path.join(pending,'editable'),{recursive:true,force:true});
     await fsp.rm(path.join(pending,'packed'),{recursive:true,force:true});

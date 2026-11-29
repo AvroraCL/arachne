@@ -1,7 +1,7 @@
 # coding: utf-8
 """Read the editable payload from a local Arachne delivery ZIP."""
 from pathlib import Path
-from zipfile import BadZipFile, ZipFile, ZipInfo, ZIP_DEFLATED, ZIP_STORED
+from zipfile import BadZipFile, ZipFile
 import hashlib
 import json
 import re
@@ -255,60 +255,9 @@ def unpack(file, output):
         (output / 'manifest.json').write_bytes(manifest_data)
 
 
-def pack_project(config):
-    report = config['report']
-    hashes = {}
-    expected = dict(config.get('expected',{}))
-    for stack in (report, *report.get('textureSets',{}).values()):
-        expected.update(stack.get('bake',{}).get('files',{}))
-        expected.update({name:item['sha256'] for name,item in stack.get('textureOutput',{}).get('files',{}).items()})
-    total_assets = 0
-    require(sum(Path(source).stat().st_size for name, source in config['files'].items()
-                if name.startswith('registration/history/')) <= MAX_HISTORY_BYTES,
-            '工程副本的历史投影登记文件超过 1 GiB')
-    output = Path(config['out']) / 'project.zip'
-    with ZipFile(output, 'x', ZIP_DEFLATED, compresslevel=3) as archive:
-        for name, source in config['files'].items():
-            source = Path(source)
-            asset = name.startswith('editable/assets/')
-            size = source.stat().st_size
-            if asset:
-                require(0 < size <= 64 * MIB, '工程副本包含超过 64 MiB 的素材')
-                total_assets += size
-                require(total_assets <= 512 * MIB, '工程副本的可编辑素材总计不能超过 512 MiB')
-                entry = ZipInfo(name)
-                entry.compress_type = ZIP_STORED
-                entry.file_size = size
-            else:
-                entry = name
-            count = 0
-            checksum = hashlib.sha256()
-            with source.open('rb') as stream, archive.open(entry, 'w') as member:
-                while chunk := stream.read(MIB):
-                    count += len(chunk)
-                    require(count <= size, '打包时交付文件大小变化')
-                    checksum.update(chunk)
-                    member.write(chunk)
-            require(count == size, '打包时交付文件大小变化')
-            digest = hashes[name] = checksum.hexdigest()
-            if name in expected:
-                require(digest == expected[name], '打包时交付文件指纹变化')
-            if asset:
-                require(name == f'editable/assets/paint-{digest}.png', '打包时涂装素材指纹变化')
-        report['fileSha256'] = hashes
-        require(set(expected) <= set(hashes), '交付包缺少文件')
-        report_data = json.dumps(report, ensure_ascii=False, indent=2)
-        archive.writestr(PROJECT, report_data)
-    require(output.stat().st_size <= 1024 * MIB, '涂装 ZIP 超过 1 GiB，无法恢复')
-    if config.get('writeReport'):
-        (Path(config['out']) / PROJECT).write_text(report_data, encoding='utf-8')
-
-
 if __name__ == '__main__':
     try:
-        if sys.argv[1] == 'pack':
-            pack_project(json.loads(Path(sys.argv[2]).read_bytes()))
-        elif sys.argv[1] == 'unpack':
+        if sys.argv[1] == 'unpack':
             unpack(Path(sys.argv[2]), Path(sys.argv[3]))
         else:
             unpack(Path(sys.argv[1]), Path(sys.argv[2]))
