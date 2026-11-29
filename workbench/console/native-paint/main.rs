@@ -29,6 +29,7 @@ fn main() -> ExitCode {
         [command, config] if command == "paint-glb" => arachne_paint::export_paint_glb(Path::new(config)),
         [command, config] if command == "material-profiles" => arachne_paint::stage_material_profiles(Path::new(config)),
         [command, archive, output] if command == "unpack-project" => restore_archive::unpack(Path::new(archive), Path::new(output)),
+        [command, staging, output] if command == "copy-restored-assets" => restore_archive::copy_assets(Path::new(staging), Path::new(output)),
         [command, archive, output] if command == "unpack-release" => release_zip::extract(Path::new(archive), Path::new(output)),
         [command, directory, archive] if command == "pack-release" => release_zip::pack(Path::new(directory), Path::new(archive)),
         [command, png, ico] if command == "release-ico" => arachne_paint::write_release_ico(Path::new(png), Path::new(ico)),
@@ -104,7 +105,7 @@ fn main() -> ExitCode {
                 .and_then(|png| std::fs::write(Path::new(output), png).map_err(Into::into))
         }
         [command, path] if command == "hold-service-lock" => service_lock::hold(Path::new(path)).map_err(Into::into),
-        _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project|paint-glb CONFIG、unpack-project ZIP OUTPUT、",
+        _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project|paint-glb CONFIG、unpack-project ZIP OUTPUT、copy-restored-assets STAGING OUTPUT、",
             "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、",
             "demo-glb GLB、primitive-glb KIND NAME、glb-register CONFIG、install-legacy-glb CONFIG、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
             "material-images|material-profiles|document-photo CONFIG、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 或 hold-service-lock PATH").into()),

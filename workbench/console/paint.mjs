@@ -1758,28 +1758,21 @@ function validateRestoredLayers(layers){
     }
   }
 }
+async function restoreArchiveFiles(args,fallback){
+  try{
+    await renderTextFile(paintToolsExecutable(),args,{windowsHide:true,timeout:120_000,maxBuffer:256*1024});
+  }catch(error){
+    const reason=error.stderr?.trim().split(/\r?\n/).at(-1);
+    throw Error(reason&&/^[\u4e00-\u9fff]/.test(reason)?reason:fallback);
+  }
+}
 export async function restorePaint(archive,scratch){
   const folder=path.join(scratch,'editable');
   fs.mkdirSync(folder);
-  try{
-    await renderTextFile(paintToolsExecutable(),
-      ['unpack-project',archive,folder],
-      {windowsHide:true,timeout:120_000,maxBuffer:256*1024});
-  }catch(error){
-    const reason=error.stderr?.trim().split(/\r?\n/).at(-1);
-    throw Error(reason&&/^[\u4e00-\u9fff]/.test(reason)?reason:'无法读取涂装 ZIP');
-  }
-  const manifest=fields(JSON.parse(fs.readFileSync(path.join(folder,'manifest.json'),'utf8')),
-    ['format','version','name','revision','previewId','geometry','paint','modeling']);
-  const geometry=fields(manifest.geometry,['material','modelSha256','uvSha256','registrationSha256','editedModelSha256','modelFingerprint']);
-  const projectOnly=manifest.format===archiveFormat;
-  if(![1,2].includes(manifest.version)||typeof manifest.name!=='string'||!manifest.name.trim()||manifest.name.length>100||
-     !Number.isSafeInteger(manifest.revision)||manifest.revision<0||
-     typeof geometry.material!=='string'||!geometry.material||geometry.material.length>256||!sha256(geometry.modelSha256)||!sha256(geometry.registrationSha256)||
-     (!projectOnly&&(typeof manifest.previewId!=='string'||!/^[\w-]{1,100}$/.test(manifest.previewId)||
-       !sha256(geometry.uvSha256))))
-    throw Error('涂装 ZIP 的可编辑清单无效');
-  const {base,baseChannels,layers,textFonts:projectFonts,surfaceBindings,materialGraph,materials,brushes,imageDocuments,objectNames,sceneCursor,renderCamera,renderBookmarks,renderAppearance,renderLighting,renderOptics,renderPreset,renderRegion,renderVisibility,sourceMaterials,textureSets}=fields(manifest.paint,['base','baseChannels','layers','assets','textFonts','surfaceBindings','materialGraph','materials','brushes','imageDocuments','objectNames','sceneCursor','renderCamera','renderBookmarks','renderAppearance','renderLighting','renderOptics','renderPreset','renderRegion','renderVisibility','sourceMaterials','textureSets']);
+  await restoreArchiveFiles(['unpack-project',archive,folder],'无法读取涂装 ZIP');
+  const manifest=JSON.parse(await fsp.readFile(path.join(folder,'manifest.json'),'utf8'));
+  const {geometry}=manifest;
+  const {base,baseChannels,layers,textFonts:projectFonts,surfaceBindings,materialGraph,materials,brushes,imageDocuments,objectNames,sceneCursor,renderCamera,renderBookmarks,renderAppearance,renderLighting,renderOptics,renderPreset,renderRegion,renderVisibility,sourceMaterials,textureSets}=manifest.paint;
   validateRestoredLayers(layers);
   const checkedAssets=JSON.parse(await fsp.readFile(path.join(folder,'assets.json'),'utf8'));
   const assets=Object.fromEntries(Object.keys(manifest.paint.assets).map(id=>[id,checkedAssets[id]]));
@@ -1834,13 +1827,9 @@ export async function restorePaint(archive,scratch){
          doc.source.format==='glb'&&doc.modeling.modelSha256!==geometry.modelSha256)
         throw Error('建模修改指纹与工程副本不一致');
     }
-    return forkProject(source.id,doc,manifest.name,destination=>{
-      for(const item of Object.values(paint.assets)){
-        const file=path.join(destination,item.file);
-        fs.copyFileSync(path.join(folder,item.file),file,fs.constants.COPYFILE_EXCL);
-        if(hash(file)!==item.id)throw Error('恢复时素材指纹变化');
-      }
-    });
+    return forkProject(source.id,doc,manifest.name,Object.keys(assets).length
+      ? destination=>restoreArchiveFiles(['copy-restored-assets',folder,destination],'无法恢复涂装素材')
+      : undefined);
   };
   if(source)return restore(source);
   const registration=path.join(folder,'registration');

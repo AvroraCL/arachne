@@ -24,6 +24,7 @@ const ENTRY_LIMIT: &str = "交付包文件超出导入大小限制";
 const PNG_LIMIT: u64 = 72 * MIB;
 const ASSET_LIMIT: u64 = 64 * MIB;
 const INVALID_ASSET_PNG: &str = "素材须为完整的 PNG，且不超过 64 MiB 和 8192 像素宽高";
+const RESTORE_ASSET_HASH: &str = "恢复时素材指纹变化";
 const MAPS: [&str; 8] = ["BaseColor", "metallic", "roughness", "normal", "height", "emission", "alpha", "ao"];
 const REGISTRATION: [(&str, u64); 4] = [("model.glb", 128), ("base.png", 72),
     ("metadata.json", 1), ("registration.json", 1)];
@@ -58,6 +59,44 @@ fn digest(value: &Value) -> Result<&str> {
     let value = text(value)?;
     require(is_digest(value), INVALID)?;
     Ok(value)
+}
+
+fn supported_fields(value: &Value, keys: &[&str]) -> Result<()> {
+    require(
+        value.as_object().is_some_and(|fields| fields.keys().all(|key| keys.contains(&key.as_str()))),
+        "不支持的属性",
+    )
+}
+
+fn trim_label(value: &str) -> &str {
+    // Match the JavaScript whitespace rules used for archived names.
+    value.trim_matches(|ch: char| ch == '\u{feff}' || (ch != '\u{85}' && ch.is_whitespace()))
+}
+
+fn check_editable_manifest(manifest: &Value, project: bool) -> Result<()> {
+    supported_fields(manifest, &["format", "version", "name", "revision", "previewId", "geometry", "paint", "modeling"])?;
+    let geometry = field(manifest, "geometry")?;
+    supported_fields(geometry, &["material", "modelSha256", "uvSha256", "registrationSha256", "editedModelSha256", "modelFingerprint"])?;
+    let name = text(field(manifest, "name")?)?;
+    let revision = field(manifest, "revision")?.as_f64().ok_or(INVALID)?;
+    let material = text(field(geometry, "material")?)?;
+    require(!trim_label(name).is_empty() && name.encode_utf16().count() <= 100
+        && (0.0..=9_007_199_254_740_991.0).contains(&revision) && revision.fract() == 0.0
+        && !material.is_empty() && material.encode_utf16().count() <= 256, INVALID)?;
+    digest(field(geometry, "modelSha256")?)?;
+    digest(field(geometry, "registrationSha256")?)?;
+    if !project {
+        let preview = text(field(manifest, "previewId")?)?;
+        require((1..=100).contains(&preview.len())
+            && preview.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')), INVALID)?;
+        digest(field(geometry, "uvSha256")?)?;
+    }
+    supported_fields(field(manifest, "paint")?, &[
+        "base", "baseChannels", "layers", "assets", "textFonts", "surfaceBindings", "materialGraph", "materials",
+        "brushes", "imageDocuments", "objectNames", "sceneCursor", "renderCamera", "renderBookmarks",
+        "renderAppearance", "renderLighting", "renderOptics", "renderPreset", "renderRegion", "renderVisibility",
+        "sourceMaterials", "textureSets",
+    ])
 }
 
 fn zip_count(file: &mut BufReader<File>) -> Result<usize> {
@@ -340,15 +379,10 @@ struct RestoredAsset<'a> {
 }
 
 fn asset_label(asset: &Value) -> Result<(&str, Option<&str>)> {
-    let asset = object(asset)?;
-    require(
-        asset.keys().all(|key| matches!(key.as_str(), "name" | "path" | "sha256" | "purpose")),
-        "不支持的属性",
-    )?;
+    supported_fields(asset, &["name", "path", "sha256", "purpose"])?;
     let invalid = "交付包素材记录无效";
     let name = asset.get("name").and_then(Value::as_str).ok_or(invalid)?;
-    // Match the existing JavaScript trim and string length when restoring labels.
-    let label = name.trim_matches(|ch: char| ch == '\u{feff}' || (ch != '\u{85}' && ch.is_whitespace()));
+    let label = trim_label(name);
     require(!label.is_empty() && name.encode_utf16().count() <= 100, invalid)?;
     let purpose = asset.get("purpose");
     require(purpose.is_none_or(|value| value == "selection"), "交付包素材用途无效")?;
@@ -439,6 +473,7 @@ pub(crate) fn unpack(archive: &Path, output: &Path) -> Result<()> {
     let manifest_bytes = input.read(MANIFEST, 64 * MIB, Some(hash_of(hashes, MANIFEST)?))?;
     let manifest = archive_json::parse(&manifest_bytes)?;
     metadata_matches(&manifest, &report, project)?;
+    check_editable_manifest(&manifest, project)?;
     let paint = field(&manifest, "paint")?;
     if project {
         if report.get("bake").is_some() {
@@ -463,6 +498,29 @@ pub(crate) fn unpack(archive: &Path, output: &Path) -> Result<()> {
     unpack_assets(&mut input, output, paint, field(&report, "editable")?, hashes)?;
     let mut file = OpenOptions::new().write(true).create_new(true).open(output.join("manifest.json"))?;
     file.write_all(&manifest_bytes)?;
+    Ok(())
+}
+
+pub(crate) fn copy_assets(staging: &Path, destination: &Path) -> Result<()> {
+    let index = read_local_json(&staging.join("assets.json"))?;
+    let mut buffer = vec![0; MIB as usize];
+    for id in object(&index)?.keys() {
+        require(is_digest(id), RESTORE_ASSET_HASH)?;
+        let file = format!("paint-{id}.png");
+        let source = File::open(staging.join(&file))?;
+        let mut output = OpenOptions::new().read(true).write(true).create_new(true).open(destination.join(file))?;
+        let size = io::copy(&mut source.take(ASSET_LIMIT + 1), &mut output)?;
+        require((1..=ASSET_LIMIT).contains(&size), RESTORE_ASSET_HASH)?;
+        output.rewind()?;
+        let mut checksum = Sha256::new();
+        let mut output = output.take(ASSET_LIMIT + 1);
+        loop {
+            let count = output.read(&mut buffer)?;
+            if count == 0 { break; }
+            checksum.update(&buffer[..count]);
+        }
+        require(output.limit() == ASSET_LIMIT + 1 - size && format!("{:x}", checksum.finalize()) == *id, RESTORE_ASSET_HASH)?;
+    }
     Ok(())
 }
 
@@ -513,6 +571,15 @@ mod tests {
         assert_eq!(fs::read(dst.join(&file)).unwrap(), pixels);
         assert_eq!(read_local_json(&dst.join("assets.json")).unwrap(),
             json!({(&id):{"id":id,"file":file,"sha256":id,"name":"蒙版","width":3,"height":2,"purpose":"selection"}}));
+        let published = folder.join("published");
+        fs::create_dir(&published).unwrap();
+        copy_assets(&dst, &published).unwrap();
+        assert_eq!(fs::read(published.join(&file)).unwrap(), pixels);
+        fs::write(dst.join(&file), &corrupted).unwrap();
+        assert!(copy_assets(&dst, &published).is_err());
+        assert_eq!(fs::read(published.join(&file)).unwrap(), pixels);
+        fs::remove_file(published.join(&file)).unwrap();
+        assert_eq!(copy_assets(&dst, &published).unwrap_err().to_string(), RESTORE_ASSET_HASH);
         fs::remove_dir_all(folder).unwrap();
     }
 
@@ -523,12 +590,15 @@ mod tests {
         let archive = folder.join("legacy.zip");
         let dst = folder.join("restored");
         fs::create_dir(&dst).unwrap();
-        let geometry = json!({"modelSha256":"model","uvSha256":"original"});
-        let manifest = json!({"format":"arachne-pbr-paint","version":1,"revision":2,"previewId":"baked",
+        let model = "1".repeat(64);
+        let uv = "2".repeat(64);
+        let geometry = json!({"material":"外壳","modelSha256":model,"uvSha256":uv,"registrationSha256":"3".repeat(64)});
+        let manifest = json!({"format":"arachne-pbr-paint","version":1,"name":"旧版涂装","revision":2,"previewId":"baked",
             "geometry":geometry,"paint":{"assets":{}}});
         let bytes = serde_json::to_vec(&manifest).unwrap();
-        let checks = json!({"source_sha256":"model","uv_before":"original","uv_after":"original"});
-        let write = |expected: String| {
+        let checks = json!({"source_sha256":model,"uv_before":uv,"uv_after":uv});
+        let write = |manifest: &Value, expected: Option<String>| {
+            let bytes = serde_json::to_vec(manifest).unwrap();
             let mut zip = ZipWriter::new(File::create(&archive).unwrap());
             zip.start_file(MANIFEST, SimpleFileOptions::default()).unwrap();
             zip.write_all(&bytes).unwrap();
@@ -536,15 +606,26 @@ mod tests {
             zip.write_all(b"other").unwrap();
             zip.start_file(DELIVERY, SimpleFileOptions::default()).unwrap();
             zip.write_all(&serde_json::to_vec(&json!({
-                "revision":2,"previewId":"baked","uv":checks,"cycles":checks,
-                "editable":{"manifestPath":MANIFEST,"geometry":geometry,"assetCount":0},
-                "fileSha256":{(MANIFEST):expected}
+                "revision":manifest["revision"],"previewId":manifest["previewId"],"uv":checks,"cycles":checks,
+                "editable":{"manifestPath":MANIFEST,"geometry":manifest["geometry"],"assetCount":0},
+                "fileSha256":{(MANIFEST):expected.unwrap_or_else(|| format!("{:x}", Sha256::digest(&bytes)))}
             })).unwrap()).unwrap();
             zip.finish().unwrap();
         };
-        write("0".repeat(64));
+        write(&manifest, Some("0".repeat(64)));
         assert_eq!(unpack(&archive, &dst).unwrap_err().to_string(), FINGERPRINT);
-        write(format!("{:x}", Sha256::digest(&bytes)));
+        for (key, value) in [("name", json!("\u{feff} ")), ("revision", json!(9_007_199_254_740_992u64)), ("previewId", json!("不可用"))] {
+            let mut invalid = manifest.clone();
+            invalid[key] = value;
+            write(&invalid, None);
+            assert_eq!(unpack(&archive, &dst).unwrap_err().to_string(), INVALID);
+            assert!(!dst.join("assets.json").exists());
+        }
+        let mut invalid = manifest.clone();
+        invalid["paint"]["unsupported"] = json!(true);
+        write(&invalid, None);
+        assert_eq!(unpack(&archive, &dst).unwrap_err().to_string(), "不支持的属性");
+        write(&manifest, None);
         unpack(&archive, &dst).unwrap();
         assert_eq!(fs::read(dst.join("manifest.json")).unwrap(), bytes);
         let mut zip = fs::read(&archive).unwrap();
