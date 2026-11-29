@@ -914,10 +914,22 @@ class _RegisteredBuffers:
         self.release(self.handle)
 
 
+def _registered_array(address,ctype,shape,backing):
+    import numpy as np
+
+    if address is None:
+        return None
+    storage = (ctype*math.prod(shape)).from_address(address)
+    # NumPy retains the native allocation through the memoryview and its slices.
+    storage.owner = backing
+    result = np.ctypeslib.as_array(storage).reshape(shape)
+    result.flags.writeable = False
+    return result
+
+
 def _registration_view(read,release,layout,request,*inputs):
     from ctypes import byref, create_string_buffer
     import json
-    import numpy as np
 
     request = json.dumps(request).encode('utf-8')
     error,view = create_string_buffer(1024),layout()
@@ -927,16 +939,7 @@ def _registration_view(read,release,layout,request,*inputs):
     backing = _RegisteredBuffers(handle,release)
 
     def array(name,ctype,shape):
-        address = getattr(view,name)
-        if address is None:
-            return None
-        storage = (ctype*math.prod(shape)).from_address(address)
-        # NumPy retains the ctypes buffer through its memoryview, including
-        # slices that are kept alive after the geometry cache is evicted.
-        storage.owner = backing
-        pixels = np.ctypeslib.as_array(storage).reshape(shape)
-        pixels.flags.writeable = False
-        return pixels
+        return _registered_array(getattr(view,name),ctype,shape,backing)
 
     return backing,view,array
 
@@ -2620,15 +2623,16 @@ def projector_visibility_kernel():
 
 @lru_cache(maxsize=1)
 def spatial_projector_kernel():
-    from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_uint8, c_void_p
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_int32, c_int64, c_size_t, c_void_p
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_project_spatial_decal_v1',None)
+    library = native_paint_library()
+    solve = getattr(library,'arachne_project_spatial_decal_v2',None)
     if solve is None:
         return None
+    release = library.arachne_free_spatial_decal_v2
+    release.argtypes,release.restype = [c_void_p],None
     point = c_float*3
-    scalar = POINTER(c_float)
-    math_step = CFUNCTYPE(c_bool,c_uint8,c_size_t,scalar,scalar,scalar)
 
     class Samples(Structure):
         _fields_ = [(name,c_void_p) for name in ('ids','owners','points','normals','triangles')]+[
@@ -2639,7 +2643,10 @@ def spatial_projector_kernel():
         _fields_ = [(name,point) for name in ('center','normal','up')]+[
             ('size',c_float),('depth',c_float),('rotation',c_double),('width',c_size_t),('height',c_size_t)]
 
-    solve.argtypes,solve.restype = [POINTER(Samples),POINTER(Projector),math_step,c_void_p,c_void_p],c_size_t
+    class View(Structure):
+        _fields_ = [('ids',c_void_p),('uv',c_void_p),('count',c_size_t)]
+
+    solve.argtypes,solve.restype = [POINTER(Samples),POINTER(Projector),POINTER(View)],c_void_p
 
     def project(surface,settings,image_shape):
         ids, owners, points, normals, triangles = (surface.ids,surface.owner,surface.xyz,surface.normals,surface.positions)
@@ -2655,37 +2662,13 @@ def spatial_projector_kernel():
                           ids.itemsize==8,owners.itemsize==8)
         projector = Projector(*(point(*settings[name]) for name in ('center','normal','up')),
                               settings['size'],settings['depth'],settings['rotation'],width,height)
-        selected = np.empty(len(ids),ids.dtype)
-        uv = np.empty((len(ids),2),np.float32)
-        failure = None
-        view = np.ctypeslib.as_array
-
-        @math_step
-        def compatible_math(stage,count,source,basis,output):
-            # Keep the prior NumPy wheel's rounding for saved projection edges.
-            nonlocal failure
-            try:
-                if stage==0:
-                    output[0] = np.linalg.norm(view(source,shape=(3,)))
-                elif stage==1:
-                    directions = view(source,shape=(count,3))
-                    np.einsum('ij,j->i',directions,view(basis,shape=(3,)),out=view(output,shape=(count,)))
-                else:
-                    shape = (count,3) if stage==2 else (count,3,3)
-                    np.matmul(view(source,shape=shape),view(basis,shape=(3,3)),out=view(output,shape=shape))
-                return True
-            except (ValueError, TypeError, FloatingPointError, MemoryError) as error:
-                failure = error
-                return False
-
-        used = solve(byref(samples),byref(projector),compatible_math,selected.ctypes.data,uv.ctypes.data)
-        if failure is not None:
-            raise failure
-        if used > len(ids):
+        view = View()
+        handle = solve(byref(samples),byref(projector),byref(view))
+        if handle is None:
             raise ValueError('三维贴花的变换或原 UV 索引无效')
-        if used < len(ids):
-            # Cache only the compact result, even for a small decal on a 4K atlas.
-            return selected[:used].copy(),uv[:used].copy()
+        backing = _RegisteredBuffers(handle,release)
+        selected = _registered_array(view.ids,c_int64 if samples.wide_ids else c_int32,(view.count,),backing)
+        uv = _registered_array(view.uv,c_float,(view.count,2),backing)
         return selected,uv
 
     return project

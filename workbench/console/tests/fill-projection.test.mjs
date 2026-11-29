@@ -205,6 +205,7 @@ normals=rng.uniform(-1,1,(26,3)).astype(np.float32)
 xyz=rng.uniform(-.8,.8,(30960,3)).astype(np.float32)
 owners=rng.integers(0,len(normals),len(xyz))
 ids=np.flatnonzero(rng.random(len(xyz))>.35)
+blas=getattr(np.__config__,'CONFIG',{}).get('Build Dependencies',{}).get('blas',{}).get('name')
 for indexes,owner_type in ((np.int32,np.int64),(np.int64,np.int32)):
     for subset in (ids[:0],ids[:1],ids[:7],ids):
         surface=SimpleNamespace(positions=positions,normals=normals,ids=subset.astype(indexes),
@@ -213,12 +214,16 @@ for indexes,owner_type in ((np.int32,np.int64),(np.int64,np.int32)):
             options=dict(center=[.07,-.09,.15],normal=[-.25,.62,.78],up=[.2,.9,-.31],
                          size=1.2,depth=.19,rotation=rotation)
             shape=(132,481)
-            expected=spatial_decal(surface,options,shape)
+            expected=spatial_decal(surface,options,shape,saved_precision=True)
             with patch('paint_surface.projector_visibility',side_effect=AssertionError('Python projector ran')):
                 actual=Surface._project(surface,options,shape)
             assert actual[0].dtype==indexes and actual[1].dtype==np.float32
+            assert all(not array.flags.writeable for array in actual)
             np.testing.assert_array_equal(actual[0],expected[0])
             np.testing.assert_array_equal(actual[1],expected[1])
+            if blas=='accelerate':
+                for projected,previous in zip(actual,spatial_decal(surface,options,shape)):
+                    np.testing.assert_array_equal(projected,previous)
             if len(subset)>100:
                 assert 10<len(actual[0])<len(subset)
 # Bounds stay inclusive and a sample immediately outside is excluded.
@@ -233,6 +238,29 @@ params=dict(center=[0,0,0],normal=[0,0,1],up=[0,1,0],size=1,depth=.375,rotation=
 order,uv=project(fixture,params,(16,16))
 np.testing.assert_array_equal(order,[28,9])
 np.testing.assert_array_equal(uv,[[1,0],[.5,.5]])
+# Exercise both tails of the previous matrix path with all samples increasing
+# and inside the receiver. A retained slice owns the native buffer.
+front=SimpleNamespace(ids=np.arange(2049,dtype=np.int32),owner=np.zeros(2049,np.int64),
+    xyz=rng.uniform(-.1,.1,(2049,3)).astype(np.float32),normals=np.float32([[0,0,1]]),
+    positions=np.empty((0,3,3),np.float32))
+options=dict(params,normal=[.12,-.23,1],rotation=29.5)
+for count in (2,3,7,2047,2049):
+    front.ids=np.arange(count,dtype=np.int32)
+    expected=spatial_decal(front,options,(59,83),saved_precision=True)
+    direct=project(front,options,(59,83))
+    np.testing.assert_array_equal(direct[0],front.ids)
+    if blas=='accelerate':
+        np.testing.assert_array_equal(direct[1],spatial_decal(front,options,(59,83))[1])
+    retained=direct[1][::2]
+    del direct
+    np.testing.assert_array_equal(retained,expected[1][::2])
+front.owner[0]=1
+try:
+    project(front,options,(59,83))
+except ValueError as error:
+    assert '原 UV 索引' in str(error)
+else:
+    raise AssertionError('invalid projector face index was accepted')
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
   if(result==='unbuilt')t.skip('build the native paint kernel for projector compaction checks');

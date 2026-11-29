@@ -190,7 +190,8 @@ def composite_layers(cfg, step, material_images, live_stride):
         projector = layer.get('projector')
         projection_surface, reference_valid, reference_uv = reference_geometry(layer) if image is not None else (surface,valid,uv)
         projection = projection_surface.project(projector,image.shape) if projector else None
-        if projection is not None:
+        # An updated model can exclude some receivers of a historic projection.
+        if projection is not None and projection_surface is not surface:
             projected_ids, projected_uv = projection
             keep = surface.allowed[projected_ids]
             projection = projected_ids[keep], projected_uv[keep]

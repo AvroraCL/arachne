@@ -388,28 +388,55 @@ def decal_coordinates(u,v,layer,shape):
 
 
 
-def spatial_decal(surface,projector,image_shape):
+def spatial_decal(surface,projector,image_shape,*,saved_precision=False):
     from paint_surface import projector_visibility
 
     center = np.asarray(projector['center'],dtype=np.float32)
     normal = np.asarray(projector['normal'],dtype=np.float32)
     up = np.asarray(projector['up'],dtype=np.float32)
-    normal /= np.linalg.norm(normal)
+    def norm(vector):
+        if not saved_precision:
+            return np.linalg.norm(vector)
+        xx,yy,zz = vector*vector
+        return np.sqrt((xx+zz)+yy)
+    normal /= norm(normal)
     right = np.cross(up,normal)
-    right /= np.linalg.norm(right)
+    right /= norm(right)
     up = np.cross(normal,right)
     angle = math.radians(projector['rotation'])
     right,up = right*math.cos(angle)+up*math.sin(angle),up*math.cos(angle)-right*math.sin(angle)
     height,width = image_shape[:2]
     extent = projector['size']*np.array([width,height],np.float32)/max(width,height)
     basis = np.stack([right/extent[0],-up/extent[1],normal],axis=1)
-    ids = surface.ids[np.einsum('ij,j->i',surface.normals[surface.owner[surface.ids]],normal)>.15]
-    coords = (surface.xyz[ids]-center)@basis
+    faces = surface.normals[surface.owner[surface.ids]]
+
+    def contract(left,right,short=False):
+        # Promote the contribution of each fused multiply-add, then round
+        # once. The short path rounds the last product before summing.
+        x,y,z = np.moveaxis(left,-1,0)
+        a,b,c = right
+        xy = np.float32(x*a + y.astype(np.float64)*b)
+        return xy+z*c if short else np.float32(xy+z.astype(np.float64)*c)
+
+    def transform(points):
+        local = points-center
+        if not saved_precision:
+            return local@basis
+        vector = local[...,None,:]
+        result = contract(vector,basis,short=points.ndim==3)
+        if points.ndim==2 and 1<len(points)<2048 and len(points)%4:
+            tail=len(points)%4
+            result[-tail:]=contract(vector[-tail:],basis,short=True)
+        return result
+
+    facing = contract(faces,normal) if saved_precision else np.einsum('ij,j->i',faces,normal)
+    ids = surface.ids[facing>.15]
+    coords = transform(surface.xyz[ids])
     inside = (np.abs(coords[:,:2])<=.5).all(axis=1)&(np.abs(coords[:,2])<=projector['depth'])
     ids,coords = ids[inside],coords[inside]
     if not len(ids):
         return ids,coords[:,:2]
-    visible = projector_visibility((surface.positions-center)@basis,coords)
+    visible = projector_visibility(transform(surface.positions),coords)
     return ids[visible],coords[visible,:2]+.5
 
 

@@ -151,14 +151,20 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   assert.ok(projectedResponse.ok(),await projectedResponse.text());
   const rotatedSpatial=await projectedResponse.json();
   assert.equal(rotatedSpatial.paint.layers.find(layer=>layer.id===projectedDecal.id).projector.rotation,26.25);
-  assert.ok(!(await sample(rotatedSpatial,'spatial-decal')).equals(spatialPixels));
-  await shown(rotatedSpatial,'spatial-decal-view');
-  const spatialBake=await bake(rotatedSpatial,'spatial-decal');
+  const rotatedPixels=await sample(rotatedSpatial,'spatial-decal');
+  assert.ok(!rotatedPixels.equals(spatialPixels));
+  const spatialUndo=await api(paint+'/undo',{revision:rotatedSpatial.revision});
+  assert.ok((await sample(spatialUndo)).equals(spatialPixels));
+  const spatialRedo=await api(paint+'/redo',{revision:spatialUndo.revision});
+  await page.reload();
+  assert.ok((await sample(spatialRedo)).equals(rotatedPixels));
+  await shown(spatialRedo,'spatial-decal-view');
+  const spatialBake=await bake(spatialRedo,'spatial-decal');
   assert.equal(spatialBake.paintReport.protectedTexelsWritten,0);
   const spatialColor=await fetch(origin+spatialBake.colorUrl);
   assert.ok(spatialColor.ok);
   await fs.writeFile(path.join(folder,'spatial-decal-color.png'),Buffer.from(await spatialColor.arrayBuffer()));
-  console.log('Spatial decal occlusion, UI rotation, preview and 4K bake passed.');
+  console.log('Spatial decal occlusion, UI rotation, exact undo/redo, reopen and 4K bake passed.');
   if(process.env.ARACHNE_PROJECTION_EVIDENCE){
     const evidence=process.env.ARACHNE_PROJECTION_EVIDENCE;
     await fs.mkdir(evidence,{recursive:true});
