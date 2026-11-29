@@ -849,18 +849,31 @@ def _composite_buffers(result,ids,pixels,opacity):
 
 
 @lru_cache(maxsize=1)
-def composite_tone_tile_kernel():
-    from ctypes import POINTER, Structure, byref, c_bool, c_float, c_size_t, c_ssize_t, c_uint8
-    import numpy as np
+def _composite_tone_options():
+    from ctypes import Structure, c_bool, c_float, c_uint8
     from image_color_spaces import GRAY_SPACES, transfer_parameters
 
-    solve = getattr(native_paint_library(), 'arachne_composite_tone_tile_v1', None)
-    if solve is None:
-        return None
     class Options(Structure):
         _fields_ = [('transfer',c_float*3),('source',c_uint8*4),('backdrop',c_uint8*4),
                     ('kind',c_uint8),('gray',c_bool)]
 
+    def make(tone,space):
+        kind,*transfer = transfer_parameters(space,True)
+        return Options((c_float*3)(*transfer),(c_uint8*4)(*tone['source']),
+                       (c_uint8*4)(*tone['backdrop']),kind,space in GRAY_SPACES)
+
+    return Options,make
+
+
+@lru_cache(maxsize=1)
+def composite_tone_tile_kernel():
+    from ctypes import POINTER, byref, c_bool, c_float, c_size_t, c_ssize_t, c_uint8
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_composite_tone_tile_v1', None)
+    if solve is None:
+        return None
+    Options,tone_options = _composite_tone_options()
     target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     source = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
     indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
@@ -875,12 +888,61 @@ def composite_tone_tile_kernel():
         if operation is None or args is None:
             return None
         ids,pixels,scalar,mask = args
-        kind,*transfer = transfer_parameters(space,True)
-        options = Options((c_float*3)(*transfer),(c_uint8*4)(*tone['source']),
-                          (c_uint8*4)(*tone['backdrop']),kind,space in GRAY_SPACES)
+        options = tone_options(tone,space)
         pointer = None if mask is None else mask.ctypes.data_as(weights)
         return solve(result,len(result),ids,pixels,len(ids),scalar,pointer,operation,
                      clipped,byref(options),-1 if sample is None else sample)
+
+    return composite
+
+
+@lru_cache(maxsize=1)
+def composite_document_buffer_kernel():
+    from ctypes import POINTER, byref, c_float, c_size_t, c_ssize_t, c_uint8, c_void_p
+    import numpy as np
+
+    library = native_paint_library()
+    solve = getattr(library,'arachne_composite_document_buffer_v1',None)
+    indices = getattr(library,'arachne_document_buffer_indices_v1',None)
+    if solve is None or indices is None:
+        return None
+    Options,tone_options = _composite_tone_options()
+    source = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    output = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [target,source,c_size_t,c_float,c_uint8,c_void_p,c_void_p,c_size_t,POINTER(Options),c_ssize_t]
+    solve.restype = c_float
+    indices.argtypes,indices.restype = [source,c_size_t,c_size_t,output],c_size_t
+
+    def composite(result,pixels,opacity,mode,*,mask=None,tone=None,space='srgb',pick=None):
+        if result.shape!=pixels.shape or result.ndim!=2 or result.shape[1]!=4:
+            raise ValueError('绘制图层组的颜色缓冲区格式无效')
+        code = BLEND_MODE_CODES[mode]
+        start,stop,sample = 0,len(result),-1
+        if pick:
+            sample = pick[0]
+            if pick[2]:
+                start,stop = sample,sample+1
+        if mask is None:
+            options = tone_options(tone,space) if tone else None
+            coverage = solve(result[start:stop],pixels[start:stop],stop-start,opacity,code,None,None,0,
+                             byref(options) if options is not None else None,sample-start)
+            return coverage if coverage>=0 else None
+
+        tile_size = min(131072,stop-start)
+        if not tile_size:
+            return None
+        scratch = np.empty(tile_size,dtype=np.intp)
+        for left in range(start,stop,tile_size):
+            tile = pixels[left:min(left+tile_size,stop)]
+            count = indices(tile,len(tile),left,scratch)
+            if count:
+                ids = scratch[:count]
+                coverage = mask(ids)
+                if coverage.shape!=(count,) or coverage.dtype!=np.float32:
+                    raise ValueError('绘制图层组的蒙版缓冲区格式无效')
+                weights = np.require(coverage,requirements=('C','A'))
+                solve(result,pixels,len(result),opacity,code,ids.ctypes.data,weights.ctypes.data,count,None,-1)
 
     return composite
 
@@ -4890,7 +4952,7 @@ def require_native_paint():
         mask_replay_kernel, paint_replay_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel,
         uv_selection_tile_kernels, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
-        alpha_bounds_kernel, document_stack_kernels, opacity_planes_kernel, feathered_mask_kernels,
+        alpha_bounds_kernel, document_stack_kernels, composite_document_buffer_kernel, opacity_planes_kernel, feathered_mask_kernels,
         shape_kernels,
     )
     if _supports_bundled_affine():

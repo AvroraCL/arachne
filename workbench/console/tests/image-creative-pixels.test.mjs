@@ -377,6 +377,11 @@ assert list(out[128,201])==[0,0,255,255],out[128,201]
 assert layout_probe(document,{},256,dict(point=[.5,.5]))=={'hit':'tint'}
 assert layout_probe(document,{},256,dict(point=[.25,.5]))=={'hit':'backdrop'}
 
+layers[4].update(maskEnabled=True,maskBase=.6)
+masked=composite_document(document,{},256)
+assert list(masked[128,128])==[19,10,236,255],masked[128,128]
+assert layout_probe(document,{},256,dict(point=[.5,.5]))=={'hit':'tint'}
+
 _,mix=document_stack_kernels()
 rng=np.random.default_rng(2061)
 source=rng.random((2048,4),dtype=np.float32)
@@ -387,6 +392,46 @@ for mask in (None,rng.random(len(source),dtype=np.float32),rng.random(len(source
     actual=source.copy()
     mix(actual,group,.67,mask)
     np.testing.assert_array_equal(actual,expected)
+`],{cwd:new URL('..',import.meta.url)});
+});
+
+test('flattened drawing groups resolve directly from the RGBA plane with exact tone gates and sampling',()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`
+import numpy as np
+from image_documents import composite_tile, image_tiles, point_tiles
+from paint_kernel import composite_document_buffer_kernel
+
+composite=composite_document_buffer_kernel()
+count=131141
+sample=131090
+rng=np.random.default_rng(309)
+back=rng.random((count,4),dtype=np.float32)
+source=rng.random(back.shape,dtype=np.float32)
+source[::4]=0
+back[::7]=0
+for pixels in (back,source):
+    pixels[:,:3]*=pixels[:,3:]
+mask=rng.random(count,dtype=np.float32)
+tone=dict(source=[26,58,181,243],backdrop=[0,31,146,245])
+for mode in ('normal','overlay','hue'):
+    for coverage,gate in ((None,None),(mask,None),(None,tone)):
+        for pick in (None,(sample,[],False),(sample,[],True)):
+            expected=back.copy()
+            tiles=image_tiles(source)
+            if pick and pick[2]:
+                tiles=point_tiles(tiles,pick[0])
+            expected_coverage=None
+            for ids,pixels in tiles:
+                amount=.47 if coverage is None else .47*mask[ids,None]
+                hit=composite_tile(expected,ids,pixels,amount,mode,blend_if=gate,space='display-p3',
+                                   sample=pick[0] if pick and coverage is None else None)
+                if hit is not None:
+                    expected_coverage=hit
+            actual=back.copy()
+            weight=composite(actual,source,.47,mode,mask=coverage.__getitem__ if coverage is not None else None,
+                             tone=gate,space='display-p3',pick=pick)
+            np.testing.assert_array_equal(actual,expected)
+            assert weight==expected_coverage,(weight,expected_coverage)
 `],{cwd:new URL('..',import.meta.url)});
 });
 

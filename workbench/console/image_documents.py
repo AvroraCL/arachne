@@ -17,7 +17,7 @@ from PIL import Image, PngImagePlugin, ImageFilter
 from paint_surface import Surface, iter_strokes
 from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_operation, neutral_adjustment
 from paint_kernel import (affine_sampling_kernel, bicubic_resize_kernel,
-                          byte_mask_blur_kernel, composite_tile_kernel, composite_tone_tile_kernel,
+                          byte_mask_blur_kernel, composite_document_buffer_kernel, composite_tile_kernel, composite_tone_tile_kernel,
                           document_encoding_kernel, document_raster_kernel, document_stack_kernels, edge_color_kernel,
                           document_png_kernels, guided_selection_kernel, image_gradient_kernel, image_warp_tiles_kernel,
                           feathered_mask_kernels, rgba_decoding_kernel, warp_setup_kernel,
@@ -890,7 +890,8 @@ def composite_buffer(result, depth):
 
 def composite_stack(result, layers, surface, assets, space, color, pick=None):
     native = document_stack_kernels()
-    if native is None:
+    flatten = composite_document_buffer_kernel()
+    if native is None or flatten is None:
         raise RuntimeError('绘制图层组需要新版 Rust 内核，请重新构建工作台')
     plan, interpolate = native
     steps = plan(layers)
@@ -931,15 +932,17 @@ def composite_stack(result, layers, surface, assets, space, color, pick=None):
                         interpolate(target[left:right],buffer[left:right],opacity,mask(np.arange(left,right)))
             else:
                 mode = 'normal' if group['blend']=='passThrough' else group['blend']
-                if styled and mask is not None:
-                    for ids,pixels in image_tiles(buffer):
-                        buffer[ids] = pixels*mask(ids)[:,None]
-                tiles = styled_tiles(buffer,surface,styles,color) if styled else image_tiles(buffer)
-                if sample and sample[2]:
-                    tiles = point_tiles(tiles, sample[0])
-                for ids, pixels in tiles:
-                    amount = opacity if styled or mask is None else opacity * mask(ids)[:, None]
-                    composite_tile(target, ids, pixels, amount, mode)
+                if styled:
+                    if mask is not None:
+                        for ids,pixels in image_tiles(buffer):
+                            buffer[ids] = pixels*mask(ids)[:,None]
+                    tiles = styled_tiles(buffer,surface,styles,color)
+                    if sample and sample[2]:
+                        tiles = point_tiles(tiles, sample[0])
+                    for ids, pixels in tiles:
+                        composite_tile(target, ids, pixels, opacity, mode)
+                else:
+                    flatten(target,buffer,opacity,mode,mask=mask,pick=sample)
         if group_pick and group_pick[1]:
             weight = opacity if mask is None else opacity * mask(np.array([sample[0]]))[0]
             sample[1].extend((key,alpha*weight) for key,alpha in group_pick[1])
@@ -950,15 +953,11 @@ def composite_stack(result, layers, surface, assets, space, color, pick=None):
             composite_layer(buffer, base, surface, assets, space, color, group_base=True, pick=clip_pick)
             for layer_index,_,_ in steps[first:last]:
                 composite_layer(buffer, layers[layer_index], surface, assets, space, color, clipped=True, pick=clip_pick)
-            tiles = image_tiles(buffer)
-            if sample and sample[2]:
-                tiles = point_tiles(tiles, sample[0])
-            for ids, pixels in tiles:
-                coverage = composite_tile(target, ids, pixels, base['opacity'], base['blend'],
-                                          blend_if=base.get('blendIf'),space=space,sample=sample[0] if sample else None)
-                if coverage:
-                    sample[1].append((base['id'],coverage))
-                    sample[1].extend((key,alpha*coverage) for key,alpha in clip_pick[1] if key!=base['id'])
+            coverage = flatten(target,buffer,base['opacity'],base['blend'],
+                               tone=base.get('blendIf'),space=space,pick=sample)
+            if coverage:
+                sample[1].append((base['id'],coverage))
+                sample[1].extend((key,alpha*coverage) for key,alpha in clip_pick[1] if key!=base['id'])
 
     paint(result, 0, len(steps), 0, pick)
 

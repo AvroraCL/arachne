@@ -295,22 +295,42 @@ impl ToneRange {
     }
 }
 
+struct ToneGates<'a> {
+    options: &'a ToneOptions,
+    convert: TransferRgb,
+    source: ToneRange,
+    backdrop: ToneRange,
+}
+
+impl<'a> ToneGates<'a> {
+    fn new(options: &'a ToneOptions) -> Self {
+        Self {
+            options,
+            convert: select_transfer::<true>(options.kind),
+            source: ToneRange::new(options.source),
+            backdrop: ToneRange::new(options.backdrop),
+        }
+    }
+
+    fn opacity(&mut self, back: &[f32; 4], ink: &[f32; 4], weight: f32) -> f32 {
+        let source = self.source.coverage(ink, self.convert, self.options);
+        let backdrop = self.backdrop.coverage(back, self.convert, self.options);
+        let a = back[3];
+        // Transparent backdrop contributes no restriction to the tone gate.
+        weight * source * (1.0 - a + a * backdrop)
+    }
+}
+
 fn tone_tile<const MODE: u8>(
     target: &mut [[f32; 4]], ids: &[isize], source: &[[f32; 4]], opacity: f32,
     mask: Option<&[f32]>, clipped: bool, options: &ToneOptions, sample: isize,
 ) -> f32 {
-    let convert = select_transfer::<true>(options.kind);
-    let mut source_gate = ToneRange::new(options.source);
-    let mut backdrop_gate = ToneRange::new(options.backdrop);
+    let mut gates = ToneGates::new(options);
     let mut sample_coverage = -1.0;
     for (i, (&id, ink)) in ids.iter().zip(source).enumerate() {
         let back = &mut target[id as usize];
         let weight = mask.map_or(opacity, |mask| mask[i]);
-        let source_weight = source_gate.coverage(ink, convert, options);
-        let backdrop_weight = backdrop_gate.coverage(back, convert, options);
-        // Empty backdrop must provide full coverage regardless of its gate.
-        let a = back[3];
-        let alpha = weight * source_weight * (1.0 - a + a * backdrop_weight);
+        let alpha = gates.opacity(back, ink, weight);
         if id == sample {
             sample_coverage = ink[3] * alpha;
         }
@@ -337,6 +357,87 @@ pub unsafe extern "C" fn arachne_composite_tone_tile_v1(
     };
     let weights = if mask.is_null() { None } else { Some(unsafe { from_raw_parts(mask, count) }) };
     dispatch!(mode, tone_tile(target, ids, source, opacity, weights, clipped, options, sample))
+}
+
+fn flattened_tile<const MODE: u8>(
+    target: &mut [[f32; 4]], source: &[[f32; 4]], opacity: f32,
+    mask: Option<(&[usize], &[f32])>, options: Option<&ToneOptions>,
+    sample: usize,
+) -> f32 {
+    let mut coverage = -1.0;
+    if let Some((ids, weights)) = mask {
+        for (&id, &weight) in ids.iter().zip(weights) {
+            let ink = &source[id];
+            composite::<MODE>(&mut target[id], ink, opacity * weight, false);
+        }
+    } else if let Some(options) = options {
+        let mut gates = ToneGates::new(options);
+        for (id, (back, ink)) in target.iter_mut().zip(source).enumerate() {
+            if ink[3] > 0.0 {
+                let amount = gates.opacity(back, ink, opacity);
+                if id == sample {
+                    coverage = ink[3] * amount;
+                }
+                composite::<MODE>(back, ink, amount, false);
+            }
+        }
+    } else {
+        for (back, ink) in target.iter_mut().zip(source) {
+            if ink[3] > 0.0 {
+                composite::<MODE>(back, ink, opacity, false);
+            }
+        }
+        if let Some(ink) = source.get(sample).filter(|ink| ink[3] > 0.0) {
+            coverage = ink[3] * opacity;
+        }
+    }
+    coverage
+}
+
+/// Composite a flattened layer group from its existing full RGBA plane.
+/// # Safety
+/// Target and source are disjoint buffers of length pixels, with target
+/// writable. Optional ids and weights contain selected entries. Those
+/// indices are distinct, in range, and point at positive source alpha.
+/// A null ids pointer selects the contiguous path without group weights,
+/// where options may point to a valid tone gate. Mode is valid.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_composite_document_buffer_v1(
+    target: *mut [f32; 4], source: *const [f32; 4], length: usize,
+    opacity: f32, mode: u8, ids: *const usize, weights: *const f32,
+    selected: usize, options: *const ToneOptions, sample: isize,
+) -> f32 {
+    use std::slice::{from_raw_parts, from_raw_parts_mut};
+    let (target, source, options) = unsafe {
+        (from_raw_parts_mut(target, length), from_raw_parts(source, length), options.as_ref())
+    };
+    let mask = (!ids.is_null()).then(|| unsafe {
+        (from_raw_parts(ids, selected), from_raw_parts(weights, selected))
+    });
+    dispatch!(mode, flattened_tile(target, source, opacity, mask, options, sample as usize))
+}
+
+/// Locate the pixels that need group mask evaluation without copying RGBA.
+/// # Safety
+/// Source contains count pixels and output has room for count independent
+/// indices. Returns the number of initialized indices.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_document_buffer_indices_v1(
+    source: *const [f32; 4], count: usize, offset: usize,
+    output: *mut std::mem::MaybeUninit<usize>,
+) -> usize {
+    use std::slice::{from_raw_parts, from_raw_parts_mut};
+    let (source, output) = unsafe {
+        (from_raw_parts(source, count), from_raw_parts_mut(output, count))
+    };
+    let mut used = 0;
+    for (index, ink) in source.iter().enumerate() {
+        if ink[3] > 0.0 {
+            output[used].write(offset + index);
+            used += 1;
+        }
+    }
+    used
 }
 
 fn blend_pixels<const MODE: u8>(base: &[[f32; 3]], source: &[[f32; 3]], output: &mut [[f32; 3]]) {
