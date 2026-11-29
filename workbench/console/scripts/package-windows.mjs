@@ -125,7 +125,7 @@ try{
     if(!kernel)throw Error('跨平台打包需要设置 ARACHNE_WINDOWS_PAINT_KERNEL，指向已构建的 Windows x64 原生库');
     await copy(kernel,path.join(consoleOut,paintKernelName('win32')));
   }
-  for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt'])
+  for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt'])
     await copy(path.join(root,'release-support/licenses',name),path.join(resources,'licenses',name));
   const native=path.join(root,'release-support/windows'),app=path.join(resources,'app');
   await copy(path.join(native,'app.json'),path.join(app,'package.json'));

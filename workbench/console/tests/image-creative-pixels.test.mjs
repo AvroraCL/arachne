@@ -2863,6 +2863,53 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native gray PNG keeps authored coverage bytes and reads legacy coverage into a crop',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import numpy as np
+from PIL import Image
+from image_documents import png_bytes
+from paint_kernel import gray_png_kernels
+
+native=gray_png_kernels()
+if native is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+raw=np.zeros((4096,4096),dtype=np.uint8)
+raw[1865:1924,471:1132]=np.arange(661,dtype=np.uint16).astype(np.uint8)
+raw[1890:1920,780:827]=255
+with TemporaryDirectory() as folder:
+    file=Path(folder)/'覆盖图.png'
+    with patch('image_documents.gray_png_kernels',return_value=None):
+        legacy=png_bytes(raw)
+    current=png_bytes(raw)
+    with Image.open(BytesIO(current)) as decoded:
+        assert decoded.mode=='L' and decoded.size==(4096,4096) and not decoded.info
+        np.testing.assert_array_equal(np.asarray(decoded),raw)
+    for encoded in (legacy,current):
+        file.write_bytes(encoded)
+        np.testing.assert_array_equal(native[1](file,4096),raw)
+        np.testing.assert_array_equal(native[1](file,4096,(753,1882,98,53)),raw[1882:1935,753:851])
+    file.write_bytes(current[:-15])
+    with np.testing.assert_raises_regex(ValueError,'选区覆盖图格式无效'):
+        native[1](file,4096,(753,1882,98,53))
+    Image.new('RGB',(32,32)).save(file)
+    with np.testing.assert_raises_regex(ValueError,'选区覆盖图格式无效'):
+        native[1](file,32)
+
+strided=raw[1881:1935,750:900:2]
+with Image.open(BytesIO(png_bytes(strided))) as decoded:
+    np.testing.assert_array_equal(np.asarray(decoded),strided)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare PNG coverage');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native rounded rectangles and ellipses preserve antialiasing in native resolution windows',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch

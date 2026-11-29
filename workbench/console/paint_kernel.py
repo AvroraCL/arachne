@@ -2425,6 +2425,52 @@ def selection_mask_kernels():
 
 
 @lru_cache(maxsize=1)
+def gray_png_kernels():
+    from ctypes import byref, c_bool, c_char_p, c_size_t, c_uint32, c_void_p, string_at
+    import numpy as np
+
+    library = native_paint_library()
+    encode = getattr(library,'arachne_encode_gray_png_v1',None)
+    if encode is None:
+        return None
+    release = library.arachne_free_gray_png_v1
+    decode = library.arachne_decode_gray_selection_png_v1
+    plane = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    crop_type = c_uint32*4
+    encode.argtypes = [plane,c_uint32,c_uint32,c_void_p]
+    encode.restype = c_void_p
+    release.argtypes = [c_void_p,c_size_t]
+    release.restype = None
+    decode.argtypes = [c_char_p,c_size_t,c_uint32,crop_type,output]
+    decode.restype = c_bool
+
+    def save(pixels):
+        height,width = pixels.shape
+        pixels = np.require(pixels,np.uint8,('C','A'))
+        length = c_size_t()
+        address = encode(pixels,width,height,byref(length))
+        if not address:
+            raise ValueError('无法编码灰度 PNG')
+        try:
+            return string_at(address,length.value)
+        finally:
+            release(address,length.value)
+
+    def load(file,size,crop=None):
+        left,top,width,height = crop or (0,0,size,size)
+        if not (0<=left<left+width<=size and 0<=top<top+height<=size):
+            raise ValueError('选区覆盖图读取区域超出画布')
+        raw = Path(file).read_bytes()
+        pixels = np.zeros((height,width),dtype=np.uint8)
+        if not decode(raw,len(raw),size,crop_type(left,top,width,height),pixels):
+            raise ValueError('选区覆盖图格式无效')
+        return pixels
+
+    return save,load
+
+
+@lru_cache(maxsize=1)
 def style_mask_planes_kernel():
     from ctypes import c_double, c_float, c_size_t, c_ssize_t, c_void_p
     import numpy as np
@@ -3284,7 +3330,7 @@ def require_native_paint():
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
         bilinear_sampling_kernel, image_warp_tiles_kernel, warped_mask_mapping_kernel, image_gradient_kernels,
         styled_image_tiles_kernel, style_mask_planes_kernel, byte_mask_blur_kernel, selection_mask_kernels,
-        path_selection_kernel,
+        path_selection_kernel, gray_png_kernels,
         clone_sampling_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
         material_texture_kernel,

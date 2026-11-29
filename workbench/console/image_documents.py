@@ -21,7 +21,8 @@ from paint_text import shadow_mask, gradient_axes
 from paint_kernel import (affine_mask_kernel, affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
                           byte_mask_blur_kernel, color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel,
                           document_encoding_kernel, edge_color_kernel, flat_rectangle_kernel,
-                          guided_edge_kernel, image_gradient_kernels, image_warp_tiles_kernel, inverse_grid_kernel, rgba_decoding_kernel,
+                          gray_png_kernels, guided_edge_kernel, image_gradient_kernels, image_warp_tiles_kernel,
+                          inverse_grid_kernel, rgba_decoding_kernel,
                           path_selection_kernel, selection_mask_kernels, selection_morphology_kernel,
                           sparse_mask_kernels, spatial_composite_kernel,
                           srgb_encoding_kernel, style_mask_planes_kernel, styled_image_tiles_kernel,
@@ -100,16 +101,26 @@ class ImageSurface(Surface):
             return super()._selection_bytes(rect,shape)
         source=shape['coverage']
         if self.selection_image is None or self.selection_image[0]!=source:
-            with Image.open(self.assets[source]) as image:
-                if image.mode!='L' or image.size!=(4096,4096):
-                    raise ValueError('选区覆盖图格式无效')
-                size=self.uv_shape[0]
+            file = self.assets[source]
+            size = self.uv_shape[0]
+            native = gray_png_kernels()
+            if native is not None and (self.window or size==4096):
+                crop = None
                 if self.window:
                     x,y,side = self.window
-                    image=image.crop((x,y,x+side,y+side))
-                elif size!=4096:
-                    image=image.resize((size,size),Image.Resampling.BOX)
-                self.selection_image=source,np.asarray(image)[::-1]
+                    crop = x,y,side,side
+                pixels = native[1](file,4096,crop)
+            else:
+                with Image.open(file) as image:
+                    if image.mode!='L' or image.size!=(4096,4096):
+                        raise ValueError('选区覆盖图格式无效')
+                    if self.window:
+                        x,y,side = self.window
+                        image=image.crop((x,y,x+side,y+side))
+                    elif size!=4096:
+                        image=image.resize((size,size),Image.Resampling.BOX)
+                    pixels = np.asarray(image)
+            self.selection_image=source,pixels[::-1]
         y0,y1,x0,x1=self._uv_pixel_rect(rect)
         return self.selection_image[1][y0:y1,x0:x1]
 
@@ -2152,6 +2163,9 @@ def image_edge_view(document,assets,size,options):
 
 
 def png_bytes(pixels, color_space=None, output_space=None):
+    if pixels.ndim==2 and pixels.dtype==np.uint8 and color_space is None and output_space is None:
+        if (native := gray_png_kernels()) is not None:
+            return native[0](pixels)
     image = Image.fromarray(pixels)
     if output_space and output_space!=color_space:
         image = convert_image(image,profile_bytes(color_space),profile_bytes(output_space))

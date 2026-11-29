@@ -15,3 +15,4 @@ __pycache__/
 /workbench/console/libarachne_paint.dylib
 /workbench/console/libarachne_paint.so
 /workbench/console/arachne_paint.dll
+/workbench/console/native-paint/target/

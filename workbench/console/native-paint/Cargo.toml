@@ -1,0 +1,15 @@
+[package]
+name = "arachne_paint"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+png = { version = "=0.18.1", features = ["zlib-rs"] }
+
+[profile.release]
+panic = "abort"

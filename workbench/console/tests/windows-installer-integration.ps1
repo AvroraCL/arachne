@@ -72,8 +72,8 @@ try {
     try {
         & $env:ARACHNE_PYTHON -B -c 'from paint_kernel import require_native_paint; require_native_paint()'
         if ($LASTEXITCODE -ne 0) { throw 'The installed drawing kernel cannot load' }
-        node --test '--test-name-pattern=^native (affine tiles|selection transforms)' tests/image-creative-pixels.test.mjs
-        if ($LASTEXITCODE -ne 0) { throw 'Installed affine sampling differs from the Windows Pillow reference' }
+        node --test '--test-name-pattern=^native (affine tiles|selection transforms|gray PNG)' tests/image-creative-pixels.test.mjs
+        if ($LASTEXITCODE -ne 0) { throw 'Installed drawing kernels differ from the Windows Pillow reference' }
     } finally {
         Remove-Item Env:ARACHNE_PYTHON, Env:ARACHNE_PAINT_KERNEL -ErrorAction SilentlyContinue
     }

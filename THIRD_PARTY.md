@@ -10,6 +10,8 @@
 
 绘制原生库和浏览器的图层拖动 WebAssembly 使用 Rust 运行库。[Rust 的 Apache-2.0 和 MIT 许可文本](workbench/console/release-support/licenses/)也随桌面包放在 `Resources/licenses`（macOS）或 `resources/licenses`（Windows）。
 
+选区灰度 PNG 使用 Rust 的 `png` 和 `zlib-rs` 实现。[依赖版权与许可](workbench/console/release-support/licenses/Rust-PNG-LICENSES.txt)随两种桌面包分发。
+
 ## 选区栅格化和采样
 
 原生选区沿用 Pillow 13.0.0 的多边形端点规则及双线性仿射采样约定。
