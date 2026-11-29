@@ -388,41 +388,9 @@ fn accessibility(
     (visible, weight_sum)
 }
 
-#[repr(C)]
-pub struct AoAtlas {
-    width: usize,
-    height: usize,
-    ids: *const i32,
-    count: usize,
-    owners: *const i32,
-    positions: *const Point,
-    pixels: *mut MaybeUninit<u8>,
-}
-
-/// Bake cosine-weighted sky visibility into the UV atlas in PNG row order.
-/// # Safety
-/// Triangles and normals contain the declared numbers of aligned entries.
-/// Atlas has count readable IDs and width * height owners and positions.
-/// Pixels is a disjoint output with width * height writable bytes.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_bake_ao_atlas_v1(
-    triangles: *const Triangle,
-    triangle_count: usize,
-    normals: *const Point,
-    normal_count: usize,
-    atlas: &AoAtlas,
-) -> bool {
-    let length = atlas.width * atlas.height;
-    let (triangles, normals, ids, owners, positions, pixels) = unsafe {
-        (
-            from_raw_parts(triangles, triangle_count),
-            from_raw_parts(normals, normal_count),
-            from_raw_parts(atlas.ids, atlas.count),
-            from_raw_parts(atlas.owners, length),
-            from_raw_parts(atlas.positions, length),
-            from_raw_parts_mut(atlas.pixels, length),
-        )
-    };
+pub(crate) fn bake_ao_atlas(
+    triangles: &[Triangle], normals: &[Point], atlas: &crate::mesh_bake::BakeUv,
+) -> Vec<u8> {
     let (mut low, mut high) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
     for triangle in triangles {
         for point in triangle {
@@ -438,25 +406,21 @@ pub unsafe extern "C" fn arachne_bake_ao_atlas_v1(
     let normalize = |point: Point| std::array::from_fn(|axis| (point[axis] - center[axis]) / span);
     // The full registered geometry casts shadows, including parts without target UVs.
     let projected: Vec<Triangle> = triangles.iter().map(|triangle| triangle.map(normalize)).collect();
-    let mut receivers = Vec::with_capacity(ids.len());
-    let mut counts = vec![0; normal_count];
-    for &id in ids {
+    let mut receivers = Vec::with_capacity(atlas.ids.len());
+    let mut counts = vec![0; normals.len()];
+    for &id in &atlas.ids {
         let id = id as usize;
-        let Some(&owner) = owners.get(id) else { return false };
-        let face = owner as usize;
-        let Some(count) = counts.get_mut(face) else { return false };
-        *count += 1;
-        receivers.push(Receiver { point: normalize(positions[id]), face: face as u32 });
+        let face = atlas.owners[id] as usize;
+        counts[face] += 1;
+        receivers.push(Receiver { point: normalize(atlas.points[id]), face: face as u32 });
     }
     let (visible, weights) = accessibility(&projected, &receivers, normals, &counts);
-    pixels.fill(MaybeUninit::new(255));
-    for ((&id, receiver), value) in ids.iter().zip(&receivers).zip(visible) {
-        let id = id as usize;
-        let row = atlas.height - 1 - id / atlas.width;
+    let mut pixels = vec![255; atlas.side * atlas.side];
+    for ((&id, receiver), value) in atlas.ids.iter().zip(&receivers).zip(visible) {
         let byte = (value / weights[receiver.face as usize].max(1e-8) * 255.0).round_ties_even() as u8;
-        pixels[row * atlas.width + id % atlas.width].write(byte);
+        pixels[atlas.png_index(id as usize)] = byte;
     }
-    true
+    pixels
 }
 
 #[cfg(test)]
@@ -472,18 +436,11 @@ mod ao_tests {
             [[-4., -4., 0.05], [4., 4., 0.05], [-4., 4., 0.05]],
         ];
         let normals = [[0., 0., 1.]];
-        let ids = [0, 3];
-        let owners = [0, -1, -1, 0];
-        let positions = [[0., 0., 0.], [0.; 3], [0.; 3], [8., 0., 0.]];
-        let mut pixels = [MaybeUninit::<u8>::uninit(); 4];
-        let atlas = AoAtlas {
-            width: 2, height: 2, ids: ids.as_ptr(), count: ids.len(), owners: owners.as_ptr(),
-            positions: positions.as_ptr(), pixels: pixels.as_mut_ptr(),
+        let atlas = crate::mesh_bake::BakeUv {
+            side: 2, ids: vec![0, 3], owners: vec![0, -1, -1, 0],
+            points: vec![[0., 0., 0.], [0.; 3], [0.; 3], [8., 0., 0.]],
         };
-        assert!(unsafe {
-            arachne_bake_ao_atlas_v1(triangles.as_ptr(), triangles.len(), normals.as_ptr(), normals.len(), &atlas)
-        });
-        let pixels = pixels.map(|value| unsafe { value.assume_init() });
+        let pixels = bake_ao_atlas(&triangles, &normals, &atlas);
         assert_eq!(pixels, [255, 255, 0, 255]);
     }
 }

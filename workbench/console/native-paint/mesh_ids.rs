@@ -2,8 +2,7 @@
 
 use crate::glb_binary::{split_glb, AccessorDirectory, Component, Entry, Rows, ACCESSOR_RANGE};
 use serde::Deserialize;
-use std::ffi::{c_char, CStr};
-use std::slice::{from_raw_parts, from_raw_parts_mut};
+use std::path::Path;
 
 type Color = [u8; 3];
 
@@ -149,61 +148,21 @@ fn vertex_palette(glb: &[u8], faces: &[Face], output: &mut [Color]) -> Result<()
     Ok(())
 }
 
-#[repr(C)]
-pub struct IdSurface {
-    texels: *const i32,
-    texel_count: usize,
-    owners: *const i32,
-    pixel_count: usize,
-    nodes: *const i32,
-    polygons: *const i32,
-    face_count: usize,
+pub(crate) fn vertex_id_palette(
+    path: &Path, atlas: &crate::mesh_bake::BakeUv, nodes: &[i32], polygons: &[i32],
+) -> Result<Vec<Color>, Box<dyn std::error::Error>> {
+    let glb = std::fs::read(path).map_err(|error| format!("读取顶点色 ID 源 GLB 失败：{error}"))?;
+    let faces = reached_faces(&atlas.ids, &atlas.owners, nodes, polygons)?;
+    let mut output = vec![[0; 3]; nodes.len()];
+    vertex_palette(&glb, &faces, &mut output)?;
+    Ok(output)
 }
 
-/// Build the per-face palette of a registered GLB; unwritable faces stay black.
-/// # Safety
-/// Surface buffers are initialized for the lengths in the record. Output has
-/// face_count entries and error has capacity bytes. Outputs are disjoint from
-/// the initialized inputs and one another.
-/// Path is a NUL-terminated UTF-8 string.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_vertex_id_palette_v1(
-    path: *const c_char, surface: &IdSurface, output: *mut Color, error: *mut u8, capacity: usize,
-) -> usize {
-    let result = (|| {
-        let (path, ids, owners, nodes, polygons, output) = unsafe {
-            (
-                CStr::from_ptr(path), from_raw_parts(surface.texels, surface.texel_count),
-                from_raw_parts(surface.owners, surface.pixel_count), from_raw_parts(surface.nodes, surface.face_count),
-                from_raw_parts(surface.polygons, surface.face_count), from_raw_parts_mut(output, surface.face_count),
-            )
-        };
-        let path = path.to_str().map_err(|_| "登记模型路径必须是 UTF-8")?;
-        let glb = std::fs::read(path).map_err(|error| format!("读取顶点色 ID 源 GLB 失败：{error}"))?;
-        let faces = reached_faces(ids, owners, nodes, polygons)?;
-        output.fill([0; 3]);
-        vertex_palette(&glb, &faces, output).map_err(str::to_owned)
-    })();
-    match result {
-        Ok(()) => 0,
-        Err(message) => {
-            let count = message.len().min(capacity);
-            unsafe { from_raw_parts_mut(error, count) }.copy_from_slice(&message.as_bytes()[..count]);
-            count
-        }
-    }
-}
-
-/// Fill object IDs using a permutation of the 24-bit color key.
-/// # Safety
-/// Both arrays are disjoint and valid for count entries; output is writable.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_object_id_palette_v1(nodes: *const i32, count: usize, output: *mut Color) {
-    let (nodes, output) = unsafe { (from_raw_parts(nodes, count), from_raw_parts_mut(output, count)) };
-    for (&node, rgb) in nodes.iter().zip(output) {
+pub(crate) fn object_id_palette(nodes: &[i32]) -> Vec<Color> {
+    nodes.iter().map(|&node| {
         let [_, r, g, b] = (node as u32).wrapping_add(1).wrapping_mul(0x79b951).to_be_bytes();
-        *rgb = [r, g, b];
-    }
+        [r, g, b]
+    }).collect()
 }
 
 #[cfg(test)]

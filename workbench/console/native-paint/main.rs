@@ -45,6 +45,11 @@ fn main() -> ExitCode {
             if !flags.is_empty() { watch_owner(); }
             arachne_paint::project_source_material_mark(Path::new(config))
         }
+        [command, folder, flags @ ..] if command == "mesh-bake"
+            && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
+            if !flags.is_empty() { watch_owner(); }
+            arachne_paint::bake_mesh_maps(Path::new(folder))
+        }
         [command, baseline, digest, output] if command == "build-topology" => digest.to_str()
             .ok_or_else(|| "登记 GLB 指纹无效".into())
             .and_then(|digest| arachne_paint::write_registered_topology(Path::new(baseline), digest, Path::new(output))),
@@ -57,7 +62,7 @@ fn main() -> ExitCode {
         [command, path] if command == "hold-service-lock" => service_lock::hold(Path::new(path)).map_err(Into::into),
         _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project CONFIG、unpack-project ZIP OUTPUT、",
             "glb-register CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
-            "extract-mesh-mask PNG MODE OUTPUT [COLOR] 或 hold-service-lock PATH").into()),
+            "mesh-bake FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 或 hold-service-lock PATH").into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

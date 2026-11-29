@@ -52,8 +52,8 @@ pub(crate) struct NumericArray<'a> {
     bytes: &'a [u8],
 }
 
-/// Only numeric primitives with no uninitialized padding may implement this.
-pub(crate) unsafe trait Numeric: Copy {
+/// Numeric primitives have no padding and all bit patterns are valid.
+pub(crate) unsafe trait Numeric: Copy + Default {
     const DTYPE: &'static str;
 }
 
@@ -62,6 +62,9 @@ unsafe impl Numeric for i16 { const DTYPE: &'static str = if cfg!(target_endian 
 unsafe impl Numeric for i32 { const DTYPE: &'static str = if cfg!(target_endian = "little") { "<i4" } else { ">i4" }; }
 unsafe impl Numeric for f32 { const DTYPE: &'static str = if cfg!(target_endian = "little") { "<f4" } else { ">f4" }; }
 unsafe impl Numeric for f64 { const DTYPE: &'static str = if cfg!(target_endian = "little") { "<f8" } else { ">f8" }; }
+unsafe impl<T: Numeric, const N: usize> Numeric for [T; N] where [T; N]: Default {
+    const DTYPE: &'static str = T::DTYPE;
+}
 
 impl<'a> NumericArray<'a> {
     pub(crate) fn new<T: Numeric>(data: &'a [T], shape: &'a [usize]) -> Self {
@@ -324,6 +327,83 @@ fn read_grid(
     Ok(())
 }
 
+pub(crate) struct CacheReader(ZipArchive<BufReader<File>>);
+
+impl CacheReader {
+    pub(crate) fn open(path: &Path) -> CacheResult<Self> {
+        Ok(Self(ZipArchive::new(BufReader::with_capacity(256 * 1024, File::open(path)?))?))
+    }
+
+    pub(crate) fn array<T: Numeric>(
+        &mut self, name: &str, shape: &[Option<usize>], step: usize,
+    ) -> CacheResult<Vec<T>> {
+        let mut member = self.0.by_name(&format!("{name}.npy"))?;
+        let size = member.size();
+        let (header, offset) = ArrayHeader::read(&mut member)?;
+        let dtype = header.dtype.to_bytes();
+        let expected = T::DTYPE.as_bytes();
+        let native_dtype = dtype == expected || (dtype.first() == Some(&b'=') && dtype[1..] == expected[1..]);
+        if !(native_dtype || (expected == b"|u1" && dtype == b"|b1")) ||
+            header.dimensions.len() != shape.len() ||
+            header.dimensions.iter().zip(shape).any(|(&actual, target)| target.is_some_and(|n| n != actual))
+        {
+            return Err(invalid(&format!("模型缓存数组 {name} 的像素或三角面格式无效")).into());
+        }
+        validate_member_size(&header, size, offset)?;
+        let mut dimensions = header.dimensions.clone();
+        if step == 0 || (step > 1 && !matches!(dimensions.len(), 2 | 3)) {
+            return Err(invalid("原 UV 缓存的采样间隔或空间轴无效").into());
+        }
+        if step > 1 {
+            dimensions[0] = sampled_length(dimensions[0], step);
+            dimensions[1] = sampled_length(dimensions[1], step);
+        }
+        let bytes = byte_count(&dimensions, header.item_size)?;
+        let unit = std::mem::size_of::<T>();
+        if unit == 0 || bytes % unit != 0 {
+            return Err(invalid("模型缓存无法排列为指定的像素或三角面格式").into());
+        }
+        let mut values = vec![T::default(); bytes / unit];
+        // Numeric arrays are padding-free and every byte pattern is valid.
+        let output = unsafe { from_raw_parts_mut(values.as_mut_ptr().cast::<u8>(), bytes) };
+        read_payload(&mut member, output, &header, step)?;
+        if header.fortran_order && dimensions.len() > 1 && bytes != 0 {
+            let fortran = output.to_vec();
+            for (mut row, item) in output.chunks_exact_mut(header.item_size).enumerate() {
+                let mut column = 0;
+                for &length in dimensions.iter().rev() {
+                    column = column * length + row % length;
+                    row /= length;
+                }
+                let start = column * header.item_size;
+                item.copy_from_slice(&fortran[start..start + header.item_size]);
+            }
+        }
+        Ok(values)
+    }
+}
+
+fn validate_member_size(header: &ArrayHeader, size: u64, offset: usize) -> io::Result<()> {
+    let source_size = byte_count(&header.dimensions, header.item_size)?;
+    if size.checked_sub(offset as u64) != Some(source_size as u64) {
+        return Err(invalid("ZIP entry size does not match NPY dimensions"));
+    }
+    Ok(())
+}
+
+fn read_payload(source: &mut impl Read, out: &mut [u8], header: &ArrayHeader, step: usize) -> io::Result<()> {
+    if step > 1 && !header.dimensions.contains(&0) {
+        read_grid(source, out, header, step)?;
+    } else {
+        source.read_exact(out)?;
+    }
+    // Reading through EOF also runs the ZIP member CRC check.
+    if source.read(&mut [0])? != 0 {
+        return Err(invalid("extra bytes after the NPY payload"));
+    }
+    Ok(())
+}
+
 type Allocate = extern "C" fn(usize, *const c_char, *const usize, usize, bool, usize) -> *mut u8;
 
 /// Read only the requested numeric members, optionally sampling a UV grid
@@ -360,10 +440,7 @@ pub unsafe extern "C" fn arachne_read_registration_npz_v1(
             let member_size = member.size();
             let mut source = &mut member;
             let (header, header_size) = ArrayHeader::read(&mut source)?;
-            let source_size = byte_count(&header.dimensions, header.item_size)?;
-            if member_size.checked_sub(header_size as u64) != Some(source_size as u64) {
-                return Err(invalid("ZIP entry size does not match NPY dimensions").into());
-            }
+            validate_member_size(&header, member_size, header_size)?;
             if atlas {
                 let expected: &[usize] = if name == "xyz" { &[4096, 4096, 3] } else { &[4096, 4096] };
                 if header.dimensions != expected {
@@ -384,15 +461,7 @@ pub unsafe extern "C" fn arachne_read_registration_npz_v1(
                 return Err(Error::other("could not allocate the model cache array").into());
             }
             let out = unsafe { from_raw_parts_mut(out, size) };
-            if step > 1 && source_size != 0 {
-                read_grid(&mut source, out, &header, step)?;
-            } else {
-                source.read_exact(out)?;
-            }
-            // Reading through EOF also runs the ZIP member CRC check.
-            if source.read(&mut [0])? != 0 {
-                return Err(invalid("extra bytes after the NPY payload").into());
-            }
+            read_payload(&mut source, out, &header, step)?;
         }
         Ok::<(), Box<dyn std::error::Error>>(())
     })();
@@ -411,14 +480,23 @@ mod tests {
         let shape = [3, 3];
         let protected = [0, 1, 1, 0, 1, 0, 1, 0, 0];
         let collision = [1, 0, 0, 1, 0, 0, 0, 1, 0];
+        let grid_shape = [4, 4, 3];
+        let grid: Vec<f32> = (0..48).map(|n| n as f32).collect();
         write_npz(&file, [
             Ok(("protected", NumericArray { fortran_order: true, ..NumericArray::flags(&protected, &shape) })),
             Ok(("collision", NumericArray::new(&collision, &shape))),
+            Ok(("xyz", NumericArray { fortran_order: true, ..NumericArray::new(&grid, &grid_shape) })),
         ]).unwrap();
         let [actual, collisions] = read_atlas_flags(&file, 3).unwrap();
         assert_eq!(actual, [0, 0, 1, 1, 1, 0, 1, 0, 0]);
         assert_eq!(collisions, collision);
         assert!(read_atlas_flags(&file, 4).is_err());
+        let mut cache = CacheReader::open(&file).unwrap();
+        assert_eq!(cache.array::<u8>("protected", &[Some(3); 2], 1).unwrap(), actual);
+        assert_eq!(cache.array::<[f32; 3]>("xyz", &[Some(4), Some(4), Some(3)], 2).unwrap(),
+            [[5., 21., 37.], [13., 29., 45.], [7., 23., 39.], [15., 31., 47.]]);
+        assert!(cache.array::<i32>("xyz", &[Some(4), Some(4), Some(3)], 2).is_err());
+        drop(cache);
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

@@ -1356,6 +1356,7 @@ export async function meshMapOperation(doc,request,operation,signal,highModel){
   }else if(operation==='mesh-bake'){
     const {resolution,idSource}=fields(request,['revision','resolution','idSource']);
     if(![512,1024,2048].includes(resolution)||!['material','object','vertex'].includes(idSource))throw Error('网格贴图参数无效');
+    if(doc.revision!==revision)throw revisionError(doc);
     const {source}=await prepareModelGeometry(doc,{signal});
     config={source,resolution,idSource};
     names={ao:'环境遮蔽 AO',curvature:'曲率',id:{material:'材质槽 ID',object:'物体 ID',vertex:'顶点色 ID'}[idSource]};
@@ -1376,8 +1377,10 @@ export async function meshMapOperation(doc,request,operation,signal,highModel){
       if(target){
         await renderTextFile(paintToolsExecutable(),['extract-mesh-mask',config.file,config.mode,path.join(scratch,'mask.png'),
           ...(config.mode==='id'?[config.color]:[])],{windowsHide:true,signal});
-      }else{
+      }else if(operation==='mesh-normal'){
         await renderTextFile(pythonExecutable(),['-X','utf8',path.join(ROOT,'mesh_maps.py'),scratch],{windowsHide:true,signal});
+      }else{
+        await renderTextFile(paintToolsExecutable(),['mesh-bake',scratch,'--owned'],{windowsHide:true,signal});
       }
     }catch(error){
       if(signal?.aborted)throw error;

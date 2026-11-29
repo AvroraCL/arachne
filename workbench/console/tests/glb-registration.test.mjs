@@ -123,4 +123,26 @@ test('native GLB registration preserves embedded data, selects drawable UVs and 
   const geometry=json(path.join(cache,'cache'),'geometry_report');
   assert.equal(geometry.uv_before_sha256,meta.uv_before);
   assert.equal(geometry.triangles,1);
+
+  const bakeDir=path.join(temp,'网格烘焙'),cacheRun=path.join(cache,'cache');
+  fs.mkdirSync(bakeDir);
+  fs.writeFileSync(path.join(bakeDir,'input.json'),JSON.stringify({
+    source:{format:'glb',cacheRun,bundle:path.join(cache,'guides'),material:meta.material,reviewSource:baseline},
+    resolution:512,idSource:'object'
+  }));
+  const bake=()=>spawnSync(tools,['mesh-bake',bakeDir],{encoding:'utf8',
+    env:{...process.env,ARACHNE_PYTHON:path.join(temp,'missing-python')}});
+  const geometryPath=path.join(cacheRun,'geometry_report.json');
+  fs.writeFileSync(geometryPath,JSON.stringify({...geometry,uv_unchanged:false}));
+  const mismatch=bake();
+  assert.notEqual(mismatch.status,0);
+  assert.match(mismatch.stderr,/原 UV 校验/);
+  assert.deepEqual(fs.readdirSync(bakeDir),['input.json']);
+  fs.writeFileSync(geometryPath,JSON.stringify(geometry));
+  const baked=bake();
+  assert.equal(baked.status,0,baked.stderr);
+  for(const name of ['ao','curvature','id']){
+    const png=fs.readFileSync(path.join(bakeDir,name+'.png'));
+    assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[512,512]);
+  }
 });

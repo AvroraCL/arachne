@@ -243,7 +243,7 @@ impl Receivers {
     }
 }
 
-fn member(name: &str) -> Result<&str> {
+pub(crate) fn member(name: &str) -> Result<&str> {
     let mut parts = Path::new(name).components();
     if !matches!(parts.next(), Some(Component::Normal(part)) if part == std::ffi::OsStr::new(name)) || parts.next().is_some()
         || name.contains(['/', '\\', ':'])

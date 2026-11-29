@@ -414,6 +414,13 @@ pub unsafe extern "C" fn arachne_material_crease_angles_v1(
         (from_raw_parts(triangles, count), from_raw_parts(normals, count), from_raw_parts(objects, count),
          from_raw_parts_mut(output, count))
     };
+    crease_angles(triangles, normals, objects, low, tolerance, output)
+}
+
+pub(crate) fn crease_angles(
+    triangles: &[Triangle], normals: &[[f32; 3]], objects: &[i64], low: &[f32; 3],
+    tolerance: f32, output: &mut [[f32; 3]],
+) -> bool {
     let Some(edges) = welded_edges(triangles, objects, low, tolerance) else {
         return false;
     };
@@ -517,60 +524,22 @@ fn curvature(point: [f32; 3], triangle: &Triangle, angles: &[f32; 3], width: f32
     (128.0 + 127.0 * convex - 128.0 * concave).round_ties_even() as u8
 }
 
-#[repr(C)]
-pub struct MeshMapAtlas {
-    width: usize,
-    height: usize,
-    ids: *const i32,
-    count: usize,
-    owners: *const i32,
-    points: *const [f32; 3],
-    color: *mut MaybeUninit<[u8; 4]>,
-    curvature: *mut MaybeUninit<u8>,
-}
-
-/// Write the face IDs and signed curvature in PNG row order.
-/// # Safety
-/// IDs holds count entries. All other atlas arrays have width * height
-/// entries. The outputs are writable and disjoint; all inputs are aligned
-/// and initialized. Triangles, angles, and palette each have face_count
-/// entries. The crease width is positive.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_bake_mesh_atlases_v1(
-    atlas: &MeshMapAtlas,
-    triangles: *const Triangle,
-    angles: *const [f32; 3],
-    palette: *const [u8; 3],
-    face_count: usize,
-    crease_width: f32,
-) -> bool {
-    let len = atlas.width * atlas.height;
-    let (ids, owners, points, triangles, angles, palette, colors, result) = unsafe {
-        (
-            from_raw_parts(atlas.ids, atlas.count),
-            from_raw_parts(atlas.owners, len),
-            from_raw_parts(atlas.points, len),
-            from_raw_parts(triangles, face_count),
-            from_raw_parts(angles, face_count),
-            from_raw_parts(palette, face_count),
-            from_raw_parts_mut(atlas.color, len),
-            from_raw_parts_mut(atlas.curvature, len),
-        )
-    };
-    colors.fill(MaybeUninit::new([0; 4]));
-    result.fill(MaybeUninit::new(128));
-    for &id in ids {
+pub(crate) fn bake_mesh_atlases(
+    atlas: &crate::mesh_bake::BakeUv, triangles: &[Triangle], angles: &[[f32; 3]],
+    palette: &[[u8; 3]], crease_width: f32,
+) -> (Vec<[u8; 4]>, Vec<u8>) {
+    let len = atlas.side * atlas.side;
+    let mut colors = vec![[0; 4]; len];
+    let mut result = vec![128; len];
+    for &id in &atlas.ids {
         let index = id as usize;
-        let Some(&face) = owners.get(index) else { return false };
-        let face = face as usize;
-        let Some(triangle) = triangles.get(face) else { return false };
-        let row = atlas.height - 1 - index / atlas.width;
-        let offset = row * atlas.width + index % atlas.width;
+        let face = atlas.owners[index] as usize;
+        let offset = atlas.png_index(index);
         let [r, g, b] = palette[face];
-        colors[offset].write([r, g, b, 255]);
-        result[offset].write(curvature(points[index], triangle, &angles[face], crease_width));
+        colors[offset] = [r, g, b, 255];
+        result[offset] = curvature(atlas.points[index], &triangles[face], &angles[face], crease_width);
     }
-    true
+    (colors, result)
 }
 
 #[cfg(test)]
