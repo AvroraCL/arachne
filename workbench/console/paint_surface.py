@@ -869,6 +869,24 @@ class Surface:
     def _subset_paint(ids, paint, keep):
         return ids[keep],{name:(alpha[keep],value[keep]) for name,(alpha,value) in paint.items()}
 
+    def _transform_selection(self, affected, transform, soft):
+        rect = transform['rect']
+        if transform.get('feather'):
+            row0,row1,col0,col1 = self._selection_bounds(rect,transform)
+            first,last = np.searchsorted(affected,[row0*self.uv_shape[1],row1*self.uv_shape[1]])
+            if first==last:
+                return np.empty((0,0),dtype=np.uint8),(0,0,0,0),True
+            mask = self._feathered_selection(rect,transform)
+        elif soft:
+            row0,row1,col0,col1 = self._uv_pixel_rect(rect)
+            mask = self._selection_bytes(rect,transform)
+        elif 'polygon' in transform or 'regions' in transform:
+            row0,row1,col0,col1 = self._uv_pixel_rect(rect)
+            mask = self._selection_tile(rect,transform)
+        else:
+            return None,(0,0,0,0),False
+        return mask,(col0,col1,row0,row1),soft
+
     def _transform_paint(self, affected, paint, transform):
         if not len(affected) or not paint:
             return affected,paint
@@ -881,34 +899,42 @@ class Surface:
         dx,dy = transform['offset']
         angle = math.radians(transform['angle'])
         c,s = math.cos(angle),math.sin(angle)
-        x, y = self._texel_uv(affected)
-        coverage = self._selection_weights(affected,transform['rect'],transform)
         soft = bool(transform.get('feather') or transform.get('coverage'))
-        ink = np.logical_or.reduce([alpha>0 for alpha,_ in paint.values()])
-        selected = (coverage>0) & ink
-        if not np.any(selected):
-            return affected,paint
-
-        # Limit inverse sampling to the transformed bounds of the selected pixels.
         linear = transform.get('interpolation') == 'linear'
-        pad = 1 if linear else .5
-        ax,bx = x[selected].min()-pad/raster_x,x[selected].max()+pad/raster_x
-        ay,by = y[selected].min()-pad/raster_y,y[selected].max()+pad/raster_y
-        corners = [((u-cx)*sx*c-(v-cy)*sy*s+cx+dx,(u-cx)*sx*s+(v-cy)*sy*c+cy+dy)
-                   for u in (ax,bx) for v in (ay,by)]
-        cols,rows = zip(*corners)
-        x0,x1 = max(0,math.floor(min(cols)*raster_x)-ox),min(width,math.ceil(max(cols)*raster_x)-ox)
-        y0,y1 = max(0,math.floor((1-max(rows))*raster_y)-oy),min(height,math.ceil((1-min(rows))*raster_y)-oy)
-        weights = coverage if soft else None
         bounds = (0,0,1,1) if soft else (left,top,right,bottom)
         native = paint_selection_sampling_kernel()
-        tile = native((width,height,raster_x,raster_y,ox,oy),affected,selected,paint,weights,
-                      transform=((cx,cy),(dx,dy),(sx,sy),c,s,bounds),allowed=self.allowed,
-                      linear=linear) if native is not None and x0<x1 else None
+        prepared = None
+        if native is not None:
+            prepared = native((width,height,raster_x,raster_y,ox,oy),affected,None,paint,None,
+                              transform=((cx,cy),(dx,dy),(sx,sy),c,s,bounds),allowed=self.allowed,
+                              linear=linear,selection=self._transform_selection(affected,transform,soft))
+        if prepared is not None:
+            selected,coverage,window,tile = prepared
+            if selected is None:
+                return affected,paint
+            x0,x1,y0,y1 = window
+        else:
+            x,y = self._texel_uv(affected)
+            coverage = self._selection_weights(affected,transform['rect'],transform)
+            ink = np.logical_or.reduce([alpha>0 for alpha,_ in paint.values()])
+            selected = (coverage>0) & ink
+            if not np.any(selected):
+                return affected,paint
+
+            pad = 1 if linear else .5
+            ax,bx = x[selected].min()-pad/raster_x,x[selected].max()+pad/raster_x
+            ay,by = y[selected].min()-pad/raster_y,y[selected].max()+pad/raster_y
+            corners = [((u-cx)*sx*c-(v-cy)*sy*s+cx+dx,(u-cx)*sx*s+(v-cy)*sy*c+cy+dy)
+                       for u in (ax,bx) for v in (ay,by)]
+            cols,rows = zip(*corners)
+            x0,x1 = max(0,math.floor(min(cols)*raster_x)-ox),min(width,math.ceil(max(cols)*raster_x)-ox)
+            y0,y1 = max(0,math.floor((1-max(rows))*raster_y)-oy),min(height,math.ceil((1-min(rows))*raster_y)-oy)
+            tile = None
+        weights = coverage if soft else None
         tiles = []
         if tile is None:
             columns = np.arange(x0,x1,dtype=np.int32)
-        for row in range(y0,y1,64):
+        for row in range(y0,y1,64) if x0<x1 else ():
             end = min(row+64,y1)
             if tile is not None:
                 ids,incoming = tile(x0,x1,row,end)

@@ -14,6 +14,13 @@ pub struct PaintFrame {
     bottom: usize,
 }
 
+impl PaintFrame {
+    fn uv(&self, col: usize, row: usize) -> (f64, f64) {
+        (((col + self.left) as f64 + 0.5) / self.raster_width as f64,
+         1.0 - ((row + self.bottom) as f64 + 0.5) / self.raster_height as f64)
+    }
+}
+
 #[repr(C)]
 pub struct PaintPlane {
     alpha: *const f32,
@@ -185,10 +192,91 @@ impl PaintTransform {
         let [cx, cy] = self.pivot;
         let [dx, dy] = self.offset;
         let [sx, sy] = self.scale;
-        let u = ((col + frame.left) as f64 + 0.5) / frame.raster_width as f64 - cx - dx;
-        let v = 1.0 - ((row + frame.bottom) as f64 + 0.5) / frame.raster_height as f64 - cy - dy;
+        let (u, v) = frame.uv(col, row);
+        let (u, v) = (u - cx - dx, v - cy - dy);
         ((u * self.cos + v * self.sin) / sx + cx, (-u * self.sin + v * self.cos) / sy + cy)
     }
+
+    fn window(&self, frame: &PaintFrame, extent: [usize; 4], linear: bool) -> [usize; 4] {
+        let [col_min, col_max, row_min, row_max] = extent;
+        let (left, high_v) = frame.uv(col_min, row_min);
+        let (right, low_v) = frame.uv(col_max, row_max);
+        let (rx, ry) = (frame.raster_width as f64, frame.raster_height as f64);
+        let pad = if linear { 1.0 } else { 0.5 };
+        let mut minimum = [f64::INFINITY; 2];
+        let mut maximum = [f64::NEG_INFINITY; 2];
+        let ([cx, cy], [dx, dy], [sx, sy]) = (self.pivot, self.offset, self.scale);
+        for u in [left - pad / rx, right + pad / rx] {
+            for v in [low_v - pad / ry, high_v + pad / ry] {
+                let corner = [(u - cx) * sx * self.cos - (v - cy) * sy * self.sin + cx + dx,
+                              (u - cx) * sx * self.sin + (v - cy) * sy * self.cos + cy + dy];
+                for (axis, value) in corner.into_iter().enumerate() {
+                    minimum[axis] = minimum[axis].min(value);
+                    maximum[axis] = maximum[axis].max(value);
+                }
+            }
+        }
+        let col = |x: f64| (x as isize - frame.left as isize).clamp(0, frame.width as isize) as usize;
+        let row = |y: f64| (y as isize - frame.bottom as isize).clamp(0, frame.height as isize) as usize;
+        [col((minimum[0] * rx).floor()), col((maximum[0] * rx).ceil()),
+         row(((1.0 - maximum[1]) * ry).floor()), row(((1.0 - minimum[1]) * ry).ceil())]
+    }
+}
+
+/// Resolve paint membership and the inverse sampler's UV window in one pass.
+///
+/// # Safety
+/// IDs and each alpha plane have count aligned values. Width and height are
+/// nonzero and IDs are within the frame. Mask is null for a rectangle or
+/// contains the row-major bytes for mask_window in [x0, x1, y0, y1] order.
+/// Selected has count slots. Coverage is null for hard selections or holds
+/// count f32 slots for weighted masks. All output buffers are disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_prepare_paint_transform_v1(
+    frame: &PaintFrame, transform: &PaintTransform, ids: *const i32, count: usize,
+    alpha: *const *const f32, plane_count: usize, mask: *const u8, mask_window: &[usize; 4],
+    linear: bool, selected: *mut MaybeUninit<u8>, coverage: *mut MaybeUninit<f32>,
+    window: &mut [usize; 4],
+) -> bool {
+    let [x0, x1, y0, y1] = *mask_window;
+    let (ids, selected, mask, mut coverage) = unsafe {
+        (from_raw_parts(ids, count), from_raw_parts_mut(selected, count),
+         (!mask.is_null()).then(|| from_raw_parts(mask, (x1 - x0) * (y1 - y0))),
+         (!coverage.is_null()).then(|| from_raw_parts_mut(coverage, count)))
+    };
+    let planes: Vec<_> = unsafe { from_raw_parts(alpha, plane_count) }.iter()
+        .map(|&values| unsafe { from_raw_parts(values, count) }).collect();
+    let [left, low_v, right, high_v] = transform.nearest_bounds;
+    let [mut min_col, mut max_col, mut min_row, mut max_row] = [usize::MAX, 0, usize::MAX, 0];
+    for (index, (&id, select)) in ids.iter().zip(selected).enumerate() {
+        let (col, row) = (id as usize % frame.width, id as usize / frame.width);
+        let value = if let Some(mask) = mask {
+            if col >= x0 && col < x1 && row >= y0 && row < y1 {
+                mask[(row - y0) * (x1 - x0) + col - x0]
+            } else {
+                0
+            }
+        } else {
+            let (u, v) = frame.uv(col, row);
+            u8::from(u >= left && u < right && v >= low_v && v < high_v)
+        };
+        if let Some(coverage) = coverage.as_deref_mut() {
+            coverage[index].write((f64::from(value) / 255.0) as f32);
+        }
+        let has_paint = value != 0 && planes.iter().any(|plane| plane[index] > 0.0);
+        select.write(u8::from(has_paint));
+        if has_paint {
+            min_col = min_col.min(col);
+            max_col = max_col.max(col);
+            min_row = min_row.min(row);
+            max_row = max_row.max(row);
+        }
+    }
+    if min_col == usize::MAX {
+        return false;
+    }
+    *window = transform.window(frame, [min_col, max_col, min_row, max_row], linear);
+    true
 }
 
 /// Invert an affine UV transform and write only destination texels that sample paint.

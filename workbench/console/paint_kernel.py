@@ -1922,7 +1922,8 @@ def paint_selection_sampling_kernel():
     library = native_paint_library()
     solve = getattr(library, 'arachne_sample_paint_selection_v1', None)
     transform_tile = getattr(library, 'arachne_transform_paint_selection_v1', None)
-    if solve is None or transform_tile is None:
+    prepare_transform = getattr(library,'arachne_prepare_paint_transform_v1',None)
+    if solve is None or transform_tile is None or prepare_transform is None:
         return None
 
     floats = POINTER(c_float)
@@ -1946,19 +1947,45 @@ def paint_selection_sampling_kernel():
                       POINTER(Plane),c_size_t,flags]
     solve.restype = None
     Window = c_size_t * 4
+    prepare_transform.argtypes = [POINTER(Frame),POINTER(Transform),ids,c_size_t,POINTER(floats),c_size_t,
+                                  c_void_p,POINTER(Window),c_bool,flags,floats,POINTER(Window)]
+    prepare_transform.restype = c_bool
     transform_tile.argtypes = [POINTER(Frame),POINTER(Transform),POINTER(Window),c_bool,
                                ids,flags,floats,c_size_t,c_void_p,POINTER(Plane),c_size_t,ids]
     transform_tile.restype = c_size_t
 
-    def bind(bounds, affected, selected, paint, coverage, *, transform=None, allowed=None, linear=True):
+    def bind(bounds, affected, selected, paint, coverage, *, transform=None, allowed=None, linear=True, selection=None):
         if affected.dtype!=np.int32 or any(a.dtype!=np.float32 or p.dtype!=np.float32 for a,p in paint.values()):
             return None
         frame = Frame(*bounds)
         affected = np.require(affected,requirements=('C','A'))
-        selected = np.require(selected,requirements=('C','A'))
-        weights = None if coverage is None else np.require(coverage,np.float32,('C','A')).ctypes.data_as(floats)
         source = {name:(np.require(a,requirements=('C','A')),np.require(p,requirements=('C','A')))
                   for name,(a,p) in paint.items()}
+        prepared = None
+        if transform is not None:
+            pivot,offset,scale,cos,sin,clip = transform
+            affine = Transform((c_double*2)(*pivot),(c_double*2)(*offset),(c_double*2)(*scale),
+                               cos,sin,(c_double*4)(*clip))
+        if selection is not None:
+            selection_mask,mask_window,weighted = selection
+            if selection_mask is not None:
+                x0,x1,y0,y1 = mask_window
+                if (selection_mask.shape!=(y1-y0,x1-x0) or selection_mask.dtype not in (np.bool_,np.uint8)):
+                    return None
+                selection_mask = np.require(selection_mask,requirements=('C','A'))
+            alphas = (floats*len(source))(*(a.ctypes.data_as(floats) for a,_ in source.values()))
+            selected = np.empty(len(affected),dtype=np.bool_)
+            coverage = np.empty(len(affected),dtype=np.float32) if weighted else None
+            weights = coverage.ctypes.data_as(floats) if weighted else None
+            window = Window()
+            if not prepare_transform(byref(frame),byref(affine),affected,len(affected),alphas,len(alphas),
+                                     selection_mask.ctypes.data if selection_mask is not None else None,
+                                     Window(*mask_window),linear,selected,weights,window):
+                return None,None,None,None
+            prepared = (selected,coverage if weighted else selected,tuple(window))
+        else:
+            selected = np.require(selected,requirements=('C','A'))
+            weights = None if coverage is None else np.require(coverage,np.float32,('C','A')).ctypes.data_as(floats)
 
         def allocate(count):
             result = {}
@@ -1973,9 +2000,6 @@ def paint_selection_sampling_kernel():
             return result,planes
 
         if transform is not None:
-            pivot,offset,scale,cos,sin,clip = transform
-            affine = Transform((c_double*2)(*pivot),(c_double*2)(*offset),(c_double*2)(*scale),
-                               cos,sin,(c_double*4)(*clip))
             mask = (None if allowed.strides==(0,) and allowed[0] else np.require(allowed,requirements=('C','A')))
 
             def tile(x0,x1,y0,y1):
@@ -1990,7 +2014,7 @@ def paint_selection_sampling_kernel():
                 return destination[:used].copy(),{name:(a[:used].copy(),v[:used].copy())
                                                   for name,(a,v) in result.items()}
 
-            return tile
+            return (*prepared,tile) if prepared is not None else tile
 
         def sample(u, v):
             u = np.require(u,np.float64,('C','A'))

@@ -1799,15 +1799,21 @@ for surface in (flat,ImageSurface(192,{},(1696,1892,192))):
     right,base=(left+w/raster_x,top+h/raster_y)
     rectangle=[left+(right-left)*.11,top+(base-top)*.16,right-(right-left)*.1,base-(base-top)*.11]
     pivot=[(rectangle[0]+rectangle[2])*.5,(rectangle[1]+rectangle[3])*.5]
+    l,t,r,b=rectangle
+    polygon=[[l,t],[r,t],[r,b],[l,b]]
+    dx,dy=(r-l)*.2,(b-t)*.2
+    hole=[[l+dx,t+dy],[r-dx,t+dy],[r-dx,b-dy],[l+dx,b-dy]]
+    surface.selection_image='raster-mask',rng.integers(0,256,(h,w),dtype=np.uint8)
     def original():
         return {name:(a.copy(),v.copy()) for name,(a,v) in paint.items()}
     for interpolation in ('linear','nearest'):
-        for softness,copy,scale,shift in ((0,False,[1,1],[1/raster_x,0]),
-                                          (13.5,True,[-1.07,.73],[8.3/raster_x,-10/raster_y]),
-                                          (3.5,False,[.76,1.12],[2,0])):
+        for shape,copy,scale,shift in (({},False,[1,1],[1/raster_x,0]),
+                                      (dict(regions=[[polygon,hole]]),False,[.9,1.02],[4/raster_x,0]),
+                                      (dict(coverage='raster-mask'),False,[.91,-1],[0,4/raster_y]),
+                                      (dict(feather=13.5),True,[-1.07,.73],[8.3/raster_x,-10/raster_y]),
+                                      (dict(feather=3.5),False,[.76,1.12],[2,0])):
             transform=dict(rect=rectangle,pivot=pivot,scale=scale,offset=shift,
-                           angle=0 if softness==0 else 27.1,interpolation=interpolation,
-                           copy=copy,feather=softness)
+                           angle=27.1 if shape else 0,interpolation=interpolation,copy=copy,**shape)
             with (patch('paint_surface.paint_selection_sampling_kernel',return_value=None),
                   patch('paint_surface.paint_transform_writeback_kernel',return_value=None)):
                 expected,old=surface._transform_paint(affected,original(),transform)
