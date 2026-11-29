@@ -1,0 +1,469 @@
+//! Rebuild the registered model's original UV, adjacency and guide caches.
+
+use crate::document_png::encode;
+use crate::glb_binary::Rows;
+use crate::glb_registration::{Hierarchy, Replay};
+use crate::mesh_vectors::{Point, Triangle};
+use crate::model_transform::Step;
+use crate::projector::{registration_view, RegistrationView};
+use crate::registered_glb::RegisteredGlb;
+use crate::registration_atlas;
+use crate::registration_cache::{read_atlas_flags, write_npz, NumericArray};
+use crate::registration_guides::{self, GuideCamera};
+use crate::registration_surface::{collect_surface, ProtectionRegion, Surface, SurfaceSource};
+use crate::registration_topology::{adjacent, choose_views};
+use indexmap::IndexMap;
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::{json, value::RawValue};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap};
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{self, BufReader, BufWriter, ErrorKind, Write};
+use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+type Uv = [[f64; 2]; 3];
+const ATLAS: usize = 4096;
+const GUIDE: usize = 512;
+const CHANGED: &str = "原模型或登记 GLB 指纹变化";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Config {
+    source: Source,
+    modeling: Option<Modeling>,
+    out: PathBuf,
+    model_fingerprint: Option<String>,
+    model: PathBuf,
+    model_sha256: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Source {
+    format: Option<String>,
+    review_source: PathBuf,
+    bundle: PathBuf,
+    cache_run: PathBuf,
+    uv_sha256: Option<String>,
+    files: HashMap<PathBuf, String>,
+    material: String,
+}
+
+#[derive(Deserialize)]
+struct Modeling { steps: Vec<Step> }
+
+#[derive(Deserialize)]
+struct Registration {
+    cameras: Box<RawValue>,
+    settings: Box<RawValue>,
+}
+
+#[derive(Deserialize)]
+struct Cameras {
+    center: Point,
+    views: HashMap<String, View>,
+}
+
+#[derive(Deserialize)]
+struct View {
+    right: Point,
+    up: Point,
+    dir: Point,
+    cam_loc: Point,
+    span: f64,
+}
+
+#[derive(Deserialize)]
+struct Settings {
+    designs: IndexMap<String, Design>,
+    mode: Option<String>,
+    #[serde(default = "margin")]
+    angle_margin: f32,
+    #[serde(default)]
+    min_projection_cos: f64,
+    #[serde(default)]
+    guide: Guide,
+    registered_objects: Option<Vec<String>>,
+    #[serde(default)]
+    projection_exclude_objects: Vec<String>,
+    #[serde(default)]
+    projection_exclude_materials: Vec<String>,
+    #[serde(default)]
+    projection_exclude_regions: Vec<Region>,
+}
+
+fn margin() -> f32 { 0.08 }
+fn facing_power() -> f64 { 3.0 }
+
+#[derive(Deserialize)]
+struct Guide {
+    #[serde(default = "facing_power")]
+    facing_power: f64,
+}
+
+impl Default for Guide {
+    fn default() -> Self { Self { facing_power: facing_power() } }
+}
+
+#[derive(Default, Deserialize)]
+struct Design {
+    #[serde(default)]
+    flip_u: bool,
+    #[serde(default)]
+    flip_v: bool,
+}
+
+#[derive(Deserialize)]
+struct Region {
+    objects: Option<Vec<String>>,
+    min: Point,
+    max: Point,
+}
+
+#[derive(Deserialize)]
+struct CacheReport {
+    uv_before_sha256: String,
+    #[serde(default)]
+    materials: Vec<CacheMaterial>,
+}
+
+#[derive(Deserialize)]
+struct CacheMaterial { name: String, file: String }
+
+#[derive(Deserialize)]
+struct NodeName { name: Option<String> }
+
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
+    Ok(serde_json::from_reader(BufReader::new(File::open(path)?))?)
+}
+
+fn write_json(path: &Path, value: impl Serialize) -> Result<()> {
+    let mut writer = BufWriter::new(File::create(path)?);
+    serde_json::to_writer(&mut writer, &value)?;
+    writer.flush()?;
+    Ok(())
+}
+
+fn digest_file(path: &Path) -> Result<String> {
+    let mut digest = Sha256::new();
+    io::copy(&mut BufReader::new(File::open(path)?), &mut digest)?;
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+fn stage(label: &str) -> Result<()> {
+    let mut out = io::stdout().lock();
+    writeln!(out, "ARACHNE_MODEL_STAGE {}", json!({"stage": label}))?;
+    out.flush()?;
+    Ok(())
+}
+
+fn rows<const N: usize>(input: &Rows<'_>) -> Vec<[f64; N]> {
+    (0..input.shape.count).map(|i| input.vector::<N>(i)).collect()
+}
+
+fn load_surface<'a>(
+    model: &'a RegisteredGlb<'_>, modeling: Option<Modeling>, settings: &Settings,
+) -> Result<(Surface, HashMap<&'a str, i32>)> {
+    #[derive(Deserialize)]
+    struct Nodes { nodes: Vec<NodeName> }
+    let node_names: Nodes = serde_json::from_slice(model.metadata)?;
+    let node_names: Vec<_> = node_names.nodes.into_iter().enumerate()
+        .map(|(i, entry)| entry.name.filter(|name| !name.is_empty()).unwrap_or_else(|| format!("Node {i}")))
+        .collect();
+    let mut edited = if let Some(edit) = modeling {
+        let mut state = Replay::new(model)?;
+        state.apply(edit.steps)?;
+        Some(state)
+    } else { None };
+    let hierarchy;
+    let state = if let Some(state) = &edited { &state.hierarchy } else {
+        hierarchy = Hierarchy::from_model(model);
+        &hierarchy
+    };
+    let worlds = state.worlds()?;
+    let node_rows = state.rows.clone();
+    let regions: Vec<Vec<_>> = node_names.iter().map(|name| settings.projection_exclude_regions.iter()
+        .filter(|region| region.objects.as_ref().is_none_or(|objects| objects.is_empty() || objects.contains(name)))
+        .map(|region| ProtectionRegion { low: region.min, high: region.max }).collect()).collect();
+    let mut labels = HashMap::new();
+    let mut inputs = Vec::new();
+    for (i, binding) in model.plan.primitives.iter().enumerate() {
+        let name = &node_names[binding.node];
+        if settings.registered_objects.as_ref().is_some_and(|names| !names.contains(name)) { continue; }
+        let primitive = model.primitive(binding)?;
+        let label = model.material_label(binding.material);
+        let next_id = labels.len() as i32;
+        let material = *labels.entry(label).or_insert(next_id);
+        let [a, b, c, _] = worlds[node_rows[&binding.node]];
+        let mut indices = primitive.vertex_order();
+        let mut faces = Vec::new();
+        while let (Some(a), Some(b), Some(c)) = (indices.next(), indices.next(), indices.next()) {
+            faces.push([a as u32, b as u32, c as u32]);
+        }
+        let (positions, changed) = if let Some(replay) = edited.as_mut() {
+            (std::mem::take(&mut replay.vertices[i]), replay.changed[i])
+        } else { (rows(&primitive.positions), false) };
+        inputs.push(SurfaceSource { positions, indices: faces,
+            normals: primitive.normals.as_ref().filter(|_| !changed).map(rows),
+            uv: primitive.uv.as_ref().map(rows), world: [a, b, c], object: binding.node as i32,
+            material, protected: settings.projection_exclude_materials.iter().any(|name| name == label) ||
+                settings.projection_exclude_objects.contains(name), regions: &regions[binding.node] });
+    }
+    Ok((collect_surface(&inputs)?, labels))
+}
+
+struct Receivers {
+    points: Vec<Triangle>,
+    normals: Vec<Point>,
+    uv: Vec<Uv>,
+    objects: Vec<i32>,
+    materials: Vec<i32>,
+    protected: Vec<u8>,
+    centers: Vec<[f32; 3]>,
+}
+
+impl Receivers {
+    fn from_surface(surface: &Surface) -> Self {
+        fn selected<T: Copy>(values: &[T], valid: &[u8]) -> Vec<T> {
+            values.iter().zip(valid).filter_map(|(&value, &flags)| (flags != 0).then_some(value)).collect()
+        }
+        let valid = &surface.valid;
+        Self { points: selected(&surface.positions, valid), normals: selected(&surface.normals, valid),
+            uv: selected(&surface.uv, valid), objects: selected(&surface.objects, valid),
+            materials: selected(&surface.materials, valid), protected: selected(&surface.protected, valid),
+            centers: selected(&surface.centers, valid) }
+    }
+}
+
+fn member(name: &str) -> Result<&str> {
+    let mut parts = Path::new(name).components();
+    if !matches!(parts.next(), Some(Component::Normal(part)) if part == std::ffi::OsStr::new(name)) || parts.next().is_some()
+        || name.contains(['/', '\\', ':'])
+    {
+        return Err("模型缓存的投影或材质名称无效".into());
+    }
+    Ok(name)
+}
+
+fn write_surfaces(dir: &Path, surface: &Surface) -> Result<()> {
+    let count = surface.positions.len();
+    let tri = [count, 3, 3];
+    let xyz = [count, 3];
+    let one = [count];
+    let uv_shape = [count, 3, 2];
+    let uv: Vec<_> = surface.uv.as_flattened().as_flattened().iter().map(|&value| value as f32).collect();
+    write_npz(&dir.join("surfaces.npz"), [
+        ("positions", NumericArray::new(surface.positions.as_flattened().as_flattened(), &tri)),
+        ("shading_normals", NumericArray::new(surface.shading.as_flattened().as_flattened(), &tri)),
+        ("polygon_normals", NumericArray::new(surface.normals.as_flattened(), &xyz)),
+        ("object_ids", NumericArray::new(&surface.objects, &one)),
+        ("polygon_ids", NumericArray::new(&surface.polygons, &one)),
+        ("protected", NumericArray::flags(&surface.protected, &one)),
+        ("uv_valid", NumericArray::flags(&surface.valid, &one)),
+        ("uv", NumericArray::new(&uv, &uv_shape)),
+    ].into_iter().map(Ok))
+}
+
+fn guides(
+    output: &Path, mut view: RegistrationView, options: &Design, power: f64,
+    surface: &Surface, receivers: &Receivers,
+    scores: &mut [f32], candidates: &mut [u8], partial: &mut [u8],
+) -> Result<()> {
+    if view.span <= 0.0 { return Err("投影相机范围无效".into()); }
+    if !registration_view(&surface.positions, &surface.valid, &receivers.normals, &receivers.centers,
+        &receivers.protected, &mut view, scores, candidates, partial) {
+        return Err("投影采样的原 UV 面和三角面数量不一致".into());
+    }
+    let camera = GuideCamera {center: view.center, right: view.right, up: view.up, direction: view.direction,
+        location: view.location, span: view.span, power, cutoff: view.cutoff, flip_u: options.flip_u, flip_v: options.flip_v};
+    let raster = registration_guides::rasterize(&surface.positions, &surface.shading, &surface.normals,
+        &surface.protected, &surface.valid, &camera, GUIDE)?;
+    fs::create_dir(output)?;
+    for (name, pixels) in ["silhouette", "facing", "protected", "receiver", "layout_guide"]
+        .into_iter().zip(raster.images.chunks_exact(GUIDE * GUIDE))
+    {
+        let mut info = png::Info::with_size(GUIDE as u32, GUIDE as u32);
+        info.color_type = png::ColorType::Grayscale;
+        let bytes = encode(info, false, |y| &pixels[y * GUIDE..(y + 1) * GUIDE])?;
+        fs::write(output.join(format!("{name}.png")), bytes)?;
+    }
+    let shape = [GUIDE, GUIDE];
+    write_npz(&output.join("raster.npz"), [
+        ("owner", NumericArray::new(&raster.owner, &shape)), ("depth", NumericArray::new(&raster.depth, &shape)),
+    ].into_iter().map(Ok))
+}
+
+fn baseline_flags(source: &Source) -> Result<[Vec<u8>; 2]> {
+    let report: CacheReport = read_json(&source.cache_run.join("geometry_report.json"))?;
+    let material = report.materials.iter().find(|m| m.name == source.material)
+        .ok_or("原 UV 缓存没有目标材质")?;
+    read_atlas_flags(&source.cache_run.join("mapping").join(format!("{}.npz", member(&material.file)?)), ATLAS)
+}
+
+fn build(output: &Path, source: &Source, model: &RegisteredGlb<'_>, modeling: Option<Modeling>) -> Result<()> {
+    let (registration, uv) = if source.format.as_deref() == Some("glb") {
+        let registration: Registration = read_json(&source.review_source.with_file_name("registration.json"))?;
+        let uv = model.uv_digest()?;
+        if source.uv_sha256.as_deref() != Some(uv.as_str()) {
+            return Err("GLB UV 指纹与登记记录不一致".into());
+        }
+        (registration, uv)
+    } else {
+        let registration = Registration { cameras: read_json(&source.bundle.join("cameras.json"))?,
+            settings: read_json(&source.cache_run.join("resolved_config.json"))? };
+        let report: CacheReport = read_json(&source.cache_run.join("geometry_report.json"))?;
+        (registration, report.uv_before_sha256)
+    };
+    let cameras: Cameras = serde_json::from_str(registration.cameras.get())?;
+    let settings: Settings = serde_json::from_str(registration.settings.get())?;
+    let edited = modeling.is_some();
+    let (surface, labels) = load_surface(model, modeling, &settings)?;
+    let cache = output.join("cache");
+    let guide = output.join("guides");
+    let mapping = cache.join("mapping");
+    fs::create_dir_all(&mapping)?;
+    fs::create_dir(&guide)?;
+    write_json(&cache.join("resolved_config.json"), registration.settings)?;
+    write_json(&guide.join("cameras.json"), registration.cameras)?;
+    write_surfaces(&guide, &surface)?;
+
+    let receivers = Receivers::from_surface(&surface);
+    let count = receivers.points.len();
+    let (edges, seams): (Vec<_>, Vec<_>) = adjacent(&receivers.points, &receivers.uv, &receivers.normals,
+        &receivers.objects, &receivers.materials).unzip();
+    write_npz(&mapping.join("edges.npz"), [
+        ("faces", NumericArray::new(edges.as_flattened(), &[edges.len(), 2])),
+        ("seam", NumericArray::new(&seams, &[edges.len()])),
+    ].into_iter().map(Ok))?;
+
+    stage("计算投影与遮挡")?;
+    let views = settings.designs.len();
+    if views == 0 || views > i16::MAX as usize + 1 { return Err("投影视图数量无效".into()); }
+    let mut scores = vec![0.; count * views];
+    let mut candidates = vec![0; count * views];
+    let mut partial = vec![0; count * views];
+    let (mut column_scores, mut column_candidates, mut column_partial) = (vec![0.; count], vec![0; count], vec![0; count]);
+    for (column, (name, options)) in settings.designs.iter().enumerate() {
+        let location = guide.join(member(name)?);
+        let view = cameras.views.get(name).ok_or("没有登记的投影相机")?;
+        let view = RegistrationView { center: cameras.center, right: view.right, up: view.up,
+            direction: view.dir, location: view.cam_loc, span: view.span, cutoff: settings.min_projection_cos };
+        column_scores.fill(0.);
+        column_candidates.fill(0);
+        column_partial.fill(0);
+        guides(&location, view, options, settings.guide.facing_power, &surface, &receivers,
+            &mut column_scores, &mut column_candidates, &mut column_partial)?;
+        for row in 0..count {
+            let index = row * views + column;
+            scores[index] = column_scores[row];
+            candidates[index] = column_candidates[row];
+            partial[index] = column_partial[row];
+        }
+    }
+    let mut choices = vec![0; count];
+    if !choose_views(&scores, &candidates, views, &edges, settings.mode.as_deref() == Some("adjacency"),
+        settings.angle_margin, &mut choices) {
+        return Err("无法根据相邻面选择有效的投影视图".into());
+    }
+    write_npz(&mapping.join("faces.npz"), [
+        ("centers", NumericArray::new(receivers.centers.as_flattened(), &[count, 3])),
+        ("projection_excluded", NumericArray::flags(&receivers.protected, &[count])),
+        ("candidates", NumericArray::new(&candidates, &[count, views])),
+        ("partial", NumericArray::new(&partial, &[count, views])),
+        ("scores", NumericArray::new(&scores, &[count, views])),
+        ("choice", NumericArray::new(&choices, &[count])),
+    ].into_iter().map(Ok))?;
+    drop(surface);
+    stage("栅格化原 UV 并核对保护区")?;
+    let selected = labels.get(source.material.as_str()).copied().unwrap_or(-1);
+    let selection: Vec<_> = receivers.materials.iter().enumerate()
+        .filter_map(|(i, &material)| (material == selected).then_some(i as i32)).collect();
+    let baseline = edited.then(|| baseline_flags(source)).transpose()?;
+    let atlas = registration_atlas::rasterize(&receivers.points, &receivers.uv, &receivers.protected, &selection, ATLAS, baseline)?;
+    let uv_shape = [ATLAS, ATLAS];
+    write_npz(&mapping.join("surface.npz"), [
+        ("owner", NumericArray::new(&atlas.owner, &uv_shape)),
+        ("xyz", NumericArray::new(atlas.xyz.as_flattened(), &[ATLAS, ATLAS, 3])),
+        ("collision", NumericArray::new(&atlas.collision, &uv_shape)),
+        ("protected", NumericArray::new(&atlas.protected, &uv_shape)),
+    ].into_iter().map(Ok))?;
+    write_json(&cache.join("geometry_report.json"), json!({
+        "engine":"glb", "uv_unchanged":true, "uv_before_sha256":uv, "uv_after_sha256":uv,
+        "materials":[{"name":source.material,"file":"surface"}], "view_names":settings.designs.keys().collect::<Vec<_>>(),
+        "visible_faces":choices.iter().filter(|&&choice| choice >= 0).count(), "triangles":count
+    }))
+}
+
+fn collect_hashes(root: &Path, folder: &Path, files: &mut BTreeMap<String, String>) -> Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            collect_hashes(root, &path, files)?;
+        } else {
+            let relative = path.strip_prefix(root)?.iter().map(|part| part.to_str().ok_or("模型缓存路径无效"))
+                .collect::<std::result::Result<Vec<_>, _>>()?.join("/");
+            files.insert(relative, digest_file(&path)?);
+        }
+    }
+    Ok(())
+}
+
+struct StageDir(PathBuf);
+
+impl StageDir {
+    fn create(out: &Path) -> Result<Self> {
+        let id = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_nanos();
+        let folder = out.join(format!("surface-{}-{id}", std::process::id()));
+        fs::create_dir(&folder)?;
+        Ok(Self(folder))
+    }
+}
+
+impl Drop for StageDir {
+    fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+}
+
+fn remove_existing(result: io::Result<()>) -> io::Result<()> {
+    result.or_else(|error| if error.kind() == ErrorKind::NotFound { Ok(()) } else { Err(error) })
+}
+
+pub fn rebuild_glb_surface(config_path: &Path) -> Result<()> {
+    let config: Config = read_json(config_path)?;
+    let expected = config.source.files.get(&config.source.review_source).ok_or(CHANGED)?;
+    let data = fs::read(&config.model)?;
+    let actual = format!("{:x}", Sha256::digest(&data));
+    let original = if config.source.review_source == config.model { actual.clone() }
+                   else { digest_file(&config.source.review_source)? };
+    if &original != expected || actual != config.model_sha256 { return Err(CHANGED.into()); }
+    let model = RegisteredGlb::parse(&data)?;
+    fs::create_dir_all(&config.out)?;
+    let mut lock = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(config.out.join(".build.lock"))?;
+    if cfg!(windows) && lock.metadata()?.len() == 0 { lock.write_all(&[0])?; }
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => { stage("等待模型表面准备")?; lock.lock()?; }
+        Err(TryLockError::Error(error)) => return Err(error.into()),
+    }
+    let work = StageDir::create(&config.out)?;
+    build(&work.0, &config.source, &model, config.modeling)?;
+    let mut files = BTreeMap::new();
+    for name in ["cache", "guides"] {
+        collect_hashes(&work.0, &work.0.join(name), &mut files)?;
+    }
+    let report = work.0.join("report.json");
+    write_json(&report, json!({"sourceSha256":expected, "modelFingerprint":config.model_fingerprint,
+        "modelSha256":config.model_sha256, "uvUnchanged":true, "files":files}))?;
+    let published = config.out.join("report.json");
+    remove_existing(fs::remove_file(&published))?;
+    for name in ["cache", "guides"] {
+        let destination = config.out.join(name);
+        remove_existing(fs::remove_dir_all(&destination))?;
+        fs::rename(work.0.join(name), destination)?;
+    }
+    fs::rename(report, published)?;
+    drop(lock);
+    Ok(())
+}

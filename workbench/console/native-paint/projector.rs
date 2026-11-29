@@ -185,13 +185,13 @@ pub unsafe extern "C" fn arachne_projector_visibility_f32_f64_v1(
 
 #[repr(C)]
 pub struct RegistrationView {
-    center: double::Point,
-    right: double::Point,
-    up: double::Point,
-    direction: double::Point,
-    location: double::Point,
-    span: f64,
-    cutoff: f64,
+    pub(crate) center: double::Point,
+    pub(crate) right: double::Point,
+    pub(crate) up: double::Point,
+    pub(crate) direction: double::Point,
+    pub(crate) location: double::Point,
+    pub(crate) span: f64,
+    pub(crate) cutoff: f64,
 }
 
 #[repr(C)]
@@ -219,8 +219,6 @@ pub unsafe extern "C" fn arachne_registration_view_v1(
     view: &mut RegistrationView,
     buffers: &RegistrationViewBuffers,
 ) -> bool {
-    use crate::mesh_vectors::{difference, dot};
-
     let count = buffers.receiver_count;
     let (triangles, valid, normals, centers, excluded, scores, candidates, partial) = unsafe {
         (
@@ -234,6 +232,15 @@ pub unsafe extern "C" fn arachne_registration_view_v1(
             from_raw_parts_mut(buffers.partial, count),
         )
     };
+    registration_view(triangles, valid, normals, centers, excluded, view, scores, candidates, partial)
+}
+
+pub(crate) fn registration_view(
+    triangles: &[double::Triangle], valid: &[u8], normals: &[double::Point], centers: &[single::Point],
+    excluded: &[u8], view: &mut RegistrationView, scores: &mut [f32], candidates: &mut [u8], partial: &mut [u8],
+) -> bool {
+    use crate::mesh_vectors::{difference, dot};
+    let count = centers.len();
     let center = view.center;
     let direction = view.direction;
     let frame = [

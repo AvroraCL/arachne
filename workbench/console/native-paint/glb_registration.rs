@@ -4,7 +4,7 @@ use crate::document_png::encode;
 use crate::glb_binary::write_glb;
 use crate::glb_topology::write_model_topology;
 use crate::mesh_vectors::{cross, difference, dot, unit, Point};
-use crate::model_transform::{compose, replay_step, Matrix, Step};
+use crate::model_transform::{compose, replay_steps, Matrix, Step};
 use crate::registered_glb::RegisteredGlb;
 use crate::registration_surface::{drawable_uv, normal_basis, paint_uv, transform, uv_in_range};
 use indexmap::IndexMap;
@@ -120,15 +120,15 @@ impl SceneMetadata {
     fn node_name(&self, index: usize) -> &str { &self.node_names[index] }
 }
 
-struct Hierarchy {
+pub(crate) struct Hierarchy {
     locals: Vec<Matrix>,
     parents: Vec<isize>,
     ids: Vec<usize>,
-    rows: HashMap<usize, usize>,
+    pub(crate) rows: HashMap<usize, usize>,
 }
 
 impl Hierarchy {
-    fn from_model(model: &RegisteredGlb<'_>) -> Self {
+    pub(crate) fn from_model(model: &RegisteredGlb<'_>) -> Self {
         let nodes = &model.plan.nodes;
         let rows: HashMap<_, _> = nodes.iter().enumerate().map(|(row, node)| (node.id, row)).collect();
         let parents = nodes.iter().map(|node| rows.get(&(node.parent as usize)).map_or(-1, |&row| row as isize)).collect();
@@ -136,7 +136,7 @@ impl Hierarchy {
             ids: nodes.iter().map(|node| node.id).collect(), rows }
     }
 
-    fn worlds(&self) -> Result<Vec<Matrix>> {
+    pub(crate) fn worlds(&self) -> Result<Vec<Matrix>> {
         let mut worlds = vec![[[0.; 4]; 4]; self.locals.len()];
         if !compose(&self.locals, &self.parents, &mut worlds) { return Err("GLB 物体层级顺序无效".into()); }
         Ok(worlds)
@@ -192,14 +192,15 @@ fn summarize(model: &RegisteredGlb<'_>) -> Result<Summary> {
     Ok(Summary { uv: format!("{:x}", digest.finalize()), eligible, vertex_count, minimum, maximum })
 }
 
-struct Replay {
-    hierarchy: Hierarchy,
+pub(crate) struct Replay {
+    pub(crate) hierarchy: Hierarchy,
     node_rows: Vec<usize>,
-    vertices: Vec<Vec<Point>>,
+    pub(crate) vertices: Vec<Vec<Point>>,
+    pub(crate) changed: Vec<bool>,
 }
 
 impl Replay {
-    fn new(model: &RegisteredGlb<'_>) -> Result<Self> {
+    pub(crate) fn new(model: &RegisteredGlb<'_>) -> Result<Self> {
         let hierarchy = Hierarchy::from_model(model);
         let mut node_rows = Vec::with_capacity(model.plan.primitives.len());
         let mut vertices = Vec::with_capacity(model.plan.primitives.len());
@@ -208,12 +209,14 @@ impl Replay {
             node_rows.push(hierarchy.rows[&binding.node]);
             vertices.push((0..rows.shape.count).map(|i| rows.vector::<3>(i)).collect());
         }
-        Ok(Self { hierarchy, node_rows, vertices })
+        let changed = vec![false; vertices.len()];
+        Ok(Self { hierarchy, node_rows, vertices, changed })
     }
 
-    fn apply(&mut self, step: Step) -> Result<()> {
+    pub(crate) fn apply(&mut self, steps: impl IntoIterator<Item = Step>) -> Result<()> {
         let hierarchy = &mut self.hierarchy;
-        replay_step(step, &mut hierarchy.locals, &hierarchy.parents, &hierarchy.ids, &self.node_rows, &mut self.vertices)
+        replay_steps(steps, &mut hierarchy.locals, &hierarchy.parents, &hierarchy.ids,
+            &self.node_rows, &mut self.vertices, &mut self.changed)
             .map_err(|status| if status == 2 { "GLB 建模变换无法求解" } else { EDIT_TARGET })?;
         Ok(())
     }
@@ -275,8 +278,8 @@ fn verify_update(config: &Config, model: &RegisteredGlb<'_>, metadata: &SceneMet
                     }
                 }
             }
-            a.apply(step.clone())?;
-            b.apply(step.clone())?;
+            a.apply([step.clone()])?;
+            b.apply([step.clone()])?;
         }
     }
     Ok(())

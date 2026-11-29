@@ -1,5 +1,5 @@
 import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
-import {pythonExecutable} from './python-runtime.mjs';
+import {paintToolsExecutable,paintToolsPath} from './paint-tools.mjs';
 import {registeredViewportModel,viewportManifest} from './viewport.mjs';
 import {historicalSource} from './model-registration.mjs';
 import {pinSurfaceInputs} from './paint-surface-bindings.mjs';
@@ -13,6 +13,12 @@ import {ROOT,DATA,atomic,hash,commit,read} from './store.mjs';
 import {createGeometryQueue,waitForGeometry} from './geometry-queue.mjs';
 
 const builds=new Map(),verified=new Map(),buildQueue=createGeometryQueue();
+let surfaceWorker;
+export function surfaceWorkerFingerprint(){
+  const file=paintToolsPath();
+  if(!fs.existsSync(file))return 'native-surface-unavailable';
+  return surfaceWorker??=hash(file);
+}
 function verifyFile(file,expected){
   const stat=fs.statSync(file),key=[stat.ino,stat.size,stat.mtimeMs,stat.ctimeMs,expected].join(':');
   if(verified.get(file)===key)return;
@@ -38,17 +44,16 @@ function location(doc,legacyScene){
     if(relative&&!relative.startsWith('..'+path.sep)&&relative!=='..'&&!path.isAbsolute(relative))
       return {key:folder,folder,fingerprint};
   }
-  const scripts=legacyScene?['project_model.py','../tools/geometry.py','../tools/prepare_guides.py']:
-    ['model_glb.py','model_surface.py'];
-  const version=[...scripts,'native_worker_lock.py','../tools/guide_raster.py','../tools/projection_scope.py',
-    '../tools/uv_raster.py','../tools/view_select.py'].map(file=>hash(path.join(ROOT,file)));
+  const version=legacyScene?['project_model.py','../tools/geometry.py','../tools/prepare_guides.py',
+    'native_worker_lock.py','../tools/guide_raster.py','../tools/projection_scope.py','../tools/uv_raster.py',
+    '../tools/view_select.py'].map(file=>hash(path.join(ROOT,file))):[surfaceWorkerFingerprint()];
   const key=digest([doc.source.material,Object.entries(doc.source.files),fingerprint,version]);
   return {key,folder:path.join(DATA,'model-geometry',key),fingerprint};
 }
 export function modelGeometry(doc,{legacyScene=false}={}){
   const item=location(doc,legacyScene);if(!item)return {source:doc.source,status:'ready'};
   const state=builds.get(item.key);
-  if(state?.status==='queued')return {...item,status:'queued',stage:state.stage};
+  if(['queued','running'].includes(state?.status))return {...item,status:state.status,stage:state.stage};
   const reportFile=path.join(item.folder,'report.json');
   if(!fs.existsSync(reportFile))
     return {...item,status:state&&state.status!=='ready'?state.status:'idle',error:state?.error};
@@ -116,6 +121,7 @@ export function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=false}
     if(!state.frozen&&modelFingerprint(read(doc.id))!==ready.fingerprint)
       throw Object.assign(Error('模型已经更新，跳过旧表面准备'),{status:409,cancelled:true});
     state.status='running';state.stage='保存模型副本';
+    const executable=legacyScene?blenderExecutable():paintToolsExecutable();
     fs.mkdirSync(ready.folder,{recursive:true});
     const requests=path.join(DATA,'model-builds');fs.mkdirSync(requests,{recursive:true});
     // A restarted server must never replace a still-starting worker's input.
@@ -126,10 +132,10 @@ export function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=false}
       ...(model?{model:model.file,modelSha256:model.sha256}:{})});
     return new Promise((resolve,reject)=>{
       const log=fs.createWriteStream(path.join(ready.folder,'build.log'));
-      const child=spawn(legacyScene?blenderExecutable():pythonExecutable(),
+      const child=spawn(executable,
         legacyScene?blenderScriptArgs(path.join(ROOT,'project_model.py'),[cfg]):
-          ['-X','utf8',path.join(ROOT,'model_surface.py'),'rebuild',cfg],
-        {cwd:ROOT,stdio:['ignore','pipe','pipe'],windowsHide:true});
+          ['glb-surface',cfg,'--owned'],
+        {cwd:ROOT,stdio:[legacyScene?'ignore':'pipe','pipe','pipe'],windowsHide:true});
       state.child=child;child.stdout.pipe(log,{end:false});child.stderr.pipe(log,{end:false});
       let partial='';
       child.stdout.on('data',data=>{
@@ -146,7 +152,8 @@ export function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=false}
         fs.rmSync(cfg,{force:true});
         clearTimeout(timer);state.controller.signal.removeEventListener('abort',abort);log.end();state.child=null;
         if(code!==0){reject(Error(state.timeout?'模型表面准备超时，可重试':'模型表面准备失败，请查看建模日志后重试'));return;}
-        try{const result=modelGeometry(doc,{legacyScene});if(result.status!=='ready')throw Error(result.error||'模型表面准备未完成');state.status='ready';state.stage=result.stage;resolve(result);}
+        state.status='ready';
+        try{const result=modelGeometry(doc,{legacyScene});if(result.status!=='ready')throw Error(result.error||'模型表面准备未完成');state.stage=result.stage;resolve(result);}
         catch(error){reject(error);}
       });
     });

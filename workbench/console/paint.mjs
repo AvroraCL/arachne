@@ -22,7 +22,7 @@ import {maskGeneratorFields,maskEffectBlendLabel,maskEffectLimit} from './public
 import {validateLibraries,libraryOperation,compileLibraryMaterial} from './public/paint-library.mjs';
 import {compileMaterialGraph} from './public/material-graph.mjs';
 import {pinSurfaceInputs,validateSurfaceBindings} from './paint-surface-bindings.mjs';
-import {modelFingerprint,validateModelState,prepareModelGeometry,preparePaintGeometry} from './project-model.mjs';
+import {modelFingerprint,validateModelState,prepareModelGeometry,preparePaintGeometry,surfaceWorkerFingerprint} from './project-model.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import {sha256File} from './file-fingerprint.mjs';
@@ -810,7 +810,7 @@ export function editPaint(doc,{revision,operations,strokeRequestId},sourceVisibi
 function paintBinding(doc){const model=modelFingerprint(doc);return model?crypto.createHash('sha256').update(JSON.stringify([bindingFingerprint(doc),model])).digest('hex'):bindingFingerprint(doc);}
 let compositorFingerprint;
 export function paintBakeFingerprint(doc,binding=paintBinding(doc)){
-  compositorFingerprint??=crypto.createHash('sha256').update(JSON.stringify([
+  compositorFingerprint??=crypto.createHash('sha256').update(surfaceWorkerFingerprint()).update(JSON.stringify([
     'paint_worker.py','paint_channels.py','paint_surface.py','paint_mask_generators.py','fill_projection.py','material_graph.py','material_noise.py','image_documents.py','image_color_spaces.py','public/color-profiles/sRGB-v4.icc','public/color-profiles/DisplayP3-v4.icc','public/color-profiles/AdobeCompat-v2.icc','public/color-profiles/ProPhoto-v4.icc',
     'public/color-profiles/Gray-g22.icc','public/color-profiles/Gray-linear.icc',
     'public/color-profiles/ACEScg-linear.icc','public/color-profiles/ACES2065-1-linear.icc',

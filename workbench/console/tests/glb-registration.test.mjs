@@ -95,4 +95,32 @@ test('native GLB registration preserves embedded data, selects drawable UVs and 
   assert.notEqual(uvChanged.status,0);
   assert.match(uvChanged.stderr,/三角形索引或原 UV 已改变/);
   assert.deepEqual(fs.readdirSync(uvChanged.out),[]);
+
+  // Rebuild from a portable registration with no cached surface and no
+  // Python runtime. The report must cover the actual output files.
+  const cache=path.join(temp,'冷启动表面'),config=cache+'.json';
+  const rebuild=(modelSha256)=>{
+    fs.writeFileSync(config,JSON.stringify({
+      out:cache,model:baseline,modelSha256,modelFingerprint:null,modeling:null,
+      source:{format:'glb',reviewSource:baseline,files:{[baseline]:meta.source_sha256},material:meta.material,
+        bundle:path.join(cache,'guides'),cacheRun:path.join(cache,'cache'),uvSha256:meta.uv_before}
+    }));
+    return spawnSync(tools,['glb-surface',config],{encoding:'utf8',
+      env:{...process.env,ARACHNE_PYTHON:path.join(temp,'missing-python')}});
+  };
+  const badHash=rebuild('0'.repeat(64));
+  assert.notEqual(badHash.status,0);
+  assert.match(badHash.stderr,/指纹变化/);
+  assert.equal(fs.existsSync(path.join(cache,'report.json')),false);
+  const rebuilt=rebuild(meta.source_sha256);
+  assert.equal(rebuilt.status,0,rebuilt.stderr);
+  assert.match(rebuilt.stdout,/栅格化原 UV/);
+  const report=json(cache,'report');
+  assert.equal(report.sourceSha256,meta.source_sha256);
+  assert.ok(report.files['cache/mapping/surface.npz']);
+  assert.ok(report.files['guides/top/receiver.png']);
+  for(const [file,digest] of Object.entries(report.files))assert.equal(sha(fs.readFileSync(path.join(cache,file))),digest);
+  const geometry=json(path.join(cache,'cache'),'geometry_report');
+  assert.equal(geometry.uv_before_sha256,meta.uv_before);
+  assert.equal(geometry.triangles,1);
 });

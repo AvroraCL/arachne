@@ -25,6 +25,16 @@ struct Raster<'a> {
 }
 
 impl Raster<'_> {
+    fn draw(&mut self, points: &[Triangle], uv: &[UvTriangle], flags: &[u8], selection: &[i32]) -> u8 {
+        let mut covered = false;
+        for &id in selection {
+            let face = id as usize;
+            let Some(&triangle) = points.get(face) else { return 2 };
+            covered |= self.triangle(id, triangle, uv[face], flags[face] != 0);
+        }
+        u8::from(covered)
+    }
+
     fn triangle(&mut self, id: i32, points: Triangle, uv: UvTriangle, protected: bool) -> bool {
         let [a, b, c] = uv;
         let weight_a = [b[1] - c[1], c[0] - b[0]];
@@ -73,6 +83,29 @@ impl Raster<'_> {
     }
 }
 
+pub(crate) struct Atlas {
+    pub(crate) owner: Vec<i32>,
+    pub(crate) xyz: Vec<[f32; 3]>,
+    pub(crate) protected: Vec<u8>,
+    pub(crate) collision: Vec<u8>,
+}
+
+pub(crate) fn rasterize(
+    points: &[Triangle], uv: &[UvTriangle], flags: &[u8], selection: &[i32], side: usize,
+    baseline: Option<[Vec<u8>; 2]>,
+) -> Result<Atlas, &'static str> {
+    let length = side * side;
+    let [protected, collision] = baseline.unwrap_or_else(|| [vec![0; length], vec![0; length]]);
+    let mut atlas = Atlas { owner: vec![-1; length], xyz: vec![[0.; 3]; length], protected, collision };
+    let mut raster = Raster { size: side, owner: &mut atlas.owner, xyz: &mut atlas.xyz,
+        protected: &mut atlas.protected, collision: &mut atlas.collision };
+    match raster.draw(points, uv, flags, selection) {
+        0 => Err("目标材质没有可烘焙的 UV 像素"),
+        1 => Ok(atlas),
+        _ => Err("原 UV 缓存引用了无效的三角面"),
+    }
+}
+
 #[repr(C)]
 pub struct AtlasBuffers {
     size: usize,
@@ -116,13 +149,7 @@ pub unsafe extern "C" fn arachne_rasterize_registration_atlas_v1(
             },
         )
     };
-    let mut covered = false;
-    for &id in selection {
-        let face = id as usize;
-        let Some(&triangle) = points.get(face) else { return 2 };
-        covered |= atlas.triangle(id, triangle, uv[face], flags[face] != 0);
-    }
-    u8::from(covered)
+    atlas.draw(points, uv, flags, selection)
 }
 
 #[cfg(test)]

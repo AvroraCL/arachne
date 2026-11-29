@@ -227,14 +227,15 @@ fn edit_vertices(edit: VertexEdit, vertices: &mut [Point]) {
     }
 }
 
-pub(crate) fn replay_step(
-    step: Step, locals: &mut [Matrix], parents: &[isize], keys: &[usize],
-    node_rows: &[usize], vertices: &mut [Vec<Point>],
+pub(crate) fn replay_steps(
+    steps: impl IntoIterator<Item = Step>, locals: &mut [Matrix], parents: &[isize], keys: &[usize],
+    node_rows: &[usize], vertices: &mut [Vec<Point>], changed: &mut [bool],
 ) -> Result<(), u8> {
-    let edits = plan([step], locals, parents, keys, |i| Some((*node_rows.get(i)?, vertices.get(i)?.len())))?;
+    let edits = plan(steps, locals, parents, keys, |i| Some((*node_rows.get(i)?, vertices.get(i)?.len())))?;
     for edit in edits {
         let mesh = edit.mesh;
         edit_vertices(edit, &mut vertices[mesh]);
+        changed[mesh] = true;
     }
     Ok(())
 }

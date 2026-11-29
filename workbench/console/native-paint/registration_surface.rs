@@ -25,8 +25,71 @@ pub struct Primitive {
 
 #[repr(C)]
 pub struct ProtectionRegion {
-    low: Point,
-    high: Point,
+    pub(crate) low: Point,
+    pub(crate) high: Point,
+}
+
+pub(crate) struct SurfaceSource<'a> {
+    pub(crate) positions: Vec<Point>,
+    pub(crate) indices: Vec<[u32; 3]>,
+    pub(crate) normals: Option<Vec<Point>>,
+    pub(crate) uv: Option<Vec<[f64; 2]>>,
+    pub(crate) world: [[f64; 4]; 3],
+    pub(crate) object: i32,
+    pub(crate) material: i32,
+    pub(crate) protected: bool,
+    pub(crate) regions: &'a [ProtectionRegion],
+}
+
+pub(crate) struct Surface {
+    pub(crate) positions: Vec<Triangle>,
+    pub(crate) shading: Vec<Triangle>,
+    pub(crate) normals: Vec<Point>,
+    pub(crate) uv: Vec<Uv>,
+    pub(crate) objects: Vec<i32>,
+    pub(crate) polygons: Vec<i32>,
+    pub(crate) materials: Vec<i32>,
+    pub(crate) valid: Vec<u8>,
+    pub(crate) protected: Vec<u8>,
+    pub(crate) centers: Vec<[f32; 3]>,
+}
+
+pub(crate) fn collect_surface(sources: &[SurfaceSource<'_>]) -> Result<Surface, &'static str> {
+    let faces = sources.iter().map(|source| source.indices.len()).sum();
+    let descriptors: Vec<_> = sources.iter().map(|source| Primitive {
+        positions: source.positions.as_ptr(), position_count: source.positions.len(),
+        indices: source.indices.as_ptr(), face_count: source.indices.len(),
+        normals: source.normals.as_ref().map_or(std::ptr::null(), |normals| normals.as_ptr()),
+        uv: source.uv.as_ref().map_or(std::ptr::null(), |uv| uv.as_ptr()),
+        world: source.world, object: source.object, material: source.material, protected: source.protected,
+        regions: source.regions.as_ptr(), region_count: source.regions.len(),
+    }).collect();
+    let mut surface = Surface {
+        positions: vec![[[0.; 3]; 3]; faces], shading: vec![[[0.; 3]; 3]; faces],
+        normals: vec![[0.; 3]; faces], uv: vec![[[0.; 2]; 3]; faces],
+        objects: vec![0; faces], polygons: vec![0; faces], materials: vec![0; faces],
+        valid: vec![0; faces], protected: vec![0; faces], centers: vec![[0.; 3]; faces],
+    };
+    let mut usable = vec![MaybeUninit::uninit(); sources.len()];
+    let buffers = SurfaceBuffers {
+        positions: surface.positions.as_mut_ptr().cast(), shading: surface.shading.as_mut_ptr().cast(),
+        normals: surface.normals.as_mut_ptr().cast(), uv: surface.uv.as_mut_ptr().cast(),
+        objects: surface.objects.as_mut_ptr().cast(), polygons: surface.polygons.as_mut_ptr().cast(),
+        materials: surface.materials.as_mut_ptr().cast(), valid: surface.valid.as_mut_ptr().cast(),
+        protected: surface.protected.as_mut_ptr().cast(), centers: surface.centers.as_mut_ptr().cast(),
+        usable: usable.as_mut_ptr(),
+    };
+    debug_assert!(sources.iter().all(|source| {
+        source.normals.as_ref().is_none_or(|items| items.len() == source.positions.len()) &&
+        source.uv.as_ref().is_none_or(|items| items.len() == source.positions.len())
+    }));
+    // All descriptors borrow their owned source vectors until the return;
+    // every output points to a separate vector with the declared length.
+    match unsafe { arachne_registration_surface_v2(descriptors.as_ptr(), descriptors.len(), faces, &buffers) } {
+        0 => Ok(surface),
+        2 => Err("GLB 物体变换无法用于法线计算"),
+        _ => Err("GLB 表面三角索引超出顶点或面数范围"),
+    }
 }
 
 impl ProtectionRegion {

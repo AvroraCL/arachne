@@ -4,6 +4,7 @@ use std::ffi::{c_char, CStr, CString};
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Error, ErrorKind, Read, Write};
+use std::path::Path;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
@@ -42,6 +43,80 @@ fn write_npy_header(
     out.write_all(header.as_bytes())
 }
 
+type CacheResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+pub(crate) struct NumericArray<'a> {
+    dtype: &'a str,
+    shape: &'a [usize],
+    fortran_order: bool,
+    bytes: &'a [u8],
+}
+
+/// Only numeric primitives with no uninitialized padding may implement this.
+pub(crate) unsafe trait Numeric: Copy {
+    const DTYPE: &'static str;
+}
+
+unsafe impl Numeric for u8 { const DTYPE: &'static str = "|u1"; }
+unsafe impl Numeric for i16 { const DTYPE: &'static str = if cfg!(target_endian = "little") { "<i2" } else { ">i2" }; }
+unsafe impl Numeric for i32 { const DTYPE: &'static str = if cfg!(target_endian = "little") { "<i4" } else { ">i4" }; }
+unsafe impl Numeric for f32 { const DTYPE: &'static str = if cfg!(target_endian = "little") { "<f4" } else { ">f4" }; }
+unsafe impl Numeric for f64 { const DTYPE: &'static str = if cfg!(target_endian = "little") { "<f8" } else { ">f8" }; }
+
+impl<'a> NumericArray<'a> {
+    pub(crate) fn new<T: Numeric>(data: &'a [T], shape: &'a [usize]) -> Self {
+        debug_assert_eq!(data.len(), shape.iter().product::<usize>());
+        // Numeric is limited to initialized, padding-free primitives.
+        let bytes = unsafe { from_raw_parts(data.as_ptr().cast(), size_of_val(data)) };
+        Self { dtype: T::DTYPE, shape, fortran_order: false, bytes }
+    }
+
+    pub(crate) fn flags(data: &'a [u8], shape: &'a [usize]) -> Self {
+        Self { dtype: "|b1", ..Self::new(data, shape) }
+    }
+}
+
+pub(crate) fn write_npz<'a>(
+    path: &Path, arrays: impl IntoIterator<Item = CacheResult<(&'a str, NumericArray<'a>)>>,
+) -> CacheResult<()> {
+    let mut zip = ZipWriter::new(BufWriter::new(File::create(path)?));
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated)
+        .compression_level(Some(3)).large_file(true);
+    for array in arrays {
+        let (name, array) = array?;
+        zip.start_file(format!("{name}.npy"), options)?;
+        write_npy_header(&mut zip, array.dtype, array.shape, array.fortran_order)?;
+        zip.write_all(array.bytes)?;
+    }
+    zip.finish()?.flush()?;
+    Ok(())
+}
+
+pub(crate) fn read_atlas_flags(path: &Path, side: usize) -> CacheResult<[Vec<u8>; 2]> {
+    let mut archive = ZipArchive::new(BufReader::with_capacity(256 * 1024, File::open(path)?))?;
+    let mut flags = [Vec::new(), Vec::new()];
+    for (name, target) in ["protected", "collision"].into_iter().zip(&mut flags) {
+        let mut member = archive.by_name(&format!("{name}.npy"))?;
+        let (header, offset) = ArrayHeader::read(&mut member)?;
+        let length = side * side;
+        if header.dimensions != [side, side]
+            || !matches!(header.dtype.to_bytes(), b"|u1" | b"|b1" | b"?" | b"bool")
+            || member.size().checked_sub(offset as u64) != Some(length as u64)
+        {
+            return Err(invalid("原 UV 缓存保护区的像素格式无效").into());
+        }
+        target.resize(length, 0);
+        member.read_exact(target)?;
+        if member.read(&mut [0])? != 0 { return Err(invalid("extra atlas mask bytes").into()); }
+        if header.fortran_order {
+            for y in 0..side {
+                for x in y + 1..side { target.swap(y * side + x, x * side + y); }
+            }
+        }
+    }
+    Ok(flags)
+}
+
 /// Write numeric NPY entries directly from contiguous arrays into an NPZ.
 /// The caller only publishes the enclosing cache directory after success.
 ///
@@ -60,23 +135,13 @@ pub unsafe extern "C" fn arachne_write_registration_npz_v1(
     let result = (|| {
         let path = unsafe { CStr::from_ptr(path) }.to_str()?;
         let arrays = unsafe { from_raw_parts(arrays, count) };
-        let mut zip = ZipWriter::new(BufWriter::new(File::create(path)?));
-        let options = SimpleFileOptions::default()
-            .compression_method(CompressionMethod::Deflated)
-            .compression_level(Some(3))
-            .large_file(true);
-        for array in arrays {
+        write_npz(Path::new(path), arrays.iter().map(|array| {
             let name = unsafe { CStr::from_ptr(array.name) }.to_str()?;
             let dtype = unsafe { CStr::from_ptr(array.dtype) }.to_str()?;
             let shape = unsafe { from_raw_parts(array.shape, array.ndim) };
-            zip.start_file(format!("{name}.npy"), options)?;
-            write_npy_header(&mut zip, dtype, shape, array.fortran_order)?;
-            if array.size != 0 {
-                zip.write_all(unsafe { from_raw_parts(array.data, array.size) })?;
-            }
-        }
-        zip.finish()?.flush()?;
-        Ok::<(), Box<dyn std::error::Error>>(())
+            let bytes = if array.size == 0 { &[] } else { unsafe { from_raw_parts(array.data, array.size) } };
+            Ok((name, NumericArray { dtype, shape, fortran_order: array.fortran_order, bytes }))
+        }))
     })();
     write_error(result, error, capacity)
 }
@@ -332,4 +397,28 @@ pub unsafe extern "C" fn arachne_read_registration_npz_v1(
         Ok::<(), Box<dyn std::error::Error>>(())
     })();
     write_error(result, error, capacity)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atlas_masks_from_legacy_fortran_bool_members_keep_the_same_texels() {
+        let folder = std::env::temp_dir().join(format!("arachne-legacy-atlas-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("legacy.npz");
+        let shape = [3, 3];
+        let protected = [0, 1, 1, 0, 1, 0, 1, 0, 0];
+        let collision = [1, 0, 0, 1, 0, 0, 0, 1, 0];
+        write_npz(&file, [
+            Ok(("protected", NumericArray { fortran_order: true, ..NumericArray::flags(&protected, &shape) })),
+            Ok(("collision", NumericArray::new(&collision, &shape))),
+        ]).unwrap();
+        let [actual, collisions] = read_atlas_flags(&file, 3).unwrap();
+        assert_eq!(actual, [0, 0, 1, 1, 1, 0, 1, 0, 0]);
+        assert_eq!(collisions, collision);
+        assert!(read_atlas_flags(&file, 4).is_err());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }

@@ -16,16 +16,16 @@ fn difference(a: Point, b: Point) -> Point {
 
 #[repr(C)]
 pub struct GuideCamera {
-    center: Point,
-    right: Point,
-    up: Point,
-    direction: Point,
-    location: Point,
-    span: f64,
-    power: f64,
-    cutoff: f64,
-    flip_u: bool,
-    flip_v: bool,
+    pub(crate) center: Point,
+    pub(crate) right: Point,
+    pub(crate) up: Point,
+    pub(crate) direction: Point,
+    pub(crate) location: Point,
+    pub(crate) span: f64,
+    pub(crate) power: f64,
+    pub(crate) cutoff: f64,
+    pub(crate) flip_u: bool,
+    pub(crate) flip_v: bool,
 }
 
 impl GuideCamera {
@@ -142,14 +142,24 @@ pub unsafe extern "C" fn arachne_rasterize_registration_guides_v1(
             from_raw_parts_mut(buffers.depth, len),
         )
     };
+    draw(points, shading, normals, protected, valid_uv, camera, buffers.side, images, owner,
+        |index, value| { depth[index].write(value); })
+}
+
+fn draw(
+    points: &[Triangle], shading: &[Triangle], normals: &[Point], protected: &[u8], valid_uv: &[u8],
+    camera: &GuideCamera, side: usize, images: &mut [u8], owner: &mut [i32],
+    mut write_depth: impl FnMut(usize, f32),
+) -> bool {
+    let len = side * side;
     let (silhouette, rest) = images.split_at_mut(len);
     let (facing, rest) = rest.split_at_mut(len);
     let (protection, rest) = rest.split_at_mut(len);
     let (receiver, layout) = rest.split_at_mut(len);
     let mut depths = vec![f64::NEG_INFINITY; len];
-    let mut raster = GuideRaster { side: buffers.side, camera, owner, depth: &mut depths, facing };
+    let mut raster = GuideRaster { side, camera, owner, depth: &mut depths, facing };
     let limit = dot(difference(camera.location, camera.center), camera.direction) - 1e-7;
-    let scale = (buffers.side - 1) as f64;
+    let scale = (side - 1) as f64;
     for (face, &triangle) in points.iter().enumerate() {
         let projected = triangle.map(|point| camera.project(point, scale));
         if projected.iter().any(|point| point[2] >= limit) {
@@ -159,10 +169,10 @@ pub unsafe extern "C" fn arachne_rasterize_registration_guides_v1(
     }
     for (index, (&face, &z)) in owner.iter().zip(&depths).enumerate() {
         if face < 0 {
-            depth[index].write(f32::NAN);
+            write_depth(index, f32::NAN);
             continue;
         }
-        depth[index].write(z as f32);
+        write_depth(index, z as f32);
         let face = face as usize;
         silhouette[index] = 255;
         if protected[face] != 0 {
@@ -176,6 +186,25 @@ pub unsafe extern "C" fn arachne_rasterize_registration_guides_v1(
         }
     }
     true
+}
+
+pub(crate) struct Guides {
+    pub(crate) images: Vec<u8>,
+    pub(crate) owner: Vec<i32>,
+    pub(crate) depth: Vec<f32>,
+}
+
+pub(crate) fn rasterize(
+    points: &[Triangle], shading: &[Triangle], normals: &[Point], protected: &[u8],
+    valid_uv: &[u8], camera: &GuideCamera, side: usize,
+) -> Result<Guides, &'static str> {
+    let length = side * side;
+    let mut result = Guides { images: vec![0; 5 * length], owner: vec![-1; length], depth: vec![0.; length] };
+    if !draw(points, shading, normals, protected, valid_uv, camera, side, &mut result.images,
+        &mut result.owner, |index, value| result.depth[index] = value) {
+        return Err("投影相机位于模型内部或背面，请将相机移到模型前方");
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

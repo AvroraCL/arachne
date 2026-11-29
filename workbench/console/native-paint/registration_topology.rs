@@ -69,6 +69,18 @@ fn uv_seam(a: FaceEdge, b: FaceEdge, uv: &[Texcoords]) -> bool {
     })
 }
 
+pub(crate) fn adjacent<'a>(
+    points: &[Triangle], uv: &'a [Texcoords], normals: &'a [Point], objects: &[i32], materials: &'a [i32],
+) -> impl Iterator<Item = ([i32; 2], u8)> + 'a {
+    ordered_edges(points, objects).into_iter().filter_map(move |edge| {
+        let EdgePair::Two(a, b) = edge else { return None };
+        let (i, j) = (a.face, b.face);
+        let [x, y, z] = std::array::from_fn(|axis| normals[i][axis] * normals[j][axis]);
+        if i == j || x + y + z < 0.0 { return None; }
+        Some(([i as i32, j as i32], u8::from(materials[i] != materials[j] || uv_seam(a, b, uv))))
+    })
+}
+
 /// Compute ordered adjacent face pairs and seam flags.
 /// # Safety
 /// All input buffers have face_count aligned entries. Both separate writable
@@ -96,15 +108,9 @@ pub unsafe extern "C" fn arachne_registration_edges_v1(
         )
     };
     let mut count = 0;
-    for edge in ordered_edges(points, objects) {
-        let EdgePair::Two(a, b) = edge else { continue };
-        let (i, j) = (a.face, b.face);
-        let [x, y, z] = std::array::from_fn(|axis| normals[i][axis] * normals[j][axis]);
-        if i == j || x + y + z < 0.0 {
-            continue;
-        }
-        pairs[count].write([i as i32, j as i32]);
-        seams[count].write(u8::from(materials[i] != materials[j] || uv_seam(a, b, uv)));
+    for (pair, seam) in adjacent(points, uv, normals, objects, materials) {
+        pairs[count].write(pair);
+        seams[count].write(seam);
         count += 1;
     }
     count
@@ -116,7 +122,7 @@ struct Neighbors {
     count: usize,
 }
 
-fn choose_views(
+pub(crate) fn choose_views(
     scores: &[f32],
     candidates: &[u8],
     view_count: usize,
@@ -125,6 +131,7 @@ fn choose_views(
     margin: f32,
     choices: &mut [i16],
 ) -> bool {
+    if view_count == 0 || view_count > i16::MAX as usize + 1 { return false; }
     for ((score, eligible), choice) in scores.chunks_exact(view_count)
         .zip(candidates.chunks_exact(view_count)).zip(choices.iter_mut())
     {
