@@ -16,13 +16,13 @@ import numpy as np
 from PIL import Image, ImageDraw, PngImagePlugin, ImageFilter
 from paint_surface import Surface, iter_strokes
 from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_operation, neutral_adjustment
-from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bicubic_resize_kernel,
+from paint_kernel import (affine_sampling_kernel, bicubic_resize_kernel,
                           byte_mask_blur_kernel, composite_tile_kernel, composite_tone_tile_kernel,
-                          document_encoding_kernel, document_raster_kernel, edge_color_kernel, edge_inspection_kernel, flat_rectangle_kernel,
+                          document_encoding_kernel, document_raster_kernel, edge_color_kernel, edge_inspection_kernel,
                           document_png_kernels, edge_stencil_kernel, guided_edge_kernel, image_gradient_kernel, image_warp_tiles_kernel,
                           feathered_mask_kernels, rgba_decoding_kernel, warp_setup_kernel,
                           raster_selection_kernel, selection_morphology_kernel,
-                          document_mask_kernel, spatial_composite_kernel,
+                          document_mask_kernel, shape_kernels, spatial_composite_kernel,
                           srgb_encoding_kernel, style_mask_planes_kernel, styled_image_tiles_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from image_raster_tools import flood_layer, clone_layer
@@ -483,24 +483,11 @@ def gradient_tiles(surface, gradient, color, transform=None):
         yield ids, (first + (last-first)*t)*weight
 
 
-def shape_placement(surface, layer):
-    shape = layer['shape']
-    width, height = shape['width'], shape['height']
-    half_width, half_height = width/2, height/2
-    scale = layer['scale']/max(width, height)
-    stretch_x, stretch_y = layer['stretch']
-    a, b = half_width*scale*abs(stretch_x), half_height*scale*abs(stretch_y)
-    angle = np.radians(layer['rotation'])
-    c, s = np.cos(angle), np.sin(angle)
-    size = surface.uv_shape[0]
-    horizontal = abs(c)*a+abs(s)*b+1/surface.nominal_size
-    vertical = abs(s)*a+abs(c)*b+1/surface.nominal_size
-    cx, cy = layer['x'], layer['y']
-    bounds = (max(0, cx-horizontal), max(0, cy-vertical), min(1, cx+horizontal), min(1, cy+vertical))
-    aa = max(.001, 1/(surface.nominal_size*scale*min(abs(stretch_x), abs(stretch_y))))
-    radius = min(shape['cornerRadius'], half_width, half_height)
-    parameters = (c,s,cx,cy,scale*stretch_x,scale*stretch_y,half_width,half_height,radius,aa)
-    return surface._uv_pixel_rect(bounds), parameters
+def require_shape_kernels():
+    kernels = shape_kernels()
+    if kernels is None:
+        raise RuntimeError('图层形状需要新版 Rust 内核，请重新构建工作台')
+    return kernels
 
 
 def composite_flat_rectangle(result, surface, layer, color):
@@ -508,69 +495,30 @@ def composite_flat_rectangle(result, surface, layer, color):
     if (shape['kind']!='rectangle' or not shape['fill'] or shape['cornerRadius'] or
             shape['stroke'] and shape['strokeWidth'] or layer['rotation'] or layer.get('warp')):
         return False
-    native = flat_rectangle_kernel()
-    if native is None:
-        return False
-    size = surface.uv_shape[0]
-    raster,left,bottom = getattr(surface,'uv_window',(size,0,0))
-    bounds,parameters = shape_placement(surface,layer)
+    prepare,_,composite = require_shape_kernels()
+    grid = mask_grid(surface.uv_shape[0],surface.window)
+    placed,bounds = prepare(grid,layer,color(shape['fill']),None)
     row0,row1,col0,col1 = bounds
     if row0<row1 and col0<col1:
-        native(result,(raster,size,left,bottom),parameters,bounds,color(shape['fill']),layer['opacity'])
+        composite(placed,result,bounds,layer['opacity'])
     return True
 
 
 def shape_tiles(surface, layer, color):
     shape = layer['shape']
-    fill, stroke = shape['fill'], shape['stroke']
-    stroke_width = shape['strokeWidth'] if stroke else 0
-    if fill is None and not stroke_width:
+    fill = color(shape['fill']) if shape['fill'] else None
+    stroke = color(shape['stroke']) if shape['stroke'] and shape['strokeWidth'] else None
+    if fill is None and stroke is None:
         return
-    (row0,row1,col0,col1), parameters = shape_placement(surface,layer)
-    c,s,cx,cy,scale_x,scale_y,half_width,half_height,radius,aa = parameters
-    width,height = shape['width'],shape['height']
-    size = surface.uv_shape[0]
-    columns = np.arange(col0, col1)
-    rows_per_tile = max(1, 131072//max(1, len(columns)))
-    fill_color = color(fill) if fill else np.zeros(3, dtype=np.float32)
-    stroke_color = color(stroke) if stroke_width else np.zeros(3, dtype=np.float32)
+    prepare,tile,_ = require_shape_kernels()
+    grid = mask_grid(surface.uv_shape[0],surface.window)
+    placed,(row0,row1,col0,col1) = prepare(grid,layer,fill,stroke)
     if layer.get('warp'):
-        raster,left,bottom = getattr(surface,'uv_window',(size,0,0))
-        shape_frame = (raster,size,left,bottom,*parameters,stroke_width,tuple(fill_color),tuple(stroke_color),
-                       fill is not None,shape['kind']=='rectangle')
-        yield from warped_layer_tiles(surface,layer,shape=shape_frame)
-        return
-    native = affine_shape_kernel()
-    if native is not None and row0<row1 and col0<col1:
-        raster,left,bottom = getattr(surface,'uv_window',(size,0,0))
-        render = native((raster,size,left,bottom),(*parameters,stroke_width),
-                        fill_color,stroke_color,fill is not None,shape['kind']=='rectangle')
-        for start in range(row0,row1,rows_per_tile):
-            yield render(start,min(start+rows_per_tile,row1),col0,col1)
-        return
-
-    def affine_tiles():
-        for start in range(row0,row1,rows_per_tile):
-            rows = np.arange(start,min(start+rows_per_tile,row1))
-            ids = (rows[:,None]*size+columns).ravel()
-            u,v = surface._texel_uv(ids)
-            u,v = u-cx,v-cy
-            yield ids,(c*u+s*v)/scale_x,(-s*u+c*v)/scale_y
-    for ids,x,y in affine_tiles():
-        if shape['kind']=='rectangle':
-            x, y = np.abs(x)-half_width+radius, np.abs(y)-half_height+radius
-            distance = np.minimum(np.maximum(x, y), 0)+np.hypot(np.maximum(x, 0), np.maximum(y, 0))-radius
-        else:
-            u, v = x/half_width, y/half_height
-            distance = (u*u+v*v-1)/np.maximum(2*np.hypot(u/half_width, v/half_height), 1e-8)
-        outer = np.clip(.5-distance/aa, 0, 1).astype(np.float32)
-        inner = np.clip(.5-(distance+stroke_width)/aa, 0, 1).astype(np.float32) if stroke_width else outer
-        outline = outer-inner
-        interior = inner if fill is not None else 0
-        alpha = outline+interior
-        keep = alpha > 0
-        premult = fill_color*np.asarray(interior)[..., None]+stroke_color*outline[:, None]
-        yield ids[keep], np.column_stack((premult[keep], alpha[keep]))
+        yield from warped_layer_tiles(surface,layer,shape=placed)
+    elif row0<row1 and col0<col1:
+        step = max(1,131072//(col1-col0))
+        for start in range(row0,row1,step):
+            yield tile(placed,start,min(start+step,row1),col0,col1)
 
 
 def apply_adjustment(result, layer, surface, space, clipped=False):

@@ -6,6 +6,7 @@ use crate::mask::Mask;
 use crate::paint_sample::{stage_samples, CloneSamples, PaintFrame};
 use crate::shapes::Shape;
 use crate::transfer::linear_luminance64;
+use crate::uv_selection::uv_pixel_bounds;
 use crate::warp_setup::bezier_controls;
 use crate::{Cell, Grid};
 use std::ffi::c_void;
@@ -377,16 +378,8 @@ pub unsafe extern "C" fn arachne_prepare_warp_frame_v1(
     }
     // Include one local texel of padding, matching the original frame.
     let pad = 1.0 / size as f64;
-    let edge = |x: f64| (x.clamp(0.0, 1.0) * raster as f64 - 0.5).ceil() as isize;
-    let col = |u: f64| (edge(u) - left as isize).clamp(0, size as isize) as usize;
-    let row =
-        |v: f64| (raster as isize - edge(v) - bottom as isize).clamp(0, size as isize) as usize;
-    *bounds = [
-        row(extent[3] + pad),
-        row(extent[1] - pad),
-        col(extent[0] - pad),
-        col(extent[2] + pad),
-    ];
+    *bounds = uv_pixel_bounds(*grid, [extent[0] - pad, extent[1] - pad,
+                                    extent[2] + pad, extent[3] + pad]);
 }
 
 type Space = [f64; 6];

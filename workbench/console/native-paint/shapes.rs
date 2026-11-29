@@ -1,6 +1,7 @@
-//! Coverage and premultiplied color for affine vector layers.
+//! Placement, coverage and premultiplied color for editable vector layers.
 
 use crate::composite::{composite, NORMAL};
+use crate::uv_selection::uv_pixel_bounds;
 
 #[repr(C)]
 pub struct Shape {
@@ -23,6 +24,73 @@ pub struct Shape {
     stroke: [f32; 3],
     filled: bool,
     rectangle: bool,
+}
+
+#[repr(C)]
+pub struct ShapeStyle {
+    dimensions: [f64; 2],
+    radius: f64,
+    stroke_width: f64,
+    fill: [f32; 3],
+    stroke: [f32; 3],
+    filled: bool,
+    rectangle: bool,
+}
+
+/// Prepare an editable shape from its authored dimensions, transform and
+/// paints. Pixel antialiasing is computed in the nominal document raster.
+#[no_mangle]
+pub extern "C" fn arachne_prepare_shape_v1(
+    grid: &[usize; 4],
+    layer: &[f64; 6],
+    style: &ShapeStyle,
+    shape: &mut Shape,
+    bounds: &mut [usize; 4],
+) {
+    let [tile, raster, left, bottom] = *grid;
+    let [width, height] = style.dimensions;
+    let [cx, cy, extent, angle, stretch_x, stretch_y] = *layer;
+    let half_width = width / 2.0;
+    let half_height = height / 2.0;
+    let scale = extent / width.max(height);
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let a = half_width * scale * stretch_x.abs();
+    let b = half_height * scale * stretch_y.abs();
+    let pad = 1.0 / raster as f64;
+    let horizontal = cos.abs() * a + sin.abs() * b + pad;
+    let vertical = sin.abs() * a + cos.abs() * b + pad;
+    let antialias =
+        (1.0 / (raster as f64 * scale * stretch_x.abs().min(stretch_y.abs()))).max(0.001);
+    *bounds = uv_pixel_bounds(
+        *grid,
+        [
+            cx - horizontal,
+            cy - vertical,
+            cx + horizontal,
+            cy + vertical,
+        ],
+    );
+    *shape = Shape {
+        raster,
+        tile,
+        left,
+        bottom,
+        cos,
+        sin,
+        cx,
+        cy,
+        scale_x: scale * stretch_x,
+        scale_y: scale * stretch_y,
+        half_width,
+        half_height,
+        radius: style.radius.min(half_width).min(half_height),
+        antialias,
+        stroke_width: style.stroke_width,
+        fill: style.fill,
+        stroke: style.stroke,
+        filled: style.filled,
+        rectangle: style.rectangle,
+    };
 }
 
 impl Shape {
@@ -95,7 +163,11 @@ pub unsafe extern "C" fn arachne_raster_shape_v1(
     use std::slice::from_raw_parts_mut;
     let len = (row_end - row_start) * (col_end - col_start);
     let (shape, ids, pixels) = unsafe {
-        (&*shape, from_raw_parts_mut(ids, len), from_raw_parts_mut(pixels, len))
+        (
+            &*shape,
+            from_raw_parts_mut(ids, len),
+            from_raw_parts_mut(pixels, len),
+        )
     };
 
     let mut occupied = 0;
@@ -166,7 +238,13 @@ pub unsafe extern "C" fn arachne_composite_flat_rectangle_v1(
         let v = shape.v(row);
         if let Some((left, right)) = interior {
             if (v / shape.scale_y).abs() - shape.half_height <= full {
-                blend_rectangle_edge(&mut target_row[col_start..left], col_start, v, shape, opacity);
+                blend_rectangle_edge(
+                    &mut target_row[col_start..left],
+                    col_start,
+                    v,
+                    shape,
+                    opacity,
+                );
                 let span = &mut target_row[left..right];
                 if opacity == 1.0 {
                     span.fill(ink);
@@ -179,6 +257,12 @@ pub unsafe extern "C" fn arachne_composite_flat_rectangle_v1(
                 continue;
             }
         }
-        blend_rectangle_edge(&mut target_row[col_start..col_end], col_start, v, shape, opacity);
+        blend_rectangle_edge(
+            &mut target_row[col_start..col_end],
+            col_start,
+            v,
+            shape,
+            opacity,
+        );
     }
 }

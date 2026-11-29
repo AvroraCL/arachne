@@ -3820,7 +3820,7 @@ def image_warp_tiles_kernel():
             sample_tile = image_tile
         else:
             width,height = layer['shape']['width'],layer['shape']['height']
-            prefix = (byref(Shape(*shape)),width,height)
+            prefix = (byref(shape),width,height)
             sample_tile = shape_tile
         coefficients,knots = prepare(warp,True)
         args = (coefficients,coefficients.size,*knots)
@@ -4613,51 +4613,54 @@ def native_shape_type():
 
 
 @lru_cache(maxsize=1)
-def affine_shape_kernel():
-    from ctypes import POINTER, byref, c_float, c_size_t
+def shape_kernels():
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_raster_shape_v1',None)
-    if solve is None:
+    library = native_paint_library()
+    prepare = getattr(library,'arachne_prepare_shape_v1',None)
+    if prepare is None:
         return None
+    rasterize = library.arachne_raster_shape_v1
+    rectangle = library.arachne_composite_flat_rectangle_v1
     Shape = native_shape_type()
-    ids = np.ctypeslib.ndpointer(dtype=np.intp, ndim=1, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    rgba = np.ctypeslib.ndpointer(dtype=np.float32, ndim=2, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [POINTER(Shape),c_size_t,c_size_t,c_size_t,c_size_t,ids,rgba]
-    solve.restype = c_size_t
+    grid_type = c_size_t*4
+    placement_type = c_double*6
+    rgb = c_float*3
 
-    def bind(frame, parameters, fill, stroke, filled, rectangle):
-        shape = Shape(*frame,*parameters,(c_float*3)(*fill),(c_float*3)(*stroke),filled,rectangle)
-        def rasterize(row_start,row_end,col_start,col_end):
-            length = (row_end-row_start)*(col_end-col_start)
-            index = np.empty(length,dtype=np.intp)
-            pixels = np.empty((length,4),dtype=np.float32)
-            count = solve(byref(shape),row_start,row_end,col_start,col_end,index,pixels)
-            return index[:count],pixels[:count]
-        return rasterize
+    class Style(Structure):
+        _fields_ = [('dimensions',c_double*2),('radius',c_double),('stroke_width',c_double),
+                    ('fill',rgb),('stroke',rgb),('filled',c_bool),('rectangle',c_bool)]
 
-    return bind
+    shape = POINTER(Shape)
+    ids = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    rgba = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    prepare.argtypes,prepare.restype = [grid_type,placement_type,POINTER(Style),shape,grid_type],None
+    rasterize.argtypes,rasterize.restype = [shape,c_size_t,c_size_t,c_size_t,c_size_t,ids,rgba],c_size_t
+    rectangle.argtypes,rectangle.restype = [shape,rgba,c_size_t,c_size_t,c_size_t,c_size_t,c_float],None
 
+    def bind(grid,layer,fill,stroke):
+        authored = layer['shape']
+        placement = placement_type(layer['x'],layer['y'],layer['scale'],layer['rotation'],*layer['stretch'])
+        style = Style((c_double*2)(authored['width'],authored['height']),
+                      authored['cornerRadius'],authored['strokeWidth'] if stroke is not None else 0,
+                      rgb(*fill) if fill is not None else rgb(),rgb(*stroke) if stroke is not None else rgb(),
+                      fill is not None,authored['kind']=='rectangle')
+        prepared,bounds = Shape(),grid_type()
+        prepare(grid_type(*grid),placement,byref(style),byref(prepared),bounds)
+        return prepared,tuple(bounds)
 
-@lru_cache(maxsize=1)
-def flat_rectangle_kernel():
-    from ctypes import POINTER, byref, c_float, c_size_t
-    import numpy as np
+    def tile(prepared,row0,row1,col0,col1):
+        length = (row1-row0)*(col1-col0)
+        index = np.empty(length,dtype=np.intp)
+        pixels = np.empty((length,4),dtype=np.float32)
+        count = rasterize(byref(prepared),row0,row1,col0,col1,index,pixels)
+        return index[:count],pixels[:count]
 
-    solve = getattr(native_paint_library(),'arachne_composite_flat_rectangle_v1',None)
-    if solve is None:
-        return None
-    Shape = native_shape_type()
-    target = np.ctypeslib.ndpointer(dtype=np.float32, ndim=2, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [POINTER(Shape),target,c_size_t,c_size_t,c_size_t,c_size_t,c_float]
-    solve.restype = None
-    no_stroke = (c_float*3)()
+    def composite(prepared,result,bounds,opacity):
+        rectangle(byref(prepared),result,*bounds,opacity)
 
-    def composite(result, frame, parameters, bounds, fill, opacity):
-        shape = Shape(*frame,*parameters,0,(c_float*3)(*fill),no_stroke,True,True)
-        solve(byref(shape),result,*bounds,opacity)
-
-    return composite
+    return bind,tile,composite
 
 
 def require_native_paint():
@@ -4691,7 +4694,7 @@ def require_native_paint():
         spatial_coverage_kernel,
         uv_selection_raster_kernel, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
         alpha_bounds_kernel, feathered_mask_kernels,
-        affine_shape_kernel, flat_rectangle_kernel,
+        shape_kernels,
     )
     if _supports_bundled_affine():
         kernels += (affine_sampling_kernel, affine_mask_kernel)

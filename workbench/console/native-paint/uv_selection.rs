@@ -6,6 +6,17 @@ use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 type Point = [f64; 2];
 
+/// Convert lower-left UV bounds to row-major bounds of a document window.
+pub(crate) fn uv_pixel_bounds(
+    [size, raster, left, bottom]: [usize; 4],
+    [u0, v0, u1, v1]: [f64; 4],
+) -> [usize; 4] {
+    let edge = |uv: f64| (uv.clamp(0.0, 1.0) * raster as f64 - 0.5).ceil() as isize;
+    let column = |u| (edge(u) - left as isize).clamp(0, size as isize) as usize;
+    let row = |v| (raster as isize - edge(v) - bottom as isize).clamp(0, size as isize) as usize;
+    [row(v1), row(v0), column(u0), column(u1)]
+}
+
 struct Edge {
     start: Point,
     end: Point,

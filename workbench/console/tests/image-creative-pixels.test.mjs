@@ -3936,14 +3936,15 @@ test('native rounded rectangles and ellipses preserve antialiasing in native res
 from unittest.mock import patch
 import numpy as np
 from image_documents import ImageSurface, shape_tiles
-from paint_kernel import affine_shape_kernel
+from paint_kernel import shape_kernels
+from tests.warp_reference import affine_shape_tiles
 
-if affine_shape_kernel() is None:
+if shape_kernels() is None:
     print('unbuilt')
     raise SystemExit(0)
-def render(surface,layer):
+def render(surface,layer,tiles):
     result=np.zeros((surface.uv_shape[0]**2,4),np.float32)
-    for ids,pixels in shape_tiles(surface,layer,lambda ink:np.array(ink,dtype=np.float32)):
+    for ids,pixels in tiles(surface,layer,lambda ink:np.array(ink,dtype=np.float32)):
         result[ids]=pixels
     return result
 
@@ -3952,9 +3953,8 @@ for form,fill in [('rectangle',(.73,.2,.6)),('ellipse',None)]:
     layer=dict(shape=dict(shape,kind=form,fill=fill),x=.48,y=.37,
                rotation=-26.37,scale=.69,stretch=(-.87,1.32))
     for surface in (ImageSurface(768),ImageSurface(512,{},(730,1350,512))):
-        with patch('image_documents.affine_shape_kernel',return_value=None):
-            expected=render(surface,layer)
-        actual=render(surface,layer)
+        expected=render(surface,layer,affine_shape_tiles)
+        actual=render(surface,layer,shape_tiles)
         assert np.count_nonzero((actual[:,3]>0)&(actual[:,3]<1))>20
         np.testing.assert_array_equal(actual,expected)
 print('native')
@@ -3968,9 +3968,9 @@ test('flat rectangle compositing matches tiled source-over at fractional edges a
 from unittest.mock import patch
 import numpy as np
 from image_documents import ImageSurface, composite_layer
-from paint_kernel import flat_rectangle_kernel
+from paint_kernel import shape_kernels
 
-if flat_rectangle_kernel() is None:
+if shape_kernels() is None:
     print('unbuilt')
     raise SystemExit(0)
 rng=np.random.default_rng(851)
@@ -3989,7 +3989,7 @@ for surface,layer in cases:
     background=rng.random((size*size,4),dtype=np.float32)
     background[:,:3]*=background[:,3:]
     reference=background.copy()
-    with patch('image_documents.flat_rectangle_kernel',return_value=None):
+    with patch('image_documents.composite_flat_rectangle',return_value=False):
         composite_layer(reference,layer,surface,{},'srgb',color)
     actual=background.copy()
     with patch('image_documents.shape_tiles',side_effect=AssertionError('rectangle was expanded into tiles')):

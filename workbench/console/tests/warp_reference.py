@@ -204,6 +204,28 @@ def warped_image_tiles(surface, layer, raw):
 def warped_shape_tiles(surface,layer,color):
     shape=layer['shape']
     width,height=shape['width'],shape['height']
+    coordinates=((ids,(u-.5)*width,(v-.5)*height)
+                 for ids,u,v in warp_tiles(surface,layer,width,height))
+    yield from shape_pixels(surface,layer,color,coordinates)
+
+
+def affine_shape_tiles(surface,layer,color):
+    (row0,row1,col0,col1),placement=shape_placement(surface,layer)
+    c,s,cx,cy,sx,sy,*_=placement
+    cols=np.arange(col0,col1)
+    step=max(1,131072//max(1,len(cols)))
+    def coordinates():
+        for start in range(row0,row1,step):
+            ids=(np.arange(start,min(start+step,row1))[:,None]*surface.uv_shape[0]+cols).ravel()
+            u,v=surface._texel_uv(ids)
+            u,v=u-cx,v-cy
+            yield ids,(c*u+s*v)/sx,(-s*u+c*v)/sy
+    yield from shape_pixels(surface,layer,color,coordinates())
+
+
+def shape_pixels(surface,layer,color,coordinates):
+    shape=layer['shape']
+    width,height=shape['width'],shape['height']
     hx,hy=width/2,height/2
     radius=min(shape['cornerRadius'],hx,hy)
     scale=layer['scale']/max(width,height)
@@ -212,8 +234,7 @@ def warped_shape_tiles(surface,layer,color):
     blank=np.zeros(3,np.float32)
     fill=color(shape['fill']) if shape['fill'] else blank
     stroke=color(shape['stroke']) if sw else blank
-    for ids,u,v in warp_tiles(surface,layer,width,height):
-        x,y=(u-.5)*width,(v-.5)*height
+    for ids,x,y in coordinates:
         if shape['kind']=='rectangle':
             x,y=np.abs(x)-hx+radius,np.abs(y)-hy+radius
             distance=np.minimum(np.maximum(x,y),0)+np.hypot(np.maximum(x,0),np.maximum(y,0))-radius
@@ -228,3 +249,22 @@ def warped_shape_tiles(surface,layer,color):
         keep=alpha>0
         pixels=face[:,None]*fill+edge[:,None]*stroke
         yield ids[keep],np.column_stack((pixels[keep],alpha[keep]))
+
+def shape_placement(surface, layer):
+    shape = layer['shape']
+    width, height = shape['width'], shape['height']
+    half_width, half_height = width/2, height/2
+    scale = layer['scale']/max(width, height)
+    stretch_x, stretch_y = layer['stretch']
+    a, b = half_width*scale*abs(stretch_x), half_height*scale*abs(stretch_y)
+    angle = np.radians(layer['rotation'])
+    c, s = np.cos(angle), np.sin(angle)
+    size = surface.uv_shape[0]
+    horizontal = abs(c)*a+abs(s)*b+1/surface.nominal_size
+    vertical = abs(s)*a+abs(c)*b+1/surface.nominal_size
+    cx, cy = layer['x'], layer['y']
+    bounds = (max(0, cx-horizontal), max(0, cy-vertical), min(1, cx+horizontal), min(1, cy+vertical))
+    aa = max(.001, 1/(surface.nominal_size*scale*min(abs(stretch_x), abs(stretch_y))))
+    radius = min(shape['cornerRadius'], half_width, half_height)
+    parameters = (c,s,cx,cy,scale*stretch_x,scale*stretch_y,half_width,half_height,radius,aa)
+    return surface._uv_pixel_rect(bounds), parameters
