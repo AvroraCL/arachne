@@ -689,7 +689,7 @@ fn affine_row_span(width: usize, span: Range<f64>, coordinate: impl Fn(usize) ->
     if (first < min && last < min) || (first >= max && last >= max) {
         return 0..0;
     }
-    // Search the same fused mapping used to sample the row, including
+    // Search the same mapping used to sample the row, including
     // pixels whose centers land exactly on a source edge.
     if first <= last {
         let start = if first >= min {
@@ -718,15 +718,26 @@ fn affine_row_span(width: usize, span: Range<f64>, coordinate: impl Fn(usize) ->
     }
 }
 
+#[inline]
+fn affine_multiply_add(value: f64, scale: f64, offset: f64) -> f64 {
+    // Match the packaged Pillow wheel: Apple Clang contracts these operations
+    // on arm64. Windows x64 MSVC uses separate operations under /fp:precise.
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        value.mul_add(scale, offset)
+    } else {
+        value * scale + offset
+    }
+}
+
 fn affine_channel([p00, p01, p10, p11]: [f32; 4], dx: f64, dy: f64) -> f32 {
     // Take horizontal differences at source precision before the f64 lerps.
-    let hi = f64::from(p01 - p00).mul_add(dx, f64::from(p00));
-    let lo = f64::from(p11 - p10).mul_add(dx, f64::from(p10));
-    (lo - hi).mul_add(dy, hi) as f32
+    let hi = affine_multiply_add(f64::from(p01 - p00), dx, f64::from(p00));
+    let lo = affine_multiply_add(f64::from(p11 - p10), dx, f64::from(p10));
+    affine_multiply_add(lo - hi, dy, hi) as f32
 }
 
 /// Apply an inverse affine transform to a packed premultiplied RGBA image
-/// using the fused arithmetic of the macOS arm64 Pillow wheel. With indices,
+/// using the rounding of the packaged Pillow wheel. With indices,
 /// emit just the occupied pixels. Both outputs follow bottom-to-top row order.
 ///
 /// # Safety
@@ -736,7 +747,7 @@ fn affine_channel([p00, p01, p10, p11]: [f32; 4], dx: f64, dy: f64) -> f32 {
 /// Non-null indices is disjoint and has the same capacity. In this case only
 /// the returned prefix of both output arrays is initialized.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_sample_affine_v2(
+pub unsafe extern "C" fn arachne_sample_affine_v3(
     image: *const [f32; 4],
     width: usize,
     height: usize,
@@ -761,8 +772,8 @@ pub unsafe extern "C" fn arachne_sample_affine_v2(
     for row in 0..rows {
         let bottom_row = bottom_start + row;
         let y = (out_height - 1 - bottom_row) as f64 + 0.5;
-        let u = |x: usize| a.mul_add(x as f64 + 0.5, b * y) + c;
-        let v = |x: usize| d.mul_add(x as f64 + 0.5, e * y) + f;
+        let u = |x: usize| affine_multiply_add(a, x as f64 + 0.5, b * y) + c;
+        let v = |x: usize| affine_multiply_add(d, x as f64 + 0.5, e * y) + f;
         let span = if sparse {
             let horizontal = affine_row_span(out_width, 0.0..width as f64, u);
             let vertical = affine_row_span(out_width, 0.0..height as f64, v);
@@ -804,14 +815,14 @@ pub unsafe extern "C" fn arachne_sample_affine_v2(
     }
 }
 
-/// Sample a selection mask with Pillow's macOS arm64 bilinear rounding and
+/// Sample a selection mask with the packaged Pillow wheel's bilinear rounding and
 /// pixel-center convention. The output retains top-to-bottom row order.
 ///
 /// # Safety
 /// The source and disjoint output hold the specified pixel counts. All
 /// dimensions are positive and transformed coordinates are finite.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_sample_affine_mask_v1(
+pub unsafe extern "C" fn arachne_sample_affine_mask_v2(
     source: *const u8,
     width: usize,
     height: usize,
@@ -837,11 +848,11 @@ pub unsafe extern "C" fn arachne_sample_affine_mask_v1(
         (start as f64 - 0.5).max(0.0)..(end as f64 + 0.5).min(size as f64)
     };
     let (x_span, y_span) = (footprint(left, right, width), footprint(top, bottom, height));
-    let lerp = |first: f64, second: f64, fraction: f64| (second - first).mul_add(fraction, first);
+    let lerp = |first: f64, second: f64, fraction: f64| affine_multiply_add(second - first, fraction, first);
     for (row, destination) in output.chunks_exact_mut(out_width).enumerate() {
         let y = row as f64 + 0.5;
-        let u = |x: usize| a.mul_add(x as f64 + 0.5, b * y) + c;
-        let v = |x: usize| d.mul_add(x as f64 + 0.5, e * y) + f;
+        let u = |x: usize| affine_multiply_add(a, x as f64 + 0.5, b * y) + c;
+        let v = |x: usize| affine_multiply_add(d, x as f64 + 0.5, e * y) + f;
         let horizontal = affine_row_span(out_width, x_span.clone(), u);
         let vertical = affine_row_span(out_width, y_span.clone(), v);
         let start = horizontal.start.max(vertical.start);

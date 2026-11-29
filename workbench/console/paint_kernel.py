@@ -3040,19 +3040,23 @@ def apply_paint_channel_kernel():
     return apply
 
 
+def _supports_bundled_affine():
+    if sys.platform == 'win32':
+        from sysconfig import get_platform
+        return get_platform() == 'win-amd64'
+    from platform import machine
+    return sys.platform == 'darwin' and machine() == 'arm64'
+
+
 @lru_cache(maxsize=1)
 def affine_sampling_kernel():
     from ctypes import c_double, c_size_t, c_void_p
     import numpy as np
-    from platform import machine
-    from sys import platform
 
-    # Pillow's native affine round-off can change coverage at an image edge.
-    # Use the fused kernel on the arm64 macOS runtime verified against Pillow.
-    if platform != 'darwin' or machine() != 'arm64':
+    if not _supports_bundled_affine():
         return None
 
-    solve = getattr(native_paint_library(), 'arachne_sample_affine_v2', None)
+    solve = getattr(native_paint_library(), 'arachne_sample_affine_v3', None)
     if solve is None:
         return None
 
@@ -3082,13 +3086,10 @@ def affine_sampling_kernel():
 def affine_mask_kernel():
     from ctypes import c_double, c_size_t
     import numpy as np
-    from platform import machine
-    from sys import platform
 
-    # Match the Pillow wheel's fused rounding, as for the RGBA kernel.
-    if platform != 'darwin' or machine() != 'arm64':
+    if not _supports_bundled_affine():
         return None
-    solve = getattr(native_paint_library(),'arachne_sample_affine_mask_v1',None)
+    solve = getattr(native_paint_library(),'arachne_sample_affine_mask_v2',None)
     if solve is None:
         return None
 
@@ -3264,8 +3265,6 @@ def flat_rectangle_kernel():
 
 def require_native_paint():
     """Verify the bundled library before an installer is published."""
-    from platform import machine
-    from sys import platform
     kernels = (
         inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
@@ -3300,8 +3299,8 @@ def require_native_paint():
         alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,
     )
-    if platform == 'darwin' and machine() == 'arm64':
-        kernels += (affine_sampling_kernel,)
+    if _supports_bundled_affine():
+        kernels += (affine_sampling_kernel, affine_mask_kernel)
     for kernel in kernels:
         if kernel() is None:
             raise RuntimeError(f'缺少绘制原生内核：{kernel.__name__}')

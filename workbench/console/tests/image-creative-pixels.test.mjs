@@ -2745,11 +2745,15 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+const bundledAffine=(process.platform==='darwin'&&process.arch==='arm64')||
+  (process.platform==='win32'&&process.arch==='x64');
+
 test('native affine tiles and dense transforms preserve transparent edges, crops and single-pixel reads',{
-  skip:process.platform!=='darwin'||process.arch!=='arm64'
+  skip:!bundledAffine
 },t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
+import sys
 import numpy as np
 from PIL import Image
 from image_documents import ImageSurface, image_pixels, placed_image_tiles
@@ -2764,8 +2768,11 @@ rng=np.random.default_rng(373)
 # coordinate arithmetic even when a source has only one column.
 raw=rng.random((5,1,4),dtype=np.float32)
 raw[1:3,:,3]=0
+edge=(.74,.7,-3.68,0,1,0)
+edge_alpha=sample(raw,(5,1),edge)[4,3]
+assert edge_alpha==(0 if sys.platform=='darwin' else raw[0,0,3])
 for affine in ((.74,-.1,-.4,.02,.94,-.4), (1,0,-.5,0,1,-.5),
-               (-1,0,5.5,0,-1,6.5), (1,0,40,0,1,0)):
+               (-1,0,5.5,0,-1,6.5), (1,0,40,0,1,0), edge):
     expected=np.stack([np.asarray(Image.fromarray(raw[:,:,channel]).transform(
         (27,21),Image.Transform.AFFINE,affine,resample=Image.Resampling.BILINEAR))
         for channel in range(4)],axis=-1)[::-1].reshape(-1,4)
@@ -2804,9 +2811,10 @@ print('native')
 });
 
 test('native selection transforms retain byte coverage at feathered and clipped edges',{
-  skip:process.platform!=='darwin'||process.arch!=='arm64'
+  skip:!bundledAffine
 },t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+import sys
 import numpy as np
 from PIL import Image
 from paint_kernel import affine_mask_kernel
@@ -2820,13 +2828,16 @@ rng=np.random.default_rng(95)
 feathered=np.zeros((84,121),dtype=np.uint8)
 feathered[12:55,32:114]=rng.integers(0,256,(43,82),dtype=np.uint8)
 feathered[24:38,58:78]=255
+edge=(.74,.7,-3.68,0,1,0)
+edge_mask=np.full((1,1),173,dtype=np.uint8)
+assert sample(edge_mask,(5,1),edge)[0,4]==(0 if sys.platform=='darwin' else 173)
 for mask in (feathered,feathered[:,::-1],feathered[:1,:],
              rng.integers(0,256,(31,1),dtype=np.uint8),
-             rng.integers(0,256,(1,47),dtype=np.uint8)):
+             rng.integers(0,256,(1,47),dtype=np.uint8),edge_mask):
     for affine in ((1,0,0,0,1,0), (1,0,-.5,0,1,-.5),
                    (.83,-.27,21.45,.38,1.42,-35.13),
                    (-.97,.35,99.25,-.36,-1.1,91.12),
-                   (.99,1,0,1,-.99,0), (1,0,200,0,1,0)):
+                   (.99,1,0,1,-.99,0), (1,0,200,0,1,0), edge):
         expected=np.asarray(Image.fromarray(mask).transform(
             (91,105),Image.Transform.AFFINE,affine,Image.Resampling.BILINEAR))
         np.testing.assert_array_equal(sample(mask,(91,105),affine),expected)

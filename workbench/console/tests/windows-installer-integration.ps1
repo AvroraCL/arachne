@@ -66,6 +66,18 @@ try {
     if ($target -ne $executable) { throw "The Start menu shortcut points to '$target', expected '$executable'" }
     Write-Host 'PASS installer, Chinese install location, executable hash and Start menu shortcut'
 
+    $resources = Join-Path $app 'resources'
+    $env:ARACHNE_PYTHON = Join-Path $resources 'runtime\python\python.exe'
+    $env:ARACHNE_PAINT_KERNEL = Join-Path $resources 'workspace\workbench\console\arachne_paint.dll'
+    try {
+        & $env:ARACHNE_PYTHON -B -c 'from paint_kernel import require_native_paint; require_native_paint()'
+        if ($LASTEXITCODE -ne 0) { throw 'The installed drawing kernel cannot load' }
+        node --test '--test-name-pattern=^native (affine tiles|selection transforms)' tests/image-creative-pixels.test.mjs
+        if ($LASTEXITCODE -ne 0) { throw 'Installed affine sampling differs from the Windows Pillow reference' }
+    } finally {
+        Remove-Item Env:ARACHNE_PYTHON, Env:ARACHNE_PAINT_KERNEL -ErrorAction SilentlyContinue
+    }
+
     $env:ARACHNE_DESKTOP_TEST_PROFILE = $profile
     node tests/windows-desktop-integration.mjs $executable
     if ($LASTEXITCODE -ne 0) { throw 'The installed application failed desktop acceptance' }
