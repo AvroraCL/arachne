@@ -144,6 +144,7 @@ mod color_pixels;
 mod composite;
 mod edge;
 mod feather_mask;
+mod warp_setup;
 mod filters;
 mod stroke_blocks;
 mod stroke_inflate;

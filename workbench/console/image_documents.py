@@ -16,11 +16,11 @@ import numpy as np
 from PIL import Image, ImageDraw, PngImagePlugin, ImageFilter
 from paint_surface import Surface, iter_strokes
 from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_operation, neutral_adjustment
-from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bicubic_resize_kernel, bilinear_sampling_kernel,
+from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bicubic_resize_kernel,
                           byte_mask_blur_kernel, composite_tile_kernel, composite_tone_tile_kernel,
                           document_encoding_kernel, document_raster_kernel, edge_color_kernel, edge_inspection_kernel, flat_rectangle_kernel,
                           document_png_kernels, edge_stencil_kernel, guided_edge_kernel, image_gradient_kernel, image_warp_tiles_kernel,
-                          feathered_mask_kernels, inverse_grid_kernel, rgba_decoding_kernel,
+                          feathered_mask_kernels, rgba_decoding_kernel, warp_setup_kernel,
                           raster_selection_kernel, selection_morphology_kernel,
                           document_mask_kernel, spatial_composite_kernel,
                           srgb_encoding_kernel, style_mask_planes_kernel, styled_image_tiles_kernel)
@@ -237,230 +237,27 @@ def image_mask(layer, surface):
     return sample if density == 1 else lambda ids: 1-density*(1-sample(ids))
 
 
-QUAD = ((0,0),(1,0),(1,1),(0,1))
-MESH = tuple((i%3/2,i//3/2) for i in range(9))
-MESH_TRIANGLES = ((0,1,4),(0,4,3),(1,2,5),(1,5,4),(3,4,7),(3,7,6),(4,5,8),(4,8,7))
-
-
-def smooth_warp_parameters(warp):
-    u_knots,v_knots = (np.asarray(warp[key]) for key in ('u','v'))
-    points = np.asarray(warp['points']).reshape(len(v_knots),len(u_knots),2)
-    if np.array_equal(points[:,:,0],np.broadcast_to(u_knots,points.shape[:2])) and\
-       np.array_equal(points[:,:,1],np.broadcast_to(v_knots[:,None],points.shape[:2])):
-        return None
-
-    def basis(knots):
-        i = np.arange(len(knots)-1)
-        p,n = np.maximum(0,i-1),np.minimum(i+2,len(knots)-1)
-        width = np.diff(knots)
-        a = width[:,None]/(knots[i+1]-knots[p])[:,None]*np.array([0,1,-2,1])
-        b = width[:,None]/(knots[n]-knots[i])[:,None]*np.array([0,0,-1,1])
-        return np.stack((p,i,i+1,n),axis=-1),np.stack((-a,[1,0,-3,2]-b,[0,0,3,-2]+a,b),axis=-1)
-
-    cols,x = basis(u_knots)
-    rows,y = basis(v_knots)
-    vertices = points[rows[:,None,:,None],cols[None,:,None,:]]
-    coefficients = np.einsum('ikm,jln,ijmnd->ijkld',y,x,vertices,optimize=True)
-    return u_knots,v_knots,coefficients
-
-
-def smooth_warp_map(warp, inverse):
-    parameters = smooth_warp_parameters(warp)
-    if parameters is None:
-        return warp_map(None,inverse)
-    u_knots,v_knots,coefficients = parameters
-    if inverse and (native := inverse_grid_kernel()) is not None:
-        return native(u_knots,v_knots,coefficients)
-    widths,heights = np.diff(u_knots),np.diff(v_knots)
-
-    def evaluate(u,v):
-        i = np.clip(np.searchsorted(u_knots,u,side='right')-1,0,len(widths)-1)
-        j = np.clip(np.searchsorted(v_knots,v,side='right')-1,0,len(heights)-1)
-        w,h = widths[i,None],heights[j,None]
-        x = (u[:,None]-u_knots[i,None])/w
-        y = (v[:,None]-v_knots[j,None])/h
-        a,b,c,d = (coefficients[j,i,:,power] for power in range(4))
-        t = x[:,None]
-        rows = a+t*(b+t*(c+t*d))
-        slope = b+t*(2*c+t*(3*d))
-        result,du,dv = rows[:,0].copy(),slope[:,0].copy(),rows[:,1].copy()
-        result += y*(rows[:,1]+y*(rows[:,2]+y*rows[:,3]))
-        du += y*(slope[:,1]+y*(slope[:,2]+y*slope[:,3]))
-        dv += y*(2*rows[:,2]+y*(3*rows[:,3]))
-        return result,du/w,dv/h
-
-    def project(x,y):
-        if not inverse:
-            point,_,_ = evaluate(x,y)
-            return *point.T,np.ones(len(x),dtype=bool)
-        u,v = np.clip(x,0,1),np.clip(y,0,1)
-        pending = np.arange(len(x))
-        good = np.zeros(len(x),dtype=bool)
-        for _ in range(16):
-            point,du,dv = evaluate(u[pending],v[pending])
-            ex,ey = x[pending]-point[:,0],y[pending]-point[:,1]
-            done = np.hypot(ex,ey)<1e-8
-            good[pending[done]] = True
-            determinant = du[:,0]*dv[:,1]-dv[:,0]*du[:,1]
-            move = ~done&(determinant>1e-10)
-            if not np.any(move):
-                break
-            pending = pending[move]
-            step_u = (ex*dv[:,1]-ey*dv[:,0])[move]/determinant[move]
-            step_v = (du[:,0]*ey-du[:,1]*ex)[move]/determinant[move]
-            limit = np.maximum(1,np.maximum(abs(step_u),abs(step_v))/.125)
-            u[pending] = np.clip(u[pending]+step_u/limit,-.125,1.125)
-            v[pending] = np.clip(v[pending]+step_v/limit,-.125,1.125)
-        return u,v,good
-    return project
-
-
-def planar_warp_parameters(warp,inverse):
-    points = np.asarray(warp['points'], dtype=np.float64)
-    if warp['mode'] != 'mesh':
-        rows, values = [], []
-        for (x,y),(u,v) in zip(QUAD,points):
-            rows.extend(([x,y,1,0,0,0,-u*x,-u*y],[0,0,0,x,y,1,-v*x,-v*y]))
-            values.extend((u,v))
-        matrix = np.append(np.linalg.solve(rows,values),1).reshape(3,3)
-        return np.linalg.inv(matrix) if inverse else matrix
-
-    source = np.asarray(MESH)
-    domain,target = (points,source) if inverse else (source,points)
-    triangles = []
-    for a,b,c in MESH_TRIANGLES:
-        first = domain[a]
-        inv = np.linalg.inv(np.column_stack((domain[b]-first,domain[c]-first)))
-        triangles.append((first,inv,target[a],target[b]-target[a],target[c]-target[a]))
-    return triangles
-
-
 def packed_warp(warp,inverse):
-    if warp is None:
-        return (),(0,0)
-    if warp['mode']=='smooth':
-        grid=smooth_warp_parameters(warp)
-        if grid is None:
-            return (),(0,0)
-        u,v,cells=grid
-        return np.concatenate((u,v,cells.ravel())),(len(u),len(v))
-    parameters=planar_warp_parameters(warp,inverse)
-    if warp['mode']=='mesh':
-        parameters=np.concatenate([part.ravel() for triangle in parameters for part in triangle])
-    return parameters,(0,0)
+    prepare = warp_setup_kernel()
+    if prepare is None:
+        raise RuntimeError('图层变形需要新版 Rust 内核，请重新构建工作台')
+    return prepare(warp,inverse)
 
 
-def warp_map(warp,inverse):
-    """Map between normalized source coordinates and the deformed layer."""
-    if warp is None:
-        return lambda u,v: (u,v,np.ones(len(u),dtype=bool))
-    if warp['mode'] == 'smooth':
-        return smooth_warp_map(warp,inverse)
-    parameters = planar_warp_parameters(warp,inverse)
-    if warp['mode'] != 'mesh':
-        matrix = parameters
-        def project(u,v):
-            denom = matrix[2,0]*u+matrix[2,1]*v+matrix[2,2]
-            good = np.abs(denom)>1e-10
-            x = np.divide(matrix[0,0]*u+matrix[0,1]*v+matrix[0,2],denom,
-                          out=np.full_like(u,-10),where=good)
-            y = np.divide(matrix[1,0]*u+matrix[1,1]*v+matrix[1,2],denom,
-                          out=np.full_like(v,-10),where=good)
-            return x,y,good
-        return project
-
-    def project(u,v):
-        x,y = np.full_like(u,-10),np.full_like(v,-10)
-        found = np.zeros(len(u),dtype=bool)
-        for (px,py),inv,base,du,dv in parameters:
-            a = inv[0,0]*(u-px)+inv[0,1]*(v-py)
-            b = inv[1,0]*(u-px)+inv[1,1]*(v-py)
-            keep = ~found & (a>=-1e-9) & (b>=-1e-9) & (a+b<=1+1e-9)
-            x[keep] = base[0]+a[keep]*du[0]+b[keep]*dv[0]
-            y[keep] = base[1]+a[keep]*du[1]+b[keep]*dv[1]
-            found |= keep
-        return x,y,found
-    return project
-
-
-def warp_frame(surface,layer,width,height):
-    warp = layer['warp']
-    points = np.asarray(warp['points'])-.5
-    if warp['mode']=='smooth':
-        # Cubic Bézier derivative bounds enclose the continuous grid, including
-        # overshoot between the control points.
-        u,v = (np.asarray(warp[key]) for key in ('u','v'))
-        domain = points.reshape(len(v),len(u),2)
-        def controls(rows,knots):
-            i = np.arange(len(knots)-1)
-            before,after = np.maximum(0,i-1),np.minimum(i+2,len(knots)-1)
-            scale = np.diff(knots)/3
-            first,last = rows[i],rows[i+1]
-            left = (scale/(knots[i+1]-knots[before])).reshape((-1,)+(1,)*(rows.ndim-1))
-            right = (scale/(knots[after]-knots[i])).reshape((-1,)+(1,)*(rows.ndim-1))
-            return np.stack((first,first+(last-rows[before])*left,last-(rows[after]-first)*right,last),axis=1)
-        points = controls(controls(domain.transpose(1,0,2),u).transpose(2,0,1,3),v).reshape(-1,2)
-    ratio = layer['scale']/max(width,height)
-    w,h = np.array([width,height])*ratio*layer['stretch']
-    angle = np.radians(layer['rotation'])
-    c,s = np.cos(angle),np.sin(angle)
-    cx,cy = layer['x'],layer['y']
-    x,y = points[:,0]*w,points[:,1]*h
-    x,y = cx+x*c-y*s,cy+x*s+y*c
-    size = surface.uv_shape[0]
-    bounds = np.clip((x.min()-1/size,y.min()-1/size,x.max()+1/size,y.max()+1/size),0,1)
-    return (w,h,c,s,cx,cy),surface._uv_pixel_rect(bounds)
-
-
-def warp_tiles(surface,layer,width,height):
-    warp = layer['warp']
-    size = surface.uv_shape[0]
-    (w,h,c,s,cx,cy),(row0,row1,col0,col1) = warp_frame(surface,layer,width,height)
-    columns = np.arange(col0,col1)
-    budget = 32768 if warp['mode']=='smooth' else 131072
-    stride = max(1,budget//max(1,len(columns)))
-    inverse = warp_map(warp,True)
-    for start in range(row0,row1,stride):
-        rows = np.arange(start,min(start+stride,row1))
-        ids = (rows[:,None]*size+columns).ravel()
-        u,v = surface._texel_uv(ids)
-        u,v = u-cx,v-cy
-        x,y,valid = inverse(.5+(c*u+s*v)/w,.5+(-s*u+c*v)/h)
-        valid &= (x>=0)&(x<=1)&(y>=0)&(y<=1)
-        if np.any(valid):
-            yield ids[valid],x[valid],y[valid]
-
-
-def warped_image_tiles(surface, layer, raw):
-    height,width = raw.shape[:2]
-    warp = layer['warp']
-    if (bind := image_warp_tiles_kernel()) is not None:
-        transform,(row0,row1,col0,col1) = warp_frame(surface,layer,width,height)
-        size = surface.uv_shape[0]
-        raster,left,bottom = surface.uv_window if surface.window else (size,0,0)
-        parameters,knots = packed_warp(warp,True)
-        sample = bind(raw,parameters,(size,raster,left,bottom,*transform),knots)
-        budget = 32768 if warp['mode']=='smooth' else 131072
-        step = max(1,budget//max(1,col1-col0))
-        for start in range(row0,row1,step):
-            ids,pixels = sample(start,min(start+step,row1),col0,col1)
-            if len(ids):
-                yield ids,pixels
+def warped_layer_tiles(surface,layer,raw=None,shape=None):
+    bind = image_warp_tiles_kernel()
+    if bind is None:
+        raise RuntimeError('图层变形需要新版 Rust 内核，请重新构建工作台')
+    grid = mask_grid(surface.uv_shape[0],surface.window)
+    (row0,row1,col0,col1),sample = bind(layer,grid,raw,shape)
+    if row0>=row1 or col0>=col1:
         return
-    native = bilinear_sampling_kernel()
-    sample = native(raw) if native is not None else None
-    for ids,u,v in warp_tiles(surface,layer,width,height):
-        if sample is not None:
-            pixels,keep = sample(u,v)
-            yield ids[keep],pixels[keep]
-            continue
-        x,y = np.clip(u*width-.5,0,width-1),np.clip(v*height-.5,0,height-1)
-        x0,y0 = x.astype(int),y.astype(int)
-        x1,y1 = np.minimum(x0+1,width-1),np.minimum(y0+1,height-1)
-        fx,fy = (x-x0)[:,None],(y-y0)[:,None]
-        pixels = (raw[y0,x0]*(1-fx)+raw[y0,x1]*fx)*(1-fy)+(raw[y1,x0]*(1-fx)+raw[y1,x1]*fx)*fy
-        keep = pixels[:,3]>0
-        yield ids[keep],pixels[keep].astype(np.float32)
+    budget = 32768 if layer['warp']['mode']=='smooth' else 131072
+    step = max(1,budget//(col1-col0))
+    for start in range(row0,row1,step):
+        ids,pixels = sample(start,min(start+step,row1),col0,col1)
+        if len(ids):
+            yield ids,pixels
 
 
 def premultiplied_rgba(pixels, transfer):
@@ -737,7 +534,13 @@ def shape_tiles(surface, layer, color):
     rows_per_tile = max(1, 131072//max(1, len(columns)))
     fill_color = color(fill) if fill else np.zeros(3, dtype=np.float32)
     stroke_color = color(stroke) if stroke_width else np.zeros(3, dtype=np.float32)
-    native = affine_shape_kernel() if not layer.get('warp') else None
+    if layer.get('warp'):
+        raster,left,bottom = getattr(surface,'uv_window',(size,0,0))
+        shape_frame = (raster,size,left,bottom,*parameters,stroke_width,tuple(fill_color),tuple(stroke_color),
+                       fill is not None,shape['kind']=='rectangle')
+        yield from warped_layer_tiles(surface,layer,shape=shape_frame)
+        return
+    native = affine_shape_kernel()
     if native is not None and row0<row1 and col0<col1:
         raster,left,bottom = getattr(surface,'uv_window',(size,0,0))
         render = native((raster,size,left,bottom),(*parameters,stroke_width),
@@ -753,8 +556,7 @@ def shape_tiles(surface, layer, color):
             u,v = surface._texel_uv(ids)
             u,v = u-cx,v-cy
             yield ids,(c*u+s*v)/scale_x,(-s*u+c*v)/scale_y
-    coordinates = ((ids,(u-.5)*width,(v-.5)*height) for ids,u,v in warp_tiles(surface,layer,width,height)) if layer.get('warp') else affine_tiles()
-    for ids,x,y in coordinates:
+    for ids,x,y in affine_tiles():
         if shape['kind']=='rectangle':
             x, y = np.abs(x)-half_width+radius, np.abs(y)-half_height+radius
             distance = np.minimum(np.maximum(x, y), 0)+np.hypot(np.maximum(x, 0), np.maximum(y, 0))-radius
@@ -1168,7 +970,7 @@ def composite_layer(result, layer, surface, assets, space, color, clipped=False,
             return
         ranges = shape_tiles(surface, layer, color)
     elif layer.get('warp'):
-        ranges = warped_image_tiles(surface,layer,placed_layer_pixels(layer,assets,space))
+        ranges = warped_layer_tiles(surface,layer,placed_layer_pixels(layer,assets,space))
     elif pick and pick[2] and not styled:
         ranges = [(np.array([pick[0]]),image_pixels(layer,assets,surface.uv_shape[0],space,pick[0]))]
     else:

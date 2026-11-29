@@ -57,6 +57,10 @@ impl Shape {
     fn pixel(&self, u: f64, v: f64) -> [f32; 4] {
         let x = (self.cos * u + self.sin * v) / self.scale_x;
         let y = (-self.sin * u + self.cos * v) / self.scale_y;
+        self.local_pixel(x, y)
+    }
+
+    pub(crate) fn local_pixel(&self, x: f64, y: f64) -> [f32; 4] {
         let distance = self.distance(x, y);
         let outer = (0.5 - distance / self.antialias).clamp(0.0, 1.0) as f32;
         let inner = if self.stroke_width != 0.0 {

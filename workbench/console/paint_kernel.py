@@ -3739,42 +3739,104 @@ def packed_warp_array(parameters,knots):
 
 
 @lru_cache(maxsize=1)
+def warp_setup_kernel():
+    from ctypes import c_bool, c_size_t
+    import numpy as np
+
+    lib = native_paint_library()
+    grid = getattr(lib,'arachne_prepare_smooth_warp_v1',None)
+    if grid is None:
+        return None
+    quad,mesh = lib.arachne_prepare_quad_warp_v1,lib.arachne_prepare_mesh_warp_v1
+    coordinates = np.ctypeslib.ndpointer(dtype=np.float64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    points = np.ctypeslib.ndpointer(dtype=np.float64,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    values = np.ctypeslib.ndpointer(dtype=np.float64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    grid.argtypes,grid.restype = [points,coordinates,coordinates,c_size_t,c_size_t,values],c_bool
+    quad.argtypes,quad.restype = [points,c_bool,values],None
+    mesh.argtypes,mesh.restype = [points,c_bool,values],None
+
+    def prepare(warp,inverse):
+        if warp is None:
+            return np.empty(0,np.float64),(0,0)
+        vertices = np.require(warp['points'],np.float64,('C','A'))
+        if warp['mode']=='smooth':
+            u,v = (np.require(warp[key],np.float64,('C','A')) for key in ('u','v'))
+            nu,nv = len(u),len(v)
+            if min(nu,nv)<2 or vertices.shape!=(nu*nv,2):
+                raise ValueError('平滑网格的控制点尺寸无效')
+            output = np.zeros(nu+nv+32*(nu-1)*(nv-1),dtype=np.float64)
+            if grid(vertices,u,v,nu,nv,output):
+                return output,(nu,nv)
+            return output[:0],(0,0)
+        meshed = warp['mode']=='mesh'
+        if vertices.shape!=((9 if meshed else 4),2):
+            raise ValueError('图层变形的控制点尺寸无效')
+        output = np.empty(96 if meshed else 9,dtype=np.float64)
+        compile_warp = mesh if meshed else quad
+        compile_warp(vertices,inverse,output)
+        return output,(0,0)
+
+    return prepare
+
+
+@lru_cache(maxsize=1)
 def image_warp_tiles_kernel():
     from ctypes import POINTER, Structure, byref, c_double, c_size_t
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_sample_image_warp_v1',None)
-    if solve is None:
+    library = native_paint_library()
+    image_tile = getattr(library,'arachne_sample_image_warp_v1',None)
+    place = getattr(library,'arachne_prepare_warp_frame_v1',None)
+    prepare = warp_setup_kernel()
+    if image_tile is None or place is None or prepare is None:
         return None
+    shape_tile = library.arachne_sample_shape_warp_v1
 
     class Frame(Structure):
         _fields_ = [(name,c_size_t) for name in ('size','raster','left','bottom')] + [
             (name,c_double) for name in ('width','height','cosine','sine','center_x','center_y')]
 
+    grid_type = c_size_t*4
+    dimensions_type = c_double*2
+    placement_type = c_double*6
+    Shape = native_shape_type()
     image = np.ctypeslib.ndpointer(dtype=np.float32,ndim=3,flags=('C_CONTIGUOUS','ALIGNED'))
+    points = np.ctypeslib.ndpointer(dtype=np.float64,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
     coefficients = np.ctypeslib.ndpointer(dtype=np.float64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
     ids = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     pixels = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [image,c_size_t,c_size_t,POINTER(Frame),coefficients,
-                      c_size_t,c_size_t,c_size_t,c_size_t,c_size_t,c_size_t,c_size_t,ids,pixels]
-    solve.restype = c_size_t
+    packed = [coefficients,c_size_t,c_size_t,c_size_t]
+    tile_args = [POINTER(Frame),*packed,c_size_t,c_size_t,c_size_t,c_size_t,ids,pixels]
+    image_tile.argtypes,image_tile.restype = [image,c_size_t,c_size_t,*tile_args],c_size_t
+    shape_tile.argtypes,shape_tile.restype = [POINTER(Shape),c_double,c_double,*tile_args],c_size_t
+    place.argtypes,place.restype = [grid_type,dimensions_type,placement_type,points,c_size_t,
+                                  *packed,POINTER(Frame),grid_type],None
 
-    def bind(raw,parameters,frame,knots=(0,0)):
-        height,width,_ = raw.shape
-        raw = np.require(raw,np.float32,('C','A'))
-        parameters = packed_warp_array(parameters,knots)
-        nu,nv = knots
-        frame = Frame(*frame)
+    def bind(layer,grid,raw=None,shape=None):
+        warp=layer['warp']
+        if raw is not None:
+            height,width,_ = raw.shape
+            prefix = (np.require(raw,np.float32,('C','A')),width,height)
+            sample_tile = image_tile
+        else:
+            width,height = layer['shape']['width'],layer['shape']['height']
+            prefix = (byref(Shape(*shape)),width,height)
+            sample_tile = shape_tile
+        coefficients,knots = prepare(warp,True)
+        args = (coefficients,coefficients.size,*knots)
+        vertices = np.require(warp['points'],np.float64,('C','A'))
+        frame,bounds = Frame(),grid_type()
+        placement = placement_type(layer['x'],layer['y'],layer['scale'],layer['rotation'],*layer['stretch'])
+        place(grid_type(*grid),dimensions_type(width,height),placement,vertices,len(vertices),*args,byref(frame),bounds)
 
         def sample(row0,row1,col0,col1):
             capacity = (row1-row0)*(col1-col0)
             indices = np.empty(capacity,dtype=np.intp)
             output = np.empty((capacity,4),dtype=np.float32)
-            used = solve(raw,width,height,byref(frame),parameters,parameters.size,nu,nv,
-                         row0,row1,col0,col1,indices,output)
+            used = sample_tile(*prefix,byref(frame),*args,row0,row1,col0,col1,indices,output)
             return indices[:used],output[:used]
 
-        return sample
+        return tuple(bounds),sample
 
     return bind
 
@@ -4612,7 +4674,7 @@ def require_native_paint():
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
         bicubic_resize_kernel, bilinear_sampling_kernel, document_exr_kernel, document_raster_kernel,
-        image_warp_tiles_kernel, document_mask_kernel, image_gradient_kernel,
+        warp_setup_kernel, image_warp_tiles_kernel, document_mask_kernel, image_gradient_kernel,
         styled_image_tiles_kernel, style_mask_planes_kernel, byte_mask_blur_kernel, document_png_kernels, profiled_copy_kernel, icc_rgba_kernel,
         clone_sampling_kernel, clone_staging_kernel, repair_staging_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,

@@ -4,7 +4,9 @@ use crate::filters::alpha_bounds_from_rows;
 use crate::material_ramp::GraphSamples;
 use crate::mask::Mask;
 use crate::paint_sample::{stage_samples, CloneSamples, PaintFrame};
+use crate::shapes::Shape;
 use crate::transfer::linear_luminance64;
+use crate::warp_setup::bezier_controls;
 use crate::{Cell, Grid};
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
@@ -180,12 +182,13 @@ fn warp_sample_tile(
     frame: &WarpFrame,
     rows: Range<usize>,
     columns: Range<usize>,
-    mut project: impl FnMut(f64, f64) -> Option<(f64, f64)>,
+    map: WarpMap<'_>,
     sample: impl Fn(f64, f64) -> ([f32; 4], bool),
     ids: &mut [MaybeUninit<isize>],
     output: &mut [MaybeUninit<[f32; 4]>],
 ) -> usize {
     let mut used = 0;
+    let mut cached = (0, 0);
     let raster = frame.raster as f64;
     for row in rows {
         let row_offset = row * frame.size;
@@ -194,7 +197,7 @@ fn warp_sample_tile(
             let u = ((col + frame.left) as f64 + 0.5) / raster - frame.center_x;
             let x = 0.5 + (frame.cosine * u + frame.sine * v) / frame.width;
             let y = 0.5 + (-frame.sine * u + frame.cosine * v) / frame.height;
-            let Some((u, v)) = project(x, y) else {
+            let Some((u, v)) = map.project(x, y, true, &mut cached) else {
                 continue;
             };
             if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
@@ -249,23 +252,141 @@ pub unsafe extern "C" fn arachne_sample_image_warp_v1(
     };
     let sample = |u, v| bilinear_pixel(image, width, height, u, v);
     let parameters = unsafe { from_raw_parts(parameters, parameter_count) };
-    let rows = row0..row1;
-    let columns = col0..col1;
-    match WarpMap::from_packed(parameters, nu, nv) {
-        WarpMap::Smooth(grid) => {
-            let mut cached = (0, 0);
-            let project = |x, y| project_smooth_inverse(&grid, x, y, &mut cached);
-            warp_sample_tile(frame, rows, columns, project, sample, ids, output)
+    warp_sample_tile(
+        frame,
+        row0..row1,
+        col0..col1,
+        WarpMap::from_packed(parameters, nu, nv),
+        sample,
+        ids,
+        output,
+    )
+}
+
+/// Rasterize a deformed editable shape using the same placement and warp
+/// that sample image layers.
+/// # Safety
+/// Warp and output requirements are the same as for arachne_sample_image_warp_v1.
+/// Shape describes a valid authored shape; its dimensions match width and height.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_sample_shape_warp_v1(
+    shape: &Shape,
+    width: f64,
+    height: f64,
+    frame: &WarpFrame,
+    parameters: *const f64,
+    parameter_count: usize,
+    nu: usize,
+    nv: usize,
+    row0: usize,
+    row1: usize,
+    col0: usize,
+    col1: usize,
+    ids: *mut MaybeUninit<isize>,
+    output: *mut MaybeUninit<[f32; 4]>,
+) -> usize {
+    let count = (row1 - row0) * (col1 - col0);
+    let (parameters, ids, output) = unsafe {
+        (
+            from_raw_parts(parameters, parameter_count),
+            from_raw_parts_mut(ids, count),
+            from_raw_parts_mut(output, count),
+        )
+    };
+    warp_sample_tile(
+        frame,
+        row0..row1,
+        col0..col1,
+        WarpMap::from_packed(parameters, nu, nv),
+        |u, v| {
+            let pixel = shape.local_pixel((u - 0.5) * width, (v - 0.5) * height);
+            (pixel, pixel[3] > 0.0)
+        },
+        ids,
+        output,
+    )
+}
+
+/// Calculate the projected frame and a conservative pixel rectangle from
+/// the authored vertices or the smooth grid's full Bézier control hull.
+/// # Safety
+/// The grid is within a positive raster. Placement holds center XY, scale,
+/// angle in degrees and stretch XY. Points holds the authored points;
+/// packed warp parameters follow arachne_sample_image_warp_v1.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_prepare_warp_frame_v1(
+    grid: &[usize; 4],
+    dimensions: &[f64; 2],
+    placement: &[f64; 6],
+    points: *const [f64; 2],
+    point_count: usize,
+    parameters: *const f64,
+    parameter_count: usize,
+    nu: usize,
+    nv: usize,
+    frame: &mut WarpFrame,
+    bounds: &mut [usize; 4],
+) {
+    let [size, raster, left, bottom] = *grid;
+    let [w, h] = *dimensions;
+    let [center_x, center_y, scale, angle, stretch_x, stretch_y] = *placement;
+    let ratio = scale / w.max(h);
+    let width = w * ratio * stretch_x;
+    let height = h * ratio * stretch_y;
+    let (sine, cosine) = angle.to_radians().sin_cos();
+    *frame = WarpFrame {
+        size,
+        raster,
+        left,
+        bottom,
+        width,
+        height,
+        cosine,
+        sine,
+        center_x,
+        center_y,
+    };
+
+    let mut extent = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    let mut include = |[u, v]: [f64; 2]| {
+        let x = (u - 0.5) * width;
+        let y = (v - 0.5) * height;
+        let x_out = center_x + x * cosine - y * sine;
+        let y_out = center_y + x * sine + y * cosine;
+        extent[0] = extent[0].min(x_out);
+        extent[1] = extent[1].min(y_out);
+        extent[2] = extent[2].max(x_out);
+        extent[3] = extent[3].max(y_out);
+    };
+    let parameters = unsafe { from_raw_parts(parameters, parameter_count) };
+    if let WarpMap::Smooth(mesh) = WarpMap::from_packed(parameters, nu, nv) {
+        for cell in mesh.cells {
+            for point in bezier_controls(cell, 0.0, 1.0).into_iter().flatten() {
+                include(point);
+            }
         }
-        WarpMap::Identity =>
-            warp_sample_tile(frame, rows, columns, |u, v| Some((u, v)), sample, ids, output),
-        WarpMap::Quad(matrix) => warp_sample_tile(
-            frame, rows, columns, |u, v| project_quad(matrix, u, v), sample, ids, output,
-        ),
-        WarpMap::Mesh(triangles) => warp_sample_tile(
-            frame, rows, columns, |u, v| project_mesh(triangles, u, v), sample, ids, output,
-        ),
+    } else {
+        for &point in unsafe { from_raw_parts(points, point_count) } {
+            include(point);
+        }
     }
+    // Include one local texel of padding, matching the original frame.
+    let pad = 1.0 / size as f64;
+    let edge = |x: f64| (x.clamp(0.0, 1.0) * raster as f64 - 0.5).ceil() as isize;
+    let col = |u: f64| (edge(u) - left as isize).clamp(0, size as isize) as usize;
+    let row =
+        |v: f64| (raster as isize - edge(v) - bottom as isize).clamp(0, size as isize) as usize;
+    *bounds = [
+        row(extent[3] + pad),
+        row(extent[1] - pad),
+        col(extent[0] - pad),
+        col(extent[2] + pad),
+    ];
 }
 
 type Space = [f64; 6];
@@ -338,19 +459,6 @@ fn smooth_mask_bounds(grid: &Grid<'_>) -> [f64; 4] {
     let pad = MASK_EDGE / gap(grid.u).min(gap(grid.v));
     let low = -pad;
     let high = 1.0 + pad;
-    let controls = |[a, b, c, d]: [f64; 4]| {
-        let evaluate = |x| a + x * (b + x * (c + x * d));
-        let slope = |x| b + x * (2.0 * c + x * (3.0 * d));
-        let width = (high - low) / 3.0;
-        let first = evaluate(low);
-        let last = evaluate(high);
-        [
-            first,
-            first + slope(low) * width,
-            last - slope(high) * width,
-            last,
-        ]
-    };
     let mut bounds = [
         f64::INFINITY,
         f64::INFINITY,
@@ -358,21 +466,14 @@ fn smooth_mask_bounds(grid: &Grid<'_>) -> [f64; 4] {
         f64::NEG_INFINITY,
     ];
     for cell in grid.cells {
+        let controls = bezier_controls(cell, low, high);
         for axis in 0..2 {
-            let rows = cell.map(|row| controls(row.map(|pair| pair[axis])));
-            // Include the permitted solver residual and the roundoff of the
-            // polynomial and basis conversion at the scale of the cell.
-            let magnitude = cell
-                .iter()
-                .flatten()
-                .map(|pair| pair[axis].abs())
-                .sum::<f64>();
+            // Include the solver residual and roundoff at the scale of the cell.
+            let magnitude = cell.iter().flatten().map(|pair| pair[axis].abs()).sum::<f64>();
             let error = crate::RESIDUAL + 256.0 * f64::EPSILON * magnitude * high.powi(6);
-            for col in 0..4 {
-                for edge in controls(rows.map(|row| row[col])) {
-                    bounds[axis] = bounds[axis].min(edge - error);
-                    bounds[2 + axis] = bounds[2 + axis].max(edge + error);
-                }
+            for edge in controls.iter().flatten().map(|point| point[axis]) {
+                bounds[axis] = bounds[axis].min(edge - error);
+                bounds[2 + axis] = bounds[2 + axis].max(edge + error);
             }
         }
     }

@@ -17,11 +17,12 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from contextlib import nullcontext
 import numpy as np
 from PIL import Image,ImageDraw
 from image_documents import (composite_document, composite_tile, encode_document_pixels,
                              exact_stroke_window, grow_selection, image_pixels,
-                             premultiplied_rgba, smooth_warp_map)
+                             packed_warp, premultiplied_rgba)
 from selection_reference import path_selection
 from image_raster_tools import connected_area
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
@@ -126,7 +127,19 @@ elif mode in ('blend-tile','blend-modes'):
             composite_tile(output,ids,pixels,opacity,operation)
         return output
 elif mode=='warp':
-    prepared=smooth_warp_map(warp,True)
+    from paint_kernel import inverse_grid_kernel
+    from warp_reference import smooth_warp_map, smooth_warp_parameters
+    invert=inverse_grid_kernel()
+    if invert is None:
+        raise SystemExit('Build or configure the Rust library before measuring warp.')
+    if action=='compare':
+        # Compare the solvers with the same coefficients so the raw hashes
+        # record differences in the solve rather than the setup's arithmetic.
+        prepared=invert(*smooth_warp_parameters(warp))
+        reference=smooth_warp_map(warp,True)
+    else:
+        packed,(nu,nv)=packed_warp(warp,True)
+        prepared=invert(packed[:nu],packed[nu:nu+nv],packed[nu+nv:].reshape(nv-1,nu-1,4,4,2))
     ys,xs=np.mgrid[0:160,0:192]/160
     xs=np.ascontiguousarray(xs.ravel());ys=np.ascontiguousarray(ys.ravel())
     job=lambda:prepared(xs,ys)
@@ -183,7 +196,7 @@ elif mode in ('pipe','pipe-fast'):
 else: raise ValueError(mode)
 if action=='compare':
     from unittest.mock import patch
-    from paint_kernel import connected_area_kernel, inverse_grid_kernel
+    from paint_kernel import connected_area_kernel
     if mode in ('connected','selection'):
         kernel_name='image_raster_tools.connected_area_kernel'
         kernel=connected_area_kernel
@@ -231,23 +244,29 @@ if action=='compare':
         kernel_name='paint_surface.paint_selection_sampling_kernel'
         kernel=paint_selection_sampling_kernel
     elif mode=='sample-full':
-        from paint_kernel import bilinear_sampling_kernel
-        kernel_name='image_documents.bilinear_sampling_kernel'
-        kernel=bilinear_sampling_kernel
-    else:
-        kernel_name='image_documents.inverse_grid_kernel'
+        from paint_kernel import image_warp_tiles_kernel
+        from warp_reference import warped_image_tiles as reference_tiles
+        kernel_name='image_documents.warped_layer_tiles'
+        kernel=image_warp_tiles_kernel
+        from image_documents import warped_layer_tiles as production_tiles
+    elif mode=='warp':
         kernel=inverse_grid_kernel
+    else:
+        raise ValueError(f'No paired benchmark for {mode}')
     if kernel() is None:
         raise SystemExit('Build or configure the Rust library for paired measurements.')
-    with patch(kernel_name,return_value=None):
-        reference = smooth_warp_map(warp,True) if mode=='warp' else None
     samples={'numpy':[], 'rust':[]}
     digest=None
     for backend in ('numpy','rust','rust','numpy')*3:
         measured=job
-        implementation = (patch(kernel_name,new=production_replay if backend=='rust' else replay_reference)
-                          if mode=='stroke-full' else
-                          patch(kernel_name,side_effect=kernel if backend=='rust' else lambda:None))
+        if mode=='warp':
+            implementation=nullcontext()
+        elif mode=='sample-full':
+            implementation=patch(kernel_name,new=production_tiles if backend=='rust' else reference_tiles)
+        elif mode=='stroke-full':
+            implementation=patch(kernel_name,new=production_replay if backend=='rust' else replay_reference)
+        else:
+            implementation=patch(kernel_name,side_effect=kernel if backend=='rust' else lambda:None)
         with implementation:
             if mode=='warp' and backend=='numpy':
                 measured=lambda:reference(xs,ys)

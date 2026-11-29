@@ -817,7 +817,8 @@ print('native')
 // Independent reference for authored mask ordering, coordinates and clip coverage.
 const documentMaskReference = `
 from itertools import groupby
-from image_documents import IDENTITY_MASK, gradient_amount, mask_grid, translated_mask_surface, warp_map
+from image_documents import IDENTITY_MASK, gradient_amount, mask_grid, translated_mask_surface
+from tests.warp_reference import warp_map
 from image_filters import blur_gaussian, gaussian_box
 from paint_surface import iter_strokes
 
@@ -920,7 +921,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import numpy as np
 from PIL import Image,ImageDraw
-from image_documents import ImageSurface,composite_document,image_mask,smooth_warp_map
+from image_documents import ImageSurface,composite_document,image_mask,packed_warp
+from tests.warp_reference import smooth_warp_map,smooth_warp_parameters,warped_image_tiles as reference_tiles
 from paint_kernel import document_mask_kernel,image_warp_tiles_kernel,inverse_grid_kernel
 
 if any(kernel() is None for kernel in
@@ -935,11 +937,19 @@ points[7]=[.57,.267]
 points[13]=[.695,.69]
 grid=dict(mode='smooth',u=knots,v=knots,points=points)
 coords=np.random.default_rng(1).uniform(-.17,1.17,(40000,2))
-with patch('image_documents.inverse_grid_kernel',return_value=None):
-    reference=smooth_warp_map(grid,True)(coords[:,0],coords[:,1])
-native=smooth_warp_map(grid,True)(coords[:,0],coords[:,1])
-for a,b in zip(reference,native):
+expected=smooth_warp_map(grid,True)(coords[:,0],coords[:,1])
+u,v,coefficients=smooth_warp_parameters(grid)
+native=inverse_grid_kernel()(u,v,coefficients)(coords[:,0],coords[:,1])
+for a,b in zip(expected,native):
     np.testing.assert_array_equal(a,b)
+packed,(nu,nv)=packed_warp(grid,True)
+np.testing.assert_array_equal(packed[:nu+nv],np.r_[u,v])
+np.testing.assert_allclose(packed[nu+nv:],coefficients.ravel(),rtol=0,atol=2e-14)
+compiled=inverse_grid_kernel()(packed[:nu],packed[nu:nu+nv],packed[nu+nv:].reshape(nv-1,nu-1,4,4,2))
+actual=compiled(coords[:,0],coords[:,1])
+np.testing.assert_array_equal(actual[2],expected[2])
+for a,b in zip(expected[:2],actual[:2]):
+    np.testing.assert_allclose(a[expected[2]],b[expected[2]],rtol=0,atol=2e-13)
 
 with TemporaryDirectory() as tmp:
     filename=Path(tmp)/'logo.png'
@@ -958,8 +968,7 @@ with TemporaryDirectory() as tmp:
             'placement':[sx,0,0,sy,.5-sx/2,.5-sy/2]}])
     doc=dict(colorSpace='srgb',layers=[layer])
     assets={'logo':str(filename)}
-    with (patch('image_documents.inverse_grid_kernel',return_value=None),
-          patch('image_documents.image_warp_tiles_kernel',return_value=None),
+    with (patch('image_documents.warped_layer_tiles',side_effect=reference_tiles),
           patch('image_documents.image_mask',side_effect=reference_document_mask)):
         expected=composite_document(doc,assets,4096)
     actual=composite_document(doc,assets,4096)
@@ -969,7 +978,7 @@ with TemporaryDirectory() as tmp:
         layer['warp']=warp
         layer['maskWarpSteps'][0]['to']=warp
         window=(1780,1920,544)
-        with patch('image_documents.image_warp_tiles_kernel',return_value=None):
+        with patch('image_documents.warped_layer_tiles',side_effect=reference_tiles):
             expected=composite_document(doc,assets,544,window=window)
         actual=composite_document(doc,assets,544,window=window)
         assert actual[:,:,3].min()<actual[:,:,3].max()
@@ -993,12 +1002,10 @@ with TemporaryDirectory() as tmp:
         ids=np.arange(size*size)
         queries=np.r_[ids[::-29],ids[::17],ids[55:95][::-1]]
         layer['maskFeather']=0
-        with patch('image_documents.inverse_grid_kernel',return_value=None):
-            expected=reference_document_mask(layer,surface)(queries)
+        expected=reference_document_mask(layer,surface)(queries)
         np.testing.assert_array_equal(image_mask(layer,surface)(queries),expected)
         layer['maskFeather']=6.75
-        with patch('image_documents.inverse_grid_kernel',return_value=None):
-            expected=reference_document_mask(layer,surface)
+        expected=reference_document_mask(layer,surface)
         np.testing.assert_array_equal(image_mask(layer,surface)(ids),expected(ids))
         with patch('image_documents.image_mask',return_value=expected):
             reference=composite_document(doc,assets,size,window=window)
@@ -3413,9 +3420,9 @@ print('native')
 
 test('native nine-point and perspective tiles match reference pixels across deformed and clipped edges',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
 import numpy as np
-from image_documents import ImageSurface, warped_image_tiles
+from image_documents import ImageSurface, shape_tiles, warped_layer_tiles
+from tests.warp_reference import warped_image_tiles as reference_tiles, warped_shape_tiles
 from paint_kernel import image_warp_tiles_kernel
 
 if image_warp_tiles_kernel() is None:
@@ -3432,16 +3439,27 @@ for mode,points in [('perspective',quad),('mesh',mesh)]:
     layer=dict(x=.48,y=.55,scale=.74,stretch=(-1.17,.74),rotation=19.7,
                warp=dict(mode=mode,points=points))
     for surface in (ImageSurface(1024),ImageSurface(615,{},(1300,1670,615))):
-        def sample():
-            tiles=list(warped_image_tiles(surface,layer,raw))
+        def sample(render):
+            tiles=list(render(surface,layer,raw))
             return tuple(np.concatenate(plane) for plane in zip(*tiles))
-        with patch('image_documents.image_warp_tiles_kernel',return_value=None):
-            expected=sample()
-        ids,pixels=sample()
+        expected=sample(reference_tiles)
+        ids,pixels=sample(warped_layer_tiles)
         assert len(ids)>1000 and np.all(np.diff(ids)>0)
         assert np.any((pixels[:,3]>0)&(pixels[:,3]<.07))
         np.testing.assert_array_equal(ids,expected[0])
         np.testing.assert_array_equal(pixels,expected[1])
+
+    def color(ink):
+        return np.array([int(ink[i:i+2],16)/255 for i in (1,3,5)],np.float32)
+    for kind in ('rectangle','ellipse'):
+        layer['shape']=dict(kind=kind,width=587,height=499,cornerRadius=77,
+                            fill='#325a6f',stroke='#d98731',strokeWidth=8.5)
+        surface=ImageSurface(861,{},(235,1270,861))
+        before=tuple(np.concatenate(plane) for plane in zip(*warped_shape_tiles(surface,layer,color)))
+        after=tuple(np.concatenate(plane) for plane in zip(*shape_tiles(surface,layer,color)))
+        assert len(after[0])>1000 and np.any((after[1][:,3]>0)&(after[1][:,3]<1))
+        for a,b in zip(before,after):
+            np.testing.assert_array_equal(a,b)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run planar warp parity checks');
