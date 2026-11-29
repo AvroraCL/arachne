@@ -162,7 +162,26 @@ print(json.dumps([pack(tile),pack(pixels.tobytes())]))
   let offset=0;
   function plane(n){const result=floats.slice(offset,offset+n*512**2);offset+=result.length;return result;}
   const tile={x:1792,y:1792,active:plane(4),below:plane(4),above:plane(4),raw:plane(1),soft:plane(1)};
-  const nativeTile=Object.fromEntries(Object.entries(tile).map(([key,value])=>[key,value.slice?.()??value]));
+  const clone=()=>Object.fromEntries(Object.entries(tile).map(([key,value])=>[key,value.slice?.()??value]));
+  const nativeTile=clone();
+  const asset=(w,h)=>({w,h,data:Float32Array.from({length:w*h},(_,i)=>(i%43)/42)});
+  images.set('tip:speckled',asset(31,23));
+  images.set('tip:large',asset(513,512));
+  images.set('texture:paper',asset(19,37));
+  const tip={angle:37,roundness:.61,grain:.7,scatter:.42,seed:0xfffffff1};
+  const route={stamps:[[.482,.477,0],[.489,.484,.75],[.496,.49,.87],[.496,.49,.23],[.507,.503],[.516,.513,.3]],
+    breaks:[3],flow:.12,spacing:.11,clip:[.484,.481,.514,.512]};
+  const weighted=[
+    op('pixels',{...route,tip,pressureMode:'size',color:'#cd4588',preserveAlpha:true}),
+    op('pixels',{...route,tip:{...tip,tipAsset:'speckled',textureAsset:'paper'},pressureMode:'both',color:'#cd4588'}),
+    op('mask',{...route,tip:{...tip,tipAsset:'speckled'},pressureMode:'both',value:.16}),
+    op('pixels',{...route,tip:{...tip,tipAsset:'large',textureAsset:'paper'},color:'#69a46e'}),
+  ].map(edit=>{
+    const expected=clone(),actual=clone();
+    const patch=renderBrushTile(expected,[edit],state,images);
+    assert.ok(renderBrushTile(expected,[edit],state,images,true));
+    return {edit,expected,actual,patch};
+  });
   const before=renderBrushTile(tile,edits,state,images);
   function check({box:[left,top,width,height],pixels}){
     for(let y=0;y<height;y++)for(let x=0;x<width;x++){
@@ -177,7 +196,8 @@ print(json.dumps([pack(tile),pack(pixels.tobytes())]))
 
   const wasmURL=new URL('../public/image-move-kernel.wasm',import.meta.url);
   const wasm=await readFile(wasmURL);
-  assert.ok(WebAssembly.Module.exports(new WebAssembly.Module(wasm)).some(e=>e.name==='compose_brush_tile'));
+  const symbols=WebAssembly.Module.exports(new WebAssembly.Module(wasm)).map(entry=>entry.name);
+  assert.ok(symbols.includes('compose_brush_tile')&&symbols.includes('rasterize_brush_coverage'));
   const fetch=t.mock.method(globalThis,'fetch',async url=>{
     assert.equal(url.href,wasmURL.href);
     return new Response(wasm,{headers:{'Content-Type':'application/wasm'}});
@@ -189,6 +209,11 @@ print(json.dumps([pack(tile),pack(pixels.tobytes())]))
   for(const edit of edits.slice(0,2))assert.ok(renderBrushTile(nativeTile,[edit],state,images,true));
   assert.deepEqual(renderBrushTile(nativeTile,edits.slice(2),state,images),promoted);
   assert.deepEqual(nativeTile,tile);
+  for(const {edit,actual,expected,patch} of weighted){
+    assert.deepEqual(renderBrushTile(actual,[edit],state,images),patch);
+    assert.ok(renderBrushTile(actual,[edit],state,images,true));
+    assert.deepEqual(actual,expected);
+  }
 });
 
 test('feathered brush crossing tile edges agrees with an uncut preview at every published pixel',()=>{

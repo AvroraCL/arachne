@@ -1,15 +1,12 @@
 //! Browser compositor for masked moving layers and stationary foregrounds.
-#![no_std]
-
+//! The JS bridge owns the arena starting at __heap_base. Kernels take
+//! caller-provided scratch buffers and keep the Rust heap unused.
 use core::slice::{from_raw_parts, from_raw_parts_mut};
 
 mod live_textures;
 mod brush_preview;
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    core::arch::wasm32::unreachable()
-}
+mod brush_coverage;
+mod brush_scatter;
 
 fn alpha(pixel: u32) -> u8 {
     (pixel >> 24) as u8

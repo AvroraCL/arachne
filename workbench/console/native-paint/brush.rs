@@ -1,3 +1,4 @@
+use crate::brush_scatter::brush_offset;
 use crate::uv_selection::UvMask;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -48,14 +49,9 @@ impl Stroke {
         }
         let radius = if self.size_pressure() { self.radius * pressure.max(0.05) } else { self.radius };
         if self.scatter != 0.0 {
-            let hash = self.seed.wrapping_add(0x9e37_79b9u32.wrapping_mul(index + 1));
-            let hash = (hash ^ (hash >> 16)).wrapping_mul(0x7feb_352d);
-            let hash = (hash ^ (hash >> 15)).wrapping_mul(0x846c_a68b);
-            let hash = hash ^ (hash >> 16);
-            let angle = f64::from(hash & 0xffff) * (std::f64::consts::TAU / 65536.0);
-            let distance = self.scatter * radius * (f64::from(hash >> 16) / 65535.0).sqrt();
-            u += angle.cos() * distance;
-            y += angle.sin() * distance;
+            let [dx, dy] = brush_offset(self.seed, index + 1, self.scatter, radius);
+            u += dx;
+            y += dy;
         }
         let strength = if self.pressure_mode == 1 { 1.0 } else { pressure };
         Some([u, 1.0 - y, radius, strength])

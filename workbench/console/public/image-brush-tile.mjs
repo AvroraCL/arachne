@@ -132,16 +132,17 @@ export function renderBrushTile(tile,edits,state,images,commit=false,clipToTile=
   }
   const w=r-l,h=b-t;
   if(w<=0||h<=0||l<tile.x||t<tile.y||r>tile.x+side||b>tile.y+side)return;
-  const box=[l,t,w,h],amounts=edits.map(e=>weights(e.stroke,images,box));
+  const box=[l,t,w,h],referenceWeights=stroke=>weights(stroke,images,box);
   const curve=colorCurve(space);
   const inks=edits.map(({stroke:s})=>{
     const rgb=s.color?.slice(1).match(/../g).map(v=>curve.linear[parseInt(v,16)]);
     if(rgb&&space.startsWith('gray-'))rgb.fill(.2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2]);
     return rgb;
   });
-  const native=compositeBrushTile(tile,edits,state,box,[left,top,right,bottom],amounts,inks,curve,
+  const native=compositeBrushTile(tile,edits,state,box,[left,top,right,bottom],images,referenceWeights,inks,curve,
     maskEdit,feather,half,edge,commit);
   if(native)return native;
+  const amounts=edits.map(edit=>referenceWeights(edit.stroke));
   const maskDelta=maskEdit?new Float32Array(w*h):null;
   function weight(n,i,j,k){
     const {clip,opacity}=edits[n].stroke;
