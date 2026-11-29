@@ -750,9 +750,43 @@ def gaussian_blur_kernel():
 
 
 @lru_cache(maxsize=1)
+def _document_mask_reader():
+    from ctypes import CFUNCTYPE, POINTER, c_bool, c_float, c_size_t, c_ssize_t
+
+    return CFUNCTYPE(c_bool,POINTER(c_ssize_t),c_size_t,POINTER(POINTER(c_float)))
+
+
+def _run_with_document_mask(solve,args,mask):
+    from ctypes import POINTER, c_float
+    import numpy as np
+
+    reader = _document_mask_reader()
+    if mask is None:
+        solve(*args,reader())
+        return
+    held = failure = None
+
+    @reader
+    def read(ids,count,output):
+        nonlocal held,failure
+        try:
+            held = mask(np.ctypeslib.as_array(ids,shape=(count,)))
+            if held.shape!=(count,) or held.dtype!=np.float32:
+                raise ValueError('绘制文档蒙版覆盖格式无效')
+            held = np.require(held,requirements=('C','A'))
+            output[0] = held.ctypes.data_as(POINTER(c_float))
+            return True
+        except BaseException as error:
+            failure = error
+            return False
+
+    if not solve(*args,read):
+        raise failure
+
+
+@lru_cache(maxsize=1)
 def spatial_filter_kernel():
-    from ctypes import (CFUNCTYPE, POINTER, Structure, byref, c_bool, c_double, c_float,
-                        c_size_t, c_ssize_t, c_uint8)
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_uint8
     import numpy as np
     from image_color_spaces import GRAY_SPACES, transfer_parameters
 
@@ -771,8 +805,7 @@ def spatial_filter_kernel():
         _fields_ = [(name,c_size_t) for name in ('top','left','width','height','half')]+[('edge',c_double)]
 
     pixels = np.ctypeslib.ndpointer(dtype=np.float32,ndim=3,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    weights = POINTER(c_float)
-    read_mask = CFUNCTYPE(c_bool,POINTER(c_ssize_t),c_size_t,POINTER(weights))
+    read_mask = _document_mask_reader()
     plan.argtypes = [pixels,c_size_t,c_size_t,c_double,POINTER(Options),POINTER(Region)]
     plan.restype = c_bool
     solve.argtypes = [pixels,c_size_t,pixels,POINTER(Region),POINTER(Options),read_mask]
@@ -796,24 +829,7 @@ def spatial_filter_kernel():
         def apply(scratch,mask):
             if scratch.shape!=crop.shape:
                 raise ValueError('空间滤镜临时缓冲区尺寸无效')
-            held = failure = None
-
-            def read(ids,count,output):
-                nonlocal held,failure
-                try:
-                    held = mask(np.ctypeslib.as_array(ids,shape=(count,)))
-                    if held.shape!=(count,) or held.dtype!=np.float32:
-                        raise ValueError('空间滤镜蒙版覆盖格式无效')
-                    held = np.require(held,requirements=('C','A'))
-                    output[0] = held.ctypes.data_as(weights)
-                    return True
-                except BaseException as error:
-                    failure = error
-                    return False
-
-            callback = read_mask() if mask is None else read_mask(read)
-            if not solve(canvas,width,scratch,byref(region),byref(options),callback):
-                raise failure
+            _run_with_document_mask(solve,(canvas,width,scratch,byref(region),byref(options)),mask)
 
         return crop,apply
 
@@ -1437,83 +1453,69 @@ def material_preview_kernel():
 
 
 @lru_cache(maxsize=1)
-def point_adjustment_kernel():
-    from ctypes import POINTER, c_double, c_float, c_size_t, c_uint8
+def adjustment_kernels():
+    from contextlib import contextmanager
+    from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_float, c_size_t, c_uint8, c_void_p
+    from json import dumps
     import numpy as np
+    from image_color_spaces import GRAY_SPACES, transfer_parameters
 
     library = native_paint_library()
-    solve = getattr(library, 'arachne_adjust_rgb_v2', None)
-    extended = solve is not None
-    if solve is None:
-        solve = getattr(library, 'arachne_adjust_rgb_v1', None)
-    if solve is None:
+    prepare = getattr(library,'arachne_prepare_adjustment_v1',None)
+    if prepare is None:
         return None
-    rgb = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
-    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    floats = POINTER(c_float)
-    solve.argtypes = [rgb,output,c_size_t,c_uint8,POINTER(c_double),POINTER(floats)]
-    solve.restype = None
-
-    def prepare(operation,values=(),curves=None):
-        if operation>6 and not extended:
-            return None
-        parameters = (c_double*len(values))(*values)
-
-        def run(pixels):
-            if pixels.dtype!=np.float32 or pixels.ndim!=2 or pixels.shape[1]!=3:
-                return None
-            luts = None if curves is None else (floats*4)(
-                *(table.ctypes.data_as(floats) if table is not None else None for table in curves))
-            result = np.zeros(pixels.shape,dtype=np.float32)
-            solve(np.require(pixels,requirements=('C','A')),result,len(pixels),operation,parameters,luts)
-            return result
-
-        return run
-
-    return prepare
-
-
-@lru_cache(maxsize=1)
-def adjustment_layer_kernel():
-    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_ssize_t, c_uint8
-    import numpy as np
-
-    solve = getattr(native_paint_library(), 'arachne_adjust_layer_v1', None)
-    if solve is None:
-        return None
+    point = library.arachne_apply_adjustment_rgb_v1
+    layer = library.arachne_apply_adjustment_layer_v1
+    release = library.arachne_free_adjustment_v1
 
     class Options(Structure):
         _fields_ = [('encode',c_float*3),('decode',c_float*3),('opacity',c_float),('kind',c_uint8),
                     ('gray',c_bool),('blend',c_uint8)]
 
+    source = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
     target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    floats,indices = POINTER(c_float),POINTER(c_ssize_t)
-    solve.argtypes = [target,c_size_t,indices,floats,c_size_t,POINTER(Options),c_uint8,
-                      POINTER(c_double),POINTER(floats)]
-    solve.restype = None
+    prepare.argtypes,prepare.restype = [c_char_p,c_size_t,POINTER(c_bool)],c_void_p
+    point.argtypes,point.restype = [c_void_p,source,target,c_size_t],None
+    layer.argtypes,layer.restype = [c_void_p,target,c_size_t,POINTER(Options),_document_mask_reader()],c_bool
+    release.argtypes,release.restype = [c_void_p],None
 
-    def prepare(operation,values,curves,kind,encode,decode,gray,blend,opacity):
-        parameters = (c_double*len(values))(*values)
-        options = Options((c_float*3)(*encode),(c_float*3)(*decode),opacity,kind,gray,BLEND_MODE_CODES[blend])
+    @contextmanager
+    def program(params):
+        payload = dumps(params,separators=(',',':')).encode()
+        neutral = c_bool()
+        handle = prepare(payload,len(payload),byref(neutral))
+        if handle is None:
+            raise ValueError('绘制调色层参数无效')
+        try:
+            yield handle,neutral.value
+        finally:
+            release(handle)
 
-        def apply(result,ids=None,weights=None):
-            if result.dtype!=np.float32 or not result.flags.carray or result.shape[1:]!=(4,):
-                return False
-            if ids is not None:
-                if weights.dtype!=np.float32:
-                    return False
-                weights = np.require(weights,requirements=('C','A'))
-                ids = np.require(ids,np.intp,('C','A'))
-            luts = None if curves is None else (floats*4)(
-                *(table.ctypes.data_as(floats) if table is not None else None for table in curves))
-            solve(result,len(result),ids.ctypes.data_as(indices) if ids is not None else None,
-                  weights.ctypes.data_as(floats) if weights is not None else None,0 if ids is None else len(ids),
-                  byref(options),operation,parameters,luts)
-            return True
+    def adjust_rgb(pixels,params):
+        if pixels.ndim!=2 or pixels.shape[1]!=3:
+            raise ValueError('调色需要 RGB 缓冲区')
+        pixels = np.require(pixels,np.float32,('C','A'))
+        result = np.empty_like(pixels)
+        with program(params) as (handle,_):
+            point(handle,pixels,result,len(pixels))
+        return result
 
-        return apply
+    def adjust_layer(pixels,params,mode,space,opacity,prepare_mask):
+        if pixels.ndim!=2 or pixels.shape[1]!=4:
+            raise ValueError('绘制调色层需要 RGBA 缓冲区')
+        with program(params) as (handle,neutral):
+            if neutral and mode=='normal':
+                return
+            if params['type']=='exposure':
+                space = 'linear'
+            kind,*encode = transfer_parameters(space,True)
+            _,*decode = transfer_parameters(space,False)
+            options = Options((c_float*3)(*encode),(c_float*3)(*decode),opacity,
+                              kind,space in GRAY_SPACES,BLEND_MODE_CODES[mode])
+            mask = prepare_mask() if prepare_mask is not None else None
+            _run_with_document_mask(layer,(handle,pixels,len(pixels),byref(options)),mask)
 
-    return prepare
+    return adjust_rgb,adjust_layer
 
 
 @lru_cache(maxsize=1)
@@ -4933,8 +4935,8 @@ def require_native_paint():
         sparse_flood_kernel, bucket_coverage_kernel,
         selection_morphology_kernel, guided_selection_kernel, edge_color_kernel,
         gaussian_box_kernel, gaussian_blur_kernel, spatial_filter_kernel, composite_tile_kernel, composite_tone_tile_kernel,
-        blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
-        transfer_rgb_kernel, adjustment_layer_kernel, material_atlas_kernel, material_mesh_kernel, material_stack_kernel, material_layer_mix_kernel, material_group_workspace_kernel,
+        blend_rgb_kernel, adjustment_kernels, curve_lut_kernel,
+        transfer_rgb_kernel, material_atlas_kernel, material_mesh_kernel, material_stack_kernel, material_layer_mix_kernel, material_group_workspace_kernel,
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,

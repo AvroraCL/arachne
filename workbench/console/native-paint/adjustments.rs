@@ -1,8 +1,13 @@
 //! Pointwise adjustments for the drawing workspace's authored RGB encoding.
 
 use crate::composite::{luminance, range, select_blend, set_luminance, NORMAL};
+use crate::mask::ReadDocumentMask;
 use crate::transfer::select_transfer;
+use std::ptr::null_mut;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
+
+mod program;
+use program::Program;
 
 type Rgb = [f32; 3];
 type Curve = [f32; 4096];
@@ -196,123 +201,112 @@ fn color_balance(rgb: Rgb, shifts: &[Rgb; 3], preserve: bool) -> Rgb {
     if preserve { set_luminance(color, light) } else { color }
 }
 
-/// Run a prepared adjustment on one batch of RGB pixels.
-/// # Safety
-/// Input and output each hold count initialized RGB triples and do not
-/// overlap. For the given operation, params has 2, 6, 28, 11, 0, 1, 0,
-/// 6, 3, 3, or 10 double values respectively. Curve mode also supplies
-/// four optional fixed-size lookup table pointers (null means identity).
-#[no_mangle]
-pub unsafe extern "C" fn arachne_adjust_rgb_v2(
-    input: *const Rgb, output: *mut Rgb, count: usize, operation: u8,
-    params: *const f64, curves: *const [*const Curve; 4],
-) {
-    let (input, output) = unsafe { (from_raw_parts(input, count), from_raw_parts_mut(output, count)) };
-    unsafe { run(Batch::Rgb(input, output), operation, params, curves) };
-}
-
-unsafe fn run(batch: Batch<'_>, operation: u8, params: *const f64, curves: *const [*const Curve; 4]) {
-    match operation {
-        0 => {
-            let [gain, offset] = unsafe { *params.cast::<[f64; 2]>() }.map(|p| p as f32);
-            batch.apply(|rgb| rgb.map(|c| (c - 0.5) * gain + 0.5 + offset));
-        }
-        1 => {
-            let hue = unsafe { *params.cast::<[f64; 6]>() }.map(|p| p as f32);
-            batch.apply(|rgb| hue_saturation(rgb, hue));
-        }
-        2 => {
-            let values = unsafe { from_raw_parts(params, 28) };
-            let relative = values[27] != 0.0;
-            let tones: Vec<_> = values[..27].chunks_exact(3).enumerate()
-                .filter(|(_, channels)| channels.iter().any(|&v| v != 0.0))
-                .map(|(index, c)| (index, [c[0] as f32, c[1] as f32, c[2] as f32])).collect();
-            batch.apply(|rgb| selective_color(rgb, &tones, relative));
-        }
-        3 => {
-            let values = unsafe { from_raw_parts(params, 11) };
-            let middle = values[9];
-            let reverse = values[10] != 0.0;
-            let widths = [middle, 1.0 - middle];
+fn run(batch: Batch<'_>, program: &Program) {
+    match *program {
+        Program::Brightness { gain, offset } => batch.apply(|rgb| rgb.map(|c| (c - 0.5) * gain + 0.5 + offset)),
+        Program::Hue(hue) => batch.apply(|rgb| hue_saturation(rgb, hue)),
+        Program::Selective { ref tones, relative } => batch.apply(|rgb| selective_color(rgb, tones, relative)),
+        Program::Gradient { colors, midpoint, reverse } => {
+            let widths = [midpoint, 1.0 - midpoint];
             let slope: [[f64; 3]; 2] = std::array::from_fn(|i| {
-                std::array::from_fn(|c| (values[(i + 1) * 3 + c] - values[i * 3 + c]) / widths[i])
+                std::array::from_fn(|c| (colors[i + 1][c] - colors[i][c]) / widths[i])
             });
             batch.apply(|rgb| {
                 let tone = luminance(rgb);
                 let tone = f64::from(if reverse { 1.0 - tone } else { tone }).clamp(0.0, 1.0);
-                let row = usize::from(tone >= middle);
-                let delta = tone - if row == 0 { 0.0 } else { middle };
-                std::array::from_fn(|c| (values[row * 3 + c] + delta * slope[row][c]) as f32)
+                let row = usize::from(tone >= midpoint);
+                let delta = tone - if row == 0 { 0.0 } else { midpoint };
+                std::array::from_fn(|c| (colors[row][c] + delta * slope[row][c]) as f32)
             });
         }
-        4 => batch.apply(|rgb| rgb.map(|c| 1.0 - c)),
-        5 => {
-            let levels = unsafe { *params } as f32;
-            batch.apply(|rgb| rgb.map(|c| (c * levels).round_ties_even() / levels));
-        }
-        6 => {
-            let [master, red, green, blue] = unsafe { (*curves).map(|lut| lut.as_ref()) };
+        Program::Invert => batch.apply(|rgb| rgb.map(|c| 1.0 - c)),
+        Program::Posterize(levels) => batch.apply(|rgb| rgb.map(|c| (c * levels).round_ties_even() / levels)),
+        Program::Curves(ref luts) => {
+            let [master, red, green, blue] = luts.each_ref().map(|lut| lut.as_deref());
             batch.apply(|rgb| {
                 let [r, g, b] = rgb.map(|value| curve(value, master));
                 [curve(r, red), curve(g, green), curve(b, blue)]
             });
         }
-        7 => {
-            let [low, span, out_low, out_span, exponent, channel] = unsafe { *params.cast::<[f64; 6]>() };
-            let [low, span, out_low, out_span, exponent] = [low, span, out_low, out_span, exponent].map(|x| x as f32);
+        Program::Levels { values: [low, span, out_low, out_span, exponent], channel } => {
             let adjust = |c: f32| out_low + gamma(((c - low) / span).clamp(0.0, 1.0), exponent) * out_span;
-            if channel == -1.0 {
-                batch.apply(|rgb| rgb.map(adjust));
-            } else {
-                let channel = channel as usize;
+            if let Some(channel) = channel {
                 batch.apply(|mut rgb| { rgb[channel] = adjust(rgb[channel]); rgb });
+            } else {
+                batch.apply(|rgb| rgb.map(adjust));
             }
         }
-        8 => {
-            let [gain, offset, exponent] = unsafe { *params.cast::<[f64; 3]>() }.map(|x| x as f32);
+        Program::Exposure([gain, offset, exponent]) => {
             batch.apply(|rgb| rgb.map(|c| gamma((c * gain + offset).max(0.0), exponent)));
         }
-        9 => {
-            let [r, g, b] = unsafe { *params.cast::<[f64; 3]>() }.map(|x| x as f32);
-            batch.apply(|[x, y, z]| [x * r + y * g + z * b; 3]);
-        }
-        10 => {
-            let p = unsafe { from_raw_parts(params, 10) };
-            let shifts = std::array::from_fn(|i| std::array::from_fn(|c| p[i * 3 + c] as f32));
-            batch.apply(|rgb| color_balance(rgb, &shifts, p[9] != 0.0));
-        }
-        _ => unreachable!(),
+        Program::BlackWhite([r, g, b]) => batch.apply(|[x, y, z]| [x * r + y * g + z * b; 3]),
+        Program::Balance { shifts, preserve } => batch.apply(|rgb| color_balance(rgb, &shifts, preserve)),
     }
 }
 
-/// Apply one pointwise adjustment directly to its existing premultiplied layer.
+pub struct PreparedAdjustment(Program);
+
 /// # Safety
-/// Target contains count writable pixels, disjoint from the inputs.
-/// Null ids means the whole target. Otherwise ids and weights hold selected
-/// entries and each index is distinct and within the target. The adjustment
-/// parameters follow the same convention as arachne_adjust_rgb_v2.
+/// Input is readable JSON for a point adjustment and neutral is writable.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_adjust_layer_v1(
-    target: *mut [f32; 4], count: usize, ids: *const isize, weights: *const f32, selected: usize,
-    options: *const LayerOptions, operation: u8, params: *const f64, curves: *const [*const Curve; 4],
-) {
-    let target = unsafe { from_raw_parts_mut(target, count) };
-    let mask = if ids.is_null() {
-        None
-    } else {
-        Some(unsafe { (from_raw_parts(ids, selected), from_raw_parts(weights, selected)) })
+pub unsafe extern "C" fn arachne_prepare_adjustment_v1(
+    input: *const u8, length: usize, neutral: &mut bool,
+) -> *mut PreparedAdjustment {
+    let Some((program, identity)) = Program::compile(unsafe { from_raw_parts(input, length) }) else {
+        return null_mut();
     };
-    unsafe { run(Batch::Layer { target, mask, options: &*options }, operation, params, curves) };
+    *neutral = identity;
+    Box::into_raw(Box::new(PreparedAdjustment(program)))
 }
 
 /// # Safety
-/// Same buffers as V2. Only modes 0 through 6 are requested by V1 callers.
+/// Program is live and RGB inputs and outputs have count disjoint entries.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_adjust_rgb_v1(
-    input: *const Rgb, output: *mut Rgb, count: usize, operation: u8,
-    params: *const f64, curves: *const [*const Curve; 4],
+pub unsafe extern "C" fn arachne_apply_adjustment_rgb_v1(
+    program: &PreparedAdjustment, input: *const Rgb, output: *mut Rgb, count: usize,
 ) {
-    unsafe { arachne_adjust_rgb_v2(input, output, count, operation, params, curves) };
+    let (input, output) = unsafe { (from_raw_parts(input, count), from_raw_parts_mut(output, count)) };
+    run(Batch::Rgb(input, output), &program.0);
+}
+
+/// # Safety
+/// Target has count writable RGBA pixels and options holds valid color
+/// and blend codes. A successful callback provides as many readable
+/// mask weights as supplied IDs, live until the next call.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_apply_adjustment_layer_v1(
+    program: &PreparedAdjustment, target: *mut [f32; 4], count: usize,
+    options: &LayerOptions, read_mask: Option<ReadDocumentMask>,
+) -> bool {
+    let target = unsafe { from_raw_parts_mut(target, count) };
+    let Some(read_mask) = read_mask else {
+        run(Batch::Layer { target, mask: None, options }, &program.0);
+        return true;
+    };
+    let tile_size = 131072;
+    let mut ids = Vec::with_capacity(count.min(tile_size));
+    for start in (0..count).step_by(tile_size) {
+        let end = (start + tile_size).min(count);
+        ids.clear();
+        ids.extend((start..end).filter(|&id| target[id][3] > 0.0).map(|id| id as isize));
+        if ids.is_empty() {
+            continue;
+        }
+        let mut values = std::ptr::null();
+        if !unsafe { read_mask(ids.as_ptr(), ids.len(), &mut values) } {
+            return false;
+        }
+        let weights = unsafe { from_raw_parts(values, ids.len()) };
+        run(Batch::Layer { target, mask: Some((&ids, weights)), options }, &program.0);
+    }
+    true
+}
+
+/// # Safety
+/// Program was returned by arachne_prepare_adjustment_v1 and is still live.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_free_adjustment_v1(program: *mut PreparedAdjustment) {
+    drop(unsafe { Box::from_raw(program) });
 }
 
 /// Build the monotone cubic table for an authored master or channel curve.
@@ -325,7 +319,11 @@ pub unsafe extern "C" fn arachne_curve_lut_v1(
     points: *const [f64; 2], count: usize, output: *mut Curve,
 ) {
     let points = unsafe { from_raw_parts(points, count) };
-    let output = unsafe { &mut *output };
+    make_curve(points, unsafe { &mut *output });
+}
+
+fn make_curve(points: &[[f64; 2]], output: &mut Curve) {
+    let count = points.len();
     let spans: Vec<_> = points.windows(2).map(|part| part[1][0] - part[0][0]).collect();
     let slopes: Vec<_> = points.windows(2).zip(&spans).map(|(part, h)| (part[1][1] - part[0][1]) / h).collect();
     let mut tangents = vec![0.0; count];

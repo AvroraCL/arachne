@@ -4,6 +4,9 @@ use crate::pixel_index::{lower_bound, lower_bound_by};
 use std::ffi::c_void;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
+// The caller borrows one contiguous coverage batch until the next request.
+pub(crate) type ReadDocumentMask = unsafe extern "C" fn(*const isize, usize, &mut *const f32) -> bool;
+
 pub(crate) struct Mask<'a> {
     pub(crate) ids: &'a [i32],
     pub(crate) alpha: &'a [f32],

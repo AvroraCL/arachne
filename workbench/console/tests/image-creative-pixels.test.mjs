@@ -798,14 +798,14 @@ test('native point adjustments match stored color ranges, ramps and next-to-boun
   }
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 import json,sys
-from unittest.mock import patch
 import numpy as np
-from image_adjustments import adjust_rgb, adjustment_operation
-from paint_kernel import point_adjustment_kernel
-if point_adjustment_kernel() is None:
+from tests.adjustment_reference import adjust_rgb
+from paint_kernel import adjustment_kernels
+if adjustment_kernels() is None:
     print('unbuilt')
     raise SystemExit(0)
 
+native,_=adjustment_kernels()
 rng=np.random.default_rng(333)
 pixels=rng.random((131072,3),dtype=np.float32)
 edges=np.linspace(0,1,4096,dtype=np.float32)
@@ -814,10 +814,8 @@ pixels[4096:8192]=np.column_stack((edges,np.nextafter(edges,1),np.nextafter(edge
 pixels[8192:8199]=[[0,0,0],[1,1,1],[.5,.5,.5],[1,0,0],[0,1,0],[0,0,1],[.25,.5,.75]]
 for params in json.load(sys.stdin):
     expected=adjust_rgb(pixels,params)
-    native=adjustment_operation(params)
-    with patch('image_adjustments.adjust_rgb',side_effect=AssertionError('fell back to NumPy')):
-        np.testing.assert_array_equal(native(pixels),expected,err_msg=repr(params))
-        np.testing.assert_array_equal(native(pixels[8191:7000:-3]),expected[8191:7000:-3])
+    np.testing.assert_array_equal(native(pixels,params),expected,err_msg=repr(params))
+    np.testing.assert_array_equal(native(pixels[8191:7000:-3],params),expected[8191:7000:-3])
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8',input:JSON.stringify(cases)});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare point adjustments');
@@ -845,15 +843,16 @@ test('native levels, exposure, balance and curve tables preserve color adjustmen
     cases.push(balance);
   }
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
 import json,sys
 import numpy as np
-from image_adjustments import adjust_rgb, adjustment_operation, curve_lut, reference_curve_lut
-from paint_kernel import curve_lut_kernel
+from tests.adjustment_reference import adjust_rgb, reference_curve_lut
+from paint_kernel import adjustment_kernels, curve_lut_kernel
 
-if curve_lut_kernel() is None:
+if curve_lut_kernel() is None or adjustment_kernels() is None:
     print('unbuilt')
     raise SystemExit(0)
+native,_=adjustment_kernels()
+curve_lut=curve_lut_kernel()
 rng=np.random.default_rng(365)
 pixels=rng.random((131072,3),dtype=np.float32)
 pixels[:4096]=np.linspace(0,1,4096,dtype=np.float32)[:,None]
@@ -873,12 +872,10 @@ for params in json.load(sys.stdin):
         # The compositor supplies packed RGB. Strided views in the BLAS
         # reference can select a different accumulation order for black/white.
         expected=adjust_rgb(np.ascontiguousarray(sample),params)
-        native=adjustment_operation(params)
-        with patch('image_adjustments.adjust_rgb',side_effect=AssertionError('fell back to NumPy')):
-            try:
-                compare(native(sample),expected)
-            except AssertionError as err:
-                raise AssertionError(params) from err
+        try:
+            compare(native(sample,params),expected)
+        except AssertionError as err:
+            raise AssertionError(params) from err
 
 for i in range(48):
     interior=sorted(rng.choice(np.arange(1,255),size=i%15,replace=False))
@@ -910,9 +907,12 @@ from unittest.mock import patch
 import json,sys
 import numpy as np
 from image_documents import apply_adjustment, ImageSurface
-from paint_kernel import adjustment_layer_kernel
+from image_adjustments import blend_rgb
+from image_color_spaces import decode,encode
+from paint_kernel import adjustment_kernels
+from tests.adjustment_reference import neutral_adjustment
 
-if adjustment_layer_kernel() is None:
+if adjustment_kernels() is None:
     print('unbuilt')
     raise SystemExit(0)
 
@@ -928,22 +928,59 @@ weights=rng.random(len(pixels),dtype=np.float32)
 weights[::4]=0
 weights[::11]=1
 specs=json.load(sys.stdin)
+point,_=adjustment_kernels()
+def reference(pixels,params,mode,space,weights=None):
+    if mode=='normal' and neutral_adjustment(params):
+        return pixels.copy()
+    out=pixels.copy()
+    ids=np.flatnonzero((pixels[:,3]>0) if weights is None else (pixels[:,3]>0)&(weights>0))
+    back=pixels[ids]
+    a=back[:,3:]
+    rgb=back[:,:3]/a
+    encoded=space!='linear' and params['type']!='exposure'
+    adjusted=point(encode(rgb,space) if encoded else rgb,params)
+    if encoded:
+        adjusted=decode(adjusted,space)
+    mixed=blend_rgb(rgb,adjusted,mode)*a
+    opacity=.73 if weights is None else .73*weights[ids,None]
+    out[ids,:3]=back[:,:3]+(mixed-back[:,:3])*opacity
+    return out
+
 for space in ('srgb','display-p3','gray-g22','linear','gray-linear','rec2020','prophoto-rgb','eci-rgb-v2'):
     for i,params in enumerate(specs):
         for masked in (False,True):
             mode=('normal','color','overlay','screen','softLight','luminosity')[i%6]
             layer=dict(adjustment=params,opacity=.73,blend=mode,maskEnabled=masked)
-            expected,actual=pixels.copy(),pixels.copy()
+            expected=reference(pixels,params,mode,space,weights if masked else None)
+            actual=pixels.copy()
             with patch('image_documents.image_mask',return_value=lambda ids:weights[ids]):
-                with patch('image_documents.layer_adjustment_operation',return_value=None):
-                    apply_adjustment(expected,layer,surface,space)
-                with patch('image_documents.adjustment_operation',side_effect=AssertionError('ran split compositor')):
-                    apply_adjustment(actual,layer,surface,space)
+                apply_adjustment(actual,layer,surface,space)
             np.testing.assert_array_equal(actual,expected,err_msg=(space,params['type'],masked))
             np.testing.assert_array_equal(actual[:,3],pixels[:,3])
             np.testing.assert_array_equal(actual[pixels[:,3]==0],pixels[pixels[:,3]==0])
             if masked:
                 np.testing.assert_array_equal(actual[weights==0],pixels[weights==0])
+
+params=next(p for p in specs if p['type']=='curves')
+layer=dict(adjustment=params,opacity=.73,blend='normal',maskEnabled=True)
+long=np.tile(pixels,(16,1))
+mask=np.tile(weights,16)
+visited=[]
+def sample(ids):
+    visited.append((int(ids[0]),int(ids[-1])))
+    return mask[ids]
+expected=reference(long,params,'normal','display-p3',mask)
+with patch('image_documents.image_mask',return_value=sample):
+    apply_adjustment(long,layer,surface,'display-p3')
+np.testing.assert_array_equal(long,expected)
+assert len(visited)==2 and visited[0][1]<131072<=visited[1][0],visited
+
+identity=dict(type='brightnessContrast',brightness=0,contrast=0)
+layer=dict(adjustment=identity,opacity=.73,blend='normal',maskEnabled=True)
+actual=pixels.copy()
+with patch('image_documents.image_mask',side_effect=AssertionError('sampled an identity layer')):
+    apply_adjustment(actual,layer,surface,'srgb')
+np.testing.assert_array_equal(actual,pixels)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8',input:JSON.stringify(specs)});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare fused adjustment layers');

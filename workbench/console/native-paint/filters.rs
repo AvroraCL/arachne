@@ -1,6 +1,7 @@
 //! Extended box passes shared by Gaussian adjustments and feathered masks.
 
 use crate::composite::{select_blend, straight, NORMAL};
+use crate::mask::ReadDocumentMask;
 use crate::transfer::select_transfer;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -285,8 +286,6 @@ pub unsafe extern "C" fn arachne_plan_spatial_filter_v1(
     true
 }
 
-type ReadFilterMask = unsafe extern "C" fn(*const isize, usize, &mut *const f32) -> bool;
-
 /// Copy, blur and composite the region onto the original drawing.
 /// # Safety
 /// Region was obtained for this canvas, canvas rows are width RGBA pixels
@@ -296,7 +295,7 @@ type ReadFilterMask = unsafe extern "C" fn(*const isize, usize, &mut *const f32)
 #[no_mangle]
 pub unsafe extern "C" fn arachne_apply_spatial_filter_v1(
     canvas: *mut [f32; 4], width: usize, scratch: *mut [f32; 4],
-    region: &SpatialRegion, options: &SpatialOptions, read_mask: Option<ReadFilterMask>,
+    region: &SpatialRegion, options: &SpatialOptions, read_mask: Option<ReadDocumentMask>,
 ) -> bool {
     let SpatialRegion { top, left, width: crop_width, height, half, edge } = *region;
     let canvas = unsafe { from_raw_parts_mut(canvas.add(top * width), height * width) };

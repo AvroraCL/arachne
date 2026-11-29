@@ -15,8 +15,8 @@ from itertools import groupby
 import numpy as np
 from PIL import Image, PngImagePlugin
 from paint_surface import Surface, iter_strokes
-from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_operation, neutral_adjustment
-from paint_kernel import (affine_sampling_kernel, bicubic_resize_kernel,
+from image_adjustments import blend_rgb
+from paint_kernel import (adjustment_kernels, affine_sampling_kernel, bicubic_resize_kernel,
                           composite_document_buffer_kernel, composite_tile_kernel, composite_tone_tile_kernel,
                           document_encoding_kernel, document_raster_kernel, document_stack_kernels, edge_color_kernel,
                           document_png_kernels, guided_selection_kernel, image_gradient_kernel, image_warp_tiles_kernel,
@@ -438,41 +438,16 @@ def shape_tiles(surface, layer, color):
 
 
 def apply_adjustment(result, layer, surface, space, clipped=False):
-    params, mode = layer['adjustment'], layer['blend']
+    params = layer['adjustment']
     if params['type'] in ('gaussianBlur', 'unsharpMask'):
         apply_spatial_filter(result, layer, surface, space, clipped)
         return
-    if mode == 'normal' and neutral_adjustment(params):
-        return
-    adjust = None
-    native = layer_adjustment_operation(params,mode,space,layer['opacity'])
-    encoded = space != 'linear' and params['type'] != 'exposure'
-    mask = image_mask(layer, surface) if layer['maskEnabled'] else None
-    for start in range(0, len(result), 131072):
-        tile = result[start:start+131072]
-        if native is not None and mask is None and native(tile):
-            continue
-        ids = np.flatnonzero(tile[:, 3] > 0) + start
-        opacity = layer['opacity']
-        if mask is not None:
-            coverage = mask(ids)
-            if native is not None and native(result,ids,coverage):
-                continue
-            affected = coverage>0
-            ids = ids[affected]
-            opacity = opacity * coverage[affected,None]
-        if not len(ids):
-            continue
-        back = result[ids]
-        alpha = back[:, 3:]
-        base = back[:, :3] / alpha
-        if adjust is None:
-            adjust = adjustment_operation(params)
-        adjusted = adjust(encode(base,space) if encoded else base)
-        if encoded:
-            adjusted = decode(adjusted,space)
-        mixed = blend_rgb(base, adjusted, mode) * alpha
-        result[ids, :3] = back[:, :3] + (mixed - back[:, :3]) * opacity
+    native = adjustment_kernels()
+    if native is None:
+        raise RuntimeError('绘制调色层需要新版 Rust 内核，请重新构建工作台')
+    _,apply = native
+    prepare_mask = lambda: image_mask(layer,surface)
+    apply(result,params,layer['blend'],space,layer['opacity'],prepare_mask if layer['maskEnabled'] else None)
 
 
 def apply_spatial_filter(result, layer, surface, space, clipped):
