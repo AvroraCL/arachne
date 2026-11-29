@@ -13,7 +13,7 @@ import numpy as np
 from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, byte_mask_blur_kernel, paint_face_components_kernel,
                           paint_face_pick_kernel, paint_region_kernel, paint_selection_sampling_kernel,
                           paint_transform_writeback_kernel, pixel_lower_bounds_kernel, pixel_union_kernel, projector_sample_kernels,
-                          projector_visibility_kernel, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
+                          projector_visibility_kernel, read_registration_cache, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
                           spatial_stamp_falloff_kernels, spatial_stamp_index_kernel, uv_brush_samples_kernel,
                           uv_selection_coverage_kernels, uv_selection_raster_kernel)
 from PIL import Image, ImageFilter
@@ -143,15 +143,16 @@ def sample_brush_tip(pixels, x, y):
 
 @lru_cache(maxsize=2)
 def registered_surface(bundle, faces_path, binding):
-    with np.load(Path(bundle)/'surfaces.npz') as archive:
-        positions = archive['positions'].astype(np.float32)
-        valid = archive['uv_valid']
-        normals = archive['polygon_normals'][valid].astype(np.float32)
-        objects = archive['object_ids'][valid]
-        polygons = archive['polygon_ids'][valid]
-    with np.load(faces_path) as faces:
-        centers = faces['centers']
-        protected = faces['projection_excluded'].astype(bool)
+    archive = read_registration_cache(Path(bundle)/'surfaces.npz',
+                                      'positions','uv_valid','polygon_normals','object_ids','polygon_ids')
+    positions = archive.pop('positions').astype(np.float32)
+    valid = archive['uv_valid']
+    normals = archive['polygon_normals'][valid].astype(np.float32)
+    objects = archive['object_ids'][valid]
+    polygons = archive['polygon_ids'][valid]
+    faces = read_registration_cache(faces_path,'centers','projection_excluded')
+    centers = faces['centers']
+    protected = faces['projection_excluded'].astype(bool)
     if valid.sum() != len(centers) or not np.allclose(positions[valid].mean(axis=1), centers, atol=2e-5):
         raise ValueError('三维表面与原 UV 登记的三角形不一致')
     return positions, valid, normals, objects, polygons, protected
@@ -159,9 +160,9 @@ def registered_surface(bundle, faces_path, binding):
 
 @lru_cache(maxsize=4)
 def face_components(edges_path, count, island):
-    with np.load(edges_path) as archive:
-        edges = archive['faces']
-        seams = archive['seam'] if island else None
+    fields = ('faces','seam') if island else ('faces',)
+    archive = read_registration_cache(edges_path,*fields)
+    edges, seams = archive['faces'], archive.get('seam')
     native = paint_face_components_kernel()
     if native is not None:
         labels = native(edges,seams,count)

@@ -308,3 +308,78 @@ print('native')
   if(result==='unbuilt')t.skip('build the native paint kernel for cache encoding checks');
   else assert.equal(result,'native');
 });
+
+test('Rust reads legacy and native caches with exact sampled UVs and rejects damaged payloads',t=>{
+  const result=execFileSync(pythonExecutable(),['-B','-c',`
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+import numpy as np
+from paint_kernel import registration_cache_reader,registration_cache_writer
+
+read,write=registration_cache_reader(),registration_cache_writer()
+if read is None or write is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+def encoded(array,version):
+    binary=BytesIO()
+    np.lib.format.write_array(binary,array,version=version,allow_pickle=False)
+    return binary.getvalue()
+
+with TemporaryDirectory() as temporary:
+    root=Path(temporary)
+    xyz=np.arange(315,dtype=np.float32).reshape(9,35,1)/7
+    data={
+        'xyz':np.concatenate((xyz,xyz*-1,xyz*2),axis=2),
+        'column_major':np.asfortranarray(np.concatenate((xyz,xyz+5),axis=2).astype('>f4')),
+        'owner':np.arange(315,dtype=np.int32).reshape(9,35)-11,
+        'protected':(xyz[:,:,0]%7 < 1),
+        'empty':np.zeros((0,35,3),dtype=np.float32),
+    }
+    legacy,native=root/'原 UV 旧版.npz',root/'原 UV 新版.npz'
+    np.savez_compressed(legacy,**data)
+    write(native,**data)
+    for path in (legacy,native):
+        for step in (1,2,3,4,16,100):
+            actual=read(path,*data,step=step)
+            for name,array in data.items():
+                expected=array[step//2::step,step//2::step]
+                pixels=actual[name]
+                assert pixels.shape==expected.shape and pixels.dtype==expected.dtype
+                assert pixels.tobytes()==expected.tobytes()
+            assert list(read(path,'owner'))==['owner']
+
+    versioned=root/'版本.npz'
+    with ZipFile(versioned,'w') as package:
+        package.writestr('v2.npy',encoded(np.array(True),(2,0)))
+        package.writestr('v3.npy',encoded(np.array(-5,dtype='>i2'),(3,0)))
+        package.writestr('damaged.npy',encoded(data['xyz'],(1,0))[:-1])
+    scalar=read(versioned,'v2','v3')
+    assert scalar['v2'].shape==() and scalar['v2'].item() is True
+    assert scalar['v3'].shape==() and scalar['v3'].dtype.str=='>i2' and scalar['v3'].item()==-5
+    for path,key,options in ((versioned,'damaged',{}),(versioned,'absent',{}),(legacy,'owner',dict(atlas=True))):
+        try:
+            read(path,key,**options)
+        except ValueError as error:
+            assert '无法读取模型缓存' in str(error)
+        else:
+            raise AssertionError('invalid archive or array was accepted')
+
+    crc=root/'checksum.npz'
+    payload=bytes(range(31,62))
+    with ZipFile(crc,'w') as package:
+        package.writestr('owner.npy',encoded(np.frombuffer(payload,dtype=np.uint8),(1,0)))
+    crc.write_bytes(crc.read_bytes().replace(payload,payload[::-1],1))
+    try:
+        read(crc,'owner')
+    except ValueError as error:
+        assert 'checksum' in str(error).lower()
+    else:
+        raise AssertionError('corruption with unchanged payload length was accepted')
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+  if(result==='unbuilt')t.skip('build the native paint kernel for cache decoding checks');
+  else assert.equal(result,'native');
+});

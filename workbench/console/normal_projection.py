@@ -5,7 +5,7 @@ import numpy as np
 
 from model_glb import Model, normalize
 from model_surface import world_triangle_frames, xyz
-from paint_kernel import normal_atlas_kernel, write_mesh_png
+from paint_kernel import normal_atlas_kernel, read_registration_cache, write_mesh_png
 
 
 class HighSurface:
@@ -83,11 +83,14 @@ def authored_frames(model_file, steps, objects, polygons):
 
 def normal_map(surface, source, high_file, front, rear, out, steps=()):
     high = HighSurface(Model(high_file))
-    with np.load(Path(source['bundle'])/'surfaces.npz') as cache:
-        valid = cache['uv_valid'].astype(bool)
-        shading,uv = cache['shading_normals'][valid],cache['uv'][valid]
-        frames = (authored_frames(source['reviewSource'],steps,cache['object_ids'][valid],cache['polygon_ids'][valid])
-                  if source.get('format')=='glb' else None)
+    glb = source.get('format')=='glb'
+    identity = ('object_ids','polygon_ids') if glb else ()
+    cache = read_registration_cache(Path(source['bundle'])/'surfaces.npz','uv_valid','shading_normals','uv',*identity)
+    valid = cache['uv_valid'].astype(bool)
+    shading,uv = cache['shading_normals'][valid],cache['uv'][valid]
+    frames = (authored_frames(source['reviewSource'],steps,cache['object_ids'][valid],cache['polygon_ids'][valid])
+              if glb else None)
+    del cache
     pixels, hits = high.bake(surface, shading, uv, frames, front, rear)
     if not hits:
         raise ValueError('没有命中高模，请检查两个模型的坐标与投射距离')

@@ -1,11 +1,11 @@
 //! NPZ caches for a registered model's surface, original UVs, and guides.
 
-use std::ffi::{c_char, CStr};
+use std::ffi::{c_char, CStr, CString};
 use std::fmt::Write as _;
 use std::fs::File;
-use std::io::{self, BufWriter, Error, ErrorKind, Write};
+use std::io::{self, BufReader, BufWriter, Error, ErrorKind, Read, Write};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
-use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
+use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
 #[repr(C)]
 pub struct Array {
@@ -78,6 +78,14 @@ pub unsafe extern "C" fn arachne_write_registration_npz_v1(
         zip.finish()?.flush()?;
         Ok::<(), Box<dyn std::error::Error>>(())
     })();
+    write_error(result, error, capacity)
+}
+
+fn write_error(
+    result: Result<(), Box<dyn std::error::Error>>,
+    error: *mut u8,
+    capacity: usize,
+) -> usize {
     match result {
         Ok(()) => 0,
         Err(failure) => {
@@ -87,4 +95,241 @@ pub unsafe extern "C" fn arachne_write_registration_npz_v1(
             size
         }
     }
+}
+
+struct ArrayHeader {
+    dtype: CString,
+    dimensions: Vec<usize>,
+    fortran_order: bool,
+    item_size: usize,
+}
+
+fn invalid(message: &str) -> Error {
+    Error::new(ErrorKind::InvalidData, message.to_owned())
+}
+
+fn unquote(value: &str) -> Option<&str> {
+    let quote = value.chars().next()?;
+    if quote == '\'' || quote == '"' {
+        value.strip_prefix(quote)?.strip_suffix(quote)
+    } else {
+        None
+    }
+}
+
+impl ArrayHeader {
+    fn read(source: &mut impl Read) -> io::Result<(Self, usize)> {
+        let mut prefix = [0_u8; 8];
+        source.read_exact(&mut prefix)?;
+        let (length, length_size) = match &prefix {
+            b"\x93NUMPY\x01\x00" => {
+                let mut length = [0_u8; 2];
+                source.read_exact(&mut length)?;
+                (usize::from(u16::from_le_bytes(length)), 2)
+            }
+            b"\x93NUMPY\x02\x00" | b"\x93NUMPY\x03\x00" => {
+                let mut length = [0_u8; 4];
+                source.read_exact(&mut length)?;
+                (u32::from_le_bytes(length) as usize, 4)
+            }
+            _ => return Err(invalid("NPY magic or version is invalid")),
+        };
+        // Model caches contain primitive numeric arrays. NumPy also uses a
+        // 10,000-byte limit for headers read without enabling pickle.
+        if length > 10000 {
+            return Err(invalid("NPY header is too long"));
+        }
+        let mut raw = vec![0_u8; length];
+        source.read_exact(&mut raw)?;
+        let header = std::str::from_utf8(&raw).map_err(|_| invalid("NPY header is not UTF-8"))?;
+        Ok((Self::parse(header)?, prefix.len() + length_size + length))
+    }
+
+    fn parse(header: &str) -> io::Result<Self> {
+        let malformed = || invalid("invalid numeric NPY header");
+        let mut fields = header.trim().strip_prefix('{').and_then(|s| s.strip_suffix('}'))
+            .ok_or_else(malformed)?.trim();
+        let (mut dtype, mut dims, mut order) = (None, None, None);
+        for _ in 0..3 {
+            let (key, rest) = fields.split_once(':').ok_or_else(malformed)?;
+            let rest = rest.trim_start();
+            let (value, next) = if rest.starts_with('(') {
+                let (shape, tail) = rest.split_once(')').ok_or_else(malformed)?;
+                (shape, tail.trim_start().strip_prefix(',').unwrap_or(tail))
+            } else {
+                rest.split_once(',').unwrap_or((rest, ""))
+            };
+            let value = value.trim();
+            match unquote(key.trim()) {
+                Some("descr") if dtype.is_none() => {
+                    dtype = Some(unquote(value).ok_or_else(malformed)?);
+                }
+                Some("fortran_order") if order.is_none() => {
+                    order = Some(match value {
+                        "True" => true,
+                        "False" => false,
+                        _ => return Err(malformed()),
+                    });
+                }
+                Some("shape") if dims.is_none() => {
+                    let shape = value.strip_prefix('(').ok_or_else(malformed)?.trim();
+                    dims = Some(if shape.is_empty() {
+                        vec![]
+                    } else {
+                        shape.trim_end_matches(',').split(',').map(|axis| {
+                            axis.trim().parse::<usize>().map_err(|_| malformed())
+                        }).collect::<io::Result<Vec<_>>>()?
+                    });
+                }
+                _ => return Err(malformed()),
+            }
+            fields = next.trim();
+        }
+        if !fields.is_empty() {
+            return Err(malformed());
+        }
+        let dtype = dtype.ok_or_else(malformed)?;
+        let [endian, kind, size @ ..] = dtype.as_bytes() else {
+            return Err(malformed());
+        };
+        let item_size = std::str::from_utf8(size).ok().and_then(|s| s.parse::<usize>().ok())
+            .ok_or_else(malformed)?;
+        let numeric = match kind {
+            b'b' => item_size == 1,
+            b'i' | b'u' => matches!(item_size, 1 | 2 | 4 | 8),
+            b'f' => matches!(item_size, 2 | 4 | 8 | 16),
+            b'c' => matches!(item_size, 8 | 16 | 32),
+            _ => false,
+        };
+        if !numeric || !matches!(*endian, b'<' | b'>' | b'=' | b'|') {
+            return Err(invalid("model cache dtype is not a primitive numeric type"));
+        }
+        Ok(Self {
+            dtype: CString::new(dtype).map_err(|_| malformed())?,
+            dimensions: dims.ok_or_else(malformed)?,
+            fortran_order: order.ok_or_else(malformed)?,
+            item_size,
+        })
+    }
+}
+
+fn byte_count(shape: &[usize], item_size: usize) -> io::Result<usize> {
+    shape.iter().try_fold(item_size, |bytes, n| bytes.checked_mul(*n))
+        .filter(|&bytes| bytes <= isize::MAX as usize)
+        .ok_or_else(|| invalid("NPY dimensions overflow the buffer"))
+}
+
+fn sampled_length(size: usize, step: usize) -> usize {
+    size.saturating_sub(step / 2).div_ceil(step)
+}
+
+fn read_grid(
+    source: &mut impl Read,
+    out: &mut [u8],
+    header: &ArrayHeader,
+    step: usize,
+) -> io::Result<()> {
+    let [height, width, ..] = header.dimensions[..] else {
+        return Err(invalid("atlas must have two spatial axes"));
+    };
+    let channels = header.dimensions.get(2).copied().unwrap_or(1);
+    // C layout stores complete texels along rows. Fortran layout stores
+    // columns for each separate channel, so sample in the same storage order.
+    let (planes, lines, texels, stride) = if header.fortran_order {
+        (channels, width, height, header.item_size)
+    } else {
+        (1, height, width, channels * header.item_size)
+    };
+    if stride == 0 || texels == 0 {
+        return Ok(());
+    }
+    let mut line = vec![0; texels * stride];
+    let start = step / 2;
+    let mut filtered = out.chunks_exact_mut(stride);
+    for _ in 0..planes {
+        for y in 0..lines {
+            source.read_exact(&mut line)?;
+            if y % step == start {
+                for texel in line.chunks_exact(stride).skip(start).step_by(step) {
+                    filtered.next().unwrap().copy_from_slice(texel);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+type Allocate = extern "C" fn(usize, *const c_char, *const usize, usize, bool, usize) -> *mut u8;
+
+/// Read only the requested numeric members, optionally sampling a UV grid
+/// while the archive streams through a single row buffer.
+///
+/// # Safety
+/// The path and member strings are null-terminated, and names has count entries.
+/// The callback borrows the metadata and returns a disjoint initialized buffer
+/// of the supplied length, kept alive by the caller until this call returns.
+/// The error buffer remains writable for capacity bytes.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_read_registration_npz_v1(
+    path: *const c_char,
+    names: *const *const c_char,
+    count: usize,
+    step: usize,
+    atlas: bool,
+    allocate: Allocate,
+    error: *mut u8,
+    capacity: usize,
+) -> usize {
+    let result = (|| {
+        let path = unsafe { CStr::from_ptr(path) }.to_str()?;
+        let names = unsafe { from_raw_parts(names, count) };
+        // These atlas members can span hundreds of MiB. Keep the decoder
+        // supplied with compressed data across successive ZIP reads.
+        let mut archive = ZipArchive::new(BufReader::with_capacity(256 * 1024, File::open(path)?))?;
+        if step == 0 {
+            return Err(invalid("atlas sampling step must be positive").into());
+        }
+        for (index, &name) in names.iter().enumerate() {
+            let name = unsafe { CStr::from_ptr(name) }.to_str()?;
+            let mut member = archive.by_name(&format!("{name}.npy"))?;
+            let member_size = member.size();
+            let mut source = &mut member;
+            let (header, header_size) = ArrayHeader::read(&mut source)?;
+            let source_size = byte_count(&header.dimensions, header.item_size)?;
+            if member_size.checked_sub(header_size as u64) != Some(source_size as u64) {
+                return Err(invalid("ZIP entry size does not match NPY dimensions").into());
+            }
+            if atlas {
+                let expected: &[usize] = if name == "xyz" { &[4096, 4096, 3] } else { &[4096, 4096] };
+                if header.dimensions != expected {
+                    return Err(invalid("首版要求已登记的 4K 示例模型 UV").into());
+                }
+            }
+            let mut dims = header.dimensions.clone();
+            if step > 1 {
+                if !matches!(dims.len(), 2 | 3) {
+                    return Err(invalid("atlas must have two spatial axes and optional channels").into());
+                }
+                dims[0] = sampled_length(dims[0], step);
+                dims[1] = sampled_length(dims[1], step);
+            }
+            let size = byte_count(&dims, header.item_size)?;
+            let out = allocate(index, header.dtype.as_ptr(), dims.as_ptr(), dims.len(), header.fortran_order, size);
+            if out.is_null() {
+                return Err(Error::other("could not allocate the model cache array").into());
+            }
+            let out = unsafe { from_raw_parts_mut(out, size) };
+            if step > 1 && source_size != 0 {
+                read_grid(&mut source, out, &header, step)?;
+            } else {
+                source.read_exact(out)?;
+            }
+            // Reading through EOF also runs the ZIP member CRC check.
+            if source.read(&mut [0])? != 0 {
+                return Err(invalid("extra bytes after the NPY payload").into());
+            }
+        }
+        Ok::<(), Box<dyn std::error::Error>>(())
+    })();
+    write_error(result, error, capacity)
 }

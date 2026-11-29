@@ -13,7 +13,7 @@ from glb_texture_maps import extract_texture_maps
 from native_worker_lock import cache_lock, watch_parent
 from paint_surface import projector_visibility
 from paint_kernel import (registration_atlas_kernel, registration_cache_writer,
-                          registration_guides_kernel, registration_topology_kernels)
+                          registration_guides_kernel, registration_topology_kernels, read_registration_cache)
 
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'tools'))
 from projection_scope import is_protected
@@ -176,8 +176,8 @@ def material_atlas(points, uv, protected_faces, selection, baseline=None):
         raise ValueError('原 UV 缓存重建需要新版 Rust 内核，请重新构建原生库或更新桌面版')
     if baseline is None:
         return rasterize(points, uv, protected_faces, selection)
-    with np.load(baseline) as original:
-        return rasterize(points, uv, protected_faces, selection, original['protected'], original['collision'])
+    original = read_registration_cache(baseline,'protected','collision',atlas=True)
+    return rasterize(points, uv, protected_faces, selection, original['protected'], original['collision'])
 
 
 def build(config, out, model):

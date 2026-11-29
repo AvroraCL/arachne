@@ -1934,6 +1934,58 @@ def registration_cache_writer():
 
 
 @lru_cache(maxsize=1)
+def registration_cache_reader():
+    from ctypes import CFUNCTYPE, POINTER, c_bool, c_char_p, c_size_t, c_void_p, create_string_buffer
+    import numpy as np
+
+    read = getattr(native_paint_library(), 'arachne_read_registration_npz_v1', None)
+    if read is None:
+        return None
+
+    allocate = CFUNCTYPE(c_void_p, c_size_t, c_char_p, POINTER(c_size_t), c_size_t, c_bool, c_size_t)
+    read.argtypes = [c_char_p, POINTER(c_char_p), c_size_t, c_size_t, c_bool, allocate, c_void_p, c_size_t]
+    read.restype = c_size_t
+
+    def load(path, *names, step=1, atlas=False):
+        if step < 1:
+            raise ValueError('原 UV 缓存采样间隔必须为正整数')
+        arrays = {}
+        failure = None
+
+        @allocate
+        def array_buffer(index, dtype, dimensions, ndim, fortran, size):
+            nonlocal failure
+            try:
+                array = np.zeros(tuple(dimensions[:ndim]), dtype=dtype.decode('ascii'), order='F' if fortran else 'C')
+                if array.nbytes != size:
+                    raise ValueError('模型缓存数组的存储大小不一致')
+                arrays[names[index]] = array
+                return array.ctypes.data
+            except (ValueError, TypeError, OverflowError, MemoryError) as error:
+                failure = error
+                return None
+
+        members = (c_char_p*len(names))(*(name.encode('utf-8') for name in names))
+        error = create_string_buffer(512)
+        count = read(os.fsdecode(path).encode('utf-8'), members, len(names), step, atlas,
+                     array_buffer, error, len(error))
+        if failure is not None:
+            raise failure
+        if count:
+            raise ValueError(f'无法读取模型缓存 {os.path.basename(path)}：'+error.raw[:count].decode('utf-8', 'replace'))
+        return arrays
+
+    return load
+
+
+def read_registration_cache(path, *names, step=1, atlas=False):
+    load = registration_cache_reader()
+    if load is None:
+        raise ValueError('读取模型缓存需要新版 Rust 内核，请重新构建原生库或更新桌面版')
+    return load(path, *names, step=step, atlas=atlas)
+
+
+@lru_cache(maxsize=1)
 def registration_atlas_kernel():
     from ctypes import POINTER, Structure, byref, c_size_t, c_uint8, c_void_p
     import numpy as np
@@ -4062,7 +4114,8 @@ def require_native_paint():
         material_uv_mapping_kernel,
         material_surface_kernel, projector_visibility_kernel, projector_sample_kernels, normal_atlas_kernel,
         ambient_occlusion_kernel, mesh_atlases_kernel, mesh_mask_png_kernel,
-        registration_atlas_kernel, registration_topology_kernels, registration_guides_kernel, registration_cache_writer,
+        registration_atlas_kernel, registration_topology_kernels, registration_guides_kernel,
+        registration_cache_writer, registration_cache_reader,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,

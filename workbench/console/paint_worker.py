@@ -21,7 +21,7 @@ from paint_kernel import (
     material_mask_blend_kernel, material_mask_geometry_kernel,
     material_mask_levels_kernel, material_mask_strokes_kernel, material_mask_tile_kernels,
     material_mix_kernel, material_preview_kernel,
-    material_normal_uv_kernel, material_stroke_samples_kernel,
+    material_normal_uv_kernel, material_stroke_samples_kernel, read_registration_cache,
 )
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
 from paint_mask_generators import preview_generator, smooth
@@ -210,24 +210,21 @@ def geometry(cache, bundle, material, binding, step, surface_only=False):
     if not geo.get('uv_unchanged'):
         raise ValueError('登记缓存未通过原 UV 校验')
     stem = next(m['file'] for m in geo['materials'] if m['name'] == material)
-    mapping = np.load(cache/'mapping'/f'{stem}.npz')
-    registered_owner = mapping['owner']
-    if registered_owner.shape != (4096, 4096):
-        raise ValueError('首版要求已登记的 4K 示例模型 UV')
-    grid = np.s_[step//2::step,step//2::step]
-    sampled_owner = registered_owner[grid]
-    owner = sampled_owner.ravel()
-    shape = sampled_owner.shape
-    protected, conflict = (mapping[key][grid].ravel().astype(bool) for key in ('protected','collision'))
+    mapping = read_registration_cache(cache/'mapping'/f'{stem}.npz',
+                                      'owner','protected','collision','xyz',step=step,atlas=True)
+    owner_grid = mapping.pop('owner')
+    owner = owner_grid.ravel()
+    shape = owner_grid.shape
+    protected, conflict = (mapping.pop(key).ravel().astype(bool,copy=False) for key in ('protected','collision'))
     allowed = (owner >= 0) & ~protected & ~conflict
-    xyz = mapping['xyz'][grid].reshape(-1,3)
-    mapping.close()
+    xyz = mapping['xyz'].reshape(-1,3)
+    del mapping
     valid = uv = None
     if not surface_only:
         # Only legacy fixed-top decals need a second full UV projection atlas.
         # 3D brush/mask/projector references consume the registered Surface.
         view_index = geo['view_names'].index('top')
-        faces = np.load(cache/'mapping/faces.npz')
+        faces = read_registration_cache(cache/'mapping/faces.npz','choice','scores')
         cameras = json.loads((bundle/'cameras.json').read_bytes())
         resolved = json.loads((cache/'resolved_config.json').read_bytes())
         view, options = cameras['views']['top'], resolved['designs']['top']
@@ -251,7 +248,6 @@ def geometry(cache, bundle, material, binding, step, surface_only=False):
             ok &= scores[owner[indexes],view_index]>=resolved.get('grazing_cos',.2)
             valid[indexes[ok]] = True
             uv[indexes[ok]] = np.column_stack((u[ok],v[ok]))
-        faces.close()
     positions, triangle_valid, normals, objects, polygons, protected_faces = registered_surface(
         str(bundle),str(cache/'mapping/faces.npz'),binding)
     surface = Surface(positions,triangle_valid,normals,objects,xyz,owner,allowed,live=step>=8,
@@ -264,10 +260,10 @@ def picking_atlas(cache, material, binding):
     cache = Path(cache)
     geo = json.loads((cache/'geometry_report.json').read_bytes())
     stem = next(m['file'] for m in geo['materials'] if m['name']==material)
-    with np.load(cache/'mapping'/f'{stem}.npz') as data:
-        result = np.where(data['owner']>=0,0,3).astype(np.uint8)
-        result[data['collision']>0] = 2
-        result[data['protected']>0] = 1
+    data = read_registration_cache(cache/'mapping'/f'{stem}.npz','owner','collision','protected')
+    result = np.where(data.pop('owner')>=0,0,3).astype(np.uint8)
+    result[data.pop('collision')>0] = 2
+    result[data.pop('protected')>0] = 1
     return result
 
 
@@ -769,11 +765,12 @@ def uv_layout(cfg):
     if not report.get('uv_unchanged') or source.get('uvSha256',report['uv_before_sha256'])!=report['uv_before_sha256']:
         raise ValueError('UV 参考与登记模型的原 UV 不一致')
     stem = next(item['file'] for item in report['materials'] if item['name']==source['material'])
-    with np.load(cache/'mapping'/f'{stem}.npz') as data:
-        # Raster coordinates in the image editor are top-down.
-        used = (data['owner'][::-1].reshape(1024,4,1024,4)>=0).any(axis=(1,3))
-        protected,conflict = (data[name][::-1].reshape(1024,4,1024,4).any(axis=(1,3))
-                              for name in ('protected','collision'))
+    data = read_registration_cache(cache/'mapping'/f'{stem}.npz','owner','protected','collision')
+    # Raster coordinates in the image editor are top-down.
+    used = (data.pop('owner')[::-1].reshape(1024,4,1024,4)>=0).any(axis=(1,3))
+    protected,conflict = (data[name][::-1].reshape(1024,4,1024,4).any(axis=(1,3))
+                          for name in ('protected','collision'))
+    del data
     padded = np.pad(used,1,constant_values=False)
     inside = padded[1:-1,:-2]&padded[1:-1,2:]&padded[:-2,1:-1]&padded[2:,1:-1]
     pixels = np.zeros((1024,1024,4),dtype=np.uint8)
