@@ -14,7 +14,7 @@ from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, pai
                           paint_face_pick_kernel, paint_region_kernel, paint_selection_sampling_kernel,
                           paint_transform_writeback_kernel, pixel_lower_bounds_kernel, pixel_union_kernel, projector_sample_kernels,
                           projector_visibility_kernel, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
-                          spatial_stamp_falloff_kernels, spatial_stamp_index_kernel,
+                          spatial_stamp_falloff_kernels, spatial_stamp_index_kernel, uv_brush_samples_kernel,
                           uv_selection_coverage_kernels, uv_selection_raster_kernel)
 from PIL import Image, ImageFilter
 
@@ -582,8 +582,24 @@ class Surface:
                     np.maximum(tile, falloff*(opacity*strength), out=tile)
                 else:
                     tile += (1-tile)*falloff*(flow*strength)
-        flat = weights.ravel()
+        result = self._uv_brush_samples(weights, (col_origin,row_origin), stroke, 1 if flow is None else opacity)
+        if self.live:
+            self.brush_prefix = key, weights
+            self.strokes[key] = result
+            if len(self.strokes)>128:
+                self.strokes.popitem(last=False)
+        return result
+
+    def _uv_brush_samples(self, weights, origin, stroke, opacity):
         shaped = 'polygon' in stroke or 'regions' in stroke or 'coverage' in stroke or stroke.get('feather')
+        emit = uv_brush_samples_kernel()
+        if emit is not None:
+            selection = self._selection_mask(stroke['clip'],stroke) if shaped else None
+            samples = emit(weights,self.uv_shape,origin,self.allowed,selection,opacity)
+            if samples is not None:
+                return samples
+
+        flat = weights.ravel()
         if self.live:
             ids = np.flatnonzero((flat>0) & self.allowed).astype(np.int32)
             coverage = 1
@@ -591,22 +607,18 @@ class Surface:
                 coverage = self._selection_weights(ids,stroke['clip'],stroke)
                 keep = coverage>0
                 ids, coverage = ids[keep], coverage[keep]
-            result = ids,flat[ids]*coverage*(1 if flow is None else opacity)
-            self.brush_prefix = key, weights
-            self.strokes[key] = result
-            if len(self.strokes)>128:
-                self.strokes.popitem(last=False)
-            return result
+            return ids,flat[ids]*coverage*opacity
         local = np.flatnonzero(flat>0)
         rows,cols = np.divmod(local,weights.shape[1])
-        ids = (rows+row_origin)*width+cols+col_origin
+        col_origin,row_origin = origin
+        ids = (rows+row_origin)*self.uv_shape[1]+cols+col_origin
         eligible = self.allowed[ids]
         coverage = 1
         if shaped:
             coverage = self._selection_weights(ids,stroke['clip'],stroke)
             eligible &= coverage>0
             coverage = coverage[eligible]
-        alpha = flat[local[eligible]]*coverage*(1 if flow is None else opacity)
+        alpha = flat[local[eligible]]*coverage*opacity
         return ids[eligible].astype(np.int32),alpha
 
     def _prepare_hit_bounds(self):

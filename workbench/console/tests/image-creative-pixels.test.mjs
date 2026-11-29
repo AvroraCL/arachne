@@ -721,9 +721,9 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 from image_documents import ImageSurface
-from paint_kernel import brush_coverage_kernel
+from paint_kernel import brush_coverage_kernel, uv_brush_samples_kernel
 
-if brush_coverage_kernel() is None:
+if brush_coverage_kernel() is None or uv_brush_samples_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 with TemporaryDirectory() as tmp:
@@ -752,11 +752,35 @@ with TemporaryDirectory() as tmp:
                     stroke['tip']=t
                 if live:
                     del stroke['polygon'] # Rectangle clipping alone in the live UV path
-                with patch('paint_surface.brush_coverage_kernel',return_value=None):
+                with patch('paint_surface.brush_coverage_kernel',return_value=None), \
+                     patch('paint_surface.uv_brush_samples_kernel',return_value=None):
                     expected=surface(size,window,live).stroke(stroke)
                 actual=surface(size,window,live).stroke(stroke)
                 for a,b in zip(actual,expected):
                     np.testing.assert_array_equal(a,b)
+
+    # Apply soft selection and atlas membership to the same sparse coverage
+    # in a full live image and in a cropped final tile with a nonzero origin.
+    for live,window,origin,shape in [
+        (True,None,(0,0),(67,67)),(False,(1871,1904,67),(12,8),(42,34))]:
+        size=67
+        source=surface(size,window,live)
+        raster,x,y=getattr(source,'uv_window',(size,0,0))
+        rect=[(x+9)/raster,1-(y+60)/raster,(x+51)/raster,1-(y+7)/raster]
+        bitmap=rng.integers(0,256,(size,size),dtype=np.uint8)
+        bitmap[::4]=0
+        source.selection_image='soft',bitmap[::-1]
+        source.allowed=(rng.random(size*size*2)>.36)[::2]
+        stroke={ 'clip':rect, 'coverage':'soft', 'feather':95 }
+        weights=rng.random(shape,dtype=np.float32)
+        weights[::3,::2]=0
+        weights[::5,::3]=np.nan
+        with patch('paint_surface.uv_brush_samples_kernel',return_value=None):
+            expected=source._uv_brush_samples(weights,origin,stroke,.73123)
+        actual=source._uv_brush_samples(weights,origin,stroke,.73123)
+        assert np.all(source.allowed[actual[0]]) and np.any(actual[1]>0)
+        for a,b in zip(actual,expected):
+            np.testing.assert_array_equal(a,b)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8',env:{...process.env,OPENBLAS_NUM_THREADS:'1'}});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run brush parity checks');

@@ -1,3 +1,5 @@
+use crate::uv_selection::UvMask;
+use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 #[repr(C)]
@@ -143,4 +145,52 @@ pub unsafe extern "C" fn arachne_accumulate_brush_v1(
     for &dab in dabs {
         stamp(brush, weights, &tip, &texture, dab);
     }
+}
+
+/// Count or emit row-major UV brush samples, intersecting the accumulated
+/// tile with the writable atlas and the selection before materializing IDs.
+///
+/// # Safety
+/// The brush tile lies inside the atlas and the atlas area fits in i32.
+/// Weights has the tile area, allowed is null or has the atlas area, and
+/// mask is null or has the mask window area. Both output buffers are null
+/// in count mode, or disjoint and sized by a count call with the same inputs.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_emit_uv_brush_v1(
+    frame: &[usize; 6], weights: *const f32, allowed: *const u8, mask: *const u8,
+    window: &[usize; 4], weighted: bool, opacity: f32,
+    ids: *mut MaybeUninit<i32>, alphas: *mut MaybeUninit<f32>, capacity: usize,
+) -> usize {
+    let [atlas_width, atlas_height, left, bottom, width, height] = *frame;
+    let (weights, allowed, mask) = unsafe {
+        (
+            from_raw_parts(weights, width * height),
+            (!allowed.is_null()).then(|| from_raw_parts(allowed, atlas_width * atlas_height)),
+            UvMask::from_raw(mask, window),
+        )
+    };
+    let mut output = (!ids.is_null()).then(|| unsafe {
+        (from_raw_parts_mut(ids, capacity), from_raw_parts_mut(alphas, capacity))
+    });
+    let mut count = 0;
+    for (row, pixels) in (bottom..bottom + height).zip(weights.chunks_exact(width)) {
+        let start = row * atlas_width + left;
+        for (offset, &weight) in pixels.iter().enumerate() {
+            let id = start + offset;
+            if !(weight > 0.0) || allowed.is_some_and(|flags| flags[id] == 0) {
+                continue;
+            }
+            let coverage = mask.as_ref().map_or(255, |mask| mask.at(left + offset, row));
+            if coverage == 0 {
+                continue;
+            }
+            if let Some((ids, alphas)) = output.as_mut() {
+                let coverage = if weighted { (f64::from(coverage) / 255.0) as f32 } else { 1.0 };
+                ids[count].write(id as i32);
+                alphas[count].write(weight * coverage * opacity);
+            }
+            count += 1;
+        }
+    }
+    count
 }

@@ -107,6 +107,53 @@ def brush_coverage_kernel():
 
 
 @lru_cache(maxsize=1)
+def uv_brush_samples_kernel():
+    from ctypes import POINTER, c_bool, c_float, c_size_t, c_void_p
+    import numpy as np
+
+    emit = getattr(native_paint_library(),'arachne_emit_uv_brush_v1',None)
+    if emit is None:
+        return None
+    Frame, Window = c_size_t*6, c_size_t*4
+    emit.argtypes = [POINTER(Frame),c_void_p,c_void_p,c_void_p,POINTER(Window),c_bool,c_float,
+                     c_void_p,c_void_p,c_size_t]
+    emit.restype = c_size_t
+    no_window = Window(0,0,0,0)
+
+    def samples(weights,atlas_shape,origin,allowed,selection,opacity):
+        atlas_height,atlas_width = atlas_shape
+        height,width = weights.shape
+        left,bottom = origin
+        area = atlas_height*atlas_width
+        if (not width or not height or area>2147483647 or
+                not (0<=left<=atlas_width-width and 0<=bottom<=atlas_height-height) or
+                allowed.shape!=(area,) or allowed.dtype!=np.bool_ or
+                weights.dtype!=np.float32 or not weights.flags.carray):
+            return None
+        allow_all = allowed.strides==(0,) and allowed[0]
+        if not allow_all and not allowed.flags.c_contiguous:
+            allowed = np.ascontiguousarray(allowed)
+        mask,window,weighted = selection if selection is not None else (None,None,False)
+        if mask is not None:
+            data = _uv_selection_mask_array(mask,window,weighted)
+            if data is None:
+                return None
+        else:
+            data = None
+        args = (Frame(atlas_width,atlas_height,left,bottom,width,height),weights.ctypes.data,
+                None if allow_all else allowed.ctypes.data,data.ctypes.data if data is not None else None,
+                Window(*window) if data is not None else no_window,weighted,opacity)
+        count = emit(*args,None,None,0)
+        ids = np.empty(count,dtype=np.int32)
+        alphas = np.empty(count,dtype=np.float32)
+        if count:
+            emit(*args,ids.ctypes.data,alphas.ctypes.data,count)
+        return ids,alphas
+
+    return samples
+
+
+@lru_cache(maxsize=1)
 def connected_area_kernel():
     from ctypes import c_size_t
     import numpy as np
@@ -1956,6 +2003,15 @@ def uv_selection_raster_kernel():
     return rasterize
 
 
+def _uv_selection_mask_array(mask,window,weighted):
+    import numpy as np
+
+    x0,x1,y0,y1 = window
+    if mask.shape!=(y1-y0,x1-x0) or mask.dtype!=(np.uint8 if weighted else np.bool_):
+        return None
+    return np.require(mask,requirements=('C','A'))
+
+
 @lru_cache(maxsize=1)
 def uv_selection_coverage_kernels():
     from ctypes import POINTER, c_bool, c_double, c_float, c_size_t, c_void_p
@@ -1973,19 +2029,11 @@ def uv_selection_coverage_kernels():
     fill.argtypes = [c_size_t,c_size_t,POINTER(Window),c_void_p,c_void_p,c_bool,c_float,c_void_p,c_void_p,c_size_t]
     fill.restype = c_size_t
 
-    def mask_data(mask,window,weighted):
-        if mask is None:
-            return None
-        x0,x1,y0,y1 = window
-        if mask.shape!=(y1-y0,x1-x0) or mask.dtype!=(np.uint8 if weighted else np.bool_):
-            return None
-        return np.require(mask,requirements=('C','A'))
-
     def lookup(ids,rectangle,frame,selection):
         if ids.ndim!=1 or ids.dtype not in (np.int32,np.int64) or min(frame[:4])<=0:
             return None
         mask,window,weighted = selection
-        data = mask_data(mask,window,weighted)
+        data = _uv_selection_mask_array(mask,window,weighted) if mask is not None else None
         if mask is not None and data is None:
             return None
         ids = np.require(ids,requirements=('C','A'))
@@ -2001,7 +2049,7 @@ def uv_selection_coverage_kernels():
         x0,x1,y0,y1 = window
         if not (0<=x0<=x1<=width and 0<=y0<=y1<=height):
             return None
-        data = mask_data(mask,window,weighted)
+        data = _uv_selection_mask_array(mask,window,weighted) if mask is not None else None
         if mask is not None and data is None:
             return None
         if allowed.strides==(0,) and allowed[0]:
@@ -2523,7 +2571,7 @@ def require_native_paint():
     from platform import machine
     from sys import platform
     kernels = (
-        inverse_grid_kernel, brush_coverage_kernel, connected_area_kernel, color_selection_kernel,
+        inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
