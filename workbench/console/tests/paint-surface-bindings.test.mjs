@@ -383,3 +383,81 @@ print('native')
   if(result==='unbuilt')t.skip('build the native paint kernel for cache decoding checks');
   else assert.equal(result,'native');
 });
+
+test('Rust surface assembly preserves mirrored winding, authored normals and polygon numbering',t=>{
+  const result=execFileSync(pythonExecutable(),['-B','-c',`
+from types import SimpleNamespace
+import numpy as np
+from model_glb import normalize
+from model_surface import surface
+from paint_kernel import registration_surface_kernel
+
+if registration_surface_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+rng=np.random.default_rng(814)
+worlds={2:np.eye(4),9:np.eye(4),16:np.eye(4)}
+worlds[2][:3]=[[1.8,.37,-.03,1.4],[.24,.69,.25,-.2],[.13,-.57,.63,3.1]]
+worlds[9][:3]=[[-.15,2.,.1,1],[.83,.2,.4,2],[.02,.15,-1.2,-3]]
+worlds[9][:3,1]*=-1
+assert np.linalg.det(worlds[9][:3,:3])<0
+positions=rng.normal(size=(192,3))
+indices=np.arange(192,dtype=np.uint16).reshape(-1,3)
+indices[-1]=indices[-1,0]
+authored=normalize(rng.normal(size=positions.shape)).astype(np.float32)
+authored[7]=0
+coords=rng.uniform(-.2,1.2,(len(positions),2)).astype(np.float32)
+coords[:3]=[[-0.,0.],[1.,1.],[0.,1.]]
+parts=[
+    dict(node=2,label='机身',positions=positions,indices=indices,normals=authored,uv=coords),
+    dict(node=9,label='侧盖',positions=positions,indices=indices[::-1,::-1],normals=authored,uv=coords),
+    dict(node=9,label='侧盖',positions=positions[::-1],indices=indices,normals=None,uv=None),
+    dict(node=16,label='边框',positions=positions,indices=indices[:2],normals=None,uv=coords),
+]
+model=SimpleNamespace(worlds=lambda:worlds,primitives=parts)
+actual=surface(model)
+expected=[[] for _ in actual]
+offsets={}
+for part in parts:
+    key,faces=part['node'],part['indices']
+    basis=worlds[key][:3,:3]
+    def paint(values):
+        return values[..., [0,2,1]] * [1,-1,1]
+    points=paint((part['positions']@basis.T+worlds[key][:3,3])[faces])
+    normals=normalize(np.cross(points[:,1]-points[:,0],points[:,2]-points[:,0]))
+    if np.linalg.det(basis)<0:
+        normals=-normals
+    shade=(np.repeat(normals[:,None,:],3,axis=1) if part['normals'] is None else
+           normalize(paint(part['normals']@np.linalg.inv(basis)))[faces])
+    uv=(np.full((len(faces),3,2),-1.) if part['uv'] is None else
+        part['uv'][faces].astype(float)*[1,-1]+[0,1])
+    offset=offsets.get(key,0)
+    offsets[key]=offset+len(faces)
+    payload=(points,shade,normals,uv,np.full(len(faces),key,dtype=np.int32),
+             np.arange(offset,offset+len(faces),dtype=np.int32),np.repeat(part['label'],len(faces)))
+    for result,value in zip(expected,payload):
+        result.append(value)
+for i,(result,blocks) in enumerate(zip(actual,expected)):
+    value=np.concatenate(blocks)
+    assert result.dtype==value.dtype
+    if i<3:
+        np.testing.assert_allclose(result,value,rtol=2e-14,atol=3e-15)
+    else:
+        np.testing.assert_array_equal(result,value)
+for a,b in zip(surface(model,frames_only=True),actual[:2]):
+    np.testing.assert_array_equal(a,b)
+
+invalid=dict(parts[0],indices=np.array([[0,1,len(positions)]],np.uint32))
+model.primitives=[invalid]
+try:
+    surface(model)
+except ValueError as error:
+    assert '索引超出' in str(error)
+else:
+    raise AssertionError('out-of-bounds vertex was accepted')
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+  if(result==='unbuilt')t.skip('build the native paint kernel for surface assembly checks');
+  else assert.equal(result,'native');
+});

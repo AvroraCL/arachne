@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 
 from model_glb import Model, normalize
-from model_surface import world_triangle_frames, xyz
+from model_surface import surface, xyz
 from paint_kernel import normal_atlas_kernel, read_registration_cache, write_mesh_png
 
 
@@ -13,13 +13,8 @@ class HighSurface:
         bake = normal_atlas_kernel()
         if bake is None:
             raise ValueError('高低模法线烘焙需要新版 Rust 内核，请重新构建原生库或更新桌面版')
-        worlds = model.worlds()
-        frames = [world_triangle_frames(part, worlds[part['node']]) for part in model.primitives]
-        if not frames:
-            raise ValueError('高模中没有三角面')
-        points = np.concatenate([part[0] for part in frames])
-        shading = np.concatenate([part[2] for part in frames]).astype(np.float32)
-        del frames
+        points,shading = surface(model,frames_only=True)
+        shading = shading.astype(np.float32)
         lower, upper = points.min(axis=1), points.max(axis=1)
         centers = (lower+upper)*.5
         triangles = np.ascontiguousarray(points)

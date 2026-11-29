@@ -8,12 +8,13 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from model_glb import Model, checksum, normalize
+from model_glb import Model, checksum
 from glb_texture_maps import extract_texture_maps
 from native_worker_lock import cache_lock, watch_parent
 from paint_surface import projector_visibility
 from paint_kernel import (registration_atlas_kernel, registration_cache_writer,
-                          registration_guides_kernel, registration_topology_kernels, read_registration_cache)
+                          registration_guides_kernel, registration_surface_kernel,
+                          registration_topology_kernels, read_registration_cache)
 
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'tools'))
 from projection_scope import is_protected
@@ -36,41 +37,16 @@ def xyz(points):
     return points[..., [0,2,1]] * [1,-1,1]
 
 
-def world_triangle_frames(primitive, world):
-    indices = primitive['indices']
-    vertices = primitive['positions'] @ world[:3,:3].T + world[:3,3]
-    triangles = xyz(vertices[indices])
-    normal = normalize(np.cross(triangles[:,1]-triangles[:,0],triangles[:,2]-triangles[:,0]))
-    if np.linalg.det(world[:3,:3]) < 0:
-        normal = -normal
-    attribute = primitive['normals']
-    shade = (np.repeat(normal[:,None,:],3,axis=1) if attribute is None else
-             normalize(xyz(attribute @ np.linalg.inv(world[:3,:3])))[indices])
-    return triangles, normal, shade
-
-
-def surface(model):
-    points, shading, normals, uv, objects, polygons, materials = [],[],[],[],[],[],[]
-    worlds = model.worlds()
-    counts = {}
-    for primitive in model.primitives:
-        key, indices = primitive['node'], primitive['indices']
-        world = worlds[key]
-        triangles, normal, shade = world_triangle_frames(primitive, world)
-        coords = primitive['uv']
-        coords = (np.full((len(indices),3,2),-1.) if coords is None else
-                  coords[indices].astype(float)*[1,-1]+[0,1])
-        offset = counts.get(key,0)
-        counts[key] = offset+len(indices)
-        points.append(triangles)
-        shading.append(shade)
-        normals.append(normal)
-        uv.append(coords)
-        objects.extend([key]*len(indices))
-        polygons.extend(range(offset,offset+len(indices)))
-        materials.extend([primitive['label']]*len(indices))
-    return (*[np.concatenate(values) for values in (points,shading,normals,uv)],
-            np.asarray(objects,dtype=np.int32),np.asarray(polygons,dtype=np.int32),np.asarray(materials))
+def surface(model, *, frames_only=False):
+    assemble = registration_surface_kernel()
+    if assemble is None:
+        raise ValueError('生成模型表面需要新版 Rust 内核，请重新构建原生库或更新桌面版')
+    parts = model.primitives
+    geometry = assemble(parts,model.worlds(),frames_only)
+    if frames_only:
+        return geometry
+    labels = np.repeat([part['label'] for part in parts],[len(part['indices']) for part in parts])
+    return (*geometry,labels)
 
 
 def binding_layout(model):

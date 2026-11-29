@@ -1986,6 +1986,68 @@ def read_registration_cache(path, *names, step=1, atlas=False):
 
 
 @lru_cache(maxsize=1)
+def registration_surface_kernel():
+    from ctypes import POINTER, Structure, byref, c_double, c_int32, c_size_t, c_uint8, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_registration_surface_v1', None)
+    if solve is None:
+        return None
+
+    matrix = c_double*12
+
+    class Primitive(Structure):
+        _fields_ = [('positions', c_void_p), ('position_count', c_size_t), ('indices', c_void_p),
+                    ('face_count', c_size_t), ('normals', c_void_p), ('uv', c_void_p),
+                    ('world', matrix), ('object', c_int32)]
+
+    class Buffers(Structure):
+        _fields_ = [(name, c_void_p) for name in ('positions','shading','normals','uv','objects','polygons')]
+
+    solve.argtypes = [POINTER(Primitive), c_size_t, c_size_t, POINTER(Buffers)]
+    solve.restype = c_uint8
+
+    def assemble(primitives, worlds, frames_only=False):
+        descriptors = (Primitive*len(primitives))()
+        count = sum(len(part['indices']) for part in primitives)
+        inputs = []
+        for i, part in enumerate(primitives):
+            positions = np.require(part['positions'],np.float64,('C','A'))
+            indices = np.require(part['indices'],np.uint32,('C','A'))
+            normals = part['normals']
+            uv = None if frames_only else part['uv']
+            normals = np.require(normals,np.float64,('C','A')) if normals is not None else None
+            uv = np.require(uv,np.float64,('C','A')) if uv is not None else None
+            vertices = len(positions)
+            if (positions.shape!=(vertices,3) or indices.shape!=(len(indices),3)
+                    or normals is not None and normals.shape!=(vertices,3)
+                    or uv is not None and uv.shape!=(vertices,2)):
+                raise ValueError('GLB 顶点、三角索引、法线或 UV 尺寸不一致')
+            node = part['node']
+            descriptors[i] = Primitive(positions.ctypes.data,vertices,indices.ctypes.data,len(indices),
+                normals.ctypes.data if normals is not None else None, uv.ctypes.data if uv is not None else None,
+                matrix(*worlds[node][:3].ravel()),node)
+            inputs.append((positions, indices, normals, uv))
+
+        points = np.empty((count,3,3),np.float64)
+        shading = np.empty_like(points)
+        results = (points,shading)
+        if not frames_only:
+            normals = np.empty((count,3),np.float64)
+            uv = np.empty((count,3,2),np.float64)
+            results += (normals,uv,np.empty(count,np.int32),np.empty(count,np.int32))
+        buffers = Buffers(*(array.ctypes.data for array in results))
+        status = solve(descriptors,len(descriptors),count,byref(buffers))
+        if status == 1:
+            raise ValueError('GLB 表面三角索引超出顶点或面数范围')
+        if status == 2:
+            raise ValueError('GLB 物体变换无法用于法线计算')
+        return results
+
+    return assemble
+
+
+@lru_cache(maxsize=1)
 def registration_atlas_kernel():
     from ctypes import POINTER, Structure, byref, c_size_t, c_uint8, c_void_p
     import numpy as np
@@ -4115,7 +4177,7 @@ def require_native_paint():
         material_surface_kernel, projector_visibility_kernel, projector_sample_kernels, normal_atlas_kernel,
         ambient_occlusion_kernel, mesh_atlases_kernel, mesh_mask_png_kernel,
         registration_atlas_kernel, registration_topology_kernels, registration_guides_kernel,
-        registration_cache_writer, registration_cache_reader,
+        registration_cache_writer, registration_cache_reader, registration_surface_kernel,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,

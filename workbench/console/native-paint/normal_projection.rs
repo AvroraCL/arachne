@@ -1,31 +1,13 @@
 //! Bake high-mesh shading into the registered low-mesh UV atlas.
 
+use crate::mesh_vectors::{cross, difference, dot, unit, Point, Triangle};
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::ops::{Mul, Sub};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
-type Point = [f64; 3];
-type Triangle = [Point; 3];
 type Shading = [[f32; 3]; 3];
 type Authored = [[f32; 4]; 3];
-
-fn difference(a: Point, b: Point) -> Point {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cross(a: Point, b: Point) -> Point {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
-
-fn dot(a: Point, b: Point) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn unit(point: Point) -> Point {
-    let length = dot(point, point).sqrt().max(1e-20);
-    point.map(|value| value / length)
-}
 
 fn sign(value: f64) -> f64 {
     if value == 0.0 { 0.0 } else { value.signum() }
