@@ -1,6 +1,6 @@
 """Raster operations that sample the active pixel layer at the time of the edit."""
 import numpy as np
-from paint_kernel import connected_area_kernel
+from paint_kernel import clone_sampling_kernel, connected_area_kernel
 
 
 def rgba_bytes(alpha, premult, encode):
@@ -151,12 +151,16 @@ def sample_bilinear(height, width, pixels, u, v):
 
 def sample_clone_source(surface, source, u, v):
     height,width = surface.uv_shape
+    if (native := clone_sampling_kernel()) is not None and (sample := native(source,height,width,u,v)) is not None:
+        return sample
     return sample_bilinear(height,width,lambda row,col:source[row*width+col],u,v)
 
 
 def sample_repair_source(source,u,v):
     pixels,decode = source
     height,width = pixels.shape[:2]
+    if (native := clone_sampling_kernel()) is not None and (sample := native(pixels,height,width,u,v,decode)) is not None:
+        return sample
 
     def premultiply(row,col):
         hits = pixels[row,col]

@@ -2174,6 +2174,45 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native clone and repair snapshots match transparent edges, flipped rows and soft alpha',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from types import SimpleNamespace
+from unittest.mock import patch
+import numpy as np
+from image_color_spaces import decode
+from image_raster_tools import sample_clone_source, sample_repair_source
+from paint_kernel import clone_sampling_kernel
+
+if clone_sampling_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(1203)
+for height,width in [(1,1),(113,239)]:
+    packed=rng.integers(0,256,(height,width+8,4),dtype=np.uint8)[::-1,4:4+width]
+    packed[:,:,3][packed[:,:,3]<47]=0
+    table=decode(np.arange(256,dtype=np.float32)/255,'display-p3')
+    raw=packed.astype(np.float32)/255
+    raw[:,:,:3]=table[packed[:,:,:3]]*raw[:,:,3:]
+    source=raw[::-1].reshape(-1,4)
+    u,v=rng.uniform(-.1,1.1,(2,13000))
+    u[:8],v[:8]=[-.1,0,1,1.1,0,1,.5,.5],[.5,.5,.5,.5,0,1,-.1,1.1]
+    cases=[(sample_clone_source,(SimpleNamespace(uv_shape=(height,width)),source,u,v)),
+           (sample_repair_source,((packed,table),u,v))]
+    for sampler,args in cases:
+        with patch('image_raster_tools.clone_sampling_kernel',return_value=None):
+            expected=sampler(*args)
+        with patch('image_raster_tools.sample_bilinear',side_effect=AssertionError('used Python sampler')):
+            actual=sampler(*args)
+        for result,reference in zip(actual,expected):
+            assert result.tobytes()==reference.tobytes()
+        if width>1:
+            assert not actual[0][[0,3,6,7]].any()
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run clone and repair parity checks');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native affine transforms preserve transparent edges, rectangular crops and single-pixel reads',{
   skip:process.platform!=='darwin'||process.arch!=='arm64'
 },t=>{

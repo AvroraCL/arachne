@@ -56,6 +56,71 @@ pub unsafe extern "C" fn arachne_sample_bilinear_v1(
     }
 }
 
+fn sample_transparent_rgba(
+    x: f64, y: f64, width: usize, height: usize, read: impl Fn(usize, usize) -> [f32; 4],
+) -> [f32; 4] {
+    let left = x.floor();
+    let top = y.floor();
+    let (fx, fy) = (x - left, y - top);
+    let (left, top) = (left as isize, top as isize);
+    let mut pixel = [0.0_f32; 4];
+    // Match the original column-first tap order and round to float32 after
+    // each sum. Missing taps outside the image contribute transparent black.
+    for (col, wx) in [(left, 1.0 - fx), (left.saturating_add(1), fx)] {
+        if !(0..width as isize).contains(&col) {
+            continue;
+        }
+        for (row, wy) in [(top, 1.0 - fy), (top.saturating_add(1), fy)] {
+            if !(0..height as isize).contains(&row) {
+                continue;
+            }
+            let weight = wx * wy;
+            for (value, source) in pixel.iter_mut().zip(read(row as usize, col as usize)) {
+                *value = (f64::from(*value) + f64::from(source) * weight) as f32;
+            }
+        }
+    }
+    pixel
+}
+
+/// Sample a frozen clone or healing source with transparent edges.
+///
+/// # Safety
+/// The source points to an image with the specified dimensions and signed
+/// row pitch in bytes. A null decoding table selects premultiplied float32
+/// pixels. Otherwise each pixel contains four u8 components and the table
+/// has 256 initialized float32 values. Each coordinate and output array
+/// contains count elements. The output is disjoint from all inputs.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_sample_clone_source_v1(
+    source: *const u8, pitch: isize, width: usize, height: usize,
+    u: *const f64, v: *const f64, count: usize, decode: *const [f32; 256],
+    output: *mut MaybeUninit<[f32; 4]>,
+) {
+    let (u, v, output) = unsafe {
+        (from_raw_parts(u, count), from_raw_parts(v, count), from_raw_parts_mut(output, count))
+    };
+    if let Some(decode) = unsafe { decode.as_ref() } {
+        for ((&u, &v), pixel) in u.iter().zip(v).zip(output) {
+            // A healing snapshot's logical rows run opposite to the clone buffer.
+            let y = (1.0 - (1.0 - v)) * height as f64 - 0.5;
+            pixel.write(sample_transparent_rgba(u * width as f64 - 0.5, y, width, height, |row, col| {
+                let [r, g, b, a] = unsafe { *source.offset(row as isize * pitch).cast::<[u8; 4]>().add(col) };
+                let alpha = f32::from(a) / 255.0;
+                [decode[r as usize] * alpha, decode[g as usize] * alpha,
+                 decode[b as usize] * alpha, alpha]
+            }));
+        }
+    } else {
+        for ((&u, &v), pixel) in u.iter().zip(v).zip(output) {
+            let y = (1.0 - v) * height as f64 - 0.5;
+            pixel.write(sample_transparent_rgba(u * width as f64 - 0.5, y, width, height, |row, col| {
+                unsafe { *source.offset(row as isize * pitch).cast::<[f32; 4]>().add(col) }
+            }));
+        }
+    }
+}
+
 fn affine_axis(center: f64, size: usize) -> (usize, usize, f64) {
     let coordinate = center - 0.5;
     let near = coordinate.floor() as isize;

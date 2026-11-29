@@ -1944,6 +1944,40 @@ def material_document_sampler():
 
 
 @lru_cache(maxsize=1)
+def clone_sampling_kernel():
+    from ctypes import c_size_t, c_ssize_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(), 'arachne_sample_clone_source_v1', None)
+    if solve is None:
+        return None
+    coordinates = np.ctypeslib.ndpointer(dtype=np.float64, ndim=1, flags=('C_CONTIGUOUS','ALIGNED'))
+    pixels = np.ctypeslib.ndpointer(dtype=np.float32, ndim=2, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [c_void_p,c_ssize_t,c_size_t,c_size_t,coordinates,coordinates,c_size_t,c_void_p,pixels]
+    solve.restype = None
+
+    def sample(source, height, width, u, v, decode=None):
+        dtype = np.uint8 if decode is not None else np.float32
+        shape = (height,width,4) if decode is not None else (height*width,4)
+        if (source.shape != shape or source.dtype != dtype or
+                source.strides[-2:] != (source.itemsize*4,source.itemsize) or not source.flags.aligned):
+            return None
+        if u.dtype != np.float64 or v.dtype != np.float64 or u.shape != v.shape or u.ndim != 1:
+            return None
+        if decode is not None and (decode.dtype != np.float32 or decode.shape != (256,)):
+            return None
+        pitch = source.strides[0] if decode is not None else source.strides[0]*width
+        table = np.require(decode,requirements=('C','A')) if decode is not None else None
+        u = np.require(u,np.float64,('C','A'))
+        v = np.require(v,np.float64,('C','A'))
+        result = np.empty((len(u),4),dtype=np.float32)
+        solve(source.ctypes.data,pitch,width,height,u,v,len(u),None if table is None else table.ctypes.data,result)
+        return result[:,3], result[:,:3]
+
+    return sample
+
+
+@lru_cache(maxsize=1)
 def bilinear_sampling_kernel():
     from ctypes import c_size_t
     import numpy as np
@@ -2590,7 +2624,8 @@ def require_native_paint():
         transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_finish_group_kernel,
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
-        pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, material_texture_kernel,
+        pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, clone_sampling_kernel,
+        material_texture_kernel,
         material_graph_texture_kernel,
         material_document_sampler, material_noise_kernel, surface_mask_noise_kernel,
         material_mask_strokes_kernel, material_mask_tile_kernels, material_mask_blend_kernel,
