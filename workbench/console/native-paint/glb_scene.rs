@@ -1,6 +1,7 @@
 //! Resolve a GLB scene to a stable node and primitive layout before decoding geometry.
 
 use crate::mesh_vectors::{cross, dot};
+use crate::model_transform::{rotation, Matrix};
 use serde::{de::IgnoredAny, Deserialize, Deserializer};
 use std::ffi::c_char;
 use std::mem::MaybeUninit;
@@ -12,7 +13,6 @@ const TRANSFORM: &str = "GLB 物体变换无效";
 const ABSENT: isize = -1;
 
 type SceneResult<T> = Result<T, &'static str>;
-type Matrix = [[f64; 4]; 4];
 
 #[repr(C)]
 pub struct NodeBinding {
@@ -155,13 +155,13 @@ fn transform(node: &Node) -> SceneResult<Matrix> {
     } else {
         let orientation = node.rotation.unwrap_or([0., 0., 0., 1.]);
         let length = orientation.iter().map(|value| value * value).sum::<f64>().sqrt().max(1e-20);
-        let [x, y, z, w] = orientation.map(|value| value / length);
         let [sx, sy, sz] = node.scale.unwrap_or([1.; 3]);
         let [tx, ty, tz] = node.translation.unwrap_or([0.; 3]);
+        let [[a, b, c], [d, e, f], [g, h, i]] = rotation(orientation.map(|value| value / length));
         [
-            [(1. - 2. * (y*y + z*z)) * sx, (2. * (x*y - z*w)) * sy, (2. * (x*z + y*w)) * sz, tx],
-            [(2. * (x*y + z*w)) * sx, (1. - 2. * (x*x + z*z)) * sy, (2. * (y*z - x*w)) * sz, ty],
-            [(2. * (x*z - y*w)) * sx, (2. * (y*z + x*w)) * sy, (1. - 2. * (x*x + y*y)) * sz, tz],
+            [a * sx, b * sy, c * sz, tx],
+            [d * sx, e * sy, f * sz, ty],
+            [g * sx, h * sy, i * sz, tz],
             [0., 0., 0., 1.],
         ]
     };

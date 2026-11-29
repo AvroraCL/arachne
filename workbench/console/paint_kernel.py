@@ -153,6 +153,57 @@ def glb_scene_kernel():
 
 
 @lru_cache(maxsize=1)
+def glb_transform_kernel():
+    import json
+    from ctypes import (POINTER, Structure, byref, c_bool, c_char_p,
+                        c_size_t, c_uint8, c_void_p)
+    import numpy as np
+
+    library = native_paint_library()
+    compose = getattr(library,'arachne_glb_compose_worlds_v1',None)
+    replay = getattr(library,'arachne_glb_replay_edits_v1',None)
+    if compose is None or replay is None:
+        return None
+
+    class Hierarchy(Structure):
+        _fields_ = [('local',c_void_p),('parents',c_void_p),('keys',c_void_p),('count',c_size_t)]
+
+    class Mesh(Structure):
+        _fields_ = [('positions',c_void_p),('count',c_size_t),('node_row',c_size_t),('changed',c_bool)]
+
+    compose.argtypes, compose.restype = [c_void_p,c_void_p,c_size_t,c_void_p], c_bool
+    replay.argtypes = [c_char_p,c_size_t,POINTER(Hierarchy),POINTER(Mesh),c_size_t]
+    replay.restype = c_uint8
+
+    def worlds(local, parents):
+        output = np.zeros_like(local)
+        if not compose(local.ctypes.data,parents.ctypes.data,len(local),output.ctypes.data):
+            raise ValueError('GLB 物体层级顺序无效')
+        return output
+
+    def edit(local, parents, keys, mesh_rows, primitives, steps):
+        hierarchy = Hierarchy(local.ctypes.data,parents.ctypes.data,keys.ctypes.data,len(local))
+        meshes = (Mesh*len(primitives))()
+        for i, (row, part) in enumerate(zip(mesh_rows,primitives)):
+            positions = part['positions']
+            if (positions.shape!=(len(positions),3) or positions.dtype!=np.float64
+                    or not positions.flags.carray):
+                raise ValueError('GLB 建模顶点缓冲区无效')
+            meshes[i] = Mesh(positions.ctypes.data,len(positions),row,False)
+        history = json.dumps(steps,separators=(',',':')).encode()
+        status = replay(history,len(history),byref(hierarchy),meshes,len(meshes))
+        if status == 1:
+            raise ValueError('GLB 建模命令或目标索引无效')
+        if status == 2:
+            raise ValueError('GLB 建模变换无法求解')
+        for part, mesh in zip(primitives,meshes):
+            if mesh.changed:
+                part['normals'] = None
+
+    return worlds, edit
+
+
+@lru_cache(maxsize=1)
 def inverse_grid_kernel():
     from ctypes import c_size_t
     import numpy as np
@@ -4320,7 +4371,7 @@ def flat_rectangle_kernel():
 def require_native_paint():
     """Verify the bundled library before an installer is published."""
     kernels = (
-        glb_binary_kernels, glb_scene_kernel, inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
+        glb_binary_kernels, glb_scene_kernel, glb_transform_kernel, inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,

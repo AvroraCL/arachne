@@ -161,6 +161,7 @@ mod glb_binary;
 mod glb_scene;
 mod uv_gutter;
 mod mesh_vectors;
+mod model_transform;
 mod morphology;
 mod paint_channel;
 mod paint_replay;

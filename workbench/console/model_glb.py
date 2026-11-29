@@ -1,12 +1,11 @@
 """Read the static triangle geometry used by the viewport and UV workers."""
 import hashlib
-import math
 from pathlib import Path
 
 import numpy as np
 
 from paint_glb import glb_binary, glb_parts, write_glb
-from paint_kernel import glb_scene_kernel
+from paint_kernel import glb_scene_kernel, glb_transform_kernel
 
 
 def checksum(path):
@@ -33,36 +32,6 @@ def names(items, prefix):
 
 def normalize(vector):
     return vector / np.maximum(np.linalg.norm(vector,axis=-1,keepdims=True),1e-20)
-
-
-def rotation_matrix(x,y,z,w):
-    return np.array([[1-2*(y*y+z*z),2*(x*y-z*w),2*(x*z+y*w)],
-                     [2*(x*y+z*w),1-2*(x*x+z*z),2*(y*z-x*w)],
-                     [2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y)]])
-
-
-def local_trs(matrix):
-    # The viewport decomposes each edited local matrix to position, rotation and scale.
-    # This also handles the shear produced by world-space rotation under a scaled parent.
-    basis = matrix[:3,:3]
-    scale = np.linalg.norm(basis,axis=0)
-    if np.linalg.det(basis)<0:
-        scale[0] = -scale[0]
-    r = basis/scale
-    trace = np.trace(r)
-    if trace>0:
-        size = 2*math.sqrt(trace+1)
-        quaternion = [(r[2,1]-r[1,2])/size,(r[0,2]-r[2,0])/size,(r[1,0]-r[0,1])/size,size/4]
-    else:
-        diagonal = r.diagonal()
-        i = 2-int(np.argmax(diagonal[::-1]))
-        j,k = (i+1)%3,(i+2)%3
-        size = 2*math.sqrt(1+diagonal[i]-diagonal[j]-diagonal[k])
-        quaternion = [0,0,0,(r[k,j]-r[j,k])/size]
-        quaternion[i],quaternion[j],quaternion[k] = size/4,(r[j,i]+r[i,j])/size,(r[k,i]+r[i,k])/size
-    result = matrix.copy()
-    result[:3,:3] = rotation_matrix(*quaternion)*scale
-    return result
 
 
 def index(items, key):
@@ -102,6 +71,10 @@ class Model:
         self.nodes = {key:dict(parent=parent if parent>=0 else None,local=local,
                                name=scene['nodes'][key].get('name') or f'Node {key}')
                       for key,parent,local in nodes}
+        self._node_keys = np.array(tuple(self.nodes),dtype=np.uintp)
+        node_rows = {key:i for i,key in enumerate(self.nodes)}
+        self._parent_rows = np.array([node_rows.get(node['parent'],-1) for node in self.nodes.values()],dtype=np.intp)
+        self._mesh_rows = [node_rows[part[0]] for part in primitives]
         self.primitives = []
         self.accessors = {}
         for node,mesh,part,position,indices,uv,normal,material in primitives:
@@ -166,37 +139,25 @@ class Model:
             polygon += faces
         return entries
 
+    def _local_matrices(self):
+        return np.array([node['local'] for node in self.nodes.values()],dtype=np.float64,order='C')
+
     def worlds(self):
-        world = {}
-        for key,node in self.nodes.items():
-            world[key] = world[node['parent']] @ node['local'] if node['parent'] is not None else node['local']
-        return world
+        kernels = glb_transform_kernel()
+        if kernels is None:
+            raise ValueError('计算 GLB 变换需要新版 Rust 内核，请重新构建原生库或更新桌面版')
+        return dict(zip(self.nodes,kernels[0](self._local_matrices(),self._parent_rows)))
 
     def edit(self, steps):
-        for step in steps:
-            if step.get('type') == 'vertexPositions':
-                for target in step['targets']:
-                    primitive = self.primitives[target['mesh']]
-                    primitive['positions'][target['vertices']] = np.asarray(
-                        target['positions'],dtype=np.float32).reshape(-1,3)
-                    primitive['normals'] = None
-                continue
-            delta = np.asarray(step['matrix'],dtype=float).reshape(4,4).T
-            worlds = self.worlds()
-            for target in step['targets']:
-                if 'id' in target:
-                    key = target['id']
-                    node = self.nodes[key]
-                    parent = worlds.get(node['parent'],np.eye(4))
-                    node['local'] = local_trs(np.linalg.solve(parent,delta @ worlds[key]))
-                else:
-                    primitive = self.primitives[target['mesh']]
-                    positions = primitive['positions']
-                    ids = target['vertices']
-                    world = worlds[primitive['node']]
-                    matrix = np.linalg.solve(world,delta @ world)
-                    positions[ids] = (positions[ids] @ matrix[:3,:3].T + matrix[:3,3]).astype(np.float32)
-                    primitive['normals'] = None
+        if not steps:
+            return
+        kernels = glb_transform_kernel()
+        if kernels is None:
+            raise ValueError('重放 GLB 建模需要新版 Rust 内核，请重新构建原生库或更新桌面版')
+        local = self._local_matrices()
+        kernels[1](local,self._parent_rows,self._node_keys,self._mesh_rows,self.primitives,steps)
+        for node, matrix in zip(self.nodes.values(),local):
+            node['local'] = matrix
 
     def save(self, file):
         write_glb(file,self.scene,self.binary)

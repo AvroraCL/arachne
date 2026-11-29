@@ -178,6 +178,36 @@ with TemporaryDirectory() as d:
     assert model.primitives[2]['positions'][0,0]==0.
     assert model.uv_digest()==digest
 
+    # All targets in a step read the same parent/child world snapshot.
+    model.nodes[0]['local'][:3,:3]=np.diag([2.,3.,.75])
+    before=model.worlds()
+    delta=np.eye(4)
+    delta[:3,3]=[.6,-.9,.3]
+    mesh=model.primitives[0]
+    vertices=mesh['positions'][[0,2]].copy()
+    direction=np.linalg.solve(before[3],delta@before[3])
+    expected=(vertices@direction[:3,:3].T+direction[:3,3]).astype(np.float32).astype(float)
+    candidate=dict(matrix=delta.T.ravel().tolist(),
+                   targets=[dict(id=0),dict(id=3),dict(mesh=0,vertices=[0,2])])
+    model.edit([candidate])
+    np.testing.assert_array_equal(mesh['positions'][[0,2]],expected)
+    np.testing.assert_allclose(model.worlds()[3][:3,3],before[3][:3,3]+2*delta[:3,3],rtol=1e-15,atol=1e-15)
+    assert np.linalg.det(model.nodes[3]['local'][:3,:3])<0 and model.uv_digest()==digest
+
+    # Invalid targets later in a history cannot change earlier vertices or transforms.
+    old_local=[item['local'].copy() for item in model.nodes.values()]
+    old_positions=mesh['positions'].copy()
+    bad=dict(type='vertexPositions',targets=[dict(mesh=0,vertices=[len(old_positions)],positions=[0,0,0])])
+    try:
+        model.edit([candidate,bad])
+    except ValueError as error:
+        assert '目标索引' in str(error)
+    else:
+        raise AssertionError('out-of-range history target was accepted')
+    for previous,item in zip(old_local,model.nodes.values()):
+        np.testing.assert_array_equal(item['local'],previous)
+    np.testing.assert_array_equal(mesh['positions'],old_positions)
+
 cycle=deepcopy(scene)
 cycle['nodes'][4]['children']=[0]
 invalid(cycle,'循环')
