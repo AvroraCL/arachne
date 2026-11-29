@@ -4,6 +4,7 @@ use crate::material_ramp::GraphSamples;
 use crate::transfer::linear_luminance64;
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
+use std::ops::Range;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 fn sample_axis(coordinate: f64, size: usize) -> (usize, usize, f64) {
@@ -287,17 +288,72 @@ fn affine_axis(center: f64, size: usize) -> (usize, usize, f64) {
     )
 }
 
-/// Apply an inverse affine transform to a packed premultiplied RGBA image.
-/// The result uses the compositor's bottom-to-top row order.
-/// Uses the fused arithmetic of the macOS arm64 Pillow wheel.
+fn lower_x(width: usize, before: impl Fn(usize) -> bool) -> usize {
+    let (mut start, mut end) = (0, width);
+    while start < end {
+        let mid = start + (end - start) / 2;
+        if before(mid) {
+            start = mid + 1;
+        } else {
+            end = mid;
+        }
+    }
+    start
+}
+
+fn affine_row_span(width: usize, limit: f64, coordinate: impl Fn(usize) -> f64) -> Range<usize> {
+    let (first, last) = (coordinate(0), coordinate(width - 1));
+    if (first < 0.0 && last < 0.0) || (first >= limit && last >= limit) {
+        return 0..0;
+    }
+    // Search the same fused mapping used to sample the row, including
+    // pixels whose centers land exactly on a source edge.
+    if first <= last {
+        let start = if first >= 0.0 {
+            0
+        } else {
+            lower_x(width, |x| coordinate(x) < 0.0)
+        };
+        let end = if last < limit {
+            width
+        } else {
+            lower_x(width, |x| coordinate(x) < limit)
+        };
+        start..end
+    } else {
+        let start = if first < limit {
+            0
+        } else {
+            lower_x(width, |x| coordinate(x) >= limit)
+        };
+        let end = if last >= 0.0 {
+            width
+        } else {
+            lower_x(width, |x| coordinate(x) >= 0.0)
+        };
+        start..end
+    }
+}
+
+fn affine_channel([p00, p01, p10, p11]: [f32; 4], dx: f64, dy: f64) -> f32 {
+    // Take horizontal differences at source precision before the f64 lerps.
+    let hi = f64::from(p01 - p00).mul_add(dx, f64::from(p00));
+    let lo = f64::from(p11 - p10).mul_add(dx, f64::from(p10));
+    (lo - hi).mul_add(dy, hi) as f32
+}
+
+/// Apply an inverse affine transform to a packed premultiplied RGBA image
+/// using the fused arithmetic of the macOS arm64 Pillow wheel. With indices,
+/// emit just the occupied pixels. Both outputs follow bottom-to-top row order.
 ///
 /// # Safety
 /// The source and the disjoint output hold the specified pixel counts, their
-/// dimensions are positive, and the six affine coefficients are finite.
-/// The output has rows * out_width pixels, with bottom_start + rows at most
-/// out_height.
+/// dimensions are positive, and transformed coordinates are finite.
+/// Output has rows * out_width slots, with bottom_start + rows <= out_height.
+/// Non-null indices is disjoint and has the same capacity. In this case only
+/// the returned prefix of both output arrays is initialized.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_sample_affine_v1(
+pub unsafe extern "C" fn arachne_sample_affine_v2(
     image: *const [f32; 4],
     width: usize,
     height: usize,
@@ -306,9 +362,9 @@ pub unsafe extern "C" fn arachne_sample_affine_v1(
     out_height: usize,
     bottom_start: usize,
     rows: usize,
-    output: *mut [f32; 4],
-) {
-    use std::slice::{from_raw_parts, from_raw_parts_mut};
+    output: *mut MaybeUninit<[f32; 4]>,
+    indices: *mut MaybeUninit<isize>,
+) -> usize {
     let (image, [a, b, c, d, e, f], output) = unsafe {
         (
             from_raw_parts(image, width * height),
@@ -316,29 +372,52 @@ pub unsafe extern "C" fn arachne_sample_affine_v1(
             from_raw_parts_mut(output, out_width * rows),
         )
     };
-    let top_start = out_height - bottom_start - rows;
-    for (out_y, row) in output.rchunks_exact_mut(out_width).enumerate() {
-        let y = (top_start + out_y) as f64 + 0.5;
-        for (out_x, pixel) in row.iter_mut().enumerate() {
-            let x = out_x as f64 + 0.5;
-            let source_x = a.mul_add(x, b * y) + c;
-            let source_y = d.mul_add(x, e * y) + f;
+    let mut indices = (!indices.is_null()).then(|| unsafe { from_raw_parts_mut(indices, output.len()) });
+    let sparse = indices.is_some();
+    let mut used = 0;
+    for row in 0..rows {
+        let bottom_row = bottom_start + row;
+        let y = (out_height - 1 - bottom_row) as f64 + 0.5;
+        let u = |x: usize| a.mul_add(x as f64 + 0.5, b * y) + c;
+        let v = |x: usize| d.mul_add(x as f64 + 0.5, e * y) + f;
+        let span = if sparse {
+            let horizontal = affine_row_span(out_width, width as f64, u);
+            let vertical = affine_row_span(out_width, height as f64, v);
+            horizontal.start.max(vertical.start)..horizontal.end.min(vertical.end)
+        } else {
+            0..out_width
+        };
+        for x in span {
+            let (source_x, source_y) = (u(x), v(x));
             if !(0.0..width as f64).contains(&source_x) || !(0.0..height as f64).contains(&source_y) {
-                *pixel = [0.0; 4];
+                if !sparse {
+                    output[row * out_width + x].write([0.0; 4]);
+                }
                 continue;
             }
             let (left, right, dx) = affine_axis(source_x, width);
             let (top, bottom, dy) = affine_axis(source_y, height);
             let (p00, p01) = (image[top * width + left], image[top * width + right]);
             let (p10, p11) = (image[bottom * width + left], image[bottom * width + right]);
-            for channel in 0..4 {
-                // The legacy affine sampler takes each horizontal difference in
-                // source precision and carries the interpolation in f64.
-                let hi = f64::from(p01[channel] - p00[channel]).mul_add(dx, f64::from(p00[channel]));
-                let lo = f64::from(p11[channel] - p10[channel]).mul_add(dx, f64::from(p10[channel]));
-                pixel[channel] = (lo - hi).mul_add(dy, hi) as f32;
+            let sample = |channel: usize| {
+                affine_channel([p00[channel], p01[channel], p10[channel], p11[channel]], dx, dy)
+            };
+            let alpha = sample(3);
+            if let Some(ids) = indices.as_mut() {
+                if alpha > 0.0 {
+                    ids[used].write((bottom_row * out_width + x) as isize);
+                    output[used].write([sample(0), sample(1), sample(2), alpha]);
+                    used += 1;
+                }
+            } else {
+                output[row * out_width + x].write([sample(0), sample(1), sample(2), alpha]);
             }
         }
+    }
+    if sparse {
+        used
+    } else {
+        output.len()
     }
 }
 

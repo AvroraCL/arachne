@@ -2673,7 +2673,7 @@ def apply_paint_channel_kernel():
 
 @lru_cache(maxsize=1)
 def affine_sampling_kernel():
-    from ctypes import c_double, c_size_t
+    from ctypes import c_double, c_size_t, c_void_p
     import numpy as np
     from platform import machine
     from sys import platform
@@ -2683,23 +2683,27 @@ def affine_sampling_kernel():
     if platform != 'darwin' or machine() != 'arm64':
         return None
 
-    solve = getattr(native_paint_library(), 'arachne_sample_affine_v1', None)
+    solve = getattr(native_paint_library(), 'arachne_sample_affine_v2', None)
     if solve is None:
         return None
 
     image = np.ctypeslib.ndpointer(dtype=np.float32, ndim=3, flags=('C_CONTIGUOUS','ALIGNED'))
     output = np.ctypeslib.ndpointer(dtype=np.float32, ndim=2, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     coefficients = c_double*6
-    solve.argtypes = [image,c_size_t,c_size_t,coefficients,c_size_t,c_size_t,c_size_t,c_size_t,output]
-    solve.restype = None
+    solve.argtypes = [image,c_size_t,c_size_t,coefficients,c_size_t,c_size_t,c_size_t,c_size_t,output,c_void_p]
+    solve.restype = c_size_t
 
-    def sample(raw, extent, affine, bottom_start=0, rows=None):
+    def sample(raw, extent, affine, bottom_start=0, rows=None, *, occupied=False):
         height,width,_ = raw.shape
         out_width,out_height = extent
         source = np.require(raw,np.float32,('C','A'))
         rows = out_height if rows is None else rows
         result = np.empty((out_width*rows,4),dtype=np.float32)
-        solve(source,width,height,coefficients(*affine),out_width,out_height,bottom_start,rows,result)
+        indices = np.empty(len(result),dtype=np.intp) if occupied else None
+        count = solve(source,width,height,coefficients(*affine),out_width,out_height,bottom_start,rows,
+                      result,indices.ctypes.data if occupied else None)
+        if occupied:
+            return indices[:count],result[:count]
         return result
 
     return sample

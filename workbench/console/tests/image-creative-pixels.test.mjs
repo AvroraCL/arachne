@@ -2484,14 +2484,14 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
-test('native affine transforms preserve transparent edges, rectangular crops and single-pixel reads',{
+test('native affine tiles and dense transforms preserve transparent edges, crops and single-pixel reads',{
   skip:process.platform!=='darwin'||process.arch!=='arm64'
 },t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
 import numpy as np
 from PIL import Image
-from image_documents import image_pixels
+from image_documents import ImageSurface, image_pixels, placed_image_tiles
 from paint_kernel import affine_sampling_kernel
 
 sample=affine_sampling_kernel()
@@ -2501,14 +2501,21 @@ if sample is None:
 rng=np.random.default_rng(373)
 # A center that lies on the source edge distinguishes the runtime's fused
 # coordinate arithmetic even when a source has only one column.
-affine=(.74,-.1,-.4,.02,.94,-.4)
 raw=rng.random((5,1,4),dtype=np.float32)
-expected=np.stack([np.asarray(Image.fromarray(raw[:,:,channel]).transform(
-    (27,21),Image.Transform.AFFINE,affine,resample=Image.Resampling.BILINEAR))
-    for channel in range(4)],axis=-1)[::-1].reshape(-1,4)
-np.testing.assert_array_equal(sample(raw,(27,21),affine),expected)
-bands=[sample(raw,(27,21),affine,start,min(4,21-start)) for start in range(0,21,4)]
-np.testing.assert_array_equal(np.concatenate(bands),expected)
+raw[1:3,:,3]=0
+for affine in ((.74,-.1,-.4,.02,.94,-.4), (1,0,-.5,0,1,-.5),
+               (-1,0,5.5,0,-1,6.5), (1,0,40,0,1,0)):
+    expected=np.stack([np.asarray(Image.fromarray(raw[:,:,channel]).transform(
+        (27,21),Image.Transform.AFFINE,affine,resample=Image.Resampling.BILINEAR))
+        for channel in range(4)],axis=-1)[::-1].reshape(-1,4)
+    np.testing.assert_array_equal(sample(raw,(27,21),affine),expected)
+    spans=[(start,min(4,21-start)) for start in range(0,21,4)]
+    bands=[sample(raw,(27,21),affine,start,rows) for start,rows in spans]
+    np.testing.assert_array_equal(np.concatenate(bands),expected)
+    sparse=[sample(raw,(27,21),affine,start,rows,occupied=True) for start,rows in spans]
+    ids=np.flatnonzero(expected[:,3]>0)
+    np.testing.assert_array_equal(np.concatenate([band[0] for band in sparse]),ids)
+    np.testing.assert_array_equal(np.concatenate([band[1] for band in sparse]),expected[ids])
 
 raw=rng.random((91,231,4),dtype=np.float32)
 raw[:,:,3][raw[:,:,3]<.4]=0
@@ -2520,6 +2527,15 @@ for point,window in [(None,None),(None,(2650,1153,107,71)),(362*512+338,None)]:
     actual=image_pixels(layer,{},512,'srgb',point,window,raw)
     assert np.any(actual[:,3])
     np.testing.assert_array_equal(actual,expected)
+for size,window in ((512,None),(151,(2630,1120,151))):
+    with patch('image_documents.affine_sampling_kernel',return_value=None):
+        expected=image_pixels(layer,{},size,'srgb',window=window,raw=raw)
+    ids=np.flatnonzero(expected[:,3]>0)
+    assert len(ids)>0
+    with patch('image_documents.placed_layer_pixels',return_value=raw):
+        tiles=list(placed_image_tiles(layer,ImageSurface(size,{},window),{},'srgb'))
+    np.testing.assert_array_equal(np.concatenate([tile[0] for tile in tiles]),ids)
+    np.testing.assert_array_equal(np.concatenate([tile[1] for tile in tiles]),expected[ids])
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run affine parity checks');

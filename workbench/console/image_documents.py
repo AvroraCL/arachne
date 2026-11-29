@@ -964,16 +964,20 @@ def placed_image_tiles(layer, surface, assets, space):
     raw = placed_layer_pixels(layer,assets,space)
     height,width = raw.shape[:2]
     native = affine_sampling_kernel()
-    if native is None or surface.window or is_untransformed_image(layer,width,height,size):
+    raster = 4096 if surface.window else size
+    if native is None or is_untransformed_image(layer,width,height,raster):
         yield from image_tiles(image_pixels(layer,assets,size,space,window=surface.window,raw=raw))
         return
-    # Sample each band at the original raster coordinates, without allocating
-    # a dense 4K RGBA layer just to discard its transparent pixels.
-    affine = image_affine(layer,width,height,size)
+    affine = image_affine(layer,width,height,raster)
+    if surface.window:
+        left,top,_ = surface.window
+        a,b,c,d,e,f = affine
+        affine = (a,b,c+a*left+b*top,d,e,f+d*left+e*top)
     step = max(1,131072//size)
     for start in range(0,size,step):
-        pixels = native(raw,(size,size),affine,start,min(step,size-start))
-        yield from image_tiles(pixels,start*size)
+        ids,pixels = native(raw,(size,size),affine,start,min(step,size-start),occupied=True)
+        if len(ids):
+            yield ids,pixels
 
 
 def pixel_tiles(ids, alpha, premult):
