@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import {usesPackedPng} from './cycles-limits.mjs';
 import {downloadPngScanlines,setPngOutputSpace} from './render-png-pixels.mjs';
-import {prepareExrPixels,taggedExr} from './render-exr-color.mjs';
+import {defaultExrSpace,exrSpaces} from './render-exr-color.mjs';
+import {createExrScanlines} from './image-move-kernel.mjs';
 import {createViewportModelLoader} from './viewport-model-loader.mjs';
 import {applySurfaceMarks,applySourceFactors} from './viewport-materials.mjs';
 import {applyModelState} from './paint-model-state.mjs';
@@ -111,33 +112,27 @@ function outputCanvas(source,settings,region){
 }
 
 async function downloadLinearExr(renderer,target,settings,region){
-  const {EXRExporter}=await import('three/addons/exporters/EXRExporter.js');
   const [left,top,right,bottom]=region?.pixels||[0,0,target.width,target.height];
   const width=right-left,height=bottom-top;
   const [outputWidth,outputHeight]=region?.output||[width,height];
-  // WebGL buffers start at the bottom. EXRExporter flips their rows on export.
-  const pixels=new Float32Array(width*height*4);
-  await renderer.readRenderTargetPixelsAsync(target,left,target.height-bottom,width,height,pixels);
-  prepareExrPixels(pixels,settings.transparent,settings.exrSpace);
-  let output=pixels;
-  if(region&&!region.crop){
-    output=new Float32Array(outputWidth*outputHeight*4);
-    if(!settings.transparent)for(let i=3;i<output.length;i+=4)output[i]=1;
-    for(let row=0;row<height;row++){
-      const start=row*width*4;
-      output.set(pixels.subarray(start,start+width*4),((outputHeight-bottom+row)*outputWidth+left)*4);
-    }
+  const placedX=region&&!region.crop?left:0,placedY=region&&!region.crop?top:0;
+  const space=settings.exrSpace??defaultExrSpace,{matrix,primaries}=exrSpaces[space];
+  const encoder=await createExrScanlines(outputWidth,outputHeight,settings.bitDepth!==32,
+    primaries,space,matrix,settings.transparent===true);
+  const stripHeight=128;
+  const pixels=new Float32Array(width*Math.min(stripHeight,height)*4),parts=[encoder.header];
+  for(let y=0;y<outputHeight;y+=stripHeight){
+    const rows=Math.min(stripHeight,outputHeight-y),start=Math.max(y,placedY);
+    const end=Math.min(y+rows,placedY+height),count=Math.max(0,end-start);
+    const source=pixels.subarray(0,count*width*4);
+    if(count)await renderer.readRenderTargetPixelsAsync(target,left,target.height-(top+end-placedY),width,count,source);
+    parts.push(encoder.strip(y,rows,source,placedX,start,width));
   }
-  const texture=new THREE.DataTexture(output,outputWidth,outputHeight,THREE.RGBAFormat,THREE.FloatType);
-  try{
-    const bytes=await new EXRExporter().parse(texture,{compression:0,type:settings.bitDepth===32?THREE.FloatType:THREE.HalfFloatType});
-    const url=URL.createObjectURL(taggedExr(bytes,outputHeight,settings.exrSpace));
-    // The isolated browser stays open until the worker has collected the download.
-    const anchor=document.createElement('a');
-    anchor.href=url;
-    anchor.download='render.exr';
-    anchor.click();
-  }finally{texture.dispose();}
+  // The isolated browser stays open until the worker collects the download.
+  const anchor=document.createElement('a');
+  anchor.href=URL.createObjectURL(new Blob(parts,{type:'application/octet-stream'}));
+  anchor.download='render.exr';
+  anchor.click();
 }
 
 export async function renderImage(input){

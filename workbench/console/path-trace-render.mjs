@@ -47,6 +47,7 @@ export async function renderPathTrace(input,files,{signal,onSample,registerBrows
       if(name==='/')return route.fulfill({contentType:'text/html',body:
         '<!doctype html><meta charset="utf-8"><script type="importmap">'+JSON.stringify(importMap)+'</script>'});
       if(Object.hasOwn(files,name))return route.fulfill({path:files[name]});
+      if(name==='/image-move-kernel.wasm')return route.fulfill({path:path.join(root,'public',name.slice(1)),contentType:'application/wasm'});
       if(/^\/[\w-]+\.mjs$/.test(name))return route.fulfill({path:path.join(root,'public',name.slice(1)),contentType:'text/javascript'});
       if(/^\/vendor\/three\/(?:build|examples\/jsm)(?:\/[\w.-]+)+\.js$/.test(name)||
         /^\/vendor\/(?:three-gpu-pathtracer|three-mesh-bvh)\/build\/index\.module\.js$/.test(name))

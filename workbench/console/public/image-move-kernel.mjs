@@ -28,7 +28,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
 
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,pack_live_textures,
   compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
-  decode_brush_tile_rgba,convert_display_rgba,raster_live_channel}){
+  decode_brush_tile_rgba,convert_display_rgba,raster_live_channel,write_exr_header,write_exr_scanlines}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
   let previousTransfer;
   function scratch(end){
@@ -62,6 +62,28 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
       target.set(strip,offset);
     }
     return true;
+  }
+  function exr(width,height,half,primaries,space,matrix,transparent){
+    const colorId=new TextEncoder().encode(space),idAt=spriteAt+32,headerAt=idAt+colorId.length;
+    const bytes=scratch(headerAt+512+colorId.length+8*height);
+    new Float32Array(memory.buffer,spriteAt,8).set(primaries);
+    bytes.set(colorId,idAt);
+    const length=write_exr_header(width,height,half,spriteAt,idAt,colorId.length,headerAt);
+    const header=bytes.slice(headerAt,headerAt+length);
+    return {
+      header,
+      strip(first,rows,pixels,left,top,sourceWidth){
+        const sourceHeight=pixels.length/(4*sourceWidth);
+        const geometryAt=spriteAt+72,sourceAt=geometryAt+7*4,outputAt=sourceAt+pixels.byteLength;
+        const length=rows*(8+width*(half?8:16)),bytes=scratch(outputAt+length);
+        if(matrix)new Float64Array(memory.buffer,spriteAt,9).set(matrix);
+        new Uint32Array(memory.buffer,geometryAt,7).set([width,first,rows,left,top,sourceWidth,sourceHeight]);
+        new Float32Array(memory.buffer,sourceAt,pixels.length).set(pixels);
+        write_exr_scanlines(sourceAt,geometryAt,matrix?spriteAt:0,half,transparent,outputAt);
+        // Blob snapshots the strip before the shared WASM scratch is reused.
+        return new Blob([bytes.subarray(outputAt,outputAt+length)]);
+      }
+    };
   }
   function band(sprite,patch,x,y,left,top,plane,transfer){
     const {width,height,data}=patch;
@@ -325,7 +347,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return true;
   }
-  return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile,displayRGB,liveRaster};
+  return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile,displayRGB,liveRaster,exr};
 }
 
 let loading,composite;
@@ -349,3 +371,8 @@ export function selectionBrushMask(...inputs){return composite?.selectionBrushMa
 export function decodeBrushTile(...inputs){return composite?.decodeBrushTile(...inputs);}
 export function convertDisplayRGB(...inputs){return composite?.displayRGB(...inputs);}
 export function rasterLiveChannel(...inputs){return composite?.liveRaster(...inputs);}
+export async function createExrScanlines(...inputs){
+  await prepareMoveKernel();
+  if(!composite)throw Error('无法加载 OpenEXR 编码器');
+  return composite.exr(...inputs);
+}
