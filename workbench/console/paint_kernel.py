@@ -907,6 +907,64 @@ def blend_rgb_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_atlas_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_int32, c_int64, c_size_t, c_ubyte, c_void_p, create_string_buffer
+    import json
+    import math
+    import numpy as np
+
+    library = native_paint_library()
+    read = getattr(library,'arachne_load_material_atlas_v1',None)
+    if read is None:
+        return None
+    release = library.arachne_free_material_atlas_v1
+    release.argtypes,release.restype = [c_void_p],None
+
+    class AtlasView(Structure):
+        _fields_ = [(name,c_void_p) for name in ('owner','positions','protected','collision','allowed','eligible','uv')]+[
+            ('side',c_size_t),('owner_wide',c_bool),('positions_wide',c_bool)]
+
+    read.argtypes,read.restype = [c_char_p,c_size_t,POINTER(AtlasView),c_void_p,c_size_t],c_void_p
+
+    class AtlasOwner:
+        def __init__(self,handle):
+            self.handle = handle
+
+        def __del__(self):
+            release(self.handle)
+
+    def load(cache,bundle,material,step,surface_only=False):
+        request = json.dumps(dict(cache=os.fspath(cache),bundle=os.fspath(bundle),material=material,
+                                  step=step,surface_only=surface_only)).encode('utf-8')
+        error,view = create_string_buffer(1024),AtlasView()
+        handle = read(request,len(request),byref(view),error,len(error))
+        if handle is None:
+            raise ValueError('无法读取涂装 UV：'+error.value.decode('utf-8','replace'))
+        backing = AtlasOwner(handle)
+        def array(name,ctype,shape):
+            address = getattr(view,name)
+            if address is None:
+                return None
+            storage = (ctype*math.prod(shape)).from_address(address)
+            # NumPy views retain the ctypes storage through their memoryview
+            # and keep the native atlas alive even after the cache is evicted.
+            storage.atlas = backing
+            pixels = np.ctypeslib.as_array(storage).reshape(shape)
+            pixels.flags.writeable = False
+            return pixels
+        shape = (view.side,view.side)
+        count = view.side**2
+        owner = array('owner',c_int64 if view.owner_wide else c_int32,(count,))
+        positions = array('positions',c_double if view.positions_wide else c_float,(count,3))
+        def flags(name):
+            pixels = array(name,c_ubyte,(count,))
+            return pixels.view(np.bool_) if pixels is not None else None
+        return owner,positions,flags('allowed'),flags('protected'),flags('collision'),flags('eligible'),array('uv',c_float,(count,2)),shape
+
+    return load
+
+
+@lru_cache(maxsize=1)
 def legacy_top_atlas_kernel():
     from ctypes import POINTER, Structure, byref, c_bool, c_double, c_int64, c_size_t, c_void_p
     import numpy as np
@@ -4362,7 +4420,7 @@ def require_native_paint():
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
-        transfer_rgb_kernel, adjustment_layer_kernel, legacy_top_atlas_kernel, material_stack_kernel, material_layer_mix_kernel, material_finish_group_kernel,
+        transfer_rgb_kernel, adjustment_layer_kernel, material_atlas_kernel, material_stack_kernel, material_layer_mix_kernel, material_finish_group_kernel,
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,

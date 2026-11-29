@@ -15,14 +15,13 @@ import numpy as np
 
 from paint_surface import Surface, registered_surface
 from paint_kernel import (
-    decal_sample_kernel, legacy_top_atlas_kernel,
+    decal_sample_kernel, material_atlas_kernel,
     material_atlas_uvs_kernel, material_bake_output_kernel, material_document_sampler, material_finish_group_kernel, material_layer_uv_kernel,
     material_mask_stack_kernel,
     material_layer_mix_kernel, material_preview_kernel, material_stack_kernel,
-    read_registration_cache,
 )
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
-from material_graph import MaterialGraph, MaterialImages, PreviewImages, decode_image
+from material_graph import MaterialGraph, MaterialImages, PreviewImages
 from image_color_spaces import decode, display_pixels, profiled_copy
 from image_documents import embedded_image_assets,document_pixels,document_pixel,framed_composite,framed_pixels,composite_document,clipboard_png,png_bytes,layout_probe,image_selection_sample,image_edge_view,exact_stroke_window,brush_tile,opacity_preview
 
@@ -116,35 +115,10 @@ def atlas_uv(ids, shape, *, centers=False):
 @lru_cache(maxsize=2)
 def geometry(cache, bundle, material, binding, step, surface_only=False):
     cache, bundle = Path(cache), Path(bundle)
-    geo = json.loads((cache/'geometry_report.json').read_bytes())
-    if not geo.get('uv_unchanged'):
-        raise ValueError('登记缓存未通过原 UV 校验')
-    stem = next(m['file'] for m in geo['materials'] if m['name'] == material)
-    mapping = read_registration_cache(cache/'mapping'/f'{stem}.npz',
-                                      'owner','protected','collision','xyz',step=step,atlas=True)
-    owner_grid = mapping.pop('owner')
-    owner = owner_grid.ravel()
-    shape = owner_grid.shape
-    protected, conflict = (mapping.pop(key).ravel().astype(bool,copy=False) for key in ('protected','collision'))
-    allowed = (owner >= 0) & ~protected & ~conflict
-    xyz = mapping['xyz'].reshape(-1,3)
-    del mapping
-    valid = uv = None
-    if not surface_only:
-        # Only legacy fixed-top decals need a second full UV projection atlas.
-        # 3D brush/mask/projector references consume the registered Surface.
-        view_index = geo['view_names'].index('top')
-        faces = read_registration_cache(cache/'mapping/faces.npz','choice','scores')
-        cameras = json.loads((bundle/'cameras.json').read_bytes())
-        resolved = json.loads((cache/'resolved_config.json').read_bytes())
-        view, options = cameras['views']['top'], resolved['designs']['top']
-        project = legacy_top_atlas_kernel()
-        if project is None:
-            raise RuntimeError('旧顶视投影需要新版 Rust 内核，请重新构建工作台')
-        receiver = decode_image(bundle/'top/receiver.png','L')
-        protected_view = decode_image(bundle/'top/protected.png','L')
-        valid,uv = project(xyz,owner,allowed,faces['choice'],faces['scores'][:,view_index],receiver,protected_view,
-                           cameras['center'],view,view_index,options,resolved.get('grazing_cos',.2))
+    load = material_atlas_kernel()
+    if load is None:
+        raise RuntimeError('读取材质 UV 图集需要新版 Rust 内核，请重新构建工作台')
+    owner,xyz,allowed,protected,conflict,valid,uv,shape = load(cache,bundle,material,step,surface_only)
     positions, triangle_valid, normals, objects, polygons, protected_faces = registered_surface(
         str(bundle),str(cache/'mapping/faces.npz'),binding)
     surface = Surface(positions,triangle_valid,normals,objects,xyz,owner,allowed,live=step>=8,

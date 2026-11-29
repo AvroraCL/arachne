@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Error, ErrorKind, Read, Write};
 use std::path::Path;
+use std::path::PathBuf;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
@@ -60,6 +61,7 @@ pub(crate) unsafe trait Numeric: Copy + Default {
 unsafe impl Numeric for u8 { const DTYPE: &'static str = "|u1"; }
 unsafe impl Numeric for i16 { const DTYPE: &'static str = if cfg!(target_endian = "little") { "<i2" } else { ">i2" }; }
 unsafe impl Numeric for i32 { const DTYPE: &'static str = if cfg!(target_endian = "little") { "<i4" } else { ">i4" }; }
+unsafe impl Numeric for i64 { const DTYPE: &'static str = if cfg!(target_endian = "little") { "<i8" } else { ">i8" }; }
 unsafe impl Numeric for f32 { const DTYPE: &'static str = if cfg!(target_endian = "little") { "<f4" } else { ">f4" }; }
 unsafe impl Numeric for f64 { const DTYPE: &'static str = if cfg!(target_endian = "little") { "<f8" } else { ">f8" }; }
 unsafe impl<T: Numeric, const N: usize> Numeric for [T; N] where [T; N]: Default {
@@ -149,7 +151,7 @@ pub unsafe extern "C" fn arachne_write_registration_npz_v1(
     write_error(result, error, capacity)
 }
 
-fn write_error(
+pub(crate) fn write_error(
     result: Result<(), Box<dyn std::error::Error>>,
     error: *mut u8,
     capacity: usize,
@@ -329,9 +331,42 @@ fn read_grid(
 
 pub(crate) struct CacheReader(ZipArchive<BufReader<File>>);
 
+#[derive(serde::Deserialize)]
+pub(crate) struct MappingReport {
+    pub(crate) uv_unchanged: bool,
+    pub(crate) uv_before_sha256: Option<String>,
+    #[serde(default)]
+    pub(crate) view_names: Vec<String>,
+    materials: Vec<MappingMaterial>,
+}
+
+#[derive(serde::Deserialize)]
+struct MappingMaterial {
+    name: String,
+    file: String,
+}
+
+impl MappingReport {
+    pub(crate) fn read(cache: &Path) -> CacheResult<Self> {
+        Ok(serde_json::from_reader(BufReader::new(File::open(cache.join("geometry_report.json"))?))?)
+    }
+
+    pub(crate) fn atlas_path(&self, cache: &Path, material: &str) -> CacheResult<PathBuf> {
+        let slot = self.materials.iter().find(|slot| slot.name == material)
+            .ok_or("登记缓存缺少当前材质的原 UV")?;
+        Ok(cache.join("mapping").join(format!("{}.npz", crate::glb_surface_cache::member(&slot.file)?)))
+    }
+}
+
 impl CacheReader {
     pub(crate) fn open(path: &Path) -> CacheResult<Self> {
         Ok(Self(ZipArchive::new(BufReader::with_capacity(256 * 1024, File::open(path)?))?))
+    }
+
+    pub(crate) fn array_format(&mut self, name: &str) -> CacheResult<(u8, usize, Vec<usize>)> {
+        let mut member = self.0.by_name(&format!("{name}.npy"))?;
+        let (header, _) = ArrayHeader::read(&mut member)?;
+        Ok((header.dtype.to_bytes()[1], header.item_size, header.dimensions))
     }
 
     pub(crate) fn uv_guide_cells(&mut self, atlas: usize, step: usize) -> CacheResult<Vec<u8>> {

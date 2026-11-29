@@ -48,7 +48,7 @@ fn source_profile<'a>(info: &'a png::Info<'_>, space: &str) -> Result<Option<&'a
     }
 }
 
-fn read_material(
+pub(crate) fn read_material(
     reader: impl BufRead + Seek,
     channels: u8,
     edge: usize,

@@ -160,6 +160,7 @@ mod material_ramp;
 mod material_math;
 mod material_wave;
 mod material_surface;
+mod material_atlas;
 mod material_mask;
 mod material_mask_stack;
 mod material_stack;

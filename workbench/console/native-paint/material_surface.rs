@@ -6,17 +6,18 @@ use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct TopProjection {
-    center: [f64; 3],
-    right: [f64; 3],
-    up: [f64; 3],
-    span: f64,
-    grazing: f64,
-    view: i64,
-    width: usize,
-    height: usize,
-    flip_u: bool,
-    flip_v: bool,
+    pub(crate) center: [f64; 3],
+    pub(crate) right: [f64; 3],
+    pub(crate) up: [f64; 3],
+    pub(crate) span: f64,
+    pub(crate) grazing: f64,
+    pub(crate) view: i64,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) flip_u: bool,
+    pub(crate) flip_v: bool,
 }
 
 #[repr(C)]
@@ -43,27 +44,16 @@ fn top_coordinates(position: [f64; 3], camera: &TopProjection) -> [f64; 2] {
     ]
 }
 
-fn project_top<const WIDE: bool>(
-    source: &TopAtlasSources,
+pub(crate) fn project_top(
     camera: &TopProjection,
     owners: impl Iterator<Item = i64>,
-    valid: &mut [u8],
-    uv: &mut [[f32; 2]],
+    allowed: &[u8],
+    choices: &[i64],
+    score: impl Fn(usize) -> f64,
+    point: impl Fn(usize) -> [f64; 3],
+    [receiver, protected]: [&[u8]; 2],
+    (valid, uv): (&mut [u8], &mut [[f32; 2]]),
 ) -> bool {
-    let pixels = camera.width * camera.height;
-    let (receiver, protected, choice, allowed) = unsafe {
-        (
-            from_raw_parts(source.receiver, pixels),
-            from_raw_parts(source.protected, pixels),
-            from_raw_parts(source.choices, source.faces),
-            from_raw_parts(source.allowed, source.texels),
-        )
-    };
-    let cutoff = if source.scores.kind == 0 {
-        f64::from(camera.grazing as f32)
-    } else {
-        camera.grazing
-    };
     for (row, ((owner, &allowed), (valid, uv))) in owners
         .zip(allowed)
         .zip(valid.iter_mut().zip(uv))
@@ -73,21 +63,13 @@ fn project_top<const WIDE: bool>(
             continue;
         }
         let owner = owner as usize;
-        let Some(&view) = choice.get(owner) else {
+        let Some(&view) = choices.get(owner) else {
             return false;
         };
-        if view != camera.view || !(unsafe { source.scores.scalar_f64(owner) } >= cutoff) {
+        if view != camera.view || !(score(owner) >= camera.grazing) {
             continue;
         }
-
-        let point = std::array::from_fn(|axis| unsafe {
-            if WIDE {
-                source.xyz.sample::<f64>(row, axis)
-            } else {
-                f64::from(source.xyz.sample::<f32>(row, axis))
-            }
-        });
-        let [u, v] = top_coordinates(point, camera);
+        let [u, v] = top_coordinates(point(row), camera);
         if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
             continue;
         }
@@ -126,15 +108,28 @@ pub unsafe extern "C" fn arachne_project_legacy_top_v1(
             from_raw_parts_mut(uv, source.texels),
         )
     };
+    let image_size = camera.width * camera.height;
+    let (allowed, choices, receiver, protected) = unsafe {
+        (from_raw_parts(source.allowed, source.texels), from_raw_parts(source.choices, source.faces),
+         from_raw_parts(source.receiver, image_size), from_raw_parts(source.protected, image_size))
+    };
+    let mut camera = *camera;
+    if source.scores.kind == 0 {
+        camera.grazing = f64::from(camera.grazing as f32);
+    }
+    let point = |row| std::array::from_fn(|axis| unsafe {
+        if source.xyz.kind == 0 {
+            f64::from(source.xyz.sample::<f32>(row, axis))
+        } else {
+            source.xyz.sample::<f64>(row, axis)
+        }
+    });
+    let score = |face| unsafe { source.scores.scalar_f64(face) };
     macro_rules! project {
         ($kind:ty) => {{
             let owners = unsafe { from_raw_parts(source.owners.cast::<$kind>(), source.texels) };
-            let owners = owners.iter().copied().map(i64::from);
-            if source.xyz.kind == 0 {
-                project_top::<false>(source, camera, owners, valid, uv)
-            } else {
-                project_top::<true>(source, camera, owners, valid, uv)
-            }
+            project_top(&camera, owners.iter().copied().map(i64::from), allowed, choices,
+                        score, point, [receiver, protected], (valid, uv))
         }};
     }
     if source.wide_owners {

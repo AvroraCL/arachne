@@ -33,6 +33,44 @@ try{
   await until(()=>fetch(base+'/api/health').then(r=>r.ok,()=>false),'工作台启动');
   const project=await api('/api/projects',{workflowType:'pbr_paint',name:'渐变材质试板',modelTemplate:'plane'},201);
   const route='/api/projects/'+project.id,paint=route+'/paint';
+  // Build the registered surface through the same endpoint used by the viewport.
+  const initial=await fetch(base+paint+'/live',{method:'POST',headers,
+    body:JSON.stringify({revision:project.revision,resolution:256,format:'pbr8'})});
+  assert.equal(initial.status,200,initial.ok?'':await initial.text());
+  assert.equal((await initial.arrayBuffer()).byteLength,256*256*15);
+  execFileSync(pythonExecutable(),['-B','-c',`
+import json,sys,weakref
+from pathlib import Path
+import numpy as np
+from paint_worker import geometry
+from paint_kernel import read_registration_cache
+
+source=json.loads(sys.argv[1])
+args=(source['cacheRun'],source['bundle'],source['material'],'material-atlas-test',16)
+surface,protected,collision,eligible,uv,shape=geometry(*args)
+cache=Path(source['cacheRun'])
+report=json.loads((cache/'geometry_report.json').read_bytes())
+member=next(slot['file'] for slot in report['materials'] if slot['name']==source['material'])
+old=read_registration_cache(cache/'mapping'/(member+'.npz'),'owner','protected','collision','xyz',step=16,atlas=True)
+assert shape==(256,256) and eligible.any() and (eligible<=surface.allowed).all()
+np.testing.assert_array_equal(surface.allowed,(old['owner'].ravel()>=0)&~protected&~collision)
+np.testing.assert_array_equal(surface.xyz,old['xyz'].reshape(-1,3))
+np.testing.assert_array_equal(protected,old['protected'].ravel().astype(bool))
+np.testing.assert_array_equal(collision,old['collision'].ravel().astype(bool))
+retained=surface.owner[::71]
+reference=old['owner'].ravel()[::71]
+backing=retained
+while isinstance(backing,np.ndarray):
+    backing=backing.base
+owner=weakref.ref(backing.obj.atlas)
+assert not retained.flags.writeable
+del backing,surface,protected,collision,eligible,uv
+geometry.cache_clear()
+assert owner() is not None
+np.testing.assert_array_equal(retained,reference)
+del retained
+assert owner() is None
+`,JSON.stringify(project.source)],{cwd:new URL('..',import.meta.url),stdio:'inherit'});
   const graph=defaultMaterialGraph();
   graph.nodes.push(makeNode('ramp',100,310,'ramp'));
   graph.links=graph.links.filter(link=>link.to.port!=='color');

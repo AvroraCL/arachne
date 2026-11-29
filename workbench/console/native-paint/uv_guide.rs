@@ -1,44 +1,26 @@
 //! Draw the original UV guide from the registered material's frozen atlas.
 
 use crate::document_png::encode_scanlines;
-use crate::glb_surface_cache::{member, ATLAS};
-use crate::registration_cache::CacheReader;
+use crate::glb_surface_cache::ATLAS;
+use crate::registration_cache::{CacheReader, MappingReport};
 use png::{ColorType, Info};
 use serde::{Deserialize, Serialize};
-use std::fs;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 const SIDE: usize = 1024;
 
-#[derive(Deserialize)]
-struct Report {
-    uv_unchanged: bool,
-    uv_before_sha256: String,
-    materials: Vec<Material>,
-}
-
-#[derive(Deserialize)]
-struct Material {
-    name: String,
-    file: String,
-}
-
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn mapping_path(cache: &Path, material: &str, expected_uv: Option<&str>) -> Result<PathBuf> {
-    let report: Report = serde_json::from_slice(&fs::read(cache.join("geometry_report.json"))?)?;
-    if !report.uv_unchanged || expected_uv.is_some_and(|hash| hash != report.uv_before_sha256) {
+    let report = MappingReport::read(cache)?;
+    if !report.uv_unchanged
+        || report.uv_before_sha256.is_none()
+        || expected_uv.is_some_and(|hash| Some(hash) != report.uv_before_sha256.as_deref())
+    {
         return Err("UV 参考与登记模型的原 UV 不一致".into());
     }
-    let material = report
-        .materials
-        .iter()
-        .find(|slot| slot.name == material)
-        .ok_or("登记缓存缺少当前材质的原 UV")?;
-    Ok(cache
-        .join("mapping")
-        .join(format!("{}.npz", member(&material.file)?)))
+    report.atlas_path(cache, material)
 }
 
 pub fn write_uv_guide(
