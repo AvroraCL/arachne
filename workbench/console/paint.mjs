@@ -1662,9 +1662,17 @@ export async function savePaintText(doc,{revision,text,placement,layerId,documen
   if(current.revision!==revision)throw revisionError(current);
   const name=textLayerName(style),{entry}=png;
   const {width,height}=entry,edge=Math.max(width,height);
-  if(target&&target[assetField]===entry.id&&isDeepStrictEqual(target.text,style)){
-    ensurePaintAsset(current,png);
-    return {document:current,asset:entry,layerId};
+  if(target&&isDeepStrictEqual(target.text,style)){
+    if(target[assetField]===entry.id){
+      ensurePaintAsset(current,png);
+      return {document:current,asset:entry,layerId};
+    }
+    // Earlier encoders produced different PNG bytes for the same text pixels.
+    const previous=asset(current,target[assetField]);
+    try{
+      if(sha256(previous?.id)&&hash(path.join(projectDir(doc.id),'assets','paint-'+previous.id+'.png'))===previous.id)
+        return {document:current,asset:previous,layerId};
+    }catch(error){if(error.code!=='ENOENT')throw error;}
   }
   let selected=layerId;
   const result=writePaintAsset(current,revision,png,target?'编辑文字层':'添加文字层',p=>{

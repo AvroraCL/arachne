@@ -432,8 +432,30 @@ assert np.count_nonzero((number[:,:,3]>0)&(number[:,:,3]<150))>500
   assert.equal(doc.paint.layers.find(layer=>layer.id===binding.id).documentMaps.color,'design');
   const previewAfter=await materialScreenshot('material-title-780');
   assert.notDeepEqual(previewAfter,previewBefore);
+
+  // Simulate reopening a saved project whose text PNG was encoded by Pillow.
+  const project=path.join(data,'projects',doc.id);
+  const asset=doc.paint.assets[number().asset],assets=path.join(project,'assets');
+  const legacyPng=execFileSync(pythonExecutable(),['-B','-c',
+    'from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.stdout.buffer,"PNG")',path.join(assets,asset.file)]);
+  const legacyId=createHash('sha256').update(legacyPng).digest('hex'),file='paint-'+legacyId+'.png';
+  assert.notEqual(legacyId,asset.id);
+  await fs.writeFile(path.join(assets,file),legacyPng);
+  const manifest=path.join(project,'project.json');
+  const restored=JSON.parse(await fs.readFile(manifest,'utf8'));
+  restored.paint.assets[legacyId]={...asset,id:legacyId,sha256:legacyId,file};
+  restored.paint.imageDocuments.design.layers.find(layer=>layer.id===numberId).asset=legacyId;
+  await fs.writeFile(manifest,JSON.stringify(restored));
+  const unchanged=await api(paint+'/text',{revision:doc.revision,documentId:'design',layerId:numberId,text:number().text},201);
+  assert.equal(unchanged.document.revision,doc.revision);
+  assert.equal(unchanged.asset.id,legacyId);
+  const changed=await api(paint+'/text',{revision:doc.revision,documentId:'design',layerId:numberId,
+    text:{...number().text,content:'781'}},201);
+  assert.equal(changed.document.revision,doc.revision+1);
+  assert.notEqual(changed.asset.id,legacyId);
+
   assert.deepEqual(errors,[]);
-  console.log('PASS inline point/paragraph text, perspective and mesh, styled pixels, tonal blending, undo/redo, reopen and live material round trip:',data);
+  console.log('PASS inline point/paragraph text, perspective and mesh, styled pixels, tonal blending, undo/redo, reopen, legacy PNG reuse and live material round trip:',data);
 }finally{
   try{await browser?.close();}finally{
     if(server.exitCode===null&&server.signalCode===null){const done=once(server,'exit');server.kill();await done;}

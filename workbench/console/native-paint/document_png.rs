@@ -43,9 +43,16 @@ pub(crate) fn encode<'pixels>(
 pub(crate) fn encode_scanlines(
     info: Info<'_>, output: impl Write, rows: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
 ) -> Result<(), png::EncodingError> {
-    let color = info.color_type;
+    let filter = if info.color_type == ColorType::Grayscale { Filter::Up } else { Filter::Adaptive };
+    encode_filtered_scanlines(info, output, filter, rows)
+}
+
+pub(crate) fn encode_filtered_scanlines(
+    info: Info<'_>, output: impl Write, filter: Filter,
+    rows: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
+) -> Result<(), png::EncodingError> {
     let mut encoder = Encoder::with_info(output, info)?;
-    encoder.set_filter(if color == ColorType::Grayscale { Filter::Up } else { Filter::Adaptive });
+    encoder.set_filter(filter);
     encoder.set_deflate_compression(DeflateCompression::Level(3));
     let mut png = encoder.write_header()?;
     let mut stream = png.stream_writer()?;

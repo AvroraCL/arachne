@@ -3032,14 +3032,15 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
-test('native text effects match the legacy straight RGBA shadow, outline and gradient',t=>{
-  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+test('native text PNG preserves placement and straight RGBA shadow, outline and gradient',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-X','utf8','-c',`
+import io
 import math
 import numpy as np
 from PIL import Image, ImageChops, ImageColor, ImageFilter
-from paint_kernel import text_effects_kernel
+from paint_kernel import text_png_kernel
 
-render=text_effects_kernel()
+render=text_png_kernel()
 if render is None:
     print('unbuilt')
     raise SystemExit(0)
@@ -3051,6 +3052,11 @@ coverage[4:31,11:55]=rng.integers(0,256,(27,44),dtype=np.uint8)
 ink=Image.fromarray(coverage)
 edge=ink.filter(ImageFilter.MaxFilter(5))
 bounds=ink.getbbox()
+ink_mask=ink.crop(bounds)
+edge_bounds=edge.getbbox()
+edge_mask=edge.crop(edge_bounds)
+ink_tile=(ink_mask.tobytes(),*ink_mask.size,*bounds[:2])
+edge_tile=(edge_mask.tobytes(),*edge_mask.size,*edge_bounds[:2])
 base='#e6e3d7'
 outline={'color':'#1b3349','width':2}
 overlay={'color':'#d76a5b'}
@@ -3091,11 +3097,18 @@ for effects in cases:
     else:
         fill=colored(ink,effects.get('overlay',{}).get('color',base))
     expected.alpha_composite(fill)
-    result=render(ink.tobytes(),edge.tobytes() if outlined else None,size,bounds,base,effects)
-    assert result==expected.tobytes(),effects
+    result=Image.open(io.BytesIO(render(ink_tile,edge_tile if outlined else None,size,base,effects)))
+    assert result.mode=='RGBA' and result.size==size
+    assert result.tobytes()==expected.tobytes(),effects
+try:
+    render((bytes(9),3,3,1,1),None,size,base,{})
+except ValueError as error:
+    assert str(error)=='文字没有可用字形',error
+else:
+    raise AssertionError('empty glyph coverage must be rejected')
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
-  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel for text effect parity');
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel for text PNG parity');
   else assert.equal(outcome.trim(),'native');
 });
 

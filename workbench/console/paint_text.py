@@ -5,7 +5,14 @@ import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
-from paint_kernel import font_layout_kernel, text_effects_kernel, text_flow_kernel
+from paint_kernel import font_layout_kernel, png_pixel_encoder, text_png_kernel, text_flow_kernel
+
+
+def write_png(output, data):
+    if hasattr(output, 'write'):
+        output.write(data)
+    else:
+        Path(output).write_bytes(data)
 
 
 def render_legacy_text(style, font_path, output):
@@ -30,7 +37,10 @@ def render_legacy_text(style, font_path, output):
     ImageDraw.Draw(image).multiline_text((extra_x+padding-left,extra_y+padding-top), text, fill=style['color'], **options)
     if image.getbbox() is None:
         raise ValueError('文字没有可用字形')
-    image.save(output, 'PNG')
+    encode = png_pixel_encoder()
+    if encode is None:
+        raise ValueError('生成文字 PNG 需要重新构建 Rust 内核或更新桌面版')
+    write_png(output, encode(image.tobytes(),width*4,width,height,4))
     return (extra_x+padding,extra_y+padding)
 
 
@@ -96,21 +106,12 @@ def render_text(style, fallback_path, output, primary_path=None):
             if y-font.getmetrics()[0] >= y1:
                 break
             draw.text((x-x0,y-y0),line,font=font,anchor='ls',fill=255,stroke_width=stroke_width,stroke_fill=255)
-        mask = Image.new('L',size)
-        mask.paste(tile,(x0-left,y0-top))
-        return mask
+        return tile.tobytes(),x1-x0,y1-y0,x0-left,y0-top
 
-    ink = draw_mask()
-    bounds = ink.getbbox()
-    if bounds is None:
-        raise ValueError('文字没有可用字形')
-    render = text_effects_kernel()
+    render = text_png_kernel()
     if render is None:
-        raise ValueError('生成文字样式需要重新构建 Rust 内核或更新桌面版')
-    outline_mask = draw_mask(stroke).tobytes() if outline else None
-    pixels = render(ink.tobytes(),outline_mask,size,bounds,style['color'],effects)
-    # Use the existing PNG encoder so identical text keeps its asset digest.
-    Image.frombuffer('RGBA',size,pixels,'raw','RGBA',0,1).save(output,'PNG')
+        raise ValueError('生成文字 PNG 需要重新构建 Rust 内核或更新桌面版')
+    write_png(output, render(draw_mask(),draw_mask(stroke) if outline else None,size,style['color'],effects))
     return (-left,-top)
 
 

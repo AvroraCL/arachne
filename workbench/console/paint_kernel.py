@@ -128,14 +128,19 @@ def text_flow_kernel():
 
 
 @lru_cache(maxsize=1)
-def text_effects_kernel():
+def text_png_kernel():
     from ctypes import (POINTER, Structure, byref, c_char_p, c_float, c_int32,
-                        c_size_t, c_ssize_t, c_uint8)
+                        c_size_t, c_ssize_t, c_uint8, c_void_p, string_at)
 
-    paint = getattr(native_paint_library(),'arachne_text_effects_v1',None)
-    if paint is None:
+    library = native_paint_library()
+    encode = getattr(library,'arachne_encode_text_png_v1',None)
+    if encode is None:
         return None
+    release = library.arachne_free_document_png_v1
     rgb = c_uint8*3
+
+    class Tile(Structure):
+        _fields_ = [('pixels',c_char_p)] + [(key,c_size_t) for key in ('width','height','left','top')]
 
     class Shadow(Structure):
         _fields_ = [('color',rgb),('opacity',c_uint8),('offset',c_ssize_t*2),('blur',c_float)]
@@ -143,25 +148,34 @@ def text_effects_kernel():
     class Gradient(Structure):
         _fields_ = [('start',rgb),('end',rgb),('angle',c_int32)]
 
-    paint.argtypes = [c_char_p,c_char_p,c_size_t,c_size_t,POINTER(c_size_t),
-                      POINTER(c_uint8),POINTER(c_uint8),POINTER(Shadow),POINTER(Gradient),POINTER(c_uint8)]
-    paint.restype = None
+    encode.argtypes = [POINTER(Tile),POINTER(Tile),c_size_t,c_size_t,POINTER(c_uint8),
+                       POINTER(c_uint8),POINTER(Shadow),POINTER(Gradient),POINTER(c_size_t)]
+    encode.restype = c_void_p
+    release.argtypes = [c_void_p,c_size_t]
+    release.restype = None
 
     def color(value):
         return rgb.from_buffer_copy(bytes.fromhex(value[1:]))
 
-    def render(ink,outline,extent,bounds,base,effects):
+    def render(ink,outline,extent,base,effects):
         width,height = extent
+        coverage = Tile(*ink)
+        edge = Tile(*outline) if outline is not None else None
         outline_color = color(effects['outline']['color']) if outline is not None else None
         shadow, gradient = effects.get('shadow'), effects.get('gradient')
         shade = Shadow(color(shadow['color']),shadow['opacity'],
                        (c_ssize_t*2)(shadow['x'],shadow['y']),shadow['blur']) if shadow else None
         fill = Gradient(color(gradient['start']),color(gradient['end']),gradient['angle']) if gradient else None
-        pixels = bytearray(width*height*4)
-        output = (c_uint8*len(pixels)).from_buffer(pixels)
-        paint(ink,outline,width,height,(c_size_t*4)(*bounds),color(effects.get('overlay',{}).get('color',base)),
-              outline_color,byref(shade) if shade else None,byref(fill) if fill else None,output)
-        return pixels
+        length = c_size_t()
+        address = encode(byref(coverage),byref(edge) if edge else None,width,height,
+                         color(effects.get('overlay',{}).get('color',base)),outline_color,
+                         byref(shade) if shade else None,byref(fill) if fill else None,byref(length))
+        if not address:
+            raise ValueError('无法编码文字 PNG' if length.value else '文字没有可用字形')
+        try:
+            return string_at(address,length.value)
+        finally:
+            release(address,length.value)
 
     return render
 
@@ -3573,23 +3587,44 @@ def profiled_copy_kernel():
 
 
 @lru_cache(maxsize=1)
-def document_png_kernels():
-    from ctypes import byref, c_bool, c_char_p, c_size_t, c_ssize_t, c_uint8, c_uint32, c_void_p, string_at
-    import numpy as np
-    from image_color_spaces import GRAY_SPACES, PROFILED_SPACES, profile_bytes
+def png_pixel_encoder():
+    from ctypes import byref, c_char_p, c_size_t, c_ssize_t, c_uint8, c_uint32, c_void_p, string_at
 
     library = native_paint_library()
     encode = getattr(library,'arachne_encode_document_png_v1',None)
-    decode = getattr(library,'arachne_decode_gray_selection_png_v2',None)
-    if encode is None or decode is None:
+    if encode is None:
         return None
     release = library.arachne_free_document_png_v1
-    output = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    crop_type = c_uint32*4
     encode.argtypes = [c_void_p,c_ssize_t,c_uint32,c_uint32,c_uint8,c_uint8,c_char_p,c_size_t,c_void_p]
     encode.restype = c_void_p
     release.argtypes = [c_void_p,c_size_t]
     release.restype = None
+
+    def save(data,stride,width,height,format,tag=0,profile=b''):
+        length = c_size_t()
+        address = encode(data,stride,width,height,format,tag,profile,len(profile),byref(length))
+        if not address:
+            raise ValueError('无法编码 PNG')
+        try:
+            return string_at(address,length.value)
+        finally:
+            release(address,length.value)
+
+    return save
+
+
+@lru_cache(maxsize=1)
+def document_png_kernels():
+    from ctypes import c_bool, c_char_p, c_size_t, c_uint32
+    import numpy as np
+    from image_color_spaces import GRAY_SPACES, PROFILED_SPACES, profile_bytes
+
+    encode = png_pixel_encoder()
+    decode = getattr(native_paint_library(),'arachne_decode_gray_selection_png_v2',None)
+    if encode is None or decode is None:
+        return None
+    output = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    crop_type = c_uint32*4
     decode.argtypes = [c_char_p,c_size_t,c_uint32,crop_type,c_uint32,output]
     decode.restype = c_bool
 
@@ -3605,14 +3640,7 @@ def document_png_kernels():
         format = 5 if space in GRAY_SPACES and components==4 else components
         tag = 1 if space=='srgb' else 2 if space=='linear' else 0
         profile = profile_bytes(space) if space in PROFILED_SPACES else b''
-        length = c_size_t()
-        address = encode(pixels.ctypes.data,pixels.strides[0],width,height,format,tag,profile,len(profile),byref(length))
-        if not address:
-            raise ValueError('无法编码 PNG')
-        try:
-            return string_at(address,length.value)
-        finally:
-            release(address,length.value)
+        return encode(pixels.ctypes.data,pixels.strides[0],width,height,format,tag,profile)
 
     def load(file,size,crop=None,*,resize=None):
         left,top,width,height = crop or (0,0,size,size)
@@ -4480,7 +4508,7 @@ def flat_rectangle_kernel():
 def require_native_paint():
     """Verify the bundled library before an installer is published."""
     kernels = (
-        glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_mesh_export_kernel, glb_transform_kernel, font_layout_kernel, text_effects_kernel, text_flow_kernel,
+        glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_mesh_export_kernel, glb_transform_kernel, font_layout_kernel, text_png_kernel, text_flow_kernel,
         inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,
