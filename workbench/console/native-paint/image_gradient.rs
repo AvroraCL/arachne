@@ -17,7 +17,7 @@ impl Gradient {
         Self { start: [x, y], delta: [dx, dy], length_squared: dx * dx + dy * dy, radial }
     }
 
-    pub(crate) fn amount(&self, u: f64, v: f64) -> f32 {
+    fn amount(&self, u: f64, v: f64) -> f32 {
         let (x, y) = (u - self.start[0], v - self.start[1]);
         let t = if self.radial {
             ((x * x + y * y) / self.length_squared).sqrt()
@@ -128,50 +128,6 @@ pub unsafe extern "C" fn arachne_image_gradient_v1(
         }
     }
     used
-}
-
-/// Fill mask coverage at the given IDs, optionally borrowing authored UVs and
-/// fractional selection weights.
-///
-/// # Safety
-/// Grid describes a positive raster. All non-null arrays have count entries.
-/// Initialized output is disjoint from every other buffer. u and v are
-/// either both present or both null.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_mask_gradient_v1(
-    grid: *const [usize; 4],
-    axes: *const [f64; 4],
-    radial: bool,
-    base: f32,
-    first: f32,
-    last: f32,
-    ids: *const isize,
-    count: usize,
-    u: *const f64,
-    v: *const f64,
-    weights: *const f32,
-    output: *mut f32,
-) {
-    let (grid, gradient, ids, coords, weights, output) = unsafe {
-        (
-            *grid,
-            Gradient::new(*axes, radial),
-            from_raw_parts(ids, count),
-            (!u.is_null()).then(|| (from_raw_parts(u, count), from_raw_parts(v, count))),
-            (!weights.is_null()).then(|| from_raw_parts(weights, count)),
-            from_raw_parts_mut(output, count),
-        )
-    };
-    for (i, value) in output.iter_mut().enumerate() {
-        if weights.is_some_and(|weights| weights[i] <= 0.0) {
-            continue;
-        }
-        let (u, v) = coords.map_or_else(
-            || texel(grid, ids[i] as usize % grid[0], ids[i] as usize / grid[0]),
-            |(u, v)| (u[i], v[i]),
-        );
-        *value = mask_gradient_value(&gradient, (u, v), [base, first, last], weights.map(|w| w[i]));
-    }
 }
 
 pub(crate) fn mask_gradient_value(gradient: &Gradient, (u, v): (f64, f64), [base, first, last]: [f32; 3], weight: Option<f32>) -> f32 {

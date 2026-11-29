@@ -814,6 +814,105 @@ print('native')
 });
 
 
+// Independent reference for authored mask ordering, coordinates and clip coverage.
+const documentMaskReference = `
+from itertools import groupby
+from image_documents import IDENTITY_MASK, gradient_amount, mask_grid, translated_mask_surface, warp_map
+from image_filters import blur_gaussian, gaussian_box
+from paint_surface import iter_strokes
+
+def affine_to(u,v,space):
+    a,b,d,e,x,y=space
+    determinant=a*e-b*d
+    return (e*(u-x)-d*(v-y))/determinant,(-b*(u-x)+a*(v-y))/determinant
+
+def affine_from(u,v,space):
+    a,b,d,e,x,y=space
+    return a*u+d*v+x,b*u+e*v+y
+
+def sparse_uv(mask,grid,u,v):
+    ids,alpha,value=mask
+    side,raster,left,bottom=grid
+    x,y=u*raster-.5-left,(1-v)*raster-.5-bottom
+    col,row=np.floor(x).astype(int),np.floor(y).astype(int)
+    fx,fy=x-col,y-row
+    a,b=np.zeros(len(u),np.float32),np.zeros(len(u),np.float32)
+    for iy,wy in ((row,1-fy),(row+1,fy)):
+        for ix,wx in ((col,1-fx),(col+1,fx)):
+            keep=(iy>=0)&(iy<side)&(ix>=0)&(ix<side)
+            wants=iy[keep]*side+ix[keep]
+            found=np.minimum(np.searchsorted(ids,wants),len(ids)-1)
+            present=ids[found]==wants
+            a[keep]+=alpha[found]*present*wx[keep]*wy[keep]
+            b[keep]+=value[found]*present*wx[keep]*wy[keep]
+    return a,b
+
+def reference_document_mask(layer,surface):
+    side=surface.uv_shape[0]
+    identity=IDENTITY_MASK
+    base=layer.get('maskBase',1)
+    density=layer.get('maskDensity',1)
+    current=tuple(layer.get('maskTransform',identity))
+    steps=[(step['space'],step['placement'],warp_map(step['to'],True),warp_map(step['from'],False))
+           for step in layer.get('maskWarpSteps',[])]
+    def authored(edit):
+        return tuple(edit.get('maskSpace',identity)),edit.get('maskWarpIndex',0)
+    def mapping(ids,space,index):
+        u,v=affine_to(*surface._texel_uv(ids),current)
+        for frame,placement,inverse,forward in reversed(steps[index:]):
+            x,y=affine_to(*affine_from(u,v,frame),placement)
+            x,y,keep=inverse(x,y)
+            keep &=(x>=-1e-9)&(x<=1+1e-9)&(y>=-1e-9)&(y<=1+1e-9)
+            if keep.any():
+                x,y,valid=forward(x[keep],y[keep])
+                selected=np.flatnonzero(keep)[valid]
+                u[selected],v[selected]=affine_to(*affine_from(x[valid],y[valid],placement),frame)
+        return affine_from(u,v,space)
+    masks=[]
+    for (space,index),strokes in groupby(iter_strokes(layer.get('maskStrokes',[])),key=authored):
+        source=translated_mask_surface(surface,current,space)
+        mask=source.mask(list(strokes))
+        if mask is not None and len(mask[0]):
+            masks.append((space,index,mask_grid(side,source.window),mask))
+    def at(ids):
+        values=np.full(len(ids),base,dtype=np.float32)
+        gradient=layer.get('maskGradient')
+        if gradient:
+            space,index=authored(gradient)
+            uv=mapping(ids,space,index) if (space,index)!=(current,len(steps)) else None
+            weights=np.ones(len(ids),dtype=np.float32)
+            if 'clip' in gradient:
+                lookup=ids
+                if uv is not None:
+                    u,v=uv
+                    lookup=np.floor((1-v)*side).astype(int)*side+np.floor(u*side).astype(int)
+                    inside=(u>=0)&(u<1)&(v>0)&(v<=1)
+                weights=surface._selection_weights(lookup,gradient['clip'],gradient).astype(np.float32)
+                if uv is not None:
+                    weights=np.where(inside,weights,0)
+            a,b=(int(color[1:3],16)/255*alpha+base*(1-alpha)
+                 for color,alpha in zip(gradient['colors'],gradient['alpha']))
+            t=gradient_amount(surface,gradient,ids,uv)
+            fill=(1-t)*a+t*b
+            values=fill if 'clip' not in gradient else base+(fill-base)*weights
+        for space,index,grid,mask in masks:
+            if (space,index)==(current,len(steps)):
+                keys,alpha,value=mask
+                found=np.minimum(np.searchsorted(keys,ids),len(keys)-1)
+                keep=keys[found]==ids
+                values[keep]=values[keep]*(1-alpha[found[keep]])+value[found[keep]]
+            else:
+                alpha,value=sparse_uv(mask,grid,*mapping(ids,space,index))
+                values=values*(1-alpha)+value
+        return values
+    if layer.get('maskFeather'):
+        ids=np.arange(side*side)
+        coverage=np.concatenate([at(span) for span in np.array_split(ids,(ids.size+131071)//131072)])
+        blur_gaussian(coverage.reshape(side,side,1),*gaussian_box(layer['maskFeather']*surface.nominal_size/4096))
+        at=coverage.__getitem__
+    return at if density==1 else lambda ids: 1-density*(1-at(ids))
+`;
+
 test('native smooth grid matches the NumPy reference for linked masks and 4K pixels',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from pathlib import Path
@@ -822,13 +921,13 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image,ImageDraw
 from image_documents import ImageSurface,composite_document,image_mask,smooth_warp_map
-from image_filters import blur_gaussian,gaussian_box
-from paint_kernel import image_warp_tiles_kernel,inverse_grid_kernel,warped_mask_mapping_kernel
+from paint_kernel import document_mask_kernel,image_warp_tiles_kernel,inverse_grid_kernel
 
 if any(kernel() is None for kernel in
-       (inverse_grid_kernel,image_warp_tiles_kernel,warped_mask_mapping_kernel)):
+       (inverse_grid_kernel,image_warp_tiles_kernel,document_mask_kernel)):
     print('unbuilt')
     raise SystemExit(0)
+${documentMaskReference}
 knots=[0.,.167,.333,.666,1.]
 points=[[u,v] for v in knots for u in knots]
 points[6]=[.27,.319]
@@ -861,7 +960,7 @@ with TemporaryDirectory() as tmp:
     assets={'logo':str(filename)}
     with (patch('image_documents.inverse_grid_kernel',return_value=None),
           patch('image_documents.image_warp_tiles_kernel',return_value=None),
-          patch('image_documents.warped_mask_mapping_kernel',return_value=None)):
+          patch('image_documents.image_mask',side_effect=reference_document_mask)):
         expected=composite_document(doc,assets,4096)
     actual=composite_document(doc,assets,4096)
     assert actual.tobytes()==expected.tobytes(), 'native warp changed linked-mask output'
@@ -889,19 +988,17 @@ with TemporaryDirectory() as tmp:
                           dict(mask,maskSpace=frame,maskWarpIndex=3,rect=[.45,.52,.49,.6])]
     layer['maskGradient']=dict(kind='linear',start=[.45,.5],end=[.58,.55],
                                colors=['#000000','#ffffff'],alpha=[.61,.85],maskWarpIndex=1)
-    # Evaluate authored coverage through the unfeathered path, then blur
-    # independently of the fused warp and feather kernel.
-    def reference_mask(layer,surface):
-        size=surface.uv_shape[0]
-        alpha=image_mask(dict(layer,maskFeather=0,maskDensity=1),surface)
-        coverage=np.concatenate([alpha(ids) for ids in np.array_split(np.arange(size*size),(size*size+131071)//131072)])
-        blur_gaussian(coverage.reshape(size,size,1),*gaussian_box(layer['maskFeather']*surface.nominal_size/4096))
-        return lambda ids: 1-layer['maskDensity']*(1-coverage[ids])
     for size,window in ((768,None),(544,(1780,1920,544))):
         surface=ImageSurface(size,assets,window)
-        with patch('image_documents.warped_mask_mapping_kernel',return_value=None):
-            expected=reference_mask(layer,surface)
         ids=np.arange(size*size)
+        queries=np.r_[ids[::-29],ids[::17],ids[55:95][::-1]]
+        layer['maskFeather']=0
+        with patch('image_documents.inverse_grid_kernel',return_value=None):
+            expected=reference_document_mask(layer,surface)(queries)
+        np.testing.assert_array_equal(image_mask(layer,surface)(queries),expected)
+        layer['maskFeather']=6.75
+        with patch('image_documents.inverse_grid_kernel',return_value=None):
+            expected=reference_document_mask(layer,surface)
         np.testing.assert_array_equal(image_mask(layer,surface)(ids),expected(ids))
         with patch('image_documents.image_mask',return_value=expected):
             reference=composite_document(doc,assets,size,window=window)
@@ -3030,29 +3127,34 @@ print('native')
 
 test('native transformed mask matches authored sampling order across cropped tiles',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
 import numpy as np
-from image_documents import ImageSurface, image_mask, transformed_mask
-from paint_kernel import sparse_mask_kernels
+from image_documents import ImageSurface, image_mask
+from paint_kernel import document_mask_kernel
 
-if sparse_mask_kernels() is None:
+native=document_mask_kernel()
+if native is None:
     print('unbuilt')
     raise SystemExit(0)
 
+${documentMaskReference}
 rng=np.random.default_rng(604)
 for size,window in [(128,None),(256,(1864,1764,256))]:
     ids=np.sort(rng.choice(size*size,4200,replace=False)).astype(np.int32)
     alpha=rng.random(len(ids),dtype=np.float32)
     value=alpha*rng.random(len(ids),dtype=np.float32)
-    full=np.arange(size*size)
     surface=ImageSurface(size,{},window)
-    u,v=surface._texel_uv(full)
-    coords=(u+(u-.5)*.073-.00012,v+(u-.5)*.038+.00049)
-    with patch('image_documents.sparse_mask_kernels',return_value=None):
-        expected=transformed_mask((ids,alpha,value),full,size,window,coords)
-    actual=transformed_mask((ids,alpha,value),full,size,window,coords)
-    for a,b in zip(actual,expected):
-        np.testing.assert_array_equal(a,b)
+    grid=mask_grid(size,window)
+    queries=rng.integers(0,size*size,13000,dtype=np.int64)[::-2]
+    authored=(1.073,.038,0,1,-.03662,-.01851)
+    coords=affine_from(*surface._texel_uv(queries),authored)
+    a,b=sparse_uv((ids,alpha,value),grid,*coords)
+    sample=native(grid,IDENTITY_MASK,[],[((authored,0),grid,(ids,alpha,value))],None,.62)
+    np.testing.assert_array_equal(sample(queries),np.float32(.62)*(1-a)+b)
+    assert sample(queries[:0]).size==0
+    direct=native(grid,IDENTITY_MASK,[],[((IDENTITY_MASK,0),grid,(ids,alpha,value))],None,.62)
+    mixed=np.r_[ids[::-17],ids[:5],ids[-50:][::-2],ids[:5]]
+    at=np.searchsorted(ids,mixed)
+    np.testing.assert_array_equal(direct(mixed),np.float32(.62)*(1-alpha[at])+value[at])
 
 mask=[
     dict(uv=True,rect=[.23,.15,.6,.59],opacity=.54,value=0),
@@ -3063,9 +3165,7 @@ layer=dict(maskBase=1,maskEnabled=True,maskTransform=[1,0,0,1,.02,-.04],maskStro
            maskFeather=12.5)
 surface=ImageSurface(512)
 queries=np.arange(512*512).reshape(512,512)[::4,::6].ravel()
-with patch('image_documents.sparse_mask_kernels',return_value=None):
-    expected=image_mask(layer,surface)(queries)
-np.testing.assert_array_equal(image_mask(layer,surface)(queries),expected)
+np.testing.assert_array_equal(image_mask(layer,surface)(queries),reference_document_mask(layer,surface)(queries))
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run sparse mask parity checks');
@@ -3106,12 +3206,12 @@ test('native image gradients preserve premultiplied color and authored mask clip
 from unittest.mock import patch
 import numpy as np
 from image_documents import ImageSurface, gradient_tiles, image_mask
-from image_filters import blur_gaussian, gaussian_box
-from paint_kernel import image_gradient_kernels
+from paint_kernel import image_gradient_kernel
 
-if image_gradient_kernels() is None:
+if image_gradient_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
+${documentMaskReference}
 gradient=dict(start=[.31,.47],end=[.77,.69],colors=['#26394f','#ea9872'],alpha=[.37,.81],
               clip=[.22,.17,.86,.83],polygon=[[.24,.27],[.75,.18],[.84,.71],[.65,.81],[.29,.78]],
               feather=15)
@@ -3124,7 +3224,7 @@ for size,window in ((768,None),(551,(1415,1377,551))):
         return tuple(np.concatenate(plane) for plane in zip(*batches))
     for kind,space in (('linear',None),('radial',transform)):
         source=dict(gradient,kind=kind)
-        with patch('image_documents.image_gradient_kernels',return_value=None):
+        with patch('image_documents.image_gradient_kernel',return_value=None):
             expected=tiles(source,space)
         ids,pixels=tiles(source,space)
         assert len(ids)>1000
@@ -3140,12 +3240,22 @@ for size,window in ((768,None),(551,(1415,1377,551))):
             if space is not None:
                 layer['maskTransform']=space
             ids=np.arange(size*size,dtype=np.intp)
-            with patch('image_documents.image_gradient_kernels',return_value=None):
-                expected=image_mask(dict(layer,maskDensity=1,maskFeather=0),surface)(ids)
-            blur_gaussian(expected.reshape(size,size,1),*gaussian_box(5*surface.nominal_size/4096))
-            actual=image_mask(layer,surface)(ids)
-            assert actual.max()-actual.min()>.1
-            np.testing.assert_array_equal(actual,1-.78*(1-expected))
+            for feather in (0,5):
+                layer['maskFeather']=feather
+                actual=image_mask(layer,surface)(ids)
+                assert actual.max()-actual.min()>.1
+                np.testing.assert_array_equal(actual,reference_document_mask(layer,surface)(ids))
+# A transformed gradient outside the authored canvas contributes no coverage.
+# In a cropped preview, the old -1 sentinel could address a texel on the
+# previous row and incorrectly activate a plain rectangular clip.
+surface=ImageSurface(256,{},(1500,1400,256))
+outside=dict(maskBase=.71,maskTransform=[1,0,0,1,2,0],
+             maskGradient=dict(kind='linear',start=[.2,.34],end=[.8,.65],
+                               colors=['#000000','#ffffff'],alpha=[1,1],clip=[.41,.38,.44,.48]))
+for feather in (0,12):
+    outside['maskFeather']=feather
+    np.testing.assert_array_equal(image_mask(outside,surface)(np.array([0,17,4096,65535])),np.full(4,.71,np.float32))
+
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel for gradient pixel parity');

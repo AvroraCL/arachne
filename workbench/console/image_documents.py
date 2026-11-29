@@ -19,12 +19,12 @@ from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_
 from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bicubic_resize_kernel, bilinear_sampling_kernel,
                           byte_mask_blur_kernel, composite_tile_kernel, composite_tone_tile_kernel,
                           document_encoding_kernel, document_raster_kernel, edge_color_kernel, edge_inspection_kernel, flat_rectangle_kernel,
-                          document_png_kernels, edge_stencil_kernel, guided_edge_kernel, image_gradient_kernels, image_warp_tiles_kernel,
+                          document_png_kernels, edge_stencil_kernel, guided_edge_kernel, image_gradient_kernel, image_warp_tiles_kernel,
                           feathered_mask_kernel, inverse_grid_kernel, rgba_decoding_kernel,
                           raster_selection_kernel, selection_morphology_kernel,
-                          sparse_mask_kernels, spatial_composite_kernel,
+                          document_mask_kernel, spatial_composite_kernel,
                           srgb_encoding_kernel, style_mask_planes_kernel, styled_image_tiles_kernel,
-                          translated_rect_mask_kernel, warped_mask_mapping_kernel)
+                          translated_rect_mask_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from image_raster_tools import flood_layer, clone_layer
 
@@ -135,25 +135,6 @@ def converted(stroke):
 IDENTITY_MASK = (1,0,0,1,0,0)
 
 
-def to_space(u,v,space):
-    a,b,d,e,x,y = space
-    determinant = a*e-b*d
-    return (e*(u-x)-d*(v-y))/determinant,(-b*(u-x)+a*(v-y))/determinant
-
-
-def from_space(u,v,space):
-    a,b,d,e,x,y = space
-    return a*u+d*v+x,b*u+e*v+y
-
-
-def sparse_mask(mask, ids):
-    affected,alpha,value = mask
-    index = np.searchsorted(affected,ids)
-    index = np.minimum(index,len(affected)-1)
-    keep = affected[index]==ids
-    return alpha[index]*keep,value[index]*keep
-
-
 def mask_grid(size,window):
     if window:
         left,top,size=window
@@ -161,72 +142,8 @@ def mask_grid(size,window):
     return size,size,0,0
 
 
-def transformed_mask(mask, ids, size, window, coords):
-    u,v = coords
-    size,raster,left,bottom = mask_grid(size,window)
-    native = sparse_mask_kernels()
-    if native is not None:
-        return native[1](mask,size,raster,left,bottom,u,v)
-    x,y = u*raster-.5-left,(1-v)*raster-.5-bottom
-    left,top = np.floor(x).astype(int),np.floor(y).astype(int)
-    fx,fy = x-left,y-top
-    alpha,value = (np.zeros(len(ids),dtype=np.float32) for _ in range(2))
-    for row,wy in ((top,1-fy),(top+1,fy)):
-        for col,wx in ((left,1-fx),(left+1,fx)):
-            keep = (row>=0)&(row<size)&(col>=0)&(col<size)
-            a,b = sparse_mask(mask,row[keep]*size+col[keep])
-            alpha[keep] += a*wx[keep]*wy[keep]
-            value[keep] += b*wx[keep]*wy[keep]
-    return alpha,value
-
-
 def mask_gradient_stops(gradient, base):
     return tuple(int(ink[1:3],16)/255*a+base*(1-a) for ink,a in zip(gradient['colors'],gradient['alpha']))
-
-
-def mask_values(layer,masks,ids,surface,mapping,gradient_space,replay=None):
-    base=layer.get('maskBase',1)
-    result=np.full(len(ids),base,dtype=np.float32)
-    gradient=layer.get('maskGradient')
-    if gradient is not None:
-        lookup=ids
-        coords=mapping(ids,gradient_space)
-        if coords is not None:
-            u,v=coords
-            size=surface.uv_shape[0]
-            lookup=np.floor((1-v)*size).astype(int)*size+np.floor(u*size).astype(int)
-            inside=(u>=0)&(u<1)&(v>0)&(v<=1)
-            lookup=np.where(inside,lookup,-1)
-        clip=gradient.get('clip')
-        coverage = None if clip is None else surface._selection_weights(lookup,clip,gradient)
-        first,last=mask_gradient_stops(gradient,base)
-        native=image_gradient_kernels()
-        if native is not None:
-            native[1](mask_grid(surface.uv_shape[0],surface.window),gradient,base,first,last,ids,coords,coverage,result)
-        else:
-            valid = slice(None) if coverage is None else coverage>0
-            t=gradient_amount(surface,gradient,ids[valid],None if coords is None else tuple(axis[valid] for axis in coords))
-            values=(1-t)*first+t*last
-            result[valid]=values if coverage is None else base+(values-base)*coverage[valid]
-    if len(ids):
-        for authored,mask,source_window in masks:
-            if replay is not None and replay(ids,authored,source_window,mask,result):
-                continue
-            coords=mapping(ids,authored)
-            if coords is None:
-                native = sparse_mask_kernels()
-                if native is not None:
-                    native[0](mask,ids,result)
-                    continue
-                affected,alpha,value=mask
-                index=np.minimum(np.searchsorted(affected,ids),len(affected)-1)
-                keep=affected[index]==ids
-                at=index[keep]
-                result[keep]=result[keep]*(1-alpha[at])+value[at]
-            else:
-                alpha,value=transformed_mask(mask,ids,surface.uv_shape[0],source_window,coords)
-                result=result*(1-alpha)+value
-    return result
 
 
 def mask_tile_sampler(tile, bounds, size, base):
@@ -315,42 +232,9 @@ def image_mask(layer, surface):
     steps=layer.get('maskWarpSteps',[])
     feather = layer.get('maskFeather',0)
     gradient=layer.get('maskGradient')
-    prepare_warped = None
-    bind=warped_mask_mapping_kernel() if steps else None
-    replay=None
-    if bind is not None:
-        size=surface.uv_shape[0]
-        parameters=[(step['space'],step['placement'],packed_warp(step['to'],True),packed_warp(step['from'],False))
-                    for step in steps]
-        project,apply,prepare_warped=bind(mask_grid(size,surface.window),current,parameters)
-        def replay(ids,authored,window,mask,result):
-            space,index=authored
-            if index==len(steps) and current==space:
-                return False
-            apply(ids,space,index,mask_grid(size,window),mask,result)
-            return True
-    else:
-        maps=[(step['space'],step['placement'],warp_map(step['to'],True),warp_map(step['from'],False))
-              for step in steps]
     def space_of(edit):
         return tuple(edit.get('maskSpace',IDENTITY_MASK)),edit.get('maskWarpIndex',0)
-    def mapping(ids,authored):
-        space,index=authored
-        if not len(ids) or index==len(steps) and current==space:
-            return None
-        if bind is not None:
-            return project(ids,space,index)
-        u,v=to_space(*surface._texel_uv(ids),current)
-        for frame,placement,inverse,forward in reversed(maps[index:]):
-            x,y=to_space(*from_space(u,v,frame),placement)
-            x,y,inside=inverse(x,y)
-            inside &= (x>=-1e-9)&(x<=1+1e-9)&(y>=-1e-9)&(y<=1+1e-9)
-            if np.any(inside):
-                x,y,valid=forward(x[inside],y[inside])
-                indices=np.flatnonzero(inside)[valid]
-                u[indices],v[indices]=to_space(*from_space(x[valid],y[valid],placement),frame)
-        return from_space(u,v,space)
-    gradient_space=space_of(gradient or {})
+
     transformed = 'maskTransform' in layer or bool(steps)
     if feather and transformed and not steps and not layer.get('maskGradient') and len(strokes)==1:
         stroke = strokes[0]
@@ -372,33 +256,30 @@ def image_mask(layer, surface):
     else:
         mask=surface.mask(strokes)
         masks=[((IDENTITY_MASK,0),mask,surface.window)] if mask is not None and len(mask[0]) else []
-    size = surface.uv_shape[0]
-    if feather and (masks or layer.get('maskGradient')):
-        half, edge = gaussian_box(feather*surface.nominal_size/4096)
-        if not transformed and not layer.get('maskGradient'):
-            sample = feather_stroke_mask(masks[0][1], size, layer.get('maskBase', 1), half, edge)
-        elif (not steps and not layer.get('maskGradient') and current[:4]==IDENTITY_MASK[:4]
-              and all(authored[:4]==IDENTITY_MASK[:4] for (authored,_),_,_ in masks)):
-            sample = feather_translated_mask(layer,surface,masks,half,edge)
-        else:
-            if prepare_warped is None:
-                native = warped_mask_mapping_kernel()
-                if native is None:
-                    raise RuntimeError('变形蒙版羽化需要新版 Rust 内核，请重新构建工作台')
-                _,_,prepare_warped = native(mask_grid(size,surface.window),current,[])
-            base = layer.get('maskBase',1)
-            ramp = None
-            if gradient is not None:
-                clip = gradient.get('clip')
-                selection = (clip,surface._selection_mask(clip,gradient)) if clip is not None else None
-                ramp = gradient,gradient_space,mask_gradient_stops(gradient,base),selection
-            sources = [(authored,mask_grid(size,window),mask) for authored,mask,window in masks]
-            sample = prepare_warped(sources,ramp,base,half,edge)
-    elif masks or layer.get('maskGradient') or layer.get('maskBase', 1) != 1:
-        def sample(ids):
-            return mask_values(layer, masks, ids, surface, mapping, gradient_space,replay)
-    else:
+    base = layer.get('maskBase',1)
+    if not (masks or gradient or base!=1):
         return None
+
+    size = surface.uv_shape[0]
+    blur = gaussian_box(feather*surface.nominal_size/4096) if feather and (masks or gradient) else None
+    if blur is not None and not gradient and not transformed:
+        sample = feather_stroke_mask(masks[0][1],size,base,*blur)
+    elif (blur is not None and not gradient and not steps and current[:4]==IDENTITY_MASK[:4] and
+          all(authored[:4]==IDENTITY_MASK[:4] for (authored,_),_,_ in masks)):
+        sample = feather_translated_mask(layer,surface,masks,*blur)
+    else:
+        native = document_mask_kernel()
+        if native is None:
+            raise RuntimeError('绘制蒙版需要新版 Rust 内核，请重新构建工作台')
+        parameters = [(step['space'],step['placement'],packed_warp(step['to'],True),packed_warp(step['from'],False))
+                      for step in steps]
+        ramp = None
+        if gradient:
+            clip = gradient.get('clip')
+            selection = (clip,surface._selection_mask(clip,gradient)) if clip is not None else None
+            ramp = gradient,space_of(gradient),mask_gradient_stops(gradient,base),selection
+        sources = [(authored,mask_grid(size,window),mask) for authored,mask,window in masks]
+        sample = native(mask_grid(size,surface.window),current,parameters,sources,ramp,base,blur)
     return sample if density == 1 else lambda ids: 1-density*(1-sample(ids))
 
 
@@ -810,9 +691,9 @@ def gradient_tiles(surface, gradient, color, transform=None):
         selection = (y0,y1,x0,x1,tile)
     cols = np.arange(col0, col1)
     rows_per_tile = max(1, 131072 // max(1, len(cols)))
-    native = image_gradient_kernels()
+    native = image_gradient_kernel()
     if native is not None:
-        sample = native[0](mask_grid(size,surface.window),gradient,first,last,transform,selection)
+        sample = native(mask_grid(size,surface.window),gradient,first,last,transform,selection)
         for start in range(row0,row1,rows_per_tile):
             stop=min(start+rows_per_tile,row1)
             coverage=None

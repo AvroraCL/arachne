@@ -3361,14 +3361,13 @@ def bilinear_sampling_kernel():
 
 
 @lru_cache(maxsize=1)
-def image_gradient_kernels():
+def image_gradient_kernel():
     from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_void_p
     import numpy as np
 
     library = native_paint_library()
     color = getattr(library,'arachne_image_gradient_v1',None)
-    mask = getattr(library,'arachne_mask_gradient_v1',None)
-    if color is None or mask is None:
+    if color is None:
         return None
 
     raster = c_size_t*4
@@ -3376,7 +3375,6 @@ def image_gradient_kernels():
     space_type = c_double*6
     stops_type = (c_float*4)*2
     indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
-    weights = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     pixels = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
 
     class Selection(Structure):
@@ -3386,9 +3384,6 @@ def image_gradient_kernels():
     color.argtypes = [raster,raster,axes_type,c_bool,stops_type,POINTER(space_type),
                       POINTER(Selection),c_void_p,indices,pixels]
     color.restype = c_size_t
-    mask.argtypes = [raster,axes_type,c_bool,c_float,c_float,c_float,indices,c_size_t,
-                     c_void_p,c_void_p,c_void_p,weights]
-    mask.restype = None
 
     def shading(grid,gradient,first,last,transform,selection):
         grid = raster(*grid)
@@ -3418,20 +3413,7 @@ def image_gradient_kernels():
 
         return sample
 
-    def fill(grid,gradient,base,first,last,ids,coords,coverage,result):
-        ids = np.require(ids,np.intp,('C','A'))
-        if coords is None:
-            u = v = None
-        else:
-            u,v = (np.require(axis,np.float64,('C','A')) for axis in coords)
-        if coverage is not None:
-            coverage = np.require(coverage,np.float32,('C','A'))
-        mask(raster(*grid),axes_type(*gradient['start'],*gradient['end']),
-             gradient['kind']=='radial',base,first,last,ids,len(ids),
-             u.ctypes.data if u is not None else None,v.ctypes.data if v is not None else None,
-             coverage.ctypes.data if coverage is not None else None,result)
-
-    return shading,fill
+    return shading
 
 
 @lru_cache(maxsize=1)
@@ -3798,16 +3780,15 @@ def image_warp_tiles_kernel():
 
 
 @lru_cache(maxsize=1)
-def warped_mask_mapping_kernel():
-    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_void_p, pointer, sizeof
+def document_mask_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_void_p, pointer
     import numpy as np
 
     library = native_paint_library()
-    solve = getattr(library,'arachne_map_warped_mask_v1',None)
-    apply = getattr(library,'arachne_replay_warped_mask_v1',None)
-    feather = getattr(library,'arachne_feather_warped_mask_v1',None)
-    if solve is None or apply is None or feather is None:
+    sample = getattr(library,'arachne_sample_document_mask_v1',None)
+    if sample is None:
         return None
+    feather = library.arachne_feather_document_mask_v1
 
     grid_type = c_size_t*4
     space_type = c_double*6
@@ -3832,24 +3813,16 @@ def warped_mask_mapping_kernel():
         _fields_ = [('axes',rect_type),('stops',c_float*2),('radial',c_bool),
                     ('authored',space_type),('step',c_size_t),('clip',POINTER(Clip))]
 
-    indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
-    coords = np.ctypeslib.ndpointer(dtype=np.float64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    keys = np.ctypeslib.ndpointer(dtype=np.int32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
-    values = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
-    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    inputs = [grid_type,indices,c_size_t,space_type,space_type,c_void_p,c_size_t]
-    solve.argtypes = [*inputs,coords,coords]
-    solve.restype = None
-    apply.argtypes = [*inputs,grid_type,keys,values,values,c_size_t,output]
-    apply.restype = None
-    feather.argtypes = [grid_type,space_type,c_void_p,c_size_t,POINTER(Source),c_size_t,
-                        POINTER(Gradient),c_float,c_size_t,c_double,output]
-    feather.restype = None
+    class Plan(Structure):
+        _fields_ = [('grid',grid_type),('current',space_type),('steps',POINTER(Step)),('step_count',c_size_t),
+                    ('sources',POINTER(Source)),('source_count',c_size_t),('gradient',POINTER(Gradient)),('base',c_float)]
 
-    def bind(grid,current,steps):
-        grid = grid_type(*grid)
-        current = space_type(*current)
-        # The descriptors borrow these arrays for the lifetime of the bound operations.
+    indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    sample.argtypes, sample.restype = [POINTER(Plan),indices,c_size_t,output],None
+    feather.argtypes, feather.restype = [POINTER(Plan),c_size_t,c_double,output],None
+
+    def bind(grid,current,steps,sources,gradient,base,blur=None):
         buffers = []
         def descriptor(parameters,knots):
             array = packed_warp_array(parameters,knots)
@@ -3858,48 +3831,42 @@ def warped_mask_mapping_kernel():
         native = (Step*len(steps))(*(Step(space_type(*frame),space_type(*placement),
                                          descriptor(*inverse),descriptor(*forward))
                                      for frame,placement,inverse,forward in steps))
-
         def checked_step(start):
-            count = len(buffers)//2
-            if not 0<=start<=count:
+            if not 0<=start<=len(steps):
                 raise ValueError('蒙版变形起点无效')
             return start
 
-        def arguments(ids,space,start):
-            start = checked_step(start)
-            ids = np.require(ids,np.intp,('C','A'))
-            return grid,ids,len(ids),current,space_type(*space),byref(native,start*sizeof(Step)),len(steps)-start
-
-        def project(ids,space,start):
-            u,v = np.empty(len(ids),dtype=np.float64),np.empty(len(ids),dtype=np.float64)
-            solve(*arguments(ids,space,start),u,v)
-            return u,v
-
-        def replay(ids,space,start,source,mask,result):
-            apply(*arguments(ids,space,start),grid_type(*source),*sparse_mask_buffers(mask),result)
-
-        def prepare(sources,gradient,base,half,edge):
-            sparse = [(sparse_mask_buffers(mask),source,space,start) for (space,start),source,mask in sources]
-            descriptors = (Source*len(sparse))(*(Source(ids.ctypes.data,alpha.ctypes.data,value.ctypes.data,count,
-                                                       grid_type(*source),space_type(*space),checked_step(start))
-                                                  for (ids,alpha,value,count),source,space,start in sparse))
-            ramp = None
-            if gradient is not None:
-                edit, (space,start), stops, selection = gradient
-                clip = data = None
-                if selection is not None:
-                    rect, (pixels,window,weighted) = selection
-                    data = np.require(pixels,requirements=('C','A')) if pixels is not None else None
-                    clip = Clip(rect_type(*rect),grid_type(*window),data.ctypes.data if data is not None else None,weighted)
-                ramp = Gradient(rect_type(*edit['start'],*edit['end']),(c_float*2)(*stops),
-                                edit['kind']=='radial',space_type(*space),checked_step(start),
-                                pointer(clip) if clip is not None else None)
+        sparse = [(sparse_mask_buffers(mask),source,space,start) for (space,start),source,mask in sources]
+        masks = (Source*len(sparse))(*(Source(ids.ctypes.data,alpha.ctypes.data,value.ctypes.data,count,
+                                             grid_type(*source),space_type(*space),checked_step(start))
+                                        for (ids,alpha,value,count),source,space,start in sparse))
+        ramp = data = None
+        if gradient is not None:
+            edit,(space,start),stops,selection = gradient
+            clip = None
+            if selection is not None:
+                rect,(pixels,window,weighted) = selection
+                data = np.require(pixels,requirements=('C','A')) if pixels is not None else None
+                clip = Clip(rect_type(*rect),grid_type(*window),data.ctypes.data if data is not None else None,weighted)
+            ramp = Gradient(rect_type(*edit['start'],*edit['end']),(c_float*2)(*stops),
+                            edit['kind']=='radial',space_type(*space),checked_step(start),
+                            pointer(clip) if clip is not None else None)
+        plan = Plan(grid_type(*grid),space_type(*current),native,len(steps),masks,len(sparse),
+                    pointer(ramp) if ramp is not None else None,base)
+        # The plan borrows these NumPy arrays for both immediate and deferred reads.
+        plan._buffers = buffers,sparse,data
+        if blur is not None:
             values = np.zeros(grid[0]*grid[0],dtype=np.float32)
-            feather(grid,current,native,len(steps),descriptors,len(sparse),
-                    byref(ramp) if ramp is not None else None,base,half,edge,values)
+            feather(byref(plan),*blur,values)
             return values.__getitem__
 
-        return project,replay,prepare
+        def at(ids):
+            ids = np.require(ids,np.intp,('C','A'))
+            values = np.zeros(ids.size,dtype=np.float32)
+            sample(byref(plan),ids,ids.size,values)
+            return values
+
+        return at
 
     return bind
 
@@ -4505,41 +4472,6 @@ def sparse_mask_buffers(mask):
 
 
 @lru_cache(maxsize=1)
-def sparse_mask_kernels():
-    from ctypes import c_size_t
-    import numpy as np
-
-    library = native_paint_library()
-    apply = getattr(library,'arachne_apply_sparse_mask_v1',None)
-    if apply is None:
-        return None
-    sample = library.arachne_sample_sparse_mask_v1
-    ids = np.ctypeslib.ndpointer(dtype=np.int32, ndim=1, flags=('C_CONTIGUOUS','ALIGNED'))
-    values = np.ctypeslib.ndpointer(dtype=np.float32, ndim=1, flags=('C_CONTIGUOUS','ALIGNED'))
-    output = np.ctypeslib.ndpointer(dtype=np.float32, ndim=1, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    coord = np.ctypeslib.ndpointer(dtype=np.float64, ndim=1, flags=('C_CONTIGUOUS','ALIGNED'))
-    apply.argtypes = [ids,values,values,c_size_t,ids,output,c_size_t]
-    apply.restype = None
-    sample.argtypes = [ids,values,values,c_size_t,c_size_t,c_size_t,c_size_t,c_size_t,coord,coord,c_size_t,output,output]
-    sample.restype = None
-
-    def blend(mask,queries,result):
-        # Pixel IDs come from the 4K editing atlas.
-        queries = np.require(queries,np.int32,('C','A'))
-        apply(*sparse_mask_buffers(mask),queries,result,len(queries))
-
-    def transformed(mask,size,raster,left,bottom,u,v):
-        u = np.require(u,np.float64,('C','A'))
-        v = np.require(v,np.float64,('C','A'))
-        alpha = np.empty(len(u),dtype=np.float32)
-        value = np.empty(len(u),dtype=np.float32)
-        sample(*sparse_mask_buffers(mask),size,raster,left,bottom,u,v,len(u),alpha,value)
-        return alpha,value
-
-    return blend,transformed
-
-
-@lru_cache(maxsize=1)
 def feathered_mask_kernel():
     from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_void_p
     import numpy as np
@@ -4679,7 +4611,7 @@ def require_native_paint():
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
         bicubic_resize_kernel, bilinear_sampling_kernel, document_exr_kernel, document_raster_kernel,
-        image_warp_tiles_kernel, warped_mask_mapping_kernel, image_gradient_kernels,
+        image_warp_tiles_kernel, document_mask_kernel, image_gradient_kernel,
         styled_image_tiles_kernel, style_mask_planes_kernel, byte_mask_blur_kernel, document_png_kernels, profiled_copy_kernel, icc_rgba_kernel,
         clone_sampling_kernel, clone_staging_kernel, repair_staging_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
@@ -4695,7 +4627,7 @@ def require_native_paint():
         mask_replay_kernel, paint_replay_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel,
         uv_selection_raster_kernel, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
-        alpha_bounds_kernel, sparse_mask_kernels, feathered_mask_kernel,
+        alpha_bounds_kernel, feathered_mask_kernel,
         affine_shape_kernel, flat_rectangle_kernel,
     )
     if _supports_bundled_affine():

@@ -304,93 +304,6 @@ pub struct MaskWarpStep {
     forward: WarpParameters,
 }
 
-/// Map a tile to the canvas coordinates in which its mask edit was authored.
-///
-/// # Safety
-/// Grid has positive side and raster sizes, IDs and disjoint outputs have
-/// count slots, current and authored each have six doubles. Steps contain
-/// finite invertible spaces and packed warp parameters as in image sampling.
-/// All buffers remain live for the call.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_map_warped_mask_v1(
-    grid: *const [usize; 4],
-    ids: *const isize,
-    count: usize,
-    current: *const Space,
-    authored: *const Space,
-    steps: *const MaskWarpStep,
-    step_count: usize,
-    output_u: *mut f64,
-    output_v: *mut f64,
-) {
-    let (grid, current, authored, ids, steps, us, vs) = unsafe {
-        (
-            *grid,
-            *current,
-            *authored,
-            from_raw_parts(ids, count),
-            from_raw_parts(steps, step_count),
-            from_raw_parts_mut(output_u, count),
-            from_raw_parts_mut(output_v, count),
-        )
-    };
-    unsafe {
-        mask_coordinates(grid, current, authored, ids.iter().copied(), steps, |i, coords| {
-            (us[i], vs[i]) = coords;
-        });
-    }
-}
-
-/// Replay the authored sparse mask on the destination after mapping each
-/// query into the mask's original raster.
-///
-/// # Safety
-/// The destination inputs follow arachne_map_warped_mask_v1. The sorted
-/// source buffers contain mask_len entries and the initialized output
-/// contains count entries, disjoint from every input.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_replay_warped_mask_v1(
-    grid: *const [usize; 4],
-    ids: *const isize,
-    count: usize,
-    current: *const Space,
-    authored: *const Space,
-    steps: *const MaskWarpStep,
-    step_count: usize,
-    source_grid: *const [usize; 4],
-    mask_ids: *const i32,
-    alpha: *const f32,
-    value: *const f32,
-    mask_len: usize,
-    output: *mut f32,
-) {
-    let (grid, current, authored, ids, steps, source_grid, mask, output) = unsafe {
-        (
-            *grid,
-            *current,
-            *authored,
-            from_raw_parts(ids, count),
-            from_raw_parts(steps, step_count),
-            *source_grid,
-            Mask {
-                ids: from_raw_parts(mask_ids, mask_len),
-                alpha: from_raw_parts(alpha, mask_len),
-                value: from_raw_parts(value, mask_len),
-            },
-            from_raw_parts_mut(output, count),
-        )
-    };
-    let mut cursors = [[0; 2]; 2];
-    for (ids, output) in ids.chunks(MASK_REPLAY_BLOCK).zip(output.chunks_mut(MASK_REPLAY_BLOCK)) {
-        unsafe {
-            blend_mapped_mask(
-                grid, current, authored, ids.iter().copied(), steps, source_grid, &mask,
-                &mut cursors, output,
-            );
-        }
-    }
-}
-
 // Coordinates are computed in short runs to keep both the coordinate scratch
 // and the sparse mask reads in cache.
 pub(crate) const MASK_REPLAY_BLOCK: usize = 1024;
@@ -418,8 +331,7 @@ pub(crate) unsafe fn blend_mapped_mask(
     }
 }
 
-// The warp descriptors borrow the same packed coefficient storage as the
-// exported functions that validate their lifetime.
+// Warp descriptors borrow packed coefficients owned by the caller.
 #[inline]
 pub(crate) unsafe fn mask_coordinates(
     [size, raster, left, bottom]: [usize; 4],

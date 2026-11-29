@@ -1,4 +1,4 @@
-//! Build and sample a feathered tile from ordered sparse drawing masks.
+//! Replay drawing masks for arbitrary pixel queries and feathered tiles.
 
 use crate::filters::blur;
 use crate::image_gradient::{mask_gradient_value, texel, Gradient};
@@ -305,46 +305,125 @@ impl MaskGradientClip {
     }
 }
 
-unsafe fn lay_gradient(
+#[repr(C)]
+pub struct DocumentMask {
     grid: [usize; 4],
     current: [f64; 6],
-    steps: &[MaskWarpStep],
+    steps: *const MaskWarpStep,
+    step_count: usize,
+    sources: *const WarpedMaskSource,
+    source_count: usize,
+    gradient: *const MaskGradient,
     base: f32,
-    source: &MaskGradient,
-    pixels: &mut [f32],
-) {
-    let gradient = Gradient::new(source.axes, source.radial);
-    let stops = [base, source.stops[0], source.stops[1]];
-    let clip = unsafe { source.clip.as_ref() };
-    let mask = clip.and_then(|clip| unsafe { UvMask::from_raw(clip.pixels, &clip.window) });
-    let mapped = source.step != steps.len() || current != source.authored;
-    const BAND_PIXELS: usize = 131072;
-    for (band_index, band) in pixels.chunks_mut(BAND_PIXELS).enumerate() {
-        let start = band_index * BAND_PIXELS;
-        let len = band.len();
-        let mut write = |index, uv| {
-            let weight =
-                clip.map(|clip| clip.weight(grid, start + index, uv, mapped, mask.as_ref()));
-            if !weight.is_some_and(|weight| weight <= 0.0) {
-                band[index] = mask_gradient_value(&gradient, uv, stops, weight);
-            }
+}
+
+impl DocumentMask {
+    unsafe fn replay(&self, query: impl Fn(usize) -> isize, pixels: &mut [f32], dense: bool) {
+        let (steps, sources) = unsafe {
+            (
+                from_raw_parts(self.steps, self.step_count),
+                from_raw_parts(self.sources, self.source_count),
+            )
         };
-        if mapped {
-            let ids = (start..start + len).map(|id| id as isize);
-            unsafe {
-                mask_coordinates(
-                    grid,
-                    current,
-                    source.authored,
-                    ids,
-                    &steps[source.step..],
-                    write,
-                )
+        pixels.fill(self.base);
+        if let Some(gradient) = unsafe { self.gradient.as_ref() } {
+            unsafe { self.lay_gradient(steps, gradient, &query, pixels) };
+        }
+        for source in sources {
+            let mask = unsafe {
+                Mask {
+                    ids: from_raw_parts(source.ids, source.count),
+                    alpha: from_raw_parts(source.alpha, source.count),
+                    value: from_raw_parts(source.value, source.count),
+                }
             };
-        } else {
-            for index in 0..len {
-                let id = start + index;
-                write(index, texel(grid, id % grid[0], id / grid[0]));
+            if source.step == steps.len() && source.authored == self.current {
+                if dense {
+                    for (&id, (&alpha, &value)) in
+                        mask.ids.iter().zip(mask.alpha.iter().zip(mask.value))
+                    {
+                        let pixel = &mut pixels[id as usize];
+                        *pixel = *pixel * (1.0 - alpha) + value;
+                    }
+                } else {
+                    let mut cursor = 0;
+                    for (index, pixel) in pixels.iter_mut().enumerate() {
+                        if let Some((alpha, value)) = mask.lookup(query(index) as i32, &mut cursor)
+                        {
+                            *pixel = *pixel * (1.0 - alpha) + value;
+                        }
+                    }
+                }
+            } else {
+                let mut cursors = [[0; 2]; 2];
+                for (band_index, band) in pixels.chunks_mut(MASK_REPLAY_BLOCK).enumerate() {
+                    let start = band_index * MASK_REPLAY_BLOCK;
+                    let ids = (start..start + band.len()).map(&query);
+                    unsafe {
+                        blend_mapped_mask(
+                            self.grid,
+                            self.current,
+                            source.authored,
+                            ids,
+                            &steps[source.step..],
+                            source.grid,
+                            &mask,
+                            &mut cursors,
+                            band,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    unsafe fn lay_gradient(
+        &self,
+        steps: &[MaskWarpStep],
+        source: &MaskGradient,
+        query: impl Fn(usize) -> isize,
+        pixels: &mut [f32],
+    ) {
+        let [side, _, _, _] = self.grid;
+        let gradient = Gradient::new(source.axes, source.radial);
+        let stops = [self.base, source.stops[0], source.stops[1]];
+        let clip = unsafe { source.clip.as_ref() };
+        let mask = clip.and_then(|clip| unsafe { UvMask::from_raw(clip.pixels, &clip.window) });
+        let mapped = source.step != steps.len() || self.current != source.authored;
+        const BAND_PIXELS: usize = 131072;
+        for (band_index, band) in pixels.chunks_mut(BAND_PIXELS).enumerate() {
+            let start = band_index * BAND_PIXELS;
+            let len = band.len();
+            let mut write = |index, uv| {
+                let weight = clip.map(|clip| {
+                    clip.weight(
+                        self.grid,
+                        query(start + index) as usize,
+                        uv,
+                        mapped,
+                        mask.as_ref(),
+                    )
+                });
+                if !weight.is_some_and(|weight| weight <= 0.0) {
+                    band[index] = mask_gradient_value(&gradient, uv, stops, weight);
+                }
+            };
+            if mapped {
+                unsafe {
+                    mask_coordinates(
+                        self.grid,
+                        self.current,
+                        source.authored,
+                        (start..start + len).map(&query),
+                        &steps[source.step..],
+                        write,
+                    );
+                }
+            } else {
+                for index in 0..len {
+                    let id = query(start + index) as usize;
+                    write(index, texel(self.grid, id % side, id / side));
+                }
             }
         }
     }
@@ -353,70 +432,41 @@ unsafe fn lay_gradient(
 /// Evaluate the authored gradient and each sparse edit in order, then
 /// feather the result with the same edge policy as the cropped mask.
 /// # Safety
-/// Grids describe positive rasters. Sources borrow sorted, unique sparse
-/// arrays for their counts and warp indices within steps. All packed
-/// warp spaces are finite and invertible. A non-null clip's byte storage
-/// matches its window. Output has side * side entries and aliases no input.
+/// The plan and all its borrowed buffers are live. Grids describe positive
+/// rasters and IDs belong to the source rasters, sorted and unique. Warp
+/// indices lie within the steps, whose spaces are finite and invertible.
+/// Clip storage, if present, matches its window. The initialized output
+/// has side * side entries and aliases no input.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_feather_warped_mask_v1(
-    grid: &[usize; 4],
-    current: &[f64; 6],
-    steps: *const MaskWarpStep,
-    step_count: usize,
-    sources: *const WarpedMaskSource,
-    count: usize,
-    gradient: *const MaskGradient,
-    base: f32,
+pub unsafe extern "C" fn arachne_feather_document_mask_v1(
+    plan: &DocumentMask,
     half: usize,
     edge: f64,
     output: *mut f32,
 ) {
-    let side = grid[0];
-    // The caller allocates initialized storage for output.
-    let (steps, sources, pixels) = unsafe {
+    let side = plan.grid[0];
+    let pixels = unsafe { from_raw_parts_mut(output, side * side) };
+    unsafe { plan.replay(|id| id as isize, pixels, true) };
+    blur(pixels, side, side, 1, half, edge);
+}
+
+/// Sample only the requested pixels, in query order.
+/// # Safety
+/// The plan obeys the same requirements as for arachne_feather_document_mask_v1.
+/// IDs and initialized output have count disjoint entries, with IDs inside
+/// the target raster.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_sample_document_mask_v1(
+    plan: &DocumentMask,
+    ids: *const isize,
+    count: usize,
+    output: *mut f32,
+) {
+    let (ids, pixels) = unsafe {
         (
-            from_raw_parts(steps, step_count),
-            from_raw_parts(sources, count),
-            from_raw_parts_mut(output, side * side),
+            from_raw_parts(ids, count),
+            from_raw_parts_mut(output, count),
         )
     };
-    pixels.fill(base);
-    if let Some(gradient) = unsafe { gradient.as_ref() } {
-        unsafe { lay_gradient(*grid, *current, steps, base, gradient, pixels) };
-    }
-    for source in sources {
-        let mask = unsafe {
-            Mask {
-                ids: from_raw_parts(source.ids, source.count),
-                alpha: from_raw_parts(source.alpha, source.count),
-                value: from_raw_parts(source.value, source.count),
-            }
-        };
-        if source.step == step_count && source.authored == *current {
-            for (&id, (&alpha, &value)) in mask.ids.iter().zip(mask.alpha.iter().zip(mask.value)) {
-                let base = &mut pixels[id as usize];
-                *base = *base * (1.0 - alpha) + value;
-            }
-        } else {
-            let mut cursors = [[0; 2]; 2];
-            for (band_index, band) in pixels.chunks_mut(MASK_REPLAY_BLOCK).enumerate() {
-                let start = band_index * MASK_REPLAY_BLOCK;
-                let ids = (start..start + band.len()).map(|id| id as isize);
-                unsafe {
-                    blend_mapped_mask(
-                        *grid,
-                        *current,
-                        source.authored,
-                        ids,
-                        &steps[source.step..],
-                        source.grid,
-                        &mask,
-                        &mut cursors,
-                        band,
-                    );
-                }
-            }
-        }
-    }
-    blur(pixels, side, side, 1, half, edge);
+    unsafe { plan.replay(|index| ids[index], pixels, false) };
 }
