@@ -794,8 +794,12 @@ def raster_pixels(file, size, space, window=None):
 
 
 def repair_pixels(file, space):
-    with Image.open(file) as image:
-        pixels, transfer = image_input(image,space)
+    native = document_raster_kernel()
+    source = native(file,None,space,straight=True) if native is not None else None
+    if source is None:
+        with Image.open(file) as image:
+            source = image_input(image,space)
+    pixels, transfer = source
     return pixels, decode(np.arange(256,dtype=np.float32)/255,transfer)
 
 

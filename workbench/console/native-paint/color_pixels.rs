@@ -155,3 +155,27 @@ pub unsafe extern "C" fn arachne_decode_rgba_v2(
         decode_rows::<false>(row, source_width, [width, height], step, reverse_rows, transfer, output);
     }
 }
+
+/// Convert ICC-adjusted center taps to bottom-up premultiplied preview pixels.
+///
+/// # Safety
+/// Input and output have side * side initialized tap groups and writable
+/// pixels respectively and do not overlap. Each table holds 256 floats.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_decode_rgba_centers_v1(
+    taps: *const [[u8; 4]; 4],
+    side: usize,
+    color: &[f32; 256],
+    alpha: &[f32; 256],
+    gray: bool,
+    output: *mut MaybeUninit<[f32; 4]>,
+) {
+    let taps = unsafe { from_raw_parts(taps, side * side) };
+    let output = unsafe { from_raw_parts_mut(output, side * side) };
+    let transfer = DecodeRgba { color, alpha };
+    for (source, target) in taps.chunks_exact(side).zip(output.chunks_exact_mut(side).rev()) {
+        for (&samples, dst) in source.iter().zip(target) {
+            dst.write(if gray { transfer.center::<true>(samples) } else { transfer.center::<false>(samples) });
+        }
+    }
+}

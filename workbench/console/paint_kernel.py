@@ -1050,7 +1050,8 @@ def rgba_decoding_kernel():
 def document_raster_kernel():
     from ctypes import Structure, byref, c_bool, c_char_p, c_size_t, c_uint8, c_uint32, c_void_p, string_at
     import numpy as np
-    from image_color_spaces import input_space_from_tags, png_cicp_space
+    from PIL import Image
+    from image_color_spaces import convert_image, input_space_from_tags, png_cicp_space
 
     library = native_paint_library()
     solve = getattr(library,'arachne_decode_document_raster_v3',None)
@@ -1058,6 +1059,7 @@ def document_raster_kernel():
         return None
     open_raster = library.arachne_open_document_raster_v1
     close_raster = library.arachne_close_document_raster_v1
+    read_bytes = getattr(library,'arachne_decode_document_bytes_v1',None)
 
     class Tags(Structure):
         _fields_ = [('width',c_uint32),('height',c_uint32),('cicp',c_uint8*4),('flags',c_uint8),
@@ -1073,8 +1075,15 @@ def document_raster_kernel():
     close_raster.restype = None
     solve.argtypes = [c_void_p,crop,extent,table,table,c_bool,c_bool,output]
     solve.restype = c_uint8
+    if read_bytes is not None:
+        rgba = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=3,flags=('C_CONTIGUOUS','WRITEABLE'))
+        read_bytes.argtypes = [c_void_p,crop,c_uint32,rgba]
+        read_bytes.restype = c_uint8
+        decode_centers = library.arachne_decode_rgba_centers_v1
+        decode_centers.argtypes = [c_void_p,c_size_t,table,table,c_bool,output]
+        decode_centers.restype = None
 
-    def load(file,side,space,window=None,*,authored=False):
+    def load(file,side,space,window=None,*,authored=False,straight=False):
         if not isinstance(file,(str,bytes,os.PathLike)):
             return None
         try:
@@ -1099,15 +1108,39 @@ def document_raster_kernel():
             srgb,linear,cicp = (bool(tags.flags & bit) for bit in (1,2,4))
             named = png_cicp_space(tags.cicp,source or srgb) if cicp and space!='linear' and not authored else None
             transfer,conversion = input_space_from_tags(space,source,named,srgb,linear,authored)
-            if conversion is not None:
-                return None
+            box = crop(x,y,width,height)
+            corrupt = '置入图像 PNG 数据损坏' if side is None else '像素快照 PNG 数据损坏'
+            if straight or conversion is not None:
+                if read_bytes is None:
+                    return None
+                reduced = side is not None and side<height and not straight
+                # ICC operates on straight per-pixel colors before bilinear mixing.
+                # Only send the four sampled colors per preview pixel to LittleCMS.
+                shape = (side,side*4,4) if reduced else (height,width,4)
+                pixels = np.empty(shape,dtype=np.uint8)
+                status = read_bytes(reader,box,side if reduced else 0,pixels)
+                if status==2:
+                    raise ValueError(corrupt)
+                if status!=1:
+                    return None
+                if conversion is not None:
+                    pixels = np.asarray(convert_image(Image.fromarray(pixels),*conversion))
+                if straight:
+                    return pixels,transfer
+                if reduced:
+                    result = np.empty((side,side,4),dtype=np.float32)
+                    color,alpha,gray = _rgba_decode_tables(transfer)
+                    decode_centers(pixels.ctypes.data,side,color,alpha,gray,result)
+                    return result
+                unpack = rgba_decoding_kernel()
+                return unpack(pixels if side is None else pixels[::-1],transfer)
             out_width,out_height = (width,height) if side is None else (side,side)
             result = np.empty((out_height,out_width,4),dtype=np.float32)
             color,alpha,gray = _rgba_decode_tables(transfer)
-            status = solve(reader,crop(x,y,width,height),extent(out_width,out_height),
+            status = solve(reader,box,extent(out_width,out_height),
                            color,alpha,gray,side is not None,result)
             if status==2:
-                raise ValueError('置入图像 PNG 数据损坏' if side is None else '像素快照 PNG 数据损坏')
+                raise ValueError(corrupt)
             return result if status==1 else None
         finally:
             close_raster(reader)

@@ -2314,7 +2314,7 @@ from zlib import compress,crc32
 import numpy as np
 from PIL import Image,PngImagePlugin
 from image_color_spaces import profile_bytes
-from image_documents import raster_pixels,read_placed_image
+from image_documents import raster_pixels,read_placed_image,repair_pixels
 from paint_kernel import document_raster_kernel
 
 if document_raster_kernel() is None:
@@ -2372,17 +2372,28 @@ with TemporaryDirectory() as folder:
             raster_pixels(file,64,space,(0,0,64))
 
     file.write_bytes(png(la,profile_bytes('gray-linear')))
-    assert document_raster_kernel()(file,128,'display-p3') is None
-    np.testing.assert_array_equal(raster_pixels(file,128,'display-p3'),reference(file,128,'display-p3'))
+    for size,window in ((256,None),(128,None),(61,(15,37,124)),(79,(5,26,79))):
+        expected=reference(file,size,'display-p3',window)
+        with patch('image_documents.Image.open',side_effect=AssertionError('opened a profiled checkpoint with Pillow')):
+            np.testing.assert_array_equal(raster_pixels(file,size,'display-p3',window),expected)
 
     file.write_bytes(add_cicp(png(rgba),(9,16,0,1)))
     with np.testing.assert_raises_regex(ValueError,'HDR PQ'):
         raster_pixels(file,64,'srgb')
     np.testing.assert_array_equal(raster_pixels(file,64,'linear'),reference(file,64,'linear'))
 
-    Image.fromarray(rgba).save(file,'PNG',save_all=True,append_images=[Image.fromarray(rgba[::-1])],duration=100)
-    assert document_raster_kernel()(file,64,'srgb') is None
-    np.testing.assert_array_equal(raster_pixels(file,64,'srgb'),reference(file,64,'srgb'))
+    for separate_cover in (False,True):
+        Image.fromarray(rgba).save(file,'PNG',save_all=True,default_image=separate_cover,
+                                  append_images=[Image.fromarray(rgba[::-1]),Image.fromarray(rgba[:,::-1])],duration=100)
+        with Image.open(file) as animated:
+            assert animated.is_animated and animated.n_frames==3
+            assert bool(animated.info.get('default_image'))==separate_cover
+            animated.seek(1)
+            assert not np.array_equal(np.asarray(animated),rgba)
+        expected=reference(file,64,'srgb')
+        with patch('image_documents.Image.open',side_effect=AssertionError('opened the APNG poster with Pillow')):
+            np.testing.assert_array_equal(raster_pixels(file,64,'srgb'),expected)
+            np.testing.assert_array_equal(repair_pixels(file,'srgb')[0],rgba)
 
     placed=np.ascontiguousarray(rgba[:,:103])
     gray=Image.fromarray(placed[:,:,0])
@@ -2410,10 +2421,15 @@ with TemporaryDirectory() as folder:
         np.testing.assert_array_equal(actual,expected)
 
     Image.fromarray(placed).save(file,icc_profile=profile_bytes('display-p3'))
-    assert document_raster_kernel()(file,None,'srgb') is None
     with patch('image_documents.document_raster_kernel',return_value=None):
         expected=read_placed_image(file,'srgb')
-    np.testing.assert_array_equal(read_placed_image(file,'srgb'),expected)
+        repair,table=repair_pixels(file,'srgb')
+    with patch('image_documents.Image.open',side_effect=AssertionError('opened a profiled placed image with Pillow')):
+        np.testing.assert_array_equal(read_placed_image(file,'srgb'),expected)
+        pixels,decoded=repair_pixels(file,'srgb')
+        np.testing.assert_array_equal(pixels,repair)
+        np.testing.assert_array_equal(decoded,table)
+        assert pixels[0,:,3].max()==0 and pixels[0,:,:3].max()>0
     file.write_bytes(file.read_bytes()[:-32])
     with np.testing.assert_raises_regex(ValueError,'置入图像 PNG 数据损坏'):
         read_placed_image(file,'display-p3')
