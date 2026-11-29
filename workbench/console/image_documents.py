@@ -20,7 +20,7 @@ from paint_text import shadow_mask, gradient_axes
 from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
                           color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel, document_encoding_kernel,
                           edge_color_kernel, flat_rectangle_kernel,
-                          guided_edge_kernel, inverse_grid_kernel, rgba_decoding_kernel,
+                          guided_edge_kernel, inverse_grid_kernel, planar_warp_tiles_kernel, rgba_decoding_kernel,
                           selection_morphology_kernel, sparse_mask_kernels, spatial_composite_kernel,
                           srgb_encoding_kernel, translated_rect_mask_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
@@ -459,12 +459,7 @@ def smooth_warp_map(warp, inverse):
     return project
 
 
-def warp_map(warp,inverse):
-    """Map between normalized source coordinates and the deformed layer."""
-    if warp is None:
-        return lambda u,v: (u,v,np.ones(len(u),dtype=bool))
-    if warp['mode'] == 'smooth':
-        return smooth_warp_map(warp,inverse)
+def planar_warp_parameters(warp,inverse):
     points = np.asarray(warp['points'], dtype=np.float64)
     if warp['mode'] != 'mesh':
         rows, values = [], []
@@ -472,8 +467,27 @@ def warp_map(warp,inverse):
             rows.extend(([x,y,1,0,0,0,-u*x,-u*y],[0,0,0,x,y,1,-v*x,-v*y]))
             values.extend((u,v))
         matrix = np.append(np.linalg.solve(rows,values),1).reshape(3,3)
-        if inverse:
-            matrix = np.linalg.inv(matrix)
+        return np.linalg.inv(matrix) if inverse else matrix
+
+    source = np.asarray(MESH)
+    domain,target = (points,source) if inverse else (source,points)
+    triangles = []
+    for a,b,c in MESH_TRIANGLES:
+        first = domain[a]
+        inv = np.linalg.inv(np.column_stack((domain[b]-first,domain[c]-first)))
+        triangles.append((first,inv,target[a],target[b]-target[a],target[c]-target[a]))
+    return triangles
+
+
+def warp_map(warp,inverse):
+    """Map between normalized source coordinates and the deformed layer."""
+    if warp is None:
+        return lambda u,v: (u,v,np.ones(len(u),dtype=bool))
+    if warp['mode'] == 'smooth':
+        return smooth_warp_map(warp,inverse)
+    parameters = planar_warp_parameters(warp,inverse)
+    if warp['mode'] != 'mesh':
+        matrix = parameters
         def project(u,v):
             denom = matrix[2,0]*u+matrix[2,1]*v+matrix[2,2]
             good = np.abs(denom)>1e-10
@@ -484,17 +498,10 @@ def warp_map(warp,inverse):
             return x,y,good
         return project
 
-    source = np.asarray(MESH)
-    domain,target = (points,source) if inverse else (source,points)
-    triangles = []
-    for a,b,c in MESH_TRIANGLES:
-        first = domain[a]
-        inv = np.linalg.inv(np.column_stack((domain[b]-first,domain[c]-first)))
-        triangles.append((first,inv,target[a],target[b]-target[a],target[c]-target[a]))
     def project(u,v):
         x,y = np.full_like(u,-10),np.full_like(v,-10)
         found = np.zeros(len(u),dtype=bool)
-        for (px,py),inv,base,du,dv in triangles:
+        for (px,py),inv,base,du,dv in parameters:
             a = inv[0,0]*(u-px)+inv[0,1]*(v-py)
             b = inv[1,0]*(u-px)+inv[1,1]*(v-py)
             keep = ~found & (a>=-1e-9) & (b>=-1e-9) & (a+b<=1+1e-9)
@@ -505,7 +512,7 @@ def warp_map(warp,inverse):
     return project
 
 
-def warp_tiles(surface,layer,width,height):
+def warp_frame(surface,layer,width,height):
     warp = layer['warp']
     points = np.asarray(warp['points'])-.5
     if warp['mode']=='smooth':
@@ -531,7 +538,13 @@ def warp_tiles(surface,layer,width,height):
     x,y = cx+x*c-y*s,cy+x*s+y*c
     size = surface.uv_shape[0]
     bounds = np.clip((x.min()-1/size,y.min()-1/size,x.max()+1/size,y.max()+1/size),0,1)
-    row0,row1,col0,col1 = surface._uv_pixel_rect(bounds)
+    return (w,h,c,s,cx,cy),surface._uv_pixel_rect(bounds)
+
+
+def warp_tiles(surface,layer,width,height):
+    warp = layer['warp']
+    size = surface.uv_shape[0]
+    (w,h,c,s,cx,cy),(row0,row1,col0,col1) = warp_frame(surface,layer,width,height)
     columns = np.arange(col0,col1)
     budget = 32768 if warp['mode']=='smooth' else 131072
     stride = max(1,budget//max(1,len(columns)))
@@ -549,6 +562,22 @@ def warp_tiles(surface,layer,width,height):
 
 def warped_image_tiles(surface, layer, raw):
     height,width = raw.shape[:2]
+    warp = layer['warp']
+    if warp['mode'] != 'smooth' and (bind := planar_warp_tiles_kernel()) is not None:
+        transform,(row0,row1,col0,col1) = warp_frame(surface,layer,width,height)
+        size = surface.uv_shape[0]
+        raster,left,bottom = surface.uv_window if surface.window else (size,0,0)
+        parameters = planar_warp_parameters(warp,True)
+        triangles = len(parameters) if warp['mode']=='mesh' else 0
+        if triangles:
+            parameters = np.concatenate([part.ravel() for triangle in parameters for part in triangle])
+        sample = bind(raw,parameters,triangles,(size,raster,left,bottom,*transform))
+        step = max(1,131072//max(1,col1-col0))
+        for start in range(row0,row1,step):
+            ids,pixels = sample(start,min(start+step,row1),col0,col1)
+            if len(ids):
+                yield ids,pixels
+        return
     native = bilinear_sampling_kernel()
     sample = native(raw) if native is not None else None
     for ids,u,v in warp_tiles(surface,layer,width,height):

@@ -13,6 +13,26 @@ fn sample_axis(coordinate: f64, size: usize) -> (usize, usize, f64) {
     (near, (near + 1).min(size - 1), source - near as f64)
 }
 
+fn bilinear_pixel(image: &[[f32; 4]], width: usize, height: usize, u: f64, v: f64) -> ([f32; 4], bool) {
+    let (x0, x1, x) = sample_axis(u, width);
+    let (y0, y1, y) = sample_axis(v, height);
+    let lo = &image[y0 * width..(y0 + 1) * width];
+    let hi = &image[y1 * width..(y1 + 1) * width];
+    let interpolate = |channel: usize| {
+        let top = f64::from(lo[x0][channel]) * (1.0 - x) + f64::from(lo[x1][channel]) * x;
+        let bottom = f64::from(hi[x0][channel]) * (1.0 - x) + f64::from(hi[x1][channel]) * x;
+        top * (1.0 - y) + bottom * y
+    };
+    let alpha = interpolate(3);
+    let pixel = [
+        interpolate(0) as f32,
+        interpolate(1) as f32,
+        interpolate(2) as f32,
+        alpha as f32,
+    ];
+    (pixel, alpha > 0.0)
+}
+
 /// Sample a premultiplied RGBA source at top-left-origin normalized points.
 ///
 /// # Safety
@@ -41,19 +61,142 @@ pub unsafe extern "C" fn arachne_sample_bilinear_v1(
         )
     };
     for index in 0..count {
-        let (x0, x1, x) = sample_axis(u[index], width);
-        let (y0, y1, y) = sample_axis(v[index], height);
-        let lo = &image[y0 * width..(y0 + 1) * width];
-        let hi = &image[y1 * width..(y1 + 1) * width];
-        for channel in 0..4 {
-            let top = f64::from(lo[x0][channel]) * (1.0 - x) + f64::from(lo[x1][channel]) * x;
-            let bottom = f64::from(hi[x0][channel]) * (1.0 - x) + f64::from(hi[x1][channel]) * x;
-            let value = top * (1.0 - y) + bottom * y;
-            output[index][channel] = value as f32;
-            if channel == 3 {
-                occupied[index] = (value > 0.0) as u8;
+        let (pixel, keep) = bilinear_pixel(image, width, height, u[index], v[index]);
+        output[index] = pixel;
+        occupied[index] = keep as u8;
+    }
+}
+
+#[repr(C)]
+pub struct WarpFrame {
+    size: usize,
+    raster: usize,
+    left: usize,
+    bottom: usize,
+    width: f64,
+    height: f64,
+    cosine: f64,
+    sine: f64,
+    center_x: f64,
+    center_y: f64,
+}
+
+#[repr(C)]
+struct WarpTriangle {
+    origin: [f64; 2],
+    inverse: [[f64; 2]; 2],
+    destination: [f64; 2],
+    edge_u: [f64; 2],
+    edge_v: [f64; 2],
+}
+
+fn project_mesh(triangles: &[WarpTriangle], u: f64, v: f64) -> Option<(f64, f64)> {
+    for triangle in triangles {
+        let x = u - triangle.origin[0];
+        let y = v - triangle.origin[1];
+        let [[i, j], [k, l]] = triangle.inverse;
+        let a = i * x + j * y;
+        let b = k * x + l * y;
+        if a >= -1e-9 && b >= -1e-9 && a + b <= 1.0 + 1e-9 {
+            let [x, y] = triangle.destination;
+            let [ux, uy] = triangle.edge_u;
+            let [vx, vy] = triangle.edge_v;
+            // On an edge, the first matching triangle owns the pixel.
+            return Some((x + a * ux + b * vx, y + a * uy + b * vy));
+        }
+    }
+    None
+}
+
+fn project_quad(matrix: &[f64; 9], u: f64, v: f64) -> Option<(f64, f64)> {
+    let denominator = matrix[6] * u + matrix[7] * v + matrix[8];
+    if denominator.abs() <= 1e-10 {
+        return None;
+    }
+    Some((
+        (matrix[0] * u + matrix[1] * v + matrix[2]) / denominator,
+        (matrix[3] * u + matrix[4] * v + matrix[5]) / denominator,
+    ))
+}
+
+fn warp_sample_tile(
+    frame: &WarpFrame,
+    rows: Range<usize>,
+    columns: Range<usize>,
+    project: impl Fn(f64, f64) -> Option<(f64, f64)>,
+    sample: impl Fn(f64, f64) -> ([f32; 4], bool),
+    ids: &mut [MaybeUninit<isize>],
+    output: &mut [MaybeUninit<[f32; 4]>],
+) -> usize {
+    let mut used = 0;
+    let raster = frame.raster as f64;
+    for row in rows {
+        let row_offset = row * frame.size;
+        let v = 1.0 - ((row + frame.bottom) as f64 + 0.5) / raster - frame.center_y;
+        for col in columns.clone() {
+            let u = ((col + frame.left) as f64 + 0.5) / raster - frame.center_x;
+            let x = 0.5 + (frame.cosine * u + frame.sine * v) / frame.width;
+            let y = 0.5 + (-frame.sine * u + frame.cosine * v) / frame.height;
+            let Some((u, v)) = project(x, y) else {
+                continue;
+            };
+            if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+                continue;
+            }
+            let (pixel, keep) = sample(u, v);
+            if keep {
+                ids[used].write((row_offset + col) as isize);
+                output[used].write(pixel);
+                used += 1;
             }
         }
+    }
+    used
+}
+
+/// Map native-resolution output coordinates and emit occupied pixels in raster order.
+///
+/// # Safety
+/// Image storage has width * height pixels and positive dimensions. The
+/// frame and tile describe valid ranges in the output raster. With a zero
+/// triangle count the parameters hold nine projective coefficients. Otherwise
+/// they hold triangle records in original traversal order. Both output
+/// buffers are disjoint and have (row1 - row0) * (col1 - col0) slots.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_sample_planar_warp_v1(
+    image: *const [f32; 4],
+    width: usize,
+    height: usize,
+    frame: *const WarpFrame,
+    parameters: *const f64,
+    triangles: usize,
+    row0: usize,
+    row1: usize,
+    col0: usize,
+    col1: usize,
+    ids: *mut MaybeUninit<isize>,
+    output: *mut MaybeUninit<[f32; 4]>,
+) -> usize {
+    let count = (row1 - row0) * (col1 - col0);
+    let (image, frame, ids, output) = unsafe {
+        (
+            from_raw_parts(image, width * height),
+            &*frame,
+            from_raw_parts_mut(ids, count),
+            from_raw_parts_mut(output, count),
+        )
+    };
+    let sample = |u, v| bilinear_pixel(image, width, height, u, v);
+    if triangles == 0 {
+        let matrix = unsafe { &*parameters.cast::<[f64; 9]>() };
+        warp_sample_tile(
+            frame, row0..row1, col0..col1, |u, v| project_quad(matrix, u, v), sample, ids, output,
+        )
+    } else {
+        let triangles = unsafe { from_raw_parts(parameters.cast::<WarpTriangle>(), triangles) };
+        warp_sample_tile(
+            frame, row0..row1, col0..col1, |u, v| project_mesh(triangles, u, v), sample, ids, output,
+        )
     }
 }
 

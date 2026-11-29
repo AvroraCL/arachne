@@ -2301,6 +2301,43 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native nine-point and perspective tiles match reference pixels across deformed and clipped edges',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from image_documents import ImageSurface, warped_image_tiles
+from paint_kernel import planar_warp_tiles_kernel
+
+if planar_warp_tiles_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(6941)
+raw=rng.random((194,315,4),dtype=np.float32)
+raw[19:55,78:211,3]=0
+raw[:,:,3]*=np.clip((np.arange(315)-4)/28,0,1)
+raw[:,:,:3]*=raw[:,:,3:]
+quad=[[.09,.04],[.93,.09],[1,.93],[-.02,.98]]
+mesh=[quad[0],[.48,.027],quad[1],[.05,.49],[.43,.63],[.96,.51],quad[3],[.49,1.033],quad[2]]
+for mode,points in [('perspective',quad),('mesh',mesh)]:
+    layer=dict(x=.48,y=.55,scale=.74,stretch=(-1.17,.74),rotation=19.7,
+               warp=dict(mode=mode,points=points))
+    for surface in (ImageSurface(1024),ImageSurface(615,{},(1300,1670,615))):
+        def sample():
+            tiles=list(warped_image_tiles(surface,layer,raw))
+            return tuple(np.concatenate(plane) for plane in zip(*tiles))
+        with patch('image_documents.planar_warp_tiles_kernel',return_value=None):
+            expected=sample()
+        ids,pixels=sample()
+        assert len(ids)>1000 and np.all(np.diff(ids)>0)
+        assert np.any((pixels[:,3]>0)&(pixels[:,3]<.07))
+        np.testing.assert_array_equal(ids,expected[0])
+        np.testing.assert_array_equal(pixels,expected[1])
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run planar warp parity checks');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native current-layer clone reads the original pixels across batches and respects alpha lock',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import Mock,patch

@@ -2251,6 +2251,48 @@ def bilinear_sampling_kernel():
 
 
 @lru_cache(maxsize=1)
+def planar_warp_tiles_kernel():
+    from ctypes import POINTER, Structure, byref, c_double, c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_sample_planar_warp_v1',None)
+    if solve is None:
+        return None
+
+    class Frame(Structure):
+        _fields_ = [(name,c_size_t) for name in ('size','raster','left','bottom')] + [
+            (name,c_double) for name in ('width','height','cosine','sine','center_x','center_y')]
+
+    image = np.ctypeslib.ndpointer(dtype=np.float32,ndim=3,flags=('C_CONTIGUOUS','ALIGNED'))
+    coefficients = np.ctypeslib.ndpointer(dtype=np.float64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    ids = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    pixels = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [image,c_size_t,c_size_t,POINTER(Frame),coefficients,c_size_t,
+                      c_size_t,c_size_t,c_size_t,c_size_t,ids,pixels]
+    solve.restype = c_size_t
+
+    def bind(raw,parameters,triangles,frame):
+        height,width,_ = raw.shape
+        raw = np.require(raw,np.float32,('C','A'))
+        parameters = np.require(parameters,np.float64,('C','A')).ravel()
+        if parameters.size != (12*triangles if triangles else 9):
+            raise ValueError('平面变形系数尺寸无效')
+        frame = Frame(*frame)
+
+        def sample(row0,row1,col0,col1):
+            capacity = (row1-row0)*(col1-col0)
+            indices = np.empty(capacity,dtype=np.intp)
+            output = np.empty((capacity,4),dtype=np.float32)
+            used = solve(raw,width,height,byref(frame),parameters,triangles,
+                         row0,row1,col0,col1,indices,output)
+            return indices[:used],output[:used]
+
+        return sample
+
+    return bind
+
+
+@lru_cache(maxsize=1)
 def uv_selection_raster_kernel():
     from ctypes import POINTER, Structure, byref, c_size_t, c_void_p
     import numpy as np
@@ -2873,7 +2915,7 @@ def require_native_paint():
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
-        bilinear_sampling_kernel, clone_sampling_kernel,
+        bilinear_sampling_kernel, planar_warp_tiles_kernel, clone_sampling_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
         material_texture_kernel,
         material_graph_texture_kernel,
