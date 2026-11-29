@@ -1,35 +1,11 @@
 //! Selection inspection, color-guided refinement and edge decontamination.
 
+use crate::color_pixels::{shift_div_255, straight_rgba8_over};
 use crate::filters::blur;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 const RED: [u8; 3] = [209, 42, 49];
-
-#[inline]
-fn shift_div_255(dividend: u32) -> u32 {
-    ((dividend >> 8) + dividend) >> 8
-}
-
-#[inline]
-fn inspect_red(pixel: [u8; 4], alpha: u8) -> [u8; 4] {
-    if alpha == 0 {
-        return pixel;
-    }
-    // Match Pillow's 7-bit fixed-point source-over on straight RGBA bytes.
-    let source = u32::from(alpha);
-    let destination = u32::from(pixel[3]) * (255 - source);
-    let output = source * 255 + destination;
-    let source_weight = source * 255 * 255 * 128 / output;
-    let destination_weight = 255 * 128 - source_weight;
-    let mut result = pixel;
-    for (channel, &red) in result[..3].iter_mut().zip(&RED) {
-        let weighted = u32::from(red) * source_weight + u32::from(*channel) * destination_weight;
-        *channel = (shift_div_255(weighted + (128 << 7)) >> 7) as u8;
-    }
-    result[3] = shift_div_255(output + 128) as u8;
-    result
-}
 
 /// Render black (0), white (1), red outside the mask (2), or the separate
 /// coverage tint (3) without creating intermediate RGBA images.
@@ -64,7 +40,7 @@ pub unsafe extern "C" fn arachne_inspect_edge_v1(
         let pixels = unsafe { from_raw_parts(image.offset(y as isize * image_stride), width) };
         if mode == 2 {
             for ((pixel, &color), &mask) in row.iter_mut().zip(pixels).zip(mask) {
-                pixel.write(inspect_red(color, opacity[usize::from(255 - mask)]));
+                pixel.write(straight_rgba8_over(color, RED, opacity[usize::from(255 - mask)]));
             }
         } else {
             let background = u32::from(mode == 1) * 255;

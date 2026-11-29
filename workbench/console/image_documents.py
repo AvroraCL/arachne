@@ -17,7 +17,6 @@ from PIL import Image, ImageDraw, PngImagePlugin, ImageFilter
 from base64 import b64decode
 from paint_surface import Surface, iter_strokes
 from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_operation, neutral_adjustment
-from paint_text import shadow_mask, gradient_axes
 from paint_kernel import (affine_mask_kernel, affine_sampling_kernel, affine_shape_kernel, bicubic_resize_kernel, bilinear_sampling_kernel,
                           byte_mask_blur_kernel, color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel,
                           document_encoding_kernel, document_raster_kernel, edge_color_kernel, edge_inspection_kernel, flat_rectangle_kernel,
@@ -1166,6 +1165,22 @@ def composite_tile(result, ids, pixels, opacity, mode, clipped=False, blend_if=N
     result[ids, :3] = back[:, :3]*(1-source_alpha)+premult
     result[ids, 3:] = source_alpha+back_alpha*(1-source_alpha)
     return coverage
+
+
+def shadow_mask(mask, offset, blur):
+    if (native := byte_mask_blur_kernel()) is not None:
+        return Image.fromarray(native(np.asarray(mask),blur,offset))
+    shifted = Image.new('L',mask.size)
+    shifted.paste(mask,offset)
+    return shifted.filter(ImageFilter.GaussianBlur(blur))
+
+
+def gradient_axes(x,y,bounds,angle):
+    l,t,r,b = bounds
+    angle = math.radians(angle)
+    dx,dy = math.cos(angle),math.sin(angle)
+    span = max(1,abs(dx)*(r-l)+abs(dy)*(b-t))
+    return (x-(l+r-1)/2)*dx/span, (y-(t+b-1)/2)*dy/span
 
 
 def style_mask_planes(buffer,size,bounds,inner,outer,shadow):

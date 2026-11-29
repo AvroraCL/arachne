@@ -29,7 +29,7 @@ TIFF 的 YCbCr 转换沿用 [Pillow](https://github.com/python-pillow/Pillow/blo
 [路径栅格化](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/Draw.c)
 [仿射采样](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/Geometry.c)
 [BOX 重采样](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/Resample.c)
-[边缘检查的 Alpha 合成](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/AlphaComposite.c)
+[边缘检查与文字样式的 Alpha 合成](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/AlphaComposite.c)
 
 ```text
 The Python Imaging Library (PIL) is

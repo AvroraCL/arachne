@@ -6,9 +6,8 @@ import re
 import unicodedata
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageFont
-import numpy as np
-from paint_kernel import byte_mask_blur_kernel, font_layout_kernel
+from PIL import Image, ImageDraw, ImageFont
+from paint_kernel import font_layout_kernel, text_effects_kernel
 
 
 def render_legacy_text(style, font_path, output):
@@ -131,22 +130,6 @@ def text_layout(style, fallback_path, primary_path):
     return width,height,runs
 
 
-def shadow_mask(mask, offset, blur):
-    if (native := byte_mask_blur_kernel()) is not None:
-        return Image.fromarray(native(np.asarray(mask),blur,offset))
-    shifted = Image.new('L',mask.size)
-    shifted.paste(mask,offset)
-    return shifted.filter(ImageFilter.GaussianBlur(blur))
-
-
-def gradient_axes(x,y,bounds,angle):
-    l,t,r,b = bounds
-    angle = math.radians(angle)
-    dx,dy = math.cos(angle),math.sin(angle)
-    span = max(1,abs(dx)*(r-l)+abs(dy)*(b-t))
-    return (x-(l+r-1)/2)*dx/span, (y-(t+b-1)/2)*dy/span
-
-
 def render_text(style, fallback_path, output, primary_path=None):
     if not any(key in style for key in ('font','tracking','leading','box','effects')):
         return render_legacy_text(style, fallback_path, output)
@@ -185,39 +168,16 @@ def render_text(style, fallback_path, output, primary_path=None):
         return mask
 
     ink = draw_mask()
-    if ink.getbbox() is None:
+    bounds = ink.getbbox()
+    if bounds is None:
         raise ValueError('文字没有可用字形')
-
-    def colored(mask, value):
-        layer = Image.new('RGBA',size,value)
-        layer.putalpha(mask)
-        return layer
-
-    image = Image.new('RGBA', size)
-    outline_mask = ink
-    if outline:
-        outline_mask = draw_mask(stroke)
-    if shadow:
-        mask = shadow_mask(outline_mask,(shadow['x'],shadow['y']),shadow['blur'])
-        image.alpha_composite(colored(mask.point(lambda n: n*shadow['opacity']/100),shadow['color']))
-    if outline:
-        image.alpha_composite(colored(ImageChops.subtract(outline_mask,ink),outline['color']))
-    gradient = effects.get('gradient')
-    if gradient:
-        l,t,r,b = ink.getbbox()
-        angle = math.radians(gradient['angle'])
-        dx,dy = math.cos(angle),math.sin(angle)
-        x = np.arange(width,dtype=np.float32)-(l+r-1)/2
-        y = np.arange(height,dtype=np.float32)-(t+b-1)/2
-        span = max(1,abs(dx)*(r-l)+abs(dy)*(b-t))
-        mix = np.clip(.5+(y[:,None]*dy+x[None,:]*dx)/span,0,1)
-        colors = np.array([ImageColor.getrgb(gradient[key]) for key in ('start','end')],dtype=np.float32)
-        fill = Image.fromarray(np.rint(colors[0]+mix[:,:,None]*(colors[1]-colors[0])).astype(np.uint8)).convert('RGBA')
-        fill.putalpha(ink)
-    else:
-        fill = colored(ink,effects.get('overlay',{}).get('color',style['color']))
-    image.alpha_composite(fill)
-    image.save(output,'PNG')
+    render = text_effects_kernel()
+    if render is None:
+        raise ValueError('生成文字样式需要重新构建 Rust 内核或更新桌面版')
+    outline_mask = draw_mask(stroke).tobytes() if outline else None
+    pixels = render(ink.tobytes(),outline_mask,size,bounds,style['color'],effects)
+    # Use the existing PNG encoder so identical text keeps its asset digest.
+    Image.frombuffer('RGBA',size,pixels,'raw','RGBA',0,1).save(output,'PNG')
     return (-left,-top)
 
 

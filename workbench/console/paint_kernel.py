@@ -62,6 +62,45 @@ def font_layout_kernel():
 
 
 @lru_cache(maxsize=1)
+def text_effects_kernel():
+    from ctypes import (POINTER, Structure, byref, c_char_p, c_float, c_int32,
+                        c_size_t, c_ssize_t, c_uint8)
+
+    paint = getattr(native_paint_library(),'arachne_text_effects_v1',None)
+    if paint is None:
+        return None
+    rgb = c_uint8*3
+
+    class Shadow(Structure):
+        _fields_ = [('color',rgb),('opacity',c_uint8),('offset',c_ssize_t*2),('blur',c_float)]
+
+    class Gradient(Structure):
+        _fields_ = [('start',rgb),('end',rgb),('angle',c_int32)]
+
+    paint.argtypes = [c_char_p,c_char_p,c_size_t,c_size_t,POINTER(c_size_t),
+                      POINTER(c_uint8),POINTER(c_uint8),POINTER(Shadow),POINTER(Gradient),POINTER(c_uint8)]
+    paint.restype = None
+
+    def color(value):
+        return rgb.from_buffer_copy(bytes.fromhex(value[1:]))
+
+    def render(ink,outline,extent,bounds,base,effects):
+        width,height = extent
+        outline_color = color(effects['outline']['color']) if outline is not None else None
+        shadow, gradient = effects.get('shadow'), effects.get('gradient')
+        shade = Shadow(color(shadow['color']),shadow['opacity'],
+                       (c_ssize_t*2)(shadow['x'],shadow['y']),shadow['blur']) if shadow else None
+        fill = Gradient(color(gradient['start']),color(gradient['end']),gradient['angle']) if gradient else None
+        pixels = bytearray(width*height*4)
+        output = (c_uint8*len(pixels)).from_buffer(pixels)
+        paint(ink,outline,width,height,(c_size_t*4)(*bounds),color(effects.get('overlay',{}).get('color',base)),
+              outline_color,byref(shade) if shade else None,byref(fill) if fill else None,output)
+        return pixels
+
+    return render
+
+
+@lru_cache(maxsize=1)
 def glb_binary_kernels():
     from ctypes import (POINTER, Structure, byref, c_bool, c_char_p,
                         c_size_t, c_uint8, c_uint32, c_void_p, create_string_buffer)
@@ -4375,7 +4414,7 @@ def flat_rectangle_kernel():
 def require_native_paint():
     """Verify the bundled library before an installer is published."""
     kernels = (
-        glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_mesh_export_kernel, glb_transform_kernel, font_layout_kernel,
+        glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_mesh_export_kernel, glb_transform_kernel, font_layout_kernel, text_effects_kernel,
         inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,

@@ -6,6 +6,33 @@ use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 pub(crate) const BUCKETS: usize = 4096;
 
+#[inline]
+pub(crate) fn shift_div_255(value: u32) -> u32 {
+    ((value >> 8) + value) >> 8
+}
+
+#[inline]
+pub(crate) fn straight_rgba8_over(mut destination: [u8; 4], rgb: [u8; 3], alpha: u8) -> [u8; 4] {
+    if alpha == 0 {
+        return destination;
+    }
+    if destination[3] == 0 || alpha == 255 {
+        return [rgb[0], rgb[1], rgb[2], alpha];
+    }
+    // Preserve Pillow's seven fractional bits for straight RGBA source-over.
+    let source = u32::from(alpha);
+    let behind = u32::from(destination[3]) * (255 - source);
+    let output = source * 255 + behind;
+    let source_weight = source * 255 * 255 * 128 / output;
+    let destination_weight = 255 * 128 - source_weight;
+    for (channel, source) in destination[..3].iter_mut().zip(rgb) {
+        let weighted = u32::from(source) * source_weight + u32::from(*channel) * destination_weight;
+        *channel = (shift_div_255(weighted + (128 << 7)) >> 7) as u8;
+    }
+    destination[3] = shift_div_255(output + 128) as u8;
+    destination
+}
+
 pub(crate) fn srgb_byte(value: f32, codes: &[u8; BUCKETS + 1], boundaries: &[f32; 256]) -> u8 {
     let value = value.max(0.0).min(1.0);
     let bucket = (value * BUCKETS as f32) as usize;
