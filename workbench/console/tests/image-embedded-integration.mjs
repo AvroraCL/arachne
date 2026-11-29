@@ -46,7 +46,10 @@ try{
   const editor=page.locator('[data-editor=image]').first(),stack=page.locator('[data-editor=imageLayers]').first(),props=page.locator('[data-editor=imageProperties]').first();
   const canvas=editor.getByLabel('图像文档画布'),row=id=>stack.locator('[data-image-layer-id="'+id+'"] .document-layer-select');
   const mod=process.platform==='darwin'?'Meta':'Control';
-  const detailed=()=>editor.locator('.document-image-stage[data-preview-size="4096"][data-preview-revision="'+doc.revision+'"]').waitFor({timeout:95000});
+  // Source and parent share a revision, but have different canvas dimensions.
+  // Wait for the parent canvas to replace the source pixels after returning.
+  const detailed=()=>editor.locator('.document-image-stage[data-preview-size="4096"][data-preview-revision="'+doc.revision+'"]')
+    .locator('canvas[width="'+main().width+'"][height="'+main().height+'"]').waitFor({timeout:95000});
   async function saved(label){
     const prev=doc.revision;
     doc=await until(async()=>{const d=await api(route);return d.revision>prev&&d;},label);console.log('PASS',label);

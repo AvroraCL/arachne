@@ -1443,6 +1443,56 @@ for frame in [None,[1987.25,2026.75,106.5,69.5]]:
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
 });
 
+test('native bicubic resize preserves framed pixels, soft alpha and coverage',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from PIL import Image
+from image_documents import embedded_image_assets,framed_pixels,resize_document_bytes
+from paint_kernel import bicubic_resize_kernel
+
+resize=bicubic_resize_kernel()
+if resize is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+rng=np.random.default_rng(617)
+rgba=rng.integers(0,256,(97,143,4),dtype=np.uint8)
+rgba[:14,:,3]=0
+rgba[14:24,:,3]=255
+rgba[24:47,:,3]=np.arange(23)[:,None]*9
+cases=[(rgba,(143,97),None),(rgba,(67,49),None),(rgba,(121,18),None),
+       (rgba,(143,53),None),(rgba,(99,97),None),(rgba,(152,107),None),
+       (rgba,(79,53),(12.175,9.25,116.8,85.65)),
+       (rgba,(143,97),(12.175,9.25,116.8,85.65)),
+       (rgba[::-1,23:119],(101,37),None),(rgba[::2,::3],(53,13),None),
+       (rgba[:1,:1],(31,19),None),(rgba,(1,1),None)]
+for data,target,box in cases:
+    for pixels in (data,data[:,:,3]):
+        expected=np.asarray(Image.fromarray(pixels).resize(target,Image.Resampling.BICUBIC,box=box))
+        with patch('image_documents.Image.fromarray',side_effect=AssertionError('used the old Pillow resize')):
+            np.testing.assert_array_equal(resize_document_bytes(pixels,target,box),expected)
+for frame in ([406,499,2013,1951],[412.6,394.2,2113.7,1678.3]):
+    doc=dict(width=121,height=58,frame=frame)
+    with patch('image_documents.bicubic_resize_kernel',return_value=None):
+        expected=framed_pixels(rgba,doc)
+    with patch('image_documents.Image.fromarray',side_effect=AssertionError('framed pixels did not use Rust')):
+        np.testing.assert_array_equal(framed_pixels(rgba,doc),expected)
+
+layers=[dict(embedded=dict(documentId='source',width=67,height=49))]
+documents={'source':dict(colorSpace='srgb',layers=[])}
+key=('source',67,49,'srgb')
+with patch('image_documents.document_pixels',return_value=rgba):
+    with patch('image_documents.bicubic_resize_kernel',return_value=None):
+        expected=embedded_image_assets(layers,documents,{})[key]
+    with patch('image_documents.Image.fromarray',side_effect=AssertionError('embedded pixels did not use Rust')):
+        np.testing.assert_array_equal(embedded_image_assets(layers,documents,{})[key],expected)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to verify resize pixel parity');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('opening source artwork chooses its actual profile and converts oriented, gray and raw pixels correctly',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import json,tempfile,sys

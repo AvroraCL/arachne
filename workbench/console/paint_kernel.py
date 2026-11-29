@@ -1047,6 +1047,42 @@ def rgba_decoding_kernel():
 
 
 @lru_cache(maxsize=1)
+def bicubic_resize_kernel():
+    from ctypes import c_float, c_size_t, c_ssize_t, c_uint8, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_bicubic_resize_v1',None)
+    if solve is None:
+        return None
+    shape = c_size_t*2
+    bounds = c_float*4
+    solve.argtypes = [c_void_p,c_ssize_t,shape,shape,bounds,c_uint8,c_void_p]
+    solve.restype = None
+
+    def resize(pixels,target,box=None):
+        if pixels.dtype!=np.uint8 or pixels.ndim not in (2,3) or pixels.shape[2:] not in ((),(4,)):
+            return None
+        height,width = pixels.shape[:2]
+        out_w,out_h = target
+        box = (0,0,width,height) if box is None else tuple(box)
+        left,top,right,bottom = box
+        if min(out_w,out_h)<1 or not (0<=left<right<=width and 0<=top<bottom<=height):
+            return None
+        if (out_w,out_h)==(width,height) and box==(0,0,width,height):
+            return pixels
+        channels = 1 if pixels.ndim==2 else 4
+        strides = (1,) if channels==1 else (4,1)
+        if pixels.strides[1:]!=strides:
+            pixels = np.ascontiguousarray(pixels)
+        output = np.empty((out_h,out_w)+pixels.shape[2:],dtype=np.uint8)
+        solve(pixels.ctypes.data,pixels.strides[0],shape(width,height),shape(out_w,out_h),
+              bounds(*box),channels,output.ctypes.data)
+        return output
+
+    return resize
+
+
+@lru_cache(maxsize=1)
 def document_raster_kernel():
     from ctypes import Structure, byref, c_bool, c_char_p, c_size_t, c_uint8, c_uint32, c_void_p, string_at
     import numpy as np

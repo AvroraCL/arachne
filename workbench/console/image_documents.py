@@ -18,7 +18,7 @@ from base64 import b64decode
 from paint_surface import Surface, iter_strokes
 from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_operation, neutral_adjustment
 from paint_text import shadow_mask, gradient_axes
-from paint_kernel import (affine_mask_kernel, affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
+from paint_kernel import (affine_mask_kernel, affine_sampling_kernel, affine_shape_kernel, bicubic_resize_kernel, bilinear_sampling_kernel,
                           byte_mask_blur_kernel, color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel,
                           document_encoding_kernel, document_raster_kernel, edge_color_kernel, edge_inspection_kernel, flat_rectangle_kernel,
                           document_png_kernels, guided_edge_kernel, image_gradient_kernels, image_warp_tiles_kernel,
@@ -700,19 +700,13 @@ def embedded_image_assets(layers, documents, files, space='srgb'):
             child_space = child['colorSpace']
             resolve(child['layers'],child_space)
             pixels = document_pixels(child,assets,4096)
-            height,width = pixels.shape[:2]
             transfer = child_space
-            resize = (width,height) != key[1:3]
-            convert = child_space != target and (child_space in PROFILED_SPACES or target in PROFILED_SPACES)
-            if resize or convert:
-                image = Image.fromarray(pixels)
-                if resize:
-                    image = image.resize(key[1:3],Image.Resampling.BICUBIC)
-                if convert:
-                    source_profile = 'linear-srgb' if child_space == 'linear' else child_space
-                    transfer = 'linear-srgb' if target == 'linear' else target
-                    image = convert_image(image,profile_bytes(source_profile),profile_bytes(transfer))
-                pixels = np.asarray(image)
+            if (pixels.shape[1],pixels.shape[0]) != key[1:3]:
+                pixels = resize_document_bytes(pixels,key[1:3])
+            if child_space != target and (child_space in PROFILED_SPACES or target in PROFILED_SPACES):
+                source_profile = 'linear-srgb' if child_space == 'linear' else child_space
+                transfer = 'linear-srgb' if target == 'linear' else target
+                pixels = np.asarray(convert_image(Image.fromarray(pixels),profile_bytes(source_profile),profile_bytes(transfer)))
             assets[key] = premultiplied_rgba(pixels,transfer)
     resolve(layers,space)
     return assets
@@ -2207,6 +2201,14 @@ def png_bytes(pixels, color_space=None, output_space=None):
     return out.getvalue()
 
 
+def resize_document_bytes(pixels, target, box=None):
+    if (native := bicubic_resize_kernel()) is not None:
+        result = native(pixels,target,box)
+        if result is not None:
+            return result
+    return np.asarray(Image.fromarray(pixels).resize(target,Image.Resampling.BICUBIC,box=box))
+
+
 def framed_pixels(pixels, document, limit=None, target=None, window=None):
     width, height = document.get('width',4096), document.get('height',4096)
     x,y,w,h = document_frame(document)
@@ -2224,9 +2226,8 @@ def framed_pixels(pixels, document, limit=None, target=None, window=None):
         cropped=pixels[top:bottom,left:right]
         if (right-left,bottom-top)==(width,height):
             return cropped
-        return np.asarray(Image.fromarray(cropped).resize((width,height),Image.Resampling.BICUBIC))
-    image=Image.fromarray(pixels)
-    return np.asarray(image.resize((width,height),Image.Resampling.BICUBIC,box=tuple(box)))
+        return resize_document_bytes(cropped,(width,height))
+    return resize_document_bytes(pixels,(width,height),box)
 
 
 def document_pixel(document, assets, point):

@@ -133,6 +133,7 @@ pub unsafe extern "C" fn arachne_inverse_smooth_grid_v1(
 }
 
 mod adjustments;
+mod bicubic_resize;
 mod brush;
 mod brush_scatter;
 mod byte_box;
