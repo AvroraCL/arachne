@@ -41,6 +41,35 @@ test('Rust demo generation preserves the shipped source and model binding withou
   assert.deepEqual(metadata.base,{color:'#464f5e',metallic:0,roughness:.46});
 });
 
+test('Rust primitives preserve shipped GLB bytes and all template registrations', {
+  skip:fs.existsSync(tools)?false:'build the Rust workbench tools for primitive generation'
+},t=>{
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-primitives-'));
+  t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
+  const templates=[
+    ['plane','平面','0d93922c6cc36d48b1c6648ff65e17f1ab8eb0a01acb7406b41fae5561caf863'],
+    ['cube','立方体','10f9270977e517b7959d894c63c5fb43c239353f5ab8c69d921e86bd656e7ead'],
+    ['sphere','UV 球体','fd50e894e426d72f51e4266bb193d05525cdb0993d47131b12e523cc01985772'],
+    ['cylinder','圆柱体','438b111d9282e8cc18be2d391a7e11e4403e3819cd99c3aaeabc67653e1bc1e2']
+  ];
+  for(const [kind,name,expected] of templates){
+    const generated=spawnSync(tools,['primitive-glb',kind,name]);
+    assert.ifError(generated.error);
+    assert.equal(generated.status,0,String(generated.stderr));
+    assert.equal(sha(generated.stdout),expected,kind);
+    const input=path.join(temp,kind+'.glb'),out=path.join(temp,kind),config=out+'.json';
+    fs.writeFileSync(input,generated.stdout);
+    fs.mkdirSync(out);
+    fs.writeFileSync(config,JSON.stringify({input,out}));
+    const result=spawnSync(tools,['glb-register',config],{encoding:'utf8'});
+    assert.ifError(result.error);
+    assert.equal(result.status,0,result.stderr);
+    const metadata=JSON.parse(fs.readFileSync(path.join(out,'metadata.json'),'utf8'));
+    assert.equal(metadata.input_sha256,expected,kind);
+    assert.equal(metadata.uv_after,metadata.uv_before,kind);
+  }
+});
+
 test('native GLB registration preserves embedded data, selects drawable UVs and checks update history',{
   skip:fs.existsSync(tools)?false:'build the Rust workbench tools for model registration'
 },t=>{

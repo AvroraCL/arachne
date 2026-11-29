@@ -178,6 +178,8 @@ mod fill_projection;
 mod glb_binary;
 mod demo_glb;
 pub use demo_glb::write_demo_glb;
+mod primitive_glb;
+pub use primitive_glb::write_primitive_glb;
 mod glb_image;
 mod glb_registration;
 pub use glb_registration::register_glb;

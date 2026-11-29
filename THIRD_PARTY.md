@@ -3,6 +3,7 @@
 - 二维材质噪声沿用 Blender 的梯度噪声与 fBM 约定。版权与 BSD 三条款许可随实现保留。[Rust 实现与声明](workbench/console/native-paint/material_noise.rs) · [Python 实现与声明](workbench/console/material_noise.py) · [上游源文件](https://github.com/blender/blender/blob/v4.5.0/source/blender/blenlib/intern/noise.cc)
 - 文档使用 Compact ICC Profiles 提供的 sRGB、线性 sRGB、Display P3、DCI-P3、Adobe RGB 兼容、ProPhoto RGB、Rec.709 和 Rec.2020 配置，按 CC0 分发。[配置文件与许可](workbench/console/public/color-profiles/)
 - Three.js、three-gpu-pathtracer、three-mesh-bvh、xatlas-web、Playwright 和 polygon-clipping 按各自 npm 包附带的许可证分发。polygon-clipping 的浏览器构建保留内嵌依赖的版权声明。
+- 原生基础几何模板沿用 Three.js 0.180.0 的网格布局。相关 MIT 许可见下文。
 - Source Han Sans SC、Sarasa UI SC 和 IBM Plex Mono 遵循 SIL Open Font License 1.1，版权声明随字体保留。
 - Mac 构建保留 Node.js、Python、NumPy、Pillow、fontTools 和 Chromium 随附的许可证与声明。
 - Windows 桌面构建保留 Electron、Chromium、Python、NumPy、Pillow、fontTools 和内置 Blender 的许可。Blender 5.2.3 对应的源代码由 Blender 基金会提供。[源码归档](https://download.blender.org/source/blender-5.2.3.tar.xz)
@@ -59,4 +60,30 @@ INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
 LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE
 OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
+```
+
+## 基础几何模板
+
+```text
+The MIT License
+
+Copyright © 2010-2025 three.js authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 ```

@@ -17,7 +17,7 @@ await fs.mkdir(evidence,{recursive:true});
 const profile=path.join(data,'工作工程'),restoredProfile=path.join(data,'恢复副本');
 const probe=path.join(data,'blender-probe'),marker=path.join(data,'blender-invoked');
 if(process.platform!=='win32')await fs.writeFile(probe,'#!/bin/sh\ntouch "$(dirname "$0")/blender-invoked"\nexit 42\n',{mode:0o700});
-const model=primitiveGlb('cube'),modelPath=path.join(data,'实物样件 - 原 UV.glb');
+const model=await primitiveGlb('cube'),modelPath=path.join(data,'实物样件 - 原 UV.glb');
 const digest=value=>createHash('sha256').update(value).digest('hex');
 await fs.writeFile(modelPath,model);
 execFileSync(pythonExecutable(),['-B','-X','utf8',path.join(import.meta.dirname,'preview-cache-verification.py')],
