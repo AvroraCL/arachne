@@ -1,9 +1,5 @@
 """Surface operations on the registered mesh and original UV samples."""
 from paint_channels import RGB, DEFAULTS, channel_value
-from base64 import b64decode
-from gzip import GzipFile
-from io import BytesIO
-import json
 import math
 from collections import OrderedDict
 from functools import lru_cache
@@ -14,7 +10,7 @@ from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, byt
                           paint_face_pick_kernel, paint_region_kernel, paint_selection_sampling_kernel,
                           paint_transform_writeback_kernel, pixel_lower_bounds_kernel, pixel_union_kernel, spatial_projector_kernel,
                           projector_visibility_kernel, read_registration_cache, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
-                          spatial_stamp_falloff_kernels, spatial_stamp_index_kernel, uv_brush_samples_kernel,
+                          spatial_stamp_falloff_kernels, spatial_stamp_index_kernel, stroke_block_kernel, uv_brush_samples_kernel,
                           uv_selection_coverage_kernels, uv_selection_raster_kernel)
 from PIL import Image, ImageFilter
 
@@ -39,25 +35,10 @@ def unique_paint_pixels(parts, pixels):
 def iter_strokes(strokes):
     """Decode one lossless block at a time and retain authored stroke order."""
     for item in strokes:
-        if 'strokeBlock' not in item:
+        if 'strokeBlock' in item:
+            yield from stroke_block_kernel()(item)
+        else:
             yield item
-            continue
-        try:
-            limit = 8 * 1024 * 1024
-            with GzipFile(fileobj=BytesIO(b64decode(item['strokeBlock'], validate=True))) as stream:
-                data = stream.read(limit + 1)
-            if len(data) > limit:
-                raise ValueError('oversized block')
-            block = json.loads(data)
-            if (not isinstance(block, list) or not 1 <= len(block) == item['count'] <= 64 or
-                any(not isinstance(stroke, dict) or 'strokeBlock' in stroke for stroke in block)):
-                raise ValueError('invalid block')
-            if item.get('inverted'):
-                for stroke in block:
-                    stroke['value'] = 1-stroke['value']
-        except (KeyError, OSError, ValueError, EOFError) as error:
-            raise ValueError('无法读取压实笔触，原始工程未修改') from error
-        yield from block
 
 
 def drawing_brush_stamps(stroke):

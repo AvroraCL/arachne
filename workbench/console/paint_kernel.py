@@ -27,6 +27,39 @@ def native_paint_library():
 
 
 @lru_cache(maxsize=1)
+def stroke_block_kernel():
+    from ctypes import POINTER, byref, c_bool, c_char_p, c_size_t, c_void_p, string_at
+    from json import loads
+
+    library = native_paint_library()
+    decode = getattr(library, 'arachne_decode_stroke_block_v1', None)
+    if decode is None:
+        raise ValueError('缺少 Rust 笔触解码组件，请重新构建原生组件或更新桌面版')
+    release = library.arachne_free_document_png_v1
+    decode.argtypes = [c_char_p, c_size_t, c_size_t, c_bool, POINTER(c_size_t)]
+    decode.restype = c_void_p
+    release.argtypes = [c_void_p, c_size_t]
+    release.restype = None
+
+    def unpack(block):
+        error = '无法读取压实笔触，原始工程未修改'
+        payload, count = block.get('strokeBlock'), block.get('count')
+        if not isinstance(payload, str) or type(count) is not int or not 1 <= count <= 64:
+            raise ValueError(error)
+        encoded = payload.encode('utf-8', 'surrogatepass')
+        length = c_size_t()
+        address = decode(encoded, len(encoded), count, bool(block.get('inverted')), byref(length))
+        if not address:
+            raise ValueError(error)
+        try:
+            return loads(string_at(address, length.value))
+        finally:
+            release(address, length.value)
+
+    return unpack
+
+
+@lru_cache(maxsize=1)
 def glb_binary_kernels():
     from ctypes import (POINTER, Structure, byref, c_bool, c_char_p,
                         c_size_t, c_uint8, c_uint32, c_void_p, create_string_buffer)
@@ -4259,7 +4292,7 @@ def flat_rectangle_kernel():
 def require_native_paint():
     """Verify the bundled library before an installer is published."""
     kernels = (
-        glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_transform_kernel,
+        glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_transform_kernel, stroke_block_kernel,
         inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,

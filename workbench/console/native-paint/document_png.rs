@@ -108,7 +108,7 @@ pub unsafe extern "C" fn arachne_encode_document_png_v1(
 
 /// # Safety
 /// Data and length were returned by arachne_encode_document_png_v1 or
-/// arachne_profiled_copy_v1 and have not been released.
+/// arachne_profiled_copy_v1 or arachne_decode_stroke_block_v1 and have not been released.
 #[no_mangle]
 pub unsafe extern "C" fn arachne_free_document_png_v1(data: *mut u8, length: usize) {
     drop(unsafe { Box::from_raw(slice_from_raw_parts_mut(data, length)) });

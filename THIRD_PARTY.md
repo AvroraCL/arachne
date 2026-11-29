@@ -13,6 +13,8 @@
 
 绘制区 PNG 编码和选区灰度 PNG 读取使用 Rust 的 `png` 和 `zlib-rs` 实现。二维 OpenEXR 导出使用 `zlib-rs` 压缩扫描线。模型登记的 NPZ 缓存和工程 ZIP 读写使用 Rust 的 `zip` 与 `zlib-rs`，工程归档和恢复的 SHA-256 由 RustCrypto `sha2` 计算，GLB 场景解析使用 Serde 和 `serde_json`。[依赖版权与许可](workbench/console/release-support/licenses/Rust-PNG-LICENSES.txt)随两种桌面包分发。
 
+压实笔触的读取使用 Rust 的 `base64` 和 `flate2`，后者通过 `zlib-rs` 解压 GZIP。[版权与许可](workbench/console/release-support/licenses/Rust-PNG-LICENSES.txt)随两种桌面包分发。
+
 OBJ 与 MTL 导入使用 `encoding_rs` 读取 GB18030 文本。文件名匹配使用 `unicode-normalization` 和 `caseless`，相关版权及 Unicode 数据许可也随桌面包分发。
 
 工程字体使用 Rust 的 `ttf-parser` 检查 Unicode 字形覆盖，文字排版使用 `unicode-general-category` 识别组合附标和格式控制字符。[版权与许可](workbench/console/release-support/licenses/Rust-PNG-LICENSES.txt)随两种桌面包分发。
