@@ -3366,9 +3366,10 @@ def image_gradient_kernel():
     import numpy as np
 
     library = native_paint_library()
-    color = getattr(library,'arachne_image_gradient_v1',None)
+    color = getattr(library,'arachne_image_gradient_v2',None)
     if color is None:
         return None
+    bounds = library.arachne_image_gradient_bounds_v1
 
     raster = c_size_t*4
     axes_type = c_double*4
@@ -3378,42 +3379,45 @@ def image_gradient_kernel():
     pixels = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
 
     class Selection(Structure):
-        _fields_ = [('data',c_void_p),('width',c_size_t),('height',c_size_t),
-                    ('left',c_size_t),('bottom',c_size_t)]
+        _fields_ = [('data',c_void_p),('window',raster),('weighted',c_bool)]
 
     color.argtypes = [raster,raster,axes_type,c_bool,stops_type,POINTER(space_type),
-                      POINTER(Selection),c_void_p,indices,pixels]
+                      POINTER(Selection),indices,pixels]
     color.restype = c_size_t
+    bounds.argtypes,bounds.restype = [c_size_t,POINTER(raster),POINTER(space_type),raster],None
 
-    def shading(grid,gradient,first,last,transform,selection):
+    def project(side,authored,transform):
+        limits = raster()
+        bounds(side,byref(raster(*authored)) if authored is not None else None,
+               byref(space_type(*transform)) if transform is not None else None,limits)
+        return tuple(limits)
+
+    def shading(grid,gradient,colors,transform,selection):
         grid = raster(*grid)
         axes = axes_type(*gradient['start'],*gradient['end'])
         radial = gradient['kind']=='radial'
-        stops = stops_type((c_float*4)(*first),(c_float*4)(*last))
+        stops = stops_type(*((c_float*4)(*rgb,alpha) for rgb,alpha in zip(colors,gradient['alpha'])))
         space = None if transform is None else byref(space_type(*transform))
-        tile = None
-        selected = None
+        tile = selected = None
         if selection is not None:
-            bottom,_,left,_,tile = selection
-            tile = np.require(tile,np.uint8,('C','A'))
-            height,width = tile.shape
-            selected = Selection(tile.ctypes.data,width,height,left,bottom)
+            data,window,weighted = selection
+            tile = np.require(data,requirements=('C','A')) if data is not None else None
+            selected = Selection(tile.ctypes.data if tile is not None else None,raster(*window),weighted)
+            # The native descriptor borrows the contiguous coverage array.
+            selected._pixels = tile
 
-        def sample(bounds,coverage=None):
+        def sample(bounds):
             row0,row1,col0,col1 = bounds
             capacity = (row1-row0)*(col1-col0)
             ids = np.empty(capacity,dtype=np.intp)
             output = np.empty((capacity,4),dtype=np.float32)
-            if coverage is not None:
-                coverage = np.require(coverage,np.float32,('C','A'))
-            selection = byref(selected) if tile is not None else None
-            used = color(grid,raster(*bounds),axes,radial,stops,space,selection,
-                         coverage.ctypes.data if coverage is not None else None,ids,output)
+            clip = byref(selected) if selected is not None else None
+            used = color(grid,raster(*bounds),axes,radial,stops,space,clip,ids,output)
             return ids[:used],output[:used]
 
         return sample
 
-    return shading
+    return project,shading
 
 
 @lru_cache(maxsize=1)

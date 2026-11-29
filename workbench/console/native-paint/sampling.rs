@@ -392,7 +392,7 @@ pub(crate) fn to_space(u: f64, v: f64, [a, b, d, e, x, y]: Space) -> (f64, f64) 
     )
 }
 
-fn from_space(u: f64, v: f64, [a, b, d, e, x, y]: Space) -> (f64, f64) {
+pub(crate) fn from_space(u: f64, v: f64, [a, b, d, e, x, y]: Space) -> (f64, f64) {
     (a * u + d * v + x, b * u + e * v + y)
 }
 
