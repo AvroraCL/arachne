@@ -29,8 +29,8 @@ export function smoothSelectedVertices(primitives, selected, {factor, iterations
         touchesSelection = true;
         triangles.push(slot(a), slot(b), slot(c));
       }
-      if (touchesSelection) for (const [left, right] of boundary) {
-        const a = vertices[left], b = vertices[right];
+      if (touchesSelection) for (let i = 0; i < boundary.length; i += 2) {
+        const a = vertices[boundary[i]], b = vertices[boundary[i+1]];
         if (a !== b && (selected.has(a) || selected.has(b))) edges.push(a, b);
       }
     }

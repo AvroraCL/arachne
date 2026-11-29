@@ -30,12 +30,59 @@ function copyTexturePatch(target,texture,x,y,width,height){
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,pack_live_textures,
   compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
   decode_brush_tile_rgba,convert_display_rgba,raster_live_channel,write_exr_header,write_exr_scanlines,pack_render_png_rows,
-  link_model_vertices,smooth_model_vertices,query_model_marquee}){
+  link_model_vertices,smooth_model_vertices,query_model_marquee,group_viewport_aliases,build_viewport_polygons}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
   let previousTransfer;
   function scratch(end){
     if(end>memory.buffer.byteLength)memory.grow(Math.ceil((end-memory.buffer.byteLength)/65536));
     return new Uint8Array(memory.buffer);
+  }
+  function primitiveTopology(geometry,vertices,polygonIds){
+    const count=vertices.length,triangles=polygonIds?.length??0,index=geometry.index;
+    const sourceAt=spriteAt,orderAt=sourceAt+count*4,spansAt=orderAt+count*4;
+    const polygonAt=spansAt+count*8,indexAt=polygonAt+triangles*4,arenaAt=indexAt+(index&&polygonIds?triangles*3*4:0);
+    const recordsAt=arenaAt+(polygonIds?(4+28*triangles)*4:0);
+    const bytes=scratch(recordsAt+Math.max(count,triangles*3)*12);
+    const words=new Uint32Array(bytes.buffer);
+    new Int32Array(bytes.buffer,sourceAt,count).set(vertices);
+    group_viewport_aliases(sourceAt,count,orderAt,spansAt,recordsAt);
+    const spans=words.slice(spansAt/4,spansAt/4+count*2);
+    const order=words.slice(orderAt/4,orderAt/4+count);
+    let aliases;
+    const topology={vertices,get aliases(){
+      if(aliases)return aliases;
+      aliases=new Map();
+      for(let i=0;i<count;i++){
+        const start=spans[i*2],length=spans[i*2+1];
+        if(length)aliases.set(vertices[i],length===1?[order[start]]:Array.from(order.subarray(start,start+length)));
+      }
+      return aliases;
+    }};
+    if(!polygonIds)return topology;
+    new Int32Array(bytes.buffer,polygonAt,triangles).set(polygonIds);
+    if(index)words.set(index.array,indexAt/4);
+    if(!build_viewport_polygons(sourceAt,count,polygonAt,triangles,indexAt,Boolean(index),arenaAt,recordsAt))
+      return topology;
+    const head=arenaAt/4;
+    const [faceCount,cornerCount,boundaryCount,wireCount]=words.subarray(head,head+4);
+    const facesAt=head+4,trianglesAt=facesAt+triangles*4,cornersAt=trianglesAt+triangles*3;
+    const boundariesAt=cornersAt+triangles*3,wireAt=boundariesAt+triangles*6;
+    const ordered=words.slice(trianglesAt,trianglesAt+triangles*3);
+    const corners=words.slice(cornersAt,cornersAt+cornerCount);
+    const boundaries=words.slice(boundariesAt,boundariesAt+boundaryCount);
+    const faces=new Map();
+    let start=0,corner=0,edge=0;
+    for(let i=0;i<faceCount;i++){
+      const row=facesAt+i*4;
+      const first=words[row],next=words[row+1],nextCorner=words[row+2],nextEdge=words[row+3];
+      faces.set(polygonIds[first],{triangles:ordered.subarray(start,next),
+        vertices:corners.subarray(corner,nextCorner),edges:boundaries.subarray(edge,nextEdge)});
+      start=next;corner=nextCorner;edge=nextEdge;
+    }
+    topology.polygonIds=polygonIds;
+    topology.faces=faces;
+    topology.edgeIndices=words.slice(wireAt,wireAt+wireCount);
+    return topology;
   }
   function linkedVertices(parts){
     const vertices=parts.reduce((count,part)=>count+part.count,0);
@@ -444,7 +491,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     return true;
   }
   return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile,displayRGB,liveRaster,
-    exr,pngStrip,linkedVertices,smoothVertices,marquee};
+    exr,pngStrip,linkedVertices,smoothVertices,marquee,primitiveTopology};
 }
 
 let loading,composite;
@@ -469,6 +516,7 @@ export function decodeBrushTile(...inputs){return composite?.decodeBrushTile(...
 export function convertDisplayRGB(...inputs){return composite?.displayRGB(...inputs);}
 export function rasterLiveChannel(...inputs){return composite?.liveRaster(...inputs);}
 export function linkModelVertices(parts){return composite?.linkedVertices(parts);}
+export function buildPrimitiveTopology(...inputs){return composite?.primitiveTopology(...inputs);}
 export function queryModelMarquee(...inputs){return composite.marquee(...inputs);}
 export function smoothModelVertices(...inputs){
   if(!composite)throw Error('无法加载顶点平滑计算');

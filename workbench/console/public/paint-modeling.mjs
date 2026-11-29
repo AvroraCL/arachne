@@ -126,6 +126,7 @@ export function createPaintModeling(report, project = {}) {
     try {
       const [result] = await Promise.all([loadModelTopology(projectId,request.signal),prepareMoveKernel()]);
       if (request.signal.aborted) return;
+      if (!moveKernelReady()) throw Error('无法加载原拓扑计算');
       topologyMeta = result.primitives;
       linkedSelection=null;
       topologyState = result.matchedPrimitives===result.expectedPrimitives?'ready':'partial';
@@ -363,9 +364,10 @@ export function createPaintModeling(report, project = {}) {
       const polygon = geometry?.faces?.get(polygonId);
       let indices = polygon?.triangles || [a,b,c];
       if (element !== 'face') {
+        const edges = polygon?.edges;
         const candidates = element === 'vertex'
-          ? (polygon?.vertices||[a,b,c]).map(i=>[i])
-          : polygon?.edges?.length?polygon.edges:[[a,b],[b,c],[c,a]];
+          ? Array.from(polygon?.vertices||[a,b,c],i=>[i])
+          : edges?.length?Array.from({length:edges.length/2},(_,i)=>[edges[2*i],edges[2*i+1]]):[[a,b],[b,c],[c,a]];
         const ranked = candidates.map(list => ({list, distance:list.length === 1
           ? cursor.distanceTo(screen(list[0])) : segmentDistance(cursor,screen(list[0]),screen(list[1]))}));
         ranked.sort((first,second)=>first.distance-second.distance);

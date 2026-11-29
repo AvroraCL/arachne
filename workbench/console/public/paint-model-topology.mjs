@@ -1,4 +1,4 @@
-import {linkModelVertices} from './image-move-kernel.mjs';
+import {buildPrimitiveTopology,linkModelVertices} from './image-move-kernel.mjs';
 
 export async function loadModelTopology(projectId,signal){
   const url='/api/projects/'+projectId+'/viewport/topology';
@@ -16,51 +16,11 @@ export async function loadModelTopology(projectId,signal){
   return request(state.url);
 }
 
-function edgeKey(a,b){return a<b?a+':'+b:b+':'+a;}
-
 export function primitiveTopology(geometry,data){
   const position=geometry.attributes.position;
   if(!Array.isArray(data?.vertices)||data.vertices.length!==position.count)return null;
-  const vertices=data.vertices;
-  const aliases=new Map();
-  for(let i=0;i<vertices.length;i++){
-    const id=vertices[i];
-    if(id<0)continue;
-    if(!aliases.has(id))aliases.set(id,[]);
-    aliases.get(id).push(i);
-  }
-  const topology={vertices,aliases};
-  const polygonIds=data.polygons,index=geometry.index;
-  if(polygonIds?.length!==(index?.count??position.count)/3)return topology;
-  const faces=new Map();
-  for(let face=0;face<polygonIds.length;face++){
-    const id=polygonIds[face];
-    let group=faces.get(id);
-    if(!group){
-      group={triangles:[],vertices:new Map(),edgeCounts:new Map()};
-      faces.set(id,group);
-    }
-    const start=face*3;
-    const triangle=index?[index.getX(start),index.getX(start+1),index.getX(start+2)]:[start,start+1,start+2];
-    group.triangles.push(...triangle);
-    for(let i=0;i<3;i++){
-      const a=triangle[i],b=triangle[(i+1)%3],left=vertices[a],right=vertices[b];
-      group.vertices.set(left,a);
-      const key=edgeKey(left,right);
-      const edge=group.edgeCounts.get(key);
-      if(edge)edge.count++;
-      else group.edgeCounts.set(key,{count:1,pair:[a,b]});
-    }
-  }
-  const allEdges=new Map();
-  for(const [id,{triangles,vertices:groupVertices,edgeCounts}] of faces){
-    const edges=[];
-    for(const [key,{count,pair}] of edgeCounts){
-      if(count===1){edges.push(pair);allEdges.set(key,pair);}
-    }
-    faces.set(id,{triangles,vertices:[...groupVertices.values()],edges});
-  }
-  return {...topology,polygonIds,faces,edgeIndices:[...allEdges.values()].flat()};
+  const polygonIds=data.polygons?.length===(geometry.index?.count??position.count)/3?data.polygons:null;
+  return buildPrimitiveTopology(geometry,data.vertices,polygonIds)??null;
 }
 
 export function mergePrimitiveAliases(primitives){

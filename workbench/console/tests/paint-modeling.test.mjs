@@ -4,7 +4,18 @@ import {readFile} from 'node:fs/promises';
 import {BufferGeometry,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Vector3,Quaternion,Euler,Object3D} from 'three';
 import {numericModelDelta,modelOrientation} from '../public/paint-modeling.mjs';
 import {primitiveTopology,mergePrimitiveAliases} from '../public/paint-model-topology.mjs';
-import {bindMoveKernel} from '../public/image-move-kernel.mjs';
+import {bindMoveKernel,prepareMoveKernel} from '../public/image-move-kernel.mjs';
+
+test.before(async()=>{
+  const originalFetch=globalThis.fetch;
+  try{
+    const wasm=await readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
+    globalThis.fetch=async()=>new Response(wasm,{headers:{'Content-Type':'application/wasm'}});
+    await prepareMoveKernel();
+  }finally{
+    globalThis.fetch=originalFetch;
+  }
+});
 
 const pivot=new Vector3(2,4,-3);
 const verify=(actual,expected)=>assert.ok(actual.distanceTo(expected)<1e-9,actual.toArray().join(','));
@@ -63,9 +74,27 @@ test('original quads select both triangles while their diagonal stays out of the
   geometry.setIndex([0,1,2,0,2,3]);
   const topology=primitiveTopology(geometry,{vertices:[5,6,7,8],polygons:[21,21]});
   const face=topology.faces.get(21);
-  assert.deepEqual(face.triangles,[0,1,2,0,2,3]);
-  assert.deepEqual(face.edges,[[0,1],[1,2],[2,3],[3,0]]);
-  assert.deepEqual(topology.edgeIndices,[0,1,1,2,2,3,3,0]);
+  assert.deepEqual([...face.triangles],[0,1,2,0,2,3]);
+  assert.deepEqual([...face.edges],[0,1,1,2,2,3,3,0]);
+  assert.deepEqual([...topology.edgeIndices],[0,1,1,2,2,3,3,0]);
+});
+
+test('Rust polygon topology keeps first face order and the last local representative at shared boundaries',()=>{
+  const geometry=new BufferGeometry();
+  geometry.setAttribute('position',new Float32BufferAttribute(new Float32Array(18),3));
+  geometry.setIndex([0,1,2,4,3,5,4,2,3]);
+  const topology=primitiveTopology(geometry,{vertices:[10,11,12,13,10,14],polygons:[7,3,7]});
+  assert.deepEqual([...topology.faces.keys()],[7,3]);
+  assert.deepEqual([...topology.faces.get(7).triangles],[0,1,2,4,2,3]);
+  assert.deepEqual([...topology.faces.get(7).vertices],[4,1,2,3]);
+  assert.deepEqual([...topology.faces.get(7).edges],[0,1,1,2,2,3,3,4]);
+  assert.deepEqual([...topology.edgeIndices],[0,1,1,2,2,3,4,3,3,5,5,4]);
+  geometry.setIndex(null);
+  const unindexed=primitiveTopology(geometry,{vertices:[-1,1,2,3,3,4],polygons:[4,2]});
+  assert.deepEqual([...unindexed.faces.get(2).triangles],[3,4,5]);
+  assert.equal(unindexed.aliases.has(-1),false);
+  assert.deepEqual(topology.aliases.get(10),[0,4]);
+  assert.deepEqual([...topology.faces.get(7).edges],[0,1,1,2,2,3,3,4]);
 });
 
 test('native vertex aliases span material primitives but keep distinct coincident vertices',()=>{
