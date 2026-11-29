@@ -218,6 +218,25 @@ assert 128 in b and 255 in b
   await stage.focus();
   const reshaped=await select(()=>page.keyboard.press('Enter'));
   assert.ok(Math.abs(reshaped.rect[0]-alpha.rect[0]-.0625)<.002);
+  await editor.getByRole('button',{name:'变换选区边界',exact:true}).click();
+  for(const [field,value] of [['sx','125'],['angle','17.3']]){
+    const control=editor.locator(`input[data-transform-field="${field}"]`).locator('..');
+    await control.dblclick();
+    const entry=control.getByRole('spinbutton',{name:'输入数值'});
+    await entry.fill(value);await entry.press('Enter');
+  }
+  await stage.focus();
+  const rotated=await select(()=>page.keyboard.press('Enter'));
+  assert.notEqual(rotated.coverage,reshaped.coverage);
+  assert.ok(rotated.rect[2]-rotated.rect[0]>reshaped.rect[2]-reshaped.rect[0]);
+  execFileSync(pythonExecutable(),['-B','-c',`
+from PIL import Image
+import numpy as np
+import sys
+pixels=np.asarray(Image.open(sys.argv[1]))
+assert pixels.shape==(4096,4096)
+assert ((pixels>0)&(pixels<128)).any() and (pixels==128).any() and (pixels==255).any()
+`,path.join(assetDir,'paint-'+rotated.coverage+'.png')],{stdio:'inherit'});
   await select(()=>art.locator('.document-layer-thumb').click({modifiers:[cmd]}));
   const library=controls.filter({has:page.locator('summary',{hasText:'已存选区'})});
   await library.locator('summary').click();

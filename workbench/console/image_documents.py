@@ -18,9 +18,9 @@ from base64 import b64decode
 from paint_surface import Surface, iter_strokes
 from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_operation, neutral_adjustment
 from paint_text import shadow_mask, gradient_axes
-from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel, byte_mask_blur_kernel,
-                          color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel, document_encoding_kernel,
-                          edge_color_kernel, flat_rectangle_kernel,
+from paint_kernel import (affine_mask_kernel, affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
+                          byte_mask_blur_kernel, color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel,
+                          document_encoding_kernel, edge_color_kernel, flat_rectangle_kernel,
                           guided_edge_kernel, image_gradient_kernels, image_warp_tiles_kernel, inverse_grid_kernel, rgba_decoding_kernel,
                           path_selection_kernel, selection_mask_kernels, selection_morphology_kernel,
                           sparse_mask_kernels, spatial_composite_kernel,
@@ -2028,7 +2028,11 @@ def image_selection_sample(document,assets,options,size):
             c,s = np.cos(angle),np.sin(angle)
             a,b,d,e = c/sx,s/sx,-s/sy,c/sy
             matrix = (a,b,cx-a*(cx+dx)-b*(cy+dy),d,e,cy-d*(cx+dx)-e*(cy+dy))
-            pixels = np.asarray(Image.fromarray(pixels).transform((size,size),Image.Transform.AFFINE,matrix,Image.Resampling.BILINEAR))
+            sample = affine_mask_kernel()
+            if sample is None:
+                pixels = np.asarray(Image.fromarray(pixels).transform((size,size),Image.Transform.AFFINE,matrix,Image.Resampling.BILINEAR))
+            else:
+                pixels = sample(pixels,(size,size),matrix)
         elif operation in ('add','subtract','intersect'):
             sampled = selection_pixels(surface,options['candidate'])
             pixels = combine_selection_pixels(pixels,sampled,operation)

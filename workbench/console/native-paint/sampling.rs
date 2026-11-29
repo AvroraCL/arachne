@@ -1,5 +1,6 @@
 //! Bilinear sampling for editable image transforms and material textures.
 
+use crate::filters::alpha_bounds_from_rows;
 use crate::material_ramp::GraphSamples;
 use crate::mask::Mask;
 use crate::transfer::linear_luminance64;
@@ -682,35 +683,36 @@ fn lower_x(width: usize, before: impl Fn(usize) -> bool) -> usize {
     start
 }
 
-fn affine_row_span(width: usize, limit: f64, coordinate: impl Fn(usize) -> f64) -> Range<usize> {
+fn affine_row_span(width: usize, span: Range<f64>, coordinate: impl Fn(usize) -> f64) -> Range<usize> {
+    let (min, max) = (span.start, span.end);
     let (first, last) = (coordinate(0), coordinate(width - 1));
-    if (first < 0.0 && last < 0.0) || (first >= limit && last >= limit) {
+    if (first < min && last < min) || (first >= max && last >= max) {
         return 0..0;
     }
     // Search the same fused mapping used to sample the row, including
     // pixels whose centers land exactly on a source edge.
     if first <= last {
-        let start = if first >= 0.0 {
+        let start = if first >= min {
             0
         } else {
-            lower_x(width, |x| coordinate(x) < 0.0)
+            lower_x(width, |x| coordinate(x) < min)
         };
-        let end = if last < limit {
+        let end = if last < max {
             width
         } else {
-            lower_x(width, |x| coordinate(x) < limit)
+            lower_x(width, |x| coordinate(x) < max)
         };
         start..end
     } else {
-        let start = if first < limit {
+        let start = if first < max {
             0
         } else {
-            lower_x(width, |x| coordinate(x) >= limit)
+            lower_x(width, |x| coordinate(x) >= max)
         };
-        let end = if last >= 0.0 {
+        let end = if last >= min {
             width
         } else {
-            lower_x(width, |x| coordinate(x) >= 0.0)
+            lower_x(width, |x| coordinate(x) >= min)
         };
         start..end
     }
@@ -762,8 +764,8 @@ pub unsafe extern "C" fn arachne_sample_affine_v2(
         let u = |x: usize| a.mul_add(x as f64 + 0.5, b * y) + c;
         let v = |x: usize| d.mul_add(x as f64 + 0.5, e * y) + f;
         let span = if sparse {
-            let horizontal = affine_row_span(out_width, width as f64, u);
-            let vertical = affine_row_span(out_width, height as f64, v);
+            let horizontal = affine_row_span(out_width, 0.0..width as f64, u);
+            let vertical = affine_row_span(out_width, 0.0..height as f64, v);
             horizontal.start.max(vertical.start)..horizontal.end.min(vertical.end)
         } else {
             0..out_width
@@ -799,6 +801,61 @@ pub unsafe extern "C" fn arachne_sample_affine_v2(
         used
     } else {
         output.len()
+    }
+}
+
+/// Sample a selection mask with Pillow's macOS arm64 bilinear rounding and
+/// pixel-center convention. The output retains top-to-bottom row order.
+///
+/// # Safety
+/// The source and disjoint output hold the specified pixel counts. All
+/// dimensions are positive and transformed coordinates are finite.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_sample_affine_mask_v1(
+    source: *const u8,
+    width: usize,
+    height: usize,
+    coefficients: *const [f64; 6],
+    out_width: usize,
+    out_height: usize,
+    output: *mut MaybeUninit<u8>,
+) {
+    let (source, [a, b, c, d, e, f], output) = unsafe {
+        (
+            from_raw_parts(source, width * height),
+            *coefficients,
+            from_raw_parts_mut(output, out_width * out_height),
+        )
+    };
+    let [top, bottom, left, right] = alpha_bounds_from_rows(source.chunks_exact(width), width, height, 1);
+    output.fill(MaybeUninit::new(0));
+    if bottom == 0 {
+        return;
+    }
+    // Bilinear coverage extends half a pixel past the occupied pixel edges.
+    let footprint = |start: usize, end: usize, size: usize| {
+        (start as f64 - 0.5).max(0.0)..(end as f64 + 0.5).min(size as f64)
+    };
+    let (x_span, y_span) = (footprint(left, right, width), footprint(top, bottom, height));
+    let lerp = |first: f64, second: f64, fraction: f64| (second - first).mul_add(fraction, first);
+    for (row, destination) in output.chunks_exact_mut(out_width).enumerate() {
+        let y = row as f64 + 0.5;
+        let u = |x: usize| a.mul_add(x as f64 + 0.5, b * y) + c;
+        let v = |x: usize| d.mul_add(x as f64 + 0.5, e * y) + f;
+        let horizontal = affine_row_span(out_width, x_span.clone(), u);
+        let vertical = affine_row_span(out_width, y_span.clone(), v);
+        let start = horizontal.start.max(vertical.start);
+        let end = horizontal.end.min(vertical.end);
+        let Some(span) = destination.get_mut(start..end) else {
+            continue;
+        };
+        for (x, pixel) in (start..end).zip(span) {
+            let (left, right, dx) = affine_axis(u(x), width);
+            let (top, bottom, dy) = affine_axis(v(x), height);
+            let upper = lerp(f64::from(source[top * width + left]), f64::from(source[top * width + right]), dx);
+            let lower = lerp(f64::from(source[bottom * width + left]), f64::from(source[bottom * width + right]), dx);
+            pixel.write(lerp(upper, lower, dy) as u8);
+        }
     }
 }
 

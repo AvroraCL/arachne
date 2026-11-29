@@ -2803,6 +2803,41 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native selection transforms retain byte coverage at feathered and clipped edges',{
+  skip:process.platform!=='darwin'||process.arch!=='arm64'
+},t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+import numpy as np
+from PIL import Image
+from paint_kernel import affine_mask_kernel
+
+sample=affine_mask_kernel()
+if sample is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+rng=np.random.default_rng(95)
+feathered=np.zeros((84,121),dtype=np.uint8)
+feathered[12:55,32:114]=rng.integers(0,256,(43,82),dtype=np.uint8)
+feathered[24:38,58:78]=255
+for mask in (feathered,feathered[:,::-1],feathered[:1,:],
+             rng.integers(0,256,(31,1),dtype=np.uint8),
+             rng.integers(0,256,(1,47),dtype=np.uint8)):
+    for affine in ((1,0,0,0,1,0), (1,0,-.5,0,1,-.5),
+                   (.83,-.27,21.45,.38,1.42,-35.13),
+                   (-.97,.35,99.25,-.36,-1.1,91.12),
+                   (.99,1,0,1,-.99,0), (1,0,200,0,1,0)):
+        expected=np.asarray(Image.fromarray(mask).transform(
+            (91,105),Image.Transform.AFFINE,affine,Image.Resampling.BILINEAR))
+        np.testing.assert_array_equal(sample(mask,(91,105),affine),expected)
+        if mask is feathered and affine[0]==.83:
+            assert (0<expected).any() and ((expected>0)&(expected<255)).any()
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to test selection transform coverage');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native rounded rectangles and ellipses preserve antialiasing in native resolution windows',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch

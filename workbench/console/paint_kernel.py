@@ -3079,6 +3079,37 @@ def affine_sampling_kernel():
 
 
 @lru_cache(maxsize=1)
+def affine_mask_kernel():
+    from ctypes import c_double, c_size_t
+    import numpy as np
+    from platform import machine
+    from sys import platform
+
+    # Match the Pillow wheel's fused rounding, as for the RGBA kernel.
+    if platform != 'darwin' or machine() != 'arm64':
+        return None
+    solve = getattr(native_paint_library(),'arachne_sample_affine_mask_v1',None)
+    if solve is None:
+        return None
+
+    source_plane = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    output_plane = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    coefficients = c_double*6
+    solve.argtypes = [source_plane,c_size_t,c_size_t,coefficients,c_size_t,c_size_t,output_plane]
+    solve.restype = None
+
+    def sample(mask,extent,affine):
+        height,width = mask.shape
+        out_width,out_height = extent
+        source = np.require(mask,np.uint8,('C','A'))
+        result = np.empty((out_height,out_width),dtype=np.uint8)
+        solve(source,width,height,coefficients(*affine),out_width,out_height,result)
+        return result
+
+    return sample
+
+
+@lru_cache(maxsize=1)
 def alpha_bounds_kernel():
     from ctypes import c_bool, c_size_t, c_void_p
     import numpy as np

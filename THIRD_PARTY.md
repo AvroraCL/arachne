@@ -10,10 +10,11 @@
 
 绘制原生库和浏览器的图层拖动 WebAssembly 使用 Rust 运行库。[Rust 的 Apache-2.0 和 MIT 许可文本](workbench/console/release-support/licenses/)也随桌面包放在 `Resources/licenses`（macOS）或 `resources/licenses`（Windows）。
 
-## 钢笔路径栅格化
+## 选区栅格化和采样
 
-原生栅格化沿用 Pillow 13.0.0 的多边形端点与舍入规则。
-[上游实现](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/Draw.c)
+原生选区沿用 Pillow 13.0.0 的多边形端点规则及双线性仿射采样约定。
+[路径栅格化](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/Draw.c)
+[仿射采样](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/Geometry.c)
 
 ```text
 The Python Imaging Library (PIL) is

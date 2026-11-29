@@ -255,6 +255,19 @@ fn include_row<T: PartialOrd + Default + Copy>(
     }
 }
 
+pub(crate) fn alpha_bounds_from_rows<'a, T: PartialOrd + Default + Copy + 'a>(
+    rows: impl Iterator<Item = &'a [T]>,
+    width: usize,
+    height: usize,
+    pixel_stride: usize,
+) -> [usize; 4] {
+    let mut bounds = [height, 0, width, 0];
+    for (y, row) in rows.enumerate() {
+        include_row(row, pixel_stride, y, &mut bounds);
+    }
+    bounds
+}
+
 /// Find the occupied rectangle in a normalized document-alpha plane.
 ///
 /// # Safety
@@ -272,20 +285,15 @@ pub unsafe extern "C" fn arachne_alpha_bounds_v1(
     output: *mut [usize; 4],
 ) {
     use std::slice::from_raw_parts;
-    let mut bounds = [height, 0, width, 0];
     let length = (width - 1) * pixel_stride + 1;
-    if is_byte {
+    let bounds = if is_byte {
         let alpha = alpha.cast::<u8>();
-        for y in 0..height {
-            let row = unsafe { from_raw_parts(alpha.add(y * row_stride), length) };
-            include_row(row, pixel_stride, y, &mut bounds);
-        }
+        let rows = (0..height).map(|y| unsafe { from_raw_parts(alpha.add(y * row_stride), length) });
+        alpha_bounds_from_rows(rows, width, height, pixel_stride)
     } else {
         let alpha = alpha.cast::<f32>();
-        for y in 0..height {
-            let row = unsafe { from_raw_parts(alpha.add(y * row_stride), length) };
-            include_row(row, pixel_stride, y, &mut bounds);
-        }
-    }
+        let rows = (0..height).map(|y| unsafe { from_raw_parts(alpha.add(y * row_stride), length) });
+        alpha_bounds_from_rows(rows, width, height, pixel_stride)
+    };
     unsafe { *output = bounds; }
 }
