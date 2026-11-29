@@ -18,7 +18,8 @@ from paint_surface import Surface, iter_strokes
 from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_operation, neutral_adjustment
 from paint_text import shadow_mask, gradient_axes
 from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
-                          color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel, edge_color_kernel, flat_rectangle_kernel,
+                          color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel, document_encoding_kernel,
+                          edge_color_kernel, flat_rectangle_kernel,
                           guided_edge_kernel, inverse_grid_kernel, rgba_decoding_kernel,
                           selection_morphology_kernel, sparse_mask_kernels, spatial_composite_kernel,
                           srgb_encoding_kernel, translated_rect_mask_kernel)
@@ -1554,9 +1555,12 @@ def opacity_preview(document, assets, planes):
 
 
 def encode_document_pixels(result,space):
-    if (space=='srgb' and result.dtype==np.float32 and result.flags.carray and
-            (native := srgb_encoding_kernel()) is not None):
-        return native(result)
+    if result.dtype==np.float32 and result.flags.carray:
+        if space=='srgb':
+            if (native := srgb_encoding_kernel()) is not None:
+                return native(result)
+        elif (native := document_encoding_kernel()) is not None:
+            return native(result,space)
     # Transparent pixels have zero straight RGB. Limit color conversion to
     # occupied pixels, keeping the same tiles and float32 rounding.
     out = np.zeros((len(result),4),dtype=np.uint8)

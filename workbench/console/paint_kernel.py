@@ -942,6 +942,33 @@ def srgb_encoding_kernel():
 
 
 @lru_cache(maxsize=1)
+def document_encoding_kernel():
+    from ctypes import POINTER, c_bool, c_float, c_size_t, c_uint8
+    import numpy as np
+    from image_color_spaces import GRAY_SPACES, transfer_parameters
+
+    solve = getattr(native_paint_library(),'arachne_encode_working_rgba_v1',None)
+    if solve is None:
+        return None
+    srgb = srgb_encoding_kernel()
+    params_type = c_float*3
+    rgba = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','WRITEABLE'))
+    solve.argtypes = [rgba,c_size_t,c_uint8,POINTER(params_type),c_bool,output]
+    solve.restype = None
+
+    def pack(pixels,space):
+        kind,*params = transfer_parameters(space,True)
+        if kind==1 and srgb is not None:
+            return srgb(pixels)
+        result = np.empty(pixels.shape,dtype=np.uint8)
+        solve(pixels,len(pixels),kind,params_type(*params),space in GRAY_SPACES,result)
+        return result
+
+    return pack
+
+
+@lru_cache(maxsize=1)
 def rgba_decoding_kernel():
     from ctypes import c_bool, c_size_t
     import numpy as np
@@ -2832,7 +2859,8 @@ def require_native_paint():
         transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_finish_group_kernel,
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
-        pixel_union_kernel, srgb_encoding_kernel, rgba_decoding_kernel, bilinear_sampling_kernel, clone_sampling_kernel,
+        pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
+        bilinear_sampling_kernel, clone_sampling_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
         material_texture_kernel,
         material_graph_texture_kernel,

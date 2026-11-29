@@ -2123,6 +2123,42 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native working-space output matches transparent and quantized pixels for installed profiles',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from image_color_spaces import PROFILE_FILES,decode
+from image_documents import encode_document_pixels
+from paint_kernel import document_encoding_kernel
+
+if document_encoding_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(1440)
+samples=rng.uniform(-.1,1.2,(131159,4)).astype(np.float32)
+samples[:,3]=rng.choice([0,1e-9,1/510,.28,.5,1,1.08],len(samples))
+for space in ('linear',*PROFILE_FILES):
+    # Test near the byte thresholds in each actual working transfer curve.
+    edges=decode((np.arange(255,dtype=np.float32)+.5)/255,space)
+    values=(edges.view(np.int32)[:,None]+np.arange(-16,17,dtype=np.int32)).view(np.float32).ravel()
+    source=samples.copy()
+    source[:len(values),:3]=np.column_stack((values,np.roll(values,9),np.roll(values,22)))
+    source[:len(values),:3]*=source[:len(values),3:]
+    with (patch('image_documents.document_encoding_kernel',return_value=None),
+          patch('image_documents.srgb_encoding_kernel',return_value=None)):
+        expected=encode_document_pixels(source,space)
+    with patch('image_documents.encode',side_effect=AssertionError('used Python encoder')):
+        actual=encode_document_pixels(source,space)
+    np.testing.assert_array_equal(actual,expected)
+    assert not actual[source[:,3]==0].any()
+    if space.startswith('gray'):
+        assert np.array_equal(actual[:,0],actual[:,1]) and np.array_equal(actual[:,1],actual[:,2])
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare working-space encodings');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native sRGB bytes agree around transfer and alpha rounding boundaries',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch

@@ -1,6 +1,6 @@
 //! Color selection and scanline flood fill for the drawing workspace.
 
-use crate::color_pixels::{srgb_byte, BUCKETS};
+use crate::color_pixels::{srgb_byte, unit_byte, BUCKETS};
 use crate::transfer::select_transfer;
 use std::mem::MaybeUninit;
 use std::ops::Range;
@@ -150,10 +150,6 @@ pub unsafe extern "C" fn arachne_color_selection_v1(
     }
 }
 
-fn byte(value: f32) -> u8 {
-    (value.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8
-}
-
 fn sparse_flood_matches(
     ids: &[i32], alpha: &[f32], premult: &[[f32; 3]], width: usize,
     [top, bottom, left, right]: [usize; 4], seed: i32, tolerance: u8,
@@ -163,7 +159,7 @@ fn sparse_flood_matches(
         if opacity > 0.0 { encode(premult.map(|c| c / opacity)) } else { [0; 3] }
     };
     let (seed_a, seed_rgb) = ids.binary_search(&seed).map_or((0, [0; 3]), |index| {
-        (byte(alpha[index]), straight(alpha[index], premult[index]))
+        (unit_byte(alpha[index]), straight(alpha[index], premult[index]))
     });
     let transparent_matches = seed_a <= tolerance && seed_rgb.iter().all(|&value| value <= tolerance);
     matches.fill(transparent_matches as u8);
@@ -176,7 +172,7 @@ fn sparse_flood_matches(
         let col = id % width;
         if (left..right).contains(&col) {
             let opacity = alpha[i];
-            let hits = byte(opacity).abs_diff(seed_a) <= tolerance &&
+            let hits = unit_byte(opacity).abs_diff(seed_a) <= tolerance &&
                 straight(opacity, premult[i]).iter().zip(seed_rgb).all(|(&a, b)| a.abs_diff(b) <= tolerance);
             matches[(id / width - top) * tile_width + col - left] = hits as u8;
         }
@@ -208,7 +204,7 @@ pub unsafe extern "C" fn arachne_sparse_flood_matches_v1(
     } else {
         let transfer = select_transfer::<true>(kind);
         sparse_flood_matches(ids, alpha, premult, width, *bounds, seed, tolerance,
-            |rgb| transfer(rgb, *params, gray).map(byte), output);
+            |rgb| transfer(rgb, *params, gray).map(unit_byte), output);
     }
 }
 
