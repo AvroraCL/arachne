@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {BufferGeometry,Float32BufferAttribute,Matrix4,Vector3,Quaternion,Euler,Object3D} from 'three';
 import {numericModelDelta,modelOrientation} from '../public/paint-modeling.mjs';
-import {primitiveTopology,mergePrimitiveAliases,connectedVertexGroups} from '../public/paint-model-topology.mjs';
+import {primitiveTopology,mergePrimitiveAliases} from '../public/paint-model-topology.mjs';
+import {bindMoveKernel} from '../public/image-move-kernel.mjs';
 import {edgeInMarquee,faceCenterInMarquee,meshInMarquee,projectMarqueeVertices,vertexInMarquee}
   from '../public/paint-model-marquee.mjs';
 
@@ -81,17 +83,29 @@ test('native vertex aliases span material primitives but keep distinct coinciden
   assert.deepEqual(aliases.get(9),[{mesh:meshA,indices:[2]}]);
 });
 
-test('linked selection follows transitive native vertex IDs and keeps disconnected pieces distinct',()=>{
-  const root=connectedVertexGroups(link=>{
-    link('left-1','left-2','left-3');
-    link('right-1','right-2','right-3');
-    link('left-3','other-primitive-1','other-primitive-2');
-    link('other-primitive-2','left-2','other-primitive-2');
-  });
-  assert.equal(root('left-1'),root('other-primitive-1'));
-  assert.equal(root('right-1'),root('right-3'));
-  assert.notEqual(root('left-1'),root('right-1'));
-  assert.notEqual(root('loose-point'),root('left-1'));
+test('Rust linked selection joins source aliases across primitives and keeps local welds separate',async()=>{
+  const wasm=await readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
+  const {instance}=await WebAssembly.instantiate(wasm);
+  const {linkedVertices}=bindMoveKernel(instance.exports);
+  const indexed=new Uint16Array([0,1,2,3,4,5]);
+  const parts=[
+    {count:7,source:[1,2,3,4,5,6,19],indices:indexed},
+    {count:3,source:[3,7,8]},
+    {count:6,source:[-1,50,-1,-1,51,-1],welds:[0,1,2,0,4,5],indices:indexed},
+    {count:3,welds:[0,1,0]},
+    {count:3,source:[7,72,7],indices:new Uint16Array(0)},
+  ];
+  const expected=[[0,1,2,7,8,9,19,21],[3,4,5],[6],[10,11,12,13,14,15],[16,17,18],[20]];
+  const labels=linkedVertices(parts);
+  const roots=new Set();
+  for(const component of expected){
+    const root=labels[component[0]];
+    assert.ok(component.every(index=>labels[index]===root));
+    assert.ok(!roots.has(root));
+    roots.add(root);
+  }
+  assert.equal(labels.length,expected.flat().length);
+  assert.equal(linkedVertices([{count:3,source:[1,2,3],indices:new Uint16Array([0,1,3])}]),null);
 });
 
 test('model marquee intersects projected edges and filled triangles without selecting clipped vertices',()=>{

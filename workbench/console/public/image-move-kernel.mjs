@@ -28,12 +28,41 @@ function copyTexturePatch(target,texture,x,y,width,height){
 
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,pack_live_textures,
   compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
-  decode_brush_tile_rgba,convert_display_rgba,raster_live_channel,write_exr_header,write_exr_scanlines,pack_render_png_rows}){
+  decode_brush_tile_rgba,convert_display_rgba,raster_live_channel,write_exr_header,write_exr_scanlines,pack_render_png_rows,
+  link_model_vertices}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
   let previousTransfer;
   function scratch(end){
     if(end>memory.buffer.byteLength)memory.grow(Math.ceil((end-memory.buffer.byteLength)/65536));
     return new Uint8Array(memory.buffer);
+  }
+  function linkedVertices(parts){
+    const vertices=parts.reduce((count,part)=>count+part.count,0);
+    const indices=parts.reduce((count,part)=>count+(part.indices?.length??0),0);
+    const keysAt=spriteAt,partsAt=keysAt+vertices*8,indexAt=partsAt+parts.length*8;
+    const parentsAt=indexAt+indices*4,labelsAt=parentsAt+vertices*4;
+    scratch(labelsAt+vertices*4);
+    const keys=new Float64Array(memory.buffer,keysAt,vertices);
+    const spans=new Uint32Array(memory.buffer,partsAt,parts.length*2);
+    const local=new Uint32Array(memory.buffer,indexAt,indices);
+    let start=0, element=0;
+    for(const [i,{count,source,welds,indices}] of parts.entries()){
+      spans[2*i]=count;
+      spans[2*i+1]=indices?.length??0xffffffff;
+      if(welds){
+        for(let vertex=0;vertex<count;vertex++){
+          const id=source?.[vertex];
+          keys[start+vertex]=id>=0?id:-(start+welds[vertex]+1);
+        }
+      }else keys.set(source,start);
+      if(indices){
+        local.set(indices,element);
+        element+=indices.length;
+      }
+      start+=count;
+    }
+    if(!link_model_vertices(keysAt,vertices,partsAt,parts.length,indexAt,indices,parentsAt,labelsAt))return null;
+    return new Uint32Array(memory.buffer,labelsAt,vertices).slice();
   }
   function buffer(end,transfer){
     const bytes=scratch(end);
@@ -357,7 +386,8 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return true;
   }
-  return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile,displayRGB,liveRaster,exr,pngStrip};
+  return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile,displayRGB,liveRaster,
+    exr,pngStrip,linkedVertices};
 }
 
 let loading,composite;
@@ -381,6 +411,7 @@ export function selectionBrushMask(...inputs){return composite?.selectionBrushMa
 export function decodeBrushTile(...inputs){return composite?.decodeBrushTile(...inputs);}
 export function convertDisplayRGB(...inputs){return composite?.displayRGB(...inputs);}
 export function rasterLiveChannel(...inputs){return composite?.liveRaster(...inputs);}
+export function linkModelVertices(parts){return composite?.linkedVertices(parts);}
 export async function createExrScanlines(...inputs){
   await prepareMoveKernel();
   if(!composite)throw Error('无法加载 OpenEXR 编码器');

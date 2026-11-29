@@ -1,3 +1,5 @@
+import {linkModelVertices} from './image-move-kernel.mjs';
+
 export async function loadModelTopology(projectId,signal){
   const url='/api/projects/'+projectId+'/viewport/topology';
   async function request(path,options={}){
@@ -72,23 +74,21 @@ export function mergePrimitiveAliases(primitives){
   return aliases;
 }
 
-export function connectedVertexGroups(visit){
-  const parent=new Map();
-  function root(key){
-    let result=parent.get(key);
-    if(result===undefined){parent.set(key,key);return key;}
-    while(result!==parent.get(result))result=parent.get(result);
-    while(key!==result){
-      const next=parent.get(key);
-      parent.set(key,result);
-      key=next;
-    }
-    return result;
-  }
-  visit((a,b,c)=>{
-    const group=root(a);
-    parent.set(root(b),group);
-    parent.set(root(c),group);
+export function linkedVertexGroups(meshes,topologyOf,weldOf){
+  const parts=meshes.map(mesh=>{
+    const {geometry}=mesh;
+    const source=topologyOf(mesh)?.vertices;
+    return {source,count:geometry.attributes.position.count,indices:geometry.index?.array,
+      welds:!source||source.some(id=>!(id>=0))?weldOf(mesh).representatives:null};
   });
-  return root;
+  const labels=linkModelVertices(parts);
+  if(!labels)return null;
+  const byMesh=new Map();
+  let start=0;
+  for(const [i,mesh] of meshes.entries()){
+    const end=start+parts[i].count;
+    byMesh.set(mesh,labels.subarray(start,end));
+    start=end;
+  }
+  return (mesh,index)=>byMesh.get(mesh)?.[index];
 }

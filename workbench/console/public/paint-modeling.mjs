@@ -5,7 +5,8 @@ export {modelOrientation,numericModelDelta} from './paint-model-transform.mjs';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {axisColors} from './viewport-colors.mjs';
 import {createObjectOrigins,objectOriginCenter} from './viewport-origins.mjs';
-import {loadModelTopology,primitiveTopology,mergePrimitiveAliases,connectedVertexGroups} from './paint-model-topology.mjs';
+import {loadModelTopology,primitiveTopology,mergePrimitiveAliases,linkedVertexGroups} from './paint-model-topology.mjs';
+import {prepareMoveKernel} from './image-move-kernel.mjs';
 import {modelStepForSource,writeVertexPositions} from './model-edit-steps.mjs';
 import {smoothSelectedVertices} from './mesh-smoothing.mjs';
 import {projectMarqueeVertices,vertexInMarquee,edgeInMarquee,faceCenterInMarquee,meshInMarquee,visitTriangles}
@@ -35,7 +36,7 @@ export function createPaintModeling(report, project = {}) {
   let topologyState = 'idle', topologyMeta = null, topologyRequest = null, selectionVersion=0;
   let localObjects = null, localCamera = null;
   let primitiveCache = new WeakMap(), objectAliases = new WeakMap();
-  let connectedObject=null,connectedGroup=null;
+  let linkedSelection=null;
 
   function notify() {
     const objectLabel = selectedObjects.size>1 ? '已选 '+selectedObjects.size+' 个物体' : object?.name;
@@ -124,10 +125,10 @@ export function createPaintModeling(report, project = {}) {
     topologyState = 'loading';
     updateSelection();
     try {
-      const result = await loadModelTopology(projectId,request.signal);
+      const [result] = await Promise.all([loadModelTopology(projectId,request.signal),prepareMoveKernel()]);
       if (request.signal.aborted) return;
       topologyMeta = result.primitives;
-      connectedObject=null;connectedGroup=null;
+      linkedSelection=null;
       topologyState = result.matchedPrimitives===result.expectedPrimitives?'ready':'partial';
     } catch {
       if (request.signal.aborted) return;
@@ -426,20 +427,20 @@ export function createPaintModeling(report, project = {}) {
       seeds=[{mesh:hit.object,indices:[hit.face.a,hit.face.b,hit.face.c]}];
     }else if(!selected.size)return false;
     const edit=editMeshes();
-    if(connectedObject!==object){
-      connectedGroup=connectedVertexGroups(connect=>{
-        for(const mesh of edit){
-          const keys=new Map();
-          const vertex=i=>{if(!keys.has(i))keys.set(i,vertexKey(mesh,i));return keys.get(i);};
-          visitTriangles(mesh.geometry,(a,b,c)=>connect(vertex(a),vertex(b),vertex(c)));
-        }
-      });
-      connectedObject=object;
+    if(linkedSelection?.object!==object||linkedSelection.meshes.length!==edit.length||
+      edit.some((mesh,i)=>mesh!==linkedSelection.meshes[i])){
+      const group=linkedVertexGroups(edit,meshTopology,welded);
+      if(!group){error='无法加载关联选择计算';notify();return false;}
+      linkedSelection={object,meshes:edit,group};
     }
+    const {group}=linkedSelection;
     const groups=new Set();
-    for(const {mesh,indices} of seeds)for(const i of indices)groups.add(connectedGroup(vertexKey(mesh,i)));
+    for(const {mesh,indices} of seeds)for(const i of indices){
+      const id=group(mesh,i);
+      if(id!==undefined)groups.add(id);
+    }
     for(const mesh of edit)visitElements(mesh,null,null,(key,indices)=>{
-      if(!groups.has(connectedGroup(vertexKey(mesh,indices[0]))))return;
+      if(!groups.has(group(mesh,indices[0])))return;
       if(subtract)selected.delete(key);
       else if(!selected.has(key))selected.set(key,{mesh,indices});
     });
@@ -1112,7 +1113,7 @@ export function createPaintModeling(report, project = {}) {
     topologyRequest = null;
     topologyState = 'idle';
     topologyMeta = null;
-    connectedObject = connectedGroup = null;
+    linkedSelection = null;
     primitiveCache = new WeakMap();
     objectAliases = new WeakMap();
     clearHelpers();
