@@ -62,6 +62,72 @@ def font_layout_kernel():
 
 
 @lru_cache(maxsize=1)
+def text_flow_kernel():
+    from ctypes import (CFUNCTYPE, POINTER, Structure, byref, c_bool, c_char_p,
+                        c_double, c_int32, c_size_t, c_uint8, c_uint32)
+
+    flow = getattr(native_paint_library(),'arachne_text_flow_v1',None)
+    if flow is None:
+        return None
+
+    class Style(Structure):
+        _fields_ = [(key,c_size_t) for key in ('width','height','ascent','descent','leading')] + [
+            ('tracking',c_int32),('private_font',c_bool),('align',c_double)]
+
+    class Layout(Structure):
+        _fields_ = [('width',c_size_t),('height',c_size_t),('missing',c_uint32*12)]
+
+    class Run(Structure):
+        _fields_ = [('start',c_size_t),('length',c_size_t),('x',c_double),('y',c_size_t),('font',c_uint8)]
+
+    measure_type = CFUNCTYPE(c_double,c_size_t,c_size_t,c_uint8)
+    emit_type = CFUNCTYPE(c_bool,POINTER(Run),c_size_t)
+    flow.argtypes = [c_char_p,c_size_t,POINTER(c_uint32),c_size_t,POINTER(Style),
+                     measure_type,emit_type,POINTER(Layout)]
+    flow.restype = c_uint8
+
+    def layout(text, fonts, supported, box, metrics, leading, tracking, private_font, align):
+        data = text.encode('utf8')
+        codes = (c_uint32*len(supported))(*sorted(supported)) if supported is not None else None
+        style = Style(box.get('width',0),box.get('height',0),*metrics,leading,tracking,private_font,align)
+        result = Layout()
+        runs = []
+        failure = None
+
+        @measure_type
+        def measure(start,length,font):
+            nonlocal failure
+            try:
+                return fonts[font].getlength(data[start:start+length].decode('utf8'))
+            except Exception as error:
+                failure = error
+                return math.nan
+
+        @emit_type
+        def emit(positions,length):
+            nonlocal failure
+            try:
+                for index in range(length):
+                    run = positions[index]
+                    runs.append((run.x,run.y,data[run.start:run.start+run.length].decode('utf8'),fonts[run.font]))
+                return True
+            except Exception as error:
+                failure = error
+                return False
+
+        status = flow(data,len(data),codes,len(codes) if codes is not None else 0,byref(style),measure,emit,byref(result))
+        if failure is not None:
+            raise failure
+        if status == 2:
+            raise ValueError('所选字体缺少字形：' + ' '.join(chr(code) for code in result.missing if code))
+        if status:
+            raise ValueError('无法计算文字排版')
+        return result.width,result.height,runs
+
+    return layout
+
+
+@lru_cache(maxsize=1)
 def text_effects_kernel():
     from ctypes import (POINTER, Structure, byref, c_char_p, c_float, c_int32,
                         c_size_t, c_ssize_t, c_uint8)
@@ -4414,7 +4480,7 @@ def flat_rectangle_kernel():
 def require_native_paint():
     """Verify the bundled library before an installer is published."""
     kernels = (
-        glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_mesh_export_kernel, glb_transform_kernel, font_layout_kernel, text_effects_kernel,
+        glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_mesh_export_kernel, glb_transform_kernel, font_layout_kernel, text_effects_kernel, text_flow_kernel,
         inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,

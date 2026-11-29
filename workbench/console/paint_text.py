@@ -2,12 +2,10 @@
 import json
 import math
 import sys
-import re
-import unicodedata
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
-from paint_kernel import font_layout_kernel, text_effects_kernel
+from paint_kernel import font_layout_kernel, text_effects_kernel, text_flow_kernel
 
 
 def render_legacy_text(style, font_path, output):
@@ -36,16 +34,6 @@ def render_legacy_text(style, font_path, output):
     return (extra_x+padding,extra_y+padding)
 
 
-def glyphs(text):
-    clusters = []
-    for char in text:
-        if clusters and unicodedata.category(char).startswith('M'):
-            clusters[-1] += char
-        else:
-            clusters.append(char)
-    return clusters
-
-
 def text_layout(style, fallback_path, primary_path):
     size = style['fontSize']
     fallback = ImageFont.truetype(str(fallback_path), size)
@@ -62,72 +50,17 @@ def text_layout(style, fallback_path, primary_path):
             primary.set_variation_by_axes(axes)
 
     private_font = primary_path.name.startswith('font-')
-    if private_font:
-        missing = sorted({char for char in style['content'] if char != '\n' and ord(char) not in supported
-                          and not unicodedata.category(char) == 'Cf' and not 0xFE00 <= ord(char) <= 0xFE0F})
-        if missing:
-            raise ValueError('所选字体缺少字形：' + ' '.join(missing[:12]))
-
-    def font_for(char):
-        return primary if private_font or supported is None or ord(char[0]) in supported else fallback
-
-    tracking = style.get('tracking', 0)
-
-    def measure(line):
-        if not line:
-            return 0
-        if not tracking and all(font_for(char) is font_for(line[0]) for char in line):
-            return font_for(line[0]).getlength(line)
-        parts = glyphs(line)
-        return sum(max(1, font_for(part).getlength(part)+tracking) for part in parts[:-1]) + (
-            font_for(parts[-1]).getlength(parts[-1]) if parts else 0)
-
-    width = style.get('box', {}).get('width')
-    lines = []
-    for paragraph in style['content'].split('\n'):
-        if width is None or measure(paragraph) <= width:
-            lines.append(paragraph)
-            continue
-        line = ''
-        for token in re.findall(r"[^\S\n]+|[A-Za-z0-9]+(?:[-’'][A-Za-z0-9]+)*|.", paragraph):
-            if measure(line+token) <= width:
-                line += token
-                continue
-            if line.strip():
-                lines.append(line.rstrip())
-            line = ''
-            if not token.strip():
-                continue
-            for part in glyphs(token):
-                if line and measure(line+part) > width:
-                    lines.append(line)
-                    line = ''
-                line += part
-        lines.append(line.rstrip())
-
-    widths = [measure(line) for line in lines]
     ascent, descent = primary.getmetrics()
     if not private_font:
-        ascent = max(ascent, fallback.getmetrics()[0])
-        descent = max(descent, fallback.getmetrics()[1])
+        fallback_ascent, fallback_descent = fallback.getmetrics()
+        ascent, descent = max(ascent,fallback_ascent),max(descent,fallback_descent)
     leading = style.get('leading') or round(size*1.25)
-    width = width or math.ceil(max(widths))
-    height = style.get('box', {}).get('height') or ascent+descent+leading*(len(lines)-1)
     align = {'left':0, 'center':.5, 'right':1}[style['align']]
-    runs = []
-    for index, (line, length) in enumerate(zip(lines, widths)):
-        if not line:
-            continue
-        x = max(0, width-length)*align
-        y = ascent+index*leading
-        if not tracking and all(font_for(char) is font_for(line[0]) for char in line):
-            runs.append((x,y,line,font_for(line[0])))
-            continue
-        for part in glyphs(line):
-            font = font_for(part)
-            runs.append((x,y,part,font))
-            x += max(1, font.getlength(part)+tracking)
-    return width,height,runs
+    flow = text_flow_kernel()
+    if flow is None:
+        raise ValueError('文字排版需要重新构建 Rust 内核或更新桌面版')
+    return flow(style['content'],(primary,fallback),supported,style.get('box',{}),
+                (ascent,descent),leading,style.get('tracking',0),private_font,align)
 
 
 def render_text(style, fallback_path, output, primary_path=None):

@@ -386,6 +386,15 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
+---
+unicode-general-category 0.6.0 (Apache-2.0)
+https://github.com/yeslogic/unicode-general-category
+
+YesLogic Pty. Ltd.
+The Apache License, Version 2.0, is included in Rust-LICENSE-APACHE.txt.
+The Unicode 15.0 character category tables are covered by the
+Unicode License V3 in this file.
+
 typed-path-0.12.4
 
 Permission is hereby granted, free of charge, to any

@@ -31,6 +31,7 @@ rusty_tiff = "=0.1.8"
 lzma-rust2 = { version = "=0.25.0", default-features = false, features = ["std", "xz"] }
 ruzstd = "=0.9.1"
 ttf-parser = { version = "=0.25.1", default-features = false, features = ["std"] }
+unicode-general-category = "=0.6.0"
 
 [profile.release]
 panic = "abort"

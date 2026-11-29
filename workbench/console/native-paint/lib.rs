@@ -178,6 +178,7 @@ mod fill_projection;
 mod font_metadata;
 pub use font_metadata::write_font_metadata;
 mod text_effects;
+mod text_flow;
 mod glb_binary;
 mod demo_glb;
 pub use demo_glb::write_demo_glb;
