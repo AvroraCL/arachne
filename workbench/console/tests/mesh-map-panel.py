@@ -37,7 +37,10 @@ def make_panel(file, turned_tip=False):
                 u,v = .5+.4*x,.5+.4*y
                 uv.append((1.68-u,1-v) if turned else (u,v))
                 colors.append((220,36,24,255) if a < 0 else (24,180,150,255))
-        return dict(attributes=dict(POSITION=attr(positions),TEXCOORD_0=attr(uv),COLOR_0=attr(colors,True)),material=0)
+        attributes = dict(POSITION=attr(positions),TEXCOORD_0=attr(uv),COLOR_0=attr(colors,True))
+        if turned:
+            attributes['TANGENT'] = attr([(-1,0,0,1)]*len(positions))
+        return dict(attributes=attributes,material=0)
 
     panel = strip([(-1,0),(-.25,0),(0,-.25),(.25,0),(.7,0)])
     tip = strip([(.7,0),(1,0)],turned_tip)

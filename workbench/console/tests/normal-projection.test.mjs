@@ -6,14 +6,15 @@ test('projection uses the first front-facing hit within range and the mirrored l
   execFileSync(pythonExecutable(),['-B','-c',`
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 import numpy as np
 from model_glb import Model
-from normal_projection import HighSurface,authored_frames,low_basis
+from normal_projection import HighSurface,authored_frames
 from model_surface import surface
 from paint_glb import write_glb
 p=np.array([[-1,0,-1],[0,0,1],[1,0,-1]],dtype='<f4')
 tangent=np.tile([0.,0.,1.,-1.],(3,1)).astype('<f4')
-layers=[(0,[0,1,0]),(.2,[.6,.8,0]),(.3,[0,-1,0])]
+layers=[(0,[0,1,0]),(.2,[.48,.8,.36]),(.3,[0,-1,0])]
 views=[];accessors=[];data=bytearray()
 def attr(array):
  a=np.array(array,dtype='<f4')
@@ -25,15 +26,16 @@ scene=dict(asset=dict(version='2.0'),scene=0,scenes=[dict(nodes=[0])],nodes=[dic
  meshes=[dict(primitives=mesh)],bufferViews=views,accessors=accessors,buffers=[dict(byteLength=len(data))])
 with tempfile.TemporaryDirectory() as d:
  file=Path(d)/'stack.glb';write_glb(file,scene,data);model=Model(file);high=HighSurface(model)
- origins=np.array([[0,0,.4],[0,0,.15],[0,0,-.1]])
- hits,n=high.project(origins,np.tile([0,0,-1.],(3,1)),.6)
- assert hits.tolist()==[True,True,False]
- np.testing.assert_allclose(n[:2],[[-.6,0,.8],[0,0,1]],atol=1e-7)
- assert not high.project(origins[:1],np.array([[0.,0.,-1.]]),.05)[0].any()
  points,normals,_,uv,objects,polygons,_=surface(model)
+ low=SimpleNamespace(target_triangles=points[:1],uv_shape=(1,3),ids=np.arange(3,dtype=np.int32),
+                     owner=np.zeros(3,np.int32),xyz=np.array([[0,0,.4],[0,0,.15],[0,0,-.1]]))
  frames=authored_frames(file,(),objects,polygons)
- t,b,n=low_basis(points[:1],normals[:1],uv[:1],points[:1].mean(axis=1),frames[:1])
- np.testing.assert_allclose(t,[[0,-1,0]],atol=1e-7)
- np.testing.assert_allclose(b,[[1,0,0]],atol=1e-7)
+ pixels,hits=high.bake(low,normals[:1],uv[:1],frames[:1],0.,.6)
+ assert hits==2
+ # Mirroring flips the authored tangent's handedness. The first texel
+ # selects the .2 plane; the closer .3 plane faces away from the ray.
+ np.testing.assert_allclose(pixels[0,0],[173,66,229.5],atol=.5)
+ np.testing.assert_array_equal(pixels[0,1:],[[128,128,255],[128,128,255]])
+ assert high.bake(low,normals[:1],uv[:1],frames[:1],0.,.05)[1]==0
 `],{cwd:new URL('..',import.meta.url),stdio:'pipe'});
 });

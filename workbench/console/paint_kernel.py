@@ -1737,33 +1737,72 @@ def material_mask_tile_kernels():
 
 
 @lru_cache(maxsize=1)
-def high_normal_projection_kernel():
-    from ctypes import c_double, c_size_t
+def normal_atlas_kernel():
+    from ctypes import Structure, POINTER, byref, c_bool, c_double, c_size_t, c_void_p
     import numpy as np
 
-    solve = getattr(native_paint_library(), 'arachne_project_high_normals_v1', None)
+    solve = getattr(native_paint_library(), 'arachne_bake_normal_atlas_v1', None)
     if solve is None:
         return None
 
-    def array(dtype, ndim, writable=False):
-        flags = ('C_CONTIGUOUS', 'ALIGNED')
-        return np.ctypeslib.ndpointer(dtype=dtype, ndim=ndim, flags=flags+('WRITEABLE',) if writable else flags)
+    class FloatArray(Structure):
+        _fields_ = [('data', c_void_p), ('wide', c_bool)]
 
-    vectors = array(np.float64, 2)
-    solve.argtypes = [array(np.float64, 3), array(np.float32, 3), c_size_t, array(np.float64, 3),
-                      array(np.uintp, 2), c_size_t, array(np.uintp, 1), vectors, vectors,
-                      c_size_t, c_double, array(np.bool_, 1, True), array(np.float64, 2, True)]
-    solve.restype = None
+    class HighMesh(Structure):
+        _fields_ = [('triangles', c_void_p), ('shading', c_void_p), ('face_count', c_size_t),
+                    ('bounds', c_void_p), ('nodes', c_void_p), ('node_count', c_size_t), ('faces', c_void_p)]
+
+    class LowMesh(Structure):
+        _fields_ = [('triangles', c_void_p), ('shading', FloatArray), ('uv', FloatArray),
+                    ('tangents', c_void_p), ('face_count', c_size_t)]
+
+    class Atlas(Structure):
+        _fields_ = [('ids', c_void_p), ('valid_count', c_size_t), ('owners', c_void_p), ('positions', FloatArray),
+                    ('width', c_size_t), ('height', c_size_t), ('pixels', c_void_p)]
+
+    solve.argtypes = [POINTER(HighMesh), POINTER(LowMesh), POINTER(Atlas), c_double, c_double]
+    solve.restype = c_size_t
+    invalid = c_size_t(-1).value
+
+    def contiguous(data, dtype=None):
+        return np.require(data, dtype, ('C', 'A'))
+
+    def floats(data):
+        if data.dtype not in (np.float32, np.float64):
+            raise ValueError('法线烘焙缓存的浮点格式不受支持')
+        return FloatArray(data.ctypes.data, data.dtype == np.float64)
 
     def bind(triangles, shading, bounds, nodes, faces):
-        def project(origins, directions, distance):
-            origins = np.require(origins, np.float64, ('C', 'A'))
-            directions = np.require(directions, np.float64, ('C', 'A'))
-            hit, normal = np.empty(len(origins), np.bool_), np.empty_like(origins)
-            solve(triangles, shading, len(triangles), bounds, nodes, len(bounds), faces,
-                  origins, directions, len(origins), distance, hit, normal)
-            return hit, normal
-        return project
+        high_arrays = (contiguous(triangles, np.float64), contiguous(shading, np.float32),
+                       contiguous(bounds, np.float64), contiguous(nodes, np.uintp), contiguous(faces, np.uintp))
+
+        def bake(surface, shading, uv, tangents, front, rear):
+            points, high_shade, bounds, nodes, faces = high_arrays
+            high = HighMesh(points.ctypes.data, high_shade.ctypes.data, len(points),
+                            bounds.ctypes.data, nodes.ctypes.data, len(nodes), faces.ctypes.data)
+            low_triangles = contiguous(surface.target_triangles, np.float32)
+            shading, uv = contiguous(shading), contiguous(uv)
+            if tangents is not None:
+                tangents = contiguous(tangents, np.float32)
+            ids = contiguous(surface.ids, np.int32)
+            owners = contiguous(surface.owner, np.int32)
+            xyz = contiguous(surface.xyz)
+            height, width = surface.uv_shape
+            face_count = len(low_triangles)
+            if (low_triangles.shape != (face_count, 3, 3) or shading.shape != low_triangles.shape
+                    or uv.shape != (face_count, 3, 2) or owners.shape != (height*width,)
+                    or xyz.shape != (height*width, 3) or ids.ndim != 1
+                    or tangents is not None and tangents.shape != (face_count, 3, 4)):
+                raise ValueError('法线烘焙缓存的像素与三角面尺寸不一致')
+            low = LowMesh(low_triangles.ctypes.data, floats(shading), floats(uv),
+                          tangents.ctypes.data if tangents is not None else None, face_count)
+            pixels = np.empty((height, width, 3), np.uint8)
+            atlas = Atlas(ids.ctypes.data, len(ids), owners.ctypes.data, floats(xyz), width, height, pixels.ctypes.data)
+            hits = solve(byref(high), byref(low), byref(atlas), front, rear)
+            if hits == invalid:
+                raise ValueError('法线烘焙缓存的像素与三角面索引不一致')
+            return pixels, hits
+        return bake
     return bind
 
 
@@ -3726,7 +3765,7 @@ def require_native_paint():
         material_color_mix_kernel, material_combine_rgb_kernel, material_math_kernel,
         material_texel_uvs_kernel, material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel,
         material_uv_mapping_kernel,
-        material_surface_kernel, projector_visibility_kernel, projector_sample_kernels, high_normal_projection_kernel,
+        material_surface_kernel, projector_visibility_kernel, projector_sample_kernels, normal_atlas_kernel,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
