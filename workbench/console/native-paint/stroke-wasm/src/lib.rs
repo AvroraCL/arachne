@@ -72,6 +72,40 @@ fn decode(input: &[u8]) -> Option<Vec<u8>> {
     (count == block.count && bindings == block.bindings).then_some(json)
 }
 
+const EXISTING_BLOCK: u32 = u32::MAX;
+const MAX_STAMPS: u64 = 1024;
+
+fn plan(input: &[u8]) -> Option<Vec<[usize; 2]>> {
+    let entries = input.chunks_exact(4);
+    if !entries.remainder().is_empty() {
+        return None;
+    }
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    let mut stamps = 0u64;
+    for (index, bytes) in entries.enumerate() {
+        let entry = u32::from_le_bytes(bytes.try_into().unwrap());
+        if entry == EXISTING_BLOCK {
+            if start != index {
+                ranges.push([start, index]);
+            }
+            start = index + 1;
+            stamps = 0;
+            continue;
+        }
+        // The low bit marks a mirrored stroke. The remaining bits count stamps.
+        stamps += u64::from(entry >> 1) * (1 + u64::from(entry & 1));
+        let end = index + 1;
+        if end - start == MAX_STROKES || stamps >= MAX_STAMPS {
+            ranges.push([start, end]);
+            start = end;
+            stamps = 0;
+        }
+    }
+    // Leave the final incomplete run uncompressed.
+    Some(ranges)
+}
+
 #[no_mangle]
 pub extern "C" fn stroke_alloc(length: usize) -> *mut u8 {
     Box::into_raw(Box::<[u8]>::new_uninit_slice(length)).cast::<u8>()
@@ -111,4 +145,26 @@ pub unsafe extern "C" fn stroke_encode(input: *const u8, length: usize) -> u64 {
 #[no_mangle]
 pub unsafe extern "C" fn stroke_decode(input: *const u8, length: usize) -> u64 {
     output(decode(unsafe { from_raw_parts(input, length) }))
+}
+
+/// # Safety
+/// `input` must be readable for `length` initialized bytes.
+#[no_mangle]
+pub unsafe extern "C" fn stroke_plan(input: *const u8, length: usize) -> u64 {
+    let ranges = plan(unsafe { from_raw_parts(input, length) });
+    output(ranges.and_then(|ranges| serde_json::to_vec(&ranges).ok()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plans_exact_boundaries_and_stops_at_existing_blocks() {
+        let mut entries = vec![2u32; 64];
+        entries.extend([EXISTING_BLOCK, 1025, 2, EXISTING_BLOCK, 2, 2]);
+        let bytes: Vec<u8> = entries.into_iter().flat_map(u32::to_le_bytes).collect();
+        assert_eq!(plan(&bytes), Some(vec![[0, 64], [65, 66], [66, 67]]));
+        assert_eq!(plan(&bytes[..bytes.len() - 1]), None);
+    }
 }

@@ -30,6 +30,22 @@ test('stroke blocks preserve complete operations and reject corrupt or oversized
     error.status===503&&error.message.includes('重试保存'));
 });
 
+test('stroke grouping accounts for mirrors, preserves existing blocks and keeps the final open run',()=>{
+  const point={radius:.02,stamps:[[.25,.5]],opacity:.8};
+  const original=encodeStrokeBlock([point]);
+  const mirrored={...point,stamps:Array(512).fill(point.stamps[0]),mirrorX:true};
+  const paint={layers:[{strokes:[point,original,mirrored,point]}],
+    imageDocuments:{image:{layers:[{maskStrokes:Array(63).fill(point)}]}}};
+  compactPaintStrokes(paint);
+  const strokes=paint.layers[0].strokes;
+  assert.equal(strokes.length,4);
+  assert.deepEqual(unpackStrokeBlock(strokes[0]),[point]);
+  assert.equal(strokes[1],original);
+  assert.deepEqual(unpackStrokeBlock(strokes[2]),[mirrored]);
+  assert.equal(strokes[3],point);
+  assert.ok(paint.imageDocuments.image.layers[0].maskStrokes.every(stroke=>stroke===point));
+});
+
 test('a compaction failure leaves the project and undo history byte-for-byte intact',t=>{
   const data=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-compaction-failure-'));
   t.after(()=>fs.rmSync(data,{recursive:true,force:true}));
@@ -43,6 +59,14 @@ test('a compaction failure leaves the project and undo history byte-for-byte int
     import {atomic} from './store.mjs';
     const template=await nativeDemoTemplate();
     atomic(path.join(projectDir(template.id),'project.json'),template);
+    const Instance=WebAssembly.Instance;
+    let failedExport;
+    WebAssembly.Instance=function(module){
+      const {exports}=new Instance(module);
+      return {exports:{...exports,
+        stroke_plan:(...args)=>failedExport==='plan'?0n:exports.stroke_plan(...args),
+        stroke_encode:(...args)=>failedExport==='encode'?0n:exports.stroke_encode(...args)}};
+    };
     let doc=read(template.id);
     const image=(action,extra)=>({op:'image',action,documentId:'image',layerId:'pixel',...extra});
     const brush=image('stroke',{target:'pixels',stroke:{uv:true,rect:[0,0,.1,.1],opacity:.5,color:'#224466',erase:false}});
@@ -51,11 +75,13 @@ test('a compaction failure leaves the project and undo history byte-for-byte int
     ]});
     const project=path.join(projectDir(doc.id),'project.json'),history=path.join(projectDir(doc.id),'history.json');
     const before=[fs.readFileSync(project),fs.readFileSync(history)];
-    const Module=WebAssembly.Module;
-    WebAssembly.Module=function(){throw Error('simulated codec load failure');};
-    assert.throws(()=>editPaint(doc,{revision:doc.revision,operations:[brush]}),/笔触压实失败.*重试保存/);
-    assert.deepEqual([fs.readFileSync(project),fs.readFileSync(history)],before);
-    WebAssembly.Module=Module;
+    for(const stage of ['plan','encode']){
+      failedExport=stage;
+      assert.throws(()=>editPaint(doc,{revision:doc.revision,operations:[brush]}),/笔触压实失败.*重试保存/);
+      assert.deepEqual([fs.readFileSync(project),fs.readFileSync(history)],before);
+    }
+    failedExport=undefined;
+    WebAssembly.Instance=Instance;
     doc=editPaint(doc,{revision:doc.revision,operations:[brush]});
     assert.equal(doc.paint.imageDocuments.image.layers[0].strokes[0].count,64);
   `;
