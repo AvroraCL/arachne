@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, paint_face_components_kernel,
                           paint_face_pick_kernel, paint_region_kernel, paint_selection_sampling_kernel,
-                          pixel_lower_bounds_kernel, pixel_union_kernel, projector_sample_kernels,
+                          paint_transform_writeback_kernel, pixel_lower_bounds_kernel, pixel_union_kernel, projector_sample_kernels,
                           projector_visibility_kernel, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
                           spatial_stamp_falloff_kernels, spatial_stamp_index_kernel)
 from PIL import Image, ImageFilter
@@ -937,6 +937,11 @@ class Surface:
                     lookup = index[found]
                     weight = coverage[lookup] if soft else np.ones(len(lookup), dtype=np.float32)
                     tiles.append((ids[keep][found],{name:(a[lookup]*weight,v[lookup]*weight[:,None]) for name,(a,v) in paint.items()}))
+        writeback = paint_transform_writeback_kernel()
+        if writeback is not None:
+            result = writeback(affected,paint,tiles,None if transform.get('copy') else selected,coverage)
+            if result is not None:
+                return result
         dest = np.concatenate([ids for ids,_ in tiles]) if tiles else np.empty(0,dtype=np.int32)
         combined,paint = self._expand_paint(affected,paint,dest)
         if not transform.get('copy'):

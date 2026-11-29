@@ -2006,6 +2006,70 @@ def paint_selection_sampling_kernel():
 
 
 @lru_cache(maxsize=1)
+def paint_transform_writeback_kernel():
+    from ctypes import POINTER, Structure, byref, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_merge_paint_transform_v1',None)
+    if solve is None:
+        return None
+
+    class Plane(Structure):
+        _fields_ = [('alpha',c_void_p),('pixels',c_void_p),('components',c_size_t)]
+
+    class Source(Structure):
+        _fields_ = [('ids',c_void_p),('count',c_size_t),('planes',POINTER(Plane))]
+
+    class Output(Structure):
+        _fields_ = [('alpha',c_void_p),('pixels',c_void_p)]
+
+    solve.argtypes = [POINTER(Source),POINTER(Source),c_size_t,c_size_t,c_void_p,c_void_p,
+                       c_void_p,POINTER(Output),c_size_t]
+    solve.restype = c_size_t
+
+    def writeback(ids,paint,tiles,selected,coverage):
+        names = tuple(paint)
+        components = tuple(paint[name][1].shape[1] for name in names)
+        descriptors = []
+
+        def source(indices,channels):
+            count = len(indices)
+            if indices.shape!=(count,) or indices.dtype!=np.int32 or not indices.flags.carray:
+                return None
+            planes = (Plane*len(names))()
+            for n,(name,parts) in enumerate(zip(names,components)):
+                a,v = channels[name]
+                if (a.shape!=(count,) or v.shape!=(count,parts) or a.dtype!=np.float32 or v.dtype!=np.float32
+                        or not a.flags.carray or not v.flags.carray):
+                    return None
+                planes[n] = Plane(a.ctypes.data,v.ctypes.data,parts)
+            descriptors.append(planes)
+            return Source(indices.ctypes.data,count,planes)
+
+        original = source(ids,paint)
+        incoming = [source(indices,planes) for indices,planes in tiles]
+        if original is None or any(tile is None for tile in incoming):
+            return None
+        incoming = (Source*len(incoming))(*incoming)
+        if selected is not None:
+            selected = np.require(selected,np.bool_,('C','A'))
+            coverage = np.require(coverage,np.float32,('C','A'))
+        remove = selected.ctypes.data if selected is not None else None
+        opacity = coverage.ctypes.data if selected is not None else None
+        args = (byref(original),incoming,len(incoming),len(names),remove,opacity)
+        count = solve(*args,None,None,0)
+        result_ids = np.empty(count,dtype=np.int32)
+        result = {name:(np.empty(count,dtype=np.float32),np.empty((count,parts),dtype=np.float32))
+                  for name,parts in zip(names,components)}
+        if count:
+            outputs = (Output*len(names))(*(Output(a.ctypes.data,v.ctypes.data) for a,v in result.values()))
+            solve(*args,result_ids.ctypes.data,outputs,count)
+        return result_ids,result
+
+    return writeback
+
+
+@lru_cache(maxsize=1)
 def spatial_stamp_index_kernel():
     from ctypes import POINTER, c_float, c_size_t, c_void_p
     import numpy as np
@@ -2351,7 +2415,7 @@ def require_native_paint():
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel, material_stroke_samples_kernel,
-        paint_selection_sampling_kernel, alpha_bounds_kernel, sparse_mask_kernels,
+        paint_selection_sampling_kernel, paint_transform_writeback_kernel, alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,
     )
     if platform == 'darwin' and machine() == 'arm64':

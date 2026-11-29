@@ -1741,6 +1741,7 @@ doc=dict(colorSpace='srgb',layers=[dict(id='work',kind='pixel',visible=True,opac
 with (patch('paint_surface.pixel_lower_bounds_kernel',return_value=None),
       patch('paint_surface.pixel_union_kernel',return_value=None),
       patch('paint_surface.apply_paint_channel_kernel',return_value=None),
+      patch('paint_surface.paint_transform_writeback_kernel',return_value=None),
       patch('paint_surface.paint_selection_sampling_kernel',return_value=None)):
     expected=composite_document(doc,{})
 np.testing.assert_array_equal(composite_document(doc,{}),expected)
@@ -1755,10 +1756,10 @@ test('native paint selection sampling matches soft coverage in cropped and non-s
 from unittest.mock import patch
 import numpy as np
 from image_documents import ImageSurface
-from paint_kernel import paint_selection_sampling_kernel
+from paint_kernel import paint_selection_sampling_kernel,paint_transform_writeback_kernel
 
 bind=paint_selection_sampling_kernel()
-if bind is None:
+if bind is None or paint_transform_writeback_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 rng=np.random.default_rng(9401)
@@ -1807,7 +1808,8 @@ for surface in (flat,ImageSurface(192,{},(1696,1892,192))):
             transform=dict(rect=rectangle,pivot=pivot,scale=scale,offset=shift,
                            angle=0 if softness==0 else 27.1,interpolation=interpolation,
                            copy=copy,feather=softness)
-            with patch('paint_surface.paint_selection_sampling_kernel',return_value=None):
+            with (patch('paint_surface.paint_selection_sampling_kernel',return_value=None),
+                  patch('paint_surface.paint_transform_writeback_kernel',return_value=None)):
                 expected,old=surface._transform_paint(affected,original(),transform)
             actual,new=surface._transform_paint(affected,original(),transform)
             np.testing.assert_array_equal(actual,expected)
