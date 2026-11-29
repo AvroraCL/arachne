@@ -32,6 +32,7 @@ TIFF 的 YCbCr 转换沿用 [Pillow](https://github.com/python-pillow/Pillow/blo
 
 原生选区沿用 Pillow 13.0.0 的多边形端点规则、双线性仿射采样和 BOX 重采样约定。
 [路径栅格化](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/Draw.c)
+[局部修边的圆形接合](https://github.com/python-pillow/Pillow/blob/13.0.0/src/PIL/ImageDraw.py)
 [仿射采样](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/Geometry.c)
 [BOX 重采样](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/Resample.c)
 [边缘检查与文字样式的 Alpha 合成](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/AlphaComposite.c)

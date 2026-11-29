@@ -241,6 +241,7 @@ mod sampling;
 mod selection;
 mod selection_masks;
 mod selection_request;
+mod local_edge;
 mod pen_geometry;
 pub use selection_request::{write_selection_preview, write_selection_reply};
 mod shapes;

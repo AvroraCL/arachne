@@ -47,7 +47,7 @@ export function livePaintDetail(config,{signal}={}){
   if(signal?.aborted)return Promise.reject(abortError());
   if(queue.length>=3)return Promise.reject(Object.assign(Error('4K 实时合成忙，请重试'),{status:503}));
   const selection=config.imageSelectionSample;
-  const native=selection&&(selection.source==='path'||selection.source==='refine'&&selection.operation!=='localEdge');
+  const native=selection&&(selection.source==='path'||selection.source==='refine'&&selection.edge?.layerId===undefined);
   let executable=process.env.ARACHNE_PYTHON||'python';
   let args=['-X','utf8',path.join(ROOT,'paint_worker.py'),'--live-detail'],input=config;
   if(native){

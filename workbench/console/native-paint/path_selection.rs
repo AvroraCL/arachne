@@ -19,6 +19,14 @@ struct Edge {
 }
 
 impl Edge {
+    fn new(a: [i32; 2], b: [i32; 2]) -> Self {
+        let (first, last) = (a[1].min(b[1]), a[1].max(b[1]));
+        Self {
+            anchor: a, first, last,
+            slope: if first == last { 0.0 } else { (b[0] - a[0]) as f32 / (b[1] - a[1]) as f32 },
+        }
+    }
+
     fn x(&self, row: i32) -> f32 {
         let rise = (row - self.anchor[1]) as f32;
         let origin = self.anchor[0] as f32;
@@ -60,6 +68,53 @@ fn span(x0: i32, x1: i32, width: usize) -> Option<(usize, usize)> {
     (left < right).then_some((left, right))
 }
 
+fn rounded_span(pair: &[f32], width: usize) -> Option<(usize, usize)> {
+    let first = (pair[0].abs() + 0.5).floor().copysign(pair[0]) as i32;
+    let last = (pair[1].abs() - 0.5).ceil().copysign(pair[1]) as i32;
+    span(first, last, width)
+}
+
+/// Fill the four ordered edges of a wide line segment into the coverage grid.
+pub(crate) fn fill_quad(
+    vertices: [[i32; 2]; 4], pixels: &mut [u8], [width, height]: [usize; 2],
+) {
+    let edges = std::array::from_fn::<_, 4, _>(|i| Edge::new(vertices[i], vertices[(i + 1) % 4]));
+    let first = vertices.into_iter().map(|point| point[1]).min().unwrap().max(0);
+    let last = vertices.into_iter().map(|point| point[1]).max().unwrap().min(height as i32);
+    for y in first..=last.min(height as i32 - 1) {
+        let row = &mut pixels[y as usize * width..(y as usize + 1) * width];
+        let mut crossings = [0.0; 8];
+        let mut count = 0;
+        for (i, edge) in edges.iter().enumerate() {
+            if !(edge.first..=edge.last).contains(&y) { continue; }
+            if edge.first == edge.last {
+                let a = vertices[i][0];
+                let b = vertices[(i + 1) % 4][0];
+                if let Some((left, right)) = span(a.min(b), a.max(b), width) {
+                    row[left..right].fill(255);
+                }
+                continue;
+            }
+            let x = edge.x(y);
+            if edge.last == y && y < last {
+                crossings[count..count + 2].fill(x);
+                count += 2;
+            } else {
+                crossings[count] = if edge.slope != 0.0 && edge.endpoint(y) {
+                    corner_x(edge, edges[..i].iter(), y, x)
+                } else { x };
+                count += 1;
+            }
+        }
+        crossings[..count].sort_unstable_by(f32::total_cmp);
+        for pair in crossings[..count].chunks_exact(2) {
+            if let Some((left, right)) = rounded_span(pair, width) {
+                row[left..right].fill(255);
+            }
+        }
+    }
+}
+
 fn cover_span(row: &mut [u8], left: usize, right: usize) {
     let (first, last) = (left / SCALE, (right - 1) / SCALE);
     if first == last {
@@ -98,12 +153,7 @@ fn rasterize_strip(points: &[[f64; 2]], output: &mut [u8], side: usize, top: usi
             }
         } else {
             starts.push((first.max(0), edges.len()));
-            edges.push(Edge {
-                anchor: a,
-                first,
-                last,
-                slope: (b[0] - a[0]) as f32 / (b[1] - a[1]) as f32,
-            });
+            edges.push(Edge::new(a, b));
         }
     }
     starts.sort_unstable();
@@ -143,11 +193,7 @@ fn rasterize_strip(points: &[[f64; 2]], output: &mut [u8], side: usize, top: usi
             intersections.sort_unstable_by(f32::total_cmp);
             spans.clear();
             for pair in intersections.chunks_exact(2) {
-                let round = |x: f32, away: bool| {
-                    let magnitude = if away { (x.abs() + 0.5).floor() } else { (x.abs() - 0.5).ceil() };
-                    magnitude.copysign(x) as i32
-                };
-                if let Some(run) = span(round(pair[0], true), round(pair[1], false), width) {
+                if let Some(run) = rounded_span(pair, width) {
                     spans.push(run);
                 }
             }

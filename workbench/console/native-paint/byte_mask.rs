@@ -70,6 +70,12 @@ pub(crate) fn smooth_selection(pixels: &mut [u8], size: usize, radius: f32) {
     }
 }
 
+pub(crate) fn gaussian(pixels: &mut [u8], shape: [usize; 2], sigma: f32) {
+    if sigma != 0.0 {
+        separable(pixels, shape, BoxWeights::for_gaussian(sigma), 3);
+    }
+}
+
 fn transpose(input: &[u8], output: &mut [u8], width: usize, height: usize) {
     const TILE: usize = 32;
     for start_y in (0..height).step_by(TILE) {
@@ -100,10 +106,7 @@ pub(crate) fn shifted_blur(
         let (src, dst) = (source_origin + row * width, target_origin + row * width);
         result[dst..dst + columns].copy_from_slice(&source[src..src + columns]);
     }
-    if sigma == 0.0 {
-        return;
-    }
-    separable(result, [width, height], BoxWeights::for_gaussian(sigma), 3);
+    gaussian(result, [width, height], sigma);
 }
 
 /// Translate and blur one packed mask, clipping the shift to its raster.

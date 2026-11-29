@@ -393,12 +393,27 @@ test('native edge tools retain selection bytes, swatch fallbacks and premultipli
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
 import numpy as np
+from PIL import Image, ImageDraw, ImageFilter
 from image_documents import clean_edge_colors, composite_document, refine_local_edge
-from paint_kernel import edge_color_kernel, guided_edge_kernel
+from paint_kernel import edge_color_kernel, edge_stencil_kernel, guided_edge_kernel
 
-if guided_edge_kernel() is None or edge_color_kernel() is None:
+if guided_edge_kernel() is None or edge_color_kernel() is None or edge_stencil_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
+
+turns = [(131.24295,183.46702),(76.4887,179.08999),(227.63395,174.39211),
+         (219.18471,223.80202),(91.89552,189.08228),(141.29506,66.26962)]
+for radius,gesture in ((2,[(0.25,0.75)]),(5,[(21,12),(8.5,8.5),(22,1)]),
+                       (86,turns),(138,[(21,120),(72.5,12),(23,220),(0,220)])):
+    mask=Image.new('L',(256,256))
+    draw=ImageDraw.Draw(mask)
+    if len(gesture)>1:
+        draw.line(gesture,fill=255,width=round(radius*1.6),joint='curve')
+    tip=radius*.8
+    for x,y in gesture:
+        draw.ellipse((x-tip,y-tip,x+tip,y+tip),fill=255)
+    expected=np.asarray(mask.filter(ImageFilter.GaussianBlur(radius*.12)))
+    np.testing.assert_array_equal(edge_stencil_kernel()(gesture,(256,256),radius),expected)
 
 size=512
 rng=np.random.default_rng(450)
@@ -415,7 +430,8 @@ for options in ({},{'foreground':[.62,.5],'background':[.4,.5]},
                 {'foreground':[240.5/size,256.5/size],'amount':-24},{'amount':0}):
     edge={**settings,**options}
     reversed_guide=guide[::-1].copy()[::-1]
-    with patch('image_documents.guided_edge_kernel',return_value=None):
+    with patch('image_documents.guided_edge_kernel',return_value=None), \
+         patch('image_documents.edge_stencil_kernel',return_value=None):
         expected=refine_local_edge(source.copy(),edge,guide)
     actual=refine_local_edge(source.copy(),edge,reversed_guide)
     np.testing.assert_array_equal(actual,expected)

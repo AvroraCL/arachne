@@ -1,7 +1,7 @@
 //! Execute drawing selections that do not require a composed image.
 
 use crate::{
-    bicubic_resize, byte_mask, document_png, edge, filters, morphology, path_selection,
+    bicubic_resize, byte_mask, document_png, edge, filters, local_edge, morphology, path_selection,
     pen_geometry, sampling, selection_masks, uv_selection::SelectionFrame,
 };
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,7 @@ struct Selection {
     previous: Option<Shape>,
     candidate: Option<Shape>,
     transform: Option<Affine>,
+    edge: Option<LocalEdge>,
     path: Option<PenPath>,
     pixels: Option<usize>,
     #[serde(default)]
@@ -52,7 +53,7 @@ enum Source {
 }
 
 #[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "camelCase")]
 enum Operation {
     Replace,
     Invert,
@@ -63,10 +64,19 @@ enum Operation {
     Contract,
     Smooth,
     Reshape,
+    LocalEdge,
 }
 
 type Point = [f64; 2];
 type Ring = Vec<Point>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocalEdge {
+    points: Vec<Point>,
+    radius: usize,
+    amount: i32,
+}
 
 #[derive(Deserialize)]
 struct PenPath {
@@ -375,6 +385,26 @@ impl Request {
             (Source::Path, Operation::Replace) => self.path(),
             (Source::Refine, Operation::Replace) => previous(),
             (Source::Refine, Operation::Reshape) => self.reshape(),
+            (Source::Refine, Operation::LocalEdge) => {
+                let edge = selection.edge.as_ref().ok_or(INVALID)?;
+                if selection.previous.is_none()
+                    || !(1..=2048).contains(&edge.points.len())
+                    || !edge.points.iter().flatten().copied().all(normalized)
+                    || !(2..=512).contains(&edge.radius)
+                    || !(-64..=64).contains(&edge.amount)
+                {
+                    return Err(INVALID.into());
+                }
+                let mut pixels = previous()?;
+                local_edge::refine(
+                    &mut pixels,
+                    self.grid.size,
+                    &edge.points,
+                    edge.radius,
+                    edge.amount,
+                );
+                Ok(pixels)
+            }
             (Source::Refine, Operation::Expand | Operation::Contract | Operation::Smooth) => {
                 let radius = selection
                     .pixels

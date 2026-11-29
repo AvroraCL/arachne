@@ -573,6 +573,29 @@ def selection_morphology_kernel():
 
 
 @lru_cache(maxsize=1)
+def edge_stencil_kernel():
+    from ctypes import c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_edge_stencil_v1',None)
+    if solve is None:
+        return None
+    points_array = np.ctypeslib.ndpointer(dtype=np.float64,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    pixels = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','WRITEABLE'))
+    solve.argtypes = [points_array,c_size_t,c_size_t,c_size_t,c_size_t,pixels]
+    solve.restype = None
+
+    def stencil(points,shape,radius):
+        points = np.require(points,np.float64,('C','A'))
+        height,width = shape
+        result = np.zeros(shape,dtype=np.uint8)
+        solve(points,len(points),width,height,radius,result)
+        return result
+
+    return stencil
+
+
+@lru_cache(maxsize=1)
 def guided_edge_kernel():
     from ctypes import POINTER, c_bool, c_double, c_size_t, c_ssize_t, c_uint8, c_void_p
     import numpy as np
