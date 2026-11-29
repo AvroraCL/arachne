@@ -1630,6 +1630,66 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native bucket matches working-space colors and respects soft selection boundaries',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from image_color_spaces import PROFILE_FILES
+from image_documents import ImageSurface
+from image_raster_tools import flood_layer, flood_matches
+from paint_kernel import sparse_flood_kernel, srgb_quantization
+
+if sparse_flood_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+rng=np.random.default_rng(53077)
+size=79
+bounds=(7,75,4,73)
+affected=np.flatnonzero(rng.random(size*size)>.16).astype(np.int32)
+alpha=rng.random(len(affected),dtype=np.float32)
+alpha[::13]=0
+premult=rng.uniform(-.011,1.04,(len(affected),3)).astype(np.float32)*alpha[:,None]
+_,edges=srgb_quantization()
+for band,values in enumerate((np.nextafter(edges[:-1],np.float32(0)),edges[:-1],np.nextafter(edges[:-1],np.float32(1)))):
+    start=band*len(values)
+    alpha[start:start+len(values)]=1
+    premult[start:start+len(values)]=values[:,None]
+window=(affected//size>=7)&(affected//size<75)&(affected%size>=4)&(affected%size<73)
+seeds=[affected[window][50],affected[window][275],affected[window][-190],
+       np.setdiff1d(np.arange(7,75)[:,None]*size+np.arange(4,73),affected)[0]]
+for space in ('linear',*PROFILE_FILES):
+    for seed,tolerance in zip(seeds,(0,1,13,27)):
+        args=(affected,alpha,premult,size,bounds,int(seed),tolerance,space)
+        with patch('image_raster_tools.sparse_flood_kernel',return_value=None):
+            expected=flood_matches(*args)
+        with patch('image_raster_tools.rgba_bytes',side_effect=AssertionError('used Python color matching')):
+            actual=flood_matches(*args)
+        np.testing.assert_array_equal(actual,expected)
+
+surface=ImageSurface(size,{})
+surface._selection_bounds=lambda *_:bounds
+surface._paint_strokes=lambda samples,*_:samples[0][1:]
+coverage=np.full((68,69),137,dtype=np.uint8)
+coverage[:,32]=0
+surface._selection_bytes=lambda *_:coverage
+paint={'color':(alpha,premult)}
+for contiguous in (False,True):
+    stroke=dict(opacity=.37,coverage='soft',flood=dict(point=[(10+.5)/size,1-(20+.5)/size],
+        tolerance=255,contiguous=contiguous))
+    with patch('image_raster_tools.sparse_flood_kernel',return_value=None):
+        old=flood_layer(surface,affected,paint,stroke,None,'display-p3')
+    result=flood_layer(surface,affected,paint,stroke,None,'display-p3')
+    for actual,expected in zip(result,old):
+        assert actual.tobytes()==expected.tobytes()
+    ids,weights=result
+    assert len(ids)==68*(32 if contiguous else 68)
+    assert np.all(weights==np.float32(np.float32(.37)*(137/255)))
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare bucket matches');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native color selection preserves clipped wand connectivity and soft alpha bytes',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from io import BytesIO

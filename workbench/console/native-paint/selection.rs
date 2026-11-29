@@ -1,5 +1,7 @@
 //! Color selection and scanline flood fill for the drawing workspace.
 
+use crate::color_pixels::{srgb_byte, BUCKETS};
+use crate::transfer::select_transfer;
 use std::ops::Range;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -140,5 +142,67 @@ pub unsafe extern "C" fn arachne_color_selection_v1(
                 *coverage = (weights[usize::from(rgb_distance(pixel))] * f64::from(pixel[3])).round_ties_even() as u8;
             }
         }
+    }
+}
+
+fn byte(value: f32) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8
+}
+
+fn sparse_flood_matches(
+    ids: &[i32], alpha: &[f32], premult: &[[f32; 3]], width: usize,
+    [top, bottom, left, right]: [usize; 4], seed: i32, tolerance: u8,
+    encode: impl Fn([f32; 3]) -> [u8; 3], matches: &mut [u8],
+) {
+    let straight = |opacity: f32, premult: [f32; 3]| {
+        if opacity > 0.0 { encode(premult.map(|c| c / opacity)) } else { [0; 3] }
+    };
+    let (seed_a, seed_rgb) = ids.binary_search(&seed).map_or((0, [0; 3]), |index| {
+        (byte(alpha[index]), straight(alpha[index], premult[index]))
+    });
+    let transparent_matches = seed_a <= tolerance && seed_rgb.iter().all(|&value| value <= tolerance);
+    matches.fill(transparent_matches as u8);
+
+    let start = ids.partition_point(|&id| id < (top * width) as i32);
+    let end = ids.partition_point(|&id| id < (bottom * width) as i32);
+    let tile_width = right - left;
+    for i in start..end {
+        let id = ids[i] as usize;
+        let col = id % width;
+        if (left..right).contains(&col) {
+            let opacity = alpha[i];
+            let hits = byte(opacity).abs_diff(seed_a) <= tolerance &&
+                straight(opacity, premult[i]).iter().zip(seed_rgb).all(|(&a, b)| a.abs_diff(b) <= tolerance);
+            matches[(id / width - top) * tile_width + col - left] = hits as u8;
+        }
+    }
+}
+
+/// Compare the seed with the encoded colors of a sparse pixel layer.
+///
+/// # Safety
+/// Sorted unique IDs, alpha and RGB contain count matching entries.
+/// Bounds are [top, bottom, left, right] within the layer. The output
+/// covers their rectangle and is disjoint from the sources. If non-null,
+/// the two sRGB buffers hold quantization codes and their next boundaries.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_sparse_flood_matches_v1(
+    ids: *const i32, alpha: *const f32, premult: *const [f32; 3], count: usize,
+    width: usize, bounds: &[usize; 4], seed: i32, tolerance: u8,
+    kind: u8, params: &[f32; 3], gray: bool, codes: *const [u8; BUCKETS + 1],
+    boundaries: *const [f32; 256], output: *mut u8,
+) {
+    let [top, bottom, left, right] = *bounds;
+    let (ids, alpha, premult, output) = unsafe {
+        (from_raw_parts(ids, count), from_raw_parts(alpha, count), from_raw_parts(premult, count),
+         from_raw_parts_mut(output, (bottom - top) * (right - left)))
+    };
+    if let (Some(codes), Some(boundaries)) = unsafe { (codes.as_ref(), boundaries.as_ref()) } {
+        sparse_flood_matches(ids, alpha, premult, width, *bounds, seed, tolerance,
+            |rgb| rgb.map(|value| srgb_byte(value, codes, boundaries)), output);
+    } else {
+        let transfer = select_transfer::<true>(kind);
+        sparse_flood_matches(ids, alpha, premult, width, *bounds, seed, tolerance,
+            |rgb| transfer(rgb, *params, gray).map(byte), output);
     }
 }

@@ -1,6 +1,8 @@
 """Raster operations that sample the active pixel layer at the time of the edit."""
 import numpy as np
-from paint_kernel import clone_sampling_kernel, clone_writeback_kernel, connected_area_kernel, heal_tone_kernel, spot_repair_kernel
+from image_color_spaces import encode
+from paint_kernel import (clone_sampling_kernel, clone_writeback_kernel, connected_area_kernel,
+                          heal_tone_kernel, sparse_flood_kernel, spot_repair_kernel)
 
 
 def rgba_bytes(alpha, premult, encode):
@@ -43,7 +45,30 @@ def connected_area(matching, row, column):
     return reached
 
 
-def flood_layer(surface, affected, paint, stroke, color, encode):
+def flood_matches(affected,alpha,premult,width,bounds,seed,tolerance,space):
+    row0,row1,col0,col1 = bounds
+    if alpha is not None and (native := sparse_flood_kernel()) is not None:
+        matching = native(affected,alpha,premult,width,bounds,seed,tolerance,space)
+        if matching is not None:
+            return matching
+    transfer = None if space=='linear' else lambda rgb: encode(rgb,space)
+    sample = np.zeros(4, dtype=np.int16)
+    index = np.searchsorted(affected, seed)
+    if alpha is not None and index < len(affected) and affected[index] == seed:
+        sample = rgba_bytes(alpha[index:index+1], premult[index:index+1], transfer)[0]
+    matching = np.full((row1-row0,col1-col0),np.max(np.abs(sample))<=tolerance,dtype=bool)
+    if alpha is not None:
+        first,last = np.searchsorted(affected,[row0*width,row1*width])
+        for start in range(first,last,131072):
+            stop = min(start+131072,last)
+            rows,columns = np.divmod(affected[start:stop],width)
+            valid = (columns>=col0)&(columns<col1)
+            colors = rgba_bytes(alpha[start:stop][valid],premult[start:stop][valid],transfer)
+            matching[rows[valid]-row0,columns[valid]-col0] = (np.abs(colors-sample)<=tolerance).all(axis=1)
+    return matching
+
+
+def flood_layer(surface, affected, paint, stroke, color, space):
     flood = stroke['flood']
     height, width = surface.uv_shape
     u, v = flood['point']
@@ -55,21 +80,9 @@ def flood_layer(surface, affected, paint, stroke, color, encode):
     if not (row0<=row<row1 and col0<=column<col1):
         return affected, paint
     tolerance = flood['tolerance']
-    sample = np.zeros(4, dtype=np.int16)
     alpha, premult = paint.get('color', (None, None))
-    index = np.searchsorted(affected, seed)
-    if alpha is not None and index < len(affected) and affected[index] == seed:
-        sample = rgba_bytes(alpha[index:index+1], premult[index:index+1], encode)[0]
     width_tile = col1-col0
-    matching = np.full((row1-row0, width_tile), np.max(np.abs(sample))<=tolerance, dtype=bool)
-    if alpha is not None:
-        first, last = np.searchsorted(affected, [row0*width, row1*width])
-        for start in range(first, last, 131072):
-            stop = min(start+131072, last)
-            rows, columns = np.divmod(affected[start:stop], width)
-            valid = (columns>=col0)&(columns<col1)
-            colors = rgba_bytes(alpha[start:stop][valid], premult[start:stop][valid], encode)
-            matching[rows[valid]-row0, columns[valid]-col0] = (np.abs(colors-sample)<=tolerance).all(axis=1)
+    matching = flood_matches(affected,alpha,premult,width,(row0,row1,col0,col1),seed,tolerance,space)
     soft = None
     if stroke.get('feather'):
         soft = surface._feathered_selection(rect, stroke)

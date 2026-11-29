@@ -191,6 +191,45 @@ def connected_area_kernel():
 
 
 @lru_cache(maxsize=1)
+def sparse_flood_kernel():
+    from ctypes import POINTER, c_bool, c_float, c_int32, c_size_t, c_uint8, c_void_p
+    import numpy as np
+    from image_color_spaces import GRAY_SPACES, transfer_parameters
+
+    solve = getattr(native_paint_library(),'arachne_sparse_flood_matches_v1',None)
+    if solve is None:
+        return None
+    ids = np.ctypeslib.ndpointer(dtype=np.int32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    alpha = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    rgb = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    result = np.ctypeslib.ndpointer(dtype=np.bool_,ndim=2,flags=('C_CONTIGUOUS','WRITEABLE'))
+    bounds_type,params_type = c_size_t*4,c_float*3
+    solve.argtypes = [ids,alpha,rgb,c_size_t,c_size_t,POINTER(bounds_type),c_int32,c_uint8,
+                      c_uint8,POINTER(params_type),c_bool,c_void_p,c_void_p,result]
+    solve.restype = None
+
+    def match(affected,alpha,premult,width,bounds,seed,tolerance,space):
+        count = len(affected)
+        if (affected.dtype!=np.int32 or alpha.dtype!=np.float32 or premult.dtype!=np.float32 or
+                alpha.shape!=(count,) or premult.shape!=(count,3) or
+                not all(item.flags.carray for item in (affected,alpha,premult))):
+            return None
+        top,bottom,left,right = bounds
+        if not (0<=top<bottom and 0<=left<right<=width and 0<=tolerance<=255):
+            raise ValueError('油漆桶填充范围或容差无效')
+        kind,*params = transfer_parameters(space,True)
+        gray = space in GRAY_SPACES
+        codes,boundaries = srgb_quantization() if kind==1 else (None,None)
+        output = np.empty((bottom-top,right-left),dtype=np.bool_)
+        solve(affected,alpha,premult,count,width,bounds_type(*bounds),seed,tolerance,
+              kind,params_type(*params),gray,None if codes is None else codes.ctypes.data,
+              None if boundaries is None else boundaries.ctypes.data,output)
+        return output
+
+    return match
+
+
+@lru_cache(maxsize=1)
 def color_selection_kernel():
     from ctypes import POINTER, c_size_t, c_ssize_t, c_uint8
     import numpy as np
@@ -2744,6 +2783,7 @@ def require_native_paint():
     from sys import platform
     kernels = (
         inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
+        sparse_flood_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,

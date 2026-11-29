@@ -1151,7 +1151,7 @@ def composite_layer(result, layer, surface, assets, space, color, clipped=False,
                 source,backdrop = (snapshots.get(key) for key in sources)
                 healing = healing_inputs(surface,stroke,source,backdrop) if repair else None
                 return clone_layer(surface, ids, paint, stroke, source, healing)
-            return flood_layer(surface, ids, paint, stroke, color, None if space=='linear' else lambda rgb: encode(rgb,space))
+            return flood_layer(surface, ids, paint, stroke, color, space)
         strokes = layer.get('strokes', [])
         paint_surface = surface
         translated = surface.window and translated_fill_bounds(layer,ImageSurface.paint_batch_pixels)
