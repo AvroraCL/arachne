@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {Group,Mesh,BufferGeometry,Float32BufferAttribute,Matrix4,Vector3,Box3,Color,Path,Shape,Raycaster} from 'three';
 import {applyModelState} from '../public/paint-model-state.mjs';
 import {nativeModelSteps,validateModelState,modelFingerprint} from '../project-model.mjs';
 import {primitiveTopology} from '../public/paint-model-topology.mjs';
 import {smoothSelectedVertices} from '../public/mesh-smoothing.mjs';
+import {prepareMoveKernel} from '../public/image-move-kernel.mjs';
 
 import {profileScene} from '../public/profile-model.mjs';
 
@@ -68,7 +70,15 @@ test('object transforms preserve authored shading normals and undo restores them
   assert.deepEqual(Array.from(geometry.attributes.normal.array),authored);
 });
 
-test('smoothing follows authored polygon boundaries and preserves open edges and locked axes',()=>{
+test('smoothing follows authored polygon boundaries and preserves open edges and locked axes',async()=>{
+  const originalFetch=globalThis.fetch;
+  try{
+    const wasm=await readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
+    globalThis.fetch=async()=>new Response(wasm,{headers:{'Content-Type':'application/wasm'}});
+    await prepareMoveKernel();
+  }finally{
+    globalThis.fetch=originalFetch;
+  }
   const geometry=new BufferGeometry();
   geometry.setAttribute('position',new Float32BufferAttribute([0,0,0,2,0,0,2,2,0,0,2,0],3));
   geometry.setIndex([0,1,2,0,2,3]);
@@ -79,6 +89,21 @@ test('smoothing follows authored polygon boundaries and preserves open edges and
   assert.deepEqual(smoothSelectedVertices(primitives,selected,options).get(0).toArray(),[.5,0,0]);
   assert.deepEqual(smoothSelectedVertices(primitives,selected,{...options,iterations:2}).get(0).toArray(),[.75,0,0]);
   assert.throws(()=>smoothSelectedVertices(primitives,new Set([0,1,2,3]),{...options,factor:1,axes:[true,true,true]}),/折叠/);
+
+  const points=[[0,0,0],[2,0,0],[2,2,0],[0,2,0],[.6,.8,.02]];
+  const panel=(ids,polygons)=>{
+    const geometry=new BufferGeometry();
+    geometry.setAttribute('position',new Float32BufferAttribute(ids.flatMap(id=>points[id]),3));
+    geometry.setIndex([0,1,2,0,2,3]);
+    return {geometry,topology:primitiveTopology(geometry,{vertices:ids,polygons})};
+  };
+  const strip=[panel([4,0,1,2],[1,2]),panel([4,2,3,0],[3,4])];
+  const joint=smoothSelectedVertices(strip,new Set([4,0]),{
+    ...options,iterations:2,axes:[true,false,true],keepBoundary:true,
+  });
+  assert.deepEqual([...joint.keys()],[4]);
+  assert.deepEqual(joint.get(4).toArray(),[Math.fround(.75+Math.fround(.6)/4),Math.fround(.8),
+    Math.fround(Math.fround(.02)/4)]);
 });
 
 test('native smoothing positions cannot separate UV seam aliases and replay from the saved baseline',()=>{

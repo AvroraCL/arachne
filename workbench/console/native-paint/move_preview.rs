@@ -11,6 +11,8 @@ mod pen_geometry;
 mod exr_scanlines;
 mod png_scanlines;
 mod model_connectivity;
+#[allow(dead_code)] mod mesh_vectors;
+mod mesh_smoothing;
 
 fn alpha(pixel: u32) -> u8 {
     (pixel >> 24) as u8
