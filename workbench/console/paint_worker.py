@@ -108,7 +108,11 @@ def sample_document(field,u,v,name,repeat=False,linear=False):
         col,row=ix+dx,iy+dy
         col,row=(col%w,row%h) if repeat else (np.clip(col,0,w-1),np.clip(row,0,h-1))
         rgba=field[row,col].astype(np.float32)/255;rgb=rgba[:,:3]
-        value=(decode(rgb) if name in SRGB and not linear else rgb) if name in RGB else rgb@np.array([.299,.587,.114],dtype=np.float32)
+        if name in RGB:
+            value=decode(rgb) if name in SRGB and not linear else rgb
+        else:
+            # Match the native sampler's float32 evaluation order independently of BLAS.
+            value=rgb[:,0]*np.float32(.299)+rgb[:,1]*np.float32(.587)+rgb[:,2]*np.float32(.114)
         a=rgba[:,3]*weight;alpha+=a;premult+=value*(a[:,None] if name in RGB else a)
     denominator=alpha[:,None] if name in RGB else alpha
     return np.divide(premult,denominator,out=np.zeros_like(premult),where=denominator>0),alpha

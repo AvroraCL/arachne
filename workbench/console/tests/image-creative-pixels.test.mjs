@@ -1873,7 +1873,7 @@ with tempfile.TemporaryDirectory() as folder:
     def open_file(file,target='auto',**extra):
         native_photo(dict(source=str(file),destination=str(dest),name=file.name,
                      openWorkingSpace=target,documentInfo=str(root/'info.json'),**extra))
-        return Image.open(dest),json.loads((root/'info.json').read_text())
+        return Image.open(dest),json.loads((root/'info.json').read_text(encoding='utf-8'))
     source=root/'gray.tif'
     a=np.array([[0,128,257,16384,65535]],dtype=np.uint16)
     Image.fromarray(a).save(source,icc_profile=profile_bytes('gray-linear'))
