@@ -168,7 +168,7 @@ L 调用最近使用的套索，Shift + L 切换自由套索和多边形套索�
 
 安装版从开始菜单启动。便携版解压完整 ZIP 后双击 `Arachne.exe`。应用在独立窗口打开，内置 Electron、Python 和出图用 Chromium。工程和设置保存在 `%LOCALAPPDATA%\Arachne\Workbench`。Mac 和 Windows 桌面版的设置、工作区布局和最近打开的工程保存在各自的数据目录，服务更换本机端口后仍可恢复。
 
-构建时先安装工作台依赖并安装 Playwright Chromium，再运行 `npm run package:win`。构建器会下载并验证固定版本的 Windows 运行时，生成便携 ZIP 和 SHA-256 校验文件。从其他系统交叉构建时，用 `ARACHNE_PACKAGE_WIN_BROWSER` 指向 Windows x64 Chromium Headless Shell 目录。安装 NSIS 3.13 后，可用 `npm run package:win:installer` 生成安装程序。
+构建时先安装工作台依赖并安装 Playwright Chromium，再运行 `npm run package:win`。构建器会下载并验证固定版本的 Windows 运行时，用宿主系统构建的 Rust 工具解包并压缩便携 ZIP，同时生成 SHA-256 校验文件。从其他系统交叉构建时，用 `ARACHNE_PACKAGE_WIN_BROWSER` 指向 Windows x64 Chromium Headless Shell 目录。安装 NSIS 3.13 后，可用 `npm run package:win:installer` 生成安装程序。
 
 Windows 桌面包默认内置原生 GLB 示例。需要随包分发 Blender 以迁移旧工程时，可在构建便携包和安装程序前将 `ARACHNE_PACKAGE_INCLUDE_BLENDER` 设为 `1`。
 

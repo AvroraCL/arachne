@@ -83,9 +83,11 @@ if(await exists(destination)||await exists(zip))throw Error('Windows release alr
 const staging=await fs.mkdtemp(path.join(output,'.windows-'));
 try{
   const [electronZip,pythonZip,blenderZip]=await Promise.all(archives.map(download));
+  const host=path.join(staging,'host-tools');
+  const hostKernel=await buildPaintKernel(host),hostTool=path.join(host,paintToolsName());
   const bundle=path.join(staging,baseName),resources=path.join(bundle,'resources');
   const pythonRoot=path.join(resources,'runtime/python'),blenderRoot=path.join(resources,'runtime/blender');
-  const extract=(file,target)=>run(python,['-m','zipfile','-e',file,target]);
+  const extract=(file,target)=>run(hostTool,['unpack-release',file,target]);
   extract(electronZip,bundle);
   await fs.rename(path.join(bundle,'electron.exe'),path.join(bundle,'Arachne.exe'));
   await fs.rm(path.join(resources,'default_app.asar'),{force:true});
@@ -117,7 +119,8 @@ try{
   const consoleOut=path.join(workspace,'workbench/console');
   const nativeWindows=process.platform==='win32'&&process.arch==='x64';
   if(nativeWindows){
-    await buildPaintKernel(consoleOut);
+    await copy(hostKernel,path.join(consoleOut,paintKernelName()));
+    await copy(hostTool,path.join(consoleOut,paintToolsName()));
     const env={...process.env};delete env.ARACHNE_PAINT_KERNEL;
     run(path.join(pythonRoot,'python.exe'),['-B','-c','from paint_kernel import require_native_paint;require_native_paint()'],
       {cwd:consoleOut,env});
@@ -129,7 +132,7 @@ try{
     if(!await exists(tool))throw Error('Windows x64 原生库旁缺少 '+tools+'，请重新构建原生组件');
     await copy(tool,path.join(consoleOut,tools));
   }
-  const inputs=await stageReleaseDemo(workspace,nativeWindows?path.join(consoleOut,paintToolsName()):undefined);
+  const inputs=await stageReleaseDemo(workspace,hostTool);
   for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt','Rust-ICC-LICENSES.txt','Rust-TIFF-LICENSES.txt'])
     await copy(path.join(root,'release-support/licenses',name),path.join(resources,'licenses',name));
   const native=path.join(root,'release-support/windows'),app=path.join(resources,'app');
@@ -147,14 +150,7 @@ try{
 
   console.log('Compressing Windows desktop package');
   const packed=path.join(staging,baseName+'.zip');
-  run(python,['-c',[
-    'from pathlib import Path',
-    'import sys, zipfile',
-    'folder=Path(sys.argv[1])',
-    'with zipfile.ZipFile(sys.argv[2],"w",zipfile.ZIP_DEFLATED,compresslevel=3) as archive:',
-    ' for file in sorted(folder.rglob("*")):',
-    '  if file.is_file(): archive.write(file,file.relative_to(folder.parent).as_posix())'
-  ].join('\n'),bundle,packed]);
+  run(hostTool,['pack-release',bundle,packed]);
   const digest=await hash(packed);
   await fs.rename(bundle,destination);
   await fs.rename(packed,zip);
