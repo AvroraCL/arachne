@@ -4,7 +4,7 @@ use crate::sampling::to_space;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
-struct Gradient {
+pub(crate) struct Gradient {
     start: [f64; 2],
     delta: [f64; 2],
     length_squared: f64,
@@ -12,12 +12,12 @@ struct Gradient {
 }
 
 impl Gradient {
-    fn new([x, y, end_x, end_y]: [f64; 4], radial: bool) -> Self {
+    pub(crate) fn new([x, y, end_x, end_y]: [f64; 4], radial: bool) -> Self {
         let (dx, dy) = (end_x - x, end_y - y);
         Self { start: [x, y], delta: [dx, dy], length_squared: dx * dx + dy * dy, radial }
     }
 
-    fn amount(&self, u: f64, v: f64) -> f32 {
+    pub(crate) fn amount(&self, u: f64, v: f64) -> f32 {
         let (x, y) = (u - self.start[0], v - self.start[1]);
         let t = if self.radial {
             ((x * x + y * y) / self.length_squared).sqrt()
@@ -28,7 +28,7 @@ impl Gradient {
     }
 }
 
-fn texel([_, raster, left, bottom]: [usize; 4], col: usize, row: usize) -> (f64, f64) {
+pub(crate) fn texel([_, raster, left, bottom]: [usize; 4], col: usize, row: usize) -> (f64, f64) {
     let raster = raster as f64;
     (
         ((col + left) as f64 + 0.5) / raster,
@@ -170,8 +170,12 @@ pub unsafe extern "C" fn arachne_mask_gradient_v1(
             || texel(grid, ids[i] as usize % grid[0], ids[i] as usize / grid[0]),
             |(u, v)| (u[i], v[i]),
         );
-        let t = gradient.amount(u, v);
-        let fill = (1.0 - t) * first + t * last;
-        *value = weights.map_or(fill, |weights| base + (fill - base) * weights[i]);
+        *value = mask_gradient_value(&gradient, (u, v), [base, first, last], weights.map(|w| w[i]));
     }
+}
+
+pub(crate) fn mask_gradient_value(gradient: &Gradient, (u, v): (f64, f64), [base, first, last]: [f32; 3], weight: Option<f32>) -> f32 {
+    let t = gradient.amount(u, v);
+    let fill = (1.0 - t) * first + t * last;
+    weight.map_or(fill, |weight| base + (fill - base) * weight)
 }

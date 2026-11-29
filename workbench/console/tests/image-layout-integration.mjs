@@ -974,7 +974,29 @@ with Image.open(sys.argv[1]) as before, Image.open(sys.argv[2]) as after:
   await page.reload();
   await panel.getByRole('button',{name:'选择蒙版 橙色标志.png',exact:true}).click();
   await stage.locator('xpath=self::*[@data-preview-size="4096"][@data-preview-revision="'+doc.revision+'"]').waitFor({timeout:90000});
+  const hardMask=await readMask(4096);
+  await setMaskValue('羽化',24);
+  async function linkedWarpPreview(){
+    await stage.locator('xpath=self::*[@data-preview-size="4096"][@data-preview-revision="'+doc.revision+'"]').waitFor({timeout:90000});
+    const mask=await readMask(4096);
+    return Array.from({length:48},(_,i)=>mask(at[0]+(i-24)/4096,at[1]));
+  }
+  const featheredPixels=await linkedWarpPreview();
+  const hardPixels=Array.from({length:48},(_,i)=>hardMask(at[0]+(i-24)/4096,at[1]));
+  assert.notDeepEqual(featheredPixels,hardPixels);
+  assert.ok(featheredPixels.some(alpha=>alpha>0&&alpha<255));
+  await stage.focus();await page.keyboard.press(modifier+'+z');
+  await waitRevision('撤销变形蒙版羽化');
+  assert.deepEqual(await linkedWarpPreview(),hardPixels);
+  await page.keyboard.press(modifier+'+Shift+z');
+  await waitRevision('重做变形蒙版羽化');
+  assert.deepEqual(await linkedWarpPreview(),featheredPixels);
+  await page.reload();
+  await panel.getByRole('button',{name:'选择蒙版 橙色标志.png',exact:true}).click();
+  assert.deepEqual(await linkedWarpPreview(),featheredPixels);
   await page.screenshot({path:path.join(data,'linked-warp-mask-workspace.png')});
+  await stage.focus();await page.keyboard.press(modifier+'+z');
+  await waitRevision('恢复硬边变形蒙版');
   await row('logo').getByRole('button',{name:'解除蒙版链接',exact:true}).click();
   await waitRevision('解除蒙版链接');
   const translated={...warpedLogo.warp,points:warpedLogo.warp.points.map(([x,y])=>[x-.18,y+.03])};

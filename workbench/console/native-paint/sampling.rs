@@ -335,7 +335,7 @@ pub unsafe extern "C" fn arachne_map_warped_mask_v1(
         )
     };
     unsafe {
-        mask_coordinates(grid, current, authored, ids, steps, |i, coords| {
+        mask_coordinates(grid, current, authored, ids.iter().copied(), steps, |i, coords| {
             (us[i], vs[i]) = coords;
         });
     }
@@ -380,32 +380,52 @@ pub unsafe extern "C" fn arachne_replay_warped_mask_v1(
             from_raw_parts_mut(output, count),
         )
     };
-    // Keep the coordinate math and sparse reads in short runs. This fits
-    // the scratch coordinates in the cache without interleaving both loops.
-    const BLOCK: usize = 1024;
-    let mut coords = [(0.0, 0.0); BLOCK];
     let mut cursors = [[0; 2]; 2];
-    for (ids, output) in ids.chunks(BLOCK).zip(output.chunks_mut(BLOCK)) {
+    for (ids, output) in ids.chunks(MASK_REPLAY_BLOCK).zip(output.chunks_mut(MASK_REPLAY_BLOCK)) {
         unsafe {
-            mask_coordinates(grid, current, authored, ids, steps, |i, point| {
-                coords[i] = point;
-            });
+            blend_mapped_mask(
+                grid, current, authored, ids.iter().copied(), steps, source_grid, &mask,
+                &mut cursors, output,
+            );
         }
-        for (base, &point) in output.iter_mut().zip(&coords) {
-            let (alpha, value) = mask.sample(source_grid, point, &mut cursors);
-            *base = *base * (1.0 - alpha) + value;
-        }
+    }
+}
+
+// Coordinates are computed in short runs to keep both the coordinate scratch
+// and the sparse mask reads in cache.
+pub(crate) const MASK_REPLAY_BLOCK: usize = 1024;
+
+pub(crate) unsafe fn blend_mapped_mask(
+    grid: [usize; 4],
+    current: Space,
+    authored: Space,
+    ids: impl Iterator<Item = isize>,
+    steps: &[MaskWarpStep],
+    source: [usize; 4],
+    mask: &Mask<'_>,
+    cursors: &mut [[usize; 2]; 2],
+    output: &mut [f32],
+) {
+    let mut coords = [(0.0, 0.0); MASK_REPLAY_BLOCK];
+    unsafe {
+        mask_coordinates(grid, current, authored, ids, steps, |i, point| {
+            coords[i] = point;
+        });
+    }
+    for (base, &point) in output.iter_mut().zip(&coords) {
+        let (alpha, value) = mask.sample(source, point, cursors);
+        *base = *base * (1.0 - alpha) + value;
     }
 }
 
 // The warp descriptors borrow the same packed coefficient storage as the
 // exported functions that validate their lifetime.
 #[inline]
-unsafe fn mask_coordinates(
+pub(crate) unsafe fn mask_coordinates(
     [size, raster, left, bottom]: [usize; 4],
     current: Space,
     authored: Space,
-    ids: &[isize],
+    ids: impl Iterator<Item = isize>,
     steps: &[MaskWarpStep],
     mut consume: impl FnMut(usize, (f64, f64)),
 ) {
@@ -418,7 +438,7 @@ unsafe fn mask_coordinates(
         .collect();
     let size = size as isize;
     let raster = raster as f64;
-    for (i, id) in ids.iter().enumerate() {
+    for (i, id) in ids.enumerate() {
         let u = ((id.rem_euclid(size) + left as isize) as f64 + 0.5) / raster;
         let v = 1.0 - ((id.div_euclid(size) + bottom as isize) as f64 + 0.5) / raster;
         let (mut u, mut v) = to_space(u, v, current);

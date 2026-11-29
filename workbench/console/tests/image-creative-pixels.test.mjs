@@ -821,7 +821,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import numpy as np
 from PIL import Image,ImageDraw
-from image_documents import composite_document,smooth_warp_map
+from image_documents import ImageSurface,composite_document,image_mask,smooth_warp_map
+from image_filters import blur_gaussian,gaussian_box
 from paint_kernel import image_warp_tiles_kernel,inverse_grid_kernel,warped_mask_mapping_kernel
 
 if any(kernel() is None for kernel in
@@ -888,12 +889,25 @@ with TemporaryDirectory() as tmp:
                           dict(mask,maskSpace=frame,maskWarpIndex=3,rect=[.45,.52,.49,.6])]
     layer['maskGradient']=dict(kind='linear',start=[.45,.5],end=[.58,.55],
                                colors=['#000000','#ffffff'],alpha=[.61,.85],maskWarpIndex=1)
+    # Evaluate authored coverage through the unfeathered path, then blur
+    # independently of the fused warp and feather kernel.
+    def reference_mask(layer,surface):
+        size=surface.uv_shape[0]
+        alpha=image_mask(dict(layer,maskFeather=0,maskDensity=1),surface)
+        coverage=np.concatenate([alpha(ids) for ids in np.array_split(np.arange(size*size),(size*size+131071)//131072)])
+        blur_gaussian(coverage.reshape(size,size,1),*gaussian_box(layer['maskFeather']*surface.nominal_size/4096))
+        return lambda ids: 1-layer['maskDensity']*(1-coverage[ids])
     for size,window in ((768,None),(544,(1780,1920,544))):
+        surface=ImageSurface(size,assets,window)
         with patch('image_documents.warped_mask_mapping_kernel',return_value=None):
-            expected=composite_document(doc,assets,size,window=window)
+            expected=reference_mask(layer,surface)
+        ids=np.arange(size*size)
+        np.testing.assert_array_equal(image_mask(layer,surface)(ids),expected(ids))
+        with patch('image_documents.image_mask',return_value=expected):
+            reference=composite_document(doc,assets,size,window=window)
         actual=composite_document(doc,assets,size,window=window)
         assert np.count_nonzero(actual[:,:,3])>1000
-        np.testing.assert_array_equal(actual,expected)
+        np.testing.assert_array_equal(actual,reference)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8',env:{...process.env,OPENBLAS_NUM_THREADS:'1'}});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run parity checks');
@@ -3092,6 +3106,7 @@ test('native image gradients preserve premultiplied color and authored mask clip
 from unittest.mock import patch
 import numpy as np
 from image_documents import ImageSurface, gradient_tiles, image_mask
+from image_filters import blur_gaussian, gaussian_box
 from paint_kernel import image_gradient_kernels
 
 if image_gradient_kernels() is None:
@@ -3119,15 +3134,18 @@ for size,window in ((768,None),(551,(1415,1377,551))):
         np.testing.assert_array_equal(pixels,expected[1])
 
         source.update(colors=['#191919','#e8e8e8'])
-        layer=dict(maskGradient=source,maskBase=.43,maskDensity=.78,maskFeather=5)
-        if space is not None:
-            layer['maskTransform']=space
-        ids=np.arange(size*size,dtype=np.intp)
-        with patch('image_documents.image_gradient_kernels',return_value=None):
-            expected=image_mask(layer,surface)(ids)
-        actual=image_mask(layer,surface)(ids)
-        assert actual.max()-actual.min()>.1
-        np.testing.assert_array_equal(actual,expected)
+        for mask_source in (source,{k:v for k,v in source.items() if k not in ('polygon','feather')},
+                            {k:v for k,v in source.items() if k not in ('clip','polygon','feather')}):
+            layer=dict(maskGradient=mask_source,maskBase=.43,maskDensity=.78,maskFeather=5)
+            if space is not None:
+                layer['maskTransform']=space
+            ids=np.arange(size*size,dtype=np.intp)
+            with patch('image_documents.image_gradient_kernels',return_value=None):
+                expected=image_mask(dict(layer,maskDensity=1,maskFeather=0),surface)(ids)
+            blur_gaussian(expected.reshape(size,size,1),*gaussian_box(5*surface.nominal_size/4096))
+            actual=image_mask(layer,surface)(ids)
+            assert actual.max()-actual.min()>.1
+            np.testing.assert_array_equal(actual,1-.78*(1-expected))
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel for gradient pixel parity');

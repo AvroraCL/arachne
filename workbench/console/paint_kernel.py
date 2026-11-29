@@ -3799,13 +3799,14 @@ def image_warp_tiles_kernel():
 
 @lru_cache(maxsize=1)
 def warped_mask_mapping_kernel():
-    from ctypes import POINTER, Structure, byref, c_double, c_size_t, c_void_p, sizeof
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_void_p, pointer, sizeof
     import numpy as np
 
     library = native_paint_library()
     solve = getattr(library,'arachne_map_warped_mask_v1',None)
     apply = getattr(library,'arachne_replay_warped_mask_v1',None)
-    if solve is None or apply is None:
+    feather = getattr(library,'arachne_feather_warped_mask_v1',None)
+    if solve is None or apply is None or feather is None:
         return None
 
     grid_type = c_size_t*4
@@ -3818,6 +3819,19 @@ def warped_mask_mapping_kernel():
         _fields_ = [('frame',space_type),('placement',space_type),
                     ('inverse',Parameters),('forward',Parameters)]
 
+    class Source(Structure):
+        _fields_ = [(name,c_void_p) for name in ('ids','alpha','value')]+[
+            ('count',c_size_t),('grid',grid_type),('authored',space_type),('step',c_size_t)]
+
+    rect_type = c_double*4
+
+    class Clip(Structure):
+        _fields_ = [('rect',rect_type),('window',grid_type),('pixels',c_void_p),('weighted',c_bool)]
+
+    class Gradient(Structure):
+        _fields_ = [('axes',rect_type),('stops',c_float*2),('radial',c_bool),
+                    ('authored',space_type),('step',c_size_t),('clip',POINTER(Clip))]
+
     indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
     coords = np.ctypeslib.ndpointer(dtype=np.float64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     keys = np.ctypeslib.ndpointer(dtype=np.int32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
@@ -3828,11 +3842,14 @@ def warped_mask_mapping_kernel():
     solve.restype = None
     apply.argtypes = [*inputs,grid_type,keys,values,values,c_size_t,output]
     apply.restype = None
+    feather.argtypes = [grid_type,space_type,c_void_p,c_size_t,POINTER(Source),c_size_t,
+                        POINTER(Gradient),c_float,c_size_t,c_double,output]
+    feather.restype = None
 
     def bind(grid,current,steps):
         grid = grid_type(*grid)
         current = space_type(*current)
-        # The descriptors borrow these arrays for the lifetime of project().
+        # The descriptors borrow these arrays for the lifetime of the bound operations.
         buffers = []
         def descriptor(parameters,knots):
             array = packed_warp_array(parameters,knots)
@@ -3842,12 +3859,16 @@ def warped_mask_mapping_kernel():
                                          descriptor(*inverse),descriptor(*forward))
                                      for frame,placement,inverse,forward in steps))
 
-        def arguments(ids,space,start):
+        def checked_step(start):
             count = len(buffers)//2
             if not 0<=start<=count:
                 raise ValueError('蒙版变形起点无效')
+            return start
+
+        def arguments(ids,space,start):
+            start = checked_step(start)
             ids = np.require(ids,np.intp,('C','A'))
-            return grid,ids,len(ids),current,space_type(*space),byref(native,start*sizeof(Step)),count-start
+            return grid,ids,len(ids),current,space_type(*space),byref(native,start*sizeof(Step)),len(steps)-start
 
         def project(ids,space,start):
             u,v = np.empty(len(ids),dtype=np.float64),np.empty(len(ids),dtype=np.float64)
@@ -3857,7 +3878,28 @@ def warped_mask_mapping_kernel():
         def replay(ids,space,start,source,mask,result):
             apply(*arguments(ids,space,start),grid_type(*source),*sparse_mask_buffers(mask),result)
 
-        return project,replay
+        def prepare(sources,gradient,base,half,edge):
+            sparse = [(sparse_mask_buffers(mask),source,space,start) for (space,start),source,mask in sources]
+            descriptors = (Source*len(sparse))(*(Source(ids.ctypes.data,alpha.ctypes.data,value.ctypes.data,count,
+                                                       grid_type(*source),space_type(*space),checked_step(start))
+                                                  for (ids,alpha,value,count),source,space,start in sparse))
+            ramp = None
+            if gradient is not None:
+                edit, (space,start), stops, selection = gradient
+                clip = data = None
+                if selection is not None:
+                    rect, (pixels,window,weighted) = selection
+                    data = np.require(pixels,requirements=('C','A')) if pixels is not None else None
+                    clip = Clip(rect_type(*rect),grid_type(*window),data.ctypes.data if data is not None else None,weighted)
+                ramp = Gradient(rect_type(*edit['start'],*edit['end']),(c_float*2)(*stops),
+                                edit['kind']=='radial',space_type(*space),checked_step(start),
+                                pointer(clip) if clip is not None else None)
+            values = np.zeros(grid[0]*grid[0],dtype=np.float32)
+            feather(grid,current,native,len(steps),descriptors,len(sparse),
+                    byref(ramp) if ramp is not None else None,base,half,edge,values)
+            return values.__getitem__
+
+        return project,replay,prepare
 
     return bind
 
