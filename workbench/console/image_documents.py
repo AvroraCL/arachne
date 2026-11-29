@@ -20,7 +20,7 @@ from paint_text import shadow_mask, gradient_axes
 from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
                           color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel, document_encoding_kernel,
                           edge_color_kernel, flat_rectangle_kernel,
-                          guided_edge_kernel, image_warp_tiles_kernel, inverse_grid_kernel, rgba_decoding_kernel,
+                          guided_edge_kernel, image_gradient_kernels, image_warp_tiles_kernel, inverse_grid_kernel, rgba_decoding_kernel,
                           selection_morphology_kernel, sparse_mask_kernels, spatial_composite_kernel,
                           srgb_encoding_kernel, translated_rect_mask_kernel, warped_mask_mapping_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
@@ -180,12 +180,17 @@ def mask_values(layer,masks,ids,surface,mapping,gradient_space,replay=None):
             lookup=np.where(inside,lookup,-1)
         clip=gradient.get('clip')
         coverage = None if clip is None else surface._selection_weights(lookup,clip,gradient)
-        valid = slice(None) if coverage is None else coverage>0
-        t=gradient_amount(surface,gradient,ids[valid],None if coords is None else tuple(axis[valid] for axis in coords))
         first,last=(int(ink[1:3],16)/255 for ink in gradient['colors'])
         a,b=gradient['alpha']
-        values=(1-t)*(first*a+base*(1-a))+t*(last*b+base*(1-b))
-        result[valid]=values if coverage is None else base+(values-base)*coverage[valid]
+        first,last=first*a+base*(1-a),last*b+base*(1-b)
+        native=image_gradient_kernels()
+        if native is not None:
+            native[1](mask_grid(surface.uv_shape[0],surface.window),gradient,base,first,last,ids,coords,coverage,result)
+        else:
+            valid = slice(None) if coverage is None else coverage>0
+            t=gradient_amount(surface,gradient,ids[valid],None if coords is None else tuple(axis[valid] for axis in coords))
+            values=(1-t)*first+t*last
+            result[valid]=values if coverage is None else base+(values-base)*coverage[valid]
     if len(ids):
         for authored,mask,source_window in masks:
             if replay is not None and replay(ids,authored,source_window,mask,result):
@@ -808,6 +813,17 @@ def gradient_tiles(surface, gradient, color, transform=None):
         selection = (y0,y1,x0,x1,tile)
     cols = np.arange(col0, col1)
     rows_per_tile = max(1, 131072 // max(1, len(cols)))
+    native = image_gradient_kernels()
+    if native is not None:
+        sample = native[0](mask_grid(size,surface.window),gradient,first,last,transform,selection)
+        for start in range(row0,row1,rows_per_tile):
+            stop=min(start+rows_per_tile,row1)
+            coverage=None
+            if transform is None and shaped:
+                ids=(np.arange(start,stop)[:,None]*size+cols).ravel()
+                coverage=surface._selection_weights(ids,rect,gradient)
+            yield sample((start,stop,col0,col1),coverage)
+        return
     for start in range(row0, row1, rows_per_tile):
         rows = np.arange(start, min(start+rows_per_tile, row1))
         ids = (rows[:, None]*size + cols).ravel()

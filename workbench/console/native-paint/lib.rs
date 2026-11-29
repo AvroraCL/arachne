@@ -139,6 +139,7 @@ mod color_pixels;
 mod composite;
 mod edge;
 mod filters;
+mod image_gradient;
 mod mask;
 mod material_mix;
 mod material_noise;

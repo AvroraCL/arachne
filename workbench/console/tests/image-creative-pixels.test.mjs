@@ -2333,6 +2333,53 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native image gradients preserve premultiplied color and authored mask clip coverage',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from image_documents import ImageSurface, gradient_tiles, image_mask
+from paint_kernel import image_gradient_kernels
+
+if image_gradient_kernels() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+gradient=dict(start=[.31,.47],end=[.77,.69],colors=['#26394f','#ea9872'],alpha=[.37,.81],
+              clip=[.22,.17,.86,.83],polygon=[[.24,.27],[.75,.18],[.84,.71],[.65,.81],[.29,.78]],
+              feather=15)
+transform=[.85,.19,-.16,.78,.13,.06]
+color=lambda ink:np.array([int(ink[i:i+2],16)/255 for i in (1,3,5)],dtype=np.float32)
+for size,window in ((768,None),(551,(1415,1377,551))):
+    surface=ImageSurface(size,{},window)
+    def tiles(gradient,space):
+        batches=list(gradient_tiles(surface,gradient,color,space))
+        return tuple(np.concatenate(plane) for plane in zip(*batches))
+    for kind,space in (('linear',None),('radial',transform)):
+        source=dict(gradient,kind=kind)
+        with patch('image_documents.image_gradient_kernels',return_value=None):
+            expected=tiles(source,space)
+        ids,pixels=tiles(source,space)
+        assert len(ids)>1000
+        if window is None:
+            assert len(ids)<size*size and np.any((pixels[:,3]>0)&(pixels[:,3]<.05))
+        np.testing.assert_array_equal(ids,expected[0])
+        np.testing.assert_array_equal(pixels,expected[1])
+
+        source.update(colors=['#191919','#e8e8e8'])
+        layer=dict(maskGradient=source,maskBase=.43,maskDensity=.78,maskFeather=5)
+        if space is not None:
+            layer['maskTransform']=space
+        ids=np.arange(size*size,dtype=np.intp)
+        with patch('image_documents.image_gradient_kernels',return_value=None):
+            expected=image_mask(layer,surface)(ids)
+        actual=image_mask(layer,surface)(ids)
+        assert actual.max()-actual.min()>.1
+        np.testing.assert_array_equal(actual,expected)
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel for gradient pixel parity');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native nine-point and perspective tiles match reference pixels across deformed and clipped edges',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch

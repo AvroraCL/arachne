@@ -268,7 +268,7 @@ pub unsafe extern "C" fn arachne_sample_image_warp_v1(
 
 type Space = [f64; 6];
 
-fn to_space(u: f64, v: f64, [a, b, d, e, x, y]: Space) -> (f64, f64) {
+pub(crate) fn to_space(u: f64, v: f64, [a, b, d, e, x, y]: Space) -> (f64, f64) {
     let determinant = a * e - b * d;
     (
         (e * (u - x) - d * (v - y)) / determinant,

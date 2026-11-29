@@ -2250,6 +2250,80 @@ def bilinear_sampling_kernel():
     return bind
 
 
+@lru_cache(maxsize=1)
+def image_gradient_kernels():
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_void_p
+    import numpy as np
+
+    library = native_paint_library()
+    color = getattr(library,'arachne_image_gradient_v1',None)
+    mask = getattr(library,'arachne_mask_gradient_v1',None)
+    if color is None or mask is None:
+        return None
+
+    raster = c_size_t*4
+    axes_type = c_double*4
+    space_type = c_double*6
+    stops_type = (c_float*4)*2
+    indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    weights = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    pixels = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+
+    class Selection(Structure):
+        _fields_ = [('data',c_void_p),('width',c_size_t),('height',c_size_t),
+                    ('left',c_size_t),('bottom',c_size_t)]
+
+    color.argtypes = [raster,raster,axes_type,c_bool,stops_type,POINTER(space_type),
+                      POINTER(Selection),c_void_p,indices,pixels]
+    color.restype = c_size_t
+    mask.argtypes = [raster,axes_type,c_bool,c_float,c_float,c_float,indices,c_size_t,
+                     c_void_p,c_void_p,c_void_p,weights]
+    mask.restype = None
+
+    def shading(grid,gradient,first,last,transform,selection):
+        grid = raster(*grid)
+        axes = axes_type(*gradient['start'],*gradient['end'])
+        radial = gradient['kind']=='radial'
+        stops = stops_type((c_float*4)(*first),(c_float*4)(*last))
+        space = None if transform is None else byref(space_type(*transform))
+        tile = None
+        selected = None
+        if selection is not None:
+            bottom,_,left,_,tile = selection
+            tile = np.require(tile,np.uint8,('C','A'))
+            height,width = tile.shape
+            selected = Selection(tile.ctypes.data,width,height,left,bottom)
+
+        def sample(bounds,coverage=None):
+            row0,row1,col0,col1 = bounds
+            capacity = (row1-row0)*(col1-col0)
+            ids = np.empty(capacity,dtype=np.intp)
+            output = np.empty((capacity,4),dtype=np.float32)
+            if coverage is not None:
+                coverage = np.require(coverage,np.float32,('C','A'))
+            selection = byref(selected) if tile is not None else None
+            used = color(grid,raster(*bounds),axes,radial,stops,space,selection,
+                         coverage.ctypes.data if coverage is not None else None,ids,output)
+            return ids[:used],output[:used]
+
+        return sample
+
+    def fill(grid,gradient,base,first,last,ids,coords,coverage,result):
+        ids = np.require(ids,np.intp,('C','A'))
+        if coords is None:
+            u = v = None
+        else:
+            u,v = (np.require(axis,np.float64,('C','A')) for axis in coords)
+        if coverage is not None:
+            coverage = np.require(coverage,np.float32,('C','A'))
+        mask(raster(*grid),axes_type(*gradient['start'],*gradient['end']),
+             gradient['kind']=='radial',base,first,last,ids,len(ids),
+             u.ctypes.data if u is not None else None,v.ctypes.data if v is not None else None,
+             coverage.ctypes.data if coverage is not None else None,result)
+
+    return shading,fill
+
+
 def packed_warp_array(parameters,knots):
     import numpy as np
 
@@ -2996,7 +3070,8 @@ def require_native_paint():
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
-        bilinear_sampling_kernel, image_warp_tiles_kernel, warped_mask_mapping_kernel, clone_sampling_kernel,
+        bilinear_sampling_kernel, image_warp_tiles_kernel, warped_mask_mapping_kernel, image_gradient_kernels,
+        clone_sampling_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
         material_texture_kernel,
         material_graph_texture_kernel,
