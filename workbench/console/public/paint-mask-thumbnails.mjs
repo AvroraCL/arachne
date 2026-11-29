@@ -1,4 +1,5 @@
-import {paintChannels,renderChannel,liveStride} from './paint-channels.mjs';
+import {paintChannels,liveStride} from './paint-channels.mjs';
+import {renderChannel} from './paint-live-raster.mjs';
 const encoder=new TextEncoder(),geometryKeys=new WeakMap();
 const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify(value)))))
   .map(byte=>byte.toString(16).padStart(2,'0')).join('');

@@ -28,7 +28,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
 
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,pack_live_textures,
   compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
-  decode_brush_tile_rgba,convert_display_rgba}){
+  decode_brush_tile_rgba,convert_display_rgba,raster_live_channel}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
   let previousTransfer;
   function scratch(end){
@@ -160,6 +160,24 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
         const offset=locations[index];
         if(map)map.set(bytes.subarray(offset,offset+length*4),output);
       }
+    }
+    return true;
+  }
+  function liveRaster(target,pixels,stride,start,count,offset,components,fill,width,ink,palette){
+    if(!raster_live_channel)return false;
+    const total=pixels.length/stride;
+    const capacity=Math.min(count,width?Math.floor(pixelsPerStrip/width)*width:pixelsPerStrip);
+    const sourceAt=spriteAt+palette.length;
+    const outputAt=sourceAt+(capacity+width*2)*stride;
+    const bytes=scratch(outputAt+capacity*4);
+    bytes.set(palette,spriteAt);
+    for(let first=start;first<start+count;first+=capacity){
+      const length=Math.min(capacity,start+count-first);
+      const left=Math.max(0,first-width),right=Math.min(total,first+length+width);
+      bytes.set(pixels.subarray(left*stride,right*stride),sourceAt);
+      raster_live_channel(sourceAt,right-left,length,stride,first-left,offset,components,fill,width,ink,
+        spriteAt,outputAt);
+      target.set(bytes.subarray(outputAt,outputAt+length*4),(first-start)*4);
     }
     return true;
   }
@@ -307,7 +325,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return true;
   }
-  return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile,displayRGB};
+  return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile,displayRGB,liveRaster};
 }
 
 let loading,composite;
@@ -330,3 +348,4 @@ export function decodeBrushImage(...inputs){return composite?.decodeBrushImage(.
 export function selectionBrushMask(...inputs){return composite?.selectionBrushMask(...inputs);}
 export function decodeBrushTile(...inputs){return composite?.decodeBrushTile(...inputs);}
 export function convertDisplayRGB(...inputs){return composite?.displayRGB(...inputs);}
+export function rasterLiveChannel(...inputs){return composite?.liveRaster(...inputs);}

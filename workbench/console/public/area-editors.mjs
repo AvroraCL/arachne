@@ -7,7 +7,8 @@ import {isSelectionAsset} from './uv-selection-region.mjs';
 import {mountTextureSets} from './texture-set-editor.mjs';
 import {createMaterialLayerEditor} from './material-layer-editor.mjs';
 import {bindMaterialTile,syncFillAction} from './smart-material-placement.mjs';
-import {paintChannels,channelSpecs,renderChannel,liveStride} from './paint-channels.mjs';
+import {paintChannels,channelSpecs} from './paint-channels.mjs';
+import {renderChannel} from './paint-live-raster.mjs';
 import {headerControls,libraryBrowseControls,chromeButton,areaIcons,createContextActions} from './area-chrome.mjs';
 import {projectionIsCurrent} from './paint-surface-state.mjs';
 import {createViewport} from './viewport3d.mjs';
@@ -854,23 +855,12 @@ let uvRasterStrip;
 function drawPreviewChannel(canvas,frame,channel,guide){
   const {pixels,request:{size}}=frame,stripHeight=Math.min(128,size);
   if(canvas.width!==size||canvas.height!==size)canvas.width=canvas.height=size;
-  const context=canvas.getContext('2d'),stride=liveStride(pixels,size),rowStride=size*stride;
+  const context=canvas.getContext('2d');
   if(uvRasterStrip?.width!==size)uvRasterStrip=context.createImageData(size,stripHeight);
   const {data}=uvRasterStrip;
   for(let top=0;top<size;top+=stripHeight){
     const bottom=Math.min(top+stripHeight,size);
-    renderChannel(pixels,size,channel,data,top*size);
-    if(guide)for(let row=top;row<bottom;row++){
-      const edgeRow=row===0||row===size-1;
-      let source=row*rowStride+5,target=(row-top)*size*4;
-      for(let col=0;col<size;col++,source+=stride,target+=4){
-        if((pixels[source]&4)&&(edgeRow||col===0||col===size-1||
-          !(pixels[source-stride]&4)||!(pixels[source+stride]&4)||
-          !(pixels[source-rowStride]&4)||!(pixels[source+rowStride]&4))){
-          data[target]=data[target+1]=data[target+2]=215;
-        }
-      }
-    }
+    renderChannel(pixels,size,channel,data,top*size,guide);
     context.putImageData(uvRasterStrip,0,top,0,0,size,bottom-top);
   }
 }

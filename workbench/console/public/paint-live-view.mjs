@@ -3,10 +3,10 @@ import {matchesLayerPatch} from './image-layout.mjs';
 import {createMovePreview,isMoveSelection} from './image-move-preview.mjs';
 import {hasWideGamut,imageDisplaySpace,preferredDisplaySpace,writeDisplayRGB} from './image-display-rgb.mjs';
 import {previewDimensions,documentFrame} from './image-document-size.mjs';
-import {renderChannel,liveStride,effectiveValues,channelSpecs,paintChannels} from './paint-channels.mjs';
+import {liveStride,effectiveValues,channelSpecs,paintChannels} from './paint-channels.mjs';
+import {renderChannel,renderUVGuide} from './paint-live-raster.mjs';
 const workingSize=256,detailSize=4096;
 const defaultRetryDelays=[150,300,600,1200,2400,4000,4000,4000];
-const palette=[[0,0,0],[232,92,72],[235,169,60],[63,215,182]];
 const clamp=(value,lo,hi)=>Math.max(lo,Math.min(hi,value));
 const srgbToLinear=value=>value<=.04045?value/12.92:((value+.055)/1.055)**2.4;
 const linearToSrgb=value=>value<=.0031308?12.92*value:1.055*value**(1/2.4)-.055;
@@ -144,14 +144,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     if(guideFrame?.project===project&&guideFrame.size>=size)return;
     guide.width=guide.height=size;
     const guideImage=guideContext.createImageData(size,size);
-    const stride=liveStride(pixels,size);
-    const eligible=i=>(pixels[i*stride+5]&4)!==0;
-    for(let i=0;i<size*size;i++){
-      const x=i%size,y=Math.floor(i/size);
-      const boundary=eligible(i)&&(x===0||x===size-1||y===0||y===size-1||
-        !eligible(i-1)||!eligible(i+1)||!eligible(i-size)||!eligible(i+size));
-      if(boundary){const j=i*4;guideImage.data[j]=guideImage.data[j+1]=guideImage.data[j+2]=240;guideImage.data[j+3]=125;}
-    }
+    renderUVGuide(pixels,size,guideImage.data);
     guideContext.putImageData(guideImage,0,0);
     guideFrame={project,size};
   }
@@ -214,10 +207,6 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       image=ctx.createImageData(width,height,{colorSpace:displaySpace});imageSpace=displaySpace;
     }
     if(rgba)writeDisplayRGB(image.data,pixels,request.inspectMask?null:request.colorSpace,state.gamutWarning,displaySpace);else renderChannel(pixels,size,channel,image.data);
-    if(channel==='coverage'){
-      const stride=liveStride(pixels,size);
-      for(let i=0,j=0;i<pixels.length;i+=stride,j+=4){const [r,g,b]=palette[pixels[i+5]&3];image.data[j]=r;image.data[j+1]=g;image.data[j+2]=b;}
-    }
     ctx.putImageData(image,0,0);
     patched=null;
     if(!rgba)drawGuide(state.id,pixels,size);

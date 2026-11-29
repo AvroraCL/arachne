@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {paintChannels,channelDefaults,effectiveValues,effectiveBaseValues,activePaintChannels,renderChannel} from '../public/paint-channels.mjs';
+import {readFile} from 'node:fs/promises';
+import {paintChannels,channelDefaults,effectiveValues,effectiveBaseValues,activePaintChannels} from '../public/paint-channels.mjs';
+import {renderChannel,renderUVGuide} from '../public/paint-live-raster.mjs';
+import {moveKernelReady,prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {defaultMaterialGraph,compileMaterialGraph} from '../public/material-graph.mjs';
 
 test('new channel defaults are neutral and legacy documents are not mutated',()=>{
@@ -38,6 +41,45 @@ test('channel strips match full-frame decoding, including the last partial strip
         assert.deepEqual(strip.subarray(0,end-start),full.subarray(start,end));
         assert.ok(strip.subarray(end-start).every(value=>value===13),'unused rows are outside the last write');
       }
+    }
+  }
+});
+test('the native UV outline joins across strips and preserves legacy and diagnostic colors',async t=>{
+  const size=256,frames=[];
+  for(const stride of [6,15]){
+    const pixels=Uint8Array.from({length:size*size*stride},(_,i)=>i%251);
+    for(let row=0;row<size;row++)for(let column=0;column<size;column++){
+      const inside=row>=126&&row<141&&(row!==128||column!==129);
+      pixels[(row*size+column)*stride+5]=(inside?4:0)|(column&3);
+    }
+    const channels=['color','roughness','normal','alpha','coverage'];
+    const outputs=channels.map(channel=>renderChannel(pixels,size,channel));
+    const guide=renderUVGuide(pixels,size,new Uint8ClampedArray(size*size*4));
+    const over=renderChannel(pixels,size,'roughness',new Uint8ClampedArray(size*size*4),0,true);
+    frames.push({pixels,channels,outputs,guide,over});
+  }
+  const wasm=await readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
+  const mocked=t.mock.method(globalThis,'fetch',()=>new Response(wasm,{headers:{'Content-Type':'application/wasm'}}));
+  await prepareMoveKernel();
+  mocked.mock.restore();
+  assert.ok(moveKernelReady());
+  const sample=(bytes,x,y)=>[...bytes.subarray(4*(y*size+x),4*(y*size+x)+4)];
+  for(const {pixels,channels,outputs,guide,over} of frames){
+    for(const [index,channel] of channels.entries())
+      assert.deepEqual(renderChannel(pixels,size,channel),outputs[index]);
+    const out=new Uint8ClampedArray(size*size*4).fill(99);
+    assert.deepEqual(renderUVGuide(pixels,size,out),guide);
+    assert.deepEqual(sample(out,128,127),[0,0,0,0],'internal strip boundary is not an outline');
+    assert.deepEqual(sample(out,129,127),[240,240,240,125],'edge beside a hole in the next strip');
+    assert.deepEqual(sample(out,0,128),[240,240,240,125],'canvas edge');
+    assert.deepEqual(sample(out,129,128),[0,0,0,0],'hole stays transparent');
+    assert.deepEqual(sample(outputs.at(-1),2,128),[235,169,60,255]);
+    for(let start=0;start<size;start+=103){
+      const strip=new Uint8ClampedArray(103*size*4).fill(13);
+      renderChannel(pixels,size,'roughness',strip,start*size,true);
+      const expected=over.subarray(start*size*4,(start+103)*size*4);
+      assert.deepEqual(strip.subarray(0,expected.length),expected);
+      assert.ok(strip.subarray(expected.length).every(value=>value===13));
     }
   }
 });

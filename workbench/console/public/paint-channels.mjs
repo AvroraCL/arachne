@@ -28,18 +28,6 @@ export function activePaintChannels(paint){
     paint.materialGraph?.links.some(l=>l.to.port===k));
 }
 export const liveStride=(pixels,size)=>pixels.length/(size*size);
-export function renderChannel(pixels,size,channel,target=new Uint8ClampedArray(size*size*4),startPixel=0){
-  const stride=liveStride(pixels,size),spec=channelSpecs[channel]||channelSpecs.color,o=spec.offset;
-  const fallback=channelPixel(new Uint8Array(),0,channel,0);
-  const start=startPixel*stride,end=Math.min(pixels.length,start+target.length/4*stride);
-  for(let i=start,j=0;i<end;i+=stride,j+=4){
-    if(o>=stride){target[j]=fallback[0];target[j+1]=fallback[1];target[j+2]=fallback[2];}
-    else if(spec.type==='color'){target[j]=pixels[i+o];target[j+1]=pixels[i+o+1];target[j+2]=pixels[i+o+2];}
-    else target[j]=target[j+1]=target[j+2]=pixels[i+o];
-    target[j+3]=255;
-  }
-  return target;
-}
 export function channelPixel(pixels,start,channel,stride){
   const spec=channelSpecs[channel]||channelSpecs.color,o=spec.offset;
   if(o>=stride)return spec.type==='color'?spec.value.slice(1).match(/../g).map(n=>parseInt(n,16)):Array(3).fill(Math.round(spec.value*255));

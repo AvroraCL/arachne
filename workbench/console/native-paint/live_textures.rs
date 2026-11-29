@@ -77,3 +77,82 @@ pub unsafe extern "C" fn pack_live_textures(
         pack::<6>(pixels, color, scalar, detail, normal, emission, solo);
     }
 }
+
+fn channel_rgba<const STRIDE: usize>(
+    source: &[u8], output: &mut [[u8; 4]], offset: usize, components: usize, fill: [u8; 4],
+    palette: &[[u8; 4]; 4],
+) {
+    let records = source.chunks_exact(STRIDE);
+    match components {
+        0 => output.fill([0; 4]),
+        4 => {
+            for (pixel, rgba) in records.zip(output) {
+                *rgba = palette[(pixel[5] & 3) as usize];
+            }
+        }
+        _ if offset >= STRIDE => output.fill(fill),
+        3 => {
+            for (pixel, rgba) in records.zip(output) {
+                *rgba = [pixel[offset], pixel[offset + 1], pixel[offset + 2], 255];
+            }
+        }
+        _ => {
+            for (pixel, rgba) in records.zip(output) {
+                let value = pixel[offset];
+                *rgba = [value, value, value, 255];
+            }
+        }
+    }
+}
+
+fn outline<const STRIDE: usize>(
+    source: &[u8], first: usize, width: usize, output: &mut [[u8; 4]], ink: [u8; 4],
+) {
+    let row_bytes = width * STRIDE;
+    for (index, row) in output.chunks_exact_mut(width).enumerate() {
+        let at = first * STRIDE + index * row_bytes;
+        let above = at.checked_sub(row_bytes).map(|start| &source[start..at]);
+        let below = source.get(at + row_bytes..at + 2 * row_bytes);
+        let current = &source[at..at + row_bytes];
+        for (column, rgba) in row.iter_mut().enumerate() {
+            let channel = column * STRIDE + 5;
+            if current[channel] & 4 != 0 && (
+                column == 0 || column + 1 == width ||
+                current[channel - STRIDE] & 4 == 0 || current[channel + STRIDE] & 4 == 0 ||
+                above.is_none_or(|line| line[channel] & 4 == 0) ||
+                below.is_none_or(|line| line[channel] & 4 == 0)
+            ) {
+                *rgba = ink;
+            }
+        }
+    }
+}
+
+/// # Safety
+/// Source holds `records` packed pixels with stride 6 or 15. Its interior
+/// starts at `first` and covers `count` pixels. For outlines, the interior
+/// consists of full rows and includes one source row of halo on each side
+/// except at canvas edges. The output holds `count` pixels and is disjoint.
+/// RGB offsets address three contiguous bytes or refer to a legacy fallback.
+#[no_mangle]
+pub unsafe extern "C" fn raster_live_channel(
+    source: *const u8, records: usize, count: usize, stride: usize, first: usize,
+    offset: usize, components: usize, fill: u32, width: usize, ink: u32,
+    palette: &[[u8; 4]; 4], output: *mut [u8; 4],
+) {
+    let (source, output) = unsafe {
+        (from_raw_parts(source, records * stride), from_raw_parts_mut(output, count))
+    };
+    let interior = &source[first * stride..(first + count) * stride];
+    if stride == 15 {
+        channel_rgba::<15>(interior, output, offset, components, fill.to_le_bytes(), palette);
+        if width != 0 {
+            outline::<15>(source, first, width, output, ink.to_le_bytes());
+        }
+    } else {
+        channel_rgba::<6>(interior, output, offset, components, fill.to_le_bytes(), palette);
+        if width != 0 {
+            outline::<6>(source, first, width, output, ink.to_le_bytes());
+        }
+    }
+}
