@@ -810,6 +810,60 @@ def blend_rgb_kernel():
 
 
 @lru_cache(maxsize=1)
+def legacy_top_atlas_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_int64, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_project_legacy_top_v1',None)
+    if solve is None:
+        return None
+    samples = graph_samples_type()
+    vector = c_double*3
+
+    class Projection(Structure):
+        _fields_ = [('center',vector),('right',vector),('up',vector),('span',c_double),('grazing',c_double),
+                    ('view',c_int64),('width',c_size_t),('height',c_size_t),('flip_u',c_bool),('flip_v',c_bool)]
+
+    class Sources(Structure):
+        _fields_ = [('xyz',samples),('scores',samples)]+[
+            (name,c_void_p) for name in ('owners','allowed','choices','receiver','protected')]+[
+            ('faces',c_size_t),('texels',c_size_t),('wide_owners',c_bool)]
+
+    solve.argtypes,solve.restype = [POINTER(Sources),POINTER(Projection),c_void_p,c_void_p],c_bool
+
+    def project(xyz,owner,allowed,choices,scores,receiver,protected,center,view,index,options,grazing):
+        count = len(owner)
+        faces = len(choices)
+        if (xyz.shape!=(count,3) or owner.shape!=(count,) or allowed.shape!=(count,)
+                or choices.shape!=(faces,) or scores.shape!=(faces,)
+                or any(a.dtype not in (np.float32,np.float64) for a in (xyz,scores))
+                or owner.dtype not in (np.int32,np.int64)):
+            raise ValueError('旧顶视投影的图集或三角面索引无效')
+        if (receiver.ndim!=2 or receiver.shape!=protected.shape or min(receiver.shape)<1
+                or receiver.dtype!=np.uint8 or protected.dtype!=np.uint8):
+            raise ValueError('旧顶视投影的接收区或保护区像素格式无效')
+        xyz,scores = (np.require(a,requirements=('A',)) for a in (xyz,scores))
+        owner = np.require(owner,requirements=('C','A'))
+        allowed = np.require(allowed,np.bool_,('C','A'))
+        choices = np.require(choices,np.int64,('C','A'))
+        receiver,protected = (np.ascontiguousarray(a) for a in (receiver,protected))
+        height,width = receiver.shape
+        camera = Projection(vector(*center),vector(*view['right']),vector(*view['up']),view['span'],grazing,
+                            index,width,height,bool(options.get('flip_u')),bool(options.get('flip_v')))
+        source = Sources(samples(xyz.ctypes.data,*xyz.strides,xyz.itemsize==8),
+                         samples(scores.ctypes.data,scores.strides[0],0,scores.itemsize==8),
+                         *(a.ctypes.data for a in (owner,allowed,choices,receiver,protected)),
+                         faces,count,owner.itemsize==8)
+        valid = np.zeros(count,bool)
+        uv = np.zeros((count,2),np.float32)
+        if not solve(byref(source),byref(camera),valid.ctypes.data,uv.ctypes.data):
+            raise ValueError('旧顶视投影的图集引用了不存在的三角面')
+        return valid,uv
+
+    return project
+
+
+@lru_cache(maxsize=1)
 def material_stack_kernel():
     from ctypes import POINTER, Structure, c_bool, c_char_p, c_double, c_size_t, c_ssize_t, c_uint8, c_uint64, c_void_p, create_string_buffer
     from paint_channels import CHANNELS
@@ -4122,7 +4176,7 @@ def require_native_paint():
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
-        transfer_rgb_kernel, adjustment_layer_kernel, material_stack_kernel, material_layer_mix_kernel, material_finish_group_kernel,
+        transfer_rgb_kernel, adjustment_layer_kernel, legacy_top_atlas_kernel, material_stack_kernel, material_layer_mix_kernel, material_finish_group_kernel,
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,

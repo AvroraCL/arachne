@@ -5,6 +5,145 @@ use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
+#[repr(C)]
+pub struct TopProjection {
+    center: [f64; 3],
+    right: [f64; 3],
+    up: [f64; 3],
+    span: f64,
+    grazing: f64,
+    view: i64,
+    width: usize,
+    height: usize,
+    flip_u: bool,
+    flip_v: bool,
+}
+
+#[repr(C)]
+pub struct TopAtlasSources {
+    xyz: GraphSamples,
+    scores: GraphSamples,
+    owners: *const c_void,
+    allowed: *const u8,
+    choices: *const i64,
+    receiver: *const u8,
+    protected: *const u8,
+    faces: usize,
+    texels: usize,
+    wide_owners: bool,
+}
+
+fn top_coordinates(position: [f64; 3], camera: &TopProjection) -> [f64; 2] {
+    let local = std::array::from_fn(|axis| position[axis] - camera.center[axis]);
+    let u = crate::mesh_vectors::dot(local, camera.right) / camera.span + 0.5;
+    let v = crate::mesh_vectors::dot(local, camera.up) / camera.span + 0.5;
+    [
+        if camera.flip_u { 1.0 - u } else { u },
+        if camera.flip_v { v } else { 1.0 - v },
+    ]
+}
+
+fn project_top<const WIDE: bool>(
+    source: &TopAtlasSources,
+    camera: &TopProjection,
+    owners: impl Iterator<Item = i64>,
+    valid: &mut [u8],
+    uv: &mut [[f32; 2]],
+) -> bool {
+    let pixels = camera.width * camera.height;
+    let (receiver, protected, choice, allowed) = unsafe {
+        (
+            from_raw_parts(source.receiver, pixels),
+            from_raw_parts(source.protected, pixels),
+            from_raw_parts(source.choices, source.faces),
+            from_raw_parts(source.allowed, source.texels),
+        )
+    };
+    let cutoff = if source.scores.kind == 0 {
+        f64::from(camera.grazing as f32)
+    } else {
+        camera.grazing
+    };
+    for (row, ((owner, &allowed), (valid, uv))) in owners
+        .zip(allowed)
+        .zip(valid.iter_mut().zip(uv))
+        .enumerate()
+    {
+        if allowed == 0 {
+            continue;
+        }
+        let owner = owner as usize;
+        let Some(&view) = choice.get(owner) else {
+            return false;
+        };
+        if view != camera.view || !(unsafe { source.scores.scalar_f64(owner) } >= cutoff) {
+            continue;
+        }
+
+        let point = std::array::from_fn(|axis| unsafe {
+            if WIDE {
+                source.xyz.sample::<f64>(row, axis)
+            } else {
+                f64::from(source.xyz.sample::<f32>(row, axis))
+            }
+        });
+        let [u, v] = top_coordinates(point, camera);
+        if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+            continue;
+        }
+
+        // The old top mask uses floor-based pixel addressing, including both
+        // ends of the normalized interval.
+        let x = (u * (camera.width - 1) as f64) as usize;
+        let y = (v * (camera.height - 1) as f64) as usize;
+        let i = y * camera.width + x;
+        if receiver[i] > 127 && protected[i] <= 127 {
+            *valid = 1;
+            *uv = [u as f32, v as f32];
+        }
+    }
+    true
+}
+
+/// Build the old fixed-top coverage and UV atlas in one traversal.
+///
+/// # Safety
+/// Source atlas buffers have texels entries and face metadata has faces
+/// entries. Scores are a strided f32/f64 view of one column. Positions are
+/// strided f32/f64 triples. The masks span positive width times height.
+/// Output flags and UVs contain texels initialized zero entries and are
+/// disjoint from the source and one another.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_project_legacy_top_v1(
+    source: &TopAtlasSources,
+    camera: &TopProjection,
+    valid: *mut u8,
+    uv: *mut [f32; 2],
+) -> bool {
+    let (valid, uv) = unsafe {
+        (
+            from_raw_parts_mut(valid, source.texels),
+            from_raw_parts_mut(uv, source.texels),
+        )
+    };
+    macro_rules! project {
+        ($kind:ty) => {{
+            let owners = unsafe { from_raw_parts(source.owners.cast::<$kind>(), source.texels) };
+            let owners = owners.iter().copied().map(i64::from);
+            if source.xyz.kind == 0 {
+                project_top::<false>(source, camera, owners, valid, uv)
+            } else {
+                project_top::<true>(source, camera, owners, valid, uv)
+            }
+        }};
+    }
+    if source.wide_owners {
+        project!(i64)
+    } else {
+        project!(i32)
+    }
+}
+
 fn texel_uv(index: i64, width: i64, height: i64, centers: bool) -> [f64; 2] {
     let column = index.rem_euclid(width) as f64;
     let row = index.div_euclid(width) as f64;

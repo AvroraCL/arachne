@@ -2,6 +2,77 @@ import test from 'node:test';
 import {execFileSync} from 'node:child_process';
 import {pythonExecutable} from '../python-runtime.mjs';
 
+test('Rust legacy top atlases preserve mask pixel boundaries, flips and grazing rejection',()=>{
+  execFileSync(pythonExecutable(),['-B','-X','utf8','-c',`
+from itertools import product
+import numpy as np
+from paint_kernel import legacy_top_atlas_kernel
+
+project=legacy_top_atlas_kernel()
+rng=np.random.default_rng(189)
+count=56017
+face_count=23
+view_id=1
+receiver=rng.choice([0,127,128,255],size=(33,65)).astype(np.uint8)[:,::-1]
+protected=rng.choice([0,0,127,128,255],size=receiver.shape).astype(np.uint8)
+choices=np.array([0,1,2,1,1,1,1]+rng.integers(0,3,face_count-7).tolist(),np.int16)
+cutoff=.2
+
+def reference(xyz,owner,allowed,score,center,view,options):
+    candidates=np.flatnonzero(allowed)
+    indices=candidates[choices[owner[candidates]]==view_id]
+    with np.errstate(invalid='ignore'):
+        pts=xyz[indices]-np.asarray(center)
+        u=pts@np.asarray(view['right'])/view['span']+.5
+        v=pts@np.asarray(view['up'])/view['span']+.5
+    u=1-u if options['flip_u'] else u
+    v=v if options['flip_v'] else 1-v
+    finite=np.isfinite(u)&np.isfinite(v)
+    indices,u,v=indices[finite],u[finite],v[finite]
+    x=(np.clip(u,0,1)*(receiver.shape[1]-1)).astype(int)
+    y=(np.clip(v,0,1)*(receiver.shape[0]-1)).astype(int)
+    keep=(u>=0)&(u<=1)&(v>=0)&(v<=1)&(receiver[y,x]>127)&(protected[y,x]<=127)
+    keep&=score[owner[indices]]>=cutoff
+    valid=np.zeros(count,bool)
+    uv=np.zeros((count,2),np.float32)
+    valid[indices[keep]]=True
+    uv[indices[keep]]=np.column_stack((u[keep],v[keep]))
+    return valid,uv
+
+axis=([0,0,0],dict(right=[1,0,0],up=[0,1,0],span=1))
+oblique=([.13,-.2,.17],dict(right=[.866,.5,0],up=[-.4,.6928,.6],span=1.37))
+for point_type,score_type,owner_type in product((np.float32,np.float64),(np.float32,np.float64),(np.int32,np.int64)):
+    xyz=rng.uniform(-.8,.8,(count,6)).astype(point_type)[:,::-2]
+    limits=np.array([-.5,.5,-.25,.25],point_type)
+    edge=np.r_[limits,np.nextafter(limits,-np.inf),np.nextafter(limits,np.inf)]
+    xyz[:len(edge),0]=edge
+    xyz[:len(edge),1]=edge[::-1]
+    xyz[len(edge):len(edge)+2,1]=[float('nan'),float('inf')]
+    owner=rng.integers(-1,face_count,count,dtype=owner_type)
+    owner[:len(edge)+2]=1
+    allowed=(owner>=0)&(rng.random(count)>.3)
+    allowed[:len(edge)+2]=True
+    score=rng.random((face_count,3)).astype(score_type)[:,1]
+    limit=score_type(cutoff)
+    score[1],score[3:7]=limit,[np.nextafter(limit,-np.inf),np.nextafter(limit,np.inf),np.nan,0]
+    for center,view in (axis,oblique):
+        for flip_u,flip_v in product((False,True),repeat=2):
+            options=dict(flip_u=flip_u,flip_v=flip_v)
+            expected=reference(xyz,owner,allowed,score,center,view,options)
+            actual=project(xyz,owner,allowed,choices,score,receiver,protected,center,view,view_id,options,cutoff)
+            assert actual[0].any() and not actual[0].all()
+            for observed,wanted in zip(actual,expected):
+                np.testing.assert_array_equal(observed,wanted)
+owner[0]=face_count
+try:
+    project(xyz,owner,allowed,choices,score,receiver,protected,*axis,view_id,{},cutoff)
+except ValueError as error:
+    assert '三角面' in str(error)
+else:
+    raise AssertionError('invalid atlas face was accepted')
+`],{cwd:new URL('..',import.meta.url)});
+});
+
 test('Rust orthographic visibility preserves shared edges and depth tolerance with single, double and mixed precision',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np

@@ -15,6 +15,7 @@ import numpy as np
 
 from paint_surface import Surface, registered_surface
 from paint_kernel import (
+    legacy_top_atlas_kernel,
     material_atlas_uvs_kernel, material_bake_output_kernel, material_document_sampler, material_finish_group_kernel, material_layer_uv_kernel,
     material_mask_stack_kernel,
     material_layer_mix_kernel, material_preview_kernel, material_stack_kernel,
@@ -182,26 +183,13 @@ def geometry(cache, bundle, material, binding, step, surface_only=False):
         cameras = json.loads((bundle/'cameras.json').read_bytes())
         resolved = json.loads((cache/'resolved_config.json').read_bytes())
         view, options = cameras['views']['top'], resolved['designs']['top']
-        candidates = np.flatnonzero(allowed)
-        candidates = candidates[faces['choice'][owner[candidates]] == view_index]
-        scores = faces['scores']
-        receiver = decode_image(bundle/'top/receiver.png','L') > 127
-        protected_view = decode_image(bundle/'top/protected.png','L') > 127
-        valid = np.zeros(owner.size,dtype=bool)
-        uv = np.zeros((owner.size,2),dtype=np.float32)
-        for indexes in np.array_split(candidates, max(1, len(candidates)//200000+1)):
-            points = xyz[indexes]-np.asarray(cameras['center'])
-            u = points@np.asarray(view['right'])/view['span']+.5
-            v = points@np.asarray(view['up'])/view['span']+.5
-            u = 1-u if options.get('flip_u') else u
-            v = v if options.get('flip_v') else 1-v
-            finite = np.isfinite(u)&np.isfinite(v)
-            indexes,u,v = indexes[finite],u[finite],v[finite]
-            x,y = (np.clip(u,0,1)*(receiver.shape[1]-1)).astype(int),(np.clip(v,0,1)*(receiver.shape[0]-1)).astype(int)
-            ok = (u>=0)&(u<=1)&(v>=0)&(v<=1)&receiver[y,x]&~protected_view[y,x]
-            ok &= scores[owner[indexes],view_index]>=resolved.get('grazing_cos',.2)
-            valid[indexes[ok]] = True
-            uv[indexes[ok]] = np.column_stack((u[ok],v[ok]))
+        project = legacy_top_atlas_kernel()
+        if project is None:
+            raise RuntimeError('旧顶视投影需要新版 Rust 内核，请重新构建工作台')
+        receiver = decode_image(bundle/'top/receiver.png','L')
+        protected_view = decode_image(bundle/'top/protected.png','L')
+        valid,uv = project(xyz,owner,allowed,faces['choice'],faces['scores'][:,view_index],receiver,protected_view,
+                           cameras['center'],view,view_index,options,resolved.get('grazing_cos',.2))
     positions, triangle_valid, normals, objects, polygons, protected_faces = registered_surface(
         str(bundle),str(cache/'mapping/faces.npz'),binding)
     surface = Surface(positions,triangle_valid,normals,objects,xyz,owner,allowed,live=step>=8,
