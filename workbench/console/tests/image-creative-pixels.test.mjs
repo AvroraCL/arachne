@@ -728,9 +728,10 @@ test('native spatial filters match masked blur and threshold sharpening without 
 from unittest.mock import patch
 import numpy as np
 from image_documents import apply_spatial_filter, ImageSurface
-from paint_kernel import spatial_composite_kernel
+from paint_kernel import spatial_filter_kernel
+from tests.spatial_filter_reference import spatial_filter as reference
 
-if spatial_composite_kernel() is None:
+if spatial_filter_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 rng=np.random.default_rng(434)
@@ -752,17 +753,25 @@ for space in ('srgb','display-p3','gray-g22','gray-linear','linear','eci-rgb-v2'
             for clipped,masked in [(False,False),(False,True),(True,True)]:
                 layer=dict(adjustment=setup,opacity=.58,blend=blend,maskEnabled=masked)
                 expected,actual=pixels.copy(),pixels.copy()
+                reference(expected,layer,surface.uv_shape,space,clipped,weights if masked else None)
                 with patch('image_documents.image_mask',return_value=lambda ids:weights[ids]):
-                    with patch('image_documents.spatial_composite_kernel',return_value=None):
-                        apply_spatial_filter(expected,layer,surface,space,clipped)
-                    with patch('image_documents.sharpen_tile',side_effect=AssertionError('used the old USM compositor')):
-                        apply_spatial_filter(actual,layer,surface,space,clipped)
+                    apply_spatial_filter(actual,layer,surface,space,clipped)
                 np.testing.assert_array_equal(actual,expected,err_msg=(space,setup,blend,clipped,masked))
                 if setup['type']=='unsharpMask' or clipped:
                     np.testing.assert_array_equal(actual[:,3],pixels[:,3])
                 if masked:
                     np.testing.assert_array_equal(actual[weights==0],pixels[weights==0])
                 assert np.any(pixels!=actual)
+
+for setup,source in [(dict(type='gaussianBlur',radius=0),pixels),
+                     (dict(type='unsharpMask',radius=37,amount=0,threshold=0),pixels),
+                     (dict(type='unsharpMask',radius=37,amount=200,threshold=255),pixels),
+                     (dict(type='gaussianBlur',radius=31),np.zeros_like(pixels))]:
+    actual=source.copy()
+    layer=dict(adjustment=setup,opacity=1,blend='normal',maskEnabled=True)
+    with patch('image_documents.image_mask',side_effect=AssertionError('evaluated mask for a no-op')):
+        apply_spatial_filter(actual,layer,surface,'srgb',False)
+    np.testing.assert_array_equal(actual,source)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare spatial filter compositing');

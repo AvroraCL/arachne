@@ -750,49 +750,72 @@ def gaussian_blur_kernel():
 
 
 @lru_cache(maxsize=1)
-def spatial_composite_kernel():
-    from ctypes import POINTER, Structure, byref, c_bool, c_float, c_size_t, c_ssize_t, c_uint8
+def spatial_filter_kernel():
+    from ctypes import (CFUNCTYPE, POINTER, Structure, byref, c_bool, c_double, c_float,
+                        c_size_t, c_ssize_t, c_uint8)
     import numpy as np
     from image_color_spaces import GRAY_SPACES, transfer_parameters
 
-    solve = getattr(native_paint_library(), 'arachne_spatial_composite_v1', None)
-    if solve is None:
+    library = native_paint_library()
+    plan = getattr(library,'arachne_plan_spatial_filter_v1',None)
+    if plan is None:
         return None
+    solve = library.arachne_apply_spatial_filter_v1
+
     class Options(Structure):
         _fields_ = [('encode',c_float*3),('decode',c_float*3),('opacity',c_float),('amount',c_float),
                     ('threshold',c_float),('kind',c_uint8),('gray',c_bool),('mode',c_uint8),
                     ('clipped',c_bool),('sharpen',c_bool)]
 
-    target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=3,flags=('ALIGNED','WRITEABLE'))
-    source = np.ctypeslib.ndpointer(dtype=np.float32,ndim=3,flags=('ALIGNED',))
-    weights = POINTER(c_float)
-    solve.argtypes = [target,c_ssize_t,source,c_ssize_t,c_size_t,c_size_t,weights,POINTER(Options)]
-    solve.restype = None
+    class Region(Structure):
+        _fields_ = [(name,c_size_t) for name in ('top','left','width','height','half')]+[('edge',c_double)]
 
-    def prepare(params,mode,space,clipped,opacity):
+    pixels = np.ctypeslib.ndpointer(dtype=np.float32,ndim=3,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    weights = POINTER(c_float)
+    read_mask = CFUNCTYPE(c_bool,POINTER(c_ssize_t),c_size_t,POINTER(weights))
+    plan.argtypes = [pixels,c_size_t,c_size_t,c_double,POINTER(Options),POINTER(Region)]
+    plan.restype = c_bool
+    solve.argtypes = [pixels,c_size_t,pixels,POINTER(Region),POINTER(Options),read_mask]
+    solve.restype = c_bool
+
+    def prepare(canvas,params,mode,space,clipped,opacity):
+        if canvas.ndim!=3 or canvas.shape[2]!=4 or not all(canvas.shape[:2]):
+            raise ValueError('空间滤镜的画布格式无效')
+        height,width = canvas.shape[:2]
         kind,*encode = transfer_parameters(space,True)
         _,*decode = transfer_parameters(space,False)
-        sharpen = params['type']=='unsharpMask'
         options = Options((c_float*3)(*encode),(c_float*3)(*decode),opacity,
                           params.get('amount',0)/100,params.get('threshold',0)/255,
-                          kind,space in GRAY_SPACES,BLEND_MODE_CODES[mode],clipped,sharpen)
+                          kind,space in GRAY_SPACES,BLEND_MODE_CODES[mode],clipped,params['type']=='unsharpMask')
+        region = Region()
+        if not plan(canvas,width,height,params['radius'],byref(options),byref(region)):
+            return None
+        top,left = region.top,region.left
+        crop = canvas[top:top+region.height,left:left+region.width]
 
-        def composite(back,blurred,coverage):
-            if (back.dtype!=np.float32 or blurred.dtype!=np.float32 or
-                    back.shape!=blurred.shape or back.shape[-1:]!=(4,) or
-                    back.strides[1:]!=(16,4) or blurred.strides[1:]!=(16,4) or
-                    back.strides[0]%16 or blurred.strides[0]%16):
-                return False
-            height,width = back.shape[:2]
-            if coverage is not None:
-                if coverage.dtype!=np.float32 or coverage.size!=width*height:
+        def apply(scratch,mask):
+            if scratch.shape!=crop.shape:
+                raise ValueError('空间滤镜临时缓冲区尺寸无效')
+            held = failure = None
+
+            def read(ids,count,output):
+                nonlocal held,failure
+                try:
+                    held = mask(np.ctypeslib.as_array(ids,shape=(count,)))
+                    if held.shape!=(count,) or held.dtype!=np.float32:
+                        raise ValueError('空间滤镜蒙版覆盖格式无效')
+                    held = np.require(held,requirements=('C','A'))
+                    output[0] = held.ctypes.data_as(weights)
+                    return True
+                except BaseException as error:
+                    failure = error
                     return False
-                coverage = np.require(coverage,requirements=('C','A'))
-            solve(back,back.strides[0]//16,blurred,blurred.strides[0]//16,width,height,
-                  None if coverage is None else coverage.ctypes.data_as(weights),byref(options))
-            return True
 
-        return composite
+            callback = read_mask() if mask is None else read_mask(read)
+            if not solve(canvas,width,scratch,byref(region),byref(options),callback):
+                raise failure
+
+        return crop,apply
 
     return prepare
 
@@ -4909,7 +4932,7 @@ def require_native_paint():
         inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, raster_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
         selection_morphology_kernel, guided_selection_kernel, edge_color_kernel,
-        gaussian_box_kernel, gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
+        gaussian_box_kernel, gaussian_blur_kernel, spatial_filter_kernel, composite_tile_kernel, composite_tone_tile_kernel,
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
         transfer_rgb_kernel, adjustment_layer_kernel, material_atlas_kernel, material_mesh_kernel, material_stack_kernel, material_layer_mix_kernel, material_group_workspace_kernel,
         material_pixels_kernel, material_preview_kernel,

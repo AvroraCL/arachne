@@ -22,7 +22,7 @@ from paint_kernel import (affine_sampling_kernel, bicubic_resize_kernel,
                           document_png_kernels, guided_selection_kernel, image_gradient_kernel, image_warp_tiles_kernel,
                           feathered_mask_kernels, rgba_decoding_kernel, warp_setup_kernel,
                           opacity_planes_kernel, raster_selection_kernel, selection_morphology_kernel,
-                          document_mask_kernel, shape_kernels, spatial_composite_kernel,
+                          document_mask_kernel, shape_kernels, spatial_filter_kernel,
                           srgb_encoding_kernel, styled_image_tiles_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from image_raster_tools import flood_layer, clone_layer
@@ -475,65 +475,18 @@ def apply_adjustment(result, layer, surface, space, clipped=False):
         result[ids, :3] = back[:, :3] + (mixed - back[:, :3]) * opacity
 
 
-def sharpen_tile(back, blurred, params, space, mode):
-    alpha, blurred_alpha = back[:, :, 3:], blurred[:, :, 3:]
-    base = np.divide(back[:, :, :3], alpha, out=np.zeros_like(back[:, :, :3]), where=alpha > 0)
-    low = np.divide(blurred[:, :, :3], blurred_alpha, out=base.copy(), where=blurred_alpha > 0)
-    signal, smooth = encode(base,space), encode(low,space)
-    detail = signal - smooth
-    if params['threshold']:
-        detail *= np.max(np.abs(detail), axis=2, keepdims=True) >= params['threshold'] / 255
-    sharpened = np.clip(signal + detail * (params['amount'] / 100), 0, 1)
-    color = decode(sharpened,space)
-    blurred[:, :, :3] = blend_rgb(base, color, mode) * alpha if mode != 'normal' else color * alpha
-    blurred[:, :, 3:] = alpha
-
-
 def apply_spatial_filter(result, layer, surface, space, clipped):
-    params = layer['adjustment']
-    sharpen = params['type'] == 'unsharpMask'
-    height, width = surface.uv_shape
-    radius = params['radius'] * width / 4096
-    if radius <= 0 or sharpen and (params['amount'] == 0 or params['threshold'] == 255):
+    native = spatial_filter_kernel()
+    if native is None:
+        raise RuntimeError('空间滤镜需要新版 Rust 内核，请重新构建工作台')
+    canvas = result.reshape(*surface.uv_shape,4)
+    prepared = native(canvas,layer['adjustment'],layer['blend'],space,clipped,layer['opacity'])
+    if prepared is None:
         return
-    half, edge = gaussian_box(radius)
-    canvas = result.reshape(height, width, 4)
-    bounds = alpha_bounds(canvas[:, :, 3], 3 * (half + 1))
-    if bounds is None:
-        return
-    top, bottom, left, right = bounds
-    source = canvas[top:bottom, left:right]
-    opacity, mode = layer['opacity'], layer['blend']
+    crop,apply = prepared
     mask = image_mask(layer, surface) if layer['maskEnabled'] else None
-    prepare = spatial_composite_kernel()
-    native = prepare(params,mode,space,clipped,opacity) if prepare is not None else None
-    columns = np.arange(left, right)
-    with composite_buffer(source, 1) as filtered:
-        filtered[:] = source
-        blur_gaussian(filtered, half, edge)
-        for start in range(0, len(source), 32):
-            back = source[start:start + 32]
-            pixels = filtered[start:start + 32]
-            coverage = None
-            if mask is not None:
-                rows = np.arange(top + start, top + start + len(back))
-                ids = (rows[:, None] * width + columns).ravel()
-                coverage = mask(ids)
-            if native is not None and native(back,pixels,coverage):
-                continue
-            amount = opacity if coverage is None else opacity * coverage.reshape(*back.shape[:2], 1)
-            if sharpen:
-                sharpen_tile(back, pixels, params, space, mode)
-            elif clipped or mode != 'normal':
-                back_alpha, alpha = back[:, :, 3:], pixels[:, :, 3:]
-                base = np.divide(back[:, :, :3], back_alpha, out=np.zeros_like(back[:, :, :3]), where=back_alpha > 0)
-                color = np.divide(pixels[:, :, :3], alpha, out=base.copy(), where=alpha > 0)
-                if mode != 'normal':
-                    color += back_alpha * (blend_rgb(base, color, mode) - color)
-                if clipped:
-                    alpha[:] = back_alpha
-                pixels[:, :, :3] = color * alpha
-            back += (pixels - back) * amount
+    with composite_buffer(crop, 1) as scratch:
+        apply(scratch,mask)
 
 
 def image_tiles(pixels, offset=0):

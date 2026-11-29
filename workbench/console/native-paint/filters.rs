@@ -162,24 +162,24 @@ fn mix(back: &mut [f32; 4], filtered: [f32; 4], opacity: f32) {
 }
 
 fn process_rows<'a>(
-    mut original: impl FnMut(usize) -> &'a mut [[f32; 4]],
-    blurred: impl Fn(usize) -> &'a [[f32; 4]],
-    [width, height]: [usize; 2],
+    rows: impl Iterator<Item = (&'a mut [[f32; 4]], &'a [[f32; 4]])>,
+    width: usize,
     mask: Option<&[f32]>,
     options: &SpatialOptions,
     mut filter: impl FnMut(&[f32; 4], &[f32; 4]) -> [f32; 4],
 ) {
-    for y in 0..height {
-        if let Some(weights) = mask {
-            let weights = &weights[y * width..(y + 1) * width];
-            for ((back, low), &weight) in original(y).iter_mut().zip(blurred(y)).zip(weights) {
+    if let Some(weights) = mask {
+        for ((original, blurred), weights) in rows.zip(weights.chunks_exact(width)) {
+            for ((back, low), &weight) in original.iter_mut().zip(blurred).zip(weights) {
                 if weight != 0.0 {
                     let value = filter(back, low);
                     mix(back, value, options.opacity * weight);
                 }
             }
-        } else {
-            for (back, low) in original(y).iter_mut().zip(blurred(y)) {
+        }
+    } else {
+        for (original, blurred) in rows {
+            for (back, low) in original.iter_mut().zip(blurred) {
                 let value = filter(back, low);
                 mix(back, value, options.opacity);
             }
@@ -187,28 +187,19 @@ fn process_rows<'a>(
     }
 }
 
-/// Composite a Gaussian or unsharp mask pass onto its original pixels.
-/// # Safety
-/// At each signed row stride, both planes hold width initialized RGBA
-/// pixels and are disjoint. Target rows are writable and do not overlap.
-/// Mask is null or holds width * height initialized f32 coverage values.
-/// Options is readable and its color and blend codes are valid.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_spatial_composite_v1(
-    target: *mut [f32; 4], target_stride: isize, blurred: *const [f32; 4], blurred_stride: isize,
-    width: usize, height: usize, mask: *const f32, options: *const SpatialOptions,
+fn composite_spatial_rows(
+    target: &mut [[f32; 4]], row_width: usize, left: usize, width: usize,
+    blurred: &[[f32; 4]], mask: Option<&[f32]>, options: &SpatialOptions,
 ) {
-    let original = |y| unsafe { from_raw_parts_mut(target.offset(y as isize * target_stride), width) };
-    let blurred = |y| unsafe { from_raw_parts(blurred.offset(y as isize * blurred_stride), width) };
-    let mask = if mask.is_null() { None } else { Some(unsafe { from_raw_parts(mask, width * height) }) };
-    let options = unsafe { &*options };
+    let rows = target.chunks_exact_mut(row_width)
+        .map(|row| &mut row[left..left + width]).zip(blurred.chunks_exact(width));
     let blend = select_blend(options.mode);
     if options.sharpen {
         let encode = select_transfer::<true>(options.kind);
         let decode = select_transfer::<false>(options.kind);
         let encoded = options.kind != 0 || options.gray;
         let mut prior = None;
-        process_rows(original, blurred, [width, height], mask, options, |back, low| {
+        process_rows(rows, width, mask, options, |back, low| {
             let base = straight(back);
             let smooth = if low[3] > 0.0 { straight(low) } else { base };
             let key = [base, smooth].map(|color| color.map(f32::to_bits));
@@ -237,7 +228,7 @@ pub unsafe extern "C" fn arachne_spatial_composite_v1(
             [color[0] * a, color[1] * a, color[2] * a, a]
         });
     } else if options.clipped || options.mode != NORMAL {
-        process_rows(original, blurred, [width, height], mask, options, |back, low| {
+        process_rows(rows, width, mask, options, |back, low| {
             let base = straight(back);
             let mut color = if low[3] > 0.0 { straight(low) } else { base };
             let a = back[3];
@@ -251,8 +242,92 @@ pub unsafe extern "C" fn arachne_spatial_composite_v1(
             [color[0] * alpha, color[1] * alpha, color[2] * alpha, alpha]
         });
     } else {
-        process_rows(original, blurred, [width, height], mask, options, |_, low| *low);
+        process_rows(rows, width, mask, options, |_, low| *low);
     }
+}
+
+#[repr(C)]
+pub struct SpatialRegion {
+    top: usize,
+    left: usize,
+    width: usize,
+    height: usize,
+    half: usize,
+    edge: f64,
+}
+
+/// Determine the occupied rectangle and the blur's sampling margin.
+/// # Safety
+/// Canvas contains width * height readable RGBA pixels. Output is independent.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_plan_spatial_filter_v1(
+    canvas: *const [f32; 4], width: usize, height: usize,
+    radius: f64, options: &SpatialOptions, region: &mut SpatialRegion,
+) -> bool {
+    let radius = radius * width as f64 / 4096.0;
+    if radius <= 0.0 || options.sharpen && (options.amount == 0.0 || options.threshold == 1.0) {
+        return false;
+    }
+    let canvas = unsafe { from_raw_parts(canvas, width * height) };
+    let rows = canvas.chunks_exact(width).map(|row| &row.as_flattened()[3..]);
+    let [top, bottom, left, right] = alpha_bounds_from_rows(rows, width, height, 4);
+    if bottom == 0 {
+        return false;
+    }
+    let (half, edge) = gaussian_box(radius);
+    let padding = 3 * (half + 1);
+    let top = top.saturating_sub(padding);
+    let left = left.saturating_sub(padding);
+    *region = SpatialRegion {
+        top, left, width: (right + padding).min(width) - left,
+        height: (bottom + padding).min(height) - top, half, edge,
+    };
+    true
+}
+
+type ReadFilterMask = unsafe extern "C" fn(*const isize, usize, &mut *const f32) -> bool;
+
+/// Copy, blur and composite the region onto the original drawing.
+/// # Safety
+/// Region was obtained for this canvas, canvas rows are width RGBA pixels
+/// each, and writable scratch contains region.width * region.height disjoint
+/// RGBA pixels. A successful callback provides readable mask weights, live
+/// until the next call. Options comes from the same validated adjustment.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_apply_spatial_filter_v1(
+    canvas: *mut [f32; 4], width: usize, scratch: *mut [f32; 4],
+    region: &SpatialRegion, options: &SpatialOptions, read_mask: Option<ReadFilterMask>,
+) -> bool {
+    let SpatialRegion { top, left, width: crop_width, height, half, edge } = *region;
+    let canvas = unsafe { from_raw_parts_mut(canvas.add(top * width), height * width) };
+    let scratch = unsafe { from_raw_parts_mut(scratch, crop_width * height) };
+    for (original, row) in canvas.chunks_exact(width).zip(scratch.chunks_exact_mut(crop_width)) {
+        row.copy_from_slice(&original[left..left + crop_width]);
+    }
+    blur(scratch.as_flattened_mut(), height, crop_width, 4, half, edge);
+    let Some(read_mask) = read_mask else {
+        composite_spatial_rows(canvas, width, left, crop_width, scratch, None, options);
+        return true;
+    };
+    let strip = 32;
+    let mut ids = Vec::with_capacity(crop_width * strip.min(height));
+    for (tile, (target, blurred)) in canvas.chunks_mut(width * strip)
+        .zip(scratch.chunks(crop_width * strip)).enumerate()
+    {
+        ids.clear();
+        let start = top + tile * strip;
+        for y in start..start + target.len() / width {
+            let first = (y * width + left) as isize;
+            ids.extend(first..first + crop_width as isize);
+        }
+        let mut coverage = std::ptr::null();
+        if !unsafe { read_mask(ids.as_ptr(), ids.len(), &mut coverage) } {
+            return false;
+        }
+        let weights = unsafe { from_raw_parts(coverage, ids.len()) };
+        composite_spatial_rows(target, width, left, crop_width, blurred, Some(weights), options);
+    }
+    true
 }
 
 fn include_row<T: PartialOrd + Default + Copy>(
