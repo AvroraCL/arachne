@@ -230,6 +230,48 @@ def sparse_flood_kernel():
 
 
 @lru_cache(maxsize=1)
+def bucket_coverage_kernel():
+    from ctypes import POINTER, c_bool, c_float, c_size_t, c_void_p
+    import numpy as np
+
+    library = native_paint_library()
+    resolve = getattr(library,'arachne_bucket_region_v1',None)
+    write = getattr(library,'arachne_write_bucket_region_v1',None)
+    if resolve is None or write is None:
+        return None
+    tile_type = c_size_t*5
+    resolve.argtypes = [c_void_p,c_void_p,c_size_t,c_size_t,c_size_t,c_size_t,c_void_p]
+    resolve.restype = c_size_t
+    write.argtypes = [c_void_p,c_void_p,POINTER(tile_type),c_float,c_bool,c_void_p,c_void_p,c_size_t]
+    write.restype = None
+
+    def fill(matching,selection,weighted,width,top,left,row,column,opacity,contiguous):
+        height,tile_width = matching.shape
+        if matching.dtype!=np.bool_ or not matching.flags.carray:
+            return None
+        if selection is not None:
+            if selection.shape!=matching.shape or selection.dtype!=(np.uint8 if weighted else np.bool_):
+                return None
+            selection = np.require(selection,requirements=('C','A'))
+        if not (0<=row<height and 0<=column<tile_width and 0<=left<=width-tile_width and
+                top>=0 and (top+height)*width<=np.iinfo(np.int32).max):
+            raise ValueError('油漆桶选区或起点超出像素层')
+        mask = selection.ctypes.data if selection is not None else None
+        reached = np.zeros_like(matching) if contiguous else None
+        count = resolve(matching.ctypes.data,mask,tile_width,height,row,column,
+                        reached.ctypes.data if reached is not None else None)
+        ids = np.empty(count,dtype=np.int32)
+        weights = np.empty(count,dtype=np.float32)
+        if count:
+            region = reached if reached is not None else matching
+            write(region.ctypes.data,mask,tile_type(tile_width,height,width,top,left),opacity,weighted,
+                  ids.ctypes.data,weights.ctypes.data,count)
+        return ids,weights
+
+    return fill
+
+
+@lru_cache(maxsize=1)
 def color_selection_kernel():
     from ctypes import POINTER, c_size_t, c_ssize_t, c_uint8
     import numpy as np
@@ -2783,7 +2825,7 @@ def require_native_paint():
     from sys import platform
     kernels = (
         inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
-        sparse_flood_kernel,
+        sparse_flood_kernel, bucket_coverage_kernel,
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,

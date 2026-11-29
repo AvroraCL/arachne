@@ -2,6 +2,7 @@
 
 use crate::color_pixels::{srgb_byte, BUCKETS};
 use crate::transfer::select_transfer;
+use std::mem::MaybeUninit;
 use std::ops::Range;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -13,10 +14,11 @@ fn visit_row(
     span: Range<usize>,
     value: u8,
     pending: &mut Vec<(usize, Range<usize>)>,
-) {
+) -> usize {
     let offset = row * width;
     let reached = &mut reached[offset..offset + width];
     let mut column = span.start;
+    let mut count = 0;
     while column < span.end {
         if reached[column] != 0 || !matches(row, column) {
             column += 1;
@@ -34,9 +36,11 @@ fn visit_row(
             right += 1;
         }
         reached[left..right].fill(value);
+        count += right - left;
         pending.push((row, left..right));
         column = right;
     }
+    count
 }
 
 fn connected_area(
@@ -45,20 +49,21 @@ fn connected_area(
     [row, column]: [usize; 2],
     value: u8,
     reached: &mut [u8],
-) {
+) -> usize {
     let mut pending = Vec::new();
-    visit_row(&matches, reached, width, row, column..column + 1, value, &mut pending);
+    let mut count = visit_row(&matches, reached, width, row, column..column + 1, value, &mut pending);
 
     // Only overlapping columns connect adjacent rows. Diagonal contact does
     // not extend a contiguous selection.
     while let Some((row, span)) = pending.pop() {
         if row > 0 {
-            visit_row(&matches, reached, width, row - 1, span.clone(), value, &mut pending);
+            count += visit_row(&matches, reached, width, row - 1, span.clone(), value, &mut pending);
         }
         if row + 1 < height {
-            visit_row(&matches, reached, width, row + 1, span, value, &mut pending);
+            count += visit_row(&matches, reached, width, row + 1, span, value, &mut pending);
         }
     }
+    count
 }
 
 /// # Safety
@@ -204,5 +209,82 @@ pub unsafe extern "C" fn arachne_sparse_flood_matches_v1(
         let transfer = select_transfer::<true>(kind);
         sparse_flood_matches(ids, alpha, premult, width, *bounds, seed, tolerance,
             |rgb| transfer(rgb, *params, gray).map(byte), output);
+    }
+}
+
+/// Resolve the intersection of color matches and the selection mask.
+/// A reached buffer requests a contiguous fill and retains its result
+/// for the write pass. A null buffer counts every matching texel.
+///
+/// # Safety
+/// The input buffers have width * height bytes. Selection may be null.
+/// When provided, reached is disjoint and initialized to zero. The seed
+/// is relative to the tile and inside its bounds.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_bucket_region_v1(
+    matching: *const u8, selection: *const u8, width: usize, height: usize,
+    row: usize, column: usize, reached: *mut u8,
+) -> usize {
+    let size = width * height;
+    let (matching, selection) = unsafe {
+        (from_raw_parts(matching, size), (!selection.is_null()).then(|| from_raw_parts(selection, size)))
+    };
+    if reached.is_null() {
+        return match selection {
+            Some(mask) => matching.iter().zip(mask).filter(|(&v, &s)| v != 0 && s != 0).count(),
+            None => matching.iter().filter(|&&v| v != 0).count(),
+        };
+    }
+    let reached = unsafe { from_raw_parts_mut(reached, size) };
+    let matches = |y, x| {
+        let index = y * width + x;
+        matching[index] != 0 && selection.is_none_or(|mask| mask[index] != 0)
+    };
+    if !matches(row, column) {
+        return 0;
+    }
+    let full = match selection {
+        Some(mask) => matching.iter().zip(mask).all(|(&v, &s)| v != 0 && s != 0),
+        None => matching.iter().all(|&v| v != 0),
+    };
+    if full {
+        reached.fill(1);
+        return size;
+    }
+    connected_area(matches, [width, height], [row, column], 1, reached)
+}
+
+/// Emit scan-ordered atlas IDs and brush weights for the resolved fill.
+///
+/// # Safety
+/// Tile contains [width, height, atlas_width, top, left], and its IDs
+/// fit in i32. Region and the optional selection have width * height
+/// bytes. Both disjoint outputs have count slots, as determined by
+/// arachne_bucket_region_v1 with the same input and selection.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_write_bucket_region_v1(
+    region: *const u8, selection: *const u8, tile: &[usize; 5], opacity: f32, weighted: bool,
+    ids: *mut MaybeUninit<i32>, weights: *mut MaybeUninit<f32>, count: usize,
+) {
+    let [width, height, atlas_width, top, left] = *tile;
+    let size = width * height;
+    let (region, selection, ids, weights) = unsafe {
+        (from_raw_parts(region, size), (!selection.is_null()).then(|| from_raw_parts(selection, size)),
+         from_raw_parts_mut(ids, count), from_raw_parts_mut(weights, count))
+    };
+    let coverage: [f32; 256] = std::array::from_fn(|value| {
+        if weighted { (f64::from(opacity) * (value as f64 / 255.0)) as f32 } else { opacity }
+    });
+    let mut next = 0;
+    for (row, span) in region.chunks_exact(width).enumerate() {
+        let first = (row + top) * atlas_width + left;
+        for (col, &marked) in span.iter().enumerate() {
+            let amount = selection.map_or(255, |mask| mask[row * width + col]);
+            if marked != 0 && amount != 0 {
+                ids[next].write((first + col) as i32);
+                weights[next].write(coverage[amount as usize]);
+                next += 1;
+            }
+        }
     }
 }

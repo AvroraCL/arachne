@@ -1636,10 +1636,10 @@ from unittest.mock import patch
 import numpy as np
 from image_color_spaces import PROFILE_FILES
 from image_documents import ImageSurface
-from image_raster_tools import flood_layer, flood_matches
-from paint_kernel import sparse_flood_kernel, srgb_quantization
+from image_raster_tools import flood_layer, flood_matches, flood_samples
+from paint_kernel import bucket_coverage_kernel, sparse_flood_kernel, srgb_quantization
 
-if sparse_flood_kernel() is None:
+if sparse_flood_kernel() is None or bucket_coverage_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 rng=np.random.default_rng(53077)
@@ -1676,7 +1676,8 @@ paint={'color':(alpha,premult)}
 for contiguous in (False,True):
     stroke=dict(opacity=.37,coverage='soft',flood=dict(point=[(10+.5)/size,1-(20+.5)/size],
         tolerance=255,contiguous=contiguous))
-    with patch('image_raster_tools.sparse_flood_kernel',return_value=None):
+    with (patch('image_raster_tools.sparse_flood_kernel',return_value=None),
+          patch('image_raster_tools.bucket_coverage_kernel',return_value=None)):
         old=flood_layer(surface,affected,paint,stroke,None,'display-p3')
     result=flood_layer(surface,affected,paint,stroke,None,'display-p3')
     for actual,expected in zip(result,old):
@@ -1684,6 +1685,22 @@ for contiguous in (False,True):
     ids,weights=result
     assert len(ids)==68*(32 if contiguous else 68)
     assert np.all(weights==np.float32(np.float32(.37)*(137/255)))
+
+matching=np.ones((9,17),dtype=bool)
+hard=np.eye(9,17,dtype=bool)
+soft=np.arange(9*19,dtype=np.uint8).reshape(9,19)[::-1,2:]
+for mask,weighted in ((None,False),(hard,False),(soft,True)):
+    for contiguous in (False,True):
+        for y,x in ((0,0),(8,16)):
+            args=(mask,weighted,81,13,22,y,x,.479,contiguous)
+            with patch('image_raster_tools.bucket_coverage_kernel',return_value=None):
+                expected=flood_samples(matching.copy(),*args)
+            with patch('image_raster_tools.np.flatnonzero',side_effect=AssertionError('used Python pixel list')):
+                ids,weights=flood_samples(matching.copy(),*args)
+            for actual,reference in zip((ids,weights),expected):
+                assert actual.tobytes()==reference.tobytes()
+            if mask is hard and contiguous:
+                assert len(ids)==(1 if (y,x)==(0,0) else 0)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare bucket matches');

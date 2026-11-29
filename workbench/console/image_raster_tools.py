@@ -1,7 +1,7 @@
 """Raster operations that sample the active pixel layer at the time of the edit."""
 import numpy as np
 from image_color_spaces import encode
-from paint_kernel import (clone_sampling_kernel, clone_writeback_kernel, connected_area_kernel,
+from paint_kernel import (bucket_coverage_kernel, clone_sampling_kernel, clone_writeback_kernel, connected_area_kernel,
                           heal_tone_kernel, sparse_flood_kernel, spot_repair_kernel)
 
 
@@ -68,6 +68,23 @@ def flood_matches(affected,alpha,premult,width,bounds,seed,tolerance,space):
     return matching
 
 
+def flood_samples(matching,selection,weighted,width,top,left,row,column,opacity,contiguous):
+    if (native := bucket_coverage_kernel()) is not None:
+        result = native(matching,selection,weighted,width,top,left,row,column,opacity,contiguous)
+        if result is not None:
+            return result
+    if selection is not None:
+        matching &= selection > 0
+    if contiguous:
+        matching = connected_area(matching,row,column)
+    rows,columns = np.divmod(np.flatnonzero(matching),matching.shape[1])
+    ids = ((rows+top)*width+columns+left).astype(np.int32)
+    weights = np.full(len(ids),opacity,dtype=np.float32)
+    if weighted:
+        weights *= selection[rows,columns]/255
+    return ids,weights
+
+
 def flood_layer(surface, affected, paint, stroke, color, space):
     flood = stroke['flood']
     height, width = surface.uv_shape
@@ -81,25 +98,16 @@ def flood_layer(surface, affected, paint, stroke, color, space):
         return affected, paint
     tolerance = flood['tolerance']
     alpha, premult = paint.get('color', (None, None))
-    width_tile = col1-col0
     matching = flood_matches(affected,alpha,premult,width,(row0,row1,col0,col1),seed,tolerance,space)
-    soft = None
+    selection,weighted = None,False
     if stroke.get('feather'):
-        soft = surface._feathered_selection(rect, stroke)
+        selection,weighted = surface._feathered_selection(rect,stroke),True
     elif 'coverage' in stroke:
-        soft = surface._selection_bytes(rect, stroke)
-    if soft is not None:
-        matching &= soft > 0
+        selection,weighted = surface._selection_bytes(rect,stroke),True
     elif 'polygon' in stroke or 'regions' in stroke:
-        matching &= surface._selection_tile(rect, stroke)
-    if flood['contiguous']:
-        matching = connected_area(matching, row-row0, column-col0)
-    flat = np.flatnonzero(matching)
-    rows, columns = np.divmod(flat, width_tile)
-    ids = ((rows+row0)*width+columns+col0).astype(np.int32)
-    weights = np.full(len(ids), stroke['opacity'], dtype=np.float32)
-    if soft is not None:
-        weights *= soft[rows, columns]/255
+        selection = surface._selection_tile(rect,stroke)
+    ids,weights = flood_samples(matching,selection,weighted,width,row0,col0,row-row0,column-col0,
+                                stroke['opacity'],flood['contiguous'])
     return surface._paint_strokes([(stroke, ids, weights)], {'color':True}, color, affected, paint)
 
 
