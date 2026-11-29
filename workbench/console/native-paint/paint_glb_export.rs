@@ -12,6 +12,7 @@ use crate::registered_glb::RegisteredGlb;
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::{json, value::to_raw_value};
+use crate::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -87,7 +88,7 @@ struct Mark {
 
 fn checked(file: &Path, digest: &str) -> Result<Vec<u8>> {
     let bytes = fs::read(file)?;
-    if format!("{:x}", Sha256::digest(&bytes)) != digest {
+    if digest_hex(Sha256::digest(&bytes)) != digest {
         return Err("GLB 导出的模型或贴图指纹变化".into());
     }
     Ok(bytes)

@@ -6,6 +6,7 @@ use crate::registered_glb::RegisteredGlb;
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{ser::Formatter, value::RawValue};
+use crate::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, CStr};
@@ -248,7 +249,7 @@ pub fn write_registered_topology(
     baseline: &Path, digest: &str, output: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let data = fs::read(baseline)?;
-    if format!("{:x}", Sha256::digest(&data)) != digest {
+    if digest_hex(Sha256::digest(&data)) != digest {
         return Err("登记 GLB 指纹变化".into());
     }
     let model = RegisteredGlb::parse(&data)?;

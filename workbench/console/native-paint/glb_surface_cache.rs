@@ -15,6 +15,7 @@ use crate::registration_topology::{adjacent, choose_views};
 use indexmap::IndexMap;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, value::RawValue};
+use crate::file_hash::{digest_hex, sha256_reader};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -153,9 +154,7 @@ pub(crate) fn write_json(path: &Path, value: impl Serialize) -> Result<()> {
 }
 
 pub(crate) fn digest_file(path: &Path) -> Result<String> {
-    let mut digest = Sha256::new();
-    io::copy(&mut BufReader::new(File::open(path)?), &mut digest)?;
-    Ok(format!("{:x}", digest.finalize()))
+    Ok(sha256_reader(File::open(path)?)?)
 }
 
 fn stage(label: &str) -> Result<()> {
@@ -447,7 +446,7 @@ pub fn rebuild_glb_surface(config_path: &Path) -> Result<()> {
     let config: Config = read_json(config_path)?;
     let expected = config.source.files.get(&config.source.review_source).ok_or(CHANGED)?;
     let data = fs::read(&config.model)?;
-    let actual = format!("{:x}", Sha256::digest(&data));
+    let actual = digest_hex(Sha256::digest(&data));
     let original = if config.source.review_source == config.model { actual.clone() }
                    else { digest_file(&config.source.review_source)? };
     if &original != expected || actual != config.model_sha256 { return Err(CHANGED.into()); }

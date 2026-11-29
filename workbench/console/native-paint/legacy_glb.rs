@@ -9,6 +9,7 @@ use crate::registered_glb::RegisteredGlb;
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, value::RawValue, Value};
+use crate::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -52,7 +53,7 @@ impl Source {
 
     fn read(&self, path: &Path) -> Result<Vec<u8>> {
         let data = fs::read(path)?;
-        self.check(path, format!("{:x}", Sha256::digest(&data)))?;
+        self.check(path, digest_hex(Sha256::digest(&data)))?;
         Ok(data)
     }
 
@@ -209,7 +210,7 @@ pub fn install_legacy_glb(config_path: &Path) -> Result<()> {
     } = serde_json::from_slice(&fs::read(config_path)?)?;
     let audit: Audit = serde_json::from_slice(&fs::read(input.join("migration-audit.json"))?)?;
     let raw = fs::read(input.join("model.glb"))?;
-    let raw_digest = format!("{:x}", Sha256::digest(&raw));
+    let raw_digest = digest_hex(Sha256::digest(&raw));
     if raw_digest != audit.raw_glb_sha256 {
         return Err("经过 UV 校验的 GLB 指纹变化".into());
     }
@@ -247,7 +248,7 @@ pub fn install_legacy_glb(config_path: &Path) -> Result<()> {
         )?;
         drop(raw);
         let data = fs::read(final_path)?;
-        let digest = format!("{:x}", Sha256::digest(&data));
+        let digest = digest_hex(Sha256::digest(&data));
         (data, digest)
     };
     let model = RegisteredGlb::parse(&data)?;

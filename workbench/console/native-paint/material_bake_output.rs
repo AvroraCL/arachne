@@ -3,6 +3,7 @@
 use crate::document_png::encode_filtered_scanlines;
 use png::{ColorType, Filter};
 use serde::{Deserialize, Serialize};
+use crate::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -168,7 +169,7 @@ fn png_file(
     };
     encode_filtered_scanlines(info, &mut file, filter, rows)?;
     file.flush()?;
-    Ok(format!("{:x}", file.sha256.finalize()))
+    Ok(digest_hex(file.sha256.finalize()))
 }
 
 fn write_maps(

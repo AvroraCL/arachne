@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
+use arachne_paint::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -126,10 +127,7 @@ pub(crate) fn fingerprint(source: &Source) -> io::Result<String> {
         binding_version: source.binding_version,
         files,
     };
-    Ok(format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(&record)?)
-    ))
+    Ok(digest_hex(Sha256::digest(serde_json::to_vec(&record)?)))
 }
 
 pub(crate) fn write_fingerprints(
@@ -201,7 +199,7 @@ mod tests {
             r#"["finImage","fin"],["finMapping","mapping"],["guide/😀.png","astral"],["guide/.png","private"],"#,
             r#"["history/hash/model.glb","original"],["registered/report.json","a"],["registered/report.json","z"],["reviewSource","review"]]}"#,
         );
-        let expected = format!("{:x}", Sha256::digest(canonical));
+        let expected = digest_hex(Sha256::digest(canonical));
         assert_eq!(
             fingerprint_at(&std::env::temp_dir().join("old workspace")),
             expected

@@ -5,10 +5,10 @@ use crate::document_png::{encode_scanlines, luma_byte, open_png, read_png_pixels
 use crate::icc::{png_cicp_space, profile_bytes};
 use crate::icc_pixels::convert_rgba_in_place;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use crate::file_hash::sha256_reader;
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, BufWriter, Seek};
+use std::io::{BufRead, BufReader, BufWriter, Seek};
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -150,12 +150,6 @@ struct ProfiledImage {
     sha256: String,
 }
 
-fn digest(reader: &mut impl io::Read) -> io::Result<String> {
-    let mut hash = Sha256::new();
-    io::copy(reader, &mut hash)?;
-    Ok(format!("{:x}", hash.finalize()))
-}
-
 /// Stage sRGB PNGs for the optional Blender graph consumer. Identical
 /// assets interpreted in the same source space share one staged texture.
 pub fn stage_material_profiles(config: &Path) -> Result<()> {
@@ -171,7 +165,7 @@ pub fn stage_material_profiles(config: &Path) -> Result<()> {
             index
         } else {
             let mut reader = BufReader::new(File::open(input.file)?);
-            if digest(&mut reader)? != key.0 {
+            if sha256_reader(&mut reader)? != key.0 {
                 return Err("材质图像源文件指纹变化".into());
             }
             reader.rewind()?;
@@ -187,7 +181,7 @@ pub fn stage_material_profiles(config: &Path) -> Result<()> {
                     .open(&file)?,
             );
             encode_scanlines(info, output, |stream| stream.write_all(&pixels))?;
-            let sha256 = digest(&mut BufReader::new(File::open(&file)?))?;
+            let sha256 = sha256_reader(&mut BufReader::new(File::open(&file)?))?;
             images.push(ProfiledImage { file, sha256 });
             keys.insert(key, index);
             index

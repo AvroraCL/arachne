@@ -10,10 +10,11 @@ use crate::registration_surface::{drawable_uv, normal_basis, paint_uv, transform
 use indexmap::IndexMap;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, value::{to_raw_value, RawValue}};
+use crate::file_hash::{digest_hex, sha256_reader};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{self, BufReader};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -191,7 +192,7 @@ fn summarize(model: &RegisteredGlb<'_>) -> Result<Summary> {
         }
         if usable && known.insert(binding.material) { eligible.push(binding.material); }
     }
-    Ok(Summary { uv: format!("{:x}", digest.finalize()), eligible, vertex_count, minimum, maximum })
+    Ok(Summary { uv: digest_hex(digest.finalize()), eligible, vertex_count, minimum, maximum })
 }
 
 pub(crate) struct Replay {
@@ -350,12 +351,10 @@ pub fn register_glb(config_file: &Path) -> Result<()> {
     let (base, rgb) = base_material(&metadata, selected)?;
     let output = config.out.join("model.glb");
     write_glb(&output, &serde_json::to_vec(&metadata.document)?, model.binary)?;
-    let mut hash = Sha256::new();
-    io::copy(&mut BufReader::new(File::open(output)?), &mut hash)?;
-    let sha = format!("{:x}", hash.finalize());
+    let sha = sha256_reader(File::open(output)?)?;
     write_model_topology(&model, &sha, &config.out.join("topology.json"))?;
     write_json(&config.out.join("metadata.json"), json!({
-        "source_sha256":sha, "input_sha256":format!("{:x}",Sha256::digest(&input)),
+        "source_sha256":sha, "input_sha256":digest_hex(Sha256::digest(&input)),
         "uv_before":summary.uv, "uv_after":summary.uv, "uv_unchanged":true,
         "mesh_count":model.plan.primitives.len(), "vertex_count":summary.vertex_count,
         "material":metadata.label(selected), "base":base

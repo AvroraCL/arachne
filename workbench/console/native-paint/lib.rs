@@ -144,6 +144,7 @@ mod color_pixels;
 mod composite;
 mod edge;
 mod filters;
+pub mod file_hash;
 mod document_png;
 pub use document_png::extract_mesh_mask;
 mod document_exr;

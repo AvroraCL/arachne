@@ -25,7 +25,7 @@ import {pinSurfaceInputs,validateSurfaceBindings} from './paint-surface-bindings
 import {modelFingerprint,validateModelState,prepareModelGeometry,preparePaintGeometry,surfaceWorkerFingerprint} from './project-model.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import {sha256File} from './file-fingerprint.mjs';
+import {sha256File,verifyFileBatch} from './file-fingerprint.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {isDeepStrictEqual,promisify} from 'node:util';
@@ -252,13 +252,11 @@ function checkStroke(s,isMask,image=false){
      !validInk(s))
     throw Error('表面笔触参数无效');
 }
-async function verifyRegisteredFiles(doc,{signal}={}){
-  for(const [file,expected] of Object.entries(doc.source.files))
-    if(await sha256File(file,{signal})!==expected)throw Error('模型、UV缓存或登记输入已改变：'+path.basename(file));
-}
+const registeredChecks=doc=>Object.entries(doc.source.files).map(([file,sha256])=>
+  ({file,sha256,changed:'模型、UV缓存或登记输入已改变：'+path.basename(file)}));
 async function checkRegisteredSource(doc,options){
   if(doc.source.bindingVersion!==2||(doc.source.format!=='glb'&&doc.source.material!=='f_16xl'))throw Error('请选择已登记的模型');
-  await verifyRegisteredFiles(doc,options);
+  await verifyFileBatch(registeredChecks(doc),options);
 }
 function paintTemplate(doc,paint){
   doc.workflowType=PAINT;doc.layers=[];doc.assets={};doc.fonts={};doc.guides={};
@@ -1705,9 +1703,8 @@ export async function savePaintText(doc,{revision,text,placement,layerId,documen
   return {...result,layerId:selected};
 }
 export async function verifyPaint(doc,{signal}={}){
-  await verifyRegisteredFiles(doc,{signal});
-  for(const id of Object.keys(doc.paint.assets))
-    if(await sha256File(assetPath(doc,id),{signal})!==id)throw Error('涂装素材指纹变化');
+  const assets=Object.keys(doc.paint.assets).map(id=>({file:assetPath(doc,id),sha256:id,changed:'涂装素材指纹变化'}));
+  await verifyFileBatch([...registeredChecks(doc),...assets],{signal});
   if(doc.modeling)validateModelState(doc.modeling);
   return paintBinding(doc);
 }
@@ -1877,13 +1874,9 @@ export async function verifyPaintBake(doc,report,folder,{draft=false,binding,sig
      report.materialFingerprint!==materialFingerprint(doc)||report.bindingFingerprint!==(binding??await verifyPaint(doc,{signal})))throw Error(draft?'Cycles 视口贴图与当前修订不一致':'请先生成当前修订的有效预览');
   if(report.bakeFingerprint!==undefined&&report.bakeFingerprint!==paintBakeFingerprint(doc))throw Error('贴图输入或烘焙版本已变化');
   if(!isDeepStrictEqual(report,JSON.parse(await fsp.readFile(path.join(folder,'report.json'),{encoding:'utf8',signal}))))throw Error('预览校验报告变化');
-  for(const [file,expected] of Object.entries(report.files)){
-    const mismatch=()=>Error('预览贴图尺寸或指纹变化');
-    const digest=await sha256File(path.join(folder,file),{signal,inspectHead:bytes=>{
-      if(!pngSizeIs(bytes,size,size))throw mismatch();
-    }});
-    if(digest!==expected)throw mismatch();
-  }
+  const checks=Object.entries(report.files).map(([file,sha256])=>
+    ({file:path.join(folder,file),sha256,pngSize:[size,size],changed:'预览贴图尺寸或指纹变化'}));
+  await verifyFileBatch(checks,{signal});
 }
 export {pngSizeIs};
 export const renderChannels=(report,folder)=>Object.fromEntries(channelsForReport(report).filter(k=>k!=='color').map(k=>{
@@ -1893,12 +1886,14 @@ export const renderChannels=(report,folder)=>Object.fromEntries(channelsForRepor
 export async function nativePaintMaterial(doc,report,folder,{signal}={}){
   const graph=doc.paint.materialGraph;
   if(!graph)return null;
-  const paint={},paintSha256={};
+  const paint={},paintSha256={},checks=[];
   for(const name of channelsForReport(report)){
     const file='node-paint-'+name+'.png',source=path.join(folder,file),expected=report.graphSourceFiles?.[file];
-    if(!expected||await sha256File(source,{signal})!==expected)throw Error('节点涂装输入指纹变化');
+    if(!expected)throw Error('节点涂装输入指纹变化');
+    checks.push({file:source,sha256:expected,changed:'节点涂装输入指纹变化'});
     paint[name]=source;paintSha256[name]=expected;
   }
+  await verifyFileBatch(checks,{signal});
   return {activeChannels:report.activeChannels||legacyChannels,graph,plan:compileMaterialGraph(graph,doc.paint.assets),
     fingerprint:materialFingerprint(doc),paint,paintSha256,assets:paintInput(doc).assets};
 }

@@ -5,6 +5,7 @@ use crate::registration_fingerprint::{fingerprint, Source};
 use indexmap::IndexMap;
 use serde::{de::IgnoredAny, Deserialize, Serialize};
 use serde_json::value::RawValue;
+use arachne_paint::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
@@ -350,7 +351,7 @@ pub(crate) fn write(config: &Path) -> Result<()> {
             .map(|value| -> Result<_> {
                 let fields: Fields<'_> = serde_json::from_str(value.get())?;
                 Ok(has_items(fields.get("steps"))
-                    .then(|| format!("{:x}", Sha256::digest(value.get()))))
+                    .then(|| digest_hex(Sha256::digest(value.get()))))
             })
             .transpose()?;
     let geometry = Geometry {

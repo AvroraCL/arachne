@@ -174,6 +174,7 @@ pub(crate) fn encode_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::file_hash::digest_hex;
     use sha2::{Digest, Sha256};
     use std::io::Cursor;
 
@@ -233,7 +234,7 @@ mod tests {
             }
         }
         assert_eq!(
-            format!("{:x}", hash.finalize()),
+            digest_hex(hash.finalize()),
             "5fb82881cbeb5e9eee92a4228d0b6a63a146af6dba0a0d645976ad60a1122fa5"
         );
     }

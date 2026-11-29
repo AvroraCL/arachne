@@ -2,6 +2,7 @@
 
 use serde::Deserialize;
 use serde_json::Value;
+use arachne_paint::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -96,7 +97,7 @@ fn write_member(
     if remaining != 0 {
         return Err("打包时交付文件大小变化".into());
     }
-    Ok(format!("{:x}", digest.finalize()))
+    Ok(digest_hex(digest.finalize()))
 }
 
 pub(crate) fn pack_config(file: &Path) -> Result<()> {

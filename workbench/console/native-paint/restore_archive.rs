@@ -6,6 +6,7 @@ use crate::editable_manifest::{MANIFEST, PAINT_FIELDS, PROJECT_FORMAT, REGISTRAT
 use arachne_paint::registered_uv_matches;
 use serde::Serialize;
 use serde_json::{Map, Value};
+use arachne_paint::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -146,7 +147,7 @@ impl Input {
         }
         require(remaining == 0, BAD_ZIP)?;
         if let Some((expected, digest)) = expected.zip(digest) {
-            require(format!("{:x}", digest.finalize()) == expected, FINGERPRINT)?;
+            require(digest_hex(digest.finalize()) == expected, FINGERPRINT)?;
         }
         Ok(())
     }
@@ -501,7 +502,7 @@ pub(crate) fn copy_assets(staging: &Path, destination: &Path) -> Result<()> {
             if count == 0 { break; }
             checksum.update(&buffer[..count]);
         }
-        require(output.limit() == ASSET_LIMIT + 1 - size && format!("{:x}", checksum.finalize()) == *id, RESTORE_ASSET_HASH)?;
+        require(output.limit() == ASSET_LIMIT + 1 - size && digest_hex(checksum.finalize()) == *id, RESTORE_ASSET_HASH)?;
     }
     Ok(())
 }
@@ -526,7 +527,7 @@ mod tests {
             encoder.write_header().unwrap().write_image_data(&[127; 24]).unwrap();
         }
         let restore = |bytes: &[u8], name: &str, purpose: Value| {
-            let id = format!("{:x}", Sha256::digest(bytes));
+            let id = digest_hex(Sha256::digest(bytes));
             let file = format!("paint-{id}.png");
             let member = format!("editable/assets/{file}");
             let mut zip = ZipWriter::new(File::create(&archive).unwrap());
@@ -590,7 +591,7 @@ mod tests {
             zip.write_all(&serde_json::to_vec(&json!({
                 "revision":manifest["revision"],"previewId":manifest["previewId"],"uv":checks,"cycles":checks,
                 "editable":{"manifestPath":MANIFEST,"geometry":manifest["geometry"],"assetCount":0},
-                "fileSha256":{(MANIFEST):expected.unwrap_or_else(|| format!("{:x}", Sha256::digest(&bytes)))}
+                "fileSha256":{(MANIFEST):expected.unwrap_or_else(|| digest_hex(Sha256::digest(&bytes)))}
             })).unwrap()).unwrap();
             zip.finish().unwrap();
         };

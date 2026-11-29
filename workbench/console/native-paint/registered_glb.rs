@@ -4,6 +4,7 @@ use crate::glb_binary::{split_glb, AccessorDirectory, Component, Rows, ACCESSOR_
 use crate::glb_scene::{PrimitiveBinding, ScenePlan};
 use serde::{de::IgnoredAny, Deserialize, Deserializer};
 use serde_json::value::RawValue;
+use crate::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
@@ -152,7 +153,7 @@ impl<'a> RegisteredGlb<'a> {
         for part in &self.plan.primitives {
             self.primitive(part)?.hash_uv(part.node, &mut digest);
         }
-        Ok(format!("{:x}", digest.finalize()))
+        Ok(digest_hex(digest.finalize()))
     }
 
     pub(crate) fn read(&self, id: usize, kind: &str, columns: usize) -> Result<Rows<'a>, &'static str> {
@@ -196,7 +197,7 @@ fn uv_signature(glb: &[u8], material: Option<&str>) -> Result<(String, bool), &'
         primitive.hash_uv(part.node, &mut digest);
         has_material |= primitive.uv.is_some() && material.is_some_and(|name| mesh.material_label(part.material) == name);
     }
-    Ok((format!("{:x}", digest.finalize()), has_material))
+    Ok((digest_hex(digest.finalize()), has_material))
 }
 
 /// Recompute the registered UV hash, optionally requiring a named material with UVs.
