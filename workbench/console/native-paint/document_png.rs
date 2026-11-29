@@ -407,11 +407,18 @@ pub(crate) fn png_asset_rgba(input: &[u8], require_still: bool) -> Result<([usiz
 }
 
 pub(crate) fn read_png_rgba(png: &mut png::Reader<impl BufRead + Seek>, mask_samples: bool) -> Result<Vec<[u8; 4]>, Box<dyn std::error::Error>> {
+    read_png_pixels(png, mask_samples, |pixel| pixel)
+}
+
+pub(crate) fn read_png_pixels<const CHANNELS: usize>(
+    png: &mut png::Reader<impl BufRead + Seek>, mask_samples: bool,
+    pixel: impl Fn([u8; 4]) -> [u8; CHANNELS],
+) -> Result<Vec<[u8; CHANNELS]>, Box<dyn std::error::Error>> {
     let [width, height] = [png.info().width, png.info().height];
     let count = width as usize * height as usize;
     let mut pixels = Vec::with_capacity(count);
     let decoded = decode_raster(png, [0, 0, width, height], [width, height], false, mask_samples,
-        &mut pixels.spare_capacity_mut()[..count], |pixel| pixel, |_| unreachable!("source texture decoded at its own size"))?;
+        &mut pixels.spare_capacity_mut()[..count], pixel, |_| unreachable!("source texture decoded at its own size"))?;
     if !decoded {
         return Err("PNG 像素格式无效".into());
     }

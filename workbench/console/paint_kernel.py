@@ -1434,6 +1434,42 @@ def document_raster_kernel():
     return load
 
 
+@lru_cache(maxsize=1)
+def material_raster_kernel():
+    from ctypes import c_char_p, c_size_t, c_uint8, c_void_p, create_string_buffer
+    from weakref import finalize
+    import numpy as np
+
+    library = native_paint_library()
+    read = getattr(library, 'arachne_read_material_raster_v1', None)
+    if read is None:
+        return None
+    release = library.arachne_free_document_png_v1
+    release.argtypes, release.restype = [c_void_p, c_size_t], None
+    size = c_size_t * 2
+    read.argtypes = [c_char_p, c_size_t, c_uint8, c_size_t, c_char_p, c_size_t, size, c_void_p, c_size_t]
+    read.restype = c_void_p
+
+    def load(file, mode, max_edge=None, profile=None):
+        channels = {'L':1, 'RGB':3, 'RGBA':4}[mode]
+        path = os.fsdecode(file).encode('utf-8')
+        space = (profile or '').encode('utf-8')
+        extent, error = size(), create_string_buffer(512)
+        address = read(path, len(path), channels, max_edge or 0, space, len(space), extent, error, len(error))
+        if not address:
+            raise ValueError('无法读取材质 PNG：' + error.value.decode('utf-8'))
+        width, height = extent
+        length = width * height * channels
+        storage = (c_uint8 * length).from_address(address)
+        # NumPy's memoryview retains the ctypes owner through derived views.
+        finalize(storage, release, address, length)
+        pixels = np.ctypeslib.as_array(storage).reshape((height, width) if channels==1 else (height, width, channels))
+        pixels.setflags(write=False)
+        return pixels
+
+    return load
+
+
 def material_texture_axes(u,v):
     import numpy as np
 
@@ -4306,7 +4342,7 @@ def require_native_paint():
         path_selection_kernel, document_png_kernels, profiled_copy_kernel, icc_rgba_kernel,
         clone_sampling_kernel, clone_staging_kernel, repair_staging_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
-        material_texture_kernel,
+        material_texture_kernel, material_raster_kernel,
         material_graph_texture_kernel,
         material_document_sampler, material_noise_kernel, surface_mask_noise_kernel,
         material_mask_strokes_kernel, material_mask_tile_kernels, material_mask_blend_kernel,

@@ -1,6 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+import gc
 import sys
 
 import numpy as np
@@ -36,6 +37,21 @@ with TemporaryDirectory(prefix='arachne-preview-cache-') as temp:
         source.thumbnail((2, 2), Image.Resampling.BILINEAR)
         np.testing.assert_array_equal(reduced, np.asarray(source))
     assert cache.used_bytes <= cache.budget
+    retained = reduced[:, :, :3]
+    del reduced, cache
+    gc.collect()
+    np.testing.assert_array_equal(retained, np.asarray(source)[:, :, :3])
+
+    raster = np.random.default_rng(507).integers(0, 256, (131, 97, 4), dtype=np.uint8)
+    raster[::13, ::7, 3] = 0
+    Image.fromarray(raster).save(first)
+    cache = PreviewImages()
+    for mode in ('L', 'RGB', 'RGBA'):
+        for side in (None, 73, 22):
+            expected = Image.fromarray(raster).convert(mode)
+            if side is not None:
+                expected.thumbnail((side, side), Image.Resampling.BILINEAR)
+            np.testing.assert_array_equal(cache.load(first, mode, max_edge=side), np.asarray(expected))
 
 xyz = np.random.default_rng(123).random((65536, 3), dtype=np.float32)
 allowed = np.ones(len(xyz), dtype=bool)

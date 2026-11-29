@@ -271,6 +271,54 @@ pub(crate) fn bilinear_gray(
     output
 }
 
+/// Reduce a material preview with the same aspect and straight-alpha
+/// conventions used when opening that artwork in the workbench.
+pub(crate) fn bilinear_thumbnail<const N: usize>(
+    mut pixels: Vec<Pixel<N>>, shape: [usize; 2], target: [usize; 2],
+) -> Vec<Pixel<N>> {
+    if shape == target {
+        return pixels;
+    }
+    if N == 4 {
+        for pixel in &mut pixels {
+            *pixel = premultiply(*pixel);
+        }
+    }
+    let [width, height] = shape;
+    // A large reduction first averages source blocks, including partial
+    // blocks at the right and bottom. The final filter uses the original
+    // bounds divided by the block dimensions, including fractional edges.
+    let fx = (width / target[0] / 2).max(1);
+    let fy = (height / target[1] / 2).max(1);
+    let reduced = [width.div_ceil(fx), height.div_ceil(fy)];
+    if shape != reduced {
+        let mut blocks = Vec::with_capacity(reduced[0] * reduced[1]);
+        for y in (0..height).step_by(fy) {
+            let end_y = (y + fy).min(height);
+            for x in (0..width).step_by(fx) {
+                let end_x = (x + fx).min(width);
+                let count = ((end_y - y) * (end_x - x)) as u32;
+                let mut sums = [count / 2; N];
+                for row in pixels.chunks_exact(width).take(end_y).skip(y) {
+                    for pixel in &row[x..end_x] {
+                        for i in 0..N {
+                            sums[i] += u32::from(pixel[i]);
+                        }
+                    }
+                }
+                let reciprocal = (16_777_216.0_f32 / count as f32) as u32;
+                blocks.push(sums.map(|sum| ((u64::from(sum) * u64::from(reciprocal)) >> 24) as u8));
+            }
+        }
+        pixels = blocks;
+    }
+    let mut output = vec![[0; N]; target[0] * target[1]];
+    resize(|y, row| row.copy_from_slice(&pixels[y * reduced[0]..(y + 1) * reduced[0]]),
+        reduced, target, [0., 0., width as f32 / fx as f32, height as f32 / fy as f32],
+        Kernel::Bilinear, |index, pixel| output[index] = unpremultiply(pixel));
+    output
+}
+
 unsafe fn resize_document<const N: usize>(
     input: *const u8, pitch: isize, shape: [usize; 2], target: [usize; 2], region: [f32; 4], output: *mut u8,
 ) {

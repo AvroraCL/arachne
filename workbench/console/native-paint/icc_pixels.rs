@@ -174,6 +174,19 @@ fn with_transform(source: &[u8], target: &[u8], apply: impl FnOnce(&RgbaTransfor
     })
 }
 
+pub(crate) fn convert_rgba_in_place(
+    pixels: &mut [Rgba], source: &[u8], target: &[u8],
+) -> Result<(), &'static str> {
+    if source == target || with_transform(source, target, |transform| {
+        let mut scratch = GrayScratch::new(transform, pixels.len(), true);
+        transform.convert_in_place(pixels, &mut scratch);
+    }) {
+        Ok(())
+    } else {
+        Err(crate::icc::INVALID_ICC)
+    }
+}
+
 /// Convert packed straight colors, preserving every alpha byte.
 /// # Safety
 /// Pixels addresses height readable rows of width RGBA pixels with the given

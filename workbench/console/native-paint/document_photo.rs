@@ -179,30 +179,11 @@ impl Photo {
     }
 
     fn named_png_space(&self) -> Result<Option<&'static str>> {
-        let Some([primaries, transfer, matrix, range]) = self.cicp else {
+        let Some(codes) = self.cicp else {
             return Ok(None);
         };
-        let name = match (primaries, transfer, matrix, range) {
-            (1, 13, 0, 1) => "srgb",
-            (12, 13, 0, 1) => "display-p3",
-            (1, 8, 0, 1) => "linear-srgb",
-            (12, 8, 0, 1) => "linear-p3",
-            (9, 8, 0, 1) => "linear-rec2020",
-            (1, 1, 0, 1) => "rec709",
-            (9, 14 | 15, 0, 1) => "rec2020",
-            _ if self.srgb || self.tags.icc.as_ref().is_some_and(|icc| !icc.is_empty()) => {
-                return Ok(None)
-            }
-            _ => {
-                return Err(match transfer {
-                    16 => "此 PNG 使用 HDR PQ，请先转为 SDR，或用数据模式读取原始通道",
-                    18 => "此 PNG 使用 HDR HLG，请先转为 SDR，或用数据模式读取原始通道",
-                    _ => "PNG cICP 颜色编码暂不支持，请指定对应的源配置或转为全范围 RGB",
-                }
-                .into())
-            }
-        };
-        Ok(Some(name))
+        Ok(crate::icc::png_cicp_space(codes,
+            self.srgb || self.tags.icc.as_ref().is_some_and(|icc| !icc.is_empty()))?)
     }
 
     fn input_format(&self) -> PixelFormat {

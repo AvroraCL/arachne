@@ -43,6 +43,29 @@ pub(crate) fn profile_bytes(space: &str) -> Result<&'static [u8], &'static str> 
         .ok_or("图片颜色空间无效")
 }
 
+/// Select a supported full-range RGB PNG cICP declaration. An unsupported
+/// declaration may have an ICC or sRGB chunk as its compatibility profile.
+pub(crate) fn png_cicp_space(
+    [primaries, transfer, matrix, range]: [u8; 4], tagged: bool,
+) -> Result<Option<&'static str>, &'static str> {
+    let name = match (primaries, transfer, matrix, range) {
+        (1, 13, 0, 1) => "srgb",
+        (12, 13, 0, 1) => "display-p3",
+        (1, 8, 0, 1) => "linear-srgb",
+        (12, 8, 0, 1) => "linear-p3",
+        (9, 8, 0, 1) => "linear-rec2020",
+        (1, 1, 0, 1) => "rec709",
+        (9, 14 | 15, 0, 1) => "rec2020",
+        _ if tagged => return Ok(None),
+        _ => return Err(match transfer {
+            16 => "此 PNG 使用 HDR PQ，请先转为 SDR，或用数据模式读取原始通道",
+            18 => "此 PNG 使用 HDR HLG，请先转为 SDR，或用数据模式读取原始通道",
+            _ => "PNG cICP 颜色编码暂不支持，请指定对应的源配置或转为全范围 RGB",
+        }),
+    };
+    Ok(Some(name))
+}
+
 pub(crate) fn profile(bytes: &[u8]) -> Result<Profile, &'static str> {
     // The C API returns this header field as a Rust enum. Reject unsupported
     // signatures before calling color_space() on an uploaded profile.

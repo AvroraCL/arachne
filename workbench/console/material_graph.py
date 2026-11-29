@@ -6,11 +6,10 @@ import mmap
 import os
 import tempfile
 import numpy as np
-from PIL import Image
-from image_color_spaces import convert_pixels, decode, gray16_to_working_bytes, profile_bytes, png_source_space
+from image_color_spaces import decode
 from material_noise import uv_noise
 from paint_kernel import material_color_mix_kernel, material_combine_rgb_kernel, material_math_kernel, material_ramp_kernel, material_wave_kernel
-from paint_kernel import material_surface_kernel, material_texel_uvs_kernel, material_uv_mapping_kernel
+from paint_kernel import material_raster_kernel, material_surface_kernel, material_texel_uvs_kernel, material_uv_mapping_kernel
 
 
 def rgb(text):
@@ -43,27 +42,10 @@ def uv_wave(uv, scale, phase, pattern, profile):
 
 
 def decode_image(file, mode, max_edge=None, profile=None):
-    with Image.open(file) as image:
-        source = None
-        if profile == 'auto':
-            named = png_source_space(image)
-            source = profile_bytes(named) if named else image.info.get('icc_profile')
-            if not source and image.info.get('gamma') == 1 and 'srgb' not in image.info:
-                source = profile_bytes('linear-srgb')
-        elif profile:
-            source = profile_bytes(profile)
-        image = gray16_to_working_bytes(image).convert(mode)
-        if source:
-            target = profile_bytes('srgb')
-            if source!=target:
-                pixels = convert_pixels(np.asarray(image),source,target)
-                if not max_edge:
-                    pixels.setflags(write=False)
-                    return pixels
-                image = Image.fromarray(pixels)
-        if max_edge:
-            image.thumbnail((max_edge, max_edge), Image.Resampling.BILINEAR)
-        return np.asarray(image)
+    load = material_raster_kernel()
+    if load is None:
+        raise RuntimeError('缺少材质 PNG 原生内核，请重新构建原生组件或更新桌面版')
+    return load(file, mode, max_edge, profile)
 
 
 class PreviewImages:
@@ -295,32 +277,3 @@ class MaterialGraph:
                 return np.clip(np.nan_to_num(surface),0,1)
             values[node['id']] = out
         raise ValueError('节点材质缺少输出')
-
-
-def prepare_blender_images(request):
-    """Stage profile-converted PNGs only for the optional Blender graph consumer."""
-    import hashlib
-    import json
-    from pathlib import Path
-
-    prepared, nodes = {}, {}
-    for entry in json.loads(request.read_text(encoding='utf8')):
-        key = (entry['asset'],entry['space'])
-        if key not in prepared:
-            with open(entry['file'],'rb') as source:
-                if hashlib.file_digest(source,'sha256').hexdigest() != entry['asset']:
-                    raise ValueError('材质图像源文件指纹变化')
-                source.seek(0)
-                pixels = decode_image(source,'RGBA',profile=entry['space'])
-            file = request.parent / ('profiled-'+str(len(prepared))+'.png')
-            Image.fromarray(pixels).save(file)
-            with file.open('rb') as source:
-                prepared[key] = {'file':str(file),'sha256':hashlib.file_digest(source,'sha256').hexdigest()}
-        nodes[entry['id']] = prepared[key]
-    (request.parent/'profiled-images.json').write_text(json.dumps(nodes),encoding='utf8')
-
-
-if __name__ == '__main__':
-    import sys
-    from pathlib import Path
-    prepare_blender_images(Path(sys.argv[1]))

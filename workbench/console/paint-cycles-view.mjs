@@ -16,6 +16,7 @@ import {cyclesResource} from './cycles-resource.mjs';
 import {minCyclesViewportDimension,cyclesViewportLimits as profiles} from './public/cycles-limits.mjs';
 import {matchesCyclesLightPaths} from './public/cycles-light-paths.mjs';
 import {matchesRenderOptics} from './public/render-optics.mjs';
+import {paintToolsExecutable} from './paint-tools.mjs';
 
 const activeRequests=new Map(),queue=createGeometryQueue(),cache=new Map();
 const limit=4,cacheLimit=3;
@@ -87,7 +88,7 @@ async function stageDocument(doc,quality,signal,listBakes){
       await fs.writeFile(input,JSON.stringify(profiled.map(n=>({
         id:n.id,asset:n.params.asset,file:nodeMaterial.assets[n.params.asset],space:n.params.colorSpace
       }))));
-      await run(process.env.ARACHNE_PYTHON||'python',['-X','utf8',path.join(ROOT,'material_graph.py'),input],signal);
+      await run(paintToolsExecutable(),['material-profiles',input],signal);
       nodeMaterial={...nodeMaterial,profiledImages:JSON.parse(await fs.readFile(path.join(owned,'profiled-images.json'),'utf8'))};
     }
     ensureRunning(signal);

@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {compileMaterialGraph,defaultMaterialGraph,makeNode} from '../public/material-graph.mjs';
 import {channelBlendChoices} from '../public/paint-channels.mjs';
 import {pythonExecutable} from '../python-runtime.mjs';
+import {paintToolsPath} from '../paint-tools.mjs';
 
 test('native PBR channel blending preserves material precision, weights and tangent normals',t=>{
   const choices=channel=>channelBlendChoices(channel).map(([mode])=>mode);
@@ -208,12 +209,12 @@ test('one tagged texture supplies corrected color, raw channel data and unchange
     g.links.push({from:{node:source,port},to:{node:'pbr',port:channel}});
   const plan=compileMaterialGraph(g,{[asset]:{}});
   const result=spawnSync(pythonExecutable(),['-c',`
-import json,sys,tempfile,hashlib
+import json,sys,tempfile,hashlib,os,subprocess
 from pathlib import Path
 from io import BytesIO
 import numpy as np
 from PIL import Image,ImageCms
-from material_graph import MaterialGraph,MaterialImages,PreviewImages,prepare_blender_images,decode
+from material_graph import MaterialGraph,MaterialImages,PreviewImages,decode
 from image_color_spaces import profile_bytes
 from paint_channels import CHANNELS
 plan=json.load(sys.stdin)
@@ -243,14 +244,18 @@ with tempfile.TemporaryDirectory() as temp:
     digest=hashlib.sha256(file.read_bytes()).hexdigest()
     entries=[dict(id=k,asset=digest,file=str(file),space='auto') for k in ('first','second')]
     request=folder/'request.json';request.write_text(json.dumps(entries))
-    prepare_blender_images(request)
+    env={**os.environ,'ARACHNE_PYTHON':str(folder/'missing-python')}
+    subprocess.run([sys.argv[1],'material-profiles',request],env=env,check=True)
     stages=json.loads((folder/'profiled-images.json').read_text())
     assert stages['first']==stages['second']
     output=Path(stages['first']['file'])
     assert hashlib.sha256(output.read_bytes()).hexdigest()==stages['first']['sha256']
     with Image.open(output) as im:
         np.testing.assert_allclose(np.asarray(im)[0],proof('rec2020'),atol=1)
-`],{cwd:new URL('../',import.meta.url),input:JSON.stringify(plan),encoding:'utf8'});
+    request.write_text(json.dumps([{**entries[0],'asset':'0'*64}]))
+    rejected=subprocess.run([sys.argv[1],'material-profiles',request],env=env,capture_output=True)
+    assert rejected.returncode and '指纹变化' in rejected.stderr.decode()
+`,paintToolsPath()],{cwd:new URL('../',import.meta.url),input:JSON.stringify(plan),encoding:'utf8'});
   assert.equal(result.status,0,result.stderr);
 });
 
