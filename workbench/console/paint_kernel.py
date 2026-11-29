@@ -906,60 +906,105 @@ def blend_rgb_kernel():
     return blend
 
 
+class _RegisteredBuffers:
+    def __init__(self,handle,release):
+        self.handle, self.release = handle, release
+
+    def __del__(self):
+        self.release(self.handle)
+
+
+def _registration_view(read,release,layout,request):
+    from ctypes import byref, create_string_buffer
+    import json
+    import numpy as np
+
+    request = json.dumps(request).encode('utf-8')
+    error,view = create_string_buffer(1024),layout()
+    handle = read(request,len(request),byref(view),error,len(error))
+    if handle is None:
+        raise ValueError('无法读取涂装表面：'+error.value.decode('utf-8','replace'))
+    backing = _RegisteredBuffers(handle,release)
+
+    def array(name,ctype,shape):
+        address = getattr(view,name)
+        if address is None:
+            return None
+        storage = (ctype*math.prod(shape)).from_address(address)
+        # NumPy retains the ctypes buffer through its memoryview, including
+        # slices that are kept alive after the geometry cache is evicted.
+        storage.owner = backing
+        pixels = np.ctypeslib.as_array(storage).reshape(shape)
+        pixels.flags.writeable = False
+        return pixels
+
+    return view,array
+
+
 @lru_cache(maxsize=1)
 def material_atlas_kernel():
-    from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_int32, c_int64, c_size_t, c_ubyte, c_void_p, create_string_buffer
-    import json
-    import math
+    from ctypes import (POINTER, Structure, c_bool, c_char_p, c_double, c_float,
+                        c_int32, c_int64, c_size_t, c_ubyte, c_void_p)
     import numpy as np
 
     library = native_paint_library()
-    read = getattr(library,'arachne_load_material_atlas_v1',None)
+    read = getattr(library,'arachne_load_material_atlas_v2',None)
     if read is None:
         return None
     release = library.arachne_free_material_atlas_v1
     release.argtypes,release.restype = [c_void_p],None
 
     class AtlasView(Structure):
-        _fields_ = [(name,c_void_p) for name in ('owner','positions','protected','collision','allowed','eligible','uv')]+[
+        _fields_ = [(name,c_void_p) for name in ('owner','positions','protected','collision','allowed','ids')]+[
+            ('id_count',c_size_t),('eligible',c_void_p),('uv',c_void_p),
             ('side',c_size_t),('owner_wide',c_bool),('positions_wide',c_bool)]
 
     read.argtypes,read.restype = [c_char_p,c_size_t,POINTER(AtlasView),c_void_p,c_size_t],c_void_p
 
-    class AtlasOwner:
-        def __init__(self,handle):
-            self.handle = handle
-
-        def __del__(self):
-            release(self.handle)
-
     def load(cache,bundle,material,step,surface_only=False):
-        request = json.dumps(dict(cache=os.fspath(cache),bundle=os.fspath(bundle),material=material,
-                                  step=step,surface_only=surface_only)).encode('utf-8')
-        error,view = create_string_buffer(1024),AtlasView()
-        handle = read(request,len(request),byref(view),error,len(error))
-        if handle is None:
-            raise ValueError('无法读取涂装 UV：'+error.value.decode('utf-8','replace'))
-        backing = AtlasOwner(handle)
-        def array(name,ctype,shape):
-            address = getattr(view,name)
-            if address is None:
-                return None
-            storage = (ctype*math.prod(shape)).from_address(address)
-            # NumPy views retain the ctypes storage through their memoryview
-            # and keep the native atlas alive even after the cache is evicted.
-            storage.atlas = backing
-            pixels = np.ctypeslib.as_array(storage).reshape(shape)
-            pixels.flags.writeable = False
-            return pixels
+        view,array = _registration_view(read,release,AtlasView,dict(
+            cache=os.fspath(cache),bundle=os.fspath(bundle),material=material,step=step,surface_only=surface_only))
         shape = (view.side,view.side)
         count = view.side**2
         owner = array('owner',c_int64 if view.owner_wide else c_int32,(count,))
         positions = array('positions',c_double if view.positions_wide else c_float,(count,3))
+        ids = array('ids',c_int32,(view.id_count,))
         def flags(name):
             pixels = array(name,c_ubyte,(count,))
             return pixels.view(np.bool_) if pixels is not None else None
-        return owner,positions,flags('allowed'),flags('protected'),flags('collision'),flags('eligible'),array('uv',c_float,(count,2)),shape
+        return owner,positions,ids,flags('allowed'),flags('protected'),flags('collision'),flags('eligible'),array('uv',c_float,(count,2)),shape
+
+    return load
+
+
+@lru_cache(maxsize=1)
+def material_mesh_kernel():
+    from collections import namedtuple
+    from ctypes import POINTER, Structure, c_bool, c_char_p, c_float, c_int32, c_int64, c_size_t, c_ubyte, c_void_p
+    import numpy as np
+
+    library = native_paint_library()
+    read = getattr(library,'arachne_load_material_mesh_v1',None)
+    if read is None:
+        return None
+    release = library.arachne_free_material_mesh_v1
+    release.argtypes,release.restype = [c_void_p],None
+
+    class MeshView(Structure):
+        _fields_ = [(name,c_void_p) for name in ('positions','valid','target','normals','objects','polygons','protected','bounds')]+[
+            ('triangle_count',c_size_t),('target_count',c_size_t),('objects_wide',c_bool),('polygons_wide',c_bool)]
+
+    read.argtypes,read.restype = [c_char_p,c_size_t,POINTER(MeshView),c_void_p,c_size_t],c_void_p
+    Mesh = namedtuple('Mesh','positions valid target normals objects polygons protected bounds')
+
+    def load(bundle,faces):
+        view,array = _registration_view(read,release,MeshView,dict(bundle=os.fspath(bundle),faces=os.fspath(faces)))
+        count, target = view.triangle_count, view.target_count
+        return Mesh(array('positions',c_float,(count,3,3)),array('valid',c_ubyte,(count,)).view(np.bool_),
+                    array('target',c_float,(target,3,3)),array('normals',c_float,(target,3)),
+                    array('objects',c_int64 if view.objects_wide else c_int32,(target,)),
+                    array('polygons',c_int64 if view.polygons_wide else c_int32,(target,)),
+                    array('protected',c_ubyte,(target,)).view(np.bool_),array('bounds',c_float,(2,3)))
 
     return load
 
@@ -4420,7 +4465,7 @@ def require_native_paint():
         selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
-        transfer_rgb_kernel, adjustment_layer_kernel, material_atlas_kernel, material_stack_kernel, material_layer_mix_kernel, material_finish_group_kernel,
+        transfer_rgb_kernel, adjustment_layer_kernel, material_atlas_kernel, material_mesh_kernel, material_stack_kernel, material_layer_mix_kernel, material_finish_group_kernel,
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,

@@ -3,7 +3,7 @@
 use crate::glb_surface_cache::ATLAS;
 use crate::material_raster::read_material;
 use crate::material_surface::{project_top, TopProjection};
-use crate::registration_cache::{write_error, CacheReader, MappingReport};
+use crate::registration_cache::{write_error, CacheReader, FaceIndices, MappingReport};
 use serde::Deserialize;
 use std::fs::File;
 use std::io::BufReader;
@@ -58,24 +58,6 @@ fn grazing() -> f64 {
     0.2
 }
 
-enum Owners {
-    Narrow(Vec<i32>),
-    Wide(Vec<i64>),
-}
-
-impl Owners {
-    fn iter(&self) -> impl Iterator<Item = i64> + '_ {
-        let len = match self {
-            Self::Narrow(values) => values.len(),
-            Self::Wide(values) => values.len(),
-        };
-        (0..len).map(|i| match self {
-            Self::Narrow(values) => i64::from(values[i]),
-            Self::Wide(values) => values[i],
-        })
-    }
-}
-
 enum Positions {
     Narrow(Vec<[f32; 3]>),
     Wide(Vec<[f64; 3]>),
@@ -97,11 +79,12 @@ struct FixedTop {
 
 pub struct MaterialAtlas {
     side: usize,
-    owner: Owners,
+    owner: FaceIndices,
     positions: Positions,
     protected: Vec<u8>,
     collision: Vec<u8>,
     allowed: Vec<u8>,
+    ids: Vec<i32>,
     top: Option<FixedTop>,
 }
 
@@ -124,11 +107,7 @@ impl MaterialAtlas {
         let mut map = CacheReader::open(&report.atlas_path(&cache, &material)?)?;
         let plane = [Some(ATLAS), Some(ATLAS)];
         let xyz = [Some(ATLAS), Some(ATLAS), Some(3)];
-        let owner = match map.array_format("owner")? {
-            (b'i', 4, _) => Owners::Narrow(map.array("owner", &plane, step)?),
-            (b'i', 8, _) => Owners::Wide(map.array("owner", &plane, step)?),
-            _ => return Err("原 UV 缓存的三角面索引格式无效".into()),
-        };
+        let owner = FaceIndices::read(&mut map, "owner", &plane, step)?;
         let positions = match map.array_format("xyz")? {
             (b'f', 4, _) => Positions::Narrow(map.array("xyz", &xyz, step)?),
             (b'f', 8, _) => Positions::Wide(map.array("xyz", &xyz, step)?),
@@ -136,7 +115,7 @@ impl MaterialAtlas {
         };
         let mut protected: Vec<u8> = map.array("protected", &plane, step)?;
         let mut collision: Vec<u8> = map.array("collision", &plane, step)?;
-        let allowed = owner
+        let allowed: Vec<u8> = owner
             .iter()
             .zip(protected.iter_mut().zip(&mut collision))
             .map(|(owner, (protected, collision))| {
@@ -146,6 +125,11 @@ impl MaterialAtlas {
                 u8::from(owner >= 0 && *protected == 0 && *collision == 0)
             })
             .collect();
+        let ids = allowed
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &ok)| (ok != 0).then_some(i as i32))
+            .collect();
         let mut atlas = Self {
             side: (ATLAS - step / 2).div_ceil(step),
             owner,
@@ -153,6 +137,7 @@ impl MaterialAtlas {
             protected,
             collision,
             allowed,
+            ids,
             top: None,
         };
         if !surface_only {
@@ -260,6 +245,8 @@ pub struct AtlasView {
     protected: *const u8,
     collision: *const u8,
     allowed: *const u8,
+    ids: *const i32,
+    id_count: usize,
     eligible: *const u8,
     uv: *const [f32; 2],
     side: usize,
@@ -273,7 +260,7 @@ pub struct AtlasView {
 /// Request is readable through length; view and the error buffer are writable.
 /// Returned rows remain valid only while the caller owns the atlas handle.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_load_material_atlas_v1(
+pub unsafe extern "C" fn arachne_load_material_atlas_v2(
     request: *const u8,
     length: usize,
     view: &mut AtlasView,
@@ -296,11 +283,9 @@ pub unsafe extern "C" fn arachne_load_material_atlas_v1(
             return null_mut();
         }
     };
+    let (owner, owner_wide) = atlas.owner.view();
     *view = AtlasView {
-        owner: match &atlas.owner {
-            Owners::Narrow(values) => values.as_ptr().cast(),
-            Owners::Wide(values) => values.as_ptr().cast(),
-        },
+        owner,
         positions: match &atlas.positions {
             Positions::Narrow(values) => values.as_ptr().cast(),
             Positions::Wide(values) => values.as_ptr().cast(),
@@ -308,6 +293,8 @@ pub unsafe extern "C" fn arachne_load_material_atlas_v1(
         protected: atlas.protected.as_ptr(),
         collision: atlas.collision.as_ptr(),
         allowed: atlas.allowed.as_ptr(),
+        ids: atlas.ids.as_ptr(),
+        id_count: atlas.ids.len(),
         eligible: atlas
             .top
             .as_ref()
@@ -317,7 +304,7 @@ pub unsafe extern "C" fn arachne_load_material_atlas_v1(
             .as_ref()
             .map_or(std::ptr::null(), |top| top.uv.as_ptr()),
         side: atlas.side,
-        owner_wide: matches!(atlas.owner, Owners::Wide(_)),
+        owner_wide,
         positions_wide: matches!(atlas.positions, Positions::Wide(_)),
     };
     Box::into_raw(atlas)

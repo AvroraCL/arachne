@@ -54,6 +54,7 @@ member=next(slot['file'] for slot in report['materials'] if slot['name']==source
 old=read_registration_cache(cache/'mapping'/(member+'.npz'),'owner','protected','collision','xyz',step=16,atlas=True)
 assert shape==(256,256) and eligible.any() and (eligible<=surface.allowed).all()
 np.testing.assert_array_equal(surface.allowed,(old['owner'].ravel()>=0)&~protected&~collision)
+np.testing.assert_array_equal(surface.ids,np.flatnonzero(surface.allowed))
 np.testing.assert_array_equal(surface.xyz,old['xyz'].reshape(-1,3))
 np.testing.assert_array_equal(protected,old['protected'].ravel().astype(bool))
 np.testing.assert_array_equal(collision,old['collision'].ravel().astype(bool))
@@ -62,7 +63,7 @@ reference=old['owner'].ravel()[::71]
 backing=retained
 while isinstance(backing,np.ndarray):
     backing=backing.base
-owner=weakref.ref(backing.obj.atlas)
+owner=weakref.ref(backing.obj.owner)
 assert not retained.flags.writeable
 del backing,surface,protected,collision,eligible,uv
 geometry.cache_clear()

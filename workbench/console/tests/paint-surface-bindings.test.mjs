@@ -13,7 +13,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import numpy as np
 from paint_kernel import paint_face_components_kernel,paint_face_pick_kernel
-from paint_surface import Surface,face_components
+from paint_surface import face_components
+from tests.surface_fixtures import surface_from_arrays
 
 pick=paint_face_pick_kernel()
 components=paint_face_components_kernel()
@@ -40,7 +41,7 @@ face_normals=np.tile(normal,(len(triangles3),1))
 face_normals[::13]*=-1
 vertex=triangles3[rng.integers(0,len(triangles3),512)]
 probes=vertex.mean(axis=1)+rng.uniform(-.0006,.0006,(512,1)).astype(np.float32)*normal
-surface=Surface(triangles3,np.ones(len(triangles3),bool),face_normals,np.zeros(len(triangles3),np.int32),
+surface=surface_from_arrays(triangles3,np.ones(len(triangles3),bool),face_normals,np.zeros(len(triangles3),np.int32),
                 np.empty((0,3),np.float32),np.empty(0,np.int32),np.empty(0,bool))
 with patch('paint_surface.paint_face_pick_kernel',return_value=None):
     reference=[surface.hit_face(p,normal) for p in probes]
@@ -56,7 +57,7 @@ with TemporaryDirectory() as temporary:
     np.savez(path,faces=edges,seam=seams)
     owners=np.arange(8,dtype=np.int32)
     tiles=np.repeat(triangle[None],8,axis=0)+np.arange(8,dtype=np.float32)[:,None,None]*np.array([2,0,0],np.float32)
-    region=Surface(tiles,np.ones(8,bool),np.tile([0,0,1.],(8,1)).astype(np.float32),np.zeros(8,np.int32),
+    region=surface_from_arrays(tiles,np.ones(8,bool),np.tile([0,0,1.],(8,1)).astype(np.float32),np.zeros(8,np.int32),
                    np.zeros((8,3),np.float32),owners,np.ones(8,bool),protected=owners==7,
                    polygons=np.arange(8),edges_path=path)
     for mode,expected in [('triangle',[0]),('polygon',[0]),('island',[0,1,2]),('mesh',[0,1,2,3])]:
@@ -87,7 +88,8 @@ from unittest.mock import patch
 import numpy as np
 from paint_kernel import (paint_region_kernel,spatial_coverage_kernel,spatial_stamp_bounds_kernel,
                           spatial_stamp_falloff_kernels,spatial_stamp_index_kernel)
-from paint_surface import Surface,face_components
+from paint_surface import face_components
+from tests.surface_fixtures import surface_from_arrays
 
 if any(kernel() is None for kernel in (paint_region_kernel,spatial_coverage_kernel,spatial_stamp_bounds_kernel,
                                        spatial_stamp_falloff_kernels,spatial_stamp_index_kernel)):
@@ -105,7 +107,7 @@ xyz[:,0]+=2*owners
 allowed=np.arange(count)%5!=0
 old_allowed=np.arange(count)%7!=0
 def make_surface(path,allowed,owner_type):
-    return Surface(triangles,np.ones(3,bool),n,np.array([2,2,9]),xyz,owners.astype(owner_type),
+    return surface_from_arrays(triangles,np.ones(3,bool),n,np.array([2,2,9]),xyz,owners.astype(owner_type),
                    allowed,polygons=np.array([8,8,8]),protected=np.array([False,False,True]),edges_path=path)
 first=dict(region='polygon',hit=[.1,.1,0,0,0,1],opacity=.65,value=.86,surfaceBinding='old')
 brush=dict(stamps=[[.18,.17,0,0,0,1,.35],[.24,.23,0,0,0,1,0],[.24,.23,0,0,0,1,.7],

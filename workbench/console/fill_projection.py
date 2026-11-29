@@ -29,7 +29,7 @@ def projection_geometry(surface, source, normals_needed):
                     raise ValueError('此旧表面缓存缺少法线投影所需的 UV 切线数据，请以原生 GLB 重新登记模型')
                 uv = legacy_uv(source['reviewSource'],surface.objects,surface.polygons)
                 selected = True
-        surface.fill_projection_geometry = build(surface,data['shading_normals'],data['uv_valid'],uv,selected)
+        surface.fill_projection_geometry = build(surface,data['shading_normals'],surface.triangle_valid,uv,selected)
     return surface.fill_projection_geometry
 
 

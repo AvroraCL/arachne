@@ -331,6 +331,47 @@ fn read_grid(
 
 pub(crate) struct CacheReader(ZipArchive<BufReader<File>>);
 
+pub(crate) enum FaceIndices {
+    Narrow(Vec<i32>),
+    Wide(Vec<i64>),
+}
+
+impl FaceIndices {
+    pub(crate) fn read(cache: &mut CacheReader, member: &str, shape: &[Option<usize>], step: usize) -> CacheResult<Self> {
+        Ok(match cache.array_format(member)? {
+            (b'i', 4, _) => Self::Narrow(cache.array(member, shape, step)?),
+            (b'i', 8, _) => Self::Wide(cache.array(member, shape, step)?),
+            _ => return Err(invalid(&format!("模型缓存数组 {member} 的索引格式无效")).into()),
+        })
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = i64> + '_ {
+        let len = match self {
+            Self::Narrow(values) => values.len(),
+            Self::Wide(values) => values.len(),
+        };
+        (0..len).map(|i| match self {
+            Self::Narrow(values) => i64::from(values[i]),
+            Self::Wide(values) => values[i],
+        })
+    }
+
+    pub(crate) fn view(&self) -> (*const u8, bool) {
+        match self {
+            Self::Narrow(values) => (values.as_ptr().cast(), false),
+            Self::Wide(values) => (values.as_ptr().cast(), true),
+        }
+    }
+
+    pub(crate) fn retain_valid(&mut self, valid: &[u8]) {
+        let mut flags = valid.iter();
+        match self {
+            Self::Narrow(values) => values.retain(|_| flags.next().is_some_and(|&valid| valid != 0)),
+            Self::Wide(values) => values.retain(|_| flags.next().is_some_and(|&valid| valid != 0)),
+        }
+    }
+}
+
 #[derive(serde::Deserialize)]
 pub(crate) struct MappingReport {
     pub(crate) uv_unchanged: bool,

@@ -73,6 +73,59 @@ else:
 `],{cwd:new URL('..',import.meta.url)});
 });
 
+test('registered material meshes preserve legacy triangle order and reject mismatched caches',()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import weakref
+import numpy as np
+from paint_kernel import material_mesh_kernel
+
+load=material_mesh_kernel()
+assert load is not None
+triangle=np.array([[.1,0,0],[1,.2,0],[0,1,.3]],np.float64)
+positions=np.asfortranarray(np.stack([triangle,triangle-4,triangle+2]))
+normals=np.array([[0,0,1],[0,1,0],[1,0,0]],np.float64)
+valid=np.array([True,False,True])
+objects=np.array([1,2,3],np.int64)
+polygons=np.array([7,8,9],np.int32)
+centers=positions.astype(np.float32)[valid].mean(axis=1)
+with TemporaryDirectory(prefix='arachne-material-mesh-') as folder:
+    root=Path(folder)
+    np.savez_compressed(root/'surfaces.npz',positions=positions,polygon_normals=normals,
+                        uv_valid=valid,object_ids=objects,polygon_ids=polygons)
+    faces=root/'faces.npz'
+    for dtype in (np.float32,np.float64):
+        np.savez_compressed(faces,centers=centers.astype(dtype),projection_excluded=np.array([0,255],np.uint8))
+        mesh=load(root,faces)
+        np.testing.assert_array_equal(mesh.positions,positions.astype(np.float32))
+        np.testing.assert_array_equal(mesh.target,positions[valid].astype(np.float32))
+        np.testing.assert_array_equal(mesh.normals,normals[valid].astype(np.float32))
+        np.testing.assert_array_equal(mesh.objects,objects[valid],strict=True)
+        np.testing.assert_array_equal(mesh.polygons,polygons[valid],strict=True)
+        np.testing.assert_array_equal(mesh.protected,[False,True])
+        np.testing.assert_array_equal(mesh.bounds,[positions.min(axis=(0,1)).astype(np.float32),
+                                                   positions.max(axis=(0,1)).astype(np.float32)])
+    saved=mesh.target[1]
+    backing=saved
+    while isinstance(backing,np.ndarray):
+        backing=backing.base
+    owner=weakref.ref(backing.obj.owner)
+    del backing,mesh
+    assert owner() is not None and not saved.flags.writeable
+    np.testing.assert_array_equal(saved,positions[2].astype(np.float32))
+    del saved
+    assert owner() is None
+    np.savez_compressed(faces,centers=centers[::-1],projection_excluded=np.array([False,True]))
+    try:
+        load(root,faces)
+    except ValueError as error:
+        assert '三角形不一致' in str(error)
+    else:
+        raise AssertionError('accepted faces in the wrong order')
+`],{cwd:new URL('..',import.meta.url)});
+});
+
 test('Rust orthographic visibility preserves shared edges and depth tolerance with single, double and mixed precision',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
@@ -420,7 +473,8 @@ valid=(np.arange(rows)%3)!=1
 triangles=rng.normal(size=(rows,3,3)).astype(np.float32)
 triangles[0]=0
 triangles[2,2]=triangles[2,0]+np.float32(1e-18)
-surface=SimpleNamespace(target_triangles=triangles[valid],normals=rng.normal(size=(valid.sum(),3)).astype(np.float32))
+surface=SimpleNamespace(target_triangles=triangles[valid],normals=rng.normal(size=(valid.sum(),3)).astype(np.float32),
+                        triangle_valid=valid)
 edges=surface.target_triangles[:,1:]-surface.target_triangles[:,:1]
 face=np.cross(edges[:,0],edges[:,1])
 dual=face/np.maximum(np.sum(face*face,axis=1,keepdims=True),1e-30)
@@ -443,7 +497,7 @@ for shading_type,uv_type in product((np.float32,np.float64),repeat=2):
             np.testing.assert_array_equal(actual,wanted)
             assert actual.dtype==wanted.dtype
     with TemporaryDirectory() as folder:
-        np.savez(Path(folder)/'surfaces.npz',shading_normals=shading,uv_valid=valid,uv=uv)
+        np.savez(Path(folder)/'surfaces.npz',shading_normals=shading,uv=uv)
         surface.fill_projection_geometry=None
         color=projection_geometry(surface,dict(bundle=folder),False)
         assert color[2:]==(None,None)

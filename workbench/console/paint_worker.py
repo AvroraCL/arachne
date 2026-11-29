@@ -118,11 +118,11 @@ def geometry(cache, bundle, material, binding, step, surface_only=False):
     load = material_atlas_kernel()
     if load is None:
         raise RuntimeError('读取材质 UV 图集需要新版 Rust 内核，请重新构建工作台')
-    owner,xyz,allowed,protected,conflict,valid,uv,shape = load(cache,bundle,material,step,surface_only)
-    positions, triangle_valid, normals, objects, polygons, protected_faces = registered_surface(
+    owner,xyz,ids,allowed,protected,conflict,valid,uv,shape = load(cache,bundle,material,step,surface_only)
+    mesh = registered_surface(
         str(bundle),str(cache/'mapping/faces.npz'),binding)
-    surface = Surface(positions,triangle_valid,normals,objects,xyz,owner,allowed,live=step>=8,
-        polygons=polygons,protected=protected_faces,edges_path=str(cache/'mapping/edges.npz'),uv_shape=shape)
+    surface = Surface(mesh,xyz,owner,allowed,ids,live=step>=8,
+        edges_path=str(cache/'mapping/edges.npz'),uv_shape=shape)
     return surface, protected, conflict, valid, uv, shape
 
 

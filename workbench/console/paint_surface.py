@@ -3,10 +3,9 @@ from paint_channels import RGB, DEFAULTS, channel_value
 import math
 from collections import OrderedDict
 from functools import lru_cache
-from pathlib import Path
 
 import numpy as np
-from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, byte_mask_blur_kernel, paint_face_components_kernel,
+from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, byte_mask_blur_kernel, material_mesh_kernel, paint_face_components_kernel,
                           paint_face_pick_kernel, paint_region_kernel, paint_selection_sampling_kernel,
                           paint_transform_writeback_kernel, pixel_lower_bounds_kernel, pixel_union_kernel, spatial_projector_kernel,
                           projector_visibility_kernel, read_registration_cache, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
@@ -124,19 +123,10 @@ def sample_brush_tip(pixels, x, y):
 
 @lru_cache(maxsize=2)
 def registered_surface(bundle, faces_path, binding):
-    archive = read_registration_cache(Path(bundle)/'surfaces.npz',
-                                      'positions','uv_valid','polygon_normals','object_ids','polygon_ids')
-    positions = archive.pop('positions').astype(np.float32)
-    valid = archive['uv_valid']
-    normals = archive['polygon_normals'][valid].astype(np.float32)
-    objects = archive['object_ids'][valid]
-    polygons = archive['polygon_ids'][valid]
-    faces = read_registration_cache(faces_path,'centers','projection_excluded')
-    centers = faces['centers']
-    protected = faces['projection_excluded'].astype(bool)
-    if valid.sum() != len(centers) or not np.allclose(positions[valid].mean(axis=1), centers, atol=2e-5):
-        raise ValueError('三维表面与原 UV 登记的三角形不一致')
-    return positions, valid, normals, objects, polygons, protected
+    load = material_mesh_kernel()
+    if load is None:
+        raise RuntimeError('读取材质三角面缓存需要新版 Rust 内核，请重新构建工作台')
+    return load(bundle,faces_path)
 
 
 @lru_cache(maxsize=4)
@@ -192,23 +182,21 @@ class Surface:
     paint_batch_size = 8
     paint_batch_pixels = 0
 
-    def __init__(self, positions, valid, normals, objects, xyz, owner, allowed, live=False, *,
-                 polygons=None, protected=None, edges_path=None, uv_shape=None):
-        self.positions = positions
-        self.low = positions.min(axis=(0,1))
-        self.high = positions.max(axis=(0,1))
-        self.target_triangles = positions[valid]
-        self.normals = normals
-        self.objects = objects
-        self.polygons = polygons
-        self.protected = protected
+    def __init__(self, mesh, xyz, owner, allowed, ids, live=False, *, edges_path, uv_shape):
+        self.positions = mesh.positions
+        self.triangle_valid = mesh.valid
+        self.low, self.high = mesh.bounds
+        self.target_triangles = mesh.target
+        self.normals = mesh.normals
+        self.objects = mesh.objects
+        self.polygons = mesh.polygons
+        self.protected = mesh.protected
         self.edges_path = edges_path
         self.xyz = xyz
         self.owner = owner
         self.allowed = allowed
         self.uv_shape = uv_shape
-        index_dtype = np.int32 if owner.size <= np.iinfo(np.int32).max else np.intp
-        self.ids = np.flatnonzero(allowed).astype(index_dtype, copy=False)
+        self.ids = ids
         self.live = live
         self.order = None
         self.bounds = None
