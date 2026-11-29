@@ -273,7 +273,8 @@ from pathlib import Path
 from io import BytesIO
 import numpy as np
 from PIL import Image,ImageCms
-from material_graph import MaterialGraph,MaterialImages,PreviewImages,decode
+from material_graph import MaterialGraph,MaterialImages,PreviewImages
+from image_color_spaces import decode
 from image_color_spaces import profile_bytes
 from paint_channels import CHANNELS
 plan=json.load(sys.stdin)
@@ -330,7 +331,8 @@ import json,sys
 from unittest.mock import patch
 import numpy as np
 from material_graph import MaterialGraph
-from paint_kernel import material_surface_kernel,material_texel_uvs_kernel
+from tests.material_graph_reference import ReferenceMaterialGraph
+from tests.material_kernel_reference import material_surface_kernel, material_texel_uvs_kernel
 
 uvs=material_texel_uvs_kernel()
 if uvs is None or material_surface_kernel() is None:
@@ -342,7 +344,9 @@ for width,height in ((7,13),(4,17),(1,9)):
     expected=np.column_stack(((ids%width+.5)/width,(ids//width+.5)/height))
     np.testing.assert_array_equal(uvs(ids,width,height),expected)
 
-graph=MaterialGraph(json.load(sys.stdin),{})
+plan=json.load(sys.stdin)
+graph=MaterialGraph(plan,{})
+baseline=ReferenceMaterialGraph(plan,{})
 for dtype in (np.float32,np.float64):
     for stride in (5,14):
         paint=rng.uniform(-.2,1.2,(len(ids)*2,stride*2)).astype(dtype)[::-2,::2]
@@ -350,8 +354,8 @@ for dtype in (np.float32,np.float64):
         for source in (paint,paint[:0]):
             args=source,ids[:len(source)],7,13
             actual=graph.evaluate(*args)
-            with patch('material_graph.material_surface_kernel',return_value=None):
-                reference=graph.evaluate(*args)
+            with patch('tests.material_graph_reference.material_surface_kernel',return_value=None):
+                reference=baseline.evaluate(*args)
             np.testing.assert_array_equal(actual,reference)
             np.testing.assert_array_equal(np.signbit(actual),np.signbit(reference))
             assert actual.dtype==dtype
@@ -379,8 +383,9 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 from material_graph import MaterialGraph
+from tests.material_graph_reference import ReferenceMaterialGraph
 from paint_channels import write_material_pixels
-from paint_kernel import material_uv_mapping_kernel
+from tests.material_kernel_reference import material_uv_mapping_kernel
 
 mapping=material_uv_mapping_kernel()
 if mapping is None:
@@ -393,7 +398,7 @@ grid=np.array([-2,-1,-.5,0,1/14,.5,1,2])
 with tempfile.TemporaryDirectory() as folder:
     file=Path(folder)/'repeat.png'
     Image.fromarray(rng.integers(0,256,(5,7,4),dtype=np.uint8)).save(file)
-    graph=MaterialGraph(plan,{'f'*64:file})
+    baseline=ReferenceMaterialGraph(plan,{'f'*64:file})
     for dtype in (np.float32,np.float64):
         edges=grid.astype(dtype)
         edges=np.concatenate([edges,np.nextafter(edges,-np.inf),np.nextafter(edges,np.inf)])
@@ -414,8 +419,9 @@ with tempfile.TemporaryDirectory() as folder:
                 paint=np.zeros((len(uv),14),np.float32)
                 args=paint,np.arange(len(uv)),7,5,uv
                 before,after=(np.empty(paint.shape,np.uint8) for _ in range(2))
-                with patch('material_graph.material_uv_mapping_kernel',return_value=None):
-                    write_material_pixels(graph.evaluate(*args),before,normalize=True)
+                with patch('tests.material_graph_reference.material_uv_mapping_kernel',return_value=None):
+                    write_material_pixels(baseline.evaluate(*args),before,normalize=True)
+                graph=MaterialGraph(plan,{},image_cache=type("Cache",(),{"load":lambda *args,**kw:baseline.images["texture"]})())
                 write_material_pixels(graph.evaluate(*args),after,normalize=True)
                 np.testing.assert_array_equal(after,before)
 print('native')
@@ -439,7 +445,8 @@ import itertools,json,sys
 from unittest.mock import patch
 import numpy as np
 from material_graph import MaterialGraph
-from paint_kernel import material_combine_rgb_kernel
+from tests.material_graph_reference import ReferenceMaterialGraph
+from tests.material_kernel_reference import material_combine_rgb_kernel
 
 combine=material_combine_rgb_kernel()
 if combine is None:
@@ -463,9 +470,10 @@ for r,g,b in itertools.product(map(channels,(np.float32,np.float64,np.int64)),re
 plan=json.load(sys.stdin)
 paint=rng.uniform(0,1,(290*2,28)).astype(np.float32)[::-2,::2]
 graph=MaterialGraph(plan,{})
+baseline=ReferenceMaterialGraph(plan,{})
 args=paint,np.arange(len(paint)),29,10
-with patch('material_graph.material_combine_rgb_kernel',return_value=None):
-    reference=graph.evaluate(*args)
+with patch('tests.material_graph_reference.material_combine_rgb_kernel',return_value=None):
+    reference=baseline.evaluate(*args)
 actual=graph.evaluate(*args)
 expected=paint.copy()
 expected[:,0],expected[:,1],expected[:,2]=paint[:,2],.4,paint[:,0]
@@ -484,7 +492,8 @@ import itertools
 from unittest.mock import patch
 import numpy as np
 from material_graph import MaterialGraph
-from paint_kernel import material_math_kernel
+from tests.material_graph_reference import ReferenceMaterialGraph
+from tests.material_kernel_reference import material_math_kernel
 
 math=material_math_kernel()
 if math is None:
@@ -539,8 +548,9 @@ plan={'nodes':[
 ]}
 paint=np.zeros((3,14),np.float32)
 graph=MaterialGraph(plan,{})
+baseline=ReferenceMaterialGraph(plan,{})
 args=(paint,np.arange(3),3,1)
-with patch('material_graph.material_math_kernel',return_value=None):reference=graph.evaluate(*args)
+with patch('tests.material_graph_reference.material_math_kernel',return_value=None):reference=baseline.evaluate(*args)
 np.testing.assert_array_equal(graph.evaluate(*args),reference)
 print('native')
 `],{cwd:new URL('../',import.meta.url),encoding:'utf8'});
@@ -553,7 +563,7 @@ test('Rust graph mixing preserves each input’s precision and broadcasts stride
   const run=spawnSync(pythonExecutable(),['-B','-c',`
 import itertools
 import numpy as np
-from paint_kernel import material_color_mix_kernel
+from tests.material_kernel_reference import material_color_mix_kernel
 
 mix=material_color_mix_kernel()
 if mix is None:
@@ -631,7 +641,7 @@ np.testing.assert_array_equal(out[:,:3],expected)
 test('Rust material ramps preserve two-color precision, stop boundaries and nonfinite factors',t=>{
   const run=spawnSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from paint_kernel import material_ramp_kernel
+from tests.material_kernel_reference import material_ramp_kernel
 
 ramp=material_ramp_kernel()
 if ramp is None:
@@ -672,7 +682,7 @@ test('normalized 2D noise agrees with Cycles samples and remains invariant to ti
   }
   const run=spawnSync(pythonExecutable(),['-c',`
 import numpy as np
-from material_noise import uv_noise
+from tests.material_noise_reference import uv_noise
 # Each constant was compared with a CPU Cycles Noise Fac in a pair of
 # scene-linear EXR emission renders at identical UV and shader settings.
 cases=[[.13,.79,5,2,.5,.47900468],[-.35,.72,2.5,.6,.7,.44861221],
@@ -694,8 +704,8 @@ test('Rust material noise preserves octave rounding, linked scales and periodic 
   const run=spawnSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
 import numpy as np
-from material_noise import uv_noise
-from paint_kernel import material_noise_kernel
+from tests.material_noise_reference import uv_noise
+from tests.material_kernel_reference import material_noise_kernel
 
 if material_noise_kernel() is None:
     print('unbuilt')
@@ -707,7 +717,7 @@ uv=np.concatenate([np.stack((edges,edges[::-1]),axis=1),rng.uniform(-11,11,(4097
 for scale in (1,-7.3,rng.uniform(-10000,10000,len(uv))[::-1]):
     for detail in (0,.35,2,2.6,14.875,15):
         for roughness in (0,.37,.99,1):
-            with patch('material_noise.material_noise_kernel',return_value=None):
+            with patch('tests.material_noise_reference.material_noise_kernel',return_value=None):
                 expected=uv_noise(uv,scale,detail,roughness)
             actual=uv_noise(uv,scale,detail,roughness)
             assert actual.dtype==np.float32
@@ -734,8 +744,8 @@ test('wave mode, profile, linked scale and phase match fixed Cycles samples',()=
   const run=spawnSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
 import numpy as np
-from material_graph import uv_wave
-from paint_kernel import material_wave_kernel
+from tests.material_graph_reference import uv_wave
+from tests.material_kernel_reference import material_wave_kernel
 # Expected shader inputs were independently compared via paired CPU Cycles
 # float EXRs for these twelve configurations (linear RGB error below 2e-6).
 expected=[[.3928533,.0757643,.8601367],[.6527259,.124147,.5886862],
@@ -761,7 +771,7 @@ if material_wave_kernel() is not None:
             for coords,s,p in ((uv,7.3,-.12),(uv,scale,phase),(uv,scale,0),(uv,0,phase),
                                (np.zeros((periods.size*3,2)),0,
                                 np.concatenate([periods,np.nextafter(periods,-np.inf),np.nextafter(periods,np.inf)]))):
-                with patch('material_graph.material_wave_kernel',return_value=None):
+                with patch('tests.material_graph_reference.material_wave_kernel',return_value=None):
                     reference=uv_wave(coords,s,p,pattern,profile)
                 native=uv_wave(coords,s,p,pattern,profile)
                 assert native.dtype==reference.dtype==np.float32

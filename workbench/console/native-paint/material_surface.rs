@@ -178,8 +178,8 @@ pub unsafe extern "C" fn arachne_material_map_uvs_v1(
 
 #[repr(C)]
 pub struct SurfaceInput {
-    samples: GraphSamples,
-    components: usize,
+    pub(crate) samples: GraphSamples,
+    pub(crate) components: usize,
 }
 
 fn write_surface<F>(

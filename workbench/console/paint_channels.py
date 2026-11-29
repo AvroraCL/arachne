@@ -1,7 +1,7 @@
 """Eight-channel storage: encoded tangent normal, linear scalars, sRGB colors."""
 import numpy as np
 from image_color_spaces import decode, encode
-from paint_kernel import material_graph_texture_kernel, material_pixels_kernel, material_texture_kernel
+from paint_kernel import material_pixels_kernel, material_texture_kernel
 
 CHANNELS = dict(color=slice(0,3), metallic=3, roughness=4, normal=slice(5,8),
                 height=8, emission=slice(9,12), alpha=12, ao=13)
@@ -16,10 +16,6 @@ def sample_texture(image,u,v,*,srgb,repeat=False,image_node=False,premultiply=Fa
     if (sample := material_texture_kernel()) is not None:
         mode = 2 if image_node else int(repeat)
         return sample(image,u,v,mode,SRGB_BYTES if srgb else LINEAR_BYTES,LINEAR_BYTES,premultiply=premultiply)
-
-def sample_graph_texture(image,uv,srgb):
-    if (sample := material_graph_texture_kernel()) is not None:
-        return sample(image,uv,SRGB_BYTES if srgb else LINEAR_BYTES,LINEAR_BYTES)
 
 def enabled_base(paint):
     return {name:paint['base'].get(name,DEFAULTS[name]) if paint.get('baseChannels',{}).get(name,True) else DEFAULTS[name]

@@ -96,10 +96,11 @@ pub unsafe extern "C" fn arachne_material_ramp_v1(
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct GraphSamples {
-    samples: *const u8,
+    pub(crate) samples: *const u8,
     pub(crate) row_stride: isize,
-    channel_stride: isize,
+    pub(crate) channel_stride: isize,
     pub(crate) kind: u8,
 }
 

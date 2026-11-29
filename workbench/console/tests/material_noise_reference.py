@@ -35,7 +35,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 """
 import numpy as np
-from paint_kernel import material_noise_kernel
+from tests.material_kernel_reference import material_noise_kernel
 
 
 def _rotate(word, bits):

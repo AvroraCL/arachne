@@ -14,8 +14,8 @@ const MAXIMUM: u8 = 5;
 
 macro_rules! float_math {
     ($name:ident, $ty:ty) => {
-        fn $name<const OP: u8>(a: $ty, b: $ty) -> Option<$ty> {
-            if matches!(OP, MINIMUM | MAXIMUM) && a == 0.0 && b == 0.0
+        fn $name<const OP: u8, const CHECK_ZERO: bool>(a: $ty, b: $ty) -> Option<$ty> {
+            if CHECK_ZERO && matches!(OP, MINIMUM | MAXIMUM) && a == 0.0 && b == 0.0
                 && a.is_sign_negative() != b.is_sign_negative()
             {
                 // NumPy chooses the zero sign differently in its scalar and
@@ -73,7 +73,7 @@ unsafe fn valid_divisor(b: &GraphSamples, row: usize, denominator: f64) -> bool 
     }
 }
 
-unsafe fn evaluate<const OP: u8>(a: &GraphSamples, b: &GraphSamples, result: *mut c_void, count: usize, kind: u8) -> bool {
+unsafe fn evaluate<const OP: u8, const CHECK_ZERO: bool>(a: &GraphSamples, b: &GraphSamples, result: *mut c_void, count: usize, kind: u8) -> bool {
     macro_rules! write {
         ($ty:ty, $sample:expr) => {{
             let output = unsafe { from_raw_parts_mut(result.cast::<MaybeUninit<$ty>>(), count) };
@@ -103,8 +103,8 @@ unsafe fn evaluate<const OP: u8>(a: &GraphSamples, b: &GraphSamples, result: *mu
         return write!(f64, |row| unsafe { Some(divide(a, b, row)) });
     }
     match kind {
-        0 => write!(f32, |row| unsafe { math32::<OP>(a.sample(row, 0), b.sample(row, 0)) }),
-        1 => write!(f64, |row| unsafe { math64::<OP>(a.scalar_f64(row), b.scalar_f64(row)) }),
+        0 => write!(f32, |row| unsafe { math32::<OP, CHECK_ZERO>(a.sample(row, 0), b.sample(row, 0)) }),
+        1 => write!(f64, |row| unsafe { math64::<OP, CHECK_ZERO>(a.scalar_f64(row), b.scalar_f64(row)) }),
         _ => write!(i64, |row| unsafe { Some(integer_math::<OP>(a.sample(row, 0), b.sample(row, 0))) }),
     }
 }
@@ -119,15 +119,28 @@ unsafe fn evaluate<const OP: u8>(a: &GraphSamples, b: &GraphSamples, result: *mu
 pub unsafe extern "C" fn arachne_material_math_v1(
     inputs: *const [GraphSamples; 2], count: usize, operation: u8, kind: u8, result: *mut c_void,
 ) -> bool {
-    let [a, b] = unsafe { &*inputs };
+    unsafe { run::<true>(&*inputs, count, operation, kind, result) }
+}
+
+/// The graph executor can retain the right-hand signed zero on a tie. The
+/// stored material channels quantize both signs to the same byte.
+pub(crate) unsafe fn evaluate_graph_math(
+    inputs: &[GraphSamples; 2], count: usize, operation: u8, kind: u8, output: *mut c_void,
+) {
+    unsafe { run::<false>(inputs, count, operation, kind, output) };
+}
+
+unsafe fn run<const CHECK_ZERO: bool>(
+    [a,b]: &[GraphSamples; 2], count: usize, operation: u8, kind: u8, result: *mut c_void,
+) -> bool {
     unsafe {
         match operation {
-            ADD => evaluate::<ADD>(a, b, result, count, kind),
-            SUBTRACT => evaluate::<SUBTRACT>(a, b, result, count, kind),
-            MULTIPLY => evaluate::<MULTIPLY>(a, b, result, count, kind),
-            DIVIDE => evaluate::<DIVIDE>(a, b, result, count, kind),
-            MINIMUM => evaluate::<MINIMUM>(a, b, result, count, kind),
-            MAXIMUM => evaluate::<MAXIMUM>(a, b, result, count, kind),
+            ADD => evaluate::<ADD, CHECK_ZERO>(a, b, result, count, kind),
+            SUBTRACT => evaluate::<SUBTRACT, CHECK_ZERO>(a, b, result, count, kind),
+            MULTIPLY => evaluate::<MULTIPLY, CHECK_ZERO>(a, b, result, count, kind),
+            DIVIDE => evaluate::<DIVIDE, CHECK_ZERO>(a, b, result, count, kind),
+            MINIMUM => evaluate::<MINIMUM, CHECK_ZERO>(a, b, result, count, kind),
+            MAXIMUM => evaluate::<MAXIMUM, CHECK_ZERO>(a, b, result, count, kind),
             _ => unreachable!(),
         }
     }

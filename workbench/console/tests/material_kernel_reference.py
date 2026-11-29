@@ -1,0 +1,326 @@
+"""Per-node NumPy and Rust comparisons used by material regression tests."""
+from functools import lru_cache
+from paint_channels import LINEAR_BYTES, SRGB_BYTES
+from paint_kernel import graph_samples_type, native_paint_library
+
+
+@lru_cache(maxsize=1)
+def material_graph_texture_kernel():
+    from ctypes import POINTER, byref, c_bool, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_sample_graph_texture_v1',None)
+    if solve is None:
+        return None
+    samples = graph_samples_type()
+    table = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float64,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [c_void_p,c_size_t,c_size_t,POINTER(samples),c_size_t,table,table,output]
+    solve.restype = c_bool
+
+    def sample(image,uv,color,linear):
+        if (image.dtype!=np.uint8 or image.shape[2:]!=(4,) or min(image.shape[:2])<1
+                or uv.shape[1:]!=(2,) or uv.dtype not in (np.float32,np.float64) or not uv.flags.aligned):
+            return None
+        height,width,_ = image.shape
+        source = np.ascontiguousarray(image)
+        coords = samples(uv.ctypes.data,*uv.strides,uv.itemsize==8)
+        result = np.empty((len(uv),5),np.float64)
+        if solve(source.ctypes.data,width,height,byref(coords),len(uv),color,linear,result):
+            return result
+
+    return sample
+
+
+@lru_cache(maxsize=1)
+def material_texel_uvs_kernel():
+    from ctypes import c_int64, c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_texel_uvs_v1',None)
+    if solve is None:
+        return None
+    indices = np.ctypeslib.ndpointer(dtype=np.int64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float64,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [indices,c_size_t,c_int64,c_int64,output]
+    solve.restype = None
+
+    def uvs(ids,width,height):
+        if ids.dtype!=np.int64 or ids.ndim!=1 or width<=0 or height<=0:
+            return None
+        ids = np.require(ids,requirements=('C','A'))
+        result = np.empty((len(ids),2),np.float64)
+        solve(ids,len(ids),width,height,result)
+        return result
+
+    return uvs
+
+
+@lru_cache(maxsize=1)
+def material_uv_mapping_kernel():
+    from ctypes import POINTER, byref, c_double, c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_map_uvs_v1',None)
+    if solve is None:
+        return None
+    samples = graph_samples_type()
+    output = np.ctypeslib.ndpointer(dtype=np.float64,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [POINTER(samples),c_size_t,c_double,c_double,c_double,c_double,output]
+    solve.restype = None
+
+    def map_uvs(uv,scale,degrees,x,y):
+        if (uv.shape[1:]!=(2,) or uv.dtype not in (np.float32,np.float64)
+                or not uv.flags.aligned or np.result_type(uv,scale)!=uv.dtype):
+            return None
+        source = samples(uv.ctypes.data,*uv.strides,uv.itemsize==8)
+        result = np.empty((len(uv),2),np.float64)
+        solve(byref(source),len(uv),scale,degrees,x,y,result)
+        return result
+
+    return map_uvs
+
+
+@lru_cache(maxsize=1)
+def material_surface_kernel():
+    from ctypes import POINTER, Structure, c_bool, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_surface_v1',None)
+    if solve is None:
+        return None
+    samples = graph_samples_type()
+
+    class Input(Structure):
+        _fields_ = [('samples',samples),('components',c_size_t)]
+
+    solve.argtypes = [POINTER(Input),c_size_t,c_size_t,c_size_t,c_void_p,c_bool]
+    solve.restype = None
+    kinds = {np.dtype(dtype):i for i,dtype in enumerate((np.float32,np.float64,np.int64))}
+
+    def pack(paint,values):
+        if paint.ndim!=2 or paint.dtype not in (np.float32,np.float64):
+            return None
+        count,width = paint.shape
+        views = []
+        inputs = []
+        for part,value in values:
+            value = np.asarray(value)
+            shape = (count,part.stop-part.start) if isinstance(part,slice) else (count,)
+            if value.dtype not in kinds or not value.flags.aligned:
+                return None
+            if value.shape==shape:
+                row_stride = value.strides[0]
+            elif value.shape==shape[1:]:
+                row_stride = 0
+            else:
+                return None
+            views.append(value)
+            components = shape[1] if len(shape)==2 else 1
+            inputs.append(Input(samples(value.ctypes.data,row_stride,
+                                        value.strides[-1] if components>1 else 0,kinds[value.dtype]),components))
+        if sum(i.components for i in inputs)!=width or width==0:
+            return None
+        result = np.empty((count,width),paint.dtype)
+        solve((Input*len(inputs))(*inputs),len(inputs),count,width,result.ctypes.data,paint.itemsize==8)
+        return result
+
+    return pack
+
+
+@lru_cache(maxsize=1)
+def material_math_kernel():
+    from ctypes import POINTER, c_bool, c_size_t, c_uint8, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_math_v1',None)
+    if solve is None:
+        return None
+    samples = graph_samples_type()
+    solve.argtypes = [POINTER(samples),c_size_t,c_uint8,c_uint8,c_void_p]
+    solve.restype = c_bool
+    kinds = {np.dtype(dtype):i for i,dtype in enumerate((np.float32,np.float64,np.int64))}
+    operations = {name:i for i,name in enumerate(('add','subtract','multiply','divide','minimum','maximum'))}
+
+    def math(a,b,operation):
+        division = operation=='divide'
+        dtype = np.dtype(np.float64) if division else np.result_type(a,b)
+        # Division originally broadcasts first, turning authored Python
+        # constants into strong NumPy scalars. Other ops use weak promotion.
+        a,b = (np.asarray(value,dtype=dtype if not division and type(value) in (int,float) else None)
+               for value in (a,b))
+        if (dtype not in kinds or operation not in operations or
+                any(v.ndim>1 or v.dtype not in kinds or not v.flags.aligned for v in (a,b))):
+            return None
+        lengths = {a.size,b.size}-{1}
+        if len(lengths)>1:
+            return None
+        count = next(iter(lengths),1)
+        inputs = (samples*2)(*(samples(v.ctypes.data,v.strides[0] if v.ndim and v.size!=1 else 0,0,kinds[v.dtype])
+                               for v in (a,b)))
+        result = np.empty(count,dtype)
+        if not solve(inputs,count,operations[operation],kinds[dtype],result.ctypes.data):
+            return None
+        if a.ndim or b.ndim:
+            return result
+        return result.reshape(()) if division else result[0]
+
+    return math
+
+
+@lru_cache(maxsize=1)
+def material_color_mix_kernel():
+    from ctypes import POINTER, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_mix_material_colors_v1',None)
+    if solve is None:
+        return None
+
+    samples = graph_samples_type()
+    solve.argtypes = [POINTER(samples),c_size_t,c_void_p]
+    solve.restype = None
+
+    def mix(a,b,factor):
+        a,b,factor = (np.asarray(value) for value in (a,b,factor))
+        if (a.ndim not in (1,2) or b.ndim not in (1,2) or a.shape[-1]!=3 or b.shape[-1]!=3 or factor.ndim>1
+                or any(value.dtype not in (np.float32,np.float64) or not value.flags.aligned for value in (a,b,factor))):
+            return None
+        sizes = {len(a) if a.ndim==2 else 1,len(b) if b.ndim==2 else 1,factor.size}-{1}
+        if len(sizes)>1:
+            return None
+        count = next(iter(sizes),1)
+        left,right = (samples(value.ctypes.data,value.strides[0] if value.ndim==2 and len(value)!=1 else 0,
+                              value.strides[-1],value.itemsize==8) for value in (a,b))
+        weight = samples(factor.ctypes.data,factor.strides[0] if factor.ndim and factor.size!=1 else 0,0,factor.itemsize==8)
+        dtype = np.float64 if left.kind or right.kind or weight.kind else np.float32
+        result = np.empty((count,3),dtype)
+        solve((samples*3)(left,right,weight),count,result.ctypes.data)
+        return result[0] if a.ndim==b.ndim==1 and factor.ndim==0 else result
+
+    return mix
+
+
+@lru_cache(maxsize=1)
+def material_combine_rgb_kernel():
+    from ctypes import POINTER, c_size_t, c_uint8, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_combine_material_rgb_v1',None)
+    if solve is None:
+        return None
+    samples = graph_samples_type()
+    solve.argtypes = [POINTER(samples),c_size_t,c_uint8,c_void_p]
+    solve.restype = None
+    kinds = {np.dtype(dtype):kind for kind,dtype in enumerate((np.float32,np.float64,np.int64))}
+
+    def combine(red,green,blue):
+        planes = tuple(np.asarray(value) for value in (red,green,blue))
+        if any(part.ndim>1 or part.dtype not in kinds or not part.flags.aligned for part in planes):
+            return None
+        sizes = {part.size for part in planes}-{1}
+        if len(sizes)>1:
+            return None
+        count = next(iter(sizes),1)
+        dtype = np.result_type(*planes)
+        result = np.empty((count,3),dtype)
+        inputs = (samples*3)(*(samples(part.ctypes.data,part.strides[0] if part.ndim and part.size!=1 else 0,
+                                      0,kinds[part.dtype]) for part in planes))
+        solve(inputs,count,kinds[dtype],result.ctypes.data)
+        return result if any(part.ndim for part in planes) else result[0]
+
+    return combine
+
+
+@lru_cache(maxsize=1)
+def material_ramp_kernel():
+    from ctypes import c_bool, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_ramp_v1',None)
+    if solve is None:
+        return None
+    rgb = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    solve.argtypes = [c_void_p,c_size_t,c_bool,c_void_p,c_size_t,rgb,c_void_p,c_bool]
+    solve.restype = None
+    # Match the installed NumPy build's multiply-add rounding for stop
+    # interpolation. This midpoint separates the fused and unfused results.
+    fused = np.interp(.193,[0.0,.91],[.25,.75]) != (.75-.25)/.91*.193+.25
+
+    def ramp(factor,positions,colors):
+        factor = np.asarray(factor)
+        if factor.ndim>1 or factor.dtype not in (np.float32,np.float64):
+            return None
+        scalar = factor.ndim==0
+        factor = np.require(factor,requirements=('C','A')).reshape(-1)
+        output_dtype = np.float64 if positions is not None else factor.dtype
+        result = np.empty((len(factor),3),output_dtype)
+        solve(factor.ctypes.data,len(factor),factor.dtype==np.float64,
+              None if positions is None else positions.ctypes.data,len(colors),colors,result.ctypes.data,fused)
+        return result[0] if scalar else result
+
+    return ramp
+
+
+@lru_cache(maxsize=1)
+def material_noise_kernel():
+    from ctypes import c_double, c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_noise_v1',None)
+    if solve is None:
+        return None
+    coords = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    scale = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [coords,c_size_t,scale,c_size_t,c_double,c_double,output]
+    solve.restype = None
+
+    def noise(uv,scale,detail,roughness):
+        if not 0<=detail<=15 or not 0<=roughness<=1:
+            return None
+        uv = np.require(uv,np.float32,('C','A'))
+        scale = np.require(scale,np.float32,('C','A')).reshape(-1)
+        if uv.shape[1:]!=(2,) or len(scale) not in (1,len(uv)):
+            return None
+        result = np.empty(len(uv),np.float32)
+        solve(uv,len(uv),scale,len(scale),detail,roughness,result)
+        return result
+
+    return noise
+
+
+@lru_cache(maxsize=1)
+def material_wave_kernel():
+    from ctypes import c_size_t, c_uint8
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_wave_v1',None)
+    if solve is None:
+        return None
+    coords = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    scalar = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [coords,c_size_t,scalar,c_size_t,scalar,c_size_t,c_uint8,c_uint8,output]
+    solve.restype = None
+    patterns = {'bands-x':0,'bands-y':1,'diagonal':2,'rings':3}
+    profiles = {'sine':0,'triangle':1,'saw':2}
+
+    def wave(uv,scale,phase,pattern,profile):
+        uv = np.require(uv,np.float32,('C','A'))
+        scale = np.require(scale,np.float32,('C','A')).reshape(-1)
+        phase = np.require(phase,np.float32,('C','A'))
+        if uv.shape[1:]!=(2,) or phase.ndim>1:
+            return None
+        if len(scale) not in (1,len(uv)) or phase.size not in (1,len(uv)):
+            return None
+        result = np.empty(len(uv),np.float32)
+        solve(uv,len(uv),scale,len(scale),phase.reshape(-1),phase.size,patterns[pattern],profiles[profile],result)
+        return result
+
+    return wave
+
+
+def sample_graph_texture(image,uv,srgb):
+    if (sample := material_graph_texture_kernel()) is not None:
+        return sample(image,uv,SRGB_BYTES if srgb else LINEAR_BYTES,LINEAR_BYTES)

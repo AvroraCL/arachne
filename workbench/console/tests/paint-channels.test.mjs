@@ -93,7 +93,8 @@ test('Python graph preserves encoded normals, decodes emissive sRGB, and compose
   const script=`import numpy as np
 from paint_channels import material_values,normalize_normals,enabled_base
 b=dict(base=dict(height=.83,alpha=.2),baseChannels=dict(height=False,alpha=False));assert enabled_base(b)['height']==.5 and enabled_base(b)['alpha']==1 and b['base']['height']==.83
-from material_graph import MaterialGraph,decode
+from material_graph import MaterialGraph
+from image_color_spaces import decode
 v=material_values(dict(normal='#a080f0',emission='#808080',height=.8,alpha=.3,ao=.4),lambda s:decode(np.array(list(bytes.fromhex(s[1:])))/255))
 assert np.allclose(v[5:8],np.array([160,128,240])/255)
 assert .21<v[9]<.22 and v[12]==np.float32(.3)

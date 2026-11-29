@@ -156,8 +156,11 @@ test('native texture sampling preserves atlas, tiled, and graph addressing exact
 from unittest.mock import patch
 import numpy as np
 from material_graph import MaterialGraph
-from paint_channels import sample_graph_texture, sample_texture
-from paint_kernel import material_graph_texture_kernel,material_texture_kernel
+from tests.material_graph_reference import ReferenceMaterialGraph
+from paint_channels import sample_texture
+from tests.material_kernel_reference import sample_graph_texture
+from paint_kernel import material_texture_kernel
+from tests.material_kernel_reference import material_graph_texture_kernel
 from paint_worker import sample
 
 if material_texture_kernel() is None or material_graph_texture_kernel() is None:
@@ -183,13 +186,14 @@ for h,w in ((13,7),(1,7),(8,1),(1,1)):
 rgba=rng.integers(0,256,(13,7,4),dtype=np.uint8)
 texture={'node':'texture','port':'color'}
 for space in ('srgb','linear'):
-    nodes=[dict(id='texture',type='image',params=dict(colorSpace=space),inputs={}),
+    nodes=[dict(id='texture',type='image',params=dict(colorSpace=space,asset='test'),inputs={}),
            dict(id='pbr',type='pbr',params={},inputs=dict(color=texture,alpha=dict(node='texture',port='alpha'),
                                                         roughness=dict(node='texture',port='value'))),
            dict(id='output',type='output',params={},inputs=dict(surface=dict(node='pbr',port='surface')))]
-    graph=MaterialGraph(None,{})
-    graph.plan=dict(nodes=nodes)
-    graph.images['texture']=rgba
+    class Cache:
+        def load(self,*args,**kw): return rgba
+    graph=MaterialGraph(dict(nodes=nodes),{},Cache())
+    baseline=ReferenceMaterialGraph(dict(nodes=nodes),{},Cache())
     for dtype in (np.float32,np.float64):
         regular=np.column_stack((coordinates(dtype),coordinates(dtype)[::-1]))
         overflow=np.array([[1e20,.75],[.5,-1e20]],dtype=dtype)
@@ -205,8 +209,8 @@ for space in ('srgb','linear'):
                                            atol=np.finfo(np.float64).eps,rtol=0)
             paint=np.zeros((len(uv),14),np.float32)
             with np.errstate(invalid='ignore'):
-                with patch('material_graph.sample_graph_texture',return_value=None):
-                    reference=graph.evaluate(paint,np.arange(len(uv)),1,1,uv)
+                with patch('tests.material_graph_reference.sample_graph_texture',return_value=None):
+                    reference=baseline.evaluate(paint,np.arange(len(uv)),1,1,uv)
                 actual=graph.evaluate(paint,np.arange(len(uv)),1,1,uv)
             np.testing.assert_array_equal(actual,reference,err_msg=(space,dtype))
 print('native')
