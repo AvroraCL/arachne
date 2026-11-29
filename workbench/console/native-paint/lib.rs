@@ -154,6 +154,7 @@ mod exr_scanlines;
 mod image_gradient;
 mod layer_styles;
 mod mask;
+mod mask_replay;
 mod material_mix;
 mod material_noise;
 mod material_ramp;

@@ -86,12 +86,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import numpy as np
-from paint_kernel import (paint_region_kernel,spatial_coverage_kernel,spatial_stamp_bounds_kernel,
+from paint_kernel import (mask_replay_kernel,spatial_coverage_kernel,spatial_stamp_bounds_kernel,
                           spatial_stamp_falloff_kernels,spatial_stamp_index_kernel)
-from paint_surface import face_components
+from paint_surface import Surface,face_components
+from tests.paint_replay_reference import mask_reference
 from tests.surface_fixtures import surface_from_arrays
 
-if any(kernel() is None for kernel in (paint_region_kernel,spatial_coverage_kernel,spatial_stamp_bounds_kernel,
+if any(kernel() is None for kernel in (mask_replay_kernel,spatial_coverage_kernel,spatial_stamp_bounds_kernel,
                                        spatial_stamp_falloff_kernels,spatial_stamp_index_kernel)):
     print('unbuilt')
     raise SystemExit(0)
@@ -121,12 +122,15 @@ with TemporaryDirectory() as folder:
     np.savez(path,faces=np.array([[0,1],[1,2]],np.int32),seam=np.array([0,1],np.uint8))
     current=make_surface(path,allowed,np.int32)
     history=make_surface(path,old_allowed,np.int64)
+    for surface in (current,history):
+        surface.ids.flags.writeable=False
+        surface.owner.flags.writeable=False
     source=lambda stroke: history if stroke.get('surfaceBinding')=='old' else current
     selected,_,_=current.mask([first],reference=source)
     np.testing.assert_array_equal(selected,np.flatnonzero(allowed&old_allowed&(owners!=2)))
     for changes in (strokes,[*strokes[:2],block]):
         current.order=None
-        with (patch('paint_surface.paint_region_kernel',return_value=None),
+        with (patch.object(Surface,'mask',mask_reference),
               patch('paint_surface.spatial_coverage_kernel',return_value=None),
               patch('paint_surface.spatial_stamp_bounds_kernel',return_value=None),
               patch('paint_surface.spatial_stamp_falloff_kernels',return_value=None),
@@ -143,6 +147,27 @@ with TemporaryDirectory() as folder:
         np.testing.assert_array_equal(values[order],old_values[old_order])
         assert len(brush_reference[0])>500
     face_components.cache_clear()
+
+# Ordinary masks retain all sampled texels. Streamed blocks omit zero-alpha
+# entries and combine wide coverage before rounding to stored float32.
+surface=object.__new__(Surface)
+surface.allowed=np.ones(256,bool)
+data=[(np.array([8,1,96],np.int32),np.float64([.23,0,.47])),
+      (np.array([8,205,96],np.int32),np.float32([.68,.31,.17])),
+      (np.array([0,205,8],np.int32),np.float64([0,.37,.79]))]
+surface.stroke=lambda stroke:data[stroke['testIndex']]
+operations=[dict(testIndex=i,value=v) for i,v in enumerate((.51314,.30287,.87321))]
+packed=dict(strokeBlock=b64encode(compress(json.dumps(operations[1:]).encode())).decode(),count=2)
+for authored,has_zero in ((operations,True),([operations[0],packed],False)):
+    actual=surface.mask(authored)
+    expected=mask_reference(surface,authored)
+    for a,b in zip(actual,expected):
+        np.testing.assert_array_equal(a,b)
+        assert not a.flags.writeable
+    assert (0 in actual[0])==has_zero
+    retained=actual[2][::2]
+    del actual
+    np.testing.assert_array_equal(retained,expected[2][::2])
 
 # A tiled atlas has many identical X positions. Tie ordering is stable by
 # ID and neither signed zeros nor NaNs change the search windows.

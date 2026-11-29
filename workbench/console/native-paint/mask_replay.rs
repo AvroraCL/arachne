@@ -1,0 +1,217 @@
+//! Replay grayscale mask strokes in the original UV atlas.
+
+use crate::mesh_pick::{arachne_apply_paint_region_v1, Region};
+use crate::paint_batch::{apply_weights, paint_union};
+use std::ffi::c_void;
+use std::ptr::null_mut;
+use std::slice::from_raw_parts;
+
+#[repr(C)]
+pub struct MaskStroke {
+    ids: *const i32,
+    weights: *const c_void,
+    count: usize,
+    ink: f64,
+    wide: bool,
+}
+
+impl MaskStroke {
+    unsafe fn ids(&self) -> &[i32] {
+        unsafe { from_raw_parts(self.ids, self.count) }
+    }
+}
+
+#[derive(Default)]
+struct Coverage {
+    alpha: Vec<f32>,
+    value: Vec<f32>,
+}
+
+impl Coverage {
+    fn zeros(count: usize) -> Self {
+        Self {
+            alpha: vec![0.0; count],
+            value: vec![0.0; count],
+        }
+    }
+
+    unsafe fn apply(&mut self, stroke: &MaskStroke, table: Option<&[i32]>) {
+        let ids = unsafe { stroke.ids() };
+        if stroke.wide {
+            let weights = unsafe { from_raw_parts(stroke.weights.cast::<f64>(), stroke.count) };
+            visit(ids, weights, table, |slot, weight| {
+                let remaining = 1.0 - weight;
+                // A mask's multiply and add were rounded together on assignment.
+                self.alpha[slot] = (f64::from(self.alpha[slot]) * remaining + weight) as f32;
+                self.value[slot] =
+                    (f64::from(self.value[slot]) * remaining + stroke.ink * weight) as f32;
+            });
+        } else {
+            let weights = unsafe { from_raw_parts(stroke.weights.cast::<f32>(), stroke.count) };
+            let ink = stroke.ink as f32;
+            visit(ids, weights, table, |slot, weight| {
+                let remaining = 1.0 - weight;
+                self.alpha[slot] = self.alpha[slot] * remaining + weight;
+                self.value[slot] = self.value[slot] * remaining + ink * weight;
+            });
+        }
+    }
+
+    fn compact(&self) -> MaskPixels {
+        let count = self.alpha.iter().filter(|&&alpha| alpha != 0.0).count();
+        let mut result = MaskPixels {
+            ids: Vec::with_capacity(count),
+            coverage: Coverage {
+                alpha: Vec::with_capacity(count),
+                value: Vec::with_capacity(count),
+            },
+        };
+        for (id, (&alpha, &value)) in self.alpha.iter().zip(&self.value).enumerate() {
+            if alpha != 0.0 {
+                result.ids.push(id as i32);
+                result.coverage.alpha.push(alpha);
+                result.coverage.value.push(value);
+            }
+        }
+        result
+    }
+}
+
+fn visit<T: Copy>(
+    ids: &[i32],
+    weights: &[T],
+    table: Option<&[i32]>,
+    mut apply: impl FnMut(usize, T),
+) {
+    if let Some(table) = table {
+        apply_weights(ids, table, weights, apply);
+    } else {
+        for (&id, &weight) in ids.iter().zip(weights) {
+            apply(id as usize, weight);
+        }
+    }
+}
+
+pub struct MaskPixels {
+    ids: Vec<i32>,
+    coverage: Coverage,
+}
+
+#[repr(C)]
+pub struct MaskView {
+    ids: *const i32,
+    alpha: *const f32,
+    value: *const f32,
+    count: usize,
+}
+
+impl MaskPixels {
+    fn expose(self, view: &mut MaskView) -> *mut Self {
+        *view = MaskView {
+            ids: self.ids.as_ptr(),
+            alpha: self.coverage.alpha.as_ptr(),
+            value: self.coverage.value.as_ptr(),
+            count: self.ids.len(),
+        };
+        Box::into_raw(Box::new(self))
+    }
+}
+
+/// Replay ordinary strokes over a sorted union of their texels.
+/// # Safety
+/// Strokes and their buffers cover the declared counts. Each stroke has
+/// unique IDs with aligned f32 or f64 weights. View borrows the result handle.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_replay_sparse_mask_v1(
+    atlas: usize,
+    strokes: *const MaskStroke,
+    count: usize,
+    view: &mut MaskView,
+) -> *mut MaskPixels {
+    let strokes = unsafe { from_raw_parts(strokes, count) };
+    let parts = strokes
+        .iter()
+        .map(|stroke| unsafe { stroke.ids() })
+        .collect::<Vec<_>>();
+    let Some(ids) = paint_union(atlas, &[], &parts) else {
+        return null_mut();
+    };
+    let ids = ids.unwrap_or_default();
+    let mut coverage = Coverage::zeros(ids.len());
+    for stroke in strokes {
+        unsafe { coverage.apply(stroke, Some(&ids)) };
+    }
+    MaskPixels { ids, coverage }.expose(view)
+}
+
+/// # Safety
+/// Release only a live handle returned by a mask replay finish.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_free_mask_replay_pixels_v1(result: *mut MaskPixels) {
+    drop(unsafe { Box::from_raw(result) });
+}
+
+pub struct DenseMask(Coverage);
+
+#[no_mangle]
+pub extern "C" fn arachne_create_dense_mask_replay_v1(atlas: usize) -> *mut DenseMask {
+    Box::into_raw(Box::new(DenseMask(Coverage::zeros(atlas))))
+}
+
+/// # Safety
+/// Release only a live dense mask replay handle.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_free_dense_mask_replay_v1(mask: *mut DenseMask) {
+    drop(unsafe { Box::from_raw(mask) });
+}
+
+/// # Safety
+/// The stroke's ID and weight buffers follow the sparse entry's contract.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_append_mask_samples_v1(
+    mask: &mut DenseMask,
+    stroke: &MaskStroke,
+) -> bool {
+    if unsafe { stroke.ids() }
+        .iter()
+        .any(|&id| id as usize >= mask.0.alpha.len())
+    {
+        return false;
+    }
+    unsafe { mask.0.apply(stroke, None) };
+    true
+}
+
+/// Fill a triangle, polygon, island or connected mesh in a streamed history.
+/// # Safety
+/// IDs, owners and the region follow arachne_apply_paint_region_v1.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_append_mask_region_v1(
+    mask: &mut DenseMask,
+    ids: *const i32,
+    count: usize,
+    owners: *const c_void,
+    wide: bool,
+    region: &Region,
+) {
+    unsafe {
+        arachne_apply_paint_region_v1(
+            mask.0.alpha.as_mut_ptr(),
+            mask.0.value.as_mut_ptr(),
+            mask.0.alpha.len(),
+            ids,
+            count,
+            owners,
+            wide,
+            region,
+        )
+    };
+}
+
+#[no_mangle]
+pub extern "C" fn arachne_finish_dense_mask_replay_v1(
+    mask: &DenseMask,
+    view: &mut MaskView,
+) -> *mut MaskPixels {
+    mask.0.compact().expose(view)
+}

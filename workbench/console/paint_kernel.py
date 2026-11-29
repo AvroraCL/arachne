@@ -2724,46 +2724,104 @@ def paint_face_components_kernel():
 
 
 @lru_cache(maxsize=1)
-def paint_region_kernel():
-    from ctypes import POINTER, Structure, byref, c_bool, c_float, c_size_t, c_void_p
+def mask_replay_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_int32, c_size_t, c_void_p
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_apply_paint_region_v1',None)
-    if solve is None:
+    library = native_paint_library()
+    sparse = getattr(library,'arachne_replay_sparse_mask_v1',None)
+    if sparse is None:
         return None
+    create = library.arachne_create_dense_mask_replay_v1
+    free_dense = library.arachne_free_dense_mask_replay_v1
+    free_pixels = library.arachne_free_mask_replay_pixels_v1
+    samples = library.arachne_append_mask_samples_v1
+    fill = library.arachne_append_mask_region_v1
+    finish = library.arachne_finish_dense_mask_replay_v1
+
+    class Stroke(Structure):
+        _fields_ = [('ids',c_void_p),('weights',c_void_p),('count',c_size_t),('ink',c_double),('wide',c_bool)]
+
+    class View(Structure):
+        _fields_ = [(name,c_void_p) for name in ('ids','alpha','value')]+[('count',c_size_t)]
 
     class Region(Structure):
         _fields_ = [('face',c_size_t),('groups',c_void_p),('objects',c_void_p),('faces',c_size_t),
                     ('permitted',c_void_p),('opacity',c_float),('ink',c_float)]
 
-    target = np.ctypeslib.ndpointer(dtype=np.float32, ndim=1, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [target,target,c_size_t,c_void_p,c_size_t,c_void_p,c_bool,POINTER(Region)]
-    solve.restype = None
+    sparse.argtypes,sparse.restype = [c_size_t,POINTER(Stroke),c_size_t,POINTER(View)],c_void_p
+    create.argtypes,create.restype = [c_size_t],c_void_p
+    free_dense.argtypes,free_dense.restype = [c_void_p],None
+    free_pixels.argtypes,free_pixels.restype = [c_void_p],None
+    samples.argtypes,samples.restype = [c_void_p,POINTER(Stroke)],c_bool
+    fill.argtypes,fill.restype = [c_void_p,c_void_p,c_size_t,c_void_p,c_bool,POINTER(Region)],None
+    finish.argtypes,finish.restype = [c_void_p,POINTER(View)],c_void_p
 
-    def apply(alpha,value,ids,owners,permitted,selection,opacity,ink):
-        if (ids.ndim != 1 or ids.dtype != np.int32 or owners.dtype not in (np.int32,np.int64)
-                or owners.shape != alpha.shape or value.shape != alpha.shape
-                or not ids.flags.carray or not owners.flags.carray):
-            return False
-        if permitted is not None and (permitted.dtype != np.bool_ or permitted.shape != alpha.shape
-                                     or not permitted.flags.carray):
-            return False
-        face, groups, objects = selection
-        if groups is not None:
-            groups = np.require(groups,np.int64,('C','A'))
-            if not 0 <= face < len(groups):
-                return False
-        if objects is not None:
-            objects = np.require(objects,np.int64,('C','A'))
-            if objects.shape != groups.shape:
-                return False
-        region = Region(face,groups.ctypes.data if groups is not None else None,
-                        objects.ctypes.data if objects is not None else None,len(groups) if groups is not None else 0,
-                        permitted.ctypes.data if permitted is not None else None,opacity,ink)
-        solve(alpha,value,len(alpha),ids.ctypes.data,len(ids),owners.ctypes.data,owners.itemsize==8,byref(region))
-        return True
+    def expose(handle,view):
+        if handle is None:
+            raise ValueError('蒙版笔触像素超出画布')
+        backing = _RegisteredBuffers(handle,free_pixels)
+        return (_registered_array(view.ids,c_int32,(view.count,),backing),
+                _registered_array(view.alpha,c_float,(view.count,),backing),
+                _registered_array(view.value,c_float,(view.count,),backing))
 
-    return apply
+    def pack(ids,opacity,ink):
+        if ids.ndim!=1 or opacity.shape!=ids.shape or opacity.dtype not in (np.float32,np.float64):
+            raise ValueError('蒙版笔触的覆盖率格式无效')
+        ids = np.require(ids,np.int32,('C','A'))
+        opacity = np.require(opacity,requirements=('C','A'))
+        return Stroke(ids.ctypes.data,opacity.ctypes.data,len(ids),ink,opacity.itemsize==8),ids,opacity
+
+    def replay(atlas,strokes):
+        prepared = [pack(*stroke) for stroke in strokes]
+        inputs = (Stroke*len(prepared))(*(entry for entry,_,_ in prepared))
+        view = View()
+        return expose(sparse(atlas,inputs,len(inputs),byref(view)),view)
+
+    class History:
+        def __init__(self,atlas):
+            self.atlas = atlas
+
+        def __enter__(self):
+            self.handle = create(self.atlas)
+            return self
+
+        def __exit__(self,*_):
+            free_dense(self.handle)
+
+        def append(self,ids,opacity,ink):
+            entry,ids,opacity = pack(ids,opacity,ink)
+            if not samples(self.handle,byref(entry)):
+                raise ValueError('蒙版笔触像素超出画布')
+
+        def region(self,source,permitted,selection,opacity,ink):
+            face,groups,objects = selection
+            ids,owners = source.ids,source.owner
+            if (ids.ndim!=1 or owners.shape!=(self.atlas,) or owners.dtype not in (np.int32,np.int64)
+                    or permitted is not None and (permitted.shape!=owners.shape or permitted.dtype!=np.bool_)):
+                raise ValueError('材质蒙版区域的表面索引无效')
+            ids = np.require(ids,np.int32,('C','A'))
+            owners = np.require(owners,requirements=('C','A'))
+            if permitted is not None:
+                permitted = np.require(permitted,requirements=('C','A'))
+            if groups is not None:
+                groups = np.require(groups,np.int64,('C','A'))
+                if not 0<=face<len(groups):
+                    raise ValueError('材质蒙版区域的三角面索引无效')
+            if objects is not None:
+                objects = np.require(objects,np.int64,('C','A'))
+                if groups is None or objects.shape!=groups.shape:
+                    raise ValueError('材质蒙版区域的物体索引无效')
+            region = Region(face,groups.ctypes.data if groups is not None else None,
+                            objects.ctypes.data if objects is not None else None,len(groups) if groups is not None else 0,
+                            permitted.ctypes.data if permitted is not None else None,opacity,ink)
+            fill(self.handle,ids.ctypes.data,len(ids),owners.ctypes.data,owners.itemsize==8,byref(region))
+
+        def pixels(self):
+            view = View()
+            return expose(finish(self.handle,byref(view)),view)
+
+    return replay,History
 
 
 @lru_cache(maxsize=1)
@@ -4291,37 +4349,6 @@ def paint_replay_kernel():
     return replay
 
 
-@lru_cache(maxsize=1)
-def apply_paint_channel_kernel():
-    from ctypes import c_bool, c_size_t
-    import numpy as np
-
-    solve = getattr(native_paint_library(), 'arachne_apply_paint_channel_v1', None)
-    if solve is None:
-        return None
-
-    vector = np.ctypeslib.ndpointer(dtype=np.float32, ndim=1, flags=('C_CONTIGUOUS','ALIGNED'))
-    alpha_data = np.ctypeslib.ndpointer(dtype=np.float32, ndim=1, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    channel_data = np.ctypeslib.ndpointer(dtype=np.float32, ndim=2, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    indices = np.ctypeslib.ndpointer(dtype=np.intp, ndim=1, flags=('C_CONTIGUOUS','ALIGNED'))
-    solve.argtypes = [alpha_data,channel_data,c_size_t,c_size_t,indices,vector,c_size_t,vector,c_bool,c_bool]
-    solve.restype = None
-    erased = np.zeros(3,dtype=np.float32)
-
-    def apply(alpha,channel,slots,coverage,value,erase=False,lock_alpha=False):
-        if len(slots)<512 or coverage.dtype!=np.float32 or not coverage.flags.carray:
-            return False
-        if not erase and isinstance(value,np.ndarray) and value.dtype!=np.float32:
-            return False
-        channels = channel.shape[1]
-        ink = erased if erase else np.asarray(value,dtype=np.float32).reshape(channels)
-        slots = np.require(slots,np.intp,('C','A'))
-        solve(alpha,channel,len(alpha),channels,slots,coverage,len(slots),ink,erase,lock_alpha)
-        return True
-
-    return apply
-
-
 def _supports_bundled_affine():
     if sys.platform == 'win32':
         from sysconfig import get_platform
@@ -4577,9 +4604,9 @@ def require_native_paint():
         projector_visibility_kernel, spatial_projector_kernel,
         registration_topology_kernels, registration_guides_kernel, registration_view_kernel,
         registration_cache_writer, registration_cache_reader, registration_surface_kernel,
-        paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,
+        paint_face_pick_kernel, paint_face_components_kernel,
         registered_fill_frames_kernel, fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
-        apply_paint_channel_kernel, paint_replay_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
+        mask_replay_kernel, paint_replay_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel,
         uv_selection_raster_kernel, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
         alpha_bounds_kernel, sparse_mask_kernels,

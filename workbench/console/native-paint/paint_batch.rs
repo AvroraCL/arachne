@@ -45,7 +45,7 @@ pub struct ReplayView {
     active: u8,
 }
 
-fn union<'a>(
+pub(crate) fn paint_union<'a>(
     atlas: usize,
     initial: &'a [i32],
     additions: &[&'a [i32]],
@@ -112,7 +112,7 @@ pub unsafe extern "C" fn arachne_plan_paint_replay_v1(
         .filter(|s| !s.preserve_alpha && s.count != 0)
         .map(|s| unsafe { s.ids() })
         .collect::<Vec<_>>();
-    let Some(expanded) = union(atlas, initial, &additions) else {
+    let Some(expanded) = paint_union(atlas, initial, &additions) else {
         return null_mut();
     };
     let rows = expanded.as_ref().map_or(count, Vec::len);
@@ -215,7 +215,7 @@ impl ChannelView<'_> {
     }
 }
 
-fn apply_weights<T: Copy>(
+pub(crate) fn apply_weights<T: Copy>(
     ids: &[i32],
     table: &[i32],
     weights: &[T],

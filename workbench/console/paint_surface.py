@@ -4,8 +4,8 @@ from collections import OrderedDict
 from functools import lru_cache
 
 import numpy as np
-from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, byte_mask_blur_kernel, material_mesh_kernel, paint_face_components_kernel,
-                          paint_face_pick_kernel, paint_region_kernel, paint_replay_kernel, paint_selection_sampling_kernel,
+from paint_kernel import (brush_coverage_kernel, byte_mask_blur_kernel, mask_replay_kernel, material_mesh_kernel, paint_face_components_kernel,
+                          paint_face_pick_kernel, paint_replay_kernel, paint_selection_sampling_kernel,
                           paint_transform_writeback_kernel, pixel_lower_bounds_kernel, pixel_union_kernel, spatial_projector_kernel,
                           projector_visibility_kernel, read_registration_cache, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
                           spatial_stamp_falloff_kernels, spatial_stamp_index_kernel, stroke_block_kernel, uv_brush_samples_kernel,
@@ -918,43 +918,32 @@ class Surface:
     def mask(self, strokes, *, reference=None):
         if not strokes:
             return None
+        kernel = mask_replay_kernel()
+        if kernel is None:
+            raise RuntimeError('蒙版笔触重放需要新版 Rust 内核，请重新构建工作台')
+        replay,history = kernel
+
         def source_for(stroke):
             return self if reference is None else reference(stroke)
+
         def sample(stroke, source):
             ids, opacity = source.stroke(stroke)
-            if source is self:
-                return ids, opacity
-            keep = self.allowed[ids]
-            return ids[keep], opacity[keep]
+            if source is not self:
+                keep = self.allowed[ids]
+                ids,opacity = ids[keep],opacity[keep]
+            return ids,opacity,stroke['value']
 
-        apply = apply_paint_channel_kernel()
-        if any('region' in stroke or 'strokeBlock' in stroke for stroke in strokes):
-            alpha = np.zeros(len(self.allowed),dtype=np.float32)
-            value = np.zeros_like(alpha)
-            fill = paint_region_kernel()
+        atlas = len(self.allowed)
+        if not any('region' in stroke or 'strokeBlock' in stroke for stroke in strokes):
+            return replay(atlas,(sample(stroke,source_for(stroke)) for stroke in strokes))
+        with history(atlas) as mask:
             for stroke in iter_strokes(strokes):
                 source = source_for(stroke)
-                if fill is not None and 'region' in stroke:
+                if 'region' in stroke:
                     selection = source._region_faces(stroke)
-                    allowed = self.allowed if source is not self else None
-                    if selection is None or fill(alpha,value,source.ids,source.owner,allowed,selection,
-                                                 stroke['opacity'],stroke['value']):
-                        continue
-                ids,opacity = sample(stroke, source)
-                if apply is not None and apply(alpha,value[:,None],ids,opacity,stroke['value']):
-                    continue
-                value[ids] = value[ids]*(1-opacity)+stroke['value']*opacity
-                alpha[ids] = alpha[ids]*(1-opacity)+opacity
-            affected = np.flatnonzero(alpha).astype(np.int32)
-            return affected,alpha[affected],value[affected]
-        samples = [(stroke,*sample(stroke,source_for(stroke))) for stroke in strokes]
-        affected = unique_paint_pixels([ids for _,ids,_ in samples],len(self.allowed))
-        alpha = np.zeros(len(affected),dtype=np.float32)
-        value = np.zeros_like(alpha)
-        for stroke, ids, opacity in samples:
-            ids = paint_pixel_indices(affected,ids)
-            if apply is not None and apply(alpha,value[:,None],ids,opacity,stroke['value']):
-                continue
-            value[ids] = value[ids]*(1-opacity)+stroke['value']*opacity
-            alpha[ids] = alpha[ids]*(1-opacity)+opacity
-        return affected,alpha,value
+                    if selection is not None:
+                        mask.region(source,self.allowed if source is not self else None,
+                                    selection,stroke['opacity'],stroke['value'])
+                else:
+                    mask.append(*sample(stroke,source))
+            return mask.pixels()

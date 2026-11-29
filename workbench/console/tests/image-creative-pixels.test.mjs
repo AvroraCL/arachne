@@ -2496,7 +2496,7 @@ import numpy as np
 from image_documents import composite_document
 from paint_kernel import paint_replay_kernel,pixel_lower_bounds_kernel,pixel_union_kernel
 from paint_surface import Surface,paint_pixel_indices,unique_paint_pixels
-from tests.paint_replay_reference import replay_reference
+from tests.paint_replay_reference import mask_reference,replay_reference
 
 if not all(k() for k in (pixel_lower_bounds_kernel,pixel_union_kernel,paint_replay_kernel)):
     print('unbuilt')
@@ -2560,7 +2560,7 @@ doc=dict(colorSpace='srgb',layers=[dict(id='work',kind='pixel',visible=True,opac
     strokes=cases,maskEnabled=True,maskStrokes=mask,maskBase=1,maskFeather=12.5)])
 with (patch('paint_surface.pixel_lower_bounds_kernel',return_value=None),
       patch('paint_surface.pixel_union_kernel',return_value=None),
-      patch('paint_surface.apply_paint_channel_kernel',return_value=None),
+      patch.object(Surface,'mask',mask_reference),
       patch.object(Surface,'_paint_strokes',replay_reference),
       patch('paint_surface.paint_transform_writeback_kernel',return_value=None),
       patch('paint_surface.paint_selection_sampling_kernel',return_value=None)):

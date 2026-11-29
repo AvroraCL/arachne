@@ -1,7 +1,7 @@
 """NumPy reference for ordered sparse paint replay."""
 import numpy as np
 from paint_channels import RGB, DEFAULTS, channel_value
-from paint_surface import paint_pixel_indices, unique_paint_pixels
+from paint_surface import iter_strokes, paint_pixel_indices, unique_paint_pixels
 
 
 def replay_reference(self, samples, channels, color, affected, paint):
@@ -41,3 +41,36 @@ def replay_reference(self, samples, channels, color, affected, paint):
                 premult[ids] += opacity[:,None]*value
                 alpha[ids] += opacity
     return affected,paint
+
+
+def mask_reference(self, strokes, *, reference=None):
+    if not strokes:
+        return None
+    def source_for(stroke):
+        return self if reference is None else reference(stroke)
+    def sample(stroke, source):
+        ids, opacity = source.stroke(stroke)
+        if source is self:
+            return ids, opacity
+        keep = self.allowed[ids]
+        return ids[keep], opacity[keep]
+
+    if any('region' in stroke or 'strokeBlock' in stroke for stroke in strokes):
+        alpha = np.zeros(len(self.allowed),dtype=np.float32)
+        value = np.zeros_like(alpha)
+        for stroke in iter_strokes(strokes):
+            source = source_for(stroke)
+            ids,opacity = sample(stroke, source)
+            value[ids] = value[ids]*(1-opacity)+stroke['value']*opacity
+            alpha[ids] = alpha[ids]*(1-opacity)+opacity
+        affected = np.flatnonzero(alpha).astype(np.int32)
+        return affected,alpha[affected],value[affected]
+    samples = [(stroke,*sample(stroke,source_for(stroke))) for stroke in strokes]
+    affected = unique_paint_pixels([ids for _,ids,_ in samples],len(self.allowed))
+    alpha = np.zeros(len(affected),dtype=np.float32)
+    value = np.zeros_like(alpha)
+    for stroke, ids, opacity in samples:
+        ids = paint_pixel_indices(affected,ids)
+        value[ids] = value[ids]*(1-opacity)+stroke['value']*opacity
+        alpha[ids] = alpha[ids]*(1-opacity)+opacity
+    return affected,alpha,value
