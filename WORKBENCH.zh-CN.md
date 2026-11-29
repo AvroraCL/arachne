@@ -178,7 +178,7 @@ Windows 桌面包默认内置原生 GLB 示例。需要随包分发 Blender 以�
 
 ### Apple Silicon macOS
 
-源码环境需要 Apple Silicon、macOS 14 或更新版本、Node.js 24、Python 3.12、Rust（含 Cargo）和 Xcode Command Line Tools。如需生成旧版示例或迁移旧 `.blend` 工程，安装 Blender 到「应用程序」，或设置 `ARACHNE_BLENDER` 指向 Blender 可执行文件。
+源码环境需要 Apple Silicon、macOS 14 或更新版本、Node.js 24、Python 3.12、Rust 1.89 或更新版本（含 Cargo）和 Xcode Command Line Tools。如需生成旧版示例或迁移旧 `.blend` 工程，安装 Blender 到「应用程序」，或设置 `ARACHNE_BLENDER` 指向 Blender 可执行文件。
 
 在仓库根目录执行：
 
@@ -213,7 +213,7 @@ npm start
 
 ### Windows x64 开发环境
 
-安装 Node.js 24、Python 3.12 x64、Rust MSVC 工具链（含 Cargo）和 Visual Studio C++ 生成工具。Python 安装时启用 Python 启动器或将 Python 加入 PATH。迁移旧工程时可使用本机 Blender，也可将 `$env:ARACHNE_BLENDER` 设为 `blender.exe` 的完整路径。
+安装 Node.js 24、Python 3.12 x64、Rust 1.89 或更新版本的 MSVC 工具链（含 Cargo）和 Visual Studio C++ 生成工具。Python 安装时启用 Python 启动器或将 Python 加入 PATH。迁移旧工程时可使用本机 Blender，也可将 `$env:ARACHNE_BLENDER` 设为 `blender.exe` 的完整路径。
 
 在仓库根目录打开 PowerShell：
 

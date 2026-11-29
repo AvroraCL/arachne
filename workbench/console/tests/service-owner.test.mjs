@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
+import {existsSync} from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import test from 'node:test';
 import {readServiceOwner} from '../service-owner.mjs';
+import {paintToolsPath} from '../paint-tools.mjs';
 
 const moduleUrl=new URL('../service-owner.mjs',import.meta.url).href;
 const ownerCode=`
@@ -21,7 +23,7 @@ const ownerCode=`
 
 function start(data,port){
   const child=spawn(process.execPath,['--input-type=module','--eval',ownerCode,data,'http://127.0.0.1:'+port],
-    {stdio:['pipe','pipe','pipe'],windowsHide:true});
+    {stdio:['pipe','pipe','pipe'],windowsHide:true,env:{...process.env,ARACHNE_PYTHON:path.join(data,'missing-python')}});
   let output='',errors='';
   child.stdout.setEncoding('utf8').on('data',chunk=>output+=chunk);
   child.stderr.setEncoding('utf8').on('data',chunk=>errors+=chunk);
@@ -36,7 +38,9 @@ function start(data,port){
   },error:()=>errors};
 }
 
-test('one service owns a profile and forced exit releases the OS lock',{timeout:20000},async()=>{
+test('one service owns a profile and forced exit releases the OS lock',{
+  timeout:20000,skip:existsSync(paintToolsPath())?false:'Build the Rust workbench tools first'
+},async()=>{
   const data=await fs.mkdtemp(path.join(os.tmpdir(),'阿拉克涅 目录锁-'));
   const file=path.join(data,'server-lock.json'),children=[];
   try{

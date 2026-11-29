@@ -3,10 +3,14 @@ import path from 'node:path';
 
 export const paintToolsName=(platform=process.platform)=>platform==='win32'?'arachne-paint-tools.exe':'arachne-paint-tools';
 
-export function paintToolsExecutable(){
+export function paintToolsPath(){
   const {ARACHNE_PAINT_KERNEL:kernel}=process.env;
   const root=kernel?path.dirname(path.resolve(import.meta.dirname,kernel)):import.meta.dirname;
-  const file=path.join(root,paintToolsName());
-  if(!existsSync(file))throw Error('缺少 Rust 贴图工具，请从源码重新构建原生组件或更新桌面版');
+  return path.join(root,paintToolsName());
+}
+
+export function paintToolsExecutable(){
+  const file=paintToolsPath();
+  if(!existsSync(file))throw Error('缺少 Rust 工作台工具，请从源码重新构建原生组件或更新桌面版');
   return file;
 }

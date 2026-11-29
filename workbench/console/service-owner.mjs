@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
-import {pythonExecutable} from './python-runtime.mjs';
+import {paintToolsExecutable} from './paint-tools.mjs';
 
 export function readServiceOwner(file){
   let saved;
@@ -31,8 +31,8 @@ export async function acquireServiceProfile(data,url,onLost){
   const file=path.join(data,'server-lock.json');
   // The record also protects a service started by an older installation.
   if(ownerIsRunning(readServiceOwner(file)))throw occupied(file);
-  const child=spawn(pythonExecutable(),['-B','-X','utf8',path.join(import.meta.dirname,'native_worker_lock.py'),
-    path.join(data,'.service')],{windowsHide:true,stdio:['pipe','pipe','pipe']});
+  const child=spawn(paintToolsExecutable(),['hold-service-lock',path.join(data,'.service','.build.lock')],
+    {windowsHide:true,stdio:['pipe','pipe','pipe']});
   let closed=false,committed=false,reason='';
   child.stdin.on('error',()=>{});
   child.stderr.setEncoding('utf8').on('data',part=>{reason=(reason+part).slice(-2000);});
