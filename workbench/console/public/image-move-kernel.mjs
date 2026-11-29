@@ -12,6 +12,7 @@ function copyPixels(target, offset, source, stride, x, y, width, height){
 
 const blendMode={normal:0,multiply:1,screen:2,overlay:3};
 const noUnderlay=0xffffffff;
+const brushPixelsPerStrip=32768;
 
 function copyTexturePatch(target,texture,x,y,width,height){
   // Copy at most one period on each axis, starting at the patch origin.
@@ -24,7 +25,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
 }
 
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,pack_live_textures,
-  compose_brush_tile,rasterize_brush_coverage_v2}){
+  compose_brush_tile,rasterize_brush_coverage_v2,decode_brush_pixels,selection_brush_mask}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
   let previousTransfer;
   function scratch(end){
@@ -140,6 +141,38 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return true;
   }
+  function decodeBrushImage(rgba,isTip){
+    if(!decode_brush_pixels)return;
+    const count=rgba.length/4,output=new Float32Array(count);
+    const strip=Math.min(brushPixelsPerStrip,count),outputAt=spriteAt+4*strip;
+    const bytes=scratch(outputAt+4*strip),decoded=new Float32Array(memory.buffer,outputAt,strip);
+    let useAlpha=false;
+    for(let first=0;first<count;first+=strip){
+      const length=Math.min(strip,count-first);
+      bytes.set(rgba.subarray(4*first,4*(first+length)),spriteAt);
+      const hasAlpha=decode_brush_pixels(spriteAt,outputAt,length,isTip,useAlpha);
+      // Earlier strips were opaque. Once any transparency is present the
+      // entire tip uses its original alpha instead of inverted luminance.
+      if(hasAlpha&&!useAlpha)output.fill(1,0,first);
+      useAlpha=Boolean(hasAlpha);
+      output.set(decoded.subarray(0,length),first);
+    }
+    return output;
+  }
+  function selectionBrushMask(rgba){
+    if(!selection_brush_mask)return;
+    const strip=Math.min(brushPixelsPerStrip,rgba.length/4)*4;
+    const scratchPixels=scratch(spriteAt+strip).subarray(spriteAt,spriteAt+strip);
+    let visible=false;
+    for(let offset=0;offset<rgba.length;offset+=strip){
+      const pixels=rgba.subarray(offset,offset+strip);
+      scratchPixels.set(pixels);
+      const hasMask=selection_brush_mask(spriteAt,pixels.length/4);
+      visible=visible||Boolean(hasMask);
+      pixels.set(scratchPixels.subarray(0,pixels.length));
+    }
+    return visible;
+  }
   function brush(tile,edits,state,box,output,images,referenceWeights,inks,transfer,maskEdit,feather,half,edge,commit){
     if(!compose_brush_tile)return;
     const [x,y,w,h]=box,[left,top,right,bottom]=output;
@@ -234,7 +267,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return true;
   }
-  return {band,stack,liveTextures,brush};
+  return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask};
 }
 
 let loading,composite;
@@ -253,3 +286,5 @@ export function blendMoveStack(...inputs){composite.stack(...inputs);}
 export function moveKernelReady(){return Boolean(composite);}
 export function packLiveTextures(...inputs){return composite?.liveTextures(...inputs)??false;}
 export function compositeBrushTile(...inputs){return composite?.brush(...inputs);}
+export function decodeBrushImage(...inputs){return composite?.decodeBrushImage(...inputs);}
+export function selectionBrushMask(...inputs){return composite?.selectionBrushMask(...inputs);}

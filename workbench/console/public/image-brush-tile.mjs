@@ -1,5 +1,5 @@
 import {decodeComponent,encodeComponent} from './image-display-rgb.mjs';
-import {compositeBrushTile,prepareMoveKernel} from './image-move-kernel.mjs';
+import {compositeBrushTile,decodeBrushImage,prepareMoveKernel} from './image-move-kernel.mjs';
 
 // Only the pixels below the brush are mutable here. The compositor supplies the
 // saved layer, its mask and the composites on either side in linear premultiplied RGBA.
@@ -12,6 +12,18 @@ function colorCurve(space){
     byte:Uint8ClampedArray.from({length:65536},(_,i)=>255*(space==='linear'?i/65535:encodeComponent(i/65535,space)))
   });
   return curves.get(space);
+}
+
+function brushImageSamples(rgba,isTip){
+  const native=decodeBrushImage(rgba,isTip);
+  if(native)return native;
+  const alpha=isTip&&rgba.some((value,i)=>i%4===3&&value!==255);
+  const data=new Float32Array(rgba.length/4);
+  for(let i=0;i<data.length;i++){
+    const at=i*4,luma=Math.round(.299*rgba[at]+.587*rgba[at+1]+.114*rgba[at+2])/255,a=rgba[at+3]/255;
+    data[i]=isTip?(alpha?a:1-luma):1-(1-luma)*a;
+  }
+  return data;
 }
 function sampleTip(tip,x,y){
   const size=Math.max(tip.w,tip.h),u=(x*size+tip.w-1)/2,v=(y*size+tip.h-1)/2;
@@ -201,12 +213,7 @@ export function createBrushTiles(read){
     img.onload=()=>{
       const c=document.createElement('canvas');c.width=img.width;c.height=img.height;
       const ctx=c.getContext('2d');ctx.drawImage(img,0,0);
-      const rgba=ctx.getImageData(0,0,c.width,c.height).data,alpha=isTip&&rgba.some((v,i)=>i%4===3&&v!==255);
-      const data=new Float32Array(c.width*c.height);
-      for(let i=0;i<data.length;i++){
-        const at=i*4,luma=Math.round(.299*rgba[at]+.587*rgba[at+1]+.114*rgba[at+2])/255,a=rgba[at+3]/255;
-        data[i]=isTip?(alpha?a:1-luma):1-(1-luma)*a;
-      }
+      const rgba=ctx.getImageData(0,0,c.width,c.height).data,data=brushImageSamples(rgba,isTip);
       if(images.has(assetKey))images.set(assetKey,{data,w:c.width,h:c.height});
     };
     img.onerror=()=>images.delete(assetKey);

@@ -85,3 +85,33 @@ test('Rust drag compositor preserves layered foreground order, transparency and 
     assert.equal(createHash('sha256').update(data).digest('hex'),expected);
   }
 });
+
+test('Rust brush image strips preserve source alpha, luminance rounding and selection masks',async()=>{
+  const {instance}=await WebAssembly.instantiate(await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url)));
+  const {decodeBrushImage,selectionBrushMask}=bindMoveKernel(instance.exports);
+  const opaque=pixels(32768*2+23,776);
+  for(let i=3;i<opaque.length;i+=4)opaque[i]=255;
+  opaque.set([0,0,250,255,0,0,0,255,255,255,255,255],32767*4);
+  const transparent=opaque.slice();
+  transparent[transparent.length-1]=17;
+  const light=(rgba,at)=>.299*rgba[at]+.587*rgba[at+1]+.114*rgba[at+2];
+  const reference=(rgba,mode)=>Float32Array.from({length:rgba.length/4},(_,i)=>{
+    const at=i*4,alpha=rgba[at+3]/255,luma=Math.round(light(rgba,at))/255;
+    return mode==='alpha'?alpha:mode==='opaque'?1-luma:1-(1-luma)*alpha;
+  });
+  const expected=reference(opaque,'opaque'),decoded=decodeBrushImage(opaque,true);
+  assert.deepEqual(decoded,expected);
+  assert.deepEqual(decodeBrushImage(transparent,true),reference(transparent,'alpha'));
+  assert.deepEqual(decodeBrushImage(transparent,false),reference(transparent,'texture'));
+  const memory=instance.exports.memory.buffer.byteLength;
+  const selected=pixels(32768*3+39,303);
+  const mask=new Uint8ClampedArray(selected.length);
+  for(let i=0;i<mask.length;i+=4)mask[i+3]=Math.round(selected[i+3]*(1-light(selected,i)/255));
+  assert.equal(selectionBrushMask(selected),true);
+  assert.deepEqual(selected,mask);
+  const white=Uint8ClampedArray.of(255,255,255,255,0,0,0,0);
+  assert.equal(selectionBrushMask(white),false);
+  assert.deepEqual(white,new Uint8ClampedArray(8));
+  assert.equal(instance.exports.memory.buffer.byteLength,memory,'scratch size is independent of source size');
+  assert.deepEqual(decoded,expected,'subsequent calls do not overwrite decoded samples');
+});

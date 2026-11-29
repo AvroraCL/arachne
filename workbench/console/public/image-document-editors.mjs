@@ -1,4 +1,5 @@
 import {createBrushTiles} from './image-brush-tile.mjs';
+import {selectionBrushMask} from './image-move-kernel.mjs';
 import {fillWorkingSpaces} from './image-color-spaces.mjs';
 import {menuShortcut} from './menu-shortcut.mjs';
 import {documentClip,documentFrame,editingSide,imageViewGeometry,previewDimensions} from './image-document-size.mjs';
@@ -413,11 +414,14 @@ export function createDocumentEditor(ctx,bridge){
       const ctx=mask.getContext('2d',{willReadFrequently:true});
       try{ctx.drawImage(bitmap,0,0,mask.width,mask.height);}finally{bitmap.close();}
       const frame=ctx.getImageData(0,0,mask.width,mask.height),rgba=frame.data;
-      let visible=false;
-      for(let i=0;i<rgba.length;i+=4){
-        rgba[i+3]=Math.round(rgba[i+3]*(1-(.299*rgba[i]+.587*rgba[i+1]+.114*rgba[i+2])/255));
-        visible||=rgba[i+3]>0;
-        rgba[i]=rgba[i+1]=rgba[i+2]=0;
+      let visible=selectionBrushMask(rgba);
+      if(visible===undefined){
+        visible=false;
+        for(let i=0;i<rgba.length;i+=4){
+          rgba[i+3]=Math.round(rgba[i+3]*(1-(.299*rgba[i]+.587*rgba[i+1]+.114*rgba[i+2])/255));
+          visible||=rgba[i+3]>0;
+          rgba[i]=rgba[i+1]=rgba[i+2]=0;
+        }
       }
       if(!visible)throw Error('选区没有可用笔尖像素，深色区域会产生笔迹');
       ctx.putImageData(frame,0,0);
