@@ -5,11 +5,10 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
 
 from model_glb import Model
 from paint_mask_generators import crease_angles, extent
-from paint_kernel import ambient_occlusion_kernel, mesh_atlases_kernel
+from paint_kernel import ambient_occlusion_kernel, mesh_atlases_kernel, mesh_mask_png_kernel, write_mesh_png
 from paint_worker import geometry
 from native_worker_lock import watch_parent
 
@@ -78,26 +77,17 @@ def bake(source, resolution, mode, dest):
     if not len(surface.ids):
         raise ValueError('当前分辨率没有可烘焙的有效 UV 像素')
     id_map, curvature = mesh_atlases(surface, source, mode)
-    Image.fromarray(id_map).save(dest/'id.png')
-    Image.fromarray(curvature).save(dest/'curvature.png')
+    write_mesh_png(dest/'id.png', id_map)
+    write_mesh_png(dest/'curvature.png', curvature)
     del id_map, curvature
-    Image.fromarray(ambient_occlusion(surface)).save(dest/'ao.png')
+    write_mesh_png(dest/'ao.png', ambient_occlusion(surface))
 
 
 def extract_mask(source, mode, color):
-    with Image.open(source) as image:
-        if mode == 'id':
-            rgba = np.asarray(image.convert('RGBA'))
-            selected = np.all(rgba[:,:,:3] == list(bytes.fromhex(color[1:])),axis=2) & (rgba[:,:,3] > 0)
-            if not selected.any():
-                raise ValueError('所选 ID 在贴图内没有有效像素')
-            return Image.fromarray(selected.astype(np.uint8)*255)
-        gray = image.convert('L')
-        if mode == 'cavity':
-            return gray.point([255-v for v in range(256)])
-        if mode == 'convex':
-            return gray.point([max(0,round((v-128)*255/127)) for v in range(256)])
-        return gray.point([max(0,round((128-v)*255/128)) for v in range(256)])
+    extract = mesh_mask_png_kernel()
+    if extract is None:
+        raise ValueError('网格蒙版提取需要新版 Rust 内核，请重新构建原生库或更新桌面版')
+    return extract(source, mode, color)
 
 
 if __name__ == '__main__':
@@ -115,6 +105,6 @@ if __name__ == '__main__':
         elif 'source' in config:
             bake(config['source'],config['resolution'],config['idSource'],folder)
         else:
-            extract_mask(config['file'],config['mode'],config.get('color')).save(folder/'mask.png')
+            (folder/'mask.png').write_bytes(extract_mask(config['file'],config['mode'],config.get('color')))
     except ValueError as error:
         sys.exit(str(error))

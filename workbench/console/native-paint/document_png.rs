@@ -103,6 +103,22 @@ pub struct RasterTags {
     profile_length: usize,
 }
 
+fn open_raster(path: &str) -> Result<RasterReader, png::DecodingError> {
+    let mut decoder = Decoder::new(BufReader::new(File::open(path)?));
+    if decoder.read_header_info()?.bit_depth != BitDepth::Sixteen {
+        decoder.set_transformations(Transformations::EXPAND);
+    }
+    let reader = decoder.read_info()?;
+    let info = reader.info();
+    // The default IDAT image must cover the PNG canvas.
+    if info.frame_control.is_some_and(|frame| {
+        frame.width != info.width || frame.height != info.height || frame.x_offset != 0 || frame.y_offset != 0
+    }) {
+        return Err(Error::new(ErrorKind::InvalidData, "Invalid default PNG frame").into());
+    }
+    Ok(reader)
+}
+
 /// Open a supported raster and expose its color tags until decoding or closing.
 ///
 /// # Safety
@@ -117,21 +133,8 @@ pub unsafe extern "C" fn arachne_open_document_raster_v1(
 ) -> *mut RasterReader {
     let path = unsafe { from_raw_parts(path, path_length) };
     let Ok(path) = std::str::from_utf8(path) else { return null_mut() };
-    let Ok(file) = File::open(path) else { return null_mut() };
-    let mut decoder = Decoder::new(BufReader::new(file));
-    let Ok(header) = decoder.read_header_info() else { return null_mut() };
-    if header.bit_depth != BitDepth::Sixteen {
-        decoder.set_transformations(Transformations::EXPAND);
-    }
-    let Ok(reader) = decoder.read_info() else { return null_mut() };
+    let Ok(reader) = open_raster(path) else { return null_mut() };
     let info = reader.info();
-    // Arachne places the default IDAT image. If it is also an animation
-    // frame, its rectangle must cover the PNG canvas.
-    if info.frame_control.is_some_and(|frame| {
-        frame.width != info.width || frame.height != info.height || frame.x_offset != 0 || frame.y_offset != 0
-    }) {
-        return null_mut();
-    }
     let cicp = info.coding_independent_code_points;
     let flags = u8::from(info.srgb.is_some())
         | (u8::from(info.gama_chunk.is_some_and(|gamma| gamma.into_scaled() == 100_000)) << 1)
@@ -171,11 +174,17 @@ fn rgba8<const CHANNELS: usize>(row: &[u8], x: usize) -> [u8; 4] {
 }
 
 #[inline]
-fn gray16(row: &[u8], x: usize, transparent: Option<u16>) -> [u8; 4] {
+fn gray16(row: &[u8], x: usize, transparent: Option<u16>, mesh_mask: bool) -> [u8; 4] {
     let x = x * 2;
     let sample = u16::from_be_bytes([row[x], row[x + 1]]);
-    let gray = ((u32::from(sample) + 128) / 257) as u8;
-    let alpha = if transparent == Some(sample) { 0 } else { 255 };
+    // Mesh masks retain the original byte conversion for integer grayscale.
+    let (gray, clear) = if mesh_mask {
+        let gray = sample.min(255) as u8;
+        (gray, transparent.map(|key| key as u8) == Some(gray))
+    } else {
+        (((u32::from(sample) + 128) / 257) as u8, transparent == Some(sample))
+    };
+    let alpha = if clear { 0 } else { 255 };
     [gray, gray, gray, alpha]
 }
 
@@ -276,6 +285,7 @@ fn decode_raster<T>(
     [x, y, width, height]: [u32; 4],
     [out_width, out_height]: [u32; 2],
     bottom_up: bool,
+    mesh_mask: bool,
     output: &mut [MaybeUninit<T>],
     pixel: impl Fn([u8; 4]) -> T,
     center: impl Fn([[u8; 4]; 4]) -> T,
@@ -299,8 +309,20 @@ fn decode_raster<T>(
             raster_rows(png, origin, width, step, bottom_up, output, &pixel, &center, rgba8::<4>)?,
         (ColorType::Rgb, BitDepth::Eight) =>
             raster_rows(png, origin, width, step, bottom_up, output, &pixel, &center, rgba8::<3>)?,
-        (ColorType::GrayscaleAlpha, BitDepth::Eight) =>
-            raster_rows(png, origin, width, step, bottom_up, output, &pixel, &center, rgba8::<2>)?,
+        (ColorType::GrayscaleAlpha, BitDepth::Eight) => {
+            let original_key = if mesh_mask && info.color_type == ColorType::Grayscale
+                && matches!(info.bit_depth, BitDepth::Two | BitDepth::Four)
+            {
+                info.trns.as_deref().and_then(|bytes| bytes.first().copied())
+            } else { None };
+            raster_rows(png, origin, width, step, bottom_up, output, &pixel, &center, |row, x| {
+                let mut rgba = rgba8::<2>(row, x);
+                if let Some(key) = original_key {
+                    rgba[3] = if rgba[0] == key { 0 } else { 255 };
+                }
+                rgba
+            })?;
+        }
         (ColorType::Grayscale, BitDepth::Eight) =>
             raster_rows(png, origin, width, step, bottom_up, output, &pixel, &center, rgba8::<1>)?,
         (ColorType::Grayscale, BitDepth::Sixteen) => {
@@ -309,7 +331,7 @@ fn decode_raster<T>(
                 _ => None,
             };
             raster_rows(png, origin, width, step, bottom_up, output, &pixel, &center, |row, x| {
-                gray16(row, x, transparent)
+                gray16(row, x, transparent, mesh_mask)
             })?;
         }
         (ColorType::GrayscaleAlpha, BitDepth::Sixteen) =>
@@ -362,10 +384,10 @@ pub unsafe extern "C" fn arachne_decode_document_raster_v3(
     let output = unsafe { from_raw_parts_mut(output, extent[0] as usize * extent[1] as usize) };
     let transfer = DecodeRgba { color, alpha };
     let result = if gray {
-        decode_raster(reader, *crop, *extent, bottom_up, output,
+        decode_raster(reader, *crop, *extent, bottom_up, false, output,
             |pixel| transfer.pixel::<true>(pixel), |taps| transfer.center::<true>(taps))
     } else {
-        decode_raster(reader, *crop, *extent, bottom_up, output,
+        decode_raster(reader, *crop, *extent, bottom_up, false, output,
             |pixel| transfer.pixel::<false>(pixel), |taps| transfer.center::<false>(taps))
     };
     raster_status(result)
@@ -388,13 +410,80 @@ pub unsafe extern "C" fn arachne_decode_document_bytes_v1(
     let [_, _, width, height] = *crop;
     if side == 0 {
         let output = unsafe { from_raw_parts_mut(output.cast(), width as usize * height as usize) };
-        raster_status(decode_raster(reader, *crop, [width, height], false, output,
+        raster_status(decode_raster(reader, *crop, [width, height], false, false, output,
             |pixel| pixel, |_| unreachable!("full-size reads use one sample per pixel")))
     } else {
         let output = unsafe { from_raw_parts_mut(output.cast(), side as usize * side as usize) };
-        raster_status(decode_raster(reader, *crop, [side, side], false, output,
+        raster_status(decode_raster(reader, *crop, [side, side], false, false, output,
             |_| unreachable!("reduced reads use four samples per pixel"), |taps| taps))
     }
+}
+
+fn mesh_mask_value(mode: u8, light: u8) -> u8 {
+    let light = f64::from(light);
+    match mode {
+        1 => 255 - light as u8,
+        2 => ((light - 128.0) * 255.0 / 127.0).round_ties_even().max(0.0) as u8,
+        _ => ((128.0 - light) * 255.0 / 128.0).round_ties_even().max(0.0) as u8,
+    }
+}
+
+/// Extract a grayscale mask from the default image of an existing PNG.
+/// # Safety
+/// Path contains path_length UTF-8 bytes. Color and status are initialized
+/// readable and writable slots respectively. Release a successful result
+/// with arachne_free_document_png_v1. Status 2 indicates no matching ID.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_extract_mesh_mask_png_v1(
+    path: *const u8,
+    path_length: usize,
+    mode: u8,
+    color: &[u8; 3],
+    length: &mut usize,
+    status: &mut u8,
+) -> *mut u8 {
+    *length = 0;
+    *status = 0;
+    let Ok(path) = std::str::from_utf8(unsafe { from_raw_parts(path, path_length) }) else { return null_mut() };
+    let Ok(mut png) = open_raster(path) else { return null_mut() };
+    let (width, height) = (png.info().width, png.info().height);
+    if width == 0 || height == 0 || width > 8192 || height > 8192 || mode > 3 {
+        return null_mut();
+    }
+    let mut mask = vec![MaybeUninit::uninit(); width as usize * height as usize];
+    let table: [u8; 256] = std::array::from_fn(|i| mesh_mask_value(mode, i as u8));
+    let pixel = |[r, g, b, a]: [u8; 4]| {
+        if mode == 0 {
+            255 * u8::from([r, g, b] == *color && a != 0)
+        } else {
+            // Keep the original integer luminance, including hidden RGB.
+            let light = (19595 * u32::from(r) + 38470 * u32::from(g) + 7471 * u32::from(b) + 32768) >> 16;
+            table[light as usize]
+        }
+    };
+    if !matches!(decode_raster(&mut png, [0, 0, width, height], [width, height], false, true,
+        &mut mask, pixel, |_| unreachable!("mesh masks are not resized")), Ok(true))
+    {
+        return null_mut();
+    }
+    drop(png);
+    // A successful full-size decode initializes every mask pixel.
+    let mask = unsafe { from_raw_parts(mask.as_ptr().cast::<u8>(), mask.len()) };
+    if mode == 0 && !mask.iter().any(|&value| value != 0) {
+        *status = 2;
+        return null_mut();
+    }
+    let mut info = Info::with_size(width, height);
+    info.color_type = ColorType::Grayscale;
+    info.bit_depth = BitDepth::Eight;
+    let width = width as usize;
+    let Ok(bytes) = encode(info, false, |y| &mask[y * width..(y + 1) * width]) else {
+        *status = 3;
+        return null_mut();
+    };
+    *status = 1;
+    *length = bytes.len();
+    Box::into_raw(bytes.into_boxed_slice()).cast::<u8>()
 }
 
 fn raster_status(result: Result<bool, png::DecodingError>) -> u8 {

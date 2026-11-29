@@ -2,11 +2,10 @@
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
 
 from model_glb import Model, normalize
 from model_surface import world_triangle_frames, xyz
-from paint_kernel import normal_atlas_kernel
+from paint_kernel import normal_atlas_kernel, write_mesh_png
 
 
 class HighSurface:
@@ -92,5 +91,5 @@ def normal_map(surface, source, high_file, front, rear, out, steps=()):
     pixels, hits = high.bake(surface, shading, uv, frames, front, rear)
     if not hits:
         raise ValueError('没有命中高模，请检查两个模型的坐标与投射距离')
-    Image.fromarray(pixels).save(out)
+    write_mesh_png(out, pixels)
     return dict(hits=hits,valid=len(surface.ids))
