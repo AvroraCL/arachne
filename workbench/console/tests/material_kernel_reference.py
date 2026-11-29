@@ -384,3 +384,29 @@ def decal_coordinates(u,v,layer,shape):
     sx,sy = layer.get('uvScale',(1,1))
     x,y = u-layer['x'],v-layer['y']
     return ((x*cos+y*sin)/(width*scale*sx)+.5,(-x*sin+y*cos)/(height*scale*sy)+.5)
+
+
+
+def spatial_decal(surface,projector,image_shape):
+    from paint_surface import projector_visibility
+
+    center = np.asarray(projector['center'],dtype=np.float32)
+    normal = np.asarray(projector['normal'],dtype=np.float32)
+    up = np.asarray(projector['up'],dtype=np.float32)
+    normal /= np.linalg.norm(normal)
+    right = np.cross(up,normal)
+    right /= np.linalg.norm(right)
+    up = np.cross(normal,right)
+    angle = math.radians(projector['rotation'])
+    right,up = right*math.cos(angle)+up*math.sin(angle),up*math.cos(angle)-right*math.sin(angle)
+    height,width = image_shape[:2]
+    extent = projector['size']*np.array([width,height],np.float32)/max(width,height)
+    basis = np.stack([right/extent[0],-up/extent[1],normal],axis=1)
+    ids = surface.ids[np.einsum('ij,j->i',surface.normals[surface.owner[surface.ids]],normal)>.15]
+    coords = (surface.xyz[ids]-center)@basis
+    inside = (np.abs(coords[:,:2])<=.5).all(axis=1)&(np.abs(coords[:,2])<=projector['depth'])
+    ids,coords = ids[inside],coords[inside]
+    if not len(ids):
+        return ids,coords[:,:2]
+    visible = projector_visibility((surface.positions-center)@basis,coords)
+    return ids[visible],coords[visible,:2]+.5

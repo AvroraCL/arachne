@@ -137,11 +137,12 @@ test('Rust projector compaction preserves atlas IDs and UVs for oblique rectangu
 from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
-from paint_kernel import projector_sample_kernels
+from paint_kernel import spatial_projector_kernel
+from tests.material_kernel_reference import spatial_decal
 from paint_surface import Surface
 
-kernels=projector_sample_kernels()
-if kernels is None:
+project=spatial_projector_kernel()
+if project is None:
     print('unbuilt')
     raise SystemExit(0)
 
@@ -159,8 +160,7 @@ for indexes,owner_type in ((np.int32,np.int64),(np.int64,np.int32)):
             options=dict(center=[.07,-.09,.15],normal=[-.25,.62,.78],up=[.2,.9,-.31],
                          size=1.2,depth=.19,rotation=rotation)
             shape=(132,481)
-            with patch('paint_surface.projector_sample_kernels',return_value=None):
-                expected=Surface._project(surface,options,shape)
+            expected=spatial_decal(surface,options,shape)
             with patch('paint_surface.projector_visibility',side_effect=AssertionError('Python projector ran')):
                 actual=Surface._project(surface,options,shape)
             assert actual[0].dtype==indexes and actual[1].dtype==np.float32
@@ -172,7 +172,12 @@ for indexes,owner_type in ((np.int32,np.int64),(np.int64,np.int32)):
 points=np.array([[.5,-.5,.375],[0,0,np.nextafter(np.float32(.375),np.float32(1))],
                  [np.nextafter(np.float32(.5),np.float32(1)),0,0],[0,0,-.375]],dtype=np.float32)
 indices=np.array([28,20,11,9],np.int32)
-order,uv=kernels[1](indices,points,np.empty((0,3,3),np.float32),.375)
+world=np.zeros((29,3),np.float32)
+world[indices]=points*np.array([1,-1,1],np.float32)
+fixture=SimpleNamespace(ids=indices,owner=np.zeros(len(world),np.int32),xyz=world,
+                        normals=np.array([[0,0,1]],np.float32),positions=np.empty((0,3,3),np.float32))
+params=dict(center=[0,0,0],normal=[0,0,1],up=[0,1,0],size=1,depth=.375,rotation=0)
+order,uv=project(fixture,params,(16,16))
 np.testing.assert_array_equal(order,[28,9])
 np.testing.assert_array_equal(uv,[[1,0],[.5,.5]])
 print('native')

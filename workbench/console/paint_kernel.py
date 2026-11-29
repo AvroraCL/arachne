@@ -2363,54 +2363,76 @@ def projector_visibility_kernel():
 
 
 @lru_cache(maxsize=1)
-def projector_sample_kernels():
-    from ctypes import c_bool, c_float, c_size_t, c_void_p
+def spatial_projector_kernel():
+    from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_uint8, c_void_p
     import numpy as np
 
-    library = native_paint_library()
-    gather = getattr(library, 'arachne_projector_receivers_v1', None)
-    clip = getattr(library, 'arachne_projector_uvs_v1', None)
-    if gather is None or clip is None:
+    solve = getattr(native_paint_library(),'arachne_project_spatial_decal_v1',None)
+    if solve is None:
         return None
-    gather.argtypes = [c_void_p, c_size_t, c_bool, c_void_p, c_bool, c_void_p,
-                       c_size_t, c_void_p, c_size_t, c_void_p, c_void_p, c_void_p]
-    gather.restype = c_size_t
-    clip.argtypes = [c_void_p, c_size_t, c_bool, c_void_p, c_void_p, c_size_t, c_float, c_void_p, c_void_p]
-    clip.restype = c_size_t
-    indexes = (np.int32, np.int64)
+    point = c_float*3
+    scalar = POINTER(c_float)
+    math_step = CFUNCTYPE(c_bool,c_uint8,c_size_t,scalar,scalar,scalar)
 
-    def receivers(ids, owners, points, facing, center):
-        if (ids.ndim != 1 or ids.dtype not in indexes or owners.ndim != 1 or owners.dtype not in indexes
-                or points.shape != (len(owners),3) or points.dtype != np.float32
-                or facing.ndim != 1 or facing.dtype != np.bool_ or center.shape != (3,) or center.dtype != np.float32
-                or not all(array.flags.carray for array in (ids, owners, points, facing, center))):
-            return None
-        selected = np.empty_like(ids)
-        offsets = np.empty((len(ids),3),dtype=np.float32)
-        used = gather(ids.ctypes.data, len(ids), ids.itemsize == 8, owners.ctypes.data, owners.itemsize == 8,
-                      points.ctypes.data, len(points), facing.ctypes.data, len(facing), center.ctypes.data,
-                      selected.ctypes.data, offsets.ctypes.data)
+    class Samples(Structure):
+        _fields_ = [(name,c_void_p) for name in ('ids','owners','points','normals','triangles')]+[
+            (name,c_size_t) for name in ('count','atlas_count','face_count','triangle_count')]+[
+            ('wide_ids',c_bool),('wide_owners',c_bool)]
+
+    class Projector(Structure):
+        _fields_ = [(name,point) for name in ('center','normal','up')]+[
+            ('size',c_float),('depth',c_float),('rotation',c_double),('width',c_size_t),('height',c_size_t)]
+
+    solve.argtypes,solve.restype = [POINTER(Samples),POINTER(Projector),math_step,c_void_p,c_void_p],c_size_t
+
+    def project(surface,settings,image_shape):
+        ids, owners, points, normals, triangles = (surface.ids,surface.owner,surface.xyz,surface.normals,surface.positions)
+        index_types = (np.int32,np.int64)
+        height,width = image_shape[:2]
+        if (ids.ndim!=1 or owners.ndim!=1 or ids.dtype not in index_types or owners.dtype not in index_types
+                or points.shape!=(len(owners),3) or normals.shape!=(len(normals),3)
+                or triangles.shape!=(len(triangles),3,3) or min(width,height)<1
+                or any(value.dtype!=np.float32 for value in (points,normals,triangles))):
+            raise ValueError('三维贴花的表面或投影图像格式无效')
+        inputs = tuple(np.require(value,requirements=('C','A')) for value in (ids,owners,points,normals,triangles))
+        samples = Samples(*(value.ctypes.data for value in inputs),len(ids),len(owners),len(normals),len(triangles),
+                          ids.itemsize==8,owners.itemsize==8)
+        projector = Projector(*(point(*settings[name]) for name in ('center','normal','up')),
+                              settings['size'],settings['depth'],settings['rotation'],width,height)
+        selected = np.empty(len(ids),ids.dtype)
+        uv = np.empty((len(ids),2),np.float32)
+        failure = None
+        view = np.ctypeslib.as_array
+
+        @math_step
+        def compatible_math(stage,count,source,basis,output):
+            # Keep the prior NumPy wheel's rounding for saved projection edges.
+            nonlocal failure
+            try:
+                if stage==0:
+                    output[0] = np.linalg.norm(view(source,shape=(3,)))
+                elif stage==1:
+                    directions = view(source,shape=(count,3))
+                    np.einsum('ij,j->i',directions,view(basis,shape=(3,)),out=view(output,shape=(count,)))
+                else:
+                    shape = (count,3) if stage==2 else (count,3,3)
+                    np.matmul(view(source,shape=shape),view(basis,shape=(3,3)),out=view(output,shape=shape))
+                return True
+            except (ValueError, TypeError, FloatingPointError, MemoryError) as error:
+                failure = error
+                return False
+
+        used = solve(byref(samples),byref(projector),compatible_math,selected.ctypes.data,uv.ctypes.data)
+        if failure is not None:
+            raise failure
         if used > len(ids):
-            return None
-        return selected[:used], offsets[:used]
-
-    def coordinates(ids, points, triangles, depth):
-        if (ids.ndim != 1 or ids.dtype not in indexes or points.shape != (len(ids),3)
-                or triangles.shape[1:] != (3,3) or points.dtype != np.float32 or triangles.dtype != np.float32
-                or not all(array.flags.carray for array in (ids, points, triangles))):
-            return None
-        selected = np.empty_like(ids)
-        uv = np.empty((len(ids),2),dtype=np.float32)
-        used = clip(ids.ctypes.data, len(ids), ids.itemsize == 8, points.ctypes.data,
-                    triangles.ctypes.data, len(triangles), depth, selected.ctypes.data, uv.ctypes.data)
+            raise ValueError('三维贴花的变换或原 UV 索引无效')
         if used < len(ids):
-            # Compact results own their buffers. In-place resizing caused
-            # rising RSS on repeated large projections on macOS.
-            selected = selected[:used].copy()
-            uv = uv[:used].copy()
+            # Cache only the compact result, even for a small decal on a 4K atlas.
+            return selected[:used].copy(),uv[:used].copy()
         return selected,uv
 
-    return receivers,coordinates
+    return project
 
 
 @lru_cache(maxsize=1)
@@ -4257,7 +4279,7 @@ def require_native_paint():
         material_plan_kernel,
         material_document_sampler, material_mask_stack_kernel, material_crease_angles_kernel,
         material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel, decal_sample_kernel,
-        projector_visibility_kernel, projector_sample_kernels,
+        projector_visibility_kernel, spatial_projector_kernel,
         registration_topology_kernels, registration_guides_kernel, registration_view_kernel,
         registration_cache_writer, registration_cache_reader, registration_surface_kernel,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,

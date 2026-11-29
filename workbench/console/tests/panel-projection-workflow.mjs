@@ -132,11 +132,39 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   assert.ok(canvasColor.ok);
   await fs.writeFile(path.join(folder,'canvas-decal-color.png'),Buffer.from(await canvasColor.arrayBuffer()));
   console.log('Canvas decal placement, UI rotation, exact undo/redo, reopen and 4K bake passed.');
+  const spatialName='三维投影样张';
+  const spatial=await api(paint+'/commands',{revision:decalRedo.revision,operations:[
+    {op:'add',kind:'decal',patch:{name:spatialName,image:maps.color,
+      projector:{center:[-.65,0,0],normal:[.11,.07,1],up:[0,1,0],size:.85,depth:.20,rotation:0}}}
+  ]});
+  const projectedDecal=spatial.paint.layers.find(layer=>layer.name===spatialName);
+  const spatialPixels=await sample(spatial);
+  assert.ok(!spatialPixels.equals(turnedPixels));
+  const underRivet=(128*256+61)*15;
+  assert.deepEqual(spatialPixels.subarray(underRivet,underRivet+3),turnedPixels.subarray(underRivet,underRivet+3));
+  await page.reload();
+  await page.getByRole('button',{name:spatialName,exact:true}).click();
+  if(await projection.getAttribute('open')===null)await projection.locator('summary').click();
+  const savingProjection=page.waitForResponse(response=>response.url().endsWith('/paint/commands'));
+  await rotation.fill('26.25');await rotation.press('Tab');
+  const projectedResponse=await savingProjection;
+  assert.ok(projectedResponse.ok(),await projectedResponse.text());
+  const rotatedSpatial=await projectedResponse.json();
+  assert.equal(rotatedSpatial.paint.layers.find(layer=>layer.id===projectedDecal.id).projector.rotation,26.25);
+  assert.ok(!(await sample(rotatedSpatial,'spatial-decal')).equals(spatialPixels));
+  await shown(rotatedSpatial,'spatial-decal-view');
+  const spatialBake=await bake(rotatedSpatial,'spatial-decal');
+  assert.equal(spatialBake.paintReport.protectedTexelsWritten,0);
+  const spatialColor=await fetch(origin+spatialBake.colorUrl);
+  assert.ok(spatialColor.ok);
+  await fs.writeFile(path.join(folder,'spatial-decal-color.png'),Buffer.from(await spatialColor.arrayBuffer()));
+  console.log('Spatial decal occlusion, UI rotation, preview and 4K bake passed.');
   if(process.env.ARACHNE_PROJECTION_EVIDENCE){
     const evidence=process.env.ARACHNE_PROJECTION_EVIDENCE;
     await fs.mkdir(evidence,{recursive:true});
     const files=['uv-view.png','tri-view.png','rotated-view.png','final.raw','baked-color.png','baked-normal.png',
-      'canvas-decal.raw','canvas-decal-view.png','canvas-decal-color.png'];
+      'canvas-decal.raw','canvas-decal-view.png','canvas-decal-color.png',
+      'spatial-decal.raw','spatial-decal-view.png','spatial-decal-color.png'];
     for(const name of files)await fs.copyFile(path.join(folder,name),path.join(evidence,name));
   }
 }

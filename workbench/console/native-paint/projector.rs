@@ -464,57 +464,23 @@ fn receivers<I: Copy + Into<i64>, O: Copy + Into<i64>>(
     written
 }
 
-/// Gather front-facing atlas samples in their original order and subtract the
-/// projector center. Both output arrays have room for count samples.
-///
-/// # Safety
-/// IDs and owners contain count and atlas_count aligned signed integers of the
-/// indicated widths. Points contains atlas_count triples. Facing contains
-/// face_count bytes. Selected and offsets are separate writable buffers.
-/// Only the returned number of entries is initialized, or usize::MAX on error.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_projector_receivers_v1(
-    ids: *const c_void, count: usize, wide_ids: bool, owners: *const c_void, wide_owners: bool,
-    points: *const Point, atlas_count: usize, facing: *const u8, face_count: usize, center: &Point,
-    selected: *mut c_void, offsets: *mut MaybeUninit<Point>,
-) -> usize {
-    let (points, facing, offsets) = unsafe {
-        (from_raw_parts(points, atlas_count), from_raw_parts(facing, face_count), from_raw_parts_mut(offsets, count))
-    };
-    macro_rules! gather {
-        ($id:ty, $owner:ty) => {{
-            let (ids, owners, selected) = unsafe {
-                (from_raw_parts(ids.cast::<$id>(), count), from_raw_parts(owners.cast::<$owner>(), atlas_count),
-                 from_raw_parts_mut(selected.cast::<MaybeUninit<$id>>(), count))
-            };
-            receivers(ids, owners, points, facing, center, selected, offsets)
-        }};
-    }
-    match (wide_ids, wide_owners) {
-        (false, false) => gather!(i32, i32),
-        (false, true) => gather!(i32, i64),
-        (true, false) => gather!(i64, i32),
-        (true, true) => gather!(i64, i64),
-    }
-}
-
 pub(crate) fn inside([x, y, z]: Point, depth: f32) -> bool {
     x.abs() <= 0.5 && y.abs() <= 0.5 && z.abs() <= depth
 }
 
 fn decal_uvs<I: Copy>(
-    ids: &[I], points: &[Point], triangles: &[Triangle], depth: f32,
-    selected: &mut [MaybeUninit<I>], uv: &mut [MaybeUninit<[f32; 2]>],
+    ids: &mut [I],
+    points: &[Point],
+    triangles: &[Triangle],
+    depth: f32,
+    dense: bool,
+    uv: &mut [MaybeUninit<[f32; 2]>],
 ) -> usize {
-    let in_volume = points.iter().filter(|&&point| inside(point, depth)).take(DENSE_SAMPLES + 1).count();
-    if in_volume == 0 {
-        return 0;
-    }
-    let occluders = Occluders::new(triangles.iter().copied(), in_volume > DENSE_SAMPLES);
+    let occluders = Occluders::new(triangles.iter().copied(), dense);
     let mut written = 0;
-    for (&id, &point) in ids.iter().zip(points) {
+    for (i, &point) in points.iter().enumerate() {
         if inside(point, depth) && !occluders.blocks(point) {
-            selected[written].write(id);
+            ids[written] = ids[i];
             uv[written].write([point[0] + 0.5, point[1] + 0.5]);
             written += 1;
         }
@@ -522,28 +488,217 @@ fn decal_uvs<I: Copy>(
     written
 }
 
-/// Clip projected atlas points, discard blocked points, and return compact UVs.
+#[repr(C)]
+pub struct SpatialProjector {
+    center: Point,
+    normal: Point,
+    up: Point,
+    size: f32,
+    depth: f32,
+    rotation: f64,
+    width: usize,
+    height: usize,
+}
+
+#[repr(C)]
+pub struct ProjectorSamples {
+    ids: *const c_void,
+    owners: *const c_void,
+    points: *const Point,
+    normals: *const Point,
+    triangles: *const Triangle,
+    count: usize,
+    atlas_count: usize,
+    face_count: usize,
+    triangle_count: usize,
+    wide_ids: bool,
+    wide_owners: bool,
+}
+
+const NORM: u8 = 0;
+const FACE_DOTS: u8 = 1;
+const POINT_MATRIX: u8 = 2;
+const TRIANGLE_MATRICES: u8 = 3;
+const INVALID_INPUT: usize = usize::MAX;
+const MATH_FAILED: usize = usize::MAX - 1;
+
+// NumPy wheels have different contraction and reduction orders for the
+// three-element products. Borrow their numerical implementation at this
+// boundary so changing traversal does not move a decal's saved UV edge.
+type ProjectionMath = unsafe extern "C" fn(u8, usize, *const f32, *const f32, *mut f32) -> bool;
+
+fn cross([x, y, z]: Point, [a, b, c]: Point) -> Point {
+    [y * c - z * b, z * a - x * c, x * b - y * a]
+}
+
+fn direction(vector: Point, math: ProjectionMath) -> Option<Point> {
+    let mut result = 0.0;
+    let valid = unsafe { math(NORM, 1, vector.as_ptr(), std::ptr::null(), &mut result) };
+    (valid && result.is_finite() && result > 0.0).then(|| vector.map(|x| x / result))
+}
+
+impl SpatialProjector {
+    fn basis(&self, math: ProjectionMath) -> Option<(Triangle, Point)> {
+        let normal = direction(self.normal, math)?;
+        let right = direction(cross(self.up, normal), math)?;
+        let up = cross(normal, right);
+        let angle = self.rotation.to_radians();
+        let (cos, sin) = (angle.cos() as f32, angle.sin() as f32);
+        let largest = self.width.max(self.height) as f32;
+        let dx = self.size * self.width as f32 / largest;
+        let dy = self.size * self.height as f32 / largest;
+        let basis = std::array::from_fn(|i| {
+            [
+                (right[i] * cos + up[i] * sin) / dx,
+                -(up[i] * cos - right[i] * sin) / dy,
+                normal[i],
+            ]
+        });
+        Some((basis, normal))
+    }
+}
+
+fn projected_buffer<T: Copy>(
+    input: &[T],
+    basis: &Triangle,
+    stage: u8,
+    math: ProjectionMath,
+) -> Option<Vec<T>> {
+    let mut output = Vec::<T>::with_capacity(input.len());
+    if !unsafe {
+        math(
+            stage,
+            input.len(),
+            input.as_ptr().cast(),
+            basis.as_ptr().cast(),
+            output.as_mut_ptr().cast(),
+        )
+    } {
+        return None;
+    }
+    // The callback writes exactly one fixed-size record per input.
+    unsafe {
+        output.set_len(input.len());
+    }
+    Some(output)
+}
+
+fn spatial_project<I: Copy + Into<i64>, O: Copy + Into<i64>>(
+    samples: &ProjectorSamples,
+    ids: &[I],
+    owners: &[O],
+    projector: &SpatialProjector,
+    math: ProjectionMath,
+    selected: &mut [MaybeUninit<I>],
+    uv: &mut [MaybeUninit<[f32; 2]>],
+) -> usize {
+    if ids.is_empty() {
+        return 0;
+    }
+    let Some((basis, normal)) = projector.basis(math) else {
+        return MATH_FAILED;
+    };
+    let mut face_dots = vec![0.0; samples.face_count];
+    if !unsafe {
+        math(
+            FACE_DOTS,
+            samples.face_count,
+            samples.normals.cast(),
+            normal.as_ptr(),
+            face_dots.as_mut_ptr(),
+        )
+    } {
+        return MATH_FAILED;
+    }
+    let facing: Vec<_> = face_dots
+        .iter()
+        .map(|&value| u8::from(value > 0.15))
+        .collect();
+    let points = unsafe { from_raw_parts(samples.points, samples.atlas_count) };
+    let mut offsets = Vec::<Point>::with_capacity(ids.len());
+    let count = receivers(
+        ids,
+        owners,
+        points,
+        &facing,
+        &projector.center,
+        selected,
+        offsets.spare_capacity_mut(),
+    );
+    if count == 0 || count == INVALID_INPUT {
+        return count;
+    }
+    unsafe {
+        offsets.set_len(count);
+    }
+    let Some(points) = projected_buffer(&offsets, &basis, POINT_MATRIX, math) else {
+        return MATH_FAILED;
+    };
+    drop(offsets);
+    let inside_count = points
+        .iter()
+        .filter(|&&point| inside(point, projector.depth))
+        .take(DENSE_SAMPLES + 1)
+        .count();
+    if inside_count == 0 {
+        return 0;
+    }
+
+    let triangles = unsafe { from_raw_parts(samples.triangles, samples.triangle_count) };
+    let offsets: Vec<_> = triangles
+        .iter()
+        .map(|triangle| {
+            triangle.map(|p| std::array::from_fn(|axis| p[axis] - projector.center[axis]))
+        })
+        .collect();
+    let Some(triangles) = projected_buffer(&offsets, &basis, TRIANGLE_MATRICES, math) else {
+        return MATH_FAILED;
+    };
+    drop(offsets);
+    // Receivers initialized this prefix. Compact it in place in atlas order.
+    let selected = unsafe { from_raw_parts_mut(selected.as_mut_ptr().cast::<I>(), count) };
+    decal_uvs(
+        selected,
+        &points,
+        &triangles,
+        projector.depth,
+        inside_count > DENSE_SAMPLES,
+        uv,
+    )
+}
+
+/// Project the atlas on a rectangular decal plane and reject hidden samples.
 ///
 /// # Safety
-/// IDs and points each have count aligned entries. Triangles contains
-/// triangle_count triples of points. Selected and UV are disjoint output
-/// arrays with room for count samples. Only the returned prefix is initialized.
+/// Array buffers correspond to their declared triangle, face, candidate or
+/// atlas counts. Both output arrays have candidate capacity and are disjoint.
+/// The synchronous callback initializes every requested numerical output on
+/// success and never retains borrows. Only the returned output prefix is live.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_projector_uvs_v1(
-    ids: *const c_void, count: usize, wide_ids: bool, points: *const Point,
-    triangles: *const Triangle, triangle_count: usize, depth: f32,
-    selected: *mut c_void, uv: *mut MaybeUninit<[f32; 2]>,
+pub unsafe extern "C" fn arachne_project_spatial_decal_v1(
+    samples: &ProjectorSamples,
+    projector: &SpatialProjector,
+    math: ProjectionMath,
+    selected: *mut c_void,
+    uv: *mut MaybeUninit<[f32; 2]>,
 ) -> usize {
-    let (points, triangles, uv) = unsafe {
-        (from_raw_parts(points, count), from_raw_parts(triangles, triangle_count), from_raw_parts_mut(uv, count))
-    };
-    macro_rules! gather {
-        ($id:ty) => {{
-            let (ids, selected) = unsafe {
-                (from_raw_parts(ids.cast::<$id>(), count), from_raw_parts_mut(selected.cast::<MaybeUninit<$id>>(), count))
+    let uv = unsafe { from_raw_parts_mut(uv, samples.count) };
+    macro_rules! project {
+        ($id:ty, $owner:ty) => {{
+            let (ids, owners, selected) = unsafe {
+                (
+                    from_raw_parts(samples.ids.cast::<$id>(), samples.count),
+                    from_raw_parts(samples.owners.cast::<$owner>(), samples.atlas_count),
+                    from_raw_parts_mut(selected.cast::<MaybeUninit<$id>>(), samples.count),
+                )
             };
-            decal_uvs(ids, points, triangles, depth, selected, uv)
+            spatial_project(samples, ids, owners, projector, math, selected, uv)
         }};
     }
-    if wide_ids { gather!(i64) } else { gather!(i32) }
+    match (samples.wide_ids, samples.wide_owners) {
+        (false, false) => project!(i32, i32),
+        (false, true) => project!(i32, i64),
+        (true, false) => project!(i64, i32),
+        (true, true) => project!(i64, i64),
+    }
 }

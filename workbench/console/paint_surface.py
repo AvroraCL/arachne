@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, byte_mask_blur_kernel, paint_face_components_kernel,
                           paint_face_pick_kernel, paint_region_kernel, paint_selection_sampling_kernel,
-                          paint_transform_writeback_kernel, pixel_lower_bounds_kernel, pixel_union_kernel, projector_sample_kernels,
+                          paint_transform_writeback_kernel, pixel_lower_bounds_kernel, pixel_union_kernel, spatial_projector_kernel,
                           projector_visibility_kernel, read_registration_cache, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
                           spatial_stamp_falloff_kernels, spatial_stamp_index_kernel, uv_brush_samples_kernel,
                           uv_selection_coverage_kernels, uv_selection_raster_kernel)
@@ -251,41 +251,10 @@ class Surface:
         return self.projections[key]
 
     def _project(self, projector, image_shape):
-        center = np.asarray(projector['center'], dtype=np.float32)
-        normal = np.asarray(projector['normal'], dtype=np.float32)
-        up = np.asarray(projector['up'], dtype=np.float32)
-        normal /= np.linalg.norm(normal)
-        right = np.cross(up, normal)
-        right /= np.linalg.norm(right)
-        up = np.cross(normal, right)
-        angle = math.radians(projector['rotation'])
-        right, up = right*math.cos(angle)+up*math.sin(angle), up*math.cos(angle)-right*math.sin(angle)
-        height, width = image_shape[:2]
-        extent = projector['size'] * np.array([width,height],dtype=np.float32) / max(width,height)
-        basis = np.stack([right/extent[0],-up/extent[1],normal],axis=1)
-        kernels = projector_sample_kernels()
-        if kernels is not None and self.positions.dtype == np.float32:
-            facing = np.einsum('ij,j->i',self.normals,normal)>.15
-            prepared = kernels[0](self.ids,self.owner,self.xyz,facing,center)
-            if prepared is not None:
-                ids, offsets = prepared
-                if not len(ids):
-                    return np.empty(0,ids.dtype), np.empty((0,2),dtype=np.float32)
-                # The original matrix batch preserves rounding on decal edges.
-                coords = offsets @ basis
-                del prepared, offsets
-                result = kernels[1](ids,coords,(self.positions-center) @ basis,projector['depth'])
-                if result is not None:
-                    return result
-        ids = self.ids[np.einsum('ij,j->i',self.normals[self.owner[self.ids]],normal)>.15]
-        coords = (self.xyz[ids]-center) @ basis
-        inside = (np.abs(coords[:,:2])<=.5).all(axis=1)&(np.abs(coords[:,2])<=projector['depth'])
-        ids, coords = ids[inside], coords[inside]
-        if not len(ids):
-            return ids, coords[:,:2]
-        triangles = (self.positions-center) @ basis
-        visible = projector_visibility(triangles,coords)
-        return ids[visible], coords[visible,:2]+.5
+        project = spatial_projector_kernel()
+        if project is None:
+            raise RuntimeError('三维贴花需要新版 Rust 内核，请重新构建工作台')
+        return project(self,projector,image_shape)
 
     def stroke(self, stroke):
         if 'rect' in stroke:
