@@ -128,6 +128,24 @@ assert actual.shape==(1024,1024)
 assert ((actual>0)&(actual<255)).any()
 np.testing.assert_array_equal(actual,np.asarray(Image.open(BytesIO(expected))))
 `,JSON.stringify(selected.rect),maskFile(selected.coverage),previewPath],{stdio:'inherit'});
+  for(const [view,label,outside] of [['black','黑底',[0,0,0,255]],['white','白底',[255,255,255,255]],
+                                     ['overlay','红色叠加',[209,42,49,148]]]){
+    const changed=page.waitForResponse(r=>r.url().endsWith('/image-edge-view')&&r.request().postDataJSON()?.view===view);
+    await edgeView.click();
+    await page.getByRole('option',{name:label,exact:true}).click();
+    const reply=await changed;
+    assert.equal(reply.status(),200,reply.ok()?'':await reply.text());
+    const file=path.join(data,view+'-preview.png');
+    await fs.writeFile(file,await reply.body());
+    execFileSync(pythonExecutable(),['-B','-c',`
+from PIL import Image
+import json,sys
+with Image.open(sys.argv[1]) as pixels:
+    assert pixels.mode=='RGBA' and pixels.size==(1024,1024)
+    assert pixels.getpixel((512,512))==(237,110,37,255)
+    assert pixels.getpixel((51,51))==tuple(json.loads(sys.argv[2]))
+`,file,JSON.stringify(outside)],{stdio:'inherit'});
+  }
   await edgeView.click();
   await page.getByRole('option',{name:'画布',exact:true}).click();
   async function localEdge(start,end){

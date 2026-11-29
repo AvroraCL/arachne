@@ -1,7 +1,82 @@
-//! Color-guided selection refinement and premultiplied edge decontamination.
+//! Selection inspection, color-guided refinement and edge decontamination.
 
 use crate::filters::blur;
+use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
+
+const RED: [u8; 3] = [209, 42, 49];
+
+#[inline]
+fn shift_div_255(dividend: u32) -> u32 {
+    ((dividend >> 8) + dividend) >> 8
+}
+
+#[inline]
+fn inspect_red(pixel: [u8; 4], alpha: u8) -> [u8; 4] {
+    if alpha == 0 {
+        return pixel;
+    }
+    // Match Pillow's 7-bit fixed-point source-over on straight RGBA bytes.
+    let source = u32::from(alpha);
+    let destination = u32::from(pixel[3]) * (255 - source);
+    let output = source * 255 + destination;
+    let source_weight = source * 255 * 255 * 128 / output;
+    let destination_weight = 255 * 128 - source_weight;
+    let mut result = pixel;
+    for (channel, &red) in result[..3].iter_mut().zip(&RED) {
+        let weighted = u32::from(red) * source_weight + u32::from(*channel) * destination_weight;
+        *channel = (shift_div_255(weighted + (128 << 7)) >> 7) as u8;
+    }
+    result[3] = shift_div_255(output + 128) as u8;
+    result
+}
+
+/// Render black (0), white (1), red outside the mask (2), or the separate
+/// coverage tint (3) without creating intermediate RGBA images.
+///
+/// # Safety
+/// Each of height coverage rows contains width bytes. For modes other than
+/// the stand-alone coverage tint, the image also has width RGBA pixels per
+/// row. Strides are signed and measured in input elements. The independent
+/// output has width * height writable RGBA slots.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_inspect_edge_v1(
+    mask: *const u8,
+    mask_stride: isize,
+    image: *const [u8; 4],
+    image_stride: isize,
+    width: usize,
+    height: usize,
+    mode: u8,
+    output: *mut MaybeUninit<[u8; 4]>,
+) {
+    let output = unsafe { from_raw_parts_mut(output, width * height) };
+    let opacity: [u8; 256] = std::array::from_fn(|value| (value as f64 * 0.58).round_ties_even() as u8);
+    for (y, row) in output.chunks_exact_mut(width).enumerate() {
+        let mask = unsafe { from_raw_parts(mask.offset(y as isize * mask_stride), width) };
+        if mode == 3 {
+            for (pixel, &mask) in row.iter_mut().zip(mask) {
+                let [r, g, b] = RED;
+                pixel.write([r, g, b, opacity[usize::from(mask)]]);
+            }
+            continue;
+        }
+        let pixels = unsafe { from_raw_parts(image.offset(y as isize * image_stride), width) };
+        if mode == 2 {
+            for ((pixel, &color), &mask) in row.iter_mut().zip(pixels).zip(mask) {
+                pixel.write(inspect_red(color, opacity[usize::from(255 - mask)]));
+            }
+        } else {
+            let background = u32::from(mode == 1) * 255;
+            for ((pixel, &color), &mask) in row.iter_mut().zip(pixels).zip(mask) {
+                let alpha = u32::from(color[3]) * u32::from(mask) / 255;
+                let matte = background * (255 - alpha);
+                let channel = |c| shift_div_255(u32::from(c) * alpha + matte + 128) as u8;
+                pixel.write([channel(color[0]), channel(color[1]), channel(color[2]), 255]);
+            }
+        }
+    }
+}
 
 struct Median {
     bins: [[u32; 256]; 3],

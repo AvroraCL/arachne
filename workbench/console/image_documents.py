@@ -20,7 +20,7 @@ from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_
 from paint_text import shadow_mask, gradient_axes
 from paint_kernel import (affine_mask_kernel, affine_sampling_kernel, affine_shape_kernel, bilinear_sampling_kernel,
                           byte_mask_blur_kernel, color_selection_kernel, composite_tile_kernel, composite_tone_tile_kernel,
-                          document_encoding_kernel, edge_color_kernel, flat_rectangle_kernel,
+                          document_encoding_kernel, edge_color_kernel, edge_inspection_kernel, flat_rectangle_kernel,
                           gray_png_kernels, guided_edge_kernel, image_gradient_kernels, image_warp_tiles_kernel,
                           inverse_grid_kernel, rgba_decoding_kernel,
                           path_selection_kernel, selection_mask_kernels, selection_morphology_kernel,
@@ -2125,6 +2125,28 @@ def image_selection_sample(document,assets,options,size):
     return struct.pack('>I',len(metadata))+metadata+(png_bytes(pixels) if outline is not None else b'')
 
 
+def edge_inspection_pixels(pixels,mask,view):
+    if (native := edge_inspection_kernel()) is not None:
+        return native(pixels,mask,view)
+    if view == 'coverage':
+        result = np.empty((*mask.shape,4), dtype=np.uint8)
+        result[:,:,:3] = (209,42,49)
+        result[:,:,3] = np.rint(mask*.58)
+        return result
+    from PIL import ImageChops
+    rgba = Image.fromarray(pixels)
+    coverage = Image.fromarray(mask)
+    if view == 'overlay':
+        red = Image.new('RGBA',rgba.size,(209,42,49,255))
+        red.putalpha(ImageChops.invert(coverage).point(lambda n: n*.58))
+        rgba.alpha_composite(red)
+        return np.asarray(rgba)
+    rgba.putalpha(ImageChops.multiply(rgba.getchannel('A'),coverage))
+    background = Image.new('RGBA',rgba.size,'black' if view=='black' else 'white')
+    background.alpha_composite(rgba)
+    return np.asarray(background)
+
+
 def image_edge_view(document,assets,size,options):
     view = options['view']
     def preview(pixels, space=None):
@@ -2133,33 +2155,19 @@ def image_edge_view(document,assets,size,options):
         # Compute feather and asset masks on their authored grid before reducing for display.
         mask = selection_pixels(ImageSurface(4096,assets), options.get('selection'))
         alpha = framed_pixels(mask,document,limit=size)
-        result = np.empty((*alpha.shape,4), dtype=np.uint8)
-        result[:,:,:3] = (209,42,49)
-        result[:,:,3] = np.rint(alpha*.58)
-        return png_bytes(result)
+        return png_bytes(edge_inspection_pixels(None,alpha,view))
     if view == 'original':
         return preview(composite_document(document,assets,size),document['colorSpace'])
     surface = ImageSurface(size,assets)
     mask = selection_pixels(surface,options['selection']) if options.get('selection') else np.full((size,size),255,np.uint8)
     if view == 'mask':
         return preview(mask)
-    rgba = Image.fromarray(composite_document(document,assets,size))
-    coverage = Image.fromarray(mask)
-    if view == 'overlay':
-        from PIL import ImageChops
-        space=document['colorSpace']
-        if space in GRAY_SPACES:
-            rgba=convert_image(rgba,profile_bytes(space),profile_bytes('srgb'))
-            space='srgb'
-        red = Image.new('RGBA',rgba.size,(209,42,49,255))
-        red.putalpha(ImageChops.invert(coverage).point(lambda n: n*.58))
-        rgba.alpha_composite(red)
-        return preview(np.asarray(rgba),space)
-    from PIL import ImageChops
-    rgba.putalpha(ImageChops.multiply(rgba.getchannel('A'),coverage))
-    background = Image.new('RGBA',rgba.size,'black' if view=='black' else 'white')
-    background.alpha_composite(rgba)
-    return preview(np.asarray(background),document['colorSpace'])
+    rgba = composite_document(document,assets,size)
+    space = document['colorSpace']
+    if view=='overlay' and space in GRAY_SPACES:
+        rgba = np.asarray(convert_image(Image.fromarray(rgba),profile_bytes(space),profile_bytes('srgb')))
+        space = 'srgb'
+    return preview(edge_inspection_pixels(rgba,mask,view),space)
 
 
 def png_bytes(pixels, color_space=None, output_space=None):

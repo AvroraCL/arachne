@@ -357,6 +357,42 @@ def guided_edge_kernel():
 
 
 @lru_cache(maxsize=1)
+def edge_inspection_kernel():
+    from ctypes import c_size_t, c_ssize_t, c_uint8, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_inspect_edge_v1',None)
+    if solve is None:
+        return None
+    output = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=3,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [c_void_p,c_ssize_t,c_void_p,c_ssize_t,c_size_t,c_size_t,c_uint8,output]
+    solve.restype = None
+    modes = {'black':0,'white':1,'overlay':2,'coverage':3}
+
+    def inspect(pixels,mask,view):
+        mask = np.asarray(mask,dtype=np.uint8)
+        if mask.strides[1]!=1:
+            mask = np.ascontiguousarray(mask)
+        height,width = mask.shape
+        if not width or not height:
+            raise ValueError('边缘检查图像为空')
+        if view=='coverage':
+            source,stride = None,0
+        else:
+            pixels = np.asarray(pixels,dtype=np.uint8)
+            if pixels.shape!=(height,width,4):
+                raise ValueError('边缘检查图像与选区尺寸不一致')
+            if pixels.strides[1:]!=(4,1) or pixels.strides[0]%4!=0:
+                pixels = np.ascontiguousarray(pixels)
+            source,stride = pixels.ctypes.data,pixels.strides[0]//4
+        result = np.empty((height,width,4),dtype=np.uint8)
+        solve(mask.ctypes.data,mask.strides[0],source,stride,width,height,modes[view],result)
+        return result
+
+    return inspect
+
+
+@lru_cache(maxsize=1)
 def edge_color_kernel():
     from ctypes import c_float, c_size_t
     import numpy as np
@@ -3325,7 +3361,7 @@ def require_native_paint():
     kernels = (
         inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, color_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
-        selection_morphology_kernel, guided_edge_kernel, edge_color_kernel,
+        selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,
         gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
         transfer_rgb_kernel, adjustment_layer_kernel, material_mix_kernel, material_finish_group_kernel,

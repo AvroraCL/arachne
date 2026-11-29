@@ -329,6 +329,49 @@ assert np.array_equal(edited[:24],coarse[:24])
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
 });
 
+test('native edge inspection matches Pillow for every pair of image alpha and mask coverage',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from io import BytesIO
+from unittest.mock import patch
+import numpy as np
+from PIL import Image
+from image_documents import edge_inspection_pixels, image_edge_view
+from paint_kernel import edge_inspection_kernel
+
+if edge_inspection_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+axis=np.arange(256,dtype=np.uint8)
+rgba=np.random.default_rng(193).integers(0,256,(256,256,4),dtype=np.uint8)
+rgba[:,:,3]=axis[:,None]
+mask=np.broadcast_to(axis,(256,256))
+for image,coverage in ((rgba,mask),(rgba[::-1,1:-1],mask[::-1,1:-1]),
+                       (rgba[::2,::-2],mask[::2,::-2])):
+    for mode in ('black','white','overlay','coverage'):
+        source=None if mode=='coverage' else image
+        with patch('image_documents.edge_inspection_kernel',return_value=None):
+            expected=edge_inspection_pixels(source,coverage,mode)
+        np.testing.assert_array_equal(edge_inspection_pixels(source,coverage,mode),expected)
+
+gray=rgba.copy()
+gray[:,:,:3]=rgba[:,:,:1]
+for space,image in (('srgb',rgba),('linear',rgba),('gray-linear',gray)):
+    with patch('image_documents.composite_document',return_value=image):
+        for mode in ('black','white','overlay'):
+            args=({'colorSpace':space},{},256,{'view':mode,'selection':{'rect':[.1,.18,.79,.9]}})
+            with patch('image_documents.edge_inspection_kernel',return_value=None):
+                expected=image_edge_view(*args)
+            actual=image_edge_view(*args)
+            with Image.open(BytesIO(expected)) as before, Image.open(BytesIO(actual)) as after:
+                assert before.mode==after.mode and before.info==after.info
+                np.testing.assert_array_equal(np.asarray(before),np.asarray(after))
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare inspection pixels');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native edge tools retain selection bytes, swatch fallbacks and premultiplied alpha',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
