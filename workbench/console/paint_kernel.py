@@ -1387,8 +1387,7 @@ def bicubic_resize_kernel():
 def document_raster_kernel():
     from ctypes import Structure, byref, c_bool, c_char_p, c_size_t, c_uint8, c_uint32, c_void_p, string_at
     import numpy as np
-    from PIL import Image
-    from image_color_spaces import convert_image, input_space_from_tags, png_cicp_space
+    from image_color_spaces import convert_pixels, input_space_from_tags, png_cicp_space
 
     library = native_paint_library()
     solve = getattr(library,'arachne_decode_document_raster_v3',None)
@@ -1461,7 +1460,7 @@ def document_raster_kernel():
                 if status!=1:
                     return None
                 if conversion is not None:
-                    pixels = np.asarray(convert_image(Image.fromarray(pixels),*conversion))
+                    convert_pixels(pixels,*conversion,in_place=True)
                 if straight:
                     return pixels,transfer
                 if reduced:
@@ -3360,6 +3359,38 @@ def selection_mask_kernels():
 
 
 @lru_cache(maxsize=1)
+def icc_rgba_kernel():
+    from ctypes import c_bool, c_char_p, c_size_t, c_ssize_t, c_void_p
+    import numpy as np
+
+    convert = getattr(native_paint_library(),'arachne_convert_icc_rgba_v1',None)
+    if convert is None:
+        return None
+    convert.argtypes = [c_void_p,c_ssize_t,c_void_p,c_size_t,c_size_t,c_char_p,c_size_t,c_char_p,c_size_t]
+    convert.restype = c_bool
+
+    def apply(pixels,source,target,*,in_place=False):
+        pixels = np.asarray(pixels)
+        if pixels.dtype!=np.uint8 or pixels.ndim!=3 or pixels.shape[2]!=4:
+            raise ValueError('ICC 转换需要 8 位 RGBA 图像')
+        if in_place:
+            if not pixels.flags.c_contiguous or not pixels.flags.writeable:
+                raise ValueError('原位 ICC 转换需要可写的连续像素缓冲')
+            output = pixels
+        else:
+            if pixels.strides[1:]!=(4,1):
+                pixels = np.ascontiguousarray(pixels)
+            output = np.empty(pixels.shape,dtype=np.uint8)
+        height,width = pixels.shape[:2]
+        if not convert(pixels.ctypes.data,pixels.strides[0],output.ctypes.data,width,height,
+                       source,len(source),target,len(target)):
+            raise ValueError('图片的 ICC 配置无效或与通道类型不匹配')
+        return output
+
+    return apply
+
+
+@lru_cache(maxsize=1)
 def profiled_copy_kernel():
     from ctypes import POINTER, byref, c_char_p, c_size_t, c_ssize_t, c_uint8, c_uint32, c_void_p, string_at
     import json
@@ -4322,7 +4353,7 @@ def require_native_paint():
         bicubic_resize_kernel, bilinear_sampling_kernel, document_exr_kernel, document_raster_kernel,
         image_warp_tiles_kernel, warped_mask_mapping_kernel, image_gradient_kernels,
         styled_image_tiles_kernel, style_mask_planes_kernel, byte_mask_blur_kernel, selection_mask_kernels,
-        path_selection_kernel, document_png_kernels, profiled_copy_kernel,
+        path_selection_kernel, document_png_kernels, profiled_copy_kernel, icc_rgba_kernel,
         clone_sampling_kernel, clone_staging_kernel, repair_staging_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
         material_texture_kernel,

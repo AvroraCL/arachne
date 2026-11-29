@@ -1,12 +1,11 @@
 """Document color encoding, embedded profiles and 8-bit color-managed boundaries."""
 from functools import lru_cache
-from io import BytesIO
 from pathlib import Path
 import struct
 
 import numpy as np
-from PIL import Image, ImageCms
-from paint_kernel import profiled_copy_kernel, transfer_rgb_kernel
+from PIL import Image
+from paint_kernel import icc_rgba_kernel, profiled_copy_kernel, transfer_rgb_kernel
 
 PROFILE_FILES = {'srgb':'sRGB-v4.icc','gray-g22':'Gray-g22.icc','gray-linear':'Gray-linear.icc','display-p3':'DisplayP3-v4.icc',
                  'adobe-rgb':'AdobeCompat-v2.icc','prophoto-rgb':'ProPhoto-v4.icc',
@@ -74,33 +73,19 @@ def profile_bytes(space):
     return (Path(__file__).parent/'public'/'color-profiles'/PROFILE_FILES[space]).read_bytes()
 
 
-@lru_cache(maxsize=12)
-def rgb_transform(source, target):
-    source_profile = ImageCms.ImageCmsProfile(BytesIO(source))
-    target_profile = ImageCms.ImageCmsProfile(BytesIO(target))
-    output_mode = 'L' if target_profile.profile.xcolor_space.strip() == 'GRAY' else 'RGBA'
-    mode = 'L' if source_profile.profile.xcolor_space.strip() == 'GRAY' else 'RGBA'
-    return ImageCms.buildTransform(source_profile, target_profile, mode, output_mode,
-                                   renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC)
-
-
-def convert_image(image, source, target):
+def convert_pixels(pixels, source, target, *, in_place=False):
     if source == target:
-        return image
-    transform = rgb_transform(source, target)
-    converted = ImageCms.applyTransform(image.getchannel('R') if transform.inputMode == 'L' else image, transform)
-    if converted.mode == 'L':
-        return Image.merge('RGBA', (converted, converted, converted, image.getchannel('A')))
-    if transform.inputMode == 'L':
-        converted.putalpha(image.getchannel('A'))
-    return converted
+        return pixels
+    apply = icc_rgba_kernel()
+    if apply is None:
+        raise RuntimeError('缺少 ICC 像素转换内核，请重新构建原生组件或更新桌面版')
+    return apply(pixels,source,target,in_place=in_place)
 
 
 def display_pixels(pixels, space):
     if space not in PROFILED_SPACES:
         return pixels
-    return np.asarray(convert_image(Image.fromarray(pixels), profile_bytes(space), profile_bytes('srgb')))
-
+    return convert_pixels(pixels,profile_bytes(space),profile_bytes('srgb'))
 
 def neutral_light(c):
     if np.ndim(c) and c.shape[-1] == 3:
@@ -222,10 +207,8 @@ def image_input(image, space, box=None, authored=False):
     named = png_source_space(image) if space!='linear' and not authored else None
     transfer,conversion = input_space_from_tags(space,info.get('icc_profile'),named,'srgb' in info,
                                                 info.get('gamma')==1,authored)
-    rgba = gray16_to_working_bytes(image.crop(box) if box else image).convert('RGBA')
-    if conversion is not None:
-        rgba = convert_image(rgba,*conversion)
-    return np.asarray(rgba),transfer
+    rgba = np.asarray(gray16_to_working_bytes(image.crop(box) if box else image).convert('RGBA'))
+    return (convert_pixels(rgba,*conversion) if conversion is not None else rgba),transfer
 
 
 def profiled_copy(pixels, space, target, mode, intent, proof=None, black_point=False):

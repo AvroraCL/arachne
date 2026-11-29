@@ -7,7 +7,7 @@ import os
 import tempfile
 import numpy as np
 from PIL import Image
-from image_color_spaces import convert_image, decode, gray16_to_working_bytes, profile_bytes, png_source_space
+from image_color_spaces import convert_pixels, decode, gray16_to_working_bytes, profile_bytes, png_source_space
 from material_noise import uv_noise
 from paint_kernel import material_color_mix_kernel, material_combine_rgb_kernel, material_math_kernel, material_ramp_kernel, material_wave_kernel
 from paint_kernel import material_surface_kernel, material_texel_uvs_kernel, material_uv_mapping_kernel
@@ -54,7 +54,13 @@ def decode_image(file, mode, max_edge=None, profile=None):
             source = profile_bytes(profile)
         image = gray16_to_working_bytes(image).convert(mode)
         if source:
-            image = convert_image(image,source,profile_bytes('srgb'))
+            target = profile_bytes('srgb')
+            if source!=target:
+                pixels = convert_pixels(np.asarray(image),source,target)
+                if not max_edge:
+                    pixels.setflags(write=False)
+                    return pixels
+                image = Image.fromarray(pixels)
         if max_edge:
             image.thumbnail((max_edge, max_edge), Image.Resampling.BILINEAR)
         return np.asarray(image)

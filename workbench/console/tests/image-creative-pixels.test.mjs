@@ -1104,6 +1104,40 @@ assert raw.info['gamma']==1.0 and 'icc_profile' not in raw.info
 `],{cwd:new URL('..',import.meta.url)});
 });
 
+test('plain ICC transforms preserve straight alpha and borrowed input through packed and reversed rows',
+  {skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`
+from io import BytesIO
+import numpy as np
+from PIL import Image, ImageCms
+from image_color_spaces import convert_pixels, profile_bytes
+
+pixels=np.random.default_rng(416).integers(0,256,(47,103,4),np.uint8)
+pixels[0,:5,3]=(0,1,127,254,255)
+before=pixels.copy()
+for source,target in [('display-p3','srgb'),('gray-linear','display-p3'),
+                      ('acescg','gray-g22'),('gray-g22','gray-linear')]:
+    src,dst=profile_bytes(source),profile_bytes(target)
+    for row_view in (pixels[::-1],pixels[:,1:-1:2]):
+        im=Image.fromarray(row_view)
+        sample=im.getchannel('R') if source.startswith('gray-') else im
+        mode='L' if target.startswith('gray-') else 'RGBA'
+        reference=ImageCms.profileToProfile(sample,BytesIO(src),BytesIO(dst),outputMode=mode,renderingIntent=1)
+        if mode=='L':
+            reference=Image.merge('RGBA',(reference,reference,reference,im.getchannel('A')))
+        else:
+            reference.putalpha(im.getchannel('A'))
+        expected=np.asarray(reference)
+        result=convert_pixels(row_view,src,dst)
+        np.testing.assert_array_equal(result,expected)
+        own=row_view.copy()
+        assert convert_pixels(own,src,dst,in_place=True) is own
+        np.testing.assert_array_equal(own,expected)
+    np.testing.assert_array_equal(pixels,before)
+    assert convert_pixels(pixels,src,src) is pixels
+`],{cwd:new URL('..',import.meta.url)});
+});
+
 test('grayscale layers, soft mask, placed P3 and PNG copies keep independent gray and alpha values',{skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 from io import BytesIO

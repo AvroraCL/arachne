@@ -31,7 +31,7 @@ from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from image_raster_tools import flood_layer, clone_layer, connected_area
 
 
-from image_color_spaces import (GRAY_SPACES, PROFILED_SPACES, convert_image, decode, encode, image_input, profile_bytes)
+from image_color_spaces import (GRAY_SPACES, PROFILED_SPACES, convert_pixels, decode, encode, image_input, profile_bytes)
 
 
 class ImageSurface(Surface):
@@ -706,7 +706,7 @@ def embedded_image_assets(layers, documents, files, space='srgb'):
             if child_space != target and (child_space in PROFILED_SPACES or target in PROFILED_SPACES):
                 source_profile = 'linear-srgb' if child_space == 'linear' else child_space
                 transfer = 'linear-srgb' if target == 'linear' else target
-                pixels = np.asarray(convert_image(Image.fromarray(pixels),profile_bytes(source_profile),profile_bytes(transfer)))
+                pixels = convert_pixels(pixels,profile_bytes(source_profile),profile_bytes(transfer))
             assets[key] = premultiplied_rgba(pixels,transfer)
     resolve(layers,space)
     return assets
@@ -2176,14 +2176,14 @@ def image_edge_view(document,assets,size,options):
     rgba = composite_document(document,assets,size)
     space = document['colorSpace']
     if view=='overlay' and space in GRAY_SPACES:
-        rgba = np.asarray(convert_image(Image.fromarray(rgba),profile_bytes(space),profile_bytes('srgb')))
+        rgba = convert_pixels(rgba,profile_bytes(space),profile_bytes('srgb'))
         space = 'srgb'
     return preview(edge_inspection_pixels(rgba,mask,view),space)
 
 
 def png_bytes(pixels, color_space=None, output_space=None):
     if output_space and output_space!=color_space:
-        pixels = np.asarray(convert_image(Image.fromarray(pixels),profile_bytes(color_space),profile_bytes(output_space)))
+        pixels = convert_pixels(pixels,profile_bytes(color_space),profile_bytes(output_space))
         color_space = output_space
     if pixels.dtype==np.uint8 and (native := document_png_kernels()) is not None:
         return native[0](pixels,color_space)

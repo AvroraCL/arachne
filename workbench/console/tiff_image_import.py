@@ -5,10 +5,18 @@ from pathlib import Path
 import sys
 
 from PIL import Image, ImageCms, ImageOps, UnidentifiedImageError
-from image_color_spaces import GRAY_SPACES, PROFILE_FILES, gray16_to_working_bytes, profile_bytes, rgb_transform
+from image_color_spaces import GRAY_SPACES, PROFILE_FILES, gray16_to_working_bytes, profile_bytes
 
 
 MIB = 1024 * 1024
+
+def validate_placed_profile(source, target):
+    source = ImageCms.ImageCmsProfile(BytesIO(source))
+    target = ImageCms.ImageCmsProfile(BytesIO(target))
+    input_mode = 'L' if source.profile.xcolor_space.strip()=='GRAY' else 'RGBA'
+    output_mode = 'L' if target.profile.xcolor_space.strip()=='GRAY' else 'RGBA'
+    ImageCms.buildTransform(source,target,input_mode,output_mode,renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC)
+
 
 def matching_rgb_space(profile):
     # Equivalent vendor profiles often have different descriptions and bytes.
@@ -126,7 +134,7 @@ def convert(item):
             else:
                 if profile and item.get('workingSpace') not in (None, 'linear'):
                     # A placed photo must remain convertible when the document reopens.
-                    rgb_transform(profile,profile_bytes(item['workingSpace']))
+                    validate_placed_profile(profile,profile_bytes(item['workingSpace']))
                 if orientation.mode.startswith('I;16'):
                     normalized=gray16_to_working_bytes(orientation)
                 elif orientation.mode in ('I','F'):

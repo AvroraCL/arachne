@@ -166,6 +166,7 @@ pub use document_photo::normalize_document_photo;
 mod tiff_photo;
 pub use tiff_photo::LegacyTiff;
 mod icc;
+mod icc_pixels;
 mod mesh_ids;
 mod mesh_bake;
 pub use mesh_bake::{bake_mesh_maps, bake_mesh_normal};
