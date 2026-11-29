@@ -3723,6 +3723,68 @@ def document_png_kernels():
 
 
 @lru_cache(maxsize=1)
+def opacity_planes_kernel():
+    from ctypes import (CFUNCTYPE, POINTER, Structure, byref, c_bool, c_double,
+                        c_size_t, c_ssize_t, c_uint8, c_void_p, string_at)
+    import numpy as np
+
+    library = native_paint_library()
+    encode = getattr(library,'arachne_encode_opacity_planes_v1',None)
+    if encode is None:
+        return None
+    release = library.arachne_free_document_png_v1
+
+    class Plane(Structure):
+        _fields_ = [('pixels',c_void_p),('stride',c_ssize_t),('width',c_size_t),('height',c_size_t),
+                    ('x',c_size_t),('y',c_size_t),('opacity',c_double),('kind',c_uint8)]
+
+    read_plane = CFUNCTYPE(c_bool,c_size_t,POINTER(Plane))
+    encode.argtypes,encode.restype = [c_size_t,read_plane,POINTER(c_size_t)],c_void_p
+    release.argtypes,release.restype = [c_void_p,c_size_t],None
+
+    def packet(count,render):
+        held = failure = None
+
+        @read_plane
+        def read(index,output):
+            nonlocal held,failure
+            try:
+                # The previous plane was encoded before Rust requests the next.
+                held = None
+                source = render(index)
+                if source is None:
+                    return True
+                if isinstance(source,(int,float)):
+                    output.contents.opacity = source
+                    output.contents.kind = 1
+                    return True
+                x,y,held = source
+                kind = 2 if held.ndim==2 and held.strides[1:]==(1,) else 3
+                if (held.dtype!=np.uint8 or not all(held.shape[:2]) or
+                    kind==3 and (held.ndim!=3 or held.shape[2]!=4 or held.strides[1:]!=(4,1))):
+                    raise ValueError('不透明度预览缓冲区格式无效')
+                height,width = held.shape[:2]
+                output[0] = Plane(held.ctypes.data,held.strides[0],width,height,x,y,0,kind)
+                return True
+            except BaseException as error:
+                failure = error
+                return False
+
+        length = c_size_t()
+        address = encode(count,read,byref(length))
+        if failure is not None:
+            raise failure
+        if not address:
+            raise ValueError('无法编码不透明度交互预览')
+        try:
+            return string_at(address,length.value)
+        finally:
+            release(address,length.value)
+
+    return packet
+
+
+@lru_cache(maxsize=1)
 def style_mask_planes_kernel():
     from ctypes import c_double, c_float, c_size_t, c_ssize_t, c_void_p
     import numpy as np
@@ -4782,7 +4844,7 @@ def require_native_paint():
         mask_replay_kernel, paint_replay_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel,
         uv_selection_tile_kernels, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
-        alpha_bounds_kernel, feathered_mask_kernels,
+        alpha_bounds_kernel, opacity_planes_kernel, feathered_mask_kernels,
         shape_kernels,
     )
     if _supports_bundled_affine():

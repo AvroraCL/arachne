@@ -21,7 +21,7 @@ from paint_kernel import (affine_sampling_kernel, bicubic_resize_kernel,
                           document_encoding_kernel, document_raster_kernel, edge_color_kernel,
                           document_png_kernels, guided_selection_kernel, image_gradient_kernel, image_warp_tiles_kernel,
                           feathered_mask_kernels, rgba_decoding_kernel, warp_setup_kernel,
-                          raster_selection_kernel, selection_morphology_kernel,
+                          opacity_planes_kernel, raster_selection_kernel, selection_morphology_kernel,
                           document_mask_kernel, shape_kernels, spatial_composite_kernel,
                           srgb_encoding_kernel, style_mask_planes_kernel, styled_image_tiles_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
@@ -1134,56 +1134,44 @@ def composite_document(document,assets,size=4096,inspect_mask=None,alpha_only=Fa
 
 
 def opacity_preview(document, assets, planes):
-    # Send only occupied pixels. Layer opacity and masks are already applied in
-    # ordinary planes; an invert adjustment carries its own coverage separately.
+    encode = opacity_planes_kernel()
+    if encode is None:
+        raise RuntimeError('不透明度预览需要新版 Rust 内核，请重新构建工作台')
     by_id = {layer['id']: layer for layer in document['layers']}
-    headers, images = [], []
-    for plane in planes:
+
+    # Ordinary planes include their layer opacities. An invert plane sends
+    # its mask coverage separately, or only the opacity for a uniform effect.
+    def render(index):
+        plane = planes[index]
         layers = [by_id[layer_id] for layer_id in plane['ids'] if layer_id in by_id]
         if not layers:
-            headers.append(None)
-            continue
-        x=y=0
+            return None
         if plane['mode']=='invert':
             surface = ImageSurface(4096, assets)
             layer, = layers
             mask = image_mask(layer, surface) if layer['maskEnabled'] else None
             if mask is None:
-                headers.append(dict(opacity=plane['opacity']))
-                continue
+                return plane['opacity']
             coverage = np.empty(4096*4096, dtype=np.uint8)
             for start in range(0,len(coverage),131072):
                 ids = np.arange(start,min(start+131072,len(coverage)))
                 coverage[ids] = np.rint(np.clip(mask(ids),0,1)*255)
-            pixels = coverage.reshape(4096,4096)[::-1]
-            del surface
-        else:
-            source = {**document,'layers':[{**layer,'parentId':None,'blend':'normal'} for layer in layers]}
-            pixels = None
-            if plane.get('bounds'):
-                left,top,right,bottom = plane['bounds']
-                left,top = (max(0,math.floor(v*4096)-2) for v in (left,top))
-                right,bottom = (min(4096,math.ceil(v*4096)+2) for v in (right,bottom))
-                side = max(right-left,bottom-top)
-                if 0<side<=2048:
-                    x,y = min(4096-side,left),min(4096-side,top)
-                    pixels = exact_stroke_window(source,assets,(x,y,side),None)
-            if pixels is None:
-                x=y=0
-                pixels = composite_document(source, assets)
-        bounds = alpha_bounds(pixels if pixels.ndim==2 else pixels[:,:,3],0)
-        if bounds is None:
-            headers.append(None)
-        else:
-            top,bottom,left,right = bounds
-            buffer = BytesIO()
-            Image.fromarray(pixels[top:bottom,left:right]).save(buffer, format='PNG', compress_level=1)
-            data = buffer.getvalue()
-            headers.append(dict(box=list(map(int,(x+left,y+top,right-left,bottom-top))),length=len(data)))
-            images.append(data)
-        del pixels
-    metadata = json.dumps(headers).encode()
-    return struct.pack('<I',len(metadata)) + metadata + b''.join(images)
+            return 0,0,coverage.reshape(4096,4096)[::-1]
+
+        source = {**document,'layers':[{**layer,'parentId':None,'blend':'normal'} for layer in layers]}
+        if plane.get('bounds'):
+            left,top,right,bottom = plane['bounds']
+            left,top = (max(0,math.floor(v*4096)-2) for v in (left,top))
+            right,bottom = (min(4096,math.ceil(v*4096)+2) for v in (right,bottom))
+            side = max(right-left,bottom-top)
+            if 0<side<=2048:
+                x,y = min(4096-side,left),min(4096-side,top)
+                pixels = exact_stroke_window(source,assets,(x,y,side),None)
+                if pixels is not None:
+                    return x,y,pixels
+        return 0,0,composite_document(source,assets)
+
+    return encode(len(planes),render)
 
 
 def encode_document_pixels(result,space):

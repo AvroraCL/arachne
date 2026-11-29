@@ -43,17 +43,31 @@ pub(crate) fn encode<'pixels>(
 pub(crate) fn encode_scanlines(
     info: Info<'_>, output: impl Write, rows: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
 ) -> Result<(), png::EncodingError> {
+    encode_scanlines_with_level(info, output, 3, rows)
+}
+
+pub(crate) fn encode_scanlines_with_level(
+    info: Info<'_>, output: impl Write, level: u8,
+    rows: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
+) -> Result<(), png::EncodingError> {
     let filter = if info.color_type == ColorType::Grayscale { Filter::Up } else { Filter::Adaptive };
-    encode_filtered_scanlines(info, output, filter, rows)
+    encode_scanlines_filtered(info, output, filter, level, rows)
 }
 
 pub(crate) fn encode_filtered_scanlines(
     info: Info<'_>, output: impl Write, filter: Filter,
     rows: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
 ) -> Result<(), png::EncodingError> {
+    encode_scanlines_filtered(info, output, filter, 3, rows)
+}
+
+fn encode_scanlines_filtered(
+    info: Info<'_>, output: impl Write, filter: Filter, level: u8,
+    rows: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
+) -> Result<(), png::EncodingError> {
     let mut encoder = Encoder::with_info(output, info)?;
     encoder.set_filter(filter);
-    encoder.set_deflate_compression(DeflateCompression::Level(3));
+    encoder.set_deflate_compression(DeflateCompression::Level(level));
     let mut png = encoder.write_header()?;
     let mut stream = png.stream_writer()?;
     rows(&mut stream)?;
@@ -183,7 +197,7 @@ pub unsafe extern "C" fn arachne_encode_clipboard_png_v1(
 /// # Safety
 /// Data and length were returned by arachne_encode_document_png_v1,
 /// arachne_encode_clipboard_png_v1, arachne_encode_edge_preview_v1,
-/// arachne_profiled_copy_v1, arachne_decode_stroke_block_v1 or
+/// arachne_encode_opacity_planes_v1, arachne_profiled_copy_v1, arachne_decode_stroke_block_v1 or
 /// arachne_raster_selection_v1 and have not been released.
 #[no_mangle]
 pub unsafe extern "C" fn arachne_free_document_png_v1(data: *mut u8, length: usize) {

@@ -2298,10 +2298,15 @@ test('backdrop opacity planes keep blend order and sample native pixels after cr
     shape('base',.5,'normal'),{id:'group',kind:'group',blend:'passThrough',visible:true,opacity:1},
     shape('inside',.31,'normal','group'),
     {id:'invert',kind:'adjustment',parentId:'group',visible:true,opacity:.6,maskEnabled:false,blend:'normal',adjustment:{type:'invert'}},
-    shape('blend',.53,'overlay'),shape('title',.73,'normal')
+    shape('blend',.53,'overlay'),
+    {id:'masked',kind:'adjustment',visible:true,opacity:.71,maskEnabled:true,maskBase:0,maskFeather:8,
+      maskStrokes:[{uv:true,rect:[.23,.6,.62,.73],value:1,opacity:.37}],blend:'normal',adjustment:{type:'invert'}},
+    {id:'empty',kind:'adjustment',visible:true,opacity:.43,maskEnabled:true,maskBase:0,maskStrokes:[],
+      blend:'normal',adjustment:{type:'invert'}},
+    shape('title',.73,'normal')
   ]};
   const plan=imageOpacityPlan(image,'base');
-  assert.deepEqual(plan.planes.map(plane=>plane.mode),['normal','invert','overlay','normal']);
+  assert.deepEqual(plan.planes.map(plane=>plane.mode),['normal','invert','overlay','invert','invert','normal']);
   assert.equal(imageOpacityPlan({...image,layers:[...image.layers,{...shape('clip',.5,'normal'),clipped:true}]},'base'),null);
   plan.planes[0].bounds=[.26,.45,.36,.55];
   execFileSync(pythonExecutable(),['-B','-c',`
@@ -2315,14 +2320,28 @@ raw=opacity_preview(document,{},plan['planes'])
 length,=struct.unpack_from('<I',raw)
 entries=json.loads(raw[4:4+length])
 assert entries[1]=={'opacity':.6}
-assert len(entries)==4
+assert entries[4] is None and len(entries)==6
 entry=entries[0]
 x,y,w,h=entry['box']
 assert w<420 and h<420 and x>1000 and y>1800
-image=np.asarray(Image.open(BytesIO(raw[4+length:4+length+entry['length']])))
+offset=4+length
+images={}
+for i,entry in enumerate(entries):
+    if entry and 'box' in entry:
+        end=offset+entry['length']
+        with Image.open(BytesIO(raw[offset:end])) as image:
+            images[i]=np.asarray(image)
+        offset=end
+assert offset==len(raw)
 isolated={**document,'layers':[{**document['layers'][2],'parentId':None}]}
 source=composite_document(isolated,{})
-assert np.array_equal(image,source[y:y+h,x:x+w])
+assert np.array_equal(images[0],source[y:y+h,x:x+w])
+mask=composite_document(document,{},inspect_mask='masked')[:,:,0]
+rows,cols=np.where(mask>0)
+x,y,w,h=entries[3]['box']
+assert [x,y,x+w,y+h]==[cols.min(),rows.min(),cols.max()+1,rows.max()+1]
+assert np.array_equal(images[3],mask[y:y+h,x:x+w])
+assert images[3].ndim==2 and 0<images[3].max()<255 and len(np.unique(images[3]))>20
 `],{input:JSON.stringify([image,plan]),cwd:new URL('..',import.meta.url)});
 });
 
