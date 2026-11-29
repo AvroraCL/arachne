@@ -74,8 +74,6 @@ async function stageWorkbench(workspace){
     if(name.endsWith('.py'))await copy(path.join(tools,name),path.join(workspace,'workbench/tools',name));
   for(const name of ['workspace-paths.json','LICENSE','THIRD_PARTY.md'])
     await copy(path.join(workspaceRoot,name),path.join(workspace,name));
-
-  return stageReleaseDemo(workspace,python);
 }
 
 await fs.mkdir(output,{recursive:true});
@@ -114,9 +112,11 @@ try{
   if(!await exists(path.join(renderBrowser,'chrome-headless-shell.exe')))
     throw Error('请先安装 Windows Chromium Headless Shell，跨平台构建可设置 ARACHNE_PACKAGE_WIN_BROWSER');
   await tree(renderBrowser,path.join(resources,'runtime/browser'));
-  const inputs=await stageWorkbench(path.join(resources,'workspace'));
-  const consoleOut=path.join(resources,'workspace/workbench/console');
-  if(process.platform==='win32'&&process.arch==='x64'){
+  const workspace=path.join(resources,'workspace');
+  await stageWorkbench(workspace);
+  const consoleOut=path.join(workspace,'workbench/console');
+  const nativeWindows=process.platform==='win32'&&process.arch==='x64';
+  if(nativeWindows){
     await buildPaintKernel(consoleOut);
     const env={...process.env};delete env.ARACHNE_PAINT_KERNEL;
     run(path.join(pythonRoot,'python.exe'),['-B','-c','from paint_kernel import require_native_paint;require_native_paint()'],
@@ -129,6 +129,7 @@ try{
     if(!await exists(tool))throw Error('Windows x64 原生库旁缺少 '+tools+'，请重新构建原生组件');
     await copy(tool,path.join(consoleOut,tools));
   }
+  const inputs=await stageReleaseDemo(workspace,nativeWindows?path.join(consoleOut,paintToolsName()):undefined);
   for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt','Rust-ICC-LICENSES.txt','Rust-TIFF-LICENSES.txt'])
     await copy(path.join(root,'release-support/licenses',name),path.join(resources,'licenses',name));
   const native=path.join(root,'release-support/windows'),app=path.join(resources,'app');

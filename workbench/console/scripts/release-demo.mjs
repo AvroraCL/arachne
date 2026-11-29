@@ -16,9 +16,9 @@ async function write(file,value){
   await fs.writeFile(file,JSON.stringify(value,null,2)+'\n');
 }
 
-export async function stageReleaseDemo(workspace,python){
+export async function stageReleaseDemo(workspace,executable){
   const output=path.join(workspace,'workbench/console'),inputs={};
-  const native=await nativeDemoTemplate(python);
+  const native=await nativeDemoTemplate(executable);
   async function stage(document,folder,id){
     const source=resolveSource(document.source);
     const filename=id===nativeDemoProjectId?'model.glb':'demo.blend';

@@ -37,21 +37,21 @@ export function historicalSource(source,sha){
     files:Object.fromEntries(coreRegistrationFiles.map(name=>[file(name),source.files[file(name)]]))};
 }
 
-export async function extractGlbTextureMaps(folder,input,name,out,{allChannels,overrides,basePath}={}){
+export async function extractGlbTextureMaps(folder,input,name,out,{allChannels,overrides,basePath,executable}={}){
   const file=path.join(folder,'glb-maps.json');
   atomic(file,{input,name,out,allChannels,overrides,basePath});
-  const {stdout}=await execute(paintToolsExecutable(),['glb-maps',file],{windowsHide:true,timeout:120000})
+  const {stdout}=await execute(executable??paintToolsExecutable(),['glb-maps',file],{windowsHide:true,timeout:120000})
     .catch(error=>{throw Error(error.stderr?.trim()||'源材质贴图读取失败');});
   return JSON.parse(stdout);
 }
 
-export async function registerGlb(input,scratch,{material,textureOutput,previousModel,targetMaterial,positionReplay,markedMaterials,transmissionMaterials}={}){
+export async function registerGlb(input,scratch,{material,textureOutput,previousModel,targetMaterial,positionReplay,markedMaterials,transmissionMaterials,executable}={}){
   const staging=path.join(scratch,'registration');
   const config=path.join(scratch,'input.json');
   await fs.mkdir(staging);
   atomic(config,{input,out:staging,material,previousModel,targetMaterial,positionReplay,markedMaterials,transmissionMaterials});
   try{
-    await execute(paintToolsExecutable(),['glb-register',config,'--owned'],
+    await execute(executable??paintToolsExecutable(),['glb-register',config,'--owned'],
       {cwd:ROOT,windowsHide:true,timeout:180000});
   }catch(error){
     const reason=error.stderr?.trim();
@@ -62,7 +62,7 @@ export async function registerGlb(input,scratch,{material,textureOutput,previous
     const file=path.join(staging,'metadata.json');
     const metadata=JSON.parse(await fs.readFile(file,'utf8'));
     const importedMaps=await extractGlbTextureMaps(scratch,path.join(staging,'model.glb'),metadata.material,textureOutput,
-      {allChannels:true,basePath:path.join(staging,'base.png')});
+      {allChannels:true,basePath:path.join(staging,'base.png'),executable});
     if(importedMaps.length)atomic(file,{...metadata,importedMaps});
   }
   return staging;

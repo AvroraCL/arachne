@@ -5,7 +5,7 @@ import {promisify} from 'node:util';
 import {ROOT,atomic,projectDir} from '../store.mjs';
 import {nativeDemoProjectId} from '../demo-source.mjs';
 import {registerGlb,describeGlbRegistration} from '../model-registration.mjs';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {paintToolsExecutable} from '../paint-tools.mjs';
 import {portableSource} from '../workspace-paths.mjs';
 
 const execute=promisify(execFile);
@@ -13,14 +13,15 @@ const demo=path.join(ROOT,'.demo-native');
 const exists=file=>fs.access(file).then(()=>true,error=>{if(error.code==='ENOENT')return false;throw error;});
 const read=async file=>JSON.parse(await fs.readFile(file,'utf8'));
 
-export async function nativeDemoTemplate(python=pythonExecutable()){
+export async function nativeDemoTemplate(executable){
   const template=path.join(demo,'project.json');
   if(!await exists(template)){
     const scratch=await fs.mkdtemp(path.join(ROOT,'.demo-staging-'));
     try{
       const input=path.join(scratch,'demo.glb');
-      await execute(python,[path.join(import.meta.dirname,'generate-demo-glb.py'),input],{windowsHide:true,timeout:20000});
-      const staging=await registerGlb(input,scratch);
+      const tools=executable??paintToolsExecutable();
+      await execute(tools,['demo-glb',input],{windowsHide:true,timeout:20000});
+      const staging=await registerGlb(input,scratch,{executable:tools});
       const document=await describeGlbRegistration(demo,nativeDemoProjectId,staging);
       atomic(path.join(staging,'project.json'),{...document,source:portableSource(document.source),
         name:'示例模型 · PBR 涂装',revision:0,updated:new Date().toISOString()});

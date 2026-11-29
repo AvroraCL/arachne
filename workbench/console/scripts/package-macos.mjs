@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {stageReleaseDemo} from './release-demo.mjs';
 import {buildPaintKernel} from './build-paint-kernel.mjs';
+import {paintToolsName} from '../paint-tools.mjs';
 import {APP_VERSION,PACKAGE_VERSION,RELEASE_TAG} from '../public/app-version.mjs';
 import {workspaceRoot} from '../workspace-paths.mjs';
 
@@ -44,7 +45,7 @@ try{
   for(const name of await fs.readdir(toolRoot))if(name.endsWith('.py'))await copy(path.join(toolRoot,name),path.join(workspace,'workbench/tools',name));
   const aliases=await readJSON(path.join(workspaceRoot,'workspace-paths.json'));await writeJSON(path.join(workspace,'workspace-paths.json'),aliases);
   console.log('Copying and verifying the generated demo');
-  const inputs=await stageReleaseDemo(workspace,python);
+  const inputs=await stageReleaseDemo(workspace,path.join(consoleOut,paintToolsName()));
 
   console.log('Bundling Node, Python and the local render browser');
   const py=JSON.parse(run(python,['-c','import sys,numpy,PIL,fontTools,json; print(json.dumps({"prefix":sys.base_prefix,"version":sys.version.split()[0],"packages":[numpy.__path__[0],PIL.__path__[0],fontTools.__path__[0]]}))']));

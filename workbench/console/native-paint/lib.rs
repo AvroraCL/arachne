@@ -176,6 +176,8 @@ pub use mesh_bake::{bake_mesh_maps, bake_mesh_normal};
 mod mesh_pick;
 mod fill_projection;
 mod glb_binary;
+mod demo_glb;
+pub use demo_glb::write_demo_glb;
 mod glb_image;
 mod glb_registration;
 pub use glb_registration::register_glb;

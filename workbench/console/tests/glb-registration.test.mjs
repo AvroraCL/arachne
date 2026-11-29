@@ -16,6 +16,31 @@ const f32=values=>{
 };
 const packed=(bytes,padding=0)=>Buffer.concat([bytes,Buffer.alloc((4-bytes.length%4)%4,padding)]);
 
+test('Rust demo generation preserves the shipped source and model binding without Python', {
+  skip:fs.existsSync(tools)?false:'build the Rust workbench tools for demo generation'
+},t=>{
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-demo-'));
+  t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
+  const input=path.join(temp,'原始示例.glb'),out=path.join(temp,'登记'),config=path.join(temp,'登记.json');
+  const env={...process.env,ARACHNE_PYTHON:path.join(temp,'missing-python')};
+  const run=(...args)=>{
+    const result=spawnSync(tools,args,{encoding:'utf8',env});
+    assert.ifError(result.error);
+    assert.equal(result.status,0,result.stderr);
+  };
+  run('demo-glb',input);
+  assert.equal(sha(fs.readFileSync(input)),'738a8fb85bdaa7ccba4417af322cb0f51be5279ebd1a5c679d03bb93e2fa4fb9');
+  fs.mkdirSync(out);
+  fs.writeFileSync(config,JSON.stringify({input,out}));
+  run('glb-register',config);
+  const registered=fs.readFileSync(path.join(out,'model.glb'));
+  assert.equal(sha(registered),'dec557d75b8f18854a8aafc3a0fb1f8c6c28a38022a62a066dba5a93c8225b67');
+  const metadata=JSON.parse(fs.readFileSync(path.join(out,'metadata.json'),'utf8'));
+  assert.equal(metadata.uv_before,'667fa47e1062a174659ea7cbdfc9aa4bf94301d38c8fce2dd356424e1aafec91');
+  assert.equal(metadata.uv_after,metadata.uv_before);
+  assert.deepEqual(metadata.base,{color:'#464f5e',metallic:0,roughness:.46});
+});
+
 test('native GLB registration preserves embedded data, selects drawable UVs and checks update history',{
   skip:fs.existsSync(tools)?false:'build the Rust workbench tools for model registration'
 },t=>{
