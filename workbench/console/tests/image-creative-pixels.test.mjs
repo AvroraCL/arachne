@@ -347,6 +347,49 @@ assert np.array_equal(edited[:24],coarse[:24])
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
 });
 
+test('nested drawing groups retain clipping order, pass-through masks and canvas picking',()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`
+import numpy as np
+from image_documents import composite_document, layout_probe
+from paint_kernel import document_stack_kernels
+
+def ink(id, color, rect, **fields):
+    return dict(dict(id=id,kind='pixel',visible=True,opacity=1,blend='normal',maskEnabled=False,
+                strokes=[dict(rect=rect,uv=True,color=color,opacity=1,erase=False)]),**fields)
+
+canvas=[0,0,1,1]
+layers=[
+    ink('backdrop','#0000ff',canvas),
+    ink('base','#ff0000',[.4,.3,.75,.7],parentId='inner',opacity=.5),
+    ink('tint','#00ff00',canvas,parentId='inner',clipped=True,blend='screen',opacity=.5),
+    ink('hidden-clip','#ff00ff',canvas,parentId='inner',clipped=True,visible=False),
+    dict(id='inner',parentId='outer',kind='group',visible=True,opacity=1,blend='normal',maskEnabled=False),
+    dict(id='outer',kind='group',visible=True,opacity=.5,blend='passThrough',maskEnabled=True,maskBase=0,maskFeather=3,
+         maskStrokes=[dict(rect=[.3,.25,.8,.75],uv=True,opacity=.5,value=1)]),
+    ink('hidden-base','#ffffff',canvas,visible=False),
+    ink('orphaned-tint','#ffffff',canvas,clipped=True)
+]
+document=dict(colorSpace='linear',layers=layers)
+out=composite_document(document,{},256)
+assert list(out[128,128])==[32,16,223,255],out[128,128]
+assert list(out[128,70])==[0,0,255,255],out[128,70]
+assert list(out[128,201])==[0,0,255,255],out[128,201]
+assert layout_probe(document,{},256,dict(point=[.5,.5]))=={'hit':'tint'}
+assert layout_probe(document,{},256,dict(point=[.25,.5]))=={'hit':'backdrop'}
+
+_,mix=document_stack_kernels()
+rng=np.random.default_rng(2061)
+source=rng.random((2048,4),dtype=np.float32)
+group=rng.random(source.shape,dtype=np.float32)
+for mask in (None,rng.random(len(source),dtype=np.float32),rng.random(len(source))):
+    expected=source.copy()
+    expected+=(group-expected)*(.67 if mask is None else .67*mask[:,None])
+    actual=source.copy()
+    mix(actual,group,.67,mask)
+    np.testing.assert_array_equal(actual,expected)
+`],{cwd:new URL('..',import.meta.url)});
+});
+
 test('native edge inspection matches Pillow for every pair of image alpha and mask coverage',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch

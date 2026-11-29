@@ -1072,6 +1072,52 @@ def legacy_top_atlas_kernel():
 
 
 @lru_cache(maxsize=1)
+def document_stack_kernels():
+    from ctypes import POINTER, Structure, c_bool, c_char_p, c_double, c_size_t, c_uint8, c_void_p
+    from json import dumps
+    import numpy as np
+
+    library = native_paint_library()
+    compile_stack = getattr(library,'arachne_plan_document_stack_v1',None)
+    resolve_group = getattr(library,'arachne_resolve_document_group_v1',None)
+    if compile_stack is None or resolve_group is None:
+        return None
+
+    class Step(Structure):
+        _fields_ = [('layer',c_size_t),('end',c_size_t),('action',c_uint8)]
+
+    compile_stack.argtypes,compile_stack.restype = [c_char_p,c_size_t,POINTER(Step),c_size_t],c_size_t
+    source = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    resolve_group.argtypes,resolve_group.restype = [target,source,c_size_t,c_double,c_void_p,c_bool],None
+    fields = ('id','parentId','kind','visible','opacity','clipped')
+    actions = ('draw','group','clipStack','clipped')
+    invalid = c_size_t(-1).value
+
+    def plan(layers):
+        summary = [{key:layer[key] for key in fields if key in layer} for layer in layers]
+        payload = dumps(summary,ensure_ascii=False,separators=(',',':')).encode()
+        steps = (Step*len(layers))()
+        length = compile_stack(payload,len(payload),steps,len(layers))
+        if length==invalid:
+            raise ValueError('无法读取绘制图层合成顺序')
+        return [(row.layer,row.end,actions[row.action]) for row in steps[:length]]
+
+    def interpolate(result,group,opacity,coverage=None):
+        if result.shape!=group.shape or result.ndim!=2 or result.shape[1]!=4:
+            raise ValueError('绘制图层组的颜色缓冲区格式无效')
+        if coverage is not None:
+            if coverage.shape!=(len(result),) or coverage.dtype not in (np.float32,np.float64):
+                raise ValueError('绘制图层组的蒙版缓冲区格式无效')
+            coverage = np.require(coverage,requirements=('C','A'))
+        resolve_group(result,group,len(result),opacity,
+                      coverage.ctypes.data if coverage is not None else None,
+                      coverage is not None and coverage.dtype==np.float64)
+
+    return plan,interpolate
+
+
+@lru_cache(maxsize=1)
 def material_stack_kernel():
     from ctypes import POINTER, Structure, c_bool, c_char_p, c_double, c_size_t, c_ssize_t, c_uint8, c_uint64, c_void_p, create_string_buffer
     from paint_channels import CHANNELS
@@ -4844,7 +4890,7 @@ def require_native_paint():
         mask_replay_kernel, paint_replay_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel,
         uv_selection_tile_kernels, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
-        alpha_bounds_kernel, opacity_planes_kernel, feathered_mask_kernels,
+        alpha_bounds_kernel, document_stack_kernels, opacity_planes_kernel, feathered_mask_kernels,
         shape_kernels,
     )
     if _supports_bundled_affine():

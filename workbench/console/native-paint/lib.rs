@@ -151,6 +151,7 @@ mod stroke_inflate;
 pub mod file_hash;
 mod document_png;
 pub use document_png::extract_mesh_mask;
+mod document_stack;
 mod opacity_planes;
 mod document_exr;
 mod exr_scanlines;
