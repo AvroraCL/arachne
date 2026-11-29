@@ -308,7 +308,8 @@ test('smooth net is continuous across cell boundaries and keeps invertible local
 test('group outline follows masked union and edge cleaning preserves coverage',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import composite_document, clean_edge_colors, refine_local_edge
+from image_documents import composite_document, clean_edge_colors
+from tests.selection_reference import guided_bitmap_reply
 
 def ink(id,parent,rect,color):
     return dict(id=id,parentId=parent,kind='pixel',visible=True,opacity=1,blend='normal',
@@ -338,7 +339,7 @@ actual=np.tile(np.clip((np.arange(size)-110)/32,0,1),(size,1))
 pixel=(.15+.7*actual)*255
 source=np.dstack((pixel,pixel,pixel,np.full_like(pixel,255))).astype(np.uint8)
 coarse=(actual>=.5).astype(np.uint8)*255
-edited=refine_local_edge(coarse.copy(),dict(points=[[.50,.30],[.50,.70]],radius=28,amount=20,
+edited=guided_bitmap_reply(coarse,dict(points=[[.50,.30],[.50,.70]],radius=28,amount=20,
     foreground=[.58,.5],background=[.42,.5]),source)
 local=np.s_[78:180,110:142]
 assert np.abs(edited[local]-actual[local]*255).mean()<np.abs(coarse[local]-actual[local]*255).mean()*.8
@@ -351,9 +352,9 @@ test('native edge inspection matches Pillow for every pair of image alpha and ma
 from unittest.mock import patch
 import numpy as np
 from image_color_spaces import convert_pixels, GRAY_SPACES, profile_bytes
-from image_documents import ImageSurface, framed_pixels, image_edge_view, png_bytes, selection_pixels
+from image_documents import ImageSurface, framed_pixels, image_edge_view, png_bytes
 from paint_kernel import document_png_kernels
-from tests.selection_reference import edge_inspection_pixels as reference
+from tests.selection_reference import edge_inspection_pixels as reference, selection_pixels
 
 native=document_png_kernels()
 if native is None:
@@ -408,11 +409,11 @@ test('native edge tools retain selection bytes, swatch fallbacks and premultipli
 from unittest.mock import patch
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
-from image_documents import clean_edge_colors, composite_document, refine_local_edge
-from paint_kernel import edge_color_kernel, edge_stencil_kernel, guided_edge_kernel
+from image_documents import clean_edge_colors, composite_document, ImageSurface
+from paint_kernel import edge_color_kernel, edge_stencil_kernel, guided_selection_kernel
 from tests import selection_reference as reference
 
-if guided_edge_kernel() is None or edge_color_kernel() is None or edge_stencil_kernel() is None:
+if guided_selection_kernel() is None or edge_color_kernel() is None or edge_stencil_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 
@@ -446,7 +447,7 @@ for options in ({},{'foreground':[.62,.5],'background':[.4,.5]},
     edge={**settings,**options}
     reversed_guide=guide[::-1].copy()[::-1]
     expected=reference.refine_local_edge(source.copy(),edge,guide)
-    actual=refine_local_edge(source.copy(),edge,reversed_guide)
+    actual=reference.guided_bitmap_reply(source,edge,reversed_guide)
     np.testing.assert_array_equal(actual,expected)
     np.testing.assert_array_equal(actual[alpha==0],source[alpha==0])
     assert np.count_nonzero(actual!=source)>100
@@ -457,14 +458,37 @@ def read(left,top,width,height):
 edge=dict(points=[[.48,.25],[.51,.5],[.49,.72]],radius=35,amount=19,
           foreground=[1,.5],background=[.4,.5])
 expected=reference.refine_local_edge(source.copy(),edge,guide)
-actual=refine_local_edge(source[::-1].copy()[::-1],edge,read)
+actual=reference.guided_bitmap_reply(source[::-1].copy()[::-1],edge,read)
 np.testing.assert_array_equal(actual,expected)
 assert calls==[(183,66,141,365),(511,256,1,1),(204,256,1,1)],calls
-for refine in (refine_local_edge,reference.refine_local_edge):
+for refine in (reference.guided_bitmap_reply,reference.refine_local_edge):
     previous=source.copy()
     with np.testing.assert_raises_regex(ValueError,'取样前景和背景'):
         refine(previous,settings,np.zeros_like(guide))
     np.testing.assert_array_equal(previous,source)
+
+# Keep the same selection coordinates at half-texel ties, including an
+# authored hole and a document frame that clips part of the original mask.
+def uv(pixel):
+    return (pixel+.5)/size
+def ring(x0,y0,x1,y1):
+    return [[uv(x0),uv(y0)],[uv(x1),uv(y0)],[uv(x1),uv(y1)],[uv(x0),uv(y1)]]
+shape=dict(rect=[uv(244),uv(0),uv(492),uv(511)],
+           regions=[[ring(244,0,492,511),ring(331,210,402,318)]],feather=29)
+frame=[1201.7,817.8,2140.6,2104.5]
+before=reference.selection_pixels(ImageSurface(size),shape)
+expected=reference.refine_local_edge(before.copy(),edge,guide)
+left,top,right,bottom=[int(np.ceil(value*size/4096-.5)) for value in
+                       (frame[0],frame[1],frame[0]+frame[2],frame[1]+frame[3])]
+expected[:top]=expected[bottom:]=0
+expected[:,:left]=expected[:,right:]=0
+actual,meta=reference.guided_document_reply(size,shape,edge,reversed_guide,frame=frame)
+np.testing.assert_array_equal(actual,expected)
+ys,xs=np.nonzero(expected)
+assert meta['rect']==[xs.min()/size,ys.min()/size,(xs.max()+1)/size,(ys.max()+1)/size]
+assert meta['outline']['path']
+empty,meta=reference.guided_document_reply(size,shape,edge,reversed_guide,frame=[0,0,128,128])
+assert meta is None and not empty.any()
 
 points=rng.random((4096,4),dtype=np.float32)
 points[:,:3]*=points[:,3:]

@@ -19,7 +19,7 @@ from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_
 from paint_kernel import (affine_sampling_kernel, bicubic_resize_kernel,
                           byte_mask_blur_kernel, composite_tile_kernel, composite_tone_tile_kernel,
                           document_encoding_kernel, document_raster_kernel, edge_color_kernel,
-                          document_png_kernels, guided_edge_kernel, image_gradient_kernel, image_warp_tiles_kernel,
+                          document_png_kernels, guided_selection_kernel, image_gradient_kernel, image_warp_tiles_kernel,
                           feathered_mask_kernels, rgba_decoding_kernel, warp_setup_kernel,
                           raster_selection_kernel, selection_morphology_kernel,
                           document_mask_kernel, shape_kernels, spatial_composite_kernel,
@@ -1272,16 +1272,6 @@ def selection_tile(surface, shape):
     return tile[::-1],(x0,size-y1)
 
 
-def selection_pixels(surface, shape):
-    size = surface.uv_shape[0]
-    pixels = np.zeros((size,size), dtype=np.uint8)
-    if shape is not None:
-        tile,(x,y) = selection_tile(surface,shape)
-        height,width = tile.shape
-        pixels[y:y+height,x:x+width] = tile
-    return pixels
-
-
 def grow_selection(pixels, radius, expand):
     morph = selection_morphology_kernel()
     if morph is None:
@@ -1302,31 +1292,23 @@ def edge_pixels(document,assets,size):
     return lambda x,y,w,h: rgba[y:y+h,x:x+w]
 
 
-def refine_local_edge(pixels, edge, rgba):
-    refine = guided_edge_kernel()
-    if refine is None:
-        raise RuntimeError('颜色引导修边需要新版 Rust 内核，请重新构建工作台')
-    read = rgba if callable(rgba) else lambda x,y,w,h: rgba[y:y+h,x:x+w]
-    refine(pixels,edge,read)
-    return pixels
-
-
 def document_frame(document):
     width,height=document.get('width',4096),document.get('height',4096)
     return document.get('frame',[(4096-width)//2,(4096-height)//2,width,height])
 
 
 def image_selection_sample(document,assets,options,size):
+    source = options['source']
+    frame = document_frame(document)
+    if source=='refine':
+        refine = guided_selection_kernel()
+        if refine is None:
+            raise RuntimeError('颜色引导修边需要新版 Rust 内核，请重新构建工作台')
+        return refine(size,frame,options['previous'],options['edge'],assets,edge_pixels(document,assets,size))
     sample = raster_selection_kernel()
     if sample is None:
         raise RuntimeError('缺少图像选区原生内核，请重新构建工作台')
-    source = options['source']
-    if source=='refine':
-        surface = ImageSurface(size,assets)
-        previous = selection_pixels(surface,options.get('previous'))
-        pixels = refine_local_edge(previous,options['edge'],edge_pixels(document,assets,size))
-        options = {'source':'coverage','operation':'replace'}
-    elif source=='visibleAlpha':
+    if source=='visibleAlpha':
         spec=options['alphaInput']
         ancestors=spec['ancestors']
         if any(not group['visible'] or not group['opacity'] for group in ancestors):
@@ -1347,7 +1329,7 @@ def image_selection_sample(document,assets,options,size):
                         flat[row:stop]*=mask(ids).reshape(stop-row,size)
     else:
         pixels = composite_document(document,assets,size,options.get('maskId'))
-    return sample(pixels,document_frame(document),options,assets)
+    return sample(pixels,frame,options,assets)
 
 
 def image_edge_view(document,assets,size,options):

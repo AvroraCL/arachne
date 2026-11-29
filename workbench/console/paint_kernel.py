@@ -530,7 +530,7 @@ def raster_selection_kernel():
 
     def sample(pixels,frame,options,assets):
         source = options['source']
-        planar = source in ('coverage','visibleAlpha')
+        planar = source=='visibleAlpha'
         size = len(pixels)
         dtype = np.float32 if source=='visibleAlpha' else np.uint8
         if pixels.dtype!=dtype or pixels.shape!=((size,size) if planar else (size,size,4)):
@@ -632,40 +632,39 @@ def edge_stencil_kernel():
 
 
 @lru_cache(maxsize=1)
-def guided_edge_kernel():
-    from ctypes import POINTER, c_bool, c_double, c_int32, c_size_t, c_ssize_t, c_uint8, c_void_p
+def guided_selection_kernel():
+    from ctypes import POINTER, byref, c_bool, c_char_p, c_double, c_int32, c_size_t, c_ssize_t, c_uint8, c_void_p, string_at
+    import json
     import numpy as np
 
     library = native_paint_library()
     plan = getattr(library,'arachne_guided_edge_window_v1',None)
-    solve = getattr(library,'arachne_guided_edge_v2',None)
+    solve = getattr(library,'arachne_guided_selection_v1',None)
     if plan is None or solve is None:
         return None
     Window, Points, Samples, Swatches = c_size_t*4, (c_double*2)*2, (c_size_t*2)*2, c_uint8*8
     plan.argtypes = [c_void_p,c_size_t,c_size_t,c_size_t,c_int32,POINTER(Points),POINTER(Window),POINTER(Samples)]
     plan.restype = None
-    solve.argtypes = [c_void_p,c_ssize_t,c_void_p,c_ssize_t,POINTER(Window),c_size_t,
-                      c_void_p,c_size_t,c_size_t,c_int32,POINTER(Swatches),c_uint8]
-    solve.restype = c_bool
+    solve.argtypes = [c_void_p,c_ssize_t,POINTER(Window),c_size_t,c_void_p,c_size_t,c_size_t,
+                      c_int32,POINTER(Swatches),c_uint8,c_char_p,c_size_t,POINTER(c_size_t),POINTER(c_bool)]
+    solve.restype = c_void_p
+    release = library.arachne_free_document_png_v1
+    release.argtypes = [c_void_p,c_size_t]
+    release.restype = None
 
-    def refine(pixels,edge,read):
-        size = len(pixels)
-        if not (size and pixels.shape==(size,size) and pixels.dtype==np.uint8
-                and pixels.flags.writeable and pixels.strides[1]==1 and abs(pixels.strides[0])>=size):
-            raise ValueError('修边选区格式无效')
+    def refine(size,frame,previous,edge,assets,read):
         points = np.require(edge['points'],np.float64,('C','A'))
         radius,amount = edge['radius'],edge['amount']
         taps = (edge.get('foreground'),edge.get('background'))
         positions = Points(*(tuple(point) if point is not None else (0,0) for point in taps))
-        if not (1<=len(points)<=2048 and points.shape==(len(points),2) and
+        if not (1<=size<=4096 and 1<=len(points)<=2048 and points.shape==(len(points),2) and
                 np.all((points>=0)&(points<=1)) and 2<=radius<=512 and -64<=amount<=64):
             raise ValueError('局部修边参数无效')
         window,samples = Window(),Samples()
         plan(points.ctypes.data,len(points),size,radius,amount,positions,window,samples)
         x0,y0,x1,y1 = window
-        crop = pixels[y0:y1,x0:x1]
         tile = read(x0,y0,x1-x0,y1-y0)
-        if tile.shape!=(*crop.shape,4) or tile.dtype!=np.uint8:
+        if tile.shape!=(y1-y0,x1-x0,4) or tile.dtype!=np.uint8:
             raise ValueError('修边图像和选区尺寸不一致')
         if tile.strides[1:]!=(4,1) or tile.strides[0]%4:
             tile = np.ascontiguousarray(tile)
@@ -673,9 +672,18 @@ def guided_edge_kernel():
                    for (x,y),tap in zip(samples,taps)]
         swatches = Swatches(*(value for anchor in anchors for value in anchor))
         anchored = (taps[0] is not None) | ((taps[1] is not None)<<1)
-        if not solve(tile.ctypes.data,tile.strides[0]//4,crop.ctypes.data,crop.strides[0],window,size,
-                     points.ctypes.data,len(points),radius,amount,swatches,anchored):
-            raise ValueError('请在原图取样前景和背景，再拖动需要细化的边缘')
+        path_id = previous.get('coverage')
+        config = json.dumps(dict(frame=frame,previous=previous,assets={path_id:assets[path_id]} if path_id else {})).encode()
+        length,success = c_size_t(),c_bool()
+        reply = solve(tile.ctypes.data,tile.strides[0]//4,window,size,points.ctypes.data,len(points),
+                      radius,amount,swatches,anchored,config,len(config),byref(length),byref(success))
+        try:
+            data = string_at(reply,length.value)
+            if not success.value:
+                raise ValueError(data.decode())
+            return data
+        finally:
+            release(reply,length.value)
 
     return refine
 
@@ -4750,7 +4758,7 @@ def require_native_paint():
         glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_transform_kernel, stroke_block_kernel,
         inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, raster_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
-        selection_morphology_kernel, guided_edge_kernel, edge_color_kernel,
+        selection_morphology_kernel, guided_selection_kernel, edge_color_kernel,
         gaussian_box_kernel, gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
         transfer_rgb_kernel, adjustment_layer_kernel, material_atlas_kernel, material_mesh_kernel, material_stack_kernel, material_layer_mix_kernel, material_group_workspace_kernel,

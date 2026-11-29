@@ -124,7 +124,7 @@ fn normalized(value: f64) -> bool {
 }
 
 impl MaskGrid {
-    fn render_tile(&self, shape: &Shape) -> Result<Tile> {
+    fn shape_bounds(&self, shape: &Shape) -> Result<[usize; 4]> {
         if !shape.rect.iter().copied().all(normalized)
             || shape.rect[0] >= shape.rect[2]
             || shape.rect[1] >= shape.rect[3]
@@ -132,10 +132,12 @@ impl MaskGrid {
         {
             return Err(INVALID.into());
         }
+        Ok(shape.rect.map(|edge| (edge * self.size as f64 - 0.5).ceil() as usize))
+    }
+
+    fn render_tile(&self, shape: &Shape) -> Result<Tile> {
         let size = self.size;
-        let [x0, y0, x1, y1] = shape
-            .rect
-            .map(|edge| (edge * size as f64 - 0.5).ceil() as usize);
+        let [x0, y0, x1, y1] = self.shape_bounds(shape)?;
         let (width, height) = (x1 - x0, y1 - y0);
         let mut bytes = vec![0; width * height];
         if width == 0 || height == 0 {
@@ -242,32 +244,43 @@ impl MaskGrid {
             let start = (y0 - top + row) * width_padded + x0 - left;
             expanded[start..start + width].copy_from_slice(values);
         }
-        let mut softened = vec![0; expanded.len()];
-        byte_mask::shifted_blur(
-            &expanded,
-            &mut softened,
-            [width_padded, height_padded],
-            [0, 0],
-            radius as f32,
-        );
+        byte_mask::gaussian(&mut expanded, [width_padded, height_padded], radius as f32);
         Ok(Tile {
             left,
             top,
             width: width_padded,
             height: height_padded,
-            bytes: softened,
+            bytes: expanded,
         })
     }
 
     fn mask(&self, shape: Option<&Shape>) -> Result<Vec<u8>> {
-        let mut pixels = vec![0; self.size * self.size];
-        if let Some(shape) = shape {
-            let tile = self.render_tile(shape)?;
-            if tile.width != 0 {
-                for (y, row) in tile.bytes.chunks_exact(tile.width).enumerate() {
-                    let start = (tile.top + y) * self.size + tile.left;
-                    pixels[start..start + tile.width].copy_from_slice(row);
-                }
+        let size = self.size;
+        let Some(shape) = shape else { return Ok(vec![0; size * size]); };
+        if let Some(asset) = shape.coverage.as_ref().filter(|_| shape.feather == 0) {
+            let bounds = self.shape_bounds(shape)?;
+            let path = self.assets.get(asset).ok_or("找不到选区覆盖图")?;
+            let mut pixels = vec![0; size * size];
+            let resized = if size == DOCUMENT_SIZE { 0 } else { size as u32 };
+            let valid = document_png::decode_selection(
+                &fs::read(path)?, DOCUMENT_SIZE as u32,
+                [0, 0, DOCUMENT_SIZE as u32, DOCUMENT_SIZE as u32], resized, &mut pixels,
+            ).map_err(|_| "选区覆盖图格式无效")?;
+            if !valid {
+                return Err("选区覆盖图格式无效".into());
+            }
+            clip(&mut pixels, size, bounds);
+            return Ok(pixels);
+        }
+        let tile = self.render_tile(shape)?;
+        if tile.width == size && tile.height == size {
+            return Ok(tile.bytes);
+        }
+        let mut pixels = vec![0; size * size];
+        if tile.width != 0 {
+            for (y, row) in tile.bytes.chunks_exact(tile.width).enumerate() {
+                let start = (tile.top + y) * size + tile.left;
+                pixels[start..start + tile.width].copy_from_slice(row);
             }
         }
         Ok(pixels)
@@ -510,7 +523,6 @@ enum RasterSource {
     Alpha,
     Mask,
     VisibleAlpha,
-    Coverage,
 }
 
 #[derive(Deserialize)]
@@ -575,9 +587,6 @@ unsafe fn raster_reply(
                             *pixel = crate::color_pixels::unit_byte(value);
                         }
                     }
-                    RasterSource::Coverage => {
-                        dst.copy_from_slice(unsafe { std::slice::from_raw_parts(row, size) });
-                    }
                     _ => {
                         let channel = if matches!(source, RasterSource::Mask) {
                             0
@@ -622,7 +631,7 @@ unsafe fn raster_reply(
 ///
 /// # Safety
 /// The caller supplies size readable rows with the declared signed byte stride.
-/// Each row holds RGBA8, aligned f32 alpha or u8 coverage, as named by source.
+/// Each row holds RGBA8 or aligned f32 alpha, as named by source.
 /// Config is a readable slice and both independent output parameters are writable.
 /// The result is released with arachne_free_document_png_v1.
 #[no_mangle]
@@ -643,11 +652,56 @@ pub unsafe extern "C" fn arachne_raster_selection_v1(
             serde_json::from_slice(unsafe { std::slice::from_raw_parts(config, config_len) })?;
         unsafe { raster_reply(config, size, input, stride) }
     };
-    let result = render();
+    finish_reply(render(), length, success)
+}
+
+fn finish_reply(result: Result<Vec<u8>>, length: &mut usize, success: &mut bool) -> *mut u8 {
     *success = result.is_ok();
     let reply = result.unwrap_or_else(|error| error.to_string().into_bytes());
     *length = reply.len();
     Box::into_raw(reply.into_boxed_slice()).cast::<u8>()
+}
+
+#[derive(Deserialize)]
+struct GuidedRequest {
+    frame: [f64; 4],
+    assets: BTreeMap<String, PathBuf>,
+    previous: Shape,
+}
+
+/// Rebuild, refine and encode a selection using a bounded source image.
+/// # Safety
+/// Window is the crop from arachne_guided_edge_window_v1 for these points,
+/// canvas size, radius and amount. RGBA contains the crop's readable rows
+/// at the signed pixel stride. Points and config have the given readable
+/// lengths. Anchors contains two RGBA samples. Output slots are independent.
+/// Release the result with arachne_free_document_png_v1.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_guided_selection_v1(
+    rgba: *const [u8; 4], stride: isize, window: &[usize; 4], size: usize,
+    points: *const Point, point_count: usize, radius: usize, amount: i32,
+    anchors: &[[u8; 4]; 2], anchored: u8, config: *const u8, config_len: usize,
+    length: &mut usize, success: &mut bool,
+) -> *mut u8 {
+    let render = || -> Result<Vec<u8>> {
+        let request: GuidedRequest = serde_json::from_slice(unsafe { std::slice::from_raw_parts(config, config_len) })?;
+        if !(1..=DOCUMENT_SIZE).contains(&size) || request.frame[2] <= 0.0 || request.frame[3] <= 0.0 {
+            return Err(INVALID.into());
+        }
+        let grid = MaskGrid { size, assets: request.assets };
+        let mut coverage = grid.mask(Some(&request.previous))?;
+        let width = window[2] - window[0];
+        let image_row = |y| unsafe { std::slice::from_raw_parts(rgba.offset(y as isize * stride), width) };
+        let points = unsafe { std::slice::from_raw_parts(points, point_count) };
+        if !edge::refine_guided(image_row, &mut coverage, *window, size, points, radius, amount, *anchors, anchored) {
+            return Err("请在原图取样前景和背景，再拖动需要细化的边缘".into());
+        }
+        clip(&mut coverage, size, raster_frame(size, request.frame));
+        let mut reply = Vec::new();
+        encode_reply(&coverage, size, &mut reply)?;
+        Ok(reply)
+    };
+    finish_reply(render(), length, success)
 }
 
 #[derive(Deserialize)]

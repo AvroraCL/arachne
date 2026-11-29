@@ -227,3 +227,47 @@ def edge_inspection_pixels(pixels,mask,view):
     background = Image.new('RGBA',rgba.size,'black' if view=='black' else 'white')
     background.alpha_composite(rgba)
     return np.asarray(background)
+
+
+def selection_pixels(surface, shape):
+    from image_documents import selection_tile
+
+    size = surface.uv_shape[0]
+    pixels = np.zeros((size,size), dtype=np.uint8)
+    if shape is not None:
+        tile,(x,y) = selection_tile(surface,shape)
+        height,width = tile.shape
+        pixels[y:y+height,x:x+width] = tile
+    return pixels
+
+
+def guided_document_reply(size, previous, edge, rgba, assets=None, frame=(0,0,4096,4096)):
+    from io import BytesIO
+    import json
+    from unittest.mock import patch
+    from image_documents import image_selection_sample
+
+    read = rgba if callable(rgba) else lambda x,y,w,h: rgba[y:y+h,x:x+w]
+    with patch('image_documents.edge_pixels',return_value=read):
+        reply = image_selection_sample(
+            {'colorSpace':'srgb','frame':frame},assets or {},
+            dict(source='refine',operation='localEdge',previous=previous,edge=edge),size)
+    length = int.from_bytes(reply[:4],'big')
+    meta = json.loads(reply[4:4+length])
+    if meta is None:
+        assert len(reply)==8
+        return np.zeros((size,size),np.uint8),meta
+    with Image.open(BytesIO(reply[4+length:])) as mask:
+        assert mask.mode=='L' and mask.size==(size,size)
+        return np.asarray(mask),meta
+
+
+def guided_bitmap_reply(mask, edge, rgba):
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory() as folder:
+        path = Path(folder)/'coverage.png'
+        Image.fromarray(mask).resize((4096,4096),Image.Resampling.NEAREST).save(path)
+        pixels,_ = guided_document_reply(len(mask),dict(rect=[0,0,1,1],coverage='mask'),edge,rgba,{'mask':str(path)})
+        return pixels

@@ -161,9 +161,9 @@ struct Guide {
     prior: f32,
 }
 
-fn guides<'a>(
+fn guides<'a, 'b>(
     rgba: &impl Fn(usize) -> &'a [[u8; 4]],
-    coverage: &impl Fn(usize) -> &'a [u8],
+    coverage: &impl Fn(usize) -> &'b [u8],
     stencil: &[u8],
     [width, height]: [usize; 2],
     anchors: [[u8; 4]; 2],
@@ -250,31 +250,23 @@ pub unsafe extern "C" fn arachne_guided_edge_window_v1(
     *samples = swatches.map(|point| point.map(|axis| ((axis * size as f64) as usize).min(size - 1)));
 }
 
-/// Refine just the swept coverage and leave the original RGBA unchanged.
-/// # Safety
-/// RGBA and coverage have valid rows for width pixels, at their respective
-/// signed strides in pixels. Coverage is writable and disjoint from inputs.
-/// Window was computed for the given canvas size, normalized brush points,
-/// radius and amount. Points contains count readable pairs, and anchors
-/// contains two RGBA swatches (zero alpha for an unavailable sample).
-#[no_mangle]
-pub unsafe extern "C" fn arachne_guided_edge_v2(
-    rgba: *const [u8; 4], rgba_stride: isize, coverage: *mut u8, coverage_stride: isize,
-    window: &[usize; 4], size: usize, points: *const [f64; 2], point_count: usize, radius: usize,
-    amount: i32, anchors: &[[u8; 4]; 2], anchored: u8,
+/// Refine the swept part of a packed mask using the corresponding source crop.
+pub(crate) fn refine_guided<'a>(
+    rgba_row: impl Fn(usize) -> &'a [[u8; 4]], coverage: &mut [u8],
+    window: [usize; 4], size: usize, points: &[[f64; 2]], radius: usize,
+    amount: i32, anchors: [[u8; 4]; 2], anchored: u8,
 ) -> bool {
-    let [left, top, right, bottom] = *window;
+    let [left, top, right, bottom] = window;
     let (width, height) = (right - left, bottom - top);
     let shape = [width, height];
-    let rgba_row = |y| unsafe { from_raw_parts(rgba.offset(y as isize * rgba_stride), width) };
-    let coverage_row = |y| unsafe { from_raw_parts(coverage.offset(y as isize * coverage_stride), width) };
+    let offset = |y| (top + y) * size + left;
+    let coverage_row = |y| &coverage[offset(y)..offset(y) + width];
     let count = width * height;
-    let points = unsafe { from_raw_parts(points, point_count) };
-    let points = local_edge::local_points(points, size, *window);
+    let points = local_edge::local_points(points, size, window);
     let mut stencil = vec![0; count];
     local_edge::stencil(&mut stencil, &points, shape, radius as f64);
     let table = std::array::from_fn(|value| normalized(value as u8));
-    let Some(guides) = guides(&rgba_row, &coverage_row, &stencil, shape, *anchors, anchored, &table)
+    let Some(guides) = guides(&rgba_row, &coverage_row, &stencil, shape, anchors, anchored, &table)
     else {
         return false;
     };
@@ -311,7 +303,7 @@ pub unsafe extern "C" fn arachne_guided_edge_v2(
     let (half, edge) = gaussian_box((reach as f64 * 0.65).max(3.0));
     blur(local.as_flattened_mut(), height, width, 8, half, edge);
     for y in 0..height {
-        let dest = unsafe { from_raw_parts_mut(coverage.offset(y as isize * coverage_stride), width) };
+        let dest = &mut coverage[offset(y)..offset(y) + width];
         for (x, (&pixel, value)) in rgba_row(y).iter().zip(dest).enumerate() {
             let i = y * width + x;
             *value = refined_coverage(*value, pixel, stencil[i], outside[i], inside[i], &local[i], &guides, &table);
