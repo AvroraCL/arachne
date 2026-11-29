@@ -6,6 +6,7 @@ import {compositeBrushTile,decodeBrushImage,prepareMoveKernel} from './image-mov
 const side=512,area=side*side,grid=4096;
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
 const curves=new Map();
+const tipLevels=Float32Array.from({length:256},(_,value)=>value/255);
 function colorCurve(space){
   if(!curves.has(space))curves.set(space,{
     linear:Float32Array.from({length:256},(_,i)=>space==='linear'?i/255:decodeComponent(i/255,space)),
@@ -15,22 +16,26 @@ function colorCurve(space){
 }
 
 function brushImageSamples(rgba,isTip){
-  const native=decodeBrushImage(rgba,isTip);
+  const native=decodeBrushImage(rgba,isTip,isTip);
   if(native)return native;
   const alpha=isTip&&rgba.some((value,i)=>i%4===3&&value!==255);
-  const data=new Float32Array(rgba.length/4);
+  const data=isTip?new Uint8Array(rgba.length/4):new Float32Array(rgba.length/4);
   for(let i=0;i<data.length;i++){
-    const at=i*4,luma=Math.round(.299*rgba[at]+.587*rgba[at+1]+.114*rgba[at+2])/255,a=rgba[at+3]/255;
-    data[i]=isTip?(alpha?a:1-luma):1-(1-luma)*a;
+    const at=i*4,luma=Math.round(.299*rgba[at]+.587*rgba[at+1]+.114*rgba[at+2]);
+    data[i]=isTip?(alpha?rgba[at+3]:255-luma):1-(1-luma/255)*(rgba[at+3]/255);
   }
   return data;
 }
 function sampleTip(tip,x,y){
   const size=Math.max(tip.w,tip.h),u=(x*size+tip.w-1)/2,v=(y*size+tip.h-1)/2;
   const a=Math.floor(u),b=Math.floor(v),fx=u-a,fy=v-b;
+  const packed=tip.data.BYTES_PER_ELEMENT===1;
   let sum=0;
   for(let j=0;j<2;j++)for(let i=0;i<2;i++){
-    if(a+i>=0&&a+i<tip.w&&b+j>=0&&b+j<tip.h)sum+=tip.data[(b+j)*tip.w+a+i]*(i?fx:1-fx)*(j?fy:1-fy);
+    if(a+i>=0&&a+i<tip.w&&b+j>=0&&b+j<tip.h){
+      const sample=tip.data[(b+j)*tip.w+a+i];
+      sum+=(packed?tipLevels[sample]:sample)*(i?fx:1-fx)*(j?fy:1-fy);
+    }
   }
   return sum;
 }

@@ -166,7 +166,8 @@ print(json.dumps([pack(tile),pack(pixels.tobytes())]))
   const nativeTile=clone();
   const asset=(w,h)=>({w,h,data:Float32Array.from({length:w*h},(_,i)=>(i%43)/42)});
   images.set('tip:speckled',asset(31,23));
-  images.set('tip:large',asset(513,512));
+  images.set('tip:packed',{w:31,h:23,data:Uint8Array.from({length:31*23},(_,i)=>i%211)});
+  images.set('tip:large',{w:1024,h:1024,data:Uint8Array.from({length:1024*1024},(_,i)=>i%223)});
   images.set('texture:paper',asset(19,37));
   images.set('texture:large-paper',asset(1024,997));
   images.set('texture:narrow-paper',asset(97,4096));
@@ -178,6 +179,7 @@ print(json.dumps([pack(tile),pack(pixels.tobytes())]))
     op('pixels',{...route,tip:{...tip,tipAsset:'speckled',textureAsset:'paper'},pressureMode:'both',color:'#cd4588'}),
     op('mask',{...route,tip:{...tip,tipAsset:'speckled'},pressureMode:'both',value:.16}),
     op('pixels',{...route,tip:{...tip,tipAsset:'large',textureAsset:'paper'},color:'#69a46e'}),
+    op('pixels',{...route,tip:{...tip,tipAsset:'packed',textureAsset:'paper'},color:'#69a46e'}),
     op('pixels',{...route,tip:{...tip,tipAsset:'speckled',textureAsset:'large-paper'},pressureMode:'both',color:'#69a46e'}),
     op('mask',{...route,tip:{...tip,tipAsset:'speckled',textureAsset:'narrow-paper'},pressureMode:'both',value:.24}),
   ].map(edit=>{
@@ -201,7 +203,7 @@ print(json.dumps([pack(tile),pack(pixels.tobytes())]))
   const wasmURL=new URL('../public/image-move-kernel.wasm',import.meta.url);
   const wasm=await readFile(wasmURL);
   const symbols=WebAssembly.Module.exports(new WebAssembly.Module(wasm)).map(entry=>entry.name);
-  assert.ok(symbols.includes('compose_brush_tile')&&symbols.includes('rasterize_brush_coverage_v2'));
+  assert.ok(symbols.includes('compose_brush_tile')&&symbols.includes('rasterize_brush_coverage_v3'));
   const fetch=t.mock.method(globalThis,'fetch',async url=>{
     assert.equal(url.href,wasmURL.href);
     return new Response(wasm,{headers:{'Content-Type':'application/wasm'}});
@@ -230,6 +232,10 @@ print(json.dumps([pack(tile),pack(pixels.tobytes())]))
   images.set('texture:large-paper',asset(2048,2048));
   assert.ok(draw().pixels.some((value,i)=>i%4===3&&value>0));
   assert.equal(instance.exports.memory.buffer.byteLength,bytes,'source texture dimensions cannot grow the patch arena');
+  const maxTip={...edit,stroke:{...edit.stroke,tip:{...edit.stroke.tip,tipAsset:'large'}}};
+  const result=kernel.brush(nativeTile,[maxTip],state,box,output,images,()=>assert.fail('used JS for a 1024px tip'),
+    [[.2,.6,.35]],transfer,false,0,0,0,false);
+  assert.ok(result.pixels.some((value,i)=>i%4===3&&value>0));
 });
 
 test('feathered brush crossing tile edges agrees with an uncut preview at every published pixel',()=>{

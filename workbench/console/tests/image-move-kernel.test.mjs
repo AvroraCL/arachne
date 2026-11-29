@@ -103,6 +103,12 @@ test('Rust brush image strips preserve source alpha, luminance rounding and sele
   assert.deepEqual(decoded,expected);
   assert.deepEqual(decodeBrushImage(transparent,true),reference(transparent,'alpha'));
   assert.deepEqual(decodeBrushImage(transparent,false),reference(transparent,'texture'));
+  for(const [input,mode] of [[opaque,'opaque'],[transparent,'alpha']]){
+    const packed=decodeBrushImage(input,true,true);
+    assert.ok(packed instanceof Uint8Array);
+    assert.equal(packed.byteLength,input.length/4);
+    assert.deepEqual(Float32Array.from(packed,value=>value/255),reference(input,mode));
+  }
   const memory=instance.exports.memory.buffer.byteLength;
   const selected=pixels(32768*3+39,303);
   const mask=new Uint8ClampedArray(selected.length);

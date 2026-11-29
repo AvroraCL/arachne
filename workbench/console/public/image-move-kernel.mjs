@@ -1,3 +1,5 @@
+import {brushImageMaxSize} from './material-graph.mjs';
+
 function copyPixels(target, offset, source, stride, x, y, width, height){
   const start=(y*stride+x)*4,length=width*4;
   if(width===stride){
@@ -25,7 +27,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
 }
 
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,pack_live_textures,
-  compose_brush_tile,rasterize_brush_coverage_v2,decode_brush_pixels,selection_brush_mask}){
+  compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
   let previousTransfer;
   function scratch(end){
@@ -141,19 +143,22 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return true;
   }
-  function decodeBrushImage(rgba,isTip){
-    if(!decode_brush_pixels)return;
-    const count=rgba.length/4,output=new Float32Array(count);
+  function decodeBrushImage(rgba,isTip,packed=false){
+    const compact=isTip&&packed;
+    if(compact?!decode_brush_tip_u8:!decode_brush_pixels)return;
+    const Samples=compact?Uint8Array:Float32Array;
+    const count=rgba.length/4,output=new Samples(count);
     const strip=Math.min(brushPixelsPerStrip,count),outputAt=spriteAt+4*strip;
-    const bytes=scratch(outputAt+4*strip),decoded=new Float32Array(memory.buffer,outputAt,strip);
+    const bytes=scratch(outputAt+Samples.BYTES_PER_ELEMENT*strip),decoded=new Samples(memory.buffer,outputAt,strip);
     let useAlpha=false;
     for(let first=0;first<count;first+=strip){
       const length=Math.min(strip,count-first);
       bytes.set(rgba.subarray(4*first,4*(first+length)),spriteAt);
-      const hasAlpha=decode_brush_pixels(spriteAt,outputAt,length,isTip,useAlpha);
+      const hasAlpha=compact?decode_brush_tip_u8(spriteAt,outputAt,length,useAlpha):
+        decode_brush_pixels(spriteAt,outputAt,length,isTip,useAlpha);
       // Earlier strips were opaque. Once any transparency is present the
       // entire tip uses its original alpha instead of inverted luminance.
-      if(hasAlpha&&!useAlpha)output.fill(1,0,first);
+      if(hasAlpha&&!useAlpha)output.fill(compact?255:1,0,first);
       useAlpha=Boolean(hasAlpha);
       output.set(decoded.subarray(0,length),first);
     }
@@ -189,18 +194,17 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     const outputLength=(right-left)*(bottom-top)*4;
     const pixels=commit?0:reserve(outputLength);
     const sources=edits.map(({stroke})=>{
-      if(!rasterize_brush_coverage_v2)return null;
+      if(!rasterize_brush_coverage_v3)return null;
       const tip=images.get('tip:'+stroke.tip?.tipAsset);
       const texture=stroke.tip?.grain?images.get('texture:'+stroke.tip.textureAsset):null;
-      const tipFloats=tip?.data.length??0,textureFloats=texture?.data.length??0;
-      const cropped=tipFloats+textureFloats>stride*stride&&textureFloats>0;
+      const tipBytes=tip?.data.byteLength??0,textureFloats=texture?.data.length??0;
+      if(tipBytes>brushImageMaxSize**2)return null;
+      const alignedTipBytes=Math.ceil(tipBytes/4)*4;
+      const cropped=textureFloats>stride*stride;
       const textureWidth=cropped?Math.min(texture.w,w):texture?.w??0;
       const textureHeight=cropped?Math.min(texture.h,h):texture?.h??0;
-      const floats=tipFloats+textureWidth*textureHeight;
-      // Tip coordinates rotate with each dab. Keep exceptionally large tips
-      // on the original sampler so the arena never needs a full extra image.
-      if(floats>stride*stride)return null;
-      return {tip,texture,textureWidth,textureHeight,cropped,bytes:88+32*stroke.stamps.length+4*floats};
+      return {tip,texture,textureWidth,textureHeight,cropped,alignedTipBytes,
+        bytes:88+32*stroke.stamps.length+alignedTipBytes+4*textureWidth*textureHeight};
     });
     end=Math.ceil(end/8)*8;
     const inputAt=reserve(Math.max(...sources.map(source=>source?.bytes??0)));
@@ -221,7 +225,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
         weights.set(referenceWeights(stroke),i*area);
         continue;
       }
-      const {tip,texture,textureWidth,textureHeight,cropped}=source,shape=stroke.tip;
+      const {tip,texture,textureWidth,textureHeight,cropped,alignedTipBytes}=source,shape=stroke.tip;
       const angle=(shape?.angle??0)*Math.PI/180;
       new Float64Array(memory.buffer,inputAt,11).set([
         stroke.radius*4096,stroke.spacing,stroke.flow,Math.max(.001,1-stroke.hardness),
@@ -236,14 +240,16 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
         const at=j*4;
         points[at]=u*4096;points[at+1]=v*4096;points[at+2]=pressure;points[at+3]=+start;
       }
-      const tipAt=pointsAt+32*count,textureAt=tipAt+(tip?.data.byteLength??0);
-      if(tip)new Float32Array(memory.buffer,tipAt,tip.data.length).set(tip.data);
+      const tipAt=pointsAt+32*count,textureAt=tipAt+alignedTipBytes;
+      const packedTip=tip?.data.BYTES_PER_ELEMENT===1;
+      if(packedTip)new Uint8Array(memory.buffer,tipAt,tip.data.length).set(tip.data);
+      else if(tip)new Float32Array(memory.buffer,tipAt,tip.data.length).set(tip.data);
       if(texture){
         const target=new Float32Array(memory.buffer,textureAt,textureWidth*textureHeight);
         if(cropped)copyTexturePatch(target,texture,x,y,textureWidth,textureHeight);
         else target.set(texture.data);
       }
-      rasterize_brush_coverage_v2(spriteAt,inputAt,pointsAt,count,tipAt,tip?.w??0,tip?.h??0,
+      rasterize_brush_coverage_v3(spriteAt,inputAt,pointsAt,count,tipAt,tip?.w??0,tip?.h??0,packedTip,
         textureAt,textureWidth,textureHeight,cropped?x:0,cropped?y:0,amountsAt+i*area*4);
     }
     const packed=locations.map((at,i)=>at?new Float32Array(memory.buffer,at,area*lanes[i]):null);
