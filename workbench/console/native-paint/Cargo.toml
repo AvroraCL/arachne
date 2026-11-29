@@ -11,6 +11,7 @@ crate-type = ["cdylib"]
 [dependencies]
 png = { version = "=0.18.1", features = ["zlib-rs"] }
 zlib-rs = "=0.6.9"
+zip = { version = "=8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [profile.release]
 panic = "abort"

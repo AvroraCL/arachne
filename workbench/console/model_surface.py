@@ -12,7 +12,8 @@ from model_glb import Model, checksum, normalize
 from glb_texture_maps import extract_texture_maps
 from native_worker_lock import cache_lock, watch_parent
 from paint_surface import projector_visibility
-from paint_kernel import registration_atlas_kernel, registration_guides_kernel, registration_topology_kernels
+from paint_kernel import (registration_atlas_kernel, registration_cache_writer,
+                          registration_guides_kernel, registration_topology_kernels)
 
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'tools'))
 from projection_scope import is_protected
@@ -179,10 +180,6 @@ def material_atlas(points, uv, protected_faces, selection, baseline=None):
         return rasterize(points, uv, protected_faces, selection, original['protected'], original['collision'])
 
 
-def map_material(file, points, uv, protected_faces, selection, baseline):
-    np.savez_compressed(file, **material_atlas(points, uv, protected_faces, selection, baseline))
-
-
 def build(config, out, model):
     source = config['source']
     native = source.get('format')=='glb'
@@ -222,7 +219,10 @@ def build(config, out, model):
     guides.mkdir()
     save(cache/'resolved_config.json',settings)
     save(guides/'cameras.json',cameras)
-    np.savez_compressed(guides/'surfaces.npz',positions=points,shading_normals=shading,
+    save_cache = registration_cache_writer()
+    if save_cache is None:
+        raise ValueError('写入模型缓存需要新版 Rust 内核，请重新构建原生库或更新桌面版')
+    save_cache(guides/'surfaces.npz',positions=points,shading_normals=shading,
         polygon_normals=normals,object_ids=objects,polygon_ids=polygons,protected=protected,uv_valid=valid,uv=uv.astype(np.float32))
     geometry, norm, tex, ids, names, excludes = (v[valid] for v in (points,normals,uv,objects,labels,protected))
     centers = geometry.astype(np.float32).mean(axis=1)
@@ -232,7 +232,7 @@ def build(config, out, model):
         raise ValueError('原 UV 拓扑重建需要新版 Rust 内核，请重新构建原生库或更新桌面版')
     adjacency, choose_views = topology
     edges,seams = adjacency(geometry,tex,norm,ids,names)
-    np.savez_compressed(mapping/'edges.npz',faces=edges,seam=seams)
+    save_cache(mapping/'edges.npz',faces=edges,seam=seams)
     scores = np.zeros((len(geometry),len(settings['designs'])),dtype=np.float32)
     candidates = np.zeros_like(scores,dtype=np.uint8)
     partial = np.zeros_like(candidates)
@@ -263,12 +263,13 @@ def build(config, out, model):
         folder.mkdir()
         for filename,pixels in images.items():
             Image.fromarray(pixels).save(folder/f'{filename}.png')
-        np.savez_compressed(folder/'raster.npz',**buffers)
+        save_cache(folder/'raster.npz',**buffers)
     choices = choose_views(scores,candidates,edges,settings.get('mode','baseline'),settings.get('angle_margin',.08))
-    np.savez_compressed(mapping/'faces.npz',centers=centers,projection_excluded=excludes,
+    save_cache(mapping/'faces.npz',centers=centers,projection_excluded=excludes,
                         candidates=candidates,partial=partial,scores=scores,choice=choices)
     stage('栅格化原 UV 并核对保护区')
-    map_material(mapping/'surface.npz',geometry,tex,excludes,np.flatnonzero(names==source['material']),baseline)
+    save_cache(mapping/'surface.npz', **material_atlas(
+        geometry, tex, excludes, np.flatnonzero(names==source['material']), baseline))
     save(cache/'geometry_report.json',dict(engine='glb',uv_unchanged=True,uv_before_sha256=uv_digest,
          uv_after_sha256=uv_digest,materials=[dict(name=source['material'],file='surface')],
          view_names=list(settings['designs']),visible_faces=int((choices>=0).sum()),triangles=len(geometry)))

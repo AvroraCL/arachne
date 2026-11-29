@@ -260,3 +260,51 @@ test('replacing a GLB separates old original-space marks and compact brush block
   assert.equal(projectionIsCurrent(doc,layer),false);
   assert.deepEqual(unpackStrokeBlock(masks.maskStrokes[0],{mask:true,spatial:true}),[{...stroke,surfaceBinding:oldSha}]);
 });
+
+test('Rust registration caches round-trip original numeric buffers, order and dtype through NumPy',t=>{
+  const result=execFileSync(pythonExecutable(),['-B','-c',`
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import zipfile
+import numpy as np
+from paint_kernel import registration_cache_writer
+
+save=registration_cache_writer()
+if save is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+xyz=np.arange(144,dtype=np.float32).reshape(6,8,3)/7
+fields={
+    'owner':np.arange(48,dtype=np.int32).reshape(6,8)-1,
+    'xyz':xyz,
+    'protection':xyz[:,:,0]>4,
+    'depth':np.asfortranarray(xyz[:,:,1].astype('>f8')),
+    'oblique':xyz[::-2,::2,0],
+    'empty':np.empty((0,3),np.int32),
+    'choice':np.array(-1,dtype=np.int16),
+}
+with TemporaryDirectory() as temporary:
+    file=Path(temporary)/'小样 原 UV.npz'
+    save(file,**fields)
+    with zipfile.ZipFile(file) as archive:
+        assert archive.namelist()==[name+'.npy' for name in fields]
+        assert archive.testzip() is None
+        assert all(entry.compress_type==zipfile.ZIP_DEFLATED for entry in archive.infolist())
+    with np.load(file,allow_pickle=False) as archive:
+        for name,before in fields.items():
+            after=archive[name]
+            assert after.shape==before.shape and after.dtype==before.dtype
+            assert after.tobytes()==before.tobytes()
+        assert archive['depth'].flags.f_contiguous and not archive['depth'].flags.c_contiguous
+    try:
+        save(Path(temporary)/'missing'/'cache.npz',owner=fields['owner'])
+    except ValueError as error:
+        assert '写入模型缓存失败' in str(error)
+    else:
+        raise AssertionError('archive write failure was not reported')
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+  if(result==='unbuilt')t.skip('build the native paint kernel for cache encoding checks');
+  else assert.equal(result,'native');
+});
