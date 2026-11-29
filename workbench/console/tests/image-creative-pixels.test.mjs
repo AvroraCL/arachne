@@ -1751,6 +1751,49 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native UV region rasterization preserves holes, overlapping regions and edge pixels',t=>{
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from unittest.mock import patch
+import numpy as np
+from image_documents import ImageSurface
+from paint_kernel import uv_selection_raster_kernel
+
+if uv_selection_raster_kernel() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+flat=ImageSurface(64)
+for surface in (flat,ImageSurface(64,window=(1186,2453,64))):
+    raster,ox,oy=getattr(surface,'uv_window',(64,0,0))
+    def uv(col,row):
+        return [(ox+col)/raster,1-(oy+row)/raster]
+    def rectangle(left,top,right,bottom):
+        return [uv(left,top),uv(right,top),uv(right,bottom),uv(left,bottom)]
+    left,top=uv(0,64)
+    right,bottom=uv(64,0)
+    bounds=[left,top,right,bottom]
+    outer=rectangle(3.5,3.5,58.5,61.5)
+    hole=rectangle(18.5,17.5,40.5,43.5)
+    overlap=rectangle(28.5,22.5,52.5,48.5)
+    # Include shared vertices and horizontal segments at exact texel centers.
+    pinch=[uv(2.5,9.5),uv(32.5,56.5),uv(58.5,6.5),uv(61.5,56.5),
+           uv(5.5,56.5),uv(5.5,56.5)]
+    for shape in (dict(regions=[[outer,hole],[overlap]]),dict(polygon=pinch),
+                  dict(regions=[[outer,hole[::-1]],[pinch]])):
+        surface.uv_selection_cache=None
+        with patch('paint_surface.uv_selection_raster_kernel',return_value=None):
+            expected=surface._selection_tile(bounds,shape)
+        surface.uv_selection_cache=None
+        actual=surface._selection_tile(bounds,shape)
+        np.testing.assert_array_equal(actual,expected)
+        assert actual.any() and not actual.all()
+    result=surface._selection_tile(bounds,dict(regions=[[outer,hole],[overlap]]))
+    assert result[10,10] and not result[25,23] and result[25,33]
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+  if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare UV region rasterization');
+  else assert.equal(outcome.trim(),'native');
+});
+
 test('native paint selection sampling matches soft coverage in cropped and non-square rasters',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch

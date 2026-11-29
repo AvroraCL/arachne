@@ -14,7 +14,7 @@ from paint_kernel import (apply_paint_channel_kernel, brush_coverage_kernel, pai
                           paint_face_pick_kernel, paint_region_kernel, paint_selection_sampling_kernel,
                           paint_transform_writeback_kernel, pixel_lower_bounds_kernel, pixel_union_kernel, projector_sample_kernels,
                           projector_visibility_kernel, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
-                          spatial_stamp_falloff_kernels, spatial_stamp_index_kernel)
+                          spatial_stamp_falloff_kernels, spatial_stamp_index_kernel, uv_selection_raster_kernel)
 from PIL import Image, ImageFilter
 
 
@@ -376,6 +376,12 @@ class Surface:
         height,width = self.uv_shape
         raster, col_offset, row_offset = getattr(self,'uv_window',(width,0,0))
         row0,row1,col0,col1 = self._uv_pixel_rect(rect)
+        rasterize = uv_selection_raster_kernel() if regions else None
+        if rasterize is not None:
+            mask = rasterize(regions,raster,col_offset,row_offset,row0,row1,col0,col1)
+            if mask is not None:
+                self.uv_selection_cache = key,mask
+                return mask
         mask = np.full((row1-row0,col1-col0), not regions, dtype=bool)
         # Each polygon uses even-odd fill for its outer contour and holes.
         # Multiple polygons contribute to the same selection.

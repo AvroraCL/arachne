@@ -156,3 +156,4 @@ mod sampling;
 mod selection;
 mod shapes;
 mod transfer;
+mod uv_selection;

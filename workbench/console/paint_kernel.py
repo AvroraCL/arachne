@@ -1915,6 +1915,48 @@ def bilinear_sampling_kernel():
 
 
 @lru_cache(maxsize=1)
+def uv_selection_raster_kernel():
+    from ctypes import POINTER, Structure, byref, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_raster_uv_regions_v1',None)
+    if solve is None:
+        return None
+
+    class Frame(Structure):
+        _fields_ = [(name,c_size_t) for name in ('raster','origin_x','origin_y','left','right','top','bottom')]
+
+    solve.argtypes = [POINTER(Frame),c_void_p,c_size_t,c_void_p,c_size_t,c_void_p,c_size_t,c_void_p]
+    solve.restype = None
+
+    def rasterize(regions,raster,origin_x,origin_y,row0,row1,col0,col1):
+        points = []
+        rings = [0]
+        groups = [0]
+        for region in regions:
+            for ring in region:
+                if not ring:
+                    return None
+                points.extend(ring)
+                rings.append(len(points))
+            if groups[-1]==len(rings)-1:
+                return None
+            groups.append(len(rings)-1)
+        vertices = np.array(points,dtype=np.float64)
+        if vertices.shape!=(len(points),2) or not ((vertices>=0)&(vertices<=1)).all():
+            return None
+        rings = np.array(rings,dtype=np.uintp)
+        groups = np.array(groups,dtype=np.uintp)
+        frame = Frame(raster,origin_x,origin_y,col0,col1,row0,row1)
+        output = np.zeros((row1-row0,col1-col0),dtype=np.bool_)
+        solve(byref(frame),vertices.ctypes.data,len(vertices),rings.ctypes.data,len(rings)-1,
+              groups.ctypes.data,len(groups)-1,output.ctypes.data)
+        return output
+
+    return rasterize
+
+
+@lru_cache(maxsize=1)
 def paint_selection_sampling_kernel():
     from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_void_p
     import numpy as np
@@ -2439,7 +2481,8 @@ def require_native_paint():
         fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         apply_paint_channel_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel, material_stroke_samples_kernel,
-        paint_selection_sampling_kernel, paint_transform_writeback_kernel, alpha_bounds_kernel, sparse_mask_kernels,
+        uv_selection_raster_kernel, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
+        alpha_bounds_kernel, sparse_mask_kernels,
         affine_shape_kernel, flat_rectangle_kernel,
     )
     if platform == 'darwin' and machine() == 'arm64':
