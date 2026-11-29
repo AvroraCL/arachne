@@ -1,3 +1,4 @@
+use crate::text_glyphs::GlyphResult;
 use std::collections::{BTreeSet, HashMap};
 // Unicode 15.0 matches the Python 3.12 release used by existing desktop projects.
 use unicode_general_category::{get_general_category, GeneralCategory};
@@ -55,47 +56,33 @@ fn token_len(text: &str) -> usize {
     }
 }
 
-#[repr(C)]
-pub struct TextStyle {
-    width: usize,
-    height: usize,
-    ascent: usize,
-    descent: usize,
-    leading: usize,
-    tracking: i32,
-    private_font: bool,
-    align: f64,
+pub(crate) struct TextStyle {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) ascent: usize,
+    pub(crate) descent: usize,
+    pub(crate) leading: usize,
+    pub(crate) tracking: i32,
+    pub(crate) align: f64,
 }
 
-#[repr(C)]
-pub struct TextLayout {
-    width: usize,
-    height: usize,
-    missing: [u32; 12],
+#[derive(Debug, PartialEq)]
+pub(crate) struct TextRun<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) x: f64,
+    pub(crate) y: usize,
+    pub(crate) font: u8,
 }
 
-type Measure = extern "C" fn(start: usize, len: usize, font: u8) -> f64;
-
-#[repr(C)]
-pub struct TextRun {
-    start: usize,
-    len: usize,
-    x: f64,
-    y: usize,
-    font: u8,
-}
-
-type Emit = extern "C" fn(runs: *const TextRun, len: usize) -> bool;
-
-struct Flow<'a> {
+struct Flow<'a, M> {
     text: &'a str,
     fallback_coverage: Option<&'a [u32]>,
     tracking: f64,
-    measure: Measure,
+    measure: M,
     advances: HashMap<(&'a str, u8), f64>,
 }
 
-impl<'a> Flow<'a> {
+impl<'a, M: FnMut(&'a str, u8) -> GlyphResult<f64>> Flow<'a, M> {
     fn font(&self, char: char) -> u8 {
         u8::from(
             self.fallback_coverage
@@ -113,20 +100,15 @@ impl<'a> Flow<'a> {
             .then_some(font)
     }
 
-    fn offset(&self, part: &str) -> usize {
-        part.as_ptr() as usize - self.text.as_ptr() as usize
+    fn advance(&mut self, part: &'a str, font: u8) -> GlyphResult<f64> {
+        use std::collections::hash_map::Entry;
+        match self.advances.entry((part, font)) {
+            Entry::Occupied(entry) => Ok(*entry.get()),
+            Entry::Vacant(entry) => Ok(*entry.insert((self.measure)(part, font)?)),
+        }
     }
 
-    fn advance(&mut self, part: &'a str, font: u8) -> Option<f64> {
-        let offset = self.offset(part);
-        let raw = *self
-            .advances
-            .entry((part, font))
-            .or_insert_with(|| (self.measure)(offset, part.len(), font));
-        raw.is_finite().then_some(raw)
-    }
-
-    fn measure(&mut self, line: &'a str) -> Option<f64> {
+    fn measure(&mut self, line: &'a str) -> GlyphResult<f64> {
         if let Some(font) = self.single_font(line) {
             return self.advance(line, font);
         }
@@ -139,10 +121,10 @@ impl<'a> Flow<'a> {
                 (advance + self.tracking).max(1.0)
             };
         }
-        Some(width)
+        Ok(width)
     }
 
-    fn wrap(&mut self, width: usize) -> Option<Vec<&'a str>> {
+    fn wrap(&mut self, width: usize) -> GlyphResult<Vec<&'a str>> {
         let mut lines = Vec::new();
         for paragraph in self.text.split('\n') {
             if width == 0 || self.measure(paragraph)? <= width as f64 {
@@ -179,15 +161,15 @@ impl<'a> Flow<'a> {
             }
             lines.push(paragraph[line_start..].trim_end_matches(space));
         }
-        Some(lines)
+        Ok(lines)
     }
 
-    fn place(&mut self, style: &TextStyle) -> Option<(usize, usize, Vec<TextRun>)> {
+    fn place(&mut self, style: &TextStyle) -> GlyphResult<(usize, usize, Vec<TextRun<'a>>)> {
         let lines = self.wrap(style.width)?;
         let widths = lines
             .iter()
             .map(|line| self.measure(line))
-            .collect::<Option<Vec<_>>>()?;
+            .collect::<GlyphResult<Vec<_>>>()?;
         let width = if style.width == 0 {
             widths.iter().copied().fold(0.0, f64::max).ceil() as usize
         } else {
@@ -204,19 +186,17 @@ impl<'a> Flow<'a> {
             let y = style.ascent + index * style.leading;
             if let Some(font) = self.single_font(line) {
                 runs.push(TextRun {
-                    start: self.offset(line),
-                    len: line.len(),
+                    text: line,
                     x,
                     y,
                     font,
                 });
                 continue;
             }
-            for (offset, part) in clusters(line) {
+            for (_, part) in clusters(line) {
                 let font = self.font(part.chars().next().unwrap());
                 runs.push(TextRun {
-                    start: self.offset(line) + offset,
-                    len: part.len(),
+                    text: part,
                     x,
                     y,
                     font,
@@ -224,59 +204,88 @@ impl<'a> Flow<'a> {
                 x += (self.advance(part, font)? + self.tracking).max(1.0);
             }
         }
-        Some((width, height, runs))
+        Ok((width, height, runs))
     }
 }
 
-/// The buffers stay valid until both callbacks have returned. Coverage is sorted by code point.
-/// The font index is 0 for the selected font and 1 for the built-in fallback.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_text_flow_v1(
-    text: *const u8,
-    len: usize,
-    coverage: *const u32,
-    num_codes: usize,
+pub(crate) fn missing_glyphs(text: &str, coverage: &[u32]) -> BTreeSet<char> {
+    text.chars()
+        .filter(|&ch| {
+            ch != '\n'
+                && !matches!(ch, '\u{fe00}'..='\u{fe0f}')
+                && get_general_category(ch) != GeneralCategory::Format
+                && coverage.binary_search(&(ch as u32)).is_err()
+        })
+        .collect()
+}
+
+pub(crate) fn place<'a>(
+    text: &'a str,
+    coverage: Option<&'a [u32]>,
     style: &TextStyle,
-    measure: Measure,
-    emit: Emit,
-    output: &mut TextLayout,
-) -> u8 {
-    let Ok(text) = std::str::from_utf8(std::slice::from_raw_parts(text, len)) else {
-        return 1;
-    };
-    let coverage = (!coverage.is_null()).then(|| std::slice::from_raw_parts(coverage, num_codes));
-    if style.private_font {
-        let Some(coverage) = coverage else { return 1 };
-        let missing: BTreeSet<_> = text
-            .chars()
-            .filter(|&char| {
-                char != '\n'
-                    && !matches!(char, '\u{fe00}'..='\u{fe0f}')
-                    && get_general_category(char) != GeneralCategory::Format
-                    && coverage.binary_search(&(char as u32)).is_err()
-            })
-            .collect();
-        if !missing.is_empty() {
-            for (slot, char) in output.missing.iter_mut().zip(missing) {
-                *slot = char as u32;
-            }
-            return 2;
-        }
-    }
-    let mut flow = Flow {
+    measure: impl FnMut(&'a str, u8) -> GlyphResult<f64>,
+) -> GlyphResult<(usize, usize, Vec<TextRun<'a>>)> {
+    Flow {
         text,
-        fallback_coverage: if style.private_font { None } else { coverage },
+        fallback_coverage: coverage,
         tracking: f64::from(style.tracking),
         measure,
         advances: HashMap::new(),
-    };
-    let Some((width, height, runs)) = flow.place(style) else {
-        return 1;
-    };
-    if !emit(runs.as_ptr(), runs.len()) {
-        return 1;
     }
-    output.width = width;
-    output.height = height;
-    0
+    .place(style)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wraps_fonts_and_keeps_combining_marks_and_empty_lines() {
+        let text = "AV-12\u{3000}字A\u{301}\n\nAV";
+        let mut coverage: Vec<_> = "AV-12\u{3000}\u{301}".chars().map(u32::from).collect();
+        coverage.sort_unstable();
+        let style = TextStyle {
+            width: 27,
+            height: 90,
+            ascent: 8,
+            descent: 2,
+            leading: 12,
+            tracking: 0,
+            align: 1.0,
+        };
+        let (width, height, runs) = place(text, Some(&coverage), &style, |word, font| {
+            Ok(match (word, font) {
+                ("字", 1) => 8.0,
+                ("AV", 0) => 9.0,
+                (_, 0) => 5.0 * word.chars().filter(|&c| c != '\u{301}').count() as f64,
+                _ => panic!("unexpected fallback run {word}"),
+            })
+        })
+        .unwrap();
+        assert_eq!((width, height), (27, 90));
+        let located: Vec<_> = runs
+            .iter()
+            .map(|run| (run.text, run.font, run.x, run.y))
+            .collect();
+        assert_eq!(
+            located,
+            [
+                ("AV-12", 0, 2.0, 8),
+                ("字", 1, 14.0, 20),
+                ("A\u{301}", 0, 22.0, 20),
+                ("AV", 0, 18.0, 44)
+            ]
+        );
+
+        let style = TextStyle {
+            width: 0,
+            height: 0,
+            tracking: -6,
+            align: 0.0,
+            ..style
+        };
+        let (width, height, runs) = place("AV", None, &style, |_, _| Ok(5.0)).unwrap();
+        assert_eq!((width, height), (6, 10));
+        assert_eq!(runs.iter().map(|run| run.x).collect::<Vec<_>>(), [0.0, 1.0]);
+    }
 }

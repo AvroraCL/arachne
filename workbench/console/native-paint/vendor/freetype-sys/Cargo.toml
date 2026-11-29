@@ -1,0 +1,16 @@
+[package]
+name = "freetype-sys"
+version = "0.23.0"
+edition = "2018"
+links = "freetype"
+license = "MIT"
+publish = false
+
+[dependencies]
+libz-sys = { version = "=1.1.33", features = ["static"] }
+
+[build-dependencies]
+cc = "=1.12.0"
+
+[lints.rust]
+unpredictable_function_pointer_comparisons = "allow"

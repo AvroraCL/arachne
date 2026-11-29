@@ -16,6 +16,7 @@
 OBJ 与 MTL 导入使用 `encoding_rs` 读取 GB18030 文本。文件名匹配使用 `unicode-normalization` 和 `caseless`，相关版权及 Unicode 数据许可也随桌面包分发。
 
 工程字体使用 Rust 的 `ttf-parser` 检查 Unicode 字形覆盖，文字排版使用 `unicode-general-category` 识别组合附标和格式控制字符。[版权与许可](workbench/console/release-support/licenses/Rust-PNG-LICENSES.txt)随两种桌面包分发。
+文字贴图通过 `freetype-rs` 使用静态链接的 FreeType 2.14.3 读取和栅格化字形。[版权与许可](workbench/console/release-support/licenses/Rust-FONT-LICENSES.txt)随两种桌面包分发。
 
 绘制区和材质工作流的原生 ICC 转换使用静态链接的 Little CMS，由 Rust 的 `lcms2` 绑定调用。[版权与许可](workbench/console/release-support/licenses/Rust-ICC-LICENSES.txt)随两种桌面包分发。
 
@@ -30,6 +31,7 @@ TIFF 的 YCbCr 转换沿用 [Pillow](https://github.com/python-pillow/Pillow/blo
 [仿射采样](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/Geometry.c)
 [BOX 重采样](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/Resample.c)
 [边缘检查与文字样式的 Alpha 合成](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/AlphaComposite.c)
+[文字锚点和字形边界](https://github.com/python-pillow/Pillow/blob/13.0.0/src/_imagingft.c)
 
 ```text
 The Python Imaging Library (PIL) is

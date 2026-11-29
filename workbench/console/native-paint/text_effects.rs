@@ -4,21 +4,18 @@ use crate::byte_mask::shifted_blur;
 use crate::color_pixels::straight_rgba8_over;
 use crate::document_png::encode_filtered_scanlines;
 use std::borrow::Cow;
-use std::ptr::null_mut;
 
-#[repr(C)]
 pub struct Shadow {
-    color: [u8; 3],
-    opacity: u8,
-    offset: [isize; 2],
-    blur: f32,
+    pub(crate) color: [u8; 3],
+    pub(crate) opacity: u8,
+    pub(crate) offset: [isize; 2],
+    pub(crate) blur: f32,
 }
 
-#[repr(C)]
 pub struct Gradient {
-    start: [u8; 3],
-    end: [u8; 3],
-    angle: i32,
+    pub(crate) start: [u8; 3],
+    pub(crate) end: [u8; 3],
+    pub(crate) angle: i32,
 }
 
 struct GradientPaint {
@@ -59,20 +56,11 @@ impl GradientPaint {
     }
 }
 
-#[repr(C)]
-pub struct GlyphTile {
-    pixels: *const u8,
-    width: usize,
-    height: usize,
-    left: usize,
-    top: usize,
-}
-
-struct Mask<'a> {
-    bytes: &'a [u8],
-    width: usize,
-    left: usize,
-    top: usize,
+pub(crate) struct Mask<'a> {
+    pub(crate) bytes: &'a [u8],
+    pub(crate) width: usize,
+    pub(crate) left: usize,
+    pub(crate) top: usize,
 }
 
 impl<'a> Mask<'a> {
@@ -110,60 +98,29 @@ impl<'a> Mask<'a> {
     }
 }
 
-impl GlyphTile {
-    unsafe fn mask(&self) -> Mask<'_> {
-        Mask {
-            bytes: unsafe { std::slice::from_raw_parts(self.pixels, self.width * self.height) },
-            width: self.width,
-            left: self.left,
-            top: self.top,
-        }
-    }
-}
-
-/// Encode one text asset from the cropped glyph tiles, applying shadow, outline and fill.
-/// Release the returned buffer with arachne_free_document_png_v1.
-/// On failure, zero length means empty ink and usize::MAX means a PNG encoding error.
-///
-/// # Safety
-/// All dimensions are positive. Each tile contains width * height readable
-/// bytes and lies inside the output raster. Outline and outline color are
-/// both present or both null. Non-null style pointers are initialized.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_encode_text_png_v1(
-    ink: &GlyphTile,
-    outline: *const GlyphTile,
-    width: usize,
-    height: usize,
-    fill: &[u8; 3],
-    outline_color: *const [u8; 3],
-    shadow: *const Shadow,
-    gradient: *const Gradient,
-    length: &mut usize,
-) -> *mut u8 {
-    *length = 0;
-    let ink = unsafe { ink.mask() };
-    let Some(bounds) = ink.bounds() else {
-        return null_mut();
-    };
-    let outline = unsafe { outline.as_ref().zip(outline_color.as_ref()) }
-        .map(|(tile, color)| (unsafe { tile.mask() }, *color));
-    let shade = unsafe { shadow.as_ref() }
-        .filter(|s| s.opacity != 0)
-        .map(|s| {
-            let extent = [width, height];
-            let source = outline
-                .as_ref()
-                .map_or(&ink, |(mask, _)| mask)
-                .padded(extent);
-            let mut shifted = vec![0; width * height];
-            shifted_blur(&source, &mut shifted, extent, s.offset, s.blur);
-            let opacity: [u8; 256] = std::array::from_fn(|i| {
-                (i as f64 * f64::from(s.opacity) / 100.0).round_ties_even() as u8
-            });
-            (shifted, s.color, opacity)
+pub(crate) fn encode_text(
+    ink: Mask<'_>,
+    outline: Option<(Mask<'_>, [u8; 3])>,
+    [width, height]: [usize; 2],
+    fill: [u8; 3],
+    shadow: Option<&Shadow>,
+    gradient: Option<&Gradient>,
+) -> Option<Result<Vec<u8>, png::EncodingError>> {
+    let bounds = ink.bounds()?;
+    let shade = shadow.filter(|s| s.opacity != 0).map(|s| {
+        let extent = [width, height];
+        let source = outline
+            .as_ref()
+            .map_or(&ink, |(mask, _)| mask)
+            .padded(extent);
+        let mut shifted = vec![0; width * height];
+        shifted_blur(&source, &mut shifted, extent, s.offset, s.blur);
+        let opacity: [u8; 256] = std::array::from_fn(|i| {
+            (i as f64 * f64::from(s.opacity) / 100.0).round_ties_even() as u8
         });
-    let gradient = unsafe { gradient.as_ref() }.map(|style| GradientPaint::new(style, bounds));
+        (shifted, s.color, opacity)
+    });
+    let gradient = gradient.map(|style| GradientPaint::new(style, bounds));
 
     let mut info = png::Info::with_size(width as u32, height as u32);
     info.color_type = png::ColorType::Rgba;
@@ -203,7 +160,7 @@ pub unsafe extern "C" fn arachne_encode_text_png_v1(
                     let x = ink.left + offset;
                     let rgb = gradient
                         .as_ref()
-                        .map_or(*fill, |style| style.rgb(x, gradient_y));
+                        .map_or(fill, |style| style.rgb(x, gradient_y));
                     row[x] = straight_rgba8_over(row[x], rgb, cover);
                 }
             }
@@ -211,10 +168,73 @@ pub unsafe extern "C" fn arachne_encode_text_png_v1(
         }
         Ok(())
     });
-    if result.is_err() {
-        *length = usize::MAX;
-        return null_mut();
+    Some(result.map(|()| output))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::io::Cursor;
+
+    #[test]
+    fn styled_rgba_matches_previous_text_renderer() {
+        let [width, height] = [61, 47];
+        let mut ink = vec![0; width * height];
+        for y in 4..31 {
+            for x in 11..55 {
+                ink[y * width + x] = ((37 * x + 29 * y + x * y) % 255 + 1) as u8;
+            }
+        }
+        let mut edge = vec![0; ink.len()];
+        for y in 0..height {
+            for x in 0..width {
+                for ry in y.saturating_sub(2)..(y + 3).min(height) {
+                    for rx in x.saturating_sub(2)..(x + 3).min(width) {
+                        edge[y * width + x] = edge[y * width + x].max(ink[ry * width + rx]);
+                    }
+                }
+            }
+        }
+        let tile = |bytes| Mask {
+            bytes,
+            width,
+            left: 0,
+            top: 0,
+        };
+        let mut hash = Sha256::new();
+        for angle in [0, 45, 90, 137, -41, 180] {
+            let gradient = Gradient {
+                start: [241, 130, 59],
+                end: [37, 108, 232],
+                angle,
+            };
+            for opacity in [0, 25, 50, 65, 100] {
+                let shadow = Shadow {
+                    color: [68, 54, 120],
+                    opacity,
+                    offset: [-5, 7],
+                    blur: 3.0,
+                };
+                let png = encode_text(
+                    tile(&ink),
+                    Some((tile(&edge), [27, 51, 73])),
+                    [width, height],
+                    [230, 227, 215],
+                    Some(&shadow),
+                    Some(&gradient),
+                )
+                .unwrap()
+                .unwrap();
+                let mut reader = png::Decoder::new(Cursor::new(png)).read_info().unwrap();
+                let mut rgba = vec![0; width * height * 4];
+                reader.next_frame(&mut rgba).unwrap();
+                hash.update(rgba);
+            }
+        }
+        assert_eq!(
+            format!("{:x}", hash.finalize()),
+            "5fb82881cbeb5e9eee92a4228d0b6a63a146af6dba0a0d645976ad60a1122fa5"
+        );
     }
-    *length = output.len();
-    Box::into_raw(output.into_boxed_slice()).cast::<u8>()
 }

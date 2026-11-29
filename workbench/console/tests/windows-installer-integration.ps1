@@ -95,8 +95,8 @@ try {
         & $env:ARACHNE_PYTHON -B -c 'from importlib.util import find_spec; assert find_spec("fontTools") is None; from paint_kernel import require_native_paint; require_native_paint()'
         if ($LASTEXITCODE -ne 0) { throw 'The installed drawing kernel cannot load' }
         node --test tests/font-metadata.test.mjs
-        if ($LASTEXITCODE -ne 0) { throw 'The installed native font metadata or glyph checks failed' }
-        node --test '--test-name-pattern=^native (affine tiles|selection transforms|gray PNG|document PNG|document raster|document EXR|bicubic resize|clone stages|repair stages|edge inspection|text PNG)' tests/image-creative-pixels.test.mjs
+        if ($LASTEXITCODE -ne 0) { throw 'The installed native font metadata or text rendering checks failed' }
+        node --test '--test-name-pattern=^native (affine tiles|selection transforms|gray PNG|document PNG|document raster|document EXR|bicubic resize|clone stages|repair stages|edge inspection)' tests/image-creative-pixels.test.mjs
         if ($LASTEXITCODE -ne 0) { throw 'Installed drawing kernels differ from the Windows Pillow reference' }
     } finally {
         Remove-Item Env:ARACHNE_PYTHON, Env:ARACHNE_PAINT_KERNEL -ErrorAction SilentlyContinue

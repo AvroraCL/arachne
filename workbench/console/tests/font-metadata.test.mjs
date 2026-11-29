@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
@@ -34,60 +34,40 @@ test('project font metadata preserves names and named variable weights without P
   assert.match(failure.stderr,/无法读取该字体/);
 });
 
-test('native text layout checks the requested glyphs and provides ordered variation coordinates',{
-  skip:!existsSync(tool)&&'build the Rust drawing kernel for font layout'
-},()=>{
-  execFileSync(pythonExecutable(),['-B','-X','utf8','-c',String.raw`
-import sys
-from pathlib import Path
-from paint_kernel import font_layout_kernel
+test('native text assets preserve font fallback, paragraph effects and legacy raster pixels',{
+  skip:!existsSync(tool)&&'build the Rust workbench tools for text rendering'
+},t=>{
+  const temp=mkdtempSync(path.join(os.tmpdir(),'arachne-text-字体-'));
+  t.after(()=>rmSync(temp,{recursive:true,force:true}));
+  const config=path.join(temp,'文字 参数.json'),output=path.join(temp,'文字 图像.png');
+  const font=path.join(root,'public/fonts/ibm-plex-mono/IBMPlexMono-Regular.ttf');
+  const imported=path.join(temp,'font-等宽字体.ttf');
+  copyFileSync(font,imported);
+  const base={content:'设备 AV-4\nA\u0301 Service',fontSize:48,weight:400,align:'center',color:'#e2c795'};
+  const modern={...base,font:'plexMono',tracking:-3,box:{width:140,height:150},
+    effects:{outline:{width:5,color:'#234567'},shadow:{x:-7,y:5,opacity:52,blur:4,color:'#12000a'},
+      gradient:{start:'#def123',end:'#1a56bd',angle:-41},overlay:{color:'#ed1234'}}};
+  const env={...process.env,ARACHNE_PYTHON:path.join(temp,'missing-python')};
+  // Decoded RGBA and origins captured from the previous Pillow BASIC desktop renderer.
+  for(const [style,primary,origin,pixels] of [
+    [base,han,[2,2],[211,111,'45b32018d359ed75502bdb711fba392a4ad97b792bf11d5455475fbc542bfc3d']],
+    [modern,font,[26,14],[178,188,'5ed5341acbbdc412955a725c45437a8c0fc23ea12c2e36d18d1e3b3e44ef69ee']]
+  ]){
+    writeFileSync(config,JSON.stringify(style));
+    assert.deepEqual(JSON.parse(execFileSync(tool,['text-asset',config,han,output,primary],{env,encoding:'utf8'})),origin);
+    const decoded=execFileSync(pythonExecutable(),['-B','-c',`
+import hashlib, json, sys
+from PIL import Image
+with Image.open(sys.argv[1]) as image:
+    assert image.mode == 'RGBA'
+    print(json.dumps([*image.size, hashlib.sha256(image.tobytes()).hexdigest()]))
+`,output],{encoding:'utf8'});
+    assert.deepEqual(JSON.parse(decoded),pixels);
+  }
 
-plex, han = map(Path, sys.argv[1:])
-check = font_layout_kernel()
-words = 'AÉΩ简🦈'
-supported, axes = check(plex,words,700)
-assert supported == set(map(ord,'AÉ')), supported
-assert axes == []
-supported, axes = check(han,words,530)
-assert supported == set(map(ord,'AÉΩ简')), supported
-assert axes == [530.0], axes
-`,plex,han],{cwd:root});
-});
-
-test('Rust paragraph flow preserves mixed-font wrapping, combining marks and shaping runs',{
-  skip:!existsSync(tool)&&'build the Rust drawing kernel for text composition'
-},()=>{
-  execFileSync(pythonExecutable(),['-B','-X','utf8','-c',String.raw`
-from paint_kernel import text_flow_kernel
-
-class Primary:
-    def getlength(self, text):
-        if text == 'AV':
-            return 9
-        return 5 * len(text.replace('\u0301', ''))
-
-class Fallback:
-    def getlength(self, text):
-        assert text == '字', text
-        return 8
-
-primary, fallback = Primary(), Fallback()
-flow = text_flow_kernel()
-content = 'AV-12\u3000字A\u0301\n\nAV'
-coverage = set(map(ord, 'AV-12\u3000\u0301'))
-result = flow(content, (primary,fallback), coverage, {'width':27,'height':90}, (8,2), 12, 0, False, 1)
-assert result == (27,90,[
-    (2,8,'AV-12',primary), (14,20,'字',fallback), (22,20,'A\u0301',primary), (18,44,'AV',primary),
-]), result
-
-result = flow('AV', (primary,fallback), coverage, {}, (8,2), 12, -6, False, 0)
-assert result == (6,10,[(0,8,'A',primary),(1,8,'V',primary)]), result
-
-try:
-    flow('A\u200d\ufe0f\n字M字', (primary,fallback), coverage, {}, (8,2), 12, 0, True, 0)
-except ValueError as error:
-    assert str(error) == '所选字体缺少字形：M 字', error
-else:
-    raise AssertionError('A project font with missing glyphs must not be silently replaced')
-`],{cwd:root});
+  writeFileSync(config,JSON.stringify({...modern,content:'A\u200d\ufe0f\n设备'}));
+  const missing=spawnSync(tool,['text-asset',config,han,path.join(temp,'未生成.png'),imported],{env,encoding:'utf8'});
+  assert.notEqual(missing.status,0);
+  assert.equal(missing.stdout,'');
+  assert.match(missing.stderr,/所选字体缺少字形：备 设/);
 });

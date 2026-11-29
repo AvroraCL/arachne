@@ -3,12 +3,9 @@
 use encoding_rs::{BIG5, EUC_KR, GBK, MACINTOSH, SHIFT_JIS, X_MAC_CYRILLIC};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
-use std::ffi::{c_char, CStr};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
-use std::ptr::slice_from_raw_parts_mut;
-use std::slice::{from_raw_parts, from_raw_parts_mut};
 use ttf_parser::{cmap, PlatformId};
 
 const INVALID: &str = "无法读取该字体的家族、字形或字重";
@@ -350,49 +347,50 @@ pub fn write_font_metadata(file: &Path, output: impl Write) -> FontResult<()> {
     Ok(())
 }
 
-/// Check the requested Unicode characters and provide the font's axis order.
-///
-/// # Safety
-/// Path is null-terminated UTF-8. Codepoints and coverage are disjoint
-/// buffers of count entries. Axes and axis_count are writable result slots,
-/// and a non-null result must be released with arachne_free_font_axes_v1.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_font_layout_v1(
-    path: *const c_char,
-    codepoints: *const u32,
-    count: usize,
-    coverage: *mut u8,
+pub(crate) fn layout_font(
+    bytes: &[u8],
+    text: &str,
     weight: f64,
-    axes: &mut *mut f64,
-    axis_count: &mut usize,
-) -> bool {
-    (|| -> FontResult<()> {
-        let path = unsafe { CStr::from_ptr(path) }.to_str()?;
-        let bytes = fs::read(Path::new(path))?;
-        let font = Font::read(&bytes).ok_or(INVALID)?;
-        let subtable = font.preferred_cmap()?;
-        let coords = font
-            .variations()?
-            .map_or_else(Vec::new, |variations| variations.coordinates(weight));
-        let codes = unsafe { from_raw_parts(codepoints, count) };
-        let coverage = unsafe { from_raw_parts_mut(coverage, count) };
-        for (&code, present) in codes.iter().zip(coverage) {
-            *present = u8::from(subtable.is_some_and(|table| table.glyph_index(code).is_some()));
-        }
-        *axis_count = coords.len();
-        *axes = if coords.is_empty() {
-            std::ptr::null_mut()
-        } else {
-            Box::into_raw(coords.into_boxed_slice()).cast()
-        };
-        Ok(())
-    })()
-    .is_ok()
+) -> FontResult<(Vec<u32>, Vec<f64>)> {
+    let font = Font::read(bytes).ok_or(INVALID)?;
+    let cmap = font.preferred_cmap()?;
+    let mut coverage: Vec<_> = text
+        .chars()
+        .map(u32::from)
+        .filter(|&code| cmap.is_some_and(|table| table.glyph_index(code).is_some()))
+        .collect();
+    coverage.sort_unstable();
+    coverage.dedup();
+    let coords = font
+        .variations()?
+        .map_or_else(Vec::new, |axes| axes.coordinates(weight));
+    Ok((coverage, coords))
 }
 
-/// # Safety
-/// Axes must be the non-null result of arachne_font_layout_v1 with its original length.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_free_font_axes_v1(axes: *mut f64, count: usize) {
-    drop(unsafe { Box::from_raw(slice_from_raw_parts_mut(axes, count)) });
+#[cfg(test)]
+mod tests {
+    use super::layout_font;
+
+    #[test]
+    fn glyph_coverage_and_weight_axis_for_shipped_fonts() {
+        let words = "AÉΩ简🦈";
+        for (font, text, weight, axes) in [
+            (
+                &include_bytes!("../public/fonts/ibm-plex-mono/IBMPlexMono-Bold.ttf")[..],
+                "AÉ",
+                700.0,
+                vec![],
+            ),
+            (
+                &include_bytes!("../public/SourceHanSansSC-VF.ttf")[..],
+                "AÉΩ简",
+                530.0,
+                vec![530.0],
+            ),
+        ] {
+            let (coverage, coords) = layout_font(font, words, weight).unwrap();
+            assert_eq!(coverage, text.chars().map(u32::from).collect::<Vec<_>>());
+            assert_eq!(coords, axes);
+        }
+    }
 }

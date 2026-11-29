@@ -1584,7 +1584,7 @@ async function withRenderedText(doc,style,consume,signal){
     const primary=files?path.join(ROOT,'public',files[style.weight===700&&files.length===2?1:0]):await paintFontFile(doc,style.font);
     let origin;
     try{
-      const {stdout}=await renderTextFile(process.env.ARACHNE_PYTHON||'python',['-X','utf8',path.join(ROOT,'paint_text.py'),
+      const {stdout}=await renderTextFile(paintToolsExecutable(),['text-asset',
         input,path.join(ROOT,'public',textFonts.sourceHan.paths[0]),output,primary],
       {windowsHide:true,timeout:10_000,maxBuffer:256*1024,signal});
       origin=JSON.parse(stdout);
