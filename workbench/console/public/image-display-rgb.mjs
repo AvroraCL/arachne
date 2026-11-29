@@ -1,4 +1,5 @@
 import {defaultExrSpace,exrSpaces} from './render-exr-color.mjs';
+import {convertDisplayRGB} from './image-move-kernel.mjs';
 // D50-adapted RGB colorants of the bundled ICC profiles, multiplied by the
 // inverse sRGB colorant matrix. Clipping applies only after conversion to the display target.
 const rec2020=[1.66036035,-.58746738,-.07289297,-.12439522,1.13276038,-.00836516,-.01812828,-.10059072,1.118719];
@@ -148,6 +149,10 @@ export function writeDisplayRGB(target,pixels,space,warnGamut=false,outputSpace=
   });
   if(!decoders.has(space))decoders.set(space,Float64Array.from({length:256},(_,i)=>decodeComponent(i/255,space)));
   const linear=decoders.get(space);
+  const warning=warnGamut?(p3?0x50b1f3:0x36adff):0;
+  // Single swatches and the first frame during module startup stay synchronous.
+  if(pixels.length>=4096&&pixels.subarray&&
+     convertDisplayRGB(target,pixels,linear,encoded,m,toSRGB[space],warning))return;
   const byte=x=>encoded[Math.round(Math.max(0,Math.min(1,x))*65535)];
   for(let i=0;i<pixels.length;i+=4){
     const r=linear[pixels[i]],g=linear[pixels[i+1]],b=linear[pixels[i+2]];

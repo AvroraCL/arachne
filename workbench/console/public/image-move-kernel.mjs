@@ -14,7 +14,7 @@ function copyPixels(target, offset, source, stride, x, y, width, height){
 
 const blendMode={normal:0,multiply:1,screen:2,overlay:3};
 const noUnderlay=0xffffffff;
-const brushPixelsPerStrip=32768;
+const pixelsPerStrip=32768;
 
 function copyTexturePatch(target,texture,x,y,width,height){
   // Copy at most one period on each axis, starting at the patch origin.
@@ -28,7 +28,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
 
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,pack_live_textures,
   compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
-  decode_brush_tile_rgba}){
+  decode_brush_tile_rgba,convert_display_rgba}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
   let previousTransfer;
   function scratch(end){
@@ -43,6 +43,25 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
       previousTransfer=transfer;
     }
     return bytes;
+  }
+  function displayRGB(target,pixels,decoding,encoding,matrix,proof,warning){
+    // Keep the original Float64 transfer and use one reusable strip for the 4K frame.
+    const decodeAt=spriteAt, matrixAt=decodeAt+256*8, proofAt=matrixAt+9*8;
+    const encodeAt=proofAt+9*8, pixelsAt=encodeAt+encoding.length;
+    const capacity=Math.min(pixels.length,pixelsPerStrip*4);
+    const bytes=scratch(pixelsAt+capacity);
+    new Float64Array(memory.buffer,decodeAt,256).set(decoding);
+    new Float64Array(memory.buffer,matrixAt,9).set(matrix);
+    new Float64Array(memory.buffer,proofAt,9).set(proof);
+    bytes.set(encoding,encodeAt);
+    for(let offset=0;offset<pixels.length;offset+=capacity){
+      const end=Math.min(offset+capacity,pixels.length);
+      const strip=bytes.subarray(pixelsAt,pixelsAt+end-offset);
+      strip.set(pixels.subarray(offset,end));
+      convert_display_rgba(pixelsAt,strip.length/4,decodeAt,matrixAt,proofAt,encodeAt,warning);
+      target.set(strip,offset);
+    }
+    return true;
   }
   function band(sprite,patch,x,y,left,top,plane,transfer){
     const {width,height,data}=patch;
@@ -149,7 +168,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     if(compact?!decode_brush_tip_u8:!decode_brush_pixels)return;
     const Samples=compact?Uint8Array:Float32Array;
     const count=rgba.length/4,output=new Samples(count);
-    const strip=Math.min(brushPixelsPerStrip,count),outputAt=spriteAt+4*strip;
+    const strip=Math.min(pixelsPerStrip,count),outputAt=spriteAt+4*strip;
     const bytes=scratch(outputAt+Samples.BYTES_PER_ELEMENT*strip),decoded=new Samples(memory.buffer,outputAt,strip);
     let useAlpha=false;
     for(let first=0;first<count;first+=strip){
@@ -167,7 +186,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
   }
   function selectionBrushMask(rgba){
     if(!selection_brush_mask)return;
-    const strip=Math.min(brushPixelsPerStrip,rgba.length/4)*4;
+    const strip=Math.min(pixelsPerStrip,rgba.length/4)*4;
     const scratchPixels=scratch(spriteAt+strip).subarray(spriteAt,spriteAt+strip);
     let visible=false;
     for(let offset=0;offset<rgba.length;offset+=strip){
@@ -288,7 +307,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return true;
   }
-  return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile};
+  return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile,displayRGB};
 }
 
 let loading,composite;
@@ -310,3 +329,4 @@ export function compositeBrushTile(...inputs){return composite?.brush(...inputs)
 export function decodeBrushImage(...inputs){return composite?.decodeBrushImage(...inputs);}
 export function selectionBrushMask(...inputs){return composite?.selectionBrushMask(...inputs);}
 export function decodeBrushTile(...inputs){return composite?.decodeBrushTile(...inputs);}
+export function convertDisplayRGB(...inputs){return composite?.displayRGB(...inputs);}

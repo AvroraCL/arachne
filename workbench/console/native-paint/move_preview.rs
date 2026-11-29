@@ -59,6 +59,41 @@ fn encode_scaled(scaled: f64, transfer: &[u8; 65536]) -> u8 {
     transfer[rounded.min(65535)]
 }
 
+fn transform_rgb(matrix: &[f64; 9], r: f64, g: f64, b: f64) -> [f64; 3] {
+    [
+        matrix[0] * r + matrix[1] * g + matrix[2] * b,
+        matrix[3] * r + matrix[4] * g + matrix[5] * b,
+        matrix[6] * r + matrix[7] * g + matrix[8] * b,
+    ]
+}
+
+/// Convert straight-alpha working-space RGBA to display bytes in place.
+///
+/// # Safety
+/// The pixel strip is writable and disjoint from the transfer tables and matrices.
+/// A zero warning disables gamut marking. Otherwise it contains the packed RGB marker.
+#[no_mangle]
+pub unsafe extern "C" fn convert_display_rgba(
+    pixels: *mut [u8; 4], count: usize, linear: &[f64; 256], matrix: &[f64; 9],
+    proof: &[f64; 9], encoded: &[u8; 65536], warning: u32,
+) {
+    let pixels = unsafe { from_raw_parts_mut(pixels, count) };
+    for pixel in pixels {
+        let [r, g, b, a] = *pixel;
+        let (r, g, b) = (linear[r as usize], linear[g as usize], linear[b as usize]);
+        if warning != 0 && a != 0 && transform_rgb(proof, r, g, b).iter()
+            .any(|&value| !(-0.0002..=1.0002).contains(&value))
+        {
+            let [red, green, blue, _] = warning.to_le_bytes();
+            *pixel = [red, green, blue, a];
+        } else {
+            let [red, green, blue] = transform_rgb(matrix, r, g, b)
+                .map(|value| encode(value, encoded));
+            *pixel = [red, green, blue, a];
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Plane {

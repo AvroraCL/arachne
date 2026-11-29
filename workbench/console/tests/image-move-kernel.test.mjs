@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
 import test from 'node:test';
-import {decodeComponent,encodeComponent} from '../public/image-display-rgb.mjs';
-import {bindMoveKernel} from '../public/image-move-kernel.mjs';
+import {decodeComponent,encodeComponent,writeDisplayRGB} from '../public/image-display-rgb.mjs';
+import {bindMoveKernel,moveKernelReady,prepareMoveKernel} from '../public/image-move-kernel.mjs';
 
 function pixels(count,seed){
   const data=new Uint8ClampedArray(count*4);
@@ -143,4 +143,33 @@ test('Rust brush tile decode keeps cropped working-space colors and hidden RGB e
   tile(53,13,512,128,curve('srgb'));
   assert.equal(instance.exports.memory.buffer.byteLength,memory,'strip arena does not grow with tile height');
   assert.deepEqual(actual,reference,'later tiles do not overwrite pixels already held by the brush');
+});
+
+test('Rust display conversion preserves ICC preview bytes, soft alpha and the gamut marker across strips',async t=>{
+  const source=pixels(32768*2+29,961);
+  source.set([0,255,0,93,0,255,0,0],4*(32768-1));
+  const cases=[
+    ['display-p3',true,'display-p3'],['display-p3',true,'srgb'],
+    ['rec2020',false,'display-p3'],['adobe-rgb',false,'srgb'],
+    ['linear-srgb',false,'srgb'],['prophoto-rgb',true,'display-p3']
+  ];
+  const reference=cases.map(args=>{
+    const target=new Uint8ClampedArray(source.length);
+    writeDisplayRGB(target,source,...args);
+    return target;
+  });
+  const wasm=await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
+  const fetch=t.mock.method(globalThis,'fetch',()=>new Response(wasm,{headers:{'Content-Type':'application/wasm'}}));
+  await prepareMoveKernel();
+  fetch.mock.restore();
+  assert.ok(moveKernelReady());
+  for(const [i,args] of cases.entries()){
+    const inPlace=source.slice();
+    writeDisplayRGB(inPlace,inPlace,...args);
+    assert.deepEqual(inPlace,reference[i]);
+    const target=new Uint8ClampedArray(source.length);
+    writeDisplayRGB(target,source,...args);
+    assert.deepEqual(target,reference[i]);
+  }
+  assert.deepEqual([...reference[0].subarray(4*(32768-1),4*(32768+1))],[243,177,80,93,0,255,0,0]);
 });
