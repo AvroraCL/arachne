@@ -3856,7 +3856,7 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
-test('cropped translated feather matches full mask convolution at the canvas boundary',()=>{
+test('native cropped feather matches full mask convolution for direct and translated strokes',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
 from image_documents import ImageSurface, image_mask
@@ -3880,6 +3880,23 @@ for size,window,dx,dy,base in [
     cropped=image_mask(dict(layer,maskFeather=radius),surface)
     for block in np.array_split(ids,max(1,len(ids)//131072)):
         np.testing.assert_array_equal(cropped(block),reference[block])
+
+for surface in (ImageSurface(513),ImageSurface(512,{},(0,1470,512))):
+    size=surface.uv_shape[0]
+    ids=np.arange(size*size)
+    layer=dict(maskEnabled=True,maskBase=.49,maskStrokes=[first,dict(second,maskSpace=[1,0,0,1,0,0])])
+    reference=image_mask(layer,surface)(ids)
+    radius=42.6
+    blur_gaussian(reference.reshape(size,size,1),*gaussian_box(radius*surface.nominal_size/4096))
+    actual=image_mask(dict(layer,maskFeather=radius),surface)
+    order=np.r_[ids[-97:],ids[::-5],ids[::-11]]
+    np.testing.assert_array_equal(actual(order),reference[order])
+
+surface=ImageSurface(211)
+off_canvas=dict(maskEnabled=True,maskBase=.57,maskFeather=17.25,
+                maskTransform=[1,0,0,1,2.,0],maskStrokes=[first,second])
+np.testing.assert_array_equal(image_mask(off_canvas,surface)(np.array([0,210,211**2-1])),
+                              np.full(3,.57,np.float32))
 `],{cwd:new URL('..',import.meta.url)});
 });
 

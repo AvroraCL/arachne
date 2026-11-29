@@ -4498,6 +4498,50 @@ def sparse_mask_kernels():
 
 
 @lru_cache(maxsize=1)
+def feathered_mask_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_void_p
+    import numpy as np
+
+    library = native_paint_library()
+    prepare = getattr(library,'arachne_prepare_feathered_mask_v1',None)
+    if prepare is None:
+        return None
+    free = library.arachne_free_feathered_mask_v1
+    sample = library.arachne_sample_feathered_mask_v1
+    grid_type = c_size_t*4
+    shift_type = c_double*2
+
+    class Source(Structure):
+        _fields_ = [(name,c_void_p) for name in ('ids','alpha','value')]+[
+            ('count',c_size_t),('grid',grid_type),('shift',shift_type),('direct',c_bool)]
+
+    prepare.argtypes = [POINTER(grid_type),POINTER(shift_type),POINTER(Source),c_size_t,c_float,c_size_t,c_double,c_bool]
+    prepare.restype = c_void_p
+    free.argtypes,free.restype = [c_void_p],None
+    sample.argtypes,sample.restype = [c_void_p,c_void_p,c_size_t,c_void_p],None
+
+    def build(grid,shift,sources,base,half,edge,translated=False):
+        inputs = [(sparse_mask_buffers(mask),origin,offset) for mask,origin,offset in sources]
+        descriptors = (Source*len(inputs))()
+        for i,((ids,alpha,value,count),origin,offset) in enumerate(inputs):
+            descriptors[i] = Source(ids.ctypes.data,alpha.ctypes.data,value.ctypes.data,count,
+                                    grid_type(*origin),shift_type(*offset),shift==offset and grid==origin)
+        handle = prepare(byref(grid_type(*grid)),byref(shift_type(*shift)),descriptors,len(inputs),
+                         base,half,edge,translated)
+        backing = _RegisteredBuffers(handle,free)
+
+        def at(ids):
+            indices = np.require(ids,np.int32,('C','A'))
+            coverage = np.empty(indices.shape,np.float32)
+            sample(backing.handle,indices.ctypes.data,indices.size,coverage.ctypes.data)
+            return coverage
+
+        return at
+
+    return build
+
+
+@lru_cache(maxsize=1)
 def translated_rect_mask_kernel():
     from ctypes import c_float, c_size_t
     import numpy as np
@@ -4609,7 +4653,7 @@ def require_native_paint():
         mask_replay_kernel, paint_replay_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel,
         uv_selection_raster_kernel, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
-        alpha_bounds_kernel, sparse_mask_kernels,
+        alpha_bounds_kernel, sparse_mask_kernels, feathered_mask_kernel,
         affine_shape_kernel, flat_rectangle_kernel,
     )
     if _supports_bundled_affine():

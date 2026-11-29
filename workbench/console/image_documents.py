@@ -20,7 +20,7 @@ from paint_kernel import (affine_sampling_kernel, affine_shape_kernel, bicubic_r
                           byte_mask_blur_kernel, composite_tile_kernel, composite_tone_tile_kernel,
                           document_encoding_kernel, document_raster_kernel, edge_color_kernel, edge_inspection_kernel, flat_rectangle_kernel,
                           document_png_kernels, edge_stencil_kernel, guided_edge_kernel, image_gradient_kernels, image_warp_tiles_kernel,
-                          inverse_grid_kernel, rgba_decoding_kernel,
+                          feathered_mask_kernel, inverse_grid_kernel, rgba_decoding_kernel,
                           raster_selection_kernel, selection_morphology_kernel,
                           sparse_mask_kernels, spatial_composite_kernel,
                           srgb_encoding_kernel, style_mask_planes_kernel, styled_image_tiles_kernel,
@@ -224,15 +224,6 @@ def mask_values(layer,masks,ids,surface,mapping,gradient_space,replay=None):
     return result
 
 
-def stroke_mask_bounds(affected, size):
-    row0,row1 = affected[0]//size,affected[-1]//size+1
-    col0,col1 = size,0
-    for start in range(0,len(affected),131072):
-        cols = affected[start:start+131072]%size
-        col0,col1 = min(col0,cols.min()),max(col1,cols.max()+1)
-    return row0,row1,col0,col1
-
-
 def mask_tile_sampler(tile, bounds, size, base):
     if tile.shape[:2] == (size,size):
         return tile.ravel().__getitem__
@@ -249,54 +240,22 @@ def mask_tile_sampler(tile, bounds, size, base):
 
 
 def feather_stroke_mask(mask, size, base, half, edge):
-    affected,alpha,value = mask
-    padding = 3*(half+1)
-    row0,row1,col0,col1 = stroke_mask_bounds(affected,size)
-    row0,row1 = max(0,row0-padding),min(size,row1+padding)
-    col0,col1 = max(0,col0-padding),min(size,col1+padding)
-    # Beyond the reach of the three box passes, coverage stays at base.
-    tile = np.full((row1-row0,col1-col0,1),base,dtype=np.float32)
-    for start in range(0,len(affected),131072):
-        span = slice(start,start+131072)
-        rows,cols = np.divmod(affected[span],size)
-        tile[rows-row0,cols-col0,0] = np.float32(base)*(1-alpha[span])+value[span]
-    blur_gaussian(tile,half,edge)
-    return mask_tile_sampler(tile,(row0,row1,col0,col1),size,base)
+    prepare = feathered_mask_kernel()
+    if prepare is None:
+        raise RuntimeError('绘制蒙版羽化需要新版 Rust 内核，请重新构建工作台')
+    grid = (size,size,0,0)
+    shift = (0,0)
+    return prepare(grid,shift,[(mask,grid,shift)],base,half,edge)
 
 
-def feather_translated_mask(layer, surface, masks, mapping, half, edge):
+def feather_translated_mask(layer, surface, masks, half, edge):
+    prepare = feathered_mask_kernel()
+    if prepare is None:
+        raise RuntimeError('绘制蒙版羽化需要新版 Rust 内核，请重新构建工作台')
     size = surface.uv_shape[0]
     current = layer.get('maskTransform',IDENTITY_MASK)
-    base = layer.get('maskBase',1)
-    raster,col_origin,row_origin = getattr(surface,'uv_window',(size,0,0))
-    # A translated bilinear footprint can extend one pixel past its source,
-    # then each of the three box passes extends the influence by half + 1.
-    padding = 3*(half+1)+2
-    top,bottom,left,right = size,0,size,0
-    for (authored,_),mask,window in masks:
-        source_col,source_row,source_size = 0,0,size
-        if window:
-            source_col,source_top,source_size = window
-            source_row = raster-source_top-source_size
-        row0,row1,col0,col1 = stroke_mask_bounds(mask[0],source_size)
-        dx = source_col-col_origin+(current[4]-authored[4])*raster
-        dy = source_row-row_origin+(authored[5]-current[5])*raster
-        top,bottom = min(top,math.floor(row0+dy)),max(bottom,math.ceil(row1+dy))
-        left,right = min(left,math.floor(col0+dx)),max(right,math.ceil(col1+dx))
-    top,bottom = max(0,top-padding),min(size,bottom+padding)
-    left,right = max(0,left-padding),min(size,right+padding)
-    if top>=bottom or left>=right:
-        return lambda ids:np.full(len(ids),base,dtype=np.float32)
-
-    tile = np.empty((bottom-top,right-left,1),dtype=np.float32)
-    columns = np.arange(left,right)
-    step = max(1,131072//len(columns))
-    for row in range(top,bottom,step):
-        stop = min(row+step,bottom)
-        ids = (np.arange(row,stop)[:,None]*size+columns).ravel()
-        tile[row-top:stop-top,:,0] = mask_values(layer,masks,ids,surface,mapping,None).reshape(-1,len(columns))
-    blur_gaussian(tile,half,edge)
-    return mask_tile_sampler(tile,(top,bottom,left,right),size,base)
+    sources = [(mask,mask_grid(size,window),space[4:]) for (space,_),mask,window in masks]
+    return prepare(mask_grid(size,surface.window),tuple(current[4:]),sources,layer.get('maskBase',1),half,edge,True)
 
 
 def translated_mask_surface(surface,current,authored):
@@ -413,7 +372,7 @@ def image_mask(layer, surface):
             sample = feather_stroke_mask(masks[0][1], size, layer.get('maskBase', 1), half, edge)
         elif (not steps and not layer.get('maskGradient') and current[:4]==IDENTITY_MASK[:4]
               and all(authored[:4]==IDENTITY_MASK[:4] for (authored,_),_,_ in masks)):
-            sample = feather_translated_mask(layer,surface,masks,mapping,half,edge)
+            sample = feather_translated_mask(layer,surface,masks,half,edge)
         else:
             values = np.empty(size*size, dtype=np.float32)
             for start in range(0, len(values), 131072):

@@ -143,6 +143,7 @@ mod byte_mask;
 mod color_pixels;
 mod composite;
 mod edge;
+mod feather_mask;
 mod filters;
 mod stroke_blocks;
 mod stroke_inflate;
