@@ -970,18 +970,17 @@ def document_encoding_kernel():
 
 @lru_cache(maxsize=1)
 def rgba_decoding_kernel():
-    from ctypes import c_bool, c_size_t
+    from ctypes import c_bool, c_size_t, c_ssize_t, c_void_p
     import numpy as np
-    from image_color_spaces import decode
+    from image_color_spaces import GRAY_SPACES, decode
 
-    solve = getattr(native_paint_library(), 'arachne_decode_rgba_v1', None)
+    solve = getattr(native_paint_library(), 'arachne_decode_rgba_v2', None)
     if solve is None:
         return None
 
-    pixels = np.ctypeslib.ndpointer(dtype=np.uint8, ndim=3, flags=('C_CONTIGUOUS','ALIGNED'))
     table = np.ctypeslib.ndpointer(dtype=np.float32, shape=(256,), flags=('C_CONTIGUOUS','ALIGNED'))
     output = np.ctypeslib.ndpointer(dtype=np.float32, ndim=3, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [pixels,c_size_t,c_size_t,table,table,c_bool,output]
+    solve.argtypes = [c_void_p,c_ssize_t,c_size_t,c_size_t,c_size_t,c_size_t,table,table,c_bool,c_bool,output]
     solve.restype = None
     alpha = np.arange(256,dtype=np.float32)/255
 
@@ -989,12 +988,22 @@ def rgba_decoding_kernel():
     def color_table(space):
         return np.ascontiguousarray(decode(alpha,space),dtype=np.float32)
 
-    def unpack(pixels, space):
-        height,width,_ = pixels.shape
-        reversed_rows = pixels.strides[0] < 0
-        source = np.ascontiguousarray(pixels[::-1] if reversed_rows else pixels)
+    def unpack(pixels,space,size=None):
+        if pixels.shape[2:]!=(4,) or not pixels.size or pixels.dtype!=np.uint8:
+            return None
+        source_h,source_w = pixels.shape[:2]
+        width,height = source_w,source_h
+        step = 1
+        if size is not None:
+            step = source_h//size
+            if step<2 or (size-1)*step+step//2>=min(source_w,source_h):
+                return None
+            width=height=size
+        if pixels.strides[1:]!=(4,1):
+            pixels = np.ascontiguousarray(pixels)
         result = np.empty((height,width,4),dtype=np.float32)
-        solve(source,width,height,color_table(space),alpha,reversed_rows,result)
+        solve(pixels.ctypes.data,pixels.strides[0],source_w,width,height,step,
+              color_table(space),alpha,space in GRAY_SPACES,size is not None,result)
         return result
 
     return unpack

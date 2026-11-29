@@ -566,9 +566,10 @@ def warped_image_tiles(surface, layer, raw):
 
 
 def premultiplied_rgba(pixels, transfer):
-    if (pixels.size and transfer not in GRAY_SPACES and
-            (native := rgba_decoding_kernel()) is not None):
-        return native(pixels,transfer)
+    if (native := rgba_decoding_kernel()) is not None:
+        result = native(pixels,transfer)
+        if result is not None:
+            return result
     result = pixels.astype(np.float32)/255
     result[..., :3] = decode(result[..., :3],transfer)*result[..., 3:]
     return result
@@ -672,6 +673,10 @@ def raster_pixels(file, size, space, window=None):
     step = len(pixels) // size
     if step == 1:
         return premultiplied_rgba(pixels[::-1],transfer).reshape(-1, 4)
+    if (native := rgba_decoding_kernel()) is not None:
+        result = native(pixels,transfer,size)
+        if result is not None:
+            return result.reshape(-1,4)
     # At each lower preview resolution, bilinear sampling of the full-canvas
     # raster touches only the four pixels around each output texel center.
     center = np.arange(size) * step + step // 2

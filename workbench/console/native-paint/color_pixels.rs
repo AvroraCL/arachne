@@ -1,6 +1,6 @@
 //! Convert between straight bytes and linear premultiplied document pixels.
 
-use crate::transfer::select_transfer;
+use crate::transfer::{gray, select_transfer};
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -79,42 +79,73 @@ pub unsafe extern "C" fn arachne_encode_working_rgba_v1(
     }
 }
 
-/// Decode RGBA bytes using the selected working space's transfer table.
-/// Rows may be written in reverse order for the compositor's UV raster.
+struct DecodeRgba<'a> {
+    color: &'a [f32; 256],
+    alpha: &'a [f32; 256],
+}
+
+impl DecodeRgba<'_> {
+    fn pixel<const GRAY: bool>(&self, [r, g, b, a]: [u8; 4]) -> [f32; 4] {
+        let rgb = [r, g, b].map(|c| self.color[c as usize]);
+        let [r, g, b] = if GRAY { [gray(rgb); 3] } else { rgb };
+        let a = self.alpha[a as usize];
+        [r * a, g * a, b * a, a]
+    }
+}
+
+fn decode_rows<const GRAY: bool>(
+    row_at: impl Fn(usize) -> *const [u8; 4], source_width: usize,
+    [width, height]: [usize; 2], step: usize, reverse_rows: bool,
+    transfer: DecodeRgba<'_>, output: &mut [MaybeUninit<[f32; 4]>],
+) {
+    // Each addressed row is initialized and borrowed by the caller for this operation.
+    let source = |y| unsafe { from_raw_parts(row_at(y), source_width) };
+    for (row, target) in output.chunks_exact_mut(width).enumerate() {
+        let y = if reverse_rows { height - 1 - row } else { row };
+        if step == 1 {
+            for (&pixel, destination) in source(y).iter().zip(target) {
+                destination.write(transfer.pixel::<GRAY>(pixel));
+            }
+        } else {
+            let y = y * step + step / 2;
+            let rows = [source(y - 1), source(y)];
+            for (x, destination) in target.iter_mut().enumerate() {
+                let x = x * step + step / 2;
+                let mut rgba = [0.0; 4];
+                // Match the existing four center taps and the f32 addition order.
+                for pixel in [rows[0][x - 1], rows[0][x], rows[1][x - 1], rows[1][x]] {
+                    for (value, sample) in rgba.iter_mut().zip(transfer.pixel::<GRAY>(pixel)) {
+                        *value += sample * 0.25;
+                    }
+                }
+                destination.write(rgba);
+            }
+        }
+    }
+}
+
+/// Decode a packed RGBA image or a reduced raster checkpoint directly into
+/// premultiplied values, with optional grayscale luminance and row reversal.
 ///
 /// # Safety
-/// Input and output contain width * height pixels and do not overlap. Width
-/// is positive. The color and alpha tables each contain all 256 byte values.
+/// Input points to the first logical row. Each row addressed by the output
+/// dimensions and step is readable for source_width pixels at its signed
+/// byte pitch. At step 1, row and column indices are direct. For step > 1
+/// each axis reads the two neighbors at index * step + step / 2 - 1 and +0.
+/// Output is aligned, disjoint and has width * height entries. Both tables
+/// contain 256 aligned floats.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_decode_rgba_v1(
-    pixels: *const [u8; 4],
-    width: usize,
-    height: usize,
-    color: *const [f32; 256],
-    alpha: *const [f32; 256],
-    reverse_rows: bool,
-    output: *mut [f32; 4],
+pub unsafe extern "C" fn arachne_decode_rgba_v2(
+    pixels: *const u8, pitch: isize, source_width: usize, width: usize, height: usize, step: usize,
+    color: &[f32; 256], alpha: &[f32; 256], gray: bool, reverse_rows: bool,
+    output: *mut MaybeUninit<[f32; 4]>,
 ) {
-    let (pixels, color, alpha, output) = unsafe {
-        (
-            from_raw_parts(pixels, width * height),
-            &*color,
-            &*alpha,
-            from_raw_parts_mut(output, width * height),
-        )
-    };
-
-    for (y, target) in output.chunks_exact_mut(width).enumerate() {
-        let y = if reverse_rows { height - 1 - y } else { y };
-        let source = &pixels[y * width..(y + 1) * width];
-        for (&[r, g, b, a], destination) in source.iter().zip(target) {
-            let a = alpha[a as usize];
-            *destination = [
-                color[r as usize] * a,
-                color[g as usize] * a,
-                color[b as usize] * a,
-                a,
-            ];
-        }
+    let output = unsafe { from_raw_parts_mut(output, width * height) };
+    let row = |y: usize| unsafe { pixels.offset(y as isize * pitch).cast::<[u8; 4]>() };
+    let transfer = DecodeRgba { color, alpha };
+    if gray {
+        decode_rows::<true>(row, source_width, [width, height], step, reverse_rows, transfer, output);
+    } else {
+        decode_rows::<false>(row, source_width, [width, height], step, reverse_rows, transfer, output);
     }
 }

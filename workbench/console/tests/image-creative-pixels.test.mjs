@@ -2188,12 +2188,14 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
-test('native RGBA lookup keeps source transfer functions, transparent RGB and reversed rows',t=>{
+test('native RGBA lookup and checkpoint previews keep transfer, alpha and source row order',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+from io import BytesIO
 from unittest.mock import patch
 import numpy as np
-from image_color_spaces import PROFILE_FILES
-from image_documents import premultiplied_rgba
+from PIL import Image
+from image_color_spaces import PROFILE_FILES,profile_bytes
+from image_documents import premultiplied_rgba,raster_pixels
 from paint_kernel import rgba_decoding_kernel
 
 if rgba_decoding_kernel() is None:
@@ -2202,12 +2204,24 @@ if rgba_decoding_kernel() is None:
 colors,alphas=np.meshgrid(np.arange(256,dtype=np.uint8),np.arange(256,dtype=np.uint8))
 raw=np.stack([colors,255-colors,np.roll(colors,94,axis=1),alphas],axis=-1)
 for space in ['linear',*PROFILE_FILES]:
-    for pixels in (raw,raw[::-1],raw[::-1,::3]):
+    for pixels in (raw,raw[::-1],raw[::-1,::3],raw[::-1,15:122]):
         with patch('image_documents.rgba_decoding_kernel',return_value=None):
             expected=premultiplied_rgba(pixels,space)
         actual=premultiplied_rgba(pixels,space)
         np.testing.assert_array_equal(actual,expected)
         assert np.all(actual[pixels[:,:,3]==0]==0)
+
+file=BytesIO()
+Image.fromarray(raw).save(file,'PNG',icc_profile=profile_bytes('display-p3'))
+for space in ('display-p3','gray-g22','gray-linear','linear'):
+    for size,window in ((256,None),(128,None),(85,None),(32,None),(128,(13,117,128))):
+        with patch('image_documents.rgba_decoding_kernel',return_value=None):
+            expected=raster_pixels(file,size,space,window)
+        actual=raster_pixels(file,size,space,window)
+        assert actual.shape==(size*size,4)
+        assert actual.tobytes()==expected.tobytes()
+    with patch('image_documents.premultiplied_rgba',side_effect=AssertionError('used gathered tap buffers')):
+        raster_pixels(file,128,space)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run byte decoding parity checks');
