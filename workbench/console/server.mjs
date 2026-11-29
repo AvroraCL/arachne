@@ -518,7 +518,8 @@ const server=http.createServer(async(req,res)=>{
         res.on('close',disconnect);
         try{
           if(res.destroyed)return;
-          const geometry=await preparePaintGeometry(scoped,{signal:controller.signal});
+          const prepare=input?.pickUv?prepareModelGeometry:preparePaintGeometry;
+          const geometry=await prepare(scoped,{signal:controller.signal});
           if(res.destroyed||controller.signal.aborted)return;
           if(read(id).revision!==b.revision){res.writeHead(204);res.end();return;}
           const geometryInput={source:geometry.source,surfaceSources:geometry.surfaceSources};

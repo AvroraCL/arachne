@@ -876,7 +876,7 @@ export function livePaintInput(doc,{revision,operation,operations,inspectMask,is
   if(typeof rawLayer!=='boolean'||rawLayer&&(operation||operations||inspectMask||isolatedLayer===undefined||resolution!==256||pickUv!==undefined))throw Error('图层缩略图仅支持已保存的单层 256px 预览');
   if(pickUv!==undefined){
     if(!Array.isArray(pickUv)||pickUv.length!==2||!pickUv.every(unit))throw Error('表面 UV 坐标无效');
-    return {...paintInput(doc),pickUv};
+    return {source:doc.source,bindingFingerprint:paintBinding(doc),pickUv};
   }
   if(![256,512,4096].includes(resolution))throw Error('实时预览分辨率无效');
   const edits=liveDraftOperations(doc,operation,operations);

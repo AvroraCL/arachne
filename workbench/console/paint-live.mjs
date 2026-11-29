@@ -26,25 +26,37 @@ function checkSourceFiles(source){
   for(const [file,digest] of Object.entries(source.files))checkFile(file,digest);
 }
 
-function start({result,fail}){
-  const child=spawn(process.env.ARACHNE_PYTHON||'python',
-    ['-X','utf8',path.join(ROOT,'paint_worker.py'),'--interactive'],
-    {cwd:ROOT,stdio:['pipe','pipe','inherit'],windowsHide:true,env:{...process.env,OPENBLAS_NUM_THREADS:'1'}});
+function lineWorker(executable,args,{result,fail},encode,decode,env=process.env){
+  const child=spawn(executable,args,{cwd:ROOT,stdio:['pipe','pipe','inherit'],windowsHide:true,env});
   createInterface({input:child.stdout}).on('line',line=>{
     try{
-      const {id,pixels,deflated,error}=JSON.parse(line);
-      result(id,{pixels,deflated},error?Error(error):null);
+      const {id,error,...value}=JSON.parse(line);
+      if(error)result(id,null,Error(error));
+      else result(id,decode(value),null);
     }catch(error){fail(error);}
   });
   child.on('error',fail);
   child.stdin.on('error',fail);
-  child.on('close',()=>fail(Error('实时合成进程已退出')));
-  return {request(id,config){child.stdin.write(JSON.stringify({id,config,compressWindow:true})+'\n');},stop(){child.kill();}};
+  child.on('close',()=>fail(Error('实时处理进程已退出')));
+  return {request(id,config){child.stdin.write(JSON.stringify({id,...encode(config)})+'\n');},stop(){child.kill();}};
+}
+function start(handlers){
+  return lineWorker(process.env.ARACHNE_PYTHON||'python',
+    ['-X','utf8',path.join(ROOT,'paint_worker.py'),'--interactive'],handlers,
+    config=>({config,compressWindow:true}),value=>value,{...process.env,OPENBLAS_NUM_THREADS:'1'});
 }
 const fastQueue=createPaintLiveQueue(start);
 // Canvas hit tests are user input. Keep thumbnail and brush preview bursts
 // from dropping a click when the preview queue is full.
 const layoutQueue=createPaintLiveQueue(start);
+const uvPickQueue=createPaintLiveQueue(handlers=>lineWorker(paintToolsExecutable(),['uv-pick'],handlers,
+  ({source,bindingFingerprint,pickUv})=>({
+    source:{cacheRun:source.cacheRun,material:source.material,uvSha256:source.uvSha256,bindingFingerprint},
+    uv:pickUv
+  }),({code})=>{
+    if(!Number.isInteger(code)||code<0||code>3)throw Error('原 UV 拾取进程返回了无效状态');
+    return Buffer.from([code]);
+  }));
 const uvGuideQueue=createPaintLiveQueue(({result})=>{
   let controller;
   return {
@@ -68,6 +80,7 @@ export function liveUvGuide(source,options={}){
 export function livePaint(config,options={}){
   if(options.signal?.aborted)return Promise.reject(paintAbortError());
   if(!config.imageDocumentId)checkSourceFiles(config.source);
+  if(config.pickUv)return uvPickQueue.submit(config,options);
   if(config.embeddedAssets)config={...config,assets:{...config.embeddedAssets,...config.assets}};
   for(const [id,file] of Object.entries(config.assets))checkFile(file,id);
   if(config.liveResolution===4096)return livePaintDetail(config,options);
@@ -83,4 +96,5 @@ export function stopLivePaint(){
   fastQueue.stop();
   layoutQueue.stop();
   uvGuideQueue.stop();
+  uvPickQueue.stop();
 }

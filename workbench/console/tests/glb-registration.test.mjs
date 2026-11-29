@@ -190,6 +190,23 @@ test('native GLB registration preserves embedded data, selects drawable UVs and 
   assert.match(wrongGuide.stderr.toString(),/UV 参考与登记模型的原 UV 不一致/);
   assert.equal(wrongGuide.stdout.length,0);
 
+  const pickSource={cacheRun,material:meta.material,uvSha256:meta.uv_before,bindingFingerprint:'before'};
+  const pickRequests=[
+    {id:1,source:pickSource,uv:[.125,.75]},
+    {id:2,source:pickSource,uv:[.875,.875]},
+    {id:3,source:{...pickSource,uvSha256:'0'.repeat(64)},uv:[.125,.75]},
+    {id:4,source:pickSource,uv:[2,.875]},
+    {id:5,source:{...pickSource,bindingFingerprint:'after'},uv:[.125,.75]}
+  ];
+  const picked=spawnSync(tools,['uv-pick'],{encoding:'utf8',input:pickRequests.map(item=>JSON.stringify(item)).join('\n')+'\n',
+    env:{...process.env,ARACHNE_PYTHON:path.join(temp,'missing-python')}});
+  assert.ifError(picked.error);
+  assert.equal(picked.status,0,picked.stderr);
+  assert.deepEqual(picked.stdout.trim().split('\n').map(line=>JSON.parse(line)),[
+    {id:1,code:0},{id:2,code:3},{id:3,error:'UV 参考与登记模型的原 UV 不一致'},
+    {id:4,error:'表面 UV 坐标无效'},{id:5,code:0}
+  ]);
+
   const converted=path.join(temp,'旧工程转换'),migration=path.join(temp,'迁移.json');
   const staged=path.join(temp,'迁移登记'),bundle=path.join(cache,'guides');
   const baseImage=path.join(first.out,'base.png'),audit=path.join(converted,'migration-audit.json');

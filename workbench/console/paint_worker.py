@@ -152,18 +152,6 @@ def geometry(cache, bundle, material, binding, step, surface_only=False):
     return surface, protected, conflict, valid, uv, shape
 
 
-@lru_cache(maxsize=1)
-def picking_atlas(cache, material, binding):
-    cache = Path(cache)
-    geo = json.loads((cache/'geometry_report.json').read_bytes())
-    stem = next(m['file'] for m in geo['materials'] if m['name']==material)
-    data = read_registration_cache(cache/'mapping'/f'{stem}.npz','owner','collision','protected')
-    result = np.where(data.pop('owner')>=0,0,3).astype(np.uint8)
-    result[data.pop('collision')>0] = 2
-    result[data.pop('protected')>0] = 1
-    return result
-
-
 def at_range(ids, start, end):
     return slice(*np.searchsorted(ids,[start,end]))
 
@@ -481,14 +469,6 @@ def main(cfg):
     save(combined[::-1],cfg.pop('_graphPaint',None),masks,inputs)
 
 
-def diagnostic_codes(protected,conflict,written):
-    status = np.zeros(len(written),dtype=np.uint8)
-    status[protected] = 1
-    status[conflict] = 2
-    status[written] = 3
-    return status
-
-
 def move_tile_pixels(jobs):
     # Both small windows are independent snapshots of the same revision.
     # Share the warm worker process and bound concurrent compositing to two.
@@ -572,18 +552,12 @@ def live_pixels(cfg):
         # buffer and let stdout/base64 consume it without another bytes copy.
         return memoryview(np.ascontiguousarray(pixels)).cast('B')
     step = 4096//cfg.get('liveResolution',256)
-    if (finish := material_preview_kernel()) is not None:
-        stride = 15 if cfg.get('liveFormat')=='pbr8' else 6
-        packed,shape,(protected,conflict,written,eligible) = composite(cfg,step,live_stride=stride)
-        return finish(packed,shape,protected,conflict,written,eligible if cfg.get('uvGuide') else None)
-    pixels,(protected,conflict,written,eligible) = composite(cfg,step)
-    codes = diagnostic_codes(protected,conflict,written)
-    if cfg.get('uvGuide'):
-        codes[eligible] |= 4
-    codes = codes.reshape(pixels.shape[:2])[::-1]
-    parts=[pixels[:,:,:5],codes[:,:,None]]
-    if cfg.get('liveFormat')=='pbr8':parts.append(pixels[:,:,5:])
-    return np.concatenate(parts,axis=2).tobytes()
+    finish = material_preview_kernel()
+    if finish is None:
+        raise RuntimeError('实时材质图集需要新版 Rust 内核，请重新构建工作台')
+    stride = 15 if cfg.get('liveFormat')=='pbr8' else 6
+    packed,shape,(protected,conflict,written,eligible) = composite(cfg,step,live_stride=stride)
+    return finish(packed,shape,protected,conflict,written,eligible if cfg.get('uvGuide') else None)
 
 
 def interactive():
@@ -591,14 +565,7 @@ def interactive():
         request = json.loads(line)
         try:
             cfg = request['config']
-            if 'pickUv' in cfg:
-                source = cfg['source']
-                atlas = picking_atlas(source['cacheRun'],source['material'],cfg['bindingFingerprint'])
-                u,v = cfg['pickUv']
-                height,width = atlas.shape
-                data = bytes([atlas[min(height-1,int((1-v)*height)),min(width-1,int(u*width))]])
-            else:
-                data = live_pixels(cfg)
+            data = live_pixels(cfg)
             reply = {}
             if request.get('compressWindow') and cfg.get('imageWindow') and len(data) >= 1024**2:
                 # Probe three scanline fragments before compressing a large, often mostly empty tile.

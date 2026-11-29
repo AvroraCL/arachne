@@ -38,6 +38,15 @@ try{
   const doc=await api(paint+'/commands',{revision:project.revision,operations:[
     {op:'base',patch:{color:'#000000'}},{op:'add',kind:'fill',patch:{name:'面板漆',maskEnabled:true,maskBase:1,
       values:{color:'#ffffff',roughness:.6,metallic:0},channels:{color:true,roughness:false,metallic:false}}}]});
+  async function pick(uv){
+    const response=await fetch(origin+paint+'/live',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({revision:doc.revision,pickUv:uv})});
+    assert.equal(response.status,200);
+    return Array.from(new Uint8Array(await response.arrayBuffer()));
+  }
+  assert.deepEqual(await pick([.18,.5]),[0]);
+  assert.deepEqual(await pick([0,0]),[3]);
+  assert.deepEqual(await pick([.18,.5]),[0]);
   const layer=doc.paint.layers[0];
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   const page=await browser.newPage({viewport:{width:1400,height:900}});

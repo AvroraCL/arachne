@@ -226,7 +226,6 @@ test('live material packets preserve UV flags and row order in both wire formats
 import numpy as np
 from paint_channels import write_material_pixels
 from paint_kernel import material_pixels_kernel,material_preview_kernel
-from paint_worker import diagnostic_codes
 
 finish=material_preview_kernel()
 if finish is None or material_pixels_kernel() is None:
@@ -245,7 +244,7 @@ for height,width in ((1,6),(3,7),(4,5)):
         for guide in (False,True):
             output=np.empty((count,stride),np.uint8)
             write_material_pixels(source,output,normalize=True)
-            flags=diagnostic_codes(protected,conflict,written)
+            flags=np.select([written,conflict,protected],[3,2,1],default=0).astype(np.uint8)
             if guide:
                 flags[eligible]|=4
             fields=[references[:,:,:5],flags.reshape(height,width,1)[::-1]]
