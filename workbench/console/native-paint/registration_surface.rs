@@ -17,6 +17,25 @@ pub struct Primitive {
     uv: *const [f64; 2],
     world: [[f64; 4]; 3],
     object: i32,
+    material: i32,
+    protected: bool,
+    regions: *const ProtectionRegion,
+    region_count: usize,
+}
+
+#[repr(C)]
+pub struct ProtectionRegion {
+    low: Point,
+    high: Point,
+}
+
+impl ProtectionRegion {
+    fn overlaps(&self, triangle: Triangle) -> bool {
+        (0..3).all(|axis| {
+            let [a, b, c] = triangle.map(|point| point[axis]);
+            a.max(b).max(c) >= self.low[axis] && a.min(b).min(c) <= self.high[axis]
+        })
+    }
 }
 
 #[repr(C)]
@@ -27,6 +46,11 @@ pub struct SurfaceBuffers {
     uv: *mut MaybeUninit<Uv>,
     objects: *mut MaybeUninit<i32>,
     polygons: *mut MaybeUninit<i32>,
+    materials: *mut MaybeUninit<i32>,
+    valid: *mut MaybeUninit<u8>,
+    protected: *mut MaybeUninit<u8>,
+    centers: *mut MaybeUninit<[f32; 3]>,
+    usable: *mut MaybeUninit<u8>,
 }
 
 fn to_paint([x, y, z]: Point) -> Point {
@@ -80,6 +104,11 @@ struct Atlas<'a> {
     uv: &'a mut [MaybeUninit<Uv>],
     objects: &'a mut [MaybeUninit<i32>],
     polygons: &'a mut [MaybeUninit<i32>],
+    materials: &'a mut [MaybeUninit<i32>],
+    valid: &'a mut [MaybeUninit<u8>],
+    protected: &'a mut [MaybeUninit<u8>],
+    centers: &'a mut [MaybeUninit<[f32; 3]>],
+    usable: &'a mut [MaybeUninit<u8>],
 }
 
 unsafe fn optional_vertices<'a, T>(data: *const T, count: usize) -> Option<&'a [T]> {
@@ -92,9 +121,10 @@ unsafe fn optional_vertices<'a, T>(data: *const T, count: usize) -> Option<&'a [
 /// # Safety
 /// All primitive descriptors point to aligned inputs of the declared lengths.
 /// UVs and authored normals use position_count elements when present. Outputs
-/// are disjoint borrowed buffers of face_count elements.
+/// are disjoint borrowed buffers of face_count elements, except usable which
+/// has one entry per primitive, and are unused when normals is null.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_registration_surface_v1(
+pub unsafe extern "C" fn arachne_registration_surface_v2(
     primitives: *const Primitive,
     primitive_count: usize,
     face_count: usize,
@@ -109,18 +139,24 @@ pub unsafe extern "C" fn arachne_registration_surface_v1(
             uv: from_raw_parts_mut(buffers.uv, face_count),
             objects: from_raw_parts_mut(buffers.objects, face_count),
             polygons: from_raw_parts_mut(buffers.polygons, face_count),
+            materials: from_raw_parts_mut(buffers.materials, face_count),
+            valid: from_raw_parts_mut(buffers.valid, face_count),
+            protected: from_raw_parts_mut(buffers.protected, face_count),
+            centers: from_raw_parts_mut(buffers.centers, face_count),
+            usable: from_raw_parts_mut(buffers.usable, primitive_count),
         }
     });
     let mut object_offsets = HashMap::<i32, i32>::new();
     let mut vertices = Vec::new();
     let mut normals = Vec::new();
     let mut offset: usize = 0;
-    for primitive in primitives {
+    for (part_index, primitive) in primitives.iter().enumerate() {
         let Some(end) = offset.checked_add(primitive.face_count).filter(|&end| end <= face_count) else {
             return 1;
         };
         let authored = unsafe { optional_vertices(primitive.normals, primitive.position_count) };
         let uvs = unsafe { optional_vertices(primitive.uv, primitive.position_count) };
+        let regions = unsafe { optional_vertices(primitive.regions, primitive.region_count) }.unwrap_or_default();
         let (basis, mirrored) = match normal_basis(&primitive.world) {
             Some(basis) => basis,
             None if authored.is_none() => ([[0.; 3]; 3], false),
@@ -136,6 +172,7 @@ pub unsafe extern "C" fn arachne_registration_surface_v1(
         }
         let indices = unsafe { from_raw_parts(primitive.indices, primitive.face_count) };
         let mut polygon = *object_offsets.entry(primitive.object).or_default();
+        let mut usable = false;
         for (face, &indices) in (offset..end).zip(indices) {
             let ids = indices.map(|index| index as usize);
             if ids.iter().any(|&index| index >= vertices.len()) {
@@ -158,8 +195,25 @@ pub unsafe extern "C" fn arachne_registration_surface_v1(
                 atlas.uv[face].write(uv);
                 atlas.objects[face].write(primitive.object);
                 atlas.polygons[face].write(polygon);
+                atlas.materials[face].write(primitive.material);
+                let valid = uv.iter().flatten().all(|coordinate| (0.0..=1.0).contains(coordinate));
+                atlas.valid[face].write(u8::from(valid));
+                atlas.protected[face].write(u8::from(primitive.protected ||
+                    regions.iter().any(|region| region.overlaps(corners))));
+                atlas.centers[face].write(std::array::from_fn(|i| {
+                    (a[i] as f32 + b[i] as f32 + c[i] as f32) / 3.0
+                }));
+                // Registration needs a drawable UV triangle. Existing
+                // atlases still include every in-range UV row in face order.
+                if !usable && valid && dot(normal, normal).sqrt() > 0.5 {
+                    let [[u, v], [u1, v1], [u2, v2]] = uv;
+                    usable = ((u1 - u) * (v2 - v) - (v1 - v) * (u2 - u)).abs() > 1e-12;
+                }
                 polygon += 1;
             }
+        }
+        if let Some(atlas) = &mut atlas {
+            atlas.usable[part_index].write(u8::from(usable));
         }
         object_offsets.insert(primitive.object, polygon);
         offset = end;

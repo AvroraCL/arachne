@@ -26,19 +26,19 @@ scene=dict(asset=dict(version='2.0'),scene=0,scenes=[dict(nodes=[0])],nodes=[dic
  meshes=[dict(primitives=mesh)],bufferViews=views,accessors=accessors,buffers=[dict(byteLength=len(data))])
 with tempfile.TemporaryDirectory() as d:
  file=Path(d)/'stack.glb';write_glb(file,scene,data);model=Model(file);high=HighSurface(model)
- points,normals,_,uv,objects,polygons,_=surface(model)
- low=SimpleNamespace(target_triangles=points[:1],uv_shape=(1,3),ids=np.arange(3,dtype=np.int32),
+ geometry=surface(model)
+ low=SimpleNamespace(target_triangles=geometry.points[:1],uv_shape=(1,3),ids=np.arange(3,dtype=np.int32),
                      owner=np.zeros(3,np.int32),xyz=np.array([[0,0,.4],[0,0,.15],[0,0,-.1]]))
- frames=authored_frames(file,(),objects,polygons)
+ frames=authored_frames(file,(),geometry.objects,geometry.polygons)
  np.testing.assert_array_equal(frames,np.broadcast_to([0,-1,0,1],frames.shape))
  rows=np.array([2,0])
- np.testing.assert_array_equal(authored_frames(file,(),objects[rows],polygons[rows]),frames[rows])
- pixels,hits=high.bake(low,normals[:1],uv[:1],frames[:1],0.,.6)
+ np.testing.assert_array_equal(authored_frames(file,(),geometry.objects[rows],geometry.polygons[rows]),frames[rows])
+ pixels,hits=high.bake(low,geometry.shading[:1],geometry.uv[:1],frames[:1],0.,.6)
  assert hits==2
  # Mirroring flips the authored tangent's handedness. The first texel
  # selects the .2 plane; the closer .3 plane faces away from the ray.
  np.testing.assert_allclose(pixels[0,0],[173,66,229.5],atol=.5)
  np.testing.assert_array_equal(pixels[0,1:],[[128,128,255],[128,128,255]])
- assert high.bake(low,normals[:1],uv[:1],frames[:1],0.,.05)[1]==0
+ assert high.bake(low,geometry.shading[:1],geometry.uv[:1],frames[:1],0.,.05)[1]==0
 `],{cwd:new URL('..',import.meta.url),stdio:'pipe'});
 });

@@ -442,6 +442,7 @@ print('native')
 test('Rust surface assembly preserves mirrored winding, authored normals and polygon numbering',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
 from types import SimpleNamespace
+import sys
 import numpy as np
 from model_glb import normalize
 from model_surface import surface
@@ -470,9 +471,10 @@ parts=[
     dict(node=9,label='侧盖',positions=positions[::-1],indices=indices,normals=None,uv=None),
     dict(node=16,label='边框',positions=positions,indices=indices[:2],normals=None,uv=coords),
 ]
-model=SimpleNamespace(worlds=lambda:worlds,primitives=parts)
+nodes={2:{'name':'壳体'},9:{'name':'侧盖'},16:{'name':'底板'}}
+model=SimpleNamespace(worlds=lambda:worlds,primitives=parts,nodes=nodes)
 actual=surface(model)
-expected=[[] for _ in actual]
+expected=[[] for _ in range(7)]
 offsets={}
 for part in parts:
     key,faces=part['node'],part['indices']
@@ -493,7 +495,8 @@ for part in parts:
              np.arange(offset,offset+len(faces),dtype=np.int32),np.repeat(part['label'],len(faces)))
     for result,value in zip(expected,payload):
         result.append(value)
-for i,(result,blocks) in enumerate(zip(actual,expected)):
+labels=np.array(list(actual.material_ids))[actual.materials]
+for i,(result,blocks) in enumerate(zip((*actual[:6],labels),expected)):
     value=np.concatenate(blocks)
     assert result.dtype==value.dtype
     if i<3:
@@ -502,6 +505,46 @@ for i,(result,blocks) in enumerate(zip(actual,expected)):
         np.testing.assert_array_equal(result,value)
 for a,b in zip(surface(model,frames_only=True),actual[:2]):
     np.testing.assert_array_equal(a,b)
+
+# Keep object, material and box exclusions in original face order.
+sys.path.insert(0,'../tools')
+from projection_scope import is_protected
+point=actual.points[len(indices),0]
+settings=dict(registered_objects=['侧盖','底板'],projection_exclude_objects=['底板'],
+              projection_exclude_materials=['机身'],
+              projection_exclude_regions=[dict(objects=['侧盖'],min=point.tolist(),max=point.tolist()),
+                                          dict(objects=[],min=[-1,-1,0.1],max=[1,1,.3])])
+for restricted in ({**settings,'registered_objects':None},settings):
+    scoped=surface(model,settings=restricted)
+    names=np.array([nodes[key]['name'] for key in actual.objects])
+    keep=np.isin(names,restricted['registered_objects']) if restricted['registered_objects'] is not None else np.ones(len(names),bool)
+    np.testing.assert_array_equal(scoped.polygons,actual.polygons[keep])
+    np.testing.assert_array_equal(np.array(list(scoped.material_ids))[scoped.materials],labels[keep])
+    expected_protected=[label in restricted['projection_exclude_materials'] or
+        is_protected(name,face,restricted['projection_exclude_objects'],restricted['projection_exclude_regions'])
+        for label,name,face in zip(labels[keep],names[keep],actual.points[keep])]
+    np.testing.assert_array_equal(scoped.protected,expected_protected)
+    bounded=((scoped.uv>=0)&(scoped.uv<=1)).all(axis=(1,2))
+    np.testing.assert_array_equal(scoped.valid,bounded)
+    np.testing.assert_array_equal(scoped.centers,scoped.points.astype(np.float32).mean(axis=1))
+    uv_sides=scoped.uv[:,1:]-scoped.uv[:,:1]
+    eligible=bounded & (abs(uv_sides[:,0,0]*uv_sides[:,1,1]-uv_sides[:,0,1]*uv_sides[:,1,0])>1e-12)
+    eligible &= np.linalg.norm(scoped.normals,axis=1)>.5
+    assert scoped.eligible_materials == list(dict.fromkeys(labels[keep][eligible]))
+
+triangle=np.array([[0,0,0],[1,0,0],[0,1,0]],float)
+ordinary=dict(node=16,positions=triangle,indices=np.array([[0,1,2]],np.uint32),
+              normals=None,uv=triangle[:,:2])
+model.primitives=[
+    dict(ordinary,label='迟出现',uv=np.array([[0,0],[.5,.5],[1,1]])),
+    dict(ordinary,label='几何退化',indices=np.array([[0,0,0]],np.uint32)),
+    dict(ordinary,label='超边界',uv=triangle[:,:2]+.01),
+    dict(ordinary,label='先可用'),
+    dict(ordinary,label='迟出现'),
+]
+classification=surface(model)
+assert classification.valid.tolist()==[True,True,False,True,True]
+assert classification.eligible_materials==['先可用','迟出现']
 
 invalid=dict(parts[0],indices=np.array([[0,1,len(positions)]],np.uint32))
 model.primitives=[invalid]

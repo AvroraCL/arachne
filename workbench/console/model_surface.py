@@ -16,10 +16,6 @@ from paint_kernel import (registration_atlas_kernel, registration_cache_writer,
                           registration_topology_kernels, registration_view_kernel,
                           read_registration_cache)
 
-sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'tools'))
-from projection_scope import is_protected
-
-
 def read(path):
     return json.loads(Path(path).read_bytes())
 
@@ -32,16 +28,11 @@ def stage(label):
     print('ARACHNE_MODEL_STAGE '+json.dumps({'stage':label},ensure_ascii=False),flush=True)
 
 
-def surface(model, *, frames_only=False):
+def surface(model, *, frames_only=False, settings=None):
     assemble = registration_surface_kernel()
     if assemble is None:
         raise ValueError('生成模型表面需要新版 Rust 内核，请重新构建原生库或更新桌面版')
-    parts = model.primitives
-    geometry = assemble(parts,model.worlds(),frames_only)
-    if frames_only:
-        return geometry
-    labels = np.repeat([part['label'] for part in parts],[len(part['indices']) for part in parts])
-    return (*geometry,labels)
+    return assemble(model.primitives,model.worlds(),model.nodes,settings or {},frames_only)
 
 
 def binding_layout(model):
@@ -83,11 +74,9 @@ def register(config):
                 replay.edit([step])
             del replay
         del previous
-    points,_,normals,uv,_,_,labels = surface(model)
-    valid = ((uv>=0)&(uv<=1)).all(axis=(1,2)) & (np.linalg.norm(normals,axis=1)>.5)
-    sides = uv[:,1:] - uv[:,:1]
-    valid &= np.abs(sides[:,0,0]*sides[:,1,1]-sides[:,0,1]*sides[:,1,0])>1e-12
-    eligible = list(dict.fromkeys(labels[valid].tolist()))
+    geometry = surface(model)
+    points, eligible = geometry.points, geometry.eligible_materials
+    del geometry
     if not eligible:
         raise ValueError('请选择至少有一个材质使用有效 TEXCOORD_0 且 UV 位于 0–1 内的 GLB')
     chosen = config.get('material')
@@ -172,18 +161,8 @@ def build(config, out, model):
         stem = next(m['file'] for m in record['materials'] if m['name']==source['material'])
         baseline = base/'mapping'/f'{stem}.npz'
         model.edit(config['modeling']['steps'])
-    points, shading, normals, uv, objects, polygons, labels = surface(model)
-    included = settings.get('registered_objects')
-    if included is not None:
-        selected = {key for key,node in model.nodes.items() if node['name'] in included}
-        keep = np.isin(objects,list(selected))
-        points,shading,normals,uv,objects,polygons,labels = (value[keep] for value in
-             (points,shading,normals,uv,objects,polygons,labels))
-    valid = ((uv>=0)&(uv<=1)).all(axis=(1,2))
-    protected = np.array([label in settings.get('projection_exclude_materials',[]) or
-        is_protected(model.nodes[key]['name'],triangle,settings.get('projection_exclude_objects',[]),
-                     settings.get('projection_exclude_regions',[]))
-        for key,label,triangle in zip(objects,labels,points)],dtype=bool)
+    (points,shading,normals,uv,objects,polygons,materials,valid,protected,
+     centers,material_ids,_) = surface(model,settings=settings)
     cache, guides = out/'cache',out/'guides'
     mapping = cache/'mapping'
     mapping.mkdir(parents=True)
@@ -195,15 +174,15 @@ def build(config, out, model):
         raise ValueError('写入模型缓存需要新版 Rust 内核，请重新构建原生库或更新桌面版')
     save_cache(guides/'surfaces.npz',positions=points,shading_normals=shading,
         polygon_normals=normals,object_ids=objects,polygon_ids=polygons,protected=protected,uv_valid=valid,uv=uv.astype(np.float32))
-    geometry, norm, tex, ids, names, excludes = (v[valid] for v in (points,normals,uv,objects,labels,protected))
-    centers = geometry.astype(np.float32).mean(axis=1)
+    geometry,norm,tex,ids,slots,excludes,centers = (v[valid] for v in
+        (points,normals,uv,objects,materials,protected,centers))
     topology = registration_topology_kernels()
     raster_guides = registration_guides_kernel()
     project_view = registration_view_kernel()
     if topology is None or raster_guides is None or project_view is None:
         raise ValueError('原 UV 拓扑重建需要新版 Rust 内核，请重新构建原生库或更新桌面版')
     adjacency, choose_views = topology
-    edges,seams = adjacency(geometry,tex,norm,ids,names)
+    edges,seams = adjacency(geometry,tex,norm,ids,slots)
     save_cache(mapping/'edges.npz',faces=edges,seam=seams)
     scores = np.zeros((len(geometry),len(settings['designs'])),dtype=np.float32)
     candidates = np.zeros_like(scores,dtype=np.uint8)
@@ -225,7 +204,7 @@ def build(config, out, model):
                         candidates=candidates,partial=partial,scores=scores,choice=choices)
     stage('栅格化原 UV 并核对保护区')
     save_cache(mapping/'surface.npz', **material_atlas(
-        geometry, tex, excludes, np.flatnonzero(names==source['material']), baseline))
+        geometry, tex, excludes, np.flatnonzero(slots==material_ids.get(source['material'],-1)), baseline))
     save(cache/'geometry_report.json',dict(engine='glb',uv_unchanged=True,uv_before_sha256=uv_digest,
          uv_after_sha256=uv_digest,materials=[dict(name=source['material'],file='surface')],
          view_names=list(settings['designs']),visible_faces=int((choices>=0).sum()),triangles=len(geometry)))

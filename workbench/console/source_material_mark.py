@@ -19,9 +19,9 @@ def project(cfg):
     if 'baseColorTexture' in material.get('pbrMetallicRoughness', {}):
         raise ValueError('附属材质标记当前支持纯色底材')
     model.edit(cfg['steps'])
-    points, _, normals, uv, objects, _, labels = surface(model)
-    selected = labels == cfg['name']
-    atlas = material_atlas(points, uv, np.zeros(len(points), dtype=bool), np.flatnonzero(selected))
+    geometry = surface(model)
+    selected = geometry.materials == geometry.material_ids.get(cfg['name'],-1)
+    atlas = material_atlas(geometry.points,geometry.uv,geometry.protected,np.flatnonzero(selected))
     owner = atlas['owner'].ravel()
     xyz = atlas['xyz'].reshape(-1,3)
     projector = cfg['projector']
@@ -30,7 +30,7 @@ def project(cfg):
     radius = projector['size'] + projector['depth']
     for axis,value in enumerate(projector['center']):
         allowed &= np.abs(xyz[:,axis]-value)<=radius
-    target = Surface(points, selected, normals, objects, xyz, owner, allowed)
+    target = Surface(geometry.points,selected,geometry.normals,geometry.objects,xyz,owner,allowed)
     with Image.open(cfg['image']) as im:
         art = np.asarray(im.convert('RGBA'))
     ids, coords = target.project(projector, art.shape)

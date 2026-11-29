@@ -2095,14 +2095,14 @@ def registration_topology_kernels():
     choose.argtypes = [c_void_p, c_void_p, c_size_t, c_size_t, c_void_p, c_size_t, c_bool, c_float, c_void_p]
     choose.restype = c_bool
 
-    def adjacency(points, uv, normals, objects, labels):
+    def adjacency(points, uv, normals, objects, materials):
         count = len(points)
         if (points.shape != (count, 3, 3) or uv.shape != (count, 3, 2) or normals.shape != (count, 3)
-                or objects.shape != (count,) or labels.shape != (count,)):
+                or objects.shape != (count,) or materials.shape != (count,)):
             raise ValueError('原 UV 拓扑的三角面和材质尺寸不一致')
         points, uv, normals = (np.require(array, np.float64, ('C', 'A')) for array in (points, uv, normals))
         objects = np.require(objects, np.int32, ('C', 'A'))
-        materials = np.require(np.unique(labels, return_inverse=True)[1], np.int32, ('C', 'A'))
+        materials = np.require(materials, np.int32, ('C', 'A'))
         capacity = count * 3 // 2
         pairs = np.empty((capacity, 2), np.int32)
         seams = np.empty(capacity, np.uint8)
@@ -2219,27 +2219,52 @@ def read_registration_cache(path, *names, step=1, atlas=False):
 
 @lru_cache(maxsize=1)
 def registration_surface_kernel():
-    from ctypes import POINTER, Structure, byref, c_double, c_int32, c_size_t, c_uint8, c_void_p
+    from collections import namedtuple
+    from ctypes import (POINTER, Structure, byref, c_bool, c_double, c_int32,
+                        c_size_t, c_uint8, c_void_p)
     import numpy as np
 
-    solve = getattr(native_paint_library(), 'arachne_registration_surface_v1', None)
+    solve = getattr(native_paint_library(), 'arachne_registration_surface_v2', None)
     if solve is None:
         return None
 
     matrix = c_double*12
+    point = c_double*3
+
+    class Region(Structure):
+        _fields_ = [('low',point),('high',point)]
 
     class Primitive(Structure):
         _fields_ = [('positions', c_void_p), ('position_count', c_size_t), ('indices', c_void_p),
                     ('face_count', c_size_t), ('normals', c_void_p), ('uv', c_void_p),
-                    ('world', matrix), ('object', c_int32)]
+                    ('world', matrix), ('object', c_int32), ('material', c_int32),
+                    ('protected',c_bool), ('regions',POINTER(Region)), ('region_count',c_size_t)]
 
+    fields = ('points','shading','normals','uv','objects','polygons','materials','valid','protected','centers')
     class Buffers(Structure):
-        _fields_ = [(name, c_void_p) for name in ('positions','shading','normals','uv','objects','polygons')]
+        _fields_ = [(name,c_void_p) for name in (*fields,'usable')]
+
+    Surface = namedtuple('RegistrationSurface', (*fields,'material_ids','eligible_materials'))
 
     solve.argtypes = [POINTER(Primitive), c_size_t, c_size_t, POINTER(Buffers)]
     solve.restype = c_uint8
 
-    def assemble(primitives, worlds, frames_only=False):
+    def assemble(primitives, worlds, nodes, settings, frames_only=False):
+        active = settings.get('registered_objects')
+        if active is not None:
+            included = set(active)
+            primitives = [part for part in primitives if nodes[part['node']]['name'] in included]
+        excluded_objects = set(settings.get('projection_exclude_objects',[]))
+        excluded_materials = set(settings.get('projection_exclude_materials',[]))
+        regions = [(set(region.get('objects') or []),Region(point(*region['min']),point(*region['max'])))
+                   for region in settings.get('projection_exclude_regions',[])]
+        node_regions = {}
+        if regions:
+            for key, node in nodes.items():
+                matches = [bounds for names, bounds in regions if not names or node['name'] in names]
+                if matches:
+                    node_regions[key] = (Region*len(matches))(*matches)
+        material_ids = {}
         descriptors = (Primitive*len(primitives))()
         count = sum(len(part['indices']) for part in primitives)
         inputs = []
@@ -2256,9 +2281,14 @@ def registration_surface_kernel():
                     or uv is not None and uv.shape!=(vertices,2)):
                 raise ValueError('GLB 顶点、三角索引、法线或 UV 尺寸不一致')
             node = part['node']
+            label = part['label']
+            material = material_ids.setdefault(label,len(material_ids))
+            protected = label in excluded_materials or nodes[node]['name'] in excluded_objects
+            bounds = node_regions.get(node)
             descriptors[i] = Primitive(positions.ctypes.data,vertices,indices.ctypes.data,len(indices),
                 normals.ctypes.data if normals is not None else None, uv.ctypes.data if uv is not None else None,
-                matrix(*worlds[node][:3].ravel()),node)
+                matrix(*worlds[node][:3].ravel()),node,material,protected,bounds,
+                len(bounds) if bounds is not None else 0)
             inputs.append((positions, indices, normals, uv))
 
         points = np.empty((count,3,3),np.float64)
@@ -2267,14 +2297,21 @@ def registration_surface_kernel():
         if not frames_only:
             normals = np.empty((count,3),np.float64)
             uv = np.empty((count,3,2),np.float64)
-            results += (normals,uv,np.empty(count,np.int32),np.empty(count,np.int32))
+            results += (normals,uv,np.empty(count,np.int32),np.empty(count,np.int32),np.empty(count,np.int32),
+                        np.empty(count,np.bool_),np.empty(count,np.bool_),np.empty((count,3),np.float32))
+        usable = np.empty(len(primitives),np.bool_) if not frames_only else None
         buffers = Buffers(*(array.ctypes.data for array in results))
+        if usable is not None:
+            buffers.usable = usable.ctypes.data
         status = solve(descriptors,len(descriptors),count,byref(buffers))
         if status == 1:
             raise ValueError('GLB 表面三角索引超出顶点或面数范围')
         if status == 2:
             raise ValueError('GLB 物体变换无法用于法线计算')
-        return results
+        if frames_only:
+            return results
+        eligible = list(dict.fromkeys(part['label'] for part, valid in zip(primitives,usable) if valid))
+        return Surface(*results,material_ids,eligible)
 
     return assemble
 
