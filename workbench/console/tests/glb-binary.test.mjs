@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {existsSync} from 'node:fs';
 import test from 'node:test';
 import {pythonExecutable} from '../python-runtime.mjs';
+import {paintToolsPath} from '../paint-tools.mjs';
 
 test('GLB binary framing and interleaved accessors preserve source bytes and normalized UV fingerprints',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
@@ -102,10 +104,15 @@ print('native')
 });
 
 test('Rust scene plans keep depth-first IDs, mesh instances and legacy topology bindings',t=>{
+  const executable=paintToolsPath();
+  if(!existsSync(executable)){t.skip('build the Rust workbench executable for topology parity checks');return;}
   const result=execFileSync(pythonExecutable(),['-B','-c',`
 from copy import deepcopy
+from hashlib import sha256
 import json
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import numpy as np
 from model_glb import Model
@@ -214,6 +221,7 @@ with TemporaryDirectory() as d:
     # Seam vertices may have different UVs, but authored aliases must
     # share positions. Face groups may share a polygon ID across triangles.
     points=positions[[0,1,2,0,2,1]]
+    points[3,2]=-0.
     texcoords=np.concatenate((uv,uv*.5+.5))
     data=points.tobytes()+texcoords.tobytes()
     aliased=deepcopy(scene)
@@ -233,6 +241,19 @@ with TemporaryDirectory() as d:
         '1:0':dict(vertices=[6,7,8,6,8,7],polygons=[4,4]),
     }
     assert topology.read_bytes()==json.dumps(dict(modelSha256='b'*64,primitives=expected)).encode()
+    standalone=Path(d)/'Rust 拓扑.json'
+    def build_native(file,digest=None):
+        digest=digest or sha256(file.read_bytes()).hexdigest()
+        return subprocess.run([sys.argv[1],'build-topology',file,digest,standalone],
+            capture_output=True,text=True,encoding='utf8')
+    source_hash=sha256(aliases.read_bytes()).hexdigest()
+    native=build_native(aliases)
+    assert native.returncode==0,native.stderr
+    assert standalone.read_bytes()==json.dumps(dict(modelSha256=source_hash,primitives=expected)).encode()
+    wrong_hash=build_native(aliases,'c'*64)
+    assert wrong_hash.returncode and '指纹变化' in wrong_hash.stderr
+    assert json.loads(standalone.read_text())['modelSha256']==source_hash
+
     original=Model(aliases)
     for name, ids, keep in [('welded',[0,3],True),('split',[3],False)]:
         scene_export, binary=read_glb(aliases.read_bytes())
@@ -293,7 +314,10 @@ with TemporaryDirectory() as d:
             assert message in str(error),error
         else:
             raise AssertionError('invalid groups were accepted')
-        assert topology.read_bytes()==json.dumps(dict(modelSha256='b'*64,primitives=expected)).encode()
+        native=build_native(bad_file)
+        assert native.returncode and message in native.stderr,native.stderr
+        assert standalone.read_bytes()==json.dumps(dict(modelSha256=source_hash,primitives=expected)).encode()
+    assert topology.read_bytes()==json.dumps(dict(modelSha256='b'*64,primitives=expected)).encode()
 
 cycle=deepcopy(scene)
 cycle['nodes'][4]['children']=[0]
@@ -319,7 +343,7 @@ nodes,primitives,roots,fallback,faces=parse(deep)
 assert len(nodes)==1401 and nodes[-1][:2]==(1400,1399)
 assert roots==[0] and len(primitives)==faces==1
 print('native')
-`],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+`,executable],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
   if(result==='unbuilt')t.skip('build the native paint kernel for GLB scene parity checks');
   else assert.equal(result,'native');
 });

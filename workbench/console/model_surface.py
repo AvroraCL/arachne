@@ -252,13 +252,6 @@ if __name__=='__main__':
                     pbr[channel+'Factor'] = overrides[channel]
             maps = extract_texture_maps(model,material,Path(config['out']),{'color','metallic','roughness','alpha'})
             print(json.dumps(maps))
-        elif sys.argv[1]=='topology':
-            model = Model(config['baseline'])
-            if checksum(config['baseline'])!=config['modelSha256']:
-                raise ValueError('登记 GLB 指纹变化')
-            out = Path(config['out'])
-            model.save_topology(out.with_suffix('.tmp'),config['modelSha256'])
-            out.with_suffix('.tmp').replace(out)
         else:
             with cache_lock(config['out']):
                 rebuild(config)

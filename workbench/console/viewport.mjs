@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {ROOT,DATA,hash,atomic} from './store.mjs';
-import {pythonExecutable} from './python-runtime.mjs';
+import {paintToolsExecutable} from './paint-tools.mjs';
 import {listJobs} from './jobs.mjs';
 
 const work=new Map();
@@ -28,11 +28,10 @@ export function viewportManifest(doc){
   const textureUrl=baked?.colorUrl??(doc.source.format==='glb'?null:`/api/projects/${doc.id}/viewport/base`);
   return {status:ready?'ready':state?.status||'idle',error:state?.error,projectId:doc.id,revision:doc.revision,key,modelUrl:`/api/projects/${doc.id}/viewport/files/model.glb?key=${key}`,modelSha256:ready?fingerprint(path.join(dir,'model.glb')):null,metadata:ready?JSON.parse(fs.readFileSync(metadataFile,'utf8')):null,targetMaterial:doc.source.material,topUp,materialUrls:baked?.materialUrls||null,activeChannels:baked?.paintReport?.activeChannels,textureUrl,textureRevision:baked?.revision??null,textureLabel:baked?`已烘焙贴图 · r${baked.revision}`:'原始 UV 贴图',textureCurrent:Boolean(baked&&baked.revision===doc.revision)};
 }
-function launch(key,worker,config,logFile,ready,failure,native=false){
+function launch(key,executable,args,logFile,ready,failure){
   const state={status:'running',error:null,child:null};work.set(key,state);
   const log=fs.createWriteStream(logFile);
-  const child=spawn(native?pythonExecutable():blenderExecutable(),native?['-X','utf8',worker,'topology',config]:blenderScriptArgs(worker,[config],{factory:false}),
-    {cwd:ROOT,windowsHide:true,stdio:['ignore','pipe','pipe']});
+  const child=spawn(executable,args,{cwd:ROOT,windowsHide:true,stdio:['ignore','pipe','pipe']});
   state.child=child;
   log.on('error',error=>{state.error=error.message;child.kill();});
   child.stdout.pipe(log,{end:false});child.stderr.pipe(log,{end:false});
@@ -52,7 +51,7 @@ export function startViewport(doc){
     return {...manifest,status:'migration-required',error:'旧工程没有视口 GLB。请使用「文件 → 迁移为 GLB 工程」继续。'};
   const {key,dir}=location(doc);fs.mkdirSync(dir,{recursive:true});
   const config=path.join(dir,'input.json');atomic(config,{source:doc.source.reviewSource,material:doc.source.material,out:dir});
-  launch(key,exporter,config,path.join(dir,'export.log'),
+  launch(key,blenderExecutable(),blenderScriptArgs(exporter,[config],{factory:false}),path.join(dir,'export.log'),
     ()=>fs.existsSync(path.join(dir,'metadata.json'))&&fs.existsSync(path.join(dir,'model.glb')),
     '三维模型准备失败，请查看本地导出日志');
   return {...manifest,status:'running'};
@@ -74,10 +73,15 @@ export function viewportTopology(doc,start=false){
   if(fs.existsSync(out))return {status:'ready',url:'/api/projects/'+doc.id+'/viewport/topology/file'};
   const state=work.get(key);
   if(!start||state?.status==='running')return {status:state?.status||'idle',error:state?.error};
-  const config=path.join(dir,tag+'-input.json');
-  atomic(config,{source:doc.source.reviewSource,baseline,modelSha256,out});
   const native=doc.source.format==='glb';
-  launch(key,native?path.join(ROOT,'model_surface.py'):topologyExporter,config,path.join(dir,tag+'.log'),()=>fs.existsSync(out),'原拓扑准备失败，请查看本地日志',native);
+  const log=path.join(dir,tag+'.log'),ready=()=>fs.existsSync(out),failure='原拓扑准备失败，请查看本地日志';
+  if(native){
+    launch(key,paintToolsExecutable(),['build-topology',baseline,modelSha256,out],log,ready,failure);
+  }else{
+    const config=path.join(dir,tag+'-input.json');
+    atomic(config,{source:doc.source.reviewSource,baseline,modelSha256,out});
+    launch(key,blenderExecutable(),blenderScriptArgs(topologyExporter,[config],{factory:false}),log,ready,failure);
+  }
   return {status:'running'};
 }
 export function viewportTopologyFile(doc){

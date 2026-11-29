@@ -1,19 +1,26 @@
 import {execFileSync} from 'node:child_process';
+import {existsSync} from 'node:fs';
 import {test} from 'node:test';
 import {pythonExecutable} from '../python-runtime.mjs';
+import {paintToolsPath} from '../paint-tools.mjs';
 
-test('mesh masks retain ID alpha, integer grayscale and signed curvature levels',()=>{
+test('mesh masks retain ID alpha, integer grayscale and signed curvature levels',{
+  skip:existsSync(paintToolsPath())?false:'build the Rust workbench tools for mesh mask verification'
+},()=>{
   execFileSync(pythonExecutable(),['-B','-c',String.raw`
-import io,struct,tempfile,zlib
+import struct,subprocess,sys,tempfile,zlib
 from pathlib import Path
 from PIL import Image
-from mesh_maps import extract_mask
 
 def chunk(name,data):
  return struct.pack('>I',len(data))+name+data+struct.pack('>I',zlib.crc32(name+data))
 
 def mask(file,mode,color=None):
- with Image.open(io.BytesIO(extract_mask(file,mode,color))) as image:
+ out=file.with_name('生成的蒙版.png')
+ result=subprocess.run([sys.argv[1],'extract-mesh-mask',str(file),mode,str(out),
+                        *([color] if color else [])],capture_output=True,encoding='utf-8')
+ if result.returncode: raise ValueError(result.stderr.strip())
+ with Image.open(out) as image:
   assert image.mode=='L'
   return list(image.tobytes())
 
@@ -39,5 +46,5 @@ with tempfile.TemporaryDirectory() as tmp:
   assert str(error)=='所选 ID 在贴图内没有有效像素'
  else:
   raise AssertionError('transparent source selected')
-`],{cwd:new URL('..',import.meta.url),stdio:'pipe'});
+`,paintToolsPath()],{cwd:new URL('..',import.meta.url),stdio:'pipe'});
 });

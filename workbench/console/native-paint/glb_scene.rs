@@ -24,8 +24,8 @@ pub struct NodeBinding {
 #[repr(C)]
 pub struct PrimitiveBinding {
     pub(crate) node: usize,
-    mesh: usize,
-    primitive: usize,
+    pub(crate) mesh: usize,
+    pub(crate) primitive: usize,
     pub(crate) position: usize,
     pub(crate) indices: isize,
     pub(crate) uv: isize,

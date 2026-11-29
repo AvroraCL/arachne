@@ -1374,9 +1374,14 @@ export async function meshMapOperation(doc,request,operation,signal,highModel){
   }
   const scratch=await fsp.mkdtemp(path.join(projectDir(doc.id),'.mesh-bake-'));
   try{
-    await fsp.writeFile(path.join(scratch,'input.json'),JSON.stringify({...config,ownerPid:process.pid}));
+    if(!target)await fsp.writeFile(path.join(scratch,'input.json'),JSON.stringify({...config,ownerPid:process.pid}));
     try{
-      await renderTextFile(pythonExecutable(),['-X','utf8',path.join(ROOT,'mesh_maps.py'),scratch],{windowsHide:true,signal});
+      if(target){
+        await renderTextFile(paintToolsExecutable(),['extract-mesh-mask',config.file,config.mode,path.join(scratch,'mask.png'),
+          ...(config.mode==='id'?[config.color]:[])],{windowsHide:true,signal});
+      }else{
+        await renderTextFile(pythonExecutable(),['-X','utf8',path.join(ROOT,'mesh_maps.py'),scratch],{windowsHide:true,signal});
+      }
     }catch(error){
       if(signal?.aborted)throw error;
       throw Error(error.stderr?.trim().split(/\r?\n/).at(-1)||error.message);

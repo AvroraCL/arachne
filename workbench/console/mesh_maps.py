@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from paint_mask_generators import crease_angles, extent
-from paint_kernel import ambient_occlusion_kernel, mesh_atlases_kernel, mesh_id_palette_kernel, mesh_mask_png_kernel, write_mesh_png
+from paint_kernel import ambient_occlusion_kernel, mesh_atlases_kernel, mesh_id_palette_kernel, write_mesh_png
 from paint_worker import geometry
 from native_worker_lock import watch_parent
 
@@ -51,13 +51,6 @@ def bake(source, resolution, mode, dest):
     write_mesh_png(dest/'ao.png', ambient_occlusion(surface))
 
 
-def extract_mask(source, mode, color):
-    extract = mesh_mask_png_kernel()
-    if extract is None:
-        raise ValueError('网格蒙版提取需要新版 Rust 内核，请重新构建原生库或更新桌面版')
-    return extract(source, mode, color)
-
-
 if __name__ == '__main__':
     folder = Path(sys.argv[1])
     config = json.loads((folder/'input.json').read_bytes())
@@ -70,9 +63,7 @@ if __name__ == '__main__':
                                    'mesh-bake', 4096//config['resolution'], surface_only=True)
             report = normal_map(surface,source,config['highModel'],config['front'],config['rear'],folder/'normal.png',config['steps'])
             (folder/'coverage.json').write_text(json.dumps(report),encoding='utf-8')
-        elif 'source' in config:
-            bake(config['source'],config['resolution'],config['idSource'],folder)
         else:
-            (folder/'mask.png').write_bytes(extract_mask(config['file'],config['mode'],config.get('color')))
+            bake(config['source'],config['resolution'],config['idSource'],folder)
     except ValueError as error:
         sys.exit(str(error))

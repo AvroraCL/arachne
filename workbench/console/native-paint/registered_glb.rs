@@ -1,7 +1,7 @@
-//! Verify a registered GLB without expanding geometry into worker arrays.
+//! Validate a registered GLB without expanding geometry into worker arrays.
 
 use crate::glb_binary::{split_glb, AccessorDirectory, Component, Rows, ACCESSOR_RANGE};
-use crate::glb_scene::ScenePlan;
+use crate::glb_scene::{PrimitiveBinding, ScenePlan};
 use serde::{de::IgnoredAny, Deserialize, Deserializer};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -9,8 +9,6 @@ use std::path::Path;
 
 #[derive(Deserialize)]
 struct Document {
-    #[serde(flatten)]
-    directory: AccessorDirectory,
     buffers: Vec<Buffer>,
     #[serde(default)]
     images: Vec<Image>,
@@ -53,50 +51,84 @@ fn label(slot: Option<&Material>) -> &str {
         .filter(|name| !name.is_empty()).or(slot.name.as_deref())).unwrap_or("(none)")
 }
 
-fn uv_signature(glb: &[u8], material: Option<&str>) -> Result<(String, bool), &'static str> {
-    let (metadata, binary) = split_glb(glb).map_err(|_| "登记模型不是有效的 GLB 2.0")?;
-    let document: Document = serde_json::from_slice(metadata).map_err(|_| "GLB 场景数据无效")?;
-    if !matches!(document.buffers.as_slice(), [buffer] if !buffer.uri &&
-        (binary.len().saturating_sub(3)..=binary.len()).contains(&buffer.byte_length)) ||
-        document.images.iter().any(|image| image.uri)
-    {
-        return Err("请使用不依赖外部文件的登记 GLB");
+pub(crate) struct RegisteredGlb<'a> {
+    pub(crate) metadata: &'a [u8],
+    binary: &'a [u8],
+    document: Document,
+    directory: AccessorDirectory,
+    pub(crate) plan: ScenePlan,
+}
+
+pub(crate) struct ValidPrimitive<'a> {
+    pub(crate) positions: Rows<'a>,
+    pub(crate) indices: Option<Rows<'a>>,
+    uv: Option<Rows<'a>>,
+}
+
+impl<'a> RegisteredGlb<'a> {
+    pub(crate) fn parse(glb: &'a [u8]) -> Result<Self, &'static str> {
+        let (metadata, binary) = split_glb(glb).map_err(|_| "登记模型不是有效的 GLB 2.0")?;
+        let document: Document = serde_json::from_slice(metadata).map_err(|_| "GLB 场景数据无效")?;
+        if !matches!(document.buffers.as_slice(), [buffer] if !buffer.uri &&
+            (binary.len().saturating_sub(3)..=binary.len()).contains(&buffer.byte_length)) ||
+            document.images.iter().any(|image| image.uri)
+        {
+            return Err("请使用不依赖外部文件的登记 GLB");
+        }
+        let directory = serde_json::from_slice(metadata).map_err(|_| "GLB 顶点数据结构无效")?;
+        let plan = ScenePlan::parse(metadata, false)?;
+        Ok(Self { metadata, binary, document, directory, plan })
     }
-    let plan = ScenePlan::parse(metadata, false)?;
-    let read = |id: usize, kind: &str, columns: usize| {
-        let entry = document.directory.accessors.get(id).ok_or(ACCESSOR_RANGE)?;
+
+    fn read(&self, id: usize, kind: &str, columns: usize) -> Result<Rows<'a>, &'static str> {
+        let directory = &self.directory;
+        let entry = directory.accessors.get(id).ok_or(ACCESSOR_RANGE)?;
         if entry.kind != kind {
             return Err("GLB 顶点数据格式无效或使用了稀疏访问器");
         }
-        Rows::read(binary, &document.directory, entry, columns)
-    };
-    let mut digest = Sha256::new();
-    let mut has_material = material.is_none();
-    for part in plan.primitives {
-        let vertices = read(part.position, "VEC3", 3)?.shape.count;
-        digest.update((part.node as u32).to_le_bytes());
-        if part.indices >= 0 {
-            let indices = read(part.indices as usize, "SCALAR", 1)?;
-            if indices.shape.normalized || indices.component == Component::F32 {
+        Rows::read(self.binary, directory, entry, columns)
+    }
+
+    pub(crate) fn primitive(&self, part: &PrimitiveBinding) -> Result<ValidPrimitive<'a>, &'static str> {
+        let positions = self.read(part.position, "VEC3", 3)?;
+        let vertices = positions.shape.count;
+        let indices = (part.indices >= 0).then(|| self.read(part.indices as usize, "SCALAR", 1)).transpose()?;
+        if let Some(indices) = &indices {
+            if indices.shape.normalized || indices.component == Component::F32 ||
+                indices.rows().any(|bytes| {
+                    let index = indices.component.integer(bytes).unwrap();
+                    index < 0 || index as usize >= vertices
+                })
+            {
                 return Err("GLB 三角形索引无效");
             }
+        }
+        let uv = (part.uv >= 0).then(|| self.read(part.uv as usize, "VEC2", 2)).transpose()?;
+        let normals = (part.normal >= 0).then(|| self.read(part.normal as usize, "VEC3", 3)).transpose()?;
+        if uv.iter().chain(normals.iter()).any(|rows| rows.shape.count != vertices) {
+            return Err("GLB 顶点、法线或 UV 数量不一致");
+        }
+        Ok(ValidPrimitive { positions, indices, uv })
+    }
+}
+
+fn uv_signature(glb: &[u8], material: Option<&str>) -> Result<(String, bool), &'static str> {
+    let mesh = RegisteredGlb::parse(glb)?;
+    let mut digest = Sha256::new();
+    let mut has_material = material.is_none();
+    for part in &mesh.plan.primitives {
+        let ValidPrimitive { positions, indices, uv } = mesh.primitive(part)?;
+        digest.update((part.node as u32).to_le_bytes());
+        if let Some(indices) = indices {
             for bytes in indices.rows() {
-                let index = indices.component.integer(bytes).unwrap();
-                if index < 0 || index as usize >= vertices {
-                    return Err("GLB 三角形索引无效");
-                }
-                digest.update((index as u32).to_le_bytes());
+                digest.update((indices.component.integer(bytes).unwrap() as u32).to_le_bytes());
             }
         } else {
-            for index in 0..vertices as u32 {
+            for index in 0..positions.shape.count as u32 {
                 digest.update(index.to_le_bytes());
             }
         }
-        if part.uv >= 0 {
-            let uv = read(part.uv as usize, "VEC2", 2)?;
-            if uv.shape.count != vertices {
-                return Err("GLB 顶点、法线或 UV 数量不一致");
-            }
+        if let Some(uv) = uv {
             if uv.component == Component::F32 {
                 for row in uv.rows() {
                     digest.update(row);
@@ -108,10 +140,7 @@ fn uv_signature(glb: &[u8], material: Option<&str>) -> Result<(String, bool), &'
                     digest.update(v.to_le_bytes());
                 }
             }
-            has_material |= material.is_some_and(|name| label(document.materials.get(part.material as usize)) == name);
-        }
-        if part.normal >= 0 && read(part.normal as usize, "VEC3", 3)?.shape.count != vertices {
-            return Err("GLB 顶点、法线或 UV 数量不一致");
+            has_material |= material.is_some_and(|name| label(mesh.document.materials.get(part.material as usize)) == name);
         }
     }
     Ok((format!("{:x}", digest.finalize()), has_material))

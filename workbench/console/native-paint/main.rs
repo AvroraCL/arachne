@@ -18,8 +18,18 @@ fn main() -> ExitCode {
         [command, config] if command == "pack-textures" => texture_pack::pack_config(Path::new(config)),
         [command, config] if command == "pack-project" => paint_archive::pack_config(Path::new(config)),
         [command, archive, output] if command == "unpack-project" => restore_archive::unpack(Path::new(archive), Path::new(output)),
+        [command, baseline, digest, output] if command == "build-topology" => digest.to_str()
+            .ok_or_else(|| "登记 GLB 指纹无效".into())
+            .and_then(|digest| arachne_paint::write_registered_topology(Path::new(baseline), digest, Path::new(output))),
+        [command, source, mode, output, color @ ..] if command == "extract-mesh-mask" && color.len() <= 1 => {
+            let mode = mode.to_str().unwrap_or_default();
+            let color = color.first().and_then(|value| value.to_str());
+            arachne_paint::extract_mesh_mask(Path::new(source), mode, color).map_err(Into::into)
+                .and_then(|png| std::fs::write(Path::new(output), png).map_err(Into::into))
+        }
         [command, path] if command == "hold-service-lock" => service_lock::hold(Path::new(path)).map_err(Into::into),
-        _ => Err("用法：arachne-paint-tools pack-textures|pack-project CONFIG、unpack-project ZIP OUTPUT 或 hold-service-lock PATH".into()),
+        _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project CONFIG、unpack-project ZIP OUTPUT、",
+            "build-topology GLB SHA256 OUTPUT、extract-mesh-mask PNG MODE OUTPUT [COLOR] 或 hold-service-lock PATH").into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -3701,41 +3701,6 @@ def write_mesh_png(file, pixels):
 
 
 @lru_cache(maxsize=1)
-def mesh_mask_png_kernel():
-    from ctypes import POINTER, byref, c_char_p, c_size_t, c_uint8, c_void_p, string_at
-
-    library = native_paint_library()
-    extract = getattr(library, 'arachne_extract_mesh_mask_png_v1', None)
-    if extract is None:
-        return None
-    release = library.arachne_free_document_png_v1
-    rgb = c_uint8 * 3
-    extract.argtypes = [c_char_p, c_size_t, c_uint8, POINTER(rgb), POINTER(c_size_t), POINTER(c_uint8)]
-    extract.restype = c_void_p
-    release.argtypes = [c_void_p, c_size_t]
-    release.restype = None
-    modes = {'id':0, 'cavity':1, 'convex':2, 'concave':3}
-
-    def mask(file, mode, color):
-        path = str(file).encode('utf-8')
-        target = rgb(*bytes.fromhex(color[1:])) if mode == 'id' else rgb()
-        length, status = c_size_t(), c_uint8()
-        address = extract(path, len(path), modes[mode], byref(target), byref(length), byref(status))
-        if not address:
-            if status.value == 2:
-                raise ValueError('所选 ID 在贴图内没有有效像素')
-            if status.value == 3:
-                raise ValueError('无法写出网格蒙版 PNG')
-            raise ValueError('无法读取网格贴图 PNG')
-        try:
-            return string_at(address, length.value)
-        finally:
-            release(address, length.value)
-
-    return mask
-
-
-@lru_cache(maxsize=1)
 def style_mask_planes_kernel():
     from ctypes import c_double, c_float, c_size_t, c_ssize_t, c_void_p
     import numpy as np
@@ -4611,7 +4576,7 @@ def require_native_paint():
         material_texel_uvs_kernel, material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel,
         material_uv_mapping_kernel,
         material_surface_kernel, projector_visibility_kernel, projector_sample_kernels, normal_atlas_kernel,
-        ambient_occlusion_kernel, mesh_id_palette_kernel, mesh_atlases_kernel, mesh_mask_png_kernel,
+        ambient_occlusion_kernel, mesh_id_palette_kernel, mesh_atlases_kernel,
         registration_atlas_kernel, registration_topology_kernels, registration_guides_kernel, registration_view_kernel,
         registration_cache_writer, registration_cache_reader, registration_surface_kernel, registration_tangent_kernel,
         paint_face_pick_kernel, paint_face_components_kernel, paint_region_kernel,

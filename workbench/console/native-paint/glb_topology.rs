@@ -1,13 +1,17 @@
 //! Generate stable editor vertex and polygon IDs for the registered GLB.
 
+use crate::glb_binary::Rows;
 use crate::mesh_vectors::Point;
+use crate::registered_glb::RegisteredGlb;
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{ser::Formatter, value::RawValue};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, CStr};
-use std::fs::File;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write};
+use std::path::Path;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 const INVALID_GROUPS: &str = "GLB 建模拓扑标记无效";
@@ -117,6 +121,14 @@ struct Topology<'a> {
     primitives: Parts,
 }
 
+struct Shape {
+    mesh: usize,
+    part: usize,
+    accessor: usize,
+    vertex_count: usize,
+    face_count: usize,
+}
+
 /// Keep the on-disk JSON identical to existing registered files.
 struct Separators;
 
@@ -134,13 +146,17 @@ impl Formatter for Separators {
     }
 }
 
-unsafe fn number(document: &Document<'_>, parts: &[Primitive]) -> Result<Parts, &'static str> {
+fn number<F>(document: &Document<'_>, parts: impl IntoIterator<Item = Result<(Shape, F), &'static str>>)
+    -> Result<Parts, &'static str>
+where F: FnOnce(&[usize]) -> bool
+{
     let mut topology = Vec::new();
     let mut seen = HashSet::new();
     let mut accessors = HashMap::new();
     let mut vertex = 0;
     let mut polygon = 0;
     for part in parts {
+        let (part, positions_agree) = part?;
         let key = (part.mesh, part.part);
         if !seen.insert(key) {
             continue;
@@ -152,11 +168,8 @@ unsafe fn number(document: &Document<'_>, parts: &[Primitive]) -> Result<Parts, 
             start
         });
         let shared = document.vertex_groups(part.accessor, part.vertex_count)?;
-        if let Some(ids) = &shared {
-            let points = unsafe { from_raw_parts(part.positions, part.vertex_count) };
-            if !group_positions_agree(points, ids) {
-                return Err("GLB 建模顶点组包含不同位置的顶点");
-            }
+        if shared.as_deref().is_some_and(|ids| !positions_agree(ids)) {
+            return Err("GLB 建模顶点组包含不同位置的顶点");
         }
         let entry = document.meshes.get(part.mesh).and_then(|mesh| mesh.primitives.get(part.part))
             .ok_or(INVALID_GROUPS)?;
@@ -168,6 +181,14 @@ unsafe fn number(document: &Document<'_>, parts: &[Primitive]) -> Result<Parts, 
         polygon += part.face_count;
     }
     Ok(Parts(topology))
+}
+
+fn write(output: impl Write, digest: &str, primitives: Parts) -> Result<(), Box<dyn std::error::Error>> {
+    let mut output = BufWriter::new(output);
+    let mut serializer = serde_json::Serializer::with_formatter(&mut output, Separators);
+    Topology { digest, primitives }.serialize(&mut serializer)?;
+    output.flush()?;
+    Ok(())
 }
 
 /// Validate the full topology, then stream JSON to the caller's staging path.
@@ -193,12 +214,16 @@ pub unsafe extern "C" fn arachne_write_glb_topology_v1(
         let metadata = unsafe { from_raw_parts(metadata, size) };
         let parts = unsafe { from_raw_parts(parts, count) };
         let document = serde_json::from_slice(metadata).map_err(|_| INVALID_GROUPS)?;
-        let primitives = unsafe { number(&document, parts) }?;
-        let mut output = BufWriter::new(File::create(path)?);
-        let mut serializer = serde_json::Serializer::with_formatter(&mut output, Separators);
-        Topology { digest, primitives }.serialize(&mut serializer)?;
-        output.flush()?;
-        Ok(())
+        let parts = parts.iter().map(|part| {
+            let shape = Shape { mesh: part.mesh, part: part.part, accessor: part.accessor,
+                vertex_count: part.vertex_count, face_count: part.face_count };
+            Ok((shape, |ids: &[usize]| {
+                let points = unsafe { from_raw_parts(part.positions, part.vertex_count) };
+                group_positions_agree(points, ids)
+            }))
+        });
+        let numbered = number(&document, parts)?;
+        write(File::create(path)?, digest, numbered)
     })();
     match result {
         Ok(()) => 0,
@@ -209,4 +234,40 @@ pub unsafe extern "C" fn arachne_write_glb_topology_v1(
             len
         }
     }
+}
+
+fn raw_positions_agree(rows: &Rows<'_>, ids: &[usize]) -> bool {
+    // ScenePlan has already required floating-point POSITION accessors.
+    let point = |vertex| rows.row(vertex).unwrap().chunks_exact(4)
+        .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()));
+    ids.iter().enumerate().all(|(vertex, &alias)| point(vertex).eq(point(alias)))
+}
+
+/// Build editor topology directly from a verified GLB, then publish it atomically.
+pub fn write_registered_topology(
+    baseline: &Path, digest: &str, output: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let data = fs::read(baseline)?;
+    if format!("{:x}", Sha256::digest(&data)) != digest {
+        return Err("登记 GLB 指纹变化".into());
+    }
+    let model = RegisteredGlb::parse(&data)?;
+    let document = serde_json::from_slice(model.metadata).map_err(|_| INVALID_GROUPS)?;
+    let parts = model.plan.primitives.iter().map(|part| {
+        let primitive = model.primitive(part)?;
+        let positions = primitive.positions;
+        let vertex_count = positions.shape.count;
+        let index_count = primitive.indices.as_ref().map_or(vertex_count, |rows| rows.shape.count);
+        let shape = Shape { mesh: part.mesh, part: part.primitive, accessor: part.position,
+            vertex_count, face_count: index_count / 3 };
+        Ok((shape, move |ids: &[usize]| raw_positions_agree(&positions, ids)))
+    });
+    let primitives = number(&document, parts)?;
+    let temporary = output.with_extension(format!("{}.tmp", std::process::id()));
+    let file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+    let result = write(file, digest, primitives).and_then(|()| fs::rename(&temporary, output).map_err(Into::into));
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
 }

@@ -7,6 +7,7 @@ use std::borrow::Cow;
 use std::fs::File;
 use std::io::{BufReader, Cursor, Error, ErrorKind, Write};
 use std::mem::MaybeUninit;
+use std::path::Path;
 use std::ptr::{null, null_mut, slice_from_raw_parts_mut};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -103,7 +104,7 @@ pub struct RasterTags {
     profile_length: usize,
 }
 
-fn open_raster(path: &str) -> Result<RasterReader, png::DecodingError> {
+fn open_raster(path: impl AsRef<Path>) -> Result<RasterReader, png::DecodingError> {
     let mut decoder = Decoder::new(BufReader::new(File::open(path)?));
     if decoder.read_header_info()?.bit_depth != BitDepth::Sixteen {
         decoder.set_transformations(Transformations::EXPAND);
@@ -428,33 +429,34 @@ fn mesh_mask_value(mode: u8, light: u8) -> u8 {
     }
 }
 
-/// Extract a grayscale mask from the default image of an existing PNG.
-/// # Safety
-/// Path contains path_length UTF-8 bytes. Color and status are initialized
-/// readable and writable slots respectively. Release a successful result
-/// with arachne_free_document_png_v1. Status 2 indicates no matching ID.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_extract_mesh_mask_png_v1(
-    path: *const u8,
-    path_length: usize,
-    mode: u8,
-    color: &[u8; 3],
-    length: &mut usize,
-    status: &mut u8,
-) -> *mut u8 {
-    *length = 0;
-    *status = 0;
-    let Ok(path) = std::str::from_utf8(unsafe { from_raw_parts(path, path_length) }) else { return null_mut() };
-    let Ok(mut png) = open_raster(path) else { return null_mut() };
+/// Extract a grayscale mask from the default image of a mesh bake PNG.
+pub fn extract_mesh_mask(path: &Path, mode: &str, color: Option<&str>) -> Result<Vec<u8>, &'static str> {
+    let mode = match mode {
+        "id" => 0,
+        "cavity" => 1,
+        "convex" => 2,
+        "concave" => 3,
+        _ => return Err("网格蒙版类型无效"),
+    };
+    let mut rgb = [0; 3];
+    if mode == 0 {
+        let hex = color.and_then(|v| v.strip_prefix('#'))
+            .filter(|v| v.len() == 6 && v.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .ok_or("网格蒙版颜色无效")?;
+        for (i, channel) in rgb.iter_mut().enumerate() {
+            *channel = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap();
+        }
+    }
+    let mut png = open_raster(path).map_err(|_| "无法读取网格贴图 PNG")?;
     let (width, height) = (png.info().width, png.info().height);
-    if width == 0 || height == 0 || width > 8192 || height > 8192 || mode > 3 {
-        return null_mut();
+    if width == 0 || height == 0 || width > 8192 || height > 8192 {
+        return Err("无法读取网格贴图 PNG");
     }
     let mut mask = vec![MaybeUninit::uninit(); width as usize * height as usize];
     let table: [u8; 256] = std::array::from_fn(|i| mesh_mask_value(mode, i as u8));
     let pixel = |[r, g, b, a]: [u8; 4]| {
         if mode == 0 {
-            255 * u8::from([r, g, b] == *color && a != 0)
+            255 * u8::from([r, g, b] == rgb && a != 0)
         } else {
             // Keep the original integer luminance, including hidden RGB.
             let light = (19595 * u32::from(r) + 38470 * u32::from(g) + 7471 * u32::from(b) + 32768) >> 16;
@@ -464,26 +466,19 @@ pub unsafe extern "C" fn arachne_extract_mesh_mask_png_v1(
     if !matches!(decode_raster(&mut png, [0, 0, width, height], [width, height], false, true,
         &mut mask, pixel, |_| unreachable!("mesh masks are not resized")), Ok(true))
     {
-        return null_mut();
+        return Err("无法读取网格贴图 PNG");
     }
     drop(png);
     // A successful full-size decode initializes every mask pixel.
     let mask = unsafe { from_raw_parts(mask.as_ptr().cast::<u8>(), mask.len()) };
     if mode == 0 && !mask.iter().any(|&value| value != 0) {
-        *status = 2;
-        return null_mut();
+        return Err("所选 ID 在贴图内没有有效像素");
     }
     let mut info = Info::with_size(width, height);
     info.color_type = ColorType::Grayscale;
     info.bit_depth = BitDepth::Eight;
     let width = width as usize;
-    let Ok(bytes) = encode(info, false, |y| &mask[y * width..(y + 1) * width]) else {
-        *status = 3;
-        return null_mut();
-    };
-    *status = 1;
-    *length = bytes.len();
-    Box::into_raw(bytes.into_boxed_slice()).cast::<u8>()
+    encode(info, false, |y| &mask[y * width..(y + 1) * width]).map_err(|_| "无法写出网格蒙版 PNG")
 }
 
 fn raster_status(result: Result<bool, png::DecodingError>) -> u8 {
