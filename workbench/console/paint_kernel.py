@@ -3893,78 +3893,58 @@ def opacity_planes_kernel():
 
 
 @lru_cache(maxsize=1)
-def style_mask_planes_kernel():
-    from ctypes import c_double, c_float, c_size_t, c_ssize_t, c_void_p
-    import numpy as np
-
-    solve = getattr(native_paint_library(),'arachne_prepare_style_masks_v1',None)
-    if solve is None:
-        return None
-    bounds_type = c_size_t*4
-    image = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
-    solve.argtypes = [image,c_size_t,bounds_type,c_double,c_double,c_ssize_t,c_ssize_t,c_float,
-                      c_void_p,c_void_p,c_void_p,c_void_p]
-    solve.restype = None
-
-    def prepare(buffer,size,bounds,inner,outer,shadow):
-        top,bottom,left,right = bounds
-        shape = (bottom-top,right-left)
-        buffer = np.require(buffer,np.float32,('C','A'))
-        planes = tuple(np.zeros(shape,dtype=np.uint8) if needed else None
-                       for needed in (True,inner,outer,shadow is not None))
-        if shadow is None:
-            shadow = (0,0,0)
-        solve(buffer,size,bounds_type(*bounds),inner,outer,*shadow,
-              *(plane.ctypes.data if plane is not None else None for plane in planes))
-        return planes
-
-    return prepare
-
-
-@lru_cache(maxsize=1)
 def styled_image_tiles_kernel():
-    from ctypes import POINTER, Structure, byref, c_double, c_float, c_size_t, c_uint32, c_void_p
+    from ctypes import c_char_p, c_size_t, c_void_p
+    from json import dumps
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_style_image_tile_v1',None)
-    if solve is None:
+    library = native_paint_library()
+    prepare = getattr(library,'arachne_prepare_layer_style_v1',None)
+    if prepare is None:
         return None
-
-    rgb = c_float*3
-    crop_type = c_size_t*4
-
-    class Styles(Structure):
-        _fields_ = [('fill',c_uint32),('start',rgb),('end',rgb),('edge',rgb),('shadow',rgb),
-                    ('shadow_opacity',c_double)] + [
-            (name,c_void_p) for name in ('gradient_x','gradient_y','mask','eroded','expanded','shade')]
-
+    render = library.arachne_render_layer_style_v1
+    release = library.arachne_free_layer_style_v1
+    extent = c_size_t*2
     image = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
     output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    ids = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [image,c_size_t,crop_type,POINTER(Styles),c_size_t,c_size_t,ids,output]
-    solve.restype = c_size_t
+    indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    prepare.argtypes,prepare.restype = [image,c_size_t,c_size_t,c_char_p,c_size_t,extent],c_void_p
+    render.argtypes,render.restype = [c_void_p,image,c_size_t,c_size_t,indices,output],c_size_t
+    release.argtypes,release.restype = [c_void_p],None
 
-    def bind(buffer,size,bounds,gradient,tint,edge,shadow,opacity,masks):
+    def tiles(buffer,size,nominal_size,styles,color):
+        if buffer.shape!=(size*size,4) or size<=0:
+            raise ValueError('图层样式缓冲区尺寸无效')
         buffer = np.require(buffer,np.float32,('C','A'))
-        crop = crop_type(*bounds)
-        width = bounds[3]-bounds[2]
-        start,end,gx,gy = gradient if gradient is not None else (tint,None,None,None)
-        inputs = [np.require(axis,np.float64,('C','A')) if axis is not None else None for axis in (gx,gy)]
-        inputs.extend(np.require(mask,np.uint8,('C','A')) if mask is not None else None for mask in masks)
-        fill = 2 if gradient is not None else int(tint is not None)
-        colors = [rgb(*values) if values is not None else rgb() for values in (start,end,edge,shadow)]
+        settings = {
+            name: {
+                key: list(map(float,color(value))) if key in ('color','start','end') else value
+                for key,value in style.items() if key!='enabled'
+            }
+            for name,style in styles.items() if style['enabled']
+        }
+        payload = dumps(settings,separators=(',',':')).encode()
+        dimensions = extent()
+        plan = prepare(buffer,size,nominal_size,payload,len(payload),dimensions)
+        if plan is None:
+            raise ValueError('无法准备图层样式')
+        try:
+            width,height = dimensions
+            if not width:
+                return
+            step = max(1,131072//width)
+            for first in range(0,height,step):
+                last = min(first+step,height)
+                capacity = (last-first)*width
+                ids = np.empty(capacity,dtype=np.intp)
+                pixels = np.empty((capacity,4),dtype=np.float32)
+                used = render(plan,buffer,first,last,ids,pixels)
+                if used:
+                    yield ids[:used],pixels[:used]
+        finally:
+            release(plan)
 
-        def sample(row0,row1):
-            capacity = (row1-row0)*width
-            indices = np.empty(capacity,dtype=np.intp)
-            pixels = np.empty((capacity,4),dtype=np.float32)
-            styles = Styles(fill,*colors,opacity,*(item.ctypes.data if item is not None else None for item in inputs))
-            used = solve(buffer,size,crop,byref(styles),row0,row1,indices,pixels)
-            return indices[:used],pixels[:used]
-
-        return sample
-
-    return bind
+    return tiles
 
 
 def packed_warp_array(parameters,knots):
@@ -4937,7 +4917,7 @@ def require_native_paint():
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
         bicubic_resize_kernel, bilinear_sampling_kernel, document_exr_kernel, document_raster_kernel,
         warp_setup_kernel, image_warp_tiles_kernel, document_mask_kernel, image_gradient_kernel,
-        styled_image_tiles_kernel, style_mask_planes_kernel, byte_mask_blur_kernel, document_png_kernels, profiled_copy_kernel, icc_rgba_kernel,
+        styled_image_tiles_kernel, byte_mask_blur_kernel, document_png_kernels, profiled_copy_kernel, icc_rgba_kernel,
         clone_sampling_kernel, clone_staging_kernel, repair_staging_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
         material_texture_kernel, material_raster_kernel, material_bake_output_kernel,

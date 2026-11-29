@@ -2632,6 +2632,7 @@ import numpy as np
 from image_documents import grow_selection, composite_document
 from paint_kernel import selection_morphology_kernel
 from tests import selection_reference as reference
+from tests.style_reference import styled_tiles as reference_styles
 
 if selection_morphology_kernel() is None:
     print('unbuilt')
@@ -2666,8 +2667,7 @@ layers=[dict(id='ink',kind='pixel',opacity=.8,blend='normal',visible=True,maskEn
              styles=dict(outline=dict(enabled=True,color='#f4d58d',width=25.5,
                                       position='center',opacity=72)))]
 document=dict(colorSpace='srgb',layers=layers)
-with patch('image_documents.style_mask_planes_kernel',return_value=None), \
-     patch('image_documents.grow_selection',side_effect=reference.grow_selection):
+with patch('image_documents.styled_tiles',side_effect=reference_styles):
     expected=composite_document(document,{},512)
 np.testing.assert_array_equal(composite_document(document,{},512),expected)
 print('native')
@@ -3447,13 +3447,13 @@ print('native')
 
 test('native layer style preparation and composition preserve gradient, outline and shadow pixels',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
 import numpy as np
 from image_documents import ImageSurface, styled_tiles
 from image_color_spaces import decode
-from paint_kernel import style_mask_planes_kernel,styled_image_tiles_kernel
+from paint_kernel import styled_image_tiles_kernel
+from tests.style_reference import styled_tiles as reference
 
-if style_mask_planes_kernel() is None or styled_image_tiles_kernel() is None:
+if styled_image_tiles_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 color=lambda ink:decode(np.array(list(bytes.fromhex(ink[1:])),dtype=np.float32)/255,'display-p3')
@@ -3468,18 +3468,16 @@ for size,window in ((768,None),(576,(1190,1444,576))):
     overlay=dict(enabled=True,color='#7e5ca3')
     gradient=dict(enabled=True,start='#261736',end='#cea665',angle=-38.25)
     shadow=dict(enabled=True,color='#100714',opacity=79,x=-9,y=11,blur=11)
-    def tiles(styles):
-        batches=list(styled_tiles(buffer,surface,styles,color))
+    assert not list(styled_tiles(np.zeros_like(buffer),surface,dict(shadow=shadow),color))
+    def tiles(render,styles):
+        batches=list(render(buffer,surface,styles,color))
         return tuple(np.concatenate(plane) for plane in zip(*batches))
-    for styles in (dict(gradient=gradient,overlay=overlay),dict(overlay=overlay),
+    for styles in (dict(gradient=gradient,overlay=overlay),dict(overlay=overlay),dict(shadow=shadow),
                    *(dict(gradient=gradient,shadow=shadow,
                           outline=dict(enabled=True,color='#efb397',width=18.5,position=position))
                      for position in ('inside','outside','center'))):
-        with (patch('image_documents.styled_image_tiles_kernel',return_value=None),
-              patch('image_documents.style_mask_planes_kernel',return_value=None),
-              patch('image_documents.byte_mask_blur_kernel',return_value=None)):
-            ids,pixels=tiles(styles)
-        actual=tiles(styles)
+        ids,pixels=tiles(reference,styles)
+        actual=tiles(styled_tiles,styles)
         assert np.any((pixels[:,3]>0)&(pixels[:,3]<.05))
         if 'shadow' in styles:
             assert np.any(buffer[ids,3]==0)
