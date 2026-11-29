@@ -2,7 +2,7 @@
 
 - 二维材质噪声沿用 Blender 的梯度噪声与 fBM 约定。版权与 BSD 三条款许可随实现保留。[Rust 实现与声明](workbench/console/native-paint/material_noise.rs) · [Python 实现与声明](workbench/console/material_noise.py) · [上游源文件](https://github.com/blender/blender/blob/v4.5.0/source/blender/blenlib/intern/noise.cc)
 - 文档使用 Compact ICC Profiles 提供的 sRGB、线性 sRGB、Display P3、DCI-P3、Adobe RGB 兼容、ProPhoto RGB、Rec.709 和 Rec.2020 配置，按 CC0 分发。[配置文件与许可](workbench/console/public/color-profiles/)
-- Three.js、three-gpu-pathtracer、three-mesh-bvh、xatlas-web、Playwright 和 polygon-clipping 按各自 npm 包附带的许可证分发。polygon-clipping 的浏览器构建保留内嵌依赖的版权声明。
+- Three.js、three-gpu-pathtracer、three-mesh-bvh、xatlas-web和 Playwright 按各自 npm 包附带的许可证分发。
 - 原生基础几何模板沿用 Three.js 0.180.0 的网格布局。相关 MIT 许可见下文。
 - Source Han Sans SC、Sarasa UI SC 和 IBM Plex Mono 遵循 SIL Open Font License 1.1，版权声明随字体保留。
 - Mac 构建保留 Node.js、Python、NumPy、Pillow 和 Chromium 随附的许可证与声明。
@@ -29,6 +29,9 @@ OBJ 与 MTL 导入使用 `encoding_rs` 读取 GB18030 文本。文件名匹配�
 TIFF 的 YCbCr 转换沿用 [Pillow](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/ConvertYCbCr.c) 与 [LibTIFF](https://gitlab.com/libtiff/libtiff/-/blob/v4.7.2/libtiff/tif_color.c) 的舍入约定，以保留已有导入结果。
 
 ## 选区栅格化和采样
+
+浏览器的向量选区布尔运算使用 Rust 的 [iOverlay](https://github.com/iShape-Rust/iOverlay/tree/9.1.0)。
+[依赖版权与许可](workbench/console/release-support/licenses/Rust-SELECTION-LICENSES.txt)随两种桌面包分发。
 
 原生选区沿用 Pillow 13.0.0 的多边形端点规则、双线性仿射采样和 BOX 重采样约定。
 [路径栅格化](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/Draw.c)

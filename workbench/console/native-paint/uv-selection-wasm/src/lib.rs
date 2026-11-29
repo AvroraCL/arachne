@@ -1,0 +1,216 @@
+//! Vector selection operations compiled to WebAssembly for the editor.
+
+#![cfg(target_arch = "wasm32")]
+
+use i_overlay::{
+    core::{fill_rule::FillRule, overlay_rule::OverlayRule},
+    float::overlay::FloatOverlay,
+};
+use serde::{Deserialize, Serialize};
+
+type Point = [f64; 2];
+type Ring = Vec<Point>;
+type Regions = Vec<Vec<Ring>>;
+const MAX_RINGS: usize = 64;
+const MAX_POINTS: usize = 2048;
+const MIN_EXTENT: f64 = 1.0 / 4096.0;
+const INVALID: &str = "选区轮廓无效";
+
+#[derive(Deserialize)]
+struct Shape {
+    rect: [f64; 4],
+    polygon: Option<Ring>,
+    regions: Option<Regions>,
+    feather: Option<u16>,
+}
+
+#[derive(Deserialize)]
+struct Transform {
+    pivot: Point,
+    offset: Point,
+    scale: Point,
+    angle: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "operation", rename_all = "camelCase")]
+enum Request {
+    Add { previous: Shape, next: Shape },
+    Subtract { previous: Shape, next: Shape },
+    Intersect { previous: Shape, next: Shape },
+    Transform { shape: Shape, transform: Transform },
+}
+
+#[derive(Serialize)]
+struct Selection {
+    rect: [f64; 4],
+    regions: Regions,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    feather: Option<u16>,
+}
+
+fn rectangle([left, top, right, bottom]: [f64; 4]) -> Ring {
+    vec![[left, top], [right, top], [right, bottom], [left, bottom]]
+}
+
+impl Shape {
+    fn polygons(self) -> Result<Regions, &'static str> {
+        let mut regions = self
+            .regions
+            .unwrap_or_else(|| vec![vec![self.polygon.unwrap_or_else(|| rectangle(self.rect))]]);
+        if regions.iter().any(Vec::is_empty)
+            || regions.iter().flatten().any(|ring| {
+                ring.len() < 3
+                    || ring
+                        .iter()
+                        .flatten()
+                        .any(|&coordinate| !(0.0..=1.0).contains(&coordinate))
+            })
+        {
+            return Err(INVALID);
+        }
+        // The nonzero rule combines overlapping regions while each inner
+        // ring cuts a hole in its own outer boundary.
+        for region in &mut regions {
+            for (index, ring) in region.iter_mut().enumerate() {
+                let area: f64 = ring
+                    .iter()
+                    .zip(ring.iter().cycle().skip(1))
+                    .map(|(&[x, y], &[nx, ny])| x * ny - y * nx)
+                    .sum();
+                if (index == 0 && area < 0.) || (index != 0 && area > 0.) {
+                    ring.reverse();
+                }
+            }
+        }
+        Ok(regions)
+    }
+}
+
+impl Transform {
+    fn apply(&self, regions: &mut Regions) -> Result<(), &'static str> {
+        let [cx, cy] = self.pivot;
+        let [dx, dy] = self.offset;
+        let [sx, sy] = self.scale;
+        let (sin, cos) = (self.angle * std::f64::consts::PI / 180.0).sin_cos();
+        for point in regions.iter_mut().flatten().flatten() {
+            let [x, y] = *point;
+            let x = (x - cx) * sx;
+            let y = (y - cy) * sy;
+            *point = [cx + (x * cos - y * sin) + dx, cy + (x * sin + y * cos) + dy];
+            if point
+                .iter()
+                .any(|&value| !value.is_finite() || value.abs() > 2_f64.powi(500))
+            {
+                return Err(INVALID);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn combine(
+    previous: Shape,
+    next: Shape,
+    rule: OverlayRule,
+) -> Result<Option<Selection>, &'static str> {
+    let previous = previous.polygons()?;
+    let next = next.polygons()?;
+    clip(&previous, &next, rule, None, false)
+}
+
+fn clip(
+    first: &Regions,
+    second: &Regions,
+    rule: OverlayRule,
+    feather: Option<u16>,
+    transformed: bool,
+) -> Result<Option<Selection>, &'static str> {
+    let mut overlay = FloatOverlay::<Point, i64>::from_subj_and_clip(first, second);
+    let mut regions = overlay.overlay(rule, FillRule::NonZero);
+    if regions.is_empty() {
+        return Ok(None);
+    }
+    let mut bounds: [f64; 4] = [1., 1., 0., 0.];
+    let mut rings = 0;
+    let mut points = 0;
+    for ring in regions.iter_mut().flatten() {
+        rings += 1;
+        points += ring.len();
+        for point in ring {
+            *point = point.map(|value| value.clamp(0., 1.));
+            let [x, y] = *point;
+            bounds = [
+                bounds[0].min(x),
+                bounds[1].min(y),
+                bounds[2].max(x),
+                bounds[3].max(y),
+            ];
+        }
+    }
+    let too_small = bounds[2] - bounds[0] < MIN_EXTENT || bounds[3] - bounds[1] < MIN_EXTENT;
+    if transformed && too_small {
+        return Ok(None);
+    }
+    if rings > MAX_RINGS || points > MAX_POINTS {
+        return Err(if transformed {
+            "变换后的选区轮廓过于复杂"
+        } else {
+            "选区轮廓过于复杂，请减少套索节点或拆分操作"
+        });
+    }
+    if too_small {
+        return Ok(None);
+    }
+    Ok(Some(Selection {
+        rect: bounds,
+        regions,
+        feather: feather.filter(|&radius| radius != 0),
+    }))
+}
+
+fn edit(request: Request) -> Result<Option<Selection>, &'static str> {
+    match request {
+        Request::Add { previous, next } => combine(previous, next, OverlayRule::Union),
+        Request::Subtract { previous, next } => combine(previous, next, OverlayRule::Difference),
+        Request::Intersect { previous, next } => combine(previous, next, OverlayRule::Intersect),
+        Request::Transform { shape, transform } => {
+            let feather = shape.feather;
+            let mut regions = shape.polygons()?;
+            transform.apply(&mut regions)?;
+            let canvas = vec![vec![rectangle([0., 0., 1., 1.])]];
+            clip(&regions, &canvas, OverlayRule::Intersect, feather, true)
+        }
+    }
+}
+
+mod wasm {
+    use super::{edit, Request, INVALID};
+    use std::ptr::slice_from_raw_parts_mut;
+
+    #[no_mangle]
+    pub extern "C" fn allocate(length: usize) -> *mut u8 {
+        Box::into_raw(vec![0_u8; length].into_boxed_slice()).cast::<u8>()
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn release(pointer: *mut u8, length: usize) {
+        drop(unsafe { Box::from_raw(slice_from_raw_parts_mut(pointer, length)) });
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn edit_selection(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        let result = serde_json::from_slice::<Request>(bytes)
+            .map_err(|_| INVALID)
+            .and_then(edit);
+        let reply = match result {
+            Ok(selection) => serde_json::to_vec(&selection),
+            Err(error) => serde_json::to_vec(&serde_json::json!({ "error": error })),
+        }
+        .expect("selection reply is JSON");
+        let length = reply.len() as u64;
+        let pointer = Box::into_raw(reply.into_boxed_slice()).cast::<u8>() as u32;
+        (length << 32) | u64::from(pointer)
+    }
+}

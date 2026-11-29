@@ -6,7 +6,7 @@ rust-version = "1.89"
 publish = false
 
 [workspace]
-members = ["stroke-wasm", "transaction-wasm"]
+members = ["stroke-wasm", "transaction-wasm", "uv-selection-wasm"]
 
 [workspace.dependencies]
 base64 = "=0.22.1"

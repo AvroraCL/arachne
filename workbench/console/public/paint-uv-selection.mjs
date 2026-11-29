@@ -374,7 +374,9 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
           pivot:center(current.region.rect)}},current.owner,current.region,()=>{tool=current.selectionTool;draft=null;});
       }
       try{
-        const transformed=transformUVSelection(draft.region,point=>transformPoint(draft,point));
+        const transformed=transformUVSelection(draft.region,{
+          pivot:center(draft.region.rect),offset:draft.offset,scale:draft.scale,angle:draftAngle(draft)
+        });
         if(!transformed)throw Error('变换后的选区超出画布');
         const state=draft.owner;
         tool=draft.selectionTool;draft=null;

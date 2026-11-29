@@ -1,5 +1,31 @@
-import clipping from 'polygon-clipping';
-import {uvRegionLimits} from './uv-selection-region.mjs';
+const wasmURL=new URL('./uv-selection-kernel.wasm',import.meta.url);
+let kernel,loadError;
+try{
+  const {instance}=wasmURL.protocol==='file:'
+    ? await WebAssembly.instantiate(await (await import('node:fs/promises')).readFile(wasmURL))
+    : await WebAssembly.instantiateStreaming(fetch(wasmURL));
+  kernel=instance.exports;
+}catch(error){loadError=error;}
+const encoder=new TextEncoder(),decoder=new TextDecoder();
+
+function editSelection(request){
+  if(!kernel)throw Error('无法加载选区运算内核',{cause:loadError});
+  const input=encoder.encode(JSON.stringify(request));
+  const pointer=kernel.allocate(input.length);
+  let output=0,length=0;
+  try{
+    new Uint8Array(kernel.memory.buffer,pointer,input.length).set(input);
+    const packed=kernel.edit_selection(pointer,input.length);
+    output=Number(packed&0xffffffffn);
+    length=Number(packed>>32n);
+    const result=JSON.parse(decoder.decode(new Uint8Array(kernel.memory.buffer,output,length)));
+    if(result?.error)throw Error(result.error);
+    return result;
+  }finally{
+    if(output)kernel.release(output,length);
+    kernel.release(pointer,input.length);
+  }
+}
 
 export const uvSelectionModes=Object.freeze(['replace','add','subtract','intersect']);
 export const canvasUVRect=Object.freeze([0,0,1,1]);
@@ -12,10 +38,6 @@ export function uvBounds(points){
     right=Math.max(right,x);bottom=Math.max(bottom,y);
   }
   return [left,top,right,bottom];
-}
-
-function polygonGeometry(selection){
-  return selection.regions||[[selection.polygon||uvCorners(selection.rect)]];
 }
 
 export function selectionContours(selection){
@@ -34,15 +56,7 @@ export function insideSelectionOutline({path,size},[u,v]){
 export function combineUVSelections(previous,next,mode){
   if(mode==='replace'||!previous&&mode==='add')return next;
   if(!previous)return null;
-  const first=polygonGeometry(previous),second=polygonGeometry(next);
-  const result=mode==='add'?clipping.union(first,second):
-    mode==='subtract'?clipping.difference(first,second):clipping.intersection(first,second);
-  if(!result.length)return null;
-  const regions=result.map(polygon=>polygon.map(ring=>ring.slice(0,-1).map(point=>point.map(n=>Math.min(1,Math.max(0,n))))));
-  const rings=regions.flat(),points=rings.flat(),rect=uvBounds(points);
-  if(rings.length>uvRegionLimits.rings||points.length>uvRegionLimits.points)throw Error('选区轮廓过于复杂，请减少套索节点或拆分操作');
-  if(rect[2]-rect[0]<1/4096||rect[3]-rect[1]<1/4096)return null;
-  return {rect,regions};
+  return editSelection({operation:mode,previous,next});
 }
 
 export function offsetUVSelection(selection,[dx,dy]){
@@ -53,14 +67,6 @@ export function offsetUVSelection(selection,[dx,dy]){
     ...(selection.feather?{feather:selection.feather}:{})};
 }
 
-export function transformUVSelection(selection,map){
-  const result=clipping.intersection(polygonGeometry(selection).map(polygon=>polygon.map(ring=>ring.map(map))),
-    [[uvCorners(canvasUVRect)]]);
-  if(!result.length)return null;
-  const regions=result.map(polygon=>polygon.map(ring=>ring.slice(0,-1)));
-  const rings=regions.flat(),points=rings.flat(),rect=uvBounds(points);
-  if(rect[2]-rect[0]<1/4096||rect[3]-rect[1]<1/4096)return null;
-  if(rings.length>uvRegionLimits.rings||points.length>uvRegionLimits.points)
-    throw Error('变换后的选区轮廓过于复杂');
-  return {rect,regions,...(selection.feather?{feather:selection.feather}:{})};
+export function transformUVSelection(shape,transform){
+  return editSelection({operation:'transform',shape,transform});
 }

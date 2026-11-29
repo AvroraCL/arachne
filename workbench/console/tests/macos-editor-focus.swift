@@ -38,6 +38,16 @@ import WebKit
             guard workbench.window.isKeyWindow else { return false }
             return (try? await js("return !!window.arachneNativeHost && !!document.querySelector('.editor-viewport[data-state=ready]')")) as? Bool == true
         }
+        let vectorSelection = try await js("""
+            const {combineUVSelections,transformUVSelection}=await import('/uv-selection-geometry.mjs');
+            const canvas={rect:[0,0,1,1]},cut={rect:[.25,.25,.75,.75]};
+            const hole=combineUVSelections(canvas,cut,'subtract');
+            const clipped=transformUVSelection(cut,{pivot:[.5,.5],scale:[-1,1],angle:0,offset:[.5,0]});
+            return hole.regions[0].length===2&&combineUVSelections(hole,cut,'intersect')===null&&
+                   clipped.rect.join(',')==='0.75,0.25,1,0.75';
+            """) as? Bool
+        precondition(vectorSelection == true, "WebKit should execute the Rust vector selection kernel")
+        print("PASS native WebKit vector selection")
         // Exercise the workbench GLB decoder on WebKit itself: its ImageBitmap
         // path can return black even though the transparent texel stores white.
         let sourceTexels = try await js("""
