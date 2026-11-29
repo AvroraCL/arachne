@@ -1404,24 +1404,26 @@ export async function meshMapOperation(doc,request,operation,signal,highModel){
   }finally{await fsp.rm(scratch,{recursive:true,force:true});}
 }
 
-async function normalizeImageFiles(files,scratch){
+async function normalizeImageFiles(files,scratch,{materialMaps=false}={}){
   const manifest=path.join(scratch,'maps.json');
   await fsp.writeFile(manifest,JSON.stringify(files),{flag:'wx'});
   try{
-    const {stdout}=await renderTextFile(process.env.ARACHNE_PYTHON||'python',
-      ['-X','utf8',path.join(ROOT,'material_image_import.py'),manifest],{windowsHide:true,timeout:90000,maxBuffer:64*1024});
+    const tool=materialMaps?paintToolsExecutable():process.env.ARACHNE_PYTHON||'python';
+    const args=materialMaps?['material-images',manifest,'--owned']:
+      ['-X','utf8',path.join(ROOT,'material_image_import.py'),manifest];
+    const {stdout}=await renderTextFile(tool,args,{windowsHide:true,timeout:90000,maxBuffer:64*1024});
     const converted=JSON.parse(stdout);
     if(!Array.isArray(converted)||converted.length!==files.length||converted.some((file,i)=>file!==files[i].source&&file!==files[i].destination))
       throw Error('贴图转换结果不完整');
     return converted;
   }catch(error){
-    const reason=error.stderr?.trim().split(/\r?\n/).at(-1);
+    const reason=error.stderr?.trim().split(/\r?\n/).at(-1)||error.message;
     throw Error(reason&&/^[\u4e00-\u9fff]/.test(reason)?reason:'图片转换失败');
   }
 }
 export async function importPaintMaps(doc,revision,files,scratch){
   if(doc.revision!==revision)throw revisionError(doc);
-  const converted=await normalizeImageFiles(files,scratch);
+  const converted=await normalizeImageFiles(files,scratch,{materialMaps:true});
   const current=read(doc.id);
   if(current.revision!==revision)throw revisionError(current);
   const pictures=[];

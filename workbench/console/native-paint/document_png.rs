@@ -20,28 +20,39 @@ pub(crate) fn encode<'pixels>(
     gray_from_rgba: bool,
     read_row: impl Fn(usize) -> &'pixels [u8],
 ) -> Result<Vec<u8>, png::EncodingError> {
-    let (width, height, color) = (info.width, info.height, info.color_type);
-    let mut bytes = Vec::new();
-    let mut encoder = Encoder::with_info(&mut bytes, info)?;
+    let (width, height) = (info.width, info.height);
+    let mut output = Vec::new();
+    encode_scanlines(info, &mut output, |stream| {
+        let mut graya = if gray_from_rgba { vec![0; 2 * width as usize] } else { Vec::new() };
+        for y in 0..height as usize {
+            let row = read_row(y);
+            if gray_from_rgba {
+                for (target, pixel) in graya.chunks_exact_mut(2).zip(row.chunks_exact(4)) {
+                    target.copy_from_slice(&[pixel[0], pixel[3]]);
+                }
+                stream.write_all(&graya)?;
+            } else {
+                stream.write_all(row)?;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(output)
+}
+
+pub(crate) fn encode_scanlines(
+    info: Info<'_>, output: impl Write, rows: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
+) -> Result<(), png::EncodingError> {
+    let color = info.color_type;
+    let mut encoder = Encoder::with_info(output, info)?;
     encoder.set_filter(if color == ColorType::Grayscale { Filter::Up } else { Filter::Adaptive });
     encoder.set_deflate_compression(DeflateCompression::Level(3));
     let mut png = encoder.write_header()?;
     let mut stream = png.stream_writer()?;
-    let mut graya = if gray_from_rgba { vec![0; 2 * width as usize] } else { Vec::new() };
-    for y in 0..height as usize {
-        let row = read_row(y);
-        if gray_from_rgba {
-            for (target, pixel) in graya.chunks_exact_mut(2).zip(row.chunks_exact(4)) {
-                target.copy_from_slice(&[pixel[0], pixel[3]]);
-            }
-            stream.write_all(&graya)?;
-        } else {
-            stream.write_all(row)?;
-        }
-    }
+    rows(&mut stream)?;
     stream.finish()?;
     png.finish()?;
-    Ok(bytes)
+    Ok(())
 }
 
 /// # Safety

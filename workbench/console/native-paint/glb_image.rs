@@ -4,7 +4,7 @@ use crate::document_png::glb_png_rgba;
 use jpeg_decoder::{Decoder, PixelFormat};
 use std::io::Cursor;
 
-const UNSUPPORTED: &str = "保留源贴图支持宽高不超过 8192 像素的 PNG、JPEG 或静态 WebP";
+pub(crate) const UNSUPPORTED: &str = "保留源贴图支持宽高不超过 8192 像素的 PNG、JPEG 或静态 WebP";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 pub(crate) fn checked_size(width: u32, height: u32) -> Result<[usize; 2]> {
@@ -25,6 +25,13 @@ pub(crate) struct Image {
     pixels: Pixels,
 }
 
+#[derive(Default)]
+pub(crate) struct ImageMetadata {
+    pub(crate) icc: Option<Vec<u8>>,
+    pub(crate) exif: Option<Vec<u8>>,
+    pub(crate) xmp: Option<Vec<u8>>,
+}
+
 impl Image {
     pub(crate) fn decode(data: &[u8]) -> Result<Self> {
         if data.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -32,35 +39,72 @@ impl Image {
             return Ok(Self { size, pixels: Pixels::Rgba(pixels) });
         }
         if data.starts_with(b"\xff\xd8") {
-            let mut decoder = Decoder::new(data);
-            decoder.read_info()?;
-            let info = decoder.info().ok_or(UNSUPPORTED)?;
-            let size = checked_size(u32::from(info.width), u32::from(info.height))?;
-            decoder.set_max_decoding_buffer_size(8192 * 8192 * 4);
-            let bytes = decoder.decode()?;
-            return Ok(Self { size, pixels: Pixels::Packed { bytes, format: info.pixel_format } });
+            return Ok(Self::jpeg(data, false)?.0);
         }
         if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
-            let mut decoder = image_webp::WebPDecoder::new(Cursor::new(data))?;
-            let (width, height) = decoder.dimensions();
-            let size = checked_size(width, height)?;
-            if decoder.is_animated() && decoder.num_frames() != 1 {
-                return Err("GLB 源贴图须为静态图像".into());
-            }
-            let bytes = decoder.output_buffer_size().ok_or(UNSUPPORTED)?;
-            // Allocate the final image in its decoded layout, including WebP alpha.
-            let pixels = if decoder.has_alpha() {
-                let mut pixels = vec![[0; 4]; bytes / 4];
-                decoder.read_image(pixels.as_flattened_mut())?;
-                Pixels::Rgba(pixels)
-            } else {
-                let mut pixels = vec![0; bytes];
-                decoder.read_image(&mut pixels)?;
-                Pixels::Packed { bytes: pixels, format: PixelFormat::RGB24 }
-            };
-            return Ok(Self { size, pixels });
+            return Ok(Self::webp(data, false)?.0);
         }
         Err(UNSUPPORTED.into())
+    }
+
+    pub(crate) fn jpeg(data: &[u8], metadata: bool) -> Result<(Self, ImageMetadata)> {
+        let mut decoder = Decoder::new(data);
+        decoder.read_info()?;
+        let info = decoder.info().ok_or(UNSUPPORTED)?;
+        let size = checked_size(u32::from(info.width), u32::from(info.height))?;
+        decoder.set_max_decoding_buffer_size(8192 * 8192 * 4);
+        let bytes = decoder.decode()?;
+        let tags = if metadata {
+            ImageMetadata { icc: decoder.icc_profile(), exif: decoder.exif_data().map(ToOwned::to_owned),
+                xmp: decoder.xmp_data().map(ToOwned::to_owned) }
+        } else { ImageMetadata::default() };
+        Ok((Self { size, pixels: Pixels::Packed { bytes, format: info.pixel_format } }, tags))
+    }
+
+    pub(crate) fn webp(data: &[u8], metadata: bool) -> Result<(Self, ImageMetadata)> {
+        let mut decoder = image_webp::WebPDecoder::new(Cursor::new(data))?;
+        let (width, height) = decoder.dimensions();
+        let size = checked_size(width, height)?;
+        if decoder.is_animated() && decoder.num_frames() != 1 {
+            return Err(if metadata { "请选择单帧贴图" } else { "GLB 源贴图须为静态图像" }.into());
+        }
+        let bytes = decoder.output_buffer_size().ok_or(UNSUPPORTED)?;
+        // Allocate the final image in its decoded layout, including WebP alpha.
+        let pixels = if decoder.has_alpha() {
+            let mut pixels = vec![[0; 4]; bytes / 4];
+            decoder.read_image(pixels.as_flattened_mut())?;
+            Pixels::Rgba(pixels)
+        } else {
+            let mut pixels = vec![0; bytes];
+            decoder.read_image(&mut pixels)?;
+            Pixels::Packed { bytes: pixels, format: PixelFormat::RGB24 }
+        };
+        let tags = if metadata {
+            ImageMetadata { icc: decoder.icc_profile()?, exif: decoder.exif_metadata()?, xmp: decoder.xmp_metadata()? }
+        } else { ImageMetadata::default() };
+        Ok((Self { size, pixels }, tags))
+    }
+
+    pub(crate) fn from_rgba(size: [usize; 2], pixels: Vec<[u8; 4]>) -> Self {
+        Self { size, pixels: Pixels::Rgba(pixels) }
+    }
+
+    pub(crate) fn color_type(&self) -> png::ColorType {
+        match self.pixels {
+            Pixels::Rgba(_) => png::ColorType::Rgba,
+            Pixels::Packed { format: PixelFormat::L8, .. } => png::ColorType::Grayscale,
+            Pixels::Packed { .. } => png::ColorType::Rgb,
+        }
+    }
+
+    pub(crate) fn direct_row(&self, y: usize) -> Option<&[u8]> {
+        let width = self.size[0];
+        match &self.pixels {
+            Pixels::Rgba(pixels) => Some(pixels[y * width..(y + 1) * width].as_flattened()),
+            Pixels::Packed { bytes, format: PixelFormat::L8 } => Some(&bytes[y * width..(y + 1) * width]),
+            Pixels::Packed { bytes, format: PixelFormat::RGB24 } => Some(&bytes[y * width * 3..(y + 1) * width * 3]),
+            _ => None,
+        }
     }
 
     #[inline]

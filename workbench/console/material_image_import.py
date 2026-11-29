@@ -1,4 +1,4 @@
-"""Normalize explicitly selected material images without altering channel values."""
+"""Open and place images in editable color-managed drawing documents."""
 from io import BytesIO
 import json
 from pathlib import Path
@@ -9,7 +9,7 @@ from image_color_spaces import GRAY_SPACES, PROFILE_FILES, gray16_to_working_byt
 
 
 MIB = 1024 * 1024
-FORMATS = {'.png': 'PNG', '.jpg': 'JPEG', '.jpeg': 'JPEG', '.webp': 'WEBP', '.tga': 'TGA',
+FORMATS = {'.png': 'PNG', '.jpg': 'JPEG', '.jpeg': 'JPEG', '.webp': 'WEBP',
            '.tif':'TIFF', '.tiff':'TIFF'}
 
 
@@ -122,9 +122,6 @@ def convert(item):
                 raise ValueError('请选择单帧贴图')
             if 'openWorkingSpace' in item:
                 return open_document_image(image,item)
-            if expected == 'PNG':
-                image.verify()
-                return source
             orientation = ImageOps.exif_transpose(image)
             profile = orientation.info.get('icc_profile')
             if expected=='TIFF' and orientation.mode=='CMYK' and not profile:

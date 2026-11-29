@@ -42,6 +42,12 @@ fn main() -> ExitCode {
                 serde_json::to_writer(io::stdout().lock(), &serde_json::json!({"material":slot})).map_err(Into::into)
             })
         }
+        [command, config, flags @ ..] if command == "material-images"
+            && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
+            if !flags.is_empty() { watch_owner(); }
+            arachne_paint::normalize_material_images(Path::new(config))
+                .and_then(|paths| serde_json::to_writer(io::stdout().lock(), &paths).map_err(Into::into))
+        }
         [command, config, flags @ ..] if command == "glb-surface"
             && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
             if !flags.is_empty() { watch_owner(); }
@@ -70,7 +76,7 @@ fn main() -> ExitCode {
         [command, path] if command == "hold-service-lock" => service_lock::hold(Path::new(path)).map_err(Into::into),
         _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project CONFIG、unpack-project ZIP OUTPUT、",
             "glb-register CONFIG、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
-            "mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 或 hold-service-lock PATH").into()),
+            "material-images CONFIG、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 或 hold-service-lock PATH").into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

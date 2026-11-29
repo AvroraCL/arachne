@@ -1,0 +1,220 @@
+//! Normalize explicitly uploaded material maps, preserving channel values and profiles.
+
+use crate::document_png::encode_scanlines;
+use crate::glb_image::{Image, ImageMetadata, UNSUPPORTED};
+use png::ColorType;
+use serde::Deserialize;
+use std::borrow::Cow;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufReader, BufWriter};
+use std::path::{Path, PathBuf};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const UNREADABLE: &str = "无法读取贴图";
+const SIZE: &str = "宽高不能超过 8192 像素";
+const SINGLE_FRAME: &str = "请选择单帧贴图";
+const BATCH_SIZE: &str = "转换后每张贴图须在 64 MiB 内，整批须在 128 MiB 内";
+const MIB: u64 = 1024 * 1024;
+
+#[derive(Deserialize)]
+struct Entry {
+    name: String,
+    source: PathBuf,
+    destination: PathBuf,
+}
+
+fn size(width: u32, height: u32) -> Result<[usize; 2]> {
+    if (1..=8192).contains(&width) && (1..=8192).contains(&height) {
+        Ok([width as usize, height as usize])
+    } else {
+        Err(SIZE.into())
+    }
+}
+
+fn verify_png(path: &Path) -> Result<()> {
+    let mut decoder = png::Decoder::new(BufReader::new(File::open(path).map_err(|_| UNREADABLE)?));
+    let header = decoder.read_header_info().map_err(|_| UNREADABLE)?;
+    size(header.width, header.height)?;
+    let mut image = decoder.read_info().map_err(|_| UNREADABLE)?;
+    let info = image.info();
+    if info.animation_control.is_some_and(|control| control.num_frames != 1 || info.frame_control.is_none()) {
+        return Err(SINGLE_FRAME.into());
+    }
+    image.finish().map_err(|_| UNREADABLE)?;
+    Ok(())
+}
+
+fn exif_orientation(data: &[u8]) -> Option<u8> {
+    let tiff = data.strip_prefix(b"Exif\0\0").unwrap_or(data);
+    let little = match tiff.get(..4)? {
+        b"II*\0" => true,
+        b"MM\0*" => false,
+        _ => return None,
+    };
+    let short = |bytes: &[u8]| {
+        let bytes = [bytes[0], bytes[1]];
+        if little { u16::from_le_bytes(bytes) } else { u16::from_be_bytes(bytes) }
+    };
+    let long = |bytes: [u8; 4]| {
+        if little { u32::from_le_bytes(bytes) } else { u32::from_be_bytes(bytes) }
+    };
+    let ifd = tiff.get(long(tiff.get(4..8)?.try_into().ok()?) as usize..)?;
+    let count = short(ifd.get(..2)?) as usize;
+    for entry in ifd[2..].chunks_exact(12).take(count) {
+        if short(entry) == 274 && short(&entry[2..]) == 3 && long(entry[4..8].try_into().ok()?) == 1 {
+            return u8::try_from(short(&entry[8..])).ok();
+        }
+    }
+    None
+}
+
+fn xmp_orientation(data: &[u8]) -> Option<u8> {
+    const MARKER: &[u8] = b"tiff:Orientation";
+    data.windows(MARKER.len() + 3).find_map(|entry| {
+        let rest = entry.strip_prefix(MARKER)?;
+        let value = rest.strip_prefix(b"=\"").or_else(|| rest.strip_prefix(b">"))?[0];
+        value.is_ascii_digit().then(|| value - b'0')
+    })
+}
+
+fn source_coordinates(orientation: u8, [w, h]: [usize; 2], x: usize, y: usize) -> [usize; 2] {
+    match orientation {
+        2 => [w - 1 - x, y],
+        3 => [w - 1 - x, h - 1 - y],
+        4 => [x, h - 1 - y],
+        5 => [y, x],
+        6 => [y, h - 1 - x],
+        7 => [w - 1 - y, h - 1 - x],
+        8 => [w - 1 - y, x],
+        _ => [x, y],
+    }
+}
+
+fn write_image(path: &Path, image: &Image, color: ColorType, tags: ImageMetadata) -> Result<()> {
+    let orientation = tags.exif.as_deref().and_then(exif_orientation)
+        .or_else(|| tags.xmp.as_deref().and_then(xmp_orientation)).unwrap_or(1);
+    let [width, height] = if (5..=8).contains(&orientation) { [image.size[1], image.size[0]] } else { image.size };
+    let mut info = png::Info::with_size(width as u32, height as u32);
+    info.color_type = color;
+    info.icc_profile = tags.icc.filter(|icc| !icc.is_empty()).map(Cow::Owned);
+    let channels = color.samples();
+    let output = BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path)?);
+    encode_scanlines(info, output, |stream| {
+        let mut row = vec![0; width * channels];
+        for y in 0..height {
+            if matches!(orientation, 1 | 4) && image.color_type() == color {
+                let [_, source_y] = source_coordinates(orientation, image.size, 0, y);
+                if let Some(bytes) = image.direct_row(source_y) {
+                    stream.write_all(bytes)?;
+                    continue;
+                }
+            }
+            for (x, out) in row.chunks_exact_mut(channels).enumerate() {
+                let [sx, sy] = source_coordinates(orientation, image.size, x, y);
+                out.copy_from_slice(&image.pixel(sx, sy)[..channels]);
+            }
+            stream.write_all(&row)?;
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+fn platform_format_error(error: Box<dyn std::error::Error>) -> Box<dyn std::error::Error> {
+    let message = error.to_string();
+    if message == UNSUPPORTED { SIZE.into() }
+    else if message == SINGLE_FRAME { error }
+    else { UNREADABLE.into() }
+}
+
+fn convert(entry: &Entry) -> Result<PathBuf> {
+    let name = entry.name.to_ascii_lowercase();
+    let extension = Path::new(&name).extension().and_then(|e| e.to_str()).ok_or(UNREADABLE)?;
+    if extension == "png" {
+        verify_png(&entry.source)?;
+        return Ok(entry.source.clone());
+    }
+    let source = fs::read(&entry.source).map_err(|_| UNREADABLE)?;
+    let (image, color, tags) = match extension {
+        "jpg" | "jpeg" => {
+            let (image, tags) = Image::jpeg(&source, true).map_err(platform_format_error)?;
+            let color = image.color_type();
+            (image, color, tags)
+        }
+        "webp" => {
+            let (image, tags) = Image::webp(&source, true).map_err(platform_format_error)?;
+            let color = image.color_type();
+            (image, color, tags)
+        }
+        "tga" => {
+            let (image, color) = crate::tga_image::decode(&source)?;
+            (image, color, ImageMetadata::default())
+        }
+        _ => return Err(UNREADABLE.into()),
+    };
+    drop(source);
+    write_image(&entry.destination, &image, color, tags)?;
+    Ok(entry.destination.clone())
+}
+
+pub fn normalize_material_images(config: &Path) -> Result<Vec<PathBuf>> {
+    let inputs: Vec<Entry> = serde_json::from_slice(&fs::read(config)?)?;
+    let mut result = Vec::with_capacity(inputs.len());
+    let mut total = 0;
+    for entry in inputs {
+        let file = convert(&entry).map_err(|error| format!("{error}：{}", entry.name))?;
+        let bytes = fs::metadata(&file)?.len();
+        total += bytes;
+        if bytes > 64 * MIB || total > 128 * MIB { return Err(BATCH_SIZE.into()); }
+        result.push(file);
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document_png::glb_png_rgba;
+    use image_webp::{ColorType as WebpColor, WebPEncoder};
+
+    #[test]
+    fn material_batch_keeps_png_bytes_and_webp_profile_while_applying_orientation() {
+        let folder = std::env::temp_dir().join(format!("arachne-material-maps-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let raw_file = folder.join("original.png");
+        let webp_file = folder.join("pixels.webp");
+        let output = folder.join("normalized.png");
+        let raw_copy = folder.join("unused.png");
+        let profile = include_bytes!("../public/color-profiles/DisplayP3-v4.icc");
+        let mut info = png::Info::with_size(2, 1);
+        info.color_type = png::ColorType::Grayscale;
+        info.bit_depth = png::BitDepth::Sixteen;
+        let raw = crate::document_png::encode(info, false, |_| &[0, 1, 0xFC, 0xFF]).unwrap();
+        fs::write(&raw_file, &raw).unwrap();
+
+        let rgba = [[4, 18, 33, 49], [75, 88, 130, 241], [90, 2, 3, 181],
+            [64, 38, 12, 249], [7, 8, 9, 255], [150, 100, 55, 55]];
+        let mut webp = Vec::new();
+        let mut encode = WebPEncoder::new(&mut webp);
+        encode.set_icc_profile(profile.to_vec());
+        encode.set_exif_metadata([b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0,
+            0x12, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0].to_vec());
+        encode.encode(rgba.as_flattened(), 2, 3, WebpColor::Rgba8).unwrap();
+        fs::write(&webp_file, webp).unwrap();
+        let manifest = folder.join("input.json");
+        fs::write(&manifest, serde_json::to_vec(&serde_json::json!([
+            {"name":"高度.png","source":raw_file,"destination":raw_copy},
+            {"name":"颜色.webp","source":webp_file,"destination":output},
+        ])).unwrap()).unwrap();
+        assert_eq!(normalize_material_images(&manifest).unwrap(), [raw_file.clone(), output.clone()]);
+        assert_eq!(fs::read(raw_file).unwrap(), raw);
+        assert!(!raw_copy.exists());
+        let normalized = fs::read(output).unwrap();
+        fs::remove_dir_all(folder).unwrap();
+        let (size, pixels) = glb_png_rgba(&normalized).unwrap();
+        assert_eq!(size, [3, 2]);
+        assert_eq!(pixels, [rgba[4],rgba[2],rgba[0],rgba[5],rgba[3],rgba[1]]);
+        let png = png::Decoder::new(std::io::Cursor::new(normalized)).read_info().unwrap();
+        assert_eq!(png.info().icc_profile.as_deref(), Some(profile.as_slice()));
+    }
+}
