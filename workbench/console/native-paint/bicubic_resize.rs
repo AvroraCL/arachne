@@ -27,6 +27,37 @@ pub(crate) fn fit_square([width, height]: [usize; 2], side: usize) -> [usize; 2]
     }
 }
 
+pub(crate) struct PreviewFrame {
+    pub(crate) origin: [usize; 2],
+    pub(crate) shape: [usize; 2],
+    pub(crate) target: [usize; 2],
+    pub(crate) region: [f32; 4],
+    pub(crate) resize: bool,
+}
+
+/// An integral crop clamps samples at its edge. Fractional framing retains
+/// the original grid so its filter can sample across the crop boundary.
+impl PreviewFrame {
+    pub(crate) fn new(size: usize, [width, height]: [usize; 2], [x, y, w, h]: [f64; 4], limit: usize) -> Option<Self> {
+        let factor = size as f64 / 4096.0;
+        let bounds = [(x * factor).max(0.0), (y * factor).max(0.0),
+                      ((x + w) * factor).min(size as f64), ((y + h) * factor).min(size as f64)];
+        if !(bounds[0] < bounds[2] && bounds[1] < bounds[3] && width > 0 && height > 0) {
+            return None;
+        }
+        let scale = (limit as f64 / width.max(height) as f64).min(1.0);
+        let target = [width, height].map(|dim| (dim as f64 * scale).round_ties_even().max(1.0) as usize);
+        if bounds.iter().all(|value| value.fract() == 0.0) {
+            let [left, top, right, bottom] = bounds.map(|value| value as usize);
+            let shape = [right - left, bottom - top];
+            Some(Self { origin: [left, top], shape, target, region: [0., 0., shape[0] as f32, shape[1] as f32],
+                        resize: shape != target })
+        } else {
+            Some(Self { origin: [0, 0], shape: [size, size], target, region: bounds.map(|value| value as f32), resize: true })
+        }
+    }
+}
+
 pub(crate) struct Window<T> {
     pub(crate) start: usize,
     pub(crate) weights: Vec<T>,
@@ -222,6 +253,19 @@ fn resize<const N: usize>(
             }
         });
     }
+}
+
+pub(crate) fn bicubic_rgba_rows(
+    mut read: impl FnMut(usize, &mut [[u8; 4]]), shape: [usize; 2], target: [usize; 2], region: [f32; 4],
+) -> Vec<[u8; 4]> {
+    let mut output = vec![[0; 4]; target[0] * target[1]];
+    resize(|y, row| {
+        read(y, row);
+        for pixel in row {
+            *pixel = premultiply(*pixel);
+        }
+    }, shape, target, region, Kernel::Bicubic, |index, pixel| output[index] = unpremultiply(pixel));
+    output
 }
 
 pub(crate) fn lanczos_rgba(

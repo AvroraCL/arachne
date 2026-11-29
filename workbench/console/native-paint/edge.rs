@@ -1,8 +1,13 @@
 //! Selection inspection, color-guided refinement and edge decontamination.
 
 use crate::color_pixels::{shift_div_255, straight_rgba8_over};
-use crate::{filters::{blur, gaussian_box}, local_edge, morphology};
-use std::mem::MaybeUninit;
+use crate::{
+    bicubic_resize::{bicubic_rgba_rows, PreviewFrame},
+    document_png::{document_png_info, encode_scanlines},
+    filters::{blur, gaussian_box},
+    local_edge, morphology,
+};
+use std::ptr::null_mut;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 const RED: [u8; 3] = [209, 42, 49];
@@ -21,49 +26,95 @@ pub(crate) fn coverage_tint(mask: u8) -> [u8; 4] {
     [r, g, b, OPACITY[usize::from(mask)]]
 }
 
-/// Render black (0), white (1), red outside the mask (2), or the separate
-/// coverage tint (3) without creating intermediate RGBA images.
+/// Compose and encode a framed inspection view. The input and mask are
+/// borrowed, including reversed rows. Resampling generates source rows on
+/// demand so only the resized output needs an image-sized buffer.
 ///
 /// # Safety
-/// Each of height coverage rows contains width bytes. For modes other than
-/// the stand-alone coverage tint, the image also has width RGBA pixels per
-/// row. Strides are signed and measured in input elements. The independent
-/// output has width * height writable RGBA slots.
+/// The image has size readable rows of size RGBA pixels at image_stride,
+/// except in coverage mode (3), where it is unused. The mask, if present,
+/// has height readable rows of width bytes at mask_stride for the window
+/// [left, top, width, height]. A null mask means full coverage.
+/// A positive profile length means profile contains readable ICC data.
+/// Length is writable. Release the result with arachne_free_document_png_v1.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_inspect_edge_v1(
-    mask: *const u8,
-    mask_stride: isize,
-    image: *const [u8; 4],
-    image_stride: isize,
-    width: usize,
-    height: usize,
-    mode: u8,
-    output: *mut MaybeUninit<[u8; 4]>,
-) {
-    let output = unsafe { from_raw_parts_mut(output, width * height) };
-    for (y, row) in output.chunks_exact_mut(width).enumerate() {
-        let mask = unsafe { from_raw_parts(mask.offset(y as isize * mask_stride), width) };
-        if mode == 3 {
-            for (pixel, &mask) in row.iter_mut().zip(mask) {
-                pixel.write(coverage_tint(mask));
-            }
-            continue;
-        }
-        let pixels = unsafe { from_raw_parts(image.offset(y as isize * image_stride), width) };
-        if mode == 2 {
-            for ((pixel, &color), &mask) in row.iter_mut().zip(pixels).zip(mask) {
-                pixel.write(straight_rgba8_over(color, RED, OPACITY[usize::from(255 - mask)]));
-            }
+pub unsafe extern "C" fn arachne_encode_edge_preview_v1(
+    image: *const [u8; 4], image_stride: isize, size: usize,
+    mask: *const u8, mask_stride: isize, mask_window: &[usize; 4],
+    dimensions: &[usize; 2], frame: &[f64; 4], mode: u8, gray: bool, tag: u8,
+    profile: *const u8, profile_length: usize, length: &mut usize,
+) -> *mut u8 {
+    *length = 0;
+    let Some(PreviewFrame { origin: [left, top], shape, target, region, resize }) =
+        PreviewFrame::new(size, *dimensions, *frame, size) else { return null_mut() };
+    let [mask_x, mask_y, mask_width, mask_height] = *mask_window;
+    let read = |y: usize, row: &mut [[u8; 4]]| {
+        let y = y + top;
+        let mask_row = (!mask.is_null() && (mask_y..mask_y + mask_height).contains(&y))
+            .then(|| unsafe { from_raw_parts(mask.offset((y - mask_y) as isize * mask_stride), mask_width) });
+        let mask_at = |x: usize| if mask.is_null() {
+            255
         } else {
-            let background = u32::from(mode == 1) * 255;
-            for ((pixel, &color), &mask) in row.iter_mut().zip(pixels).zip(mask) {
-                let alpha = u32::from(color[3]) * u32::from(mask) / 255;
-                let matte = background * (255 - alpha);
-                let channel = |c| shift_div_255(u32::from(c) * alpha + matte + 128) as u8;
-                pixel.write([channel(color[0]), channel(color[1]), channel(color[2]), 255]);
+            mask_row.and_then(|values| values.get((x + left).wrapping_sub(mask_x))).copied().unwrap_or(0)
+        };
+        if mode == 3 {
+            for (x, pixel) in row.iter_mut().enumerate() {
+                *pixel = coverage_tint(mask_at(x));
+            }
+            return;
+        }
+        let start = unsafe { image.offset(y as isize * image_stride + left as isize) };
+        let source = unsafe { from_raw_parts(start, row.len()) };
+        match mode {
+            4 => row.copy_from_slice(source),
+            2 => {
+                for (x, (pixel, &color)) in row.iter_mut().zip(source).enumerate() {
+                    *pixel = straight_rgba8_over(color, RED, OPACITY[usize::from(255 - mask_at(x))]);
+                }
+            }
+            _ => {
+                let background = u32::from(mode == 1) * 255;
+                for (x, (pixel, &color)) in row.iter_mut().zip(source).enumerate() {
+                    let alpha = u32::from(color[3]) * u32::from(mask_at(x)) / 255;
+                    let matte = background * (255 - alpha);
+                    let channel = |c| shift_div_255(u32::from(c) * alpha + matte + 128) as u8;
+                    *pixel = [channel(color[0]), channel(color[1]), channel(color[2]), 255];
+                }
             }
         }
+    };
+    let scaled = resize.then(|| bicubic_rgba_rows(read, shape, target, region));
+    let [width, height] = target;
+    let profile = if profile_length == 0 { &[] } else { unsafe { from_raw_parts(profile, profile_length) } };
+    let color = if gray { png::ColorType::GrayscaleAlpha } else { png::ColorType::Rgba };
+    let info = document_png_info(width as u32, height as u32, color, tag, profile);
+    let mut bytes = Vec::new();
+    let encoded = encode_scanlines(info, &mut bytes, |stream| {
+        let mut row = vec![[0; 4]; width];
+        let mut gray_row = if gray { vec![[0; 2]; width] } else { Vec::new() };
+        for y in 0..height {
+            let pixels = if let Some(scaled) = &scaled {
+                &scaled[y * width..(y + 1) * width]
+            } else {
+                read(y, &mut row);
+                &row
+            };
+            if gray {
+                for (output, &[sample, _, _, alpha]) in gray_row.iter_mut().zip(pixels) {
+                    *output = [sample, alpha];
+                }
+                stream.write_all(gray_row.as_flattened())?;
+            } else {
+                stream.write_all(pixels.as_flattened())?;
+            }
+        }
+        Ok(())
+    });
+    if encoded.is_err() {
+        return null_mut();
     }
+    *length = bytes.len();
+    Box::into_raw(bytes.into_boxed_slice()).cast::<u8>()
 }
 
 struct Median {

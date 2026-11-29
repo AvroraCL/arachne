@@ -18,7 +18,7 @@ from paint_surface import Surface, iter_strokes
 from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_operation, neutral_adjustment
 from paint_kernel import (affine_sampling_kernel, bicubic_resize_kernel,
                           byte_mask_blur_kernel, composite_tile_kernel, composite_tone_tile_kernel,
-                          document_encoding_kernel, document_raster_kernel, edge_color_kernel, edge_inspection_kernel,
+                          document_encoding_kernel, document_raster_kernel, edge_color_kernel,
                           document_png_kernels, guided_edge_kernel, image_gradient_kernel, image_warp_tiles_kernel,
                           feathered_mask_kernels, rgba_decoding_kernel, warp_setup_kernel,
                           raster_selection_kernel, selection_morphology_kernel,
@@ -1350,42 +1350,20 @@ def image_selection_sample(document,assets,options,size):
     return sample(pixels,document_frame(document),options,assets)
 
 
-def edge_inspection_pixels(pixels,mask,view):
-    if (native := edge_inspection_kernel()) is not None:
-        return native(pixels,mask,view)
-    if view == 'coverage':
-        result = np.empty((*mask.shape,4), dtype=np.uint8)
-        result[:,:,:3] = (209,42,49)
-        result[:,:,3] = np.rint(mask*.58)
-        return result
-    from PIL import ImageChops
-    rgba = Image.fromarray(pixels)
-    coverage = Image.fromarray(mask)
-    if view == 'overlay':
-        red = Image.new('RGBA',rgba.size,(209,42,49,255))
-        red.putalpha(ImageChops.invert(coverage).point(lambda n: n*.58))
-        rgba.alpha_composite(red)
-        return np.asarray(rgba)
-    rgba.putalpha(ImageChops.multiply(rgba.getchannel('A'),coverage))
-    background = Image.new('RGBA',rgba.size,'black' if view=='black' else 'white')
-    background.alpha_composite(rgba)
-    return np.asarray(background)
-
-
 def image_edge_view(document,assets,size,options):
+    native = document_png_kernels()
+    if native is None:
+        raise RuntimeError('边缘检查需要新版 Rust 内核，请重新构建工作台')
     view = options['view']
-    def preview(pixels, space=None):
-        return png_bytes(framed_pixels(pixels, document, limit=size), space)
-    if view == 'original':
-        return preview(composite_document(document,assets,size),document['colorSpace'])
-    surface = ImageSurface(size,assets)
-    mask = selection_pixels(surface,options['selection']) if options.get('selection') else np.full((size,size),255,np.uint8)
-    rgba = composite_document(document,assets,size)
+    selection = options.get('selection')
+    tile = selection_tile(ImageSurface(size,assets),selection) if selection and view!='original' else None
+    pixels = composite_document(document,assets,size) if view!='coverage' else None
     space = document['colorSpace']
     if view=='overlay' and space in GRAY_SPACES:
-        rgba = convert_pixels(rgba,profile_bytes(space),profile_bytes('srgb'))
+        pixels = convert_pixels(pixels,profile_bytes(space),profile_bytes('srgb'))
         space = 'srgb'
-    return preview(edge_inspection_pixels(rgba,mask,view),space)
+    dimensions = document.get('width',4096),document.get('height',4096)
+    return native[3](pixels,size,dimensions,document_frame(document),tile,view,space)
 
 
 def png_bytes(pixels, color_space=None, output_space=None):

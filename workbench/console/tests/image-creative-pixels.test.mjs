@@ -348,14 +348,15 @@ assert np.array_equal(edited[:24],coarse[:24])
 
 test('native edge inspection matches Pillow for every pair of image alpha and mask coverage',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
-from io import BytesIO
 from unittest.mock import patch
 import numpy as np
-from PIL import Image
-from image_documents import edge_inspection_pixels, image_edge_view
-from paint_kernel import edge_inspection_kernel
+from image_color_spaces import convert_pixels, GRAY_SPACES, profile_bytes
+from image_documents import ImageSurface, framed_pixels, image_edge_view, png_bytes, selection_pixels
+from paint_kernel import document_png_kernels
+from tests.selection_reference import edge_inspection_pixels as reference
 
-if edge_inspection_kernel() is None:
+native=document_png_kernels()
+if native is None:
     print('unbuilt')
     raise SystemExit(0)
 
@@ -363,26 +364,39 @@ axis=np.arange(256,dtype=np.uint8)
 rgba=np.random.default_rng(193).integers(0,256,(256,256,4),dtype=np.uint8)
 rgba[:,:,3]=axis[:,None]
 mask=np.broadcast_to(axis,(256,256))
-for image,coverage in ((rgba,mask),(rgba[::-1,1:-1],mask[::-1,1:-1]),
+for image,coverage in ((rgba,mask),(rgba[::-1,1:-1][1:-1],mask[::-1,1:-1][1:-1]),
                        (rgba[::2,::-2],mask[::2,::-2])):
+    size=len(image)
     for mode in ('black','white','overlay','coverage'):
         source=None if mode=='coverage' else image
-        with patch('image_documents.edge_inspection_kernel',return_value=None):
-            expected=edge_inspection_pixels(source,coverage,mode)
-        np.testing.assert_array_equal(edge_inspection_pixels(source,coverage,mode),expected)
+        expected=reference(source,coverage,mode)
+        actual=native[3](source,size,(size,size),(0,0,4096,4096),(coverage,(0,0)),mode,None)
+        assert actual==png_bytes(expected)
 
 gray=rgba.copy()
 gray[:,:,:3]=rgba[:,:,:1]
-for space,image in (('srgb',rgba),('linear',rgba),('gray-linear',gray)):
-    with patch('image_documents.composite_document',return_value=image):
-        for mode in ('black','white','overlay'):
-            args=({'colorSpace':space},{},256,{'view':mode,'selection':{'rect':[.1,.18,.79,.9]}})
-            with patch('image_documents.edge_inspection_kernel',return_value=None):
-                expected=image_edge_view(*args)
-            actual=image_edge_view(*args)
-            with Image.open(BytesIO(expected)) as before, Image.open(BytesIO(actual)) as after:
-                assert before.mode==after.mode and before.info==after.info
-                np.testing.assert_array_equal(np.asarray(before),np.asarray(after))
+document_shapes=({},dict(width=104,height=96,frame=[64,128,1664,1536]),
+    dict(width=150,height=70,frame=[128,512,2816,1216]),
+    dict(width=1777,height=741,frame=[534.25,1563.5,1777,741]))
+regions=(None,{'rect':[.1,.18,.79,.9],'feather':21},
+         {'rect':[.5,.5,.5001,.5001]}, {'rect':[.08,.12,.83,.91],
+         'polygon':[[.08,.25],[.4,.12],[.83,.59],[.43,.91]]})
+for space,image in (('srgb',rgba),('linear',rgba[::-1]),('display-p3',rgba),('gray-linear',gray)):
+    for shape in document_shapes:
+        document=dict(colorSpace=space,**shape)
+        for selection in regions:
+            mask=selection_pixels(ImageSurface(256),selection) if selection else np.full((256,256),255,np.uint8)
+            with patch('image_documents.composite_document',return_value=image):
+                for mode in ('black','white','overlay','original'):
+                    if mode=='overlay' and space in GRAY_SPACES:
+                        data=convert_pixels(image,profile_bytes(space),profile_bytes('srgb'))
+                        tag='srgb'
+                    else:
+                        data,tag=image,space
+                    valid=data if mode=='original' else reference(data,mask,mode)
+                    expected=png_bytes(framed_pixels(valid,document,limit=256),tag)
+                    actual=image_edge_view(document,{},256,{'view':mode,'selection':selection})
+                    assert actual==expected,(space,shape,selection,mode)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare inspection pixels');

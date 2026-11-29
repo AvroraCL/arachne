@@ -62,7 +62,7 @@ pub(crate) fn encode_filtered_scanlines(
     Ok(())
 }
 
-fn document_png_info(width: u32, height: u32, color: ColorType, tag: u8, profile: &[u8]) -> Info<'_> {
+pub(crate) fn document_png_info(width: u32, height: u32, color: ColorType, tag: u8, profile: &[u8]) -> Info<'_> {
     let mut info = Info::with_size(width, height);
     info.color_type = color;
     info.bit_depth = BitDepth::Eight;
@@ -182,7 +182,8 @@ pub unsafe extern "C" fn arachne_encode_clipboard_png_v1(
 
 /// # Safety
 /// Data and length were returned by arachne_encode_document_png_v1,
-/// arachne_encode_clipboard_png_v1, arachne_profiled_copy_v1, arachne_decode_stroke_block_v1 or
+/// arachne_encode_clipboard_png_v1, arachne_encode_edge_preview_v1,
+/// arachne_profiled_copy_v1, arachne_decode_stroke_block_v1 or
 /// arachne_raster_selection_v1 and have not been released.
 #[no_mangle]
 pub unsafe extern "C" fn arachne_free_document_png_v1(data: *mut u8, length: usize) {

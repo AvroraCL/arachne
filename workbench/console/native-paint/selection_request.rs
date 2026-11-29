@@ -671,28 +671,15 @@ struct PreviewRequest {
 pub fn write_selection_preview(input: impl Read, mut output: impl Write) -> Result<()> {
     const LIMIT: usize = 1024;
     let request: PreviewRequest = serde_json::from_reader(input)?;
-    let [x, y, width, height] = request.frame;
     let coverage = matches!(request.view, PreviewView::Coverage);
-    // Coverage is authored and feathered at full resolution. The mask inspection
-    // view works on the same reduced grid used by the other inspection modes.
+    // Coverage uses the authored 4K grid. The mask preview uses the reduced grid.
     let size = if coverage { DOCUMENT_SIZE } else { LIMIT };
-    let factor = size as f64 / DOCUMENT_SIZE as f64;
-    let bounds = [
-        (x * factor).max(0.0),
-        (y * factor).max(0.0),
-        ((x + width) * factor).min(size as f64),
-        ((y + height) * factor).min(size as f64),
-    ];
-    if bounds[0] >= bounds[2]
-        || bounds[1] >= bounds[3]
-        || !(1..=DOCUMENT_SIZE).contains(&request.width)
-        || !(1..=DOCUMENT_SIZE).contains(&request.height)
-    {
+    if !(1..=DOCUMENT_SIZE).contains(&request.width) || !(1..=DOCUMENT_SIZE).contains(&request.height) {
         return Err(INVALID.into());
     }
-    let scale = (LIMIT as f64 / request.width.max(request.height) as f64).min(1.0);
-    let target = [request.width, request.height]
-        .map(|dim| (dim as f64 * scale).round_ties_even().max(1.0) as usize);
+    let preview = bicubic_resize::PreviewFrame::new(size, [request.width, request.height], request.frame, LIMIT)
+        .ok_or(INVALID)?;
+    let bicubic_resize::PreviewFrame { origin, shape, target, region, resize } = preview;
     let grid = MaskGrid {
         size,
         assets: request.assets,
@@ -703,20 +690,6 @@ pub fn write_selection_preview(input: impl Read, mut output: impl Write) -> Resu
         grid.mask(request.selection.as_ref())?
     };
 
-    // An integral crop is resized independently so its border pixels clamp
-    // there. Fractional framing samples the original grid across the border.
-    let integral = bounds.iter().all(|n| n.fract() == 0.0);
-    let (origin, shape, region) = if integral {
-        let [left, top, right, bottom] = bounds.map(|n| n as usize);
-        let shape = [right - left, bottom - top];
-        (
-            [left, top],
-            shape,
-            [0.0, 0.0, shape[0] as f32, shape[1] as f32],
-        )
-    } else {
-        ([0, 0], [size, size], bounds.map(|n| n as f32))
-    };
     let row_at = |row| {
         let offset = (origin[1] + row) * size + origin[0];
         &pixels[offset..offset + shape[0]]
@@ -727,8 +700,7 @@ pub fn write_selection_preview(input: impl Read, mut output: impl Write) -> Resu
     } else {
         png::ColorType::Grayscale
     };
-    let scaled = (shape != target || !integral)
-        .then(|| bicubic_resize::bicubic_gray(shape, target, region, &row_at));
+    let scaled = resize.then(|| bicubic_resize::bicubic_gray(shape, target, region, &row_at));
     document_png::encode_scanlines(info, &mut output, |writer| {
         let mut tinted = if coverage {
             vec![0; target[0] * 4]

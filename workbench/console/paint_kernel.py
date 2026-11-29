@@ -681,42 +681,6 @@ def guided_edge_kernel():
 
 
 @lru_cache(maxsize=1)
-def edge_inspection_kernel():
-    from ctypes import c_size_t, c_ssize_t, c_uint8, c_void_p
-    import numpy as np
-
-    solve = getattr(native_paint_library(),'arachne_inspect_edge_v1',None)
-    if solve is None:
-        return None
-    output = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=3,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [c_void_p,c_ssize_t,c_void_p,c_ssize_t,c_size_t,c_size_t,c_uint8,output]
-    solve.restype = None
-    modes = {'black':0,'white':1,'overlay':2,'coverage':3}
-
-    def inspect(pixels,mask,view):
-        mask = np.asarray(mask,dtype=np.uint8)
-        if mask.strides[1]!=1:
-            mask = np.ascontiguousarray(mask)
-        height,width = mask.shape
-        if not width or not height:
-            raise ValueError('边缘检查图像为空')
-        if view=='coverage':
-            source,stride = None,0
-        else:
-            pixels = np.asarray(pixels,dtype=np.uint8)
-            if pixels.shape!=(height,width,4):
-                raise ValueError('边缘检查图像与选区尺寸不一致')
-            if pixels.strides[1:]!=(4,1) or pixels.strides[0]%4!=0:
-                pixels = np.ascontiguousarray(pixels)
-            source,stride = pixels.ctypes.data,pixels.strides[0]//4
-        result = np.empty((height,width,4),dtype=np.uint8)
-        solve(mask.ctypes.data,mask.strides[0],source,stride,width,height,modes[view],result)
-        return result
-
-    return inspect
-
-
-@lru_cache(maxsize=1)
 def edge_color_kernel():
     from ctypes import c_float, c_size_t
     import numpy as np
@@ -3629,7 +3593,7 @@ def profiled_copy_kernel():
 
 @lru_cache(maxsize=1)
 def document_png_kernels():
-    from ctypes import byref, c_bool, c_char_p, c_size_t, c_ssize_t, c_uint8, c_uint32, c_void_p, string_at
+    from ctypes import POINTER, byref, c_bool, c_char_p, c_double, c_size_t, c_ssize_t, c_uint8, c_uint32, c_void_p, string_at
     import numpy as np
     from image_color_spaces import GRAY_SPACES, PROFILED_SPACES, profile_bytes
 
@@ -3637,7 +3601,8 @@ def document_png_kernels():
     encode = getattr(library,'arachne_encode_document_png_v1',None)
     decode = getattr(library,'arachne_decode_gray_selection_png_v2',None)
     encode_clipboard = getattr(library,'arachne_encode_clipboard_png_v1',None)
-    if encode is None or decode is None or encode_clipboard is None:
+    encode_edge = getattr(library,'arachne_encode_edge_preview_v1',None)
+    if any(kernel is None for kernel in (encode,decode,encode_clipboard,encode_edge)):
         return None
     release = library.arachne_free_document_png_v1
     output = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
@@ -3647,6 +3612,11 @@ def document_png_kernels():
     encode_clipboard.argtypes = [c_void_p,c_ssize_t,c_uint32,c_uint32,c_void_p,c_ssize_t,
                                  c_bool,c_bool,c_uint8,c_char_p,c_size_t,c_void_p,c_void_p]
     encode_clipboard.restype = c_void_p
+    MaskWindow, Dimensions, Frame = c_size_t*4, c_size_t*2, c_double*4
+    encode_edge.argtypes = [c_void_p,c_ssize_t,c_size_t,c_void_p,c_ssize_t,POINTER(MaskWindow),
+                            POINTER(Dimensions),POINTER(Frame),c_uint8,c_bool,c_uint8,c_char_p,c_size_t,c_void_p]
+    encode_edge.restype = c_void_p
+    edge_modes = {'black':0,'white':1,'overlay':2,'coverage':3,'original':4}
     release.argtypes = [c_void_p,c_size_t]
     release.restype = None
     decode.argtypes = [c_char_p,c_size_t,c_uint32,crop_type,c_uint32,output]
@@ -3701,6 +3671,32 @@ def document_png_kernels():
             raise ValueError('选区内没有可复制的像素')
         return png_bytes(address,length)
 
+    def save_edge(pixels, size, dimensions, frame, selection, view, space):
+        if pixels is None:
+            if view!='coverage':
+                raise ValueError('缺少边缘检查的原图')
+            source,stride = None,0
+        else:
+            if pixels.shape!=(size,size,4) or pixels.dtype!=np.uint8:
+                raise ValueError('边缘检查图像格式无效')
+            if pixels.strides[1:]!=(4,1) or pixels.strides[0]%4:
+                pixels = np.ascontiguousarray(pixels)
+            source,stride = pixels.ctypes.data,pixels.strides[0]//4
+        if selection is None:
+            mask,mask_stride,window = None,0,MaskWindow()
+        else:
+            values,(x,y) = selection
+            height,width = values.shape
+            if values.dtype!=np.uint8 or not (0<=x<=x+width<=size and 0<=y<=y+height<=size):
+                raise ValueError('边缘检查选区范围无效')
+            if values.strides[1]!=1:
+                values = np.ascontiguousarray(values)
+            mask,mask_stride,window = values.ctypes.data,values.strides[0],MaskWindow(x,y,width,height)
+        length = c_size_t()
+        address = encode_edge(source,stride,size,mask,mask_stride,window,Dimensions(*dimensions),Frame(*frame),
+                              edge_modes[view],space in GRAY_SPACES,*tags(space),byref(length))
+        return png_bytes(address,length)
+
     def load(file,size,crop=None,*,resize=None):
         left,top,width,height = crop or (0,0,size,size)
         if not (0<=left<left+width<=size and 0<=top<top+height<=size):
@@ -3715,7 +3711,7 @@ def document_png_kernels():
             raise ValueError('选区覆盖图格式无效')
         return pixels
 
-    return save,load,save_clipboard
+    return save,load,save_clipboard,save_edge
 
 
 @lru_cache(maxsize=1)
@@ -4754,7 +4750,7 @@ def require_native_paint():
         glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_transform_kernel, stroke_block_kernel,
         inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, raster_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
-        selection_morphology_kernel, guided_edge_kernel, edge_color_kernel, edge_inspection_kernel,
+        selection_morphology_kernel, guided_edge_kernel, edge_color_kernel,
         gaussian_box_kernel, gaussian_blur_kernel, spatial_composite_kernel, composite_tile_kernel, composite_tone_tile_kernel,
         blend_rgb_kernel, point_adjustment_kernel, curve_lut_kernel,
         transfer_rgb_kernel, adjustment_layer_kernel, material_atlas_kernel, material_mesh_kernel, material_stack_kernel, material_layer_mix_kernel, material_group_workspace_kernel,

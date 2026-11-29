@@ -207,3 +207,23 @@ def blur_gaussian(pixels, half, edge):
                 core = totals[width:width + length] - totals[:length]
                 outer = samples[:length] + samples[width + 1:width + 1 + length]
                 strip[:] = (core + edge * outer) / (width + 2 * edge)
+
+
+def edge_inspection_pixels(pixels,mask,view):
+    if view == 'coverage':
+        result = np.empty((*mask.shape,4), dtype=np.uint8)
+        result[:,:,:3] = (209,42,49)
+        result[:,:,3] = np.rint(mask*.58)
+        return result
+    from PIL import ImageChops
+    rgba = Image.fromarray(pixels)
+    coverage = Image.fromarray(mask)
+    if view == 'overlay':
+        red = Image.new('RGBA',rgba.size,(209,42,49,255))
+        red.putalpha(ImageChops.invert(coverage).point(lambda n: n*.58))
+        rgba.alpha_composite(red)
+        return np.asarray(rgba)
+    rgba.putalpha(ImageChops.multiply(rgba.getchannel('A'),coverage))
+    background = Image.new('RGBA',rgba.size,'black' if view=='black' else 'white')
+    background.alpha_composite(rgba)
+    return np.asarray(background)
