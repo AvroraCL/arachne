@@ -396,6 +396,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 from image_documents import clean_edge_colors, composite_document, refine_local_edge
 from paint_kernel import edge_color_kernel, edge_stencil_kernel, guided_edge_kernel
+from tests import selection_reference as reference
 
 if guided_edge_kernel() is None or edge_color_kernel() is None or edge_stencil_kernel() is None:
     print('unbuilt')
@@ -430,25 +431,26 @@ for options in ({},{'foreground':[.62,.5],'background':[.4,.5]},
                 {'foreground':[240.5/size,256.5/size],'amount':-24},{'amount':0}):
     edge={**settings,**options}
     reversed_guide=guide[::-1].copy()[::-1]
-    with patch('image_documents.guided_edge_kernel',return_value=None), \
-         patch('image_documents.edge_stencil_kernel',return_value=None):
-        expected=refine_local_edge(source.copy(),edge,guide)
+    expected=reference.refine_local_edge(source.copy(),edge,guide)
     actual=refine_local_edge(source.copy(),edge,reversed_guide)
     np.testing.assert_array_equal(actual,expected)
     np.testing.assert_array_equal(actual[alpha==0],source[alpha==0])
     assert np.count_nonzero(actual!=source)>100
-for enabled in (True,False):
-    if enabled:
-        get=guided_edge_kernel()
-    else:
-        get=None
-    with patch('image_documents.guided_edge_kernel',return_value=get):
-        try:
-            refine_local_edge(source.copy(),settings,np.zeros_like(guide))
-        except ValueError as error:
-            assert '取样前景和背景' in str(error)
-        else:
-            raise AssertionError('transparent image cannot provide edge reference samples')
+calls=[]
+def read(left,top,width,height):
+    calls.append((left,top,width,height))
+    return guide[top:top+height,left:left+width]
+edge=dict(points=[[.48,.25],[.51,.5],[.49,.72]],radius=35,amount=19,
+          foreground=[1,.5],background=[.4,.5])
+expected=reference.refine_local_edge(source.copy(),edge,guide)
+actual=refine_local_edge(source[::-1].copy()[::-1],edge,read)
+np.testing.assert_array_equal(actual,expected)
+assert calls==[(183,66,141,365),(511,256,1,1),(204,256,1,1)],calls
+for refine in (refine_local_edge,reference.refine_local_edge):
+    previous=source.copy()
+    with np.testing.assert_raises_regex(ValueError,'取样前景和背景'):
+        refine(previous,settings,np.zeros_like(guide))
+    np.testing.assert_array_equal(previous,source)
 
 points=rng.random((4096,4),dtype=np.float32)
 points[:,:3]*=points[:,3:]
@@ -2484,6 +2486,7 @@ from unittest.mock import patch
 import numpy as np
 from image_documents import grow_selection, composite_document
 from paint_kernel import selection_morphology_kernel
+from tests import selection_reference as reference
 
 if selection_morphology_kernel() is None:
     print('unbuilt')
@@ -2501,8 +2504,7 @@ fixtures=[wide,wide[::-1],wide[:,::-2],center,np.zeros_like(wide),
 for mask in fixtures:
     for radius in [0,1,2,7,12,24,81,256,900]:
         for expand in [True,False]:
-            with patch('image_documents.selection_morphology_kernel',return_value=None):
-                expected=grow_selection(mask,radius,expand)
+            expected=reference.grow_selection(mask,radius,expand)
             actual=grow_selection(mask,radius,expand)
             np.testing.assert_array_equal(actual,expected)
 single=np.zeros((5,5),np.uint8)
@@ -2519,7 +2521,8 @@ layers=[dict(id='ink',kind='pixel',opacity=.8,blend='normal',visible=True,maskEn
              styles=dict(outline=dict(enabled=True,color='#f4d58d',width=25.5,
                                       position='center',opacity=72)))]
 document=dict(colorSpace='srgb',layers=layers)
-with patch('image_documents.selection_morphology_kernel',return_value=None):
+with patch('image_documents.style_mask_planes_kernel',return_value=None), \
+     patch('image_documents.grow_selection',side_effect=reference.grow_selection):
     expected=composite_document(document,{},512)
 np.testing.assert_array_equal(composite_document(document,{},512),expected)
 print('native')
@@ -2530,10 +2533,10 @@ print('native')
 
 test('native Gaussian passes preserve float pixels for strided masks and premultiplied color',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
 import numpy as np
 from image_filters import blur_gaussian, gaussian_box
 from paint_kernel import gaussian_blur_kernel
+from tests import selection_reference as reference
 
 if gaussian_blur_kernel() is None:
     print('unbuilt')
@@ -2547,9 +2550,9 @@ for shape in [(1,19,1),(29,1,4),(3,2,1),(79,123,1),(71,257,4)]:
         pixels[:,:,:3]*=pixels[:,:,3:]
     for radius in [0,.125,5.5,32.5,108]:
         box=gaussian_box(radius)
+        assert box==reference.gaussian_box(radius)
         expected=pixels.copy()
-        with patch('image_filters.gaussian_blur_kernel',return_value=None):
-            blur_gaussian(expected,*box)
+        reference.blur_gaussian(expected,*box)
         actual=pixels.copy()
         blur_gaussian(actual,*box)
         np.testing.assert_array_equal(actual,expected)

@@ -154,7 +154,7 @@ fn pie(pixels: &mut [u8], shape: [usize; 2], bounds: [f64; 4], start: f64, end: 
     });
 }
 
-fn stencil(swept: &mut [u8], points: &[Point], shape: [usize; 2], radius: f64) {
+pub(crate) fn stencil(swept: &mut [u8], points: &[Point], shape: [usize; 2], radius: f64) {
     let width = (radius * 1.6).round_ties_even();
     for pair in points.windows(2) {
         line(swept, shape, pair[0], pair[1], width);
@@ -241,18 +241,13 @@ pub unsafe extern "C" fn arachne_edge_stencil_v1(
     stencil(output, points, [width, height], radius as f64);
 }
 
-pub(crate) fn refine(pixels: &mut [u8], size: usize, points: &[Point], radius: usize, amount: i32) {
-    let radius = radius as f64;
-    let margin = radius + f64::from(amount.abs().max(4)) + 8.0;
-    let points: Vec<_> = points
-        .iter()
-        .map(|point| point.map(|p| p * size as f64))
-        .collect();
+pub(crate) fn window(points: &[Point], size: usize, radius: usize, amount: i32) -> [usize; 4] {
+    let margin = radius as f64 + f64::from(amount.abs().max(4)) + 8.0;
     let [left, top] = [0, 1].map(|axis| {
         (points
             .iter()
             .map(|point| point[axis])
-            .fold(f64::INFINITY, f64::min)
+            .fold(f64::INFINITY, f64::min) * size as f64
             - margin)
             .floor()
             .max(0.0) as usize
@@ -261,19 +256,26 @@ pub(crate) fn refine(pixels: &mut [u8], size: usize, points: &[Point], radius: u
         (points
             .iter()
             .map(|point| point[axis])
-            .fold(f64::NEG_INFINITY, f64::max)
+            .fold(f64::NEG_INFINITY, f64::max) * size as f64
             + margin)
             .ceil()
             .min(size as f64) as usize
     });
-    let points: Vec<_> = points
-        .into_iter()
-        .map(|[x, y]| [x - left as f64, y - top as f64])
-        .collect();
+    [left, top, right, bottom]
+}
+
+pub(crate) fn local_points(points: &[Point], size: usize, [left, top, ..]: [usize; 4]) -> Vec<Point> {
+    points.iter().map(|&[x, y]| [x * size as f64 - left as f64, y * size as f64 - top as f64]).collect()
+}
+
+pub(crate) fn refine(pixels: &mut [u8], size: usize, points: &[Point], radius: usize, amount: i32) {
+    let window = window(points, size, radius, amount);
+    let [left, top, right, bottom] = window;
+    let points = local_points(points, size, window);
     let shape = [right - left, bottom - top];
     let [width, height] = shape;
     let mut weights = vec![0; width * height];
-    stencil(&mut weights, &points, shape, radius);
+    stencil(&mut weights, &points, shape, radius as f64);
     let mut target = vec![0; width * height];
     let row_at = |y| {
         let start = (top + y) * size + left;

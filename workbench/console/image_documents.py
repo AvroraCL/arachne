@@ -13,13 +13,13 @@ import struct
 from collections import OrderedDict
 from itertools import groupby
 import numpy as np
-from PIL import Image, ImageDraw, PngImagePlugin, ImageFilter
+from PIL import Image, PngImagePlugin, ImageFilter
 from paint_surface import Surface, iter_strokes
 from image_adjustments import adjustment_operation, blend_rgb, layer_adjustment_operation, neutral_adjustment
 from paint_kernel import (affine_sampling_kernel, bicubic_resize_kernel,
                           byte_mask_blur_kernel, composite_tile_kernel, composite_tone_tile_kernel,
                           document_encoding_kernel, document_raster_kernel, edge_color_kernel, edge_inspection_kernel,
-                          document_png_kernels, edge_stencil_kernel, guided_edge_kernel, image_gradient_kernel, image_warp_tiles_kernel,
+                          document_png_kernels, guided_edge_kernel, image_gradient_kernel, image_warp_tiles_kernel,
                           feathered_mask_kernels, rgba_decoding_kernel, warp_setup_kernel,
                           raster_selection_kernel, selection_morphology_kernel,
                           document_mask_kernel, shape_kernels, spatial_composite_kernel,
@@ -1283,27 +1283,10 @@ def selection_pixels(surface, shape):
 
 
 def grow_selection(pixels, radius, expand):
-    if (morph := selection_morphology_kernel()) is not None:
-        return morph(pixels,radius,expand)
-    combine = np.maximum if expand else np.minimum
-    for axis in (0,1):
-        lines = np.moveaxis(pixels,axis,0)
-        padded = np.pad(lines,((radius,radius),(0,0)),mode='edge')
-        length = 2*radius+1
-        base,span = padded,1
-        while span*2 <= length:
-            base = combine(base[:-span],base[span:])
-            span *= 2
-        count = len(lines)
-        pixels = np.moveaxis(combine(base[:count],base[length-span:length-span+count]),0,axis)
-    return pixels
-
-
-def feather_selection_pixels(pixels,radius):
-    native = byte_mask_blur_kernel()
-    if native is not None:
-        return native(pixels,radius)
-    return np.asarray(Image.fromarray(pixels).filter(ImageFilter.GaussianBlur(radius)))
+    morph = selection_morphology_kernel()
+    if morph is None:
+        raise RuntimeError('选区扩展和收缩需要新版 Rust 内核，请重新构建工作台')
+    return morph(pixels,radius,expand)
 
 
 def edge_pixels(document,assets,size):
@@ -1320,87 +1303,11 @@ def edge_pixels(document,assets,size):
 
 
 def refine_local_edge(pixels, edge, rgba):
-    size = len(pixels)
-    points = np.asarray(edge['points'])*size
-    radius,amount = edge['radius'],edge['amount']
-    margin = radius+max(abs(amount),4)+8
-    x0,y0 = np.maximum(0,np.floor(points.min(axis=0)-margin)).astype(int)
-    x1,y1 = np.minimum(size,np.ceil(points.max(axis=0)+margin)).astype(int)
-    crop = pixels[y0:y1,x0:x1]
-    local = points-np.array([x0,y0])
-    if (sweep := edge_stencil_kernel()) is not None:
-        stencil = sweep(local,crop.shape,radius)
-    else:
-        stencil = Image.new('L',(x1-x0,y1-y0))
-        draw = ImageDraw.Draw(stencil)
-        if len(local)>1:
-            draw.line(list(map(tuple,local)),fill=255,width=max(1,round(radius*1.6)),joint='curve')
-        for x,y in local:
-            r = radius*.8
-            draw.ellipse((x-r,y-r,x+r,y+r),fill=255)
-        stencil = feather_selection_pixels(np.asarray(stencil),radius*.12)
+    refine = guided_edge_kernel()
+    if refine is None:
+        raise RuntimeError('颜色引导修边需要新版 Rust 内核，请重新构建工作台')
     read = rgba if callable(rgba) else lambda x,y,w,h: rgba[y:y+h,x:x+w]
-    tile = read(x0,y0,x1-x0,y1-y0)
-    def swatch(key):
-        if key not in edge:
-            return (0,0,0,0)
-        x,y = np.minimum(size-1,(np.asarray(edge[key])*size).astype(int))
-        return read(x,y,1,1)[0,0]
-
-    keys = ('foreground','background')
-    anchors = [swatch(key) for key in keys]
-    reach = max(2,abs(amount))
-    interior = max(1,reach//3)
-    blur = gaussian_box(max(3,reach*.65))
-    if (refine := guided_edge_kernel()) is not None:
-        masks = [stencil,grow_selection(crop,interior,False),grow_selection(crop,interior,True),
-                 grow_selection(crop,reach,True),grow_selection(crop,reach,False)]
-        anchored = sum(1<<i for i,key in enumerate(keys) if key in edge)
-        if not refine(tile,crop,masks,anchors,anchored,blur):
-            raise ValueError('请在原图取样前景和背景，再拖动需要细化的边缘')
-        return pixels
-
-    weight = stencil.astype(np.float32)/255
-    image = tile[:,:,:3].astype(np.float32)/255
-    alpha = tile[:,:,3]
-    original = crop.astype(np.float32)/255
-    def reference(anchor,eligible):
-        if anchor[3]:
-            return anchor[:3].astype(np.float32)/255
-        samples = image[(weight>.05)&(alpha>0)&eligible][::4]
-        return np.median(samples,axis=0) if len(samples) else None
-    foreground = reference(anchors[0],original>.90)
-    background = reference(anchors[1],original<.10)
-    if foreground is None or background is None:
-        raise ValueError('请在原图取样前景和背景，再拖动需要细化的边缘')
-    eroded = grow_selection(crop,interior,False)
-    dilated = grow_selection(crop,interior,True)
-
-    def local_reference(known, sample, anchored):
-        weights = known.astype(np.float32)
-        values = np.empty((*weights.shape,4),dtype=np.float32)
-        values[:,:,:3] = image*weights[:,:,None]
-        values[:,:,3] = weights
-        blur_gaussian(values,*blur)
-        prior = .045 if anchored else .015
-        return (values[:,:,:3]+sample*prior)/(values[:,:,3:]+prior),values[:,:,3]
-
-    fg,fg_support = local_reference((eroded>240)&(alpha>0),foreground,'foreground' in edge)
-    bg,bg_support = local_reference((dilated<15)&(alpha>0),background,'background' in edge)
-    axis = fg-bg
-    norm = np.sum(axis*axis,axis=2)
-    difference = image-bg
-    blend = np.clip(np.sum(difference*axis,axis=2)/np.maximum(norm,1e-6),0,1)
-    residual = np.linalg.norm(difference-blend[:,:,None]*axis,axis=2)
-    band = grow_selection(crop,reach,True).astype(np.float32)-grow_selection(crop,reach,False)
-    supported = np.clip(np.minimum(fg_support,bg_support)*18,0,1)
-    contrast = np.clip((np.sqrt(norm)-.05)/.15,0,1)
-    confidence = np.clip(1-residual/(.07+np.sqrt(norm)*.2),0,1)*supported*contrast
-    # Estimate coverage from the original mixtures only within the swept
-    # edge band. Model disagreement leaves the original alpha alone.
-    weight *= (band/255)*confidence*(alpha>0)
-    target = blend*255
-    crop[:] = np.rint(crop+(target.astype(np.float32)-crop)*weight).astype(np.uint8)
+    refine(pixels,edge,read)
     return pixels
 
 

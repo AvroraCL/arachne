@@ -1,19 +1,10 @@
 """Spatial filters for linear premultiplied drawing-document pixels."""
-import math
-
 import numpy as np
-from paint_kernel import alpha_bounds_kernel, gaussian_blur_kernel
+from paint_kernel import alpha_bounds_kernel, gaussian_blur_kernel, gaussian_box_kernel
 
 
 def gaussian_box(radius):
-    # Three extended box passes approximate a Gaussian. Fractional outer taps
-    # match the requested variance and keep small radii smooth in live previews.
-    variance = radius * radius / 3
-    half = int((math.sqrt(1 + 12 * variance) - 1) / 2)
-    width = 2 * half + 1
-    inner_variance = half * (half + 1) / 3
-    edge = width * (variance - inner_variance) / (2 * ((half + 1) ** 2 - variance))
-    return half, min(1, max(0, edge))
+    return gaussian_box_kernel()(radius)
 
 
 def alpha_bounds(alpha, padding):
@@ -36,24 +27,14 @@ def alpha_bounds(alpha, padding):
 
 
 def blur_gaussian(pixels, half, edge):
-    if (pixels.size and pixels.dtype==np.float32 and pixels.flags.carray and
-            (native := gaussian_blur_kernel()) is not None):
-        native(pixels,half,edge)
+    if not pixels.size:
         return
-    padding = half + 1
-    width = 2 * half + 1
-    for _ in range(3):
-        for axis in (0, 1):
-            lines = np.moveaxis(pixels, axis, 0)
-            length = len(lines)
-            if length < 2:
-                continue
-            # Process independent scan lines in strips to keep scratch memory
-            # small. Clamping at the canvas edge preserves solid backgrounds.
-            for start in range(0, lines.shape[1], 32):
-                strip = lines[:, start:start + 32]
-                samples = np.pad(strip, ((padding, padding), (0, 0), (0, 0)), mode='edge')
-                totals = np.cumsum(samples, axis=0, dtype=np.float64)
-                core = totals[width:width + length] - totals[:length]
-                outer = samples[:length] + samples[width + 1:width + 1 + length]
-                strip[:] = (core + edge * outer) / (width + 2 * edge)
+    blur = gaussian_blur_kernel()
+    if blur is None:
+        raise RuntimeError('高斯滤镜需要新版 Rust 内核，请重新构建工作台')
+    if pixels.dtype!=np.float32 or pixels.ndim!=3 or not pixels.flags.writeable:
+        raise ValueError('高斯滤镜输入像素格式无效')
+    contiguous = np.require(pixels,requirements=('C','A'))
+    blur(contiguous,half,edge)
+    if contiguous is not pixels:
+        pixels[...] = contiguous

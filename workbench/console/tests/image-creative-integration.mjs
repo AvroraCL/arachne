@@ -169,9 +169,16 @@ tip.filter(ImageFilter.GaussianBlur(3)).save(sys.argv[2])`,markFile,path.join(da
   const refined=await refine;assert.equal(refined.status(),200,refined.ok()?'':await refined.text());
   const mask=layer(logo).maskStrokes;
   await editor.getByRole('button',{name:'应用到蒙版',exact:true}).click();await saved('写回图层蒙版');
-  assert.notDeepEqual(layer(logo).maskStrokes,mask);
-
+  const guidedMask=layer(logo).maskStrokes;
+  assert.notDeepEqual(guidedMask,mask);
+  const key=process.platform==='darwin'?'Meta':'Control';
   const originalEdge=await exportPng('guided-edge');
+  await canvas.focus();await page.keyboard.press(key+'+z');await saved('撤销颜色引导蒙版');
+  assert.deepEqual(layer(logo).maskStrokes,mask);
+  await canvas.focus();await page.keyboard.press(key+'+Shift+z');await saved('重做颜色引导蒙版');
+  assert.deepEqual(layer(logo).maskStrokes,guidedMask);
+  assert.deepEqual(await fs.readFile(await exportPng('guided-edge-redone')),await fs.readFile(originalEdge));
+
   await row(logo).locator('.document-layer-mask').click();
   await properties.locator('summary').filter({hasText:/^边缘去杂色$/}).click();
   const strength=properties.locator('input[aria-label="去杂色强度"]').locator('..');
@@ -185,12 +192,12 @@ from PIL import Image
 a,b=[np.asarray(Image.open(p).convert('RGBA')) for p in sys.argv[1:]]
 np.testing.assert_array_equal(a[:,:,3],b[:,:,3])
 assert np.count_nonzero(a[:,:,:3]!=b[:,:,:3])>20`,originalEdge,cleanedEdge);
-  const key=process.platform==='darwin'?'Meta':'Control';
   await canvas.focus();await page.keyboard.press(key+'+z');await saved('撤销边缘去杂色');
   assert.ok(!layer(logo).edgeDecontaminate);
   await canvas.focus();await page.keyboard.press(key+'+Shift+z');await saved('重做边缘去杂色');
   assert.equal(layer(logo).edgeDecontaminate.amount,.8);
   await page.reload();await canvas.waitFor();await wait4K();
+  assert.deepEqual(layer(logo).maskStrokes,guidedMask);
   assert.deepEqual(await fs.readFile(await exportPng('cleaned-edge-reopened')),await fs.readFile(cleanedEdge));
 
   await commands(op('groupLayers',{layerId:'marks',layerIds:[logo],patch:{name:'标志组'}}),

@@ -79,6 +79,22 @@ impl BoxPass {
     }
 }
 
+pub(crate) fn gaussian_box(radius: f64) -> (usize, f64) {
+    let variance = radius * radius / 3.0;
+    let half = (((1.0 + 12.0 * variance).sqrt() - 1.0) / 2.0).floor();
+    let inner_variance = half * (half + 1.0) / 3.0;
+    let edge = (2.0 * half + 1.0) * (variance - inner_variance)
+        / (2.0 * ((half + 1.0) * (half + 1.0) - variance));
+    (half as usize, edge.clamp(0.0, 1.0))
+}
+
+#[no_mangle]
+pub extern "C" fn arachne_gaussian_box_v1(radius: f64, edge: &mut f64) -> usize {
+    let (half, weight) = gaussian_box(radius);
+    *edge = weight;
+    half
+}
+
 pub(crate) fn blur(pixels: &mut [f32], height: usize, width: usize, channels: usize, half: usize, edge: f64) {
     let padding = half + 1;
     let box_width = 2 * half + 1;

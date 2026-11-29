@@ -1,7 +1,7 @@
 //! Selection inspection, color-guided refinement and edge decontamination.
 
 use crate::color_pixels::{shift_div_255, straight_rgba8_over};
-use crate::filters::blur;
+use crate::{filters::{blur, gaussian_box}, local_edge, morphology};
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -184,28 +184,56 @@ fn refined_coverage(
     (old + (blend * 255.0 - old) * weight).round_ties_even() as u8
 }
 
+/// Plan the crop and swatch reads before asking the document compositor for pixels.
+/// # Safety
+/// Points has count normalized xy pairs, count and size are positive, and
+/// radius and amount are in the supported brush range. Swatches contains two
+/// normalized positions (zero for absent swatches). Output slots are writable.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_guided_edge_window_v1(
+    points: *const [f64; 2], count: usize, size: usize, radius: usize, amount: i32,
+    swatches: &[[f64; 2]; 2], window: &mut [usize; 4], samples: &mut [[usize; 2]; 2],
+) {
+    let points = unsafe { from_raw_parts(points, count) };
+    *window = local_edge::window(points, size, radius, amount);
+    *samples = swatches.map(|point| point.map(|axis| ((axis * size as f64) as usize).min(size - 1)));
+}
+
 /// Refine just the swept coverage and leave the original RGBA unchanged.
 /// # Safety
 /// RGBA and coverage have valid rows for width pixels, at their respective
-/// signed strides in pixels. The five mask buffers each contain width *
-/// height bytes in row-major order. Coverage is writable and does not
-/// alias any input. The anchors pointer contains two RGBA swatches.
+/// signed strides in pixels. Coverage is writable and disjoint from inputs.
+/// Window was computed for the given canvas size, normalized brush points,
+/// radius and amount. Points contains count readable pairs, and anchors
+/// contains two RGBA swatches (zero alpha for an unavailable sample).
 #[no_mangle]
-pub unsafe extern "C" fn arachne_guided_edge_v1(
+pub unsafe extern "C" fn arachne_guided_edge_v2(
     rgba: *const [u8; 4], rgba_stride: isize, coverage: *mut u8, coverage_stride: isize,
-    width: usize, height: usize, masks: *const [*const u8; 5], anchors: *const [[u8; 4]; 2],
-    anchored: u8, half: usize, edge: f64,
+    window: &[usize; 4], size: usize, points: *const [f64; 2], point_count: usize, radius: usize,
+    amount: i32, anchors: &[[u8; 4]; 2], anchored: u8,
 ) -> bool {
+    let [left, top, right, bottom] = *window;
+    let (width, height) = (right - left, bottom - top);
+    let shape = [width, height];
     let rgba_row = |y| unsafe { from_raw_parts(rgba.offset(y as isize * rgba_stride), width) };
     let coverage_row = |y| unsafe { from_raw_parts(coverage.offset(y as isize * coverage_stride), width) };
     let count = width * height;
-    let [stencil, eroded, dilated, outer, inner] =
-        unsafe { (*masks).map(|plane| from_raw_parts(plane, count)) };
+    let points = unsafe { from_raw_parts(points, point_count) };
+    let points = local_edge::local_points(points, size, *window);
+    let mut stencil = vec![0; count];
+    local_edge::stencil(&mut stencil, &points, shape, radius as f64);
     let table = std::array::from_fn(|value| normalized(value as u8));
-    let Some(guides) = guides(&rgba_row, &coverage_row, stencil, [width, height], unsafe { *anchors }, anchored, &table)
+    let Some(guides) = guides(&rgba_row, &coverage_row, &stencil, shape, *anchors, anchored, &table)
     else {
         return false;
     };
+
+    let reach = (amount.unsigned_abs() as usize).max(2);
+    let interior = (reach / 3).max(1);
+    let mut inside = vec![0; count];
+    let mut outside = vec![0; count];
+    morphology::morph::<false>(coverage_row, &mut inside, shape, interior);
+    morphology::morph::<true>(coverage_row, &mut outside, shape, interior);
 
     // Both reference colors and their support weights use the same Gaussian
     // passes. Store them interleaved and read those values once during output.
@@ -216,21 +244,26 @@ pub unsafe extern "C" fn arachne_guided_edge_v1(
             let i = y * width + x;
             if a != 0 {
                 let rgb = [table[r as usize], table[g as usize], table[b as usize], 1.0];
-                if eroded[i] > 240 {
+                if inside[i] > 240 {
                     local[i][..4].copy_from_slice(&rgb);
                 }
-                if dilated[i] < 15 {
+                if outside[i] < 15 {
                     local[i][4..].copy_from_slice(&rgb);
                 }
             }
         }
     }
+    inside.fill(0);
+    outside.fill(0);
+    morphology::morph::<false>(coverage_row, &mut inside, shape, reach);
+    morphology::morph::<true>(coverage_row, &mut outside, shape, reach);
+    let (half, edge) = gaussian_box((reach as f64 * 0.65).max(3.0));
     blur(local.as_flattened_mut(), height, width, 8, half, edge);
     for y in 0..height {
         let dest = unsafe { from_raw_parts_mut(coverage.offset(y as isize * coverage_stride), width) };
         for (x, (&pixel, value)) in rgba_row(y).iter().zip(dest).enumerate() {
             let i = y * width + x;
-            *value = refined_coverage(*value, pixel, stencil[i], outer[i], inner[i], &local[i], &guides, &table);
+            *value = refined_coverage(*value, pixel, stencil[i], outside[i], inside[i], &local[i], &guides, &table);
         }
     }
     true
