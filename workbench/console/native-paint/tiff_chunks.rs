@@ -1,6 +1,7 @@
 //! Expose chunks from additional codecs to the TIFF decoder as uncompressed strips
 //! or tiles. The TIFF decoder still handles layout and horizontal prediction.
 
+use crate::tiff_legacy_gray::{read_next, read_thunder};
 use image_webp::WebPDecoder;
 use lzma_rust2::XzReader;
 use rusty_tiff::{
@@ -17,6 +18,8 @@ use std::{
 
 #[derive(Clone, Copy)]
 pub(crate) enum Codec {
+    Next,
+    ThunderScan,
     Lzma,
     Zstd,
     Webp,
@@ -25,6 +28,8 @@ pub(crate) enum Codec {
 impl Codec {
     pub(crate) fn for_tag(tag: u16) -> Option<Self> {
         match tag {
+            32766 => Some(Self::Next),
+            32809 => Some(Self::ThunderScan),
             34925 => Some(Self::Lzma),
             50000 => Some(Self::Zstd),
             50001 => Some(Self::Webp),
@@ -53,6 +58,21 @@ pub(crate) fn uncompressed_source<R: Read + Seek>(
     limits: &Limits,
     codec: Codec,
 ) -> TiffResult<impl Read + Seek> {
+    if let Some(bits) = match codec {
+        Codec::Next => Some(2),
+        Codec::ThunderScan => Some(4),
+        _ => None,
+    } {
+        if info.bits_per_sample != bits
+            || info.sample_kind != SampleKind::Uint
+            || info.samples_per_pixel != 1
+            || info.predictor != predictor::NONE
+        {
+            return Err(TiffError::Unsupported(
+                "legacy grayscale TIFF sample layout".into(),
+            ));
+        }
+    }
     if matches!(codec, Codec::Webp)
         && (info.planar
             || info.bits_per_sample != 8
@@ -228,6 +248,8 @@ impl<R: Read + Seek> UncompressedView<R> {
         let mut source = ReadFn(read);
         self.decoded.resize(chunk.decoded as usize, 0);
         match self.codec {
+            Codec::Next => read_next(&mut source, &mut self.decoded, self.width as usize)?,
+            Codec::ThunderScan => read_thunder(&mut source, &mut self.decoded, self.width as usize)?,
             Codec::Lzma => {
                 let mut input = XzReader::new_mem_limit(source, false, (self.limit / 1024) as u32);
                 read_chunk(&mut input, &mut self.decoded)?;

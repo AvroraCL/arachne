@@ -390,8 +390,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-LibTIFF YCbCr color-conversion reference
+LibTIFF YCbCr conversion and legacy grayscale codec references
 https://gitlab.com/libtiff/libtiff/-/blob/v4.7.2/libtiff/tif_color.c
+https://gitlab.com/libtiff/libtiff/-/blob/v4.7.2/libtiff/tif_next.c
+https://gitlab.com/libtiff/libtiff/-/blob/v4.7.2/libtiff/tif_thunder.c
 
 Copyright (c) 1988-1997 Sam Leffler
 Copyright (c) 1991-1997 Silicon Graphics, Inc.

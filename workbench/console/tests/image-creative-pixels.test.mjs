@@ -2085,6 +2085,80 @@ def write_tiff(path, tags, blocks, tiled=False, big_endian=False, codec=34925):
 
 `;
 
+test('native TIFF opens and places NeXT and ThunderScan grayscale artwork',
+  {skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',nativePhoto+nativeTiffFixture+`
+icc=profile_bytes('gray-g22')
+next_rows=[
+    bytes([0,0x1b,0xe4,0x80]),               # Literal row.
+    bytes([0x40,0,1,0,1,0x6c]),              # Literal span, with white around it.
+    bytes([3,0x83,0x43]),                    # Runs of three values.
+]
+next_pixels=[
+    [0,1,2,3,3,2,1,0,2],
+    [3,3,3,3,1,2,3,0,3],
+    [0,0,0,2,2,2,1,1,1],
+]
+thunder_rows=[
+    bytes([0xc5,2,0x5b,0x97,0xcf,3]),       # Literal, repeat, 2- and 3-bit deltas.
+    bytes([11]),                            # Each row starts with the previous value reset.
+    bytes([0xc0,0x7a,0xaa,0xcf,6]),          # Negative deltas, skip codes and wrapping.
+]
+thunder_pixels=[
+    [5,5,5,6,5,7,6,15,15,15,15],
+    [0]*11,
+    [0,15,12,14,15,15,15,15,15,15,15],
+]
+with tempfile.TemporaryDirectory() as folder:
+    source=Path(folder)/'旧灰度 素材.tiff'
+    dest=source.with_suffix('.png')
+    args=dict(name=source.name,source=source,destination=dest,workingSpace='gray-g22')
+    reverse=bytes(int(f'{v:08b}'[::-1],2) for v in range(256))
+    for codec,bits,rows,pixels in [(32766,2,next_rows,next_pixels),(32809,4,thunder_rows,thunder_pixels)]:
+        width=len(pixels[0])
+        for little in (True,False):
+            tags={256:width,257:3,258:bits,262:int(little),266:1 if little else 2,274:6,
+                  278:2,34675:icc}
+            blocks=[rows[0]+rows[1],rows[2]]
+            if not little:
+                blocks=[block.translate(reverse) for block in blocks]
+            write_tiff(source,tags,blocks,big_endian=not little,codec=codec)
+            scale=255//((1<<bits)-1)
+            raw=Image.frombytes('L',(width,3),bytes((v if little else (1<<bits)-1-v)*scale for row in pixels for v in row))
+            expected=raw.transpose(Image.Transpose.ROTATE_270)
+            native_photo(args)
+            with Image.open(dest) as im:
+                assert im.mode=='L' and im.size==(3,width) and im.info['icc_profile']==icc
+                assert im.tobytes()==expected.tobytes()
+            info=dest.with_suffix('.info.json')
+            native_photo(dict(args,openWorkingSpace='auto',documentInfo=info))
+            assert json.loads(info.read_text('utf8'))['colorSpace']=='gray-g22'
+            with Image.open(dest) as im:
+                assert im.size==(3,width) and im.info['icc_profile']==icc
+                assert im.convert('L').tobytes()==expected.tobytes()
+
+        # Truncation must fail before writing any PNG.
+        tags={256:width,257:3,258:bits,262:1,278:2}
+        out_of_bounds=bytes([0x40,0,3,0,1,0x80]) if codec==32766 else bytes([width+1])
+        for bad in (rows[2][:-1],out_of_bounds):
+            write_tiff(source,tags,[rows[0]+rows[1],bad],codec=codec)
+            try: native_photo(args)
+            except ValueError as error: assert '无法读取贴图' in str(error)
+            else: raise AssertionError('TIFF with an invalid final scanline was accepted')
+            assert not dest.exists()
+
+    # NeXT also uses tiles, including a partial tile at the right and bottom.
+    tile_rows=[bytes([(value<<6)|16])*16 for value in range(4)]
+    write_tiff(source,{256:19,257:21,258:2,262:1,322:16,323:16},
+               tile_rows,tiled=True,codec=32766)
+    native_photo(args)
+    with Image.open(dest) as im:
+        assert im.mode=='L' and im.size==(19,21)
+        assert im.getpixel((0,0))==0 and im.getpixel((18,0))==85
+        assert im.getpixel((0,20))==170 and im.getpixel((18,20))==255
+`,photoTool],{cwd:new URL('..',import.meta.url)});
+});
+
 test('native LZMA TIFF preserves predicted 16-bit strips, oriented planar RGBA tiles and their ICC profile',
   {skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
   execFileSync(pythonExecutable(),['-B','-c',nativePhoto+nativeTiffFixture+`
