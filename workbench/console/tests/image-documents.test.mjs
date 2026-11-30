@@ -10,6 +10,8 @@ import {mapImageMaskPoint,mapImageMaskPoints} from '../public/image-warp.mjs';
 import {alignImageBounds,layoutBounds,unionImageBounds} from '../public/image-layout.mjs';
 import {snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
 import {documentClip,initialFrame,previewDimensions,resizedDocument,thumbnailDimensions,validDimensions,validFrame} from '../public/image-document-size.mjs';
+import {planImageCombine} from '../public/image-layer-combine.mjs';
+import {imageLayersBeforeAdjustment,imageLayersThrough} from '../public/image-layer-tree.mjs';
 
 test('layout distributes overlapping bounds stably and snaps within the exclusive guide distance',()=>{
  const layers=[
@@ -419,6 +421,26 @@ test('single edits keep new folders out of a clipping run and repair clips after
  assert.deepEqual(layers.slice(1,4).map(l=>[l.id,l.clipped]),[['floating',undefined],['clip',undefined],['glaze',undefined]]);
  assert.deepEqual(layers.find(l=>l.id==='base').maskStrokes,mask);
  validateImageDocuments(paint,checks);
+});
+
+test('layer bake and sampling retain pass-through backdrops and the outermost rasterize lock',()=>{
+ const layer=(id,change={})=>({id,name:id,kind:'pixel',visible:true,opacity:1,blend:'normal',...change});
+ const group=(id,change={})=>layer(id,{kind:'group',blend:'passThrough',...change});
+ const layers=[layer('background'),group('outer',{name:'锁定外组'}),layer('paper',{parentId:'outer'}),
+   group('effects',{parentId:'outer'}),layer('levels',{kind:'adjustment',parentId:'effects'}),layer('line',{parentId:'outer'})];
+ assert.throws(()=>planImageCombine(layers,'mergeSelected',['effects','line']),/依赖下方的颜色/);
+ const ids=layers=>layers.map(layer=>layer.id);
+ const underlay=imageLayersBeforeAdjustment(layers,'levels');
+ assert.deepEqual(ids(underlay),['background','paper']);
+ assert.ok(underlay.every(layer=>layer.parentId===undefined));
+ assert.deepEqual(ids(imageLayersThrough(layers,'levels')),['background','outer','paper','effects','levels']);
+ layers[3].styles={shadow:{enabled:true}};
+ const merge=planImageCombine(layers,'mergeSelected',['line','effects']);
+ assert.deepEqual(ids(merge.render),['effects','levels','line']);
+ assert.deepEqual(merge.render.map(layer=>layer.parentId),[undefined,'effects',undefined]);
+ layers[1].locked=true;
+ layers[4].locked=true;
+ assert.throws(()=>planImageCombine(layers,'rasterize',['effects']),{status:423,message:'「锁定外组」已锁定'});
 });
 
 test('independent compositor preserves transparency, mask edits, layer order, linear blending and transform',()=>{

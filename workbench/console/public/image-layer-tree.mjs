@@ -1,4 +1,4 @@
-import {layerChildren,layerParent,layerTreeOrder} from './paint-layer-tree.mjs';
+import {layerChildren,layerParent} from './paint-layer-tree.mjs';
 import {applyDrawingLayerCopies,drawingDescendantIds,drawingLayerPlan,imageBatchSelection} from './image-layer-batch.mjs';
 
 const byId=(layers,id)=>layers.find(layer=>layer.id===id);
@@ -85,35 +85,33 @@ export function setImageLayerClipping(layers,layer,clipped){
 }
 
 export function isolateImageLayer(layers,id){
-  const item=byId(layers,id);
-  if(!item)return [];
-  const root={...item,clipped:false};
+  const [index,...children]=drawingLayerPlan('isolate',layers,undefined,{targetId:id});
+  if(index===undefined)return [];
+  const root={...layers[index],clipped:false};
   delete root.parentId;
-  return [root,...(item.kind==='group'?layerTreeOrder(layers,id):[])];
+  return [root,...children.map(index=>layers[index])];
 }
 
 export function imageLayersBefore(layers,item,clippedBase){
-  const parent=layerParent(item),group=byId(layers,parent),siblings=layerChildren(layers,parent);
-  const previous=siblings.slice(clippedBase?siblings.indexOf(clippedBase):0,siblings.indexOf(item))
-    .flatMap(layer=>{
-      const root={...layer};
-      delete root.parentId;
-      return [root,...(layer.kind==='group'?layerTreeOrder(layers,layer.id):[])];
-    });
-  return !clippedBase&&group?.blend===imageGroupBlend
-    ?[...imageLayersBefore(layers,group,null),...previous]:previous;
+  return applySourceRange(layers,drawingLayerPlan('before',layers,undefined,{targetId:item.id,anchorId:clippedBase?.id}));
+}
+
+export function imageLayersBeforeAdjustment(layers,id){
+  const range=drawingLayerPlan('beforeAdjustment',layers,undefined,{targetId:id});
+  return range===null?null:applySourceRange(layers,range);
+}
+
+function applySourceRange(layers,range){
+  return range.map(([index,detach])=>{
+    if(!detach)return layers[index];
+    const root={...layers[index]};
+    delete root.parentId;
+    return root;
+  });
 }
 
 // Keep the real group/clipping structure when sampling from the canvas down
 // to the active layer, including siblings under each ancestor of the target.
 export function imageLayersThrough(layers,id){
-  const path=new Map();
-  for(let item=byId(layers,id);item;item=byId(layers,layerParent(item)))path.set(layerParent(item),item);
-  if(!path.size)throw Error('仿制目标图层不存在');
-  function visit(parent){
-    const siblings=layerChildren(layers,parent),last=path.get(parent);
-    const included=last?siblings.slice(0,siblings.indexOf(last)+1):siblings;
-    return included.flatMap(item=>[item,...(item.kind==='group'?visit(item.id):[])]);
-  }
-  return visit(null);
+  return drawingLayerPlan('through',layers,undefined,{targetId:id}).map(index=>layers[index]);
 }

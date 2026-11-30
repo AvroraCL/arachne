@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod combine;
 mod edits;
 
 pub(super) const LAYER_LIMIT: usize = 64;
@@ -47,6 +48,19 @@ struct Layer {
     clipped: bool,
     #[serde(default)]
     locked: bool,
+    #[serde(default)]
+    visible: bool,
+    #[serde(default)]
+    opacity: f64,
+    #[serde(default)]
+    blend: String,
+    backdrop: Option<[f64; 4]>,
+    #[serde(default)]
+    has_style: bool,
+    #[serde(default)]
+    decontaminate: bool,
+    #[serde(default)]
+    mask_enabled: bool,
 }
 
 impl Layer {
@@ -82,6 +96,7 @@ struct Request {
     kind: Value,
     #[serde(default)]
     clipped: Value,
+    action: Option<String>,
 }
 
 fn identifier(id: &str) -> bool {
@@ -200,6 +215,19 @@ impl<'a> Tree<'a> {
             }
             let Some(parent) = self.parents[index] else {
                 return false;
+            };
+            index = parent;
+        }
+    }
+
+    fn lock_owner(&self, mut index: usize) -> Option<usize> {
+        let mut owner = None;
+        loop {
+            if self.layers[index].locked {
+                owner = Some(index);
+            }
+            let Some(parent) = self.parents[index] else {
+                return owner;
             };
             index = parent;
         }
@@ -522,6 +550,12 @@ fn copy_name(name: &[u16], used: &mut BTreeSet<Vec<u16>>) -> Vec<u16> {
 }
 
 fn run(request: Request) -> Result<Value, Error> {
+    if matches!(
+        request.operation.as_str(),
+        "combine" | "isolate" | "before" | "beforeAdjustment" | "through"
+    ) {
+        return combine::run(&request);
+    }
     if matches!(
         request.operation.as_str(),
         "validate"

@@ -1,14 +1,22 @@
 import {drawingLayerLimit,planDrawingLayerBatch} from './uv-selection-geometry.mjs';
+import {hasImageStyle} from './image-text-style.mjs';
 
 export const imageLayerLimit=drawingLayerLimit();
 
 export function drawingLayerPlan(operation,layers,ids,fields){
   // Do not serialize checkpoints, masks, brushes or image contents to Wasm.
   const copy=operation==='duplicate'||operation==='copyOne';
-  const metadata=layers.map(({id,kind,parentId,clipped,locked,name})=>({
-    id,kind,parentId,clipped:!!clipped,locked:!!locked,
-    ...(copy?{name:Array.from({length:name.length},(_,i)=>name.charCodeAt(i))}:{})
-  }));
+  const metadata=layers.map(layer=>{
+    const {id,kind,parentId,clipped,locked,name}=layer;
+    const item={id,kind,parentId,clipped:!!clipped,locked:!!locked};
+    if(copy)item.name=Array.from({length:name.length},(_,i)=>name.charCodeAt(i));
+    if(operation==='combine')Object.assign(item,{
+      visible:!!layer.visible,opacity:layer.opacity,blend:layer.blend,backdrop:layer.blendIf?.backdrop,
+      hasStyle:hasImageStyle(layer),decontaminate:!!layer.edgeDecontaminate?.amount,maskEnabled:!!layer.maskEnabled
+    });
+    if(operation==='before'||operation==='beforeAdjustment')item.blend=layer.blend;
+    return item;
+  });
   return planDrawingLayerBatch({operation,layers:metadata,ids,...fields});
 }
 

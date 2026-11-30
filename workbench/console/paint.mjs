@@ -6,7 +6,7 @@ import {outputProfileLimit,outputProfileMode} from './public/image-output-profil
 import {documentFrame,editingSide,previewDimensions,thumbnailDimensions} from './public/image-document-size.mjs';
 import {libraryFill,insertMaterialLayers} from './public/smart-material-placement.mjs';
 import {validPenPath} from './public/image-pen-path.mjs';
-import {textDefaults,textFonts,textEffects,checkStyleFields,hasImageStyle,paragraphOrigin} from './public/image-text-style.mjs';
+import {textDefaults,textFonts,textEffects,checkStyleFields,paragraphOrigin} from './public/image-text-style.mjs';
 import {imageColorSpaces,materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,imageLayersBeforeAdjustment,visibleImageLayers,imageLayerDefaults,imageClippingBase,imageLayerAssets,clearImageLayerMask,imageCoverageSources,hasImageLayerMask} from './public/image-documents.mjs';
 import {layoutKinds} from './public/image-layout.mjs';
 import {imagePlacement,warpPoint} from './public/image-warp.mjs';
@@ -1292,25 +1292,11 @@ export async function bakeImageLayers(doc,request,{signal}={}){
   if(typeof action!=='string'||!Object.hasOwn(imageCombineLabels,action)||!Array.isArray(layerIds)||
      layerIds.length>image.layers.length||layerIds.some(id=>typeof id!=='string'))throw Error('图层操作参数无效');
   const rasterize=action==='rasterize',stamp=action==='stampVisible';
-  let plan;
-  if(rasterize){
-    const layer=image.layers.find(item=>item.id===layerIds[0]);
-    const styled=layer&&(hasImageStyle(layer)||!!layer.edgeDecontaminate?.amount&&layer.maskEnabled);
-    if(layerIds.length!==1||!layer||!(['image','shape'].includes(layer.kind)||styled&&['pixel','group'].includes(layer.kind)))
-      throw Error('请选择要栅格化的图像、文字、形状或已应用样式的图层');
-    const children=layer.kind==='group'?layerTreeOrder(image.layers,layer.id):[];
-    for(const child of children)requireUnlocked(image.layers,child);
-    requireUnlocked(image.layers,layer);
-    const content={...layer,visible:true,blend:'normal',opacity:1,maskEnabled:!!styled&&layer.maskEnabled};
-    delete content.blendIf;
-    delete content.parentId;
-    delete content.clipped;
-    plan={render:[content,...children],name:layer.name,bottom:layer.id,styled,children:children.map(item=>item.id)};
-  }else{
-    plan=planImageCombine(image.layers,action,layerIds);
-    if(stamp&&(typeof newLayerId!=='string'||!/^[\w-]{1,100}$/.test(newLayerId)||image.layers.some(item=>item.id===newLayerId)))
+  const plan=planImageCombine(image.layers,action,layerIds);
+  if(stamp){
+    if(typeof newLayerId!=='string'||!/^[\w-]{1,100}$/.test(newLayerId)||image.layers.some(item=>item.id===newLayerId))
       throw Error('盖印图层编号无效');
-    if(stamp&&image.layers.length>=imageLayerLimit)throw Error('请先合并图层，为盖印结果腾出空间');
+    if(image.layers.length>=imageLayerLimit)throw Error('请先合并图层，为盖印结果腾出空间');
   }
   const layers=visibleImageLayers(plan.render);
   input.paint.imageDocuments[documentId]={colorSpace:image.colorSpace,layers};
@@ -1337,7 +1323,8 @@ export async function bakeImageLayers(doc,request,{signal}={}){
       if(stamp){
         // Preserve the source stack and avoid compositing its translucent
         // pixels a second time under the stamp.
-        for(const layer of target.layers)if(layerParent(layer)===null&&layer.visible)layer.visible=false;
+        const hidden=new Set(plan.hide);
+        for(const layer of target.layers)if(hidden.has(layer.id))layer.visible=false;
         target.layers.push(replacement);
       }
       else {

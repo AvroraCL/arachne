@@ -2443,11 +2443,8 @@ export function createImagePanel(type,ctx){
     function combine(action,layerIds){
       const stamp=action==='stampVisible',rasterize=action==='rasterize';
       let reason;
-      if(rasterize&&!editable)reason='请先解锁图层';
-      if(!rasterize){
-        try{planImageCombine(layers,action,layerIds);}
-        catch(error){reason=error.message;}
-      }
+      try{planImageCombine(layers,action,layerIds);}
+      catch(error){reason=rasterize&&!editable?'请先解锁图层':error.message;}
       if(stamp&&layers.length>=imageLayerLimit)reason='请先合并图层，为盖印结果腾出空间';
       return {
         label:imageCombineLabels[action],icon:rasterize?'brush':'copy',enabled:!reason,

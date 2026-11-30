@@ -10,7 +10,7 @@ import {maxUVFeather,imageSelectionFields as uvShapeFields,uvShapePayload,validS
 import {checkImageAdjustment,imageBlendModes} from './image-adjustments.mjs';
 import {validImageShape} from './image-shapes.mjs';
 import {layerChildren,layerLockOwner,layerParent,layerTreeOrder} from './paint-layer-tree.mjs';
-import {arrangeImageLayer,duplicateImageLayer,groupImageLayers,imageGroupBlend,imageLayersBefore,
+import {arrangeImageLayer,duplicateImageLayer,groupImageLayers,imageGroupBlend,
   imageStackBase,planImageLayerInsertion,removeImageLayer,setImageLayerClipping,ungroupImageLayer,validateImageLayerTree} from './image-layer-tree.mjs';
 import {duplicateImageLayerBatch,imageLayerLimit,planImageLayerDelete,planImageLayerMove} from './image-layer-batch.mjs';
 import {isStrokeBlock,checkStrokeBlock} from './stroke-blocks.mjs';
@@ -83,12 +83,7 @@ export const imageLayerDefaults={visible:true,locked:false,opacity:1,blend:'norm
 export const imageDocumentLimit=16;
 export const hasImageLayerMask=layer=>!!layer&&(layer.maskEnabled||Array.isArray(layer.maskStrokes)||!!layer.maskGradient);
 export const imageClippingBase=imageStackBase;
-export function imageLayersBeforeAdjustment(layers,id){
-  const index=layers.findIndex(layer=>layer.id===id&&layer.kind==='adjustment');
-  if(index<0)return null;
-  const layer=layers[index],base=layer.clipped?imageClippingBase(layers,index):null;
-  return imageLayersBefore(layers,layer,base);
-}
+export {imageLayersBeforeAdjustment} from './image-layer-tree.mjs';
 export function visibleImageLayers(layers){
   const visible=new Set();
   function visit(parent){
