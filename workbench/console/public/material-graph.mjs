@@ -1,4 +1,4 @@
-import {processMaterialGraph} from './uv-selection-geometry.mjs';
+import {processMaterialGraph,processProjectLibrary} from './uv-selection-geometry.mjs';
 import {textureColorSpaces} from './image-color-spaces.mjs';
 import {paintChannels,legacyChannels,channelSpecs,channelDefaults} from './paint-channels.mjs';
 // Data-only, typed PBR graph. Shared by browser, command validation and workers.
@@ -52,6 +52,9 @@ export function compileMaterialGraph(graph,assets={}){
   if(graph==null)return null;
   return processMaterialGraph({...materialRules,graph,action:'compile',assets:imageAreas(assets,graph)});
 }
+export function compileLibraryMaterial(graph,assets={}){
+  return processMaterialGraph({...materialRules,graph,action:'compileLibrary',assets:imageAreas(assets,graph)});
+}
 function imageAreas(assets,...sources){
   const ids=[];
   for(const source of sources)if(Array.isArray(source?.nodes)){
@@ -87,6 +90,13 @@ const brushRules={
   domain:'brush',types:brushNodeTypes,brushRanges:brushParamRanges,
   optionalBrush:optionalBrushParams,brushImages:brushImageFields
 };
+export function projectLibrary(operation,assets={}){
+  const dimensions=Object.fromEntries(Object.entries(assets).map(([id,asset])=>[id,{
+    width:Number(asset?.width)||0,height:Number(asset?.height)||0,selection:asset?.purpose==='selection'
+  }]));
+  return processProjectLibrary({...operation,assets:dimensions,brushImageMaxSize,
+    material:{...materialRules,action:'edit'},brush:{...brushRules,action:'evaluateBrush'}});
+}
 export function graphNodeTypes(graph){return graph?.material==='brush'?brushNodeTypes:nodeTypes;}
 export function compileNodeGraph(graph,assets={}){return graph?.material==='brush'?compileBrushGraph(graph):compileMaterialGraph(graph,assets);}
 export function makeGraphNode(graph,type,x=40,y=40,id=globalThis.crypto.randomUUID()){

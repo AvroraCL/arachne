@@ -5,6 +5,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 
 mod edit;
+pub(super) mod library;
 mod texture_maps;
 
 const GRAPH: &str = "节点材质格式无效（最多 48 个节点）";
@@ -44,6 +45,7 @@ struct Request {
 #[serde(rename_all = "camelCase")]
 enum Action {
     Compile,
+    CompileLibrary,
     Sockets,
     EvaluateBrush,
     Edit,
@@ -118,6 +120,7 @@ pub(super) fn process(bytes: &[u8]) -> Value {
         .map_err(|_| GRAPH.to_owned())
         .and_then(|mut request| match request.action {
             Action::Sockets => request.sockets().map_err(str::to_owned),
+            Action::CompileLibrary => request.compile_library(&request.graph),
             Action::Edit => {
                 let graph = std::mem::take(&mut request.graph);
                 edit::apply(&request, graph)
@@ -198,6 +201,18 @@ impl Request {
             return Err(GRAPH.into());
         }
         self.compile_links(&self.prepare_nodes(graph)?, &links(graph)?)
+    }
+
+    fn compile_library(&self, graph: &Value) -> Result<Value, String> {
+        let plan = self.compile(graph)?;
+        if graph.is_null()
+            || graph["nodes"]
+                .as_array()
+                .is_some_and(|nodes| nodes.iter().any(|node| node["type"] == "paint"))
+        {
+            return Err("库材质不能引用整份涂装结果".into());
+        }
+        Ok(plan)
     }
 
     fn prepare_nodes<'a>(&self, graph: &'a Value) -> Result<GraphNodes<'a>, String> {

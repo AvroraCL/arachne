@@ -1,4 +1,4 @@
-import {nodeTypes,brushNodeTypes,brushImageFields,brushImageMaxSize,makeNode,compileMaterialGraph,evaluateBrushGraph} from './material-graph.mjs';
+import {nodeTypes,brushNodeTypes,brushImageMaxSize,makeNode,compileLibraryMaterial,evaluateBrushGraph,projectLibrary} from './material-graph.mjs';
 
 export const libraryKinds=['materials','brushes'];
 export function defaultLibraryMaterial(values={color:'#808080',metallic:0,roughness:.5}){
@@ -10,48 +10,31 @@ export function defaultBrushGraph(settings={}){
   return {version:1,material:'brush',nodes:[{id:'brush',type:'brush',x:40,y:40,params:{...brushNodeTypes.brush.defaults,...known}},
     {id:'output',type:'output',x:370,y:80,params:{}}],links:[{from:{node:'brush',port:'brush'},to:{node:'output',port:'brush'}}]};
 }
-export function compileLibraryMaterial(graph,assets){
-  const plan=compileMaterialGraph(graph,assets);
-  if(!plan||graph.nodes.some(node=>node.type==='paint'))throw Error('库材质不能引用整份涂装结果');
-  return plan;
-}
-export {evaluateBrushGraph};
+export {compileLibraryMaterial,evaluateBrushGraph};
 const record=o=>o&&typeof o==='object'&&!Array.isArray(o);
 export function isBrushImage(asset){
   return !!asset&&asset.purpose!=='selection'&&asset.width>0&&asset.height>0&&Math.max(asset.width,asset.height)<=brushImageMaxSize;
 }
-export function brushImageAssets(graph,assets){
-  const ids=[...new Set(graph.nodes.filter(node=>node.type==='brush').flatMap(node=>brushImageFields.map(key=>node.params[key]).filter(Boolean)))];
-  if(ids.some(id=>!isBrushImage(assets[id])))throw Error('笔刷图片缺失或大于 1024 × 1024');
-  return ids;
+export function libraryDependencies(kind,graph,assets){
+  return projectLibrary({operation:'dependencies',kind,graph},assets);
 }
+// Preserve the project's UTF-16 names across the Rust JSON boundary.
+function encodeItem(item){
+  if(!record(item)||!Object.hasOwn(item,'name'))return item;
+  const name=item.name;
+  return {...item,name:typeof name==='string'&&name.length<=100?Array.from({length:name.length},(_,index)=>name.charCodeAt(index)):null};
+}
+const encodeEntries=entries=>record(entries)?Object.fromEntries(Object.entries(entries).map(([id,item])=>[id,encodeItem(item)])):entries;
+const libraryEntries=paint=>({materials:encodeEntries(paint.materials),brushes:encodeEntries(paint.brushes)});
 export function validateLibraries(paint){
-  for(const kind of libraryKinds){
-    const entries=paint[kind]??{};
-    if(!record(entries)||Object.keys(entries).length>64)throw Error('每个资源库最多 64 项');
-    for(const [id,item] of Object.entries(entries)){
-      if(!/^[\w-]{1,100}$/.test(id)||!record(item)||Object.keys(item).some(k=>!['name','graph'].includes(k))||
-         typeof item.name!=='string'||!item.name.trim()||item.name.length>100)throw Error('资源编号或名称无效');
-      if(kind==='materials')compileLibraryMaterial(item.graph,paint.assets);
-      else {evaluateBrushGraph(item.graph);brushImageAssets(item.graph,paint.assets);}
-    }
-  }
+  if(libraryKinds.every(kind=>paint[kind]==null||record(paint[kind])&&!Object.keys(paint[kind]).length))return;
+  projectLibrary({operation:'validate',...libraryEntries(paint)},paint.assets);
 }
 export function libraryOperation(paint,o){
   const {library,id,action,patch}=o;
-  if(!libraryKinds.includes(library)||typeof id!=='string'||!/^[\w-]{1,100}$/.test(id)||
-    Object.keys(o).some(k=>!['op','library','id','action','patch'].includes(k)))throw Error('资源命令无效');
-  const entries=paint[library]??={},current=Object.hasOwn(entries,id)?entries[id]:null;
-  if(action==='remove'){
-    if(!current)throw Error('资源不存在');
-    if(library==='materials'&&paint.layers.some(layer=>layer.materialId===id))throw Error('材质仍被填充层引用，请先解除引用');
-    delete entries[id];return;
-  }
-  if(!['create','update'].includes(action)||!record(patch)||Object.keys(patch).some(k=>!['name','graph'].includes(k))||
-     (action==='create'?!!current:!current))throw Error('资源已存在或不存在');
-  const item={...current,...structuredClone(patch)};
-  // Object spread avoids special property setters; maps never use inherited entries.
-  paint[library]={...entries,[id]:item};
-  validateLibraries(paint);
+  const referenced=action==='remove'&&library==='materials'&&paint.layers.some(layer=>layer.materialId===id);
+  const item=projectLibrary({operation:'edit',...libraryEntries(paint),command:{...o,patch:encodeItem(patch)},referenced},paint.assets);
+  if(item===null)delete paint[library][id];
+  else paint[library]={...paint[library],[id]:{...item,name:String.fromCharCode(...item.name)}};
 }
 export function libraryNodeTypes(target){return target==='brushes'?brushNodeTypes:Object.fromEntries(Object.entries(nodeTypes).filter(([type])=>type!=='paint'));}

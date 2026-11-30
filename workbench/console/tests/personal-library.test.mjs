@@ -25,6 +25,21 @@ test('brushes and grayscale/transparent PNGs can be reused across projects witho
   const {library,docs,asset}=fixture(t);let saved=library.save({projectId:'a',projectRevision:0,revision:0,kind:'brushes',resourceId:'round'});const brush=library.importResource({projectId:'b',projectRevision:0,revision:1,id:saved.item.id});docs.get('b').paint.brushes[brush.resource.id].graph.nodes[0].params.uvRadius=99;assert.notEqual(library.read().items[saved.item.id].graph.nodes[0].params.uvRadius,99);
   saved=library.save({projectId:'a',projectRevision:0,revision:1,kind:'images',resourceId:asset.id});library.rename({revision:2,id:saved.item.id,name:'新版蒙版.png'});const image=library.importResource({projectId:'b',projectRevision:1,revision:3,id:saved.item.id});assert.equal(image.resource.id,asset.id);assert.equal(image.document.paint.assets[asset.id].sha256,asset.sha256);assert.equal(image.document.paint.assets[asset.id].name,'新版蒙版.png');
 });
+
+test('a custom brush copies tip and texture bytes out of the source project',t=>{
+  const {library,args,docs,asset,bytes}=fixture(t);
+  const graph=defaultBrushGraph({tipAsset:asset.id,textureAsset:asset.id,grain:35});
+  docs.get('a').paint.brushes.round.graph=graph;
+  const {item}=library.save({projectId:'a',projectRevision:0,revision:0,kind:'brushes',resourceId:'round'});
+  assert.deepEqual(Object.keys(item.assets),[asset.id]);
+  docs.delete('a');
+  fs.rmSync(args.projectFolder('a'),{recursive:true});
+  const reopened=createPersonalLibrary(args);
+  const {document,resource}=reopened.importResource({projectId:'b',projectRevision:0,revision:1,id:item.id});
+  assert.deepEqual(document.paint.brushes[resource.id].graph,graph);
+  assert.deepEqual(document.paint.assets[asset.id],asset);
+  assert.deepEqual(fs.readFileSync(path.join(args.projectFolder('b'),'assets',asset.file)),bytes);
+});
 test('stale clients, broken dependencies, corruption and unsafe paths never change either index or project revision',t=>{
   const {library,docs,args,asset}=fixture(t);const before=structuredClone(docs.get('b'));
   assert.throws(()=>library.save({projectId:'a',projectRevision:3,revision:0,kind:'materials',resourceId:'coat'}),e=>e.status===409);assert.equal(library.read().revision,0);

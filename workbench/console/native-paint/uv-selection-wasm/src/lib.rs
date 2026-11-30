@@ -240,6 +240,12 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn process_project_library(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&material_graph::library::process(bytes))
+    }
+
+    #[no_mangle]
     pub extern "C" fn drawing_layer_limit() -> usize {
         layer_batch::LAYER_LIMIT
     }

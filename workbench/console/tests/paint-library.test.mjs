@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {pythonExecutable} from '../python-runtime.mjs';
-import {defaultLibraryMaterial,defaultBrushGraph,compileLibraryMaterial,evaluateBrushGraph,validateLibraries,libraryOperation} from '../public/paint-library.mjs';
+import {defaultLibraryMaterial,defaultBrushGraph,compileLibraryMaterial,evaluateBrushGraph,validateLibraries,libraryOperation,libraryDependencies} from '../public/paint-library.mjs';
 import {makeGraphNode,compileMaterialGraph} from '../public/material-graph.mjs';
 import {connectMaterialPorts,duplicateMaterialNodes,pasteMaterialNodes,copyMaterialNodes} from '../public/material-graph-edit.mjs';
 
@@ -37,6 +37,50 @@ test('resources validate missing graphs, protect referenced deletion and avoid i
   assert.throws(()=>libraryOperation(paint,{op:'library',library:'brushes',id:'constructor',action:'update',patch:{name:'x'}}));
   assert.throws(()=>libraryOperation(paint,{op:'library',library:'brushes',id:'bad',action:'create',patch:{name:'Invalid'}}));
   assert.throws(()=>validateLibraries({materials:[],assets:{}}));
+});
+
+test('library edits preserve UTF-16 names and leave the original entry on validation failure',()=>{
+  const paint={assets:{},layers:[]};
+  const graph=defaultLibraryMaterial(),name=' 边缘 '+String.fromCharCode(0xd83d);
+  const command={library:'materials',id:'__proto__'};
+  libraryOperation(paint,{...command,action:'create',patch:{name,graph}});
+  assert.equal(Object.getPrototypeOf(paint.materials),Object.prototype);
+  assert.deepEqual(paint.materials.__proto__,{name,graph});
+  const before=structuredClone(paint);
+  assert.throws(()=>libraryOperation(paint,{...command,action:'update',patch:{name:'\u3000\ufeff'}}),/名称无效/);
+  assert.throws(()=>libraryOperation(paint,{...command,action:'update',patch:{name:'🛠'.repeat(51)}}),/名称无效/);
+  assert.throws(()=>libraryOperation(paint,{...command,action:'update',patch:{name:[65]}}),/名称无效/);
+  assert.deepEqual(paint,before);
+  validateLibraries(paint);
+  libraryOperation(paint,{...command,action:'remove'});
+  assert.deepEqual(paint.materials,{});
+});
+
+test('personal graph dependencies keep disconnected assets and check brush image limits',()=>{
+  const tip='a'.repeat(64),texture='b'.repeat(64);
+  const assets={[tip]:{width:32,height:32},[texture]:{width:1024,height:64}};
+  const material=defaultLibraryMaterial();
+  for(const [id,asset] of [['draft',tip],['other',texture],['duplicate',tip]]){
+    const node=makeGraphNode(material,'image',0,0,id);
+    material.nodes.push({...node,params:{...node.params,asset}});
+  }
+  assert.deepEqual(libraryDependencies('materials',material,assets),[tip,texture]);
+  assert.deepEqual(compileLibraryMaterial(material,assets),compileMaterialGraph(material,assets));
+
+  const brush=defaultBrushGraph({tipAsset:tip});
+  const spare=makeGraphNode(brush,'brush',0,0,'alternative');
+  brush.nodes.push({...spare,params:{...spare.params,tipAsset:tip,textureAsset:texture}});
+  const paint={assets,layers:[]};
+  assert.deepEqual(libraryDependencies('brushes',brush,assets),[tip,texture]);
+  libraryOperation(paint,{library:'brushes',id:'dry',action:'create',patch:{name:'Dry brush',graph:brush}});
+  validateLibraries(paint);
+  assets[texture].purpose='selection';
+  assert.throws(()=>validateLibraries(paint),/笔刷图片缺失/);
+  delete assets[texture].purpose;
+  assets[texture].width=1025;
+  assert.throws(()=>libraryDependencies('brushes',brush,assets),/大于 1024/);
+  delete assets[texture];
+  assert.throws(()=>validateLibraries(paint),/笔刷图片缺失/);
 });
 
 test('PBR map grouping keeps distinct names and asks for ambiguous channels',()=>{

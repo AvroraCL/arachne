@@ -2,7 +2,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {constants as bufferLimits} from 'node:buffer';
 import {spawnSync} from 'node:child_process';
-import {brushImageAssets,compileLibraryMaterial,evaluateBrushGraph,libraryOperation} from './public/paint-library.mjs';
+import {libraryDependencies,libraryOperation} from './public/paint-library.mjs';
 import {applyPlacedMaterial} from './paint.mjs';
 import {captureSmartMaterial,applySmartMaterial,smartMaterialAssets} from './smart-material.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
@@ -49,13 +49,7 @@ export function createPersonalLibrary({root,readProject,projectFolder,commitProj
       entry.image=resourceId;dependencies.add(resourceId);
     }else{
       entry.graph=structuredClone(source.graph);
-      if(kind==='materials'){
-        compileLibraryMaterial(entry.graph,doc.paint.assets);
-        for(const node of entry.graph.nodes)if(node.type==='image'&&node.params.asset)dependencies.add(node.params.asset);
-      }else{
-        evaluateBrushGraph(entry.graph);
-        for(const id of brushImageAssets(entry.graph,doc.paint.assets))dependencies.add(id);
-      }
+      for(const id of libraryDependencies(kind,entry.graph,doc.paint.assets))dependencies.add(id);
     }
     for(const id of dependencies){
       const asset=doc.paint.assets[id];
