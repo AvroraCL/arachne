@@ -1,6 +1,7 @@
 """Exercise the native group plane operations against independent pixel references."""
 
 from paint_kernel import (
+    BLEND_MODE_CODES,
     _composite_tone_options, _drawing_mask_arg, _drawing_mask_type, native_paint_library,
 )
 
