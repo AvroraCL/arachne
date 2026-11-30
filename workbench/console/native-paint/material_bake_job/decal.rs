@@ -115,6 +115,7 @@ impl Decal {
                 let mask_uv: Vec<_> = ids.iter().map(|&id| tile.uv[id as usize]).collect();
                 self.blend(
                     layer,
+                    tile,
                     &ids,
                     MaterialUv::Narrow(&uv),
                     MaterialUv::Wide(&mask_uv),
@@ -134,6 +135,7 @@ impl Decal {
                 match plan.tile(allowed, reference, tile.start, end) {
                     PlanarSamples::Canvas(ids, uv) => self.blend(
                         layer,
+                        tile,
                         &ids,
                         MaterialUv::Wide(&uv),
                         MaterialUv::Wide(&uv),
@@ -142,6 +144,7 @@ impl Decal {
                     ),
                     PlanarSamples::Legacy(ids, uv) => self.blend(
                         layer,
+                        tile,
                         &ids,
                         MaterialUv::Narrow(&uv),
                         MaterialUv::Narrow(&uv),
@@ -157,6 +160,7 @@ impl Decal {
     fn blend(
         &self,
         layer: &Layer,
+        tile: &TileCoordinates<'_>,
         ids: &[isize],
         uv: MaterialUv<'_>,
         mask_uv: MaterialUv<'_>,
@@ -167,17 +171,10 @@ impl Decal {
             return Ok(());
         }
         let ink = sample::<4, true>(&self.image, uv, true)?;
-        let mask = layer
-            .mask
-            .as_ref()
-            .map(|mask| sample::<1, false>(mask, mask_uv, false))
-            .transpose()?;
+        let mask = layer.coverage(tile, ids, mask_uv)?;
         let mut weights = Vec::with_capacity(ids.len());
         for (i, (&id, &[_, _, _, alpha])) in ids.iter().zip(&ink).enumerate() {
-            let mask = mask
-                .as_ref()
-                .map_or(f64::from(layer.mask_base), |value| value[i][0]);
-            let weight = (layer.opacity * alpha) * mask;
+            let weight = (layer.opacity * alpha) * mask.at(i);
             written[id as usize] |= u8::from(weight > 0.0);
             weights.push(weight);
         }

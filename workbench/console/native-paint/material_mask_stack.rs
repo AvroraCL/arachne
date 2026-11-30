@@ -1,13 +1,16 @@
 //! Replay the authored material mask stack over one tile of registered UVs.
 
 use crate::mask::arachne_apply_material_mask_strokes_v1;
+use crate::material_atlas::MaterialAtlas;
 use crate::material_mask::{
     arachne_material_edge_wear_v1, arachne_material_mask_geometry_v1,
-    arachne_material_mask_levels_v1, combine, noise_mask,
+    arachne_material_mask_levels_v1, combine, crease_angles, mask_component, noise_mask,
 };
+use crate::material_mesh::MaterialMesh;
 use crate::material_ramp::GraphSamples;
 use crate::sampling::{arachne_sample_texture_v3, TextureCoordinates, TextureImage};
 use serde::Deserialize;
+use serde_json::Value;
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::mem::{size_of, MaybeUninit};
@@ -110,11 +113,121 @@ pub struct MaskPlan {
 }
 
 impl MaskPlan {
-    fn generated(&self) -> bool {
+    pub(crate) fn bake(
+        base: f32,
+        effects: &Value,
+        active: u64,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let effects = effects
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter(|(index, _)| active & (1 << index) != 0)
+            .map(|(_, entry)| serde_json::from_value::<Effect>(entry.clone()))
+            .collect::<Result<Vec<_>, _>>()?;
+        if effects.iter().any(|effect| matches!(effect.op, Op::Anchor)) {
+            return Err("原生填充烘焙暂不支持蒙版锚点".into());
+        }
+        Ok(Self {
+            base,
+            after: false,
+            effects,
+        })
+    }
+
+    pub(crate) fn active(&self) -> bool {
+        !self.effects.is_empty()
+    }
+
+    pub(crate) fn base(&self) -> f32 {
+        self.base
+    }
+
+    pub(crate) fn needs_creases(&self) -> bool {
+        self.effects
+            .iter()
+            .any(|effect| matches!(effect.op, Op::EdgeWear { .. }))
+    }
+
+    pub(crate) fn generated(&self) -> bool {
         self.effects
             .iter()
             .any(|e| !matches!(e.op, Op::Invert | Op::Levels { .. }))
     }
+
+    pub(crate) fn apply_bake<T: Coverage>(
+        &self,
+        atlas: &MaterialAtlas,
+        mesh: Option<&MaterialMesh>,
+        angles: &[[f32; 3]],
+        cache: &mut PreviewMasks,
+        ids: &[isize],
+        output: &mut [T],
+    ) -> bool {
+        let (points, wide_points) = atlas.positions.view();
+        let (owners, wide_owners) = atlas.owner.view();
+        let triangles = mesh.map_or(&[][..], |mesh| mesh.target.as_slice());
+        let normals = mesh.map_or(&[][..], |mesh| mesh.normals.as_slice());
+        if !angles.is_empty() && angles.len() != triangles.len() {
+            return false;
+        }
+        let [low, high] = mesh.map_or([[0.; 3]; 2], |mesh| mesh.bounds);
+        // The registered atlas and mesh stay borrowed throughout stack evaluation.
+        let geometry = Scene {
+            allowed: atlas.allowed.as_ptr(),
+            atlas_count: atlas.allowed.len(),
+            points: triples(points.cast(), wide_points),
+            normals: triples(normals.as_ptr().cast(), false),
+            owners: owners.cast(),
+            wide_owners,
+            // Preserve the legacy signed-cell conversion for surface noise.
+            saturating_cells: cfg!(target_arch = "aarch64"),
+            triangles: triangles.as_ptr(),
+            angles: if angles.is_empty() {
+                null()
+            } else {
+                angles.as_ptr()
+            },
+            face_count: triangles.len(),
+            low,
+            high,
+        };
+        stack(self, None, &geometry, cache, ids, &[], output)
+    }
+}
+
+fn triples(samples: *const u8, wide: bool) -> GraphSamples {
+    let stride = if wide {
+        size_of::<f64>()
+    } else {
+        size_of::<f32>()
+    } as isize;
+    GraphSamples {
+        samples,
+        row_stride: 3 * stride,
+        channel_stride: stride,
+        kind: u8::from(wide),
+    }
+}
+
+pub(crate) fn bake_creases(mesh: &MaterialMesh) -> Result<Vec<[f32; 3]>, &'static str> {
+    let [low, high] = mesh.bounds;
+    let extent = f64::from((0..3).map(|axis| high[axis] - low[axis]).fold(0., f32::max));
+    let tolerance = (extent.max(1e-8) * 1e-6) as f32;
+    let objects: Vec<_> = mesh.objects.iter().collect();
+    let mut angles = vec![[0.; 3]; mesh.target.len()];
+    if !crease_angles(
+        &mesh.target,
+        &mesh.normals,
+        &objects,
+        &low,
+        tolerance,
+        &mut angles,
+    ) {
+        return Err("无法计算材质蒙版的模型折角");
+    }
+    Ok(angles)
 }
 
 #[repr(C)]
@@ -213,7 +326,7 @@ impl Generator {
                 .iter()
                 .map(|&id| {
                     let point = std::array::from_fn(|axis| unsafe {
-                        scene.points.sample::<f32>(id as usize, axis)
+                        mask_component(&scene.points, id as usize, axis)
                     });
                     noise_mask(
                         point,
@@ -280,7 +393,7 @@ fn produce<T>(count: usize, write: impl FnOnce(*mut MaybeUninit<T>) -> bool) -> 
     Some(output)
 }
 
-trait Coverage: Copy {
+pub(crate) trait Coverage: Copy {
     const WIDE: bool;
     fn base(value: f32) -> Self;
     fn samples(values: &[Self], constant: bool) -> GraphSamples {
@@ -470,14 +583,14 @@ fn effect_field<T: Coverage>(
 
 fn stack<T: Coverage>(
     plan: &MaskPlan,
-    sources: &Sources,
+    sources: Option<&Sources>,
     geometry: &Scene,
     cache: &mut PreviewMasks,
     ids: &[isize],
     anchors: &[Anchor],
     output: &mut [T],
 ) -> bool {
-    if !plan.after {
+    if let Some(sources) = sources.filter(|_| !plan.after) {
         replay(sources, ids, output);
     }
     let allowed = unsafe { from_raw_parts(geometry.allowed, geometry.atlas_count) };
@@ -497,7 +610,13 @@ fn stack<T: Coverage>(
         }
         if !selected.is_empty() {
             let mut next: Vec<T> = Vec::with_capacity(selected.len());
-            for (effect, anchor) in plan.effects.iter().zip(anchors) {
+            let missing_anchor = Anchor {
+                values: null(),
+                first: 0,
+                count: 0,
+            };
+            for (index, effect) in plan.effects.iter().enumerate() {
+                let anchor = anchors.get(index).unwrap_or(&missing_anchor);
                 let Some(value) = effect_field(
                     &effect.op, &coverage, &selected, geometry, allowed, cache, anchor,
                 ) else {
@@ -535,7 +654,7 @@ fn stack<T: Coverage>(
             output[row] = value;
         }
     }
-    if plan.after {
+    if let Some(sources) = sources.filter(|_| plan.after) {
         replay(sources, ids, output);
     }
     if plan.generated() {
@@ -610,7 +729,7 @@ pub unsafe extern "C" fn arachne_evaluate_material_mask_v3(
             value.write(plan.base);
         }
         let output = unsafe { from_raw_parts_mut(output.cast::<f32>(), tile.count) };
-        stack(plan, sources, scene, cache, ids, anchors, output)
+        stack(plan, Some(sources), scene, cache, ids, anchors, output)
     } else {
         if !unsafe {
             arachne_sample_texture_v3(
@@ -627,6 +746,6 @@ pub unsafe extern "C" fn arachne_evaluate_material_mask_v3(
             return false;
         }
         let output = unsafe { from_raw_parts_mut(output.cast::<f64>(), tile.count) };
-        stack(plan, sources, scene, cache, ids, anchors, output)
+        stack(plan, Some(sources), scene, cache, ids, anchors, output)
     }
 }

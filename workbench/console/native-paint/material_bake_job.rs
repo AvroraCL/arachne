@@ -1,4 +1,4 @@
-//! Bake material fills, decals, image masks and their folders in Rust.
+//! Bake material fills, decals and their masked folders in Rust.
 mod decal;
 
 use self::decal::Decal;
@@ -9,15 +9,17 @@ use crate::material_atlas::{FixedTop, MaterialAtlas};
 use crate::material_bake_output::{write_bake, Channel, Config, Inputs, Pixel, CHANNELS};
 use crate::material_cache::{MaterialImage, MaterialImageCache};
 use crate::material_eval::BakeGraph;
+use crate::material_mask_stack::{bake_creases, MaskPlan, PreviewMasks};
 use crate::material_mesh::MaterialMesh;
 use crate::material_mix::{pack_bake_pixels, FillBlend, FillSamples, WorkingPixel};
 use crate::material_stack::{plan_bake, DRAW, GROUP, SKIP};
-use crate::sampling::sample_material_fill;
+use crate::sampling::{sample_material_decal, sample_material_fill, MaterialUv};
 use crate::transfer::decode_srgb64;
 use crate::uv_gutter::extend_bake_gutter;
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::Value;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufReader;
@@ -154,7 +156,7 @@ struct Layer {
     groups: Vec<usize>,
     opacity: f64,
     mask: Option<Arc<MaterialImage>>,
-    mask_base: f32,
+    mask_plan: MaskPlan,
     tiling: Option<Tiling>,
     graph: Option<Arc<BakeGraph>>,
     projection: Option<ProjectionSettings>,
@@ -189,8 +191,27 @@ struct TileCoordinates<'a> {
 
 struct ProjectionScene {
     atlas: MaterialAtlas,
-    triplanar: Option<(MaterialMesh, RegisteredFillFrames)>,
+    mesh: Option<MaterialMesh>,
+    frames: Option<RegisteredFillFrames>,
+    mask_angles: Vec<[f32; 3]>,
+    mask_cache: RefCell<PreviewMasks>,
     references: HashMap<String, FixedTop>,
+}
+
+enum MaskCoverage {
+    Constant(f32),
+    Narrow(Vec<f32>),
+    Wide(Vec<[f64; 1]>),
+}
+
+impl MaskCoverage {
+    fn at(&self, index: usize) -> f64 {
+        match self {
+            Self::Constant(value) => f64::from(*value),
+            Self::Narrow(rows) => f64::from(rows[index]),
+            Self::Wide(rows) => rows[index][0],
+        }
+    }
 }
 
 enum ProjectedChannel {
@@ -289,14 +310,67 @@ impl TileCoordinates<'_> {
 }
 
 impl Layer {
-    fn weights(&self, uv: &[[f64; 2]]) -> Result<Vec<f64>> {
-        Ok(match &self.mask {
-            Some(mask) => sample::<1>(mask, uv, false, false)?
-                .into_iter()
-                .map(|[value]| self.opacity * value)
-                .collect(),
-            None => vec![self.opacity * f64::from(self.mask_base); uv.len()],
-        })
+    fn coverage(
+        &self,
+        tile: &TileCoordinates<'_>,
+        ids: &[isize],
+        uv: MaterialUv<'_>,
+    ) -> Result<MaskCoverage> {
+        let base = self.mask_plan.base();
+        let mut coverage = if let Some(mask) = &self.mask {
+            let (bytes, size) = mask.bytes();
+            MaskCoverage::Wide(
+                sample_material_decal::<1, false>(bytes, size, uv, false)
+                    .ok_or("材质蒙版 UV 坐标无效")?,
+            )
+        } else if self.mask_plan.active() {
+            MaskCoverage::Narrow(vec![base; ids.len()])
+        } else {
+            MaskCoverage::Constant(base)
+        };
+        if self.mask_plan.active() {
+            let scene = tile.surface.expect("mask effects have a registered atlas");
+            let absolute_ids: Vec<_> = ids.iter().map(|&id| tile.start as isize + id).collect();
+            let mut cache = scene.mask_cache.borrow_mut();
+            let atlas = &scene.atlas;
+            let mesh = scene.mesh.as_ref();
+            let angles = &scene.mask_angles;
+            let evaluated = match &mut coverage {
+                MaskCoverage::Constant(_) => unreachable!("effect stacks have tile coverage"),
+                MaskCoverage::Narrow(values) => self.mask_plan.apply_bake(
+                    atlas,
+                    mesh,
+                    angles,
+                    &mut cache,
+                    &absolute_ids,
+                    values,
+                ),
+                MaskCoverage::Wide(values) => self.mask_plan.apply_bake(
+                    atlas,
+                    mesh,
+                    angles,
+                    &mut cache,
+                    &absolute_ids,
+                    values.as_flattened_mut(),
+                ),
+            };
+            if !evaluated {
+                return Err("材质蒙版像素计算失败".into());
+            }
+        }
+        Ok(coverage)
+    }
+
+    fn weights(
+        &self,
+        tile: &TileCoordinates<'_>,
+        ids: &[isize],
+        uv: &[[f64; 2]],
+    ) -> Result<Vec<f64>> {
+        let coverage = self.coverage(tile, ids, MaterialUv::Wide(uv))?;
+        Ok((0..ids.len())
+            .map(|row| self.opacity * coverage.at(row))
+            .collect())
     }
 
     fn apply_projected(
@@ -321,7 +395,7 @@ impl Layer {
         let uv: Vec<_> = ids.iter().map(|&id| tile.uv[id as usize]).collect();
         let texels: Vec<_> = ids.iter().map(|&id| tile.start + id as usize).collect();
         let absolute_ids: Vec<_> = texels.iter().map(|&texel| texel as isize).collect();
-        let weights = self.weights(&uv)?;
+        let weights = self.weights(tile, &ids, &uv)?;
         for (&id, &weight) in ids.iter().zip(&weights) {
             written[id as usize] |= u8::from(weight > 0.0);
         }
@@ -335,8 +409,9 @@ impl Layer {
             .channels
             .iter()
             .any(|fill| include(fill) && matches!(fill.constant, ValueInput::Normal(_)));
-        let (mesh, frames) = scene
-            .triplanar
+        let mesh = scene.mesh.as_ref().expect("triplanar fills have a mesh");
+        let frames = scene
+            .frames
             .as_ref()
             .expect("triplanar fills have mesh frames");
         let projected =
@@ -409,7 +484,12 @@ impl Layer {
         }
         let uv = tile.uv;
         let ids = tile.ids;
-        let weights = self.weights(uv)?;
+        let weights = self.weights(tile, ids, uv)?;
+        if self.mask_plan.generated() {
+            for (written, &weight) in written.iter_mut().zip(&weights) {
+                *written |= u8::from(weight > 0.0);
+            }
+        }
         if let Some(graph) = &self.graph {
             let mapped = self
                 .tiling
@@ -485,36 +565,32 @@ impl Layer {
         &self,
         result: &mut [WorkingPixel],
         backdrop: &[WorkingPixel],
-        uv: &[[f64; 2]],
+        tile: &TileCoordinates<'_>,
         child: &[u8],
         parent: &mut [u8],
     ) -> Result<()> {
-        if let Some(mask) = &self.mask {
-            for (index, ((pixel, back), [coverage])) in result
-                .iter_mut()
-                .zip(backdrop)
-                .zip(sample::<1>(mask, uv, false, false)?)
-                .enumerate()
-            {
-                let amount = self.opacity * coverage;
-                if !parent.is_empty() && amount > 0.0 {
-                    parent[index] |= child[index];
+        let coverage = self.coverage(tile, tile.ids, MaterialUv::Wide(tile.uv))?;
+        let generated = self.mask_plan.generated();
+        for (index, (pixel, back)) in result.iter_mut().zip(backdrop).enumerate() {
+            let changed = generated && pixel != back;
+            let visible = match &coverage {
+                MaskCoverage::Wide(values) => {
+                    let amount = self.opacity * values[index][0];
+                    for (channel, &back) in pixel.iter_mut().zip(back) {
+                        *channel = (f64::from(back) + f64::from(*channel - back) * amount) as f32;
+                    }
+                    amount > 0.0
                 }
-                for (channel, &back) in pixel.iter_mut().zip(back) {
-                    *channel = (f64::from(back) + f64::from(*channel - back) * amount) as f32;
+                MaskCoverage::Constant(_) | MaskCoverage::Narrow(_) => {
+                    let amount = self.opacity as f32 * coverage.at(index) as f32;
+                    for (channel, &back) in pixel.iter_mut().zip(back) {
+                        *channel = back + (*channel - back) * amount;
+                    }
+                    amount > 0.0
                 }
-            }
-        } else {
-            let amount = self.opacity as f32 * self.mask_base;
-            if amount > 0.0 {
-                for (parent, child) in parent.iter_mut().zip(child) {
-                    *parent |= child;
-                }
-            }
-            for (pixel, back) in result.iter_mut().zip(backdrop) {
-                for (channel, &back) in pixel.iter_mut().zip(back) {
-                    *channel = back + (*channel - back) * amount;
-                }
+            };
+            if visible && !parent.is_empty() {
+                parent[index] |= child[index] | u8::from(changed);
             }
         }
         Ok(())
@@ -583,6 +659,16 @@ impl Stack {
         surface_sources: &HashMap<String, SurfaceSource>,
     ) -> Result<ProjectionScene> {
         let triplanar_normals = self.projection_normals();
+        let generated = self
+            .layers
+            .iter()
+            .flatten()
+            .any(|layer| layer.mask_plan.generated());
+        let creases = self
+            .layers
+            .iter()
+            .flatten()
+            .any(|layer| layer.mask_plan.needs_creases());
         let mut by_binding: HashMap<Option<String>, Vec<&mut Decal>> = HashMap::new();
         for decal in self
             .layers
@@ -596,8 +682,9 @@ impl Stack {
                 .push(decal);
         }
         let current = by_binding.remove(&None).unwrap_or_default();
-        let needs_mesh =
-            triplanar_normals.is_some() || current.iter().any(|decal| decal.requires_mesh());
+        let needs_mesh = generated
+            || triplanar_normals.is_some()
+            || current.iter().any(|decal| decal.requires_mesh());
         let needs_top = !scope || current.iter().any(|decal| decal.requires_top());
         let primary_mesh = needs_mesh
             .then(|| {
@@ -648,24 +735,30 @@ impl Stack {
                 references.insert(key, view);
             }
         }
-        let triplanar = triplanar_normals
-            .map(|normals| -> Result<_> {
-                let mesh = primary_mesh.expect("triplanar fills have a mesh");
-                let frames = RegisteredFillFrames::load(
-                    &mesh,
+        let mask_angles = if creases {
+            bake_creases(primary_mesh.as_ref().expect("edge masks have a mesh"))?
+        } else {
+            Vec::new()
+        };
+        let frames = triplanar_normals
+            .map(|normals| {
+                RegisteredFillFrames::load(
+                    primary_mesh.as_ref().expect("triplanar fills have a mesh"),
                     FillFramesRequest {
                         normals,
                         format: source.format,
                         review_source: source.review_source,
                         preserved_surface: source.preserved_surface,
                     },
-                )?;
-                Ok((mesh, frames))
+                )
             })
             .transpose()?;
         Ok(ProjectionScene {
             atlas,
-            triplanar,
+            mesh: primary_mesh,
+            frames,
+            mask_angles,
+            mask_cache: RefCell::default(),
             references,
         })
     }
@@ -740,8 +833,11 @@ impl Stack {
                 scopes.push(Vec::new());
                 continue;
             }
-            if plan.effects != 0
-                || !matches!(entry["kind"].as_str(), Some("fill" | "group" | "decal"))
+            if !matches!(entry["kind"].as_str(), Some("fill" | "group" | "decal"))
+                || plan.mask_enabled
+                    && entry["maskStrokes"]
+                        .as_array()
+                        .is_some_and(|strokes| !strokes.is_empty())
             {
                 return Err("原生填充烘焙不支持此图层".into());
             }
@@ -761,8 +857,10 @@ impl Stack {
             } else {
                 1.0
             };
+            let mask_plan = MaskPlan::bake(mask_base as f32, &entry["maskEffects"], plan.effects)?;
+            spatial |= mask_plan.active();
             if group {
-                if opacity != 1.0 || mask_base != 1.0 || mask.is_some() {
+                if opacity != 1.0 || mask_base != 1.0 || mask.is_some() || mask_plan.active() {
                     groups.push(index);
                 }
                 scopes.push(groups.clone());
@@ -849,7 +947,7 @@ impl Stack {
                 groups,
                 opacity,
                 mask,
-                mask_base: mask_base as f32,
+                mask_plan,
                 tiling,
                 graph: layer_graph,
                 projection,
@@ -893,7 +991,7 @@ impl Stack {
                 self.layers[group.index].as_ref().unwrap().finish_group(
                     result,
                     &group.backdrop,
-                    tile.uv,
+                    tile,
                     &group.written,
                     parent,
                 )?;
@@ -1023,10 +1121,13 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
         mut inputs,
     } = serde_json::from_reader(BufReader::new(File::open(config)?))?;
     let step = if inputs.draft { 4 } else { 1 };
-    let has_requested_projection = paint
-        .layers
-        .iter()
-        .any(|layer| layer["fillProjection"]["mode"] == "triplanar" || layer["kind"] == "decal");
+    let has_requested_surface = paint.layers.iter().any(|layer| {
+        layer["fillProjection"]["mode"] == "triplanar"
+            || layer["kind"] == "decal"
+            || layer["maskEffects"]
+                .as_array()
+                .is_some_and(|effects| !effects.is_empty())
+    });
     let decal_scope = paint
         .layers
         .iter()
@@ -1039,7 +1140,7 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
             step,
         )
     };
-    let ordinary_masks = (!has_requested_projection).then(ordinary).transpose()?;
+    let ordinary_masks = (!has_requested_surface).then(ordinary).transpose()?;
     let mut stack = Stack::prepare(
         paint,
         &assets,
@@ -1049,15 +1150,20 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
         inputs.model_fingerprint.as_deref().unwrap_or("original"),
     )?;
     let triplanar = stack.projection_normals().is_some();
-    let (side, pixels, masks) = if triplanar
+    let surface_scope = triplanar
         || decal_scope
         || stack
             .layers
             .iter()
             .flatten()
-            .any(|layer| layer.decal.is_some())
+            .any(|layer| layer.mask_plan.generated());
+    let (side, pixels, masks) = if surface_scope
+        || stack
+            .layers
+            .iter()
+            .flatten()
+            .any(|layer| layer.decal.is_some() || layer.mask_plan.active())
     {
-        let surface_scope = triplanar || decal_scope;
         let scene = stack.load_scene(source, step, surface_scope, &surface_sources)?;
         let side = scene.atlas.side;
         let mut pixels = stack.bake(side, Some(&scene))?;

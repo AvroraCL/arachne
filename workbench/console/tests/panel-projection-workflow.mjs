@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {mappedLibraryMaterial} from '../public/paint-library-maps.mjs';
+import {newMaskEffect} from '../public/paint-mask-effects.mjs';
 import {usesNativeFillBake} from '../paint.mjs';
 import {nativeModelSteps} from '../model-binding.mjs';
 
@@ -201,8 +202,39 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
     steps,nativeSteps:nativeModelSteps(model,steps,topology)
   }});
   assert.equal(modeled.paint.layers.find(layer=>layer.id===projectedDecal.id).surfaceBinding,'original');
-  await compareFrozenBake(modeled,'decal-on-frozen-surface');
+  const modeledBake=await compareFrozenBake(modeled,'decal-on-frozen-surface');
   console.log('Spatial decals preserve the original surface after a model edit and bake identical 4K output.');
+  const maskedFolder=await api(paint+'/commands',{revision:modeled.revision,operations:[
+    {op:'add',kind:'group',patch:{name:'带噪声的磨损蒙版',mask:maps.color,maskEnabled:true,opacity:.73,maskEffects:[
+      {...newMaskEffect('edgeWear'),edge:'both',width:8,blend:'add'},
+      {...newMaskEffect('surfaceNoise'),scale:17.2,seed:129,opacity:.61,blend:'subtract'},
+      {...newMaskEffect('levels'),black:.03,white:.91,gamma:1.23}
+    ]}}
+  ]});
+  const folderId=maskedFolder.paint.layers.at(-1).id;
+  const masked=await api(paint+'/commands',{revision:maskedFolder.revision,operations:[
+    {op:'add',kind:'fill',parentId:folderId,patch:{name:'折角磨损底材',
+      values:{color:'#35c187',roughness:.23,metallic:.62},maskEnabled:true,maskBase:.36,maskEffects:[
+        {...newMaskEffect('height'),axis:'-x',blend:'max'},
+        {...newMaskEffect('facing'),axis:'z',blend:'min',opacity:.87}
+      ]}},
+    {op:'update',id:projectedDecal.id,patch:{maskEnabled:true,maskBase:.78,maskEffects:[
+      {...newMaskEffect('invert'),opacity:.54},
+      {...newMaskEffect('levels'),gamma:.88}
+    ]}}
+  ]});
+  assert.deepEqual(masked.paint.layers.find(layer=>layer.id===folderId).maskEffects.map(effect=>effect.kind),
+    ['edgeWear','surfaceNoise','levels']);
+  assert.deepEqual(masked.paint.layers.find(layer=>layer.name==='折角磨损底材').maskEffects.map(effect=>effect.kind),
+    ['height','facing']);
+  assert.deepEqual(masked.paint.layers.find(layer=>layer.id===projectedDecal.id).maskEffects.map(effect=>effect.kind),
+    ['invert','levels']);
+  const maskedBake=await compareFrozenBake(masked,'composed-generator-masks');
+  assert.notDeepEqual(maskedBake.paintReport.files,modeledBake.paintReport.files);
+  assert.ok(maskedBake.paintReport.writtenTexels>0);
+  assert.equal(maskedBake.paintReport.protectedTexelsWritten,0);
+  assert.equal(maskedBake.paintReport.conflictTexelsWritten,0);
+  console.log('Folded-panel folder, fill and decal mask effects match all eight reference 4K texture hashes and coverage.');
   if(process.env.ARACHNE_PROJECTION_EVIDENCE){
     const evidence=process.env.ARACHNE_PROJECTION_EVIDENCE;
     await fs.mkdir(evidence,{recursive:true});

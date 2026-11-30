@@ -797,7 +797,7 @@ export function paintInput(doc,binding=paintBinding(doc)){
 export function usesNativeFillBake({paint}){
   return paint.layers.every(layer=>
     (layer.kind==='fill'||layer.kind==='group'||layer.kind==='decal')&&!Object.keys(layer.documentMaps??{}).length&&
-    (layer.maskEnabled===false||!layer.maskStrokes?.length&&!layer.maskEffects?.some(effect=>effect.enabled&&effect.opacity>0)));
+    (layer.maskEnabled===false||!layer.maskStrokes?.length&&!layer.maskEffects?.some(effect=>effect.kind==='anchor'&&effect.enabled&&effect.opacity>0)));
 }
 function liveOperationAllowed(doc,operation){
   if(operation.op==='image')return ['stroke','transform','clear','updateLayer','layoutLayers','transformMask'].includes(operation.action)||

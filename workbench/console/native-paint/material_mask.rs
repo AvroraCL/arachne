@@ -268,12 +268,23 @@ pub unsafe extern "C" fn arachne_material_mask_geometry_v1(
         if row >= source_count {
             return false;
         }
-        let sample = unsafe { source.sample::<f32>(row, usize::from(axis)) };
+        let sample = unsafe { mask_component(source, row, usize::from(axis)) };
         let value = if facing { (sample + 1.0) * 0.5 } else { (sample - low) / span };
         let value = if reverse { 1.0 - value } else { value };
         result.write(smooth((value - center) / feather + 0.5));
     }
     true
+}
+
+/// Read registered coordinates at the mask kernel's working precision.
+pub(crate) unsafe fn mask_component(source: &GraphSamples, row: usize, axis: usize) -> f32 {
+    unsafe {
+        if source.kind == 1 {
+            source.sample::<f64>(row, axis) as f32
+        } else {
+            source.sample::<f32>(row, axis)
+        }
+    }
 }
 
 fn hash_cell(x: u32, y: u32, z: u32, seed: u32) -> f32 {
@@ -424,6 +435,8 @@ pub unsafe extern "C" fn arachne_material_crease_angles_v1(
     triangles: *const Triangle, normals: *const [f32; 3], objects: *const i64, count: usize,
     low: &[f32; 3], tolerance: f32, output: *mut [f32; 3],
 ) -> bool {
+    // Boundary and non-manifold edges don't receive a crease angle.
+    unsafe { output.write_bytes(0, count) };
     let (triangles, normals, objects, output) = unsafe {
         (from_raw_parts(triangles, count), from_raw_parts(normals, count), from_raw_parts(objects, count),
          from_raw_parts_mut(output, count))
@@ -513,7 +526,7 @@ pub unsafe extern "C" fn arachne_material_edge_wear_v1(
         let (Some(triangle), Some(angles)) = (triangles.get(owner), angles.get(owner)) else {
             return false;
         };
-        let point = std::array::from_fn(|axis| unsafe { points.sample::<f32>(index, axis) });
+        let point = std::array::from_fn(|axis| unsafe { mask_component(points, index, axis) });
         destination.write(edge_coverage(point, triangle, angles, direction, minimum, width, softness, weight_angle));
     }
     true
