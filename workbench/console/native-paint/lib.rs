@@ -210,7 +210,7 @@ mod material_stack;
 mod material_images;
 mod material_bake_output;
 mod material_bake_job;
-pub use material_bake_job::{bake_material_fills, run_material_previews, stage_material_documents, write_material_preview};
+pub use material_bake_job::{bake_material_fills, run_material_previews, write_material_preview};
 mod material_eval;
 pub use material_images::normalize_material_images;
 mod material_raster;

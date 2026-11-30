@@ -1,4 +1,4 @@
-import {materialGraphSchema,processMaterialGraph,processProjectLibrary} from './uv-selection-geometry.mjs';
+import {materialGraphSchema,processMaterialGraph,processPaintMaterials,processProjectLibrary} from './uv-selection-geometry.mjs';
 
 export const {
   nodeTypes,brushNodeTypes,libraryNodeTypes:materialLibraryNodeTypes,portNames,
@@ -30,6 +30,16 @@ export function compileMaterialGraph(graph,assets={}){
 }
 export function compileLibraryMaterial(graph,assets={}){
   return processMaterialGraph({domain:material,graph,action:'compileLibrary',assets:imageAreas(assets,graph)});
+}
+export function compilePaintMaterials(paint){
+  const fills=Object.create(null);
+  const layers=paint.layers.map(({id,materialId,channels,documentMaps})=>{
+    if(materialId&&!Object.hasOwn(fills,materialId))fills[materialId]=paint.materials?.[materialId]?.graph;
+    return {id,materialId,channels,documentMaps:documentMaps??undefined};
+  });
+  const graph=paint.materialGraph;
+  return processPaintMaterials({graph,layers,fills,base:paint.base,baseChannels:paint.baseChannels,
+    assets:imageAreas(paint.assets,graph,...Object.values(fills))});
 }
 function imageAreas(assets,...sources){
   const ids=[];

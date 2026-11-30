@@ -79,7 +79,6 @@ struct Job {
     fill_material_plans: HashMap<String, Value>,
     #[serde(default)]
     surface_sources: HashMap<String, SurfaceSource>,
-    document_sources: Option<PathBuf>,
     #[serde(default)]
     render_view: bool,
     out: PathBuf,
@@ -832,7 +831,6 @@ struct StackOptions<'a> {
     current: &'a str,
     inspect: Option<String>,
     isolated: Option<String>,
-    live: bool,
 }
 
 struct BakePixels<const STRIDE: usize> {
@@ -1022,7 +1020,7 @@ impl Stack {
         options: StackOptions<'_>,
         resources: Option<&mut PreviewResources>,
     ) -> Result<Self> {
-        let StackOptions { side, current, inspect, isolated, live } = options;
+        let StackOptions { side, current, inspect, isolated } = options;
         let (mut preview, mut preview_document) = resources.map_or((None, None), |resources| {
             (Some(&mut resources.images), Some(&mut resources.document))
         });
@@ -1177,9 +1175,7 @@ impl Stack {
                 }
                 let document = entry["documentMaps"][channel.name].as_str()
                     .map(|id| {
-                        if live {
-                            documents.prepare(id, &paint.image_documents, assets, side, preview_document.as_deref_mut())?;
-                        }
+                        documents.prepare(id, &paint.image_documents, assets, side, preview_document.as_deref_mut())?;
                         documents.image(id, matches!(channel.name, "color" | "emission"))
                     })
                     .transpose()?;
@@ -1422,14 +1418,6 @@ fn material_catalog() -> Result<Value> {
     ))?)
 }
 
-pub fn stage_material_documents(config: &Path) -> Result<()> {
-    let Job { paint, assets, document_sources, inputs, .. } =
-        serde_json::from_reader(BufReader::new(File::open(config)?))?;
-    let destination = document_sources.ok_or("缺少图像文档暂存路径")?;
-    let resolution = crate::document_dimensions::EDITING_SIDE / if inputs.draft { 4 } else { 1 };
-    documents::stage(paint, &assets, &destination, resolution)
-}
-
 pub fn bake_material_fills(config: &Path) -> Result<()> {
     let Job {
         source,
@@ -1438,7 +1426,6 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
         material_plan,
         fill_material_plans,
         surface_sources,
-        document_sources,
         render_view,
         out,
         mut inputs,
@@ -1466,20 +1453,21 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
             step,
         )
     };
-    let ordinary_masks = (!has_requested_surface).then(ordinary).transpose()?;
     let mut stack = Stack::prepare(
         paint,
         &assets,
         material_plan,
         fill_material_plans,
-        DocumentRasters::load(document_sources.as_deref())?,
+        DocumentRasters::baking(config.parent().ok_or("烘焙配置路径无效")?.to_owned()),
         StackOptions {
             side: crate::glb_surface_cache::ATLAS / step,
             current: inputs.model_fingerprint.as_deref().unwrap_or("original"),
-            inspect: None, isolated: None, live: false,
+            inspect: None, isolated: None,
         },
         None,
     )?;
+    println!("material-bake");
+    let ordinary_masks = (!has_requested_surface).then(ordinary).transpose()?;
     let triplanar = stack.projection_normals().is_some();
     let surface_scope = triplanar
         || decal_scope
@@ -1575,8 +1563,8 @@ impl MaterialPreview {
         let inspecting = inspect_mask.is_some();
         let current = model_fingerprint.as_deref().unwrap_or("original");
         let mut stack = Stack::prepare(
-            paint, &assets, material_plan, fill_material_plans, DocumentRasters::load(None)?,
-            StackOptions { side: live_resolution, current, inspect: inspect_mask, isolated: isolated_layer, live: true },
+            paint, &assets, material_plan, fill_material_plans, DocumentRasters::default(),
+            StackOptions { side: live_resolution, current, inspect: inspect_mask, isolated: isolated_layer },
             resources.as_deref_mut(),
         )?;
         let triplanar = stack.projection_normals().is_some();

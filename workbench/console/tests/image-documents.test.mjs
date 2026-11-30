@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {livePaint,stopLivePaint} from '../paint-live.mjs';
-import {imageDocumentOperation,validateImageDocuments,surfaceToImageCommand,hasImageLayerMask,imageDocumentLimit,imageClippingBase} from '../public/image-documents.mjs';
-import {imageDocumentInput,imageExportInput,imageMoveTilesInput,livePaintInput,materialFingerprint} from '../paint.mjs';
+import {imageDocumentOperation,validateImageDocuments,surfaceToImageCommand,hasImageLayerMask,imageDocumentLimit,imageClippingBase,materialImageSources} from '../public/image-documents.mjs';
+import {imageDocumentInput,imageExportInput,imageMoveTilesInput,livePaintInput,materialFingerprint,paintInput} from '../paint.mjs';
+import {compileLibraryMaterial,compileMaterialGraph,defaultLibraryMaterial,defaultMaterialGraph} from '../public/material-graph.mjs';
 import {newImageAdjustment,checkImageAdjustment,imageBlendModes} from '../public/image-adjustments.mjs';
 import {mapImageMaskPoint,mapImageMaskPoints} from '../public/image-warp.mjs';
 import {alignImageBounds,layoutBounds,unionImageBounds} from '../public/image-layout.mjs';
@@ -641,4 +643,31 @@ test('nested embedded edits invalidate a bound material and referenced sources s
  assert.throws(()=>validateImageDocuments(invalid,checks),/循环引用/);
  delete paint.imageDocuments.inner;
  assert.throws(()=>validateImageDocuments(paint,checks),/找不到内嵌对象源稿/);
+});
+
+test('batch material plans preserve cached fingerprints and compile reused library graphs once per stack',()=>{
+ const materialGraph=defaultMaterialGraph(),optional=['normal','height','emission','alpha','ao'];
+ const pbr=materialGraph.nodes.find(node=>node.type==='pbr');
+ for(const channel of optional)delete pbr.params[channel];
+ materialGraph.links=materialGraph.links.filter(link=>!optional.includes(link.to.port));
+ const paint={...defaults(),base:{color:'#262a30',metallic:0,roughness:.46},materialGraph};
+ edit(paint,'create');
+ edit(paint,'addLayer',{layerId:'ink',kind:'pixel'});
+ edit(paint,'bind',{channel:'color',newLayerId:'bound'});
+ paint.materials={z:{graph:defaultLibraryMaterial({color:'#124584'})},a:{graph:defaultLibraryMaterial({color:'#df7549'})}};
+ paint.layers[0].materialId='z';
+ paint.layers.push({id:'copy',materialId:'z',channels:{normal:true}},{id:'second',materialId:'a',channels:{alpha:true}});
+ const doc={id:'paint-plans',revision:1,source:{material:'demo',files:{}},paint};
+ const output=compileMaterialGraph(paint.materialGraph,paint.assets);
+ const fills=Object.fromEntries(['a','z'].map(id=>[id,compileLibraryMaterial(paint.materials[id].graph,paint.assets)]));
+ const bindings=paint.layers.filter(layer=>Object.keys(layer.documentMaps??{}).length)
+   .map(({id,documentMaps})=>({id,documentMaps}));
+ const oldFingerprint=createHash('sha256').update(JSON.stringify({output,fills,bindings,
+   imageDocuments:materialImageSources(paint.imageDocuments,paint.layers)})).digest('hex');
+ const input=paintInput(doc);
+ assert.deepEqual(input.materialPlan,output);
+ assert.deepEqual(input.fillMaterialPlans,fills);
+ assert.deepEqual(input.activeChannels,['color','metallic','roughness','normal','alpha']);
+ assert.equal(input.materialFingerprint,oldFingerprint);
+ assert.equal(materialFingerprint(doc),oldFingerprint);
 });

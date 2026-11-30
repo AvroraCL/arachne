@@ -1,4 +1,4 @@
-import {materialGraphSchema} from './uv-selection-geometry.mjs';
+import {materialGraphSchema,processPaintMaterials} from './uv-selection-geometry.mjs';
 
 // Stable legacy prefix: RGB, metal, rough, diagnostics. V2 appends the other maps.
 export const channelSpecs=materialGraphSchema().channels;
@@ -16,9 +16,8 @@ export const baseChannelEnabled=(paint,key)=>paint.baseChannels?.[key]!==false;
 export const effectiveBaseValues=paint=>Object.fromEntries(paintChannels.map(k=>[k,baseChannelEnabled(paint,k)?(paint.base[k]??channelDefaults[k]):channelDefaults[k]]));
 export function activePaintChannels(paint){
   if(!paint)return legacyChannels;
-  return paintChannels.filter(k=>legacyChannels.includes(k)||baseChannelEnabled(paint,k)&&(Object.hasOwn(paint.base,k)||paint.baseChannels?.[k]===true)||
-    paint.layers.some(l=>l.channels?.[k]===true)||paint.materialGraph?.nodes.some(n=>n.type==='pbr'&&Object.hasOwn(n.params,k))||
-    paint.materialGraph?.links.some(l=>l.to.port===k));
+  const {base,baseChannels,materialGraph,layers}=paint;
+  return processPaintMaterials({channelsOnly:true,base,baseChannels,graph:materialGraph,layers:layers.map(({channels})=>({channels}))});
 }
 export const liveStride=(pixels,size)=>pixels.length/(size*size);
 export function channelDefaultPixel(channel){

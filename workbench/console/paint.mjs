@@ -18,8 +18,8 @@ import {validateObjectNames} from './public/scene-object-names.mjs';
 import {paintChannels,legacyChannels,channelSpecs,activePaintChannels,channelBlendChoices} from './public/paint-channels.mjs';
 import {checkedTexturePreset,textureExportPresets} from './public/texture-export-presets.mjs';
 import {maskGeneratorFields,maskEffectBlendLabel,maskEffectLimit} from './public/paint-mask-effects.mjs';
-import {validateLibraries,libraryOperation,compileLibraryMaterial} from './public/paint-library.mjs';
-import {compileMaterialGraph} from './public/material-graph.mjs';
+import {validateLibraries,libraryOperation} from './public/paint-library.mjs';
+import {compileMaterialGraph,compilePaintMaterials} from './public/material-graph.mjs';
 import {pinSurfaceInputs,validateSurfaceBindings} from './paint-surface-bindings.mjs';
 import {modelFingerprint,validateModelState,prepareModelGeometry,preparePaintGeometry,surfaceWorkerFingerprint} from './project-model.mjs';
 import fs from 'node:fs';
@@ -695,35 +695,29 @@ export function paintBakeFingerprint(doc,binding=paintBinding(doc)){
   return crypto.createHash('sha256').update(JSON.stringify([surfaceWorkerFingerprint(),binding,content])).digest('hex');
 }
 export function materialFingerprint(doc){
-  const plan=compileMaterialGraph(doc.paint.materialGraph,doc.paint.assets),fills=fillMaterialPlans(doc),bindings=doc.paint.layers.filter(l=>Object.keys(l.documentMaps??{}).length).map(l=>({id:l.id,documentMaps:l.documentMaps}));
-  let input=Object.keys(fills).length?{output:plan,fills}:plan;
-  if(bindings.length)input={output:plan,fills,bindings,imageDocuments:materialImageSources(doc.paint.imageDocuments,doc.paint.layers)};
+  return compiledMaterialFingerprint(doc,compilePaintMaterials(doc.paint));
+}
+function compiledMaterialFingerprint(doc,{materialPlan:output,fillMaterialPlans:fills,bindings}){
+  let input=Object.keys(fills).length?{output,fills}:output;
+  if(bindings.length)input={output,fills,bindings,imageDocuments:materialImageSources(doc.paint.imageDocuments,bindings)};
   return input?crypto.createHash('sha256').update(JSON.stringify(input)).digest('hex'):undefined;
 }
-function fillMaterialPlans(doc){return Object.fromEntries([...new Set(doc.paint.layers.filter(layer=>layer.materialId).map(layer=>layer.materialId))].sort().map(id=>[id,compileLibraryMaterial(doc.paint.materials[id].graph,doc.paint.assets)]));}
+const materialAssetPaths=doc=>Object.fromEntries(Object.keys(doc.paint.assets).map(id=>[id,assetPath(doc,id)]));
 export function paintInput(doc,binding=paintBinding(doc)){
   const {textureSets,...paint}=doc.paint;
-  return {activeChannels:activePaintChannels(paint),fillMaterialPlans:fillMaterialPlans(doc),materialPlan:compileMaterialGraph(doc.paint.materialGraph,doc.paint.assets),materialFingerprint:materialFingerprint(doc),source:doc.source,paint,revision:doc.revision,bindingFingerprint:binding,...(modelFingerprint(doc)?{modelFingerprint:modelFingerprint(doc)}:{}),
-    assets:Object.fromEntries(Object.keys(doc.paint.assets).map(id=>[id,assetPath(doc,id)]))};
+  const compiled=compilePaintMaterials(paint),model=modelFingerprint(doc);
+  return {activeChannels:compiled.activeChannels,fillMaterialPlans:compiled.fillMaterialPlans,materialPlan:compiled.materialPlan,
+    materialFingerprint:compiledMaterialFingerprint(doc,compiled),source:doc.source,paint,revision:doc.revision,bindingFingerprint:binding,
+    ...(model?{modelFingerprint:model}:{}),assets:materialAssetPaths(doc)};
 }
 export async function bakeMaterialStack(compose,input,run,{signal,onRasterize,onBake}={}){
+  signal?.throwIfAborted();
   atomic(input,compose);
-  let directory;
-  try{
-    if(compose.paint.layers.some(layer=>Object.keys(layer.documentMaps??{}).length)){
-      onRasterize?.();
-      directory=await fsp.mkdtemp(path.join(path.dirname(input),'document-pixels-'));
-      input=path.join(directory,'input.json');
-      const documentSources=path.join(directory,'sources.json');
-      atomic(input,{...compose,documentSources});
-      await run(paintToolsExecutable(),['stage-material-documents',input]);
-      signal?.throwIfAborted();
-    }
-    onBake?.();
-    await run(paintToolsExecutable(),['bake-material-fills',input]);
-  }finally{
-    if(directory)await fsp.rm(directory,{recursive:true,force:true});
-  }
+  await run(paintToolsExecutable(),['bake-material-fills',input],{onLine:line=>{
+    if(signal?.aborted)return;
+    if(line==='material-documents')onRasterize?.();
+    if(line==='material-bake')onBake?.();
+  }});
 }
 function liveDraftOperations(doc,operation,operations,imageDocumentId){
   const hasBatch=operations!==undefined;
@@ -1722,8 +1716,9 @@ export async function nativePaintMaterial(doc,report,folder,{signal}={}){
     paint[name]=source;paintSha256[name]=expected;
   }
   await verifyFileBatch(checks,{signal});
-  return {activeChannels:report.activeChannels||legacyChannels,graph,plan:compileMaterialGraph(graph,doc.paint.assets),
-    fingerprint:materialFingerprint(doc),paint,paintSha256,assets:paintInput(doc).assets};
+  const compiled=compilePaintMaterials(doc.paint);
+  return {activeChannels:report.activeChannels||legacyChannels,graph,plan:compiled.materialPlan,
+    fingerprint:compiledMaterialFingerprint(doc,compiled),paint,paintSha256,assets:materialAssetPaths(doc)};
 }
 export async function reusablePaintBake(doc,jobs,fingerprint,{binding,signal}={}){
   for(const job of jobs){
@@ -1996,7 +1991,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
         }
       }
       const bakeStage=(draft?'生成 1K 试算':'合成八通道并写回原 UV')+' · '+name;
-      await bakeMaterialStack(compose,path.join(folder,key+'.json'),(exe,args)=>runProcess(j,exe,args),{
+      await bakeMaterialStack(compose,path.join(folder,key+'.json'),(exe,args,options)=>runProcess(j,exe,args,options),{
         signal,onRasterize:()=>stage(j,'合成引用的图像文档 · '+name),onBake:()=>stage(j,bakeStage)
       });
       const report=JSON.parse(await fsp.readFile(path.join(output,'report.json'),{encoding:'utf8',signal}));

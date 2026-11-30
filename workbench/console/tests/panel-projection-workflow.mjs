@@ -296,27 +296,14 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   const nativeDraft=path.join(folder,'vector-native-draft'),referenceDraft=path.join(folder,'vector-reference-draft');
   const draft={...frozen,draft:true,out:nativeDraft};
   const commands=[];
-  await bakeMaterialStack(draft,path.join(folder,'vector-native-input.json'),async(exe,args)=>{
+  const stages=[];
+  await bakeMaterialStack(draft,path.join(folder,'vector-native-input.json'),async(exe,args,{onLine})=>{
     commands.push(args[0]);
-    assert.ok(['stage-material-documents','bake-material-fills'].includes(args[0]));
-    execFileSync(exe,args,{windowsHide:true,timeout:90000});
-    if(args[0]!=='stage-material-documents')return;
-    const config=JSON.parse(await fs.readFile(args[1],'utf8'));
-    const native=JSON.parse(await fs.readFile(config.documentSources,'utf8'));
-    const docFile=native.rasters[paintedCopy];
-    const reference=path.join(folder,'pixel-reference.rgba');
-    execFileSync(python,['-c',[
-      'import json,sys',
-      'from paint_worker import material_document_pixels',
-      'from pathlib import Path',
-      'cfg=json.loads(Path(sys.argv[1]).read_bytes())',
-      'Path(sys.argv[3]).write_bytes(material_document_pixels(cfg,sys.argv[2],1024).tobytes())'
-    ].join('\n'),args[1],paintedCopy,reference],{cwd:path.join(import.meta.dirname,'..'),windowsHide:true,timeout:90000});
-    assert.equal((await fs.stat(reference)).size,docFile.width*docFile.height*4);
-    assert.deepEqual(await fs.readFile(path.join(path.dirname(config.documentSources),docFile.file)),
-      await fs.readFile(reference));
-  });
-  assert.deepEqual(commands,['stage-material-documents','bake-material-fills']);
+    const stdout=execFileSync(exe,args,{encoding:'utf8',windowsHide:true,timeout:90000});
+    for(const line of stdout.trim().split(/\r?\n/))onLine(line);
+  },{onRasterize:()=>stages.push('documents'),onBake:()=>stages.push('bake')});
+  assert.deepEqual(commands,['bake-material-fills']);
+  assert.deepEqual(stages,['documents','bake']);
   const legacyDraft=path.join(folder,'vector-legacy-input.json');
   await fs.writeFile(legacyDraft,JSON.stringify({...draft,out:referenceDraft}));
   execFileSync(python,[path.join(import.meta.dirname,'../paint_worker.py'),legacyDraft],{windowsHide:true,timeout:90000});

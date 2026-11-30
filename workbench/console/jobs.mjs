@@ -89,7 +89,12 @@ export function runProcess(j,exe,args,{onLine}={}){
     if(!active.has(j.id))active.set(j.id,{});active.get(j.id).child=child;
     const decoder=new StringDecoder('utf8');
     let pendingLine='';
-    let logFailure;
+    let logFailure,progressFailure;
+    const reportLine=line=>{
+      if(progressFailure)return;
+      try{onLine(line);}
+      catch(error){progressFailure=error;child.kill();}
+    };
     const append=output=>{
       if(logFailure)return;
       try{log(j,output);}
@@ -100,12 +105,13 @@ export function runProcess(j,exe,args,{onLine}={}){
       if(!onLine)return;
       const lines=(pendingLine+output).split(/\r?\n/);pendingLine=lines.pop();
       if(pendingLine.length>65536)pendingLine='';
-      for(const line of lines)onLine(line);
+      for(const line of lines)reportLine(line);
     });
     child.stderr.on('data',b=>append(b.toString()));
-    child.on('error',reject);child.on('close',code=>{const tail=decoder.end();if(tail)append(tail);if(onLine&&pendingLine+tail)onLine(pendingLine+tail);const a=active.get(j.id);if(a?.child===child)delete a.child;
+    child.on('error',reject);child.on('close',code=>{const tail=decoder.end();if(tail)append(tail);if(onLine&&pendingLine+tail)reportLine(pendingLine+tail);const a=active.get(j.id);if(a?.child===child)delete a.child;
       if(j.cancelRequested){const e=Error('任务已取消');e.cancelled=true;reject(e);}
       else if(logFailure)reject(Error('无法写入任务日志，请检查工作台数据目录的空间和权限',{cause:logFailure}));
+      else if(progressFailure)reject(progressFailure);
       else if(code!==0)reject(Error('工具执行失败，请查看运行日志'));else resolve();});
   });
 }

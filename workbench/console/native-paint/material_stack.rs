@@ -74,10 +74,6 @@ pub struct PlannedLayer {
     pub(crate) mask_enabled: bool,
 }
 
-pub(crate) fn plan_bake(layers: &[serde_json::Value]) -> Result<Vec<PlannedLayer>, String> {
-    plan_material(layers, None, None)
-}
-
 pub(crate) fn plan_material(
     layers: &[serde_json::Value], inspect: Option<String>, isolated: Option<String>,
 ) -> Result<Vec<PlannedLayer>, String> {

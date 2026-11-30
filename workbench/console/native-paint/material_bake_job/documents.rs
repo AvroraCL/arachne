@@ -1,88 +1,30 @@
 //! Raster inputs from the editable document compositor.
-use super::{CHANNELS, Paint, Result};
+use super::Result;
+use crate::drawing_scratch::temporary_file;
 use crate::document_raster;
 use crate::icc::profile_bytes;
 use crate::icc_pixels::with_rgba_conversion;
-use crate::material_stack::{DRAW, plan_bake};
 use crate::sampling::{DocumentSamples, sample_material_document};
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
 use memmap2::{Mmap, MmapOptions};
-use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs::File,
-    io::{BufReader, BufWriter, Write},
-    path::{Path, PathBuf},
+    io::Write,
+    path::PathBuf,
     sync::Arc,
 };
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone)]
 struct RasterEntry {
-    width: usize,
-    height: usize,
+    size: [usize; 2],
     space: String,
-    file: String,
+    file: Option<Arc<File>>,
 }
 
-#[derive(Default, Deserialize, Serialize)]
-struct Manifest {
-    rasters: HashMap<String, RasterEntry>,
-}
-
-pub(super) fn stage(
-    paint: Paint,
-    assets: &IndexMap<String, PathBuf>,
-    destination: &Path,
-    resolution: usize,
-) -> Result<()> {
-    let planned = plan_bake(&paint.layers)?;
-    let mut ids = IndexSet::new();
-    for (layer, plan) in paint.layers.iter().zip(planned) {
-        if plan.action == DRAW {
-            for (channel, amount) in CHANNELS.iter().zip(plan.channels) {
-                if let Some(id) = layer["documentMaps"][channel.name]
-                    .as_str()
-                    .filter(|_| amount > 0.0)
-                {
-                    ids.insert(id);
-                }
-            }
-        }
-    }
-    let mut output = Manifest::default();
-    for (index, id) in ids.into_iter().enumerate() {
-        let document = paint
-            .image_documents
-            .get(id)
-            .ok_or("缺少材质引用的图像文档")?;
-        let raster = document_raster::texture(id, &paint.image_documents, assets, resolution)?;
-        let [width, height] = raster.size;
-        let file = format!("{index}.rgba");
-        let mut writer = BufWriter::new(File::create(destination.with_file_name(&file))?);
-        writer.write_all(raster.pixels.as_flattened())?;
-        writer.flush()?;
-        let space = document["colorSpace"]
-            .as_str()
-            .ok_or("图像文档缺少颜色空间")?
-            .to_owned();
-        output.rasters.insert(
-            id.to_owned(),
-            RasterEntry {
-                width,
-                height,
-                space,
-                file,
-            },
-        );
-    }
-    let mut file = BufWriter::new(File::create(destination)?);
-    serde_json::to_writer(&mut file, &output)?;
-    file.flush()?;
-    Ok(())
-}
-
+#[derive(Default)]
 pub(super) struct DocumentRasters {
-    directory: PathBuf,
+    scratch: Option<PathBuf>,
     entries: HashMap<String, RasterEntry>,
     rasters: HashMap<(String, bool), Arc<RasterPixels>>,
 }
@@ -109,86 +51,39 @@ impl RasterPixels {
 }
 
 impl DocumentRasters {
-    pub(super) fn load(path: Option<&Path>) -> Result<Self> {
-        let (directory, entries) = match path {
-            Some(path) => {
-                let manifest: Manifest =
-                    serde_json::from_reader(BufReader::new(File::open(path)?))?;
-                (
-                    path.parent().ok_or("图像文档清单路径无效")?.to_owned(),
-                    manifest.rasters,
-                )
-            }
-            None => (PathBuf::new(), HashMap::new()),
-        };
-        Ok(Self {
-            directory,
-            entries,
-            rasters: HashMap::new(),
-        })
+    pub(super) fn baking(scratch: PathBuf) -> Self {
+        Self {
+            scratch: Some(scratch),
+            ..Self::default()
+        }
     }
 
     pub(super) fn image(&mut self, id: &str, color: bool) -> Result<DocumentImage> {
-        let entry = self
-            .entries
-            .get(id)
-            .ok_or_else(|| format!("缺少材质引用的图像文档像素：{id}"))?;
+        let entry = &self.entries[id];
         let convert = color && !matches!(entry.space.as_str(), "srgb" | "linear");
         let key = (id.to_owned(), convert);
-        let size = [entry.width, entry.height];
-        let length = entry
-            .width
-            .checked_mul(entry.height)
-            .and_then(|area| area.checked_mul(4))
-            .filter(|&bytes| bytes != 0)
-            .ok_or("图像文档像素尺寸无效")?;
+        let width = entry.size[0];
         if !self.rasters.contains_key(&key) {
-            if let Some(RasterPixels::Memory(raw)) =
-                self.rasters.get(&(id.to_owned(), false)).map(Arc::as_ref)
-            {
-                let mut pixels = raw.clone();
-                with_rgba_conversion(
-                    profile_bytes(&entry.space)?,
-                    profile_bytes("srgb")?,
-                    entry.width,
-                    |apply| {
-                        for row in pixels.chunks_exact_mut(entry.width) {
-                            apply(row);
-                        }
-                    },
-                )?;
-                self.rasters
-                    .insert(key.clone(), Arc::new(RasterPixels::Memory(pixels)));
-            } else {
-                let file = File::open(self.directory.join(&entry.file))?;
-                if file.metadata()?.len() != length as u64 {
-                    return Err("图像文档像素缓冲区长度不正确".into());
-                }
-                // The job owns these private files. Preparation closes them before
-                // mapping and the server removes them after the baker exits.
-                let raster = if convert {
-                    let mut pixels = unsafe { MmapOptions::new().map_copy(&file)? };
-                    with_rgba_conversion(
-                        profile_bytes(&entry.space)?,
-                        profile_bytes("srgb")?,
-                        entry.width,
-                        |apply| {
-                            for row in pixels.as_chunks_mut::<4>().0.chunks_exact_mut(entry.width) {
-                                apply(row);
-                            }
-                        },
-                    )?;
-                    pixels.make_read_only()?
+            let raster = if let Some(file) = &entry.file {
+                // The bake is the only owner of the scratch file. Its contents
+                // are complete before mapping and remain immutable until drop.
+                if convert {
+                    let mut pixels = unsafe { MmapOptions::new().map_copy(file)? };
+                    convert_profile(&entry.space, width, pixels.as_chunks_mut::<4>().0)?;
+                    RasterPixels::Mapped(pixels.make_read_only()?)
                 } else {
-                    unsafe { MmapOptions::new().map(&file)? }
-                };
-                self.rasters
-                    .insert(key.clone(), Arc::new(RasterPixels::Mapped(raster)));
-            }
+                    RasterPixels::Mapped(unsafe { MmapOptions::new().map(file)? })
+                }
+            } else {
+                let mut pixels = self.rasters[&(id.to_owned(), false)].pixels().to_vec();
+                convert_profile(&entry.space, width, &mut pixels)?;
+                RasterPixels::Memory(pixels)
+            };
+            self.rasters.insert(key.clone(), Arc::new(raster));
         }
         Ok(DocumentImage {
             pixels: Arc::clone(&self.rasters[&key]),
-            size,
+            size: entry.size,
             srgb: color && entry.space != "linear",
         })
     }
@@ -220,17 +115,25 @@ impl DocumentRasters {
                 .insert((id.to_owned(), false), Arc::clone(&last.pixels));
             return Ok(());
         }
+        if self.scratch.is_some() && self.entries.is_empty() {
+            println!("material-documents");
+        }
         let raster = document_raster::texture(id, paint, assets, resolution)?;
-        let [width, height] = raster.size;
         let space = document["colorSpace"]
             .as_str()
             .ok_or("图像文档缺少颜色空间")?;
-        let entry = RasterEntry {
-            width,
-            height,
+        let mut entry = RasterEntry {
+            size: raster.size,
             space: space.to_owned(),
-            file: String::new(),
+            file: None,
         };
+        if let Some(scratch) = &self.scratch {
+            let mut file = temporary_file(scratch)?;
+            file.write_all(raster.pixels.as_flattened())?;
+            entry.file = Some(Arc::new(file));
+            self.entries.insert(id.to_owned(), entry);
+            return Ok(());
+        }
         let pixels = Arc::new(RasterPixels::Memory(raster.pixels));
         if let Some(last) = preview {
             *last = Some(PreviewDocument {
@@ -244,6 +147,15 @@ impl DocumentRasters {
         self.rasters.insert((id.to_owned(), false), pixels);
         Ok(())
     }
+}
+
+fn convert_profile(space: &str, width: usize, pixels: &mut [[u8; 4]]) -> Result<()> {
+    with_rgba_conversion(profile_bytes(space)?, profile_bytes("srgb")?, width, |apply| {
+        for row in pixels.chunks_exact_mut(width) {
+            apply(row);
+        }
+    })?;
+    Ok(())
 }
 
 pub(super) struct DocumentImage {

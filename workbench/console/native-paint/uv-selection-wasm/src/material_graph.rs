@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 mod edit;
 pub(super) mod library;
+pub(super) mod paint;
 mod schema;
 mod texture_maps;
 
