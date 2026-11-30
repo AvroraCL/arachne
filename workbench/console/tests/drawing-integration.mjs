@@ -411,11 +411,17 @@ try{
   assert.deepEqual(rgba(await imagePng('clipping-hidden.png',hiddenClips.revision,clipDoc),clipSamples)[1],
     [[200,80,30,255],[0,0,0,0],[0,0,0,0],[0,0,0,0]]);
   await page.getByRole('button',{name:'显示 剪贴底层',exact:true}).click();
+  const shownClips=await until(async()=>{
+    const current=await api(projectRoute);
+    return current.revision>hiddenClips.revision&&clipState(current,clipBase).visible&&current;
+  },'显示剪贴底层');
+  await page.getByRole('button',{name:'隐藏 剪贴底层',exact:true}).waitFor();
   await clipButton.click({button:'right'});
   await page.getByRole('menuitem',{name:'释放剪贴蒙版'}).click();
   const released=await until(async()=>{
     const current=await api(projectRoute);
-    return !clipState(current,clipColor).clipped&&!clipState(current,clipEffect).clipped&&current;
+    return current.revision>shownClips.revision&&!clipState(current,clipColor).clipped&&
+      !clipState(current,clipEffect).clipped&&current;
   },'释放选中层和上方剪贴层');
   await page.reload();
   await canvas.waitFor();
