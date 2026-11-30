@@ -525,15 +525,6 @@ mod wasm {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn finish_model_update(pointer: *const u8, length: usize) -> u64 {
-        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
-        match super::model_update::finish(bytes) {
-            Ok(plan) => reply(&plan),
-            Err(error) => reply(&serde_json::json!({"error": error})),
-        }
-    }
-
-    #[no_mangle]
     pub unsafe extern "C" fn recover_model_steps(
         pointer: *const u8, length: usize, request_len: usize
     ) -> u64 {

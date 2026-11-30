@@ -3,11 +3,8 @@
 use super::model_state;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use std::collections::BTreeSet;
 
 const SOURCE_MISMATCH: &str = "建模步骤绑定的源模型与当前工程不一致";
-const SAME: &str = "所选模型与当前工程相同";
-const INVALID_HISTORY: &str = "历史投影模型清单无效";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,57 +69,5 @@ pub(super) fn prepare(bytes: &[u8]) -> Result<Preparation, &'static str> {
         replay_count,
         marked_materials,
         transmission_materials,
-    })
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Finish {
-    old_sha: String,
-    model_sha256: String,
-    input_sha: String,
-    previous_input_sha: Option<String>,
-    surfaces: Vec<(String, Option<String>)>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct Replacement {
-    binding: String,
-    model_sha256: String,
-    history: BTreeSet<String>,
-}
-
-pub(super) fn finish(bytes: &[u8]) -> Result<Replacement, &'static str> {
-    let request: Finish = serde_json::from_slice(bytes).map_err(|_| INVALID_HISTORY)?;
-    if request.model_sha256 == request.old_sha
-        || request.input_sha == request.old_sha
-        || request.previous_input_sha.as_deref() == Some(request.input_sha.as_str())
-    {
-        return Err(SAME);
-    }
-    if !model_state::hex(&request.model_sha256, 64) {
-        return Err(INVALID_HISTORY);
-    }
-    let mut history = BTreeSet::new();
-    for (key, source) in request.surfaces {
-        let sha = source.unwrap_or_else(|| {
-            if key == "original" {
-                request.old_sha.clone()
-            } else {
-                key
-            }
-        });
-        if !model_state::hex(&sha, 64) {
-            return Err(INVALID_HISTORY);
-        }
-        if sha != request.model_sha256 {
-            history.insert(sha);
-        }
-    }
-    Ok(Replacement {
-        binding: request.model_sha256[..32].to_owned(),
-        model_sha256: request.model_sha256,
-        history,
     })
 }

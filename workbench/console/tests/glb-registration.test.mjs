@@ -112,6 +112,11 @@ test('native GLB registration preserves embedded data, selects drawable UVs and 
     return {out,...command};
   };
   const json=(out,name)=>JSON.parse(fs.readFileSync(path.join(out,name+'.json'),'utf8'));
+  function describe(input,folder=input){
+    const result=spawnSync(tools,['describe-glb-registration',folder,input],{encoding:'utf8'});
+    assert.equal(result.status,0,result.stderr);
+    return JSON.parse(result.stdout);
+  }
   const source=make('原始模型');
   const first=register(source,'首次登记',{material:'default'});
   assert.equal(first.status,0,first.stderr);
@@ -135,11 +140,37 @@ test('native GLB registration preserves embedded data, selects drawable UVs and 
 
   const options={previousModel:baseline,targetMaterial:meta.material};
   const updated=make('移动一个顶点',{x:2});
-  const allowed=register(updated,'允许更新',{...options,
+  const core=['model.glb','base.png','metadata.json','registration.json'];
+  const parentFile=name=>path.join(first.out,name);
+  const historyFingerprints=Object.fromEntries(core.map(name=>[parentFile(name),sha(fs.readFileSync(parentFile(name)))]));
+  const retention={oldSha:meta.source_sha256,baseImage:parentFile('base.png'),files:historyFingerprints,
+    surfaces:[['original',null],['edited',meta.source_sha256]]};
+  const allowed=register(updated,'允许更新',{...options,retention,
     positionReplay:[{type:'vertexPositions',targets:[{mesh:0,vertices:[0],positions:[.25,0,0]}]}]});
   assert.equal(allowed.status,0,allowed.stderr);
   assert.equal(json(allowed.out,'metadata').uv_before,meta.uv_before);
+  assert.deepEqual(json(allowed.out,'metadata').history,[meta.source_sha256]);
+  for(const name of core){
+    const file=path.join(allowed.out,'history',meta.source_sha256,name);
+    assert.equal(sha(fs.readFileSync(file)),historyFingerprints[parentFile(name)]);
+  }
+  assert.equal(sha(fs.readFileSync(path.join(allowed.out,'base.png'))),historyFingerprints[parentFile('base.png')]);
   assert.deepEqual(json(allowed.out,'registration').cameras.center,[2,-3.5,2]);
+  const final=path.join(temp,'发布目录'),description=describe(allowed.out,final);
+  const historical=path.join('history',meta.source_sha256,'model.glb');
+  assert.equal(description.source.reviewSource,path.join(final,'model.glb'));
+  assert.equal(description.source.files[path.join(final,historical)],meta.source_sha256);
+  assert.deepEqual(Object.keys(description.source.files),
+    [...core,...core.map(name=>path.join('history',meta.source_sha256,name))].map(name=>path.join(final,name)));
+  fs.appendFileSync(path.join(allowed.out,historical),'altered');
+  assert.match(describe(allowed.out,final).error,/指纹不一致/);
+  assert.equal(describe(path.join(temp,'不存在')).code,'ENOENT');
+  const corrupt=register(updated,'拒绝损坏历史',{...options,retention:{
+    ...retention,files:{...historyFingerprints,[parentFile('registration.json')]:'0'.repeat(64)}
+  }});
+  assert.notEqual(corrupt.status,0);
+  assert.match(corrupt.stderr,/历史投影模型的登记文件已改变/);
+  assert.equal(fs.existsSync(path.join(corrupt.out,'metadata.json')),false);
   const conflicted=register(updated,'冲突更新',{...options,
     positionReplay:[{type:'vertexPositions',targets:[{mesh:0,vertices:[1],positions:[.25,0,0]}]}]});
   assert.notEqual(conflicted.status,0);
@@ -260,6 +291,9 @@ test('native GLB registration preserves embedded data, selects drawable UVs and 
   assert.deepEqual(json(staged,'topology'),topology);
   const faces='cache/mapping/faces.npz';
   assert.equal(sha(fs.readFileSync(path.join(staged,'surface',faces))),report.files[faces]);
+  const migrated=describe(staged).source;
+  assert.equal(migrated.preservedSurface,true);
+  assert.equal(migrated.files[path.join(staged,'surface',faces)],report.files[faces]);
 
   const destination=path.join(temp,'准备好的视口'),viewportConfig=path.join(temp,'视口.json');
   fs.writeFileSync(path.join(converted,'viewport-scene.json'),JSON.stringify({mesh_count:1}));

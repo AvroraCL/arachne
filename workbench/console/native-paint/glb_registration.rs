@@ -2,6 +2,7 @@
 
 use crate::document_png::encode;
 use crate::glb_binary::write_glb;
+use crate::glb_history::Retention;
 use crate::glb_topology::write_model_topology;
 use crate::mesh_vectors::{cross, difference, dot, unit, Point};
 use crate::model_transform::{compose, replay_steps, Matrix, Step};
@@ -29,6 +30,7 @@ struct Config {
     out: PathBuf,
     material: Option<Selection>,
     previous_model: Option<PathBuf>,
+    retention: Option<Retention>,
     target_material: Option<String>,
     #[serde(default)]
     position_replay: Vec<Step>,
@@ -352,13 +354,22 @@ pub fn register_glb(config_file: &Path) -> Result<()> {
     let output = config.out.join("model.glb");
     write_glb(&output, &serde_json::to_vec(&metadata.document)?, model.binary)?;
     let sha = sha256_reader(File::open(output)?)?;
+    let input_sha = digest_hex(Sha256::digest(&input));
     write_model_topology(&model, &sha, &config.out.join("topology.json"))?;
-    write_json(&config.out.join("metadata.json"), json!({
-        "source_sha256":sha, "input_sha256":digest_hex(Sha256::digest(&input)),
+    let mut definition = json!({
+        "source_sha256":sha, "input_sha256":input_sha,
         "uv_before":summary.uv, "uv_after":summary.uv, "uv_unchanged":true,
         "mesh_count":model.plan.primitives.len(), "vertex_count":summary.vertex_count,
         "material":metadata.label(selected), "base":base
-    }))?;
+    });
+    if let Some(retention) = &config.retention {
+        let previous = config.previous_model.as_deref().ok_or("历史投影模型清单无效")?;
+        let history = retention.stage(previous, &config.out, &sha, &input_sha)?;
+        if !history.is_empty() {
+            definition["history"] = serde_json::to_value(history)?;
+        }
+    }
+    write_json(&config.out.join("metadata.json"), definition)?;
     if config.previous_model.is_none() {
         let mut info = png::Info::with_size(4096, 4096);
         info.color_type = png::ColorType::Rgb;

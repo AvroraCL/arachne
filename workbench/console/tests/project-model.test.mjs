@@ -10,7 +10,7 @@ import {prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {captureVertexPositions,transformVertexPositions} from '../public/model-edit-steps.mjs';
 
 import {profileFile,profileScene} from '../public/profile-model.mjs';
-import {finishModelUpdateGeometry,inspectObj,prepareModelUpdateGeometry,recoverModelStepsGeometry} from '../public/uv-selection-geometry.mjs';
+import {inspectObj,prepareModelUpdateGeometry,recoverModelStepsGeometry} from '../public/uv-selection-geometry.mjs';
 
 test.before(async()=>{
   const originalFetch=globalThis.fetch;
@@ -24,8 +24,8 @@ test.before(async()=>{
 });
 
 const matrix=new Matrix4().makeTranslation(2,3,4).toArray();
-test('GLB update keeps only the absolute-edit replay prefix and unique historical sources',()=>{
-  const oldSha='b'.repeat(64),modelSha256='c'.repeat(64),older='a'.repeat(64);
+test('GLB update keeps only the absolute-edit replay prefix',()=>{
+  const oldSha='b'.repeat(64),modelSha256='c'.repeat(64);
   const vertex={vertices:[2],positions:[1,.25,0]};
   const transform={matrix,targets:[{id:7}]},native={matrix,targets:[{object:'wing'}]};
   const modeling={version:2,binding:oldSha.slice(0,32),modelSha256:oldSha,
@@ -35,10 +35,6 @@ test('GLB update keeps only the absolute-edit replay prefix and unique historica
   assert.deepEqual(prepareModelUpdateGeometry({oldSha,modeling,materials}),
     {replayCount:2,markedMaterials:['marked','both'],transmissionMaterials:['glass','both']});
   assert.throws(()=>prepareModelUpdateGeometry({oldSha:modelSha256,modeling,materials}),/源模型与当前工程不一致/);
-  const request={oldSha,modelSha256,inputSha:'d'.repeat(64),previousInputSha:'e'.repeat(64),
-    surfaces:[['original',null],['edited',oldSha],[modelSha256,null],[older,null]]};
-  assert.deepEqual(finishModelUpdateGeometry(request),{binding:modelSha256.slice(0,32),modelSha256,history:[older,oldSha]});
-  assert.throws(()=>finishModelUpdateGeometry({...request,inputSha:request.previousInputSha}),/相同/);
 });
 
 test('material geometry replays object then vertex commands without accumulating on polling',()=>{

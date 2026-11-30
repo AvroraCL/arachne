@@ -1033,7 +1033,6 @@ export function processSurfaceBindingsGeometry(bindings,items,pin){
 }
 
 export const prepareModelUpdateGeometry=request=>projectJSON('prepare_model_update',request);
-export const finishModelUpdateGeometry=request=>projectJSON('finish_model_update',request);
 
 export function recoverModelStepsGeometry(raw,objects,meshes){
   if(raw==null)return [];

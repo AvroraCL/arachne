@@ -22,7 +22,7 @@ export async function nativeDemoTemplate(executable){
       const tools=executable??paintToolsExecutable();
       await execute(tools,['demo-glb',input],{windowsHide:true,timeout:20000});
       const staging=await registerGlb(input,scratch,{executable:tools});
-      const document=await describeGlbRegistration(demo,nativeDemoProjectId,staging);
+      const document=await describeGlbRegistration(demo,nativeDemoProjectId,staging,tools);
       atomic(path.join(staging,'project.json'),{...document,source:portableSource(document.source),
         name:'示例模型 · PBR 涂装',revision:0,updated:new Date().toISOString()});
       try{await fs.rename(staging,demo);}
@@ -31,7 +31,7 @@ export async function nativeDemoTemplate(executable){
       }
     }finally{await fs.rm(scratch,{recursive:true,force:true});}
   }
-  const [document,verified]=await Promise.all([read(template),describeGlbRegistration(demo,nativeDemoProjectId)]);
+  const [document,verified]=await Promise.all([read(template),describeGlbRegistration(demo,nativeDemoProjectId,demo,executable)]);
   const expected=portableSource(verified.source);
   if(document.id!==nativeDemoProjectId||document.revision!==0||JSON.stringify(document.source)!==JSON.stringify(expected))
     throw Error('原生示例模型或登记文件发生变化，请使用干净副本重新生成');
