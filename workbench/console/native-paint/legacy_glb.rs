@@ -77,11 +77,11 @@ struct Slot {
 }
 
 #[derive(Deserialize, Serialize)]
-struct Design {
+pub(crate) struct Design {
     #[serde(default, deserialize_with = "legacy_flag")]
-    flip_u: bool,
+    pub(crate) flip_u: bool,
     #[serde(default, deserialize_with = "legacy_flag")]
-    flip_v: bool,
+    pub(crate) flip_v: bool,
 }
 
 fn legacy_flag<'de, D: Deserializer<'de>>(source: D) -> std::result::Result<bool, D::Error> {

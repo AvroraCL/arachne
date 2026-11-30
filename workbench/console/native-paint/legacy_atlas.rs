@@ -2,6 +2,7 @@
 
 use crate::glb_registration::{field, set, Object};
 use crate::glb_surface_cache::{member, read_json, stage, write_json};
+use crate::legacy_viewport::LegacyUvStreams;
 use crate::registration_atlas::{rasterize_legacy, LegacyFace};
 use crate::registration_cache::{read_atlas_flags, write_npz, CacheReader, NumericArray};
 use crate::registration_topology::{choose_views, legacy_edges};
@@ -26,11 +27,17 @@ struct Material {
     file: String,
 }
 
-pub fn build_legacy_atlases(cache: &Path, baseline: Option<(&str, &Path)>) -> Result<()> {
+pub fn build_legacy_atlases(cache: &Path, baseline: Option<(&str, &Path, &str)>) -> Result<()> {
     let start = Instant::now();
     stage("计算投影邻接与 UV 接缝")?;
     let report_path = cache.join("geometry-input.json");
     let mut report: Object = read_json(&report_path)?;
+    let streams = LegacyUvStreams::new(cache, "original");
+    let uv_digest = streams.verify("生成映射期间原 UV 发生变化")?;
+    if baseline.is_some_and(|(_, _, expected)| expected != uv_digest) {
+        return Err("重建映射与登记模型的原 UV 不一致".into());
+    }
+    LegacyUvStreams::fill_report(&mut report, &uv_digest)?;
     let extraction: f64 = field(&report, "seconds")?.ok_or("旧表面缓存缺少提取耗时")?;
     let settings: Settings = read_json(&cache.join("resolved_config.json"))?;
     let count: usize = field(&report, "triangles")?.ok_or("旧表面缓存缺少面数")?;
@@ -46,7 +53,7 @@ pub fn build_legacy_atlases(cache: &Path, baseline: Option<(&str, &Path)>) -> Re
     {
         return Err("旧表面缓存的尺寸、面数或视图数量无效".into());
     }
-    if let Some((target, _)) = baseline {
+    if let Some((target, _, _)) = baseline {
         if !materials.iter().any(|material| material.name == target) {
             return Err("重建的旧表面没有目标材质".into());
         }
@@ -182,7 +189,7 @@ pub fn build_legacy_atlases(cache: &Path, baseline: Option<(&str, &Path)>) -> Re
                 visible: visible.get(face).copied().flatten(),
             });
         let (mut atlas, visibility) = rasterize_legacy(faces, size, recover);
-        if let Some((_, file)) = baseline.filter(|(name, _)| *name == material.name) {
+        if let Some((_, file, _)) = baseline.filter(|(name, _, _)| *name == material.name) {
             let [protected, collision] = read_atlas_flags(file, size)?;
             // The old flags remain protective, but must not change which texels
             // were classified as overlaps by this rebuild's visibility pass.
@@ -229,6 +236,7 @@ pub fn build_legacy_atlases(cache: &Path, baseline: Option<(&str, &Path)>) -> Re
     }
     fs::remove_file(input_file)?;
     fs::remove_file(report_path)?;
+    streams.remove()?;
     let seconds = extraction + start.elapsed().as_secs_f64();
     set(&mut report, "seconds", (seconds * 100.0).round() / 100.0)?;
     write_json(&cache.join("geometry_report.json"), report)?;

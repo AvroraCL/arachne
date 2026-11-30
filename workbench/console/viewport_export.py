@@ -1,26 +1,13 @@
 # coding: utf-8
 """Read a Blender scene and export viewport geometry and raw UV streams."""
-from array import array
 import json
 import sys
 from pathlib import Path
 
 import bpy
 
-
-def write_uv_stream(path, meshes):
-    # Keep the original UTF-8 names and little-endian float layout so existing
-    # project registrations retain exactly the same SHA-256 fingerprints.
-    with path.open('wb') as stream:
-        for obj in sorted(meshes, key=lambda item: item.name):
-            stream.write(obj.name.encode())
-            for layer in obj.data.uv_layers:
-                stream.write(layer.name.encode())
-                values = array('f', [0.0]) * (2 * len(layer.data))
-                layer.data.foreach_get('uv', values)
-                if sys.byteorder != 'little':
-                    values.byteswap()
-                values.tofile(stream)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from blender_uv import write_uv_stream
 
 
 def export_viewport(config):

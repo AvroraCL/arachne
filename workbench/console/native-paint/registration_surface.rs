@@ -172,6 +172,64 @@ pub(crate) fn uv_in_range(uv: Uv) -> bool {
     uv.iter().flatten().all(|coordinate| (0.0..=1.0).contains(coordinate))
 }
 
+/// Read one UV per Blender triangle corner and classify the original 0–1 tile.
+///
+/// # Safety
+/// UVs and triangle loops are aligned arrays of the given lengths. Both
+/// outputs hold triangle_count entries and are disjoint from other arrays.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_collect_legacy_triangle_uv_v1(
+    uv: *const [f32; 2],
+    uv_count: usize,
+    loops: *const [i32; 3],
+    triangle_count: usize,
+    triangles: *mut MaybeUninit<[[f32; 2]; 3]>,
+    valid: *mut MaybeUninit<u8>,
+) -> bool {
+    let (uv, loops, triangles, valid) = unsafe {
+        (
+            from_raw_parts(uv, uv_count),
+            from_raw_parts(loops, triangle_count),
+            from_raw_parts_mut(triangles, triangle_count),
+            from_raw_parts_mut(valid, triangle_count),
+        )
+    };
+    for ((&[a, b, c], triangle), flag) in loops.iter().zip(triangles).zip(valid) {
+        let (Some(&a), Some(&b), Some(&c)) = (uv.get(a as usize), uv.get(b as usize), uv.get(c as usize)) else {
+            return false;
+        };
+        let values = [a, b, c];
+        triangle.write(values);
+        flag.write(u8::from(uv_in_range(values.map(|point| point.map(f64::from)))));
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blender_triangle_uvs_keep_corner_order_and_reject_invalid_tiles() {
+        let uv = [[-0.0, 1.0], [0.0, 0.0], [0.7, 0.3], [1.01, 0.0], [f32::NAN, 0.0]];
+        let loops = [[2, 0, 1], [2, 3, 0], [4, 1, 2]];
+        let mut triangles = [MaybeUninit::uninit(); 3];
+        let mut valid = [MaybeUninit::uninit(); 3];
+        let mut collect = |loops: &[[i32; 3]]| unsafe {
+            arachne_collect_legacy_triangle_uv_v1(
+                uv.as_ptr(), uv.len(), loops.as_ptr(), loops.len(), triangles.as_mut_ptr(), valid.as_mut_ptr(),
+            )
+        };
+        assert!(!collect(&[[2, -1, 0]]));
+        assert!(collect(&loops));
+        let flags = valid.map(|flag| unsafe { flag.assume_init() });
+        assert_eq!(flags, [1, 0, 0]);
+        let first = unsafe { triangles[0].assume_init() };
+        assert_eq!(first, [uv[2], uv[0], uv[1]]);
+        assert_eq!(first[1][0].to_bits(), (-0.0_f32).to_bits());
+    }
+}
+
 pub(crate) fn drawable_uv(normal: Point, [[u, v], [u1, v1], [u2, v2]]: Uv) -> bool {
     dot(normal, normal).sqrt() > 0.5 &&
         ((u1 - u) * (v2 - v) - (v1 - v) * (u2 - u)).abs() > 1e-12

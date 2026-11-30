@@ -13,7 +13,7 @@ import bpy
 from mathutils import Matrix
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from viewport_export import write_uv_stream
+from blender_uv import write_uv_stream
 
 
 def apply_steps(steps):

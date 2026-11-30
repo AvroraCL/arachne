@@ -30,6 +30,7 @@ function generate(){
     atomic(path.join(staging,'guides/resolved_config.json'),{...config,resolution:512});
     atomic(path.join(staging,'cache/resolved_config.json'),config);
     blender(tool('prepare_guides.py'),[path.join(staging,'guides')]);
+    execFileSync(paintToolsExecutable(),['legacy-guides',path.join(staging,'guides')],{stdio:'inherit',timeout:180_000});
     blender(tool('geometry.py'),[path.join(staging,'cache')]);
     execFileSync(paintToolsExecutable(),['legacy-atlas',path.join(staging,'cache')],{stdio:'inherit',timeout:180_000});
     const guide=read(path.join(staging,'guides/report.json'));

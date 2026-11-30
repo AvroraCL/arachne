@@ -1,4 +1,4 @@
-//! Orthographic guide images and depth buffers for registered GLB models.
+//! Orthographic guide images and depth buffers for registered models.
 
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -143,14 +143,14 @@ pub unsafe extern "C" fn arachne_rasterize_registration_guides_v1(
         )
     };
     draw(points, shading, normals, protected, valid_uv, camera, buffers.side, images, owner,
-        |index, value| { depth[index].write(value); })
+        |index, value| { depth[index].write(value); }).is_some()
 }
 
 fn draw(
     points: &[Triangle], shading: &[Triangle], normals: &[Point], protected: &[u8], valid_uv: &[u8],
     camera: &GuideCamera, side: usize, images: &mut [u8], owner: &mut [i32],
     mut write_depth: impl FnMut(usize, f32),
-) -> bool {
+) -> Option<usize> {
     let len = side * side;
     let (silhouette, rest) = images.split_at_mut(len);
     let (facing, rest) = rest.split_at_mut(len);
@@ -160,10 +160,14 @@ fn draw(
     let mut raster = GuideRaster { side, camera, owner, depth: &mut depths, facing };
     let limit = dot(difference(camera.location, camera.center), camera.direction) - 1e-7;
     let scale = (side - 1) as f64;
+    let mut crossing = 0;
     for (face, &triangle) in points.iter().enumerate() {
         let projected = triangle.map(|point| camera.project(point, scale));
         if projected.iter().any(|point| point[2] >= limit) {
-            return false;
+            return None;
+        }
+        if projected.iter().any(|&[u, v, _]| u < 0.0 || v < 0.0 || u > scale || v > scale) {
+            crossing += 1;
         }
         raster.triangle(face as i32, projected, shading[face], normals[face]);
     }
@@ -185,13 +189,14 @@ fn draw(
             }
         }
     }
-    true
+    Some(crossing)
 }
 
 pub(crate) struct Guides {
     pub(crate) images: Vec<u8>,
     pub(crate) owner: Vec<i32>,
     pub(crate) depth: Vec<f32>,
+    pub(crate) crossing: usize,
 }
 
 pub(crate) fn rasterize(
@@ -199,11 +204,10 @@ pub(crate) fn rasterize(
     valid_uv: &[u8], camera: &GuideCamera, side: usize,
 ) -> Result<Guides, &'static str> {
     let length = side * side;
-    let mut result = Guides { images: vec![0; 5 * length], owner: vec![-1; length], depth: vec![0.; length] };
-    if !draw(points, shading, normals, protected, valid_uv, camera, side, &mut result.images,
-        &mut result.owner, |index, value| result.depth[index] = value) {
-        return Err("投影相机位于模型内部或背面，请将相机移到模型前方");
-    }
+    let mut result = Guides { images: vec![0; 5 * length], owner: vec![-1; length], depth: vec![0.; length], crossing: 0 };
+    result.crossing = draw(points, shading, normals, protected, valid_uv, camera, side, &mut result.images,
+        &mut result.owner, |index, value| result.depth[index] = value)
+        .ok_or("投影相机位于模型内部或背面，请将相机移到模型前方")?;
     Ok(result)
 }
 
@@ -237,5 +241,11 @@ mod tests {
         assert!(unsafe { depth[2].assume_init() }.is_nan());
         camera.location[2] = 0.0;
         assert!(!bake(&camera));
+        camera.location[2] = 2.0;
+        camera.span = 0.8;
+        camera.flip_u = true;
+        let clipped = rasterize(&triangles, &shading, &normals, &[0, 1], &[1, 1], &camera, 3).unwrap();
+        assert_eq!(clipped.crossing, 2);
+        assert_eq!(clipped.owner[4], 0);
     }
 }

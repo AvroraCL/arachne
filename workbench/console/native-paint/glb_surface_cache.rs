@@ -68,12 +68,12 @@ struct Cameras {
 }
 
 #[derive(Deserialize)]
-struct View {
-    right: Point,
-    up: Point,
-    dir: Point,
-    cam_loc: Point,
-    span: f64,
+pub(crate) struct View {
+    pub(crate) right: Point,
+    pub(crate) up: Point,
+    pub(crate) dir: Point,
+    pub(crate) cam_loc: Point,
+    pub(crate) span: f64,
 }
 
 #[derive(Deserialize)]
@@ -105,9 +105,9 @@ fn margin() -> f32 { 0.08 }
 fn facing_power() -> f64 { 3.0 }
 
 #[derive(Deserialize)]
-struct Guide {
+pub(crate) struct Guide {
     #[serde(default = "facing_power")]
-    facing_power: f64,
+    pub(crate) facing_power: f64,
 }
 
 impl Default for Guide {

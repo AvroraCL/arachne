@@ -8,7 +8,8 @@ import bpy
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from viewport_export import export_viewport, write_uv_stream
+from blender_uv import write_uv_stream
+from viewport_export import export_viewport
 
 
 def source_triangles(obj, uv_name, material):

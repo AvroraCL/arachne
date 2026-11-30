@@ -19,6 +19,41 @@ struct Config {
     destination: PathBuf,
 }
 
+pub(crate) struct LegacyUvStreams {
+    before: PathBuf,
+    after: PathBuf,
+}
+
+impl LegacyUvStreams {
+    pub(crate) fn new(folder: &Path, name: &str) -> Self {
+        Self {
+            before: folder.join(format!("{name}-uv-before.bin")),
+            after: folder.join(format!("{name}-uv-after.bin")),
+        }
+    }
+
+    pub(crate) fn verify(&self, changed: &str) -> Result<String> {
+        let before = sha256_reader(File::open(&self.before)?)?;
+        let after = sha256_reader(File::open(&self.after)?)?;
+        if before != after {
+            return Err(changed.into());
+        }
+        Ok(before)
+    }
+
+    pub(crate) fn remove(self) -> Result<()> {
+        fs::remove_file(self.before)?;
+        fs::remove_file(self.after)?;
+        Ok(())
+    }
+
+    pub(crate) fn fill_report(report: &mut Object, uv: &str) -> Result<()> {
+        set(report, "uv_before_sha256", uv)?;
+        set(report, "uv_after_sha256", uv)?;
+        set(report, "uv_unchanged", true)
+    }
+}
+
 pub(crate) fn verified_viewport_uv(
     source: &Path,
     expected: &str,
@@ -27,12 +62,7 @@ pub(crate) fn verified_viewport_uv(
     if sha256_reader(File::open(source)?)? != expected {
         return Err("旧模型文件在导出时变化".into());
     }
-    let before = sha256_reader(File::open(exported.join("viewport-uv-before.bin"))?)?;
-    let after = sha256_reader(File::open(exported.join("viewport-uv-after.bin"))?)?;
-    if before != after {
-        return Err("旧模型的原 UV 在导出时变化".into());
-    }
-    Ok(before)
+    LegacyUvStreams::new(exported, "viewport").verify("旧模型的原 UV 在导出时变化")
 }
 
 pub fn finish_legacy_viewport(config: &Path) -> Result<()> {

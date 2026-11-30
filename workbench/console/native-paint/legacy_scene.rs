@@ -4,6 +4,8 @@ use crate::glb_surface_cache::{
     collect_hashes, digest_file, member, read_json, remove_existing, stage, write_json,
 };
 use crate::legacy_atlas::build_legacy_atlases;
+use crate::legacy_guides::build_legacy_guides;
+use crate::legacy_viewport::LegacyUvStreams;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
@@ -118,34 +120,28 @@ impl LegacyScene {
 
     pub fn finish(&self) -> Result<()> {
         stage("校验原 UV 与保护区")?;
-        let before = self.out.join("scene-uv-before.bin");
-        let after = self.out.join("scene-uv-after.bin");
-        let uv = digest_file(&before)?;
-        if digest_file(&after)? != uv {
-            return Err("建模过程改变了原 UV".into());
-        }
+        let streams = LegacyUvStreams::new(&self.out, "scene");
+        let uv = streams.verify("建模过程改变了原 UV")?;
         let cache = self.out.join("cache");
         let baseline: Geometry = read_json(&self.source.cache_run.join("geometry_report.json"))?;
-        let rebuilt: Geometry = read_json(&cache.join("geometry-input.json"))?;
-        if !baseline.uv_unchanged
-            || !rebuilt.uv_unchanged
-            || baseline.uv_after_sha256 != baseline.uv_before_sha256
-            || rebuilt.uv_after_sha256 != baseline.uv_before_sha256
-            || rebuilt.uv_before_sha256 != baseline.uv_before_sha256
-        {
+        if !baseline.uv_unchanged || baseline.uv_after_sha256 != baseline.uv_before_sha256 {
             return Err("重建映射与登记模型的原 UV 不一致".into());
         }
         let atlas = baseline.atlas(&self.source.cache_run, &self.source.material)?;
-        build_legacy_atlases(&cache, Some((&self.source.material, &atlas)))?;
+        build_legacy_atlases(
+            &cache,
+            Some((&self.source.material, &atlas, &baseline.uv_before_sha256)),
+        )?;
 
+        let guides = self.out.join("guides");
+        build_legacy_guides(&guides)?;
         let model = digest_file(&self.out.join("model.blend"))?;
         let mut files = BTreeMap::from([("model.blend".to_string(), model.clone())]);
-        for folder in [cache, self.out.join("guides")] {
+        for folder in [cache, guides] {
             collect_hashes(&self.out, &folder, &mut files)?;
         }
         let source = self.verify_source()?;
-        fs::remove_file(before)?;
-        fs::remove_file(after)?;
+        streams.remove()?;
         let report = self.out.join("report.json.tmp");
         write_json(
             &report,

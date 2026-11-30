@@ -1,10 +1,8 @@
 """Blender-only geometry stage. Runs in a disposable background process."""
 import bpy
 import bmesh
-import hashlib
 import json
 import re
-import struct
 import sys
 import time
 from pathlib import Path
@@ -12,6 +10,7 @@ import numpy as np
 from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from projection_scope import protected_faces
+from blender_uv import triangle_uvs, write_uv_stream
 
 OUT = Path(sys.argv[sys.argv.index('--') + 1]).resolve()
 cfg = json.loads((OUT/'resolved_config.json').read_text(encoding='utf-8'))
@@ -30,16 +29,6 @@ else:
     raise RuntimeError('Supported model formats: .obj and .blend')
 scene = bpy.context.scene
 
-def uv_digest(objects):
-    h = hashlib.sha256()
-    for obj in sorted(objects, key=lambda x: x.name):
-        h.update(obj.name.encode('utf-8'))
-        for layer in obj.data.uv_layers:
-            h.update(layer.name.encode('utf-8'))
-            for loop in layer.data:
-                h.update(struct.pack('<ff', *loop.uv))
-    return h.hexdigest()
-
 all_meshes = [o for o in scene.objects if o.type == 'MESH']
 include = cfg.get('include_objects')
 if include:
@@ -51,7 +40,7 @@ if not objects: raise RuntimeError('No mesh objects selected')
 # disposable background scene; the input file and current Blender are untouched.
 for obj in all_meshes:
     if obj not in objects: bpy.data.objects.remove(obj, do_unlink=True)
-uv_before = uv_digest(objects)
+write_uv_stream(OUT/'original-uv-before.bin', objects)
 faces = []
 materials = []
 mat_ids = {}
@@ -66,11 +55,11 @@ for oi, obj in enumerate(objects):
         try: flip = bm.calc_volume(signed=True) < 0
         finally: bm.free()
     mesh.calc_loop_triangles()
+    uvs, valid_uv = triangle_uvs(mesh, layer)
     transform = obj.matrix_world
     normal_transform = transform.to_3x3().inverted().transposed()
-    for tri in mesh.loop_triangles:
-        uv = np.array([tuple(layer.data[li].uv) for li in tri.loops], dtype=np.float32)
-        if not np.isfinite(uv).all() or (uv < 0).any() or (uv > 1).any():
+    for tri, uv, valid in zip(mesh.loop_triangles, uvs, valid_uv):
+        if not valid:
             excluded_uv_faces += 1
             continue
         poly = mesh.polygons[tri.polygon_index]
@@ -139,12 +128,11 @@ np.savez(OUT/'atlas-input.npz', positions=positions,
          slots=np.asarray(slots, dtype=np.int32), centers=centers,
          candidates=candidates, partial=partial, scores=scores, projection_excluded=projection_excluded)
 
-uv_after=uv_digest(objects)
-if uv_before != uv_after: raise RuntimeError('UV changed during geometry stage')
+write_uv_stream(OUT/'original-uv-after.bin', objects)
 report={'blender':bpy.app.version_string,'objects':len(objects),'triangles':N,'out_of_tile_triangles':excluded_uv_faces,
         'min_projection_cos':cfg.get('min_projection_cos',0),'projection_excluded_faces':int(projection_excluded.sum()),
-        'normal_policy':cfg['normal_policy'],'overlap_policy':cfg['overlap_policy'],'uv_before_sha256':uv_before,'uv_after_sha256':uv_after,
-        'uv_unchanged':True,'materials':[{'name':n,'file':s} for n,s in safe_names.items()],
+        'normal_policy':cfg['normal_policy'],'overlap_policy':cfg['overlap_policy'],
+        'materials':[{'name':n,'file':s} for n,s in safe_names.items()],
         'view_names':names,'seconds':time.time()-start}
 (OUT/'geometry-input.json').write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding='utf-8')
 print('geometry extraction complete',flush=True)
