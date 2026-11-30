@@ -3,8 +3,11 @@ import {paintToolsExecutable} from './paint-tools.mjs';
 
 export function spawnOwnedWorker(executable,args,{cacheLock,cwd,env}={}){
   const command=cacheLock?['run-owned-geometry',cacheLock]:['run-owned'];
+  // On Windows, libuv kills non-detached supervisors with the service, but
+  // their children can survive. Let the supervisor handle EOF and reap its
+  // worker before releasing the cache lease.
   const worker=spawn(paintToolsExecutable(),[...command,executable,...args],
-    {cwd,env,stdio:['pipe','pipe','pipe'],windowsHide:true,shell:false});
+    {cwd,env,stdio:['pipe','pipe','pipe'],detached:process.platform==='win32',windowsHide:true,shell:false});
   // EOF is the cancellation signal even if the service exits unexpectedly.
   worker.stdin.on('error',()=>{});
   return worker;
