@@ -30,7 +30,7 @@ pub(crate) struct Layer<'a> {
     pub(crate) passthrough: bool,
     pub(crate) styles: Option<StyleSpec>,
     pub(crate) blend_if: Option<ToneOptions>,
-    mask_enabled: bool,
+    pub(crate) mask_enabled: bool,
 }
 
 impl Layer<'_> {
@@ -145,13 +145,14 @@ impl Hit {
 struct Stack<'a> {
     layers: &'a [Layer<'a>],
     draw_source: &'a DrawSource<'a>,
-    read_mask: &'a dyn Fn(usize, *mut *const DrawingMask) -> bool,
+    read_mask: &'a ReadMask<'a>,
     transfer: WorkingTransfer,
     size: usize,
     nominal_size: usize,
 }
 
 type DrawSource<'a> = dyn Fn(usize, Action, &mut [Pixel], isize, bool) -> Result<f32, Box<dyn std::error::Error>> + 'a;
+type ReadMask<'a> = dyn Fn(usize, &mut dyn FnMut(Option<&DrawingMask>) -> RenderResult) -> RenderResult + 'a;
 
 fn plan(layers: &[Layer<'_>]) -> Vec<Step> {
     let mut children = HashMap::<_, Vec<_>>::new();
@@ -165,9 +166,9 @@ fn plan(layers: &[Layer<'_>]) -> Vec<Step> {
 
 pub(crate) fn paint_native(
     layers: &[Layer<'_>], target: &mut [Pixel], size: usize, nominal_size: usize,
-    transfer: WorkingTransfer, draw_source: &DrawSource<'_>,
+    transfer: WorkingTransfer, draw_source: &DrawSource<'_>, read_mask: &ReadMask<'_>,
 ) -> RenderResult {
-    let stack = Stack { layers, draw_source, read_mask: &|_, _| false, transfer, size, nominal_size };
+    let stack = Stack { layers, draw_source, read_mask, transfer, size, nominal_size };
     stack.paint(target, &plan(layers), 0, None, &mut Vec::new())
 }
 
@@ -205,13 +206,11 @@ impl Stack<'_> {
         hits: &mut Vec<Hit>,
     ) -> RenderResult {
         let group = &self.layers[index];
-        let mut mask = null();
-        if group.mask_enabled && !(self.read_mask)(index, &mut mask) {
-            return Err("drawing callback failed".into());
+        if group.mask_enabled {
+            (self.read_mask)(index, &mut |mask| self.paint_group(target, index, children, depth, pick, hits, mask))
+        } else {
+            self.paint_group(target, index, children, depth, pick, hits, None)
         }
-        let result = self.paint_group(target, index, children, depth, pick, hits, unsafe { mask.as_ref() });
-        let released = mask.is_null() || (self.read_mask)(index, null_mut());
-        result.and(released.then_some(()).ok_or_else(|| "drawing mask release failed".into()))
     }
 
     fn paint_group(
@@ -346,7 +345,15 @@ pub unsafe extern "C" fn arachne_render_document_stack_v4(
                 Err("drawing callback failed".into())
             }
         };
-        let read_mask = |index, mask| unsafe { (callbacks.mask)(index, mask) };
+        let read_mask = |index, paint: &mut dyn FnMut(Option<&DrawingMask>) -> RenderResult| {
+            let mut mask = null();
+            if !unsafe { (callbacks.mask)(index, &mut mask) } {
+                return Err("drawing callback failed".into());
+            }
+            let result = paint(unsafe { mask.as_ref() });
+            let released = mask.is_null() || unsafe { (callbacks.mask)(index, null_mut()) };
+            result.and(released.then_some(()).ok_or_else(|| "drawing mask release failed".into()))
+        };
         let stack = Stack { layers: &layers, draw_source: &draw_source, read_mask: &read_mask,
             transfer: WorkingTransfer::new(space), size, nominal_size };
         let pick = (sample >= 0).then_some(Pick { id: sample as usize, local });

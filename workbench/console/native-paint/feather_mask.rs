@@ -1,11 +1,13 @@
 //! Replay drawing masks for arbitrary pixel queries and feathered tiles.
 
-use crate::filters::blur;
+use crate::filters::{blur, gaussian_box};
 use crate::image_gradient::{mask_gradient_value, texel, Gradient};
 use crate::mask::{rasterize_translated_rectangle, Mask, DOCUMENT_TILE_PIXELS};
+use crate::mask_replay::MaskPixels;
 use crate::sampling::{blend_mapped_mask, MaskProjection, MaskWarpStep, MASK_REPLAY_BLOCK};
 use crate::uv_selection::UvMask;
 use std::ffi::c_void;
+use std::ptr::null;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 #[repr(C)]
@@ -428,6 +430,75 @@ pub struct DocumentMask {
     source_count: usize,
     gradient: *const MaskGradient,
     base: f32,
+}
+
+pub(crate) const DEFAULT_MASK_SPACE: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+pub(crate) struct AuthoredGradient {
+    pub(crate) axes: [f64; 4],
+    pub(crate) stops: [f32; 2],
+    pub(crate) radial: bool,
+    pub(crate) space: [f64; 6],
+    pub(crate) clip: Option<[f64; 4]>,
+}
+
+pub(crate) struct AuthoredMask {
+    pub(crate) grid: [usize; 4],
+    pub(crate) current: [f64; 6],
+    pub(crate) gradient: Option<AuthoredGradient>,
+    pub(crate) base: f64,
+    pub(crate) density: f64,
+    pub(crate) feather: f64,
+    pub(crate) rectangles: Vec<([usize; 4], f32, f32)>,
+}
+
+impl AuthoredMask {
+    pub(crate) fn read<T>(&self, use_mask: impl FnOnce(Option<&DrawingMask>) -> T) -> T {
+        if self.density == 0.0 {
+            return use_mask(None);
+        }
+        let [side, resolution, _, _] = self.grid;
+        let strokes = MaskPixels::rectangles(side, &self.rectangles);
+        let samples = strokes.samples();
+        let source = WarpedMaskSource {
+            ids: samples.ids.as_ptr(), alpha: samples.alpha.as_ptr(), value: samples.value.as_ptr(),
+            count: samples.ids.len(), grid: self.grid, authored: DEFAULT_MASK_SPACE, step: 0,
+        };
+        if self.gradient.is_none() && self.base == 1.0 && source.count == 0 {
+            return use_mask(None);
+        }
+        let clip = self.gradient.as_ref().and_then(|gradient| gradient.clip)
+            .map(|rect| MaskGradientClip { rect, window: [0; 4], pixels: null(), weighted: false });
+        let gradient = self.gradient.as_ref().map(|gradient| MaskGradient {
+            axes: gradient.axes, stops: gradient.stops, radial: gradient.radial,
+            authored: gradient.space, step: 0, clip: clip.as_ref().map_or(null(), |clip| clip),
+        });
+        let plan = DocumentMask {
+            grid: self.grid, current: self.current,
+            steps: [].as_ptr(), step_count: 0, sources: &source, source_count: usize::from(source.count != 0),
+            gradient: gradient.as_ref().map_or(null(), |gradient| gradient), base: self.base as f32,
+        };
+        let raster;
+        let sparse;
+        let (data, kind) = if (gradient.is_some() || source.count != 0) && self.feather != 0.0 {
+            let (half, edge) = gaussian_box(self.feather * resolution as f64 / 4096.0);
+            if gradient.is_some() {
+                let mut coverage = vec![0.0; side * side];
+                // The gradient, clip and stroke data all live past this call.
+                unsafe { arachne_feather_document_mask_v1(&plan, half, edge, coverage.as_mut_ptr()) };
+                raster = coverage;
+                (raster.as_ptr().cast(), 2)
+            } else {
+                let mask = MaskSource { ids: source.ids, alpha: source.alpha, value: source.value,
+                    count: source.count, grid: self.grid, shift: [0.0; 2], direct: true };
+                sparse = FeatheredMask::from_sources(self.grid, [0.0; 2], &[mask], plan.base, half, edge, false);
+                ((&sparse as *const FeatheredMask).cast(), 1)
+            }
+        } else {
+            ((&plan as *const DocumentMask).cast(), 0)
+        };
+        use_mask(Some(&DrawingMask { data, density: self.density, kind }))
+    }
 }
 
 impl DocumentMask {

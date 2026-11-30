@@ -241,6 +241,35 @@ fn run(batch: Batch<'_>, program: &Program) {
 
 pub struct PreparedAdjustment(Program);
 
+impl PreparedAdjustment {
+    pub(crate) fn authored(input: &serde_json::Value) -> Result<(Self, bool), &'static str> {
+        Program::authored(input).map(|(program, neutral)| (Self(program), neutral))
+            .ok_or("绘制调色层参数无效")
+    }
+
+    pub(crate) fn apply(
+        &self, target: &mut [[f32; 4]], space: &str, opacity: f32, blend: u8, mask: Option<&DrawingMask>,
+    ) {
+        let space = if matches!(self.0, Program::Exposure(_)) { "linear" } else { space };
+        let options = LayerOptions { transfer: WorkingTransfer::new(space), opacity, blend };
+        let Some(mask) = mask else {
+            run(Batch::Layer { target, mask: None, options: &options }, &self.0);
+            return;
+        };
+        let count = target.len();
+        let mut scratch = Vec::new();
+        let mut ids = Vec::with_capacity(count.min(DOCUMENT_TILE_PIXELS));
+        for start in (0..count).step_by(DOCUMENT_TILE_PIXELS) {
+            let end = (start + DOCUMENT_TILE_PIXELS).min(count);
+            occupied_ids(&target[start..end], start, &mut ids);
+            if !ids.is_empty() {
+                let weights = unsafe { mask.weights(&ids, &mut scratch) };
+                run(Batch::Layer { target, mask: Some((&ids, weights)), options: &options }, &self.0);
+            }
+        }
+    }
+}
+
 /// # Safety
 /// Input is readable JSON for a point adjustment and neutral is writable.
 #[no_mangle]
@@ -274,23 +303,8 @@ pub unsafe extern "C" fn arachne_apply_adjustment_layer_v3(
     space: *const u8, space_length: usize, opacity: f32, blend: u8, mask: Option<&DrawingMask>,
 ) -> bool {
     let Ok(space) = std::str::from_utf8(unsafe { from_raw_parts(space, space_length) }) else { return false };
-    let space = if matches!(program.0, Program::Exposure(_)) { "linear" } else { space };
-    let options = LayerOptions { transfer: WorkingTransfer::new(space), opacity, blend };
     let target = unsafe { from_raw_parts_mut(target, count) };
-    let Some(mask) = mask else {
-        run(Batch::Layer { target, mask: None, options: &options }, &program.0);
-        return true;
-    };
-    let mut scratch = Vec::new();
-    let mut ids = Vec::with_capacity(count.min(DOCUMENT_TILE_PIXELS));
-    for start in (0..count).step_by(DOCUMENT_TILE_PIXELS) {
-        let end = (start + DOCUMENT_TILE_PIXELS).min(count);
-        occupied_ids(&target[start..end], start, &mut ids);
-        if !ids.is_empty() {
-            let weights = unsafe { mask.weights(&ids, &mut scratch) };
-            run(Batch::Layer { target, mask: Some((&ids, weights)), options: &options }, &program.0);
-        }
-    }
+    program.apply(target, space, opacity, blend, mask);
     true
 }
 

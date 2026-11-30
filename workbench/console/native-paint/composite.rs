@@ -327,8 +327,8 @@ pub struct TileBlend {
 }
 
 impl TileBlend {
-    pub(crate) fn drawing(opacity: f32, mode: u8, clipped: bool) -> Self {
-        Self { opacity, mode, clipped, sample: -1, tone: std::ptr::null(), edge: std::ptr::null(),
+    pub(crate) fn drawing(opacity: f32, mode: u8, clipped: bool, edge: Option<&[f32; 4]>) -> Self {
+        Self { opacity, mode, clipped, sample: -1, tone: std::ptr::null(), edge: edge.map_or(std::ptr::null(), |edge| edge),
             space: std::ptr::null(), space_length: 0 }
     }
 

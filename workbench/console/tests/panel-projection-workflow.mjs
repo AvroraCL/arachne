@@ -122,13 +122,37 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
     {op:'image',action:'addLayer',documentId:vector,layerId:'vector-ramp',kind:'gradient',patch:{
       gradient:{kind:'linear',start:[.46,.49],end:[.54,.53],colors:['#e0241e','#184fe0'],alpha:[.17,.64]}
     }},
-    {op:'image',action:'addLayer',documentId:vector,layerId:group,kind:'group',patch:{blend:'overlay',opacity:.62}},
-    {op:'image',action:'addLayer',documentId:vector,layerId:shape,kind:'shape',parentId:group,patch:{
-      x:.497,y:.501,scale:.06,rotation:16,opacity:.78,
-      shape:{kind:'rectangle',width:230,height:65,fill:'#ffc050',stroke:'#151814',strokeWidth:2,cornerRadius:9}
+    {op:'image',action:'addLayer',documentId:vector,layerId:group,kind:'group',patch:{
+      blend:'overlay',opacity:.62,maskEnabled:true,maskBase:.23,maskDensity:.78,maskFeather:3.5,
+      maskGradient:{kind:'radial',start:[.492,.499],end:[.52,.507],colors:['#eeeeee','#272727'],
+        alpha:[.81,.73],clip:[.465,.48,.535,.52]},
+      styles:{shadow:{enabled:true,color:'#1c2c43',opacity:59,x:7,y:-4,blur:3}}
     }},
+    {op:'image',action:'addLayer',documentId:vector,layerId:shape,kind:'shape',parentId:group,patch:{
+      x:.497,y:.501,scale:.06,rotation:16,opacity:.78,maskEnabled:true,maskBase:.32,maskDensity:.86,maskFeather:5,
+      shape:{kind:'rectangle',width:230,height:65,fill:'#ffc050',stroke:'#151814',strokeWidth:2,cornerRadius:9},
+      styles:{outline:{enabled:true,color:'#121823',width:3,position:'outside'}},
+      edgeDecontaminate:{color:'#fafafa',amount:.4}
+    }},
+    ...[
+      {rect:[.466,.486,.516,.514],opacity:.81,value:.95},
+      {rect:[.498,.497,.532,.512],opacity:.57,value:.09}
+    ].map(stroke=>({op:'image',action:'stroke',documentId:vector,layerId:shape,target:'mask',
+      stroke:{uv:true,...stroke}})),
     {op:'image',action:'addLayer',documentId:vector,layerId:'vector-image',kind:'image',parentId:group,patch:{
-      asset:maps.color,scale:.052,x:.511,y:.5,rotation:21,stretch:[-.8,.56],blend:'screen',opacity:.51,clipped:true
+      asset:maps.color,scale:.052,x:.511,y:.5,rotation:21,stretch:[-.8,.56],blend:'screen',opacity:.51,clipped:true,
+      styles:{overlay:{enabled:true,color:'#adddee'},gradient:{enabled:false,start:'#442288',end:'#18bb91',angle:25}}
+    }},
+    {op:'image',action:'addLayer',documentId:vector,layerId:'vector-blur',kind:'adjustment',parentId:group,patch:{
+      clipped:true,opacity:.67,blend:'screen',maskEnabled:true,maskBase:.31,
+      adjustment:{type:'gaussianBlur',radius:7.4}
+    }},
+    {op:'image',action:'addLayer',documentId:vector,layerId:'vector-exposure',kind:'adjustment',patch:{
+      opacity:.72,maskEnabled:true,maskDensity:.8,maskBase:.4,
+      adjustment:{type:'exposure',exposure:.7,offset:.03,gamma:1.12}
+    }},
+    {op:'image',action:'addLayer',documentId:vector,layerId:'vector-sharpen',kind:'adjustment',patch:{
+      opacity:.78,maskEnabled:false,adjustment:{type:'unsharpMask',radius:4.7,amount:134,threshold:17}
     }},
     {op:'update',id,patch:{materialId:null,maps:{},channels:{color:true,metallic:false,roughness:true,normal:true}}},
     ...['color','roughness','normal'].map(channel=>({op:'image',action:'bind',documentId:vector,channel,materialLayerId:id}))
@@ -158,7 +182,7 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   const commands=[];
   await bakeMaterialStack(draft,path.join(folder,'vector-native-input.json'),async(exe,args)=>{
     commands.push(args[0]);
-    assert.ok(!args.includes('--stage-material-documents'),'native vector stack should never launch Python');
+    assert.ok(!args.includes('--stage-material-documents'),'native drawing and adjustment stack should never launch Python');
     execFileSync(exe,args,{windowsHide:true,timeout:90000});
   });
   assert.deepEqual(commands,['stage-material-documents','bake-material-fills']);
@@ -173,7 +197,7 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   const backToVector=await api(paint+'/undo',{revision:bound.revision});
   doc=await api(paint+'/undo',{revision:backToVector.revision});
   assert.ok((await sample(doc)).equals(final));
-  console.log('Native vector and mixed drawing sources match the triplanar 1K and 4K reference maps and coverage.');
+  console.log('Feathered masks, layer and group effects, exposure, clipped blur and sharpening match the triplanar 1K and 4K reference bytes.');
   const decalName='画布贴花样张.png';
   const translucent=path.join(folder,'translucent.png');
   execFileSync(python,['-c',[

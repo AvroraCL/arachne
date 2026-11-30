@@ -146,12 +146,12 @@ pub unsafe extern "C" fn arachne_gaussian_blur_v1(
 
 #[repr(C)]
 pub struct SpatialOptions {
-    opacity: f32,
-    amount: f32,
-    threshold: f32,
-    mode: u8,
-    clipped: bool,
-    sharpen: bool,
+    pub(crate) opacity: f32,
+    pub(crate) amount: f32,
+    pub(crate) threshold: f32,
+    pub(crate) mode: u8,
+    pub(crate) clipped: bool,
+    pub(crate) sharpen: bool,
 }
 
 fn mix(back: &mut [f32; 4], filtered: [f32; 4], opacity: f32) {
@@ -261,25 +261,33 @@ pub unsafe extern "C" fn arachne_plan_spatial_filter_v2(
     canvas: *const [f32; 4], width: usize, height: usize,
     radius: f64, options: &SpatialOptions, region: &mut SpatialRegion,
 ) -> bool {
+    let canvas = unsafe { from_raw_parts(canvas, width * height) };
+    let Some(planned) = plan_spatial_filter(canvas, width, radius, options) else { return false };
+    *region = planned;
+    true
+}
+
+pub(crate) fn plan_spatial_filter(
+    canvas: &[[f32; 4]], width: usize, radius: f64, options: &SpatialOptions,
+) -> Option<SpatialRegion> {
+    let height = canvas.len() / width;
     let radius = radius * width as f64 / 4096.0;
     if radius <= 0.0 || options.sharpen && (options.amount == 0.0 || options.threshold == 1.0) {
-        return false;
+        return None;
     }
-    let canvas = unsafe { from_raw_parts(canvas, width * height) };
     let rows = canvas.chunks_exact(width).map(|row| &row.as_flattened()[3..]);
     let [top, bottom, left, right] = alpha_bounds_from_rows(rows, width, height, 4);
     if bottom == 0 {
-        return false;
+        return None;
     }
     let (half, edge) = gaussian_box(radius);
     let padding = 3 * (half + 1);
     let top = top.saturating_sub(padding);
     let left = left.saturating_sub(padding);
-    *region = SpatialRegion {
+    Some(SpatialRegion {
         top, left, width: (right + padding).min(width) - left,
         height: (bottom + padding).min(height) - top, half, edge,
-    };
-    true
+    })
 }
 
 /// Copy, blur and composite the region onto the original drawing.
@@ -297,13 +305,20 @@ pub unsafe extern "C" fn arachne_apply_spatial_filter_v4(
     let Ok(space) = std::str::from_utf8(unsafe { from_raw_parts(space, space_length) }) else {
         return write_error(Err("invalid working color space".into()), error, capacity);
     };
+    let count = (region.top + region.height) * width;
+    let canvas = unsafe { from_raw_parts_mut(canvas, count) };
+    let result = apply_spatial_filter(canvas, width, region, options, space, mask);
+    write_error(result.map_err(Into::into), error, capacity)
+}
+
+pub(crate) fn apply_spatial_filter(
+    canvas: &mut [[f32; 4]], width: usize, region: &SpatialRegion, options: &SpatialOptions,
+    space: &str, mask: Option<&DrawingMask>,
+) -> std::io::Result<()> {
     let transfer = options.sharpen.then(|| WorkingTransfer::new(space));
     let SpatialRegion { top, left, width: crop_width, height, half, edge } = *region;
-    let canvas = unsafe { from_raw_parts_mut(canvas.add(top * width), height * width) };
-    let mut backing = match DrawingScratch::new(crop_width * height, true) {
-        Ok(backing) => backing,
-        Err(failure) => return write_error(Err(failure.into()), error, capacity),
-    };
+    let canvas = &mut canvas[top * width..(top + height) * width];
+    let mut backing = DrawingScratch::new(crop_width * height, true)?;
     let scratch = backing.pixels();
     for (original, row) in canvas.chunks_exact(width).zip(scratch.chunks_exact_mut(crop_width)) {
         row.copy_from_slice(&original[left..left + crop_width]);
@@ -311,7 +326,7 @@ pub unsafe extern "C" fn arachne_apply_spatial_filter_v4(
     blur(scratch.as_flattened_mut(), height, crop_width, 4, half, edge);
     let Some(mask) = mask else {
         composite_spatial_rows(canvas, width, left, crop_width, scratch, None, options, transfer.as_ref());
-        return 0;
+        return Ok(());
     };
     let mut weights = Vec::new();
     let strip = 32;
@@ -328,7 +343,7 @@ pub unsafe extern "C" fn arachne_apply_spatial_filter_v4(
         let coverage = unsafe { mask.weights(&ids, &mut weights) };
         composite_spatial_rows(target, width, left, crop_width, blurred, Some(coverage), options, transfer.as_ref());
     }
-    0
+    Ok(())
 }
 
 fn include_row<T: PartialOrd + Default + Copy>(

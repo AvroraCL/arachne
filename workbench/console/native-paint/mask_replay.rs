@@ -111,6 +111,46 @@ pub struct MaskView {
 }
 
 impl MaskPixels {
+    pub(crate) fn rectangles(side: usize, edits: &[([usize; 4], f32, f32)]) -> Self {
+        let mut ids = Vec::new();
+        let mut coverage = Coverage::default();
+        if edits.is_empty() {
+            return Self { ids, coverage };
+        }
+        let [top, bottom, left, right] =
+            edits
+                .iter()
+                .fold([side, 0, side, 0], |bounds, (edit, _, _)| {
+                    [
+                        bounds[0].min(edit[0]),
+                        bounds[1].max(edit[1]),
+                        bounds[2].min(edit[2]),
+                        bounds[3].max(edit[3]),
+                    ]
+                });
+        let mut row = vec![[0.0_f32; 2]; right - left];
+        for y in top..bottom {
+            row.fill([0.0; 2]);
+            for &([first, last, start, end], opacity, ink) in edits {
+                if (first..last).contains(&y) {
+                    let remaining = 1.0 - opacity;
+                    for [alpha, value] in &mut row[start - left..end - left] {
+                        *alpha = *alpha * remaining + opacity;
+                        *value = *value * remaining + ink * opacity;
+                    }
+                }
+            }
+            for (x, &[alpha, value]) in row.iter().enumerate() {
+                if alpha != 0.0 {
+                    ids.push((y * side + left + x) as i32);
+                    coverage.alpha.push(alpha);
+                    coverage.value.push(value);
+                }
+            }
+        }
+        Self { ids, coverage }
+    }
+
     pub(crate) fn samples(&self) -> Mask<'_> {
         Mask {
             ids: &self.ids,

@@ -144,7 +144,14 @@ fn rgb(value: &str) -> Option<[f64; 3]> {
 
 impl Program {
     pub(super) fn compile(bytes: &[u8]) -> Option<(Self, bool)> {
-        let spec: Spec = serde_json::from_slice(bytes).ok()?;
+        Self::compile_spec(serde_json::from_slice(bytes).ok()?)
+    }
+
+    pub(super) fn authored(input: &serde_json::Value) -> Option<(Self, bool)> {
+        Self::compile_spec(Spec::deserialize(input).ok()?)
+    }
+
+    fn compile_spec(spec: Spec) -> Option<(Self, bool)> {
         Some(match spec {
             Spec::BrightnessContrast {
                 brightness,

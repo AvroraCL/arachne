@@ -7,6 +7,7 @@ use crate::filters::alpha_bounds_from_rows;
 use crate::morphology::morph;
 use crate::transfer::WorkingTransfer;
 use serde::{de::Error, Deserialize, Deserializer};
+use serde_json::Value;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 type Rgb = [f32; 3];
@@ -17,6 +18,23 @@ pub(crate) struct StyleSpec {
     shadow: Option<Shadow>,
     overlay: Option<Overlay>,
     gradient: Option<Gradient>,
+}
+
+impl StyleSpec {
+    pub(crate) fn enabled(mut self, authored: &Value) -> Option<Self> {
+        if authored["outline"]["enabled"] != true { self.outline = None; }
+        if authored["shadow"]["enabled"] != true { self.shadow = None; }
+        if authored["overlay"]["enabled"] != true { self.overlay = None; }
+        if authored["gradient"]["enabled"] != true { self.gradient = None; }
+        (self.outline.is_some() || self.shadow.is_some() || self.overlay.is_some() || self.gradient.is_some()).then_some(self)
+    }
+
+    pub(crate) fn window_padding(&self) -> Option<usize> {
+        if self.gradient.is_some() { return None; }
+        let outline = self.outline.as_ref().map_or(0.0, |effect| effect.width);
+        let shadow = self.shadow.as_ref().map_or(0.0, |effect| effect.x.abs().max(effect.y.abs()) + 3.0 * effect.blur + 2.0);
+        Some((outline + shadow).ceil() as usize)
+    }
 }
 
 #[derive(Deserialize)]
