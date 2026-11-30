@@ -17,9 +17,3 @@ export const cyclesLightPathDefaults=Object.freeze(Object.fromEntries(Object.ent
 export function checkCyclesLightPaths(input){
   return processRenderOptions({operation:'lightPaths',raw:input??null,fields:cyclesLightPaths});
 }
-
-export function matchesCyclesLightPaths(expected,actual){
-  if(!expected||!actual)return expected===actual;
-  return Object.keys(cyclesLightPaths).every(key=>typeof expected[key]==='number'?
-    Number.isFinite(actual[key])&&Math.abs(expected[key]-actual[key])<=1e-6*Math.max(1,Math.abs(expected[key])):expected[key]===actual[key]);
-}

@@ -1,9 +1,8 @@
 """Fit a disposable camera for renders without an explicit viewport camera."""
 import bpy
-import math
 from mathutils import Vector, Matrix
 from bpy_extras.object_utils import world_to_camera_view
-from camera_framing import fit_camera, point_bounds
+from camera_framing import fit_camera, point_bounds, viewport_camera
 from blender_render_optics import apply_render_optics
 
 
@@ -87,15 +86,8 @@ def fit_render_camera(scene, optics=None):
 
 
 def viewport_camera_transform(requested):
-    # Invert the fixed Blender Z-up -> glTF Y-up basis.
-    convert = lambda value: Vector((value[0], -value[2], value[1]))
-    eye, target, up = (convert(requested[key]) for key in ('eye', 'target', 'up'))
-    z = (eye-target).normalized()
-    x = up.cross(z).normalized()
-    y = z.cross(x).normalized()
-    transform = Matrix((x, y, z)).transposed().to_4x4()
-    transform.translation = eye
-    return transform, (eye - target).length
+    camera = viewport_camera(requested)
+    return Matrix(camera.matrix), camera.target_distance, camera.focal_length
 
 
 def configure_render_camera(scene, settings, optics=None, camera=None):
@@ -106,7 +98,7 @@ def configure_render_camera(scene, settings, optics=None, camera=None):
     requested = settings.get('camera')
     if not requested:
         return fit_render_camera(scene, optics)
-    transform, target_distance = viewport_camera_transform(requested)
+    transform, target_distance, focal_length = viewport_camera_transform(requested)
     if camera is None:
         data = bpy.data.cameras.new('ArachneCyclesCamera')
         camera = bpy.data.objects.new('ArachneCyclesCamera', data)
@@ -116,7 +108,7 @@ def configure_render_camera(scene, settings, optics=None, camera=None):
     camera.matrix_world = transform
     data.sensor_fit, data.sensor_height = 'VERTICAL', 24
     data.type = 'ORTHO' if requested['projection'] == 'orthographic' else 'PERSP'
-    data.lens = 24/(2*math.tan(math.radians(requested['fov'])/2))
+    data.lens = focal_length
     data.ortho_scale = requested['orthoHeight']
     data.clip_start, data.clip_end = .001, 1000000
     scene.camera = camera

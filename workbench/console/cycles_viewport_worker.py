@@ -210,7 +210,7 @@ class Viewport:
         # Render and lens properties tag the scene for evaluation. Only change
         # the inputs affected by navigation so Cycles can reset directly to the new pose.
         if any(camera[key] != previous[key] for key in ('eye', 'target', 'up')):
-            transform, distance = viewport_camera_transform(camera)
+            transform, distance, _ = viewport_camera_transform(camera)
             self.camera.matrix_world = transform
             if optics and optics['enabled'] and optics['focusMode'] == 'target':
                 dof = self.camera.data.dof

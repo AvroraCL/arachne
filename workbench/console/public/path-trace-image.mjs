@@ -10,7 +10,7 @@ import {createPathTracingEngine} from './path-tracing-engine.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
 import {renderAppearanceDefaults} from './render-appearance.mjs';
 import {createStudioGround,placeStudioGround,studioGroundVisible,projectLightRig,projectEnvironment} from './path-trace-lighting.mjs';
-import {applyProjectLens} from './path-trace-camera.mjs';
+import {applyProjectLens,projectFrame} from './path-trace-camera.mjs';
 import {useRenderTextureAtlas} from './render-texture-atlas.mjs';
 import {completedPathTraceTarget,drawPathTrace} from './path-trace-display.mjs';
 
@@ -64,18 +64,11 @@ async function loadModel(input){
 }
 
 function makeCamera(settings,center,radius,optics,PhysicalCamera){
-  const {width,height}=settings,aspect=width/height;
-  const distance=radius/Math.sin(THREE.MathUtils.degToRad(19*Math.min(1,aspect)))*1.12;
-  const automatic={projection:'perspective',eye:center.clone().addScaledVector(
-    new THREE.Vector3(1,.75,1).normalize(),distance).toArray(),target:center.toArray(),up:[0,1,0],fov:38};
-  const view=settings.camera||automatic,eye=new THREE.Vector3(...view.eye);
-  const far=Math.max(eye.distanceTo(center)+radius*4,1);
-  const near=Math.max(.00001,far/1e7);
-  const half=(view.orthoHeight||1)/2;
+  const {view,aspect,near,far,halfX,halfY}=projectFrame(settings,center.toArray(),radius);
   const camera=view.projection==='orthographic'?
-    new THREE.OrthographicCamera(-half*aspect,half*aspect,half,-half,near,far):
+    new THREE.OrthographicCamera(-halfX,halfX,halfY,-halfY,near,far):
     new PhysicalCamera(view.fov,aspect,near,far);
-  camera.position.copy(eye);
+  camera.position.fromArray(view.eye);
   camera.up.fromArray(view.up);
   camera.lookAt(...view.target);
   applyProjectLens(camera,optics,view.target);

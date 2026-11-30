@@ -12,9 +12,64 @@ import {validateCyclesOutput} from '../cycles-output.mjs';
 import {normalizeDeliveryOptions,deliveryEditorValues,updateDeliveryOptions,captureDeliverySettings,captureRenderPreset,checkRenderPreset,renderPresetPreferences,createRenderPreferences,sameDeliveryCamera} from '../public/paint-delivery-options.mjs';
 import {cyclesOptions,resolvePaintRenderSettings} from '../cycles-options.mjs';
 import {pendingRenderFor} from '../public/paint-render-results.mjs';
+import {OrthographicCamera,PerspectiveCamera,Vector3} from 'three';
+import {applyProjectLens,projectFrame} from '../public/path-trace-camera.mjs';
+import {checkRenderOptics,matchesRenderOptics,renderOpticsDefaults} from '../public/render-optics.mjs';
+import {checkRenderAppearance,displayParameters,matchesRenderAppearance,renderAppearanceDefaults} from '../public/render-appearance.mjs';
+import {cyclesLightPathDefaults} from '../public/cycles-light-paths.mjs';
 
 const camera={projection:'perspective',eye:[12,6,12],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:20};
 const advancedDefaults={device:'auto',adaptive:true,noiseThreshold:.01,maxBounces:12,transparent:false};
+test('display transforms share exposure, gamma and contrast with frozen Cycles comparisons',()=>{
+  const requested={...renderAppearanceDefaults,look:'AgX - Medium Low Contrast',exposure:-2.5,gamma:1.8};
+  assert.deepEqual(checkRenderAppearance(requested),requested);
+  assert.deepEqual([...displayParameters(requested)],[2**-2.5,1/1.8,.8]);
+  assert.deepEqual([...displayParameters({...requested,look:'AgX - Medium High Contrast'})],[2**-2.5,1/1.8,1.2]);
+  assert.throws(()=>checkRenderAppearance({...requested,viewTransform:'Raw'}),/变换或对比度/);
+  assert.throws(()=>checkRenderAppearance({...requested,unexpected:undefined}),/色彩设置/);
+  assert.equal(matchesRenderAppearance(requested,{...requested,gamma:Math.fround(requested.gamma)}),true);
+  assert.equal(matchesRenderAppearance(requested,{...requested,gamma:1.9}),false);
+});
+
+test('portrait framing and saved cameras retain their clipping and lens rules',()=>{
+  const center=[2,-3,5],radius=1.25;
+  const portrait=projectFrame({width:149,height:301},center,radius);
+  const expected=new Vector3(1,.75,1).normalize().multiplyScalar(
+    radius/Math.sin(19*149/301*Math.PI/180)*1.12).add(new Vector3(...center));
+  assert.ok(expected.distanceTo(new Vector3(...portrait.view.eye))<1e-12);
+  assert.deepEqual(portrait.view.target,center);
+  assert.equal(portrait.near,.00001);
+  assert.ok(Math.abs(portrait.far-(expected.distanceTo(new Vector3(...center))+radius*4))<1e-12);
+  const saved={...camera,projection:'orthographic',orthoHeight:8};
+  const landscape=projectFrame({width:512,height:256,camera:saved},center,radius);
+  assert.deepEqual(landscape.view,saved);
+  assert.deepEqual([landscape.halfX,landscape.halfY],[8,4]);
+});
+
+test('camera lens applies target or manual focus and compares the observed Cycles report',()=>{
+  const optics=checkRenderOptics({...renderOpticsDefaults,blades:5,rotation:-37});
+  assert.throws(()=>checkRenderOptics({...optics,blades:2}),/景深数值/);
+  assert.throws(()=>checkRenderOptics({...optics,fStop:0}),/景深数值/);
+  assert.throws(()=>checkRenderOptics({...optics,fStop:undefined}),/景深数值/);
+  assert.throws(()=>checkRenderOptics({...optics,unexpected:undefined}),/景深设置/);
+  const camera=new PerspectiveCamera(),target=[.1,-1,3.5];
+  camera.position.set(2,3,4);
+  applyProjectLens(camera,optics,target);
+  const distance=camera.position.distanceTo(new Vector3(...target));
+  assert.ok(Math.abs(camera.focusDistance-distance)<1e-12);
+  assert.equal(camera.apertureBlades,5);
+  assert.ok(Math.abs(camera.apertureRotation+37*Math.PI/180)<1e-12);
+  assert.equal(matchesRenderOptics(optics,{...optics,targetDistance:distance,focusDistance:Math.fround(distance)}),true);
+  assert.equal(matchesRenderOptics(optics,{...optics,targetDistance:distance,focusDistance:distance+.01}),false);
+  applyProjectLens(camera,{...optics,focusMode:'distance',focusDistance:5});
+  assert.equal(camera.focusDistance,5);
+  applyProjectLens(camera,{...optics,enabled:false});
+  assert.equal(camera.bokehSize,0);
+  const ortho=new OrthographicCamera();
+  applyProjectLens(ortho,optics,target);
+  assert.equal(ortho.focusDistance,undefined);
+});
+
 test('a pending shot only covers the same revision, viewpoint and output settings',()=>{
   const settings={width:1024,height:768,samples:96,maxBounces:8,transparent:false,device:'cpu',fileFormat:'PNG',bitDepth:8,camera};
   const job={type:'paint-render',revision:8,status:'running',paintSettings:settings};
@@ -208,5 +263,45 @@ test('Cycles fingerprints the published PNG only when its report, IHDR and crop 
     const bytes=await readFile(file);
     await writeFile(file,bytes.subarray(0,25));
     await assert.rejects(()=>validateCyclesOutput(folder,settings,report,region),/位深与报告不一致/);
+  }finally{await rm(folder,{recursive:true,force:true});}
+});
+
+test('legacy viewport fingerprints only frames matching the frozen Cycles input and settings',async t=>{
+  if(!existsSync(paintToolsPath()))return t.skip('请先构建 Rust 工作台工具');
+  const folder=await mkdtemp(path.join(os.tmpdir(),'arachne-cycles-frame-测试-'));
+  try{
+    const width=7,height=5,source=path.join(folder,'scanlines.zlib'),frameInput=path.join(folder,'input.json');
+    await writeFile(source,deflateSync(Buffer.alloc((1+width*4)*height)));
+    const renderSha256=await writeRenderPng(source,path.join(folder,'cycles.png'),[width,height],8,'srgb');
+    const settings={width,height,camera,samples:2,device:'cpu',adaptive:true,noiseThreshold:.4,
+      lightPaths:{...cyclesLightPathDefaults,glossyFilter:.3,reflectiveCaustics:false}};
+    const appearance={...renderAppearanceDefaults,exposure:.4,gamma:1.2};
+    const texture={sha256:'texture',resolution:4096};
+    const input={settings,sourceSha256:'model',texture,revision:4,hiddenObjects:['Cover'],
+      renderVisibility:{Cover:true,Base:true},channels:{roughness:{enabled:true,sha256:'rough'}},renderAppearance:appearance};
+    await writeFile(frameInput,JSON.stringify(input));
+    const reportFile=path.join(folder,'validation.json');
+    const report={engine:'CYCLES',document_revision:4,source_sha256:'model',uv_unchanged:true,
+      source_saved:false,texture,camera,hidden_objects:input.hiddenObjects,samples:2,denoising:true,device:'CPU',
+      render_visibility:{Cover:false,Base:true},channels:{roughness:{applied:true,sha256:'rough'}},
+      resolution:[width,height],render_effective:{fileFormat:'PNG',bitDepth:8,colorMode:'RGBA',
+        adaptive:true,noiseThreshold:Math.fround(.4),lightPaths:{...settings.lightPaths,glossyFilter:Math.fround(.3)},
+        colorManagement:{...appearance,exposure:Math.fround(.4),gamma:Math.fround(1.2)}},
+      output:{file:'cycles.png',preview:'cycles.png',previewBitDepth:8}};
+    await writeFile(reportFile,JSON.stringify(report).replace('"eye":[12,6,12]','"eye":[12.0,6.0,12.0]'));
+    const verify=()=>validateCyclesOutput(folder,settings,null,null,{frameInput});
+    assert.deepEqual(await verify(),{renderSha256,device:'CPU'});
+    for(const mutate of [
+      r=>{r.document_revision++;},
+      r=>{r.camera.eye[0]++;},
+      r=>{r.render_visibility.Cover=true;},
+      r=>{r.channels.roughness.applied=false;},
+      r=>{r.render_effective.colorManagement.gamma=2;},
+      r=>{r.render_effective.lightPaths.reflectiveCaustics=true;}
+    ]){
+      const stale=structuredClone(report);mutate(stale);
+      await writeFile(reportFile,JSON.stringify(stale));
+      await assert.rejects(verify,/与当前模型、材质或相机不一致/);
+    }
   }finally{await rm(folder,{recursive:true,force:true});}
 });

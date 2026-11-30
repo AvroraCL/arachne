@@ -26,6 +26,12 @@ mod obj_input;
 mod placement;
 mod profile;
 mod profile_gltf;
+mod render_appearance;
+#[path = "../../render_appearance_report.rs"]
+mod render_appearance_report;
+mod render_camera;
+#[path = "../../render_camera_math.rs"]
+mod render_camera_math;
 #[path = "../../render_lighting.rs"]
 mod render_light_rig;
 mod render_lighting;
@@ -215,7 +221,7 @@ fn edit(request: Request) -> Result<Option<Selection>, &'static str> {
 }
 
 mod wasm {
-    use super::{edit, gltf_input, layer_batch, material_graph, model_binding, obj_input, profile, profile_gltf, render_lighting, render_options, render_scene, render_visibility, source_materials, Request, INVALID};
+    use super::{edit, gltf_input, layer_batch, material_graph, model_binding, obj_input, profile, profile_gltf, render_appearance, render_camera, render_lighting, render_options, render_scene, render_visibility, source_materials, Request, INVALID};
     use std::ptr::slice_from_raw_parts_mut;
 
     #[no_mangle]
@@ -330,6 +336,24 @@ mod wasm {
     pub unsafe extern "C" fn process_render_lighting(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         match render_lighting::process(bytes) {
+            Ok(value) => reply(&serde_json::json!({"value": value})),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn process_render_camera(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match render_camera::process(bytes) {
+            Ok(value) => reply(&serde_json::json!({"value": value})),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn process_render_appearance(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match render_appearance::process(bytes) {
             Ok(value) => reply(&serde_json::json!({"value": value})),
             Err(error) => reply(&serde_json::json!({"error": error})),
         }

@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import {renderLightPlan,renderLightingDefaults} from './render-lighting.mjs';
-import {renderAppearanceDefaults} from './render-appearance.mjs';
+import {displayParameters,renderAppearanceDefaults} from './render-appearance.mjs';
 
 const toneMappings={
   AgX:THREE.AgXToneMapping,Standard:THREE.LinearToneMapping,'Khronos PBR Neutral':THREE.NeutralToneMapping,
   Filmic:THREE.ACESFilmicToneMapping,Raw:THREE.NoToneMapping
 };
 
-export function projectTone(appearance=renderAppearanceDefaults){
-  return {toneMapping:toneMappings[appearance.viewTransform],toneMappingExposure:2**appearance.exposure};
+export function projectTone(appearance=renderAppearanceDefaults,toneMappingExposure=displayParameters(appearance)[0]){
+  return {toneMapping:toneMappings[appearance.viewTransform],toneMappingExposure};
 }
 
 export function projectLightRig(settings,center,radius){

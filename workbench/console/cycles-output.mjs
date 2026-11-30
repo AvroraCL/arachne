@@ -34,14 +34,17 @@ export async function verifyRenderExr(file,width,height,bitDepth,channels,{signa
   return sha256;
 }
 
-export async function validateCyclesOutput(folder,settings,cycles,region=null,{signal}={}){
+export async function validateCyclesOutput(folder,settings,cycles,region=null,{signal,frameInput}={}){
   signal?.throwIfAborted();
-  const passes=settings.renderPasses||[],{resolution,render_effective,output}=cycles;
+  const passes=settings.renderPasses||[];
   const request={resolution:region?.output||[settings.width,settings.height],format:settings.fileFormat??'PNG',
-    passes,passChannels:passes.length?renderPassChannels(passes):[],
-    report:{resolution,render_effective,output,passes:cycles.passes}};
+    passes,passChannels:passes.length?renderPassChannels(passes):[]};
+  if(!frameInput){
+    const {resolution,render_effective,output,passes}=cycles;
+    request.report={resolution,render_effective,output,passes};
+  }
   const {stdout}=await execute(paintToolsExecutable(),
-    ['verify-cycles-outputs',folder,JSON.stringify(request)],{signal,windowsHide:true}).catch(error=>{
+    ['verify-cycles-outputs',folder,JSON.stringify(request),...(frameInput?[frameInput]:[])],{signal,windowsHide:true}).catch(error=>{
     signal?.throwIfAborted();
     throw Error(error.stderr?.trim()||'无法核对 Cycles 输出',{cause:error});
   });

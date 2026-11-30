@@ -377,6 +377,13 @@ export const inspectRenderScene=(description,flags)=>projectJSON('inspect_render
 export const processRenderVisibility=request=>projectJSON('process_render_visibility',request).visibility;
 export const processRenderOptions=request=>projectJSON('process_render_options',request).value;
 export const processRenderLighting=request=>projectJSON('process_render_lighting',request).value;
+export const processRenderCamera=request=>projectJSON('process_render_camera',request).value;
+export const processRenderAppearance=request=>projectJSON('process_render_appearance',request).value;
+export function renderDisplayParameters(exposure,gamma,look){
+  const data=coordinates(3);
+  kernel.resolve_render_display(exposure,gamma,look,coordinatePointer);
+  return data;
+}
 const sourceMaterialSlots=registered=>registered&&{
   materials:registered.materials,transmissionMaterials:registered.transmissionMaterials
 };

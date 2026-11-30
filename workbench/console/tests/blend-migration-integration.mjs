@@ -14,6 +14,7 @@ import {nativeModelSteps,readModelMetadata} from '../model-binding.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 import {pythonExecutable} from '../python-runtime.mjs';
 import {resolveSource} from '../workspace-paths.mjs';
+import {cyclesLightPathDefaults} from '../public/cycles-light-paths.mjs';
 
 const root=path.resolve(import.meta.dirname,'..'),python=pythonExecutable();
 const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-blend-migrate-'));
@@ -222,17 +223,22 @@ try{
     version:1,binding:cachedView.key,modelSha256:cachedView.modelSha256,steps:legacySteps,
     nativeSteps:nativeModelSteps(legacyModel,legacySteps,oldTopology)
   }});
-  const view=await fetch(origin+paint(modeled.id)+'/render-view',{
+  const configured=await api(paint(modeled.id)+'/commands',{revision:modeled.revision,operations:[
+    {op:'renderAppearance',appearance:{viewTransform:'AgX',look:'AgX - Medium Low Contrast',exposure:.4,gamma:1.2}},
+    {op:'renderOptics',optics:{enabled:true,focusMode:'target',focusDistance:10,fStop:2.8,blades:5,rotation:15,ratio:1.1}}
+  ]});
+  const view=await fetch(origin+paint(configured.id)+'/render-view',{
     method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
-    body:JSON.stringify({revision:modeled.revision,quality:'draft',settings:{
-      width:112,height:96,samples:1,device:'cpu',camera:{
+    body:JSON.stringify({revision:configured.revision,quality:'draft',settings:{
+      width:112,height:96,samples:1,device:'cpu',adaptive:true,noiseThreshold:.035,
+      lightPaths:{...cyclesLightPathDefaults,glossyFilter:.3,reflectiveCaustics:false},camera:{
         projection:'orthographic',eye:[3,5,8],target:[0,0,0],up:[0,1,0],orthoHeight:6
       }
     }})
   });
   const pngBytes=Buffer.from(await view.arrayBuffer());
   assert.equal(view.status,200,view.ok?'':pngBytes.toString());
-  assert.equal(view.headers.get('x-cycles-revision'),String(modeled.revision));
+  assert.equal(view.headers.get('x-cycles-revision'),String(configured.revision));
   const renderedModel=view.headers.get('x-cycles-model');
   assert.match(renderedModel,/^[a-f\d]{64}$/);
   assert.notEqual(renderedModel,blendSha);

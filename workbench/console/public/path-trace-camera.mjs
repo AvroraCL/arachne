@@ -1,11 +1,11 @@
-import {MathUtils,Vector3} from 'three';
+import {processRenderCamera} from './uv-selection-geometry.mjs';
+
+export const projectFrame=({width,height,camera},center,radius)=>processRenderCamera({
+  operation:'frame',width,height,center,radius,view:camera
+});
 
 export function applyProjectLens(camera,optics,target){
   if(!camera.isPerspectiveCamera)return;
   if(!optics?.enabled){camera.bokehSize=0;return;}
-  camera.fStop=optics.fStop;
-  camera.focusDistance=optics.focusMode==='target'?camera.position.distanceTo(new Vector3(...target)):optics.focusDistance;
-  camera.apertureBlades=optics.blades;
-  camera.apertureRotation=MathUtils.degToRad(optics.rotation);
-  camera.anamorphicRatio=optics.ratio;
+  Object.assign(camera,processRenderCamera({operation:'lens',optics,eye:camera.position.toArray(),target}));
 }

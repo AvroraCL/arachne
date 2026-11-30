@@ -3,7 +3,6 @@ import {rmSync} from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {isDeepStrictEqual} from 'node:util';
 import {ROOT,read} from './store.mjs';
 import {paintInput,paintBakeFingerprint,verifyPaint,verifyPaintBake,renderChannels,nativePaintMaterial,reusablePaintBake,bakeMaterialStack} from './paint.mjs';
 import {preparePaintGeometry} from './project-model.mjs';
@@ -11,11 +10,8 @@ import {cyclesOptions} from './cycles-options.mjs';
 import {validateCyclesOutput} from './cycles-output.mjs';
 import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
 import {createGeometryQueue} from './geometry-queue.mjs';
-import {matchesRenderAppearance} from './public/render-appearance.mjs';
 import {cyclesResource} from './cycles-resource.mjs';
 import {minCyclesViewportDimension,cyclesViewportLimits as profiles} from './public/cycles-limits.mjs';
-import {matchesCyclesLightPaths} from './public/cycles-light-paths.mjs';
-import {matchesRenderOptics} from './public/render-optics.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 
 const activeRequests=new Map(),queue=createGeometryQueue(),cache=new Map();
@@ -132,33 +128,15 @@ async function render(doc,{settings,hiddenObjects,quality},signal,listBakes){
     const input=path.join(folder,'input.json');
     const {source,sourceHash,color,channels,nodeMaterial,texture}=staged;
     const renderAppearance=doc.paint.renderAppearance||null,renderLighting=doc.paint.renderLighting||null,renderOptics=doc.paint.renderOptics||null;
-    const renderVisibility=doc.paint.renderVisibility||null,hidden=new Set(hiddenObjects);
-    const effectiveVisibility=Object.fromEntries(Object.entries(renderVisibility||{}).map(([name,visible])=>[name,visible&&!hidden.has(name)]));
+    const renderVisibility=doc.paint.renderVisibility||null;
     await fs.writeFile(input,JSON.stringify({source,sourceSha256:sourceHash,color,channels,nodeMaterial,out,revision:doc.revision,settings,renderAppearance,renderLighting,renderVisibility,renderOptics,texture,hiddenObjects}));
     await run(blenderExecutable(),blenderScriptArgs(path.join(ROOT,'cycles_render.py'),[input]),signal);
-    const report=JSON.parse(await fs.readFile(path.join(out,'validation.json'),{encoding:'utf8',signal}));
-    if(report.engine!=='CYCLES'||report.document_revision!==doc.revision||report.source_sha256!==sourceHash||
-       report.uv_unchanged!==true||report.source_saved!==false||!isDeepStrictEqual(report.texture,texture)||
-       !isDeepStrictEqual(report.camera,settings.camera)||
-       !isDeepStrictEqual(report.hidden_objects,hiddenObjects)||report.samples!==settings.samples||
-       report.denoising!==(settings.denoise??true)||
-       (settings.adaptive!==undefined&&report.render_effective?.adaptive!==settings.adaptive)||
-       (settings.noiseThreshold!==undefined&&!(Math.abs(report.render_effective?.noiseThreshold-settings.noiseThreshold)<=1e-6))||
-       (settings.lightPaths&&!matchesCyclesLightPaths(settings.lightPaths,report.render_effective?.lightPaths))||
-       (nodeMaterial&&report.nodeMaterial?.fingerprint!==nodeMaterial.fingerprint)||
-       !matchesRenderAppearance(renderAppearance,report.render_effective?.colorManagement)||
-       !isDeepStrictEqual(report.lighting?.options??null,renderLighting)||
-       !isDeepStrictEqual(report.render_visibility||{},effectiveVisibility)||
-       !matchesRenderOptics(renderOptics,report.camera_framing?.optics)||
-       (settings.device==='cpu'&&report.device!=='CPU')||(settings.device==='gpu'&&report.device==='CPU')||
-       Object.entries(channels).some(([key,value])=>report.channels?.[key]?.sha256!==value.sha256||report.channels[key].applied!==value.enabled))
-      throw Error('Cycles 视口画面与当前模型、材质或相机不一致');
-    const [{renderSha256},image]=await Promise.all([
-      validateCyclesOutput(out,settings,report,null,{signal}),fs.readFile(path.join(out,'cycles.png'),{signal})
+    const [{renderSha256,device},image]=await Promise.all([
+      validateCyclesOutput(out,settings,null,null,{signal,frameInput:input}),fs.readFile(path.join(out,'cycles.png'),{signal})
     ]);
     ensureRunning(signal);
-    return {image,device:report.device,model:report.source_sha256,texture:texture.sha256,sha256:renderSha256,
-      textureResolution:profiles[quality].size,material:report.nodeMaterial?.fingerprint||null};
+    return {image,device,model:sourceHash,texture:texture.sha256,sha256:renderSha256,
+      textureResolution:profiles[quality].size,material:nodeMaterial?.fingerprint||null};
   }finally{await fs.rm(folder,{recursive:true,force:true});}
 }
 

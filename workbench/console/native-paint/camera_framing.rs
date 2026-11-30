@@ -1,5 +1,7 @@
 //! Fit evaluated Blender bounds without depending on scene or camera objects.
 
+use crate::mesh_vectors::blender_dot;
+use crate::render_camera_math::resolve_lens;
 use std::slice::from_raw_parts;
 
 type Point = [f32; 3];
@@ -136,6 +138,76 @@ pub unsafe extern "C" fn arachne_fit_blender_camera_v1(
     true
 }
 
+#[repr(C)]
+pub struct ViewportCamera {
+    matrix: [[f32; 4]; 4],
+    target_distance: f64,
+    focal_length: f64,
+}
+
+fn cross(a: Point, b: Point) -> Point {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn normal(v: Point) -> Option<Point> {
+    // mathutils normalizes with a double sum, then scales in float32.
+    let [x, y, z] = v.map(f64::from);
+    let length = (x * x + y * y + z * z).sqrt() as f32;
+    (length.is_finite() && length > 0.0).then(|| {
+        let scale = length.recip();
+        v.map(|value| value * scale)
+    })
+}
+
+/// The vectors and matrix follow Blender's single-precision mathutils
+/// convention. The workbench uses a fixed Y-up glTF basis.
+#[no_mangle]
+pub extern "C" fn arachne_viewport_camera_v1(
+    eye: &Point,
+    target: &Point,
+    up: &Point,
+    fov: f64,
+    output: &mut ViewportCamera,
+) -> bool {
+    let from_y_up = |[x, y, z]: Point| [x, -z, y];
+    let eye = from_y_up(*eye);
+    let target = from_y_up(*target);
+    let back = std::array::from_fn(|i| eye[i] - target[i]);
+    let Some(z) = normal(back) else { return false };
+    let Some(x) = normal(cross(from_y_up(*up), z)) else {
+        return false;
+    };
+    let Some(y) = normal(cross(z, x)) else {
+        return false;
+    };
+    let mut matrix = [[0.0; 4]; 4];
+    for (i, row) in matrix.iter_mut().take(3).enumerate() {
+        *row = [x[i], y[i], z[i], eye[i]];
+    }
+    matrix[3][3] = 1.0;
+    *output = ViewportCamera {
+        matrix,
+        target_distance: blender_dot(back, back).sqrt(),
+        focal_length: 24.0 / (2.0 * (fov.to_radians() / 2.0).tan()),
+    };
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn arachne_camera_lens_v1(
+    follow_target: bool,
+    target: f64,
+    focus: f64,
+    rotation: f64,
+    output: &mut [f64; 2],
+) {
+    *output = resolve_lens(follow_target, target, focus, rotation);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,5 +238,39 @@ mod tests {
         assert!(bounds(&[[f32::NAN, 0.0, 0.0]]).is_none());
         assert!(fit(&[[0.0; 3]], &[[0.0; 3]; 4], false, 1.0, 0.0).is_none());
         assert!(fit(&[], &[[1.0; 3]; 4], true, 1.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn converts_saved_gltf_views_and_resolves_their_vertical_lens() {
+        let mut pose = ViewportCamera {
+            matrix: [[0.; 4]; 4],
+            target_distance: 0.,
+            focal_length: 0.,
+        };
+        assert!(arachne_viewport_camera_v1(
+            &[3., 5., 2.],
+            &[3., 0., 2.],
+            &[0., 0., -1.],
+            90.,
+            &mut pose,
+        ));
+        assert_eq!(
+            pose.matrix,
+            [
+                [1., 0., 0., 3.],
+                [0., 1., 0., -2.],
+                [0., 0., 1., 5.],
+                [0., 0., 0., 1.]
+            ]
+        );
+        assert_eq!(pose.target_distance, 5.0);
+        assert!((pose.focal_length - 12.).abs() < 1e-12);
+        assert!(!arachne_viewport_camera_v1(
+            &[3., 5., 2.],
+            &[3., 0., 2.],
+            &[0., 1., 0.],
+            90.,
+            &mut pose,
+        ));
     }
 }

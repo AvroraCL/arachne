@@ -1,18 +1,19 @@
 """Set native camera optics without modifying the registered source camera."""
 import math
+from camera_framing import resolve_lens
 
 
 def apply_render_optics(camera, settings, target_distance):
     if not settings:
         return None
     optics = camera.data.dof
-    focus = target_distance if settings['focusMode'] == 'target' else settings['focusDistance']
+    focus, rotation = resolve_lens(settings, target_distance)
     optics.use_dof = settings['enabled']
     optics.focus_object = None
     optics.focus_distance = focus
     optics.aperture_fstop = settings['fStop']
     optics.aperture_blades = settings['blades']
-    optics.aperture_rotation = math.radians(settings['rotation'])
+    optics.aperture_rotation = rotation
     optics.aperture_ratio = settings['ratio']
     return {'enabled': optics.use_dof, 'focusMode': settings['focusMode'],
             'focusDistance': optics.focus_distance, 'targetDistance': target_distance,

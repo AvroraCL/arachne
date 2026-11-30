@@ -12,6 +12,12 @@ class CameraFit(Structure):
 
 
 Bounds = (c_double * 2) * 3
+Position = c_float * 3
+Lens = c_double * 2
+
+
+class ViewportCamera(Structure):
+    _fields_ = [('matrix', (c_float * 4) * 4), ('target_distance', c_double), ('focal_length', c_double)]
 
 
 @lru_cache(maxsize=1)
@@ -19,14 +25,20 @@ def framing_kernels():
     library = native_paint_library()
     bounds = getattr(library, 'arachne_camera_point_bounds_v1', None)
     fit = getattr(library, 'arachne_fit_blender_camera_v1', None)
-    if bounds is None or fit is None:
+    pose = getattr(library, 'arachne_viewport_camera_v1', None)
+    lens = getattr(library, 'arachne_camera_lens_v1', None)
+    if any(kernel is None for kernel in (bounds, fit, pose, lens)):
         raise RuntimeError('缺少 Rust 相机取景组件，请重新构建原生组件或更新桌面版')
     bounds.argtypes = [POINTER(c_float), c_size_t, POINTER(Bounds)]
     bounds.restype = c_bool
     fit.argtypes = [POINTER(c_float), c_size_t, POINTER(c_float), c_bool,
                     c_double, c_double, POINTER(CameraFit)]
     fit.restype = c_bool
-    return bounds, fit
+    pose.argtypes = [POINTER(Position), POINTER(Position), POINTER(Position), c_double, POINTER(ViewportCamera)]
+    pose.restype = c_bool
+    lens.argtypes = [c_bool, c_double, c_double, c_double, POINTER(Lens)]
+    lens.restype = None
+    return bounds, fit, pose, lens
 
 
 def point_buffer(points):
@@ -48,4 +60,19 @@ def fit_camera(local, frame, ortho, size, source_distance):
     if not framing_kernels()[1](packed, len(packed) // 3, point_buffer(frame), ortho,
                                  size, source_distance, result):
         raise ValueError('相机取景参数无效')
+    return result
+
+
+def viewport_camera(requested):
+    result = ViewportCamera()
+    positions = (Position(*requested[key]) for key in ('eye', 'target', 'up'))
+    if not framing_kernels()[2](*positions, requested['fov'], result):
+        raise ValueError('相机方向或上方向退化')
+    return result
+
+
+def resolve_lens(settings, target_distance):
+    result = Lens()
+    framing_kernels()[3](settings['focusMode'] == 'target', target_distance,
+                         settings['focusDistance'], settings['rotation'], result)
     return result

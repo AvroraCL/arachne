@@ -1,8 +1,7 @@
 import {projectTone} from './path-trace-lighting.mjs';
-import {renderAppearanceDefaults} from './render-appearance.mjs';
+import {displayParameters,renderAppearanceDefaults} from './render-appearance.mjs';
 
 const transforms=new WeakMap();
-const contrastByLook={'AgX - Medium High Contrast':1.2,'AgX - Medium Low Contrast':.8};
 const displayCode=`
   uniform float arachneInverseGamma;
   uniform float arachneContrast;
@@ -32,14 +31,16 @@ export function setPathTraceDisplay(material,appearance=renderAppearanceDefaults
     material.needsUpdate=true;
     transforms.set(material,uniforms);
   }
-  uniforms.arachneInverseGamma.value=1/appearance.gamma;
-  uniforms.arachneContrast.value=contrastByLook[appearance.look]??1;
+  const [exposure,gamma,contrast]=displayParameters(appearance);
+  uniforms.arachneInverseGamma.value=gamma;
+  uniforms.arachneContrast.value=contrast;
+  return exposure;
 }
 
 export function drawPathTrace(engine,renderer,appearance){
   const {toneMapping,toneMappingExposure}=renderer;
-  setPathTraceDisplay(engine._quad.material,appearance||renderAppearanceDefaults);
-  if(appearance)Object.assign(renderer,projectTone(appearance));
+  const exposure=setPathTraceDisplay(engine._quad.material,appearance||renderAppearanceDefaults);
+  if(appearance)Object.assign(renderer,projectTone(appearance,exposure));
   try{engine.renderSample();}
   finally{Object.assign(renderer,{toneMapping,toneMappingExposure});}
 }
