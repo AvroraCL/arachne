@@ -107,6 +107,28 @@ export function createPreviewReplyDecoder(strict){
   };
 }
 
+export function createPreviewQueueState(limit){
+  const core=projectKernel();
+  const removal=['missing','waiting','detached','terminate'];
+  let queue=0,sequence=0;
+  return {
+    submit(){
+      if(!queue)queue=core.preview_queue_create(limit,sequence);
+      const id=core.preview_queue_submit(queue);
+      if(id)sequence=id;
+      return id;
+    },
+    pending:()=>queue?core.preview_queue_pending(queue):0,
+    ready:()=>!!queue&&!!core.preview_queue_ready(queue),
+    generation:()=>core.preview_queue_generation(queue),
+    isCurrent:generation=>!!queue&&generation===core.preview_queue_generation(queue),
+    take:()=>core.preview_queue_take(queue),
+    complete:(generation,id)=>!!queue&&typeof id==='number'&&!!core.preview_queue_complete(queue,generation,id),
+    remove:(id,terminateActive)=>queue?removal[core.preview_queue_remove(queue,id,terminateActive)]:'missing',
+    reset(){if(queue){core.preview_queue_drop(queue);queue=0;}}
+  };
+}
+
 export function callProjectKernel(entry,operation,input,consume){
   const core=projectKernel(),address=core.transaction_alloc(input.length);
   try{

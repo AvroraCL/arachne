@@ -1,6 +1,8 @@
 //! Recover and commit the project and its undo history as one transaction.
 
 #[cfg(target_arch = "wasm32")]
+mod detail_preview;
+#[cfg(target_arch = "wasm32")]
 #[path = "../../file_hash.rs"]
 mod file_hash;
 #[cfg(target_arch = "wasm32")]
@@ -10,6 +12,8 @@ mod jobs;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../live_frame.rs"]
 mod live_frame;
+#[cfg(target_arch = "wasm32")]
+mod preview_queue;
 #[cfg(target_arch = "wasm32")]
 mod preview_reply;
 #[cfg(target_arch = "wasm32")]

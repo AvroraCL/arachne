@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
+import {EventEmitter} from 'node:events';
+import {syncBuiltinESMExports} from 'node:module';
+import {livePaintDetail,stopLivePaintDetails} from '../paint-live-detail.mjs';
 import {createPaintLiveQueue} from '../paint-live-queue.mjs';
 import {previewReplyLimit,readPreviewReplies} from '../paint-live-reply.mjs';
 
@@ -97,6 +101,24 @@ test('worker failure releases all requests and old-generation replies cannot com
   const retry=f.queue.submit('retry');old.result(old.requests[0].id,'stale');assert.equal(f.queue.pending,1);f.result('fresh');assert.equal(await retry,'fresh');f.queue.stop();
 });
 
+test('a worker reporting failure during creation cannot receive the next preview',async t=>{
+  const workers=[];
+  const queue=createPaintLiveQueue(callbacks=>{
+    const worker={requests:[],stopped:false,request(id,config){this.requests.push(config);callbacks.result(id,config);},
+      stop(){this.stopped=true;}};
+    workers.push(worker);
+    if(workers.length===1)callbacks.fail(Error('startup failed'));
+    return worker;
+  });
+  t.after(()=>queue.stop());
+  await assert.rejects(queue.submit('first'),/startup failed/);
+  assert.equal(queue.pending,0);
+  assert.equal(workers[0].stopped,true);
+  assert.deepEqual(workers[0].requests,[]);
+  assert.equal(await queue.submit('next'),'next');
+  assert.deepEqual(workers[1].requests,['next']);
+});
+
 test('the watchdog still terminates a stuck compositor after its caller cancels',async()=>{
   const f=fixture({timeout:35}),controller=new AbortController(),first=f.queue.submit('first',{signal:controller.signal});
   const cancelled=assert.rejects(first,e=>e.name==='AbortError');controller.abort();await cancelled;
@@ -107,4 +129,48 @@ test('the watchdog still terminates a stuck compositor after its caller cancels'
 test('already aborted submissions never create workers and stop releases active/queued promises',async()=>{
   const f=fixture(),controller=new AbortController();controller.abort();await assert.rejects(f.queue.submit('cancelled',{signal:controller.signal}),e=>e.name==='AbortError');assert.equal(f.workers.length,0);
   const first=f.queue.submit('first'),second=f.queue.submit('second');const a=assert.rejects(first,e=>e.name==='AbortError'),b=assert.rejects(second,e=>e.name==='AbortError');f.queue.stop();await Promise.all([a,b]);assert.equal(f.queue.pending,0);
+});
+
+test('a cancelled full preview keeps its slot until the child closes',async t=>{
+  const children=[];
+  const spawn=t.mock.method(childProcess,'spawn',()=>{
+    const child=new EventEmitter();
+    child.stdin=new EventEmitter();
+    child.stdin.end=json=>{child.marker=JSON.parse(json).marker;};
+    child.stdout=new EventEmitter();
+    child.stderr=new EventEmitter();
+    child.kill=()=>{child.killed=true;};
+    children.push(child);
+    return child;
+  });
+  syncBuiltinESMExports();
+  t.after(()=>{
+    stopLivePaintDetails();
+    for(const child of children)child.emit('close',1);
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const submit=(marker,signal)=>livePaintDetail({marker,imageDocumentId:'doc',imageViewSize:[1,1],liveFormat:'rgba'},{signal});
+  const firstController=new AbortController(),waitingController=new AbortController();
+  const first=assert.rejects(submit('first',firstController.signal),{name:'AbortError'});
+  const cancelled=assert.rejects(submit('skip',waitingController.signal),{name:'AbortError'});
+  const second=submit('second'),third=submit('third');
+  await assert.rejects(submit('busy'),{status:503});
+  waitingController.abort();
+  await cancelled;
+  const fourth=submit('fourth');
+  firstController.abort();
+  assert.equal(children[0].killed,true);
+  assert.deepEqual(children.map(child=>child.marker),['first']);
+  await assert.rejects(submit('still busy'),{status:503});
+  children[0].emit('close',null);
+  await first;
+  for(const [index,expected] of [[1,'second'],[2,'third'],[3,'fourth']]){
+    assert.equal(children.length,index+1);
+    assert.equal(children[index].marker,expected);
+    children[index].stdout.emit('data',Buffer.from([index,2,3,255]));
+    children[index].emit('close',0);
+  }
+  assert.deepEqual(await Promise.all([second,third,fourth]),
+    [Buffer.from([1,2,3,255]),Buffer.from([2,2,3,255]),Buffer.from([3,2,3,255])]);
 });

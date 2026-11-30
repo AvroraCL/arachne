@@ -6,7 +6,7 @@ import {gunzipSync} from 'node:zlib';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {livePaint,stopLivePaint} from '../paint-live.mjs';
 import {imageDocumentOperation,validateImageDocuments,surfaceToImageCommand,hasImageLayerMask,imageDocumentLimit,imageClippingBase} from '../public/image-documents.mjs';
-import {imageDocumentInput,imageMoveTilesInput,livePaintInput,materialFingerprint} from '../paint.mjs';
+import {imageDocumentInput,imageExportInput,imageMoveTilesInput,livePaintInput,materialFingerprint} from '../paint.mjs';
 import {newImageAdjustment,checkImageAdjustment,imageBlendModes} from '../public/image-adjustments.mjs';
 import {mapImageMaskPoint,mapImageMaskPoints} from '../public/image-warp.mjs';
 import {alignImageBounds,layoutBounds,unionImageBounds} from '../public/image-layout.mjs';
@@ -405,6 +405,21 @@ test('paired move snapshot keeps individual native pixels and layer order',async
    expected.push(tile.subarray(1));
  }
  assert.deepEqual(gunzipSync(await livePaint(input)),Buffer.concat(expected));
+});
+
+test('full detail preview and PNG export honor a rectangular document through the native process',async t=>{
+ const paint=defaults();
+ edit(paint,'create',{patch:{width:96,height:64}});
+ edit(paint,'addLayer',{layerId:'mark',kind:'shape',patch:{x:.5,y:.5,scale:.04,opacity:.7,
+   shape:{kind:'rectangle',width:512,height:512,fill:'#dc7a35',stroke:null,strokeWidth:0,cornerRadius:0}}});
+ const doc={id:'detail-preview',revision:3,paint},request={revision:3,documentId:'doc'};
+ t.after(stopLivePaint);
+ const rgba=await livePaint(imageDocumentInput(doc,{...request,resolution:4096,documentView:true}));
+ assert.equal(rgba.length,96*64*4);
+ assert.ok(rgba.some(byte=>byte!==0));
+ const png=await livePaint(imageExportInput(doc,request));
+ assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+ assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[96,64]);
 });
 
 test('image folders preserve sibling order, clipping ownership, nested masks and inherited locks',()=>{

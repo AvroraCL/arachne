@@ -1,68 +1,83 @@
+import {createPreviewQueueState} from './project-transaction.mjs';
+
 export const paintAbortError=()=>Object.assign(Error('实时预览已取消'),{name:'AbortError'});
 
-// One warm compositor, with a cancellable bounded queue in front of its stdin.
-// Detaching an active caller keeps its cache warm; cancelled waiting requests
-// are never sent to the compositor. Every failure releases both callers and timers.
+// Keep promises, timers, and configuration payloads in the host. The queue
+// tracks request IDs and allows a cancelled active request to drain in order.
 export function createPaintLiveQueue(createWorker,{limit=4,timeout=15000}={}){
-  const pending=new Map(),queue=[];
-  let worker=null,active=null,sequence=0,generation=0;
-  function cleanup(task){clearTimeout(task.timer);task.signal?.removeEventListener('abort',task.abort);pending.delete(task.id);}
+  const state=createPreviewQueueState(limit),tasks=new Map();
+  let worker=null;
   function settle(task,error,value){
-    cleanup(task);
-    const resolve=task.resolve,reject=task.reject;task.resolve=task.reject=null;
-    if(error)reject?.(error);else resolve?.(value);
+    clearTimeout(task.timer);
+    task.signal?.removeEventListener('abort',task.abort);
+    tasks.delete(task.id);
+    task.config=null;
+    if(error)task.reject?.(error);else task.resolve?.(value);
+    task.resolve=task.reject=null;
   }
   function fail(error){
-    const previous=worker;worker=null;generation++;
-    const tasks=new Set([...pending.values(),...(active?[active]:[])]);
-    active=null;queue.length=0;
-    for(const task of tasks)settle(task,error);
+    const previous=worker;
+    worker=null;
+    state.reset();
+    for(const task of tasks.values())settle(task,error);
     previous?.stop();
   }
-  function pump(){
-    if(active||!queue.length)return;
-    if(!worker){
-      const token=++generation;
-      try{
-        worker=createWorker({
-          result(id,value,error){
-            if(token!==generation||active?.id!==id)return;
-            const task=active;active=null;settle(task,error,value);pump();
-          },
-          fail(error){if(token===generation)fail(error);}
-        });
-      }catch(error){fail(error);return;}
+  function remove(task,error,timedOut){
+    switch(state.remove(task.id,timedOut)){
+      case 'waiting':
+        settle(task,error);
+        break;
+      case 'detached':
+        task.signal.removeEventListener('abort',task.abort);
+        task.reject(error);
+        task.resolve=task.reject=null;
+        break;
+      case 'terminate':
+        fail(error);
+        break;
     }
-    const task=active=queue.shift();
-    try{worker.request(task.id,task.config);task.config=null;}
+  }
+  function pump(){
+    if(!state.ready())return;
+    if(!worker){
+      const generation=state.generation();
+      try{
+        const created=createWorker({
+          result(id,value,error){
+            if(!state.complete(generation,id))return;
+            settle(tasks.get(id),error,value);
+            pump();
+          },
+          fail(error){if(state.isCurrent(generation))fail(error);}
+        });
+        if(!state.isCurrent(generation)){created.stop();return;}
+        worker=created;
+      }catch(error){
+        if(state.isCurrent(generation))fail(error);
+        return;
+      }
+    }
+    const id=state.take(),task=tasks.get(id);
+    const config=task.config;
+    task.config=null;
+    try{worker.request(id,config);}
     catch(error){fail(error);}
   }
   return {
     submit(config,{signal}={}){
       if(signal?.aborted)return Promise.reject(paintAbortError());
-      if(pending.size>=limit)return Promise.reject(Object.assign(Error('实时合成忙，请稍后重试'),{status:503}));
-      const task={id:++sequence,config,signal};
+      const id=state.submit();
+      if(!id)return Promise.reject(Object.assign(Error('实时合成忙，请稍后重试'),{status:503}));
+      const task={id,config,signal};
       const result=new Promise((resolve,reject)=>Object.assign(task,{resolve,reject}));
-      task.abort=()=>{
-        if(active===task){
-          // The worker must finish this one message before accepting another.
-          // Keep the watchdog alive even after the HTTP caller has detached.
-          signal?.removeEventListener('abort',task.abort);pending.delete(task.id);
-          task.reject?.(paintAbortError());task.resolve=task.reject=null;
-        }else{
-          const index=queue.indexOf(task);if(index>=0)queue.splice(index,1);
-          task.config=null;settle(task,paintAbortError());
-        }
-      };
-      task.timer=setTimeout(()=>{
-        const error=Error('实时合成超时');
-        if(active===task)fail(error);
-        else{const index=queue.indexOf(task);if(index>=0)queue.splice(index,1);task.config=null;settle(task,error);}
-      },timeout);
-      signal?.addEventListener('abort',task.abort,{once:true});pending.set(task.id,task);queue.push(task);pump();
+      task.abort=()=>remove(task,paintAbortError(),false);
+      task.timer=setTimeout(()=>remove(task,Error('实时合成超时'),true),timeout);
+      signal?.addEventListener('abort',task.abort,{once:true});
+      tasks.set(id,task);
+      pump();
       return result;
     },
     stop(error=paintAbortError()){fail(error);},
-    get pending(){return pending.size;}
+    get pending(){return state.pending();}
   };
 }

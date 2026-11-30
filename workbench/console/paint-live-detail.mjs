@@ -2,75 +2,106 @@ import {spawn} from 'node:child_process';
 import {ROOT} from './store.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {documentFrame} from './public/image-document-size.mjs';
+import {callProjectKernel,createPreviewQueueState} from './project-transaction.mjs';
 
 // Full UV surfaces are large. Run one disposable detail compositor at a time;
 // interactive strokes keep their own small, persistent worker.
-const queue=[];
-let active=null;
+const state=createPreviewQueueState(4),tasks=new Map();
 const abortError=()=>Object.assign(Error('4K 实时预览已取消'),{name:'AbortError'});
 
+function settle(task,error,pixels){
+  clearTimeout(task.timer);
+  task.signal?.removeEventListener('abort',task.abort);
+  tasks.delete(task.id);
+  task.input=null;
+  if(error)task.reject(error);else task.resolve(pixels);
+}
+
+function cancel(task,error){
+  const action=state.remove(task.id,true);
+  if(action==='terminate')task.cancel(error);
+  else if(action==='waiting')settle(task,error);
+}
+
 function pump(){
-  if(active||!queue.length)return;
-  const task=active=queue.shift();
-  const child=task.child=spawn(task.executable,task.args,
-    {cwd:ROOT,stdio:['pipe','pipe','pipe'],windowsHide:true,env:{...process.env,OPENBLAS_NUM_THREADS:'1'}});
-  const clipboard=!!task.config.clipboardRegion,selection=!!task.config.imageSelectionSample;
-  const encoded=clipboard||task.config.imagePng||task.config.imageTiff||selection||task.config.imageOpacityPlanes;
-  const [width,height]=task.config.imageViewSize??[4096,4096];
-  const profileBytes=Math.ceil((task.config.exportProfile?.data.length??0)*.75);
-  const size=task.config.exportExrFile?0:encoded?(clipboard?24:68)*1024*1024+profileBytes:width*height*(task.config.liveFormat==='rgba'?4:task.config.liveFormat==='pbr8'?15:6);
-  let pixels=encoded?[]:Buffer.allocUnsafe(size),offset=0,log='';
-  const timer=setTimeout(()=>task.cancel(Error('4K 实时合成超时，请重试')),120000);
-  task.cancel=error=>{task.error=error;child.kill();};
+  if(!state.ready())return;
+  const id=state.take(),generation=state.generation(),task=tasks.get(id);
+  const finish=(error,pixels)=>{
+    if(!state.complete(generation,id))return;
+    settle(task,error,pixels);
+    if(!tasks.size)state.reset();
+    else pump();
+  };
+  const {exact,minBytes,maxBytes,overflow}=task.plan;
+  let input,pixels,child;
+  try{
+    input=JSON.stringify(task.input);
+    task.input=null;
+    pixels=exact?Buffer.allocUnsafe(maxBytes):[];
+    child=spawn(task.executable,[task.plan.command],
+      {cwd:ROOT,stdio:['pipe','pipe','pipe'],windowsHide:true,env:{...process.env,OPENBLAS_NUM_THREADS:'1'}});
+  }catch(error){finish(error);return;}
+  let offset=0,log='';
+  task.cancel=error=>{task.error??=error;child.kill();};
+  task.timer=setTimeout(()=>cancel(task,Error('4K 实时合成超时，请重试')),120000);
   child.stdout.on('data',chunk=>{
-    if(offset+chunk.length>size){task.cancel(Error(clipboard?'选区 PNG 超过 24 MiB，请缩小选区':'4K 实时贴图尺寸无效'));return;}
-    if(encoded)pixels.push(chunk);
-    else chunk.copy(pixels,offset);
+    if(offset+chunk.length>maxBytes){task.cancel(Error(overflow));return;}
+    if(exact)chunk.copy(pixels,offset);
+    else pixels.push(chunk);
     offset+=chunk.length;
   });
   child.stderr.on('data',chunk=>{log=(log+chunk).slice(-3000);});
-  child.on('error',error=>{task.error=error;});
-  child.stdin.on('error',error=>{task.error??=error;child.kill();});
-  child.on('close',code=>{
-    clearTimeout(timer);task.signal?.removeEventListener('abort',task.abort);
-    active=null;
-    if(task.error||code!==0||(encoded?offset<(task.config.imageOpacityPlanes?6:selection?8:45):offset!==size))
-      task.reject(task.error||Error(log.trim()||'4K 实时合成失败'));
-    else task.resolve(encoded?Buffer.concat(pixels,offset):pixels);
-    pixels=null;pump();
+  child.on('error',error=>{task.error??=error;});
+  child.stdin.on('error',task.cancel);
+  child.once('close',code=>{
+    const error=task.error||((code!==0||offset<minBytes)?Error(log.trim()||'4K 实时合成失败'):null);
+    const result=error?null:exact?pixels:Buffer.concat(pixels,offset);
+    pixels=null;
+    finish(error,result);
   });
-  child.stdin.end(JSON.stringify(task.input));
+  try{child.stdin.end(input);}
+  catch(error){task.cancel(error);}
 }
 
 export function livePaintDetail(config,{signal}={}){
   if(signal?.aborted)return Promise.reject(abortError());
-  if(queue.length>=3)return Promise.reject(Object.assign(Error('4K 实时合成忙，请重试'),{status:503}));
-  const selection=config.imageSelectionSample;
-  const nativeSelection=selection&&(selection.source==='path'||selection.source==='refine'&&selection.edge?.layerId===undefined);
-  const nativeExport=config.exportDocument||config.imageProof;
-  let executable,input=config;
-  try{executable=paintToolsExecutable();}
-  catch(error){return Promise.reject(error);}
-  const args=[nativeExport?'image-export':nativeSelection?'image-selection':config.imageDocumentId?'image-preview':'material-preview'];
-  if(nativeSelection){
-    const document=config.paint.imageDocuments[config.imageDocumentId];
-    input={size:config.liveResolution,frame:documentFrame(document),assets:config.assets,selection};
+  const id=state.submit();
+  if(!id)return Promise.reject(Object.assign(Error('4K 实时合成忙，请重试'),{status:503}));
+  let executable,plan,input=config;
+  try{
+    const selection=config.imageSelectionSample;
+    const metadata={image:!!config.imageDocumentId,export:!!(config.exportDocument||config.imageProof),file:!!config.exportExrFile,
+      clipboard:!!config.clipboardRegion,png:!!config.imagePng,tiff:!!config.imageTiff,opacity:!!config.imageOpacityPlanes,
+      size:config.imageViewSize??[4096,4096],format:config.liveFormat,profileLength:config.exportProfile?.data.length??0,
+      selection:selection?{source:selection.source,hasLayer:selection.edge?.layerId!==undefined}:null};
+    plan=callProjectKernel('preview_detail_call',0,Buffer.from(JSON.stringify(metadata)),bytes=>JSON.parse(bytes));
+    if(!plan)throw Error('4K 实时贴图尺寸无效');
+    executable=paintToolsExecutable();
+    if(plan.command==='image-selection'){
+      const document=config.paint.imageDocuments[config.imageDocumentId];
+      input={size:config.liveResolution,frame:documentFrame(document),assets:config.assets,selection};
+    }
+  }catch(error){
+    state.remove(id,true);
+    if(!tasks.size)state.reset();
+    return Promise.reject(error);
   }
   return new Promise((resolve,reject)=>{
-    const task={config,signal,resolve,reject,executable,args,input};
-    task.abort=()=>{
-      if(active===task)task.cancel(abortError());
-      else{
-        const index=queue.indexOf(task);if(index>=0)queue.splice(index,1);
-        signal?.removeEventListener('abort',task.abort);reject(abortError());
-      }
-    };
+    const task={id,signal,resolve,reject,executable,input,plan};
+    task.abort=()=>cancel(task,abortError());
+    tasks.set(id,task);
     signal?.addEventListener('abort',task.abort,{once:true});
-    queue.push(task);pump();
+    pump();
   });
 }
 
 export function stopLivePaintDetails(){
-  for(const task of [...queue])task.abort();
-  active?.cancel(abortError());
+  const error=abortError();
+  let running;
+  for(const task of tasks.values()){
+    const action=state.remove(task.id,true);
+    if(action==='waiting')settle(task,error);
+    else if(action==='terminate')running=task;
+  }
+  running?.cancel(error);
 }
