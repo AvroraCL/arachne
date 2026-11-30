@@ -8,7 +8,7 @@ use crate::paint_sample::{stage_samples, CloneSamples, PaintFrame};
 use crate::shapes::Shape;
 use crate::transfer::linear_luminance64;
 use crate::uv_selection::uv_pixel_bounds;
-use crate::warp_setup::bezier_controls;
+use crate::warp_setup::{bezier_controls, AuthoredWarp, PackedWarp};
 use crate::{Cell, Grid};
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
@@ -184,12 +184,10 @@ fn warp_sample_tile(
     frame: &WarpFrame,
     rows: Range<usize>,
     columns: Range<usize>,
-    map: WarpMap<'_>,
+    map: &WarpMap<'_>,
     sample: impl Fn(f64, f64) -> ([f32; 4], bool),
-    ids: &mut [MaybeUninit<isize>],
-    output: &mut [MaybeUninit<[f32; 4]>],
-) -> usize {
-    let mut used = 0;
+    mut write: impl FnMut(usize, [f32; 4]),
+) {
     let mut cached = (0, 0);
     let raster = frame.raster as f64;
     for row in rows {
@@ -207,13 +205,61 @@ fn warp_sample_tile(
             }
             let (pixel, keep) = sample(u, v);
             if keep {
-                ids[used].write((row_offset + col) as isize);
-                output[used].write(pixel);
-                used += 1;
+                write(row_offset + col, pixel);
             }
         }
     }
-    used
+}
+
+pub(crate) enum WarpedLayer<'a> {
+    Image(&'a [[f32; 4]], [usize; 2]),
+    Shape(&'a Shape, [f64; 2]),
+}
+
+impl WarpedLayer<'_> {
+    fn size(&self) -> [f64; 2] {
+        match *self {
+            Self::Image(_, size) => size.map(|dimension| dimension as f64),
+            Self::Shape(_, size) => size,
+        }
+    }
+
+    fn sample(&self, u: f64, v: f64) -> ([f32; 4], bool) {
+        match *self {
+            Self::Image(pixels, [width, height]) => bilinear_pixel(pixels, width, height, u, v),
+            Self::Shape(shape, [width, height]) => {
+                let pixel = shape.local_pixel((u - 0.5) * width, (v - 0.5) * height);
+                (pixel, pixel[3] > 0.0)
+            }
+        }
+    }
+}
+
+pub(crate) fn draw_warped_layer(
+    grid: [usize; 4],
+    placement: [f64; 6],
+    warp: &AuthoredWarp,
+    source: WarpedLayer<'_>,
+    mut draw: impl FnMut(&[(usize, [f32; 4])]),
+) -> Result<(), &'static str> {
+    let packed = warp.pack(true)?;
+    let [nu, nv] = packed.knots;
+    let map = WarpMap::from_packed(&packed.parameters, nu, nv);
+    let (frame, [row0, row1, col0, col1]) = prepare_warp_frame(grid, source.size(), placement, &warp.points, &map);
+    if row0 >= row1 || col0 >= col1 {
+        return Ok(());
+    }
+    // Match the window and the solver's initial cell for each existing band.
+    let budget = if warp.smooth() { 32768 } else { crate::mask::DOCUMENT_TILE_PIXELS };
+    let step = (budget / (col1 - col0)).max(1);
+    let mut pixels = Vec::with_capacity(step * (col1 - col0));
+    for start in (row0..row1).step_by(step) {
+        pixels.clear();
+        warp_sample_tile(&frame, start..(start + step).min(row1), col0..col1, &map,
+            |u, v| source.sample(u, v), |id, pixel| pixels.push((id, pixel)));
+        draw(&pixels);
+    }
+    Ok(())
 }
 
 /// Map native-resolution output coordinates and emit occupied pixels in raster order.
@@ -254,15 +300,16 @@ pub unsafe extern "C" fn arachne_sample_image_warp_v1(
     };
     let sample = |u, v| bilinear_pixel(image, width, height, u, v);
     let parameters = unsafe { from_raw_parts(parameters, parameter_count) };
+    let mut used = 0;
     warp_sample_tile(
         frame,
         row0..row1,
         col0..col1,
-        WarpMap::from_packed(parameters, nu, nv),
+        &WarpMap::from_packed(parameters, nu, nv),
         sample,
-        ids,
-        output,
-    )
+        |id, pixel| { ids[used].write(id as isize); output[used].write(pixel); used += 1; },
+    );
+    used
 }
 
 /// Rasterize a deformed editable shape using the same placement and warp
@@ -295,18 +342,17 @@ pub unsafe extern "C" fn arachne_sample_shape_warp_v1(
             from_raw_parts_mut(output, count),
         )
     };
+    let mut used = 0;
+    let source = WarpedLayer::Shape(shape, [width, height]);
     warp_sample_tile(
         frame,
         row0..row1,
         col0..col1,
-        WarpMap::from_packed(parameters, nu, nv),
-        |u, v| {
-            let pixel = shape.local_pixel((u - 0.5) * width, (v - 0.5) * height);
-            (pixel, pixel[3] > 0.0)
-        },
-        ids,
-        output,
-    )
+        &WarpMap::from_packed(parameters, nu, nv),
+        |u, v| source.sample(u, v),
+        |id, pixel| { ids[used].write(id as isize); output[used].write(pixel); used += 1; },
+    );
+    used
 }
 
 /// Calculate the projected frame and a conservative pixel rectangle from
@@ -329,14 +375,22 @@ pub unsafe extern "C" fn arachne_prepare_warp_frame_v1(
     frame: &mut WarpFrame,
     bounds: &mut [usize; 4],
 ) {
-    let [size, raster, left, bottom] = *grid;
-    let [w, h] = *dimensions;
-    let [center_x, center_y, scale, angle, stretch_x, stretch_y] = *placement;
+    let parameters = unsafe { from_raw_parts(parameters, parameter_count) };
+    let points = unsafe { from_raw_parts(points, point_count) };
+    (*frame, *bounds) = prepare_warp_frame(*grid, *dimensions, *placement, points, &WarpMap::from_packed(parameters, nu, nv));
+}
+
+fn prepare_warp_frame(
+    grid: [usize; 4], [w, h]: [f64; 2],
+    [center_x, center_y, scale, angle, stretch_x, stretch_y]: [f64; 6],
+    points: &[[f64; 2]], warp: &WarpMap<'_>,
+) -> (WarpFrame, [usize; 4]) {
+    let [size, raster, left, bottom] = grid;
     let ratio = scale / w.max(h);
     let width = w * ratio * stretch_x;
     let height = h * ratio * stretch_y;
     let (sine, cosine) = angle.to_radians().sin_cos();
-    *frame = WarpFrame {
+    let frame = WarpFrame {
         size,
         raster,
         left,
@@ -365,22 +419,22 @@ pub unsafe extern "C" fn arachne_prepare_warp_frame_v1(
         extent[2] = extent[2].max(x_out);
         extent[3] = extent[3].max(y_out);
     };
-    let parameters = unsafe { from_raw_parts(parameters, parameter_count) };
-    if let WarpMap::Smooth(mesh) = WarpMap::from_packed(parameters, nu, nv) {
+    if let WarpMap::Smooth(mesh) = warp {
         for cell in mesh.cells {
             for point in bezier_controls(cell, 0.0, 1.0).into_iter().flatten() {
                 include(point);
             }
         }
     } else {
-        for &point in unsafe { from_raw_parts(points, point_count) } {
+        for &point in points {
             include(point);
         }
     }
     // Include one local texel of padding, matching the original frame.
     let pad = 1.0 / size as f64;
-    *bounds = uv_pixel_bounds(*grid, [extent[0] - pad, extent[1] - pad,
-                                    extent[2] + pad, extent[3] + pad]);
+    let bounds = uv_pixel_bounds(grid, [extent[0] - pad, extent[1] - pad,
+                                       extent[2] + pad, extent[3] + pad]);
+    (frame, bounds)
 }
 
 type Space = [f64; 6];
@@ -406,6 +460,11 @@ struct WarpParameters {
 }
 
 impl WarpParameters {
+    fn packed(warp: &PackedWarp) -> Self {
+        let [nu, nv] = warp.knots;
+        Self { data: warp.parameters.as_ptr(), count: warp.parameters.len(), nu, nv }
+    }
+
     unsafe fn borrow(&self) -> WarpMap<'_> {
         WarpMap::from_packed(unsafe { from_raw_parts(self.data, self.count) }, self.nu, self.nv)
     }
@@ -417,6 +476,12 @@ pub struct MaskWarpStep {
     placement: Space,
     inverse: WarpParameters,
     forward: WarpParameters,
+}
+
+impl MaskWarpStep {
+    pub(crate) fn packed(frame: Space, placement: Space, inverse: &PackedWarp, forward: &PackedWarp) -> Self {
+        Self { frame, placement, inverse: WarpParameters::packed(inverse), forward: WarpParameters::packed(forward) }
+    }
 }
 
 // Keep the coordinate and sparse coverage reads in short runs.

@@ -6,6 +6,7 @@ use crate::mask::{rasterize_translated_rectangle, Mask, DOCUMENT_TILE_PIXELS};
 use crate::mask_replay::MaskPixels;
 use crate::sampling::{blend_mapped_mask, MaskProjection, MaskWarpStep, MASK_REPLAY_BLOCK};
 use crate::uv_selection::UvMask;
+use crate::warp_setup::PackedWarp;
 use std::ffi::c_void;
 use std::ptr::null;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -439,7 +440,21 @@ pub(crate) struct AuthoredGradient {
     pub(crate) stops: [f32; 2],
     pub(crate) radial: bool,
     pub(crate) space: [f64; 6],
+    pub(crate) step: usize,
     pub(crate) clip: Option<[f64; 4]>,
+}
+
+pub(crate) struct AuthoredMaskWarp {
+    pub(crate) space: [f64; 6],
+    pub(crate) placement: [f64; 6],
+    pub(crate) inverse: PackedWarp,
+    pub(crate) forward: PackedWarp,
+}
+
+pub(crate) struct AuthoredMaskRectangle {
+    pub(crate) paint: ([usize; 4], f32, f32),
+    pub(crate) space: [f64; 6],
+    pub(crate) step: usize,
 }
 
 pub(crate) struct AuthoredMask {
@@ -449,7 +464,8 @@ pub(crate) struct AuthoredMask {
     pub(crate) base: f64,
     pub(crate) density: f64,
     pub(crate) feather: f64,
-    pub(crate) rectangles: Vec<([usize; 4], f32, f32)>,
+    pub(crate) rectangles: Vec<AuthoredMaskRectangle>,
+    pub(crate) warps: Vec<AuthoredMaskWarp>,
 }
 
 impl AuthoredMask {
@@ -458,46 +474,119 @@ impl AuthoredMask {
             return use_mask(None);
         }
         let [side, resolution, _, _] = self.grid;
-        let strokes = MaskPixels::rectangles(side, &self.rectangles);
-        let samples = strokes.samples();
-        let source = WarpedMaskSource {
-            ids: samples.ids.as_ptr(), alpha: samples.alpha.as_ptr(), value: samples.value.as_ptr(),
-            count: samples.ids.len(), grid: self.grid, authored: DEFAULT_MASK_SPACE, step: 0,
-        };
-        if self.gradient.is_none() && self.base == 1.0 && source.count == 0 {
+        let strokes: Vec<_> = self
+            .rectangles
+            .chunk_by(|a, b| a.space == b.space && a.step == b.step)
+            .map(|edits| {
+                let paint: Vec<_> = edits
+                    .iter()
+                    .map(|edit| edit.paint)
+                    .filter(|&([top, bottom, left, right], opacity, _)| {
+                        top < bottom && left < right && opacity != 0.0
+                    })
+                    .collect();
+                (
+                    edits[0].space,
+                    edits[0].step,
+                    MaskPixels::rectangles(side, &paint),
+                )
+            })
+            .collect();
+        let sources: Vec<_> = strokes
+            .iter()
+            .filter_map(|(space, step, strokes)| {
+                let samples = strokes.samples();
+                (!samples.ids.is_empty()).then_some(WarpedMaskSource {
+                    ids: samples.ids.as_ptr(),
+                    alpha: samples.alpha.as_ptr(),
+                    value: samples.value.as_ptr(),
+                    count: samples.ids.len(),
+                    grid: self.grid,
+                    authored: *space,
+                    step: *step,
+                })
+            })
+            .collect();
+        if self.gradient.is_none() && self.base == 1.0 && sources.is_empty() {
             return use_mask(None);
         }
-        let clip = self.gradient.as_ref().and_then(|gradient| gradient.clip)
-            .map(|rect| MaskGradientClip { rect, window: [0; 4], pixels: null(), weighted: false });
+        let steps: Vec<_> = self
+            .warps
+            .iter()
+            .map(|step| {
+                MaskWarpStep::packed(step.space, step.placement, &step.inverse, &step.forward)
+            })
+            .collect();
+        let clip = self
+            .gradient
+            .as_ref()
+            .and_then(|gradient| gradient.clip)
+            .map(|rect| MaskGradientClip {
+                rect,
+                window: [0; 4],
+                pixels: null(),
+                weighted: false,
+            });
         let gradient = self.gradient.as_ref().map(|gradient| MaskGradient {
-            axes: gradient.axes, stops: gradient.stops, radial: gradient.radial,
-            authored: gradient.space, step: 0, clip: clip.as_ref().map_or(null(), |clip| clip),
+            axes: gradient.axes,
+            stops: gradient.stops,
+            radial: gradient.radial,
+            authored: gradient.space,
+            step: gradient.step,
+            clip: clip.as_ref().map_or(null(), |clip| clip),
         });
         let plan = DocumentMask {
-            grid: self.grid, current: self.current,
-            steps: [].as_ptr(), step_count: 0, sources: &source, source_count: usize::from(source.count != 0),
-            gradient: gradient.as_ref().map_or(null(), |gradient| gradient), base: self.base as f32,
+            grid: self.grid,
+            current: self.current,
+            steps: steps.as_ptr(),
+            step_count: steps.len(),
+            sources: sources.as_ptr(),
+            source_count: sources.len(),
+            gradient: gradient.as_ref().map_or(null(), |gradient| gradient),
+            base: self.base as f32,
         };
         let raster;
         let sparse;
-        let (data, kind) = if (gradient.is_some() || source.count != 0) && self.feather != 0.0 {
+        let (data, kind) = if (gradient.is_some() || !sources.is_empty()) && self.feather != 0.0 {
             let (half, edge) = gaussian_box(self.feather * resolution as f64 / 4096.0);
-            if gradient.is_some() {
+            if gradient.is_some() || !steps.is_empty() {
                 let mut coverage = vec![0.0; side * side];
                 // The gradient, clip and stroke data all live past this call.
-                unsafe { arachne_feather_document_mask_v1(&plan, half, edge, coverage.as_mut_ptr()) };
+                unsafe {
+                    arachne_feather_document_mask_v1(&plan, half, edge, coverage.as_mut_ptr())
+                };
                 raster = coverage;
                 (raster.as_ptr().cast(), 2)
             } else {
-                let mask = MaskSource { ids: source.ids, alpha: source.alpha, value: source.value,
-                    count: source.count, grid: self.grid, shift: [0.0; 2], direct: true };
-                sparse = FeatheredMask::from_sources(self.grid, [0.0; 2], &[mask], plan.base, half, edge, false);
+                let source = &sources[0];
+                let mask = MaskSource {
+                    ids: source.ids,
+                    alpha: source.alpha,
+                    value: source.value,
+                    count: source.count,
+                    grid: self.grid,
+                    shift: [0.0; 2],
+                    direct: true,
+                };
+                sparse = FeatheredMask::from_sources(
+                    self.grid,
+                    [0.0; 2],
+                    &[mask],
+                    plan.base,
+                    half,
+                    edge,
+                    false,
+                );
                 ((&sparse as *const FeatheredMask).cast(), 1)
             }
         } else {
             ((&plan as *const DocumentMask).cast(), 0)
         };
-        use_mask(Some(&DrawingMask { data, density: self.density, kind }))
+        use_mask(Some(&DrawingMask {
+            data,
+            density: self.density,
+            kind,
+        }))
     }
 }
 
@@ -689,9 +778,17 @@ impl DrawingMask {
 /// remains live, and IDs are within the source raster.
 #[no_mangle]
 pub unsafe extern "C" fn arachne_sample_drawing_mask_v1(
-    mask: &DrawingMask, ids: *const isize, count: usize, output: *mut f32,
+    mask: &DrawingMask,
+    ids: *const isize,
+    count: usize,
+    output: *mut f32,
 ) {
-    let (ids, output) = unsafe { (from_raw_parts(ids, count), from_raw_parts_mut(output, count)) };
+    let (ids, output) = unsafe {
+        (
+            from_raw_parts(ids, count),
+            from_raw_parts_mut(output, count),
+        )
+    };
     unsafe { mask.read(|i| ids[i], output) };
 }
 
@@ -702,7 +799,10 @@ pub unsafe extern "C" fn arachne_sample_drawing_mask_v1(
 /// bytes for coverage, or count RGBA pixels when rgba is true.
 #[no_mangle]
 pub unsafe extern "C" fn arachne_drawing_mask_bytes_v1(
-    mask: &DrawingMask, output: *mut u8, count: usize, rgba: bool,
+    mask: &DrawingMask,
+    output: *mut u8,
+    count: usize,
+    rgba: bool,
 ) {
     let stride = if rgba { 4 } else { 1 };
     let output = unsafe { from_raw_parts_mut(output, count * stride) };

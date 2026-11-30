@@ -117,6 +117,11 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   }
   console.log(execFileSync(python,[pixels,'check',folder],{encoding:'utf8'}).trim());
   const vector='projected-vector',group='vector-group',shape='vector-outline',drawing='projected-drawing',pixelsLayer='drawn-stripes';
+  const colorCopy='vector-color-copy',vectorOutput='vector-output',instance='vector-instance',second='vector-instance-2';
+  const paintedCopy='drawn-copy';
+  const corners={mode:'perspective',points:[[.04,.01],[.93,.045],[1.05,.91],[-.04,1.03]]};
+  const smooth={mode:'smooth',u:[0,.46,1],v:[0,.58,1],
+    points:[[.01,-.03],[.43,.02],[.96,.06],[-.03,.55],[.52,.52],[1.03,.6],[.02,.97],[.45,1.02],[1.03,.94]]};
   const vectorBound=await api(paint+'/commands',{revision:doc.revision,operations:[
     {op:'image',action:'create',documentId:vector,patch:{name:'方向纹理矢量稿',width:320,height:96,colorSpace:'display-p3'}},
     {op:'image',action:'addLayer',documentId:vector,layerId:'vector-ramp',kind:'gradient',patch:{
@@ -132,6 +137,7 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
       x:.497,y:.501,scale:.06,rotation:16,opacity:.78,maskEnabled:true,maskBase:.32,maskDensity:.86,maskFeather:5,
       shape:{kind:'rectangle',width:230,height:65,fill:'#ffc050',stroke:'#151814',strokeWidth:2,cornerRadius:9},
       styles:{outline:{enabled:true,color:'#121823',width:3,position:'outside'}},
+      maskGradient:{kind:'linear',start:[.475,.48],end:[.52,.524],colors:['#ababab','#d4d4d4'],alpha:[.33,.85]},
       edgeDecontaminate:{color:'#fafafa',amount:.4}
     }},
     ...[
@@ -139,8 +145,15 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
       {rect:[.498,.497,.532,.512],opacity:.57,value:.09}
     ].map(stroke=>({op:'image',action:'stroke',documentId:vector,layerId:shape,target:'mask',
       stroke:{uv:true,...stroke}})),
+    {op:'image',action:'updateLayer',documentId:vector,layerId:shape,patch:{warp:corners}},
+    {op:'image',action:'stroke',documentId:vector,layerId:shape,target:'mask',
+      stroke:{uv:true,rect:[.48,.49,.522,.52],opacity:.63,value:.29}},
+    {op:'image',action:'updateLayer',documentId:vector,layerId:shape,patch:{warp:smooth,x:.501,rotation:18}},
+    {op:'image',action:'stroke',documentId:vector,layerId:shape,target:'mask',
+      stroke:{uv:true,rect:[.496,.493,.519,.522],opacity:.55,value:.77}},
     {op:'image',action:'addLayer',documentId:vector,layerId:'vector-image',kind:'image',parentId:group,patch:{
       asset:maps.color,scale:.052,x:.511,y:.5,rotation:21,stretch:[-.8,.56],blend:'screen',opacity:.51,clipped:true,
+      warp:{mode:'mesh',points:[[0,0],[.49,-.02],[.98,.032],[.04,.51],[.55,.46],[1.06,.49],[-.022,.96],[.48,.95],[.99,.98]]},
       styles:{overlay:{enabled:true,color:'#adddee'},gradient:{enabled:false,start:'#442288',end:'#18bb91',angle:25}}
     }},
     {op:'image',action:'addLayer',documentId:vector,layerId:'vector-blur',kind:'adjustment',parentId:group,patch:{
@@ -154,9 +167,26 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
     {op:'image',action:'addLayer',documentId:vector,layerId:'vector-sharpen',kind:'adjustment',patch:{
       opacity:.78,maskEnabled:false,adjustment:{type:'unsharpMask',radius:4.7,amount:134,threshold:17}
     }},
+    {op:'image',action:'linkedColorCopy',documentId:vector,newDocumentId:colorCopy,newLayerId:'original-vector',
+      patch:{colorSpace:'rec2020'}},
+    {op:'image',action:'linkedColorCopy',documentId:colorCopy,newDocumentId:vectorOutput,newLayerId:instance,
+      patch:{colorSpace:'linear-srgb'}},
+    {op:'image',action:'duplicateLayer',documentId:vectorOutput,layerId:instance,patch:{id:second}},
+    {op:'image',action:'updateLayer',documentId:vectorOutput,layerId:instance,
+      patch:{x:.49,scale:.056,rotation:5,warp:{mode:'skew',points:[[0,.01],[1.07,.01],[1,.98],[-.07,.98]]}}},
+    {op:'image',action:'updateLayer',documentId:vectorOutput,layerId:second,
+      patch:{x:.518,scale:.041,opacity:.64,blend:'overlay',warp:{...corners,mode:'distort'}}},
+    {op:'image',action:'resizeImage',documentId:vector,patch:{width:272,height:112}},
     {op:'update',id,patch:{materialId:null,maps:{},channels:{color:true,metallic:false,roughness:true,normal:true}}},
-    ...['color','roughness','normal'].map(channel=>({op:'image',action:'bind',documentId:vector,channel,materialLayerId:id}))
+    ...['color','roughness','normal'].map(channel=>({op:'image',action:'bind',documentId:vectorOutput,channel,materialLayerId:id}))
   ]});
+  assert.deepEqual(vectorBound.paint.imageDocuments[vectorOutput].layers.map(layer=>layer.embedded),
+    Array(2).fill({documentId:colorCopy,width:320,height:96}));
+  assert.equal(vectorBound.paint.imageDocuments[colorCopy].layers[0].embedded.width,320);
+  assert.equal(vectorBound.paint.imageDocuments[vector].width,272);
+  const warpedShape=vectorBound.paint.imageDocuments[vector].layers.find(layer=>layer.id===shape);
+  assert.deepEqual(warpedShape.maskWarpSteps.map(step=>step.to.mode),['perspective','smooth']);
+  assert.deepEqual(warpedShape.maskStrokes.map(stroke=>stroke.maskWarpIndex??0),[0,0,1,2]);
   const bound=await api(paint+'/commands',{revision:vectorBound.revision,operations:[
     {op:'image',action:'create',documentId:drawing,patch:{name:'非方形投影画稿',width:320,height:96,colorSpace:'display-p3'}},
     {op:'image',action:'addLayer',documentId:drawing,layerId:pixelsLayer,kind:'pixel'},
@@ -165,9 +195,11 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
       {rect:[.45,.29,.92,.88],color:'#24baec',opacity:.72}
     ].map(stroke=>({op:'image',action:'stroke',documentId:drawing,layerId:pixelsLayer,target:'pixels',
       stroke:{uv:true,erase:false,...stroke}})),
-    {op:'image',action:'bind',documentId:drawing,channel:'normal',materialLayerId:id}
+    {op:'image',action:'linkedColorCopy',documentId:drawing,newDocumentId:paintedCopy,newLayerId:'original-pixels',
+      patch:{colorSpace:'srgb'}},
+    {op:'image',action:'bind',documentId:paintedCopy,channel:'normal',materialLayerId:id}
   ]});
-  assert.deepEqual(bound.paint.layers.at(-1).documentMaps,{color:vector,roughness:vector,normal:drawing});
+  assert.deepEqual(bound.paint.layers.at(-1).documentMaps,{color:vectorOutput,roughness:vectorOutput,normal:paintedCopy});
   const boundBake=await compareFrozenBake(bound,'triplanar-document');
   for(const ending of ['color.png','roughness.png','normal.png']){
     const file=Object.keys(boundBake.paintReport.files).find(name=>name.toLowerCase().endsWith(ending));
@@ -182,7 +214,7 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   const commands=[];
   await bakeMaterialStack(draft,path.join(folder,'vector-native-input.json'),async(exe,args)=>{
     commands.push(args[0]);
-    assert.ok(!args.includes('--stage-material-documents'),'native drawing and adjustment stack should never launch Python');
+    assert.ok(!args.includes('--stage-material-documents'),'nested drawing sources should bake without Python');
     execFileSync(exe,args,{windowsHide:true,timeout:90000});
   });
   assert.deepEqual(commands,['stage-material-documents','bake-material-fills']);
@@ -197,7 +229,7 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   const backToVector=await api(paint+'/undo',{revision:bound.revision});
   doc=await api(paint+'/undo',{revision:backToVector.revision});
   assert.ok((await sample(doc)).equals(final));
-  console.log('Feathered masks, layer and group effects, exposure, clipped blur and sharpening match the triplanar 1K and 4K reference bytes.');
+  console.log('Nested instances, five layer warp modes and feathered mask edits across warp history match the 1K and 4K reference bytes.');
   const decalName='画布贴花样张.png';
   const translucent=path.join(folder,'translucent.png');
   execFileSync(python,['-c',[

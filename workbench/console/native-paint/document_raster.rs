@@ -1,5 +1,7 @@
 //! Rasterize authored drawing layers on their original editing grid.
 
+mod embedded;
+
 use crate::adjustments::PreparedAdjustment;
 use crate::bicubic_resize::PreviewFrame;
 use crate::composite::{draw_source, drawing_blend_mode, TileBlend, ToneGates, NORMAL};
@@ -7,34 +9,37 @@ use crate::document_dimensions::{default_frame, exact_window, texture_sample, ED
 use crate::document_png::document_raster_plane;
 use crate::document_stack::{paint_native, Action, Layer};
 use crate::drawing_scratch::{DrawingScratch, Pixel};
-use crate::feather_mask::{AuthoredGradient, AuthoredMask, DrawingMask, DEFAULT_MASK_SPACE};
+use crate::feather_mask::{
+    AuthoredGradient, AuthoredMask, AuthoredMaskRectangle, AuthoredMaskWarp, DrawingMask,
+    DEFAULT_MASK_SPACE,
+};
 use crate::filters::{apply_spatial_filter, gaussian_box, plan_spatial_filter, SpatialOptions};
 use crate::framed_document::pack_frame;
 use crate::image_gradient::{gradient_bounds, gradient_pixels, Clip, Gradient};
 use crate::layer_styles::{apply_styles, StyleBlend};
 use crate::mask::DOCUMENT_TILE_PIXELS;
-use crate::sampling::{arachne_plan_image_placement_v1, arachne_sample_affine_v3};
+use crate::sampling::{
+    arachne_plan_image_placement_v1, arachne_sample_affine_v3, draw_warped_layer, WarpedLayer,
+};
 use crate::shapes::{Shape, ShapeStyle};
 use crate::transfer::WorkingTransfer;
 use crate::uv_selection::uv_pixel_bounds;
+use crate::warp_setup::AuthoredWarp;
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn supported(layer: &Value) -> bool {
-    let absent = |key: &str| layer[key].is_null();
-    if !absent("warp")
-        || !absent("embedded")
-        || layer["maskStrokes"].as_array().is_some_and(|strokes| {
-            !strokes.is_empty() && (!absent("maskTransform") || !strokes.iter().all(rectangle_mask))
-        })
-        || layer["maskWarpSteps"]
-            .as_array()
-            .is_some_and(|steps| !steps.is_empty())
-        || !plain_gradient(&layer["maskGradient"])
+    let warped = has_mask_warps(layer);
+    if layer["maskStrokes"].as_array().is_some_and(|strokes| {
+        !strokes.is_empty()
+            && ((!warped && !layer["maskTransform"].is_null())
+                || !strokes.iter().all(|stroke| rectangle_mask(stroke, warped)))
+    }) || !plain_gradient(&layer["maskGradient"])
     {
         return false;
     }
@@ -46,6 +51,12 @@ fn supported(layer: &Value) -> bool {
     }
 }
 
+fn has_mask_warps(layer: &Value) -> bool {
+    layer["maskWarpSteps"]
+        .as_array()
+        .is_some_and(|steps| !steps.is_empty())
+}
+
 fn spatial_adjustment(adjustment: &Value) -> Option<bool> {
     match adjustment["type"].as_str() {
         Some("gaussianBlur") => Some(false),
@@ -54,11 +65,13 @@ fn spatial_adjustment(adjustment: &Value) -> Option<bool> {
     }
 }
 
-fn rectangle_mask(stroke: &Value) -> bool {
+fn rectangle_mask(stroke: &Value, warped: bool) -> bool {
     stroke["rect"].is_array()
         && stroke.as_object().is_some_and(|edit| {
-            edit.keys()
-                .all(|name| matches!(name.as_str(), "rect" | "uv" | "opacity" | "value"))
+            edit.keys().all(|name| {
+                matches!(name.as_str(), "rect" | "uv" | "opacity" | "value")
+                    || warped && matches!(name.as_str(), "maskSpace" | "maskWarpIndex")
+            })
         })
 }
 
@@ -80,7 +93,8 @@ fn padded_window(
     let [left, top, side] = exact_window(frame, resolution)?;
     let mut padding = 0;
     for (entry, layer) in authored.iter().zip(layers) {
-        if !entry["gradientTransform"].is_null()
+        if has_mask_warps(entry)
+            || !entry["gradientTransform"].is_null()
             || spatial_adjustment(&entry["adjustment"]).is_some()
         {
             return None;
@@ -127,16 +141,20 @@ pub(crate) struct Raster {
 }
 
 pub(crate) fn texture(
-    document: &Value,
+    id: &str,
+    documents: &HashMap<String, Value>,
     assets: &IndexMap<String, PathBuf>,
     limit: usize,
 ) -> Result<Option<Raster>> {
-    let authored = document["layers"]
-        .as_array()
-        .ok_or("图像文档缺少图层列表")?;
-    if !authored.iter().all(supported) {
-        return Ok(None);
-    }
+    embedded::Renderer::new(documents, assets).texture(id, limit)
+}
+
+fn rasterize<'a>(
+    renderer: &mut embedded::Renderer<'a>,
+    document: &'a Value,
+    limit: usize,
+) -> Result<Raster> {
+    let authored = embedded::layers(document)?;
     let document = Document::deserialize(document)?;
     let dimensions = [
         document.width.unwrap_or(EDITING_SIDE),
@@ -177,7 +195,8 @@ pub(crate) fn texture(
         window,
         space: document.color_space,
         transfer,
-        assets,
+        assets: renderer.assets,
+        embedded: renderer.prepare(authored, document.color_space)?,
     };
     let mut scratch = DrawingScratch::anonymous(side * side)?;
     let pixels = scratch.pixels();
@@ -193,10 +212,10 @@ pub(crate) fn texture(
         },
         &|index, paint| canvas.with_mask(&authored[index], paint),
     )?;
-    Ok(Some(Raster {
+    Ok(Raster {
         size,
         pixels: pack_frame(pixels, side, &output, document.color_space),
-    }))
+    })
 }
 
 #[derive(Deserialize)]
@@ -244,10 +263,22 @@ struct GradientInput<'a> {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct MaskRectangle {
     rect: [f64; 4],
     opacity: f32,
     value: f32,
+    mask_space: Option<[f64; 6]>,
+    #[serde(default)]
+    mask_warp_index: usize,
+}
+
+#[derive(Deserialize)]
+struct SavedMaskWarp {
+    space: [f64; 6],
+    placement: [f64; 6],
+    from: Option<AuthoredWarp>,
+    to: Option<AuthoredWarp>,
 }
 
 struct Canvas<'a> {
@@ -256,6 +287,7 @@ struct Canvas<'a> {
     space: &'a str,
     transfer: WorkingTransfer,
     assets: &'a IndexMap<String, PathBuf>,
+    embedded: embedded::PlacedSources<'a>,
 }
 
 struct LayerPaint<'a> {
@@ -330,9 +362,32 @@ impl Canvas<'_> {
                 radial: spec.kind == "radial",
                 space: Option::<[f64; 6]>::deserialize(&ramp["maskSpace"])?
                     .unwrap_or(DEFAULT_MASK_SPACE),
+                step: Option::<usize>::deserialize(&ramp["maskWarpIndex"])?.unwrap_or(0),
                 clip: spec.clip,
             })
         };
+        let warps = raw["maskWarpSteps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|entry| {
+                let step = SavedMaskWarp::deserialize(entry)?;
+                Ok(AuthoredMaskWarp {
+                    space: step.space,
+                    placement: step.placement,
+                    inverse: step
+                        .to
+                        .map(|warp| warp.pack(true))
+                        .transpose()?
+                        .unwrap_or_default(),
+                    forward: step
+                        .from
+                        .map(|warp| warp.pack(false))
+                        .transpose()?
+                        .unwrap_or_default(),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
         let mask = AuthoredMask {
             grid: self.grid,
             current: Option::<[f64; 6]>::deserialize(&raw["maskTransform"])?
@@ -348,15 +403,17 @@ impl Canvas<'_> {
                 .map(MaskRectangle::deserialize)
                 .collect::<std::result::Result<Vec<_>, _>>()?
                 .into_iter()
-                .filter_map(|stroke| {
-                    let [top, bottom, left, right] = uv_pixel_bounds(self.grid, stroke.rect);
-                    (top < bottom && left < right && stroke.opacity != 0.0).then_some((
-                        [top, bottom, left, right],
+                .map(|stroke| AuthoredMaskRectangle {
+                    paint: (
+                        uv_pixel_bounds(self.grid, stroke.rect),
                         stroke.opacity,
                         stroke.value,
-                    ))
+                    ),
+                    space: stroke.mask_space.unwrap_or(DEFAULT_MASK_SPACE),
+                    step: stroke.mask_warp_index,
                 })
                 .collect(),
+            warps,
         };
         mask.read(paint)
     }
@@ -497,6 +554,7 @@ impl Canvas<'_> {
 
     fn draw_content(&self, raw: &Value, paint: &mut LayerPaint<'_>) -> Result<()> {
         let side = self.grid[0];
+        let warp = Option::<AuthoredWarp>::deserialize(&raw["warp"])?;
         match raw["kind"].as_str() {
             Some("pixel") => {
                 if !raw["raster"].is_null() {
@@ -520,14 +578,19 @@ impl Canvas<'_> {
                 }
             }
             Some("image") => {
-                let (size, pixels) = document_raster_plane(
-                    self.asset(&raw["asset"])?,
-                    self.space,
-                    !raw["text"].is_null(),
-                    None,
-                )?;
                 let placement = Placement::deserialize(raw)?.values();
-                self.image(paint, size, &pixels, placement);
+                if let Some(instance) = embedded::instance(raw)? {
+                    let image = &self.embedded[&instance];
+                    self.image(paint, image.size, &image.pixels, placement, warp.as_ref())?;
+                } else {
+                    let (size, pixels) = document_raster_plane(
+                        self.asset(&raw["asset"])?,
+                        self.space,
+                        !raw["text"].is_null(),
+                        None,
+                    )?;
+                    self.image(paint, size, &pixels, placement, warp.as_ref())?;
+                }
             }
             Some("shape") => {
                 let shape = ShapeInput::deserialize(&raw["shape"])?;
@@ -546,10 +609,20 @@ impl Canvas<'_> {
                     filled: shape.fill.is_some(),
                     rectangle: shape.kind == "rectangle",
                 };
-                let (shape, bounds) =
-                    Shape::prepare(self.grid, Placement::deserialize(raw)?.values(), &style);
-                for band in bands(bounds) {
-                    paint.draw(shape.pixels(band));
+                let placement = Placement::deserialize(raw)?.values();
+                let (shape, bounds) = Shape::prepare(self.grid, placement, &style);
+                if let Some(warp) = &warp {
+                    draw_warped_layer(
+                        self.grid,
+                        placement,
+                        warp,
+                        WarpedLayer::Shape(&shape, style.dimensions),
+                        |pixels| paint.draw(pixels.iter().copied()),
+                    )?;
+                } else {
+                    for band in bands(bounds) {
+                        paint.draw(shape.pixels(band));
+                    }
                 }
             }
             Some("gradient") => {
@@ -587,7 +660,18 @@ impl Canvas<'_> {
         size: [usize; 2],
         pixels: &[Pixel],
         placement: [f64; 6],
-    ) {
+        warp: Option<&AuthoredWarp>,
+    ) -> Result<()> {
+        if let Some(warp) = warp {
+            draw_warped_layer(
+                self.grid,
+                placement,
+                warp,
+                WarpedLayer::Image(pixels, size),
+                |pixels| paint.draw(pixels.iter().copied()),
+            )?;
+            return Ok(());
+        }
         let [side, raster, left, bottom] = self.grid;
         let top = raster - bottom - side;
         if size == [raster; 2] && placement == [0.5, 0.5, 1.0, 0.0, 1.0, 1.0] {
@@ -602,7 +686,7 @@ impl Canvas<'_> {
                         .map(move |(col, ink)| (row * side + col, ink))
                 }));
             }
-            return;
+            return Ok(());
         }
         let mut affine = [0.0; 6];
         let mut rows = [0; 2];
@@ -650,5 +734,6 @@ impl Canvas<'_> {
                 .map(|(&id, &pixel)| (id as usize, pixel));
             paint.draw(samples);
         }
+        Ok(())
     }
 }

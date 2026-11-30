@@ -1,9 +1,97 @@
 //! Compile authored layer warps into the sampling representation.
 
 use crate::Cell;
+use serde::Deserialize;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 type Point = [f64; 2];
+
+#[derive(Deserialize)]
+pub(crate) struct AuthoredWarp {
+    mode: WarpMode,
+    pub(crate) points: Vec<Point>,
+    u: Option<Vec<f64>>,
+    v: Option<Vec<f64>>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum WarpMode {
+    Skew,
+    Distort,
+    Perspective,
+    Mesh,
+    Smooth,
+}
+
+#[derive(Default)]
+pub(crate) struct PackedWarp {
+    pub(crate) parameters: Vec<f64>,
+    pub(crate) knots: [usize; 2],
+}
+
+impl AuthoredWarp {
+    pub(crate) fn smooth(&self) -> bool {
+        matches!(self.mode, WarpMode::Smooth)
+    }
+
+    pub(crate) fn pack(&self, inverse: bool) -> Result<PackedWarp, &'static str> {
+        match self.mode {
+            WarpMode::Smooth => {
+                let u = self.u.as_deref().ok_or("平滑网格缺少横向节点")?;
+                let v = self.v.as_deref().ok_or("平滑网格缺少纵向节点")?;
+                let (nu, nv) = (u.len(), v.len());
+                if nu < 2 || nv < 2 || self.points.len() != nu * nv {
+                    return Err("平滑网格的控制点尺寸无效");
+                }
+                let mut parameters = vec![0.0; nu + nv + 32 * (nu - 1) * (nv - 1)];
+                // The output is sized for the knots and all cells.
+                let changed = unsafe {
+                    arachne_prepare_smooth_warp_v1(
+                        self.points.as_ptr(),
+                        u.as_ptr(),
+                        v.as_ptr(),
+                        nu,
+                        nv,
+                        parameters.as_mut_ptr(),
+                    )
+                };
+                Ok(if changed {
+                    PackedWarp {
+                        parameters,
+                        knots: [nu, nv],
+                    }
+                } else {
+                    PackedWarp::default()
+                })
+            }
+            WarpMode::Mesh => {
+                let points = self
+                    .points
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| "网格变形的控制点尺寸无效")?;
+                let mut triangles = [[0.0; 12]; 8];
+                arachne_prepare_mesh_warp_v1(points, inverse, &mut triangles);
+                Ok(PackedWarp {
+                    parameters: triangles.as_flattened().to_vec(),
+                    knots: [0; 2],
+                })
+            }
+            _ => {
+                let points = self
+                    .points
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| "图层变形的控制点尺寸无效")?;
+                Ok(PackedWarp {
+                    parameters: quad_matrix(points, inverse).to_vec(),
+                    knots: [0; 2],
+                })
+            }
+        }
+    }
+}
 
 const MESH_TRIANGLES: [[usize; 3]; 8] = [
     [0, 1, 4],

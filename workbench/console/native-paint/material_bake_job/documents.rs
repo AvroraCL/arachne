@@ -56,7 +56,7 @@ pub(super) fn stage(
             .image_documents
             .get(id)
             .ok_or("缺少材质引用的图像文档")?;
-        let Some(raster) = document_raster::texture(document, assets, resolution)? else {
+        let Some(raster) = document_raster::texture(id, &paint.image_documents, assets, resolution)? else {
             output.pending.push(id.to_owned());
             continue;
         };
