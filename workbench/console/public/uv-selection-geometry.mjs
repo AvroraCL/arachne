@@ -833,6 +833,51 @@ function projectJSON(entry,request,contents,tail){
   return projectReply(entry,request,readProjectJSON,contents,tail);
 }
 
+export function validSelectionGeometry(shape,rect,image=false,required=true){
+  const {polygon,regions,feather,coverage}=shape;
+  if(polygon===undefined&&regions===undefined&&feather===undefined&&coverage===undefined){
+    if(rect===undefined)return !required;
+    return Array.isArray(rect)&&rect.length===4&&rect.every(value=>typeof value==='number')&&
+      Boolean(kernel.valid_selection_rect(...rect));
+  }
+  return projectJSON('validate_selection_command',{rect,image,polygon,regions,feather,coverage});
+}
+
+export function validSelectionTransformGeometry(value,image=false){
+  const {rect,polygon,regions,feather,coverage,offset,scale,angle,pivot,copy,interpolation}=value;
+  return projectJSON('validate_selection_command',{rect,image,polygon,regions,feather,coverage,
+    transform:{offset,scale,angle,pivot,copy,interpolation}});
+}
+
+const numericInput=value=>typeof value==='number'?value:NaN;
+
+export function validWorldHitGeometry(hit){
+  return Array.isArray(hit)&&hit.length===6&&Boolean(kernel.valid_world_hit(...Array.from(hit,numericInput)));
+}
+
+export function validBrushTipGeometry({angle,roundness,scatter,grain,seed}){
+  return Boolean(kernel.valid_brush_tip(...[angle,roundness,scatter,grain,seed].map(numericInput)));
+}
+
+export function validBrushPathGeometry(stroke,image,path){
+  const {stamps,breaks,uv,mirrorX,pressureMode,radius,hardness,opacity,flow,spacing}=stroke;
+  if(!Array.isArray(stamps)||breaks!==undefined&&!Array.isArray(breaks)||
+     uv!==undefined&&uv!==true||mirrorX!==undefined&&typeof mirrorX!=='boolean'||
+     pressureMode!==undefined&&!['size','both'].includes(pressureMode))return false;
+  const breakCount=breaks?.length??0,stampCount=stamps.length;
+  if(!kernel.valid_brush_settings(...[radius,hardness,opacity,flow,spacing].map(numericInput),uv===true,image,
+    mirrorX!==undefined,pressureMode!==undefined,path,stampCount,breakCount))return false;
+  const width=uv?3:7,data=coordinates(breakCount+stampCount*(width+1));
+  let length=0;
+  for(const index of breaks??[])data[length++]=numericInput(index);
+  for(const stamp of stamps){
+    if(!Array.isArray(stamp)||stamp.length>width)return false;
+    data[length++]=stamp.length;
+    for(const value of stamp)data[length++]=numericInput(value);
+  }
+  return Boolean(kernel.valid_brush_samples(coordinatePointer,length,breakCount,stampCount,uv===true));
+}
+
 export const inspectGltf=(bytes,attachmentNames)=>projectJSON('inspect_gltf',attachmentNames,bytes);
 export function registeredGlbJsonSize(header,modelFileSize=0){
   if(header.byteLength!==20)throw Error('登记模型的 GLB 格式无效');

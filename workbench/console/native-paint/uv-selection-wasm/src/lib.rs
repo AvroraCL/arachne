@@ -79,9 +79,11 @@ mod render_preferences;
 mod render_scene;
 mod render_texture_atlas;
 mod render_visibility;
+mod selection_command;
 mod selection_draft;
 mod selection_path;
 mod source_materials;
+mod stroke_command;
 mod vector_geometry;
 mod warp;
 
@@ -366,6 +368,12 @@ mod wasm {
             Ok(flags) => reply(&serde_json::json!({"visibility": flags})),
             Err(error) => reply(&serde_json::json!({"error": error})),
         }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn validate_selection_command(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::selection_command::valid(bytes))
     }
 
     #[no_mangle]

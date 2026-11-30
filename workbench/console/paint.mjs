@@ -46,10 +46,11 @@ import {checkRenderPreset,renderBookmarkLimit} from './public/paint-delivery-opt
 import {checkRenderVisibility,updateRenderVisibility} from './public/render-visibility.mjs';
 import {checkRenderOptics} from './public/render-optics.mjs';
 import {checkRenderRegion,renderRegionPixels} from './public/render-region.mjs';
-import {checkSourceMaterials,editSourceMaterial,checkProjector} from './public/uv-selection-geometry.mjs';
+import {checkSourceMaterials,editSourceMaterial,checkProjector,validSelectionGeometry,validSelectionTransformGeometry,
+  validBrushPathGeometry,validBrushTipGeometry,validWorldHitGeometry} from './public/uv-selection-geometry.mjs';
 import {layerParent,layerIsVisible,layerLockOwner,hasMaterialMask,materialMaskFields} from './public/paint-layer-tree.mjs';
 import {applyMaterialLayerArrangement,planMaterialLayers} from './public/material-layer-plan.mjs';
-import {uvShapeFields,imageSelectionFields,uvShapePayload,uvRegionLimits,maxUVFeather} from './public/uv-selection-region.mjs';
+import {uvShapeFields,imageSelectionFields,uvShapePayload,maxUVFeather} from './public/uv-selection-region.mjs';
 import {checkStrokeBlock,isStrokeBlock} from './public/stroke-blocks.mjs';
 import {compactPaintStrokes,unpackStrokeBlock} from './stroke-compaction.mjs';
 import {livePaint} from './paint-live.mjs';
@@ -79,7 +80,6 @@ const revisionError=doc=>Object.assign(Error('工程修订已变化'),{status:40
 const materialValues=v=>v&&legacyChannels.every(k=>Object.hasOwn(v,k))&&Object.keys(v).every(k=>channels.includes(k)&&(channelSpecs[k].type==='color'?color(v[k]):unit(v[k])));
 const channelFlags=v=>v&&legacyChannels.every(k=>Object.hasOwn(v,k))&&Object.keys(v).every(k=>channels.includes(k)&&typeof v[k]==='boolean');
 const vector=(v,length,limit)=>Array.isArray(v)&&v.length===length&&v.every(n=>Number.isFinite(n)&&Math.abs(n)<=limit);
-const normal=v=>vector(v,3,2)&&Math.hypot(...v)>.1;
 const ranged=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 const textFontRegistry=doc=>doc.paint.textFonts??{};
 const fontName=name=>typeof name==='string'&&name.length>0&&name.length<=256&&!/[\u0000-\u001f\u007f]/.test(name);
@@ -161,42 +161,11 @@ function checkMaskEffects(effects){
     }else throw Error('不支持的蒙版效果');
   }
 }
-function validUVRect(rect){
-  return vector(rect,4,1)&&rect.every(unit)&&rect[2]-rect[0]>=1/4096&&rect[3]-rect[1]>=1/4096;
-}
-function validUVPolygon(polygon,rect,limit=256){
-  if(polygon===undefined)return true;
-  if(!validUVRect(rect)||!Array.isArray(polygon)||polygon.length<3||polygon.length>limit)return false;
-  const [left,top,right,bottom]=rect,tolerance=1e-9;
-  return polygon.every(point=>vector(point,2,1)&&point.every(unit)&&
-    ranged(point[0],left-tolerance,right+tolerance)&&ranged(point[1],top-tolerance,bottom+tolerance));
-}
-function validUVSelection(shape,rect,image=false){
-  const {polygon,regions,feather,coverage}=shape;
-  if(coverage!==undefined&&(!image||!sha256(coverage)||polygon!==undefined||regions!==undefined||!validUVRect(rect)))return false;
-  if(feather!==undefined&&(!validUVRect(rect)||!Number.isInteger(feather)||!ranged(feather,0,maxUVFeather)))return false;
-  if(regions===undefined)return validUVPolygon(polygon,rect);
-  if(polygon!==undefined||!validUVRect(rect)||!Array.isArray(regions)||!regions.length||regions.length>uvRegionLimits.rings)return false;
-  let rings=0,points=0;
-  for(const region of regions){
-    if(!Array.isArray(region)||!region.length||(rings+=region.length)>uvRegionLimits.rings)return false;
-    for(const ring of region){
-      if(!Array.isArray(ring)||(points+=ring.length)>uvRegionLimits.points||!validUVPolygon(ring,rect,uvRegionLimits.points))return false;
-    }
-  }
-  return true;
-}
-function validBrushStamp(stamp,uv){
-  if(!Array.isArray(stamp))return false;
-  if(uv)return [2,3].includes(stamp.length)&&stamp.every(unit);
-  return (stamp.length===6||stamp.length===7&&unit(stamp[6]))&&
-    vector(stamp.slice(0,6),6,1000)&&normal(stamp.slice(3,6));
-}
 function checkStroke(s,isMask,image=false){
   if(isMask&&s?.region!==undefined){
     fields(s,['region','hit','value','opacity','surfaceBinding']);
-    if(!['triangle','polygon','mesh','island'].includes(s.region)||!vector(s.hit,6,1000)||
-       !normal(s.hit.slice(3))||!unit(s.value)||!unit(s.opacity))throw Error('蒙版填充区域无效');
+    if(!['triangle','polygon','mesh','island'].includes(s.region)||!validWorldHitGeometry(s.hit)||
+       !unit(s.value)||!unit(s.opacity))throw Error('蒙版填充区域无效');
     return;
   }
   const inkFields=isMask?['value']:['channels','values','erase'];
@@ -205,7 +174,7 @@ function checkStroke(s,isMask,image=false){
   const shapeFields=image?imageSelectionFields:uvShapeFields;
   if(s?.rect!==undefined){
     fields(s,['uv','rect',...shapeFields,'opacity',...inkFields,...(image?['preserveAlpha']:[])]);
-    if(s.uv!==true||!validUVRect(s.rect)||!validUVSelection(s,s.rect,image)||!unit(s.opacity)||!validInk(s))
+    if(s.uv!==true||!validSelectionGeometry(s,s.rect,image)||!unit(s.opacity)||!validInk(s))
       throw Error('选区填充参数无效');
     return;
   }
@@ -214,21 +183,12 @@ function checkStroke(s,isMask,image=false){
   const uv=s.uv===true;
   const brushPath=s.flow!==undefined||s.spacing!==undefined||s.breaks!==undefined;
   if(s.tip!==undefined){
-    const {angle,roundness,scatter,grain,seed,tipAsset,textureAsset}=fields(s.tip,['angle','roundness','scatter','grain','seed','tipAsset','textureAsset']);
-    if(!image||!uv||!brushPath||!ranged(angle,-180,180)||!ranged(roundness,.1,1)||!unit(scatter)||!unit(grain)||
-       !Number.isSafeInteger(seed)||seed<0||seed>0xffffffff||
+    const {tipAsset,textureAsset}=fields(s.tip,['angle','roundness','scatter','grain','seed','tipAsset','textureAsset']);
+    if(!image||!uv||!brushPath||!validBrushTipGeometry(s.tip)||
        [tipAsset,textureAsset].some(id=>id!==undefined&&!sha256(id)))throw Error('笔尖参数无效');
   }
-  if((s.uv!==undefined&&!uv)||(uv&&s.mirrorX!==undefined)||
-     (s.clip!==undefined&&(!uv||!validUVRect(s.clip)))||!validUVSelection(s,s.clip,image)||
-     !(uv?ranged(s.radius,1/4096,.125):ranged(s.radius,.01,2))||
-     !unit(s.hardness)||!unit(s.opacity)||!Array.isArray(s.stamps)||!s.stamps.length||s.stamps.length>(brushPath?2048:1024)||
-     s.stamps.some(stamp=>!validBrushStamp(stamp,uv))||
-     s.pressureMode!==undefined&&(!image||!uv||!['size','both'].includes(s.pressureMode))||
-     brushPath&&(!image||!uv||!ranged(s.flow,.01,1)||!ranged(s.spacing,.05,2)||
-       s.breaks!==undefined&&(!Array.isArray(s.breaks)||s.breaks.length>64||
-         !s.breaks.every((index,i)=>Number.isInteger(index)&&index>(s.breaks[i-1]??0)&&index<s.stamps.length)))||
-     (s.mirrorX!==undefined&&typeof s.mirrorX!=='boolean')||
+  if((s.clip!==undefined&&!uv)||!validSelectionGeometry(s,s.clip,image,false)||
+     !validBrushPathGeometry(s,image,brushPath)||
      !validInk(s))
     throw Error('表面笔触参数无效');
 }
@@ -511,11 +471,7 @@ function requireUnlocked(layers,...items){
 function checkedUVTransform(value,image=false){
   const {rect,offset,scale,angle,copy,interpolation,pivot}=
     fields(value,['rect',...(image?imageSelectionFields:uvShapeFields),'offset','scale','angle','copy','interpolation','pivot']);
-  if(!validUVRect(rect)||!validUVSelection(value,rect,image)||
-     !vector(offset,2,pivot===undefined?2:8)||pivot!==undefined&&!vector(pivot,2,8)||
-     !vector(scale,2,8)||!scale.every(n=>Math.abs(n)>=.05)||!ranged(angle,-360,360)||
-     (copy!==undefined&&typeof copy!=='boolean')||
-     (interpolation!==undefined&&!['linear','nearest'].includes(interpolation)))
+  if(!validSelectionTransformGeometry(value,image))
     throw Error('选区变换参数无效');
   return {rect,...uvShapePayload(value),offset,scale,angle,copy,interpolation,...(pivot===undefined?{}:{pivot})};
 }
@@ -678,7 +634,7 @@ function applyOperations(next,operations,sourceVisibility,{compact=false,texture
     }else if(op==='transformUV'||op==='clearUV'){
       if(item.kind!=='paint'||!item.strokes?.length)throw Error('请选择已有笔触的绘制层');
       if(op==='clearUV'){
-        if(!validUVRect(o.rect)||!validUVSelection(o,o.rect))throw Error('选区参数无效');
+        if(!validSelectionGeometry(o,o.rect))throw Error('选区参数无效');
         item.strokes.push({clearUV:o.rect,...uvShapePayload(o)});
         continue;
       }
@@ -926,7 +882,7 @@ export function imageMoveTilesInput(doc,{revision,documentId,moveTiles}){
 
 export function imageClipboardInput(doc,request){
   const {revision,documentId,layerId,rect,merged=false,cut=false,coverage}=fields(request,['revision','documentId','layerId','rect','merged','cut',...imageSelectionFields]);
-  if(!validUVRect(rect)||!validUVSelection(request,rect,true))throw Error('图像复制选区无效');
+  if(!validSelectionGeometry(request,rect,true))throw Error('图像复制选区无效');
   if(typeof merged!=='boolean'||typeof cut!=='boolean'||merged&&(layerId!==undefined||cut))throw Error('图像复制来源无效');
   let raw;
   if(!merged){
@@ -1126,7 +1082,7 @@ export function imageEdgeViewInput(doc,request){
   const selectionAssets={};
   if(selection){
     fields(selection,['rect',...imageSelectionFields]);
-    if(!validUVRect(selection.rect)||!validUVSelection(selection,selection.rect,true))throw Error('当前选区无效');
+    if(!validSelectionGeometry(selection,selection.rect,true))throw Error('当前选区无效');
     if(selection.coverage)selectionAssets[selection.coverage]=imageSnapshotPath(doc,selection.coverage,'选区覆盖图',true);
   }
   if(view==='coverage'||view==='mask'){
@@ -1173,7 +1129,7 @@ export async function sampleImageSelection(doc,request,{signal}={}){
     throw Error('请选择包含像素或蒙版的图层');
   for(const shape of [previous,candidate])if(shape!==undefined){
     fields(shape,['rect',...imageSelectionFields]);
-    if(!validUVRect(shape.rect)||!validUVSelection(shape,shape.rect,true))throw Error('当前选区无效');
+    if(!validSelectionGeometry(shape,shape.rect,true))throw Error('当前选区无效');
     if(shape.coverage)input.assets[shape.coverage]=imageSnapshotPath(doc,shape.coverage,'选区覆盖图',true);
   }
   if((candidate!==undefined)!==(refine&&combine)||(transform!==undefined)!==(operation==='reshape'))throw Error('选区修改参数无效');
@@ -1654,7 +1610,7 @@ function validateRestoredLayers(layers){
           checkedUVTransform(stroke.transformUV);
         }else if(!isMask&&stroke?.clearUV!==undefined){
           fields(stroke,['clearUV',...uvShapeFields]);
-          if(!validUVRect(stroke.clearUV)||!validUVSelection(stroke,stroke.clearUV))throw Error('选区参数无效');
+          if(!validSelectionGeometry(stroke,stroke.clearUV))throw Error('选区参数无效');
         }else checkStroke(stroke,isMask);
       }
       for(const stroke of layer[key]){

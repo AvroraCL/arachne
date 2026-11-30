@@ -3,10 +3,53 @@ import test from 'node:test';
 import {combineUVSelections,transformUVSelection,uvCorners,uvBounds,
   insideSelectionOutline,selectionDragDelta,offsetUVSelection,marqueeGeometry,dragSelectionDraft,
   selectionDraftControls,selectionDraftPoint,selectionImageBounds,selectionImagePatch,selectionEllipse,
-  selectionRotationHandle,selectionLassoStep,selectionPolygonCursor,selectionHasShape} from '../public/uv-selection-geometry.mjs';
+  selectionRotationHandle,selectionLassoStep,selectionPolygonCursor,selectionHasShape,
+  validSelectionGeometry,validSelectionTransformGeometry,validBrushPathGeometry,validBrushTipGeometry,
+  validWorldHitGeometry} from '../public/uv-selection-geometry.mjs';
 
 const region=(...rect)=>({rect});
 const halfTexel=texel=>(texel+.5)/4096;
+
+test('command validation preserves one-texel selections and rejects incompatible coverage',()=>{
+  const rect=[.25,.25,.25+1/4096,.5],coverage='a'.repeat(64),polygon=uvCorners(rect);
+  assert.equal(validSelectionGeometry({},rect),true);
+  assert.equal(validSelectionGeometry({},[.25,.25,.25+1/8192,.5]),false);
+  assert.equal(validSelectionGeometry({},undefined,true,false),true);
+  assert.equal(validSelectionGeometry({regions:[[polygon]],feather:256},rect),true);
+  assert.equal(validSelectionGeometry({regions:[[polygon]],polygon},rect),false);
+  assert.equal(validSelectionGeometry({polygon:[[.5,.25],...polygon]},rect),false);
+  assert.equal(validSelectionGeometry({coverage,feather:12},rect,true),true);
+  assert.equal(validSelectionGeometry({coverage,polygon},rect,true),false);
+  assert.equal(validSelectionGeometry({coverage},rect),false);
+  assert.equal(validSelectionGeometry({feather:null},rect),false);
+});
+
+test('selection transform validation accepts reflections and larger pivot-relative offsets',()=>{
+  const value={rect:[.1,.2,.7,.6],offset:[2,-2],scale:[-.05,8],angle:360,copy:false,interpolation:'nearest'};
+  assert.equal(validSelectionTransformGeometry(value),true);
+  assert.equal(validSelectionTransformGeometry({...value,offset:[-8,8],pivot:[.2,.3]}),true);
+  assert.equal(validSelectionTransformGeometry({...value,offset:[-8,8]}),false);
+  assert.equal(validSelectionTransformGeometry({...value,scale:[0,1]}),false);
+  assert.equal(validSelectionTransformGeometry({...value,interpolation:'cubic'}),false);
+});
+
+test('brush command validation distinguishes UV paths, 3D hits and pressure values',()=>{
+  const stroke={uv:true,radius:1/4096,hardness:0,opacity:1,flow:.01,spacing:2,pressureMode:'both',
+    stamps:[[.1,.1,0],[.2,.2,1],[.4,.4,1]],breaks:[1,2]};
+  assert.equal(validBrushPathGeometry(stroke,true,true),true);
+  for(const patch of [{breaks:[1,1]},{breaks:[3]},{flow:null},{spacing:'2'},{stamps:[[.2,.3,1.01]]},{mirrorX:false}]){
+    assert.equal(validBrushPathGeometry({...stroke,...patch},true,true),false);
+  }
+  assert.equal(validBrushPathGeometry(stroke,false,true),false);
+  const hit=[0,1000,-1000,0,0,1],world={radius:.01,hardness:.9,opacity:0,mirrorX:true,stamps:[hit,[...hit,.5]]};
+  assert.equal(validWorldHitGeometry(hit),true);
+  assert.equal(validWorldHitGeometry([0,0,0,0,0,.1]),false);
+  assert.equal(validBrushPathGeometry(world,false,false),true);
+  assert.equal(validBrushPathGeometry({...world,stamps:[[...hit,'0.5']]},false,false),false);
+  const tip={angle:180,roundness:.1,scatter:0,grain:1,seed:0xffffffff};
+  assert.equal(validBrushTipGeometry(tip),true);
+  assert.equal(validBrushTipGeometry({...tip,seed:0x100000000}),false);
+});
 
 test('browser vector selection keeps holes, islands and exact one-texel boundaries',()=>{
   const left=halfTexel(512),right=halfTexel(513);
