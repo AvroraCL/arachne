@@ -7,6 +7,7 @@ use crate::material_atlas::MaterialAtlas;
 use crate::material_bake_output::CHANNELS;
 use crate::material_mix::{PaintAnchors, WorkingPixel};
 use crate::paint_batch::{Ink, PaintSamples, SparsePaint};
+use crate::paint_sample::{transform_sparse_paint, PaintTransform};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -28,10 +29,74 @@ pub(super) struct Clear {
     shape: SelectionShape,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Interpolation {
+    Linear,
+    #[default]
+    Nearest,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Transform {
+    #[serde(rename = "transformUV")]
+    uv: UvTransform,
+}
+
+#[derive(Deserialize)]
+struct UvTransform {
+    rect: [f64; 4],
+    offset: [f64; 2],
+    scale: [f64; 2],
+    angle: f64,
+    pivot: Option<[f64; 2]>,
+    #[serde(default)]
+    copy: bool,
+    #[serde(default)]
+    interpolation: Interpolation,
+    #[serde(flatten)]
+    shape: SelectionShape,
+}
+
+impl UvTransform {
+    fn apply(&self, paint: &mut SparsePaint, atlas: &MaterialAtlas) -> Result<()> {
+        if self
+            .scale
+            .iter()
+            .any(|axis| !(0.05..=8.0).contains(&axis.abs()))
+        {
+            return Err("选区变换缩放无效".into());
+        }
+        let selection = self.shape.selection(atlas.side, self.rect)?;
+        let [left, bottom, right, top] = self.rect;
+        let pivot = self
+            .pivot
+            .unwrap_or([(left + right) / 2.0, (bottom + top) / 2.0]);
+        let bounds = if selection.weighted() {
+            [0.0, 0.0, 1.0, 1.0]
+        } else {
+            self.rect
+        };
+        let transform = PaintTransform::new(pivot, self.offset, self.scale, self.angle, bounds);
+        transform_sparse_paint(
+            paint,
+            atlas.side,
+            &atlas.allowed,
+            &transform,
+            selection.mask().as_ref(),
+            selection.weighted(),
+            matches!(self.interpolation, Interpolation::Linear),
+            self.copy,
+        );
+        Ok(())
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub(super) enum Edit {
     Clear(Clear),
+    Transform(Transform),
     Stroke(Stroke),
 }
 
@@ -71,6 +136,12 @@ impl PaintLayer {
                     let side = atlas.side;
                     let selection = clear.shape.selection(side, clear.clear_uv)?;
                     paint.clear(|id| selection.coverage(id as usize % side, id as usize / side));
+                    continue;
+                }
+                Edit::Transform(transform) => {
+                    paint.replay(atlas.allowed.len(), &batch)?;
+                    batch.clear();
+                    transform.uv.apply(&mut paint, atlas)?;
                     continue;
                 }
             };

@@ -9,6 +9,7 @@ use crate::material_atlas::MaterialAtlas;
 use crate::stroke_blocks::decode;
 use crate::uv_selection::{
     arachne_fill_uv_selection_v1, arachne_prepare_uv_selection_v1, arachne_uv_selection_bounds_v1,
+    UvMask,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -71,6 +72,16 @@ pub(super) struct Selection {
 }
 
 impl Selection {
+    pub(super) fn mask(&self) -> Option<UvMask<'_>> {
+        self.pixels
+            .as_deref()
+            .map(|bytes| UvMask::new(bytes, self.window()))
+    }
+
+    pub(super) fn weighted(&self) -> bool {
+        self.weighted
+    }
+
     pub(super) fn coverage(&self, x: usize, y: usize) -> f32 {
         let [top, bottom, left, right] = self.bounds;
         if !(left..right).contains(&x) || !(top..bottom).contains(&y) {

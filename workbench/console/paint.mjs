@@ -795,12 +795,9 @@ export function paintInput(doc,binding=paintBinding(doc)){
     assets:Object.fromEntries(Object.keys(doc.paint.assets).map(id=>[id,assetPath(doc,id)]))};
 }
 export function usesNativeFillBake({paint}){
-  const nativeEdit=stroke=>stroke.transformUV===undefined;
   return paint.layers.every(layer=>
     (layer.kind==='fill'||layer.kind==='group'||layer.kind==='decal'||layer.kind==='paint')&&
-    !Object.keys(layer.documentMaps??{}).length&&
-    (layer.kind!=='paint'||!layer.strokes||layer.strokes.every(stroke=>
-      isStrokeBlock(stroke)?unpackStrokeBlock(stroke,{spatial:true}).every(nativeEdit):nativeEdit(stroke))));
+    !Object.keys(layer.documentMaps??{}).length);
 }
 function liveOperationAllowed(doc,operation){
   if(operation.op==='image')return ['stroke','transform','clear','updateLayer','layoutLayers','transformMask'].includes(operation.action)||

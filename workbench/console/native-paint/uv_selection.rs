@@ -168,6 +168,12 @@ pub(crate) struct UvMask<'a> {
 }
 
 impl<'a> UvMask<'a> {
+    pub(crate) fn new(pixels: &'a [u8], window: [usize; 4]) -> Self {
+        let [x0, x1, y0, y1] = window;
+        assert_eq!(pixels.len(), (x1 - x0) * (y1 - y0));
+        Self { pixels, window }
+    }
+
     /// # Safety
     /// Pixels is null or has the row-major bytes for the given window.
     pub(crate) unsafe fn from_raw(pixels: *const u8, window: &[usize; 4]) -> Option<Self> {

@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {usesNativeFillBake} from '../paint.mjs';
+import {unpackStrokeBlock} from '../stroke-compaction.mjs';
 
 export async function verifyPanelAnchors({page,api,url,paint,origin,folder:dataFolder,python}){
   const current=await api(url);
@@ -135,6 +136,45 @@ export async function verifyPanelAnchors({page,api,url,paint,origin,folder:dataF
   const editedBake=await bake(edited,'painted-luminance-and-folder-coverage');
   assert.notDeepEqual(editedBake.paintReport.files,result.paintReport.files);
   console.log('Paint, erasure, feathered clear, eight channels, luminance and folder coverage match the 4K reference.');
+  const editedFrame=await frame(edited);
+  const moved=await api(paint+'/commands',{revision:edited.revision,operations:[
+    {op:'transformUV',id:source.id,transform:{
+      rect:[.29,.2,.61,.73],offset:[.053,-.081],scale:[.78,1.16],angle:17.5,pivot:[.44,.41],
+      interpolation:'linear',feather:13,regions:[[
+        [[.29,.2],[.61,.2],[.61,.73],[.29,.73]],
+        [[.4,.35],[.47,.35],[.47,.49],[.4,.49]]
+      ]]
+    }}
+  ]});
+  const movedFrame=await frame(moved);
+  assert.notDeepEqual(movedFrame,editedFrame,'the luminosity anchor follows a feathered move');
+  const transformed=await api(paint+'/commands',{revision:moved.revision,operations:[
+    {op:'transformUV',id:source.id,transform:{
+      rect:[.37,.22,.6,.61],offset:[.155,.084],scale:[-.81,.74],angle:-9,copy:true,interpolation:'nearest'
+    }},
+    {op:'transformUV',id:source.id,transform:{
+      rect:[.26,.29,.34,.41],offset:[1.3,0],scale:[1,1],angle:0,interpolation:'linear'
+    }},
+    ...Array.from({length:64},(_,i)=>({op:'stroke',target:'material',id:source.id,stroke:{
+      uv:true,radius:.0024,hardness:.36,opacity:.74,erase:false,channels,values,stamps:[[.21+.006*i,.79,.43]]
+    }}))
+  ]});
+  const history=transformed.paint.layers.find(l=>l.id===source.id).strokes;
+  const compressed=history.filter(stroke=>stroke.strokeBlock)
+    .flatMap(stroke=>unpackStrokeBlock(stroke,{spatial:true}));
+  assert.equal(compressed.filter(stroke=>stroke.transformUV).length,3);
+  assert.deepEqual(await frame(await api(paint+'/undo',{revision:transformed.revision})),movedFrame);
+  const undone=await api(url);
+  const transformedAgain=await api(paint+'/redo',{revision:undone.revision});
+  assert.deepEqual(transformedAgain.paint,transformed.paint);
+  await page.reload();
+  const reopenedTransform=await api(url);
+  assert.deepEqual(reopenedTransform.paint,transformed.paint);
+  const transformedBake=await bake(reopenedTransform,'transformed-paint-and-anchors');
+  assert.notDeepEqual(transformedBake.paintReport.files,editedBake.paintReport.files);
+  assert.equal(transformedBake.paintReport.protectedTexelsWritten,0);
+  assert.equal(transformedBake.paintReport.conflictTexelsWritten,0);
+  console.log('Feathered affine move, nearest mirrored copy, atlas clipping, compressed edits and both anchors match the 4K reference.');
   console.log('Panel anchor verified: covered texels after 3 pointer strokes at 256 px:',totals.join(', '),'red luminance: 54');
   return {colorUrl:result.colorUrl,mask:frames[2],material};
 }

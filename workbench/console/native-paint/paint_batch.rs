@@ -6,7 +6,7 @@ use std::ptr::null_mut;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 const CHANNELS: usize = 8;
-const COMPONENTS: [usize; CHANNELS] = [3, 1, 1, 3, 1, 3, 1, 1];
+pub(crate) const COMPONENTS: [usize; CHANNELS] = [3, 1, 1, 3, 1, 3, 1, 1];
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -234,6 +234,13 @@ pub(crate) struct SparsePaint {
 }
 
 impl PaintChannel {
+    pub(crate) fn with_capacity(rows: usize, components: usize) -> Self {
+        Self {
+            alpha: Vec::with_capacity(rows),
+            values: Vec::with_capacity(rows * components),
+        }
+    }
+
     fn zeros(rows: usize, components: usize) -> Self {
         Self {
             alpha: vec![0.0; rows],

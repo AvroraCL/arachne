@@ -1,5 +1,6 @@
 //! Merge sparse transformed paint into its original atlas.
 
+use crate::paint_batch::{PaintChannel, SparsePaint, COMPONENTS};
 use crate::pixel_index::lower_bound;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -47,6 +48,14 @@ unsafe fn output_planes<'a>(
 }
 
 impl<'a> Samples<'a> {
+    fn borrow(source: &'a SparsePaint, present: &[usize]) -> Self {
+        let planes = present.iter().map(|&i| {
+            let channel = source.channels[i].as_ref().expect("transformed channel is present");
+            Plane { alpha: &channel.alpha, pixels: &channel.values, components: COMPONENTS[i] }
+        }).collect();
+        Self { ids: &source.ids, planes }
+    }
+
     unsafe fn read(source: &'a PaintSource, planes: usize) -> Self {
         let ids = unsafe { from_raw_parts(source.ids, source.count) };
         let planes = unsafe { from_raw_parts(source.planes, planes) }.iter().map(|plane| Plane {
@@ -179,12 +188,14 @@ pub unsafe extern "C" fn arachne_expand_sparse_paint_v1(
     }
 }
 
+type Erase<'a> = Option<(&'a [u8], Option<&'a [f32]>)>;
+
 fn merge(
-    source: &Samples<'_>, tiles: &[Samples<'_>], erase: Option<(&[u8], &[f32])>,
+    source: &Samples<'_>, tiles: &[Samples<'_>], erase: Erase<'_>,
     mut visit: impl FnMut(i32, MergedPixel<'_>),
 ) {
     let keep = |row| erase.map_or(1.0, |(selected, coverage)| {
-        if selected[row] == 0 { 1.0 } else { 1.0 - coverage[row] }
+        if selected[row] == 0 { 1.0 } else { 1.0 - coverage.map_or(1.0, |opacity| opacity[row]) }
     });
     let mut row = 0;
     for tile in tiles {
@@ -208,6 +219,36 @@ fn merge(
     }
 }
 
+pub(crate) fn merge_sparse_transform(
+    source: &SparsePaint, tiles: &[SparsePaint], erase: Erase<'_>,
+) -> SparsePaint {
+    let present: Vec<_> = source.channels.iter().enumerate()
+        .filter_map(|(i, channel)| channel.is_some().then_some(i)).collect();
+    let source = Samples::borrow(source, &present);
+    let tiles: Vec<_> = tiles.iter().map(|tile| Samples::borrow(tile, &present)).collect();
+    let painted = |pixel: MergedPixel<'_>| (0..present.len()).any(|plane| pixel.alpha(plane) > 0.0);
+    let mut count = 0;
+    merge(&source, &tiles, erase, |_, pixel| count += usize::from(painted(pixel)));
+    let mut result = SparsePaint::default();
+    result.ids.reserve_exact(count);
+    for &i in &present {
+        result.channels[i] = Some(PaintChannel::with_capacity(count, COMPONENTS[i]));
+    }
+    merge(&source, &tiles, erase, |id, pixel| {
+        if !painted(pixel) { return; }
+        result.ids.push(id);
+        for (plane, &i) in present.iter().enumerate() {
+            let output = result.channels[i].as_mut().expect("merged plane was allocated");
+            output.alpha.push(pixel.alpha(plane));
+            let remaining = pixel.placed.map_or(1.0, |placed| 1.0 - placed.alpha(plane));
+            for part in 0..COMPONENTS[i] {
+                output.values.push(pixel.value(plane, part, remaining));
+            }
+        }
+    });
+    result
+}
+
 /// Count or write the painted part of a transformed sparse atlas. Source
 /// removal is applied before the transformed texels are composited.
 ///
@@ -224,7 +265,7 @@ pub unsafe extern "C" fn arachne_merge_paint_transform_v1(
     outputs: *const PaintOutput, capacity: usize,
 ) -> usize {
     let erase = (!selected.is_null()).then(|| unsafe {
-        (from_raw_parts(selected, source.count), from_raw_parts(coverage, source.count))
+        (from_raw_parts(selected, source.count), Some(from_raw_parts(coverage, source.count)))
     });
     let (source, tiles) = unsafe {
         (Samples::read(source, plane_count), from_raw_parts(tiles, tile_count).iter()
