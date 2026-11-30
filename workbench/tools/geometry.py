@@ -1,7 +1,6 @@
 """Blender-only geometry stage. Runs in a disposable background process."""
 import bpy
 import json
-import re
 import sys
 import time
 from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_bool, c_double, c_float, c_int8, c_size_t, c_void_p
@@ -10,12 +9,14 @@ import numpy as np
 from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from projection_scope import protected_faces
-from blender_mesh import mesh_world_vectors
-from blender_uv import triangle_uvs, write_uv_stream
+from blender_mesh import collect_mesh_faces
+from blender_uv import write_uv_stream
 from native_paint_library import native_paint_library
+from registration_cache_io import write_registration_cache
 
 
-def projection_rays(scene, faces, positions, normals, excluded, views, center, settings):
+def projection_rays(scene, objects, object_ids, polygon_ids, positions, normals,
+                    excluded, views, center, settings):
     kernel = getattr(native_paint_library(), 'arachne_legacy_projection_rays_v1', None)
     if kernel is None:
         raise RuntimeError('缺少 Rust 投影视图组件，请重新构建原生组件或更新桌面版')
@@ -39,14 +40,13 @@ def projection_rays(scene, faces, positions, normals, excluded, views, center, s
     def query(face, view, origin):
         try:
             hit = scene.ray_cast(evaluated, Vector(origin.contents), directions[view])
-            entry = faces[face]
-            return not hit[0] or (hit[4] == entry[1] and hit[3] == entry[2])
+            return not hit[0] or (hit[4] == objects[object_ids[face]] and hit[3] == polygon_ids[face])
         except BaseException as error:
             # Python exceptions cannot propagate through a native callback.
             failure.append(error)
             return -1
 
-    count = len(faces)
+    count = len(positions)
     centers = np.empty((count, 3), np.float32)
     scores = np.zeros((count, len(views)), np.float32)
     candidates = np.zeros(scores.shape, np.uint8)
@@ -88,66 +88,49 @@ if not objects: raise RuntimeError('No mesh objects selected')
 for obj in all_meshes:
     if obj not in objects: bpy.data.objects.remove(obj, do_unlink=True)
 write_uv_stream(OUT/'original-uv-before.bin', objects)
-faces = []
-materials = []
+blocks = []
 mat_ids = {}
 excluded_uv_faces = 0
 for oi, obj in enumerate(objects):
     mesh = obj.data
     layer = mesh.uv_layers.active if cfg['uv_layer'] == 'active' else mesh.uv_layers.get(cfg['uv_layer'])
     if layer is None: raise RuntimeError('Object %s has no requested UV layer' % obj.name)
-    mesh.calc_loop_triangles()
-    uvs, valid_uv = triangle_uvs(mesh, layer)
-    vertices, poly_normals, _ = mesh_world_vectors(obj, cfg['normal_policy'])
-    for tri, uv, valid in zip(mesh.loop_triangles, uvs, valid_uv):
-        if not valid:
-            excluded_uv_faces += 1
-            continue
-        poly = mesh.polygons[tri.polygon_index]
-        mat = obj.material_slots[poly.material_index].material if poly.material_index < len(obj.material_slots) else None
-        mn = mat.name if mat else '(none)'
-        if mn not in mat_ids:
-            mat_ids[mn] = len(materials); materials.append(mn)
-        pts = vertices[list(tri.vertices)]
-        faces.append((oi, obj, tri.polygon_index, pts, uv, poly_normals[tri.polygon_index], mat_ids[mn]))
-if not faces: raise RuntimeError('No valid UV triangles in the 0–1 tile')
-print('objects=%d faces=%d out_of_tile_triangles=%d' % (len(objects), len(faces), excluded_uv_faces), flush=True)
+    faces, names_in_order, excluded = collect_mesh_faces(obj, layer, cfg['normal_policy'])
+    excluded_uv_faces += excluded
+    count = len(faces['positions'])
+    if count:
+        mapping = np.asarray([mat_ids.setdefault(name if name is not None else '(none)', len(mat_ids))
+                              for name in names_in_order], dtype=np.int16)
+        faces['materials'] = mapping[faces.pop('material_indices')]
+        faces['objects'] = np.full(count, oi, dtype=np.int32)
+        blocks.append(faces)
+if not blocks: raise RuntimeError('No valid UV triangles in the 0–1 tile')
+positions, normals, uv, object_ids, polygon_ids, material_ids = [
+    np.concatenate([block[name] for block in blocks])
+    for name in ('positions', 'normals', 'uv', 'objects', 'polygons', 'materials')
+]
+del blocks, faces
+N = len(positions)
+materials = list(mat_ids)
+print('objects=%d faces=%d out_of_tile_triangles=%d' % (len(objects), N, excluded_uv_faces), flush=True)
 
-N = len(faces)
-positions = np.asarray([face[3] for face in faces], dtype=np.float32)
-normals = np.asarray([face[5] for face in faces], dtype=np.float32)
-object_ids = np.asarray([face[0] for face in faces], dtype=np.int32)
-material_ids = np.asarray([face[6] for face in faces], dtype=np.int16)
 projection_excluded = protected_faces(cfg, positions, [obj.name for obj in objects],
                                       object_ids, materials, material_ids)
 centers, scores, candidates, partial = projection_rays(
-    scene, faces, positions, normals, projection_excluded, views, meta['center'], cfg)
-safe_names = {}
-slots = []
-selected_materials = cfg.get('mapping_materials')
-if selected_materials is not None and (not selected_materials or set(selected_materials)-set(materials)):
-    raise RuntimeError('Requested mapping material is absent')
-for mi,material in enumerate(materials):
-    if selected_materials is not None and material not in selected_materials:
-        continue
-    safe = '%02d_' % mi + (re.sub(r'[^A-Za-z0-9_\-]', '_',material) or 'none')
-    safe_names[material] = safe
-    slots.append(mi)
-
+    scene, objects, object_ids, polygon_ids, positions, normals,
+    projection_excluded, views, meta['center'], cfg)
 # Blender supplies its own face numbering and occlusion results. Rust derives
 # adjacency, UV seams, view choice and final mapping files from these arrays.
-np.savez(OUT/'atlas-input.npz', positions=positions,
-         uv=np.asarray([face[4] for face in faces], dtype=np.float32),
-         normals=normals,
-         objects=object_ids, mat=material_ids,
-         slots=np.asarray(slots, dtype=np.int32), centers=centers,
-         candidates=candidates, partial=partial, scores=scores, projection_excluded=projection_excluded)
+write_registration_cache(
+    OUT/'atlas-input.npz', compressed=False, positions=positions,
+    uv=uv, normals=normals, objects=object_ids, mat=material_ids, centers=centers,
+    candidates=candidates, partial=partial, scores=scores, projection_excluded=projection_excluded)
 
 write_uv_stream(OUT/'original-uv-after.bin', objects)
 report={'blender':bpy.app.version_string,'objects':len(objects),'triangles':N,'out_of_tile_triangles':excluded_uv_faces,
-        'min_projection_cos':cfg.get('min_projection_cos',0),'projection_excluded_faces':int(projection_excluded.sum()),
+        'min_projection_cos':cfg.get('min_projection_cos',0),
         'normal_policy':cfg['normal_policy'],'overlap_policy':cfg['overlap_policy'],
-        'materials':[{'name':n,'file':s} for n,s in safe_names.items()],
+        'materials':materials,
         'view_names':names,'seconds':time.time()-start}
 (OUT/'geometry-input.json').write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding='utf-8')
 print('geometry extraction complete',flush=True)

@@ -6,7 +6,7 @@ use crate::legacy_viewport::LegacyUvStreams;
 use crate::registration_atlas::{rasterize_legacy, LegacyFace};
 use crate::registration_cache::{read_atlas_flags, write_npz, CacheReader, NumericArray};
 use crate::registration_topology::{choose_views, legacy_edges};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 use std::time::Instant;
@@ -19,12 +19,46 @@ struct Settings {
     overlap_policy: String,
     mode: String,
     angle_margin: f32,
+    mapping_materials: Option<Vec<String>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize)]
 struct Material {
     name: String,
     file: String,
+    #[serde(skip)]
+    slot: usize,
+}
+
+fn mapping_materials(names: Vec<String>, selected: Option<&[String]>) -> Result<Vec<Material>> {
+    if selected.is_some_and(|selection| {
+        selection.is_empty() || selection.iter().any(|name| !names.contains(name))
+    }) {
+        return Err("指定的映射材质不存在".into());
+    }
+    Ok(names
+        .into_iter()
+        .enumerate()
+        .filter(|(_, name)| selected.is_none_or(|selection| selection.contains(name)))
+        .map(|(slot, name)| {
+            let safe: String = name
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            let safe = if safe.is_empty() { "none" } else { &safe };
+            Material {
+                name,
+                file: format!("{slot:02}_{safe}"),
+                slot,
+            }
+        })
+        .collect())
 }
 
 pub fn build_legacy_atlases(cache: &Path, baseline: Option<(&str, &Path, &str)>) -> Result<()> {
@@ -41,7 +75,11 @@ pub fn build_legacy_atlases(cache: &Path, baseline: Option<(&str, &Path, &str)>)
     let extraction: f64 = field(&report, "seconds")?.ok_or("旧表面缓存缺少提取耗时")?;
     let settings: Settings = read_json(&cache.join("resolved_config.json"))?;
     let count: usize = field(&report, "triangles")?.ok_or("旧表面缓存缺少面数")?;
-    let materials: Vec<Material> = field(&report, "materials")?.ok_or("旧表面缓存缺少材质")?;
+    let materials = mapping_materials(
+        field(&report, "materials")?.ok_or("旧表面缓存缺少材质")?,
+        settings.mapping_materials.as_deref(),
+    )?;
+    set(&mut report, "materials", &materials)?;
     let views = field::<Vec<String>>(&report, "view_names")?
         .ok_or("旧表面缓存缺少投影视图")?
         .len();
@@ -63,11 +101,15 @@ pub fn build_legacy_atlases(cache: &Path, baseline: Option<(&str, &Path, &str)>)
     let positions =
         input.array::<[[f32; 3]; 3]>("positions", &[Some(count), Some(3), Some(3)], 1)?;
     let uv = input.array::<[[f32; 2]; 3]>("uv", &[Some(count), Some(3), Some(2)], 1)?;
-    let slots = input.array::<i32>("slots", &[Some(materials.len())], 1)?;
     let one = [Some(count)];
     let view_shape = [Some(count), Some(views)];
     let material_ids = input.array::<i16>("mat", &one, 1)?;
     let protected = input.array::<u8>("projection_excluded", &one, 1)?;
+    set(
+        &mut report,
+        "projection_excluded_faces",
+        protected.iter().filter(|&&flag| flag != 0).count(),
+    )?;
     let normals = input.array::<[f32; 3]>("normals", &[Some(count), Some(3)], 1)?;
     let objects = input.array::<i32>("objects", &one, 1)?;
     let edges = legacy_edges(&positions, &uv, &normals, &objects, &material_ids);
@@ -176,11 +218,11 @@ pub fn build_legacy_atlases(cache: &Path, baseline: Option<(&str, &Path, &str)>)
     let xyz_shape = [size, size, 3];
     drop(partial);
     stage("栅格化原 UV")?;
-    for (material, slot) in materials.iter().zip(slots) {
+    for material in &materials {
         let faces = material_ids
             .iter()
             .enumerate()
-            .filter(|&(_, &id)| i32::from(id) == slot)
+            .filter(|&(_, &id)| usize::try_from(id).ok() == Some(material.slot))
             .map(|(face, _)| LegacyFace {
                 id: face as i32,
                 points: positions[face],

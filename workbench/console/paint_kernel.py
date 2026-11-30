@@ -5,6 +5,7 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 from native_paint_library import native_paint_library
+from registration_cache_io import registration_cache_writer
 
 # Shared with the C ABI in native-paint/composite.rs.
 BLEND_MODE_CODES = {name:index for index,name in enumerate((
@@ -2922,45 +2923,6 @@ def registration_topology_kernels():
         return choices
 
     return adjacency,select_views
-
-
-@lru_cache(maxsize=1)
-def registration_cache_writer():
-    from ctypes import POINTER, Structure, c_bool, c_char_p, c_size_t, c_void_p, create_string_buffer
-    import numpy as np
-
-    write = getattr(native_paint_library(), 'arachne_write_registration_npz_v1', None)
-    if write is None:
-        return None
-
-    class Array(Structure):
-        _fields_ = [('name', c_char_p), ('dtype', c_char_p), ('shape', POINTER(c_size_t)),
-                    ('ndim', c_size_t), ('fortran_order', c_bool), ('data', c_void_p), ('size', c_size_t)]
-
-    write.argtypes = [c_char_p, POINTER(Array), c_size_t, c_void_p, c_size_t]
-    write.restype = c_size_t
-
-    def save(destination, **arrays):
-        buffers = []
-        entries = (Array*len(arrays))()
-        for i, (name, value) in enumerate(arrays.items()):
-            array = np.asarray(value)
-            if array.dtype.kind not in 'biufc':
-                raise ValueError('模型缓存只支持数值数组')
-            if not (array.flags.c_contiguous or array.flags.f_contiguous):
-                array = np.ascontiguousarray(array)
-            buffers.append(array)
-            entries[i] = Array(name.encode('utf-8'), array.dtype.str.encode('ascii'),
-                               (c_size_t*array.ndim)(*array.shape), array.ndim,
-                               array.flags.f_contiguous and not array.flags.c_contiguous,
-                               array.ctypes.data, array.nbytes)
-        path = os.fsdecode(destination).encode('utf-8')
-        error = create_string_buffer(512)
-        count = write(path, entries, len(entries), error, len(error))
-        if count:
-            raise ValueError('写入模型缓存失败：'+error.raw[:count].decode('utf-8', 'replace'))
-
-    return save
 
 
 @lru_cache(maxsize=1)

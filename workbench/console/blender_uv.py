@@ -77,31 +77,3 @@ def uv_stream(meshes, path=None):
 
 def write_uv_stream(path, meshes):
     uv_stream(meshes, path)
-
-
-@lru_cache(maxsize=1)
-def triangle_uv_kernel():
-    kernel = getattr(native_paint_library(), 'arachne_collect_legacy_triangle_uv_v1', None)
-    if kernel is None:
-        raise RuntimeError('缺少 Rust 三角面 UV 组件，请重新构建原生组件或更新桌面版')
-    kernel.argtypes = [c_void_p, c_size_t, c_void_p, c_size_t, c_void_p, c_void_p]
-    kernel.restype = c_bool
-    return kernel
-
-
-def triangle_uvs(mesh, layer):
-    import numpy as np
-
-    values, key = uv_property(layer)
-    coords = np.empty((len(values), 2), dtype=np.float32)
-    loops = np.empty((len(mesh.loop_triangles), 3), dtype=np.int32)
-    if len(coords):
-        values.foreach_get(key, coords.ravel())
-    if len(loops):
-        mesh.loop_triangles.foreach_get('loops', loops.ravel())
-    triangles = np.empty((len(loops), 3, 2), dtype=np.float32)
-    valid = np.empty(len(loops), dtype=np.uint8)
-    if not triangle_uv_kernel()(coords.ctypes.data, len(coords), loops.ctypes.data, len(loops),
-                                triangles.ctypes.data, valid.ctypes.data):
-        raise ValueError('三角面引用了原 UV 图层之外的角点')
-    return triangles, valid

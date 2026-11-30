@@ -84,9 +84,21 @@ impl<'a> NumericArray<'a> {
 pub(crate) fn write_npz<'a>(
     path: &Path, arrays: impl IntoIterator<Item = CacheResult<(&'a str, NumericArray<'a>)>>,
 ) -> CacheResult<()> {
+    write_npz_with_options(path, arrays, true)
+}
+
+fn write_npz_with_options<'a>(
+    path: &Path,
+    arrays: impl IntoIterator<Item = CacheResult<(&'a str, NumericArray<'a>)>>,
+    compressed: bool,
+) -> CacheResult<()> {
     let mut zip = ZipWriter::new(BufWriter::new(File::create(path)?));
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated)
-        .compression_level(Some(3)).large_file(true);
+    let options = SimpleFileOptions::default().large_file(true);
+    let options = if compressed {
+        options.compression_method(CompressionMethod::Deflated).compression_level(Some(3))
+    } else {
+        options.compression_method(CompressionMethod::Stored)
+    };
     for array in arrays {
         let (name, array) = array?;
         zip.start_file(format!("{name}.npy"), options)?;
@@ -130,23 +142,25 @@ pub(crate) fn read_atlas_flags(path: &Path, side: usize) -> CacheResult<[Vec<u8>
 /// ndim elements and each payload has size initialized bytes. These buffers
 /// stay alive without mutation for the call. The error buffer is disjoint.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_write_registration_npz_v1(
+pub unsafe extern "C" fn arachne_write_registration_npz_v2(
     path: *const c_char,
     arrays: *const Array,
     count: usize,
+    compressed: bool,
     error: *mut u8,
     capacity: usize,
 ) -> usize {
     let result = (|| {
         let path = unsafe { CStr::from_ptr(path) }.to_str()?;
         let arrays = unsafe { from_raw_parts(arrays, count) };
-        write_npz(Path::new(path), arrays.iter().map(|array| {
+        let entries = arrays.iter().map(|array| {
             let name = unsafe { CStr::from_ptr(array.name) }.to_str()?;
             let dtype = unsafe { CStr::from_ptr(array.dtype) }.to_str()?;
             let shape = unsafe { from_raw_parts(array.shape, array.ndim) };
             let bytes = if array.size == 0 { &[] } else { unsafe { from_raw_parts(array.data, array.size) } };
             Ok((name, NumericArray { dtype, shape, fortran_order: array.fortran_order, bytes }))
-        }))
+        });
+        write_npz_with_options(Path::new(path), entries, compressed)
     })();
     write_error(result, error, capacity)
 }

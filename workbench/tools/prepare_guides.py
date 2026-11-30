@@ -9,8 +9,9 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from projection_scope import protected_faces
-from blender_mesh import mesh_world_vectors
-from blender_uv import triangle_uvs, write_uv_stream
+from blender_mesh import collect_mesh_faces
+from blender_uv import write_uv_stream
+from registration_cache_io import write_registration_cache
 
 
 def main():
@@ -32,8 +33,7 @@ def main():
     materials = list(dict.fromkeys(slot.material.name for obj in objects for slot in obj.material_slots if slot.material))
     slots = {name: index for index, name in enumerate(materials)}
     write_uv_stream(out/'original-uv-before.bin', objects)
-    positions, shading, normals, material_ids, uv_valid, object_ids, polygon_ids = [], [], [], [], [], [], []
-    uv_corners = []
+    blocks = []
     for oi, obj in enumerate(objects):
         if any(mod.show_viewport for mod in obj.modifiers) or obj.instance_type != 'NONE':
             raise RuntimeError('Apply geometry modifiers/instances in a separate asset copy first: ' + obj.name)
@@ -41,32 +41,32 @@ def main():
         layer = mesh.uv_layers.active if cfg['uv_layer'] == 'active' else mesh.uv_layers.get(cfg['uv_layer'])
         if layer is None:
             raise RuntimeError('Missing UV layer: ' + obj.name)
-        mesh.calc_loop_triangles()
-        uvs, valid_faces = triangle_uvs(mesh, layer)
-        vertices, poly_normals, vertex_normals = mesh_world_vectors(obj, cfg['normal_policy'], shading=True)
-        for triangle, uv, valid in zip(mesh.loop_triangles, uvs, valid_faces):
-            poly = mesh.polygons[triangle.polygon_index]
-            triangle_vertices = list(triangle.vertices)
-            uv_corners.append(uv)
-            positions.append(vertices[triangle_vertices])
-            shading.append(vertex_normals[triangle_vertices])
-            normals.append(poly_normals[triangle.polygon_index])
-            mat=obj.material_slots[poly.material_index].material if poly.material_index<len(obj.material_slots) else None
-            material_ids.append(slots[mat.name] if mat is not None else -1)
-            uv_valid.append(valid)
-            object_ids.append(oi)
-            polygon_ids.append(triangle.polygon_index)
-    if not positions:
+        faces, names_in_order, _ = collect_mesh_faces(
+            obj, layer, cfg['normal_policy'], keep_outside_uv=True, shading=True)
+        count = len(faces['positions'])
+        if count:
+            mapping = np.asarray([slots.get(name, -1) for name in names_in_order], dtype=np.int32)
+            faces['materials'] = mapping[faces.pop('material_indices')]
+            faces['objects'] = np.full(count, oi, dtype=np.int32)
+            blocks.append(faces)
+    if not blocks:
         raise RuntimeError('No triangles')
-    positions, shading, normals = [np.asarray(a, dtype=np.float64) for a in (positions, shading, normals)]
-    object_ids = np.asarray(object_ids, dtype=np.int32)
+    positions, shading, normals = [
+        np.concatenate([block[name] for block in blocks], dtype=np.float64)
+        for name in ('positions', 'shading', 'normals')
+    ]
+    uv, uv_valid, object_ids, polygon_ids, material_ids = [
+        np.concatenate([block[name] for block in blocks])
+        for name in ('uv', 'uv_valid', 'objects', 'polygons', 'materials')
+    ]
+    del blocks, faces
     protected = protected_faces(cfg, positions, [obj.name for obj in objects],
                                 object_ids, materials, material_ids).astype(bool)
-    uv_valid = np.asarray(uv_valid, dtype=bool)
     print('guide geometry objects=%d triangles=%d' % (len(objects), len(positions)), flush=True)
-    np.savez_compressed(out/'surfaces.npz', positions=positions, shading_normals=shading,
-                        polygon_normals=normals, object_ids=object_ids,
-                        polygon_ids=np.asarray(polygon_ids, dtype=np.int32), protected=protected, uv_valid=uv_valid, uv=np.asarray(uv_corners,dtype=np.float32))
+    write_registration_cache(
+        out/'surfaces.npz', positions=positions, shading_normals=shading,
+        polygon_normals=normals, object_ids=object_ids,
+        polygon_ids=polygon_ids, protected=protected, uv_valid=uv_valid.astype(bool), uv=uv)
     write_uv_stream(out/'original-uv-after.bin', objects)
     report = {'blender': bpy.app.version_string, 'resolution': cfg['resolution'],
               'objects': [o.name for o in objects], 'triangles': len(positions)}
