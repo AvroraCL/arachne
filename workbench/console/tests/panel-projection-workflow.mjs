@@ -30,9 +30,9 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   const panel=page.locator('details[data-property-section=uv]:visible').first();
   if(await panel.getAttribute('open')===null)await panel.locator('summary').click();
   const view=page.locator('.editor-viewport[data-state=ready]').first();
-  async function sample(current,file){
+  async function sample(current,file,inspectMask){
     const response=await fetch(origin+paint+'/live',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({revision:current.revision,resolution:256,format:'pbr8'})});
+      body:JSON.stringify({revision:current.revision,resolution:256,format:'pbr8',inspectMask})});
     assert.equal(response.status,200);
     const bytes=Buffer.from(await response.arrayBuffer());assert.equal(bytes.length,256*256*15);
     if(file)await fs.writeFile(path.join(folder,file+'.raw'),bytes);
@@ -192,18 +192,33 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   ]});
   await compareFrozenBake(legacy,'legacy-top-decal');
   console.log('Canvas, spatial and legacy top-view decals match the Python 4K bytes and coverage.');
+  const regionLayer=await api(paint+'/commands',{revision:legacy.revision,operations:[
+    {op:'add',kind:'fill',patch:{name:'原表面三角面蒙版',maskEnabled:true,maskBase:0,
+      values:{color:'#e6a031',metallic:0,roughness:.5}}}
+  ]});
+  const regionId=regionLayer.paint.layers.at(-1).id;
+  // This point leaves the panel entirely after it moves +.075 on X.
+  const regionPaint=await api(paint+'/commands',{revision:regionLayer.revision,operations:[
+    {op:'stroke',target:'mask',id:regionId,stroke:{region:'triangle',hit:[-.99,-.53,0,0,0,1],value:1,opacity:1}}
+  ]});
+  const originalMask=await sample(regionPaint,undefined,regionId);
+  const regionPixels=Array.from({length:256*256},(_,i)=>originalMask[i*15]);
+  assert.ok(regionPixels.filter(value=>value===255).length>100);
   const viewport=await api(url+'/viewport');
   const topology=await api((await api(url+'/viewport/topology',{})).url);
   const glb=await fs.readFile(legacy.source.reviewSource);
   const model=JSON.parse(glb.toString('utf8',20,20+glb.readUInt32LE(12)));
   const steps=[{matrix:[1,0,0,0,0,1,0,0,0,0,1,0,.075,0,0,1],targets:[{id:0}]}];
-  const modeled=await api(paint+'/model',{revision:legacy.revision,modeling:{
+  const modeled=await api(paint+'/model',{revision:regionPaint.revision,modeling:{
     version:2,binding:viewport.key,modelSha256:viewport.modelSha256,
     steps,nativeSteps:nativeModelSteps(model,steps,topology)
   }});
   assert.equal(modeled.paint.layers.find(layer=>layer.id===projectedDecal.id).surfaceBinding,'original');
+  assert.equal(modeled.paint.layers.find(layer=>layer.id===regionId).maskStrokes[0].surfaceBinding,'original');
+  const movedMask=await sample(modeled,undefined,regionId);
+  assert.deepEqual(Array.from({length:256*256},(_,i)=>movedMask[i*15]),regionPixels);
   const modeledBake=await compareFrozenBake(modeled,'decal-on-frozen-surface');
-  console.log('Spatial decals preserve the original surface after a model edit and bake identical 4K output.');
+  console.log('Spatial decals and a triangle mask preserve their original surface after a model edit and match the 4K reference.');
   const maskedFolder=await api(paint+'/commands',{revision:modeled.revision,operations:[
     {op:'add',kind:'group',patch:{name:'带噪声的磨损蒙版',mask:maps.color,maskEnabled:true,opacity:.73,maskEffects:[
       {...newMaskEffect('edgeWear'),edge:'both',width:8,blend:'add'},
@@ -244,17 +259,20 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
     {op:'stroke',target:'mask',id:projectedDecal.id,stroke:{uv:true,radius:.085,hardness:.46,
       opacity:.79,clip:[.015,.09,.65,.88],polygon:[[.015,.09],[.65,.14],[.47,.88]],
       stamps:[[.09,.21,.27],[.17,.35],[.26,.48,.73],[.35,.67,1]],value:.25}},
+    {op:'stroke',target:'mask',id:fillId,stroke:{region:'mesh',hit:[.625,-.333,0,0,0,1],value:.75,opacity:.55}},
+    {op:'stroke',target:'mask',id:fillId,stroke:{region:'polygon',hit:[.475,.333,0,0,0,1],value:.19,opacity:.68}},
+    {op:'stroke',target:'mask',id:fillId,stroke:{region:'island',hit:[.8,.333,0,0,0,1],value:1,opacity:.37}},
     ...Array.from({length:65},(_,i)=>({op:'stroke',target:'mask',id:fillId,stroke:{
       uv:true,radius:.009,hardness:.35,opacity:.52,stamps:[[.1+i*.012,.45,i%2?.75:1]],
       value:i%3?.97:.02
     }}))
   ]});
-  assert.ok(brushed.paint.layers.find(layer=>layer.id===fillId).maskStrokes.some(stroke=>stroke.strokeBlock));
+  assert.ok(brushed.paint.layers.find(layer=>layer.id===fillId).maskStrokes.some(stroke=>stroke.strokeBlock&&stroke.bindings?.length));
   const brushedBake=await compareFrozenBake(brushed,'uv-hand-painted-masks');
   assert.notDeepEqual(brushedBake.paintReport.files,maskedBake.paintReport.files);
   assert.equal(brushedBake.paintReport.protectedTexelsWritten,0);
   assert.equal(brushedBake.paintReport.conflictTexelsWritten,0);
-  console.log('Pressure strokes, feathered region with a hole, and compacted mask history match the 4K texture and coverage bytes.');
+  console.log('Pressure strokes, feathered regions and compacted mesh, polygon and island masks match the 4K texture and coverage bytes.');
   if(process.env.ARACHNE_PROJECTION_EVIDENCE){
     const evidence=process.env.ARACHNE_PROJECTION_EVIDENCE;
     await fs.mkdir(evidence,{recursive:true});

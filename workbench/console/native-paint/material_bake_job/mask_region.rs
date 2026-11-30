@@ -1,0 +1,193 @@
+//! Resolve region masks on their authored surface and replay into current UVs.
+
+use super::{Result, SurfaceSource};
+use crate::mask_replay::MaskHistory;
+use crate::material_atlas::MaterialAtlas;
+use crate::material_mesh::MaterialMesh;
+use crate::mesh_pick::{face_components, pick_registered_face, RegionFill};
+use crate::registration_cache::{CacheReader, FaceIndices};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Region {
+    Triangle,
+    Polygon,
+    Mesh,
+    Island,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RegionStroke {
+    region: Region,
+    hit: [f32; 6],
+    opacity: f32,
+    value: f32,
+    pub(super) surface_binding: Option<String>,
+}
+
+struct Topology {
+    edges: PathBuf,
+    connectivity: [Option<Vec<i64>>; 2],
+    polygon_groups: Option<(Vec<i64>, Vec<i64>)>,
+}
+
+impl Topology {
+    fn new(cache: &Path) -> Self {
+        Self {
+            edges: cache.join("mapping/edges.npz"),
+            connectivity: [None, None],
+            polygon_groups: None,
+        }
+    }
+
+    fn connectivity(&mut self, faces: usize, island: bool) -> Result<&[i64]> {
+        let slot = &mut self.connectivity[usize::from(island)];
+        if slot.is_none() {
+            let mut cache = CacheReader::open(&self.edges)?;
+            let edges: Vec<[i32; 2]> = cache.array("faces", &[None, Some(2)], 1)?;
+            let seams: Option<Vec<u8>> = island
+                .then(|| cache.array("seam", &[Some(edges.len())], 1))
+                .transpose()?;
+            let mut labels = vec![0; faces];
+            if !face_components(&edges, seams.as_deref(), &mut labels) {
+                return Err("材质蒙版的连接边索引无效".into());
+            }
+            *slot = Some(labels.into_iter().map(i64::from).collect());
+        }
+        Ok(slot.as_deref().expect("connectivity was prepared"))
+    }
+
+    fn selection<'a>(
+        &'a mut self,
+        mesh: &MaterialMesh,
+        stroke: &RegionStroke,
+        permitted: Option<&'a [u8]>,
+    ) -> Result<Option<RegionFill<'a>>> {
+        let [x, y, z, nx, ny, nz] = stroke.hit;
+        let Some(face) = pick_registered_face(&mesh.target, &mesh.normals, [x, y, z], [nx, ny, nz])
+        else {
+            return Ok(None);
+        };
+        if mesh.protected[face] != 0 {
+            return Ok(None);
+        }
+        let (groups, objects) = match stroke.region {
+            Region::Triangle => (None, None),
+            Region::Polygon => {
+                let (polygons, objects) = self.polygon_groups.get_or_insert_with(|| {
+                    (
+                        mesh.polygons.iter().collect(),
+                        mesh.objects.iter().collect(),
+                    )
+                });
+                (Some(polygons.as_slice()), Some(objects.as_slice()))
+            }
+            mode => (
+                Some(self.connectivity(mesh.target.len(), matches!(mode, Region::Island))?),
+                None,
+            ),
+        };
+        Ok(Some(RegionFill {
+            face,
+            groups,
+            objects,
+            permitted,
+            opacity: stroke.opacity,
+            ink: stroke.value,
+        }))
+    }
+}
+
+struct Reference {
+    key: String,
+    mesh: MaterialMesh,
+    topology: Topology,
+    owners: FaceIndices,
+    ids: Vec<i32>,
+}
+
+pub(super) struct RegionSurfaces<'a> {
+    current: &'a str,
+    mesh: Option<&'a MaterialMesh>,
+    topology: Topology,
+    sources: &'a HashMap<String, SurfaceSource>,
+    reference: Option<Reference>,
+    step: usize,
+}
+
+impl<'a> RegionSurfaces<'a> {
+    pub(super) fn new(
+        current: &'a str,
+        mesh: Option<&'a MaterialMesh>,
+        cache: &Path,
+        sources: &'a HashMap<String, SurfaceSource>,
+        step: usize,
+    ) -> Self {
+        Self {
+            current,
+            mesh,
+            topology: Topology::new(cache),
+            sources,
+            reference: None,
+            step,
+        }
+    }
+
+    pub(super) fn append(
+        &mut self,
+        stroke: &RegionStroke,
+        atlas: &MaterialAtlas,
+        history: &mut MaskHistory,
+    ) -> Result<()> {
+        if let Some(key) = stroke
+            .surface_binding
+            .as_deref()
+            .filter(|&key| key != self.current)
+        {
+            if self
+                .reference
+                .as_ref()
+                .is_none_or(|source| source.key != key)
+            {
+                // Keep one historical atlas at a time. Position maps are not
+                // needed for a fill once the registered triangle was picked.
+                self.reference = None;
+                let source = &self.sources.get(key).ok_or("绘制表面版本尚未准备")?.source;
+                let mesh = MaterialMesh::load(
+                    &source.bundle,
+                    &source.cache_run.join("mapping/faces.npz"),
+                )?;
+                let (owners, ids) =
+                    MaterialAtlas::region_texels(&source.cache_run, &source.material, self.step)?;
+                self.reference = Some(Reference {
+                    key: key.to_owned(),
+                    mesh,
+                    topology: Topology::new(&source.cache_run),
+                    owners,
+                    ids,
+                });
+            }
+            let source = self
+                .reference
+                .as_mut()
+                .expect("reference surface was prepared");
+            if let Some(region) =
+                source
+                    .topology
+                    .selection(&source.mesh, stroke, Some(&atlas.allowed))?
+            {
+                history.append_region(&region, &source.ids, &source.owners);
+            }
+        } else {
+            let mesh = self.mesh.ok_or("三维蒙版填充缺少登记模型表面")?;
+            if let Some(region) = self.topology.selection(mesh, stroke, None)? {
+                history.append_region(&region, &atlas.ids, &atlas.owner);
+            }
+        }
+        Ok(())
+    }
+}

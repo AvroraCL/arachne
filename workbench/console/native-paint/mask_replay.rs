@@ -1,8 +1,9 @@
 //! Replay grayscale mask strokes in the original UV atlas.
 
 use crate::mask::Mask;
-use crate::mesh_pick::{arachne_apply_paint_region_v1, Region};
+use crate::mesh_pick::{arachne_apply_paint_region_v1, Region, RegionFill};
 use crate::paint_batch::{apply_weights, paint_union};
+use crate::registration_cache::FaceIndices;
 use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::slice::from_raw_parts;
@@ -162,12 +163,28 @@ impl MaskHistory {
         // Large overlapping strokes are cheaper to replay once into two
         // atlas planes than to retain one ID and weight per stroke sample.
         if self.count > self.atlas / 4 {
+            self.dense();
+        }
+    }
+
+    fn dense(&mut self) -> &mut Coverage {
+        self.dense.get_or_insert_with(|| {
             let mut dense = Coverage::zeros(self.atlas);
             for stroke in self.pending.drain(..) {
                 dense.apply_narrow(&stroke.ids, &stroke.weights, stroke.ink, None);
             }
-            self.dense = Some(dense);
-        }
+            dense
+        })
+    }
+
+    pub(crate) fn append_region(
+        &mut self,
+        region: &RegionFill<'_>,
+        ids: &[i32],
+        owners: &FaceIndices,
+    ) {
+        let dense = self.dense();
+        region.apply_registered(&mut dense.alpha, &mut dense.value, ids, owners);
     }
 
     pub(crate) fn finish(self) -> Option<MaskPixels> {

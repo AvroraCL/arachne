@@ -1,8 +1,11 @@
 //! Bake material fills, decals and their masked folders in Rust.
 mod decal;
+mod mask_region;
 mod mask_strokes;
 
 use self::decal::Decal;
+use self::mask_region::RegionSurfaces;
+use self::mask_strokes::MaskStroke;
 use crate::fill_frames::{RegisteredFillFrames, Request as FillFramesRequest};
 use crate::fill_projection::{finish_normals, Samples};
 use crate::fill_tile::{ProjectedTile, ProjectionSettings};
@@ -168,7 +171,7 @@ struct Layer {
 }
 
 enum MaskStrokes {
-    Authored(Vec<Value>),
+    Authored(Vec<MaskStroke>),
     Sampled(MaskPixels),
 }
 
@@ -678,6 +681,7 @@ impl Stack {
         step: usize,
         scope: bool,
         surface_sources: &HashMap<String, SurfaceSource>,
+        current_binding: &str,
     ) -> Result<ProjectionScene> {
         let triplanar_normals = self.projection_normals();
         let generated = self
@@ -690,6 +694,10 @@ impl Stack {
             .iter()
             .flatten()
             .any(|layer| layer.mask_plan.needs_creases());
+        let current_regions = self.layers.iter().flatten().any(|layer| {
+            matches!(&layer.mask_strokes, Some(MaskStrokes::Authored(strokes))
+                if strokes.iter().any(|stroke| stroke.needs_mesh(current_binding)))
+        });
         let mut by_binding: HashMap<Option<String>, Vec<&mut Decal>> = HashMap::new();
         for decal in self
             .layers
@@ -704,6 +712,7 @@ impl Stack {
         }
         let current = by_binding.remove(&None).unwrap_or_default();
         let needs_mesh = generated
+            || current_regions
             || triplanar_normals.is_some()
             || current.iter().any(|decal| decal.requires_mesh());
         let needs_top = !scope || current.iter().any(|decal| decal.requires_top());
@@ -712,6 +721,13 @@ impl Stack {
                 MaterialMesh::load(&source.bundle, &source.cache_run.join("mapping/faces.npz"))
             })
             .transpose()?;
+        let mut regions = RegionSurfaces::new(
+            current_binding,
+            primary_mesh.as_ref(),
+            &source.cache_run,
+            surface_sources,
+            step,
+        );
         let atlas = MaterialAtlas::bake_surface(
             source.cache_run,
             source.bundle,
@@ -758,10 +774,14 @@ impl Stack {
         }
         for layer in self.layers.iter_mut().flatten() {
             if let Some(MaskStrokes::Authored(strokes)) = layer.mask_strokes.take() {
-                layer.mask_strokes =
-                    Some(MaskStrokes::Sampled(mask_strokes::replay(strokes, &atlas)?));
+                layer.mask_strokes = Some(MaskStrokes::Sampled(mask_strokes::replay(
+                    strokes,
+                    &atlas,
+                    &mut regions,
+                )?));
             }
         }
+        drop(regions);
         let mask_angles = if creases {
             bake_creases(primary_mesh.as_ref().expect("edge masks have a mesh"))?
         } else {
@@ -880,9 +900,9 @@ impl Stack {
                 1.0
             };
             let mask_strokes = match entry.get_mut("maskStrokes") {
-                Some(Value::Array(strokes)) if plan.mask_enabled && !strokes.is_empty() => {
-                    Some(MaskStrokes::Authored(std::mem::take(strokes)))
-                }
+                Some(Value::Array(strokes)) if plan.mask_enabled && !strokes.is_empty() => Some(
+                    MaskStrokes::Authored(mask_strokes::decode_strokes(std::mem::take(strokes))?),
+                ),
                 _ => None,
             };
             let mask_plan = MaskPlan::bake(
@@ -1202,7 +1222,14 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
             .flatten()
             .any(|layer| layer.decal.is_some() || layer.has_mask_operations())
     {
-        let scene = stack.load_scene(source, step, surface_scope, &surface_sources)?;
+        let current_binding = inputs.model_fingerprint.as_deref().unwrap_or("original");
+        let scene = stack.load_scene(
+            source,
+            step,
+            surface_scope,
+            &surface_sources,
+            current_binding,
+        )?;
         let side = scene.atlas.side;
         let mut pixels = stack.bake(side, Some(&scene))?;
         if triplanar {

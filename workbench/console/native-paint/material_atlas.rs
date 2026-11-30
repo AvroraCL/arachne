@@ -94,6 +94,45 @@ pub struct MaterialAtlas {
     pub(crate) top: Option<FixedTop>,
 }
 
+struct AtlasFlags {
+    owner: FaceIndices,
+    protected: Vec<u8>,
+    collision: Vec<u8>,
+    allowed: Vec<u8>,
+    ids: Vec<i32>,
+}
+
+fn open_atlas(cache: &Path, material: &str, step: usize) -> Result<(MappingReport, CacheReader)> {
+    if !(1..=ATLAS).contains(&step) {
+        return Err("原 UV 缓存的采样间隔无效".into());
+    }
+    let report = MappingReport::read(cache)?;
+    if !report.uv_unchanged {
+        return Err("登记缓存未通过原 UV 校验".into());
+    }
+    let map = CacheReader::open(&report.atlas_path(cache, material)?)?;
+    Ok((report, map))
+}
+
+fn read_flags(map: &mut CacheReader, step: usize) -> Result<AtlasFlags> {
+    let plane = [Some(ATLAS), Some(ATLAS)];
+    let owner = FaceIndices::read(map, "owner", &plane, step)?;
+    let mut protected: Vec<u8> = map.array("protected", &plane, step)?;
+    let mut collision: Vec<u8> = map.array("collision", &plane, step)?;
+    let allowed: Vec<u8> = owner
+        .iter()
+        .zip(protected.iter_mut().zip(&mut collision))
+        .map(|(owner, (protected, collision))| {
+            // Export canonical bool bytes even for legacy uint8 masks.
+            *protected = u8::from(*protected != 0);
+            *collision = u8::from(*collision != 0);
+            u8::from(owner >= 0 && *protected == 0 && *collision == 0)
+        })
+        .collect();
+    let ids = allowed.iter().enumerate().filter_map(|(i, &ok)| (ok != 0).then_some(i as i32)).collect();
+    Ok(AtlasFlags { owner, protected, collision, allowed, ids })
+}
+
 impl MaterialAtlas {
     pub(crate) fn bake_surface(
         cache: PathBuf,
@@ -123,6 +162,14 @@ impl MaterialAtlas {
         Ok((atlas.side, [atlas.protected, atlas.collision, written, eligible]))
     }
 
+    pub(crate) fn region_texels(
+        cache: &Path, material: &str, step: usize,
+    ) -> Result<(FaceIndices, Vec<i32>)> {
+        let (_, mut map) = open_atlas(cache, material, step)?;
+        let AtlasFlags { owner, ids, .. } = read_flags(&mut map, step)?;
+        Ok((owner, ids))
+    }
+
     fn load(request: Request) -> Result<Self> {
         let Request {
             cache,
@@ -131,39 +178,14 @@ impl MaterialAtlas {
             step,
             surface_only,
         } = request;
-        if !(1..=ATLAS).contains(&step) {
-            return Err("原 UV 缓存的采样间隔无效".into());
-        }
-        let report = MappingReport::read(&cache)?;
-        if !report.uv_unchanged {
-            return Err("登记缓存未通过原 UV 校验".into());
-        }
-        let mut map = CacheReader::open(&report.atlas_path(&cache, &material)?)?;
-        let plane = [Some(ATLAS), Some(ATLAS)];
+        let (report, mut map) = open_atlas(&cache, &material, step)?;
         let xyz = [Some(ATLAS), Some(ATLAS), Some(3)];
-        let owner = FaceIndices::read(&mut map, "owner", &plane, step)?;
         let positions = match map.array_format("xyz")? {
             (b'f', 4, _) => Positions::Narrow(map.array("xyz", &xyz, step)?),
             (b'f', 8, _) => Positions::Wide(map.array("xyz", &xyz, step)?),
             _ => return Err("原 UV 缓存的表面坐标格式无效".into()),
         };
-        let mut protected: Vec<u8> = map.array("protected", &plane, step)?;
-        let mut collision: Vec<u8> = map.array("collision", &plane, step)?;
-        let allowed: Vec<u8> = owner
-            .iter()
-            .zip(protected.iter_mut().zip(&mut collision))
-            .map(|(owner, (protected, collision))| {
-                // Export canonical bool bytes even for legacy uint8 masks.
-                *protected = u8::from(*protected != 0);
-                *collision = u8::from(*collision != 0);
-                u8::from(owner >= 0 && *protected == 0 && *collision == 0)
-            })
-            .collect();
-        let ids = allowed
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &ok)| (ok != 0).then_some(i as i32))
-            .collect();
+        let AtlasFlags { owner, protected, collision, allowed, ids } = read_flags(&mut map, step)?;
         let mut atlas = Self {
             side: (ATLAS - step / 2).div_ceil(step),
             owner,

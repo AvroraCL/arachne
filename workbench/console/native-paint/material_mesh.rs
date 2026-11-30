@@ -84,7 +84,7 @@ pub struct MaterialMesh {
     pub(crate) normals: Vec<Point>,
     pub(crate) objects: FaceIndices,
     pub(crate) polygons: FaceIndices,
-    protected: Vec<u8>,
+    pub(crate) protected: Vec<u8>,
     pub(crate) bounds: [Point; 2],
 }
 

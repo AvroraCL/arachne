@@ -1,5 +1,6 @@
-//! Sample authored UV mask strokes and replay them on the registered atlas.
+//! Replay authored UV strokes and surface region fills on the registered atlas.
 
+use super::mask_region::{RegionStroke, RegionSurfaces};
 use super::Result;
 use crate::brush::{arachne_emit_uv_brush_v1, rasterize_material_uv_brush};
 use crate::mask_replay::{MaskHistory, MaskPixels};
@@ -25,7 +26,14 @@ struct Block {
 }
 
 #[derive(Deserialize)]
-struct Stroke {
+#[serde(untagged)]
+pub(super) enum MaskStroke {
+    Region(RegionStroke),
+    Uv(Stroke),
+}
+
+#[derive(Deserialize)]
+pub(super) struct Stroke {
     uv: bool,
     value: f32,
     opacity: f64,
@@ -214,18 +222,37 @@ fn samples(
     (ids, weights)
 }
 
-pub(super) fn replay(strokes: Vec<Value>, atlas: &MaterialAtlas) -> Result<MaskPixels> {
-    let mut history = MaskHistory::new(atlas.allowed.len());
+impl MaskStroke {
+    pub(super) fn needs_mesh(&self, current: &str) -> bool {
+        matches!(self, Self::Region(stroke) if stroke.surface_binding.as_deref().is_none_or(|key| key == current))
+    }
+}
+
+pub(super) fn decode_strokes(strokes: Vec<Value>) -> Result<Vec<MaskStroke>> {
+    let mut result = Vec::new();
     for item in strokes {
         if item.get("strokeBlock").is_some() {
             let block: Block = serde_json::from_value(item)?;
             let json = decode(block.stroke_block.as_bytes(), block.count, block.inverted)
                 .ok_or("无法读取压实蒙版笔触")?;
-            for stroke in serde_json::from_slice::<Vec<Stroke>>(&json)? {
-                stroke.append(atlas, &mut history)?;
-            }
+            result.extend(serde_json::from_slice::<Vec<MaskStroke>>(&json)?);
         } else {
-            serde_json::from_value::<Stroke>(item)?.append(atlas, &mut history)?;
+            result.push(serde_json::from_value(item)?);
+        }
+    }
+    Ok(result)
+}
+
+pub(super) fn replay(
+    strokes: Vec<MaskStroke>,
+    atlas: &MaterialAtlas,
+    surfaces: &mut RegionSurfaces<'_>,
+) -> Result<MaskPixels> {
+    let mut history = MaskHistory::new(atlas.allowed.len());
+    for stroke in strokes {
+        match stroke {
+            MaskStroke::Region(stroke) => surfaces.append(&stroke, atlas, &mut history)?,
+            MaskStroke::Uv(stroke) => stroke.append(atlas, &mut history)?,
         }
     }
     history

@@ -1,5 +1,6 @@
 //! Picking on the registered triangles used by strokes and region masks.
 
+use crate::registration_cache::FaceIndices;
 use std::ffi::c_void;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -36,6 +37,48 @@ fn distance_to_face([a, b, c]: Triangle, point: Point, tolerance: f32) -> Option
     (distance < tolerance).then_some(distance)
 }
 
+fn best_face(
+    triangles: &[Triangle], candidates: impl Iterator<Item = (usize, f32)>,
+    point: Point, tolerance: f32,
+) -> Option<usize> {
+    let mut hit = None;
+    let mut best = f32::INFINITY;
+    for (id, facing) in candidates {
+        if !(facing > 0.6) {
+            continue;
+        }
+        let Some(&face) = triangles.get(id) else { continue };
+        if let Some(distance) = distance_to_face(face, point, tolerance) {
+            let score = distance + (1.0 - facing) * 0.0005;
+            // Equal scores keep the first registered triangle.
+            if score < best {
+                best = score;
+                hit = Some(id);
+            }
+        }
+    }
+    hit
+}
+
+pub(crate) fn pick_registered_face(
+    triangles: &[Triangle], normals: &[Point], point: Point, normal: Point,
+) -> Option<usize> {
+    const TOLERANCE: f32 = 0.0005;
+    let magnitude = dot(normal, normal).sqrt();
+    if magnitude == 0.0 {
+        return None;
+    }
+    let normal = normal.map(|coordinate| coordinate / magnitude);
+    let candidates = triangles.iter().zip(normals).enumerate().filter_map(|(id, (triangle, &face_normal))| {
+        (0..3).all(|axis| {
+            let [a, b, c] = triangle.map(|vertex| vertex[axis]);
+            a.min(b).min(c) <= point[axis] + TOLERANCE &&
+                a.max(b).max(c) >= point[axis] - TOLERANCE
+        }).then(|| (id, dot(face_normal, normal)))
+    });
+    best_face(triangles, candidates, point, TOLERANCE)
+}
+
 /// Pick the best candidate in incoming atlas face order.
 ///
 /// # Safety
@@ -51,23 +94,8 @@ pub unsafe extern "C" fn arachne_pick_paint_face_v1(
     macro_rules! pick {
         ($id:ty) => {{
             let ids = unsafe { from_raw_parts(ids.cast::<$id>(), count) };
-            let mut hit = -1;
-            let mut best = f32::INFINITY;
-            for (&id, &facing) in ids.iter().zip(facing) {
-                if !(facing > 0.6) {
-                    continue;
-                }
-                let Some(&face) = triangles.get(id as usize) else { continue };
-                if let Some(distance) = distance_to_face(face, *point, tolerance) {
-                    let score = distance + (1.0 - facing) * 0.0005;
-                    // Equal scores keep the first triangle, as NumPy argmin does.
-                    if score < best {
-                        best = score;
-                        hit = i64::from(id);
-                    }
-                }
-            }
-            hit
+            let candidates = ids.iter().zip(facing).map(|(&id, &facing)| (id as usize, facing));
+            best_face(triangles, candidates, *point, tolerance).map_or(-1, |id| id as i64)
         }};
     }
     if wide { pick!(i64) } else { pick!(i32) }
@@ -94,6 +122,11 @@ pub unsafe extern "C" fn arachne_paint_face_components_v1(
 ) -> bool {
     let (edges, parents) = unsafe { (from_raw_parts(edges, count), from_raw_parts_mut(parents, face_count)) };
     let seams = (!seams.is_null()).then(|| unsafe { from_raw_parts(seams, count) });
+    face_components(edges, seams, parents)
+}
+
+pub(crate) fn face_components(edges: &[[i32; 2]], seams: Option<&[u8]>, parents: &mut [i32]) -> bool {
+    let face_count = parents.len();
     for (face, parent) in parents.iter_mut().enumerate() {
         *parent = face as i32;
     }
@@ -125,9 +158,18 @@ pub struct Region {
     ink: f32,
 }
 
+pub(crate) struct RegionFill<'a> {
+    pub(crate) face: usize,
+    pub(crate) groups: Option<&'a [i64]>,
+    pub(crate) objects: Option<&'a [i64]>,
+    pub(crate) permitted: Option<&'a [u8]>,
+    pub(crate) opacity: f32,
+    pub(crate) ink: f32,
+}
+
 fn fill_region<O: Copy + Into<i64>, const GROUPED: bool, const OBJECT_BOUND: bool>(
     alpha: &mut [f32], value: &mut [f32], ids: &[i32], owners: &[O],
-    groups: &[i64], objects: &[i64], permitted: Option<&[u8]>, region: &Region,
+    groups: &[i64], objects: &[i64], region: &RegionFill<'_>,
 ) {
     let group = if GROUPED { groups[region.face] } else { 0 };
     let object = if OBJECT_BOUND { objects[region.face] } else { 0 };
@@ -141,9 +183,33 @@ fn fill_region<O: Copy + Into<i64>, const GROUPED: bool, const OBJECT_BOUND: boo
         } else {
             owner == region.face
         };
-        if selected && permitted.is_none_or(|flags| flags[index] != 0) {
+        if selected && region.permitted.is_none_or(|flags| flags[index] != 0) {
             value[index] = value[index] * remaining + ink;
             alpha[index] = alpha[index] * remaining + region.opacity;
+        }
+    }
+}
+
+impl RegionFill<'_> {
+    fn apply<O: Copy + Into<i64>>(
+        &self, alpha: &mut [f32], value: &mut [f32], ids: &[i32], owners: &[O],
+    ) {
+        match (self.groups, self.objects) {
+            (Some(groups), Some(objects)) => fill_region::<O, true, true>(
+                alpha, value, ids, owners, groups, objects, self),
+            (Some(groups), None) => fill_region::<O, true, false>(
+                alpha, value, ids, owners, groups, &[], self),
+            (None, _) => fill_region::<O, false, false>(
+                alpha, value, ids, owners, &[], &[], self),
+        }
+    }
+
+    pub(crate) fn apply_registered(
+        &self, alpha: &mut [f32], value: &mut [f32], ids: &[i32], owners: &FaceIndices,
+    ) {
+        match owners {
+            FaceIndices::Narrow(owners) => self.apply(alpha, value, ids, owners),
+            FaceIndices::Wide(owners) => self.apply(alpha, value, ids, owners),
         }
     }
 }
@@ -166,21 +232,17 @@ pub unsafe extern "C" fn arachne_apply_paint_region_v1(
         (from_raw_parts_mut(alpha, atlas_count), from_raw_parts_mut(value, atlas_count),
          from_raw_parts(ids, count))
     };
-    let permitted = (!region.permitted.is_null()).then(|| unsafe { from_raw_parts(region.permitted, atlas_count) });
-    let groups = (!region.groups.is_null()).then(|| unsafe { from_raw_parts(region.groups, region.faces) });
-    let objects = (!region.objects.is_null()).then(|| unsafe { from_raw_parts(region.objects, region.faces) });
-    macro_rules! fill {
-        ($owner:ty) => {{
-            let owners = unsafe { from_raw_parts(owners.cast::<$owner>(), atlas_count) };
-            match (groups, objects) {
-                (Some(groups), Some(objects)) => fill_region::<$owner, true, true>(
-                    alpha, value, ids, owners, groups, objects, permitted, region),
-                (Some(groups), None) => fill_region::<$owner, true, false>(
-                    alpha, value, ids, owners, groups, &[], permitted, region),
-                (None, _) => fill_region::<$owner, false, false>(
-                    alpha, value, ids, owners, &[], &[], permitted, region),
-            }
-        }};
+    let fill = RegionFill {
+        face: region.face,
+        groups: (!region.groups.is_null()).then(|| unsafe { from_raw_parts(region.groups, region.faces) }),
+        objects: (!region.objects.is_null()).then(|| unsafe { from_raw_parts(region.objects, region.faces) }),
+        permitted: (!region.permitted.is_null()).then(|| unsafe { from_raw_parts(region.permitted, atlas_count) }),
+        opacity: region.opacity,
+        ink: region.ink,
+    };
+    if wide {
+        fill.apply(alpha, value, ids, unsafe { from_raw_parts(owners.cast::<i64>(), atlas_count) });
+    } else {
+        fill.apply(alpha, value, ids, unsafe { from_raw_parts(owners.cast::<i32>(), atlas_count) });
     }
-    if wide { fill!(i64) } else { fill!(i32) }
 }
