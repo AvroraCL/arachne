@@ -7,6 +7,8 @@ use std::io::{self, BufWriter, Error, ErrorKind, Write};
 use std::mem::MaybeUninit;
 use std::path::Path;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
+use crate::glb_writer::{glb_lengths, write_glb_chunks};
+pub(crate) use crate::glb_writer::write_glb_stream;
 
 fn word(bytes: &[u8]) -> u32 {
     u32::from_le_bytes(bytes.try_into().unwrap())
@@ -59,37 +61,6 @@ pub(crate) fn write_glb(path: &Path, json: &[u8], binary: &[u8]) -> io::Result<(
     let mut output = BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path)?);
     write_glb_chunks(&mut output, json, binary, lengths)?;
     output.flush()
-}
-
-pub(crate) fn write_glb_stream(output: &mut impl Write, json: &[u8], binary: &[u8]) -> io::Result<()> {
-    write_glb_chunks(output, json, binary, glb_lengths(json, binary)?)
-}
-
-fn glb_lengths(json: &[u8], binary: &[u8]) -> io::Result<(usize, u32)> {
-    let too_large = || Error::new(ErrorKind::InvalidInput, "GLB exceeds the 32-bit length fields");
-    let padding = (4 - json.len() % 4) % 4;
-    let json_length = json.len().checked_add(padding).ok_or_else(too_large)?;
-    let total = 28usize.checked_add(json_length).and_then(|bytes| bytes.checked_add(binary.len()))
-        .and_then(|bytes| u32::try_from(bytes).ok()).ok_or_else(too_large)?;
-    Ok((json_length, total))
-}
-
-fn write_glb_chunks(
-    output: &mut impl Write,
-    json: &[u8],
-    binary: &[u8],
-    (json_length, total): (usize, u32),
-) -> io::Result<()> {
-    output.write_all(b"glTF")?;
-    output.write_all(&2_u32.to_le_bytes())?;
-    output.write_all(&total.to_le_bytes())?;
-    output.write_all(&(json_length as u32).to_le_bytes())?;
-    output.write_all(b"JSON")?;
-    output.write_all(json)?;
-    output.write_all(&b"   "[..json_length - json.len()])?;
-    output.write_all(&(binary.len() as u32).to_le_bytes())?;
-    output.write_all(b"BIN\0")?;
-    output.write_all(binary)
 }
 
 /// # Safety

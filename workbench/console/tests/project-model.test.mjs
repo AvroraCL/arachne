@@ -9,7 +9,7 @@ import {smoothSelectedVertices} from '../public/mesh-smoothing.mjs';
 import {prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {captureVertexPositions,transformVertexPositions} from '../public/model-edit-steps.mjs';
 
-import {profileScene} from '../public/profile-model.mjs';
+import {profileFile,profileScene} from '../public/profile-model.mjs';
 
 test.before(async()=>{
   const originalFetch=globalThis.fetch;
@@ -240,4 +240,76 @@ test('a pitched round housing has a curved face, outward normals and a continuou
   assert.ok(pairs>=20);
   outline.holes.push(new Path());
   assert.throws(()=>profileScene([{...finish,shapes:[outline]}]),/无孔/);
+});
+
+test('SVG GLB preserves UV islands, typed indices, material color and local axes from the preview',async()=>{
+  function triangle(x){
+    const shape=new Shape();
+    shape.moveTo(x,0);shape.lineTo(x+2,0);shape.lineTo(x,2);shape.closePath();
+    return shape;
+  }
+  const ring=new Shape();
+  for(let i=0;i<2700;i++){
+    const angle=i*2*Math.PI/2700;
+    ring[i===0?'moveTo':'lineTo'](10*Math.cos(angle),10*Math.sin(angle));
+  }
+  ring.closePath();
+  const finish={color:new Color('white'),metalness:0,roughness:.3,base:0,depth:2,bevel:0};
+  const parts=[
+    {...finish,name:'检修盖',color:new Color('#c67340'),metalness:.63,bevel:.13,shapes:[triangle(12),triangle(16)]},
+    {...finish,name:'Dome',form:'dome',shapes:[ring]},
+    {...finish,name:'Marker',shapes:[triangle(20)]}
+  ];
+  const [pair,dome,marker]=profileScene(parts).children;
+  const {position,uv}=pair.geometry.attributes;
+  const x=position.array.filter((_value,i)=>i%3===0);
+  const mid=(Math.min(...x)+Math.max(...x))/2;
+  for(let i=0;i<x.length;i++)assert.equal(uv.getX(i)<.5,x[i]<mid);
+  assert.ok(dome.geometry.attributes.position.count>65535);
+  assert.ok(dome.geometry.index.array instanceof Uint32Array);
+  assert.ok(dome.geometry.index.array.some(i=>i>=65535));
+  assert.ok(marker.geometry.index.array instanceof Uint16Array);
+  const original=pair.geometry.attributes.position.array.slice();
+  profileScene([{...parts[0],depth:4}]);
+  assert.deepEqual(pair.geometry.attributes.position.array,original);
+  assert.throws(()=>profileScene([{...parts[0],shapes:[triangle(1e40)]}]),/零面积轮廓/);
+
+  const file=profileFile(parts,'轮廓旧稿.SVG');
+  assert.equal(file.name,'轮廓旧稿.glb');
+  assert.equal(file.type,'model/gltf-binary');
+  const glb=Buffer.from(await file.arrayBuffer()),jsonEnd=20+glb.readUInt32LE(12);
+  assert.equal(glb.subarray(0,4).toString(),'glTF');
+  assert.equal(glb.readUInt32LE(4),2);
+  assert.equal(glb.readUInt32LE(8),glb.length);
+  assert.equal(glb.subarray(16,20).toString(),'JSON');
+  assert.equal(glb.subarray(jsonEnd+4,jsonEnd+8).toString(),'BIN\0');
+  assert.equal(glb.readUInt32LE(jsonEnd),glb.length-jsonEnd-8);
+  const doc=JSON.parse(glb.subarray(20,jsonEnd));
+  assert.deepEqual(doc.scenes[doc.scene].nodes,[0]);
+  assert.deepEqual(doc.nodes[0].children,[1,2,3]);
+  for(const [i,mesh] of [pair,dome,marker].entries()){
+    const node=doc.nodes[i+1],primitive=doc.meshes[node.mesh].primitives[0];
+    assert.equal(node.name,mesh.name);
+    assert.deepEqual(node.matrix?.slice(12,15)??[0,0,0],mesh.position.toArray());
+    const pbr=doc.materials[primitive.material].pbrMetallicRoughness;
+    assert.equal(doc.materials[primitive.material].name,parts[i].name);
+    assert.deepEqual(pbr.baseColorFactor??[1,1,1,1],[...parts[i].color.toArray(),1]);
+    assert.equal(pbr.metallicFactor,parts[i].metalness);
+    assert.equal(pbr.roughnessFactor,parts[i].roughness);
+    const views=[
+      [primitive.attributes.POSITION,mesh.geometry.attributes.position,5126],
+      [primitive.attributes.NORMAL,mesh.geometry.attributes.normal,5126],
+      [primitive.attributes.TEXCOORD_0,mesh.geometry.attributes.uv,5126],
+      [primitive.indices,mesh.geometry.index,i===1?5125:5123]
+    ];
+    for(const [index,{array,count},kind] of views){
+      const accessor=doc.accessors[index],view=doc.bufferViews[accessor.bufferView];
+      assert.equal(accessor.componentType,kind);
+      assert.equal(accessor.count,count);
+      assert.equal(view.byteOffset%4,0);
+      assert.equal(view.byteLength,array.byteLength);
+      const start=jsonEnd+8+view.byteOffset;
+      assert.deepEqual(glb.subarray(start,start+view.byteLength),Buffer.from(array.buffer,array.byteOffset,array.byteLength));
+    }
+  }
 });

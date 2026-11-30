@@ -316,7 +316,7 @@ export const documentGeometry={
   }
 };
 
-function projectJSON(entry,request){
+function projectReply(entry,request,read){
   requireKernel();
   const input=encoder.encode(JSON.stringify(request));
   const pointer=kernel.allocate(input.length);
@@ -326,13 +326,50 @@ function projectJSON(entry,request){
     const packed=kernel[entry](pointer,input.length);
     output=Number(packed&0xffffffffn);
     length=Number(packed>>32n);
-    const result=JSON.parse(decoder.decode(new Uint8Array(kernel.memory.buffer,output,length)));
-    if(result?.error)throw Object.assign(Error(result.error),result.status===undefined?{}:{status:result.status});
-    return result;
+    return read(new Uint8Array(kernel.memory.buffer,output,length));
   }finally{
     if(output)kernel.release(output,length);
     kernel.release(pointer,input.length);
   }
+}
+
+function projectJSON(entry,request){
+  return projectReply(entry,request,bytes=>{
+    const result=JSON.parse(decoder.decode(bytes));
+    if(result?.error)throw Object.assign(Error(result.error),result.status===undefined?{}:{status:result.status});
+    return result;
+  });
+}
+
+export function buildProfileMeshes(parts){
+  return projectReply('build_profile_meshes',parts,reply=>{
+    const view=new DataView(reply.buffer,reply.byteOffset,reply.byteLength);
+    const count=view.getUint32(0,true);
+    if(!count)throw Error(decoder.decode(reply.subarray(4)));
+    // Three.js retains attribute views after the WASM allocation is released.
+    const buffer=reply.slice().buffer;
+    let offset=4;
+    return Array.from({length:count},()=>{
+      const vertices=view.getUint32(offset,true),length=view.getUint32(offset+4,true);
+      const pivot=[8,16,24].map(at=>view.getFloat64(offset+at,true));
+      offset+=32;
+      const position=new Float32Array(buffer,offset,vertices*3);offset+=position.byteLength;
+      const normal=new Float32Array(buffer,offset,vertices*3);offset+=normal.byteLength;
+      const uv=new Float32Array(buffer,offset,vertices*2);offset+=uv.byteLength;
+      const ArrayType=vertices>=65536?Uint32Array:Uint16Array;
+      const indices=new ArrayType(buffer,offset,length);
+      offset+=Math.ceil(indices.byteLength/4)*4;
+      return {pivot,position,normal,uv,indices};
+    });
+  });
+}
+
+export function buildProfileGlb(parts){
+  return projectReply('build_profile_glb',parts,reply=>{
+    if(new DataView(reply.buffer,reply.byteOffset,reply.byteLength).getUint32(0,true)===0)
+      throw Error(decoder.decode(reply.subarray(4)));
+    return reply.slice();
+  });
 }
 
 const editSelection=request=>projectJSON('edit_selection',request);

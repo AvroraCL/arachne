@@ -217,6 +217,7 @@ mod text_glyphs;
 mod text_asset;
 pub use text_asset::write_text_asset;
 mod glb_binary;
+mod glb_writer;
 mod demo_glb;
 pub use demo_glb::write_demo_glb;
 mod primitive_glb;

@@ -12,11 +12,15 @@ mod document;
 #[path = "../../document_dimensions.rs"]
 mod document_dimensions;
 mod draft;
+#[path = "../../glb_writer.rs"]
+mod glb_writer;
 mod layer_batch;
 mod layout;
 mod material_graph;
 mod node_wires;
 mod placement;
+mod profile;
+mod profile_gltf;
 mod warp;
 
 type Point = [f64; 2];
@@ -196,7 +200,7 @@ fn edit(request: Request) -> Result<Option<Selection>, &'static str> {
 }
 
 mod wasm {
-    use super::{edit, layer_batch, material_graph, Request, INVALID};
+    use super::{edit, layer_batch, material_graph, profile, profile_gltf, Request, INVALID};
     use std::ptr::slice_from_raw_parts_mut;
 
     #[no_mangle]
@@ -246,12 +250,36 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn build_profile_meshes(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        profile_reply(profile::generate(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn build_profile_glb(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        profile_reply(profile_gltf::export(bytes))
+    }
+
+    fn profile_reply(result: Result<Vec<u8>, &'static str>) -> u64 {
+        let mesh = result.unwrap_or_else(|error| {
+            let mut bytes = vec![0; 4];
+            bytes.extend_from_slice(error.as_bytes());
+            bytes
+        });
+        reply_bytes(mesh)
+    }
+
+    #[no_mangle]
     pub extern "C" fn drawing_layer_limit() -> usize {
         layer_batch::LAYER_LIMIT
     }
 
     fn reply(value: &impl serde::Serialize) -> u64 {
-        let reply = serde_json::to_vec(value).expect("kernel reply is JSON");
+        reply_bytes(serde_json::to_vec(value).expect("kernel reply is JSON"))
+    }
+
+    fn reply_bytes(reply: Vec<u8>) -> u64 {
         let length = reply.len() as u64;
         let pointer = Box::into_raw(reply.into_boxed_slice()).cast::<u8>() as u32;
         (length << 32) | u64::from(pointer)
