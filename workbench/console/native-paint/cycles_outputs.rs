@@ -88,7 +88,7 @@ pub fn verify_cycles_outputs(
         .ok_or(PREVIEW)?;
     let rgba = settings["colorMode"].as_str() == Some("RGBA");
     let render_sha256 =
-        fingerprint_render_png(&directory.join("cycles.png"), resolution, depth, rgba)?
+        fingerprint_render_png(&directory.join("cycles.png"), resolution, Some(depth), rgba)?
             .ok_or(PREVIEW)?;
     let output_sha256 = if exr {
         let channels = if rgba { "RGBA" } else { "RGB" }

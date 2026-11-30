@@ -17,9 +17,24 @@ import {applyProjectLens,projectFrame} from '../public/path-trace-camera.mjs';
 import {checkRenderOptics,matchesRenderOptics,renderOpticsDefaults} from '../public/render-optics.mjs';
 import {checkRenderAppearance,displayParameters,matchesRenderAppearance,renderAppearanceDefaults} from '../public/render-appearance.mjs';
 import {cyclesLightPathDefaults} from '../public/cycles-light-paths.mjs';
+import {planRenderTextures} from '../public/uv-selection-geometry.mjs';
 
 const camera={projection:'perspective',eye:[12,6,12],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:20};
 const advancedDefaults={device:'auto',adaptive:true,noiseThreshold:.01,maxBounces:12,transparent:false};
+test('render texture budgets keep source extents and reduce only oversized uploads',()=>{
+  const limits={width:384,height:384,maxEdge:8192,maxLayers:32,software:false};
+  assert.deepEqual(planRenderTextures([[4096,64],[64,64]],limits),
+    {atlas:[4096,64],layers:[[4096,64],[64,64]],reduced:false});
+  assert.deepEqual(planRenderTextures([[4096,2048],[63,32]],{...limits,maxEdge:1024}),
+    {atlas:[1024,512],layers:[[1024,512],[63,32]],reduced:true});
+  const large=[[4096,4096],[4096,4096]];
+  const budget=planRenderTextures(large,{...limits,software:true,width:2304,height:1536});
+  assert.deepEqual(budget,{atlas:[3899,3899],layers:[[3899,3899],[3899,3899]],reduced:true});
+  assert.throws(()=>planRenderTextures([[0,64]],limits),/源贴图尺寸/);
+  assert.throws(()=>planRenderTextures(large,{...limits,maxLayers:1}),/纹理层数/);
+  assert.throws(()=>planRenderTextures(large,{...limits,software:true,width:4096,height:4096}),/内存预算/);
+});
+
 test('display transforms share exposure, gamma and contrast with frozen Cycles comparisons',()=>{
   const requested={...renderAppearanceDefaults,look:'AgX - Medium Low Contrast',exposure:-2.5,gamma:1.8};
   assert.deepEqual(checkRenderAppearance(requested),requested);

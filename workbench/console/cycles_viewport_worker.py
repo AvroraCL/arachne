@@ -1,5 +1,6 @@
 """Host one native Cycles viewport in a private macOS Blender process."""
 import ctypes as ct
+from functools import lru_cache
 import json
 from math import isclose
 import os
@@ -12,7 +13,6 @@ from uuid import uuid4
 import bpy
 import cycles
 import gpu
-import numpy as np
 from bpy_extras.view3d_utils import location_3d_to_region_2d
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -23,6 +23,34 @@ from blender_material_channels import apply_channels
 from blender_material_graph import apply_material_graph
 from blender_render_lighting import apply_render_lighting
 from blender_render_settings import apply_render_settings
+from paint_kernel import native_paint_library
+
+Point = ct.c_double * 2
+Corners = Point * 4
+Dimensions = ct.c_uint32 * 2
+Sha256 = ct.c_char * 64
+
+
+class Capture(ct.Structure):
+    _fields_ = [(name, ct.c_uint32) for name in ('left', 'bottom', 'width', 'height')] + [('zoom', ct.c_double)]
+
+
+@lru_cache(maxsize=1)
+def capture_kernels():
+    library = native_paint_library()
+    geometry = getattr(library, 'arachne_cycles_capture_geometry_v1', None)
+    frame_identity = getattr(library, 'arachne_cycles_frame_identity_v1', None)
+    png_frame = getattr(library, 'arachne_cycles_frame_png_v1', None)
+    if geometry is None or frame_identity is None or png_frame is None:
+        raise RuntimeError('缺少 Rust Cycles 视口组件，请重新构建原生组件或更新桌面版')
+    geometry.argtypes = [ct.POINTER(Corners), ct.POINTER(Dimensions), ct.POINTER(Dimensions),
+                         ct.c_bool, ct.POINTER(Capture)]
+    geometry.restype = ct.c_bool
+    frame_identity.argtypes = [ct.POINTER(ct.c_float), ct.c_size_t, ct.POINTER(ct.c_uint64)]
+    frame_identity.restype = ct.c_bool
+    png_frame.argtypes = [ct.c_char_p, ct.c_uint32, ct.c_uint32, ct.POINTER(Sha256)]
+    png_frame.restype = ct.c_uint8
+    return geometry, frame_identity, png_frame
 
 
 def hide_worker_window():
@@ -261,29 +289,27 @@ class Viewport:
                    for p in self.camera.data.view_frame(scene=context.scene)]
         if any(corner is None for corner in corners):
             return
-        xs, ys = zip(*corners)
-        left, right = min(xs), max(xs)
-        bottom, top = min(ys), max(ys)
+        geometry, frame_identity, png_frame = capture_kernels()
+        capture = Capture()
+        if not geometry(Corners(*(Point(*corner) for corner in corners)),
+                        Dimensions(region.width, region.height), Dimensions(width, height),
+                        self.fit_border, capture):
+            return
         if self.fit_border:
-            scale = min(region.width / (right - left), region.height / (top - bottom)) * .98
-            rv.view_camera_zoom = max(-30, min(550, (2 ** .5 * scale ** .5 - 2 ** .5) * 50))
+            rv.view_camera_zoom = capture.zoom
             self.fit_border = False
             self.skip_draw = 1
             self.defer_redraw(first_frame=True)
             return
-        left, right = round(left * width / region.width), round(right * width / region.width)
-        bottom, top = round(bottom * height / region.height), round(top * height / region.height)
-        left, right = max(0, left), min(width, right)
-        bottom, top = max(0, bottom), min(height, top)
-        width, height = right - left, top - bottom
-        if min(width, height) < 16:
-            return
-        buffer = fb.read_color(x + left, y + bottom, width, height, 4, 0, 'FLOAT')
+        width, height = capture.width, capture.height
+        buffer = fb.read_color(x + capture.left, y + capture.bottom, width, height, 4, 0, 'FLOAT')
         buffer.dimensions = width * height * 4
-        pixels = np.asarray(buffer, dtype=np.float32)
-        if not np.any(pixels):
+        pixels = memoryview(buffer)
+        start = ct.c_float.from_buffer(pixels)
+        digest = ct.c_uint64()
+        if not frame_identity(ct.byref(start), len(pixels), ct.byref(digest)):
             return
-        key = (self.revision, hash(pixels.tobytes()))
+        key = (self.revision, digest.value)
         if key == self.last_pixels:
             return
         self.last_pixels = key
@@ -295,13 +321,20 @@ class Viewport:
         self.number += 1
         file = self.folder / f'frame-{self.number}.png'
         self.image.save_render(str(file), scene=context.scene)
-        self.published_sequence = self.sequence
+        png_hash = Sha256()
+        status = png_frame(os.fsencode(file), width, height, png_hash)
         if self.number > 8:
             (self.folder / f'frame-{self.number - 8}.png').unlink(missing_ok=True)
+        if status == 2:
+            raise OSError('无法读取 Cycles 视口 PNG')
+        if status == 0:
+            return
+        self.published_sequence = self.sequence
         if self.native_session != session:
             self.native_session, self.session_id = session, uuid4().hex
         self.emit('frame', sequence=self.sequence, revision=self.revision, number=self.number,
-                  width=width, height=height, device=self.device, quality=self.options, session=self.session_id)
+                  width=width, height=height, device=self.device, quality=self.options,
+                  session=self.session_id, sha256=png_hash.value.decode('ascii'))
 
     redraw_pending = first_redraw_pending = False
 

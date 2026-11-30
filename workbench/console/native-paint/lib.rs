@@ -155,6 +155,7 @@ mod blender_hash;
 mod camera_framing;
 mod render_camera_math;
 mod cycles_lighting;
+mod cycles_capture;
 mod render_lighting;
 mod render_region;
 mod render_png;

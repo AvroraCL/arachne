@@ -1,5 +1,4 @@
 import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
-import {createHash} from 'node:crypto';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -8,11 +7,11 @@ import {createInterface} from 'node:readline';
 import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
 import {cyclesViewRequest,leaseCyclesViewMaterial} from './paint-cycles-view.mjs';
 import {cyclesViewportLimits} from './public/cycles-limits.mjs';
-import {pngSizeIs} from './paint.mjs';
 import {ROOT,read} from './store.mjs';
 
 const active=new Map(),retired=new Set(),limit=2,idle=12_000,frameWait=1200;
 const tokenPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const digestPattern=/^[0-9a-f]{64}$/;
 const error=(message,status)=>Object.assign(Error(message),{status});
 export const interactiveCyclesAvailable=process.platform==='darwin'&&process.env.ARACHNE_CYCLES_INTERACTIVE!=='0';
 
@@ -78,18 +77,20 @@ async function receive(session,event){
     for(const key of session.commands.keys())if(key<event.sequence)session.commands.delete(key);
     return;
   }
-  const {sequence,revision,number,width,height,device,quality}=event;
+  const {sequence,revision,number,width,height,device,quality,sha256}=event;
   if(event.kind!=='frame'||sequence>session.latest?.sequence||session.latest.paused||
     revision!==session.latest.doc.revision||read(session.projectId).revision!==revision||
-    !Number.isSafeInteger(number)||number<1||!Object.hasOwn(cyclesViewportLimits,quality))return;
+    !Number.isSafeInteger(number)||number<1||!Object.hasOwn(cyclesViewportLimits,quality)||
+    typeof sha256!=='string'||!digestPattern.test(sha256))return;
+  // The worker emits only closed PNG files with a verified header and digest.
   let image;
   try{image=await fs.readFile(path.join(session.folder,`frame-${number}.png`));}
   catch(error){if(error.code==='ENOENT')return;throw error;}
   if(session.controller.signal.aborted||session.latest.doc.revision!==revision||session.latest.paused||
-    number<=(session.frame?.number||0)||!pngSizeIs(image,width,height))return;
+    number<=(session.frame?.number||0))return;
   clearTimeout(session.startTimer);
   session.frame={image,sequence,revision,number,width,height,device,session:event.session,
-    mapResolution:cyclesViewportLimits[quality].size,sha256:createHash('sha256').update(image).digest('hex')};
+    mapResolution:cyclesViewportLimits[quality].size,sha256};
   wake(session);
 }
 

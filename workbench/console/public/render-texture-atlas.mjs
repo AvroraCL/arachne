@@ -1,26 +1,6 @@
 import * as THREE from 'three';
 import {FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
-
-const MiB=1024**2;
-function planRenderTextures(sizes,{maxEdge,maxLayers,width,height,software}){
-  const budget=(software?512:1280)*MiB;
-  if(sizes.length>maxLayers)throw Error('贴图数量超过当前设备支持的纹理层数');
-  if(!sizes.length)return {atlas:[1,1],layers:[],reduced:false};
-  // The tracer can allocate three RGBA32F buffers, a depth buffer and a canvas.
-  const available=budget-width*height*64-64*MiB;
-  if(available<sizes.length*8)throw Error('出图分辨率超出当前纹理内存预算，请降低输出尺寸');
-  let cap=Math.min(maxEdge,Math.max(...sizes.flat()));
-  while(true){
-    const layers=sizes.map(([w,h])=>{
-      const scale=Math.min(1,cap/Math.max(w,h));
-      return [Math.max(1,Math.floor(w*scale)),Math.max(1,Math.floor(h*scale))];
-    });
-    const atlas=[Math.max(...layers.map(size=>size[0])),Math.max(...layers.map(size=>size[1]))];
-    const bytes=4*(atlas[0]*atlas[1]*layers.length+layers.reduce((sum,[w,h])=>sum+w*h,0));
-    if(bytes<=available)return {atlas,layers,reduced:layers.some(([w,h],i)=>w!==sizes[i][0]||h!==sizes[i][1])};
-    cap=Math.max(1,Math.floor(cap*Math.min(.98,Math.sqrt(available/bytes))));
-  }
-}
+import {planRenderTextures} from './uv-selection-geometry.mjs';
 
 function resizeTexture(source,width,height){
   if(source.isCompressedTexture||source.isDataTexture)throw Error('当前设备无法缩小此贴图格式，请降低出图尺寸或转换贴图');
@@ -60,7 +40,6 @@ export function useRenderTextureAtlas(engine,renderer,settings){
   let plan={atlas:[1,1],layers:[],reduced:false},sources=[];
   target.texture.setTextures=(output,textures)=>{
     sources=textures.map(texture=>[texture.image?.width,texture.image?.height]);
-    if(sources.some(size=>size.some(n=>!Number.isSafeInteger(n)||n<1)))throw Error('无法确定源贴图尺寸');
     const previous=output.getRenderTarget(),autoClear=output.autoClear;
     let maxEdge=gl.getParameter(gl.MAX_TEXTURE_SIZE);
     const limits={maxLayers,width:settings.width,height:settings.height,

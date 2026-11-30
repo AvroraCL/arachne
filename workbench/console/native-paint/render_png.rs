@@ -26,7 +26,7 @@ pub fn png_size_matches(header: &[u8], [width, height]: [u32; 2]) -> bool {
 pub(crate) fn fingerprint_render_png(
     path: &Path,
     resolution: [u32; 2],
-    depth: u8,
+    depth: Option<u8>,
     rgba: bool,
 ) -> io::Result<Option<String>> {
     let mut file = File::open(path)?;
@@ -38,7 +38,10 @@ pub(crate) fn fingerprint_render_png(
             Err(error)
         };
     }
-    if !png_size_matches(&header, resolution) || header[24] != depth || rgba && header[25] != 6 {
+    if !png_size_matches(&header, resolution)
+        || depth.is_some_and(|depth| header[24] != depth)
+        || rgba && header[25] != 6
+    {
         return Ok(None);
     }
     let mut digest = Sha256::new();

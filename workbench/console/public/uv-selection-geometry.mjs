@@ -379,6 +379,7 @@ export const processRenderOptions=request=>projectJSON('process_render_options',
 export const processRenderLighting=request=>projectJSON('process_render_lighting',request).value;
 export const processRenderCamera=request=>projectJSON('process_render_camera',request).value;
 export const processRenderAppearance=request=>projectJSON('process_render_appearance',request).value;
+export const planRenderTextures=(sizes,limits)=>projectJSON('plan_render_textures',{sizes,limits});
 export function renderDisplayParameters(exposure,gamma,look){
   const data=coordinates(3);
   kernel.resolve_render_display(exposure,gamma,look,coordinatePointer);
