@@ -10,8 +10,8 @@ import {maxUVFeather,imageSelectionFields as uvShapeFields,uvShapePayload,validS
 import {checkImageAdjustment,imageBlendModes} from './image-adjustments.mjs';
 import {validImageShape} from './image-shapes.mjs';
 import {layerChildren,layerLockOwner,layerParent,layerTreeOrder} from './paint-layer-tree.mjs';
-import {arrangeImageLayer,duplicateImageLayer,followingClips,groupImageLayers,imageGroupBlend,imageGroupTarget,imageLayersBefore,
-  imageStackBase,removeImageLayer,repairImageClips,ungroupImageLayer,validateImageLayerTree} from './image-layer-tree.mjs';
+import {arrangeImageLayer,duplicateImageLayer,groupImageLayers,imageGroupBlend,imageLayersBefore,
+  imageStackBase,planImageLayerInsertion,removeImageLayer,setImageLayerClipping,ungroupImageLayer,validateImageLayerTree} from './image-layer-tree.mjs';
 import {duplicateImageLayerBatch,imageLayerLimit,planImageLayerDelete,planImageLayerMove} from './image-layer-batch.mjs';
 import {isStrokeBlock,checkStrokeBlock} from './stroke-blocks.mjs';
 import {imageLayoutTargets} from './image-layout.mjs';
@@ -434,16 +434,11 @@ export function imageDocumentOperation(paint,o,{requireUnlocked}){
     layer.documentMaps={...layer.documentMaps,[o.channel]:o.documentId};layer.channels[o.channel]=true;if(layer.maps)delete layer.maps[o.channel];return;
   }
   if(o.action==='addLayer'){
-    let index=o.index??doc.layers.length;
-    if(!id(o.layerId)||doc.layers.some(l=>l.id===o.layerId)||typeof o.kind!=='string'||!Object.hasOwn(layerNames,o.kind)||!exact(o.patch??{},layerFields)||
-       !Number.isInteger(index)||index<0||index>doc.layers.length)throw Error('图像图层参数无效');
-    const parent=imageGroupTarget(doc.layers,o.parentId)?.id??null;
+    if(!id(o.layerId)||doc.layers.some(l=>l.id===o.layerId)||typeof o.kind!=='string'||!Object.hasOwn(layerNames,o.kind)||!exact(o.patch??{},layerFields))
+      throw Error('图像图层参数无效');
+    const {index,parentId:parent,clipped}=planImageLayerInsertion(doc.layers,{...o,index:o.index??doc.layers.length});
     const defaults=['image','shape'].includes(o.kind)?{x:.5,y:.5,scale:1,rotation:0,stretch:[1,1]}:
       o.kind==='adjustment'?{maskEnabled:true}:o.kind==='group'?{blend:imageGroupBlend}:{};
-    const next=doc.layers.slice(index).find(layer=>layerParent(layer)===parent);
-    if(o.kind==='group'&&next?.clipped)
-      index=doc.layers.indexOf(followingClips(doc.layers,next).at(-1)??next)+1;
-    const clipped=o.kind!=='group'&&next?.clipped&&imageClippingBase(doc.layers,doc.layers.indexOf(next));
     const name=o.kind==='group'?imageGroupName(doc.layers):layerNames[o.kind];
     const layer={id:o.layerId,kind:o.kind,name,...imageLayerDefaults,...defaults,
       ...(parent?{parentId:parent}:{}),...(clipped?{clipped:true}:{}),...o.patch};
@@ -547,11 +542,7 @@ export function imageDocumentOperation(paint,o,{requireUnlocked}){
     moveLayerMask(layer,transform);
   }
   else if(o.action==='setClipping'){
-    if(typeof o.clipped!=='boolean')throw Error('请选择创建或释放剪贴蒙版');
-    if(o.clipped){
-      if(!imageClippingBase(doc.layers,index))throw Error('剪贴蒙版需要下方的底层');
-      layer.clipped=true;
-    }else if(layer.clipped)for(const item of [layer,...followingClips(doc.layers,layer)])delete item.clipped;
+    setImageLayerClipping(doc.layers,layer,o.clipped);
   }
   else if(o.action==='createMask'){
     if(hasImageLayerMask(layer))throw Error('图像图层已有蒙版');
@@ -599,14 +590,7 @@ export function imageDocumentOperation(paint,o,{requireUnlocked}){
     duplicateImageLayer(doc,layer,o.patch.id);
   }
   else if(o.action==='moveLayer'){
-    if(o.anchorId!==undefined||o.placement!==undefined){arrangeImageLayer(doc,layer,o);return;}
-    if(!Number.isInteger(o.index)||o.index<0||o.index>=doc.layers.length)throw Error('图像层序无效');
-    if(doc.layers.some(item=>item.kind==='group'))throw Error('图层组内请指定相邻图层');
-    if(o.index===index)return;
-    doc.layers.splice(index,1);
-    if(doc.layers[o.index]?.clipped&&imageClippingBase(doc.layers,o.index))layer.clipped=true;
-    doc.layers.splice(o.index,0,layer);
-    repairImageClips(doc.layers);
+    arrangeImageLayer(doc,layer,o);
   }
   else if(o.action==='stroke'){
     if(!['pixels','mask'].includes(o.target)||o.target==='pixels'&&layer.kind!=='pixel')throw Error('请在像素层或蒙版上绘制');

@@ -149,8 +149,37 @@ try{
   assert.deepEqual(errors,[]);
   await page.screenshot({path:path.join(data,'batch-restored.png')});
   console.log('PASS batch move with drop feedback, group and clip order, inherited locks, keyboard copy, menu delete, undo/redo, reopen and exact 4K alpha');
+  await select('base').click();
+  await row('clip').locator('.document-layer-name').click({modifiers:[modifier]});
+  await select('clip').focus();
+  await page.keyboard.press(modifier+'+g');
+  const grouped=await atRevision(redo.revision+1,'通过快捷键成组剪贴底层和图层');
+  const group=list(grouped).find(layer=>!layerBy(list(redo),layer.id));
+  assert.equal(group.kind,'group');
+  assert.equal(group.parentId,'target');
+  assert.equal(layerBy(list(grouped),'base').parentId,group.id);
+  assert.equal(baseOf(list(grouped),'clip'),'base');
+  assert.deepEqual(layerBy(list(grouped),'base').maskStrokes,layerBy(list(redo),'base').maskStrokes);
+  await page.reload();await select(group.id).waitFor();
+  assert.deepEqual(list(await api(route)),list(grouped));
+  const groupedExport=await fetch(origin+paint+'/image-export',{method:'POST',headers,
+    body:JSON.stringify({revision:grouped.revision,documentId})});
+  assert.equal(groupedExport.status,200);
+  assert.deepEqual(Buffer.from(await groupedExport.arrayBuffer()),await fs.readFile(file));
+  await select(group.id).click();
+  await select(group.id).focus();
+  await page.keyboard.press(modifier+'+Shift+g');
+  const ungrouped=await atRevision(grouped.revision+1,'通过快捷键解散图层组');
+  assert.deepEqual(list(ungrouped),list(redo));
+  assert.equal(await page.evaluate(()=>window.arachneNativeHost.command('undo')),true);
+  const undoGroup=await atRevision(ungrouped.revision+1,'撤销解组恢复嵌套结构');
+  assert.deepEqual(list(undoGroup),list(grouped));
+  assert.equal(await page.evaluate(()=>window.arachneNativeHost.command('redo')),true);
+  const redoGroup=await atRevision(undoGroup.revision+1,'重做解组恢复原层序');
+  assert.deepEqual(list(redoGroup),list(redo));
+  console.log('PASS keyboard group and ungroup, unchanged 4K pixels, reopen and history');
   const scrollId='long-layer-list',scrollOp=(action,fields={})=>({...op(action,fields),documentId:scrollId});
-  const seeded=await api(paint+'/commands',{revision:redo.revision,operations:[
+  const seeded=await api(paint+'/commands',{revision:redoGroup.revision,operations:[
     scrollOp('create',{patch:{name:'长图层列表'}}),
     scrollOp('addLayer',{layerId:'destination',kind:'group',patch:{name:'目标文件夹'}}),
     ...Array.from({length:27},(_,i)=>scrollOp('addLayer',{layerId:'long-'+i,kind:'pixel',patch:{name:'像素层 '+(i+1)}}))

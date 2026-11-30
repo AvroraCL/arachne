@@ -2,9 +2,9 @@ import {drawingLayerLimit,planDrawingLayerBatch} from './uv-selection-geometry.m
 
 export const imageLayerLimit=drawingLayerLimit();
 
-function plan(operation,layers,ids,fields){
+export function drawingLayerPlan(operation,layers,ids,fields){
   // Do not serialize checkpoints, masks, brushes or image contents to Wasm.
-  const copy=operation==='duplicate';
+  const copy=operation==='duplicate'||operation==='copyOne';
   const metadata=layers.map(({id,kind,parentId,clipped,locked,name})=>({
     id,kind,parentId,clipped:!!clipped,locked:!!locked,
     ...(copy?{name:Array.from({length:name.length},(_,i)=>name.charCodeAt(i))}:{})
@@ -19,7 +19,7 @@ function unpack(layers,{ordered,roots,affected}){
 }
 
 export function imageBatchSelection(layers,ids){
-  return unpack(layers,plan('selection',layers,ids));
+  return unpack(layers,drawingLayerPlan('selection',layers,ids));
 }
 
 function setParent(layer,parentId){
@@ -30,18 +30,18 @@ function setParent(layer,parentId){
 }
 
 export function planImageLayerMove(layers,ids,{anchorId,placement}){
-  const result=plan('move',layers,ids,{anchorId,placement}),roots=new Set(result.roots);
+  const result=drawingLayerPlan('move',layers,ids,{anchorId,placement}),roots=new Set(result.roots);
   const {changed,parentId}=result;
   const next=result.order.map(index=>roots.has(index)?setParent(layers[index],parentId):layers[index]);
   return {...unpack(layers,result),layers:next,changed,parentId};
 }
 
 export function imageLayerMoveStep(layers,ids,direction){
-  return plan('step',layers,ids,{direction});
+  return drawingLayerPlan('step',layers,ids,{direction});
 }
 
 export function planImageLayerDelete(layers,ids){
-  const result=plan('delete',layers,ids),released=new Set(result.released);
+  const result=drawingLayerPlan('delete',layers,ids),released=new Set(result.released);
   const next=result.order.map(index=>{
     if(!released.has(index))return layers[index];
     const layer={...layers[index]};
@@ -52,19 +52,27 @@ export function planImageLayerDelete(layers,ids){
 }
 
 export function checkImageLayerDuplicate(layers,ids){
-  return unpack(layers,plan('duplicateCheck',layers,ids));
+  return unpack(layers,drawingLayerPlan('duplicateCheck',layers,ids));
 }
 
 export function duplicateImageLayerBatch(layers,ids,copyIds){
-  const batch=plan('duplicateCheck',layers,ids);
+  const batch=drawingLayerPlan('duplicateCheck',layers,ids);
+  const descendantIds=drawingDescendantIds(layers,copyIds,batch.affected.length-batch.roots.length);
+  return applyDrawingLayerCopies(layers,drawingLayerPlan('duplicate',layers,ids,{copyIds,descendantIds}));
+}
+
+export function drawingDescendantIds(layers,copyIds,count){
   const taken=new Set([...layers.map(layer=>layer.id),...(Array.isArray(copyIds)?copyIds:[])]);
-  const descendantIds=Array.from({length:batch.affected.length-batch.roots.length},()=>{
+  return Array.from({length:count},()=>{
     let id;
     do{id=crypto.randomUUID();}while(taken.has(id));
     taken.add(id);
     return id;
   });
-  return plan('duplicate',layers,ids,{copyIds,descendantIds}).map(item=>{
+}
+
+export function applyDrawingLayerCopies(layers,plan){
+  return plan.map(item=>{
     if(typeof item==='number')return layers[item];
     const copy=structuredClone(layers[item.source]);
     copy.id=item.id;

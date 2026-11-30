@@ -401,6 +401,26 @@ test('image folders preserve sibling order, clipping ownership, nested masks and
  assert.equal(paint.imageDocuments.doc.layers.find(layer=>layer.id==='nested').parentId,undefined);
  validateImageDocuments(paint,checks);
 });
+test('single edits keep new folders out of a clipping run and repair clips after moving their base',()=>{
+ const paint=defaults();edit(paint,'create');
+ edit(paint,'addLayer',{layerId:'parent',kind:'group'});
+ for(const layerId of ['base','clip','glaze','floating'])
+   edit(paint,'addLayer',{layerId,kind:'pixel',parentId:'parent'});
+ for(const layerId of ['clip','glaze'])edit(paint,'setClipping',{layerId,clipped:true});
+ edit(paint,'createMask',{layerId:'base',reveal:false,rect:[.25,.25,.75,.75]});
+ edit(paint,'addLayer',{layerId:'folder',kind:'group',parentId:'parent',index:2});
+ const layers=paint.imageDocuments.doc.layers;
+ assert.deepEqual(layers.map(l=>l.id),['parent','base','clip','glaze','folder','floating']);
+ edit(paint,'moveLayer',{layerId:'floating',anchorId:'clip',placement:'below'});
+ assert.equal(imageClippingBase(layers,2).id,'base');
+ assert.equal(layers[2].clipped,true);
+ const mask=structuredClone(layers[1].maskStrokes);
+ edit(paint,'moveLayer',{layerId:'base',anchorId:'folder',placement:'inside'});
+ assert.deepEqual(layers.slice(1,4).map(l=>[l.id,l.clipped]),[['floating',undefined],['clip',undefined],['glaze',undefined]]);
+ assert.deepEqual(layers.find(l=>l.id==='base').maskStrokes,mask);
+ validateImageDocuments(paint,checks);
+});
+
 test('independent compositor preserves transparency, mask edits, layer order, linear blending and transform',()=>{
  const script=`import numpy as np
 from PIL import Image

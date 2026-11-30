@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod edits;
+
 pub(super) const LAYER_LIMIT: usize = 64;
 const INVALID_SELECTION: &str = "请选择有效的图像图层";
 const INVALID_TREE: &str = "图层组归属无效，最多嵌套 4 层";
@@ -70,6 +72,16 @@ struct Request {
     copy_ids: Value,
     #[serde(default)]
     descendant_ids: Vec<String>,
+    #[serde(default)]
+    target_id: Value,
+    #[serde(default)]
+    new_id: Value,
+    #[serde(default)]
+    index: Value,
+    #[serde(default)]
+    kind: Value,
+    #[serde(default)]
+    clipped: Value,
 }
 
 fn identifier(id: &str) -> bool {
@@ -191,6 +203,17 @@ impl<'a> Tree<'a> {
             };
             index = parent;
         }
+    }
+
+    fn following_clips(&self, index: usize) -> &[usize] {
+        let siblings = &self.children[self.parents[index].unwrap_or(self.layers.len())];
+        let next = siblings.iter().position(|&item| item == index).unwrap() + 1;
+        let clips = &siblings[next..];
+        let end = clips
+            .iter()
+            .position(|&item| !self.layers[item].clipped)
+            .unwrap_or(clips.len());
+        &clips[..end]
     }
 
     fn require_unlocked(&self, indices: &[usize]) -> Result<(), Error> {
@@ -404,17 +427,10 @@ impl<'a> Tree<'a> {
             {
                 continue;
             }
-            let siblings = &self.children[self.parents[root].unwrap_or(count)];
             let clips = if self.layers[root].clipped {
                 &[][..]
             } else {
-                let position = siblings.iter().position(|&index| index == root).unwrap() + 1;
-                let clips = &siblings[position..];
-                let end = clips
-                    .iter()
-                    .position(|&index| !self.layers[index].clipped)
-                    .unwrap_or(clips.len());
-                &clips[..end]
+                self.following_clips(root)
             };
             let list = &mut after[clips.last().copied().unwrap_or(root)];
             list.push(copied[root].unwrap());
@@ -506,6 +522,20 @@ fn copy_name(name: &[u16], used: &mut BTreeSet<Vec<u16>>) -> Vec<u16> {
 }
 
 fn run(request: Request) -> Result<Value, Error> {
+    if matches!(
+        request.operation.as_str(),
+        "validate"
+            | "insertion"
+            | "group"
+            | "ungroup"
+            | "removeOne"
+            | "copyOne"
+            | "arrangeOne"
+            | "moveOne"
+            | "setClipping"
+    ) {
+        return edits::run(&request);
+    }
     let ids = ids(&request.ids, request.layers.len(), INVALID_SELECTION)?;
     let tree = Tree::new(&request.layers)?;
     let batch = tree.batch(&ids)?;
