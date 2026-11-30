@@ -546,6 +546,14 @@ enum Interpolation {
 }
 
 impl AuthoredTransform {
+    pub(crate) fn whole_translation(&self) -> bool {
+        self.rect == [0.0, 0.0, 1.0, 1.0]
+            && self.scale == [1.0; 2]
+            && self.angle == 0.0
+            && !self.copy
+            && self.selection == Default::default()
+    }
+
     pub(crate) fn apply(
         &self,
         paint: &mut SparsePaint,

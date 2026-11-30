@@ -2,7 +2,8 @@
 
 use crate::document_dimensions::EDITING_SIDE;
 use crate::document_raster::{
-    clipboard_selection, render_document, render_mask_preview, DocumentInput, OutputFrame,
+    clipboard_selection, render_brush_preview, render_document, render_document_window, render_layout_probe,
+    render_mask_preview, DocumentInput, LayoutProbe, OutputFrame,
 };
 use crate::framed_document::{encode_clipboard, encode_frame_png, write_rgba_frame};
 use crate::opacity_planes::{render_backdrop_planes, Plane};
@@ -12,6 +13,7 @@ use crate::selection_request::{
     EdgeViewOptions, PreviewRequest,
 };
 use crate::uv_selection::SelectionShape;
+use flate2::{write::GzEncoder, Compression};
 use serde::Deserialize;
 use std::io::{BufRead, Read, Write};
 
@@ -30,6 +32,20 @@ struct Request {
     image_opacity_planes: Option<Vec<Plane>>,
     image_selection_sample: Option<ComposedSelection>,
     image_edge_view: Option<EdgeViewOptions>,
+    #[serde(default)]
+    image_thumbnail: bool,
+    image_window: Option<[usize; 3]>,
+    #[serde(default)]
+    image_window_only: bool,
+    image_brush_tile: Option<BrushTile>,
+    image_layout_probe: Option<LayoutProbe>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BrushTile {
+    layer_id: String,
+    window: [usize; 3],
 }
 
 #[derive(Deserialize)]
@@ -56,6 +72,14 @@ enum PreviewInput {
     Selection(PreviewRequest),
     #[serde(rename = "image-preview")]
     Drawing(Request),
+    #[serde(rename = "image-move-tiles")]
+    MoveTiles(MoveTiles),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MoveTiles {
+    image_move_tiles: [[Request; 2]; 2],
 }
 
 pub fn run_document_previews(mut input: impl BufRead, mut output: impl Write) -> Result<()> {
@@ -64,16 +88,50 @@ pub fn run_document_previews(mut input: impl BufRead, mut output: impl Write) ->
         let job: PreviewJob = serde_json::from_str(&line)?;
         line.clear();
         let mut bytes = Vec::new();
+        let mut window = false;
         let result = match serde_json::from_value(job.config) {
             Ok(PreviewInput::Selection(config)) => render_selection_preview(config, &mut bytes),
-            Ok(PreviewInput::Drawing(config)) => render(config, &mut bytes),
+            Ok(PreviewInput::Drawing(config)) => {
+                window = config.image_window.is_some();
+                render(config, &mut bytes)
+            }
+            Ok(PreviewInput::MoveTiles(config)) => render_move_tiles(config, &mut bytes),
             Err(error) => Err(error.into()),
         };
         match result {
-            Ok(()) => write_live_reply(&mut output, job.id, &bytes, false)?,
-            Err(error) => write_live_reply(&mut output, job.id, error.to_string().as_bytes(), true)?,
+            Ok(()) => write_live_reply(&mut output, job.id, &bytes, false, window)?,
+            Err(error) => write_live_reply(&mut output, job.id, error.to_string().as_bytes(), true, false)?,
         }
     }
+    Ok(())
+}
+
+fn render_move_tiles(config: MoveTiles, output: &mut Vec<u8>) -> Result<()> {
+    // Each moving layer's background and content share one worker slot.
+    let pairs = std::thread::scope(|scope| -> Result<_> {
+        let jobs = config.image_move_tiles.map(|pair| scope.spawn(move || {
+            pair.map(|mut request| -> std::result::Result<Vec<u8>, String> {
+                let window = request.image_window.ok_or("移动图层缺少局部预览范围")?;
+                let mut tile = Vec::new();
+                request.document.merge_documents();
+                render_document_window(&request.document, window, None, &mut tile)
+                    .map_err(|error| error.to_string())?;
+                Ok(tile)
+            })
+        }));
+        let [first, second] = jobs.map(|job| job.join().map_err(|_| "无法生成移动图层预览"));
+        Ok([first?, second?])
+    })?;
+    let tiles = pairs.into_iter().flatten().collect::<std::result::Result<Vec<_>, _>>()?;
+    if tiles.iter().any(Vec::is_empty) {
+        return Ok(());
+    }
+    let mut stream = GzEncoder::new(output, Compression::new(3));
+    for tile in tiles {
+        // The move packet already carries tile dimensions in the request.
+        stream.write_all(&tile[1..])?;
+    }
+    stream.finish()?;
     Ok(())
 }
 
@@ -92,11 +150,22 @@ fn render(mut request: Request, mut output: impl Write) -> Result<()> {
         .image_view_size
         .map_or(OutputFrame::Grid(resolution), |size| OutputFrame::Preview {
             size,
-            resolution: Some(resolution),
+            resolution: (!request.image_thumbnail).then_some(resolution),
         });
     let drawing = &mut request.document;
     drawing.merge_documents();
-    if let Some(selection) = request.image_selection_sample {
+    if let Some(window) = request.image_window {
+        if render_document_window(drawing, window, request.image_inspect_mask.as_deref(), &mut output)?
+            || request.image_window_only
+        {
+            return Ok(output.flush()?);
+        }
+    }
+    if let Some(probe) = request.image_layout_probe {
+        serde_json::to_writer(&mut output, &render_layout_probe(drawing, resolution, probe)?)?;
+    } else if let Some(tile) = request.image_brush_tile {
+        output.write_all(&render_brush_preview(drawing, &tile.layer_id, tile.window)?)?;
+    } else if let Some(selection) = request.image_selection_sample {
         output.write_all(&render_composed_selection(drawing, selection, resolution)?)?;
     } else if let Some(view) = request.image_edge_view {
         output.write_all(&render_edge_view(drawing, resolution, view)?)?;

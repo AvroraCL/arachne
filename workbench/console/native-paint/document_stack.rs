@@ -104,9 +104,9 @@ pub struct Callbacks {
 }
 
 #[derive(Clone, Copy)]
-struct Pick {
-    id: usize,
-    local: bool,
+pub(crate) struct Pick {
+    pub(crate) id: usize,
+    pub(crate) local: bool,
 }
 
 fn pick_args(pick: Option<Pick>) -> (isize, bool) {
@@ -164,15 +164,22 @@ fn plan(layers: &[Layer<'_>]) -> Vec<Step> {
     steps
 }
 
-pub(crate) fn paint_native(
-    layers: &[Layer<'_>], target: &mut [Pixel], size: usize, nominal_size: usize,
+pub(crate) fn paint_native<'a>(
+    layers: &[Layer<'a>], target: &mut [Pixel], size: usize, nominal_size: usize,
     transfer: WorkingTransfer, draw_source: &DrawSource<'_>, read_mask: &ReadMask<'_>,
-) -> RenderResult {
+    pick: Option<Pick>,
+) -> Result<Option<&'a str>, Box<dyn std::error::Error>> {
     let stack = Stack { layers, draw_source, read_mask, transfer, size, nominal_size };
-    stack.paint(target, &plan(layers), 0, None, &mut Vec::new())
+    Ok(stack.render(target, pick)?.map(|index| layers[index].id))
 }
 
 impl Stack<'_> {
+    fn render(&self, target: &mut [Pixel], pick: Option<Pick>) -> Result<Option<usize>, Box<dyn std::error::Error>> {
+        let mut hits = Vec::new();
+        self.paint(target, &plan(self.layers), 0, pick, &mut hits)?;
+        Ok(hits.iter().rev().find(|hit| hit.visible()).map(|hit| hit.layer))
+    }
+
     fn draw(
         &self, index: usize, action: Action, target: &mut [Pixel], pick: Option<Pick>, hits: &mut Vec<Hit>,
     ) -> RenderResult {
@@ -357,9 +364,7 @@ pub unsafe extern "C" fn arachne_render_document_stack_v4(
         let stack = Stack { layers: &layers, draw_source: &draw_source, read_mask: &read_mask,
             transfer: WorkingTransfer::new(space), size, nominal_size };
         let pick = (sample >= 0).then_some(Pick { id: sample as usize, local });
-        let mut hits = Vec::new();
-        stack.paint(target, &plan(&layers), 0, pick, &mut hits)?;
-        *hit = hits.iter().rev().find(|hit| hit.visible()).map_or(-1, |hit| hit.layer as isize);
+        *hit = stack.render(target, pick)?.map_or(-1, |index| index as isize);
         Ok(())
     })();
     write_error(result, error, capacity)

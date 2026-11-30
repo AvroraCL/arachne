@@ -57,8 +57,13 @@ impl<'a> Renderer<'a> {
         frame: OutputFrame,
         finish: impl FnOnce(&[Pixel], usize, &crate::bicubic_resize::PreviewFrame, &str) -> Result<T>,
     ) -> Result<T> {
+        let document = self.prepare_document(id)?;
+        render(self, document, frame, finish)
+    }
+
+    pub(super) fn prepare_document(&mut self, id: &'a str) -> Result<&'a Value> {
         self.plan(id, &mut HashSet::new())?;
-        render(self, self.document(id)?, frame, finish)
+        self.document(id)
     }
 
     fn document(&self, id: &str) -> Result<&'a Value> {

@@ -7,19 +7,19 @@ use std::io::Write;
 use std::ptr::null_mut;
 use std::slice::from_raw_parts;
 
-const BELOW: u8 = 1;
-const ABOVE: u8 = 2;
-const MASK: u8 = 4;
-const FEATHER: u8 = 8;
+pub(crate) const BELOW: u8 = 1;
+pub(crate) const ABOVE: u8 = 2;
+pub(crate) const MASK: u8 = 4;
+pub(crate) const FEATHER: u8 = 8;
 
 #[repr(C)]
 pub struct BrushWindow {
-    size: usize,
-    x: usize,
-    y: usize,
-    side: usize,
-    feather: f64,
-    flags: u8,
+    pub(crate) size: usize,
+    pub(crate) x: usize,
+    pub(crate) y: usize,
+    pub(crate) side: usize,
+    pub(crate) feather: f64,
+    pub(crate) flags: u8,
 }
 
 impl BrushWindow {
@@ -60,10 +60,17 @@ const LIVE_ERROR: u32 = 1 << 30;
 const LIVE_DEFLATED: u32 = 2 << 30;
 
 pub(crate) fn write_live_reply(
-    output: &mut impl Write, id: u64, bytes: &[u8], error: bool,
+    output: &mut impl Write, id: u64, bytes: &[u8], error: bool, window: bool,
 ) -> std::io::Result<()> {
+    let packed = if window && !error && bytes.len() <= LIVE_REPLY_LIMIT {
+        compress_window(bytes)
+    } else {
+        None
+    };
     let (bytes, kind) = if bytes.len() > LIVE_REPLY_LIMIT {
         ("实时预览超过 68 MiB".as_bytes(), LIVE_ERROR)
+    } else if let Some(packed) = packed.as_deref() {
+        (packed, LIVE_DEFLATED)
     } else {
         (bytes, if error { LIVE_ERROR } else { 0 })
     };
@@ -148,10 +155,20 @@ pub unsafe extern "C" fn arachne_encode_brush_tile_v1(
     render: extern "C" fn(u8, *mut [f32; 4]) -> bool, length: &mut usize,
 ) -> *mut u8 {
     *length = 0;
+    encode_brush_tile(window, mask, |plane, pixels| {
+        if !render(plane, pixels.as_mut_ptr()) {
+            return Err("无法合成笔刷底图".into());
+        }
+        Ok(())
+    }).map_or(null_mut(), |bytes| response_buffer(bytes, length))
+}
+
+pub(crate) fn encode_brush_tile(
+    window: &BrushWindow, mask: Option<&DrawingMask>,
+    mut render: impl FnMut(u8, &mut [[f32; 4]]) -> Result<(), Box<dyn std::error::Error>>,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut wire = GzEncoder::new(Vec::new(), Compression::new(3));
-    if wire.write_all(&u32::from(window.flags).to_le_bytes()).is_err() {
-        return null_mut();
-    }
+    wire.write_all(&u32::from(window.flags).to_le_bytes())?;
     let count = window.size * window.size;
     {
         let mut canvas = vec![[0.0; 4]; count];
@@ -162,9 +179,8 @@ pub unsafe extern "C" fn arachne_encode_brush_tile_v1(
                 }
                 canvas.fill([0.0; 4]);
             }
-            if !render(plane, canvas.as_mut_ptr()) || window.plane(&canvas, &mut wire).is_err() {
-                return null_mut();
-            }
+            render(plane, &mut canvas)?;
+            window.plane(&canvas, &mut wire)?;
         }
     }
     if window.flags & MASK != 0 {
@@ -173,15 +189,11 @@ pub unsafe extern "C" fn arachne_encode_brush_tile_v1(
             if let Some(mask) = mask {
                 unsafe { mask.read(|i| i as isize, &mut raw) };
             }
-            if window.plane(raw.as_chunks::<1>().0, &mut wire).is_err() {
-                return null_mut();
-            }
+            window.plane(raw.as_chunks::<1>().0, &mut wire)?;
             // Filter on the same padded grid, with the original axis order.
             let (half, edge) = gaussian_box(window.feather);
             blur(&mut raw, window.size, window.size, 1, half, edge);
-            if window.plane(raw.as_chunks::<1>().0, &mut wire).is_err() {
-                return null_mut();
-            }
+            window.plane(raw.as_chunks::<1>().0, &mut wire)?;
         } else {
             let mut coverage = vec![1.0; window.side];
             for row in window.rows() {
@@ -189,13 +201,11 @@ pub unsafe extern "C" fn arachne_encode_brush_tile_v1(
                 if let Some(mask) = mask {
                     unsafe { mask.read(|i| (first + i) as isize, &mut coverage) };
                 }
-                if samples(&coverage, &mut wire).is_err() {
-                    return null_mut();
-                }
+                samples(&coverage, &mut wire)?;
             }
         }
     }
-    wire.finish().map_or(null_mut(), |bytes| response_buffer(bytes, length))
+    Ok(wire.finish()?)
 }
 
 #[repr(C)]

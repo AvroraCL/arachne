@@ -66,7 +66,8 @@ const start=handlers=>startPreviewWorker(process.env.ARACHNE_PYTHON||'python',
 const fastQueue=createPaintLiveQueue(start);
 // Canvas hit tests are user input. Keep thumbnail and brush preview bursts
 // from dropping a click when the preview queue is full.
-const layoutQueue=createPaintLiveQueue(start);
+const layoutQueue=createPaintLiveQueue(handlers=>
+  startPreviewWorker(paintToolsExecutable(),['image-preview-worker'],handlers));
 const uvPickQueue=createPaintLiveQueue(handlers=>lineWorker(paintToolsExecutable(),['uv-pick'],handlers,
   ({source,bindingFingerprint,pickUv})=>({
     source:{cacheRun:source.cacheRun,material:source.material,uvSha256:source.uvSha256,bindingFingerprint},
@@ -90,6 +91,10 @@ const uvGuideQueue=createPaintLiveQueue(({result})=>{
 });
 const selectionPreviewQueue=createPaintLiveQueue(handlers=>
   startPreviewWorker(paintToolsExecutable(),['image-preview-worker'],handlers));
+const drawingPreviewQueue=createPaintLiveQueue(handlers=>
+  startPreviewWorker(paintToolsExecutable(),['image-preview-worker'],handlers));
+const previewBytes=({bytes,deflated})=>
+  deflated?expandWindow(bytes,{maxOutputLength:previewReplyLimit}):bytes;
 
 export function liveUvGuide(source,options={}){
   if(options.signal?.aborted)return Promise.reject(paintAbortError());
@@ -108,9 +113,12 @@ export function livePaint(config,options={}){
   },options).then(({bytes})=>bytes);
   if(config.imageEdgeView)return selectionPreviewQueue.submit({command:'image-preview',input:config},options).then(({bytes})=>bytes);
   if(config.liveResolution===4096)return livePaintDetail(config,options);
-  const queue=config.imageLayoutProbe?layoutQueue:fastQueue;
-  return queue.submit(config,options).then(({bytes,deflated})=>
-    deflated?expandWindow(bytes,{maxOutputLength:previewReplyLimit}):bytes);
+  if(config.imageDocumentId){
+    const command=config.imageMoveTiles?'image-move-tiles':'image-preview';
+    const queue=config.imageLayoutProbe?layoutQueue:drawingPreviewQueue;
+    return queue.submit({command,input:config},options).then(previewBytes);
+  }
+  return fastQueue.submit(config,options).then(previewBytes);
 }
 
 export function stopLivePaint(){
@@ -120,4 +128,5 @@ export function stopLivePaint(){
   uvGuideQueue.stop();
   uvPickQueue.stop();
   selectionPreviewQueue.stop();
+  drawingPreviewQueue.stop();
 }

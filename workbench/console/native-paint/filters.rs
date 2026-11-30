@@ -351,10 +351,11 @@ fn include_row<T: PartialOrd + Default + Copy>(
     stride: usize,
     y: usize,
     bounds: &mut [usize; 4],
+    threshold: T,
 ) {
     let mut samples = row.iter().step_by(stride);
-    if let Some(left) = samples.clone().position(|&value| value > T::default()) {
-        let right = samples.rposition(|&value| value > T::default()).unwrap() + 1;
+    if let Some(left) = samples.clone().position(|&value| value > threshold) {
+        let right = samples.rposition(|&value| value > threshold).unwrap() + 1;
         bounds[0] = bounds[0].min(y);
         bounds[1] = y + 1;
         bounds[2] = bounds[2].min(left);
@@ -368,9 +369,16 @@ pub(crate) fn alpha_bounds_from_rows<'a, T: PartialOrd + Default + Copy + 'a>(
     height: usize,
     pixel_stride: usize,
 ) -> [usize; 4] {
+    alpha_bounds_over(rows, width, height, pixel_stride, T::default())
+}
+
+pub(crate) fn alpha_bounds_over<'a, T: PartialOrd + Default + Copy + 'a>(
+    rows: impl Iterator<Item = &'a [T]>, width: usize, height: usize, pixel_stride: usize,
+    threshold: T,
+) -> [usize; 4] {
     let mut bounds = [height, 0, width, 0];
     for (y, row) in rows.enumerate() {
-        include_row(row, pixel_stride, y, &mut bounds);
+        include_row(row, pixel_stride, y, &mut bounds, threshold);
     }
     bounds
 }

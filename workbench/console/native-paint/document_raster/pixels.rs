@@ -13,6 +13,8 @@ use crate::uv_selection::SelectionShape;
 use serde::Deserialize;
 use serde_json::Value;
 
+const BATCH_PIXELS: usize = 1024 * 1024;
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Edit {
@@ -97,9 +99,11 @@ impl Flood {
     }
 }
 
-pub(super) fn window_padding(strokes: &[Value]) -> Option<usize> {
+pub(super) fn window_padding(layer: &Value, strokes: &[Value]) -> Option<(usize, Option<[f64; 4]>)> {
+    let edits = decode_strokes::<Edit>(strokes).ok()?;
+    let destination = translated_fill_bounds(layer, &edits);
     let mut padding = 0;
-    for edit in decode_strokes::<Edit>(strokes).ok()? {
+    for edit in edits {
         match edit {
             Edit::Clear(clear) if clear.selection.feather > 0.0 => return None,
             Edit::Stroke(stroke)
@@ -123,7 +127,43 @@ pub(super) fn window_padding(strokes: &[Value]) -> Option<usize> {
             _ => (),
         }
     }
-    Some(padding)
+    if destination.is_some_and(sparse) {
+        padding = 0;
+    }
+    Some((padding, destination))
+}
+
+fn translated_fill_bounds(layer: &Value, edits: &[Edit]) -> Option<[f64; 4]> {
+    if layer["kind"] != "pixel" || !layer["raster"].is_null() {
+        return None;
+    }
+    let mut bounds: Option<[f64; 4]> = None;
+    let mut moved = false;
+    for edit in edits {
+        match edit {
+            Edit::Transform { uv } if uv.whole_translation() => {
+                let [left, top, right, bottom] = bounds?;
+                let [x, y] = uv.offset.map(|axis| axis * EDITING_SIDE as f64);
+                bounds = Some([left + x - 2.0, top + y - 2.0, right + x + 2.0, bottom + y + 2.0]);
+                moved = true;
+            }
+            Edit::Stroke(stroke)
+                if stroke.flood.is_none() && stroke.retouch.is_none()
+                    && stroke.geometry.selection.feather == 0.0 =>
+            {
+                let [x0, y0, x1, y1] = stroke.geometry.rect?.map(|axis| axis * EDITING_SIDE as f64);
+                bounds = Some(bounds.map_or([x0, y0, x1, y1], |[left, top, right, bottom]| {
+                    [left.min(x0), top.min(y0), right.max(x1), bottom.max(y1)]
+                }));
+            }
+            _ => return None,
+        }
+    }
+    bounds.filter(|_| moved)
+}
+
+fn sparse([left, top, right, bottom]: [f64; 4]) -> bool {
+    (right - left) * (bottom - top) <= BATCH_PIXELS as f64
 }
 
 fn checkpoint_paint(pixels: Vec<Pixel>) -> SparsePaint {
@@ -169,10 +209,37 @@ fn clear_paint(
 pub(super) fn draw(
     canvas: &Canvas<'_>,
     layer: &mut LayerPaint<'_>,
+    raw: &Value,
     strokes: &[Value],
     checkpoint: Option<Vec<Pixel>>,
 ) -> Result<()> {
-    let grid = canvas.grid;
+    let edits = decode_strokes::<Edit>(strokes)?;
+    let [side, resolution, ox, oy] = canvas.grid;
+    let destination = canvas.window.and_then(|_| translated_fill_bounds(raw, &edits));
+    if let Some(([left, top, width], [x0, y0, x1, y1])) = canvas.window.zip(destination) {
+        if x0 >= (left + width) as f64 || x1 <= left as f64
+            || y0 >= (top + width) as f64 || y1 <= top as f64
+        {
+            return Ok(());
+        }
+    }
+    let replay_full = destination.is_some_and(sparse);
+    let sample = layer.local_pixel().filter(|_| checkpoint.is_none() && !replay_full
+        && edits.iter().all(|edit| {
+            let selection = match edit {
+                Edit::Clear(clear) => &clear.selection,
+                Edit::Stroke(stroke) if stroke.flood.is_none() && stroke.retouch.is_none() => &stroke.geometry.selection,
+                _ => return false,
+            };
+            selection.coverage.is_none() && selection.feather == 0.0
+        }));
+    let grid = if replay_full {
+        [resolution, resolution, 0, 0]
+    } else if let Some(id) = sample {
+        [1, resolution, ox + id % side, oy + id / side]
+    } else {
+        canvas.grid
+    };
     let frame = PaintFrame::from_grid(grid);
     let atlas = grid[0] * grid[0];
     let mut paint = checkpoint.map(checkpoint_paint).unwrap_or_default();
@@ -180,7 +247,7 @@ pub(super) fn draw(
     let mut retouch_sources = RetouchSources::default();
     let mut batch = Vec::with_capacity(128);
     let mut pixels = 0;
-    for edit in decode_strokes::<Edit>(strokes)? {
+    for edit in edits {
         let stroke = match edit {
             Edit::Stroke(stroke) => stroke,
             edit => {
@@ -245,7 +312,7 @@ pub(super) fn draw(
             erase: stroke.erase,
             preserve_alpha: stroke.preserve_alpha,
         });
-        if batch.len() == 128 || pixels >= 1024 * 1024 {
+        if batch.len() == 128 || pixels >= BATCH_PIXELS {
             paint.replay(atlas, &batch)?;
             batch.clear();
             pixels = 0;
@@ -260,8 +327,22 @@ pub(super) fn draw(
                 ids.iter()
                     .zip(&color.alpha[start..stop])
                     .zip(color.values[start * 3..stop * 3].as_chunks::<3>().0)
-                    .filter(|((_, alpha), _)| **alpha > 0.0)
-                    .map(|((&id, &a), &[r, g, b])| (id as usize, [r, g, b, a])),
+                    .filter_map(|((&id, &a), &[r, g, b])| {
+                        if a <= 0.0 {
+                            return None;
+                        }
+                        let id = id as usize;
+                        let local = if replay_full {
+                            let (x, y) = (id % resolution, id / resolution);
+                            if x < ox || x >= ox + side || y < oy || y >= oy + side {
+                                return None;
+                            }
+                            (y - oy) * side + x - ox
+                        } else {
+                            sample.unwrap_or(id)
+                        };
+                        Some((local, [r, g, b, a]))
+                    }),
             );
         }
     }

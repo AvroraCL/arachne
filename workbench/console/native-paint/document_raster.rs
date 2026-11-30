@@ -12,18 +12,19 @@ use crate::document_dimensions::{
     default_frame, exact_window, sample_resolution, texture_sample, EDITING_SIDE,
 };
 use crate::document_png::document_raster_plane;
-use crate::document_stack::{paint_native, Action, Layer};
+use crate::document_stack::{paint_native, Action, Layer, Pick};
 use crate::drawing_scratch::{DrawingScratch, Pixel};
 use crate::feather_mask::{
     mask_shift, translated_source_grid, translation_only, AuthoredGradient, AuthoredMask,
     AuthoredMaskSource, AuthoredMaskWarp, DrawingMask, DEFAULT_MASK_SPACE,
 };
-use crate::filters::{apply_spatial_filter, gaussian_box, plan_spatial_filter, SpatialOptions};
+use crate::filters::{alpha_bounds_over, apply_spatial_filter, gaussian_box, plan_spatial_filter, SpatialOptions};
 use crate::framed_document::{pack_frame, pack_mask_frame, pack_mask_grid};
 use crate::image_gradient::{gradient_bounds, gradient_pixels, Clip, Gradient};
 use crate::layer_styles::{apply_styles, StyleBlend};
 use crate::mask::DOCUMENT_TILE_PIXELS;
 use crate::mask_replay::{MaskHistory, MaskPixels};
+use crate::preview_wire::{encode_brush_tile, BrushWindow, ABOVE, BELOW, FEATHER, MASK};
 use crate::sampling::{
     arachne_plan_image_placement_v1, arachne_sample_affine_v3, draw_warped_layer, WarpedLayer,
 };
@@ -65,6 +66,7 @@ fn padded_window(
     layers: &[Layer<'_>],
 ) -> Option<[usize; 3]> {
     let mut padding = 0;
+    let mut moved = Vec::new();
     for (index, entry) in authored.iter().enumerate() {
         if has_mask_warps(entry)
             || !entry["gradientTransform"].is_null()
@@ -101,7 +103,12 @@ fn padded_window(
                 return None;
             }
         }
-        padding += pixels::window_padding(pixel_strokes(entry))?;
+        let (reach, destination) = pixels::window_padding(entry, pixel_strokes(entry))?;
+        if let Some(bounds) = destination.filter(|_| reach != 0) {
+            moved.push((reach, bounds));
+        } else {
+            padding += reach;
+        }
         if let Some(styles) = layers.get(index).and_then(|layer| layer.styles.as_ref()) {
             padding += styles.window_padding()?;
         }
@@ -112,6 +119,18 @@ fn padded_window(
             padding += 3 * (gaussian_box(feather).0 + 1);
         }
     }
+    let all = padding + moved.iter().map(|(reach, _)| reach).sum::<usize>();
+    padding = if side + 2 * all <= 2048 {
+        all
+    } else {
+        let [left, top, right, bottom] = [
+            left.saturating_sub(padding), top.saturating_sub(padding),
+            left + side + padding, top + side + padding,
+        ].map(|value| value as f64);
+        padding + moved.iter().filter_map(|(reach, [x0, y0, x1, y1])| {
+            (*x0 <= right && *x1 >= left && *y0 <= bottom && *y1 >= top).then_some(*reach)
+        }).sum::<usize>()
+    };
     let padded = side + 2 * padding;
     (padded <= 2048).then(|| {
         let origin = |offset: usize| offset.saturating_sub(padding).min(EDITING_SIDE - padded);
@@ -318,7 +337,8 @@ impl Document<'_> {
         {
             (point, [1, 1], Some(window))
         } else {
-            let window = if matches!(output, OutputFrame::Texture(_)) && resolution != EDITING_SIDE
+            let window = if resolution != EDITING_SIDE && matches!(output,
+                OutputFrame::Texture(_) | OutputFrame::Preview { resolution: Some(_), .. })
             {
                 None
             } else {
@@ -358,11 +378,15 @@ pub(crate) fn render_mask_preview(
 ) -> Result<Vec<[u8; 4]>> {
     let authored = embedded::layers(document)?;
     let document = Document::deserialize(document)?;
-    let Plan {
-        grid,
-        frame,
-        window,
-    } = document.plan(output, authored, &[])?;
+    let plan = document.plan(output, authored, &[])?;
+    render_mask(&document, authored, assets, plan, inspect)
+}
+
+fn render_mask(
+    document: &Document<'_>, authored: &[Value], assets: &IndexMap<String, PathBuf>,
+    plan: Plan, inspect: &str,
+) -> Result<Vec<[u8; 4]>> {
+    let Plan { grid, frame, window } = plan;
     let Some(layer) = authored.iter().find(|layer| layer["id"] == inspect) else {
         return Ok(vec![[0; 4]; frame.target[0] * frame.target[1]]);
     };
@@ -377,6 +401,176 @@ pub(crate) fn render_mask_preview(
     canvas.with_mask(layer, |mask| Ok(pack_mask_frame(mask, grid[0], &frame)))
 }
 
+pub(crate) fn render_document_window(
+    input: &DocumentInput, [left, top, size]: [usize; 3], inspect: Option<&str>,
+    mut output: impl std::io::Write,
+) -> Result<bool> {
+    if size == 0 || size > 2048 || left > EDITING_SIDE - size || top > EDITING_SIDE - size {
+        return Err("局部预览范围无效".into());
+    }
+    let mut renderer = embedded::Renderer::new(&input.embedded_documents, &input.assets);
+    let raw = renderer.prepare_document(&input.image_document_id)?;
+    let authored = embedded::layers(raw)?;
+    let document = Document::deserialize(raw)?;
+    let layers = if inspect.is_some() { Vec::new() } else { prepare_layers(authored)? };
+    let plan = document.plan(OutputFrame::GridRegion([left, top, size, size]), authored, &layers)?;
+    if plan.window.is_none() {
+        return Ok(false);
+    }
+    if let Some(id) = inspect {
+        let pixels = render_mask(&document, authored, &input.assets, plan, id)?;
+        output.write_all(b"W")?;
+        output.write_all(pixels.as_flattened())?;
+    } else {
+        render_stack(&mut renderer, &document, authored, &layers, plan,
+            |pixels, side, frame, working| {
+                output.write_all(b"W")?;
+                crate::framed_document::write_rgba_frame(pixels, side, frame, working, &mut output)?;
+                Ok(())
+            })?;
+    }
+    Ok(true)
+}
+
+pub(crate) fn render_brush_preview(
+    input: &DocumentInput, layer_id: &str, [x, y, side]: [usize; 3],
+) -> Result<Vec<u8>> {
+    if side != 512 || x > EDITING_SIDE - side || y > EDITING_SIDE - side {
+        return Err("笔刷局部底图范围无效".into());
+    }
+    let mut renderer = embedded::Renderer::new(&input.embedded_documents, &input.assets);
+    let raw = renderer.prepare_document(&input.image_document_id)?;
+    let authored = embedded::layers(raw)?;
+    let document = Document::deserialize(raw)?;
+    let layers = prepare_layers(authored)?;
+    let Some(index) = authored.iter().position(|layer| layer["id"] == layer_id) else {
+        return Ok(Vec::new());
+    };
+    let layer = &layers[index];
+    let active = &authored[index];
+    if matches!(active["kind"].as_str(), Some("group" | "adjustment"))
+        || layer.mode != NORMAL || layer.blend_if.is_some() || layer.styles.is_some()
+        || !active["edgeDecontaminate"].is_null()
+        || authored.iter().any(|layer| !layer["parentId"].is_null() || layer["clipped"] == true)
+        || layers[index + 1..].iter().zip(&authored[index + 1..]).any(|(layer, raw)| {
+            layer.mode != NORMAL || layer.blend_if.is_some() || raw["kind"] == "adjustment"
+        })
+    {
+        return Ok(Vec::new());
+    }
+    let Some(window @ [left, top, size]) = padded_window([x, y, side], authored, &layers)
+        .filter(|window| window[2] <= 1024) else {
+        return Ok(Vec::new());
+    };
+    let feather = if layer.mask_enabled { active["maskFeather"].as_f64().unwrap_or(0.0) } else { 0.0 };
+    let flags = u8::from(index != 0) * BELOW
+        | u8::from(index + 1 < authored.len()) * ABOVE
+        | u8::from(layer.mask_enabled) * MASK
+        | u8::from(feather != 0.0) * FEATHER;
+    let brush = BrushWindow { size, x: x - left, y: y - top, side, feather, flags };
+    let canvas = Canvas {
+        grid: [size, EDITING_SIDE, left, EDITING_SIDE - top - size],
+        window: Some(window),
+        space: document.color_space,
+        transfer: WorkingTransfer::new(document.color_space),
+        assets: renderer.assets,
+        embedded: renderer.prepare(authored, document.color_space)?,
+    };
+    let mut unmasked = active.clone();
+    unmasked["opacity"] = Value::from(1);
+    unmasked["maskEnabled"] = Value::Bool(false);
+    let unmasked = [unmasked];
+    let active_layer = prepare_layers(&unmasked)?;
+    let encode = |mask: Option<&DrawingMask>| {
+        encode_brush_tile(&brush, mask, |plane, pixels| {
+            let (authored, layers) = match plane {
+                BELOW => (&authored[..index], &layers[..index]),
+                ABOVE => (&authored[index + 1..], &layers[index + 1..]),
+                _ => (unmasked.as_slice(), active_layer.as_slice()),
+            };
+            canvas.composite(authored, layers, pixels)
+        })
+    };
+    if layer.mask_enabled {
+        let mut raw_mask = active.clone();
+        raw_mask["maskDensity"] = Value::from(1);
+        raw_mask["maskFeather"] = Value::from(0);
+        canvas.with_mask(&raw_mask, encode)
+    } else {
+        encode(None)
+    }
+}
+
+fn prepare_layers(authored: &[Value]) -> Result<Vec<Layer<'_>>> {
+    authored.iter().map(|entry| {
+        let mut layer = Layer::deserialize(entry)?;
+        let blend = entry["blend"].as_str().unwrap_or("normal");
+        layer.mode = drawing_blend_mode(blend)?;
+        layer.passthrough = blend == "passThrough";
+        layer.styles = layer.styles.and_then(|styles| styles.enabled(&entry["styles"]));
+        Ok(layer)
+    }).collect()
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum LayoutProbe {
+    Hit { point: [f64; 2] },
+    Bounds { #[serde(rename = "layerIds")] layer_ids: Vec<String> },
+}
+
+pub(crate) fn render_layout_probe(input: &DocumentInput, size: usize, probe: LayoutProbe) -> Result<Value> {
+    if ![256, 512, 1024].contains(&size) {
+        return Err("画布取样分辨率无效".into());
+    }
+    let mut renderer = embedded::Renderer::new(&input.embedded_documents, &input.assets);
+    let raw = renderer.prepare_document(&input.image_document_id)?;
+    let authored = embedded::layers(raw)?;
+    let document = Document::deserialize(raw)?;
+    let mut source = Canvas {
+        grid: [size, size, 0, 0], window: None,
+        space: document.color_space, transfer: WorkingTransfer::new(document.color_space),
+        assets: renderer.assets, embedded: renderer.prepare(authored, document.color_space)?,
+    };
+    let mut scratch = DrawingScratch::anonymous(size * size)?;
+    let pixels = scratch.pixels();
+    match probe {
+        LayoutProbe::Hit { point } => {
+            if !point.into_iter().all(|n| (0.0..=1.0).contains(&n)) {
+                return Err("画布取样位置无效".into());
+            }
+            let [x, y] = point.map(|n| ((n * size as f64) as usize).min(size - 1));
+            let local = !authored.iter().any(|layer| spatial_adjustment(&layer["adjustment"]).is_some());
+            let pick = Pick { id: (size - 1 - y) * size + x, local };
+            let layers = prepare_layers(authored)?;
+            let hit = source.composite_pick(authored, &layers, pixels, Some(pick))?;
+            Ok(serde_json::json!({ "hit": hit }))
+        }
+        LayoutProbe::Bounds { layer_ids } => {
+            let mut bounds = serde_json::Map::new();
+            let mut detail = None;
+            for id in layer_ids {
+                let layer = authored.iter().find(|layer| layer["id"] == id).ok_or("图层不存在")?;
+                let mut prepared = prepare_layers(std::slice::from_ref(layer))?.remove(0);
+                prepared.opacity = 1.0;
+                prepared.mode = NORMAL;
+                prepared.mask_enabled = false;
+                let mut result = source.layout_bounds(layer, &prepared, pixels)?;
+                if result.is_none() && size != 1024 {
+                    if detail.is_none() {
+                        detail = Some(DrawingScratch::anonymous(1024 * 1024)?);
+                    }
+                    source.grid = [1024, 1024, 0, 0];
+                    result = source.layout_bounds(layer, &prepared, detail.as_mut().unwrap().pixels())?;
+                    source.grid = [size, size, 0, 0];
+                }
+                bounds.insert(id, serde_json::json!(result));
+            }
+            Ok(serde_json::json!({ "bounds": bounds }))
+        }
+    }
+}
+
 fn render<'a, T>(
     renderer: &mut embedded::Renderer<'a>,
     document: &'a Value,
@@ -385,25 +579,18 @@ fn render<'a, T>(
 ) -> Result<T> {
     let authored = embedded::layers(document)?;
     let document = Document::deserialize(document)?;
-    let layers = authored
-        .iter()
-        .map(|entry| {
-            let mut layer = Layer::deserialize(entry)?;
-            let blend = entry["blend"].as_str().unwrap_or("normal");
-            layer.mode = drawing_blend_mode(blend)?;
-            layer.passthrough = blend == "passThrough";
-            layer.styles = layer
-                .styles
-                .and_then(|styles| styles.enabled(&entry["styles"]));
-            Ok(layer)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let Plan {
-        grid,
-        frame,
-        window,
-    } = document.plan(output, authored, &layers)?;
-    let [side, resolution, ..] = grid;
+    let layers = prepare_layers(authored)?;
+    let plan = document.plan(output, authored, &layers)?;
+    render_stack(renderer, &document, authored, &layers, plan, finish)
+}
+
+fn render_stack<'a, T>(
+    renderer: &mut embedded::Renderer<'a>, document: &Document<'_>, authored: &'a [Value],
+    layers: &[Layer<'_>], plan: Plan,
+    finish: impl FnOnce(&[[f32; 4]], usize, &PreviewFrame, &str) -> Result<T>,
+) -> Result<T> {
+    let Plan { grid, frame, window } = plan;
+    let side = grid[0];
     let transfer = WorkingTransfer::new(document.color_space);
     let canvas = Canvas {
         grid,
@@ -415,18 +602,7 @@ fn render<'a, T>(
     };
     let mut scratch = DrawingScratch::anonymous(side * side)?;
     let pixels = scratch.pixels();
-    paint_native(
-        &layers,
-        pixels,
-        side,
-        resolution,
-        transfer,
-        &|index, action, target, _, _| {
-            canvas.draw(&authored[index], &layers[index], action, target)?;
-            Ok(0.0)
-        },
-        &|index, paint| canvas.with_mask(&authored[index], paint),
-    )?;
+    canvas.composite(authored, layers, pixels)?;
     finish(pixels, side, &frame, document.color_space)
 }
 
@@ -552,18 +728,37 @@ struct LayerPaint<'a> {
     mask: Option<&'a DrawingMask>,
     store: bool,
     gates: Option<ToneGates>,
+    local: bool,
+    picked: f32,
 }
 
 impl LayerPaint<'_> {
+    fn local_pixel(&self) -> Option<usize> {
+        self.local.then_some(self.options.sample as usize)
+    }
+
+    fn bounds(&self, bounds: [usize; 4], side: usize) -> [usize; 4] {
+        let Some(id) = self.local_pixel() else { return bounds; };
+        let [first, last, left, right] = bounds;
+        let (row, col) = (id / side, id % side);
+        if (first..last).contains(&row) && (left..right).contains(&col) {
+            [row, row + 1, col, col + 1]
+        } else {
+            [0; 4]
+        }
+    }
+
     fn draw(&mut self, pixels: impl Iterator<Item = (usize, Pixel)> + Clone) {
-        draw_source(
-            self.target,
-            pixels,
-            &self.options,
-            self.mask,
-            self.store,
-            self.gates.as_mut(),
-        );
+        let coverage = if self.local {
+            let sample = self.options.sample as usize;
+            draw_source(self.target, pixels.filter(move |(id, _)| *id == sample),
+                &self.options, self.mask, self.store, self.gates.as_mut())
+        } else {
+            draw_source(self.target, pixels, &self.options, self.mask, self.store, self.gates.as_mut())
+        };
+        if coverage >= 0.0 {
+            self.picked = coverage;
+        }
     }
 }
 
@@ -584,6 +779,34 @@ fn color_bytes(hex: &str) -> Result<[u8; 3]> {
 }
 
 impl Canvas<'_> {
+    fn layout_bounds(&self, layer: &Value, prepared: &Layer<'_>, pixels: &mut [Pixel]) -> Result<Option<[f64; 4]>> {
+        let size = self.grid[0];
+        pixels.fill([0.0; 4]);
+        self.draw(layer, prepared, Action::Draw, pixels, -1, false)?;
+        let rows = pixels.chunks_exact(size).rev().map(|row| &row.as_flattened()[3..]);
+        let [top, bottom, left, right] = alpha_bounds_over(rows, size, size, 4, 1.0_f32 / 255.0);
+        Ok((bottom != 0).then(|| [left, top, right, bottom].map(|edge| edge as f64 / size as f64)))
+    }
+
+    fn composite(&self, authored: &[Value], layers: &[Layer<'_>], pixels: &mut [Pixel]) -> Result<()> {
+        self.composite_pick(authored, layers, pixels, None)?;
+        Ok(())
+    }
+
+    fn composite_pick<'a>(&self, authored: &[Value], layers: &[Layer<'a>], pixels: &mut [Pixel],
+        pick: Option<Pick>) -> Result<Option<&'a str>>
+    {
+        let [side, resolution, ..] = self.grid;
+        paint_native(
+            layers, pixels, side, resolution, self.transfer,
+            &|index, action, target, sample, local| {
+                self.draw(&authored[index], &layers[index], action, target, sample, local)
+            },
+            &|index, paint| self.with_mask(&authored[index], paint),
+            pick,
+        )
+    }
+
     fn color(&self, hex: &str) -> Result<[f32; 3]> {
         Ok(self
             .transfer
@@ -726,7 +949,9 @@ impl Canvas<'_> {
         action: Action,
         target: &mut [Pixel],
         mask: Option<&DrawingMask>,
-    ) -> Result<()> {
+        sample: isize,
+        local: bool,
+    ) -> Result<f32> {
         let base = matches!(action, Action::ClipStack);
         let opacity = if base { 1.0 } else { layer.opacity as f32 };
         let mode = if base { NORMAL } else { layer.mode };
@@ -751,18 +976,20 @@ impl Canvas<'_> {
                     mask,
                     store: true,
                     gates: None,
+                    local: false,
+                    picked: 0.0,
                 },
             )?;
             let options = StyleBlend {
                 opacity,
                 mode,
                 clipped,
-                local: false,
-                sample: -1,
+                local,
+                sample,
                 tone: tone.map_or(std::ptr::null(), |tone| tone),
             };
             // Tone borrows the current layer until the style blend returns.
-            unsafe {
+            return Ok(unsafe {
                 apply_styles(
                     target,
                     source,
@@ -772,19 +999,16 @@ impl Canvas<'_> {
                     &self.transfer,
                     &options,
                 )
-            };
-            return Ok(());
+            });
         }
-        self.draw_content(
-            raw,
-            &mut LayerPaint {
-                target,
-                options: TileBlend::drawing(opacity, mode, clipped, edge.as_ref()),
-                mask,
-                store: false,
-                gates: tone.map(|tone| ToneGates::new(tone, self.transfer)),
-            },
-        )
+        let mut options = TileBlend::drawing(opacity, mode, clipped, edge.as_ref());
+        options.sample = sample;
+        let mut paint = LayerPaint {
+            target, options, mask, store: false, local, picked: 0.0,
+            gates: tone.map(|tone| ToneGates::new(tone, self.transfer)),
+        };
+        self.draw_content(raw, &mut paint)?;
+        Ok(paint.picked)
     }
 
     fn draw(
@@ -793,21 +1017,24 @@ impl Canvas<'_> {
         layer: &Layer<'_>,
         action: Action,
         target: &mut [Pixel],
-    ) -> Result<()> {
+        sample: isize,
+        local: bool,
+    ) -> Result<f32> {
         if raw["kind"] == "adjustment" {
-            return self.adjust(raw, layer, action, target);
+            self.adjust(raw, layer, action, target)?;
+            return Ok(0.0);
         }
         self.with_layer_mask(raw, layer, |mask| {
-            self.draw_masked(raw, layer, action, target, mask)
+            self.draw_masked(raw, layer, action, target, mask, sample, local)
         })
     }
 
-    fn with_layer_mask(
+    fn with_layer_mask<T>(
         &self,
         raw: &Value,
         layer: &Layer<'_>,
-        paint: impl FnOnce(Option<&DrawingMask>) -> Result<()>,
-    ) -> Result<()> {
+        paint: impl FnOnce(Option<&DrawingMask>) -> Result<T>,
+    ) -> Result<T> {
         if layer.mask_enabled {
             self.with_mask(raw, paint)
         } else {
@@ -884,7 +1111,7 @@ impl Canvas<'_> {
                         }
                     }
                 } else {
-                    pixels::draw(self, paint, strokes, checkpoint)?;
+                    pixels::draw(self, paint, raw, strokes, checkpoint)?;
                 }
             }
             Some("image") => {
@@ -930,7 +1157,7 @@ impl Canvas<'_> {
                         |pixels| paint.draw(pixels.iter().copied()),
                     )?;
                 } else {
-                    for band in bands(bounds) {
+                    for band in bands(paint.bounds(bounds, side)) {
                         paint.draw(shape.pixels(band));
                     }
                 }
@@ -962,7 +1189,7 @@ impl Canvas<'_> {
                 } else {
                     None
                 };
-                for band in bands(bounds) {
+                for band in bands(paint.bounds(bounds, side)) {
                     paint.draw(gradient_pixels(
                         self.grid, band, &gradient, stops, transform, clip,
                     ));
@@ -993,7 +1220,16 @@ impl Canvas<'_> {
         }
         let [side, raster, left, bottom] = self.grid;
         let top = raster - bottom - side;
+        let sample = paint.local_pixel();
         if size == [raster; 2] && placement == [0.5, 0.5, 1.0, 0.0, 1.0, 1.0] {
+            if let Some(id) = sample {
+                let offset = (top + side - 1 - id / side) * raster + left + id % side;
+                let ink = pixels[offset];
+                if ink[3] > 0.0 {
+                    paint.draw(std::iter::once((id, ink)));
+                }
+                return Ok(());
+            }
             for [first, last, _, _] in bands([0, side, 0, side]) {
                 paint.draw((first..last).flat_map(|row| {
                     let start = (top + side - 1 - row) * raster + left;
@@ -1009,6 +1245,9 @@ impl Canvas<'_> {
         }
         let mut affine = [0.0; 6];
         let mut rows = [0; 2];
+        let (side, left, top) = sample.map_or((side, left, top), |id| {
+            (1, left + id % side, top + side - 1 - id / side)
+        });
         arachne_plan_image_placement_v1(
             &size,
             &[side; 2],
@@ -1050,7 +1289,7 @@ impl Canvas<'_> {
             let samples = ids
                 .iter()
                 .zip(&values)
-                .map(|(&id, &pixel)| (id as usize, pixel));
+                .map(|(&id, &pixel)| (sample.unwrap_or(id as usize), pixel));
             paint.draw(samples);
         }
         Ok(())

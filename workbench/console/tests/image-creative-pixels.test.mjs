@@ -40,7 +40,7 @@ def native_photo(params):
 
 test('local exact preview uses the 4K pixels for paint, low flow, tip grain, erasure and a soft mask',()=>{
   const result=JSON.parse(execFileSync(pythonExecutable(),['-B','-c',`
-import tempfile, json, time, sys
+import tempfile, json, subprocess, time, sys
 from pathlib import Path
 import numpy as np
 from PIL import Image,ImageDraw
@@ -89,6 +89,14 @@ with tempfile.TemporaryDirectory() as tmp:
     mask_full=composite_document(document,assets,4096,'ink')
     assert np.array_equal(exact_stroke_window(document,assets,box,'ink'),mask_full[y:y+size,x:x+size])
     del mask_full
+    if Path(sys.argv[1]).is_file():
+        config=dict(imageDocumentId='work',paint=dict(imageDocuments={'work':document}),assets=assets,
+                    liveResolution=1024,imageWindow=box)
+        def render(request):
+            return subprocess.check_output([sys.argv[1],'image-preview'],input=json.dumps(request).encode())
+        assert render(config)==b'W'+target.tobytes()
+        mask_tile=exact_stroke_window(document,assets,box,'ink')
+        assert render(dict(config,imageInspectMask='ink'))==b'W'+mask_tile.tobytes()
     start=time.perf_counter()
     low=composite_document(document,assets,1024)
     low_ms=(time.perf_counter()-start)*1000
@@ -96,7 +104,7 @@ with tempfile.TemporaryDirectory() as tmp:
     different=int(np.count_nonzero(np.any(target!=enlarged[y:y+size,x:x+size],axis=-1)))
     assert different>700,different
     print(json.dumps(dict(changed_pixels=different,exact_ms=round(tile_ms,1),low_ms=round(low_ms,1),full_ms=round(full_ms,1))))
-`],{cwd:new URL('..',import.meta.url),encoding:'utf8',env:{...process.env,OPENBLAS_NUM_THREADS:'1'}}));
+`,photoTool],{cwd:new URL('..',import.meta.url),encoding:'utf8',env:{...process.env,OPENBLAS_NUM_THREADS:'1'}}));
   assert.ok(result.changed_pixels>700);
   console.log(result);
 });
@@ -255,7 +263,8 @@ test('Rust brush contact blends against both neighbours and promotes feathered m
   const edits=[op('pixels',{color:'#bd4d33',erase:false}),op('mask',{value:.05}),
     op('pixels',{color:'#000000',erase:true,radius:.0015})];
   const oracle=JSON.parse(execFileSync(pythonExecutable(),['-B','-c',`
-import base64,json,sys
+import base64,gzip,json,subprocess,sys
+from pathlib import Path
 from image_documents import brush_tile,exact_stroke_window
 state, edits = json.load(sys.stdin)
 def layer(id,ink,alpha):
@@ -266,12 +275,20 @@ ink.update(**state['layer'],maskBase=1)
 doc=dict(colorSpace='srgb',layers=[layer('back','#163276',.6),ink,layer('front','#dfb072',.39)])
 pack=lambda data:base64.b64encode(data).decode()
 tile=brush_tile(doc,{},dict(window=[1792,1792,512],layerId='ink'))
+if Path(sys.argv[1]).is_file():
+    request=dict(imageDocumentId='art',paint=dict(imageDocuments={'art':doc}),assets={},liveResolution=256,
+                 imageBrushTile=dict(window=[1792,1792,512],layerId='ink'))
+    native=subprocess.check_output([sys.argv[1],'image-preview'],input=json.dumps(request).encode())
+    assert gzip.decompress(native)==gzip.decompress(tile)
+    doc['layers'][-1]['blend']='multiply'
+    assert not subprocess.check_output([sys.argv[1],'image-preview'],input=json.dumps(request).encode())
+    doc['layers'][-1]['blend']='normal'
 for edit in edits:
     key='maskStrokes' if edit['target']=='mask' else 'strokes'
     ink.setdefault(key,[]).append(edit['stroke'])
 pixels=exact_stroke_window(doc,{},[1920,1920,256],None)
 print(json.dumps([pack(tile),pack(pixels.tobytes())]))
-`],{cwd:new URL('..',import.meta.url),input:JSON.stringify([state,edits]),encoding:'utf8'}));
+`,photoTool],{cwd:new URL('..',import.meta.url),input:JSON.stringify([state,edits]),encoding:'utf8'}));
   const buffer=gunzipSync(Buffer.from(oracle[0],'base64')),reference=Buffer.from(oracle[1],'base64');
   assert.equal(buffer.readUInt32LE(0),15);
   const floats=new Float32Array(buffer.buffer,buffer.byteOffset+4,(buffer.length-4)/4);
@@ -3111,6 +3128,8 @@ assert np.array_equal(before,final)
 
 test('a wide native tile includes a distant translated fill and its active adjustment',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
+import json,subprocess,sys
+from pathlib import Path
 import numpy as np
 from image_documents import exact_stroke_window,composite_document
 def layer(id,strokes,**extra):
@@ -3133,9 +3152,128 @@ dest=exact_stroke_window(doc,{},[x,y,s],None)
 assert dest is not None and np.array_equal(dest,full[y:y+s,x:x+s])
 marked,plain = (dest[int(.63*4096)-y,int(u*4096)-x] for u in (.16,.12))
 assert marked[3]==plain[3]>0 and np.any(marked[:3]!=plain[:3])
-`],{cwd:new URL('..',import.meta.url)});
+if Path(sys.argv[1]).is_file():
+    for box in ([2100,1700,1024],[400,1000,2048]):
+        x,y,s=box
+        request=dict(imageDocumentId='art',paint={'imageDocuments':{'art':doc}},assets={},
+                     liveResolution=1024,imageWindow=box,imageWindowOnly=True)
+        native=subprocess.check_output([sys.argv[1],'image-preview'],input=json.dumps(request).encode())
+        assert native==b'W'+full[y:y+s,x:x+s].tobytes(),box
+`,photoTool],{cwd:new URL('..',import.meta.url)});
 });
 
+test('Rust drawing drafts and thumbnails match reduced frames and unsupported window fallback',
+     {skip:!existsSync(photoTool)},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`
+import json,subprocess,sys
+from paint_worker import live_pixels
+
+ink=dict(id='view',kind='pixel',visible=True,opacity=.74,blend='normal',maskEnabled=True,
+         maskBase=.3,maskFeather=4.2,
+         maskStrokes=[dict(uv=True,rect=[.49,.46,.51,.53],opacity=.83,value=1)],
+         strokes=[dict(uv=True,rect=[.24,.26,.75,.67],opacity=.85,color='#749dce',erase=False)])
+for bounds in ([1950,1600,200,700],[1511.5,1348.75,238.5,1130.5]):
+    doc=dict(colorSpace='display-p3',width=190,height=903,frame=bounds,layers=[ink])
+    config=dict(imageDocumentId='art',paint={'imageDocuments':{'art':doc}},assets={})
+    blur=dict(id='filter',kind='adjustment',visible=True,opacity=.8,blend='normal',maskEnabled=False,
+              adjustment=dict(type='gaussianBlur',radius=19))
+    for expected in (
+        dict(config,liveResolution=64,imageThumbnail=True,imageViewSize=[13,64]),
+        dict(config,liveResolution=512,imageViewSize=[108,512]),
+        dict(config,liveResolution=512,imageViewSize=[108,512],imageInspectMask='view'),
+        *(dict(config,paint={'imageDocuments':{'art':{**doc,'layers':[ink,blur]}}},
+               liveResolution=256,imageViewSize=[54,256],imageWindow=[1770,1600,256],imageWindowOnly=only)
+          for only in (False,True)),
+    ):
+        native=subprocess.check_output([sys.argv[1],'image-preview'],input=json.dumps(expected).encode())
+        assert native==bytes(live_pixels(expected)),expected.keys()
+
+import gzip,struct
+jobs=[[dict(config,liveResolution=256,imageWindow=[x,y,size],imageWindowOnly=True)
+       for x,y,size in pair] for pair in (((1730,1790,256),(1900,1920,256)),
+                                         ((1375,1421,512),(1510,1630,512)))]
+request=dict(config=dict(command='image-move-tiles',input={'imageMoveTiles':jobs}),id=37)
+reply=subprocess.check_output([sys.argv[1],'image-preview-worker'],input=json.dumps(request).encode()+bytes([10]))
+identifier,length=struct.unpack('<QI',reply[:12])
+assert identifier==37 and length==len(reply)-12
+assert gzip.decompress(reply[12:])==gzip.decompress(live_pixels({'imageMoveTiles':jobs}))
+`,photoTool],{cwd:new URL('..',import.meta.url)});
+});
+
+
+test('Rust layout probes match 4K project picks, alpha thresholds and subpixel layer bounds',
+     {skip:!existsSync(photoTool)},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`
+import json,struct,subprocess,sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import numpy as np
+from image_documents import layout_probe,png_bytes
+
+def layer(key,kind,**props):
+    return dict(id=key,kind=kind,**(dict(visible=True,opacity=1,blend='normal',maskEnabled=False)|props))
+def pixel(key,rect,color,**props):
+    fill=dict(rect=rect,uv=True,color=color,opacity=1,erase=False)
+    return layer(key,'pixel',strokes=[fill],**props)
+with TemporaryDirectory() as folder:
+    image=Path(folder)/'旋转 标志.png'
+    art=np.zeros((17,31,4),np.uint8)
+    art[2:-3,2:-4]=[95,217,55,211]
+    art[7:12,8:12]=0
+    image.write_bytes(png_bytes(art,'srgb'))
+    assets={'logo':str(image)}
+    base=pixel('ground',[.05,.1,.95,.91],'#292929')
+    group=layer('group','group',blend='passThrough',opacity=.28,maskEnabled=True,maskBase=0,
+                maskFeather=10,maskStrokes=[dict(uv=True,rect=[.10,.1,.7,.72],opacity=.87,value=1)])
+    rgb=pixel('base',[.14,.16,.65,.72],'#28578b',parentId='group')
+    clipped=pixel('clip',[.08,.12,.75,.61],'#df10ce',parentId='group',clipped=True,opacity=.02)
+    tone=pixel('tone',[.15,.15,.87,.66],'#d98a42',blendIf=dict(source=[0,0,255,255],backdrop=[110,130,255,255]))
+    fine=pixel('fine',[.499,.33,.501,.71],'#face67')
+    faded=pixel('too-faint',[.04,.04,.08,.08],'#ffffff')
+    faded['strokes'][0]['opacity']=1/255
+    drawn=layer('drawn','pixel',strokes=[dict(uv=True,radius=.013,hardness=.8,opacity=.75,
+              color='#bddf99',erase=False,flow=.17,spacing=.14,stamps=[[.68,.32,.7],[.73,.38,.9]],
+              clip=[.63,.28,.8,.45],polygon=[[.63,.29],[.69,.28],[.8,.45],[.67,.44]])])
+    shape=layer('outline','shape',x=.38,y=.44,scale=.31,rotation=22,stretch=[.7,1],
+                shape=dict(kind='ellipse',width=1043,height=660,stroke=None,strokeWidth=0,cornerRadius=0,fill='#d53533'),
+                styles=dict(outline=dict(enabled=True,color='#678abc',width=20,position='outside')))
+    placed=layer('placed','image',asset='logo',x=.73,y=.62,scale=.26,rotation=28,stretch=[.93,1])
+    blur=layer('blur','adjustment',opacity=.81,adjustment=dict(type='gaussianBlur',radius=19))
+    stacks=[([base,group,rgb,clipped,tone,drawn,fine,placed,shape,faded],256),
+            ([base,group,rgb,clipped,tone,drawn,fine,placed,shape,faded],1024),
+            ([base,group,rgb,clipped,blur,tone,drawn,fine,placed,shape,faded],256)]
+    rng=np.random.default_rng(41)
+    points=[[.5,.62],[.74,.64],[.7,.61],[.76,.58],[.68,.34],[.18,.3],[.22,.69],[.07,.07],[1,1]]
+    points+=rng.uniform(.1,.9,(13,2)).tolist()
+    worker=subprocess.Popen([sys.argv[1],'image-preview-worker'],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+    request=0
+    def native(doc,size,probe):
+        global request
+        request+=1
+        config=dict(imageDocumentId='art',paint=dict(imageDocuments={'art':doc}),assets=assets,
+                    liveResolution=size,imageLayoutProbe=probe)
+        payload=dict(id=request,config=dict(command='image-preview',input=config))
+        worker.stdin.write(json.dumps(payload).encode()+bytes([10]))
+        worker.stdin.flush()
+        identifier,length=struct.unpack('<QI',worker.stdout.read(12))
+        reply=worker.stdout.read(length&0x3fffffff)
+        assert identifier==request and length>>30==0,reply.decode()
+        return json.loads(reply)
+    for layers,size in stacks:
+        doc=dict(width=4096,height=4096,colorSpace='srgb',layers=layers)
+        for point in points:
+            probe=dict(point=point)
+            assert native(doc,size,probe)==layout_probe(doc,assets,size,probe),(size,point)
+        if size==256:
+            probe=dict(layerIds=['fine','too-faint','placed','drawn','outline'])
+            actual=native(doc,size,probe)
+            assert actual==layout_probe(doc,assets,size,probe)
+            assert actual['bounds']['too-faint'] is None
+            assert actual['bounds']['fine'][0]<.5<actual['bounds']['fine'][2]
+    worker.stdin.close()
+    assert worker.wait()==0
+`,photoTool],{cwd:new URL('..',import.meta.url)});
+});
 
 test('backdrop opacity planes keep blend order and sample native pixels after cropping',()=>{
   const shape=(id,x,blend,parentId)=>({id,kind:'shape',x,y:.5,rotation:0,scale:id==='base'?1:.1,stretch:[1,1],
