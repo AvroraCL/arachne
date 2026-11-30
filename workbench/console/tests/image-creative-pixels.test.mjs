@@ -2963,15 +2963,16 @@ print('native')
 });
 
 test('native bucket matches working-space colors and respects soft selection boundaries',t=>{
-  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 import numpy as np
 from image_color_spaces import PROFILE_FILES
 from image_documents import ImageSurface
-from image_raster_tools import flood_layer, flood_matches, flood_samples
-from paint_kernel import bucket_coverage_kernel, sparse_flood_kernel, srgb_quantization
+from image_raster_tools import flood_layer
+from paint_kernel import bucket_fill_kernel,srgb_quantization
+from tests.selection_reference import flood_matches,flood_samples
 
-if sparse_flood_kernel() is None or bucket_coverage_kernel() is None:
+fill=bucket_fill_kernel()
+if fill is None:
     print('unbuilt')
     raise SystemExit(0)
 rng=np.random.default_rng(53077)
@@ -2991,12 +2992,13 @@ seeds=[affected[window][50],affected[window][275],affected[window][-190],
        np.setdiff1d(np.arange(7,75)[:,None]*size+np.arange(4,73),affected)[0]]
 for space in ('linear',*PROFILE_FILES):
     for seed,tolerance in zip(seeds,(0,1,13,27)):
-        args=(affected,alpha,premult,size,bounds,int(seed),tolerance,space)
-        with patch('image_raster_tools.sparse_flood_kernel',return_value=None):
-            expected=flood_matches(*args)
-        with patch('image_raster_tools.rgba_bytes',side_effect=AssertionError('used Python color matching')):
-            actual=flood_matches(*args)
-        np.testing.assert_array_equal(actual,expected)
+        row,column=divmod(int(seed),size)
+        matching=flood_matches(affected,alpha,premult,size,bounds,int(seed),tolerance,space)
+        expected=flood_samples(matching,None,False,size,7,4,row-7,column-4,.43,False)
+        result=fill(affected.astype(np.int64),np.repeat(alpha,2)[::2],premult,size,bounds,
+                    row,column,tolerance,space,None,False,.43,False)
+        for actual,wanted in zip(result,expected):
+            assert actual.tobytes()==wanted.tobytes()
 
 surface=ImageSurface(size,{})
 surface._selection_bounds=lambda *_:bounds
@@ -3008,9 +3010,8 @@ paint={'color':(alpha,premult)}
 for contiguous in (False,True):
     stroke=dict(opacity=.37,coverage='soft',flood=dict(point=[(10+.5)/size,1-(20+.5)/size],
         tolerance=255,contiguous=contiguous))
-    with (patch('image_raster_tools.sparse_flood_kernel',return_value=None),
-          patch('image_raster_tools.bucket_coverage_kernel',return_value=None)):
-        old=flood_layer(surface,affected,paint,stroke,None,'display-p3')
+    matching=flood_matches(affected,alpha,premult,size,bounds,20*size+10,255,'display-p3')
+    old=flood_samples(matching,coverage,True,size,7,4,13,6,.37,contiguous)
     result=flood_layer(surface,affected,paint,stroke,None,'display-p3')
     for actual,expected in zip(result,old):
         assert actual.tobytes()==expected.tobytes()
@@ -3025,10 +3026,8 @@ for mask,weighted in ((None,False),(hard,False),(soft,True)):
     for contiguous in (False,True):
         for y,x in ((0,0),(8,16)):
             args=(mask,weighted,81,13,22,y,x,.479,contiguous)
-            with patch('image_raster_tools.bucket_coverage_kernel',return_value=None):
-                expected=flood_samples(matching.copy(),*args)
-            with patch('image_raster_tools.np.flatnonzero',side_effect=AssertionError('used Python pixel list')):
-                ids,weights=flood_samples(matching.copy(),*args)
+            expected=flood_samples(matching.copy(),*args)
+            ids,weights=fill((),None,None,81,(13,22,22,39),13+y,22+x,0,'srgb',mask,weighted,.479,contiguous)
             for actual,reference in zip((ids,weights),expected):
                 assert actual.tobytes()==reference.tobytes()
             if mask is hard and contiguous:

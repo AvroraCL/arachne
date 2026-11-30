@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 fn visit_row(
-    matches: &impl Fn(usize, usize) -> bool,
+    matches: &impl Fn(usize, usize, u8) -> bool,
     reached: &mut [u8],
     width: usize,
     row: usize,
@@ -20,7 +20,7 @@ fn visit_row(
     let mut column = span.start;
     let mut count = 0;
     while column < span.end {
-        if reached[column] != 0 || !matches(row, column) {
+        if reached[column] == value || !matches(row, column, reached[column]) {
             column += 1;
             continue;
         }
@@ -28,11 +28,11 @@ fn visit_row(
         // A visited run was marked from end to end, so an unvisited
         // matching pixel cannot be part of a previously reached run.
         let mut left = column;
-        while left > 0 && matches(row, left - 1) {
+        while left > 0 && matches(row, left - 1, reached[left - 1]) {
             left -= 1;
         }
         let mut right = column + 1;
-        while right < width && matches(row, right) {
+        while right < width && matches(row, right, reached[right]) {
             right += 1;
         }
         reached[left..right].fill(value);
@@ -44,18 +44,23 @@ fn visit_row(
 }
 
 fn connected_area(
-    matches: impl Fn(usize, usize) -> bool,
+    matches: impl Fn(usize, usize, u8) -> bool,
     [width, height]: [usize; 2],
     [row, column]: [usize; 2],
     value: u8,
     reached: &mut [u8],
-) -> usize {
+) -> (usize, [usize; 4]) {
     let mut pending = Vec::new();
     let mut count = visit_row(&matches, reached, width, row, column..column + 1, value, &mut pending);
+    let [mut left, mut top, mut right, mut bottom] = [width, height, 0, 0];
 
     // Only overlapping columns connect adjacent rows. Diagonal contact does
     // not extend a contiguous selection.
     while let Some((row, span)) = pending.pop() {
+        left = left.min(span.start);
+        right = right.max(span.end);
+        top = top.min(row);
+        bottom = bottom.max(row + 1);
         if row > 0 {
             count += visit_row(&matches, reached, width, row - 1, span.clone(), value, &mut pending);
         }
@@ -63,7 +68,7 @@ fn connected_area(
             count += visit_row(&matches, reached, width, row + 1, span, value, &mut pending);
         }
     }
-    count
+    (count, [left, top, right, bottom])
 }
 
 /// # Safety
@@ -83,7 +88,7 @@ pub unsafe extern "C" fn arachne_connected_area_v1(
     let (matching, reached) = unsafe {
         (from_raw_parts(matching, count), from_raw_parts_mut(reached, count))
     };
-    connected_area(|y, x| matching[y * width + x] != 0, [width, height], [row, column], 1, reached);
+    connected_area(|y, x, _| matching[y * width + x] != 0, [width, height], [row, column], 1, reached);
 }
 
 /// Sample the composited document in its encoded RGB space. Wand includes
@@ -127,7 +132,7 @@ pub(crate) fn sample_colors<'rows>(
     };
     let wand_matches = |pixel: [u8; 4]| rgb_distance(pixel).max(pixel[3].abs_diff(seed[3])) <= tolerance;
     if mode == 1 {
-        let matches = |row, col| {
+        let matches = |row, col, _| {
             (top..bottom).contains(&row) && (left..right).contains(&col) && wand_matches(rgba_row(row)[col])
         };
         // Evaluate connectivity against the source pixels. Small islands
@@ -159,10 +164,14 @@ pub(crate) fn sample_colors<'rows>(
 }
 
 fn sparse_flood_matches(
-    ids: &[i32], alpha: &[f32], premult: &[[f32; 3]], width: usize,
-    [top, bottom, left, right]: [usize; 4], seed: i32, tolerance: u8,
+    ids: &[i32], alpha: &[f32], premult: &[[f32; 3]], bucket: &Bucket,
     encode: impl Fn([f32; 3]) -> [u8; 3], matches: &mut [u8],
 ) {
+    let [top, bottom, left, right] = bucket.bounds;
+    let [row, column] = bucket.seed;
+    let width = bucket.atlas_width;
+    let seed = (row * width + column) as i32;
+    let tolerance = bucket.tolerance;
     let straight = |opacity: f32, premult: [f32; 3]| {
         if opacity > 0.0 { encode(premult.map(|c| c / opacity)) } else { [0; 3] }
     };
@@ -187,108 +196,143 @@ fn sparse_flood_matches(
     }
 }
 
-/// Compare the seed with the encoded colors of a sparse pixel layer.
-///
-/// # Safety
-/// Sorted unique IDs, alpha and RGB contain count matching entries.
-/// Bounds are [top, bottom, left, right] within the layer. The output
-/// covers their rectangle and is disjoint from the sources. If non-null,
-/// the two sRGB buffers hold quantization codes and their next boundaries.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_sparse_flood_matches_v1(
-    ids: *const i32, alpha: *const f32, premult: *const [f32; 3], count: usize,
-    width: usize, bounds: &[usize; 4], seed: i32, tolerance: u8,
-    kind: u8, params: &[f32; 3], gray: bool, codes: *const [u8; BUCKETS + 1],
-    boundaries: *const [f32; 256], output: *mut u8,
-) {
-    let [top, bottom, left, right] = *bounds;
-    let (ids, alpha, premult, output) = unsafe {
-        (from_raw_parts(ids, count), from_raw_parts(alpha, count), from_raw_parts(premult, count),
-         from_raw_parts_mut(output, (bottom - top) * (right - left)))
-    };
-    if let (Some(codes), Some(boundaries)) = unsafe { (codes.as_ref(), boundaries.as_ref()) } {
-        sparse_flood_matches(ids, alpha, premult, width, *bounds, seed, tolerance,
-            |rgb| rgb.map(|value| srgb_byte(value, codes, boundaries)), output);
-    } else {
-        let transfer = select_transfer::<true>(kind);
-        sparse_flood_matches(ids, alpha, premult, width, *bounds, seed, tolerance,
-            |rgb| transfer(rgb, *params, gray).map(unit_byte), output);
+#[repr(C)]
+pub struct Bucket {
+    bounds: [usize; 4],
+    atlas_width: usize,
+    seed: [usize; 2],
+    transfer: [f32; 3],
+    opacity: f32,
+    tolerance: u8,
+    kind: u8,
+    gray: bool,
+    weighted: bool,
+    contiguous: bool,
+}
+
+fn bucket_count(bitmap: Option<&[u8]>, selection: Option<&[u8]>, area: usize) -> usize {
+    match (bitmap, selection) {
+        (Some(bitmap), Some(mask)) => bitmap.iter().zip(mask).filter(|(&v, &s)| v != 0 && s != 0).count(),
+        (Some(bitmap), None) | (None, Some(bitmap)) => bitmap.iter().filter(|&&v| v != 0).count(),
+        (None, None) => area,
     }
 }
 
-/// Resolve the intersection of color matches and the selection mask.
-/// A reached buffer requests a contiguous fill and retains its result
-/// for the write pass. A null buffer counts every matching texel.
+type BucketOutput = unsafe extern "C" fn(usize, &mut *mut MaybeUninit<i32>, &mut *mut MaybeUninit<f32>) -> bool;
+
+/// Resolve and emit scan-ordered fill samples on one native call.
 ///
 /// # Safety
-/// The input buffers have width * height bytes. Selection may be null.
-/// When provided, reached is disjoint and initialized to zero. The seed
-/// is relative to the tile and inside its bounds.
+/// Sorted unique layer IDs, alpha and RGB contain count matching entries and
+/// may be null for an empty layer. Bounds are [top, bottom, left, right] and
+/// seed is [row, column] inside the bounds. Atlas IDs fit in i32. The optional
+/// selection has one byte per tile pixel. The transfer kind is 0 through 5.
+/// The callback lends disjoint writable ID and weight slices of the requested
+/// length for the rest of the call. When provided, sRGB quantization tables
+/// hold the codes and the next boundary for each bucket.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_bucket_region_v1(
-    matching: *const u8, selection: *const u8, width: usize, height: usize,
-    row: usize, column: usize, reached: *mut u8,
-) -> usize {
-    let size = width * height;
-    let (matching, selection) = unsafe {
-        (from_raw_parts(matching, size), (!selection.is_null()).then(|| from_raw_parts(selection, size)))
-    };
-    if reached.is_null() {
-        return match selection {
-            Some(mask) => matching.iter().zip(mask).filter(|(&v, &s)| v != 0 && s != 0).count(),
-            None => matching.iter().filter(|&&v| v != 0).count(),
+pub unsafe extern "C" fn arachne_fill_sparse_bucket_v1(
+    bucket: &Bucket, ids: *const i32, alpha: *const f32, premult: *const [f32; 3],
+    count: usize, selection: *const u8, codes: Option<&[u8; BUCKETS + 1]>,
+    boundaries: Option<&[f32; 256]>, output: BucketOutput,
+) {
+    let [top, bottom, left, right] = bucket.bounds;
+    let [row, column] = bucket.seed;
+    let [width, height] = [right - left, bottom - top];
+    let area = width * height;
+    let selection = (!selection.is_null()).then(|| unsafe { from_raw_parts(selection, area) });
+    let point = (row - top) * width + column - left;
+    let selected = |index| selection.is_none_or(|mask| mask[index] != 0);
+    if bucket.contiguous && !selected(point) {
+        return;
+    }
+
+    let mut bitmap = (count != 0).then(|| {
+        let (ids, alpha, premult) = unsafe {
+            (from_raw_parts(ids, count), from_raw_parts(alpha, count), from_raw_parts(premult, count))
         };
-    }
-    let reached = unsafe { from_raw_parts_mut(reached, size) };
-    let matches = |y, x| {
-        let index = y * width + x;
-        matching[index] != 0 && selection.is_none_or(|mask| mask[index] != 0)
+        let mut pixels = vec![0; area];
+        if let (Some(codes), Some(boundaries)) = (codes, boundaries) {
+            sparse_flood_matches(ids, alpha, premult, bucket,
+                |rgb| rgb.map(|value| srgb_byte(value, codes, boundaries)), &mut pixels);
+        } else {
+            let transfer = select_transfer::<true>(bucket.kind);
+            sparse_flood_matches(ids, alpha, premult, bucket,
+                |rgb| transfer(rgb, bucket.transfer, bucket.gray).map(unit_byte), &mut pixels);
+        }
+        pixels
+    });
+    let mut accepted = 1;
+    let full = [0, 0, width, height];
+    let (filled, [x0, y0, x1, y1]) = if !bucket.contiguous {
+        (bucket_count(bitmap.as_deref(), selection, area), full)
+    } else if bitmap.as_ref().is_none_or(|marks| !marks.contains(&0))
+           && selection.is_none_or(|mask| !mask.contains(&0)) {
+        (area, full)
+    } else {
+        let bitmap = bitmap.get_or_insert_with(|| vec![1; area]);
+        // Use bit 0 for color matching and bit 1 for visits in the same buffer.
+        accepted = 3;
+        let seed = [row - top, column - left];
+        match selection {
+            Some(mask) => connected_area(|r, c, value| value != 0 && mask[r * width + c] != 0,
+                [width, height], seed, accepted, bitmap),
+            None => connected_area(|_, _, value| value != 0, [width, height], seed, accepted, bitmap),
+        }
     };
-    if !matches(row, column) {
-        return 0;
+    if filled == 0 {
+        return;
     }
-    let full = match selection {
-        Some(mask) => matching.iter().zip(mask).all(|(&v, &s)| v != 0 && s != 0),
-        None => matching.iter().all(|&v| v != 0),
-    };
-    if full {
-        reached.fill(1);
-        return size;
-    }
-    connected_area(matches, [width, height], [row, column], 1, reached)
-}
 
-/// Emit scan-ordered atlas IDs and brush weights for the resolved fill.
-///
-/// # Safety
-/// Tile contains [width, height, atlas_width, top, left], and its IDs
-/// fit in i32. Region and the optional selection have width * height
-/// bytes. Both disjoint outputs have count slots, as determined by
-/// arachne_bucket_region_v1 with the same input and selection.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_write_bucket_region_v1(
-    region: *const u8, selection: *const u8, tile: &[usize; 5], opacity: f32, weighted: bool,
-    ids: *mut MaybeUninit<i32>, weights: *mut MaybeUninit<f32>, count: usize,
-) {
-    let [width, height, atlas_width, top, left] = *tile;
-    let size = width * height;
-    let (region, selection, ids, weights) = unsafe {
-        (from_raw_parts(region, size), (!selection.is_null()).then(|| from_raw_parts(selection, size)),
-         from_raw_parts_mut(ids, count), from_raw_parts_mut(weights, count))
+    let mut out_ids = std::ptr::null_mut();
+    let mut weights = std::ptr::null_mut();
+    if !unsafe { output(filled, &mut out_ids, &mut weights) } {
+        return;
+    }
+    let (out_ids, weights) = unsafe {
+        (from_raw_parts_mut(out_ids, filled), from_raw_parts_mut(weights, filled))
     };
+    let weighted = bucket.weighted && selection.is_some();
+    if filled == area && !weighted {
+        for (row, ids) in out_ids.chunks_exact_mut(width).enumerate() {
+            let first = (row + top) * bucket.atlas_width + left;
+            for (col, id) in ids.iter_mut().enumerate() {
+                id.write((first + col) as i32);
+            }
+        }
+        weights.fill(MaybeUninit::new(bucket.opacity));
+        return;
+    }
     let coverage: [f32; 256] = std::array::from_fn(|value| {
-        if weighted { (f64::from(opacity) * (value as f64 / 255.0)) as f32 } else { opacity }
+        if weighted { (f64::from(bucket.opacity) * (value as f64 / 255.0)) as f32 }
+        else { bucket.opacity }
     });
     let mut next = 0;
-    for (row, span) in region.chunks_exact(width).enumerate() {
-        let first = (row + top) * atlas_width + left;
-        for (col, &marked) in span.iter().enumerate() {
-            let amount = selection.map_or(255, |mask| mask[row * width + col]);
-            if marked != 0 && amount != 0 {
-                ids[next].write((first + col) as i32);
-                weights[next].write(coverage[amount as usize]);
-                next += 1;
+    let mut emit = |id, amount: u8| {
+        out_ids[next].write(id as i32);
+        weights[next].write(coverage[amount as usize]);
+        next += 1;
+    };
+    for row in y0..y1 {
+        let first = (row + top) * bucket.atlas_width + left + x0;
+        let span = row * width + x0..row * width + x1;
+        match (&bitmap, selection) {
+            (Some(marks), Some(mask)) => {
+                for (col, (&mark, &amount)) in marks[span.clone()].iter().zip(&mask[span]).enumerate() {
+                    if mark == accepted && amount != 0 { emit(first + col, amount); }
+                }
             }
+            (Some(marks), None) => {
+                for (col, &mark) in marks[span].iter().enumerate() {
+                    if mark == accepted { emit(first + col, 255); }
+                }
+            }
+            (None, Some(mask)) => {
+                for (col, &amount) in mask[span].iter().enumerate() {
+                    if amount != 0 { emit(first + col, amount); }
+                }
+            }
+            (None, None) => unreachable!("the unmasked full tile is handled above"),
         }
     }
 }

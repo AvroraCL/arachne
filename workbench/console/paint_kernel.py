@@ -432,82 +432,68 @@ def connected_area_kernel():
 
 
 @lru_cache(maxsize=1)
-def sparse_flood_kernel():
-    from ctypes import POINTER, c_bool, c_float, c_int32, c_size_t, c_uint8, c_void_p
+def bucket_fill_kernel():
+    from ctypes import (CFUNCTYPE, POINTER, Structure, byref, c_bool, c_float,
+                        c_size_t, c_uint8, c_void_p)
     import numpy as np
     from image_color_spaces import GRAY_SPACES, transfer_parameters
 
-    solve = getattr(native_paint_library(),'arachne_sparse_flood_matches_v1',None)
+    solve = getattr(native_paint_library(),'arachne_fill_sparse_bucket_v1',None)
     if solve is None:
         return None
-    ids = np.ctypeslib.ndpointer(dtype=np.int32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
-    alpha = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
-    rgb = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
-    result = np.ctypeslib.ndpointer(dtype=np.bool_,ndim=2,flags=('C_CONTIGUOUS','WRITEABLE'))
-    bounds_type,params_type = c_size_t*4,c_float*3
-    solve.argtypes = [ids,alpha,rgb,c_size_t,c_size_t,POINTER(bounds_type),c_int32,c_uint8,
-                      c_uint8,POINTER(params_type),c_bool,c_void_p,c_void_p,result]
+    bounds_type, seed_type, params_type = c_size_t*4, c_size_t*2, c_float*3
+
+    class Bucket(Structure):
+        _fields_ = [('bounds',bounds_type),('width',c_size_t),('seed',seed_type),
+                    ('transfer',params_type),('opacity',c_float),('tolerance',c_uint8),
+                    ('kind',c_uint8),('gray',c_bool),('weighted',c_bool),('contiguous',c_bool)]
+
+    allocate = CFUNCTYPE(c_bool,c_size_t,POINTER(c_void_p),POINTER(c_void_p))
+    solve.argtypes = [POINTER(Bucket),c_void_p,c_void_p,c_void_p,c_size_t,
+                      c_void_p,c_void_p,c_void_p,allocate]
     solve.restype = None
 
-    def match(affected,alpha,premult,width,bounds,seed,tolerance,space):
-        count = len(affected)
-        if (affected.dtype!=np.int32 or alpha.dtype!=np.float32 or premult.dtype!=np.float32 or
-                alpha.shape!=(count,) or premult.shape!=(count,3) or
-                not all(item.flags.carray for item in (affected,alpha,premult))):
-            return None
+    def fill(affected,alpha,premult,width,bounds,row,column,tolerance,space,selection,weighted,opacity,contiguous):
         top,bottom,left,right = bounds
-        if not (0<=top<bottom and 0<=left<right<=width and 0<=tolerance<=255):
-            raise ValueError('油漆桶填充范围或容差无效')
-        kind,*params = transfer_parameters(space,True)
-        gray = space in GRAY_SPACES
-        codes,boundaries = srgb_quantization() if kind==1 else (None,None)
-        output = np.empty((bottom-top,right-left),dtype=np.bool_)
-        solve(affected,alpha,premult,count,width,bounds_type(*bounds),seed,tolerance,
-              kind,params_type(*params),gray,None if codes is None else codes.ctypes.data,
-              None if boundaries is None else boundaries.ctypes.data,output)
-        return output
-
-    return match
-
-
-@lru_cache(maxsize=1)
-def bucket_coverage_kernel():
-    from ctypes import POINTER, c_bool, c_float, c_size_t, c_void_p
-    import numpy as np
-
-    library = native_paint_library()
-    resolve = getattr(library,'arachne_bucket_region_v1',None)
-    write = getattr(library,'arachne_write_bucket_region_v1',None)
-    if resolve is None or write is None:
-        return None
-    tile_type = c_size_t*5
-    resolve.argtypes = [c_void_p,c_void_p,c_size_t,c_size_t,c_size_t,c_size_t,c_void_p]
-    resolve.restype = c_size_t
-    write.argtypes = [c_void_p,c_void_p,POINTER(tile_type),c_float,c_bool,c_void_p,c_void_p,c_size_t]
-    write.restype = None
-
-    def fill(matching,selection,weighted,width,top,left,row,column,opacity,contiguous):
-        height,tile_width = matching.shape
-        if matching.dtype!=np.bool_ or not matching.flags.carray:
-            return None
+        if not (0<=top<=row<bottom and 0<=left<=column<right<=width and
+                bottom*width<=np.iinfo(np.int32).max and 0<=tolerance<=255):
+            raise ValueError('油漆桶范围、起点或容差无效')
         if selection is not None:
-            if selection.shape!=matching.shape or selection.dtype!=(np.uint8 if weighted else np.bool_):
-                return None
+            if selection.shape!=(bottom-top,right-left) or selection.dtype!=(np.uint8 if weighted else np.bool_):
+                raise ValueError('油漆桶选区覆盖格式无效')
             selection = np.require(selection,requirements=('C','A'))
-        if not (0<=row<height and 0<=column<tile_width and 0<=left<=width-tile_width and
-                top>=0 and (top+height)*width<=np.iinfo(np.int32).max):
-            raise ValueError('油漆桶选区或起点超出像素层')
-        mask = selection.ctypes.data if selection is not None else None
-        reached = np.zeros_like(matching) if contiguous else None
-        count = resolve(matching.ctypes.data,mask,tile_width,height,row,column,
-                        reached.ctypes.data if reached is not None else None)
-        ids = np.empty(count,dtype=np.int32)
-        weights = np.empty(count,dtype=np.float32)
-        if count:
-            region = reached if reached is not None else matching
-            write(region.ctypes.data,mask,tile_type(tile_width,height,width,top,left),opacity,weighted,
-                  ids.ctypes.data,weights.ctypes.data,count)
-        return ids,weights
+        if alpha is None:
+            count, source = 0,(None,None,None)
+        else:
+            count = len(affected)
+            if affected.shape!=(count,) or alpha.shape!=(count,) or premult.shape!=(count,3):
+                raise ValueError('油漆桶来源像素格式无效')
+            affected = np.require(affected,np.int32,('C','A'))
+            alpha = np.require(alpha,np.float32,('C','A'))
+            premult = np.require(premult,np.float32,('C','A'))
+            source = affected.ctypes.data,alpha.ctypes.data,premult.ctypes.data
+        kind,*params = transfer_parameters(space,True)
+        codes,boundaries = srgb_quantization() if kind==1 else (None,None)
+        bucket = Bucket(bounds_type(*bounds),width,seed_type(row,column),params_type(*params),opacity,tolerance,
+                        kind,space in GRAY_SPACES,weighted,contiguous)
+        result = failure = None
+
+        @allocate
+        def buffers(length,ids,weights):
+            nonlocal result,failure
+            try:
+                result = np.empty(length,dtype=np.int32),np.empty(length,dtype=np.float32)
+                ids[0],weights[0] = result[0].ctypes.data,result[1].ctypes.data
+                return True
+            except BaseException as error:
+                failure = error
+                return False
+
+        solve(byref(bucket),*source,count,selection.ctypes.data if selection is not None else None,
+              codes.ctypes.data if codes is not None else None,boundaries.ctypes.data if boundaries is not None else None,buffers)
+        if failure is not None:
+            raise failure
+        return result if result is not None else (np.empty(0,dtype=np.int32),np.empty(0,dtype=np.float32))
 
     return fill
 
@@ -5254,7 +5240,7 @@ def require_native_paint():
     kernels = (
         glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_transform_kernel, stroke_block_kernel,
         inverse_grid_kernel, brush_png_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, raster_selection_kernel,
-        sparse_flood_kernel, bucket_coverage_kernel,
+        bucket_fill_kernel,
         selection_morphology_kernel, guided_selection_kernel,
         gaussian_box_kernel, gaussian_blur_kernel, spatial_filter_kernel, composite_tile_kernel,
         blend_rgb_kernel, adjustment_kernels, curve_lut_kernel,

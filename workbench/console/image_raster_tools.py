@@ -1,15 +1,7 @@
 """Raster operations that sample the active pixel layer at the time of the edit."""
 import numpy as np
-from image_color_spaces import encode
-from paint_kernel import (bucket_coverage_kernel, clone_sampling_kernel, clone_staging_kernel, clone_writeback_kernel, connected_area_kernel,
-                          heal_tone_kernel, repair_staging_kernel, sparse_flood_kernel, spot_repair_kernel)
-
-
-def rgba_bytes(alpha, premult, encode):
-    rgb = np.divide(premult, alpha[:, None], out=np.zeros_like(premult), where=alpha[:, None]>0)
-    if encode:
-        rgb = encode(rgb)
-    return np.rint(np.clip(np.column_stack((rgb, alpha)), 0, 1)*255).astype(np.int16)
+from paint_kernel import (bucket_fill_kernel, clone_sampling_kernel, clone_staging_kernel, clone_writeback_kernel, connected_area_kernel,
+                          heal_tone_kernel, repair_staging_kernel, spot_repair_kernel)
 
 
 def connected_area(matching, row, column):
@@ -45,60 +37,17 @@ def connected_area(matching, row, column):
     return reached
 
 
-def flood_matches(affected,alpha,premult,width,bounds,seed,tolerance,space):
-    row0,row1,col0,col1 = bounds
-    if alpha is not None and (native := sparse_flood_kernel()) is not None:
-        matching = native(affected,alpha,premult,width,bounds,seed,tolerance,space)
-        if matching is not None:
-            return matching
-    transfer = None if space=='linear' else lambda rgb: encode(rgb,space)
-    sample = np.zeros(4, dtype=np.int16)
-    index = np.searchsorted(affected, seed)
-    if alpha is not None and index < len(affected) and affected[index] == seed:
-        sample = rgba_bytes(alpha[index:index+1], premult[index:index+1], transfer)[0]
-    matching = np.full((row1-row0,col1-col0),np.max(np.abs(sample))<=tolerance,dtype=bool)
-    if alpha is not None:
-        first,last = np.searchsorted(affected,[row0*width,row1*width])
-        for start in range(first,last,131072):
-            stop = min(start+131072,last)
-            rows,columns = np.divmod(affected[start:stop],width)
-            valid = (columns>=col0)&(columns<col1)
-            colors = rgba_bytes(alpha[start:stop][valid],premult[start:stop][valid],transfer)
-            matching[rows[valid]-row0,columns[valid]-col0] = (np.abs(colors-sample)<=tolerance).all(axis=1)
-    return matching
-
-
-def flood_samples(matching,selection,weighted,width,top,left,row,column,opacity,contiguous):
-    if (native := bucket_coverage_kernel()) is not None:
-        result = native(matching,selection,weighted,width,top,left,row,column,opacity,contiguous)
-        if result is not None:
-            return result
-    if selection is not None:
-        matching &= selection > 0
-    if contiguous:
-        matching = connected_area(matching,row,column)
-    rows,columns = np.divmod(np.flatnonzero(matching),matching.shape[1])
-    ids = ((rows+top)*width+columns+left).astype(np.int32)
-    weights = np.full(len(ids),opacity,dtype=np.float32)
-    if weighted:
-        weights *= selection[rows,columns]/255
-    return ids,weights
-
-
 def flood_layer(surface, affected, paint, stroke, color, space):
     flood = stroke['flood']
     height, width = surface.uv_shape
     u, v = flood['point']
     column = min(width-1, int(u*width))
     row = height-1-min(height-1, int(v*height))
-    seed = row*width+column
     rect = stroke.get('clip', (0, 0, 1, 1))
     row0, row1, col0, col1 = surface._selection_bounds(rect, stroke)
     if not (row0<=row<row1 and col0<=column<col1):
         return affected, paint
-    tolerance = flood['tolerance']
     alpha, premult = paint.get('color', (None, None))
-    matching = flood_matches(affected,alpha,premult,width,(row0,row1,col0,col1),seed,tolerance,space)
     selection,weighted = None,False
     if stroke.get('feather'):
         selection,weighted = surface._feathered_selection(rect,stroke),True
@@ -106,8 +55,11 @@ def flood_layer(surface, affected, paint, stroke, color, space):
         selection,weighted = surface._selection_bytes(rect,stroke),True
     elif 'polygon' in stroke or 'regions' in stroke:
         selection = surface._selection_tile(rect,stroke)
-    ids,weights = flood_samples(matching,selection,weighted,width,row0,col0,row-row0,column-col0,
-                                stroke['opacity'],flood['contiguous'])
+    fill = bucket_fill_kernel()
+    if fill is None:
+        raise RuntimeError('油漆桶需要新版 Rust 内核，请重新构建工作台')
+    ids,weights = fill(affected,alpha,premult,width,(row0,row1,col0,col1),row,column,
+                       flood['tolerance'],space,selection,weighted,stroke['opacity'],flood['contiguous'])
     return surface._paint_strokes([(stroke, ids, weights)], {'color':True}, color, affected, paint)
 
 

@@ -5,7 +5,48 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 from image_filters import alpha_bounds
+from image_color_spaces import encode
+from image_raster_tools import connected_area
 from paint_kernel import path_selection_kernel, selection_mask_kernels
+
+
+def rgba_bytes(alpha, premult, encode):
+    rgb = np.divide(premult, alpha[:, None], out=np.zeros_like(premult), where=alpha[:, None]>0)
+    if encode:
+        rgb = encode(rgb)
+    return np.rint(np.clip(np.column_stack((rgb, alpha)), 0, 1)*255).astype(np.int16)
+
+
+def flood_matches(affected,alpha,premult,width,bounds,seed,tolerance,space):
+    row0,row1,col0,col1 = bounds
+    transfer = None if space=='linear' else lambda rgb: encode(rgb,space)
+    sample = np.zeros(4, dtype=np.int16)
+    index = np.searchsorted(affected, seed)
+    if alpha is not None and index < len(affected) and affected[index] == seed:
+        sample = rgba_bytes(alpha[index:index+1], premult[index:index+1], transfer)[0]
+    matching = np.full((row1-row0,col1-col0),np.max(np.abs(sample))<=tolerance,dtype=bool)
+    if alpha is not None:
+        first,last = np.searchsorted(affected,[row0*width,row1*width])
+        for start in range(first,last,131072):
+            stop = min(start+131072,last)
+            rows,columns = np.divmod(affected[start:stop],width)
+            valid = (columns>=col0)&(columns<col1)
+            colors = rgba_bytes(alpha[start:stop][valid],premult[start:stop][valid],transfer)
+            matching[rows[valid]-row0,columns[valid]-col0] = (np.abs(colors-sample)<=tolerance).all(axis=1)
+    return matching
+
+
+def flood_samples(matching,selection,weighted,width,top,left,row,column,opacity,contiguous):
+    if selection is not None:
+        matching &= selection > 0
+    if contiguous:
+        matching = connected_area(matching,row,column)
+    rows,columns = np.divmod(np.flatnonzero(matching),matching.shape[1])
+    ids = ((rows+top)*width+columns+left).astype(np.int32)
+    weights = np.full(len(ids),opacity,dtype=np.float32)
+    if weighted:
+        weights *= selection[rows,columns]/255
+    return ids,weights
 
 
 def selection_outline(pixels):

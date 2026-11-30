@@ -743,17 +743,34 @@ try{
   await editor.getByRole('checkbox',{name:'只填充连续区域'}).uncheck();
   await editor.getByLabel('图像前景色',{exact:true}).fill('#249ed8');
   await page.mouse.click(...await point([.42,.5]));
-  const globalFill=await until(async()=>{
+  let globalFill=await until(async()=>{
     const current=await api(projectRoute);
     return current.revision>contiguousFill.revision&&bucketStrokes(current).at(-1).flood?.contiguous===false&&current;
   },'填充不相邻的相似色块');
-  assert.deepEqual(rgba(await imagePng('bucket-global.png',globalFill.revision,fillDoc),bucketSamples)[1],
-    [[243,181,41,255],[36,158,216,255],[36,158,216,255],[128,96,64,255],[0,0,0,0]]);
+  const globalPixels=[[243,181,41,255],[36,158,216,255],[36,158,216,255],[128,96,64,255],[0,0,0,0]];
+  assert.deepEqual(rgba(await imagePng('bucket-global.png',globalFill.revision,fillDoc),bucketSamples)[1],globalPixels);
+  await canvas.focus();
+  await page.keyboard.press('Control+z');
+  const undoneFill=await until(async()=>{
+    const current=await api(projectRoute);
+    return current.revision>globalFill.revision&&bucketStrokes(current).at(-1).flood?.contiguous&&current;
+  },'撤销全局填充');
+  assert.deepEqual(rgba(await imagePng('bucket-undo.png',undoneFill.revision,fillDoc),bucketSamples)[1],
+    [[243,181,41,255],[36,38,64,255],[40,36,68,255],[128,96,64,255],[0,0,0,0]]);
+  await canvas.focus();
+  await page.keyboard.press('Control+Shift+z');
+  globalFill=await until(async()=>{
+    const current=await api(projectRoute);
+    return current.revision>undoneFill.revision&&bucketStrokes(current).at(-1).flood?.contiguous===false&&current;
+  },'重做全局填充');
   await page.reload();
   await canvas.waitFor();
   assert.equal(await bucket.getAttribute('aria-pressed'),'true');
   assert.equal(await editor.getByRole('checkbox',{name:'只填充连续区域'}).isChecked(),false);
-  console.log('PASS Paint Bucket, G tool group, tolerance, connected and disconnected pixels, transparency and reopen');
+  const reopenedFill=await api(projectRoute);
+  assert.equal(reopenedFill.revision,globalFill.revision);
+  assert.deepEqual(rgba(await imagePng('bucket-reopen.png',reopenedFill.revision,fillDoc),bucketSamples)[1],globalPixels);
+  console.log('PASS Paint Bucket, tolerance, connected and disconnected pixels, transparency, undo, redo and reopen');
 
   const cloneDoc='clone-document',cloneLayer='clone-pixels';
   const cloneSeed=await api(paintRoute+'/commands',{revision:globalFill.revision,operations:[
