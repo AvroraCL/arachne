@@ -423,12 +423,10 @@ def draw(layer,result,clipped,base,sample,local):
         raise OSError('source texture unavailable')
     result[31]=[.1,.2,.3,.4]
     return 0
-def unexpected_style(*_):
-    raise AssertionError('unstyled groups must not execute effects')
 def read_mask(layer):
     return drawing_mask_kernel()[1](np.full(len(target),.9,np.float32))
 def render_stack():
-    return render(target,layers,'linear',draw,unexpected_style,read_mask,None)
+    return render(target,layers,4096,4096,'linear',draw,read_mask,None)
 def temp_env(path):
     return patch.dict(os.environ,{key:str(path) for key in ('TMPDIR','TEMP','TMP')})
 with TemporaryDirectory() as directory:
@@ -2883,8 +2881,10 @@ test('native selection expansion and contraction preserve soft coverage at artwo
 from unittest.mock import patch
 import numpy as np
 from image_documents import grow_selection, composite_document
+from image_color_spaces import decode
 from paint_kernel import selection_morphology_kernel
 from tests import selection_reference as reference
+from tests.blend_reference import composite_tile as reference_blend
 from tests.style_reference import styled_tiles as reference_styles
 
 if selection_morphology_kernel() is None:
@@ -2920,7 +2920,12 @@ layers=[dict(id='ink',kind='pixel',opacity=.8,blend='normal',visible=True,maskEn
              styles=dict(outline=dict(enabled=True,color='#f4d58d',width=25.5,
                                       position='center',opacity=72)))]
 document=dict(colorSpace='srgb',layers=layers)
-with patch('image_documents.styled_tiles',side_effect=reference_styles):
+def reference_layer(result,buffer,surface,layer,space,clipped,group_base,pick):
+    color=lambda ink:decode(np.array(list(bytes.fromhex(ink[1:])),np.float32)/255,space)
+    assert not (clipped or group_base or pick)
+    for ids,pixels in reference_styles(buffer,surface,layer['styles'],color):
+        reference_blend(result,ids,pixels,layer['opacity'],layer['blend'])
+with patch('image_documents.composite_styled_layer',side_effect=reference_layer):
     expected=composite_document(document,{},512)
 np.testing.assert_array_equal(composite_document(document,{},512),expected)
 print('native')
@@ -3696,44 +3701,67 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
-test('native layer style preparation and composition preserve gradient, outline and shadow pixels',t=>{
+test('native layer styles match gradient, outline, shadow and clipped blend-if pixels',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import ImageSurface, styled_tiles
+from image_documents import ImageSurface
 from image_color_spaces import decode
-from paint_kernel import styled_image_tiles_kernel
+from paint_kernel import composite_layer_style_kernel
+from tests.blend_reference import composite_tile as reference_blend
 from tests.style_reference import styled_tiles as reference
 
-if styled_image_tiles_kernel() is None:
+compose=composite_layer_style_kernel()
+if compose is None:
     print('unbuilt')
     raise SystemExit(0)
-color=lambda ink:decode(np.array(list(bytes.fromhex(ink[1:])),dtype=np.float32)/255,'display-p3')
 rng=np.random.default_rng(5642)
-for size,window in ((768,None),(576,(1190,1444,576))):
+tone=dict(source=[17,70,183,249],backdrop=[7,52,188,255])
+for size,window,space in ((768,None,'display-p3'),(576,(1190,1444,576),'gray-g22')):
+    color=lambda ink:decode(np.array(list(bytes.fromhex(ink[1:])),dtype=np.float32)/255,space)
     surface=ImageSurface(size,{},window)
     source=np.zeros((size,size,4),dtype=np.float32)
     source[52:-63,21:-45]=rng.random((size-115,size-66,4),dtype=np.float32)
     source[190:250,190:264]=0
     source[:,:,:3]*=source[:,:,3:]
     buffer=source.reshape(-1,4)
+    backdrop=rng.random(buffer.shape,dtype=np.float32)
+    backdrop[::7,3]=0
+    backdrop[:,:3]*=backdrop[:,3:]
     overlay=dict(enabled=True,color='#7e5ca3')
     gradient=dict(enabled=True,start='#261736',end='#cea665',angle=-38.25)
     shadow=dict(enabled=True,color='#100714',opacity=79,x=-9,y=11,blur=11)
-    assert not list(styled_tiles(np.zeros_like(buffer),surface,dict(shadow=shadow),color))
-    def tiles(render,styles):
-        batches=list(render(buffer,surface,styles,color))
-        return tuple(np.concatenate(plane) for plane in zip(*batches))
+    empty=np.zeros_like(buffer)
+    assert compose(empty,buffer*0,size,surface.nominal_size,dict(shadow=shadow),space,1,'normal',False,None,-1,False) is None
+    assert not empty.any()
     for styles in (dict(gradient=gradient,overlay=overlay),dict(overlay=overlay),dict(shadow=shadow),
                    *(dict(gradient=gradient,shadow=shadow,
                           outline=dict(enabled=True,color='#efb397',width=18.5,position=position))
                      for position in ('inside','outside','center'))):
-        ids,pixels=tiles(reference,styles)
-        actual=tiles(styled_tiles,styles)
+        batches=list(reference(buffer,surface,styles,color))
+        ids,pixels=(np.concatenate(plane) for plane in zip(*batches))
         assert np.any((pixels[:,3]>0)&(pixels[:,3]<.05))
         if 'shadow' in styles:
             assert np.any(buffer[ids,3]==0)
-        np.testing.assert_array_equal(actual[0],ids)
-        np.testing.assert_array_equal(actual[1],pixels)
+        actual=np.zeros_like(buffer)
+        compose(actual,buffer,size,surface.nominal_size,styles,space,1,'normal',False,None,-1,False)
+        np.testing.assert_array_equal(np.flatnonzero(actual[:,3]>0),ids)
+        np.testing.assert_array_equal(actual[ids],pixels)
+        sample=int(ids[np.flatnonzero(backdrop[ids,3]>0)[117]])
+        transparent_sample=int(ids[np.flatnonzero(backdrop[ids,3]==0)[17]])
+        for mode,clipped,gate,local,wanted in (
+            ('overlay',True,tone,False,sample),
+            ('multiply',True,tone,True,sample),
+            ('screen',False,None,True,sample),
+            ('overlay',True,tone,True,transparent_sample),
+            ('normal',False,None,True,0),
+        ):
+            reference_target=backdrop.copy()
+            subset=(ids==wanted) if local else slice(None)
+            expected_hit=reference_blend(reference_target,ids[subset],pixels[subset],.64,mode,clipped,gate,space,wanted)
+            actual=backdrop.copy()
+            actual_hit=compose(actual,buffer,size,surface.nominal_size,styles,space,.64,mode,clipped,gate,wanted,local)
+            assert actual_hit==expected_hit,(actual_hit,expected_hit,mode,space)
+            np.testing.assert_array_equal(actual,reference_target)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel for layer style parity');

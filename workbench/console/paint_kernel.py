@@ -1162,28 +1162,27 @@ def document_stack_kernel():
     from json import dumps
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_render_document_stack_v2',None)
+    solve = getattr(native_paint_library(),'arachne_render_document_stack_v3',None)
     if solve is None:
         return None
     Tone,tone_options = _composite_tone_options()
     tone_pointer = POINTER(Tone)
     pixel_pointer = POINTER(c_float)
     draw_signature = CFUNCTYPE(c_bool,c_size_t,c_uint8,pixel_pointer,c_ssize_t,c_bool,POINTER(c_float))
-    style_signature = CFUNCTYPE(c_bool,c_size_t,pixel_pointer,pixel_pointer,c_ssize_t,c_bool)
     mask_signature = CFUNCTYPE(c_bool,c_size_t,POINTER(c_void_p))
 
     class Callbacks(Structure):
-        _fields_ = [('draw',draw_signature),('styled',style_signature),
-                    ('mask',mask_signature)]
+        _fields_ = [('draw',draw_signature),('mask',mask_signature)]
 
     target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [c_char_p,c_size_t,POINTER(tone_pointer),target,c_size_t,c_ssize_t,c_bool,
-                      POINTER(Callbacks),POINTER(c_ssize_t),c_void_p,c_size_t]
+    ColorSpace,style_space = _style_color_space()
+    solve.argtypes = [c_char_p,c_size_t,POINTER(tone_pointer),target,c_size_t,c_size_t,POINTER(ColorSpace),
+                      c_ssize_t,c_bool,POINTER(Callbacks),POINTER(c_ssize_t),c_void_p,c_size_t]
     solve.restype = c_size_t
     fields = ('id','parentId','kind','visible','opacity','clipped')
 
-    def execute(result,layers,space,draw,style,read_mask,pick):
-        if result.shape[1:]!=(4,):
+    def execute(result,layers,size,nominal_size,space,draw,read_mask,pick):
+        if size<=0 or result.shape!=(size*size,4):
             raise ValueError('绘制图层需要 RGBA 缓冲区')
         summary = []
         for layer in layers:
@@ -1191,7 +1190,8 @@ def document_stack_kernel():
             summary.append({**{key:layer[key] for key in fields if key in layer},
                             'mode':BLEND_MODE_CODES['normal' if mode=='passThrough' else mode],
                             'passthrough':mode=='passThrough', 'maskEnabled':layer.get('maskEnabled',False),
-                            'styled':any(effect['enabled'] for effect in layer.get('styles',{}).values())})
+                            'styles':(_enabled_layer_styles(layer.get('styles',{})) or None)
+                                      if layer['kind']=='group' else None})
         payload = dumps(summary,ensure_ascii=False,separators=(',',':')).encode()
         tones = (tone_pointer*len(layers))(*(pointer(tone_options(layer['blendIf'],space))
                                           if layer.get('blendIf') else None for layer in layers))
@@ -1220,10 +1220,6 @@ def document_stack_kernel():
         def render_layer(index,action,address,sample,local,coverage):
             coverage[0] = draw(layers[index],rgba(address),action==3,action==2,sample,local)
 
-        @checked(style_signature)
-        def render_styles(index,address,source,sample,local):
-            style(layers[index],rgba(address),rgba(source),sample,local)
-
         @checked(mask_signature)
         def borrow_mask(index,address):
             if not address:
@@ -1236,14 +1232,14 @@ def document_stack_kernel():
 
         hit = c_ssize_t(-1)
         error = create_string_buffer(512)
-        callbacks = Callbacks(render_layer,render_styles,borrow_mask)
+        callbacks = Callbacks(render_layer,borrow_mask)
         sample,local = pick if pick is not None else (-1,False)
-        size = solve(payload,len(payload),tones,result,len(result),sample,local,
-                     byref(callbacks),byref(hit),error,len(error))
-        if size:
+        length = solve(payload,len(payload),tones,result,size,nominal_size,byref(style_space(space)),
+                       sample,local,byref(callbacks),byref(hit),error,len(error))
+        if length:
             if failure is not None:
                 raise failure
-            raise RuntimeError('绘制图层合成失败：'+error.raw[:size].decode(errors='replace'))
+            raise RuntimeError('绘制图层合成失败：'+error.raw[:length].decode(errors='replace'))
         return layers[hit.value]['id'] if hit.value>=0 else None
 
     return execute
@@ -3950,59 +3946,60 @@ def opacity_planes_kernel():
     return packet
 
 
+def _enabled_layer_styles(styles):
+    return {name:effect for name,effect in styles.items() if effect['enabled']}
+
+
 @lru_cache(maxsize=1)
-def styled_image_tiles_kernel():
-    from ctypes import c_char_p, c_size_t, c_void_p
+def _style_color_space():
+    from ctypes import Structure, c_bool, c_float, c_uint8
+    from image_color_spaces import GRAY_SPACES, transfer_parameters
+
+    class Space(Structure):
+        _fields_ = [('transfer',c_float*3),('kind',c_uint8),('gray',c_bool)]
+
+    def prepare(space):
+        kind,*params = transfer_parameters(space,False)
+        return Space((c_float*3)(*params),kind,space in GRAY_SPACES)
+
+    return Space,prepare
+
+
+@lru_cache(maxsize=1)
+def composite_layer_style_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_float, c_size_t, c_ssize_t, c_uint8, pointer
     from json import dumps
     import numpy as np
 
-    library = native_paint_library()
-    prepare = getattr(library,'arachne_prepare_layer_style_v1',None)
-    if prepare is None:
+    draw = getattr(native_paint_library(),'arachne_composite_layer_style_v1',None)
+    if draw is None:
         return None
-    render = library.arachne_render_layer_style_v1
-    release = library.arachne_free_layer_style_v1
-    extent = c_size_t*2
-    image = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
-    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    prepare.argtypes,prepare.restype = [image,c_size_t,c_size_t,c_char_p,c_size_t,extent],c_void_p
-    render.argtypes,render.restype = [c_void_p,image,c_size_t,c_size_t,indices,output],c_size_t
-    release.argtypes,release.restype = [c_void_p],None
+    Tone,tone_options = _composite_tone_options()
+    ColorSpace,style_space = _style_color_space()
 
-    def tiles(buffer,size,nominal_size,styles,color):
-        if buffer.shape!=(size*size,4) or size<=0:
+    class Blend(Structure):
+        _fields_ = [('opacity',c_float),('mode',c_uint8),('clipped',c_bool),('local',c_bool),
+                    ('sample',c_ssize_t),('tone',POINTER(Tone))]
+
+    source = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
+    target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    draw.argtypes = [target,source,c_size_t,c_size_t,c_char_p,c_size_t,POINTER(ColorSpace),
+                     POINTER(Blend),POINTER(c_float)]
+    draw.restype = c_bool
+
+    def composite(result,source,size,nominal_size,styles,space,opacity,mode,clipped,tone,sample,local):
+        if size<=0 or source.shape!=(size*size,4) or result.shape!=source.shape:
             raise ValueError('图层样式缓冲区尺寸无效')
-        buffer = np.require(buffer,np.float32,('C','A'))
-        settings = {
-            name: {
-                key: list(map(float,color(value))) if key in ('color','start','end') else value
-                for key,value in style.items() if key!='enabled'
-            }
-            for name,style in styles.items() if style['enabled']
-        }
-        payload = dumps(settings,separators=(',',':')).encode()
-        dimensions = extent()
-        plan = prepare(buffer,size,nominal_size,payload,len(payload),dimensions)
-        if plan is None:
+        payload = dumps(_enabled_layer_styles(styles),separators=(',',':')).encode()
+        options = Blend(opacity,BLEND_MODE_CODES[mode],clipped,local,
+                        sample,pointer(tone_options(tone,space)) if tone else None)
+        picked = c_float(-1)
+        if not draw(result,source,size,nominal_size,payload,len(payload),byref(style_space(space)),
+                    byref(options),byref(picked)):
             raise ValueError('无法准备图层样式')
-        try:
-            width,height = dimensions
-            if not width:
-                return
-            step = max(1,131072//width)
-            for first in range(0,height,step):
-                last = min(first+step,height)
-                capacity = (last-first)*width
-                ids = np.empty(capacity,dtype=np.intp)
-                pixels = np.empty((capacity,4),dtype=np.float32)
-                used = render(plan,buffer,first,last,ids,pixels)
-                if used:
-                    yield ids[:used],pixels[:used]
-        finally:
-            release(plan)
+        return picked.value if picked.value>=0 else None
 
-    return tiles
+    return composite
 
 
 def packed_warp_array(parameters,knots):
@@ -4955,7 +4952,7 @@ def require_native_paint():
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
         bicubic_resize_kernel, bilinear_sampling_kernel, document_exr_kernel, document_raster_kernel,
         warp_setup_kernel, image_warp_tiles_kernel, drawing_mask_kernel, document_mask_kernel, image_gradient_kernel,
-        styled_image_tiles_kernel, byte_mask_blur_kernel, document_png_kernels, profiled_copy_kernel, icc_rgba_kernel,
+        composite_layer_style_kernel, byte_mask_blur_kernel, document_png_kernels, profiled_copy_kernel, icc_rgba_kernel,
         clone_sampling_kernel, clone_staging_kernel, repair_staging_kernel,
         clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
         material_texture_kernel, material_raster_kernel, material_bake_output_kernel,

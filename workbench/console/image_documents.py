@@ -20,7 +20,7 @@ from paint_kernel import (adjustment_kernels, affine_sampling_kernel, bicubic_re
                           feathered_mask_kernels, rgba_decoding_kernel, warp_setup_kernel,
                           opacity_planes_kernel, raster_selection_kernel, selection_morphology_kernel,
                           document_mask_kernel, shape_kernels, spatial_filter_kernel,
-                          srgb_encoding_kernel, styled_image_tiles_kernel, styled_source_kernel)
+                          srgb_encoding_kernel, composite_layer_style_kernel, styled_source_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from image_raster_tools import flood_layer, clone_layer
 
@@ -516,11 +516,20 @@ def composite_tile(result, ids, pixels, opacity, mode, clipped=False, blend_if=N
                   mask=mask,treatment=treatment)
 
 
-def styled_tiles(buffer, surface, styles, color):
-    native = styled_image_tiles_kernel()
+def layer_blend_settings(layer, group_base):
+    return (1,'normal',None) if group_base else (layer['opacity'],layer['blend'],layer.get('blendIf'))
+
+
+def composite_styled_layer(result, buffer, surface, layer, space, clipped=False, group_base=False, pick=None):
+    native = composite_layer_style_kernel()
     if native is None:
         raise RuntimeError('图层样式需要新版 Rust 内核，请重新构建工作台')
-    return native(buffer,surface.uv_shape[0],surface.nominal_size,styles,color)
+    opacity,mode,tone = layer_blend_settings(layer,group_base)
+    sample,local = (pick[0],pick[2]) if pick else (-1,False)
+    coverage = native(result,buffer,surface.uv_shape[0],surface.nominal_size,layer['styles'],space,
+                      opacity,mode,clipped,tone,sample,local)
+    if coverage:
+        pick[1].append((layer['id'],coverage))
 
 
 def edge_treatment(layer, mask, color):
@@ -614,8 +623,7 @@ def composite_layer(result, layer, surface, assets, space, color, clipped=False,
             raise RuntimeError('图层样式需要新版 Rust 内核，请重新构建工作台')
         with drawing_scratch(result) as buffer:
             prepare(buffer,ranges,mask,edge_treatment(layer,mask,color))
-            tiles = styled_tiles(buffer,surface,styles,color)
-            blend_image_tiles(result,layer,tiles,None,space,clipped,group_base,pick)
+            composite_styled_layer(result,buffer,surface,layer,space,clipped,group_base,pick)
     else:
         blend_image_tiles(result,layer,ranges,mask,space,clipped,group_base,pick,color)
 
@@ -624,9 +632,7 @@ def blend_image_tiles(result, layer, ranges, mask, space, clipped=False, group_b
     sample = pick[0] if pick else None
     if pick and pick[2]:
         ranges = point_tiles(ranges, sample)
-    opacity = 1 if group_base else layer['opacity']
-    mode = 'normal' if group_base else layer['blend']
-    tone = None if group_base else layer.get('blendIf')
+    opacity,mode,tone = layer_blend_settings(layer,group_base)
     treatment = edge_treatment(layer,mask,color)
     for ids, pixels in ranges:
         coverage = composite_tile(result,ids,pixels,opacity,mode,clipped,tone,space,sample,
@@ -653,15 +659,8 @@ def composite_stack(result, layers, surface, assets, space, color, pick=None):
         composite_layer(target,layer,surface,assets,space,color,clipped,group_base,selected)
         return contributions[-1][1] if contributions else 0
 
-    def style(layer,target,source,sample,local):
-        mode = 'normal' if layer['blend']=='passThrough' else layer['blend']
-        tiles = styled_tiles(source,surface,layer['styles'],color)
-        if local:
-            tiles = point_tiles(tiles,sample)
-        for ids,pixels in tiles:
-            composite_tile(target,ids,pixels,layer['opacity'],mode)
-
-    return render(result,layers,space,draw,style,lambda group: image_mask(group,surface),pick)
+    return render(result,layers,surface.uv_shape[0],surface.nominal_size,space,draw,
+                  lambda group: image_mask(group,surface),pick)
 
 
 def stroke_window_padding(document):

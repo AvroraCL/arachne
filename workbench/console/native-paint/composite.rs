@@ -2,6 +2,7 @@
 
 use crate::edge::clean_edge_pixel;
 use crate::feather_mask::DrawingMask;
+use crate::layer_styles::{blend_style_mode, StyleBlend, StylePlan};
 use crate::mask::{occupied_ids, DOCUMENT_TILE_PIXELS};
 use crate::transfer::{gray, select_transfer, TransferRgb};
 
@@ -258,7 +259,7 @@ impl ToneRange {
     }
 }
 
-struct ToneGates<'a> {
+pub(crate) struct ToneGates<'a> {
     options: &'a ToneOptions,
     convert: TransferRgb,
     source: ToneRange,
@@ -266,7 +267,7 @@ struct ToneGates<'a> {
 }
 
 impl<'a> ToneGates<'a> {
-    fn new(options: &'a ToneOptions) -> Self {
+    pub(crate) fn new(options: &'a ToneOptions) -> Self {
         Self {
             options,
             convert: select_transfer::<true>(options.kind),
@@ -275,13 +276,20 @@ impl<'a> ToneGates<'a> {
         }
     }
 
-    fn opacity(&mut self, back: &[f32; 4], ink: &[f32; 4], weight: f32) -> f32 {
+    pub(crate) fn opacity(&mut self, back: &[f32; 4], ink: &[f32; 4], weight: f32) -> f32 {
         let source = self.source.coverage(ink, self.convert, self.options);
         let backdrop = self.backdrop.coverage(back, self.convert, self.options);
         let a = back[3];
         // Transparent backdrop contributes no restriction to the tone gate.
         weight * source * (1.0 - a + a * backdrop)
     }
+}
+
+pub(crate) fn draw_style(
+    plan: &StylePlan, target: &mut [[f32; 4]], source: &[[f32; 4]],
+    options: &StyleBlend, tone: Option<&ToneOptions>,
+) -> f32 {
+    dispatch!(options.mode, blend_style_mode(plan, target, source, options, tone))
 }
 
 #[repr(C)]

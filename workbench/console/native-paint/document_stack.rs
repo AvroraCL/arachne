@@ -5,6 +5,7 @@ use crate::composite::{
 };
 use crate::drawing_scratch::{DrawingScratch, Pixel};
 use crate::feather_mask::DrawingMask;
+use crate::layer_styles::{apply_styles, StyleBlend, StyleColorSpace, StyleSpec};
 use crate::mask::DOCUMENT_TILE_PIXELS;
 use crate::registration_cache::write_error;
 use serde::Deserialize;
@@ -24,7 +25,7 @@ struct Layer<'a> {
     clipped: bool,
     mode: u8,
     passthrough: bool,
-    styled: bool,
+    styles: Option<StyleSpec>,
     mask_enabled: bool,
 }
 
@@ -95,7 +96,6 @@ type RenderResult = Result<(), Box<dyn std::error::Error>>;
 #[repr(C)]
 pub struct Callbacks {
     draw: unsafe extern "C" fn(usize, Action, *mut Pixel, isize, bool, &mut f32) -> bool,
-    styled: unsafe extern "C" fn(usize, *mut Pixel, *mut Pixel, isize, bool) -> bool,
     mask: unsafe extern "C" fn(usize, *mut *const DrawingMask) -> bool,
 }
 
@@ -142,6 +142,9 @@ struct Stack<'a> {
     layers: &'a [Layer<'a>],
     tones: &'a [*const ToneOptions],
     callbacks: &'a Callbacks,
+    style_space: &'a StyleColorSpace,
+    size: usize,
+    nominal_size: usize,
 }
 
 impl Stack<'_> {
@@ -195,7 +198,7 @@ impl Stack<'_> {
         hits: &mut Vec<Hit>, mask: Option<&DrawingMask>,
     ) -> RenderResult {
         let group = &self.layers[index];
-        let passthrough = group.passthrough && !group.styled;
+        let passthrough = group.passthrough && group.styles.is_none();
         if passthrough && group.opacity == 1.0 && mask.is_none() {
             return self.paint(target, children, depth, pick, hits);
         }
@@ -206,7 +209,7 @@ impl Stack<'_> {
             if passthrough {
                 buffer.copy_from_slice(target);
             }
-            let child_pick = pick.map(|p| Pick { local: p.local && !group.styled, ..p });
+            let child_pick = pick.map(|p| Pick { local: p.local && group.styles.is_none(), ..p });
             self.paint(buffer, children, depth + 1, child_pick, hits)?;
             let opacity = group.opacity as f32;
             if passthrough {
@@ -216,16 +219,17 @@ impl Stack<'_> {
                         view.as_mut_ptr(), source.as_ptr(), view.len(), offset, opacity, mask,
                     )
                 };
-            } else if group.styled {
+            } else if let Some(styles) = &group.styles {
                 if let Some(mask) = mask {
                     unsafe { arachne_mask_document_buffer_v2(buffer.as_mut_ptr(), buffer.len(), mask) };
                 }
                 let (sample, local) = pick_args(pick);
-                if !unsafe {
-                    (self.callbacks.styled)(index, target.as_mut_ptr(), buffer.as_mut_ptr(), sample, local)
-                } {
-                    return Err("drawing callback failed".into());
-                }
+                let options = StyleBlend {
+                    opacity, mode: group.mode, clipped: false, local, sample, tone: null(),
+                };
+                unsafe {
+                    apply_styles(target, buffer, self.size, self.nominal_size, styles, self.style_space, &options)
+                };
             } else {
                 flatten(target, buffer, opacity, group.mode, null(), pick, mask);
             }
@@ -303,15 +307,16 @@ fn flatten(
 /// and masks still use the drawing surface supplied by the caller.
 /// # Safety
 /// The input is validated layer metadata. Tones contains one live optional
-/// pointer per layer. Target is writable for length pixels, independent of
+/// pointer per layer. Target is writable for size² pixels, independent of
 /// inputs. A nonnegative sample belongs to the target. Callbacks preserve the
 /// borrowed masks until release and do not retain pixel buffers. Error is
 /// an independent writable region of capacity bytes.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_render_document_stack_v2(
+pub unsafe extern "C" fn arachne_render_document_stack_v3(
     input: *const u8, input_length: usize, tones: *const *const ToneOptions,
-    target: *mut Pixel, length: usize, sample: isize, local: bool,
-    callbacks: &Callbacks, hit: &mut isize, error: *mut u8, capacity: usize,
+    target: *mut Pixel, size: usize, nominal_size: usize, style_space: &StyleColorSpace,
+    sample: isize, local: bool, callbacks: &Callbacks, hit: &mut isize,
+    error: *mut u8, capacity: usize,
 ) -> usize {
     let result = (|| {
         let input = unsafe { from_raw_parts(input, input_length) };
@@ -322,9 +327,9 @@ pub unsafe extern "C" fn arachne_render_document_stack_v2(
         }
         let mut steps = Vec::with_capacity(layers.len());
         compile(&layers, &mut children, None, &mut steps);
-        let target = unsafe { from_raw_parts_mut(target, length) };
+        let target = unsafe { from_raw_parts_mut(target, size * size) };
         let tones = unsafe { from_raw_parts(tones, layers.len()) };
-        let stack = Stack { layers: &layers, tones, callbacks };
+        let stack = Stack { layers: &layers, tones, callbacks, style_space, size, nominal_size };
         let pick = (sample >= 0).then_some(Pick { id: sample as usize, local });
         let mut hits = Vec::new();
         stack.paint(target, &steps, 0, pick, &mut hits)?;
