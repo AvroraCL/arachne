@@ -1940,18 +1940,18 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
       settings,region,lighting:renderLighting,appearance:renderAppearance,optics:renderOptics,
       material:doc.source.material,sourceMaterials:doc.paint.sourceMaterials,textureSets,channels:applied,modeling:doc.modeling,visibility:renderVisibility||{},
       defaultVisibility:model.metadata.render_visibility||{}
-    },files,{signal,registerBrowser,packedPngFile:pngFile,exrFile:path.join(pending,'render.exr'),onSample:sample=>{
+    },files,{signal,registerBrowser,pngFile,exrFile:path.join(pending,'render.exr'),onSample:sample=>{
       if(!signal?.aborted)update(j,{progress:{phase:'sample',sample,total:settings.samples}});
     }});
     const resolution=region?.output||[settings.width,settings.height];
-    const preview=result.packedPng?.header??result.png;
+    const {header:preview,sha256:pngSha256}=result.stagedPng;
     if(result.samples!==settings.samples||!pngSizeIs(preview,...resolution)||preview[24]!== (settings.fileFormat==='PNG'?settings.bitDepth:8)||
-       !(settings.transparent?[6]:[2,6]).includes(preview[25])||
+       preview[25]!==6||
        settings.camera&&!isDeepStrictEqual(settings.camera,result.camera))throw Error('渲染预览与冻结的出图设置不一致');
     await verifyPaintBake(doc,report,input,{binding,signal});
     await verifyPaint(doc,{signal});
     if(await sha256File(model.file,{signal})!==model.sha256)throw Error('登记模型在出图过程中变化');
-    const pngSha256=result.packedPng?.sha256??hashBytes(result.png),{exrSha256}=result;
+    const {exrSha256}=result;
     if(settings.fileFormat==='OPEN_EXR'&&!exrSha256)throw Error('路径追踪未返回 OpenEXR');
     render={
       engine:'PATH_TRACING',revision:doc.revision,resolution,frameResolution:[settings.width,settings.height],
@@ -1966,7 +1966,6 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
       textures:Object.fromEntries(applied.map(name=>[name,report.files[channelSpecs[name].file]])),
       pngSha256,...(exrSha256?{exrSha256}:{}),sha256:exrSha256??pngSha256
     };
-    if(!result.packedPng)await fsp.writeFile(pngFile,result.png,{signal});
     atomic(path.join(pending,'validation.json'),render);
     signal?.throwIfAborted();
     fs.renameSync(pending,out);

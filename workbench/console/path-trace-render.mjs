@@ -3,7 +3,6 @@ import fs from 'node:fs/promises';
 import {chromium} from 'playwright-core';
 import {renderPngBytes,writeRenderPng} from './render-png-bytes.mjs';
 import {verifyRenderExr} from './cycles-output.mjs';
-import {usesPackedPng} from './public/cycles-limits.mjs';
 import {defaultExrSpace} from './public/render-exr-color.mjs';
 import {cyclesOptions} from './cycles-options.mjs';
 
@@ -22,7 +21,7 @@ export function pathTraceOptions(raw){
   return {width,height,samples,camera,maxBounces,transparent,device,fileFormat,bitDepth:bitDepth??(fileFormat==='OPEN_EXR'?16:8),...(exrSpace?{exrSpace}:{}),...(pngSpace?{pngSpace}:{})};
 }
 
-export async function renderPathTrace(input,files,{signal,onSample,registerBrowser,packedPngFile,exrFile}){
+export async function renderPathTrace(input,files,{signal,onSample,registerBrowser,pngFile,exrFile}){
   signal?.throwIfAborted();
   const browser=await chromium.launch({
     ...(process.env.ARACHNE_BROWSER?{executablePath:process.env.ARACHNE_BROWSER}:{}),
@@ -59,37 +58,39 @@ export async function renderPathTrace(input,files,{signal,onSample,registerBrows
     });
     await page.exposeFunction('reportRenderSample',onSample);
     await page.goto(origin);
-    const packed=usesPackedPng(input.settings);
-    const download=(input.settings.fileFormat==='OPEN_EXR'||packed)?page.waitForEvent('download',{timeout:0}):null;
+    const {width,height,bitDepth,pngSpace,exrSpace=defaultExrSpace,fileFormat}=input.settings;
+    const exr=fileFormat==='OPEN_EXR';
+    const waitForDownload=name=>page.waitForEvent('download',{
+      predicate:file=>file.suggestedFilename()===name,timeout:0
+    });
+    const pngDownload=waitForDownload('render-scanlines.zlib');
+    const exrDownload=exr?waitForDownload('render.exr'):null;
     const render=page.evaluate(async config=>{
       const {renderImage}=await import('/path-trace-image.mjs');
       return renderImage(config);
     },input);
-    const [{png,...result},file]=await Promise.race([fault.promise,Promise.all([render,download])]);
+    const [result,png,linear]=await Promise.race([fault.promise,Promise.all([render,pngDownload,exrDownload])]);
     signal?.throwIfAborted();
-    if(packed){
-      const {width,height,bitDepth,pngSpace}=input.settings;
-      const scanlines=await file.path(),size=input.region?.output??[width,height];
-      if(packedPngFile){
-        const sha256=await writeRenderPng(scanlines,packedPngFile,size,bitDepth??8,pngSpace,{signal});
-        const destination=await fs.open(packedPngFile,'r');
-        try{
-          const header=Buffer.alloc(26);
-          const {bytesRead}=await destination.read(header,0,header.length,0);
-          return {...result,packedPng:{sha256,header:header.subarray(0,bytesRead)},exr:null};
-        }finally{await destination.close();}
-      }
-      return {...result,png:await renderPngBytes(scanlines,size,bitDepth??8,pngSpace,{signal}),exr:null};
+    const size=input.region?.output??[width,height];
+    const scanlines=await png.path(),depth=exr?8:bitDepth??8,space=exr?'srgb':pngSpace;
+    if(pngFile){
+      const sha256=await writeRenderPng(scanlines,pngFile,size,depth,space,{signal});
+      const destination=await fs.open(pngFile,'r');
+      try{
+        const header=Buffer.alloc(26);
+        const {bytesRead}=await destination.read(header,0,header.length,0);
+        result.stagedPng={sha256,header:header.subarray(0,bytesRead)};
+      }finally{await destination.close();}
+    }else result.png=await renderPngBytes(scanlines,size,depth,space,{signal});
+    if(linear){
+      const source=await linear.path();
+      if(exrFile){
+        result.exrSha256=await verifyRenderExr(source,...size,bitDepth,['R','G','B','A'],
+          {compressionType:0,exrSpace,signal,output:exrFile});
+        if(!result.exrSha256)throw Error('OpenEXR 的尺寸、颜色空间、通道或位深与出图设置不一致');
+      }else result.exr=await fs.readFile(source,{signal});
     }
-    if(file&&exrFile){
-      const {width,height,bitDepth,exrSpace=defaultExrSpace}=input.settings;
-      const size=input.region?.output??[width,height];
-      const exrSha256=await verifyRenderExr(await file.path(),...size,bitDepth,['R','G','B','A'],
-        {compressionType:0,exrSpace,signal,output:exrFile});
-      if(!exrSha256)throw Error('OpenEXR 的尺寸、颜色空间、通道或位深与出图设置不一致');
-      return {...result,png:Buffer.from(png,'base64'),exrSha256};
-    }
-    return {...result,png:Buffer.from(png,'base64'),exr:file?await fs.readFile(await file.path(),{signal}):null};
+    return result;
   }catch(error){
     signal?.throwIfAborted();
     if(expired)throw Error('路径追踪超过 30 分钟，请降低分辨率或采样数后重试');

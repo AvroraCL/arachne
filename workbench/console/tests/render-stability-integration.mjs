@@ -3,6 +3,7 @@ import os from 'node:os';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {chromium} from 'playwright-core';
 import {renderPathTrace} from '../path-trace-render.mjs';
 import {pythonExecutable} from '../python-runtime.mjs';
@@ -136,8 +137,12 @@ try{
  const signalRed={...base,appearance:{viewTransform:'Raw',look:'None',exposure:0,gamma:1},
    lighting:{preset:'custom',rotation:0,lights:[],lightStrength:0,environmentStrength:0,environmentColor:'#000000'}};
  for(const pngSpace of ['srgb','display-p3']){
-   const render=await renderPathTrace({...signalRed,settings:{...settings,fileFormat:'PNG',bitDepth:8,pngSpace}},redFiles,{onSample(){}});
-   await fs.writeFile(path.join(dir,'red-'+pngSpace+'.png'),render.png);
+   const pngFile=path.join(dir,'red-'+pngSpace+'.png');
+   const render=await renderPathTrace({...signalRed,settings:{...settings,fileFormat:'PNG',bitDepth:8,pngSpace}},redFiles,{onSample(){},pngFile});
+   const bytes=await fs.readFile(pngFile);
+   assert.equal(render.png,undefined);
+   assert.equal(render.stagedPng.sha256,createHash('sha256').update(bytes).digest('hex'));
+   assert.deepEqual(render.stagedPng.header,bytes.subarray(0,26));
  }
  // Hold the scene and display look constant. Changing the delivery profile
  // should only re-encode the image, including with nondefault gamma/contrast.
@@ -174,6 +179,13 @@ try{
  await monitor.detach();
  const redLinear=await renderPathTrace({...signalRed,settings},redFiles,{onSample(){}});
  await fs.writeFile(path.join(dir,'red.exr'),redLinear.exr);
+ const region={frame:[128,128],pixels:[6,17,114,98],output:[108,81],crop:true};
+ const pngFile=path.join(dir,'crop-preview.png'),exrFile=path.join(dir,'crop-linear.exr');
+ const cropped=await renderPathTrace({...signalRed,region},redFiles,{onSample(){},pngFile,exrFile});
+ assert.equal(cropped.png,undefined);
+ assert.equal(cropped.exr,undefined);
+ for(const [file,digest] of [[pngFile,cropped.stagedPng.sha256],[exrFile,cropped.exrSha256]])
+   assert.equal(digest,createHash('sha256').update(await fs.readFile(file)).digest('hex'));
  const rampFiles={'/input/model.glb':path.join(dir,'ramp.glb'),'/input/emission.png':path.join(dir,'ramp.png')};
  const ramp={...signalRed,channels:['emission'],settings:{...settings,width:960,height:128,samples:1,maxBounces:1,
      fileFormat:'PNG',bitDepth:16,camera:{...settings.camera,orthoHeight:.3}}};
@@ -226,6 +238,12 @@ p3=np.array([[.822462,.177538,0],[.033194,.966806,0],[.017083,.072397,.91052]])@
 encoded=lambda v:np.rint(np.clip(np.where(v<=.0031308,12.92*v,1.055*v**(1/2.4)-.055),0,1)*255).astype(int)
 got=np.array(wide.getpixel((64,64))[:3]);assert np.max(np.abs(got-encoded(p3)))<=2,(linear,p3,got)
 small=Image.open(root/'red-srgb.png')
+crop=Image.open(root/'crop-preview.png')
+assert crop.size==(108,81) and crop.info['icc_profile']==small.info['icc_profile']
+# Independent path-traced samples vary at the silhouette. Compare a fully
+# covered interior that maps to the same source coordinates and a clear corner.
+np.testing.assert_array_equal(np.asarray(crop)[23:71,34:82],np.asarray(small)[40:88,40:88])
+assert crop.getpixel((0,0))==(0,0,0,0)
 clipped=ImageCms.profileToProfile(small,ImageCms.createProfile('sRGB'),tag,outputMode='RGBA').getpixel((64,64))
 import json
 monitor=json.loads((root/'red-preview.json').read_text())

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {presetRenderLights,renderLightingDefaults} from './render-lighting.mjs';
+import {renderLightPlan,renderLightingDefaults} from './render-lighting.mjs';
 import {renderAppearanceDefaults} from './render-appearance.mjs';
 
 const toneMappings={
@@ -12,14 +12,10 @@ export function projectTone(appearance=renderAppearanceDefaults){
 }
 
 export function projectLightRig(settings,center,radius){
-  const lighting=settings||renderLightingDefaults;
-  const lights=lighting.preset==='custom'?lighting.lights:presetRenderLights(lighting.preset);
-  const angle=THREE.MathUtils.degToRad(lighting.rotation);
-  return lights.filter(light=>light.enabled&&light.intensity>0&&lighting.lightStrength>0).map(spec=>{
-    const light=new THREE.RectAreaLight(spec.color,spec.intensity*lighting.lightStrength,spec.width*radius,spec.height*radius);
-    const [x,y,z]=spec.position;
+  return renderLightPlan(settings||renderLightingDefaults,center.toArray(),radius).map(spec=>{
+    const light=new THREE.RectAreaLight(spec.color,spec.intensity,spec.width,spec.height);
     light.name=spec.name;
-    light.position.set(x,z,-y).applyAxisAngle(THREE.Object3D.DEFAULT_UP,angle).multiplyScalar(radius).add(center);
+    light.position.fromArray(spec.position);
     light.lookAt(center);
     return light;
   });

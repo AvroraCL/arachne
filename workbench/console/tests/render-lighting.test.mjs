@@ -22,6 +22,23 @@ test('custom render lights retain project coordinates, color and enabled state a
   assert.equal(lights[0].color.getHexString(),'80c0ff');
   assert.throws(()=>checkRenderLighting({...setup,lights:[key,key]}),/区域灯/);
   assert.throws(()=>checkRenderLighting({...setup,lights:[{...key,position:[0,0,0]}]}),/区域灯/);
+  assert.throws(()=>checkRenderLighting({...setup,lights:[{...key,name:'光'.repeat(61)}]}),/区域灯/);
+  assert.throws(()=>checkRenderLighting({...setup,rotation:null}),/超出范围/);
+  assert.deepEqual(projectLightRig({...setup,lightStrength:0},new Vector3(),2),[]);
+});
+
+test('lighting restores canonical snapshot order and keeps preset rigs isolated from edited custom lights',()=>{
+  const lights=presetRenderLights('daylight');
+  const change={...lights[0],intensity:0};
+  const original={...renderLightingDefaults,preset:'daylight',ground:{enabled:true,color:'#624467'},lights:[change]};
+  const shuffled=Object.fromEntries(Object.entries({...original,ground:{color:'#624467',enabled:true}}).reverse());
+  assert.equal(JSON.stringify(checkRenderLighting(shuffled)),JSON.stringify(original));
+  const center=new Vector3(3,4,5);
+  const plan=projectLightRig(checkRenderLighting(shuffled),center,2);
+  assert.equal(plan.length,3);
+  assert.equal(plan[0].intensity,3.3);
+  assert.deepEqual(plan[0].position.toArray(),[5,9.6,6.6]);
+  assert.deepEqual(presetRenderLights('source'),presetRenderLights('studio'));
 });
 
 test('studio floor receives lighting below the model and releases transparent film',()=>{

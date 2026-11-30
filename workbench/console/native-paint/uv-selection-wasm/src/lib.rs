@@ -26,6 +26,9 @@ mod obj_input;
 mod placement;
 mod profile;
 mod profile_gltf;
+#[path = "../../render_lighting.rs"]
+mod render_light_rig;
+mod render_lighting;
 #[path = "../../render_region.rs"]
 mod render_region;
 mod render_options;
@@ -212,7 +215,7 @@ fn edit(request: Request) -> Result<Option<Selection>, &'static str> {
 }
 
 mod wasm {
-    use super::{edit, gltf_input, layer_batch, material_graph, model_binding, obj_input, profile, profile_gltf, render_options, render_scene, render_visibility, source_materials, Request, INVALID};
+    use super::{edit, gltf_input, layer_batch, material_graph, model_binding, obj_input, profile, profile_gltf, render_lighting, render_options, render_scene, render_visibility, source_materials, Request, INVALID};
     use std::ptr::slice_from_raw_parts_mut;
 
     #[no_mangle]
@@ -318,6 +321,15 @@ mod wasm {
     pub unsafe extern "C" fn process_render_options(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         match render_options::process(bytes) {
+            Ok(value) => reply(&serde_json::json!({"value": value})),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn process_render_lighting(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match render_lighting::process(bytes) {
             Ok(value) => reply(&serde_json::json!({"value": value})),
             Err(error) => reply(&serde_json::json!({"error": error})),
         }

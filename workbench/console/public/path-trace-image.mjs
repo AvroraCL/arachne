@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import {usesPackedPng} from './cycles-limits.mjs';
 import {downloadPngScanlines,setPngOutputSpace} from './render-png-pixels.mjs';
 import {defaultExrSpace,exrSpaces} from './render-exr-color.mjs';
 import {createExrScanlines,prepareMoveKernel} from './image-move-kernel.mjs';
@@ -101,19 +100,6 @@ function pruneRenderHidden(root){
   for(const node of hidden)node.removeFromParent();
 }
 
-function outputCanvas(source,settings,region){
-  const canvas=document.createElement('canvas');
-  [canvas.width,canvas.height]=region?.output||[settings.width,settings.height];
-  const colorSpace=settings.pngSpace??'srgb';
-  const context=canvas.getContext('2d',{alpha:settings.transparent===true,colorSpace});
-  if(colorSpace==='display-p3'&&context.getContextAttributes().colorSpace!==colorSpace)throw Error('当前渲染运行时不支持 Display P3 PNG');
-  if(region){
-    const [left,top,right,bottom]=region.pixels,w=right-left,h=bottom-top;
-    context.drawImage(source,left,top,w,h,region.crop?0:left,region.crop?0:top,w,h);
-  }else context.drawImage(source,0,0);
-  return canvas;
-}
-
 async function downloadLinearExr(renderer,target,settings,region){
   const [left,top,right,bottom]=region?.pixels||[0,0,target.width,target.height];
   const width=right-left,height=bottom-top;
@@ -145,14 +131,11 @@ export async function renderImage(input){
   try{
     const gl=renderer.getContext(),limit=gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
     if(settings.width>limit||settings.height>limit)throw Error('当前图形设备不支持所选输出分辨率');
-    if(settings.pngSpace==='display-p3'&&!usesPackedPng(settings)){
-      gl.drawingBufferColorSpace='display-p3';
-      if(gl.drawingBufferColorSpace!=='display-p3')throw Error('当前图形设备不支持 Display P3 渲染输出');
-    }
+    const exr=settings.fileFormat==='OPEN_EXR';
     renderer.setSize(settings.width,settings.height,false);
     const backend=await createPathTracingEngine(renderer);
     engine=backend.engine;
-    setPngOutputSpace(engine._quad.material,settings.pngSpace);
+    if(!exr)setPngOutputSpace(engine._quad.material,settings.pngSpace);
     engine.tiles.set(4,4);
     engine.bounces=Math.max(1,settings.maxBounces);
     engine.transmissiveBounces=settings.maxBounces;
@@ -185,14 +168,10 @@ export async function renderImage(input){
       else await new Promise(resolve=>setTimeout(resolve,0));
       if(gl.isContextLost())throw Error('路径追踪过程中图形设备连接中断');
     }
-    if(settings.fileFormat==='OPEN_EXR')await downloadLinearExr(renderer,completedPathTraceTarget(engine),settings,region);
-    const result={camera:view,samples:sample,textureSampling:textureAtlas.report()};
-    if(usesPackedPng(settings)){
-      await downloadPngScanlines(renderer,engine,settings,region,appearance);
-      return result;
-    }
-    const canvas=outputCanvas(renderer.domElement,settings,region);
-    return {...result,png:canvas.toDataURL('image/png').split(',')[1]};
+    if(exr)await downloadLinearExr(renderer,completedPathTraceTarget(engine),settings,region);
+    // Linear EXR data and its display-referred PNG use the same completed sample.
+    await downloadPngScanlines(renderer,engine,exr?{...settings,bitDepth:8}:settings,region,appearance);
+    return {camera:view,samples:sample,textureSampling:textureAtlas.report()};
   }finally{
     ground?.geometry.dispose();ground?.material.dispose();
     textureAtlas?.dispose();engine?.dispose();environment?.dispose();renderer.dispose();renderer.forceContextLoss();

@@ -153,6 +153,8 @@ mod stroke_inflate;
 pub mod file_hash;
 mod blender_hash;
 mod camera_framing;
+mod cycles_lighting;
+mod render_lighting;
 mod render_region;
 mod render_png;
 pub use render_png::{png_size_matches, write_render_png};

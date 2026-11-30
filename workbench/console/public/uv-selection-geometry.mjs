@@ -376,6 +376,7 @@ export function registeredGlbJsonSize(header){
 export const inspectRenderScene=(description,flags)=>projectJSON('inspect_render_scene',flags??null,description);
 export const processRenderVisibility=request=>projectJSON('process_render_visibility',request).visibility;
 export const processRenderOptions=request=>projectJSON('process_render_options',request).value;
+export const processRenderLighting=request=>projectJSON('process_render_lighting',request).value;
 const sourceMaterialSlots=registered=>registered&&{
   materials:registered.materials,transmissionMaterials:registered.transmissionMaterials
 };

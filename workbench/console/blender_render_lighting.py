@@ -1,20 +1,32 @@
 """Apply project lighting to an opened copy, without saving the registered scene."""
-import math
+from ctypes import POINTER, Structure, c_bool, c_char_p, c_double, c_float, c_uint8
+from functools import lru_cache
 import bpy
-from mathutils import Vector
 from blender_camera_framing import model_bounds, model_center_size
+from paint_kernel import native_paint_library
 
-PROFILES = {
-    'studio': (((1.2, -1, 1.7), (-1.1, -.5, .6), (.4, 1.4, 1)), (90, 25, 70), (.8, 1.2, .7)),
-    'soft': (((1, -1, 2), (-1, -.4, 1), (.3, 1.5, 1.2)), (65, 45, 40), (1.8, 2, 1.7)),
-    'daylight': (((1, -.8, 2.8), (-1, 0, 1), (0, 1, 1.4)), (110, 15, 35), (.3, 1.5, 1)),
-}
+Position = c_float * 3
+ColorBytes = c_uint8 * 3
 
 
-def linear_color(value):
-    channels = [byte / 255 for byte in bytes.fromhex(value[1:])]
-    return tuple(channel / 12.92 if channel <= .04045 else ((channel + .055) / 1.055) ** 2.4
-                 for channel in channels)
+class AreaLight(Structure):
+    _fields_ = [('position', Position), ('energy', c_double), ('size', c_double)]
+
+
+class LightRig(Structure):
+    _fields_ = [('lights', AreaLight * 3), ('environment', c_double * 3)]
+
+
+@lru_cache(maxsize=1)
+def light_rig_kernel():
+    library = native_paint_library()
+    plan = getattr(library, 'arachne_cycles_light_rig_v1', None)
+    if plan is None:
+        raise RuntimeError('缺少 Rust 渲染布光组件，请重新构建原生组件或更新桌面版')
+    plan.argtypes = [c_char_p, POINTER(Position), c_double, c_double, c_double,
+                     POINTER(ColorBytes), POINTER(LightRig)]
+    plan.restype = c_bool
+    return plan
 
 
 def scale_world(world, gain):
@@ -67,28 +79,30 @@ def apply_render_lighting(scene, settings):
         points, _ = model_bounds(scene)
         center, size = model_center_size(points)
         radius = max(size / 2, 1e-5)
+        rig = LightRig()
+        color = ColorBytes(*bytes.fromhex(settings['environmentColor'][1:]))
+        if not light_rig_kernel()(mode.encode(), Position(*center), radius,
+                                  settings['rotation'], gain, color, rig):
+            raise ValueError('Cycles 布光预设无效')
         for obj in lights:
             obj.hide_render = True
         lights = []
-        angle = math.radians(settings['rotation'])
-        cosine, sine = math.cos(angle), math.sin(angle)
-        positions, powers, sizes = PROFILES[mode]
-        for name, (x, y, z), power, size in zip(('Key', 'Fill', 'Rim'), positions, powers, sizes):
+        for name, spec in zip(('Key', 'Fill', 'Rim'), rig.lights):
             label = 'Arachne Cycles ' + name
             light = bpy.data.lights.new(label, type='AREA')
             obj = bpy.data.objects.new(label, light)
             scene.collection.objects.link(obj)
-            obj.location = center + radius * Vector((x * cosine - y * sine, x * sine + y * cosine, z))
+            obj.location = spec.position[:]
             obj.rotation_euler = (center - obj.location).to_track_quat('-Z', 'Y').to_euler()
-            light.energy = power * radius * radius * gain
-            light.shape, light.size = 'DISK', size * radius
+            light.energy = spec.energy
+            light.shape, light.size = 'DISK', spec.size
             lights.append(obj)
         world = bpy.data.worlds.new('Arachne Cycles World')
         world.use_nodes = True
         tree = world.node_tree
         tree.nodes.clear()
         background = tree.nodes.new('ShaderNodeBackground')
-        background.inputs['Color'].default_value = (*linear_color(settings['environmentColor']), 1)
+        background.inputs['Color'].default_value = (*rig.environment, 1)
         background.inputs['Strength'].default_value = settings['environmentStrength']
         output = tree.nodes.new('ShaderNodeOutputWorld')
         tree.links.new(background.outputs['Background'], output.inputs['Surface'])
