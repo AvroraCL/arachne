@@ -1,4 +1,4 @@
-import {drawingLayerLimit,planDrawingLayerBatch} from './uv-selection-geometry.mjs';
+import {drawingLayerLimit,planLayerStack} from './uv-selection-geometry.mjs';
 import {hasImageStyle} from './image-text-style.mjs';
 
 export const imageLayerLimit=drawingLayerLimit();
@@ -17,7 +17,7 @@ export function drawingLayerPlan(operation,layers,ids,fields){
     if(operation==='before'||operation==='beforeAdjustment')item.blend=layer.blend;
     return item;
   });
-  return planDrawingLayerBatch({operation,layers:metadata,ids,...fields});
+  return planLayerStack({operation,layers:metadata,ids,...fields});
 }
 
 function unpack(layers,{ordered,roots,affected}){

@@ -46,7 +46,8 @@ import {checkRenderPreset,renderBookmarkLimit} from './public/paint-delivery-opt
 import {checkRenderVisibility,updateRenderVisibility} from './public/render-visibility.mjs';
 import {checkRenderOptics} from './public/render-optics.mjs';
 import {checkRenderRegion,renderRegionPixels} from './public/render-region.mjs';
-import {layerParent,layerChildren,layerTreeOrder,layerIsVisible,layerLockOwner,hasMaterialMask,materialMaskFields,paintAnchorSources,remapPaintAnchors} from './public/paint-layer-tree.mjs';
+import {layerParent,layerIsVisible,layerLockOwner,hasMaterialMask,materialMaskFields} from './public/paint-layer-tree.mjs';
+import {applyMaterialLayerArrangement,planMaterialLayers} from './public/material-layer-plan.mjs';
 import {uvShapeFields,imageSelectionFields,uvShapePayload,uvRegionLimits,maxUVFeather} from './public/uv-selection-region.mjs';
 import {checkStrokeBlock,isStrokeBlock} from './public/stroke-blocks.mjs';
 import {compactPaintStrokes,unpackStrokeBlock} from './stroke-compaction.mjs';
@@ -445,23 +446,19 @@ function validate(doc,{unpackBlocks=false,checkPending=true}={}){
   validateImageDocuments(doc.paint,{checkStroke,checkedUVTransform,validateText:value=>isDeepStrictEqual(checkedText(value,textFontRegistry(doc)),value),
     unpackStrokeBlock:unpackBlocks?unpackStrokeBlock:undefined,checkPending});
   compileMaterialGraph(doc.paint.materialGraph,doc.paint.assets);
-  validateMaterialStack(doc,{unpackBlocks,checkPending});
+  return validateMaterialStack(doc,{unpackBlocks,checkPending});
 }
 function validateMaterialStack(doc,{unpackBlocks,checkPending}){
   if(doc.paint.baseChannels!==undefined&&Object.values(fields(doc.paint.baseChannels,channels)).some(v=>typeof v!=='boolean'))throw Error('底层通道开关无效');
   if(!materialValues(doc.paint.base)||doc.paint.layers.length>64)throw Error('底层或图层数量无效');
-  const layers=doc.paint.layers,byId=new Map(layers.map(l=>[l.id,l]));
-  if(byId.size!==layers.length)throw Error('图层编号重复');
+  const layers=doc.paint.layers;
+  if(new Set(layers.map(l=>l.id)).size!==layers.length)throw Error('图层编号重复');
+  const topology=planMaterialLayers('materialValidate',layers);
+  const invalidAnchors=new Set(topology.invalidAnchors);
   let stampCount=0;
-  for(const l of layers){
+  for(const [index,l] of layers.entries()){
     if(typeof l.name!=='string'||!l.name.trim()||l.name.length>100||typeof l.visible!=='boolean'||
        l.locked!==undefined&&typeof l.locked!=='boolean')throw Error('图层属性无效');
-    let parent=layerParent(l),depth=0;
-    while(parent!==null){
-      const group=byId.get(parent);
-      if(group?.kind!=='group'||++depth>6)throw Error('文件夹归属无效或超过 6 层');
-      parent=layerParent(group);
-    }
     if(l.mask!=null&&!asset(doc,l.mask))throw Error('蒙版素材不存在');
     if(l.maskBase!==undefined&&!unit(l.maskBase)||
        l.maskEnabled!==undefined&&typeof l.maskEnabled!=='boolean'||
@@ -469,10 +466,8 @@ function validateMaterialStack(doc,{unpackBlocks,checkPending}){
     if(l.anchorPoint!==undefined&&(l.kind!=='paint'||typeof l.anchorPoint!=='boolean'))throw Error('只有材质绘制层可发布涂装锚点');
     if(l.maskEffects!==undefined){
       checkMaskEffects(l.maskEffects);
-      for(const effect of l.maskEffects){
-        if(effect.kind==='anchor'&&!paintAnchorSources(layers,l).some(source=>source.id===effect.source))
-          throw Error('「'+l.name+'」的蒙版引用了下层锚点。请保留来源在同一文件夹的下方，或先移除引用。');
-      }
+      if(invalidAnchors.has(index))
+        throw Error('「'+l.name+'」的蒙版引用了下层锚点。请保留来源在同一文件夹的下方，或先移除引用。');
     }
     for(const [key,mask] of [['strokes',false],['maskStrokes',true]])
       for(const stroke of l[key]??[]){
@@ -519,6 +514,7 @@ function validateMaterialStack(doc,{unpackBlocks,checkPending}){
     }
   }
   if(checkPending&&stampCount>120000)throw Error('待压实的材质笔触过多，请分批保存');
+  return topology.order;
 }
 export {validate as validateProjectPaint};
 function makeFolder(patch,parentId){
@@ -531,36 +527,6 @@ function requireUnlocked(layers,...items){
     const owner=layerLockOwner(layers,item);
     if(owner)throw lockedError(owner);
   }
-}
-function siblingSelection(layers,{id,ids=[id]}){
-  if(!Array.isArray(ids)||!ids.length||ids.length>64||new Set(ids).size!==ids.length)throw Error('图层选择无效');
-  const items=layers.filter(layer=>ids.includes(layer.id));
-  if(items.length!==ids.length||items.some(item=>layerParent(item)!==layerParent(items[0])))
-    throw Error('请选择同一文件夹内的图层');
-  return items;
-}
-function arrangeLayers(layers,items,{parentId=null,anchorId=null,placement}){
-  const selected=new Set(items.map(item=>item.id));
-  if(!['above','below'].includes(placement)||selected.has(anchorId))throw Error('放置位置无效');
-  const anchor=anchorId===null?null:layers.find(layer=>layer.id===anchorId);
-  if(anchorId!==null&&(!anchor||layerParent(anchor)!==parentId))throw Error('放置目标不在指定文件夹');
-  const folder=parentId===null?null:layers.find(layer=>layer.id===parentId&&layer.kind==='group');
-  if(parentId!==null&&!folder)throw Error('文件夹不存在');
-  requireUnlocked(layers,folder,...items);
-  for(let parent=parentId;parent!==null;){
-    if(selected.has(parent))throw Error('不能把文件夹放进自己的子级');
-    const folder=layers.find(layer=>layer.id===parent);
-    if(!folder)throw Error('文件夹归属无效');
-    parent=layerParent(folder);
-  }
-  const remaining=layers.filter(layer=>!selected.has(layer.id)),siblings=layerChildren(remaining,parentId);
-  for(const item of items)item.parentId=parentId;
-  let at;
-  if(anchor)at=remaining.indexOf(anchor)+(placement==='above'?1:0);
-  else if(placement==='below'&&siblings.length)at=remaining.indexOf(siblings[0]);
-  else at=remaining.length;
-  remaining.splice(at,0,...items);
-  return remaining;
 }
 function checkedUVTransform(value,image=false){
   const {rect,offset,scale,angle,copy,interpolation,pivot}=
@@ -687,15 +653,16 @@ function applyOperations(next,operations,sourceVisibility,{compact=false,texture
       continue;
     }
     if(op==='group'){
-      const items=siblingSelection(p.layers,o);
-      requireUnlocked(p.layers,...items);
-      const folder=makeFolder(patch,layerParent(items[0]));
-      for(const item of items)item.parentId=folder.id;
-      p.layers.splice(p.layers.indexOf(items.at(-1)),0,folder);
+      const plan=planMaterialLayers('materialGroup',p.layers,{ids:o.ids===undefined?[id]:o.ids});
+      const folder=makeFolder(patch,plan.parentId);
+      for(const index of plan.selected)p.layers[index].parentId=folder.id;
+      p.layers.splice(plan.index,0,folder);
       continue;
     }
     if(op==='arrange'){
-      p.layers=arrangeLayers(p.layers,siblingSelection(p.layers,o),o);
+      const plan=planMaterialLayers('materialArrange',p.layers,{ids:o.ids===undefined?[id]:o.ids,
+        targetId:o.parentId,anchorId:o.anchorId,placement:o.placement});
+      p.layers=applyMaterialLayerArrangement(p.layers,plan);
       continue;
     }
     const i=p.layers.findIndex(l=>l.id===id);
@@ -704,29 +671,26 @@ function applyOperations(next,operations,sourceVisibility,{compact=false,texture
     if(op==='duplicate')requireUnlocked(p.layers,p.layers.find(layer=>layer.id===layerParent(item)));
     else if(op!=='update')requireUnlocked(p.layers,item);
     if(op==='remove'){
-      const children=layerChildren(p.layers,id);
-      for(const child of children)child.parentId=layerParent(item);
-      // Insert lifted children where the folder was, even after a batched reparent.
-      const insertion=p.layers.slice(0,i).filter(l=>!children.includes(l)).length;
-      p.layers=p.layers.filter(l=>l!==item&&!children.includes(l));
-      p.layers.splice(insertion,0,...children);
+      const plan=planMaterialLayers('materialRemove',p.layers,{targetId:id});
+      p.layers=applyMaterialLayerArrangement(p.layers,plan);
     }
     else if(op==='duplicate'){
-      const subtree=[item,...(item.kind==='group'?layerTreeOrder(p.layers,id):[])];
+      const {indices,parents,anchors}=planMaterialLayers('materialCopy',p.layers,{targetId:id});
+      const subtree=indices.map(index=>p.layers[index]);
       const ids=new Map(subtree.map(layer=>[layer.id,crypto.randomUUID()]));
-      const copies=subtree.map(layer=>{
+      const copies=subtree.map((layer,index)=>{
         const copy=structuredClone(layer);
         copy.id=ids.get(layer.id);
-        remapPaintAnchors(copy,ids);
+        for(const [effect,source] of anchors[index])copy.maskEffects[effect].source=ids.get(p.layers[source].id);
         if(layer===item)copy.name=copy.name.slice(0,95)+' · 副本';
-        else copy.parentId=ids.get(layerParent(layer));
+        else copy.parentId=ids.get(p.layers[parents[index]].id);
         return copy;
       });
       p.layers.splice(i+1,0,...copies);
     }
     else if(op==='move'){
-      if(!Number.isInteger(o.index)||o.index<0||o.index>=p.layers.length)throw Error('层序无效');
-      p.layers.splice(o.index,0,p.layers.splice(i,1)[0]);
+      const order=planMaterialLayers('materialMove',p.layers,{targetId:id,index:o.index});
+      p.layers=order.map(index=>p.layers[index]);
     }else if(op==='update'){
       const changes=fields(patch,item.kind==='group'?folderFields:layerFields);
       const owner=layerLockOwner(p.layers,item);
@@ -771,9 +735,9 @@ function applyOperations(next,operations,sourceVisibility,{compact=false,texture
     }else throw Error('制作命令无效');
   }
   pinSurfaceInputs(next,{reproject});
-  validate(next,{checkPending:!compact});
+  const stackOrder=validate(next,{checkPending:!compact});
   if(compact)compactPaintStrokes(p);
-  p.layers=layerTreeOrder(p.layers);
+  p.layers=stackOrder.map(index=>p.layers[index]);
   return next;
 }
 export function applyPlacedMaterial(doc,materialId,placement){

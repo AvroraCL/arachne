@@ -1,31 +1,12 @@
-import {hasMaterialMask,layerChildren,layerLockOwner,layerParent} from './paint-layer-tree.mjs';
+import {hasMaterialMask,layerLockOwner,layerParent} from './paint-layer-tree.mjs';
+import {planMaterialLayers} from './material-layer-plan.mjs';
 import {draggedMaterial,materialDragType,smartMaterialDragType,smartMaterialPlacement} from './smart-material-placement.mjs';
 
 const mime='application/x-arachne-material-layer';
 const maskMime='application/x-arachne-material-mask';
 
 export function materialLayerDrop(layers,ids,targetId,zone){
-  const byId=new Map(layers.map(layer=>[layer.id,layer]));
-  const selection=new Set(ids),moving=layers.filter(layer=>selection.has(layer.id)),target=byId.get(targetId);
-  if(!target||!ids.length||moving.length!==ids.length||selection.has(targetId)||
-     moving.some(layer=>layerParent(layer)!==layerParent(moving[0])||layerLockOwner(layers,layer)))return null;
-
-  const inside=zone==='inside';
-  if(inside?target.kind!=='group':!['above','below'].includes(zone))return null;
-  const parentId=inside?target.id:layerParent(target);
-  if(layerLockOwner(layers,byId.get(parentId)))return null;
-  for(let parent=target;parent;parent=byId.get(layerParent(parent))){
-    if(selection.has(parent.id))return null;
-  }
-
-  if(layerParent(moving[0])===parentId){
-    const siblings=layerChildren(layers,parentId);
-    const remaining=siblings.filter(layer=>!selection.has(layer.id));
-    const at=inside?remaining.length:remaining.indexOf(target)+(zone==='above'?1:0);
-    remaining.splice(at,0,...moving);
-    if(siblings.every((layer,index)=>layer===remaining[index]))return null;
-  }
-  return {op:'arrange',ids,parentId,...(inside?{}:{anchorId:target.id}),placement:inside?'above':zone};
+  return planMaterialLayers('materialDrop',layers,{ids,targetId,placement:zone});
 }
 
 export function createMaterialLayerDrag({read,selection,canDrag,commit,applyShelfMaterial}){

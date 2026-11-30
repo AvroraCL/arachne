@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod combine;
 mod edits;
+mod material;
 
 pub(super) const LAYER_LIMIT: usize = 64;
 const INVALID_SELECTION: &str = "请选择有效的图像图层";
@@ -61,6 +62,10 @@ struct Layer {
     decontaminate: bool,
     #[serde(default)]
     mask_enabled: bool,
+    #[serde(default)]
+    anchor_point: bool,
+    #[serde(default)]
+    anchor_sources: Vec<Option<String>>,
 }
 
 impl Layer {
@@ -122,12 +127,20 @@ fn ids<'a>(input: &'a Value, max: usize, error: &'static str) -> Result<Vec<&'a 
 }
 
 fn validate_depth(parents: &[Option<usize>]) -> Result<(), Error> {
+    validate_tree_depth(parents, 4, INVALID_TREE)
+}
+
+fn validate_tree_depth(
+    parents: &[Option<usize>],
+    limit: usize,
+    invalid: &'static str,
+) -> Result<(), Error> {
     for mut parent in parents.iter().copied() {
-        for _ in 0..4 {
+        for _ in 0..limit {
             parent = parent.and_then(|index| parents[index]);
         }
         if parent.is_some() {
-            return Err(INVALID_TREE.into());
+            return Err(invalid.into());
         }
     }
     Ok(())
@@ -176,6 +189,15 @@ struct Tree<'a> {
 
 impl<'a> Tree<'a> {
     fn new(layers: &'a [Layer]) -> Result<Self, Error> {
+        Self::build(layers, false)
+    }
+
+    fn build(layers: &'a [Layer], material: bool) -> Result<Self, Error> {
+        let invalid = if material {
+            material::INVALID_TREE
+        } else {
+            INVALID_TREE
+        };
         let by_id = layers
             .iter()
             .enumerate()
@@ -188,16 +210,20 @@ impl<'a> Tree<'a> {
                 Some(id) => by_id
                     .get(id)
                     .copied()
-                    .filter(|&index| identifier(id) && layers[index].group())
+                    .filter(|&index| (material || identifier(id)) && layers[index].group())
                     .map(Some)
-                    .ok_or(INVALID_TREE),
+                    .ok_or(invalid),
             })
             .collect::<Result<Vec<_>, _>>()?;
-        validate_depth(&parents)?;
+        validate_tree_depth(&parents, if material { 6 } else { 4 }, invalid)?;
         let children = children(0..layers.len(), &parents);
         let mut ordered = Vec::with_capacity(layers.len());
         append_tree(&mut ordered, &children, layers.len());
-        let bases = clip_bases(layers, &ordered, &parents);
+        let bases = if material {
+            vec![]
+        } else {
+            clip_bases(layers, &ordered, &parents)
+        };
         Ok(Self {
             layers,
             by_id,
@@ -550,6 +576,9 @@ fn copy_name(name: &[u16], used: &mut BTreeSet<Vec<u16>>) -> Vec<u16> {
 }
 
 fn run(request: Request) -> Result<Value, Error> {
+    if request.operation.starts_with("material") {
+        return material::run(&request);
+    }
     if matches!(
         request.operation.as_str(),
         "combine" | "isolate" | "before" | "beforeAdjustment" | "through"

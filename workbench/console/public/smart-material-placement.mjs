@@ -1,5 +1,5 @@
 import {paintChannels} from './paint-channels.mjs';
-import {layerParent,layerLockOwner} from './paint-layer-tree.mjs';
+import {planMaterialLayers} from './material-layer-plan.mjs';
 
 export const materialDragType='application/x-arachne-library-material';
 
@@ -30,22 +30,20 @@ export function syncFillAction(button,destination,available){
 export const smartMaterialDragType='application/x-arachne-smart-material';
 
 export function smartMaterialPlacement(layers,targetId,zone){
-  if(targetId===null&&zone==='above')return {targetId,zone,parentId:null};
-  const target=layers.find(layer=>layer.id===targetId);
-  if(!target||!['above','below','inside'].includes(zone)||zone==='inside'&&target.kind!=='group')return null;
-  const parentId=zone==='inside'?targetId:layerParent(target);
-  if(parentId!==null&&layerLockOwner(layers,layers.find(layer=>layer.id===parentId)))return null;
-  return {targetId,zone,parentId};
+  const target=materialPlacement(layers,targetId,zone);
+  return target?{targetId,zone,parentId:target.parentId}:null;
 }
 
 export function insertMaterialLayers(layers,copies,placement){
-  const target=smartMaterialPlacement(layers,placement?.targetId,placement?.zone);
+  const target=materialPlacement(layers,placement?.targetId,placement?.zone);
   if(!target)throw Error('材质的放置位置已变化或被锁定');
   copies[0].parentId=target.parentId;
-  let index=0; // Dropping in the blank space places the material below all root layers.
-  if(target.zone==='inside')index=layers.length;
-  else if(target.targetId!==null)index=layers.findIndex(layer=>layer.id===target.targetId)+(target.zone==='above'?1:0);
-  layers.splice(index,0,...copies);
+  layers.splice(target.index,0,...copies);
+}
+
+function materialPlacement(layers,targetId,zone){
+  if(targetId===undefined)return null;
+  return planMaterialLayers('materialInsert',layers,{targetId,placement:zone});
 }
 
 export function draggedMaterial(transfer,type){

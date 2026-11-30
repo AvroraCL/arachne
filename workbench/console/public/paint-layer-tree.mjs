@@ -1,3 +1,5 @@
+import {planMaterialLayers} from './material-layer-plan.mjs';
+
 export const layerParent=layer=>layer.parentId??null;
 export const layerChildren=(layers,parentId)=>layers.filter(layer=>layerParent(layer)===parentId);
 export const materialMaskFields=['mask','maskBase','maskEnabled','maskEffects','maskStrokes','maskStrokeOrder'];
@@ -6,12 +8,7 @@ export const hasMaterialMask=layer=>!!layer&&(!!layer.mask||layer.maskBase===0||
 
 // Paint order is bottom to top within each folder. A layer ID survives renames.
 export function paintAnchorSources(layers,target){
-  return layers.slice(0,layers.indexOf(target)).filter(layer=>layer.kind==='paint'&&layer.anchorPoint&&layerParent(layer)===layerParent(target));
-}
-
-export function remapPaintAnchors(layer,ids){
-  for(const effect of layer.maskEffects??[])
-    if(effect.kind==='anchor'&&ids.has(effect.source))effect.source=ids.get(effect.source);
+  return planMaterialLayers('materialAnchors',layers,{targetId:target.id}).map(index=>layers[index]);
 }
 
 export function layerTreeOrder(layers,parentId=null){

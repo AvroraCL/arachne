@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {materialLayerDrop} from '../public/material-layer-drag.mjs';
+import {applyMaterialLayerArrangement,planMaterialLayers} from '../public/material-layer-plan.mjs';
+import {paintAnchorSources} from '../public/paint-layer-tree.mjs';
+import {smartMaterialPlacement} from '../public/smart-material-placement.mjs';
 
 const layers=[
   {id:'bottom',kind:'fill'},{id:'middle',kind:'fill'},
@@ -24,4 +27,33 @@ test('material drag rejects locked branches, mixed parents and descendant cycles
   assert.equal(materialLayerDrop(layers,['middle','child'],'folder','inside'),null);
   assert.equal(materialLayerDrop(layers,['folder'],'nested','inside'),null);
   assert.equal(materialLayerDrop(layers,['folder'],'child','above'),null);
+});
+
+test('material anchoring follows the stored sibling order through moves and folder copies',()=>{
+ const anchors=[
+   {id:'outside',kind:'paint',anchorPoint:true},
+   {id:'folder',kind:'group'},
+   {id:'source',kind:'paint',anchorPoint:true,parentId:'folder'},
+   {id:'coat',kind:'fill',parentId:'folder',maskEffects:[{kind:'noise'},{kind:'anchor',source:'source'}]},
+   {id:'late',kind:'paint',anchorPoint:true,parentId:'folder'}
+ ];
+ assert.deepEqual(paintAnchorSources(anchors,anchors[3]).map(layer=>layer.id),['source']);
+ assert.deepEqual(planMaterialLayers('materialCopy',anchors,{targetId:'folder'}).anchors,[[],[],[[1,2]],[]]);
+ const drop=materialLayerDrop(anchors,['source'],'coat','above');
+ assert.ok(drop);
+ const plan=planMaterialLayers('materialArrange',anchors,{ids:drop.ids,targetId:drop.parentId,
+   anchorId:drop.anchorId,placement:drop.placement});
+ const changed=applyMaterialLayerArrangement(structuredClone(anchors),plan);
+ assert.deepEqual(planMaterialLayers('materialValidate',changed).invalidAnchors,[2]);
+ assert.deepEqual(planMaterialLayers('materialValidate',anchors).invalidAnchors,[]);
+});
+
+test('material folders allow six parent levels and shelf placement shares inherited locks',()=>{
+ const nesting=Array.from({length:7},(_,i)=>({id:'g'+i,kind:'group',parentId:i?'g'+(i-1):null,name:'文件夹 '+i}));
+ assert.deepEqual(planMaterialLayers('materialValidate',nesting).order,[0,1,2,3,4,5,6]);
+ assert.throws(()=>planMaterialLayers('materialValidate',[...nesting,{id:'coat',kind:'fill',parentId:'g6'}]),/超过 6 层/);
+ nesting[0].locked=true;
+ assert.equal(smartMaterialPlacement(nesting,'g4','inside'),null);
+ assert.throws(()=>planMaterialLayers('materialArrange',[...nesting,{id:'free',kind:'fill'}],
+   {ids:['free'],targetId:'g4',placement:'above'}),{status:423,message:'「文件夹 0」已锁定'});
 });

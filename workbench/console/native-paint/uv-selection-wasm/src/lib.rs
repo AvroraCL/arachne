@@ -220,7 +220,7 @@ mod wasm {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn plan_drawing_layer_batch(pointer: *const u8, length: usize) -> u64 {
+    pub unsafe extern "C" fn plan_layer_stack(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&layer_batch::plan(bytes))
     }

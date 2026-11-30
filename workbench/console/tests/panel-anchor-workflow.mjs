@@ -66,6 +66,9 @@ export async function verifyPanelAnchors({page,api,url,paint,origin}){
   assert.deepEqual(await frame(reopened),frames[2]);assert.deepEqual(await frame(reopened,false),material);
   await assert.rejects(api(paint+'/commands',{revision:restored.revision,operations:[{op:'remove',id:source.id}]}),/下层锚点/);
   await assert.rejects(api(paint+'/commands',{revision:restored.revision,operations:[{op:'move',id:source.id,index:restored.paint.layers.length-1}]}),/下层锚点/);
+  await assert.rejects(api(paint+'/commands',{revision:restored.revision,operations:[
+    {op:'arrange',ids:[source.id],parentId:null,anchorId:target.id,placement:'above'}
+  ]}),/下层锚点/);
   const job=await api(paint+'/preview',{revision:restored.revision,requestId:'anchor-bake'});
   let result;
   for(let n=0;n<900;n++){
@@ -83,6 +86,21 @@ export async function verifyPanelAnchors({page,api,url,paint,origin}){
   assert.equal((await frame(faded))[green*15],128);
   const hidden=await api(paint+'/commands',{revision:faded.revision,operations:[{op:'update',id:source.id,patch:{visible:false}}]});
   assert.equal(coverage(await frame(hidden)),0);
+  const grouped=await api(paint+'/commands',{revision:hidden.revision,operations:[
+    {op:'group',ids:[source.id,target.id,folder.paint.layers.at(-1).id],patch:{name:'锚点与蒙版'}}
+  ]});
+  const destination=grouped.paint.layers.find(l=>l.name==='锚点与蒙版');
+  const duplicated=await api(paint+'/commands',{revision:grouped.revision,operations:[{op:'duplicate',id:destination.id}]});
+  const copy=duplicated.paint.layers.find(l=>l.name==='锚点与蒙版 · 副本');
+  const copySource=duplicated.paint.layers.find(l=>l.parentId===copy.id&&l.anchorPoint);
+  const copyTarget=duplicated.paint.layers.find(l=>l.parentId===copy.id&&l.name===target.name);
+  assert.notEqual(copySource.id,source.id);
+  assert.equal(copyTarget.maskEffects[0].source,copySource.id);
+  assert.equal((await api(url)).paint.layers.find(l=>l.id===copyTarget.id).maskEffects[0].source,copySource.id);
+  const undoCopy=await api(paint+'/undo',{revision:duplicated.revision});
+  assert.deepEqual(undoCopy.paint.layers,grouped.paint.layers);
+  const undoGroup=await api(paint+'/undo',{revision:undoCopy.revision});
+  assert.deepEqual(undoGroup.paint.layers,hidden.paint.layers);
   console.log('Panel anchor verified: covered texels after 3 pointer strokes at 256 px:',totals.join(', '),'red luminance: 54');
   return {colorUrl:result.colorUrl,mask:frames[2],material};
 }

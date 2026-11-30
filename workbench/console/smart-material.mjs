@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
-import {layerParent,layerTreeOrder,remapPaintAnchors} from './public/paint-layer-tree.mjs';
+import {layerParent} from './public/paint-layer-tree.mjs';
+import {planMaterialLayers} from './public/material-layer-plan.mjs';
 import {compileLibraryMaterial,libraryOperation} from './public/paint-library.mjs';
 import {imageDocumentLimit} from './public/image-documents.mjs';
 import {insertMaterialLayers} from './public/smart-material-placement.mjs';
@@ -8,12 +9,12 @@ import {isStrokeBlock} from './public/stroke-blocks.mjs';
 export function captureSmartMaterial(paint, groupId) {
   const group=paint.layers.find(layer=>layer.id===groupId);
   if(group?.kind!=='group')throw Error('请在材质图层中选择文件夹');
-  const layers=[group,...layerTreeOrder(paint.layers,groupId)];
+  const plan=planMaterialLayers('materialCopy',paint.layers,{targetId:groupId});
+  const layers=plan.indices.map(index=>paint.layers[index]);
   if(!layers.some(layer=>layer.kind!=='group'))throw Error('请先在文件夹中添加材质图层');
+  if(plan.outsideAnchors)throw Error('请将引用的锚点一并放入智能材质文件夹');
   const materials={},documents={};
   for(const layer of layers){
-    if(layer.maskEffects?.some(effect=>effect.kind==='anchor'&&!layers.some(source=>source.id===effect.source)))
-      throw Error('请将引用的锚点一并放入智能材质文件夹');
     const spatial=layer.kind==='decal'&&layer.space!=='uv'||
       [...(layer.strokes||[]),...(layer.maskStrokes||[])].some(stroke=>isStrokeBlock(stroke)?!!stroke.bindings?.length:
         stroke.uv!==true&&!stroke.transformUV&&!stroke.clearUV);
@@ -65,10 +66,11 @@ export function applySmartMaterial(paint, preset, name, placement) {
     }
     images[documents.get(id)]=copy;
   }
-  const copies=preset.layers.map(layer=>{
+  const anchors=planMaterialLayers('materialPresetAnchors',preset.layers);
+  const copies=preset.layers.map((layer,index)=>{
     const copy=structuredClone(layer),parent=layerParent(copy);
     copy.id=ids.get(copy.id);
-    remapPaintAnchors(copy,ids);
+    for(const [effect,source] of anchors[index])copy.maskEffects[effect].source=ids.get(preset.layers[source].id);
     copy.parentId=parent===null?null:ids.get(parent);
     if(copy.materialId)copy.materialId=materials.get(copy.materialId);
     if(copy.documentMaps)copy.documentMaps=Object.fromEntries(Object.entries(copy.documentMaps).map(([channel,id])=>[channel,documents.get(id)]));
@@ -77,7 +79,8 @@ export function applySmartMaterial(paint, preset, name, placement) {
   copies[0].name=name;
   if(placement){
     insertMaterialLayers(paint.layers,copies,placement);
-    paint.layers=layerTreeOrder(paint.layers);
+    const {order}=planMaterialLayers('materialValidate',paint.layers);
+    paint.layers=order.map(index=>paint.layers[index]);
   }else paint.layers.push(...copies);
   return copies[0].id;
 }

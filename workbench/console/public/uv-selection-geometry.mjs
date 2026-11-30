@@ -293,7 +293,7 @@ function projectJSON(entry,request){
 }
 
 const editSelection=request=>projectJSON('edit_selection',request);
-export const planDrawingLayerBatch=request=>projectJSON('plan_drawing_layer_batch',request);
+export const planLayerStack=request=>projectJSON('plan_layer_stack',request);
 export function drawingLayerLimit(){
   requireKernel();
   return kernel.drawing_layer_limit();
