@@ -13,6 +13,7 @@ import {createStudioGround,placeStudioGround,studioGroundVisible,projectLightRig
 import {applyProjectLens,projectFrame} from './path-trace-camera.mjs';
 import {useRenderTextureAtlas} from './render-texture-atlas.mjs';
 import {completedPathTraceTarget,drawPathTrace} from './path-trace-display.mjs';
+import {processRenderOutput} from './uv-selection-geometry.mjs';
 
 async function loadModel(input){
   const gltf=await createViewportModelLoader().loadAsync('/input/model.glb');
@@ -94,21 +95,16 @@ function pruneRenderHidden(root){
 }
 
 async function downloadLinearExr(renderer,target,settings,region){
-  const [left,top,right,bottom]=region?.pixels||[0,0,target.width,target.height];
-  const width=right-left,height=bottom-top;
-  const [outputWidth,outputHeight]=region?.output||[width,height];
-  const placedX=region&&!region.crop?left:0,placedY=region&&!region.crop?top:0;
+  const {output,left,sourceWidth,bufferPixels,strips}=
+    processRenderOutput({action:'exrStrips',frame:[target.width,target.height],region});
   const space=settings.exrSpace??defaultExrSpace,{matrix,primaries}=exrSpaces[space];
-  const encoder=await createExrScanlines(outputWidth,outputHeight,settings.bitDepth!==32,
+  const encoder=await createExrScanlines(...output,settings.bitDepth!==32,
     primaries,space,matrix,settings.transparent===true);
-  const stripHeight=128;
-  const pixels=new Float32Array(width*Math.min(stripHeight,height)*4),parts=[encoder.header];
-  for(let y=0;y<outputHeight;y+=stripHeight){
-    const rows=Math.min(stripHeight,outputHeight-y),start=Math.max(y,placedY);
-    const end=Math.min(y+rows,placedY+height),count=Math.max(0,end-start);
-    const source=pixels.subarray(0,count*width*4);
-    if(count)await renderer.readRenderTargetPixelsAsync(target,left,target.height-(top+end-placedY),width,count,source);
-    parts.push(encoder.strip(y,rows,source,placedX,start,width));
+  const pixels=new Float32Array(bufferPixels*4),parts=[encoder.header];
+  for(const {first,rows,read,top} of strips){
+    const source=pixels.subarray(0,(read?.[3]??0)*sourceWidth*4);
+    if(read)await renderer.readRenderTargetPixelsAsync(target,...read,source);
+    parts.push(encoder.strip(first,rows,source,left,top,sourceWidth));
   }
   // The isolated browser stays open until the worker collects the download.
   const anchor=document.createElement('a');

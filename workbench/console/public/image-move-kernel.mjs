@@ -29,7 +29,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
 
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,pack_live_textures,
   compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
-  decode_brush_tile_rgba,convert_display_rgba,raster_live_channel,write_exr_header,write_exr_scanlines,pack_render_png_rows,
+  decode_brush_tile_rgba,raster_live_channel,write_exr_header,write_exr_scanlines,pack_render_png_rows,
   link_model_vertices,smooth_model_vertices,query_model_marquee,group_viewport_aliases,build_viewport_polygons,
   transform_viewport_vertices}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
@@ -197,25 +197,6 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
       previousTransfer=transfer;
     }
     return bytes;
-  }
-  function displayRGB(target,pixels,decoding,encoding,matrix,proof,warning){
-    // Keep the original Float64 transfer and use one reusable strip for the 4K frame.
-    const decodeAt=spriteAt, matrixAt=decodeAt+256*8, proofAt=matrixAt+9*8;
-    const encodeAt=proofAt+9*8, pixelsAt=encodeAt+encoding.length;
-    const capacity=Math.min(pixels.length,pixelsPerStrip*4);
-    const bytes=scratch(pixelsAt+capacity);
-    new Float64Array(memory.buffer,decodeAt,256).set(decoding);
-    new Float64Array(memory.buffer,matrixAt,9).set(matrix);
-    new Float64Array(memory.buffer,proofAt,9).set(proof);
-    bytes.set(encoding,encodeAt);
-    for(let offset=0;offset<pixels.length;offset+=capacity){
-      const end=Math.min(offset+capacity,pixels.length);
-      const strip=bytes.subarray(pixelsAt,pixelsAt+end-offset);
-      strip.set(pixels.subarray(offset,end));
-      convert_display_rgba(pixelsAt,strip.length/4,decodeAt,matrixAt,proofAt,encodeAt,warning);
-      target.set(strip,offset);
-    }
-    return true;
   }
   function exr(width,height,half,primaries,space,matrix,transparent){
     const colorId=new TextEncoder().encode(space),idAt=spriteAt+32,headerAt=idAt+colorId.length;
@@ -506,7 +487,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return true;
   }
-  return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile,displayRGB,liveRaster,
+  return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile,liveRaster,
     exr,pngStrip,linkedVertices,smoothVertices,marquee,primitiveTopology,vertexTransform};
 }
 
@@ -529,7 +510,6 @@ export function compositeBrushTile(...inputs){return composite?.brush(...inputs)
 export function decodeBrushImage(...inputs){return composite?.decodeBrushImage(...inputs);}
 export function selectionBrushMask(...inputs){return composite?.selectionBrushMask(...inputs);}
 export function decodeBrushTile(...inputs){return composite?.decodeBrushTile(...inputs);}
-export function convertDisplayRGB(...inputs){return composite?.displayRGB(...inputs);}
 export function rasterLiveChannel(...inputs){return composite?.liveRaster(...inputs);}
 export function linkModelVertices(parts){return composite?.linkedVertices(parts);}
 export function transformViewportVertices(...inputs){

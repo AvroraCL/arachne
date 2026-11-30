@@ -77,6 +77,21 @@ pub(crate) fn decode_srgb64(value: f64) -> f64 {
     sample_f64::<SRGB, false>(value, [0.0; 3])
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn working_component<const ENCODE: bool>(space: &str) -> impl Fn(f64) -> f64 {
+    let transfer = document_transfer(space, ENCODE);
+    let sample = match transfer.kind {
+        LINEAR => sample_f64::<LINEAR, ENCODE>,
+        SRGB => sample_f64::<SRGB, ENCODE>,
+        POWER => sample_f64::<POWER, ENCODE>,
+        VIDEO => sample_f64::<VIDEO, ENCODE>,
+        ECI => sample_f64::<ECI, ENCODE>,
+        PROPHOTO => sample_f64::<PROPHOTO, ENCODE>,
+        _ => unreachable!(),
+    };
+    move |value| sample(value, transfer.curve)
+}
+
 macro_rules! apply_transfer {
     ($encode:expr, $kind:expr, $run:ident, $input:expr, $output:expr, $params:expr, $gray:expr) => {
         match ($kind, $encode) {

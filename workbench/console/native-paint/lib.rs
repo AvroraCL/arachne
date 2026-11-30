@@ -160,6 +160,8 @@ mod blender_json;
 mod cycles_capture;
 mod render_lighting;
 mod render_region;
+#[cfg(test)]
+mod render_readback;
 mod render_png;
 pub use render_png::{png_size_matches, write_render_png};
 mod render_exr;

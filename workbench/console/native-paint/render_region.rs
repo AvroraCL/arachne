@@ -1,6 +1,6 @@
 //! Map top-left render rectangles to output pixels and Blender's bottom-left border.
 
-fn output_size(
+pub(crate) fn output_size(
     [width, height]: [u32; 2],
     [left, top, right, bottom]: [u32; 4],
     crop: bool,

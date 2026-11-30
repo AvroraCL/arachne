@@ -239,6 +239,9 @@ enum Request {
         request: super::render_preferences::Request,
         catalog: Catalog,
     },
+    Output {
+        request: super::render_output::Request,
+    },
     Passes {
         raw: Value,
         width: f64,
@@ -257,6 +260,7 @@ pub(super) fn process(payload: &[u8]) -> Result<Value> {
         Request::LightPaths { raw } => Ok(Value::Object(cycles_light_paths::checked(&raw)?)),
         Request::LightPathCatalog => Ok(cycles_light_paths::schema()),
         Request::Delivery { request, catalog } => request.apply(&catalog),
+        Request::Output { request } => Ok(request.apply()?),
         Request::Passes { raw, width, height } => Ok(json!(render_passes(&raw, width, height)?)),
         Request::PassCatalog => {
             let passes: IndexMap<_, _> = cycles_passes::AVAILABLE

@@ -1,18 +1,10 @@
-import {decodeComponent,encodeComponent} from './image-display-rgb.mjs';
+import {workingColorCurve} from './image-display-rgb.mjs';
 import {compositeBrushTile,decodeBrushImage,decodeBrushTile,moveKernelReady,prepareMoveKernel} from './image-move-kernel.mjs';
 
 // Only the pixels below the brush are mutable here. The compositor supplies the
 // saved layer, its mask and the composites on either side in linear premultiplied RGBA.
 const side=512,area=side*side,grid=4096;
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
-const curves=new Map();
-function colorCurve(space){
-  if(!curves.has(space))curves.set(space,{
-    linear:Float32Array.from({length:256},(_,i)=>space==='linear'?i/255:decodeComponent(i/255,space)),
-    byte:Uint8ClampedArray.from({length:65536},(_,i)=>255*(space==='linear'?i/65535:encodeComponent(i/65535,space)))
-  });
-  return curves.get(space);
-}
 
 function featherBox(radius){
   const variance=radius*radius/3,half=Math.floor((Math.sqrt(1+12*variance)-1)/2);
@@ -48,7 +40,7 @@ export function renderBrushTile(tile,edits,state,images,commit=false,clipToTile=
   const w=r-l,h=b-t;
   if(w<=0||h<=0||l<tile.x||t<tile.y||r>tile.x+side||b>tile.y+side)return;
   const box=[l,t,w,h];
-  const curve=colorCurve(space);
+  const curve=workingColorCurve(space);
   const inks=edits.map(({stroke:s})=>{
     const rgb=s.color?.slice(1).match(/../g).map(v=>curve.linear[parseInt(v,16)]);
     if(rgb&&space.startsWith('gray-'))rgb.fill(.2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2]);
@@ -115,7 +107,7 @@ export function createBrushTiles(read){
       return;
     }
     if(flat?.revision===state.revision){
-      const active=decodeBrushTile(flat.frame.pixels,grid,x,y,side,side,colorCurve(state.space));
+      const active=decodeBrushTile(flat.frame.pixels,grid,x,y,side,side,workingColorCurve(state.space));
       const candidate={key,x,y,active};
       if(active&&flat.edits.every(edit=>renderBrushTile(candidate,[edit],state,images,true,true))){
         previous=tile?.key===identity?tile:null;tile=candidate;return;

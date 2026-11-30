@@ -2,20 +2,12 @@
 // The saved canvas supplies the background outside the original layer bounds.
 import {placedImageBounds,unionImageBounds} from './image-layout.mjs';
 import {documentFrame,editingSide as grid} from './image-document-size.mjs';
-import {decodeComponent,encodeComponent} from './image-display-rgb.mjs';
+import {workingColorCurve} from './image-display-rgb.mjs';
 import {blendMoveStack,blendOverlayBand,moveKernelReady,prepareMoveKernel} from './image-move-kernel.mjs';
 
 const overlaps=(a,b)=>a[0]<b[2]&&b[0]<a[2]&&a[1]<b[3]&&b[1]<a[3];
 const enabledStyle=l=>Object.values(l.styles??{}).some(style=>style.enabled);
 const pixelBounds=box=>box.map((v,i)=>i<2?Math.floor(v*grid)-2:Math.ceil(v*grid)+2);
-const curves=new Map();
-function colorCurve(space){
-  if(!curves.has(space))curves.set(space,{
-    linear:Float32Array.from({length:256},(_,i)=>space==='linear'?i/255:decodeComponent(i/255,space)),
-    byte:Uint8ClampedArray.from({length:65536},(_,i)=>255*(space==='linear'?i/65535:encodeComponent(i/65535,space)))
-  });
-  return curves.get(space);
-}
 
 function nativeWindow(rect){
   const side=[256,512,768,1024,1536,2048].find(n=>n>=Math.max(rect[2]-rect[0],rect[3]-rect[1]));
@@ -354,7 +346,7 @@ export function createMovePreview(onReady){
       const overlays=front.filter(layer=>layer.underlay);
       // Higher selected sprites are drawn in their own pass.
       const layers=overlays.length?stack.filter(l=>l.order===undefined||l.order<=order):null;
-      const transfer=colorCurve(state.colorSpace);
+      const transfer=workingColorCurve(state.colorSpace);
       if(front.length===1&&layers?.length===2)
         blendOverlayBand(part.sprite,patch,x,y,left,top,front[0],transfer);
       else blendMoveStack(part.sprite,patch,x,y,left,top,front,layers,transfer);

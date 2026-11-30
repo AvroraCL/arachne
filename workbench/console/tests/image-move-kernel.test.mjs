@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
 import test from 'node:test';
 import {decodeComponent,encodeComponent,writeDisplayRGB} from '../public/image-display-rgb.mjs';
-import {bindMoveKernel,moveKernelReady,prepareMoveKernel} from '../public/image-move-kernel.mjs';
+import {bindMoveKernel} from '../public/image-move-kernel.mjs';
 
 test('Rust pen subdivision preserves the open and closed path vertices',async()=>{
   const wasm=await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
@@ -210,31 +210,27 @@ test('Rust brush tile decode keeps cropped working-space colors and hidden RGB e
   assert.deepEqual(actual,reference,'later tiles do not overwrite pixels already held by the brush');
 });
 
-test('Rust display conversion preserves ICC preview bytes, soft alpha and the gamut marker across strips',async t=>{
+test('Rust display conversion preserves ICC preview bytes, soft alpha and the gamut marker across strips',()=>{
   const source=pixels(32768*2+29,961);
   source.set([0,255,0,93,0,255,0,0],4*(32768-1));
+  // Hashes from the original JavaScript ICC path, before initializing its optional accelerator.
   const cases=[
-    ['display-p3',true,'display-p3'],['display-p3',true,'srgb'],
-    ['rec2020',false,'display-p3'],['adobe-rgb',false,'srgb'],
-    ['linear-srgb',false,'srgb'],['prophoto-rgb',true,'display-p3']
+    ['display-p3',true,'display-p3','0437eb5a42e56200106b4ad6c7d081b903726d8b4ea73a386d4b439a7311b42a'],
+    ['display-p3',true,'srgb','3c6ec0520db3ae94f41527eae9d3ddb20452286de469d61cad751b8a291b8847'],
+    ['rec2020',false,'display-p3','13971229a2d62a611c94c13726eceab8c67ba9db478acdb514607182b83b40ae'],
+    ['adobe-rgb',false,'srgb','94a05d1327ef756a239e6fd62c6e5550d8eb8722f6c152575d4a84a8fb1fd80d'],
+    ['linear-srgb',false,'srgb','72f3d3912a0f57e6df430b57805a6c680132ddb01d8335c0909630e643dd632e'],
+    ['prophoto-rgb',true,'display-p3','dd940b74b6eaa9816f5f7108e7fe02fe44ea9287c4bee37a3dba7c0e4941e338']
   ];
-  const reference=cases.map(args=>{
+  for(const [space,warn,output,digest] of cases){
     const target=new Uint8ClampedArray(source.length);
-    writeDisplayRGB(target,source,...args);
-    return target;
-  });
-  const wasm=await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
-  const fetch=t.mock.method(globalThis,'fetch',()=>new Response(wasm,{headers:{'Content-Type':'application/wasm'}}));
-  await prepareMoveKernel();
-  fetch.mock.restore();
-  assert.ok(moveKernelReady());
-  for(const [i,args] of cases.entries()){
+    writeDisplayRGB(target,source,space,warn,output);
+    assert.equal(createHash('sha256').update(target).digest('hex'),digest);
     const inPlace=source.slice();
-    writeDisplayRGB(inPlace,inPlace,...args);
-    assert.deepEqual(inPlace,reference[i]);
-    const target=new Uint8ClampedArray(source.length);
-    writeDisplayRGB(target,source,...args);
-    assert.deepEqual(target,reference[i]);
+    writeDisplayRGB(inPlace,inPlace,space,warn,output);
+    assert.deepEqual(inPlace,target);
+    if(space==='display-p3'&&output==='display-p3'){
+      assert.deepEqual([...target.subarray(4*(32768-1),4*(32768+1))],[243,177,80,93,0,255,0,0]);
+    }
   }
-  assert.deepEqual([...reference[0].subarray(4*(32768-1),4*(32768+1))],[243,177,80,93,0,255,0,0]);
 });

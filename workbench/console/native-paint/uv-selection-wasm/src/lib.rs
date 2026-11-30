@@ -41,6 +41,16 @@ mod render_light_rig;
 mod render_lighting;
 #[path = "../../render_region.rs"]
 mod render_region;
+#[path = "../../render_readback.rs"]
+mod render_readback;
+// Only the component formulas are needed by browser working colors.
+#[allow(dead_code)]
+#[path = "../../transfer.rs"]
+mod transfer;
+#[path = "../../working_display.rs"]
+mod working_display;
+mod working_colors;
+mod render_output;
 mod render_options;
 mod render_preferences;
 mod render_scene;
@@ -333,6 +343,15 @@ mod wasm {
     pub unsafe extern "C" fn process_render_options(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         match render_options::process(bytes) {
+            Ok(value) => reply(&serde_json::json!({"value": value})),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn process_working_color(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::working_colors::process(bytes) {
             Ok(value) => reply(&serde_json::json!({"value": value})),
             Err(error) => reply(&serde_json::json!({"error": error})),
         }

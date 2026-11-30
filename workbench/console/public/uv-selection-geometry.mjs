@@ -376,6 +376,33 @@ export function registeredGlbJsonSize(header){
 export const inspectRenderScene=(description,flags)=>projectJSON('inspect_render_scene',flags??null,description);
 export const processRenderVisibility=request=>projectJSON('process_render_visibility',request).visibility;
 export const processRenderOptions=request=>projectJSON('process_render_options',request).value;
+export const processRenderOutput=request=>processRenderOptions({operation:'output',request});
+export const processWorkingColor=request=>projectJSON('process_working_color',request).value;
+export const workingColorComponent=(id,value,encode)=>kernel.working_color_component(id,value,encode);
+export function workingColorTransferTable(id){
+  const linearSize=256*4,length=linearSize+65536,pointer=kernel.allocate(length);
+  try{
+    kernel.working_color_transfer_table(id,pointer);
+    const bytes=new Uint8Array(kernel.memory.buffer,pointer,length).slice();
+    return {linear:new Float32Array(bytes.buffer,0,256),byte:new Uint8ClampedArray(bytes.buffer,linearSize)};
+  }finally{kernel.release(pointer,length);}
+}
+export function convertWorkingColorDisplay(target,pixels,id,p3,gamut){
+  if(!pixels.length||!kernel.working_color_needs_display(id,p3,gamut)){
+    if(target!==pixels)target.set(pixels);
+    return;
+  }
+  const capacity=Math.min(pixels.length,32768*4),pointer=kernel.allocate(capacity);
+  try{
+    for(let offset=0;offset<pixels.length;offset+=capacity){
+      const end=Math.min(offset+capacity,pixels.length),length=end-offset;
+      new Uint8Array(kernel.memory.buffer,pointer,length).set(
+        pixels.subarray?pixels.subarray(offset,end):pixels.slice(offset,end));
+      kernel.convert_working_color_display(id,p3,gamut,pointer,length);
+      target.set(new Uint8Array(kernel.memory.buffer,pointer,length),offset);
+    }
+  }finally{kernel.release(pointer,capacity);}
+}
 export const processRenderLighting=request=>projectJSON('process_render_lighting',request).value;
 export const processRenderCamera=request=>projectJSON('process_render_camera',request).value;
 export const processRenderAppearance=request=>projectJSON('process_render_appearance',request).value;
