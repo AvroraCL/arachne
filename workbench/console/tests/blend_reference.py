@@ -143,3 +143,24 @@ def occupied_tiles(pixels):
         ids = np.flatnonzero(tile[:,3]>0)
         if len(ids):
             yield ids+start, tile[ids]
+
+
+def encode_document_reference(result, space):
+    """Straight working-space bytes with the document's original NumPy rounding."""
+    from image_color_spaces import encode
+    out = np.zeros((len(result),4),dtype=np.uint8)
+    for start in range(0,len(result),131072):
+        part = result[start:start+131072]
+        active = np.flatnonzero(part[:,3]>0)
+        if not len(active):
+            continue
+        if len(active)==len(part):
+            active = slice(None)
+        pixels = part[active]
+        rgb = pixels[:,:3]/pixels[:,3:]
+        if space!='linear':
+            rgb = encode(rgb,space)
+        tile = out[start:start+len(part)]
+        tile[active,:3] = np.rint(np.clip(rgb,0,1)*255)
+        tile[active,3] = np.rint(np.clip(pixels[:,3],0,1)*255)
+    return out

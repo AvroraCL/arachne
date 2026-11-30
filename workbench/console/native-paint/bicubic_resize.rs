@@ -27,7 +27,8 @@ pub(crate) fn fit_square([width, height]: [usize; 2], side: usize) -> [usize; 2]
     }
 }
 
-pub(crate) struct PreviewFrame {
+#[repr(C)]
+pub struct PreviewFrame {
     pub(crate) origin: [usize; 2],
     pub(crate) shape: [usize; 2],
     pub(crate) target: [usize; 2],
@@ -39,21 +40,37 @@ pub(crate) struct PreviewFrame {
 /// the original grid so its filter can sample across the crop boundary.
 impl PreviewFrame {
     pub(crate) fn new(size: usize, [width, height]: [usize; 2], [x, y, w, h]: [f64; 4], limit: usize) -> Option<Self> {
-        let factor = size as f64 / 4096.0;
-        let bounds = [(x * factor).max(0.0), (y * factor).max(0.0),
-                      ((x + w) * factor).min(size as f64), ((y + h) * factor).min(size as f64)];
+        Self::for_document([size; 2], [width, height], [x, y, w, h], limit, None, None)
+    }
+
+    pub(crate) fn for_document(
+        [source_w, source_h]: [usize; 2], [width, height]: [usize; 2], [x, y, w, h]: [f64; 4],
+        limit: usize, target: Option<[usize; 2]>, window: Option<[usize; 2]>,
+    ) -> Option<Self> {
+        let (factor, [ox, oy]) = match window {
+            Some(origin) => (1.0, origin.map(|value| value as f64)),
+            None => (source_h as f64 / 4096.0, [0.0; 2]),
+        };
+        let bounds = [(x * factor - ox).max(0.0), (y * factor - oy).max(0.0),
+                      ((x + w) * factor - ox).min(source_w as f64),
+                      ((y + h) * factor - oy).min(source_h as f64)];
         if !(bounds[0] < bounds[2] && bounds[1] < bounds[3] && width > 0 && height > 0) {
             return None;
         }
-        let scale = (limit as f64 / width.max(height) as f64).min(1.0);
-        let target = [width, height].map(|dim| (dim as f64 * scale).round_ties_even().max(1.0) as usize);
+        let target = target.unwrap_or_else(|| {
+            let scale = (limit as f64 / width.max(height) as f64).min(1.0);
+            [width, height].map(|dim| (dim as f64 * scale).round_ties_even().max(1.0) as usize)
+        });
+        if target.contains(&0) {
+            return None;
+        }
         if bounds.iter().all(|value| value.fract() == 0.0) {
             let [left, top, right, bottom] = bounds.map(|value| value as usize);
             let shape = [right - left, bottom - top];
             Some(Self { origin: [left, top], shape, target, region: [0., 0., shape[0] as f32, shape[1] as f32],
                         resize: shape != target })
         } else {
-            Some(Self { origin: [0, 0], shape: [size, size], target, region: bounds.map(|value| value as f32), resize: true })
+            Some(Self { origin: [0, 0], shape: [source_w, source_h], target, region: bounds.map(|value| value as f32), resize: true })
         }
     }
 }
@@ -213,7 +230,7 @@ fn vertical<const N: usize>(
     }
 }
 
-fn resize<const N: usize>(
+pub(crate) fn resize<const N: usize>(
     mut prepare: impl FnMut(usize, &mut [Pixel<N>]),
     [width, height]: [usize; 2],
     [out_w, out_h]: [usize; 2],

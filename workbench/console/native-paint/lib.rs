@@ -151,6 +151,7 @@ mod stroke_blocks;
 mod stroke_inflate;
 pub mod file_hash;
 mod document_png;
+mod framed_document;
 pub use document_png::extract_mesh_mask;
 mod document_stack;
 mod drawing_scratch;

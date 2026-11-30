@@ -44,18 +44,22 @@ pub(crate) fn unit_byte(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8
 }
 
+#[inline]
+pub(crate) fn encode_pixel([r, g, b, alpha]: [f32; 4], encode_rgb: impl Fn([f32; 3]) -> [u8; 3]) -> [u8; 4] {
+    if alpha > 0.0 {
+        let [r, g, b] = encode_rgb([r / alpha, g / alpha, b / alpha]);
+        [r, g, b, unit_byte(alpha)]
+    } else {
+        [0; 4]
+    }
+}
+
 fn encode_rgba(
     pixels: &[[f32; 4]], output: &mut [MaybeUninit<[u8; 4]>],
     encode_rgb: impl Fn([f32; 3]) -> [u8; 3],
 ) {
-    for (&[r, g, b, alpha], destination) in pixels.iter().zip(output) {
-        let packed = if alpha > 0.0 {
-            let [r, g, b] = encode_rgb([r / alpha, g / alpha, b / alpha]);
-            [r, g, b, unit_byte(alpha)]
-        } else {
-            [0; 4]
-        };
-        destination.write(packed);
+    for (&pixel, destination) in pixels.iter().zip(output) {
+        destination.write(encode_pixel(pixel, &encode_rgb));
     }
 }
 

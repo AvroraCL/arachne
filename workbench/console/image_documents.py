@@ -17,16 +17,16 @@ from paint_kernel import (adjustment_kernels, affine_sampling_kernel, bicubic_re
                           composite_tile_kernel,
                           document_encoding_kernel, document_raster_kernel, document_stack_kernel, drawing_scratch_kernel,
                           document_png_kernels, drawing_source_kernel, guided_selection_kernel,
-                          image_gradient_kernel, image_warp_tiles_kernel,
+                          framed_document_kernel, image_gradient_kernel, image_warp_tiles_kernel,
                           feathered_mask_kernels, rgba_decoding_kernel, warp_setup_kernel,
                           opacity_planes_kernel, raster_selection_kernel, selection_morphology_kernel,
                           document_mask_kernel, shape_kernels, spatial_filter_kernel,
-                          srgb_encoding_kernel, composite_layer_style_kernel, styled_source_kernel)
+                          composite_layer_style_kernel, styled_source_kernel)
 from image_filters import alpha_bounds, blur_gaussian, gaussian_box
 from image_raster_tools import flood_layer, clone_layer
 
 
-from image_color_spaces import (GRAY_SPACES, PROFILED_SPACES, convert_pixels, decode, encode, image_input, profile_bytes)
+from image_color_spaces import (GRAY_SPACES, PROFILED_SPACES, convert_pixels, decode, image_input, profile_bytes)
 
 
 class ImageSurface(Surface):
@@ -820,15 +820,20 @@ def composite_document(document,assets,size=4096,inspect_mask=None,alpha_only=Fa
         if mask is not None:
             mask.bytes(pixels)
         return pixels.reshape(size,size,4)[::-1]
-    result=np.zeros((size*size,4),dtype=np.float32)
-    space=document['colorSpace']
-    def color(text):
-        c=np.array(list(bytes.fromhex(text[1:])),dtype=np.float32)/255
-        return decode(c,space)
-    composite_stack(result,layers,surface,assets,space,color)
+    result = document_plane(document,assets,surface)
     if alpha_only:
         return result[:,3].reshape(size,size)[::-1].copy()
-    return encode_document_pixels(result,space).reshape(size,size,4)[::-1]
+    return encode_document_pixels(result,document['colorSpace']).reshape(size,size,4)[::-1]
+
+
+def document_plane(document,assets,surface):
+    result = np.zeros((len(surface.allowed),4),dtype=np.float32)
+    space = document['colorSpace']
+    def color(text):
+        c = np.array(list(bytes.fromhex(text[1:])),dtype=np.float32)/255
+        return decode(c,space)
+    composite_stack(result,document['layers'],surface,assets,space,color)
+    return result
 
 
 def opacity_preview(document, assets, planes):
@@ -869,30 +874,10 @@ def opacity_preview(document, assets, planes):
 
 
 def encode_document_pixels(result,space):
-    if result.dtype==np.float32 and result.flags.carray:
-        if space=='srgb':
-            if (native := srgb_encoding_kernel()) is not None:
-                return native(result)
-        elif (native := document_encoding_kernel()) is not None:
-            return native(result,space)
-    # Transparent pixels have zero straight RGB. Limit color conversion to
-    # occupied pixels, keeping the same tiles and float32 rounding.
-    out = np.zeros((len(result),4),dtype=np.uint8)
-    for start in range(0,len(result),131072):
-        part = result[start:start+131072]
-        active = np.flatnonzero(part[:,3]>0)
-        if not len(active):
-            continue
-        if len(active)==len(part):
-            active = slice(None)
-        pixels = part[active]
-        rgb = pixels[:,:3]/pixels[:,3:]
-        if space != 'linear':
-            rgb = encode(rgb,space)
-        tile = out[start:start+len(part)]
-        tile[active,:3] = np.rint(np.clip(rgb,0,1)*255)
-        tile[active,3] = np.rint(np.clip(pixels[:,3],0,1)*255)
-    return out
+    native = document_encoding_kernel()
+    if native is None:
+        raise RuntimeError('图像像素输出需要新版 Rust 内核，请重新构建工作台')
+    return native(np.require(result,np.float32,('C','A')),space)
 
 
 def layout_probe(document, assets, size, probe):
@@ -1055,25 +1040,34 @@ def resize_document_bytes(pixels, target, box=None):
     return np.asarray(Image.fromarray(pixels).resize(target,Image.Resampling.BICUBIC,box=box))
 
 
+def document_output_kernel():
+    native = framed_document_kernel()
+    if native is None:
+        raise RuntimeError('图像画布输出需要新版 Rust 内核，请重新构建工作台')
+    return native
+
+
 def framed_pixels(pixels, document, limit=None, target=None, window=None):
-    width, height = document.get('width',4096), document.get('height',4096)
-    x,y,w,h = document_frame(document)
-    if limit is not None:
-        scale = min(1,limit/max(width,height))
-        width,height = max(1,round(width*scale)),max(1,round(height*scale))
-    if target is not None:
-        width,height=target
-    factor = 1 if window else pixels.shape[0]/4096
-    ox,oy = window[:2] if window else (0,0)
-    box = [max(0,x*factor-ox),max(0,y*factor-oy),
-           min(pixels.shape[1],(x+w)*factor-ox),min(pixels.shape[0],(y+h)*factor-oy)]
-    if all(value.is_integer() for value in map(float,box)):
-        left,top,right,bottom=map(int,box)
-        cropped=pixels[top:bottom,left:right]
-        if (right-left,bottom-top)==(width,height):
-            return cropped
-        return resize_document_bytes(cropped,(width,height))
-    return resize_document_bytes(pixels,(width,height),box)
+    layout,_ = document_output_kernel()
+    frame = layout(pixels.shape[:2][::-1],(document.get('width',4096),document.get('height',4096)),
+                   document_frame(document),limit,target,window)
+    left,top = frame.origin
+    width,height = frame.shape
+    cropped = pixels[top:top+height,left:left+width]
+    if frame.resize:
+        return resize_document_bytes(cropped,tuple(frame.target),tuple(frame.region))
+    return cropped
+
+
+def finish_document(document,assets,size,target=None,*,limit=None,png=False):
+    layout,finish = document_output_kernel()
+    if target is None and limit is None:
+        frame = layout((size,size),(size,size),(0,0,4096,4096))
+    else:
+        dimensions = document.get('width',4096),document.get('height',4096)
+        frame = layout((size,size),dimensions,document_frame(document),limit,target)
+    pixels = document_plane(document,assets,ImageSurface(size,assets))
+    return finish(pixels,size,frame,document['colorSpace'],png)
 
 
 def document_pixel(document, assets, point):
@@ -1088,7 +1082,7 @@ def document_pixel(document, assets, point):
     return framed_composite(document,assets,size,resolution=4096)[y:y+1,x:x+1]
 
 
-def framed_composite(document, assets, target, inspect_mask=None, resolution=None):
+def framed_composite(document, assets, target, inspect_mask=None, resolution=None, *, png=False):
     x,y,w,h = document_frame(document)
     if resolution is None:
         resolution = min(4096,max(1,math.ceil(4096*max(target[0]/w,target[1]/h))))
@@ -1102,8 +1096,12 @@ def framed_composite(document, assets, target, inspect_mask=None, resolution=Non
         window = (min(left,4096-side),min(top,4096-side),side)
         pixels = exact_stroke_window(document,assets,window,inspect_mask)
         if pixels is not None:
-            return framed_pixels(pixels,document,target=target,window=window)
-    return framed_pixels(composite_document(document,assets,resolution,inspect_mask),document,target=target)
+            framed = framed_pixels(pixels,document,target=target,window=window)
+            return png_bytes(framed,document['colorSpace']) if png else framed
+    if inspect_mask:
+        framed = framed_pixels(composite_document(document,assets,resolution,inspect_mask),document,target=target)
+        return png_bytes(framed,document['colorSpace']) if png else framed
+    return finish_document(document,assets,resolution,target,png=png)
 
 
 _cache=OrderedDict()
@@ -1120,7 +1118,7 @@ def document_pixels(document,assets,size):
             target=max(1,round(width*scale)),max(1,round(height*scale))
             pixels=framed_composite(document,assets,target,resolution=resolution)
         else:
-            pixels=framed_pixels(composite_document(document,assets,resolution),document,size)
+            pixels=finish_document(document,assets,resolution,limit=size)
         if shared:
             return pixels
         # A crop may still own its entire editing grid through a NumPy view.

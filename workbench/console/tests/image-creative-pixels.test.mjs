@@ -1609,7 +1609,8 @@ for size,window in [(256,None),(1024,None),(256,(0,0,256)),(256,(1904,1904,256))
 test('sparse RGBA encoding preserves hidden RGB, faint alpha, rounding and dense tiles',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import encode, encode_document_pixels
+from image_color_spaces import encode
+from image_documents import encode_document_pixels
 rng=np.random.default_rng(811)
 # Cross a compositor tile boundary. RGB at zero alpha and very faint coverage
 # must follow the same straight-alpha convention as a full-frame conversion.
@@ -3358,11 +3359,11 @@ print('native')
 
 test('native working-space output matches transparent and quantized pixels for installed profiles',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
 import numpy as np
 from image_color_spaces import PROFILE_FILES,decode
 from image_documents import encode_document_pixels
 from paint_kernel import document_encoding_kernel
+from tests.blend_reference import encode_document_reference
 
 if document_encoding_kernel() is None:
     print('unbuilt')
@@ -3377,11 +3378,8 @@ for space in ('linear',*PROFILE_FILES):
     source=samples.copy()
     source[:len(values),:3]=np.column_stack((values,np.roll(values,9),np.roll(values,22)))
     source[:len(values),:3]*=source[:len(values),3:]
-    with (patch('image_documents.document_encoding_kernel',return_value=None),
-          patch('image_documents.srgb_encoding_kernel',return_value=None)):
-        expected=encode_document_pixels(source,space)
-    with patch('image_documents.encode',side_effect=AssertionError('used Python encoder')):
-        actual=encode_document_pixels(source,space)
+    expected=encode_document_reference(source,space)
+    actual=encode_document_pixels(source,space)
     np.testing.assert_array_equal(actual,expected)
     assert not actual[source[:,3]==0].any()
     if space.startswith('gray'):
@@ -3394,11 +3392,11 @@ print('native')
 
 test('native sRGB bytes agree around transfer and alpha rounding boundaries',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
 import numpy as np
 from image_color_spaces import decode
 from image_documents import encode_document_pixels
 from paint_kernel import srgb_encoding_kernel
+from tests.blend_reference import encode_document_reference
 
 if srgb_encoding_kernel() is None:
     print('unbuilt')
@@ -3411,8 +3409,7 @@ case=np.empty((len(neighbors)*4,4),dtype=np.float32)
 for tile,alpha in zip(np.split(case,4),[1,.36,1e-9,0]):
     tile[:,:3]=np.column_stack((neighbors,np.roll(neighbors,5),rng.uniform(-.1,1.1,len(tile))))*alpha
     tile[:,3]=alpha
-with patch('image_documents.srgb_encoding_kernel',return_value=None):
-    expected=encode_document_pixels(case,'srgb')
+expected=encode_document_reference(case,'srgb')
 np.testing.assert_array_equal(encode_document_pixels(case,'srgb'),expected)
 assert (expected[-len(neighbors):]==0).all()
 print('native')
@@ -4344,6 +4341,62 @@ print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to test selection transform coverage');
   else assert.equal(outcome.trim(),'native');
+});
+
+test('native document framing preserves fractional and clamped crop pixels, transfer and PNG metadata',()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`
+from io import BytesIO
+import numpy as np
+from PIL import Image
+from image_color_spaces import PROFILE_FILES
+from image_documents import encode_document_pixels, framed_pixels, png_bytes
+from paint_kernel import framed_document_kernel
+
+plan,finish=framed_document_kernel()
+side=147
+rng=np.random.default_rng(375)
+linear=rng.random((side,side,4),dtype=np.float32)
+linear[:,:,:3]*=linear[:,:,3:]
+linear[8::3,8::2]=0
+linear[::13,::9,3]=1/510
+source=linear.reshape(-1,4)
+
+def reference(pixels,doc,target,window):
+    x,y,w,h=doc['frame']
+    factor=1 if window else side/4096
+    ox,oy=window[:2] if window else (0,0)
+    box=(max(0,x*factor-ox),max(0,y*factor-oy),
+         min(side,(x+w)*factor-ox),min(side,(y+h)*factor-oy))
+    if all(float(value).is_integer() for value in box):
+        left,top,right,bottom=map(int,box)
+        working=pixels[top:bottom,left:right]
+        if working.shape[:2]==target[::-1]:
+            return working
+        return np.asarray(Image.fromarray(working).resize(target,Image.Resampling.BICUBIC))
+    return np.asarray(Image.fromarray(pixels).resize(target,Image.Resampling.BICUBIC,box=box))
+
+grid=4096/side
+for space in ('linear',*PROFILE_FILES):
+    byte_grid=encode_document_pixels(source,space).reshape(side,side,4)[::-1]
+    for box,target,window in (
+        ((0,0,4096,4096),(side,side),None),
+        ((0,0,4096,4096),(123,37),None),
+        ((grid*10,grid*10,grid*49,grid*73),(51,61),None),
+        ((309.25,1224.5,2630.25,2110.125),(65,82),None),
+        ((4001,3950,82,105),(82,105),(3949,3949,side)),
+        ((3920,3943,112,67),(123,35),(3949,3949,side)),
+        ((3971.5,3987.25,47.5,69.25),(135,97),(3949,3949,side)),
+    ):
+        doc=dict(width=target[0],height=target[1],frame=box)
+        expected=reference(byte_grid,doc,target,window)
+        np.testing.assert_array_equal(framed_pixels(byte_grid,doc,window=window),expected)
+        layout=plan((side,side),target,box,window=window)
+        np.testing.assert_array_equal(finish(source,side,layout,space),expected)
+        encoded=finish(source,side,layout,space,True)
+        assert encoded==png_bytes(expected,space)
+layout=plan((side,side),(103,29),(0,0,4096,4096),limit=42)
+assert tuple(layout.target)==(42,12)
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
 });
 
 test('native document PNG retains straight alpha, scanline order and export color metadata',t=>{

@@ -1918,6 +1918,73 @@ def bicubic_resize_kernel():
 
 
 @lru_cache(maxsize=1)
+def framed_document_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_size_t, c_uint8, c_void_p, string_at
+    import numpy as np
+    from image_color_spaces import GRAY_SPACES, PROFILED_SPACES, profile_bytes, transfer_parameters
+
+    library = native_paint_library()
+    plan = getattr(library,'arachne_plan_document_frame_v1',None)
+    if plan is None:
+        return None
+    pack = library.arachne_pack_document_frame_v1
+    encode = library.arachne_encode_document_frame_png_v1
+    release = library.arachne_free_document_png_v1
+    size,frame = c_size_t*2,c_double*4
+
+    class Layout(Structure):
+        _fields_ = [('origin',size),('shape',size),('target',size),('region',c_float*4),('resize',c_bool)]
+
+    class Encoding(Structure):
+        _fields_ = [('params',c_float*3),('kind',c_uint8),('gray',c_bool),('codes',c_void_p),('edges',c_void_p)]
+
+    plan.argtypes = [size,size,frame,c_size_t,POINTER(size),POINTER(size),POINTER(Layout)]
+    plan.restype = c_bool
+    packed_args = [c_void_p,c_size_t,POINTER(Layout),POINTER(Encoding)]
+    pack.argtypes = [*packed_args,c_void_p]
+    pack.restype = None
+    encode.argtypes = [*packed_args,c_uint8,c_char_p,c_size_t,POINTER(c_size_t)]
+    encode.restype = c_void_p
+    release.argtypes = [c_void_p,c_size_t]
+    release.restype = None
+
+    def layout(source,dimensions,box,limit=None,target=None,window=None):
+        result = Layout()
+        if not plan(size(*source),size(*dimensions),frame(*box),max(dimensions) if limit is None else limit,
+                    size(*target) if target is not None else None,
+                    size(*window[:2]) if window is not None else None,byref(result)):
+            raise ValueError('图像画布或输出尺寸无效')
+        return result
+
+    def finish(pixels,side,layout,space,png=False):
+        if (pixels.shape!=(side*side,4) or pixels.dtype!=np.float32 or not pixels.flags.carray):
+            raise ValueError('图像合成颜色缓冲区无效')
+        kind,*curve = transfer_parameters(space,True)
+        codes,edges = srgb_quantization() if kind==1 else (None,None)
+        color = Encoding((c_float*3)(*curve),kind,space in GRAY_SPACES,
+                         codes.ctypes.data if codes is not None else None,
+                         edges.ctypes.data if edges is not None else None)
+        args = (pixels.ctypes.data,side,byref(layout),byref(color))
+        if not png:
+            width,height = layout.target
+            output = np.empty((height,width,4),dtype=np.uint8)
+            pack(*args,output.ctypes.data)
+            return output
+        tag = 1 if space=='srgb' else 2 if space=='linear' else 0
+        profile = profile_bytes(space) if space in PROFILED_SPACES else b''
+        length = c_size_t()
+        address = encode(*args,tag,profile,len(profile),byref(length))
+        if not address:
+            raise ValueError('无法编码 PNG')
+        try:
+            return string_at(address,length.value)
+        finally:
+            release(address,length.value)
+
+    return layout,finish
+
+
+@lru_cache(maxsize=1)
 def document_raster_kernel():
     from ctypes import Structure, byref, c_bool, c_char_p, c_size_t, c_uint8, c_uint32, c_void_p, string_at
     import numpy as np
@@ -5030,7 +5097,7 @@ def require_native_paint():
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
-        bicubic_resize_kernel, bilinear_sampling_kernel, document_exr_kernel, document_raster_kernel,
+        bicubic_resize_kernel, framed_document_kernel, bilinear_sampling_kernel, document_exr_kernel, document_raster_kernel,
         warp_setup_kernel, image_warp_tiles_kernel, drawing_mask_kernel, document_mask_kernel, image_gradient_kernel,
         composite_layer_style_kernel, byte_mask_blur_kernel, document_png_kernels, profiled_copy_kernel, icc_rgba_kernel,
         clone_sampling_kernel, clone_staging_kernel, repair_staging_kernel,

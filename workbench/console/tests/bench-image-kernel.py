@@ -218,7 +218,7 @@ if action=='compare':
         kernel=pixel_union_kernel
     elif mode.startswith('encode-'):
         from paint_kernel import srgb_encoding_kernel
-        kernel_name='image_documents.srgb_encoding_kernel'
+        from blend_reference import encode_document_reference
         kernel=srgb_encoding_kernel
     elif mode=='decode-dense':
         from paint_kernel import rgba_decoding_kernel
@@ -263,6 +263,10 @@ if action=='compare':
             implementation=nullcontext()
         elif mode.startswith('blend-'):
             implementation=nullcontext() if backend=='rust' else patch('__main__.composite_tile',new=reference_tile)
+        elif mode.startswith('encode-'):
+            implementation=nullcontext() if backend=='rust' else patch('image_documents.encode_document_pixels',new=encode_document_reference)
+            if mode=='encode-dense' and backend=='numpy':
+                measured=lambda:encode_document_reference(pixels,'srgb')
         elif mode=='sample-full':
             implementation=patch(kernel_name,new=production_tiles if backend=='rust' else reference_tiles)
         elif mode=='stroke-full':

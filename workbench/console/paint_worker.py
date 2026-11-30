@@ -23,7 +23,7 @@ from paint_kernel import (
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
 from material_graph import MaterialGraph, MaterialImages, PreviewImages
 from image_color_spaces import decode, display_pixels, profiled_copy
-from image_documents import embedded_image_assets,document_pixels,document_pixel,framed_composite,framed_pixels,composite_document,clipboard_png,png_bytes,layout_probe,image_selection_sample,image_edge_view,exact_stroke_window,brush_tile,opacity_preview
+from image_documents import embedded_image_assets,document_pixels,document_pixel,finish_document,framed_composite,framed_pixels,composite_document,clipboard_png,png_bytes,layout_probe,image_selection_sample,image_edge_view,exact_stroke_window,brush_tile,opacity_preview
 
 
 def color(text):
@@ -457,12 +457,21 @@ def live_pixels(cfg):
             pixels=composite_document(doc,cfg['assets'],cfg['liveResolution'],cfg.get('imageInspectMask'))
             return clipboard_png(pixels,cfg['clipboardRegion'],doc['colorSpace'],cfg['assets'])
         target = cfg.get('imageViewSize') or ([doc.get('width',4096),doc.get('height',4096)] if cfg.get('exportDocument') else None)
-        if target and cfg['liveResolution']==4096:
-            pixels=framed_composite(doc,cfg['assets'],target,cfg.get('imageInspectMask'),resolution=4096)
+        size,mask_id = cfg['liveResolution'],cfg.get('imageInspectMask')
+        png = (cfg.get('imagePng') and not cfg.get('exportExr') and not cfg.get('exportProfile')
+               and cfg.get('exportColorSpace') in (None,doc['colorSpace']))
+        if target and size==4096:
+            pixels = framed_composite(doc,cfg['assets'],target,mask_id,resolution=size,png=png)
+            if png:
+                return pixels
+        elif not mask_id and (target or png):
+            pixels = finish_document(doc,cfg['assets'],size,target,png=png)
+            if png:
+                return pixels
         else:
-            pixels=composite_document(doc,cfg['assets'],cfg['liveResolution'],cfg.get('imageInspectMask'))
+            pixels = composite_document(doc,cfg['assets'],size,mask_id)
             if target:
-                pixels=framed_pixels(pixels,doc,target=target)
+                pixels = framed_pixels(pixels,doc,target=target)
         if cfg.get('exportExr'):
             from image_exr import write_document_exr
             write_document_exr(cfg['exportExrFile'],pixels,doc['colorSpace'],cfg['exportExr'])
