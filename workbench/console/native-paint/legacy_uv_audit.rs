@@ -4,6 +4,7 @@ use crate::legacy_gltf::{legacy_values, LegacyGlb, Primitive, Result};
 use serde::Deserialize;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
+use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 const NO_UV: &str = "旧涂装材质的原 UV 不存在或各物体使用的 UV 通道不一致";
 const INCOMPLETE: &str = "旧工程的原 UV 数据不完整";
@@ -11,6 +12,101 @@ const INCOMPLETE: &str = "旧工程的原 UV 数据不完整";
 type Corner = [f64; 5];
 type Triangle = [Corner; 3];
 const TRIANGLE_BYTES: usize = 3 * 5 * size_of::<f32>();
+
+#[repr(C)]
+pub struct SourceMesh {
+    positions: *const [f32; 3],
+    vertex_count: usize,
+    uv: *const [f32; 2],
+    uv_count: usize,
+    triangle_vertices: *const [i32; 3],
+    triangle_loops: *const [i32; 3],
+    triangle_polygons: *const i32,
+    triangle_count: usize,
+    polygon_materials: *const i32,
+    polygon_count: usize,
+    target_materials: *const u8,
+    slot_count: usize,
+}
+
+// Blender's array API can return a null pointer for an empty collection.
+unsafe fn rows<'a, T>(pointer: *const T, count: usize) -> &'a [T] {
+    if count == 0 {
+        &[]
+    } else {
+        unsafe { from_raw_parts(pointer, count) }
+    }
+}
+
+/// Capture original vertex/UV pairs in Blender's existing tessellation order.
+/// A null output counts the eligible triangles without testing unused corners.
+///
+/// # Safety
+/// Nonempty input buffers are aligned with the lengths in SourceMesh.
+/// If supplied, output is aligned, initialized and disjoint and has capacity
+/// triangles of three XYZUV corners.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_legacy_projection_triangles_v1(
+    mesh: &SourceMesh,
+    output: *mut [[f32; 5]; 3],
+    capacity: usize,
+) -> isize {
+    let (polygons, materials, slots) = unsafe {
+        (
+            rows(mesh.triangle_polygons, mesh.triangle_count),
+            rows(mesh.polygon_materials, mesh.polygon_count),
+            rows(mesh.target_materials, mesh.slot_count),
+        )
+    };
+    let allowed = |polygon: i32| {
+        materials
+            .get(polygon as usize)
+            .map(|&slot| slots.get(slot as usize) == Some(&1))
+    };
+    if output.is_null() {
+        let mut count = 0;
+        for &polygon in polygons {
+            match allowed(polygon) {
+                Some(eligible) => count += isize::from(eligible),
+                None => return -1,
+            }
+        }
+        return count;
+    }
+    let (positions, uv, vertices, loops, output) = unsafe {
+        (
+            rows(mesh.positions, mesh.vertex_count),
+            rows(mesh.uv, mesh.uv_count),
+            rows(mesh.triangle_vertices, mesh.triangle_count),
+            rows(mesh.triangle_loops, mesh.triangle_count),
+            from_raw_parts_mut(output, capacity),
+        )
+    };
+    let mut count = 0;
+    for (index, &polygon) in polygons.iter().enumerate() {
+        match allowed(polygon) {
+            Some(false) => continue,
+            Some(true) => (),
+            None => return -1,
+        }
+        let Some(triangle) = output.get_mut(count) else {
+            return -1;
+        };
+        for (corner, (vertex, uv_index)) in triangle
+            .iter_mut()
+            .zip(vertices[index].into_iter().zip(loops[index]))
+        {
+            let (Some(&[x, y, z]), Some(&[u, v])) =
+                (positions.get(vertex as usize), uv.get(uv_index as usize))
+            else {
+                return -1;
+            };
+            *corner = [x, z, -y, u, (1.0 - f64::from(v)) as f32];
+        }
+        count += 1;
+    }
+    count as isize
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
