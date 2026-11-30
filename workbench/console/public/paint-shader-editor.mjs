@@ -410,7 +410,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     for(const wire of g.curves){
       const p=closestPolylinePoint(center,wire.points);if(!p||p.x<node.x-5||p.x>node.x+width+5||p.y<node.y-5||p.y>node.y+height+5)continue;
       const link=graph.links.find(l=>materialLinkKey(l)===wire.key);if(!link)continue;
-      try{insertMaterialNode(graph,node.id,link,read().paint.assets);if(!best||p.distance<best.distance)best={node:node.id,link,distance:p.distance};}catch{}
+      try{insertMaterialNode(graph,node.id,link,read().paint.assets,true);if(!best||p.distance<best.distance)best={node:node.id,link,distance:p.distance};}catch{}
     }
     return best;
   }

@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 
+mod edit;
+
 const GRAPH: &str = "节点材质格式无效（最多 48 个节点）";
 const NODE: &str = "节点编号或参数无效";
 const LINK: &str = "节点连线无效";
@@ -14,8 +16,11 @@ const SOCKET: &str = "节点插口类型不匹配或输入重复";
 struct Request {
     action: Action,
     domain: String,
+    #[serde(default)]
     graph: Value,
+    #[serde(default)]
     types: HashMap<String, NodeSpec>,
+    operation: Option<edit::Operation>,
     #[serde(default)]
     assets: HashMap<String, f64>,
     #[serde(default)]
@@ -40,12 +45,13 @@ enum Action {
     Compile,
     Sockets,
     EvaluateBrush,
+    Edit,
 }
 
 #[derive(Deserialize)]
 struct NodeSpec {
-    inputs: HashMap<String, String>,
-    outputs: HashMap<String, String>,
+    inputs: IndexMap<String, String>,
+    outputs: IndexMap<String, String>,
     defaults: Map<String, Value>,
 }
 
@@ -77,6 +83,16 @@ struct Link<'a> {
     to: Endpoint<'a>,
 }
 
+impl<'a> Link<'a> {
+    fn parse(link: &'a Value) -> Result<Self, &'static str> {
+        exact(link, &["from", "to"]).ok_or(LINK)?;
+        Ok(Self {
+            from: Endpoint::parse(&link["from"])?,
+            to: Endpoint::parse(&link["to"])?,
+        })
+    }
+}
+
 #[derive(Serialize)]
 struct PlanNode<'a> {
     id: &'a str,
@@ -89,12 +105,13 @@ struct PlanNode<'a> {
 pub(super) fn process(bytes: &[u8]) -> Value {
     match serde_json::from_slice::<Request>(bytes)
         .map_err(|_| GRAPH.to_owned())
-        .and_then(|request| {
-            if request.action == Action::Sockets {
-                request.sockets().map_err(str::to_owned)
-            } else {
-                request.compile()
+        .and_then(|mut request| match request.action {
+            Action::Sockets => request.sockets().map_err(str::to_owned),
+            Action::Edit => {
+                let graph = std::mem::take(&mut request.graph);
+                edit::apply(&request, graph)
             }
+            _ => request.compile(&request.graph),
         }) {
         Ok(value) => value,
         Err(error) => json!({ "error": error }),
@@ -154,38 +171,23 @@ impl Request {
                 ))
             })
             .collect::<Result<IndexMap<_, _>, _>>()?;
-        let links = self.links()?;
+        let links = links(&self.graph)?;
         Ok(json!(socket_types(&kinds, &links, &self.types)?))
     }
 
-    fn links(&self) -> Result<Vec<Link<'_>>, &'static str> {
-        self.graph["links"]
-            .as_array()
-            .ok_or(GRAPH)?
-            .iter()
-            .map(|link| {
-                exact(link, &["from", "to"]).ok_or(LINK)?;
-                Ok(Link {
-                    from: Endpoint::parse(&link["from"])?,
-                    to: Endpoint::parse(&link["to"])?,
-                })
-            })
-            .collect()
-    }
-
-    fn compile(&self) -> Result<Value, String> {
-        if self.graph.is_null() {
+    fn compile(&self, graph: &Value) -> Result<Value, String> {
+        if graph.is_null() {
             return if self.action == Action::EvaluateBrush {
                 Err("笔刷需要节点图".into())
             } else {
                 Ok(Value::Null)
             };
         }
-        let graph = exact(&self.graph, &["version", "material", "nodes", "links"]).ok_or(GRAPH)?;
-        let raw_nodes = graph.get("nodes").and_then(Value::as_array).ok_or(GRAPH)?;
-        let raw_links = graph.get("links").and_then(Value::as_array).ok_or(GRAPH)?;
-        if self.graph["version"].as_f64() != Some(1.0)
-            || self.graph["material"] != self.domain
+        exact(graph, &["version", "material", "nodes", "links"]).ok_or(GRAPH)?;
+        let raw_nodes = graph["nodes"].as_array().ok_or(GRAPH)?;
+        let raw_links = graph["links"].as_array().ok_or(GRAPH)?;
+        if graph["version"].as_f64() != Some(1.0)
+            || graph["material"] != self.domain
             || !(2..=48).contains(&raw_nodes.len())
             || raw_links.len() > 128
         {
@@ -204,7 +206,7 @@ impl Request {
             _ => return Err("节点材质需要一个材质输出".into()),
         };
         let kinds = nodes.iter().map(|(&id, node)| (id, node.kind)).collect();
-        let links = self.links()?;
+        let links = links(graph)?;
         let types = socket_types(&kinds, &links, &self.types)?;
         let mut inputs = vec![IndexMap::new(); nodes.len()];
         for link in &links {
@@ -259,18 +261,26 @@ impl Request {
         let mut reachable = Vec::new();
         visit(output_index, &nodes, &inputs, &mut states, &mut reachable)?;
         let mut images = HashSet::new();
-        let mut area = 0.0;
+        let area = order
+            .iter()
+            .filter_map(|&i| {
+                let node = &nodes[i];
+                (states[i] == Visit::Done && node.kind == "image")
+                    .then(|| node.params["asset"].as_str())
+                    .flatten()
+                    .filter(|asset| images.insert(*asset))
+                    .and_then(|asset| self.assets.get(asset))
+            })
+            .sum::<f64>();
+        if area > f64::from(64 * 1024 * 1024) {
+            return Err("材质图像总像素超过 64 Mi 像素，请缩小素材或减少图像节点".into());
+        }
+        if self.action == Action::Edit {
+            return Ok(Value::Null);
+        }
         let mut plan = Vec::new();
         for i in order.into_iter().filter(|&i| states[i] == Visit::Done) {
             let node = &nodes[i];
-            if node.kind == "image" {
-                if let Some(asset) = node.params["asset"]
-                    .as_str()
-                    .filter(|asset| images.insert(*asset))
-                {
-                    area += self.assets.get(asset).copied().unwrap_or_default();
-                }
-            }
             plan.push(PlanNode {
                 id: node.id,
                 kind: node.kind,
@@ -280,9 +290,6 @@ impl Request {
                     .map(|(&port, source)| (port, source.value))
                     .collect(),
             });
-        }
-        if area > f64::from(64 * 1024 * 1024) {
-            return Err("材质图像总像素超过 64 Mi 像素，请缩小素材或减少图像节点".into());
         }
         if self.action == Action::EvaluateBrush {
             return self.evaluate_brush(&plan);
@@ -490,6 +497,15 @@ impl Request {
         }
         Err("笔刷缺少输出".into())
     }
+}
+
+fn links(graph: &Value) -> Result<Vec<Link<'_>>, &'static str> {
+    graph["links"]
+        .as_array()
+        .ok_or(GRAPH)?
+        .iter()
+        .map(Link::parse)
+        .collect()
 }
 
 #[derive(Clone, Copy, PartialEq)]

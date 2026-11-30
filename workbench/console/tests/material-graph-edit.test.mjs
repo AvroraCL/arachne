@@ -29,6 +29,7 @@ test('link moves and bulk source replacement are atomic, preserve branches and r
   assert.equal(moved.links.some(l=>l.to.port==='metallic'),false);assert.equal(moved.links.find(l=>l.to.port==='height').from.node,'two');
   assert.equal(moved.links.find(l=>l.to.port==='roughness').from.node,'two');
   assert.deepEqual(connectMaterialPorts(next,line.from,line.to),next,'same endpoint keeps stable order and does not become an edit');
+  assert.throws(()=>editMaterialLinks(next,[line],Array(2).fill(next.links.find(l=>l.to.port==='roughness'))),/输入重复/);
   assert.throws(()=>editMaterialLinks(next,next.links,[]),/输出需要连接/);assert.deepEqual(next.links.filter(l=>l.to.node==='output'),graph.links.filter(l=>l.to.node==='output'));
 });
 
@@ -49,6 +50,10 @@ test('reconnect replaces only one typed input atomically',()=>{
   assert.equal(next.links.find(link=>link.to.node==='pbr'&&link.to.port==='color').from.node,'color');
   assert.equal(graph.links[0].from.node,'paint');
   assert.throws(()=>connectMaterialPorts(graph,{node:'color',port:'color'},{node:'pbr',port:'roughness'}));
+  const removed=removeMaterialNodes(next,['color']);
+  assert.equal(removed.nodes.some(node=>node.id==='color'),false);
+  assert.equal(removed.links.some(link=>link.to.port==='color'),false);
+  assert.deepEqual(removed.links,next.links.filter(link=>link.from.node!=='color'));
 });
 
 test('duplicate remaps internal links, retains incoming dependencies and never hijacks consumers',()=>{
@@ -72,6 +77,8 @@ test('clipboard contains just internal links and pasted assets must exist in the
   assert.equal(Math.min(...result.graph.nodes.slice(3).map(node=>node.x)),100);
   assert.equal(Math.min(...result.graph.nodes.slice(3).map(node=>node.y)),200);
   assert.throws(()=>parseMaterialClipboard('ordinary clipboard text'));
+  assert.throws(()=>parseMaterialClipboard(materialClipboardPrefix+'{'),/格式无效/);
+  assert.throws(()=>parseMaterialClipboard(materialClipboardPrefix+JSON.stringify({...fragment,nodes:[image,image]})),/格式无效/);
   assert.throws(()=>removeMaterialNodes(graph,['output']));
   assert.equal(removeMaterialNodes(graph,['image']).nodes.length,3);
 });

@@ -236,6 +236,28 @@ assert np.percentile(abs(color[8::16,8::16]-rings[:,:,:3]),99)<=3
 assert np.array_equal(color[...,0],color[...,1]) and np.array_equal(color[...,1],color[...,2])
 `,data]);
   console.log('PASS 波纹沿 U/V 切换，环纹相位及波形可编辑，双通道 4K 像素、撤销重做和重开。');
+  await stage.focus();await page.keyboard.press('Control+Space');
+  await stage.focus();await page.keyboard.press('Home');
+  await pbr.locator('.shader-node-title').click();
+  await stage.focus();
+  await changed(()=>page.keyboard.press('Shift+D'));
+  const duplicated=(await api(route)).paint.materialGraph;
+  const copy=duplicated.nodes.find(n=>n.type==='pbr'&&n.id!=='pbr');
+  assert.ok(copy);
+  assert.equal(copy.x,duplicated.nodes.find(n=>n.id==='pbr').x+32);
+  assert.deepEqual(duplicated.links.filter(l=>l.to.node===copy.id).map(l=>l.from),
+    duplicated.links.filter(l=>l.to.node==='pbr').map(l=>l.from));
+  assert.equal(duplicated.links.find(l=>l.to.node==='output').from.node,'pbr');
+  await stage.focus();await changed(()=>page.keyboard.press('Delete'));
+  assert.deepEqual((await api(route)).paint.materialGraph,rings.paint.materialGraph);
+  await changed(()=>editMenu('undo'),'undo');
+  assert.deepEqual((await api(route)).paint.materialGraph,duplicated);
+  await changed(()=>editMenu('undo'),'undo');
+  assert.deepEqual((await api(route)).paint.materialGraph,rings.paint.materialGraph);
+  await changed(()=>editMenu('redo'),'redo');
+  await page.reload();await shader.locator(`[data-node="${copy.id}"]`).waitFor();
+  assert.deepEqual((await api(route)).paint.materialGraph,duplicated);
+  console.log('PASS 从节点编辑器复制和删除节点，保留输入连线和原输出，撤销、重做、重开一致。');
   assert.deepEqual(errors,[]);
   console.log('PASS 添加、调色、移动并重排色标，移除、撤销、重做和重开。4K 烘焙中心为 (198,48,24)。');
 }finally{
