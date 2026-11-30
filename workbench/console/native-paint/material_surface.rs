@@ -311,6 +311,61 @@ pub struct DecalMap {
     canvas: bool,
 }
 
+pub(crate) enum PlanarSamples {
+    Canvas(Vec<isize>, Vec<[f64; 2]>),
+    Legacy(Vec<isize>, Vec<[f32; 2]>),
+}
+
+impl DecalMap {
+    pub(crate) fn prepare(
+        origin: [f64; 2], axes: [f64; 2], scale: f64, rotation: f64, side: usize,
+        [width,height]: [usize; 2], canvas: bool,
+    ) -> Self {
+        let mut result = MaybeUninit::uninit();
+        // Dimensions and transform have already been validated or loaded
+        // from the registered artwork. The kernel writes a single plan.
+        unsafe {
+            arachne_prepare_decal_map_v1(&mut result,&origin,&axes,scale,rotation,side,side,width,height,canvas);
+            result.assume_init()
+        }
+    }
+
+    pub(crate) fn tile(
+        &self, allowed: &[u8], reference: Option<&crate::material_atlas::FixedTop>,
+        start: usize, end: usize,
+    ) -> PlanarSamples {
+        assert!(start <= end && end <= allowed.len());
+        let count = end - start;
+        let (valid, uv) = if self.canvas {
+            (std::ptr::null(),std::ptr::null())
+        } else {
+            let reference=reference.expect("legacy decals have a top-view atlas");
+            assert_eq!(reference.uv.len(),allowed.len());
+            assert_eq!(reference.eligible.len(),allowed.len());
+            (reference.eligible.as_ptr(),reference.uv.as_ptr())
+        };
+        let mut absolute = vec![MaybeUninit::uninit();count];
+        let mut ids = vec![MaybeUninit::uninit();count];
+        macro_rules! sample {
+            ($kind:ty,$variant:ident) => {{
+                let mut u = vec![MaybeUninit::<$kind>::uninit();count];
+                let mut v = vec![MaybeUninit::<$kind>::uninit();count];
+                // The coordinate types match the plan and the returned
+                // count identifies exactly which values were initialized.
+                let used = unsafe { arachne_collect_decal_samples_v2(
+                    self,allowed.as_ptr(),valid,uv,start,end,absolute.as_mut_ptr(),ids.as_mut_ptr(),
+                    u.as_mut_ptr().cast(),v.as_mut_ptr().cast(),
+                ) };
+                PlanarSamples::$variant(
+                    ids[..used].iter().map(|id| unsafe { id.assume_init() }).collect(),
+                    u[..used].iter().zip(&v).map(|(u,v)| unsafe { [u.assume_init(),v.assume_init()] }).collect(),
+                )
+            }};
+        }
+        if self.canvas {sample!(f64, Canvas)} else {sample!(f32, Legacy)}
+    }
+}
+
 /// Prepare a planar decal at its saved size, rotation and mirroring.
 ///
 /// # Safety

@@ -451,6 +451,7 @@ pub(crate) fn inside([x, y, z]: Point, depth: f32) -> bool {
 }
 
 #[repr(C)]
+#[derive(serde::Deserialize)]
 pub struct SpatialProjector {
     center: Point,
     normal: Point,
@@ -458,7 +459,9 @@ pub struct SpatialProjector {
     size: f32,
     depth: f32,
     rotation: f64,
+    #[serde(skip)]
     width: usize,
+    #[serde(skip)]
     height: usize,
 }
 
@@ -489,6 +492,12 @@ fn direction(vector: Point) -> Option<Point> {
 }
 
 impl SpatialProjector {
+    pub(crate) fn with_image(mut self, [width, height]: [usize; 2]) -> Self {
+        self.width = width;
+        self.height = height;
+        self
+    }
+
     fn basis(&self) -> Option<(Triangle, Point)> {
         let normal = direction(self.normal)?;
         let right = direction(cross(self.up, normal))?;
@@ -532,18 +541,18 @@ struct DecalTexel<I> {
 }
 
 fn spatial_project<I: Copy + Into<i64>, O: Copy + Into<i64>>(
-    samples: &ProjectorSamples,
     ids: &[I],
     owners: &[O],
+    points: &[Point],
+    normals: &[Point],
+    triangles: &[Triangle],
     projector: &SpatialProjector,
 ) -> Option<(Vec<I>, Vec<[f32; 2]>)> {
     if ids.is_empty() {
         return Some((Vec::new(), Vec::new()));
     }
     let (basis, normal) = projector.basis()?;
-    let normals = unsafe { from_raw_parts(samples.normals, samples.face_count) };
     let facing: Vec<_> = normals.iter().map(|&face| facing_dot(face, normal) > 0.15).collect();
-    let points = unsafe { from_raw_parts(samples.points, samples.atlas_count) };
     let mut inside_samples = Vec::new();
     let mut append = |(id, point)| {
         if inside(point, projector.depth) {
@@ -559,7 +568,7 @@ fn spatial_project<I: Copy + Into<i64>, O: Copy + Into<i64>>(
         if !*facing.get(owner.into() as usize)? {
             continue;
         }
-        pending[count] = (id, points[index]);
+        pending[count] = (id, *points.get(index)?);
         count += 1;
         if count == pending.len() {
             for (id, point) in pending {
@@ -583,7 +592,6 @@ fn spatial_project<I: Copy + Into<i64>, O: Copy + Into<i64>>(
         return Some((Vec::new(), Vec::new()));
     }
 
-    let triangles = unsafe { from_raw_parts(samples.triangles, samples.triangle_count) };
     let projected = triangles.iter().map(|triangle| {
         triangle.map(|point| local_point::<false>(point, projector.center, &basis))
     });
@@ -604,6 +612,33 @@ pub struct DecalProjection {
     uv: Vec<[f32; 2]>,
 }
 
+impl DecalProjection {
+    pub(crate) fn prepare(
+        atlas: &crate::material_atlas::MaterialAtlas, mesh: &crate::material_mesh::MaterialMesh,
+        projector: &SpatialProjector,
+    ) -> Result<Self, &'static str> {
+        use crate::material_atlas::Positions;
+        let Positions::Narrow(points) = &atlas.positions else {
+            return Err("三维贴花的表面或投影图像格式无效");
+        };
+        let (ids, uv) = match &atlas.owner {
+            FaceIndices::Narrow(owners) => spatial_project(&atlas.ids,owners,points,&mesh.normals,&mesh.positions,projector),
+            FaceIndices::Wide(owners) => spatial_project(&atlas.ids,owners,points,&mesh.normals,&mesh.positions,projector),
+        }.ok_or("三维贴花的变换或原 UV 索引无效")?;
+        Ok(Self {ids:FaceIndices::Narrow(ids),uv})
+    }
+
+    pub(crate) fn tile(&self, start: usize, end: usize, allowed: &[u8]) -> (Vec<isize>, Vec<[f32;2]>) {
+        let FaceIndices::Narrow(ids) = &self.ids else {unreachable!("bake projections use i32 atlas IDs");};
+        let first = ids.partition_point(|&id| (id as usize) < start);
+        let end = ids.partition_point(|&id| (id as usize) < end);
+        ids[first..end].iter().zip(&self.uv[first..end]).filter_map(|(&id,&uv)| {
+            let index = id as usize;
+            (allowed[index] != 0).then_some(((index - start) as isize,uv))
+        }).unzip()
+    }
+}
+
 #[repr(C)]
 pub struct DecalView {
     ids: *const u8,
@@ -621,6 +656,10 @@ pub unsafe extern "C" fn arachne_project_spatial_decal_v2(
     projector: &SpatialProjector,
     view: &mut DecalView,
 ) -> *mut DecalProjection {
+    let (points, normals, triangles) = unsafe {
+        (from_raw_parts(samples.points, samples.atlas_count), from_raw_parts(samples.normals, samples.face_count),
+            from_raw_parts(samples.triangles, samples.triangle_count))
+    };
     macro_rules! project {
         ($id:ty, $owner:ty, $variant:ident) => {{
             let (ids, owners) = unsafe {
@@ -629,7 +668,7 @@ pub unsafe extern "C" fn arachne_project_spatial_decal_v2(
                     from_raw_parts(samples.owners.cast::<$owner>(), samples.atlas_count),
                 )
             };
-            spatial_project(samples, ids, owners, projector)
+            spatial_project(ids, owners, points, normals, triangles, projector)
                 .map(|(ids, uv)| DecalProjection { ids: FaceIndices::$variant(ids), uv })
         }};
     }

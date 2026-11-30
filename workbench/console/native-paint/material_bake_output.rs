@@ -75,7 +75,7 @@ pub(crate) struct Inputs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bake_fingerprint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    model_fingerprint: Option<String>,
+    pub(crate) model_fingerprint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     material_fingerprint: Option<String>,
     pub draft: bool,

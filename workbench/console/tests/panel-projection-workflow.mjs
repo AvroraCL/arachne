@@ -5,6 +5,7 @@ import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {mappedLibraryMaterial} from '../public/paint-library-maps.mjs';
 import {usesNativeFillBake} from '../paint.mjs';
+import {nativeModelSteps} from '../model-binding.mjs';
 
 export async function verifyPanelProjection({page,api,url,paint,origin,folder,python}){
   const pixels=path.join(import.meta.dirname,'panel-projection-pixels.py');
@@ -93,7 +94,7 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
     assert.equal(result.paintReport.uv_unchanged,true);
     return result;
   }
-  async function compareFrozenProjection(document,requestId){
+  async function compareFrozenBake(document,requestId){
     const result=await bake(document,requestId);
     const jobFolder=path.join(folder,'store','projects',document.id,'jobs',result.id);
     const frozen=JSON.parse(await fs.readFile(path.join(jobFolder,'paint-input.json'),'utf8'));
@@ -106,9 +107,9 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
       await fs.readFile(path.join(referenceOut,'coverage.png')));
     return result;
   }
-  await compareFrozenProjection(direct,'triplanar-direct');
+  await compareFrozenBake(direct,'triplanar-direct');
   doc=await api(paint+'/undo',{revision:direct.revision});
-  const result=await compareFrozenProjection(doc,'triplanar-fold');
+  const result=await compareFrozenBake(doc,'triplanar-fold');
   assert.equal(result.paintReport.protectedTexelsWritten,0);
   for(const [name,location] of [['color',result.colorUrl],['normal',result.materialUrls.normal]]){
     const response=await fetch(origin+location);assert.ok(response.ok,location);
@@ -116,8 +117,13 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   }
   console.log(execFileSync(python,[pixels,'check',folder],{encoding:'utf8'}).trim());
   const decalName='画布贴花样张.png';
+  const translucent=path.join(folder,'translucent.png');
+  execFileSync(python,['-c',[
+    'from PIL import Image','from sys import argv','image=Image.open(argv[1]).convert("RGBA")',
+    'image.putalpha(Image.linear_gradient("L").resize(image.size))','image.save(argv[2])'
+  ].join('\n'),path.join(folder,'color.png'),translucent]);
   const placed=(await api(paint+'/assets',{revision:doc.revision,name:decalName,
-    data:(await fs.readFile(path.join(folder,'color.png'))).toString('base64'),placement:{x:.37,y:.40}})).document;
+    data:(await fs.readFile(translucent)).toString('base64'),placement:{x:.37,y:.40}})).document;
   const decal=placed.paint.layers.find(layer=>layer.name===decalName);
   assert.equal(decal.space,'uv');
   const placedPixels=await sample(placed);
@@ -141,7 +147,7 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   await page.goto(origin);await page.goto(origin+'/paint.html?project='+decalRedo.id);
   assert.ok((await sample(decalRedo)).equals(turnedPixels));
   await shown(decalRedo,'canvas-decal-view');
-  const decalBake=await bake(decalRedo,'canvas-decal');
+  const decalBake=await compareFrozenBake(decalRedo,'canvas-decal');
   assert.equal(decalBake.paintReport.protectedTexelsWritten,0);
   const canvasColor=await fetch(origin+decalBake.colorUrl);
   assert.ok(canvasColor.ok);
@@ -174,12 +180,29 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   await page.reload();
   assert.ok((await sample(spatialRedo)).equals(rotatedPixels));
   await shown(spatialRedo,'spatial-decal-view');
-  const spatialBake=await bake(spatialRedo,'spatial-decal');
+  const spatialBake=await compareFrozenBake(spatialRedo,'spatial-decal');
   assert.equal(spatialBake.paintReport.protectedTexelsWritten,0);
   const spatialColor=await fetch(origin+spatialBake.colorUrl);
   assert.ok(spatialColor.ok);
   await fs.writeFile(path.join(folder,'spatial-decal-color.png'),Buffer.from(await spatialColor.arrayBuffer()));
   console.log('Spatial decal occlusion, UI rotation, exact undo/redo, reopen and 4K bake passed.');
+  const legacy=await api(paint+'/commands',{revision:spatialRedo.revision,operations:[
+    {op:'add',kind:'decal',patch:{name:'旧顶视贴花',image:maps.color,x:.48,y:.5,scale:.4,rotation:18}}
+  ]});
+  await compareFrozenBake(legacy,'legacy-top-decal');
+  console.log('Canvas, spatial and legacy top-view decals match the Python 4K bytes and coverage.');
+  const viewport=await api(url+'/viewport');
+  const topology=await api((await api(url+'/viewport/topology',{})).url);
+  const glb=await fs.readFile(legacy.source.reviewSource);
+  const model=JSON.parse(glb.toString('utf8',20,20+glb.readUInt32LE(12)));
+  const steps=[{matrix:[1,0,0,0,0,1,0,0,0,0,1,0,.075,0,0,1],targets:[{id:0}]}];
+  const modeled=await api(paint+'/model',{revision:legacy.revision,modeling:{
+    version:2,binding:viewport.key,modelSha256:viewport.modelSha256,
+    steps,nativeSteps:nativeModelSteps(model,steps,topology)
+  }});
+  assert.equal(modeled.paint.layers.find(layer=>layer.id===projectedDecal.id).surfaceBinding,'original');
+  await compareFrozenBake(modeled,'decal-on-frozen-surface');
+  console.log('Spatial decals preserve the original surface after a model edit and bake identical 4K output.');
   if(process.env.ARACHNE_PROJECTION_EVIDENCE){
     const evidence=process.env.ARACHNE_PROJECTION_EVIDENCE;
     await fs.mkdir(evidence,{recursive:true});

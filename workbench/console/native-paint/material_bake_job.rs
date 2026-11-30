@@ -1,8 +1,11 @@
-//! Bake UV fills, image masks and their folders without a Python worker.
+//! Bake material fills, decals, image masks and their folders in Rust.
+mod decal;
+
+use self::decal::Decal;
 use crate::fill_frames::{RegisteredFillFrames, Request as FillFramesRequest};
 use crate::fill_projection::{finish_normals, Samples};
 use crate::fill_tile::{ProjectedTile, ProjectionSettings};
-use crate::material_atlas::MaterialAtlas;
+use crate::material_atlas::{FixedTop, MaterialAtlas};
 use crate::material_bake_output::{write_bake, Channel, Config, Inputs, Pixel, CHANNELS};
 use crate::material_cache::{MaterialImage, MaterialImageCache};
 use crate::material_eval::BakeGraph;
@@ -36,6 +39,11 @@ struct Source {
 }
 
 #[derive(Deserialize)]
+struct SurfaceSource {
+    source: Source,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Paint {
     base: Value,
@@ -53,6 +61,8 @@ struct Job {
     material_plan: Option<Value>,
     #[serde(default)]
     fill_material_plans: HashMap<String, Value>,
+    #[serde(default)]
+    surface_sources: HashMap<String, SurfaceSource>,
     #[serde(default)]
     render_view: bool,
     out: PathBuf,
@@ -148,6 +158,7 @@ struct Layer {
     tiling: Option<Tiling>,
     graph: Option<Arc<BakeGraph>>,
     projection: Option<ProjectionSettings>,
+    decal: Option<Decal>,
     channels: Vec<Fill>,
 }
 
@@ -178,8 +189,8 @@ struct TileCoordinates<'a> {
 
 struct ProjectionScene {
     atlas: MaterialAtlas,
-    mesh: MaterialMesh,
-    frames: RegisteredFillFrames,
+    triplanar: Option<(MaterialMesh, RegisteredFillFrames)>,
+    references: HashMap<String, FixedTop>,
 }
 
 enum ProjectedChannel {
@@ -324,14 +335,12 @@ impl Layer {
             .channels
             .iter()
             .any(|fill| include(fill) && matches!(fill.constant, ValueInput::Normal(_)));
-        let projected = ProjectedTile::new(
-            &scene.atlas,
-            &scene.mesh,
-            &scene.frames,
-            &absolute_ids,
-            settings,
-            normals,
-        )?;
+        let (mesh, frames) = scene
+            .triplanar
+            .as_ref()
+            .expect("triplanar fills have mesh frames");
+        let projected =
+            ProjectedTile::new(&scene.atlas, mesh, frames, &absolute_ids, settings, normals)?;
         let mut paint = Vec::new();
         let mut graph_texels = Vec::new();
         for axis in 0..3 {
@@ -378,6 +387,15 @@ impl Layer {
         graph_work: &mut [WorkingPixel],
         written: &mut [u8],
     ) -> Result<()> {
+        if let Some(decal) = &self.decal {
+            return decal.apply(
+                self,
+                tile,
+                tile.surface.expect("decals have a registered surface"),
+                result,
+                written,
+            );
+        }
         if let Some(settings) = &self.projection {
             return self.apply_projected(
                 result,
@@ -557,6 +575,101 @@ struct GroupFrame {
 }
 
 impl Stack {
+    fn load_scene(
+        &mut self,
+        source: Source,
+        step: usize,
+        scope: bool,
+        surface_sources: &HashMap<String, SurfaceSource>,
+    ) -> Result<ProjectionScene> {
+        let triplanar_normals = self.projection_normals();
+        let mut by_binding: HashMap<Option<String>, Vec<&mut Decal>> = HashMap::new();
+        for decal in self
+            .layers
+            .iter_mut()
+            .flatten()
+            .filter_map(|layer| layer.decal.as_mut())
+        {
+            by_binding
+                .entry(decal.binding.clone())
+                .or_default()
+                .push(decal);
+        }
+        let current = by_binding.remove(&None).unwrap_or_default();
+        let needs_mesh =
+            triplanar_normals.is_some() || current.iter().any(|decal| decal.requires_mesh());
+        let needs_top = !scope || current.iter().any(|decal| decal.requires_top());
+        let primary_mesh = needs_mesh
+            .then(|| {
+                MaterialMesh::load(&source.bundle, &source.cache_run.join("mapping/faces.npz"))
+            })
+            .transpose()?;
+        let atlas = MaterialAtlas::bake_surface(
+            source.cache_run,
+            source.bundle,
+            source.material,
+            step,
+            needs_top,
+        )?;
+        for decal in current {
+            decal.prepare(&atlas, primary_mesh.as_ref())?;
+        }
+        let mut references = HashMap::new();
+        for (key, decals) in by_binding {
+            let key = key.expect("current geometry was removed");
+            let reference = &surface_sources
+                .get(&key)
+                .ok_or("绘制表面版本尚未准备")?
+                .source;
+            let top = decals.iter().any(|decal| decal.requires_top());
+            let spatial = decals.iter().any(|decal| decal.requires_mesh());
+            if !top && !spatial {
+                continue;
+            }
+            let mesh = spatial
+                .then(|| {
+                    MaterialMesh::load(
+                        &reference.bundle,
+                        &reference.cache_run.join("mapping/faces.npz"),
+                    )
+                })
+                .transpose()?;
+            let mut bound = MaterialAtlas::bake_surface(
+                reference.cache_run.clone(),
+                reference.bundle.clone(),
+                reference.material.clone(),
+                step,
+                top,
+            )?;
+            for decal in decals {
+                decal.prepare(&bound, mesh.as_ref())?;
+            }
+            if let Some(view) = bound.top.take() {
+                references.insert(key, view);
+            }
+        }
+        let triplanar = triplanar_normals
+            .map(|normals| -> Result<_> {
+                let mesh = primary_mesh.expect("triplanar fills have a mesh");
+                let frames = RegisteredFillFrames::load(
+                    &mesh,
+                    FillFramesRequest {
+                        normals,
+                        format: source.format,
+                        review_source: source.review_source,
+                        preserved_surface: source.preserved_surface,
+                    },
+                )?;
+                Ok((mesh, frames))
+            })
+            .transpose()?;
+        Ok(ProjectionScene {
+            atlas,
+            triplanar,
+            references,
+        })
+    }
+
     fn projection_normals(&self) -> Option<bool> {
         self.layers
             .iter()
@@ -576,6 +689,8 @@ impl Stack {
         assets: &IndexMap<String, PathBuf>,
         material_plan: Option<Value>,
         mut fill_plans: HashMap<String, Value>,
+        side: usize,
+        current: &str,
     ) -> Result<Self> {
         let defaults: Value = serde_json::from_str(include_str!(
             "uv-selection-wasm/src/material_graph/catalog.json"
@@ -625,7 +740,9 @@ impl Stack {
                 scopes.push(Vec::new());
                 continue;
             }
-            if plan.effects != 0 || !matches!(entry["kind"].as_str(), Some("fill" | "group")) {
+            if plan.effects != 0
+                || !matches!(entry["kind"].as_str(), Some("fill" | "group" | "decal"))
+            {
                 return Err("原生填充烘焙不支持此图层".into());
             }
             let group = plan.action == GROUP;
@@ -673,6 +790,13 @@ impl Stack {
                 None
             };
             let wants_projection = entry["fillProjection"]["mode"] == "triplanar";
+            let decal = if entry["kind"] == "decal" {
+                let art =
+                    image(&entry["image"], 4, &mut cache, &mut spatial)?.ok_or("缺少贴花图片")?;
+                Some(Decal::new(&entry, art, side, current)?)
+            } else {
+                None
+            };
             let mut channels = Vec::new();
             for (channel, &amount) in CHANNELS.iter().zip(&plan.channels) {
                 if group || amount <= 0.0 {
@@ -729,6 +853,7 @@ impl Stack {
                 tiling,
                 graph: layer_graph,
                 projection,
+                decal,
                 channels,
             }));
         }
@@ -818,7 +943,7 @@ impl Stack {
             return Ok(BakePixels {
                 maps: vec![pixel[0]; side * side],
                 graph_source: None,
-                written: Vec::new(),
+                written: vec![0; if surface.is_some() { side * side } else { 0 }],
             });
         }
         const TILE: usize = 32768;
@@ -892,6 +1017,7 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
         assets,
         material_plan,
         fill_material_plans,
+        surface_sources,
         render_view,
         out,
         mut inputs,
@@ -900,7 +1026,11 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
     let has_requested_projection = paint
         .layers
         .iter()
-        .any(|layer| layer["fillProjection"]["mode"] == "triplanar");
+        .any(|layer| layer["fillProjection"]["mode"] == "triplanar" || layer["kind"] == "decal");
+    let decal_scope = paint
+        .layers
+        .iter()
+        .any(|layer| layer["space"] == "uv" || !layer["projector"].is_null());
     let ordinary = || {
         MaterialAtlas::bake_masks(
             source.cache_run.clone(),
@@ -910,34 +1040,38 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
         )
     };
     let ordinary_masks = (!has_requested_projection).then(ordinary).transpose()?;
-    let stack = Stack::prepare(paint, &assets, material_plan, fill_material_plans)?;
-    let (side, pixels, masks) = if let Some(normals) = stack.projection_normals() {
-        let mesh = MaterialMesh::load(&source.bundle, &source.cache_run.join("mapping/faces.npz"))?;
-        let frames = RegisteredFillFrames::load(
-            &mesh,
-            FillFramesRequest {
-                normals,
-                format: source.format,
-                review_source: source.review_source,
-                preserved_surface: source.preserved_surface,
-            },
-        )?;
-        let atlas =
-            MaterialAtlas::bake_surface(source.cache_run, source.bundle, source.material, step)?;
-        let side = atlas.side;
-        let scene = ProjectionScene {
-            atlas,
-            mesh,
-            frames,
-        };
+    let mut stack = Stack::prepare(
+        paint,
+        &assets,
+        material_plan,
+        fill_material_plans,
+        crate::glb_surface_cache::ATLAS / step,
+        inputs.model_fingerprint.as_deref().unwrap_or("original"),
+    )?;
+    let triplanar = stack.projection_normals().is_some();
+    let (side, pixels, masks) = if triplanar
+        || decal_scope
+        || stack
+            .layers
+            .iter()
+            .flatten()
+            .any(|layer| layer.decal.is_some())
+    {
+        let surface_scope = triplanar || decal_scope;
+        let scene = stack.load_scene(source, step, surface_scope, &surface_sources)?;
+        let side = scene.atlas.side;
         let mut pixels = stack.bake(side, Some(&scene))?;
-        extend_bake_gutter(
-            &scene.atlas,
-            &mut pixels.maps,
-            pixels.graph_source.as_deref_mut(),
-            32 / step,
-        );
-        let masks = scene.atlas.into_masks(std::mem::take(&mut pixels.written));
+        if triplanar {
+            extend_bake_gutter(
+                &scene.atlas,
+                &mut pixels.maps,
+                pixels.graph_source.as_deref_mut(),
+                32 / step,
+            );
+        }
+        let masks = scene
+            .atlas
+            .into_masks(std::mem::take(&mut pixels.written), surface_scope);
         (side, pixels, masks)
     } else {
         let (side, masks) = match ordinary_masks {

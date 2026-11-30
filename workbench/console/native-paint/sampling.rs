@@ -1384,6 +1384,41 @@ pub(crate) fn sample_material_fill<const C: usize>(
     Some(output)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum MaterialUv<'a> {
+    Narrow(&'a [[f32; 2]]),
+    Wide(&'a [[f64; 2]]),
+}
+
+pub(crate) fn sample_material_decal<const C: usize, const PREMULTIPLY: bool>(
+    bytes: &[u8], [width, height]: [usize; 2], uv: MaterialUv<'_>, srgb: bool,
+) -> Option<Vec<[f64; C]>> {
+    assert_eq!(bytes.len(), width * height * C);
+    let pixels = bytes.as_chunks::<C>().0;
+    let count = match uv {MaterialUv::Narrow(uv)=>uv.len(),MaterialUv::Wide(uv)=>uv.len()};
+    let mut output = Vec::with_capacity(count);
+    let locate = |i| match uv {
+        MaterialUv::Narrow(uv) => {
+            let [u,v] = uv[i];
+            Some((clamped_texel(u,width),clamped_texel(v,height)))
+        }
+        MaterialUv::Wide(uv) => {
+            let [u,v] = uv[i];
+            let address = |value: f64, size| texture_address::<0>(value.clamp(0.0,1.0) * (size-1) as f64,size);
+            Some((address(u,width)?,address(v,height)?))
+        }
+    };
+    if !sample_texture::<C, PREMULTIPLY, C>(
+        |y,x| pixels[y * width+x],&mut output.spare_capacity_mut()[..count],
+        texture_decode_table(srgb),&LINEAR_BYTES,locate,|pixel|pixel,
+    ){
+        return None;
+    }
+    // The shared sampler initialized every output pixel.
+    unsafe {output.set_len(count)};
+    Some(output)
+}
+
 /// Sample 8-bit material texels with clamped, tiled or graph addressing.
 /// # Safety
 /// Image and coordinate views describe valid element-aligned buffers in their

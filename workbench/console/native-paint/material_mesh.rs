@@ -78,7 +78,7 @@ fn verify_centers(target: &[Triangle], cache: &mut CacheReader) -> Result<()> {
 
 pub struct MaterialMesh {
     pub(crate) bundle: PathBuf,
-    positions: Vec<Triangle>,
+    pub(crate) positions: Vec<Triangle>,
     pub(crate) valid: Vec<u8>,
     pub(crate) target: Vec<Triangle>,
     pub(crate) normals: Vec<Point>,

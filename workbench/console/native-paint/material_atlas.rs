@@ -78,9 +78,9 @@ impl Positions {
     }
 }
 
-struct FixedTop {
-    eligible: Vec<u8>,
-    uv: Vec<[f32; 2]>,
+pub(crate) struct FixedTop {
+    pub(crate) eligible: Vec<u8>,
+    pub(crate) uv: Vec<[f32; 2]>,
 }
 
 pub struct MaterialAtlas {
@@ -90,8 +90,8 @@ pub struct MaterialAtlas {
     pub(crate) protected: Vec<u8>,
     pub(crate) collision: Vec<u8>,
     pub(crate) allowed: Vec<u8>,
-    ids: Vec<i32>,
-    top: Option<FixedTop>,
+    pub(crate) ids: Vec<i32>,
+    pub(crate) top: Option<FixedTop>,
 }
 
 impl MaterialAtlas {
@@ -100,12 +100,16 @@ impl MaterialAtlas {
         bundle: PathBuf,
         material: String,
         step: usize,
+        top: bool,
     ) -> Result<Self> {
-        Self::load(Request {cache, bundle, material, step, surface_only: true})
+        Self::load(Request {cache, bundle, material, step, surface_only: !top})
     }
 
-    pub(crate) fn into_masks(self, written: Vec<u8>) -> [Vec<u8>; 4] {
-        [self.protected, self.collision, written, self.allowed]
+    pub(crate) fn into_masks(self, written: Vec<u8>, surface_scope: bool) -> [Vec<u8>; 4] {
+        let eligible = if surface_scope { self.allowed } else {
+            self.top.expect("a top-view bake has top coverage").eligible
+        };
+        [self.protected, self.collision, written, eligible]
     }
     pub(crate) fn bake_masks(
         cache: PathBuf,
