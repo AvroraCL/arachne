@@ -5,7 +5,7 @@ use crate::{
     mesh_vectors::{difference, dot, Point},
     model_matrix::{multiply, rotation, solve, Matrix, IDENTITY},
 };
-use std::slice::from_raw_parts;
+use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 fn affine(rows: [Point; 3]) -> Matrix {
     let mut matrix = IDENTITY;
@@ -25,17 +25,31 @@ fn transpose(matrix: Matrix) -> Matrix {
     std::array::from_fn(|i| std::array::from_fn(|j| matrix[j][i]))
 }
 
+type ModelFrame = [Matrix; 2];
+
 #[no_mangle]
-pub extern "C" fn local_model_matrix(
-    output: &mut Matrix,
-    inverse: &Matrix,
+pub extern "C" fn prepare_local_model_frames(frames: *mut ModelFrame, count: usize) {
+    // The bridge provides count aligned pairs in column-major order.
+    for [basis, world] in unsafe { from_raw_parts_mut(frames, count) } {
+        *basis = solve(transpose(*basis), IDENTITY).unwrap_or([[0.0; 4]; 4]);
+        *world = transpose(*world);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn apply_local_model_frames(
+    output: *mut Matrix,
+    frames: *const ModelFrame,
     delta: &Matrix,
-    world: &Matrix,
+    count: usize,
 ) {
-    *output = transpose(multiply(
-        multiply(transpose(*inverse), transpose(*delta)),
-        transpose(*world),
-    ));
+    // Input frames and output matrices occupy disjoint spans of the bridge buffer.
+    let frames = unsafe { from_raw_parts(frames, count) };
+    let output = unsafe { from_raw_parts_mut(output, count) };
+    let delta = transpose(*delta);
+    for (local, [inverse, world]) in output.iter_mut().zip(frames) {
+        *local = transpose(multiply(multiply(*inverse, delta), *world));
+    }
 }
 
 fn about(pivot: Point, delta: Matrix) -> Matrix {

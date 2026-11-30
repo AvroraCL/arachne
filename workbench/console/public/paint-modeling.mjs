@@ -7,10 +7,10 @@ import {axisColors} from './viewport-colors.mjs';
 import {createObjectOrigins,objectOriginCenter} from './viewport-origins.mjs';
 import {loadModelTopology,primitiveTopology,mergePrimitiveAliases,linkedVertexGroups} from './paint-model-topology.mjs';
 import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-kernel.mjs';
-import {captureVertexPositions,editedLocalMatrix,rebuildModelGeometry,transformVertexPositions,updateModelWorldBounds,writeVertexPositions} from './model-edit-steps.mjs';
+import {applyModelFrameMatrices,captureModelFrames,captureVertexPositions,rebuildModelGeometry,transformVertexPositions,updateModelWorldBounds,writeVertexPositions} from './model-edit-steps.mjs';
 import {smoothSelectedVertices} from './mesh-smoothing.mjs';
 import {visitTriangles} from './paint-model-marquee.mjs';
-import {extendModelVertexBounds,queryNearestModelElement,recoverModelStepsGeometry} from './uv-selection-geometry.mjs';
+import {extendModelVertexBounds,queryNearestModelElement,recoverModelStepsGeometry,weldModelPositions} from './uv-selection-geometry.mjs';
 
 const elementNames = {vertex:'点',edge:'边',face:'面'};
 const identity = new THREE.Matrix4();
@@ -56,16 +56,7 @@ export function createPaintModeling(report, project = {}) {
   function welded(mesh) {
     if (welds.has(mesh)) return welds.get(mesh);
     const original = mesh.userData.original.geometry.attributes.position;
-    const groups = new Map(), representatives = [], members = new Map();
-    for (let i=0;i<original.count;i++) {
-      const key = point.fromBufferAttribute(original,i).toArray().join(',');
-      if (!groups.has(key)) groups.set(key,i);
-      const representative = groups.get(key);
-      representatives.push(representative);
-      if (!members.has(representative)) members.set(representative,[]);
-      members.get(representative).push(i);
-    }
-    const result = {representatives,members};
+    const result = weldModelPositions(original);
     welds.set(mesh,result);
     return result;
   }
@@ -107,8 +98,7 @@ export function createPaintModeling(report, project = {}) {
     const id = meshTopology(mesh)?.vertices[index];
     const native = id>=0 && sourceAliases(ownerOf(mesh)).get(id);
     if (native) return native;
-    const {members,representatives} = welded(mesh);
-    return [{mesh,indices:members.get(representatives[index])}];
+    return [{mesh,indices:welded(mesh).membersAt(index)}];
   }
 
   async function prepareTopology(projectId) {
@@ -642,21 +632,22 @@ export function createPaintModeling(report, project = {}) {
 
   function capture(targets) {
     root.updateMatrixWorld(true);
-    return targets.map(target => {
+    return captureModelFrames(targets.map(target => {
       if (target.id !== undefined) {
         const node = objects.get(target.id);
-        return {node,world:node.matrixWorld.clone(),inverse:node.parent.matrixWorld.clone().invert()};
+        return {node,world:node.matrixWorld,basis:node.parent?.matrixWorld};
       }
       const mesh = meshes[target.mesh], geometry = mesh.geometry, position = geometry.attributes.position;
       if (!geometry.boundingBox) rebuildModelGeometry(geometry,{sphere:false});
-      return {mesh,position,bounds:geometry.boundingBox.clone(),world:mesh.matrixWorld.clone(),inverse:mesh.matrixWorld.clone().invert(),
+      return {mesh,position,bounds:geometry.boundingBox.clone(),world:mesh.matrixWorld,basis:mesh.matrixWorld,
         vertices:target.vertices,start:captureVertexPositions(position,target.vertices)};
-    });
+    }));
   }
 
   function apply(captured, delta, finish = false, normals = true) {
-    for (const entry of captured) {
-      const local = editedLocalMatrix(entry.inverse,delta,entry.world);
+    const matrices = applyModelFrameMatrices(captured,delta), local = new THREE.Matrix4();
+    for (const [i,entry] of captured.entries.entries()) {
+      local.fromArray(matrices,i*16);
       if (entry.node) {
         entry.node.matrix.copy(local);
         entry.node.matrixWorldNeedsUpdate = true;
@@ -697,6 +688,11 @@ export function createPaintModeling(report, project = {}) {
     updateSelection();
   }
 
+  function recoverDraft(raw) {
+    return recoverModelStepsGeometry(raw,[...objects.keys()],
+      Array.from(meshes,mesh=>mesh?.geometry.attributes.position.count??0));
+  }
+
   function readDraft() {
     let raw;
     // A missing modeling field is authoritative too: undoing the first
@@ -705,8 +701,7 @@ export function createPaintModeling(report, project = {}) {
     catch { return false; }
     if (storageSnapshot === raw) return false;
     storageSnapshot = raw;
-    undo = recoverModelStepsGeometry(raw,[...objects.keys()],
-      Array.from(meshes,mesh=>mesh?.geometry.attributes.position.count??0));
+    undo = recoverDraft(raw);
     redo = [];
     return true;
   }
@@ -1054,8 +1049,7 @@ export function createPaintModeling(report, project = {}) {
     gizmo.addEventListener('mouseUp',()=>finishTransform());
     view.canvas.addEventListener('pointercancel',cancelTransform);
     active = true;
-    readDraft();
-    undo = undo.filter(validStep);
+    if (!readDraft()) undo = recoverDraft(JSON.stringify(undo));
     if (undo.length) replay();
     else updateSelection();
     if (mode==='edit') void prepareTopology(projectId);

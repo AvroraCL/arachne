@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {captureVertexPositions,editedLocalMatrix,rebuildModelGeometry,transformVertexPositions,writeVertexPositions} from './model-edit-steps.mjs';
+import {applyModelFrameMatrices,captureModelFrames,captureVertexPositions,rebuildModelGeometry,transformVertexPositions,writeVertexPositions} from './model-edit-steps.mjs';
 
 // Keep an immutable browser baseline: modeling and material preview replay the
 // same world-space commands, including vertices split at UV/material seams.
@@ -42,14 +42,15 @@ export function applyModelState(root,state){
     }
     const delta=new THREE.Matrix4().fromArray(step.matrix);
     // Capture every target before changing any parent or split primitive.
-    const captures=step.targets.map(target=>{
+    const captured=captureModelFrames(step.targets.map(target=>{
       const node=target.id!==undefined?baseline.objects.get(target.id):baseline.meshes[target.mesh];
       if(!node)throw Error('工程建模命令与模型绑定不一致');
       const basis=target.id!==undefined?node.parent?.matrixWorld:node.matrixWorld;
-      return {node,target,world:node.matrixWorld.clone(),inverse:basis?.clone().invert()??new THREE.Matrix4()};
-    });
-    for(const {node,target,world,inverse} of captures){
-      const local=editedLocalMatrix(inverse,delta,world);
+      return {node,target,world:node.matrixWorld,basis};
+    }));
+    const matrices=applyModelFrameMatrices(captured,delta),local=new THREE.Matrix4();
+    for(const [i,{node,target}] of captured.entries.entries()){
+      local.fromArray(matrices,i*16);
       if(target.id!==undefined){
         node.matrix.copy(local);
         node.matrix.decompose(node.position,node.quaternion,node.scale);

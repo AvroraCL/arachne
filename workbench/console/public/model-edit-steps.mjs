@@ -1,14 +1,20 @@
 import {Box3,BufferAttribute,Matrix4,Sphere} from 'three';
 import {transformViewportVertices} from './image-move-kernel.mjs';
-import {calculateModelGeometry,localModelMatrixGeometry,modelWorldBoundsGeometry} from './uv-selection-geometry.mjs';
+import {applyLocalModelFrames,calculateModelGeometry,modelWorldBoundsGeometry,prepareLocalModelFrames} from './uv-selection-geometry.mjs';
 
 const normalWidths=new Map([
   [Float32Array,0],[Float64Array,64],[Int8Array,-8],[Int16Array,-16],[Int32Array,-32],
   [Uint8Array,8],[Uint16Array,16],[Uint32Array,32],[Uint8ClampedArray,1]
 ]);
 
-export function editedLocalMatrix(inverse,delta,world){
-  return new Matrix4().fromArray(localModelMatrixGeometry(inverse.elements,delta.elements,world.elements));
+const identity=new Matrix4();
+
+export function captureModelFrames(entries){
+  return {entries,frames:prepareLocalModelFrames(entries,identity),matrices:new Float64Array(entries.length*16)};
+}
+
+export function applyModelFrameMatrices({frames,matrices},delta){
+  return applyLocalModelFrames(frames,delta,matrices);
 }
 
 export function rebuildModelGeometry(geometry,{normals=false,bounds=true,sphere=bounds}={}){

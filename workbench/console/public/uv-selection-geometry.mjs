@@ -122,11 +122,25 @@ export function modelConstraintGeometry(projection,view,center,direction){
     return [Array.from(data.subarray(0,3)),Array.from(data.subarray(3,6))];
 }
 
-export function localModelMatrixGeometry(inverse,delta,world){
-  const data=coordinates(64),pointer=coordinatePointer;
-  data.set(inverse,16);data.set(delta,32);data.set(world,48);
-  kernel.local_model_matrix(pointer,pointer+128,pointer+256,pointer+384);
-  return data.subarray(0,16);
+export function prepareLocalModelFrames(entries,identity){
+  if(!entries.length)return new Float64Array();
+  const data=coordinates(entries.length*32);
+  entries.forEach(({basis,world},i)=>{
+    data.set((basis??identity).elements,i*32);
+    data.set(world.elements,i*32+16);
+  });
+  kernel.prepare_local_model_frames(coordinatePointer,entries.length);
+  return data.slice();
+}
+
+export function applyLocalModelFrames(frames,delta,output){
+  if(!output.length)return output;
+  const start=16+frames.length,data=coordinates(start+output.length),pointer=coordinatePointer;
+  data.set(delta.elements);data.set(frames,16);
+  kernel.apply_local_model_frames(pointer+start*8,pointer+128,pointer,output.length/16);
+  // Bounds and vertex updates may resize the shared WASM buffer.
+  output.set(data.subarray(start));
+  return output;
 }
 
 function writeModelPositions(data,offset,attribute,start=0,end=attribute.count){
@@ -137,6 +151,21 @@ function writeModelPositions(data,offset,attribute,start=0,end=attribute.count){
   for(let i=start;i<end;i++){
     data[offset++]=attribute.getX(i);data[offset++]=attribute.getY(i);data[offset++]=attribute.getZ(i);
   }
+}
+
+export function weldModelPositions(position){
+  const count=position.count,outputAt=count*3;
+  const data=coordinates(outputAt+Math.ceil((count*3+1)/2)),pointer=coordinatePointer;
+  writeModelPositions(data,0,position);
+  const representativeAt=pointer+outputAt*8,memberAt=representativeAt+count*4,offsetAt=memberAt+count*4;
+  kernel.weld_model_positions(pointer,count,representativeAt,memberAt,offsetAt);
+  const packed=new Uint32Array(kernel.memory.buffer,representativeAt,count*3+1).slice();
+  const representatives=packed.subarray(0,count),members=packed.subarray(count,count*2);
+  const offsets=packed.subarray(count*2);
+  return {representatives,membersAt(index){
+    const representative=representatives[index];
+    return members.subarray(offsets[representative],offsets[representative+1]);
+  }};
 }
 
 function boundedModelExtents(position,sphere,batch){

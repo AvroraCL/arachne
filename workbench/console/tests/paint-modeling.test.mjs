@@ -5,7 +5,7 @@ import {Box3,BufferAttribute,BufferGeometry,Float32BufferAttribute,InterleavedBu
 import {numericModelDelta,modelOrientation} from '../public/paint-modeling.mjs';
 import {primitiveTopology,mergePrimitiveAliases} from '../public/paint-model-topology.mjs';
 import {bindMoveKernel,prepareMoveKernel} from '../public/image-move-kernel.mjs';
-import {extendModelVertexBounds,fitModelBoundsGeometry,queryNearestModelElement} from '../public/uv-selection-geometry.mjs';
+import {extendModelVertexBounds,fitModelBoundsGeometry,queryNearestModelElement,weldModelPositions} from '../public/uv-selection-geometry.mjs';
 import {rebuildModelGeometry,updateModelWorldBounds} from '../public/model-edit-steps.mjs';
 
 test.before(async()=>{
@@ -110,6 +110,18 @@ test('native vertex aliases span material primitives but keep distinct coinciden
   ]);
   assert.deepEqual(aliases.get(5),[{mesh:meshA,indices:[0]},{mesh:meshB,indices:[0,2]}]);
   assert.deepEqual(aliases.get(9),[{mesh:meshA,indices:[2]}]);
+});
+
+test('legacy vertex welds preserve exact coordinates and ascending member order',()=>{
+  const rows=new Float32Array([
+    7,0,0,0, 7,1,0,0, 7,-0,0,0, 7,1,0,0, 7,1,0,1e-7, 7,0,0,0,
+  ]);
+  const position=new InterleavedBufferAttribute(new InterleavedBuffer(rows,4),3,1);
+  const welds=weldModelPositions(position);
+  assert.deepEqual([...welds.representatives],[0,1,0,1,4,0]);
+  assert.deepEqual([...welds.membersAt(2)],[0,2,5]);
+  assert.deepEqual([...welds.membersAt(3)],[1,3]);
+  assert.deepEqual([...welds.membersAt(4)],[4]);
 });
 
 test('Rust linked selection joins source aliases across primitives and keeps local welds separate',async()=>{
