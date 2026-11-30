@@ -126,7 +126,7 @@ impl LegacyScene {
         }
         let cache = self.out.join("cache");
         let baseline: Geometry = read_json(&self.source.cache_run.join("geometry_report.json"))?;
-        let rebuilt: Geometry = read_json(&cache.join("geometry_report.json"))?;
+        let rebuilt: Geometry = read_json(&cache.join("geometry-input.json"))?;
         if !baseline.uv_unchanged
             || !rebuilt.uv_unchanged
             || baseline.uv_after_sha256 != baseline.uv_before_sha256

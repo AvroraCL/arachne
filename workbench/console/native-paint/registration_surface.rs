@@ -95,7 +95,7 @@ pub(crate) fn collect_surface(sources: &[SurfaceSource<'_>], frames_only: bool) 
 }
 
 impl ProtectionRegion {
-    fn overlaps(&self, triangle: Triangle) -> bool {
+    pub(crate) fn overlaps(&self, triangle: Triangle) -> bool {
         (0..3).all(|axis| {
             let [a, b, c] = triangle.map(|point| point[axis]);
             a.max(b).max(c) >= self.low[axis] && a.min(b).min(c) <= self.high[axis]

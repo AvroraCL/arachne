@@ -535,22 +535,30 @@ for a,b in zip(surface(model,frames_only=True),actual[:2]):
 
 # Keep object, material and box exclusions in original face order.
 sys.path.insert(0,'../tools')
-from projection_scope import is_protected
+from projection_scope import protected_faces
 point=actual.points[len(indices),0]
 settings=dict(registered_objects=['侧盖','底板'],projection_exclude_objects=['底板'],
               projection_exclude_materials=['机身'],
               projection_exclude_regions=[dict(objects=['侧盖'],min=point.tolist(),max=point.tolist()),
                                           dict(objects=[],min=[-1,-1,0.1],max=[1,1,.3])])
+names=np.array([nodes[key]['name'] for key in actual.objects])
+expected_protected=np.isin(labels,settings['projection_exclude_materials']) | np.isin(names,settings['projection_exclude_objects'])
+face_min=actual.points.min(axis=1)
+face_max=actual.points.max(axis=1)
+for region in settings['projection_exclude_regions']:
+    matching=np.isin(names,region['objects']) if region['objects'] else True
+    overlap=((face_max>=region['min']) & (face_min<=region['max'])).all(axis=1)
+    expected_protected |= matching & overlap
+object_names, object_ids=np.unique(names,return_inverse=True)
+material_names, material_ids=np.unique(labels,return_inverse=True)
+np.testing.assert_array_equal(protected_faces(settings,actual.points,object_names.tolist(),object_ids,
+                                             material_names.tolist(),material_ids),expected_protected)
 for restricted in ({**settings,'registered_objects':None},settings):
     scoped=surface(model,settings=restricted)
-    names=np.array([nodes[key]['name'] for key in actual.objects])
     keep=np.isin(names,restricted['registered_objects']) if restricted['registered_objects'] is not None else np.ones(len(names),bool)
     np.testing.assert_array_equal(scoped.polygons,actual.polygons[keep])
     np.testing.assert_array_equal(np.array(list(scoped.material_ids))[scoped.materials],labels[keep])
-    expected_protected=[label in restricted['projection_exclude_materials'] or
-        is_protected(name,face,restricted['projection_exclude_objects'],restricted['projection_exclude_regions'])
-        for label,name,face in zip(labels[keep],names[keep],actual.points[keep])]
-    np.testing.assert_array_equal(scoped.protected,expected_protected)
+    np.testing.assert_array_equal(scoped.protected,expected_protected[keep])
     bounded=((scoped.uv>=0)&(scoped.uv<=1)).all(axis=(1,2))
     np.testing.assert_array_equal(scoped.valid,bounded)
     np.testing.assert_array_equal(scoped.centers,scoped.points.astype(np.float32).mean(axis=1))

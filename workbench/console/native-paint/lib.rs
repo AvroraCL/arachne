@@ -275,6 +275,7 @@ mod registration_atlas;
 mod registration_cache;
 mod registration_guides;
 mod registration_surface;
+mod projection_scope;
 mod registration_topology;
 mod normal_projection;
 mod sampling;

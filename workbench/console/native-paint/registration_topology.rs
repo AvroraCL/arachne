@@ -31,11 +31,11 @@ fn welded(value: f64) -> i64 {
     }
 }
 
-fn ordered_edges(points: &[Triangle], objects: &[i32]) -> Vec<EdgePair> {
+fn ordered_edges<P: Copy + Into<f64>>(points: &[[[P; 3]; 3]], objects: &[i32]) -> Vec<EdgePair> {
     let mut keys: HashMap<(i32, WeldedCorner, WeldedCorner), usize> = HashMap::with_capacity(points.len());
     let mut edges = Vec::with_capacity(points.len());
     for (face, (&triangle, &object)) in points.iter().zip(objects).enumerate() {
-        let corners = triangle.map(|point| point.map(welded));
+        let corners = triangle.map(|point| point.map(|value| welded(value.into())));
         for [a, b] in [[0, 1], [1, 2], [2, 0]] {
             if corners[a] == corners[b] {
                 continue;
@@ -60,6 +60,43 @@ fn ordered_edges(points: &[Triangle], objects: &[i32]) -> Vec<EdgePair> {
     }
     // Iterating the vector preserves the first appearance of each edge.
     edges
+}
+
+#[derive(Default)]
+pub(crate) struct LegacyEdges {
+    pub(crate) pairs: Vec<[i32; 2]>,
+    pub(crate) xyz: Vec<[[f32; 3]; 2]>,
+    pub(crate) uv: Vec<[[f32; 2]; 4]>,
+    pub(crate) seams: Vec<u8>,
+    pub(crate) nonmanifold: usize,
+}
+
+pub(crate) fn legacy_edges(
+    positions: &[[[f32; 3]; 3]], uv: &[[[f32; 2]; 3]], normals: &[[f32; 3]],
+    objects: &[i32], materials: &[i16],
+) -> LegacyEdges {
+    let mut result = LegacyEdges::default();
+    for edge in ordered_edges(positions, objects) {
+        let (a, b) = match edge {
+            EdgePair::One(_) => continue,
+            EdgePair::Two(a, b) => (a, b),
+            EdgePair::NonManifold => { result.nonmanifold += 1; continue; }
+        };
+        let [i, j] = [a.face, b.face];
+        // Blender's Vector.dot rounds the products to float32 and sums them
+        // in double precision. Preserve the sign on nearly perpendicular faces.
+        let [x, y, z] = std::array::from_fn(|axis| f64::from(normals[i][axis] * normals[j][axis]));
+        if i == j || x + y + z < 0.0 { continue; }
+        let [a0, a1] = a.corners.map(|corner| uv[i][corner]);
+        let [b0, b1] = b.corners.map(|corner| uv[j][corner]);
+        let close = |left: [f32; 2], right: [f32; 2]| left.into_iter().zip(right)
+            .all(|(a, b)| (a - b).abs() <= 1e-5 + 1e-5 * b.abs());
+        result.pairs.push([i as i32, j as i32]);
+        result.xyz.push(a.corners.map(|corner| positions[i][corner]));
+        result.uv.push([a0, a1, b0, b1]);
+        result.seams.push(u8::from(materials[i] != materials[j] || !close(a0, b0) || !close(a1, b1)));
+    }
+    result
 }
 
 fn uv_seam(a: FaceEdge, b: FaceEdge, uv: &[Texcoords]) -> bool {
@@ -272,5 +309,29 @@ mod tests {
         assert_eq!(choices, [1, 0, 0, -1]);
         assert!(choose_views(&scores, &candidates, 2, &edges, true, 0.08, &mut choices));
         assert_eq!(choices, [0, 0, 0, -1]);
+    }
+
+    #[test]
+    fn legacy_edges_keep_welded_corner_order_and_measure_nonmanifold_groups() {
+        let a = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+        let b = [[1.000001, 0., 0.], [-0.0, 0., 0.], [0., -1., 0.]];
+        let uv_a = [[0., 0.], [1., 0.], [0., 1.]];
+        let uv_b = [[0.9, 0.], [0., 0.], [0.5, 1.]];
+        let normals = [[0., 0., 1.]; 3];
+        let both = legacy_edges(&[a, b], &[uv_a, uv_b], &normals[..2], &[0, 0], &[0, 0]);
+        assert_eq!(both.pairs, [[0, 1]]);
+        assert_eq!(both.xyz, [[a[0], a[1]]]);
+        assert_eq!(both.uv, [[uv_a[0], uv_a[1], uv_b[1], uv_b[0]]]);
+        assert_eq!(both.seams, [1]);
+        assert_eq!(both.nonmanifold, 0);
+        let three = legacy_edges(&[a, b, b], &[uv_a, uv_b, uv_b], &normals, &[0; 3], &[0; 3]);
+        assert_eq!(three.nonmanifold, 1);
+        assert!(three.pairs.iter().all(|pair| !pair.contains(&0)));
+        let separate = legacy_edges(&[a, b], &[uv_a, uv_b], &normals[..2], &[0, 1], &[0, 0]);
+        assert!(separate.pairs.is_empty());
+        let c = std::f32::consts::FRAC_1_SQRT_2;
+        let tangent = [[c, 1e-5, c], [c, -1e-5, -c]];
+        let behind = legacy_edges(&[a, b], &[uv_a, uv_b], &tangent, &[0, 0], &[0, 0]);
+        assert!(behind.pairs.is_empty());
     }
 }

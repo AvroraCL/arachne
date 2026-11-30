@@ -19,9 +19,11 @@ function legacySceneVersion(){
   return [
     '2d0a374558d7b49b4e71d7eb4228d2f5b1864c164025ecc8d9cfe8ac3e78708e', // project_model.py
     'd0a3938a866a10ea581bfb9edb4b8b38ade1d3168bd556e3efb0fc85a83ae5c3', // geometry.py
-    ...['prepare_guides.py','guide_raster.py','projection_scope.py'].map(file=>hash(path.join(ROOT,'../tools',file))),
+    '798eda5b8c1a1ba55da42dcedfaa0103d0d29ff705e73d8b513a162942a70aa3', // prepare_guides.py
+    hash(path.join(ROOT,'../tools/guide_raster.py')),
+    '8abdbe8a21aecce9bc0439f1cd86eecd222f309c2542c7dacb1cbedde61e0f8d', // projection_scope.py
     'c718c5df706368310bc0d7695620d8401c2900a41736cccf9f034dcd42258427', // uv_raster.py
-    hash(path.join(ROOT,'../tools/view_select.py'))
+    '8f2b8f3b848138f1b014cbc451b5fab63d5534eb31f8ef6c0460ff264391c7a1' // view_select.py
   ];
 }
 let surfaceWorker;

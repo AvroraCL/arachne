@@ -777,7 +777,7 @@ export function paintBakeFingerprint(doc,binding=paintBinding(doc)){
     'public/color-profiles/ACEScg-linear.icc','public/color-profiles/ACES2065-1-linear.icc',
     'public/color-profiles/Rec709-v4.icc','public/color-profiles/Rec2020-v4.icc','public/color-profiles/Rec2020-g24-v4.icc','public/color-profiles/DCI-P3-v4.icc','public/color-profiles/scRGB-v2.icc','image_filters.py','image_raster_tools.py',
     'project_model.py','model-binding.mjs','model_glb.py','model_surface.py',
-    '../tools/geometry.py','../tools/prepare_guides.py','../tools/guide_raster.py','../tools/projection_scope.py','../tools/view_select.py'
+    '../tools/geometry.py','../tools/prepare_guides.py','../tools/guide_raster.py','../tools/projection_scope.py'
   ].map(file=>hash(path.join(ROOT,file))))).digest('hex');
   const {objectNames,sceneCursor,renderCamera,renderBookmarks,renderAppearance,renderLighting,renderOptics,renderPreset,renderRegion,renderVisibility,sourceMaterials,textureSets,...content}=doc.paint;
   return crypto.createHash('sha256').update(JSON.stringify([compositorFingerprint,binding,content])).digest('hex');

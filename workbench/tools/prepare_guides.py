@@ -17,7 +17,7 @@ from mathutils import Vector
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from projection_scope import is_protected
+from projection_scope import protected_faces
 
 
 def uv_digest(objects):
@@ -65,17 +65,10 @@ def main():
                not any(word in obj.name for word in cfg['exclude_contains'])]
     if not objects:
         raise RuntimeError('No participating mesh objects')
-    excluded = set(cfg['projection_exclude_objects'])
-    region_objects = {n for r in cfg['projection_exclude_regions'] for n in r.get('objects', [])}
-    missing = (excluded | region_objects)-{o.name for o in objects}
-    if missing:
-        raise RuntimeError('Protection references missing participating object(s): ' + ', '.join(sorted(missing)))
-    excluded_materials=set(cfg.get('projection_exclude_materials',[]))
-    material_names={slot.material.name for obj in objects for slot in obj.material_slots if slot.material}
-    if excluded_materials-material_names:
-        raise RuntimeError('Protection references missing participating material(s): '+', '.join(sorted(excluded_materials-material_names)))
+    materials = list(dict.fromkeys(slot.material.name for obj in objects for slot in obj.material_slots if slot.material))
+    slots = {name: index for index, name in enumerate(materials)}
     before = uv_digest(objects)
-    positions, shading, normals, protected, uv_valid, object_ids, polygon_ids = [], [], [], [], [], [], []
+    positions, shading, normals, material_ids, uv_valid, object_ids, polygon_ids = [], [], [], [], [], [], []
     triangle_uvs = []
     for oi, obj in enumerate(objects):
         if any(mod.show_viewport for mod in obj.modifiers) or obj.instance_type != 'NONE':
@@ -107,18 +100,20 @@ def main():
             shading.append(vertex_normals[list(triangle.vertices)])
             normals.append(tuple((normal_transform @ poly.normal).normalized()*sign))
             mat=obj.material_slots[poly.material_index].material if poly.material_index<len(obj.material_slots) else None
-            material_protected=mat is not None and mat.name in excluded_materials
-            protected.append(material_protected or is_protected(obj.name, pts, excluded, cfg['projection_exclude_regions']))
+            material_ids.append(slots[mat.name] if mat is not None else -1)
             uv_valid.append(bool(np.isfinite(uv).all() and (uv >= 0).all() and (uv <= 1).all()))
             object_ids.append(oi)
             polygon_ids.append(triangle.polygon_index)
     if not positions:
         raise RuntimeError('No triangles')
     positions, shading, normals = [np.asarray(a, dtype=np.float64) for a in (positions, shading, normals)]
-    protected, uv_valid = np.asarray(protected, dtype=bool), np.asarray(uv_valid, dtype=bool)
+    object_ids = np.asarray(object_ids, dtype=np.int32)
+    protected = protected_faces(cfg, positions, [obj.name for obj in objects],
+                                object_ids, materials, material_ids).astype(bool)
+    uv_valid = np.asarray(uv_valid, dtype=bool)
     print('guide geometry objects=%d triangles=%d' % (len(objects), len(positions)), flush=True)
     np.savez_compressed(out/'surfaces.npz', positions=positions, shading_normals=shading,
-                        polygon_normals=normals, object_ids=np.asarray(object_ids, dtype=np.int32),
+                        polygon_normals=normals, object_ids=object_ids,
                         polygon_ids=np.asarray(polygon_ids, dtype=np.int32), protected=protected, uv_valid=uv_valid, uv=np.asarray(triangle_uvs,dtype=np.float32))
     report = {'blender': bpy.app.version_string, 'resolution': cfg['resolution'],
               'objects': [o.name for o in objects], 'triangles': len(positions),
