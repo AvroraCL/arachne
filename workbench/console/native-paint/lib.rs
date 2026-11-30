@@ -285,6 +285,7 @@ mod uv_gutter;
 mod uv_guide;
 pub use uv_guide::{serve_uv_picks, write_uv_guide};
 mod mesh_vectors;
+mod model_matrix;
 mod model_transform;
 mod morphology;
 mod obj_import;

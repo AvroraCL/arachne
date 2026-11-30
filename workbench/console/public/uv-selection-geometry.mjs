@@ -80,6 +80,92 @@ export function shapeDragPlacement(bounds){
   return Array.from(data);
 }
 
+export function modelPivotGeometry(points,bounds){
+  const first=10,batch=4096,data=coordinates(first+3*batch);
+  const samples=coordinatePointer+first*8;
+  data.fill(0,0,first);
+  let index=first;
+  for(const {x,y,z} of points){
+    data[index++]=x;data[index++]=y;data[index++]=z;
+    if(index===data.length){
+      kernel.accumulate_model_pivot(coordinatePointer,samples,batch,bounds);
+      index=first;
+    }
+  }
+  if(index>first)kernel.accumulate_model_pivot(coordinatePointer,samples,(index-first)/3,bounds);
+  return Array.from(data.subarray(7,10));
+}
+
+const modelTransformModes=['translate','rotate','scale'];
+
+export function modelDeltaGeometry(tool,values,pivot,orientation){
+  if(!Array.isArray(values)||values.length!==3||values.some(value=>typeof value!=='number'))return;
+  const data=coordinates(26),pointer=coordinatePointer;
+  data.set(values,16);
+  pivot.toArray(data,19);orientation.toArray(data,22);
+  if(kernel.numeric_model_delta(pointer,pointer+128,pointer+152,pointer+176,modelTransformModes.indexOf(tool)))
+    return data.subarray(0,16);
+}
+
+export function modelAxisRotationGeometry(pivot,axis,degrees){
+  const data=coordinates(22),pointer=coordinatePointer;
+  pivot.toArray(data,16);axis.toArray(data,19);
+  kernel.rotate_model_about_axis(pointer,pointer+128,pointer+152,degrees);
+  return data.subarray(0,16);
+}
+
+export function modelConstraintGeometry(projection,view,center,direction){
+  const data=coordinates(44),pointer=coordinatePointer;
+  data.set(projection,6);data.set(view,22);
+  center.toArray(data,38);direction.toArray(data,41);
+  if(kernel.clip_model_constraint(pointer,pointer+48,pointer+176,pointer+304,pointer+328))
+    return [Array.from(data.subarray(0,3)),Array.from(data.subarray(3,6))];
+}
+
+export function createModelPointerGeometry(tool,view,pivot,{left,top,width,height},pointer){
+  const camera=new Float64Array(73);
+  camera.set(view.projectionMatrix.elements);
+  camera.set(view.projectionMatrixInverse.elements,16);
+  camera.set(view.matrixWorld.elements,32);
+  camera.set(view.matrixWorldInverse.elements,48);
+  camera.set([left,top,width,height],64);
+  pivot.toArray(camera,68);
+  camera.set([view.near,view.far],71);
+  const action=modelTransformModes.indexOf(tool),perspective=Boolean(view.isPerspectiveCamera);
+  const first=camera.length,initial=coordinates(first+8);
+  initial.set(camera);
+  kernel.start_model_pointer(coordinatePointer,coordinatePointer+first*8,pointer?.clientX??NaN,pointer?.clientY??NaN);
+  const [x,y,u,v,nx,ny,nz,angle]=initial.subarray(first);
+  const start=[x,y],screenCenter=[u,v],normal=[nx,ny,nz],tracking=[angle,0];
+  let current=start;
+  return {
+    normal,
+    axis(orientation,index){
+      const data=coordinates(7);
+      orientation.toArray(data,3);
+      kernel.model_world_axis(coordinatePointer,coordinatePointer+24,index);
+      return [data[0],data[1],data[2]];
+    },
+    move(x,y){
+      current=[x,y];
+      if(action!==1)return;
+      const data=coordinates(2);
+      data.set(tracking);
+      kernel.track_model_rotation(coordinatePointer,x-u,y-v);
+      tracking[0]=data[0];tracking[1]=data[1];
+    },
+    delta(orientation,axis,exclude,shift,ctrl){
+      const result=first+14,data=coordinates(result+3),pointer=coordinatePointer;
+      data.set(camera);
+      data.set(start,first);data.set(current,first+2);data.set(screenCenter,first+4);
+      data.set(normal,first+6);data[first+9]=tracking[1];
+      orientation.toArray(data,first+10);
+      kernel.update_model_pointer(pointer,pointer+first*8,pointer+result*8,action,axis??-1,exclude,shift,ctrl,perspective);
+      return Array.from(data.subarray(result));
+    }
+  };
+}
+
 const selectionDraftSize=14;
 function writeSelectionDraft(data,{region,offset,scale,angle,owner}){
   const image=owner.image;

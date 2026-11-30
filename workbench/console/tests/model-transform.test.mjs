@@ -72,6 +72,11 @@ test('bounds and median pivots give distinct rotations for uneven selections',()
   const median=modelPivotPoint(points,'median'),bounds=modelPivotPoint(points,'bounds');
   near(median,[3,4/3,0]);near(bounds,[4,1.5,0]);
   near(modelPivotPoint([],'bounds'),[0,0,0]);
+  function* meshPoints(){
+    const point=new THREE.Vector3();
+    for(let i=0;i<=4096;i++)yield point.set(i,-i,3);
+  }
+  near(modelPivotPoint(meshPoints(),'median'),[2048,-2048,3]);
   const active=points.at(-1);
   near(active.clone().applyMatrix4(numericModelDelta('rotate',[0,0,90],active)),active.toArray());
   assert.ok(active.distanceTo(active.clone().applyMatrix4(numericModelDelta('rotate',[0,0,90],median)))>1);

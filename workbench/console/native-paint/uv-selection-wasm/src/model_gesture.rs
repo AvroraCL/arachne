@@ -1,0 +1,414 @@
+//! Model transform deltas and viewport guide clipping.
+
+use crate::{
+    draft::round_for_drag,
+    mesh_vectors::{difference, dot, Point},
+    model_matrix::{multiply, rotation, solve, Matrix, IDENTITY},
+};
+use std::slice::from_raw_parts;
+
+fn affine(rows: [Point; 3]) -> Matrix {
+    let mut matrix = IDENTITY;
+    for (dst, src) in matrix.iter_mut().zip(rows) {
+        dst[..3].copy_from_slice(&src);
+    }
+    matrix
+}
+
+fn translation([x, y, z]: Point) -> Matrix {
+    let mut matrix = IDENTITY;
+    [matrix[0][3], matrix[1][3], matrix[2][3]] = [x, y, z];
+    matrix
+}
+
+fn transpose(matrix: Matrix) -> Matrix {
+    std::array::from_fn(|i| std::array::from_fn(|j| matrix[j][i]))
+}
+
+fn about(pivot: Point, delta: Matrix) -> Matrix {
+    multiply(
+        multiply(translation(pivot), delta),
+        translation(pivot.map(|v| -v)),
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn numeric_model_delta(
+    output: &mut Matrix,
+    values: &Point,
+    pivot: &Point,
+    orientation: &[f64; 4],
+    action: u32,
+) -> bool {
+    let limit = match action {
+        0 => 1000.0,
+        1 => 36000.0,
+        2 => 100.0,
+        _ => return false,
+    };
+    if values
+        .iter()
+        .any(|v| !v.is_finite() || v.abs() > limit || action == 2 && v.abs() < 0.01)
+    {
+        return false;
+    }
+    let local = match action {
+        0 => translation(*values),
+        1 => {
+            let [(sx, cx), (sy, cy), (sz, cz)] = values.map(|v| (v.to_radians() / 2.0).sin_cos());
+            affine(rotation([
+                sx * cy * cz + cx * sy * sz,
+                cx * sy * cz - sx * cy * sz,
+                cx * cy * sz + sx * sy * cz,
+                cx * cy * cz - sx * sy * sz,
+            ]))
+        }
+        _ => {
+            let [x, y, z] = *values;
+            affine([[x, 0.0, 0.0], [0.0, y, 0.0], [0.0, 0.0, z]])
+        }
+    };
+    let basis = affine(rotation(*orientation));
+    let inverse = solve(basis, IDENTITY).unwrap_or([[0.0; 4]; 4]);
+    *output = transpose(about(*pivot, multiply(multiply(basis, local), inverse)));
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn rotate_model_about_axis(
+    output: &mut Matrix,
+    pivot: &Point,
+    axis: &Point,
+    degrees: f64,
+) {
+    let (s, c) = degrees.to_radians().sin_cos();
+    let [x, y, z] = *axis;
+    let t = 1.0 - c;
+    let (tx, ty) = (t * x, t * y);
+    let local = affine([
+        [tx * x + c, tx * y - s * z, tx * z + s * y],
+        [tx * y + s * z, ty * y + c, ty * z - s * x],
+        [tx * z - s * y, ty * z + s * x, t * z * z + c],
+    ]);
+    *output = transpose(about(*pivot, local));
+}
+
+/// # Safety
+/// Points has count initialized positions. The accumulator is initialized to
+/// zero before its first batch and remains disjoint from the point buffer.
+#[no_mangle]
+pub unsafe extern "C" fn accumulate_model_pivot(
+    accumulator: &mut [f64; 10],
+    points: *const Point,
+    count: usize,
+    bounds: bool,
+) {
+    let points = unsafe { from_raw_parts(points, count) };
+    if count == 0 {
+        return;
+    }
+    if bounds && accumulator[0] == 0.0 {
+        accumulator[1..4].copy_from_slice(&points[0]);
+        accumulator[4..7].copy_from_slice(&points[0]);
+    }
+    for &[x, y, z] in points {
+        for (i, value) in [x, y, z].into_iter().enumerate() {
+            if bounds {
+                accumulator[i + 1] = accumulator[i + 1].min(value);
+                accumulator[i + 4] = accumulator[i + 4].max(value);
+            } else {
+                accumulator[i + 1] += value;
+            }
+        }
+    }
+    accumulator[0] += count as f64;
+    for i in 0..3 {
+        accumulator[i + 7] = if bounds {
+            (accumulator[i + 1] + accumulator[i + 4]) * 0.5
+        } else {
+            accumulator[i + 1] * (1.0 / accumulator[0])
+        };
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn clip_model_constraint(
+    output: &mut [Point; 2],
+    projection: &Matrix,
+    view: &Matrix,
+    center: &Point,
+    direction: &Point,
+) -> bool {
+    let clip = multiply(transpose(*projection), transpose(*view));
+    let mut first = f64::NEG_INFINITY;
+    let mut last = f64::INFINITY;
+    // WebGL clip volume. Shrink the final interval away from the clip planes.
+    for (axis, sign) in [
+        (0, -1.0),
+        (0, 1.0),
+        (1, 1.0),
+        (1, -1.0),
+        (2, -1.0),
+        (2, 1.0),
+    ] {
+        let [x, y, z, offset] = std::array::from_fn(|i| clip[3][i] + sign * clip[axis][i]);
+        let normal = [x, y, z];
+        let reciprocal = 1.0 / dot(normal, normal).sqrt();
+        let distance = dot(normal.map(|n| n * reciprocal), *center) + offset * reciprocal;
+        let rate = dot(normal.map(|n| n * reciprocal), *direction);
+        if rate.abs() < 1e-12 {
+            if distance < 0.0 {
+                return false;
+            }
+            continue;
+        }
+        let t = -distance / rate;
+        if rate > 0.0 {
+            first = first.max(t);
+        } else {
+            last = last.min(t);
+        }
+    }
+    if !first.is_finite() || !last.is_finite() || first > last {
+        return false;
+    }
+    let inset = ((last - first) * 1e-5).min(1e-4);
+    *output = [first + inset, last - inset]
+        .map(|t| std::array::from_fn(|i| center[i] + direction[i] * t));
+    true
+}
+
+type Screen = [f64; 2];
+
+#[repr(C)]
+pub struct ModelView {
+    // Camera matrices are stored in the browser's column order.
+    projection: Matrix,
+    inverse_projection: Matrix,
+    world: Matrix,
+    view: Matrix,
+    viewport: [f64; 4],
+    center: Point,
+    near: f64,
+    far: f64,
+}
+
+fn project_columns([x, y, z]: Point, matrix: &Matrix) -> Point {
+    let component = |i| matrix[0][i] * x + matrix[1][i] * y + matrix[2][i] * z + matrix[3][i];
+    let reciprocal = 1.0 / component(3);
+    [
+        component(0) * reciprocal,
+        component(1) * reciprocal,
+        component(2) * reciprocal,
+    ]
+}
+
+fn normalize(vector: Point) -> Point {
+    let length = dot(vector, vector).sqrt();
+    vector.map(|v| v * if length == 0.0 { 1.0 } else { 1.0 / length })
+}
+
+fn subtract([x, y]: Screen, [u, v]: Screen) -> Screen {
+    [x - u, y - v]
+}
+
+fn scalar([x, y]: Screen, [u, v]: Screen) -> f64 {
+    x * u + y * v
+}
+
+impl ModelView {
+    fn project(&self, point: Point) -> Screen {
+        let [x, y, _] = project_columns(project_columns(point, &self.view), &self.projection);
+        let [left, top, width, height] = self.viewport;
+        [
+            left + (x + 1.0) * width / 2.0,
+            top + (1.0 - y) * height / 2.0,
+        ]
+    }
+
+    fn unproject(&self, [x, y]: Screen, normal: Point, perspective: bool) -> Point {
+        let [left, top, width, height] = self.viewport;
+        let depth = if perspective {
+            0.5
+        } else {
+            (self.near + self.far) / (self.near - self.far)
+        };
+        let clip = [
+            (x - left) / width * 2.0 - 1.0,
+            1.0 - (y - top) / height * 2.0,
+            depth,
+        ];
+        let sample = project_columns(project_columns(clip, &self.inverse_projection), &self.world);
+        let (origin, direction) = if perspective {
+            let [x, y, z, _] = self.world[3];
+            let origin = [x, y, z];
+            (origin, normalize(difference(sample, origin)))
+        } else {
+            (sample, normal)
+        };
+        let distance = dot(origin, normal) - dot(self.center, normal);
+        let denominator = dot(direction, normal);
+        let t = if denominator == 0.0 {
+            if distance != 0.0 {
+                return self.center;
+            }
+            0.0
+        } else {
+            -distance / denominator
+        };
+        if t >= 0.0 {
+            std::array::from_fn(|i| origin[i] + direction[i] * t)
+        } else {
+            self.center
+        }
+    }
+
+    fn axis_screen(&self, axis: Point, screen_center: Screen) -> Screen {
+        subtract(
+            self.project(std::array::from_fn(|i| self.center[i] + axis[i])),
+            screen_center,
+        )
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn start_model_pointer(view: &ModelView, output: &mut [f64; 8], x: f64, y: f64) {
+    let [u, v] = view.project(view.center);
+    let x = if x.is_nan() { u + 80.0 } else { x };
+    let y = if y.is_nan() { v } else { y };
+    let [nx, ny, nz, _] = view.world[2];
+    let [nx, ny, nz] = normalize([-nx, -ny, -nz]);
+    *output = [x, y, u, v, nx, ny, nz, (y - v).atan2(x - u)];
+}
+
+#[no_mangle]
+pub extern "C" fn track_model_rotation(tracking: &mut [f64; 2], dx: f64, dy: f64) {
+    if dx * dx + dy * dy > 4.0 {
+        let angle = dy.atan2(dx);
+        let delta = ((angle - tracking[0]) * 180.0 / std::f64::consts::PI + 180.0)
+            .rem_euclid(360.0)
+            - 180.0;
+        tracking[0] = angle;
+        tracking[1] += delta;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn model_world_axis(output: &mut Point, orientation: &[f64; 4], axis: usize) {
+    *output = rotation(*orientation).map(|row| row[axis]);
+}
+
+#[repr(C)]
+pub struct ModelPointer {
+    start: Screen,
+    current: Screen,
+    screen_center: Screen,
+    normal: Point,
+    turned: f64,
+    orientation: [f64; 4],
+}
+
+#[no_mangle]
+pub extern "C" fn update_model_pointer(
+    view: &ModelView,
+    pointer: &ModelPointer,
+    output: &mut Point,
+    action: u32,
+    axis: i32,
+    exclude: bool,
+    shift: bool,
+    ctrl: bool,
+    perspective: bool,
+) {
+    let frame = rotation(pointer.orientation);
+    let axis = usize::try_from(axis).ok().filter(|&axis| axis < 3);
+    let direction = axis.map(|axis| frame.map(|row| row[axis]));
+    let active_axis = direction.filter(|_| !exclude);
+    let precision = if shift { 0.1 } else { 1.0 };
+    let snap = |value| {
+        if !ctrl {
+            return value;
+        }
+        let step = match (action, shift) {
+            (1, true) => 1.0,
+            (1, false) => 5.0,
+            (_, true) => 0.01,
+            _ => 0.1,
+        };
+        round_for_drag(value / step) * step
+    };
+    let constrain = |values: Point, neutral| {
+        std::array::from_fn(|i| {
+            if axis.is_none_or(|axis| (i == axis) != exclude) {
+                values[i]
+            } else {
+                neutral
+            }
+        })
+    };
+    let offset = subtract(pointer.current, pointer.start);
+    let screen_start = subtract(pointer.start, pointer.screen_center);
+    *output = match action {
+        0 => {
+            let initial = view.unproject(pointer.start, pointer.normal, perspective);
+            if let Some((axis, direction)) = axis.zip(active_axis) {
+                let screen_axis = view.axis_screen(direction, pointer.screen_center);
+                let length = scalar(screen_axis, screen_axis);
+                let amount = if length > 1e-4 {
+                    scalar(offset, screen_axis) / length
+                } else {
+                    let [x, y] = pointer.start;
+                    let move_y = difference(
+                        view.unproject([x, y + 1.0], pointer.normal, perspective),
+                        initial,
+                    );
+                    -offset[1] * dot(move_y, move_y).sqrt()
+                };
+                let mut values = [0.0; 3];
+                values[axis] = snap(amount * precision);
+                values
+            } else {
+                let displacement = difference(
+                    view.unproject(pointer.current, pointer.normal, perspective),
+                    initial,
+                )
+                .map(|v| v * precision);
+                // A unit orientation quaternion has inverse frame equal to its transpose.
+                constrain(
+                    std::array::from_fn(|i| snap(dot(frame.map(|row| row[i]), displacement))),
+                    0.0,
+                )
+            }
+        }
+        2 => {
+            let direction = active_axis.map_or(screen_start, |axis| {
+                view.axis_screen(axis, pointer.screen_center)
+            });
+            let length = scalar(direction, direction).sqrt();
+            let direction = if length == 0.0 {
+                [1.0, 0.0]
+            } else {
+                direction.map(|v| v * (1.0 / length))
+            };
+            let lever = scalar(screen_start, direction);
+            let lever = if lever.abs() < 40.0 { 80.0 } else { lever };
+            constrain(
+                [snap(1.0 + scalar(offset, direction) / lever * precision); 3],
+                1.0,
+            )
+        }
+        _ => {
+            let angle = if scalar(screen_start, screen_start) < 144.0 {
+                offset[0] * 0.5
+            } else {
+                pointer.turned
+            };
+            let angle = if direction.is_some_and(|axis| dot(axis, pointer.normal) < 0.0) {
+                -angle
+            } else {
+                angle
+            };
+            [snap(angle * precision), 0.0, 0.0]
+        }
+    };
+}

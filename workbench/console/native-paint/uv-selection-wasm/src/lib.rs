@@ -32,6 +32,12 @@ mod live_patch;
 mod live_windows;
 mod material_graph;
 mod model_binding;
+#[path = "../../mesh_vectors.rs"]
+#[allow(dead_code)]
+mod mesh_vectors;
+mod model_gesture;
+#[path = "../../model_matrix.rs"]
+mod model_matrix;
 mod move_source;
 mod node_wires;
 mod opacity_plan;
