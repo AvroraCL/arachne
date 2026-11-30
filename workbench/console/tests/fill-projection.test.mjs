@@ -270,18 +270,27 @@ print('native')
 test('Rust layer UVs preserve atlas conventions, mirrored decals and rotated tangent normals',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
+from ctypes import c_double
 import math
 import numpy as np
-from paint_kernel import material_atlas_uvs_kernel,material_layer_uv_kernel,material_normal_uv_kernel
-from paint_worker import atlas_uv,texture_coords
+from paint_kernel import (material_atlas_uvs_kernel,material_fill_uv_kernel,material_layer_uv_kernel,
+                          material_layer_transform_type,material_normal_uv_kernel)
 import sys
 sys.path.insert(0,'tests')
 from material_kernel_reference import decal_coordinates,rotated_normal
 
-if any(kernel() is None for kernel in (material_atlas_uvs_kernel,material_layer_uv_kernel,material_normal_uv_kernel)):
+if any(kernel() is None for kernel in (material_atlas_uvs_kernel,material_fill_uv_kernel,material_normal_uv_kernel)):
     print('unbuilt')
     raise SystemExit(0)
 rng=np.random.default_rng(451)
+atlas=material_atlas_uvs_kernel()
+prepare=material_fill_uv_kernel()
+def reference_tiling(u,v,tiling):
+    radians=math.radians(tiling['rotation'])
+    cos,sin=math.cos(radians),math.sin(radians)
+    x,y=u-.5,v-.5
+    return ((x*cos+y*sin)*tiling['repeat']+.5+tiling['offsetX'],
+            (-x*sin+y*cos)*tiling.get('repeatY',tiling['repeat'])+.5+tiling['offsetY'])
 for dtype in (np.int32,np.int64):
     ids=np.array([-1,0,1,16,17,18,822,*rng.integers(0,8192,4027)],dtype=dtype)
     for shape in ((5,17),(4096,4096),(32,71)):
@@ -289,7 +298,13 @@ for dtype in (np.int32,np.int64):
             height,width=shape
             expected=((ids%width+.5)/width,1-(ids//width+.5)/height) if centers else (
                 (ids%width)/(width-1),1-(ids//width)/(height-1))
-            np.testing.assert_array_equal(atlas_uv(ids,shape,centers=centers),expected)
+            np.testing.assert_array_equal(atlas(ids,width,height,centers),expected)
+        for repeat_y in ({},{'repeatY':.7}):
+            tiling=dict(repeat=2.3,rotation=37.25,offsetX=-.447,offsetY=.713,**repeat_y)
+            u=(ids%width+.5)/width
+            v=1-(ids//width+.5)/height
+            x,y=reference_tiling(u,v,tiling)
+            np.testing.assert_array_equal(prepare(tiling).graph(ids,shape),np.column_stack((x,1-y)))
 
 for dtype in (np.float32,np.float64):
     boundary=np.array([0.,.5,1.,-1.],dtype=dtype)
@@ -303,14 +318,17 @@ for dtype in (np.float32,np.float64):
         origin=(decal['x'],decal['y'])
         angle_rad=math.radians(angle)
         scale=decal['scale']/71
-        actual_decal=material_layer_uv_kernel()(u,v,origin,(71*scale*-.92,43*scale*1.2),
-                                                (0,0),math.cos(angle_rad),math.sin(angle_rad),True)
-        with patch('paint_worker.material_layer_uv_kernel',return_value=None):
-            expected_tiling=texture_coords(u,v,tiling)
+        pair=c_double*2
+        transform=material_layer_transform_type()(pair(*origin),pair(71*scale*-.92,43*scale*1.2),
+                                                  pair(0,0),math.cos(angle_rad),math.sin(angle_rad))
+        actual_decal=material_layer_uv_kernel()(u,v,transform,True)
+        expected_tiling=reference_tiling(u,v,tiling)
         with patch('material_kernel_reference.material_normal_uv_kernel',return_value=None):
             expected_normal=rotated_normal(normal,angle)
         np.testing.assert_array_equal(actual_decal,expected_decal)
-        np.testing.assert_array_equal(texture_coords(u,v,tiling),expected_tiling)
+        plan=prepare(tiling)
+        np.testing.assert_array_equal(plan.map(u,v),expected_tiling)
+        np.testing.assert_array_equal(plan.rotation,(math.cos(angle_rad),math.sin(angle_rad)))
         np.testing.assert_array_equal(rotated_normal(normal,angle),expected_normal)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();

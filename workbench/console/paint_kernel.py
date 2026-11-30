@@ -1525,7 +1525,7 @@ def material_layer_mix_kernel():
     modes.update(add=BLEND_MODE_CODES['linearDodge'],normalCombine=20)
 
     def mix(result,written,ids,coverage,opacity,decal_alpha,mark_coverage,inputs,*,
-            strokes=False,input_only=False,rotation=0,requested=()):
+            strokes=False,input_only=False,rotation=(1,0),requested=()):
         if result.shape!=(len(written),14):
             raise ValueError('Invalid material layer destination')
         ids = np.require(ids,np.intp,('C','A'))
@@ -1545,8 +1545,7 @@ def material_layer_mix_kernel():
             channel_stride = array.strides[-1] if components>1 else 0
             return Samples(array.ctypes.data,row_stride,channel_stride,array.itemsize==8)
 
-        angle = math.radians(rotation)
-        layer = Layer(samples(coverage),samples(decal_alpha),opacity,math.cos(angle),math.sin(angle),
+        layer = Layer(samples(coverage),samples(decal_alpha),opacity,*rotation,
                       mark_coverage,strokes,input_only)
         channels = []
         for column,value,blend,amount,alpha,overlay,overlay_alpha,normalize_ink,rotate in inputs:
@@ -2605,7 +2604,7 @@ def decal_sample_kernel():
 
 @lru_cache(maxsize=1)
 def material_layer_uv_kernel():
-    from ctypes import POINTER, byref, c_bool, c_double, c_size_t, c_void_p
+    from ctypes import POINTER, byref, c_bool, c_size_t, c_void_p
     import numpy as np
 
     solve = getattr(native_paint_library(),'arachne_material_layer_uv_v1',None)
@@ -2618,17 +2617,55 @@ def material_layer_uv_kernel():
     solve.argtypes = [POINTER(samples),c_size_t,POINTER(Transform),c_bool,c_void_p,c_void_p]
     solve.restype = None
 
-    def map_axes(u,v,origin,scale,offset,cos,sin,decal):
+    def map_axes(u,v,transform,decal=False):
         if (u.dtype not in (np.float32,np.float64) or u.dtype!=v.dtype or u.ndim!=1 or v.shape!=u.shape
                 or not u.flags.aligned or not v.flags.aligned):
-            return None
+            raise ValueError('材质平铺坐标类型或尺寸无效')
         axes = (samples*2)(*(samples(a.ctypes.data,a.strides[0],0,a.itemsize==8) for a in (u,v)))
-        transform = Transform((c_double*2)(*origin),(c_double*2)(*scale),(c_double*2)(*offset),cos,sin)
         out_u,out_v = np.empty_like(u),np.empty_like(v)
         solve(axes,len(u),byref(transform),decal,out_u.ctypes.data,out_v.ctypes.data)
         return out_u,out_v
 
     return map_axes
+
+
+@lru_cache(maxsize=1)
+def material_fill_uv_kernel():
+    from ctypes import POINTER, byref, c_double, c_int64, c_size_t, c_void_p
+    import numpy as np
+
+    library = native_paint_library()
+    prepare = getattr(library,'arachne_prepare_fill_uv_v1',None)
+    graph = getattr(library,'arachne_material_fill_graph_uv_v1',None)
+    map_axes = material_layer_uv_kernel()
+    if prepare is None or graph is None or map_axes is None:
+        return None
+    Transform = material_layer_transform_type()
+    pair = c_double*2
+    prepare.argtypes = [POINTER(Transform),POINTER(pair),POINTER(pair),c_double]
+    prepare.restype = None
+    graph.argtypes = [c_void_p,c_size_t,c_int64,c_int64,POINTER(Transform),c_void_p]
+    graph.restype = None
+
+    class FillUv:
+        def __init__(self,tiling):
+            self.transform = Transform()
+            prepare(byref(self.transform),pair(tiling['repeat'],tiling.get('repeatY',tiling['repeat'])),
+                    pair(tiling['offsetX'],tiling['offsetY']),tiling['rotation'])
+            self.rotation = self.transform.cos,self.transform.sin
+            self.rotated = bool(tiling['rotation'])
+
+        def map(self,u,v):
+            return map_axes(u,v,self.transform)
+
+        def graph(self,ids,shape):
+            height,width = shape
+            indices = np.require(ids,np.int64,('C','A'))
+            result = np.empty((len(indices),2),np.float64)
+            graph(indices.ctypes.data,len(indices),width,height,byref(self.transform),result.ctypes.data)
+            return result
+
+    return FillUv
 
 
 @lru_cache(maxsize=1)
@@ -5231,7 +5268,7 @@ def require_native_paint():
         material_texture_kernel, material_image_cache_kernel, material_bake_output_kernel,
         material_plan_kernel,
         material_document_sampler, material_mask_stack_kernel, material_crease_angles_kernel,
-        material_atlas_uvs_kernel, material_tile_coordinates_kernel, material_layer_uv_kernel, material_normal_uv_kernel, decal_sample_kernel,
+        material_atlas_uvs_kernel, material_tile_coordinates_kernel, material_fill_uv_kernel, material_normal_uv_kernel, decal_sample_kernel,
         projector_visibility_kernel, spatial_projector_kernel,
         registration_topology_kernels, registration_guides_kernel, registration_view_kernel,
         registration_cache_writer, registration_cache_reader, registration_surface_kernel,

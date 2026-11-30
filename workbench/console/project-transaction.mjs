@@ -35,8 +35,12 @@ const files={
       return stat.isFile()?stat.size:-3;
     },-2);
   },
-  read(fd,address,length){return host(()=>fs.readSync(fd,view(address,length),0,length,null));},
+  file_length(fd){return host(()=>fs.fstatSync(fd).size);},
+  read(fd,address,length,position){return host(()=>fs.readSync(fd,view(address,length),0,length,position<0?null:position));},
   close(fd){host(()=>fs.closeSync(fd));},
+  append_file(address,length,data,bytes){
+    return host(()=>{fs.appendFileSync(file(address,length),view(data,bytes));return 0;});
+  },
   write_exclusive(address,length,data,bytes,flush){
     return host(()=>{fs.writeFileSync(file(address,length),view(data,bytes),{flag:'wx',flush:Boolean(flush)});return 0;});
   },

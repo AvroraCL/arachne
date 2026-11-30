@@ -296,9 +296,33 @@ pub struct LayerUv {
     sin: f64,
 }
 
+/// Prepare repeating UVs about the center of the canvas.
+#[no_mangle]
+pub extern "C" fn arachne_prepare_fill_uv_v1(
+    output: &mut MaybeUninit<LayerUv>,
+    scale: &[f64; 2],
+    offset: &[f64; 2],
+    degrees: f64,
+) {
+    let angle = degrees.to_radians();
+    output.write(LayerUv {
+        origin: [0.5; 2],
+        scale: *scale,
+        offset: *offset,
+        cos: angle.cos(),
+        sin: angle.sin(),
+    });
+}
+
 macro_rules! rotated_pair {
     ($x:expr, $y:expr, $cos:expr, $sin:expr) => {
         [$x * $cos + $y * $sin, -$x * $sin + $y * $cos]
+    }
+}
+
+macro_rules! repeated_pair {
+    ($x:expr, $y:expr, $sx:expr, $sy:expr, $ox:expr, $oy:expr) => {
+        [$x * $sx + 0.5 + $ox, $y * $sy + 0.5 + $oy]
     }
 }
 
@@ -573,8 +597,9 @@ pub unsafe extern "C" fn arachne_material_layer_uv_v1(
                     u.write(x / sx + 0.5);
                     v.write(y / sy + 0.5);
                 } else {
-                    u.write(x * sx + 0.5 + ox);
-                    v.write(y * sy + 0.5 + oy);
+                    let [x, y] = repeated_pair!(x, y, sx, sy, ox, oy);
+                    u.write(x);
+                    v.write(y);
                 }
             }
         }};
@@ -584,6 +609,32 @@ pub unsafe extern "C" fn arachne_material_layer_uv_v1(
         (0, false) => map!(f32, false),
         (_, true) => map!(f64, true),
         (_, false) => map!(f64, false),
+    }
+}
+
+/// Sample a fill graph at texel centers. Graph V runs in the opposite
+/// direction from the layer coordinate space used by the fill transform.
+///
+/// # Safety
+/// Both buffers are disjoint, aligned and valid for count elements.
+/// Dimensions are positive.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_material_fill_graph_uv_v1(
+    indices: *const i64,
+    count: usize,
+    width: i64,
+    height: i64,
+    transform: &LayerUv,
+    output: *mut MaybeUninit<[f64; 2]>,
+) {
+    let indices = unsafe { from_raw_parts(indices, count) };
+    let output = unsafe { from_raw_parts_mut(output, count) };
+    let LayerUv { origin: [x0, y0], scale: [sx, sy], offset: [ox, oy], cos, sin } = *transform;
+    for (&id, destination) in indices.iter().zip(output) {
+        let [u, v] = texel_uv(id, width, height, true);
+        let [x, y] = rotated_pair!(u - x0, (1.0 - v) - y0, cos, sin);
+        let [u, v] = repeated_pair!(x, y, sx, sy, ox, oy);
+        destination.write([u, 1.0 - v]);
     }
 }
 

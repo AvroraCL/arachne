@@ -1,6 +1,6 @@
 use crate::output;
 use crate::transaction::{
-    clear_stage, clone_snapshot, create_stage, path_exists, prepare_directory, replace,
+    append, clear_stage, clone_snapshot, create_stage, path_exists, prepare_directory, replace,
     valid_project_id, write, Failure, HostReader,
 };
 use serde::{Deserialize, Serialize};
@@ -8,6 +8,8 @@ use serde_json::{json, value::RawValue};
 use std::{collections::BTreeMap, io::Read, slice::from_raw_parts};
 
 const RECORD_LIMIT: usize = 32 * 1024 * 1024;
+const LOG_LIMIT: usize = 32 * 1024;
+const LOG: &str = "run.log";
 
 #[link(wasm_import_module = "files")]
 extern "C" {
@@ -173,6 +175,22 @@ fn load_snapshot(input: &[u8]) -> Option<Vec<u8>> {
     })
 }
 
+fn log_tail() -> Option<Vec<u8>> {
+    let (bytes, truncated) = match HostReader::open(LOG).ok()? {
+        Some(file) => file.tail(LOG_LIMIT).ok()?,
+        None => (Vec::new(), false),
+    };
+    let offset = if truncated {
+        bytes.iter().position(|&byte| byte == b'\n').map_or(0, |end| end + 1)
+    } else {
+        0
+    };
+    serde_json::to_vec(&json!({
+        "text": String::from_utf8_lossy(&bytes[offset..]),
+        "truncated": truncated,
+    })).ok()
+}
+
 fn publish_jobs(input: &[u8]) -> Result<Vec<u8>, Failure> {
     #[derive(Deserialize)]
     struct Queued<'a> {
@@ -324,6 +342,8 @@ pub unsafe extern "C" fn jobs_call(operation: u32, input: *const u8, length: usi
         2 => transition(bytes),
         3 => publish_jobs(bytes).ok(),
         4 => load_snapshot(bytes),
+        5 => log_tail(),
+        6 => append(LOG, bytes).ok().map(|()| b"true".to_vec()),
         _ => None,
     })
 }

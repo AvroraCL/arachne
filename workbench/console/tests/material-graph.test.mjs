@@ -119,7 +119,7 @@ print('native')
 test('batched material layers preserve decal coverage, document alpha and rotated normal overlays',t=>{
   const result=spawnSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from paint_kernel import material_layer_mix_kernel
+from paint_kernel import material_fill_uv_kernel,material_layer_mix_kernel
 import sys
 sys.path.insert(0,'tests')
 from material_kernel_reference import rotated_normal
@@ -167,7 +167,8 @@ for (column,_,_,opacity,source_alpha,*_),value in zip(inputs,(color,roughness,dr
     if isinstance(column,slice):
         weight=weight[:,None]
     expected[ids,column]=target[ids,column]*(1-weight)+value*weight
-assert mix(target,written,ids,coverage,layer_opacity,alpha,True,inputs,rotation=angle)=={}
+uv=material_fill_uv_kernel()(dict(repeat=1,offsetX=0,offsetY=0,rotation=angle))
+assert mix(target,written,ids,coverage,layer_opacity,alpha,True,inputs,rotation=uv.rotation)=={}
 np.testing.assert_array_equal(target,expected)
 np.testing.assert_array_equal(written,expected_flags)
 

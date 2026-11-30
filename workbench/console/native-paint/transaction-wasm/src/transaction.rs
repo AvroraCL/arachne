@@ -1,6 +1,8 @@
 use crate::file_hash::{digest_hex, sha256_reader};
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::io::{self, Read};
 use std::mem::MaybeUninit;
 use std::ptr::slice_from_raw_parts_mut;
@@ -17,8 +19,10 @@ const INITIAL_HISTORY: &[u8] = b"{\n  \"undo\": [],\n  \"redo\": []\n}\n";
 extern "C" {
     fn new_stage(name: *mut u8) -> i32;
     fn open_read(path: *const u8, length: usize) -> i32;
-    fn read(fd: i32, data: *mut u8, length: usize) -> i32;
+    fn file_length(fd: i32) -> f64;
+    fn read(fd: i32, data: *mut u8, length: usize, position: f64) -> i32;
     fn close(fd: i32);
+    fn append_file(path: *const u8, length: usize, data: *const u8, bytes: usize) -> i32;
     fn write_exclusive(path: *const u8, length: usize, data: *const u8, bytes: usize, flush: i32) -> i32;
     fn rename(from: *const u8, from_length: usize, to: *const u8, to_length: usize) -> i32;
     fn remove_marker(path: *const u8, length: usize) -> i32;
@@ -38,12 +42,28 @@ impl HostReader {
             fd => Ok(Some(Self(fd))),
         }
     }
+
+    pub(crate) fn tail(&self, limit: usize) -> Result<(Vec<u8>, bool), Failure> {
+        let size = unsafe { file_length(self.0) };
+        if size < 0.0 {
+            return Err(Failure::Host);
+        }
+        let start = (size - limit as f64).max(0.0);
+        let mut bytes = vec![0; (size - start) as usize];
+        let count = self.read_at(&mut bytes, start).map_err(|_| Failure::Host)?;
+        bytes.truncate(count);
+        Ok((bytes, start > 0.0))
+    }
+
+    fn read_at(&self, bytes: &mut [u8], position: f64) -> io::Result<usize> {
+        let count = unsafe { read(self.0, bytes.as_mut_ptr(), bytes.len(), position) };
+        usize::try_from(count).map_err(|_| io::Error::other("host read failed"))
+    }
 }
 
 impl Read for HostReader {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        let count = unsafe { read(self.0, bytes.as_mut_ptr(), bytes.len()) };
-        usize::try_from(count).map_err(|_| io::Error::other("host read failed"))
+        self.read_at(bytes, -1.0)
     }
 }
 
@@ -102,6 +122,10 @@ pub(crate) fn write(path: &str, bytes: &[u8], flush: bool) -> Result<(), Failure
     host_result(unsafe {
         write_exclusive(path.as_ptr(), path.len(), bytes.as_ptr(), bytes.len(), i32::from(flush))
     })
+}
+
+pub(crate) fn append(path: &str, bytes: &[u8]) -> Result<(), Failure> {
+    host_result(unsafe { append_file(path.as_ptr(), path.len(), bytes.as_ptr(), bytes.len()) })
 }
 
 pub(crate) fn replace(from: &str, to: &str) -> Result<(), Failure> {
@@ -335,4 +359,30 @@ pub unsafe extern "C" fn transaction_replace_document(
         unsafe { from_raw_parts(name, name_len) },
         unsafe { from_raw_parts(document, document_len) },
     ))
+}
+
+/// # Safety
+/// Input must be readable for `length` initialized bytes.
+#[no_mangle]
+pub unsafe extern "C" fn project_operation_call(
+    _operation: u32,
+    input: *const u8,
+    length: usize,
+) -> u64 {
+    #[derive(Serialize)]
+    struct Operation<'a> {
+        revision: u64,
+        time: &'a str,
+        #[serde(flatten)]
+        fields: BTreeMap<&'a str, &'a RawValue>,
+    }
+    let input = unsafe { from_raw_parts(input, length) };
+    let result = (|| {
+        let (revision, time, fields) = serde_json::from_slice(input).ok()?;
+        let mut line = serde_json::to_vec(&Operation { revision, time, fields }).ok()?;
+        line.push(b'\n');
+        append("operations.jsonl", &line).ok()?;
+        Some(b"true".to_vec())
+    })();
+    crate::output(result)
 }

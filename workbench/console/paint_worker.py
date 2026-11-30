@@ -1,7 +1,6 @@
 """Composite a frozen PBR stack in original UV coordinates."""
 from paint_channels import CHANNELS, DEFAULTS, RGB, SRGB, channel_value, material_values as base_material_values, sample_texture, write_material_pixels, enabled_base
 import json
-import math
 import sys
 from pathlib import Path
 from functools import lru_cache
@@ -12,7 +11,7 @@ import numpy as np
 from paint_surface import Surface, registered_surface
 from paint_kernel import (
     decal_sample_kernel, live_preview_frame_kernel, material_atlas_kernel,
-    material_atlas_uvs_kernel, material_bake_output_kernel, material_document_sampler, material_group_workspace_kernel, material_layer_uv_kernel,
+    material_bake_output_kernel, material_document_sampler, material_fill_uv_kernel, material_group_workspace_kernel,
     material_mask_stack_kernel, material_tile_coordinates_kernel,
     material_layer_mix_kernel, material_preview_kernel, material_stack_kernel, preview_wire_kernel,
 )
@@ -43,34 +42,6 @@ def material_document_pixels(cfg, document_id, size):
     document = documents[document_id]
     assets = embedded_image_assets(document['layers'], documents, cfg['assets'], document['colorSpace'])
     return document_pixels(document, assets, size)
-
-
-def texture_coords(u, v, tiling):
-    if tiling is None:
-        return u, v
-    angle = math.radians(tiling['rotation'])
-    cos, sin = math.cos(angle), math.sin(angle)
-    repeat_x = tiling['repeat']
-    repeat_y = tiling.get('repeatY',repeat_x)
-    offsets = tiling['offsetX'],tiling['offsetY']
-    native = material_layer_uv_kernel()
-    if native is not None:
-        mapped = native(u,v,(.5,.5),(repeat_x,repeat_y),offsets,cos,sin,False)
-        if mapped is not None:
-            return mapped
-    x, y = u-.5, v-.5
-    return ((x*cos+y*sin)*repeat_x+.5+offsets[0],(-x*sin+y*cos)*repeat_y+.5+offsets[1])
-
-
-def atlas_uv(ids, shape, *, centers=False):
-    height,width = shape
-    native = material_atlas_uvs_kernel()
-    if native is None:
-        raise RuntimeError('材质 UV 坐标需要新版 Rust 内核，请重新构建工作台')
-    result = native(ids,width,height,centers)
-    if result is None:
-        raise ValueError('材质 UV 坐标索引无效')
-    return result
 
 
 @lru_cache(maxsize=2)
@@ -141,6 +112,7 @@ def composite_layers(cfg, step, material_images, live_stride):
         raise RuntimeError('缺少材质蒙版栈原生内核，请重新构建原生组件或更新桌面版')
     masks = compile_masks(surface)
     unmasked = masks.compile(None, None, 1, [], False)
+    prepare_fill_uv = material_fill_uv_kernel()
 
     def prepare_mask(layer, enabled, effects):
         if not enabled:
@@ -206,7 +178,11 @@ def composite_layers(cfg, step, material_images, live_stride):
             if projected:
                 triplanar[layer['id']] = projected
                 projection_normals |= 'normal' in projected
-        layers.append((layer,image,mask,maps,opacity,projection,decal,strokes,np.asarray(scopes,dtype=np.uintp),input_only,anchors))
+        tiling = layer.get('tiling')
+        if tiling is not None and prepare_fill_uv is None:
+            raise RuntimeError('材质平铺需要新版 Rust 内核，请重新构建工作台')
+        uv_plan = prepare_fill_uv(tiling) if tiling is not None else None
+        layers.append((layer,image,mask,maps,opacity,projection,decal,strokes,np.asarray(scopes,dtype=np.uintp),input_only,anchors,uv_plan))
     if triplanar:
         projection_data = projection_geometry(surface, source, projection_normals)
     base = dict(color='#000000',metallic=0,roughness=.5) if inspect else enabled_base(paint)
@@ -246,7 +222,7 @@ def composite_layers(cfg, step, material_images, live_stride):
             opacity,mask = groups[index]
             return mask(*scope_args),opacity,mask.generated
 
-        for layer,image,mask,maps,opacity,projection,decal,strokes,scopes,input_only,anchors in layers:
+        for layer,image,mask,maps,opacity,projection,decal,strokes,scopes,input_only,anchors,uv_plan in layers:
             if not input_only and (grouped or len(scopes)):
                 if scope_args is None:
                     ids,_,u,v,_ = dense_tile()
@@ -282,13 +258,9 @@ def composite_layers(cfg, step, material_images, live_stride):
                 rgb = color(layer['values']['color'])
             mark_coverage = bool(projected or image is not None or mask.generated and layer['kind']=='fill')
             material = fill_graphs.get(layer.get('materialId'))
-            tiling=layer.get('tiling')
-            graph_uv = None
-            if material and not projected and tiling is not None:
-                gu, gv = texture_coords(*atlas_uv(ids,shape,centers=True),tiling)
-                graph_uv = np.column_stack((gu, 1-gv))
+            graph_uv = uv_plan.graph(ids,shape) if material and not projected and uv_plan is not None else None
             material_values = material.evaluate(result[selected],ids,shape[1],shape[0],graph_uv) if material and not projected else None
-            map_u,map_v=texture_coords(u,v,tiling) if maps and not projected else (u,v)
+            map_u,map_v = uv_plan.map(u,v) if maps and not projected and uv_plan is not None else (u,v)
             if projected:
                 def read_plane(index, plane_u, plane_v):
                     if material:
@@ -306,7 +278,7 @@ def composite_layers(cfg, step, material_images, live_stride):
                 plane_values,plane_alpha = projected_channels(surface,projection_data,ids,layer['fillProjection'],projected,read_plane)
             inputs = []
             requested = ()
-            rotation = tiling['rotation'] if tiling else 0
+            rotated = uv_plan is not None and uv_plan.rotated
             for name,col in CHANNELS.items():
                 if name not in opacity:
                     continue
@@ -326,25 +298,26 @@ def composite_layers(cfg, step, material_images, live_stride):
                 elif material_values is not None or projected and name in projected:
                     value = plane_values[name] if projected else material_values[:,col]
                     alpha = plane_alpha.get(name) if projected else None
-                    rotate = not projected and name=='normal' and bool(rotation)
+                    rotate = not projected and name=='normal' and rotated
                     texture = maps.get(name) if material else None
                     if isinstance(texture,dict):
                         overlay,overlay_alpha = sample_document(texture['document'],u,v,name,linear=texture['colorSpace']=='linear')
                 elif name in maps:
                     texture = maps[name]
                     if isinstance(texture,dict):
-                        value,alpha = sample_document(texture['document'],map_u,map_v,name,repeat=tiling is not None,linear=texture['colorSpace']=='linear')
+                        value,alpha = sample_document(texture['document'],map_u,map_v,name,repeat=uv_plan is not None,linear=texture['colorSpace']=='linear')
                     else:
-                        value = sample(texture,map_u,map_v,name,repeat=tiling is not None)
+                        value = sample(texture,map_u,map_v,name,repeat=uv_plan is not None)
                     # Preserve rotation on textured channels outside the projected set.
-                    rotate = name=='normal' and bool(rotation)
+                    rotate = name=='normal' and rotated
                 else:
                     value = rgb if name=='color' else channel_value(name,layer['values'].get(name,DEFAULTS[name]),color)
                     normalize_ink = image is not None and name=='color'
                 blend = layer.get('blend','normal') if name=='color' else layer.get('channelBlend',{}).get(name,'normal')
                 inputs.append((col,value,blend,opacity[name],alpha,overlay,overlay_alpha,normalize_ink,rotate))
             tiles = mix_layer(result,layer_writes,selected,coverage,layer['opacity'],decal_alpha,mark_coverage,inputs,
-                              strokes=strokes is not None,input_only=input_only,rotation=rotation,requested=requested)
+                              strokes=strokes is not None,input_only=input_only,
+                              rotation=uv_plan.rotation if rotated else (1,0),requested=requested)
             for channel,tile in tiles.items():
                 anchor_tiles[layer['id'],channel] = tile
         if grouped:

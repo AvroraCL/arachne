@@ -92,7 +92,7 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     import assert from 'node:assert/strict';
     import fs from 'node:fs';
     import path from 'node:path';
-    import {cancel,listJobs,retryJob,submitRenderBatch} from './jobs.mjs';
+    import {cancel,listJobs,readJobLog,retryJob,runProcess,submitRenderBatch} from './jobs.mjs';
     const camera={projection:'perspective',eye:[2,2,2],target:[0,0,0],up:[0,1,0],fov:50,orthoHeight:4};
     const doc={id:'batch',name:'批量取景',revision:4,workflowType:'pbr_paint',paint:{renderBookmarks:[
       {id:'front',name:'正面',camera},{id:'side',name:'侧面',camera:{...camera,eye:[3,2,2]}}
@@ -131,6 +131,16 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     fs.writeFileSync(snapshot,'{"id":');
     assert.throws(()=>retryJob(doc.id,second.id,'retry-corrupt'),{status:422});
     assert.equal(listJobs(doc.id).length,3);
+    assert.deepEqual(readJobLog(doc.id,retried.id),{jobId:retried.id,text:'',truncated:false});
+    await runProcess(retried,process.execPath,['-e','console.log("较早的中文日志")']);
+    assert.equal(readJobLog(doc.id,retried.id).text,'较早的中文日志\\n');
+    const repeated='后续处理\\n';
+    const retained='完成\\n';
+    fs.appendFileSync(path.join(folder,retried.id,'run.log'),repeated.repeat(3000)+retained);
+    const tail=readJobLog(doc.id,retried.id);
+    const completeLines=Math.floor((32768-Buffer.byteLength(retained)-1)/Buffer.byteLength(repeated));
+    assert.equal(tail.truncated,true);
+    assert.equal(tail.text,repeated.repeat(completeLines)+retained);
   `;
   const child=spawn(process.execPath,['--input-type=module','-e',program],{
     cwd:path.resolve(import.meta.dirname,'..'),env

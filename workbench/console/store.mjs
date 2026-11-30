@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {clone,validate} from './public/model.mjs';
 import {resolveSource,portableSource} from './workspace-paths.mjs';
-import {listProjectRecords,publishNewProject,recoverProjectTransaction,saveProjectTransaction} from './project-transaction.mjs';
+import {callProjectFileKernel,listProjectRecords,publishNewProject,recoverProjectTransaction,saveProjectTransaction} from './project-transaction.mjs';
 import {copyProjectAssets} from './file-fingerprint.mjs';
 import {appendProjectHistory,listProjectHistory,restoreProjectHistory,storedProjectHistory,pruneHistorySnapshots} from './project-history-store.mjs';
 
@@ -63,8 +63,10 @@ function saveRevision(id,doc,h,operation){
   const folder=projectDir(id);
   saveProjectTransaction(folder,portableDocument(doc),storedProjectHistory(h));
   pruneHistorySnapshots(folder,h);
-  try{fs.appendFileSync(path.join(folder,'operations.jsonl'),JSON.stringify({revision:doc.revision,time:doc.updated,...operation})+'\n');}
-  catch(error){console.warn('工程已保存，无法写入操作日志',error.code);}
+  try{
+    const input=Buffer.from(JSON.stringify([doc.revision,doc.updated,operation]));
+    if(!callProjectFileKernel(folder,'project_operation_call',0,input,()=>true))throw Error('操作日志数据无效');
+  }catch(error){console.warn('工程已保存，无法写入操作日志',error.code||error.message);}
 }
 export function commit(id,expected,mutator,summary){
   const before=read(id);if(expected!==before.revision){const e=Error('项目已被修改，请读取最新版本再操作');e.status=409;throw e;}

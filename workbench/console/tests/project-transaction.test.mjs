@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {listProjectRecords,publishNewProject,recoverProjectTransaction,replaceJsonFile,saveProjectTransaction} from '../project-transaction.mjs';
+import {callProjectFileKernel,listProjectRecords,publishNewProject,recoverProjectTransaction,replaceJsonFile,saveProjectTransaction} from '../project-transaction.mjs';
 
 const entry=new URL('../project-transaction.mjs',import.meta.url).href;
 const before={id:'p',revision:3,paint:{layers:[]}};
@@ -146,4 +146,22 @@ test('a failed JSON replacement preserves the previous document and discards tem
   fail.mock.restore();
   replaceJsonFile(file,second);
   assert.equal(fs.readFileSync(file,'utf8'),JSON.stringify(second,null,2)+'\n');
+});
+
+test('the operation log appends compatible JSON lines for edits and undo',t=>{
+  const {dir}=fixture(t);
+  const file=path.join(dir,'operations.jsonl');
+  const initial='{"revision":2,"time":"2026-11-28T00:00:00Z","summary":"导入"}\n';
+  fs.writeFileSync(file,initial);
+  const time='2026-12-01T00:00:00Z';
+  const edit={summary:[{op:'image',target:'蒙版',x:.25}]};
+  const undo={summary:'undo',steps:2};
+  for(const [revision,operation] of [[3,edit],[4,undo]]){
+    const input=Buffer.from(JSON.stringify([revision,time,operation]));
+    assert.equal(callProjectFileKernel(dir,'project_operation_call',0,input,bytes=>JSON.parse(bytes)),true);
+  }
+  const appended=fs.readFileSync(file,'utf8');
+  assert.ok(appended.startsWith(initial));
+  assert.deepEqual(appended.slice(initial.length).trimEnd().split('\n').map(line=>JSON.parse(line)),
+    [{revision:3,time,...edit},{revision:4,time,...undo}]);
 });

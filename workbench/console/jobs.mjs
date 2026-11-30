@@ -63,18 +63,9 @@ export function listJobs(pid){
   }).sort((a,b)=>(b.created||'').localeCompare(a.created||'')||a.id.localeCompare(b.id));
 }
 export function readJobLog(pid,jid){
-  const file=path.join(jobDir(pid,jid),'run.log');
-  let fd;
-  try{fd=fs.openSync(file,'r');}
-  catch(error){if(error.code==='ENOENT')return {jobId:jid,text:'',truncated:false};throw error;}
-  try{
-    const size=fs.fstatSync(fd).size,offset=Math.max(0,size-32768),buffer=Buffer.alloc(size-offset);
-    const bytes=fs.readSync(fd,buffer,0,buffer.length,offset);
-    let text=buffer.toString('utf8',0,bytes);
-    const line=text.indexOf('\n');
-    if(offset&&line>=0)text=text.slice(line+1);
-    return {jobId:jid,text,truncated:offset>0};
-  }finally{fs.closeSync(fd);}
+  const tail=callProjectFileKernel(jobDir(pid,jid),'jobs_call',5,Buffer.alloc(0),parse);
+  if(!tail)throw Error('无法读取任务日志');
+  return {jobId:jid,...tail};
 }
 function update(j,patch){
   const next={...j,...patch,updated:new Date().toISOString()};
@@ -84,7 +75,10 @@ function update(j,patch){
 }
 const fileUrl=(j,name)=>`/api/projects/${j.projectId}/jobs/${j.id}/files/${name}`;
 function cancelled(j){if(j.cancelRequested){const e=Error('任务已取消');e.cancelled=true;throw e;}}
-function log(j,text){fs.appendFileSync(path.join(jobDir(j.projectId,j.id),'run.log'),text);}
+function log(j,text){
+  const saved=callProjectFileKernel(jobDir(j.projectId,j.id),'jobs_call',6,Buffer.from(text),()=>true);
+  if(!saved)throw Error('无法写入任务日志');
+}
 function stage(j,message){cancelled(j);update(j,{stage:message});log(j,'\n'+message+'\n');}
 
 export function runProcess(j,exe,args,{onLine}={}){
