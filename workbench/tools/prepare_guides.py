@@ -4,12 +4,12 @@ import sys
 from pathlib import Path
 
 import bpy
-import bmesh
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from projection_scope import protected_faces
+from blender_mesh import mesh_world_vectors
 from blender_uv import triangle_uvs, write_uv_stream
 
 
@@ -43,26 +43,14 @@ def main():
             raise RuntimeError('Missing UV layer: ' + obj.name)
         mesh.calc_loop_triangles()
         uvs, valid_faces = triangle_uvs(mesh, layer)
-        transform = obj.matrix_world
-        normal_transform = transform.to_3x3().inverted().transposed()
-        flip = False
-        if cfg['normal_policy'] == 'signed_volume':
-            bm = bmesh.new()
-            bm.from_mesh(mesh)
-            try:
-                flip = bm.calc_volume(signed=True) < 0
-            finally:
-                bm.free()
-        sign = -1 if flip else 1
-        vertices = np.asarray([tuple(transform @ vertex.co) for vertex in mesh.vertices], dtype=np.float64)
-        vertex_normals = np.asarray([tuple((normal_transform @ vertex.normal).normalized()) for vertex in mesh.vertices], dtype=np.float64)*sign
+        vertices, poly_normals, vertex_normals = mesh_world_vectors(obj, cfg['normal_policy'], shading=True)
         for triangle, uv, valid in zip(mesh.loop_triangles, uvs, valid_faces):
             poly = mesh.polygons[triangle.polygon_index]
-            pts = vertices[list(triangle.vertices)]
+            triangle_vertices = list(triangle.vertices)
             uv_corners.append(uv)
-            positions.append(pts)
-            shading.append(vertex_normals[list(triangle.vertices)])
-            normals.append(tuple((normal_transform @ poly.normal).normalized()*sign))
+            positions.append(vertices[triangle_vertices])
+            shading.append(vertex_normals[triangle_vertices])
+            normals.append(poly_normals[triangle.polygon_index])
             mat=obj.material_slots[poly.material_index].material if poly.material_index<len(obj.material_slots) else None
             material_ids.append(slots[mat.name] if mat is not None else -1)
             uv_valid.append(valid)

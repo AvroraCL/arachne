@@ -152,6 +152,7 @@ mod stroke_blocks;
 mod stroke_inflate;
 pub mod file_hash;
 mod blender_hash;
+mod blender_model;
 mod camera_framing;
 mod render_camera_math;
 mod cycles_lighting;

@@ -13,7 +13,7 @@ def plan_kernel(symbol):
     compile_plan = getattr(library, symbol, None)
     release = getattr(library, 'arachne_free_document_png_v1', None)
     if compile_plan is None or release is None:
-        raise RuntimeError('缺少 Rust Cycles 节点组件，请重新构建原生组件或更新桌面版')
+        raise RuntimeError('缺少 Blender 的 Rust 处理组件，请重新构建原生组件或更新桌面版')
     compile_plan.argtypes = [ct.c_char_p, ct.c_size_t, ct.POINTER(ct.c_size_t)]
     compile_plan.restype = ct.c_void_p
     release.argtypes = [ct.c_void_p, ct.c_size_t]
@@ -27,7 +27,7 @@ def read_blender_plan(symbol, config):
     length = ct.c_size_t()
     result = compile_plan(request, len(request), ct.byref(length))
     if not result:
-        raise ValueError('无法编译 Cycles 节点')
+        raise ValueError('无法生成 Blender 处理计划')
     try:
         plan = json.loads(ct.string_at(result, length.value))
     finally:

@@ -1,6 +1,5 @@
 """Blender-only geometry stage. Runs in a disposable background process."""
 import bpy
-import bmesh
 import json
 import re
 import sys
@@ -11,6 +10,7 @@ import numpy as np
 from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from projection_scope import protected_faces
+from blender_mesh import mesh_world_vectors
 from blender_uv import triangle_uvs, write_uv_stream
 from native_paint_library import native_paint_library
 
@@ -96,15 +96,9 @@ for oi, obj in enumerate(objects):
     mesh = obj.data
     layer = mesh.uv_layers.active if cfg['uv_layer'] == 'active' else mesh.uv_layers.get(cfg['uv_layer'])
     if layer is None: raise RuntimeError('Object %s has no requested UV layer' % obj.name)
-    flip = False
-    if cfg['normal_policy'] == 'signed_volume':
-        bm = bmesh.new(); bm.from_mesh(mesh)
-        try: flip = bm.calc_volume(signed=True) < 0
-        finally: bm.free()
     mesh.calc_loop_triangles()
     uvs, valid_uv = triangle_uvs(mesh, layer)
-    transform = obj.matrix_world
-    normal_transform = transform.to_3x3().inverted().transposed()
+    vertices, poly_normals, _ = mesh_world_vectors(obj, cfg['normal_policy'])
     for tri, uv, valid in zip(mesh.loop_triangles, uvs, valid_uv):
         if not valid:
             excluded_uv_faces += 1
@@ -114,16 +108,14 @@ for oi, obj in enumerate(objects):
         mn = mat.name if mat else '(none)'
         if mn not in mat_ids:
             mat_ids[mn] = len(materials); materials.append(mn)
-        pts = np.array([tuple(transform @ mesh.vertices[vi].co) for vi in tri.vertices], dtype=np.float32)
-        normal = (normal_transform @ poly.normal).normalized()
-        if flip: normal = -normal
-        faces.append((oi, obj, tri.polygon_index, pts, uv, normal, mat_ids[mn]))
+        pts = vertices[list(tri.vertices)]
+        faces.append((oi, obj, tri.polygon_index, pts, uv, poly_normals[tri.polygon_index], mat_ids[mn]))
 if not faces: raise RuntimeError('No valid UV triangles in the 0–1 tile')
 print('objects=%d faces=%d out_of_tile_triangles=%d' % (len(objects), len(faces), excluded_uv_faces), flush=True)
 
 N = len(faces)
 positions = np.asarray([face[3] for face in faces], dtype=np.float32)
-normals = np.asarray([tuple(face[5]) for face in faces], dtype=np.float32)
+normals = np.asarray([face[5] for face in faces], dtype=np.float32)
 object_ids = np.asarray([face[0] for face in faces], dtype=np.int32)
 material_ids = np.asarray([face[6] for face in faces], dtype=np.int16)
 projection_excluded = protected_faces(cfg, positions, [obj.name for obj in objects],
