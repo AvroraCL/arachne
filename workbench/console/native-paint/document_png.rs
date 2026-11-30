@@ -115,7 +115,7 @@ pub(crate) enum PngOutputError {
     Color = 2,
 }
 
-fn working_png_tags(space: &str) -> (u8, &'static [u8]) {
+pub(crate) fn working_png_tags(space: &str) -> (u8, &'static [u8]) {
     match space {
         "srgb" => (1, &[]),
         "linear" => (2, &[]),

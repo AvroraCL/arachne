@@ -2,7 +2,7 @@ export const paintAbortError=()=>Object.assign(Error('实时预览已取消'),{n
 
 // One warm compositor, with a cancellable bounded queue in front of its stdin.
 // Detaching an active caller keeps its cache warm; cancelled waiting requests
-// are never sent to Python. Every failure releases both callers and timers.
+// are never sent to the compositor. Every failure releases both callers and timers.
 export function createPaintLiveQueue(createWorker,{limit=4,timeout=15000}={}){
   const pending=new Map(),queue=[];
   let worker=null,active=null,sequence=0,generation=0;

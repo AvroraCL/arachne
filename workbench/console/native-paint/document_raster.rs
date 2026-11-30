@@ -204,15 +204,28 @@ pub(crate) fn backdrop_mask_grid(
     if layer["maskEnabled"] != true {
         return Ok(None);
     }
+    with_layer_mask(layer, assets, EDITING_SIDE, |mask| Ok(mask.map(|mask| pack_mask_grid(mask, EDITING_SIDE))))
+}
+
+pub(crate) fn with_layer_mask<T>(
+    layer: &Value,
+    assets: &IndexMap<String, PathBuf>,
+    size: usize,
+    use_mask: impl FnOnce(Option<&DrawingMask>) -> Result<T>,
+) -> Result<T> {
     let canvas = Canvas {
-        grid: [EDITING_SIDE, EDITING_SIDE, 0, 0],
+        grid: [size, size, 0, 0],
         window: None,
         space: "srgb",
         transfer: WorkingTransfer::new("srgb"),
         assets,
         embedded: Default::default(),
     };
-    canvas.with_mask(layer, |mask| Ok(mask.map(|mask| pack_mask_grid(mask, EDITING_SIDE))))
+    canvas.with_mask(layer, use_mask)
+}
+
+pub(crate) fn drawing_canvas(document: &Value) -> Result<([usize; 2], [f64; 4])> {
+    Document::deserialize(document)?.canvas()
 }
 
 fn pack(pixels: &[[f32; 4]], side: usize, frame: &PreviewFrame, space: &str) -> Result<Raster> {
@@ -237,20 +250,21 @@ struct Plan {
 }
 
 impl Document<'_> {
-    fn plan(&self, output: OutputFrame, authored: &[Value], layers: &[Layer<'_>]) -> Result<Plan> {
-        let dimensions = [
-            self.width.unwrap_or(EDITING_SIDE),
-            self.height.unwrap_or(EDITING_SIDE),
-        ];
+    fn canvas(&self) -> Result<([usize; 2], [f64; 4])> {
+        let dimensions = [self.width.unwrap_or(EDITING_SIDE), self.height.unwrap_or(EDITING_SIDE)];
         if dimensions
             .iter()
             .any(|&side| !(1..=EDITING_SIDE).contains(&side))
         {
             return Err("图像文档尺寸无效".into());
         }
-        let bounds = self
-            .frame
-            .unwrap_or_else(|| default_frame(dimensions[0] as f64, dimensions[1] as f64));
+        let [width, height] = dimensions;
+        let bounds = self.frame.unwrap_or_else(|| default_frame(width as f64, height as f64));
+        Ok((dimensions, bounds))
+    }
+
+    fn plan(&self, output: OutputFrame, authored: &[Value], layers: &[Layer<'_>]) -> Result<Plan> {
+        let (dimensions, bounds) = self.canvas()?;
         let (bounds, dimensions) = match output {
             OutputFrame::GridRegion([left, top, width, height]) => (
                 [left, top, width, height].map(|value| value as f64),

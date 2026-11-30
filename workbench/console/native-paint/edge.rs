@@ -7,6 +7,7 @@ use crate::{
     filters::{blur, gaussian_box},
     local_edge, morphology,
 };
+use serde::Deserialize;
 use std::ptr::null_mut;
 use std::slice::from_raw_parts;
 
@@ -26,54 +27,62 @@ pub(crate) fn coverage_tint(mask: u8) -> [u8; 4] {
     [r, g, b, OPACITY[usize::from(mask)]]
 }
 
-/// Compose and encode a framed inspection view. The input and mask are
-/// borrowed, including reversed rows. Resampling generates source rows on
-/// demand so only the resized output needs an image-sized buffer.
-///
-/// # Safety
-/// The image has size readable rows of size RGBA pixels at image_stride,
-/// except in coverage mode (3), where it is unused. The mask, if present,
-/// has height readable rows of width bytes at mask_stride for the window
-/// [left, top, width, height]. A null mask means full coverage.
-/// A positive profile length means profile contains readable ICC data.
-/// Length is writable. Release the result with arachne_free_document_png_v1.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_encode_edge_preview_v1(
-    image: *const [u8; 4], image_stride: isize, size: usize,
-    mask: *const u8, mask_stride: isize, mask_window: &[usize; 4],
-    dimensions: &[usize; 2], frame: &[f64; 4], mode: u8, gray: bool, tag: u8,
-    profile: *const u8, profile_length: usize, length: &mut usize,
-) -> *mut u8 {
-    *length = 0;
-    let Some(PreviewFrame { origin: [left, top], shape, target, region, resize }) =
-        PreviewFrame::new(size, *dimensions, *frame, size) else { return null_mut() };
-    let [mask_x, mask_y, mask_width, mask_height] = *mask_window;
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum View {
+    Black = 0,
+    White = 1,
+    Overlay = 2,
+    Coverage = 3,
+    Original = 4,
+}
+
+impl View {
+    fn from_code(mode: u8) -> Self {
+        match mode {
+            1 => Self::White,
+            2 => Self::Overlay,
+            3 => Self::Coverage,
+            4 => Self::Original,
+            _ => Self::Black,
+        }
+    }
+}
+
+pub(crate) fn encode_preview<'a, 'b>(
+    image_row: impl Fn(usize) -> &'a [[u8; 4]],
+    mask_row: impl Fn(usize) -> Option<(usize, &'b [u8])>,
+    preview: PreviewFrame,
+    mode: View,
+    gray: bool,
+    tag: u8,
+    profile: &[u8],
+) -> Result<Vec<u8>, png::EncodingError> {
+    let PreviewFrame { origin: [left, top], shape, target, region, resize } = preview;
     let read = |y: usize, row: &mut [[u8; 4]]| {
         let y = y + top;
-        let mask_row = (!mask.is_null() && (mask_y..mask_y + mask_height).contains(&y))
-            .then(|| unsafe { from_raw_parts(mask.offset((y - mask_y) as isize * mask_stride), mask_width) });
-        let mask_at = |x: usize| if mask.is_null() {
-            255
-        } else {
-            mask_row.and_then(|values| values.get((x + left).wrapping_sub(mask_x))).copied().unwrap_or(0)
+        let mask = mask_row(y);
+        let mask_at = |x: usize| {
+            mask.map_or(255, |(start, values)| {
+                values.get((x + left).wrapping_sub(start)).copied().unwrap_or(0)
+            })
         };
-        if mode == 3 {
+        if matches!(mode, View::Coverage) {
             for (x, pixel) in row.iter_mut().enumerate() {
                 *pixel = coverage_tint(mask_at(x));
             }
             return;
         }
-        let start = unsafe { image.offset(y as isize * image_stride + left as isize) };
-        let source = unsafe { from_raw_parts(start, row.len()) };
+        let source = &image_row(y)[left..][..row.len()];
         match mode {
-            4 => row.copy_from_slice(source),
-            2 => {
+            View::Original => row.copy_from_slice(source),
+            View::Overlay => {
                 for (x, (pixel, &color)) in row.iter_mut().zip(source).enumerate() {
                     *pixel = straight_rgba8_over(color, RED, OPACITY[usize::from(255 - mask_at(x))]);
                 }
             }
             _ => {
-                let background = u32::from(mode == 1) * 255;
+                let background = u32::from(matches!(mode, View::White)) * 255;
                 for (x, (pixel, &color)) in row.iter_mut().zip(source).enumerate() {
                     let alpha = u32::from(color[3]) * u32::from(mask_at(x)) / 255;
                     let matte = background * (255 - alpha);
@@ -85,11 +94,10 @@ pub unsafe extern "C" fn arachne_encode_edge_preview_v1(
     };
     let scaled = resize.then(|| bicubic_rgba_rows(read, shape, target, region));
     let [width, height] = target;
-    let profile = if profile_length == 0 { &[] } else { unsafe { from_raw_parts(profile, profile_length) } };
     let color = if gray { png::ColorType::GrayscaleAlpha } else { png::ColorType::Rgba };
     let info = document_png_info(width as u32, height as u32, color, tag, profile);
     let mut bytes = Vec::new();
-    let encoded = encode_scanlines(info, &mut bytes, |stream| {
+    encode_scanlines(info, &mut bytes, |stream| {
         let mut row = vec![[0; 4]; width];
         let mut gray_row = if gray { vec![[0; 2]; width] } else { Vec::new() };
         for y in 0..height {
@@ -109,10 +117,44 @@ pub unsafe extern "C" fn arachne_encode_edge_preview_v1(
             }
         }
         Ok(())
-    });
-    if encoded.is_err() {
+    })?;
+    Ok(bytes)
+}
+
+/// Compose and encode a framed inspection view using borrowed source rows.
+///
+/// # Safety
+/// The image has size readable rows of size RGBA pixels at image_stride,
+/// except in coverage mode (3), where it is unused. A non-null mask has
+/// height readable rows at mask_stride for [left, top, width, height].
+/// A positive profile length means profile contains readable ICC data.
+/// Length is writable. Release the result with arachne_free_document_png_v1.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_encode_edge_preview_v1(
+    image: *const [u8; 4], image_stride: isize, size: usize,
+    mask: *const u8, mask_stride: isize, mask_window: &[usize; 4],
+    dimensions: &[usize; 2], frame: &[f64; 4], mode: u8, gray: bool, tag: u8,
+    profile: *const u8, profile_length: usize, length: &mut usize,
+) -> *mut u8 {
+    *length = 0;
+    let Some(preview) = PreviewFrame::new(size, *dimensions, *frame, size) else {
         return null_mut();
-    }
+    };
+    let [x, top, width, height] = *mask_window;
+    let image_row = |y| unsafe { from_raw_parts(image.offset(y as isize * image_stride), size) };
+    let mask_row = |y| {
+        if mask.is_null() {
+            None
+        } else if (top..top + height).contains(&y) {
+            Some((x, unsafe { from_raw_parts(mask.offset((y - top) as isize * mask_stride), width) }))
+        } else {
+            Some((x, &[][..]))
+        }
+    };
+    let profile = if profile_length == 0 { &[] } else { unsafe { from_raw_parts(profile, profile_length) } };
+    let Ok(bytes) = encode_preview(image_row, mask_row, preview, View::from_code(mode), gray, tag, profile) else {
+        return null_mut();
+    };
     *length = bytes.len();
     Box::into_raw(bytes.into_boxed_slice()).cast::<u8>()
 }

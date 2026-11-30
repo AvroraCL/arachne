@@ -4,8 +4,6 @@ import {inflate} from 'node:zlib';
 import path from 'node:path';
 import {execFile,spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
-import {Readable} from 'node:stream';
-import {pipeline} from 'node:stream/promises';
 import {ROOT,hash} from './store.mjs';
 import {livePaintDetail,stopLivePaintDetails} from './paint-live-detail.mjs';
 import {createPaintLiveQueue,paintAbortError} from './paint-live-queue.mjs';
@@ -43,8 +41,8 @@ function lineWorker(executable,args,{result,fail},encode,decode,env=process.env)
   child.on('close',()=>fail(Error('实时处理进程已退出')));
   return {request(id,config){child.stdin.write(JSON.stringify({id,...encode(config)})+'\n');},stop(){child.kill();}};
 }
-function start(handlers){
-  const child=spawn(process.env.ARACHNE_PYTHON||'python',['-X','utf8',path.join(ROOT,'paint_worker.py'),'--interactive'],{
+function startPreviewWorker(executable,args,handlers){
+  const child=spawn(executable,args,{
     cwd:ROOT,stdio:['pipe','pipe','inherit'],windowsHide:true,env:{...process.env,OPENBLAS_NUM_THREADS:'1'}
   });
   let requestId=null;
@@ -63,6 +61,8 @@ function start(handlers){
   child.on('close',()=>handlers.fail(Error('实时处理进程已退出')));
   return {request(id,config){requestId=id;child.stdin.write(JSON.stringify({id,config})+'\n');},stop(){child.kill();}};
 }
+const start=handlers=>startPreviewWorker(process.env.ARACHNE_PYTHON||'python',
+  ['-X','utf8',path.join(ROOT,'paint_worker.py'),'--interactive'],handlers);
 const fastQueue=createPaintLiveQueue(start);
 // Canvas hit tests are user input. Keep thumbnail and brush preview bursts
 // from dropping a click when the preview queue is full.
@@ -88,26 +88,8 @@ const uvGuideQueue=createPaintLiveQueue(({result})=>{
     stop(){controller?.abort();}
   };
 });
-const selectionPreviewQueue=createPaintLiveQueue(({result})=>{
-  let child;
-  async function render(config){
-    const task=run(paintToolsExecutable(),['image-selection-preview'],
-      {cwd:ROOT,encoding:'buffer',windowsHide:true,maxBuffer:8*1024*1024});
-    child=task.child;
-    const input=child.stdin?pipeline(Readable.from([JSON.stringify(config)]),child.stdin):Promise.resolve();
-    const [processResult,sent]=await Promise.allSettled([task,input]);
-    if(processResult.status==='rejected'){
-      const error=processResult.reason;
-      throw Error(error.stderr?.toString().trim()||'无法生成选区预览',{cause:error});
-    }
-    if(sent.status==='rejected')throw Error('无法提交选区预览',{cause:sent.reason});
-    return processResult.value.stdout;
-  }
-  return {
-    request(id,config){render(config).then(bytes=>result(id,bytes),error=>result(id,null,error));},
-    stop(){child?.kill();}
-  };
-});
+const selectionPreviewQueue=createPaintLiveQueue(handlers=>
+  startPreviewWorker(paintToolsExecutable(),['image-preview-worker'],handlers));
 
 export function liveUvGuide(source,options={}){
   if(options.signal?.aborted)return Promise.reject(paintAbortError());
@@ -121,7 +103,10 @@ export function livePaint(config,options={}){
   if(config.pickUv)return uvPickQueue.submit(config,options);
   if(config.embeddedAssets)config={...config,assets:{...config.embeddedAssets,...config.assets}};
   for(const [id,file] of Object.entries(config.assets))checkFile(file,id);
-  if(config.selectionPreview)return selectionPreviewQueue.submit({...config.selectionPreview,assets:config.assets},options);
+  if(config.selectionPreview)return selectionPreviewQueue.submit({
+    command:'image-selection-preview',input:{...config.selectionPreview,assets:config.assets}
+  },options).then(({bytes})=>bytes);
+  if(config.imageEdgeView)return selectionPreviewQueue.submit({command:'image-preview',input:config},options).then(({bytes})=>bytes);
   if(config.liveResolution===4096)return livePaintDetail(config,options);
   const queue=config.imageLayoutProbe?layoutQueue:fastQueue;
   return queue.submit(config,options).then(({bytes,deflated})=>

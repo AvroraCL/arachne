@@ -966,6 +966,46 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('Rust edge inspection preserves the cropped original, matte and overlay PNGs',
+     {skip:!existsSync(photoTool)},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`
+import json,subprocess,sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import numpy as np
+from image_documents import png_bytes
+from paint_worker import live_pixels
+
+with TemporaryDirectory() as folder:
+    path=Path(folder)/'覆盖图.png'
+    coverage=np.zeros((4096,4096),np.uint8)
+    coverage[1025:2874,990:3163]=173
+    coverage[1530:2470,1475:2177]=47
+    path.write_bytes(png_bytes(coverage))
+    outer=[[.29,.28],[.72,.31],[.73,.63],[.32,.68]]
+    hole=[[.46,.46],[.53,.44],[.55,.56],[.45,.54]]
+    bounds=[.29,.28,.73,.68]
+    selections=[
+        None,dict(rect=[.5,.5,.5001,.5001]),dict(rect=bounds,feather=23),
+        dict(rect=bounds,regions=[[outer,hole]],feather=19),
+        dict(rect=bounds,coverage='soft',feather=23),
+    ]
+    strokes=[dict(uv=True,rect=[.18,.31,.8,.67],opacity=.67,color='#729ac4',erase=False),
+             dict(uv=True,rect=[.34,.43,.61,.73],opacity=.4,color='#e57642',erase=False)]
+    layer=dict(id='pixels',kind='pixel',visible=True,opacity=1,maskEnabled=False,
+               blend='normal',strokes=strokes)
+    for space in ('linear','display-p3','gray-linear'):
+        doc=dict(width=1777,height=956,frame=[672.25,1234.5,2587.75,1632.5],colorSpace=space,layers=[layer])
+        for view in ('original','black','white','overlay'):
+            for selection in selections[:1] if view=='original' else selections:
+                config=dict(imageDocumentId='art',assets={'soft':str(path)},liveResolution=1024,
+                            paint=dict(imageDocuments={'art':doc}),imageEdgeView=dict(view=view,selection=selection))
+                native=subprocess.check_output([sys.argv[1],'image-preview'],input=json.dumps(config).encode())
+                expected=live_pixels(config)
+                assert native==expected,(space,view,selection)
+`,photoTool],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+});
+
 test('native blends match the color modes exposed by the workbench, including masked and clipped tiles',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 import json,sys
@@ -3436,6 +3476,52 @@ print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run color selection parity checks');
   else assert.equal(outcome.trim(),'native');
+});
+
+test('the Rust worker samples 4K color, alpha, masks and guided edges with legacy coverage',
+     {skip:!existsSync(photoTool)},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`
+import json,subprocess,sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import numpy as np
+from image_documents import png_bytes
+from paint_worker import live_pixels
+
+with TemporaryDirectory() as folder:
+    file=Path(folder)/'边缘 原稿.png'
+    y,x=np.mgrid[:256,:320]
+    amount=np.clip((x-143+5*np.cos(y/20))/27,0,1)
+    rgb=np.array([27,68,109])+(np.array([217,151,60])-np.array([27,68,109]))*amount[:,:,None]
+    alpha=np.where((y<8)|(y>247),0,np.where((y<97)&(x>200),152,255))
+    file.write_bytes(png_bytes(np.dstack((rgb,alpha)).astype(np.uint8),'srgb'))
+    original=dict(id='placed',kind='image',asset='art',visible=True,opacity=1,blend='normal',
+                  maskEnabled=False,x=.5,y=.5,rotation=0,scale=.75,stretch=[1,1])
+    base=dict(id='clip-base',kind='pixel',visible=True,opacity=.61,blend='normal',maskEnabled=False,
+              strokes=[dict(uv=True,rect=[.2,.3,.6,.72],opacity=.74,color='#c69aff',erase=False)])
+    mask=dict(id='group',visible=True,opacity=.81,maskEnabled=True,maskDensity=.83,maskBase=.37,maskFeather=14,
+              maskStrokes=[dict(uv=True,rect=[.23,.35,.61,.64],opacity=.78,value=.94)])
+    doc=dict(width=2010,height=1700,frame=[618.5,951.25,2811.5,2230.5],colorSpace='srgb',layers=[original])
+    config=dict(imageDocumentId='art',assets={'art':str(file)},liveResolution=4096)
+    previous=dict(rect=[.5,.25,.86,.75])
+    cases=[
+        (doc,dict(source='wand',point=[.27,.46],tolerance=12,contiguous=True,operation='replace')),
+        (doc,dict(source='colorRange',point=[.56,.51],tolerance=85,operation='subtract',previous=previous)),
+        (doc,dict(source='alpha',operation='add',previous=previous)),
+        (doc,dict(source='visibleAlpha',operation='intersect',previous=previous,
+                  alphaInput=dict(base=[base],ancestors=[mask]))),
+        ({**doc,'layers':[mask]},dict(source='mask',maskId='group',operation='replace')),
+        (doc,dict(source='refine',operation='localEdge',previous=previous,
+                  edge=dict(layerId='placed',points=[[.49,.44],[.50,.5],[.51,.58]],radius=115,amount=38,
+                            foreground=[.70,.52],background=[.30,.53]))),
+    ]
+    for document,selection in cases:
+        job=dict(config,paint=dict(imageDocuments={'art':document}),imageSelectionSample=selection)
+        expected=live_pixels(job)
+        native=subprocess.check_output([sys.argv[1],'image-preview'],input=json.dumps(job).encode())
+        assert native==expected,selection['source']
+        assert len(native)>8,selection['source']
+`,photoTool],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
 });
 
 test('native selection expansion and contraction preserve soft coverage at artwork and canvas edges',t=>{

@@ -47,6 +47,8 @@ fn main() -> ExitCode {
             personal_library_index::run(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "image-preview" =>
             arachne_paint::write_document_preview(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
+        [command] if command == "image-preview-worker" =>
+            arachne_paint::run_document_previews(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "image-export" =>
             arachne_paint::write_document_export(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "image-selection" =>
