@@ -416,8 +416,8 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return output;
   }
-  function brush(tile,edits,state,box,output,images,referenceWeights,inks,transfer,maskEdit,feather,half,edge,commit){
-    if(!compose_brush_tile)return;
+  function brush(tile,edits,state,box,output,images,inks,transfer,maskEdit,feather,half,edge,commit){
+    if(!compose_brush_tile||!rasterize_brush_coverage_v3||!edits.length)return;
     const [x,y,w,h]=box,[left,top,right,bottom]=output;
     const stride=512,area=w*h;
     const settingsAt=spriteAt+32,editsAt=settingsAt+32,amountsAt=editsAt+80*edits.length;
@@ -432,7 +432,6 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     const outputLength=(right-left)*(bottom-top)*4;
     const pixels=commit?0:reserve(outputLength);
     const sources=edits.map(({stroke})=>{
-      if(!rasterize_brush_coverage_v3)return null;
       const tip=images.get('tip:'+stroke.tip?.tipAsset);
       const texture=stroke.tip?.grain?images.get('texture:'+stroke.tip.textureAsset):null;
       const tipBytes=tip?.data.byteLength??0,textureFloats=texture?.data.length??0;
@@ -445,7 +444,8 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
         bytes:88+32*stroke.stamps.length+alignedTipBytes+4*textureWidth*textureHeight};
     });
     end=Math.ceil(end/8)*8;
-    const inputAt=reserve(Math.max(...sources.map(source=>source?.bytes??0)));
+    if(sources.some(source=>!source))return;
+    const inputAt=reserve(Math.max(...sources.map(source=>source.bytes)));
     buffer(end,transfer);
     new Uint32Array(memory.buffer,spriteAt,8).set([x,y,w,h,left-x,top-y,right-x,bottom-y]);
     new Float64Array(memory.buffer,settingsAt,4).set([
@@ -456,13 +456,8 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
       const kind=target==='mask'?4:(stroke.erase?1:0)+((state.layer.alphaLocked||stroke.preserveAlpha)?2:0);
       descriptors.set([...clip,stroke.opacity,stroke.value??0,...(inks[index]??[0,0,0]),kind],index*10);
     }
-    const weights=new Float32Array(memory.buffer,amountsAt,area*edits.length);
     for(const [i,{stroke}] of edits.entries()){
       const source=sources[i];
-      if(!source){
-        weights.set(referenceWeights(stroke),i*area);
-        continue;
-      }
       const {tip,texture,textureWidth,textureHeight,cropped,alignedTipBytes}=source,shape=stroke.tip;
       const angle=(shape?.angle??0)*Math.PI/180;
       new Float64Array(memory.buffer,inputAt,11).set([

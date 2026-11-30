@@ -1,7 +1,6 @@
 """Composite a frozen PBR stack in original UV coordinates."""
 from paint_channels import CHANNELS, DEFAULTS, LINEAR_BYTES, RGB, SRGB, SRGB_BYTES, channel_value, material_values as base_material_values, sample_texture, write_material_pixels, enabled_base
 import base64
-import gzip
 import json
 import math
 import sys
@@ -9,7 +8,6 @@ import zlib
 from pathlib import Path
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
-from io import BytesIO
 
 import numpy as np
 
@@ -18,7 +16,7 @@ from paint_kernel import (
     decal_sample_kernel, material_atlas_kernel,
     material_atlas_uvs_kernel, material_bake_output_kernel, material_document_sampler, material_group_workspace_kernel, material_layer_uv_kernel,
     material_mask_stack_kernel,
-    material_layer_mix_kernel, material_preview_kernel, material_stack_kernel,
+    material_layer_mix_kernel, material_preview_kernel, material_stack_kernel, preview_wire_kernel,
 )
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
 from material_graph import MaterialGraph, MaterialImages, PreviewImages
@@ -397,27 +395,22 @@ def move_tile_pixels(jobs):
     # Both small windows are independent snapshots of the same revision.
     # Share the warm worker process and bound concurrent compositing to two.
     def render(pair):
-        pixels = []
+        windows = []
         for task in pair:
-            tile = live_pixels(task)
-            if not tile or tile[0]!=87:
+            tile = live_pixels(task,raw_window=True)
+            if not isinstance(tile,np.ndarray):
                 return None
-            pixels.append(memoryview(tile)[1:])
-        return pixels
+            windows.append(tile)
+        return windows
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         pairs = list(executor.map(render,jobs))
     if any(pair is None for pair in pairs):
         return b''
-    stream = BytesIO()
-    with gzip.GzipFile(fileobj=stream,mode='wb',compresslevel=1,mtime=0) as compressed:
-        for pair in pairs:
-            for plane in pair:
-                compressed.write(plane)
-    return stream.getvalue()
+    return preview_wire_kernel()[1]([tile for pair in pairs for tile in pair],compressed=True)
 
 
-def live_pixels(cfg):
+def live_pixels(cfg,*,raw_window=False):
     if 'imageMoveTiles' in cfg:
         return move_tile_pixels(cfg['imageMoveTiles'])
     if cfg.get('imageDocumentId'):
@@ -441,7 +434,7 @@ def live_pixels(cfg):
         if cfg.get('imageWindow'):
             window = exact_stroke_window(doc,cfg['assets'],cfg['imageWindow'],cfg.get('imageInspectMask'))
             if window is not None:
-                return b'W'+window.tobytes()
+                return window if raw_window else preview_wire_kernel()[1]([window])
             if cfg.get('imageWindowOnly'):
                 return b''
         if cfg.get('imageThumbnail'):

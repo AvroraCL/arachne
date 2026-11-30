@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
 import {constants as zlibConstants,gunzipSync,zstdCompressSync} from 'node:zlib';
 import {createBrushTiles,renderBrushTile} from '../public/image-brush-tile.mjs';
+import {renderBrushReference} from './brush-tile-reference.mjs';
 import {bindMoveKernel,moveKernelReady,prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {pythonExecutable} from '../python-runtime.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
@@ -107,7 +108,8 @@ from image_documents import exact_stroke_window, composite_document
 current=[1,0,0,1,-.24328,.09215]
 strokes=[dict(uv=True,rect=[.22,.29,.32,.35],opacity=1,value=1),
          dict(uv=True,rect=[.015,.39,.045,.47],opacity=.8,value=0,maskSpace=current)]
-doc=dict(colorSpace='srgb',layers=[dict(id='logo',kind='pixel',maskBase=0,maskEnabled=True,
+# Standalone mask requests contain only the mask record from imageDocumentInput.
+doc=dict(colorSpace='srgb',layers=[dict(id='logo',maskBase=0,
     maskTransform=current,maskStrokes=strokes,maskFeather=19)])
 full=composite_document(doc,{},4096,'logo')
 for box in [[0,1510,256],[215,1540,256]]:
@@ -119,7 +121,22 @@ for box in [[0,1510,256],[215,1540,256]]:
 `],{cwd:new URL('..',import.meta.url)});
 });
 
-test('moving the brush between tiles preserves acknowledged ink until the native frame arrives',()=>{
+const brushWasmURL=new URL('../public/image-move-kernel.wasm',import.meta.url);
+async function loadBrushKernel(t){
+  const wasm=await readFile(brushWasmURL);
+  if(!moveKernelReady()){
+    const fetch=t.mock.method(globalThis,'fetch',async url=>{
+      assert.equal(url.href,brushWasmURL.href);
+      return new Response(wasm,{headers:{'Content-Type':'application/wasm'}});
+    });
+    try{await prepareMoveKernel();}finally{fetch.mock.restore();}
+    assert.ok(moveKernelReady());
+  }
+  return wasm;
+}
+
+test('moving the brush between tiles preserves acknowledged ink until the native frame arrives',async t=>{
+  await loadBrushKernel(t);
   const layer={id:'ink',kind:'pixel',visible:true,opacity:1,blend:'normal'};
   const request={id:'p',documentId:'d',size:4096,revision:3};
   const state={id:'p',doc:'d',revision:3,space:'srgb',layer,center:[.5,.5],
@@ -140,7 +157,8 @@ test('moving the brush between tiles preserves acknowledged ink until the native
   tiles.dispose();
 });
 
-test('a stroke at the edge of the previous brush tile shows its available pixels',()=>{
+test('a stroke at the edge of the previous brush tile shows its available pixels',async t=>{
+  await loadBrushKernel(t);
   const layer={id:'ink',visible:true,opacity:1,blend:'normal'};
   const state={id:'p',doc:'d',revision:3,space:'srgb',layer,empty:true};
   const tiles=createBrushTiles(()=>state);
@@ -152,6 +170,51 @@ test('a stroke at the edge of the previous brush tile shows its available pixels
   assert.equal(patch.box[1]+patch.box[3],2496);
   assert.ok(patch.pixels.some((value,index)=>index%4===3&&value>0));
   tiles.dispose();
+});
+
+test('native brush and move tiles retain plane order, crop strides and exact feather coverage',()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`
+import gzip,struct
+import numpy as np
+from image_filters import blur_gaussian,gaussian_box
+from paint_kernel import drawing_mask_kernel,preview_wire_kernel
+
+brush,pack=preview_wire_kernel()
+rng=np.random.default_rng(32)
+size,x,y,side=95,9,17,57
+planes={i:rng.random((size,size,4),dtype=np.float32) for i in (0,1,2)}
+base=rng.random((size,size),dtype=np.float32)
+mask=drawing_mask_kernel()[1](base.reshape(-1))
+corners=rng.integers(0,256,(81,92,4),dtype=np.uint8)
+tiles=[corners[5:35,1:68],corners[42:12:-1,18:49],corners[::4,::-2]]
+assert pack([tiles[0]])==b'W'+tiles[0].tobytes()
+assert gzip.decompress(pack(tiles,True))==b''.join(tile.tobytes() for tile in tiles)
+
+def window(pixels):
+    return pixels[::-1][y:y+side,x:x+side].astype('<f4',copy=False).tobytes()
+for flags,feather,descriptor in ((0,0,None),(6,0,mask),(15,4.7,mask),(12,9.3,None)):
+    seen=[]
+    def draw(plane,out):
+        assert not out.any()
+        seen.append(plane)
+        out[:]=planes[plane].reshape(-1,4)
+    indices=[0]+[flag for flag in (1,2) if flags&flag]
+    raw=base if descriptor is not None else np.ones_like(base)
+    expected=[window(planes[i]) for i in indices]
+    if flags&4:
+        expected.append(window(raw))
+    if flags&8:
+        blurred=raw.reshape(size,size,1).copy()
+        blur_gaussian(blurred,*gaussian_box(feather))
+        expected.append(window(blurred))
+    assert gzip.decompress(brush(size,x,y,side,flags,feather,descriptor,draw))==struct.pack('<I',flags)+b''.join(expected)
+    assert seen==indices
+
+def failed(*args):
+    raise LookupError('test callback error')
+with np.testing.assert_raises_regex(LookupError,'test callback error'):
+    brush(size,x,y,side,1,0,None,failed)
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
 });
 
 test('Rust brush contact blends against both neighbours and promotes feathered mask edits once',async t=>{
@@ -207,11 +270,11 @@ print(json.dumps([pack(tile),pack(pixels.tobytes())]))
     op('mask',{...route,tip:{...tip,tipAsset:'speckled',textureAsset:'narrow-paper'},pressureMode:'both',value:.24}),
   ].map(edit=>{
     const expected=clone(),actual=clone();
-    const patch=renderBrushTile(expected,[edit],state,images);
-    assert.ok(renderBrushTile(expected,[edit],state,images,true));
+    const patch=renderBrushReference(expected,[edit],state,images);
+    assert.ok(renderBrushReference(expected,[edit],state,images,true));
     return {edit,expected,actual,patch};
   });
-  const before=renderBrushTile(tile,edits,state,images);
+  const before=renderBrushReference(tile,edits,state,images);
   function check({box:[left,top,width,height],pixels}){
     for(let y=0;y<height;y++)for(let x=0;x<width;x++){
       const p=4*(y*width+x),q=4*((top+y-1920)*256+left+x-1920);
@@ -219,21 +282,13 @@ print(json.dumps([pack(tile),pack(pixels.tobytes())]))
     }
   }
   check(before);
-  for(const edit of edits.slice(0,2))assert.ok(renderBrushTile(tile,[edit],state,images,true));
-  const promoted=renderBrushTile(tile,edits.slice(2),state,images);
+  for(const edit of edits.slice(0,2))assert.ok(renderBrushReference(tile,[edit],state,images,true));
+  const promoted=renderBrushReference(tile,edits.slice(2),state,images);
   check(promoted);
 
-  const wasmURL=new URL('../public/image-move-kernel.wasm',import.meta.url);
-  const wasm=await readFile(wasmURL);
+  const wasm=await loadBrushKernel(t);
   const symbols=WebAssembly.Module.exports(new WebAssembly.Module(wasm)).map(entry=>entry.name);
   assert.ok(symbols.includes('compose_brush_tile')&&symbols.includes('rasterize_brush_coverage_v3'));
-  const fetch=t.mock.method(globalThis,'fetch',async url=>{
-    assert.equal(url.href,wasmURL.href);
-    return new Response(wasm,{headers:{'Content-Type':'application/wasm'}});
-  });
-  await prepareMoveKernel();
-  fetch.mock.restore();
-  assert.ok(moveKernelReady());
   assert.deepEqual(renderBrushTile(nativeTile,edits,state,images),before);
   for(const edit of edits.slice(0,2))assert.ok(renderBrushTile(nativeTile,[edit],state,images,true));
   assert.deepEqual(renderBrushTile(nativeTile,edits.slice(2),state,images),promoted);
@@ -248,7 +303,7 @@ print(json.dumps([pack(tile),pack(pixels.tobytes())]))
   const {edit}=weighted.at(-2);
   const box=[1952,1936,192,208],output=[1952,1936,2144,2144];
   const transfer={linear:new Float32Array(256),byte:new Uint8Array(65536)};
-  const draw=()=>kernel.brush(nativeTile,[edit],state,box,output,images,()=>assert.fail('used JS for large grain'),
+  const draw=()=>kernel.brush(nativeTile,[edit],state,box,output,images,
     [[.2,.6,.35]],transfer,false,0,0,0,false);
   assert.ok(draw().pixels.some((value,i)=>i%4===3&&value>0));
   const bytes=instance.exports.memory.buffer.byteLength;
@@ -256,12 +311,13 @@ print(json.dumps([pack(tile),pack(pixels.tobytes())]))
   assert.ok(draw().pixels.some((value,i)=>i%4===3&&value>0));
   assert.equal(instance.exports.memory.buffer.byteLength,bytes,'source texture dimensions cannot grow the patch arena');
   const maxTip={...edit,stroke:{...edit.stroke,tip:{...edit.stroke.tip,tipAsset:'large'}}};
-  const result=kernel.brush(nativeTile,[maxTip],state,box,output,images,()=>assert.fail('used JS for a 1024px tip'),
+  const result=kernel.brush(nativeTile,[maxTip],state,box,output,images,
     [[.2,.6,.35]],transfer,false,0,0,0,false);
   assert.ok(result.pixels.some((value,i)=>i%4===3&&value>0));
 });
 
-test('feathered brush crossing tile edges agrees with an uncut preview at every published pixel',()=>{
+test('feathered brush crossing tile edges agrees with an uncut preview at every published pixel',async t=>{
+  await loadBrushKernel(t);
   const layer={id:'ink',opacity:1,maskEnabled:true,maskFeather:5.5};
   const state={layer,space:'srgb'},images=new Map();
   function makeTile(x,y){

@@ -138,6 +138,7 @@ mod asset_thumbnail;
 pub use asset_thumbnail::asset_thumbnail;
 mod brush;
 mod brush_scatter;
+mod preview_wire;
 mod byte_box;
 mod byte_mask;
 mod color_pixels;

@@ -570,7 +570,7 @@ impl DrawingMask {
     /// # Safety
     /// The descriptor and its mask data are live. IDs belong to its raster.
     /// A plan obeys the invariants of arachne_feather_document_mask_v1.
-    unsafe fn read(&self, query: impl Fn(usize) -> isize, output: &mut [f32]) {
+    pub(crate) unsafe fn read(&self, query: impl Fn(usize) -> isize, output: &mut [f32]) {
         match self.kind {
             0 => unsafe { (&*self.data.cast::<DocumentMask>()).replay(&query, output, false) },
             1 => {

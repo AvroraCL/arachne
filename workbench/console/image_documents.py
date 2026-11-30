@@ -4,7 +4,6 @@ No geometry, protection atlas or PBR layer state is used to edit a document.
 """
 from io import BytesIO
 import math
-import gzip
 import hashlib
 import json
 import struct
@@ -19,10 +18,10 @@ from paint_kernel import (adjustment_kernels, affine_sampling_kernel, bicubic_re
                           document_png_kernels, drawing_source_kernel, guided_selection_kernel,
                           framed_document_kernel, image_gradient_kernel, image_warp_tiles_kernel,
                           feathered_mask_kernels, rgba_decoding_kernel, warp_setup_kernel,
-                          opacity_planes_kernel, raster_selection_kernel, selection_morphology_kernel,
+                          opacity_planes_kernel, preview_wire_kernel, raster_selection_kernel, selection_morphology_kernel,
                           document_mask_kernel, shape_kernels, spatial_filter_kernel,
                           composite_layer_style_kernel, styled_source_kernel)
-from image_filters import alpha_bounds, blur_gaussian, gaussian_box
+from image_filters import alpha_bounds, gaussian_box
 from image_raster_tools import flood_layer, clone_layer
 
 
@@ -704,7 +703,7 @@ def stroke_window_padding(document):
 def translated_fill_bounds(layer,max_pixels=None):
     # A moved selection fill may be far outside the requested tile. Track a
     # conservative pixel box for this sparse history, including bilinear taps.
-    if layer['kind']!='pixel' or layer.get('raster'):
+    if layer.get('kind')!='pixel' or layer.get('raster'):
         return None
     box = None
     moved = False
@@ -755,8 +754,14 @@ def exact_stroke_window(document,assets,window,inspect_mask):
         if wide>2048:
             return None
     left,top = (max(0,min(4096-wide,k-padding)) for k in (x,y))
-    pixels = composite_document(document,assets,wide,inspect_mask,window=(left,top,wide))
-    return pixels[y-top:y-top+side,x-left:x-left+side]
+    padded = (left,top,wide)
+    if inspect_mask:
+        pixels = composite_document(document,assets,wide,inspect_mask,window=padded)
+        return pixels[y-top:y-top+side,x-left:x-left+side]
+    layout,finish = document_output_kernel()
+    frame = layout((wide,wide),(side,side),(x,y,side,side),window=padded)
+    pixels = document_plane(document,assets,ImageSurface(wide,assets,padded))
+    return finish(pixels,wide,frame,document['colorSpace'])
 
 
 def brush_tile(document, assets, tile):
@@ -781,30 +786,20 @@ def brush_tile(document, assets, tile):
     space = document['colorSpace']
     def color(text):
         return decode(np.array(list(bytes.fromhex(text[1:])),dtype=np.float32)/255,space)
-    def crop(values):
-        return np.ascontiguousarray(values.reshape(size,size,-1)[::-1][y-top:y-top+side,x-left:x-left+side],dtype='<f4')
-    def flatten(items):
-        out = np.zeros((size*size,4),dtype=np.float32)
-        composite_stack(out,items,surface,assets,space,color)
-        return crop(out)
-    planes = [flatten([{**layer,'maskEnabled':False,'opacity':1}])]
-    flags = 0
-    for flag,items in [(1,layers[:active]),(2,layers[active+1:])]:
-        if items:
-            flags |= flag
-            planes.append(flatten(items))
+    planes = {0:[{**layer,'maskEnabled':False,'opacity':1}],1:layers[:active],2:layers[active+1:]}
+    flags = sum(flag for flag,items in planes.items() if items)
+    feather,mask = 0,None
     if layer.get('maskEnabled'):
         flags |= 4
-        ids = np.arange(size*size)
-        raw = image_mask({**layer,'maskDensity':1,'maskFeather':0},surface)
-        values = raw(ids) if raw else np.ones(size*size,dtype=np.float32)
-        planes.append(crop(values))
-        if layer.get('maskFeather'):
+        mask = image_mask({**layer,'maskDensity':1,'maskFeather':0},surface)
+        feather = layer.get('maskFeather',0)
+        if feather:
             flags |= 8
-            blurred = values.reshape(size,size,1).copy()
-            blur_gaussian(blurred,*gaussian_box(layer['maskFeather']))
-            planes.append(crop(blurred))
-    return gzip.compress(struct.pack('<I',flags)+b''.join(p.tobytes() for p in planes),compresslevel=1)
+
+    def flatten(plane,out):
+        composite_stack(out,planes[plane],surface,assets,space,color)
+
+    return preview_wire_kernel()[0](size,x-left,y-top,side,flags,feather,mask,flatten)
 
 
 def composite_document(document,assets,size=4096,inspect_mask=None,alpha_only=False,window=None):

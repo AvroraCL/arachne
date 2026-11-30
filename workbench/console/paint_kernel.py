@@ -793,6 +793,81 @@ def drawing_mask_kernel():
 
 
 @lru_cache(maxsize=1)
+def preview_wire_kernel():
+    from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_ssize_t, c_uint8, c_void_p, string_at
+    import numpy as np
+
+    library = native_paint_library()
+    brush = getattr(library,'arachne_encode_brush_tile_v1',None)
+    if brush is None:
+        raise RuntimeError('绘制局部预览需要新版 Rust 内核，请重新构建工作台')
+    pack = library.arachne_encode_preview_windows_v1
+    release = library.arachne_free_document_png_v1
+    render_plane = CFUNCTYPE(c_bool,c_uint8,POINTER(c_float))
+
+    class BrushWindow(Structure):
+        _fields_ = [('size',c_size_t),('x',c_size_t),('y',c_size_t),('side',c_size_t),
+                    ('feather',c_double),('flags',c_uint8)]
+
+    class PreviewBytes(Structure):
+        _fields_ = [('source',c_void_p),('stride',c_ssize_t),('row_bytes',c_size_t),('rows',c_size_t)]
+
+    brush.argtypes = [POINTER(BrushWindow),POINTER(_drawing_mask_type()),render_plane,POINTER(c_size_t)]
+    pack.argtypes = [POINTER(PreviewBytes),c_size_t,c_bool,POINTER(c_size_t)]
+    brush.restype = pack.restype = c_void_p
+    release.argtypes,release.restype = [c_void_p,c_size_t],None
+
+    def consume(pointer,length):
+        if not pointer:
+            raise ValueError('无法编码绘制局部预览')
+        try:
+            return string_at(pointer,length.value)
+        finally:
+            release(pointer,length.value)
+
+    def brush_tile(size,x,y,side,flags,feather,mask,render):
+        if not (0<side<=size and 0<=x<=size-side and 0<=y<=size-side):
+            raise ValueError('画笔局部预览范围无效')
+        failure = None
+        @render_plane
+        def draw(plane,address):
+            nonlocal failure
+            try:
+                result = np.ctypeslib.as_array(address,shape=(size*size*4,)).reshape(-1,4)
+                render(plane,result)
+                return True
+            except BaseException as error:
+                failure = error
+                return False
+
+        desc = BrushWindow(size,x,y,side,feather,flags)
+        length = c_size_t()
+        pointer = brush(byref(desc),_drawing_mask_arg(mask),draw,byref(length))
+        if failure is not None:
+            raise failure
+        return consume(pointer,length)
+
+    def windows(images,compressed=False):
+        descriptors = []
+        borrowed = []
+        for pixels in images:
+            if pixels.ndim!=3 or pixels.shape[2]!=4 or pixels.dtype!=np.uint8 or not pixels.size:
+                raise ValueError('绘制局部预览的颜色缓冲区无效')
+            if pixels.strides[1:]!=(4,1):
+                pixels = np.ascontiguousarray(pixels)
+            borrowed.append(pixels)
+            descriptors.append(PreviewBytes(pixels.ctypes.data,pixels.strides[0],pixels.shape[1]*4,pixels.shape[0]))
+        if not descriptors or not compressed and len(descriptors)!=1:
+            raise ValueError('绘制局部预览的图像数量无效')
+        views = (PreviewBytes*len(descriptors))(*descriptors)
+        length = c_size_t()
+        pointer = pack(views,len(views),compressed,byref(length))
+        return consume(pointer,length)
+
+    return brush_tile,windows
+
+
+@lru_cache(maxsize=1)
 def spatial_filter_kernel():
     from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_uint8, c_void_p, create_string_buffer
     import numpy as np
@@ -5114,7 +5189,7 @@ def require_native_paint():
         mask_replay_kernel, paint_replay_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel,
         uv_selection_tile_kernels, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
-        alpha_bounds_kernel, document_stack_kernel, drawing_scratch_kernel, drawing_source_kernel, styled_source_kernel, opacity_planes_kernel, feathered_mask_kernels,
+        alpha_bounds_kernel, document_stack_kernel, drawing_scratch_kernel, drawing_source_kernel, preview_wire_kernel, styled_source_kernel, opacity_planes_kernel, feathered_mask_kernels,
         shape_kernels,
     )
     if _supports_bundled_affine():
