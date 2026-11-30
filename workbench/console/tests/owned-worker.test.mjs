@@ -43,6 +43,23 @@ test('owned worker forwards arguments without a shell and preserves the exit sta
   assert.equal(child.error().trim(),'worker stderr');
 });
 
+test('Cycles device probes normalize Blender output and report malformed responses',enabled,async()=>{
+  const sample={available:true,version:'测试 Blender',renderPasses:true,gpus:[
+    {backend:'METAL',name:'显卡 01',ignored:true},{backend:'CPU',name:'处理器'},
+    {backend:'CUDA',name:null},null
+  ]};
+  const run=async text=>{
+    const worker=observe(spawnOwnedWorker(process.execPath,['--eval','console.log(process.argv[1])',text],
+      {cyclesDeviceProbe:true}));
+    assert.equal((await worker.done)[0],0,worker.error());
+    return JSON.parse(worker.output());
+  };
+  assert.deepEqual(await run('Blender startup\r\nARACHNE_CYCLES_DEVICES '+JSON.stringify(sample)),
+    {available:true,version:'测试 Blender',renderPasses:true,gpus:[{backend:'METAL',name:'显卡 01'}],reason:null});
+  assert.deepEqual(await run('Blender startup\nARACHNE_CYCLES_DEVICES []'),
+    {available:false,version:null,renderPasses:false,gpus:[],reason:'Blender 没有返回 Cycles 设备信息。'});
+});
+
 test('closing the service ends its worker before the model cache can be reused',enabled,async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'阿拉克涅 工作进程-'));
   const lock=path.join(root,'缓存 表面','.build.lock');

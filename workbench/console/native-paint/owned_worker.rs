@@ -4,9 +4,9 @@ use std::ffi::OsString;
 use std::fs::{File, TryLockError};
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(25);
 const OWNER_GONE: u8 = 3;
@@ -150,10 +150,7 @@ pub(crate) fn run_legacy_migration(
     Ok(ExitCode::SUCCESS)
 }
 
-fn spawn_and_wait(owner: &Receiver<()>, executable: &OsString, arguments: &[OsString]) -> io::Result<ExitCode> {
-    if owner_closed(owner, Duration::ZERO) {
-        return Ok(ExitCode::from(OWNER_GONE));
-    }
+fn worker_command(executable: &OsString, arguments: &[OsString]) -> Command {
     let mut command = Command::new(executable);
     command.args(arguments).stdin(Stdio::null()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
     #[cfg(windows)]
@@ -161,17 +158,96 @@ fn spawn_and_wait(owner: &Receiver<()>, executable: &OsString, arguments: &[OsSt
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
-    let mut child = command.spawn()?;
+    command
+}
+
+enum WorkerExit {
+    Status(ExitStatus),
+    OwnerGone,
+    TimedOut,
+}
+
+fn wait_owned(
+    owner: &Receiver<()>, child: &mut Child, deadline: Option<Instant>,
+) -> io::Result<WorkerExit> {
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok(status.code().and_then(|code| u8::try_from(code).ok()).map_or(ExitCode::FAILURE, ExitCode::from));
+            return Ok(WorkerExit::Status(status));
         }
-        if owner_closed(owner, POLL) {
-            // wait() also covers a natural exit concurrent with pipe closure.
-            // Keep the cache lease until the worker has definitely stopped.
-            let _ = child.kill();
-            child.wait()?;
-            return Ok(ExitCode::from(OWNER_GONE));
+        let wait = deadline.map_or(POLL, |deadline| deadline.saturating_duration_since(Instant::now()).min(POLL));
+        let exit = if owner_closed(owner, wait) {
+            WorkerExit::OwnerGone
+        } else if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            WorkerExit::TimedOut
+        } else {
+            continue;
+        };
+        // wait() also covers a natural exit concurrent with pipe closure.
+        // Keep the cache lease until the worker has definitely stopped.
+        let _ = child.kill();
+        child.wait()?;
+        return Ok(exit);
+    }
+}
+
+fn spawn_and_wait(owner: &Receiver<()>, executable: &OsString, arguments: &[OsString]) -> io::Result<ExitCode> {
+    if owner_closed(owner, Duration::ZERO) {
+        return Ok(ExitCode::from(OWNER_GONE));
+    }
+    let mut child = worker_command(executable, arguments).spawn()?;
+    match wait_owned(owner, &mut child, None)? {
+        WorkerExit::Status(status) => Ok(status.code().and_then(|code| u8::try_from(code).ok())
+            .map_or(ExitCode::FAILURE, ExitCode::from)),
+        WorkerExit::OwnerGone => Ok(ExitCode::from(OWNER_GONE)),
+        WorkerExit::TimedOut => unreachable!(),
+    }
+}
+
+pub(crate) fn run_cycles_device_probe(
+    executable: &OsString, arguments: &[OsString],
+) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    const TIMEOUT: Duration = Duration::from_secs(20);
+    const OUTPUT_LIMIT: u64 = 512 * 1024;
+    const FAILED: &str = "Blender 无法启动 Cycles。请检查本机安装。";
+    const TIMED_OUT: &str = "检查 Cycles 设备超时，请重试。";
+    const NOT_FOUND: &str = "找不到 Blender。请安装 Blender 或设置 ARACHNE_BLENDER。";
+    let reply = |value: arachne_paint::CyclesDeviceProbe| -> Result<ExitCode, Box<dyn std::error::Error>> {
+        serde_json::to_writer(io::stdout().lock(), &value)?;
+        Ok(ExitCode::SUCCESS)
+    };
+    let owner = pipe_owner();
+    if owner_closed(&owner, Duration::ZERO) {
+        return Ok(ExitCode::from(OWNER_GONE));
+    }
+    let deadline = Instant::now() + TIMEOUT;
+    let mut command = worker_command(executable, arguments);
+    command.stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => return reply(arachne_paint::CyclesDeviceProbe::failure(
+            if error.kind() == io::ErrorKind::NotFound { NOT_FOUND } else { FAILED }
+        )),
+    };
+    let mut pipe = child.stdout.take().unwrap().take(OUTPUT_LIMIT + 1);
+    let (sender, collector) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut stdout = Vec::new();
+        let _ = sender.send(pipe.read_to_end(&mut stdout).map(|_| stdout));
+    });
+    match wait_owned(&owner, &mut child, Some(deadline))? {
+        WorkerExit::OwnerGone => Ok(ExitCode::from(OWNER_GONE)),
+        WorkerExit::TimedOut => reply(arachne_paint::CyclesDeviceProbe::failure(TIMED_OUT)),
+        WorkerExit::Status(status) if !status.success() => {
+            reply(arachne_paint::CyclesDeviceProbe::failure(FAILED))
+        }
+        WorkerExit::Status(_) => {
+            let stdout = collector.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+            let reply_value = match stdout {
+                Ok(Ok(output)) if output.len() as u64 <= OUTPUT_LIMIT => arachne_paint::cycles_device_report(&output),
+                Err(RecvTimeoutError::Timeout) => arachne_paint::CyclesDeviceProbe::failure(TIMED_OUT),
+                _ => arachne_paint::CyclesDeviceProbe::failure(FAILED),
+            };
+            reply(reply_value)
         }
     }
 }

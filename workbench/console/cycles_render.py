@@ -1,10 +1,10 @@
 # coding: utf-8
 """Render a frozen UV-color input with Cycles; no geometry/design writes."""
 from pathlib import Path
-import bpy, sys, json
+import bpy, sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from blender_fingerprint import sha256_file, uv_fingerprint
+from blender_fingerprint import uv_fingerprint
 from blender_material_channels import apply_channels
 from blender_material_graph import apply_material_graph
 from blender_camera_framing import configure_render_camera
@@ -15,12 +15,13 @@ from blender_render_lighting import apply_render_lighting
 from blender_render_passes import configure_render_passes
 from blender_render_visibility import apply_render_visibility
 from blender_render_region import apply_render_region
-cfg=json.loads(Path(sys.argv[sys.argv.index('--')+1]).read_text(encoding='utf-8'))
-progress=CyclesProgress(cfg.get('progress',False));progress.emit('source')
-out=Path(cfg['out']);out.mkdir(parents=True,exist_ok=False)
-source=cfg['source']['reviewSource'];source_hash=sha256_file(source)
-if cfg.get('sourceSha256',source_hash)!=source_hash:raise ValueError('Frozen scene fingerprint changed')
-if sha256_file(cfg['color'])!=cfg['texture']['sha256']:raise ValueError('Frozen UV texture fingerprint changed')
+from blender_shader_nodes import read_blender_plan
+frame_io = 'arachne_cycles_frame_io_v1'
+cfg = read_blender_plan(frame_io, {'operation': 'prepare', 'config': sys.argv[sys.argv.index('--') + 1]})
+progress = CyclesProgress(cfg.get('progress', False))
+progress.emit('source')
+out = Path(cfg['out'])
+source = cfg['source']['reviewSource']
 bpy.ops.wm.open_mainfile(filepath=source,load_ui=False)
 scene=bpy.context.scene
 if cfg.get('renderLighting'):progress.emit('lighting')
@@ -69,14 +70,19 @@ if file_format=='OPEN_EXR':
     image.color_mode=effective['colorMode']
     image.color_management='FOLLOW_SCENE'
     bpy.data.images['Render Result'].save_render(str(out/'cycles.png'),scene=scene)
-after=uv_fingerprint(scene)
-if after!=before or sha256_file(source)!=source_hash:raise ValueError('Source scene or UV changed')
-report={'channels':channel_report,'engine':scene.render.engine,'samples':scene.cycles.samples,'denoising':scene.cycles.use_denoising,'frame_resolution':[scene.render.resolution_x,scene.render.resolution_y],'resolution':region['output'] if region else [scene.render.resolution_x,scene.render.resolution_y],'device':device,'devices':devices,'gpu_fallback':fallback,'requested_device':requested_device,'render_effective':effective,'output':{'file':output_name,'preview':'cycles.png','previewBitDepth':8 if file_format=='OPEN_EXR' else effective['bitDepth']},'camera':camera_settings,'camera_framing':framing,'texture':cfg['texture'],'document_revision':cfg['revision'],'source_sha256':source_hash,'uv_before':before,'uv_after':after,'uv_unchanged':before==after,'source_saved':False,'scope':('Render the baked paint revision and its registered model.' if cfg['texture']['kind']=='paint' else 'Render existing frozen UV texture. Unbaked 2D edits are not included; this is not design/geometry acceptance.'),'display':'Full source-scene materials and lighting; realtime wireframe/unlit/solo toggles do not change the Cycles render.'}
-if passes:report['passes']=passes
-if region:report['render_region']=region
-if render_visibility:report['render_visibility']=render_visibility
-if node_material:report['nodeMaterial']=node_material
-if lighting:report['lighting']=lighting
-if 'hiddenObjects' in cfg:report['hidden_objects']=hidden_objects
-(out/'validation.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
-progress.emit('complete');print('ARACHNE_CYCLES_COMPLETE',flush=True)
+frozen = {'revision': cfg['revision'], 'texture': cfg['texture'],
+          'camera': camera_settings, 'device': requested_device}
+if 'hiddenObjects' in cfg:
+    frozen['hiddenObjects'] = hidden_objects
+read_blender_plan(frame_io, {
+    'operation': 'finish', 'output': str(out), 'source': source, 'source_sha256': cfg['sourceHash'],
+    'uv_before': before, 'uv_after': uv_fingerprint(scene),
+    'frame': [scene.render.resolution_x, scene.render.resolution_y], 'frozen': frozen,
+    'actual': {'channels': channel_report, 'engine': scene.render.engine, 'samples': scene.cycles.samples,
+               'denoising': scene.cycles.use_denoising, 'device': device, 'devices': devices,
+               'gpu_fallback': fallback, 'render_effective': effective, 'camera_framing': framing,
+               'passes': passes, 'render_region': region, 'render_visibility': render_visibility,
+               'nodeMaterial': node_material, 'lighting': lighting},
+})
+progress.emit('complete')
+print('ARACHNE_CYCLES_COMPLETE', flush=True)

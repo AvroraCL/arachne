@@ -7,6 +7,8 @@ use std::slice::from_raw_parts;
 
 type Result<T> = std::result::Result<T, &'static str>;
 const INVALID: &str = "Cycles 渲染参数无效";
+pub(crate) const GPU_BACKENDS: &[&str] = &["OPTIX", "CUDA", "HIP", "ONEAPI"];
+pub(crate) const METAL_BACKENDS: &[&str] = &["METAL"];
 const GPU_REQUIRED: &str = "没有可用的 Cycles GPU 设备，请在渲染属性中选择自动或 CPU";
 
 #[derive(Clone, Copy, Deserialize)]
@@ -28,8 +30,8 @@ fn device_policy(platform: &str, request: Device) -> DevicePolicy {
     DevicePolicy {
         backends: match (platform, request) {
             (_, Device::Cpu) => &[],
-            ("darwin", _) => &["METAL"],
-            (_, _) => &["OPTIX", "CUDA", "HIP", "ONEAPI"],
+            ("darwin", _) => METAL_BACKENDS,
+            (_, _) => GPU_BACKENDS,
         },
         missing_device: matches!(request, Device::Gpu).then_some(GPU_REQUIRED),
         retry_gpu_failure: matches!(request, Device::Auto),

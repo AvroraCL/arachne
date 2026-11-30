@@ -171,6 +171,8 @@ pub use render_png::{png_size_matches, write_render_png};
 mod render_exr;
 pub use render_exr::check_render_exr;
 mod cycles_outputs;
+mod cycles_devices;
+pub use cycles_devices::{cycles_device_report, CyclesDeviceProbe};
 mod cycles_passes;
 mod cycles_policy;
 mod cycles_light_paths;

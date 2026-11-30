@@ -1,7 +1,7 @@
-import {execFile} from 'node:child_process';
 import {accessSync,constants,readdirSync,statSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
 
 function windowsBlender(env){
   const roots=[env.ProgramW6432,env.ProgramFiles,env.LOCALAPPDATA&&path.join(env.LOCALAPPDATA,'Programs')];
@@ -40,27 +40,27 @@ export function blenderScriptArgs(script,args=[],{factory=true}={}){
     '--python-expr','import sys; sys.dont_write_bytecode = True','--python',script,'--',...args];
 }
 
-const marker='ARACHNE_CYCLES_DEVICES ',cacheTime=3*60*1000,failureTime=5000;
+const cacheTime=3*60*1000,failureTime=5000;
 let pending=null,cache=null,expires=0,child=null;
 function checkCycles(){
   return new Promise(resolve=>{
+    const unavailable=reason=>({available:false,version:null,gpus:[],renderPasses:false,reason});
     const script=path.join(import.meta.dirname,'blender_cycles_devices.py');
-    child=execFile(blenderExecutable(),blenderScriptArgs(script),{windowsHide:true,timeout:20000,maxBuffer:512*1024},(error,stdout)=>{
+    try{
+      child=spawnOwnedWorker(blenderExecutable(),blenderScriptArgs(script),{cyclesDeviceProbe:true});
+    }catch(error){
+      resolve(unavailable(error.message));return;
+    }
+    let bytes='';
+    child.stdout.setEncoding('utf8').on('data',chunk=>{bytes+=chunk;});
+    child.stderr.resume();
+    child.once('error',error=>resolve(unavailable(error.message)));
+    child.once('close',code=>{
       child=null;
-      const result=reason=>({available:false,version:null,gpus:[],renderPasses:false,reason});
-      if(error){
-        resolve(result(error.code==='ENOENT'?'找不到 Blender。请安装 Blender 或设置 ARACHNE_BLENDER。':
-          error.killed?'检查 Cycles 设备超时，请重试。':'Blender 无法启动 Cycles。请检查本机安装。'));
-        return;
+      if(code===0){
+        try{resolve(JSON.parse(bytes));return;}catch{}
       }
-      try{
-        const line=stdout.split(/\r?\n/).find(row=>row.startsWith(marker));
-        const value=JSON.parse(line?.slice(marker.length));
-        if(typeof value.version!=='string'||typeof value.available!=='boolean'||!Array.isArray(value.gpus))throw Error();
-        resolve({available:value.available,version:value.version,renderPasses:value.renderPasses===true,gpus:value.gpus.filter(gpu=>
-          typeof gpu?.name==='string'&&['METAL','OPTIX','CUDA','HIP','ONEAPI'].includes(gpu.backend)),
-          reason:value.available?null:'这个 Blender 版本没有可用的 Cycles。'});
-      }catch{resolve(result('Blender 没有返回 Cycles 设备信息。'));}
+      resolve(unavailable('无法读取 Cycles 设备探测结果。'));
     });
   });
 }
@@ -78,4 +78,4 @@ export function cyclesDevices({refresh=false}={}){
   return pending;
 }
 
-export function stopCyclesDeviceProbe(){child?.kill();}
+export function stopCyclesDeviceProbe(){if(child)stopOwnedWorker(child);}
