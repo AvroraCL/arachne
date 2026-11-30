@@ -3662,15 +3662,17 @@ def clone_writeback_kernel():
 
 @lru_cache(maxsize=1)
 def _repair_image_type():
-    from ctypes import Structure, c_size_t, c_ssize_t, c_void_p
+    from ctypes import Structure, c_char_p, c_size_t, c_ssize_t, c_void_p
 
     class Image(Structure):
-        _fields_ = [('pixels',c_void_p),('pitch',c_ssize_t),('width',c_size_t),('height',c_size_t),('decode',c_void_p)]
+        _fields_ = [('pixels',c_void_p),('pitch',c_ssize_t),('width',c_size_t),('height',c_size_t),
+                    ('space',c_char_p),('space_length',c_size_t)]
 
         @classmethod
-        def from_arrays(cls,pixels,table):
+        def packed(cls,pixels,space):
+            name = space.encode('utf8')
             height,width = pixels.shape[:2]
-            return cls(pixels.ctypes.data,pixels.strides[0],width,height,table.ctypes.data)
+            return cls(pixels.ctypes.data,pixels.strides[0],width,height,name,len(name))
 
     return Image
 
@@ -3681,11 +3683,11 @@ def repair_staging_kernel():
     import numpy as np
 
     library = native_paint_library()
-    heal = getattr(library,'arachne_stage_heal_v1',None)
+    heal = getattr(library,'arachne_stage_heal_v2',None)
     if heal is None:
         return None
-    tone = library.arachne_healing_correction_v1
-    spot = library.arachne_stage_spot_repair_v1
+    tone = library.arachne_healing_correction_v2
+    spot = library.arachne_stage_spot_repair_v2
     Image = _repair_image_type()
     frame_type,offset_type,Samples = _stroke_staging_types()
     tone.argtypes = [POINTER(Image),POINTER(Image),offset_type,c_double,c_void_p,c_size_t,c_void_p]
@@ -3697,19 +3699,21 @@ def repair_staging_kernel():
     spot.restype = c_size_t
 
     def stage(frame,stroke,targets,coverage,source,backdrop,occupied):
-        foreground = _packed_repair_source(*source)
+        pixels,space = source
+        foreground = _packed_repair_source(pixels)
         packed = _stroke_staging_inputs(targets,coverage)
         if foreground is None or packed is None:
             return None
         targets,coverage = packed
-        image = Image.from_arrays(*foreground)
+        image = Image.packed(foreground,space)
         spec = stroke['clone']
         wide = False
         if spec['kind']=='heal':
-            background = _packed_repair_source(*backdrop)
+            backdrop_pixels,backdrop_space = backdrop
+            background = _packed_repair_source(backdrop_pixels)
             if background is None:
                 return None
-            target = Image.from_arrays(*background)
+            target = Image.packed(background,backdrop_space)
             offset = offset_type(*spec['offset'])
             stamps = np.array([point[:2] for point in stroke['stamps']],dtype=np.float64)
             correction = np.empty(3,dtype=np.float32)
@@ -3729,15 +3733,14 @@ def repair_staging_kernel():
     return stage
 
 
-def _packed_repair_source(pixels,decode):
+def _packed_repair_source(pixels):
     import numpy as np
 
-    if (pixels.shape[2:]!=(4,) or pixels.dtype!=np.uint8 or min(pixels.shape[:2])<1 or
-            decode.dtype!=np.float32 or decode.shape!=(256,)):
+    if pixels.shape[2:]!=(4,) or pixels.dtype!=np.uint8 or min(pixels.shape[:2])<1:
         return None
     if pixels.strides[1:]!=(4,1):
         pixels = np.ascontiguousarray(pixels)
-    return pixels,np.require(decode,requirements=('C','A'))
+    return pixels
 
 
 @lru_cache(maxsize=1)

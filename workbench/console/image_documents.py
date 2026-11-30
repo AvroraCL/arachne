@@ -333,12 +333,6 @@ def raster_pixels(file, size, space, window=None):
     return read_document_png(file,size,space,window).reshape(-1,4)
 
 
-def repair_pixels(file, space):
-    pixels, transfer = read_document_png(file,None,space,straight=True)
-    return pixels, decode(np.arange(256,dtype=np.float32)/255,transfer)
-
-
-
 def gradient_tiles(surface, gradient, color, transform=None):
     native = image_gradient_kernel()
     if native is None:
@@ -504,7 +498,8 @@ def composite_layer(result, layer, surface, assets, space, color, clipped=False,
                 for key in sources:
                     if key and key not in snapshots:
                         file = assets[key[0]]
-                        snapshots[key] = repair_pixels(file,space) if repair else raster_pixels(file,surface.uv_shape[0],space)
+                        snapshots[key] = (read_document_png(file,None,space,straight=True) if repair
+                                          else raster_pixels(file,surface.uv_shape[0],space))
                 source,backdrop = (snapshots.get(key) for key in sources)
                 return clone_layer(surface, ids, paint, stroke, source, backdrop=backdrop)
             return flood_layer(surface, ids, paint, stroke, color, space)

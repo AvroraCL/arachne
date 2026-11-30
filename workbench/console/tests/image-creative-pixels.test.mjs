@@ -3763,7 +3763,7 @@ from zlib import compress,crc32
 import numpy as np
 from PIL import Image,PngImagePlugin
 from image_color_spaces import decode,profile_bytes
-from image_documents import ImageSurface,raster_pixels,read_placed_image,repair_pixels
+from image_documents import ImageSurface,raster_pixels,read_document_png,read_placed_image
 from paint_kernel import document_raster_kernel
 from tests.document_image_reference import checkpoint_pixels as reference, image_input, placed_pixels
 
@@ -3863,7 +3863,7 @@ with TemporaryDirectory() as folder:
         expected=reference(file,64,'srgb')
         with patch('PIL.Image.open',side_effect=AssertionError('opened the APNG poster with Pillow')):
             np.testing.assert_array_equal(raster_pixels(file,64,'srgb'),expected)
-            np.testing.assert_array_equal(repair_pixels(file,'srgb')[0],rgba)
+            np.testing.assert_array_equal(read_document_png(file,None,'srgb',straight=True)[0],rgba)
         check_brush_source(file)
 
     placed=np.ascontiguousarray(rgba[:,:103])
@@ -3901,12 +3901,11 @@ with TemporaryDirectory() as folder:
     expected=placed_pixels(file,'srgb')
     with Image.open(file) as image:
         repair,transfer=image_input(image,'srgb')
-    table=decode(np.arange(256,dtype=np.float32)/255,transfer)
     with patch('PIL.Image.open',side_effect=AssertionError('opened a profiled placed image with Pillow')):
         np.testing.assert_array_equal(read_placed_image(file,'srgb'),expected)
-        pixels,decoded=repair_pixels(file,'srgb')
+        pixels,space=read_document_png(file,None,'srgb',straight=True)
         np.testing.assert_array_equal(pixels,repair)
-        np.testing.assert_array_equal(decoded,table)
+        assert space==transfer
         assert pixels[0,:,3].max()==0 and pixels[0,:,:3].max()>0
     file.write_bytes(file.read_bytes()[:-32])
     with np.testing.assert_raises_regex(ValueError,'置入图像 PNG 数据损坏'):
@@ -4426,7 +4425,7 @@ for height,width in [(1,1),(113,239)]:
     u,v=rng.uniform(-.1,1.1,(2,13000))
     u[:8],v[:8]=[-.1,0,1,1.1,0,1,.5,.5],[.5,.5,.5,.5,0,1,-.1,1.1]
     cases=[(sample_clone_source,(SimpleNamespace(uv_shape=(height,width)),source,u,v)),
-           (sample_repair_source,((packed,table),u,v))]
+           (sample_repair_source,((packed,'display-p3'),u,v))]
     for sampler,args in cases:
         with patch('tests.repair_reference.clone_sampling_kernel',return_value=None):
             expected=sampler(*args)
@@ -4446,7 +4445,6 @@ test('native healing tone keeps the Python correction precision and transparent 
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 from unittest.mock import patch
 import numpy as np
-from image_color_spaces import decode
 from tests.repair_reference import heal_tone_kernel,healing_inputs
 
 if heal_tone_kernel() is None:
@@ -4459,8 +4457,8 @@ source[:,:,3]=np.maximum(32,source[:,:,3])
 backdrop[:,:,3]=np.maximum(32,backdrop[:,:,3])
 u,v=rng.uniform(-.05,1.05,(2,19034))
 u[:4],v[:4]=[0,0,1,1],[0,1,0,1]
-inputs=(source,decode(np.arange(256,dtype=np.float32)/255,'display-p3'))
-target=(backdrop,decode(np.arange(256,dtype=np.float32)/255,'adobe-rgb'))
+inputs=(source,'display-p3')
+target=(backdrop,'adobe-rgb')
 for offset,stamps,color_dtype in [((.07,-.13),[(.46,.52),(.53,.48)],np.float32),
                                 ((-.4,.12),[(.025,.07)],np.float64)]:
     stroke=dict(radius=.04,stamps=stamps,clone=dict(kind='heal',offset=offset))
@@ -4497,7 +4495,7 @@ rng=np.random.default_rng(7891)
 source=rng.integers(0,256,(side,side,4),dtype=np.uint8)
 source[:16,:,3]=0
 source[26:34,:,3]=np.arange(8,dtype=np.uint8)[:,None]*17
-table=(np.arange(256,dtype=np.float32)/255)**2.2
+space='gray-g22'
 backdrop=np.roll(source,6,axis=1).copy()
 y,x=np.indices((side,side))
 interior=(x-60)**2+(y-60)**2<11**2
@@ -4518,14 +4516,14 @@ for kind,base,precision in (('heal',backdrop,np.float32),('heal',transparent_rin
     for lock in (False,True):
         stroke=dict(clone=dict(kind=kind,offset=(-.075,.04)),radius=.14,stamps=stamps,coverage='selection',preserveAlpha=lock)
         def paint():return {'color':(alpha.copy(),rgb.copy())}
-        expected_ids,expected=clone_layer_reference(surface,ids,paint(),stroke,(source,table),backdrop=(base,table))
+        expected_ids,expected=clone_layer_reference(surface,ids,paint(),stroke,(source,space),backdrop=(base,space))
         precisions=[]
         def write(affected,a,premult,targets,opacity,color,preserve):
             precisions.append(color.dtype)
             assert current_write(affected,a,premult,targets,opacity,color,preserve)
             return True
         with patch('image_raster_tools.clone_writeback_kernel',return_value=write):
-            actual_ids,actual=clone_layer(surface,ids,paint(),stroke,(source,table),backdrop=(base,table))
+            actual_ids,actual=clone_layer(surface,ids,paint(),stroke,(source,space),backdrop=(base,space))
         assert precisions==[precision],(kind,precisions)
         np.testing.assert_array_equal(actual_ids,expected_ids)
         for a,b in zip(actual['color'],expected['color']):
@@ -4542,23 +4540,22 @@ test('native spot repair keeps visible samples, transparent gaps and axis priori
 from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
-from image_color_spaces import decode
 from tests.repair_reference import healing_inputs,spot_repair_kernel
 
 if spot_repair_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 rng=np.random.default_rng(6021)
-table=decode(np.arange(256,dtype=np.float32)/255,'display-p3')
+space='display-p3'
 u,v=rng.uniform(-.025,1.025,(2,18000))
 u[:5],v[:5]=[0,1,0,1,.5],[0,0,1,1,.5]
 pixels=rng.integers(0,256,(73,121,4),dtype=np.uint8)[::-1,3:118]
 pixels[::5,:,3]=25
 ids=np.flatnonzero(rng.random((47,101))<.55)
-def compare(pixels,table,shape,ids,radius,u,v):
+def compare(pixels,space,shape,ids,radius,u,v):
     surface=SimpleNamespace(uv_shape=shape,stroke=lambda _:(ids,None))
     stroke=dict(radius=radius,clone=dict(kind='spot'))
-    source=(pixels,table)
+    source=(pixels,space)
     with patch('tests.repair_reference.spot_repair_kernel',return_value=None):
         reference=healing_inputs(surface,stroke,source,source)(u,v)
     with patch('tests.repair_reference.sample_repair_source',side_effect=AssertionError('used Python spot repair')):
@@ -4568,10 +4565,10 @@ def compare(pixels,table,shape,ids,radius,u,v):
     return actual
 
 for radius in (1.4/101,.031,.0625):
-    alpha,color=compare(pixels,table,(47,101),ids,radius,u[::2],v[::2])
+    alpha,color=compare(pixels,space,(47,101),ids,radius,u[::2],v[::2])
     assert np.any(alpha>0) and np.any(alpha==0)
     assert not color[alpha==0].any()
-alpha,color=compare(pixels,table,(47,101),np.arange(47*101),.03,u,v)
+alpha,color=compare(pixels,space,(47,101),np.arange(47*101),.03,u,v)
 assert not alpha.any() and not color.any()
 
 # Both axes have the minimum score. Horizontal red wins over vertical green.
@@ -4579,7 +4576,7 @@ tie=np.zeros((11,11,4),dtype=np.uint8)
 tie[5,[3,7]]=(255,0,0,255)
 tie[[3,7],5]=(0,255,0,255)
 tie[5,5,3]=100
-alpha,color=compare(tie,table,(11,11),[60],2/11,np.array([.5]),np.array([.5]))
+alpha,color=compare(tie,space,(11,11),[60],2/11,np.array([.5]),np.array([.5]))
 np.testing.assert_array_equal(color[0],[alpha[0],0,0])
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});

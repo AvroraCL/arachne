@@ -2,6 +2,7 @@
 from functools import lru_cache
 
 import numpy as np
+from image_color_spaces import decode
 from image_raster_tools import spot_occupied_ids
 from paint_kernel import native_paint_library, _packed_repair_source, _repair_image_type
 from tests.paint_replay_reference import reindex_paint
@@ -9,33 +10,32 @@ from tests.paint_replay_reference import reindex_paint
 
 @lru_cache(maxsize=1)
 def clone_sampling_kernel():
-    from ctypes import c_size_t, c_ssize_t, c_void_p
+    from ctypes import POINTER, byref, c_bool, c_size_t
     import numpy as np
 
-    solve = getattr(native_paint_library(), 'arachne_sample_clone_source_v1', None)
+    solve = getattr(native_paint_library(), 'arachne_sample_clone_source_v2', None)
     if solve is None:
         return None
+    Image = _repair_image_type()
     coordinates = np.ctypeslib.ndpointer(dtype=np.float64, ndim=1, flags=('C_CONTIGUOUS','ALIGNED'))
     pixels = np.ctypeslib.ndpointer(dtype=np.float32, ndim=2, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [c_void_p,c_ssize_t,c_size_t,c_size_t,coordinates,coordinates,c_size_t,c_void_p,pixels]
-    solve.restype = None
+    solve.argtypes = [POINTER(Image),coordinates,coordinates,c_size_t,pixels]
+    solve.restype = c_bool
 
-    def sample(source, height, width, u, v, decode=None):
-        dtype = np.uint8 if decode is not None else np.float32
-        shape = (height,width,4) if decode is not None else (height*width,4)
+    def sample(source, height, width, u, v, space=None):
+        dtype = np.uint8 if space is not None else np.float32
+        shape = (height,width,4) if space is not None else (height*width,4)
         if (source.shape != shape or source.dtype != dtype or
                 source.strides[-2:] != (source.itemsize*4,source.itemsize) or not source.flags.aligned):
             return None
         if u.dtype != np.float64 or v.dtype != np.float64 or u.shape != v.shape or u.ndim != 1:
             return None
-        if decode is not None and (decode.dtype != np.float32 or decode.shape != (256,)):
-            return None
-        pitch = source.strides[0] if decode is not None else source.strides[0]*width
-        table = np.require(decode,requirements=('C','A')) if decode is not None else None
+        image = Image.packed(source,space) if space is not None else Image(
+            source.ctypes.data,source.strides[0]*width,width,height,None,0)
         u = np.require(u,np.float64,('C','A'))
         v = np.require(v,np.float64,('C','A'))
         result = np.empty((len(u),4),dtype=np.float32)
-        solve(source.ctypes.data,pitch,width,height,u,v,len(u),None if table is None else table.ctypes.data,result)
+        assert solve(byref(image),u,v,len(u),result)
         return result[:,3], result[:,:3]
 
     return sample
@@ -46,7 +46,7 @@ def heal_tone_kernel():
     from ctypes import POINTER, byref, c_bool, c_double, c_size_t, c_void_p
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_heal_tone_v1',None)
+    solve = getattr(native_paint_library(),'arachne_heal_tone_v2',None)
     if solve is None:
         return None
     Image = _repair_image_type()
@@ -56,14 +56,15 @@ def heal_tone_kernel():
     weights = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     solve.argtypes = [POINTER(Image),POINTER(Image),POINTER(offset_type),c_void_p,c_bool,
                       coordinates,coordinates,c_size_t,weights,c_void_p]
-    solve.restype = None
+    solve.restype = c_bool
 
     def bind(source,backdrop,offset,correction):
-        foreground,background = (_packed_repair_source(*image) for image in (source,backdrop))
+        foreground,background = (_packed_repair_source(image[0]) for image in (source,backdrop))
         if (foreground is None or background is None or correction.shape!=(3,) or
                 correction.dtype not in (np.float32,np.float64)):
             return None
         shift = offset_type(*offset)
+        source_space,backdrop_space = source[1],backdrop[1]
         correction = np.require(correction,requirements=('C','A'))
         wide = correction.dtype==np.float64
 
@@ -74,8 +75,8 @@ def heal_tone_kernel():
             v = np.require(v,requirements=('C','A'))
             alpha = np.empty(len(u),dtype=np.float32)
             color = np.empty((len(u),3),dtype=correction.dtype)
-            solve(byref(Image.from_arrays(*foreground)),byref(Image.from_arrays(*background)),byref(shift),correction.ctypes.data,wide,
-                  u,v,len(u),alpha,color.ctypes.data)
+            assert solve(byref(Image.packed(foreground,source_space)),byref(Image.packed(background,backdrop_space)),
+                         byref(shift),correction.ctypes.data,wide,u,v,len(u),alpha,color.ctypes.data)
             return alpha,color
 
         return sample
@@ -85,25 +86,24 @@ def heal_tone_kernel():
 
 @lru_cache(maxsize=1)
 def spot_repair_kernel():
-    from ctypes import c_double, c_size_t, c_ssize_t, c_void_p
+    from ctypes import POINTER, byref, c_bool, c_double, c_size_t, c_void_p
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_spot_repair_v1',None)
+    solve = getattr(native_paint_library(),'arachne_spot_repair_v2',None)
     if solve is None:
         return None
+    Image = _repair_image_type()
     coordinates = np.ctypeslib.ndpointer(dtype=np.float64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
     weights = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     colors = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [c_void_p,c_ssize_t,c_size_t,c_size_t,c_void_p,c_void_p,c_size_t,c_size_t,c_double,
+    solve.argtypes = [POINTER(Image),c_void_p,c_size_t,c_size_t,c_double,
                       coordinates,coordinates,c_size_t,weights,colors]
-    solve.restype = None
+    solve.restype = c_bool
 
-    def bind(pixels,decode,occupied,radius):
-        source = _packed_repair_source(pixels,decode)
+    def bind(pixels,space,occupied,radius):
+        source = _packed_repair_source(pixels)
         if source is None or occupied.ndim!=2 or occupied.dtype!=np.bool_ or not occupied.flags.carray:
             return None
-        pixels,table = source
-        height,width = pixels.shape[:2]
         mask_h,mask_w = occupied.shape
 
         def sample(u,v):
@@ -113,8 +113,8 @@ def spot_repair_kernel():
             v = np.require(v,requirements=('C','A'))
             alpha = np.empty(len(u),dtype=np.float32)
             premult = np.empty((len(u),3),dtype=np.float32)
-            solve(pixels.ctypes.data,pixels.strides[0],width,height,table.ctypes.data,occupied.ctypes.data,
-                  mask_w,mask_h,radius,u,v,len(u),alpha,premult)
+            assert solve(byref(Image.packed(source,space)),occupied.ctypes.data,
+                         mask_w,mask_h,radius,u,v,len(u),alpha,premult)
             return alpha,premult
 
         return sample
@@ -201,15 +201,16 @@ def sample_clone_source(surface, source, u, v):
 
 
 def sample_repair_source(source,u,v):
-    pixels,decode = source
+    pixels,space = source
     height,width = pixels.shape[:2]
-    if (native := clone_sampling_kernel()) is not None and (sample := native(pixels,height,width,u,v,decode)) is not None:
+    if (native := clone_sampling_kernel()) is not None and (sample := native(pixels,height,width,u,v,space)) is not None:
         return sample
+    table = decode(np.arange(256,dtype=np.float32)/255,space)
 
     def premultiply(row,col):
         hits = pixels[row,col]
         alpha = hits[:,3].astype(np.float32)/255
-        return np.column_stack((decode[hits[:,:3]]*alpha[:,None],alpha))
+        return np.column_stack((table[hits[:,:3]]*alpha[:,None],alpha))
 
     return sample_bilinear(height,width,premultiply,u,1-v)
 
@@ -248,10 +249,11 @@ def healing_inputs(surface, stroke, source, backdrop):
     height,width = surface.uv_shape
     occupied = np.zeros((height,width),dtype=bool)
     occupied.flat[ids] = True
-    pixels,decode = source
+    pixels,space = source
     source_h,source_w = pixels.shape[:2]
     native = spot_repair_kernel()
-    sample = native(pixels,decode,occupied,radius) if native is not None else None
+    sample = native(pixels,space,occupied,radius) if native is not None else None
+    table = decode(np.arange(256,dtype=np.float32)/255,space)
 
     def nearby(u,v,dx,dy):
         color = np.zeros((len(u),3),dtype=np.float32)
@@ -265,7 +267,7 @@ def healing_inputs(surface, stroke, source, backdrop):
                           np.floor(x[indices]*source_w).astype(int).clip(0,source_w-1)]
             visible = hits[:,3]>=26
             indices = indices[visible]
-            color[indices] = decode[hits[visible,:3]]
+            color[indices] = table[hits[visible,:3]]
             reach[indices] = step
             if np.all(reach>0):
                 break
