@@ -122,6 +122,54 @@ export function modelConstraintGeometry(projection,view,center,direction){
     return [Array.from(data.subarray(0,3)),Array.from(data.subarray(3,6))];
 }
 
+export function localModelMatrixGeometry(inverse,delta,world){
+  const data=coordinates(64),pointer=coordinatePointer;
+  data.set(inverse,16);data.set(delta,32);data.set(world,48);
+  kernel.local_model_matrix(pointer,pointer+128,pointer+256,pointer+384);
+  return data.subarray(0,16);
+}
+
+export function calculateModelNormals(position,index,bits,normalized){
+  const size=position.count*3,indexCount=index?.count??0;
+  if(!size)return new Float64Array();
+  const data=coordinates(size*2+Math.ceil(indexCount/2)),pointer=coordinatePointer;
+  if(!position.isInterleavedBufferAttribute&&!position.normalized&&!position.isFloat16BufferAttribute&&position.itemSize===3)
+    data.set(position.array);
+  else for(let i=0;i<position.count;i++){
+    data[3*i]=position.getX(i);data[3*i+1]=position.getY(i);data[3*i+2]=position.getZ(i);
+  }
+  const indexAt=pointer+size*16;
+  if(index){
+    const indices=new Uint32Array(data.buffer,indexAt,indexCount);
+    if(!index.normalized&&!index.isInterleavedBufferAttribute&&index.itemSize===1)indices.set(index.array);
+    else for(let i=0;i<indexCount;i++)indices[i]=index.getX(i);
+  }
+  if(kernel.calculate_model_normals(pointer,pointer+size*8,position.count,indexAt,indexCount,Boolean(index),bits,normalized))
+    return data.subarray(size,2*size);
+}
+
+export function modelDepthGeometry({min,max},eye,forward,orthographic,parts,cornerCosine){
+  const first=14,data=coordinates(first+parts.length),pointer=coordinatePointer;
+  data.set([min.x,min.y,min.z,max.x,max.y,max.z,eye.x,eye.y,eye.z,forward.x,forward.y,forward.z],2);
+  data.set(parts,first);
+  if(!kernel.model_depth_range(pointer+16,pointer,pointer+first*8,parts.length/6,orthographic,cornerCosine))return null;
+  return {near:data[0],far:data[1]};
+}
+
+export function queryNearestModelElement(position,indices,edge,world,camera,{x,y},width,height){
+  const first=48,data=coordinates(first+3*indices.length),pointer=coordinatePointer;
+  data.set(world.elements);
+  data.set(camera.matrixWorldInverse.elements,16);
+  data.set(camera.projectionMatrix.elements,32);
+  let offset=first;
+  for(const i of indices){data[offset++]=position.getX(i);data[offset++]=position.getY(i);data[offset++]=position.getZ(i);}
+  const stride=edge?2:1;
+  const index=kernel.nearest_model_element(pointer+first*8,indices.length/stride,pointer,pointer+128,pointer+256,
+    width,height,x,y,edge);
+  if(index<0)return [];
+  return Array.from(indices.slice(index*stride,(index+1)*stride));
+}
+
 export function createModelPointerGeometry(tool,view,pivot,{left,top,width,height},pointer){
   const camera=new Float64Array(73);
   camera.set(view.projectionMatrix.elements);

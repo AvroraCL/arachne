@@ -36,6 +36,8 @@ mod model_binding;
 #[allow(dead_code)]
 mod mesh_vectors;
 mod model_gesture;
+mod model_normals;
+mod model_selection;
 #[path = "../../model_matrix.rs"]
 mod model_matrix;
 mod move_source;

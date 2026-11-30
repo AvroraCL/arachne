@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {captureVertexPositions,transformVertexPositions,writeVertexPositions} from './model-edit-steps.mjs';
+import {captureVertexPositions,editedLocalMatrix,transformVertexPositions,updateModelVertexNormals,writeVertexPositions} from './model-edit-steps.mjs';
 
 // Keep an immutable browser baseline: modeling and material preview replay the
 // same world-space commands, including vertices split at UV/material seams.
@@ -45,16 +45,17 @@ export function applyModelState(root,state){
     const captures=step.targets.map(target=>{
       const node=target.id!==undefined?baseline.objects.get(target.id):baseline.meshes[target.mesh];
       if(!node)throw Error('工程建模命令与模型绑定不一致');
-      return {node,target,world:node.matrixWorld.clone(),inverse:node.matrixWorld.clone().invert(),
-        parent:node.parent?.matrixWorld.clone().invert()||new THREE.Matrix4()};
+      const basis=target.id!==undefined?node.parent?.matrixWorld:node.matrixWorld;
+      return {node,target,world:node.matrixWorld.clone(),inverse:basis?.clone().invert()??new THREE.Matrix4()};
     });
-    for(const {node,target,world,inverse,parent} of captures){
+    for(const {node,target,world,inverse} of captures){
+      const local=editedLocalMatrix(inverse,delta,world);
       if(target.id!==undefined){
-        node.matrix.copy(parent.multiply(delta).multiply(world));
+        node.matrix.copy(local);
         node.matrix.decompose(node.position,node.quaternion,node.scale);
       }else{
         edited.add(node);
-        const local=inverse.multiply(delta).multiply(world),attribute=node.geometry.attributes.position;
+        const attribute=node.geometry.attributes.position;
         transformVertexPositions(attribute,target.vertices,captureVertexPositions(attribute,target.vertices),local);
       }
     }
@@ -62,7 +63,7 @@ export function applyModelState(root,state){
   }
   for(const mesh of baseline.meshes){
     mesh.geometry.attributes.position.needsUpdate=true;
-    if(edited.has(mesh))mesh.geometry.computeVertexNormals();
+    if(edited.has(mesh))updateModelVertexNormals(mesh.geometry);
     if(mesh.geometry.attributes.normal)mesh.geometry.attributes.normal.needsUpdate=true;
     mesh.geometry.computeBoundingBox();mesh.geometry.computeBoundingSphere();
   }

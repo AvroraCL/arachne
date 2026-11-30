@@ -7,19 +7,13 @@ import {axisColors} from './viewport-colors.mjs';
 import {createObjectOrigins,objectOriginCenter} from './viewport-origins.mjs';
 import {loadModelTopology,primitiveTopology,mergePrimitiveAliases,linkedVertexGroups} from './paint-model-topology.mjs';
 import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-kernel.mjs';
-import {captureVertexPositions,transformVertexPositions,writeVertexPositions} from './model-edit-steps.mjs';
+import {captureVertexPositions,editedLocalMatrix,transformVertexPositions,updateModelVertexNormals,writeVertexPositions} from './model-edit-steps.mjs';
 import {smoothSelectedVertices} from './mesh-smoothing.mjs';
 import {visitTriangles} from './paint-model-marquee.mjs';
+import {queryNearestModelElement} from './uv-selection-geometry.mjs';
 
 const elementNames = {vertex:'点',edge:'边',face:'面'};
 const identity = new THREE.Matrix4();
-
-function segmentDistance(point, a, b) {
-  const direction = b.clone().sub(a);
-  const fraction = direction.lengthSq()
-    ? THREE.MathUtils.clamp(point.clone().sub(a).dot(direction)/direction.lengthSq(), 0, 1) : 0;
-  return a.clone().addScaledVector(direction,fraction).distanceTo(point);
-}
 
 export function createPaintModeling(report, project = {}) {
   let context, root, decorations, gizmo, pivot, origins, overlaysGroup, gizmoGroup, active = false;
@@ -355,23 +349,15 @@ export function createPaintModeling(report, project = {}) {
     object = owner;
     if (mode === 'edit') {
       const mesh = hit.object, {a,b,c} = hit.face;
-      const screen = i => {
-        point.fromBufferAttribute(mesh.geometry.attributes.position,i).applyMatrix4(mesh.matrixWorld).project(camera);
-        return new THREE.Vector2((point.x+1)*width/2,(1-point.y)*height/2);
-      };
       const geometry = meshTopology(mesh);
       const polygonId = geometry?.polygonIds?.[hit.faceIndex];
       const polygon = geometry?.faces?.get(polygonId);
       let indices = polygon?.triangles || [a,b,c];
       if (element !== 'face') {
         const edges = polygon?.edges;
-        const candidates = element === 'vertex'
-          ? Array.from(polygon?.vertices||[a,b,c],i=>[i])
-          : edges?.length?Array.from({length:edges.length/2},(_,i)=>[edges[2*i],edges[2*i+1]]):[[a,b],[b,c],[c,a]];
-        const ranked = candidates.map(list => ({list, distance:list.length === 1
-          ? cursor.distanceTo(screen(list[0])) : segmentDistance(cursor,screen(list[0]),screen(list[1]))}));
-        ranked.sort((first,second)=>first.distance-second.distance);
-        indices = ranked[0].distance <= 16 ? ranked[0].list : [];
+        const edge=element==='edge';
+        const candidates=edge?(edges?.length?edges:[a,b,b,c,c,a]):polygon?.vertices??[a,b,c];
+        indices=queryNearestModelElement(mesh.geometry.attributes.position,candidates,edge,mesh.matrixWorld,camera,cursor,width,height);
       }
       if (indices.length) {
         const key = element==='face' ? mesh.id+':face:'+(polygonId??hit.faceIndex)
@@ -665,7 +651,7 @@ export function createPaintModeling(report, project = {}) {
 
   function apply(captured, delta, finish = false, normals = true) {
     for (const entry of captured) {
-      const local = new THREE.Matrix4().multiplyMatrices(entry.inverse,delta).multiply(entry.world);
+      const local = editedLocalMatrix(entry.inverse,delta,entry.world);
       if (entry.node) {
         entry.node.matrix.copy(local);
         entry.node.matrixWorldNeedsUpdate = true;
@@ -677,7 +663,7 @@ export function createPaintModeling(report, project = {}) {
         if (!finish) geometry.boundingBox.copy(entry.bounds);
         transformVertexPositions(entry.position,entry.vertices,entry.start,local,finish?null:geometry.boundingBox);
         if (finish) {
-          if (normals) geometry.computeVertexNormals();
+          if (normals) updateModelVertexNormals(geometry);
           geometry.computeBoundingBox();
           geometry.computeBoundingSphere();
         } else geometry.boundingBox.getBoundingSphere(geometry.boundingSphere ||= new THREE.Sphere());
@@ -815,7 +801,7 @@ export function createPaintModeling(report, project = {}) {
     for (const target of targets) {
       const {geometry}=meshes[target.mesh];
       writeVertexPositions(geometry.attributes.position,target);
-      geometry.computeVertexNormals();
+      updateModelVertexNormals(geometry);
       geometry.computeBoundingBox();
       geometry.computeBoundingSphere();
     }

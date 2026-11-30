@@ -25,6 +25,19 @@ fn transpose(matrix: Matrix) -> Matrix {
     std::array::from_fn(|i| std::array::from_fn(|j| matrix[j][i]))
 }
 
+#[no_mangle]
+pub extern "C" fn local_model_matrix(
+    output: &mut Matrix,
+    inverse: &Matrix,
+    delta: &Matrix,
+    world: &Matrix,
+) {
+    *output = transpose(multiply(
+        multiply(transpose(*inverse), transpose(*delta)),
+        transpose(*world),
+    ));
+}
+
 fn about(pivot: Point, delta: Matrix) -> Matrix {
     multiply(
         multiply(translation(pivot), delta),
@@ -193,7 +206,7 @@ pub struct ModelView {
     far: f64,
 }
 
-fn project_columns([x, y, z]: Point, matrix: &Matrix) -> Point {
+pub(super) fn project_columns([x, y, z]: Point, matrix: &Matrix) -> Point {
     let component = |i| matrix[0][i] * x + matrix[1][i] * y + matrix[2][i] * z + matrix[3][i];
     let reciprocal = 1.0 / component(3);
     [

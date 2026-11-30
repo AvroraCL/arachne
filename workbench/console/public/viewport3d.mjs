@@ -10,7 +10,7 @@ import {layerIsVisible} from './paint-layer-tree.mjs';
 import {touchingPaintBounds,installPaintContactFilter} from './viewport-uv-contact.mjs';
 import {createViewportEnvironment} from './viewport-environment.mjs';
 import {sceneOptions} from './scene-options.mjs';
-import {depthRangeForBounds} from './viewport-depth.mjs';
+import {depthRangeForBounds,packViewportPartBounds} from './viewport-depth.mjs';
 import {createObjectOutline} from './viewport-selection.mjs';
 import {createAxisGizmo} from './viewport-gizmo.mjs';
 import {createViewportPathTracer} from './viewport-path-tracer.mjs';
@@ -31,6 +31,7 @@ export function createViewport({host,onStatus=()=>{},onMaterials=()=>{},onSelect
   let inspectionMap=null,inspectionChannel='';
   let radius=1,center=new THREE.Vector3(),topUp=new THREE.Vector3(0,0,-1),frameCount=0;
  const modelBounds=new THREE.Box3(),partBounds=[],depthForward=new THREE.Vector3();
+ let depthParts=new Float64Array();
  let objectOutline=null,showOverlays=true,outlineCount=0,displayMode=null,xray=false;
  const solidMaterial=new THREE.MeshStandardMaterial({color:0x9a9a9a,roughness:.74});
  const wireMaterial=new THREE.MeshBasicMaterial({color:0xababab,wireframe:true});
@@ -224,6 +225,7 @@ export function createViewport({host,onStatus=()=>{},onMaterials=()=>{},onSelect
       count++;
     });
     partBounds.length=count;
+    depthParts=packViewportPartBounds(partBounds,depthParts);
   }
   function updateModelBounds() {
     if (!model) return;
@@ -270,7 +272,7 @@ export function createViewport({host,onStatus=()=>{},onMaterials=()=>{},onSelect
     camera.getWorldDirection(depthForward);
     const p=camera.projectionMatrix.elements;
     const cornerCosine=camera.isPerspectiveCamera?1/Math.hypot(1,1/p[0],1/p[5]):0;
-    const range=depthRangeForBounds(modelBounds,camera.position,depthForward,camera.isOrthographicCamera,partBounds,cornerCosine);
+    const range=depthRangeForBounds(modelBounds,camera.position,depthForward,camera.isOrthographicCamera,depthParts,cornerCosine);
     if(range&&(camera.near!==range.near||camera.far!==range.far)){
       camera.near=range.near;camera.far=range.far;camera.updateProjectionMatrix();
     }
@@ -301,6 +303,7 @@ export function createViewport({host,onStatus=()=>{},onMaterials=()=>{},onSelect
     for (const image of textures) image.dispose();
     model = null;
     partBounds.length=0;
+    depthParts=new Float64Array();
     modelBounds.makeEmpty();
     materials.clear();materialUsers.clear();sourceChannels.clear();
     texture = null;for(const value of Object.values(scalarTextures))value.dispose();scalarTextures={};

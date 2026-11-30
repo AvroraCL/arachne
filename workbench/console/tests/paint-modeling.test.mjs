@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {BufferGeometry,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Vector3,Quaternion,Euler,Object3D} from 'three';
+import {BufferAttribute,BufferGeometry,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Vector3,Quaternion,Euler,Object3D} from 'three';
 import {numericModelDelta,modelOrientation} from '../public/paint-modeling.mjs';
 import {primitiveTopology,mergePrimitiveAliases} from '../public/paint-model-topology.mjs';
 import {bindMoveKernel,prepareMoveKernel} from '../public/image-move-kernel.mjs';
+import {queryNearestModelElement} from '../public/uv-selection-geometry.mjs';
+import {updateModelVertexNormals} from '../public/model-edit-steps.mjs';
 
 test.before(async()=>{
   const originalFetch=globalThis.fetch;
@@ -165,4 +167,31 @@ test('Rust model marquee preserves clipping, authored polygons and their boundar
   geometry.setAttribute('position',new InterleavedBufferAttribute(interleaved,3,1,true));
   geometry.setIndex(null);
   assert.deepEqual([...marquee(geometry,null,'vertex',new Matrix4().makeScale(1,1,2),middle)],[1,0,0]);
+});
+
+test('model element picking keeps authored edge order and the 16 pixel hit radius',()=>{
+  const position=new Float32BufferAttribute([-.5,-.5,0,.5,-.5,0,.5,.5,0],3);
+  const matrix=new Matrix4(),camera={matrixWorldInverse:matrix,projectionMatrix:matrix};
+  const pick=(indices,edge,x,y)=>queryNearestModelElement(position,Uint32Array.from(indices),edge,
+    matrix,camera,{x,y},1000,800);
+  assert.deepEqual(pick([0,1,2],false,266,600),[0]);
+  assert.deepEqual(pick([0,1,2],false,267,600),[]);
+  assert.deepEqual(pick([0,1,1,2],true,500,598),[0,1]);
+  assert.deepEqual(pick([1,2,0,1],true,750,600),[1,2]);
+});
+
+test('Rust edited normals preserve indexed weighting, flat triangles and quantized storage',()=>{
+  const geometry=new BufferGeometry();
+  geometry.setAttribute('position',new Float32BufferAttribute([0,0,0,.72,0,0,0,1.2,0,0,0,.55],3));
+  geometry.setIndex([0,1,2,0,3,1]);
+  const compare=actual=>{
+    const reference=actual.clone();
+    reference.computeVertexNormals();
+    updateModelVertexNormals(actual);
+    assert.deepEqual(actual.attributes.normal.array,reference.attributes.normal.array);
+  };
+  compare(geometry);
+  compare(geometry.toNonIndexed());
+  geometry.setAttribute('normal',new BufferAttribute(new Int16Array(12),3,true));
+  compare(geometry);
 });
