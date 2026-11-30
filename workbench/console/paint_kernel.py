@@ -514,34 +514,41 @@ def bucket_coverage_kernel():
 
 @lru_cache(maxsize=1)
 def raster_selection_kernel():
-    from ctypes import POINTER, byref, c_bool, c_char_p, c_size_t, c_ssize_t, c_void_p, string_at
+    from ctypes import (CFUNCTYPE, POINTER, Structure, addressof, byref, c_bool, c_char_p, c_float,
+                        c_size_t, c_ssize_t, c_void_p, string_at)
     import json
     import numpy as np
 
     library = native_paint_library()
-    render = getattr(library,'arachne_raster_selection_v1',None)
+    render = getattr(library,'arachne_color_selection_reply_v1',None)
     if render is None:
         return None
-    render.argtypes = [c_void_p,c_size_t,c_ssize_t,c_char_p,c_size_t,POINTER(c_size_t),POINTER(c_bool)]
-    render.restype = c_void_p
+    alpha = library.arachne_layer_alpha_selection_v1
+    mask = library.arachne_layer_mask_selection_v1
     release = library.arachne_free_document_png_v1
-    release.argtypes = [c_void_p,c_size_t]
-    release.restype = None
+    draw_layer = CFUNCTYPE(c_bool,c_bool,POINTER(c_float))
+    read_mask = CFUNCTYPE(c_bool,c_size_t,POINTER(c_void_p))
 
-    def sample(pixels,frame,options,assets):
-        source = options['source']
-        planar = source=='visibleAlpha'
-        size = len(pixels)
-        dtype = np.float32 if source=='visibleAlpha' else np.uint8
-        if pixels.dtype!=dtype or pixels.shape!=((size,size) if planar else (size,size,4)):
-            raise ValueError('选区输入像素格式无效')
-        if not pixels.flags.aligned or pixels.strides[1:]!=((pixels.itemsize,) if planar else (4,1)):
-            pixels = np.require(pixels,requirements=('C','A'))
+    class Ancestor(Structure):
+        _fields_ = [('opacity',c_float),('visible',c_bool),('masked',c_bool)]
+
+    result_fields = [POINTER(c_size_t),POINTER(c_bool)]
+    config_fields = [c_size_t,c_char_p,c_size_t]
+    render.argtypes = [c_void_p,c_size_t,c_ssize_t,c_char_p,c_size_t,*result_fields]
+    alpha.argtypes = [*config_fields,c_bool,POINTER(Ancestor),c_size_t,draw_layer,read_mask,*result_fields]
+    mask.argtypes = [*config_fields,c_bool,POINTER(_drawing_mask_type()),*result_fields]
+    render.restype = alpha.restype = mask.restype = c_void_p
+    release.argtypes,release.restype = [c_void_p,c_size_t],None
+
+    def request(frame,options,assets):
         previous = options.get('previous')
         path_id = previous.get('coverage') if previous and options['operation']!='replace' else None
-        config = json.dumps(dict(options,frame=frame,assets={path_id:assets[path_id]} if path_id else {})).encode()
-        length, success = c_size_t(), c_bool()
-        reply = render(pixels.ctypes.data,size,pixels.strides[0],config,len(config),byref(length),byref(success))
+        fields = {key:options[key] for key in ('source','operation','previous','point','tolerance','contiguous') if key in options}
+        return json.dumps(dict(fields,frame=frame,assets={path_id:assets[path_id]} if path_id else {})).encode()
+
+    def run(call,args):
+        length,success = c_size_t(),c_bool()
+        reply = call(*args,byref(length),byref(success))
         try:
             data = string_at(reply,length.value)
             if not success.value:
@@ -550,7 +557,55 @@ def raster_selection_kernel():
         finally:
             release(reply,length.value)
 
-    return sample
+    def sample(pixels,frame,options,assets):
+        size = len(pixels)
+        if pixels.dtype!=np.uint8 or pixels.shape!=(size,size,4):
+            raise ValueError('选区输入像素格式无效')
+        if pixels.strides[1:]!=(4,1):
+            pixels = np.ascontiguousarray(pixels)
+        config = request(frame,options,assets)
+        return run(render,(pixels.ctypes.data,size,pixels.strides[0],config,len(config)))
+
+    def sample_alpha(size,frame,options,assets,base,ancestors,draw,load_mask):
+        config = request(frame,options,assets)
+        groups = (Ancestor*len(ancestors))(*(Ancestor(layer['opacity'],layer['visible'],layer['maskEnabled'])
+                                            for layer in ancestors))
+        held_mask = failure = None
+
+        @draw_layer
+        def draw_plane(is_base,address):
+            nonlocal failure
+            try:
+                pixels = np.ctypeslib.as_array(address,shape=(size*size*4,)).reshape(-1,4)
+                draw(is_base,pixels)
+                return True
+            except BaseException as error:
+                failure = error
+                return False
+
+        @read_mask
+        def read_ancestor(index,address):
+            nonlocal failure,held_mask
+            try:
+                held_mask = load_mask(index)
+                address[0] = addressof(held_mask.descriptor) if held_mask is not None else None
+                return True
+            except BaseException as error:
+                failure = error
+                return False
+
+        try:
+            return run(alpha,(size,config,len(config),base,groups,len(groups),draw_plane,read_ancestor))
+        except ValueError:
+            if failure is not None:
+                raise failure
+            raise
+
+    def sample_mask(size,frame,options,assets,present,coverage):
+        config = request(frame,options,assets)
+        return run(mask,(size,config,len(config),present,_drawing_mask_arg(coverage)))
+
+    return sample,sample_alpha,sample_mask
 
 
 @lru_cache(maxsize=1)

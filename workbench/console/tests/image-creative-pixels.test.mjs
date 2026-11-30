@@ -2940,6 +2940,94 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
+test('native layer coverage preserves clipping, feathered ancestor masks, merge modes and cropped edges',()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`
+from io import BytesIO
+import json
+import numpy as np
+from PIL import Image
+from paint_kernel import drawing_mask_kernel,raster_selection_kernel
+
+_,alpha,mask=raster_selection_kernel()
+_,dense=drawing_mask_kernel()
+size=207
+rng=np.random.default_rng(1935)
+front=rng.random((size,size,4),dtype=np.float32)
+base=rng.random(front.shape,dtype=np.float32)
+front[:5,:,3]=0
+front[9,:,3]=np.float32(1/510)
+base[:,:18,3]=0
+masks=[rng.random((size,size),dtype=np.float32) for _ in range(2)]
+densities=[.83,.69]
+descriptors=[dense(m.ravel()).set_density(d) for m,d in zip(masks,densities)]
+weights=[1-np.float32(d)*(1-m[::-1]) for m,d in zip(masks,densities)]
+groups=[dict(visible=True,opacity=.73,maskEnabled=True),dict(visible=True,opacity=.61,maskEnabled=True)]
+frame=[380.25,572.5,2290.8,3021.7]
+x,y,w,h=frame
+l,t,r,b=[min(size,max(0,int(np.ceil(v*size/4096-.5)))) for v in (x,y,x+w,y+h)]
+rect=[.28,.33,.94,.77]
+lo,top,hi,bot=[int(np.ceil(v*size-.5)) for v in rect]
+old=np.zeros((size,size),np.uint8)
+old[top:bot,lo:hi]=255
+
+def pixels(data):
+    end=4+int.from_bytes(data[:4],'big')
+    meta=json.loads(data[4:end])
+    if meta is None:
+        assert end==len(data)
+        return np.zeros((size,size),np.uint8)
+    out=np.asarray(Image.open(BytesIO(data[end:])))
+    ys,xs=np.nonzero(out)
+    assert meta['rect']==[xs.min()/size,ys.min()/size,(xs.max()+1)/size,(ys.max()+1)/size]
+    assert meta['outline']['path']
+    return out
+
+def expected(values,op):
+    values=np.rint(np.clip(values,0,1)*255).astype(np.uint8)
+    if op=='add': values=np.maximum(old,values)
+    if op=='subtract': values=np.minimum(old,255-values)
+    if op=='intersect': values=np.minimum(old,values)
+    values[:t]=values[b:]=0
+    values[:,:l]=values[:,r:]=0
+    return values
+
+for operation in ('replace','add','subtract','intersect'):
+    opts=dict(source='visibleAlpha',operation=operation,previous=dict(rect=rect))
+    for clipped,ancestors in ((True,groups),(False,groups),(False,[]),(True,[dict(groups[0],visible=False)])):
+        renders=[]
+        loads=[]
+        def draw(second,dest):
+            renders.append(second)
+            dest[:]=(base if second else front).reshape(-1,4)
+        def load(i):
+            loads.append(i)
+            return descriptors[i]
+        values=front[::-1,:,3].copy()
+        if clipped:
+            values*=base[::-1,:,3]
+        hidden=not all(g['visible'] for g in ancestors)
+        if hidden:
+            values[:]=0
+        else:
+            for group,coverage in zip(ancestors,weights):
+                values*=group['opacity']
+                values*=coverage
+        data=alpha(size,frame,opts,{},clipped,ancestors,draw,load)
+        np.testing.assert_array_equal(pixels(data),expected(values,operation))
+        assert renders==([] if hidden else [False,True] if clipped else [False])
+        assert loads==([] if hidden else list(range(len(ancestors))))
+    opts['source']='mask'
+    np.testing.assert_array_equal(pixels(mask(size,frame,opts,{},True,descriptors[0])),expected(weights[0],operation))
+    np.testing.assert_array_equal(pixels(mask(size,frame,opts,{},True,None)),expected(np.ones((size,size)),operation))
+    np.testing.assert_array_equal(pixels(mask(size,frame,opts,{},False,None)),expected(np.zeros((size,size)),operation))
+
+def failed(*args):
+    raise LookupError('selection callback failure')
+with np.testing.assert_raises_regex(LookupError,'selection callback failure'):
+    alpha(size,frame,dict(source='alpha',operation='replace'),{},False,[],failed,None)
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+});
+
 test('native color selection preserves clipped wand connectivity and soft alpha bytes',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from io import BytesIO

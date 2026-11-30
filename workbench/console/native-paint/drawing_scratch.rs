@@ -16,7 +16,7 @@ const FILE_THRESHOLD: usize = 128 * 1024 * 1024;
 
 enum Storage {
     Memory(Vec<Pixel>),
-    File(MmapMut),
+    Mapped(MmapMut),
 }
 
 pub struct DrawingScratch {
@@ -36,7 +36,7 @@ impl DrawingScratch {
             file.write_all(&[0])?;
             // Only our handle can access the newly zero-initialized file. The
             // map starts at page offset zero, so it is also aligned for Pixel.
-            Storage::File(unsafe { MmapMut::map_mut(&file)? })
+            Storage::Mapped(unsafe { MmapMut::map_mut(&file)? })
         } else {
             let mut pixels = Vec::new();
             pixels.try_reserve_exact(length).map_err(io::Error::other)?;
@@ -46,10 +46,21 @@ impl DrawingScratch {
         Ok(Self { storage, length })
     }
 
+    /// A zeroed plane which can be released before rendering another source.
+    /// Anonymous pages avoid creating and touching a backing file for this
+    /// short-lived allocation.
+    pub(crate) fn anonymous(length: usize) -> io::Result<Self> {
+        let bytes = length.checked_mul(size_of::<Pixel>())
+            .filter(|&bytes| bytes <= isize::MAX as usize)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "drawing scratch is too large"))?;
+        let storage = Storage::Mapped(MmapMut::map_anon(bytes)?);
+        Ok(Self { storage, length })
+    }
+
     pub(crate) fn pixels(&mut self) -> &mut [Pixel] {
         match &mut self.storage {
             Storage::Memory(pixels) => pixels,
-            Storage::File(map) => {
+            Storage::Mapped(map) => {
                 // Every bit pattern is a valid f32. The map covers length
                 // pixels and remains exclusively borrowed for this slice.
                 unsafe { from_raw_parts_mut(map.as_mut_ptr().cast::<Pixel>(), self.length) }
@@ -122,7 +133,7 @@ mod tests {
         assert_eq!(small.pixels(), &[[0.0; 4]; 16]);
         let count = FILE_THRESHOLD / size_of::<Pixel>();
         let mut mapped = DrawingScratch::new(count, true).unwrap();
-        assert!(matches!(mapped.storage, Storage::File(_)));
+        assert!(matches!(mapped.storage, Storage::Mapped(_)));
         assert_eq!(mapped.pixels().len(), count);
         assert_eq!(mapped.pixels()[0], [0.0; 4]);
         assert_eq!(mapped.pixels()[count - 1], [0.0; 4]);

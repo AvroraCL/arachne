@@ -36,13 +36,13 @@ async function api(route,body,expected=200){
   assert.equal(response.status,expected,JSON.stringify(result));
   return result;
 }
-function rgba(file,points){
+function rgba(file,points,mode='RGBA'){
   return JSON.parse(execFileSync(pythonExecutable(),['-c',[
     'from PIL import Image','import json,sys',
     'with Image.open(sys.argv[1]) as image:',
-    ' assert image.mode=="RGBA"',
+    ' assert image.mode==sys.argv[3]',
     ' print(json.dumps([image.size,[image.getpixel(tuple(p)) for p in json.loads(sys.argv[2])]]))'
-  ].join('\n'),file,JSON.stringify(points)],{encoding:'utf8'}));
+  ].join('\n'),file,JSON.stringify(points),mode],{encoding:'utf8'}));
 }
 
 try{
@@ -1261,6 +1261,22 @@ try{
   assert.deepEqual(rgba(await imagePng('drawing-groups.png',masked.revision,groupDoc),[xy(.25,.5),xy(.75,.5)]),[
     [4096,4096],[[34,94,187,128],[0,0,0,0]]
   ]);
+  async function selectionCoverage(button,label,source){
+    await button.click({button:'right'});
+    const response=page.waitForResponse(r=>r.url().endsWith('/image-select')&&r.request().postDataJSON().source===source);
+    await page.getByRole('menuitem',{name:label,exact:true}).click();
+    const result=await response;
+    const body=await result.json();
+    assert.equal(result.status(),200,JSON.stringify(body));
+    assert.ok(body.selection.coverage&&body.selection.outline.path);
+    const file=path.join(data,'projects',project.id,'assets','paint-'+body.selection.coverage+'.png');
+    return rgba(file,[xy(.02,.5),xy(.25,.5),xy(.75,.5)],'L')[1];
+  }
+  assert.deepEqual(await selectionCoverage(leftButton,'从透明度载入选区','alpha'),[255,255,0]);
+  assert.deepEqual(await selectionCoverage(leftButton,'从可见范围载入选区','visibleAlpha'),[0,128,0]);
+  assert.deepEqual(await selectionCoverage(row(parent.id).getByRole('button',{name:'图层组',exact:true}),
+    '从蒙版载入选区','mask'),[0,255,0]);
+  console.log('PASS layer selection respects content alpha, group opacity and mask coverage');
   await editor.locator('.document-image-stage[data-preview-size="4096"]').waitFor({timeout:45000});
   await page.screenshot({path:path.join(data,'drawing-groups-workbench.png')});
   await page.reload();await canvas.waitFor();

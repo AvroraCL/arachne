@@ -545,9 +545,6 @@ unsafe fn raster_reply(
     input: *const u8,
     stride: isize,
 ) -> Result<Vec<u8>> {
-    if request.frame[2] <= 0.0 || request.frame[3] <= 0.0 {
-        return Err(INVALID.into());
-    }
     let source = request.source;
     let frame = raster_frame(size, request.frame);
     let mut pixels = vec![0; size * size];
@@ -577,32 +574,14 @@ unsafe fn raster_reply(
                 &mut pixels,
             );
         }
-        _ => {
-            for (y, dst) in pixels.chunks_exact_mut(size).enumerate() {
-                let row = unsafe { input.offset(y as isize * stride) };
-                match source {
-                    RasterSource::VisibleAlpha => {
-                        let alpha = unsafe { std::slice::from_raw_parts(row.cast::<f32>(), size) };
-                        for (pixel, &value) in dst.iter_mut().zip(alpha) {
-                            *pixel = crate::color_pixels::unit_byte(value);
-                        }
-                    }
-                    _ => {
-                        let channel = if matches!(source, RasterSource::Mask) {
-                            0
-                        } else {
-                            3
-                        };
-                        let rgba =
-                            unsafe { std::slice::from_raw_parts(row.cast::<[u8; 4]>(), size) };
-                        for (pixel, values) in dst.iter_mut().zip(rgba) {
-                            *pixel = values[channel];
-                        }
-                    }
-                }
-            }
-        }
+        _ => return Err(INVALID.into()),
     }
+    finish_raster_reply(request, size, pixels)
+}
+
+fn finish_raster_reply(request: RasterRequest, size: usize, mut pixels: Vec<u8>) -> Result<Vec<u8>> {
+    let source = request.source;
+    let frame = raster_frame(size, request.frame);
     let mode = match request.operation {
         Operation::Replace => None,
         Operation::Add => Some(0),
@@ -627,15 +606,15 @@ unsafe fn raster_reply(
     Ok(reply)
 }
 
-/// Pick and merge document coverage on the source's existing rows.
+/// Pick and merge a color-based selection from composed RGBA8 rows.
 ///
 /// # Safety
-/// The caller supplies size readable rows with the declared signed byte stride.
-/// Each row holds RGBA8 or aligned f32 alpha, as named by source.
-/// Config is a readable slice and both independent output parameters are writable.
-/// The result is released with arachne_free_document_png_v1.
+/// The caller supplies size readable rows with the declared signed byte
+/// stride, each holding size RGBA8 pixels. Config is a readable byte slice.
+/// Both output parameters are writable. Free the result with
+/// arachne_free_document_png_v1.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_raster_selection_v1(
+pub unsafe extern "C" fn arachne_color_selection_reply_v1(
     input: *const u8,
     size: usize,
     stride: isize,
@@ -645,14 +624,222 @@ pub unsafe extern "C" fn arachne_raster_selection_v1(
     success: &mut bool,
 ) -> *mut u8 {
     let render = || -> Result<Vec<u8>> {
-        if !(1..=DOCUMENT_SIZE).contains(&size) {
-            return Err(INVALID.into());
-        }
-        let config =
-            serde_json::from_slice(unsafe { std::slice::from_raw_parts(config, config_len) })?;
-        unsafe { raster_reply(config, size, input, stride) }
+        let request = raster_config(size, unsafe { std::slice::from_raw_parts(config, config_len) })?;
+        unsafe { raster_reply(request, size, input, stride) }
     };
     finish_reply(render(), length, success)
+}
+
+fn raster_config(size: usize, config: &[u8]) -> Result<RasterRequest> {
+    if !(1..=DOCUMENT_SIZE).contains(&size) {
+        return Err(INVALID.into());
+    }
+    let request: RasterRequest = serde_json::from_slice(config)?;
+    if !(request.frame[2] > 0.0 && request.frame[3] > 0.0) {
+        return Err(INVALID.into());
+    }
+    Ok(request)
+}
+
+#[repr(C)]
+pub struct AlphaAncestor {
+    opacity: f32,
+    visible: bool,
+    masked: bool,
+}
+
+type RenderSelection = extern "C" fn(bool, *mut crate::drawing_scratch::Pixel) -> bool;
+type ReadSelectionMask = extern "C" fn(usize, &mut *const crate::feather_mask::DrawingMask) -> bool;
+
+struct SelectionRows {
+    size: usize,
+    bounds: [usize; 4],
+}
+
+impl SelectionRows {
+    fn new(size: usize, frame: [f64; 4]) -> Self {
+        Self { size, bounds: raster_frame(size, frame) }
+    }
+
+    fn width(&self) -> usize {
+        self.bounds[2] - self.bounds[0]
+    }
+
+    fn height(&self) -> usize {
+        self.bounds[3] - self.bounds[1]
+    }
+
+    fn rows(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let [left, top, _, bottom] = self.bounds;
+        (top..bottom).map(move |y| ((self.size - 1 - y) * self.size + left, y * self.size + left))
+    }
+
+    fn occupied(&self, source: &[[f32; 4]]) -> Option<Self> {
+        let width = self.width();
+        let [x, y, _, _] = self.bounds;
+        let rows = self.rows().map(|(start, _)| &source[start..start + width].as_flattened()[3..]);
+        let [top, bottom, left, right] =
+            filters::alpha_bounds_from_rows(rows, width, self.height(), 4);
+        (bottom != 0).then_some(Self { size: self.size, bounds: [x + left, y + top, x + right, y + bottom] })
+    }
+
+    fn read_mask(&self, mask: &crate::feather_mask::DrawingMask, mut row: impl FnMut(usize, &[f32])) {
+        const BAND: usize = 32;
+        let [left, top, _, bottom] = self.bounds;
+        let width = self.width();
+        let mut samples = vec![0.0; width * self.height().min(BAND)];
+        for y in (top..bottom).step_by(BAND) {
+            let rows = (bottom - y).min(BAND);
+            let band = &mut samples[..rows * width];
+            // Sample in bottom-up order, then yield rows in document order.
+            let bottom_id = (self.size - y - rows) * self.size + left;
+            unsafe {
+                if width == self.size {
+                    mask.read(|i| (bottom_id + i) as isize, band);
+                } else {
+                    mask.read(|i| (bottom_id + i / width * self.size + i % width) as isize, band);
+                }
+            }
+            for (offset, values) in band.chunks_exact(width).rev().enumerate() {
+                row((y - top + offset) * width, values);
+            }
+        }
+    }
+}
+
+fn render_alpha_plane(
+    size: usize, base: bool, render: RenderSelection,
+) -> Result<crate::drawing_scratch::DrawingScratch> {
+    let mut canvas = crate::drawing_scratch::DrawingScratch::anonymous(size * size)?;
+    if !render(base, canvas.pixels().as_mut_ptr()) {
+        return Err("无法合成图层选区".into());
+    }
+    Ok(canvas)
+}
+
+/// Extract editable layer coverage while retaining unquantized clipping and
+/// ancestor opacity until the final byte conversion.
+///
+/// # Safety
+/// Config and ancestors have the given readable lengths. Each synchronous
+/// render callback writes only the supplied size squared pixels and does not
+/// retain their pointer. An ancestor mask is valid for this grid until the
+/// next mask callback or return. Output slots are writable and disjoint.
+/// Free the result with arachne_free_document_png_v1.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_layer_alpha_selection_v1(
+    size: usize, config: *const u8, config_len: usize, has_base: bool,
+    ancestors: *const AlphaAncestor, ancestor_count: usize, render: RenderSelection,
+    read_mask: ReadSelectionMask, length: &mut usize, success: &mut bool,
+) -> *mut u8 {
+    let result = || -> Result<Vec<u8>> {
+        let request = raster_config(size, unsafe { std::slice::from_raw_parts(config, config_len) })?;
+        if !matches!(request.source, RasterSource::Alpha | RasterSource::VisibleAlpha) {
+            return Err(INVALID.into());
+        }
+        let ancestors = unsafe { std::slice::from_raw_parts(ancestors, ancestor_count) };
+        let frame = SelectionRows::new(size, request.frame);
+        let (width, height) = (frame.width(), frame.height());
+        let mut pixels = vec![0; size * size];
+        if width == 0 || height == 0 || ancestors.iter().any(|group| !group.visible || group.opacity == 0.0) {
+            return finish_raster_reply(request, size, pixels);
+        }
+        let mut canvas = render_alpha_plane(size, false, render)?;
+        let source = canvas.pixels();
+        if !has_base && ancestors.is_empty() {
+            for (source_start, target_start) in frame.rows() {
+                let row = &source[source_start..source_start + width];
+                for (out, pixel) in pixels[target_start..target_start + width].iter_mut().zip(row) {
+                    if pixel[3] > 0.0 {
+                        *out = crate::color_pixels::unit_byte(pixel[3]);
+                    }
+                }
+            }
+            drop(canvas);
+        } else {
+            let Some(frame) = frame.occupied(source) else {
+                drop(canvas);
+                return finish_raster_reply(request, size, pixels);
+            };
+            let (width, height) = (frame.width(), frame.height());
+            let mut alpha = Vec::with_capacity(width * height);
+            for (start, _) in frame.rows() {
+                alpha.extend(source[start..start + width].iter().map(|pixel| pixel[3]));
+            }
+            drop(canvas);
+            if has_base {
+                let mut bounds = render_alpha_plane(size, true, render)?;
+                for ((start, _), row) in frame.rows().zip(alpha.chunks_exact_mut(width)) {
+                    for (coverage, source) in row.iter_mut().zip(&bounds.pixels()[start..start + width]) {
+                        *coverage *= source[3];
+                    }
+                }
+            }
+            for (index, group) in ancestors.iter().enumerate() {
+                let mut mask = std::ptr::null();
+                if group.masked && !read_mask(index, &mut mask) {
+                    return Err("无法读取图层组选区蒙版".into());
+                }
+                if let Some(mask) = unsafe { mask.as_ref() } {
+                    frame.read_mask(mask, |row, samples| {
+                        for (target, &coverage) in alpha[row..row + width].iter_mut().zip(samples) {
+                            *target = (*target * group.opacity) * coverage;
+                        }
+                    });
+                } else {
+                    for value in &mut alpha {
+                        *value *= group.opacity;
+                    }
+                }
+            }
+            for ((_, start), row) in frame.rows().zip(alpha.chunks_exact(width)) {
+                for (out, &value) in pixels[start..start + width].iter_mut().zip(row) {
+                    *out = crate::color_pixels::unit_byte(value);
+                }
+            }
+        }
+        finish_raster_reply(request, size, pixels)
+    };
+    finish_reply(result(), length, success)
+}
+
+/// Quantize a layer mask directly, without materializing RGBA pixels.
+///
+/// # Safety
+/// The optional mask is live for the provided raster. Config has the given
+/// length, output parameters are independent, and the result is released
+/// with arachne_free_document_png_v1.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_layer_mask_selection_v1(
+    size: usize, config: *const u8, config_len: usize, present: bool,
+    mask: Option<&crate::feather_mask::DrawingMask>, length: &mut usize, success: &mut bool,
+) -> *mut u8 {
+    let result = || -> Result<Vec<u8>> {
+        let request = raster_config(size, unsafe { std::slice::from_raw_parts(config, config_len) })?;
+        if !matches!(request.source, RasterSource::Mask) {
+            return Err(INVALID.into());
+        }
+        let frame = SelectionRows::new(size, request.frame);
+        let mut pixels = vec![0; size * size];
+        let [left, top, right, bottom] = frame.bounds;
+        if present && left < right && top < bottom {
+            if let Some(mask) = mask {
+                let width = frame.width();
+                frame.read_mask(mask, |offset, values| {
+                    let start = (top + offset / width) * size + left;
+                    for (dst, &coverage) in pixels[start..start + width].iter_mut().zip(values) {
+                        *dst = crate::color_pixels::unit_byte(coverage);
+                    }
+                });
+            } else {
+                for (_, start) in frame.rows() {
+                    pixels[start..start + frame.width()].fill(255);
+                }
+            }
+        }
+        finish_raster_reply(request, size, pixels)
+    };
+    finish_reply(result(), length, success)
 }
 
 fn finish_reply(result: Result<Vec<u8>>, length: &mut usize, success: &mut bool) -> *mut u8 {

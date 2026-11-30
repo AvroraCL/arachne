@@ -802,32 +802,30 @@ def brush_tile(document, assets, tile):
     return preview_wire_kernel()[0](size,x-left,y-top,side,flags,feather,mask,flatten)
 
 
-def composite_document(document,assets,size=4096,inspect_mask=None,alpha_only=False,window=None):
-    surface=ImageSurface(size,assets,window)
-    layers=document['layers']
+def composite_document(document,assets,size=4096,inspect_mask=None,window=None):
+    surface = ImageSurface(size,assets,window)
     if inspect_mask:
-        layer=next((item for item in layers if item['id']==inspect_mask),None)
-        if alpha_only:
-            return np.full((size,size),float(layer is not None),np.float32)
+        layer = next((item for item in document['layers'] if item['id']==inspect_mask),None)
         # Mask coverage is data. Quantize it once, independent of the document's color profile.
-        pixels=np.full((size*size,4),255 if layer is not None else 0,np.uint8)
-        mask=image_mask(layer,surface) if layer is not None else None
+        pixels = np.full((size*size,4),255 if layer is not None else 0,np.uint8)
+        mask = image_mask(layer,surface) if layer is not None else None
         if mask is not None:
             mask.bytes(pixels)
         return pixels.reshape(size,size,4)[::-1]
     result = document_plane(document,assets,surface)
-    if alpha_only:
-        return result[:,3].reshape(size,size)[::-1].copy()
     return encode_document_pixels(result,document['colorSpace']).reshape(size,size,4)[::-1]
+
+
+def draw_document(result,layers,surface,assets,space):
+    def color(text):
+        c = np.array(list(bytes.fromhex(text[1:])),dtype=np.float32)/255
+        return decode(c,space)
+    composite_stack(result,layers,surface,assets,space,color)
 
 
 def document_plane(document,assets,surface):
     result = np.zeros((len(surface.allowed),4),dtype=np.float32)
-    space = document['colorSpace']
-    def color(text):
-        c = np.array(list(bytes.fromhex(text[1:])),dtype=np.float32)/255
-        return decode(c,space)
-    composite_stack(result,document['layers'],surface,assets,space,color)
+    draw_document(result,document['layers'],surface,assets,document['colorSpace'])
     return result
 
 
@@ -965,31 +963,26 @@ def image_selection_sample(document,assets,options,size):
         if refine is None:
             raise RuntimeError('颜色引导修边需要新版 Rust 内核，请重新构建工作台')
         return refine(size,frame,options['previous'],options['edge'],assets,edge_pixels(document,assets,size))
-    sample = raster_selection_kernel()
-    if sample is None:
+    native = raster_selection_kernel()
+    if native is None:
         raise RuntimeError('缺少图像选区原生内核，请重新构建工作台')
-    if source=='visibleAlpha':
-        spec=options['alphaInput']
-        ancestors=spec['ancestors']
-        if any(not group['visible'] or not group['opacity'] for group in ancestors):
-            pixels=np.zeros((size,size),dtype=np.float32)
-        else:
-            pixels=composite_document(document,assets,size,alpha_only=True)
-            if 'base' in spec:
-                pixels*=composite_document({**document,'layers':spec['base']},assets,size,alpha_only=True)
-            surface = ImageSurface(size,assets) if ancestors else None
-            for group in ancestors:
-                pixels*=group['opacity']
-                mask=image_mask(group,surface) if group['maskEnabled'] else None
-                if mask is not None:
-                    flat=pixels[::-1]
-                    for row in range(0,size,32):
-                        stop=min(row+32,size)
-                        ids=np.arange(row*size,stop*size)
-                        flat[row:stop]*=mask(ids).reshape(stop-row,size)
-    else:
-        pixels = composite_document(document,assets,size,options.get('maskId'))
-    return sample(pixels,frame,options,assets)
+    sample,sample_alpha,sample_mask = native
+    if source in ('alpha','visibleAlpha'):
+        spec = options.get('alphaInput',{})
+        base,ancestors = spec.get('base'),spec.get('ancestors',[])
+        surface = ImageSurface(size,assets)
+
+        def render(is_base,result):
+            layers = base if is_base else document['layers']
+            draw_document(result,layers,surface,assets,document['colorSpace'])
+
+        return sample_alpha(size,frame,options,assets,base is not None,ancestors,render,
+                            lambda index: image_mask(ancestors[index],surface))
+    if source=='mask':
+        layer = next((item for item in document['layers'] if item['id']==options['maskId']),None)
+        mask = image_mask(layer,ImageSurface(size,assets)) if layer is not None else None
+        return sample_mask(size,frame,options,assets,layer is not None,mask)
+    return sample(composite_document(document,assets,size),frame,options,assets)
 
 
 def image_edge_view(document,assets,size,options):
