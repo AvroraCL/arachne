@@ -97,3 +97,15 @@ export function saveProjectTransaction(folder,project,history){
     }finally{core.transaction_free(offset,length);}
   });
 }
+
+export function publishNewProject(projects,stage,project){
+  const name=Buffer.from(stage),document=Buffer.from(JSON.stringify(project,null,2)+'\n');
+  transact(projects,core=>{
+    const length=name.length+document.length,offset=core.transaction_alloc(length);
+    try{
+      view(offset,name.length).set(name);
+      view(offset+name.length,document.length).set(document);
+      return core.transaction_publish_new(offset,name.length,offset+name.length,document.length);
+    }finally{core.transaction_free(offset,length);}
+  });
+}

@@ -24,7 +24,7 @@ import {pinSurfaceInputs,validateSurfaceBindings} from './paint-surface-bindings
 import {modelFingerprint,validateModelState,prepareModelGeometry,preparePaintGeometry,surfaceWorkerFingerprint} from './project-model.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import {sha256File,verifyFileBatch} from './file-fingerprint.mjs';
+import {copyProjectAssets,sha256File,verifyFileBatch} from './file-fingerprint.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {isDeepStrictEqual,promisify} from 'node:util';
@@ -227,16 +227,18 @@ export async function savePaintCopy(doc,request){
   if(doc.revision!==revision)throw revisionError(doc);
   const title=typeof name==='string'?name.trim():'';
   if(!title||title.length>100||/[\u0000-\u001f\u007f]/.test(title))throw Error('请输入有效的工程名称');
-  return forkProject(doc.id,doc,title,async destination=>{
-    for(const [id,entry] of Object.entries(textFontRegistry(doc)))
-      await fsp.copyFile(await paintFontFile(doc,id),path.join(destination,entry.file),fs.constants.COPYFILE_EXCL);
+  return forkProject(doc.id,doc,title,destination=>{
+    const assets=[];
+    for(const [id,entry] of Object.entries(textFontRegistry(doc))){
+      checkedFontEntry(id,entry);
+      const message='缺少字体或文件已变化：'+entry.family+' · '+entry.style+'。请重新添加原字体文件';
+      assets.push({file:entry.file,sha256:id,missing:message,changed:message,status:422});
+    }
     for(const [id,entry] of Object.entries(doc.paint.assets)){
       if(!sha256(id)||entry.file!=='paint-'+id+'.png')throw Error('涂装素材登记无效');
-      const copied=path.join(destination,entry.file);
-      try{await fsp.copyFile(assetPath(doc,id),copied,fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE);}
-      catch(error){if(error.code==='ENOENT')throw Error('缺少涂装素材：'+entry.name);throw error;}
-      if(await sha256File(copied)!==id)throw Error('复制时素材指纹变化：'+entry.name);
+      assets.push({file:entry.file,sha256:id,missing:'缺少涂装素材：'+entry.name,changed:'复制时素材指纹变化：'+entry.name});
     }
+    return copyProjectAssets(path.join(projectDir(doc.id),'assets'),destination,assets);
   });
 }
 function checkedRenderCamera(value){

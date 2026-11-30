@@ -10,6 +10,8 @@ const PENDING: &str = ".save-pending.json";
 const HISTORY: &str = "history.json";
 const PROJECT: &str = "project.json";
 const STAGE_LEN: usize = 12;
+const NEW_STAGE_PREFIX: &str = ".new-project-";
+const INITIAL_HISTORY: &[u8] = b"{\n  \"undo\": [],\n  \"redo\": []\n}\n";
 
 #[link(wasm_import_module = "files")]
 extern "C" {
@@ -184,6 +186,36 @@ fn save(history: &[u8], project: &[u8]) -> Result<bool, Failure> {
     Ok(true)
 }
 
+fn publish_new(stage: &[u8], project: &[u8]) -> Result<bool, Failure> {
+    #[derive(Deserialize)]
+    struct Project<'a> {
+        id: &'a str,
+        revision: u64,
+    }
+
+    let stage = std::str::from_utf8(stage).map_err(|_| Failure::Invalid)?;
+    let suffix = stage.strip_prefix(NEW_STAGE_PREFIX).ok_or(Failure::Invalid)?;
+    if suffix.len() != 6 || !suffix.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return Err(Failure::Invalid);
+    }
+    let header: Project = serde_json::from_slice(project).map_err(|_| Failure::Invalid)?;
+    let id = header.id;
+    if header.revision != 0
+        || id.is_empty()
+        || id.len() > 100
+        || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err(Failure::Invalid);
+    }
+    if unsafe { exists(id.as_ptr(), id.len()) } != 0 {
+        return Err(Failure::Host);
+    }
+    sync_write(&format!("{stage}/{HISTORY}"), INITIAL_HISTORY)?;
+    sync_write(&format!("{stage}/{PROJECT}"), project)?;
+    replace(stage, id)?;
+    Ok(true)
+}
+
 fn status(result: Result<bool, Failure>) -> i32 {
     match result {
         Ok(recovered) => i32::from(recovered),
@@ -225,6 +257,21 @@ pub unsafe extern "C" fn transaction_save(
 ) -> i32 {
     status(save(
         unsafe { from_raw_parts(history, history_len) },
+        unsafe { from_raw_parts(project, project_len) },
+    ))
+}
+
+/// # Safety
+/// Both buffers must be readable for their given lengths.
+#[no_mangle]
+pub unsafe extern "C" fn transaction_publish_new(
+    stage: *const u8,
+    stage_len: usize,
+    project: *const u8,
+    project_len: usize,
+) -> i32 {
+    status(publish_new(
+        unsafe { from_raw_parts(stage, stage_len) },
         unsafe { from_raw_parts(project, project_len) },
     ))
 }

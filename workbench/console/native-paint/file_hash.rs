@@ -1,7 +1,9 @@
 //! Streaming SHA-256 and the lowercase hexadecimal representation used on disk.
 
 use sha2::{Digest, Sha256};
+use std::fs::File;
 use std::io::{self, Read, Write};
+use std::path::Path;
 
 pub fn digest_hex(bytes: impl AsRef<[u8]>) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -69,4 +71,11 @@ impl<W: Write> Write for HashWriter<W> {
     fn flush(&mut self) -> io::Result<()> {
         self.output.flush()
     }
+}
+
+pub fn copy_verified_file(source: &Path, destination: &Path, expected: &str) -> io::Result<bool> {
+    let mut input = File::open(source)?;
+    let mut output = HashWriter::new(File::create_new(destination)?);
+    io::copy(&mut input, &mut output)?;
+    Ok(output.finish()? == expected)
 }

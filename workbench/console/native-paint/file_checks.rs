@@ -1,12 +1,13 @@
 //! Check frozen project inputs and baked outputs without buffering whole files.
 
-use arachne_paint::file_hash::{digest_hex, update_sha256};
+use arachne_paint::file_hash::{copy_verified_file, digest_hex, update_sha256};
 use arachne_paint::png_size_matches;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fs::File;
+use std::collections::HashMap;
+use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -84,6 +85,66 @@ pub(crate) fn verify(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let checks: Vec<Check> = serde_json::from_reader(input)?;
     serde_json::to_writer(output, &first_failure(&checks))?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Copies {
+    source: PathBuf,
+    destination: PathBuf,
+    files: Vec<CopyFile>,
+}
+
+#[derive(Deserialize)]
+struct CopyFile {
+    file: String,
+    sha256: String,
+    #[serde(default)]
+    sidecar: bool,
+}
+
+fn first_copy_failure(request: &Copies) -> Option<Failure> {
+    let mut copied = HashMap::<&str, &str>::new();
+    for (index, item) in request.files.iter().enumerate() {
+        let fail = |reason| Some(Failure { index, reason });
+        if Path::new(&item.file).file_name().and_then(|name| name.to_str()) != Some(&item.file) {
+            return fail(Reason::Unreadable);
+        }
+        if item.sidecar {
+            if let Some(&previous) = copied.get(item.file.as_str()) {
+                if previous != item.sha256 {
+                    return fail(Reason::Changed);
+                }
+                continue;
+            }
+        }
+        let source = request.source.join(&item.file);
+        let destination = request.destination.join(&item.file);
+        match copy_verified_file(&source, &destination, &item.sha256) {
+            Ok(true) => (),
+            Ok(false) => return fail(Reason::Changed),
+            Err(error) => return fail(error.into()),
+        }
+        if item.sidecar {
+            copied.insert(&item.file, &item.sha256);
+            let companion = format!("{}.ttf", item.file);
+            let source = request.source.join(&companion);
+            if source.exists() {
+                if let Err(error) = fs::copy(source, request.destination.join(companion)) {
+                    return fail(error.into());
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn copy_project_assets(
+    input: impl Read,
+    output: impl Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let request: Copies = serde_json::from_reader(input)?;
+    serde_json::to_writer(output, &first_copy_failure(&request))?;
     Ok(())
 }
 

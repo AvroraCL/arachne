@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {recoverProjectTransaction,saveProjectTransaction} from '../project-transaction.mjs';
+import {publishNewProject,recoverProjectTransaction,saveProjectTransaction} from '../project-transaction.mjs';
 
 const entry=new URL('../project-transaction.mjs',import.meta.url).href;
 const before={id:'p',revision:3,paint:{layers:[]}};
@@ -82,4 +82,28 @@ test('a failed staged write discards the unpublished transaction and allows a re
   saveProjectTransaction(dir,after,history);
   assert.deepEqual(read('project.json'),after);
   assert.deepEqual(read('history.json'),history);
+});
+
+test('a new project publishes its assets and initial history in one rename',t=>{
+  const projects=fs.mkdtempSync(path.join(os.tmpdir(),'阿拉克涅 副本-'));
+  t.after(()=>fs.rmSync(projects,{recursive:true,force:true}));
+  const stage=fs.mkdtempSync(path.join(projects,'.new-project-'));
+  fs.mkdirSync(path.join(stage,'assets'));
+  fs.writeFileSync(path.join(stage,'assets','mark.png'),'registered bytes');
+  const document={...before,id:'new-project',revision:0};
+  const destination=path.join(projects,document.id);
+  const write=fs.writeFileSync;
+  const fail=t.mock.method(fs,'writeFileSync',(file,...args)=>{
+    if(path.basename(file)==='project.json')throw Object.assign(Error('simulated full disk'),{code:'ENOSPC'});
+    return write(file,...args);
+  });
+  assert.throws(()=>publishNewProject(projects,path.basename(stage),document),{code:'ENOSPC'});
+  assert.equal(fs.existsSync(destination),false);
+  fail.mock.restore();
+  fs.unlinkSync(path.join(stage,'history.json'));
+  publishNewProject(projects,path.basename(stage),document);
+  assert.deepEqual(fs.readdirSync(projects),[document.id]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(destination,'project.json'))),document);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(destination,'history.json'))),{undo:[],redo:[]});
+  assert.equal(fs.readFileSync(path.join(destination,'assets','mark.png'),'utf8'),'registered bytes');
 });

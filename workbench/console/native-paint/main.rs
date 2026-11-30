@@ -47,6 +47,7 @@ fn main() -> ExitCode {
     }
     let result = match args.as_slice() {
         [command] if command == "verify-files" => file_checks::verify(io::stdin().lock(), io::stdout().lock()),
+        [command] if command == "copy-project-assets" => file_checks::copy_project_assets(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "personal-library-files" =>
             personal_library_files::run(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "personal-library-index" =>

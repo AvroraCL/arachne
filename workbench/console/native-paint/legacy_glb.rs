@@ -1,7 +1,7 @@
 //! Install an audited Blender export with its original projection surface.
 
 use crate::document_png::open_raster;
-use crate::file_hash::{digest_hex, HashWriter};
+use crate::file_hash::{copy_verified_file, digest_hex};
 use crate::glb_binary::{split_glb, write_glb};
 use crate::glb_registration::{field, set, Object};
 use crate::glb_surface_cache::{digest_file, member, write_json};
@@ -446,11 +446,7 @@ pub fn copy_migrated_assets(config: &Path, destination: &Path) -> Result<()> {
         if !valid_id || asset.file != name {
             return Err("旧工程素材登记无效".into());
         }
-        let mut input = File::open(request.source.join(&name))?;
-        let output = File::create_new(destination.join(name))?;
-        let mut verified = HashWriter::new(output);
-        io::copy(&mut input, &mut verified)?;
-        if verified.finish()? != id {
+        if !copy_verified_file(&request.source.join(&name), &destination.join(name), &id)? {
             return Err("迁移时涂装素材指纹变化".into());
         }
     }

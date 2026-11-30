@@ -5,14 +5,14 @@ import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {clone,validate} from './public/model.mjs';
 import {resolveSource,portableSource} from './workspace-paths.mjs';
-import {recoverProjectTransaction,saveProjectTransaction} from './project-transaction.mjs';
+import {publishNewProject,recoverProjectTransaction,saveProjectTransaction} from './project-transaction.mjs';
+import {copyProjectAssets} from './file-fingerprint.mjs';
 import {appendProjectHistory,listProjectHistory,restoreProjectHistory,storedProjectHistory,pruneHistorySnapshots} from './project-history-store.mjs';
 
 export const ROOT=path.dirname(fileURLToPath(import.meta.url));
 export const DATA=dataDirectory(ROOT);
 fs.mkdirSync(path.join(DATA,'projects'),{recursive:true});
 const portableDocument=doc=>({...doc,source:portableSource(doc.source)});
-const writeProject=(file,doc)=>atomic(file,portableDocument(doc));
 export const hash=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 export function atomic(file,value){fs.mkdirSync(path.dirname(file),{recursive:true});const tmp=file+'.'+crypto.randomUUID()+'.tmp';fs.writeFileSync(tmp,JSON.stringify(value,null,2)+'\n');fs.renameSync(tmp,file);}
 const projectIdPattern=/^[\w-]{1,100}$/;
@@ -83,22 +83,24 @@ export function travel(id,expected,direction,steps=1){
   saveRevision(id,restored,result.index,{summary:direction,...(steps>1?{steps}:{})});return restored;
 }
 export async function forkProject(sourceId,snapshot,name,prepareAssets){
-  const sourceDir=projectDir(sourceId);const id=crypto.randomUUID(),dir=projectDir(id),doc=clone(snapshot);
+  const sourceDir=projectDir(sourceId),projects=path.join(DATA,'projects');
+  const id=crypto.randomUUID(),doc=clone(snapshot);
   delete doc.strokeSaveReceipts;
   doc.id=id;doc.name=name;doc.revision=0;doc.updated=new Date().toISOString();doc.source=resolveSource(doc.source);
-  validate(doc);const assets=Object.values(doc.assets).map(a=>({a,file:path.join(sourceDir,'assets',path.basename(a.file))}));
-  for(const {a,file} of assets)if(hash(file)!==a.sha256)throw Error('基线素材不完整或已改变');
-  fs.mkdirSync(dir);
+  validate(doc);
+  const assets=Object.values(doc.assets).map(({file,sha256})=>({
+    file:path.basename(file),sha256,sidecar:true,changed:'基线素材不完整或已改变',
+  }));
+  const stage=fs.mkdtempSync(path.join(projects,'.new-project-'));
   try{
-    const folder=path.join(dir,'assets');
+    const folder=path.join(stage,'assets');
     fs.mkdirSync(folder);
-    for(const {a,file} of assets){fs.copyFileSync(file,path.join(folder,path.basename(a.file)));if(fs.existsSync(file+'.ttf'))fs.copyFileSync(file+'.ttf',path.join(folder,path.basename(a.file)+'.ttf'));}
+    await copyProjectAssets(path.join(sourceDir,'assets'),folder,assets);
     if(prepareAssets)await prepareAssets(folder);
-    atomic(path.join(dir,'history.json'),{undo:[],redo:[]});
-    writeProject(path.join(dir,'project.json'),doc);
+    publishNewProject(projects,path.basename(stage),portableDocument(doc));
     return doc;
   }catch(error){
-    fs.rmSync(dir,{recursive:true,force:true});
+    fs.rmSync(stage,{recursive:true,force:true});
     throw error;
   }
 }
