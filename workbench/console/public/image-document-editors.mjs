@@ -38,7 +38,7 @@ import {createImageGradientTool} from './image-gradient-tool.mjs';
 import {createImageFillTool} from './image-fill-tool.mjs';
 import {createImageCloneTool} from './image-clone-tool.mjs';
 import {moveSource} from './image-move-preview.mjs';
-import {layoutDamage,savedLayerDamage} from './image-layout.mjs';
+import {imageLivePatchPlan,layoutDamage,savedLayerDamage} from './image-layout.mjs';
 import {createImageMoveTool} from './image-move-tool.mjs';
 import {createImageWarpTool} from './image-warp-tool.mjs';
 import {createImageStrokeQueue} from './image-stroke-queue.mjs';
@@ -666,27 +666,16 @@ export function createDocumentEditor(ctx,bridge){
   const live=createLiveView({opacityPreview:true,localBrush:edits=>brushTiles.render(edits),rgba:true,viewport:{showLivePaint(){}},canvas,guide:el('canvas'),
     context:()=>{
       const doc=project.document,c=project.imageContext;
-      if(!doc||!currentDocument(project))return null;
+      const image=currentDocument(project);
+      if(!doc||!image)return null;
       const prefs=bridge.preferences();
       // Beyond 50% document scale, one 512px sample covers at least four CSS pixels.
       const fastSize=extent()*zoom>=2048?1024:zoom>=1.75?512:256;
-      let visiblePixels,strokeBleed=0;
-      const image=currentDocument(project),frame=documentFrame(image);
-      const patchable=frame[2]===image.width&&frame[3]===image.height&&frame.every(Number.isInteger);
-      const selected=image.layers.find(layer=>layer.id===c.layerId);
-      if(patchable){
-        for(let item=selected;item;item=image.layers.find(layer=>layer.id===layerParent(item))){
-          const {outline,shadow}=item.styles??{};
-          strokeBleed+=(outline?.enabled?outline.width:0)+(shadow?.enabled?Math.max(Math.abs(shadow.x),Math.abs(shadow.y))+3*shadow.blur:0)+
-            3*(item.maskFeather??0);
-        }
-      }
+      let visiblePixels;
+      const {patchable,localEdits,layers}=imageLivePatchPlan(image);
+      const {layer:selected,bleed:strokeBleed=0}=layers.get(c.layerId)??{};
       if(patchable&&extent()*zoom>=4096*.9)
         visiblePixels=canvasCoordinates(canvas).visiblePixels(stage.getBoundingClientRect());
-      const localEdits=patchable&&image.layers.every(layer=>
-        !layer.parentId&&!layer.clipped&&!layer.warp&&!layer.maskTransform&&!layer.maskWarpSteps?.length&&
-        !layer.edgeDecontaminate&&!Object.values(layer.styles??{}).some(effect=>effect.enabled)&&
-        !['group','adjustment'].includes(layer.kind));
       return {id:doc.id,revision:doc.revision,documentId:c.documentId,inspectMask:c.inspectMask?c.layerId:null,channel:'color',
         colorSpace:image.colorSpace,gamutWarning:gamutWarning&&canWarnGamut(),imageGeometry:imageViewGeometry(image),
         moveSource:prefs.autoDetail&&mode==='move'&&!c.inspectMask&&c.target!=='mask'&&selectedMoveSource(image,c.layerIds?.length?c.layerIds:[c.layerId],doc),

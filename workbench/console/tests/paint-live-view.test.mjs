@@ -2,7 +2,33 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createLiveView,sampleMaterialFrame} from '../public/paint-live-view.mjs';
 import {canvasCoordinates,canvasMatrix,orientImageCanvas} from '../public/image-canvas-coordinates.mjs';
+import {imageLivePatchPlan} from '../public/image-layout.mjs';
 import {shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
+
+test('live patches preserve mask and group padding on the native pixel grid',()=>{
+  const layer={id:'mark',kind:'pixel',maskFeather:1.5,styles:{outline:{enabled:false,width:6}}};
+  const image={width:512,height:768,frame:[64,32,512,768],layers:[layer]};
+  const simple=imageLivePatchPlan(image);
+  assert.equal(simple.patchable,true);
+  assert.equal(simple.localEdits,true);
+  assert.equal(simple.layers.get('mark').bleed,4.5);
+  assert.equal(imageLivePatchPlan(image),simple);
+
+  const group={id:'group',kind:'group',styles:{outline:{enabled:true,width:2},
+    shadow:{enabled:true,x:-8,y:4,blur:3}},maskFeather:2};
+  const child={...layer,parentId:group.id};
+  const stack={...image,layers:[child,group]};
+  const nested=imageLivePatchPlan(stack);
+  assert.equal(nested.localEdits,false);
+  assert.deepEqual(nested.layers.get('mark'),{layer:child,bleed:29.5});
+  assert.equal(imageLivePatchPlan({...image,layers:[{...layer,maskWarpSteps:[{}]}]}).localEdits,false);
+  for(const frame of [[64.5,32,512,768],[64,32,512,1024]]){
+    const transformed=imageLivePatchPlan({...stack,frame});
+    assert.equal(transformed.patchable,false);
+    assert.equal(transformed.localEdits,false);
+    assert.equal(transformed.layers.get('mark').bleed,0);
+  }
+});
 
 test('drawing gestures keep square bounds, pixel rounding and clipped or free angle snaps',()=>{
   const bounds=shapeDragBounds([.75,.5],[1.1,.65],true,true);

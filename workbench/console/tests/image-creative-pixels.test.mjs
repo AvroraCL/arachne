@@ -3165,6 +3165,14 @@ test('the native transform tile covers both the erased and newly occupied shape 
   const operation={op:'image',documentId:'design',action:'layoutLayers',
     transforms:[{layerIds:['badge'],pivot:[shape.x,shape.y],offset:[.0154,.005],angle:31,scale:1.15}]};
   const [left,top,right,bottom]=layoutDamage(original.layers,{},operation);
+  const update={action:'updateLayer',layerId:shape.id,patch:{x:shape.x+.0154,y:shape.y+.005}};
+  const oldBox=layoutDamage(original.layers,{}, {...update,patch:{opacity:.5}});
+  const movedBox=layoutDamage(original.layers,{},update);
+  assert.deepEqual(movedBox.slice(0,2),oldBox.slice(0,2));
+  assert.ok(Math.abs(movedBox[2]-oldBox[2]-.0154)<1e-12);
+  assert.ok(Math.abs(movedBox[3]-oldBox[3]-.005)<1e-12);
+  assert.equal(layoutDamage([shape,{id:'adjust',kind:'adjustment'}],{},update),null);
+  assert.equal(layoutDamage([{...shape,clipped:true}],{},operation),null);
   const box=[Math.floor(left*4096)-2,Math.floor(top*4096)-2,256];
   assert.ok(right*4096+2<box[0]+256 && bottom*4096+2<box[1]+256);
   imageDocumentOperation({imageDocuments:{design:after}},operation,{requireUnlocked(){}});

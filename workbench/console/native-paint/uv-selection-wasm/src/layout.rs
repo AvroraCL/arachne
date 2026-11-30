@@ -4,9 +4,9 @@ use super::{placement::Affine, Point};
 use std::f64::consts::PI;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
-type Bounds = [f64; 4];
+pub(super) type Bounds = [f64; 4];
 
-fn bounds_union(a: Bounds, b: Bounds) -> Bounds {
+pub(super) fn bounds_union(a: Bounds, b: Bounds) -> Bounds {
     [
         a[0].min(b[0]),
         a[1].min(b[1]),
@@ -15,7 +15,7 @@ fn bounds_union(a: Bounds, b: Bounds) -> Bounds {
     ]
 }
 
-fn point_bounds([x, y]: Point) -> Bounds {
+pub(super) fn point_bounds([x, y]: Point) -> Bounds {
     [x, y, x, y]
 }
 

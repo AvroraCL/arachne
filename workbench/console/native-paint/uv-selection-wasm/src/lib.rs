@@ -25,8 +25,10 @@ mod glb_writer;
 mod gltf_input;
 mod layer_batch;
 mod layout;
+mod layout_damage;
 #[path = "../../live_textures.rs"]
 mod live_textures;
+mod live_patch;
 mod live_windows;
 mod material_graph;
 mod model_binding;
@@ -382,6 +384,18 @@ mod wasm {
     pub unsafe extern "C" fn plan_image_opacity(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::opacity_plan::plan(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn plan_image_live_patch(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::live_patch::plan(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn plan_image_layout_damage(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::layout_damage::plan(bytes))
     }
 
     #[no_mangle]

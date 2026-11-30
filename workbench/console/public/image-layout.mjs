@@ -1,8 +1,25 @@
 import {imageBatchSelection} from './image-layer-batch.mjs';
+import {documentFrame} from './image-document-size.mjs';
 import {layerLockOwner,layerTreeOrder} from './paint-layer-tree.mjs';
-import {identityImageSpace,imagePlacement,quadPoints} from './image-warp.mjs';
-import {arrangeLayoutBounds,layoutBoundsCenter,mapLayoutBounds,mapLayoutClip,
+import {identityImageSpace,imagePlacement,imagePlacementDimensions,quadPoints} from './image-warp.mjs';
+import {arrangeLayoutBounds,layoutBoundsCenter,mapLayoutBounds,mapLayoutClip,planImageLayoutDamage,planImageLivePatch,
   unionLayoutBounds} from './uv-selection-geometry.mjs';
+
+// Project updates replace the document snapshot. Avoid sending layer metadata on each pointer move.
+const livePatchPlans=new WeakMap();
+export function imageLivePatchPlan(image){
+  let plan=livePatchPlans.get(image);
+  if(!plan){
+    const {width,height,layers}=image;
+    const {patchable,localEdits,bleed}=planImageLivePatch({width,height,frame:documentFrame(image),
+      layers:layers.map(layer=>({id:layer.id,kind:layer.kind,parentId:layer.parentId,
+        needsStack:Boolean(layer.clipped||layer.warp||layer.maskTransform||layer.maskWarpSteps?.length||layer.edgeDecontaminate),
+        maskFeather:layer.maskFeather,styles:layer.styles}))});
+    plan={patchable,localEdits,layers:new Map(layers.map((layer,index)=>[layer.id,{layer,bleed:bleed[index]}]))};
+    livePatchPlans.set(image,plan);
+  }
+  return plan;
+}
 
 export const layoutKinds=['image','shape','pixel','gradient'];
 export const boundsCenter=layoutBoundsCenter;
@@ -52,29 +69,27 @@ export function matchesLayerPatch(before,after,index,patch){
 }
 // Exterior pixels are unchanged when moving independently composited placed layers.
 export function layoutDamage(layers,assets,operation){
-  if(operation?.action==='updateLayer'){
-    const index=layers.findIndex(l=>l.id===operation.layerId),layer=layers[index];
-    if(!layer||layer.parentId||layer.warp||!['shape','image'].includes(layer.kind)||
-       Object.values(layer.styles??{}).some(effect=>effect.enabled))return null;
-    // Only these edits preserve the source footprint or have a known new placement.
-    if(!Object.keys(operation.patch).every(key=>placementFields.includes(key)))return null;
-    if(layers.slice(index+1).some(l=>l.kind==='adjustment'||l.kind==='group'||l.parentId))return null;
-    const before=placedImageBounds(layer,assets),after=placedImageBounds({...layer,...operation.patch},assets);
-    return before&&after?unionImageBounds([before,after]):null;
-  }
-  if(operation?.action!=='layoutLayers'||layers.some(l=>l.kind==='adjustment'||l.parentId||l.clipped||
-      l.kind==='group'||Object.values(l.styles??{}).some(style=>style.enabled)))return null;
-  const boxes=[];
-  for(const transform of operation.transforms){
-    for(const id of transform.layerIds){
-      const layer=layers.find(item=>item.id===id);
-      if(!layer||!['shape','image'].includes(layer.kind)||layer.warp)return null;
-      const bounds=placedImageBounds(layer,assets);
-      if(!bounds)return null;
-      boxes.push(bounds,layoutBounds(bounds,transform));
-    }
-  }
-  return unionImageBounds(boxes);
+  const placement=layer=>{
+    const dimensions=imagePlacementDimensions(layer,assets);
+    if(!dimensions)return null;
+    const {x,y,scale,stretch,rotation}=layer,{width,height}=dimensions;
+    return {x,y,scale,stretch,rotation,width,height};
+  };
+  const {action}=operation??{};
+  let edit;
+  if(action==='updateLayer'){
+    const {layerId,patch}=operation;
+    // Only send edits that preserve the source or provide a new placement.
+    if(!Object.keys(patch).every(key=>placementFields.includes(key)))return null;
+    const layer=layers.find(item=>item.id===layerId);
+    if(!layer||!['shape','image'].includes(layer.kind))return null;
+    edit={action,layerId,next:placement({...layer,...patch})};
+  }else if(action==='layoutLayers')edit={action,transforms:operation.transforms};
+  else return null;
+  return planImageLayoutDamage({edit,layers:layers.map(layer=>({id:layer.id,kind:layer.kind,
+    parented:Boolean(layer.parentId),clipped:Boolean(layer.clipped),warped:Boolean(layer.warp),
+    styled:Object.values(layer.styles??{}).some(effect=>effect.enabled),
+    placement:['shape','image'].includes(layer.kind)?placement(layer):null}))});
 }
 export function imageLayoutTargets(layers,ids){
   const batch=imageBatchSelection(layers,ids);

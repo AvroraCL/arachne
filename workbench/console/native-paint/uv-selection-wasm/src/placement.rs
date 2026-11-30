@@ -69,10 +69,14 @@ pub unsafe extern "C" fn place_image_points(data: *mut f64, count: usize, invers
                 0.5 + (-dx * s + dy * c) / height,
             ]
         } else {
-            let (u, v) = ((u - 0.5) * width, (v - 0.5) * height);
-            [x + u * c - v * s, y + u * s + v * c]
+            placed_image_point([width, height, c, s, x, y], [u, v])
         };
     }
+}
+
+pub(super) fn placed_image_point([width, height, c, s, x, y]: [f64; 6], [u, v]: Point) -> Point {
+    let (u, v) = ((u - 0.5) * width, (v - 0.5) * height);
+    [x + u * c - v * s, y + u * s + v * c]
 }
 
 /// Apply a layer edit to an existing affine mapping for linked masks and gradients.

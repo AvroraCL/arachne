@@ -466,6 +466,8 @@ export const processRenderOptions=request=>projectJSON('process_render_options',
 export const processRenderOutput=request=>processRenderOptions({operation:'output',request});
 export const processWorkingColor=request=>projectJSON('process_working_color',request).value;
 export const planImageOpacity=request=>projectJSON('plan_image_opacity',request);
+export const planImageLivePatch=request=>projectJSON('plan_image_live_patch',request);
+export const planImageLayoutDamage=request=>projectJSON('plan_image_layout_damage',request);
 export const buildImageOpacityShader=(planes,metadata)=>projectJSON('build_image_opacity_shader',{
   planes:planes.map(({mode,opacity})=>({mode,opacity:opacity?.toString()})),metadata
 });

@@ -33,8 +33,12 @@ export function validImageWarp(warp){
   return validateWarpGeometry(warp);
 }
 
+export function imagePlacementDimensions(layer,assets){
+  return layer.kind==='shape'?layer.shape:layer.embedded??assets[layer.asset];
+}
+
 export function imagePlacement(layer,assets){
-  const dimensions=layer.kind==='shape'?layer.shape:layer.embedded??assets[layer.asset];
+  const dimensions=imagePlacementDimensions(layer,assets);
   return dimensions?imagePlacementGeometry(dimensions,layer):null;
 }
 
