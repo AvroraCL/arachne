@@ -2,11 +2,9 @@
 
 use crate::bicubic_resize::{premultiply, resize, unpremultiply, Kernel, PreviewFrame};
 use crate::color_pixels::{encode_pixel, srgb_byte, unit_byte, BUCKETS};
-use crate::document_png::{document_png_info, encode_scanlines};
+use crate::document_png::{encode_working_png, png_result, PngSpaces};
 use crate::transfer::select_transfer;
-use png::ColorType;
 use std::mem::MaybeUninit;
-use std::ptr::null_mut;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 /// Calculate the native crop and filter extent for a full grid or exact window.
@@ -109,58 +107,37 @@ pub unsafe extern "C" fn arachne_pack_document_frame_v1(
 
 /// # Safety
 /// Source, frame and encoding satisfy arachne_pack_document_frame_v1.
-/// Profile is a readable byte span when length is positive. Release the
-/// returned output with arachne_free_document_png_v1.
+/// Spaces contains two readable UTF-8 spans. Length and status are writable.
+/// Release the returned output with arachne_free_document_png_v1.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_encode_document_frame_png_v1(
+pub unsafe extern "C" fn arachne_encode_document_frame_png_v2(
     source: *const [f32; 4], side: usize, frame: &PreviewFrame, encoding: &ColorEncoding,
-    tag: u8, profile: *const u8, profile_length: usize, length: &mut usize,
+    spaces: &PngSpaces, length: &mut usize, status: &mut u8,
 ) -> *mut u8 {
-    *length = 0;
-    let source = unsafe { from_raw_parts(source, side * side) };
-    let profile = if profile_length == 0 { &[] } else { unsafe { from_raw_parts(profile, profile_length) } };
-    let document = Document { source, side, frame, color: encoding };
-    let [width, height] = frame.target;
-    let color = if encoding.gray { ColorType::GrayscaleAlpha } else { ColorType::Rgba };
-    let channels = if encoding.gray { 2 } else { 4 };
-    let info = document_png_info(width as u32, height as u32, color, tag, profile);
-    let mut bytes = Vec::new();
-    let encoded = encode_scanlines(info, &mut bytes, |stream| {
-        if !frame.resize {
-            if encoding.gray {
-                let mut row = vec![[0; 2]; width];
-                for y in 0..height {
-                    document.write_row(y, &mut row, |out, pixel| *out = [pixel[0], pixel[3]]);
-                    stream.write_all(row.as_flattened())?;
-                }
-            } else {
-                let mut row = vec![[0; 4]; width];
+    let result = (|| {
+        let (working, target) = unsafe { spaces.names()? };
+        let source = unsafe { from_raw_parts(source, side * side) };
+        let document = Document { source, side, frame, color: encoding };
+        let [width, height] = frame.target;
+        encode_working_png([width as u32, height as u32], working, target, |write| {
+            let mut row = vec![[0; 4]; width];
+            if !frame.resize {
                 for y in 0..height {
                     document.write_row(y, &mut row, |out, pixel| *out = pixel);
-                    stream.write_all(row.as_flattened())?;
+                    write(&mut row)?;
                 }
+                return Ok(());
             }
-            return Ok(());
-        }
-        let mut row = vec![0; width * channels];
-        let mut status = Ok(());
-        document.resample(|index, pixel| {
-            let col = index % width;
-            let out = &mut row[col * channels..][..channels];
-            if encoding.gray {
-                out.copy_from_slice(&[pixel[0], pixel[3]]);
-            } else {
-                out.copy_from_slice(&pixel);
-            }
-            if col + 1 == width && status.is_ok() {
-                status = stream.write_all(&row);
-            }
-        });
-        status
-    });
-    if encoded.is_err() {
-        return null_mut();
-    }
-    *length = bytes.len();
-    Box::into_raw(bytes.into_boxed_slice()).cast::<u8>()
+            let mut result = Ok(());
+            document.resample(|index, pixel| {
+                let column = index % width;
+                row[column] = pixel;
+                if column + 1 == width && result.is_ok() {
+                    result = write(&mut row);
+                }
+            });
+            result
+        })
+    })();
+    png_result(result, length, status)
 }

@@ -3,7 +3,7 @@
 use crate::byte_box::BoxFilter;
 use crate::color_pixels::DecodeRgba;
 use crate::icc::{png_cicp_space, profile_bytes};
-use crate::icc_pixels::convert_rgba_in_place;
+use crate::icc_pixels::{convert_rgba_in_place, with_rgba_conversion};
 use crate::transfer::{document_transfer, select_transfer};
 use png::{BitDepth, ColorType, Decoder, DeflateCompression, Encoder, Filter, Info, ScaledFloat, SrgbRenderingIntent, Transformations};
 use std::borrow::Cow;
@@ -89,42 +89,142 @@ pub(crate) fn document_png_info(width: u32, height: u32, color: ColorType, tag: 
     info
 }
 
+#[repr(C)]
+pub struct PngSpaces {
+    source: *const u8,
+    source_length: usize,
+    target: *const u8,
+    target_length: usize,
+}
+
+impl PngSpaces {
+    /// # Safety
+    /// Both pointers address the stated number of readable UTF-8 bytes.
+    pub(crate) unsafe fn names(&self) -> Result<(&str, &str), PngOutputError> {
+        let source = unsafe { from_raw_parts(self.source, self.source_length) };
+        let target = unsafe { from_raw_parts(self.target, self.target_length) };
+        let read = |name| std::str::from_utf8(name).map_err(|_| PngOutputError::Color);
+        let source = read(source)?;
+        let target = if target.is_empty() { source } else { read(target)? };
+        Ok((source, target))
+    }
+}
+
+#[repr(u8)]
+pub(crate) enum PngOutputError {
+    Encoding = 1,
+    Color = 2,
+}
+
+fn working_png_tags(space: &str) -> (u8, &'static [u8]) {
+    match space {
+        "srgb" => (1, &[]),
+        "linear" => (2, &[]),
+        _ => (0, profile_bytes(space).unwrap_or_default()),
+    }
+}
+
+fn gray_space(name: &str) -> bool {
+    matches!(name, "gray-g22" | "gray-linear")
+}
+
+type WriteRgbaRow<'a> = dyn FnMut(&mut [[u8; 4]]) -> std::io::Result<()> + 'a;
+
+/// A provider supplies rows in the source document's encoded space and in
+/// display order. Apply the target ICC only to finished scanlines.
+pub(crate) fn encode_working_png(
+    [width, height]: [u32; 2], source: &str, target: &str,
+    provide: impl FnOnce(&mut WriteRgbaRow<'_>) -> std::io::Result<()>,
+) -> Result<Vec<u8>, PngOutputError> {
+    let gray = gray_space(target);
+    let color = if gray { ColorType::GrayscaleAlpha } else { ColorType::Rgba };
+    let (tag, profile) = working_png_tags(target);
+    let info = document_png_info(width, height, color, tag, profile);
+    let mut bytes = Vec::new();
+    let write = |convert: &mut dyn FnMut(&mut [[u8; 4]])| {
+        encode_scanlines(info, &mut bytes, |stream| {
+            let mut graya = if gray { vec![[0; 2]; width as usize] } else { Vec::new() };
+            provide(&mut |row| {
+                convert(row);
+                if gray {
+                    for (&[gray, _, _, alpha], out) in row.iter().zip(&mut graya) {
+                        *out = [gray, alpha];
+                    }
+                    stream.write_all(graya.as_flattened())
+                } else {
+                    stream.write_all(row.as_flattened())
+                }
+            })
+        })
+    };
+    let encoded = if source == target {
+        write(&mut |_| {})
+    } else {
+        let source = profile_bytes(source).map_err(|_| PngOutputError::Color)?;
+        let target = profile_bytes(target).map_err(|_| PngOutputError::Color)?;
+        with_rgba_conversion(source, target, width as usize, write).map_err(|_| PngOutputError::Color)?
+    };
+    encoded.map_err(|_| PngOutputError::Encoding)?;
+    Ok(bytes)
+}
+
+pub(crate) fn png_result(
+    result: Result<Vec<u8>, PngOutputError>, length: &mut usize, status: &mut u8,
+) -> *mut u8 {
+    match result {
+        Ok(bytes) => {
+            *length = bytes.len();
+            *status = 0;
+            Box::into_raw(bytes.into_boxed_slice()).cast::<u8>()
+        }
+        Err(error) => {
+            *length = 0;
+            *status = error as u8;
+            null_mut()
+        }
+    }
+}
+
 /// # Safety
-/// Pixels points to height readable rows with the given signed byte stride.
-/// Each row has width * channels bytes (four channels when format is 5,
-/// which takes gray and alpha from an RGBA input). A positive profile length
-/// means profile points to those readable ICC bytes. Length is writable.
+/// Pixels points to height readable rows with width * components bytes
+/// at the signed stride. Color conversion accepts RGBA input. Both names
+/// have valid UTF-8 byte spans. Outputs are writable and independent.
 /// Release a successful result with arachne_free_document_png_v1.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_encode_document_png_v1(
-    pixels: *const u8,
-    stride: isize,
-    width: u32,
-    height: u32,
-    format: u8,
-    tag: u8,
-    profile: *const u8,
-    profile_length: usize,
-    length: &mut usize,
+pub unsafe extern "C" fn arachne_encode_document_png_v2(
+    pixels: *const u8, stride: isize, width: u32, height: u32, components: u8,
+    spaces: &PngSpaces, length: &mut usize, status: &mut u8,
 ) -> *mut u8 {
-    *length = 0;
-    let (color, channels) = match format {
-        1 => (ColorType::Grayscale, 1),
-        2 => (ColorType::GrayscaleAlpha, 2),
-        3 => (ColorType::Rgb, 3),
-        4 => (ColorType::Rgba, 4),
-        5 => (ColorType::GrayscaleAlpha, 4),
-        _ => return null_mut(),
-    };
-    let profile = if profile_length == 0 { &[] } else { unsafe { from_raw_parts(profile, profile_length) } };
-    let info = document_png_info(width, height, color, tag, profile);
-    let Ok(bytes) = encode(info, format == 5, |y| {
-        unsafe { from_raw_parts(pixels.offset(y as isize * stride), width as usize * channels) }
-    }) else {
-        return null_mut();
-    };
-    *length = bytes.len();
-    Box::into_raw(bytes.into_boxed_slice()).cast::<u8>()
+    let result = (|| {
+        let (source, target) = unsafe { spaces.names()? };
+        let row = |y| unsafe { from_raw_parts(pixels.offset(y as isize * stride), width as usize * components as usize) };
+        if source != target {
+            if components != 4 {
+                return Err(PngOutputError::Color);
+            }
+            return encode_working_png([width, height], source, target, |write| {
+                let mut scratch = vec![[0; 4]; width as usize];
+                for y in 0..height as usize {
+                    scratch.as_flattened_mut().copy_from_slice(row(y));
+                    write(&mut scratch)?;
+                }
+                Ok(())
+            });
+        }
+        let gray_from_rgba = components == 4 && gray_space(source);
+        let color = match components {
+            1 => ColorType::Grayscale,
+            2 => ColorType::GrayscaleAlpha,
+            3 => ColorType::Rgb,
+            4 if gray_from_rgba => ColorType::GrayscaleAlpha,
+            4 => ColorType::Rgba,
+            _ => return Err(PngOutputError::Encoding),
+        };
+        let (tag, profile) = working_png_tags(source);
+        encode(document_png_info(width, height, color, tag, profile), gray_from_rgba, row)
+            .map_err(|_| PngOutputError::Encoding)
+    })();
+    png_result(result, length, status)
 }
 
 /// Stream an already bounded selection as clipboard PNG scanlines.
@@ -198,7 +298,7 @@ pub unsafe extern "C" fn arachne_encode_clipboard_png_v1(
 }
 
 /// # Safety
-/// Data and length were returned by arachne_encode_document_png_v1,
+/// Data and length were returned by arachne_encode_document_png_v2,
 /// arachne_encode_clipboard_png_v1, arachne_encode_edge_preview_v1,
 /// arachne_encode_opacity_planes_v1, arachne_profiled_copy_v1, arachne_decode_stroke_block_v1 or
 /// a document selection reply, and have not been released.

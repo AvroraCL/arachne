@@ -449,14 +449,14 @@ def live_pixels(cfg,*,raw_window=False):
             return clipboard_png(pixels,cfg['clipboardRegion'],doc['colorSpace'],cfg['assets'])
         target = cfg.get('imageViewSize') or ([doc.get('width',4096),doc.get('height',4096)] if cfg.get('exportDocument') else None)
         size,mask_id = cfg['liveResolution'],cfg.get('imageInspectMask')
-        png = (cfg.get('imagePng') and not cfg.get('exportExr') and not cfg.get('exportProfile')
-               and cfg.get('exportColorSpace') in (None,doc['colorSpace']))
+        output_space = cfg.get('exportColorSpace')
+        png = cfg.get('imagePng') and not cfg.get('exportExr') and not cfg.get('exportProfile')
         if target and size==4096:
-            pixels = framed_composite(doc,cfg['assets'],target,mask_id,resolution=size,png=png)
+            pixels = framed_composite(doc,cfg['assets'],target,mask_id,resolution=size,png=png,output_space=output_space)
             if png:
                 return pixels
         elif not mask_id and (target or png):
-            pixels = finish_document(doc,cfg['assets'],size,target,png=png)
+            pixels = finish_document(doc,cfg['assets'],size,target,png=png,output_space=output_space)
             if png:
                 return pixels
         else:
@@ -473,7 +473,7 @@ def live_pixels(cfg,*,raw_window=False):
             profile=cfg['exportProfile']
             return profiled_copy(pixels,doc['colorSpace'],base64.b64decode(profile['data']),profile['mode'],profile['intent'],black_point=profile.get('blackPoint',False))
         if cfg.get('imagePng'):
-            return png_bytes(pixels,doc['colorSpace'],cfg.get('exportColorSpace'))
+            return png_bytes(pixels,doc['colorSpace'],output_space)
         # Row reversal leaves a strided view. Copy rows once into a contiguous
         # buffer and let stdout consume it without another bytes copy.
         return memoryview(np.ascontiguousarray(pixels)).cast('B')

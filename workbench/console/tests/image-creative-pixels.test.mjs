@@ -4731,13 +4731,14 @@ print('native')
 });
 
 test('native document framing preserves fractional and clamped crop pixels, transfer and PNG metadata',()=>{
-  execFileSync(pythonExecutable(),['-B','-c',`
+  execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 from io import BytesIO
 import numpy as np
 from PIL import Image
 from image_color_spaces import PROFILE_FILES
 from image_documents import encode_document_pixels, framed_pixels, png_bytes
 from paint_kernel import framed_document_kernel
+from tests.document_image_reference import png_bytes as previous_png
 
 plan,finish=framed_document_kernel()
 side=147
@@ -4781,6 +4782,13 @@ for space in ('linear',*PROFILE_FILES):
         np.testing.assert_array_equal(finish(source,side,layout,space),expected)
         encoded=finish(source,side,layout,space,True)
         assert encoded==png_bytes(expected,space)
+        output_space={'srgb':'display-p3','display-p3':'gray-g22','gray-g22':'srgb','acescg':'adobe-rgb'}.get(space)
+        if output_space:
+            encoded=finish(source,side,layout,space,True,output_space)
+            with Image.open(BytesIO(encoded)) as actual, Image.open(BytesIO(previous_png(expected,space,output_space))) as prior:
+                assert actual.mode==prior.mode and actual.info==prior.info
+                np.testing.assert_array_equal(np.asarray(actual),np.asarray(prior))
+                np.testing.assert_array_equal(np.asarray(actual)[...,-1],expected[...,3])
 layout=plan((side,side),(103,29),(0,0,4096,4096),limit=42)
 assert tuple(layout.target)==(42,12)
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});

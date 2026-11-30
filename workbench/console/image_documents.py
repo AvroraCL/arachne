@@ -967,10 +967,7 @@ def png_bytes(pixels, color_space=None, output_space=None):
         raise RuntimeError('写入图像 PNG 需要新版 Rust 内核，请重新构建工作台')
     if pixels.dtype != np.uint8:
         raise ValueError('PNG 像素格式无效')
-    if output_space and output_space!=color_space:
-        pixels = convert_pixels(pixels,profile_bytes(color_space),profile_bytes(output_space))
-        color_space = output_space
-    return native[0](pixels,color_space)
+    return native[0](pixels,color_space,output_space)
 
 
 def resize_document_bytes(pixels, target, box=None):
@@ -1002,7 +999,7 @@ def framed_pixels(pixels, document, limit=None, target=None, window=None):
     return cropped
 
 
-def finish_document(document,assets,size,target=None,*,limit=None,png=False):
+def finish_document(document,assets,size,target=None,*,limit=None,png=False,output_space=None):
     layout,finish = document_output_kernel()
     if target is None and limit is None:
         frame = layout((size,size),(size,size),(0,0,4096,4096))
@@ -1010,7 +1007,7 @@ def finish_document(document,assets,size,target=None,*,limit=None,png=False):
         dimensions = document.get('width',4096),document.get('height',4096)
         frame = layout((size,size),dimensions,document_frame(document),limit,target)
     pixels = document_plane(document,assets,ImageSurface(size,assets))
-    return finish(pixels,size,frame,document['colorSpace'],png)
+    return finish(pixels,size,frame,document['colorSpace'],png,output_space)
 
 
 def document_pixel(document, assets, point):
@@ -1025,7 +1022,7 @@ def document_pixel(document, assets, point):
     return framed_composite(document,assets,size,resolution=4096)[y:y+1,x:x+1]
 
 
-def framed_composite(document, assets, target, inspect_mask=None, resolution=None, *, png=False):
+def framed_composite(document, assets, target, inspect_mask=None, resolution=None, *, png=False, output_space=None):
     x,y,w,h = document_frame(document)
     if resolution is None:
         resolution = min(4096,max(1,math.ceil(4096*max(target[0]/w,target[1]/h))))
@@ -1040,11 +1037,11 @@ def framed_composite(document, assets, target, inspect_mask=None, resolution=Non
         pixels = exact_stroke_window(document,assets,window,inspect_mask)
         if pixels is not None:
             framed = framed_pixels(pixels,document,target=target,window=window)
-            return png_bytes(framed,document['colorSpace']) if png else framed
+            return png_bytes(framed,document['colorSpace'],output_space) if png else framed
     if inspect_mask:
         framed = framed_pixels(composite_document(document,assets,resolution,inspect_mask),document,target=target)
-        return png_bytes(framed,document['colorSpace']) if png else framed
-    return finish_document(document,assets,resolution,target,png=png)
+        return png_bytes(framed,document['colorSpace'],output_space) if png else framed
+    return finish_document(document,assets,resolution,target,png=png,output_space=output_space)
 
 
 _cache=OrderedDict()

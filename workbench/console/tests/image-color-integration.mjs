@@ -83,8 +83,8 @@ try{
     const entry=field.getByRole('spinbutton',{name:'输入数值'});
     await entry.fill(String(value));await entry.press(action);
   };
-  async function exportImage(name){
-    const response=await fetch(origin+paint+'/image-export',{method:'POST',headers,body:JSON.stringify({revision:doc.revision,documentId:'design'})});
+  async function exportImage(name,outputSpace){
+    const response=await fetch(origin+paint+'/image-export',{method:'POST',headers,body:JSON.stringify({revision:doc.revision,documentId:'design',outputSpace})});
     assert.equal(response.status,200,response.ok?'':await response.text());
     const file=path.join(data,name+'.png');
     await fs.writeFile(file,Buffer.from(await response.arrayBuffer()));
@@ -98,8 +98,28 @@ assert im.size==(4096,4096)
 print(json.dumps([im.getpixel((x*8+4,y*8+4)) for x,y in [(220,380),(356,376),(230,170),(223,317),(20,20)]]))
 `;
   const samples=file=>JSON.parse(execFileSync(pythonExecutable(),['-B','-c',sampleCode,file],{encoding:'utf8'}));
-  const before=samples(await exportImage('original-costume'));
+  const original=await exportImage('original-costume');
+  const before=samples(original);
   assert.deepEqual(before,[[48,90,190,255],[37,60,126,160],[230,157,115,255],[128,128,128,255],[0,0,0,0]]);
+  const target=await exportImage('original-costume-p3','display-p3');
+  execFileSync(pythonExecutable(),['-B','-c',`
+from io import BytesIO
+from pathlib import Path
+from PIL import Image,ImageCms
+import sys
+folder=Path('public/color-profiles')
+source=(folder/'sRGB-v4.icc').read_bytes()
+target=(folder/'DisplayP3-v4.icc').read_bytes()
+with Image.open(sys.argv[1]) as original, Image.open(sys.argv[2]) as exported:
+    assert exported.mode=='RGBA' and exported.size==(4096,4096)
+    assert exported.info['icc_profile']==target
+    points=[(220*8+4,380*8+4),(356*8+4,376*8+4),(20*8+4,20*8+4)]
+    pixels=Image.new('RGBA',(len(points),1))
+    pixels.putdata([original.getpixel(point) for point in points])
+    expected=ImageCms.profileToProfile(pixels,BytesIO(source),BytesIO(target),outputMode='RGBA',renderingIntent=1)
+    for i,point in enumerate(points):
+        assert exported.getpixel(point)==expected.getpixel((i,0))
+`,original,target],{cwd:new URL('..',import.meta.url)});
 
   await add('色相／饱和度');
   const picker=properties.getByRole('button',{name:'在画布取色',exact:true});

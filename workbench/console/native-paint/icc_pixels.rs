@@ -148,7 +148,7 @@ fn format(space: ColorSpaceSignature) -> Option<PixelFormat> {
     }
 }
 
-fn with_transform(source: &[u8], target: &[u8], apply: impl FnOnce(&RgbaTransform)) -> bool {
+fn with_transform<T>(source: &[u8], target: &[u8], apply: impl FnOnce(&RgbaTransform) -> T) -> Option<T> {
     TRANSFORMS.with_borrow_mut(|entries| {
         let entry = if let Some(index) = entries
             .iter()
@@ -157,7 +157,7 @@ fn with_transform(source: &[u8], target: &[u8], apply: impl FnOnce(&RgbaTransfor
             entries.remove(index).unwrap()
         } else {
             let Some(transform) = RgbaTransform::new(source, target) else {
-                return false;
+                return None;
             };
             if entries.len() == TRANSFORM_CACHE_SIZE {
                 entries.pop_front();
@@ -168,23 +168,29 @@ fn with_transform(source: &[u8], target: &[u8], apply: impl FnOnce(&RgbaTransfor
                 transform,
             }
         };
-        apply(&entry.transform);
+        let result = apply(&entry.transform);
         entries.push_back(entry);
-        true
+        Some(result)
     })
+}
+
+pub(crate) fn with_rgba_conversion<T>(
+    source: &[u8], target: &[u8], row_width: usize,
+    use_rows: impl FnOnce(&mut dyn FnMut(&mut [Rgba])) -> T,
+) -> Result<T, &'static str> {
+    if source == target {
+        return Ok(use_rows(&mut |_| {}));
+    }
+    with_transform(source, target, |transform| {
+        let mut scratch = GrayScratch::new(transform, row_width, true);
+        use_rows(&mut |row| transform.convert_in_place(row, &mut scratch))
+    }).ok_or(crate::icc::INVALID_ICC)
 }
 
 pub(crate) fn convert_rgba_in_place(
     pixels: &mut [Rgba], source: &[u8], target: &[u8],
 ) -> Result<(), &'static str> {
-    if source == target || with_transform(source, target, |transform| {
-        let mut scratch = GrayScratch::new(transform, pixels.len(), true);
-        transform.convert_in_place(pixels, &mut scratch);
-    }) {
-        Ok(())
-    } else {
-        Err(crate::icc::INVALID_ICC)
-    }
+    with_rgba_conversion(source, target, pixels.len(), |convert| convert(pixels))
 }
 
 /// Convert packed straight colors, preserving every alpha byte.
@@ -241,5 +247,5 @@ pub unsafe extern "C" fn arachne_convert_icc_rgba_v1(
                 transform.convert(input, row, &mut scratch);
             }
         }
-    })
+    }).is_some()
 }

@@ -2086,18 +2086,48 @@ def bicubic_resize_kernel():
 
 
 @lru_cache(maxsize=1)
+def png_output_spaces():
+    from ctypes import Structure, c_char_p, c_size_t
+
+    class Spaces(Structure):
+        _fields_ = [('source',c_char_p),('source_length',c_size_t),('target',c_char_p),('target_length',c_size_t)]
+
+    def prepare(space,target):
+        source = (space or '').encode('utf-8')
+        target = (target or '').encode('utf-8')
+        return Spaces(source,len(source),target,len(target))
+
+    return Spaces,prepare
+
+
+def read_encoded_png(address,length,release,status=0):
+    from ctypes import string_at
+    if not address:
+        if status==2:
+            raise ValueError('图片的 ICC 配置无效或与通道类型不匹配')
+        raise ValueError('无法编码 PNG')
+    try:
+        return string_at(address,length)
+    finally:
+        release(address,length)
+
+
+@lru_cache(maxsize=1)
 def framed_document_kernel():
-    from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_size_t, c_uint8, c_void_p, string_at
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_uint8, c_void_p
     import numpy as np
-    from image_color_spaces import GRAY_SPACES, PROFILED_SPACES, profile_bytes, transfer_parameters
+    from image_color_spaces import GRAY_SPACES, transfer_parameters
 
     library = native_paint_library()
     plan = getattr(library,'arachne_plan_document_frame_v1',None)
     if plan is None:
         return None
     pack = library.arachne_pack_document_frame_v1
-    encode = library.arachne_encode_document_frame_png_v1
+    encode = getattr(library,'arachne_encode_document_frame_png_v2',None)
+    if encode is None:
+        return None
     release = library.arachne_free_document_png_v1
+    Spaces,prepare_spaces = png_output_spaces()
     size,frame = c_size_t*2,c_double*4
 
     class Layout(Structure):
@@ -2111,7 +2141,7 @@ def framed_document_kernel():
     packed_args = [c_void_p,c_size_t,POINTER(Layout),POINTER(Encoding)]
     pack.argtypes = [*packed_args,c_void_p]
     pack.restype = None
-    encode.argtypes = [*packed_args,c_uint8,c_char_p,c_size_t,POINTER(c_size_t)]
+    encode.argtypes = [*packed_args,POINTER(Spaces),POINTER(c_size_t),POINTER(c_uint8)]
     encode.restype = c_void_p
     release.argtypes = [c_void_p,c_size_t]
     release.restype = None
@@ -2124,7 +2154,7 @@ def framed_document_kernel():
             raise ValueError('图像画布或输出尺寸无效')
         return result
 
-    def finish(pixels,side,layout,space,png=False):
+    def finish(pixels,side,layout,space,png=False,output_space=None):
         if (pixels.shape!=(side*side,4) or pixels.dtype!=np.float32 or not pixels.flags.carray):
             raise ValueError('图像合成颜色缓冲区无效')
         kind,*curve = transfer_parameters(space,True)
@@ -2138,16 +2168,9 @@ def framed_document_kernel():
             output = np.empty((height,width,4),dtype=np.uint8)
             pack(*args,output.ctypes.data)
             return output
-        tag = 1 if space=='srgb' else 2 if space=='linear' else 0
-        profile = profile_bytes(space) if space in PROFILED_SPACES else b''
-        length = c_size_t()
-        address = encode(*args,tag,profile,len(profile),byref(length))
-        if not address:
-            raise ValueError('无法编码 PNG')
-        try:
-            return string_at(address,length.value)
-        finally:
-            release(address,length.value)
+        length,status = c_size_t(),c_uint8()
+        address = encode(*args,byref(prepare_spaces(space,output_space)),byref(length),byref(status))
+        return read_encoded_png(address,length.value,release,status.value)
 
     return layout,finish
 
@@ -4060,21 +4083,22 @@ def profiled_copy_kernel():
 
 @lru_cache(maxsize=1)
 def document_png_kernels():
-    from ctypes import POINTER, byref, c_bool, c_char_p, c_double, c_size_t, c_ssize_t, c_uint8, c_uint32, c_void_p, string_at
+    from ctypes import POINTER, byref, c_bool, c_char_p, c_double, c_size_t, c_ssize_t, c_uint8, c_uint32, c_void_p
     import numpy as np
     from image_color_spaces import GRAY_SPACES, PROFILED_SPACES, profile_bytes
 
     library = native_paint_library()
-    encode = getattr(library,'arachne_encode_document_png_v1',None)
+    encode = getattr(library,'arachne_encode_document_png_v2',None)
     decode = getattr(library,'arachne_decode_gray_selection_png_v2',None)
     encode_clipboard = getattr(library,'arachne_encode_clipboard_png_v1',None)
     encode_edge = getattr(library,'arachne_encode_edge_preview_v1',None)
     if any(kernel is None for kernel in (encode,decode,encode_clipboard,encode_edge)):
         return None
     release = library.arachne_free_document_png_v1
+    Spaces,prepare_spaces = png_output_spaces()
     output = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     crop_type = c_uint32*4
-    encode.argtypes = [c_void_p,c_ssize_t,c_uint32,c_uint32,c_uint8,c_uint8,c_char_p,c_size_t,c_void_p]
+    encode.argtypes = [c_void_p,c_ssize_t,c_uint32,c_uint32,c_uint8,POINTER(Spaces),POINTER(c_size_t),POINTER(c_uint8)]
     encode.restype = c_void_p
     encode_clipboard.argtypes = [c_void_p,c_ssize_t,c_uint32,c_uint32,c_void_p,c_ssize_t,
                                  c_bool,c_bool,c_uint8,c_char_p,c_size_t,c_void_p,c_void_p]
@@ -4094,15 +4118,7 @@ def document_png_kernels():
         profile = profile_bytes(space) if space in PROFILED_SPACES else b''
         return tag,profile,len(profile)
 
-    def png_bytes(address, length):
-        if not address:
-            raise ValueError('无法编码 PNG')
-        try:
-            return string_at(address,length.value)
-        finally:
-            release(address,length.value)
-
-    def save(pixels,space=None):
+    def save(pixels,space=None,output_space=None):
         pixels = np.asarray(pixels,dtype=np.uint8)
         if pixels.ndim!=2 and (pixels.ndim!=3 or pixels.shape[2] not in (2,3,4)):
             raise ValueError('PNG 像素格式无效')
@@ -4111,10 +4127,10 @@ def document_png_kernels():
         expected = (components,1) if pixels.ndim==3 else (1,)
         if pixels.strides[1:]!=expected:
             pixels = np.ascontiguousarray(pixels)
-        format = 5 if space in GRAY_SPACES and components==4 else components
-        length = c_size_t()
-        address = encode(pixels.ctypes.data,pixels.strides[0],width,height,format,*tags(space),byref(length))
-        return png_bytes(address,length)
+        length,status = c_size_t(),c_uint8()
+        address = encode(pixels.ctypes.data,pixels.strides[0],width,height,components,
+                         byref(prepare_spaces(space,output_space)),byref(length),byref(status))
+        return read_encoded_png(address,length.value,release,status.value)
 
     def save_clipboard(pixels,space,mask,weighted):
         if pixels.ndim!=3 or pixels.shape[2]!=4 or pixels.dtype!=np.uint8:
@@ -4136,7 +4152,7 @@ def document_png_kernels():
                                    weighted,space in GRAY_SPACES,*tags(space),byref(length),byref(empty))
         if empty.value:
             raise ValueError('选区内没有可复制的像素')
-        return png_bytes(address,length)
+        return read_encoded_png(address,length.value,release)
 
     def save_edge(pixels, size, dimensions, frame, selection, view, space):
         if pixels is None:
@@ -4162,7 +4178,7 @@ def document_png_kernels():
         length = c_size_t()
         address = encode_edge(source,stride,size,mask,mask_stride,window,Dimensions(*dimensions),Frame(*frame),
                               edge_modes[view],space in GRAY_SPACES,*tags(space),byref(length))
-        return png_bytes(address,length)
+        return read_encoded_png(address,length.value,release)
 
     def load(file,size,crop=None,*,resize=None):
         left,top,width,height = crop or (0,0,size,size)
