@@ -8,7 +8,6 @@ from ctypes import POINTER, c_float, c_size_t, c_void_p
 from functools import lru_cache
 import json
 import runpy
-import shutil
 import sys
 from pathlib import Path
 
@@ -90,7 +89,8 @@ def apply_steps(steps):
         bpy.context.view_layer.update()
 
 
-def main(config):
+def main(request):
+    config = json.loads(Path(request).read_bytes())
     source = config['source']
     out = Path(config['out'])
     print('ARACHNE_MODEL_STAGE '+json.dumps({'stage':'保存模型副本'},ensure_ascii=False),flush=True)
@@ -102,22 +102,14 @@ def main(config):
     bpy.ops.wm.save_as_mainfile(filepath=str(out / 'model.blend'), check_existing=False)
     tools = Path(__file__).resolve().parent.parent / 'tools'
     sys.path.insert(0, str(tools))
-    participating = [obj.name for obj in meshes if
-                     not obj.name.lower().startswith(('ground', 'floor', 'backdrop'))]
-    for name, folder, script in (('cache', source['cacheRun'], 'geometry.py'),
-                                 ('guides', source['bundle'], 'prepare_guides.py')):
-        target = out / name
-        target.mkdir()
-        settings = json.loads((Path(folder) / 'resolved_config.json').read_bytes())
-        settings.update(model=str(out / 'model.blend'), camera_file=str(Path(source['bundle']) / 'cameras.json'),
-                        include_objects=participating)
-        if name == 'cache':
-            settings['mapping_materials'] = [source['material']]
-        (target / 'resolved_config.json').write_text(json.dumps(settings), encoding='utf-8')
-        shutil.copyfile(Path(source['bundle']) / 'cameras.json', target / 'cameras.json')
-        sys.argv = ['blender', '--', str(target)]
-        print('ARACHNE_MODEL_STAGE '+json.dumps({'stage':'计算投影与遮挡' if name=='cache' else '更新视图引导'},ensure_ascii=False),flush=True)
-        runpy.run_path(str(tools / script), run_name='__main__')
+    captures = read_blender_plan('arachne_prepare_legacy_capture_v1', {
+        'request': request, 'objects': [obj.name for obj in meshes],
+    })
+    for capture in captures:
+        sys.argv = ['blender', '--', capture['folder']]
+        print('ARACHNE_MODEL_STAGE '+json.dumps({'stage':capture['stage']},ensure_ascii=False),flush=True)
+        runpy.run_path(str(tools / capture['script']), run_name='__main__')
+
+
 if __name__ == '__main__':
-    config = json.loads(Path(sys.argv[sys.argv.index('--') + 1]).read_bytes())
-    main(config)
+    main(sys.argv[sys.argv.index('--') + 1])

@@ -3,13 +3,14 @@ import bpy
 import json
 import sys
 import time
-from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_bool, c_double, c_float, c_int8, c_size_t, c_void_p
+from ctypes import (CFUNCTYPE, POINTER, Structure, byref, c_bool, c_double,
+                    c_float, c_int8, c_int32, c_size_t, c_void_p)
 from pathlib import Path
 import numpy as np
 from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from projection_scope import protected_faces
-from blender_mesh import collect_mesh_faces
+from blender_mesh import collect_mesh_faces, projection_objects
 from blender_uv import write_uv_stream
 from native_paint_library import native_paint_library
 from registration_cache_io import write_registration_cache
@@ -17,7 +18,7 @@ from registration_cache_io import write_registration_cache
 
 def projection_rays(scene, objects, object_ids, polygon_ids, positions, normals,
                     excluded, views, center, settings):
-    kernel = getattr(native_paint_library(), 'arachne_legacy_projection_rays_v1', None)
+    kernel = getattr(native_paint_library(), 'arachne_legacy_projection_rays_v2', None)
     if kernel is None:
         raise RuntimeError('缺少 Rust 投影视图组件，请重新构建原生组件或更新桌面版')
     point = c_float * 3
@@ -25,22 +26,33 @@ def projection_rays(scene, objects, object_ids, polygon_ids, positions, normals,
         _fields_ = [('direction', point), ('right', point), ('up', point), ('span', c_double)]
     class Buffers(Structure):
         _fields_ = [(field, c_void_p) for field in
-                    ('positions', 'normals', 'excluded', 'centers', 'scores', 'candidates', 'partial')]
-    callback = CFUNCTYPE(c_int8, c_size_t, c_size_t, POINTER(point))
-    kernel.argtypes = [POINTER(Buffers), c_size_t, POINTER(View), c_size_t, POINTER(point),
+                    ('positions', 'normals', 'excluded', 'object_ids', 'polygon_ids',
+                     'centers', 'scores', 'candidates', 'partial')]
+    class Hit(Structure):
+        _fields_ = [('object', c_size_t), ('polygon', c_int32)]
+    callback = CFUNCTYPE(c_int8, c_size_t, POINTER(point), POINTER(point), POINTER(Hit))
+    kernel.argtypes = [POINTER(Buffers), c_size_t, POINTER(c_size_t), c_size_t,
+                       POINTER(View), c_size_t, POINTER(point),
                        c_double, c_float, callback]
     kernel.restype = c_bool
 
     evaluated = bpy.context.evaluated_depsgraph_get()
-    directions = [Vector(view['dir']).normalized() for view in views]
-    native = (View * len(views))(*(View(point(*direction), point(*view['right']), point(*view['up']), view['span'])
-                                  for direction, view in zip(directions, views)))
+    directions = [None] * len(views)
+    native = (View * len(views))(*(View(point(*view['dir']), point(*view['right']), point(*view['up']), view['span'])
+                                  for view in views))
+    handles = (c_size_t * len(objects))(*(obj.as_pointer() for obj in objects))
     failure = []
     @callback
-    def query(face, view, origin):
+    def query(view, origin, direction, output):
         try:
+            if directions[view] is None:
+                directions[view] = Vector(direction.contents)
             hit = scene.ray_cast(evaluated, Vector(origin.contents), directions[view])
-            return not hit[0] or (hit[4] == objects[object_ids[face]] and hit[3] == polygon_ids[face])
+            if not hit[0]:
+                return 0
+            output.contents.object = hit[4].as_pointer() if hit[4] is not None else 0
+            output.contents.polygon = hit[3]
+            return 1
         except BaseException as error:
             # Python exceptions cannot propagate through a native callback.
             failure.append(error)
@@ -51,8 +63,9 @@ def projection_rays(scene, objects, object_ids, polygon_ids, positions, normals,
     scores = np.zeros((count, len(views)), np.float32)
     candidates = np.zeros(scores.shape, np.uint8)
     partial = np.zeros_like(candidates)
-    buffers = Buffers(*(array.ctypes.data for array in (positions, normals, excluded, centers, scores, candidates, partial)))
-    if not kernel(byref(buffers), count, native, len(views), byref(point(*center)),
+    buffers = Buffers(*(array.ctypes.data for array in (
+        positions, normals, excluded, object_ids, polygon_ids, centers, scores, candidates, partial)))
+    if not kernel(byref(buffers), count, handles, len(handles), native, len(views), byref(point(*center)),
                   settings.get('min_projection_cos', 0), float(settings.get('ray_epsilon', 1e-4)), query):
         if failure:
             raise failure[0]
@@ -76,17 +89,7 @@ else:
     raise RuntimeError('Supported model formats: .obj and .blend')
 scene = bpy.context.scene
 
-all_meshes = [o for o in scene.objects if o.type == 'MESH']
-include = cfg.get('include_objects')
-if include:
-    absent = sorted(set(include) - {o.name for o in all_meshes})
-    if absent: raise RuntimeError('Missing selected objects: ' + ', '.join(absent))
-objects = [o for o in all_meshes if (not include or o.name in include) and not any(x in o.name for x in cfg['exclude_contains'])]
-if not objects: raise RuntimeError('No mesh objects selected')
-# Excluded objects do not occlude, as in the documented experiment. This is a
-# disposable background scene; the input file and current Blender are untouched.
-for obj in all_meshes:
-    if obj not in objects: bpy.data.objects.remove(obj, do_unlink=True)
+objects = projection_objects(cfg, remove_excluded=True)
 write_uv_stream(OUT/'original-uv-before.bin', objects)
 blocks = []
 mat_ids = {}

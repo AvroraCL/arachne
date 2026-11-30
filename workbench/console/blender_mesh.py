@@ -2,11 +2,34 @@
 from ctypes import POINTER, Structure, byref, c_bool, c_float, c_size_t, c_void_p
 from functools import lru_cache
 
+import bpy
 import bmesh
 import numpy as np
 
+from blender_shader_nodes import read_blender_plan
 from blender_uv import uv_property
 from native_paint_library import native_paint_library
+
+
+def projection_objects(settings, *, remove_excluded=False):
+    meshes = [obj for obj in bpy.context.scene.objects if obj.type == 'MESH']
+    plan = read_blender_plan('arachne_blender_scene_selection_v1', {
+        'objects': [obj.name for obj in meshes],
+        'include_objects': settings.get('include_objects'),
+        'exclude_contains': settings['exclude_contains'],
+    })
+    if 'missing' in plan:
+        raise RuntimeError('缺少指定的物体：' + ', '.join(plan['missing']))
+    selected = plan['selected']
+    if not selected:
+        raise RuntimeError('没有可参与投影的网格物体')
+    if remove_excluded:
+        # Excluded objects must not occlude in the disposable projection scene.
+        keep = set(selected)
+        for index, obj in enumerate(meshes):
+            if index not in keep:
+                bpy.data.objects.remove(obj, do_unlink=True)
+    return [meshes[index] for index in selected]
 
 
 class Surface(Structure):

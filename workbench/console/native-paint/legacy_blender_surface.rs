@@ -1,7 +1,10 @@
 //! Gather the legacy cache faces in Blender's triangle order.
 
-use crate::registration_surface::uv_in_range;
+use crate::{blender_json::return_plan, registration_surface::uv_in_range};
+use serde::Deserialize;
+use serde_json::json;
 use std::{
+    collections::BTreeSet,
     mem::MaybeUninit,
     slice::{from_raw_parts, from_raw_parts_mut},
 };
@@ -9,6 +12,55 @@ use std::{
 type Point = [f32; 3];
 type Uv = [[f32; 2]; 3];
 type Indices = [i32; 3];
+
+#[derive(Deserialize)]
+struct SceneSelection {
+    objects: Vec<String>,
+    include_objects: Option<Vec<String>>,
+    exclude_contains: Vec<String>,
+}
+
+impl SceneSelection {
+    fn plan(self) -> serde_json::Value {
+        let names: BTreeSet<_> = self.objects.iter().map(String::as_str).collect();
+        let included: BTreeSet<_> = self
+            .include_objects
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let missing: Vec<_> = included.difference(&names).copied().collect();
+        if !missing.is_empty() {
+            return json!({ "missing": missing });
+        }
+        let selected: Vec<_> = self
+            .objects
+            .iter()
+            .enumerate()
+            .filter(|(_, name)| {
+                (included.is_empty() || included.contains(name.as_str()))
+                    && !self.exclude_contains.iter().any(|part| name.contains(part))
+            })
+            .map(|(index, _)| index)
+            .collect();
+        json!({ "selected": selected })
+    }
+}
+
+/// # Safety
+/// Input contains length readable bytes. Size is writable and disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_blender_scene_selection_v1(
+    input: *const u8,
+    length: usize,
+    size: &mut usize,
+) -> *mut u8 {
+    let result = serde_json::from_slice::<SceneSelection>(unsafe { from_raw_parts(input, length) })
+        .map_err(|_| "旧投影场景的物体筛选设置无效")
+        .map(|request| serde_json::to_vec(&request.plan()));
+    return_plan(result, size)
+}
 
 #[repr(C)]
 pub struct BlenderSurface {

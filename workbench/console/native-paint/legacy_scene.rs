@@ -1,16 +1,19 @@
 //! Publish a verified cache for an edited Blender scene.
 
+use crate::blender_json::return_plan;
+use crate::glb_registration::{set, Object};
 use crate::glb_surface_cache::{
     collect_hashes, digest_file, member, read_json, remove_existing, stage, write_json,
 };
 use crate::legacy_atlas::build_legacy_atlases;
 use crate::legacy_guides::build_legacy_guides;
 use crate::legacy_viewport::LegacyUvStreams;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::slice::from_raw_parts;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -27,8 +30,22 @@ pub struct LegacyScene {
 struct Source {
     review_source: PathBuf,
     cache_run: PathBuf,
+    bundle: PathBuf,
     material: String,
     files: HashMap<PathBuf, String>,
+}
+
+#[derive(Deserialize)]
+struct CaptureRequest {
+    request: PathBuf,
+    objects: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct CaptureStage {
+    folder: PathBuf,
+    script: &'static str,
+    stage: &'static str,
 }
 
 #[derive(Deserialize)]
@@ -118,6 +135,54 @@ impl LegacyScene {
         Ok(true)
     }
 
+    fn prepare_capture(&self, objects: &[String]) -> Result<Vec<CaptureStage>> {
+        let participating: Vec<_> = objects
+            .iter()
+            .filter(|name| {
+                let lower = name.to_lowercase();
+                !["ground", "floor", "backdrop"]
+                    .iter()
+                    .any(|prefix| lower.starts_with(prefix))
+            })
+            .collect();
+        let model = self.out.join("model.blend");
+        let cameras = self.source.bundle.join("cameras.json");
+        let camera_data = fs::read(&cameras)?;
+        let mut stages = Vec::with_capacity(2);
+        for (name, baseline, script, stage) in [
+            (
+                "cache",
+                &self.source.cache_run,
+                "geometry.py",
+                "计算投影与遮挡",
+            ),
+            (
+                "guides",
+                &self.source.bundle,
+                "prepare_guides.py",
+                "更新视图引导",
+            ),
+        ] {
+            let folder = self.out.join(name);
+            let mut settings: Object = read_json(&baseline.join("resolved_config.json"))?;
+            set(&mut settings, "model", &model)?;
+            set(&mut settings, "camera_file", &cameras)?;
+            set(&mut settings, "include_objects", &participating)?;
+            if name == "cache" {
+                set(&mut settings, "mapping_materials", [&self.source.material])?;
+            }
+            fs::create_dir(&folder)?;
+            write_json(&folder.join("resolved_config.json"), settings)?;
+            fs::write(folder.join("cameras.json"), &camera_data)?;
+            stages.push(CaptureStage {
+                folder,
+                script,
+                stage,
+            });
+        }
+        Ok(stages)
+    }
+
     pub fn finish(&self) -> Result<()> {
         stage("校验原 UV 与保护区")?;
         let streams = LegacyUvStreams::new(&self.out, "scene");
@@ -153,4 +218,28 @@ impl LegacyScene {
         fs::rename(report, self.out.join("report.json"))?;
         Ok(())
     }
+}
+
+/// Stage inputs for Blender while its owning process holds the cache lock.
+///
+/// # Safety
+/// Input contains length readable bytes. Size is writable and disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_prepare_legacy_capture_v1(
+    input: *const u8,
+    length: usize,
+    size: &mut usize,
+) -> *mut u8 {
+    let result = (|| {
+        let request: CaptureRequest =
+            serde_json::from_slice(unsafe { from_raw_parts(input, length) })?;
+        LegacyScene::load(&request.request)?.prepare_capture(&request.objects)
+    })();
+    let response = match result {
+        Ok(stages) => serde_json::to_vec(&stages),
+        Err(error) => {
+            serde_json::to_vec(&json!({"error": format!("准备旧模型投影缓存失败：{error}")}))
+        }
+    };
+    return_plan(Ok(response), size)
 }

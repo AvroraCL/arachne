@@ -1,12 +1,20 @@
 //! Schedule legacy projection rays in their original face, view and sample order.
 
-use crate::mesh_vectors::blender_dot;
+use crate::mesh_vectors::{blender_dot, blender_unit};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 type Point = [f32; 3];
 type Triangle = [Point; 3];
-type RayQuery = extern "C" fn(usize, usize, *const Point) -> i8;
+type RayQuery = extern "C" fn(usize, *const Point, *const Point, &mut RayHit) -> i8;
 
+#[derive(Default)]
+#[repr(C)]
+pub struct RayHit {
+    object: usize,
+    polygon: i32,
+}
+
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub struct LegacyView {
     direction: Point,
@@ -20,6 +28,8 @@ pub struct LegacyVisibilityBuffers {
     positions: *const Triangle,
     normals: *const Point,
     excluded: *const u8,
+    object_ids: *const i32,
+    polygon_ids: *const i32,
     centers: *mut Point,
     scores: *mut f32,
     candidates: *mut u8,
@@ -90,14 +100,17 @@ fn project(
 /// Calculate face/view candidates and ask Blender only for evaluated ray hits.
 ///
 /// # Safety
-/// Input arrays and centers have count aligned entries. The zero-initialized
-/// scores, candidates and partial arrays have count * view_count entries.
-/// Outputs are disjoint; the callback borrows the origin only during the call
-/// and returns 0 for blocked, 1 for visible or -1 on error. It must not unwind.
+/// Face arrays and centers have count aligned entries. Object handles have
+/// object_count entries. The zero-initialized scores, candidates and partial
+/// arrays have count * view_count entries. Outputs are disjoint.
+/// The callback may borrow the origin, direction, and hit only during the call.
+/// It returns 0 for no hit, 1 with the hit data, or -1 on error.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_legacy_projection_rays_v1(
+pub unsafe extern "C" fn arachne_legacy_projection_rays_v2(
     buffers: &LegacyVisibilityBuffers,
     count: usize,
+    objects: *const usize,
+    object_count: usize,
     views: *const LegacyView,
     view_count: usize,
     center: &Point,
@@ -109,11 +122,21 @@ pub unsafe extern "C" fn arachne_legacy_projection_rays_v1(
         return false;
     };
     unsafe {
+        let objects = from_raw_parts(objects, object_count);
+        let object_ids = from_raw_parts(buffers.object_ids, count);
+        let polygon_ids = from_raw_parts(buffers.polygon_ids, count);
+        let views: Vec<_> = from_raw_parts(views, view_count)
+            .iter()
+            .map(|view| LegacyView {
+                direction: blender_unit(view.direction),
+                ..*view
+            })
+            .collect();
         project(
             from_raw_parts(buffers.positions, count),
             from_raw_parts(buffers.normals, count),
             from_raw_parts(buffers.excluded, count),
-            from_raw_parts(views, view_count),
+            &views,
             *center,
             cutoff,
             epsilon,
@@ -121,10 +144,14 @@ pub unsafe extern "C" fn arachne_legacy_projection_rays_v1(
             from_raw_parts_mut(buffers.scores, length),
             from_raw_parts_mut(buffers.candidates, length),
             from_raw_parts_mut(buffers.partial, length),
-            |face, view, origin| match query(face, view, &origin) {
-                0 => Some(false),
-                1 => Some(true),
-                _ => None,
+            |face, view, origin| {
+                let expected = *objects.get(object_ids[face] as usize)?;
+                let mut hit = RayHit::default();
+                match query(view, &origin, &views[view].direction, &mut hit) {
+                    0 => Some(true),
+                    1 => Some(hit.object == expected && hit.polygon == polygon_ids[face]),
+                    _ => None,
+                }
             },
         )
         .is_some()

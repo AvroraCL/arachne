@@ -9,7 +9,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from projection_scope import protected_faces
-from blender_mesh import collect_mesh_faces
+from blender_mesh import collect_mesh_faces, projection_objects
 from blender_uv import write_uv_stream
 from registration_cache_io import write_registration_cache
 
@@ -22,14 +22,7 @@ def main():
         bpy.ops.wm.obj_import(filepath=cfg['model'])
     else:
         bpy.ops.wm.open_mainfile(filepath=cfg['model'], load_ui=False)
-    all_meshes = [obj for obj in bpy.context.scene.objects if obj.type == 'MESH']
-    include = cfg.get('include_objects')
-    if include and set(include)-{obj.name for obj in all_meshes}:
-        raise RuntimeError('Missing included object(s): ' + ', '.join(sorted(set(include)-{o.name for o in all_meshes})))
-    objects = [obj for obj in all_meshes if (not include or obj.name in include) and
-               not any(word in obj.name for word in cfg['exclude_contains'])]
-    if not objects:
-        raise RuntimeError('No participating mesh objects')
+    objects = projection_objects(cfg)
     materials = list(dict.fromkeys(slot.material.name for obj in objects for slot in obj.material_slots if slot.material))
     slots = {name: index for index, name in enumerate(materials)}
     write_uv_stream(out/'original-uv-before.bin', objects)

@@ -1,6 +1,7 @@
 //! Replay legacy modeling changes with Blender's float32 matrix convention.
 
 use crate::blender_json::return_plan;
+use crate::mesh_vectors::blender_unit;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -140,17 +141,7 @@ pub unsafe extern "C" fn arachne_blender_world_normals_v1(
     for normal in unsafe { from_raw_parts_mut(normals, count) } {
         let [x, y, z] = *normal;
         let transformed = matrix.map(|[a, b, c]| dot([a, b, c, 0.0], [x, y, z, 0.0]));
-        // Match Vector.normalized() in Mathutils, including degenerate normals.
-        let squared = transformed
-            .iter()
-            .rev()
-            .fold(0.0_f64, |sum, &value| sum + f64::from(value).powi(2));
-        let unit = if squared > 1e-35 {
-            let scale = 1.0 / squared.sqrt() as f32;
-            transformed.map(|value| value * scale)
-        } else {
-            [0.0; 3]
-        };
+        let unit = blender_unit(transformed);
         *normal = if flip { unit.map(|value| -value) } else { unit };
     }
 }
