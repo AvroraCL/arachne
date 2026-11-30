@@ -96,6 +96,11 @@ fn main() -> ExitCode {
         [command, config] if command == "material-profiles" => arachne_paint::stage_material_profiles(Path::new(config)),
         [command, archive, output] if command == "unpack-project" => restore_archive::unpack(Path::new(archive), Path::new(output)),
         [command, staging, output] if command == "copy-restored-assets" => restore_archive::copy_assets(Path::new(staging), Path::new(output)),
+        [command, config, output, flags @ ..] if command == "copy-migrated-assets"
+            && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
+            if !flags.is_empty() { watch_owner(); }
+            arachne_paint::copy_migrated_assets(Path::new(config), Path::new(output))
+        }
         [command, config] if command == "registration-fingerprints" => registration_fingerprint::write_fingerprints(Path::new(config), io::stdout().lock()),
         [command, folder, input] if command == "describe-glb-registration" =>
             arachne_paint::write_glb_description(Path::new(folder), Path::new(input), io::BufWriter::new(io::stdout().lock())),

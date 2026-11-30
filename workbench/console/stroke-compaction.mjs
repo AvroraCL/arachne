@@ -72,3 +72,9 @@ export function freezeStrokeSurfaces(sha,items){
   if(result.error)throw Object.assign(Error(result.error),result.status===undefined?{}:{status:result.status});
   return result;
 }
+
+export function rebindMigratedPaint(paint,bindings){
+  const result=strokeCodec('stroke_migrate_surfaces',Buffer.from(JSON.stringify({paint,bindings})));
+  if(result.error)throw Object.assign(Error(result.error),result.status===undefined?{}:{status:result.status});
+  return result;
+}

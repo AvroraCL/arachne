@@ -1,7 +1,7 @@
 //! Install an audited Blender export with its original projection surface.
 
 use crate::document_png::open_raster;
-use crate::file_hash::digest_hex;
+use crate::file_hash::{digest_hex, HashWriter};
 use crate::glb_binary::{split_glb, write_glb};
 use crate::glb_registration::{field, set, Object};
 use crate::glb_surface_cache::{digest_file, member, write_json};
@@ -343,6 +343,38 @@ pub fn install_legacy_glb(config_path: &Path) -> Result<()> {
             "vertex_count": vertices, "material": source.material, "base": base
         }),
     )
+}
+
+pub fn copy_migrated_assets(config: &Path, destination: &Path) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Asset {
+        file: String,
+    }
+    #[derive(Deserialize)]
+    struct Request {
+        source: PathBuf,
+        assets: IndexMap<String, Asset>,
+    }
+
+    let request: Request = serde_json::from_reader(io::BufReader::new(File::open(config)?))?;
+    for (id, asset) in request.assets {
+        let valid_id = id.len() == 64
+            && id
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+        let name = format!("paint-{id}.png");
+        if !valid_id || asset.file != name {
+            return Err("旧工程素材登记无效".into());
+        }
+        let mut input = File::open(request.source.join(&name))?;
+        let output = File::create_new(destination.join(name))?;
+        let mut verified = HashWriter::new(output);
+        io::copy(&mut input, &mut verified)?;
+        if verified.finish()? != id {
+            return Err("迁移时涂装素材指纹变化".into());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -268,7 +268,7 @@ mod legacy_uv_audit;
 mod legacy_visibility;
 mod legacy_viewport;
 mod legacy_viewport_job;
-pub use legacy_glb::install_legacy_glb;
+pub use legacy_glb::{copy_migrated_assets, install_legacy_glb};
 pub use legacy_atlas::build_legacy_atlases;
 pub use legacy_guides::build_legacy_guides;
 pub use legacy_topology::restore_legacy_topology;

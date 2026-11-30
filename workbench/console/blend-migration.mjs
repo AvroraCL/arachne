@@ -1,18 +1,17 @@
 import fs from 'node:fs/promises';
-import {copyFileSync,constants} from 'node:fs';
 import path from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {ROOT,DATA,atomic,forkProject,hash,list,projectDir,read} from './store.mjs';
+import {ROOT,DATA,atomic,forkProject,list,projectDir,read} from './store.mjs';
 import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {installGlbRegistration} from './model-registration.mjs';
 import {verifyPaint} from './paint.mjs';
 import {registeredViewportModel} from './viewport.mjs';
-import {nativeModelSteps,readModelMetadata,validateModelState} from './model-binding.mjs';
+import {readModelMetadata} from './model-binding.mjs';
 import {surfaceBindingKey,validateSurfaceBindings} from './paint-surface-bindings.mjs';
-import {isStrokeBlock} from './public/stroke-blocks.mjs';
-import {encodeStrokeBlock,unpackStrokeBlock} from './stroke-compaction.mjs';
+import {legacyHistoryBaseline,rebindLegacyHistory} from './public/uv-selection-geometry.mjs';
+import {rebindMigratedPaint} from './stroke-compaction.mjs';
 
 const execute=promisify(execFile),active=new Map();
 export const isLegacyPaint=doc=>doc.workflowType==='pbr_paint'&&doc.source.bindingVersion===2&&
@@ -22,40 +21,15 @@ const conflict=doc=>Object.assign(Error('旧工程在迁移期间发生修改，
   {status:409,currentRevision:doc.revision});
 
 function rebind(snapshot,glbMetadata,topology,meta){
-  const digest=meta.source_sha256;
-  function bind(state){
-    if(!state)return state;
-    if(state.modelSha256!==meta.rawGlbSha256)
-      throw Error('无法确认旧建模记录的网格编号；原工程未修改');
-    const next={...state,binding:digest.slice(0,32),modelSha256:digest,
-      nativeSteps:nativeModelSteps(glbMetadata,state.steps,topology,digest)};
-    validateModelState(next);return next;
+  const history={modeling:snapshot.modeling,bindings:snapshot.paint.surfaceBindings};
+  if(history.bindings)validateSurfaceBindings(snapshot.paint);
+  const next=rebindLegacyHistory({history,oldSha:meta.rawGlbSha256,newSha:meta.source_sha256},glbMetadata,topology);
+  if(next.modeling)snapshot.modeling=next.modeling;
+  if(next.bindings){
+    const bindings=Object.entries(next.bindings).map(([old,state])=>[old,surfaceBindingKey(state),state]);
+    snapshot.paint=rebindMigratedPaint(snapshot.paint,bindings);
+    validateSurfaceBindings(snapshot.paint);
   }
-  if(snapshot.modeling)snapshot.modeling=bind(snapshot.modeling);
-  if(!snapshot.paint.surfaceBindings)return;
-  validateSurfaceBindings(snapshot.paint);
-  const lookup=new Map(),bindings={};
-  for(const [key,state] of Object.entries(snapshot.paint.surfaceBindings)){
-    const next=bind(state),updated=surfaceBindingKey(next);
-    lookup.set(key,updated);bindings[updated]=next;
-  }
-  function rebindItem(item){
-    if(item.surfaceBinding!==undefined)item.surfaceBinding=lookup.get(item.surfaceBinding);
-    return item;
-  }
-  for(const layer of snapshot.paint.layers){
-    rebindItem(layer);
-    for(const field of ['strokes','maskStrokes']){
-      if(!layer[field])continue;
-      layer[field]=layer[field].map(item=>{
-        if(!isStrokeBlock(item)||!item.bindings?.length)return rebindItem(item);
-        const strokes=unpackStrokeBlock(item,{mask:field==='maskStrokes',spatial:true});
-        return {...encodeStrokeBlock(strokes.map(rebindItem)),...(item.inverted?{inverted:true}:{})};
-      });
-    }
-  }
-  snapshot.paint.surfaceBindings=bindings;
-  validateSurfaceBindings(snapshot.paint);
 }
 
 async function migrate(doc,signal){
@@ -64,10 +38,7 @@ async function migrate(doc,signal){
   const legacyUV=record.uv_before_sha256,sourceSha256=source.files[source.reviewSource];
   if(record.uv_unchanged!==true||!/^[a-f0-9]{64}$/.test(legacyUV)||record.uv_after_sha256!==legacyUV)
     throw Error('旧工程的原 UV 尚未通过登记校验');
-  const hashes=new Set([doc.modeling,...Object.values(doc.paint.surfaceBindings||{})]
-    .filter(Boolean).map(state=>state.modelSha256));
-  if(hashes.size>1)throw Error('旧工程包含多个模型版本，无法安全迁移建模记录');
-  const [baselineSha256]=hashes;
+  const baselineSha256=legacyHistoryBaseline({modeling:doc.modeling,bindings:doc.paint.surfaceBindings});
   let baseline;
   if(baselineSha256)try{
     const model=registeredViewportModel(doc);
@@ -99,11 +70,13 @@ async function migrate(doc,signal){
     }
     const meta=await json(path.join(staging,'metadata.json'));
     const snapshot=structuredClone(doc);
-    if(hashes.size){
+    if(baselineSha256){
       rebind(snapshot,readModelMetadata(path.join(staging,'model.glb')),
         await fs.readFile(path.join(staging,'topology.json')),meta);
     }
-    const assets=Object.entries(snapshot.paint.assets);
+    const assets=path.join(scratch,'paint-assets.json');
+    const hasAssets=Object.keys(snapshot.paint.assets).length>0;
+    if(hasAssets)atomic(assets,{source:path.join(projectDir(doc.id),'assets'),assets:snapshot.paint.assets});
     const current=read(doc.id);
     if(current.revision!==doc.revision)throw conflict(current);
     return await installGlbRegistration(staging,async native=>{
@@ -112,15 +85,18 @@ async function migrate(doc,signal){
       snapshot.migration={version:1,projectId:doc.id,revision:doc.revision,legacyModelSha256:sourceSha256,legacyUvSha256:legacyUV};
       const latest=read(doc.id);
       if(latest.revision!==doc.revision)throw conflict(latest);
-      return forkProject(doc.id,snapshot,doc.name.slice(0,94)+' · GLB',destination=>{
-        for(const [id,asset] of assets){
-          if(!/^[a-f0-9]{64}$/.test(id)||asset.file!=='paint-'+id+'.png')throw Error('旧工程素材登记无效');
-          const original=path.join(projectDir(doc.id),'assets',asset.file);
-          const file=path.join(destination,asset.file);
-          copyFileSync(original,file,constants.COPYFILE_EXCL);
-          if(hash(file)!==id)throw Error('迁移时涂装素材指纹变化');
+      return forkProject(doc.id,snapshot,doc.name.slice(0,94)+' · GLB',hasAssets?async destination=>{
+        try{
+          await execute(paintToolsExecutable(),['copy-migrated-assets',assets,destination,'--owned'],
+            {cwd:ROOT,windowsHide:true,signal,timeout:10*60_000,maxBuffer:256*1024});
+        }catch(error){
+          signal.throwIfAborted();
+          throw Error(error.stderr?.trim().split(/\r?\n/).at(-1)||'无法复制迁移后的涂装素材；原工程未修改');
         }
-      });
+        signal.throwIfAborted();
+        const after=read(doc.id);
+        if(after.revision!==doc.revision)throw conflict(after);
+      }:undefined);
     });
   }finally{await fs.rm(scratch,{recursive:true,force:true});}
 }

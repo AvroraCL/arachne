@@ -38,7 +38,11 @@ fn digest(value: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn rebind(input: &RawValue, mask: bool, replacement: &RawValue) -> Result<Block, &'static str> {
+fn rebind<'a>(
+    input: &RawValue,
+    mask: bool,
+    replacement: impl Fn(&str) -> Option<&'a RawValue>,
+) -> Result<Block, &'static str> {
     let fields: IndexMap<String, &RawValue> =
         serde_json::from_str(input.get()).map_err(|_| INVALID)?;
     let block: Block = serde_json::from_str(input.get()).map_err(|_| INVALID)?;
@@ -68,8 +72,11 @@ fn rebind(input: &RawValue, mask: bool, replacement: &RawValue) -> Result<Block,
         serde_json::from_slice(&json).map_err(|_| DECODE)?;
     for stroke in &mut strokes {
         if let Some(binding) = stroke.get_mut("surfaceBinding") {
-            if serde_json::from_str::<String>(binding.get()).is_ok_and(|key| key == ORIGINAL) {
-                *binding = replacement;
+            if let Some(next) = serde_json::from_str::<String>(binding.get())
+                .ok()
+                .and_then(|key| replacement(&key))
+            {
+                *binding = next;
             }
         }
     }
@@ -88,7 +95,12 @@ fn edits(input: &[u8]) -> Result<Vec<(usize, Option<Block>)>, &'static str> {
     let mut updates = Vec::new();
     for (index, item) in request.items.into_iter().enumerate() {
         if let Some(block) = item.block {
-            updates.push((index, Some(rebind(block, item.mask, &replacement)?)));
+            updates.push((
+                index,
+                Some(rebind(block, item.mask, |key| {
+                    (key == ORIGINAL).then_some(replacement.as_ref())
+                })?),
+            ));
         } else if item.binding.is_some_and(|value| {
             serde_json::from_str::<String>(value.get()).is_ok_and(|key| key == ORIGINAL)
         }) {
@@ -105,4 +117,94 @@ pub(super) fn freeze(input: &[u8]) -> Vec<u8> {
         Err(error) => serde_json::to_vec(&json!({ "error": error })),
     }
     .expect("surface rebind reply is JSON")
+}
+
+type Record = IndexMap<String, Box<RawValue>>;
+const INVALID_BINDING: &str = "绘制表面版本不存在或不适用于此内容";
+
+#[derive(Deserialize)]
+struct Migration {
+    paint: Record,
+    bindings: Vec<(String, String, Box<RawValue>)>,
+}
+
+fn migration_paint(input: &[u8]) -> Result<Record, &'static str> {
+    let Migration {
+        mut paint,
+        bindings,
+    } = serde_json::from_slice(input).map_err(|_| INVALID_BINDING)?;
+    let mut lookup = IndexMap::new();
+    let mut table = IndexMap::new();
+    for (old, new, state) in bindings {
+        lookup.insert(old, to_raw_value(&new).map_err(|_| INVALID_BINDING)?);
+        table.insert(new, state);
+    }
+    let update = |node: &mut Record| -> Result<(), &'static str> {
+        if let Some(binding) = node.get_mut("surfaceBinding") {
+            let old: String = serde_json::from_str(binding.get()).map_err(|_| INVALID_BINDING)?;
+            *binding = lookup.get(&old).ok_or(INVALID_BINDING)?.clone();
+        }
+        Ok(())
+    };
+    if let Some(raw) = paint
+        .get_mut("sourceMaterials")
+        .filter(|raw| raw.get() != "null")
+    {
+        let mut materials: IndexMap<String, Record> =
+            serde_json::from_str(raw.get()).map_err(|_| INVALID_BINDING)?;
+        for factors in materials.values_mut() {
+            if let Some(raw_mark) = factors.get_mut("mark").filter(|mark| mark.get() != "null") {
+                let mut mark: Record =
+                    serde_json::from_str(raw_mark.get()).map_err(|_| INVALID_BINDING)?;
+                update(&mut mark)?;
+                *raw_mark = to_raw_value(&mark).map_err(|_| INVALID_BINDING)?;
+            }
+        }
+        *raw = to_raw_value(&materials).map_err(|_| INVALID_BINDING)?;
+    }
+    let raw_layers = paint.get_mut("layers").ok_or(INVALID_BINDING)?;
+    let mut layers: Vec<Record> =
+        serde_json::from_str(raw_layers.get()).map_err(|_| INVALID_BINDING)?;
+    for layer in &mut layers {
+        update(layer)?;
+        for field in ["strokes", "maskStrokes"] {
+            let Some(raw) = layer.get_mut(field).filter(|raw| raw.get() != "null") else {
+                continue;
+            };
+            let mut items: Vec<Box<RawValue>> =
+                serde_json::from_str(raw.get()).map_err(|_| INVALID_BINDING)?;
+            for item in &mut items {
+                let mut record: Record =
+                    serde_json::from_str(item.get()).map_err(|_| INVALID_BINDING)?;
+                if record.contains_key("strokeBlock") {
+                    let block: Block = serde_json::from_str(item.get()).map_err(|_| INVALID)?;
+                    if !block.bindings.is_empty() {
+                        let result = rebind(item, field == "maskStrokes", |key| {
+                            lookup.get(key).map(Box::as_ref)
+                        })?;
+                        *item = to_raw_value(&result).map_err(|_| ENCODE)?;
+                    }
+                } else if record.contains_key("surfaceBinding") {
+                    update(&mut record)?;
+                    *item = to_raw_value(&record).map_err(|_| INVALID_BINDING)?;
+                }
+            }
+            *raw = to_raw_value(&items).map_err(|_| INVALID_BINDING)?;
+        }
+    }
+    *raw_layers = to_raw_value(&layers).map_err(|_| INVALID_BINDING)?;
+    paint.insert(
+        "surfaceBindings".into(),
+        to_raw_value(&table).map_err(|_| INVALID_BINDING)?,
+    );
+    Ok(paint)
+}
+
+pub(super) fn migrate(input: &[u8]) -> Vec<u8> {
+    match migration_paint(input) {
+        Ok(paint) => serde_json::to_vec(&paint),
+        Err(ENCODE) => serde_json::to_vec(&json!({ "error": ENCODE, "status": 503 })),
+        Err(error) => serde_json::to_vec(&json!({ "error": error })),
+    }
+    .expect("surface migration reply is JSON")
 }

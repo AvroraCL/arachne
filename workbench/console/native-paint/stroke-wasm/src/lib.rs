@@ -166,6 +166,13 @@ pub unsafe extern "C" fn stroke_freeze_surfaces(input: *const u8, length: usize)
 }
 
 /// # Safety
+/// The input buffer is readable for length initialized bytes.
+#[no_mangle]
+pub unsafe extern "C" fn stroke_migrate_surfaces(input: *const u8, length: usize) -> u64 {
+    output(Some(surface_rebind::migrate(unsafe { from_raw_parts(input, length) })))
+}
+
+/// # Safety
 /// `input` must be readable for `length` initialized bytes.
 #[no_mangle]
 pub unsafe extern "C" fn stroke_plan(input: *const u8, length: usize) -> u64 {
