@@ -10,7 +10,8 @@ import {prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {captureVertexPositions,transformVertexPositions} from '../public/model-edit-steps.mjs';
 
 import {profileFile,profileScene} from '../public/profile-model.mjs';
-import {inspectObj,prepareModelUpdateGeometry,recoverModelStepsGeometry} from '../public/uv-selection-geometry.mjs';
+import {checkModelGeometryReport,inspectObj,legacyViewportCacheKeys,modelGeometryCacheKey,modelGeometryCacheKind,
+  prepareModelUpdateGeometry,recoverModelStepsGeometry} from '../public/uv-selection-geometry.mjs';
 
 test.before(async()=>{
   const originalFetch=globalThis.fetch;
@@ -24,6 +25,32 @@ test.before(async()=>{
 });
 
 const matrix=new Matrix4().makeTranslation(2,3,4).toArray();
+test('model cache planning preserves published native and legacy cache identities',()=>{
+  const source='a'.repeat(64),material='壳体 / 🚁';
+  const files=[['/工程 外壳/稿件.glb',source],['/工程 外壳/A.png','b'.repeat(64)]];
+  assert.equal(modelGeometryCacheKey({material,files,fingerprint:null,legacyScene:true}),
+    '173186d427ee3bc1a9931b59bf4f8d0f1af3222af90f704368519a1930c75487');
+  assert.equal(modelGeometryCacheKey({material,files,fingerprint:source,legacyScene:false,worker:'c'.repeat(64)}),
+    '62abb97ab9810677ca45a89145ea41c0f49b18f4132c9b26062afb63839f9ba4');
+  assert.deepEqual(legacyViewportCacheKeys(source,material),[
+    'fc1d4f92b23a8da1beb323bf250eb23b','2596af2c858798c5d84325e180da01e6',
+  ]);
+  assert.equal(modelGeometryCacheKind(false,false,true,true,true),0);
+  assert.equal(modelGeometryCacheKind(false,false,true,false,true),1);
+  assert.equal(modelGeometryCacheKind(false,false,true,false,false),2);
+  assert.equal(modelGeometryCacheKind(false,true,false,false,false),2);
+});
+
+test('model cache reports reject a stale fingerprint and invalid registered file entries',()=>{
+  const source='a'.repeat(64),file='b'.repeat(64);
+  const report={modelFingerprint:null,sourceSha256:source,uvUnchanged:true,files:{'cache/mapping/surface.npz':file}};
+  const check=(value,fingerprint=null)=>checkModelGeometryReport(Buffer.from(JSON.stringify(value)),fingerprint,source);
+  assert.equal(check(report),true);
+  assert.throws(()=>check(report,'c'.repeat(64)),/修订或 UV/);
+  assert.throws(()=>check({...report,files:{'cache/../base.png':file}}),/文件清单/);
+  assert.throws(()=>check({...report,files:{'cache/guide.png':'wrong'}}),/文件清单/);
+});
+
 test('GLB update keeps only the absolute-edit replay prefix',()=>{
   const oldSha='b'.repeat(64),modelSha256='c'.repeat(64);
   const vertex={vertices:[2],positions:[1,.25,0]};

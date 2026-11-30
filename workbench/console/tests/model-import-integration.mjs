@@ -100,17 +100,17 @@ async function verifyModelUpdate(){
   const create=await fetch(origin+'/api/projects/model-import?material=1',{method:'POST',headers,body:model.bytes});
   const doc=await create.json();
   assert.equal(create.status,201,JSON.stringify(doc));
-  const path='/api/projects/'+doc.id+'/paint';
-  const painted=await api(path+'/commands',{revision:doc.revision,operations:[
+  const paintRoute='/api/projects/'+doc.id+'/paint';
+  const painted=await api(paintRoute+'/commands',{revision:doc.revision,operations:[
     {op:'add',kind:'fill',patch:{name:'蒙版返工',maskEnabled:true,maskBase:.6}}
   ]});
   const stroke={radius:.12,opacity:1,hardness:.9,value:1,
     stamps:Array.from({length:1024},()=>[.30,0,.225,0,0,1])};
-  const pinned=await api(path+'/commands',{revision:painted.revision,operations:[
+  const pinned=await api(paintRoute+'/commands',{revision:painted.revision,operations:[
     {op:'stroke',target:'mask',id:painted.paint.layers[0].id,stroke}
   ]});
   assert.deepEqual(pinned.paint.layers[0].maskStrokes[0].bindings,['original']);
-  const update=(revision,body)=>fetch(origin+path+'/update-glb?revision='+revision,{method:'POST',headers,body});
+  const update=(revision,body)=>fetch(origin+paintRoute+'/update-glb?revision='+revision,{method:'POST',headers,body});
   const firstUpdate=await update(pinned.revision,sampleModel(true,.26).bytes);
   assert.equal(firstUpdate.status,200);
   const plain=await firstUpdate.json();
@@ -120,9 +120,9 @@ async function verifyModelUpdate(){
   assert.deepEqual(rebound.bindings,[oldSha]);
   assert.deepEqual(plain.paint.surfaceBindings,{[oldSha]:null});
   assert.deepEqual(unpackStrokeBlock(rebound,{spatial:true,mask:true}),[{...stroke,surfaceBinding:oldSha}]);
-  const unbound=await api(path+'/undo',{revision:plain.revision});
+  const unbound=await api(paintRoute+'/undo',{revision:plain.revision});
   assert.deepEqual(unbound.paint,pinned.paint);
-  const restored=await api(path+'/undo',{revision:unbound.revision});
+  const restored=await api(paintRoute+'/undo',{revision:unbound.revision});
   assert.deepEqual(restored.paint,painted.paint);
   assert.deepEqual(restored.source,doc.source);
   const oldManifest=await api('/api/projects/'+doc.id+'/viewport');
@@ -137,14 +137,14 @@ async function verifyModelUpdate(){
   const expected=nativeModelSteps(registered,steps,topology);
   const unrelated=structuredClone(expected);
   unrelated[0].targets[0].object='错误物体';
-  const denied=await fetch(origin+path+'/model',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+  const denied=await fetch(origin+paintRoute+'/model',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
     body:JSON.stringify({revision:restored.revision,modeling:{...binding,nativeSteps:unrelated}})});
   assert.equal(denied.status,400);
   assert.match((await denied.json()).error,/网格目标或共享顶点/);
   assert.equal((await api('/api/projects/'+doc.id)).revision,restored.revision);
-  const modeled=await api(path+'/model',{revision:restored.revision,modeling:binding});
+  const modeled=await api(paintRoute+'/model',{revision:restored.revision,modeling:binding});
   assert.deepEqual(modeled.modeling.nativeSteps,expected);
-  const authored=await api(path+'/commands',{revision:modeled.revision,operations:[
+  const authored=await api(paintRoute+'/commands',{revision:modeled.revision,operations:[
     {op:'update',id:painted.paint.layers[0].id,patch:{maskBase:0,values:{...painted.paint.base,color:'#dec04a'}}},
     {op:'stroke',target:'mask',id:painted.paint.layers[0].id,stroke:{
       radius:.12,opacity:1,hardness:.9,value:1,stamps:[[.30,0,.225,0,0,1]]
@@ -153,7 +153,7 @@ async function verifyModelUpdate(){
   const mark=authored.paint.layers[0].maskStrokes[0];
   assert.deepEqual(authored.paint.surfaceBindings[mark.surfaceBinding],modeled.modeling);
   async function projectedPixels(doc){
-    const job=await api(path+'/preview',{revision:doc.revision,requestId:'surface-'+doc.revision});
+    const job=await api(paintRoute+'/preview',{revision:doc.revision,requestId:'surface-'+doc.revision});
     const bake=await until(async()=>{
       const result=await api('/api/projects/'+doc.id+'/jobs/'+job.id);
       if(result.status==='failed')throw Error(result.error);
@@ -193,14 +193,34 @@ async function verifyModelUpdate(){
   assert.equal((await update(authored.revision,revised)).status,409);
   const same=await update(edited.revision,revised);
   assert.match((await same.json()).error,/相同/);
-  const undo=await api(path+'/undo',{revision:edited.revision});
+  const undo=await api(paintRoute+'/undo',{revision:edited.revision});
   assert.deepEqual(undo.modeling,authored.modeling);
   assert.deepEqual(undo.source,doc.source);
   assert.deepEqual(undo.paint,authored.paint);
-  const redo=await api(path+'/redo',{revision:undo.revision});
+  const redo=await api(paintRoute+'/redo',{revision:undo.revision});
   assert.deepEqual(redo.modeling,edited.modeling);
   assert.deepEqual(redo.source,edited.source);
-  console.log('PASS GLB revision update, modeling replay, conflicting absolute vertices, rejected UV change, stale revision and undo/redo');
+  const ready=await api(paintRoute+'/model-state');
+  assert.equal(ready.status,'ready');
+  const cacheRoot=path.resolve(path.dirname(redo.source.reviewSource),'../../model-geometry');
+  let verifiedFile;
+  for(const name of await fs.readdir(cacheRoot)){
+    const folder=path.join(cacheRoot,name);
+    const report=await fs.readFile(path.join(folder,'report.json'),'utf8')
+      .then(JSON.parse,error=>{if(error.code!=='ENOENT')throw error;});
+    if(report?.modelFingerprint===ready.fingerprint&&report.sourceSha256===manifest.modelSha256){
+      verifiedFile=path.join(folder,Object.keys(report.files)[0]);
+      break;
+    }
+  }
+  assert.ok(verifiedFile,'edited surface cache exists');
+  await fs.appendFile(verifiedFile,'cache verification fixture');
+  const invalid=await Promise.all([api(paintRoute+'/model-state'),api(paintRoute+'/model-state')]);
+  for(const status of invalid){
+    assert.equal(status.status,'failed');
+    assert.match(status.error,/建模缓存文件指纹变化/);
+  }
+  console.log('PASS GLB update, matching 4K results, undo/redo and rejection of changed cache bytes');
 }
 
 async function verifyProceduralMasks(cubeId){

@@ -4,6 +4,7 @@ import {registeredViewportModel,viewportManifest} from './viewport.mjs';
 import {historicalSource} from './model-registration.mjs';
 import {pinSurfaceInputs} from './paint-surface-bindings.mjs';
 import {modelFingerprint,validateModelState,verifyModelStepTargets} from './model-binding.mjs';
+import {checkModelGeometryReport,modelGeometryCacheKey,modelGeometryCacheKind} from './public/uv-selection-geometry.mjs';
 export {modelFingerprint,validateModelState,nativeModelSteps} from './model-binding.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,31 +13,34 @@ import {spawn} from 'node:child_process';
 import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {ROOT,DATA,atomic,hash,commit,read} from './store.mjs';
 import {createGeometryQueue,waitForGeometry} from './geometry-queue.mjs';
+import {verifyFileBatch} from './file-fingerprint.mjs';
 
-const builds=new Map(),verified=new Map(),buildQueue=createGeometryQueue();
-// Keep the cache identity of the Python renderer with the same face order and texels.
-function legacySceneVersion(){
-  return [
-    '2d0a374558d7b49b4e71d7eb4228d2f5b1864c164025ecc8d9cfe8ac3e78708e', // project_model.py
-    'd0a3938a866a10ea581bfb9edb4b8b38ade1d3168bd556e3efb0fc85a83ae5c3', // geometry.py
-    '798eda5b8c1a1ba55da42dcedfaa0103d0d29ff705e73d8b513a162942a70aa3', // prepare_guides.py
-    '56931ceb7238feb7abc4229c5afce09bbf14f27936bccc782b7400991e2e4bd6', // guide_raster.py
-    '8abdbe8a21aecce9bc0439f1cd86eecd222f309c2542c7dacb1cbedde61e0f8d', // projection_scope.py
-    'c718c5df706368310bc0d7695620d8401c2900a41736cccf9f034dcd42258427', // uv_raster.py
-    '8f2b8f3b848138f1b014cbc451b5fab63d5534eb31f8ef6c0460ff264391c7a1' // view_select.py
-  ];
-}
+const builds=new Map(),verified=new Map(),verifying=new Map();
+const buildQueue=createGeometryQueue(),verificationQueue=createGeometryQueue();
 let surfaceWorker;
 export function surfaceWorkerFingerprint(){
   const file=paintToolsPath();
   if(!fs.existsSync(file))return 'native-surface-unavailable';
   return surfaceWorker??=hash(file);
 }
-function verifyFile(file,expected){
-  const stat=fs.statSync(file),key=[stat.ino,stat.size,stat.mtimeMs,stat.ctimeMs,expected].join(':');
-  if(verified.get(file)===key)return;
-  if(hash(file)!==expected)throw Error('建模缓存文件指纹变化');
-  verified.set(file,key);
+function verifyCacheFiles(folder,files){
+  const checks=[];
+  for(const [name,sha256] of Object.entries(files)){
+    const file=path.join(folder,name),stat=fs.statSync(file);
+    const key=[stat.ino,stat.size,stat.mtimeMs,stat.ctimeMs,sha256].join(':');
+    if(verified.get(file)!==key)checks.push({file,key,sha256,changed:'建模缓存文件指纹变化'});
+  }
+  if(!checks.length)return;
+  const signature=JSON.stringify(checks.map(({file,key})=>[file,key]));
+  const pending=verifying.get(folder);
+  if(pending?.signature===signature)return pending.promise;
+  const promise=verificationQueue.submit(()=>verifyFileBatch(checks)).then(()=>{
+    for(const {file,key} of checks)verified.set(file,key);
+  }).finally(()=>{
+    if(verifying.get(folder)?.promise===promise)verifying.delete(folder);
+  });
+  verifying.set(folder,{signature,promise});
+  return promise;
 }
 const digest=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const invalid=()=>{throw Error('建模命令或模型绑定无效');};
@@ -52,18 +56,18 @@ export function saveProjectModel(doc,{revision,modeling}){
   return commit(doc.id,revision,next=>{pinSurfaceInputs(next);next.modeling=structuredClone(bound);return next;},[{op:'model',steps:bound.steps.length}]);
 }
 function location(doc,legacyScene){
-  const fingerprint=modelFingerprint(doc),native=doc.source.format==='glb';
-  if(!doc.textureSetName&&!fingerprint&&(!native||doc.source.preservedSurface))return null;
-  if(!fingerprint&&!doc.textureSetName){
-    const folder=path.dirname(doc.source.cacheRun),relative=path.relative(DATA,folder);
-    if(relative&&!relative.startsWith('..'+path.sep)&&relative!=='..'&&!path.isAbsolute(relative))
-      return {key:folder,folder,fingerprint};
-  }
-  const version=legacyScene?legacySceneVersion():[surfaceWorkerFingerprint()];
-  const key=digest([doc.source.material,Object.entries(doc.source.files),fingerprint,version]);
+  const fingerprint=modelFingerprint(doc),{source}=doc;
+  const folder=source.cacheRun==null?null:path.dirname(source.cacheRun);
+  const relative=folder&&path.relative(DATA,folder);
+  const local=Boolean(relative&&!relative.startsWith('..'+path.sep)&&relative!=='..'&&!path.isAbsolute(relative));
+  const kind=modelGeometryCacheKind(Boolean(fingerprint),Boolean(doc.textureSetName),source.format==='glb',Boolean(source.preservedSurface),local);
+  if(kind===0)return null;
+  if(kind===1)return {key:folder,folder,fingerprint};
+  const key=modelGeometryCacheKey({material:source.material,files:Object.entries(source.files),fingerprint,legacyScene,
+    worker:legacyScene?undefined:surfaceWorkerFingerprint()});
   return {key,folder:path.join(DATA,'model-geometry',key),fingerprint};
 }
-export function modelGeometry(doc,{legacyScene=false}={}){
+export async function modelGeometry(doc,{legacyScene=false}={}){
   const item=location(doc,legacyScene);if(!item)return {source:doc.source,status:'ready'};
   const state=builds.get(item.key);
   if(['queued','running'].includes(state?.status))return {...item,status:state.status,stage:state.stage};
@@ -71,10 +75,10 @@ export function modelGeometry(doc,{legacyScene=false}={}){
   if(!fs.existsSync(reportFile))
     return {...item,status:state&&state.status!=='ready'?state.status:'idle',error:state?.error};
   try{
-    const report=JSON.parse(fs.readFileSync(reportFile,'utf8'));
-    if(report.modelFingerprint!==item.fingerprint||report.sourceSha256!==doc.source.files[doc.source.reviewSource]||!report.uvUnchanged)
-      throw Error('建模缓存的修订或 UV 指纹不一致');
-    for(const [file,expected] of Object.entries(report.files))verifyFile(path.join(item.folder,file),expected);
+    const bytes=fs.readFileSync(reportFile);
+    checkModelGeometryReport(bytes,item.fingerprint,doc.source.files[doc.source.reviewSource]);
+    const report=JSON.parse(bytes.toString('utf8'));
+    await verifyCacheFiles(item.folder,report.files);
     const source={...doc.source,...(legacyScene?{reviewSource:path.join(item.folder,'model.blend')}:{}),cacheRun:path.join(item.folder,'cache'),bundle:path.join(item.folder,'guides')};
     return {...item,status:'ready',stage:'模型表面已就绪',source,report};
   }catch(error){return {...item,status:'failed',error:error.message,invalid:true};}
@@ -84,11 +88,11 @@ function referenceDocuments(doc){
     .map(([key,state])=>[key,{...doc,modeling:state,source:doc.source.format==='glb'
       ?historicalSource(doc.source,state?.modelSha256??key):doc.source}]);
 }
-export function modelGeometryStatus(doc){
-  const current=modelGeometry(doc);
+export async function modelGeometryStatus(doc){
+  const current=await modelGeometry(doc);
   let result=current,reference=null;
   if(current.status==='ready')for(const [key,snapshot] of referenceDocuments(doc)){
-    const pending=modelGeometry(snapshot);
+    const pending=await modelGeometry(snapshot);
     if(pending.status!=='ready'){result=pending;reference=key;break;}
   }
   const state=builds.get(result.key);
@@ -99,16 +103,17 @@ export function modelGeometryStatus(doc){
 export function modelGeometryLog(doc,binding){
   let snapshot=doc;
   if(binding){const entry=referenceDocuments(doc).find(([key])=>key===binding);if(!entry)throw Error('绘制表面版本不存在');snapshot=entry[1];}
-  const result=modelGeometry(snapshot);if(!result.folder)throw Error('当前模型没有准备日志');
+  const result=location(snapshot,false);if(!result?.folder)throw Error('当前模型没有准备日志');
   return path.join(result.folder,'build.log');
 }
 export async function preparePaintGeometry(doc,options={}){
   if(options.legacyScene&&doc.source.format==='glb')throw Error('GLB 工程支持路径追踪出图、GLB 和贴图导出');
   const baseline=doc.source.format==='glb'?await prepareModelGeometry({...doc,modeling:undefined},{...options,frozen:true}):null;
-  const current=baseline&&!modelFingerprint(doc)?baseline:await prepareModelGeometry(doc,options),surfaceSources={};
+  const fingerprint=modelFingerprint(doc);
+  const current=baseline&&!fingerprint?baseline:await prepareModelGeometry(doc,options),surfaceSources={};
   const entry=(key,source)=>({source,bindingFingerprint:digest([source.files,key])});
   surfaceSources.original=entry('original',baseline?.source||doc.source);
-  if(modelFingerprint(doc))surfaceSources[modelFingerprint(doc)]=entry(modelFingerprint(doc),current.source);
+  if(fingerprint)surfaceSources[fingerprint]=entry(fingerprint,current.source);
   await Promise.all(referenceDocuments(doc).map(async([key,snapshot])=>{
     if(surfaceSources[key])return;
     const ready=await prepareModelGeometry(snapshot,{...options,frozen:true});
@@ -116,9 +121,11 @@ export async function preparePaintGeometry(doc,options={}){
   }));
   return {...current,surfaceSources};
 }
-export function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=false}={}){
+export async function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=false}={}){
   if(signal?.aborted)return waitForGeometry(Promise.resolve(),signal);
-  const ready=modelGeometry(doc,{legacyScene});if(ready.status==='ready')return Promise.resolve(ready);
+  const ready=await waitForGeometry(modelGeometry(doc,{legacyScene}),signal);
+  if(signal?.aborted)return waitForGeometry(Promise.resolve(),signal);
+  if(ready.status==='ready')return ready;
   const previous=builds.get(ready.key);
   if(['queued','running'].includes(previous?.status)){
     previous.frozen||=frozen;
@@ -162,12 +169,12 @@ export function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=false}
       const timer=setTimeout(()=>{state.timeout=true;stopOwnedWorker(child);},20*60*1000);
       log.on('error',error=>{stopOwnedWorker(child);reject(error);});
       child.on('error',reject);
-      child.on('close',code=>{
+      child.on('close',async code=>{
         fs.rmSync(cfg,{force:true});
         clearTimeout(timer);state.controller.signal.removeEventListener('abort',abort);log.end();state.child=null;
         if(code!==0){reject(Error(state.timeout?'模型表面准备超时，可重试':'模型表面准备失败，请查看建模日志后重试'));return;}
         state.status='ready';
-        try{const result=modelGeometry(doc,{legacyScene});if(result.status!=='ready')throw Error(result.error||'模型表面准备未完成');state.stage=result.stage;resolve(result);}
+        try{const result=await modelGeometry(doc,{legacyScene});if(result.status!=='ready')throw Error(result.error||'模型表面准备未完成');state.stage=result.stage;resolve(result);}
         catch(error){reject(error);}
       });
     });
@@ -176,4 +183,8 @@ export function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=false}
   });
   return waitForGeometry(state.promise,signal);
 }
-export function stopModelGeometry(){buildQueue.close();for(const state of builds.values())state.controller?.abort();}
+export function stopModelGeometry(){
+  buildQueue.close();
+  verificationQueue.close();
+  for(const state of builds.values())state.controller?.abort();
+}

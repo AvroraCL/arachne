@@ -3,7 +3,7 @@ import path from 'node:path';
 import {ROOT} from '../store.mjs';
 import {demoProjectId,nativeDemoProjectId} from '../demo-source.mjs';
 import {sha256File} from '../file-fingerprint.mjs';
-import {legacyViewportKeys} from '../legacy-viewport-key.mjs';
+import {legacyViewportCacheKeys} from '../public/uv-selection-geometry.mjs';
 import {resolveSource,workspaceRoot} from '../workspace-paths.mjs';
 import {nativeDemoTemplate} from './seed-native-demo.mjs';
 
@@ -59,7 +59,7 @@ export async function stageReleaseDemo(workspace,executable){
   const metadata=JSON.parse(await fs.readFile(path.join(viewport,'metadata.json'),'utf8'));
   if(!metadata.uv_unchanged||metadata.source_sha256!==source.files[source.reviewSource])
     throw Error('旧版示例视口与登记模型不一致');
-  const [key]=legacyViewportKeys(metadata.source_sha256,source.material);
+  const [key]=legacyViewportCacheKeys(metadata.source_sha256,source.material);
   for(const name of ['model.glb','metadata.json'])
     await copy(path.join(viewport,name),path.join(output,'seed/viewport',key,name));
   return inputs;

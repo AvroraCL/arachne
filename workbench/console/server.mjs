@@ -5,7 +5,7 @@ import {readDesktopSettings,writeDesktopSettings} from './desktop-settings.mjs';
 import {importGlbProject,importGltfProject,importObjProject,updateProjectGlb} from './model-registration.mjs';
 import {createPersonalLibrary} from './personal-library-store.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from './public/app-version.mjs';
-import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
+import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
 import {prepareTextureSetMaps,textureSetDocument,placeSourceMark,PAINT,createPaint,savePaintCopy,editPaint,importPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb} from './paint.mjs';
 import {livePaint,liveUvGuide,stopLivePaint} from './paint-live.mjs';
 import {assetPreview} from './asset-preview.mjs';
@@ -403,7 +403,7 @@ const server=http.createServer(async(req,res)=>{
       }
       if(req.method==='GET'&&operation==='history'){send(res,200,projectHistory(id));return;}
       if(req.method==='GET'&&operation==='render-objects'){send(res,200,renderSceneObjects(doc));return;}
-      if(req.method==='GET'&&operation==='model-state'){send(res,200,modelGeometryStatus(doc));return;}
+      if(req.method==='GET'&&operation==='model-state'){send(res,200,await modelGeometryStatus(doc));return;}
       if(req.method==='GET'&&operation==='model-log'){file(res,modelGeometryLog(doc,url.searchParams.get('binding')));return;}
       if(req.method==='GET'&&operation==='uv-layout'){
         const controller=new AbortController();
@@ -575,7 +575,7 @@ const server=http.createServer(async(req,res)=>{
         }
         return;
       }
-      if(operation==='model-prepare'){void preparePaintGeometry(doc).catch(()=>{});send(res,202,modelGeometryStatus(doc));return;}
+      if(operation==='model-prepare'){void preparePaintGeometry(doc).catch(()=>{});send(res,202,await modelGeometryStatus(doc));return;}
       if(operation==='model'){send(res,200,saveProjectModel(doc,b));return;}
       if(operation==='assets')send(res,201,b.openWorkingSpace!==undefined?await openDocumentPhoto(doc,b):b.inputFormat?await importDocumentPhoto(doc,b):importPaint(doc,b));
       else if(operation==='fonts'&&parts.length===5)send(res,201,await importPaintFont(doc,b));

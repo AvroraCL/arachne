@@ -22,6 +22,7 @@ mod draft;
 #[path = "../../file_hash.rs"]
 #[allow(dead_code)]
 mod file_hash;
+mod geometry_cache;
 #[path = "../../glb_writer.rs"]
 mod glb_writer;
 #[path = "../../gltf_input.rs"]
@@ -520,6 +521,36 @@ mod wasm {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         match super::model_update::prepare(bytes) {
             Ok(plan) => reply(&plan),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn model_geometry_cache_key(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::geometry_cache::model_key(bytes) {
+            Ok(key) => reply(&key),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn legacy_viewport_cache_keys(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::geometry_cache::viewport_keys(bytes) {
+            Ok(keys) => reply(&keys),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn check_model_geometry_report(
+        pointer: *const u8, length: usize, request_len: usize,
+    ) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        let (expected, report) = bytes.split_at(request_len);
+        match super::geometry_cache::check_report(report, expected) {
+            Ok(()) => reply(&true),
             Err(error) => reply(&serde_json::json!({"error": error})),
         }
     }

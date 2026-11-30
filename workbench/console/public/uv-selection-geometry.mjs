@@ -1033,6 +1033,12 @@ export function processSurfaceBindingsGeometry(bindings,items,pin){
 }
 
 export const prepareModelUpdateGeometry=request=>projectJSON('prepare_model_update',request);
+export const modelGeometryCacheKind=(edited,textureSet,native,preserved,localRegistration)=>
+  kernel.model_geometry_cache_kind(edited,textureSet,native,preserved,localRegistration);
+export const modelGeometryCacheKey=request=>projectJSON('model_geometry_cache_key',request);
+export const legacyViewportCacheKeys=(sourceSha,material)=>projectJSON('legacy_viewport_cache_keys',[sourceSha,material]);
+export const checkModelGeometryReport=(bytes,fingerprint,sourceSha256)=>
+  projectJSON('check_model_geometry_report',{fingerprint,sourceSha256},bytes);
 
 export function recoverModelStepsGeometry(raw,objects,meshes){
   if(raw==null)return [];

@@ -6,7 +6,7 @@ import {spawn} from 'node:child_process';
 import {ROOT,DATA,hash,atomic} from './store.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {listJobs} from './jobs.mjs';
-import {legacyViewportKeys} from './legacy-viewport-key.mjs';
+import {legacyViewportCacheKeys} from './public/uv-selection-geometry.mjs';
 
 const work=new Map();
 const exporter=path.join(ROOT,'viewport_export.py');
@@ -21,7 +21,7 @@ function location(doc){
     const dir=path.dirname(doc.source.reviewSource);
     return {dir,key:doc.source.files[doc.source.reviewSource].slice(0,32)};
   }
-  const keys=legacyViewportKeys(fingerprint(doc.source.reviewSource),doc.source.material);
+  const keys=legacyViewportCacheKeys(fingerprint(doc.source.reviewSource),doc.source.material);
   const bound=doc.modeling?.binding;
   if(keys.includes(bound))keys.unshift(keys.splice(keys.indexOf(bound),1)[0]);
   const locations=keys.map(key=>({key,dir:path.join(DATA,'viewport',key)}));

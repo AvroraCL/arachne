@@ -3,7 +3,7 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {blenderExecutable,blenderScriptArgs} from '../blender-runtime.mjs';
 import {demoProjectId} from '../demo-source.mjs';
-import {legacyViewportKeys} from '../legacy-viewport-key.mjs';
+import {legacyViewportCacheKeys} from '../public/uv-selection-geometry.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 import {atomic,DATA,ROOT,hash,projectDir} from '../store.mjs';
 import {portableSource,resolveSource,workspaceRoot} from '../workspace-paths.mjs';
@@ -71,7 +71,7 @@ for(const [file,digest] of Object.entries(source.files))
   if(hash(file)!==digest)throw Error('示例模型文件或缓存已改变，请在干净副本重新生成');
 const meta=read(path.join(demo,'viewport/metadata.json'));
 if(meta.source_sha256!==source.files[source.reviewSource]||!meta.uv_unchanged)throw Error('示例视口与源模型不一致');
-const [key]=legacyViewportKeys(meta.source_sha256,source.material);
+const [key]=legacyViewportCacheKeys(meta.source_sha256,source.material);
 const cache=path.join(DATA,'viewport',key);
 if(!fs.existsSync(cache)){
   fs.mkdirSync(path.dirname(cache),{recursive:true});
