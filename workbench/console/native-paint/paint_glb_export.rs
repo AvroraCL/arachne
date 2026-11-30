@@ -1,4 +1,4 @@
-//! Assemble registered, textured delivery GLBs and verify original UVs before publication.
+//! Export edits to a registered GLB, with optional baked textures for delivery.
 
 use crate::bicubic_resize::{bilinear_gray, bilinear_rgb_pixels};
 use crate::document_png::{encode_filtered_scanlines, luma_byte, open_png, read_png_rgba};
@@ -26,15 +26,10 @@ const REFERENCE: &str = "GLB 内嵌贴图引用无效";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Config {
+struct SceneExport {
     model: Model,
-    material: String,
     revision: u64,
     out: PathBuf,
-    #[serde(flatten)]
-    primary: Stack,
-    #[serde(default)]
-    texture_sets: IndexMap<String, Stack>,
     modeling: Option<Modeling>,
     #[serde(default)]
     source_materials: HashMap<String, Override>,
@@ -42,6 +37,24 @@ struct Config {
     marks: HashMap<String, PathBuf>,
     #[serde(default, rename = "verifyNativeUV")]
     verify_native_uv: bool,
+}
+
+#[derive(Deserialize)]
+struct PaintExport {
+    #[serde(flatten)]
+    scene: SceneExport,
+    #[serde(flatten)]
+    layers: PaintLayers,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PaintLayers {
+    material: String,
+    #[serde(flatten)]
+    primary: Stack,
+    #[serde(default)]
+    texture_sets: IndexMap<String, Stack>,
 }
 
 #[derive(Deserialize)]
@@ -533,7 +546,16 @@ fn apply_modeling(
 }
 
 pub fn export_paint_glb(config: &Path) -> Result<()> {
-    let config: Config = serde_json::from_slice(&fs::read(config)?)?;
+    let config: PaintExport = serde_json::from_slice(&fs::read(config)?)?;
+    export_scene(config.scene, Some(config.layers))
+}
+
+pub fn export_model_glb(config: &Path) -> Result<()> {
+    let config: SceneExport = serde_json::from_slice(&fs::read(config)?)?;
+    export_scene(config, None)
+}
+
+fn export_scene(config: SceneExport, paint: Option<PaintLayers>) -> Result<()> {
     let data = checked(&config.model.file, &config.model.sha256)?;
     let model = RegisteredGlb::parse(&data)?;
     let check_uv = config.verify_native_uv
@@ -567,48 +589,25 @@ pub fn export_paint_glb(config: &Path) -> Result<()> {
     }
     drop(data);
 
-    let mut materials: Vec<Object> = required(&scene, "materials")?;
-    for material in &mut materials {
-        let name = field::<String>(material, "name")?;
-        if let Some(settings) = name
-            .as_ref()
-            .and_then(|name| config.source_materials.get(name))
-        {
-            override_material(material, settings, &config.marks, &mut textures)?;
-        }
-    }
-    let mut stacks = IndexMap::from([(config.material, config.primary)]);
-    stacks.extend(config.texture_sets);
-    for (name, stack) in stacks {
-        let matching: Vec<_> = materials
-            .iter()
-            .enumerate()
-            .filter_map(|(i, material)| {
-                field::<String>(material, "name")
-                    .ok()
-                    .flatten()
-                    .filter(|m| m == &name)
-                    .map(|_| i)
-            })
-            .collect();
-        let [index] = matching.as_slice() else {
-            return Err(format!("无法唯一定位登记涂装材质：{name}").into());
-        };
-        let mut present = false;
-        for mesh in &meshes {
-            for part in required::<Vec<Object>>(mesh, "primitives")? {
-                if field::<usize>(&part, "material")? == Some(*index) {
-                    present = true;
-                    if !required::<Object>(&part, "attributes")?.contains_key("TEXCOORD_0") {
-                        return Err(format!("登记涂装材质缺少原 UV：{name}").into());
-                    }
-                }
+    let mut materials: Vec<Object> = field(&scene, "materials")?.unwrap_or_default();
+    if !config.source_materials.is_empty() {
+        for material in &mut materials {
+            let name = field::<String>(material, "name")?;
+            let extras: Option<serde_json::Value> = field(material, "extras")?;
+            let label = extras
+                .as_ref()
+                .and_then(|extra| extra.get("sourceMaterial")?.as_str())
+                .filter(|name| !name.is_empty())
+                .or(name.as_deref());
+            if let Some(settings) = label.and_then(|name| config.source_materials.get(name)) {
+                override_material(material, settings, &config.marks, &mut textures)?;
             }
         }
-        if !present {
-            return Err(format!("登记涂装材质缺少原 UV：{name}").into());
-        }
-        paint_material(&mut materials[*index], &mut textures, &stack)?;
+    }
+    if let Some(paint) = paint {
+        let mut stacks = IndexMap::from([(paint.material, paint.primary)]);
+        stacks.extend(paint.texture_sets);
+        apply_paint_layers(stacks, &mut materials, &meshes, &mut textures)?;
     }
 
     let mut asset: Object = required(&scene, "asset")?;
@@ -627,7 +626,9 @@ pub fn export_paint_glb(config: &Path) -> Result<()> {
     set(&mut scene, "buffers", buffers)?;
     set(&mut scene, "bufferViews", textures.views)?;
     set(&mut scene, "meshes", meshes)?;
-    set(&mut scene, "materials", materials)?;
+    if !materials.is_empty() || scene.contains_key("materials") {
+        set(&mut scene, "materials", materials)?;
+    }
     if !textures.images.is_empty() || scene.contains_key("images") {
         set(&mut scene, "images", textures.images)?;
     }
@@ -642,5 +643,45 @@ pub fn export_paint_glb(config: &Path) -> Result<()> {
         }
     }
     write_glb(&config.out, &metadata, &textures.binary)?;
+    Ok(())
+}
+
+fn apply_paint_layers(
+    stacks: IndexMap<String, Stack>,
+    materials: &mut [Object],
+    meshes: &[Object],
+    textures: &mut Textures,
+) -> Result<()> {
+    for (name, stack) in stacks {
+        let matching: Vec<_> = materials
+            .iter()
+            .enumerate()
+            .filter_map(|(i, material)| {
+                field::<String>(material, "name")
+                    .ok()
+                    .flatten()
+                    .filter(|m| m == &name)
+                    .map(|_| i)
+            })
+            .collect();
+        let [index] = matching.as_slice() else {
+            return Err(format!("无法唯一定位登记涂装材质：{name}").into());
+        };
+        let mut present = false;
+        for mesh in meshes {
+            for part in required::<Vec<Object>>(mesh, "primitives")? {
+                if field::<usize>(&part, "material")? == Some(*index) {
+                    present = true;
+                    if !required::<Object>(&part, "attributes")?.contains_key("TEXCOORD_0") {
+                        return Err(format!("登记涂装材质缺少原 UV：{name}").into());
+                    }
+                }
+            }
+        }
+        if !present {
+            return Err(format!("登记涂装材质缺少原 UV：{name}").into());
+        }
+        paint_material(&mut materials[*index], textures, &stack)?;
+    }
     Ok(())
 }

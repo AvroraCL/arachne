@@ -2,12 +2,11 @@ import {installedProfileCatalog} from './installed-color-profiles.mjs';
 import {createGeometryQueue} from './geometry-queue.mjs';
 import {readDesktopWorkspace,writeDesktopWorkspace} from './desktop-workspaces.mjs';
 import {readDesktopSettings,writeDesktopSettings} from './desktop-settings.mjs';
-import {importGlbProject,importObjProject,updateProjectGlb} from './model-registration.mjs';
-import {embedGltf} from './gltf-embed.mjs';
+import {importGlbProject,importGltfProject,importObjProject,updateProjectGlb} from './model-registration.mjs';
 import {createPersonalLibrary} from './personal-library-store.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from './public/app-version.mjs';
 import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
-import {prepareTextureSetMaps,textureSetDocument,placeSourceMark,PAINT,createPaint,savePaintCopy,editPaint,importPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint} from './paint.mjs';
+import {prepareTextureSetMaps,textureSetDocument,placeSourceMark,PAINT,createPaint,savePaintCopy,editPaint,importPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb} from './paint.mjs';
 import {livePaint,liveUvGuide,stopLivePaint} from './paint-live.mjs';
 import {assetPreview} from './asset-preview.mjs';
 import {cyclesDevices,stopCyclesDeviceProbe} from './blender-runtime.mjs';
@@ -161,23 +160,20 @@ function receiveModelFiles(req,format,name,material,upAxis,preserveTextures){
       throw Error('最多选择 24 个 '+(format==='obj'?'MTL':'BIN')+'、PNG、JPEG 或 WebP 配套文件');
     if(files.reduce((size,file)=>size+file.size,model.size)>maxModel)
       throw Object.assign(Error(message),{status:413});
-    if(format==='gltf'){
-      const chunks=await embedGltf(model,files,maxModel);
-      const input=path.join(scratch,'incoming.glb');
-      await fs.promises.writeFile(input,Readable.from(chunks),{flag:'wx'});
-      return importGlbProject(input,scratch,name,material,{preserveTextures});
+    if(format==='obj'){
+      const seen=new Set();
+      for(const {name} of files){
+        const key=name.normalize('NFC').toLowerCase();
+        if(seen.has(key))throw Error('配套文件中有重名项：'+name);
+        seen.add(key);
+      }
     }
-    const seen=new Set();
-    const attachments=files.map((file,index)=>{
-      const key=file.name.normalize('NFC').toLowerCase();
-      if(seen.has(key))throw Error('配套文件中有重名项：'+file.name);
-      seen.add(key);
-      return {name:file.name,path:path.join(scratch,'attachment-'+index)};
-    });
-    const input=path.join(scratch,'incoming.obj');
+    const attachments=files.map((file,index)=>({name:file.name,path:path.join(scratch,'attachment-'+index)}));
+    const input=path.join(scratch,'incoming.'+format);
     await fs.promises.writeFile(input,model.stream(),{flag:'wx'});
     for(const [index,file] of files.entries())await fs.promises.writeFile(attachments[index].path,file.stream(),{flag:'wx'});
-    return importObjProject(input,scratch,name,{material,attachments,upAxis,preserveTextures});
+    return format==='gltf'?importGltfProject(input,scratch,name,{material,attachments,preserveTextures})
+      :importObjProject(input,scratch,name,{material,attachments,upAxis,preserveTextures});
   });
 }
 function receiveMaterialFiles(req,id,revision){
@@ -559,6 +555,24 @@ const server=http.createServer(async(req,res)=>{
         const signal=AbortSignal.any([client.signal,meshMapShutdown.signal]);
         const result=await meshMapQueue.submit(()=>meshMapOperation(doc,b,operation,signal),signal);
         if(!res.destroyed)send(res,200,result);
+        return;
+      }
+      if(operation==='model-glb'&&parts.length===5){
+        const client=new AbortController(),disconnect=()=>{if(!res.writableEnded)client.abort();};
+        res.once('close',disconnect);
+        const signal=AbortSignal.any([client.signal,meshMapShutdown.signal]);
+        const folder=await fs.promises.mkdtemp(path.join(os.tmpdir(),'arachne-model-glb-'));
+        try{
+          const target=await meshMapQueue.submit(()=>writeModelGlb(doc,b,folder,signal),signal);
+          if(res.destroyed)return;
+          const {size}=await fs.promises.stat(target);
+          signal.throwIfAborted();
+          res.writeHead(200,{'Content-Type':'model/gltf-binary','Content-Length':size,'Cache-Control':'no-store','X-Paint-Revision':String(doc.revision)});
+          await pipeline(fs.createReadStream(target),res,{signal});
+        }finally{
+          res.off('close',disconnect);
+          await fs.promises.rm(folder,{recursive:true,force:true});
+        }
         return;
       }
       if(operation==='model-prepare'){void preparePaintGeometry(doc).catch(()=>{});send(res,202,modelGeometryStatus(doc));return;}

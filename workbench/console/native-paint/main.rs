@@ -70,6 +70,11 @@ fn main() -> ExitCode {
         [command, config] if command == "pack-project" => paint_archive::pack_config(Path::new(config)),
         [command, config] if command == "prepare-editable" => editable_manifest::write(Path::new(config)),
         [command, config] if command == "paint-glb" => arachne_paint::export_paint_glb(Path::new(config)),
+        [command, config, flags @ ..] if command == "model-glb"
+            && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
+            if !flags.is_empty() { watch_owner(); }
+            arachne_paint::export_model_glb(Path::new(config))
+        }
         [command, config] if command == "bake-material-fills" => arachne_paint::bake_material_fills(Path::new(config)),
         [command, config] if command == "stage-material-documents" => arachne_paint::stage_material_documents(Path::new(config)),
         [command, config] if command == "material-profiles" => arachne_paint::stage_material_profiles(Path::new(config)),
@@ -104,6 +109,11 @@ fn main() -> ExitCode {
             && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
             if !flags.is_empty() { watch_owner(); }
             arachne_paint::register_glb(Path::new(config))
+        }
+        [command, config, flags @ ..] if command == "gltf-embed"
+            && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
+            if !flags.is_empty() { watch_owner(); }
+            arachne_paint::embed_gltf(Path::new(config))
         }
         [command, config, flags @ ..] if command == "install-legacy-glb"
             && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
@@ -151,9 +161,9 @@ fn main() -> ExitCode {
                 .and_then(|png| std::fs::write(Path::new(output), png).map_err(Into::into))
         }
         [command, path] if command == "hold-service-lock" => service_lock::hold(Path::new(path)).map_err(Into::into),
-        _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project|prepare-editable|paint-glb|registration-fingerprints CONFIG、unpack-project ZIP OUTPUT、copy-restored-assets STAGING OUTPUT、",
+        _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project|prepare-editable|paint-glb|model-glb|registration-fingerprints CONFIG、unpack-project ZIP OUTPUT、copy-restored-assets STAGING OUTPUT、",
             "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、verify-files、personal-library-files、personal-library-index、image-selection、image-selection-preview、check-runtime KERNEL [FILE ...]、",
-            "demo-glb GLB、primitive-glb KIND NAME、glb-register CONFIG、install-legacy-glb CONFIG、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
+            "demo-glb GLB、primitive-glb KIND NAME、glb-register CONFIG、gltf-embed CONFIG、install-legacy-glb CONFIG、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
             "material-images|material-profiles|stage-material-documents|bake-material-fills|document-photo CONFIG、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...] 或 hold-service-lock PATH").into()),
     };
     match result {

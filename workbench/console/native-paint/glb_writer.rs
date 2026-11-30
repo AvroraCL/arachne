@@ -7,10 +7,10 @@ pub(crate) fn write_glb_stream(
     json: &[u8],
     binary: &[u8],
 ) -> io::Result<()> {
-    write_glb_chunks(output, json, binary, glb_lengths(json, binary)?)
+    write_glb_chunks(output, json, binary, glb_lengths(json, binary.len())?)
 }
 
-pub(crate) fn glb_lengths(json: &[u8], binary: &[u8]) -> io::Result<(usize, u32)> {
+pub(crate) fn glb_lengths(json: &[u8], binary_length: usize) -> io::Result<(usize, u32)> {
     let too_large = || {
         Error::new(
             ErrorKind::InvalidInput,
@@ -21,7 +21,7 @@ pub(crate) fn glb_lengths(json: &[u8], binary: &[u8]) -> io::Result<(usize, u32)
     let json_length = json.len().checked_add(padding).ok_or_else(too_large)?;
     let total = 28usize
         .checked_add(json_length)
-        .and_then(|bytes| bytes.checked_add(binary.len()))
+        .and_then(|bytes| bytes.checked_add(binary_length))
         .and_then(|bytes| u32::try_from(bytes).ok())
         .ok_or_else(too_large)?;
     Ok((json_length, total))
@@ -31,6 +31,16 @@ pub(crate) fn write_glb_chunks(
     output: &mut impl Write,
     json: &[u8],
     binary: &[u8],
+    lengths: (usize, u32),
+) -> io::Result<()> {
+    write_glb_header(output, json, binary.len(), lengths)?;
+    output.write_all(binary)
+}
+
+pub(crate) fn write_glb_header(
+    output: &mut impl Write,
+    json: &[u8],
+    binary_length: usize,
     (json_length, total): (usize, u32),
 ) -> io::Result<()> {
     output.write_all(b"glTF")?;
@@ -40,7 +50,6 @@ pub(crate) fn write_glb_chunks(
     output.write_all(b"JSON")?;
     output.write_all(json)?;
     output.write_all(&b"   "[..json_length - json.len()])?;
-    output.write_all(&(binary.len() as u32).to_le_bytes())?;
-    output.write_all(b"BIN\0")?;
-    output.write_all(binary)
+    output.write_all(&(binary_length as u32).to_le_bytes())?;
+    output.write_all(b"BIN\0")
 }

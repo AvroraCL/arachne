@@ -43,6 +43,7 @@
       <button id="open-project-details" type="button" aria-haspopup="dialog">工程详情…</button>
       <hr>
       <button id="open-delivery" type="button" aria-haspopup="dialog" disabled><svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13V3m-3 3 3-3 3 3M4 11v5h12v-5"/></svg><span>导出…</span></button>
+      <button id="model-export" type="button" title="导出当前建模修订、原 UV 和源材质" hidden disabled>导出源材质 GLB</button>
       <button id="create-paint-backup" type="button" disabled>生成工程副本</button>
       <a id="download-paint-backup" hidden>下载工程副本</a>
       <a id="paint-backup-log" target="_blank" hidden>查看副本日志</a>
@@ -150,7 +151,6 @@
         <button id="model-frame-selection" type="button" title="聚焦所选物体或元素 · ." disabled>聚焦所选</button>
         <button id="model-local-view" type="button" aria-pressed="false" title="隔离所选物体 · /" disabled>局部视图</button>
         <button id="model-outliner-toggle" type="button" aria-controls="model-outliner" aria-expanded="false">大纲</button>
-        <button id="model-export" type="button" title="导出当前模型及原始材质" disabled>导出 GLB</button>
       </div>
       <select id="source" aria-label="贴图对照"><option value="live">实时制作</option><option value="preview">烘焙预览</option><option value="original">原贴图</option></select>
       <select id="channel" aria-label="检查通道"><option value="color">颜色</option><option value="metallic">金属度</option><option value="roughness">粗糙度</option><option value="normal">法线</option><option value="height">高度</option><option value="emission">自发光</option><option value="alpha">不透明度</option><option value="ao">环境遮蔽</option><option value="coverage">写入诊断</option></select>

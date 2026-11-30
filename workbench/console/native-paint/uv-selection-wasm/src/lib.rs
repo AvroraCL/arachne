@@ -14,6 +14,8 @@ mod document_dimensions;
 mod draft;
 #[path = "../../glb_writer.rs"]
 mod glb_writer;
+#[path = "../../gltf_input.rs"]
+mod gltf_input;
 mod layer_batch;
 mod layout;
 mod material_graph;
@@ -200,7 +202,7 @@ fn edit(request: Request) -> Result<Option<Selection>, &'static str> {
 }
 
 mod wasm {
-    use super::{edit, layer_batch, material_graph, profile, profile_gltf, Request, INVALID};
+    use super::{edit, gltf_input, layer_batch, material_graph, profile, profile_gltf, Request, INVALID};
     use std::ptr::slice_from_raw_parts_mut;
 
     #[no_mangle]
@@ -259,6 +261,19 @@ mod wasm {
     pub unsafe extern "C" fn build_profile_glb(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         profile_reply(profile_gltf::export(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn inspect_gltf(pointer: *const u8, length: usize, names_len: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        let (header, document) = bytes.split_at(names_len);
+        let result = serde_json::from_slice::<Option<Vec<String>>>(header)
+            .map_err(|_| "glTF 配套文件清单无效".to_string())
+            .and_then(|names| gltf_input::inspect(document, names.as_deref()));
+        match result {
+            Ok(materials) => reply(&materials),
+            Err(error) => reply(&serde_json::json!({ "error": error })),
+        }
     }
 
     fn profile_reply(result: Result<Vec<u8>, &'static str>) -> u64 {

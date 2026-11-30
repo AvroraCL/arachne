@@ -124,6 +124,7 @@ function syncBusyControls(){
   for(const control of $('empty').querySelectorAll('button'))control.disabled=busy;
   for(const control of [...areaButtons,$('upload'),$('open-image-file')])control.disabled=busy||!doc;
   for(const control of addLayerControls)control.disabled=busy||!canAddLayer();
+  syncModelExportControl();
   renderDrawingLayerSettings();
 }
 function syncPropertySaving(form){
@@ -178,7 +179,7 @@ const viewport=createViewport({
 });
 const modelElements=[...document.querySelectorAll('[data-model-element]')];
 const modelTools=[...document.querySelectorAll('[data-model-tool]')];
-let modelExporting=false,modelHasDraft=false;
+let modelExporting=false;
 const modelOutliner=createModelOutliner({
   select:(id,extend)=>modeler.selectObject(id,extend),
   frame:id=>modeler.frameSelection(id),
@@ -187,7 +188,7 @@ const modelOutliner=createModelOutliner({
   applyNumeric:values=>modeler.applyNumeric(values)
 });
 const modeler=createPaintModeling(state=>{
-  const {mode,element,tool,dragging,summary,hasDraft,activeId,topologyState,localActive}=state;
+  const {mode,element,tool,dragging,summary,activeId,topologyState,localActive}=state;
   modelOutliner.update(state);
   setSelectValue($('model-mode'),mode);
   $('model-mode').disabled=dragging;
@@ -202,8 +203,6 @@ const modeler=createPaintModeling(state=>{
   $('model-status').dataset.topology=topologyState;
   $('model-status').title=topologyState==='fallback'?'原拓扑读取失败，当前使用视口三角网格':
     topologyState==='partial'?'部分几何使用视口三角网格':'建模修改随工程自动保存，可在材质区继续涂装';
-  modelHasDraft=hasDraft;
-  $('model-export').disabled=!hasDraft||dragging||modelExporting;
   $('model-frame-selection').disabled=dragging||activeId===undefined;
   $('model-local-view').disabled=dragging||(!localActive&&activeId===undefined);
   $('model-local-view').setAttribute('aria-pressed',String(localActive));
@@ -236,6 +235,11 @@ const hasPendingProjectWrites=()=>[...projectWrites.values()].some(count=>count>
 const hasActiveEdits=()=>!!(document.querySelector('.workspace-range-field[data-dragging],.workspace-range-field[data-editing],[data-document-dirty]')||
   propertyDraft||layerRename||modelMarquee||modeler.isDragging()||surfaceTools.isEditing()||uvSelection.isDragging()||uvSelection.isTransforming()||
   maskEditor.isOpen()||paintTextEditor.isOpen||areaSystem?.isEditing());
+function syncModelExportControl(){
+  const hasModelEdits=!!doc?.modeling?.steps?.length;
+  $('model-export').hidden=doc?.source.format!=='glb'&&!hasModelEdits;
+  $('model-export').disabled=!hasModelEdits||busy||modelExporting||hasPendingProjectWrites();
+}
 function renderProjectState(){
   const name=$('project-name'),status=$('project-save-state');
   name.textContent=doc?.name||'未打开工程';name.title=doc?.name||'';
@@ -256,6 +260,7 @@ function renderProjectState(){
   $('project-detail-id').textContent=doc?.id||'—';
   $('project-detail-updated').textContent=doc?.updated?new Date(doc.updated).toLocaleString():'—';
   $('update-project-model').hidden=doc?.source.format!=='glb';
+  syncModelExportControl();
   $('open-glb-migration').hidden=!(doc?.source.bindingVersion===2&&doc.source.format!=='glb'&&/\.blend$/i.test(doc.source.reviewSource));
 }
 const renderOnlyOps=new Set(['renderCamera','renderBookmark','renderLighting','renderAppearance','renderPreset','renderOptics','renderRegion','renderVisibility']);
@@ -2741,21 +2746,30 @@ $('model-ortho').onclick=()=>{
   if(workArea==='modeling'&&!modeler.isDragging()&&$('viewport').dataset.state==='ready')viewport.projection(!viewport.getState().orthographic);
 };
 $('model-export').onclick=async()=>{
-  if(workArea!=='modeling'||modelExporting||!modelHasDraft)return;
+  if(modelExporting||!doc?.modeling?.steps?.length)return;
+  if(!canOpenProjectDialog()){
+    $('status').textContent='请先完成当前编辑或待保存的笔触';return;
+  }
+  const {id,revision}=doc;
   const name=doc.name.replace(/[\\/:*?"<>|]+/g,'-');
+  document.querySelectorAll('.paint-menu[open]').forEach(menu=>menu.open=false);
   modelExporting=true;
-  $('model-export').disabled=true;
-  $('status').textContent='';
+  renderProjectState();
+  $('status').textContent='正在导出模型与源材质…';
   try{
-    const buffer=await modeler.exportDraft();
-    const url=URL.createObjectURL(new Blob([buffer],{type:'model/gltf-binary'}));
+    const response=await fetch('/api/projects/'+id+'/paint/model-glb',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision})
+    });
+    if(!response.ok)await responseJson(response);
+    const url=URL.createObjectURL(await response.blob());
     const download=element('a');
     download.href=url;download.download=name+'-模型.glb';download.click();
     setTimeout(()=>URL.revokeObjectURL(url),30_000);
-  }catch(error){$('status').textContent=error.message;}
+    if(doc?.id===id)$('status').textContent='已导出模型 GLB · r'+revision;
+  }catch(error){if(doc?.id===id)$('status').textContent=error.message;}
   finally{
     modelExporting=false;
-    $('model-export').disabled=!modelHasDraft||modeler.isDragging();
+    renderProjectState();
   }
 };
 $('viewport').addEventListener('viewport-camera',()=>{

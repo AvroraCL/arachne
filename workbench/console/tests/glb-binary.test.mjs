@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawnSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
 import test from 'node:test';
 import {pythonExecutable} from '../python-runtime.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
+import {inspectGltf} from '../public/uv-selection-geometry.mjs';
 
 test('GLB binary framing and interleaved accessors preserve source bytes and normalized UV fingerprints',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
@@ -277,7 +281,20 @@ with TemporaryDirectory() as d:
         )),encoding='utf8')
         result=subprocess.run([sys.argv[1],'paint-glb',export],capture_output=True,text=True,encoding='utf8')
         assert result.returncode==0,result.stderr
-        scene_export,_=read_glb(deliver.read_bytes())
+        model_out=Path(d)/(name+'-source.glb')
+        geometry_config=json.loads(export.read_text(encoding='utf8'))
+        for key in ('material','maps','activeChannels'):
+            del geometry_config[key]
+        geometry_config['out']=str(model_out)
+        model_config=model_out.with_suffix('.json')
+        model_config.write_text(json.dumps(geometry_config),encoding='utf8')
+        result=subprocess.run([sys.argv[1],'model-glb',model_config],capture_output=True,text=True,encoding='utf8')
+        assert result.returncode==0,result.stderr
+        source_export,source_binary=read_glb(model_out.read_bytes())
+        scene_export,delivery_binary=read_glb(deliver.read_bytes())
+        assert source_binary==delivery_binary
+        assert source_export['materials']==named['materials']
+        assert {k:v for k,v in source_export.items() if k!='materials'}=={k:v for k,v in scene_export.items() if k!='materials'}
         edited=Model(deliver)
         assert edited.uv_digest()==original.uv_digest()
         assert scene_export['nodes'][3]['mesh']!=scene_export['nodes'][1]['mesh']
@@ -354,4 +371,61 @@ print('native')
 `,executable],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
   if(result==='unbuilt')t.skip('build the native paint kernel for GLB scene parity checks');
   else assert.equal(result,'native');
+});
+
+test('Rust glTF inspection and embedding preserve sidecar bindings, alignment and texture bytes',async t=>{
+  const executable=paintToolsPath();
+  if(!existsSync(executable))return t.skip('请先构建 Rust 工作台工具');
+  const folder=await mkdtemp(path.join(os.tmpdir(),'arachne-gltf-'));
+  try{
+    const file=name=>path.join(folder,name);
+    const input=file('incoming.gltf'),out=file('converted.glb'),config=file('gltf.json');
+    const png=Buffer.from([137,80,78,71,13,10,26,10,13]);
+    const attachments=[{name:'cafe\u0301 数据.BIN',path:file('attachment-0')},{name:'颜色.png',path:file('attachment-1')}];
+    await Promise.all([writeFile(attachments[0].path,Buffer.from([1,2,3])),writeFile(attachments[1].path,png),
+      writeFile(config,JSON.stringify({input,out,attachments}))]);
+    const source={
+      asset:{version:'2.0'},scenes:[{nodes:[0]}],nodes:[{mesh:0}],
+      meshes:[{primitives:[{attributes:{TEXCOORD_0:0},material:1},{attributes:{TEXCOORD_0:0},material:0}]}],
+      materials:[{name:'试片'},{name:' 试片 '}],accessors:[{type:'VEC2'}],
+      buffers:[{uri:'./几何/CAF%C3%89%20数据.bin',byteLength:3},{uri:'data:application/gltf-buffer;base64,BAU',byteLength:2}],
+      bufferViews:[{buffer:0,byteOffset:1,byteLength:2},{buffer:1,byteLength:2}],
+      images:[{uri:'maps/颜色.png'},{uri:'maps/%E9%A2%9C%E8%89%B2.png',mimeType:'image/png'},
+        {uri:'data:image/png;base64,'+png.toString('base64')}]
+    };
+    const bytes=scene=>Buffer.from('\ufeff'+JSON.stringify(scene));
+    const names=attachments.map(a=>a.name);
+    assert.deepEqual(inspectGltf(bytes(source),names),[['1','试片 · 2'],['0','试片 · 1']]);
+    assert.deepEqual(inspectGltf(bytes(source),null),[['1','试片 · 2'],['0','试片 · 1']]);
+    assert.throws(()=>inspectGltf(bytes(source),names.slice(0,1)),/缺少 glTF 配套文件：颜色.png/iu);
+    assert.throws(()=>inspectGltf(bytes(source),[...names,'CAFÉ 数据.bin']),/重名/u);
+    async function run(scene){
+      await rm(out,{force:true});
+      await writeFile(input,bytes(scene));
+      return spawnSync(executable,['gltf-embed',config],{encoding:'utf8'});
+    }
+    const result=await run(source);assert.equal(result.status,0,result.stderr);
+    const saved=await readFile(out),jsonLength=saved.readUInt32LE(12),binary=saved.subarray(28+jsonLength);
+    const gltf=JSON.parse(saved.toString('utf8',20,20+jsonLength));
+    assert.deepEqual(gltf.buffers,[{byteLength:32}]);
+    assert.deepEqual(gltf.bufferViews,[
+      {buffer:0,byteOffset:1,byteLength:2},{buffer:0,byteOffset:4,byteLength:2},
+      {buffer:0,byteOffset:8,byteLength:9},{buffer:0,byteOffset:20,byteLength:9}
+    ]);
+    assert.deepEqual(gltf.images,[2,2,3].map(bufferView=>({bufferView,mimeType:'image/png'})));
+    assert.deepEqual(binary,Buffer.concat([Buffer.from([1,2,3,0,4,5,0,0]),png,Buffer.alloc(3),png,Buffer.alloc(3)]));
+    for(const [mutate,expected] of [
+      [m=>{m.buffers[0].uri='%2e%2e/CAF%C3%89%20数据.bin';},/相对于模型/u],
+      [m=>{m.images[1].uri='different/颜色.png';},/不同目录下的同名文件/u],
+      [m=>{m.buffers[0].byteLength=4;},/大小与描述不一致/u],
+      [m=>{m.bufferViews[1].byteOffset=1;},/引用超出范围/u],
+      [m=>{m.images[1].mimeType='image/webp';},/格式与描述不一致/u]
+    ]){
+      const invalid=structuredClone(source);mutate(invalid);
+      const result=await run(invalid);
+      assert.notEqual(result.status,0);
+      assert.match(result.stderr,expected);
+      assert.equal(existsSync(out),false);
+    }
+  }finally{await rm(folder,{recursive:true,force:true});}
 });

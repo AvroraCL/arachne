@@ -67,6 +67,20 @@ export async function registerGlb(input,scratch,{material,textureOutput,previous
   }
   return staging;
 }
+export async function importGltfProject(input,scratch,name,{material,attachments,preserveTextures}){
+  const output=path.join(scratch,'converted.glb'),config=path.join(scratch,'gltf.json');
+  atomic(config,{input,out:output,attachments});
+  try{
+    await execute(paintToolsExecutable(),['gltf-embed',config,'--owned'],
+      {cwd:ROOT,windowsHide:true,timeout:180000});
+  }catch(error){
+    const reason=error.stderr?.trim();
+    if(reason==='自包含 GLB 超过 128 MiB')throw Object.assign(Error(reason),{status:413});
+    if(reason&&!/[\r\n]/.test(reason))throw Error(reason.slice(0,400));
+    throw Error('glTF 转换失败，请检查配套文件');
+  }
+  return importGlbProject(output,scratch,name,material,{preserveTextures});
+}
 export async function importObjProject(input,scratch,name,{material,attachments,upAxis,preserveTextures}){
   const output=path.join(scratch,'converted.glb'),config=path.join(scratch,'obj.json');
   atomic(config,{obj:input,out:output,material,attachments,upAxis,preserveTextures});

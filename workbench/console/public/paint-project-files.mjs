@@ -1,36 +1,9 @@
 import {syncSelectMenu} from './paint-select.mjs';
 import {modelTemplates} from './model-templates.mjs';
-import {parseGltf,resolveGltfFiles} from './gltf-files.mjs';
+import {inspectGltf} from './uv-selection-geometry.mjs';
 
 const defaultProjectName='示例模型 · PBR 涂装';
 const MiB=1024*1024;
-
-function paintableMaterials(model){
-  const entries=new Map(),visited=new Set();
-  const scene=model?.scenes?.[model.scene??0];
-  const pending=Array.isArray(scene?.nodes)?[...scene.nodes].reverse():[];
-  while(pending.length){
-    const index=pending.pop(),node=model.nodes?.[index];
-    if(!Number.isInteger(index)||!node||visited.has(index))continue;
-    visited.add(index);
-    if(Array.isArray(node.children))for(let i=node.children.length-1;i>=0;i--)pending.push(node.children[i]);
-    const primitives=model.meshes?.[node.mesh]?.primitives;
-    if(!Array.isArray(primitives))continue;
-    for(const primitive of primitives){
-      const uv=primitive?.attributes?.TEXCOORD_0;
-      if((primitive?.mode??4)!==4||!Number.isInteger(uv)||model.accessors?.[uv]?.type!=='VEC2')continue;
-      const index=primitive.material;
-      if(index===undefined){entries.set('default','默认材质');continue;}
-      const material=model.materials?.[index];
-      if(!Number.isInteger(index)||!material||entries.has(String(index)))continue;
-      const name=typeof material.name==='string'?material.name.trim().slice(0,100):'';
-      entries.set(String(index),name||'材质 '+(index+1));
-    }
-  }
-  const counts=new Map();
-  for(const name of entries.values())counts.set(name,(counts.get(name)||0)+1);
-  return [...entries].map(([value,name])=>[value,counts.get(name)>1&&value!=='default'?name+' · '+(Number(value)+1):name]);
-}
 
 async function checkGlb(file){
   if(file.size>128*MiB)throw Error('GLB 不能超过 128 MiB');
@@ -39,12 +12,7 @@ async function checkGlb(file){
   if(header.getUint32(0,true)!==0x46546c67||header.getUint32(4,true)!==2||header.getUint32(8,true)!==file.size||
      header.getUint32(16,true)!==0x4e4f534a||jsonEnd>file.size)
     throw Error('请选择有效的 GLB 2.0 模型');
-  let model;
-  try{model=JSON.parse(await file.slice(20,jsonEnd).text());}
-  catch{throw Error('GLB 场景描述无效');}
-  const entries=paintableMaterials(model);
-  if(!entries.length)throw Error('模型中没有使用 TEXCOORD_0 的三角网格');
-  return entries;
+  return inspectGltf(new Uint8Array(await file.slice(20,jsonEnd).arrayBuffer()),null);
 }
 
 async function checkArchive(file){
@@ -121,9 +89,7 @@ async function checkModel(files){
   const size=files.reduce((bytes,item)=>bytes+item.size,0);
   if(size>128*MiB)throw Error(label+' 和配套文件合计不能超过 128 MiB');
   if(format==='obj')return {file,format,entries:await objMaterials(file),attachments,size};
-  const model=parseGltf(await file.text()),entries=paintableMaterials(model);
-  if(!entries.length)throw Error('模型中没有使用 TEXCOORD_0 的三角网格');
-  resolveGltfFiles(model,attachments);
+  const entries=inspectGltf(new Uint8Array(await file.arrayBuffer()),attachments.map(item=>item.name));
   return {file,format,entries,attachments,size};
 }
 

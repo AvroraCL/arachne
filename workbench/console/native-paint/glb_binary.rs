@@ -57,7 +57,7 @@ pub unsafe extern "C" fn arachne_glb_ranges_v1(
 }
 
 pub(crate) fn write_glb(path: &Path, json: &[u8], binary: &[u8]) -> io::Result<()> {
-    let lengths = glb_lengths(json, binary)?;
+    let lengths = glb_lengths(json, binary.len())?;
     let mut output = BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path)?);
     write_glb_chunks(&mut output, json, binary, lengths)?;
     output.flush()

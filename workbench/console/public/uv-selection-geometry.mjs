@@ -316,30 +316,34 @@ export const documentGeometry={
   }
 };
 
-function projectReply(entry,request,read){
+function projectReply(entry,request,read,contents){
   requireKernel();
   const input=encoder.encode(JSON.stringify(request));
-  const pointer=kernel.allocate(input.length);
+  const inputLength=input.length+(contents?.byteLength??0),pointer=kernel.allocate(inputLength);
   let output=0,length=0;
   try{
-    new Uint8Array(kernel.memory.buffer,pointer,input.length).set(input);
-    const packed=kernel[entry](pointer,input.length);
+    const buffer=new Uint8Array(kernel.memory.buffer,pointer,inputLength);
+    buffer.set(input);
+    if(contents)buffer.set(contents,input.length);
+    const packed=kernel[entry](pointer,inputLength,input.length);
     output=Number(packed&0xffffffffn);
     length=Number(packed>>32n);
     return read(new Uint8Array(kernel.memory.buffer,output,length));
   }finally{
     if(output)kernel.release(output,length);
-    kernel.release(pointer,input.length);
+    kernel.release(pointer,inputLength);
   }
 }
 
-function projectJSON(entry,request){
+function projectJSON(entry,request,contents){
   return projectReply(entry,request,bytes=>{
     const result=JSON.parse(decoder.decode(bytes));
     if(result?.error)throw Object.assign(Error(result.error),result.status===undefined?{}:{status:result.status});
     return result;
-  });
+  },contents);
 }
+
+export const inspectGltf=(bytes,attachmentNames)=>projectJSON('inspect_gltf',attachmentNames,bytes);
 
 export function buildProfileMeshes(parts){
   return projectReply('build_profile_meshes',parts,reply=>{

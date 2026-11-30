@@ -40,7 +40,7 @@ export function createPaintModeling(report, project = {}) {
   function notify() {
     const objectLabel = selectedObjects.size>1 ? '已选 '+selectedObjects.size+' 个物体' : object?.name;
     const modal=gesture?.keyboard?.describe();
-    report({mode,element,tool,orientation,pivotMode,modal,dragging:!!gesture||saving||!!pendingOperation,hasDraft:!!undo.length,sceneItems,binding:context?.binding,projectId:currentProject,selectionVersion,
+    report({mode,element,tool,orientation,pivotMode,modal,dragging:!!gesture||saving||!!pendingOperation,sceneItems,binding:context?.binding,projectId:currentProject,selectionVersion,
       activeId:object?.userData.modelingId,selectedIds:[...selectedObjects].map(node=>node.userData.modelingId),elementCount:selected.size,
       hasTransformTarget:!!object&&(mode==='object'||selected.size>0),topologyState,localActive:!!localObjects,
       selectionKey:mode==='edit'?[...selected.keys()].join(','):[...selectedObjects].map(node=>node.id).join(',')+'|active:'+object?.id,
@@ -1153,41 +1153,6 @@ export function createPaintModeling(report, project = {}) {
     if (direction === 'redo' && redo.length) trackOperation(saveDraft([...undo,redo.at(-1)],redo.slice(0,-1),true));
   }
 
-  async function exportDraft() {
-    if (!active || gesture || saving || !undo.length) throw Error('请先完成建模变换');
-    const materials = new Map();
-    const geometry = [];
-    function materialCopy(original) {
-      if (!materials.has(original)) materials.set(original,context.sourceMaterialForExport(original));
-      return materials.get(original);
-    }
-    function snapshot(node) {
-      let copy;
-      if (node.isMesh) {
-        const source = node.userData.original;
-        const original = source.userData.viewportOriginalMaterials || source.material;
-        const material = Array.isArray(original) ? original.map(materialCopy) : materialCopy(original);
-        const shape = node.geometry.clone();
-        geometry.push(shape);
-        copy = new THREE.Mesh(shape,Array.isArray(material)&&material.length===1?material[0]:material);
-      } else copy = new THREE.Group();
-      copy.name = node.name;
-      copy.visible = node.userData.originalVisibility;
-      copy.matrix.copy(node.matrix);
-      copy.matrixAutoUpdate = false;
-      for (const child of node.children) copy.add(snapshot(child));
-      return copy;
-    }
-    try {
-      const draft = snapshot(root);
-      const {GLTFExporter} = await import('three/addons/exporters/GLTFExporter.js');
-      return await new GLTFExporter().parseAsync(draft,{binary:true});
-    } finally {
-      for (const shape of geometry) shape.dispose();
-      for (const material of materials.values()) material.dispose();
-    }
-  }
-
   return {
     syncDocument(){if(active&&!gesture&&!saving&&readDraft()){error='已同步工程建模修改';replay();}},
     setObjectSelection(ids,activeId,materialName){
@@ -1206,7 +1171,7 @@ export function createPaintModeling(report, project = {}) {
       const node=objects.get(id);
       if(active&&node&&mode==='object'&&!gesture&&!saving){materialSlots.set(node,name);notify();}
     },
-    open,close,pick,boxSelect,selectAll,selectLinked,invertSelection,selectObject,frameSelection,frameObjects,setObjectVisibility,toggleVisibility,hideSelection,showAll,toggleLocalView,applyNumeric,inspectObject,transformObject,canSmooth,smooth,travel,exportDraft,cancelTransform,transformKey,isDragging:()=>!!gesture||saving||!!pendingOperation,
+    open,close,pick,boxSelect,selectAll,selectLinked,invertSelection,selectObject,frameSelection,frameObjects,setObjectVisibility,toggleVisibility,hideSelection,showAll,toggleLocalView,applyNumeric,inspectObject,transformObject,canSmooth,smooth,travel,cancelTransform,transformKey,isDragging:()=>!!gesture||saving||!!pendingOperation,
     setDisplayHelpers({overlays,transform}){
       showOverlays=overlays;showGizmo=transform;
       if(!active)return;

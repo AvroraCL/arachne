@@ -390,10 +390,151 @@ function prepareTexturedModel(){
   return {texturedFile,differentUV};
 }
 
+async function verifyGltfSidecars(reopened,texturedFile,textured,bakedSource){
+  const sourceLayer=textured.paint.layers[0];
+  const sidecarFolder=path.join(data,'glTF 配套 文件');
+  await fs.mkdir(sidecarFolder);
+  const sidecarModel=path.join(sidecarFolder,'机翼 外部贴图.gltf');
+  const bufferName='顶点 数据.bin',uvName='UV 数据.bin',imageName='涂装 色彩.png';
+  const sidecarPaths=[bufferName,uvName,imageName].map(name=>path.join(sidecarFolder,name));
+  const texturedBytes=await fs.readFile(texturedFile),texturedJsonLength=texturedBytes.readUInt32LE(12);
+  const sidecarScene=JSON.parse(texturedBytes.subarray(20,20+texturedJsonLength).toString());
+  const texturedBin=texturedBytes.subarray(28+texturedJsonLength);
+  const originalDataLength=sidecarScene.buffers[0].byteLength,vertexLength=sidecarScene.bufferViews[0].byteLength;
+  const colorImage=sidecarScene.images[0],colorView=sidecarScene.bufferViews[colorImage.bufferView];
+  await Promise.all([
+    fs.writeFile(sidecarPaths[0],texturedBin.subarray(0,vertexLength)),
+    fs.writeFile(sidecarPaths[1],texturedBin.subarray(vertexLength,originalDataLength)),
+    fs.writeFile(sidecarPaths[2],texturedBin.subarray(colorView.byteOffset,colorView.byteOffset+colorView.byteLength))
+  ]);
+  sidecarScene.buffers=[{byteLength:vertexLength,uri:encodeURIComponent(bufferName)},
+    {byteLength:originalDataLength-vertexLength,uri:'data/'+encodeURIComponent(uvName)}];
+  for(const view of sidecarScene.bufferViews.slice(1)){
+    view.buffer=1;
+    view.byteOffset-=vertexLength;
+  }
+  delete colorImage.bufferView;
+  colorImage.uri='images/'+encodeURIComponent(imageName);
+  await fs.writeFile(sidecarModel,JSON.stringify(sidecarScene));
+  const droppedGltf=await reopened.evaluateHandle(({name,bytes})=>{
+    const transfer=new DataTransfer();
+    transfer.items.add(new File([bytes],name,{type:'model/gltf+json'}));
+    return transfer;
+  },{name:path.basename(sidecarModel),bytes:JSON.stringify(sidecarScene)});
+  await reopened.locator('.editor-viewport').first().dispatchEvent('drop',{dataTransfer:droppedGltf});
+  await droppedGltf.dispose();
+  const gltfDialog=reopened.locator('#new-paint-dialog');
+  const gltfInput=gltfDialog.locator('#new-paint-model');
+  await gltfDialog.getByText('缺少 glTF 配套文件：'+bufferName).waitFor();
+  assert.equal(await gltfDialog.getByRole('button',{name:'添加文件…',exact:true}).isVisible(),true);
+  await gltfInput.setInputFiles(sidecarPaths.slice(0,2));
+  await gltfDialog.getByText('缺少 glTF 配套文件：'+imageName).waitFor();
+  assert.equal(await gltfDialog.locator('#new-paint-submit').isDisabled(),true);
+  await gltfInput.setInputFiles(sidecarPaths[2]);
+  await gltfDialog.getByText('机翼 外部贴图.gltf',{exact:true}).waitFor();
+  await until(()=>gltfDialog.locator('#new-paint-submit').isEnabled());
+  await reopened.screenshot({path:path.join(data,'gltf-model-import.png')});
+  await gltfDialog.locator('#new-paint-submit').click();
+  await gltfDialog.waitFor({state:'hidden',timeout:90000});
+  const gltfId=new URL(reopened.url()).searchParams.get('project');
+  const gltfRoute='/api/projects/'+gltfId,sidecarProject=await api(gltfRoute);
+  assert.equal(sidecarProject.source.uvSha256,textured.source.uvSha256);
+  for(const [channel,asset] of Object.entries(sourceLayer.maps)){
+    const imported=sidecarProject.paint.layers[0].maps[channel];
+    assert.equal(sidecarProject.paint.assets[imported].sha256,textured.paint.assets[asset].sha256);
+  }
+  await fs.rm(sidecarFolder,{recursive:true});
+  await reopened.reload();
+  await reopened.locator('.editor-viewport[data-state=ready]').first().waitFor({timeout:30000});
+  const gltfBake=await api(gltfRoute+'/paint/preview',{revision:0,requestId:'separate-gltf'});
+  const gltfResult=await until(async()=>{
+    const job=await api(gltfRoute+'/jobs/'+gltfBake.id);
+    if(job.status==='failed')throw Error(job.error);
+    return job.status==='completed'&&job;
+  });
+  assert.deepEqual(Object.keys(gltfResult.materialUrls).sort(),Object.keys(bakedSource.materialUrls).sort());
+  for(const [channel,url] of Object.entries(gltfResult.materialUrls)){
+    const [a,b]=await Promise.all([url,bakedSource.materialUrls[channel]].map(source=>fetch(origin+source).then(response=>response.arrayBuffer())));
+    assert.equal(digest(Buffer.from(a)),digest(Buffer.from(b)));
+  }
+  console.log('PASS glTF with multiple buffers, escaped Chinese sidecar paths, missing-file feedback and matching UV and 4K maps after source removal');
+}
+
 async function pixelAt(page,x,y){
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   const png=await page.screenshot({clip:{x,y,width:1,height:1}});
   return [...execFileSync(pythonExecutable(),['-c','import sys,io;from PIL import Image;sys.stdout.buffer.write(Image.open(io.BytesIO(sys.stdin.buffer.read())).convert("RGB").tobytes())'],{input:png})];
+}
+
+async function verifySourceModelExport(texturedFile){
+  const headers={Origin:origin,'Content-Type':'model/gltf-binary'};
+  const result=await fetch(origin+'/api/projects/model-import?material=0',{
+    method:'POST',headers,body:await fs.readFile(texturedFile)
+  });
+  const doc=await result.json();assert.equal(result.status,201,JSON.stringify(doc));
+  const route='/api/projects/'+doc.id;
+  const painted=await api(route+'/paint/commands',{revision:doc.revision,operations:[
+    {op:'add',kind:'fill',patch:{name:'交付时才烘焙的涂层',values:{...doc.paint.base,color:'#bf0820'}}}
+  ]});
+  const original=await fs.readFile(doc.source.reviewSource);
+  const json=bytes=>JSON.parse(bytes.toString('utf8',20,20+bytes.readUInt32LE(12)));
+  const source=json(original);
+  const page=await browser.newPage({viewport:{width:1400,height:900}});
+  try{
+    await page.goto(origin+'/paint.html?project='+doc.id);
+    await page.locator('[data-area-mode=modeling]').click();
+    const viewport=page.locator('.editor-viewport[data-state=ready]').first();
+    await viewport.waitFor();
+    const menu=name=>page.locator('.paint-menu summary').getByText(name,{exact:true}).click();
+    const exportButton=page.getByRole('button',{name:'导出源材质 GLB'});
+    await menu('文件');assert.ok(await exportButton.isDisabled());await menu('文件');
+    await page.locator('[data-scene-object-id] .editor-layer-name').getByText('遮挡面',{exact:true}).click();
+    const rough=page.locator('.object-property-editor:visible').getByLabel('模型材质粗糙度');
+    await rough.fill('.24');await rough.press('Enter');
+    await until(async()=>(await api(route)).paint.sourceMaterials?.['遮挡材料']?.roughness===.24);
+    const editor=page.locator('.editor-area[data-editor=viewport]').first();
+    await editor.getByLabel('变换 X',{exact:true}).fill('.18');
+    await editor.getByRole('button',{name:'应用',exact:true}).click();
+    const edited=await until(async()=>{const next=await api(route);return next.modeling?.steps.length===1&&next;});
+    await page.reload();await viewport.waitFor();
+    await menu('文件');
+    const [response,download]=await Promise.all([
+      page.waitForResponse(r=>r.url().endsWith('/paint/model-glb')).then(async response=>{
+        assert.ok(response.ok(),response.ok()?'':await response.text());
+        return response;
+      }),
+      page.waitForEvent('download'),exportButton.click()
+    ]);
+    assert.equal(response.headers()['x-paint-revision'],String(edited.revision));
+    assert.match(download.suggestedFilename(),/-模型\.glb$/);
+    const model=await fs.readFile(await download.path()),scene=json(model);
+    assert.deepEqual(model.subarray(28+model.readUInt32LE(12)),original.subarray(28+original.readUInt32LE(12)));
+    assert.deepEqual(scene.accessors,source.accessors);
+    assert.deepEqual(scene.meshes,source.meshes);
+    assert.deepEqual(scene.images,source.images);
+    assert.deepEqual(scene.samplers,source.samplers);
+    assert.deepEqual(scene.materials[0],source.materials[0]);
+    assert.equal(scene.materials[1].pbrMetallicRoughness.roughnessFactor,.24);
+    assert.ok(Math.abs(scene.nodes[1].matrix[12]-.4)<1e-7);
+    assert.deepEqual(scene.nodes[2],source.nodes[2]);
+    assert.deepEqual((await api(route)).paint.layers,painted.paint.layers);
+
+    const frozen=await fetch(origin+route+'/paint/model-glb',{
+      method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({revision:doc.revision})
+    });
+    assert.equal(frozen.status,409);
+    assert.equal((await frozen.json()).currentRevision,edited.revision);
+    await menu('编辑');await page.locator('#undo').click();
+    await until(async()=>!(await api(route)).modeling?.steps?.length);
+    await menu('编辑');await page.locator('#redo').click();
+    await until(async()=>JSON.stringify((await api(route)).modeling)===JSON.stringify(edited.modeling));
+    const reopened=await fetch(origin+'/api/projects/model-import?material=0',{method:'POST',headers,body:model});
+    const restored=await reopened.json();assert.equal(reopened.status,201,JSON.stringify(restored));
+    assert.equal(restored.source.uvSha256,doc.source.uvSha256);
+    await page.goto(origin+'/paint.html?project='+restored.id);
+    await viewport.waitFor();
+    console.log('PASS File menu source GLB, saved transform, UV, original maps/alpha, source roughness, stale revision, undo/redo, and reopening');
+  }finally{await page.close();}
 }
 
 async function verifyOriginalTextureChannels(texturedFile){
@@ -1789,71 +1930,7 @@ assert im.getextrema()[3]==(0,255)`,pngPath]);
   assert.deepEqual((await api(texturedRoute)).paint.layers.at(-1).channelBlend,{roughness:'multiply'});
   console.log('PASS per-channel material opacity, linear roughness blending, normal detail, guarded inputs and undo');
 
-  const sidecarFolder=path.join(data,'glTF 配套 文件');
-  await fs.mkdir(sidecarFolder);
-  const sidecarModel=path.join(sidecarFolder,'机翼 外部贴图.gltf');
-  const bufferName='顶点 数据.bin',uvName='UV 数据.bin',imageName='涂装 色彩.png';
-  const sidecarPaths=[bufferName,uvName,imageName].map(name=>path.join(sidecarFolder,name));
-  const texturedBytes=await fs.readFile(texturedFile),texturedJsonLength=texturedBytes.readUInt32LE(12);
-  const sidecarScene=JSON.parse(texturedBytes.subarray(20,20+texturedJsonLength).toString());
-  const texturedBin=texturedBytes.subarray(28+texturedJsonLength);
-  const originalDataLength=sidecarScene.buffers[0].byteLength,vertexLength=sidecarScene.bufferViews[0].byteLength;
-  const colorImage=sidecarScene.images[0],colorView=sidecarScene.bufferViews[colorImage.bufferView];
-  await Promise.all([
-    fs.writeFile(sidecarPaths[0],texturedBin.subarray(0,vertexLength)),
-    fs.writeFile(sidecarPaths[1],texturedBin.subarray(vertexLength,originalDataLength)),
-    fs.writeFile(sidecarPaths[2],texturedBin.subarray(colorView.byteOffset,colorView.byteOffset+colorView.byteLength))
-  ]);
-  sidecarScene.buffers=[{byteLength:vertexLength,uri:encodeURIComponent(bufferName)},
-    {byteLength:originalDataLength-vertexLength,uri:'data/'+encodeURIComponent(uvName)}];
-  for(const view of sidecarScene.bufferViews.slice(1)){
-    view.buffer=1;
-    view.byteOffset-=vertexLength;
-  }
-  delete colorImage.bufferView;
-  colorImage.uri='images/'+encodeURIComponent(imageName);
-  await fs.writeFile(sidecarModel,JSON.stringify(sidecarScene));
-  const droppedGltf=await reopened.evaluateHandle(({name,bytes})=>{
-    const transfer=new DataTransfer();
-    transfer.items.add(new File([bytes],name,{type:'model/gltf+json'}));
-    return transfer;
-  },{name:path.basename(sidecarModel),bytes:JSON.stringify(sidecarScene)});
-  await reopened.locator('.editor-viewport').first().dispatchEvent('drop',{dataTransfer:droppedGltf});
-  await droppedGltf.dispose();
-  const gltfDialog=reopened.locator('#new-paint-dialog');
-  const gltfInput=gltfDialog.locator('#new-paint-model');
-  await gltfDialog.getByText('缺少 glTF 配套文件：'+bufferName).waitFor();
-  assert.equal(await gltfDialog.getByRole('button',{name:'添加文件…',exact:true}).isVisible(),true);
-  await gltfInput.setInputFiles(sidecarPaths.slice(0,2));
-  await gltfDialog.getByText('缺少 glTF 配套文件：'+imageName).waitFor();
-  assert.equal(await gltfDialog.locator('#new-paint-submit').isDisabled(),true);
-  await gltfInput.setInputFiles(sidecarPaths[2]);
-  await gltfDialog.getByText('机翼 外部贴图.gltf',{exact:true}).waitFor();
-  await until(()=>gltfDialog.locator('#new-paint-submit').isEnabled());
-  await reopened.screenshot({path:path.join(data,'gltf-model-import.png')});
-  await gltfDialog.locator('#new-paint-submit').click();
-  await gltfDialog.waitFor({state:'hidden',timeout:90000});
-  const gltfId=new URL(reopened.url()).searchParams.get('project');
-  const gltfRoute='/api/projects/'+gltfId,sidecarProject=await api(gltfRoute);
-  assert.equal(sidecarProject.source.uvSha256,textured.source.uvSha256);
-  for(const [channel,asset] of Object.entries(sourceLayer.maps)){
-    const imported=sidecarProject.paint.layers[0].maps[channel];
-    assert.equal(sidecarProject.paint.assets[imported].sha256,textured.paint.assets[asset].sha256);
-  }
-  await fs.rm(sidecarFolder,{recursive:true});
-  await reopened.reload();
-  const gltfBake=await api(gltfRoute+'/paint/preview',{revision:0,requestId:'separate-gltf'});
-  const gltfResult=await until(async()=>{
-    const job=await api(gltfRoute+'/jobs/'+gltfBake.id);
-    if(job.status==='failed')throw Error(job.error);
-    return job.status==='completed'&&job;
-  });
-  assert.deepEqual(Object.keys(gltfResult.materialUrls).sort(),Object.keys(bakedSource.materialUrls).sort());
-  for(const [channel,url] of Object.entries(gltfResult.materialUrls)){
-    const [a,b]=await Promise.all([url,bakedSource.materialUrls[channel]].map(source=>fetch(origin+source).then(response=>response.arrayBuffer())));
-    assert.equal(digest(Buffer.from(a)),digest(Buffer.from(b)));
-  }
-  console.log('PASS glTF with multiple buffers, escaped Chinese sidecar paths, missing-file feedback and matching UV and 4K maps after source removal');
+  await verifyGltfSidecars(reopened,texturedFile,textured,bakedSource);
 
   const objFiles=path.join(data,'OBJ 测试 文件');
   await fs.mkdir(objFiles);
@@ -1954,6 +2031,30 @@ assert im.getextrema()[3]==(0,255)`,pngPath]);
 try{
   origin=await start(data);
   if(process.argv.includes('--model-update-only'))await verifyModelUpdate();
+  else if(process.argv.includes('--gltf-sidecars-only')){
+    browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+    const {texturedFile}=prepareTexturedModel();
+    const imported=await fetch(origin+'/api/projects/model-import?material=0',{
+      method:'POST',headers:{'Content-Type':'model/gltf-binary',Origin:origin},body:await fs.readFile(texturedFile)
+    });
+    assert.ok(imported.ok,imported.ok?'':await imported.text());
+    const textured=await imported.json(),route='/api/projects/'+textured.id;
+    const reference=await api(route+'/paint/preview',{revision:textured.revision,requestId:'reference-glb'});
+    const bakedSource=await until(async()=>{
+      const job=await api(route+'/jobs/'+reference.id);
+      if(job.status==='failed')throw Error(job.error);
+      return job.status==='completed'&&job;
+    });
+    const page=await browser.newPage({viewport:{width:1440,height:940}});
+    await page.goto(origin+'/paint.html?project='+textured.id);
+    await page.locator('.editor-viewport[data-state=ready]').first().waitFor();
+    await verifyGltfSidecars(page,texturedFile,textured,bakedSource);
+    await assert.rejects(fs.stat(marker),{code:'ENOENT'});
+  }
+  else if(process.argv.includes('--model-export-only')){
+    browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+    await verifySourceModelExport(prepareTexturedModel().texturedFile);
+  }
   else if(process.argv.includes('--source-mark-only')){
     browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
     await verifyMarkedMaterialInspection();

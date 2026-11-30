@@ -1906,6 +1906,30 @@ async function copyPaintBake(doc,match,out,{binding,signal}){
 
 const hashBytes=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 
+function glbModelOptions(doc,model,out){
+  const sourceMaterials=doc.paint.sourceMaterials||{};
+  const marks=Object.fromEntries(Object.values(sourceMaterials).filter(m=>m.mark)
+    .map(({mark})=>[mark.coverage,assetPath(doc,mark.coverage)]));
+  return {model,out,revision:doc.revision,modeling:doc.modeling,sourceMaterials,marks,verifyNativeUV:doc.source.format==='glb'};
+}
+
+export async function writeModelGlb(doc,request,folder,signal){
+  const {revision}=fields(request,['revision']);
+  if(revision!==doc.revision)throw revisionError(doc);
+  if(!doc.modeling?.steps?.length)throw Error('请先完成建模变换');
+  const {registeredViewportModel}=await import('./viewport.mjs');
+  signal.throwIfAborted();
+  const out=path.join(folder,'model.glb'),config=path.join(folder,'input.json');
+  const model=registeredViewportModel(doc);
+  await fsp.writeFile(config,JSON.stringify(glbModelOptions(doc,model,out)),{signal});
+  try{await renderTextFile(paintToolsExecutable(),['model-glb',config,'--owned'],{signal,windowsHide:true});}
+  catch(error){
+    signal.throwIfAborted();
+    throw Error(error.stderr?.trim()||error.message);
+  }
+  return out;
+}
+
 function glbStackMaps(bake,input){
   const maps=Object.fromEntries(channelsForReport(bake).map(channel=>{
     const name=channelSpecs[channel].file;
@@ -1920,8 +1944,8 @@ async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,r
   const {maps,activeChannels}=glbStackMaps(bake,input);
   const textureSets=Object.fromEntries(Object.entries(textureSetBakes??{}).map(([name,{report}])=>
     [name,glbStackMaps(report,path.join(input,setBakeDirectory(name)))]));
-  await run('glb-input',{model,maps,activeChannels,textureSets,out,material:doc.source.material,revision:doc.revision,
-    modeling:doc.modeling,sourceMaterials:doc.paint.sourceMaterials,marks:Object.fromEntries(Object.values(doc.paint.sourceMaterials||{}).filter(m=>m.mark).map(({mark})=>[mark.coverage,assetPath(doc,mark.coverage)])),verifyNativeUV:doc.source.format==='glb'},paintToolsExecutable(),['paint-glb']);
+  await run('glb-input',{...glbModelOptions(doc,model,out),maps,activeChannels,textureSets,material:doc.source.material},
+    paintToolsExecutable(),['paint-glb']);
   return {sha256:await sha256File(out,{signal}),activeChannels};
 }
 
