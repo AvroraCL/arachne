@@ -250,6 +250,20 @@ export function snapLayoutAxis(bounds,guides,nearby,axis,limit){
 }
 
 const numberOrNaN=value=>typeof value==='number'?value:NaN;
+export function validRenderRegionCoordinates(bounds){
+  const data=coordinates(4);
+  data.set(bounds.map(numberOrNaN));
+  return !!kernel.valid_render_region(coordinatePointer);
+}
+
+export function resolveRenderRegionPixels(bounds,width,height,crop){
+  const data=coordinates(6);
+  data.set(bounds);
+  if(!kernel.resolve_render_region(coordinatePointer,numberOrNaN(width),numberOrNaN(height),crop))
+    throw Error('渲染区域与相机画面不一致');
+  return {pixels:Array.from(data.subarray(0,4)),output:[data[4],data[5]]};
+}
+
 export const documentGeometry={
   validDimensions(width,height){
     requireKernel();

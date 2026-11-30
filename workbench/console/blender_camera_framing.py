@@ -3,7 +3,7 @@ import bpy
 import math
 from mathutils import Vector, Matrix
 from bpy_extras.object_utils import world_to_camera_view
-from camera_framing import orthographic_scale, perspective_distance
+from camera_framing import fit_camera, point_bounds
 from blender_render_optics import apply_render_optics
 
 
@@ -32,11 +32,15 @@ def model_bounds(scene):
     return points, names
 
 
+def model_center_size(points):
+    low, high = (Vector(axis) for axis in zip(*point_bounds(points)))
+    return (low + high) / 2, (high - low).length
+
+
 def fit_render_camera(scene, optics=None):
     points, names = model_bounds(scene)
-    low = Vector([min(point[i] for point in points) for i in range(3)])
-    high = Vector([max(point[i] for point in points) for i in range(3)])
-    center, size = (low + high) / 2, max((high - low).length, 1e-5)
+    center, size = model_center_size(points)
+    size = max(size, 1e-5)
     source = scene.camera
     if source:
         orientation = source.evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world.to_quaternion()
@@ -52,32 +56,27 @@ def fit_render_camera(scene, optics=None):
     scene.collection.objects.link(camera)
     scene.camera = camera
     inverse = orientation.inverted()
-    local = [inverse @ (point - center) for point in points]
-    if data.type == 'ORTHO':
+    local = (inverse @ (point - center) for point in points)
+    ortho = data.type == 'ORTHO'
+    if ortho:
         data.ortho_scale = 1
-        frame = data.view_frame(scene=scene)
-        data.ortho_scale = orthographic_scale(local, max(abs(point.x) for point in frame),
-                                             max(abs(point.y) for point in frame))
-        distance = max((source.matrix_world.translation - center).length if source else 0, size * 2)
-    else:
-        frame = data.view_frame(scene=scene)
-        distance = perspective_distance(local, max(abs(point.x / point.z) for point in frame),
-                                         max(abs(point.y / point.z) for point in frame))
+    source_distance = (source.matrix_world.translation - center).length if ortho and source else 0
+    fit = fit_camera(local, data.view_frame(scene=scene), ortho, size, source_distance)
+    if ortho:
+        data.ortho_scale = fit.ortho_scale
+    distance = fit.distance
     camera.matrix_world = orientation.to_matrix().to_4x4()
     camera.location = center + orientation @ Vector((0, 0, distance))
-    closest = distance - max(point.z for point in local)
-    farthest = distance - min(point.z for point in local)
-    data.clip_start = max(1e-6, min(closest * .1, size * .01))
-    data.clip_end = max(data.clip_start * 10, farthest + size * .1)
+    data.clip_start = fit.clip_start
+    data.clip_end = max(data.clip_start * 10, fit.farthest + size * .1)
     if data.dof.use_dof:
         data.dof.focus_object = None
         data.dof.focus_distance = distance
     optical_state = apply_render_optics(camera, optics, distance)
     bpy.context.view_layer.update()
-    projected = [world_to_camera_view(scene, camera, point) for point in points]
-    bounds = [[min(point[i] for point in projected), max(point[i] for point in projected)] for i in range(3)]
-    inside = all(-1e-5 <= point.x <= 1 + 1e-5 and -1e-5 <= point.y <= 1 + 1e-5 and
-                 data.clip_start < point.z < data.clip_end for point in projected)
+    bounds = point_bounds(world_to_camera_view(scene, camera, point) for point in points)
+    inside = (all(-1e-5 <= low <= high <= 1 + 1e-5 for low, high in bounds[:2]) and
+              data.clip_start < bounds[2][0] <= bounds[2][1] < data.clip_end)
     if not inside:
         raise ValueError('默认相机未完整包含模型，请调整视角后重试')
     return {'mode':'auto_fit', 'projection':data.type, 'matrixWorld':[list(row) for row in camera.matrix_world],

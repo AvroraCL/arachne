@@ -2,7 +2,7 @@
 import math
 import bpy
 from mathutils import Vector
-from blender_camera_framing import model_bounds
+from blender_camera_framing import model_bounds, model_center_size
 
 PROFILES = {
     'studio': (((1.2, -1, 1.7), (-1.1, -.5, .6), (.4, 1.4, 1)), (90, 25, 70), (.8, 1.2, .7)),
@@ -65,9 +65,8 @@ def apply_render_lighting(scene, settings):
         lights = [obj for obj in lights if not obj.hide_render]
     else:
         points, _ = model_bounds(scene)
-        low = Vector([min(point[axis] for point in points) for axis in range(3)])
-        high = Vector([max(point[axis] for point in points) for axis in range(3)])
-        center, radius = (low + high) / 2, max((high - low).length / 2, 1e-5)
+        center, size = model_center_size(points)
+        radius = max(size / 2, 1e-5)
         for obj in lights:
             obj.hide_render = True
         lights = []

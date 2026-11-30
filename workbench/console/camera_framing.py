@@ -1,24 +1,51 @@
-"""Conservative fitting of model bounds in camera-local coordinates."""
-import math
+"""Pass Blender's evaluated camera points to the native framing solver."""
+from array import array
+from ctypes import POINTER, Structure, c_bool, c_double, c_float, c_size_t
+from functools import lru_cache
+from itertools import chain
+
+from paint_kernel import native_paint_library
 
 
-def _check(points, half_width, half_height, margin):
-    if not points or not all(len(point) == 3 and all(math.isfinite(value) for value in point) for point in points):
+class CameraFit(Structure):
+    _fields_ = [(name, c_double) for name in ('ortho_scale', 'distance', 'clip_start', 'farthest')]
+
+
+Bounds = (c_double * 2) * 3
+
+
+@lru_cache(maxsize=1)
+def framing_kernels():
+    library = native_paint_library()
+    bounds = getattr(library, 'arachne_camera_point_bounds_v1', None)
+    fit = getattr(library, 'arachne_fit_blender_camera_v1', None)
+    if bounds is None or fit is None:
+        raise RuntimeError('缺少 Rust 相机取景组件，请重新构建原生组件或更新桌面版')
+    bounds.argtypes = [POINTER(c_float), c_size_t, POINTER(Bounds)]
+    bounds.restype = c_bool
+    fit.argtypes = [POINTER(c_float), c_size_t, POINTER(c_float), c_bool,
+                    c_double, c_double, POINTER(CameraFit)]
+    fit.restype = c_bool
+    return bounds, fit
+
+
+def point_buffer(points):
+    values = array('f', chain.from_iterable(points))
+    return (c_float * len(values)).from_buffer(values)
+
+
+def point_bounds(points):
+    packed = point_buffer(points)
+    result = Bounds()
+    if not framing_kernels()[0](packed, len(packed) // 3, result):
         raise ValueError('模型取景边界无效')
-    if not all(math.isfinite(value) and value > 0 for value in (half_width, half_height, margin)) or margin < 1:
+    return [list(axis) for axis in result]
+
+
+def fit_camera(local, frame, ortho, size, source_distance):
+    packed = point_buffer(local)
+    result = CameraFit()
+    if not framing_kernels()[1](packed, len(packed) // 3, point_buffer(frame), ortho,
+                                 size, source_distance, result):
         raise ValueError('相机取景参数无效')
-
-
-def orthographic_scale(points, half_width, half_height, margin=1.08):
-    """Frame half extents are measured at ortho_scale=1 for the output aspect."""
-    _check(points, half_width, half_height, margin)
-    return max(1e-6, margin * max(max(abs(x) / half_width, abs(y) / half_height) for x, y, _ in points))
-
-
-def perspective_distance(points, tan_horizontal, tan_vertical, margin=1.08):
-    """The camera is on local +Z, looking at the bounds center along -Z."""
-    _check(points, tan_horizontal, tan_vertical, margin)
-    extent = max(max(point[i] for point in points) - min(point[i] for point in points) for i in range(3))
-    padding = max(1e-5, extent * .01)
-    return max(max(z + margin * abs(x) / tan_horizontal, z + margin * abs(y) / tan_vertical,
-                   z + padding) for x, y, z in points)
+    return result

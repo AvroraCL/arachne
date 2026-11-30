@@ -152,6 +152,8 @@ mod stroke_blocks;
 mod stroke_inflate;
 pub mod file_hash;
 mod blender_hash;
+mod camera_framing;
+mod render_region;
 mod document_png;
 mod framed_document;
 pub use document_png::extract_mesh_mask;

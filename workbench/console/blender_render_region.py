@@ -1,5 +1,26 @@
-"""Apply pixel-aligned render regions to the configured Cycles camera frame."""
-import math
+"""Apply Rust's pixel-aligned border to Blender and verify the stored bounds."""
+from ctypes import POINTER, c_bool, c_double, c_uint32
+from functools import lru_cache
+
+from paint_kernel import native_paint_library
+
+
+Border = c_double * 4
+PixelRegion = c_uint32 * 6
+
+
+@lru_cache(maxsize=1)
+def region_kernels():
+    library = native_paint_library()
+    encode = getattr(library, 'arachne_blender_render_border_v1', None)
+    decode = getattr(library, 'arachne_blender_render_pixels_v1', None)
+    if encode is None or decode is None:
+        raise RuntimeError('缺少 Rust 渲染区域组件，请重新构建原生组件或更新桌面版')
+    encode.argtypes = [c_uint32, c_uint32, POINTER(Border), POINTER(Border)]
+    encode.restype = c_bool
+    decode.argtypes = [c_uint32, c_uint32, POINTER(Border), c_bool, POINTER(PixelRegion)]
+    decode.restype = c_bool
+    return encode, decode
 
 
 def apply_render_region(scene, region):
@@ -11,26 +32,19 @@ def apply_render_region(scene, region):
     if not render.use_crop_to_border:
         render.image_settings.color_mode = 'RGBA'
     width, height = render.resolution_x, render.resolution_y
-    x0, y0, x1, y1 = region['pixels']
-    if region['frame'] != [width, height] or not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
+    encode, decode = region_kernels()
+    border = Border()
+    if region['frame'] != [width, height] or not encode(width, height, Border(*region['pixels']), border):
         raise ValueError('渲染区域与相机画面不一致')
 
-    # Keep normalized values just inside their pixel bins so Blender's
-    # float precision cannot move a boundary one pixel at odd resolutions.
-    def border(pixel, extent):
-        return pixel / extent if pixel in (0, extent) else (pixel + .25) / extent
-
-    render.border_min_x = border(x0, width)
-    render.border_max_x = border(x1, width)
-    render.border_min_y = border(height - y1, height)
-    render.border_max_y = border(height - y0, height)
-    left = math.floor(render.border_min_x * width)
-    right = math.floor(render.border_max_x * width)
-    top = height - math.floor(render.border_max_y * height)
-    bottom = height - math.floor(render.border_min_y * height)
+    render.border_min_x, render.border_max_x = border[0], border[2]
+    render.border_min_y, render.border_max_y = border[1], border[3]
+    observed = Border(render.border_min_x, render.border_min_y, render.border_max_x, render.border_max_y)
     crop = render.use_crop_to_border
-    actual = {'frame': [width, height], 'pixels': [left, top, right, bottom], 'crop': crop,
-              'output': [right - left, bottom - top] if crop else [width, height]}
+    result = PixelRegion()
+    if not decode(width, height, observed, crop, result):
+        raise ValueError('Blender 渲染边界无法对齐到请求的像素')
+    actual = {'frame': [width, height], 'pixels': result[:4], 'crop': crop, 'output': result[4:]}
     if actual != region:
         raise ValueError('Blender 渲染边界无法对齐到请求的像素')
     return actual

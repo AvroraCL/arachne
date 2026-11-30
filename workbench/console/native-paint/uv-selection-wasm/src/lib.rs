@@ -26,6 +26,8 @@ mod obj_input;
 mod placement;
 mod profile;
 mod profile_gltf;
+#[path = "../../render_region.rs"]
+mod render_region;
 mod warp;
 
 type Point = [f64; 2];
