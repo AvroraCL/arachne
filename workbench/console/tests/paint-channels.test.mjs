@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import {paintChannels,channelDefaults,effectiveValues,effectiveBaseValues,activePaintChannels} from '../public/paint-channels.mjs';
 import {renderChannel,renderUVGuide} from '../public/paint-live-raster.mjs';
-import {moveKernelReady,prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {defaultMaterialGraph,compileMaterialGraph} from '../public/material-graph.mjs';
 
 test('new channel defaults are neutral and legacy documents are not mutated',()=>{
@@ -44,8 +43,12 @@ test('channel strips match full-frame decoding, including the last partial strip
     }
   }
 });
-test('the native UV outline joins across strips and preserves legacy and diagnostic colors',async t=>{
-  const size=256,frames=[];
+test('the native UV outline joins across strips and preserves legacy and diagnostic colors',()=>{
+  const size=256,sample=(bytes,x,y)=>[...bytes.subarray(4*(y*size+x),4*(y*size+x)+4)];
+  const digests={
+    6:'35fb069af64109883bac14be0acd591463e1f0696cb1959ee10bf38db7d57f21',
+    15:'0d2bd3b1d03a3552c9545a826f799b4d899d5aaffae7da3089a3327c65137ce9'
+  };
   for(const stride of [6,15]){
     const pixels=Uint8Array.from({length:size*size*stride},(_,i)=>i%251);
     for(let row=0;row<size;row++)for(let column=0;column<size;column++){
@@ -56,17 +59,9 @@ test('the native UV outline joins across strips and preserves legacy and diagnos
     const outputs=channels.map(channel=>renderChannel(pixels,size,channel));
     const guide=renderUVGuide(pixels,size,new Uint8ClampedArray(size*size*4));
     const over=renderChannel(pixels,size,'roughness',new Uint8ClampedArray(size*size*4),0,true);
-    frames.push({pixels,channels,outputs,guide,over});
-  }
-  const wasm=await readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
-  const mocked=t.mock.method(globalThis,'fetch',()=>new Response(wasm,{headers:{'Content-Type':'application/wasm'}}));
-  await prepareMoveKernel();
-  mocked.mock.restore();
-  assert.ok(moveKernelReady());
-  const sample=(bytes,x,y)=>[...bytes.subarray(4*(y*size+x),4*(y*size+x)+4)];
-  for(const {pixels,channels,outputs,guide,over} of frames){
-    for(const [index,channel] of channels.entries())
-      assert.deepEqual(renderChannel(pixels,size,channel),outputs[index]);
+    const hash=createHash('sha256');
+    for(const pixels of [...outputs,guide,over])hash.update(pixels);
+    assert.equal(hash.digest('hex'),digests[stride]);
     const out=new Uint8ClampedArray(size*size*4).fill(99);
     assert.deepEqual(renderUVGuide(pixels,size,out),guide);
     assert.deepEqual(sample(out,128,127),[0,0,0,0],'internal strip boundary is not an outline');
@@ -81,6 +76,8 @@ test('the native UV outline joins across strips and preserves legacy and diagnos
       assert.deepEqual(strip.subarray(0,expected.length),expected);
       assert.ok(strip.subarray(expected.length).every(value=>value===13));
     }
+    const first=127*size+7,partial=new Uint8ClampedArray(551*4);
+    assert.deepEqual(renderChannel(pixels,size,'roughness',partial,first,true),over.subarray(first*4,first*4+partial.length));
   }
 });
 test('legacy PBR graph parameters remain accepted and new scalar values stay bounded',()=>{

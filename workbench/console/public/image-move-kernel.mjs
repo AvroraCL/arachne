@@ -27,9 +27,9 @@ function copyTexturePatch(target,texture,x,y,width,height){
   }
 }
 
-export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,pack_live_textures,
+export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,
   compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
-  decode_brush_tile_rgba,raster_live_channel,write_exr_header,write_exr_scanlines,pack_render_png_rows,
+  decode_brush_tile_rgba,write_exr_header,write_exr_scanlines,pack_render_png_rows,
   link_model_vertices,smooth_model_vertices,query_model_marquee,group_viewport_aliases,build_viewport_polygons,
   transform_viewport_vertices}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
@@ -306,48 +306,6 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
       data.set(bytes.subarray(patchAt,patchAt+length),first);
     }
   }
-  function liveTextures(pixels,stride,color,scalar,detail,normal,emission,solo){
-    if(!pack_live_textures||![6,15].includes(stride))return false;
-    const count=pixels.length/stride,capacity=Math.min(count,65536),mapBytes=capacity*4;
-    let end=spriteAt+capacity*stride;
-    const outputs=[color,scalar,detail,normal,emission];
-    const locations=outputs.map(map=>{
-      if(!map)return 0;
-      const offset=end;end+=mapBytes;return offset;
-    });
-    const soloAt=solo?end:0;
-    const bytes=scratch(end+(solo?mapBytes:0));
-    for(let first=0;first<count;first+=capacity){
-      const length=Math.min(capacity,count-first),input=first*stride,output=first*4,limit=output+length*4;
-      bytes.set(pixels.subarray(input,input+length*stride),spriteAt);
-      if(detail)bytes.set(detail.subarray(output,limit),locations[2]);
-      if(solo)bytes.set(solo.subarray(output,limit),soloAt);
-      pack_live_textures(spriteAt,length,stride,...locations,soloAt);
-      for(const [index,map] of outputs.entries()){
-        const offset=locations[index];
-        if(map)map.set(bytes.subarray(offset,offset+length*4),output);
-      }
-    }
-    return true;
-  }
-  function liveRaster(target,pixels,stride,start,count,offset,components,fill,width,ink,palette){
-    if(!raster_live_channel)return false;
-    const total=pixels.length/stride;
-    const capacity=Math.min(count,width?Math.floor(pixelsPerStrip/width)*width:pixelsPerStrip);
-    const sourceAt=spriteAt+palette.length;
-    const outputAt=sourceAt+(capacity+width*2)*stride;
-    const bytes=scratch(outputAt+capacity*4);
-    bytes.set(palette,spriteAt);
-    for(let first=start;first<start+count;first+=capacity){
-      const length=Math.min(capacity,start+count-first);
-      const left=Math.max(0,first-width),right=Math.min(total,first+length+width);
-      bytes.set(pixels.subarray(left*stride,right*stride),sourceAt);
-      raster_live_channel(sourceAt,right-left,length,stride,first-left,offset,components,fill,width,ink,
-        spriteAt,outputAt);
-      target.set(bytes.subarray(outputAt,outputAt+length*4),(first-start)*4);
-    }
-    return true;
-  }
   function decodeBrushImage(rgba,isTip,packed=false){
     const compact=isTip&&packed;
     if(compact?!decode_brush_tip_u8:!decode_brush_pixels)return;
@@ -487,7 +445,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return true;
   }
-  return {band,stack,liveTextures,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile,liveRaster,
+  return {band,stack,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile,
     exr,pngStrip,linkedVertices,smoothVertices,marquee,primitiveTopology,vertexTransform};
 }
 
@@ -505,12 +463,10 @@ export function blendOverlayBand(...inputs){
 
 export function blendMoveStack(...inputs){composite.stack(...inputs);}
 export function moveKernelReady(){return Boolean(composite);}
-export function packLiveTextures(...inputs){return composite?.liveTextures(...inputs)??false;}
 export function compositeBrushTile(...inputs){return composite?.brush(...inputs);}
 export function decodeBrushImage(...inputs){return composite?.decodeBrushImage(...inputs);}
 export function selectionBrushMask(...inputs){return composite?.selectionBrushMask(...inputs);}
 export function decodeBrushTile(...inputs){return composite?.decodeBrushTile(...inputs);}
-export function rasterLiveChannel(...inputs){return composite?.liveRaster(...inputs);}
 export function linkModelVertices(parts){return composite?.linkedVertices(parts);}
 export function transformViewportVertices(...inputs){
   if(!composite)throw Error('无法加载顶点变换计算');

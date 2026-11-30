@@ -1,6 +1,7 @@
 //! Pointwise adjustments for the drawing workspace's authored RGB encoding.
 
 use crate::composite::{luminance, range, select_blend, set_luminance, NORMAL};
+use crate::curve_geometry::{curve_spans, curve_tangents};
 use crate::feather_mask::DrawingMask;
 use crate::mask::{occupied_ids, DOCUMENT_TILE_PIXELS};
 use crate::transfer::WorkingTransfer;
@@ -330,18 +331,8 @@ pub unsafe extern "C" fn arachne_curve_lut_v1(
 
 fn make_curve(points: &[[f64; 2]], output: &mut Curve) {
     let count = points.len();
-    let spans: Vec<_> = points.windows(2).map(|part| part[1][0] - part[0][0]).collect();
-    let slopes: Vec<_> = points.windows(2).zip(&spans).map(|(part, h)| (part[1][1] - part[0][1]) / h).collect();
-    let mut tangents = vec![0.0; count];
-    tangents[0] = slopes[0];
-    tangents[count - 1] = slopes[count - 2];
-    for i in 1..count - 1 {
-        if slopes[i - 1] * slopes[i] > 0.0 {
-            let a = 2.0 * spans[i] + spans[i - 1];
-            let b = spans[i] + 2.0 * spans[i - 1];
-            tangents[i] = (a + b) / (a / slopes[i - 1] + b / slopes[i]);
-        }
-    }
+    let spans = curve_spans(points);
+    let tangents = curve_tangents(points, &spans);
     let mut i = 0;
     let last = output.len() - 1;
     let step = 255.0 / last as f64;

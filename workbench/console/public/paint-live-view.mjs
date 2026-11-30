@@ -5,37 +5,22 @@ import {hasWideGamut,imageDisplaySpace,preferredDisplaySpace,writeDisplayRGB} fr
 import {previewDimensions,documentFrame} from './image-document-size.mjs';
 import {liveStride,effectiveValues,channelSpecs,paintChannels} from './paint-channels.mjs';
 import {renderChannel,renderUVGuide} from './paint-live-raster.mjs';
+import {sampleMaterialPixels} from './uv-selection-geometry.mjs';
 const workingSize=256,detailSize=4096;
 const defaultRetryDelays=[150,300,600,1200,2400,4000,4000,4000];
 const clamp=(value,lo,hi)=>Math.max(lo,Math.min(hi,value));
-const srgbToLinear=value=>value<=.04045?value/12.92:((value+.055)/1.055)**2.4;
-const linearToSrgb=value=>value<=.0031308?12.92*value:1.055*value**(1/2.4)-.055;
 
 export function sampleMaterialFrame(frame,u,v){
   if(!frame||frame.request.operation||frame.request.inspectMask||!Number.isFinite(u)||!Number.isFinite(v))return null;
   const {pixels,request:{size}}=frame,stride=liveStride(pixels,size);
-  if(stride!==6&&stride!==15)return null;
-  // Match the viewport's UV orientation and bilinear texture sampling.
-  const x=clamp(u*size-.5,0,size-1),y=clamp(v*size-.5,0,size-1);
-  const left=Math.floor(x),top=Math.floor(y),right=Math.min(size-1,left+1),bottom=Math.min(size-1,top+1);
-  const mix=(a,b,t)=>a+(b-a)*t;
-  function sample(channel,srgb=false){
-    const at=(column,row)=>{
-      const value=pixels[(row*size+column)*stride+channel]/255;
-      return srgb?srgbToLinear(value):value;
-    };
-    return mix(mix(at(left,top),at(right,top),x-left),mix(at(left,bottom),at(right,bottom),x-left),y-top);
-  }
+  if(!Number.isInteger(size)||size<1||stride!==6&&stride!==15)return null;
+  const sampled=sampleMaterialPixels(pixels,size,stride,u,v);
   const values=effectiveValues();
   for(const name of paintChannels){
-    const {offset,type,srgb}=channelSpecs[name];
+    const {offset,type}=channelSpecs[name];
     if(offset>=stride)continue;
-    if(type==='scalar'){values[name]=sample(offset);continue;}
-    const color=[0,1,2].map(channel=>{
-      const value=sample(offset+channel,srgb);
-      return Math.round((srgb?linearToSrgb(value):value)*255).toString(16).padStart(2,'0');
-    });
-    values[name]='#'+color.join('');
+    values[name]=type==='scalar'?sampled[offset]:
+      '#'+Array.from(sampled.subarray(offset,offset+3),value=>value.toString(16).padStart(2,'0')).join('');
   }
   return values;
 }

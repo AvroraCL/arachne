@@ -1,6 +1,69 @@
 //! Split the packed material reply into the viewport's RGBA maps.
 
+use crate::transfer::working_component;
 use core::slice::{from_raw_parts, from_raw_parts_mut};
+
+#[no_mangle]
+pub extern "C" fn plan_live_material_sample(
+    size: usize,
+    stride: usize,
+    u: f64,
+    v: f64,
+    output: &mut [f64; 6],
+) {
+    let limit = size - 1;
+    let axis = |value: f64| {
+        let coordinate = (value * size as f64 - 0.5).clamp(0.0, limit as f64);
+        let start = coordinate as usize;
+        (start, (start + 1).min(limit), coordinate - start as f64)
+    };
+    let (left, right, dx) = axis(u);
+    let (top, bottom, dy) = axis(v);
+    let offset = |row, column| ((row * size + column) * stride) as f64;
+    *output = [
+        offset(top, left),
+        offset(top, right),
+        offset(bottom, left),
+        offset(bottom, right),
+        dx,
+        dy,
+    ];
+}
+
+#[no_mangle]
+pub extern "C" fn sample_live_material(
+    stride: usize,
+    dx: f64,
+    dy: f64,
+    records: &[[u8; 15]; 4],
+    output: &mut [f64; 15],
+) {
+    let decode = working_component::<false>("srgb");
+    let encode = working_component::<true>("srgb");
+    let mix = |a, b, t| a + (b - a) * t;
+    for (channel, value) in output.iter_mut().enumerate().take(stride) {
+        if channel == 5 {
+            continue;
+        }
+        let srgb = matches!(channel, 0..=2 | 10..=12);
+        let rgb = srgb || matches!(channel, 6..=8);
+        let [a, b, c, d] = records.map(|pixel| {
+            let sample = f64::from(pixel[channel]) / 255.0;
+            if srgb {
+                decode(sample)
+            } else {
+                sample
+            }
+        });
+        let linear = mix(mix(a, b, dx), mix(c, d, dx), dy);
+        *value = if rgb {
+            let encoded = if srgb { encode(linear) } else { linear };
+            (encoded * 255.0).round()
+        } else {
+            linear
+        };
+    }
+}
 
 fn pack<const STRIDE: usize>(
     pixels: &[u8],
@@ -106,51 +169,90 @@ fn channel_rgba<const STRIDE: usize>(
 }
 
 fn outline<const STRIDE: usize>(
-    source: &[u8], first: usize, width: usize, output: &mut [[u8; 4]], ink: [u8; 4],
+    source: &[u8],
+    first: usize,
+    width: usize,
+    output: &mut [[u8; 4]],
+    ink: [u8; 4],
 ) {
     let row_bytes = width * STRIDE;
-    for (index, row) in output.chunks_exact_mut(width).enumerate() {
-        let at = first * STRIDE + index * row_bytes;
+    let mut column = first % width;
+    let mut at = (first - column) * STRIDE;
+    let mut remaining = output;
+    while !remaining.is_empty() {
+        let length = (width - column).min(remaining.len());
+        let (row, rest) = remaining.split_at_mut(length);
         let above = at.checked_sub(row_bytes).map(|start| &source[start..at]);
         let below = source.get(at + row_bytes..at + 2 * row_bytes);
         let current = &source[at..at + row_bytes];
-        for (column, rgba) in row.iter_mut().enumerate() {
+        for (column, rgba) in (column..).zip(row) {
             let channel = column * STRIDE + 5;
-            if current[channel] & 4 != 0 && (
-                column == 0 || column + 1 == width ||
-                current[channel - STRIDE] & 4 == 0 || current[channel + STRIDE] & 4 == 0 ||
-                above.is_none_or(|line| line[channel] & 4 == 0) ||
-                below.is_none_or(|line| line[channel] & 4 == 0)
-            ) {
+            if current[channel] & 4 != 0
+                && (column == 0
+                    || column + 1 == width
+                    || current[channel - STRIDE] & 4 == 0
+                    || current[channel + STRIDE] & 4 == 0
+                    || above.is_none_or(|line| line[channel] & 4 == 0)
+                    || below.is_none_or(|line| line[channel] & 4 == 0))
+            {
                 *rgba = ink;
             }
         }
+        column = 0;
+        at += row_bytes;
+        remaining = rest;
     }
 }
 
 /// # Safety
 /// Source holds `records` packed pixels with stride 6 or 15. Its interior
-/// starts at `first` and covers `count` pixels. For outlines, the interior
-/// consists of full rows and includes one source row of halo on each side
-/// except at canvas edges. The output holds `count` pixels and is disjoint.
+/// starts at `first` and covers `count` pixels. For outlines, source starts
+/// at a row boundary and includes all touched rows and their neighboring
+/// rows, where present. The output holds `count` pixels and is disjoint.
 /// RGB offsets address three contiguous bytes or refer to a legacy fallback.
 #[no_mangle]
 pub unsafe extern "C" fn raster_live_channel(
-    source: *const u8, records: usize, count: usize, stride: usize, first: usize,
-    offset: usize, components: usize, fill: u32, width: usize, ink: u32,
-    palette: &[[u8; 4]; 4], output: *mut [u8; 4],
+    source: *const u8,
+    records: usize,
+    count: usize,
+    stride: usize,
+    first: usize,
+    offset: usize,
+    components: usize,
+    fill: u32,
+    width: usize,
+    ink: u32,
+    palette: &[[u8; 4]; 4],
+    output: *mut [u8; 4],
 ) {
     let (source, output) = unsafe {
-        (from_raw_parts(source, records * stride), from_raw_parts_mut(output, count))
+        (
+            from_raw_parts(source, records * stride),
+            from_raw_parts_mut(output, count),
+        )
     };
     let interior = &source[first * stride..(first + count) * stride];
     if stride == 15 {
-        channel_rgba::<15>(interior, output, offset, components, fill.to_le_bytes(), palette);
+        channel_rgba::<15>(
+            interior,
+            output,
+            offset,
+            components,
+            fill.to_le_bytes(),
+            palette,
+        );
         if width != 0 {
             outline::<15>(source, first, width, output, ink.to_le_bytes());
         }
     } else {
-        channel_rgba::<6>(interior, output, offset, components, fill.to_le_bytes(), palette);
+        channel_rgba::<6>(
+            interior,
+            output,
+            offset,
+            components,
+            fill.to_le_bytes(),
+            palette,
+        );
         if width != 0 {
             outline::<6>(source, first, width, output, ink.to_le_bytes());
         }

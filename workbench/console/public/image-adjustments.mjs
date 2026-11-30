@@ -33,19 +33,6 @@ export const imageAdjustmentBanks={
   selectiveColor:{label:'颜色族',ranges:selectiveRanges,initial:'red',fields:selectiveFields}
 };
 
-export function curveSlopes(points){
-  const spans=points.slice(1).map(([x],index)=>x-points[index][0]);
-  const slopes=points.slice(1).map(([,y],index)=>(y-points[index][1])/spans[index]);
-  return points.map((_,index)=>{
-    if(index===0)return slopes[0];
-    if(index===points.length-1)return slopes.at(-1);
-    const left=slopes[index-1],right=slopes[index];
-    if(left*right<=0)return 0;
-    const first=2*spans[index]+spans[index-1],second=spans[index]+2*spans[index-1];
-    return (first+second)/(first/left+second/right);
-  });
-}
-
 export const imageAdjustments=Object.freeze({
   brightnessContrast:{label:'亮度／对比度',fields:{
     brightness:number('亮度',0,-100,100),contrast:number('对比度',0,-100,100)

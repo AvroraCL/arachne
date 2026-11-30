@@ -1,11 +1,12 @@
 //! Complete drawing previews and snapshot PNGs from the native compositor.
 
+use crate::curve_histogram::write_histogram;
 use crate::document_dimensions::EDITING_SIDE;
 use crate::document_raster::{
     clipboard_selection, render_brush_preview, render_document, render_document_window, render_layout_probe,
     render_mask_preview, DocumentInput, LayoutProbe, OutputFrame,
 };
-use crate::framed_document::{encode_clipboard, encode_frame_png, write_rgba_frame};
+use crate::framed_document::{encode_clipboard, encode_frame_png, pack_frame, write_rgba_frame};
 use crate::opacity_planes::{render_backdrop_planes, Plane};
 use crate::preview_wire::write_live_reply;
 use crate::selection_request::{
@@ -27,6 +28,8 @@ struct Request {
     live_resolution: usize,
     #[serde(default)]
     image_png: bool,
+    #[serde(default)]
+    image_histogram: bool,
     image_inspect_mask: Option<String>,
     clipboard_region: Option<ClipboardRegion>,
     image_opacity_planes: Option<Vec<Plane>>,
@@ -202,7 +205,10 @@ fn render(mut request: Request, mut output: impl Write) -> Result<()> {
             &drawing.assets,
             frame,
             |pixels, side, frame, working| {
-                if request.image_png {
+                if request.image_histogram {
+                    let rgba = pack_frame(pixels, side, frame, working);
+                    write_histogram(&rgba, &mut output)?;
+                } else if request.image_png {
                     let png = encode_frame_png(pixels, side, frame, working, working)
                         .map_err(|_| "无法编码图像快照")?;
                     output.write_all(&png)?;

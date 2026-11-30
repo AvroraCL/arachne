@@ -1,6 +1,7 @@
 import {enhanceSelectMenu} from './paint-select.mjs';
-import {curveChannels,curveSlopes,maxCurvePoints} from './image-adjustments.mjs';
+import {curveChannels,maxCurvePoints} from './image-adjustments.mjs';
 import {imageLayersBeforeAdjustment,visibleImageLayers} from './image-documents.mjs';
+import {imageCurveHandles} from './uv-selection-geometry.mjs';
 
 const svgNS='http://www.w3.org/2000/svg';
 const el=(tag,className)=>{const node=document.createElement(tag);if(className)node.className=className;return node;};
@@ -8,59 +9,51 @@ const svg=(tag,attrs)=>{const node=document.createElementNS(svgNS,tag);for(const
 const byte=(value,min=0,max=255)=>Math.max(min,Math.min(max,Math.round(value)));
 const completedHistograms=new Map(),pendingHistograms=new Map();
 
-function histograms(pixels){
-  const counts=Object.fromEntries(curveChannels.map(([id])=>[id,new Float32Array(256)]));
-  for(let i=0;i<pixels.length;i+=4){
-    const alpha=pixels[i+3]/255;
-    if(!alpha)continue;
-    const r=pixels[i],g=pixels[i+1],b=pixels[i+2];
-    counts.rgb[Math.round(.2126*r+.7152*g+.0722*b)]+=alpha;
-    counts.red[r]+=alpha;counts.green[g]+=alpha;counts.blue[b]+=alpha;
-  }
-  return counts;
+function histogramPaths(buffer){
+  const heights=new DataView(buffer);
+  return Object.fromEntries(curveChannels.map(([id],channel)=>{
+    let path='M0 255';
+    for(let x=0;x<256;x++)path+=' L'+x+' '+heights.getFloat64((channel*256+x)*8,true).toFixed(1);
+    return [id,path+' L255 255Z'];
+  }));
 }
+const emptyHistogram=Object.fromEntries(curveChannels.map(([id])=>[id,'M0 255L255 255Z']));
 
 function loadHistogram({id,revision,documentId},image,layerId){
   const input=visibleImageLayers(imageLayersBeforeAdjustment(image.layers,layerId)||[]);
   const key=JSON.stringify([id,documentId,image.colorSpace,input]);
   if(completedHistograms.has(key))return Promise.resolve(completedHistograms.get(key));
-  if(!input.length)return Promise.resolve(histograms([]));
+  if(!input.length)return Promise.resolve(emptyHistogram);
   const pendingKey=key+'@'+revision,existing=pendingHistograms.get(pendingKey);
   if(existing)return existing;
   const request=(async()=>{
     const response=await fetch('/api/projects/'+id+'/paint/image-live',{method:'POST',
-      headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,documentId,beforeImageLayer:layerId,resolution:256})});
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,documentId,beforeImageLayer:layerId,histogram:true})});
     if(response.status!==200)return null;
-    const pixels=new Uint8Array(await response.arrayBuffer());
-    if(pixels.length!==256*256*4)return null;
-    const counts=histograms(pixels);
-    completedHistograms.set(key,counts);
+    const heights=await response.arrayBuffer();
+    if(heights.byteLength!==curveChannels.length*256*8)return null;
+    const paths=histogramPaths(heights);
+    completedHistograms.set(key,paths);
     if(completedHistograms.size>8)completedHistograms.delete(completedHistograms.keys().next().value);
-    return counts;
+    return paths;
   })().catch(()=>null).finally(()=>pendingHistograms.delete(pendingKey));
   pendingHistograms.set(pendingKey,request);
   return request;
 }
 
-function histogramPath(counts){
-  const smoothed=Array.from(counts,(count,x)=>(counts[x-1]||0)+2*count+(counts[x+1]||0));
-  const peak=Math.max(1,...smoothed);
-  return 'M0 255'+smoothed.map((count,x)=>' L'+x+' '+(255-238*Math.sqrt(count/peak)).toFixed(1)).join('')+' L255 255Z';
-}
-
 function curvesPath(points){
-  const slopes=curveSlopes(points);
+  const handles=imageCurveHandles(points);
   let path='M'+points[0][0]+' '+(255-points[0][1]);
   for(let i=1;i<points.length;i++){
-    const [x,y]=points[i-1],[nextX,nextY]=points[i],span=(nextX-x)/3;
-    path+=` C${x+span} ${255-y-span*slopes[i-1]} ${nextX-span} ${255-nextY+span*slopes[i]} ${nextX} ${255-nextY}`;
+    const [x,y]=points[i],offset=(i-1)*4;
+    path+=' C'+handles.subarray(offset,offset+4).join(' ')+' '+x+' '+(255-y);
   }
   return path;
 }
 
 export function createCurveEditor(parent,{layer,image,origin,channel:initialChannel,point:initialPoint,disabled,onChannel,onPoint,onPreview,onCommit}){
   let channel=curveChannels.some(([id])=>id===initialChannel)?initialChannel:'rgb';
-  let points=structuredClone(layer.adjustment.points),selected=-1,counts=null,gesture=null,change=null,pending=false,disposed=false,frame=0;
+  let points=structuredClone(layer.adjustment.points),selected=-1,paths=null,gesture=null,change=null,pending=false,disposed=false,frame=0;
   if(Number.isInteger(initialPoint)&&points[channel][initialPoint])selected=initialPoint;
   const channelSelect=el('select');
   channelSelect.setAttribute('aria-label','曲线通道');
@@ -94,8 +87,9 @@ export function createCurveEditor(parent,{layer,image,origin,channel:initialChan
     graph.dataset.channel=channel;
     graph.toggleAttribute('data-disabled',disabled||pending);
     line.setAttribute('d',curvesPath(current));
-    histogram.setAttribute('d',counts?histogramPath(counts[channel]):'');
-    graph.toggleAttribute('data-histogram-ready',!!counts);
+    const histogramPath=paths?.[channel]??'';
+    if(histogram.getAttribute('d')!==histogramPath)histogram.setAttribute('d',histogramPath);
+    graph.toggleAttribute('data-histogram-ready',!!paths);
     nodes.replaceChildren(...current.map(([x,y],index)=>svg('circle',{
       class:index===selected?'document-curve-point is-selected':'document-curve-point',
       'data-point':index,cx:x,cy:255-y,r:index===selected?5.8:5
@@ -228,7 +222,7 @@ export function createCurveEditor(parent,{layer,image,origin,channel:initialChan
   channelSelect.onchange=()=>{
     endPointer(false);channel=channelSelect.value;selected=-1;onChannel(channel);onPoint(selected);sync();
   };
-  void loadHistogram(origin,image,layer.id).then(data=>{if(!disposed){counts=data;sync();}});
+  void loadHistogram(origin,image,layer.id).then(data=>{if(!disposed){paths=data;sync();}});
   sync();
   return {dispose(){
     if(disposed)return;

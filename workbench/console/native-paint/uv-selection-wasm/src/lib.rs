@@ -8,6 +8,8 @@ use i_overlay::{
 };
 use serde::{Deserialize, Serialize};
 
+#[path = "../../curve_geometry.rs"]
+mod curve_geometry;
 #[path = "../../cycles_passes.rs"]
 mod cycles_passes;
 #[path = "../../cycles_light_paths.rs"]
@@ -22,6 +24,8 @@ mod glb_writer;
 mod gltf_input;
 mod layer_batch;
 mod layout;
+#[path = "../../live_textures.rs"]
+mod live_textures;
 mod material_graph;
 mod model_binding;
 mod node_wires;
@@ -248,6 +252,19 @@ mod wasm {
     #[no_mangle]
     pub unsafe extern "C" fn release(pointer: *mut u8, length: usize) {
         drop(unsafe { Box::from_raw(slice_from_raw_parts_mut(pointer, length)) });
+    }
+
+    /// # Safety
+    /// Points and handles are disjoint buffers of count and count - 1 entries.
+    #[no_mangle]
+    pub unsafe extern "C" fn image_curve_handles(
+        points: *const [f64; 2],
+        count: usize,
+        handles: *mut [f64; 4],
+    ) {
+        let points = unsafe { std::slice::from_raw_parts(points, count) };
+        let handles = unsafe { std::slice::from_raw_parts_mut(handles, count - 1) };
+        super::curve_geometry::curve_handles(points, handles);
     }
 
     #[no_mangle]

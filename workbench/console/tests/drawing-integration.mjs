@@ -510,8 +510,31 @@ try{
   await page.getByRole('menuitem',{name:'曲线',exact:true}).click();
   const graph=page.getByRole('group',{name:'曲线控制点'});
   await graph.locator('path.document-curves-histogram').waitFor();
-  assert.equal((await hist).status(),200);
+  const histogramReply=await hist;
+  assert.equal(histogramReply.status(),200);
   await page.locator('.document-curves-graph[data-histogram-ready]').waitFor();
+  const packet=await histogramReply.body();
+  assert.equal(packet.length,4*256*8);
+  const {histogram,...sample}=histogramReply.request().postDataJSON();
+  assert.equal(histogram,true);
+  const raw=await fetch(origin+paintRoute+'/image-live',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+    body:JSON.stringify(sample)});
+  assert.equal(raw.status,200);
+  const rgbaBytes=new Uint8Array(await raw.arrayBuffer());
+  assert.equal(rgbaBytes.length,256*256*4);
+  const histograms=Array.from({length:4},()=>new Float32Array(256));
+  for(let i=0;i<rgbaBytes.length;i+=4){
+    const [r,g,b,a]=rgbaBytes.subarray(i,i+4);
+    if(!a)continue;
+    [Math.round(.2126*r+.7152*g+.0722*b),r,g,b].forEach((bin,channel)=>histograms[channel][bin]+=a/255);
+  }
+  for(const [channel,bins] of histograms.entries()){
+    const smooth=Array.from(bins,(count,x)=>(bins[x-1]||0)+2*count+(bins[x+1]||0));
+    const peak=Math.max(1,...smooth);
+    for(const [x,count] of smooth.entries()){
+      assert.equal(packet.readDoubleLE((channel*256+x)*8),255-238*Math.sqrt(count/peak));
+    }
+  }
   await graph.scrollIntoViewIfNeeded();
   const curvesLayer=current=>current.paint.imageDocuments[curvesDoc].layers.find(layer=>layer.kind==='adjustment');
   const curveCreated=await api(projectRoute);

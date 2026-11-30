@@ -32,6 +32,13 @@ function readPairs(data,offset,count){
   return Array.from({length:count},(_,i)=>[data[offset+2*i],data[offset+2*i+1]]);
 }
 
+export function imageCurveHandles(points){
+  const offset=points.length*2,length=(points.length-1)*4;
+  writePairs(coordinates(offset+length),0,points);
+  kernel.image_curve_handles(coordinatePointer,points.length,coordinatePointer+offset*8);
+  return new Float64Array(kernel.memory.buffer,coordinatePointer+offset*8,length);
+}
+
 export function nodeWireGeometry(wires){
   requireKernel();
   const count=wires.length,length=4*count+wires.reduce((sum,wire)=>sum+5+2*wire.count,0);
@@ -416,6 +423,66 @@ export function convertWorkingColorDisplay(target,pixels,id,p3,gamut){
       target.set(new Uint8Array(kernel.memory.buffer,pointer,length),offset);
     }
   }finally{kernel.release(pointer,capacity);}
+}
+export function sampleMaterialPixels(pixels,size,stride,u,v){
+  const recordsAt=21*8,data=coordinates(29);
+  kernel.plan_live_material_sample(size,stride,u,v,coordinatePointer);
+  const records=new Uint8Array(data.buffer,coordinatePointer+recordsAt,60);
+  for(let i=0;i<4;i++)records.set(pixels.subarray(data[i],data[i]+stride),15*i);
+  kernel.sample_live_material(stride,data[4],data[5],coordinatePointer+recordsAt,coordinatePointer+6*8);
+  return data.subarray(6,6+stride);
+}
+
+let materialPointer=0,materialCapacity=0;
+function materialBuffer(length){
+  requireKernel();
+  if(length>materialCapacity){
+    if(materialPointer)kernel.release(materialPointer,materialCapacity);
+    materialCapacity=length;
+    materialPointer=kernel.allocate(length);
+  }
+  return new Uint8Array(kernel.memory.buffer,materialPointer,length);
+}
+
+export function packLiveTextures(pixels,stride,color,scalar,detail,normal,emission,solo){
+  const count=pixels.length/stride,capacity=Math.min(count,65536),mapBytes=capacity*4;
+  if(!count)return;
+  let end=capacity*stride;
+  const outputs=[color,scalar,detail,normal,emission];
+  const slots=outputs.map(map=>{
+    if(!map)return -1;
+    const offset=end;end+=mapBytes;return offset;
+  });
+  const soloAt=end;
+  const bytes=materialBuffer(end+(solo?mapBytes:0)),base=bytes.byteOffset;
+  const locations=slots.map(slot=>slot<0?0:base+slot);
+  for(let first=0;first<count;first+=capacity){
+    const length=Math.min(capacity,count-first),input=first*stride,output=first*4,limit=output+length*4;
+    bytes.set(pixels.subarray(input,input+length*stride));
+    if(detail)bytes.set(detail.subarray(output,limit),slots[2]);
+    if(solo)bytes.set(solo.subarray(output,limit),soloAt);
+    kernel.pack_live_textures(base,length,stride,...locations,solo?base+soloAt:0);
+    for(const [index,map] of outputs.entries()){
+      if(map)map.set(bytes.subarray(slots[index],slots[index]+length*4),output);
+    }
+  }
+}
+
+export function rasterLiveChannel(target,pixels,stride,start,count,offset,components,fill,width,ink,palette){
+  const total=pixels.length/stride;
+  const capacity=Math.min(count,width?Math.max(1,Math.floor(32768/width))*width:32768);
+  const sourceAt=palette.length;
+  const outputAt=sourceAt+(capacity+width*4)*stride;
+  const bytes=materialBuffer(outputAt+capacity*4),base=bytes.byteOffset;
+  bytes.set(palette);
+  for(let first=start;first<start+count;first+=capacity){
+    const length=Math.min(capacity,start+count-first);
+    const left=width?Math.max(0,(Math.floor(first/width)-1)*width):first;
+    const right=width?Math.min(total,(Math.ceil((first+length)/width)+1)*width):first+length;
+    bytes.set(pixels.subarray(left*stride,right*stride),sourceAt);
+    kernel.raster_live_channel(base+sourceAt,right-left,length,stride,first-left,offset,components,fill,width,ink,base,base+outputAt);
+    target.set(bytes.subarray(outputAt,outputAt+length*4),(first-start)*4);
+  }
 }
 export const processRenderLighting=request=>projectJSON('process_render_lighting',request).value;
 export const processRenderCamera=request=>projectJSON('process_render_camera',request).value;

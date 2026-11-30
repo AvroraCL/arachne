@@ -823,7 +823,7 @@ export function livePaintInput(doc,{revision,operation,operations,inspectMask,is
   if(rawLayer){input.paint={...input.paint,base:{color:'#383838',metallic:0,roughness:.5}};delete input.paint.baseChannels;delete input.paint.materialGraph;input.materialPlan=null;delete input.materialFingerprint;}
   return {...input,inspectMask,isolatedLayer,uvGuide:uvGuide===true,liveResolution:resolution,liveFormat:format};
 }
-export function imageDocumentInput(doc,{revision,documentId,operation,operations,inspectMask,isolatedImageLayer,beforeImageLayer,window,windowOnly=false,movePlane,brushTile,opacityLayer,documentView=false,resolution=256}){
+export function imageDocumentInput(doc,{revision,documentId,operation,operations,inspectMask,isolatedImageLayer,beforeImageLayer,window,windowOnly=false,movePlane,brushTile,opacityLayer,documentView=false,resolution=256,histogram=false}){
   if(doc.revision!==revision)throw revisionError(doc);
   const edits=liveDraftOperations(doc,operation,operations,documentId);
   if(brushTile!==undefined){
@@ -853,6 +853,8 @@ export function imageDocumentInput(doc,{revision,documentId,operation,operations
   if(inspectMask&&!image.layers.some(layer=>layer.id===inspectMask))throw Error('图像蒙版不存在');
   if(beforeImageLayer!==undefined&&(edits.length||inspectMask||isolatedImageLayer||resolution>512))
     throw Error('图像调整采样参数无效');
+  if(typeof histogram!=='boolean'||histogram&&(beforeImageLayer===undefined||resolution!==256||window||brushTile||movePlane||documentView))
+    throw Error('图像直方图采样参数无效');
   const before=beforeImageLayer===undefined?null:imageLayersBeforeAdjustment(image.layers,beforeImageLayer);
   if(beforeImageLayer!==undefined&&!before)throw Error('图像调整图层不存在');
 
@@ -890,7 +892,7 @@ export function imageDocumentInput(doc,{revision,documentId,operation,operations
     imageDocumentId:documentId,
     ...(thumbnail?{imageThumbnail:true,imageViewSize:thumbnailDimensions(image,resolution)}:
       documentView?{imageViewSize:previewDimensions(image,resolution)}:{}),
-    imageInspectMask:inspectMask,...(brushTile?{imageBrushTile:brushTile}:{}),...(window?{imageWindow:window}:{}),...(windowOnly?{imageWindowOnly:true}:{}),
+    imageInspectMask:inspectMask,...(histogram?{imageHistogram:true}:{}),...(brushTile?{imageBrushTile:brushTile}:{}),...(window?{imageWindow:window}:{}),...(windowOnly?{imageWindowOnly:true}:{}),
     ...(opacityPlan?{imageOpacityPlanes:opacityPlan.planes.map(plane=>{
       const bounds=plane.mode==='invert'?[]:plane.ids.map(id=>{
         const layer=image.layers.find(item=>item.id===id);

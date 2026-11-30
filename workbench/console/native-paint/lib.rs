@@ -182,6 +182,8 @@ mod drawing_scratch;
 mod opacity_planes;
 mod document_exr;
 mod document_export;
+mod curve_geometry;
+mod curve_histogram;
 mod document_preview;
 mod document_dimensions;
 mod exr_scanlines;

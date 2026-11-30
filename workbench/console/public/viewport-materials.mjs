@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {liveStride} from './paint-channels.mjs';
-import {packLiveTextures} from './image-move-kernel.mjs';
+import {packLiveTextures} from './uv-selection-geometry.mjs';
 
 // Display-only alternate. The imported PBR material remains available unchanged.
 export function createUnlitMaterial(source) {
@@ -159,35 +159,9 @@ export function updateLivePaintTextures(current, size, channels, create) {
 export function fillLivePaintTextures(pixels, size, maps, solo = null) {
   const color = maps.color.image.data, scalar = maps.scalar.image.data;
   const detail = maps.detail?.image.data, normal = maps.normal?.image.data, emission = maps.emission?.image.data;
-  const stride = liveStride(pixels,size), extended = stride === 15;
-  if (packLiveTextures(pixels,stride,color,scalar,detail,normal,emission,solo)) return;
-  for (let i = 0, j = 0; i < pixels.length; i += stride, j += 4) {
-    color[j] = solo ? solo[j] : pixels[i];
-    color[j+1] = solo ? solo[j+1] : pixels[i+1];
-    color[j+2] = solo ? solo[j+2] : pixels[i+2];
-    color[j+3] = 255;
-    scalar[j] = extended ? pixels[i+14] : 255;
-    scalar[j+1] = pixels[i+4];
-    scalar[j+2] = pixels[i+3];
-    scalar[j+3] = 255;
-    if (detail) {
-      detail[j] = extended ? pixels[i+9] : 128;
-      detail[j+1] = extended ? pixels[i+13] : 255;
-      detail[j+3] = 255;
-    }
-    if (normal) {
-      normal[j] = extended ? pixels[i+6] : 128;
-      normal[j+1] = extended ? pixels[i+7] : 128;
-      normal[j+2] = extended ? pixels[i+8] : 255;
-      normal[j+3] = 255;
-    }
-    if (emission) {
-      emission[j] = extended ? pixels[i+10] : 0;
-      emission[j+1] = extended ? pixels[i+11] : 0;
-      emission[j+2] = extended ? pixels[i+12] : 0;
-      emission[j+3] = 255;
-    }
-  }
+  const stride = liveStride(pixels,size);
+  if(stride!==6&&stride!==15)throw Error('实时贴图尺寸无效');
+  packLiveTextures(pixels,stride,color,scalar,detail,normal,emission,solo);
 }
 
 // A source-material mark uses a transparent, original-UV pigment map. Preserve
