@@ -220,6 +220,65 @@ fn options(raw: &Value, min_dimension: f64, catalog: &Catalog) -> Result<Value> 
 }
 
 #[derive(Deserialize)]
+struct ViewportProfile {
+    pixels: f64,
+    samples: f64,
+}
+
+fn viewport(
+    raw: &Value,
+    min_dimension: f64,
+    catalog: &Catalog,
+    profiles: &IndexMap<String, ViewportProfile>,
+) -> Result<Value> {
+    let quality = raw["quality"]
+        .as_str()
+        .or_else(|| raw["quality"].is_null().then_some("draft"));
+    let (quality, profile) = quality
+        .and_then(|quality| profiles.get_key_value(quality))
+        .ok_or("Cycles 视口质量无效")?;
+    let empty = json!({});
+    let mut settings = options(
+        raw.get("settings").unwrap_or(&empty),
+        min_dimension,
+        catalog,
+    )?;
+    let invalid = || {
+        format!(
+            "Cycles 视口需要当前相机，画面最大 {} 像素、{} 次采样，使用 8 位 PNG",
+            profile.pixels, profile.samples
+        )
+    };
+    if settings["camera"].is_null()
+        || settings["width"].as_f64().unwrap() > profile.pixels
+        || settings["height"].as_f64().unwrap() > profile.pixels
+        || settings["samples"].as_f64().unwrap() > profile.samples
+        || !settings["textureJobId"].is_null()
+        || settings["fileFormat"] == "OPEN_EXR"
+        || settings["bitDepth"].as_f64() == Some(16.0)
+        || !settings["renderPasses"].is_null()
+    {
+        return Err(invalid());
+    }
+    let mut hidden: Vec<&str> = if raw["hiddenObjects"].is_null() {
+        Vec::new()
+    } else {
+        Deserialize::deserialize(&raw["hiddenObjects"]).map_err(|_| invalid())?
+    };
+    if hidden.len() > 4096
+        || hidden
+            .iter()
+            .any(|name| name.is_empty() || name.encode_utf16().count() > 256)
+    {
+        return Err(invalid());
+    }
+    hidden.sort_unstable_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    hidden.dedup();
+    settings["bitDepth"] = json!(8);
+    Ok(json!({"quality":quality, "settings":settings, "hiddenObjects":hidden}))
+}
+
+#[derive(Deserialize)]
 #[serde(
     tag = "operation",
     rename_all = "camelCase",
@@ -230,6 +289,12 @@ enum Request {
         raw: Value,
         min_dimension: f64,
         catalog: Catalog,
+    },
+    Viewport {
+        raw: Value,
+        min_dimension: f64,
+        catalog: Catalog,
+        profiles: IndexMap<String, ViewportProfile>,
     },
     LightPaths {
         raw: Value,
@@ -257,6 +322,12 @@ pub(super) fn process(payload: &[u8]) -> Result<Value> {
             min_dimension,
             catalog,
         } => options(&raw, min_dimension, &catalog),
+        Request::Viewport {
+            raw,
+            min_dimension,
+            catalog,
+            profiles,
+        } => viewport(&raw, min_dimension, &catalog, &profiles),
         Request::LightPaths { raw } => Ok(Value::Object(cycles_light_paths::checked(&raw)?)),
         Request::LightPathCatalog => Ok(cycles_light_paths::schema()),
         Request::Delivery { request, catalog } => request.apply(&catalog),

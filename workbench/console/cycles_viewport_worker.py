@@ -24,6 +24,7 @@ from blender_material_channels import apply_channels
 from blender_material_graph import apply_material_graph
 from blender_render_lighting import apply_render_lighting
 from blender_render_settings import apply_render_settings
+from blender_render_visibility import apply_viewport_visibility
 from native_paint_library import native_paint_library
 
 Point = ct.c_double * 2
@@ -164,12 +165,7 @@ class Viewport:
             self.revision = cmd['revision']
             self.options = cmd['quality']
         if plan['updateVisibility']:
-            override = cfg.get('renderVisibility') or {}
-            excluded = set(cmd['hiddenObjects'])
-            for obj in scene.objects:
-                if obj.name in self.base_visibility:
-                    obj.hide_set(obj.hide_render if obj.type == 'LIGHT' else
-                                 not override.get(obj.name, not self.base_visibility[obj.name]) or obj.name in excluded)
+            apply_viewport_visibility(scene, self.base_visibility, cfg.get('renderVisibility'), cmd['hiddenObjects'])
         if plan['updateSettings']:
             apply_render_settings(scene, settings, cfg.get('renderAppearance'), preview=True)
         if plan['chooseDevice']:

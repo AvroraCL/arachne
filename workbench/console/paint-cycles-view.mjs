@@ -6,12 +6,12 @@ import path from 'node:path';
 import {ROOT,read} from './store.mjs';
 import {paintInput,paintBakeFingerprint,verifyPaint,verifyPaintBake,renderChannels,nativePaintMaterial,reusablePaintBake,bakeMaterialStack} from './paint.mjs';
 import {preparePaintGeometry} from './project-model.mjs';
-import {cyclesOptions} from './cycles-options.mjs';
 import {validateCyclesOutput} from './cycles-output.mjs';
 import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
 import {createGeometryQueue} from './geometry-queue.mjs';
 import {cyclesResource} from './cycles-resource.mjs';
-import {minCyclesViewportDimension,cyclesViewportLimits as profiles} from './public/cycles-limits.mjs';
+import {minCyclesViewportDimension,cyclesViewportLimits as profiles,renderOptionsCatalog} from './public/cycles-limits.mjs';
+import {processRenderOptions} from './public/uv-selection-geometry.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 
 const activeRequests=new Map(),queue=createGeometryQueue(),cache=new Map();
@@ -20,15 +20,9 @@ let directory=null,closing=false;
 const cancelled=()=>Object.assign(Error('Cycles 视口渲染已取消'),{name:'AbortError'});
 const ensureRunning=signal=>{if(signal.aborted)throw cancelled();};
 
-export function cyclesViewRequest(raw){
-  const quality=raw.quality??'draft';
-  if(typeof quality!=='string'||!Object.hasOwn(profiles,quality))throw Error('Cycles 视口质量无效');
-  const profile=profiles[quality];
-  const settings=cyclesOptions(raw.settings,{minDimension:minCyclesViewportDimension}),hiddenObjects=raw.hiddenObjects??[];
-  if(!settings.camera||settings.width>profile.pixels||settings.height>profile.pixels||settings.samples>profile.samples||settings.textureJobId!==null||settings.fileFormat==='OPEN_EXR'||settings.bitDepth===16||settings.renderPasses?.length||
-     !Array.isArray(hiddenObjects)||hiddenObjects.length>4096||hiddenObjects.some(name=>typeof name!=='string'||!name||name.length>256))
-    throw Error(`Cycles 视口需要当前相机，画面最大 ${profile.pixels} 像素、${profile.samples} 次采样，使用 8 位 PNG`);
-  return {quality,settings:{...settings,bitDepth:8},hiddenObjects:[...new Set(hiddenObjects)].sort()};
+export function cyclesViewRequest({quality,settings,hiddenObjects}){
+  return processRenderOptions({operation:'viewport',raw:{quality,settings,hiddenObjects},minDimension:minCyclesViewportDimension,
+    catalog:renderOptionsCatalog,profiles});
 }
 
 function run(exe,args,signal){

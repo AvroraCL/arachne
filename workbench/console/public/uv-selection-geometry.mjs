@@ -808,6 +808,30 @@ export const documentGeometry={
   }
 };
 
+function withKernelBytes(bytes,invoke){
+  const pointer=kernel.allocate(bytes.length);
+  try{
+    new Uint8Array(kernel.memory.buffer,pointer,bytes.length).set(bytes);
+    return invoke(pointer,bytes.length);
+  }finally{kernel.release(pointer,bytes.length);}
+}
+
+export function createCyclesSessionProtocol(){
+  requireKernel();
+  const session=kernel.new_cycles_session();
+  return {
+    target:(sequence,revision,paused)=>Boolean(kernel.target_cycles_session(session,BigInt(sequence),BigInt(revision),paused)),
+    register:(sequence,lease)=>withKernelBytes(encoder.encode(lease),
+      (pointer,length)=>kernel.register_cycles_session(session,BigInt(sequence),pointer,length)),
+    event:line=>withKernelBytes(encoder.encode(line),
+      (pointer,length)=>kernelReply(kernel.cycles_session_event(session,pointer,length),readProjectJSON)),
+    publish:({sequence,revision,number})=>Boolean(kernel.publish_cycles_session_frame(
+      session,BigInt(sequence),BigInt(revision),BigInt(number))),
+    hasFrame:after=>Boolean(kernel.cycles_session_has_frame(session,after)),
+    close:()=>kernel.free_cycles_session(session)
+  };
+}
+
 function projectReply(entry,request,read,contents,tail){
   requireKernel();
   const input=encoder.encode(JSON.stringify(request));

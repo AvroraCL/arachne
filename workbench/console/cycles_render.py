@@ -10,7 +10,6 @@ from blender_material_graph import apply_material_graph
 from blender_camera_framing import configure_render_camera
 from blender_render_settings import apply_render_settings, effective_render_settings
 from blender_cycles_devices import choose_cycles_device
-from blender_cycles_progress import CyclesProgress
 from blender_render_lighting import apply_render_lighting
 from blender_render_passes import configure_render_passes
 from blender_render_visibility import apply_render_visibility
@@ -18,17 +17,14 @@ from blender_render_region import apply_render_region
 from blender_shader_nodes import read_blender_plan
 frame_io = 'arachne_cycles_frame_io_v1'
 cfg = read_blender_plan(frame_io, {'operation': 'prepare', 'config': sys.argv[sys.argv.index('--') + 1]})
-progress = CyclesProgress(cfg.get('progress', False))
-progress.emit('source')
 out = Path(cfg['out'])
 source = cfg['source']['reviewSource']
 bpy.ops.wm.open_mainfile(filepath=source,load_ui=False)
 scene=bpy.context.scene
-if cfg.get('renderLighting'):progress.emit('lighting')
 lighting=apply_render_lighting(scene,cfg.get('renderLighting'))
 hidden_objects=cfg.get('hiddenObjects',[])
 render_visibility=apply_render_visibility(scene,cfg.get('renderVisibility'),hidden_objects)
-before=uv_fingerprint(scene);progress.emit('materials')
+before=uv_fingerprint(scene)
 material=bpy.data.materials.get(cfg['source']['material'])
 if material is None or not material.use_nodes:raise ValueError('Registered material has no shader graph')
 bsdf=next((n for n in material.node_tree.nodes if n.type=='BSDF_PRINCIPLED'),None)
@@ -43,24 +39,20 @@ scene.render.pixel_aspect_x=scene.render.pixel_aspect_y=1
 file_format=scene.render.image_settings.file_format
 output_name='cycles.exr' if file_format=='OPEN_EXR' else 'cycles.png'
 scene.render.filepath=str(out/output_name)
-progress.emit('camera');camera_settings=settings.get('camera')
+camera_settings=settings.get('camera')
 framing=configure_render_camera(scene,settings,cfg.get('renderOptics'))
 if scene.camera is None:raise ValueError('No source or requested render camera')
 region=apply_render_region(scene,cfg.get('renderRegion'))
 passes=configure_render_passes(scene,settings.get('renderPasses'),out)
 requested_device=settings.get('device','auto');fallback=None
 device,devices,retry_gpu_failure=choose_cycles_device(scene,requested_device)
-progress.emit('device',device=device)
-print('CYCLES_DEVICE '+device+' '+','.join(devices),flush=True)
-with progress.collect():
-    progress.emit('scene')
-    try:bpy.ops.render.render(write_still=True)
-    except Exception as e:
-        if not retry_gpu_failure:raise
-        fallback=str(e);device='CPU';devices=[];scene.cycles.device='CPU'
-        progress.emit('fallback',device=device)
-        bpy.ops.render.render(write_still=True)
-progress.emit('verify')
+try:
+    bpy.ops.render.render(write_still=True)
+except Exception as e:
+    if not retry_gpu_failure:
+        raise
+    fallback=str(e);device='CPU';devices=[];scene.cycles.device='CPU'
+    bpy.ops.render.render(write_still=True)
 effective=effective_render_settings(scene,light_paths)
 if file_format=='OPEN_EXR':
     # Save the same render buffer with the scene's display transform for the UI.
@@ -84,5 +76,3 @@ read_blender_plan(frame_io, {
                'passes': passes, 'render_region': region, 'render_visibility': render_visibility,
                'nodeMaterial': node_material, 'lighting': lighting},
 })
-progress.emit('complete')
-print('ARACHNE_CYCLES_COMPLETE', flush=True)

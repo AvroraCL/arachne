@@ -8,10 +8,10 @@ import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
 import {cyclesViewRequest,leaseCyclesViewMaterial} from './paint-cycles-view.mjs';
 import {cyclesViewportLimits} from './public/cycles-limits.mjs';
 import {ROOT,read} from './store.mjs';
+import {createCyclesSessionProtocol} from './public/uv-selection-geometry.mjs';
 
 const active=new Map(),retired=new Set(),limit=2,idle=12_000,frameWait=1200;
 const tokenPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const digestPattern=/^[0-9a-f]{64}$/;
 const error=(message,status)=>Object.assign(Error(message),{status});
 export const interactiveCyclesAvailable=process.platform==='darwin'&&process.env.ARACHNE_CYCLES_INTERACTIVE!=='0';
 
@@ -47,7 +47,8 @@ async function close(session){
       await exited;
     }
     await session.pump?.catch(()=>{});
-    for(const {lease} of session.leases.values())lease.release();
+    for(const lease of session.leases.values())lease.release();
+    session.protocol.close();
     if(session.folder)await fs.rm(session.folder,{recursive:true,force:true});
   })();
   return session.closing;
@@ -59,38 +60,26 @@ function fail(session,message){
   wake(session);
 }
 
-function releaseOld(session,revision,quality){
-  for(const [key,value] of session.leases){
-    if(key===revision+':'+quality||value.sequence>session.applied)continue;
-    value.lease.release();session.leases.delete(key);
-  }
-}
-
 async function receive(session,event){
   if(session.controller.signal.aborted)return;
   if(event.kind==='error'){fail(session,event.message||'交互 Cycles 渲染失败');return;}
   if(event.kind==='applied'){
-    if(event.sequence<=session.applied)return;
-    session.applied=event.sequence;
-    const stage=session.commands.get(event.sequence);
-    if(stage)releaseOld(session,stage.revision,stage.quality);
-    for(const key of session.commands.keys())if(key<event.sequence)session.commands.delete(key);
+    for(const key of event.released){
+      session.leases.get(key)?.release();
+      session.leases.delete(key);
+    }
     return;
   }
-  const {sequence,revision,number,width,height,device,quality,sha256}=event;
-  if(event.kind!=='frame'||sequence>session.latest?.sequence||session.latest.paused||
-    revision!==session.latest.doc.revision||read(session.projectId).revision!==revision||
-    !Number.isSafeInteger(number)||number<1||!Object.hasOwn(cyclesViewportLimits,quality)||
-    typeof sha256!=='string'||!digestPattern.test(sha256))return;
+  if(event.kind!=='frame')return;
+  const frame=event.frame;
+  if(read(session.projectId).revision!==frame.revision)return;
   // The worker emits only closed PNG files with a verified header and digest.
   let image;
-  try{image=await fs.readFile(path.join(session.folder,`frame-${number}.png`));}
+  try{image=await fs.readFile(path.join(session.folder,`frame-${frame.number}.png`));}
   catch(error){if(error.code==='ENOENT')return;throw error;}
-  if(session.controller.signal.aborted||session.latest.doc.revision!==revision||session.latest.paused||
-    number<=(session.frame?.number||0))return;
+  if(session.controller.signal.aborted||!session.protocol.publish(frame))return;
   clearTimeout(session.startTimer);
-  session.frame={image,sequence,revision,number,width,height,device,session:event.session,
-    mapResolution:cyclesViewportLimits[quality].size,sha256};
+  session.frame={image,...frame,mapResolution:cyclesViewportLimits[frame.quality].size};
   wake(session);
 }
 
@@ -117,11 +106,12 @@ function startWorker(session){
     ['Blender 交互视口已退出 ('+(signal||code)+')',diagnostics.trim().split(/\r?\n/).at(-1)].filter(Boolean).join(' · ')));
   const output=createInterface({input:child.stdout});
   output.on('line',line=>{
+    if(session.controller.signal.aborted)return;
     if(debug)console.log(line);
-    const prefix='ARACHNE_CYCLES_VIEW ';
-    if(!line.startsWith(prefix)){diagnostics=(diagnostics+line+'\n').slice(-2200);return;}
     try{
-      void receive(session,JSON.parse(line.slice(prefix.length))).catch(e=>fail(session,e.message));
+      const event=session.protocol.event(line);
+      if(event)void receive(session,event).catch(e=>fail(session,e.message));
+      else diagnostics=(diagnostics+line+'\n').slice(-2200);
     }catch(e){fail(session,e.message);}
   });
 }
@@ -133,23 +123,22 @@ function updateWorker(session,listBakes){
     await session.start;
     while(!signal.aborted&&!session.error&&session.sent<session.latest.sequence){
       const next=session.latest,key=next.doc.revision+':'+next.quality;
-      let binding=session.leases.get(key);
-      if(!binding){
-        const lease=await leaseCyclesViewMaterial(next.doc,next.quality,{signal,listBakes});
+      let lease=session.leases.get(key);
+      if(!lease){
+        lease=await leaseCyclesViewMaterial(next.doc,next.quality,{signal,listBakes});
         if(signal.aborted||session.latest.doc.revision!==next.doc.revision||session.latest.quality!==next.quality){
           lease.release();continue;
         }
-        binding={lease,sequence:0};session.leases.set(key,binding);
+        session.leases.set(key,lease);
       }
-      const desired=session.latest,doc=desired.doc,{stage}=binding.lease;
+      const desired=session.latest,doc=desired.doc,{stage}=lease;
       const config={source:stage.source,sourceHash:stage.sourceHash,color:stage.color,channels:stage.channels,texture:stage.texture,
         nodeMaterial:stage.nodeMaterial,renderLighting:doc.paint.renderLighting,renderVisibility:doc.paint.renderVisibility,
         renderAppearance:doc.paint.renderAppearance,renderOptics:doc.paint.renderOptics};
       const {sequence,settings,quality,hiddenObjects,paused}=desired;
       const temp=path.join(session.folder,'command.tmp');
+      session.protocol.register(sequence,key);
       await fs.writeFile(temp,JSON.stringify({sequence,revision:doc.revision,config,settings,quality,hiddenObjects,paused}),{signal});
-      session.commands.set(sequence,{revision:doc.revision,quality});
-      binding.sequence=sequence;
       await fs.rename(temp,path.join(session.folder,'command.json'));
       session.sent=sequence;
       if(!session.child&&!signal.aborted){
@@ -175,14 +164,14 @@ export function updateCyclesSession(doc,raw,listBakes){
   const request=cyclesViewRequest(raw);
   if(!session){
     if(active.size>=limit)throw error('两个交互 Cycles 视口已在使用',503);
-    session={id,projectId:doc.id,controller:new AbortController(),leases:new Map(),commands:new Map(),
-      waiters:new Set(),applied:0,sent:0,latest:null};
+    session={id,projectId:doc.id,controller:new AbortController(),leases:new Map(),
+      waiters:new Set(),sent:0,latest:null,protocol:createCyclesSessionProtocol()};
     active.set(id,session);
     session.start=fs.mkdtemp(path.join(os.tmpdir(),'arachne-cycles-session-')).then(folder=>{session.folder=folder;});
   }
   touch(session);
   if(session.error)throw error(session.error,502);
-  if(session.latest&&raw.sequence<=session.latest.sequence)return;
+  if(!session.protocol.target(raw.sequence,doc.revision,raw.paused))return;
   session.latest={...request,sequence:raw.sequence,doc,paused:raw.paused};
   updateWorker(session,listBakes);
 }
@@ -192,7 +181,7 @@ export async function cyclesSessionFrame(projectId,token,after,signal){
   if(!session)throw error('Cycles 视口会话已结束',404);
   touch(session);
   const current=()=>session.error||session.controller.signal.aborted||
-    session.frame?.number>after&&session.frame.revision===session.latest.doc.revision&&!session.latest.paused;
+    session.protocol.hasFrame(after);
   if(!current()&&!signal.aborted)await new Promise(resolve=>{
     const stop=()=>{
       clearTimeout(timer);session.waiters.delete(check);
