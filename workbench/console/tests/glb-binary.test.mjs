@@ -7,7 +7,7 @@ import os from 'node:os';
 import test from 'node:test';
 import {pythonExecutable} from '../python-runtime.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
-import {inspectGltf,inspectRenderScene,registeredGlbJsonSize} from '../public/uv-selection-geometry.mjs';
+import {inspectGltf,inspectRenderScene,registeredGlbJsonSize,checkSourceMaterials,editSourceMaterial,checkProjector} from '../public/uv-selection-geometry.mjs';
 
 test('GLB binary framing and interleaved accessors preserve source bytes and normalized UV fingerprints',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
@@ -396,6 +396,25 @@ test('registered GLB summary preserves render flags, slot order and texture-set 
     玻璃:{base:{color:'#ffffff',roughness:1,metallic:1},textured:true}
   });
   assert.throws(()=>inspectRenderScene(bytes.subarray(0,-1)),/GLB 场景描述无效/);
+});
+
+test('source material edits preserve projection marks and enforce per-slot channels',()=>{
+  const scene={materials:['主材质','外壳','镜片'],transmissionMaterials:[null,'镜片']};
+  const projector={center:[0,1,0],normal:[0,0,1],up:[0,1,0],size:.02,depth:15,rotation:-36000};
+  const mark={image:'a'.repeat(64),coverage:'b'.repeat(64),surfaceBinding:'original',projector};
+  const initial={镜片:{mark,transmission:.45},外壳:{roughness:.4}};
+  const edit=(name,patch,records=initial)=>editSourceMaterial(records,'主材质',scene,{name,patch});
+  checkSourceMaterials(initial,'主材质',scene);
+  const changed=edit('镜片',{color:'#ABCDEF',metallic:0,roughness:.25,transmission:0});
+  assert.deepEqual(changed,{镜片:{mark,transmission:0,color:'#ABCDEF',metallic:0,roughness:.25},外壳:{roughness:.4}});
+  assert.deepEqual(edit('镜片',{mark:null},changed).镜片,{transmission:0,color:'#ABCDEF',metallic:0,roughness:.25});
+  assert.deepEqual(edit('外壳',{roughness:null}),{镜片:initial.镜片});
+  assert.equal(initial.镜片.transmission,.45);
+  assert.throws(()=>edit('外壳',{transmission:.1}),/没有透射通道/);
+  assert.throws(()=>edit('主材质',null),/无法编辑/);
+  assert.throws(()=>edit('镜片',{roughness:1.001}),/材质参数无效/);
+  assert.throws(()=>edit('镜片',{mark:null,color:'#000000'}),/不支持的属性/);
+  assert.throws(()=>checkProjector({...projector,up:projector.normal}),/投影变换无效/);
 });
 
 test('Rust glTF inspection and embedding preserve sidecar bindings, alignment and texture bytes',async t=>{

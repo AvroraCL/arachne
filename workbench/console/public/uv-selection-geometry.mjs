@@ -375,6 +375,17 @@ export function registeredGlbJsonSize(header){
 
 export const inspectRenderScene=(description,flags)=>projectJSON('inspect_render_scene',flags??null,description);
 export const processRenderVisibility=request=>projectJSON('process_render_visibility',request).visibility;
+export const processRenderOptions=request=>projectJSON('process_render_options',request).value;
+const sourceMaterialSlots=registered=>registered&&{
+  materials:registered.materials,transmissionMaterials:registered.transmissionMaterials
+};
+export const checkSourceMaterials=(records,target,registered)=>projectJSON('process_source_materials',{
+  operation:'check',records,target,registered:sourceMaterialSlots(registered)
+});
+export const editSourceMaterial=(records,target,registered,command)=>projectJSON('process_source_materials',{
+  operation:'edit',records:records??{},target,registered:sourceMaterialSlots(registered),command
+}).records;
+export const checkProjector=projector=>projectJSON('process_source_materials',{operation:'projector',projector});
 
 export function bindModelSteps(model,steps,topology,modelSha256){
   const bytes=value=>value instanceof Uint8Array?value:encoder.encode(JSON.stringify(value));

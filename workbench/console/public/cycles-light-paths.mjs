@@ -1,3 +1,5 @@
+import {processRenderOptions} from './uv-selection-geometry.mjs';
+
 export const cyclesLightPaths=Object.freeze({
   diffuseBounces:{label:'漫反射',default:4,min:0,max:64,step:1},
   glossyBounces:{label:'光泽',default:4,min:0,max:64,step:1},
@@ -13,17 +15,7 @@ export const cyclesLightPaths=Object.freeze({
 export const cyclesLightPathDefaults=Object.freeze(Object.fromEntries(Object.entries(cyclesLightPaths).map(([key,field])=>[key,field.default])));
 
 export function checkCyclesLightPaths(input){
-  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==Object.keys(cyclesLightPaths).length)
-    throw Error('Cycles 光线路径设置无效');
-  const result={};
-  for(const [key,spec] of Object.entries(cyclesLightPaths)){
-    const value=input[key],valid=typeof spec.default==='boolean'?typeof value==='boolean':
-      typeof value==='number'&&Number.isFinite(value)&&value>=spec.min&&value<=spec.max&&
-        (spec.step!==1||Number.isInteger(value));
-    if(!Object.hasOwn(input,key)||!valid)throw Error('Cycles 光线路径的'+spec.label+'设置无效');
-    result[key]=value;
-  }
-  return result;
+  return processRenderOptions({operation:'lightPaths',raw:input??null,fields:cyclesLightPaths});
 }
 
 export function matchesCyclesLightPaths(expected,actual){

@@ -1,3 +1,5 @@
+import {processRenderOptions} from './uv-selection-geometry.mjs';
+
 export const cyclesRenderPasses=Object.freeze({
   depth:{label:'深度',layer:'Depth',channels:'V'},
   normal:{label:'法线',layer:'Normal',channels:'XYZ'},
@@ -8,17 +10,9 @@ export const cyclesRenderPasses=Object.freeze({
   environment:{label:'环境光',layer:'Environment',channels:'RGBA'}
 });
 export const cyclesPassBudget=768*1024*1024;
-export const renderPassBytes=(selected,width,height)=>selected.length?width*height*4*
-  (4+selected.reduce((count,key)=>count+cyclesRenderPasses[key].channels.length,0)):0;
 
 export function checkCyclesRenderPasses(value,width,height){
-  if(!Array.isArray(value)||value.length>Object.keys(cyclesRenderPasses).length||
-    new Set(value).size!==value.length||value.some(key=>typeof key!=='string'||!Object.hasOwn(cyclesRenderPasses,key)))
-    throw Error('Cycles 渲染通道无效');
-  const selected=Object.keys(cyclesRenderPasses).filter(key=>value.includes(key));
-  if(renderPassBytes(selected,width,height)>cyclesPassBudget)
-    throw Error('当前分辨率的渲染通道占用较大，请减少通道或降低分辨率');
-  return selected;
+  return processRenderOptions({operation:'passes',raw:value??null,width,height,fields:cyclesRenderPasses,budget:cyclesPassBudget});
 }
 
 export function renderPassChannels(selected){

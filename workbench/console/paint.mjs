@@ -46,6 +46,7 @@ import {checkRenderPreset,renderBookmarkLimit} from './public/paint-delivery-opt
 import {checkRenderVisibility,updateRenderVisibility} from './public/render-visibility.mjs';
 import {checkRenderOptics} from './public/render-optics.mjs';
 import {checkRenderRegion,renderRegionPixels} from './public/render-region.mjs';
+import {checkSourceMaterials,editSourceMaterial,checkProjector} from './public/uv-selection-geometry.mjs';
 import {layerParent,layerIsVisible,layerLockOwner,hasMaterialMask,materialMaskFields} from './public/paint-layer-tree.mjs';
 import {applyMaterialLayerArrangement,planMaterialLayers} from './public/material-layer-plan.mjs';
 import {uvShapeFields,imageSelectionFields,uvShapePayload,uvRegionLimits,maxUVFeather} from './public/uv-selection-region.mjs';
@@ -71,20 +72,6 @@ const fields=(patch,keys)=>{
   if(!patch||typeof patch!=='object'||Array.isArray(patch)||Object.keys(patch).some(k=>!keys.includes(k)))throw Error('不支持的属性');
   return patch;
 };
-function checkSourceMaterials(records,target,registered){
-  if(!records||typeof records!=='object'||Array.isArray(records))throw Error('模型材质记录无效');
-  for(const [name,factors] of Object.entries(records)){
-    if(!name||['__proto__','constructor','prototype',target].includes(name)||registered&&!registered.materials.includes(name))throw Error('无法编辑该模型材质');
-    fields(factors,['color','metallic','roughness','transmission','mark']);
-    if(factors.transmission!==undefined&&registered&&!registered.transmissionMaterials.includes(name))throw Error('该模型材质没有透射通道');
-    if(factors.mark){
-      fields(factors.mark,['image','coverage','projector','surfaceBinding']);
-      if(typeof factors.mark.surfaceBinding!=='string'||!sha256(factors.mark.image)||!sha256(factors.mark.coverage))throw Error('投影标记素材无效');
-      checkProjector(factors.mark.projector);
-    }
-    if(!Object.keys(factors).length||Object.entries(factors).some(([key,value])=>key==='mark'?!value:key==='color'?!color(value):!unit(value)))throw Error('模型材质参数无效');
-  }
-}
 const supportsBlend=(channel,blend)=>channelBlendChoices(channel).some(([mode])=>mode===blend);
 const folderFields=['name','visible','locked','opacity','mask','maskBase','maskEnabled','maskEffects','maskStrokeOrder'];
 const layerFields=[...folderFields,'anchorPoint','channelOpacity','channelBlend','channels','values','x','y','scale','rotation','image','blend','maps','tiling','fillProjection','projector','space','uvScale','materialId','documentMaps'];
@@ -173,13 +160,6 @@ function checkMaskEffects(effects){
       }))throw Error('几何蒙版生成器参数无效');
     }else throw Error('不支持的蒙版效果');
   }
-}
-function checkProjector(p){
-  fields(p,['center','normal','up','size','depth','rotation']);
-  if(!vector(p.center,3,1000)||!normal(p.normal)||!normal(p.up)||
-     Math.abs(p.normal.reduce((sum,n,i)=>sum+n*p.up[i],0)/(Math.hypot(...p.normal)*Math.hypot(...p.up)))>.999||
-     !ranged(p.size,.02,40)||!ranged(p.depth,.005,15)||!ranged(p.rotation,-36000,36000))
-    throw Error('三维投影变换无效');
 }
 function validUVRect(rect){
   return vector(rect,4,1)&&rect.every(unit)&&rect[2]-rect[0]>=1/4096&&rect[3]-rect[1]>=1/4096;
@@ -550,28 +530,8 @@ function applyOperations(next,operations,sourceVisibility,{compact=false,texture
         throw Error('此材质已使用纹理集，请在材质图层的纹理集中编辑');
       fields(o,['op','name','patch']);
       const registered=renderSceneObjects(next);
-      if(next.source.format!=='glb'||!registered.materials.includes(o.name)||o.name===next.source.material)throw Error('无法编辑该模型材质');
-      const records={...p.sourceMaterials};
-      if(patch===null)delete records[o.name];
-      else if(patch?.mark===null){
-        fields(patch,['mark']);
-        if(!records[o.name]?.mark)throw Error('该材质没有投影标记');
-        records[o.name]={...records[o.name]};delete records[o.name].mark;
-        if(!Object.keys(records[o.name]).length)delete records[o.name];
-      }
-      else{
-        fields(patch,['color','metallic','roughness','transmission']);
-        if(!Object.keys(patch).length)throw Error('模型材质参数无效');
-        const updated={...records[o.name]};
-        for(const [key,value] of Object.entries(patch)){
-          if(value===null)delete updated[key];
-          else updated[key]=value;
-        }
-        if(Object.keys(updated).length){
-          checkSourceMaterials({[o.name]:updated},next.source.material,registered);
-          records[o.name]=updated;
-        }else delete records[o.name];
-      }
+      if(next.source.format!=='glb')throw Error('无法编辑该模型材质');
+      const records=editSourceMaterial(p.sourceMaterials,next.source.material,registered,o);
       if(Object.keys(records).length)p.sourceMaterials=records;else delete p.sourceMaterials;
       continue;
     }
