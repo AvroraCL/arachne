@@ -24,7 +24,6 @@ from blender_material_channels import apply_channels
 from blender_material_graph import apply_material_graph
 from blender_render_lighting import apply_render_lighting
 from blender_render_settings import apply_render_settings
-from blender_shader_nodes import read_blender_plan
 from native_paint_library import native_paint_library
 
 Point = ct.c_double * 2
@@ -50,7 +49,15 @@ def capture_kernels():
         return function
 
     pointer = ct.c_void_p
+    release = getattr(library, 'arachne_free_document_png_v1', None)
+    if release is None:
+        raise RuntimeError('缺少 Rust Cycles 视口组件，请重新构建原生组件或更新桌面版')
+    release.argtypes = [pointer, ct.c_size_t]
+    release.restype = None
     return SimpleNamespace(
+        release=release,
+        poll=bind('viewport_command', [pointer, ct.c_bool, ct.POINTER(ct.c_bool),
+                  ct.POINTER(ct.c_size_t)], pointer),
         geometry=bind('capture_geometry', [ct.POINTER(Corners), ct.POINTER(Dimensions),
                       ct.POINTER(Dimensions), ct.c_bool, ct.POINTER(Capture)], ct.c_bool),
         new=bind('frame_publisher', [ct.c_char_p], pointer),
@@ -60,37 +67,18 @@ def capture_kernels():
         gate=bind('frame_gate', [pointer], ct.c_uint8),
         reserve=bind('frame_reserve', [pointer, ct.POINTER(ct.c_float), ct.c_size_t], ct.c_uint64),
         finish=bind('frame_finish', [pointer, ct.c_uint32, ct.c_uint32, ct.POINTER(Sha256)], ct.c_uint8),
+        schedule=bind('schedule_redraw', [pointer, ct.c_bool], ct.c_double),
+        redraw_ready=bind('redraw_ready', [pointer, ct.c_bool, ct.c_bool], ct.c_bool),
+        poll_delay=bind('command_poll_delay', [ct.c_bool, ct.c_bool], ct.c_double),
+        hide_windows=bind('hide_worker_windows', [], ct.c_bool),
     )
-
-
-def hide_worker_window():
-    # This only touches AppKit windows owned by the disposable Blender process.
-    objc = ct.CDLL('/usr/lib/libobjc.A.dylib')
-    objc.objc_getClass.argtypes = (ct.c_char_p,)
-    objc.objc_getClass.restype = ct.c_void_p
-    objc.sel_registerName.argtypes = (ct.c_char_p,)
-    objc.sel_registerName.restype = ct.c_void_p
-
-    def message(obj, name, result=ct.c_void_p, *args):
-        signature = ct.CFUNCTYPE(result, ct.c_void_p, ct.c_void_p, *(type(arg) for arg in args))
-        return signature(('objc_msgSend', objc))(obj, objc.sel_registerName(name.encode()), *args)
-
-    app = message(objc.objc_getClass(b'NSApplication'), 'sharedApplication')
-    message(app, 'setActivationPolicy:', ct.c_bool, ct.c_long(1))
-    windows = message(app, 'windows')
-    for index in range(message(windows, 'count', ct.c_ulong)):
-        window = message(windows, 'objectAtIndex:', ct.c_void_p, ct.c_ulong(index))
-        message(window, 'setIgnoresMouseEvents:', None, ct.c_bool(True))
-        message(window, 'setAlphaValue:', None, ct.c_double(0.0))
 
 
 class Viewport:
     def __init__(self, folder):
         self.folder = folder
-        self.command = folder / 'command.json'
-        self.timestamp = None
         self.area = self.camera = self.image = None
-        self.revision = self.options = self.applied = None
+        self.revision = self.options = None
         self.original_material = self.material = None
         self.imported_images = []
         self.base_visibility = {}
@@ -158,13 +146,8 @@ class Viewport:
                 bpy.data.images.remove(image)
         self.imported_images = list(set(bpy.data.images) - images)
 
-    def update(self, cmd):
+    def update(self, cmd, plan):
         cfg = cmd['config']
-        state = {key: cmd[key] for key in ('revision', 'quality', 'settings', 'hiddenObjects')}
-        state['scene'] = (cfg['source']['reviewSource'], cfg.get('renderLighting'), cfg.get('renderAppearance'))
-        plan = read_blender_plan('arachne_cycles_viewport_plan_v1', {
-            'previous': self.applied, 'current': state, 'hasDevice': bool(self.device),
-        })
         if plan['reloadScene']:
             self.open_source(cfg)
         window = bpy.context.window_manager.windows[0]
@@ -173,7 +156,6 @@ class Viewport:
             if plan['reloadScene']:
                 apply_render_lighting(window.scene, cfg.get('renderLighting'))
             self.update_scene(window.scene, cmd, cfg, plan)
-        self.applied = state
 
     def update_scene(self, scene, cmd, cfg, plan):
         settings = cmd['settings']
@@ -229,29 +211,31 @@ class Viewport:
             self.camera.data.ortho_scale = camera['orthoHeight']
 
     def tick(self):
-        try:
-            timestamp = self.command.stat().st_mtime_ns
-        except FileNotFoundError:
-            return .03
-        if timestamp == self.timestamp:
-            return .025 if self.paused else .016
-        self.timestamp = timestamp
-        if self.debug:
-            print('Viewport command received', flush=True)
-        try:
-            self.update(json.loads(self.command.read_text(encoding='utf-8')))
-        except Exception as error:
-            traceback.print_exc()
-            self.emit('error', message=str(error))
-            os._exit(1)
-        return .025 if self.paused else .016
+        exists, size = ct.c_bool(), ct.c_size_t()
+        result = self.capture_api.poll(self.publisher, bool(self.device), exists, size)
+        if result:
+            try:
+                try:
+                    payload = json.loads(ct.string_at(result, size.value))
+                finally:
+                    self.capture_api.release(result, size.value)
+                if 'error' in payload:
+                    raise ValueError(payload['error'])
+                if self.debug:
+                    print('Viewport command received', flush=True)
+                self.update(payload['command'], payload['plan'])
+            except Exception as error:
+                traceback.print_exc()
+                self.emit('error', message=str(error))
+                os._exit(1)
+        return self.capture_api.poll_delay(exists.value, self.paused)
 
     def capture(self, context, session):
         if context.area != self.area or self.paused or self.sequence <= 0:
             return
         if not self.window_hidden:
             self.window_hidden = True
-            bpy.app.timers.register(hide_worker_window, first_interval=.01)
+            bpy.app.timers.register(self.hide_worker_windows, first_interval=.01)
         gate = self.capture_api.gate(self.publisher)
         if gate:
             self.defer_redraw(first_frame=gate == 1)
@@ -301,26 +285,23 @@ class Viewport:
                   width=width, height=height, device=self.device, quality=self.options,
                   session=self.session_id, sha256=png_hash.value.decode('ascii'))
 
-    redraw_pending = first_redraw_pending = False
+    def hide_worker_windows(self):
+        hidden = self.capture_api.hide_windows()
+        if hidden and self.debug:
+            print('Worker windows hidden', flush=True)
 
     def defer_redraw(self, first_frame=False):
-        # A pending sample redraw must not delay a redraw after the camera changes.
-        if first_frame:
-            if not self.first_redraw_pending:
-                self.first_redraw_pending = True
-                bpy.app.timers.register(self.redraw_first, first_interval=.016)
-        elif not self.redraw_pending and not self.first_redraw_pending:
-            self.redraw_pending = True
-            bpy.app.timers.register(self.redraw, first_interval=.08)
+        delay = self.capture_api.schedule(self.publisher, first_frame)
+        if delay:
+            callback = self.redraw_first if first_frame else self.redraw
+            bpy.app.timers.register(callback, first_interval=delay)
 
     def redraw_first(self):
-        self.first_redraw_pending = False
-        if self.area is not None and not self.paused:
+        if self.capture_api.redraw_ready(self.publisher, True, self.paused) and self.area is not None:
             self.area.tag_redraw()
 
     def redraw(self):
-        self.redraw_pending = False
-        if self.area is not None and not self.paused:
+        if self.capture_api.redraw_ready(self.publisher, False, self.paused) and self.area is not None:
             self.area.tag_redraw()
 
 
@@ -351,7 +332,7 @@ def boot():
     if viewport.debug:
         print('Worker initialized', bpy.app.version_string, flush=True)
     viewport.tick()
-    bpy.app.timers.register(viewport.tick, first_interval=.03, persistent=True)
+    bpy.app.timers.register(viewport.tick, first_interval=viewport.capture_api.poll_delay(False, True), persistent=True)
 
 
 boot()

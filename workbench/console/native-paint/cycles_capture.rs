@@ -1,5 +1,6 @@
 //! Prepare a Cycles viewport readback rectangle and identify completed frames.
 
+use crate::cycles_viewport_plan::CommandInbox;
 use crate::render_png::fingerprint_render_png;
 use std::collections::hash_map::DefaultHasher;
 use std::ffi::{c_char, CStr};
@@ -107,9 +108,12 @@ fn frame_identity(samples: &[f32]) -> Option<u64> {
 
 const CAPTURE_INTERVAL: Duration = Duration::from_millis(75);
 const RETAINED_FRAMES: u64 = 8;
+const FIRST_REDRAW_DELAY: f64 = 0.016;
+const SAMPLE_REDRAW_DELAY: f64 = 0.08;
 
 pub struct FramePublisher {
     folder: PathBuf,
+    inbox: CommandInbox,
     sequence: u64,
     revision: u64,
     number: u64,
@@ -117,11 +121,14 @@ pub struct FramePublisher {
     last_capture: Option<Instant>,
     last_pixels: Option<(u64, u64)>,
     skip_draw: bool,
+    first_redraw_pending: bool,
+    sample_redraw_pending: bool,
 }
 
 impl FramePublisher {
     fn new(folder: PathBuf) -> Self {
         Self {
+            inbox: CommandInbox::new(&folder),
             folder,
             sequence: 0,
             revision: 0,
@@ -130,6 +137,8 @@ impl FramePublisher {
             last_capture: None,
             last_pixels: None,
             skip_draw: false,
+            first_redraw_pending: false,
+            sample_redraw_pending: false,
         }
     }
 
@@ -227,6 +236,58 @@ pub extern "C" fn arachne_cycles_frame_gate_v1(publisher: &mut FramePublisher) -
     publisher.capture(Instant::now())
 }
 
+/// A zero delay means that no additional timer needs to be registered.
+#[no_mangle]
+pub extern "C" fn arachne_cycles_schedule_redraw_v1(
+    publisher: &mut FramePublisher,
+    first: bool,
+) -> f64 {
+    if first && !publisher.first_redraw_pending {
+        publisher.first_redraw_pending = true;
+        return FIRST_REDRAW_DELAY;
+    }
+    if !first && !publisher.sample_redraw_pending && !publisher.first_redraw_pending {
+        publisher.sample_redraw_pending = true;
+        return SAMPLE_REDRAW_DELAY;
+    }
+    0.0
+}
+
+#[no_mangle]
+pub extern "C" fn arachne_cycles_redraw_ready_v1(
+    publisher: &mut FramePublisher,
+    first: bool,
+    paused: bool,
+) -> bool {
+    if first {
+        publisher.first_redraw_pending = false;
+    } else {
+        publisher.sample_redraw_pending = false;
+    }
+    !paused
+}
+
+#[no_mangle]
+pub extern "C" fn arachne_cycles_command_poll_delay_v1(command_exists: bool, paused: bool) -> f64 {
+    match (command_exists, paused) {
+        (false, _) => 0.03,
+        (true, true) => 0.025,
+        (true, false) => 0.016,
+    }
+}
+
+/// A null result means the command file is absent or has no newer command.
+/// Free a non-null result with arachne_free_document_png_v1 and size.
+#[no_mangle]
+pub extern "C" fn arachne_cycles_viewport_command_v1(
+    publisher: &mut FramePublisher,
+    has_device: bool,
+    exists: &mut bool,
+    size: &mut usize,
+) -> *mut u8 {
+    publisher.inbox.ffi_poll(has_device, exists, size)
+}
+
 /// # Safety
 /// Pixels contains count initialized float32s, disjoint from the publisher.
 #[no_mangle]
@@ -294,6 +355,33 @@ mod tests {
         assert_eq!(publisher.reserve(&[0.25, 0.5]), 2);
         arachne_cycles_frame_command_v1(&mut publisher, 3, 4, false);
         assert_eq!(publisher.reserve(&[0.25, 0.5]), 3);
+    }
+
+    #[test]
+    fn a_pending_sample_does_not_block_the_first_redraw() {
+        let mut publisher = FramePublisher::new(PathBuf::new());
+        assert_eq!(
+            arachne_cycles_schedule_redraw_v1(&mut publisher, false),
+            SAMPLE_REDRAW_DELAY
+        );
+        assert_eq!(
+            arachne_cycles_schedule_redraw_v1(&mut publisher, true),
+            FIRST_REDRAW_DELAY
+        );
+        assert_eq!(arachne_cycles_schedule_redraw_v1(&mut publisher, true), 0.0);
+        assert_eq!(
+            arachne_cycles_schedule_redraw_v1(&mut publisher, false),
+            0.0
+        );
+        assert!(!arachne_cycles_redraw_ready_v1(&mut publisher, true, true));
+        assert!(arachne_cycles_redraw_ready_v1(&mut publisher, false, false));
+        assert_eq!(
+            arachne_cycles_schedule_redraw_v1(&mut publisher, false),
+            SAMPLE_REDRAW_DELAY
+        );
+        assert_eq!(arachne_cycles_command_poll_delay_v1(false, false), 0.03);
+        assert_eq!(arachne_cycles_command_poll_delay_v1(true, true), 0.025);
+        assert_eq!(arachne_cycles_command_poll_delay_v1(true, false), 0.016);
     }
 
     #[test]

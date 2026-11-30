@@ -163,6 +163,7 @@ mod blender_shader_graph;
 mod blender_json;
 mod cycles_capture;
 mod cycles_viewport_plan;
+mod cycles_worker_window;
 mod render_lighting;
 mod render_region;
 #[cfg(test)]
