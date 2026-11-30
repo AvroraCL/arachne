@@ -394,7 +394,17 @@ try{
 
   const rebind=await api(packPaint+'/redo',{revision:unbound.revision});
   const restoredBrush=await api(packPaint+'/redo',{revision:rebind.revision});
-  const newLayer=await api(packPaint+'/commands',{revision:restoredBrush.revision,operations:[
+  const snapshotId='smart-raster',innerId='smart-inner',outerId='smart-outer';
+  const stamped=await api(packPaint+'/image-layer-bake',{revision:restoredBrush.revision,documentId:overlayId,
+    action:'stampVisible',layerIds:[],newLayerId:snapshotId});
+  const raster=stamped.paint.imageDocuments[overlayId].layers.find(layer=>layer.id===snapshotId).raster;
+  assert.ok(raster);
+  const nestedDrawing=await api(packPaint+'/commands',{revision:stamped.revision,operations:[
+    {op:'image',action:'removeLayer',documentId:overlayId,layerId:overlayLayer},
+    {op:'image',action:'embedLayer',documentId:overlayId,layerId:snapshotId,newDocumentId:innerId},
+    {op:'image',action:'embedLayer',documentId:overlayId,layerId:snapshotId,newDocumentId:outerId}
+  ]});
+  const newLayer=await api(packPaint+'/commands',{revision:nestedDrawing.revision,operations:[
     {op:'add',kind:'fill',patch:{name:'边缘磨损',maskEnabled:true,
       values:{color:'#e5bd70',metallic:.85,roughness:.26},channels:{color:true,metallic:true,roughness:true},
       maskStrokeOrder:'after',maskEffects:[{...newMaskEffect('edgeWear'),width:6},
@@ -420,7 +430,8 @@ try{
   const recipe=Object.values(saved).find(item=>item.name===smartName);
   assert.equal(recipe.kind,'smartMaterials');
   assert.equal(recipe.layerCount,2);
-  assert.equal(Object.keys(recipe.assets).length,3);
+  assert.equal(Object.keys(recipe.assets).length,4);
+  assert.ok(recipe.assets[raster]);
   assert.deepEqual((await api(packRoute)).paint,grouped.paint);
   async function savedView(id){
     return packedPage.evaluate(projectId=>{
@@ -457,7 +468,20 @@ try{
   assert.notEqual(appliedFill.materialId,libraryLayer.materialId);
   assert.notEqual(appliedFill.documentMaps.color,overlayId);
   assert.deepEqual(applied.paint.materials[appliedFill.materialId].graph,grouped.paint.materials[libraryLayer.materialId].graph);
-  assert.deepEqual(applied.paint.imageDocuments[appliedFill.documentMaps.color],overlayEdited.paint.imageDocuments[overlayId]);
+  const copyDocs=applied.paint.imageDocuments;
+  const mapCopy=appliedFill.documentMaps.color,outerCopy=copyDocs[mapCopy].layers[0].embedded.documentId;
+  const innerCopy=copyDocs[outerCopy].layers[0].embedded.documentId;
+  assert.notEqual(outerCopy,outerId);
+  assert.notEqual(innerCopy,innerId);
+  assert.equal(Object.keys(copyDocs).length,3);
+  assert.deepEqual(copyDocs[innerCopy],nestedDrawing.paint.imageDocuments[innerId]);
+  const exportOverlay=async(route,revision,documentId)=>{
+    const response=await fetch(origin+route+'/paint/image-export',{method:'POST',
+      headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({revision,documentId})});
+    assert.ok(response.ok,response.ok?'':await response.text());
+    return Buffer.from(await response.arrayBuffer());
+  };
+  assert.deepEqual(await exportOverlay(newRoute,applied.revision,mapCopy),await exportOverlay(packRoute,grouped.revision,overlayId));
   assert.equal(appliedWear.maskStrokeOrder,'after');
   assert.deepEqual(appliedWear.maskEffects,originalWear.maskEffects);
   assert.deepEqual(appliedWear.maskStrokes,fixedWear.paint.layers.at(-1).maskStrokes);
@@ -500,7 +524,7 @@ try{
   assert.equal(changed.paint.layers.at(-1).maskEffects[0].width,2);
   assert.equal((await api(packRoute)).paint.layers.at(-1).maskEffects[0].width,6);
   assert.deepEqual((await api('/api/personal-library')).items[recipe.id],recipe);
-  console.log('PASS smart material saved and applied in the browser, different model, editable copies, 4K wear, atomic undo and clean ZIP restore');
+  console.log('PASS smart material saved and applied in the browser, nested editable drawings and raster assets, identical pixels, 4K wear, atomic undo and clean ZIP restore');
 
   const parentFolder=await api(newRoute+'/paint/commands',{revision:changed.revision,operations:[
     {op:'add',kind:'group',patch:{name:'拖入智能材质'}}

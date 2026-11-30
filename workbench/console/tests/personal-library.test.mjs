@@ -4,6 +4,7 @@ import {defaultLibraryMaterial,defaultBrushGraph,validateLibraries} from '../pub
 import {makeGraphNode} from '../public/material-graph.mjs';
 import {newMaskEffect} from '../public/paint-mask-effects.mjs';
 import {validateProjectPaint} from '../paint.mjs';
+import {applySmartMaterial} from '../smart-material.mjs';
 function fixture(t){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-personal-unit-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const docs=new Map(['a','b'].map(id=>[id,{id,revision:0,workflowType:'pbr_paint',paint:{base:{color:'#888888',metallic:0,roughness:.5},layers:[],assets:{},materials:{},brushes:{}}}]));
@@ -114,4 +115,21 @@ test('each smart material instance resolves mask anchors to its own paint layer'
   }
   const layers=docs.get('b').paint.layers;
   assert.notEqual(layers[2].maskEffects[0].source,layers[5].maskEffects[0].source);
+});
+
+test('smart material reserves document names by UTF-16 length and resolves imported collisions together',()=>{
+  const name='x'.repeat(95)+'🙂abc';
+  assert.equal(name.length,100);
+  const drawing={name,width:512,height:128,colorSpace:'srgb',layers:[]};
+  const paint={assets:{},layers:[],imageDocuments:{existing:drawing}};
+  const preset={version:1,layers:[
+    {id:'group',kind:'group',name:'组'},
+    {id:'coat',kind:'fill',parentId:'group',documentMaps:{color:'one',roughness:'two'}}
+  ],materials:{},documents:{one:drawing,two:drawing}};
+  let counter=0;
+  applySmartMaterial(paint,preset,'副本',undefined,()=>`copy-${++counter}`);
+  const maps=paint.layers[1].documentMaps;
+  assert.equal(paint.imageDocuments[maps.color].name,name.slice(0,96)+' · 2');
+  assert.equal(paint.imageDocuments[maps.roughness].name,name.slice(0,96)+' · 3');
+  assert.equal(preset.documents.one.name,name);
 });

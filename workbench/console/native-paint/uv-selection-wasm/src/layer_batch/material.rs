@@ -3,6 +3,8 @@
 use super::{append_tree, Error, Request, Tree, LAYER_LIMIT};
 use serde_json::{json, Value};
 
+pub(super) mod preset;
+
 pub(super) const INVALID_TREE: &str = "文件夹归属无效或超过 6 层";
 
 struct Arrangement {
@@ -170,14 +172,13 @@ impl Tree<'_> {
         }
     }
 
-    fn material_insert(&self, request: &Request) -> Option<Value> {
-        let zone = request.placement.as_str()?;
-        let target = if request.target_id.is_null() {
+    fn material_destination(&self, target: &Value, zone: &str) -> Option<(usize, Option<usize>)> {
+        let target = if target.is_null() {
             // Undefined is rejected at the host boundary, while null is an
             // explicit drop below the last row of the main stack.
-            return (zone == "above").then(|| json!({"parentId":null,"index":0}));
+            return (zone == "above").then_some((0, None));
         } else {
-            self.material_index(&request.target_id)?
+            self.material_index(target)?
         };
         let (parent, anchor, placement) = self.drop_target(target, zone)?;
         if parent.is_some_and(|index| self.locked(index)) {
@@ -186,6 +187,12 @@ impl Tree<'_> {
         let index = anchor
             .map(|i| i + usize::from(placement == "above"))
             .unwrap_or(self.layers.len());
+        Some((index, parent))
+    }
+
+    fn material_insert(&self, request: &Request) -> Option<Value> {
+        let (index, parent) =
+            self.material_destination(&request.target_id, request.placement.as_str()?)?;
         Some(json!({"parentId":self.material_id(parent),"index":index}))
     }
 
@@ -216,15 +223,24 @@ impl Tree<'_> {
         json!({"order":order,"selected":kids,"parentId":self.material_id(self.parents[item])})
     }
 
-    fn material_copy(&self, item: usize) -> Value {
+    fn material_subtree(&self, item: usize) -> Vec<usize> {
         let mut sources = vec![item];
         append_tree(&mut sources, &self.children, item);
+        sources
+    }
+
+    fn material_copy(&self, item: usize) -> Value {
+        let sources = self.material_subtree(item);
         let anchors = self.anchor_copies(&sources);
-        let outside_anchors = sources.iter().zip(&anchors).any(|(&index, targets)| {
-            targets.len() != self.layers[index].anchor_sources.iter().flatten().count()
-        });
+        let outside_anchors = self.has_outside_anchors(&sources, &anchors);
         json!({"indices":sources,"parents":sources.iter().map(|&index|self.parents[index]).collect::<Vec<_>>(),
             "anchors":anchors,"outsideAnchors":outside_anchors})
+    }
+
+    fn has_outside_anchors(&self, sources: &[usize], anchors: &[Vec<(usize, usize)>]) -> bool {
+        sources.iter().zip(anchors).any(|(&index, targets)| {
+            targets.len() != self.layers[index].anchor_sources.iter().flatten().count()
+        })
     }
 
     fn anchor_copies(&self, sources: &[usize]) -> Vec<Vec<(usize, usize)>> {

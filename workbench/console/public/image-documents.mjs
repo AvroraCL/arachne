@@ -16,7 +16,7 @@ import {duplicateImageLayerBatch,imageLayerLimit,planImageLayerDelete,planImageL
 import {isStrokeBlock,checkStrokeBlock} from './stroke-blocks.mjs';
 import {imageLayoutTargets} from './image-layout.mjs';
 import {identityImageSpace,imagePlacement,validImageWarp} from './image-warp.mjs';
-import {mapLayoutLayers,transformImageSpaceGeometry} from './uv-selection-geometry.mjs';
+import {mapLayoutLayers,transformImageSpaceGeometry,planSmartMaterial} from './uv-selection-geometry.mjs';
 const record=o=>o&&typeof o==='object'&&!Array.isArray(o),id=s=>typeof s==='string'&&/^[\w-]{1,100}$/.test(s),unit=n=>Number.isFinite(n)&&n>=0&&n<=1;
 const exact=(o,keys)=>record(o)&&Object.keys(o).every(k=>keys.includes(k));
 const label=s=>typeof s==='string'&&!!s.trim()&&s.length<=100;
@@ -125,21 +125,17 @@ export function surfaceToImageCommand(op,documentId){
   if(op.op==='clearUV')return {op:'image',action:'clear',documentId,layerId:op.id,rect:op.rect,...uvShapePayload(op)};
   throw Error('图像编辑命令无效');
 }
-// The same closure feeds image previews, material fingerprints and archive validation.
+const embeddedIds=layers=>layers.flatMap(layer=>layer?.embedded?[layer.embedded.documentId??'']:[]);
+export function embeddedDocumentIndex(documents){
+  return Object.fromEntries(Object.entries(documents).map(([key,doc])=>[key,Array.isArray(doc?.layers)?embeddedIds(doc.layers):null]));
+}
+
+// The same closure feeds image previews, material fingerprints and portable resources.
 export function embeddedDependencies(documents,layers){
-  const found=new Map(),visiting=new Set();
-  function visit(items){
-    for(const layer of items){
-      if(!layer?.embedded)continue;
-      const key=layer.embedded.documentId;
-      if(visiting.has(key))throw Error('内嵌对象不能循环引用');
-      if(found.has(key))continue;
-      const source=Object.hasOwn(documents,key)&&documents[key];
-      if(!Array.isArray(source?.layers))throw Error('找不到内嵌对象源稿');
-      visiting.add(key);visit(source.layers);visiting.delete(key);found.set(key,source);
-    }
-  }
-  visit(layers);return Object.fromEntries(found);
+  const roots=embeddedIds(layers);
+  if(!roots.length)return {};
+  const ids=planSmartMaterial({operation:'embeddedDependencies',documents:embeddedDocumentIndex(documents),roots});
+  return Object.fromEntries(ids.map(id=>[id,documents[id]]));
 }
 
 function materialLayers(paint){
