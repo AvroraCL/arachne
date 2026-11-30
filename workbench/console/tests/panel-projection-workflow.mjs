@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {mappedLibraryMaterial} from '../public/paint-library-maps.mjs';
+import {usesNativeFillBake} from '../paint.mjs';
 
 export async function verifyPanelProjection({page,api,url,paint,origin,folder,python}){
   const pixels=path.join(import.meta.dirname,'panel-projection-pixels.py');
@@ -79,7 +80,6 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   const maxima=Array(15).fill(0);
   for(let i=0;i<bytes.length;i++)maxima[i%15]=Math.max(maxima[i%15],Math.abs(bytes[i]-final[i]));
   assert.deepEqual(maxima,Array(15).fill(0),'direct maps versus library: '+maxima);
-  doc=await api(paint+'/undo',{revision:direct.revision});
   async function bake(current,requestId){
     const job=await api(paint+'/preview',{revision:current.revision,requestId});
     let result;
@@ -93,7 +93,22 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
     assert.equal(result.paintReport.uv_unchanged,true);
     return result;
   }
-  const result=await bake(doc,'triplanar-fold');
+  async function compareFrozenProjection(document,requestId){
+    const result=await bake(document,requestId);
+    const jobFolder=path.join(folder,'store','projects',document.id,'jobs',result.id);
+    const frozen=JSON.parse(await fs.readFile(path.join(jobFolder,'paint-input.json'),'utf8'));
+    assert.equal(usesNativeFillBake(frozen),true);
+    const referenceInput=path.join(jobFolder,'python-reference.json'),referenceOut=path.join(jobFolder,'python-reference');
+    await fs.writeFile(referenceInput,JSON.stringify({...frozen,out:referenceOut}));
+    execFileSync(python,[path.join(import.meta.dirname,'../paint_worker.py'),referenceInput],{windowsHide:true,timeout:90000});
+    assert.deepEqual(result.paintReport,JSON.parse(await fs.readFile(path.join(referenceOut,'report.json'),'utf8')));
+    assert.deepEqual(await fs.readFile(path.join(jobFolder,'paint','coverage.png')),
+      await fs.readFile(path.join(referenceOut,'coverage.png')));
+    return result;
+  }
+  await compareFrozenProjection(direct,'triplanar-direct');
+  doc=await api(paint+'/undo',{revision:direct.revision});
+  const result=await compareFrozenProjection(doc,'triplanar-fold');
   assert.equal(result.paintReport.protectedTexelsWritten,0);
   for(const [name,location] of [['color',result.colorUrl],['normal',result.materialUrls.normal]]){
     const response=await fetch(origin+location);assert.ok(response.ok,location);

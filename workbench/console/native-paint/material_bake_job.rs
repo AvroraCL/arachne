@@ -1,12 +1,17 @@
 //! Bake UV fills, image masks and their folders without a Python worker.
+use crate::fill_frames::{RegisteredFillFrames, Request as FillFramesRequest};
+use crate::fill_projection::{finish_normals, Samples};
+use crate::fill_tile::{ProjectedTile, ProjectionSettings};
 use crate::material_atlas::MaterialAtlas;
 use crate::material_bake_output::{write_bake, Channel, Config, Inputs, Pixel, CHANNELS};
 use crate::material_cache::{MaterialImage, MaterialImageCache};
 use crate::material_eval::BakeGraph;
+use crate::material_mesh::MaterialMesh;
 use crate::material_mix::{pack_bake_pixels, FillBlend, FillSamples, WorkingPixel};
 use crate::material_stack::{plan_bake, DRAW, GROUP, SKIP};
 use crate::sampling::sample_material_fill;
 use crate::transfer::decode_srgb64;
+use crate::uv_gutter::extend_bake_gutter;
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::Value;
@@ -24,6 +29,10 @@ struct Source {
     cache_run: PathBuf,
     bundle: PathBuf,
     material: String,
+    format: Option<String>,
+    review_source: Option<PathBuf>,
+    #[serde(default)]
+    preserved_surface: bool,
 }
 
 #[derive(Deserialize)]
@@ -138,6 +147,7 @@ struct Layer {
     mask_base: f32,
     tiling: Option<Tiling>,
     graph: Option<Arc<BakeGraph>>,
+    projection: Option<ProjectionSettings>,
     channels: Vec<Fill>,
 }
 
@@ -162,6 +172,92 @@ struct TileCoordinates<'a> {
     uv: &'a [[f64; 2]],
     ids: &'a [isize],
     texels: &'a [i64],
+    surface: Option<&'a ProjectionScene>,
+    start: usize,
+}
+
+struct ProjectionScene {
+    atlas: MaterialAtlas,
+    mesh: MaterialMesh,
+    frames: RegisteredFillFrames,
+}
+
+enum ProjectedChannel {
+    Scalar(Vec<[f32; 1]>),
+    Color(Vec<[f32; 3]>),
+}
+
+impl ProjectedChannel {
+    fn new(fill: &Fill, rows: usize) -> Self {
+        if matches!(fill.constant, ValueInput::Scalar(_)) {
+            Self::Scalar(vec![[0.0]; rows])
+        } else {
+            Self::Color(vec![[0.0; 3]; rows])
+        }
+    }
+
+    fn add(
+        &mut self,
+        fill: &Fill,
+        tile: &ProjectedTile,
+        axis: usize,
+        samples: &crate::fill_tile::AxisSamples,
+        graph: Option<&[WorkingPixel]>,
+        image_uv: &[[f64; 2]],
+    ) -> Result<()> {
+        let column = fill.blend.column;
+        let normal = matches!(fill.constant, ValueInput::Normal(_));
+        match (self, graph) {
+            (Self::Scalar(values), Some(graph)) => {
+                let field: Vec<_> = graph.iter().map(|pixel| pixel[column]).collect();
+                tile.accumulate(values, axis, Samples::Single(&field), samples, false);
+            }
+            (Self::Color(values), Some(graph)) => {
+                let field: Vec<_> = graph
+                    .iter()
+                    .flat_map(|pixel| pixel[column..column + 3].iter().copied())
+                    .collect();
+                tile.accumulate(values, axis, Samples::Single(&field), samples, normal);
+            }
+            (Self::Scalar(values), None) => {
+                let field = sample::<1>(fill.texture.as_ref().unwrap(), image_uv, true, false)?;
+                tile.accumulate(
+                    values,
+                    axis,
+                    Samples::Double(field.as_flattened()),
+                    samples,
+                    false,
+                );
+            }
+            (Self::Color(values), None) => {
+                let field = sample::<3>(fill.texture.as_ref().unwrap(), image_uv, true, !normal)?;
+                tile.accumulate(
+                    values,
+                    axis,
+                    Samples::Double(field.as_flattened()),
+                    samples,
+                    normal,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn apply(self, fill: &Fill, result: &mut [WorkingPixel], ids: &[isize], weights: &[f64]) {
+        match self {
+            Self::Scalar(values) => {
+                fill.blend
+                    .apply(result, ids, weights, FillSamples::Narrow(&values), None)
+            }
+            Self::Color(mut values) => {
+                if matches!(fill.constant, ValueInput::Normal(_)) {
+                    finish_normals(&mut values);
+                }
+                fill.blend
+                    .apply(result, ids, weights, FillSamples::Narrow(&values), None);
+            }
+        }
+    }
 }
 
 impl TileCoordinates<'_> {
@@ -182,21 +278,120 @@ impl TileCoordinates<'_> {
 }
 
 impl Layer {
+    fn weights(&self, uv: &[[f64; 2]]) -> Result<Vec<f64>> {
+        Ok(match &self.mask {
+            Some(mask) => sample::<1>(mask, uv, false, false)?
+                .into_iter()
+                .map(|[value]| self.opacity * value)
+                .collect(),
+            None => vec![self.opacity * f64::from(self.mask_base); uv.len()],
+        })
+    }
+
+    fn apply_projected(
+        &self,
+        result: &mut [WorkingPixel],
+        tile: &TileCoordinates<'_>,
+        graph_work: &mut [WorkingPixel],
+        written: &mut [u8],
+        settings: &ProjectionSettings,
+        scene: &ProjectionScene,
+    ) -> Result<()> {
+        let allowed = &scene.atlas.allowed[tile.start..tile.start + tile.ids.len()];
+        let ids: Vec<_> = tile
+            .ids
+            .iter()
+            .zip(allowed)
+            .filter_map(|(&id, &eligible)| (eligible != 0).then_some(id))
+            .collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let uv: Vec<_> = ids.iter().map(|&id| tile.uv[id as usize]).collect();
+        let texels: Vec<_> = ids.iter().map(|&id| tile.start + id as usize).collect();
+        let absolute_ids: Vec<_> = texels.iter().map(|&texel| texel as isize).collect();
+        let weights = self.weights(&uv)?;
+        for (&id, &weight) in ids.iter().zip(&weights) {
+            written[id as usize] |= u8::from(weight > 0.0);
+        }
+        let include = |fill: &Fill| self.graph.is_some() || fill.texture.is_some();
+        let mut channels: Vec<_> = self
+            .channels
+            .iter()
+            .map(|fill| include(fill).then(|| ProjectedChannel::new(fill, ids.len())))
+            .collect();
+        let normals = self
+            .channels
+            .iter()
+            .any(|fill| include(fill) && matches!(fill.constant, ValueInput::Normal(_)));
+        let projected = ProjectedTile::new(
+            &scene.atlas,
+            &scene.mesh,
+            &scene.frames,
+            &absolute_ids,
+            settings,
+            normals,
+        )?;
+        let mut paint = Vec::new();
+        let mut graph_texels = Vec::new();
+        for axis in 0..3 {
+            let samples = projected.axis(axis);
+            if samples.rows.is_empty() {
+                continue;
+            }
+            let (graph, image_uv) = if let Some(graph) = &self.graph {
+                paint.clear();
+                graph_texels.clear();
+                for &row in &samples.rows {
+                    paint.push(result[ids[row as usize] as usize]);
+                    graph_texels.push(texels[row as usize] as i64);
+                }
+                let output = &mut graph_work[..samples.rows.len()];
+                graph.evaluate(&paint, &graph_texels, tile.side, Some(&samples.uv), output)?;
+                (Some(&*output), Vec::new())
+            } else {
+                (
+                    None,
+                    samples.uv.iter().map(|&[u, v]| [u, 1.0 - v]).collect(),
+                )
+            };
+            for (channel, fill) in channels.iter_mut().zip(&self.channels) {
+                if let Some(channel) = channel {
+                    channel.add(fill, &projected, axis, &samples, graph, &image_uv)?;
+                }
+            }
+        }
+        for (channel, fill) in channels.into_iter().zip(&self.channels) {
+            if let Some(channel) = channel {
+                channel.apply(fill, result, &ids, &weights);
+            } else {
+                fill.apply_constant(result, &ids, &weights);
+            }
+        }
+        Ok(())
+    }
+
     fn apply(
         &self,
         result: &mut [WorkingPixel],
         tile: &TileCoordinates<'_>,
         graph_work: &mut [WorkingPixel],
+        written: &mut [u8],
     ) -> Result<()> {
+        if let Some(settings) = &self.projection {
+            return self.apply_projected(
+                result,
+                tile,
+                graph_work,
+                written,
+                settings,
+                tile.surface
+                    .expect("triplanar layer has a registered surface"),
+            );
+        }
         let uv = tile.uv;
         let ids = tile.ids;
-        let weights = match &self.mask {
-            Some(mask) => sample::<1>(mask, uv, false, false)?
-                .into_iter()
-                .map(|[value]| self.opacity * value)
-                .collect(),
-            None => vec![self.opacity * f64::from(self.mask_base); ids.len()],
-        };
+        let weights = self.weights(uv)?;
         if let Some(graph) = &self.graph {
             let mapped = self
                 .tiling
@@ -263,32 +458,7 @@ impl Layer {
                 }
                 continue;
             }
-            match fill.constant {
-                ValueInput::Scalar(value) if blend.plain_scalar() => {
-                    blend.apply(result, ids, &weights, FillSamples::Wide(&[[value]]), None)
-                }
-                ValueInput::Scalar(value) => blend.apply(
-                    result,
-                    ids,
-                    &weights,
-                    FillSamples::Narrow(&[[value as f32]]),
-                    Some(value),
-                ),
-                ValueInput::Normal(pixel) => blend.apply(
-                    result,
-                    ids,
-                    &weights,
-                    FillSamples::Narrow(&[pixel.map(|v| f32::from(v) / 255.0)]),
-                    None,
-                ),
-                ValueInput::Srgb(pixel) => blend.apply(
-                    result,
-                    ids,
-                    &weights,
-                    FillSamples::Wide(&[srgb(pixel)]),
-                    None,
-                ),
-            }
+            fill.apply_constant(result, ids, &weights);
         }
         Ok(())
     }
@@ -298,20 +468,31 @@ impl Layer {
         result: &mut [WorkingPixel],
         backdrop: &[WorkingPixel],
         uv: &[[f64; 2]],
+        child: &[u8],
+        parent: &mut [u8],
     ) -> Result<()> {
         if let Some(mask) = &self.mask {
-            for ((pixel, back), [coverage]) in result
+            for (index, ((pixel, back), [coverage])) in result
                 .iter_mut()
                 .zip(backdrop)
                 .zip(sample::<1>(mask, uv, false, false)?)
+                .enumerate()
             {
                 let amount = self.opacity * coverage;
+                if !parent.is_empty() && amount > 0.0 {
+                    parent[index] |= child[index];
+                }
                 for (channel, &back) in pixel.iter_mut().zip(back) {
                     *channel = (f64::from(back) + f64::from(*channel - back) * amount) as f32;
                 }
             }
         } else {
             let amount = self.opacity as f32 * self.mask_base;
+            if amount > 0.0 {
+                for (parent, child) in parent.iter_mut().zip(child) {
+                    *parent |= child;
+                }
+            }
             for (pixel, back) in result.iter_mut().zip(backdrop) {
                 for (channel, &back) in pixel.iter_mut().zip(back) {
                     *channel = back + (*channel - back) * amount;
@@ -319,6 +500,38 @@ impl Layer {
             }
         }
         Ok(())
+    }
+}
+
+impl Fill {
+    fn apply_constant(&self, result: &mut [WorkingPixel], ids: &[isize], weights: &[f64]) {
+        let blend = &self.blend;
+        match self.constant {
+            ValueInput::Scalar(value) if blend.plain_scalar() => {
+                blend.apply(result, ids, weights, FillSamples::Wide(&[[value]]), None)
+            }
+            ValueInput::Scalar(value) => blend.apply(
+                result,
+                ids,
+                weights,
+                FillSamples::Narrow(&[[value as f32]]),
+                Some(value),
+            ),
+            ValueInput::Normal(pixel) => blend.apply(
+                result,
+                ids,
+                weights,
+                FillSamples::Narrow(&[pixel.map(|v| f32::from(v) / 255.0)]),
+                None,
+            ),
+            ValueInput::Srgb(pixel) => blend.apply(
+                result,
+                ids,
+                weights,
+                FillSamples::Wide(&[srgb(pixel)]),
+                None,
+            ),
+        }
     }
 }
 
@@ -334,9 +547,30 @@ struct Stack {
 struct BakePixels {
     maps: Vec<Pixel>,
     graph_source: Option<Vec<Pixel>>,
+    written: Vec<u8>,
+}
+
+struct GroupFrame {
+    index: usize,
+    backdrop: Vec<WorkingPixel>,
+    written: Vec<u8>,
 }
 
 impl Stack {
+    fn projection_normals(&self) -> Option<bool> {
+        self.layers
+            .iter()
+            .flatten()
+            .filter(|layer| layer.projection.is_some())
+            .map(|layer| {
+                layer.channels.iter().any(|fill| {
+                    matches!(fill.constant, ValueInput::Normal(_))
+                        && (layer.graph.is_some() || fill.texture.is_some())
+                })
+            })
+            .reduce(|a, b| a || b)
+    }
+
     fn prepare(
         paint: Paint,
         assets: &IndexMap<String, PathBuf>,
@@ -438,6 +672,7 @@ impl Stack {
             } else {
                 None
             };
+            let wants_projection = entry["fillProjection"]["mode"] == "triplanar";
             let mut channels = Vec::new();
             for (channel, &amount) in CHANNELS.iter().zip(&plan.channels) {
                 if group || amount <= 0.0 {
@@ -465,7 +700,10 @@ impl Stack {
                     channel.start,
                     amount,
                     mode.as_str().unwrap_or("normal"),
-                    if (texture.is_some() || layer_graph.is_some()) && channel.name == "normal" {
+                    if !wants_projection
+                        && (texture.is_some() || layer_graph.is_some())
+                        && channel.name == "normal"
+                    {
                         rotation
                     } else {
                         None
@@ -477,6 +715,12 @@ impl Stack {
                     blend,
                 });
             }
+            let projection = (wants_projection
+                && channels
+                    .iter()
+                    .any(|fill| layer_graph.is_some() || fill.texture.is_some()))
+            .then(|| serde_json::from_value(entry["fillProjection"].clone()))
+            .transpose()?;
             layers.push(Some(Layer {
                 groups,
                 opacity,
@@ -484,6 +728,7 @@ impl Stack {
                 mask_base: mask_base as f32,
                 tiling,
                 graph: layer_graph,
+                projection,
                 channels,
             }));
         }
@@ -502,40 +747,57 @@ impl Stack {
         tile: &TileCoordinates<'_>,
         result: &mut [WorkingPixel],
         graph_work: &mut [WorkingPixel],
+        written: &mut [u8],
     ) -> Result<()> {
         result.fill(self.linear_base);
-        let mut groups: Vec<(usize, Vec<WorkingPixel>)> = Vec::new();
-        let mut available = Vec::new();
+        let mut groups: Vec<GroupFrame> = Vec::new();
+        let mut available: Vec<GroupFrame> = Vec::new();
         for target in self.fills.iter().map(Some).chain(std::iter::once(None)) {
             let layer = target.and_then(|index| self.layers[*index].as_ref());
             let next = layer.map_or(&[][..], |layer| &layer.groups);
             let shared = groups
                 .iter()
                 .zip(next)
-                .take_while(|((group, _), target)| group == *target)
+                .take_while(|(group, target)| group.index == **target)
                 .count();
             while groups.len() > shared {
-                let (group, backdrop) = groups.pop().unwrap();
-                self.layers[group]
-                    .as_ref()
-                    .unwrap()
-                    .finish_group(result, &backdrop, tile.uv)?;
-                available.push(backdrop);
+                let group = groups.pop().unwrap();
+                let parent = groups
+                    .last_mut()
+                    .map_or(&mut *written, |parent| parent.written.as_mut_slice());
+                self.layers[group.index].as_ref().unwrap().finish_group(
+                    result,
+                    &group.backdrop,
+                    tile.uv,
+                    &group.written,
+                    parent,
+                )?;
+                available.push(group);
             }
             for &group in &next[shared..] {
-                let mut backdrop: Vec<WorkingPixel> = available.pop().unwrap_or_default();
-                backdrop.clear();
-                backdrop.extend_from_slice(result);
-                groups.push((group, backdrop));
+                let mut frame = available.pop().unwrap_or_else(|| GroupFrame {
+                    index: group,
+                    backdrop: Vec::new(),
+                    written: Vec::new(),
+                });
+                frame.index = group;
+                frame.backdrop.clear();
+                frame.backdrop.extend_from_slice(result);
+                frame.written.clear();
+                frame.written.resize(written.len(), 0);
+                groups.push(frame);
             }
             if let Some(layer) = layer {
-                layer.apply(result, tile, graph_work)?;
+                let layer_written = groups
+                    .last_mut()
+                    .map_or(&mut *written, |parent| parent.written.as_mut_slice());
+                layer.apply(result, tile, graph_work, layer_written)?;
             }
         }
         Ok(())
     }
 
-    fn bake(&self, side: usize) -> Result<BakePixels> {
+    fn bake(&self, side: usize, surface: Option<&ProjectionScene>) -> Result<BakePixels> {
         if !self.spatial {
             let mut linear = [[0.0; 14]];
             self.tile(
@@ -544,8 +806,11 @@ impl Stack {
                     uv: &[[0.0, 0.0]],
                     ids: &[0],
                     texels: &[],
+                    surface: None,
+                    start: 0,
                 },
                 &mut linear,
+                &mut [],
                 &mut [],
             )?;
             let mut pixel = [[0; 14]];
@@ -553,6 +818,7 @@ impl Stack {
             return Ok(BakePixels {
                 maps: vec![pixel[0]; side * side],
                 graph_source: None,
+                written: Vec::new(),
             });
         }
         const TILE: usize = 32768;
@@ -566,6 +832,7 @@ impl Stack {
                 .any(|layer| layer.graph.is_some());
         let mut graph_work = vec![[0.0; 14]; if needs_graph { TILE } else { 0 }];
         let mut graph_source = self.graph.as_ref().map(|_| vec![[0; 14]; side * side]);
+        let mut written = vec![0; if surface.is_some() { side * side } else { 0 }];
         let ids: Vec<_> = (0..TILE as isize).collect();
         let mut texels = Vec::with_capacity(if needs_graph { TILE } else { 0 });
         let edge = (side - 1) as f64;
@@ -591,9 +858,16 @@ impl Stack {
                     uv: &uv,
                     ids: &ids[..out.len()],
                     texels: &texels,
+                    surface,
+                    start,
                 },
                 result,
                 graph_work,
+                if written.is_empty() {
+                    &mut []
+                } else {
+                    &mut written[start..start + out.len()]
+                },
             )?;
             if let Some((graph, source)) = self.graph.as_ref().zip(graph_source.as_mut()) {
                 pack_bake_pixels(result, &mut source[start..start + out.len()], false);
@@ -606,6 +880,7 @@ impl Stack {
         Ok(BakePixels {
             maps: pixels,
             graph_source,
+            written,
         })
     }
 }
@@ -622,10 +897,55 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
         mut inputs,
     } = serde_json::from_reader(BufReader::new(File::open(config)?))?;
     let step = if inputs.draft { 4 } else { 1 };
-    let (side, masks) =
-        MaterialAtlas::bake_masks(source.cache_run, source.bundle, source.material, step)?;
+    let has_requested_projection = paint
+        .layers
+        .iter()
+        .any(|layer| layer["fillProjection"]["mode"] == "triplanar");
+    let ordinary = || {
+        MaterialAtlas::bake_masks(
+            source.cache_run.clone(),
+            source.bundle.clone(),
+            source.material.clone(),
+            step,
+        )
+    };
+    let ordinary_masks = (!has_requested_projection).then(ordinary).transpose()?;
     let stack = Stack::prepare(paint, &assets, material_plan, fill_material_plans)?;
-    let pixels = stack.bake(side)?;
+    let (side, pixels, masks) = if let Some(normals) = stack.projection_normals() {
+        let mesh = MaterialMesh::load(&source.bundle, &source.cache_run.join("mapping/faces.npz"))?;
+        let frames = RegisteredFillFrames::load(
+            &mesh,
+            FillFramesRequest {
+                normals,
+                format: source.format,
+                review_source: source.review_source,
+                preserved_surface: source.preserved_surface,
+            },
+        )?;
+        let atlas =
+            MaterialAtlas::bake_surface(source.cache_run, source.bundle, source.material, step)?;
+        let side = atlas.side;
+        let scene = ProjectionScene {
+            atlas,
+            mesh,
+            frames,
+        };
+        let mut pixels = stack.bake(side, Some(&scene))?;
+        extend_bake_gutter(
+            &scene.atlas,
+            &mut pixels.maps,
+            pixels.graph_source.as_deref_mut(),
+            32 / step,
+        );
+        let masks = scene.atlas.into_masks(std::mem::take(&mut pixels.written));
+        (side, pixels, masks)
+    } else {
+        let (side, masks) = match ordinary_masks {
+            Some(masks) => masks,
+            None => ordinary()?,
+        };
+        (side, stack.bake(side, None)?, masks)
+    };
     inputs.asset_fingerprints = assets.into_keys().collect();
     write_bake(
         Config {

@@ -58,12 +58,18 @@ fn grazing() -> f64 {
     0.2
 }
 
-enum Positions {
+pub(crate) enum Positions {
     Narrow(Vec<[f32; 3]>),
     Wide(Vec<[f64; 3]>),
 }
 
 impl Positions {
+    pub(crate) fn view(&self) -> (*const std::ffi::c_void, bool) {
+        match self {
+            Self::Narrow(values) => (values.as_ptr().cast(), false),
+            Self::Wide(values) => (values.as_ptr().cast(), true),
+        }
+    }
     fn point(&self, i: usize) -> [f64; 3] {
         match self {
             Self::Narrow(values) => values[i].map(f64::from),
@@ -78,17 +84,29 @@ struct FixedTop {
 }
 
 pub struct MaterialAtlas {
-    side: usize,
-    owner: FaceIndices,
-    positions: Positions,
-    protected: Vec<u8>,
-    collision: Vec<u8>,
-    allowed: Vec<u8>,
+    pub(crate) side: usize,
+    pub(crate) owner: FaceIndices,
+    pub(crate) positions: Positions,
+    pub(crate) protected: Vec<u8>,
+    pub(crate) collision: Vec<u8>,
+    pub(crate) allowed: Vec<u8>,
     ids: Vec<i32>,
     top: Option<FixedTop>,
 }
 
 impl MaterialAtlas {
+    pub(crate) fn bake_surface(
+        cache: PathBuf,
+        bundle: PathBuf,
+        material: String,
+        step: usize,
+    ) -> Result<Self> {
+        Self::load(Request {cache, bundle, material, step, surface_only: true})
+    }
+
+    pub(crate) fn into_masks(self, written: Vec<u8>) -> [Vec<u8>; 4] {
+        [self.protected, self.collision, written, self.allowed]
+    }
     pub(crate) fn bake_masks(
         cache: PathBuf,
         bundle: PathBuf,

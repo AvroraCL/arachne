@@ -1,11 +1,9 @@
 //! Accumulate sampled triplanar fields in atlas coordinates.
 
 use std::ffi::c_void;
-use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 type Vector = [f32; 3];
-type Output<T> = MaybeUninit<T>;
 
 fn dot(a: Vector, b: Vector) -> f32 {
     (a[0] * b[0] + a[1] * b[1]) + a[2] * b[2]
@@ -119,7 +117,7 @@ pub(crate) fn legacy_face_uv(
 }
 
 #[derive(Clone, Copy)]
-enum Samples<'a> {
+pub(crate) enum Samples<'a> {
     Single(&'a [f32]),
     Double(&'a [f64]),
 }
@@ -152,15 +150,15 @@ impl<'a> Samples<'a> {
     }
 }
 
-struct PlaneBasis<'a> {
-    first: usize,
-    second: usize,
-    sign: &'a [f64],
-    tangent: Samples<'a>,
-    bitangent: Samples<'a>,
+pub(crate) struct PlaneBasis<'a> {
+    pub(crate) first: usize,
+    pub(crate) second: usize,
+    pub(crate) sign: &'a [f64],
+    pub(crate) tangent: Samples<'a>,
+    pub(crate) bitangent: Samples<'a>,
 }
 
-fn accumulate<const CHANNELS: usize>(
+pub(crate) fn accumulate<const CHANNELS: usize>(
     values: &mut [[f32; CHANNELS]], ids: &[isize], weight: Samples, field: Samples,
     mut alpha: Option<(&mut [f32], Samples)>, basis: Option<PlaneBasis>,
 ) {
@@ -197,6 +195,14 @@ fn accumulate<const CHANNELS: usize>(
                 };
             }
         }
+    }
+}
+
+pub(crate) fn finish_normals(values: &mut [[f32; 3]]) {
+    for pixel in values {
+        let [x, y, z] = *pixel;
+        let length = (x * x + y * y + z * z).sqrt().max(1e-20);
+        pixel.iter_mut().for_each(|c| *c = *c / length * 0.5 + 0.5);
     }
 }
 
@@ -258,10 +264,6 @@ pub unsafe extern "C" fn arachne_finish_fill_plane_v1(
         }
     }
     if normal {
-        for pixel in values.chunks_exact_mut(3) {
-            let [x, y, z] = [pixel[0], pixel[1], pixel[2]];
-            let length = (x * x + y * y + z * z).sqrt().max(1e-20);
-            pixel.iter_mut().for_each(|c| *c = *c / length * 0.5 + 0.5);
-        }
+        finish_normals(values.as_chunks_mut::<3>().0);
     }
 }

@@ -1,8 +1,11 @@
 //! Extend material bytes into empty UV gutters without mixing islands.
 
 use std::ffi::c_void;
+use std::mem::size_of;
 use std::ptr::copy_nonoverlapping;
 use std::slice::from_raw_parts;
+use crate::material_atlas::MaterialAtlas;
+use crate::material_bake_output::Pixel;
 
 #[repr(C)]
 pub struct Atlas {
@@ -10,6 +13,25 @@ pub struct Atlas {
     channels: usize,
 }
 
+pub(crate) fn extend_bake_gutter(
+    geometry: &MaterialAtlas, maps: &mut [Pixel], source: Option<&mut [Pixel]>, radius: usize,
+) {
+    let side = geometry.side;
+    let atlas = |pixels: &mut [Pixel]| {
+        assert_eq!(pixels.len(), side * side);
+        Atlas {pixels: pixels.as_mut_ptr().cast(), channels: size_of::<Pixel>()}
+    };
+    let mut buffers = vec![atlas(maps)];
+    buffers.extend(source.map(atlas));
+    let (owner, wide_owner) = geometry.owner.view();
+    // The atlas owns its masks and indices, and each destination is an
+    // exclusive slice of the same dimensions.
+    unsafe {
+        arachne_extend_uv_gutter_v2(owner.cast(), wide_owner, geometry.allowed.as_ptr(),
+            geometry.protected.as_ptr(), geometry.collision.as_ptr(), side, side, radius,
+            buffers.as_ptr(), buffers.len())
+    };
+}
 #[derive(Clone, Copy)]
 struct Texel {
     index: usize,

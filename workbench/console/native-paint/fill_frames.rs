@@ -17,12 +17,12 @@ const LEGACY_MISSING: &str =
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Request {
-    normals: bool,
-    format: Option<String>,
-    review_source: Option<PathBuf>,
+pub(crate) struct Request {
+    pub(crate) normals: bool,
+    pub(crate) format: Option<String>,
+    pub(crate) review_source: Option<PathBuf>,
     #[serde(default)]
-    preserved_surface: bool,
+    pub(crate) preserved_surface: bool,
 }
 
 enum Tangents {
@@ -66,7 +66,7 @@ fn tangent_geometry<T: Copy>(
 }
 
 impl RegisteredFillFrames {
-    fn load(mesh: &MaterialMesh, request: Request) -> Result<Self> {
+    pub(crate) fn load(mesh: &MaterialMesh, request: Request) -> Result<Self> {
         let mut cache = CacheReader::open(&mesh.bundle.join("surfaces.npz"))?;
         let rows = Some(mesh.valid.len());
         let normal_shape = [rows, Some(3), Some(3)];
@@ -139,16 +139,38 @@ impl RegisteredFillFrames {
             tangent_frames: Some(TangentFrames { axes, handed }),
         })
     }
+
+    pub(crate) fn view(&self) -> FillFramesView {
+        let (tangents, handed, wide_tangents) = match &self.tangent_frames {
+            Some(TangentFrames {
+                axes: Tangents::Single(axes),
+                handed,
+            }) => (axes.as_ptr().cast(), handed.as_ptr(), false),
+            Some(TangentFrames {
+                axes: Tangents::Double(axes),
+                handed,
+            }) => (axes.as_ptr().cast(), handed.as_ptr(), true),
+            None => (std::ptr::null(), std::ptr::null(), false),
+        };
+        FillFramesView {
+            shading: self.shading.as_ptr(),
+            gradients: self.gradients.as_ptr(),
+            tangents,
+            handed,
+            count: self.shading.len(),
+            wide_tangents,
+        }
+    }
 }
 
 #[repr(C)]
 pub struct FillFramesView {
-    shading: *const Triangle,
-    gradients: *const Gradients,
-    tangents: *const u8,
-    handed: *const f32,
-    count: usize,
-    wide_tangents: bool,
+    pub(crate) shading: *const Triangle,
+    pub(crate) gradients: *const Gradients,
+    pub(crate) tangents: *const u8,
+    pub(crate) handed: *const f32,
+    pub(crate) count: usize,
+    pub(crate) wide_tangents: bool,
 }
 
 /// # Safety
@@ -179,25 +201,7 @@ pub unsafe extern "C" fn arachne_load_registered_fill_frames_v1(
             return null_mut();
         }
     };
-    let (tangents, handed, wide_tangents) = match &frames.tangent_frames {
-        Some(TangentFrames {
-            axes: Tangents::Single(axes),
-            handed,
-        }) => (axes.as_ptr().cast(), handed.as_ptr(), false),
-        Some(TangentFrames {
-            axes: Tangents::Double(axes),
-            handed,
-        }) => (axes.as_ptr().cast(), handed.as_ptr(), true),
-        None => (std::ptr::null(), std::ptr::null(), false),
-    };
-    *view = FillFramesView {
-        shading: frames.shading.as_ptr(),
-        gradients: frames.gradients.as_ptr(),
-        tangents,
-        handed,
-        count: frames.shading.len(),
-        wide_tangents,
-    };
+    *view = frames.view();
     Box::into_raw(frames)
 }
 

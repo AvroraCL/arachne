@@ -159,7 +159,11 @@ try{
     'assert np.array_equal(baked[hits],live[hits]), (hits.sum(),np.max(np.abs(baked[hits].astype(int)-live[hits])))',
     'assert not np.any(np.all(baked[~hits]==[0,255,0],axis=1))'
   ].join('\n'),folder]);
-  await verifyPanelProjection({page,api,url,paint,origin,folder,python});
+  const projectionImport=await fetch(origin+'/api/projects/model-import?material=0&textures=blank',{method:'POST',
+    headers:{'Content-Type':'model/gltf-binary'},body:await fs.readFile(fixture)});
+  const projectionProject=await projectionImport.json();assert.ok(projectionImport.ok,JSON.stringify(projectionProject));
+  const projectionUrl='/api/projects/'+projectionProject.id;
+  await verifyPanelProjection({page,api,url:projectionUrl,paint:projectionUrl+'/paint',origin,folder,python});
   console.log('Browser bake, color pick, signed mesh masks, brush correction, exact undo/redo and reopen passed.');
 }catch(error){console.error(folder,logs.slice(-2400));throw error;}
 finally{await browser?.close();server.kill('SIGTERM');if(server.exitCode===null&&server.signalCode===null)await once(server,'exit');

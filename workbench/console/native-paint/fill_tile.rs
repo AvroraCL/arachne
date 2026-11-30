@@ -1,5 +1,10 @@
 //! Model-space triplanar coordinates and tangent frames for each shaded tile.
 
+use crate::fill_frames::RegisteredFillFrames;
+use crate::fill_projection::{accumulate, PlaneBasis, Samples};
+use crate::material_atlas::MaterialAtlas;
+use crate::material_mesh::MaterialMesh;
+use serde::Deserialize;
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::ops::{Add, Div, Mul, Sub};
@@ -143,6 +148,7 @@ pub struct TileInput {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 struct Pixel<T> {
     coordinates: Vector<T>,
     normal: Vector<T>,
@@ -313,6 +319,27 @@ pub struct AxisOutput {
     strength: *mut c_void,
 }
 
+fn projected_row<T: Float>(pixel: &Pixel<T>, axis: usize) -> Option<([f64; 2], f64, T)> {
+    let weight = pixel.weights[axis];
+    if !(weight > T::from(0.0)) {
+        return None;
+    }
+    let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+    let sign = if pixel.normal[axis] < T::from(0.0) {
+        -1.0
+    } else {
+        1.0
+    };
+    Some((
+        [
+            0.5 + sign * pixel.coordinates[a].f64(),
+            0.5 + pixel.coordinates[b].f64(),
+        ],
+        sign,
+        weight,
+    ))
+}
+
 unsafe fn axis_samples<T: Float>(
     pixels: *const c_void,
     rows: usize,
@@ -329,25 +356,189 @@ unsafe fn axis_samples<T: Float>(
             from_raw_parts_mut(output.strength.cast::<Output<T>>(), rows),
         )
     };
-    let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
     let mut out = 0;
     for (i, pixel) in pixels.iter().enumerate() {
-        let weight = pixel.weights[axis];
-        if weight > T::from(0.0) {
-            let sign = if pixel.normal[axis] < T::from(0.0) {
-                -1.0
-            } else {
-                1.0
-            };
+        if let Some(([x, y], sign, weight)) = projected_row(pixel, axis) {
             ids[out].write(i as isize);
-            u[out].write(0.5 + sign * pixel.coordinates[a].f64());
-            v[out].write(0.5 + pixel.coordinates[b].f64());
+            u[out].write(x);
+            v[out].write(y);
             signs[out].write(sign);
             strength[out].write(weight);
             out += 1;
         }
     }
     out
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ProjectionSettings {
+    rotation: [f64; 3],
+    scale: f64,
+    blend: f64,
+}
+
+enum ProjectedPixels {
+    Single(Vec<Pixel<f32>>),
+    Double(Vec<Pixel<f64>>),
+}
+
+enum Basis {
+    Single([Vec<Vector<f32>>; 2]),
+    Double([Vec<Vector<f64>>; 2]),
+}
+
+pub(crate) struct ProjectedTile {
+    pixels: ProjectedPixels,
+    basis: Option<Basis>,
+}
+
+enum Strength {
+    Single(Vec<f32>),
+    Double(Vec<f64>),
+}
+
+pub(crate) struct AxisSamples {
+    pub(crate) rows: Vec<isize>,
+    pub(crate) uv: Vec<[f64; 2]>,
+    sign: Vec<f64>,
+    strength: Strength,
+}
+
+impl ProjectedTile {
+    pub(crate) fn new(
+        atlas: &MaterialAtlas,
+        mesh: &MaterialMesh,
+        frames: &RegisteredFillFrames,
+        ids: &[isize],
+        settings: &ProjectionSettings,
+        normals: bool,
+    ) -> Result<Self, &'static str> {
+        let view = frames.view();
+        let (positions, wide_positions) = atlas.positions.view();
+        let (owners, wide_owners) = atlas.owner.view();
+        if view.count != mesh.target.len() || (normals && view.tangents.is_null()) {
+            return Err("三平面投影的三角面或 UV 切线数量无效");
+        }
+        let wide_tangents = normals && view.wide_tangents;
+        let input = TileInput {
+            positions,
+            owners: owners.cast(),
+            triangles: mesh.target.as_ptr(),
+            gradients: view.gradients,
+            shading: view.shading,
+            tangents: if normals {
+                view.tangents.cast()
+            } else {
+                std::ptr::null()
+            },
+            handed: view.handed,
+            ids: ids.as_ptr(),
+            points: atlas.allowed.len(),
+            faces: view.count,
+            rows: ids.len(),
+            low: mesh.bounds[0],
+            high: mesh.bounds[1],
+            rotation: settings.rotation,
+            scale: settings.scale,
+            blend: settings.blend,
+            wide_owners,
+            wide_positions,
+            wide_tangents,
+        };
+        let mut pixels = if wide_positions {
+            ProjectedPixels::Double(vec![Pixel::default(); ids.len()])
+        } else {
+            ProjectedPixels::Single(vec![Pixel::default(); ids.len()])
+        };
+        let mut basis = normals.then(|| {
+            if wide_positions || wide_tangents {
+                Basis::Double(std::array::from_fn(|_| vec![[0.; 3]; ids.len()]))
+            } else {
+                Basis::Single(std::array::from_fn(|_| vec![[0.; 3]; ids.len()]))
+            }
+        });
+        let output = match &mut pixels {
+            ProjectedPixels::Single(pixels) => pixels.as_mut_ptr().cast(),
+            ProjectedPixels::Double(pixels) => pixels.as_mut_ptr().cast(),
+        };
+        let [tangent, bitangent] = match &mut basis {
+            Some(Basis::Single(basis)) => basis.each_mut().map(|rows| rows.as_mut_ptr().cast()),
+            Some(Basis::Double(basis)) => basis.each_mut().map(|rows| rows.as_mut_ptr().cast()),
+            None => [std::ptr::null_mut(); 2],
+        };
+        // The checked mesh, projection frames and atlas own every borrowed
+        // table. The dispatch flags correspond to the allocated output types.
+        if !unsafe { arachne_project_fill_tile_v2(&input, output, tangent, bitangent) } {
+            return Err("三平面投影的原 UV 图集索引与登记三角面不一致");
+        }
+        Ok(Self { pixels, basis })
+    }
+
+    pub(crate) fn axis(&self, axis: usize) -> AxisSamples {
+        let mut rows = Vec::new();
+        let mut uv = Vec::new();
+        let mut sign = Vec::new();
+        macro_rules! collect {
+            ($pixels:expr, $kind:ident) => {{
+                let mut strength = Vec::new();
+                for (row, pixel) in $pixels.iter().enumerate() {
+                    if let Some((sample, facing, weight)) = projected_row(pixel, axis) {
+                        rows.push(row as isize);
+                        uv.push(sample);
+                        sign.push(facing);
+                        strength.push(weight);
+                    }
+                }
+                Strength::$kind(strength)
+            }};
+        }
+        let strength = match &self.pixels {
+            ProjectedPixels::Single(pixels) => collect!(pixels, Single),
+            ProjectedPixels::Double(pixels) => collect!(pixels, Double),
+        };
+        AxisSamples {
+            rows,
+            uv,
+            sign,
+            strength,
+        }
+    }
+
+    pub(crate) fn accumulate<const C: usize>(
+        &self,
+        values: &mut [[f32; C]],
+        axis: usize,
+        field: Samples<'_>,
+        samples: &AxisSamples,
+        normal: bool,
+    ) {
+        let weight = match &samples.strength {
+            Strength::Single(rows) => Samples::Single(rows),
+            Strength::Double(rows) => Samples::Double(rows),
+        };
+        let basis = normal.then(|| {
+            let [tangent, bitangent] = match self
+                .basis
+                .as_ref()
+                .expect("normal projection has a tangent basis")
+            {
+                Basis::Single(basis) => basis
+                    .each_ref()
+                    .map(|rows| Samples::Single(rows.as_flattened())),
+                Basis::Double(basis) => basis
+                    .each_ref()
+                    .map(|rows| Samples::Double(rows.as_flattened())),
+            };
+            PlaneBasis {
+                first: (axis + 1) % 3,
+                second: (axis + 2) % 3,
+                sign: &samples.sign,
+                tangent,
+                bitangent,
+            }
+        });
+        accumulate(values, &samples.rows, weight, field, None, basis);
+    }
 }
 
 /// Compact a projected axis in traversal order.

@@ -85,11 +85,11 @@ pub struct MaterialMesh {
     pub(crate) objects: FaceIndices,
     pub(crate) polygons: FaceIndices,
     protected: Vec<u8>,
-    bounds: [Point; 2],
+    pub(crate) bounds: [Point; 2],
 }
 
 impl MaterialMesh {
-    fn load(bundle: &Path, faces: &Path) -> Result<Self> {
+    pub(crate) fn load(bundle: &Path, faces: &Path) -> Result<Self> {
         let mut mesh = CacheReader::open(&bundle.join("surfaces.npz"))?;
         let (kind, width, dims) = mesh.array_format("positions")?;
         let [count, 3, 3] = dims[..] else {
