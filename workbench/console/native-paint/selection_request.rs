@@ -8,6 +8,7 @@ use crate::{
 };
 use crate::drawing_scratch::{DrawingScratch, Pixel};
 use crate::feather_mask::DrawingMask;
+use crate::pen_path::PenPath;
 use crate::color_pixels::ColorEncoding;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -82,21 +83,6 @@ struct LocalEdge {
     points: Vec<Point>,
     radius: usize,
     amount: i32,
-}
-
-#[derive(Deserialize)]
-struct PenPath {
-    closed: bool,
-    anchors: Vec<Anchor>,
-}
-
-#[derive(Deserialize)]
-struct Anchor {
-    point: Point,
-    #[serde(default)]
-    incoming: Point,
-    #[serde(default)]
-    outgoing: Point,
 }
 
 #[derive(Deserialize)]
@@ -354,18 +340,7 @@ impl Request {
 
     fn path(&self) -> Result<Vec<u8>> {
         let path = self.selection.path.as_ref().ok_or(INVALID)?;
-        if !path.closed
-            || !(2..=256).contains(&path.anchors.len())
-            || !path.anchors.iter().all(|anchor| {
-                anchor.point.into_iter().all(normalized)
-                    && anchor
-                        .incoming
-                        .into_iter()
-                        .chain(anchor.outgoing)
-                        .all(|n| n.abs() <= 2.0)
-            })
-            || self.selection.feather > 256
-        {
+        if !path.closed || !path.valid() || self.selection.feather > 256 {
             return Err(INVALID.into());
         }
         let anchors: Vec<_> = path

@@ -321,6 +321,7 @@ mod selection_masks;
 mod selection_request;
 mod local_edge;
 mod pen_geometry;
+mod pen_path;
 pub use selection_request::{write_selection_preview, write_selection_reply};
 pub use document_export::write_document_export;
 pub use document_preview::{run_document_previews, write_document_preview};

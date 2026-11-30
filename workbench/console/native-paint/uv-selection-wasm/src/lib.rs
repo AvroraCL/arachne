@@ -16,6 +16,9 @@ mod cycles_passes;
 #[path = "../../cycles_light_paths.rs"]
 mod cycles_light_paths;
 mod document;
+mod document_command;
+#[path = "../../pen_path.rs"]
+mod pen_path;
 #[path = "../../document_dimensions.rs"]
 mod document_dimensions;
 mod draft;
@@ -321,6 +324,28 @@ mod wasm {
     pub unsafe extern "C" fn plan_smart_material(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&layer_batch::plan_smart_material(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn edit_image_document(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::document_command::process(bytes))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn image_document_limit() -> usize {
+        super::document_command::LIMIT
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn validate_pen_path(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&serde_json::from_slice::<super::pen_path::PenPath>(bytes).is_ok_and(|path| path.valid()))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn pen_path_anchor_limit() -> usize {
+        super::pen_path::MAX_PATH_ANCHORS
     }
 
     #[no_mangle]

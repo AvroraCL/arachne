@@ -12,6 +12,12 @@ mod texture_maps;
 
 use schema::{NodeSpecs, SCHEMA};
 
+pub(super) fn working_space_label(space: &str) -> Option<&'static str> {
+    SCHEMA.ui["colorGroups"].as_array()?.iter()
+        .flat_map(|group| group[1].as_array().into_iter().flatten())
+        .find(|choice| choice[0] == space)?[1].as_str()
+}
+
 const GRAPH: &str = "节点材质格式无效（最多 48 个节点）";
 const NODE: &str = "节点编号或参数无效";
 const LINK: &str = "节点连线无效";

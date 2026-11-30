@@ -1118,6 +1118,16 @@ export function buildProfileGlb(parts){
 const editSelection=request=>projectJSON('edit_selection',request);
 export const planLayerStack=request=>projectJSON('plan_layer_stack',request);
 export const planSmartMaterial=request=>projectJSON('plan_smart_material',request);
+export const editImageDocument=request=>projectJSON('edit_image_document',request);
+export function drawingDocumentLimit(){
+  requireKernel();
+  return kernel.image_document_limit();
+}
+export const validatePenPath=path=>path!==undefined&&projectJSON('validate_pen_path',path);
+export function penPathAnchorLimit(){
+  requireKernel();
+  return kernel.pen_path_anchor_limit();
+}
 export const processMaterialGraph=request=>projectJSON('process_material_graph',request);
 export const processPaintMaterials=request=>projectJSON('process_paint_materials',request);
 let graphSchema;

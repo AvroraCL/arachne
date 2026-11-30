@@ -108,7 +108,7 @@ struct Request {
     preview: Option<preview::Options>,
 }
 
-fn identifier(id: &str) -> bool {
+pub(super) fn identifier(id: &str) -> bool {
     (1..=100).contains(&id.len())
         && id
             .bytes()
@@ -541,7 +541,7 @@ struct Batch {
     covered: Vec<bool>,
 }
 
-fn copy_name(name: &[u16], used: &mut BTreeSet<Vec<u16>>) -> Vec<u16> {
+pub(super) fn copy_name(name: &[u16], used: &mut BTreeSet<Vec<u16>>) -> Vec<u16> {
     for count in 1.. {
         let suffix = if count == 1 {
             " 副本".to_owned()
@@ -577,6 +577,18 @@ fn copy_name(name: &[u16], used: &mut BTreeSet<Vec<u16>>) -> Vec<u16> {
         }
     }
     unreachable!()
+}
+
+pub(super) fn embedding_members(layers: Value, id: &str) -> Result<Vec<usize>, &'static str> {
+    let layers: Vec<Layer> = serde_json::from_value(layers).map_err(|_| INVALID_TREE)?;
+    let tree = Tree::new(&layers).map_err(|error| error.error)?;
+    let index = *tree.by_id.get(id).ok_or(INVALID_SELECTION)?;
+    let mut members = Vec::new();
+    append_tree(&mut members, &tree.children, index);
+    if members.iter().any(|&index| layers[index].locked) {
+        return Err("请先解锁组内图层");
+    }
+    Ok(members)
 }
 
 fn run(request: Request) -> Result<Value, Error> {

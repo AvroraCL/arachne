@@ -622,6 +622,48 @@ assert np.array_equal(mask,expected)`;
  assert.equal(result.status,0,result.stderr);
 });
 
+test('named selections and paths keep their payloads through replacement and deletion',()=>{
+ const paint=defaults();
+ edit(paint,'create');
+ const doc=paint.imageDocuments.doc;
+ const named={name:'  机身区域  ',rect:[.1,.2,.6,.8],feather:3};
+ edit(paint,'saveSelection',{patch:named});
+ assert.deepEqual(doc.selections,[{...named,name:'机身区域'}]);
+ assert.throws(()=>edit(paint,'saveSelection',{patch:{...named,name:'机身区域'}}),/同名选区/);
+ const path={id:'path',name:'机身轮廓',geometry:{closed:true,anchors:[
+   {point:[.1,.2],outgoing:[.2,0]},{point:[.6,.8],incoming:[-.1,.2]}
+ ]}};
+ edit(paint,'savePath',{patch:path});
+ const modified={...path,geometry:{...path.geometry,anchors:[...path.geometry.anchors,{point:[.5,.3]}]}};
+ edit(paint,'savePath',{patch:modified});
+ assert.deepEqual(doc.paths,[modified]);
+ assert.throws(()=>edit(paint,'savePath',{patch:{...path,geometry:{...path.geometry,anchors:[{point:[.1,.2]}]}}}),/路径参数无效/);
+ assert.deepEqual(doc.paths,[modified]);
+ edit(paint,'deleteSelection',{patch:{name:named.name}});
+ edit(paint,'deletePath',{patch:{id:path.id}});
+ assert.ok(!('paths' in doc)&&!('selections' in doc));
+ assert.throws(()=>edit(paint,'deletePath',{patch:{id:path.id}}),/路径不存在/);
+});
+
+test('linked profile copies keep cropped source documents editable and protected',()=>{
+ const paint=defaults();
+ edit(paint,'create',{patch:{width:2048,height:512,name:'横幅'}});
+ edit(paint,'addLayer',{layerId:'ink',kind:'pixel'});
+ edit(paint,'cropCanvas',{patch:{width:1024,height:512,left:128,top:0}});
+ const source=paint.imageDocuments.doc, layer=source.layers[0];
+ edit(paint,'linkedColorCopy',{newDocumentId:'proof',newLayerId:'proof-ink',patch:{colorSpace:'display-p3'}});
+ const proof=paint.imageDocuments.proof;
+ assert.deepEqual([proof.width,proof.height,proof.colorSpace],[1024,512,'display-p3']);
+ assert.deepEqual(proof.layers[0].embedded,{documentId:'doc',width:1024,height:512});
+ assert.deepEqual([proof.layers[0].x,proof.layers[0].y,proof.layers[0].scale],[.5,.5,.25]);
+ assert.equal(source.layers[0],layer);
+ assert.deepEqual(source.frame,[1152,1792,1024,512]);
+ assert.throws(()=>edit(paint,'remove'),/仍被内嵌实例引用/);
+ edit(paint,'remove',{documentId:'proof'});
+ edit(paint,'remove');
+ assert.deepEqual(paint.imageDocuments,{});
+});
+
 test('nested embedded edits invalidate a bound material and referenced sources survive removal attempts',()=>{
  const paint=defaults();
  edit(paint,'create',{patch:{width:512,height:128}});

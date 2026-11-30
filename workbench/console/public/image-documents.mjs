@@ -1,6 +1,6 @@
 import {imageColorSpaces} from './image-color-spaces.mjs';
 export {imageColorSpaces};
-import {documentFrame,editingSide,documentClip,validDimensions,validFrame,resizedDocument} from './image-document-size.mjs';
+import {documentClip,validDimensions,validFrame} from './image-document-size.mjs';
 import {checkImageStyles} from './image-text-style.mjs';
 import {validPenPath} from './image-pen-path.mjs';
 import {isBrushImage} from './paint-library.mjs';
@@ -9,14 +9,14 @@ import {paintChannels} from './paint-channels.mjs';
 import {maxUVFeather,imageSelectionFields as uvShapeFields,uvShapePayload,validSelectionOutline} from './uv-selection-region.mjs';
 import {checkImageAdjustment,imageBlendModes} from './image-adjustments.mjs';
 import {validImageShape} from './image-shapes.mjs';
-import {layerLockOwner,layerParent,layerTreeOrder} from './paint-layer-tree.mjs';
+import {layerLockOwner,layerParent} from './paint-layer-tree.mjs';
 import {arrangeImageLayer,duplicateImageLayer,groupImageLayers,imageGroupBlend,
   imageStackBase,planImageLayerInsertion,previewImageLayers,removeImageLayer,setImageLayerClipping,ungroupImageLayer,validateImageLayerTree} from './image-layer-tree.mjs';
 import {duplicateImageLayerBatch,imageLayerLimit,planImageLayerDelete,planImageLayerMove} from './image-layer-batch.mjs';
 import {isStrokeBlock,checkStrokeBlock} from './stroke-blocks.mjs';
 import {imageLayoutTargets} from './image-layout.mjs';
 import {identityImageSpace,imagePlacement,validImageWarp} from './image-warp.mjs';
-import {mapLayoutLayers,transformImageSpaceGeometry,planSmartMaterial} from './uv-selection-geometry.mjs';
+import {drawingDocumentLimit,editImageDocument,mapLayoutLayers,transformImageSpaceGeometry,planSmartMaterial} from './uv-selection-geometry.mjs';
 const record=o=>o&&typeof o==='object'&&!Array.isArray(o),id=s=>typeof s==='string'&&/^[\w-]{1,100}$/.test(s),unit=n=>Number.isFinite(n)&&n>=0&&n<=1;
 const exact=(o,keys)=>record(o)&&Object.keys(o).every(k=>keys.includes(k));
 const label=s=>typeof s==='string'&&!!s.trim()&&s.length<=100;
@@ -80,7 +80,7 @@ function checkGradient(gradient,checkStroke,mask=false){
     checkStroke({uv:true,rect:gradient.clip,...uvShapePayload(gradient),opacity:1,value:1},true,true);
 }
 export const imageLayerDefaults={visible:true,locked:false,opacity:1,blend:'normal',maskEnabled:false,maskBase:1};
-export const imageDocumentLimit=16;
+export const imageDocumentLimit=drawingDocumentLimit();
 export const hasImageLayerMask=layer=>!!layer&&(layer.maskEnabled||Array.isArray(layer.maskStrokes)||!!layer.maskGradient);
 export const imageClippingBase=imageStackBase;
 export {imageLayersBeforeAdjustment} from './image-layer-tree.mjs';
@@ -136,25 +136,22 @@ export function materialImageSources(documents,layers){
   return {...direct,...embeddedDependencies(documents,ids.flatMap(id=>direct[id].layers))};
 }
 
-function embedLayer(paint,doc,layer,newId){
-  const documents=paint.imageDocuments;
-  if(!id(newId)||Object.hasOwn(documents,newId))throw Error('内嵌源稿编号无效或重复');
-  if(Object.keys(documents).length>=imageDocumentLimit)throw Error('工程图像文档已满');
-  if(layer.kind==='adjustment')throw Error('请先将调整图层与受影响的图层编组');
-  const children=layer.kind==='group'?layerTreeOrder(doc.layers,layer.id):[];
-  if(children.some(child=>child.locked))throw Error('请先解锁组内图层');
+const documentFields=({name,width,height,colorSpace,frame})=>({name,width,height,colorSpace,frame});
+const documentNames=documents=>Object.entries(documents).map(([key,doc])=>[key,doc.name]);
+
+function embedLayer(paint,documents,doc,layer,o){
   const {parentId,clipped,blendIf,...root}=layer;
-  const frame=documentFrame(doc),[x,y,w,h]=frame;
-  const width=Math.max(1,Math.round(w)),height=Math.max(1,Math.round(h));
-  const source={name:(layer.name.slice(0,94)+' · 源稿'),width,height,frame:[...frame],colorSpace:doc.colorSpace,
-    layers:[{...root,visible:true,opacity:1,blend:layer.kind==='group'?imageGroupBlend:'normal'},...children]};
-  const scale=Math.max(width,height)/editingSide;
-  const instance={...imageLayerDefaults,id:layer.id,kind:'image',name:layer.name,visible:layer.visible,opacity:layer.opacity,
-    blend:layer.blend===imageGroupBlend?'normal':layer.blend,...(parentId?{parentId}:{}),...(clipped?{clipped}:{}),...(blendIf?{blendIf}:{}),
-    x:(x+w/2)/editingSide,y:(y+h/2)/editingSide,scale,stretch:[w/width,h/height],rotation:0,embedded:{documentId:newId,width,height}};
-  paint.imageDocuments={...documents,[newId]:source};
-  const members=new Set(children);
-  doc.layers=doc.layers.filter(item=>!members.has(item)).map(item=>item===layer?instance:item);
+  const {id,kind,name,visible,opacity,blend}=layer;
+  const {source,instance,members,rootPatch}=editImageDocument({
+    action:o.action,documentId:o.documentId,newDocumentId:o.newDocumentId,
+    document:documentFields(doc),documents:documentNames(documents),
+    layer:{id,kind,name,visible,opacity,blend,parentId,clipped,blendIf},
+    layers:doc.layers.map(({id,kind,parentId,locked})=>({id,kind,parentId,locked:!!locked}))
+  });
+  source.layers=[{...root,...rootPatch},...members.map(index=>doc.layers[index])];
+  paint.imageDocuments={...documents,[o.newDocumentId]:source};
+  const removed=new Set(members);
+  doc.layers=doc.layers.flatMap((item,index)=>item===layer?[instance]:removed.has(index)?[]:[item]);
 }
 export function validateImageDocuments(paint,{checkStroke,checkedUVTransform,validateText,unpackStrokeBlock,checkPending=true}){
   const documents=paint.imageDocuments??{};
@@ -303,13 +300,6 @@ export function validateImageDocuments(paint,{checkStroke,checkedUVTransform,val
     if(layer.kind!=='fill'||Object.values(layer.documentMaps).some(key=>!id(key)||!Object.hasOwn(documents,key)))throw Error('图像文档只能绑定到填充层的通道');
   }
 }
-function duplicateImageName(documents,source){
-  const names=new Set(Object.values(documents).map(doc=>doc.name));
-  const candidate=suffix=>source.slice(0,100-suffix.length).trimEnd()+suffix;
-  let number=1,name=candidate(' 副本');
-  while(names.has(name))name=candidate(' 副本 '+(++number));
-  return name;
-}
 function imageGroupName(layers){
   const names=new Set(layers.map(layer=>layer.name));
   let name=layerNames.group,count=1;
@@ -336,72 +326,51 @@ function clipNewPaint(doc,paint){
 export function imageDocumentOperation(paint,o,{requireUnlocked}){
   if(!exact(o,['op','action','documentId','newDocumentId','layerId','layerIds','copyIds','parentId','anchorId','placement','sourceLayerId','reveal','copy','clipped','patch','kind','target','stroke','transform','transforms','rect',...uvShapeFields,'index','channel','materialLayerId','newLayerId'])||!id(o.documentId))throw Error('图像文档命令无效');
   const documents=paint.imageDocuments??={},doc=Object.hasOwn(documents,o.documentId)?documents[o.documentId]:null;
-  if(o.action==='create'){
-    if(doc||!exact(o.patch??{},['name','colorSpace','width','height'])||!validDimensions(o.patch?.width??4096,o.patch?.height??4096))throw Error('图像文档已存在或参数无效');
-    paint.imageDocuments={...documents,[o.documentId]:{name:'未命名图像',width:4096,height:4096,colorSpace:'srgb',...o.patch,layers:[]}};return;
+  const {action,documentId,newDocumentId,newLayerId,patch}=o;
+  const request=()=>({action,documentId,patch,document:doc&&documentFields(doc)});
+  if(action==='create'){
+    const created=editImageDocument(request());
+    paint.imageDocuments={...documents,[documentId]:created};return;
   }
   if(!doc)throw Error('图像文档不存在');
-  if(['resizeCanvas','cropCanvas','resizeImage'].includes(o.action)){
-    const fields=o.action==='cropCanvas'?['left','top']:o.action==='resizeCanvas'?['anchor']:[];
-    if(!exact(o.patch,['width','height',...fields]))throw Error('图像尺寸参数无效');
-    Object.assign(doc,resizedDocument(doc,o.action,o.patch));return;
+  if(['resizeCanvas','cropCanvas','resizeImage','update'].includes(action)){
+    Object.assign(doc,editImageDocument(request()));return;
   }
-  if(o.action==='duplicate'||o.action==='linkedColorCopy'){
-    if(!id(o.newDocumentId)||Object.hasOwn(documents,o.newDocumentId))throw Error('图像副本编号无效');
-    if(Object.keys(documents).length>=imageDocumentLimit)throw Error('工程最多包含 16 个图像文档');
-    if(o.action==='linkedColorCopy'){
-      const target=o.patch?.colorSpace,space=imageColorSpaces.find(([value])=>value===target);
-      if(!exact(o.patch,['colorSpace'])||!space||target==='linear'||doc.colorSpace==='linear'||target===doc.colorSpace||!id(o.newLayerId))
-        throw Error('请选择与原稿不同的颜色空间');
-      const {width,height}=doc,copy={width,height,colorSpace:target};
-      const suffix=' · '+space[1],name=doc.name.slice(0,100-suffix.length).trimEnd()+suffix;
-      copy.name=Object.values(documents).some(other=>other.name===name)?duplicateImageName(documents,name):name;
-      const [x,y]=documentFrame(copy);
-      copy.layers=[{...imageLayerDefaults,id:o.newLayerId,name:doc.name,kind:'image',
-        x:(x+width/2)/editingSide,y:(y+height/2)/editingSide,scale:Math.max(width,height)/editingSide,
-        rotation:0,stretch:[1,1],embedded:{documentId:o.documentId,width,height}}];
-      paint.imageDocuments={...documents,[o.newDocumentId]:copy};
-      return;
-    }
-    paint.imageDocuments={...documents,[o.newDocumentId]:{...structuredClone(doc),name:duplicateImageName(documents,doc.name)}};
-    return;
+  if(action==='duplicate'||action==='linkedColorCopy'){
+    const edited=editImageDocument({...request(),newDocumentId,newLayerId,documents:documentNames(documents)});
+    const copy=action==='duplicate'?{...structuredClone(doc),...edited}:edited;
+    paint.imageDocuments={...documents,[newDocumentId]:copy};return;
   }
-  if(o.action==='update'){if(!exact(o.patch,['name','colorSpace']))throw Error('图像文档参数无效');Object.assign(doc,o.patch);return;}
-  if(o.action==='saveSelection'||o.action==='deleteSelection'){
-    const save=o.action==='saveSelection';
-    if(!exact(o,['op','action','documentId','patch'])||!exact(o.patch,save?['name','rect',...uvShapeFields,'outline']:['name'])||
-       !label(o.patch.name))throw Error('请输入选区名称');
-    const name=o.patch.name.trim();
-    const index=(doc.selections??[]).findIndex(selection=>selection.name===name);
-    if(save){
-      if(index!==-1)throw Error('已有同名选区，请使用其他名称');
-      (doc.selections??=[]).push({...structuredClone(o.patch),name});
-    }else{
-      if(index===-1)throw Error('选区不存在');
+  if(action==='saveSelection'||action==='deleteSelection'){
+    if(!exact(o,['op','action','documentId','patch']))throw Error('请输入选区名称');
+    // The outline and coverage payload stay in the document, outside the planner.
+    const {index,name}=editImageDocument({...request(),
+      patch:{name:patch?.name},patchKeys:record(patch)?Object.keys(patch):null,
+      savedKeys:(doc.selections??[]).map(selection=>selection.name)});
+    if(action==='saveSelection')(doc.selections??=[]).push({...structuredClone(patch),name});
+    else{
       doc.selections.splice(index,1);
       if(!doc.selections.length)delete doc.selections;
     }
     return;
   }
-  if(o.action==='savePath'||o.action==='deletePath'){
-    const save=o.action==='savePath';
-    if(!exact(o.patch,save?['id','name','geometry']:['id'])||!id(o.patch.id)||
-       save&&(!label(o.patch.name)||!validPenPath(o.patch.geometry)))throw Error('路径参数无效');
-    const index=(doc.paths??[]).findIndex(path=>path.id===o.patch.id);
-    if(save){
-      const value=structuredClone(o.patch);
-      if(index===-1)(doc.paths??=[]).push(value);
-      else doc.paths[index]=value;
+  if(action==='savePath'||action==='deletePath'){
+    const {index}=editImageDocument({...request(),
+      savedKeys:(doc.paths??[]).map(path=>path.id)});
+    if(action==='savePath'){
+      const paths=doc.paths??=[];
+      paths[index??paths.length]=structuredClone(patch);
     }else{
-      if(index===-1)throw Error('路径不存在');
       doc.paths.splice(index,1);
       if(!doc.paths.length)delete doc.paths;
     }
     return;
   }
-  if(o.action==='remove'){
-    if(Object.values(documents).some(d=>d.layers.some(l=>l.embedded?.documentId===o.documentId)))throw Error('源稿仍被内嵌实例引用');
-    if(materialLayers(paint).some(l=>Object.values(l.documentMaps??{}).includes(o.documentId)))throw Error('图像文档仍被材质引用，请先解除绑定');delete documents[o.documentId];return;
+  if(action==='remove'){
+    editImageDocument({...request(),
+      documentReferences:Object.values(documents).flatMap(doc=>embeddedIds(doc.layers)),
+      materialReferences:materialLayers(paint).flatMap(layer=>Object.values(layer.documentMaps??{}))});
+    delete documents[documentId];return;
   }
   if(o.action==='bind'){
     if(!paintChannels.includes(o.channel))throw Error('请选择材质通道');
@@ -481,7 +450,7 @@ export function imageDocumentOperation(paint,o,{requireUnlocked}){
   const owner=layerLockOwner(doc.layers,layer);
   if(owner&&!(owner===layer&&o.action==='updateLayer'&&Object.keys(o.patch??{}).every(k=>['locked','visible'].includes(k))))
     throw Object.assign(Error('图像图层或上级组已锁定'),{status:423});
-  if(o.action==='embedLayer'){embedLayer(paint,doc,layer,o.newDocumentId);return;}
+  if(o.action==='embedLayer'){embedLayer(paint,documents,doc,layer,o);return;}
   retainCoverage(layer,imageCoverageSources(o));
   if(o.action==='updateLayer'){
     if(!exact(o.patch,layerFields)||Object.hasOwn(o.patch,'clipped'))throw Error('图像图层参数无效');
