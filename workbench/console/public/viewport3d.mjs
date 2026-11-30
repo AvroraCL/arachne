@@ -4,13 +4,15 @@ import {createLiveView} from './paint-live-view.mjs';
 import {channelSpecs,activePaintChannels} from './paint-channels.mjs';
 import {renderChannel} from './paint-live-raster.mjs';
 import {applyModelState} from './paint-model-state.mjs';
+import {updateModelWorldBounds} from './model-edit-steps.mjs';
+import {fitModelBoundsGeometry} from './uv-selection-geometry.mjs';
 import {configureNavigation,attachOrbitInput,alignedCamera,projectionCamera,movedCamera} from './viewport-navigation.mjs';
 import {compositeSurfaceMark,sameSurfaceMarkPixels,inspectSourceChannel,applySourceFactors,scalarInspectionComponent,installScalarInspection,createUnlitMaterial,updateLivePaintTextures,fillLivePaintTextures} from './viewport-materials.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
 import {touchingPaintBounds,installPaintContactFilter} from './viewport-uv-contact.mjs';
 import {createViewportEnvironment} from './viewport-environment.mjs';
 import {sceneOptions} from './scene-options.mjs';
-import {depthRangeForBounds,packViewportPartBounds} from './viewport-depth.mjs';
+import {depthRangeForBounds} from './viewport-depth.mjs';
 import {createObjectOutline} from './viewport-selection.mjs';
 import {createAxisGizmo} from './viewport-gizmo.mjs';
 import {createViewportPathTracer} from './viewport-path-tracer.mjs';
@@ -30,7 +32,7 @@ export function createViewport({host,onStatus=()=>{},onMaterials=()=>{},onSelect
   let livePaint=null,paintFrame=null,axisMotion=null,liveUsageKey='';
   let inspectionMap=null,inspectionChannel='';
   let radius=1,center=new THREE.Vector3(),topUp=new THREE.Vector3(0,0,-1),frameCount=0;
- const modelBounds=new THREE.Box3(),partBounds=[],depthForward=new THREE.Vector3();
+ const modelBounds=new THREE.Box3(),depthForward=new THREE.Vector3();
  let depthParts=new Float64Array();
  let objectOutline=null,showOverlays=true,outlineCount=0,displayMode=null,xray=false;
  const solidMaterial=new THREE.MeshStandardMaterial({color:0x9a9a9a,roughness:.74});
@@ -207,25 +209,12 @@ export function createViewport({host,onStatus=()=>{},onMaterials=()=>{},onSelect
     ray.setFromCamera(pointer, camera);
     return ray.intersectObject(root, true).find(hit=>pickVisible(hit.object,root));
   }
-  function meshWorldBounds(object,box){
-    const owner='boundingBox' in object?object:object.geometry;
-    if(!owner.boundingBox)owner.computeBoundingBox();
-    return box.copy(owner.boundingBox).applyMatrix4(object.matrixWorld);
-  }
   function measureModelBounds(root){
     // Cache world-space boxes on load or geometry edits, not on camera motion.
     root.updateWorldMatrix(true,true);
-    modelBounds.makeEmpty();
-    let count=0;
-    root.traverse(object=>{
-      if(!object.isMesh)return;
-      const box=partBounds[count]??=new THREE.Box3();
-      if(meshWorldBounds(object,box).isEmpty())return;
-      modelBounds.union(box);
-      count++;
-    });
-    partBounds.length=count;
-    depthParts=packViewportPartBounds(partBounds,depthParts);
+    const meshes=[];
+    root.traverse(object=>{if(object.isMesh)meshes.push(object);});
+    depthParts=updateModelWorldBounds(meshes,modelBounds,depthParts);
   }
   function updateModelBounds() {
     if (!model) return;
@@ -302,7 +291,6 @@ export function createViewport({host,onStatus=()=>{},onMaterials=()=>{},onSelect
     markedMaps.clear();
     for (const image of textures) image.dispose();
     model = null;
-    partBounds.length=0;
     depthParts=new Float64Array();
     modelBounds.makeEmpty();
     materials.clear();materialUsers.clear();sourceChannels.clear();
@@ -571,28 +559,22 @@ export function createViewport({host,onStatus=()=>{},onMaterials=()=>{},onSelect
   }
   function fit(direction=new THREE.Vector3(1,.75,1),bounds=null,upVector=new THREE.Vector3(0,1,0)){
     if(!camera||!model)return;
-    const box=bounds||new THREE.Box3().setFromObject(previewModel||model);
-    if(box.isEmpty())return;
+    const box=bounds||new THREE.Box3();
+    if(!bounds){
+      const root=previewModel||model,parts=[];
+      root.updateWorldMatrix(true,true);
+      root.traverse(object=>{if(object.geometry)parts.push(object);});
+      updateModelWorldBounds(parts,box);
+    }
+    const cameraFrame=fitModelBoundsGeometry(box,direction,upVector,host.clientWidth,host.clientHeight,camera.fov||38);
+    if(!cameraFrame)return;
     axisMotion=null;
     camera.up.copy(upVector);
-    direction.normalize();
-    const aspect=Math.max(.01,host.clientWidth/Math.max(host.clientHeight,1));
-    const tangent=Math.tan(THREE.MathUtils.degToRad((camera.fov||38)/2));
-    const right=new THREE.Vector3().crossVectors(camera.up,direction).normalize();
-    const up=new THREE.Vector3().crossVectors(direction,right).normalize();
-    const corner=new THREE.Vector3(),margin=1.12;
-    box.getCenter(center);
+    center.fromArray(cameraFrame);
     host.dataset.frameMode=bounds?'selection':'all';
-    let distance=0,half=0;
-    for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z]){
-      corner.set(x,y,z).sub(center);
-      const extent=Math.max(Math.abs(corner.dot(right))/aspect,Math.abs(corner.dot(up)))*margin;
-      distance=Math.max(distance,corner.dot(direction)+extent/tangent);
-      half=Math.max(half,extent);
-    }
-    camera.position.copy(center).addScaledVector(direction,Math.max(distance,.001));
+    camera.position.fromArray(cameraFrame,3);
     camera.zoom=1;
-    camera.userData.half=Math.max(half,.001);
+    camera.userData.half=cameraFrame[6];
     bindControls();
     // Picking may follow the focus command before the next render updates the camera.
     camera.updateMatrixWorld();
@@ -602,15 +584,16 @@ export function createViewport({host,onStatus=()=>{},onMaterials=()=>{},onSelect
   function frameAll(){if(camera&&model)fit(camera.position.clone().sub(controls.target),null,camera.up.clone());}
   function focusSelected(){
     if(!model||!selected)return frameAll();
-    const bounds=new THREE.Box3(),part=new THREE.Box3();
+    const bounds=new THREE.Box3(),meshes=[];
     model.updateWorldMatrix(true,true);
     model.traverseVisible(object=>{
       if(!object.isMesh||!pickVisible(object,model))return;
       if(pickedObject?.id!=null&&modelingOwner(object)?.userData.modelingObject!==pickedObject.id)return;
       const materials=Array.isArray(object.material)?object.material:[object.material];
       if(materials.some(material=>(material.userData.sourceMaterial||material.name)===selected))
-        bounds.union(meshWorldBounds(object,part));
+        meshes.push(object);
     });
+    updateModelWorldBounds(meshes,bounds);
     if(bounds.isEmpty())return frameAll();
     fit(camera.position.clone().sub(controls.target),bounds,camera.up.clone());
   }

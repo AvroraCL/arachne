@@ -216,7 +216,7 @@ pub(super) fn project_columns([x, y, z]: Point, matrix: &Matrix) -> Point {
     ]
 }
 
-fn normalize(vector: Point) -> Point {
+pub(super) fn normalize(vector: Point) -> Point {
     let length = dot(vector, vector).sqrt();
     vector.map(|v| v * if length == 0.0 { 1.0 } else { 1.0 / length })
 }

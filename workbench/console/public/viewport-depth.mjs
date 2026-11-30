@@ -1,8 +1,7 @@
 import {modelDepthGeometry} from './uv-selection-geometry.mjs';
 
-export function packViewportPartBounds(parts,previous){
-  const length=parts.length*6;
-  const bounds=previous?.length===length?previous:new Float64Array(length);
+function packViewportPartBounds(parts){
+  const bounds=new Float64Array(parts.length*6);
   let index=0;
   for(const {min,max} of parts){
     bounds[index++]=min.x;bounds[index++]=min.y;bounds[index++]=min.z;

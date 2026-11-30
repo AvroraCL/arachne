@@ -1,6 +1,6 @@
-import {BufferAttribute,Matrix4} from 'three';
+import {Box3,BufferAttribute,Matrix4,Sphere} from 'three';
 import {transformViewportVertices} from './image-move-kernel.mjs';
-import {calculateModelNormals,localModelMatrixGeometry} from './uv-selection-geometry.mjs';
+import {calculateModelGeometry,localModelMatrixGeometry,modelWorldBoundsGeometry} from './uv-selection-geometry.mjs';
 
 const normalWidths=new Map([
   [Float32Array,0],[Float64Array,64],[Int8Array,-8],[Int16Array,-16],[Int32Array,-32],
@@ -11,22 +11,50 @@ export function editedLocalMatrix(inverse,delta,world){
   return new Matrix4().fromArray(localModelMatrixGeometry(inverse.elements,delta.elements,world.elements));
 }
 
-export function updateModelVertexNormals(geometry){
+export function rebuildModelGeometry(geometry,{normals=false,bounds=true,sphere=bounds}={}){
   const position=geometry.attributes.position;
-  if(!position)return;
   const previous=geometry.attributes.normal;
-  const width=previous?normalWidths.get(previous.array?.constructor):0;
-  if(width===undefined||previous?.isFloat16BufferAttribute||previous&&previous.count!==position.count){
-    geometry.computeVertexNormals();
-    return;
+  const bits=previous?normalWidths.get(previous.array?.constructor):0;
+  const morphs=geometry.morphAttributes.position??[];
+  const readable=position&&!position.isGLBufferAttribute;
+  const normal=normals&&bits!==undefined&&!previous?.isFloat16BufferAttribute&&(!previous||previous.count===position?.count)
+    ?{bits,normalized:Boolean(previous?.normalized)}:null;
+  const localBounds=bounds&&Boolean(readable)&&morphs.every(attribute=>!attribute.isGLBufferAttribute);
+  const result=readable?calculateModelGeometry(position,geometry.index,localBounds?morphs:[],
+    {relative:geometry.morphTargetsRelative,bounds:localBounds,sphere,normal}):{};
+  if(result.bounds){
+    const values=result.bounds,box=geometry.boundingBox??=new Box3();
+    box.min.fromArray(values);box.max.fromArray(values,3);
+    if(sphere){
+      const boundSphere=geometry.boundingSphere??=new Sphere();
+      boundSphere.center.fromArray(values,6);boundSphere.radius=values[9];
+    }
+  }else if(bounds){
+    geometry.computeBoundingBox();
+    if(sphere)geometry.computeBoundingSphere();
   }
-  const values=calculateModelNormals(position,geometry.index,width,Boolean(previous?.normalized));
+  if(!normals)return;
+  const values=result.normals;
   if(!values){geometry.computeVertexNormals();return;}
-  const normal=previous??new BufferAttribute(new Float32Array(values.length),3);
-  if(!normal.isInterleavedBufferAttribute&&!normal.normalized&&normal.itemSize===3&&width===0)normal.array.set(values);
-  else for(let i=0;i<normal.count;i++)normal.setXYZ(i,values[i*3],values[i*3+1],values[i*3+2]);
-  if(!previous)geometry.setAttribute('normal',normal);
-  normal.needsUpdate=true;
+  const output=previous??new BufferAttribute(new Float32Array(values.length),3);
+  if(!output.isInterleavedBufferAttribute&&!output.normalized&&output.itemSize===3&&bits===0)output.array.set(values);
+  else for(let i=0;i<output.count;i++)output.setXYZ(i,values[i*3],values[i*3+1],values[i*3+2]);
+  if(!previous)geometry.setAttribute('normal',output);
+  output.needsUpdate=true;
+}
+
+export function updateModelWorldBounds(objects,bounds,previousParts){
+  const parts=[];
+  for(const object of objects){
+    if(!object.geometry)continue;
+    const owner='boundingBox' in object?object:object.geometry;
+    if(!owner.boundingBox){
+      if(owner===object)owner.computeBoundingBox();
+      else rebuildModelGeometry(owner,{sphere:false});
+    }
+    parts.push({local:owner.boundingBox,matrix:object.matrixWorld});
+  }
+  return modelWorldBoundsGeometry(parts,bounds,previousParts);
 }
 
 export function writeVertexPositions(attribute, {vertices, positions}) {

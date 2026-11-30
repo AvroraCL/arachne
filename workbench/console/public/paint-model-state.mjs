@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {captureVertexPositions,editedLocalMatrix,transformVertexPositions,updateModelVertexNormals,writeVertexPositions} from './model-edit-steps.mjs';
+import {captureVertexPositions,editedLocalMatrix,rebuildModelGeometry,transformVertexPositions,writeVertexPositions} from './model-edit-steps.mjs';
 
 // Keep an immutable browser baseline: modeling and material preview replay the
 // same world-space commands, including vertices split at UV/material seams.
@@ -63,8 +63,7 @@ export function applyModelState(root,state){
   }
   for(const mesh of baseline.meshes){
     mesh.geometry.attributes.position.needsUpdate=true;
-    if(edited.has(mesh))updateModelVertexNormals(mesh.geometry);
+    rebuildModelGeometry(mesh.geometry,{normals:edited.has(mesh)});
     if(mesh.geometry.attributes.normal)mesh.geometry.attributes.normal.needsUpdate=true;
-    mesh.geometry.computeBoundingBox();mesh.geometry.computeBoundingSphere();
   }
 }

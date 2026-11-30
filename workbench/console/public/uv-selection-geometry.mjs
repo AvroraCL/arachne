@@ -129,23 +129,60 @@ export function localModelMatrixGeometry(inverse,delta,world){
   return data.subarray(0,16);
 }
 
-export function calculateModelNormals(position,index,bits,normalized){
-  const size=position.count*3,indexCount=index?.count??0;
-  if(!size)return new Float64Array();
-  const data=coordinates(size*2+Math.ceil(indexCount/2)),pointer=coordinatePointer;
-  if(!position.isInterleavedBufferAttribute&&!position.normalized&&!position.isFloat16BufferAttribute&&position.itemSize===3)
-    data.set(position.array);
-  else for(let i=0;i<position.count;i++){
-    data[3*i]=position.getX(i);data[3*i+1]=position.getY(i);data[3*i+2]=position.getZ(i);
+function writeModelPositions(data,offset,attribute,start=0,end=attribute.count){
+  if(!attribute.isInterleavedBufferAttribute&&!attribute.normalized&&!attribute.isFloat16BufferAttribute&&attribute.itemSize===3){
+    data.set(start===0&&end===attribute.count?attribute.array:attribute.array.subarray(start*3,end*3),offset);
+    return;
   }
-  const indexAt=pointer+size*16;
-  if(index){
-    const indices=new Uint32Array(data.buffer,indexAt,indexCount);
-    if(!index.normalized&&!index.isInterleavedBufferAttribute&&index.itemSize===1)indices.set(index.array);
-    else for(let i=0;i<indexCount;i++)indices[i]=index.getX(i);
+  for(let i=start;i<end;i++){
+    data[offset++]=attribute.getX(i);data[offset++]=attribute.getY(i);data[offset++]=attribute.getZ(i);
   }
-  if(kernel.calculate_model_normals(pointer,pointer+size*8,position.count,indexAt,indexCount,Boolean(index),bits,normalized))
-    return data.subarray(size,2*size);
+}
+
+function boundedModelExtents(position,sphere,batch){
+  const first=10,data=coordinates(first+batch*3),pointer=coordinatePointer;
+  data.fill(Infinity,0,3);data.fill(-Infinity,3,6);
+  for(const radius of sphere?[false,true]:[false]){
+    for(let start=0;start<position.count;start+=batch){
+      const end=Math.min(start+batch,position.count);
+      writeModelPositions(data,first,position,start,end);
+      kernel.accumulate_model_bounds(pointer,pointer+first*8,end-start,radius,end===position.count);
+    }
+  }
+  return data.subarray(0,10);
+}
+
+export function calculateModelGeometry(position,index,morphs,{relative,bounds,sphere,normal}){
+  if(!bounds&&!normal)return {};
+  // Read back large unedited meshes without growing the shared WASM arena to
+  // the size of the full position buffer.
+  if(!normal&&!morphs.length&&position.count>4096)return {bounds:boundedModelExtents(position,sphere,4096)};
+  const first=10,size=position.count*3,indexCount=normal?(index?.count??0):0;
+  const normalAt=first+size,morphAt=normalAt+(normal?size:0);
+  const countsAt=morphAt+morphs.reduce((size,attribute)=>size+attribute.count*3,0);
+  const data=coordinates(countsAt+Math.ceil((morphs.length+indexCount)/2)),pointer=coordinatePointer;
+  writeModelPositions(data,first,position);
+  const counts=new Uint32Array(data.buffer,pointer+countsAt*8,morphs.length);
+  let offset=morphAt;
+  for(const [i,attribute] of morphs.entries()){
+    counts[i]=attribute.count;
+    writeModelPositions(data,offset,attribute);
+    offset+=attribute.count*3;
+  }
+  if(bounds)kernel.calculate_model_bounds(pointer,pointer+first*8,position.count,pointer+morphAt*8,
+    counts.byteOffset,counts.length,relative,sphere);
+  let normals;
+  if(normal){
+    const indexAt=counts.byteOffset+counts.byteLength;
+    if(index){
+      const indices=new Uint32Array(data.buffer,indexAt,indexCount);
+      if(!index.normalized&&!index.isInterleavedBufferAttribute&&index.itemSize===1)indices.set(index.array);
+      else for(let i=0;i<indexCount;i++)indices[i]=index.getX(i);
+    }
+    if(kernel.calculate_model_normals(pointer+first*8,pointer+normalAt*8,position.count,indexAt,indexCount,
+      Boolean(index),normal.bits,normal.normalized))normals=data.subarray(normalAt,normalAt+size);
+  }
+  return {bounds:bounds?data.subarray(0,10):null,normals};
 }
 
 export function modelDepthGeometry({min,max},eye,forward,orthographic,parts,cornerCosine){
@@ -154,6 +191,49 @@ export function modelDepthGeometry({min,max},eye,forward,orthographic,parts,corn
   data.set(parts,first);
   if(!kernel.model_depth_range(pointer+16,pointer,pointer+first*8,parts.length/6,orthographic,cornerCosine))return null;
   return {near:data[0],far:data[1]};
+}
+
+export function modelWorldBoundsGeometry(parts,bounds,previousParts){
+  const first=6,partSize=22,worldAt=first+partSize*parts.length;
+  const data=coordinates(worldAt+(previousParts?6*parts.length:0)),pointer=coordinatePointer;
+  let offset=first;
+  for(const {local,matrix} of parts){
+    local.min.toArray(data,offset);local.max.toArray(data,offset+3);
+    data.set(matrix.elements,offset+6);
+    offset+=partSize;
+  }
+  const count=kernel.world_model_bounds(pointer,pointer+first*8,parts.length,previousParts?pointer+worldAt*8:0);
+  bounds.min.fromArray(data);bounds.max.fromArray(data,3);
+  if(!previousParts)return;
+  const values=data.subarray(worldAt,worldAt+count*6);
+  const result=previousParts.length===values.length?previousParts:new Float64Array(values.length);
+  result.set(values);
+  return result;
+}
+
+export function fitModelBoundsGeometry(bounds,direction,up,width,height,fov){
+  const data=coordinates(19),pointer=coordinatePointer;
+  bounds.min.toArray(data,7);bounds.max.toArray(data,10);
+  direction.toArray(data,13);up.toArray(data,16);
+  if(!kernel.fit_model_bounds(pointer,pointer+56,pointer+104,pointer+128,width,height,fov))return null;
+  return data.subarray(0,7);
+}
+
+export function extendModelVertexBounds(bounds,position,indices,world){
+  if(!indices.length)return;
+  const first=22,batch=Math.min(4096,indices.length),data=coordinates(first+batch*3),pointer=coordinatePointer;
+  bounds.min.toArray(data);bounds.max.toArray(data,3);
+  data.set(world.elements,6);
+  for(let start=0;start<indices.length;start+=batch){
+    const end=Math.min(start+batch,indices.length);
+    let offset=first;
+    for(let i=start;i<end;i++){
+      const vertex=indices[i];
+      data[offset++]=position.getX(vertex);data[offset++]=position.getY(vertex);data[offset++]=position.getZ(vertex);
+    }
+    kernel.grow_model_focus_bounds(pointer,pointer+48,pointer+first*8,end-start);
+  }
+  bounds.min.fromArray(data);bounds.max.fromArray(data,3);
 }
 
 export function queryNearestModelElement(position,indices,edge,world,camera,{x,y},width,height){

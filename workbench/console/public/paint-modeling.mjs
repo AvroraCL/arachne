@@ -7,10 +7,10 @@ import {axisColors} from './viewport-colors.mjs';
 import {createObjectOrigins,objectOriginCenter} from './viewport-origins.mjs';
 import {loadModelTopology,primitiveTopology,mergePrimitiveAliases,linkedVertexGroups} from './paint-model-topology.mjs';
 import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-kernel.mjs';
-import {captureVertexPositions,editedLocalMatrix,transformVertexPositions,updateModelVertexNormals,writeVertexPositions} from './model-edit-steps.mjs';
+import {captureVertexPositions,editedLocalMatrix,rebuildModelGeometry,transformVertexPositions,updateModelWorldBounds,writeVertexPositions} from './model-edit-steps.mjs';
 import {smoothSelectedVertices} from './mesh-smoothing.mjs';
 import {visitTriangles} from './paint-model-marquee.mjs';
-import {queryNearestModelElement,recoverModelStepsGeometry} from './uv-selection-geometry.mjs';
+import {extendModelVertexBounds,queryNearestModelElement,recoverModelStepsGeometry} from './uv-selection-geometry.mjs';
 
 const elementNames = {vertex:'点',edge:'边',face:'面'};
 const identity = new THREE.Matrix4();
@@ -611,9 +611,15 @@ export function createPaintModeling(report, project = {}) {
   function frameObjects(ids){
     if(!active||gesture||saving||pendingOperation)return false;
     root.updateMatrixWorld(true);const bounds=new THREE.Box3();
-    for(const id of ids){const node=objects.get(id);if(node)bounds.expandByObject(node);}
+    boundSelectedObjects(ids.map(id=>objects.get(id)),bounds);
     if(bounds.isEmpty())return false;if(bounds.getSize(point).lengthSq()<.0001)bounds.expandByScalar(.05);
     context.frameBounds(bounds);return true;
+  }
+
+  function boundSelectedObjects(nodes,bounds){
+    const parts=new Set();
+    for(const node of nodes)node?.traverse(part=>{if(part.geometry)parts.add(part);});
+    updateModelWorldBounds(parts,bounds);
   }
 
   function frameSelection(id) {
@@ -622,12 +628,11 @@ export function createPaintModeling(report, project = {}) {
     const bounds = new THREE.Box3();
     if (mode === 'edit' && selected.size) {
       for (const {mesh,indices} of selected.values()) {
-        for (const index of indices) {
-          bounds.expandByPoint(point.fromBufferAttribute(mesh.geometry.attributes.position,index).applyMatrix4(mesh.matrixWorld));
-        }
+        extendModelVertexBounds(bounds,mesh.geometry.attributes.position,indices,mesh.matrixWorld);
       }
     } else {
-      for (const node of selectedObjects) bounds.expandByObject(node);
+      root.updateMatrixWorld(true);
+      boundSelectedObjects(selectedObjects,bounds);
     }
     if (bounds.isEmpty()) return false;
     if (bounds.getSize(point).lengthSq()<.0001) bounds.expandByScalar(.05);
@@ -643,7 +648,7 @@ export function createPaintModeling(report, project = {}) {
         return {node,world:node.matrixWorld.clone(),inverse:node.parent.matrixWorld.clone().invert()};
       }
       const mesh = meshes[target.mesh], geometry = mesh.geometry, position = geometry.attributes.position;
-      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      if (!geometry.boundingBox) rebuildModelGeometry(geometry,{sphere:false});
       return {mesh,position,bounds:geometry.boundingBox.clone(),world:mesh.matrixWorld.clone(),inverse:mesh.matrixWorld.clone().invert(),
         vertices:target.vertices,start:captureVertexPositions(position,target.vertices)};
     });
@@ -662,11 +667,8 @@ export function createPaintModeling(report, project = {}) {
         // frame so reversing a gesture does not retain its previous extent.
         if (!finish) geometry.boundingBox.copy(entry.bounds);
         transformVertexPositions(entry.position,entry.vertices,entry.start,local,finish?null:geometry.boundingBox);
-        if (finish) {
-          if (normals) updateModelVertexNormals(geometry);
-          geometry.computeBoundingBox();
-          geometry.computeBoundingSphere();
-        } else geometry.boundingBox.getBoundingSphere(geometry.boundingSphere ||= new THREE.Sphere());
+        if (finish) rebuildModelGeometry(geometry,{normals});
+        else geometry.boundingBox.getBoundingSphere(geometry.boundingSphere ||= new THREE.Sphere());
       }
     }
     root.updateMatrixWorld(true);
@@ -685,8 +687,7 @@ export function createPaintModeling(report, project = {}) {
         attribute.copy(original.geometry.attributes[name]);
         attribute.needsUpdate = true;
       }
-      geometry.computeBoundingBox();
-      geometry.computeBoundingSphere();
+      rebuildModelGeometry(geometry);
     });
     for (const step of undo) {
       if(step.type==='vertexPositions')applyVertexPositions(step.targets);
@@ -784,9 +785,7 @@ export function createPaintModeling(report, project = {}) {
     for (const target of targets) {
       const {geometry}=meshes[target.mesh];
       writeVertexPositions(geometry.attributes.position,target);
-      updateModelVertexNormals(geometry);
-      geometry.computeBoundingBox();
-      geometry.computeBoundingSphere();
+      rebuildModelGeometry(geometry,{normals:true});
     }
   }
 

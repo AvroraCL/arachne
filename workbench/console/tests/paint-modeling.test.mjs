@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {BufferAttribute,BufferGeometry,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Vector3,Quaternion,Euler,Object3D} from 'three';
+import {Box3,BufferAttribute,BufferGeometry,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Mesh,PerspectiveCamera,Vector3,Quaternion,Euler,Object3D} from 'three';
 import {numericModelDelta,modelOrientation} from '../public/paint-modeling.mjs';
 import {primitiveTopology,mergePrimitiveAliases} from '../public/paint-model-topology.mjs';
 import {bindMoveKernel,prepareMoveKernel} from '../public/image-move-kernel.mjs';
-import {queryNearestModelElement} from '../public/uv-selection-geometry.mjs';
-import {updateModelVertexNormals} from '../public/model-edit-steps.mjs';
+import {extendModelVertexBounds,fitModelBoundsGeometry,queryNearestModelElement} from '../public/uv-selection-geometry.mjs';
+import {rebuildModelGeometry,updateModelWorldBounds} from '../public/model-edit-steps.mjs';
 
 test.before(async()=>{
   const originalFetch=globalThis.fetch;
@@ -187,11 +187,80 @@ test('Rust edited normals preserve indexed weighting, flat triangles and quantiz
   const compare=actual=>{
     const reference=actual.clone();
     reference.computeVertexNormals();
-    updateModelVertexNormals(actual);
+    rebuildModelGeometry(actual,{bounds:false,normals:true});
     assert.deepEqual(actual.attributes.normal.array,reference.attributes.normal.array);
   };
   compare(geometry);
   compare(geometry.toNonIndexed());
   geometry.setAttribute('normal',new BufferAttribute(new Int16Array(12),3,true));
   compare(geometry);
+});
+
+test('Rust mesh bounds agree with Three.js for absolute and relative morphs',()=>{
+  const geometry=new BufferGeometry();
+  const positions=new InterleavedBuffer(new Int16Array([9,-32768,0,0,9,0,32767,0,9,0,0,16384]),4);
+  geometry.setAttribute('position',new InterleavedBufferAttribute(positions,3,1,true));
+  geometry.morphAttributes.position=[
+    new Float32BufferAttribute([.125,-.25,.125,.25,0,0,0,0,.375],3),
+    new Float32BufferAttribute([-.25,0,0,0,.5,0,0,0,-.125],3)
+  ];
+  for(const relative of [false,true]){
+    geometry.morphTargetsRelative=relative;
+    const reference=geometry.clone();
+    reference.computeBoundingBox();reference.computeBoundingSphere();
+    rebuildModelGeometry(geometry);
+    assert.deepEqual(geometry.boundingBox,reference.boundingBox);
+    assert.deepEqual(geometry.boundingSphere,reference.boundingSphere);
+  }
+  const empty=new BufferGeometry();
+  empty.setAttribute('position',new Float32BufferAttribute([],3));
+  rebuildModelGeometry(empty);
+  assert.equal(empty.boundingBox.isEmpty(),true);
+  assert.equal(empty.boundingSphere.radius,0);
+  const large=new BufferGeometry(),points=new Float32Array(4097*3);
+  points.set([-.5,4,3]);points.set([1,-3,.25],4096*3);
+  large.setAttribute('position',new Float32BufferAttribute(points,3));
+  const largeReference=large.clone();
+  largeReference.computeBoundingBox();largeReference.computeBoundingSphere();
+  rebuildModelGeometry(large);
+  assert.deepEqual(large.boundingBox,largeReference.boundingBox);
+  assert.deepEqual(large.boundingSphere,largeReference.boundingSphere);
+});
+
+test('world mesh bounds batch preserves part order, mirrored transforms and selected vertex focus',()=>{
+  const scene=new Object3D(),part=new Mesh(new BufferGeometry()),remote=new Mesh(new BufferGeometry());
+  part.geometry.setAttribute('position',new Float32BufferAttribute([-1,.5,2,3,-2,1,1,4,-3],3));
+  remote.geometry.setAttribute('position',new Float32BufferAttribute([1,1,1,2,2,2,3,1,2],3));
+  part.scale.set(-3,2,.5);part.position.set(2,5,-2);part.rotation.set(.4,-.7,.2);
+  remote.position.set(15,-2,4);
+  scene.add(part,new Mesh(new BufferGeometry()),remote);scene.updateMatrixWorld(true);
+  const expected=scene.children.filter(mesh=>mesh.geometry.attributes.position).map(mesh=>{
+    mesh.geometry.computeBoundingBox();
+    return mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld);
+  });
+  const total=new Box3(),parts=updateModelWorldBounds(scene.children,total,new Float64Array());
+  assert.deepEqual(total,expected[0].clone().union(expected[1]));
+  assert.deepEqual(Array.from(parts),expected.flatMap(box=>[...box.min.toArray(),...box.max.toArray()]));
+  assert.equal(updateModelWorldBounds(scene.children,total,parts),parts);
+
+  const selected=new Box3(),attribute=part.geometry.attributes.position;
+  const expectedVertices=[0,2].map(i=>new Vector3().fromBufferAttribute(attribute,i).applyMatrix4(part.matrixWorld));
+  extendModelVertexBounds(selected,attribute,[0,2],part.matrixWorld);
+  assert.deepEqual(selected,new Box3().setFromPoints(expectedVertices));
+});
+
+test('Rust camera fitting keeps every world box corner inside wide and narrow viewports',()=>{
+  const box=new Box3(new Vector3(-5,2,-1),new Vector3(7,5,3));
+  const up=new Vector3(0,1,0),direction=new Vector3(.9,.65,1);
+  for(const width of [1200,360]){
+    const height=640,fov=38,camera=new PerspectiveCamera(fov,width/height,.001,1000);
+    const frame=fitModelBoundsGeometry(box,direction,up,width,height,fov);
+    assert.deepEqual(Array.from(frame.subarray(0,3)),[1,3.5,1]);
+    camera.position.fromArray(frame,3);camera.lookAt(new Vector3().fromArray(frame));camera.updateMatrixWorld(true);
+    for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z]){
+      const corner=new Vector3(x,y,z).project(camera);
+      assert.ok(Math.abs(corner.x)<1&&Math.abs(corner.y)<1&&Math.abs(corner.z)<1);
+    }
+  }
+  assert.equal(fitModelBoundsGeometry(new Box3(),direction,up,1200,640,38),null);
 });

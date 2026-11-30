@@ -32,6 +32,7 @@ mod live_patch;
 mod live_windows;
 mod material_graph;
 mod model_binding;
+mod model_bounds;
 mod model_state;
 #[path = "../../mesh_vectors.rs"]
 #[allow(dead_code)]
