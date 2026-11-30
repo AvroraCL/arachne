@@ -614,6 +614,14 @@ export function transformImageSpaceGeometry(space,{pivot,offset,scale,angle}){
   return Array.from(data);
 }
 
+export function linkedMaskTransformGeometry(space,previous,current){
+  const data=coordinates(18);
+  data.set(space);
+  data.set([previous.x,previous.y,previous.scale,...previous.stretch,previous.rotation],6);
+  data.set([current.x,current.y,current.scale,...current.stretch,current.rotation],12);
+  return kernel.retain_linked_mask_transform(coordinatePointer)?Array.from(data.subarray(0,6)):null;
+}
+
 export function mapImageSpaceGeometry(points,from,to){
   const data=coordinates(12+2*points.length);
   data.set(from);data.set(to,6);
@@ -1119,6 +1127,8 @@ const editSelection=request=>projectJSON('edit_selection',request);
 export const planLayerStack=request=>projectJSON('plan_layer_stack',request);
 export const planSmartMaterial=request=>projectJSON('plan_smart_material',request);
 export const editImageDocument=request=>projectJSON('edit_image_document',request);
+export const editDrawingMask=request=>projectJSON('edit_drawing_mask',request);
+export const editDrawingStroke=request=>projectJSON('edit_drawing_stroke',request);
 export function drawingDocumentLimit(){
   requireKernel();
   return kernel.image_document_limit();

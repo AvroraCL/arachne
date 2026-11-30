@@ -22,6 +22,8 @@ mod pen_path;
 #[path = "../../document_dimensions.rs"]
 mod document_dimensions;
 mod draft;
+mod drawing_mask;
+mod drawing_stroke;
 #[path = "../../file_hash.rs"]
 #[allow(dead_code)]
 mod file_hash;
@@ -335,6 +337,18 @@ mod wasm {
     #[no_mangle]
     pub extern "C" fn image_document_limit() -> usize {
         super::document_command::LIMIT
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn edit_drawing_mask(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::drawing_mask::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn edit_drawing_stroke(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::drawing_stroke::process(bytes))
     }
 
     #[no_mangle]

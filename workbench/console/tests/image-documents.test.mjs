@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
 import {paintToolsPath} from '../paint-tools.mjs';
+import {encodeStrokeBlock,unpackStrokeBlock} from '../stroke-compaction.mjs';
 import {livePaint,stopLivePaint} from '../paint-live.mjs';
 import {imageDocumentOperation,validateImageDocuments,surfaceToImageCommand,hasImageLayerMask,imageDocumentLimit,imageClippingBase,materialImageSources} from '../public/image-documents.mjs';
 import {imageDocumentInput,imageExportInput,imageMoveTilesInput,livePaintInput,materialFingerprint,paintInput} from '../paint.mjs';
@@ -154,6 +155,38 @@ test('alpha locking is recorded per pixel stroke without restricting independent
  assert.equal(layer.maskStrokes[0].preserveAlpha,undefined);
  validateImageDocuments(paint,checks);
 });
+test('cropped drawing clips brush and fill commands while recording linked mask placement',()=>{
+ const paint=defaults(),layerId='pixels',tipAsset='a'.repeat(64),sample='b'.repeat(64);
+ paint.assets[tipAsset]={file:'tip.png',width:64,height:64};
+ paint.assets[sample]={file:'sample.png',width:4096,height:4096};
+ edit(paint,'create',{patch:{width:2048,height:1024}});
+ edit(paint,'addLayer',{layerId,kind:'pixel'});
+ edit(paint,'createMask',{layerId,reveal:true});
+ const transform={rect:[0,0,1,1],offset:[.125,0],scale:[1,1],angle:0};
+ edit(paint,'transform',{layerId,transform:{...transform,copy:true}});
+ const layer=paint.imageDocuments.doc.layers[0];
+ assert.equal(layer.maskTransform,undefined);
+ edit(paint,'transform',{layerId,transform});
+ assert.deepEqual(layer.maskTransform,[1,0,0,1,.125,0]);
+ edit(paint,'stroke',{layerId,target:'mask',stroke:{uv:true,rect:[.1,.45,.5,.8],opacity:1,value:0}});
+ assert.deepEqual(layer.maskStrokes[0],{
+   uv:true,rect:[.25,.45,.5,.625],opacity:1,value:0,maskSpace:[1,0,0,1,.125,0]
+ });
+ const brush={uv:true,stamps:[[.4,.5,.5]],radius:.02,hardness:.5,opacity:.8,flow:.2,spacing:.18,
+   color:'#227799',erase:false,clone:{asset:sample,offset:[.1,0]},
+   tip:{tipAsset,textureAsset:tipAsset,angle:0,roundness:1,scatter:0,grain:0,seed:5}};
+ edit(paint,'stroke',{layerId,target:'pixels',stroke:brush});
+ assert.deepEqual(layer.strokes.at(-1),{...brush,clip:[.25,.375,.75,.625]});
+ assert.deepEqual(layer.cloneSources,[sample]);
+ assert.deepEqual(layer.brushSources,[tipAsset]);
+ assert.throws(()=>edit(paint,'stroke',{layerId,target:'pixels',stroke:{...brush,maskWarpIndex:0}}),/笔触参数/);
+ assert.throws(()=>edit(paint,'stroke',{layerId,target:'pixels',stroke:{...brush,tip:{...brush.tip,tipAsset:sample}}}),/笔刷图片/);
+ const rect=[.4,.4,.5,.5];
+ edit(paint,'cutPixels',{layerId,rect});
+ assert.deepEqual(layer.strokes.at(-1),{clearUV:rect,cut:true});
+ validateImageDocuments(paint,checks);
+});
+
 test('clipping groups follow adjacent layers and hidden bases cannot clip against another visible layer',()=>{
  const paint=defaults();
  edit(paint,'create');
@@ -284,6 +317,40 @@ test('masks can be created from a selection and transferred without aliasing the
  assert.equal(second.maskStrokes[0].value,1);
  validateImageDocuments(paint,checks);
 });
+test('independent mask transforms and inversion retain compacted stroke bytes',async t=>{
+ const paint=defaults(),layerId='pixel';
+ edit(paint,'create');edit(paint,'addLayer',{layerId,kind:'pixel'});
+ const layer=paint.imageDocuments.doc.layers[0];
+ const stroke={uv:true,rect:[.15,.2,.35,.4],value:.25,opacity:.5};
+ const block=encodeStrokeBlock([stroke]);
+ layer.maskStrokes=[{...block}];
+ const transform={pivot:[.5,.5],offset:[.125,-.125],scale:[1,1],angle:0};
+ assert.throws(()=>edit(paint,'transformMask',{layerId,transform}),/解除蒙版/);
+ edit(paint,'updateLayer',{layerId,patch:{maskLinked:false}});
+ edit(paint,'transformMask',{layerId,transform});
+ assert.deepEqual(layer.maskTransform,[1,0,0,1,.125,-.125]);
+ assert.deepEqual(mapImageMaskPoint(layer,stroke,[.25,.25]),[.375,.125]);
+ edit(paint,'invertMask',{layerId});
+ assert.deepEqual(layer.maskStrokes,[{...block,inverted:true}]);
+ assert.deepEqual(unpackStrokeBlock(layer.maskStrokes[0],{mask:true}),[stroke]);
+ if(existsSync(paintToolsPath())){
+   t.after(stopLivePaint);
+   const render=()=>livePaint(imageDocumentInput({id:'packed-mask',revision:1,paint},{
+     revision:1,documentId:'doc',resolution:256,inspectMask:layerId
+   }));
+   const packed=await render(),original=layer.maskStrokes;
+   layer.maskStrokes=[{...stroke,value:.75}];
+   const unpacked=await render();
+   assert.equal(packed.length,256*256*4);
+   assert.ok(packed.some((byte,index)=>index%4===0&&byte>0));
+   assert.deepEqual(packed,unpacked);
+   layer.maskStrokes=original;
+ }
+ edit(paint,'invertMask',{layerId});
+ assert.deepEqual(layer.maskStrokes,[block]);
+ validateImageDocuments(paint,{...checks,unpackStrokeBlock});
+});
+
 test('gradient masks preserve brush strokes and invert the entire mask',()=>{
  const paint=defaults();edit(paint,'create');edit(paint,'addLayer',{layerId:'pixel',kind:'pixel'});
  const layer=paint.imageDocuments.doc.layers[0],origin={layerId:'pixel'};
