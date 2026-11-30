@@ -1,6 +1,6 @@
 # coding: utf-8
 from pathlib import Path
-import bpy,sys,json,os
+import bpy,sys,json
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from blender_fingerprint import sha256_file, uv_fingerprint
 from blender_material_channels import apply_channels
@@ -11,8 +11,6 @@ from blender_render_lighting import apply_render_lighting
 from blender_render_passes import configure_render_passes
 from blender_render_visibility import apply_render_visibility
 from blender_render_region import apply_render_region
-from native_worker_lock import watch_parent
-watch_parent(int(os.environ['ARACHNE_NATIVE_PARENT_PID']) if 'ARACHNE_NATIVE_PARENT_PID' in os.environ else None)
 cfg=json.loads(Path(sys.argv[sys.argv.index('--')+1]).read_text(encoding='utf-8'));out=Path(cfg['out']);source=Path(cfg['source']['reviewSource']);source_sha=sha256_file(source)
 bpy.ops.wm.open_mainfile(filepath=str(source),load_ui=False)
 before=uv_fingerprint(bpy.context.scene);m=bpy.data.materials.get(cfg['source']['material'])

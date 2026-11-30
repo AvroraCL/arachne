@@ -170,6 +170,8 @@ mod material_math;
 mod material_wave;
 mod material_surface;
 mod material_atlas;
+mod process_lock;
+pub use process_lock::open_process_lock;
 mod material_mesh;
 mod material_mask;
 mod material_mask_stack;

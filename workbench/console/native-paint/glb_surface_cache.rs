@@ -18,7 +18,7 @@ use serde_json::{json, value::RawValue};
 use crate::file_hash::{digest_hex, sha256_reader};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, BufReader, BufWriter, ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
@@ -451,9 +451,7 @@ pub fn rebuild_glb_surface(config_path: &Path) -> Result<()> {
                    else { digest_file(&config.source.review_source)? };
     if &original != expected || actual != config.model_sha256 { return Err(CHANGED.into()); }
     let model = RegisteredGlb::parse(&data)?;
-    fs::create_dir_all(&config.out)?;
-    let mut lock = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(config.out.join(".build.lock"))?;
-    if cfg!(windows) && lock.metadata()?.len() == 0 { lock.write_all(&[0])?; }
+    let lock = crate::open_process_lock(&config.out.join(".build.lock"))?;
     match lock.try_lock() {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => { stage("等待模型表面准备")?; lock.lock()?; }

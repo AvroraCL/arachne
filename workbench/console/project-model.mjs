@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawn} from 'node:child_process';
+import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {ROOT,DATA,atomic,hash,commit,read} from './store.mjs';
 import {createGeometryQueue,waitForGeometry} from './geometry-queue.mjs';
 
@@ -45,7 +46,7 @@ function location(doc,legacyScene){
       return {key:folder,folder,fingerprint};
   }
   const version=legacyScene?['project_model.py','../tools/geometry.py','../tools/prepare_guides.py',
-    'native_worker_lock.py','../tools/guide_raster.py','../tools/projection_scope.py','../tools/uv_raster.py',
+    '../tools/guide_raster.py','../tools/projection_scope.py','../tools/uv_raster.py',
     '../tools/view_select.py'].map(file=>hash(path.join(ROOT,file))):[surfaceWorkerFingerprint()];
   const key=digest([doc.source.material,Object.entries(doc.source.files),fingerprint,version]);
   return {key,folder:path.join(DATA,'model-geometry',key),fingerprint};
@@ -128,14 +129,15 @@ export function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=false}
     const cfg=path.join(requests,crypto.randomUUID()+'.json');
     const model=legacyScene?null:registeredViewportModel(doc);
     if(model&&doc.modeling&&model.sha256!==doc.modeling.modelSha256)invalid();
-    atomic(cfg,{source:baseline?.source||doc.source,modeling:ready.fingerprint?doc.modeling:null,out:ready.folder,modelFingerprint:ready.fingerprint,ownerPid:process.pid,
+    atomic(cfg,{source:baseline?.source||doc.source,modeling:ready.fingerprint?doc.modeling:null,out:ready.folder,modelFingerprint:ready.fingerprint,
       ...(model?{model:model.file,modelSha256:model.sha256}:{})});
     return new Promise((resolve,reject)=>{
       const log=fs.createWriteStream(path.join(ready.folder,'build.log'));
-      const child=spawn(executable,
-        legacyScene?blenderScriptArgs(path.join(ROOT,'project_model.py'),[cfg]):
-          ['glb-surface',cfg,'--owned'],
-        {cwd:ROOT,stdio:[legacyScene?'ignore':'pipe','pipe','pipe'],windowsHide:true});
+      const child=legacyScene
+        ?spawnOwnedWorker(executable,blenderScriptArgs(path.join(ROOT,'project_model.py'),[cfg]),
+          {cwd:ROOT,cacheLock:path.join(ready.folder,'.build.lock')})
+        :spawn(executable,['glb-surface',cfg,'--owned'],{cwd:ROOT,stdio:['pipe','pipe','pipe'],windowsHide:true});
+      if(!legacyScene)child.stdin.on('error',()=>{});
       state.child=child;child.stdout.pipe(log,{end:false});child.stderr.pipe(log,{end:false});
       let partial='';
       child.stdout.on('data',data=>{
@@ -144,9 +146,9 @@ export function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=false}
           try{const value=JSON.parse(line.slice(20));if(typeof value.stage==='string')state.stage=value.stage;}catch{}
         }
       });
-      const abort=()=>child.kill();state.controller.signal.addEventListener('abort',abort,{once:true});
-      const timer=setTimeout(()=>{state.timeout=true;child.kill();},20*60*1000);
-      log.on('error',error=>{child.kill();reject(error);});
+      const abort=()=>stopOwnedWorker(child);state.controller.signal.addEventListener('abort',abort,{once:true});
+      const timer=setTimeout(()=>{state.timeout=true;stopOwnedWorker(child);},20*60*1000);
+      log.on('error',error=>{stopOwnedWorker(child);reject(error);});
       child.on('error',reject);
       child.on('close',code=>{
         fs.rmSync(cfg,{force:true});

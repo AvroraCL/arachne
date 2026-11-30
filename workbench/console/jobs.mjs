@@ -87,7 +87,7 @@ function stage(j,message){cancelled(j);update(j,{stage:message});log(j,'\n'+mess
 export function runProcess(j,exe,args,{onLine}={}){
   cancelled(j);
   return new Promise((resolve,reject)=>{
-    const env={...process.env,PYTHONUTF8:'1',ARACHNE_NATIVE_PARENT_PID:String(process.pid),...(exe===PYTHON?{PYTHONPATH:[path.join(ROOT,'vendor'),process.env.PYTHONPATH].filter(Boolean).join(path.delimiter)}:{})};
+    const env={...process.env,PYTHONUTF8:'1',...(exe===PYTHON?{PYTHONPATH:[path.join(ROOT,'vendor'),process.env.PYTHONPATH].filter(Boolean).join(path.delimiter)}:{})};
     const child=spawn(exe,args,{cwd:ROOT,windowsHide:true,shell:false,env});
     if(!active.has(j.id))active.set(j.id,{});active.get(j.id).child=child;
     const decoder=new StringDecoder('utf8');

@@ -1,4 +1,4 @@
-import {spawn} from 'node:child_process';
+import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
 import crypto from 'node:crypto';
 import {rmSync} from 'node:fs';
 import fs from 'node:fs/promises';
@@ -39,21 +39,20 @@ export function cyclesViewRequest(raw){
 function run(exe,args,signal){
   ensureRunning(signal);
   return new Promise((resolve,reject)=>{
-    const child=spawn(exe,args,{cwd:ROOT,windowsHide:true,stdio:['ignore','pipe','pipe'],
-      env:{...process.env,PYTHONUTF8:'1',OPENBLAS_NUM_THREADS:'1',ARACHNE_NATIVE_PARENT_PID:String(process.pid)}});
-    let detail='',error=null,killTimer;
+    const child=spawnOwnedWorker(exe,args,{cwd:ROOT,
+      env:{...process.env,PYTHONUTF8:'1',OPENBLAS_NUM_THREADS:'1'}});
+    let detail='',error=null;
     for(const stream of [child.stdout,child.stderr])stream.on('data',bytes=>{detail=(detail+bytes.toString()).slice(-2400);});
     function stop(reason){
       if(error)return;
-      error=reason;child.kill();
-      killTimer=setTimeout(()=>child.kill('SIGKILL'),1500).unref();
+      error=reason;stopOwnedWorker(child);
     }
     const abort=()=>stop(cancelled()),timer=setTimeout(()=>stop(Error('Cycles 视口更新超时，请重试')),90000).unref();
     signal.addEventListener('abort',abort,{once:true});
     child.once('error',failure=>{error??=failure.code==='ENOENT'?Error('未找到 Blender 或贴图合成工具，请检查本机运行环境'):failure;});
     child.once('close',code=>{
-      clearTimeout(timer);clearTimeout(killTimer);signal.removeEventListener('abort',abort);
-      if(error||code!==0)reject(error||Error(detail.split(/\r?\n/).findLast(line=>/^\w+Error: /.test(line))?.replace(/^\w+Error: /,'')||'Cycles 视口渲染失败，请重试'));
+      clearTimeout(timer);signal.removeEventListener('abort',abort);
+      if(error||code!==0)reject(error||Error(detail.split(/\r?\n/).findLast(line=>/^\w+Error: |^无法运行工作进程：/.test(line))?.replace(/^\w+Error: /,'')||'Cycles 视口渲染失败，请重试'));
       else resolve();
     });
   });

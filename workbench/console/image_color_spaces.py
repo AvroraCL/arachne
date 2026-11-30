@@ -4,7 +4,6 @@ from pathlib import Path
 import struct
 
 import numpy as np
-from PIL import Image
 from paint_kernel import icc_rgba_kernel, profiled_copy_kernel, transfer_rgb_kernel
 
 PROFILE_FILES = {'srgb':'sRGB-v4.icc','gray-g22':'Gray-g22.icc','gray-linear':'Gray-linear.icc','display-p3':'DisplayP3-v4.icc',
@@ -170,6 +169,8 @@ def gray16_to_working_bytes(image):
     """Reduce full-range unsigned gray before Pillow's RGBA conversion clips it."""
     if not image.mode.startswith('I;16'):
         return image
+    from PIL import Image
+
     transparent=image.info.get('transparency')
     output=Image.new('LA' if transparent is not None else 'L',image.size)
     for top in range(0,image.height,256):

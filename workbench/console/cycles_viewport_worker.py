@@ -23,7 +23,6 @@ from blender_material_channels import apply_channels
 from blender_material_graph import apply_material_graph
 from blender_render_lighting import apply_render_lighting
 from blender_render_settings import apply_render_settings
-from native_worker_lock import watch_parent
 
 
 def hide_worker_window():
@@ -328,7 +327,6 @@ class Viewport:
 
 
 folder = Path(sys.argv[sys.argv.index('--') + 1])
-watch_parent(int(os.environ['ARACHNE_NATIVE_PARENT_PID']))
 viewport = Viewport(folder)
 
 

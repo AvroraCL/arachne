@@ -1,4 +1,4 @@
-import {spawn} from 'node:child_process';
+import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
@@ -44,9 +44,8 @@ async function close(session){
     await session.start.catch(()=>{});
     if(session.child&&session.child.exitCode===null&&session.child.signalCode===null){
       const exited=once(session.child,'close').catch(()=>{});
-      session.child.kill();
-      const force=setTimeout(()=>session.child.kill('SIGKILL'),1000).unref();
-      try{await exited;}finally{clearTimeout(force);}
+      stopOwnedWorker(session.child);
+      await exited;
     }
     await session.pump?.catch(()=>{});
     for(const {lease} of session.leases.values())lease.release();
@@ -97,15 +96,13 @@ async function receive(session,event){
 function startWorker(session){
   const scriptArgs=blenderScriptArgs(path.join(ROOT,'cycles_viewport_worker.py'),[session.folder]).slice(1);
   const args=['--no-window-focus','--no-window-frame','--window-geometry','24','24','1240','900',...scriptArgs];
-  const child=session.child=spawn(blenderExecutable(),args,{
-    cwd:ROOT,stdio:['ignore','pipe','pipe'],windowsHide:true,
-    env:{...process.env,BLENDER_USER_CONFIG:path.join(session.folder,'config'),
-      ARACHNE_NATIVE_PARENT_PID:String(process.pid)}
+  const child=session.child=spawnOwnedWorker(blenderExecutable(),args,{
+    cwd:ROOT,env:{...process.env,BLENDER_USER_CONFIG:path.join(session.folder,'config')}
   });
   session.startTimer=setTimeout(()=>{
     if(!session.frame&&!session.error&&!session.controller.signal.aborted){
       fail(session,'Blender 交互视口启动超时，请确认 Mac 图形会话可用');
-      child.kill();
+      stopOwnedWorker(child);
     }
   },45_000).unref();
   let diagnostics='';

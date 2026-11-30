@@ -92,6 +92,10 @@ try {
     $env:ARACHNE_PYTHON = Join-Path $resources 'runtime\python\python.exe'
     $env:ARACHNE_PAINT_KERNEL = Join-Path $resources 'workspace\workbench\console\arachne_paint.dll'
     try {
+        $paintTools = Join-Path (Split-Path $env:ARACHNE_PAINT_KERNEL) 'arachne-paint-tools.exe'
+        if (!(Test-Path -LiteralPath $paintTools)) { throw 'The installed Rust workbench tools are missing' }
+        node --test tests/service-owner.test.mjs tests/owned-worker.test.mjs
+        if ($LASTEXITCODE -ne 0) { throw 'The installed workbench process ownership checks failed' }
         & $env:ARACHNE_PYTHON -B -c 'from importlib.util import find_spec; assert find_spec("fontTools") is None; from paint_kernel import require_native_paint; require_native_paint()'
         if ($LASTEXITCODE -ne 0) { throw 'The installed drawing kernel cannot load' }
         node --test tests/font-metadata.test.mjs

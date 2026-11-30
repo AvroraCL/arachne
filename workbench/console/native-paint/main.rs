@@ -2,6 +2,7 @@ mod archive_json;
 mod editable_manifest;
 mod file_checks;
 mod native_runtime;
+mod owned_worker;
 mod paint_archive;
 mod registration_fingerprint;
 mod release_zip;
@@ -23,6 +24,19 @@ fn watch_owner() {
 
 fn main() -> ExitCode {
     let args: Vec<_> = args_os().skip(1).collect();
+    let worker = match args.as_slice() {
+        [command, executable, arguments @ ..] if command == "run-owned" =>
+            Some(owned_worker::run(None, executable, arguments)),
+        [command, lock, executable, arguments @ ..] if command == "run-owned-geometry" =>
+            Some(owned_worker::run(Some(Path::new(lock)), executable, arguments)),
+        _ => None,
+    };
+    if let Some(result) = worker {
+        return result.unwrap_or_else(|error| {
+            eprintln!("无法运行工作进程：{error}");
+            ExitCode::FAILURE
+        });
+    }
     let result = match args.as_slice() {
         [command] if command == "verify-files" => file_checks::verify(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "image-selection" =>
@@ -122,7 +136,7 @@ fn main() -> ExitCode {
         _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project|prepare-editable|paint-glb|registration-fingerprints CONFIG、unpack-project ZIP OUTPUT、copy-restored-assets STAGING OUTPUT、",
             "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、verify-files、image-selection、image-selection-preview、check-runtime KERNEL [FILE ...]、",
             "demo-glb GLB、primitive-glb KIND NAME、glb-register CONFIG、install-legacy-glb CONFIG、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
-            "material-images|material-profiles|document-photo CONFIG、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 或 hold-service-lock PATH").into()),
+            "material-images|material-profiles|document-photo CONFIG、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...] 或 hold-service-lock PATH").into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

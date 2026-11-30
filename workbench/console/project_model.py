@@ -14,8 +14,6 @@ from pathlib import Path
 import bpy
 import numpy as np
 from mathutils import Matrix
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from native_worker_lock import cache_lock, watch_parent
 
 
 def sha(file):
@@ -147,8 +145,5 @@ def cached(config):
 
 if __name__ == '__main__':
     config = json.loads(Path(sys.argv[sys.argv.index('--') + 1]).read_bytes())
-    watch_parent(config.get('ownerPid'))
-    with cache_lock(config['out'], lambda: print('ARACHNE_MODEL_STAGE '+json.dumps(
-            {'stage':'等待上次模型任务释放表面'},ensure_ascii=False),flush=True)):
-        if not cached(config):
-            main(config)
+    if not cached(config):
+        main(config)

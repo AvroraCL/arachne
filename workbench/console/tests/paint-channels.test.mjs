@@ -89,6 +89,16 @@ test('legacy PBR graph parameters remain accepted and new scalar values stay bou
   for(const key of ['height','alpha','ao']){graph.nodes[1].params[key]=1.1;assert.throws(()=>compileMaterialGraph(graph));delete graph.nodes[1].params[key];}
   graph.nodes[1].params.normal='#8080ff';graph.nodes[1].params.emission='#123456';assert.ok(compileMaterialGraph(graph));
 });
+test('the legacy renderer can read material channel definitions without Pillow',()=>{
+  const script=`import sys
+sys.modules['PIL'] = None
+from paint_channels import CHANNELS, DEFAULTS, RGB, SRGB
+assert set(CHANNELS) == set(DEFAULTS)
+assert DEFAULTS['normal'] == '#8080ff' and SRGB == {'color','emission'} and 'normal' in RGB
+`;
+  const result=spawnSync(process.env.ARACHNE_PYTHON||'python',['-B','-c',script],{cwd:new URL('../',import.meta.url),encoding:'utf8'});
+  assert.equal(result.status,0,result.error?.message??result.stderr);
+});
 test('Python graph preserves encoded normals, decodes emissive sRGB, and composes all new stroke channels',()=>{
   const script=`import numpy as np
 from paint_channels import material_values,enabled_base
