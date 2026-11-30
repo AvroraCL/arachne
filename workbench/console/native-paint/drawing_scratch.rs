@@ -69,11 +69,11 @@ impl DrawingScratch {
     }
 }
 
-fn temporary_file(directory: &Path) -> io::Result<File> {
+pub(crate) fn temporary_file(directory: &Path) -> io::Result<File> {
     static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
     let serial = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
     let instant = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-    let path = directory.join(format!("arachne-drawing-{}-{instant}-{serial}", std::process::id()));
+    let path = directory.join(format!("arachne-scratch-{}-{instant}-{serial}", std::process::id()));
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);
     #[cfg(unix)]

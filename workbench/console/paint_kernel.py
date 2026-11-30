@@ -2273,39 +2273,65 @@ def document_raster_kernel():
 
 
 @lru_cache(maxsize=1)
-def material_raster_kernel():
-    from ctypes import c_char_p, c_size_t, c_uint8, c_void_p, create_string_buffer
+def material_image_cache_kernel():
+    from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_size_t, c_uint8, c_void_p, create_string_buffer
     from weakref import finalize
     import numpy as np
 
     library = native_paint_library()
-    read = getattr(library, 'arachne_read_material_raster_v1', None)
+    read = getattr(library, 'arachne_load_material_image_v1', None)
     if read is None:
         return None
-    release = library.arachne_free_document_png_v1
-    release.argtypes, release.restype = [c_void_p, c_size_t], None
-    size = c_size_t * 2
-    read.argtypes = [c_char_p, c_size_t, c_uint8, c_size_t, c_char_p, c_size_t, size, c_void_p, c_size_t]
-    read.restype = c_void_p
+    release = library.arachne_free_material_image_v1
+    create_cache = library.arachne_create_material_image_cache_v1
+    free_cache = library.arachne_free_material_image_cache_v1
+    cache_stats = library.arachne_material_image_cache_stats_v1
+    extent = c_size_t * 2
 
-    def load(file, mode, max_edge=None, profile=None):
+    class Request(Structure):
+        _fields_ = [('path',c_char_p),('path_length',c_size_t),('profile',c_char_p),('profile_length',c_size_t),
+                    ('edge',c_size_t),('channels',c_uint8)]
+
+    class ImageView(Structure):
+        _fields_ = [('size',extent),('pixels',c_void_p),('image',c_void_p)]
+
+    read.argtypes = [c_void_p,c_void_p,POINTER(Request),c_bool,POINTER(ImageView),c_void_p,c_size_t]
+    read.restype = c_size_t
+    release.argtypes,release.restype = [c_void_p],None
+    create_cache.argtypes,create_cache.restype = [c_size_t,c_size_t,c_bool],c_void_p
+    free_cache.argtypes,free_cache.restype = [c_void_p],None
+    cache_stats.argtypes,cache_stats.restype = [c_void_p,extent],None
+
+    def load(file, mode, max_edge=None, profile=None, *, cache=None, preview=None, spill=False):
         channels = {'L':1, 'RGB':3, 'RGBA':4}[mode]
         path = os.fsdecode(file).encode('utf-8')
         space = (profile or '').encode('utf-8')
-        extent, error = size(), create_string_buffer(512)
-        address = read(path, len(path), channels, max_edge or 0, space, len(space), extent, error, len(error))
-        if not address:
-            raise ValueError('无法读取材质 PNG：' + error.value.decode('utf-8'))
-        width, height = extent
+        out,error = ImageView(),create_string_buffer(512)
+        request = Request(path,len(path),space,len(space),max_edge or 0,channels)
+        used = read(cache.handle if cache else None,preview.handle if preview else None,
+                    byref(request),spill,byref(out),error,len(error))
+        if used:
+            raise ValueError('无法读取材质 PNG：' + error.raw[:used].decode('utf-8','replace'))
+        width,height = out.size
         length = width * height * channels
-        storage = (c_uint8 * length).from_address(address)
-        # NumPy's memoryview retains the ctypes owner through derived views.
-        finalize(storage, release, address, length)
-        pixels = np.ctypeslib.as_array(storage).reshape((height, width) if channels==1 else (height, width, channels))
-        pixels.setflags(write=False)
-        return pixels
+        storage = (c_uint8 * length).from_address(out.pixels)
+        # Cache eviction only releases its Arc. Every derived NumPy view
+        # retains this independent reference, including read-only mappings.
+        finalize(storage,release,out.image)
+        shape = (height,width) if channels==1 else (height,width,channels)
+        return np.frombuffer(memoryview(storage).toreadonly(),dtype=np.uint8).reshape(shape)
 
-    return load
+    class Cache:
+        def __init__(self, budget, max_entries=0, *, preview=False):
+            self.handle = create_cache(budget,max_entries,preview)
+            self.release = finalize(self,free_cache,self.handle)
+
+        def stats(self):
+            output = extent()
+            cache_stats(self.handle,output)
+            return tuple(output)
+
+    return Cache,load
 
 
 @lru_cache(maxsize=1)
@@ -5307,7 +5333,7 @@ def require_native_paint():
         warp_setup_kernel, image_warp_tiles_kernel, drawing_mask_kernel, document_mask_kernel, image_gradient_kernel,
         composite_layer_style_kernel, byte_mask_blur_kernel, document_png_kernels, profiled_copy_kernel, icc_rgba_kernel,
         clone_staging_kernel, repair_staging_kernel, clone_writeback_kernel,
-        material_texture_kernel, material_raster_kernel, material_bake_output_kernel,
+        material_texture_kernel, material_image_cache_kernel, material_bake_output_kernel,
         material_plan_kernel,
         material_document_sampler, material_mask_stack_kernel, material_crease_angles_kernel,
         material_atlas_uvs_kernel, material_tile_coordinates_kernel, material_layer_uv_kernel, material_normal_uv_kernel, decal_sample_kernel,

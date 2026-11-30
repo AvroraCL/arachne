@@ -101,17 +101,26 @@ with tempfile.TemporaryDirectory() as directory:
     image_node=next(n['id'] for n in config['plan']['nodes'] if n['type']=='image')
     a=MaterialGraph(config['plan'],assets,cache)
     b=MaterialGraph(config['plan'],assets,cache)
-    assert cache.memory_bytes==16 and a.images[image_node] is b.images[image_node]
-    assert cache.load(config['asset'],'L').shape==(2,2) and cache.memory_bytes==20
+    assert cache.stats()==(16,1) and np.shares_memory(a.images[image_node],b.images[image_node])
+    assert cache.load(config['asset'],'L').shape==(2,2) and cache.stats()==(20,2)
     result=a.evaluate(np.zeros((4,14)),np.arange(4),2,2)
     for name,expected in [('metallic',.2),('ao',.4),('roughness',.4)]:
         assert np.allclose(result[:,CHANNELS[name]],expected),result
     with MaterialImages(assets,memory_limit=1) as spill:
         graph=MaterialGraph(config['plan'],assets,spill)
-        assert spill.memory_bytes==0 and graph.images[image_node] is spill.load(config['asset'])
+        assert spill.stats()==(0,1) and np.shares_memory(graph.images[image_node],spill.load(config['asset']))
         assert np.array_equal(graph.evaluate(np.zeros((4,14)),np.arange(4),2,2),result)
-        del graph
-    assert not spill.images and spill.spills is None
+        retained=graph.images[image_node][::-1,:,1:]
+    assert spill.stats()==(0,0)
+    assert np.array_equal(graph.evaluate(np.zeros((4,14)),np.arange(4),2,2),result)
+    del graph
+    assert tuple(retained[1,1])==(102,204,153)
+    try:
+        retained.setflags(write=True)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('read-only material mapping accepted writes')
 `],{input:JSON.stringify({asset:packed,plan:compileLibraryMaterial(hdrp,assets)}),
     cwd:new URL('../',import.meta.url),encoding:'utf8'});
   assert.equal(run.status,0,run.stderr);

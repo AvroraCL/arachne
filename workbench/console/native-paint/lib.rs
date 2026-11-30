@@ -181,6 +181,7 @@ mod material_bake_output;
 mod material_eval;
 pub use material_images::normalize_material_images;
 mod material_raster;
+mod material_cache;
 pub use material_raster::stage_material_profiles;
 mod document_photo;
 mod document_proof;

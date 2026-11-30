@@ -10,8 +10,6 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Seek};
 use std::path::{Path, PathBuf};
-use std::ptr::null_mut;
-use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -89,51 +87,6 @@ pub(crate) fn read_material(
         _ => return Err("ICC 转换需要 8 位 RGBA 图像".into()),
     };
     Ok((target, pixels))
-}
-
-/// Decode a registered PNG. Return a packed byte buffer owned by Rust.
-///
-/// # Safety
-/// Path and space address readable UTF-8 buffers with the given lengths.
-/// Size is a writable pair. Error addresses error_capacity writable bytes.
-/// Release a successful result with arachne_free_document_png_v1 and the
-/// product of its width, height and channel count.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_read_material_raster_v1(
-    path: *const u8,
-    path_len: usize,
-    channels: u8,
-    edge: usize,
-    space: *const u8,
-    space_len: usize,
-    size: &mut [usize; 2],
-    error: *mut u8,
-    error_capacity: usize,
-) -> *mut u8 {
-    let result = || -> Result<_> {
-        let filename = std::str::from_utf8(unsafe { from_raw_parts(path, path_len) })?;
-        let space = std::str::from_utf8(unsafe { from_raw_parts(space, space_len) })?;
-        read_material(BufReader::new(File::open(filename)?), channels, edge, space)
-    };
-    match result() {
-        Ok((shape, bytes)) => {
-            *size = shape;
-            Box::into_raw(bytes.into_boxed_slice()).cast()
-        }
-        Err(reason) => {
-            let message = format!("{reason}");
-            let mut length = message.len().min(error_capacity.saturating_sub(1));
-            while !message.is_char_boundary(length) {
-                length -= 1;
-            }
-            let output = unsafe { from_raw_parts_mut(error, error_capacity) };
-            if !output.is_empty() {
-                output[..length].copy_from_slice(&message.as_bytes()[..length]);
-                output[length] = 0;
-            }
-            null_mut()
-        }
-    }
 }
 
 #[derive(Deserialize)]

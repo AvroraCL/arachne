@@ -2,6 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import gc
+import os
 import sys
 
 import numpy as np
@@ -21,14 +22,16 @@ with TemporaryDirectory(prefix='arachne-preview-cache-') as temp:
     with MaterialImages({'image': first}, preview=cache) as material:
         image = material.load('image')
     with MaterialImages({'image': first}, preview=cache) as material:
-        assert material.load('image') is image
+        assert np.shares_memory(material.load('image'), image)
     assert not image.flags.writeable
     assert tuple(image[0, 0]) == (12, 25, 51, 128)
     cache.load(second)
-    assert cache.used_bytes == 64 and len(cache.images) == 1
-    assert cache.load(first) is not image
+    assert cache.stats() == (64, 1)
+    assert not np.shares_memory(cache.load(first), image)
     replacement = first.with_name('替换.png')
     Image.new('RGBA', (4, 4), (31, 17, 125, 64)).save(replacement)
+    when = first.stat()
+    os.utime(replacement, ns=(when.st_atime_ns, when.st_mtime_ns))
     replacement.replace(first)
     assert tuple(cache.load(first)[0, 0]) == (31, 17, 125, 64)
     reduced = cache.load(first, max_edge=2)
@@ -36,11 +39,21 @@ with TemporaryDirectory(prefix='arachne-preview-cache-') as temp:
         source = source.convert('RGBA')
         source.thumbnail((2, 2), Image.Resampling.BILINEAR)
         np.testing.assert_array_equal(reduced, np.asarray(source))
-    assert cache.used_bytes <= cache.budget
+    assert cache.stats()[0] <= cache.budget
     retained = reduced[:, :, :3]
     del reduced, cache
     gc.collect()
     np.testing.assert_array_equal(retained, np.asarray(source)[:, :, :3])
+
+    third = Path(temp) / 'third.png'
+    Image.new('RGBA', (4, 4), (32, 64, 96, 128)).save(third)
+    cache = PreviewImages(budget=1024, max_entries=2)
+    a,b = cache.load(first),cache.load(second)
+    assert np.shares_memory(cache.load(first),a)
+    cache.load(third)
+    assert cache.stats() == (128,2)
+    assert np.shares_memory(cache.load(first),a)
+    assert not np.shares_memory(cache.load(second),b)
 
     raster = np.random.default_rng(507).integers(0, 256, (131, 97, 4), dtype=np.uint8)
     raster[::13, ::7, 3] = 0
