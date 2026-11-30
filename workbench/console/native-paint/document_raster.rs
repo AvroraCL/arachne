@@ -2,6 +2,7 @@
 
 mod embedded;
 mod pixels;
+mod retouch;
 mod strokes;
 
 use crate::adjustments::PreparedAdjustment;
@@ -37,14 +38,6 @@ use std::path::PathBuf;
 use strokes::{StrokeSources, UvStroke};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
-fn supported(layer: &Value) -> Result<bool> {
-    match layer["kind"].as_str() {
-        Some("pixel") => pixels::supported(pixel_strokes(layer)),
-        Some("group" | "image" | "shape" | "adjustment" | "gradient") => Ok(true),
-        _ => Ok(false),
-    }
-}
 
 fn pixel_strokes(layer: &Value) -> &[Value] {
     layer["strokes"].as_array().map_or(&[], Vec::as_slice)
@@ -148,7 +141,7 @@ pub(crate) fn texture(
     documents: &HashMap<String, Value>,
     assets: &IndexMap<String, PathBuf>,
     limit: usize,
-) -> Result<Option<Raster>> {
+) -> Result<Raster> {
     embedded::Renderer::new(documents, assets).texture(id, limit)
 }
 

@@ -46,23 +46,6 @@ def material_document_pixels(cfg, document_id, size):
     return document_pixels(document, assets, size)
 
 
-def stage_material_documents(cfg):
-    """Prepare drawing features still rendered by the existing compositor."""
-    destination = Path(cfg['documentSources'])
-    manifest = json.loads(destination.read_text(encoding='utf-8'))
-    size = 1024 if cfg.get('draft') else 4096
-    for index, document_id in enumerate(manifest['pending']):
-        space = cfg['paint']['imageDocuments'][document_id]['colorSpace']
-        raw = material_document_pixels(cfg, document_id, size)
-        height, width = raw.shape[:2]
-        file = f'pending-{index}.rgba'
-        with destination.with_name(file).open('wb') as output:
-            output.write(memoryview(np.ascontiguousarray(raw)).cast('B'))
-        manifest['rasters'][document_id] = {'width': width, 'height': height, 'space': space, 'file': file}
-    manifest['pending'].clear()
-    destination.write_text(json.dumps(manifest), encoding='utf-8')
-
-
 def texture_coords(u, v, tiling):
     if tiling is None:
         return u, v
@@ -533,7 +516,5 @@ if __name__=='__main__':
             sys.exit(1)
     elif sys.argv[1]=='--interactive':
         interactive()
-    elif sys.argv[1]=='--stage-material-documents':
-        stage_material_documents(json.loads(Path(sys.argv[2]).read_bytes()))
     else:
         main(json.loads(Path(sys.argv[1]).read_bytes()))

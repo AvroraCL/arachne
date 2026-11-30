@@ -27,7 +27,6 @@ struct RasterEntry {
 #[derive(Default, Deserialize, Serialize)]
 struct Manifest {
     rasters: HashMap<String, RasterEntry>,
-    pending: Vec<String>,
 }
 
 pub(super) fn stage(
@@ -56,10 +55,7 @@ pub(super) fn stage(
             .image_documents
             .get(id)
             .ok_or("缺少材质引用的图像文档")?;
-        let Some(raster) = document_raster::texture(id, &paint.image_documents, assets, resolution)? else {
-            output.pending.push(id.to_owned());
-            continue;
-        };
+        let raster = document_raster::texture(id, &paint.image_documents, assets, resolution)?;
         let [width, height] = raster.size;
         let file = format!("{index}.rgba");
         let mut writer = BufWriter::new(File::create(destination.with_file_name(&file))?);
@@ -97,9 +93,6 @@ impl DocumentRasters {
             Some(path) => {
                 let manifest: Manifest =
                     serde_json::from_reader(BufReader::new(File::open(path)?))?;
-                if !manifest.pending.is_empty() {
-                    return Err("引用的图像文档尚未完成栅格化".into());
-                }
                 (
                     path.parent().ok_or("图像文档清单路径无效")?.to_owned(),
                     manifest.rasters,

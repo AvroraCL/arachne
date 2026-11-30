@@ -829,9 +829,6 @@ export async function bakeMaterialStack(compose,input,run,{signal,onRasterize,on
       atomic(input,{...compose,documentSources});
       await run(paintToolsExecutable(),['stage-material-documents',input]);
       signal?.throwIfAborted();
-      const {pending}=JSON.parse(await fsp.readFile(documentSources,{encoding:'utf8',signal}));
-      if(pending.length)await run(process.env.ARACHNE_PYTHON||'python',['-X','utf8',path.join(ROOT,'paint_worker.py'),
-        '--stage-material-documents',input]);
     }
     onBake?.();
     await run(paintToolsExecutable(),['bake-material-fills',input]);

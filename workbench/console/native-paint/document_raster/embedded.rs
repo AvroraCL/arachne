@@ -1,6 +1,6 @@
 //! Resolve embedded documents at their saved instance dimensions.
 
-use super::{rasterize, supported, Raster, Result};
+use super::{rasterize, Raster, Result};
 use crate::bicubic_resize::bicubic_rgba_rows;
 use crate::color_pixels::{working_decode_table, DecodeRgba, LINEAR_BYTES};
 use crate::document_dimensions::EDITING_SIDE;
@@ -51,11 +51,9 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    pub(super) fn texture(&mut self, id: &'a str, limit: usize) -> Result<Option<Raster>> {
-        if !self.plan(id, &mut HashSet::new())? {
-            return Ok(None);
-        }
-        rasterize(self, self.document(id)?, limit).map(Some)
+    pub(super) fn texture(&mut self, id: &'a str, limit: usize) -> Result<Raster> {
+        self.plan(id, &mut HashSet::new())?;
+        rasterize(self, self.document(id)?, limit)
     }
 
     fn document(&self, id: &str) -> Result<&'a Value> {
@@ -64,7 +62,7 @@ impl<'a> Renderer<'a> {
             .ok_or_else(|| format!("缺少内嵌图像文档：{id}").into())
     }
 
-    fn plan(&mut self, id: &'a str, visiting: &mut HashSet<&'a str>) -> Result<bool> {
+    fn plan(&mut self, id: &'a str, visiting: &mut HashSet<&'a str>) -> Result<()> {
         if !visiting.insert(id) {
             return Err(format!("内嵌图像文档存在循环引用：{id}").into());
         }
@@ -72,18 +70,13 @@ impl<'a> Renderer<'a> {
         *uses += 1;
         if *uses == 1 {
             for layer in layers(self.document(id)?)? {
-                if !supported(layer)? {
-                    return Ok(false);
-                }
                 if let Some(instance) = instance(layer)? {
-                    if !self.plan(instance.document_id, visiting)? {
-                        return Ok(false);
-                    }
+                    self.plan(instance.document_id, visiting)?;
                 }
             }
         }
         visiting.remove(id);
-        Ok(true)
+        Ok(())
     }
 
     pub(super) fn prepare(

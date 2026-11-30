@@ -701,6 +701,21 @@ pub(crate) fn document_raster_plane(
     }
 }
 
+pub(crate) fn document_snapshot<'space>(
+    path: &Path, space: &'space str,
+) -> Result<([usize; 2], Vec<[u8; 4]>, &'space str), Box<dyn std::error::Error>> {
+    let mut reader = open_raster(path)?;
+    let size = [reader.info().width as usize, reader.info().height as usize];
+    let color = raster_color(reader.info(), space, false)?;
+    let transfer = color.transfer;
+    let conversion = color.conversion.map(|(source, target)| (source.to_vec(), target));
+    let mut pixels = read_png_rgba(&mut reader, false)?;
+    if let Some((source, target)) = conversion {
+        convert_rgba_in_place(&mut pixels, &source, target)?;
+    }
+    Ok((size, pixels, transfer))
+}
+
 fn decode_rgba_rows(
     reader: &mut RasterReader, request: &RasterRequest,
     output: &mut [MaybeUninit<[u8; 4]>],

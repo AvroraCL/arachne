@@ -693,6 +693,15 @@ pub struct RepairInput {
     space_length: usize,
 }
 
+impl RepairInput {
+    pub(crate) fn packed([width, height]: [usize; 2], pixels: &[[u8; 4]], space: &str) -> Self {
+        Self {
+            pixels: pixels.as_ptr().cast(), pitch: (4 * width) as isize, width, height,
+            space: space.as_ptr(), space_length: space.len(),
+        }
+    }
+}
+
 struct RepairImage<'a> {
     input: &'a RepairInput,
     decode: [f32; 256],

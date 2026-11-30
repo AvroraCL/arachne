@@ -225,6 +225,15 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   const checkpoint=await api(paint+'/image-layer-bake',{revision:seeded.revision,documentId:drawing,
     action:'rasterize',layerIds:[pixelsLayer]});
   assert.match(checkpoint.paint.imageDocuments[drawing].layers[0].raster,/^[a-f\d]{64}$/);
+  const capture=mode=>api(paint+'/image-clone-source',{
+    revision:checkpoint.revision,documentId:drawing,layerId:pixelsLayer,mode
+  });
+  const {asset:cloneSource}=await capture('current');
+  const {asset:healBackdrop}=await capture('visible');
+  const retouch=(clone,stamps,selection={})=>pixelEdit({
+    clone,stamps,radius:11/4096,hardness:.57,flow:.36,spacing:.19,opacity:.74,
+    color:'#000000',...selection
+  });
   const bound=await api(paint+'/commands',{revision:checkpoint.revision,operations:[
     pixelEdit({rect:[.487,.493,.532,.509],color:'#24baec',opacity:.72}),
     drawOp('updateLayer',{patch:{alphaLocked:true}}),
@@ -236,6 +245,14 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
     pixelEdit({radius:4/4096,hardness:.66,color:'#000000',opacity:.83,erase:true,
       stamps:[[.497,.497,.6],[.502,.502,.85],[.507,.505,1]]}),
     drawOp('clear',{rect:[.488,.49,.515,.51],coverage,feather:3}),
+    retouch({offset:[-.012,.004]},[[.511,.50],[.516,.503],[.522,.505]]),
+    drawOp('updateLayer',{patch:{alphaLocked:true}}),
+    retouch({offset:[-.016,.002],asset:cloneSource},[[.504,.496],[.510,.498],[.516,.499]]),
+    drawOp('updateLayer',{patch:{alphaLocked:false}}),
+    retouch({kind:'heal',offset:[-.011,-.001],asset:cloneSource,backdrop:healBackdrop},
+      [[.495,.502],[.501,.504],[.506,.505]],{clip:rect,coverage}),
+    retouch({kind:'spot',offset:[0,0],asset:cloneSource},
+      [[.482,.498],[.487,.499],[.490,.501]],{clip:rect,coverage}),
     drawOp('transform',{transform:{rect:[.465,.49,.529,.511],coverage,angle:8.6,
       offset:[.003,-.002],scale:[.91,1.07],interpolation:'linear'}}),
     drawOp('transform',{transform:{rect:[.465,.49,.523,.511],angle:0,offset:[.009,-.001],
@@ -259,23 +276,23 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   const commands=[];
   await bakeMaterialStack(draft,path.join(folder,'vector-native-input.json'),async(exe,args)=>{
     commands.push(args[0]);
-    assert.ok(!args.includes('--stage-material-documents'),'edited pixel layers should bake without Python');
+    assert.ok(['stage-material-documents','bake-material-fills'].includes(args[0]));
     execFileSync(exe,args,{windowsHide:true,timeout:90000});
     if(args[0]!=='stage-material-documents')return;
     const config=JSON.parse(await fs.readFile(args[1],'utf8'));
     const native=JSON.parse(await fs.readFile(config.documentSources,'utf8'));
-    assert.deepEqual(native.pending,[]);
     const docFile=native.rasters[paintedCopy];
-    const reference=path.join(folder,'pixel-reference.json');
-    await fs.writeFile(reference,JSON.stringify({rasters:{},pending:[paintedCopy]}));
-    const referenceInput=path.join(folder,'pixel-reference-input.json');
-    await fs.writeFile(referenceInput,JSON.stringify({...config,documentSources:reference}));
-    execFileSync(python,[path.join(import.meta.dirname,'../paint_worker.py'),
-      '--stage-material-documents',referenceInput],{windowsHide:true,timeout:90000});
-    const expected=JSON.parse(await fs.readFile(reference,'utf8')).rasters[paintedCopy];
-    assert.deepEqual([docFile.width,docFile.height],[expected.width,expected.height]);
+    const reference=path.join(folder,'pixel-reference.rgba');
+    execFileSync(python,['-c',[
+      'import json,sys',
+      'from paint_worker import material_document_pixels',
+      'from pathlib import Path',
+      'cfg=json.loads(Path(sys.argv[1]).read_bytes())',
+      'Path(sys.argv[3]).write_bytes(material_document_pixels(cfg,sys.argv[2],1024).tobytes())'
+    ].join('\n'),args[1],paintedCopy,reference],{cwd:path.join(import.meta.dirname,'..'),windowsHide:true,timeout:90000});
+    assert.equal((await fs.stat(reference)).size,docFile.width*docFile.height*4);
     assert.deepEqual(await fs.readFile(path.join(path.dirname(config.documentSources),docFile.file)),
-      await fs.readFile(path.join(folder,expected.file)));
+      await fs.readFile(reference));
   });
   assert.deepEqual(commands,['stage-material-documents','bake-material-fills']);
   const legacyDraft=path.join(folder,'vector-legacy-input.json');
@@ -303,7 +320,7 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   doc=await api(paint+'/undo',{revision:emptyVector.revision});
   assert.ok((await sample(doc)).equals(final));
   console.log('Nested instances, five warp modes, weighted selections and inverted brush blocks match the 1K and 4K reference bytes.');
-  console.log('Raster checkpoint, locked alpha, airbrush, bucket, erasure, feathered clear, move and mirror copy match the RGBA reference and reopen.');
+  console.log('Pixel checkpoint, retouch, locked alpha, erasure, bucket, clear and transforms match the RGBA reference and reopen.');
   const decalName='画布贴花样张.png';
   const translucent=path.join(folder,'translucent.png');
   execFileSync(python,['-c',[

@@ -1,5 +1,6 @@
 //! Replay the saved pixel-layer history before compositing the layer.
 
+use super::retouch::{Retouch, RetouchSources};
 use super::{Canvas, LayerPaint, Result, StrokeSources, UvStroke};
 use crate::document_dimensions::EDITING_SIDE;
 use crate::drawing_scratch::Pixel;
@@ -39,6 +40,8 @@ struct Stroke {
     #[serde(default)]
     preserve_alpha: bool,
     flood: Option<Flood>,
+    #[serde(rename = "clone")]
+    retouch: Option<Retouch>,
     #[serde(flatten)]
     geometry: UvStroke,
 }
@@ -94,28 +97,15 @@ impl Flood {
     }
 }
 
-pub(super) fn supported(strokes: &[Value]) -> Result<bool> {
-    let supported = |stroke: &Value| stroke.get("clone").is_none();
-    for stroke in strokes {
-        if !supported(stroke)
-            || stroke.get("strokeBlock").is_some()
-                && !decode_strokes::<Value>(std::slice::from_ref(stroke))?
-                    .iter()
-                    .all(supported)
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 pub(super) fn window_padding(strokes: &[Value]) -> Option<usize> {
     let mut padding = 0;
     for edit in decode_strokes::<Edit>(strokes).ok()? {
         match edit {
             Edit::Clear(clear) if clear.selection.feather > 0.0 => return None,
             Edit::Stroke(stroke)
-                if stroke.flood.is_some() || stroke.geometry.selection.feather > 0.0 =>
+                if stroke.retouch.is_some()
+                    || stroke.flood.is_some()
+                    || stroke.geometry.selection.feather > 0.0 =>
             {
                 return None;
             }
@@ -187,6 +177,7 @@ pub(super) fn draw(
     let atlas = grid[0] * grid[0];
     let mut paint = checkpoint.map(checkpoint_paint).unwrap_or_default();
     let mut sources = StrokeSources::new(canvas.assets);
+    let mut retouch_sources = RetouchSources::default();
     let mut batch = Vec::with_capacity(128);
     let mut pixels = 0;
     for edit in decode_strokes::<Edit>(strokes)? {
@@ -209,6 +200,21 @@ pub(super) fn draw(
                 continue;
             }
         };
+        if let Some(retouch) = &stroke.retouch {
+            paint.replay(atlas, &batch)?;
+            batch.clear();
+            pixels = 0;
+            retouch.apply(
+                canvas,
+                &frame,
+                &mut paint,
+                &stroke.geometry,
+                stroke.preserve_alpha,
+                &mut sources,
+                &mut retouch_sources,
+            )?;
+            continue;
+        }
         let (ids, weights) = if let Some(flood) = &stroke.flood {
             // Sample the source layer at this revision of its history.
             paint.replay(atlas, &batch)?;

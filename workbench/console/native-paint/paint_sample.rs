@@ -247,9 +247,9 @@ pub unsafe extern "C" fn arachne_sample_paint_selection_v1(
 
 #[repr(C)]
 pub struct CloneSamples {
-    texels: *mut MaybeUninit<i32>,
-    alpha: *mut MaybeUninit<f32>,
-    color: *mut c_void,
+    pub(crate) texels: *mut MaybeUninit<i32>,
+    pub(crate) alpha: *mut MaybeUninit<f32>,
+    pub(crate) color: *mut c_void,
 }
 
 /// # Safety

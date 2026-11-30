@@ -242,7 +242,7 @@ impl PaintChannel {
         }
     }
 
-    fn zeros(rows: usize, components: usize) -> Self {
+    pub(crate) fn zeros(rows: usize, components: usize) -> Self {
         Self {
             alpha: vec![0.0; rows],
             values: vec![0.0; rows * components],
@@ -280,18 +280,11 @@ impl SparsePaint {
         }
     }
 
-    pub(crate) fn replay(
-        &mut self,
-        atlas: usize,
-        strokes: &[PaintSamples],
+    pub(crate) fn expand(
+        &mut self, atlas: usize, additions: &[&[i32]],
     ) -> Result<(), &'static str> {
-        let additions: Vec<_> = strokes
-            .iter()
-            .filter(|stroke| !stroke.preserve_alpha && !stroke.ids.is_empty())
-            .map(|stroke| stroke.ids.as_slice())
-            .collect();
         if let Some(expanded) =
-            paint_union(atlas, &self.ids, &additions).ok_or("笔触像素索引超出画布")?
+            paint_union(atlas, &self.ids, additions).ok_or("笔触像素索引超出画布")?
         {
             for (channel, components) in self.channels.iter_mut().zip(COMPONENTS) {
                 if let Some(previous) = channel {
@@ -309,6 +302,20 @@ impl SparsePaint {
             }
             self.ids = expanded;
         }
+        Ok(())
+    }
+
+    pub(crate) fn replay(
+        &mut self,
+        atlas: usize,
+        strokes: &[PaintSamples],
+    ) -> Result<(), &'static str> {
+        let additions: Vec<_> = strokes
+            .iter()
+            .filter(|stroke| !stroke.preserve_alpha && !stroke.ids.is_empty())
+            .map(|stroke| stroke.ids.as_slice())
+            .collect();
+        self.expand(atlas, &additions)?;
         if self.ids.is_empty() {
             return Ok(());
         }

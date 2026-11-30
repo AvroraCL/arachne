@@ -28,14 +28,14 @@ pub(super) struct UvStroke {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct BrushPath {
-    radius: f64,
+pub(super) struct BrushPath {
+    pub(super) radius: f64,
     hardness: f64,
     flow: Option<f64>,
     spacing: Option<f64>,
     pressure_mode: Option<PressureMode>,
     #[serde(deserialize_with = "points")]
-    stamps: Vec<[f64; 3]>,
+    pub(super) stamps: Vec<[f64; 3]>,
     #[serde(default)]
     breaks: Vec<usize>,
     #[serde(default)]
@@ -262,10 +262,38 @@ impl UvStroke {
         grid: [usize; 4],
         sources: &mut StrokeSources<'_>,
     ) -> Result<(Vec<i32>, Vec<f32>)> {
-        let rect = self.rect.or(self.clip).unwrap_or([0.0, 0.0, 1.0, 1.0]);
+        self.sample(grid, sources, self.clip, &self.selection)
+    }
+
+    pub(super) fn brush_path(&self) -> Result<&BrushPath> {
+        self.path
+            .as_ref()
+            .ok_or_else(|| "笔触缺少印章或半径".into())
+    }
+
+    pub(super) fn unclipped_samples(
+        &self,
+        grid: [usize; 4],
+        sources: &mut StrokeSources<'_>,
+    ) -> Result<(Vec<i32>, Vec<f32>)> {
+        self.sample(grid, sources, None, &SelectionShape::default())
+    }
+
+    pub(super) fn clipped(&self) -> bool {
+        self.clip.is_some() || self.selection != SelectionShape::default()
+    }
+
+    fn sample(
+        &self,
+        grid: [usize; 4],
+        sources: &mut StrokeSources<'_>,
+        clip: Option<[f64; 4]>,
+        shape: &SelectionShape,
+    ) -> Result<(Vec<i32>, Vec<f32>)> {
+        let rect = self.rect.or(clip).unwrap_or([0.0, 0.0, 1.0, 1.0]);
         let [side, ..] = grid;
         if self.rect.is_some() {
-            let selection = sources.selection(grid, rect, &self.selection)?;
+            let selection = sources.selection(grid, rect, shape)?;
             return Ok(unsafe {
                 collect_samples(|ids, weights, count| {
                     arachne_fill_uv_selection_v1(
@@ -283,7 +311,7 @@ impl UvStroke {
                 })
             });
         }
-        let path = self.path.as_ref().ok_or("笔触缺少印章或半径")?;
+        let path = self.brush_path()?;
         let tip = path.tip.tip_asset.as_deref();
         let texture = path
             .tip
@@ -322,7 +350,7 @@ impl UvStroke {
             roundness: path.tip.roundness,
             grain: path.tip.grain,
         };
-        let bounds = sources.selection(grid, rect, &self.selection)?.bounds;
+        let bounds = sources.selection(grid, rect, shape)?.bounds;
         let Some((frame, tile)) = rasterize_uv_brush(
             grid,
             bounds,
@@ -335,7 +363,7 @@ impl UvStroke {
         ) else {
             return Ok((Vec::new(), Vec::new()));
         };
-        let selection = sources.selection(grid, rect, &self.selection)?;
+        let selection = sources.selection(grid, rect, shape)?;
         let opacity = path.flow.map_or(1.0, |_| self.opacity) as f32;
         Ok(unsafe {
             collect_samples(|ids, weights, count| {
