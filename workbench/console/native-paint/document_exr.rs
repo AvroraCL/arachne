@@ -1,11 +1,12 @@
 //! ZIP scanline EXR export from the document's top-down 8-bit RGBA pixels.
 
+use crate::color_pixels::working_decode_table;
 use crate::exr_scanlines::{image_header, pack_channels};
-use crate::transfer::select_transfer;
+use crate::registration_cache::write_error;
 use std::fs::File;
 use std::io::{self, BufWriter, Error, Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use std::slice::{from_raw_parts, from_raw_parts_mut};
+use std::slice::from_raw_parts;
 use zlib_rs::{compress_bound, Deflate, DeflateFlush, Status};
 
 const BLOCK_ROWS: usize = 16;
@@ -156,19 +157,19 @@ impl Document<'_> {
 /// Path and color ID have their supplied lengths. The path is native bytes on
 /// Unix or little-endian UTF-16 code units on Windows. Source describes height
 /// initialized rows of width RGBA bytes per channel at the signed pitch.
-/// Transfer kind is 0 through 5. References and non-null matrices point to
+/// The source color space has space_length readable bytes. Matrices point to
 /// initialized values. The writable error buffer holds capacity bytes and does
 /// not alias inputs. A nonzero return is its error message size.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_write_document_exr_v2(
+pub unsafe extern "C" fn arachne_write_document_exr_v3(
     path: *const u8,
     path_len: usize,
     pixels: *const u8,
     pitch: isize,
     dimensions: &[usize; 2],
     half: bool,
-    transfer_kind: u8,
-    transfer_params: &[f32; 3],
+    space: *const u8,
+    space_length: usize,
     source: Option<&ColorMatrix>,
     inverse_source: bool,
     target: Option<&ColorMatrix>,
@@ -180,21 +181,14 @@ pub unsafe extern "C" fn arachne_write_document_exr_v2(
 ) -> usize {
     let path = unsafe { from_raw_parts(path, path_len) };
     let color_id = unsafe { from_raw_parts(color_id, id_len) };
+    let Ok(space) = std::str::from_utf8(unsafe { from_raw_parts(space, space_length) }) else {
+        return write_error(Err("invalid working color space".into()), error, capacity);
+    };
     let [width, height] = *dimensions;
-    let transfer = select_transfer::<false>(transfer_kind);
-    let linear = std::array::from_fn(|value| transfer([value as f32 / 255.0; 3], *transfer_params, false)[0]);
+    let linear = working_decode_table(space);
     let matrix = color_matrix(source, inverse_source, target);
     let result = File::create(destination_path(path)).and_then(|file|
         Document { pixels, pitch, width, height, half, linear: &linear,
             matrix: matrix.as_ref(), primaries, color_id }.write(file));
-    match result {
-        Ok(()) => 0,
-        Err(message) => {
-            let message = message.to_string();
-            let count = message.len().min(capacity);
-            let dst = unsafe { from_raw_parts_mut(error, count) };
-            dst.copy_from_slice(&message.as_bytes()[..count]);
-            count
-        }
-    }
+    write_error(result.map_err(Into::into), error, capacity)
 }

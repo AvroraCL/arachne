@@ -141,6 +141,39 @@ fn rgb<const KIND: u8, const ENCODE: bool>(color: [f32; 3], params: [f32; 3], gr
 
 pub(crate) type TransferRgb = fn([f32; 3], [f32; 3], bool) -> [f32; 3];
 
+pub(crate) fn gray_space(space: &str) -> bool {
+    matches!(space, "gray-g22" | "gray-linear")
+}
+
+pub(crate) struct WorkingTransfer {
+    pub(crate) active: bool,
+    gray: bool,
+    encode: (TransferRgb, [f32; 3]),
+    decode: (TransferRgb, [f32; 3]),
+}
+
+impl WorkingTransfer {
+    pub(crate) fn new(space: &str) -> Self {
+        let encode = document_transfer(space, true);
+        let decode = document_transfer(space, false);
+        let gray = gray_space(space);
+        Self {
+            active: encode.kind != LINEAR || gray,
+            gray,
+            encode: (select_transfer::<true>(encode.kind), encode.curve.map(|value| value as f32)),
+            decode: (select_transfer::<false>(decode.kind), decode.curve.map(|value| value as f32)),
+        }
+    }
+
+    pub(crate) fn encode(&self, rgb: [f32; 3]) -> [f32; 3] {
+        (self.encode.0)(rgb, self.encode.1, self.gray)
+    }
+
+    pub(crate) fn decode(&self, rgb: [f32; 3]) -> [f32; 3] {
+        (self.decode.0)(rgb, self.decode.1, self.gray)
+    }
+}
+
 pub(crate) fn select_transfer<const ENCODE: bool>(kind: u8) -> TransferRgb {
     match kind {
         LINEAR => rgb::<LINEAR, ENCODE>,

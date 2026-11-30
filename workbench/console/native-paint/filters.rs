@@ -4,7 +4,7 @@ use crate::composite::{select_blend, straight, NORMAL};
 use crate::drawing_scratch::DrawingScratch;
 use crate::feather_mask::DrawingMask;
 use crate::registration_cache::write_error;
-use crate::transfer::select_transfer;
+use crate::transfer::WorkingTransfer;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 struct BoxPass {
@@ -146,13 +146,9 @@ pub unsafe extern "C" fn arachne_gaussian_blur_v1(
 
 #[repr(C)]
 pub struct SpatialOptions {
-    encode_params: [f32; 3],
-    decode_params: [f32; 3],
     opacity: f32,
     amount: f32,
     threshold: f32,
-    kind: u8,
-    gray: bool,
     mode: u8,
     clipped: bool,
     sharpen: bool,
@@ -193,14 +189,12 @@ fn process_rows<'a>(
 fn composite_spatial_rows(
     target: &mut [[f32; 4]], row_width: usize, left: usize, width: usize,
     blurred: &[[f32; 4]], mask: Option<&[f32]>, options: &SpatialOptions,
+    transfer: Option<&WorkingTransfer>,
 ) {
     let rows = target.chunks_exact_mut(row_width)
         .map(|row| &mut row[left..left + width]).zip(blurred.chunks_exact(width));
     let blend = select_blend(options.mode);
-    if options.sharpen {
-        let encode = select_transfer::<true>(options.kind);
-        let decode = select_transfer::<false>(options.kind);
-        let encoded = options.kind != 0 || options.gray;
+    if let Some(transfer) = transfer {
         let mut prior = None;
         process_rows(rows, width, mask, options, |back, low| {
             let base = straight(back);
@@ -209,8 +203,8 @@ fn composite_spatial_rows(
             let color = match prior {
                 Some((last, color)) if last == key => color,
                 _ => {
-                    let [signal, smooth] = if encoded {
-                        [base, smooth].map(|rgb| encode(rgb, options.encode_params, options.gray))
+                    let [signal, smooth] = if transfer.active {
+                        [base, smooth].map(|rgb| transfer.encode(rgb))
                     } else {
                         [base, smooth]
                     };
@@ -221,7 +215,7 @@ fn composite_spatial_rows(
                         let delta = if active { detail[i] * options.amount } else { 0.0 };
                         (signal[i] + delta).clamp(0.0, 1.0)
                     });
-                    let color = if encoded { decode(sharpened, options.decode_params, options.gray) } else { sharpened };
+                    let color = if transfer.active { transfer.decode(sharpened) } else { sharpened };
                     let color = if options.mode == NORMAL { color } else { blend(base, color) };
                     prior = Some((key, color));
                     color
@@ -263,7 +257,7 @@ pub struct SpatialRegion {
 /// # Safety
 /// Canvas contains width * height readable RGBA pixels. Output is independent.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_plan_spatial_filter_v1(
+pub unsafe extern "C" fn arachne_plan_spatial_filter_v2(
     canvas: *const [f32; 4], width: usize, height: usize,
     radius: f64, options: &SpatialOptions, region: &mut SpatialRegion,
 ) -> bool {
@@ -292,12 +286,18 @@ pub unsafe extern "C" fn arachne_plan_spatial_filter_v1(
 /// # Safety
 /// Region was obtained for this canvas, canvas rows are width RGBA pixels
 /// each, and mask data is valid for and disjoint from the full canvas.
-/// Options comes from the same validated adjustment. Error holds capacity bytes.
+/// Options comes from the same validated adjustment. Space is readable for
+/// space_length bytes. Error holds capacity bytes.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_apply_spatial_filter_v3(
+pub unsafe extern "C" fn arachne_apply_spatial_filter_v4(
     canvas: *mut [f32; 4], width: usize, region: &SpatialRegion,
-    options: &SpatialOptions, mask: Option<&DrawingMask>, error: *mut u8, capacity: usize,
+    options: &SpatialOptions, space: *const u8, space_length: usize,
+    mask: Option<&DrawingMask>, error: *mut u8, capacity: usize,
 ) -> usize {
+    let Ok(space) = std::str::from_utf8(unsafe { from_raw_parts(space, space_length) }) else {
+        return write_error(Err("invalid working color space".into()), error, capacity);
+    };
+    let transfer = options.sharpen.then(|| WorkingTransfer::new(space));
     let SpatialRegion { top, left, width: crop_width, height, half, edge } = *region;
     let canvas = unsafe { from_raw_parts_mut(canvas.add(top * width), height * width) };
     let mut backing = match DrawingScratch::new(crop_width * height, true) {
@@ -310,7 +310,7 @@ pub unsafe extern "C" fn arachne_apply_spatial_filter_v3(
     }
     blur(scratch.as_flattened_mut(), height, crop_width, 4, half, edge);
     let Some(mask) = mask else {
-        composite_spatial_rows(canvas, width, left, crop_width, scratch, None, options);
+        composite_spatial_rows(canvas, width, left, crop_width, scratch, None, options, transfer.as_ref());
         return 0;
     };
     let mut weights = Vec::new();
@@ -326,7 +326,7 @@ pub unsafe extern "C" fn arachne_apply_spatial_filter_v3(
             ids.extend(first..first + crop_width as isize);
         }
         let coverage = unsafe { mask.weights(&ids, &mut weights) };
-        composite_spatial_rows(target, width, left, crop_width, blurred, Some(coverage), options);
+        composite_spatial_rows(target, width, left, crop_width, blurred, Some(coverage), options, transfer.as_ref());
     }
     0
 }

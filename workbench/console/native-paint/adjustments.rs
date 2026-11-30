@@ -3,7 +3,7 @@
 use crate::composite::{luminance, range, select_blend, set_luminance, NORMAL};
 use crate::feather_mask::DrawingMask;
 use crate::mask::{occupied_ids, DOCUMENT_TILE_PIXELS};
-use crate::transfer::select_transfer;
+use crate::transfer::WorkingTransfer;
 use std::ptr::null_mut;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -13,13 +13,9 @@ use program::Program;
 type Rgb = [f32; 3];
 type Curve = [f32; 4096];
 
-#[repr(C)]
-pub struct LayerOptions {
-    encode_params: [f32; 3],
-    decode_params: [f32; 3],
+struct LayerOptions {
+    transfer: WorkingTransfer,
     opacity: f32,
-    kind: u8,
-    gray: bool,
     blend: u8,
 }
 
@@ -50,10 +46,8 @@ fn apply_layer(
     target: &mut [[f32; 4]], mask: Option<(&[isize], &[f32])>,
     options: &LayerOptions, adjust: impl Fn(Rgb) -> Rgb,
 ) {
-    let encode = select_transfer::<true>(options.kind);
-    let decode = select_transfer::<false>(options.kind);
+    let transfer = &options.transfer;
     let blend = select_blend(options.blend);
-    let encoded = options.kind != 0 || options.gray;
     // Consecutive pixels often have identical straight RGB. Reuse the
     // transformed color in a flat run, even when alpha or mask weight varies.
     let mut last: Option<([u32; 3], Rgb)> = None;
@@ -67,9 +61,9 @@ fn apply_layer(
         let mixed = match last {
             Some((previous, mixed)) if previous == key => mixed,
             _ => {
-                let mut color = adjust(if encoded { encode(base, options.encode_params, options.gray) } else { base });
-                if encoded {
-                    color = decode(color, options.decode_params, options.gray);
+                let mut color = adjust(if transfer.active { transfer.encode(base) } else { base });
+                if transfer.active {
+                    color = transfer.decode(color);
                 }
                 let mixed = if options.blend == NORMAL { color } else { blend(base, color) };
                 last = Some((key, mixed));
@@ -271,18 +265,21 @@ pub unsafe extern "C" fn arachne_apply_adjustment_rgb_v1(
 }
 
 /// # Safety
-/// Target has count writable RGBA pixels and options holds valid color
-/// and blend codes. Mask data, if present, is valid for target IDs and
+/// Target has count writable RGBA pixels, space has space_length readable
+/// bytes and blend is a valid mode. Mask data is valid for target IDs and
 /// disjoint from target.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_apply_adjustment_layer_v2(
+pub unsafe extern "C" fn arachne_apply_adjustment_layer_v3(
     program: &PreparedAdjustment, target: *mut [f32; 4], count: usize,
-    options: &LayerOptions, mask: Option<&DrawingMask>,
-) {
+    space: *const u8, space_length: usize, opacity: f32, blend: u8, mask: Option<&DrawingMask>,
+) -> bool {
+    let Ok(space) = std::str::from_utf8(unsafe { from_raw_parts(space, space_length) }) else { return false };
+    let space = if matches!(program.0, Program::Exposure(_)) { "linear" } else { space };
+    let options = LayerOptions { transfer: WorkingTransfer::new(space), opacity, blend };
     let target = unsafe { from_raw_parts_mut(target, count) };
     let Some(mask) = mask else {
-        run(Batch::Layer { target, mask: None, options }, &program.0);
-        return;
+        run(Batch::Layer { target, mask: None, options: &options }, &program.0);
+        return true;
     };
     let mut scratch = Vec::new();
     let mut ids = Vec::with_capacity(count.min(DOCUMENT_TILE_PIXELS));
@@ -291,9 +288,10 @@ pub unsafe extern "C" fn arachne_apply_adjustment_layer_v2(
         occupied_ids(&target[start..end], start, &mut ids);
         if !ids.is_empty() {
             let weights = unsafe { mask.weights(&ids, &mut scratch) };
-            run(Batch::Layer { target, mask: Some((&ids, weights)), options }, &program.0);
+            run(Batch::Layer { target, mask: Some((&ids, weights)), options: &options }, &program.0);
         }
     }
+    true
 }
 
 /// # Safety

@@ -2616,11 +2616,12 @@ identity=np.eye(3)
 source=np.array([[.822495627,.177482652,.00002172],[.03311608,.966864215,.000019705],[.01706429,.072398638,.910537071]])
 target=np.array([[.613097429,.339523166,.047379464],[.070193708,.916353881,.013452359],[.020615593,.109569795,.869814634]])
 primaries=[.713,.293,.165,.830,.128,.044,.32168,.33767]
-lut=decode(np.arange(256,dtype=np.float32)/255,'display-p3')
 with TemporaryDirectory() as directory:
     file=Path(directory)/'二维浮点 画布 🎨.exr'
     covered=set()
-    for pixels in (rgba[::-1,2:45],rgba[:1,:1],rgba[:,::2]):
+    for pixels,space in ((rgba[::-1,2:45],'display-p3'),(rgba[:1,:1],'gray-g22'),
+                         (rgba[:,::2],'rec2020'),(rgba[::-1,1:43],'prophoto-rgb')):
+        lut=decode(np.arange(256,dtype=np.float32)/255,space)
         for bits in (16,32):
             for source_matrix,inverse_source,target_matrix,transform in (
                 (None,False,None,identity),(source,False,target,target@source),
@@ -2637,7 +2638,7 @@ with TemporaryDirectory() as directory:
                 reference=np.empty((h,4,w),dtype=dtype)
                 reference[:,0]=alpha
                 reference[:,1:]=linear[:,:,::-1].transpose(0,2,1)
-                write_document_exr(file,pixels,'display-p3',settings)
+                write_document_exr(file,pixels,space,settings)
                 tags,actual,formats=read(file,w,h,bits)
                 covered.update(formats)
                 assert tags['colorInteropID']==b'lin_ap1_scene'

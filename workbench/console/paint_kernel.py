@@ -939,21 +939,19 @@ def live_preview_frame_kernel():
 
 @lru_cache(maxsize=1)
 def spatial_filter_kernel():
-    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_uint8, c_void_p, create_string_buffer
+    from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_size_t, c_uint8, c_void_p, create_string_buffer
     import numpy as np
-    from image_color_spaces import GRAY_SPACES, transfer_parameters
 
     library = native_paint_library()
-    plan = getattr(library,'arachne_plan_spatial_filter_v1',None)
+    plan = getattr(library,'arachne_plan_spatial_filter_v2',None)
     if plan is None:
         return None
-    solve = getattr(library,'arachne_apply_spatial_filter_v3',None)
+    solve = getattr(library,'arachne_apply_spatial_filter_v4',None)
     if solve is None:
         return None
 
     class Options(Structure):
-        _fields_ = [('encode',c_float*3),('decode',c_float*3),('opacity',c_float),('amount',c_float),
-                    ('threshold',c_float),('kind',c_uint8),('gray',c_bool),('mode',c_uint8),
+        _fields_ = [('opacity',c_float),('amount',c_float),('threshold',c_float),('mode',c_uint8),
                     ('clipped',c_bool),('sharpen',c_bool)]
 
     class Region(Structure):
@@ -963,24 +961,23 @@ def spatial_filter_kernel():
     drawing_mask = POINTER(_drawing_mask_type())
     plan.argtypes = [pixels,c_size_t,c_size_t,c_double,POINTER(Options),POINTER(Region)]
     plan.restype = c_bool
-    solve.argtypes = [pixels,c_size_t,POINTER(Region),POINTER(Options),drawing_mask,c_void_p,c_size_t]
+    solve.argtypes = [pixels,c_size_t,POINTER(Region),POINTER(Options),c_char_p,c_size_t,drawing_mask,c_void_p,c_size_t]
     solve.restype = c_size_t
 
     def prepare(canvas,params,mode,space,clipped,opacity):
         if canvas.ndim!=3 or canvas.shape[2]!=4 or not all(canvas.shape[:2]):
             raise ValueError('空间滤镜的画布格式无效')
         height,width = canvas.shape[:2]
-        kind,*encode = transfer_parameters(space,True)
-        _,*decode = transfer_parameters(space,False)
-        options = Options((c_float*3)(*encode),(c_float*3)(*decode),opacity,
-                          params.get('amount',0)/100,params.get('threshold',0)/255,
-                          kind,space in GRAY_SPACES,BLEND_MODE_CODES[mode],clipped,params['type']=='unsharpMask')
+        options = Options(opacity,params.get('amount',0)/100,params.get('threshold',0)/255,
+                          BLEND_MODE_CODES[mode],clipped,params['type']=='unsharpMask')
         region = Region()
         if not plan(canvas,width,height,params['radius'],byref(options),byref(region)):
             return None
+        name = space.encode('utf8')
         def apply(mask):
             error = create_string_buffer(512)
-            length = solve(canvas,width,byref(region),byref(options),_drawing_mask_arg(mask),error,len(error))
+            length = solve(canvas,width,byref(region),byref(options),name,len(name),
+                           _drawing_mask_arg(mask),error,len(error))
             if length:
                 raise OSError('无法分配空间滤镜临时缓冲区：'+error.raw[:length].decode(errors='replace'))
 
@@ -1704,30 +1701,26 @@ def material_preview_kernel():
 @lru_cache(maxsize=1)
 def adjustment_kernels():
     from contextlib import contextmanager
-    from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_float, c_size_t, c_uint8, c_void_p
+    from ctypes import POINTER, byref, c_bool, c_char_p, c_float, c_size_t, c_uint8, c_void_p
     from json import dumps
     import numpy as np
-    from image_color_spaces import GRAY_SPACES, transfer_parameters
 
     library = native_paint_library()
     prepare = getattr(library,'arachne_prepare_adjustment_v1',None)
     if prepare is None:
         return None
     point = library.arachne_apply_adjustment_rgb_v1
-    layer = getattr(library,'arachne_apply_adjustment_layer_v2',None)
+    layer = getattr(library,'arachne_apply_adjustment_layer_v3',None)
     if layer is None:
         return None
     release = library.arachne_free_adjustment_v1
-
-    class Options(Structure):
-        _fields_ = [('encode',c_float*3),('decode',c_float*3),('opacity',c_float),('kind',c_uint8),
-                    ('gray',c_bool),('blend',c_uint8)]
 
     source = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
     target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     prepare.argtypes,prepare.restype = [c_char_p,c_size_t,POINTER(c_bool)],c_void_p
     point.argtypes,point.restype = [c_void_p,source,target,c_size_t],None
-    layer.argtypes,layer.restype = [c_void_p,target,c_size_t,POINTER(Options),POINTER(_drawing_mask_type())],None
+    layer.argtypes = [c_void_p,target,c_size_t,c_char_p,c_size_t,c_float,c_uint8,POINTER(_drawing_mask_type())]
+    layer.restype = c_bool
     release.argtypes,release.restype = [c_void_p],None
 
     @contextmanager
@@ -1757,14 +1750,10 @@ def adjustment_kernels():
         with program(params) as (handle,neutral):
             if neutral and mode=='normal':
                 return
-            if params['type']=='exposure':
-                space = 'linear'
-            kind,*encode = transfer_parameters(space,True)
-            _,*decode = transfer_parameters(space,False)
-            options = Options((c_float*3)(*encode),(c_float*3)(*decode),opacity,
-                              kind,space in GRAY_SPACES,BLEND_MODE_CODES[mode])
+            name = space.encode('utf8')
             mask = prepare_mask() if prepare_mask is not None else None
-            layer(handle,pixels,len(pixels),byref(options),_drawing_mask_arg(mask))
+            if not layer(handle,pixels,len(pixels),name,len(name),opacity,BLEND_MODE_CODES[mode],_drawing_mask_arg(mask)):
+                raise ValueError('绘制颜色空间无效')
 
     return adjust_rgb,adjust_layer
 
@@ -1948,16 +1937,15 @@ def rgba_decoding_kernel():
 
 @lru_cache(maxsize=1)
 def document_exr_kernel():
-    from ctypes import POINTER, c_bool, c_char_p, c_double, c_float, c_size_t, c_ssize_t, c_uint8, c_void_p, create_string_buffer
+    from ctypes import POINTER, c_bool, c_char_p, c_double, c_float, c_size_t, c_ssize_t, c_void_p, create_string_buffer
     import numpy as np
-    from image_color_spaces import transfer_parameters
 
-    write = getattr(native_paint_library(),'arachne_write_document_exr_v2',None)
+    write = getattr(native_paint_library(),'arachne_write_document_exr_v3',None)
     if write is None:
         return None
     dimensions = c_size_t*2
-    transfer, matrix, primaries = c_float*3,c_double*9,c_float*8
-    write.argtypes = [c_char_p,c_size_t,c_void_p,c_ssize_t,dimensions,c_bool,c_uint8,transfer,
+    matrix,primaries = c_double*9,c_float*8
+    write.argtypes = [c_char_p,c_size_t,c_void_p,c_ssize_t,dimensions,c_bool,c_char_p,c_size_t,
                       POINTER(matrix),c_bool,POINTER(matrix),primaries,c_char_p,c_size_t,c_void_p,c_size_t]
     write.restype = c_size_t
 
@@ -1968,12 +1956,12 @@ def document_exr_kernel():
         if pixels.strides[1:]!=(4,1):
             pixels = np.ascontiguousarray(pixels)
         height,width = pixels.shape[:2]
-        kind,*params = transfer_parameters(space,False)
+        working_space = space.encode('utf8')
         source,target = settings['sourceMatrix'],settings.get('targetMatrix')
         color_id = settings['space'].encode('ascii')
         error = create_string_buffer(512)
         count = write(path,len(path),pixels.ctypes.data,pixels.strides[0],dimensions(width,height),
-                      settings['bitDepth']==16,kind,transfer(*params),
+                      settings['bitDepth']==16,working_space,len(working_space),
                       matrix(*source) if source is not None else None,settings['inverseSource'],
                       matrix(*target) if target is not None else None,primaries(*settings['primaries']),
                       color_id,len(color_id),error,len(error))
