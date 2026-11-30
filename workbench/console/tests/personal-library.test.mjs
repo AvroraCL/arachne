@@ -87,6 +87,43 @@ test('personal resource metadata is versioned, normalized and separate from the 
   assert.equal(cleared.items[item.id].tags,undefined);
 });
 
+test('legacy index fields and UTF-16 labels survive metadata edits and no-op updates',t=>{
+  const {library,args}=fixture(t);
+  const index=path.join(args.root,'index.json');
+  fs.mkdirSync(args.root,{recursive:true});
+  const item={id:'legacy',kind:'images',name:'旧名称\ud83d',assets:{},extra:'旧扩展\udc00'};
+  const original={schemaVersion:1,revision:7,items:{legacy:item},oldOption:'保留'};
+  fs.writeFileSync(index,JSON.stringify(original));
+  assert.deepEqual(library.read(),original);
+  const updated=library.update({revision:7,id:'legacy',patch:{favorite:true,tags:[
+    '  Ｍｅｔａｌ\ufeff','metal','金属','　金属　','a\ud800','a\ufffd'
+  ]}});
+  assert.equal(updated.revision,8);
+  assert.equal(updated.oldOption,'保留');
+  assert.equal(updated.items.legacy.name,item.name);
+  assert.equal(updated.items.legacy.extra,item.extra);
+  assert.deepEqual(updated.items.legacy.tags,['Ｍｅｔａｌ','金属','a\ud800','a\ufffd']);
+  assert.throws(()=>library.rename({revision:7,id:'legacy',name:'被拒绝'}),{status:409,currentRevision:8});
+  const content=fs.readFileSync(index);
+  assert.match(content.toString('utf8'),/"revision": 8,/);
+  assert.deepEqual(library.rename({revision:8,id:'legacy',name:' '+item.name+' '}),updated);
+  assert.deepEqual(fs.readFileSync(index),content);
+  assert.throws(()=>library.rename({revision:8,id:'legacy',name:'😃'.repeat(51)}),/100 个字符/);
+});
+
+test('truncated or structurally damaged personal library indexes are preserved and reported',t=>{
+  const {library,args}=fixture(t);
+  const index=path.join(args.root,'index.json');
+  fs.mkdirSync(args.root,{recursive:true});
+  for(const text of ['{"schemaVersion":1,', '{"schemaVersion":1,"revision":5,"items":[]}',
+    '{"schemaVersion":1,"revision":5.1,"items":{}}']){
+    fs.writeFileSync(index,text);
+    assert.throws(()=>library.read(),{status:500,message:'个人库索引损坏'});
+    assert.throws(()=>library.remove({revision:5,id:'anything'}),{status:500,message:'个人库索引损坏'});
+    assert.equal(fs.readFileSync(index,'utf8'),text);
+  }
+});
+
 test('smart material restores nested layers, maps and editable resources independently of the source project',t=>{
   const {args,docs,asset,bytes,library}=fixture(t);
   const paint=docs.get('a').paint;

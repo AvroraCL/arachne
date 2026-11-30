@@ -23,10 +23,6 @@ const PRESET_CHANGED: &str = "智能材质的图层数据指纹变化";
     rename_all_fields = "camelCase"
 )]
 enum Request {
-    Verify {
-        directory: PathBuf,
-        asset: Asset,
-    },
     Copy {
         source: PathBuf,
         destination: PathBuf,
@@ -37,13 +33,10 @@ enum Request {
         path: PathBuf,
         sha256: String,
     },
-    WriteIndex {
-        index: TextFile,
-    },
 }
 
 #[derive(Deserialize)]
-struct Asset {
+pub(crate) struct Asset {
     id: String,
     sha256: String,
     file: String,
@@ -72,9 +65,9 @@ impl Asset {
 }
 
 #[derive(Deserialize)]
-struct TextFile {
-    path: PathBuf,
-    text: String,
+pub(crate) struct TextFile {
+    pub(crate) path: PathBuf,
+    pub(crate) text: String,
 }
 
 struct StagedFile {
@@ -166,7 +159,7 @@ fn stage_text(text: TextFile) -> Result<StagedFile> {
     Ok(stage)
 }
 
-fn copy_resources(
+pub(crate) fn copy_resources(
     source: &Path,
     destination: &Path,
     assets: &[Asset],
@@ -215,12 +208,19 @@ fn copy_resources(
     Ok(digest)
 }
 
+pub(crate) fn checked_asset_path(directory: &Path, asset: &Asset) -> Result<PathBuf> {
+    let check = asset.check(directory)?;
+    verify_png(&check, None, &mut [0; 64 * 1024])?;
+    Ok(check.file)
+}
+
+pub(crate) fn write_index(path: PathBuf, text: String) -> Result<()> {
+    stage_text(TextFile { path, text })?.publish()?;
+    Ok(())
+}
+
 pub(crate) fn run(input: impl Read, mut output: impl Write) -> Result<()> {
     match serde_json::from_reader(input)? {
-        Request::Verify { directory, asset } => {
-            verify_png(&asset.check(&directory)?, None, &mut [0; 64 * 1024])?;
-            output.write_all(b"null")?;
-        }
         Request::Copy {
             source,
             destination,
@@ -238,10 +238,6 @@ pub(crate) fn run(input: impl Read, mut output: impl Write) -> Result<()> {
                 return Err(PRESET_CHANGED.into());
             }
             output.write_all(&bytes)?;
-        }
-        Request::WriteIndex { index } => {
-            stage_text(index)?.publish()?;
-            output.write_all(b"null")?;
         }
     }
     Ok(())
