@@ -9,14 +9,15 @@ import {pathTraceOptions} from './path-trace-render.mjs';
 import {cyclesResource} from './cycles-resource.mjs';
 import {renderBookmarkLimit} from './public/paint-delivery-options.mjs';
 import {checkedTexturePreset} from './public/texture-export-presets.mjs';
-import {callProjectKernel} from './project-transaction.mjs';
+import {callProjectFileKernel,callProjectKernel} from './project-transaction.mjs';
 
 export const paintExportTypes=['paint-export','paint-texture-export','paint-glb-export'];
 let baseUrl='',stopping=false,generation=0,queue=[];
 const active=new Map();
 const encode=value=>Buffer.from(JSON.stringify(value));
+const parse=bytes=>JSON.parse(bytes.toString('utf8'));
 function jobKernel(operation,input){
-  const result=callProjectKernel('jobs_call',operation,input,bytes=>JSON.parse(bytes.toString('utf8')));
+  const result=callProjectKernel('jobs_call',operation,input,parse);
   if(result===undefined)throw Error('后台任务状态无效');
   return result;
 }
@@ -34,19 +35,22 @@ function damagedJob(pid,jid,reason){
 }
 export function getJob(pid,jid){
   const folder=jobDir(pid,jid),file=path.join(folder,'job.json');
-  let bytes;
+  let result;
   try{
-    const stat=fs.lstatSync(file);
-    if(!stat.isFile()||stat.size>32*1024*1024)return damagedJob(pid,jid,'记录文件类型或大小无效');
-    bytes=Buffer.from(fs.readFileSync(file,'utf8'));
-  }
-  catch(error){
-    if(error.code==='ENOENT'||error.code==='ENOTDIR')throw error;
+    result=callProjectFileKernel(folder,'jobs_call',0,encode([pid,jid]),parse);
+  }catch(error){
     return damagedJob(pid,jid,`无法读取记录（${error.code||'读取失败'}）`);
   }
-  const {job,reason}=jobKernel(0,Buffer.concat([Buffer.from(JSON.stringify([pid,jid])+'\n'),bytes]));
-  if(reason)return damagedJob(pid,jid,reason);
-  return failedRecovery.get(file)||job;
+  if(result===undefined)throw Object.assign(Error('找不到后台任务记录'),{code:'ENOENT'});
+  if(result.reason)return damagedJob(pid,jid,result.reason);
+  return failedRecovery.get(file)||result.job;
+}
+function readSnapshot(pid,jid,revision){
+  const doc=callProjectFileKernel(jobDir(pid,jid),'jobs_call',4,encode([pid,revision]),parse);
+  if(doc===undefined)throw Object.assign(Error('找不到任务的冻结快照'),{code:'ENOENT'});
+  if(doc===false)throw Object.assign(Error('任务快照损坏，无法读取冻结修订'),{status:422});
+  if(doc===null)throw Object.assign(Error('任务快照与冻结修订不一致'),{status:409});
+  return doc;
 }
 export function listJobs(pid){
   const dir=path.join(projectDir(pid),'jobs');
@@ -118,28 +122,12 @@ function queuedJob(doc,type,requestId,retryOf=null,task=null){
 }
 function enqueue(doc,items){
   if(stopping)throw Object.assign(Error('工作台正在关闭'),{status:503});
-  const created=[];
-  let snapshot=null;
-  fs.mkdirSync(path.join(projectDir(doc.id),'jobs'),{recursive:true});
-  try{
-    for(const job of items){
-      const folder=jobDir(doc.id,job.id);
-      fs.mkdirSync(folder);
-      created.push(folder);
-      const file=path.join(folder,'snapshot.json');
-      if(snapshot){
-        try{fs.linkSync(snapshot,file);}
-        catch(error){
-          if(!['EXDEV','ENOSYS','ENOTSUP','EPERM'].includes(error.code))throw error;
-          fs.copyFileSync(snapshot,file,fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE);
-        }
-      }else{atomic(file,doc);snapshot=file;}
-      update(job,{});
-    }
-  }catch(error){
-    for(const folder of created)fs.rmSync(folder,{recursive:true,force:true});
-    throw error;
-  }
+  const updated=new Date().toISOString();
+  const jobs=items.map(job=>({id:job.id,record:{...job,updated}}));
+  const saved=callProjectFileKernel(path.join(projectDir(doc.id),'jobs'),'jobs_call',3,encode({snapshot:doc,jobs}),()=>true);
+  if(!saved)throw Error('无法保存后台任务和冻结修订');
+  for(const job of items)job.updated=updated;
+  generation+=items.length;
   queue.push(...items);
   drain();
 }
@@ -193,7 +181,8 @@ export function submit(pid,type,revision,requestId,task=null,retryOf=null,render
     if(prior.revision!==revision||prior.type!==type||(prior.retryOf||null)!==retryOf)throw Error('请求编号已用于其他任务');
     return prior;
   }
-  const doc=retryOf?JSON.parse(fs.readFileSync(path.join(jobDir(pid,retryOf),'snapshot.json'),'utf8')):read(pid);if(revision!==doc.revision){const e=Error('项目版本已改变');e.status=409;throw e;}
+  const doc=retryOf?readSnapshot(pid,retryOf,revision):read(pid);
+  if(!retryOf&&revision!==doc.revision){const e=Error('项目版本已改变');e.status=409;throw e;}
   if((doc.workflowType===PAINT)!==type.startsWith('paint-'))throw Error('涂装任务需要对应的涂装工程');
   if(exportPaint){
     const current=read(pid);
@@ -235,8 +224,7 @@ async function executeJob(entry){
   try{
     update(job,transition('start'));
     const snapshot=path.join(jobDir(job.projectId,job.id),'snapshot.json');
-    const doc=JSON.parse(fs.readFileSync(snapshot,'utf8'));
-    if(doc.id!==job.projectId||doc.revision!==job.revision)throw Error('任务快照与冻结修订不一致');
+    const doc=readSnapshot(job.projectId,job.id,job.revision);
     const registerBrowser=browser=>{entry.browser=browser;};
     const action=()=>runPaintJob(job,doc,{stage,update,runProcess,getJob,listJobs,signal,registerBrowser,snapshot});
     if(lane==='file')await action();

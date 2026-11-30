@@ -19,12 +19,13 @@ extern "C" {
     fn open_read(path: *const u8, length: usize) -> i32;
     fn read(fd: i32, data: *mut u8, length: usize) -> i32;
     fn close(fd: i32);
-    fn write_synced(path: *const u8, length: usize, data: *const u8, bytes: usize) -> i32;
+    fn write_exclusive(path: *const u8, length: usize, data: *const u8, bytes: usize, flush: i32) -> i32;
     fn rename(from: *const u8, from_length: usize, to: *const u8, to_length: usize) -> i32;
     fn remove_marker(path: *const u8, length: usize) -> i32;
     fn remove_stage(path: *const u8, length: usize, unpublished: i32);
     fn exists(path: *const u8, length: usize) -> i32;
     fn ensure_dir(path: *const u8, length: usize) -> i32;
+    fn clone_file(from: *const u8, from_length: usize, to: *const u8, to_length: usize) -> i32;
 }
 
 pub(crate) struct HostReader(i32);
@@ -94,11 +95,21 @@ fn host_result(value: i32) -> Result<(), Failure> {
 }
 
 pub(crate) fn sync_write(path: &str, bytes: &[u8]) -> Result<(), Failure> {
-    host_result(unsafe { write_synced(path.as_ptr(), path.len(), bytes.as_ptr(), bytes.len()) })
+    write(path, bytes, true)
+}
+
+pub(crate) fn write(path: &str, bytes: &[u8], flush: bool) -> Result<(), Failure> {
+    host_result(unsafe {
+        write_exclusive(path.as_ptr(), path.len(), bytes.as_ptr(), bytes.len(), i32::from(flush))
+    })
 }
 
 pub(crate) fn replace(from: &str, to: &str) -> Result<(), Failure> {
     host_result(unsafe { rename(from.as_ptr(), from.len(), to.as_ptr(), to.len()) })
+}
+
+pub(crate) fn clone_snapshot(from: &str, to: &str) -> Result<(), Failure> {
+    host_result(unsafe { clone_file(from.as_ptr(), from.len(), to.as_ptr(), to.len()) })
 }
 
 pub(crate) fn create_stage() -> Result<String, Failure> {
@@ -238,6 +249,19 @@ fn publish_new(stage: &[u8], project: &[u8]) -> Result<bool, Failure> {
     Ok(true)
 }
 
+fn replace_document(name: &[u8], bytes: &[u8]) -> Result<bool, Failure> {
+    let name = std::str::from_utf8(name).map_err(|_| Failure::Invalid)?;
+    if name.is_empty() || matches!(name, "." | "..") || name.contains(['/', '\0']) {
+        return Err(Failure::Invalid);
+    }
+    prepare_directory("")?;
+    let stage = create_stage()?;
+    let temporary = format!("{stage}/document");
+    let result = write(&temporary, bytes, false).and_then(|()| replace(&temporary, name));
+    clear_stage(&stage, result.is_err());
+    result.map(|()| true)
+}
+
 fn status(result: Result<bool, Failure>) -> i32 {
     match result {
         Ok(recovered) => i32::from(recovered),
@@ -295,5 +319,20 @@ pub unsafe extern "C" fn transaction_publish_new(
     status(publish_new(
         unsafe { from_raw_parts(stage, stage_len) },
         unsafe { from_raw_parts(project, project_len) },
+    ))
+}
+
+/// # Safety
+/// Both buffers must be readable for their given lengths.
+#[no_mangle]
+pub unsafe extern "C" fn transaction_replace_document(
+    name: *const u8,
+    name_len: usize,
+    document: *const u8,
+    document_len: usize,
+) -> i32 {
+    status(replace_document(
+        unsafe { from_raw_parts(name, name_len) },
+        unsafe { from_raw_parts(document, document_len) },
     ))
 }

@@ -1,7 +1,18 @@
 use crate::output;
+use crate::transaction::{
+    clear_stage, clone_snapshot, create_stage, path_exists, prepare_directory, replace,
+    valid_project_id, write, Failure, HostReader,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue};
-use std::{collections::BTreeMap, slice::from_raw_parts};
+use std::{collections::BTreeMap, io::Read, slice::from_raw_parts};
+
+const RECORD_LIMIT: usize = 32 * 1024 * 1024;
+
+#[link(wasm_import_module = "files")]
+extern "C" {
+    fn regular_file_size(path: *const u8, length: usize) -> f64;
+}
 
 #[link(wasm_import_module = "clock")]
 extern "C" {
@@ -125,10 +136,92 @@ fn check_record<'a>(project: &str, id: &str, bytes: &'a [u8]) -> JobRecord<'a> {
 }
 
 fn load_record(input: &[u8]) -> Option<Vec<u8>> {
-    let delimiter = input.iter().position(|&byte| byte == b'\n')?;
-    let (header, body) = input.split_at(delimiter);
-    let (project, id): (&str, &str) = serde_json::from_slice(header).ok()?;
-    serde_json::to_vec(&check_record(project, id, &body[1..])).ok()
+    let (project, id): (&str, &str) = serde_json::from_slice(input).ok()?;
+    let path = "job.json";
+    let size = unsafe { regular_file_size(path.as_ptr(), path.len()) };
+    if size == -1.0 || size == -2.0 {
+        return None;
+    }
+    if !(0.0..=RECORD_LIMIT as f64).contains(&size) {
+        return serde_json::to_vec(&invalid("记录文件类型或大小无效")).ok();
+    }
+    let file = HostReader::open(path).ok()??;
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.take(RECORD_LIMIT as u64 + 1).read_to_end(&mut bytes).ok()?;
+    let result = if bytes.len() > RECORD_LIMIT {
+        invalid("记录文件类型或大小无效")
+    } else {
+        check_record(project, id, &bytes)
+    };
+    serde_json::to_vec(&result).ok()
+}
+
+fn load_snapshot(input: &[u8]) -> Option<Vec<u8>> {
+    #[derive(Deserialize)]
+    struct Header {
+        id: String,
+        revision: f64,
+    }
+    let (project, revision): (&str, f64) = serde_json::from_slice(input).ok()?;
+    let mut file = HostReader::open("snapshot.json").ok()??;
+    let mut document = Vec::new();
+    file.read_to_end(&mut document).ok()?;
+    Some(match serde_json::from_slice::<Header>(&document) {
+        Ok(header) if header.id == project && header.revision == revision => document,
+        Ok(_) => b"null".to_vec(),
+        Err(_) => b"false".to_vec(),
+    })
+}
+
+fn publish_jobs(input: &[u8]) -> Result<Vec<u8>, Failure> {
+    #[derive(Deserialize)]
+    struct Queued<'a> {
+        id: &'a str,
+        record: &'a RawValue,
+    }
+    #[derive(Deserialize)]
+    struct Batch<'a> {
+        snapshot: &'a RawValue,
+        #[serde(borrow)]
+        jobs: Vec<Queued<'a>>,
+    }
+    let Batch { snapshot, jobs } = serde_json::from_slice(input).map_err(|_| Failure::Invalid)?;
+    if jobs.iter().any(|job| !valid_project_id(job.id)) {
+        return Err(Failure::Invalid);
+    }
+    prepare_directory("")?;
+    let mut published = Vec::with_capacity(jobs.len());
+    let mut frozen = None::<String>;
+    for job in jobs {
+        let result = (|| {
+            if path_exists(job.id) {
+                return Err(Failure::Host);
+            }
+            let stage = create_stage()?;
+            let snapshot_path = format!("{stage}/snapshot.json");
+            let result = match &frozen {
+                Some(source) => clone_snapshot(source, &snapshot_path),
+                None => write(&snapshot_path, snapshot.get().as_bytes(), false),
+            }
+            .and_then(|()| {
+                write(&format!("{stage}/job.json"), job.record.get().as_bytes(), false)
+            })
+            .and_then(|()| replace(&stage, job.id));
+            if result.is_err() {
+                clear_stage(&stage, true);
+            }
+            result
+        })();
+        if let Err(error) = result {
+            for directory in published {
+                clear_stage(directory, true);
+            }
+            return Err(error);
+        }
+        published.push(job.id);
+        frozen.get_or_insert_with(|| format!("{}/snapshot.json", job.id));
+    }
+    Ok(b"true".to_vec())
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -229,6 +322,8 @@ pub unsafe extern "C" fn jobs_call(operation: u32, input: *const u8, length: usi
         0 => load_record(bytes),
         1 => schedule(bytes),
         2 => transition(bytes),
+        3 => publish_jobs(bytes).ok(),
+        4 => load_snapshot(bytes),
         _ => None,
     })
 }

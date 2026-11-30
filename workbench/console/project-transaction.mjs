@@ -29,13 +29,30 @@ const files={
     return host(()=>{fs.mkdirSync(file(address,length),{recursive:true});return 0;});
   },
   open_read(address,length){return host(()=>fs.openSync(file(address,length),'r'),-2);},
+  regular_file_size(address,length){
+    return host(()=>{
+      const stat=fs.lstatSync(file(address,length));
+      return stat.isFile()?stat.size:-3;
+    },-2);
+  },
   read(fd,address,length){return host(()=>fs.readSync(fd,view(address,length),0,length,null));},
   close(fd){host(()=>fs.closeSync(fd));},
-  write_synced(address,length,data,bytes){
-    return host(()=>{fs.writeFileSync(file(address,length),view(data,bytes),{flag:'wx',flush:true});return 0;});
+  write_exclusive(address,length,data,bytes,flush){
+    return host(()=>{fs.writeFileSync(file(address,length),view(data,bytes),{flag:'wx',flush:Boolean(flush)});return 0;});
   },
   rename(from,fromLength,to,toLength){
     return host(()=>{fs.renameSync(file(from,fromLength),file(to,toLength));return 0;});
+  },
+  clone_file(from,fromLength,to,toLength){
+    return host(()=>{
+      const source=file(from,fromLength),target=file(to,toLength);
+      try{fs.linkSync(source,target);}
+      catch(error){
+        if(!['EXDEV','ENOSYS','ENOTSUP','EPERM'].includes(error.code))throw error;
+        fs.copyFileSync(source,target,fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE);
+      }
+      return 0;
+    });
   },
   remove_marker(address,length){
     return host(()=>{fs.unlinkSync(file(address,length));return 0;});
@@ -87,12 +104,12 @@ export function listProjectRecords(folder,entries,includeSource){
   return result;
 }
 
-function transact(folder,operation){
+function transact(folder,operation,badRecord=invalid){
   const core=projectKernel();
   active={folder,error:null};
   try{
     const result=operation(core);
-    if(result===2)throw invalid();
+    if(result===2)throw badRecord();
     if(active.error)throw active.error;
     if(result===3)throw Error('无法写入或恢复工程保存记录');
     return result===1;
@@ -104,27 +121,27 @@ export function recoverProjectTransaction(folder){
   return transact(folder,core=>core.transaction_recover());
 }
 
-export function saveProjectTransaction(folder,project,history){
-  const historyText=JSON.stringify(history)+'\n',projectText=JSON.stringify(project,null,2)+'\n';
-  const historyLength=Buffer.byteLength(historyText),projectLength=Buffer.byteLength(projectText);
+function writeDocuments(folder,entry,left,right,badRecord){
+  const leftLength=Buffer.byteLength(left),rightLength=Buffer.byteLength(right);
   transact(folder,core=>{
-    const length=historyLength+projectLength,offset=core.transaction_alloc(length);
+    const length=leftLength+rightLength,offset=core.transaction_alloc(length);
     try{
-      view(offset,historyLength).write(historyText);
-      view(offset+historyLength,projectLength).write(projectText);
-      return core.transaction_save(offset,historyLength,offset+historyLength,projectLength);
+      view(offset,leftLength).write(left);
+      view(offset+leftLength,rightLength).write(right);
+      return core[entry](offset,leftLength,offset+leftLength,rightLength);
     }finally{core.transaction_free(offset,length);}
-  });
+  },badRecord);
+}
+
+export function saveProjectTransaction(folder,project,history){
+  writeDocuments(folder,'transaction_save',JSON.stringify(history)+'\n',JSON.stringify(project,null,2)+'\n');
 }
 
 export function publishNewProject(projects,stage,project){
-  const name=Buffer.from(stage),document=Buffer.from(JSON.stringify(project,null,2)+'\n');
-  transact(projects,core=>{
-    const length=name.length+document.length,offset=core.transaction_alloc(length);
-    try{
-      view(offset,name.length).set(name);
-      view(offset+name.length,document.length).set(document);
-      return core.transaction_publish_new(offset,name.length,offset+name.length,document.length);
-    }finally{core.transaction_free(offset,length);}
-  });
+  writeDocuments(projects,'transaction_publish_new',stage,JSON.stringify(project,null,2)+'\n');
+}
+
+export function replaceJsonFile(target,value){
+  writeDocuments(path.dirname(target),'transaction_replace_document',path.basename(target),JSON.stringify(value,null,2)+'\n',
+    ()=>Error('无法保存 JSON，文件名无效'));
 }

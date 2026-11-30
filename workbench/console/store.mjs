@@ -14,7 +14,7 @@ export const DATA=dataDirectory(ROOT);
 fs.mkdirSync(path.join(DATA,'projects'),{recursive:true});
 const portableDocument=doc=>({...doc,source:portableSource(doc.source)});
 export const hash=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
-export function atomic(file,value){fs.mkdirSync(path.dirname(file),{recursive:true});const tmp=file+'.'+crypto.randomUUID()+'.tmp';fs.writeFileSync(tmp,JSON.stringify(value,null,2)+'\n');fs.renameSync(tmp,file);}
+export {replaceJsonFile as atomic} from './project-transaction.mjs';
 const projectIdPattern=/^[\w-]{1,100}$/;
 export function projectDir(id){
   if(!projectIdPattern.test(id))throw Error('工程 ID 无效');

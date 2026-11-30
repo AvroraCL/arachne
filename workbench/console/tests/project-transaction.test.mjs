@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {listProjectRecords,publishNewProject,recoverProjectTransaction,saveProjectTransaction} from '../project-transaction.mjs';
+import {listProjectRecords,publishNewProject,recoverProjectTransaction,replaceJsonFile,saveProjectTransaction} from '../project-transaction.mjs';
 
 const entry=new URL('../project-transaction.mjs',import.meta.url).href;
 const before={id:'p',revision:3,paint:{layers:[]}};
@@ -127,4 +127,23 @@ test('project catalog preserves ordering and isolates missing or corrupt project
   const summary=listProjectRecords(projects,entries,false);
   assert.deepEqual(summary,[{id:'older',name:'较早',revision:null,created:10},{id:'newer',name:'较新',revision:2,created:20}]);
   assert.deepEqual(listProjectRecords(projects,entries,true).at(-1).source,{material:'机翼'});
+});
+
+test('a failed JSON replacement preserves the previous document and discards temporary data',t=>{
+  const {dir}=fixture(t);
+  const folder=path.join(dir,'工作区 设置');
+  const file=path.join(folder,'布局.json');
+  const first={name:'建模',opacity:.75},second={name:'绘制',opacity:.25};
+  replaceJsonFile(file,first);
+  const rename=fs.renameSync;
+  const fail=t.mock.method(fs,'renameSync',(source,target)=>{
+    if(target===file)throw Object.assign(Error('simulated rename failure'),{code:'EACCES'});
+    return rename(source,target);
+  });
+  assert.throws(()=>replaceJsonFile(file,second),{code:'EACCES'});
+  assert.equal(fs.readFileSync(file,'utf8'),JSON.stringify(first,null,2)+'\n');
+  assert.deepEqual(fs.readdirSync(folder),['布局.json']);
+  fail.mock.restore();
+  replaceJsonFile(file,second);
+  assert.equal(fs.readFileSync(file,'utf8'),JSON.stringify(second,null,2)+'\n');
 });
