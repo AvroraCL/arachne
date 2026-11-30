@@ -12,16 +12,16 @@ use std::path::{Path, PathBuf};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-type Pixel = [u8; 14];
+pub(crate) type Pixel = [u8; 14];
 type Fingerprints = BTreeMap<String, String>;
 
-struct Channel {
-    name: &'static str,
-    start: usize,
-    samples: usize,
+pub(crate) struct Channel {
+    pub name: &'static str,
+    pub start: usize,
+    pub samples: usize,
 }
 
-const CHANNELS: [Channel; 8] = [
+pub(crate) const CHANNELS: [Channel; 8] = [
     Channel {
         name: "color",
         start: 0,
@@ -66,10 +66,11 @@ const CHANNELS: [Channel; 8] = [
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Inputs {
+pub(crate) struct Inputs {
     revision: u64,
     binding_fingerprint: String,
-    asset_fingerprints: Vec<String>,
+    #[serde(default)]
+    pub asset_fingerprints: Vec<String>,
     active_channels: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bake_fingerprint: Option<String>,
@@ -77,18 +78,18 @@ struct Inputs {
     model_fingerprint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     material_fingerprint: Option<String>,
-    draft: bool,
+    pub draft: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Config {
-    out: PathBuf,
-    render_view: bool,
+pub(crate) struct Config {
+    pub out: PathBuf,
+    pub render_view: bool,
     // Straight bytes in the same layout as the composited texels.
-    base: Pixel,
+    pub base: Pixel,
     #[serde(flatten)]
-    inputs: Inputs,
+    pub inputs: Inputs,
 }
 
 #[derive(Default, Serialize)]
@@ -271,7 +272,7 @@ fn write_support_images(
     Ok(())
 }
 
-fn write_bake(
+pub(crate) fn write_bake(
     config: Config,
     size: [usize; 2],
     pixels: &[Pixel],

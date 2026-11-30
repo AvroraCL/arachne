@@ -89,6 +89,18 @@ pub struct MaterialAtlas {
 }
 
 impl MaterialAtlas {
+    pub(crate) fn bake_masks(
+        cache: PathBuf,
+        bundle: PathBuf,
+        material: String,
+        step: usize,
+    ) -> Result<(usize, [Vec<u8>; 4])> {
+        let atlas = Self::load(Request {cache, bundle, material, step, surface_only: false})?;
+        let eligible = atlas.top.expect("full atlas contains the top projection").eligible;
+        let written = vec![0; eligible.len()];
+        Ok((atlas.side, [atlas.protected, atlas.collision, written, eligible]))
+    }
+
     fn load(request: Request) -> Result<Self> {
         let Request {
             cache,

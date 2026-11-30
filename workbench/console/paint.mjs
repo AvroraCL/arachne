@@ -794,6 +794,12 @@ export function paintInput(doc,binding=paintBinding(doc)){
   return {activeChannels:activePaintChannels(paint),fillMaterialPlans:fillMaterialPlans(doc),materialPlan:compileMaterialGraph(doc.paint.materialGraph,doc.paint.assets),materialFingerprint:materialFingerprint(doc),source:doc.source,paint,revision:doc.revision,bindingFingerprint:binding,...(modelFingerprint(doc)?{modelFingerprint:modelFingerprint(doc)}:{}),
     assets:Object.fromEntries(Object.keys(doc.paint.assets).map(id=>[id,assetPath(doc,id)]))};
 }
+export function usesNativeFillBake({paint,materialPlan,materialFingerprint}){
+  return !materialPlan&&!materialFingerprint&&paint.layers.every(layer=>
+    (layer.kind==='fill'||layer.kind==='group')&&!layer.materialId&&!layer.projector&&layer.space!=='uv'&&
+    layer.fillProjection?.mode!=='triplanar'&&
+    (layer.maskEnabled===false||!layer.maskStrokes?.length&&!layer.maskEffects?.some(effect=>effect.enabled&&effect.opacity>0)));
+}
 function liveOperationAllowed(doc,operation){
   if(operation.op==='image')return ['stroke','transform','clear','updateLayer','layoutLayers','transformMask'].includes(operation.action)||
     operation.action==='addLayer'&&['gradient','shape'].includes(operation.kind);
@@ -2109,7 +2115,8 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
         }
       }
       stage(j,(draft?'生成 1K 试算':'合成八通道并写回原 UV')+' · '+name);
-      await run(key,compose,python,['-X','utf8',path.join(ROOT,'paint_worker.py')]);
+      if(usesNativeFillBake(compose))await run(key,compose,paintToolsExecutable(),['bake-material-fills']);
+      else await run(key,compose,python,['-X','utf8',path.join(ROOT,'paint_worker.py')]);
       const report=JSON.parse(await fsp.readFile(path.join(output,'report.json'),{encoding:'utf8',signal}));
       await verifyPaintBake(scoped,report,output,{draft,binding:scopeBinding,signal});
       return report;

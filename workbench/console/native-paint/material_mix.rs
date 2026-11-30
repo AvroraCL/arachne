@@ -11,6 +11,74 @@ use std::slice::{from_raw_parts, from_raw_parts_mut};
 const WIDTH: usize = 14;
 const NORMAL_COMBINE: u8 = 20;
 
+pub(crate) type WorkingPixel = [f32; WIDTH];
+
+pub(crate) enum FillSamples<'a, const C: usize> {
+    Narrow(&'a [[f32; C]]),
+    Wide(&'a [[f64; C]]),
+}
+
+fn blend_mode(name: &str) -> Result<u8, &'static str> {
+    Ok(match name {
+        "normal" => NORMAL, "multiply" => 1, "screen" => 2, "overlay" => 3,
+        "darken" => 6, "lighten" => 7, "add" => 10, "difference" => 12,
+        "subtract" => 14, "normalCombine" => NORMAL_COMBINE,
+        _ => return Err("材质混合模式无效"),
+    })
+}
+
+pub(crate) struct FillBlend {
+    pub column: usize,
+    pub opacity: f64,
+    pub rotation: Option<[f64; 2]>,
+    mode: u8,
+}
+
+impl FillBlend {
+    pub(crate) fn new(column: usize, opacity: f64, mode: &str, rotation: Option<[f64; 2]>) -> Result<Self, &'static str> {
+        Ok(Self { column, opacity, rotation, mode: blend_mode(mode)? })
+    }
+
+    pub(crate) fn apply<const C: usize>(
+        &self, target: &mut [WorkingPixel], ids: &[isize], weights: &[f64],
+        ink: FillSamples<'_, C>, scalar: Option<f64>,
+    ) {
+        assert!(matches!(C, 1|3) && self.column + C <= WIDTH && (self.mode != NORMAL_COMBINE || C == 3));
+        let descriptor = |samples, width, len, kind| {
+            assert!(len == 1 || len == ids.len());
+            GraphSamples { samples, row_stride: if len == 1 { 0 } else { C as isize * width }, channel_stride: width, kind }
+        };
+        let ink = match ink {
+            FillSamples::Narrow(rows) => descriptor(rows.as_ptr().cast(), 4, rows.len(), 0),
+            FillSamples::Wide(rows) => descriptor(rows.as_ptr().cast(), 8, rows.len(), 1),
+        };
+        let empty = GraphSamples { samples: std::ptr::null(), row_stride: 0, channel_stride: 0, kind: 0 };
+        let [cos, sin] = self.rotation.unwrap_or([1.0, 0.0]);
+        let layer = MaterialLayer { mask: empty, decal_alpha: empty, opacity: 1.0, cos, sin, mark_coverage: false, strokes: false, input_only: false };
+        let channel = MaterialChannel {
+            ink, alpha: empty, overlay: empty, overlay_alpha: empty, column: self.column, components: C,
+            opacity: self.opacity, mode: self.mode, normalize_ink: false, rotate: self.rotation.is_some(),
+            weak_overlay: scalar.is_some() && self.mode == 3, complement: scalar.map_or(0.0, |value| (1.0 - value) as f32),
+        };
+        let anchors = AnchorTiles { coverage: std::ptr::null_mut(), luminance: std::ptr::null_mut() };
+        if ink.kind == 0 {
+            write_channel::<C, false>(target, &mut [], ids, weights, 0, &layer, &channel, &anchors);
+        } else {
+            write_channel::<C, true>(target, &mut [], ids, weights, 0, &layer, &channel, &anchors);
+        }
+    }
+
+    pub(crate) fn plain_scalar(&self) -> bool {
+        self.mode == NORMAL
+    }
+}
+
+pub(crate) fn pack_bake_pixels(input: &[WorkingPixel], output: &mut [[u8; WIDTH]]) {
+    assert_eq!(input.len(), output.len());
+    // These typed slices establish the packer's extent and disjointness.
+    unsafe { arachne_pack_material_v3(input.as_ptr(), output.as_mut_ptr().cast(), input.len(), WIDTH, true) };
+}
+
 // Use the same order as the material worker's three-component reduction.
 macro_rules! normals {
     ($combined:ident,$rgb:ident,$ty:ty) => {

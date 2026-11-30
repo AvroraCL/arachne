@@ -848,8 +848,35 @@ try{
   ].join('\n')],{encoding:'utf8'}).trim();
   const patternUpload=await api(tiledPaint+'/assets',{revision:tiled.revision,name:'四色标记.png',data:pattern});
   const normalUpload=await api(tiledPaint+'/assets',{revision:patternUpload.document.revision,name:'切线法线.png',data:packedFiles['蓝钢_Normal.png']});
+  const staticFolder=await api(tiledPaint+'/commands',{revision:normalUpload.document.revision,operations:[
+    {op:'add',kind:'group',patch:{name:'原生烘焙文件夹',opacity:.63,mask:patternUpload.asset.id}}
+  ]});
+  const staticFill=await api(tiledPaint+'/commands',{revision:staticFolder.revision,operations:[
+    {op:'add',kind:'fill',parentId:staticFolder.paint.layers[0].id,patch:{
+      name:'彩色平铺与法线',opacity:.79,blend:'overlay',maskBase:.81,maskEnabled:true,
+      channels:{color:true,metallic:false,roughness:true,normal:true,alpha:true},
+      channelBlend:{normal:'normalCombine',roughness:'overlay'},
+      values:{color:'#a0b0ce',metallic:.12,roughness:.79,alpha:.42},tiling:{repeat:2,repeatY:.75,rotation:24,offsetX:.1,offsetY:-.07},
+      maps:{color:patternUpload.asset.id,normal:normalUpload.asset.id}
+    }},
+    {op:'add',kind:'fill',patch:{name:'纯色与标量',opacity:.43,blend:'screen',values:{color:'#685442',metallic:.13,roughness:.37}}}
+  ]});
+  const nativeFill=await job(tiledRoute,'preview',{revision:staticFill.revision,requestId:'native-fill-byte-comparison'});
+  const bakeFolder=path.join(data,'projects',tiled.id,'jobs',nativeFill.id);
+  const config=JSON.parse(await fs.readFile(path.join(bakeFolder,'paint-input.json'),'utf8'));
+  const legacyInput=path.join(bakeFolder,'python-reference.json'),legacyOutput=path.join(bakeFolder,'python-reference');
+  await fs.writeFile(legacyInput,JSON.stringify({...config,out:legacyOutput}));
+  execFileSync(pythonExecutable(),['-X','utf8',path.join(root,'paint_worker.py'),legacyInput],{windowsHide:true,timeout:90000});
+  const reference=JSON.parse(await fs.readFile(path.join(legacyOutput,'report.json'),'utf8'));
+  assert.deepEqual(nativeFill.paintReport,reference);
+  for(const name of ['base.png','coverage.png']){
+    assert.deepEqual(await fs.readFile(path.join(bakeFolder,'paint',name)),await fs.readFile(path.join(legacyOutput,name)),name);
+  }
+  const beforeGraph=await api(tiledPaint+'/undo',{revision:staticFill.revision,steps:2});
+  assert.deepEqual(beforeGraph.paint.layers,normalUpload.document.paint.layers);
+  console.log('PASS native UV fills, folder image mask, normal rotation and channel blending match the 4K reference bytes');
   const tiledGraph=mappedLibraryMaterial({color:patternUpload.asset.id,normal:normalUpload.asset.id},normalUpload.document.paint.assets,{normalFormat:'directx'});
-  const tilingSeed=await api(tiledPaint+'/commands',{revision:normalUpload.document.revision,operations:[
+  const tilingSeed=await api(tiledPaint+'/commands',{revision:beforeGraph.revision,operations:[
     {op:'library',library:'materials',id:'pattern',action:'create',patch:{name:'四色材质',graph:tiledGraph}},
     {op:'add',kind:'fill',patch:{name:'四色填充',materialId:'pattern',channels:{color:true,normal:true,roughness:true,metallic:true}}},
     {op:'image',action:'create',documentId:'center',patch:{name:'固定在 UV 中心的标记'}},

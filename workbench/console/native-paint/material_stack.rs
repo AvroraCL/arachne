@@ -14,11 +14,11 @@ const CHANNELS: [&str; 8] = [
     "alpha",
     "ao",
 ];
-const SKIP: u8 = 0;
-const DRAW: u8 = 1;
+pub(crate) const SKIP: u8 = 0;
+pub(crate) const DRAW: u8 = 1;
 const ANCHOR_INPUT: u8 = 2;
 const INSPECT_MASK: u8 = 3;
-const GROUP: u8 = 4;
+pub(crate) const GROUP: u8 = 4;
 const INSPECT_GROUP: u8 = 5;
 
 fn one() -> f64 {
@@ -66,12 +66,19 @@ struct Stack {
 
 #[repr(C)]
 pub struct PlannedLayer {
-    channels: [f64; CHANNELS.len()],
-    effects: u64,
-    scope_from: isize,
-    action: u8,
+    pub(crate) channels: [f64; CHANNELS.len()],
+    pub(crate) effects: u64,
+    pub(crate) scope_from: isize,
+    pub(crate) action: u8,
     anchors: u8,
-    mask_enabled: bool,
+    pub(crate) mask_enabled: bool,
+}
+
+pub(crate) fn plan_bake(layers: serde_json::Value) -> Result<Vec<PlannedLayer>, String> {
+    let layers: Vec<Layer> = serde_json::from_value(layers).map_err(|error| error.to_string())?;
+    let mut output: Vec<_> = (0..layers.len()).map(|_| PlannedLayer::default()).collect();
+    plan(Stack {layers, inspect: None, isolated: None}, &mut output).map_err(str::to_owned)?;
+    Ok(output)
 }
 
 impl Default for PlannedLayer {

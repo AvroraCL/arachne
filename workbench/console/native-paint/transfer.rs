@@ -73,6 +73,10 @@ macro_rules! sample_curve {
 sample_curve!(sample, f32);
 sample_curve!(sample_f64, f64);
 
+pub(crate) fn decode_srgb64(value: f64) -> f64 {
+    sample_f64::<SRGB, false>(value, [0.0; 3])
+}
+
 macro_rules! apply_transfer {
     ($encode:expr, $kind:expr, $run:ident, $input:expr, $output:expr, $params:expr, $gray:expr) => {
         match ($kind, $encode) {

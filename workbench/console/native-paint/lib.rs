@@ -179,6 +179,8 @@ mod material_mask_stack;
 mod material_stack;
 mod material_images;
 mod material_bake_output;
+mod material_bake_job;
+pub use material_bake_job::bake_material_fills;
 mod material_eval;
 pub use material_images::normalize_material_images;
 mod material_raster;

@@ -42,6 +42,10 @@ impl Pixels {
 }
 
 impl MaterialImage {
+    pub(crate) fn bytes(&self) -> (&[u8], [usize; 2]) {
+        (self.pixels.bytes(), self.size)
+    }
+
     fn read(file: File, key: &Key) -> Result<Self> {
         let (size, pixels) =
             read_material(BufReader::new(file), key.channels, key.edge, &key.profile)?;
@@ -134,6 +138,14 @@ pub struct MaterialImageCache {
 }
 
 impl MaterialImageCache {
+    pub(crate) fn bake_cache() -> Self {
+        Self { entries: IndexMap::new(), budget: 256 * 1024 * 1024, bytes: 0, policy: Policy::Job }
+    }
+
+    pub(crate) fn bake_image(&mut self, file: PathBuf, channels: u8) -> Result<Arc<MaterialImage>> {
+        self.load(Key {file, channels, edge: 0, profile: String::new()}, None, true)
+    }
+
     fn load(
         &mut self,
         key: Key,

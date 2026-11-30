@@ -1359,6 +1359,31 @@ fn sample_texture<const C: usize, const PREMULTIPLY: bool, const OUTPUT: usize>(
     true
 }
 
+pub(crate) fn sample_material_fill<const C: usize>(
+    bytes: &[u8], [width, height]: [usize; 2], uv: &[[f64; 2]], repeat: bool, srgb: bool,
+) -> Option<Vec<[f64; C]>> {
+    assert_eq!(bytes.len(), width * height * C);
+    let pixels = bytes.as_chunks::<C>().0;
+    let mut output = Vec::with_capacity(uv.len());
+    let locate = |coordinate: f64, size: usize| {
+        if repeat {
+            texture_address::<1>((coordinate - coordinate.floor()) * size as f64 - 0.5, size)
+        } else {
+            texture_address::<0>(coordinate.clamp(0.0, 1.0) * (size - 1) as f64, size)
+        }
+    };
+    if !sample_texture::<C, false, C>(
+        |y, x| pixels[y * width + x], &mut output.spare_capacity_mut()[..uv.len()],
+        texture_decode_table(srgb), &LINEAR_BYTES,
+        |i| Some((locate(uv[i][0], width)?, locate(uv[i][1], height)?)), |pixel| pixel,
+    ) {
+        return None;
+    }
+    // The sampling kernel initialized each of the requested output rows.
+    unsafe { output.set_len(uv.len()) };
+    Some(output)
+}
+
 /// Sample 8-bit material texels with clamped, tiled or graph addressing.
 /// # Safety
 /// Image and coordinate views describe valid element-aligned buffers in their
