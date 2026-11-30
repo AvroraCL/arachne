@@ -19,7 +19,10 @@ mod gltf_input;
 mod layer_batch;
 mod layout;
 mod material_graph;
+mod model_binding;
 mod node_wires;
+#[path = "../../obj_input.rs"]
+mod obj_input;
 mod placement;
 mod profile;
 mod profile_gltf;
@@ -202,7 +205,7 @@ fn edit(request: Request) -> Result<Option<Selection>, &'static str> {
 }
 
 mod wasm {
-    use super::{edit, gltf_input, layer_batch, material_graph, profile, profile_gltf, Request, INVALID};
+    use super::{edit, gltf_input, layer_batch, material_graph, model_binding, obj_input, profile, profile_gltf, Request, INVALID};
     use std::ptr::slice_from_raw_parts_mut;
 
     #[no_mangle]
@@ -274,6 +277,46 @@ mod wasm {
             Ok(materials) => reply(&materials),
             Err(error) => reply(&serde_json::json!({ "error": error })),
         }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn bind_model_steps(
+        pointer: *const u8, length: usize, request_len: usize, model_len: usize
+    ) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        let (request, payload) = bytes.split_at(request_len);
+        let (model, topology) = payload.split_at(model_len);
+        match model_binding::bind_steps(request, model, topology) {
+            Ok(result) => reply_bytes(result),
+            Err(error) => reply(&serde_json::json!({ "error": error })),
+        }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn obj_inspection_chunk_size() -> usize {
+        obj_input::INPUT_CHUNK
+    }
+
+    #[no_mangle]
+    pub extern "C" fn open_obj_inspection() -> *mut obj_input::ObjInspection {
+        Box::into_raw(Box::new(obj_input::ObjInspection::default()))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn inspect_obj_chunk(
+        state: *mut obj_input::ObjInspection, pointer: *const u8, length: usize, last: bool,
+    ) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match unsafe { &mut *state }.push(bytes, last) {
+            Ok(Some(materials)) => reply(&materials),
+            Ok(None) => 0,
+            Err(error) => reply(&serde_json::json!({ "error": error.to_string() })),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn close_obj_inspection(state: *mut obj_input::ObjInspection) {
+        drop(unsafe { Box::from_raw(state) });
     }
 
     fn profile_reply(result: Result<Vec<u8>, &'static str>) -> u64 {

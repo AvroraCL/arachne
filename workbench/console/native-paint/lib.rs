@@ -251,6 +251,7 @@ mod mesh_vectors;
 mod model_transform;
 mod morphology;
 mod obj_import;
+mod obj_input;
 mod obj_material;
 pub use obj_import::import_obj;
 mod paint_batch;

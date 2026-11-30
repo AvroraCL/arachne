@@ -10,6 +10,7 @@ import {prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {captureVertexPositions,transformVertexPositions} from '../public/model-edit-steps.mjs';
 
 import {profileFile,profileScene} from '../public/profile-model.mjs';
+import {inspectObj} from '../public/uv-selection-geometry.mjs';
 
 test.before(async()=>{
   const originalFetch=globalThis.fetch;
@@ -55,6 +56,10 @@ test('project geometry fingerprint invalidates on changes and rejects singular t
   assert.throws(()=>validateModelState(next),/绑定/);
   const singular=structuredClone(state);singular.steps[0].matrix[0]=0;singular.nativeSteps[0].matrix[0]=0;
   assert.throws(()=>validateModelState(singular),/绑定/);
+  const {nativeSteps,...pending}=state;
+  assert.equal(validateModelState(pending,{pendingBinding:true}),pending);
+  assert.throws(()=>validateModelState(pending),/绑定/);
+  assert.throws(()=>validateModelState({...pending,nativeSteps:null},{pendingBinding:true}),/绑定/);
 });
 
 
@@ -312,4 +317,28 @@ test('SVG GLB preserves UV islands, typed indices, material color and local axes
       assert.deepEqual(glb.subarray(start,start+view.byteLength),Buffer.from(array.buffer,array.byteOffset,array.byteLength));
     }
   }
+});
+
+test('streamed OBJ inspection keeps legacy labels, split Unicode and complete face UV references',async()=>{
+  const coordinates=[
+    'v 0 0 0','v 1 0 0','v 0 1 0','vt 0 0','vt 1 0','vt 0 1'
+  ].join('\r\n')+'\r\n';
+  const prefix=coordinates+'f 1/1 2/2 3/3\r\n';
+  const material='usemtl "';
+  // End the first 256 KiB chunk in the middle of the first CJK character.
+  const gap='\n'.repeat(256*1024-Buffer.byteLength(prefix+material)-1);
+  const utf8=new File([prefix,gap,material,'机翼#表面" # 注释\r\nf -3/-3 -2/-2 \\\r\n -1/-1\r\n',
+    'usemtl 支架\r\nf 1 2 3\r\n'],'分段.obj');
+  const legacy=new File([coordinates,material,Buffer.from('bbfad2ed23b1edc3e6','hex'),'" # comment\r\nf 1/1 2/2 3/3\r\n'],'旧稿.obj');
+  const [split,gb]=await Promise.all([inspectObj(utf8),inspectObj(legacy)]);
+  assert.deepEqual(split,[['默认材质','默认材质'],['机翼#表面','机翼#表面']]);
+  assert.deepEqual(gb,[['机翼#表面','机翼#表面']]);
+  const continuedFace='f 1/1 2/2 \\\r';
+  const lineGap='\n'.repeat(256*1024-Buffer.byteLength(coordinates+continuedFace));
+  const splitNewline=new File([coordinates,lineGap,continuedFace,'\n3/3\r\n'],'分段换行.obj');
+  assert.deepEqual(await inspectObj(splitNewline),[['默认材质','默认材质']]);
+  await assert.rejects(inspectObj(new File([coordinates,'f 1/1 2/2 3/4'],'bad.obj')),/编号超出范围/);
+  await assert.rejects(inspectObj(new File([coordinates,'f 1/1 2/2 3 # mixed'],'mixed.obj')),/UV 引用不完整/);
+  await assert.rejects(inspectObj(new File([coordinates,'f 1/1 2/2 \\\r\n'],'pending.obj')),/续行不完整/);
+  await assert.rejects(inspectObj(new File([coordinates,'f 1 2 3'],'no-uv.obj')),/没有可用的 UV/);
 });

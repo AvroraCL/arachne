@@ -10,6 +10,7 @@ members = ["stroke-wasm", "transaction-wasm", "uv-selection-wasm"]
 
 [workspace.dependencies]
 base64 = "=0.22.1"
+encoding_rs = "=0.8.35"
 flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.151", features = ["float_roundtrip", "raw_value"] }
@@ -37,7 +38,7 @@ crc32fast = "=1.5.6"
 image-webp = "=0.2.4"
 indexmap.workspace = true
 jpeg-decoder = { version = "=0.3.2", default-features = false }
-encoding_rs = "=0.8.35"
+encoding_rs.workspace = true
 unicode-normalization = "=0.1.24"
 caseless = "=0.2.2"
 lcms2 = { version = "=6.3.0", default-features = false, features = ["static"] }

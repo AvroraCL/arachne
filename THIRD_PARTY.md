@@ -17,7 +17,7 @@
 
 桌面启动使用 Rust 的 `libloading` 检查随包绘制库。[版权与许可](workbench/console/release-support/licenses/Rust-PNG-LICENSES.txt)随两种桌面包分发。
 
-OBJ 与 MTL 导入使用 `encoding_rs` 读取 GB18030 文本。文件名匹配使用 `unicode-normalization` 和 `caseless`，相关版权及 Unicode 数据许可也随桌面包分发。
+OBJ 导入预检的 WebAssembly 与原生 OBJ／MTL 导入使用 `encoding_rs` 读取 GB18030 文本。文件名匹配使用 `unicode-normalization` 和 `caseless`。[版权与许可](workbench/console/release-support/licenses/Rust-PNG-LICENSES.txt)随桌面包分发。
 
 绘制区用 `memmap2` 将大尺寸临时合成缓冲映射到文件。[MIT 版权与许可](workbench/console/release-support/licenses/Rust-PNG-LICENSES.txt)随两种桌面包分发。
 

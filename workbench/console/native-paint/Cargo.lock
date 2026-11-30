@@ -67,6 +67,7 @@ name = "arachne_uv_selection"
 version = "0.0.0"
 dependencies = [
  "earcut",
+ "encoding_rs",
  "i_overlay",
  "indexmap",
  "serde",

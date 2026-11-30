@@ -7,7 +7,7 @@ import {axisColors} from './viewport-colors.mjs';
 import {createObjectOrigins,objectOriginCenter} from './viewport-origins.mjs';
 import {loadModelTopology,primitiveTopology,mergePrimitiveAliases,linkedVertexGroups} from './paint-model-topology.mjs';
 import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-kernel.mjs';
-import {captureVertexPositions,modelStepForSource,transformVertexPositions,writeVertexPositions} from './model-edit-steps.mjs';
+import {captureVertexPositions,transformVertexPositions,writeVertexPositions} from './model-edit-steps.mjs';
 import {smoothSelectedVertices} from './mesh-smoothing.mjs';
 import {visitTriangles} from './paint-model-marquee.mjs';
 
@@ -739,18 +739,8 @@ export function createPaintModeling(report, project = {}) {
       try {
         const raw = JSON.stringify(nextUndo);
         if (project.save) {
-          let topology=topologyMeta;
-          if(nextUndo.some(step=>step.targets.some(target=>target.mesh!==undefined))&&!topology)
-            topology=(await loadModelTopology(currentProject)).primitives;
-          const nativeSteps=nextUndo.map(step=>modelStepForSource(step,target=>{
-            const mesh=meshes[target.mesh],node=target.id!==undefined?objects.get(target.id):ownerOf(mesh);
-            const object=node?.userData.original?.userData.modelingLabel;
-            if(target.id!==undefined)return {object};
-            const primitive=mesh.userData.original.userData.modelingPrimitive;
-            return {object,vertices:target.vertices.map(id=>topology?.[primitive]?.vertices[id])};
-          }));
           const version=nextUndo.some(step=>step.type==='vertexPositions')?2:1;
-          await project.save({version,binding:context.binding,modelSha256:context.modelSha256,steps:nextUndo,nativeSteps},expectedRevision,expectedProject);
+          await project.save({version,binding:context.binding,modelSha256:context.modelSha256,steps:nextUndo},expectedRevision,expectedProject);
           // Local cache is optional after the authoritative project commit.
           try{localStorage.setItem(storageKey,raw);}catch{}
         }else localStorage.setItem(storageKey,raw);

@@ -316,34 +316,62 @@ export const documentGeometry={
   }
 };
 
-function projectReply(entry,request,read,contents){
+function projectReply(entry,request,read,contents,tail){
   requireKernel();
   const input=encoder.encode(JSON.stringify(request));
-  const inputLength=input.length+(contents?.byteLength??0),pointer=kernel.allocate(inputLength);
-  let output=0,length=0;
+  const contentLength=contents?.byteLength??0;
+  const inputLength=input.length+contentLength+(tail?.byteLength??0),pointer=kernel.allocate(inputLength);
   try{
     const buffer=new Uint8Array(kernel.memory.buffer,pointer,inputLength);
     buffer.set(input);
     if(contents)buffer.set(contents,input.length);
-    const packed=kernel[entry](pointer,inputLength,input.length);
-    output=Number(packed&0xffffffffn);
-    length=Number(packed>>32n);
-    return read(new Uint8Array(kernel.memory.buffer,output,length));
+    if(tail)buffer.set(tail,input.length+contentLength);
+    const packed=kernel[entry](pointer,inputLength,input.length,contentLength);
+    return kernelReply(packed,read);
   }finally{
-    if(output)kernel.release(output,length);
     kernel.release(pointer,inputLength);
   }
 }
 
-function projectJSON(entry,request,contents){
-  return projectReply(entry,request,bytes=>{
-    const result=JSON.parse(decoder.decode(bytes));
-    if(result?.error)throw Object.assign(Error(result.error),result.status===undefined?{}:{status:result.status});
-    return result;
-  },contents);
+function kernelReply(packed,read){
+  const output=Number(packed&0xffffffffn),length=Number(packed>>32n);
+  try{return read(new Uint8Array(kernel.memory.buffer,output,length));}
+  finally{if(output)kernel.release(output,length);}
+}
+
+function readProjectJSON(bytes){
+  const result=JSON.parse(decoder.decode(bytes));
+  if(result?.error)throw Object.assign(Error(result.error),result.status===undefined?{}:{status:result.status});
+  return result;
+}
+
+function projectJSON(entry,request,contents,tail){
+  return projectReply(entry,request,readProjectJSON,contents,tail);
 }
 
 export const inspectGltf=(bytes,attachmentNames)=>projectJSON('inspect_gltf',attachmentNames,bytes);
+export function bindModelSteps(model,steps,topology,modelSha256){
+  const bytes=value=>value instanceof Uint8Array?value:encoder.encode(JSON.stringify(value));
+  return projectJSON('bind_model_steps',{steps,modelSha256},bytes(model),topology==null?undefined:bytes(topology));
+}
+
+export async function inspectObj(file){
+  requireKernel();
+  const chunkSize=kernel.obj_inspection_chunk_size();
+  const pointer=kernel.allocate(chunkSize),state=kernel.open_obj_inspection();
+  try{
+    for(let start=0;;start+=chunkSize){
+      const end=Math.min(start+chunkSize,file.size);
+      const bytes=new Uint8Array(await file.slice(start,end).arrayBuffer());
+      new Uint8Array(kernel.memory.buffer,pointer,bytes.length).set(bytes);
+      const reply=kernel.inspect_obj_chunk(state,pointer,bytes.length,end===file.size);
+      if(reply)return kernelReply(reply,readProjectJSON);
+    }
+  }finally{
+    kernel.close_obj_inspection(state);
+    kernel.release(pointer,chunkSize);
+  }
+}
 
 export function buildProfileMeshes(parts){
   return projectReply('build_profile_meshes',parts,reply=>{

@@ -9,7 +9,7 @@ import {paintToolsExecutable} from './paint-tools.mjs';
 import {installGlbRegistration} from './model-registration.mjs';
 import {verifyPaint} from './paint.mjs';
 import {registeredViewportModel} from './viewport.mjs';
-import {nativeModelSteps,validateModelState} from './model-binding.mjs';
+import {nativeModelSteps,readModelMetadata,validateModelState} from './model-binding.mjs';
 import {surfaceBindingKey,validateSurfaceBindings} from './paint-surface-bindings.mjs';
 import {isStrokeBlock} from './public/stroke-blocks.mjs';
 import {encodeStrokeBlock,unpackStrokeBlock} from './stroke-compaction.mjs';
@@ -21,14 +21,14 @@ const json=async file=>JSON.parse(await fs.readFile(file,'utf8'));
 const conflict=doc=>Object.assign(Error('旧工程在迁移期间发生修改，请重新迁移当前修订'),
   {status:409,currentRevision:doc.revision});
 
-function rebind(snapshot,glb,topology,meta){
+function rebind(snapshot,glbMetadata,topology,meta){
   const digest=meta.source_sha256;
   function bind(state){
     if(!state)return state;
     if(state.modelSha256!==meta.rawGlbSha256)
       throw Error('无法确认旧建模记录的网格编号；原工程未修改');
     const next={...state,binding:digest.slice(0,32),modelSha256:digest,
-      nativeSteps:nativeModelSteps(glb,state.steps,topology)};
+      nativeSteps:nativeModelSteps(glbMetadata,state.steps,topology,digest)};
     validateModelState(next);return next;
   }
   if(snapshot.modeling)snapshot.modeling=bind(snapshot.modeling);
@@ -100,9 +100,8 @@ async function migrate(doc,signal){
     const meta=await json(path.join(staging,'metadata.json'));
     const snapshot=structuredClone(doc);
     if(hashes.size){
-      const glb=await fs.readFile(path.join(staging,'model.glb'));
-      rebind(snapshot,JSON.parse(glb.toString('utf8',20,20+glb.readUInt32LE(12))),
-        await json(path.join(staging,'topology.json')),meta);
+      rebind(snapshot,readModelMetadata(path.join(staging,'model.glb')),
+        await fs.readFile(path.join(staging,'topology.json')),meta);
     }
     const assets=Object.entries(snapshot.paint.assets);
     const current=read(doc.id);

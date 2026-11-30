@@ -1,6 +1,6 @@
 import {syncSelectMenu} from './paint-select.mjs';
 import {modelTemplates} from './model-templates.mjs';
-import {inspectGltf} from './uv-selection-geometry.mjs';
+import {inspectGltf,inspectObj} from './uv-selection-geometry.mjs';
 
 const defaultProjectName='示例模型 · PBR 涂装';
 const MiB=1024*1024;
@@ -23,47 +23,6 @@ async function checkArchive(file){
 
 const modelExtension=/\.(glb|gltf|obj|svg)$/i;
 const fileNameKey=name=>name.normalize('NFC').toLowerCase();
-function withoutObjComment(line){
-  if(!line.includes('#'))return line;
-  let quoted=false;
-  for(let i=0;i<line.length;i++){
-    if(line[i]==='"'&&line[i-1]!=='\\')quoted=!quoted;
-    else if(line[i]==='#'&&!quoted&&(i===0||/\s/.test(line[i-1])))return line.slice(0,i);
-  }
-  return line;
-}
-
-async function objMaterials(file){
-  const probe=await file.slice(0,256*1024).arrayBuffer();
-  let encoding='utf-8';
-  try{new TextDecoder(encoding,{fatal:true}).decode(probe,{stream:probe.byteLength<file.size});}
-  catch{encoding='gb18030';}
-  const materials=new Set();
-  let pending='',continued='',material='默认材质';
-  const read=line=>{
-    const value=withoutObjComment(continued+line).trim();
-    if(value.length>65536)throw Error('OBJ 中有过长的指令');
-    if(value.endsWith('\\')){continued=value.slice(0,-1)+' ';return;}
-    continued='';
-    const match=/^(usemtl|f)\s+(.+)$/.exec(value);
-    if(!match)return;
-    if(match[1]==='usemtl')material=match[2].replace(/^"|"$/g,'')||'默认材质';
-    else if(/\s/.test(match[2])&&match[2].trim().split(/\s+/).every(corner=>/^[^/]+\/[^/]+/.test(corner)))
-      materials.add(material);
-  };
-  const reader=file.stream().pipeThrough(new TextDecoderStream(encoding,{fatal:true})).getReader();
-  try{
-    for(let chunk=await reader.read();!chunk.done;chunk=await reader.read()){
-      const lines=(pending+chunk.value).split('\n');
-      pending=lines.pop();
-      if(pending.length>65536)throw Error('OBJ 中有过长的指令');
-      for(const line of lines)read(line);
-    }
-    if(pending)read(pending);
-  }finally{await reader.cancel().catch(()=>{});}
-  if(!materials.size)throw Error('OBJ 网格没有可用的 UV，请先展开 UV');
-  return [...materials].map(name=>[name,name]);
-}
 
 async function checkModel(files){
   const models=files.filter(file=>modelExtension.test(file.name));
@@ -88,7 +47,7 @@ async function checkModel(files){
     throw Error('配套文件不能重名');
   const size=files.reduce((bytes,item)=>bytes+item.size,0);
   if(size>128*MiB)throw Error(label+' 和配套文件合计不能超过 128 MiB');
-  if(format==='obj')return {file,format,entries:await objMaterials(file),attachments,size};
+  if(format==='obj')return {file,format,entries:await inspectObj(file),attachments,size};
   const entries=inspectGltf(new Uint8Array(await file.arrayBuffer()),attachments.map(item=>item.name));
   return {file,format,entries,attachments,size};
 }

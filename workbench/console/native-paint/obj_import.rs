@@ -2,18 +2,16 @@
 
 use crate::glb_binary::write_glb;
 use crate::mesh_vectors::{cross, difference, dot, Point};
+use crate::obj_input::{corners, material_name, Corner, ObjText, Result, DEFAULT_MATERIAL, INPUT_CHUNK};
 use crate::obj_material::{read_materials, write_material};
-use encoding_rs::GB18030;
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
-pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const DEFAULT_MATERIAL: &str = "默认材质";
 const DEFAULT_OBJECT: &str = "物体";
 const MAX_GLB: usize = 128 * 1024 * 1024;
 
@@ -37,63 +35,19 @@ struct Attachment {
 
 fn preserve_by_default() -> bool { true }
 
-fn decode(bytes: &[u8]) -> Result<Cow<'_, str>> {
-    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    let prefix = &bytes[..bytes.len().min(256 * 1024)];
-    match std::str::from_utf8(prefix) {
-        Err(error) if error.error_len().is_some_and(|n| error.valid_up_to() + n < prefix.len()) => {
-            GB18030.decode_without_bom_handling_and_without_replacement(bytes)
-                .ok_or_else(|| "OBJ／MTL 不是有效的 GB18030 文本".into())
-        }
-        _ => Ok(Cow::Borrowed(std::str::from_utf8(bytes)
-            .map_err(|_| "OBJ／MTL 不是有效的 UTF-8 文本")?)),
-    }
-}
-
-fn without_comment(line: &str) -> &str {
-    // A literal "#" belongs to a mesh name or a quoted texture path.
-    let (mut quoted, mut previous) = (false, ' ');
-    for (index, char) in line.char_indices() {
-        if char == '"' && previous != '\\' {
-            quoted = !quoted;
-        } else if char == '#' && !quoted && previous.is_whitespace() {
-            return &line[..index];
-        }
-        previous = char;
-    }
-    line
-}
-
 pub(crate) fn statements(path: &Path, mut apply: impl FnMut(&str, &str) -> Result<()>) -> Result<()> {
-    let data = fs::read(path)?;
-    let source = decode(&data)?;
-    let mut continued = String::new();
-    for (index, line) in source.lines().flat_map(|line| line.split('\r')).enumerate() {
-        let joined;
-        let line = if continued.is_empty() { line } else {
-            joined = format!("{continued}{line}");
-            &joined
-        };
-        let line = without_comment(line).trim();
-        if line.len() > 65536 && line.chars().count() > 65536 {
-            return Err(format!("OBJ／MTL 第 {} 行过长", index + 1).into());
-        }
-        if let Some(next) = line.strip_suffix('\\') {
-            continued = format!("{next} ");
-            continue;
-        }
-        continued.clear();
-        if !line.is_empty() {
-            let (kind, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-            apply(kind, rest.trim()).map_err(|error| -> Box<dyn std::error::Error> {
-                format!("OBJ／MTL 第 {} 行：{error}", index + 1).into()
-            })?;
-        }
+    let mut file = fs::File::open(path)?;
+    let mut remaining = file.metadata()?.len();
+    let mut parser = ObjText::default();
+    let mut bytes = Vec::new();
+    loop {
+        let size = remaining.min(INPUT_CHUNK as u64) as usize;
+        bytes.resize(size, 0);
+        file.read_exact(&mut bytes)?;
+        remaining -= size as u64;
+        parser.push(&bytes, remaining == 0, &mut apply)?;
+        if remaining == 0 { return Ok(()); }
     }
-    if !continued.is_empty() {
-        return Err("OBJ／MTL 的续行不完整".into());
-    }
-    Ok(())
 }
 
 pub(crate) fn values(text: &str, count: usize) -> Result<Vec<f64>> {
@@ -103,46 +57,6 @@ pub(crate) fn values(text: &str, count: usize) -> Result<Vec<f64>> {
         return Err("坐标或材质数值无效".into());
     }
     Ok(values)
-}
-
-fn obj_index(text: &str, count: usize) -> Result<usize> {
-    let index: i64 = text.parse().map_err(|_| "顶点、UV 或法线编号无效")?;
-    let index = if index > 0 { index - 1 } else if index < 0 { count as i64 + index } else { -1 };
-    if !(0..count as i64).contains(&index) {
-        return Err("顶点、UV 或法线编号超出范围".into());
-    }
-    Ok(index as usize)
-}
-
-#[derive(Clone, Copy)]
-struct Corner {
-    vertex: usize,
-    uv: Option<usize>,
-    normal: Option<usize>,
-}
-
-fn corners(text: &str, counts: [usize; 3]) -> Result<Vec<Corner>> {
-    let mut vertices = HashSet::new();
-    let mut corners = Vec::new();
-    for entry in text.split_whitespace() {
-        let mut fields = entry.split('/');
-        let vertex = obj_index(fields.next().unwrap(), counts[0])?;
-        let optional = |text: Option<&str>, count| {
-            text.filter(|s| !s.is_empty()).map(|s| obj_index(s, count)).transpose()
-        };
-        let uv = optional(fields.next(), counts[1])?;
-        let normal = optional(fields.next(), counts[2])?;
-        if fields.next().is_some() { return Err("面角引用格式无效".into()); }
-        if !vertices.insert(vertex) || corners.len() == 256 {
-            return Err("每个面须包含 3–256 个不同顶点".into());
-        }
-        corners.push(Corner { vertex, uv, normal });
-    }
-    if corners.len() < 3 { return Err("每个面须包含 3–256 个不同顶点".into()); }
-    if corners.iter().any(|corner| corner.uv.is_some() != corners[0].uv.is_some()) {
-        return Err("同一个面的 UV 引用不完整".into());
-    }
-    Ok(corners)
 }
 
 fn cross2([ax, ay]: [f64; 2], [bx, by]: [f64; 2], [cx, cy]: [f64; 2]) -> f64 {
@@ -260,8 +174,7 @@ impl Obj {
                     }
                 }
                 "usemtl" => {
-                    let label = name_or(text.trim_matches('"'), DEFAULT_MATERIAL);
-                    if label.chars().count() > 250 { return Err("材质名称超过 250 字".into()); }
+                    let label = material_name(text)?;
                     material = model.materials.insert_full(label.into(), ()).0;
                 }
                 "mtllib" if !text.is_empty() => model.libraries.push(text.to_owned()),
@@ -508,6 +421,9 @@ mod tests {
             "o 内支架\r\n", "f 1 2 4\r\n");
         let (object_bytes, _, failed) = encoding_rs::GBK.encode(source);
         assert!(!failed);
+        let preview = crate::obj_input::ObjInspection::default()
+            .push(&object_bytes, true).unwrap().unwrap();
+        assert_eq!(preview, vec![("外壳".into(), "外壳".into())]);
         fs::write(&obj, object_bytes).unwrap();
         fs::write(&mtl, "\u{feff}newmtl 外壳\nmap_Kd \"表面 E\u{301}.PNG\"\n").unwrap();
         let mut info = png::Info::with_size(2, 1);

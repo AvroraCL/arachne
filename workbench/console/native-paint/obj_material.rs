@@ -3,7 +3,8 @@
 use crate::bicubic_resize::bilinear_gray;
 use crate::document_png::{encode, luma_byte};
 use crate::glb_image::Image;
-use crate::obj_import::{statements, values, GlbBuilder, Result};
+use crate::obj_import::{statements, values, GlbBuilder};
+use crate::obj_input::Result;
 use caseless::Caseless;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};

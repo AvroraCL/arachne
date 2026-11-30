@@ -30,12 +30,14 @@ const digest=value=>crypto.createHash('sha256').update(JSON.stringify(value)).di
 const invalid=()=>{throw Error('建模命令或模型绑定无效');};
 export function saveProjectModel(doc,{revision,modeling}){
   if(revision!==doc.revision)throw Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
-  validateModelState(modeling);
+  validateModelState(modeling,{pendingBinding:true});
   if(modeling.version===2&&doc.source.format!=='glb')invalid();
   const model=registeredViewportModel(doc);
   if(viewportManifest(doc).key!==modeling.binding||model.sha256!==modeling.modelSha256)invalid();
-  verifyModelStepTargets(model.file,modeling);
-  return commit(doc.id,revision,next=>{pinSurfaceInputs(next);next.modeling=structuredClone(modeling);return next;},[{op:'model',steps:modeling.steps.length}]);
+  const nativeSteps=verifyModelStepTargets(model.file,modeling);
+  const bound={...modeling,nativeSteps};
+  if(modeling.nativeSteps===undefined)validateModelState(bound);
+  return commit(doc.id,revision,next=>{pinSurfaceInputs(next);next.modeling=structuredClone(bound);return next;},[{op:'model',steps:bound.steps.length}]);
 }
 function location(doc,legacyScene){
   const fingerprint=modelFingerprint(doc),native=doc.source.format==='glb';
