@@ -2,13 +2,16 @@
 
 use crate::byte_box::BoxFilter;
 use crate::color_pixels::DecodeRgba;
+use crate::icc::{png_cicp_space, profile_bytes};
+use crate::icc_pixels::convert_rgba_in_place;
+use crate::transfer::{document_transfer, select_transfer};
 use png::{BitDepth, ColorType, Decoder, DeflateCompression, Encoder, Filter, Info, ScaledFloat, SrgbRenderingIntent, Transformations};
 use std::borrow::Cow;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Cursor, Error, ErrorKind, Seek, Write};
 use std::mem::MaybeUninit;
 use std::path::Path;
-use std::ptr::{null, null_mut, slice_from_raw_parts_mut};
+use std::ptr::{null_mut, slice_from_raw_parts_mut};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 pub(crate) fn luma_byte([r, g, b]: [u8; 3]) -> u8 {
@@ -207,13 +210,9 @@ pub unsafe extern "C" fn arachne_free_document_png_v1(data: *mut u8, length: usi
 pub type RasterReader = png::Reader<BufReader<File>>;
 
 #[repr(C)]
-pub struct RasterTags {
+pub struct RasterSize {
     width: u32,
     height: u32,
-    cicp: [u8; 4],
-    flags: u8,
-    profile: *const u8,
-    profile_length: usize,
 }
 
 pub(crate) fn open_raster(path: impl AsRef<Path>) -> Result<RasterReader, png::DecodingError> {
@@ -236,43 +235,27 @@ pub(crate) fn open_png<R: BufRead + Seek>(reader: R) -> Result<png::Reader<R>, p
     Ok(reader)
 }
 
-/// Open a supported raster and expose its color tags until decoding or closing.
+/// Open a supported raster and return its source dimensions.
 ///
 /// # Safety
-/// Path has path_length readable UTF-8 bytes. Tags is a writable slot. A
-/// successful handle must be closed exactly once and is not shared between
-/// threads. The profile pointer borrows the reader and is null when absent.
+/// Path has path_length readable UTF-8 bytes. Size is a writable slot.
+/// A successful handle remains exclusive and must be closed once.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_open_document_raster_v1(
+pub unsafe extern "C" fn arachne_open_document_raster_v2(
     path: *const u8,
     path_length: usize,
-    tags: &mut MaybeUninit<RasterTags>,
+    size: &mut MaybeUninit<RasterSize>,
 ) -> *mut RasterReader {
     let path = unsafe { from_raw_parts(path, path_length) };
     let Ok(path) = std::str::from_utf8(path) else { return null_mut() };
     let Ok(reader) = open_raster(path) else { return null_mut() };
     let info = reader.info();
-    let cicp = info.coding_independent_code_points;
-    let flags = u8::from(info.srgb.is_some())
-        | (u8::from(info.gama_chunk.is_some_and(|gamma| gamma.into_scaled() == 100_000)) << 1)
-        | (u8::from(cicp.is_some()) << 2);
-    let (profile, profile_length) = info.icc_profile.as_deref().map_or((null(), 0), |icc| (icc.as_ptr(), icc.len()));
-    tags.write(RasterTags {
-        width: info.width,
-        height: info.height,
-        cicp: cicp.map_or([0; 4], |tag| [
-            tag.color_primaries, tag.transfer_function, tag.matrix_coefficients,
-            u8::from(tag.is_video_full_range_image),
-        ]),
-        flags,
-        profile,
-        profile_length,
-    });
+    size.write(RasterSize { width: info.width, height: info.height });
     Box::into_raw(Box::new(reader))
 }
 
 /// # Safety
-/// The pointer came from arachne_open_document_raster_v1 and is still owned
+/// The pointer came from arachne_open_document_raster_v2 and is still owned
 /// by the caller.
 #[no_mangle]
 pub unsafe extern "C" fn arachne_close_document_raster_v1(reader: *mut RasterReader) {
@@ -517,60 +500,202 @@ pub(crate) fn read_png_pixels<const CHANNELS: usize>(
     Ok(pixels)
 }
 
-/// Decode the default PNG image into premultiplied pixels in compositor order.
-/// A smaller square extent uses legacy preview sampling.
-///
-/// # Safety
-/// Reader is a fresh handle from arachne_open_document_raster_v1. Crop is
-/// inside the source. Extent holds positive output dimensions. Output holds
-/// width * height writable slots. Both transfer tables hold 256 initialized floats.
-/// Returns 0 for an unsupported format, 1 on success, or 2 for corrupt PNG.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_decode_document_raster_v3(
-    reader: &mut RasterReader,
-    crop: &[u32; 4],
-    extent: &[u32; 2],
-    color: &[f32; 256],
-    alpha: &[f32; 256],
-    gray: bool,
-    bottom_up: bool,
-    output: *mut MaybeUninit<[f32; 4]>,
-) -> u8 {
-    let output = unsafe { from_raw_parts_mut(output, extent[0] as usize * extent[1] as usize) };
-    let transfer = DecodeRgba { color, alpha };
-    let result = if gray {
-        decode_raster(reader, *crop, *extent, bottom_up, false, output,
-            |pixel| transfer.pixel::<true>(pixel), |taps| transfer.center::<true>(taps))
-    } else {
-        decode_raster(reader, *crop, *extent, bottom_up, false, output,
-            |pixel| transfer.pixel::<false>(pixel), |taps| transfer.center::<false>(taps))
-    };
-    raster_status(result)
+struct RasterColor<'input, 'working> {
+    transfer: &'working str,
+    conversion: Option<(&'input [u8], &'static [u8])>,
 }
 
-/// Decode straight RGBA, or pack four center taps for each reduced preview pixel.
+fn raster_color<'input, 'working>(
+    info: &'input Info<'_>, space: &'working str, authored: bool,
+) -> Result<RasterColor<'input, 'working>, &'static str> {
+    let unchanged = |transfer| RasterColor { transfer, conversion: None };
+    if space == "linear" {
+        return Ok(unchanged(space));
+    }
+
+    let srgb = info.srgb.is_some();
+    let embedded = info.icc_profile.as_deref().filter(|icc| !icc.is_empty());
+    let mut source = embedded;
+    if !authored {
+        if let Some(tag) = info.coding_independent_code_points {
+            if let Some(name) = png_cicp_space([
+                tag.color_primaries, tag.transfer_function, tag.matrix_coefficients,
+                u8::from(tag.is_video_full_range_image),
+            ], embedded.is_some() || srgb)? {
+                source = Some(profile_bytes(name)?);
+            }
+        }
+    } else if source.is_none() {
+        return Ok(unchanged(space));
+    }
+
+    let destination = if space != "srgb" { profile_bytes(space).ok() } else { None };
+    if source.is_none() && !srgb && info.gama_chunk.is_some_and(|gamma| gamma.into_scaled() == 100_000) {
+        if destination.is_none() {
+            return Ok(unchanged("linear"));
+        }
+        source = Some(profile_bytes("linear-srgb")?);
+    }
+    if source.is_some() || destination.is_some() {
+        let srgb_profile = profile_bytes("srgb")?;
+        let source = source.unwrap_or(srgb_profile);
+        let target = destination.unwrap_or(srgb_profile);
+        return Ok(RasterColor {
+            transfer: if destination.is_some() { space } else { "srgb" },
+            conversion: (source != target).then_some((source, target)),
+        });
+    }
+    Ok(unchanged(if srgb { "srgb" } else { space }))
+}
+
+#[repr(C)]
+pub struct RasterRequest {
+    crop: [u32; 4],
+    extent: [u32; 2],
+    space: *const u8,
+    space_length: usize,
+    authored: bool,
+    straight: bool,
+    bottom_up: bool,
+}
+
+#[repr(C)]
+pub struct RasterReply {
+    transfer: *const u8,
+    transfer_length: usize,
+}
+
+fn decode_rgba_rows(
+    reader: &mut RasterReader, request: &RasterRequest,
+    output: &mut [MaybeUninit<[u8; 4]>],
+) -> u8 {
+    raster_status(decode_raster(reader, request.crop, request.extent, request.bottom_up, false, output,
+        |pixel| pixel, |_| unreachable!("straight RGBA reads use one sample per pixel")))
+}
+
+/// The output can temporarily hold straight RGBA or center taps for ICC.
+/// Those reads use the final row order. For a full-sized image, expand
+/// backward so a float write cannot overwrite bytes still needed as input.
 ///
 /// # Safety
-/// Reader is fresh and crop is inside the source. With side zero, output holds
-/// crop width * height * 4 bytes. Otherwise the crop is square and at least
-/// twice side, and output holds side * side * 16 bytes in top-down order.
-/// Status codes match arachne_decode_document_raster_v3.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_decode_document_bytes_v1(
-    reader: &mut RasterReader,
-    crop: &[u32; 4],
-    side: u32,
-    output: *mut u8,
-) -> u8 {
-    let [_, _, width, height] = *crop;
-    if side == 0 {
-        let output = unsafe { from_raw_parts_mut(output.cast(), width as usize * height as usize) };
-        raster_status(decode_raster(reader, *crop, [width, height], false, false, output,
-            |pixel| pixel, |_| unreachable!("full-size reads use one sample per pixel")))
+/// Output is aligned for f32 and holds extent[0] * extent[1] writable float
+/// RGBA pixels. The caller validated the crop and output dimensions.
+unsafe fn decode_profiled_floats(
+    reader: &mut RasterReader, request: &RasterRequest, output: *mut u8,
+    count: usize, converter: impl Fn(&mut [[u8; 4]]) -> Result<(), &'static str>,
+    transfer: DecodeRgba<'_>, gray: bool,
+) -> Result<u8, &'static str> {
+    let floats = output.cast::<[f32; 4]>();
+    if request.extent == [request.crop[2], request.crop[3]] {
+        let bytes = output.cast::<[u8; 4]>();
+        let scratch = unsafe { from_raw_parts_mut(bytes.cast(), count) };
+        let status = decode_rgba_rows(reader, request, scratch);
+        if status != 1 {
+            return Ok(status);
+        }
+        converter(unsafe { from_raw_parts_mut(bytes, count) })?;
+        for i in (0..count).rev() {
+            // Each initialized packed input is read before its wider write.
+            let sample = unsafe { bytes.add(i).read() };
+            let pixel = if gray { transfer.pixel::<true>(sample) } else { transfer.pixel::<false>(sample) };
+            unsafe { floats.add(i).write(pixel) };
+        }
     } else {
-        let output = unsafe { from_raw_parts_mut(output.cast(), side as usize * side as usize) };
-        raster_status(decode_raster(reader, *crop, [side, side], false, false, output,
-            |_| unreachable!("reduced reads use four samples per pixel"), |taps| taps))
+        let taps = output.cast::<[[u8; 4]; 4]>();
+        let scratch = unsafe { from_raw_parts_mut(taps.cast(), count) };
+        let status = raster_status(decode_raster(reader, request.crop, request.extent, request.bottom_up, false,
+            scratch, |_| unreachable!("reduced reads use four samples per pixel"), |taps| taps));
+        if status != 1 {
+            return Ok(status);
+        }
+        converter(unsafe { from_raw_parts_mut(taps, count) }.as_flattened_mut())?;
+        for i in 0..count {
+            let samples = unsafe { taps.add(i).read() };
+            let pixel = if gray { transfer.center::<true>(samples) } else { transfer.center::<false>(samples) };
+            unsafe { floats.add(i).write(pixel) };
+        }
+    }
+    Ok(1)
+}
+
+const UNIT_BYTES: [f32; 256] = {
+    let mut bytes = [0.0; 256];
+    let mut i = 0;
+    while i < bytes.len() {
+        bytes[i] = i as f32 / 255.0;
+        i += 1;
+    }
+    bytes
+};
+
+/// Decode authored or color-managed PNGs directly into the requested layout.
+///
+/// # Safety
+/// Reader is fresh and exclusive. Crop is within the original image. Extent
+/// has positive dimensions. Output holds width * height writable straight
+/// byte RGBA or aligned float RGBA pixels as requested. Space is valid UTF-8
+/// for the given length. Reply is independent and borrows that string or a
+/// static name. Error holds 256 writable bytes, initially zero.
+///
+/// Returns 0 for unsupported PNG formats, 1 on success, 2 for corrupt PNG,
+/// or 3 with the color error message in error.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_decode_document_raster_v4(
+    reader: &mut RasterReader, request: &RasterRequest, output: *mut u8,
+    reply: &mut MaybeUninit<RasterReply>, error: &mut [u8; 256],
+) -> u8 {
+    let result = (|| {
+        if request.extent.contains(&0)
+            || request.straight && request.extent != [request.crop[2], request.crop[3]]
+        {
+            return Ok(0);
+        }
+        let space = std::str::from_utf8(unsafe { from_raw_parts(request.space, request.space_length) })
+            .map_err(|_| "图片颜色空间无效")?;
+        let color = raster_color(reader.info(), space, request.authored)?;
+        let transfer = color.transfer;
+        // Copy an embedded profile only when necessary to keep it valid
+        // across the decoder's mutable borrow. Working profiles are static.
+        let conversion = color.conversion.map(|(source, target)| (source.to_vec(), target));
+        let count = request.extent[0] as usize * request.extent[1] as usize;
+        if request.straight {
+            let pixels = unsafe { from_raw_parts_mut(output.cast(), count) };
+            let status = decode_rgba_rows(reader, request, pixels);
+            if status == 1 {
+                if let Some((source, target)) = conversion {
+                    convert_rgba_in_place(unsafe { from_raw_parts_mut(output.cast(), count) }, &source, target)?;
+                }
+                reply.write(RasterReply { transfer: transfer.as_ptr(), transfer_length: transfer.len() });
+            }
+            return Ok(status);
+        }
+
+        let gray = matches!(transfer, "gray-g22" | "gray-linear");
+        let params = document_transfer(transfer, false);
+        let curve = select_transfer::<false>(params.kind);
+        let params = params.curve.map(|x| x as f32);
+        let colors = UNIT_BYTES.map(|code| curve([code; 3], params, false)[0]);
+        let transfer = DecodeRgba { color: &colors, alpha: &UNIT_BYTES };
+        if let Some((source, target)) = conversion {
+            let convert = |pixels: &mut [[u8; 4]]| convert_rgba_in_place(pixels, &source, target);
+            return unsafe { decode_profiled_floats(reader, request, output, count, convert, transfer, gray) };
+        }
+        let output = unsafe { from_raw_parts_mut(output.cast(), count) };
+        let decoded = if gray {
+            decode_raster(reader, request.crop, request.extent, request.bottom_up, false, output,
+                |pixel| transfer.pixel::<true>(pixel), |taps| transfer.center::<true>(taps))
+        } else {
+            decode_raster(reader, request.crop, request.extent, request.bottom_up, false, output,
+                |pixel| transfer.pixel::<false>(pixel), |taps| transfer.center::<false>(taps))
+        };
+        Ok(raster_status(decoded))
+    })();
+    match result {
+        Ok(status) => status,
+        Err(message) => {
+            error[..message.len()].copy_from_slice(message.as_bytes());
+            3
+        }
     }
 }
 
@@ -581,7 +706,7 @@ fn brush_unit(value: u8) -> f32 {
 /// Decode a registered PNG brush tip or grain texture in its authored row order.
 /// # Safety
 /// Reader is fresh. Output holds width * height writable floats and does not
-/// overlap the reader. Status codes match arachne_decode_document_raster_v3.
+/// overlap the reader. Returns 0 for unsupported format, 1 on success, or 2 for corrupt PNG.
 #[no_mangle]
 pub unsafe extern "C" fn arachne_decode_brush_png_v1(
     reader: &mut RasterReader,

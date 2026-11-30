@@ -2154,20 +2154,19 @@ def framed_document_kernel():
 
 @lru_cache(maxsize=1)
 def raster_png_reader():
-    from ctypes import Structure, byref, c_char_p, c_size_t, c_uint8, c_uint32, c_void_p
+    from ctypes import Structure, byref, c_char_p, c_size_t, c_uint32, c_void_p
     library = native_paint_library()
-    open_raster = library.arachne_open_document_raster_v1
+    open_raster = library.arachne_open_document_raster_v2
     close_raster = library.arachne_close_document_raster_v1
     open_raster.argtypes, open_raster.restype = [c_char_p,c_size_t,c_void_p], c_void_p
     close_raster.argtypes, close_raster.restype = [c_void_p], None
 
-    class Tags(Structure):
-        _fields_ = [('width',c_uint32),('height',c_uint32),('cicp',c_uint8*4),('flags',c_uint8),
-                    ('profile',c_void_p),('profile_length',c_size_t)]
+    class Size(Structure):
+        _fields_ = [('width',c_uint32),('height',c_uint32)]
 
     def open_png(path):
-        tags = Tags()
-        return open_raster(path,len(path),byref(tags)),tags
+        size = Size()
+        return open_raster(path,len(path),byref(size)),size
 
     return open_png,close_raster
 
@@ -2203,30 +2202,26 @@ def brush_png_kernel():
 
 @lru_cache(maxsize=1)
 def document_raster_kernel():
-    from ctypes import c_bool, c_size_t, c_uint8, c_uint32, c_void_p, string_at
+    from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_size_t, c_uint8, c_uint32, c_void_p, string_at
     import numpy as np
-    from image_color_spaces import convert_pixels, input_space_from_tags, png_cicp_space
 
-    library = native_paint_library()
-    solve = getattr(library,'arachne_decode_document_raster_v3',None)
+    solve = getattr(native_paint_library(),'arachne_decode_document_raster_v4',None)
     if solve is None:
         return None
     open_raster, close_raster = raster_png_reader()
-    read_bytes = getattr(library,'arachne_decode_document_bytes_v1',None)
-
-    table = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
-    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=3,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     crop = c_uint32*4
     extent = c_uint32*2
-    solve.argtypes = [c_void_p,crop,extent,table,table,c_bool,c_bool,output]
+
+    class Request(Structure):
+        _fields_ = [('crop',crop),('extent',extent),('space',c_char_p),('space_length',c_size_t),
+                    ('authored',c_bool),('straight',c_bool),('bottom_up',c_bool)]
+
+    class Reply(Structure):
+        _fields_ = [('transfer',c_void_p),('transfer_length',c_size_t)]
+
+    error_text = c_uint8*256
+    solve.argtypes = [c_void_p,POINTER(Request),c_void_p,POINTER(Reply),error_text]
     solve.restype = c_uint8
-    if read_bytes is not None:
-        rgba = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=3,flags=('C_CONTIGUOUS','WRITEABLE'))
-        read_bytes.argtypes = [c_void_p,crop,c_uint32,rgba]
-        read_bytes.restype = c_uint8
-        decode_centers = library.arachne_decode_rgba_centers_v1
-        decode_centers.argtypes = [c_void_p,c_size_t,table,table,c_bool,output]
-        decode_centers.restype = None
 
     def load(file,side,space,window=None,*,authored=False,straight=False):
         if not isinstance(file,(str,bytes,os.PathLike)):
@@ -2235,7 +2230,7 @@ def document_raster_kernel():
             path = os.fsdecode(file).encode('utf-8')
         except UnicodeEncodeError:
             return None
-        reader,tags = open_raster(path)
+        reader,source = open_raster(path)
         if not reader:
             return None
         try:
@@ -2243,49 +2238,27 @@ def document_raster_kernel():
                 x,y,width = window
                 height = width
             else:
-                x,y,width,height = 0,0,tags.width,tags.height
+                x,y,width,height = 0,0,source.width,source.height
             if side is not None and (side<1 or width!=height or not (width==side or width>=2*side)):
                 return None
-            if x<0 or y<0 or x+width>tags.width or y+height>tags.height:
+            if x<0 or y<0 or width<1 or height<1 or x+width>source.width or y+height>source.height:
                 return None
-            source = string_at(tags.profile,tags.profile_length) if tags.profile_length else None
-            srgb,linear,cicp = (bool(tags.flags & bit) for bit in (1,2,4))
-            named = png_cicp_space(tags.cicp,source or srgb) if cicp and space!='linear' and not authored else None
-            transfer,conversion = input_space_from_tags(space,source,named,srgb,linear,authored)
-            box = crop(x,y,width,height)
-            corrupt = '置入图像 PNG 数据损坏' if side is None else '像素快照 PNG 数据损坏'
-            if straight or conversion is not None:
-                if read_bytes is None:
-                    return None
-                reduced = side is not None and side<height and not straight
-                # ICC operates on straight per-pixel colors before bilinear mixing.
-                # Only send the four sampled colors per preview pixel to LittleCMS.
-                shape = (side,side*4,4) if reduced else (height,width,4)
-                pixels = np.empty(shape,dtype=np.uint8)
-                status = read_bytes(reader,box,side if reduced else 0,pixels)
-                if status==2:
-                    raise ValueError(corrupt)
-                if status!=1:
-                    return None
-                if conversion is not None:
-                    convert_pixels(pixels,*conversion,in_place=True)
-                if straight:
-                    return pixels,transfer
-                if reduced:
-                    result = np.empty((side,side,4),dtype=np.float32)
-                    color,alpha,gray = _rgba_decode_tables(transfer)
-                    decode_centers(pixels.ctypes.data,side,color,alpha,gray,result)
-                    return result
-                unpack = rgba_decoding_kernel()
-                return unpack(pixels if side is None else pixels[::-1],transfer)
-            out_width,out_height = (width,height) if side is None else (side,side)
-            result = np.empty((out_height,out_width,4),dtype=np.float32)
-            color,alpha,gray = _rgba_decode_tables(transfer)
-            status = solve(reader,box,extent(out_width,out_height),
-                           color,alpha,gray,side is not None,result)
+            out_width,out_height = (width,height) if side is None or straight else (side,side)
+            pixels = np.empty((out_height,out_width,4),dtype=np.uint8 if straight else np.float32)
+            name = space.encode('utf-8')
+            request = Request(crop(x,y,width,height),extent(out_width,out_height),name,len(name),
+                              authored,straight,side is not None and not straight)
+            reply,error = Reply(),error_text()
+            status = solve(reader,byref(request),pixels.ctypes.data,byref(reply),error)
             if status==2:
-                raise ValueError(corrupt)
-            return result if status==1 else None
+                raise ValueError('置入图像 PNG 数据损坏' if side is None else '像素快照 PNG 数据损坏')
+            if status==3:
+                raise ValueError(string_at(error).decode('utf-8'))
+            if status!=1:
+                return None
+            if straight:
+                return pixels,string_at(reply.transfer,reply.transfer_length).decode('utf-8')
+            return pixels
         finally:
             close_raster(reader)
 

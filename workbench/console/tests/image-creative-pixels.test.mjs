@@ -3838,6 +3838,14 @@ with TemporaryDirectory() as folder:
     with np.testing.assert_raises_regex(ValueError,'HDR PQ'):
         raster_pixels(file,64,'srgb')
     np.testing.assert_array_equal(raster_pixels(file,64,'linear'),reference(file,64,'linear'))
+    np.testing.assert_array_equal(read_placed_image(file,'display-p3',authored=True),
+                                  placed_pixels(file,'display-p3',authored=True))
+    # A compatible profile covers an unrecognized cICP declaration. The
+    # named target still needs conversion before premultiplication.
+    file.write_bytes(add_cicp(png(rgba,profile_bytes('display-p3')),(9,18,0,1)))
+    for size,window in ((256,None),(41,(17,19,131))):
+        np.testing.assert_array_equal(raster_pixels(file,size,'gray-g22',window),
+                                      reference(file,size,'gray-g22',window))
 
     for separate_cover in (False,True):
         Image.fromarray(rgba).save(file,'PNG',save_all=True,default_image=separate_cover,

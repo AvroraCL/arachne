@@ -5,8 +5,43 @@ from struct import pack, unpack
 import numpy as np
 from PIL import Image, PngImagePlugin
 from image_color_spaces import (GRAY_SPACES, PROFILED_SPACES, convert_pixels, decode,
-                                gray16_to_working_bytes, input_space_from_tags,
-                                png_cicp_space, profile_bytes)
+                                gray16_to_working_bytes, profile_bytes)
+
+
+# PNG third edition, full-range RGB cICP (H.273 primaries, transfer).
+_PNG_SPACES = {(1,13):'srgb', (12,13):'display-p3', (1,8):'linear-srgb',
+               (12,8):'linear-p3', (9,8):'linear-rec2020', (1,1):'rec709',
+               (9,14):'rec2020', (9,15):'rec2020'}
+
+
+def png_cicp_space(codes, tagged):
+    primaries,transfer,matrix,full = codes
+    if matrix==0 and full==1 and (space := _PNG_SPACES.get((primaries,transfer))):
+        return space
+    if tagged:
+        return None
+    if transfer in (16,18):
+        curve = 'PQ' if transfer==16 else 'HLG'
+        raise ValueError('此 PNG 使用 HDR '+curve+'，请先转为 SDR，或用数据模式读取原始通道')
+    raise ValueError('PNG cICP 颜色编码暂不支持，请指定对应的源配置或转为全范围 RGB')
+
+
+def input_space_from_tags(space,source,named,srgb,linear,authored=False):
+    if space == 'linear':
+        return 'linear',None
+    if named:
+        source = profile_bytes(named)
+    if authored and not source:
+        return space,None
+    if not source and linear and not srgb:
+        if space not in PROFILED_SPACES:
+            return 'linear',None
+        source = profile_bytes('linear-srgb')
+    if source or space in PROFILED_SPACES:
+        target = space if space in PROFILED_SPACES else 'srgb'
+        source,target_profile = source or profile_bytes('srgb'),profile_bytes(target)
+        return target,None if source==target_profile else (source,target_profile)
+    return ('srgb' if srgb else space),None
 
 
 def png_source_space(image):
