@@ -100,8 +100,8 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'The installed drawing kernel cannot load' }
         node --test tests/font-metadata.test.mjs
         if ($LASTEXITCODE -ne 0) { throw 'The installed native font metadata or text rendering checks failed' }
-        node --test '--test-name-pattern=^native (affine tiles|selection transforms|gray PNG|document PNG|document raster|document EXR|bicubic resize|clone stages|repair stages|edge inspection|source planes|document framing|brush and move tiles|layer coverage|bucket)' tests/image-creative-pixels.test.mjs
-        if ($LASTEXITCODE -ne 0) { throw 'Installed drawing kernels differ from the Windows Pillow reference' }
+        node --test '--test-name-pattern=^native (affine tiles|selection transforms|gray PNG|document PNG|document raster|document EXR|bicubic resize|clone stages|repair stages|edge inspection|source planes|document framing|brush and move tiles|layer coverage|bucket|preview framing)' tests/image-creative-pixels.test.mjs
+        if ($LASTEXITCODE -ne 0) { throw 'The installed drawing kernels failed pixel or preview compatibility checks' }
     } finally {
         Remove-Item Env:ARACHNE_PYTHON, Env:ARACHNE_PAINT_KERNEL -ErrorAction SilentlyContinue
     }

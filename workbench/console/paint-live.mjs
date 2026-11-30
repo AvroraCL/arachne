@@ -9,6 +9,7 @@ import {pipeline} from 'node:stream/promises';
 import {ROOT,hash} from './store.mjs';
 import {livePaintDetail,stopLivePaintDetails} from './paint-live-detail.mjs';
 import {createPaintLiveQueue,paintAbortError} from './paint-live-queue.mjs';
+import {previewReplyLimit,readPreviewReplies} from './paint-live-reply.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 
 const expandWindow=promisify(inflate);
@@ -43,9 +44,24 @@ function lineWorker(executable,args,{result,fail},encode,decode,env=process.env)
   return {request(id,config){child.stdin.write(JSON.stringify({id,...encode(config)})+'\n');},stop(){child.kill();}};
 }
 function start(handlers){
-  return lineWorker(process.env.ARACHNE_PYTHON||'python',
-    ['-X','utf8',path.join(ROOT,'paint_worker.py'),'--interactive'],handlers,
-    config=>({config,compressWindow:true}),value=>value,{...process.env,OPENBLAS_NUM_THREADS:'1'});
+  const child=spawn(process.env.ARACHNE_PYTHON||'python',['-X','utf8',path.join(ROOT,'paint_worker.py'),'--interactive'],{
+    cwd:ROOT,stdio:['pipe','pipe','inherit'],windowsHide:true,env:{...process.env,OPENBLAS_NUM_THREADS:'1'}
+  });
+  let requestId=null;
+  const consume=readPreviewReplies((id,kind,bytes)=>{
+    if(id!==requestId)throw Error('实时预览进程返回了未请求的数据');
+    requestId=null;
+    if(kind===1)handlers.result(id,null,Error(bytes.toString('utf8')||'实时合成失败'));
+    else handlers.result(id,{bytes,deflated:kind===2},null);
+  });
+  child.stdout.on('data',chunk=>{
+    try{consume(chunk);}
+    catch(error){handlers.fail(error);}
+  });
+  child.on('error',handlers.fail);
+  child.stdin.on('error',handlers.fail);
+  child.on('close',()=>handlers.fail(Error('实时处理进程已退出')));
+  return {request(id,config){requestId=id;child.stdin.write(JSON.stringify({id,config})+'\n');},stop(){child.kill();}};
 }
 const fastQueue=createPaintLiveQueue(start);
 // Canvas hit tests are user input. Keep thumbnail and brush preview bursts
@@ -108,10 +124,8 @@ export function livePaint(config,options={}){
   if(config.selectionPreview)return selectionPreviewQueue.submit({...config.selectionPreview,assets:config.assets},options);
   if(config.liveResolution===4096)return livePaintDetail(config,options);
   const queue=config.imageLayoutProbe?layoutQueue:fastQueue;
-  return queue.submit(config,options).then(({pixels,deflated})=>{
-    const bytes=Buffer.from(pixels,'base64');
-    return deflated?expandWindow(bytes):bytes;
-  });
+  return queue.submit(config,options).then(({bytes,deflated})=>
+    deflated?expandWindow(bytes,{maxOutputLength:previewReplyLimit}):bytes);
 }
 
 export function stopLivePaint(){

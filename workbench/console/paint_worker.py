@@ -4,7 +4,6 @@ import base64
 import json
 import math
 import sys
-import zlib
 from pathlib import Path
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
@@ -13,7 +12,7 @@ import numpy as np
 
 from paint_surface import Surface, registered_surface
 from paint_kernel import (
-    decal_sample_kernel, document_exr_kernel, material_atlas_kernel,
+    decal_sample_kernel, document_exr_kernel, live_preview_frame_kernel, material_atlas_kernel,
     material_atlas_uvs_kernel, material_bake_output_kernel, material_document_sampler, material_group_workspace_kernel, material_layer_uv_kernel,
     material_mask_stack_kernel,
     material_layer_mix_kernel, material_preview_kernel, material_stack_kernel, preview_wire_kernel,
@@ -477,7 +476,7 @@ def live_pixels(cfg,*,raw_window=False):
         if cfg.get('imagePng'):
             return png_bytes(pixels,doc['colorSpace'],cfg.get('exportColorSpace'))
         # Row reversal leaves a strided view. Copy rows once into a contiguous
-        # buffer and let stdout/base64 consume it without another bytes copy.
+        # buffer and let stdout consume it without another bytes copy.
         return memoryview(np.ascontiguousarray(pixels)).cast('B')
     step = 4096//cfg.get('liveResolution',256)
     finish = material_preview_kernel()
@@ -489,22 +488,18 @@ def live_pixels(cfg,*,raw_window=False):
 
 
 def interactive():
-    for line in sys.stdin:
+    write = live_preview_frame_kernel()
+    if write is None:
+        raise RuntimeError('实时预览需要新版 Rust 内核，请重新构建工作台')
+    for line in sys.stdin.buffer:
         request = json.loads(line)
         try:
             cfg = request['config']
             data = live_pixels(cfg)
-            reply = {}
-            if request.get('compressWindow') and cfg.get('imageWindow') and len(data) >= 1024**2:
-                # Probe three scanline fragments before compressing a large, often mostly empty tile.
-                sample = b''.join(data[i:i+4096] for i in (0, len(data)//2, len(data)-4096))
-                if len(zlib.compress(sample, 1)) < len(sample)//2:
-                    data = zlib.compress(data, 1)
-                    reply['deflated'] = True
-            reply['pixels'] = base64.b64encode(data).decode('ascii')
         except Exception as error:
-            reply = {'error':str(error)}
-        print(json.dumps({'id':request['id'],**reply}),flush=True)
+            write(sys.stdout.buffer,request['id'],str(error).encode('utf-8','replace'),error=True)
+        else:
+            write(sys.stdout.buffer,request['id'],data,window=bool(cfg.get('imageWindow')))
 
 
 if __name__=='__main__':

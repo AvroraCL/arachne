@@ -6,7 +6,6 @@ lookup-fill, union-full, union-fill, encode-full, encode-dense, decode-dense,
 sample-full, affine-place, stroke-full, paint-transform, bounds-full, bounds-rgba, pipe, pipe-fast,
 detail-pipe) and action (measure, profile or compare).
 """
-import base64
 import cProfile
 import hashlib
 import json
@@ -16,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from pathlib import Path
 from contextlib import nullcontext
 import numpy as np
@@ -185,12 +185,16 @@ elif mode in ('pipe','pipe-fast'):
     for step in range(8):
         before=time.perf_counter()
         child.stdin.write(encoded);child.stdin.flush()
-        line=child.stdout.readline()
+        header=child.stdout.read(12)
+        assert len(header)==12 and int.from_bytes(header[:8],'little')==1
+        word=int.from_bytes(header[8:],'little')
+        kind,length=word>>30,word&0x3fffffff
+        payload=child.stdout.read(length)
         finished=time.perf_counter()
-        reply=json.loads(line)
-        assert 'pixels' in reply,reply
-        pixels=base64.b64decode(reply['pixels'])
-        print(step,round((finished-(start if step==0 else before))*1000,1),round((time.perf_counter()-finished)*1000,1),len(line),len(pixels))
+        assert len(payload)==length
+        assert kind in (0,2),payload.decode('utf-8','replace')
+        pixels=zlib.decompress(payload) if kind==2 else payload
+        print(step,round((finished-(start if step==0 else before))*1000,1),round((time.perf_counter()-finished)*1000,1),length+12,len(pixels))
     child.stdin.close();child.wait()
     sys.exit()
 else: raise ValueError(mode)

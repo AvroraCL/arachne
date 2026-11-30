@@ -2,7 +2,7 @@
 
 use crate::feather_mask::DrawingMask;
 use crate::filters::{blur, gaussian_box};
-use flate2::{write::GzEncoder, Compression};
+use flate2::{write::{GzEncoder, ZlibEncoder}, Compression};
 use std::io::Write;
 use std::ptr::null_mut;
 use std::slice::from_raw_parts;
@@ -53,6 +53,65 @@ fn samples(row: &[f32], output: &mut impl Write) -> std::io::Result<()> {
 fn response_buffer(response: Vec<u8>, length: &mut usize) -> *mut u8 {
     *length = response.len();
     Box::into_raw(response.into_boxed_slice()).cast::<u8>()
+}
+
+const LIVE_REPLY_LIMIT: usize = 68 * 1024 * 1024;
+const LIVE_ERROR: u32 = 1 << 30;
+const LIVE_DEFLATED: u32 = 2 << 30;
+
+fn deflate_preview<'a>(parts: impl IntoIterator<Item = &'a [u8]>, level: Compression) -> Option<Vec<u8>> {
+    let mut stream = ZlibEncoder::new(Vec::new(), level);
+    for part in parts {
+        stream.write_all(part).ok()?;
+    }
+    stream.finish().ok()
+}
+
+fn compress_window(pixels: &[u8]) -> Option<Vec<u8>> {
+    const PROBE: usize = 4096;
+    if pixels.len() < 1024 * 1024 {
+        return None;
+    }
+    let middle = pixels.len() / 2;
+    let probe = deflate_preview(
+        [&pixels[..PROBE], &pixels[middle..middle + PROBE], &pixels[pixels.len() - PROBE..]],
+        Compression::fast(),
+    )?;
+    if probe.len() >= PROBE * 3 / 2 {
+        return None;
+    }
+    deflate_preview([pixels], Compression::new(3)).filter(|packed| packed.len() < pixels.len())
+}
+
+/// Encode one warm preview worker reply. The upper two header bits are the
+/// reply kind and the remaining bits are the byte count after the request ID.
+/// A null result lets the caller write the original body without copying it.
+///
+/// # Safety
+/// The input contains length initialized bytes. Header is disjoint and
+/// writable. A non-null result owns the number of bytes encoded in the
+/// header and must be freed with arachne_free_document_png_v1.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_frame_live_preview_v1(
+    id: u64, data: *const u8, length: usize, error: bool, window: bool, header: &mut [u8; 12],
+) -> *mut u8 {
+    header[..8].copy_from_slice(&id.to_le_bytes());
+    let reply = if length > LIVE_REPLY_LIMIT {
+        Some((LIVE_ERROR, "实时预览超过 68 MiB".as_bytes().to_vec()))
+    } else if window && !error {
+        compress_window(unsafe { from_raw_parts(data, length) }).map(|packed| (LIVE_DEFLATED, packed))
+    } else {
+        None
+    };
+    if let Some((kind, reply)) = reply {
+        header[8..].copy_from_slice(&(kind | reply.len() as u32).to_le_bytes());
+        Box::into_raw(reply.into_boxed_slice()).cast::<u8>()
+    } else {
+        // A window that did not compress still uses the unmodified body.
+        let kind = if error { LIVE_ERROR } else { 0 };
+        header[8..].copy_from_slice(&(kind | length as u32).to_le_bytes());
+        null_mut()
+    }
 }
 
 /// Stream the active color, optional neighbors and optional coverage planes

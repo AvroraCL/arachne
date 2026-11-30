@@ -172,6 +172,36 @@ test('a stroke at the edge of the previous brush tile shows its available pixels
   tiles.dispose();
 });
 
+test('native preview framing preserves raw, compressed and UTF-8 error payloads',()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`
+from io import BytesIO
+from zlib import decompress
+import numpy as np
+from paint_kernel import live_preview_frame_kernel
+
+write=live_preview_frame_kernel()
+sparse=bytes(1024**2)+b'W'
+dense=np.random.default_rng(242).integers(0,256,1024**2,dtype=np.uint8)
+error='预览图层不存在'.encode()
+pipe=BytesIO()
+cases=[(b'',False,False,0),(bytes([10,87,0]),False,True,0),(sparse,False,True,2),
+       (memoryview(dense),False,True,0),(error,True,True,1)]
+for index,(pixels,failed,window,_) in enumerate(cases,start=2**32):
+    write(pipe,index,pixels,error=failed,window=window)
+pipe.seek(0)
+for index,(pixels,_,_,kind) in enumerate(cases,start=2**32):
+    assert int.from_bytes(pipe.read(8),'little')==index
+    header=int.from_bytes(pipe.read(4),'little')
+    assert header>>30==kind
+    payload=pipe.read(header&0x3fffffff)
+    if kind==2:
+        assert len(payload)<len(pixels)//100
+        payload=decompress(payload)
+    assert payload==bytes(pixels)
+assert not pipe.read()
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+});
+
 test('native brush and move tiles retain plane order, crop strides and exact feather coverage',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import gzip,struct

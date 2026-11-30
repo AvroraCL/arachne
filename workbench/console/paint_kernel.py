@@ -909,6 +909,39 @@ def preview_wire_kernel():
 
 
 @lru_cache(maxsize=1)
+def live_preview_frame_kernel():
+    from ctypes import POINTER, c_bool, c_size_t, c_uint8, c_uint64, c_void_p
+    import numpy as np
+
+    library = native_paint_library()
+    frame = getattr(library,'arachne_frame_live_preview_v1',None)
+    if frame is None:
+        return None
+    release = library.arachne_free_document_png_v1
+    frame.argtypes = [c_uint64,c_void_p,c_size_t,c_bool,c_bool,POINTER(c_uint8)]
+    frame.restype = c_void_p
+    release.argtypes,release.restype = [c_void_p,c_size_t],None
+
+    def write(stream,request,body,*,error=False,window=False):
+        pixels = np.frombuffer(body,dtype=np.uint8)
+        header = (c_uint8*12)()
+        pointer = frame(request,pixels.ctypes.data,pixels.nbytes,error,window,header)
+        length = int.from_bytes(bytes(header)[8:],'little')&0x3fffffff
+        try:
+            stream.write(header)
+            if pointer:
+                stream.write((c_uint8*length).from_address(pointer))
+            else:
+                stream.write(body)
+            stream.flush()
+        finally:
+            if pointer:
+                release(pointer,length)
+
+    return write
+
+
+@lru_cache(maxsize=1)
 def spatial_filter_kernel():
     from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_uint8, c_void_p, create_string_buffer
     import numpy as np
@@ -5214,7 +5247,8 @@ def require_native_paint():
         spatial_coverage_kernel,
         uv_selection_tile_kernels, uv_selection_coverage_kernels, paint_selection_sampling_kernel,
         paint_transform_writeback_kernel, expand_sparse_paint_kernel,
-        alpha_bounds_kernel, document_stack_kernel, drawing_scratch_kernel, drawing_source_kernel, preview_wire_kernel, styled_source_kernel, opacity_planes_kernel, feathered_mask_kernels,
+        alpha_bounds_kernel, document_stack_kernel, drawing_scratch_kernel, drawing_source_kernel,
+        preview_wire_kernel, live_preview_frame_kernel, styled_source_kernel, opacity_planes_kernel, feathered_mask_kernels,
         shape_kernels,
     )
     if _supports_bundled_affine():

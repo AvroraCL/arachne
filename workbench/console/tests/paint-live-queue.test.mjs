@@ -1,6 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createPaintLiveQueue} from '../paint-live-queue.mjs';
+import {previewReplyLimit,readPreviewReplies} from '../paint-live-reply.mjs';
+
+test('warm preview frame reader preserves binary pixels, errors and empty replies across pipe chunks',()=>{
+  const parts=[[1,0,Buffer.from([10,255,0,13,10])],[2,1,Buffer.from('预览失败')],
+    [2**32,2,Buffer.from([120,1,0,255])],[2**32+1,0,Buffer.alloc(0)]];
+  const wire=Buffer.concat(parts.flatMap(([id,kind,bytes])=>{
+    const header=Buffer.alloc(12);
+    header.writeBigUInt64LE(BigInt(id));
+    header.writeUInt32LE(kind*0x40000000+bytes.length,8);
+    return [header,bytes];
+  }));
+  for(const batches of [[wire],[...wire].map(byte=>Buffer.from([byte])),[wire.subarray(0,7),wire.subarray(7,19),wire.subarray(19)]]){
+    const replies=[];
+    const read=readPreviewReplies((id,kind,bytes)=>replies.push([id,kind,bytes]));
+    for(const batch of batches)read(batch);
+    assert.deepEqual(replies,parts);
+  }
+});
+
+test('warm preview frame reader rejects unknown tags and oversized payloads before allocating them',()=>{
+  for(const value of [0xc0000000,previewReplyLimit+1]){
+    const read=readPreviewReplies(()=>assert.fail('invalid reply was delivered'));
+    const header=Buffer.alloc(12);
+    header.writeBigUInt64LE(1n);
+    header.writeUInt32LE(value,8);
+    assert.throws(()=>read(header),/无效数据帧/);
+  }
+});
 
 function fixture(options){
   const workers=[];
