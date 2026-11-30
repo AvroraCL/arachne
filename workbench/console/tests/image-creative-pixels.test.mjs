@@ -353,7 +353,8 @@ test('nested drawing groups retain clipping order, pass-through masks and canvas
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
 from image_documents import composite_document, layout_probe
-from paint_kernel import document_group_kernels, drawing_mask_kernel
+from paint_kernel import drawing_mask_kernel
+from tests.drawing_group_kernels import document_group_kernels
 
 def ink(id, color, rect, **fields):
     return dict(dict(id=id,kind='pixel',visible=True,opacity=1,blend='normal',maskEnabled=False,
@@ -397,11 +398,55 @@ for mask in (None,rng.random(len(source),dtype=np.float32)):
 `],{cwd:new URL('..',import.meta.url)});
 });
 
+test('native drawing stack releases nested scratch planes and preserves the source error',()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`
+from contextlib import contextmanager
+import numpy as np
+from paint_kernel import document_stack_kernel, drawing_mask_kernel
+
+def layer(id,kind,parentId=None,**metadata):
+    return dict(id=id,kind=kind,parentId=parentId,visible=True,opacity=.8,blend='normal',**metadata)
+layers=[layer('outer','group',maskEnabled=True),layer('flat','pixel','outer'),
+        layer('inner','group','outer',maskEnabled=True),layer('broken','pixel','inner')]
+render=document_stack_kernel()
+target=np.zeros((32,4),np.float32)
+borrowed=[]
+released=[]
+@contextmanager
+def scratch(depth):
+    borrowed.append(depth)
+    try:
+        yield np.zeros_like(target)
+    finally:
+        assert borrowed.pop()==depth
+        released.append(depth)
+def draw(layer,result,clipped,base,sample,local):
+    assert not (clipped or base)
+    if layer['id']=='broken':
+        raise OSError('source texture unavailable')
+    result[:]=[.1,.2,.3,.4]
+    return 0
+def unexpected_style(*_):
+    raise AssertionError('unstyled groups must not execute effects')
+def read_mask(layer):
+    return drawing_mask_kernel()[1](np.full(len(target),.9,np.float32))
+try:
+    render(target,layers,'linear',draw,unexpected_style,read_mask,scratch,None)
+except OSError as error:
+    assert str(error)=='source texture unavailable'
+else:
+    raise AssertionError('source error was swallowed')
+assert borrowed==[] and released==[1,0],released
+assert not np.any(target)
+`],{cwd:new URL('..',import.meta.url)});
+});
+
 test('flattened drawing groups resolve directly from the RGBA plane with exact tone gates and sampling',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
 from image_documents import composite_tile, image_tiles, point_tiles
-from paint_kernel import document_group_kernels, drawing_mask_kernel
+from paint_kernel import drawing_mask_kernel
+from tests.drawing_group_kernels import document_group_kernels
 
 composite,_,_=document_group_kernels()
 count=131141
@@ -441,7 +486,8 @@ test('style preparation and group masks match premultiplied pixels across native
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
 from image_documents import image_tiles
-from paint_kernel import document_group_kernels, styled_source_kernel, drawing_mask_kernel
+from paint_kernel import styled_source_kernel, drawing_mask_kernel
+from tests.drawing_group_kernels import document_group_kernels
 from tests.blend_reference import clean_edge_colors
 
 _,mix,mask_group=document_group_kernels()

@@ -597,6 +597,14 @@ impl DrawingMask {
 
     /// # Safety
     /// Same descriptor and query invariants as read.
+    pub(crate) unsafe fn weight(&self, id: usize) -> f32 {
+        let mut pixel = [0.0];
+        unsafe { self.read(|_| id as isize, &mut pixel) };
+        pixel[0]
+    }
+
+    /// # Safety
+    /// Same descriptor and query invariants as read.
     pub(crate) unsafe fn weights<'a>(&self, ids: &[isize], scratch: &'a mut Vec<f32>) -> &'a [f32] {
         scratch.resize(ids.len(), 0.0);
         unsafe { self.read(|i| ids[i], scratch) };

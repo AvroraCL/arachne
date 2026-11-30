@@ -1,10 +1,13 @@
-//! Resolve drawing layers in sibling order and mix pass-through group results.
+//! Execute drawing layers, groups and clipping stacks in sibling order.
 
+use crate::composite::{
+    arachne_composite_document_buffer_v3, arachne_mask_document_buffer_v2, ToneOptions,
+};
 use serde::Deserialize;
 use std::collections::HashMap;
 use crate::feather_mask::DrawingMask;
 use crate::mask::DOCUMENT_TILE_PIXELS;
-use std::mem::MaybeUninit;
+use std::ptr::{null, null_mut};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 #[derive(Deserialize)]
@@ -17,6 +20,10 @@ struct Layer<'a> {
     opacity: f64,
     #[serde(default)]
     clipped: bool,
+    mode: u8,
+    passthrough: bool,
+    styled: bool,
+    mask_enabled: bool,
 }
 
 impl Layer<'_> {
@@ -34,11 +41,10 @@ enum Action {
     Clipped,
 }
 
-#[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Step {
+struct Step {
     layer: usize,
-    end: usize,
+    length: usize,
     action: Action,
 }
 
@@ -59,7 +65,7 @@ fn compile<'a>(
         if active {
             steps.push(Step {
                 layer,
-                end: start + 1,
+                length: 1,
                 action: if group { Action::Group } else { Action::Draw },
             });
         }
@@ -68,7 +74,7 @@ fn compile<'a>(
                 steps[start].action = Action::ClipStack;
                 steps.push(Step {
                     layer: clipped,
-                    end: steps.len() + 1,
+                    length: 1,
                     action: Action::Clipped,
                 });
             }
@@ -77,40 +83,265 @@ fn compile<'a>(
             if group {
                 compile(layers, children, Some(base.id), steps);
             }
-            steps[start].end = steps.len();
+            steps[start].length = steps.len() - start;
         }
     }
 }
 
+type Pixel = [f32; 4];
+
+#[repr(C)]
+pub struct Callbacks {
+    draw: unsafe extern "C" fn(usize, Action, *mut Pixel, isize, bool, &mut f32) -> bool,
+    styled: unsafe extern "C" fn(usize, *mut Pixel, *mut Pixel, isize, bool) -> bool,
+    mask: unsafe extern "C" fn(usize, *mut *const DrawingMask) -> bool,
+    scratch: unsafe extern "C" fn(usize, *mut *mut Pixel) -> bool,
+}
+
+#[derive(Clone, Copy)]
+struct Pick {
+    id: usize,
+    local: bool,
+}
+
+fn pick_args(pick: Option<Pick>) -> (isize, bool) {
+    pick.map_or((-1, false), |pick| (pick.id as isize, pick.local))
+}
+
+struct Hit {
+    layer: usize,
+    alpha: f64,
+    narrow: bool,
+}
+
+impl Hit {
+    fn new(layer: usize, alpha: f32) -> Self {
+        Self { layer, alpha: alpha.into(), narrow: false }
+    }
+
+    fn scale(&mut self, alpha: f64, narrow: bool) {
+        self.narrow |= narrow;
+        self.alpha = if self.narrow {
+            ((self.alpha as f32) * (alpha as f32)).into()
+        } else {
+            self.alpha * alpha
+        };
+    }
+
+    fn visible(&self) -> bool {
+        if self.narrow {
+            self.alpha as f32 > 1.0_f32 / 255.0
+        } else {
+            self.alpha > 1.0_f64 / 255.0
+        }
+    }
+}
+
+struct Stack<'a> {
+    layers: &'a [Layer<'a>],
+    tones: &'a [*const ToneOptions],
+    callbacks: &'a Callbacks,
+}
+
+impl Stack<'_> {
+    fn scratch(
+        &self, depth: usize, length: usize, f: impl FnOnce(&mut [Pixel]) -> Result<(), ()>,
+    ) -> Result<(), ()> {
+        let mut buffer = null_mut();
+        if !unsafe { (self.callbacks.scratch)(depth, &mut buffer) } {
+            return Err(());
+        }
+        let result = f(unsafe { from_raw_parts_mut(buffer, length) });
+        let released = unsafe { (self.callbacks.scratch)(depth, null_mut()) };
+        result.and(released.then_some(()).ok_or(()))
+    }
+
+    fn draw(
+        &self, index: usize, action: Action, target: &mut [Pixel], pick: Option<Pick>, hits: &mut Vec<Hit>,
+    ) -> Result<(), ()> {
+        let (sample, local) = pick_args(pick);
+        let mut coverage = 0.0;
+        if !unsafe { (self.callbacks.draw)(index, action, target.as_mut_ptr(), sample, local, &mut coverage) } {
+            return Err(());
+        }
+        if coverage > 0.0 {
+            hits.push(Hit::new(index, coverage));
+        }
+        Ok(())
+    }
+
+    fn paint(
+        &self, target: &mut [Pixel], mut steps: &[Step], depth: usize, pick: Option<Pick>,
+        hits: &mut Vec<Hit>,
+    ) -> Result<(), ()> {
+        while let Some(step) = steps.first() {
+            let count = step.length;
+            let children = &steps[1..count];
+            match step.action {
+                Action::Group => self.group(target, step.layer, children, depth, pick, hits)?,
+                Action::ClipStack => self.clips(target, step.layer, children, depth, pick, hits)?,
+                _ => self.draw(step.layer, Action::Draw, target, pick, hits)?,
+            }
+            steps = &steps[count..];
+        }
+        Ok(())
+    }
+
+    fn group(
+        &self, target: &mut [Pixel], index: usize, children: &[Step], depth: usize, pick: Option<Pick>,
+        hits: &mut Vec<Hit>,
+    ) -> Result<(), ()> {
+        let group = &self.layers[index];
+        let mut mask = null();
+        if group.mask_enabled && !unsafe { (self.callbacks.mask)(index, &mut mask) } {
+            return Err(());
+        }
+        let result = self.paint_group(target, index, children, depth, pick, hits, unsafe { mask.as_ref() });
+        let released = mask.is_null() || unsafe { (self.callbacks.mask)(index, null_mut()) };
+        result.and(released.then_some(()).ok_or(()))
+    }
+
+    fn paint_group(
+        &self, target: &mut [Pixel], index: usize, children: &[Step], depth: usize, pick: Option<Pick>,
+        hits: &mut Vec<Hit>, mask: Option<&DrawingMask>,
+    ) -> Result<(), ()> {
+        let group = &self.layers[index];
+        let passthrough = group.passthrough && !group.styled;
+        if passthrough && group.opacity == 1.0 && mask.is_none() {
+            return self.paint(target, children, depth, pick, hits);
+        }
+        let start = hits.len();
+        self.scratch(depth, target.len(), |buffer| {
+            if passthrough {
+                buffer.copy_from_slice(target);
+            }
+            let child_pick = pick.map(|p| Pick { local: p.local && !group.styled, ..p });
+            self.paint(buffer, children, depth + 1, child_pick, hits)?;
+            let opacity = group.opacity as f32;
+            if passthrough {
+                let (view, source, offset) = sample_view(target, buffer, pick);
+                unsafe {
+                    arachne_resolve_document_group_v3(
+                        view.as_mut_ptr(), source.as_ptr(), view.len(), offset, opacity, mask,
+                    )
+                };
+            } else if group.styled {
+                if let Some(mask) = mask {
+                    unsafe { arachne_mask_document_buffer_v2(buffer.as_mut_ptr(), buffer.len(), mask) };
+                }
+                let (sample, local) = pick_args(pick);
+                if !unsafe {
+                    (self.callbacks.styled)(index, target.as_mut_ptr(), buffer.as_mut_ptr(), sample, local)
+                } {
+                    return Err(());
+                }
+            } else {
+                flatten(target, buffer, opacity, group.mode, null(), pick, mask);
+            }
+            Ok(())
+        })?;
+        if start < hits.len() {
+            let weight = if let (Some(mask), Some(pick)) = (mask, pick) {
+                let coverage = unsafe { mask.weight(pick.id) };
+                f64::from(group.opacity as f32 * coverage)
+            } else {
+                group.opacity
+            };
+            for hit in &mut hits[start..] {
+                hit.scale(weight, mask.is_some());
+            }
+        }
+        Ok(())
+    }
+
+    fn clips(
+        &self, target: &mut [Pixel], index: usize, clipped: &[Step], depth: usize, pick: Option<Pick>,
+        hits: &mut Vec<Hit>,
+    ) -> Result<(), ()> {
+        let base = &self.layers[index];
+        let start = hits.len();
+        self.scratch(depth, target.len(), |buffer| {
+            self.draw(index, Action::ClipStack, buffer, pick, hits)?;
+            for step in clipped {
+                self.draw(step.layer, Action::Clipped, buffer, pick, hits)?;
+            }
+            let weight = flatten(target, buffer, base.opacity as f32, base.mode, self.tones[index], pick, None);
+            if weight > 0.0 {
+                if hits.get(start).is_some_and(|hit| hit.layer == index) {
+                    hits[start] = Hit::new(index, weight);
+                } else {
+                    hits.insert(start, Hit::new(index, weight));
+                }
+                for hit in &mut hits[start + 1..] {
+                    hit.scale(weight.into(), false);
+                }
+            } else {
+                hits.truncate(start);
+            }
+            Ok(())
+        })
+    }
+}
+
+fn sample_view<'a>(
+    target: &'a mut [Pixel], source: &'a [Pixel], pick: Option<Pick>,
+) -> (&'a mut [Pixel], &'a [Pixel], usize) {
+    if let Some(Pick { id, local: true }) = pick {
+        (&mut target[id..id + 1], &source[id..id + 1], id)
+    } else {
+        (target, source, 0)
+    }
+}
+
+fn flatten(
+    target: &mut [Pixel], source: &[Pixel], opacity: f32, mode: u8, tone: *const ToneOptions,
+    pick: Option<Pick>, mask: Option<&DrawingMask>,
+) -> f32 {
+    let (target, source, offset) = sample_view(target, source, pick);
+    let sample = pick.map_or(-1, |pick| (pick.id - offset) as isize);
+    let mut weight = -1.0;
+    unsafe {
+        arachne_composite_document_buffer_v3(
+            target.as_mut_ptr(), source.as_ptr(), target.len(), offset, opacity, mode, tone, sample,
+            &mut weight, mask,
+        )
+    };
+    weight
+}
+
+/// Execute the drawing stack. Rendering source layers and allocating scratch
+/// use the existing surface and file-paging policies supplied by the caller.
 /// # Safety
-/// Input points to readable JSON for a list of validated layer summaries.
-/// Output has capacity for one writable step per layer, independent of input.
-/// Returns usize::MAX for an unreadable request.
+/// The input is validated layer metadata. Tones contains one live optional
+/// pointer per layer. Target is writable for length pixels, independent of
+/// inputs. A nonnegative sample belongs to the target. Callbacks preserve the
+/// borrowed buffers until their matching release, and do not alias targets.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_plan_document_stack_v1(
-    input: *const u8,
-    input_length: usize,
-    output: *mut MaybeUninit<Step>,
-    capacity: usize,
-) -> usize {
+pub unsafe extern "C" fn arachne_render_document_stack_v1(
+    input: *const u8, input_length: usize, tones: *const *const ToneOptions,
+    target: *mut Pixel, length: usize, sample: isize, local: bool,
+    callbacks: &Callbacks, hit: &mut isize,
+) -> bool {
     let input = unsafe { from_raw_parts(input, input_length) };
     let Ok(layers) = serde_json::from_slice::<Vec<Layer<'_>>>(input) else {
-        return usize::MAX;
+        return false;
     };
-    if layers.len() != capacity {
-        return usize::MAX;
-    }
     let mut children = HashMap::<_, Vec<_>>::new();
     for (index, layer) in layers.iter().enumerate() {
         children.entry(layer.parent_id).or_default().push(index);
     }
     let mut steps = Vec::with_capacity(layers.len());
     compile(&layers, &mut children, None, &mut steps);
-    let output = unsafe { from_raw_parts_mut(output, steps.len()) };
-    for (slot, step) in output.iter_mut().zip(steps) {
-        slot.write(step);
+    let target = unsafe { from_raw_parts_mut(target, length) };
+    let tones = unsafe { from_raw_parts(tones, layers.len()) };
+    let stack = Stack { layers: &layers, tones, callbacks };
+    let pick = (sample >= 0).then_some(Pick { id: sample as usize, local });
+    let mut hits = Vec::new();
+    if stack.paint(target, &steps, 0, pick, &mut hits).is_err() {
+        return false;
     }
-    output.len()
+    *hit = hits.iter().rev().find(|hit| hit.visible()).map_or(-1, |hit| hit.layer as isize);
+    true
 }
 
 /// Interpolate the group result against the original premultiplied backdrop.

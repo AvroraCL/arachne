@@ -910,54 +910,6 @@ def composite_tile_kernel():
 
 
 @lru_cache(maxsize=1)
-def document_group_kernels():
-    from ctypes import POINTER, byref, c_float, c_size_t, c_ssize_t, c_uint8
-    import numpy as np
-
-    library = native_paint_library()
-    blend = getattr(library,'arachne_composite_document_buffer_v3',None)
-    interpolate = getattr(library,'arachne_resolve_document_group_v3',None)
-    trim = getattr(library,'arachne_mask_document_buffer_v2',None)
-    if blend is None or interpolate is None or trim is None:
-        return None
-    Options,tone_options = _composite_tone_options()
-    source = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
-    target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    drawing_mask = POINTER(_drawing_mask_type())
-    blend.argtypes = [target,source,c_size_t,c_size_t,c_float,c_uint8,POINTER(Options),
-                      c_ssize_t,POINTER(c_float),drawing_mask]
-    blend.restype = interpolate.restype = trim.restype = None
-    interpolate.argtypes = [target,source,c_size_t,c_size_t,c_float,drawing_mask]
-    trim.argtypes = [target,c_size_t,drawing_mask]
-
-    def plane_window(result,pixels,pick):
-        if result.shape!=pixels.shape or result.shape[1:]!=(4,):
-            raise ValueError('绘制图层组的颜色缓冲区格式无效')
-        if pick and pick[2]:
-            offset = pick[0]
-            return result[offset:offset+1],pixels[offset:offset+1],offset
-        return result,pixels,0
-
-    def composite(result,pixels,opacity,mode,*,mask=None,tone=None,space='srgb',pick=None):
-        result,pixels,offset = plane_window(result,pixels,pick)
-        options = tone_options(tone,space) if tone and mask is None else None
-        sample = pick[0]-offset if pick else -1
-        picked = c_float()
-        blend(result,pixels,len(result),offset,opacity,BLEND_MODE_CODES[mode],
-              byref(options) if options is not None else None,sample,byref(picked),_drawing_mask_arg(mask))
-        return picked.value if picked.value>=0 else None
-
-    def mix(result,pixels,opacity,mask=None,pick=None):
-        result,pixels,offset = plane_window(result,pixels,pick)
-        interpolate(result,pixels,len(result),offset,opacity,_drawing_mask_arg(mask))
-
-    def mask_group(pixels,mask):
-        trim(pixels,len(pixels),byref(mask.descriptor))
-
-    return composite,mix,mask_group
-
-
-@lru_cache(maxsize=1)
 def styled_source_kernel():
     from ctypes import POINTER, byref, c_float, c_size_t
     import numpy as np
@@ -1174,32 +1126,107 @@ def legacy_top_atlas_kernel():
 
 @lru_cache(maxsize=1)
 def document_stack_kernel():
-    from ctypes import POINTER, Structure, c_char_p, c_size_t, c_uint8
+    from ctypes import (CFUNCTYPE, POINTER, Structure, addressof, byref, c_bool, c_char_p, c_float,
+                        c_size_t, c_ssize_t, c_uint8, c_void_p, pointer)
     from json import dumps
+    import numpy as np
 
-    library = native_paint_library()
-    compile_stack = getattr(library,'arachne_plan_document_stack_v1',None)
-    if compile_stack is None:
+    solve = getattr(native_paint_library(),'arachne_render_document_stack_v1',None)
+    if solve is None:
         return None
+    Tone,tone_options = _composite_tone_options()
+    tone_pointer = POINTER(Tone)
+    pixel_pointer = POINTER(c_float)
+    draw_signature = CFUNCTYPE(c_bool,c_size_t,c_uint8,pixel_pointer,c_ssize_t,c_bool,POINTER(c_float))
+    style_signature = CFUNCTYPE(c_bool,c_size_t,pixel_pointer,pixel_pointer,c_ssize_t,c_bool)
+    mask_signature = CFUNCTYPE(c_bool,c_size_t,POINTER(c_void_p))
+    scratch_signature = CFUNCTYPE(c_bool,c_size_t,POINTER(c_void_p))
 
-    class Step(Structure):
-        _fields_ = [('layer',c_size_t),('end',c_size_t),('action',c_uint8)]
+    class Callbacks(Structure):
+        _fields_ = [('draw',draw_signature),('styled',style_signature),
+                    ('mask',mask_signature),('scratch',scratch_signature)]
 
-    compile_stack.argtypes,compile_stack.restype = [c_char_p,c_size_t,POINTER(Step),c_size_t],c_size_t
+    target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    solve.argtypes = [c_char_p,c_size_t,POINTER(tone_pointer),target,c_size_t,c_ssize_t,c_bool,
+                      POINTER(Callbacks),POINTER(c_ssize_t)]
+    solve.restype = c_bool
     fields = ('id','parentId','kind','visible','opacity','clipped')
-    actions = ('draw','group','clipStack','clipped')
-    invalid = c_size_t(-1).value
 
-    def plan(layers):
-        summary = [{key:layer[key] for key in fields if key in layer} for layer in layers]
+    def execute(result,layers,space,draw,style,read_mask,open_buffer,pick):
+        if result.shape[1:]!=(4,):
+            raise ValueError('绘制图层需要 RGBA 缓冲区')
+        summary = []
+        for layer in layers:
+            mode = layer.get('blend','normal')
+            summary.append({**{key:layer[key] for key in fields if key in layer},
+                            'mode':BLEND_MODE_CODES['normal' if mode=='passThrough' else mode],
+                            'passthrough':mode=='passThrough', 'maskEnabled':layer.get('maskEnabled',False),
+                            'styled':any(effect['enabled'] for effect in layer.get('styles',{}).values())})
         payload = dumps(summary,ensure_ascii=False,separators=(',',':')).encode()
-        steps = (Step*len(layers))()
-        length = compile_stack(payload,len(payload),steps,len(layers))
-        if length==invalid:
-            raise ValueError('无法读取绘制图层合成顺序')
-        return [(row.layer,row.end,actions[row.action]) for row in steps[:length]]
+        tones = (tone_pointer*len(layers))(*(pointer(tone_options(layer['blendIf'],space))
+                                          if layer.get('blendIf') else None for layer in layers))
+        masks = {}
+        scratch = {}
+        failure = None
 
-    return plan
+        def checked(signature):
+            def wrap(function):
+                @signature
+                def call(*args):
+                    nonlocal failure
+                    try:
+                        function(*args)
+                        return True
+                    except BaseException as error:
+                        if failure is None:
+                            failure = error
+                        return False
+                return call
+            return wrap
+
+        def rgba(address):
+            return np.ctypeslib.as_array(address,shape=(result.size,)).reshape(result.shape)
+
+        @checked(draw_signature)
+        def render_layer(index,action,address,sample,local,coverage):
+            coverage[0] = draw(layers[index],rgba(address),action==3,action==2,sample,local)
+
+        @checked(style_signature)
+        def render_styles(index,address,source,sample,local):
+            style(layers[index],rgba(address),rgba(source),sample,local)
+
+        @checked(mask_signature)
+        def borrow_mask(index,address):
+            if not address:
+                del masks[index]
+            else:
+                mask = read_mask(layers[index])
+                if mask is not None:
+                    masks[index] = mask
+                    address[0] = addressof(mask.descriptor)
+
+        @checked(scratch_signature)
+        def borrow_buffer(depth,address):
+            if not address:
+                owner,_ = scratch.pop(depth)
+                owner.__exit__(None,None,None)
+            else:
+                owner = open_buffer(depth)
+                pixels = owner.__enter__()
+                # A context that yields an array expression need not retain it.
+                scratch[depth] = owner,pixels
+                address[0] = pixels.ctypes.data
+
+        hit = c_ssize_t(-1)
+        callbacks = Callbacks(render_layer,render_styles,borrow_mask,borrow_buffer)
+        sample,local = pick if pick is not None else (-1,False)
+        if not solve(payload,len(payload),tones,result,len(result),sample,local,byref(callbacks),byref(hit)):
+            if failure is not None:
+                raise failure
+            raise ValueError('无法读取绘制图层合成顺序')
+        return layers[hit.value]['id'] if hit.value>=0 else None
+
+    return execute
 
 
 @lru_cache(maxsize=1)
@@ -4923,7 +4950,7 @@ def require_native_paint():
         mask_replay_kernel, paint_replay_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel,
         uv_selection_tile_kernels, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
-        alpha_bounds_kernel, document_stack_kernel, document_group_kernels, styled_source_kernel, opacity_planes_kernel, feathered_mask_kernels,
+        alpha_bounds_kernel, document_stack_kernel, styled_source_kernel, opacity_planes_kernel, feathered_mask_kernels,
         shape_kernels,
     )
     if _supports_bundled_affine():

@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image, PngImagePlugin
 from paint_surface import Surface, iter_strokes
 from paint_kernel import (adjustment_kernels, affine_sampling_kernel, bicubic_resize_kernel,
-                          document_group_kernels, composite_tile_kernel,
+                          composite_tile_kernel,
                           document_encoding_kernel, document_raster_kernel, document_stack_kernel,
                           document_png_kernels, guided_selection_kernel, image_gradient_kernel, image_warp_tiles_kernel,
                           feathered_mask_kernels, rgba_decoding_kernel, warp_setup_kernel,
@@ -655,70 +655,26 @@ def composite_buffer(result, depth):
 
 
 def composite_stack(result, layers, surface, assets, space, color, pick=None):
-    plan = document_stack_kernel()
-    native = document_group_kernels()
-    if plan is None or native is None:
+    render = document_stack_kernel()
+    if render is None:
         raise RuntimeError('绘制图层组需要新版 Rust 内核，请重新构建工作台')
-    flatten,interpolate,mask_group = native
-    steps = plan(layers)
 
-    def paint(target, first, last, depth, sample):
-        while first < last:
-            index, end, action = steps[first]
-            layer = layers[index]
-            if action == 'group':
-                paint_group(target, layer, first + 1, end, depth, sample)
-            elif action == 'clipStack':
-                paint_clips(target, layer, first + 1, end, depth, sample)
-            else:
-                composite_layer(target, layer, surface, assets, space, color, pick=sample)
-            first = end
+    def draw(layer,target,clipped,group_base,sample,local):
+        contributions = []
+        selected = (sample,contributions,local) if sample>=0 else None
+        composite_layer(target,layer,surface,assets,space,color,clipped,group_base,selected)
+        return contributions[-1][1] if contributions else 0
 
-    def paint_group(target, group, first, last, depth, sample):
-        opacity = group['opacity']
-        mask = image_mask(group, surface) if group['maskEnabled'] else None
-        styles = group.get('styles',{})
-        styled = any(value['enabled'] for value in styles.values())
-        pass_through = group['blend'] == 'passThrough' and not styled
-        if pass_through and opacity == 1 and mask is None:
-            paint(target, first, last, depth, sample)
-            return
-        group_pick = (sample[0],[],sample[2] and not styled) if sample else None
-        with composite_buffer(target, depth) as buffer:
-            if pass_through:
-                buffer[:] = target
-            paint(buffer, first, last, depth + 1, group_pick)
-            if pass_through:
-                interpolate(target,buffer,opacity,mask,sample)
-            else:
-                mode = 'normal' if group['blend']=='passThrough' else group['blend']
-                if styled:
-                    if mask is not None:
-                        mask_group(buffer,mask)
-                    tiles = styled_tiles(buffer,surface,styles,color)
-                    if sample and sample[2]:
-                        tiles = point_tiles(tiles, sample[0])
-                    for ids, pixels in tiles:
-                        composite_tile(target, ids, pixels, opacity, mode)
-                else:
-                    flatten(target,buffer,opacity,mode,mask=mask,pick=sample)
-        if group_pick and group_pick[1]:
-            weight = opacity if mask is None else opacity * mask(np.array([sample[0]]))[0]
-            sample[1].extend((key,alpha*weight) for key,alpha in group_pick[1])
+    def style(layer,target,source,sample,local):
+        mode = 'normal' if layer['blend']=='passThrough' else layer['blend']
+        tiles = styled_tiles(source,surface,layer['styles'],color)
+        if local:
+            tiles = point_tiles(tiles,sample)
+        for ids,pixels in tiles:
+            composite_tile(target,ids,pixels,layer['opacity'],mode)
 
-    def paint_clips(target, base, first, last, depth, sample):
-        clip_pick = (sample[0],[],sample[2]) if sample else None
-        with composite_buffer(target, depth) as buffer:
-            composite_layer(buffer, base, surface, assets, space, color, group_base=True, pick=clip_pick)
-            for layer_index,_,_ in steps[first:last]:
-                composite_layer(buffer, layers[layer_index], surface, assets, space, color, clipped=True, pick=clip_pick)
-            coverage = flatten(target,buffer,base['opacity'],base['blend'],
-                               tone=base.get('blendIf'),space=space,pick=sample)
-            if coverage:
-                sample[1].append((base['id'],coverage))
-                sample[1].extend((key,alpha*coverage) for key,alpha in clip_pick[1] if key!=base['id'])
-
-    paint(result, 0, len(steps), 0, pick)
+    return render(result,layers,space,draw,style,lambda group: image_mask(group,surface),
+                  lambda depth: composite_buffer(result,depth),pick)
 
 
 def stroke_window_padding(document):
@@ -965,12 +921,10 @@ def layout_probe(document, assets, size, probe):
     point = probe.get('point')
     if point is not None:
         x, y = (min(size-1, int(n*size)) for n in point)
-        contributions = []
         local = not any(layer.get('adjustment',{}).get('type') in ('gaussianBlur','unsharpMask')
                         for layer in document['layers'])
-        composite_stack(result, document['layers'], surface, assets, space, color,
-                        pick=((size-1-y)*size+x,contributions,local))
-        return {'hit': next((key for key,alpha in reversed(contributions) if alpha > 1/255), None)}
+        hit = composite_stack(result,document['layers'],surface,assets,space,color,((size-1-y)*size+x,local))
+        return {'hit': hit}
     def layer_bounds(layer, surface, result):
         size = surface.uv_shape[0]
         result.fill(0)
