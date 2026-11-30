@@ -1,6 +1,8 @@
 //! Replay material brush histories and mix their premultiplied channels.
 
-use super::mask_strokes::{decode_strokes, SelectionShape, StrokeGeometry};
+use super::mask_strokes::StrokeGeometry;
+use crate::stroke_blocks::decode_strokes;
+use crate::uv_selection::SelectionShape;
 use super::mask_surface::MaskSurfaces;
 use super::{channel_value, srgb, Layer, Result, TileCoordinates, ValueInput};
 use crate::material_atlas::MaterialAtlas;
@@ -67,7 +69,8 @@ impl UvTransform {
         {
             return Err("选区变换缩放无效".into());
         }
-        let selection = self.shape.selection(atlas.side, self.rect)?;
+        let side = atlas.side;
+        let selection = self.shape.selection([side, side, side, side, 0, 0], self.rect, None)?;
         let [left, bottom, right, top] = self.rect;
         let pivot = self
             .pivot
@@ -106,7 +109,7 @@ pub(super) enum PaintLayer {
 }
 
 impl PaintLayer {
-    pub(super) fn authored(strokes: Vec<Value>) -> Result<Self> {
+    pub(super) fn authored(strokes: &[Value]) -> Result<Self> {
         Ok(Self::Authored(decode_strokes(strokes)?))
     }
 
@@ -134,7 +137,7 @@ impl PaintLayer {
                     paint.replay(atlas.allowed.len(), &batch)?;
                     batch.clear();
                     let side = atlas.side;
-                    let selection = clear.shape.selection(side, clear.clear_uv)?;
+                    let selection = clear.shape.selection([side, side, side, side, 0, 0], clear.clear_uv, None)?;
                     paint.clear(|id| selection.coverage(id as usize % side, id as usize / side));
                     continue;
                 }

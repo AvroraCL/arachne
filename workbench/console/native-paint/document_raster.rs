@@ -1,6 +1,7 @@
 //! Rasterize authored drawing layers on their original editing grid.
 
 mod embedded;
+mod strokes;
 
 use crate::adjustments::PreparedAdjustment;
 use crate::bicubic_resize::PreviewFrame;
@@ -10,43 +11,36 @@ use crate::document_png::document_raster_plane;
 use crate::document_stack::{paint_native, Action, Layer};
 use crate::drawing_scratch::{DrawingScratch, Pixel};
 use crate::feather_mask::{
-    AuthoredGradient, AuthoredMask, AuthoredMaskRectangle, AuthoredMaskWarp, DrawingMask,
-    DEFAULT_MASK_SPACE,
+    mask_shift, translated_source_grid, translation_only, AuthoredGradient, AuthoredMask,
+    AuthoredMaskSource, AuthoredMaskWarp, DrawingMask, DEFAULT_MASK_SPACE,
 };
 use crate::filters::{apply_spatial_filter, gaussian_box, plan_spatial_filter, SpatialOptions};
 use crate::framed_document::pack_frame;
 use crate::image_gradient::{gradient_bounds, gradient_pixels, Clip, Gradient};
 use crate::layer_styles::{apply_styles, StyleBlend};
 use crate::mask::DOCUMENT_TILE_PIXELS;
+use crate::mask_replay::{MaskHistory, MaskPixels};
 use crate::sampling::{
     arachne_plan_image_placement_v1, arachne_sample_affine_v3, draw_warped_layer, WarpedLayer,
 };
 use crate::shapes::{Shape, ShapeStyle};
+use crate::stroke_blocks::decode_strokes;
 use crate::transfer::WorkingTransfer;
-use crate::uv_selection::uv_pixel_bounds;
+use crate::uv_selection::{uv_pixel_bounds, SelectionShape};
 use crate::warp_setup::AuthoredWarp;
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use strokes::{StrokeSources, UvStroke};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn supported(layer: &Value) -> bool {
-    let warped = has_mask_warps(layer);
-    if layer["maskStrokes"].as_array().is_some_and(|strokes| {
-        !strokes.is_empty()
-            && ((!warped && !layer["maskTransform"].is_null())
-                || !strokes.iter().all(|stroke| rectangle_mask(stroke, warped)))
-    }) || !plain_gradient(&layer["maskGradient"])
-    {
-        return false;
-    }
     match layer["kind"].as_str() {
         Some("pixel") => layer["strokes"].as_array().is_none_or(Vec::is_empty),
-        Some("group" | "image" | "shape" | "adjustment") => true,
-        Some("gradient") => plain_gradient(&layer["gradient"]),
+        Some("group" | "image" | "shape" | "adjustment" | "gradient") => true,
         _ => false,
     }
 }
@@ -63,22 +57,6 @@ fn spatial_adjustment(adjustment: &Value) -> Option<bool> {
         Some("unsharpMask") => Some(true),
         _ => None,
     }
-}
-
-fn rectangle_mask(stroke: &Value, warped: bool) -> bool {
-    stroke["rect"].is_array()
-        && stroke.as_object().is_some_and(|edit| {
-            edit.keys().all(|name| {
-                matches!(name.as_str(), "rect" | "uv" | "opacity" | "value")
-                    || warped && matches!(name.as_str(), "maskSpace" | "maskWarpIndex")
-            })
-        })
-}
-
-fn plain_gradient(gradient: &Value) -> bool {
-    ["polygon", "regions", "coverage", "feather"]
-        .iter()
-        .all(|key| gradient[key].is_null())
 }
 
 fn padded_window(
@@ -106,6 +84,25 @@ fn padded_window(
                     .zip(DEFAULT_MASK_SPACE)
                     .any(|(value, identity)| value.as_f64() != Some(identity))
             {
+                return None;
+            }
+        }
+        if [&entry["gradient"], &entry["maskGradient"]]
+            .iter()
+            .any(|gradient| {
+                gradient["feather"]
+                    .as_f64()
+                    .is_some_and(|feather| feather > 0.0)
+            })
+        {
+            return None;
+        }
+        if let Some(strokes) = entry["maskStrokes"].as_array() {
+            let strokes = decode_strokes::<MaskStroke>(strokes).ok()?;
+            if strokes.iter().any(|stroke| {
+                stroke.geometry.selection.feather > 0.0
+                    || entry.get("maskTransform").is_some() && !translation_only(stroke.space())
+            }) {
                 return None;
             }
         }
@@ -260,17 +257,25 @@ struct GradientInput<'a> {
     colors: [&'a str; 2],
     alpha: [f64; 2],
     clip: Option<[f64; 4]>,
+    #[serde(flatten)]
+    selection: SelectionShape,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MaskRectangle {
-    rect: [f64; 4],
-    opacity: f32,
+struct MaskStroke {
+    #[serde(flatten)]
+    geometry: UvStroke,
     value: f32,
     mask_space: Option<[f64; 6]>,
     #[serde(default)]
     mask_warp_index: usize,
+}
+
+impl MaskStroke {
+    fn space(&self) -> [f64; 6] {
+        self.mask_space.unwrap_or(DEFAULT_MASK_SPACE)
+    }
 }
 
 #[derive(Deserialize)]
@@ -279,6 +284,42 @@ struct SavedMaskWarp {
     placement: [f64; 6],
     from: Option<AuthoredWarp>,
     to: Option<AuthoredWarp>,
+}
+
+fn replay_mask_group(
+    strokes: &[MaskStroke],
+    grid: [usize; 4],
+    sources: &mut StrokeSources<'_>,
+) -> Result<MaskPixels> {
+    let rectangles = strokes
+        .iter()
+        .map(|stroke| {
+            let rect = stroke.geometry.plain_rectangle()?;
+            let bounds = uv_pixel_bounds(grid, rect);
+            Some((bounds, stroke.geometry.opacity as f32, stroke.value))
+        })
+        .collect::<Option<Vec<_>>>();
+    if let Some(rectangles) = rectangles {
+        // Uniform fills cover large areas. Their row-wise replay avoids
+        // materializing a separate ID and opacity array for every rectangle.
+        let rectangles: Vec<_> = rectangles
+            .into_iter()
+            .filter(|&(bounds, opacity, _)| {
+                bounds[0] < bounds[1] && bounds[2] < bounds[3] && opacity != 0.0
+            })
+            .collect();
+        return Ok(MaskPixels::rectangles(grid[0], &rectangles));
+    }
+    let mut history = MaskHistory::new(grid[0] * grid[0]);
+    for stroke in strokes {
+        let (ids, weights) = stroke.geometry.samples(grid, sources)?;
+        if !ids.is_empty() {
+            history.append(ids, weights, stroke.value);
+        }
+    }
+    history
+        .finish()
+        .ok_or_else(|| "蒙版笔触像素超出画布".into())
 }
 
 struct Canvas<'a> {
@@ -345,6 +386,11 @@ impl Canvas<'_> {
         raw: &Value,
         paint: impl FnOnce(Option<&DrawingMask>) -> Result<T>,
     ) -> Result<T> {
+        let density = raw["maskDensity"].as_f64().unwrap_or(1.0);
+        if density == 0.0 {
+            return paint(None);
+        }
+        let mut sources = StrokeSources::new(self.assets);
         let base = raw["maskBase"].as_f64().unwrap_or(1.0);
         let ramp = &raw["maskGradient"];
         let gradient = if ramp.is_null() {
@@ -363,7 +409,14 @@ impl Canvas<'_> {
                 space: Option::<[f64; 6]>::deserialize(&ramp["maskSpace"])?
                     .unwrap_or(DEFAULT_MASK_SPACE),
                 step: Option::<usize>::deserialize(&ramp["maskWarpIndex"])?.unwrap_or(0),
-                clip: spec.clip,
+                clip: spec
+                    .clip
+                    .map(|rect| {
+                        sources
+                            .take_selection(self.grid, rect, &spec.selection)
+                            .map(|clip| (rect, clip))
+                    })
+                    .transpose()?,
             })
         };
         let warps = raw["maskWarpSteps"]
@@ -388,34 +441,67 @@ impl Canvas<'_> {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
+        if gradient
+            .as_ref()
+            .is_some_and(|gradient| gradient.step > warps.len())
+        {
+            return Err("渐变蒙版变形起点无效".into());
+        }
+        let transformed = raw.get("maskTransform").is_some() || !warps.is_empty();
         let mask = AuthoredMask {
             grid: self.grid,
             current: Option::<[f64; 6]>::deserialize(&raw["maskTransform"])?
                 .unwrap_or(DEFAULT_MASK_SPACE),
             gradient,
             base,
-            density: raw["maskDensity"].as_f64().unwrap_or(1.0),
+            density,
             feather: raw["maskFeather"].as_f64().unwrap_or(0.0),
-            rectangles: raw["maskStrokes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(MaskRectangle::deserialize)
-                .collect::<std::result::Result<Vec<_>, _>>()?
-                .into_iter()
-                .map(|stroke| AuthoredMaskRectangle {
-                    paint: (
-                        uv_pixel_bounds(self.grid, stroke.rect),
-                        stroke.opacity,
-                        stroke.value,
-                    ),
-                    space: stroke.mask_space.unwrap_or(DEFAULT_MASK_SPACE),
-                    step: stroke.mask_warp_index,
-                })
-                .collect(),
+            transformed,
             warps,
         };
-        mask.read(paint)
+        let saved = raw["maskStrokes"].as_array().map_or(&[][..], Vec::as_slice);
+        let strokes = decode_strokes::<MaskStroke>(saved)?;
+        if let [stroke] = strokes.as_slice() {
+            if saved[0].get("strokeBlock").is_none() && transformed {
+                if let Some(rect) = stroke.geometry.plain_rectangle() {
+                    if let Some(rectangle) = mask.translated_rectangle(
+                        rect,
+                        stroke.space(),
+                        stroke.geometry.opacity as f32,
+                        stroke.value,
+                    ) {
+                        return mask.read_rectangle(&rectangle, paint);
+                    }
+                }
+            }
+        }
+        let bounds = |stroke: &MaskStroke| {
+            if transformed {
+                (stroke.space(), stroke.mask_warp_index)
+            } else {
+                (DEFAULT_MASK_SPACE, 0)
+            }
+        };
+        let mut replay = Vec::new();
+        for group in strokes.chunk_by(|a, b| bounds(a) == bounds(b)) {
+            let (space, step) = bounds(&group[0]);
+            if step > mask.warps.len() {
+                return Err("蒙版变形起点无效".into());
+            }
+            let grid = if mask.current != space {
+                translated_source_grid(self.grid, mask_shift(mask.current), mask_shift(space))
+            } else {
+                self.grid
+            };
+            let pixels = replay_mask_group(group, grid, &mut sources)?;
+            replay.push(AuthoredMaskSource {
+                pixels,
+                grid,
+                space,
+                step,
+            });
+        }
+        mask.read(&replay, paint)
     }
 
     fn draw_masked(
@@ -636,16 +722,25 @@ impl Canvas<'_> {
                 };
                 let stops = [stop(0)?, stop(1)?];
                 let transform = Option::<[f64; 6]>::deserialize(&raw["gradientTransform"])?;
-                let clip = spec.clip.map(|rect| uv_pixel_bounds(self.grid, rect));
-                let bounds = gradient_bounds(side, clip, transform);
+                let mut sources = StrokeSources::new(self.assets);
+                let shaped = spec.selection != SelectionShape::default();
+                let rect = spec.clip.or(if transform.is_none() && shaped {
+                    Some([0.0, 0.0, 1.0, 1.0])
+                } else {
+                    None
+                });
+                let selection = rect
+                    .map(|rect| sources.selection(self.grid, rect, &spec.selection))
+                    .transpose()?;
+                let bounds = gradient_bounds(side, selection.map(|clip| clip.bounds), transform);
+                let clip = if shaped || transform.is_some() {
+                    selection.map(Clip::selection)
+                } else {
+                    None
+                };
                 for band in bands(bounds) {
                     paint.draw(gradient_pixels(
-                        self.grid,
-                        band,
-                        &gradient,
-                        stops,
-                        transform,
-                        clip.map(Clip::rect),
+                        self.grid, band, &gradient, stops, transform, clip,
                     ));
                 }
             }

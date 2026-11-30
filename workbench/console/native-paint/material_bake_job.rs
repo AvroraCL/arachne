@@ -990,7 +990,7 @@ impl Stack {
                     .and_then(Value::as_array_mut)
                     .map(std::mem::take)
                     .unwrap_or_default();
-                Some(PaintLayer::authored(strokes)?)
+                Some(PaintLayer::authored(&strokes)?)
             } else {
                 None
             };
@@ -1011,7 +1011,7 @@ impl Stack {
             };
             let mask_strokes = match entry.get_mut("maskStrokes") {
                 Some(Value::Array(strokes)) if plan.mask_enabled && !strokes.is_empty() => Some(
-                    MaskStrokes::Authored(mask_strokes::decode_strokes(std::mem::take(strokes))?),
+                    MaskStrokes::Authored(crate::stroke_blocks::decode_strokes(&std::mem::take(strokes))?),
                 ),
                 _ => None,
             };

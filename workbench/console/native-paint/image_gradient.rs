@@ -65,9 +65,13 @@ pub(crate) struct Clip<'a> {
     weighted: bool,
 }
 
-impl Clip<'_> {
-    pub(crate) fn rect([bottom, top, left, right]: [usize; 4]) -> Self {
-        Self { bytes: None, window: [left, right, bottom, top], weighted: false }
+impl<'a> Clip<'a> {
+    pub(crate) fn selection(selection: &'a crate::uv_selection::Selection) -> Self {
+        Self {
+            bytes: selection.bytes(),
+            window: selection.window(),
+            weighted: selection.weighted(),
+        }
     }
 
     fn alpha_byte(&self, row: Option<&[u8]>, column: usize) -> u8 {

@@ -5,7 +5,7 @@ use crate::image_gradient::{mask_gradient_value, texel, Gradient};
 use crate::mask::{rasterize_translated_rectangle, Mask, DOCUMENT_TILE_PIXELS};
 use crate::mask_replay::MaskPixels;
 use crate::sampling::{blend_mapped_mask, MaskProjection, MaskWarpStep, MASK_REPLAY_BLOCK};
-use crate::uv_selection::UvMask;
+use crate::uv_selection::{Selection, UvMask};
 use crate::warp_setup::PackedWarp;
 use std::ffi::c_void;
 use std::ptr::null;
@@ -92,7 +92,7 @@ pub struct FeatheredMask {
 
 // Move the destination window back to the stroke's authored space. The
 // source needs one extra sample on each edge for bilinear interpolation.
-fn translated_source_grid(grid: [usize; 4], current: [f64; 2], authored: [f64; 2]) -> [usize; 4] {
+pub(crate) fn translated_source_grid(grid: [usize; 4], current: [f64; 2], authored: [f64; 2]) -> [usize; 4] {
     let [side, raster, left, bottom] = grid;
     if side == raster {
         return grid;
@@ -441,7 +441,7 @@ pub(crate) struct AuthoredGradient {
     pub(crate) radial: bool,
     pub(crate) space: [f64; 6],
     pub(crate) step: usize,
-    pub(crate) clip: Option<[f64; 4]>,
+    pub(crate) clip: Option<([f64; 4], Selection)>,
 }
 
 pub(crate) struct AuthoredMaskWarp {
@@ -451,10 +451,19 @@ pub(crate) struct AuthoredMaskWarp {
     pub(crate) forward: PackedWarp,
 }
 
-pub(crate) struct AuthoredMaskRectangle {
-    pub(crate) paint: ([usize; 4], f32, f32),
+pub(crate) struct AuthoredMaskSource {
+    pub(crate) pixels: MaskPixels,
+    pub(crate) grid: [usize; 4],
     pub(crate) space: [f64; 6],
     pub(crate) step: usize,
+}
+
+pub(crate) fn mask_shift(space: [f64; 6]) -> [f64; 2] {
+    [space[4], space[5]]
+}
+
+pub(crate) fn translation_only(space: [f64; 6]) -> bool {
+    space[..4] == DEFAULT_MASK_SPACE[..4]
 }
 
 pub(crate) struct AuthoredMask {
@@ -464,46 +473,65 @@ pub(crate) struct AuthoredMask {
     pub(crate) base: f64,
     pub(crate) density: f64,
     pub(crate) feather: f64,
-    pub(crate) rectangles: Vec<AuthoredMaskRectangle>,
+    pub(crate) transformed: bool,
     pub(crate) warps: Vec<AuthoredMaskWarp>,
 }
 
 impl AuthoredMask {
-    pub(crate) fn read<T>(&self, use_mask: impl FnOnce(Option<&DrawingMask>) -> T) -> T {
-        if self.density == 0.0 {
-            return use_mask(None);
+    pub(crate) fn translated_rectangle(
+        &self,
+        rect: [f64; 4],
+        space: [f64; 6],
+        opacity: f32,
+        ink: f32,
+    ) -> Option<FeatheredMask> {
+        if self.feather == 0.0 || opacity == 0.0 || self.gradient.is_some()
+            || !self.warps.is_empty() || self.current == space
+            || !translation_only(self.current) || !translation_only(space)
+        {
+            return None;
         }
-        let [side, resolution, _, _] = self.grid;
-        let strokes: Vec<_> = self
-            .rectangles
-            .chunk_by(|a, b| a.space == b.space && a.step == b.step)
-            .map(|edits| {
-                let paint: Vec<_> = edits
-                    .iter()
-                    .map(|edit| edit.paint)
-                    .filter(|&([top, bottom, left, right], opacity, _)| {
-                        top < bottom && left < right && opacity != 0.0
-                    })
-                    .collect();
-                (
-                    edits[0].space,
-                    edits[0].step,
-                    MaskPixels::rectangles(side, &paint),
-                )
-            })
-            .collect();
+        let (half, edge) = self.blur();
+        FeatheredMask::from_rectangle(
+            self.grid, mask_shift(self.current), mask_shift(space), rect,
+            [self.base as f32, opacity, ink], half, edge,
+        )
+    }
+
+    pub(crate) fn read_rectangle<T>(
+        &self,
+        mask: &FeatheredMask,
+        use_mask: impl FnOnce(Option<&DrawingMask>) -> T,
+    ) -> T {
+        use_mask(Some(&DrawingMask {
+            data: (mask as *const FeatheredMask).cast(),
+            density: self.density,
+            kind: 1,
+        }))
+    }
+
+    fn blur(&self) -> (usize, f64) {
+        gaussian_box(self.feather * self.grid[1] as f64 / 4096.0)
+    }
+
+    pub(crate) fn read<T>(
+        &self,
+        strokes: &[AuthoredMaskSource],
+        use_mask: impl FnOnce(Option<&DrawingMask>) -> T,
+    ) -> T {
+        let side = self.grid[0];
         let sources: Vec<_> = strokes
             .iter()
-            .filter_map(|(space, step, strokes)| {
-                let samples = strokes.samples();
+            .filter_map(|stroke| {
+                let samples = stroke.pixels.samples();
                 (!samples.ids.is_empty()).then_some(WarpedMaskSource {
                     ids: samples.ids.as_ptr(),
                     alpha: samples.alpha.as_ptr(),
                     value: samples.value.as_ptr(),
                     count: samples.ids.len(),
-                    grid: self.grid,
-                    authored: *space,
-                    step: *step,
+                    grid: stroke.grid,
+                    authored: stroke.space,
+                    step: stroke.step,
                 })
             })
             .collect();
@@ -520,12 +548,12 @@ impl AuthoredMask {
         let clip = self
             .gradient
             .as_ref()
-            .and_then(|gradient| gradient.clip)
-            .map(|rect| MaskGradientClip {
-                rect,
-                window: [0; 4],
-                pixels: null(),
-                weighted: false,
+            .and_then(|gradient| gradient.clip.as_ref())
+            .map(|(rect, selection)| MaskGradientClip {
+                rect: *rect,
+                window: selection.window(),
+                pixels: selection.pixels(),
+                weighted: selection.weighted(),
             });
         let gradient = self.gradient.as_ref().map(|gradient| MaskGradient {
             axes: gradient.axes,
@@ -548,8 +576,11 @@ impl AuthoredMask {
         let raster;
         let sparse;
         let (data, kind) = if (gradient.is_some() || !sources.is_empty()) && self.feather != 0.0 {
-            let (half, edge) = gaussian_box(self.feather * resolution as f64 / 4096.0);
-            if gradient.is_some() || !steps.is_empty() {
+            let (half, edge) = self.blur();
+            let cropped = gradient.is_none() && steps.is_empty()
+                && translation_only(self.current)
+                && sources.iter().all(|source| translation_only(source.authored));
+            if !cropped {
                 let mut coverage = vec![0.0; side * side];
                 // The gradient, clip and stroke data all live past this call.
                 unsafe {
@@ -558,24 +589,21 @@ impl AuthoredMask {
                 raster = coverage;
                 (raster.as_ptr().cast(), 2)
             } else {
-                let source = &sources[0];
-                let mask = MaskSource {
-                    ids: source.ids,
-                    alpha: source.alpha,
-                    value: source.value,
-                    count: source.count,
-                    grid: self.grid,
-                    shift: [0.0; 2],
-                    direct: true,
-                };
+                let shift = mask_shift(self.current);
+                let masks: Vec<_> = sources.iter().map(|source| {
+                    let authored = mask_shift(source.authored);
+                    MaskSource {
+                        ids: source.ids,
+                        alpha: source.alpha,
+                        value: source.value,
+                        count: source.count,
+                        grid: source.grid,
+                        shift: authored,
+                        direct: shift == authored && self.grid == source.grid,
+                    }
+                }).collect();
                 sparse = FeatheredMask::from_sources(
-                    self.grid,
-                    [0.0; 2],
-                    &[mask],
-                    plan.base,
-                    half,
-                    edge,
-                    false,
+                    self.grid, shift, &masks, plan.base, half, edge, self.transformed,
                 );
                 ((&sparse as *const FeatheredMask).cast(), 1)
             }

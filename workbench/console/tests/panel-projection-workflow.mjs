@@ -122,15 +122,30 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   const corners={mode:'perspective',points:[[.04,.01],[.93,.045],[1.05,.91],[-.04,1.03]]};
   const smooth={mode:'smooth',u:[0,.46,1],v:[0,.58,1],
     points:[[.01,-.03],[.43,.02],[.96,.06],[-.03,.55],[.52,.52],[1.03,.6],[.02,.97],[.45,1.02],[1.03,.94]]};
-  const vectorBound=await api(paint+'/commands',{revision:doc.revision,operations:[
-    {op:'image',action:'create',documentId:vector,patch:{name:'方向纹理矢量稿',width:320,height:96,colorSpace:'display-p3'}},
+  const created=await api(paint+'/commands',{revision:doc.revision,operations:[
+    {op:'image',action:'create',documentId:vector,patch:{name:'方向纹理矢量稿',width:320,height:96,colorSpace:'display-p3'}}
+  ]});
+  const polygon=[[.465,.49],[.528,.492],[.51,.511],[.48,.508]];
+  const selected=await api(paint+'/image-select',{revision:created.revision,documentId:vector,
+    source:'refine',operation:'smooth',pixels:3,
+    previous:{rect:[.465,.49,.528,.511],polygon,feather:5}});
+  const {rect,coverage}=selected.selection;
+  assert.match(coverage,/^[a-f\d]{64}$/);
+  const pathStroke={uv:true,clip:rect,coverage,radius:9/4096,hardness:.45,opacity:.64,flow:.23,spacing:.18,
+    pressureMode:'both',stamps:[[.466,.503],[.488,.502,.75],[.499,.51,.5],[.523,.502,1]],breaks:[2],
+    tip:{angle:27,roundness:.78,scatter:.18,grain:.33,seed:158}};
+  // The saved mask mixes compacted pressure dabs with newer clipped strokes.
+  const compactMask=Array.from({length:65},(_,i)=>({op:'image',action:'stroke',documentId:vector,
+    layerId:shape,target:'mask',stroke:{uv:true,radius:.0013,hardness:.62,opacity:.52,value:i%2?.22:.61,
+      stamps:[[.473+i*.00056,.501+Math.sin(i)*.002,.6]]}}));
+  const initialMasks=await api(paint+'/commands',{revision:created.revision,operations:[
     {op:'image',action:'addLayer',documentId:vector,layerId:'vector-ramp',kind:'gradient',patch:{
-      gradient:{kind:'linear',start:[.46,.49],end:[.54,.53],colors:['#e0241e','#184fe0'],alpha:[.17,.64]}
+      gradient:{kind:'linear',start:[.46,.49],end:[.54,.53],colors:['#e0241e','#184fe0'],alpha:[.17,.64],clip:rect,coverage}
     }},
     {op:'image',action:'addLayer',documentId:vector,layerId:group,kind:'group',patch:{
       blend:'overlay',opacity:.62,maskEnabled:true,maskBase:.23,maskDensity:.78,maskFeather:3.5,
       maskGradient:{kind:'radial',start:[.492,.499],end:[.52,.507],colors:['#eeeeee','#272727'],
-        alpha:[.81,.73],clip:[.465,.48,.535,.52]},
+        alpha:[.81,.73],clip:rect,coverage},
       styles:{shadow:{enabled:true,color:'#1c2c43',opacity:59,x:7,y:-4,blur:3}}
     }},
     {op:'image',action:'addLayer',documentId:vector,layerId:shape,kind:'shape',parentId:group,patch:{
@@ -145,7 +160,15 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
       {rect:[.498,.497,.532,.512],opacity:.57,value:.09}
     ].map(stroke=>({op:'image',action:'stroke',documentId:vector,layerId:shape,target:'mask',
       stroke:{uv:true,...stroke}})),
+    ...compactMask
+  ]});
+  const vectorBound=await api(paint+'/commands',{revision:initialMasks.revision,operations:[
+    {op:'image',action:'invertMask',documentId:vector,layerId:shape},
     {op:'image',action:'updateLayer',documentId:vector,layerId:shape,patch:{warp:corners}},
+    {op:'image',action:'stroke',documentId:vector,layerId:shape,target:'mask',
+      stroke:{...pathStroke,tip:{...pathStroke.tip,tipAsset:maps.color,textureAsset:maps.normal},value:.92}},
+    {op:'image',action:'stroke',documentId:vector,layerId:group,target:'mask',
+      stroke:{uv:true,rect:[.465,.49,.528,.511],polygon,feather:7,opacity:.54,value:.89}},
     {op:'image',action:'stroke',documentId:vector,layerId:shape,target:'mask',
       stroke:{uv:true,rect:[.48,.49,.522,.52],opacity:.63,value:.29}},
     {op:'image',action:'updateLayer',documentId:vector,layerId:shape,patch:{warp:smooth,x:.501,rotation:18}},
@@ -186,7 +209,9 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   assert.equal(vectorBound.paint.imageDocuments[vector].width,272);
   const warpedShape=vectorBound.paint.imageDocuments[vector].layers.find(layer=>layer.id===shape);
   assert.deepEqual(warpedShape.maskWarpSteps.map(step=>step.to.mode),['perspective','smooth']);
-  assert.deepEqual(warpedShape.maskStrokes.map(stroke=>stroke.maskWarpIndex??0),[0,0,1,2]);
+  assert.ok(warpedShape.maskStrokes.some(stroke=>stroke.strokeBlock&&stroke.inverted));
+  assert.deepEqual([...new Set(warpedShape.maskStrokes.filter(stroke=>!stroke.strokeBlock)
+    .map(stroke=>stroke.maskWarpIndex??0))],[0,1,2]);
   const bound=await api(paint+'/commands',{revision:vectorBound.revision,operations:[
     {op:'image',action:'create',documentId:drawing,patch:{name:'非方形投影画稿',width:320,height:96,colorSpace:'display-p3'}},
     {op:'image',action:'addLayer',documentId:drawing,layerId:pixelsLayer,kind:'pixel'},
@@ -227,9 +252,11 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   assert.deepEqual(await fs.readFile(path.join(nativeDraft,'coverage.png')),
     await fs.readFile(path.join(referenceDraft,'coverage.png')));
   const backToVector=await api(paint+'/undo',{revision:bound.revision});
-  doc=await api(paint+'/undo',{revision:backToVector.revision});
+  const beforeInversion=await api(paint+'/undo',{revision:backToVector.revision});
+  const emptyVector=await api(paint+'/undo',{revision:beforeInversion.revision});
+  doc=await api(paint+'/undo',{revision:emptyVector.revision});
   assert.ok((await sample(doc)).equals(final));
-  console.log('Nested instances, five layer warp modes and feathered mask edits across warp history match the 1K and 4K reference bytes.');
+  console.log('Nested instances, five warp modes, weighted selections and inverted brush blocks match the 1K and 4K reference bytes.');
   const decalName='画布贴花样张.png';
   const translucent=path.join(folder,'translucent.png');
   execFileSync(python,['-c',[

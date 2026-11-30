@@ -25,17 +25,17 @@ pub struct Brush {
 
 #[repr(C)]
 pub struct ImageView {
-    width: usize,
-    height: usize,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
 }
 
 #[repr(C)]
 pub struct Stroke {
-    radius: f64,
-    spacing: f64,
-    scatter: f64,
-    seed: u32,
-    pressure_mode: u8,
+    pub(crate) radius: f64,
+    pub(crate) spacing: f64,
+    pub(crate) scatter: f64,
+    pub(crate) seed: u32,
+    pub(crate) pressure_mode: u8,
 }
 
 impl Stroke {
@@ -143,9 +143,9 @@ fn sum_lengths(distances: &[f64]) -> f64 {
     sum + correction
 }
 
-struct Image<'a> {
-    view: &'a ImageView,
-    pixels: &'a [f32],
+pub(crate) struct Image<'a> {
+    pub(crate) view: &'a ImageView,
+    pub(crate) pixels: &'a [f32],
 }
 
 impl Image<'_> {
@@ -283,38 +283,65 @@ fn rasterize(
     }
 }
 
-pub(crate) fn rasterize_material_uv_brush(
-    side: usize, [top, bottom, left, right]: [usize; 4], points: &[[f64; 3]],
-    radius: f64, hardness: f64, opacity: f64,
+pub(crate) struct DabOptions {
+    pub(crate) hardness: f64,
+    pub(crate) gain: f64,
+    pub(crate) angle: f64,
+    pub(crate) roundness: f64,
+    pub(crate) grain: f64,
+}
+
+pub(crate) fn rasterize_uv_brush(
+    [side, raster, ox, oy]: [usize; 4],
+    [top, bottom, left, right]: [usize; 4],
+    points: &[[f64; 3]],
+    stroke: &Stroke,
+    breaks: &[usize],
+    options: &DabOptions,
+    tip: &Image<'_>,
+    texture: &Image<'_>,
 ) -> Option<([usize; 6], Vec<f32>)> {
-    let (mut low, mut high) = ([1.0_f64; 2], [0.0_f64; 2]);
+    let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
     for point in points {
         for axis in 0..2 {
             low[axis] = low[axis].min(point[axis]);
             high[axis] = high[axis].max(point[axis]);
         }
     }
-    let pixels = side as f64;
-    let left = left.max(((low[0] - radius) * pixels).floor() as usize);
-    let right = right.min(((high[0] + radius) * pixels).ceil() as usize);
-    let top = top.max(((1.0 - high[1] - radius) * pixels).floor() as usize);
-    let bottom = bottom.min(((1.0 - low[1] + radius) * pixels).ceil() as usize);
+    let footprint = if tip.pixels.is_empty() { 1.0 } else { std::f64::consts::SQRT_2 };
+    let extent = stroke.radius * (footprint + stroke.scatter);
+    let pixels = raster as f64;
+    let bound = |coordinate: f64, offset: usize| (coordinate as isize - offset as isize).max(0) as usize;
+    let left = left.max(bound(((low[0] - extent) * pixels).floor(), ox));
+    let right = right.min(bound(((high[0] + extent) * pixels).ceil(), ox));
+    let top = top.max(bound(((1.0 - high[1] - extent) * pixels).floor(), oy));
+    let bottom = bottom.min(bound(((1.0 - low[1] + extent) * pixels).ceil(), oy));
     if left >= right || top >= bottom {
         return None;
     }
     let (width, height) = (right - left, bottom - top);
+    let radians = options.angle.to_radians();
     let brush = Brush {
-        width, height, raster: side, left, bottom: top,
-        clip_left: left as isize, clip_bottom: top as isize,
-        clip_right: right as isize, clip_top: bottom as isize,
-        footprint: 1.0, softness: (1.0 - hardness).max(0.001),
-        gain: opacity, roundness: 1.0, cos: 1.0, sin: 0.0, grain: 0.0,
+        width, height, raster, left: left + ox, bottom: top + oy,
+        clip_left: (left + ox) as isize, clip_bottom: (top + oy) as isize,
+        clip_right: (right + ox) as isize, clip_top: (bottom + oy) as isize,
+        footprint, softness: (1.0 - options.hardness).max(0.001),
+        gain: options.gain, roundness: options.roundness,
+        cos: radians.cos(), sin: radians.sin(), grain: options.grain,
     };
-    let stroke = Stroke { radius, spacing: 0.0, scatter: 0.0, seed: 0, pressure_mode: 0 };
-    let empty = Image { view: &ImageView { width: 0, height: 0 }, pixels: &[] };
     let mut weights = vec![0.0; width * height];
-    rasterize(&brush, &stroke, points, &[], &empty, &empty, &mut weights);
+    rasterize(&brush, stroke, points, breaks, tip, texture, &mut weights);
     Some(([side, side, left, top, width, height], weights))
+}
+
+pub(crate) fn rasterize_material_uv_brush(
+    side: usize, bounds: [usize; 4], points: &[[f64; 3]],
+    radius: f64, hardness: f64, opacity: f64,
+) -> Option<([usize; 6], Vec<f32>)> {
+    let stroke = Stroke { radius, spacing: 0.0, scatter: 0.0, seed: 0, pressure_mode: 0 };
+    let options = DabOptions { hardness, gain: opacity, angle: 0.0, roundness: 1.0, grain: 0.0 };
+    let empty = Image { view: &ImageView { width: 0, height: 0 }, pixels: &[] };
+    rasterize_uv_brush([side, side, 0, 0], bounds, points, &stroke, &[], &options, &empty, &empty)
 }
 
 /// Count or emit row-major UV brush samples, intersecting the accumulated

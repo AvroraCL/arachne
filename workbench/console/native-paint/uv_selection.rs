@@ -1,7 +1,9 @@
 //! Rasterization and sampling of authored UV selections.
 
 use crate::byte_mask;
+use serde::Deserialize;
 use std::ffi::c_void;
+use std::ptr::{null, null_mut};
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -289,4 +291,161 @@ pub unsafe extern "C" fn arachne_fill_uv_selection_v1(
         }
     }
     count
+}
+
+#[derive(Clone, Default, Deserialize, PartialEq)]
+pub(crate) struct SelectionShape {
+    polygon: Option<Vec<Point>>,
+    pub(crate) coverage: Option<String>,
+    #[serde(default)]
+    regions: Vec<Vec<Vec<Point>>>,
+    #[serde(default)]
+    pub(crate) feather: f64,
+}
+
+pub(crate) struct Selection {
+    pub(crate) bounds: [usize; 4],
+    pixels: Option<Vec<u8>>,
+    weighted: bool,
+}
+
+impl Selection {
+    pub(crate) fn bytes(&self) -> Option<&[u8]> {
+        self.pixels.as_deref()
+    }
+
+    pub(crate) fn mask(&self) -> Option<UvMask<'_>> {
+        self.pixels
+            .as_deref()
+            .map(|bytes| UvMask::new(bytes, self.window()))
+    }
+
+    pub(crate) fn weighted(&self) -> bool {
+        self.weighted
+    }
+
+    pub(crate) fn coverage(&self, x: usize, y: usize) -> f32 {
+        let [top, bottom, left, right] = self.bounds;
+        if !(left..right).contains(&x) || !(top..bottom).contains(&y) {
+            return 0.0;
+        }
+        let pixel = self
+            .pixels
+            .as_ref()
+            .map_or(255, |pixels| pixels[(y - top) * (right - left) + x - left]);
+        if self.weighted {
+            (f64::from(pixel) / 255.0) as f32
+        } else if pixel != 0 {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    pub(crate) fn window(&self) -> [usize; 4] {
+        let [y0, y1, x0, x1] = self.bounds;
+        [x0, x1, y0, y1]
+    }
+
+    pub(crate) fn pixels(&self) -> *const u8 {
+        self.pixels
+            .as_ref()
+            .map_or(null(), |pixels| pixels.as_ptr())
+    }
+}
+
+impl SelectionShape {
+    pub(crate) fn selection(
+        &self,
+        frame: [usize; 6],
+        rect: [f64; 4],
+        source: Option<&[u8]>,
+    ) -> Result<Selection, Box<dyn std::error::Error>> {
+        if rect[0] > rect[2] || rect[1] > rect[3] || !(0.0..=256.0).contains(&self.feather) {
+            return Err("选区边界或羽化半径无效".into());
+        }
+        let mut bounds = [[0; 4]; 2];
+        arachne_uv_selection_bounds_v1(&frame, &rect, self.feather, &mut bounds);
+        let weighted = self.feather > 0.0 || source.is_some();
+        let shaped = weighted || self.polygon.is_some() || !self.regions.is_empty();
+        let pixels = if shaped {
+            let mut points = Vec::new();
+            let mut rings = vec![0];
+            let mut groups = vec![0];
+            if let Some(polygon) = &self.polygon {
+                if polygon.len() < 3 || !self.regions.is_empty() {
+                    return Err("选区轮廓无效".into());
+                }
+                points.extend_from_slice(polygon);
+                rings.push(points.len());
+                groups.push(1);
+            } else {
+                for region in &self.regions {
+                    if region.is_empty() || region.iter().any(|ring| ring.len() < 3) {
+                        return Err("选区轮廓无效".into());
+                    }
+                    for ring in region {
+                        points.extend_from_slice(ring);
+                        rings.push(points.len());
+                    }
+                    groups.push(rings.len() - 1);
+                }
+            }
+            let [top, bottom, left, right] = bounds[1];
+            let mut pixels = vec![0; (bottom - top) * (right - left)];
+            // The coordinates, offsets and output tile are owned by this call.
+            unsafe {
+                arachne_prepare_uv_selection_v1(
+                    &frame,
+                    &bounds,
+                    self.feather,
+                    source.map_or(null(), |pixels| pixels.as_ptr()),
+                    frame[0] as isize,
+                    if weighted { 255 } else { 1 },
+                    points.as_ptr(),
+                    points.len(),
+                    rings.as_ptr(),
+                    rings.len() - 1,
+                    groups.as_ptr(),
+                    groups.len() - 1,
+                    pixels.as_mut_ptr(),
+                );
+            }
+            Some(pixels)
+        } else {
+            None
+        };
+        Ok(Selection {
+            bounds: bounds[1],
+            pixels,
+            weighted,
+        })
+    }
+}
+
+/// Count and collect a UV emitter's ordered IDs and weights.
+///
+/// # Safety
+/// Emit must report the same count in both passes and initialize every ID
+/// and weight slot in the second pass.
+pub(crate) unsafe fn collect_samples(
+    emit: impl Fn(*mut MaybeUninit<i32>, *mut MaybeUninit<f32>, usize) -> usize,
+) -> (Vec<i32>, Vec<f32>) {
+    let count = emit(null_mut(), null_mut(), 0);
+    let mut ids = Vec::with_capacity(count);
+    let mut weights = Vec::with_capacity(count);
+    if count != 0 {
+        let written = emit(
+            ids.spare_capacity_mut().as_mut_ptr(),
+            weights.spare_capacity_mut().as_mut_ptr(),
+            count,
+        );
+        assert_eq!(written, count);
+        // The count and write pass see identical immutable pixels.
+        unsafe {
+            ids.set_len(written);
+            weights.set_len(written);
+        }
+    }
+    (ids, weights)
 }

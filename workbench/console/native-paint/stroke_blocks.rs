@@ -162,3 +162,29 @@ mod tests {
         assert!(decode(STANDARD.encode(stream).as_bytes(), 1, false).is_none());
     }
 }
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Block {
+    stroke_block: String,
+    count: usize,
+    #[serde(default)]
+    inverted: bool,
+}
+
+pub(crate) fn decode_strokes<T: serde::de::DeserializeOwned>(
+    strokes: &[serde_json::Value],
+) -> Result<Vec<T>, Box<dyn std::error::Error>> {
+    let mut result = Vec::new();
+    for item in strokes {
+        if item.get("strokeBlock").is_some() {
+            let block = Block::deserialize(item)?;
+            let json = decode(block.stroke_block.as_bytes(), block.count, block.inverted)
+                .ok_or("无法读取压实蒙版笔触")?;
+            result.extend(serde_json::from_slice::<Vec<T>>(&json)?);
+        } else {
+            result.push(T::deserialize(item)?);
+        }
+    }
+    Ok(result)
+}
