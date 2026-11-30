@@ -3602,7 +3602,7 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
-test('native document raster streams tagged snapshots and rectangular placed PNGs',t=>{
+test('native document raster streams snapshots, placed PNGs and brush sources',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from io import BytesIO
 from pathlib import Path
@@ -3613,7 +3613,7 @@ from zlib import compress,crc32
 import numpy as np
 from PIL import Image,PngImagePlugin
 from image_color_spaces import profile_bytes
-from image_documents import raster_pixels,read_placed_image,repair_pixels
+from image_documents import ImageSurface,raster_pixels,read_placed_image,repair_pixels
 from paint_kernel import document_raster_kernel
 
 if document_raster_kernel() is None:
@@ -3653,6 +3653,18 @@ def reference(file,size,space,window=None):
     with patch('image_documents.document_raster_kernel',return_value=None):
         return raster_pixels(file,size,space,window)
 
+def check_brush_source(file):
+    with Image.open(file) as image:
+        luma=np.asarray(image.convert('L'),dtype=np.float32)/255
+        alpha=np.asarray(image.convert('RGBA').getchannel('A'),dtype=np.float32)/255
+    expected_tip=alpha if (alpha<1).any() else 1-luma
+    surface=ImageSurface(128,{'brush':file})
+    with patch('image_documents.Image.open',side_effect=AssertionError('opened a brush source with Pillow')):
+        tip=surface.brush_image('brush',True)
+        np.testing.assert_array_equal(tip,expected_tip)
+        np.testing.assert_array_equal(surface.brush_image('brush',False),1-(1-luma)*alpha)
+        assert surface.brush_image('brush',True) is tip
+
 with TemporaryDirectory() as folder:
     file=Path(folder)/'像素快照 的副本.png'
     for encoded,space in ((png(rgba,profile_bytes('display-p3')),'display-p3'),
@@ -3669,6 +3681,10 @@ with TemporaryDirectory() as folder:
         file.write_bytes(encoded[:-32])
         with np.testing.assert_raises_regex(ValueError,'像素快照 PNG 数据损坏'):
             raster_pixels(file,64,space,(0,0,64))
+        brush=ImageSurface(128,{'brush':file})
+        with np.testing.assert_raises_regex(ValueError,'笔刷 PNG 数据损坏'):
+            brush.brush_image('brush',True)
+        assert not brush.brush_images
 
     file.write_bytes(png(la,profile_bytes('gray-linear')))
     for size,window in ((256,None),(128,None),(61,(15,37,124)),(79,(5,26,79))):
@@ -3693,6 +3709,7 @@ with TemporaryDirectory() as folder:
         with patch('image_documents.Image.open',side_effect=AssertionError('opened the APNG poster with Pillow')):
             np.testing.assert_array_equal(raster_pixels(file,64,'srgb'),expected)
             np.testing.assert_array_equal(repair_pixels(file,'srgb')[0],rgba)
+        check_brush_source(file)
 
     placed=np.ascontiguousarray(rgba[:,:103])
     gray=Image.fromarray(placed[:,:,0])
@@ -3712,12 +3729,19 @@ with TemporaryDirectory() as folder:
     ]
     for image,options,space,authored in samples:
         image.save(file,**options)
+        check_brush_source(file)
         with patch('image_documents.document_raster_kernel',return_value=None):
             expected=read_placed_image(file,space,authored=authored)
         with patch('image_documents.Image.open',side_effect=AssertionError('opened a supported placed image with Pillow')):
             actual=read_placed_image(file,space,authored=authored)
         assert actual.shape==(256,103,4)
         np.testing.assert_array_equal(actual,expected)
+
+    for depth,row in ((1,bytes([0x50])),(2,bytes([0x1b])),(4,bytes([0x01,0x2f]))):
+        header=pack('>IIBBBBB',4,1,depth,0,0,0,0)
+        file.write_bytes(bytes.fromhex('89504e470d0a1a0a')+chunk(b'IHDR',header)+
+                         chunk(b'tRNS',pack('>H',1))+chunk(b'IDAT',compress(bytes([0])+row))+chunk(b'IEND',b''))
+        check_brush_source(file)
 
     Image.fromarray(placed).save(file,icc_profile=profile_bytes('display-p3'))
     with patch('image_documents.document_raster_kernel',return_value=None):
@@ -3739,13 +3763,15 @@ with TemporaryDirectory() as folder:
     # RGB16 matches the historical alpha key on the narrowed RGB triplet.
     deep[1,0,:3]=[10,300,65500]
     deep[1,1,:3]=[0,1,255]
-    formats=[(deep[:,:,:1],0,None),(deep[:,:,:1],0,(129,)),
+    deep[1,2,0]=300
+    formats=[(deep[:,:,:1],0,None),(deep[:,:,:1],0,(129,)),(deep[:,:,:1],0,(300,)),
              (deep[:,:,(0,3)],4,None),(deep[:,:,:3],2,None),
              (deep[:,:,:3],2,(0,1,255)),(deep[:,:,:3],2,(10,300,65500)),
              (deep,6,None),(rgba[:11,:11],6,None)]
     for pixels,mode,key in formats:
         for interlaced in (0,1):
             file.write_bytes(raw_png(pixels[:,:9],mode,interlaced,key))
+            check_brush_source(file)
             with patch('image_documents.document_raster_kernel',return_value=None):
                 expected=read_placed_image(file,'srgb')
             with patch('image_documents.Image.open',side_effect=AssertionError('opened a deep or Adam7 PNG with Pillow')):

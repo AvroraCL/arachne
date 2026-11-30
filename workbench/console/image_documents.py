@@ -12,7 +12,7 @@ from itertools import groupby
 import numpy as np
 from PIL import Image, PngImagePlugin
 from paint_surface import Surface, iter_strokes
-from paint_kernel import (adjustment_kernels, affine_sampling_kernel, bicubic_resize_kernel,
+from paint_kernel import (adjustment_kernels, affine_sampling_kernel, bicubic_resize_kernel, brush_png_kernel,
                           composite_tile_kernel,
                           document_encoding_kernel, document_raster_kernel, document_stack_kernel, drawing_scratch_kernel,
                           document_png_kernels, drawing_source_kernel, guided_selection_kernel,
@@ -58,13 +58,7 @@ class ImageSurface(Surface):
     def brush_image(self,key,tip):
         cache_key = key,tip
         if cache_key not in self.brush_images:
-            with Image.open(self.assets[key]) as image:
-                luminance = np.asarray(image.convert('L'),dtype=np.float32)/255
-                alpha = np.asarray(image.convert('RGBA').getchannel('A'),dtype=np.float32)/255
-            if tip:
-                coverage = alpha if (alpha<1).any() else 1-luminance
-            else:
-                coverage = 1-(1-luminance)*alpha
+            coverage = brush_png_kernel()(self.assets[key],tip)
             if len(self.brush_images) >= 8:
                 self.brush_images.pop(next(iter(self.brush_images)))
             self.brush_images[cache_key] = coverage

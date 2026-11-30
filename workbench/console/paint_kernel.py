@@ -2115,8 +2115,57 @@ def framed_document_kernel():
 
 
 @lru_cache(maxsize=1)
+def raster_png_reader():
+    from ctypes import Structure, byref, c_char_p, c_size_t, c_uint8, c_uint32, c_void_p
+    library = native_paint_library()
+    open_raster = library.arachne_open_document_raster_v1
+    close_raster = library.arachne_close_document_raster_v1
+    open_raster.argtypes, open_raster.restype = [c_char_p,c_size_t,c_void_p], c_void_p
+    close_raster.argtypes, close_raster.restype = [c_void_p], None
+
+    class Tags(Structure):
+        _fields_ = [('width',c_uint32),('height',c_uint32),('cicp',c_uint8*4),('flags',c_uint8),
+                    ('profile',c_void_p),('profile_length',c_size_t)]
+
+    def open_png(path):
+        tags = Tags()
+        return open_raster(path,len(path),byref(tags)),tags
+
+    return open_png,close_raster
+
+
+@lru_cache(maxsize=1)
+def brush_png_kernel():
+    from ctypes import c_bool, c_uint8, c_void_p
+    import numpy as np
+
+    decode = getattr(native_paint_library(),'arachne_decode_brush_png_v1',None)
+    if decode is None:
+        raise RuntimeError('缺少 Rust 笔刷图片解码组件，请重新构建原生组件或更新桌面版')
+    open_raster, close_raster = raster_png_reader()
+    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    decode.argtypes, decode.restype = [c_void_p,c_bool,output], c_uint8
+
+    def load(file,tip):
+        reader,tags = open_raster(os.fsdecode(file).encode('utf-8'))
+        if not reader:
+            raise ValueError('无法读取笔刷 PNG')
+        try:
+            if not (1 <= tags.width <= 1024 and 1 <= tags.height <= 1024):
+                raise ValueError('请选择不超过 1024 × 1024 的笔刷图片')
+            coverage = np.empty((tags.height,tags.width),dtype=np.float32)
+            if decode(reader,tip,coverage)!=1:
+                raise ValueError('笔刷 PNG 数据损坏，请重新导入图片')
+            return coverage
+        finally:
+            close_raster(reader)
+
+    return load
+
+
+@lru_cache(maxsize=1)
 def document_raster_kernel():
-    from ctypes import Structure, byref, c_bool, c_char_p, c_size_t, c_uint8, c_uint32, c_void_p, string_at
+    from ctypes import c_bool, c_size_t, c_uint8, c_uint32, c_void_p, string_at
     import numpy as np
     from image_color_spaces import convert_pixels, input_space_from_tags, png_cicp_space
 
@@ -2124,22 +2173,13 @@ def document_raster_kernel():
     solve = getattr(library,'arachne_decode_document_raster_v3',None)
     if solve is None:
         return None
-    open_raster = library.arachne_open_document_raster_v1
-    close_raster = library.arachne_close_document_raster_v1
+    open_raster, close_raster = raster_png_reader()
     read_bytes = getattr(library,'arachne_decode_document_bytes_v1',None)
-
-    class Tags(Structure):
-        _fields_ = [('width',c_uint32),('height',c_uint32),('cicp',c_uint8*4),('flags',c_uint8),
-                    ('profile',c_void_p),('profile_length',c_size_t)]
 
     table = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
     output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=3,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     crop = c_uint32*4
     extent = c_uint32*2
-    open_raster.argtypes = [c_char_p,c_size_t,c_void_p]
-    open_raster.restype = c_void_p
-    close_raster.argtypes = [c_void_p]
-    close_raster.restype = None
     solve.argtypes = [c_void_p,crop,extent,table,table,c_bool,c_bool,output]
     solve.restype = c_uint8
     if read_bytes is not None:
@@ -2157,8 +2197,7 @@ def document_raster_kernel():
             path = os.fsdecode(file).encode('utf-8')
         except UnicodeEncodeError:
             return None
-        tags = Tags()
-        reader = open_raster(path,len(path),byref(tags))
+        reader,tags = open_raster(path)
         if not reader:
             return None
         try:
@@ -5218,7 +5257,7 @@ def require_native_paint():
     """Verify the bundled library before an installer is published."""
     kernels = (
         glb_binary_kernels, glb_scene_kernel, glb_topology_kernel, glb_transform_kernel, stroke_block_kernel,
-        inverse_grid_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, raster_selection_kernel,
+        inverse_grid_kernel, brush_png_kernel, brush_coverage_kernel, uv_brush_samples_kernel, connected_area_kernel, raster_selection_kernel,
         sparse_flood_kernel, bucket_coverage_kernel,
         selection_morphology_kernel, guided_selection_kernel,
         gaussian_box_kernel, gaussian_blur_kernel, spatial_filter_kernel, composite_tile_kernel,

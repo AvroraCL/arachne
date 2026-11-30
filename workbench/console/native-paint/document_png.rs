@@ -574,6 +574,38 @@ pub unsafe extern "C" fn arachne_decode_document_bytes_v1(
     }
 }
 
+fn brush_unit(value: u8) -> f32 {
+    f32::from(value) / 255.0
+}
+
+/// Decode a registered PNG brush tip or grain texture in its authored row order.
+/// # Safety
+/// Reader is fresh. Output holds width * height writable floats and does not
+/// overlap the reader. Status codes match arachne_decode_document_raster_v3.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_decode_brush_png_v1(
+    reader: &mut RasterReader,
+    tip: bool,
+    output: *mut MaybeUninit<f32>,
+) -> u8 {
+    let [width, height] = [reader.info().width, reader.info().height];
+    let output = unsafe { from_raw_parts_mut(output, width as usize * height as usize) };
+    if tip {
+        // A transparent texel anywhere in the source makes alpha the tip for
+        // the entire image. Retain luminance and alpha until that is known.
+        let samples = read_png_pixels(reader, true, |[r, g, b, a]| [luma_byte([r, g, b]), a]);
+        let Ok(samples) = samples else { return 2 };
+        let use_alpha = samples.iter().any(|pixel| pixel[1] != 255);
+        for (value, [luma, alpha]) in output.iter_mut().zip(samples) {
+            value.write(if use_alpha { brush_unit(alpha) } else { 1.0 - brush_unit(luma) });
+        }
+        return 1;
+    }
+    raster_status(decode_raster(reader, [0, 0, width, height], [width, height], false, true, output,
+        |[r, g, b, a]| 1.0 - (1.0 - brush_unit(luma_byte([r, g, b]))) * brush_unit(a),
+        |_| unreachable!("brush textures are not resized")))
+}
+
 fn mesh_mask_value(mode: u8, light: u8) -> u8 {
     let light = f64::from(light);
     match mode {
