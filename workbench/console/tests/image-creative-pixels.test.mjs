@@ -3117,13 +3117,19 @@ test('backdrop opacity planes keep blend order and sample native pixels after cr
   assert.equal(imageOpacityPlan({...image,layers:[...image.layers,{...shape('clip',.5,'normal'),clipped:true}]},'base'),null);
   plan.planes[0].bounds=[.26,.45,.36,.55];
   execFileSync(pythonExecutable(),['-B','-c',`
-import json,struct,sys
+import json,struct,subprocess,sys
 from io import BytesIO
+from pathlib import Path
 import numpy as np
 from PIL import Image
 from image_documents import composite_document,opacity_preview
 document,plan=json.load(sys.stdin)
 raw=opacity_preview(document,{},plan['planes'])
+if Path(sys.argv[1]).is_file():
+    config=dict(imageDocumentId='work',paint=dict(imageDocuments={'work':document}),
+                assets={},liveResolution=4096,imageOpacityPlanes=plan['planes'])
+    native=subprocess.check_output([sys.argv[1],'image-preview'],input=json.dumps(config).encode())
+    assert native==raw
 length,=struct.unpack_from('<I',raw)
 entries=json.loads(raw[4:4+length])
 assert entries[1]=={'opacity':.6}
@@ -3149,7 +3155,7 @@ x,y,w,h=entries[3]['box']
 assert [x,y,x+w,y+h]==[cols.min(),rows.min(),cols.max()+1,rows.max()+1]
 assert np.array_equal(images[3],mask[y:y+h,x:x+w])
 assert images[3].ndim==2 and 0<images[3].max()<255 and len(np.unique(images[3]))>20
-`],{input:JSON.stringify([image,plan]),cwd:new URL('..',import.meta.url)});
+`,photoTool],{input:JSON.stringify([image,plan]),cwd:new URL('..',import.meta.url)});
 });
 
 test('native contiguous mask respects four-way connectivity across dense, sparse and strided inputs',t=>{
@@ -4123,7 +4129,7 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
-test('the drawing preview and native export work with Pillow unavailable',{skip:!existsSync(photoTool)},()=>{
+test('the native drawing preview, mask inspection and PNG export match the worker without Pillow',{skip:!existsSync(photoTool)},()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import json,subprocess,sys
 sys.modules['PIL'] = None
@@ -4156,6 +4162,21 @@ with TemporaryDirectory() as folder:
     expected=framed_composite(doc,config['assets'],[137,58])
     np.testing.assert_array_equal(np.round(reopened[:,:,3]*255).astype(np.uint8),expected[:,:,3])
     assert (reopened[:,:,0] > reopened[:,:,1]).any()
+
+    detail=dict(config,liveResolution=4096)
+    def native_preview(request):
+        return subprocess.check_output([sys.argv[1],'image-preview'], input=json.dumps(request).encode())
+    assert native_preview(detail)==bytes(live_pixels(detail))
+
+    mask=dict(id='placed',maskBase=.27,maskDensity=.79,maskFeather=4,
+              maskStrokes=[dict(uv=True,rect=[.489,.495,.51,.505],opacity=.87,value=.83)])
+    mask_doc={**doc,'frame':[1951.25,2013.5,181.5,71.75],'layers':[mask]}
+    inspection=dict(detail,paint={'imageDocuments':{'art':mask_doc}},imageInspectMask='placed')
+    actual=native_preview(inspection)
+    assert actual==bytes(live_pixels(inspection))
+    pixels=np.frombuffer(actual,dtype=np.uint8).reshape(58,137,4)
+    assert np.all(pixels[:,:,:3]==pixels[:,:,:1]) and np.all(pixels[:,:,3]==255)
+    assert pixels[:,:,0].max()>pixels[:,:,0].min()
 `,photoTool],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
 });
 
@@ -5018,6 +5039,7 @@ print('native')
 
 test('clipboard PNG crops masked rows with exact alpha and working-space metadata',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+import json,subprocess,sys
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -5025,6 +5047,7 @@ import numpy as np
 from PIL import Image
 from image_documents import ImageSurface, clipboard_png, png_bytes
 from paint_kernel import document_png_kernels
+from paint_worker import live_pixels
 from tests import uv_selection_reference as reference
 
 if document_png_kernels() is None:
@@ -5065,6 +5088,21 @@ with TemporaryDirectory() as folder:
         with Image.open(BytesIO(encoded)) as image:
             assert image.size==(x1-x0,y1-y0)
             np.testing.assert_array_equal(np.asarray(image)[...,-1],expected[:,:,3])
+        if Path(sys.argv[1]).is_file():
+            doc=dict(width=1738,height=901,colorSpace=space,layers=[
+                dict(id='band',kind='shape',visible=True,opacity=.71,blend='normal',
+                     x=.53,y=.48,scale=1,stretch=[1,1],
+                     shape=dict(kind='rectangle',width=3279,height=2770,fill='#659ac1',cornerRadius=0,
+                                stroke=None,strokeWidth=0),rotation=11,
+                     maskEnabled=True,maskBase=.83,maskFeather=9.3,
+                     maskStrokes=[dict(rect=[.34,.42,.65,.61],uv=True,opacity=.84,value=.12)])
+            ])
+            for bounds in (rect,(.32,.31,.59,.67)):
+                config=dict(imageDocumentId='work',paint=dict(imageDocuments={'work':doc}),
+                            assets={'coverage':str(file)},liveResolution=4096,
+                            clipboardRegion=dict(rect=bounds,**mask))
+                native=subprocess.check_output([sys.argv[1],'image-preview'],input=json.dumps(config).encode())
+                assert native==live_pixels(config), (space,bounds,mask)
     empty=np.zeros_like(rgba)
     empty[:,:,:3]=127
     outside=[(.97,.97),(.99,.97),(.99,.99)]
@@ -5073,7 +5111,7 @@ with TemporaryDirectory() as folder:
         with np.testing.assert_raises_regex(ValueError,'选区内没有可复制的像素'):
             clipboard_png(source,shape,'srgb')
 print('native')
-`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+`,photoTool],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare clipboard PNGs');
   else assert.equal(outcome.trim(),'native');
 });

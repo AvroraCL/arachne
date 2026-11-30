@@ -3,12 +3,9 @@
 use crate::document_exr::ExrOutput;
 use crate::document_png::PngOutputError;
 use crate::document_proof::{ProfileOutput, Proof};
-use crate::document_raster::{render_document, OutputFrame};
+use crate::document_raster::{render_document, DocumentInput, OutputFrame};
 use crate::framed_document::{encode_frame_png, pack_frame};
-use indexmap::IndexMap;
 use serde::Deserialize;
-use serde_json::Value;
-use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 
@@ -16,19 +13,9 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Paint {
-    image_documents: HashMap<String, Value>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Request {
-    paint: Paint,
-    assets: IndexMap<String, PathBuf>,
-    #[serde(default)]
-    embedded_documents: HashMap<String, Value>,
-    image_document_id: String,
-    image_view_size: Option<[usize; 2]>,
+    #[serde(flatten)]
+    document: DocumentInput,
     image_proof: Option<Proof>,
     export_color_space: Option<String>,
     export_profile: Option<ProfileOutput>,
@@ -44,20 +31,19 @@ pub fn write_document_export(input: impl Read, mut output: impl Write) -> Result
     };
     let frame = if let Some(point) = point {
         OutputFrame::Point(point)
-    } else if let Some(size) = request.image_view_size {
-        OutputFrame::Preview(size)
+    } else if let Some(size) = request.document.image_view_size {
+        OutputFrame::Preview {
+            size,
+            resolution: None,
+        }
     } else {
         OutputFrame::Canvas
     };
-    // The top-level snapshot includes the selected visible layers. Nested
-    // sources keep their own document geometry and working color spaces.
-    request
-        .embedded_documents
-        .extend(request.paint.image_documents);
+    request.document.merge_documents();
     render_document(
-        &request.image_document_id,
-        &request.embedded_documents,
-        &request.assets,
+        &request.document.image_document_id,
+        &request.document.embedded_documents,
+        &request.document.assets,
         frame,
         |pixels, side, frame, working| {
             let mut size = frame.target;

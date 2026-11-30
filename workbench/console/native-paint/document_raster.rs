@@ -19,7 +19,7 @@ use crate::feather_mask::{
     AuthoredMaskSource, AuthoredMaskWarp, DrawingMask, DEFAULT_MASK_SPACE,
 };
 use crate::filters::{apply_spatial_filter, gaussian_box, plan_spatial_filter, SpatialOptions};
-use crate::framed_document::pack_frame;
+use crate::framed_document::{pack_frame, pack_mask_frame, pack_mask_grid};
 use crate::image_gradient::{gradient_bounds, gradient_pixels, Clip, Gradient};
 use crate::layer_styles::{apply_styles, StyleBlend};
 use crate::mask::DOCUMENT_TILE_PIXELS;
@@ -30,7 +30,7 @@ use crate::sampling::{
 use crate::shapes::{Shape, ShapeStyle};
 use crate::stroke_blocks::decode_strokes;
 use crate::transfer::WorkingTransfer;
-use crate::uv_selection::{uv_pixel_bounds, SelectionShape};
+use crate::uv_selection::{uv_pixel_bounds, Selection, SelectionShape};
 use crate::warp_setup::AuthoredWarp;
 use indexmap::IndexMap;
 use serde::Deserialize;
@@ -65,7 +65,7 @@ fn padded_window(
     layers: &[Layer<'_>],
 ) -> Option<[usize; 3]> {
     let mut padding = 0;
-    for (entry, layer) in authored.iter().zip(layers) {
+    for (index, entry) in authored.iter().enumerate() {
         if has_mask_warps(entry)
             || !entry["gradientTransform"].is_null()
             || spatial_adjustment(&entry["adjustment"]).is_some()
@@ -102,7 +102,7 @@ fn padded_window(
             }
         }
         padding += pixels::window_padding(pixel_strokes(entry))?;
-        if let Some(styles) = &layer.styles {
+        if let Some(styles) = layers.get(index).and_then(|layer| layer.styles.as_ref()) {
             padding += styles.window_padding()?;
         }
         if let Some(feather) = entry["maskFeather"]
@@ -145,8 +145,38 @@ pub(crate) fn texture(
 pub(crate) enum OutputFrame {
     Texture(usize),
     Canvas,
-    Preview([usize; 2]),
+    Preview {
+        size: [usize; 2],
+        resolution: Option<usize>,
+    },
+    Grid(usize),
+    GridRegion([usize; 4]),
     Point([usize; 2]),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DocumentInput {
+    paint: DocumentList,
+    pub(crate) assets: IndexMap<String, PathBuf>,
+    #[serde(default)]
+    pub(crate) embedded_documents: HashMap<String, Value>,
+    pub(crate) image_document_id: String,
+    pub(crate) image_view_size: Option<[usize; 2]>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DocumentList {
+    image_documents: HashMap<String, Value>,
+}
+
+impl DocumentInput {
+    pub(crate) fn merge_documents(&mut self) {
+        // Top-level snapshot layers may be filtered or have an unsaved edit.
+        self.embedded_documents
+            .extend(std::mem::take(&mut self.paint.image_documents));
+    }
 }
 
 pub(crate) fn render_document<T>(
@@ -157,6 +187,32 @@ pub(crate) fn render_document<T>(
     finish: impl FnOnce(&[[f32; 4]], usize, &PreviewFrame, &str) -> Result<T>,
 ) -> Result<T> {
     embedded::Renderer::new(documents, assets).render(id, output, finish)
+}
+
+pub(crate) fn clipboard_selection(
+    rect: [f64; 4],
+    shape: &SelectionShape,
+    assets: &IndexMap<String, PathBuf>,
+) -> Result<Selection> {
+    strokes::StrokeSources::new(assets).take_selection([EDITING_SIDE, EDITING_SIDE, 0, 0], rect, shape)
+}
+
+pub(crate) fn backdrop_mask_grid(
+    layer: &Value,
+    assets: &IndexMap<String, PathBuf>,
+) -> Result<Option<Vec<u8>>> {
+    if layer["maskEnabled"] != true {
+        return Ok(None);
+    }
+    let canvas = Canvas {
+        grid: [EDITING_SIDE, EDITING_SIDE, 0, 0],
+        window: None,
+        space: "srgb",
+        transfer: WorkingTransfer::new("srgb"),
+        assets,
+        embedded: Default::default(),
+    };
+    canvas.with_mask(layer, |mask| Ok(mask.map(|mask| pack_mask_grid(mask, EDITING_SIDE))))
 }
 
 fn pack(pixels: &[[f32; 4]], side: usize, frame: &PreviewFrame, space: &str) -> Result<Raster> {
@@ -174,6 +230,139 @@ fn rasterize<'a>(
     render(renderer, document, OutputFrame::Texture(limit), pack)
 }
 
+struct Plan {
+    grid: [usize; 4],
+    frame: PreviewFrame,
+    window: Option<[usize; 3]>,
+}
+
+impl Document<'_> {
+    fn plan(&self, output: OutputFrame, authored: &[Value], layers: &[Layer<'_>]) -> Result<Plan> {
+        let dimensions = [
+            self.width.unwrap_or(EDITING_SIDE),
+            self.height.unwrap_or(EDITING_SIDE),
+        ];
+        if dimensions
+            .iter()
+            .any(|&side| !(1..=EDITING_SIDE).contains(&side))
+        {
+            return Err("图像文档尺寸无效".into());
+        }
+        let bounds = self
+            .frame
+            .unwrap_or_else(|| default_frame(dimensions[0] as f64, dimensions[1] as f64));
+        let (bounds, dimensions) = match output {
+            OutputFrame::GridRegion([left, top, width, height]) => (
+                [left, top, width, height].map(|value| value as f64),
+                [width, height],
+            ),
+            _ => (bounds, dimensions),
+        };
+        let (size, resolution) = match output {
+            OutputFrame::Texture(limit) => texture_sample(dimensions, bounds, limit),
+            OutputFrame::Canvas | OutputFrame::GridRegion(_) | OutputFrame::Point(_) => {
+                (dimensions, EDITING_SIDE)
+            }
+            OutputFrame::Preview { size, resolution } => (
+                size,
+                resolution.unwrap_or_else(|| sample_resolution(bounds, size)),
+            ),
+            OutputFrame::Grid(side) => {
+                let frame = PreviewFrame::for_document(
+                    [side; 2],
+                    [side; 2],
+                    [0.0, 0.0, 4096.0, 4096.0],
+                    side,
+                    None,
+                    None,
+                )
+                .ok_or("图像文档输出范围无效")?;
+                return Ok(Plan {
+                    grid: [side, side, 0, 0],
+                    frame,
+                    window: None,
+                });
+            }
+        };
+        let window_for = |bounds, resolution| {
+            exact_window(bounds, resolution)
+                .and_then(|window| padded_window(window, authored, layers))
+        };
+        let point_bounds = match output {
+            OutputFrame::Point([x, y]) if x < dimensions[0] && y < dimensions[1] => {
+                let [left, top, width, height] = bounds;
+                (left.fract() == 0.0
+                    && top.fract() == 0.0
+                    && [width, height] == dimensions.map(|side| side as f64))
+                .then_some([left + x as f64, top + y as f64, 1.0, 1.0])
+            }
+            OutputFrame::Point(_) => return Err("请选择图像范围内的取样点".into()),
+            _ => None,
+        };
+        let (bounds, size, window) = if let Some((point, window)) = point_bounds
+            .and_then(|point| window_for(point, EDITING_SIDE).map(|window| (point, window)))
+        {
+            (point, [1, 1], Some(window))
+        } else {
+            let window = if matches!(output, OutputFrame::Texture(_)) && resolution != EDITING_SIDE
+            {
+                None
+            } else {
+                window_for(bounds, resolution)
+            };
+            (bounds, size, window)
+        };
+        let resolution = if window.is_some() {
+            EDITING_SIDE
+        } else {
+            resolution
+        };
+        let [left, top, side] = window.unwrap_or([0, 0, resolution]);
+        let grid = [side, resolution, left, resolution - top - side];
+        let frame = PreviewFrame::for_document(
+            [side; 2],
+            dimensions,
+            bounds,
+            EDITING_SIDE,
+            Some(size),
+            window.map(|_| [left, top]),
+        )
+        .ok_or("图像文档输出范围无效")?;
+        Ok(Plan {
+            grid,
+            frame,
+            window,
+        })
+    }
+}
+
+pub(crate) fn render_mask_preview(
+    document: &Value,
+    assets: &IndexMap<String, PathBuf>,
+    output: OutputFrame,
+    inspect: &str,
+) -> Result<Vec<[u8; 4]>> {
+    let authored = embedded::layers(document)?;
+    let document = Document::deserialize(document)?;
+    let Plan {
+        grid,
+        frame,
+        window,
+    } = document.plan(output, authored, &[])?;
+    let Some(layer) = authored.iter().find(|layer| layer["id"] == inspect) else {
+        return Ok(vec![[0; 4]; frame.target[0] * frame.target[1]]);
+    };
+    let canvas = Canvas {
+        grid,
+        window,
+        space: document.color_space,
+        transfer: WorkingTransfer::new(document.color_space),
+        assets,
+        embedded: Default::default(),
+    };
+    canvas.with_mask(layer, |mask| Ok(pack_mask_frame(mask, grid[0], &frame)))
+}
+
 fn render<'a, T>(
     renderer: &mut embedded::Renderer<'a>,
     document: &'a Value,
@@ -182,24 +371,6 @@ fn render<'a, T>(
 ) -> Result<T> {
     let authored = embedded::layers(document)?;
     let document = Document::deserialize(document)?;
-    let dimensions = [
-        document.width.unwrap_or(EDITING_SIDE),
-        document.height.unwrap_or(EDITING_SIDE),
-    ];
-    if dimensions
-        .iter()
-        .any(|&side| !(1..=EDITING_SIDE).contains(&side))
-    {
-        return Err("图像文档尺寸无效".into());
-    }
-    let bounds = document
-        .frame
-        .unwrap_or_else(|| default_frame(dimensions[0] as f64, dimensions[1] as f64));
-    let (size, resolution) = match output {
-        OutputFrame::Texture(limit) => texture_sample(dimensions, bounds, limit),
-        OutputFrame::Canvas | OutputFrame::Point(_) => (dimensions, EDITING_SIDE),
-        OutputFrame::Preview(size) => (size, sample_resolution(bounds, size)),
-    };
     let layers = authored
         .iter()
         .map(|entry| {
@@ -213,48 +384,12 @@ fn render<'a, T>(
             Ok(layer)
         })
         .collect::<Result<Vec<_>>>()?;
-    let window_for = |bounds, resolution| {
-        exact_window(bounds, resolution).and_then(|window| padded_window(window, authored, &layers))
-    };
-    let point_bounds = match output {
-        OutputFrame::Point([x, y]) if x < dimensions[0] && y < dimensions[1] => {
-            let [left, top, width, height] = bounds;
-            (left.fract() == 0.0
-                && top.fract() == 0.0
-                && [width, height] == dimensions.map(|side| side as f64))
-            .then_some([left + x as f64, top + y as f64, 1.0, 1.0])
-        }
-        OutputFrame::Point(_) => return Err("请选择图像范围内的取样点".into()),
-        _ => None,
-    };
-    let (bounds, size, window) = if let Some((point, window)) =
-        point_bounds.and_then(|point| window_for(point, EDITING_SIDE).map(|window| (point, window)))
-    {
-        (point, [1, 1], Some(window))
-    } else {
-        let window = if matches!(output, OutputFrame::Texture(_)) && resolution != EDITING_SIDE {
-            None
-        } else {
-            window_for(bounds, resolution)
-        };
-        (bounds, size, window)
-    };
-    let resolution = if window.is_some() {
-        EDITING_SIDE
-    } else {
-        resolution
-    };
-    let [left, top, side] = window.unwrap_or([0, 0, resolution]);
-    let grid = [side, resolution, left, resolution - top - side];
-    let output = PreviewFrame::for_document(
-        [side; 2],
-        dimensions,
-        bounds,
-        EDITING_SIDE,
-        Some(size),
-        window.map(|_| [left, top]),
-    )
-    .ok_or("图像文档输出范围无效")?;
+    let Plan {
+        grid,
+        frame,
+        window,
+    } = document.plan(output, authored, &layers)?;
+    let [side, resolution, ..] = grid;
     let transfer = WorkingTransfer::new(document.color_space);
     let canvas = Canvas {
         grid,
@@ -278,7 +413,7 @@ fn render<'a, T>(
         },
         &|index, paint| canvas.with_mask(&authored[index], paint),
     )?;
-    finish(pixels, side, &output, document.color_space)
+    finish(pixels, side, &frame, document.color_space)
 }
 
 #[derive(Deserialize)]

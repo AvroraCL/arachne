@@ -1,9 +1,12 @@
 //! Finish document frames directly from the premultiplied editing grid.
 
-use crate::bicubic_resize::{premultiply, resize, unpremultiply, Kernel, PreviewFrame};
+use crate::bicubic_resize::{bicubic_rgba_rows, premultiply, resize, unpremultiply, Kernel, PreviewFrame};
 use crate::color_pixels::ColorEncoding;
 use crate::document_dimensions::{default_frame, exact_window, sample_resolution, texture_sample};
-use crate::document_png::{encode_working_png, png_result, PngOutputError, PngSpaces};
+use crate::document_png::{encode_working_png, mask_clipboard_pixel, png_result, PngOutputError, PngSpaces};
+use crate::feather_mask::DrawingMask;
+use crate::mask::DOCUMENT_TILE_PIXELS;
+use crate::uv_selection::Selection;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -93,6 +96,73 @@ pub(crate) fn pack_frame(source: &[[f32; 4]], side: usize, frame: &PreviewFrame,
     pixels
 }
 
+pub(crate) fn write_rgba_frame(
+    source: &[[f32; 4]], side: usize, frame: &PreviewFrame, space: &str,
+    mut output: impl std::io::Write,
+) -> std::io::Result<()> {
+    if frame.resize {
+        return output.write_all(pack_frame(source, side, frame, space).as_flattened());
+    }
+    let [width, height] = frame.target;
+    let rows = (DOCUMENT_TILE_PIXELS / width).max(1);
+    let color = ColorEncoding::working(space);
+    let document = Document { source, side, frame, color: &color };
+    let mut band = vec![[0; 4]; rows.min(height) * width];
+    for first in (0..height).step_by(rows) {
+        let pixels = &mut band[..(height - first).min(rows) * width];
+        for (i, row) in pixels.chunks_exact_mut(width).enumerate() {
+            document.write_row(first + i, row, |out, pixel| *out = pixel);
+        }
+        output.write_all(pixels.as_flattened())?;
+    }
+    Ok(())
+}
+
+pub(crate) fn pack_mask_frame(
+    mask: Option<&DrawingMask>, side: usize, frame: &PreviewFrame,
+) -> Vec<[u8; 4]> {
+    let [target_width, target_height] = frame.target;
+    let Some(mask) = mask else {
+        return vec![[255; 4]; target_width * target_height];
+    };
+    let [width, height] = frame.shape;
+    let mut bytes = vec![[255; 4]; width * height];
+    quantize_mask(mask, side, frame.shape, frame.origin, &mut bytes,
+        |pixel, shade| pixel[..3].fill(shade));
+    if frame.resize {
+        bicubic_rgba_rows(
+            |y, row| row.copy_from_slice(&bytes[y * width..][..width]),
+            frame.shape, frame.target, frame.region,
+        )
+    } else {
+        bytes
+    }
+}
+
+pub(crate) fn pack_mask_grid(mask: &DrawingMask, side: usize) -> Vec<u8> {
+    let mut bytes = vec![0; side * side];
+    quantize_mask(mask, side, [side; 2], [0; 2], &mut bytes, |pixel, shade| *pixel = shade);
+    bytes
+}
+
+fn quantize_mask<T>(mask: &DrawingMask, side: usize, [width, _]: [usize; 2], [left, top]: [usize; 2],
+    output: &mut [T], mut store: impl FnMut(&mut T, u8),
+) {
+    let mut weights = vec![0.0; output.len().min(DOCUMENT_TILE_PIXELS)];
+    for (tile, pixels) in output.chunks_mut(DOCUMENT_TILE_PIXELS).enumerate() {
+        let start = tile * DOCUMENT_TILE_PIXELS;
+        let weights = &mut weights[..pixels.len()];
+        // The mask and its buffers stay live, and these coordinates belong to its grid.
+        unsafe { mask.read(|index| {
+            let pixel = start + index;
+            ((side - 1 - top - pixel / width) * side + left + pixel % width) as isize
+        }, weights) };
+        for (pixel, &coverage) in pixels.iter_mut().zip(weights.iter()) {
+            store(pixel, (coverage.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8);
+        }
+    }
+}
+
 /// # Safety
 /// Source contains side squared pixels in bottom-up order. The frame was
 /// calculated for this grid, and all buffers are disjoint. Output has room
@@ -136,6 +206,33 @@ pub(crate) fn encode_frame_png(
         });
         result
     })
+}
+
+pub(crate) fn encode_clipboard(
+    source: &[[f32; 4]], side: usize, frame: &PreviewFrame, space: &str, selection: &Selection,
+) -> Result<Vec<u8>, &'static str> {
+    let document = Document { source, side, frame, color: &ColorEncoding::working(space) };
+    let [width, height] = frame.target;
+    let mut has_alpha = false;
+    let png = encode_working_png([width as u32, height as u32], space, space, |write| {
+        let mut row = vec![[0; 4]; width];
+        for y in 0..height {
+            document.write_row(y, &mut row, |out, pixel| *out = pixel);
+            if let Some(coverage) = selection.bytes() {
+                let start = (height - 1 - y) * width;
+                for (pixel, &weight) in row.iter_mut().zip(&coverage[start..][..width]) {
+                    mask_clipboard_pixel(pixel, weight, selection.weighted());
+                }
+            }
+            has_alpha |= row.iter().any(|pixel| pixel[3] != 0);
+            write(&mut row)?;
+        }
+        Ok(())
+    }).map_err(|_| "无法编码选区 PNG")?;
+    if !has_alpha {
+        return Err("选区内没有可复制的像素");
+    }
+    Ok(png)
 }
 
 /// # Safety

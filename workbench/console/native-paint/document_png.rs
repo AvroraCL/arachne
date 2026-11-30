@@ -264,15 +264,7 @@ pub unsafe extern "C" fn arachne_encode_clipboard_png_v1(
             for (x, (input, target)) in source.chunks_exact(4).zip(row.chunks_exact_mut(channels)).enumerate() {
                 let mut pixel = <[u8; 4]>::try_from(input).unwrap();
                 if let Some(coverage) = coverage {
-                    if weighted {
-                        let alpha = (u16::from(pixel[3]) * u16::from(coverage[x]) + 127) / 255;
-                        pixel[3] = alpha as u8;
-                        if alpha == 0 {
-                            pixel = [0; 4];
-                        }
-                    } else if coverage[x] == 0 {
-                        pixel = [0; 4];
-                    }
+                    mask_clipboard_pixel(&mut pixel, coverage[x], weighted);
                 }
                 has_alpha |= pixel[3] != 0;
                 if gray {
@@ -294,6 +286,17 @@ pub unsafe extern "C" fn arachne_encode_clipboard_png_v1(
     }
     *length = bytes.len();
     Box::into_raw(bytes.into_boxed_slice()).cast::<u8>()
+}
+
+pub(crate) fn mask_clipboard_pixel(pixel: &mut [u8; 4], coverage: u8, weighted: bool) {
+    if weighted {
+        pixel[3] = ((u16::from(pixel[3]) * u16::from(coverage) + 127) / 255) as u8;
+        if pixel[3] == 0 {
+            *pixel = [0; 4];
+        }
+    } else if coverage == 0 {
+        *pixel = [0; 4];
+    }
 }
 
 /// # Safety

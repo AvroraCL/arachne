@@ -49,12 +49,13 @@ export function livePaintDetail(config,{signal}={}){
   const selection=config.imageSelectionSample;
   const nativeSelection=selection&&(selection.source==='path'||selection.source==='refine'&&selection.edge?.layerId===undefined);
   const nativeExport=config.exportDocument||config.imageProof;
+  const nativeDrawing=config.imageDocumentId&&!selection;
   let executable=process.env.ARACHNE_PYTHON||'python';
   let args=['-X','utf8',path.join(ROOT,'paint_worker.py'),'--live-detail'],input=config;
-  if(nativeSelection||nativeExport){
+  if(nativeSelection||nativeExport||nativeDrawing){
     try{executable=paintToolsExecutable();}
     catch(error){return Promise.reject(error);}
-    args=[nativeExport?'image-export':'image-selection'];
+    args=[nativeExport?'image-export':nativeSelection?'image-selection':'image-preview'];
     if(nativeSelection){
       const document=config.paint.imageDocuments[config.imageDocumentId];
       input={size:config.liveResolution,frame:documentFrame(document),assets:config.assets,selection};
