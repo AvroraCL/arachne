@@ -154,6 +154,8 @@ pub mod file_hash;
 mod blender_hash;
 mod camera_framing;
 mod render_region;
+mod render_png;
+pub use render_png::write_render_png;
 mod document_png;
 mod framed_document;
 pub use document_png::extract_mesh_mask;

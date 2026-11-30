@@ -1,7 +1,7 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import {chromium} from 'playwright-core';
-import {renderPngBytes} from './render-png-bytes.mjs';
+import {renderPngBytes,writeRenderPng} from './render-png-bytes.mjs';
 import {usesPackedPng} from './public/cycles-limits.mjs';
 import {cyclesOptions} from './cycles-options.mjs';
 
@@ -20,7 +20,7 @@ export function pathTraceOptions(raw){
   return {width,height,samples,camera,maxBounces,transparent,device,fileFormat,bitDepth:bitDepth??(fileFormat==='OPEN_EXR'?16:8),...(exrSpace?{exrSpace}:{}),...(pngSpace?{pngSpace}:{})};
 }
 
-export async function renderPathTrace(input,files,{signal,onSample,registerBrowser}){
+export async function renderPathTrace(input,files,{signal,onSample,registerBrowser,packedPngFile}){
   signal?.throwIfAborted();
   const browser=await chromium.launch({
     ...(process.env.ARACHNE_BROWSER?{executablePath:process.env.ARACHNE_BROWSER}:{}),
@@ -65,12 +65,21 @@ export async function renderPathTrace(input,files,{signal,onSample,registerBrows
     },input);
     const [{png,...result},file]=await Promise.race([fault.promise,Promise.all([render,download])]);
     signal?.throwIfAborted();
-    const bytes=file?await fs.readFile(await file.path(),{signal}):null;
     if(packed){
       const {width,height,bitDepth,pngSpace}=input.settings;
-      return {...result,png:await renderPngBytes(bytes,input.region?.output??[width,height],bitDepth??8,pngSpace),exr:null};
+      const scanlines=await file.path(),size=input.region?.output??[width,height];
+      if(packedPngFile){
+        const sha256=await writeRenderPng(scanlines,packedPngFile,size,bitDepth??8,pngSpace,{signal});
+        const destination=await fs.open(packedPngFile,'r');
+        try{
+          const header=Buffer.alloc(26);
+          const {bytesRead}=await destination.read(header,0,header.length,0);
+          return {...result,packedPng:{sha256,header:header.subarray(0,bytesRead)},exr:null};
+        }finally{await destination.close();}
+      }
+      return {...result,png:await renderPngBytes(scanlines,size,bitDepth??8,pngSpace,{signal}),exr:null};
     }
-    return {...result,png:Buffer.from(png,'base64'),exr:bytes};
+    return {...result,png:Buffer.from(png,'base64'),exr:file?await fs.readFile(await file.path(),{signal}):null};
   }catch(error){
     signal?.throwIfAborted();
     if(expired)throw Error('路径追踪超过 30 分钟，请降低分辨率或采样数后重试');

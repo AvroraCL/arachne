@@ -1,5 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {existsSync} from 'node:fs';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {crc32,deflateSync,inflateSync} from 'node:zlib';
+import {paintToolsPath} from '../paint-tools.mjs';
+import {renderPngBytes,writeRenderPng} from '../render-png-bytes.mjs';
 import {normalizeDeliveryOptions,deliveryEditorValues,updateDeliveryOptions,captureDeliverySettings,captureRenderPreset,checkRenderPreset,renderPresetPreferences,createRenderPreferences,sameDeliveryCamera} from '../public/paint-delivery-options.mjs';
 import {cyclesOptions,resolvePaintRenderSettings} from '../cycles-options.mjs';
 import {pendingRenderFor} from '../public/paint-render-results.mjs';
@@ -144,4 +152,41 @@ test('16-bit PNG keeps its precision and target primaries across project prefere
     const render=pathTraceOptions(captureDeliverySettings(renderPresetPreferences(saved),null));
     assert.equal(render.bitDepth,16);assert.equal(render.pngSpace,pngSpace);
   }
+});
+
+test('render PNG preserves the browser scanlines byte for byte across flushes and embeds its output profile',async t=>{
+  if(!existsSync(paintToolsPath()))return t.skip('请先构建 Rust 工作台工具');
+  const folder=await mkdtemp(path.join(os.tmpdir(),'arachne-render-png-测试-'));
+  const width=257,height=97;
+  try{
+    const rowBytes=1+width*8,raw=Buffer.alloc(rowBytes*height);
+    for(let row=0;row<height;row++)for(let i=1;i<rowBytes;i++)raw[row*rowBytes+i]=(i*17+row*47)&255;
+    const compressed=deflateSync(raw,{level:0}),file=path.join(folder,'扫描线.zlib');
+    assert.ok(compressed.length>2*65536);
+    await writeFile(file,compressed);
+    const bytes=await renderPngBytes(file,[width,height],16,'display-p3');
+    assert.deepEqual([...bytes.subarray(0,8)],[137,80,78,71,13,10,26,10]);
+    const chunks=new Map();
+    for(let offset=8;offset<bytes.length;){
+      const size=bytes.readUInt32BE(offset),kind=bytes.toString('ascii',offset+4,offset+8),end=offset+8+size;
+      assert.equal(crc32(bytes.subarray(offset+4,end)),bytes.readUInt32BE(end));
+      chunks.set(kind,bytes.subarray(offset+8,end));offset=end+4;
+    }
+    assert.deepEqual([...chunks.keys()],['IHDR','cHRM','cICP','iCCP','IDAT','IEND']);
+    const header=chunks.get('IHDR'),profile=chunks.get('iCCP');
+    assert.deepEqual([header.readUInt32BE(0),header.readUInt32BE(4),header[8],header[9]],[width,height,16,6]);
+    assert.deepEqual([...chunks.get('cICP')],[12,13,0,1]);
+    const start=profile.indexOf(0);
+    assert.equal(profile.toString('ascii',0,start),'display-p3');
+    assert.deepEqual(inflateSync(profile.subarray(start+2)),await readFile(new URL('../public/color-profiles/DisplayP3-v4.icc',import.meta.url)));
+    assert.deepEqual(chunks.get('IDAT'),compressed);
+    assert.deepEqual(inflateSync(chunks.get('IDAT')),raw);
+    const output=path.join(folder,'出图.png'),options=[[width,height],16,'display-p3'];
+    assert.equal(await writeRenderPng(file,output,...options),createHash('sha256').update(bytes).digest('hex'));
+    await assert.rejects(()=>writeRenderPng(file,output,...options));
+    assert.deepEqual(await readFile(output),bytes);
+    const cancelled=path.join(folder,'已取消.png'),signal=AbortSignal.abort();
+    await assert.rejects(()=>writeRenderPng(file,cancelled,...options,{signal}),{name:'AbortError'});
+    assert.equal(existsSync(cancelled),false);
+  }finally{await rm(folder,{recursive:true,force:true});}
 });

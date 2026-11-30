@@ -69,6 +69,12 @@ fn main() -> ExitCode {
             Ok(())
         }
         [command, config] if command == "pack-textures" => texture_pack::pack_config(Path::new(config)),
+        [command, scanlines, output, width, height, depth, space] if command == "pack-render-png" => (|| {
+            let [width, height] = [width, height].map(|axis| axis.to_str().unwrap_or_default().parse::<u32>());
+            arachne_paint::write_render_png(Path::new(scanlines), Path::new(output), [width?, height?],
+                depth.to_str().unwrap_or_default().parse()?, space.to_str().unwrap_or_default())
+                .and_then(|sha256| writeln!(io::stdout().lock(), "{sha256}").map_err(Into::into))
+        })(),
         [command, config] if command == "pack-project" => paint_archive::pack_config(Path::new(config)),
         [command, config] if command == "prepare-editable" => editable_manifest::write(Path::new(config)),
         [command, config] if command == "paint-glb" => arachne_paint::export_paint_glb(Path::new(config)),

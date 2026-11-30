@@ -1932,38 +1932,40 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
   }
   for(const {mark} of Object.values(doc.paint.sourceMaterials||{}))if(mark)files['/input/mark-'+mark.coverage+'.png']=assetPath(doc,mark.coverage);
   files['/input/model.glb']=model.file;
-  stage(j,'路径追踪渲染冻结修订');
-  const result=await renderPathTrace({
-    settings,region,lighting:renderLighting,appearance:renderAppearance,optics:renderOptics,
-    material:doc.source.material,sourceMaterials:doc.paint.sourceMaterials,textureSets,channels:applied,modeling:doc.modeling,visibility:renderVisibility||{},
-    defaultVisibility:model.metadata.render_visibility||{}
-  },files,{signal,registerBrowser,onSample:sample=>{
-    if(!signal?.aborted)update(j,{progress:{phase:'sample',sample,total:settings.samples}});
-  }});
-  const resolution=region?.output||[settings.width,settings.height];
-  if(result.samples!==settings.samples||!pngSizeIs(result.png,...resolution)||result.png[24]!== (settings.fileFormat==='PNG'?settings.bitDepth:8)||
-     !(settings.transparent?[6]:[2,6]).includes(result.png[25])||
-     settings.camera&&!isDeepStrictEqual(settings.camera,result.camera))throw Error('渲染预览与冻结的出图设置不一致');
-  await verifyPaintBake(doc,report,input,{binding,signal});
-  await verifyPaint(doc,{signal});
-  if(await sha256File(model.file,{signal})!==model.sha256)throw Error('登记模型在出图过程中变化');
-  const render={
-    engine:'PATH_TRACING',revision:doc.revision,resolution,frameResolution:[settings.width,settings.height],
-    ...(j.renderBookmark?{cameraBookmark:j.renderBookmark}:{}),
-    region,camera:result.camera,samples:result.samples,fileFormat:settings.fileFormat,bitDepth:settings.bitDepth,
-    transparent:settings.transparent,...(settings.pngSpace?{pngSpace:settings.pngSpace}:{}),...(result.exr?{colorSpace:settings.exrSpace?exrSpaces[settings.exrSpace].label:'scene-linear sRGB',colorInteropID:settings.exrSpace??defaultExrSpace,alphaMode:'premultiplied'}:{}),
-    lighting:renderLighting,appearance:renderAppearance,optics:renderOptics,visibility:renderVisibility,
-    textureSampling:result.textureSampling,
-    ...(Object.keys(textureSets).length?{textureSets:Object.fromEntries(Object.entries(textureSets).map(([name,maps])=>
-      [name,Object.fromEntries(Object.keys(maps).map(channel=>[channel,textureSetBakes[name].report.files[channelSpecs[channel].file]]))]))}:{}),
-    modelSha256:model.sha256,uvSha256:model.uvSha256,materialFingerprint:report.materialFingerprint??null,
-    textures:Object.fromEntries(applied.map(name=>[name,report.files[channelSpecs[name].file]])),
-    pngSha256:hashBytes(result.png),...(result.exr?{exrSha256:hashBytes(result.exr)}:{}),
-    sha256:hashBytes(result.exr||result.png)
-  };
-  const pending=await fsp.mkdtemp(out+'-');
+  const pending=await fsp.mkdtemp(out+'-'),pngFile=path.join(pending,'render.png');
+  let render;
   try{
-    await fsp.writeFile(path.join(pending,'render.png'),result.png,{signal});
+    stage(j,'路径追踪渲染冻结修订');
+    const result=await renderPathTrace({
+      settings,region,lighting:renderLighting,appearance:renderAppearance,optics:renderOptics,
+      material:doc.source.material,sourceMaterials:doc.paint.sourceMaterials,textureSets,channels:applied,modeling:doc.modeling,visibility:renderVisibility||{},
+      defaultVisibility:model.metadata.render_visibility||{}
+    },files,{signal,registerBrowser,packedPngFile:pngFile,onSample:sample=>{
+      if(!signal?.aborted)update(j,{progress:{phase:'sample',sample,total:settings.samples}});
+    }});
+    const resolution=region?.output||[settings.width,settings.height];
+    const preview=result.packedPng?.header??result.png;
+    if(result.samples!==settings.samples||!pngSizeIs(preview,...resolution)||preview[24]!== (settings.fileFormat==='PNG'?settings.bitDepth:8)||
+       !(settings.transparent?[6]:[2,6]).includes(preview[25])||
+       settings.camera&&!isDeepStrictEqual(settings.camera,result.camera))throw Error('渲染预览与冻结的出图设置不一致');
+    await verifyPaintBake(doc,report,input,{binding,signal});
+    await verifyPaint(doc,{signal});
+    if(await sha256File(model.file,{signal})!==model.sha256)throw Error('登记模型在出图过程中变化');
+    const pngSha256=result.packedPng?.sha256??hashBytes(result.png),exrSha256=result.exr?hashBytes(result.exr):null;
+    render={
+      engine:'PATH_TRACING',revision:doc.revision,resolution,frameResolution:[settings.width,settings.height],
+      ...(j.renderBookmark?{cameraBookmark:j.renderBookmark}:{}),
+      region,camera:result.camera,samples:result.samples,fileFormat:settings.fileFormat,bitDepth:settings.bitDepth,
+      transparent:settings.transparent,...(settings.pngSpace?{pngSpace:settings.pngSpace}:{}),...(result.exr?{colorSpace:settings.exrSpace?exrSpaces[settings.exrSpace].label:'scene-linear sRGB',colorInteropID:settings.exrSpace??defaultExrSpace,alphaMode:'premultiplied'}:{}),
+      lighting:renderLighting,appearance:renderAppearance,optics:renderOptics,visibility:renderVisibility,
+      textureSampling:result.textureSampling,
+      ...(Object.keys(textureSets).length?{textureSets:Object.fromEntries(Object.entries(textureSets).map(([name,maps])=>
+        [name,Object.fromEntries(Object.keys(maps).map(channel=>[channel,textureSetBakes[name].report.files[channelSpecs[channel].file]]))]))}:{}),
+      modelSha256:model.sha256,uvSha256:model.uvSha256,materialFingerprint:report.materialFingerprint??null,
+      textures:Object.fromEntries(applied.map(name=>[name,report.files[channelSpecs[name].file]])),
+      pngSha256,...(exrSha256?{exrSha256}:{}),sha256:exrSha256??pngSha256
+    };
+    if(!result.packedPng)await fsp.writeFile(pngFile,result.png,{signal});
     if(settings.fileFormat==='OPEN_EXR'){
       if(!result.exr)throw Error('路径追踪未返回 OpenEXR');
       const exr=path.join(pending,'render.exr');
