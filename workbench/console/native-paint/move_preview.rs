@@ -91,6 +91,66 @@ impl Plane {
     }
 }
 
+/// Lay out a strip's clipped source planes once, then populate the foreground
+/// and replay records in their original order. Records can share source bytes.
+///
+/// # Safety
+/// Sources and unique records have source_count entries. Indices and records
+/// have record_count entries, with each index smaller than source_count.
+/// The four buffers are aligned and disjoint. Bounds use canvas pixel units.
+#[no_mangle]
+pub unsafe extern "C" fn plan_move_strip(
+    sources: *const [i32; 6],
+    source_count: usize,
+    indices: *const u32,
+    record_count: usize,
+    unique: *mut Plane,
+    records: *mut Plane,
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+) -> u32 {
+    let (sources, indices, unique, records) = unsafe {
+        (
+            from_raw_parts(sources, source_count),
+            from_raw_parts(indices, record_count),
+            from_raw_parts_mut(unique, source_count),
+            from_raw_parts_mut(records, record_count),
+        )
+    };
+    let mut pixels = 0;
+    for (&[x, y, right, bottom, mode, underlay], record) in sources.iter().zip(unique.iter_mut()) {
+        let start = x.max(left);
+        let first = y.max(top);
+        let span = (right.min(left + width) - start).max(0) as u32;
+        let rows = (bottom.min(top + height) - first).max(0) as u32;
+        let area = span * rows;
+        let base = pixels;
+        pixels += area;
+        let underlay = if underlay == 0 {
+            u32::MAX
+        } else {
+            let offset = pixels;
+            pixels += area;
+            offset
+        };
+        *record = Plane {
+            pixels: base,
+            underlay,
+            left: (start - left) as u32,
+            top: (first - top) as u32,
+            width: span,
+            height: rows,
+            mode: mode as u32,
+        };
+    }
+    for (record, &index) in records.iter_mut().zip(indices) {
+        *record = unique[index as usize];
+    }
+    pixels
+}
+
 fn rgb(pixel: u32, linear: &[f32; 256]) -> [f64; 3] {
     [0, 8, 16].map(|shift| linear_rgb(pixel, shift, linear))
 }

@@ -1,124 +1,32 @@
 // Prepare the moving layer and the exposed background once per selection.
 // The saved canvas supplies the background outside the original layer bounds.
-import {placedImageBounds,unionImageBounds} from './image-layout.mjs';
+import {placedImageBounds} from './image-layout.mjs';
 import {documentFrame,editingSide as grid} from './image-document-size.mjs';
 import {workingColorCurve} from './image-display-rgb.mjs';
+import {hasImageStyle} from './image-text-style.mjs';
+import {planImageMoveSource} from './uv-selection-geometry.mjs';
 import {blendMoveStack,blendOverlayBand,moveKernelReady,prepareMoveKernel} from './image-move-kernel.mjs';
 
 const overlaps=(a,b)=>a[0]<b[2]&&b[0]<a[2]&&a[1]<b[3]&&b[1]<a[3];
-const enabledStyle=l=>Object.values(l.styles??{}).some(style=>style.enabled);
-const pixelBounds=box=>box.map((v,i)=>i<2?Math.floor(v*grid)-2:Math.ceil(v*grid)+2);
-
-function nativeWindow(rect){
-  const side=[256,512,768,1024,1536,2048].find(n=>n>=Math.max(rect[2]-rect[0],rect[3]-rect[1]));
-  if(side)return [Math.max(0,Math.min(rect[0],grid-side)),Math.max(0,Math.min(rect[1],grid-side)),side];
-}
-
-function overlayWindow(bounds,window){
-  const [left,top,right,bottom]=bounds.map(n=>Math.max(0,Math.min(grid,n)));
-  const width=right-left,height=bottom-top;
-  // A wide strip fits in two small render tiles. Keep just its actual
-  // footprint instead of allocating two 2048-square planes on the client.
-  if(window?.[2]===2048&&width>0&&height>0&&Math.min(width,height)<=1024)
-    return [left,top,width,height];
-  return window;
-}
-
-function placedSource(image,layer,selection,assets){
-  if(!layer?.visible||layer.locked||!layer.opacity||layer.parentId||layer.clipped||layer.blend!=='normal'||layer.blendIf||layer.edgeDecontaminate||
-     layer.maskEnabled&&layer.maskLinked===false||enabledStyle(layer)||layer.warp||!['shape','image'].includes(layer.kind))return;
-  const [ox,oy,w,h]=documentFrame(image);
-  if(w!==image.width||h!==image.height||![ox,oy,w,h].every(Number.isInteger)||!['srgb','linear'].includes(image.colorSpace))return;
-  const bounds=placedImageBounds(layer,assets);
-  if(!bounds)return;
-  const rect=pixelBounds(bounds);
-  if(rect[0]<ox||rect[1]<oy||rect[2]>ox+w||rect[3]>oy+h)return;
-  const front=[];
-  for(const l of image.layers.slice(image.layers.indexOf(layer)+1)){
-    if(selection.has(l.id)||!l.visible||!l.opacity||l.parentId)continue;
-    if(l.kind==='pixel'&&!l.raster&&!l.strokes?.length&&!enabledStyle(l)&&!l.clipped)continue;
-    const b=placedImageBounds(l,assets);
-    if(!b||l.clipped||enabledStyle(l)||l.warp||l.gradient?.feather)return;
-    const bounds=pixelBounds(b);
-    let window=selection.size>1&&['normal','multiply','screen','overlay'].includes(l.blend)&&!l.blendIf&&!l.edgeDecontaminate&&nativeWindow(bounds);
-    if(l.blend==='overlay')window=overlayWindow(bounds,window);
-    front.push({id:l.id,blend:l.blend,bounds,window});
-  }
-  const window=nativeWindow(rect);
-  // For disjoint artwork we already have both the layer and its transparent
-  // backdrop in the saved frame. No preparation request is needed.
-  const obstacles=[];
-  const known=image.layers.every(other=>{
-    if(selection.has(other.id)||!other.visible||!other.opacity)return true;
-    if(enabledStyle(other)||other.warp||other.gradient?.feather)return false;
-    if(other.kind==='group'||other.kind==='adjustment'&&other.adjustment.type==='invert')return true;
-    if(other.kind==='pixel'&&!other.raster){
-      return (other.strokes??[]).every(stroke=>{
-        if(!stroke.rect||stroke.feather)return false;
-        obstacles.push(pixelBounds(stroke.rect));return true;
-      });
-    }
-    const box=placedImageBounds(other,assets);
-    if(!box)return false;
-    obstacles.push(pixelBounds(box));return true;
-  });
-  const separate=known&&!obstacles.some(box=>overlaps(box,rect));
-  if(separate||window)return {id:layer.id,separate,bounds:rect,front,obstacles:known?obstacles:null,window};
-}
 
 export function moveSource(image,ids,assets){
-  const selection=new Set(ids);
-  const parts=[];
-  for(const layer of image.layers){
-    if(!selection.has(layer.id))continue;
-    const part=placedSource(image,layer,selection,assets);
-    if(!part)return;
-    parts.push(part);
-  }
-  if(!parts.length||parts.length!==selection.size)return;
-  // Coalesce intersecting source rectangles once. Preserve the authored stack
-  // order and isolate the moving pixels when the gap contains stationary artwork.
-  // When a stationary layer separates overlapping sprites, keep their stack
-  // positions distinct and uncover the shared backdrop with both hidden.
-  const interleaved=parts.some((a,i)=>parts.slice(i+1).some(b=>overlaps(a.bounds,b.bounds)&&
-    a.front.some(layer=>!b.front.some(other=>other.id===layer.id))));
-  if(interleaved){
-    for(const part of parts){
-      if(!part.window)return;
-      part.separate=false;
-    }
-  }
-  for(let i=0;!interleaved&&i<parts.length;i++){
-    for(let j=i+1;j<parts.length;j++){
-      const a=parts[i],b=parts[j];
-      if(!overlaps(a.bounds,b.bounds))continue;
-      const bounds=unionImageBounds([a.bounds,b.bounds]);
-      if(a.front.length!==b.front.length||a.front.some(layer=>!b.front.some(other=>other.id===layer.id)))return;
-      const separate=a.separate&&b.separate&&!a.obstacles.some(box=>overlaps(box,bounds));
-      const window=nativeWindow(bounds);
-      if(!separate&&!window)return;
-      parts[i]={...a,bounds,separate,window,members:[...(a.members??[a.id]),...(b.members??[b.id])]};
-      parts.splice(j,1);
-      i=-1;break;
-    }
-  }
-  // Bound the two cached native planes by one document surface each.
-  if(parts.reduce((sum,p)=>sum+(p.separate?0:p.window[2]**2),0)>grid**2)return;
-  const front=new Map();
-  let pixels=0;
-  for(const part of parts)for(const layer of part.front){
-    if(!layer.window||front.has(layer.id))continue;
-    const [,,width,height=width]=layer.window;
-    const area=width*height*(layer.blend==='overlay'?2:1);
-    if(pixels+area<=grid**2){front.set(layer.id,layer);pixels+=area;}
-  }
-  // Overlay branches on the backdrop color. Keep the ordering above the
-  // lowest moving layer so the soft edge can be blended before that decision.
-  const stack=[...front.values()].some(l=>l.blend==='overlay')
-    ?image.layers.slice(image.layers.findIndex(l=>selection.has(l.id))).map(l=>l.id):null;
-  const moveTiles=parts.length===2&&parts.every(p=>!p.separate&&!p.members&&p.window?.[2]<=1024)&&
-    !image.layers.some(layer=>layer.embedded)?{parts:parts.map(({id,window})=>({id,window})),interleaved}:null;
-  return {ids:selection,parts,front,stack,interleaved,moveTiles,bounds:unionImageBounds(parts.map(p=>p.bounds))};
+  const {width,height,colorSpace}=image;
+  const plan=planImageMoveSource({width,height,colorSpace,frame:documentFrame(image),ids,
+    layers:image.layers.map(layer=>{
+      const shown=Boolean(layer.visible&&layer.opacity),strokes=layer.strokes??[];
+      const strokeBounds=shown&&layer.kind==='pixel'&&!layer.raster&&
+        strokes.every(stroke=>stroke.rect&&!stroke.feather)?strokes.map(stroke=>stroke.rect):null;
+      return {id:layer.id,kind:layer.kind,blend:layer.blend,shown,locked:Boolean(layer.locked),
+        parented:Boolean(layer.parentId),clipped:Boolean(layer.clipped),adjustedBlend:Boolean(layer.blendIf||layer.edgeDecontaminate),
+        detachedMask:Boolean(layer.maskEnabled&&layer.maskLinked===false),styled:hasImageStyle(layer),
+        warped:Boolean(layer.warp),softGradient:Boolean(layer.gradient?.feather),embedded:Boolean(layer.embedded),
+        raster:Boolean(layer.raster),invert:layer.adjustment?.type==='invert',
+        bounds:shown?placedImageBounds(layer,assets):null,strokeBounds};
+    })});
+  if(!plan)return;
+  const {parts,front,obstacles,...layout}=plan;
+  for(const part of parts)part.obstacles=obstacles;
+  return {...layout,ids:new Set(ids),parts,front:new Map(front.map(layer=>[layer.id,layer]))};
 }
 
 export function isMoveSelection(source,tr){

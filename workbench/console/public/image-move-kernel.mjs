@@ -14,7 +14,6 @@ function copyPixels(target, offset, source, stride, x, y, width, height){
 
 const blendMode={normal:0,multiply:1,screen:2,overlay:3};
 const marqueeMode={object:0,vertex:1,edge:2,face:3};
-const noUnderlay=0xffffffff;
 const pixelsPerStrip=32768;
 
 function copyTexturePatch(target,texture,x,y,width,height){
@@ -27,7 +26,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
   }
 }
 
-export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,
+export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,plan_move_strip,
   compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
   decode_brush_tile_rgba,write_exr_header,write_exr_scanlines,pack_render_png_rows,
   link_model_vertices,smooth_model_vertices,query_model_marquee,group_viewport_aliases,build_viewport_polygons,
@@ -230,81 +229,62 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     pack_render_png_rows(inputAt,lowAt,width,rows,spriteAt,opaque,outputAt);
     return bytes.slice(outputAt,end);
   }
-  function band(sprite,patch,x,y,left,top,plane,transfer){
+  function moveStrips(sprite,patch,x,y,left,top,sources,foreground,ordered,transfer,overlay=false){
     const {width,height,data}=patch;
     if(!width||!height)return;
-    const [bandX,bandY,bandStride,bandRows=bandStride]=plane.window;
-    const bandLeft=Math.max(left,bandX);
-    const bandWidth=Math.max(0,Math.min(left+width,bandX+bandStride)-bandLeft);
-    // Scratch holds only a short strip, including the portion of the overlay
-    // that intersects it. The persistent bitmaps stay in their JS buffers.
+    // Keep browser pixels in their existing buffers. Only one strip and its
+    // intersecting source samples are copied into the shared arena at a time.
     const stripRows=Math.min(64,height),capacity=width*stripRows*4;
-    const patchAt=spriteAt+capacity,bandAt=patchAt+capacity,underlayAt=bandAt+bandWidth*stripRows*4;
-    const end=underlayAt+bandWidth*stripRows*4;
-    const bytes=buffer(end,transfer);
+    const patchAt=spriteAt+capacity,sourcesAt=patchAt+capacity;
+    const orderAt=sourcesAt+sources.length*24,recordCount=foreground.length+ordered.length;
+    const uniqueAt=orderAt+recordCount*4,planesAt=uniqueAt+sources.length*28,arenaAt=planesAt+recordCount*28;
+    scratch(arenaAt);
+    const geometry=new Int32Array(memory.buffer,sourcesAt,sources.length*6);
+    for(const [i,plane] of sources.entries())geometry.set([...plane.bounds,blendMode[plane.blend],Number(Boolean(plane.underlay))],i*6);
+    const indices=new Uint32Array(memory.buffer,orderAt,recordCount);
+    indices.set(foreground);indices.set(ordered,foreground.length);
     for(let row=0;row<height;row+=stripRows){
-      const rows=Math.min(stripRows,height-row),first=row*width*4,length=rows*width*4;
-      const bandTop=Math.max(top+row,bandY);
-      const bandHeight=Math.max(0,Math.min(top+row+rows,bandY+bandRows)-bandTop);
-      copyPixels(bytes,spriteAt,sprite.data,sprite.width,left-x,top+row-y,width,rows);
+      const rows=Math.min(stripRows,height-row),line=top+row,first=row*width*4,length=rows*width*4;
+      const pixels=plan_move_strip(sourcesAt,sources.length,orderAt,recordCount,uniqueAt,planesAt,left,line,width,rows);
+      const bytes=buffer(arenaAt+pixels*4,transfer);
+      const descriptors=new Uint32Array(memory.buffer,uniqueAt,sources.length*7);
+      copyPixels(bytes,spriteAt,sprite.data,sprite.width,left-x,line-y,width,rows);
       bytes.set(data.subarray(first,first+length),patchAt);
-      if(bandWidth&&bandHeight){
-        copyPixels(bytes,bandAt,plane.ink,bandStride,bandLeft-bandX,bandTop-bandY,bandWidth,bandHeight);
-        copyPixels(bytes,underlayAt,plane.underlay,bandStride,bandLeft-bandX,bandTop-bandY,bandWidth,bandHeight);
+      for(const [i,plane] of sources.entries()){
+        const at=i*7,offset=descriptors[at],underlay=descriptors[at+1];
+        const span=descriptors[at+4],sampleRows=descriptors[at+5];
+        if(!span||!sampleRows)continue;
+        const sx=left+descriptors[at+2]-plane.bounds[0],sy=line+descriptors[at+3]-plane.bounds[1];
+        copyPixels(bytes,arenaAt+offset*4,plane.bytes,plane.stride,sx,sy,span,sampleRows);
+        if(plane.underlay)copyPixels(bytes,arenaAt+underlay*4,plane.underlay,plane.stride,sx,sy,span,sampleRows);
       }
-      blend_overlay_band(spriteAt,patchAt,bandAt,underlayAt,width,rows,
-        bandLeft-left,bandTop-top-row,bandWidth,bandHeight,linear,encoded);
+      if(overlay){
+        const [offset,underlay,bx,by,bw,bh]=descriptors;
+        blend_overlay_band(spriteAt,patchAt,arenaAt+offset*4,arenaAt+underlay*4,width,rows,bx,by,bw,bh,linear,encoded);
+      }else{
+        blend_move_stack(spriteAt,patchAt,width,rows,planesAt,foreground.length,ordered.length,arenaAt,pixels,linear,encoded);
+      }
       data.set(bytes.subarray(patchAt,patchAt+length),first);
     }
   }
+  function frontPlane({ink,window:[x,y,width,height=width],blend,underlay}){
+    return {bytes:ink,bounds:[x,y,x+width,y+height],stride:width,blend,underlay};
+  }
+  function band(sprite,patch,x,y,left,top,plane,transfer){
+    moveStrips(sprite,patch,x,y,left,top,[frontPlane(plane)],[0],[],transfer,true);
+  }
   function stack(sprite,patch,x,y,left,top,front,layers,transfer){
-    const {width,height,data}=patch;
-    if(!width||!height)return;
-    const planes=new Map();
-    function plan(bytes,bounds,stride,mode,underlay){
-      if(planes.has(bytes))return planes.get(bytes);
-      const [x,y,right,bottom]=bounds;
-      const start=Math.max(left,x),span=Math.max(0,Math.min(left+width,right)-start);
-      const plane={bytes,underlay,x,y,bottom,stride,mode:blendMode[mode],start,span};
-      planes.set(bytes,plane);
-      return plane;
+    const sources=[],indices=new Map();
+    function index(plane){
+      if(indices.has(plane.bytes))return indices.get(plane.bytes);
+      const entry=sources.length;
+      indices.set(plane.bytes,entry);
+      sources.push(plane);
+      return entry;
     }
-    const foreground=front.map(({ink,window:[x,y,width,height=width],blend,underlay})=>
-      plan(ink,[x,y,x+width,y+height],width,blend,underlay));
-    const ordered=layers?.map(({bytes,bounds,stride,blend})=>plan(bytes,bounds,stride,blend))??[];
-    const records=[...foreground,...ordered];
-    const stripRows=Math.min(64,height),capacity=width*stripRows*4;
-    const patchAt=spriteAt+capacity,planesAt=patchAt+capacity,arenaAt=planesAt+records.length*28;
-    for(let row=0;row<height;row+=stripRows){
-      const rows=Math.min(stripRows,height-row),line=top+row,first=row*width*4,length=rows*width*4;
-      let end=arenaAt;
-      for(const plane of planes.values()){
-        plane.top=Math.max(line,plane.y);
-        plane.rows=Math.max(0,Math.min(line+rows,plane.bottom)-plane.top);
-        plane.at=end;
-        end+=plane.span*plane.rows*4;
-        if(plane.underlay)end+=plane.span*plane.rows*4;
-      }
-      const bytes=buffer(end,transfer);
-      copyPixels(bytes,spriteAt,sprite.data,sprite.width,left-x,line-y,width,rows);
-      bytes.set(data.subarray(first,first+length),patchAt);
-      for(const plane of planes.values()){
-        if(!plane.span||!plane.rows)continue;
-        const {at,stride,start,top:sourceTop,span,rows}=plane;
-        copyPixels(bytes,at,plane.bytes,stride,start-plane.x,sourceTop-plane.y,span,rows);
-        if(plane.underlay)
-          copyPixels(bytes,at+span*rows*4,plane.underlay,stride,start-plane.x,sourceTop-plane.y,span,rows);
-      }
-      const descriptors=new Uint32Array(memory.buffer,planesAt,records.length*7);
-      for(const [i,plane] of records.entries()){
-        const offset=(plane.at-arenaAt)/4;
-        descriptors.set([offset,plane.underlay?offset+plane.span*plane.rows:noUnderlay,
-          plane.start-left,plane.top-line,plane.span,plane.rows,plane.mode],i*7);
-      }
-      blend_move_stack(spriteAt,patchAt,width,rows,planesAt,foreground.length,ordered.length,
-        arenaAt,(end-arenaAt)/4,linear,encoded);
-      data.set(bytes.subarray(patchAt,patchAt+length),first);
-    }
+    const foreground=front.map(plane=>index(frontPlane(plane)));
+    const ordered=layers?.map(index)??[];
+    moveStrips(sprite,patch,x,y,left,top,sources,foreground,ordered,transfer);
   }
   function decodeBrushImage(rgba,isTip,packed=false){
     const compact=isTip&&packed;

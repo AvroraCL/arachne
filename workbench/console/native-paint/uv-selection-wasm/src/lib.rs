@@ -32,6 +32,7 @@ mod live_patch;
 mod live_windows;
 mod material_graph;
 mod model_binding;
+mod move_source;
 mod node_wires;
 mod opacity_plan;
 mod opacity_shader;
@@ -396,6 +397,12 @@ mod wasm {
     pub unsafe extern "C" fn plan_image_layout_damage(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::layout_damage::plan(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn plan_image_move_source(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::move_source::plan(bytes))
     }
 
     #[no_mangle]

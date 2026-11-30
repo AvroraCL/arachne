@@ -3,7 +3,29 @@ import assert from 'node:assert/strict';
 import {createLiveView,sampleMaterialFrame} from '../public/paint-live-view.mjs';
 import {canvasCoordinates,canvasMatrix,orientImageCanvas} from '../public/image-canvas-coordinates.mjs';
 import {imageLivePatchPlan} from '../public/image-layout.mjs';
+import {moveSource} from '../public/image-move-preview.mjs';
 import {shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
+
+test('native drag planning preserves overlapping movers around a wide overlay',()=>{
+  const mover={kind:'shape',visible:true,locked:false,blend:'normal',opacity:1,x:.45,y:.5,
+    scale:.1,rotation:0,stretch:[1,1],shape:{width:200,height:160}};
+  const title={...mover,id:'title'},logo={...mover,id:'logo',x:.48,maskEnabled:true,maskFeather:20};
+  const band={...mover,id:'band',blend:'overlay',scale:.4,shape:{width:1600,height:400}};
+  const invert={id:'invert',kind:'adjustment',adjustment:{type:'invert'},visible:true,blend:'normal',opacity:1};
+  const image={width:4096,height:4096,colorSpace:'srgb',layers:[invert,title,band,logo]};
+  const source=moveSource(image,['logo','title'],{});
+  assert.equal(source.interleaved,true);
+  assert.deepEqual(source.parts.map(part=>part.id),['title','logo']);
+  assert.deepEqual(source.stack,['title','band','logo']);
+  assert.deepEqual(source.front.get('band').window,[1022,1841,1643,414]);
+  assert.deepEqual(source.moveTiles,{interleaved:true,parts:source.parts.map(({id,window})=>({id,window}))});
+
+  const merged=moveSource({...image,layers:[invert,title,logo]},['logo','title'],{});
+  assert.equal(merged.parts.length,1);
+  assert.equal(merged.parts[0].separate,true);
+  assert.deepEqual(merged.parts[0].members,['title','logo']);
+  assert.equal(moveSource({...image,layers:[invert,title,band,{...logo,maskLinked:false}]},['logo','title'],{}),undefined);
+});
 
 test('live patches preserve mask and group padding on the native pixel grid',()=>{
   const layer={id:'mark',kind:'pixel',maskFeather:1.5,styles:{outline:{enabled:false,width:6}}};
