@@ -12,6 +12,7 @@ mod document;
 #[path = "../../document_dimensions.rs"]
 mod document_dimensions;
 mod draft;
+mod layer_batch;
 mod layout;
 mod placement;
 mod warp;
@@ -193,7 +194,7 @@ fn edit(request: Request) -> Result<Option<Selection>, &'static str> {
 }
 
 mod wasm {
-    use super::{edit, Request, INVALID};
+    use super::{edit, layer_batch, Request, INVALID};
     use std::ptr::slice_from_raw_parts_mut;
 
     #[no_mangle]
@@ -212,11 +213,25 @@ mod wasm {
         let result = serde_json::from_slice::<Request>(bytes)
             .map_err(|_| INVALID)
             .and_then(edit);
-        let reply = match result {
-            Ok(selection) => serde_json::to_vec(&selection),
-            Err(error) => serde_json::to_vec(&serde_json::json!({ "error": error })),
+        match result {
+            Ok(selection) => reply(&selection),
+            Err(error) => reply(&serde_json::json!({ "error": error })),
         }
-        .expect("selection reply is JSON");
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn plan_drawing_layer_batch(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&layer_batch::plan(bytes))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn drawing_layer_limit() -> usize {
+        layer_batch::LAYER_LIMIT
+    }
+
+    fn reply(value: &impl serde::Serialize) -> u64 {
+        let reply = serde_json::to_vec(value).expect("kernel reply is JSON");
         let length = reply.len() as u64;
         let pointer = Box::into_raw(reply.into_boxed_slice()).cast::<u8>() as u32;
         (length << 32) | u64::from(pointer)

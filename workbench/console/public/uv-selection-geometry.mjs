@@ -273,23 +273,30 @@ export const documentGeometry={
   }
 };
 
-function editSelection(request){
+function projectJSON(entry,request){
   requireKernel();
   const input=encoder.encode(JSON.stringify(request));
   const pointer=kernel.allocate(input.length);
   let output=0,length=0;
   try{
     new Uint8Array(kernel.memory.buffer,pointer,input.length).set(input);
-    const packed=kernel.edit_selection(pointer,input.length);
+    const packed=kernel[entry](pointer,input.length);
     output=Number(packed&0xffffffffn);
     length=Number(packed>>32n);
     const result=JSON.parse(decoder.decode(new Uint8Array(kernel.memory.buffer,output,length)));
-    if(result?.error)throw Error(result.error);
+    if(result?.error)throw Object.assign(Error(result.error),result.status===undefined?{}:{status:result.status});
     return result;
   }finally{
     if(output)kernel.release(output,length);
     kernel.release(pointer,input.length);
   }
+}
+
+const editSelection=request=>projectJSON('edit_selection',request);
+export const planDrawingLayerBatch=request=>projectJSON('plan_drawing_layer_batch',request);
+export function drawingLayerLimit(){
+  requireKernel();
+  return kernel.drawing_layer_limit();
 }
 
 export const uvSelectionModes=Object.freeze(['replace','add','subtract','intersect']);

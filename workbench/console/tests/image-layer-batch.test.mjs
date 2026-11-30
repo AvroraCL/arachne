@@ -64,3 +64,17 @@ test('batch deletion releases only clips whose base is removed and rejects locke
   assert.throws(()=>planImageLayerDelete(layers.map(layer=>layer.id==='clip'?{...layer,locked:true}:layer),['base']),{status:423});
   assert.throws(()=>planImageLayerDelete(layers.map(layer=>layer.id==='child'?{...layer,locked:true}:layer),['folder']),{status:423});
 });
+
+test('a batch copy retains old UTF-16 names and null root parents and never splits a new emoji',()=>{
+ const prefix='图'.repeat(96),name=prefix+'🪶末尾';
+ const state=image([pixel('first',{name,parentId:null}),pixel('reserved',{name:prefix+' 副本'}),
+   pixel('old',{name:'旧副本 \ud83e'})]);
+ state.edit('duplicateLayers',{layerIds:['first','old'],copyIds:['new','legacy']});
+ const fresh=state.layers.find(layer=>layer.id==='new'),legacy=state.layers.find(layer=>layer.id==='legacy');
+ assert.equal(fresh.name,'图'.repeat(95)+' 副本 2');
+ assert.equal(fresh.parentId,null);
+ assert.equal(legacy.name,'旧副本 \ud83e 副本');
+ const separate=image([pixel('p',{name})]);
+ separate.edit('duplicateLayers',{layerIds:['p'],copyIds:['copy']});
+ assert.equal(separate.layers[1].name,prefix+' 副本');
+});
