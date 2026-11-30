@@ -112,9 +112,9 @@ export function createPreviewQueueState(limit){
   const removal=['missing','waiting','detached','terminate'];
   let queue=0,sequence=0;
   return {
-    submit(){
+    submit(priority=0){
       if(!queue)queue=core.preview_queue_create(limit,sequence);
-      const id=core.preview_queue_submit(queue);
+      const id=core.preview_queue_submit(queue,priority);
       if(id)sequence=id;
       return id;
     },
@@ -122,7 +122,8 @@ export function createPreviewQueueState(limit){
     ready:()=>!!queue&&!!core.preview_queue_ready(queue),
     generation:()=>core.preview_queue_generation(queue),
     isCurrent:generation=>!!queue&&generation===core.preview_queue_generation(queue),
-    take:()=>core.preview_queue_take(queue),
+    take:()=>queue?core.preview_queue_take(queue):0,
+    discardWaiting:()=>queue?core.preview_queue_discard_waiting(queue):0,
     complete:(generation,id)=>!!queue&&typeof id==='number'&&!!core.preview_queue_complete(queue,generation,id),
     remove:(id,terminateActive)=>queue?removal[core.preview_queue_remove(queue,id,terminateActive)]:'missing',
     reset(){if(queue){core.preview_queue_drop(queue);queue=0;}}

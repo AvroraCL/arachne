@@ -2,11 +2,19 @@ import {cyclesLimits,renderOptionsCatalog} from './public/cycles-limits.mjs';
 import {captureDeliverySettings,renderPresetPreferences} from './public/paint-delivery-options.mjs';
 import {processRenderOptions} from './public/uv-selection-geometry.mjs';
 
-export function cyclesOptions(raw={},{minDimension=cyclesLimits.minDimension}={}){
+function serializableOptions(raw){
   // JSON turns nonfinite numbers into null, which is valid for these optional fields.
   for(const key of ['textureJobId','camera'])if(typeof raw?.[key]==='number'&&!Number.isFinite(raw[key]))
     raw={...raw,[key]:false};
-  return processRenderOptions({operation:'options',raw,minDimension,catalog:renderOptionsCatalog});
+  return raw;
+}
+
+export function cyclesOptions(raw={},{minDimension=cyclesLimits.minDimension}={}){
+  return processRenderOptions({operation:'options',raw:serializableOptions(raw),minDimension,catalog:renderOptionsCatalog});
+}
+
+export function pathTraceOptions(raw={}){
+  return processRenderOptions({operation:'pathTrace',raw:serializableOptions(raw),catalog:renderOptionsCatalog});
 }
 
 export function resolvePaintRenderSettings(paint,{settings,useProjectCamera,useProjectPreset}){

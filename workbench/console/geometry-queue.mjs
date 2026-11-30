@@ -1,3 +1,5 @@
+import {createPreviewQueueState} from './project-transaction.mjs';
+
 const cancelled=()=>Object.assign(Error('任务已取消'),{cancelled:true,status:409});
 
 // A cancelled preview stops waiting for the shared surface build. Other
@@ -13,36 +15,54 @@ export function waitForGeometry(promise,signal){
   });
 }
 
-export function createGeometryQueue(){
-  const pending=[];
-  let active=false,closed=false;
-  async function drain(){
-    if(active)return;
-    active=true;
-    try{
-      while(pending.length){
-        const item=pending.shift();
-        item.signal?.removeEventListener('abort',item.abort);
-        if(item.signal?.aborted){item.reject(cancelled());continue;}
-        try{item.resolve(await item.run());}catch(error){item.reject(error);}
-      }
-    }finally{active=false;}
+export function createSerialWorkerQueue(cancel,{defer=false}={}){
+  const state=createPreviewQueueState(Infinity),tasks=new Map();
+  let closed=false;
+
+  function detach(id){
+    const task=tasks.get(id);
+    tasks.delete(id);
+    task.signal?.removeEventListener('abort',task.abort);
+    return task;
   }
+
+  async function drain(){
+    for(let id=state.take();id;id=state.take()){
+      const task=detach(id),generation=state.generation();
+      const run=()=>{
+        if(task.signal?.aborted)throw cancel();
+        return task.run();
+      };
+      try{task.resolve(await (defer?Promise.resolve().then(run):run()));}
+      catch(error){task.reject(error);}
+      finally{state.complete(generation,id);}
+    }
+  }
+
   return {
-    submit(run,signal,{priority=0}={}){
-      if(closed||signal?.aborted)return Promise.reject(cancelled());
-      const result=new Promise((resolve,reject)=>{
-        const next={run,resolve,reject,signal,priority},before=pending.findIndex(item=>item.priority<priority);
-        next.abort=()=>{
-          const index=pending.indexOf(next);if(index<0)return;
-          pending.splice(index,1);signal.removeEventListener('abort',next.abort);reject(cancelled());
+    submit(run,signal,{priority=0,onQueued}={}){
+      if(closed||signal?.aborted)return Promise.reject(cancel());
+      return new Promise((resolve,reject)=>{
+        if(state.pending())onQueued?.();
+        if(closed||signal?.aborted){reject(cancel());return;}
+        const id=state.submit(priority);
+        if(!id){reject(Error('后台任务编号已用尽'));return;}
+        const abort=()=>{
+          if(state.remove(id,false)==='waiting')detach(id).reject(cancel());
         };
-        signal?.addEventListener('abort',next.abort,{once:true});
-        if(before===-1)pending.push(next);else pending.splice(before,0,next);
+        tasks.set(id,{run,resolve,reject,signal,abort});
+        signal?.addEventListener('abort',abort,{once:true});
+        void drain();
       });
-      void drain();
-      return result;
     },
-    close(){closed=true;for(const item of pending.splice(0)){item.signal?.removeEventListener('abort',item.abort);item.reject(cancelled());}}
+    close(){
+      closed=true;
+      for(let id=state.discardWaiting();id;id=state.discardWaiting()){
+        detach(id).reject(cancel());
+      }
+      state.reset();
+    },
   };
 }
+
+export const createGeometryQueue=()=>createSerialWorkerQueue(cancelled);

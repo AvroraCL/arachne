@@ -4,7 +4,7 @@ import {chromium} from 'playwright-core';
 import {renderPngBytes,writeRenderPng} from './render-png-bytes.mjs';
 import {verifyRenderExr} from './cycles-output.mjs';
 import {defaultExrSpace} from './public/render-exr-color.mjs';
-import {cyclesOptions} from './cycles-options.mjs';
+export {pathTraceOptions} from './cycles-options.mjs';
 
 const root=import.meta.dirname,origin='https://arachne-render.invalid';
 const importMap={imports:{
@@ -14,12 +14,6 @@ const importMap={imports:{
   'three-gpu-pathtracer':'/vendor/three-gpu-pathtracer/build/index.module.js',
   'three-mesh-bvh':'/vendor/three-mesh-bvh/build/index.module.js'
 }};
-
-export function pathTraceOptions(raw){
-  const {width,height,samples,camera,maxBounces=12,transparent=false,textureJobId,device='auto',fileFormat='PNG',bitDepth,pngSpace,exrSpace}=cyclesOptions(raw);
-  if(textureJobId)throw Error('工程渲染使用冻结修订的贴图');
-  return {width,height,samples,camera,maxBounces,transparent,device,fileFormat,bitDepth:bitDepth??(fileFormat==='OPEN_EXR'?16:8),...(exrSpace?{exrSpace}:{}),...(pngSpace?{pngSpace}:{})};
-}
 
 export async function renderPathTrace(input,files,{signal,onSample,registerBrowser,pngFile,exrFile}){
   signal?.throwIfAborted();

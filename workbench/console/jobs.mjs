@@ -5,15 +5,16 @@ import crypto from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {StringDecoder} from 'node:string_decoder';
 import {ROOT,projectDir,read,list,atomic} from './store.mjs';
-import {pathTraceOptions} from './path-trace-render.mjs';
 import {cyclesResource} from './cycles-resource.mjs';
 import {renderBookmarkLimit} from './public/paint-delivery-options.mjs';
-import {checkedTexturePreset} from './public/texture-export-presets.mjs';
+import {renderOptionsCatalog} from './public/cycles-limits.mjs';
+import {textureExportPresets} from './public/texture-export-presets.mjs';
+import {processRenderOptions} from './public/uv-selection-geometry.mjs';
 import {callProjectFileKernel,callProjectKernel} from './project-transaction.mjs';
 
 export const paintExportTypes=['paint-export','paint-texture-export','paint-glb-export'];
-let baseUrl='',stopping=false,generation=0,queue=[];
-const active=new Map();
+let baseUrl='',stopping=false,generation=0;
+const active=new Map(),pending=new Map();
 const encode=value=>Buffer.from(JSON.stringify(value));
 const parse=bytes=>JSON.parse(bytes.toString('utf8'));
 function jobKernel(operation,input){
@@ -24,7 +25,7 @@ function jobKernel(operation,input){
 const transition=(event,status=null,reason=null)=>jobKernel(2,encode([event,status,reason]));
 export const setBaseUrl=url=>{baseUrl=url;};
 export const jobUpdates=()=>generation;
-export const hasPendingJobs=()=>active.size>0||queue.some(job=>!job.cancelRequested);
+export const hasPendingJobs=()=>active.size>0||pending.size>0;
 const validJobId=id=>typeof id==='string'&&/^[\w-]{1,100}$/.test(id);
 const safe=id=>{if(!validJobId(id))throw Error('任务ID无效');return id;};
 export const jobDir=(pid,jid)=>path.join(projectDir(pid),'jobs',safe(jid));
@@ -120,41 +121,35 @@ function queuedJob(doc,type,requestId,retryOf=null,task=null){
   return {id:crypto.randomUUID(),projectId:doc.id,type,revision:doc.revision,retryOf,requestId:requestId||null,
     task:task?{labId:task.labId,taskId:task.taskId,attemptId:task.attemptId}:null,status:'queued',stage:'等待执行',created:new Date().toISOString()};
 }
+const planSubmission=request=>processRenderOptions({operation:'jobSubmission',catalog:renderOptionsCatalog,request});
+function submissionRecord(job){
+  if(!job)return null;
+  const {id,type,revision,requestId,retryOf,paintSettings,renderBookmark,texturePreset,paintPreviewId,paintConfirmedAt}=job;
+  return {id,type,revision,requestId,retryOf,paintSettings,renderBookmark,texturePreset,paintPreviewId,paintConfirmedAt};
+}
 function enqueue(doc,items){
   if(stopping)throw Object.assign(Error('工作台正在关闭'),{status:503});
   const updated=new Date().toISOString();
   const jobs=items.map(job=>({id:job.id,record:{...job,updated}}));
   const saved=callProjectFileKernel(path.join(projectDir(doc.id),'jobs'),'jobs_call',3,encode({snapshot:doc,jobs}),()=>true);
   if(!saved)throw Error('无法保存后台任务和冻结修订');
-  for(const job of items)job.updated=updated;
+  jobKernel(7,encode(items.map(({id,type})=>[id,type])));
+  for(const job of items){job.updated=updated;pending.set(job.id,job);}
   generation+=items.length;
-  queue.push(...items);
   drain();
 }
 export function submitRenderBatch(doc,{revision,requestId,bookmarkIds,settings}){
   if(doc.workflowType!==PAINT)throw Error('请选择涂装工程');
   if(revision!==doc.revision)throw Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
-  if(typeof requestId!=='string'||!/^[-\w]{1,100}$/.test(requestId)||
-     !Array.isArray(bookmarkIds)||!bookmarkIds.length||bookmarkIds.length>renderBookmarkLimit||
-     bookmarkIds.some(id=>typeof id!=='string')||new Set(bookmarkIds).size!==bookmarkIds.length)
-    throw Error('请选择有效且不重复的相机书签');
-  const bookmarks=new Map((doc.paint.renderBookmarks??[]).map(item=>[item.id,item]));
-  const base=pathTraceOptions(settings??{});
-  if(base.camera)throw Error('批量出图使用相机书签');
-  const oldJobs=new Map(listJobs(doc.id).map(job=>[job.requestId,job]));
+  const existing=typeof requestId==='string'
+    ?listJobs(doc.id).filter(job=>typeof job.requestId==='string'&&job.requestId.startsWith(requestId+':')):[];
+  const byId=new Map(existing.map(job=>[job.id,job]));
+  const planned=planSubmission({kind:'batch',revision,requestId:requestId??null,bookmarkIds:bookmarkIds??null,
+    settings:settings??null,bookmarks:doc.paint.renderBookmarks??[],existing:existing.map(submissionRecord),limit:renderBookmarkLimit});
   const next=[];
-  const items=bookmarkIds.map(id=>{
-    const bookmark=bookmarks.get(id);
-    if(!bookmark)throw Error('找不到所选相机书签');
-    const key=requestId+':'+id,paintSettings=pathTraceOptions({...base,camera:bookmark.camera});
-    const renderBookmark={id,name:bookmark.name},prior=oldJobs.get(key);
-    if(prior){
-      if(prior.type!=='paint-render'||prior.revision!==revision||prior.renderBookmark?.id!==id||
-         JSON.stringify(pathTraceOptions(prior.paintSettings))!==JSON.stringify(paintSettings))
-        throw Error('请求编号已用于其他出图设置');
-      return prior;
-    }
-    const job={...queuedJob(doc,'paint-render',key),paintSettings,renderBookmark};
+  const items=planned.map(({reuse,fields})=>{
+    if(reuse)return byId.get(reuse);
+    const job={...queuedJob(doc,'paint-render',fields.requestId),...fields};
     next.push(job);
     return job;
   });
@@ -163,37 +158,20 @@ export function submitRenderBatch(doc,{revision,requestId,bookmarkIds,settings})
 }
 export function submit(pid,type,revision,requestId,task=null,retryOf=null,renderOptions=null){
   const previous=retryOf?getJob(pid,retryOf):null;
-  const options=['paint-render','paint-export'].includes(type)?pathTraceOptions:null;
-  const paintSettings=options?.(previous?.paintSettings??renderOptions?.settings??{})??null;
-  const exportPaint=paintExportTypes.includes(type);
-  const texturePreset=['paint-export','paint-texture-export'].includes(type)
-    ?checkedTexturePreset(previous?previous.texturePreset:renderOptions?.texturePreset):null;
-  const paintPreviewId=exportPaint?(previous?.paintPreviewId??renderOptions?.previewId):null;
-  if(exportPaint&&(!paintPreviewId||previous&&!previous.paintConfirmedAt))throw Error('缺少已确认的 4K 预览');
-  if(paintSettings?.textureJobId)throw Error('工程渲染使用冻结修订的贴图');
-  if(!exportPaint&&!['paint-preview','paint-draft','paint-backup','paint-render'].includes(type))throw Error('不支持的任务');
-  const prior=requestId&&listJobs(pid).find(j=>j.requestId===requestId);
-  if(prior&&paintSettings&&JSON.stringify(options(prior.paintSettings??{}))!==JSON.stringify(paintSettings))throw Error('请求编号已用于其他渲染设置');
-  if(prior&&exportPaint&&prior.paintPreviewId!==paintPreviewId)throw Error('请求编号已用于其他 4K 预览');
-  if(prior&&texturePreset&&checkedTexturePreset(prior.texturePreset)!==texturePreset)
-    throw Error('请求编号已用于其他贴图输出预设');
-  if(prior){
-    if(prior.revision!==revision||prior.type!==type||(prior.retryOf||null)!==retryOf)throw Error('请求编号已用于其他任务');
-    return prior;
-  }
+  const prior=requestId?listJobs(pid).find(j=>j.requestId===requestId):null;
+  const {reuse,fields}=planSubmission({kind:'single',type,revision,retryOf,previous:submissionRecord(previous),
+    prior:submissionRecord(prior),options:renderOptions,presets:Object.keys(textureExportPresets)});
+  if(reuse)return prior;
   const doc=retryOf?readSnapshot(pid,retryOf,revision):read(pid);
   if(!retryOf&&revision!==doc.revision){const e=Error('项目版本已改变');e.status=409;throw e;}
   if((doc.workflowType===PAINT)!==type.startsWith('paint-'))throw Error('涂装任务需要对应的涂装工程');
-  if(exportPaint){
+  if(fields.paintPreviewId!==undefined){
     const current=read(pid);
     if(current.revision!==revision)throw Object.assign(Error('工程修订已变化，请重新确认当前预览'),{status:409,currentRevision:current.revision});
-    paintPreviewFolder(doc,getJob(pid,paintPreviewId));
+    paintPreviewFolder(doc,getJob(pid,fields.paintPreviewId));
+    fields.paintConfirmedAt??=new Date().toISOString();
   }
-  const j=queuedJob(doc,type,requestId,retryOf,task);
-  if(exportPaint){j.paintPreviewId=paintPreviewId;j.paintConfirmedAt=previous?.paintConfirmedAt??new Date().toISOString();}
-  if(paintSettings)j.paintSettings=paintSettings;
-  if(texturePreset)j.texturePreset=texturePreset;
-  if(previous?.renderBookmark)j.renderBookmark=previous.renderBookmark;
+  const j={...queuedJob(doc,type,requestId,retryOf,task),...fields};
   enqueue(doc,[j]);
   return j;
 }
@@ -203,12 +181,13 @@ export function retryJob(pid,jid,requestId,task=null){
   return submit(pid,old.type,old.revision,requestId,task,jid);
 }
 function drain(){
-  if(stopping||!baseUrl||!queue.length)return;
-  const occupied=Array.from(active.values(),entry=>entry.lane).filter(Boolean);
-  const {keep,start}=jobKernel(1,encode([occupied,queue.map(job=>[job.type,Boolean(job.cancelRequested)])]));
-  const ready=start.map(({index,lane})=>({job:queue[index],lane,controller:new AbortController()}));
-  queue=keep.map(index=>queue[index]);
-  for(const entry of ready)active.set(entry.job.id,entry);
+  if(stopping||!baseUrl||!pending.size)return;
+  const ready=jobKernel(1,Buffer.alloc(0)).map(({id,lane})=>{
+    const entry={job:pending.get(id),lane,controller:new AbortController()};
+    pending.delete(id);
+    active.set(id,entry);
+    return entry;
+  });
   for(const entry of ready){
     const {job}=entry;
     entry.done=executeJob(entry).catch(error=>{
@@ -216,7 +195,7 @@ function drain(){
       const file=path.join(jobDir(job.projectId,job.id),'job.json');
       failedRecovery.set(file,damagedJob(job.projectId,job.id,'无法保存任务状态'));
       generation++;
-    }).finally(()=>{active.delete(job.id);drain();});
+    }).finally(()=>{active.delete(job.id);jobKernel(9,encode(job.id));drain();});
   }
 }
 async function executeJob(entry){
@@ -240,11 +219,12 @@ async function executeJob(entry){
   }
 }
 export async function cancel(pid,jid){
-  const q=queue.find(j=>j.id===jid&&j.projectId===pid);
+  const pendingJob=pending.get(jid),q=pendingJob?.projectId===pid?pendingJob:null;
   const current=active.get(jid),live=q||(current?.job.projectId===pid?current.job:null);
   const j=live||getJob(pid,jid),patch=transition('cancel',j.status);
   if(!patch)return j;
   j.cancelRequested=true;
+  if(q){jobKernel(8,encode(jid));pending.delete(jid);}
   const a=current?.job===j?current:null;
   let failure;
   try{update(j,patch);}catch(error){failure=error;}
@@ -284,7 +264,7 @@ export function recover(){
 export async function stop(){
   stopping=true;
   const workers=[...active.values()];
-  const cancellations=await Promise.allSettled([...queue,...workers.map(entry=>entry.job)]
+  const cancellations=await Promise.allSettled([...pending.values(),...workers.map(entry=>entry.job)]
     .map(job=>cancel(job.projectId,job.id)));
   await Promise.allSettled(workers.map(entry=>entry.done));
   for(const result of cancellations)if(result.status==='rejected')console.error('无法记录任务取消状态',result.reason);

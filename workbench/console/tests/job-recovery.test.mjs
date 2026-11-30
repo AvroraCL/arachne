@@ -75,13 +75,20 @@ test('job recovery isolates malformed records and preserves the original bytes',
 });
 
 test('cancelled work leaves the queue and the file lane advances independently in submission order',()=>{
-  const schedule=(active,queue)=>callProjectKernel('jobs_call',1,Buffer.from(JSON.stringify([active,queue])),
+  const queue=(operation,input=null)=>callProjectKernel('jobs_call',operation,Buffer.from(JSON.stringify(input)),
     bytes=>JSON.parse(bytes.toString('utf8')));
-  const queue=[['paint-export',true],['paint-preview',false],['paint-render',false],
-    ['paint-backup',false],['paint-texture-export',false]];
-  assert.deepEqual(schedule(['render'],queue),{keep:[1,2,4],start:[{index:3,lane:'file'}]});
-  assert.deepEqual(schedule(['file'],queue),{keep:[2,3,4],start:[{index:1,lane:'bake'}]});
-  assert.deepEqual(schedule([],queue),{keep:[2,4],start:[{index:1,lane:'bake'},{index:3,lane:'file'}]});
+  queue(7,[['obsolete','paint-export'],['preview','paint-preview'],['render','paint-render'],
+    ['backup','paint-backup'],['export','paint-texture-export']]);
+  assert.equal(queue(8,'obsolete'),true);
+  assert.deepEqual(queue(1),[{id:'preview',lane:'bake'},{id:'backup',lane:'file'}]);
+  assert.deepEqual(queue(1),[]);
+  assert.equal(queue(8,'preview'),false);
+  assert.equal(queue(9,'backup'),true);
+  assert.deepEqual(queue(1),[{id:'export',lane:'file'}]);
+  assert.equal(queue(9,'obsolete'),false);
+  assert.deepEqual(queue(1),[]);
+  assert.equal(queue(9,'preview'),true);
+  assert.deepEqual(queue(1),[{id:'render',lane:'render'}]);
 });
 
 test('a render batch rolls back incomplete submission and retries its own frozen revision',async t=>{
@@ -92,7 +99,7 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     import assert from 'node:assert/strict';
     import fs from 'node:fs';
     import path from 'node:path';
-    import {cancel,listJobs,readJobLog,retryJob,runProcess,submitRenderBatch} from './jobs.mjs';
+    import {cancel,listJobs,readJobLog,retryJob,runProcess,submit,submitRenderBatch} from './jobs.mjs';
     const camera={projection:'perspective',eye:[2,2,2],target:[0,0,0],up:[0,1,0],fov:50,orthoHeight:4};
     const doc={id:'batch',name:'批量取景',revision:4,workflowType:'pbr_paint',paint:{renderBookmarks:[
       {id:'front',name:'正面',camera},{id:'side',name:'侧面',camera:{...camera,eye:[3,2,2]}}
@@ -111,6 +118,14 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     const items=submitRenderBatch(doc,request);
     assert.equal(items.length,2);
     assert.deepEqual(submitRenderBatch(doc,request).map(job=>job.id),items.map(job=>job.id));
+    assert.deepEqual(submitRenderBatch(doc,{...request,bookmarkIds:['side','front']}).map(job=>job.id),[items[1].id,items[0].id]);
+    assert.throws(()=>submitRenderBatch(doc,{...request,settings:{samples:12}}),/其他出图设置/);
+    assert.throws(()=>submitRenderBatch(doc,{...request,bookmarkIds:['front','front']}),/不重复/);
+    assert.throws(()=>submitRenderBatch(doc,{...request,settings:{camera}}),/使用相机书签/);
+    const [first,second]=items;
+    const options={settings:first.paintSettings};
+    assert.equal(submit(doc.id,'paint-render',4,first.requestId,null,null,options).id,first.id);
+    assert.throws(()=>submit(doc.id,'paint-render',4,first.requestId,null,null,{settings:{...options.settings,samples:5}}),/其他渲染设置/);
     assert.equal(listJobs(doc.id).length,2);
     for(const job of items){
       const stash=path.join(folder,job.id);
@@ -118,10 +133,11 @@ test('a render batch rolls back incomplete submission and retries its own frozen
       assert.deepEqual(JSON.parse(fs.readFileSync(path.join(stash,'job.json'))),job);
     }
     fs.writeFileSync(path.join(folder,'..','project.json'),JSON.stringify({...doc,source:{},revision:5}));
-    const [first,second]=items;
     await cancel(doc.id,first.id);
     const retried=retryJob(doc.id,first.id,'retry-first');
     assert.equal(retried.revision,4);
+    assert.deepEqual(retried.paintSettings,first.paintSettings);
+    assert.deepEqual(retried.renderBookmark,first.renderBookmark);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder,retried.id,'snapshot.json'))),doc);
     await cancel(doc.id,second.id);
     const snapshot=path.join(folder,second.id,'snapshot.json');

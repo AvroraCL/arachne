@@ -32,6 +32,7 @@ mod drawing_stroke;
 #[allow(dead_code)]
 mod file_hash;
 mod geometry_cache;
+mod job_submission;
 mod legacy_history;
 #[path = "../../glb_writer.rs"]
 mod glb_writer;

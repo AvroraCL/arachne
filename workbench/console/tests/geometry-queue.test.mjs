@@ -26,6 +26,18 @@ test('a cancelled preview detaches immediately while the shared live build finis
   build.resolve('ready');assert.equal(await live,'ready');
   await assert.rejects(waitForGeometry(Promise.resolve('already ready'),controller.signal),error=>error.cancelled);
 });
+test('geometry priority preserves enqueue order at the same priority and close leaves the active build alone',async()=>{
+  const queue=createGeometryQueue(),gate=deferred(),calls=[];
+  const active=queue.submit(()=>gate.promise);
+  const low=queue.submit(()=>{calls.push('low');queue.close();return 'finished';},undefined,{priority:-1});
+  const first=queue.submit(()=>calls.push('first'),undefined,{priority:2});
+  const second=queue.submit(()=>calls.push('second'),undefined,{priority:2});
+  const pending=assert.rejects(queue.submit(()=>assert.fail('closed build started'),undefined,{priority:-2}),{cancelled:true});
+  gate.resolve('ready');
+  assert.equal(await active,'ready');
+  assert.equal((await Promise.all([low,first,second,pending]))[0],'finished');
+  assert.deepEqual(calls,['first','second','low']);
+});
 test('geometry status offers retry after failure and hides itself when ready',()=>{
   const nodes=()=>({hidden:false,dataset:{},textContent:'',disabled:false,title:''});
   const elements={status:nodes(),retry:nodes(),log:nodes()};

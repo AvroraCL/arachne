@@ -219,6 +219,29 @@ fn options(raw: &Value, min_dimension: f64, catalog: &Catalog) -> Result<Value> 
     Ok(Value::Object(result))
 }
 
+pub(super) fn path_trace(raw: &Value, catalog: &Catalog) -> Result<Value> {
+    let settings = options(raw, catalog.limits.min_dimension, catalog)?;
+    if !settings["textureJobId"].is_null() {
+        return Err("工程渲染使用冻结修订的贴图".into());
+    }
+    let format = settings["fileFormat"].as_str().unwrap_or("PNG");
+    let mut result = json!({
+        "width": settings["width"], "height": settings["height"], "samples": settings["samples"],
+        "camera": settings["camera"],
+        "maxBounces": settings.get("maxBounces").cloned().unwrap_or(json!(12)),
+        "transparent": settings.get("transparent").cloned().unwrap_or(json!(false)),
+        "device": settings["device"].as_str().unwrap_or("auto"),
+        "fileFormat": format,
+        "bitDepth": settings.get("bitDepth").cloned().unwrap_or(json!(8))
+    });
+    for key in ["exrSpace", "pngSpace"] {
+        if let Some(value) = settings.get(key) {
+            result[key] = value.clone();
+        }
+    }
+    Ok(result)
+}
+
 #[derive(Deserialize)]
 struct ViewportProfile {
     pixels: f64,
@@ -296,6 +319,14 @@ enum Request {
         catalog: Catalog,
         profiles: IndexMap<String, ViewportProfile>,
     },
+    PathTrace {
+        raw: Value,
+        catalog: Catalog,
+    },
+    JobSubmission {
+        request: super::job_submission::Request,
+        catalog: Catalog,
+    },
     LightPaths {
         raw: Value,
     },
@@ -328,6 +359,8 @@ pub(super) fn process(payload: &[u8]) -> Result<Value> {
             catalog,
             profiles,
         } => viewport(&raw, min_dimension, &catalog, &profiles),
+        Request::PathTrace { raw, catalog } => path_trace(&raw, &catalog),
+        Request::JobSubmission { request, catalog } => request.plan(&catalog),
         Request::LightPaths { raw } => Ok(Value::Object(cycles_light_paths::checked(&raw)?)),
         Request::LightPathCatalog => Ok(cycles_light_paths::schema()),
         Request::Delivery { request, catalog } => request.apply(&catalog),

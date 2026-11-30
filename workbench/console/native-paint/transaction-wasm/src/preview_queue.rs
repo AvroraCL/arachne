@@ -13,8 +13,13 @@ struct Active {
     attached: bool,
 }
 
+struct Waiting {
+    id: u64,
+    priority: f64,
+}
+
 pub struct Queue {
-    waiting: VecDeque<u64>,
+    waiting: VecDeque<Waiting>,
     active: Option<Active>,
     limit: f64,
     sequence: u64,
@@ -45,7 +50,7 @@ impl Queue {
             }
             return Removal::Missing;
         }
-        if let Some(index) = self.waiting.iter().position(|&waiting| waiting == id) {
+        if let Some(index) = self.waiting.iter().position(|waiting| waiting.id == id) {
             self.waiting.remove(index);
             return Removal::Waiting;
         }
@@ -92,12 +97,23 @@ pub extern "C" fn preview_queue_ready(queue: &Queue) -> bool {
 }
 
 #[no_mangle]
-pub extern "C" fn preview_queue_submit(queue: &mut Queue) -> f64 {
+pub extern "C" fn preview_queue_submit(queue: &mut Queue, priority: f64) -> f64 {
     if queue.pending() as f64 >= queue.limit || queue.sequence >= MAX_ID {
         return 0.0;
     }
     queue.sequence += 1;
-    queue.waiting.push_back(queue.sequence);
+    let index = queue
+        .waiting
+        .iter()
+        .position(|waiting| waiting.priority < priority)
+        .unwrap_or(queue.waiting.len());
+    queue.waiting.insert(
+        index,
+        Waiting {
+            id: queue.sequence,
+            priority,
+        },
+    );
     queue.sequence as f64
 }
 
@@ -106,11 +122,16 @@ pub extern "C" fn preview_queue_take(queue: &mut Queue) -> f64 {
     if queue.active.is_some() {
         return 0.0;
     }
-    let Some(id) = queue.waiting.pop_front() else {
+    let Some(Waiting { id, .. }) = queue.waiting.pop_front() else {
         return 0.0;
     };
     queue.active = Some(Active { id, attached: true });
     id as f64
+}
+
+#[no_mangle]
+pub extern "C" fn preview_queue_discard_waiting(queue: &mut Queue) -> f64 {
+    queue.waiting.pop_front().map_or(0.0, |task| task.id as f64)
 }
 
 #[no_mangle]

@@ -5,7 +5,12 @@ use crate::transaction::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue};
-use std::{collections::BTreeMap, io::Read, slice::from_raw_parts};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, VecDeque},
+    io::Read,
+    slice::from_raw_parts,
+};
 
 const RECORD_LIMIT: usize = 32 * 1024 * 1024;
 const LOG_LIMIT: usize = 32 * 1024;
@@ -149,7 +154,9 @@ fn load_record(input: &[u8]) -> Option<Vec<u8>> {
     }
     let file = HostReader::open(path).ok()??;
     let mut bytes = Vec::with_capacity(size as usize);
-    file.take(RECORD_LIMIT as u64 + 1).read_to_end(&mut bytes).ok()?;
+    file.take(RECORD_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
     let result = if bytes.len() > RECORD_LIMIT {
         invalid("记录文件类型或大小无效")
     } else {
@@ -181,14 +188,18 @@ fn log_tail() -> Option<Vec<u8>> {
         None => (Vec::new(), false),
     };
     let offset = if truncated {
-        bytes.iter().position(|&byte| byte == b'\n').map_or(0, |end| end + 1)
+        bytes
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .map_or(0, |end| end + 1)
     } else {
         0
     };
     serde_json::to_vec(&json!({
         "text": String::from_utf8_lossy(&bytes[offset..]),
         "truncated": truncated,
-    })).ok()
+    }))
+    .ok()
 }
 
 fn publish_jobs(input: &[u8]) -> Result<Vec<u8>, Failure> {
@@ -222,7 +233,11 @@ fn publish_jobs(input: &[u8]) -> Result<Vec<u8>, Failure> {
                 None => write(&snapshot_path, snapshot.get().as_bytes(), false),
             }
             .and_then(|()| {
-                write(&format!("{stage}/job.json"), job.record.get().as_bytes(), false)
+                write(
+                    &format!("{stage}/job.json"),
+                    job.record.get().as_bytes(),
+                    false,
+                )
             })
             .and_then(|()| replace(&stage, job.id));
             if result.is_err() {
@@ -252,47 +267,70 @@ enum Lane {
 
 #[derive(Serialize)]
 struct ReadyJob {
-    index: usize,
+    id: String,
     lane: Lane,
 }
 
-#[derive(Serialize)]
-struct Schedule {
-    keep: Vec<usize>,
-    start: Vec<ReadyJob>,
+impl Lane {
+    fn slot(self) -> usize {
+        usize::from(matches!(self, Self::File))
+    }
 }
 
-fn schedule(input: &[u8]) -> Option<Vec<u8>> {
-    let (active, queued): (Vec<Lane>, Vec<(JobKind, bool)>) = serde_json::from_slice(input).ok()?;
-    let mut file = false;
-    let mut heavy = false;
-    for lane in active {
-        match lane {
-            Lane::File => file = true,
-            _ => heavy = true,
-        }
+#[derive(Default)]
+struct JobQueue {
+    waiting: VecDeque<ReadyJob>,
+    slots: [Option<String>; 2],
+}
+
+impl JobQueue {
+    fn add(&mut self, jobs: Vec<(String, JobKind)>) {
+        self.waiting
+            .extend(jobs.into_iter().map(|(id, kind)| ReadyJob {
+                id,
+                lane: kind.lane(),
+            }));
     }
-    let mut next = Schedule {
-        keep: Vec::new(),
-        start: Vec::new(),
-    };
-    for (index, (kind, cancelled)) in queued.into_iter().enumerate() {
-        if cancelled {
-            continue;
+
+    fn start(&mut self) -> Vec<ReadyJob> {
+        let mut ready = Vec::new();
+        let mut index = 0;
+        while index < self.waiting.len() && self.slots.iter().any(Option::is_none) {
+            let slot = self.waiting[index].lane.slot();
+            if self.slots[slot].is_some() {
+                index += 1;
+                continue;
+            }
+            let job = self.waiting.remove(index).unwrap();
+            self.slots[slot] = Some(job.id.clone());
+            ready.push(job);
         }
-        let lane = kind.lane();
-        let slot = match lane {
-            Lane::File => &mut file,
-            _ => &mut heavy,
+        ready
+    }
+
+    fn cancel_waiting(&mut self, id: &str) -> bool {
+        let Some(index) = self.waiting.iter().position(|job| job.id == id) else {
+            return false;
         };
-        if *slot {
-            next.keep.push(index);
-        } else {
-            *slot = true;
-            next.start.push(ReadyJob { index, lane });
-        }
+        self.waiting.remove(index);
+        true
     }
-    serde_json::to_vec(&next).ok()
+
+    fn finish(&mut self, id: &str) -> bool {
+        if let Some(slot) = self
+            .slots
+            .iter_mut()
+            .find(|slot| slot.as_deref() == Some(id))
+        {
+            *slot = None;
+            return true;
+        }
+        false
+    }
+}
+
+thread_local! {
+    static QUEUE: RefCell<JobQueue> = RefCell::default();
 }
 
 #[derive(Deserialize)]
@@ -338,12 +376,26 @@ pub unsafe extern "C" fn jobs_call(operation: u32, input: *const u8, length: usi
     let bytes = unsafe { from_raw_parts(input, length) };
     output(match operation {
         0 => load_record(bytes),
-        1 => schedule(bytes),
+        1 => QUEUE.with_borrow_mut(|queue| serde_json::to_vec(&queue.start()).ok()),
         2 => transition(bytes),
         3 => publish_jobs(bytes).ok(),
         4 => load_snapshot(bytes),
         5 => log_tail(),
         6 => append(LOG, bytes).ok().map(|()| b"true".to_vec()),
+        7 => serde_json::from_slice(bytes).ok().map(|jobs| {
+            QUEUE.with_borrow_mut(|queue| queue.add(jobs));
+            b"true".to_vec()
+        }),
+        8 | 9 => serde_json::from_slice(bytes).ok().and_then(|id: &str| {
+            let removed = QUEUE.with_borrow_mut(|queue| {
+                if operation == 8 {
+                    queue.cancel_waiting(id)
+                } else {
+                    queue.finish(id)
+                }
+            });
+            serde_json::to_vec(&removed).ok()
+        }),
         _ => None,
     })
 }
