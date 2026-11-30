@@ -9,15 +9,15 @@ use std::path::PathBuf;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Check {
-    file: PathBuf,
-    sha256: String,
-    png_size: Option<[u32; 2]>,
+pub(crate) struct Check {
+    pub(crate) file: PathBuf,
+    pub(crate) sha256: String,
+    pub(crate) png_size: Option<[u32; 2]>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-enum Reason {
+pub(crate) enum Reason {
     Changed,
     Missing,
     Unreadable,
@@ -39,7 +39,11 @@ struct Failure {
     reason: Reason,
 }
 
-fn verify_reader(mut file: impl Read, check: &Check, buffer: &mut [u8]) -> Result<(), Reason> {
+pub(crate) fn verify_reader(
+    mut file: impl Read,
+    check: &Check,
+    buffer: &mut [u8],
+) -> Result<(), Reason> {
     let mut digest = Sha256::new();
     if let Some([width, height]) = check.png_size {
         let mut header = [0; 24];

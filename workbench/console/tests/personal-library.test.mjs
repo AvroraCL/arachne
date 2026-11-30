@@ -34,6 +34,41 @@ test('stale clients, broken dependencies, corruption and unsafe paths never chan
   docs.get('a').paint.materials.coat.graph.nodes.find(n=>n.type==='image').params.asset='missing';assert.throws(()=>library.save({projectId:'a',projectRevision:0,revision:1,kind:'materials',resourceId:'coat'}));assert.equal(library.read().revision,1);assert.equal(fs.existsSync(args.projectFolder('b')),false);
 });
 
+test('personal library validates every streamed asset before publishing a batch',t=>{
+  const {library,docs,args,asset,bytes}=fixture(t);
+  const otherBytes=Buffer.concat([bytes,Buffer.from('second PNG')]);
+  const otherId=crypto.createHash('sha256').update(otherBytes).digest('hex');
+  const other={...asset,id:otherId,sha256:otherId,file:'paint-'+otherId+'.png',name:'另一张.png'};
+  const source=docs.get('a').paint;
+  source.assets[otherId]=other;
+  const graph=source.materials.coat.graph,alternate=makeGraphNode(graph,'image',40,80,'alternate');
+  alternate.params.asset=otherId;graph.nodes.push(alternate);
+  const bad=path.join(args.projectFolder('a'),'assets',other.file);
+  fs.writeFileSync(bad,'truncated');
+  const save=()=>library.save({projectId:'a',projectRevision:0,revision:0,kind:'materials',resourceId:'coat'});
+  assert.throws(save,/图片素材指纹或尺寸已改变/);
+  assert.equal(library.read().revision,0);
+  assert.equal(fs.existsSync(args.root),false);
+
+  fs.writeFileSync(bad,otherBytes);
+  const {item}=save();
+  const destination=path.join(args.projectFolder('b'),'assets');
+  fs.mkdirSync(destination,{recursive:true});
+  fs.writeFileSync(path.join(destination,other.file),'wrong bytes');
+  const before=structuredClone(docs.get('b'));
+  const insert=()=>library.importResource({projectId:'b',projectRevision:0,revision:1,id:item.id});
+  assert.throws(insert,/资源文件指纹变化/);
+  assert.deepEqual(docs.get('b'),before);
+  assert.deepEqual(fs.readdirSync(destination),[other.file]);
+  assert.equal(fs.readFileSync(path.join(destination,other.file),'utf8'),'wrong bytes');
+
+  fs.writeFileSync(path.join(destination,other.file),otherBytes);
+  const imported=insert();
+  assert.equal(imported.document.revision,1);
+  assert.deepEqual(fs.readFileSync(path.join(destination,asset.file)),bytes);
+  assert.deepEqual(fs.readFileSync(path.join(destination,other.file)),otherBytes);
+});
+
 test('personal resource metadata is versioned, normalized and separate from the saved graph',t=>{
   const {library,args}=fixture(t);
   const {item}=library.save({projectId:'a',projectRevision:0,revision:0,kind:'materials',resourceId:'coat'});
@@ -71,6 +106,13 @@ test('smart material restores nested layers, maps and editable resources indepen
   assert.deepEqual(Object.keys(saved.item.assets),[asset.id]);
   assert.equal(saved.item.graph,undefined);
   assert.match(saved.item.presetSha256,/^[a-f0-9]{64}$/);
+  const presetFile=path.join(args.root,'presets',saved.item.id+'.json');
+  const originalPreset=fs.readFileSync(presetFile);
+  assert.equal(crypto.createHash('sha256').update(originalPreset).digest('hex'),saved.item.presetSha256);
+  fs.appendFileSync(presetFile,' ');
+  assert.throws(()=>library.importResource({projectId:'b',projectRevision:0,revision:1,id:saved.item.id}),/图层数据指纹变化/);
+  assert.equal(docs.get('b').revision,0);
+  fs.writeFileSync(presetFile,originalPreset);
   paint.layers[3].maskStrokes=[{uv:false}];
   assert.throws(()=>library.save({projectId:'a',projectRevision:0,revision:1,kind:'smartMaterials',resourceId:'root'}),/磨边.*绑定原模型/);
   docs.delete('a');fs.rmSync(args.projectFolder('a'),{recursive:true});

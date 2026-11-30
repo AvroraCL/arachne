@@ -4,6 +4,7 @@ mod file_checks;
 mod native_runtime;
 mod owned_worker;
 mod paint_archive;
+mod personal_library_files;
 mod registration_fingerprint;
 mod release_zip;
 mod restore_archive;
@@ -39,6 +40,8 @@ fn main() -> ExitCode {
     }
     let result = match args.as_slice() {
         [command] if command == "verify-files" => file_checks::verify(io::stdin().lock(), io::stdout().lock()),
+        [command] if command == "personal-library-files" =>
+            personal_library_files::run(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "image-selection" =>
             arachne_paint::write_selection_reply(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "image-selection-preview" =>
@@ -134,7 +137,7 @@ fn main() -> ExitCode {
         }
         [command, path] if command == "hold-service-lock" => service_lock::hold(Path::new(path)).map_err(Into::into),
         _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project|prepare-editable|paint-glb|registration-fingerprints CONFIG、unpack-project ZIP OUTPUT、copy-restored-assets STAGING OUTPUT、",
-            "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、verify-files、image-selection、image-selection-preview、check-runtime KERNEL [FILE ...]、",
+            "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、verify-files、personal-library-files、image-selection、image-selection-preview、check-runtime KERNEL [FILE ...]、",
             "demo-glb GLB、primitive-glb KIND NAME、glb-register CONFIG、install-legacy-glb CONFIG、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
             "material-images|material-profiles|document-photo CONFIG、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...] 或 hold-service-lock PATH").into()),
     };
