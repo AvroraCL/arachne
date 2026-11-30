@@ -230,6 +230,22 @@ pub(super) fn project_columns([x, y, z]: Point, matrix: &Matrix) -> Point {
     ]
 }
 
+/// # Safety
+/// The input and output each have count initialized, disjoint XYZ rows.
+#[no_mangle]
+pub unsafe extern "C" fn project_model_overlay(
+    input: *const Point,
+    output: *mut [f32; 3],
+    count: usize,
+    matrix: &Matrix,
+) {
+    let input = unsafe { from_raw_parts(input, count) };
+    let output = unsafe { from_raw_parts_mut(output, count) };
+    for (&point, dest) in input.iter().zip(output) {
+        *dest = project_columns(point, matrix).map(|coordinate| coordinate as f32);
+    }
+}
+
 pub(super) fn normalize(vector: Point) -> Point {
     let length = dot(vector, vector).sqrt();
     vector.map(|v| v * if length == 0.0 { 1.0 } else { 1.0 / length })

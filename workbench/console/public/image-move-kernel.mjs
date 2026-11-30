@@ -29,7 +29,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,plan_move_strip,
   brush_tile_origin,plan_brush_tile,compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
   decode_brush_tile_rgba,write_exr_header,write_exr_scanlines,pack_render_png_rows,
-  link_model_vertices,smooth_model_vertices,query_model_marquee,group_viewport_aliases,build_viewport_polygons,
+  link_model_vertices,smooth_model_vertices,query_model_marquee,build_viewport_polygons,
   transform_viewport_vertices}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
   let previousTransfer;
@@ -58,27 +58,14 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     return values;
   }
   function primitiveTopology(geometry,vertices,polygonIds){
-    const count=vertices.length,triangles=polygonIds?.length??0,index=geometry.index;
-    const sourceAt=spriteAt,orderAt=sourceAt+count*4,spansAt=orderAt+count*4;
-    const polygonAt=spansAt+count*8,indexAt=polygonAt+triangles*4,arenaAt=indexAt+(index&&polygonIds?triangles*3*4:0);
-    const recordsAt=arenaAt+(polygonIds?(4+28*triangles)*4:0);
-    const bytes=scratch(recordsAt+Math.max(count,triangles*3)*12);
+    const topology={vertices};
+    if(!polygonIds)return topology;
+    const count=vertices.length,triangles=polygonIds.length,index=geometry.index;
+    const sourceAt=spriteAt,polygonAt=sourceAt+count*4,indexAt=polygonAt+triangles*4;
+    const arenaAt=indexAt+(index?triangles*3*4:0),recordsAt=arenaAt+(4+28*triangles)*4;
+    const bytes=scratch(recordsAt+triangles*3*12);
     const words=new Uint32Array(bytes.buffer);
     new Int32Array(bytes.buffer,sourceAt,count).set(vertices);
-    group_viewport_aliases(sourceAt,count,orderAt,spansAt,recordsAt);
-    const spans=words.slice(spansAt/4,spansAt/4+count*2);
-    const order=words.slice(orderAt/4,orderAt/4+count);
-    let aliases;
-    const topology={vertices,get aliases(){
-      if(aliases)return aliases;
-      aliases=new Map();
-      for(let i=0;i<count;i++){
-        const start=spans[i*2],length=spans[i*2+1];
-        if(length)aliases.set(vertices[i],length===1?[order[start]]:Array.from(order.subarray(start,start+length)));
-      }
-      return aliases;
-    }};
-    if(!polygonIds)return topology;
     new Int32Array(bytes.buffer,polygonAt,triangles).set(polygonIds);
     if(index)words.set(index.array,indexAt/4);
     if(!build_viewport_polygons(sourceAt,count,polygonAt,triangles,indexAt,Boolean(index),arenaAt,recordsAt))

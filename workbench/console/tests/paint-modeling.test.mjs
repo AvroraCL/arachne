@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {Box3,BufferAttribute,BufferGeometry,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Mesh,PerspectiveCamera,Vector3,Quaternion,Euler,Object3D} from 'three';
 import {numericModelDelta,modelOrientation} from '../public/paint-modeling.mjs';
-import {primitiveTopology,mergePrimitiveAliases} from '../public/paint-model-topology.mjs';
+import {primitiveTopology} from '../public/paint-model-topology.mjs';
 import {bindMoveKernel,prepareMoveKernel} from '../public/image-move-kernel.mjs';
-import {extendModelVertexBounds,fitModelBoundsGeometry,queryNearestModelElement,weldModelPositions} from '../public/uv-selection-geometry.mjs';
+import {extendModelVertexBounds,fitModelBoundsGeometry,openModelAliases,projectModelOverlay,queryNearestModelElement,weldModelPositions} from '../public/uv-selection-geometry.mjs';
 import {rebuildModelGeometry,updateModelWorldBounds} from '../public/model-edit-steps.mjs';
 
 test.before(async()=>{
@@ -94,34 +94,43 @@ test('Rust polygon topology keeps first face order and the last local representa
   geometry.setIndex(null);
   const unindexed=primitiveTopology(geometry,{vertices:[-1,1,2,3,3,4],polygons:[4,2]});
   assert.deepEqual([...unindexed.faces.get(2).triangles],[3,4,5]);
-  assert.equal(unindexed.aliases.has(-1),false);
-  assert.deepEqual(topology.aliases.get(10),[0,4]);
   assert.deepEqual([...topology.faces.get(7).edges],[0,1,1,2,2,3,3,4]);
 });
 
-test('native vertex aliases span material primitives but keep distinct coincident vertices',()=>{
-  const meshA=new BufferGeometry(),meshB=new BufferGeometry();
-  const positions=[0,0,0,1,0,0,0,0,0];
-  meshA.setAttribute('position',new Float32BufferAttribute(positions,3));
-  meshB.setAttribute('position',new Float32BufferAttribute(positions,3));
-  const aliases=mergePrimitiveAliases([
-    {mesh:meshA,topology:primitiveTopology(meshA,{vertices:[5,6,9]})},
-    {mesh:meshB,topology:primitiveTopology(meshB,{vertices:[5,7,5]})}
+test('Rust transform targets extend seams and missing local aliases without merging authored IDs',()=>{
+  const aliases=openModelAliases([
+    {mesh:4,count:4,source:[5,6,9,-1],weld:new Uint32Array([0,1,0,0])},
+    {mesh:8,count:3,source:[5,7,5]},
+    {mesh:11,count:3,weld:new Uint32Array([0,1,0])},
   ]);
-  assert.deepEqual(aliases.get(5),[{mesh:meshA,indices:[0]},{mesh:meshB,indices:[0,2]}]);
-  assert.deepEqual(aliases.get(9),[{mesh:meshA,indices:[2]}]);
+  try{
+    assert.deepEqual(aliases.targets([{mesh:8,indices:[2,0]},{mesh:4,indices:[2]}]),
+      [{mesh:4,vertices:[0,2]},{mesh:8,vertices:[0,2]}]);
+    assert.deepEqual(aliases.targets([{mesh:4,indices:[3]}]),[{mesh:4,vertices:[0,2,3]}]);
+    assert.deepEqual(aliases.targets([{mesh:11,indices:[2,1]},{mesh:4,indices:[3,0]}]),
+      [{mesh:11,vertices:[0,2,1]},{mesh:4,vertices:[0,2,3]},{mesh:8,vertices:[0,2]}]);
+  }finally{aliases.dispose();}
 });
 
-test('legacy vertex welds preserve exact coordinates and ascending member order',()=>{
+test('legacy vertex welds preserve exact coordinates and first representatives',()=>{
   const rows=new Float32Array([
     7,0,0,0, 7,1,0,0, 7,-0,0,0, 7,1,0,0, 7,1,0,1e-7, 7,0,0,0,
   ]);
   const position=new InterleavedBufferAttribute(new InterleavedBuffer(rows,4),3,1);
-  const welds=weldModelPositions(position);
-  assert.deepEqual([...welds.representatives],[0,1,0,1,4,0]);
-  assert.deepEqual([...welds.membersAt(2)],[0,2,5]);
-  assert.deepEqual([...welds.membersAt(3)],[1,3]);
-  assert.deepEqual([...welds.membersAt(4)],[4]);
+  assert.deepEqual([...weldModelPositions(position)],[0,1,0,1,4,0]);
+});
+
+test('overlay projection preserves primitive order, duplicates and normalized positions',()=>{
+  const rows=new Int16Array([7,22000,-12000,1000, 7,14000,500,15500, 7,6000,21000,-13000]);
+  const position=new InterleavedBufferAttribute(new InterleavedBuffer(rows,4),3,1,true);
+  const indices=new Uint32Array([2,0,2,1]);
+  const output=new Float32Array(18).fill(-1);
+  const expected=output.slice();
+  const matrix=new Matrix4().makeRotationX(.63).setPosition(.07,-.23,1.6);
+  const point=new Vector3();
+  for(const [i,index] of indices.entries())point.fromBufferAttribute(position,index).applyMatrix4(matrix).toArray(expected,3+i*3);
+  projectModelOverlay(position,indices,matrix,output,3);
+  assert.deepEqual(output,expected);
 });
 
 test('Rust linked selection joins source aliases across primitives and keeps local welds separate',async()=>{

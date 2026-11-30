@@ -1,4 +1,4 @@
-//! Group source polygons, UV seam aliases and their visible boundary edges.
+//! Group source polygons and their visible boundary edges.
 
 use core::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -26,34 +26,6 @@ fn order_by(records: &mut [Record], key: impl Fn(u32) -> [i32; 2]) {
 fn edge_key(source: &[i32], [a, b]: [u32; 2]) -> [i32; 2] {
     let (left, right) = (source[a as usize], source[b as usize]);
     [left.min(right), left.max(right)]
-}
-
-/// Produce one span at the representative of every source alias group.
-///
-/// # Safety
-/// Source IDs, order and records have count elements. Spans has count pairs.
-/// The caller-owned buffers are disjoint.
-#[no_mangle]
-pub unsafe extern "C" fn group_viewport_aliases(
-    source: *const i32, count: usize, order: *mut u32, spans: *mut [u32; 2], records: *mut Record,
-) {
-    let (source, order, spans, records) = unsafe {
-        (from_raw_parts(source, count), from_raw_parts_mut(order, count), from_raw_parts_mut(spans, count),
-         from_raw_parts_mut(records, count))
-    };
-    order_by(records, |row| [source[row as usize], 0]);
-    spans.fill([0, 0]);
-    for (index, record) in order.iter_mut().zip(records.iter()) {
-        *index = record.row;
-    }
-    let mut start = 0;
-    for group in records.chunk_by(|a, b| a.key == b.key) {
-        let first = group[0].row as usize;
-        if source[first] >= 0 {
-            spans[first] = [start as u32, group.len() as u32];
-        }
-        start += group.len();
-    }
 }
 
 fn polygon_vertices(

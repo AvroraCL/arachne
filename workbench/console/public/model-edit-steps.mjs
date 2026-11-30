@@ -1,6 +1,7 @@
 import {Box3,BufferAttribute,Matrix4,Sphere} from 'three';
 import {transformViewportVertices} from './image-move-kernel.mjs';
 import {applyLocalModelFrames,calculateModelGeometry,modelWorldBoundsGeometry,prepareLocalModelFrames} from './uv-selection-geometry.mjs';
+export {captureModelVertexPositions as captureVertexPositions} from './uv-selection-geometry.mjs';
 
 const normalWidths=new Map([
   [Float32Array,0],[Float64Array,64],[Int8Array,-8],[Int16Array,-16],[Int32Array,-32],
@@ -69,17 +70,6 @@ export function writeVertexPositions(attribute, {vertices, positions}) {
     attribute.setXYZ(vertices[i], positions[offset], positions[offset+1], positions[offset+2]);
   }
   attribute.needsUpdate = true;
-}
-
-export function captureVertexPositions(attribute,vertices) {
-  const positions = new Float64Array(vertices.length*3);
-  for (let i = 0; i < vertices.length; i++) {
-    const offset = i * 3, vertex = vertices[i];
-    positions[offset] = attribute.getX(vertex);
-    positions[offset+1] = attribute.getY(vertex);
-    positions[offset+2] = attribute.getZ(vertex);
-  }
-  return positions;
 }
 
 export function transformVertexPositions(attribute,vertices,from,matrix,bounds) {

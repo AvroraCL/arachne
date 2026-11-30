@@ -23,23 +23,12 @@ export function primitiveTopology(geometry,data){
   return buildPrimitiveTopology(geometry,data.vertices,polygonIds)??null;
 }
 
-export function mergePrimitiveAliases(primitives){
-  const aliases=new Map();
-  for(const {mesh,topology} of primitives){
-    for(const [id,indices] of topology.aliases){
-      if(!aliases.has(id))aliases.set(id,[]);
-      aliases.get(id).push({mesh,indices});
-    }
-  }
-  return aliases;
-}
-
 export function linkedVertexGroups(meshes,topologyOf,weldOf){
   const parts=meshes.map(mesh=>{
     const {geometry}=mesh;
     const source=topologyOf(mesh)?.vertices;
     return {source,count:geometry.attributes.position.count,indices:geometry.index?.array,
-      welds:!source||source.some(id=>!(id>=0))?weldOf(mesh).representatives:null};
+      welds:!source||source.some(id=>!(id>=0))?weldOf(mesh):null};
   });
   const labels=linkModelVertices(parts);
   if(!labels)return null;

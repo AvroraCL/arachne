@@ -5,12 +5,12 @@ export {modelOrientation,numericModelDelta} from './paint-model-transform.mjs';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {axisColors} from './viewport-colors.mjs';
 import {createObjectOrigins,objectOriginCenter} from './viewport-origins.mjs';
-import {loadModelTopology,primitiveTopology,mergePrimitiveAliases,linkedVertexGroups} from './paint-model-topology.mjs';
+import {loadModelTopology,primitiveTopology,linkedVertexGroups} from './paint-model-topology.mjs';
 import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-kernel.mjs';
 import {applyModelFrameMatrices,captureModelFrames,captureVertexPositions,rebuildModelGeometry,transformVertexPositions,updateModelWorldBounds,writeVertexPositions} from './model-edit-steps.mjs';
 import {smoothSelectedVertices} from './mesh-smoothing.mjs';
 import {visitTriangles} from './paint-model-marquee.mjs';
-import {extendModelVertexBounds,queryNearestModelElement,recoverModelStepsGeometry,weldModelPositions} from './uv-selection-geometry.mjs';
+import {extendModelVertexBounds,openModelAliases,projectModelOverlay,queryNearestModelElement,recoverModelStepsGeometry,weldModelPositions} from './uv-selection-geometry.mjs';
 
 const elementNames = {vertex:'点',edge:'边',face:'面'};
 const identity = new THREE.Matrix4();
@@ -28,7 +28,7 @@ export function createPaintModeling(report, project = {}) {
   let helper, marker, sceneItems = [];
   let topologyState = 'idle', topologyMeta = null, topologyRequest = null, selectionVersion=0;
   let localObjects = null, localCamera = null;
-  let primitiveCache = new WeakMap(), objectAliases = new WeakMap();
+  let primitiveCache = new WeakMap(), objectAliases = null;
   let linkedSelection=null;
 
   function notify() {
@@ -49,7 +49,10 @@ export function createPaintModeling(report, project = {}) {
   function resetOverlay(node) {
     if (!node) return;
     node.removeFromParent();
-    if (!node.userData.mesh || node.userData.edgeIndices) node.geometry.dispose();
+    const {mesh,indexedWire}=node.userData;
+    // The edited mesh still owns this attribute and its GPU buffer.
+    if(indexedWire)node.geometry.deleteAttribute('position');
+    if (!mesh || indexedWire) node.geometry.dispose();
     node.material.dispose();
   }
 
@@ -77,28 +80,28 @@ export function createPaintModeling(report, project = {}) {
   }
 
   function sourceAliases(owner) {
-    if (objectAliases.has(owner)) return objectAliases.get(owner);
-    const primitives = [];
+    if (objectAliases?.owner===owner) return objectAliases.index;
+    const parts = [];
     owner.traverse(mesh=>{
       if (!mesh.isMesh || ownerOf(mesh)!==owner) return;
-      const topology = meshTopology(mesh);
-      if (topology) primitives.push({mesh,topology});
+      const source = meshTopology(mesh)?.vertices;
+      const weld = !source||source.some(id=>id<0)?welded(mesh):null;
+      parts.push({mesh:mesh.userData.modelingMesh,count:mesh.geometry.attributes.position.count,source,weld});
     });
-    const aliases = mergePrimitiveAliases(primitives);
-    objectAliases.set(owner,aliases);
-    return aliases;
+    const index = openModelAliases(parts);
+    clearAliases();
+    objectAliases={owner,index};
+    return index;
+  }
+
+  function clearAliases() {
+    objectAliases?.index.dispose();
+    objectAliases=null;
   }
 
   function vertexKey(mesh,index) {
     const id = meshTopology(mesh)?.vertices[index];
-    return id>=0 ? 'o'+ownerOf(mesh).id+':'+id : 'm'+mesh.id+':'+welded(mesh).representatives[index];
-  }
-
-  function aliasesForVertex(mesh,index) {
-    const id = meshTopology(mesh)?.vertices[index];
-    const native = id>=0 && sourceAliases(ownerOf(mesh)).get(id);
-    if (native) return native;
-    return [{mesh,indices:welded(mesh).membersAt(index)}];
+    return id>=0 ? 'o'+ownerOf(mesh).id+':'+id : 'm'+mesh.id+':'+welded(mesh)[index];
   }
 
   async function prepareTopology(projectId) {
@@ -111,6 +114,7 @@ export function createPaintModeling(report, project = {}) {
       const [result] = await Promise.all([loadModelTopology(projectId,request.signal),prepareMoveKernel()]);
       if (request.signal.aborted) return;
       if (!moveKernelReady()) throw Error('无法加载原拓扑计算');
+      clearAliases();
       topologyMeta = result.primitives;
       linkedSelection=null;
       topologyState = result.matchedPrimitives===result.expectedPrimitives?'ready':'partial';
@@ -131,15 +135,17 @@ export function createPaintModeling(report, project = {}) {
     resetOverlay(marker);
     marker = null;
     if (!object || mode === 'object' || !selected.size) return;
-    const positions = [];
+    const runs = [];
+    let count = 0;
     for (const {mesh,indices} of selected.values()) {
-      for (const i of indices) {
-        point.fromBufferAttribute(mesh.geometry.attributes.position,i).applyMatrix4(mesh.matrixWorld);
-        positions.push(...point.toArray());
-      }
+      let run = runs.at(-1);
+      if(run?.mesh!==mesh)runs.push(run={mesh,groups:[],count:0});
+      run.groups.push(indices);
+      run.count+=indices.length;
+      count+=indices.length;
     }
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+    geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(count*3),3).setUsage(THREE.DynamicDrawUsage));
     const orange = 0xffa34f;
     if (element === 'vertex') {
       marker = new THREE.Points(geometry,new THREE.PointsMaterial({color:orange,size:7,sizeAttenuation:false,depthTest:false}));
@@ -151,26 +157,36 @@ export function createPaintModeling(report, project = {}) {
         polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2
       }));
     }
+    marker.userData.runs=runs.map(({mesh,groups,count})=>{
+      const indices=new Uint32Array(count);
+      let start=0;
+      for(const group of groups){indices.set(group,start);start+=group.length;}
+      return {mesh,indices};
+    });
+    marker.frustumCulled=false;
     marker.renderOrder = 5;
     overlaysGroup.add(marker);
+    updateSelectionOverlay();
+  }
+
+  function updateSelectionOverlay() {
+    if(!marker)return;
+    const position=marker.geometry.attributes.position;
+    let offset=0;
+    for(const {mesh,indices} of marker.userData.runs){
+      projectModelOverlay(mesh.geometry.attributes.position,indices,mesh.matrixWorld,position.array,offset);
+      offset+=indices.length*3;
+    }
+    position.needsUpdate=true;
   }
 
   function updateHelpers() {
     origins?.update();
     if (!helper) return;
     for (const overlay of helper.children) {
-      const {mesh,edgeIndices} = overlay.userData;
+      const {mesh} = overlay.userData;
       overlay.matrix.copy(mesh.matrixWorld);
       overlay.matrixWorldNeedsUpdate = true;
-      if (edgeIndices) {
-        const positions = overlay.geometry.attributes.position;
-        const source = mesh.geometry.attributes.position;
-        for (let i=0;i<edgeIndices.length;i++) {
-          point.fromBufferAttribute(source,edgeIndices[i]);
-          positions.setXYZ(i,point.x,point.y,point.z);
-        }
-        positions.needsUpdate = true;
-      }
     }
   }
 
@@ -195,12 +211,13 @@ export function createPaintModeling(report, project = {}) {
       let overlay;
       if (edgeIndices?.length) {
         const shape = new THREE.BufferGeometry();
-        shape.setAttribute('position',new THREE.Float32BufferAttribute(edgeIndices.length*3,3));
+        shape.setAttribute('position',mesh.geometry.attributes.position);
+        shape.setIndex(new THREE.BufferAttribute(edgeIndices,1));
         overlay = new THREE.LineSegments(shape,new THREE.LineBasicMaterial({
           color:0x252525,transparent:true,opacity:.5,depthWrite:false
         }));
         overlay.frustumCulled = false;
-        overlay.userData.edgeIndices = edgeIndices;
+        overlay.userData.indexedWire = true;
       } else {
         overlay = new THREE.Mesh(mesh.geometry,new THREE.MeshBasicMaterial({
           color:0x252525,wireframe:true,transparent:true,opacity:.5,depthWrite:false,
@@ -234,17 +251,9 @@ export function createPaintModeling(report, project = {}) {
       });
       return roots.map(node=>({id:node.userData.modelingId}));
     }
-    const byMesh = new Map();
-    for (const {mesh,indices} of selected.values()) {
-      for (const i of indices) {
-        for (const alias of aliasesForVertex(mesh,i)) {
-          if (!byMesh.has(alias.mesh)) byMesh.set(alias.mesh,new Set());
-          const target = byMesh.get(alias.mesh);
-          for (const vertex of alias.indices) target.add(vertex);
-        }
-      }
-    }
-    return [...byMesh].map(([mesh,indices])=>({mesh:mesh.userData.modelingMesh,vertices:[...indices]}));
+    if(!selected.size)return [];
+    const selection=Array.from(selected.values(),({mesh,indices})=>({mesh:mesh.userData.modelingMesh,indices}));
+    return sourceAliases(object).targets(selection);
   }
 
   function selectionCenter(kind=pivotMode) {
@@ -833,7 +842,7 @@ export function createPaintModeling(report, project = {}) {
     apply(gesture.captured,delta);
     context.updateModelBounds();
     updateHelpers();
-    makeSelectionOverlay();
+    updateSelectionOverlay();
     context.request();
   }
 
@@ -863,7 +872,7 @@ export function createPaintModeling(report, project = {}) {
     if(!gesture?.keyboard)return;
     if(gesture.frame!=null){cancelAnimationFrame(gesture.frame);gesture.frame=null;}
     const session=gesture.keyboard,delta=session.result(),state=session.describe();
-    if(delta){gesture.delta=delta;apply(gesture.captured,delta);context.updateModelBounds();updateHelpers();makeSelectionOverlay();}
+    if(delta){gesture.delta=delta;apply(gesture.captured,delta);context.updateModelBounds();updateHelpers();updateSelectionOverlay();}
     const key=[state.orientation,state.axis,state.exclude].join(':');
     if(gesture.guideKey!==key){
       for(const guide of gesture.guides){guide.removeFromParent();guide.geometry.dispose();guide.material.dispose();}
@@ -1066,7 +1075,7 @@ export function createPaintModeling(report, project = {}) {
     topologyMeta = null;
     linkedSelection = null;
     primitiveCache = new WeakMap();
-    objectAliases = new WeakMap();
+    clearAliases();
     clearHelpers();
     context.setObjectOutline?.([]);
     gizmo.dispose();

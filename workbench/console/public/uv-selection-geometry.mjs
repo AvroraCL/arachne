@@ -153,19 +153,76 @@ function writeModelPositions(data,offset,attribute,start=0,end=attribute.count){
   }
 }
 
+export function captureModelVertexPositions(attribute,indices,data=new Float64Array(indices.length*3),offset=0){
+  for(const index of indices){
+    data[offset++]=attribute.getX(index);
+    data[offset++]=attribute.getY(index);
+    data[offset++]=attribute.getZ(index);
+  }
+  return data;
+}
+
+export function projectModelOverlay(attribute,indices,matrix,output,offset=0){
+  const first=16,length=indices.length*3,target=first+length;
+  const data=coordinates(target+Math.ceil(length/2)),pointer=coordinatePointer;
+  data.set(matrix.elements);
+  captureModelVertexPositions(attribute,indices,data,first);
+  const projected=pointer+target*8;
+  kernel.project_model_overlay(pointer+first*8,projected,indices.length,pointer);
+  output.set(new Float32Array(data.buffer,projected,length),offset);
+}
+
 export function weldModelPositions(position){
   const count=position.count,outputAt=count*3;
-  const data=coordinates(outputAt+Math.ceil((count*3+1)/2)),pointer=coordinatePointer;
+  if(!count)return new Uint32Array();
+  const data=coordinates(outputAt+Math.ceil(count/2)),pointer=coordinatePointer;
   writeModelPositions(data,0,position);
-  const representativeAt=pointer+outputAt*8,memberAt=representativeAt+count*4,offsetAt=memberAt+count*4;
-  kernel.weld_model_positions(pointer,count,representativeAt,memberAt,offsetAt);
-  const packed=new Uint32Array(kernel.memory.buffer,representativeAt,count*3+1).slice();
-  const representatives=packed.subarray(0,count),members=packed.subarray(count,count*2);
-  const offsets=packed.subarray(count*2);
-  return {representatives,membersAt(index){
-    const representative=representatives[index];
-    return members.subarray(offsets[representative],offsets[representative+1]);
-  }};
+  const representativeAt=pointer+outputAt*8;
+  kernel.weld_model_positions(pointer,count,representativeAt);
+  return new Uint32Array(kernel.memory.buffer,representativeAt,count).slice();
+}
+
+export function openModelAliases(parts){
+  const starts=new Uint32Array(parts.length+1),offsets=new Map();
+  for(const [part,entry] of parts.entries()){
+    offsets.set(entry.mesh,starts[part]);
+    starts[part+1]=starts[part]+entry.count;
+  }
+  const count=starts.at(-1),startsSize=starts.length*4;
+  const data=coordinates(Math.ceil((startsSize+count*8)/8)),pointer=coordinatePointer;
+  const sourceAt=pointer+startsSize,weldAt=sourceAt+count*4;
+  new Uint32Array(data.buffer,pointer,starts.length).set(starts);
+  const sources=new Int32Array(data.buffer,sourceAt,count),welds=new Uint32Array(data.buffer,weldAt,count);
+  sources.fill(-1);welds.fill(0xffffffff);
+  for(const [part,{source,weld}] of parts.entries()){
+    const start=starts[part];
+    if(source)sources.set(source,start);
+    if(weld)for(let i=0;i<weld.length;i++)welds[start+i]=start+weld[i];
+  }
+  const index=kernel.open_model_aliases(pointer,parts.length,sourceAt,weldAt,count);
+  return {
+    targets(selection){
+      const size=selection.reduce((sum,{indices})=>sum+indices.length,0);
+      if(!size)return [];
+      const data=coordinates(Math.ceil(size/2)),pointer=coordinatePointer;
+      const seeds=new Uint32Array(data.buffer,pointer,size);
+      let row=0;
+      for(const {mesh,indices} of selection){
+        const offset=offsets.get(mesh);
+        for(const i of indices)seeds[row++]=offset+i;
+      }
+      const packed=kernel.model_alias_targets(index,pointer,size);
+      const words=Number(packed>>32n),outputAt=Number(packed&0xffffffffn);
+      const result=new Uint32Array(kernel.memory.buffer,outputAt,words),targets=[];
+      for(let row=0;row<words;){
+        const mesh=parts[result[row++]].mesh,end=result[row]+row+1;
+        targets.push({mesh,vertices:Array.from(result.subarray(row+1,end))});
+        row=end;
+      }
+      return targets;
+    },
+    dispose(){kernel.close_model_aliases(index);}
+  };
 }
 
 function boundedModelExtents(position,sphere,batch){

@@ -31,6 +31,7 @@ mod live_textures;
 mod live_patch;
 mod live_windows;
 mod material_graph;
+mod model_aliases;
 mod model_binding;
 mod model_bounds;
 mod model_state;
