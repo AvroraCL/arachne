@@ -26,11 +26,11 @@ render_visibility=apply_render_visibility(bpy.context.scene,cfg.get('renderVisib
 if cfg.get('settings'):
  settings=cfg['settings'];scene=bpy.context.scene
  framing=configure_render_camera(scene,settings,cfg.get('renderOptics'))
- apply_render_settings(scene,settings,cfg.get('renderAppearance'))
+ light_paths=apply_render_settings(scene,settings,cfg.get('renderAppearance'))
  region=apply_render_region(scene,cfg.get('renderRegion'))
  passes=configure_render_passes(scene,settings.get('renderPasses'),'//')
  scene.render.filepath='//render.exr' if scene.render.image_settings.file_format=='OPEN_EXR' else '//render.png'
 bpy.ops.file.pack_all();bpy.ops.wm.save_as_mainfile(filepath=str(out/'preview.blend'))
 after=uv_fingerprint(bpy.context.scene);assert before==after and sha256_file(source)==source_sha
-(out/'blend-validation.json').write_text(json.dumps({**({'camera_framing':framing,'render_settings':cfg['settings'],'render_effective':effective_render_settings(scene)} if framing else {}),**({'nodeMaterial':node_material} if node_material else {}),**({'passes':passes} if passes else {}),**({'render_region':region} if region else {}),**({'render_visibility':render_visibility} if render_visibility else {}),**({'lighting':lighting} if lighting else {}),'channels':channel_report,'roundId':cfg['roundId'],'uv_before':before,'uv_after':after,'uv_unchanged':before==after,'source_sha256':source_sha,'source_saved':False}),encoding='utf-8')
+(out/'blend-validation.json').write_text(json.dumps({**({'camera_framing':framing,'render_settings':cfg['settings'],'render_effective':effective_render_settings(scene,light_paths)} if framing else {}),**({'nodeMaterial':node_material} if node_material else {}),**({'passes':passes} if passes else {}),**({'render_region':region} if region else {}),**({'render_visibility':render_visibility} if render_visibility else {}),**({'lighting':lighting} if lighting else {}),'channels':channel_report,'roundId':cfg['roundId'],'uv_before':before,'uv_after':after,'uv_unchanged':before==after,'source_sha256':source_sha,'source_saved':False}),encoding='utf-8')
 print('IMAGE_WORKFLOW_BLEND_COMPLETE',flush=True)

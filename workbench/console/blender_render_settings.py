@@ -1,64 +1,28 @@
-"""Apply the same approved Cycles settings to the Blender copy and render."""
-
-LIGHT_PATHS = {
-    'diffuseBounces': 'diffuse_bounces',
-    'glossyBounces': 'glossy_bounces',
-    'transmissionBounces': 'transmission_bounces',
-    'volumeBounces': 'volume_bounces',
-    'transparentBounces': 'transparent_max_bounces',
-    'directClamp': 'sample_clamp_direct',
-    'indirectClamp': 'sample_clamp_indirect',
-    'glossyFilter': 'blur_glossy',
-    'reflectiveCaustics': 'caustics_reflective',
-    'refractiveCaustics': 'caustics_refractive',
-}
+"""Apply native render policy and report the actual Blender settings."""
+from blender_shader_nodes import read_blender_plan
 
 
-def apply_render_settings(scene, settings, appearance=None):
-    scene.render.engine = 'CYCLES'
-    scene.cycles.samples = settings['samples']
-    scene.cycles.use_denoising = settings.get('denoise', True)
-    for key, prop in (('adaptive', 'use_adaptive_sampling'),
-                      ('noiseThreshold', 'adaptive_threshold'),
-                      ('maxBounces', 'max_bounces')):
-        if key in settings:
-            setattr(scene.cycles, prop, settings[key])
-    if 'lightPaths' in settings:
-        for key, prop in LIGHT_PATHS.items():
-            setattr(scene.cycles, prop, settings['lightPaths'][key])
-    render = scene.render
-    image = render.image_settings
-    image.file_format = settings.get('fileFormat', 'PNG')
-    if 'transparent' in settings:
-        render.film_transparent = settings['transparent']
-    if render.film_transparent:
-        image.color_mode = 'RGBA'
-    elif image.file_format == 'OPEN_EXR':
-        image.color_mode = 'RGB'
-    if 'bitDepth' in settings:
-        image.color_depth = str(settings['bitDepth'])
-    if image.file_format == 'OPEN_EXR':
-        image.exr_codec = 'ZIP'
-        image.color_management = 'FOLLOW_SCENE'
-    # Exported artwork should not carry the author's local file path or computer name.
-    render.use_stamp_filename = False
-    render.use_stamp_hostname = False
-    if settings.get('device') in ('cpu', 'gpu'):
-        scene.cycles.device = settings['device'].upper()
-    if appearance:
-        view = scene.view_settings
-        view.view_transform = appearance['viewTransform']
-        view.look = appearance['look']
-        view.exposure = appearance['exposure']
-        view.gamma = appearance['gamma']
+def apply_render_settings(scene, settings, appearance=None, *, preview=False):
+    plan = read_blender_plan('arachne_cycles_render_policy_v1', {
+        'operation': 'settings',
+        'settings': settings,
+        'appearance': appearance,
+        'source_transparent': scene.render.film_transparent,
+        'preview': preview,
+    })
+    objects = {'render': scene.render, 'image': scene.render.image_settings,
+               'cycles': scene.cycles, 'view': scene.view_settings}
+    for target, attribute, value in plan['assignments']:
+        setattr(objects[target], attribute, value)
+    return plan['light_paths']
 
 
-def effective_render_settings(scene):
+def effective_render_settings(scene, light_paths):
     view = scene.view_settings
     return {'adaptive': scene.cycles.use_adaptive_sampling,
             'noiseThreshold': scene.cycles.adaptive_threshold,
             'maxBounces': scene.cycles.max_bounces,
-            'lightPaths': {key: getattr(scene.cycles, prop) for key, prop in LIGHT_PATHS.items()},
+            'lightPaths': {key: getattr(scene.cycles, prop) for key, prop in light_paths},
             'transparent': scene.render.film_transparent,
             'colorMode': scene.render.image_settings.color_mode,
             'fileFormat': scene.render.image_settings.file_format,

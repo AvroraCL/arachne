@@ -36,7 +36,7 @@ tex=material.node_tree.nodes.new('ShaderNodeTexImage');tex.image=bpy.data.images
 material.node_tree.links.new(tex.outputs['Color'],bsdf.inputs['Base Color'])
 channel_report=apply_channels(material,bsdf,cfg.get('channels'))
 node_material=apply_material_graph(material,cfg.get('nodeMaterial'))
-settings=cfg['settings'];apply_render_settings(scene,settings,cfg.get('renderAppearance'))
+settings=cfg['settings'];light_paths=apply_render_settings(scene,settings,cfg.get('renderAppearance'))
 scene.render.resolution_x=settings['width'];scene.render.resolution_y=settings['height'];scene.render.resolution_percentage=100
 scene.render.pixel_aspect_x=scene.render.pixel_aspect_y=1
 file_format=scene.render.image_settings.file_format
@@ -48,19 +48,19 @@ if scene.camera is None:raise ValueError('No source or requested render camera')
 region=apply_render_region(scene,cfg.get('renderRegion'))
 passes=configure_render_passes(scene,settings.get('renderPasses'),out)
 requested_device=settings.get('device','auto');fallback=None
-device,devices=choose_cycles_device(scene,requested_device)
+device,devices,retry_gpu_failure=choose_cycles_device(scene,requested_device)
 progress.emit('device',device=device)
 print('CYCLES_DEVICE '+device+' '+','.join(devices),flush=True)
 with progress.collect():
     progress.emit('scene')
     try:bpy.ops.render.render(write_still=True)
     except Exception as e:
-        if device=='CPU' or requested_device=='gpu':raise
+        if not retry_gpu_failure:raise
         fallback=str(e);device='CPU';devices=[];scene.cycles.device='CPU'
         progress.emit('fallback',device=device)
         bpy.ops.render.render(write_still=True)
 progress.emit('verify')
-effective=effective_render_settings(scene)
+effective=effective_render_settings(scene,light_paths)
 if file_format=='OPEN_EXR':
     # Save the same render buffer with the scene's display transform for the UI.
     image=scene.render.image_settings

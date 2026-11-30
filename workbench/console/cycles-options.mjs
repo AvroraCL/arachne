@@ -1,17 +1,12 @@
-import {exrSpaces} from './public/render-exr-color.mjs';
-import {cyclesLimits,cyclesFormats,renderPngSpaces} from './public/cycles-limits.mjs';
+import {cyclesLimits,renderOptionsCatalog} from './public/cycles-limits.mjs';
 import {captureDeliverySettings,renderPresetPreferences} from './public/paint-delivery-options.mjs';
-import {cyclesLightPaths} from './public/cycles-light-paths.mjs';
 import {processRenderOptions} from './public/uv-selection-geometry.mjs';
-
-const catalog={limits:cyclesLimits,formats:cyclesFormats,pngSpaces:Object.keys(renderPngSpaces),exrSpaces:Object.keys(exrSpaces),
-  lightPaths:cyclesLightPaths};
 
 export function cyclesOptions(raw={},{minDimension=cyclesLimits.minDimension}={}){
   // JSON turns nonfinite numbers into null, which is valid for these optional fields.
   for(const key of ['textureJobId','camera'])if(typeof raw?.[key]==='number'&&!Number.isFinite(raw[key]))
     raw={...raw,[key]:false};
-  return processRenderOptions({operation:'options',raw,minDimension,catalog});
+  return processRenderOptions({operation:'options',raw,minDimension,catalog:renderOptionsCatalog});
 }
 
 export function resolvePaintRenderSettings(paint,{settings,useProjectCamera,useProjectPreset}){

@@ -1,20 +1,20 @@
 //! Normalize render requests with the same catalog used by the output panels.
 
 use super::vector_geometry::{length, vector};
-use crate::cycles_passes;
+use crate::{cycles_light_paths, cycles_passes};
 use indexmap::IndexMap;
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
-type Object = Map<String, Value>;
 type Result<T> = std::result::Result<T, String>;
 const INVALID: &str = "Cycles 参数无效";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Limits {
-    max_dimension: f64,
-    max_samples: f64,
+pub(super) struct Limits {
+    pub min_dimension: f64,
+    pub max_dimension: f64,
+    pub max_samples: f64,
 }
 
 #[derive(Deserialize)]
@@ -23,24 +23,32 @@ struct Format {
 }
 
 #[derive(Deserialize)]
-struct LightField {
-    label: String,
-    default: Value,
-    min: Option<f64>,
-    max: Option<f64>,
-    step: Option<f64>,
-}
-
-type LightFields = IndexMap<String, LightField>;
-
-#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Catalog {
-    limits: Limits,
+pub(super) struct Catalog {
+    pub limits: Limits,
     formats: IndexMap<String, Format>,
     png_spaces: Vec<String>,
     exr_spaces: Vec<String>,
-    light_paths: LightFields,
+    pub default_exr_space: String,
+}
+
+impl Catalog {
+    pub(super) fn depths(&self, format: &str) -> Option<&[f64]> {
+        self.formats
+            .get(format)
+            .map(|format| format.depths.as_slice())
+    }
+
+    pub(super) fn supports_profile(&self, key: &str, value: &Value) -> bool {
+        let spaces = if key == "pngSpace" {
+            &self.png_spaces
+        } else {
+            &self.exr_spaces
+        };
+        value
+            .as_str()
+            .is_some_and(|space| spaces.iter().any(|name| name == space))
+    }
 }
 
 fn number(value: Option<&Value>, fallback: f64, low: f64, high: f64) -> Result<f64> {
@@ -53,35 +61,7 @@ fn number(value: Option<&Value>, fallback: f64, low: f64, high: f64) -> Result<f
         .ok_or_else(|| "Cycles 数值参数超出范围".into())
 }
 
-fn light_paths(raw: &Value, fields: &LightFields) -> Result<Object> {
-    let input = raw
-        .as_object()
-        .filter(|input| input.len() == fields.len())
-        .ok_or("Cycles 光线路径设置无效")?;
-    fields
-        .iter()
-        .map(|(key, field)| {
-            let value = input.get(key).filter(|value| {
-                if field.default.is_boolean() {
-                    value.is_boolean()
-                } else {
-                    value.as_f64().is_some_and(|number| {
-                        field
-                            .min
-                            .zip(field.max)
-                            .is_some_and(|(min, max)| (min..=max).contains(&number))
-                            && (field.step != Some(1.0) || number.fract() == 0.0)
-                    })
-                }
-            });
-            value
-                .map(|value| (key.clone(), value.clone()))
-                .ok_or_else(|| format!("Cycles 光线路径的{}设置无效", field.label))
-        })
-        .collect()
-}
-
-fn render_passes(raw: &Value, width: f64, height: f64) -> Result<Vec<&'static str>> {
+pub(super) fn render_passes(raw: &Value, width: f64, height: f64) -> Result<Vec<&'static str>> {
     let names: Vec<&str> = Deserialize::deserialize(raw).map_err(|_| cycles_passes::INVALID)?;
     let selected = cycles_passes::select(names)?;
     if !selected.is_empty() {
@@ -132,6 +112,7 @@ fn options(raw: &Value, min_dimension: f64, catalog: &Catalog) -> Result<Value> 
     let Limits {
         max_dimension,
         max_samples,
+        ..
     } = catalog.limits;
     let num = |key, default, low, high| number(raw.get(key), default, low, high);
     let width = num("width", 1200.0, min_dimension, max_dimension)?;
@@ -156,31 +137,15 @@ fn options(raw: &Value, min_dimension: f64, catalog: &Catalog) -> Result<Value> 
         .get("fileFormat")
         .map_or(Some("PNG"), Value::as_str)
         .ok_or("Cycles 输出格式无效")?;
-    let depths = &catalog
-        .formats
-        .get(format)
-        .ok_or("Cycles 输出格式无效")?
-        .depths;
-    for (key, kind, spaces, error) in [
-        (
-            "pngSpace",
-            "PNG",
-            &catalog.png_spaces,
-            "PNG 输出颜色空间无效",
-        ),
-        (
-            "exrSpace",
-            "OPEN_EXR",
-            &catalog.exr_spaces,
-            "EXR 输出颜色空间无效",
-        ),
+    let depths = catalog.depths(format).ok_or("Cycles 输出格式无效")?;
+    for (key, kind, error) in [
+        ("pngSpace", "PNG", "PNG 输出颜色空间无效"),
+        ("exrSpace", "OPEN_EXR", "EXR 输出颜色空间无效"),
     ] {
-        if raw.get(key).is_some_and(|value| {
-            format != kind
-                || !value
-                    .as_str()
-                    .is_some_and(|space| spaces.iter().any(|name| name == space))
-        }) {
+        if raw
+            .get(key)
+            .is_some_and(|value| format != kind || !catalog.supports_profile(key, value))
+        {
             return Err(error.into());
         }
     }
@@ -202,7 +167,7 @@ fn options(raw: &Value, min_dimension: f64, catalog: &Catalog) -> Result<Value> 
     }
     let paths = raw
         .get("lightPaths")
-        .map(|raw| light_paths(raw, &catalog.light_paths))
+        .map(cycles_light_paths::checked)
         .transpose()?;
     let passes = raw
         .get("renderPasses")
@@ -268,7 +233,11 @@ enum Request {
     },
     LightPaths {
         raw: Value,
-        fields: LightFields,
+    },
+    LightPathCatalog,
+    Delivery {
+        request: super::render_preferences::Request,
+        catalog: Catalog,
     },
     Passes {
         raw: Value,
@@ -285,7 +254,9 @@ pub(super) fn process(payload: &[u8]) -> Result<Value> {
             min_dimension,
             catalog,
         } => options(&raw, min_dimension, &catalog),
-        Request::LightPaths { raw, fields } => Ok(Value::Object(light_paths(&raw, &fields)?)),
+        Request::LightPaths { raw } => Ok(Value::Object(cycles_light_paths::checked(&raw)?)),
+        Request::LightPathCatalog => Ok(cycles_light_paths::schema()),
+        Request::Delivery { request, catalog } => request.apply(&catalog),
         Request::Passes { raw, width, height } => Ok(json!(render_passes(&raw, width, height)?)),
         Request::PassCatalog => {
             let passes: IndexMap<_, _> = cycles_passes::AVAILABLE

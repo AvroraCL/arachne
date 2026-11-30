@@ -4,11 +4,17 @@ import sys
 
 import bpy
 
+if __name__ == '__main__':
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-def backends():
-    if sys.platform == 'darwin':
-        return ('METAL',)
-    return ('OPTIX', 'CUDA', 'HIP', 'ONEAPI')
+from blender_shader_nodes import read_blender_plan
+
+
+def device_policy(requested):
+    return read_blender_plan('arachne_cycles_render_policy_v1', {
+        'operation': 'device', 'platform': sys.platform, 'requested': requested,
+    })
 
 
 def cycles_preferences():
@@ -28,31 +34,29 @@ def devices_for_backend(preferences, backend):
 
 
 def choose_cycles_device(scene, requested):
-    if requested != 'cpu':
-        preferences = cycles_preferences()
-        if preferences is not None:
-            for backend in backends():
-                devices = devices_for_backend(preferences, backend)
-                if not devices:
-                    continue
-                for device in preferences.devices:
-                    device.use = device.type == backend
-                scene.cycles.device = 'GPU'
-                return backend, [device.name for device in devices]
-        if requested == 'gpu':
-            raise RuntimeError('没有可用的 Cycles GPU 设备，请在渲染属性中选择自动或 CPU')
+    policy = device_policy(requested)
+    preferences = cycles_preferences() if policy['backends'] else None
+    if preferences is not None:
+        for backend in policy['backends']:
+            devices = devices_for_backend(preferences, backend)
+            if not devices:
+                continue
+            for device in preferences.devices:
+                device.use = device.type == backend
+            scene.cycles.device = 'GPU'
+            return backend, [device.name for device in devices], policy['retry_gpu_failure']
+    if policy['missing_device'] is not None:
+        raise RuntimeError(policy['missing_device'])
     scene.cycles.device = 'CPU'
-    return 'CPU', []
+    return 'CPU', [], False
 
 
 if __name__ == '__main__':
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
     from blender_render_passes import supports_render_passes
     preferences = cycles_preferences()
     gpus = [] if preferences is None else [
         {'backend': backend, 'name': device.name}
-        for backend in backends()
+        for backend in device_policy('auto')['backends']
         for device in devices_for_backend(preferences, backend)
     ]
     print('ARACHNE_CYCLES_DEVICES ' + json.dumps({

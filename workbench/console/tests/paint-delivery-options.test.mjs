@@ -180,6 +180,25 @@ test('render passes remain independent of image format and bound full-resolution
     assert.throws(()=>cyclesOptions(patch));
   }
 });
+test('version-one presets retain active color metadata and explicit settings clears',()=>{
+  const local=updateDeliveryOptions({},{
+    fileFormat:'OPEN_EXR',bitDepth:32,exrSpace:'lin_ap1_scene',pngSpace:'display-p3',
+    lightPaths:cyclesLightPathDefaults,renderPasses:['normal','depth'],device:'gpu'
+  });
+  const preset=JSON.parse(JSON.stringify(captureRenderPreset(local)));
+  assert.deepEqual(checkRenderPreset(preset),preset);
+  assert.equal(preset.pngSpace,undefined);
+  const restored=renderPresetPreferences(preset,'cpu');
+  assert.equal(captureDeliverySettings(restored).device,'cpu');
+  assert.deepEqual(captureDeliverySettings(restored).renderPasses,['depth','normal']);
+  const png=updateDeliveryOptions(local,{fileFormat:'PNG',lightPaths:undefined,renderPasses:undefined});
+  assert.equal(captureDeliverySettings(png).pngSpace,'display-p3');
+  assert.equal(captureDeliverySettings(png).bitDepth,undefined);
+  assert.equal(png.lightPaths,undefined);
+  assert.equal(png.renderPasses,undefined);
+  assert.throws(()=>updateDeliveryOptions(png,{bitDepth:NaN}),/有效的渲染设置/);
+  assert.throws(()=>checkRenderPreset({...preset,unknown:undefined}),/预设无效/);
+});
 test('camera changes invalidate a reviewed view while numerical jitter does not',()=>{
   const same=structuredClone(camera);same.eye[0]+=1e-8;
   assert.equal(sameDeliveryCamera(camera,same),true);

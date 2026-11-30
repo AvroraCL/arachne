@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 
 #[path = "../../cycles_passes.rs"]
 mod cycles_passes;
+#[path = "../../cycles_light_paths.rs"]
+mod cycles_light_paths;
 mod document;
 #[path = "../../document_dimensions.rs"]
 mod document_dimensions;
@@ -40,6 +42,7 @@ mod render_lighting;
 #[path = "../../render_region.rs"]
 mod render_region;
 mod render_options;
+mod render_preferences;
 mod render_scene;
 mod render_texture_atlas;
 mod render_visibility;

@@ -166,6 +166,8 @@ mod render_exr;
 pub use render_exr::check_render_exr;
 mod cycles_outputs;
 mod cycles_passes;
+mod cycles_policy;
+mod cycles_light_paths;
 mod cycles_render_report;
 mod render_appearance_report;
 pub use cycles_outputs::verify_cycles_outputs;

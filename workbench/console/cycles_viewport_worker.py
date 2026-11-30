@@ -193,22 +193,9 @@ class Viewport:
         fixed = {key: value for key, value in settings.items() if key not in ('camera', 'width', 'height')}
         prior = {key: value for key, value in previous.items() if key not in ('camera', 'width', 'height')}
         if fixed != prior:
-            apply_render_settings(scene, settings, cfg.get('renderAppearance'))
-            scene.cycles.preview_samples = settings['samples']
-            scene.cycles.use_preview_denoising = settings.get('denoise', True)
-            if scene.cycles.use_preview_denoising:
-                # Let Cycles display early samples before running viewport denoising.
-                scene.cycles.preview_denoising_start_sample = min(4, settings['samples'])
-            if 'adaptive' in settings:
-                scene.cycles.use_preview_adaptive_sampling = settings['adaptive']
-            if 'noiseThreshold' in settings:
-                scene.cycles.preview_adaptive_threshold = settings['noiseThreshold']
+            apply_render_settings(scene, settings, cfg.get('renderAppearance'), preview=True)
             if not self.device or settings.get('device') != previous.get('device'):
-                self.device, _ = choose_cycles_device(scene, settings.get('device', 'auto'))
-            # This image receives the same display transform Blender applies to the viewport.
-            scene.render.image_settings.color_mode = 'RGBA'
-            # Frame PNGs travel over loopback; favor encoding speed over file size.
-            scene.render.image_settings.compression = 5
+                self.device, _, _ = choose_cycles_device(scene, settings.get('device', 'auto'))
         if reconfigure_camera:
             configure_render_camera(scene, settings, cfg.get('renderOptics'), camera=self.camera)
             self.camera = scene.camera
