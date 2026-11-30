@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import {spawn,spawnSync} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {existsSync} from 'node:fs';
 import fs from 'node:fs/promises';
+import {createConnection} from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -11,19 +12,11 @@ import {spawnOwnedWorker,stopOwnedWorker} from '../owned-worker.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
 
 const enabled={timeout:20000,skip:!existsSync(paintToolsPath())&&'Build the Rust workbench tools first'};
-const hold="console.log('worker',process.pid);setInterval(()=>{},1000);";
-
-function assertWorkerExited(pid){
-  if(process.platform!=='win32'){
-    assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
-    return;
-  }
-  // A PID can still be queryable while Windows retains a process handle.
-  const checked=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',
-    `$worker=Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($worker -and -not $worker.HasExited) { exit 1 }; exit 0`],
-    {windowsHide:true,timeout:5000,encoding:'utf8'});
-  assert.equal(checked.status,0,checked.error?.message||checked.stderr||'The old worker is still running');
-}
+// The Windows check observes a connection owned by the worker itself, since a
+// PID can remain queryable after the process exits.
+const hold=process.platform==='win32'
+  ? "import('node:net').then(({createServer})=>createServer().listen(0,'127.0.0.1',function(){console.log('worker',process.pid,this.address().port);}));"
+  : "console.log('worker',process.pid);setInterval(()=>{},1000);";
 
 function observe(child){
   let output='',error='';
@@ -64,13 +57,20 @@ test('closing the service ends its worker before the model cache can be reused',
     windowsHide:true,stdio:['ignore','pipe','pipe']
   }));
   const contenders=[];
+  let socket,disconnected;
   const start=()=>{
     const watcher=observe(spawnOwnedWorker(process.execPath,['--eval',hold],{cacheLock:lock}));
     contenders.push(watcher);
     return watcher;
   };
   try{
-    const [,pid]=await owner.match(/worker (\d+)/);
+    const [,pid,port]=await owner.match(/worker (\d+)(?: (\d+))?\r?\n/);
+    if(port){
+      socket=createConnection({host:'127.0.0.1',port:Number(port)});
+      socket.on('error',()=>{}); // A killed worker can reset the connection on exit.
+      disconnected=new Promise(resolve=>socket.once('close',()=>resolve(true)));
+      await once(socket,'connect',{signal:AbortSignal.timeout(5000)});
+    }
     const abandoned=start();
     await abandoned.match(/等待上次模型任务释放表面/);
     stopOwnedWorker(abandoned.child);
@@ -79,15 +79,20 @@ test('closing the service ends its worker before the model cache can be reused',
 
     const next=start();
     await next.match(/等待上次模型任务释放表面/);
+    if(socket)assert.equal(socket.destroyed,false);
     owner.child.kill('SIGKILL');
     await owner.done;
     const [,nextPid]=await next.match(/worker (\d+)/);
     assert.notEqual(Number(nextPid),Number(pid));
-    assertWorkerExited(Number(pid));
+    if(socket){
+      assert.equal(await Promise.race([disconnected,delay(5000,false,{ref:false})]),true,
+        'the old worker still has an open connection');
+    }else assert.throws(()=>process.kill(Number(pid),0),{code:'ESRCH'});
     stopOwnedWorker(next.child);
     assert.equal((await next.done)[0],3);
     assert.ok(existsSync(lock));
   }finally{
+    socket?.destroy();
     if(owner.child.exitCode===null&&owner.child.signalCode===null)owner.child.kill();
     for(const worker of contenders)stopOwnedWorker(worker.child);
     await Promise.allSettled([owner.done,...contenders.map(worker=>worker.done)]);
