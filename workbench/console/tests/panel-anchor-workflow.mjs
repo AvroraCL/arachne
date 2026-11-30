@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {usesNativeFillBake} from '../paint.mjs';
 
-export async function verifyPanelAnchors({page,api,url,paint,origin}){
+export async function verifyPanelAnchors({page,api,url,paint,origin,folder:dataFolder,python}){
   const current=await api(url);
   const ready=await api(paint+'/commands',{revision:current.revision,operations:[
     {op:'add',kind:'paint',patch:{name:'下层划痕'}},
@@ -69,13 +73,26 @@ export async function verifyPanelAnchors({page,api,url,paint,origin}){
   await assert.rejects(api(paint+'/commands',{revision:restored.revision,operations:[
     {op:'arrange',ids:[source.id],parentId:null,anchorId:target.id,placement:'above'}
   ]}),/下层锚点/);
-  const job=await api(paint+'/preview',{revision:restored.revision,requestId:'anchor-bake'});
-  let result;
-  for(let n=0;n<900;n++){
-    result=await api(url+'/jobs/'+job.id);if(result.status==='failed')throw Error(result.error);
-    if(result.status==='completed')break;await delay(200);
+  async function bake(current,requestId){
+    const job=await api(paint+'/preview',{revision:current.revision,requestId});
+    let result;
+    for(let n=0;n<900;n++){
+      result=await api(url+'/jobs/'+job.id);if(result.status==='failed')throw Error(result.error);
+      if(result.status==='completed')break;await delay(200);
+    }
+    assert.equal(result.status,'completed');assert.equal(result.paintReport.uv_unchanged,true);
+    const work=path.join(dataFolder,'store','projects',current.id,'jobs',result.id);
+    const input=JSON.parse(await fs.readFile(path.join(work,'paint-input.json'),'utf8'));
+    assert.equal(usesNativeFillBake(input),true);
+    const out=path.join(work,'python-reference'), config=path.join(work,'python-reference.json');
+    await fs.writeFile(config,JSON.stringify({...input,out}));
+    execFileSync(python,[path.join(import.meta.dirname,'../paint_worker.py'),config],{windowsHide:true,timeout:90000});
+    assert.deepEqual(result.paintReport,JSON.parse(await fs.readFile(path.join(out,'report.json'),'utf8')));
+    assert.deepEqual(await fs.readFile(path.join(out,'coverage.png')),
+      await fs.readFile(path.join(work,'paint','coverage.png')));
+    return result;
   }
-  assert.equal(result.status,'completed');assert.equal(result.paintReport.uv_unchanged,true);
+  const result=await bake(restored,'anchor-bake');
   const folder=await api(paint+'/commands',{revision:restored.revision,operations:[
     {op:'add',kind:'group',patch:{name:'引用笔迹的文件夹',maskEffects:[savedEffect]}}
   ]});
@@ -101,6 +118,23 @@ export async function verifyPanelAnchors({page,api,url,paint,origin}){
   assert.deepEqual(undoCopy.paint.layers,grouped.paint.layers);
   const undoGroup=await api(paint+'/undo',{revision:undoCopy.revision});
   assert.deepEqual(undoGroup.paint.layers,hidden.paint.layers);
+  const channels={color:true,metallic:true,roughness:true,normal:true,height:true,emission:true,alpha:true,ao:true};
+  const values={color:'#589ce3',metallic:.731,roughness:.244,normal:'#aea3f4',height:.67,emission:'#743c27',alpha:.63,ao:.35};
+  const edited=await api(paint+'/commands',{revision:undoGroup.revision,operations:[
+    {op:'update',id:source.id,patch:{visible:true,channels,opacity:.77,
+      channelOpacity:{color:.87,roughness:.61},channelBlend:{normal:'normalCombine',roughness:'overlay'}}},
+    {op:'stroke',id:source.id,target:'material',stroke:{uv:true,rect:[.29,.19,.64,.75],opacity:.65,
+      feather:11,channels,values,erase:false}},
+    {op:'stroke',id:source.id,target:'material',stroke:{uv:true,radius:.029,hardness:.48,opacity:.84,
+      stamps:[[.37,.32,.4],[.52,.48,1],[.57,.41,.67]],channels,values,erase:true}},
+    {op:'clearUV',id:source.id,rect:[.31,.24,.49,.47],
+      polygon:[[.31,.24],[.49,.26],[.46,.47]],feather:8},
+    {op:'update',id:target.id,patch:{maskEffects:[{...savedEffect,channel:'luminance'}]}},
+    {op:'add',kind:'fill',parentId:folder.paint.layers.at(-1).id,patch:{name:'文件夹锚点接收层',values}}
+  ]});
+  const editedBake=await bake(edited,'painted-luminance-and-folder-coverage');
+  assert.notDeepEqual(editedBake.paintReport.files,result.paintReport.files);
+  console.log('Paint, erasure, feathered clear, eight channels, luminance and folder coverage match the 4K reference.');
   console.log('Panel anchor verified: covered texels after 3 pointer strokes at 256 px:',totals.join(', '),'red luminance: 54');
   return {colorUrl:result.colorUrl,mask:frames[2],material};
 }

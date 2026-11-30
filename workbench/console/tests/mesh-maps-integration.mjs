@@ -142,7 +142,7 @@ try{
       'assert a[3]==b[3]==255 and (a==b)==(sys.argv[3]=="material")'
     ].join('\n'),file,String(resolution),idSource]);
   }
-  const anchored=await verifyPanelAnchors({page,api,url,paint,origin});
+  const anchored=await verifyPanelAnchors({page,api,url,paint,origin,folder,python});
   const anchoredPNG=await fetch(origin+anchored.colorUrl);
   assert.ok(anchoredPNG.ok);
   await fs.writeFile(path.join(folder,'anchor.png'),Buffer.from(await anchoredPNG.arrayBuffer()));

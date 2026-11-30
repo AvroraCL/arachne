@@ -3,10 +3,12 @@ mod decal;
 mod mask_brush;
 mod mask_strokes;
 mod mask_surface;
+mod paint_layers;
 
 use self::decal::Decal;
 use self::mask_strokes::MaskStroke;
 use self::mask_surface::MaskSurfaces;
+use self::paint_layers::PaintLayer;
 use crate::fill_frames::{RegisteredFillFrames, Request as FillFramesRequest};
 use crate::fill_projection::{finish_normals, Samples};
 use crate::fill_tile::{ProjectedTile, ProjectionSettings};
@@ -17,7 +19,7 @@ use crate::material_cache::{MaterialImage, MaterialImageCache};
 use crate::material_eval::BakeGraph;
 use crate::material_mask_stack::{bake_creases, MaskPlan, PreviewMasks};
 use crate::material_mesh::MaterialMesh;
-use crate::material_mix::{pack_bake_pixels, FillBlend, FillSamples, WorkingPixel};
+use crate::material_mix::{pack_bake_pixels, FillBlend, FillSamples, PaintAnchors, WorkingPixel};
 use crate::material_stack::{plan_bake, DRAW, GROUP, SKIP};
 use crate::sampling::{sample_material_decal, sample_material_fill, MaterialUv};
 use crate::transfer::decode_srgb64;
@@ -159,11 +161,14 @@ impl Tiling {
 }
 
 struct Layer {
+    id: String,
+    anchor_channels: u8,
     groups: Vec<usize>,
     opacity: f64,
     mask: Option<Arc<MaterialImage>>,
     mask_plan: MaskPlan,
     mask_strokes: Option<MaskStrokes>,
+    paint: Option<PaintLayer>,
     tiling: Option<Tiling>,
     graph: Option<Arc<BakeGraph>>,
     projection: Option<ProjectionSettings>,
@@ -177,6 +182,7 @@ enum MaskStrokes {
 }
 
 struct Fill {
+    index: usize,
     constant: ValueInput,
     texture: Option<Arc<MaterialImage>>,
     blend: FillBlend,
@@ -199,6 +205,7 @@ struct TileCoordinates<'a> {
     texels: &'a [i64],
     surface: Option<&'a ProjectionScene>,
     start: usize,
+    anchors: RefCell<HashMap<String, PaintAnchors>>,
 }
 
 struct ProjectionScene {
@@ -358,6 +365,7 @@ impl Layer {
             let atlas = &scene.atlas;
             let mesh = scene.mesh.as_ref();
             let angles = &scene.mask_angles;
+            let anchors = tile.anchors.borrow();
             let evaluated = match &mut coverage {
                 MaskCoverage::Constant(_) => unreachable!("effect stacks have tile coverage"),
                 MaskCoverage::Narrow(values) => self.mask_plan.apply_bake(
@@ -367,6 +375,8 @@ impl Layer {
                     &mut cache,
                     &absolute_ids,
                     strokes.as_ref(),
+                    &anchors,
+                    tile.start,
                     values,
                 ),
                 MaskCoverage::Wide(values) => self.mask_plan.apply_bake(
@@ -376,6 +386,8 @@ impl Layer {
                     &mut cache,
                     &absolute_ids,
                     strokes.as_ref(),
+                    &anchors,
+                    tile.start,
                     values.as_flattened_mut(),
                 ),
             };
@@ -487,6 +499,9 @@ impl Layer {
         graph_work: &mut [WorkingPixel],
         written: &mut [u8],
     ) -> Result<()> {
+        if let Some(paint) = &self.paint {
+            return paint.apply(self, result, tile, written);
+        }
         if let Some(decal) = &self.decal {
             return decal.apply(
                 self,
@@ -695,9 +710,13 @@ impl Stack {
             .iter()
             .flatten()
             .any(|layer| layer.mask_plan.needs_creases());
-        let current_spatial_masks = self.layers.iter().flatten().any(|layer| {
+        let current_spatial = self.layers.iter().flatten().any(|layer| {
             matches!(&layer.mask_strokes, Some(MaskStrokes::Authored(strokes))
                 if strokes.iter().any(|stroke| stroke.needs_mesh(current_binding)))
+                || layer
+                    .paint
+                    .as_ref()
+                    .is_some_and(|paint| paint.needs_mesh(current_binding))
         });
         let mut by_binding: HashMap<Option<String>, Vec<&mut Decal>> = HashMap::new();
         for decal in self
@@ -713,7 +732,7 @@ impl Stack {
         }
         let current = by_binding.remove(&None).unwrap_or_default();
         let needs_mesh = generated
-            || current_spatial_masks
+            || current_spatial
             || triplanar_normals.is_some()
             || current.iter().any(|decal| decal.requires_mesh());
         let needs_top = !scope || current.iter().any(|decal| decal.requires_top());
@@ -773,6 +792,7 @@ impl Stack {
                 references.insert(key, view);
             }
         }
+        let catalog = material_catalog()?;
         for layer in self.layers.iter_mut().flatten() {
             if let Some(MaskStrokes::Authored(strokes)) = layer.mask_strokes.take() {
                 layer.mask_strokes = Some(MaskStrokes::Sampled(mask_strokes::replay(
@@ -780,6 +800,14 @@ impl Stack {
                     &atlas,
                     &mut surfaces,
                 )?));
+            }
+            if let Some(paint) = layer.paint.take() {
+                let mut channels = [0.0; 8];
+                for fill in &layer.channels {
+                    channels[fill.index] = fill.blend.opacity;
+                }
+                layer.paint =
+                    Some(paint.prepare(&atlas, &mut surfaces, &channels, &catalog["channels"])?);
             }
         }
         drop(surfaces);
@@ -833,9 +861,7 @@ impl Stack {
         side: usize,
         current: &str,
     ) -> Result<Self> {
-        let defaults: Value = serde_json::from_str(include_str!(
-            "uv-selection-wasm/src/material_graph/catalog.json"
-        ))?;
+        let defaults = material_catalog()?;
         let defaults = &defaults["channels"];
         let mut linear_base = [0.0; 14];
         let mut encoded_base = [0; 14];
@@ -881,10 +907,23 @@ impl Stack {
                 scopes.push(Vec::new());
                 continue;
             }
-            if !matches!(entry["kind"].as_str(), Some("fill" | "group" | "decal")) {
+            if !matches!(
+                entry["kind"].as_str(),
+                Some("fill" | "group" | "decal" | "paint")
+            ) {
                 return Err("原生填充烘焙不支持此图层".into());
             }
             let group = plan.action == GROUP;
+            let paint = if entry["kind"] == "paint" {
+                let strokes = entry
+                    .get_mut("strokes")
+                    .and_then(Value::as_array_mut)
+                    .map(std::mem::take)
+                    .unwrap_or_default();
+                Some(PaintLayer::authored(strokes)?)
+            } else {
+                None
+            };
             let mut groups = scopes
                 .get(plan.scope_from as usize)
                 .cloned()
@@ -913,7 +952,7 @@ impl Stack {
                 entry["maskStrokeOrder"] == "after",
             )?;
             let has_mask_operations = mask_plan.active() || mask_strokes.is_some();
-            spatial |= has_mask_operations;
+            spatial |= has_mask_operations || paint.is_some();
             if group {
                 if opacity != 1.0 || mask_base != 1.0 || mask.is_some() || has_mask_operations {
                     groups.push(index);
@@ -951,7 +990,9 @@ impl Stack {
                 None
             };
             let mut channels = Vec::new();
-            for (channel, &amount) in CHANNELS.iter().zip(&plan.channels) {
+            for (channel_index, (channel, &amount)) in
+                CHANNELS.iter().zip(&plan.channels).enumerate()
+            {
                 if group || amount <= 0.0 {
                     continue;
                 }
@@ -987,6 +1028,7 @@ impl Stack {
                     },
                 )?;
                 channels.push(Fill {
+                    index: channel_index,
                     constant: channel_value(channel, value)?,
                     texture,
                     blend,
@@ -999,11 +1041,14 @@ impl Stack {
             .then(|| serde_json::from_value(entry["fillProjection"].clone()))
             .transpose()?;
             layers.push(Some(Layer {
+                id: entry["id"].as_str().ok_or("图层编号无效")?.to_owned(),
+                anchor_channels: plan.anchors,
                 groups,
                 opacity,
                 mask,
                 mask_plan,
                 mask_strokes,
+                paint,
                 tiling,
                 graph: layer_graph,
                 projection,
@@ -1087,6 +1132,7 @@ impl Stack {
                     texels: &[],
                     surface: None,
                     start: 0,
+                    anchors: RefCell::default(),
                 },
                 &mut linear,
                 &mut [],
@@ -1139,6 +1185,7 @@ impl Stack {
                     texels: &texels,
                     surface,
                     start,
+                    anchors: RefCell::default(),
                 },
                 result,
                 graph_work,
@@ -1164,6 +1211,12 @@ impl Stack {
     }
 }
 
+fn material_catalog() -> Result<Value> {
+    Ok(serde_json::from_str(include_str!(
+        "uv-selection-wasm/src/material_graph/catalog.json"
+    ))?)
+}
+
 pub fn bake_material_fills(config: &Path) -> Result<()> {
     let Job {
         source,
@@ -1180,6 +1233,7 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
     let has_requested_surface = paint.layers.iter().any(|layer| {
         layer["fillProjection"]["mode"] == "triplanar"
             || layer["kind"] == "decal"
+            || layer["kind"] == "paint"
             || layer["maskEffects"]
                 .as_array()
                 .is_some_and(|effects| !effects.is_empty())
@@ -1187,10 +1241,9 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
                 .as_array()
                 .is_some_and(|strokes| !strokes.is_empty())
     });
-    let decal_scope = paint
-        .layers
-        .iter()
-        .any(|layer| layer["space"] == "uv" || !layer["projector"].is_null());
+    let decal_scope = paint.layers.iter().any(|layer| {
+        layer["space"] == "uv" || !layer["projector"].is_null() || layer["kind"] == "paint"
+    });
     let ordinary = || {
         MaterialAtlas::bake_masks(
             source.cache_run.clone(),

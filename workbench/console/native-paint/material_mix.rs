@@ -77,6 +77,36 @@ impl FillBlend {
     pub(crate) fn plain_scalar(&self) -> bool {
         self.mode == NORMAL
     }
+
+    pub(crate) fn apply_stroke<const C: usize>(
+        &self, target: &mut [WorkingPixel], written: &mut [u8], ids: &[isize], weights: &[f64],
+        alpha: &[f32], values: &[f32], anchors: &mut PaintAnchors,
+    ) {
+        assert_eq!(alpha.len(), ids.len());
+        assert_eq!(values.len(), C * ids.len());
+        let samples = |values: &[f32], stride: usize| GraphSamples {
+            samples: values.as_ptr().cast(), row_stride: stride as isize * 4, channel_stride: 4, kind: 0,
+        };
+        let empty = GraphSamples { samples: std::ptr::null(), row_stride: 0, channel_stride: 0, kind: 0 };
+        let layer = MaterialLayer { mask: empty, decal_alpha: empty, opacity: 1.0, cos: 1.0, sin: 0.0,
+            mark_coverage: false, strokes: true, input_only: false };
+        let channel = MaterialChannel {
+            ink: samples(values, C), alpha: samples(alpha, 1), overlay: empty, overlay_alpha: empty,
+            column: self.column, components: C, opacity: self.opacity, mode: self.mode,
+            normalize_ink: true, rotate: false, weak_overlay: false, complement: 0.0,
+        };
+        let tiles = AnchorTiles {
+            coverage: anchors.coverage.as_mut().map_or(std::ptr::null_mut(), Vec::as_mut_ptr),
+            luminance: anchors.luminance.as_mut().map_or(std::ptr::null_mut(), Vec::as_mut_ptr),
+        };
+        write_channel::<C, false>(target, written, ids, weights, 0, &layer, &channel, &tiles);
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct PaintAnchors {
+    pub(crate) coverage: Option<Vec<f32>>,
+    pub(crate) luminance: Option<Vec<f32>>,
 }
 
 pub(crate) fn pack_bake_pixels(input: &[WorkingPixel], output: &mut [[u8; WIDTH]], normalize: bool) {

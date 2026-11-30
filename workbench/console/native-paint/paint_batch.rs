@@ -10,9 +10,9 @@ const COMPONENTS: [usize; CHANNELS] = [3, 1, 1, 3, 1, 3, 1, 1];
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Ink {
-    values: [f64; 3],
-    wide: bool,
+pub(crate) struct Ink {
+    pub(crate) values: [f64; 3],
+    pub(crate) wide: bool,
 }
 
 #[repr(C)]
@@ -154,12 +154,12 @@ struct ChannelView<'a> {
 }
 
 impl ChannelView<'_> {
-    fn apply32(&mut self, slot: usize, weight: f32, stroke: &Stroke, ink: Ink) {
+    fn apply32(&mut self, slot: usize, weight: f32, erase: bool, preserve_alpha: bool, ink: Ink) {
         let alpha = &mut self.alpha[slot];
         let first = slot * self.components;
         let pixels = &mut self.values[first..first + self.components];
         let remaining = 1.0 - weight;
-        if stroke.preserve_alpha {
+        if preserve_alpha {
             let amount = *alpha * weight;
             for (pixel, component) in pixels.iter_mut().zip(ink.values) {
                 let kept = *pixel * remaining;
@@ -172,7 +172,7 @@ impl ChannelView<'_> {
         } else {
             for (pixel, component) in pixels.iter_mut().zip(ink.values) {
                 let kept = *pixel * remaining;
-                *pixel = if stroke.erase {
+                *pixel = if erase {
                     kept
                 } else if ink.wide {
                     (f64::from(kept) + f64::from(weight) * component) as f32
@@ -181,18 +181,18 @@ impl ChannelView<'_> {
                 };
             }
             *alpha *= remaining;
-            if !stroke.erase {
+            if !erase {
                 *alpha += weight;
             }
         }
     }
 
-    fn apply64(&mut self, slot: usize, weight: f64, stroke: &Stroke, ink: Ink) {
+    fn apply64(&mut self, slot: usize, weight: f64, erase: bool, preserve_alpha: bool, ink: Ink) {
         let alpha = &mut self.alpha[slot];
         let first = slot * self.components;
         let pixels = &mut self.values[first..first + self.components];
         let remaining = 1.0 - weight;
-        if stroke.preserve_alpha {
+        if preserve_alpha {
             let amount = f64::from(*alpha) * weight;
             for (pixel, component) in pixels.iter_mut().zip(ink.values) {
                 *pixel = (f64::from(*pixel) * remaining + amount * component) as f32;
@@ -201,17 +201,133 @@ impl ChannelView<'_> {
             // The multiply assignment rounded before the separate source-over add.
             for (pixel, component) in pixels.iter_mut().zip(ink.values) {
                 let kept = (f64::from(*pixel) * remaining) as f32;
-                *pixel = if stroke.erase {
+                *pixel = if erase {
                     kept
                 } else {
                     (f64::from(kept) + weight * component) as f32
                 };
             }
             *alpha = (f64::from(*alpha) * remaining) as f32;
-            if !stroke.erase {
+            if !erase {
                 *alpha = (f64::from(*alpha) + weight) as f32;
             }
         }
+    }
+}
+
+pub(crate) struct PaintSamples {
+    pub(crate) ids: Vec<i32>,
+    pub(crate) weights: Vec<f32>,
+    pub(crate) ink: [Option<Ink>; CHANNELS],
+    pub(crate) erase: bool,
+}
+
+pub(crate) struct PaintChannel {
+    pub(crate) alpha: Vec<f32>,
+    pub(crate) values: Vec<f32>,
+}
+
+#[derive(Default)]
+pub(crate) struct SparsePaint {
+    pub(crate) ids: Vec<i32>,
+    pub(crate) channels: [Option<PaintChannel>; CHANNELS],
+}
+
+impl PaintChannel {
+    fn zeros(rows: usize, components: usize) -> Self {
+        Self {
+            alpha: vec![0.0; rows],
+            values: vec![0.0; rows * components],
+        }
+    }
+}
+
+impl SparsePaint {
+    pub(crate) fn clear(&mut self, coverage: impl Fn(i32) -> f32) {
+        let mut to = 0;
+        for from in 0..self.ids.len() {
+            let id = self.ids[from];
+            let remainder = 1.0 - coverage(id);
+            if remainder == 0.0 {
+                continue;
+            }
+            self.ids[to] = id;
+            for (channel, components) in self.channels.iter_mut().zip(COMPONENTS) {
+                if let Some(channel) = channel {
+                    channel.alpha[to] = channel.alpha[from] * remainder;
+                    for i in 0..components {
+                        channel.values[to * components + i] =
+                            channel.values[from * components + i] * remainder;
+                    }
+                }
+            }
+            to += 1;
+        }
+        self.ids.truncate(to);
+        for (channel, components) in self.channels.iter_mut().zip(COMPONENTS) {
+            if let Some(channel) = channel {
+                channel.alpha.truncate(to);
+                channel.values.truncate(to * components);
+            }
+        }
+    }
+
+    pub(crate) fn replay(
+        &mut self,
+        atlas: usize,
+        strokes: &[PaintSamples],
+    ) -> Result<(), &'static str> {
+        let additions: Vec<_> = strokes
+            .iter()
+            .filter(|stroke| !stroke.ids.is_empty())
+            .map(|stroke| stroke.ids.as_slice())
+            .collect();
+        if let Some(expanded) =
+            paint_union(atlas, &self.ids, &additions).ok_or("笔触像素索引超出画布")?
+        {
+            for (channel, components) in self.channels.iter_mut().zip(COMPONENTS) {
+                if let Some(previous) = channel {
+                    let mut next = PaintChannel::zeros(expanded.len(), components);
+                    let mut to = 0;
+                    for (from, &id) in self.ids.iter().enumerate() {
+                        to = lower_bound(&expanded, id, to);
+                        next.alpha[to] = previous.alpha[from];
+                        next.values[to * components..(to + 1) * components].copy_from_slice(
+                            &previous.values[from * components..(from + 1) * components],
+                        );
+                    }
+                    *previous = next;
+                }
+            }
+            self.ids = expanded;
+        }
+        for stroke in strokes.iter().filter(|stroke| !stroke.ids.is_empty()) {
+            let mut active: Vec<_> = self
+                .channels
+                .iter_mut()
+                .zip(stroke.ink)
+                .zip(COMPONENTS)
+                .filter_map(|((channel, ink), components)| {
+                    let ink = ink?;
+                    let channel = channel
+                        .get_or_insert_with(|| PaintChannel::zeros(self.ids.len(), components));
+                    Some((
+                        ChannelView {
+                            alpha: &mut channel.alpha,
+                            values: &mut channel.values,
+                            components,
+                        },
+                        ink,
+                    ))
+                })
+                .collect();
+            apply_weights(&stroke.ids, &self.ids, &stroke.weights, |slot, weight| {
+                for (channel, ink) in &mut active {
+                    channel.apply32(slot, weight, stroke.erase, false, *ink);
+                }
+            });
+        }
+        Ok(())
     }
 }
 
@@ -314,7 +430,13 @@ pub unsafe extern "C" fn arachne_apply_paint_replay_v1(
                 apply_weights(ids, table, weights, |slot, weight| {
                     for &i in &indices {
                         if let Some(channel) = &mut channels[i] {
-                            channel.$method(slot, weight, stroke, stroke.ink[i]);
+                            channel.$method(
+                                slot,
+                                weight,
+                                stroke.erase,
+                                stroke.preserve_alpha,
+                                stroke.ink[i],
+                            );
                         }
                     }
                 })

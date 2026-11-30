@@ -42,7 +42,6 @@ pub(super) struct BrushStroke {
     opacity: f64,
     #[serde(default)]
     mirror_x: bool,
-    pub(super) value: f32,
     pub(super) surface_binding: Option<String>,
 }
 

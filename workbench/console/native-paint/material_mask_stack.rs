@@ -7,11 +7,12 @@ use crate::material_mask::{
     arachne_material_mask_levels_v1, combine, crease_angles, mask_component, noise_mask,
 };
 use crate::material_mesh::MaterialMesh;
+use crate::material_mix::PaintAnchors;
 use crate::material_ramp::GraphSamples;
 use crate::sampling::{arachne_sample_texture_v3, TextureCoordinates, TextureImage};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::mem::{size_of, MaybeUninit};
 use std::ptr::{null, null_mut};
@@ -103,6 +104,15 @@ struct Effect {
     opacity: f64,
     #[serde(default)]
     blend: Blend,
+    source: Option<String>,
+    channel: Option<AnchorChannel>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum AnchorChannel {
+    Coverage,
+    Luminance,
 }
 
 #[derive(Deserialize)]
@@ -127,9 +137,6 @@ impl MaskPlan {
             .filter(|(index, _)| active & (1 << index) != 0)
             .map(|(_, entry)| serde_json::from_value::<Effect>(entry.clone()))
             .collect::<Result<Vec<_>, _>>()?;
-        if effects.iter().any(|effect| matches!(effect.op, Op::Anchor)) {
-            return Err("原生填充烘焙暂不支持蒙版锚点".into());
-        }
         Ok(Self {
             base,
             after,
@@ -165,6 +172,8 @@ impl MaskPlan {
         cache: &mut PreviewMasks,
         ids: &[isize],
         strokes: Option<&Mask<'_>>,
+        tile_anchors: &HashMap<String, PaintAnchors>,
+        start: usize,
         output: &mut [T],
     ) -> bool {
         let (points, wide_points) = atlas.positions.view();
@@ -195,7 +204,33 @@ impl MaskPlan {
             low,
             high,
         };
-        stack(self, strokes, &geometry, cache, ids, &[], output)
+        let anchors: Vec<_> = self
+            .effects
+            .iter()
+            .map(|effect| {
+                let values = effect
+                    .source
+                    .as_ref()
+                    .and_then(|source| tile_anchors.get(source))
+                    .and_then(|tile| match effect.channel? {
+                        AnchorChannel::Coverage => tile.coverage.as_deref(),
+                        AnchorChannel::Luminance => tile.luminance.as_deref(),
+                    });
+                values.map_or(
+                    Anchor {
+                        values: null(),
+                        first: 0,
+                        count: 0,
+                    },
+                    |values| Anchor {
+                        values: values.as_ptr(),
+                        first: start as isize,
+                        count: values.len(),
+                    },
+                )
+            })
+            .collect();
+        stack(self, strokes, &geometry, cache, ids, &anchors, output)
     }
 }
 

@@ -70,7 +70,7 @@ pub struct PlannedLayer {
     pub(crate) effects: u64,
     pub(crate) scope_from: isize,
     pub(crate) action: u8,
-    anchors: u8,
+    pub(crate) anchors: u8,
     pub(crate) mask_enabled: bool,
 }
 

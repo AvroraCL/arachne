@@ -26,7 +26,6 @@ pub(super) struct RegionStroke {
     region: Region,
     hit: [f32; 6],
     opacity: f32,
-    value: f32,
     pub(super) surface_binding: Option<String>,
 }
 
@@ -66,6 +65,7 @@ impl Topology {
         &'a mut self,
         mesh: &MaterialMesh,
         stroke: &RegionStroke,
+        ink: f32,
         permitted: Option<&'a [u8]>,
     ) -> Result<Option<RegionFill<'a>>> {
         let [x, y, z, nx, ny, nz] = stroke.hit;
@@ -98,7 +98,7 @@ impl Topology {
             objects,
             permitted,
             opacity: stroke.opacity,
-            ink: stroke.value,
+            ink,
         }))
     }
 }
@@ -172,6 +172,7 @@ impl<'a> MaskSurfaces<'a> {
     pub(super) fn append_region(
         &mut self,
         stroke: &RegionStroke,
+        ink: f32,
         atlas: &MaterialAtlas,
         history: &mut MaskHistory,
     ) -> Result<()> {
@@ -188,26 +189,25 @@ impl<'a> MaskSurfaces<'a> {
             if let Some(region) =
                 source
                     .topology
-                    .selection(&source.mesh, stroke, Some(&atlas.allowed))?
+                    .selection(&source.mesh, stroke, ink, Some(&atlas.allowed))?
             {
                 history.append_region(&region, &source.ids, &source.owners);
             }
         } else {
             let mesh = self.mesh.ok_or("三维蒙版填充缺少登记模型表面")?;
-            if let Some(region) = self.topology.selection(mesh, stroke, None)? {
+            if let Some(region) = self.topology.selection(mesh, stroke, ink, None)? {
                 history.append_region(&region, &atlas.ids, &atlas.owner);
             }
         }
         Ok(())
     }
 
-    pub(super) fn append_brush(
+    pub(super) fn brush_samples(
         &mut self,
         stroke: &BrushStroke,
         atlas: &MaterialAtlas,
-        history: &mut MaskHistory,
-    ) -> Result<()> {
-        let (ids, weights) = if let Some(key) = stroke
+    ) -> Result<(Vec<i32>, Vec<f32>)> {
+        if let Some(key) = stroke
             .surface_binding
             .as_deref()
             .filter(|&key| key != self.current)
@@ -237,7 +237,7 @@ impl<'a> MaskSurfaces<'a> {
                     allowed: &atlas.allowed,
                 },
                 &mut self.scratch,
-            )?
+            )
         } else {
             let mesh = self.mesh.ok_or("三维蒙版笔触缺少登记模型表面")?;
             let index = self
@@ -252,9 +252,7 @@ impl<'a> MaskSurfaces<'a> {
                     allowed: &atlas.allowed,
                 },
                 &mut self.scratch,
-            )?
-        };
-        history.append(ids, weights, stroke.value);
-        Ok(())
+            )
+        }
     }
 }
