@@ -49,6 +49,10 @@ fn main() -> ExitCode {
             arachne_paint::write_document_preview(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "image-preview-worker" =>
             arachne_paint::run_document_previews(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
+        [command] if command == "material-preview" =>
+            arachne_paint::write_material_preview(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
+        [command] if command == "material-preview-worker" =>
+            arachne_paint::run_material_previews(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "image-export" =>
             arachne_paint::write_document_export(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "image-selection" =>
@@ -154,7 +158,6 @@ fn main() -> ExitCode {
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) if error.is::<arachne_paint::LegacyTiff>() => ExitCode::from(4),
         Err(error) => {
             eprintln!("{error}");
             ExitCode::FAILURE

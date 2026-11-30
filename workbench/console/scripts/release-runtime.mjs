@@ -69,16 +69,13 @@ export async function startRelease({signal}={}){
     if(!current||current.version!==APP_VERSION||current.buildId!==build.buildId)throw Error('另一个构建正在使用工程目录，请先退出该版本');
     const result={url:owner.url+'/paint.html',version:APP_VERSION,data,owned:false};await write(record,result);return result;
   }
-  const python=path.join(resources,windows?'runtime/python/python.exe':'runtime/python/bin/python3.12');
-  const site=path.join(resources,windows?'runtime/python/Lib/site-packages':'runtime/python/lib/python3.12/site-packages');
   const browser=path.join(resources,'runtime/browser',windows?'chrome-headless-shell.exe':'chrome-headless-shell');
   const bundledBlender=path.join(resources,'runtime/blender/blender.exe');
   const tool=path.join(consoleRoot,paintToolsName());
   if(!await exists(tool))
     throw Error('内置运行时不完整，请重新解压完整发布包');
   const kernel=path.join(consoleRoot,windows?'arachne_paint.dll':'libarachne_paint.dylib');
-  await execute(tool,['check-runtime',kernel,python,path.join(site,'numpy/__init__.py'),path.join(site,'PIL/__init__.py'),
-    ...(!windows?[browser]:[])],{cwd:consoleRoot,windowsHide:true,timeout:15000,signal}).catch(error=>{
+  await execute(tool,['check-runtime',kernel,browser],{cwd:consoleRoot,windowsHide:true,timeout:15000,signal}).catch(error=>{
     signal?.throwIfAborted();
     throw Error(error.stderr?.trim()||'无法核验内置运行时，请重新解压完整发布包',{cause:error});
   });
@@ -87,11 +84,10 @@ export async function startRelease({signal}={}){
   const roots=checkedRootAliases(previous,workspace);
   await write(aliasesFile,{roots});
   const env={...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1',ARACHNE_PATH_ALIASES:aliasesFile,
-    ARACHNE_PYTHON:python,ARACHNE_PAINT_KERNEL:kernel,ARACHNE_BUILD_ID:build.buildId,PYTHONNOUSERSITE:'1',PYTHONDONTWRITEBYTECODE:'1'};
+    ARACHNE_PAINT_KERNEL:kernel,ARACHNE_PAINT_TOOLS:tool,ARACHNE_BUILD_ID:build.buildId};
   if(windows&&!env.ARACHNE_BLENDER&&await exists(bundledBlender))env.ARACHNE_BLENDER=bundledBlender;
   for(const name of ['PYTHONPATH','PYTHONHOME','VIRTUAL_ENV','ELECTRON_RUN_AS_NODE'])delete env[name];
-  if(await exists(browser))env.ARACHNE_BROWSER=browser;
-  if(!windows)env.PYTHONHOME=path.dirname(path.dirname(python));
+  env.ARACHNE_BROWSER=browser;
   const seed=path.join(consoleRoot,'seed');
   let seedId;
   for(const id of [nativeDemoProjectId,demoProjectId]){

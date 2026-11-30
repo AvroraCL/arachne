@@ -2,6 +2,7 @@
 //! or tiles. The TIFF decoder still handles layout and horizontal prediction.
 
 use crate::tiff_legacy_gray::{read_next, read_thunder};
+use crate::tiff_word_fax::read_word_fax;
 use image_webp::WebPDecoder;
 use lzma_rust2::XzReader;
 use rusty_tiff::{
@@ -19,6 +20,7 @@ use std::{
 #[derive(Clone, Copy)]
 pub(crate) enum Codec {
     Next,
+    WordFax,
     ThunderScan,
     Lzma,
     Zstd,
@@ -29,6 +31,7 @@ impl Codec {
     pub(crate) fn for_tag(tag: u16) -> Option<Self> {
         match tag {
             32766 => Some(Self::Next),
+            32771 => Some(Self::WordFax),
             32809 => Some(Self::ThunderScan),
             34925 => Some(Self::Lzma),
             50000 => Some(Self::Zstd),
@@ -60,6 +63,7 @@ pub(crate) fn uncompressed_source<R: Read + Seek>(
 ) -> TiffResult<impl Read + Seek> {
     if let Some(bits) = match codec {
         Codec::Next => Some(2),
+        Codec::WordFax => Some(1),
         Codec::ThunderScan => Some(4),
         _ => None,
     } {
@@ -377,6 +381,11 @@ impl<R: Read + Seek> UncompressedView<R> {
         self.decoded.resize(chunk.decoded as usize, 0);
         match self.codec {
             Codec::Next => read_next(&mut source, &mut self.decoded, self.width as usize)?,
+            Codec::WordFax => {
+                self.compressed.resize(chunk.size as usize, 0);
+                source.read_exact(&mut self.compressed)?;
+                read_word_fax(&self.compressed, &mut self.decoded, self.width as usize)?;
+            }
             Codec::ThunderScan => {
                 read_thunder(&mut source, &mut self.decoded, self.width as usize)?
             }

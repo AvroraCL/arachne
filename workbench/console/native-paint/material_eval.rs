@@ -525,6 +525,7 @@ impl BakeGraph {
         graph: Value,
         assets: &IndexMap<String, PathBuf>,
         cache: &mut MaterialImageCache,
+        mut preview: Option<&mut MaterialImageCache>,
     ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
         let input: InputPlan = serde_json::from_value(graph)?;
         // Match the bundled worker's ARM floating-point behavior. The native
@@ -543,7 +544,7 @@ impl BakeGraph {
                 None | Some("srgb" | "linear") => "",
                 Some(profile) => profile,
             };
-            images.push(cache.bake_profiled_image(file.clone(), 4, profile)?);
+            images.push(cache.bake_profiled_image(file.clone(), 4, profile, preview.as_deref_mut())?);
         }
         Ok(Self {
             plan: Plan::compile(input, arm, arm)?,

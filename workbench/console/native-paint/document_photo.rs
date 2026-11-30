@@ -4,7 +4,7 @@ use crate::document_png::{encode_scanlines, open_png, read_png_rgba};
 use crate::glb_image::{checked_size, Image, ImageMetadata};
 use crate::icc::{known_space, profile, profile_bytes, transform, Transform8};
 use crate::material_images::{image_orientation, platform_format_error, source_coordinates};
-use crate::tiff_photo::{self, LegacyTiff};
+use crate::tiff_photo;
 use lcms2::{ColorSpaceSignature, InfoType, Locale, PixelFormat};
 use png::ColorType;
 use serde::{Deserialize, Serialize};
@@ -470,12 +470,6 @@ pub fn normalize_document_photo(config: &Path) -> Result<Vec<PathBuf>> {
         }
         Ok(())
     };
-    convert().map_err(|error| -> Box<dyn std::error::Error> {
-        if error.is::<LegacyTiff>() {
-            error
-        } else {
-            format!("{error}：{}", entry.name).into()
-        }
-    })?;
+    convert().map_err(|error| format!("{error}：{}", entry.name))?;
     Ok(vec![entry.destination])
 }

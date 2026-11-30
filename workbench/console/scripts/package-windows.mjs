@@ -10,20 +10,16 @@ import {buildPaintKernel,paintKernelName} from './build-paint-kernel.mjs';
 import {paintToolsName} from '../paint-tools.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from '../public/app-version.mjs';
 import {workspaceRoot} from '../workspace-paths.mjs';
-import {pythonExecutable} from '../python-runtime.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
-const python=process.env.ARACHNE_PACKAGE_PYTHON||pythonExecutable();
 const output=path.resolve(process.env.ARACHNE_PACKAGE_OUTPUT_DIR||path.join(root,'release'));
 const cache=path.resolve(process.env.ARACHNE_WIN_RUNTIME_CACHE||path.join(os.tmpdir(),'arachne-windows-runtime'));
 const includeBlender=process.env.ARACHNE_PACKAGE_INCLUDE_BLENDER==='1';
 const baseName='Arachne-'+APP_VERSION+'-windows-x64'+(includeBlender?'-with-blender':'');
-const electron='45.3.0',pythonVersion='3.13.17',blender='5.2.3';
+const electron='45.3.0',blender='5.2.3';
 const archives=[
   ['electron-v'+electron+'-win32-x64.zip','https://github.com/electron/electron/releases/download/v'+electron+'/',
     'b43b532e712a4323f4224627b73808a039c9769fdf7ba1dbc3cb49c1dbfa350b'],
-  ['python-'+pythonVersion+'-embed-amd64.zip','https://www.python.org/ftp/python/'+pythonVersion+'/',
-    '9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38'],
   ...(includeBlender?[['blender-'+blender+'-windows-x64.zip','https://download.blender.org/release/Blender5.2/',
     '723f08a4401502561eb763cdeacf8745b31e5f3f154d287d3830d97cf75dc2fb']]:[])
 ];
@@ -82,32 +78,19 @@ const destination=path.join(output,baseName),zip=destination+'.zip';
 if(await exists(destination)||await exists(zip))throw Error('Windows release already exists: '+destination);
 const staging=await fs.mkdtemp(path.join(output,'.windows-'));
 try{
-  const [electronZip,pythonZip,blenderZip]=await Promise.all(archives.map(download));
+  const [electronZip,blenderZip]=await Promise.all(archives.map(download));
   const host=path.join(staging,'host-tools');
   const hostKernel=await buildPaintKernel(host),hostTool=path.join(host,paintToolsName());
   const bundle=path.join(staging,baseName),resources=path.join(bundle,'resources');
-  const pythonRoot=path.join(resources,'runtime/python'),blenderRoot=path.join(resources,'runtime/blender');
+  const blenderRoot=path.join(resources,'runtime/blender');
   const extract=(file,target)=>run(hostTool,['unpack-release',file,target]);
   extract(electronZip,bundle);
   await fs.rename(path.join(bundle,'electron.exe'),path.join(bundle,'Arachne.exe'));
   await fs.rm(path.join(resources,'default_app.asar'),{force:true});
-  extract(pythonZip,pythonRoot);
   if(blenderZip){
     extract(blenderZip,staging);
     await fs.rename(path.join(staging,path.basename(blenderZip,'.zip')),blenderRoot);
   }
-
-  const wheelCache=path.join(cache,'wheels'),packages=path.join(pythonRoot,'Lib/site-packages');
-  const pinned=path.join(root,'release-support/windows/python-wheels.txt');
-  const wheelArgs=['--only-binary=:all:','--platform','win_amd64','--python-version','3.13','--implementation','cp','--abi','cp313','--require-hashes','-r',pinned];
-  const wheelFiles=(await fs.readFile(pinned,'utf8')).split(/\r?\n/).filter(line=>line&&!line.startsWith('#'))
-    .map(line=>line.split('==')[0].toLowerCase()+'-');
-  const cachedWheels=await fs.readdir(wheelCache).catch(()=>[]);
-  if(!wheelFiles.every(prefix=>cachedWheels.some(name=>name.toLowerCase().startsWith(prefix))))
-    run(python,['-m','pip','download','--dest',wheelCache,...wheelArgs]);
-  run(python,['-m','pip','install','--no-index','--no-compile','--find-links',wheelCache,'--target',packages,...wheelArgs]);
-  await fs.writeFile(path.join(pythonRoot,'python313._pth'),
-    'python313.zip\r\n.\r\nLib/site-packages\r\n../../workspace/workbench/console\r\n');
 
   const renderBrowser=process.env.ARACHNE_PACKAGE_WIN_BROWSER||
     path.dirname(registry.findExecutable('chromium-headless-shell').executablePath());
@@ -121,9 +104,6 @@ try{
   if(nativeWindows){
     await copy(hostKernel,path.join(consoleOut,paintKernelName()));
     await copy(hostTool,path.join(consoleOut,paintToolsName()));
-    const env={...process.env};delete env.ARACHNE_PAINT_KERNEL;
-    run(path.join(pythonRoot,'python.exe'),['-B','-c','from paint_kernel import require_native_paint;require_native_paint()'],
-      {cwd:consoleOut,env});
   }else{
     const kernel=process.env.ARACHNE_WINDOWS_PAINT_KERNEL;
     if(!kernel)throw Error('跨平台打包需要设置 ARACHNE_WINDOWS_PAINT_KERNEL，指向已构建的 Windows x64 原生库');
@@ -145,7 +125,7 @@ try{
   await copy(path.join(native,'Windows.md'),path.join(bundle,'使用说明.md'));
   const sourceCommit=run('git',['rev-parse','HEAD'],{stdio:'pipe',encoding:'utf8'}).trim();
   const info={version:APP_VERSION,packageVersion:PACKAGE_VERSION,buildId:randomUUID(),sourceCommit,platform:'windows-x64',
-    electron,python:pythonVersion,blender:includeBlender?blender:null,inputs,created:new Date().toISOString()};
+    electron,blender:includeBlender?blender:null,inputs,created:new Date().toISOString()};
   await write(path.join(resources,'build-info.json'),info);
 
   console.log('Compressing Windows desktop package');

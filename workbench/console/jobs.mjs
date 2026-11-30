@@ -11,7 +11,6 @@ import {renderBookmarkLimit} from './public/paint-delivery-options.mjs';
 import {checkedTexturePreset} from './public/texture-export-presets.mjs';
 import {callProjectKernel} from './project-transaction.mjs';
 
-const PYTHON=process.env.ARACHNE_PYTHON||'python';
 export const paintExportTypes=['paint-export','paint-texture-export','paint-glb-export'];
 let baseUrl='',stopping=false,generation=0,queue=[];
 const active=new Map();
@@ -87,7 +86,7 @@ function stage(j,message){cancelled(j);update(j,{stage:message});log(j,'\n'+mess
 export function runProcess(j,exe,args,{onLine}={}){
   cancelled(j);
   return new Promise((resolve,reject)=>{
-    const env={...process.env,PYTHONUTF8:'1',...(exe===PYTHON?{PYTHONPATH:[path.join(ROOT,'vendor'),process.env.PYTHONPATH].filter(Boolean).join(path.delimiter)}:{})};
+    const env={...process.env,PYTHONUTF8:'1'};
     const child=spawn(exe,args,{cwd:ROOT,windowsHide:true,shell:false,env});
     if(!active.has(j.id))active.set(j.id,{});active.get(j.id).child=child;
     const decoder=new StringDecoder('utf8');

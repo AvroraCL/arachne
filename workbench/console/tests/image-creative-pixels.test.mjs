@@ -2443,6 +2443,62 @@ with tempfile.TemporaryDirectory() as folder:
 `,photoTool],{cwd:new URL('..',import.meta.url)});
 });
 
+test('native word-aligned CCITT TIFF preserves scanlines, inversion, orientation and edge tiles',
+  {skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',nativePhoto+nativeTiffFixture+`
+import io
+
+def word_row(row, reverse):
+    image=Image.frombytes('L',(len(row),1),row).convert('1')
+    stream=io.BytesIO()
+    image.save(stream,format='TIFF',compression='tiff_ccitt',tiffinfo={262:1})
+    stream.seek(0)
+    with Image.open(stream) as encoded:
+        offset,count=(encoded.tag_v2[tag][0] for tag in (273,279))
+    data=stream.getvalue()[offset:offset+count]
+    if reverse:
+        data=bytes(int(f'{byte:08b}'[::-1],2) for byte in data)
+    return data+b'\\0'*(len(data)%2)
+
+with tempfile.TemporaryDirectory() as folder:
+    source=Path(folder)/'旧扫描稿.tiff'; dest=source.with_suffix('.png')
+    info=dest.with_suffix('.info.json')
+    width,height=81,19
+    pixels=Image.frombytes('L',(width,height),bytes(
+        255*((3*x+5*y)%11<5) for y in range(height) for x in range(width)))
+    # A solid row exercises makeup codes followed by a terminating run.
+    pixels.paste(255,(0,1,width,2))
+    for tiled,big_endian in [(False,False),(False,True),(True,False),(True,True)]:
+        chunks=[]
+        for y in range(0,height,16 if tiled else 7):
+            for x in range(0,width,16 if tiled else width):
+                area=pixels.crop((x,y,x+16,y+16) if tiled else (0,y,width,min(y+7,height)))
+                data=area.tobytes()
+                chunks.append(b''.join(word_row(data[i:i+area.width],big_endian)
+                    for i in range(0,len(data),area.width)))
+        layout={322:16,323:16} if tiled else {278:7}
+        tags={256:width,257:height,258:1,262:int(not big_endian),266:1+int(big_endian),274:6,**layout}
+        write_tiff(source,tags,chunks,tiled=tiled,big_endian=big_endian,codec=32771)
+        expected=pixels.transpose(Image.Transpose.ROTATE_270)
+        if big_endian: expected=expected.point(lambda value:255-value)
+        args=dict(name=source.name,source=source,destination=dest,workingSpace='srgb')
+        for config in (args,dict(args,openWorkingSpace='auto',documentInfo=info)):
+            native_photo(config)
+            with Image.open(dest) as output:
+                assert output.size==expected.size and output.convert('L').tobytes()==expected.tobytes()
+        write_tiff(source,tags,chunks[:-1]+[chunks[-1][:1]],tiled=tiled,big_endian=big_endian,codec=32771)
+        try: native_photo(args)
+        except ValueError as error: assert '无法读取贴图' in str(error)
+        else: raise AssertionError('accepted a truncated fax chunk')
+        assert not dest.exists()
+    write_tiff(source,{256:width,257:1,258:1,262:1,278:1},[b'\\0'],codec=65000)
+    try: native_photo(args)
+    except ValueError as error: assert '转存为常规 TIFF 或 PNG' in str(error) and source.name in str(error)
+    else: raise AssertionError('an unsupported TIFF codec did not report its file')
+    assert not dest.exists()
+`,photoTool],{cwd:new URL('..',import.meta.url)});
+});
+
 test('native LZMA TIFF preserves predicted 16-bit strips, oriented planar RGBA tiles and their ICC profile',
   {skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
   execFileSync(pythonExecutable(),['-B','-c',nativePhoto+nativeTiffFixture+`

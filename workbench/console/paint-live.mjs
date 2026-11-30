@@ -61,9 +61,8 @@ function startPreviewWorker(executable,args,handlers){
   child.on('close',()=>handlers.fail(Error('实时处理进程已退出')));
   return {request(id,config){requestId=id;child.stdin.write(JSON.stringify({id,config})+'\n');},stop(){child.kill();}};
 }
-const start=handlers=>startPreviewWorker(process.env.ARACHNE_PYTHON||'python',
-  ['-X','utf8',path.join(ROOT,'paint_worker.py'),'--interactive'],handlers);
-const fastQueue=createPaintLiveQueue(start);
+const fastQueue=createPaintLiveQueue(handlers=>
+  startPreviewWorker(paintToolsExecutable(),['material-preview-worker'],handlers));
 // Canvas hit tests are user input. Keep thumbnail and brush preview bursts
 // from dropping a click when the preview queue is full.
 const layoutQueue=createPaintLiveQueue(handlers=>

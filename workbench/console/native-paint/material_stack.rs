@@ -16,10 +16,10 @@ const CHANNELS: [&str; 8] = [
 ];
 pub(crate) const SKIP: u8 = 0;
 pub(crate) const DRAW: u8 = 1;
-const ANCHOR_INPUT: u8 = 2;
-const INSPECT_MASK: u8 = 3;
+pub(crate) const ANCHOR_INPUT: u8 = 2;
+pub(crate) const INSPECT_MASK: u8 = 3;
 pub(crate) const GROUP: u8 = 4;
-const INSPECT_GROUP: u8 = 5;
+pub(crate) const INSPECT_GROUP: u8 = 5;
 
 fn one() -> f64 {
     1.0
@@ -75,10 +75,16 @@ pub struct PlannedLayer {
 }
 
 pub(crate) fn plan_bake(layers: &[serde_json::Value]) -> Result<Vec<PlannedLayer>, String> {
+    plan_material(layers, None, None)
+}
+
+pub(crate) fn plan_material(
+    layers: &[serde_json::Value], inspect: Option<String>, isolated: Option<String>,
+) -> Result<Vec<PlannedLayer>, String> {
     let layers: Vec<Layer> = layers.iter().map(Layer::deserialize)
         .collect::<Result<_, _>>().map_err(|error| error.to_string())?;
     let mut output: Vec<_> = (0..layers.len()).map(|_| PlannedLayer::default()).collect();
-    plan(Stack {layers, inspect: None, isolated: None}, &mut output).map_err(str::to_owned)?;
+    plan(Stack {layers, inspect, isolated}, &mut output).map_err(str::to_owned)?;
     Ok(output)
 }
 

@@ -1,7 +1,6 @@
 //! Extend material bytes into empty UV gutters without mixing islands.
 
 use std::ffi::c_void;
-use std::mem::size_of;
 use std::ptr::copy_nonoverlapping;
 use std::slice::from_raw_parts;
 use crate::material_atlas::MaterialAtlas;
@@ -13,16 +12,16 @@ pub struct Atlas {
     channels: usize,
 }
 
-pub(crate) fn extend_bake_gutter(
-    geometry: &MaterialAtlas, maps: &mut [Pixel], source: Option<&mut [Pixel]>, radius: usize,
+pub(crate) fn extend_bake_gutter<const STRIDE: usize>(
+    geometry: &MaterialAtlas, maps: &mut [[u8; STRIDE]], source: Option<&mut [Pixel]>, radius: usize,
 ) {
     let side = geometry.side;
-    let atlas = |pixels: &mut [Pixel]| {
-        assert_eq!(pixels.len(), side * side);
-        Atlas {pixels: pixels.as_mut_ptr().cast(), channels: size_of::<Pixel>()}
+    let atlas = |pixels: &mut [u8], channels| {
+        assert_eq!(pixels.len(), side * side * channels);
+        Atlas {pixels: pixels.as_mut_ptr(), channels}
     };
-    let mut buffers = vec![atlas(maps)];
-    buffers.extend(source.map(atlas));
+    let mut buffers = vec![atlas(maps.as_flattened_mut(), STRIDE)];
+    buffers.extend(source.map(|pixels| atlas(pixels.as_flattened_mut(), 14)));
     let (owner, wide_owner) = geometry.owner.view();
     // The atlas owns its masks and indices, and each destination is an
     // exclusive slice of the same dimensions.

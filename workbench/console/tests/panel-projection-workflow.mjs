@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -111,6 +113,26 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   doc=await api(paint+'/undo',{revision:direct.revision});
   const result=await compareFrozenBake(doc,'triplanar-fold');
   assert.equal(result.paintReport.protectedTexelsWritten,0);
+  const jobFolder=path.join(folder,'store','projects',doc.id,'jobs',result.id);
+  const frozenPreview=JSON.parse(await fs.readFile(path.join(jobFolder,'paint-input.json'),'utf8'));
+  const response=await fetch(origin+paint+'/live',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({revision:doc.revision,resolution:4096,format:'pbr8'})});
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('x-paint-revision'),String(doc.revision));
+  async function pixelDigest(stream){
+    const hash=createHash('sha256');let length=0;
+    for await(const chunk of stream){hash.update(chunk);length+=chunk.length;}
+    return {length,sha256:hash.digest('hex')};
+  }
+  const nativePreview=await pixelDigest(response.body);
+  const reference=spawn(python,['-X','utf8',path.join(import.meta.dirname,'../paint_worker.py'),'--live-detail'],
+    {stdio:['pipe','pipe','inherit'],windowsHide:true});
+  const exited=once(reference,'close');
+  reference.stdin.end(JSON.stringify({...frozenPreview,liveFormat:'pbr8',liveResolution:4096}));
+  const referencePreview=await pixelDigest(reference.stdout);
+  assert.deepEqual(await exited,[0,null]);
+  assert.equal(nativePreview.length,4096*4096*15);
+  assert.deepEqual(nativePreview,referencePreview,'full-resolution live triplanar color and tangent-space normal data');
   for(const [name,location] of [['color',result.colorUrl],['normal',result.materialUrls.normal]]){
     const response=await fetch(origin+location);assert.ok(response.ok,location);
     await fs.writeFile(path.join(folder,'baked-'+name+'.png'),Buffer.from(await response.arrayBuffer()));

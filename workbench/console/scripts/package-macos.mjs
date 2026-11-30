@@ -12,7 +12,6 @@ import {workspaceRoot} from '../workspace-paths.mjs';
 
 if(process.platform!=='darwin'||process.arch!=='arm64')throw Error('This builder requires Apple Silicon macOS');
 const root=path.resolve(import.meta.dirname,'..'),releaseRoot=path.resolve(process.env.ARACHNE_PACKAGE_OUTPUT_DIR||path.join(root,'release')),versionDir=path.join(releaseRoot,APP_VERSION);
-const python=process.env.ARACHNE_PACKAGE_PYTHON||process.env.ARACHNE_PYTHON||'python3';
 const run=(file,args,options={})=>execFileSync(file,args,{cwd:root,encoding:'utf8',...options});
 const readJSON=async file=>JSON.parse(await fs.readFile(file,'utf8'));
 async function writeJSON(file,value){await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,JSON.stringify(value,null,2)+'\n');}
@@ -47,31 +46,15 @@ try{
   console.log('Copying and verifying the generated demo');
   const inputs=await stageReleaseDemo(workspace,path.join(consoleOut,paintToolsName()));
 
-  console.log('Bundling Node, Python and the local render browser');
-  const py=JSON.parse(run(python,['-c','import sys,numpy,PIL,json; print(json.dumps({"prefix":sys.base_prefix,"version":sys.version.split()[0],"packages":[numpy.__path__[0],PIL.__path__[0]]}))']));
-  const pyOut=path.join(resources,'runtime/python');
+  console.log('Bundling Node and the local render browser');
   await copy(await fs.realpath(process.execPath),path.join(resources,'runtime/node/bin/node'));
-  await copy(path.join(py.prefix,'bin/python3.12'),path.join(pyOut,'bin/python3.12'));
-  const excluded=new Set(['site-packages','test','tests','idlelib','ensurepip','turtledemo','__pycache__']);
-  await tree(path.join(py.prefix,'lib/python3.12'),path.join(pyOut,'lib/python3.12'),p=>!path.relative(path.join(py.prefix,'lib/python3.12'),p).split(path.sep).some(s=>excluded.has(s)));
-  for(const module of py.packages){
-    const site=path.dirname(module),name=path.basename(module),metadata=(await fs.readdir(site)).filter(n=>n.toLowerCase().startsWith(name==='PIL'?'pillow-':name.toLowerCase()+'-')&&n.endsWith('.dist-info'));
-    if(metadata.length!==1)throw Error('Missing Python license/metadata: '+name);
-    for(const entry of [name,...metadata,...(await fs.readdir(site)).filter(n=>n.toLowerCase()===name.toLowerCase()+'.libs')])await tree(path.join(site,entry),path.join(pyOut,'lib/python3.12/site-packages',entry));
-  }
-  const pyEnv={...process.env,PYTHONHOME:pyOut,PYTHONNOUSERSITE:'1',PYTHONDONTWRITEBYTECODE:'1'};delete pyEnv.PYTHONPATH;delete pyEnv.VIRTUAL_ENV;
-  delete pyEnv.ARACHNE_PAINT_KERNEL;
-  run(path.join(pyOut,'bin/python3.12'),['-c',
-    'import numpy,PIL,ssl;from paint_kernel import require_native_paint;require_native_paint();print("Embedded Python and Rust drawing kernel imports passed")'],
-    {env:pyEnv,cwd:consoleOut});
   const browsers=process.env.PLAYWRIGHT_BROWSERS_PATH;
   let browser=process.env.ARACHNE_PACKAGE_BROWSER;
   if(!browser&&browsers){const names=(await fs.readdir(browsers)).filter(n=>n.startsWith('chromium_headless_shell-')).sort();browser=path.join(browsers,names.at(-1)||'', 'chrome-headless-shell-mac-arm64');}
   if(!browser)throw Error('Set ARACHNE_PACKAGE_BROWSER to the headless-shell directory');
   await tree(browser,path.join(resources,'runtime/browser'));
   await copy(path.join(root,'release-support/licenses/Node-LICENSE.txt'),path.join(licenses,'Node-LICENSE.txt'));
-  await copy(path.join(py.prefix,'lib/python3.12/LICENSE.txt'),path.join(licenses,'Python-LICENSE.txt'));
-  await fs.writeFile(path.join(licenses,'README.txt'),'Bundled component notices remain beside their components:\nNode: Node-LICENSE.txt\nPython: Python-LICENSE.txt\nNumPy, Pillow: runtime/python/lib/python3.12/site-packages/*dist-info/\nChromium: runtime/browser/LICENSE.headless_shell\nJavaScript dependencies: workspace/workbench/console/node_modules/*/LICENSE*\nInterface fonts: workspace/workbench/console/public/fonts/\nBlender is installed separately and is not redistributed.\n');
+  await fs.writeFile(path.join(licenses,'README.txt'),'Bundled component notices remain beside their components:\nNode: Node-LICENSE.txt\nChromium: runtime/browser/LICENSE.headless_shell\nJavaScript dependencies: workspace/workbench/console/node_modules/*/LICENSE*\nInterface fonts: workspace/workbench/console/public/fonts/\nBlender is installed separately and is not redistributed.\n');
 
   console.log('Building the native Mac launcher and application icon');
   await fs.mkdir(path.join(contents,'MacOS'),{recursive:true});
@@ -82,7 +65,7 @@ try{
   await fs.writeFile(path.join(contents,'Info.plist'),`<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleName</key><string>阿拉克涅</string><key>CFBundleDisplayName</key><string>阿拉克涅</string><key>CFBundleIdentifier</key><string>com.arachne.workbench.public</string><key>CFBundleExecutable</key><string>Arachne</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleIconFile</key><string>Arachne</string><key>CFBundleShortVersionString</key><string>0.0.1</string><key>CFBundleVersion</key><string>1</string><key>ArachneReleaseVersion</key><string>${APP_VERSION}</string><key>LSMinimumSystemVersion</key><string>14.0</string><key>NSHighResolutionCapable</key><true/><key>LSMultipleInstancesProhibited</key><true/><key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict></dict></plist>\n`);
   for(const name of ['LICENSE','THIRD_PARTY.md'])await copy(path.join(workspaceRoot,name),path.join(workspace,name));
   await copy(path.join(root,'release-support/使用说明.md'),path.join(staging,'使用说明.md'));
-  const info={version:APP_VERSION,packageVersion:PACKAGE_VERSION,tag:RELEASE_TAG,buildId:crypto.randomUUID(),sourceCommit:run('git',['rev-parse','HEAD']).trim(),platform:'macos-arm64',minimumMacOS:'14.0',node:process.version,python:py.version,browser:run(path.join(resources,'runtime/browser/chrome-headless-shell'),['--version']).trim(),created:new Date().toISOString(),macIcon:{source:'bundled',sha256:await hash(appIcon)},inputs};
+  const info={version:APP_VERSION,packageVersion:PACKAGE_VERSION,tag:RELEASE_TAG,buildId:crypto.randomUUID(),sourceCommit:run('git',['rev-parse','HEAD']).trim(),platform:'macos-arm64',minimumMacOS:'14.0',node:process.version,browser:run(path.join(resources,'runtime/browser/chrome-headless-shell'),['--version']).trim(),created:new Date().toISOString(),macIcon:{source:'bundled',sha256:await hash(appIcon)},inputs};
   await writeJSON(path.join(resources,'build-info.json'),info);
   run('/usr/bin/codesign',['--force','--sign','-',app]);run('/usr/bin/codesign',['--verify','--deep','--strict',app]);
   const files={};async function manifest(dir){for(const entry of await fs.readdir(dir,{withFileTypes:true})){const file=path.join(dir,entry.name);if(entry.isDirectory())await manifest(file);else if(entry.isFile())files[path.relative(staging,file)]=await hash(file);else throw Error('Unexpected symlink in release: '+file);}}

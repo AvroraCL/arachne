@@ -1,4 +1,3 @@
-import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {ROOT} from './store.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
@@ -49,16 +48,13 @@ export function livePaintDetail(config,{signal}={}){
   const selection=config.imageSelectionSample;
   const nativeSelection=selection&&(selection.source==='path'||selection.source==='refine'&&selection.edge?.layerId===undefined);
   const nativeExport=config.exportDocument||config.imageProof;
-  let executable=process.env.ARACHNE_PYTHON||'python';
-  let args=['-X','utf8',path.join(ROOT,'paint_worker.py'),'--live-detail'],input=config;
-  if(nativeExport||config.imageDocumentId){
-    try{executable=paintToolsExecutable();}
-    catch(error){return Promise.reject(error);}
-    args=[nativeExport?'image-export':nativeSelection?'image-selection':'image-preview'];
-    if(nativeSelection){
-      const document=config.paint.imageDocuments[config.imageDocumentId];
-      input={size:config.liveResolution,frame:documentFrame(document),assets:config.assets,selection};
-    }
+  let executable,input=config;
+  try{executable=paintToolsExecutable();}
+  catch(error){return Promise.reject(error);}
+  const args=[nativeExport?'image-export':nativeSelection?'image-selection':config.imageDocumentId?'image-preview':'material-preview'];
+  if(nativeSelection){
+    const document=config.paint.imageDocuments[config.imageDocumentId];
+    input={size:config.liveResolution,frame:documentFrame(document),assets:config.assets,selection};
   }
   return new Promise((resolve,reject)=>{
     const task={config,signal,resolve,reject,executable,args,input};

@@ -7,7 +7,7 @@ mod mask_surface;
 mod paint_layers;
 
 use self::decal::Decal;
-use self::documents::{DocumentImage, DocumentRasters};
+use self::documents::{DocumentImage, DocumentRasters, PreviewDocument};
 use self::mask_strokes::MaskStroke;
 use self::mask_surface::MaskSurfaces;
 use self::paint_layers::PaintLayer;
@@ -21,8 +21,9 @@ use crate::material_cache::{MaterialImage, MaterialImageCache};
 use crate::material_eval::BakeGraph;
 use crate::material_mask_stack::{bake_creases, MaskPlan, PreviewMasks};
 use crate::material_mesh::MaterialMesh;
-use crate::material_mix::{pack_bake_pixels, FillBlend, FillSamples, PaintAnchors, WorkingPixel};
-use crate::material_stack::{plan_bake, DRAW, GROUP, SKIP};
+use crate::material_mix::{finish_live, pack_bake_pixels, pack_material_pixels, FillBlend, FillSamples, PaintAnchors, WorkingPixel};
+use crate::material_stack::{plan_material, ANCHOR_INPUT, GROUP, INSPECT_GROUP, INSPECT_MASK, SKIP};
+use crate::preview_wire::write_live_reply;
 use crate::sampling::{sample_material_decal, sample_material_fill, DocumentSamples, MaterialUv};
 use crate::transfer::decode_srgb64;
 use crate::uv_gutter::extend_bake_gutter;
@@ -32,9 +33,10 @@ use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::rc::Rc;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -168,6 +170,8 @@ impl Tiling {
 struct Layer {
     id: String,
     anchor_channels: u8,
+    input_only: bool,
+    inspection: bool,
     groups: Vec<usize>,
     opacity: f64,
     mask: Option<Arc<MaterialImage>>,
@@ -215,12 +219,68 @@ struct TileCoordinates<'a> {
 }
 
 struct ProjectionScene {
-    atlas: MaterialAtlas,
-    mesh: Option<MaterialMesh>,
+    atlas: Rc<MaterialAtlas>,
+    mesh: Option<Rc<MaterialMesh>>,
     frames: Option<RegisteredFillFrames>,
     mask_angles: Vec<[f32; 3]>,
     mask_cache: RefCell<PreviewMasks>,
     references: HashMap<String, FixedTop>,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct AtlasKey {
+    cache: PathBuf,
+    bundle: PathBuf,
+    material: String,
+    step: usize,
+    top: bool,
+}
+
+struct PreviewResources {
+    atlases: IndexMap<AtlasKey, Rc<MaterialAtlas>>,
+    meshes: IndexMap<(PathBuf, PathBuf), Rc<MaterialMesh>>,
+    images: MaterialImageCache,
+    document: Option<PreviewDocument>,
+}
+
+impl PreviewResources {
+    fn new() -> Self {
+        Self {
+            atlases: IndexMap::new(), meshes: IndexMap::new(),
+            images: MaterialImageCache::preview_cache(), document: None,
+        }
+    }
+
+    fn atlas(&mut self, source: &Source, step: usize, top: bool) -> Result<Rc<MaterialAtlas>> {
+        let key = AtlasKey { cache: source.cache_run.clone(), bundle: source.bundle.clone(),
+            material: source.material.clone(), step, top };
+        if let Some(atlas) = self.atlases.shift_remove(&key) {
+            self.atlases.insert(key, Rc::clone(&atlas));
+            return Ok(atlas);
+        }
+        let atlas = Rc::new(MaterialAtlas::bake_surface(
+            key.cache.clone(), key.bundle.clone(), key.material.clone(), step, top,
+        )?);
+        if self.atlases.len() == 2 {
+            self.atlases.shift_remove_index(0);
+        }
+        self.atlases.insert(key, Rc::clone(&atlas));
+        Ok(atlas)
+    }
+
+    fn mesh(&mut self, source: &Source) -> Result<Rc<MaterialMesh>> {
+        let key = (source.bundle.clone(), source.cache_run.join("mapping/faces.npz"));
+        if let Some(mesh) = self.meshes.shift_remove(&key) {
+            self.meshes.insert(key, Rc::clone(&mesh));
+            return Ok(mesh);
+        }
+        let mesh = Rc::new(MaterialMesh::load(&key.0, &key.1)?);
+        if self.meshes.len() == 2 {
+            self.meshes.shift_remove_index(0);
+        }
+        self.meshes.insert(key, Rc::clone(&mesh));
+        Ok(mesh)
+    }
 }
 
 enum MaskCoverage {
@@ -370,6 +430,22 @@ impl TileCoordinates<'_> {
 }
 
 impl Layer {
+    fn inspect(
+        &self, tile: &TileCoordinates<'_>, ids: &[isize], uv: MaterialUv<'_>,
+        result: &mut [WorkingPixel],
+    ) -> Result<()> {
+        let coverage = self.coverage(tile, ids, uv)?;
+        let narrow = crate::transfer::WorkingTransfer::new("srgb");
+        for (index, &id) in ids.iter().enumerate() {
+            let shade = match &coverage {
+                MaskCoverage::Wide(values) => decode_srgb64(values[index][0]) as f32,
+                _ => narrow.decode([coverage.at(index) as f32; 3])[0],
+            };
+            result[id as usize][..3].fill(shade);
+        }
+        Ok(())
+    }
+
     fn has_mask_operations(&self) -> bool {
         self.mask_plan.active() || self.mask_strokes.is_some()
     }
@@ -404,7 +480,7 @@ impl Layer {
             let absolute_ids: Vec<_> = ids.iter().map(|&id| tile.start as isize + id).collect();
             let mut cache = scene.mask_cache.borrow_mut();
             let atlas = &scene.atlas;
-            let mesh = scene.mesh.as_ref();
+            let mesh = scene.mesh.as_deref();
             let angles = &scene.mask_angles;
             let anchors = tile.anchors.borrow();
             let evaluated = match &mut coverage {
@@ -551,6 +627,9 @@ impl Layer {
                 result,
                 written,
             );
+        }
+        if self.inspection {
+            return self.inspect(tile, tile.ids, MaterialUv::Wide(tile.uv), result);
         }
         if let Some(settings) = &self.projection {
             return self.apply_projected(
@@ -745,10 +824,19 @@ struct Stack {
     graph: Option<BakeGraph>,
     linear_base: WorkingPixel,
     encoded_base: Pixel,
+    inspect_group: Option<usize>,
 }
 
-struct BakePixels {
-    maps: Vec<Pixel>,
+struct StackOptions<'a> {
+    side: usize,
+    current: &'a str,
+    inspect: Option<String>,
+    isolated: Option<String>,
+    live: bool,
+}
+
+struct BakePixels<const STRIDE: usize> {
+    maps: Vec<[u8; STRIDE]>,
     graph_source: Option<Vec<Pixel>>,
     written: Vec<u8>,
 }
@@ -767,6 +855,7 @@ impl Stack {
         scope: bool,
         surface_sources: &HashMap<String, SurfaceSource>,
         current_binding: &str,
+        mut preview: Option<&mut PreviewResources>,
     ) -> Result<ProjectionScene> {
         let triplanar_normals = self.projection_normals();
         let generated = self
@@ -805,27 +894,29 @@ impl Stack {
             || triplanar_normals.is_some()
             || current.iter().any(|decal| decal.requires_mesh());
         let needs_top = !scope || current.iter().any(|decal| decal.requires_top());
-        let primary_mesh = needs_mesh
-            .then(|| {
-                MaterialMesh::load(&source.bundle, &source.cache_run.join("mapping/faces.npz"))
+        let primary_mesh = if needs_mesh {
+            Some(if let Some(resources) = preview.as_deref_mut() {
+                resources.mesh(&source)?
+            } else {
+                Rc::new(MaterialMesh::load(&source.bundle, &source.cache_run.join("mapping/faces.npz"))?)
             })
-            .transpose()?;
+        } else { None };
         let mut surfaces = MaskSurfaces::new(
             current_binding,
-            primary_mesh.as_ref(),
+            primary_mesh.as_deref(),
             &source.cache_run,
             surface_sources,
             step,
         );
-        let atlas = MaterialAtlas::bake_surface(
-            source.cache_run,
-            source.bundle,
-            source.material,
-            step,
-            needs_top,
-        )?;
+        let atlas = if let Some(resources) = preview {
+            resources.atlas(&source, step, needs_top)?
+        } else {
+            Rc::new(MaterialAtlas::bake_surface(
+                source.cache_run, source.bundle, source.material, step, needs_top,
+            )?)
+        };
         for decal in current {
-            decal.prepare(&atlas, primary_mesh.as_ref())?;
+            decal.prepare(&atlas, primary_mesh.as_deref())?;
         }
         let mut references = HashMap::new();
         for (key, decals) in by_binding {
@@ -881,14 +972,14 @@ impl Stack {
         }
         drop(surfaces);
         let mask_angles = if creases {
-            bake_creases(primary_mesh.as_ref().expect("edge masks have a mesh"))?
+            bake_creases(primary_mesh.as_deref().expect("edge masks have a mesh"))?
         } else {
             Vec::new()
         };
         let frames = triplanar_normals
             .map(|normals| {
                 RegisteredFillFrames::load(
-                    primary_mesh.as_ref().expect("triplanar fills have a mesh"),
+                    primary_mesh.as_deref().expect("triplanar fills have a mesh"),
                     FillFramesRequest {
                         normals,
                         format: source.format,
@@ -928,17 +1019,25 @@ impl Stack {
         material_plan: Option<Value>,
         mut fill_plans: HashMap<String, Value>,
         mut documents: DocumentRasters,
-        side: usize,
-        current: &str,
+        options: StackOptions<'_>,
+        resources: Option<&mut PreviewResources>,
     ) -> Result<Self> {
+        let StackOptions { side, current, inspect, isolated, live } = options;
+        let (mut preview, mut preview_document) = resources.map_or((None, None), |resources| {
+            (Some(&mut resources.images), Some(&mut resources.document))
+        });
         let defaults = material_catalog()?;
         let defaults = &defaults["channels"];
+        let inspecting = inspect.is_some();
+        let mask_base = serde_json::json!({ "color": "#000000", "metallic": 0, "roughness": 0.5 });
         let mut linear_base = [0.0; 14];
         let mut encoded_base = [0; 14];
         for c in &CHANNELS {
-            let value = match paint.base.get(c.name) {
-                Some(value) if paint.base_channels[c.name] != false => value,
-                _ => &defaults[c.name]["value"],
+            let fallback = &defaults[c.name]["value"];
+            let value = if inspecting {
+                mask_base.get(c.name).unwrap_or(fallback)
+            } else {
+                paint.base.get(c.name).filter(|_| paint.base_channels[c.name] != false).unwrap_or(fallback)
             };
             let offsets = c.start..c.start + c.samples;
             channel_value(c, value)?.store_base(
@@ -946,19 +1045,21 @@ impl Stack {
                 &mut encoded_base[offsets],
             );
         }
-        let planned = plan_bake(&paint.layers)?;
+        let planned = plan_material(&paint.layers, inspect, isolated)?;
         let mut layers: Vec<Option<Layer>> = Vec::with_capacity(planned.len());
         let mut scopes: Vec<Vec<usize>> = Vec::with_capacity(planned.len());
         let mut fills = Vec::new();
-        let mut spatial = material_plan.is_some();
+        let mut spatial = material_plan.is_some() || inspecting;
+        let mut inspect_group = None;
         let mut cache = MaterialImageCache::bake_cache();
-        let graph = material_plan
-            .map(|plan| BakeGraph::new(plan, assets, &mut cache))
+        let graph = material_plan.filter(|_| !inspecting)
+            .map(|plan| BakeGraph::new(plan, assets, &mut cache, preview.as_deref_mut()))
             .transpose()?;
         let mut fill_graphs: HashMap<String, Arc<BakeGraph>> = HashMap::new();
         let image = |id: &Value,
                      channels,
                      cache: &mut MaterialImageCache,
+                     preview: Option<&mut MaterialImageCache>,
                      spatial: &mut bool|
          -> Result<_> {
             if id.is_null() {
@@ -969,7 +1070,11 @@ impl Stack {
                 .and_then(|id| assets.get(id))
                 .ok_or("材质图片依赖不存在")?;
             *spatial = true;
-            Ok(Some(cache.bake_image(file.clone(), channels)?))
+            Ok(Some(if let Some(preview) = preview {
+                preview.preview_image(file.clone(), channels)?
+            } else {
+                cache.bake_image(file.clone(), channels)?
+            }))
         };
         for (index, (mut entry, plan)) in paint.layers.into_iter().zip(planned).enumerate() {
             if plan.action == SKIP {
@@ -983,8 +1088,10 @@ impl Stack {
             ) {
                 return Err("原生填充烘焙不支持此图层".into());
             }
-            let group = plan.action == GROUP;
-            let paint = if entry["kind"] == "paint" {
+            let group = matches!(plan.action, GROUP | INSPECT_GROUP);
+            let inspection = matches!(plan.action, INSPECT_MASK | INSPECT_GROUP);
+            let input_only = plan.action == ANCHOR_INPUT;
+            let paint_layer = if entry["kind"] == "paint" && !inspection {
                 let strokes = entry
                     .get_mut("strokes")
                     .and_then(Value::as_array_mut)
@@ -1000,7 +1107,7 @@ impl Stack {
                 .unwrap_or_default();
             let opacity = entry["opacity"].as_f64().unwrap_or(1.0);
             let mask = if plan.mask_enabled {
-                image(&entry["mask"], 1, &mut cache, &mut spatial)?
+                image(&entry["mask"], 1, &mut cache, preview.as_deref_mut(), &mut spatial)?
             } else {
                 None
             };
@@ -1022,14 +1129,16 @@ impl Stack {
                 entry["maskStrokeOrder"] == "after",
             )?;
             let has_mask_operations = mask_plan.active() || mask_strokes.is_some();
-            spatial |= has_mask_operations || paint.is_some();
+            spatial |= has_mask_operations || paint_layer.is_some();
             if group {
+                if inspection {
+                    inspect_group = Some(index);
+                }
                 if opacity != 1.0 || mask_base != 1.0 || mask.is_some() || has_mask_operations {
                     groups.push(index);
                 }
                 scopes.push(groups.clone());
             } else {
-                debug_assert_eq!(plan.action, DRAW);
                 scopes.push(Vec::new());
                 fills.push(index);
             }
@@ -1038,23 +1147,23 @@ impl Stack {
                 .as_ref()
                 .filter(|tile| tile.rotation != 0.0)
                 .map(Tiling::rotation);
-            let layer_graph = if let Some(id) = entry["materialId"].as_str() {
+            let layer_graph = if let Some(id) = entry["materialId"].as_str().filter(|_| !inspection) {
                 spatial = true;
                 if let Some(graph) = fill_graphs.get(id) {
                     Some(Arc::clone(graph))
                 } else {
                     let plan = fill_plans.remove(id).ok_or("填充层引用的材质不存在")?;
-                    let graph = Arc::new(BakeGraph::new(plan, assets, &mut cache)?);
+                    let graph = Arc::new(BakeGraph::new(plan, assets, &mut cache, preview.as_deref_mut())?);
                     fill_graphs.insert(id.to_owned(), Arc::clone(&graph));
                     Some(graph)
                 }
             } else {
                 None
             };
-            let wants_projection = entry["fillProjection"]["mode"] == "triplanar";
+            let wants_projection = !inspection && entry["fillProjection"]["mode"] == "triplanar";
             let decal = if entry["kind"] == "decal" {
                 let art =
-                    image(&entry["image"], 4, &mut cache, &mut spatial)?.ok_or("缺少贴花图片")?;
+                    image(&entry["image"], 4, &mut cache, preview.as_deref_mut(), &mut spatial)?.ok_or("缺少贴花图片")?;
                 Some(Decal::new(&entry, art, side, current)?)
             } else {
                 None
@@ -1063,11 +1172,16 @@ impl Stack {
             for (channel_index, (channel, &amount)) in
                 CHANNELS.iter().zip(&plan.channels).enumerate()
             {
-                if group || amount <= 0.0 {
+                if group || inspection || amount <= 0.0 || input_only && channel_index != 0 {
                     continue;
                 }
                 let document = entry["documentMaps"][channel.name].as_str()
-                    .map(|id| documents.image(id, matches!(channel.name, "color" | "emission")))
+                    .map(|id| {
+                        if live {
+                            documents.prepare(id, &paint.image_documents, assets, side, preview_document.as_deref_mut())?;
+                        }
+                        documents.image(id, matches!(channel.name, "color" | "emission"))
+                    })
                     .transpose()?;
                 spatial |= document.is_some();
                 let texture = if layer_graph.is_some() || document.is_some() {
@@ -1077,6 +1191,7 @@ impl Stack {
                         &entry["maps"][channel.name],
                         channel.samples as u8,
                         &mut cache,
+                        preview.as_deref_mut(),
                         &mut spatial,
                     )?
                 };
@@ -1118,12 +1233,14 @@ impl Stack {
             layers.push(Some(Layer {
                 id: entry["id"].as_str().ok_or("图层编号无效")?.to_owned(),
                 anchor_channels: plan.anchors,
+                input_only,
+                inspection,
                 groups,
                 opacity,
                 mask,
                 mask_plan,
                 mask_strokes,
-                paint,
+                paint: paint_layer,
                 tiling,
                 graph: layer_graph,
                 projection,
@@ -1138,6 +1255,7 @@ impl Stack {
             graph,
             linear_base,
             encoded_base,
+            inspect_group,
         })
     }
 
@@ -1153,6 +1271,10 @@ impl Stack {
         let mut available: Vec<GroupFrame> = Vec::new();
         for target in self.fills.iter().map(Some).chain(std::iter::once(None)) {
             let layer = target.and_then(|index| self.layers[*index].as_ref());
+            if let Some(layer) = layer.filter(|layer| layer.input_only) {
+                layer.apply(result, tile, graph_work, written)?;
+                continue;
+            }
             let next = layer.map_or(&[][..], |layer| &layer.groups);
             let shared = groups
                 .iter()
@@ -1193,10 +1315,16 @@ impl Stack {
                 layer.apply(result, tile, graph_work, layer_written)?;
             }
         }
+        if let Some(group) = self.inspect_group {
+            self.layers[group].as_ref().unwrap()
+                .inspect(tile, tile.ids, MaterialUv::Wide(tile.uv), result)?;
+        }
         Ok(())
     }
 
-    fn bake(&self, side: usize, surface: Option<&ProjectionScene>) -> Result<BakePixels> {
+    fn bake<const STRIDE: usize>(
+        &self, side: usize, surface: Option<&ProjectionScene>, capture_graph: bool,
+    ) -> Result<BakePixels<STRIDE>> {
         if !self.spatial {
             let mut linear = [[0.0; 14]];
             self.tile(
@@ -1213,8 +1341,8 @@ impl Stack {
                 &mut [],
                 &mut [],
             )?;
-            let mut pixel = [[0; 14]];
-            pack_bake_pixels(&linear, &mut pixel, true);
+            let mut pixel = [[0; STRIDE]];
+            pack_material_pixels(&linear, &mut pixel, true);
             return Ok(BakePixels {
                 maps: vec![pixel[0]; side * side],
                 graph_source: None,
@@ -1222,7 +1350,7 @@ impl Stack {
             });
         }
         const TILE: usize = 32768;
-        let mut pixels = vec![[0; 14]; side * side];
+        let mut pixels = vec![[0; STRIDE]; side * side];
         let mut working = vec![[0.0; 14]; TILE];
         let needs_graph = self.graph.is_some()
             || self
@@ -1231,7 +1359,7 @@ impl Stack {
                 .flatten()
                 .any(|layer| layer.graph.is_some());
         let mut graph_work = vec![[0.0; 14]; if needs_graph { TILE } else { 0 }];
-        let mut graph_source = self.graph.as_ref().map(|_| vec![[0; 14]; side * side]);
+        let mut graph_source = (capture_graph && self.graph.is_some()).then(|| vec![[0; 14]; side * side]);
         let mut written = vec![0; if surface.is_some() { side * side } else { 0 }];
         let ids: Vec<_> = (0..TILE as isize).collect();
         let mut texels = Vec::with_capacity(if needs_graph { TILE } else { 0 });
@@ -1270,12 +1398,14 @@ impl Stack {
                     &mut written[start..start + out.len()]
                 },
             )?;
-            if let Some((graph, source)) = self.graph.as_ref().zip(graph_source.as_mut()) {
-                pack_bake_pixels(result, &mut source[start..start + out.len()], false);
+            if let Some(graph) = &self.graph {
+                if let Some(source) = &mut graph_source {
+                    pack_bake_pixels(result, &mut source[start..start + out.len()], false);
+                }
                 graph.evaluate(result, &texels, side, None, graph_work)?;
-                pack_bake_pixels(graph_work, out, true);
+                pack_material_pixels(graph_work, out, true);
             } else {
-                pack_bake_pixels(result, out, true);
+                pack_material_pixels(result, out, true);
             }
         }
         Ok(BakePixels {
@@ -1343,8 +1473,12 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
         material_plan,
         fill_material_plans,
         DocumentRasters::load(document_sources.as_deref())?,
-        crate::glb_surface_cache::ATLAS / step,
-        inputs.model_fingerprint.as_deref().unwrap_or("original"),
+        StackOptions {
+            side: crate::glb_surface_cache::ATLAS / step,
+            current: inputs.model_fingerprint.as_deref().unwrap_or("original"),
+            inspect: None, isolated: None, live: false,
+        },
+        None,
     )?;
     let triplanar = stack.projection_normals().is_some();
     let surface_scope = triplanar
@@ -1368,9 +1502,10 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
             surface_scope,
             &surface_sources,
             current_binding,
+            None,
         )?;
         let side = scene.atlas.side;
-        let mut pixels = stack.bake(side, Some(&scene))?;
+        let mut pixels = stack.bake(side, Some(&scene), true)?;
         if triplanar {
             extend_bake_gutter(
                 &scene.atlas,
@@ -1379,16 +1514,15 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
                 32 / step,
             );
         }
-        let masks = scene
-            .atlas
-            .into_masks(std::mem::take(&mut pixels.written), surface_scope);
+        let atlas = Rc::try_unwrap(scene.atlas).map_err(|_| "烘焙的 UV 图集仍在使用")?;
+        let masks = atlas.into_masks(std::mem::take(&mut pixels.written), surface_scope);
         (side, pixels, masks)
     } else {
         let (side, masks) = match ordinary_masks {
             Some(masks) => masks,
             None => ordinary()?,
         };
-        (side, stack.bake(side, None)?, masks)
+        (side, stack.bake(side, None, true)?, masks)
     };
     inputs.asset_fingerprints = assets.into_keys().collect();
     write_bake(
@@ -1403,4 +1537,105 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
         pixels.graph_source.as_deref(),
         masks.each_ref().map(Vec::as_slice),
     )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MaterialPreview {
+    source: Source,
+    paint: Paint,
+    assets: IndexMap<String, PathBuf>,
+    material_plan: Option<Value>,
+    #[serde(default)]
+    fill_material_plans: HashMap<String, Value>,
+    #[serde(default)]
+    surface_sources: HashMap<String, SurfaceSource>,
+    model_fingerprint: Option<String>,
+    inspect_mask: Option<String>,
+    isolated_layer: Option<String>,
+    #[serde(default)]
+    uv_guide: bool,
+    live_resolution: usize,
+    live_format: String,
+}
+
+impl MaterialPreview {
+    fn write(self, mut resources: Option<&mut PreviewResources>, output: impl Write) -> Result<()> {
+        let Self {
+            source, paint, assets, material_plan, fill_material_plans, surface_sources,
+            model_fingerprint, inspect_mask, isolated_layer, uv_guide, live_resolution, live_format,
+        } = self;
+        if ![256, 512, 4096].contains(&live_resolution) {
+            return Err("实时贴图分辨率无效".into());
+        }
+        let step = crate::glb_surface_cache::ATLAS / live_resolution;
+        let geometry_layers = paint.layers.iter().any(|layer| {
+            layer["space"] == "uv" || !layer["projector"].is_null() || layer["kind"] == "paint"
+        });
+        let inspecting = inspect_mask.is_some();
+        let current = model_fingerprint.as_deref().unwrap_or("original");
+        let mut stack = Stack::prepare(
+            paint, &assets, material_plan, fill_material_plans, DocumentRasters::load(None)?,
+            StackOptions { side: live_resolution, current, inspect: inspect_mask, isolated: isolated_layer, live: true },
+            resources.as_deref_mut(),
+        )?;
+        let triplanar = stack.projection_normals().is_some();
+        let eligible_surface = uv_guide || triplanar || geometry_layers
+            || stack.layers.iter().flatten().any(|layer| layer.mask_plan.generated());
+        let scene = stack.load_scene(source, step, eligible_surface, &surface_sources, current, resources)?;
+        let gutter = if triplanar && !inspecting { 32 / step } else { 0 };
+        match live_format.as_str() {
+            "legacy" => stack.write_preview::<6>(&scene, gutter, uv_guide, output),
+            "pbr8" => stack.write_preview::<15>(&scene, gutter, uv_guide, output),
+            _ => Err("实时贴图格式无效".into()),
+        }
+    }
+}
+
+impl Stack {
+    fn write_preview<const STRIDE: usize>(
+        &self, scene: &ProjectionScene, gutter: usize, uv_guide: bool, mut output: impl Write,
+    ) -> Result<()> {
+        let atlas = &scene.atlas;
+        let side = atlas.side;
+        let mut pixels = self.bake::<STRIDE>(side, Some(scene), false)?;
+        if gutter != 0 {
+            extend_bake_gutter(atlas, &mut pixels.maps, None, gutter);
+        }
+        finish_live(&mut pixels.maps, side, side, &atlas.protected, &atlas.collision, &pixels.written,
+            uv_guide.then_some(atlas.allowed.as_slice()));
+        output.write_all(pixels.maps.as_flattened())?;
+        Ok(output.flush()?)
+    }
+}
+
+pub fn write_material_preview(input: impl Read, output: impl Write) -> Result<()> {
+    let preview: MaterialPreview = serde_json::from_reader(input)?;
+    let mut resources = (preview.live_resolution < 4096).then(PreviewResources::new);
+    preview.write(resources.as_mut(), output)
+}
+
+pub fn run_material_previews(mut input: impl BufRead, mut output: impl Write) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Job {
+        id: u64,
+        config: serde_json::Value,
+    }
+    let mut resources = PreviewResources::new();
+    let mut line = String::new();
+    while input.read_line(&mut line)? != 0 {
+        let job: Job = serde_json::from_str(&line)?;
+        line.clear();
+        let mut bytes = Vec::new();
+        let result = match serde_json::from_value::<MaterialPreview>(job.config) {
+            Ok(preview) if preview.live_resolution != 4096 => preview.write(Some(&mut resources), &mut bytes),
+            Ok(_) => Err("4K 材质预览需要独立的合成进程".into()),
+            Err(error) => Err(error.into()),
+        };
+        match result {
+            Ok(()) => write_live_reply(&mut output, job.id, &bytes, false, false)?,
+            Err(error) => write_live_reply(&mut output, job.id, error.to_string().as_bytes(), true, false)?,
+        }
+    }
+    Ok(())
 }

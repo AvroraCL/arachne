@@ -8,7 +8,7 @@
 [![macOS on Apple Silicon](https://img.shields.io/badge/macOS-Apple%20Silicon-333333?style=flat-square&logo=apple&logoColor=white)](#apple-silicon-macos)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](#windows-x64)
 [![Node.js 24+](https://img.shields.io/badge/Node.js-24%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)](#run-from-source)
-[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)](#run-from-source)
+[![Rust 1.89+](https://img.shields.io/badge/Rust-1.89%2B-555555?style=flat-square&logo=rust&logoColor=white)](#run-from-source)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3D638C?style=flat-square)](LICENSE)
 
 A local workspace for texturing 3D models
@@ -55,14 +55,10 @@ Clone the repository, then run the commands for your platform from its root.
 
 ### Apple Silicon macOS
 
-The documented environment is macOS 14 or later, Node.js 24, Python 3.12, Rust with Cargo, and the Xcode Command Line Tools.
+Use macOS 14 or later, Node.js 24, Rust 1.89 or later with Cargo, and the Xcode Command Line Tools.
 
 ```sh
 npm --prefix workbench/console ci
-python3.12 -m venv .venv
-. .venv/bin/activate
-python -m pip install -r workbench/console/requirements.txt
-export ARACHNE_PYTHON="$PWD/.venv/bin/python"
 node workbench/console/scripts/build-paint-kernel.mjs
 npm run seed:demo
 npm start
@@ -70,7 +66,7 @@ npm start
 
 ### Windows x64
 
-Install Node.js 24, Python 3.12 x64 with the Python launcher or Python on your PATH, the Rust MSVC toolchain with Cargo, and Visual Studio C++ Build Tools. Open PowerShell in the repository root. The setup command builds the Rust library.
+Install Node.js 24, the Rust 1.89 or later MSVC toolchain with Cargo, and Visual Studio C++ Build Tools. Open PowerShell in the repository root. The setup command builds the Rust library.
 
 ```powershell
 npm.cmd run setup:win
@@ -81,7 +77,7 @@ Open the [local workbench](http://127.0.0.1:8766/) and choose the demo or import
 
 ## Desktop builds
 
-The project also builds an Apple Silicon Mac app and a Windows x64 installer or portable ZIP. The desktop packages bundle the runtimes used by the workbench. See the [Mac build instructions (Chinese)](WORKBENCH.zh-CN.md#构建-mac-应用) or the [Windows packaging instructions (Chinese)](WORKBENCH.zh-CN.md#windows-x64-桌面版).
+The project also builds an Apple Silicon Mac app and a Windows x64 installer or portable ZIP. Python 3.12 with the dependencies in `workbench/console/requirements.txt` is used by reference tests. See the [Mac build instructions (Chinese)](WORKBENCH.zh-CN.md#构建-mac-应用) or the [Windows packaging instructions (Chinese)](WORKBENCH.zh-CN.md#windows-x64-桌面版).
 
 ## License
 

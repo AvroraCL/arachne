@@ -15,7 +15,8 @@ const profile=suppliedProfile?path.resolve(suppliedProfile):await fs.mkdtemp(pat
 await fs.mkdir(profile,{recursive:true});
 const screenshots=process.env.ARACHNE_DESKTOP_SCREENSHOTS;
 const withoutBlender=process.env.ARACHNE_TEST_WITH_BLENDER!=='1'||process.env.ARACHNE_TEST_WITHOUT_BLENDER==='1';
-const env={...process.env,ARACHNE_USER_DATA_DIR:profile,ARACHNE_CYCLES_INTERACTIVE:'0'};
+const env={...process.env,ARACHNE_USER_DATA_DIR:profile,ARACHNE_CYCLES_INTERACTIVE:'0',
+  ARACHNE_PYTHON:path.join(profile,'missing-python')};
 delete env.ELECTRON_RUN_AS_NODE;
 if(process.platform==='win32')delete env.ARACHNE_BLENDER;
 if(withoutBlender)env.ARACHNE_BLENDER=path.join(profile,'missing-blender');

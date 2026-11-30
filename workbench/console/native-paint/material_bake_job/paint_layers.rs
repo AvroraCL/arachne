@@ -177,6 +177,9 @@ impl PaintLayer {
             luminance: (layer.anchor_channels & 2 != 0).then(|| vec![0.0; tile.ids.len()]),
         };
         for fill in &layer.channels {
+            if layer.input_only && fill.index != 0 {
+                continue;
+            }
             let channel = &CHANNELS[fill.index];
             let Some(samples) = &paint.channels[fill.index] else {
                 continue;
@@ -192,6 +195,7 @@ impl PaintLayer {
                     alpha,
                     values,
                     &mut anchors,
+                    layer.input_only,
                 );
             } else {
                 fill.blend.apply_stroke::<1>(
@@ -202,6 +206,7 @@ impl PaintLayer {
                     alpha,
                     values,
                     &mut anchors,
+                    layer.input_only,
                 );
             }
         }

@@ -170,6 +170,9 @@ impl Decal {
         if ids.is_empty() {
             return Ok(());
         }
+        if layer.inspection {
+            return layer.inspect(tile, ids, mask_uv, result);
+        }
         let ink = sample::<4, true>(&self.image, uv, true)?;
         let mask = layer.coverage(tile, ids, mask_uv)?;
         let mut weights = Vec::with_capacity(ids.len());

@@ -110,7 +110,7 @@ impl FillBlend {
 
     pub(crate) fn apply_stroke<const C: usize>(
         &self, target: &mut [WorkingPixel], written: &mut [u8], ids: &[isize], weights: &[f64],
-        alpha: &[f32], values: &[f32], anchors: &mut PaintAnchors,
+        alpha: &[f32], values: &[f32], anchors: &mut PaintAnchors, input_only: bool,
     ) {
         assert_eq!(alpha.len(), ids.len());
         assert_eq!(values.len(), C * ids.len());
@@ -119,7 +119,7 @@ impl FillBlend {
         };
         let empty = GraphSamples { samples: std::ptr::null(), row_stride: 0, channel_stride: 0, kind: 0 };
         let layer = MaterialLayer { mask: empty, decal_alpha: empty, opacity: 1.0, cos: 1.0, sin: 0.0,
-            mark_coverage: false, strokes: true, input_only: false };
+            mark_coverage: false, strokes: true, input_only };
         let channel = MaterialChannel {
             ink: samples(values, C), alpha: samples(alpha, 1), overlay: empty, overlay_alpha: empty,
             column: self.column, components: C, opacity: self.opacity, mode: self.mode,
@@ -140,9 +140,15 @@ pub(crate) struct PaintAnchors {
 }
 
 pub(crate) fn pack_bake_pixels(input: &[WorkingPixel], output: &mut [[u8; WIDTH]], normalize: bool) {
+    pack_material_pixels(input, output, normalize);
+}
+
+pub(crate) fn pack_material_pixels<const STRIDE: usize>(
+    input: &[WorkingPixel], output: &mut [[u8; STRIDE]], normalize: bool,
+) {
     assert_eq!(input.len(), output.len());
     // These typed slices establish the packer's extent and disjointness.
-    unsafe { arachne_pack_material_v3(input.as_ptr(), output.as_mut_ptr().cast(), input.len(), WIDTH, normalize) };
+    unsafe { arachne_pack_material_v3(input.as_ptr(), output.as_mut_ptr().cast(), input.len(), STRIDE, normalize) };
 }
 
 // Use the same order as the material worker's three-component reduction.
@@ -371,7 +377,7 @@ pub unsafe extern "C" fn arachne_pack_material_v3(
     }
 }
 
-fn finish_live<const STRIDE: usize>(
+pub(crate) fn finish_live<const STRIDE: usize>(
     pixels: &mut [[u8; STRIDE]], width: usize, height: usize,
     protected: &[u8], conflict: &[u8], written: &[u8], eligible: Option<&[u8]>,
 ) {

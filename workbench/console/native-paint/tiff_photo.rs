@@ -6,24 +6,13 @@ use rusty_tiff::{
     tags::{compression, photometric},
     Decoder, DecodingResult, Limits, SampleKind, Tag, TiffError,
 };
-use std::fmt;
 use std::fs::File;
 use std::io::{BufReader, Read, Seek};
 use std::path::Path;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const UNREADABLE: &str = "无法读取贴图";
-
-#[derive(Debug)]
-pub struct LegacyTiff;
-
-impl fmt::Display for LegacyTiff {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("此 TIFF 需要兼容解码")
-    }
-}
-
-impl std::error::Error for LegacyTiff {}
+const UNSUPPORTED: &str = "此 TIFF 的压缩方式或通道布局不受支持，请转存为常规 TIFF 或 PNG";
 
 pub(crate) struct TiffPhoto {
     pub image: Image,
@@ -38,7 +27,7 @@ pub(crate) struct TiffPhoto {
 
 fn read_error(error: TiffError) -> Box<dyn std::error::Error> {
     match error {
-        TiffError::Unsupported(_) => LegacyTiff.into(),
+        TiffError::Unsupported(_) => UNSUPPORTED.into(),
         _ => UNREADABLE.into(),
     }
 }
@@ -215,8 +204,8 @@ fn decode_image(
             && (count == 1 || bits == 8 && count == 2 && matches!(extra, Some(0 | 2))))
         || (lab && bits == 8 && count == 3)
         || (cmyk && matches!(count, 4..=6) && (count == 4 || extra == Some(0)));
-    if !safe_layout || (bits < 8 && (count != 1 || !(gray || palette))) {
-        return Err(LegacyTiff.into());
+    if !safe_layout || (bits < 8 && (!matches!(bits, 1 | 2 | 4) || count != 1 || !(gray || palette))) {
+        return Err(UNSUPPORTED.into());
     }
 
     let lab_d50 = if lab {
@@ -248,7 +237,7 @@ fn decode_image(
         }
         let DecodingResult::U8(indices) = read_samples(&mut decoder, path, &info, limits, true)?
         else {
-            return Err(LegacyTiff.into());
+            return Err(UNSUPPORTED.into());
         };
         let color = |index: u8, coverage| {
             let i = usize::from(index);
@@ -309,7 +298,7 @@ fn decode_image(
                 .map(tiff_legacy_gray::quantize_gray16)
                 .collect(),
             DecodingResult::U16(values) => values.into_iter().map(|v| (v >> 8) as u8).collect(),
-            _ => return Err(LegacyTiff.into()),
+            _ => return Err(UNSUPPORTED.into()),
         };
         if data.len() != size[0] * size[1] * count {
             return Err(UNREADABLE.into());

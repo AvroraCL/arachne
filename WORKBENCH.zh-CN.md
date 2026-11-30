@@ -166,7 +166,7 @@ L 调用最近使用的套索，Shift + L 切换自由套索和多边形套索�
 
 ## Windows x64 桌面版
 
-安装版从开始菜单启动。便携版解压完整 ZIP 后双击 `Arachne.exe`。应用在独立窗口打开，内置 Electron、Python 和出图用 Chromium。工程和设置保存在 `%LOCALAPPDATA%\Arachne\Workbench`。Mac 和 Windows 桌面版的设置、工作区布局和最近打开的工程保存在各自的数据目录，服务更换本机端口后仍可恢复。
+安装版从开始菜单启动。便携版解压完整 ZIP 后双击 `Arachne.exe`。应用在独立窗口打开，内置 Electron 和出图用 Chromium。工程和设置保存在 `%LOCALAPPDATA%\Arachne\Workbench`。Mac 和 Windows 桌面版的设置、工作区布局和最近打开的工程保存在各自的数据目录，服务更换本机端口后仍可恢复。
 
 构建时先安装工作台依赖并安装 Playwright Chromium，再运行 `npm run package:win`。构建器会下载并验证固定版本的 Windows 运行时，用宿主系统构建的 Rust 工具解包并压缩便携 ZIP，同时生成 SHA-256 校验文件。从其他系统交叉构建时，用 `ARACHNE_PACKAGE_WIN_BROWSER` 指向 Windows x64 Chromium Headless Shell 目录。安装 NSIS 3.13 后，可用 `npm run package:win:installer` 生成安装程序。
 
@@ -178,16 +178,12 @@ Windows 桌面包默认内置原生 GLB 示例。需要随包分发 Blender 以�
 
 ### Apple Silicon macOS
 
-源码环境需要 Apple Silicon、macOS 14 或更新版本、Node.js 24、Python 3.12、Rust 1.89 或更新版本（含 Cargo）和 Xcode Command Line Tools。如需生成旧版示例或迁移旧 `.blend` 工程，安装 Blender 到「应用程序」，或设置 `ARACHNE_BLENDER` 指向 Blender 可执行文件。
+源码环境需要 Apple Silicon、macOS 14 或更新版本、Node.js 24、Rust 1.89 或更新版本（含 Cargo）和 Xcode Command Line Tools。如需生成旧版示例或迁移旧 `.blend` 工程，安装 Blender 到「应用程序」，或设置 `ARACHNE_BLENDER` 指向 Blender 可执行文件。
 
 在仓库根目录执行：
 
 ```sh
 npm --prefix workbench/console ci
-python3.12 -m venv .venv
-. .venv/bin/activate
-python -m pip install -r workbench/console/requirements.txt
-export ARACHNE_PYTHON="$PWD/.venv/bin/python"
 node workbench/console/scripts/build-paint-kernel.mjs
 npm run seed:demo
 npm start
@@ -213,7 +209,7 @@ npm start
 
 ### Windows x64 开发环境
 
-安装 Node.js 24、Python 3.12 x64、Rust 1.89 或更新版本的 MSVC 工具链（含 Cargo）和 Visual Studio C++ 生成工具。Python 安装时启用 Python 启动器或将 Python 加入 PATH。迁移旧工程时可使用本机 Blender，也可将 `$env:ARACHNE_BLENDER` 设为 `blender.exe` 的完整路径。
+安装 Node.js 24、Rust 1.89 或更新版本的 MSVC 工具链（含 Cargo）和 Visual Studio C++ 生成工具。迁移旧工程时可使用本机 Blender，也可将 `$env:ARACHNE_BLENDER` 设为 `blender.exe` 的完整路径。
 
 在仓库根目录打开 PowerShell：
 
@@ -222,7 +218,7 @@ npm.cmd run setup:win
 npm.cmd run start:win
 ```
 
-首次运行 `setup:win` 会安装依赖、建立 `.venv`、构建 Rust 原生库并生成示例模型。后续用 `start:win` 启动，打开 [本机工作台](http://127.0.0.1:8766/)，按 Ctrl+C 退出。可以通过 `npm.cmd run start:win -- --port 8770` 更换端口。工程默认保存在 `workbench/console/data`。
+首次运行 `setup:win` 会安装依赖、构建 Rust 原生库并生成示例模型。后续用 `start:win` 启动，打开本机工作台，按 Ctrl+C 退出。可以通过 `npm.cmd run start:win -- --port 8770` 更换端口。工程默认保存在 `workbench/console/data`。[本机工作台](http://127.0.0.1:8766/)
 
 Windows 验收覆盖示例、4K 烘焙、贴图和工程 ZIP 回导、建模后原 UV 校验及路径追踪出图。
 
@@ -240,19 +236,19 @@ Windows 验收覆盖示例、4K 烘焙、贴图和工程 ZIP 回导、建模后�
 
 工程保存、恢复、撤销与重做历史、工程路径映射和后台任务调度使用 `workbench/console/native-paint/transaction-wasm` 的 Rust WebAssembly。修改后运行 `node workbench/console/scripts/build-project-transaction-kernel.mjs` 更新分发文件。
 
-桌面启动时由 Rust 工具检查随包绘制库和运行时文件。仍使用 Python 的绘制与烘焙任务按需启动随包解释器。
+桌面启动时由 Rust 工具检查随包绘制库和出图浏览器。材质预览、4K 烘焙及 TIFF 打开和置入使用随包的 Rust 工具。
 
 绘制区的钢笔转选区、选区合并、扩张、收缩、平滑、反选和变换边界由 Rust 直接生成 4K 覆盖图。需要读取图层合成像素的取样和修边沿用现有绘制进程。
 
 ## 构建 Mac 应用
 
-运行 `npm --prefix workbench/console exec -- playwright-core install chromium` 安装 Chromium。将 `ARACHNE_PACKAGE_BROWSER` 设为 Playwright 安装的 `chrome-headless-shell-mac-arm64` 目录。保持上面的 Python 环境已激活，运行 `npm run package:mac`。应用、压缩包和校验文件生成在 `workbench/console/release`。
+运行 `npm --prefix workbench/console exec -- playwright-core install chromium` 安装 Chromium。将 `ARACHNE_PACKAGE_BROWSER` 设为 Playwright 安装的 `chrome-headless-shell-mac-arm64` 目录，再运行 `npm run package:mac`。应用、压缩包和校验文件生成在 `workbench/console/release`。
 
 Web 顶栏、浏览器标签页、macOS 应用和 Windows 工作台都使用阿拉克涅的黑底蓝点图标。图标随源码提供，打包时直接使用。
 
 MCP 使用 stdio，运行 `node workbench/console/paint-mcp.mjs --write` 可启用写入。省略 `--write` 时只读。非默认服务端口用 `ARACHNE_PORT` 指定。
 
-运行 `npm test` 执行单元测试。先用 `npm run seed:demo:legacy` 生成历史示例后，可运行 `npm run verify:demo` 验收无需 Blender 的视口路径追踪、正式 PNG 出图、烘焙、导出回导及旧工程原生交付。运行 `npm --prefix workbench/console run verify:model-import` 可从空数据目录验收 GLB 导入、原 UV 保留、编辑后重建表面、正式出图、完整 ZIP 导出及在空数据目录恢复。运行 `npm --prefix workbench/console run verify:blend-migration` 可验收无视口缓存的旧工程迁移、同版 4K 哈希、原模型离线后的编辑和完整导出。若要额外回归历史 Cycles 接口，可在已安装 Blender 的环境下设置 `ARACHNE_VERIFY_LEGACY_CYCLES=1`。
+运行 `npm test` 前，用 Python 3.12 安装 `workbench/console/requirements.txt` 中的像素参考测试依赖。使用虚拟环境时，将 `ARACHNE_PYTHON` 指向其中的解释器。先用 `npm run seed:demo:legacy` 生成历史示例后，可运行 `npm run verify:demo` 验收无需 Blender 的视口路径追踪、正式 PNG 出图、烘焙、导出回导及旧工程原生交付。运行 `npm --prefix workbench/console run verify:model-import` 可从空数据目录验收 GLB 导入、原 UV 保留、编辑后重建表面、正式出图、完整 ZIP 导出及在空数据目录恢复。运行 `npm --prefix workbench/console run verify:blend-migration` 可验收无视口缓存的旧工程迁移、同版 4K 哈希、原模型离线后的编辑和完整导出。若要额外回归历史 Cycles 接口，可在已安装 Blender 的环境下设置 `ARACHNE_VERIFY_LEGACY_CYCLES=1`。
 
 ## 许可
 

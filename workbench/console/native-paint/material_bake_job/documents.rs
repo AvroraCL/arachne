@@ -1,10 +1,10 @@
 //! Raster inputs from the editable document compositor.
-use super::{Paint, Result, CHANNELS};
+use super::{CHANNELS, Paint, Result};
 use crate::document_raster;
 use crate::icc::profile_bytes;
 use crate::icc_pixels::with_rgba_conversion;
-use crate::material_stack::{plan_bake, DRAW};
-use crate::sampling::{sample_material_document, DocumentSamples};
+use crate::material_stack::{DRAW, plan_bake};
+use crate::sampling::{DocumentSamples, sample_material_document};
 use indexmap::{IndexMap, IndexSet};
 use memmap2::{Mmap, MmapOptions};
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,7 @@ use std::{
     sync::Arc,
 };
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct RasterEntry {
     width: usize,
     height: usize,
@@ -84,7 +84,28 @@ pub(super) fn stage(
 pub(super) struct DocumentRasters {
     directory: PathBuf,
     entries: HashMap<String, RasterEntry>,
-    rasters: HashMap<(String, bool), Arc<Mmap>>,
+    rasters: HashMap<(String, bool), Arc<RasterPixels>>,
+}
+
+pub(super) struct PreviewDocument {
+    document: serde_json::Value,
+    resolution: usize,
+    entry: RasterEntry,
+    pixels: Arc<RasterPixels>,
+}
+
+enum RasterPixels {
+    Mapped(Mmap),
+    Memory(Vec<[u8; 4]>),
+}
+
+impl RasterPixels {
+    fn pixels(&self) -> &[[u8; 4]] {
+        match self {
+            Self::Mapped(pixels) => pixels.as_chunks::<4>().0,
+            Self::Memory(pixels) => pixels,
+        }
+    }
 }
 
 impl DocumentRasters {
@@ -122,29 +143,48 @@ impl DocumentRasters {
             .filter(|&bytes| bytes != 0)
             .ok_or("图像文档像素尺寸无效")?;
         if !self.rasters.contains_key(&key) {
-            let file = File::open(self.directory.join(&entry.file))?;
-            if file.metadata()?.len() != length as u64 {
-                return Err("图像文档像素缓冲区长度不正确".into());
-            }
-            // The job owns these private files. Preparation closes them before
-            // mapping and the server removes them after the baker exits.
-            let raster = if convert {
-                let mut pixels = unsafe { MmapOptions::new().map_copy(&file)? };
+            if let Some(RasterPixels::Memory(raw)) =
+                self.rasters.get(&(id.to_owned(), false)).map(Arc::as_ref)
+            {
+                let mut pixels = raw.clone();
                 with_rgba_conversion(
                     profile_bytes(&entry.space)?,
                     profile_bytes("srgb")?,
                     entry.width,
                     |apply| {
-                        for row in pixels.as_chunks_mut::<4>().0.chunks_exact_mut(entry.width) {
+                        for row in pixels.chunks_exact_mut(entry.width) {
                             apply(row);
                         }
                     },
                 )?;
-                pixels.make_read_only()?
+                self.rasters
+                    .insert(key.clone(), Arc::new(RasterPixels::Memory(pixels)));
             } else {
-                unsafe { MmapOptions::new().map(&file)? }
-            };
-            self.rasters.insert(key.clone(), Arc::new(raster));
+                let file = File::open(self.directory.join(&entry.file))?;
+                if file.metadata()?.len() != length as u64 {
+                    return Err("图像文档像素缓冲区长度不正确".into());
+                }
+                // The job owns these private files. Preparation closes them before
+                // mapping and the server removes them after the baker exits.
+                let raster = if convert {
+                    let mut pixels = unsafe { MmapOptions::new().map_copy(&file)? };
+                    with_rgba_conversion(
+                        profile_bytes(&entry.space)?,
+                        profile_bytes("srgb")?,
+                        entry.width,
+                        |apply| {
+                            for row in pixels.as_chunks_mut::<4>().0.chunks_exact_mut(entry.width) {
+                                apply(row);
+                            }
+                        },
+                    )?;
+                    pixels.make_read_only()?
+                } else {
+                    unsafe { MmapOptions::new().map(&file)? }
+                };
+                self.rasters
+                    .insert(key.clone(), Arc::new(RasterPixels::Mapped(raster)));
+            }
         }
         Ok(DocumentImage {
             pixels: Arc::clone(&self.rasters[&key]),
@@ -152,10 +192,62 @@ impl DocumentRasters {
             srgb: color && entry.space != "linear",
         })
     }
+
+    pub(super) fn prepare(
+        &mut self,
+        id: &str,
+        paint: &HashMap<String, serde_json::Value>,
+        assets: &IndexMap<String, PathBuf>,
+        resolution: usize,
+        preview: Option<&mut Option<PreviewDocument>>,
+    ) -> Result<()> {
+        if self.entries.contains_key(id) {
+            return Ok(());
+        }
+        let document = paint.get(id).ok_or("缺少材质引用的图像文档")?;
+        let preview = preview.filter(|_| {
+            document["layers"]
+                .as_array()
+                .is_some_and(|layers| layers.iter().all(|layer| layer["embedded"].is_null()))
+        });
+        if let Some(last) = preview
+            .as_ref()
+            .and_then(|cache| cache.as_ref())
+            .filter(|last| last.resolution == resolution && last.document == *document)
+        {
+            self.entries.insert(id.to_owned(), last.entry.clone());
+            self.rasters
+                .insert((id.to_owned(), false), Arc::clone(&last.pixels));
+            return Ok(());
+        }
+        let raster = document_raster::texture(id, paint, assets, resolution)?;
+        let [width, height] = raster.size;
+        let space = document["colorSpace"]
+            .as_str()
+            .ok_or("图像文档缺少颜色空间")?;
+        let entry = RasterEntry {
+            width,
+            height,
+            space: space.to_owned(),
+            file: String::new(),
+        };
+        let pixels = Arc::new(RasterPixels::Memory(raster.pixels));
+        if let Some(last) = preview {
+            *last = Some(PreviewDocument {
+                document: document.clone(),
+                resolution,
+                entry: entry.clone(),
+                pixels: Arc::clone(&pixels),
+            });
+        }
+        self.entries.insert(id.to_owned(), entry);
+        self.rasters.insert((id.to_owned(), false), pixels);
+        Ok(())
+    }
 }
 
 pub(super) struct DocumentImage {
-    pixels: Arc<Mmap>,
+    pixels: Arc<RasterPixels>,
     size: [usize; 2],
     srgb: bool,
 }
@@ -168,7 +260,7 @@ impl DocumentImage {
         flip_v: bool,
     ) -> Result<DocumentSamples<C>> {
         sample_material_document(
-            self.pixels.as_chunks::<4>().0,
+            self.pixels.pixels(),
             self.size,
             uv,
             repeat,

@@ -89,21 +89,24 @@ try {
     }
     foreach ($size in 16,24,32,48,64,128,256) { [ShellIcon]::Verify($icon, $size) }
     Write-Host 'PASS Windows loaded the installed ICO at all seven sizes'
-    $env:ARACHNE_PYTHON = Join-Path $resources 'runtime\python\python.exe'
+    if (Test-Path -LiteralPath (Join-Path $resources 'runtime\python')) {
+        throw 'The installer unexpectedly bundled a standalone Python runtime'
+    }
     $env:ARACHNE_PAINT_KERNEL = Join-Path $resources 'workspace\workbench\console\arachne_paint.dll'
     try {
         $paintTools = Join-Path (Split-Path $env:ARACHNE_PAINT_KERNEL) 'arachne-paint-tools.exe'
         if (!(Test-Path -LiteralPath $paintTools)) { throw 'The installed Rust workbench tools are missing' }
+        $env:ARACHNE_PAINT_TOOLS = $paintTools
         node --test tests/service-owner.test.mjs tests/owned-worker.test.mjs
         if ($LASTEXITCODE -ne 0) { throw 'The installed workbench process ownership checks failed' }
-        & $env:ARACHNE_PYTHON -B -c 'from importlib.util import find_spec; assert find_spec("fontTools") is None; from paint_kernel import require_native_paint; require_native_paint()'
+        & $paintTools check-runtime $env:ARACHNE_PAINT_KERNEL (Join-Path $resources 'runtime\browser\chrome-headless-shell.exe')
         if ($LASTEXITCODE -ne 0) { throw 'The installed drawing kernel cannot load' }
         node --test tests/font-metadata.test.mjs
         if ($LASTEXITCODE -ne 0) { throw 'The installed native font metadata or text rendering checks failed' }
-        node --test '--test-name-pattern=^native (affine tiles|selection transforms|gray PNG|document PNG|document raster|document EXR|bicubic resize|clone stages|repair stages|edge inspection|source planes|document framing|brush and move tiles|layer coverage|bucket|preview framing)' tests/image-creative-pixels.test.mjs
+        node --test '--test-name-pattern=^native (affine tiles|selection transforms|gray PNG|document PNG|document raster|document EXR|bicubic resize|clone stages|repair stages|edge inspection|source planes|document framing|brush and move tiles|layer coverage|bucket|preview framing|word-aligned CCITT)' tests/image-creative-pixels.test.mjs
         if ($LASTEXITCODE -ne 0) { throw 'The installed drawing kernels failed pixel or preview compatibility checks' }
     } finally {
-        Remove-Item Env:ARACHNE_PYTHON, Env:ARACHNE_PAINT_KERNEL -ErrorAction SilentlyContinue
+        Remove-Item Env:ARACHNE_PAINT_TOOLS, Env:ARACHNE_PAINT_KERNEL -ErrorAction SilentlyContinue
     }
 
     $env:ARACHNE_DESKTOP_TEST_PROFILE = $profile

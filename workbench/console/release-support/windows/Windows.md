@@ -12,4 +12,4 @@
 
 使用本机 MCP 时，先打开桌面版，再启动 `ArachneMCP.cmd`。加 `--write` 可启用工程写入。
 
-应用源码许可和第三方说明位于 `resources/workspace`。Electron 与 Chromium 的许可随应用分发，Python 及其库的许可位于 `resources/runtime/python`。包含 Blender 5.2.3 的构建随附其许可证，位于 `resources/runtime/blender/license`。 [Blender 官方源码归档](https://download.blender.org/source/blender-5.2.3.tar.xz)
+应用源码许可和第三方说明位于 `resources/workspace`。Electron 与 Chromium 的许可随应用分发。包含 Blender 5.2.3 的构建随附其许可证，位于 `resources/runtime/blender/license`。 [Blender 官方源码归档](https://download.blender.org/source/blender-5.2.3.tar.xz)
