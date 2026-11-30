@@ -6,6 +6,7 @@ use crate::glb_surface_cache::{
     collect_hashes, digest_file, member, read_json, remove_existing, stage, write_json,
 };
 use crate::legacy_atlas::build_legacy_atlases;
+use crate::legacy_blender_surface::is_scene_background;
 use crate::legacy_guides::build_legacy_guides;
 use crate::legacy_viewport::LegacyUvStreams;
 use serde::{Deserialize, Serialize};
@@ -138,12 +139,7 @@ impl LegacyScene {
     fn prepare_capture(&self, objects: &[String]) -> Result<Vec<CaptureStage>> {
         let participating: Vec<_> = objects
             .iter()
-            .filter(|name| {
-                let lower = name.to_lowercase();
-                !["ground", "floor", "backdrop"]
-                    .iter()
-                    .any(|prefix| lower.starts_with(prefix))
-            })
+            .filter(|name| !is_scene_background(name))
             .collect();
         let model = self.out.join("model.blend");
         let cameras = self.source.bundle.join("cameras.json");

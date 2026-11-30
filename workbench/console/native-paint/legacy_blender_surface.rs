@@ -13,6 +13,13 @@ type Point = [f32; 3];
 type Uv = [[f32; 2]; 3];
 type Indices = [i32; 3];
 
+pub(crate) fn is_scene_background(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    ["ground", "floor", "backdrop"]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+}
+
 #[derive(Deserialize)]
 struct SceneSelection {
     objects: Vec<String>,

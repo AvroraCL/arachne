@@ -5,7 +5,7 @@ use crate::mesh_vectors::blender_unit;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     slice::{from_raw_parts, from_raw_parts_mut},
 };
 
@@ -23,11 +23,17 @@ fn multiply(left: &Matrix, right: &Matrix) -> Matrix {
     left.map(|row| std::array::from_fn(|j| dot(row, right.map(|column| column[j]))))
 }
 
+fn transform_point(matrix: &Matrix, [x, y, z]: Point) -> Point {
+    std::array::from_fn(|i| dot(matrix[i], [x, y, z, 1.0]))
+}
+
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Request {
     basis: [[f64; 4]; 4],
     inverse: [[f64; 4]; 4],
     steps: Vec<Step>,
+    vertex_counts: HashMap<String, usize>,
 }
 
 #[derive(Deserialize)]
@@ -45,9 +51,20 @@ struct Target {
 #[derive(Serialize)]
 struct Plan {
     delta: Matrix,
-    meshes: IndexMap<String, BTreeSet<usize>>,
+    meshes: IndexMap<String, VertexTransfer>,
     objects: Vec<String>,
 }
+
+#[derive(Serialize)]
+#[serde(tag = "transfer", rename_all = "camelCase")]
+enum VertexTransfer {
+    All,
+    Bulk { indices: BTreeSet<u32> },
+    Sparse { indices: BTreeSet<u32> },
+}
+
+const INVALID_VERTEX: &str = "建模命令顶点超出原拓扑范围";
+const INVALID_OBJECT: &str = "建模命令引用了不存在的原模型物体";
 
 fn plan(request: Request) -> Result<Vec<Plan>, &'static str> {
     let basis = request.basis.map(|row| row.map(|value| value as f32));
@@ -62,17 +79,42 @@ fn plan(request: Request) -> Result<Vec<Plan>, &'static str> {
             let mut meshes: IndexMap<_, BTreeSet<_>> = IndexMap::new();
             let mut objects = Vec::new();
             for target in step.targets {
+                let &vertex_count = request
+                    .vertex_counts
+                    .get(&target.object)
+                    .ok_or(INVALID_OBJECT)?;
                 if let Some(vertices) = target.vertices {
                     let selected = meshes.entry(target.object).or_default();
                     for vertex in vertices {
-                        selected.insert(
-                            usize::try_from(vertex).map_err(|_| "建模命令顶点超出原拓扑范围")?,
-                        );
+                        let vertex = u32::try_from(vertex).map_err(|_| INVALID_VERTEX)?;
+                        if vertex as usize >= vertex_count {
+                            return Err(INVALID_VERTEX);
+                        }
+                        selected.insert(vertex);
                     }
                 } else {
                     objects.push(target.object);
                 }
             }
+            let meshes = meshes
+                .into_iter()
+                .map(|(name, indices)| {
+                    let vertex_count = request.vertex_counts[&name];
+                    let count = indices.len();
+                    if count == 0 {
+                        return Err(INVALID_VERTEX);
+                    }
+                    let transfer = if count == vertex_count {
+                        VertexTransfer::All
+                    } else if count >= vertex_count.div_ceil(16).max(1024) {
+                        // Blender's bulk RNA methods copy even the untouched vertices.
+                        VertexTransfer::Bulk { indices }
+                    } else {
+                        VertexTransfer::Sparse { indices }
+                    };
+                    Ok((name, transfer))
+                })
+                .collect::<Result<_, _>>()?;
             Ok(Plan {
                 delta,
                 meshes,
@@ -85,7 +127,7 @@ fn plan(request: Request) -> Result<Vec<Plan>, &'static str> {
 /// # Safety
 /// Input has length readable bytes, and size is writable and disjoint.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_blender_model_steps_v1(
+pub unsafe extern "C" fn arachne_blender_model_steps_v2(
     input: *const u8,
     length: usize,
     size: &mut usize,
@@ -124,9 +166,29 @@ pub unsafe extern "C" fn arachne_blender_model_vertices_v1(
     count: usize,
 ) {
     for point in unsafe { from_raw_parts_mut(positions, count) } {
-        let [x, y, z] = *point;
-        *point = std::array::from_fn(|i| dot(matrix[i], [x, y, z, 1.0]));
+        *point = transform_point(matrix, *point);
     }
+}
+
+/// # Safety
+/// Positions are initialized with vertex_count writable XYZ rows, disjoint
+/// from matrix and the count initialized indices in selection.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_blender_model_indexed_vertices_v1(
+    matrix: &Matrix,
+    positions: *mut Point,
+    vertex_count: usize,
+    selection: *const u32,
+    count: usize,
+) -> bool {
+    let positions = unsafe { from_raw_parts_mut(positions, vertex_count) };
+    for &index in unsafe { from_raw_parts(selection, count) } {
+        let Some(point) = positions.get_mut(index as usize) else {
+            return false;
+        };
+        *point = transform_point(matrix, *point);
+    }
+    true
 }
 
 /// # Safety

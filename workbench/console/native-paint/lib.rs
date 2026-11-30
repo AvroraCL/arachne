@@ -262,6 +262,7 @@ mod legacy_atlas;
 mod legacy_gltf;
 mod legacy_guides;
 mod legacy_scene;
+mod legacy_viewport_scene;
 mod legacy_topology;
 mod legacy_uv_audit;
 mod legacy_visibility;

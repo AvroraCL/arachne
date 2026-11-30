@@ -3,7 +3,9 @@
 use crate::file_hash::sha256_reader;
 use crate::glb_registration::{set, Object};
 use crate::glb_surface_cache::write_json;
+use indexmap::IndexMap;
 use serde::Deserialize;
+use serde_json::json;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -17,6 +19,7 @@ struct Config {
     source_sha256: String,
     out: PathBuf,
     destination: PathBuf,
+    material: Option<String>,
 }
 
 pub(crate) struct LegacyUvStreams {
@@ -80,6 +83,17 @@ pub fn finish_legacy_viewport(config: &Path) -> Result<()> {
     drop(file);
     let mut metadata: Object =
         serde_json::from_slice(&fs::read(config.out.join("viewport-scene.json"))?)?;
+    if let Some(slots) = metadata.shift_remove("material_slots") {
+        let target = config.material.as_deref().ok_or("视口缺少登记的目标材质")?;
+        let mut counts = IndexMap::<String, usize>::new();
+        for name in serde_json::from_str::<Vec<String>>(slots.get())? {
+            *counts.entry(name).or_default() += 1;
+        }
+        let materials: Vec<_> = counts.into_iter().map(|(name, objects)| {
+            json!({"target": name == target, "name": name, "objects": objects})
+        }).collect();
+        set(&mut metadata, "materials", materials)?;
+    }
     set(&mut metadata, "source_sha256", config.source_sha256)?;
     set(&mut metadata, "uv_before", &uv)?;
     set(&mut metadata, "uv_after", &uv)?;

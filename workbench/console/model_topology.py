@@ -1,38 +1,35 @@
 """Export Blender vertex and polygon IDs alongside viewport geometry."""
 from array import array
+from ctypes import c_size_t, c_void_p
 import json
 import sys
 from pathlib import Path
 
 import bpy
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from blender_viewport import select_viewport_meshes, viewport_meshes
+from native_paint_library import native_paint_library
+
 
 def annotate(source, output):
     bpy.ops.wm.open_mainfile(filepath=str(source),load_ui=False)
-    meshes = [obj for obj in bpy.context.scene.objects if obj.type=='MESH' and
-              not obj.name.lower().startswith(('ground','floor','backdrop'))]
-    if not meshes:
-        raise ValueError('Source scene contains no model meshes')
-    fallback = None
-    for obj in meshes:
-        for slot in obj.material_slots:
-            if slot.material is None:
-                if fallback is None:
-                    fallback = bpy.data.materials.new('Unassigned viewport material')
-                    fallback.use_nodes = True
-                slot.material = fallback
+    meshes, _ = viewport_meshes(fill_slots=True)
+    fill_ids = getattr(native_paint_library(), 'arachne_blender_topology_ids_v1', None)
+    if fill_ids is None:
+        raise RuntimeError('缺少 Rust 拓扑编号组件，请重新构建原生组件或更新桌面版')
+    fill_ids.argtypes = [c_void_p, c_size_t]
+    fill_ids.restype = None
     for mesh in {obj.data for obj in meshes}:
         if not mesh.polygons:
             continue
         for name, domain, count in (('_arachne_vertex','POINT',len(mesh.vertices)),
                                     ('_arachne_polygon','FACE',len(mesh.polygons))):
             attribute = mesh.attributes.new(name,'FLOAT',domain)
-            attribute.data.foreach_set('value',array('f', range(count)))
-    bpy.ops.object.select_all(action='DESELECT')
-    for obj in meshes:
-        obj.hide_set(False)
-        obj.select_set(True)
-    bpy.context.view_layer.objects.active = meshes[0]
+            ids = array('f', [0.0]) * count
+            fill_ids(ids.buffer_info()[0], count)
+            attribute.data.foreach_set('value', ids)
+    select_viewport_meshes(meshes)
     bpy.ops.export_scene.gltf(filepath=str(output),export_format='GLB',use_selection=True,
                               export_texcoords=True,export_normals=True,export_cameras=False,
                               export_lights=False,export_animations=False,export_apply=False,

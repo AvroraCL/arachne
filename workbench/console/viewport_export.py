@@ -8,6 +8,7 @@ import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from blender_uv import write_uv_stream
+from blender_viewport import select_viewport_meshes, viewport_meshes
 
 
 def export_viewport(config):
@@ -15,17 +16,14 @@ def export_viewport(config):
     out = Path(config['out'])
     out.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.open_mainfile(filepath=str(source), load_ui=False)
-    meshes = [o for o in bpy.context.scene.objects if o.type == 'MESH' and
-              not o.name.lower().startswith(('ground', 'floor', 'backdrop'))]
-    if not meshes:
-        raise ValueError('Source scene contains no model meshes')
+    meshes, vertices = viewport_meshes()
     write_uv_stream(out / 'viewport-uv-before.bin', meshes)
-    mats, counts = {}, {}
+    mats, slot_names = {}, []
     for obj in meshes:
         for slot in obj.material_slots:
             original = slot.material
             name = original.name if original else '(none)'
-            counts[name] = counts.get(name, 0) + 1
+            slot_names.append(name)
             if original:
                 original['sourceMaterial'] = name
                 original['arachneTarget'] = name == config['material']
@@ -39,11 +37,7 @@ def export_viewport(config):
                 slot.material = mats[name]
     if config['material'] not in mats:
         raise ValueError('Registered target material is absent from source scene')
-    bpy.ops.object.select_all(action='DESELECT')
-    for obj in meshes:
-        obj.hide_set(False)
-        obj.select_set(True)
-    bpy.context.view_layer.objects.active = meshes[0]
+    select_viewport_meshes(meshes)
     bpy.ops.export_scene.gltf(filepath=str(out / 'model.glb'), export_format='GLB',
                               use_selection=True, export_extras=True, export_texcoords=True,
                               export_normals=True, export_cameras=False, export_lights=False,
@@ -51,9 +45,8 @@ def export_viewport(config):
     write_uv_stream(out / 'viewport-uv-after.bin', meshes)
     scene = {
         'mesh_count': len(meshes),
-        'vertex_count': sum(len(obj.data.vertices) for obj in meshes),
-        'materials': [{'name': name, 'target': name == config['material'], 'objects': counts[name]}
-                      for name in mats]
+        'vertex_count': vertices,
+        'material_slots': slot_names,
     }
     (out / 'viewport-scene.json').write_text(json.dumps(scene, ensure_ascii=False), encoding='utf-8')
 
