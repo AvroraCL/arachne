@@ -3,7 +3,7 @@ import path from 'node:path';
 
 const pending='.save-pending.json';
 const invalid=()=>Object.assign(Error('工程的待恢复保存记录损坏，原文件已保留'),{status:422,code:'EINVALIDPROJECT'});
-let kernel,active;
+let kernel,active,previewChunk;
 
 const view=(address,length)=>Buffer.from(kernel.memory.buffer,address,length);
 const file=(address,length)=>path.join(active.folder,view(address,length).toString('utf8'));
@@ -69,15 +69,42 @@ const files={
   }
 };
 
+const preview={
+  copy_header(address,start,count){previewChunk.copy(view(address,count),0,start,start+count);}
+};
+
 function projectKernel(){
   if(!kernel){
     try{
       const module=new WebAssembly.Module(fs.readFileSync(new URL('./public/project-transaction-kernel.wasm',import.meta.url)));
       const clock={valid_timestamp:(address,length)=>Number(Number.isFinite(Date.parse(view(address,length).toString('utf8'))))};
-      kernel=new WebAssembly.Instance(module,{files,clock}).exports;
+      kernel=new WebAssembly.Instance(module,{files,clock,preview}).exports;
     }catch(cause){throw Error('无法加载 Rust 工程保存组件，请重新构建或更新桌面版',{cause});}
   }
   return kernel;
+}
+
+export const previewFrameLimit=()=>projectKernel().preview_reply_limit();
+
+export function createPreviewReplyDecoder(strict){
+  const core=projectKernel();
+  let decoder=core.preview_reply_create(strict);
+  const address=core.preview_reply_transfer(decoder);
+  let transfer;
+  return {
+    expect(id){return !!decoder&&!!core.preview_reply_expect(decoder,id);},
+    advance(chunk,offset){
+      if(!decoder)return 0;
+      previewChunk=chunk;
+      try{return core.preview_reply_advance(decoder,offset,chunk.length);}
+      finally{previewChunk=null;}
+    },
+    transfer(){
+      if(transfer?.buffer!==core.memory.buffer)transfer=view(address,28);
+      return transfer;
+    },
+    close(){if(decoder){core.preview_reply_drop(decoder);decoder=0;}}
+  };
 }
 
 export function callProjectKernel(entry,operation,input,consume){

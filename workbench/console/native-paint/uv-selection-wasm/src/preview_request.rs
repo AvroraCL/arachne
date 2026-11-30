@@ -4,7 +4,7 @@ use crate::document_dimensions::EDITING_SIDE;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-const QUEUE_LIMIT: usize = 16;
+use super::stroke_queue::QUEUE_LIMIT;
 const TARGET_ERROR: &str = "实时预览仅接受当前目标的笔触、变换或材质参数";
 const BATCH_ERROR: &str = "实时笔触批次无效";
 const MIXED_BATCH: &str = "图像笔触必须属于同一文档，材质笔触必须属于同一图层和目标";
@@ -13,7 +13,7 @@ const MOVE_TILES_ERROR: &str = "移动图层准备参数无效";
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct Operation {
+pub(super) struct Operation {
     op: Value,
     action: Value,
     kind: Value,
@@ -27,7 +27,7 @@ struct Operation {
 }
 
 impl Operation {
-    fn stroke(&self) -> Option<[&str; 4]> {
+    pub(super) fn stroke(&self) -> Option<[&str; 4]> {
         if !self.has_stroke {
             return None;
         }
@@ -389,9 +389,4 @@ pub(super) fn process(bytes: &[u8]) -> Value {
         Ok(()) => json!(true),
         Err(error) => json!({ "error": error }),
     }
-}
-
-#[no_mangle]
-pub extern "C" fn image_stroke_queue_limit() -> usize {
-    QUEUE_LIMIT
 }

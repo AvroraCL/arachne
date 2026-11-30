@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createImageStrokeQueue,strokeTarget} from '../public/image-stroke-queue.mjs';
+import {createImageStrokeQueue,strokeReceiptLimit,strokeTarget} from '../public/image-stroke-queue.mjs';
 
 const target={id:'project',documentId:'doc',layerId:'layer',target:'pixels'};
 const operation=ink=>({op:'image',action:'stroke',documentId:target.documentId,layerId:target.layerId,target:'pixels',stroke:{color:ink}});
@@ -132,4 +132,27 @@ test('a held write and a restored journal keep image layer and mask targets in o
  unblock();await first.flush();
  const restored=createImageStrokeQueue({...queueOptions,write:async(op,state)=>{writes.push(op);return doc=committed(doc,state);}});
  assert.ok(restored.restore(doc.id,journal));assert.ok(await restored.retry());assert.deepEqual(writes,[pixel,mask,other]);
+});
+
+test('reopening rejects ambiguous receipts while preserving the local stroke',async()=>{
+ const requestId='abcd0000-0000-4000-8000-000000000001',entry={requestId,operation:operation('red'),attempted:true};
+ const draft={target:[target.id,target.documentId,target.layerId,target.target],expected:2,pending:[entry]};
+ let doc={id:target.id,revision:2,strokeSaveReceipts:[{id:requestId,revision:3}]};
+ let writes=0;
+ const queue=createImageStrokeQueue({read:()=>doc,readLatest:async()=>doc,
+   write:async(_edit,origin)=>{writes++;return doc=committed(doc,origin);},onPreview(){},onStateChange(){},onError(){}});
+ assert.equal(queue.restore(target.id,{...draft,pending:[entry,entry]}),false);
+ assert.equal(queue.restore(target.id,draft),true);
+ assert.equal(await queue.retry(),false);
+ assert.match(queue.failure.message,/保存记录与预期修订不一致/);
+ assert.equal(queue.size,1);
+ doc={id:target.id,revision:draft.expected+strokeReceiptLimit+1};
+ assert.equal(await queue.retry({rebase:true}),false);
+ assert.equal(queue.canRebase,false);
+ assert.equal(queue.size,1);
+ assert.equal(writes,0);
+ doc={...doc,revision:draft.expected+strokeReceiptLimit};
+ assert.equal(await queue.retry({rebase:true}),true);
+ assert.equal(writes,1);
+ assert.equal(queue.size,0);
 });

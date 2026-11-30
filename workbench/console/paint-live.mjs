@@ -42,15 +42,12 @@ function lineWorker(executable,args,{result,fail},encode,decode,env=process.env)
   return {request(id,config){child.stdin.write(JSON.stringify({id,...encode(config)})+'\n');},stop(){child.kill();}};
 }
 function startPreviewWorker(executable,args,handlers){
-  const child=spawn(executable,args,{
-    cwd:ROOT,stdio:['pipe','pipe','inherit'],windowsHide:true,env:{...process.env,OPENBLAS_NUM_THREADS:'1'}
-  });
-  let requestId=null;
   const consume=readPreviewReplies((id,kind,bytes)=>{
-    if(id!==requestId)throw Error('实时预览进程返回了未请求的数据');
-    requestId=null;
     if(kind===1)handlers.result(id,null,Error(bytes.toString('utf8')||'实时合成失败'));
     else handlers.result(id,{bytes,deflated:kind===2},null);
+  },{matchRequests:true});
+  const child=spawn(executable,args,{
+    cwd:ROOT,stdio:['pipe','pipe','inherit'],windowsHide:true,env:{...process.env,OPENBLAS_NUM_THREADS:'1'}
   });
   child.stdout.on('data',chunk=>{
     try{consume(chunk);}
@@ -58,8 +55,9 @@ function startPreviewWorker(executable,args,handlers){
   });
   child.on('error',handlers.fail);
   child.stdin.on('error',handlers.fail);
-  child.on('close',()=>handlers.fail(Error('实时处理进程已退出')));
-  return {request(id,config){requestId=id;child.stdin.write(JSON.stringify({id,config})+'\n');},stop(){child.kill();}};
+  child.on('close',()=>{consume.close();handlers.fail(Error('实时处理进程已退出'));});
+  return {request(id,config){consume.expect(id);child.stdin.write(JSON.stringify({id,config})+'\n');},
+    stop(){consume.close();child.kill();}};
 }
 const fastQueue=createPaintLiveQueue(handlers=>
   startPreviewWorker(paintToolsExecutable(),['material-preview-worker'],handlers));

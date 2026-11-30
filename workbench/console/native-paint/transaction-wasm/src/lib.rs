@@ -8,6 +8,11 @@ mod history;
 #[cfg(target_arch = "wasm32")]
 mod jobs;
 #[cfg(target_arch = "wasm32")]
+#[path = "../../live_frame.rs"]
+mod live_frame;
+#[cfg(target_arch = "wasm32")]
+mod preview_reply;
+#[cfg(target_arch = "wasm32")]
 mod project_catalog;
 #[cfg(target_arch = "wasm32")]
 mod transaction;

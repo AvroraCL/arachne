@@ -2,6 +2,7 @@
 
 use crate::feather_mask::DrawingMask;
 use crate::filters::{blur, gaussian_box};
+use crate::live_frame::{header as live_header, DEFLATED, ERROR, MAX_BODY as LIVE_REPLY_LIMIT, RAW};
 use flate2::{write::{GzEncoder, ZlibEncoder}, Compression};
 use std::io::Write;
 use std::ptr::null_mut;
@@ -55,10 +56,6 @@ fn response_buffer(response: Vec<u8>, length: &mut usize) -> *mut u8 {
     Box::into_raw(response.into_boxed_slice()).cast::<u8>()
 }
 
-const LIVE_REPLY_LIMIT: usize = 68 * 1024 * 1024;
-const LIVE_ERROR: u32 = 1 << 30;
-const LIVE_DEFLATED: u32 = 2 << 30;
-
 pub(crate) fn write_live_reply(
     output: &mut impl Write, id: u64, bytes: &[u8], error: bool, window: bool,
 ) -> std::io::Result<()> {
@@ -68,22 +65,15 @@ pub(crate) fn write_live_reply(
         None
     };
     let (bytes, kind) = if bytes.len() > LIVE_REPLY_LIMIT {
-        ("实时预览超过 68 MiB".as_bytes(), LIVE_ERROR)
+        ("实时预览超过 68 MiB".as_bytes(), ERROR)
     } else if let Some(packed) = packed.as_deref() {
-        (packed, LIVE_DEFLATED)
+        (packed, DEFLATED)
     } else {
-        (bytes, if error { LIVE_ERROR } else { 0 })
+        (bytes, if error { ERROR } else { RAW })
     };
-    let mut header = [0; 12];
-    write_live_header(&mut header, id, kind, bytes.len());
-    output.write_all(&header)?;
+    output.write_all(&live_header(id, kind, bytes.len()))?;
     output.write_all(bytes)?;
     output.flush()
-}
-
-fn write_live_header(header: &mut [u8; 12], id: u64, kind: u32, length: usize) {
-    header[..8].copy_from_slice(&id.to_le_bytes());
-    header[8..].copy_from_slice(&(kind | length as u32).to_le_bytes());
 }
 
 fn deflate_preview<'a>(parts: impl IntoIterator<Item = &'a [u8]>, level: Compression) -> Option<Vec<u8>> {
@@ -123,19 +113,19 @@ pub unsafe extern "C" fn arachne_frame_live_preview_v1(
     id: u64, data: *const u8, length: usize, error: bool, window: bool, header: &mut [u8; 12],
 ) -> *mut u8 {
     let reply = if length > LIVE_REPLY_LIMIT {
-        Some((LIVE_ERROR, "实时预览超过 68 MiB".as_bytes().to_vec()))
+        Some((ERROR, "实时预览超过 68 MiB".as_bytes().to_vec()))
     } else if window && !error {
-        compress_window(unsafe { from_raw_parts(data, length) }).map(|packed| (LIVE_DEFLATED, packed))
+        compress_window(unsafe { from_raw_parts(data, length) }).map(|packed| (DEFLATED, packed))
     } else {
         None
     };
     if let Some((kind, reply)) = reply {
-        write_live_header(header, id, kind, reply.len());
+        *header = live_header(id, kind, reply.len());
         Box::into_raw(reply.into_boxed_slice()).cast::<u8>()
     } else {
         // A window that did not compress still uses the unmodified body.
-        let kind = if error { LIVE_ERROR } else { 0 };
-        write_live_header(header, id, kind, length);
+        let kind = if error { ERROR } else { RAW };
+        *header = live_header(id, kind, length);
         null_mut()
     }
 }

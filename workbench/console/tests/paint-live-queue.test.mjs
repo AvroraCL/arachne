@@ -17,6 +17,7 @@ test('warm preview frame reader preserves binary pixels, errors and empty replie
     const read=readPreviewReplies((id,kind,bytes)=>replies.push([id,kind,bytes]));
     for(const batch of batches)read(batch);
     assert.deepEqual(replies,parts);
+    read.close();
   }
 });
 
@@ -27,7 +28,32 @@ test('warm preview frame reader rejects unknown tags and oversized payloads befo
     header.writeBigUInt64LE(1n);
     header.writeUInt32LE(value,8);
     assert.throws(()=>read(header),/无效数据帧/);
+    read.close();
   }
+});
+
+test('wrong request IDs fail on the header and standalone pixel chunks can be reused',t=>{
+  const header=(id,size)=>{
+    const bytes=Buffer.alloc(12);
+    bytes.writeBigUInt64LE(id);
+    bytes.writeUInt32LE(size,8);
+    return bytes;
+  };
+  const packets=[];
+  const read=readPreviewReplies((id,kind,bytes)=>packets.push({id,kind,bytes}),{matchRequests:true});
+  t.after(read.close);
+  read.expect(Number.MAX_SAFE_INTEGER);
+  assert.throws(()=>read.expect(2),/请求发生冲突/);
+  read(header(BigInt(Number.MAX_SAFE_INTEGER),3));
+  const body=Buffer.from([5,6,7]);
+  read(body);
+  assert.equal(packets[0].id,Number.MAX_SAFE_INTEGER);
+  assert.equal(packets[0].bytes.buffer,body.buffer);
+  assert.equal(packets[0].bytes.byteOffset,body.byteOffset);
+  assert.throws(()=>read(header(2n,previewReplyLimit)),/未请求的数据/);
+  const invalid=readPreviewReplies(()=>assert.fail('invalid id was delivered'));
+  t.after(invalid.close);
+  assert.throws(()=>invalid(header(1n<<53n,0)),/无效数据帧/);
 });
 
 function fixture(options){

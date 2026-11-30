@@ -13,7 +13,7 @@ import {imagePlacement,warpPoint} from './public/image-warp.mjs';
 import {imageLayersThrough,isolateImageLayer,previewImageLayers} from './public/image-layer-tree.mjs';
 import {imageCombineLabels,planImageCombine} from './public/image-layer-combine.mjs';
 import {imageLayerLimit} from './public/image-layer-batch.mjs';
-import {imageStrokeQueueLimit,strokeHeader,strokeReceiptLimit,strokeTarget} from './public/image-stroke-queue.mjs';
+import {imageStrokeQueueLimit,strokeHeader,strokeReceiptLimit} from './public/image-stroke-queue.mjs';
 import {validateObjectNames} from './public/scene-object-names.mjs';
 import {paintChannels,legacyChannels,channelSpecs,activePaintChannels,channelBlendChoices} from './public/paint-channels.mjs';
 import {checkedTexturePreset,textureExportPresets} from './public/texture-export-presets.mjs';
@@ -46,7 +46,7 @@ import {checkRenderPreset,renderBookmarkLimit} from './public/paint-delivery-opt
 import {checkRenderVisibility,updateRenderVisibility} from './public/render-visibility.mjs';
 import {checkRenderOptics} from './public/render-optics.mjs';
 import {checkRenderRegion,renderRegionPixels} from './public/render-region.mjs';
-import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,validSelectionGeometry,validSelectionTransformGeometry,
+import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,validSelectionTransformGeometry,
   validBrushPathGeometry,validBrushTipGeometry,validWorldHitGeometry} from './public/uv-selection-geometry.mjs';
 import {layerParent,layerIsVisible,layerLockOwner,hasMaterialMask,materialMaskFields} from './public/paint-layer-tree.mjs';
 import {applyMaterialLayerArrangement,planMaterialLayers} from './public/material-layer-plan.mjs';
@@ -666,13 +666,14 @@ export function applyPlacedMaterial(doc,materialId,placement){
 export function editPaint(doc,{revision,operations,strokeRequestId},sourceVisibility,textureSeeds){
   let receipt;
   if(strokeRequestId!==undefined){
-    if(typeof strokeRequestId!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(strokeRequestId)||
-       !Array.isArray(operations)||operations.length!==1||!strokeTarget(operations[0]))
+    if(!Array.isArray(operations)||operations.length!==1||
+       !processStrokeQueue({check:'receiptTarget',request:strokeRequestId,operation:strokeHeader(operations[0])}))
       throw Error('笔触保存编号无效');
     const digest=crypto.createHash('sha256').update(JSON.stringify(operations)).digest('hex');
     const saved=doc.strokeSaveReceipts?.find(item=>item.id===strokeRequestId);
     if(saved){
-      if(saved.revision!==revision+1||saved.digest!==digest)throw Object.assign(Error('笔触保存编号已被使用'),{status:409,currentRevision:doc.revision});
+      if(!processStrokeQueue({check:'receiptReplay',expected:revision??null,digest,saved}))
+        throw Object.assign(Error('笔触保存编号已被使用'),{status:409,currentRevision:doc.revision});
       return doc;
     }
     receipt={id:strokeRequestId,revision:revision+1,digest};

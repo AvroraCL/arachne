@@ -1,39 +1,39 @@
-export const previewReplyLimit=68*1024*1024;
+import {createPreviewReplyDecoder,previewFrameLimit} from './project-transaction.mjs';
 
-// The worker sends each request ID followed by the frame kind and length.
-// The low 30 bits are the length. The upper bits distinguish raw bytes,
-// an error, and zlib data.
-export function readPreviewReplies(reply){
-  const header=Buffer.allocUnsafe(12);
-  let headerBytes=0,body=null,bodyBytes=0,kind=0,id=0;
-  return chunk=>{
+export const previewReplyLimit=previewFrameLimit();
+
+// Rust scans the wire and supplies copy ranges. Keep pixel bodies in Node's
+// pipe buffers, with a single allocation only when a body spans chunks.
+export function readPreviewReplies(reply,{matchRequests=false}={}){
+  const decoder=createPreviewReplyDecoder(matchRequests);
+  let body=null;
+  function read(chunk){
     let offset=0;
     while(offset<chunk.length){
-      if(headerBytes<header.length){
-        const copied=chunk.copy(header,headerBytes,offset,offset+header.length-headerBytes);
-        offset+=copied;headerBytes+=copied;
-        if(headerBytes<header.length)return;
-        id=Number(header.readBigUInt64LE());
-        const frame=header.readUInt32LE(8);
-        const length=frame&0x3fffffff;
-        kind=frame>>>30;
-        if(!Number.isSafeInteger(id)||kind===3||length>previewReplyLimit)throw Error('实时预览进程返回了无效数据帧');
-        if(length<=chunk.length-offset){
-          const end=offset+length;
-          headerBytes=0;
-          reply(id,kind,chunk.subarray(offset,end));
-          offset=end;
-          continue;
-        }
-        body=Buffer.allocUnsafe(length);bodyBytes=0;
+      const status=decoder.advance(chunk,offset);
+      if(status===0)return;
+      if(status===-1)throw Error('实时预览进程返回了无效数据帧');
+      if(status===-2)throw Error('实时预览进程返回了未请求的数据');
+      const transfer=decoder.transfer();
+      const start=transfer.readUInt32LE(12),bodyStart=transfer.readUInt32LE(16);
+      offset=start+transfer.readUInt32LE(24);
+      if(status===2&&bodyStart===0){
+        reply(transfer.readDoubleLE(0),transfer.readUInt32LE(8),chunk.subarray(start,offset));
+        continue;
       }
-      const copied=chunk.copy(body,bodyBytes,offset,offset+body.length-bodyBytes);
-      offset+=copied;bodyBytes+=copied;
-      if(bodyBytes===body.length){
-        const complete=body;
-        body=null;headerBytes=0;
-        reply(id,kind,complete);
+      if(offset===start)return;
+      if(!body)body=Buffer.allocUnsafe(transfer.readUInt32LE(20));
+      chunk.copy(body,bodyStart,start,offset);
+      if(status===2){
+        const completed=body;
+        body=null;
+        reply(transfer.readDoubleLE(0),transfer.readUInt32LE(8),completed);
       }
     }
+  }
+  read.expect=id=>{
+    if(!decoder.expect(id))throw Error('实时预览请求发生冲突');
   };
+  read.close=()=>{decoder.close();body=null;};
+  return read;
 }

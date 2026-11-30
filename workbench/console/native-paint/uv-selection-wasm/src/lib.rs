@@ -91,6 +91,7 @@ mod selection_draft;
 mod selection_path;
 mod source_materials;
 mod stroke_command;
+mod stroke_queue;
 mod surface_bindings;
 mod vector_geometry;
 mod warp;
@@ -439,6 +440,12 @@ mod wasm {
     pub unsafe extern "C" fn process_preview_request(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::preview_request::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn process_stroke_queue(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::stroke_queue::process(bytes))
     }
 
     #[no_mangle]

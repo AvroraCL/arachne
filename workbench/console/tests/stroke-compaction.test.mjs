@@ -84,8 +84,15 @@ test('a compaction failure leaves the project and undo history byte-for-byte int
     }
     failedExport=undefined;
     WebAssembly.Instance=Instance;
-    doc=editPaint(doc,{revision:doc.revision,operations:[brush]});
+    const request={revision:doc.revision,operations:[brush],strokeRequestId:'abcd0000-0000-4000-8000-000000000001'};
+    doc=editPaint(doc,request);
     assert.equal(doc.paint.imageDocuments.image.layers[0].strokes[0].count,64);
+    const reopened=read(doc.id),committed=fs.readFileSync(project);
+    assert.equal(editPaint(reopened,request),reopened);
+    assert.deepEqual(fs.readFileSync(project),committed);
+    assert.throws(()=>editPaint(reopened,{...request,operations:[{...brush,stroke:{...brush.stroke,color:'#446688'}}]}),
+      {status:409,currentRevision:doc.revision});
+    assert.deepEqual(fs.readFileSync(project),committed);
   `;
   const result=spawnSync(process.execPath,['--input-type=module','-e',program],{
     cwd:path.resolve(import.meta.dirname,'..'),encoding:'utf8',
