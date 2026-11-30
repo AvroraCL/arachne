@@ -14,9 +14,9 @@ import {arrangeImageLayer,duplicateImageLayer,followingClips,groupImageLayers,im
   imageStackBase,removeImageLayer,repairImageClips,ungroupImageLayer,validateImageLayerTree} from './image-layer-tree.mjs';
 import {duplicateImageLayerBatch,imageLayerLimit,planImageLayerDelete,planImageLayerMove} from './image-layer-batch.mjs';
 import {isStrokeBlock,checkStrokeBlock} from './stroke-blocks.mjs';
-import {imageLayoutTargets,layoutPoint} from './image-layout.mjs';
+import {imageLayoutTargets} from './image-layout.mjs';
 import {identityImageSpace,imagePlacement,validImageWarp} from './image-warp.mjs';
-import {transformImageSpaceGeometry} from './uv-selection-geometry.mjs';
+import {mapLayoutLayers,transformImageSpaceGeometry} from './uv-selection-geometry.mjs';
 const record=o=>o&&typeof o==='object'&&!Array.isArray(o),id=s=>typeof s==='string'&&/^[\w-]{1,100}$/.test(s),unit=n=>Number.isFinite(n)&&n>=0&&n<=1;
 const exact=(o,keys)=>record(o)&&Object.keys(o).every(k=>keys.includes(k));
 const label=s=>typeof s==='string'&&!!s.trim()&&s.length<=100;
@@ -475,6 +475,8 @@ export function imageDocumentOperation(paint,o,{requireUnlocked}){
         moved.add(layer.id);
       }
       for(const layer of masks)moveLayerMask(layer,transform);
+      const positions=mapLayoutLayers(targets.filter(layer=>layer.kind==='image'||layer.kind==='shape'),transform);
+      let placed=0;
       for(const layer of targets){
         if(layer.kind==='pixel'){
           (layer.strokes??=[]).push({transformUV:{rect:[0,0,1,1],pivot:transform.pivot,offset:transform.offset,
@@ -482,9 +484,7 @@ export function imageDocumentOperation(paint,o,{requireUnlocked}){
         }else if(layer.kind==='gradient'){
           layer.gradientTransform=transformImageSpace(layer.gradientTransform,transform);
         }else{
-          [layer.x,layer.y]=layoutPoint([layer.x,layer.y],transform);
-          layer.scale*=transform.scale;
-          layer.rotation=((layer.rotation+transform.angle+180)%360+360)%360-180;
+          [layer.x,layer.y,layer.scale,layer.rotation]=positions[placed++];
         }
       }
     }

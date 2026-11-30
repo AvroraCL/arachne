@@ -1,5 +1,6 @@
 import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
-import {boundsCenter,imageLayoutTargets,layoutBounds,layoutKinds,layoutPoint,placedImageBounds,rootLayoutBounds,unionImageBounds,alignImageBounds} from './image-layout.mjs';
+import {boundsCenter,imageLayoutTargets,layoutBounds,layoutKinds,placedImageBounds,rootLayoutBounds,unionImageBounds,alignImageBounds} from './image-layout.mjs';
+import {mapLayoutPoints,snapLayoutAxis} from './uv-selection-geometry.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
 import {createContextActions,chromeButton} from './area-chrome.mjs';
 
@@ -177,7 +178,7 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     box.toggleAttribute('hidden',!bounds);
     if(!bounds)return;
     const [l,t,r,b]=bounds,transform=draft?.transform??identity();
-    const corners=[[l,t],[r,t],[r,b],[l,b]].map(p=>svgPoint(layoutPoint(p,transform)));
+    const corners=mapLayoutPoints([[l,t],[r,t],[r,b],[l,b]],transform).map(svgPoint);
     outline.setAttribute('points',corners.map(p=>p.join(',')).join(' '));
     box.toggleAttribute('data-transforming',!!draft);
     const top=corners[0].map((v,i)=>(v+corners[1][i])/2),edge=corners[1].map((v,i)=>v-corners[0][i]);
@@ -286,16 +287,12 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
       .map(layer=>boundsFor(state,layer)).filter(Boolean);
     for(let i=0;i<2;i++){
       if(shift&&i!==axis)continue;
-      const limit=6/(i?rect.height:rect.width);
-      const positions=[bounds[i],bounds[i+2],boundsCenter(bounds)[i]];
-      const candidates=[...(guidesVisible?referenceLines[i?'y':'x']:[]),0,.5,1,
-        ...nearby.flatMap(box=>[box[i],box[i+2],boundsCenter(box)[i]])];
-      let best=limit;
-      for(const candidate of candidates)for(const position of positions){
-        if(Math.abs(candidate-position)>=Math.abs(best))continue;
-        best=candidate-position;snapped[i]=candidate;
+      const guides=guidesVisible?referenceLines[i?'y':'x']:[];
+      const match=snapLayoutAxis(bounds,guides,nearby,i,6/(i?rect.height:rect.width));
+      if(match){
+        snapped[i]=match[0];
+        offset[i]+=match[1];
       }
-      if(snapped[i]!==null)offset[i]+=best;
     }
     return transform;
   }

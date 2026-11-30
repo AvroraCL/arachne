@@ -9,6 +9,7 @@ use i_overlay::{
 use serde::{Deserialize, Serialize};
 
 mod draft;
+mod layout;
 mod placement;
 mod warp;
 

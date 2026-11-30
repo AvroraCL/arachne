@@ -139,6 +139,73 @@ export function dragWarpGeometry(warp,index,[x,y]){
   return readPairs(data,0,points.length);
 }
 
+export function unionLayoutBounds(entries,pairs=false){
+  if(!entries.length)return null;
+  const stride=pairs?2:4;
+  const data=coordinates(4+stride*entries.length);
+  for(let i=0;i<entries.length;i++)data.set(entries[i],4+stride*i);
+  kernel.union_image_layout_bounds(coordinatePointer,entries.length,pairs);
+  return Array.from(data.subarray(0,4));
+}
+
+export function layoutBoundsCenter(bounds){
+  const data=coordinates(4);
+  data.set(bounds);
+  kernel.center_image_layout_bounds(coordinatePointer);
+  return [data[0],data[1]];
+}
+
+export function mapLayoutPoints(points,{pivot,offset,scale,angle}){
+  if(!points.length)return [];
+  const data=coordinates(2*points.length);
+  writePairs(data,0,points);
+  kernel.transform_image_layout_points(coordinatePointer,points.length,...pivot,...offset,scale,angle);
+  return readPairs(data,0,points.length);
+}
+
+export function mapLayoutLayers(layers,{pivot,offset,scale,angle}){
+  if(!layers.length)return [];
+  const data=coordinates(4*layers.length);
+  for(let i=0;i<layers.length;i++){
+    const {x,y,scale,rotation}=layers[i];
+    data.set([x,y,scale,rotation],i*4);
+  }
+  kernel.transform_image_layout_layers(coordinatePointer,layers.length,...pivot,...offset,scale,angle);
+  return Array.from({length:layers.length},(_,i)=>Array.from(data.subarray(i*4,i*4+4)));
+}
+
+export function mapLayoutBounds(bounds,{pivot,offset,scale,angle}){
+  const data=coordinates(4);
+  data.set(bounds);
+  kernel.transform_image_layout_bounds(coordinatePointer,...pivot,...offset,scale,angle);
+  return Array.from(data);
+}
+
+export function mapLayoutClip(bounds,space){
+  const data=coordinates(10);
+  data.set(bounds);data.set(space,4);
+  kernel.map_image_layout_clip(coordinatePointer);
+  return Array.from(data.subarray(0,4));
+}
+
+export function arrangeLayoutBounds(items,axis,mode){
+  const count=items.length;
+  if(!count||mode===3&&count<2)return [];
+  const length=5*count,data=coordinates(length);
+  for(let i=0;i<count;i++)data.set(items[i].bounds,count+4*i);
+  kernel.arrange_image_layout(coordinatePointer,count,axis,mode);
+  // Sorting can grow WASM memory, so reacquire the view before reading offsets.
+  return Array.from(coordinates(length).subarray(0,count));
+}
+
+export function snapLayoutAxis(bounds,guides,nearby,axis,limit){
+  const data=coordinates(7+guides.length+4*nearby.length);
+  data.set(bounds,2);data[6]=limit;data.set(guides,7);
+  for(let i=0;i<nearby.length;i++)data.set(nearby[i],7+guides.length+4*i);
+  kernel.snap_image_layout_axis(coordinatePointer,guides.length,nearby.length,axis);
+  return Number.isNaN(data[0])?null:[data[0],data[1]];
+}
+
 function editSelection(request){
   requireKernel();
   const input=encoder.encode(JSON.stringify(request));

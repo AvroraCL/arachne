@@ -1,35 +1,21 @@
 import {imageBatchSelection} from './image-layer-batch.mjs';
 import {layerLockOwner,layerTreeOrder} from './paint-layer-tree.mjs';
-import {imagePlacement,quadPoints} from './image-warp.mjs';
+import {identityImageSpace,imagePlacement,quadPoints} from './image-warp.mjs';
+import {arrangeLayoutBounds,layoutBoundsCenter,mapLayoutBounds,mapLayoutClip,
+  unionLayoutBounds} from './uv-selection-geometry.mjs';
 
 export const layoutKinds=['image','shape','pixel','gradient'];
-export const boundsCenter=([left,top,right,bottom])=>[(left+right)/2,(top+bottom)/2];
-export function unionImageBounds(bounds){
-  return bounds.length?[Math.min(...bounds.map(b=>b[0])),Math.min(...bounds.map(b=>b[1])),
-    Math.max(...bounds.map(b=>b[2])),Math.max(...bounds.map(b=>b[3]))]:null;
-}
-export function layoutPoint([x,y],{pivot:[px,py],offset:[dx,dy],scale,angle}){
-  const radians=angle*Math.PI/180,c=Math.cos(radians),s=Math.sin(radians);
-  return [px+dx+scale*((x-px)*c-(y-py)*s),py+dy+scale*((x-px)*s+(y-py)*c)];
-}
-export function layoutBounds(rect,transform){
-  const [x,y,right,bottom]=rect;
-  return unionImageBounds([[x,y],[right,y],[right,bottom],[x,bottom]]
-    .map(point=>layoutPoint(point,transform)).map(([u,v])=>[u,v,u,v]));
-}
+export const boundsCenter=layoutBoundsCenter;
+export const unionImageBounds=unionLayoutBounds;
+export const layoutBounds=mapLayoutBounds;
 export function placedImageBounds(layer,assets){
   if(layer.kind==='gradient'){
     if(!layer.gradient.clip)return [0,0,1,1];
-    const [left,top,right,bottom]=layer.gradient.clip;
-    const [a,b,d,e,x,y]=layer.gradientTransform??[1,0,0,1,0,0];
-    return unionImageBounds([[left,top],[right,top],[right,bottom],[left,bottom]].map(([u,v])=>{
-      const px=a*u+d*v+x,py=b*u+e*v+y;
-      return [px,py,px,py];
-    }));
+    return mapLayoutClip(layer.gradient.clip,layer.gradientTransform??identityImageSpace);
   }
   if(!['shape','image'].includes(layer.kind))return null;
   const placement=imagePlacement(layer,assets);
-  return placement&&unionImageBounds(placement.toCanvasPoints(layer.warp?.points??quadPoints).map(([x,y])=>[x,y,x,y]));
+  return placement&&unionLayoutBounds(placement.toCanvasPoints(layer.warp?.points??quadPoints),true);
 }
 const placementFields=['opacity','blend','visible','maskEnabled','maskDensity','maskFeather','x','y','scale','rotation','stretch'];
 
@@ -111,25 +97,10 @@ export function rootLayoutBounds(layers,root,boundsFor){
 }
 export function alignImageBounds(items,action){
   const axis=action.endsWith('Y')?1:0;
-  const edge=action.startsWith('start')?0:action.startsWith('end')?2:null;
-  const measure=bounds=>edge===null?boundsCenter(bounds)[axis]:bounds[axis+edge];
-  const offsets=new Map();
-  if(action.startsWith('space')){
-    const sorted=items.toSorted((a,b)=>boundsCenter(a.bounds)[axis]-boundsCenter(b.bounds)[axis]);
-    const extent=item=>item.bounds[axis+2]-item.bounds[axis];
-    const span=sorted.at(-1).bounds[axis+2]-sorted[0].bounds[axis];
-    const gap=(span-sorted.reduce((sum,item)=>sum+extent(item),0))/(sorted.length-1);
-    let next=sorted[0].bounds[axis];
-    for(const item of sorted){
-      offsets.set(item.id,next-item.bounds[axis]);
-      next+=extent(item)+gap;
-    }
-  }else{
-    const coordinate=measure(unionImageBounds(items.map(item=>item.bounds)));
-    for(const item of items)offsets.set(item.id,coordinate-measure(item.bounds));
-  }
-  return items.flatMap(({id})=>{
-    const delta=offsets.get(id);
+  const mode=({start:0,center:1,end:2,space:3})[action.slice(0,-1)];
+  const offsets=arrangeLayoutBounds(items,axis,mode);
+  return items.flatMap(({id},i)=>{
+    const delta=offsets[i];
     return Math.abs(delta)>1e-8?[{layerIds:[id],pivot:[0,0],offset:axis?[0,delta]:[delta,0],scale:1,angle:0}]:[];
   });
 }

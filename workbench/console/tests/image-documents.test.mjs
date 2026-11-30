@@ -7,6 +7,26 @@ import {imageDocumentOperation,validateImageDocuments,surfaceToImageCommand,hasI
 import {imageDocumentInput,imageMoveTilesInput,materialFingerprint} from '../paint.mjs';
 import {newImageAdjustment,checkImageAdjustment,imageBlendModes} from '../public/image-adjustments.mjs';
 import {mapImageMaskPoint,mapImageMaskPoints} from '../public/image-warp.mjs';
+import {alignImageBounds,layoutBounds,unionImageBounds} from '../public/image-layout.mjs';
+import {snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
+
+test('layout distributes overlapping bounds stably and snaps within the exclusive guide distance',()=>{
+ const layers=[
+   {id:'wide',bounds:[.125,.25,.625,.75]},
+   {id:'narrow',bounds:[.25,.125,.5,.5]},
+   {id:'fixed',bounds:[.8125,.125,.9375,.375]}
+ ];
+ assert.deepEqual(alignImageBounds(layers,'spaceX').map(t=>[t.layerIds[0],t.offset]),[['narrow',[.34375,0]]]);
+ assert.deepEqual(alignImageBounds(layers,'startY').map(t=>[t.layerIds[0],t.offset]),[['wide',[0,-.125]]]);
+ assert.deepEqual(unionImageBounds([[-.4,-.3,-.2,-.1],[1.2,1.3,1.4,1.5]]),[-.4,-.3,1.4,1.5]);
+ assert.deepEqual(layoutBounds([.25,.25,.375,.5],{pivot:[0,0],offset:[.125,-.25],scale:2,angle:0}),
+   [.625,.25,.875,.75]);
+ const bounds=[.25,.25,.375,.5],guides=[.21875,.28125];
+ assert.deepEqual(snapLayoutAxis(bounds,guides,[],0,.0625),[.21875,-.03125]);
+ assert.equal(snapLayoutAxis(bounds,guides,[],0,.03125),null);
+ assert.deepEqual(snapLayoutAxis(bounds,guides,[[.3828125,.2,.49,.8]],0,.0625),[.3828125,.0078125]);
+});
+
 test('sparse replay keeps opacity, erasing, and transform order across batch flushes',()=>{
  const script=`import numpy as np
 from image_documents import ImageSurface, composite_document
