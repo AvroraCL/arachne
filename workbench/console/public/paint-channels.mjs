@@ -1,14 +1,7 @@
+import {materialGraphSchema} from './uv-selection-geometry.mjs';
+
 // Stable legacy prefix: RGB, metal, rough, diagnostics. V2 appends the other maps.
-export const channelSpecs={
-  color:{name:'颜色',type:'color',value:'#262a30',offset:0,file:'f_16xl_BaseColor.png',srgb:true},
-  metallic:{name:'金属度',type:'scalar',value:0,offset:3,file:'f_16xl_metallic.png'},
-  roughness:{name:'粗糙度',type:'scalar',value:.46,offset:4,file:'f_16xl_roughness.png'},
-  normal:{name:'法线',type:'color',value:'#8080ff',offset:6,file:'f_16xl_normal.png'},
-  height:{name:'高度',type:'scalar',value:.5,offset:9,file:'f_16xl_height.png'},
-  emission:{name:'自发光',type:'color',value:'#000000',offset:10,file:'f_16xl_emission.png',srgb:true},
-  alpha:{name:'不透明度',type:'scalar',value:1,offset:13,file:'f_16xl_alpha.png'},
-  ao:{name:'环境遮蔽',type:'scalar',value:1,offset:14,file:'f_16xl_ao.png'}
-};
+export const channelSpecs=materialGraphSchema().channels;
 export const paintChannels=Object.keys(channelSpecs),legacyChannels=paintChannels.slice(0,3);
 const materialBlendChoices=[
   ['normal','正常'],['multiply','正片叠底'],['screen','滤色'],['overlay','叠加'],

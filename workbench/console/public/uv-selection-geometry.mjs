@@ -339,6 +339,8 @@ const editSelection=request=>projectJSON('edit_selection',request);
 export const planLayerStack=request=>projectJSON('plan_layer_stack',request);
 export const planSmartMaterial=request=>projectJSON('plan_smart_material',request);
 export const processMaterialGraph=request=>projectJSON('process_material_graph',request);
+let graphSchema;
+export const materialGraphSchema=()=>graphSchema??=processMaterialGraph({action:'schema',domain:'f_16xl'});
 export const processProjectLibrary=request=>projectJSON('process_project_library',request);
 export function drawingLayerLimit(){
   requireKernel();

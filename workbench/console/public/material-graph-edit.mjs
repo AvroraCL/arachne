@@ -1,8 +1,7 @@
-import {editNodeGraph,nodeTypes,brushNodeTypes} from './material-graph.mjs';
+import {editNodeGraph} from './material-graph.mjs';
 import {processMaterialGraph} from './uv-selection-geometry.mjs';
 
 export const materialClipboardPrefix='arachne-material-nodes/v1\n';
-const clipboardNodeTypes=[...new Set([...Object.keys(nodeTypes),...Object.keys(brushNodeTypes)])];
 const newId=()=>crypto.randomUUID();
 
 export function connectMaterialPorts(graph,from,to,assets={}){
@@ -31,7 +30,7 @@ export function copyMaterialNodes(graph,selection){
 }
 
 export function parseMaterialClipboard(text){
-  return processMaterialGraph({domain:'f_16xl',action:'edit',operation:{kind:'clipboard',text,nodeTypes:clipboardNodeTypes}});
+  return processMaterialGraph({domain:'f_16xl',action:'edit',operation:{kind:'clipboard',text}});
 }
 
 export function pasteMaterialNodes(graph,fragment,assets={},position=null,id=newId){

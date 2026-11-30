@@ -1,0 +1,92 @@
+{
+  "channels": {
+    "color": {"name":"颜色","type":"color","value":"#262a30","offset":0,"file":"f_16xl_BaseColor.png","srgb":true},
+    "metallic": {"name":"金属度","type":"scalar","value":0,"offset":3,"file":"f_16xl_metallic.png"},
+    "roughness": {"name":"粗糙度","type":"scalar","value":0.46,"offset":4,"file":"f_16xl_roughness.png"},
+    "normal": {"name":"法线","type":"color","value":"#8080ff","offset":6,"file":"f_16xl_normal.png"},
+    "height": {"name":"高度","type":"scalar","value":0.5,"offset":9,"file":"f_16xl_height.png"},
+    "emission": {"name":"自发光","type":"color","value":"#000000","offset":10,"file":"f_16xl_emission.png","srgb":true},
+    "alpha": {"name":"不透明度","type":"scalar","value":1,"offset":13,"file":"f_16xl_alpha.png"},
+    "ao": {"name":"环境遮蔽","type":"scalar","value":1,"offset":14,"file":"f_16xl_ao.png"}
+  },
+  "colorGroups": [
+    ["常用 RGB",[["srgb","颜色（sRGB）"],["display-p3","Display P3"],["adobe-rgb","Adobe RGB (1998)"],["prophoto-rgb","ProPhoto RGB"],["eci-rgb-v2","eciRGB v2（印前）"]]],
+    ["视频与影院",[["rec709","Rec.709"],["rec709-g24","Rec.709（Gamma 2.4）"],["rec2020","Rec.2020"],["rec2020-g24","Rec.2020（Gamma 2.4）"],["dci-p3","DCI-P3（影院）"]]],
+    ["场景线性 RGB",[["linear-srgb","线性 sRGB（颜色）"],["linear-p3","线性 Display P3"],["linear-rec2020","线性 Rec.2020"],["linear-adobe-rgb","线性 Adobe RGB"],["linear-prophoto-rgb","线性 ProPhoto RGB"],["acescg","ACEScg（AP1 线性）"],["aces2065-1","ACES2065-1（AP0 线性）"]]],
+    ["灰度",[["gray-g22","灰度（Gamma 2.2）"],["gray-linear","灰度（线性光）"]]],
+    ["材质数据",[["linear","数据（线性）"]]]
+  ],
+  "material": {
+    "reroute": {"name":"重定向","inputs":{"input":"any"},"outputs":{"output":"any"},"defaults":{}},
+    "paint": {"name":"涂装结果","inputs":{}},
+    "color": {"name":"颜色","inputs":{},"outputs":{"color":"color"},"defaults":{"color":"#808080"}},
+    "value": {"name":"数值","inputs":{},"outputs":{"value":"scalar"},"defaults":{"value":0.5}},
+    "uv": {"name":"UV 坐标","inputs":{},"outputs":{"uv":"vector"},"defaults":{}},
+    "mapping": {"name":"映射","inputs":{"uv":"vector"},"outputs":{"uv":"vector"},"defaults":{"x":0,"y":0,"scale":1,"rotation":0}},
+    "wave": {"name":"波纹纹理","inputs":{"uv":"vector","scale":"scalar","phase":"scalar"},"outputs":{"value":"scalar","color":"color"},"defaults":{"pattern":"bands-x","profile":"sine","scale":5,"phase":0}},
+    "noise": {"name":"噪声纹理","inputs":{"uv":"vector","scale":"scalar"},"outputs":{"value":"scalar"},"defaults":{"scale":5,"detail":2,"roughness":0.5}},
+    "image": {"name":"图像纹理","inputs":{"uv":"vector"},"outputs":{"color":"color","alpha":"scalar","value":"scalar"},"defaults":{"asset":"","colorSpace":"srgb"}},
+    "separateColor": {"name":"分离 RGB","inputs":{"color":"color"},"outputs":{"red":"scalar","green":"scalar","blue":"scalar"},"defaults":{"color":"#000000"}},
+    "combineColor": {"name":"合并 RGB","inputs":{"red":"scalar","green":"scalar","blue":"scalar"},"outputs":{"color":"color"},"defaults":{"red":0,"green":0,"blue":0}},
+    "mix": {"name":"混合颜色","inputs":{"a":"color","b":"color","factor":"scalar"},"outputs":{"color":"color"},"defaults":{"a":"#000000","b":"#ffffff","factor":0.5}},
+    "math": {"name":"数学","inputs":{"a":"scalar","b":"scalar"},"outputs":{"value":"scalar"},"defaults":{"operation":"multiply","a":1,"b":0.5}},
+    "ramp": {"name":"颜色渐变","inputs":{"value":"scalar"},"outputs":{"color":"color"},"defaults":{"low":"#000000","high":"#ffffff","value":0.5}},
+    "pbr": {"name":"基础 PBR","outputs":{"surface":"surface"}},
+    "output": {"name":"材质输出","inputs":{"surface":"surface"},"outputs":{},"defaults":{}}
+  },
+  "brush": {
+    "brush": {"name":"笔刷参数","outputs":{"brush":"brush"},"defaults":{"worldRadius":0.14,"uvRadius":32,"hardness":1,"opacity":1,"flow":1,"spacing":0.18,"smoothing":0,"pressure":true,"pressureSize":false,"mirror":false}},
+    "output": {"name":"笔刷输出","inputs":{"brush":"brush"},"outputs":{},"defaults":{}}
+  },
+  "wavePatterns": {
+    "bands-x": "条纹 · 沿 U",
+    "bands-y": "条纹 · 沿 V",
+    "diagonal": "条纹 · 对角",
+    "rings": "同心环"
+  },
+  "waveProfiles": {
+    "sine": "正弦",
+    "triangle": "三角",
+    "saw": "锯齿"
+  },
+  "brushParamRanges": {
+    "worldRadius": [0.02,0.65],
+    "uvRadius": [2,256],
+    "hardness": [0,1],
+    "opacity": [0,1],
+    "flow": [0.01,1],
+    "spacing": [0.05,2],
+    "smoothing": [0,100],
+    "tipAngle": [-180,180],
+    "roundness": [10,100],
+    "scatter": [0,100],
+    "grain": [0,100]
+  },
+  "brushTipDefaults": {
+    "tipAngle": 0,
+    "roundness": 100,
+    "scatter": 0,
+    "grain": 0
+  },
+  "brushImageFields": [
+    "tipAsset",
+    "textureAsset"
+  ],
+  "brushImageMaxSize": 1024,
+  "portNames": {
+    "input": "输入",
+    "output": "输出",
+    "alpha": "透明度",
+    "value": "数值",
+    "uv": "UV",
+    "scale": "缩放",
+    "phase": "相位",
+    "a": "A",
+    "b": "B",
+    "factor": "系数",
+    "surface": "表面",
+    "red": "红色",
+    "green": "绿色",
+    "blue": "蓝色"
+  }
+}

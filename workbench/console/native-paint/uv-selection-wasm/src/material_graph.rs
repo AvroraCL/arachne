@@ -6,7 +6,10 @@ use std::collections::{HashMap, HashSet};
 
 mod edit;
 pub(super) mod library;
+mod schema;
 mod texture_maps;
+
+use schema::{NodeSpecs, SCHEMA};
 
 const GRAPH: &str = "节点材质格式无效（最多 48 个节点）";
 const NODE: &str = "节点编号或参数无效";
@@ -17,33 +20,35 @@ const SOCKET: &str = "节点插口类型不匹配或输入重复";
 #[serde(rename_all = "camelCase")]
 struct Request {
     action: Action,
-    domain: String,
+    domain: Domain,
     #[serde(default)]
     graph: Value,
-    #[serde(default)]
-    types: HashMap<String, NodeSpec>,
     operation: Option<edit::Operation>,
     #[serde(default)]
     assets: HashMap<String, f64>,
-    #[serde(default)]
-    optional_pbr: Map<String, Value>,
-    #[serde(default)]
-    texture_spaces: Vec<String>,
-    #[serde(default)]
-    wave_patterns: Vec<String>,
-    #[serde(default)]
-    wave_profiles: Vec<String>,
-    #[serde(default)]
-    brush_ranges: IndexMap<String, [f64; 2]>,
-    #[serde(default)]
-    optional_brush: Vec<String>,
-    #[serde(default)]
-    brush_images: Vec<String>,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+enum Domain {
+    #[serde(rename = "f_16xl")]
+    Material,
+    #[serde(rename = "brush")]
+    Brush,
+}
+
+impl Domain {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Material => "f_16xl",
+            Self::Brush => "brush",
+        }
+    }
 }
 
 #[derive(Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 enum Action {
+    Schema,
     Compile,
     CompileLibrary,
     Sockets,
@@ -51,8 +56,9 @@ enum Action {
     Edit,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct NodeSpec {
+    name: String,
     inputs: IndexMap<String, String>,
     outputs: IndexMap<String, String>,
     defaults: Map<String, Value>,
@@ -119,6 +125,7 @@ pub(super) fn process(bytes: &[u8]) -> Value {
     match serde_json::from_slice::<Request>(bytes)
         .map_err(|_| GRAPH.to_owned())
         .and_then(|mut request| match request.action {
+            Action::Schema => Ok(SCHEMA.ui.clone()),
             Action::Sockets => request.sockets().map_err(str::to_owned),
             Action::CompileLibrary => request.compile_library(&request.graph),
             Action::Edit => {
@@ -163,17 +170,15 @@ fn asset_id(value: &str) -> bool {
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
-fn option(value: &Value, choices: &[String]) -> bool {
-    value
-        .as_str()
-        .is_some_and(|s| choices.iter().any(|key| key == s))
-}
-
 fn in_range(value: &Value, min: f64, max: f64) -> bool {
     value.as_f64().is_some_and(|n| (min..=max).contains(&n))
 }
 
 impl Request {
+    fn types(&self) -> &'static NodeSpecs {
+        SCHEMA.specs(self.domain)
+    }
+
     fn sockets(&self) -> Result<Value, &'static str> {
         let nodes = self.graph["nodes"].as_array().ok_or(GRAPH)?;
         let kinds = nodes
@@ -186,7 +191,7 @@ impl Request {
             })
             .collect::<Result<IndexMap<_, _>, _>>()?;
         let links = links(&self.graph)?;
-        Ok(json!(socket_types(&kinds, &links, &self.types)?))
+        Ok(json!(socket_types(&kinds, &links, self.types())?))
     }
 
     fn compile(&self, graph: &Value) -> Result<Value, String> {
@@ -219,7 +224,7 @@ impl Request {
         exact(graph, &["version", "material", "nodes", "links"]).ok_or(GRAPH)?;
         let raw_nodes = graph["nodes"].as_array().ok_or(GRAPH)?;
         if graph["version"].as_f64() != Some(1.0)
-            || graph["material"] != self.domain
+            || graph["material"] != self.domain.as_str()
             || !(2..=48).contains(&raw_nodes.len())
         {
             return Err(GRAPH.into());
@@ -229,7 +234,7 @@ impl Request {
             let node = self.node(value, &nodes)?;
             nodes.insert(node.id, node);
         }
-        let brush = self.domain == "brush";
+        let brush = self.domain == Domain::Brush;
         let mut outputs = nodes
             .values()
             .enumerate()
@@ -253,8 +258,9 @@ impl Request {
         }
         let nodes = &graph.nodes;
         let output_index = graph.output_index;
-        let brush = self.domain == "brush";
-        let types = socket_types(&graph.kinds, links, &self.types)?;
+        let brush = self.domain == Domain::Brush;
+        let specs = self.types();
+        let types = socket_types(&graph.kinds, links, specs)?;
         let mut inputs = vec![IndexMap::new(); nodes.len()];
         for link in links {
             let from = nodes.get_index_of(link.from.node).ok_or(SOCKET)?;
@@ -265,7 +271,7 @@ impl Request {
                 link.from.port,
                 true,
                 &types,
-                &self.types,
+                specs,
             );
             let target = socket(
                 nodes[to].kind,
@@ -273,7 +279,7 @@ impl Request {
                 link.to.port,
                 false,
                 &types,
-                &self.types,
+                specs,
             );
             if source.is_none()
                 || source != target
@@ -354,7 +360,7 @@ impl Request {
             .filter(|key| id(key) && !nodes.contains_key(key))
             .ok_or(NODE)?;
         let kind = value["type"].as_str().ok_or(NODE)?;
-        let spec = self.types.get(kind).ok_or(NODE)?;
+        let spec = self.types().get(kind).ok_or(NODE)?;
         let params = value["params"].as_object().ok_or(NODE)?;
         if !bounded(&value["x"])
             || !bounded(&value["y"])
@@ -364,8 +370,8 @@ impl Request {
             || spec.defaults.keys().any(|key| {
                 !params.contains_key(key)
                     && key != "colorSpace"
-                    && !(kind == "pbr" && self.optional_pbr.contains_key(key))
-                    && !(kind == "brush" && self.optional_brush.contains(key))
+                    && !(kind == "pbr" && SCHEMA.optional_pbr.contains_key(key))
+                    && !(kind == "brush" && SCHEMA.optional_brush(key))
             })
         {
             return Err(NODE);
@@ -402,15 +408,24 @@ impl Request {
                     "渐变中间色标的位置必须在两端之间，按位置排序且不能重合",
                 )
             }
-            ("wave", "pattern") => (option(value, &self.wave_patterns), "波纹模式或波形无效"),
-            ("wave", "profile") => (option(value, &self.wave_profiles), "波纹模式或波形无效"),
+            ("wave", "pattern" | "profile") => (
+                value
+                    .as_str()
+                    .is_some_and(|variant| SCHEMA.wave_option(key, variant)),
+                "波纹模式或波形无效",
+            ),
             ("image", "asset") => (
                 value.as_str().is_some_and(|asset| {
                     asset.is_empty() || asset_id(asset) && self.assets.contains_key(asset)
                 }),
                 "节点图像素材不存在",
             ),
-            ("image", "colorSpace") => (option(value, &self.texture_spaces), "图像颜色空间无效"),
+            ("image", "colorSpace") => (
+                value
+                    .as_str()
+                    .is_some_and(|space| SCHEMA.texture_space(space)),
+                "图像颜色空间无效",
+            ),
             ("math", "operation") => (
                 matches!(
                     value.as_str(),
@@ -418,14 +433,14 @@ impl Request {
                 ),
                 "数学运算无效",
             ),
-            ("brush", key) if self.brush_images.iter().any(|field| field == key) => (
+            ("brush", key) if SCHEMA.brush_images.iter().any(|field| field == key) => (
                 value
                     .as_str()
                     .is_some_and(|id| id.is_empty() || asset_id(id)),
                 "笔刷图片无效",
             ),
-            ("brush", key) if self.brush_ranges.contains_key(key) => {
-                let [min, max] = self.brush_ranges[key];
+            ("brush", key) if SCHEMA.brush_ranges.contains_key(key) => {
+                let [min, max] = SCHEMA.brush_ranges[key];
                 (in_range(value, min, max), "笔刷参数超出范围")
             }
             ("noise", "detail") => (in_range(value, 0.0, 15.0), "噪声细节须在 0 到 15 之间"),
@@ -459,7 +474,7 @@ impl Request {
             .filter(|&(key, value)| match node.kind {
                 "ramp" if key == "stops" => !value.as_array().unwrap().is_empty(),
                 "image" if key == "colorSpace" => value != "srgb",
-                "pbr" => !self.optional_pbr.get(key).is_some_and(|default| {
+                "pbr" => !SCHEMA.optional_pbr.get(key).is_some_and(|default| {
                     default == value || default.as_f64().is_some_and(|n| value.as_f64() == Some(n))
                 }),
                 _ => true,
@@ -513,7 +528,7 @@ impl Request {
                     })
                 }
                 "brush" => Output::Settings(Value::Object(
-                    self.types["brush"]
+                    self.types()["brush"]
                         .defaults
                         .iter()
                         .map(|(key, fallback)| {
@@ -530,7 +545,7 @@ impl Request {
                     let Some(Output::Settings(settings)) = connected("brush") else {
                         unreachable!()
                     };
-                    for (key, &[min, max]) in &self.brush_ranges {
+                    for (key, &[min, max]) in &SCHEMA.brush_ranges {
                         if !in_range(&settings[key], min, max) {
                             return Err(format!("笔刷 {key} 超出范围 {min}–{max}"));
                         }
@@ -598,7 +613,7 @@ fn root<'a>(parents: &HashMap<&'a str, &'a str>, mut id: &'a str) -> &'a str {
 fn socket_types<'a>(
     nodes: &IndexMap<&'a str, &'a str>,
     links: &[Link<'a>],
-    specs: &'a HashMap<String, NodeSpec>,
+    specs: &'a NodeSpecs,
 ) -> Result<HashMap<&'a str, &'a str>, &'static str> {
     let mut parents: HashMap<_, _> = nodes
         .iter()
@@ -638,7 +653,7 @@ fn socket<'a>(
     port: &str,
     output: bool,
     reroutes: &HashMap<&str, &'a str>,
-    specs: &'a HashMap<String, NodeSpec>,
+    specs: &'a NodeSpecs,
 ) -> Option<&'a str> {
     if kind == "reroute" {
         return (port == if output { "output" } else { "input" }).then(|| reroutes[id]);

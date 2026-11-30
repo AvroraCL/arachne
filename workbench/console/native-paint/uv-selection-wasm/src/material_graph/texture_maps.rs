@@ -330,7 +330,7 @@ pub(super) fn build(request: &Request, options: &MapOptions) -> Result<Value, St
 
     let mut nodes = Vec::new();
     let mut add = |kind: &str, id: &str, x, y, overrides: Value| {
-        let mut params = request.types[kind].defaults.clone();
+        let mut params = request.types()[kind].defaults.clone();
         if let Value::Object(overrides) = overrides {
             params.extend(overrides);
         }

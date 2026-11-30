@@ -1,4 +1,4 @@
-use super::{exact, id, Action, Request as GraphRequest};
+use super::{exact, id, Action, Domain, Request as GraphRequest, SCHEMA};
 use indexmap::IndexSet;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -34,16 +34,35 @@ enum Operation {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Request {
+    #[serde(skip, default = "material_validator")]
     material: GraphRequest,
+    #[serde(skip, default = "brush_validator")]
     brush: GraphRequest,
     assets: HashMap<String, Asset>,
-    brush_image_max_size: f64,
     #[serde(default)]
     materials: Value,
     #[serde(default)]
     brushes: Value,
     #[serde(flatten)]
     operation: Operation,
+}
+
+fn material_validator() -> GraphRequest {
+    GraphRequest {
+        action: Action::Edit,
+        domain: Domain::Material,
+        graph: Value::Null,
+        operation: None,
+        assets: HashMap::new(),
+    }
+}
+
+fn brush_validator() -> GraphRequest {
+    GraphRequest {
+        action: Action::EvaluateBrush,
+        domain: Domain::Brush,
+        ..material_validator()
+    }
 }
 
 pub(crate) fn process(bytes: &[u8]) -> Value {
@@ -57,13 +76,11 @@ pub(crate) fn process(bytes: &[u8]) -> Value {
 }
 
 fn run(mut request: Request) -> Result<Value, String> {
-    request.material.action = Action::Edit;
     request.material.assets = request
         .assets
         .iter()
         .map(|(id, asset)| (id.clone(), asset.width * asset.height))
         .collect();
-    request.brush.action = Action::EvaluateBrush;
 
     let (command, referenced) = match &request.operation {
         Operation::Dependencies { kind, graph } => return request.dependencies(*kind, graph),
@@ -189,7 +206,7 @@ impl Request {
             Kind::Materials => ("image", vec!["asset"]),
             Kind::Brushes => (
                 "brush",
-                self.brush.brush_images.iter().map(String::as_str).collect(),
+                SCHEMA.brush_images.iter().map(String::as_str).collect(),
             ),
         };
         let ids: IndexSet<_> = graph["nodes"]
@@ -210,7 +227,7 @@ impl Request {
                     !asset.selection
                         && asset.width > 0.0
                         && asset.height > 0.0
-                        && asset.width.max(asset.height) <= self.brush_image_max_size
+                        && asset.width.max(asset.height) <= SCHEMA.brush_image_max_size
                 })
             })
         {

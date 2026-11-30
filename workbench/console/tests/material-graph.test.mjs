@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {compileMaterialGraph,defaultMaterialGraph,makeNode} from '../public/material-graph.mjs';
 import {channelBlendChoices} from '../public/paint-channels.mjs';
+import {textureColorSpaces} from '../public/image-color-spaces.mjs';
 import {pythonExecutable} from '../python-runtime.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
 
@@ -315,7 +316,15 @@ test('image color space defaults preserve old plans and invalid choices cannot e
   const legacy=compileMaterialGraph(graph,{[asset]:{}});
   image.params.colorSpace='srgb';assert.deepEqual(compileMaterialGraph(graph,{[asset]:{}}),legacy);
   image.params.colorSpace='linear';assert.notDeepEqual(compileMaterialGraph(graph,{[asset]:{}}),legacy);
-  image.params.colorSpace='unknown';assert.throws(()=>compileMaterialGraph(graph,{[asset]:{}}),/颜色空间/);
+  for(const [space] of textureColorSpaces){
+    image.params.colorSpace=space;
+    const plan=compileMaterialGraph(graph,{[asset]:{}});
+    assert.equal(plan.nodes.find(node=>node.id===image.id).params.colorSpace??'srgb',space);
+  }
+  for(const space of ['gray-g22','gray-linear','unknown']){
+    image.params.colorSpace=space;
+    assert.throws(()=>compileMaterialGraph(graph,{[asset]:{}}),/颜色空间/);
+  }
 });
 test('linear-light evaluation, scalar math and image UV mapping agree with typed plans',()=>{
   const g=defaultMaterialGraph();g.nodes.push(makeNode('mix',0,0,'mix'),makeNode('math',0,0,'math'));

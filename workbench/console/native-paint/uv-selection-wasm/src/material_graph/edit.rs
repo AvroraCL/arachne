@@ -1,7 +1,9 @@
-use super::{id, links, texture_maps, Endpoint, Link, Request, GRAPH, NODE};
+use super::{
+    id, links, schema, texture_maps, Domain, Endpoint, Link, Request, GRAPH, NODE, SCHEMA,
+};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 
 const CLIPBOARD_PREFIX: &str = "arachne-material-nodes/v1\n";
@@ -40,7 +42,17 @@ pub(super) enum Operation {
     },
     Clipboard {
         text: String,
-        node_types: Vec<String>,
+    },
+    CreateNode {
+        node_type: String,
+        id: String,
+        x: f64,
+        y: f64,
+    },
+    DefaultGraph {
+        preset: schema::Preset,
+        #[serde(default)]
+        values: Map<String, Value>,
     },
     Paste {
         fragment: Value,
@@ -147,7 +159,14 @@ pub(super) fn apply(request: &Request, mut graph: Value) -> Result<Value, String
             edit_links(request, graph, &drag.detached, &add)
         }
         Operation::Copy { selection } => copy_nodes(&graph, selection).map_err(str::to_owned),
-        Operation::Clipboard { text, node_types } => clipboard(text, node_types),
+        Operation::Clipboard { text } => clipboard(text),
+        Operation::CreateNode {
+            node_type,
+            id,
+            x,
+            y,
+        } => schema::node(request.domain, node_type, id, *x, *y).map_err(str::to_owned),
+        Operation::DefaultGraph { preset, values } => Ok(schema::default_graph(preset, values)),
         Operation::Paste {
             fragment,
             ids,
@@ -368,7 +387,7 @@ fn copy_nodes(graph: &Value, selection: &[String]) -> Result<Value, &'static str
     Ok(json!({"version": 1, "nodes": nodes, "links": internal}))
 }
 
-fn clipboard(text: &str, types: &[String]) -> Result<Value, String> {
+fn clipboard(text: &str) -> Result<Value, String> {
     let json = text
         .strip_prefix(CLIPBOARD_PREFIX)
         .filter(|_| text.encode_utf16().count() <= 128 * 1024)
@@ -385,9 +404,10 @@ fn clipboard(text: &str, types: &[String]) -> Result<Value, String> {
             !id(id_value)
                 || !seen.insert(id_value)
                 || node["type"] == "output"
-                || !node["type"]
-                    .as_str()
-                    .is_some_and(|kind| types.iter().any(|t| t == kind))
+                || !node["type"].as_str().is_some_and(|kind| {
+                    SCHEMA.specs(Domain::Material).contains_key(kind)
+                        || SCHEMA.specs(Domain::Brush).contains_key(kind)
+                })
         })
     {
         return Err(CLIPBOARD.into());
@@ -522,7 +542,7 @@ fn insert_node(request: &Request, graph: Value, id: &str, link: &Value) -> Resul
         .iter()
         .find(|node| node_id(node) == id)
         .and_then(|node| node["type"].as_str())
-        .and_then(|kind| request.types.get(kind))
+        .and_then(|kind| request.types().get(kind))
         .ok_or(INSERT)?;
     if edge.from.node == id || edge.to.node == id || !previous.iter().any(|l| key(l) == key(&edge))
     {
