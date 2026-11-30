@@ -1,12 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {portableSource,resolveSource} from './workspace-paths.mjs';
-import {changedGlbSource,describePaintChange,paintHistoryEntries} from './public/paint-history-state.mjs';
+import {imageAdjustments} from './public/image-adjustments.mjs';
 import {callProjectFileKernel,callProjectKernel} from './project-transaction.mjs';
 
 const limit=50;
 const directions=['undo','redo'];
-const actions={readIndex:0,append:1,target:2,travel:3,list:4,prune:5,saveSnapshot:6,loadSnapshot:7};
+const actions={readIndex:0,append:1,target:2,travel:3,list:4,prune:5,saveSnapshot:6,loadSnapshot:7,
+  makeEntry:8,describe:9,changedGlb:10};
+const adjustments=Object.fromEntries(Object.entries(imageAdjustments).map(([key,{label,filter}])=>[key,{label,filter:!!filter}]));
 const empty=()=>({version:2,undo:[],redo:[]});
 const snapshotFolder=folder=>path.join(folder,'history-snapshots');
 const invalid=()=>Object.assign(Error('工程历史记录无法读取，已保存的工程内容仍可打开'),{status:422,code:'EINVALIDHISTORY'});
@@ -17,18 +19,32 @@ function useKernel(action,input,consume=parse,folder){
   if(result===undefined)throw invalid();
   return result;
 }
-const indexOperation=(action,arguments_)=>useKernel(action,Buffer.from(JSON.stringify(arguments_)));
+const encode=arguments_=>Buffer.from(JSON.stringify(arguments_));
+const indexOperation=(action,arguments_)=>useKernel(action,encode(arguments_));
 
 function readIndex(folder){
   return useKernel('readIndex',Buffer.alloc(0),parse,folder);
 }
 
-function saveSnapshot(folder,project){
-  const {revision,updated,strokeSaveReceipts,...content}=project;
-  content.source=portableSource(content.source);
-  const json=Buffer.from(JSON.stringify(content));
-  return useKernel('saveSnapshot',json,bytes=>bytes.toString('ascii'),folder);
+const portable=project=>({...project,source:portableSource(project.source)});
+const comparisonFields=({source,modeling,paint})=>({source,modeling,paint});
+function comparison(before,after){
+  const blocks=new Map();
+  return JSON.stringify([comparisonFields(before),comparisonFields(after),adjustments],(key,value)=>{
+    if(key!=='strokeBlock'||typeof value!=='string')return value;
+    // Labels compare brush history but never decode its compressed payload.
+    // The same payload in either revision gets the same local number.
+    if(!blocks.has(value))blocks.set(value,blocks.size+1);
+    return blocks.get(value);
+  });
 }
+function entryRequest(project,neighbor,reverse=false,index){
+  const head=index===undefined?'':`[${JSON.stringify(index)},`;
+  const tail=index===undefined?'':']';
+  return [Buffer.from(head+'{"snapshot":'),encode(portable(project)),
+    Buffer.from(`,"comparison":${comparison(project,neighbor)},"reverse":${reverse}}`+tail)];
+}
+const saveSnapshot=(folder,project)=>useKernel('saveSnapshot',encode(portable(project)),bytes=>bytes.toString('ascii'),folder);
 
 function loadSnapshot(folder,entry){
   try{
@@ -48,8 +64,7 @@ function migrate(folder,index,current){
     next[direction]=states.map((state,i)=>{
       if(state?.id!==current.id)throw invalid();
       const neighbor=states[i+1]??current;
-      const change=direction==='undo'?describePaintChange(state,neighbor):describePaintChange(neighbor,state);
-      return {hash:saveSnapshot(folder,state),...change};
+      return useKernel('makeEntry',entryRequest(state,neighbor,direction==='redo'),parse,folder);
     });
   }
   return next;
@@ -57,8 +72,7 @@ function migrate(folder,index,current){
 
 export function appendProjectHistory(folder,before,after){
   const index=migrate(folder,readIndex(folder),before);
-  const entry={hash:saveSnapshot(folder,before),...describePaintChange(before,after)};
-  return indexOperation('append',[index,entry]);
+  return useKernel('append',entryRequest(before,after,false,index),parse,folder);
 }
 
 export function storedProjectHistory(index){
@@ -67,7 +81,15 @@ export function storedProjectHistory(index){
 
 export function listProjectHistory(folder,current){
   const index=readIndex(folder);
-  if(index.version!==2)return paintHistoryEntries(current,index);
+  if(index.version!==2){
+    const entries=direction=>index[direction].slice(-limit).reverse().map((state,offset,states)=>{
+      const neighbor=states[offset-1]??current;
+      const [before,after]=direction==='undo'?[state,neighbor]:[neighbor,state];
+      return {steps:offset+1,...useKernel('describe',Buffer.from(comparison(before,after)))};
+    });
+    return {revision:current.revision,undoCount:index.undo.length,redoCount:index.redo.length,
+      undo:entries('undo'),redo:entries('redo')};
+  }
   return {revision:current.revision,...indexOperation('list',index)};
 }
 
@@ -80,7 +102,8 @@ export function restoreProjectHistory(folder,current,direction,steps=1){
   const index=migrate(folder,prior,current),entries=index[direction];
   const restored=loadSnapshot(folder,entries[target.start]);
   if(restored?.id!==current.id)throw invalid();
-  restored.source=changedGlbSource(restored.source,current.source)?resolveSource(restored.source):structuredClone(current.source);
+  const changed=indexOperation('changedGlb',[restored.source,current.source]);
+  restored.source=changed?resolveSource(restored.source):structuredClone(current.source);
   const hash=saveSnapshot(folder,current);
   return {restored,index:indexOperation('travel',[index,direction,target.start,hash])};
 }

@@ -23,7 +23,17 @@ test('personal material includes images, survives project deletion/restart, and 
 });
 test('brushes and grayscale/transparent PNGs can be reused across projects without sharing graph objects',t=>{
   const {library,docs,asset}=fixture(t);let saved=library.save({projectId:'a',projectRevision:0,revision:0,kind:'brushes',resourceId:'round'});const brush=library.importResource({projectId:'b',projectRevision:0,revision:1,id:saved.item.id});docs.get('b').paint.brushes[brush.resource.id].graph.nodes[0].params.uvRadius=99;assert.notEqual(library.read().items[saved.item.id].graph.nodes[0].params.uvRadius,99);
-  saved=library.save({projectId:'a',projectRevision:0,revision:1,kind:'images',resourceId:asset.id});library.rename({revision:2,id:saved.item.id,name:'新版蒙版.png'});const image=library.importResource({projectId:'b',projectRevision:1,revision:3,id:saved.item.id});assert.equal(image.resource.id,asset.id);assert.equal(image.document.paint.assets[asset.id].sha256,asset.sha256);assert.equal(image.document.paint.assets[asset.id].name,'新版蒙版.png');
+  const originalName='旧名称\ud83d';
+  docs.get('a').paint.assets[asset.id].name=originalName;
+  saved=library.save({projectId:'a',projectRevision:0,revision:1,kind:'images',resourceId:asset.id});
+  assert.equal(saved.item.name,originalName);
+  assert.equal(saved.item.assets[asset.id].name,originalName);
+  const renamed='新版蒙版\udc00.png';
+  library.rename({revision:2,id:saved.item.id,name:renamed});
+  const image=library.importResource({projectId:'b',projectRevision:1,revision:3,id:saved.item.id});
+  assert.equal(image.resource.id,asset.id);
+  assert.equal(image.document.paint.assets[asset.id].sha256,asset.sha256);
+  assert.equal(image.document.paint.assets[asset.id].name,renamed);
 });
 
 test('a custom brush copies tip and texture bytes out of the source project',t=>{

@@ -7,7 +7,6 @@ import test from 'node:test';
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {appendProjectHistory,listProjectHistory,restoreProjectHistory,storedProjectHistory,pruneHistorySnapshots} from '../project-history-store.mjs';
 import {saveProjectTransaction} from '../project-transaction.mjs';
-import {paintHistoryEntries,travelPaintHistory} from '../public/paint-history-state.mjs';
 
 function project(revision,opacity=1){
   return {id:'work',name:'历史工程',revision,source:{format:'glb'},paint:{layers:[{id:'fill',kind:'fill',opacity}]}};
@@ -22,16 +21,22 @@ function publish(folder,doc,index){
   pruneHistorySnapshots(folder,index);
 }
 
+function opacityHistory(revision,undoCount,redoCount){
+  const entries=count=>Array.from({length:count},(_,i)=>({steps:i+1,label:'图层属性或顺序',detail:'1 个图层'}));
+  return {revision,undoCount,redoCount,undo:entries(undoCount),redo:entries(redoCount)};
+}
+
 test('legacy undo/redo history migrates and multi-step travel retains labels and current source',t=>{
   const folder=testFolder(t),current=project(4,.4);
   const legacy={undo:[project(0),project(1,.9),project(2,.75)],redo:[project(5,.5)]};
   fs.writeFileSync(path.join(folder,'history.json'),JSON.stringify(legacy));
-  assert.deepEqual(listProjectHistory(folder,current),paintHistoryEntries(current,legacy));
-  const expected=travelPaintHistory(current,legacy,'undo',2);
+  assert.deepEqual(listProjectHistory(folder,current),opacityHistory(4,3,1));
+  const expected=project(1,.9);
+  delete expected.revision;
   const undo=restoreProjectHistory(folder,current,'undo',2);
-  assert.deepEqual(undo.restored,expected.restored);
+  assert.deepEqual(undo.restored,expected);
   publish(folder,undo.restored,undo.index);
-  assert.deepEqual(listProjectHistory(folder,undo.restored),paintHistoryEntries(undo.restored,expected.history));
+  assert.deepEqual(listProjectHistory(folder,undo.restored),opacityHistory(undefined,1,3));
   const reopened={...undo.restored,source:{format:'glb',cacheRun:'moved source'}};
   const redo=restoreProjectHistory(folder,reopened,'redo',2);
   assert.equal(redo.restored.paint.layers[0].opacity,.4);
@@ -97,6 +102,37 @@ test('history can read older gzip snapshots and respects inline saves from a dow
 
   const inline={undo:[project(1,.75)],redo:[]};
   fs.writeFileSync(historyFile,JSON.stringify({...prior,...inline}));
-  assert.deepEqual(listProjectHistory(folder,current),paintHistoryEntries(current,inline));
+  assert.deepEqual(listProjectHistory(folder,current),opacityHistory(1,1,0));
   assert.equal(restoreProjectHistory(folder,current,'undo').restored.paint.layers[0].opacity,.75);
+});
+
+test('history retains canvas and mask labels, legacy text, and project content after undo',t=>{
+  const folder=testFolder(t);
+  const name='测试标题\ud83d',layerName='透明层';
+  const layer={id:'layer',kind:'pixel',name:layerName,maskEnabled:true,maskStrokes:[]};
+  const before=project(0);
+  before.paint.imageDocuments={sign:{name,width:2048,height:512,layers:[layer]}};
+  before.updated='2026-11-30T00:00:00Z';
+  before.strokeSaveReceipts={previous:true};
+  const canvas=structuredClone(before);
+  canvas.revision=1;
+  const document=canvas.paint.imageDocuments.sign;
+  document.width=2304;
+  document.frame=[1024,1792,2304,512];
+  publish(folder,canvas,appendProjectHistory(folder,before,canvas));
+  assert.deepEqual(listProjectHistory(folder,canvas).undo[0],
+    {steps:1,label:'修改画布边界',detail:name+' · 2304 × 512'});
+
+  const mask=structuredClone(canvas);
+  mask.revision=2;
+  mask.paint.imageDocuments.sign.layers[0].maskStrokes.push({strokeBlock:'opaque checkpoint',count:24});
+  publish(folder,mask,appendProjectHistory(folder,canvas,mask));
+  assert.deepEqual(listProjectHistory(folder,mask).undo[0],{steps:1,label:'绘制蒙版',detail:name+' · '+layerName});
+  const {restored,index}=restoreProjectHistory(folder,mask,'undo',2);
+  assert.deepEqual(restored.paint,before.paint);
+  assert.equal(restored.revision,undefined);
+  assert.equal(restored.updated,undefined);
+  assert.equal(restored.strokeSaveReceipts,undefined);
+  publish(folder,restored,index);
+  assert.deepEqual(restoreProjectHistory(folder,restored,'redo',2).restored.paint,mask.paint);
 });

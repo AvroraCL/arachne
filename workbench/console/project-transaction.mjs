@@ -131,15 +131,20 @@ export function createPreviewQueueState(limit){
 }
 
 export function callProjectKernel(entry,operation,input,consume){
-  const core=projectKernel(),address=core.transaction_alloc(input.length);
+  const parts=Array.isArray(input)?input:null,inputLength=parts?parts.reduce((total,part)=>total+part.length,0):input.length;
+  const core=projectKernel(),address=core.transaction_alloc(inputLength);
   try{
-    view(address,input.length).set(input);
-    const result=core[entry](operation,address,input.length);
+    const payload=view(address,inputLength);
+    if(parts){
+      let offset=0;
+      for(const part of parts){payload.set(part,offset);offset+=part.length;}
+    }else payload.set(input);
+    const result=core[entry](operation,address,inputLength);
     if(!result)return undefined;
     const offset=Number(result&0xffffffffn),length=Number(result>>32n);
     try{return consume(view(offset,length));}
     finally{core.transaction_free(offset,length);}
-  }finally{core.transaction_free(address,input.length);}
+  }finally{core.transaction_free(address,inputLength);}
 }
 
 export function callProjectFileKernel(folder,entry,operation,input,consume){

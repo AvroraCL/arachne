@@ -1,7 +1,9 @@
 //! Persist personal library entries and stream content-addressed PNGs.
 use crate::file_checks::{verify_reader, Check};
 use arachne_paint::file_hash::digest_hex;
-use serde::Deserialize;
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -10,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+pub(crate) type Fields = IndexMap<String, Box<RawValue>>;
 const MAX_PNG: u64 = 64 * 1024 * 1024;
 const ASSET_RECORD: &str = "图片素材记录无效";
 const ASSET_CHANGED: &str = "图片素材指纹或尺寸已改变";
@@ -17,22 +20,23 @@ const DEST_CHANGED: &str = "资源文件指纹变化";
 const PRESET_CHANGED: &str = "智能材质的图层数据指纹变化";
 
 #[derive(Deserialize)]
-#[serde(
-    tag = "operation",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-enum Request {
-    Copy {
-        source: PathBuf,
-        destination: PathBuf,
-        assets: Vec<Asset>,
-        preset: Option<TextFile>,
-    },
-    ReadPreset {
-        path: PathBuf,
-        sha256: String,
-    },
+struct CopyRequest {
+    source: PathBuf,
+    destination: PathBuf,
+    assets: Vec<Asset>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Kind {
+    Materials,
+    Brushes,
+    Images,
+    SmartMaterials,
+}
+
+pub(crate) fn raw(value: &impl Serialize) -> Box<RawValue> {
+    serde_json::value::to_raw_value(value).expect("personal library values are serializable")
 }
 
 #[derive(Deserialize)]
@@ -219,26 +223,103 @@ pub(crate) fn write_index(path: PathBuf, text: String) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn run(input: impl Read, mut output: impl Write) -> Result<()> {
-    match serde_json::from_reader(input)? {
-        Request::Copy {
-            source,
-            destination,
-            assets,
-            preset,
-        } => {
-            serde_json::to_writer(
-                output,
-                &copy_resources(&source, &destination, &assets, preset)?,
-            )?;
-        }
-        Request::ReadPreset { path, sha256 } => {
-            let bytes = fs::read(path)?;
-            if digest_hex(Sha256::digest(&bytes)) != sha256 {
-                return Err(PRESET_CHANGED.into());
-            }
-            output.write_all(&bytes)?;
-        }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredEntry {
+    kind: Kind,
+    name: Box<RawValue>,
+    graph: Option<Box<RawValue>>,
+    assets: Fields,
+    image: Option<String>,
+    preset_sha256: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AssetIdentity {
+    sha256: Option<String>,
+    file: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Import {
+    kind: Kind,
+    name: Box<RawValue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    graph: Option<Box<RawValue>>,
+    resource_id: String,
+    copies: Vec<Box<RawValue>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preset: Option<Box<RawValue>>,
+}
+
+pub(crate) fn prepare_import(
+    entry: &RawValue,
+    existing: Fields,
+    placement: bool,
+    placement_is_object: bool,
+    copy_id: String,
+    preset_path: PathBuf,
+) -> Result<Import> {
+    let entry: StoredEntry = serde_json::from_str(entry.get())?;
+    if placement
+        && (!placement_is_object || !matches!(entry.kind, Kind::Materials | Kind::SmartMaterials))
+    {
+        return Err("材质的放置位置无效".into());
     }
+    let mut copies = Vec::with_capacity(entry.assets.len());
+    for content in entry.assets.into_values() {
+        let asset: Asset = serde_json::from_str(content.get())?;
+        if let Some(installed) = existing.get(&asset.id) {
+            let installed: AssetIdentity = serde_json::from_str(installed.get())?;
+            if installed.sha256.as_deref() != Some(asset.sha256.as_str())
+                || installed.file.as_deref() != Some(asset.file.as_str())
+            {
+                return Err("项目素材编号冲突".into());
+            }
+        }
+        copies.push(if entry.kind == Kind::Images {
+            let mut fields: Fields = serde_json::from_str(content.get())?;
+            fields.insert("name".into(), entry.name.clone());
+            raw(&fields)
+        } else {
+            content
+        });
+    }
+    let preset = if entry.kind == Kind::SmartMaterials {
+        let expected = entry.preset_sha256.ok_or(PRESET_CHANGED)?;
+        let bytes = fs::read(preset_path)?;
+        if digest_hex(Sha256::digest(&bytes)) != expected {
+            return Err(PRESET_CHANGED.into());
+        }
+        Some(serde_json::from_slice(&bytes)?)
+    } else {
+        None
+    };
+    let resource_id = if entry.kind == Kind::Images {
+        entry.image.ok_or(ASSET_RECORD)?
+    } else {
+        copy_id
+    };
+    Ok(Import {
+        kind: entry.kind,
+        name: entry.name,
+        graph: entry.graph,
+        resource_id,
+        copies,
+        preset,
+    })
+}
+
+pub(crate) fn run(input: impl Read, output: impl Write) -> Result<()> {
+    let CopyRequest {
+        source,
+        destination,
+        assets,
+    } = serde_json::from_reader(input)?;
+    serde_json::to_writer(
+        output,
+        &copy_resources(&source, &destination, &assets, None)?,
+    )?;
     Ok(())
 }

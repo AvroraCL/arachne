@@ -1,11 +1,13 @@
 use crate::file_hash::digest_hex;
+use crate::history_change::{changed_glb, describe, Adjustments, Change};
 use crate::output;
 use crate::transaction::{
     clear_stage, create_stage, path_exists, prepare_directory, remove_file, replace, sync_write,
     HostReader,
 };
 use flate2::{bufread::GzDecoder, write::GzEncoder, Compression};
-use serde::{Deserialize, Serialize};
+use indexmap::IndexMap;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, value::RawValue};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +21,16 @@ const SNAPSHOTS: &str = "history-snapshots";
 struct Entry {
     hash: String,
     label: String,
-    detail: String,
+    #[serde(deserialize_with = "read_detail")]
+    detail: Box<RawValue>,
+}
+
+fn read_detail<'de, D: Deserializer<'de>>(input: D) -> Result<Box<RawValue>, D::Error> {
+    let raw = Box::<RawValue>::deserialize(input)?;
+    if !raw.get().starts_with('"') {
+        return Err(serde::de::Error::custom("invalid history detail"));
+    }
+    Ok(raw)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -101,11 +112,53 @@ fn trim(stack: &mut Vec<Entry>) {
 }
 
 fn append(input: &[u8]) -> Option<Vec<u8>> {
-    let (mut index, entry): (Index, Entry) = serde_json::from_slice(input).ok()?;
+    let (index, request): (Index, NewEntry<'_>) = serde_json::from_slice(input).ok()?;
+    let entry = make_entry(request)?;
+    push_entry(index, entry)
+}
+
+fn push_entry(mut index: Index, entry: Entry) -> Option<Vec<u8>> {
     index.undo.push(entry);
     trim(&mut index.undo);
     index.redo.clear();
     indexed(index)
+}
+
+#[derive(Deserialize)]
+struct NewEntry<'a> {
+    #[serde(borrow)]
+    snapshot: &'a RawValue,
+    #[serde(borrow)]
+    comparison: Comparison<'a>,
+    #[serde(default)]
+    reverse: bool,
+}
+
+type Comparison<'a> = (&'a RawValue, &'a RawValue, Adjustments);
+
+fn make_entry(request: NewEntry<'_>) -> Option<Entry> {
+    let NewEntry {
+        snapshot,
+        comparison: (left, right, adjustments),
+        reverse,
+    } = request;
+    let (before, after) = if reverse {
+        (right, left)
+    } else {
+        (left, right)
+    };
+    let Change { label, detail } = describe(before, after, &adjustments).ok()?;
+    let hash = save_snapshot(snapshot.get().as_bytes())?;
+    Some(Entry {
+        hash,
+        label,
+        detail,
+    })
+}
+
+fn describe_change(input: &[u8]) -> Option<Vec<u8>> {
+    let (before, after, catalog): Comparison<'_> = serde_json::from_slice(input).ok()?;
+    serde_json::to_vec(&describe(before, after, &catalog).ok()?).ok()
 }
 
 fn target(input: &[u8]) -> Option<Vec<u8>> {
@@ -148,15 +201,38 @@ fn travel(input: &[u8]) -> Option<Vec<u8>> {
 
 fn listing(input: &[u8]) -> Option<Vec<u8>> {
     let index: Index = serde_json::from_slice(input).ok()?;
-    let entries = |stack: &[Entry]| -> Vec<_> {
-        stack.iter().rev().enumerate().map(|(offset, entry)| {
-            json!({"steps":offset+1,"label":entry.label,"detail":entry.detail})
-        }).collect()
-    };
-    serde_json::to_vec(
-        &json!({"undoCount":index.undo.len(),"redoCount":index.redo.len(),
-        "undo":entries(&index.undo),"redo":entries(&index.redo)}),
-    )
+    #[derive(Serialize)]
+    struct ListedEntry<'a> {
+        steps: usize,
+        label: &'a str,
+        detail: &'a RawValue,
+    }
+    fn entries(stack: &[Entry]) -> Vec<ListedEntry<'_>> {
+        stack
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(offset, entry)| ListedEntry {
+                steps: offset + 1,
+                label: &entry.label,
+                detail: &entry.detail,
+            })
+            .collect()
+    }
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Listing<'a> {
+        undo_count: usize,
+        redo_count: usize,
+        undo: Vec<ListedEntry<'a>>,
+        redo: Vec<ListedEntry<'a>>,
+    }
+    serde_json::to_vec(&Listing {
+        undo_count: index.undo.len(),
+        redo_count: index.redo.len(),
+        undo: entries(&index.undo),
+        redo: entries(&index.redo),
+    })
     .ok()
 }
 
@@ -198,20 +274,23 @@ fn snapshot_file(hash: &str) -> String {
     format!("{SNAPSHOTS}/{hash}.json.gz")
 }
 
-fn save_snapshot(input: &[u8]) -> Option<Vec<u8>> {
-    let hash = digest_hex(Sha256::digest(input));
+fn save_snapshot(input: &[u8]) -> Option<String> {
+    let mut content: IndexMap<String, &RawValue> = serde_json::from_slice(input).ok()?;
+    content.retain(|key, _| !matches!(key.as_str(), "revision" | "updated" | "strokeSaveReceipts"));
+    let input = serde_json::to_vec(&content).ok()?;
+    let hash = digest_hex(Sha256::digest(&input));
     let file = snapshot_file(&hash);
     if path_exists(&file) {
-        return Some(hash.into_bytes());
+        return Some(hash);
     }
-    let bytes = compress(input)?;
+    let bytes = compress(&input)?;
     prepare_directory(SNAPSHOTS).ok()?;
     let stage = create_stage().ok()?;
     let temporary = format!("{stage}/snapshot.json.gz");
     let result = sync_write(&temporary, &bytes).and_then(|()| replace(&temporary, &file));
     clear_stage(&stage, result.is_err());
     result.ok()?;
-    Some(hash.into_bytes())
+    Some(hash)
 }
 
 fn load_snapshot(input: &[u8]) -> Option<Vec<u8>> {
@@ -225,20 +304,30 @@ fn load_snapshot(input: &[u8]) -> Option<Vec<u8>> {
     decompress(hash, &bytes)
 }
 
-/// # Safety
-/// `input` must be readable for `length` initialized bytes.
-#[no_mangle]
-pub unsafe extern "C" fn history_call(operation: u32, input: *const u8, length: usize) -> u64 {
-    let bytes = unsafe { from_raw_parts(input, length) };
-    output(match operation {
+fn request(operation: u32, bytes: &[u8]) -> Option<Vec<u8>> {
+    match operation {
         0 => read_index_file(),
         1 => append(bytes),
         2 => target(bytes),
         3 => travel(bytes),
         4 => listing(bytes),
         5 => prune(bytes),
-        6 => save_snapshot(bytes),
+        6 => save_snapshot(bytes).map(String::into_bytes),
         7 => load_snapshot(bytes),
+        8 => serde_json::to_vec(&make_entry(serde_json::from_slice(bytes).ok()?)?).ok(),
+        9 => describe_change(bytes),
+        10 => {
+            let (before, after): (Option<&RawValue>, Option<&RawValue>) =
+                serde_json::from_slice(bytes).ok()?;
+            serde_json::to_vec(&changed_glb(before, after).ok()?).ok()
+        }
         _ => None,
-    })
+    }
+}
+
+/// # Safety
+/// `input` must be readable for `length` initialized bytes.
+#[no_mangle]
+pub unsafe extern "C" fn history_call(operation: u32, input: *const u8, length: usize) -> u64 {
+    output(request(operation, unsafe { from_raw_parts(input, length) }))
 }

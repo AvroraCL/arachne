@@ -1,6 +1,7 @@
 //! Versioned personal library index and metadata edits.
 use crate::personal_library_files::{
-    checked_asset_path, copy_resources, write_index, Asset, TextFile,
+    checked_asset_path, copy_resources, prepare_import, raw, write_index, Asset, Fields, Kind,
+    TextFile,
 };
 use indexmap::IndexMap;
 use serde::{de, Deserialize, Deserializer, Serialize};
@@ -12,7 +13,6 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
-type Fields = IndexMap<String, Box<RawValue>>;
 type Result<T> = std::result::Result<T, LibraryError>;
 const INVALID_INDEX: &str = "个人库索引损坏";
 const INVALID_NAME: &str = "资源名称须为 1–100 个字符";
@@ -60,17 +60,22 @@ enum Request {
         #[serde(default)]
         revision: Value,
     },
-    Get {
+    Import {
         path: PathBuf,
         id: Value,
         #[serde(default)]
         revision: Value,
+        existing: Fields,
+        placement: bool,
+        placement_is_object: bool,
+        copy_id: String,
+        presets: PathBuf,
     },
     Save {
         path: PathBuf,
         #[serde(default)]
         revision: Value,
-        entry: Box<RawValue>,
+        capture: Capture,
         source: PathBuf,
         destination: PathBuf,
         preset: Option<TextFile>,
@@ -97,14 +102,31 @@ enum Request {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Capture {
+    id: String,
+    kind: Value,
+    resource_id: Value,
+    name: Option<Box<RawValue>>,
+    source_record: Option<Box<RawValue>>,
+    assets: Fields,
+    dependencies: Vec<String>,
+    updated: String,
+    smart_layers: Option<Vec<LayerSummary>>,
+}
+
+#[derive(Deserialize)]
+struct LayerSummary {
+    kind: String,
+    visible: Option<bool>,
+    color: Option<String>,
+}
+
 struct Index {
     header: Fields,
     items: Fields,
     revision: f64,
-}
-
-fn raw(value: &impl Serialize) -> Box<RawValue> {
-    serde_json::value::to_raw_value(value).expect("personal library values are serializable")
 }
 
 fn field<'a>(fields: &'a Fields, key: &str) -> Option<&'a str> {
@@ -189,6 +211,70 @@ fn key(value: &Value) -> Result<&str> {
         .ok_or_else(|| "资源编号无效".into())
 }
 
+impl Capture {
+    fn entry(self) -> Result<(String, Fields)> {
+        let kind: Kind = serde_json::from_value(self.kind).map_err(|_| "资源类型无效")?;
+        let resource = key(&self.resource_id)?;
+        let source = if kind == Kind::Images {
+            self.assets.get(resource)
+        } else {
+            self.source_record.as_ref()
+        };
+        let source: Fields = serde_json::from_str(
+            source
+                .ok_or_else(|| LibraryError::at(404, "项目资源不存在"))?
+                .get(),
+        )
+        .map_err(|_| "个人资源属性无效")?;
+        let id = Value::String(self.id);
+        let id = key(&id)?;
+        let name = name(
+            self.name
+                .as_deref()
+                .map(RawValue::get)
+                .or_else(|| field(&source, "name")),
+        )?;
+        let mut entry = Fields::from([
+            ("id".into(), raw(&id)),
+            ("kind".into(), raw(&kind)),
+            ("name".into(), text(&name)),
+            ("updated".into(), raw(&self.updated)),
+        ]);
+        let mut dependencies = self.dependencies;
+        match kind {
+            Kind::Images => {
+                entry.insert("image".into(), raw(&resource));
+                dependencies.push(resource.to_owned());
+            }
+            Kind::SmartMaterials => {
+                let layers = self.smart_layers.ok_or("智能材质格式无效")?;
+                let color = layers
+                    .iter()
+                    .find(|layer| layer.kind == "fill" && layer.visible == Some(true))
+                    .and_then(|layer| layer.color.as_deref())
+                    .filter(|color| !color.is_empty())
+                    .unwrap_or("#808080");
+                entry.insert("layerCount".into(), raw(&layers.len().saturating_sub(1)));
+                entry.insert("color".into(), raw(&color));
+            }
+            _ => {
+                let graph = source.get("graph").ok_or("个人资源属性无效")?;
+                entry.insert("graph".into(), graph.clone());
+            }
+        }
+        let mut assets = Fields::new();
+        for id in dependencies {
+            if let Some(asset) = self.assets.get(&id) {
+                assets.insert(id, asset.clone());
+            } else {
+                return Err("材质图片依赖不存在".into());
+            }
+        }
+        entry.insert("assets".into(), raw(&assets));
+        Ok((id.to_owned(), entry))
+    }
+}
+
 pub(crate) fn run(
     input: impl Read,
     mut output: impl Write,
@@ -216,27 +302,41 @@ fn execute(request: Request) -> Result<Box<RawValue>> {
             Index::expected(&path, &revision)?.slots()?;
             Ok(raw(&()))
         }
-        Request::Get { path, id, revision } => {
+        Request::Import {
+            path,
+            id,
+            revision,
+            existing,
+            placement,
+            placement_is_object,
+            copy_id,
+            presets,
+        } => {
             let state = Index::expected(&path, &revision)?;
-            Ok(state.entry(key(&id)?)?.to_owned())
+            let id = key(&id)?;
+            let entry = state.entry(id)?;
+            let plan = prepare_import(
+                entry,
+                existing,
+                placement,
+                placement_is_object,
+                copy_id,
+                presets.join(format!("{id}.json")),
+            )
+            .map_err(|error| LibraryError::at(400, error.to_string()))?;
+            Ok(raw(&plan))
         }
         Request::Save {
             path,
             revision,
-            entry,
+            capture,
             source,
             destination,
             preset,
         } => {
             let mut state = Index::expected(&path, &revision)?;
             state.slots()?;
-            let mut entry: Fields =
-                serde_json::from_str(entry.get()).map_err(|_| "个人资源属性无效")?;
-            let id: Value = serde_json::from_str(field(&entry, "id").unwrap_or_default())
-                .map_err(|_| "资源编号无效")?;
-            let id = key(&id)?;
-            let name = name(field(&entry, "name"))?;
-            entry.insert("name".into(), text(&name));
+            let (id, mut entry) = capture.entry()?;
             let assets: IndexMap<String, Asset> =
                 serde_json::from_str(field(&entry, "assets").unwrap_or_default())
                     .map_err(|_| "图片素材记录无效")?;
@@ -249,7 +349,7 @@ fn execute(request: Request) -> Result<Box<RawValue>> {
                 }
             }
             let entry = raw(&entry);
-            state.items.insert(id.to_owned(), entry.clone());
+            state.items.insert(id, entry.clone());
             let state = state.save(path)?.header;
             #[derive(Serialize)]
             struct Saved {

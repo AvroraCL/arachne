@@ -3,10 +3,15 @@
 #[cfg(target_arch = "wasm32")]
 mod detail_preview;
 #[cfg(target_arch = "wasm32")]
+#[path = "../../document_dimensions.rs"]
+mod document_dimensions;
+#[cfg(target_arch = "wasm32")]
 #[path = "../../file_hash.rs"]
 mod file_hash;
 #[cfg(target_arch = "wasm32")]
 mod history;
+#[cfg(target_arch = "wasm32")]
+mod history_change;
 #[cfg(target_arch = "wasm32")]
 mod jobs;
 #[cfg(target_arch = "wasm32")]
