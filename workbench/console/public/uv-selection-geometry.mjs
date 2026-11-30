@@ -32,6 +32,49 @@ function readPairs(data,offset,count){
   return Array.from({length:count},(_,i)=>[data[offset+2*i],data[offset+2*i+1]]);
 }
 
+export function nodeWireGeometry(wires){
+  requireKernel();
+  const count=wires.length,length=4*count+wires.reduce((sum,wire)=>sum+5+2*wire.count,0);
+  const keys=wires.map(wire=>wire.key);
+  const pointer=kernel.allocate_coordinates(length);
+  const view=()=>new Float64Array(kernel.memory.buffer,pointer,length);
+  try{
+    const data=view();
+    let offset=4*count;
+    for(const {count,sample} of wires){
+      data[offset]=count;
+      offset+=5;
+      for(let i=0;i<count;i++){
+        const {x,y}=sample(i);
+        data[offset++]=x;
+        data[offset++]=y;
+      }
+    }
+    kernel.prepare_node_wires(pointer,length,count);
+  }catch(error){
+    kernel.release_coordinates(pointer,length);
+    throw error;
+  }
+  const read=hits=>{
+    const data=view();
+    return Array.from({length:hits},(_,i)=>{
+      const at=i*4;
+      return {key:keys[data[at]],x:data[at+1],y:data[at+2],distance:data[at+3]};
+    });
+  };
+  return {
+    cut(from,to,tolerance,ignored,locate){
+      const data=view();
+      for(let i=0;i<count;i++)data[i*4]=ignored.has(keys[i])?1:0;
+      return read(kernel.trace_node_wires(pointer,length,count,from.x,from.y,to.x,to.y,tolerance,locate));
+    },
+    nearest(point,bounds){
+      return read(kernel.nearest_node_wires(pointer,length,count,point.x,point.y,...bounds));
+    },
+    dispose(){kernel.release_coordinates(pointer,length);}
+  };
+}
+
 function warpDescriptor(warp){
   if(!warp)return {kind:3,u:[],v:[],points:[],length:0};
   const kind=warp.mode==='smooth'?2:warp.mode==='mesh'?1:0;

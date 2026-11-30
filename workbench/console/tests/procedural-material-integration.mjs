@@ -8,6 +8,7 @@ import {spawn,execFileSync} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {defaultMaterialGraph,makeNode} from '../public/material-graph.mjs';
+import {materialLinkKey} from '../public/material-graph-edit.mjs';
 import {pythonExecutable} from '../python-runtime.mjs';
 
 const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-procedural-'));
@@ -86,11 +87,12 @@ assert owner() is None
   const stage=shader.locator('.shader-stage');
   await stage.focus();await page.keyboard.press('Home');
   const ramp=shader.locator('[data-node=ramp]'),add=ramp.getByRole('button',{name:'添加色标'});
+  const frame=shader.getByRole('button',{name:'全部显示',exact:true});
   const getStops=async()=>((await api(route)).paint.materialGraph.nodes.find(n=>n.id==='ramp').params.stops??[]);
   async function changed(action,endpoint='commands'){
     const response=page.waitForResponse(r=>r.url().endsWith('/paint/'+endpoint)&&r.request().method()==='POST');
     await action();assert.ok((await response).ok());
-    await until(()=>add.isEnabled(),'节点恢复编辑');
+    await until(()=>frame.isEnabled(),'节点恢复编辑');
   }
   await changed(()=>add.click());
   assert.deepEqual(await getStops(),[{position:.5,color:'#bcbcbc'}]);
@@ -258,6 +260,67 @@ assert np.array_equal(color[...,0],color[...,1]) and np.array_equal(color[...,1]
   await page.reload();await shader.locator(`[data-node="${copy.id}"]`).waitFor();
   assert.deepEqual((await api(route)).paint.materialGraph,duplicated);
   console.log('PASS 从节点编辑器复制和删除节点，保留输入连线和原输出，撤销、重做、重开一致。');
+
+  // Keep one isolated wire to exercise the gestures on its actual SVG curve.
+  const wireGraph=defaultMaterialGraph();
+  wireGraph.nodes=[makeNode('value',40,60,'value'),makeNode('pbr',520,60,'pbr'),
+    makeNode('output',890,60,'output'),makeNode('math',270,460,'math')];
+  const editableWire={from:{node:'value',port:'value'},to:{node:'pbr',port:'roughness'}};
+  wireGraph.links=[editableWire,wireGraph.links.at(-1)];
+  await api(paint+'/commands',{revision:(await api(route)).revision,operations:[{op:'shader',graph:wireGraph}]});
+  await page.reload();
+  await shader.getByRole('button',{name:'最大化着色器编辑器',exact:true}).click();
+  await stage.focus();await page.keyboard.press('Home');
+  const key=materialLinkKey(editableWire);
+  const wirePath=shader.locator('path[data-link='+JSON.stringify(key)+']');
+  const middle=()=>wirePath.evaluate(path=>{
+    const local=path.getPointAtLength(path.getTotalLength()/2);
+    const screen=local.matrixTransform(path.getScreenCTM());
+    return {x:screen.x,y:screen.y};
+  });
+  const math=shader.locator('[data-node=math]'),title=math.locator('.shader-node-title');
+  const box=await math.boundingBox(),grip=await title.boundingBox(),mid=await middle();
+  const start={x:grip.x+grip.width/2,y:grip.y+grip.height/2};
+  await changed(async()=>{
+    await page.mouse.move(start.x,start.y);
+    await page.mouse.down();
+    await page.mouse.move(mid.x+start.x-box.x-box.width/2,mid.y+start.y-box.y-box.height/2,{steps:8});
+    await wirePath.and(shader.locator('path.inserting')).waitFor({timeout:5000});
+    await page.mouse.up();
+  });
+  const spliced=(await api(route)).paint.materialGraph;
+  assert.deepEqual(spliced.links.find(l=>l.to.node==='math')?.from,editableWire.from);
+  assert.deepEqual(spliced.links.find(l=>l.to.port==='roughness')?.from,{node:'math',port:'value'});
+  await changed(()=>editMenu('undo'),'undo');
+  assert.deepEqual((await api(route)).paint.materialGraph,wireGraph);
+  async function traceWire(modifier,cancel=false){
+    const {x,y}=await middle();
+    await page.mouse.move(x,y-20);
+    await page.keyboard.down(modifier);
+    await page.mouse.down({button:'right'});
+    await page.mouse.move(x,y+20,{steps:8});
+    await wirePath.and(shader.locator('path.cut')).waitFor({timeout:5000});
+    if(cancel)await page.keyboard.press('Escape');
+    await page.mouse.up({button:'right'});
+    await page.keyboard.up(modifier);
+  }
+  await traceWire('Shift',true);
+  assert.deepEqual((await api(route)).paint.materialGraph,wireGraph);
+  await changed(()=>traceWire('Shift'));
+  const routed=(await api(route)).paint.materialGraph,reroute=routed.nodes.find(n=>n.type==='reroute');
+  assert.ok(reroute);
+  assert.deepEqual(routed.links.find(l=>l.to.node===reroute.id)?.from,editableWire.from);
+  assert.deepEqual(routed.links.find(l=>l.to.port==='roughness')?.from,{node:reroute.id,port:'output'});
+  await changed(()=>editMenu('undo'),'undo');
+  await changed(()=>traceWire('Control'));
+  const cut=(await api(route)).paint.materialGraph;
+  assert.deepEqual(cut.links,[wireGraph.links.at(-1)]);
+  await changed(()=>editMenu('undo'),'undo');
+  assert.deepEqual((await api(route)).paint.materialGraph,wireGraph);
+  await changed(()=>editMenu('redo'),'redo');
+  await page.reload();await shader.locator('[data-node=math]').waitFor();
+  assert.deepEqual((await api(route)).paint.materialGraph,cut);
+  console.log('PASS 拖动自动插入、划线切断及重定向，取消、撤销重做和重开一致。');
   assert.deepEqual(errors,[]);
   console.log('PASS 添加、调色、移动并重排色标，移除、撤销、重做和重开。4K 烘焙中心为 (198,48,24)。');
 }finally{

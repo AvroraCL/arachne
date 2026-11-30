@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {defaultMaterialGraph,makeNode} from '../public/material-graph.mjs';
 import {connectMaterialPorts,editMaterialLinks,copyMaterialNodes,pasteMaterialNodes,duplicateMaterialNodes,removeMaterialNodes,vacantMaterialPosition,parseMaterialClipboard,materialClipboardPrefix} from '../public/material-graph-edit.mjs';
-import {polylinesIntersect} from '../public/node-link-geometry.mjs';
 import {defaultBrushGraph,evaluateBrushGraph} from '../public/paint-library.mjs';
 
 test('brush links use the same atomic replacement and preserve the required brush output',()=>{
@@ -31,17 +30,6 @@ test('link moves and bulk source replacement are atomic, preserve branches and r
   assert.deepEqual(connectMaterialPorts(next,line.from,line.to),next,'same endpoint keeps stable order and does not become an edit');
   assert.throws(()=>editMaterialLinks(next,[line],Array(2).fill(next.links.find(l=>l.to.port==='roughness'))),/输入重复/);
   assert.throws(()=>editMaterialLinks(next,next.links,[]),/输出需要连接/);assert.deepEqual(next.links.filter(l=>l.to.node==='output'),graph.links.filter(l=>l.to.node==='output'));
-});
-
-test('cut geometry detects crossing, endpoints, collinear runs and screen-space tolerance without false distant cuts',()=>{
-  const p=(x,y)=>({x,y});
-  assert.equal(polylinesIntersect([p(0,0),p(10,10)],[p(0,10),p(10,0)]),true);
-  assert.equal(polylinesIntersect([p(0,0),p(10,0)],[p(10,0),p(20,0)]),true);
-  assert.equal(polylinesIntersect([p(0,0),p(10,0)],[p(4,0),p(8,0)]),true);
-  assert.equal(polylinesIntersect([p(0,0),p(10,0)],[p(5,1),p(5,3)],2),true);
-  assert.equal(polylinesIntersect([p(0,0),p(10,0)],[p(5,3),p(5,6)],2),false);
-  assert.equal(polylinesIntersect([p(0,0),p(0,0)],[p(0,0),p(0,10)]),true);
-  assert.equal(polylinesIntersect([],[]),false);
 });
 
 test('reconnect replaces only one typed input atomically',()=>{

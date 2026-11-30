@@ -3,7 +3,7 @@ import {textureColorSpaces} from './image-color-spaces.mjs';
 import {channelSpecs} from './paint-channels.mjs';
 import {libraryNodeTypes,compileLibraryMaterial,defaultLibraryMaterial,defaultBrushGraph,evaluateBrushGraph,isBrushImage} from './paint-library.mjs';
 import {editMaterialLinks,materialLinkKey,insertMaterialNode,rerouteMaterialLinks,copyMaterialNodes,pasteMaterialNodes,duplicateMaterialNodes,removeMaterialNodes,vacantMaterialPosition,parseMaterialClipboard,materialClipboardPrefix} from './material-graph-edit.mjs';
-import {polylinesIntersect,closestPolylinePoint,polylineCrossing} from './node-link-geometry.mjs';
+import {nodeWireGeometry} from './uv-selection-geometry.mjs';
 import {scrubNumber} from './studio-fields.mjs';
 import {wavePatterns,waveProfiles,nodeTypes as materialNodeTypes,portNames as materialPortNames,makeGraphNode,defaultMaterialGraph as defaultOutputGraph,compileNodeGraph,resolveGraphSockets,brushParamRanges,brushImageFields} from './material-graph.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
@@ -343,6 +343,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   function cancelGesture(){
     if(!gesture)return;
     const previous=gesture,pointer=gesture.pointer;gesture=null;marquee.hidden=true;
+    previous.curves?.dispose();
     stage.removeAttribute('data-panning');
     stage.removeAttribute('data-cutting');
     connectionHint();
@@ -393,26 +394,30 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     void commit(next);
   }
   function cutCurves(){
-    return [...wires.querySelectorAll('[data-link]')].map(path=>{
+    return nodeWireGeometry([...wires.querySelectorAll('[data-link]')].map(path=>{
       const length=path.getTotalLength(),count=Math.min(8192,Math.max(2,Math.ceil(length*pose.scale/4)));
-      return {key:path.dataset.link,points:Array.from({length:count+1},(_,i)=>{const p=path.getPointAtLength(length*i/count);return {x:p.x,y:p.y};})};
-    });
+      return {key:path.dataset.link,count:count+1,sample:i=>path.getPointAtLength(length*i/count)};
+    }));
   }
   function moveCut(g,p){
     const last=g.points.at(-1);if(Math.hypot(p.x-last.x,p.y-last.y)*pose.scale<1)return;
-    for(const wire of g.curves)if(!g.cut.has(wire.key)&&polylinesIntersect([last,p],wire.points,2/pose.scale)){g.cut.add(wire.key);if(g.kind==='reroute-cut')g.crossings.push({key:wire.key,point:polylineCrossing([last,p],wire.points)||closestPolylinePoint(p,wire.points)});}
+    const reroute=g.kind==='reroute-cut';
+    for(const {key,x,y} of g.curves.cut(last,p,2/pose.scale,g.cut,reroute)){
+      g.cut.add(key);
+      if(reroute)g.crossings.push({key,point:{x,y}});
+    }
     g.points.push(p);if(g.points.length>2048)g.points.shift();lines();
   }
   function nodeInsertion(g){
     if(g.starts.length!==1)return null;
     const node=graph.nodes.find(n=>n.id===g.starts[0].id),box=world.querySelector(`[data-node="${node.id}"]`),width=nodeWidth(node),height=box.offsetHeight;
-    const center={x:node.x+width/2,y:node.y+height/2};let best=null;
-    for(const wire of g.curves){
-      const p=closestPolylinePoint(center,wire.points);if(!p||p.x<node.x-5||p.x>node.x+width+5||p.y<node.y-5||p.y>node.y+height+5)continue;
+    const center={x:node.x+width/2,y:node.y+height/2};
+    const bounds=[node.x-5,node.y-5,node.x+width+5,node.y+height+5];
+    for(const wire of g.curves.nearest(center,bounds)){
       const link=graph.links.find(l=>materialLinkKey(l)===wire.key);if(!link)continue;
-      try{insertMaterialNode(graph,node.id,link,read().paint.assets,true);if(!best||p.distance<best.distance)best={node:node.id,link,distance:p.distance};}catch{}
+      try{insertMaterialNode(graph,node.id,link,read().paint.assets,true);return {node:node.id,link};}catch{}
     }
-    return best;
+    return null;
   }
   function startPan(e){
     gesture={kind:'pan',pointer:e.pointerId,buttonMask:e.button===1?4:1,x:e.clientX,y:e.clientY,pose:{...pose}};
@@ -488,6 +493,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     if(['cut','reroute-cut'].includes(gesture.kind)&&e.button!==2||['link','reverse-link','output-link'].includes(gesture.kind)&&e.button!==0)return;
     if(['cut','reroute-cut'].includes(gesture.kind))moveCut(gesture,point(e));
     const g=gesture;gesture=null;marquee.hidden=true;
+    g.curves?.dispose();
     stage.removeAttribute('data-cutting');
     connectionHint();
     if(stage.hasPointerCapture(e.pointerId))stage.releasePointerCapture(e.pointerId);

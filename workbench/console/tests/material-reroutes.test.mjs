@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {defaultMaterialGraph,makeNode,makeGraphNode,compileMaterialGraph,compileNodeGraph,resolveGraphSockets} from '../public/material-graph.mjs';
 import {defaultBrushGraph,evaluateBrushGraph} from '../public/paint-library.mjs';
 import {insertMaterialNode,rerouteMaterialLinks,materialLinkKey,connectMaterialPorts} from '../public/material-graph-edit.mjs';
-import {closestPolylinePoint,polylineCrossing} from '../public/node-link-geometry.mjs';
+import {nodeWireGeometry} from '../public/uv-selection-geometry.mjs';
 const link=(from,port,to,input)=>({from:{node:from,port},to:{node:to,port:input}});
 test('reroutes preserve every channel and surface, infer chain types, reject cycles and incompatible fanout',()=>{
   let graph=defaultMaterialGraph(),serial=0;
@@ -49,8 +49,39 @@ a,b=[MaterialGraph(p,{}).evaluate(pixels,indices,4,4) for p in plans]
 assert np.array_equal(a,b)
 `,data],{encoding:'utf8'});assert.equal(result.status,0,result.stderr);
 });
-test('wire crossing and closest-point geometry follows the wire, including degenerate segments',()=>{
-  assert.deepEqual(polylineCrossing([{x:0,y:0},{x:10,y:10}],[{x:0,y:10},{x:10,y:0}]),{x:5,y:5});
-  assert.equal(polylineCrossing([{x:0,y:0},{x:1,y:0}],[{x:0,y:2},{x:1,y:2}]),null);
-  assert.deepEqual(closestPolylinePoint({x:5,y:2},[{x:0,y:0},{x:10,y:0}]),{x:5,y:0,distance:2});
+const point=([x,y])=>({x,y});
+function wires(entries){
+  return nodeWireGeometry(Object.entries(entries).map(([key,points])=>({key,count:points.length,sample:i=>point(points[i])})));
+}
+test('wire batches detect crossings, endpoints, collinear runs and tolerance without cutting distant wires',()=>{
+  const geometry=wires({
+    crossed:[[0,10],[10,0]],
+    endpoint:[[10,0],[20,0]],
+    collinear:[[4,0],[8,0]],
+    near:[[5,1],[5,3]],
+    far:[[5,3],[5,6]],
+    degenerate:[[0,0],[0,0]],
+    empty:[]
+  });
+  try{
+    const ignored=new Set(),cut=(a,b,tolerance,locate=true)=>geometry.cut(point(a),point(b),tolerance,ignored,locate);
+    const crossing=cut([0,0],[10,10],0).find(hit=>hit.key==='crossed');
+    assert.deepEqual(crossing,{key:'crossed',x:5,y:5,distance:0});
+    const hits=cut([0,0],[10,0],2);
+    assert.deepEqual(hits.map(hit=>hit.key),['crossed','endpoint','collinear','near','degenerate']);
+    assert.deepEqual(hits[3],{key:'near',x:5,y:1,distance:0});
+    ignored.add('crossed');ignored.add('collinear');
+    assert.deepEqual(cut([0,0],[10,0],2,false).map(hit=>hit.key),['endpoint','near','degenerate']);
+    assert.deepEqual(cut([0,0],[0,0],0).map(hit=>hit.key),['degenerate']);
+  }finally{geometry.dispose();}
+});
+test('auto insertion considers the closest projection within the node and keeps wire order on ties',()=>{
+  const geometry=wires({bottom:[[0,0],[10,0]],top:[[0,4],[10,4]],outside:[[0,6],[10,6]],dot:[[5,3],[5,3]]});
+  try{
+    assert.deepEqual(geometry.nearest(point([5,2]),[0,0,10,4]),[
+      {key:'dot',x:5,y:3,distance:1},
+      {key:'bottom',x:5,y:0,distance:2},
+      {key:'top',x:5,y:4,distance:2}
+    ]);
+  }finally{geometry.dispose();}
 });

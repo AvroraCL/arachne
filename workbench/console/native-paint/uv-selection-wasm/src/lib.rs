@@ -15,6 +15,7 @@ mod draft;
 mod layer_batch;
 mod layout;
 mod material_graph;
+mod node_wires;
 mod placement;
 mod warp;
 
