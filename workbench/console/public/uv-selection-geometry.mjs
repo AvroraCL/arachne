@@ -206,6 +206,73 @@ export function snapLayoutAxis(bounds,guides,nearby,axis,limit){
   return Number.isNaN(data[0])?null:[data[0],data[1]];
 }
 
+const numberOrNaN=value=>typeof value==='number'?value:NaN;
+export const documentGeometry={
+  validDimensions(width,height){
+    requireKernel();
+    return !!kernel.valid_document_dimensions(numberOrNaN(width),numberOrNaN(height));
+  },
+  initialFrame(width,height){
+    const data=coordinates(4);
+    kernel.initial_document_frame(coordinatePointer,width,height);
+    return Array.from(data);
+  },
+  validFrame(frame){
+    if(!Array.isArray(frame)||frame.length!==4)return false;
+    const data=coordinates(4);
+    data.set(frame.map(numberOrNaN));
+    return !!kernel.valid_document_frame(coordinatePointer);
+  },
+  clip(frame){
+    const data=coordinates(4);
+    data.set(frame);
+    kernel.document_frame_clip(coordinatePointer);
+    return Array.from(data);
+  },
+  resize(frame,mode,oldWidth,oldHeight,{width,height,anchor,left,top}){
+    const data=coordinates(4);
+    data.set(frame);
+    const status=kernel.resize_document_frame(coordinatePointer,mode,oldWidth,oldHeight,
+      numberOrNaN(width),numberOrNaN(height),numberOrNaN(anchor),numberOrNaN(left),numberOrNaN(top));
+    return {status,frame:status?null:Array.from(data)};
+  },
+  preview(width,height,frameWidth,frameHeight,resolution){
+    const data=coordinates(2);
+    kernel.document_preview_dimensions(coordinatePointer,width,height,frameWidth,frameHeight,resolution);
+    return [data[0],data[1]];
+  },
+  thumbnail(width,height,limit){
+    const data=coordinates(2);
+    kernel.document_thumbnail_dimensions(coordinatePointer,width,height,limit);
+    return [data[0],data[1]];
+  },
+  fit(width,height,limitWidth,limitHeight){
+    const data=coordinates(2);
+    kernel.fit_document_box(coordinatePointer,width,height,limitWidth,limitHeight);
+    return [data[0],data[1]];
+  },
+  aspect(width,height){
+    const data=coordinates(2);
+    kernel.document_aspect(coordinatePointer,width,height);
+    return [data[0],data[1]];
+  },
+  proportional(value,other,original){
+    requireKernel();
+    return kernel.proportional_document_dimension(value,other,original);
+  },
+  cropPointer(width,height,u,v){
+    const data=coordinates(2);
+    kernel.document_crop_pointer(coordinatePointer,width,height,u,v);
+    return [data[0],data[1]];
+  },
+  cropDrag(bounds,width,height,x,y,edges){
+    const data=coordinates(4);
+    data.set(bounds);
+    kernel.drag_document_crop(coordinatePointer,width,height,x,y,edges);
+    return Array.from(data);
+  }
+};
+
 function editSelection(request){
   requireKernel();
   const input=encoder.encode(JSON.stringify(request));

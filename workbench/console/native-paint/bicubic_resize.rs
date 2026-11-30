@@ -49,7 +49,7 @@ impl PreviewFrame {
     ) -> Option<Self> {
         let (factor, [ox, oy]) = match window {
             Some(origin) => (1.0, origin.map(|value| value as f64)),
-            None => (source_h as f64 / 4096.0, [0.0; 2]),
+            None => (source_h as f64 / crate::document_dimensions::GRID, [0.0; 2]),
         };
         let bounds = [(x * factor - ox).max(0.0), (y * factor - oy).max(0.0),
                       ((x + w) * factor - ox).min(source_w as f64),
@@ -59,7 +59,7 @@ impl PreviewFrame {
         }
         let target = target.unwrap_or_else(|| {
             let scale = (limit as f64 / width.max(height) as f64).min(1.0);
-            [width, height].map(|dim| (dim as f64 * scale).round_ties_even().max(1.0) as usize)
+            crate::document_dimensions::scale_for_bake([width, height], scale)
         });
         if target.contains(&0) {
             return None;

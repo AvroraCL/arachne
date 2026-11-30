@@ -158,6 +158,7 @@ mod document_stack;
 mod drawing_scratch;
 mod opacity_planes;
 mod document_exr;
+mod document_dimensions;
 mod exr_scanlines;
 mod image_gradient;
 mod layer_styles;

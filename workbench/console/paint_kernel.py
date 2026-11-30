@@ -2040,6 +2040,39 @@ def read_encoded_png(address,length,release,status=0):
 
 
 @lru_cache(maxsize=1)
+def document_geometry_kernel():
+    from ctypes import POINTER, byref, c_double, c_size_t
+
+    library = native_paint_library()
+    frame = getattr(library,'arachne_default_document_frame_v1',None)
+    if frame is None:
+        return None
+    source = library.arachne_plan_document_source_v1
+    texture = library.arachne_plan_document_texture_v1
+    box,dimensions,window_plan,texture_plan = c_double*4,c_size_t*2,c_size_t*4,c_size_t*3
+    frame.argtypes,frame.restype = [c_size_t,c_size_t,POINTER(window_plan)],None
+    source.argtypes,source.restype = [box,dimensions,c_size_t,POINTER(window_plan)],None
+    texture.argtypes,texture.restype = [box,dimensions,c_size_t,POINTER(texture_plan)],None
+
+    def default_frame(width,height):
+        result = window_plan()
+        frame(width,height,byref(result))
+        return list(result)
+
+    def plan_source(frame,target,resolution):
+        result = window_plan()
+        source(box(*frame),dimensions(*target),resolution or 0,byref(result))
+        return result[0],tuple(result[1:]) if result[3] else None
+
+    def plan_texture(frame,size,limit):
+        result = texture_plan()
+        texture(box(*frame),dimensions(*size),limit,byref(result))
+        return tuple(result[:2]),result[2]
+
+    return default_frame,plan_source,plan_texture
+
+
+@lru_cache(maxsize=1)
 def framed_document_kernel():
     from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_size_t, c_uint8, c_void_p
     import numpy as np
@@ -5242,7 +5275,7 @@ def require_native_paint():
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
         pixel_union_kernel, document_encoding_kernel, rgba_decoding_kernel,
-        bicubic_resize_kernel, framed_document_kernel, bilinear_sampling_kernel, document_exr_kernel, document_raster_kernel,
+        bicubic_resize_kernel, framed_document_kernel, document_geometry_kernel, bilinear_sampling_kernel, document_exr_kernel, document_raster_kernel,
         warp_setup_kernel, image_warp_tiles_kernel, drawing_mask_kernel, document_mask_kernel, image_gradient_kernel,
         composite_layer_style_kernel, byte_mask_blur_kernel, document_png_kernels, profiled_copy_kernel, icc_rgba_kernel,
         clone_staging_kernel, repair_staging_kernel, clone_writeback_kernel,

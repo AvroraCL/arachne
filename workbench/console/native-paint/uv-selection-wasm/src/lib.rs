@@ -8,6 +8,9 @@ use i_overlay::{
 };
 use serde::{Deserialize, Serialize};
 
+mod document;
+#[path = "../../document_dimensions.rs"]
+mod document_dimensions;
 mod draft;
 mod layout;
 mod placement;

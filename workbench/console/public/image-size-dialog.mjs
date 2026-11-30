@@ -2,17 +2,12 @@ import {fillWorkingSpaces} from './image-color-spaces.mjs';
 import {displayColorCss,imageDisplaySpace,preferredDisplaySpace,setWorkingSwatch} from './image-display-rgb.mjs';
 import {enhanceSelectMenu} from './paint-select.mjs';
 import {editingSide,resizedDocument} from './image-document-size.mjs';
+import {documentGeometry} from './uv-selection-geometry.mjs';
 
 const presets=[
   ['4K 方形',editingSide,editingSide],['2K 方形',2048,2048],['1K 方形',1024,1024],
   ['全高清',1920,1080],['横幅',2048,512],['手机屏幕',1170,2532]
 ];
-
-function aspectLabel(w,h){
-  let a=w,b=h;
-  while(b){const remainder=a%b;a=b;b=remainder;}
-  return w/a+' : '+h/a;
-}
 
 function newImageSettings(form,width,height,defaultName){
   const layout=document.createElement('div');
@@ -58,7 +53,7 @@ function newImageSettings(form,width,height,defaultName){
     preview.querySelector('strong').textContent=preset?.[0]??'自定尺寸';
     paper.hidden=!valid;
     preview.querySelector('output').textContent=valid?w+' × '+h+' px':'宽高须为 1 至 '+editingSide+' 像素';
-    preview.querySelector('.new-image-preview-title span').textContent=valid?aspectLabel(w,h):'';
+    preview.querySelector('.new-image-preview-title span').textContent=valid?documentGeometry.aspect(w,h).join(' : '):'';
     if(valid){
       paper.style.setProperty('--paper-w',String(w/h));
       paper.style.setProperty('--paper-h',String(h/w));
@@ -147,17 +142,19 @@ export function editDocumentSize(action,doc,{canvas,signal,defaultName}={}){
   if(resize){
     const ratio=document.createElement('input'),label=document.createElement('label');ratio.type='checkbox';ratio.checked=true;
     label.append('锁定宽高比',ratio);form.append(label);
-    width.oninput=()=>{if(ratio.checked&&width.valueAsNumber>0)height.value=Math.max(1,Math.round(width.valueAsNumber*h/w));};
-    height.oninput=()=>{if(ratio.checked&&height.valueAsNumber>0)width.value=Math.max(1,Math.round(height.valueAsNumber*w/h));};
+    width.oninput=()=>{if(ratio.checked&&width.valueAsNumber>0)height.value=documentGeometry.proportional(width.valueAsNumber,h,w);};
+    height.oninput=()=>{if(ratio.checked&&height.valueAsNumber>0)width.value=documentGeometry.proportional(height.valueAsNumber,w,h);};
   }
   if(crop){
     number('left','左边距（像素）',0,0,w-1);number('top','上边距（像素）',0,0,h-1);
     const preview=document.createElement('div'),view=document.createElement('canvas'),box=document.createElement('div');
-    preview.className='image-crop-preview';view.width=Math.max(1,Math.round(w*Math.min(1,768/w,440/h)));
-    view.height=Math.max(1,Math.round(h*Math.min(1,768/w,440/h)));view.style.aspectRatio=w+'/'+h;
+    preview.className='image-crop-preview';
+    [view.width,view.height]=documentGeometry.fit(w,h,768,440);
+    view.style.aspectRatio=w+'/'+h;
     view.getContext('2d',{colorSpace:preferredDisplaySpace()}).drawImage(canvas,0,0,view.width,view.height);
     preview.append(view,box);form.insertBefore(preview,width.parentNode);
-    for(const edge of ['nw','n','ne','e','se','s','sw','w']){
+    const edges={nw:5,n:4,ne:6,e:2,se:10,s:8,sw:9,w:1};
+    for(const edge of Object.keys(edges)){
       const handle=document.createElement('i');handle.dataset.edge=edge;box.append(handle);
     }
     function draw(){
@@ -168,28 +165,22 @@ export function editDocumentSize(action,doc,{canvas,signal,defaultName}={}){
     for(const input of Object.values(fields))input.oninput=draw;
     function point(e){
       const rect=preview.getBoundingClientRect();
-      return [Math.round(w*Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width))),
-        Math.round(h*Math.max(0,Math.min(1,(e.clientY-rect.top)/rect.height)))];
+      return documentGeometry.cropPointer(w,h,(e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height);
     }
     let drag;
     preview.onpointerdown=e=>{
       if(e.button!==0)return;
-      const [px,py]=point(e),edge=e.target.dataset.edge;
+      const [px,py]=point(e),edge=edges[e.target.dataset.edge]??0;
       const l=fields.left.valueAsNumber,t=fields.top.valueAsNumber;
-      drag={edge,l:edge?l:px,t:edge?t:py,r:edge?l+width.valueAsNumber:px,b:edge?t+height.valueAsNumber:py};
+      drag={edge,bounds:edge?[l,t,l+width.valueAsNumber,t+height.valueAsNumber]:[px,py,px,py]};
       preview.setPointerCapture(e.pointerId);e.preventDefault();
     };
     preview.onpointermove=e=>{
       if(!drag)return;
-      let {edge,l,t,r,b}=drag;const [px,py]=point(e);
-      if(!edge){r=px;b=py;}else{
-        if(edge.includes('w'))l=Math.min(px,r-1);
-        if(edge.includes('e'))r=Math.max(l+1,px);
-        if(edge.includes('n'))t=Math.min(py,b-1);
-        if(edge.includes('s'))b=Math.max(t+1,py);
-      }
-      fields.left.value=Math.min(w-1,l,r);fields.top.value=Math.min(h-1,t,b);
-      width.value=Math.max(1,Math.abs(r-l));height.value=Math.max(1,Math.abs(b-t));draw();
+      const [px,py]=point(e);
+      [fields.left.value,fields.top.value,width.value,height.value]=
+        documentGeometry.cropDrag(drag.bounds,w,h,px,py,drag.edge);
+      draw();
     };
     preview.onlostpointercapture=()=>{drag=null;};draw();
   }

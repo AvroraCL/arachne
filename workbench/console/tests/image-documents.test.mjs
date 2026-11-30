@@ -9,6 +9,7 @@ import {newImageAdjustment,checkImageAdjustment,imageBlendModes} from '../public
 import {mapImageMaskPoint,mapImageMaskPoints} from '../public/image-warp.mjs';
 import {alignImageBounds,layoutBounds,unionImageBounds} from '../public/image-layout.mjs';
 import {snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
+import {documentClip,initialFrame,previewDimensions,resizedDocument,thumbnailDimensions,validDimensions,validFrame} from '../public/image-document-size.mjs';
 
 test('layout distributes overlapping bounds stably and snaps within the exclusive guide distance',()=>{
  const layers=[
@@ -25,6 +26,26 @@ test('layout distributes overlapping bounds stably and snaps within the exclusiv
  assert.deepEqual(snapLayoutAxis(bounds,guides,[],0,.0625),[.21875,-.03125]);
  assert.equal(snapLayoutAxis(bounds,guides,[],0,.03125),null);
  assert.deepEqual(snapLayoutAxis(bounds,guides,[[.3828125,.2,.49,.8]],0,.0625),[.3828125,.0078125]);
+});
+
+test('odd document dimensions preserve anchored pixels and cropped content through a resize',()=>{
+ assert.equal(validDimensions('2049',513),false);
+ assert.equal(validDimensions(2049,513.5),false);
+ assert.equal(validFrame([0,0,'1024',512]),false);
+ const doc={width:2049,height:513,frame:initialFrame(2049,513)};
+ assert.deepEqual(doc.frame,[1023,1791,2049,513]);
+ const wide=resizedDocument(doc,'resizeCanvas',{width:2305,height:514,anchor:0});
+ assert.deepEqual(wide.frame,[1023,1791,2305,514]);
+ const cut=resizedDocument(wide,'cropCanvas',{width:2177,height:513,left:128,top:1});
+ assert.deepEqual(cut.frame,[1151,1792,2177,513]);
+ assert.deepEqual(resizedDocument(cut,'resizeCanvas',{width:2305,height:514,anchor:8}),wide);
+ const half=resizedDocument(cut,'resizeImage',{width:1089,height:257});
+ assert.deepEqual(half.frame,cut.frame);
+ assert.deepEqual(documentClip(half),[1151,1792,3328,2305].map(pixel=>pixel/4096));
+ assert.deepEqual(previewDimensions(half,4096),[1089,257]);
+ assert.deepEqual(previewDimensions(half,1024),[544,128]);
+ assert.deepEqual(thumbnailDimensions({width:512,height:257},256),[256,129]);
+ assert.throws(()=>resizedDocument(wide,'cropCanvas',{width:2178,height:513,left:128,top:1}),/裁切框/);
 });
 
 test('sparse replay keeps opacity, erasing, and transform order across batch flushes',()=>{

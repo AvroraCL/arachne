@@ -11,7 +11,7 @@ import numpy as np
 from paint_surface import Surface, iter_strokes
 from paint_kernel import (adjustment_kernels, affine_sampling_kernel, bicubic_resize_kernel, brush_png_kernel,
                           composite_tile_kernel,
-                          document_encoding_kernel, document_raster_kernel, document_stack_kernel, drawing_scratch_kernel,
+                          document_encoding_kernel, document_geometry_kernel, document_raster_kernel, document_stack_kernel, drawing_scratch_kernel,
                           document_png_kernels, drawing_source_kernel, guided_selection_kernel,
                           framed_document_kernel, image_gradient_kernel, image_placement_kernel, image_warp_tiles_kernel,
                           feathered_mask_kernels, rgba_decoding_kernel, warp_setup_kernel,
@@ -905,9 +905,17 @@ def edge_pixels(document,assets,size):
     return lambda x,y,w,h: rgba[y:y+h,x:x+w]
 
 
+def document_geometry():
+    native = document_geometry_kernel()
+    if native is None:
+        raise RuntimeError('图像画布坐标需要新版 Rust 内核，请重新构建工作台')
+    return native
+
+
 def document_frame(document):
-    width,height=document.get('width',4096),document.get('height',4096)
-    return document.get('frame',[(4096-width)//2,(4096-height)//2,width,height])
+    if 'frame' in document:
+        return document['frame']
+    return document_geometry()[0](document.get('width',4096),document.get('height',4096))
 
 
 def image_selection_sample(document,assets,options,size):
@@ -1018,17 +1026,8 @@ def document_pixel(document, assets, point):
 
 
 def framed_composite(document, assets, target, inspect_mask=None, resolution=None, *, png=False, output_space=None):
-    x,y,w,h = document_frame(document)
-    if resolution is None:
-        resolution = min(4096,max(1,math.ceil(4096*max(target[0]/w,target[1]/h))))
-    # Fractional boxes must use the same resampling origin as the final document.
-    aligned = all(float(v).is_integer() for v in (x,y,w,h))
-    left,top = math.floor(x),math.floor(y)
-    side = max(math.ceil(x+w)-left,math.ceil(y+h)-top)
-    # The exact brush window already accounts for stroke/filter neighborhoods.
-    # Use it when the local tile costs less than sampling the whole editing grid.
-    if aligned and side <= min(2048,resolution):
-        window = (min(left,4096-side),min(top,4096-side),side)
+    resolution,window = document_geometry()[1](document_frame(document),target,resolution)
+    if window is not None:
         pixels = exact_stroke_window(document,assets,window,inspect_mask)
         if pixels is not None:
             framed = framed_pixels(pixels,document,target=target,window=window)
@@ -1047,10 +1046,8 @@ def document_pixels(document,assets,size):
     if key not in _cache:
         width,height = document.get('width',4096),document.get('height',4096)
         frame = document_frame(document)
-        scale = min(1,size/max(width,height))
-        resolution = 4096 if scale==1 else min(4096,max(1,math.ceil(4096*scale*max(width/frame[2],height/frame[3]))))
+        target,resolution = document_geometry()[2](frame,(width,height),size)
         if resolution==4096:
-            target=max(1,round(width*scale)),max(1,round(height*scale))
             pixels=framed_composite(document,assets,target,resolution=resolution)
         else:
             pixels=finish_document(document,assets,resolution,limit=size)

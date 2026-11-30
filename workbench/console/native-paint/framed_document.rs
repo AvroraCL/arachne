@@ -2,9 +2,34 @@
 
 use crate::bicubic_resize::{premultiply, resize, unpremultiply, Kernel, PreviewFrame};
 use crate::color_pixels::ColorEncoding;
+use crate::document_dimensions::{default_frame, exact_window, sample_resolution, texture_sample};
 use crate::document_png::{encode_working_png, png_result, PngSpaces};
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
+
+#[no_mangle]
+pub extern "C" fn arachne_default_document_frame_v1(width: usize, height: usize, output: &mut [usize; 4]) {
+    *output = default_frame(width as f64, height as f64).map(|value| value as usize);
+}
+
+/// Resolve the editing resolution and exact window before starting a composite.
+#[no_mangle]
+pub extern "C" fn arachne_plan_document_source_v1(
+    frame: &[f64; 4], target: &[usize; 2], requested_resolution: usize, output: &mut [usize; 4],
+) {
+    let resolution = if requested_resolution == 0 { sample_resolution(*frame, *target) } else { requested_resolution };
+    let [left, top, side] = exact_window(*frame, resolution).unwrap_or([0; 3]);
+    *output = [resolution, left, top, side];
+}
+
+/// Resolve texture dimensions and the drawing resolution needed to populate them.
+#[no_mangle]
+pub extern "C" fn arachne_plan_document_texture_v1(
+    frame: &[f64; 4], dimensions: &[usize; 2], limit: usize, output: &mut [usize; 3],
+) {
+    let ([width, height], resolution) = texture_sample(*dimensions, *frame, limit);
+    *output = [width, height, resolution];
+}
 
 /// Calculate the native crop and filter extent for a full grid or exact window.
 #[no_mangle]
