@@ -4,7 +4,7 @@ from collections import OrderedDict
 from functools import lru_cache
 
 import numpy as np
-from paint_kernel import (brush_coverage_kernel, mask_replay_kernel, material_mesh_kernel, paint_face_components_kernel,
+from paint_kernel import (brush_coverage_kernel, expand_sparse_paint_kernel, mask_replay_kernel, material_mesh_kernel, paint_face_components_kernel,
                           paint_face_pick_kernel, paint_replay_kernel, paint_selection_sampling_kernel,
                           paint_transform_writeback_kernel, pixel_lower_bounds_kernel, pixel_union_kernel, spatial_projector_kernel,
                           projector_visibility_kernel, read_registration_cache, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
@@ -657,22 +657,10 @@ class Surface:
     def _expand_paint(self, affected, paint, extra):
         if not len(affected):
             return extra, {}
-        return self._reindex_paint(affected,paint,unique_paint_pixels([affected,extra],len(self.allowed)))
-
-    @staticmethod
-    def _reindex_paint(affected,paint,combined):
-        if not len(affected):
-            return combined,{}
-        if len(combined) == len(affected):
-            return affected, paint
-        indices = paint_pixel_indices(combined,affected)
-        expanded = {}
-        for name,(alpha,value) in paint.items():
-            a = np.zeros(len(combined),dtype=np.float32)
-            v = np.zeros((len(combined),value.shape[1]),dtype=np.float32)
-            a[indices],v[indices] = alpha,value
-            expanded[name] = a,v
-        return combined, expanded
+        expand = expand_sparse_paint_kernel()
+        if expand is None:
+            raise RuntimeError('涂装通道扩展需要新版 Rust 内核，请重新构建工作台')
+        return expand(affected,paint,extra)
 
     def _paint_strokes(self, samples, channels, color, affected, paint):
         if not samples:

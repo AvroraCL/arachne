@@ -3535,8 +3535,9 @@ def _stroke_staging_arrays(count,wide=False):
 
 def _stroke_staging_inputs(targets,coverage):
     import numpy as np
-    return (targets.dtype==np.int32 and coverage.dtype==np.float32 and targets.ndim==1 and
-            coverage.shape==targets.shape and all(a.flags.c_contiguous and a.flags.aligned for a in (targets,coverage)))
+    if targets.ndim!=1 or coverage.shape!=targets.shape:
+        return None
+    return np.require(targets,np.int32,('C','A')),np.require(coverage,np.float32,('C','A'))
 
 
 @lru_cache(maxsize=1)
@@ -3553,20 +3554,22 @@ def clone_staging_kernel():
     solve.restype = c_size_t
 
     def stage(frame,offset,targets,coverage,affected,active,source):
-        if not _stroke_staging_inputs(targets,coverage):
+        packed = _stroke_staging_inputs(targets,coverage)
+        if packed is None:
             return None
+        targets,coverage = packed
         if source is None:
             alpha,color = active
-            if (affected.dtype!=np.int32 or affected.ndim!=1 or
-                    alpha.shape!=affected.shape or color.shape!=(len(affected),3) or
-                    alpha.dtype!=np.float32 or color.dtype!=np.float32 or
-                    not all(a.flags.c_contiguous and a.flags.aligned for a in (affected,alpha,color))):
+            if affected.ndim!=1 or alpha.shape!=affected.shape or color.shape!=(len(affected),3):
                 return None
+            affected = np.require(affected,np.int32,('C','A'))
+            alpha = np.require(alpha,np.float32,('C','A'))
+            color = np.require(color,np.float32,('C','A'))
             original = (None,affected.ctypes.data,alpha.ctypes.data,color.ctypes.data,len(affected))
         else:
-            if (source.shape!=(frame[0]*frame[1],4) or source.dtype!=np.float32 or
-                    not source.flags.c_contiguous or not source.flags.aligned):
+            if source.shape!=(frame[0]*frame[1],4):
                 return None
+            source = np.require(source,np.float32,('C','A'))
             original = (source.ctypes.data,None,None,None,0)
         ids,opacity,premult = _stroke_staging_arrays(len(targets))
         buffers = Samples(ids.ctypes.data,opacity.ctypes.data,premult.ctypes.data)
@@ -3594,51 +3597,18 @@ def clone_writeback_kernel():
 
     def apply(affected,alpha,premult,targets,opacity,color,preserve):
         size,count = len(affected),len(targets)
-        if (targets.dtype!=np.int32 or affected.dtype!=np.int32 or
+        if (targets.dtype!=np.int32 or affected.ndim!=1 or
                 alpha.shape!=(size,) or premult.shape!=(size,3) or
                 opacity.shape!=(count,) or color.shape!=(count,3) or
                 any(item.dtype!=np.float32 for item in (alpha,premult,opacity)) or
                 color.dtype not in (np.float32,np.float64) or
-                not all(item.flags.carray for item in (affected,alpha,premult,targets,opacity,color))):
+                not all(item.flags.carray for item in (alpha,premult,targets,opacity,color))):
             return False
+        affected = np.require(affected,np.int32,('C','A'))
         solve(affected,alpha,premult,size,targets,opacity,color.ctypes.data,count,preserve,color.dtype==np.float64)
         return True
 
     return apply
-
-
-@lru_cache(maxsize=1)
-def clone_sampling_kernel():
-    from ctypes import c_size_t, c_ssize_t, c_void_p
-    import numpy as np
-
-    solve = getattr(native_paint_library(), 'arachne_sample_clone_source_v1', None)
-    if solve is None:
-        return None
-    coordinates = np.ctypeslib.ndpointer(dtype=np.float64, ndim=1, flags=('C_CONTIGUOUS','ALIGNED'))
-    pixels = np.ctypeslib.ndpointer(dtype=np.float32, ndim=2, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [c_void_p,c_ssize_t,c_size_t,c_size_t,coordinates,coordinates,c_size_t,c_void_p,pixels]
-    solve.restype = None
-
-    def sample(source, height, width, u, v, decode=None):
-        dtype = np.uint8 if decode is not None else np.float32
-        shape = (height,width,4) if decode is not None else (height*width,4)
-        if (source.shape != shape or source.dtype != dtype or
-                source.strides[-2:] != (source.itemsize*4,source.itemsize) or not source.flags.aligned):
-            return None
-        if u.dtype != np.float64 or v.dtype != np.float64 or u.shape != v.shape or u.ndim != 1:
-            return None
-        if decode is not None and (decode.dtype != np.float32 or decode.shape != (256,)):
-            return None
-        pitch = source.strides[0] if decode is not None else source.strides[0]*width
-        table = np.require(decode,requirements=('C','A')) if decode is not None else None
-        u = np.require(u,np.float64,('C','A'))
-        v = np.require(v,np.float64,('C','A'))
-        result = np.empty((len(u),4),dtype=np.float32)
-        solve(source.ctypes.data,pitch,width,height,u,v,len(u),None if table is None else table.ctypes.data,result)
-        return result[:,3], result[:,:3]
-
-    return sample
 
 
 @lru_cache(maxsize=1)
@@ -3679,8 +3649,10 @@ def repair_staging_kernel():
 
     def stage(frame,stroke,targets,coverage,source,backdrop,occupied):
         foreground = _packed_repair_source(*source)
-        if foreground is None or not _stroke_staging_inputs(targets,coverage):
+        packed = _stroke_staging_inputs(targets,coverage)
+        if foreground is None or packed is None:
             return None
+        targets,coverage = packed
         image = Image.from_arrays(*foreground)
         spec = stroke['clone']
         wide = False
@@ -3708,94 +3680,15 @@ def repair_staging_kernel():
     return stage
 
 
-@lru_cache(maxsize=1)
-def heal_tone_kernel():
-    from ctypes import POINTER, byref, c_bool, c_double, c_size_t, c_void_p
-    import numpy as np
-
-    solve = getattr(native_paint_library(),'arachne_heal_tone_v1',None)
-    if solve is None:
-        return None
-    Image = _repair_image_type()
-
-    offset_type = c_double*2
-    coordinates = np.ctypeslib.ndpointer(dtype=np.float64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
-    weights = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [POINTER(Image),POINTER(Image),POINTER(offset_type),c_void_p,c_bool,
-                      coordinates,coordinates,c_size_t,weights,c_void_p]
-    solve.restype = None
-
-    def bind(source,backdrop,offset,correction):
-        foreground,background = (_packed_repair_source(*image) for image in (source,backdrop))
-        if (foreground is None or background is None or correction.shape!=(3,) or
-                correction.dtype not in (np.float32,np.float64)):
-            return None
-        shift = offset_type(*offset)
-        correction = np.require(correction,requirements=('C','A'))
-        wide = correction.dtype==np.float64
-
-        def sample(u,v):
-            if u.dtype!=np.float64 or v.dtype!=np.float64 or u.ndim!=1 or u.shape!=v.shape:
-                return None
-            u = np.require(u,requirements=('C','A'))
-            v = np.require(v,requirements=('C','A'))
-            alpha = np.empty(len(u),dtype=np.float32)
-            color = np.empty((len(u),3),dtype=correction.dtype)
-            solve(byref(Image.from_arrays(*foreground)),byref(Image.from_arrays(*background)),byref(shift),correction.ctypes.data,wide,
-                  u,v,len(u),alpha,color.ctypes.data)
-            return alpha,color
-
-        return sample
-
-    return bind
-
-
 def _packed_repair_source(pixels,decode):
     import numpy as np
 
     if (pixels.shape[2:]!=(4,) or pixels.dtype!=np.uint8 or min(pixels.shape[:2])<1 or
-            pixels.strides[1:]!=(4,1) or decode.dtype!=np.float32 or decode.shape!=(256,)):
+            decode.dtype!=np.float32 or decode.shape!=(256,)):
         return None
+    if pixels.strides[1:]!=(4,1):
+        pixels = np.ascontiguousarray(pixels)
     return pixels,np.require(decode,requirements=('C','A'))
-
-
-@lru_cache(maxsize=1)
-def spot_repair_kernel():
-    from ctypes import c_double, c_size_t, c_ssize_t, c_void_p
-    import numpy as np
-
-    solve = getattr(native_paint_library(),'arachne_spot_repair_v1',None)
-    if solve is None:
-        return None
-    coordinates = np.ctypeslib.ndpointer(dtype=np.float64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
-    weights = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    colors = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [c_void_p,c_ssize_t,c_size_t,c_size_t,c_void_p,c_void_p,c_size_t,c_size_t,c_double,
-                      coordinates,coordinates,c_size_t,weights,colors]
-    solve.restype = None
-
-    def bind(pixels,decode,occupied,radius):
-        source = _packed_repair_source(pixels,decode)
-        if source is None or occupied.ndim!=2 or occupied.dtype!=np.bool_ or not occupied.flags.carray:
-            return None
-        pixels,table = source
-        height,width = pixels.shape[:2]
-        mask_h,mask_w = occupied.shape
-
-        def sample(u,v):
-            if u.dtype!=np.float64 or v.dtype!=np.float64 or u.ndim!=1 or u.shape!=v.shape:
-                return None
-            u = np.require(u,requirements=('C','A'))
-            v = np.require(v,requirements=('C','A'))
-            alpha = np.empty(len(u),dtype=np.float32)
-            premult = np.empty((len(u),3),dtype=np.float32)
-            solve(pixels.ctypes.data,pixels.strides[0],width,height,table.ctypes.data,occupied.ctypes.data,
-                  mask_w,mask_h,radius,u,v,len(u),alpha,premult)
-            return alpha,premult
-
-        return sample
-
-    return bind
 
 
 @lru_cache(maxsize=1)
@@ -4743,13 +4636,8 @@ def paint_selection_sampling_kernel():
 
 
 @lru_cache(maxsize=1)
-def paint_transform_writeback_kernel():
-    from ctypes import POINTER, Structure, byref, c_size_t, c_void_p
-    import numpy as np
-
-    solve = getattr(native_paint_library(),'arachne_merge_paint_transform_v1',None)
-    if solve is None:
-        return None
+def _paint_sparse_types():
+    from ctypes import POINTER, Structure, c_size_t, c_void_p
 
     class Plane(Structure):
         _fields_ = [('alpha',c_void_p),('pixels',c_void_p),('components',c_size_t)]
@@ -4760,6 +4648,67 @@ def paint_transform_writeback_kernel():
     class Output(Structure):
         _fields_ = [('alpha',c_void_p),('pixels',c_void_p)]
 
+    return Plane,Source,Output
+
+
+@lru_cache(maxsize=1)
+def expand_sparse_paint_kernel():
+    from ctypes import CFUNCTYPE, POINTER, byref, c_bool, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_expand_sparse_paint_v1',None)
+    if solve is None:
+        return None
+    Plane,Source,Output = _paint_sparse_types()
+    allocate = CFUNCTYPE(c_bool,c_size_t,POINTER(c_void_p),POINTER(POINTER(Output)))
+    solve.argtypes = [POINTER(Source),c_size_t,c_void_p,c_size_t,allocate]
+    solve.restype = None
+
+    def expand(affected,paint,extra):
+        indices = np.require(affected,np.int32,('C','A'))
+        targets = np.require(extra,np.int32,('C','A'))
+        if indices.ndim!=1 or targets.ndim!=1:
+            raise ValueError('稀疏涂装像素索引无效')
+        channels = {name:(np.require(a,np.float32,('C','A')),np.require(v,np.float32,('C','A')))
+                    for name,(a,v) in paint.items()}
+        if any(a.shape!=indices.shape or v.ndim!=2 or v.shape[0]!=len(indices) for a,v in channels.values()):
+            raise ValueError('稀疏涂装通道尺寸无效')
+        planes = (Plane*len(channels))(*(Plane(a.ctypes.data,v.ctypes.data,v.shape[1]) for a,v in channels.values()))
+        source = Source(indices.ctypes.data,len(indices),planes)
+        result = outputs = failure = None
+
+        @allocate
+        def buffers(count,out_ids,out_planes):
+            nonlocal result,outputs,failure
+            try:
+                ids = np.empty(count,dtype=np.int32)
+                expanded = {name:(np.empty(count,dtype=np.float32),
+                                  np.empty((count,v.shape[1]),dtype=np.float32)) for name,(_,v) in channels.items()}
+                outputs = (Output*len(expanded))(*(Output(a.ctypes.data,v.ctypes.data) for a,v in expanded.values()))
+                result = ids,expanded
+                out_ids[0],out_planes[0] = ids.ctypes.data,outputs
+                return True
+            except BaseException as error:
+                failure = error
+                return False
+
+        solve(byref(source),len(channels),targets.ctypes.data,len(targets),buffers)
+        if failure is not None:
+            raise failure
+        return result if result is not None else (affected,paint)
+
+    return expand
+
+
+@lru_cache(maxsize=1)
+def paint_transform_writeback_kernel():
+    from ctypes import POINTER, byref, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_merge_paint_transform_v1',None)
+    if solve is None:
+        return None
+    Plane,Source,Output = _paint_sparse_types()
     solve.argtypes = [POINTER(Source),POINTER(Source),c_size_t,c_size_t,c_void_p,c_void_p,
                        c_void_p,POINTER(Output),c_size_t]
     solve.restype = c_size_t
@@ -5251,8 +5200,7 @@ def require_native_paint():
         bicubic_resize_kernel, framed_document_kernel, bilinear_sampling_kernel, document_exr_kernel, document_raster_kernel,
         warp_setup_kernel, image_warp_tiles_kernel, drawing_mask_kernel, document_mask_kernel, image_gradient_kernel,
         composite_layer_style_kernel, byte_mask_blur_kernel, document_png_kernels, profiled_copy_kernel, icc_rgba_kernel,
-        clone_sampling_kernel, clone_staging_kernel, repair_staging_kernel,
-        clone_writeback_kernel, heal_tone_kernel, spot_repair_kernel,
+        clone_staging_kernel, repair_staging_kernel, clone_writeback_kernel,
         material_texture_kernel, material_raster_kernel, material_bake_output_kernel,
         material_plan_kernel,
         material_document_sampler, material_mask_stack_kernel, material_crease_angles_kernel,
@@ -5264,7 +5212,8 @@ def require_native_paint():
         registered_fill_frames_kernel, fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         mask_replay_kernel, paint_replay_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel,
-        uv_selection_tile_kernels, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
+        uv_selection_tile_kernels, uv_selection_coverage_kernels, paint_selection_sampling_kernel,
+        paint_transform_writeback_kernel, expand_sparse_paint_kernel,
         alpha_bounds_kernel, document_stack_kernel, drawing_scratch_kernel, drawing_source_kernel, preview_wire_kernel, styled_source_kernel, opacity_planes_kernel, feathered_mask_kernels,
         shape_kernels,
     )

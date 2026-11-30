@@ -1,5 +1,6 @@
 //! Merge sparse transformed paint into its original atlas.
 
+use crate::pixel_index::lower_bound;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -32,6 +33,17 @@ struct Plane<'a> {
 struct Samples<'a> {
     ids: &'a [i32],
     planes: Vec<Plane<'a>>,
+}
+
+type OutputPlane<'a> = (&'a mut [MaybeUninit<f32>], &'a mut [MaybeUninit<f32>], usize);
+
+unsafe fn output_planes<'a>(
+    outputs: &'a [PaintOutput], source: &Samples<'_>, count: usize,
+) -> Vec<OutputPlane<'a>> {
+    outputs.iter().zip(&source.planes).map(|(output, input)| unsafe {
+        (from_raw_parts_mut(output.alpha, count),
+         from_raw_parts_mut(output.pixels, count * input.components), input.components)
+    }).collect()
 }
 
 impl<'a> Samples<'a> {
@@ -86,6 +98,84 @@ impl MergedPixel<'_> {
     fn value(&self, plane: usize, component: usize, remaining: f32) -> f32 {
         let base = self.original.map_or(0.0, |pixel| pixel.value(plane, component)) * self.keep;
         self.placed.map_or(base, |pixel| base * remaining + pixel.value(plane, component))
+    }
+}
+
+fn copy_span<T: Copy>(source: &[T], destination: &mut [MaybeUninit<T>]) {
+    for (&value, slot) in source.iter().zip(destination) {
+        slot.write(value);
+    }
+}
+
+type ExpandedPaint = unsafe extern "C" fn(
+    usize, &mut *mut MaybeUninit<i32>, &mut *const PaintOutput,
+) -> bool;
+
+/// Extend the atlas with missing texels without modifying existing planes.
+///
+/// # Safety
+/// The source describes initialized planes and sorted unique IDs. Extra has
+/// extra_count initialized IDs. The callback supplies disjoint writable IDs
+/// and per-channel buffers sized to the requested count, or declines output.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_expand_sparse_paint_v1(
+    source: &PaintSource, plane_count: usize, extra: *const i32, extra_count: usize,
+    allocate: ExpandedPaint,
+) {
+    let source = unsafe { Samples::read(source, plane_count) };
+    let extra = unsafe { from_raw_parts(extra, extra_count) };
+    let mut missing = Vec::new();
+    let mut next = 0;
+    for &id in extra {
+        next = lower_bound(source.ids, id, next);
+        if source.ids.get(next) != Some(&id) {
+            missing.push(id);
+        }
+    }
+    if missing.is_empty() {
+        return;
+    }
+    if !missing.is_sorted() {
+        missing.sort_unstable();
+    }
+    missing.dedup();
+    let count = source.ids.len() + missing.len();
+    let mut out_ids = std::ptr::null_mut();
+    let mut descriptors = std::ptr::null();
+    if !unsafe { allocate(count, &mut out_ids, &mut descriptors) } {
+        return;
+    }
+    let (ids, mut planes) = unsafe {
+        (from_raw_parts_mut(out_ids, count),
+         output_planes(from_raw_parts(descriptors, plane_count), &source, count))
+    };
+
+    let (mut existing, mut added, mut destination) = (0, 0, 0);
+    while destination < count {
+        let old = source.ids.get(existing).copied();
+        let new = missing.get(added).copied();
+        if old.is_some() && (new.is_none() || old < new) {
+            let end = new.map_or(source.ids.len(), |id| lower_bound(source.ids, id, existing));
+            let written = destination..destination + end - existing;
+            copy_span(&source.ids[existing..end], &mut ids[written.clone()]);
+            for (input, (alpha, pixels, parts)) in source.planes.iter().zip(&mut planes) {
+                copy_span(&input.alpha[existing..end], &mut alpha[written.clone()]);
+                copy_span(&input.pixels[existing * *parts..end * *parts],
+                          &mut pixels[written.start * *parts..written.end * *parts]);
+            }
+            destination = written.end;
+            existing = end;
+        } else {
+            let end = old.map_or(missing.len(), |id| lower_bound(&missing, id, added));
+            let written = destination..destination + end - added;
+            copy_span(&missing[added..end], &mut ids[written.clone()]);
+            for (alpha, pixels, parts) in &mut planes {
+                alpha[written.clone()].fill(MaybeUninit::new(0.0));
+                pixels[written.start * *parts..written.end * *parts].fill(MaybeUninit::new(0.0));
+            }
+            destination = written.end;
+            added = end;
+        }
     }
 }
 
@@ -147,11 +237,7 @@ pub unsafe extern "C" fn arachne_merge_paint_transform_v1(
         });
     } else {
         let ids = unsafe { from_raw_parts_mut(output_ids, capacity) };
-        let mut planes = unsafe { from_raw_parts(outputs, plane_count) }.iter().zip(&source.planes)
-            .map(|(output, input)| unsafe {
-                (from_raw_parts_mut(output.alpha, capacity),
-                 from_raw_parts_mut(output.pixels, capacity * input.components), input.components)
-            }).collect::<Vec<_>>();
+        let mut planes = unsafe { output_planes(from_raw_parts(outputs, plane_count), &source, capacity) };
         merge(&source, &tiles, erase, |id, pixel| {
             if !(0..plane_count).any(|plane| pixel.alpha(plane) > 0.0) {
                 return;

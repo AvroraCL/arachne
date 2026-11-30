@@ -4274,12 +4274,14 @@ print('native')
 });
 
 test('native clone stages original and frozen layer pixels before writing overlapping targets',t=>{
-  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 from unittest.mock import Mock,patch
 import numpy as np
 from image_documents import ImageSurface
 from image_raster_tools import clone_layer
-from paint_kernel import clone_staging_kernel,clone_writeback_kernel,paint_selection_sampling_kernel
+from paint_kernel import clone_staging_kernel,clone_writeback_kernel,expand_sparse_paint_kernel,paint_selection_sampling_kernel
+from tests.paint_replay_reference import reindex_paint
+from tests.repair_reference import clone_layer_reference
 
 apply=clone_writeback_kernel()
 if apply is None or clone_staging_kernel() is None or paint_selection_sampling_kernel() is None:
@@ -4310,14 +4312,10 @@ for clone_surface,source in ((surface,None),(frozen_surface,frozen)):
     for preserve in (False,True):
         stroke={'clone':{'offset':[-.003,17.25/4096]},'preserveAlpha':preserve}
         with (patch('paint_surface.paint_selection_sampling_kernel',return_value=None),
-              patch('paint_surface.pixel_union_kernel',return_value=None),
-              patch('image_raster_tools.clone_sampling_kernel',return_value=None),
-              patch('image_raster_tools.clone_staging_kernel',return_value=None),
-              patch('image_raster_tools.clone_writeback_kernel',return_value=None)):
-            old,expected=clone_layer(clone_surface,affected,fresh(),stroke,source)
+              patch('tests.repair_reference.clone_sampling_kernel',return_value=None)):
+            old,expected=clone_layer_reference(clone_surface,affected,fresh(),stroke,source)
         write=Mock(side_effect=must_apply)
         with (patch.object(clone_surface,'_texel_uv',side_effect=AssertionError('built Python coordinates')),
-              patch('image_raster_tools.clone_sample_batches',side_effect=AssertionError('used Python clone sampling')),
               patch('image_raster_tools.clone_writeback_kernel',return_value=write)):
             new,actual=clone_layer(clone_surface,affected,fresh(),stroke,source)
         assert write.call_count==1
@@ -4330,6 +4328,17 @@ for clone_surface,source in ((surface,None),(frozen_surface,frozen)):
             np.testing.assert_array_equal(actual['color'][0],alpha)
         else:
             assert len(new)>len(affected)
+expand=expand_sparse_paint_kernel()
+source=fresh()
+same_ids,same=expand(affected,source,affected[12:80:2])
+assert same_ids is affected and same is source
+extra=np.array([grid[-1],grid[-1],43,42,0,1,grid[-3]],dtype=np.int64)
+ids,planes=expand(affected,source,extra)
+old,expected=reindex_paint(affected,source,np.union1d(affected,extra).astype(np.int32))
+np.testing.assert_array_equal(ids,old)
+for channel in planes:
+    for actual,wanted in zip(planes[channel],expected[channel]):
+        assert actual.tobytes()==wanted.tobytes()
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare current-layer clone pixels');
@@ -4337,13 +4346,12 @@ print('native')
 });
 
 test('native clone and repair snapshots match transparent edges, flipped rows and soft alpha',t=>{
-  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
 from image_color_spaces import decode
-from image_raster_tools import sample_clone_source, sample_repair_source
-from paint_kernel import clone_sampling_kernel
+from tests.repair_reference import clone_sampling_kernel,sample_clone_source,sample_repair_source
 
 if clone_sampling_kernel() is None:
     print('unbuilt')
@@ -4361,9 +4369,9 @@ for height,width in [(1,1),(113,239)]:
     cases=[(sample_clone_source,(SimpleNamespace(uv_shape=(height,width)),source,u,v)),
            (sample_repair_source,((packed,table),u,v))]
     for sampler,args in cases:
-        with patch('image_raster_tools.clone_sampling_kernel',return_value=None):
+        with patch('tests.repair_reference.clone_sampling_kernel',return_value=None):
             expected=sampler(*args)
-        with patch('image_raster_tools.sample_bilinear',side_effect=AssertionError('used Python sampler')):
+        with patch('tests.repair_reference.sample_bilinear',side_effect=AssertionError('used Python sampler')):
             actual=sampler(*args)
         for result,reference in zip(actual,expected):
             assert result.tobytes()==reference.tobytes()
@@ -4376,12 +4384,11 @@ print('native')
 });
 
 test('native healing tone keeps the Python correction precision and transparent edges',t=>{
-  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 from unittest.mock import patch
 import numpy as np
 from image_color_spaces import decode
-from image_raster_tools import healing_inputs
-from paint_kernel import heal_tone_kernel
+from tests.repair_reference import heal_tone_kernel,healing_inputs
 
 if heal_tone_kernel() is None:
     print('unbuilt')
@@ -4398,10 +4405,10 @@ target=(backdrop,decode(np.arange(256,dtype=np.float32)/255,'adobe-rgb'))
 for offset,stamps,color_dtype in [((.07,-.13),[(.46,.52),(.53,.48)],np.float32),
                                 ((-.4,.12),[(.025,.07)],np.float64)]:
     stroke=dict(radius=.04,stamps=stamps,clone=dict(kind='heal',offset=offset))
-    with patch('image_raster_tools.heal_tone_kernel',return_value=None):
+    with patch('tests.repair_reference.heal_tone_kernel',return_value=None):
         reference=healing_inputs(None,stroke,inputs,target)(u[::2],v[::2])
     heal=healing_inputs(None,stroke,inputs,target)
-    with patch('image_raster_tools.sample_repair_source',side_effect=AssertionError('used Python healing')):
+    with patch('tests.repair_reference.sample_repair_source',side_effect=AssertionError('used Python healing')):
         alpha,color=heal(u[::2],v[::2])
     assert color.dtype==color_dtype and alpha.dtype==np.float32
     assert np.any(alpha==0) and np.any((alpha>0)&(alpha<1))
@@ -4414,12 +4421,13 @@ print('native')
 });
 
 test('native repair stages healing and spot strokes with exact coverage and alpha lock',t=>{
-  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 from unittest.mock import patch
 import numpy as np
 from image_documents import ImageSurface
 from image_raster_tools import clone_layer
 from paint_kernel import clone_writeback_kernel,repair_staging_kernel
+from tests.repair_reference import clone_layer_reference
 
 if repair_staging_kernel() is None:
     print('unbuilt')
@@ -4451,16 +4459,13 @@ for kind,base,precision in (('heal',backdrop,np.float32),('heal',transparent_rin
     for lock in (False,True):
         stroke=dict(clone=dict(kind=kind,offset=(-.075,.04)),radius=.14,stamps=stamps,coverage='selection',preserveAlpha=lock)
         def paint():return {'color':(alpha.copy(),rgb.copy())}
-        with (patch('image_raster_tools.repair_staging_kernel',return_value=None),
-              patch('image_raster_tools.clone_writeback_kernel',return_value=None)):
-            expected_ids,expected=clone_layer(surface,ids,paint(),stroke,(source,table),backdrop=(base,table))
+        expected_ids,expected=clone_layer_reference(surface,ids,paint(),stroke,(source,table),backdrop=(base,table))
         precisions=[]
         def write(affected,a,premult,targets,opacity,color,preserve):
             precisions.append(color.dtype)
             assert current_write(affected,a,premult,targets,opacity,color,preserve)
             return True
-        with (patch('image_raster_tools.healing_inputs',side_effect=AssertionError('used Python ring or repair mask')),
-              patch('image_raster_tools.clone_writeback_kernel',return_value=write)):
+        with patch('image_raster_tools.clone_writeback_kernel',return_value=write):
             actual_ids,actual=clone_layer(surface,ids,paint(),stroke,(source,table),backdrop=(base,table))
         assert precisions==[precision],(kind,precisions)
         np.testing.assert_array_equal(actual_ids,expected_ids)
@@ -4474,13 +4479,12 @@ print('native')
 });
 
 test('native spot repair keeps visible samples, transparent gaps and axis priority',t=>{
-  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
 from image_color_spaces import decode
-from image_raster_tools import healing_inputs
-from paint_kernel import spot_repair_kernel
+from tests.repair_reference import healing_inputs,spot_repair_kernel
 
 if spot_repair_kernel() is None:
     print('unbuilt')
@@ -4496,9 +4500,9 @@ def compare(pixels,table,shape,ids,radius,u,v):
     surface=SimpleNamespace(uv_shape=shape,stroke=lambda _:(ids,None))
     stroke=dict(radius=radius,clone=dict(kind='spot'))
     source=(pixels,table)
-    with patch('image_raster_tools.spot_repair_kernel',return_value=None):
+    with patch('tests.repair_reference.spot_repair_kernel',return_value=None):
         reference=healing_inputs(surface,stroke,source,source)(u,v)
-    with patch('image_raster_tools.sample_repair_source',side_effect=AssertionError('used Python spot repair')):
+    with patch('tests.repair_reference.sample_repair_source',side_effect=AssertionError('used Python spot repair')):
         actual=healing_inputs(surface,stroke,source,source)(u,v)
     for result,expected in zip(actual,reference):
         assert result.tobytes()==expected.tobytes()

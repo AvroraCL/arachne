@@ -4,6 +4,21 @@ from paint_channels import RGB, DEFAULTS, channel_value
 from paint_surface import iter_strokes, paint_pixel_indices, unique_paint_pixels
 
 
+def reindex_paint(affected,paint,combined):
+    if not len(affected):
+        return combined,{}
+    if len(combined)==len(affected):
+        return affected,paint
+    indices = np.searchsorted(combined,affected)
+    expanded = {}
+    for name,(alpha,value) in paint.items():
+        a = np.zeros(len(combined),dtype=np.float32)
+        v = np.zeros((len(combined),value.shape[1]),dtype=np.float32)
+        a[indices],v[indices] = alpha,value
+        expanded[name] = a,v
+    return combined,expanded
+
+
 def replay_reference(self, samples, channels, color, affected, paint):
     # Each channel has its own stroke opacity and premultiplied value.
     if not samples:
@@ -11,7 +26,7 @@ def replay_reference(self, samples, channels, color, affected, paint):
     expanding = [ids for stroke,ids,_ in samples if not stroke.get('preserveAlpha')]
     if expanding:
         combined = unique_paint_pixels([affected,*expanding],len(self.allowed))
-        affected,paint = self._reindex_paint(affected,paint,combined)
+        affected,paint = reindex_paint(affected,paint,combined)
     for stroke, ids, opacity in samples:
         if not len(ids) or not len(affected):
             continue
