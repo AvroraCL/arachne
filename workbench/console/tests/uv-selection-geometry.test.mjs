@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {combineUVSelections,transformUVSelection,uvCorners,uvBounds,
-  insideSelectionOutline,selectionDragDelta,offsetUVSelection,marqueeGeometry} from '../public/uv-selection-geometry.mjs';
+  insideSelectionOutline,selectionDragDelta,offsetUVSelection,marqueeGeometry,dragSelectionDraft,
+  selectionDraftControls,selectionDraftPoint,selectionImageBounds,selectionImagePatch,selectionEllipse,
+  selectionRotationHandle,selectionLassoStep,selectionPolygonCursor,selectionHasShape} from '../public/uv-selection-geometry.mjs';
 
 const region=(...rect)=>({rect});
 const halfTexel=texel=>(texel+.5)/4096;
@@ -74,4 +76,43 @@ test('marquee keeps centered square and repositioned anchor inside the canvas',(
     {end:[.5,.75],rect:[0,.25,.5,.75]});
   assert.deepEqual(marqueeGeometry([.25,.5],[.25,.375],[.125,.125],false,true),
     {end:[0,.25],rect:[0,.25,.25,.5]});
+});
+
+test('UV free transform keeps Shift constraints, flipped scale and placed-image limits',()=>{
+  const draft={owner:{},region:region(.25,.25,.75,.75),offset:[0,0],scale:[-1,1],angle:0};
+  assert.deepEqual(dragSelectionDraft(draft,'move',[.5,.5],[.75,.625],true).offset,[.25,0]);
+  assert.equal(dragSelectionDraft(draft,'rotate',[.75,.5],[.5,.75],true).angle,90);
+  assert.deepEqual(dragSelectionDraft(draft,'se',[.75,.75],[.625,.6875],true).scale,[-.5,.5]);
+  assert.deepEqual(selectionDraftPoint(draft,[.75,.5]),[.25,.5]);
+  assert.deepEqual(selectionRotationHandle([[50,10],[100,10],[100,60],[50,60]],[75,35],
+    {width:160,height:130}),[75,83]);
+  const image={x:.875,y:.125,rotation:170,stretch:[-2,.5],size:[8,4],scale:.5};
+  const placed={...draft,owner:{image},offset:[.5,-.5],scale:[-.5,2],angle:30};
+  assert.deepEqual(selectionImageBounds(image),[.375,.0625,1.375,.1875]);
+  assert.deepEqual(selectionImagePatch(placed),{x:1,y:0,rotation:-160,uvScale:[1,1]});
+  assert.deepEqual(selectionDraftControls(placed).slice(0,2),[[512,-3584,512],[-512,-512,3584]]);
+  const ellipse=selectionEllipse(draft.region.rect);
+  assert.equal(ellipse.length,192);
+  for(const [i,x,y] of [[0,.75,.5],[48,.5,.75],[96,.25,.5],[144,.5,.25]]){
+    assert.ok(Math.abs(ellipse[i][0]-x)<=Number.EPSILON);
+    assert.ok(Math.abs(ellipse[i][1]-y)<=Number.EPSILON);
+  }
+});
+
+test('lasso retains short cursor segments and caps points without moving the previous endpoint',()=>{
+  const view={width:1024,height:512},start=[[.5,.5]],cursor=[.5+2/1024,.5];
+  const draft=selectionLassoStep(start,cursor,view);
+  assert.deepEqual(draft.path,start);
+  assert.deepEqual(draft.region.polygon,[start[0],cursor]);
+  assert.deepEqual(selectionLassoStep(start,cursor,view,true).path,[start[0],cursor]);
+  const dense=Array.from({length:256},(_,i)=>[i/512,.25]);
+  const compact=selectionLassoStep(dense,[.75,.5],view);
+  assert.deepEqual(compact.path,[...dense.filter((_,i)=>i%2===0||i===255),[.75,.5]]);
+  assert.deepEqual(compact.region.rect,[0,.25,.75,.5]);
+
+  assert.deepEqual(selectionPolygonCursor([.5+8/1024,.5],start[0],[.75,.5],view,true,true),
+    {cursor:start[0],close:true,append:false});
+  assert.equal(selectionPolygonCursor([.75+0.5/1024,.5],start[0],[.75,.5],view,true,false).append,false);
+  assert.equal(selectionHasShape([0,0,.75,.5],[[0,0],[.75,.5],[0,0]]),false);
+  assert.equal(selectionHasShape(compact.region.rect,compact.region.polygon),true);
 });

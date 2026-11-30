@@ -1,28 +1,14 @@
 import {canvasCoordinates,canvasPoint,svgCanvasMatrix} from './image-canvas-coordinates.mjs';
 import {uvShapePayload,maxUVFeather} from './uv-selection-region.mjs';
-import {canvasUVRect,uvBounds,uvCorners,uvSelectionModes,selectionContours,selectionDragDelta,marqueeGeometry,combineUVSelections,offsetUVSelection,transformUVSelection,insideSelectionOutline,snapCanvasAngle} from './uv-selection-geometry.mjs';
+import {canvasUVRect,uvBounds,uvCorners,uvSelectionModes,selectionContours,selectionDragDelta,marqueeGeometry,combineUVSelections,offsetUVSelection,
+  transformUVSelection,insideSelectionOutline,dragSelectionDraft,selectionDraftControls,selectionDraftPoint,selectionRotationHandle,
+  selectionImageBounds,selectionImagePatch,selectionEllipse,selectionLassoStep,selectionPolygonCursor,
+  selectionHasShape} from './uv-selection-geometry.mjs';
 
 const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
-const radians=degrees=>degrees*Math.PI/180;
-const rotate=([x,y],angle)=>[x*Math.cos(angle)-y*Math.sin(angle),x*Math.sin(angle)+y*Math.cos(angle)];
-const normalizeAngle=angle=>((angle+180)%360+360)%360-180;
 const center=([left,top,right,bottom])=>[(left+right)/2,(top+bottom)/2];
-const rectFrom=(a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];
 const shapePath=(rings,map)=>rings.map(ring=>'M'+ring.map(point=>map(point).join(',')).join(' L')+' Z').join(' ');
 const resolution=4096;
-const ellipseUnit=Array.from({length:192},(_,i)=>{
-  const angle=2*Math.PI*i/192;
-  return [(1+Math.cos(angle))/2,(1+Math.sin(angle))/2];
-});
-const ellipse=([left,top,right,bottom])=>ellipseUnit.map(([u,v])=>[
-  clamp(left+u*(right-left),left,right),clamp(top+v*(bottom-top),top,bottom)
-]);
-
-function imageBounds(image){
-  const [w,h]=image.size,unit=image.scale/Math.max(w,h);
-  const halfWidth=w*unit*Math.abs(image.stretch[0])/2,halfHeight=h*unit*Math.abs(image.stretch[1])/2;
-  return [image.x-halfWidth,image.y-halfHeight,image.x+halfWidth,image.y+halfHeight];
-}
 
 export function createUVSelection({pane,canvas,context,isHandHeld,activate,preview,commit,fillOperation,onTransformState=()=>{},
   selectionMode='replace',selectionFeather=0,onSelectionDisplay,onMode=()=>{},onError=()=>{},requestSelection,wandOptions,elements=null}) {
@@ -124,36 +110,11 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
   }
   function operation(){
     const {offset,scale,angle,copy,owner,region}=draft;
-    if(owner.image){
-      const image=owner.image;
-      return {op:'update',id:owner.id,patch:{
-        x:clamp(image.x+offset[0],0,1),y:clamp(image.y+offset[1],0,1),
-        rotation:normalizeAngle(image.rotation+angle),
-        uvScale:image.stretch.map((n,i)=>Math.sign(n*scale[i])*clamp(Math.abs(n*scale[i]),.05,8))
-      }};
-    }
+    if(owner.image)return {op:'update',id:owner.id,patch:selectionImagePatch(draft)};
     return {op:'transformUV',id:owner.id,transform:{rect:region.rect,...uvShapePayload(region),offset,scale,angle,copy,
       ...(owner.imageDocumentId?{interpolation:'linear'}:{})}};
   }
-  function offsetRange(state,i){
-    const image=state.owner.image;
-    if(!image)return [-2,2];
-    const center=i===0?image.x:image.y;
-    return [-center,1-center];
-  }
-  function scaleRange(state,i){
-    const magnitude=Math.abs(state.owner.image?.stretch[i]??1);
-    return [.05/magnitude,8/magnitude];
-  }
   function draftAngle(state){return (state.owner.image?.rotation??0)+state.angle;}
-  function transformPoint(state,[x,y]){
-    const [cx,cy]=center(state.region.rect);
-    const [u,v]=rotate([(x-cx)*state.scale[0],(y-cy)*state.scale[1]],radians(draftAngle(state)));
-    return [cx+u+state.offset[0],cy+v+state.offset[1]];
-  }
-  function relativeScale(state,i,value){
-    return Math.sign(state.scale[i])*clamp(value,...scaleRange(state,i));
-  }
   function transformUnavailable(state,selected){
     if(!state.active)return '请先打开图像文档';
     if(state.maskInspection||state.editTarget==='mask')return '请选择图层内容；蒙版可在解除链接后用移动工具移动';
@@ -217,7 +178,7 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
     const bounds=draft?.region.rect||rect;
     const [cx,cy]=center(bounds);
     const shift=gesture?.kind==='move-selection'?gesture.shift:null;
-    const transform=point=>project(draft?transformPoint(draft,point):shift?point.map((n,i)=>n+shift[i]):point);
+    const transform=point=>project(draft?selectionDraftPoint(draft,point):shift?point.map((n,i)=>n+shift[i]):point);
     const points=uvCorners(bounds).map(transform);
     border.setAttribute('points',points.map(p=>p.join(',')).join(' '));
     const boundary=draft?.region||selected,outline=boundary?.outline;
@@ -264,24 +225,15 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
     overlay.toggleAttribute('data-move-selection',!draft&&!['polygon','wand','colorRange'].includes(tool)&&!selected?.coverage&&selecting()&&combination==='replace'&&!busySelection());
     handles.style.display=draft?'':'none';
     if(!draft)return;
-    const pivot=transform([cx,cy]);
-    const rotationPositions=[[0,1],[2,3],[1,2],[3,0]].map(([a,b])=>{
-      const midpoint=points[a].map((n,i)=>(n+points[b][i])/2);
-      const [dx,dy]=midpoint.map((n,i)=>n-pivot[i]);
-      const length=Math.hypot(dx,dy)||1;
-      return [midpoint[0]+dx*23/length,midpoint[1]+dy*23/length];
-    });
-    const rotation=rotationPositions.find(([x,y])=>x>=8&&y>=8&&x<=host.width-8&&y<=host.height-8)
-      || rotationPositions[0];
+    const rotation=selectionRotationHandle(points,transform([cx,cy]),host);
     [...points,rotation].forEach(([x,y],i)=>{
       circles[i].setAttribute('cx',x);circles[i].setAttribute('cy',y);
     });
-    const values=[draft.offset[0]*resolution,draft.offset[1]*resolution,...draft.scale.map(n=>Math.abs(n)*100),draft.angle];
+    const values=selectionDraftControls(draft);
     fields.forEach((field,i)=>{
-      const [min,max]=i<2?offsetRange(draft,i).map(n=>n*resolution):
-        i<4?scaleRange(draft,i-2).map(n=>n*100):[-360,360];
+      const [value,min,max]=values[i];
       field.min=min;field.max=max;
-      if(document.activeElement!==field)field.value=clamp(values[i],min,max);
+      if(document.activeElement!==field)field.value=value;
     });
     flipButtons.forEach((button,i)=>button.setAttribute('aria-pressed',String(draft.scale[i]<0)));
     copy.checked=draft.copy;
@@ -370,7 +322,7 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
     }
     if(!activate())return false;
     const target=boundary?{...state,image:null}:state;
-    draft={owner:target,region:target.image?{rect:imageBounds(target.image)}:selected,boundary,
+    draft={owner:target,region:target.image?{rect:selectionImageBounds(target.image)}:selected,boundary,
       selectionTool:tool,offset:[0,0],scale:[1,1],angle:0,copy:false};
     tool='transform';
     render();
@@ -427,7 +379,7 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
     if(busySelection()||!state.interactive)return false;
     const move=[dx,dy].map(value=>value*step/resolution);
     if(draft){
-      draft.offset=draft.offset.map((value,i)=>clamp(value+move[i],...offsetRange(draft,i)));
+      Object.assign(draft,dragSelectionDraft(draft,'move',[0,0],move));
       update();
     }else{
       const selected=selectedRegion(state);
@@ -497,15 +449,8 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
   });
 
   function updateLasso(end,final=false){
-    const box=canvasCoordinates(canvas),last=gesture.path.at(-1);
-    const cursor=end.map(n=>clamp(n,0,1));
-    const distance=Math.hypot((last[0]-cursor[0])*box.width,(last[1]-cursor[1])*box.height);
-    if(distance&&(final||distance>=3)){
-      if(gesture.path.length>=256)gesture.path=gesture.path.filter((_,i)=>i%2===0||i===255);
-      gesture.path.push(cursor);
-    }
-    const polygon=!final&&distance>0&&distance<3?[...gesture.path,cursor]:gesture.path.slice();
-    region={rect:uvBounds(polygon),polygon};
+    const step=selectionLassoStep(gesture.path,end,canvasCoordinates(canvas),final);
+    gesture.path=step.path;region=step.region;
   }
 
   function updateMarquee(p,event){
@@ -524,7 +469,7 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
     const centered=event.altKey&&!gesture.altMode;
     const {end,rect}=marqueeGeometry(start,p,offset,centered,lockShape(event));
     gesture.end=end;
-    region=kind==='ellipse'?{rect,polygon:ellipse(rect)}:{rect};
+    region=kind==='ellipse'?{rect,polygon:selectionEllipse(rect)}:{rect};
   }
   function repositionMarquee(held){
     if(!['rect','ellipse'].includes(gesture?.kind))return false;
@@ -543,12 +488,10 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
     return {mode,modifier};
   }
   function updateTrace(event){
-    const raw=point(event),first=trace.points[0],box=canvasCoordinates(canvas);
-    trace.close=trace.points.length>=3&&Math.hypot((raw[0]-first[0])*box.width,(raw[1]-first[1])*box.height)<=8;
-    let next=raw.map(n=>clamp(n,0,1));
-    if(trace.close)next=first;
-    else if(event.shiftKey)next=snapCanvasAngle(next,trace.points.at(-1),true);
-    trace.cursor=next;
+    const {cursor,close,append}=selectionPolygonCursor(point(event),trace.points[0],trace.points.at(-1),
+      canvasCoordinates(canvas),trace.points.length>=3,event.shiftKey);
+    trace.cursor=cursor;trace.close=close;
+    return append;
   }
   function renderTrace(){
     assign({rect:uvBounds(trace.points),polygon:trace.points.slice()},trace.origin);
@@ -557,7 +500,7 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
   function finishTrace(){
     if(!trace||trace.points.length<3)return false;
     const {points,before,origin,combination}=trace,rect=uvBounds(points);
-    if(rect[2]-rect[0]<1/resolution||rect[3]-rect[1]<1/resolution)return false;
+    if(!selectionHasShape(rect))return false;
     trace=null;
     try{combine(before.region,{rect,polygon:points},combination,origin);}
     catch(error){assign(before.region,before.owner);onError(error);}
@@ -575,11 +518,10 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
       const selected=selectedRegion(state),{mode}=gestureCombination(event,selected);
       trace={origin:state,before:{region:selected,owner:state},points:[start],combination:mode,cursor:null,close:false};
     }else{
-      updateTrace(event);
+      const append=updateTrace(event);
       if(trace.close)return finishTrace();
       if(trace.points.length>=256){onError(Error('多边形套索最多支持 256 个顶点'));return true;}
-      const last=trace.points.at(-1),next=trace.cursor,box=canvasCoordinates(canvas);
-      if(Math.hypot((next[0]-last[0])*box.width,(next[1]-last[1])*box.height)>=1)trace.points.push(next);
+      if(append)trace.points.push(trace.cursor);
     }
     renderTrace();
     return true;
@@ -618,7 +560,7 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
          (selected.outline?insideSelectionOutline(selected.outline,start):event.target===border||event.target===lassoBorder)){
         gesture={kind:'move-selection',pointer:event.pointerId,start,before,shift:[0,0]};
       }else{
-        const rect=rectFrom(start,start);
+        const rect=[...start,...start];
         assign(tool==='lasso'?{rect,polygon:[start]}:{rect},state);
         gesture={kind:tool,pointer:event.pointerId,start,path:tool==='lasso'?[start]:null,
           before,combination:mode,shiftMode:!!(modifier&&event.shiftKey),altMode:!!(modifier&&event.altKey),
@@ -643,25 +585,8 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
     }else if(kind==='move-selection'){
       gesture.shift=selectionShift(before.region,start,p);
       render();
-    }else if(kind==='move'){
-      const delta=p.map((n,i)=>n-start[i]);
-      if(event.shiftKey)delta[Math.abs(delta[0])>=Math.abs(delta[1])?1:0]=0;
-      draft.offset=before.offset.map((n,i)=>clamp(n+delta[i],...offsetRange(before,i)));
-      update();
     }else{
-      const pivot=center(draft.region.rect).map((n,i)=>n+before.offset[i]);
-      const a=start.map((n,i)=>n-pivot[i]),b=p.map((n,i)=>n-pivot[i]);
-      if(kind==='rotate'){
-        draft.angle=normalizeAngle(before.angle+(Math.atan2(b[1],b[0])-Math.atan2(a[1],a[0]))*180/Math.PI);
-        if(event.shiftKey)draft.angle=Math.round(draft.angle/15)*15;
-      }else{
-        const previous=rotate(a,-radians(draftAngle(before))),next=rotate(b,-radians(draftAngle(before)));
-        draft.scale=before.scale.map((n,i)=>relativeScale(before,i,Math.abs(n)*next[i]/(previous[i]||.00001)));
-        if(event.shiftKey){
-          const ratio=Math.min(draft.scale[0]/before.scale[0],draft.scale[1]/before.scale[1]);
-          draft.scale=before.scale.map((n,i)=>relativeScale(before,i,Math.abs(n)*ratio));
-        }
-      }
+      Object.assign(draft,dragSelectionDraft(before,kind,start,p,event.shiftKey));
       update();
     }
     event.stopImmediatePropagation();
@@ -678,8 +603,7 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
       const {before,combination:mode}=previous,{rect,polygon}=region;
       if(event.type!=='pointerup'){
         assign(before.region,before.owner);
-      }else if(rect[2]-rect[0]<1/resolution||rect[3]-rect[1]<1/resolution||
-               polygon&&new Set(polygon.map(p=>p.join(','))).size<3){
+      }else if(!selectionHasShape(rect,polygon)){
         assign(before.region,before.owner);
         if(mode==='replace')clear(true);
       }else{

@@ -50,7 +50,7 @@ pub unsafe extern "C" fn translate_selection(points: *mut Point, count: usize, d
     }
 }
 
-fn round_for_drag(value: f64) -> f64 {
+pub(super) fn round_for_drag(value: f64) -> f64 {
     // JavaScript rounds ties toward positive infinity, including -0.5.
     let lower = value.floor();
     let rounded = if value - lower >= 0.5 {

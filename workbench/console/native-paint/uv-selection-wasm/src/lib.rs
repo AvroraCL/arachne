@@ -67,6 +67,8 @@ mod render_preferences;
 mod render_scene;
 mod render_texture_atlas;
 mod render_visibility;
+mod selection_draft;
+mod selection_path;
 mod source_materials;
 mod vector_geometry;
 mod warp;

@@ -80,6 +80,89 @@ export function shapeDragPlacement(bounds){
   return Array.from(data);
 }
 
+const selectionDraftSize=14;
+function writeSelectionDraft(data,{region,offset,scale,angle,owner}){
+  const image=owner.image;
+  data.set(region.rect);
+  data.set(offset,4);data.set(scale,6);data[8]=angle;
+  data.set(image?[image.x,image.y,image.rotation,...image.stretch]:[0,0,0,1,1],9);
+  return Boolean(image);
+}
+
+export function dragSelectionDraft(draft,kind,start,end,constrained=false){
+  const data=coordinates(selectionDraftSize);
+  const image=writeSelectionDraft(data,draft);
+  kernel.drag_selection_draft(coordinatePointer,kind==='move'?0:kind==='rotate'?1:2,image,constrained,...start,...end);
+  return {offset:[data[4],data[5]],scale:[data[6],data[7]],angle:data[8]};
+}
+
+export function selectionDraftControls(draft){
+  const data=coordinates(selectionDraftSize+15),image=writeSelectionDraft(data,draft);
+  kernel.selection_draft_controls(coordinatePointer,coordinatePointer+selectionDraftSize*8,image);
+  return Array.from({length:5},(_,i)=>Array.from(data.subarray(selectionDraftSize+i*3,selectionDraftSize+(i+1)*3)));
+}
+
+export function selectionDraftPoint(draft,[x,y]){
+  const data=coordinates(selectionDraftSize+2);
+  writeSelectionDraft(data,draft);
+  kernel.selection_draft_point(coordinatePointer,coordinatePointer+selectionDraftSize*8,x,y);
+  return [data[selectionDraftSize],data[selectionDraftSize+1]];
+}
+
+export function selectionRotationHandle(corners,pivot,{width,height}){
+  const data=coordinates(10);
+  data.set(pivot,writePairs(data,0,corners));
+  kernel.selection_rotation_handle(coordinatePointer,width,height);
+  return [data[8],data[9]];
+}
+
+export function selectionImageBounds({x,y,size,scale,stretch}){
+  const data=coordinates(4);
+  kernel.selection_image_bounds(coordinatePointer,x,y,...size,scale,...stretch);
+  return Array.from(data);
+}
+
+export function selectionImagePatch(draft){
+  const data=coordinates(selectionDraftSize+5);
+  writeSelectionDraft(data,draft);
+  kernel.selection_image_patch(coordinatePointer,coordinatePointer+selectionDraftSize*8);
+  const [x,y,rotation,sx,sy]=data.subarray(selectionDraftSize);
+  return {x,y,rotation,uvScale:[sx,sy]};
+}
+
+export function selectionEllipse(rect){
+  const count=192;
+  const data=coordinates(count*2);
+  kernel.selection_ellipse(coordinatePointer,...rect);
+  return readPairs(data,0,count);
+}
+
+export function selectionLassoStep(path,cursor,{width,height},finished=false){
+  const data=coordinates(4+2*(path.length+1));
+  writePairs(data,4,path);
+  const counts=kernel.selection_lasso_step(coordinatePointer,path.length,...cursor,width,height,finished);
+  const saved=counts&0xffff,shown=counts>>>16;
+  const retained=saved<path.length?readPairs(data,4,saved):
+    saved>path.length?[...path,[data[4+2*path.length],data[5+2*path.length]]]:path;
+  const polygon=retained.slice();
+  if(shown>saved)polygon.push([data[4+2*saved],data[5+2*saved]]);
+  return {path:retained,region:{rect:Array.from(data.subarray(0,4)),polygon}};
+}
+
+export function selectionPolygonCursor(raw,first,last,{width,height},mayClose,snap){
+  const data=coordinates(6);
+  writePairs(data,0,[raw,first,last]);
+  const status=kernel.selection_polygon_cursor(coordinatePointer,width,height,mayClose,snap);
+  return {cursor:[data[0],data[1]],close:status===1,append:status===2};
+}
+
+export function selectionHasShape(rect,polygon){
+  const count=polygon?.length??0,data=coordinates(4+2*count);
+  data.set(rect);
+  if(count)writePairs(data,4,polygon);
+  return Boolean(kernel.selection_has_shape(coordinatePointer,coordinatePointer+32,count));
+}
+
 export function liveStrokeWindow(edits,visible,bleed=0){
   if(!visible)return;
   const length=7+edits.reduce((total,{stroke})=>total+4+stroke.stamps.length*2,0);
