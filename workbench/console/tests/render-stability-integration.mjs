@@ -51,7 +51,8 @@ try{
   if(url.pathname==='/input/signal-red.glb')return route.fulfill({path:path.join(dir,'signal-red.glb')});
   if(files[url.pathname])return route.fulfill({path:files[url.pathname]});
   if(url.pathname.startsWith('/vendor/'))return route.fulfill({path:root+'/node_modules/'+url.pathname.slice(8),contentType:'text/javascript'});
-  return route.fulfill({path:root+'/public/'+url.pathname.slice(1),contentType:'text/javascript'});
+  return route.fulfill({path:root+'/public/'+url.pathname.slice(1),
+    contentType:url.pathname.endsWith('.wasm')?'application/wasm':'text/javascript'});
  });
  await page.goto(origin);
  await page.evaluate(async settings=>{
