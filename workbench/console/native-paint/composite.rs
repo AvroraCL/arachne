@@ -297,9 +297,71 @@ pub struct TileBlend {
     opacity: f32,
     mode: u8,
     clipped: bool,
-    sample: isize,
+    pub(crate) sample: isize,
     tone: *const ToneOptions,
     edge: *const [f32; 4],
+}
+
+/// Draw source pixels directly or write a masked source into the transparent
+/// style buffer. Mask weights only need the occupied target indices.
+pub(crate) fn draw_source(
+    target: &mut [[f32; 4]], pixels: impl Iterator<Item = (usize, [f32; 4])> + Clone,
+    options: &TileBlend, mask: Option<&DrawingMask>, store: bool,
+) -> f32 {
+    dispatch!(options.mode, draw_source_mode(target, pixels, options, mask, store))
+}
+
+fn draw_source_mode<const MODE: u8>(
+    target: &mut [[f32; 4]], pixels: impl Iterator<Item = (usize, [f32; 4])> + Clone,
+    options: &TileBlend, mask: Option<&DrawingMask>, store: bool,
+) -> f32 {
+    if mask.is_none() && !options.clipped && options.tone.is_null() && options.edge.is_null() {
+        let mut picked = -1.0;
+        if store {
+            for (id, ink) in pixels {
+                target[id] = ink;
+            }
+        } else {
+            for (id, ink) in pixels {
+                composite::<MODE>(&mut target[id], &ink, options.opacity, false);
+                if id as isize == options.sample {
+                    picked = ink[3] * options.opacity;
+                }
+            }
+        }
+        return picked;
+    }
+    let enabled = |back: &[f32; 4]| !options.clipped || back[3] > 0.0;
+    let mut scratch = Vec::new();
+    let mut weights = mask.map(|mask| {
+        let ids: Vec<_> = pixels.clone().filter(|(id, _)| enabled(&target[*id])).map(|(id, _)| id as isize).collect();
+        // A mask borrows initialized data and is evaluated in target coordinates.
+        unsafe { mask.weights(&ids, &mut scratch) }.iter()
+    });
+    let mut gates = unsafe { options.tone.as_ref() }.map(ToneGates::new);
+    let edge = unsafe { options.edge.as_ref() };
+    let mut picked = -1.0;
+    for (id, mut ink) in pixels {
+        let back = &mut target[id];
+        if !enabled(back) {
+            continue;
+        }
+        let coverage = weights.as_mut().map_or(1.0, |values| *values.next().unwrap());
+        if let Some(&[r, g, b, amount]) = edge {
+            clean_edge_pixel(&mut ink, coverage, [r, g, b], amount);
+        }
+        if store {
+            *back = ink.map(|value| value * coverage);
+        } else {
+            let weight = options.opacity * coverage;
+            let opacity = gates.as_mut().map_or(weight, |gates| gates.opacity(back, &ink, weight));
+            if id as isize == options.sample {
+                picked = ink[3] * opacity;
+            }
+            composite::<MODE>(back, &ink, opacity, options.clipped);
+        }
+    }
+    picked
 }
 
 fn raster_tile<const MODE: u8>(

@@ -862,13 +862,9 @@ def _composite_tone_options():
 
 
 @lru_cache(maxsize=1)
-def composite_tile_kernel():
-    from ctypes import POINTER, Structure, byref, c_bool, c_float, c_size_t, c_ssize_t, c_uint8, pointer
-    import numpy as np
+def _drawing_tile_options():
+    from ctypes import POINTER, Structure, c_bool, c_float, c_ssize_t, c_uint8, pointer
 
-    solve = getattr(native_paint_library(),'arachne_blend_drawing_tile_v2',None)
-    if solve is None:
-        return None
     ToneOptions,tone_options = _composite_tone_options()
     Edge = c_float*4
 
@@ -876,6 +872,23 @@ def composite_tile_kernel():
         _fields_ = [('opacity',c_float),('mode',c_uint8),('clipped',c_bool),('sample',c_ssize_t),
                     ('tone',POINTER(ToneOptions)),('edge',POINTER(Edge))]
 
+    def make(opacity,mode,clipped,tone,space,sample,treatment):
+        return Options(opacity,BLEND_MODE_CODES[mode],clipped,-1 if sample is None else sample,
+                       pointer(tone_options(tone,space)) if tone else None,
+                       pointer(Edge(*treatment)) if treatment is not None else None)
+
+    return Options,make
+
+
+@lru_cache(maxsize=1)
+def composite_tile_kernel():
+    from ctypes import POINTER, byref, c_float, c_size_t
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_blend_drawing_tile_v2',None)
+    if solve is None:
+        return None
+    Options,options_for = _drawing_tile_options()
     target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     source = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
     indices = np.ctypeslib.ndpointer(dtype=np.intp,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
@@ -887,16 +900,14 @@ def composite_tile_kernel():
     def composite(result,ids,pixels,opacity,mode,clipped,tone,space,sample,*,mask=None,treatment=None):
         if result.shape[1:]!=(4,) or pixels.shape!=(len(ids),4):
             raise ValueError('绘制图层混合的颜色缓冲区格式无效')
-        options = Options(0,BLEND_MODE_CODES[mode],clipped,-1 if sample is None else sample,
-                          pointer(tone_options(tone,space)) if tone else None,
-                          pointer(Edge(*treatment)) if treatment is not None else None)
         weight_ptr = None
+        scalar = opacity
         if isinstance(opacity,np.ndarray):
             if opacity.shape!=(len(ids),1) or opacity.dtype!=np.float32:
                 raise ValueError('绘制图层混合的覆盖格式无效')
             weight_ptr = np.require(opacity,requirements=('C','A')).ctypes.data_as(weights)
-        else:
-            options.opacity = opacity
+            scalar = 0
+        options = options_for(scalar,mode,clipped,tone,space,sample,treatment)
         ids = np.require(ids,np.intp,('C','A'))
         pixels = np.require(pixels,requirements=('C','A'))
         picked = c_float()
@@ -905,6 +916,75 @@ def composite_tile_kernel():
         return picked.value if picked.value>=0 else None
 
     return composite
+
+
+@lru_cache(maxsize=1)
+def drawing_source_kernel():
+    from ctypes import POINTER, Structure, c_bool, c_float, c_size_t, c_void_p
+    import numpy as np
+
+    library = native_paint_library()
+    dense = getattr(library,'arachne_draw_dense_plane_v1',None)
+    if dense is None:
+        raise RuntimeError('绘制源图层需要新版 Rust 内核，请重新构建工作台')
+    sparse = library.arachne_draw_sparse_plane_v1
+    seed = library.arachne_seed_drawing_plane_v1
+    Options,options_for = _drawing_tile_options()
+
+    class Window(Structure):
+        _fields_ = [(field,c_size_t) for field in ('grid','x','y','side')]
+
+    options_args = [c_bool,c_bool,POINTER(Options),POINTER(_drawing_mask_type())]
+    target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+    dense.argtypes = [target,c_void_p,c_size_t,c_size_t,c_size_t,c_bool,*options_args]
+    sparse.argtypes = [target,c_size_t,c_void_p,c_void_p,c_void_p,c_size_t,POINTER(Window),*options_args]
+    dense.restype = sparse.restype = c_float
+    seed.argtypes = [c_void_p,c_size_t,c_void_p,c_void_p,c_void_p]
+    seed.restype = c_size_t
+
+    def draw(result, source, opacity=1, mode='normal', clipped=False, tone=None, space='srgb',
+             sample=None, local=False, *, mask=None, treatment=None, store=False):
+        if result.shape[1:]!=(4,):
+            raise ValueError('绘制目标的颜色缓冲区格式无效')
+        args = (local,store,options_for(opacity,mode,clipped,tone,space,sample,treatment),_drawing_mask_arg(mask))
+        if len(source)==2:
+            pixels,reverse = source
+            height,width,channels = pixels.shape
+            if channels!=4 or height*width!=len(result) or not width or not height:
+                raise ValueError('图层源像素尺寸与绘制目标不匹配')
+            if (pixels.dtype!=np.float32 or not pixels.flags.aligned or pixels.strides[1:]!=(16,4)
+                or pixels.strides[0]%16 or pixels.strides[0]<width*16):
+                pixels = np.require(pixels,np.float32,('C','A'))
+            picked = dense(result,pixels.ctypes.data,width,height,pixels.strides[0]//16,reverse,*args)
+        else:
+            ids,alpha,rgb,window = source
+            count = len(ids)
+            if ids.shape!=(count,) or alpha.shape!=(count,) or rgb.shape!=(count,3):
+                raise ValueError('笔触重放的颜色缓冲区格式无效')
+            if window is not None:
+                grid,x,y,side = window
+                if side*side!=len(result) or not (0<=x<=grid-side and 0<=y<=grid-side and side>0):
+                    raise ValueError('笔触重放的局部范围无效')
+                window = Window(*window)
+            ids = np.require(ids,np.int32,('C','A'))
+            alpha = np.require(alpha,np.float32,('C','A'))
+            rgb = np.require(rgb,np.float32,('C','A'))
+            picked = sparse(result,len(result),ids.ctypes.data,alpha.ctypes.data,rgb.ctypes.data,count,window,*args)
+        return picked if picked>=0 else None
+
+    def checkpoint(pixels):
+        if pixels.ndim!=2 or pixels.shape[1]!=4 or len(pixels)>np.iinfo(np.int32).max:
+            raise ValueError('图层栅格检查点的颜色缓冲区格式无效')
+        pixels = np.require(pixels,np.float32,('C','A'))
+        count = seed(pixels.ctypes.data,len(pixels),None,None,None)
+        ids = np.empty(count,dtype=np.int32)
+        alpha = np.empty(count,dtype=np.float32)
+        rgb = np.empty((count,3),dtype=np.float32)
+        if count:
+            seed(pixels.ctypes.data,len(pixels),ids.ctypes.data,alpha.ctypes.data,rgb.ctypes.data)
+        return ids, {'color': (alpha,rgb)}
+
+    return draw,checkpoint
 
 
 @lru_cache(maxsize=1)
@@ -4967,7 +5047,7 @@ def require_native_paint():
         mask_replay_kernel, paint_replay_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel,
         uv_selection_tile_kernels, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
-        alpha_bounds_kernel, document_stack_kernel, drawing_scratch_kernel, styled_source_kernel, opacity_planes_kernel, feathered_mask_kernels,
+        alpha_bounds_kernel, document_stack_kernel, drawing_scratch_kernel, drawing_source_kernel, styled_source_kernel, opacity_planes_kernel, feathered_mask_kernels,
         shape_kernels,
     )
     if _supports_bundled_affine():

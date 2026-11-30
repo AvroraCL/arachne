@@ -142,6 +142,7 @@ mod byte_box;
 mod byte_mask;
 mod color_pixels;
 mod composite;
+mod source_planes;
 mod edge;
 mod feather_mask;
 mod warp_setup;

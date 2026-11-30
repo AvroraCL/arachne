@@ -16,7 +16,8 @@ from paint_surface import Surface, iter_strokes
 from paint_kernel import (adjustment_kernels, affine_sampling_kernel, bicubic_resize_kernel,
                           composite_tile_kernel,
                           document_encoding_kernel, document_raster_kernel, document_stack_kernel, drawing_scratch_kernel,
-                          document_png_kernels, guided_selection_kernel, image_gradient_kernel, image_warp_tiles_kernel,
+                          document_png_kernels, drawing_source_kernel, guided_selection_kernel,
+                          image_gradient_kernel, image_warp_tiles_kernel,
                           feathered_mask_kernels, rgba_decoding_kernel, warp_setup_kernel,
                           opacity_planes_kernel, raster_selection_kernel, selection_morphology_kernel,
                           document_mask_kernel, shape_kernels, spatial_filter_kernel,
@@ -459,25 +460,13 @@ def apply_spatial_filter(result, layer, surface, space, clipped):
     apply(mask)
 
 
-def image_tiles(pixels, offset=0):
-    for start in range(0, len(pixels), 131072):
-        tile = pixels[start:start+131072]
-        active = np.flatnonzero(tile[:, 3] > 0)
-        if len(active):
-            occupied = tile[active]
-            active += start+offset
-            yield active, occupied
-
-
-def placed_image_tiles(layer, surface, assets, space):
+def placed_image_tiles(layer, surface, raw):
     size = surface.uv_shape[0]
-    raw = placed_layer_pixels(layer,assets,space)
     height,width = raw.shape[:2]
     native = affine_sampling_kernel()
-    raster = 4096 if surface.window else size
-    if native is None or is_untransformed_image(layer,width,height,raster):
-        yield from image_tiles(image_pixels(layer,assets,size,space,window=surface.window,raw=raw))
-        return
+    if native is None:
+        raise RuntimeError('图像图层采样需要新版 Rust 内核，请重新构建工作台')
+    raster = surface.nominal_size
     affine = image_affine(layer,width,height,raster)
     if surface.window:
         left,top,_ = surface.window
@@ -488,12 +477,6 @@ def placed_image_tiles(layer, surface, assets, space):
         ids,pixels = native(raw,(size,size),affine,start,min(step,size-start),occupied=True)
         if len(ids):
             yield ids,pixels
-
-
-def pixel_tiles(ids, alpha, premult):
-    for start in range(0, len(ids), 131072):
-        span = slice(start, start+131072)
-        yield ids[span], np.column_stack((premult[span], alpha[span]))
 
 
 def point_tiles(tiles, sample):
@@ -545,6 +528,7 @@ def composite_layer(result, layer, surface, assets, space, color, clipped=False,
         return
     styles = layer.get('styles',{})
     styled = any(value['enabled'] for value in styles.values())
+    source = None
     if layer['kind']=='pixel':
         snapshots = {}
         def raster_edit(ids, paint, stroke):
@@ -583,25 +567,18 @@ def composite_layer(result, layer, surface, assets, space, color, clipped=False,
         if layer.get('raster'):
             backing = raster_pixels(assets[layer['raster']], surface.uv_shape[0], space, surface.window)
         if backing is not None and not strokes:
-            ranges = image_tiles(backing)
+            source = (backing.reshape(*surface.uv_shape,4),False)
         else:
             initial = None
             if backing is not None:
-                ids = np.flatnonzero(backing[:, 3]).astype(np.int32)
-                initial = ids, {'color': (backing[ids, 3], backing[ids, :3])}
+                initial = drawing_source_kernel()[1](backing)
                 del backing
             ids, paint = paint_surface.paint(strokes, {'color':True}, color, sampler=sampler, raster_edit=raster_edit,
                                              convert=converted, initial=initial)
             if 'color' not in paint:
                 return
             alpha, premult = paint['color']
-            if translated:
-                grid, ox, oy = surface.uv_window
-                cols, rows = ids%grid-ox, ids//grid-oy
-                inside = (cols>=0)&(cols<side)&(rows>=0)&(rows<side)
-                ids = rows[inside]*side+cols[inside]
-                alpha,premult = alpha[inside],premult[inside]
-            ranges = pixel_tiles(ids, alpha, premult)
+            source = (ids,alpha,premult,(*surface.uv_window,side) if translated else None)
     elif layer['kind']=='gradient':
         ranges = gradient_tiles(surface, layer['gradient'], color, layer.get('gradientTransform'))
     elif layer['kind']=='shape':
@@ -612,18 +589,40 @@ def composite_layer(result, layer, surface, assets, space, color, clipped=False,
         ranges = shape_tiles(surface, layer, color)
     elif layer.get('warp'):
         ranges = warped_layer_tiles(surface,layer,placed_layer_pixels(layer,assets,space))
-    elif pick and pick[2] and not styled:
-        ranges = [(np.array([pick[0]]),image_pixels(layer,assets,surface.uv_shape[0],space,pick[0]))]
     else:
-        ranges = placed_image_tiles(layer,surface,assets,space)
+        raw = placed_layer_pixels(layer,assets,space)
+        height,width = raw.shape[:2]
+        if is_untransformed_image(layer,width,height,surface.nominal_size):
+            if surface.window:
+                x,y,side = surface.window
+                raw = raw[y:y+side,x:x+side]
+            source = (raw,True)
+        elif pick and pick[2] and not styled:
+            ranges = [(np.array([pick[0]]),image_pixels(layer,assets,surface.uv_shape[0],space,pick[0],raw=raw))]
+        elif affine_sampling_kernel() is None:
+            pixels = image_pixels(layer,assets,surface.uv_shape[0],space,window=surface.window,raw=raw)
+            source = (pixels.reshape(*surface.uv_shape,4),False)
+        else:
+            ranges = placed_image_tiles(layer,surface,raw)
     mask = image_mask(layer, surface) if layer['maskEnabled'] else None
     if styled:
-        prepare = styled_source_kernel()
-        if prepare is None:
-            raise RuntimeError('图层样式需要新版 Rust 内核，请重新构建工作台')
+        treatment = edge_treatment(layer,mask,color)
         with drawing_scratch(result) as buffer:
-            prepare(buffer,ranges,mask,edge_treatment(layer,mask,color))
+            if source is not None:
+                drawing_source_kernel()[0](buffer,source,mask=mask,treatment=treatment,store=True)
+            else:
+                prepare = styled_source_kernel()
+                if prepare is None:
+                    raise RuntimeError('图层样式需要新版 Rust 内核，请重新构建工作台')
+                prepare(buffer,ranges,mask,treatment)
             composite_styled_layer(result,buffer,surface,layer,space,clipped,group_base,pick)
+    elif source is not None:
+        opacity,mode,tone = layer_blend_settings(layer,group_base)
+        sample,local = (pick[0],pick[2]) if pick else (None,False)
+        coverage = drawing_source_kernel()[0](result,source,opacity,mode,clipped,tone,space,sample,local,
+                                              mask=mask,treatment=edge_treatment(layer,mask,color))
+        if coverage:
+            pick[1].append((layer['id'],coverage))
     else:
         blend_image_tiles(result,layer,ranges,mask,space,clipped,group_base,pick,color)
 

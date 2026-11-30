@@ -134,3 +134,12 @@ def clean_edge_colors(pixels, coverage, treatment, color):
     cleaned = np.clip((pixels[:,:3]-alpha*background*(1-coverage))/np.maximum(.02,coverage),0,alpha)
     pixels[:,:3] += (cleaned-pixels[:,:3])*weight
     return pixels
+
+
+def occupied_tiles(pixels):
+    """Reference tiles from a bottom-up premultiplied RGBA plane."""
+    for start in range(0,len(pixels),131072):
+        tile = pixels[start:start+131072]
+        ids = np.flatnonzero(tile[:,3]>0)
+        if len(ids):
+            yield ids+start, tile[ids]

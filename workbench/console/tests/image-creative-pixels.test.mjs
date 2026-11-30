@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
 import {constants as zlibConstants,gunzipSync,zstdCompressSync} from 'node:zlib';
 import {createBrushTiles,renderBrushTile} from '../public/image-brush-tile.mjs';
@@ -15,6 +16,11 @@ import {imageBlendModes,newImageAdjustment} from '../public/image-adjustments.mj
 import {writeDisplayRGB,workingHexToLab,labToWorkingHex} from '../public/image-display-rgb.mjs';
 import {createSmoothMesh,smoothMesh,validImageWarp,warpPoint} from '../public/image-warp.mjs';
 
+// Embedded Windows Python excludes the working directory. Search test helpers
+// after the installed compositor and its dependencies.
+const testReferences=`import sys
+sys.path.append(${JSON.stringify(fileURLToPath(new URL('..',import.meta.url)))})
+`;
 const photoTool=paintToolsPath();
 const nativePhoto = `
 from pathlib import Path
@@ -465,7 +471,8 @@ with TemporaryDirectory() as directory:
 test('flattened drawing groups resolve directly from the RGBA plane with exact tone gates and sampling',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import composite_tile, image_tiles, point_tiles
+from image_documents import composite_tile, point_tiles
+from tests.blend_reference import occupied_tiles
 from paint_kernel import drawing_mask_kernel
 from tests.drawing_group_kernels import document_group_kernels
 
@@ -485,7 +492,7 @@ for mode in ('normal','overlay','hue'):
     for coverage,gate in ((None,None),(mask,None),(None,tone)):
         for pick in (None,(sample,[],False),(sample,[],True)):
             expected=back.copy()
-            tiles=image_tiles(source)
+            tiles=occupied_tiles(source)
             if pick and pick[2]:
                 tiles=point_tiles(tiles,pick[0])
             expected_coverage=None
@@ -503,10 +510,80 @@ for mode in ('normal','overlay','hue'):
 `],{cwd:new URL('..',import.meta.url)});
 });
 
+test('native source planes preserve cropped pixels, mask coverage, picking and checkpoint replay',()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
+import numpy as np
+from image_documents import composite_tile
+from paint_kernel import drawing_source_kernel, drawing_mask_kernel, styled_source_kernel
+from tests.blend_reference import occupied_tiles
+
+rng=np.random.default_rng(80)
+draw,seed=drawing_source_kernel()
+height,width=397,353
+raw=rng.random((height+12,width+18,4),dtype=np.float32)
+raw[::3,:,3]=0
+raw[:,:,:3]*=raw[:,:,3:]
+crop=raw[7:7+height,5:5+width]
+flat=crop[::-1].reshape(-1,4)
+back=rng.random(flat.shape,dtype=np.float32)
+back[::4]=0
+back[:,:3]*=back[:,3:]
+coverage=rng.random(len(flat),dtype=np.float32)
+mask=drawing_mask_kernel()[1](coverage)
+tone=dict(source=[7,40,191,245],backdrop=[1,27,186,241])
+edge=(.8,.6,.32,.74)
+ids,paint=seed(flat)
+assert ids.dtype==np.int32
+np.testing.assert_array_equal(ids,np.flatnonzero(flat[:,3]))
+alpha,rgb=paint['color']
+np.testing.assert_array_equal(alpha,flat[ids,3])
+np.testing.assert_array_equal(rgb,flat[ids,:3])
+assert not len(seed(np.zeros((3,4),np.float32))[0])
+for source in ((crop,True),(flat.reshape(height,width,4),False),(ids,alpha,rgb,None)):
+    for local,clipped,gate,matte,density in ((False,False,None,None,None),
+                                            (False,True,tone,edge,mask),
+                                            (True,False,tone,edge,mask)):
+        sample=int(ids[-7140])
+        expected=back.copy()
+        actual=back.copy()
+        tiles=[(np.array([sample]),flat[sample:sample+1])] if local else occupied_tiles(flat)
+        hits=[composite_tile(expected,index,pixels,.74,'overlay',clipped,gate,'display-p3',sample,
+                             mask=density,treatment=matte) for index,pixels in tiles]
+        selected=draw(actual,source,.74,'overlay',clipped,gate,'display-p3',sample,local,
+                      mask=density,treatment=matte)
+        assert selected==next((hit for hit in hits if hit is not None),None)
+        np.testing.assert_array_equal(actual,expected)
+    source_style=np.zeros_like(back)
+    style_reference=np.zeros_like(back)
+    styled_source_kernel()(style_reference,occupied_tiles(flat),mask,edge)
+    draw(source_style,source,mask=mask,treatment=edge,store=True)
+    np.testing.assert_array_equal(source_style,style_reference)
+
+side=63
+x,y=311,344
+window=(512,x,y,side)
+global_ids=np.sort(rng.choice(512**2,140000,replace=False)).astype(np.int32)
+alpha=rng.random(len(global_ids),dtype=np.float32)
+rgb=rng.random((len(global_ids),3),dtype=np.float32)*alpha[:,None]
+col,row=global_ids%512-x,global_ids//512-y
+inside=(0<=col)&(col<side)&(0<=row)&(row<side)
+local_ids=row[inside]*side+col[inside]
+premult=np.column_stack((rgb[inside],alpha[inside]))
+for local in (False,True):
+    sample=int(local_ids[648])
+    selected=local_ids==sample if local else np.ones(len(local_ids),bool)
+    actual=np.zeros((side**2,4),np.float32)
+    expected=actual.copy()
+    hit=composite_tile(expected,local_ids[selected],premult[selected],.41,'normal',sample=sample)
+    assert hit==draw(actual,(global_ids,alpha,rgb,window),.41,sample=sample,local=local)
+    np.testing.assert_array_equal(actual,expected)
+`],{cwd:new URL('..',import.meta.url)});
+});
+
 test('style preparation and group masks match premultiplied pixels across native batches',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import image_tiles
+from tests.blend_reference import occupied_tiles
 from paint_kernel import styled_source_kernel, drawing_mask_kernel
 from tests.drawing_group_kernels import document_group_kernels
 from tests.blend_reference import clean_edge_colors
@@ -546,7 +623,7 @@ np.testing.assert_array_equal(actual,expected)
 expected=np.zeros_like(source)
 expected[active]=clean_edge_colors(source[active],weights[active],edge,lambda _:matte)*weights[active,None]
 actual=np.zeros_like(source)
-prepare(actual,image_tiles(source),mask,(*matte,edge['amount']))
+prepare(actual,occupied_tiles(source),mask,(*matte,edge['amount']))
 np.testing.assert_array_equal(actual,expected)
 np.testing.assert_array_equal(source,original)
 
@@ -589,7 +666,7 @@ for feather,transform in ((0,None),(23,None),(26,[1.01,.04,0,.99,.01,-.006])):
 });
 
 test('native edge inspection matches Pillow for every pair of image alpha and mask coverage',t=>{
-  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 from unittest.mock import patch
 import numpy as np
 from image_color_spaces import convert_pixels, GRAY_SPACES, profile_bytes
@@ -761,7 +838,14 @@ def reference_tile(result,ids,pixels,opacity,mode,clipped,tone,space,sample,*,ma
         opacity=opacity*weights[:,None]
     return reference_blend(result,ids,pixels,opacity,mode,clipped,tone,space,sample)
 edge=layer['edgeDecontaminate']
-with patch('image_documents.composite_tile',side_effect=reference_tile):
+def reference_source(result,source,opacity,mode,clipped,tone,space,sample,local,*,mask,treatment):
+    ids,alpha,premult,window=source
+    assert window is None and not local
+    return reference_tile(result,ids,np.column_stack((premult,alpha)),opacity,mode,clipped,tone,space,sample,
+                          mask=mask,treatment=treatment)
+
+from paint_kernel import drawing_source_kernel
+with patch('image_documents.drawing_source_kernel',return_value=(reference_source,drawing_source_kernel()[1])):
     expected=composite_document(document,{},512)
 actual=composite_document(document,{},512)
 np.testing.assert_array_equal(actual,expected)
@@ -4200,8 +4284,7 @@ for size,window in ((512,None),(151,(2630,1120,151))):
         expected=image_pixels(layer,{},size,'srgb',window=window,raw=raw)
     ids=np.flatnonzero(expected[:,3]>0)
     assert len(ids)>0
-    with patch('image_documents.placed_layer_pixels',return_value=raw):
-        tiles=list(placed_image_tiles(layer,ImageSurface(size,{},window),{},'srgb'))
+    tiles=list(placed_image_tiles(layer,ImageSurface(size,{},window),raw))
     np.testing.assert_array_equal(np.concatenate([tile[0] for tile in tiles]),ids)
     np.testing.assert_array_equal(np.concatenate([tile[1] for tile in tiles]),expected[ids])
 print('native')
@@ -4362,7 +4445,7 @@ print('native')
 });
 
 test('native gray PNG preserves full, cropped and resized coverage from legacy projects',t=>{
-  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
