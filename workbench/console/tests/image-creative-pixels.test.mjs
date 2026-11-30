@@ -2513,15 +2513,15 @@ for frame in [None,[1987.25,2026.75,106.5,69.5]]:
 test('native document EXR preserves ZIP rows, linear color, soft alpha and float precision',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from pathlib import Path
-from struct import unpack_from
+from struct import pack,unpack_from
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
 from zlib import decompress
 import numpy as np
-from image_exr import write_document_exr
+from image_color_spaces import decode
 from paint_kernel import document_exr_kernel
 
-if document_exr_kernel() is None:
+write_document_exr=document_exr_kernel()
+if write_document_exr is None:
     print('unbuilt')
     raise SystemExit(0)
 
@@ -2538,6 +2538,8 @@ def read(file,width,height,bits):
         at+=4+length
     at+=1
     assert attrs['compression']==bytes([3])
+    channel=pack('<i4xii',1 if bits==16 else 2,1,1)
+    assert attrs['channels']==b''.join(name+bytes(1)+channel for name in (b'A',b'B',b'G',b'R'))+bytes(1)
     assert unpack_from('<4i',attrs['dataWindow'])==(0,0,width-1,height-1)
     assert unpack_from('<4i',attrs['displayWindow'])==(0,0,width-1,height-1)
     rows=[]; formats=[]
@@ -2564,25 +2566,36 @@ rgba=rng.integers(0,256,(51,47,4),dtype=np.uint8)
 rgba[:16,:,0:3]=80
 rgba[:16,:,3]=128
 rgba[18::3,:,3]=0
-identity=np.eye(3,dtype=np.float32)
-matrix=np.array([[1.46,-.18,-.28],[-.09,1.49,-.4],[-.08,-.2,1.28]],dtype=np.float32)
+identity=np.eye(3)
+source=np.array([[.822495627,.177482652,.00002172],[.03311608,.966864215,.000019705],[.01706429,.072398638,.910537071]])
+target=np.array([[.613097429,.339523166,.047379464],[.070193708,.916353881,.013452359],[.020615593,.109569795,.869814634]])
+primaries=[.713,.293,.165,.830,.128,.044,.32168,.33767]
+lut=decode(np.arange(256,dtype=np.float32)/255,'display-p3')
 with TemporaryDirectory() as directory:
-    file=Path(directory)/'二维浮点 画布.exr'
+    file=Path(directory)/'二维浮点 画布 🎨.exr'
     covered=set()
     for pixels in (rgba[::-1,2:45],rgba[:1,:1],rgba[:,::2]):
         for bits in (16,32):
-            for transform in (identity,matrix):
-                settings=dict(bitDepth=bits,space='lin_ap1_scene',primaries=[.713,.293,.165,.830,.128,.044,.32168,.33767],
-                              matrix=transform.flatten().tolist())
+            for source_matrix,inverse_source,target_matrix,transform in (
+                (None,False,None,identity),(source,False,target,target@source),
+                (source,True,target,target@np.linalg.inv(source)),(source,True,None,np.linalg.inv(source)),
+            ):
+                settings=dict(bitDepth=bits,space='lin_ap1_scene',primaries=primaries,
+                              sourceMatrix=None if source_matrix is None else source_matrix.ravel().tolist(),
+                              inverseSource=inverse_source,
+                              targetMatrix=None if target_matrix is None else target_matrix.ravel().tolist())
                 h,w=pixels.shape[:2]
-                with patch('image_exr.document_exr_kernel',return_value=None):
-                    write_document_exr(file,pixels,'display-p3',settings)
-                tags,reference,_=read(file,w,h,bits)
-                with patch('image_exr.zip_block',side_effect=AssertionError('used Python ZIP')):
-                    write_document_exr(file,pixels,'display-p3',settings)
-                actual_tags,actual,formats=read(file,w,h,bits)
+                dtype='<f'+str(bits//8)
+                alpha=pixels[:,:,3].astype(np.float32)/255
+                linear=(lut[pixels[:,:,:3]]@transform.astype(np.float32).T)*alpha[:,:,None]
+                reference=np.empty((h,4,w),dtype=dtype)
+                reference[:,0]=alpha
+                reference[:,1:]=linear[:,:,::-1].transpose(0,2,1)
+                write_document_exr(file,pixels,'display-p3',settings)
+                tags,actual,formats=read(file,w,h,bits)
                 covered.update(formats)
-                assert actual_tags==tags and tags['colorInteropID']==b'lin_ap1_scene'
+                assert tags['colorInteropID']==b'lin_ap1_scene'
+                np.testing.assert_array_equal(unpack_from('<8f',tags['chromaticities']),np.array(primaries,dtype=np.float32))
                 np.testing.assert_array_equal(actual[:,0],reference[:,0])
                 if transform is identity:
                     assert actual.tobytes()==reference.tobytes()
@@ -2597,6 +2610,9 @@ with TemporaryDirectory() as directory:
     assert covered=={False,True}
     with np.testing.assert_raises_regex(OSError,'写入 OpenEXR 失败'):
         write_document_exr(file.parent/'缺失目录'/file.name,rgba,'display-p3',settings)
+    with np.testing.assert_raises_regex(ValueError,'8 位 RGBA'):
+        write_document_exr(file.parent/'bad.exr',rgba[:0],'display-p3',settings)
+    assert not (file.parent/'bad.exr').exists()
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to verify document EXR parity');

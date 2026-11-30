@@ -1,6 +1,6 @@
 import {placedImageBounds,unionImageBounds} from './public/image-layout.mjs';
 import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
-import {documentExrMatrix} from './public/image-display-rgb.mjs';
+import {documentExrSource} from './public/image-display-rgb.mjs';
 import {defaultExrSpace,exrSpaces} from './public/render-exr-color.mjs';
 import {outputProfileLimit,outputProfileMode} from './public/image-output-profile.mjs';
 import {documentFrame,editingSide,previewDimensions,thumbnailDimensions} from './public/image-document-size.mjs';
@@ -1017,7 +1017,8 @@ export function imageExportInput(doc,request){
     const source=doc.paint.imageDocuments[documentId].colorSpace;
     if(source==='linear'||outputSpace!==undefined||outputProfile!==undefined||proof!==undefined||
        !Object.hasOwn(exrSpaces,space)||![16,32].includes(bitDepth))throw Error('请选择单个场景线性 EXR 空间和有效浮点位深');
-    return {...input,exportDocument:true,exportExr:{space,bitDepth,primaries:exrSpaces[space].primaries,matrix:documentExrMatrix(source,space)}};
+    const {primaries,matrix:targetMatrix}=exrSpaces[space];
+    return {...input,exportDocument:true,exportExr:{space,bitDepth,primaries,targetMatrix,...documentExrSource(source,space)}};
   }
   if(proof!==undefined&&outputProfile===undefined)throw Error('请选择校样的目标 ICC');
   if(outputSpace!==undefined){

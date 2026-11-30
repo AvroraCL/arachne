@@ -13,7 +13,7 @@ import numpy as np
 
 from paint_surface import Surface, registered_surface
 from paint_kernel import (
-    decal_sample_kernel, material_atlas_kernel,
+    decal_sample_kernel, document_exr_kernel, material_atlas_kernel,
     material_atlas_uvs_kernel, material_bake_output_kernel, material_document_sampler, material_group_workspace_kernel, material_layer_uv_kernel,
     material_mask_stack_kernel,
     material_layer_mix_kernel, material_preview_kernel, material_stack_kernel, preview_wire_kernel,
@@ -466,7 +466,9 @@ def live_pixels(cfg,*,raw_window=False):
             if target:
                 pixels = framed_pixels(pixels,doc,target=target)
         if cfg.get('exportExr'):
-            from image_exr import write_document_exr
+            write_document_exr = document_exr_kernel()
+            if write_document_exr is None:
+                raise RuntimeError('缺少 OpenEXR 写入内核，请重新构建原生组件或更新桌面版')
             write_document_exr(cfg['exportExrFile'],pixels,doc['colorSpace'],cfg['exportExr'])
             return b''
         if cfg.get('exportProfile'):

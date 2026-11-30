@@ -112,14 +112,10 @@ const sceneSpaces={srgb:defaultExrSpace,rec709:defaultExrSpace,'rec709-g24':defa
   rec2020:'lin_rec2020_scene','rec2020-g24':'lin_rec2020_scene','linear-rec2020':'lin_rec2020_scene',
   'adobe-rgb':'lin_adobergb_scene','linear-adobe-rgb':'lin_adobergb_scene',acescg:'lin_ap1_scene','aces2065-1':'lin_ap0_scene'};
 export function preferredExrSpace(space){return sceneSpaces[space]??defaultExrSpace;}
-export function documentExrMatrix(space,destination){
-  if(sceneSpaces[space]===destination)return identity;
-  const source=sceneSpaces[space]?inverse3(exrSpaces[sceneSpaces[space]].matrix??identity):toSRGB[space];
-  const target=exrSpaces[destination].matrix??identity;
-  return Array.from({length:9},(_,i)=>{
-    const row=Math.floor(i/3)*3,col=i%3;
-    return target[row]*source[col]+target[row+1]*source[col+3]+target[row+2]*source[col+6];
-  });
+export function documentExrSource(space,destination){
+  const scene=sceneSpaces[space];
+  if(scene===destination)return {sourceMatrix:null,inverseSource:false};
+  return {sourceMatrix:scene?(exrSpaces[scene].matrix??identity):toSRGB[space],inverseSource:Boolean(scene)};
 }
 export function workingHexToLab(hex,space){
   const linear=hex.slice(1).match(/../g).map(n=>decodeComponent(parseInt(n,16)/255,space));

@@ -1975,38 +1975,37 @@ def rgba_decoding_kernel():
 
 @lru_cache(maxsize=1)
 def document_exr_kernel():
-    from ctypes import c_bool, c_char_p, c_float, c_size_t, c_ssize_t, c_void_p, create_string_buffer
+    from ctypes import POINTER, c_bool, c_char_p, c_double, c_float, c_size_t, c_ssize_t, c_uint8, c_void_p, create_string_buffer
     import numpy as np
+    from image_color_spaces import transfer_parameters
 
-    write = getattr(native_paint_library(),'arachne_write_document_exr_v1',None)
+    write = getattr(native_paint_library(),'arachne_write_document_exr_v2',None)
     if write is None:
         return None
     dimensions = c_size_t*2
-    table = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
-    matrix,primaries = c_float*9,c_float*8
-    write.argtypes = [c_char_p,c_size_t,c_void_p,c_ssize_t,dimensions,c_bool,
-                      table,matrix,primaries,c_char_p,c_size_t,c_void_p,c_size_t]
+    transfer, matrix, primaries = c_float*3,c_double*9,c_float*8
+    write.argtypes = [c_char_p,c_size_t,c_void_p,c_ssize_t,dimensions,c_bool,c_uint8,transfer,
+                      POINTER(matrix),c_bool,POINTER(matrix),primaries,c_char_p,c_size_t,c_void_p,c_size_t]
     write.restype = c_size_t
 
-    def export(destination,pixels,linear,settings):
+    def export(destination,pixels,space,settings):
         if pixels.dtype!=np.uint8 or pixels.ndim!=3 or pixels.shape[2]!=4 or min(pixels.shape[:2])<1:
-            return False
-        try:
-            path = os.fsdecode(destination).encode('utf-8')
-        except UnicodeEncodeError:
-            return False
+            raise ValueError('OpenEXR 需要非空的 8 位 RGBA 文档像素')
+        path = os.fsdecode(destination).encode('utf-16-le','surrogatepass') if os.name=='nt' else os.fsencode(destination)
         if pixels.strides[1:]!=(4,1):
             pixels = np.ascontiguousarray(pixels)
         height,width = pixels.shape[:2]
+        kind,*params = transfer_parameters(space,False)
+        source,target = settings['sourceMatrix'],settings.get('targetMatrix')
         color_id = settings['space'].encode('ascii')
         error = create_string_buffer(512)
         count = write(path,len(path),pixels.ctypes.data,pixels.strides[0],dimensions(width,height),
-                      settings['bitDepth']==16,np.ascontiguousarray(linear,dtype=np.float32),
-                      matrix(*settings['matrix']),primaries(*settings['primaries']),
+                      settings['bitDepth']==16,kind,transfer(*params),
+                      matrix(*source) if source is not None else None,settings['inverseSource'],
+                      matrix(*target) if target is not None else None,primaries(*settings['primaries']),
                       color_id,len(color_id),error,len(error))
         if count:
             raise OSError('写入 OpenEXR 失败：'+error.raw[:count].decode('utf-8','replace'))
-        return True
 
     return export
 
