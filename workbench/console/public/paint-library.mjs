@@ -1,4 +1,4 @@
-import {nodeTypes,brushNodeTypes,brushParamRanges,brushImageFields,brushImageMaxSize,makeNode,compileMaterialGraph,compileBrushGraph} from './material-graph.mjs';
+import {nodeTypes,brushNodeTypes,brushImageFields,brushImageMaxSize,makeNode,compileMaterialGraph,evaluateBrushGraph} from './material-graph.mjs';
 
 export const libraryKinds=['materials','brushes'];
 export function defaultLibraryMaterial(values={color:'#808080',metallic:0,roughness:.5}){
@@ -15,27 +15,7 @@ export function compileLibraryMaterial(graph,assets){
   if(!plan||graph.nodes.some(node=>node.type==='paint'))throw Error('库材质不能引用整份涂装结果');
   return plan;
 }
-export function evaluateBrushGraph(graph){
-  const plan=compileBrushGraph(graph);if(!plan)throw Error('笔刷需要节点图');
-  const values=new Map();
-  for(const node of plan.nodes){
-    const p=node.params,get=key=>{const link=node.inputs[key];return link?values.get(link.node)[link.port]:p[key];};
-    if(node.type==='reroute')values.set(node.id,{output:get('input')??0});
-    if(node.type==='value')values.set(node.id,{value:p.value});
-    if(node.type==='math'){
-      const a=get('a'),b=get('b');
-      values.set(node.id,{value:{add:()=>a+b,subtract:()=>a-b,multiply:()=>a*b,divide:()=>Math.abs(b)>1e-12?a/b:0,minimum:()=>Math.min(a,b),maximum:()=>Math.max(a,b)}[p.operation]()});
-    }
-    if(node.type==='brush')values.set(node.id,{brush:Object.fromEntries(Object.entries(brushNodeTypes.brush.defaults).map(([key,fallback])=>[key,get(key)??fallback]))});
-    if(node.type==='output'){
-      const settings=get('brush');
-      for(const [key,[min,max]] of Object.entries(brushParamRanges))
-        if(!Number.isFinite(settings[key])||settings[key]<min||settings[key]>max)throw Error('笔刷 '+key+' 超出范围 '+min+'–'+max);
-      return settings;
-    }
-  }
-  throw Error('笔刷缺少输出');
-}
+export {evaluateBrushGraph};
 const record=o=>o&&typeof o==='object'&&!Array.isArray(o);
 export function isBrushImage(asset){
   return !!asset&&asset.purpose!=='selection'&&asset.width>0&&asset.height>0&&Math.max(asset.width,asset.height)<=brushImageMaxSize;

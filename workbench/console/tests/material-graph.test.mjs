@@ -268,6 +268,34 @@ test('default graph retains eight independent paint channels and compiles only c
   const before=JSON.stringify(plan);g.nodes[0].x=800;
   assert.equal(JSON.stringify(compileMaterialGraph(g)),before,'node layout cannot change material semantics');
 });
+test('compiled graphs preserve saved link and parameter order for material fingerprints',()=>{
+  const graph=defaultMaterialGraph(),ramp=makeNode('ramp',0,0,'ramp');
+  ramp.params={value:.5,stops:[{color:'#4080c0',position:.3}],high:'#ffffff',low:'#000000'};
+  graph.nodes.push(ramp);
+  graph.links=graph.links.filter(link=>link.to.port!=='color');
+  graph.links.push({from:{port:'color',node:'ramp'},to:{node:'pbr',port:'color'}});
+  const plan=compileMaterialGraph(graph),pbr=plan.nodes.find(node=>node.id==='pbr');
+  assert.deepEqual(Object.keys(plan),['version','output','nodes']);
+  assert.deepEqual(Object.keys(pbr.inputs).slice(-2),['ao','color']);
+  assert.equal(JSON.stringify(pbr.inputs.color),'{"port":"color","node":"ramp"}');
+  assert.equal(JSON.stringify(plan.nodes.find(node=>node.id==='ramp').params),JSON.stringify(ramp.params));
+});
+
+test('material image budget counts only reachable unique assets',()=>{
+  const graph=defaultMaterialGraph(),asset='c'.repeat(64),unused='d'.repeat(64);
+  const image=makeNode('image',0,0,'image'),copy=makeNode('image',0,0,'copy'),extra=makeNode('image',0,0,'extra');
+  image.params.asset=copy.params.asset=asset;extra.params.asset=unused;
+  graph.nodes.push(image,copy,extra);
+  graph.links=graph.links.filter(link=>!['color','roughness'].includes(link.to.port));
+  graph.links.push({from:{node:'image',port:'color'},to:{node:'pbr',port:'color'}},
+    {from:{node:'copy',port:'value'},to:{node:'pbr',port:'roughness'}});
+  const assets={[asset]:{width:8192,height:8192},[unused]:{width:1,height:1}};
+  assert.deepEqual(compileMaterialGraph(graph,assets).nodes.filter(node=>node.type==='image').map(node=>node.id),['image','copy']);
+  graph.links=graph.links.filter(link=>link.to.port!=='emission');
+  graph.links.push({from:{node:'extra',port:'color'},to:{node:'pbr',port:'emission'}});
+  assert.throws(()=>compileMaterialGraph(graph,assets),/总像素/);
+});
+
 test('graph rejects cycles, type mismatches, duplicate sockets, missing assets and ambiguous outputs',()=>{
   const invalid=mutate=>{const g=defaultMaterialGraph();mutate(g);assert.throws(()=>compileMaterialGraph(g));};
   invalid(g=>g.links.push(g.links[0]));

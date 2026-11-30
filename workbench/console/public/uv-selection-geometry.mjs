@@ -294,6 +294,7 @@ function projectJSON(entry,request){
 
 const editSelection=request=>projectJSON('edit_selection',request);
 export const planLayerStack=request=>projectJSON('plan_layer_stack',request);
+export const processMaterialGraph=request=>projectJSON('process_material_graph',request);
 export function drawingLayerLimit(){
   requireKernel();
   return kernel.drawing_layer_limit();

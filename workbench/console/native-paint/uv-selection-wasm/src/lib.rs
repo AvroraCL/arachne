@@ -14,6 +14,7 @@ mod document_dimensions;
 mod draft;
 mod layer_batch;
 mod layout;
+mod material_graph;
 mod placement;
 mod warp;
 
@@ -194,7 +195,7 @@ fn edit(request: Request) -> Result<Option<Selection>, &'static str> {
 }
 
 mod wasm {
-    use super::{edit, layer_batch, Request, INVALID};
+    use super::{edit, layer_batch, material_graph, Request, INVALID};
     use std::ptr::slice_from_raw_parts_mut;
 
     #[no_mangle]
@@ -223,6 +224,12 @@ mod wasm {
     pub unsafe extern "C" fn plan_layer_stack(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&layer_batch::plan(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn process_material_graph(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&material_graph::process(bytes))
     }
 
     #[no_mangle]

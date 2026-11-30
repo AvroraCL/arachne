@@ -1,0 +1,588 @@
+//! Compile the same material and brush graph in the editor and project service.
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use std::collections::{HashMap, HashSet};
+
+const GRAPH: &str = "节点材质格式无效（最多 48 个节点）";
+const NODE: &str = "节点编号或参数无效";
+const LINK: &str = "节点连线无效";
+const SOCKET: &str = "节点插口类型不匹配或输入重复";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Request {
+    action: Action,
+    domain: String,
+    graph: Value,
+    types: HashMap<String, NodeSpec>,
+    #[serde(default)]
+    assets: HashMap<String, f64>,
+    #[serde(default)]
+    optional_pbr: Map<String, Value>,
+    #[serde(default)]
+    texture_spaces: Vec<String>,
+    #[serde(default)]
+    wave_patterns: Vec<String>,
+    #[serde(default)]
+    wave_profiles: Vec<String>,
+    #[serde(default)]
+    brush_ranges: IndexMap<String, [f64; 2]>,
+    #[serde(default)]
+    optional_brush: Vec<String>,
+    #[serde(default)]
+    brush_images: Vec<String>,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum Action {
+    Compile,
+    Sockets,
+    EvaluateBrush,
+}
+
+#[derive(Deserialize)]
+struct NodeSpec {
+    inputs: HashMap<String, String>,
+    outputs: HashMap<String, String>,
+    defaults: Map<String, Value>,
+}
+
+struct Node<'a> {
+    id: &'a str,
+    kind: &'a str,
+    params: &'a Map<String, Value>,
+}
+
+struct Endpoint<'a> {
+    node: &'a str,
+    port: &'a str,
+    value: &'a Value,
+}
+
+impl<'a> Endpoint<'a> {
+    fn parse(value: &'a Value) -> Result<Self, &'static str> {
+        exact(value, &["node", "port"]).ok_or(LINK)?;
+        Ok(Self {
+            node: value["node"].as_str().ok_or(SOCKET)?,
+            port: value["port"].as_str().ok_or(SOCKET)?,
+            value,
+        })
+    }
+}
+
+struct Link<'a> {
+    from: Endpoint<'a>,
+    to: Endpoint<'a>,
+}
+
+#[derive(Serialize)]
+struct PlanNode<'a> {
+    id: &'a str,
+    #[serde(rename = "type")]
+    kind: &'a str,
+    params: Map<String, Value>,
+    inputs: IndexMap<&'a str, &'a Value>,
+}
+
+pub(super) fn process(bytes: &[u8]) -> Value {
+    match serde_json::from_slice::<Request>(bytes)
+        .map_err(|_| GRAPH.to_owned())
+        .and_then(|request| {
+            if request.action == Action::Sockets {
+                request.sockets().map_err(str::to_owned)
+            } else {
+                request.compile()
+            }
+        }) {
+        Ok(value) => value,
+        Err(error) => json!({ "error": error }),
+    }
+}
+
+fn exact<'a>(value: &'a Value, names: &[&str]) -> Option<&'a Map<String, Value>> {
+    value
+        .as_object()
+        .filter(|map| map.keys().all(|key| names.contains(&key.as_str())))
+}
+
+fn bounded(value: &Value) -> bool {
+    value.as_f64().is_some_and(|number| number.abs() <= 10000.0)
+}
+
+fn id(value: &str) -> bool {
+    (1..=100).contains(&value.len())
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+}
+
+fn color(value: &Value) -> bool {
+    value
+        .as_str()
+        .and_then(|s| s.strip_prefix('#'))
+        .is_some_and(|s| s.len() == 6 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+}
+
+fn asset_id(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+fn option(value: &Value, choices: &[String]) -> bool {
+    value
+        .as_str()
+        .is_some_and(|s| choices.iter().any(|key| key == s))
+}
+
+fn in_range(value: &Value, min: f64, max: f64) -> bool {
+    value.as_f64().is_some_and(|n| (min..=max).contains(&n))
+}
+
+impl Request {
+    fn sockets(&self) -> Result<Value, &'static str> {
+        let nodes = self.graph["nodes"].as_array().ok_or(GRAPH)?;
+        let kinds = nodes
+            .iter()
+            .map(|node| {
+                Ok((
+                    node["id"].as_str().ok_or(NODE)?,
+                    node["type"].as_str().ok_or(NODE)?,
+                ))
+            })
+            .collect::<Result<IndexMap<_, _>, _>>()?;
+        let links = self.links()?;
+        Ok(json!(socket_types(&kinds, &links, &self.types)?))
+    }
+
+    fn links(&self) -> Result<Vec<Link<'_>>, &'static str> {
+        self.graph["links"]
+            .as_array()
+            .ok_or(GRAPH)?
+            .iter()
+            .map(|link| {
+                exact(link, &["from", "to"]).ok_or(LINK)?;
+                Ok(Link {
+                    from: Endpoint::parse(&link["from"])?,
+                    to: Endpoint::parse(&link["to"])?,
+                })
+            })
+            .collect()
+    }
+
+    fn compile(&self) -> Result<Value, String> {
+        if self.graph.is_null() {
+            return if self.action == Action::EvaluateBrush {
+                Err("笔刷需要节点图".into())
+            } else {
+                Ok(Value::Null)
+            };
+        }
+        let graph = exact(&self.graph, &["version", "material", "nodes", "links"]).ok_or(GRAPH)?;
+        let raw_nodes = graph.get("nodes").and_then(Value::as_array).ok_or(GRAPH)?;
+        let raw_links = graph.get("links").and_then(Value::as_array).ok_or(GRAPH)?;
+        if self.graph["version"].as_f64() != Some(1.0)
+            || self.graph["material"] != self.domain
+            || !(2..=48).contains(&raw_nodes.len())
+            || raw_links.len() > 128
+        {
+            return Err(GRAPH.into());
+        }
+        let mut nodes = IndexMap::new();
+        for value in raw_nodes {
+            let node = self.node(value, &nodes)?;
+            nodes.insert(node.id, node);
+        }
+        let brush = self.domain == "brush";
+        let mut outputs = nodes.values().filter(|n| n.kind == "output");
+        let output = match (outputs.next(), outputs.next()) {
+            (Some(node), None) => node.id,
+            _ if brush => return Err("节点笔刷需要一个笔刷输出".into()),
+            _ => return Err("节点材质需要一个材质输出".into()),
+        };
+        let kinds = nodes.iter().map(|(&id, node)| (id, node.kind)).collect();
+        let links = self.links()?;
+        let types = socket_types(&kinds, &links, &self.types)?;
+        let mut inputs = vec![IndexMap::new(); nodes.len()];
+        for link in &links {
+            let from = nodes.get_index_of(link.from.node).ok_or(SOCKET)?;
+            let to = nodes.get_index_of(link.to.node).ok_or(SOCKET)?;
+            let source = socket(
+                nodes[from].kind,
+                link.from.node,
+                link.from.port,
+                true,
+                &types,
+                &self.types,
+            );
+            let target = socket(
+                nodes[to].kind,
+                link.to.node,
+                link.to.port,
+                false,
+                &types,
+                &self.types,
+            );
+            if source.is_none()
+                || source != target
+                || inputs[to].insert(link.to.port, &link.from).is_some()
+            {
+                return Err(SOCKET.into());
+            }
+        }
+        let mut order = Vec::new();
+        let mut states = vec![Visit::New; nodes.len()];
+        // Disconnected graphs must also be acyclic.
+        for i in 0..nodes.len() {
+            visit(i, &nodes, &inputs, &mut states, &mut order)?;
+        }
+        let output_index = nodes.get_index_of(output).unwrap();
+        if !inputs[output_index].contains_key(if brush { "brush" } else { "surface" }) {
+            return Err(if brush {
+                "笔刷输出需要连接笔刷参数"
+            } else {
+                "材质输出需要连接基础 PBR"
+            }
+            .into());
+        }
+        for (&id, &kind) in &types {
+            if matches!(kind, "surface" | "brush")
+                && !inputs[nodes.get_index_of(id).unwrap()].contains_key("input")
+            {
+                return Err("表面或笔刷重定向需要连接来源".into());
+            }
+        }
+        states.fill(Visit::New);
+        let mut reachable = Vec::new();
+        visit(output_index, &nodes, &inputs, &mut states, &mut reachable)?;
+        let mut images = HashSet::new();
+        let mut area = 0.0;
+        let mut plan = Vec::new();
+        for i in order.into_iter().filter(|&i| states[i] == Visit::Done) {
+            let node = &nodes[i];
+            if node.kind == "image" {
+                if let Some(asset) = node.params["asset"]
+                    .as_str()
+                    .filter(|asset| images.insert(*asset))
+                {
+                    area += self.assets.get(asset).copied().unwrap_or_default();
+                }
+            }
+            plan.push(PlanNode {
+                id: node.id,
+                kind: node.kind,
+                params: self.canonical_params(node, &types),
+                inputs: inputs[i]
+                    .iter()
+                    .map(|(&port, source)| (port, source.value))
+                    .collect(),
+            });
+        }
+        if area > f64::from(64 * 1024 * 1024) {
+            return Err("材质图像总像素超过 64 Mi 像素，请缩小素材或减少图像节点".into());
+        }
+        if self.action == Action::EvaluateBrush {
+            return self.evaluate_brush(&plan);
+        }
+        Ok(json!({ "version": 1, "output": output, "nodes": plan }))
+    }
+
+    fn node<'a>(
+        &self,
+        value: &'a Value,
+        nodes: &IndexMap<&str, Node<'_>>,
+    ) -> Result<Node<'a>, &'static str> {
+        exact(value, &["id", "type", "x", "y", "params"]).ok_or(NODE)?;
+        let id = value["id"]
+            .as_str()
+            .filter(|key| id(key) && !nodes.contains_key(key))
+            .ok_or(NODE)?;
+        let kind = value["type"].as_str().ok_or(NODE)?;
+        let spec = self.types.get(kind).ok_or(NODE)?;
+        let params = value["params"].as_object().ok_or(NODE)?;
+        if !bounded(&value["x"])
+            || !bounded(&value["y"])
+            || params
+                .keys()
+                .any(|key| !spec.defaults.contains_key(key) && !(kind == "ramp" && key == "stops"))
+            || spec.defaults.keys().any(|key| {
+                !params.contains_key(key)
+                    && key != "colorSpace"
+                    && !(kind == "pbr" && self.optional_pbr.contains_key(key))
+                    && !(kind == "brush" && self.optional_brush.contains(key))
+            })
+        {
+            return Err(NODE);
+        }
+        for (key, value) in params {
+            self.check_param(kind, key, value, &spec.defaults)?;
+        }
+        Ok(Node { id, kind, params })
+    }
+
+    fn check_param(
+        &self,
+        kind: &str,
+        key: &str,
+        value: &Value,
+        defaults: &Map<String, Value>,
+    ) -> Result<(), &'static str> {
+        let (valid, error) = match (kind, key) {
+            ("ramp", "stops") => {
+                let mut last = 0.0;
+                let valid = value.as_array().is_some_and(|stops| {
+                    stops.iter().all(|stop| {
+                        exact(stop, &["position", "color"]).is_some()
+                            && color(&stop["color"])
+                            && stop["position"].as_f64().is_some_and(|pos| {
+                                let valid = pos > last && pos < 1.0;
+                                last = pos;
+                                valid
+                            })
+                    })
+                });
+                (
+                    valid,
+                    "渐变中间色标的位置必须在两端之间，按位置排序且不能重合",
+                )
+            }
+            ("wave", "pattern") => (option(value, &self.wave_patterns), "波纹模式或波形无效"),
+            ("wave", "profile") => (option(value, &self.wave_profiles), "波纹模式或波形无效"),
+            ("image", "asset") => (
+                value.as_str().is_some_and(|asset| {
+                    asset.is_empty() || asset_id(asset) && self.assets.contains_key(asset)
+                }),
+                "节点图像素材不存在",
+            ),
+            ("image", "colorSpace") => (option(value, &self.texture_spaces), "图像颜色空间无效"),
+            ("math", "operation") => (
+                matches!(
+                    value.as_str(),
+                    Some("add" | "subtract" | "multiply" | "divide" | "minimum" | "maximum")
+                ),
+                "数学运算无效",
+            ),
+            ("brush", key) if self.brush_images.iter().any(|field| field == key) => (
+                value
+                    .as_str()
+                    .is_some_and(|id| id.is_empty() || asset_id(id)),
+                "笔刷图片无效",
+            ),
+            ("brush", key) if self.brush_ranges.contains_key(key) => {
+                let [min, max] = self.brush_ranges[key];
+                (in_range(value, min, max), "笔刷参数超出范围")
+            }
+            ("noise", "detail") => (in_range(value, 0.0, 15.0), "噪声细节须在 0 到 15 之间"),
+            (_, key) if defaults[key].is_boolean() => (value.is_boolean(), "笔刷开关无效"),
+            (_, key) if defaults[key].is_string() => (color(value), "节点颜色无效"),
+            (
+                _,
+                "factor" | "metallic" | "roughness" | "height" | "alpha" | "ao" | "red" | "green"
+                | "blue",
+            ) => (in_range(value, 0.0, 1.0), "节点数值无效"),
+            ("mapping", "scale") => (
+                bounded(value) && value.as_f64().unwrap().abs() >= 0.001,
+                "节点数值无效",
+            ),
+            _ => (bounded(value), "节点数值无效"),
+        };
+        valid.then_some(()).ok_or(error)
+    }
+
+    fn canonical_params(&self, node: &Node, sockets: &HashMap<&str, &str>) -> Map<String, Value> {
+        if node.kind == "reroute" {
+            let kind = sockets[node.id];
+            return Map::from_iter([(
+                "dataType".into(),
+                json!(if kind == "any" { "scalar" } else { kind }),
+            )]);
+        }
+        // Keep input order and omit the legacy defaults so saved fingerprints survive upgrades.
+        node.params
+            .iter()
+            .filter(|&(key, value)| match node.kind {
+                "ramp" if key == "stops" => !value.as_array().unwrap().is_empty(),
+                "image" if key == "colorSpace" => value != "srgb",
+                "pbr" => !self.optional_pbr.get(key).is_some_and(|default| {
+                    default == value || default.as_f64().is_some_and(|n| value.as_f64() == Some(n))
+                }),
+                _ => true,
+            })
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    }
+
+    fn evaluate_brush(&self, plan: &[PlanNode<'_>]) -> Result<Value, String> {
+        enum Output {
+            Scalar(f64),
+            Settings(Value),
+        }
+        let mut values = HashMap::new();
+        for node in plan {
+            // Every reachable brush graph node has exactly one output.
+            let connected = |port: &str| {
+                node.inputs
+                    .get(port)
+                    .map(|link| &values[link["node"].as_str().unwrap()])
+            };
+            let scalar = |port: &str| match connected(port) {
+                Some(Output::Scalar(value)) => *value,
+                None => node.params[port].as_f64().unwrap(),
+                Some(Output::Settings(_)) => unreachable!(),
+            };
+            let value = match node.kind {
+                "reroute" => match connected("input") {
+                    Some(Output::Settings(value)) => Output::Settings(value.clone()),
+                    Some(Output::Scalar(value)) => Output::Scalar(*value),
+                    None => Output::Scalar(0.0),
+                },
+                "value" => Output::Scalar(node.params["value"].as_f64().unwrap()),
+                "math" => {
+                    let (a, b) = (scalar("a"), scalar("b"));
+                    Output::Scalar(match node.params["operation"].as_str().unwrap() {
+                        "add" => a + b,
+                        "subtract" => a - b,
+                        "multiply" => a * b,
+                        "divide" => {
+                            if b.abs() > 1e-12 {
+                                a / b
+                            } else {
+                                0.0
+                            }
+                        }
+                        "minimum" | "maximum" if a.is_nan() || b.is_nan() => f64::NAN,
+                        "minimum" => a.min(b),
+                        "maximum" => a.max(b),
+                        _ => unreachable!(),
+                    })
+                }
+                "brush" => Output::Settings(Value::Object(
+                    self.types["brush"]
+                        .defaults
+                        .iter()
+                        .map(|(key, fallback)| {
+                            let value = match connected(key) {
+                                Some(Output::Scalar(value)) => json!(value),
+                                None => node.params.get(key).unwrap_or(fallback).clone(),
+                                Some(Output::Settings(_)) => unreachable!(),
+                            };
+                            (key.clone(), value)
+                        })
+                        .collect(),
+                )),
+                "output" => {
+                    let Some(Output::Settings(settings)) = connected("brush") else {
+                        unreachable!()
+                    };
+                    for (key, &[min, max]) in &self.brush_ranges {
+                        if !in_range(&settings[key], min, max) {
+                            return Err(format!("笔刷 {key} 超出范围 {min}–{max}"));
+                        }
+                    }
+                    return Ok(settings.clone());
+                }
+                _ => unreachable!(),
+            };
+            values.insert(node.id, value);
+        }
+        Err("笔刷缺少输出".into())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Visit {
+    New,
+    Active,
+    Done,
+}
+
+fn visit<'a>(
+    index: usize,
+    nodes: &IndexMap<&'a str, Node<'a>>,
+    inputs: &[IndexMap<&str, &Endpoint<'_>>],
+    states: &mut [Visit],
+    order: &mut Vec<usize>,
+) -> Result<(), &'static str> {
+    match states[index] {
+        Visit::Active => return Err("节点连线形成循环"),
+        Visit::Done => return Ok(()),
+        Visit::New => {}
+    }
+    states[index] = Visit::Active;
+    for link in inputs[index].values() {
+        visit(
+            nodes.get_index_of(link.node).unwrap(),
+            nodes,
+            inputs,
+            states,
+            order,
+        )?;
+    }
+    states[index] = Visit::Done;
+    order.push(index);
+    Ok(())
+}
+
+fn root<'a>(parents: &HashMap<&'a str, &'a str>, mut id: &'a str) -> &'a str {
+    while parents[id] != id {
+        id = parents[id];
+    }
+    id
+}
+
+fn socket_types<'a>(
+    nodes: &IndexMap<&'a str, &'a str>,
+    links: &[Link<'a>],
+    specs: &'a HashMap<String, NodeSpec>,
+) -> Result<HashMap<&'a str, &'a str>, &'static str> {
+    let mut parents: HashMap<_, _> = nodes
+        .iter()
+        .filter_map(|(&id, &kind)| (kind == "reroute").then_some((id, id)))
+        .collect();
+    for link in links {
+        if parents.contains_key(link.from.node) && parents.contains_key(link.to.node) {
+            parents.insert(root(&parents, link.from.node), root(&parents, link.to.node));
+        }
+    }
+    let mut bound = HashMap::new();
+    for link in links {
+        for (reroute, neighbor, output) in
+            [(&link.to, &link.from, true), (&link.from, &link.to, false)]
+        {
+            if !parents.contains_key(reroute.node) || parents.contains_key(neighbor.node) {
+                continue;
+            }
+            let kind = nodes.get(neighbor.node).copied().unwrap_or_default();
+            if let Some(kind) = socket(kind, neighbor.node, neighbor.port, output, &bound, specs) {
+                let root = root(&parents, reroute.node);
+                if bound.insert(root, kind).is_some_and(|old| old != kind) {
+                    return Err("节点插口类型不匹配");
+                }
+            }
+        }
+    }
+    Ok(parents
+        .keys()
+        .map(|&id| (id, bound.get(root(&parents, id)).copied().unwrap_or("any")))
+        .collect())
+}
+
+fn socket<'a>(
+    kind: &str,
+    id: &str,
+    port: &str,
+    output: bool,
+    reroutes: &HashMap<&str, &'a str>,
+    specs: &'a HashMap<String, NodeSpec>,
+) -> Option<&'a str> {
+    if kind == "reroute" {
+        return (port == if output { "output" } else { "input" }).then(|| reroutes[id]);
+    }
+    let spec = specs.get(kind)?;
+    (if output { &spec.outputs } else { &spec.inputs })
+        .get(port)
+        .map(String::as_str)
+}
