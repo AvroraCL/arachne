@@ -2,6 +2,7 @@
 
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
+use std::str::from_utf8;
 
 const LINEAR: u8 = 0;
 const SRGB: u8 = 1;
@@ -9,33 +10,114 @@ const POWER: u8 = 2;
 const VIDEO: u8 = 3;
 const ECI: u8 = 4;
 const PROPHOTO: u8 = 5;
-const ECI_TOE: f32 = (216.0_f64 / 24389.0) as f32;
 
-fn nonnegative(x: f32) -> f32 {
-    if x < 0.0 { 0.0 } else { x }
+#[repr(C)]
+pub struct TransferParameters {
+    pub(crate) kind: u8,
+    pub(crate) curve: [f64; 3],
 }
 
-fn sample<const KIND: u8, const ENCODE: bool>(c: f32, [a, b, exponent]: [f32; 3]) -> f32 {
-    match (KIND, ENCODE) {
-        (LINEAR, _) => c,
-        (SRGB, true) if c <= 0.0031308 => c * 12.92,
-        (SRGB, true) => 1.055 * nonnegative(c).powf((1.0_f64 / 2.4) as f32) - 0.055,
-        (SRGB, false) if c <= 0.04045 => c / 12.92,
-        (SRGB, false) => ((c + 0.055) / 1.055).powf(2.4),
-        (POWER, _) => nonnegative(c).powf(exponent),
-        (VIDEO, true) if c < 0.018 => c * 4.5,
-        (VIDEO, true) => (nonnegative(c).powf(0.45) - b) / a,
-        (VIDEO, false) if c < 0.081 => c / 4.5,
-        (VIDEO, false) => nonnegative(a * c + b).powf((1.0_f64 / 0.45) as f32),
-        (ECI, true) if c <= ECI_TOE => c * (24389.0 / 2700.0),
-        (ECI, true) => 1.16 * c.cbrt() - 0.16,
-        (ECI, false) if c <= 0.08 => c * (2700.0 / 24389.0),
-        (ECI, false) => ((c + 0.16) / 1.16).powf(3.0),
-        (PROPHOTO, true) if c < 1.0 / 512.0 => c * 16.0,
-        (PROPHOTO, true) => nonnegative(c).powf((1.0_f64 / 1.8) as f32),
-        (PROPHOTO, false) if c < 1.0 / 32.0 => c / 16.0,
-        (PROPHOTO, false) => nonnegative(c).powf(1.8),
-        _ => unreachable!(),
+pub(crate) fn document_transfer(space: &str, encoding: bool) -> TransferParameters {
+    let power = |gamma| TransferParameters {
+        kind: POWER,
+        curve: [0.0, 0.0, if encoding { 1.0 / gamma } else { gamma }],
+    };
+    // Inverse OETF coefficients from the bundled BT.709 / BT.2020 rTRC tags.
+    let video = |a, b| TransferParameters { kind: VIDEO, curve: [a, b, 0.0] };
+    let kind = match space {
+        "gray-linear" | "linear" | "linear-srgb" | "linear-p3" | "linear-rec2020"
+        | "linear-adobe-rgb" | "linear-prophoto-rgb" | "acescg" | "aces2065-1" => LINEAR,
+        "gray-g22" => return power(2.2),
+        "adobe-rgb" => return power(563.0 / 256.0),
+        "dci-p3" => return power(2.6),
+        "rec2020-g24" | "rec709-g24" => return power(2.4),
+        "rec709" => return video(0.909912109375, 0.090087890625),
+        "rec2020" => return video(0.90966796875, 0.09033203125),
+        "eci-rgb-v2" => ECI,
+        "prophoto-rgb" => PROPHOTO,
+        _ => SRGB,
+    };
+    TransferParameters { kind, curve: [0.0; 3] }
+}
+
+/// # Safety
+/// Space points to length UTF-8 bytes. Output is a separate writable slot.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_document_transfer_parameters_v1(
+    space: *const u8, length: usize, encoding: bool, output: &mut MaybeUninit<TransferParameters>,
+) -> bool {
+    let Ok(space) = from_utf8(unsafe { from_raw_parts(space, length) }) else { return false };
+    output.write(document_transfer(space, encoding));
+    true
+}
+
+macro_rules! sample_curve {
+    ($name:ident, $number:ty) => {
+        fn $name<const KIND: u8, const ENCODE: bool>(
+            c: $number, [a, b, exponent]: [$number; 3],
+        ) -> $number {
+            let nonnegative = |x| if x < 0.0 { 0.0 } else { x };
+            match (KIND, ENCODE) {
+                (LINEAR, _) => c,
+                (SRGB, true) if c <= 0.0031308 => c * 12.92,
+                (SRGB, true) => 1.055 * nonnegative(c).powf((1.0_f64 / 2.4) as $number) - 0.055,
+                (SRGB, false) if c <= 0.04045 => c / 12.92,
+                (SRGB, false) => ((c + 0.055) / 1.055).powf(2.4),
+                (POWER, _) => nonnegative(c).powf(exponent),
+                (VIDEO, true) if c < 0.018 => c * 4.5,
+                (VIDEO, true) => (nonnegative(c).powf(0.45) - b) / a,
+                (VIDEO, false) if c < 0.081 => c / 4.5,
+                (VIDEO, false) => nonnegative(a * c + b).powf((1.0_f64 / 0.45) as $number),
+                (ECI, true) if c <= (216.0_f64 / 24389.0) as $number => c * (24389.0 / 2700.0),
+                (ECI, true) => 1.16 * c.cbrt() - 0.16,
+                (ECI, false) if c <= 0.08 => c * (2700.0 / 24389.0),
+                (ECI, false) => ((c + 0.16) / 1.16).powf(3.0),
+                (PROPHOTO, true) if c < 1.0 / 512.0 => c * 16.0,
+                (PROPHOTO, true) => nonnegative(c).powf((1.0_f64 / 1.8) as $number),
+                (PROPHOTO, false) if c < 1.0 / 32.0 => c / 16.0,
+                (PROPHOTO, false) => nonnegative(c).powf(1.8),
+                _ => unreachable!(),
+            }
+        }
+    };
+}
+
+sample_curve!(sample, f32);
+sample_curve!(sample_f64, f64);
+
+macro_rules! apply_transfer {
+    ($encode:expr, $kind:expr, $run:ident, $input:expr, $output:expr, $params:expr, $gray:expr) => {
+        match ($kind, $encode) {
+            (LINEAR, true) => $run::<LINEAR, true>($input, $output, $params, $gray),
+            (LINEAR, false) => $run::<LINEAR, false>($input, $output, $params, $gray),
+            (SRGB, true) => $run::<SRGB, true>($input, $output, $params, $gray),
+            (SRGB, false) => $run::<SRGB, false>($input, $output, $params, $gray),
+            (POWER, true) => $run::<POWER, true>($input, $output, $params, $gray),
+            (POWER, false) => $run::<POWER, false>($input, $output, $params, $gray),
+            (VIDEO, true) => $run::<VIDEO, true>($input, $output, $params, $gray),
+            (VIDEO, false) => $run::<VIDEO, false>($input, $output, $params, $gray),
+            (ECI, true) => $run::<ECI, true>($input, $output, $params, $gray),
+            (ECI, false) => $run::<ECI, false>($input, $output, $params, $gray),
+            (PROPHOTO, true) => $run::<PROPHOTO, true>($input, $output, $params, $gray),
+            (PROPHOTO, false) => $run::<PROPHOTO, false>($input, $output, $params, $gray),
+            _ => unreachable!(),
+        }
+    };
+}
+
+fn transfer_f64<const KIND: u8, const ENCODE: bool>(
+    input: &[f64], output: &mut [MaybeUninit<f64>], params: [f64; 3], gray_rgb: bool,
+) {
+    let convert = |c| sample_f64::<KIND, ENCODE>(c, params);
+    if gray_rgb {
+        for (&rgb, destination) in input.as_chunks::<3>().0.iter().zip(output.as_chunks_mut::<3>().0) {
+            let light = if ENCODE { convert(linear_luminance64(rgb)) } else { linear_luminance64(rgb.map(convert)) };
+            destination.fill(MaybeUninit::new(light));
+        }
+    } else {
+        for (&c, result) in input.iter().zip(output) {
+            result.write(convert(c));
+        }
     }
 }
 
@@ -99,20 +181,18 @@ pub unsafe extern "C" fn arachne_color_transfer_v1(
     let (input, output) = unsafe {
         (from_raw_parts(input, count), from_raw_parts_mut(output.cast::<MaybeUninit<f32>>(), count))
     };
-    let params = [a, b, exponent];
-    match (kind, encode) {
-        (LINEAR, true) => transfer::<LINEAR, true>(input, output, params, gray_rgb),
-        (LINEAR, false) => transfer::<LINEAR, false>(input, output, params, gray_rgb),
-        (SRGB, true) => transfer::<SRGB, true>(input, output, params, gray_rgb),
-        (SRGB, false) => transfer::<SRGB, false>(input, output, params, gray_rgb),
-        (POWER, true) => transfer::<POWER, true>(input, output, params, gray_rgb),
-        (POWER, false) => transfer::<POWER, false>(input, output, params, gray_rgb),
-        (VIDEO, true) => transfer::<VIDEO, true>(input, output, params, gray_rgb),
-        (VIDEO, false) => transfer::<VIDEO, false>(input, output, params, gray_rgb),
-        (ECI, true) => transfer::<ECI, true>(input, output, params, gray_rgb),
-        (ECI, false) => transfer::<ECI, false>(input, output, params, gray_rgb),
-        (PROPHOTO, true) => transfer::<PROPHOTO, true>(input, output, params, gray_rgb),
-        (PROPHOTO, false) => transfer::<PROPHOTO, false>(input, output, params, gray_rgb),
-        _ => unreachable!(),
-    }
+    apply_transfer!(encode, kind, transfer, input, output, [a, b, exponent], gray_rgb);
+}
+
+/// # Safety
+/// The same contract as arachne_color_transfer_v1, with two f64 buffers.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_color_transfer_f64_v1(
+    input: *const f64, output: *mut f64, count: usize,
+    kind: u8, encode: bool, gray_rgb: bool, a: f64, b: f64, exponent: f64,
+) {
+    let (input, output) = unsafe {
+        (from_raw_parts(input, count), from_raw_parts_mut(output.cast::<MaybeUninit<f64>>(), count))
+    };
+    apply_transfer!(encode, kind, transfer_f64, input, output, [a, b, exponent], gray_rgb);
 }

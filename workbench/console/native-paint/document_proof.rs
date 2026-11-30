@@ -3,7 +3,7 @@
 use crate::color_pixels::unit_byte;
 use crate::document_png::{encode_scanlines, luma_byte};
 use crate::icc::{profile, profile_bytes, transform, Transform8};
-use crate::transfer::{select_transfer, TransferRgb};
+use crate::transfer::{document_transfer, select_transfer, TransferRgb};
 use lcms2::{ColorSpaceSignature, Flags, Intent, PixelFormat, Transform};
 use png::{ColorType, Info};
 use rusty_tiff::encoder::{colortype, ColorType as TiffColor, Compression, TiffEncoder};
@@ -108,8 +108,6 @@ enum Proof {
     },
 }
 
-type Transfer = (u8, f32, f32, f32);
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Options {
@@ -118,7 +116,6 @@ struct Options {
     intent: Rendering,
     black_point: bool,
     proof: Option<Proof>,
-    paper_transfer: Option<[Transfer; 2]>,
 }
 
 #[derive(Clone, Copy)]
@@ -139,22 +136,22 @@ struct Paper {
 
 impl Paper {
     fn new(
-        [(decode, a, b, power), (encode, x, y, exponent)]: [Transfer; 2],
+        space: &str,
         gray: bool,
         count: usize,
-    ) -> Result<Self> {
-        if decode > 5 || encode > 5 {
-            return Err(Error::Conversion);
-        }
-        let curve = select_transfer::<false>(decode);
+    ) -> Self {
+        let decode = document_transfer(space, false);
+        let encode = document_transfer(space, true);
+        let curve = select_transfer::<false>(decode.kind);
+        let params = decode.curve.map(|value| value as f32);
         let mut linear = [0.0; 256];
         for (code, sample) in linear.iter_mut().enumerate() {
-            *sample = curve([code as f32 / 255.0; 3], [a, b, power], false)[0];
+            *sample = curve([code as f32 / 255.0; 3], params, false)[0];
         }
         let mut paper = Self {
             linear,
-            encode: select_transfer::<true>(encode),
-            params: [x, y, exponent],
+            encode: select_transfer::<true>(encode.kind),
+            params: encode.curve.map(|value| value as f32),
             gray,
             lookup: None,
         };
@@ -167,7 +164,7 @@ impl Paper {
                     .collect(),
             );
         }
-        Ok(paper)
+        paper
     }
 
     fn blend(&self, rgb: [u8; 3], alpha: u8) -> [u8; 3] {
@@ -274,10 +271,10 @@ fn format_copy(
     let opaque = mode.opaque();
     let paper = if opaque {
         Some(Paper::new(
-            options.paper_transfer.ok_or(Error::Conversion)?,
+            &options.source_space,
             gray,
             width as usize * height as usize,
-        )?)
+        ))
     } else {
         None
     };

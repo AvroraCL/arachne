@@ -1929,11 +1929,11 @@ np.testing.assert_allclose(actual,expected,rtol=0,atol=2e-5)
 });
 
 test('native float transfer preserves authored profile toes, grayscale and extended values',t=>{
-  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 import numpy as np
 import platform,sys
-from unittest.mock import patch
-from image_color_spaces import PROFILE_FILES, LINEAR_RGB, decode, encode, reference_decode, reference_encode
+from image_color_spaces import PROFILE_FILES, decode, encode
+from tests.color_transfer_reference import LINEAR_RGB, reference_decode, reference_encode
 from paint_kernel import transfer_rgb_kernel
 if transfer_rgb_kernel() is None:
     print('unbuilt')
@@ -1951,8 +1951,7 @@ with np.errstate(invalid='ignore'):
         for data in (pixels,pixels[5000:3:-7,::-1],srgb,srgb[:,None]):
             for run,reference,name in [(encode,reference_encode,'encode'),(decode,reference_decode,'decode')]:
                 expected=reference(data,space)
-                with patch('image_color_spaces.reference_'+name,side_effect=AssertionError('fell back to NumPy')):
-                    got=run(data,space)
+                got=run(data,space)
                 if strict or space in LINEAR_RGB:
                     np.testing.assert_array_equal(got,expected,err_msg=(space,name))
                 else:
@@ -1960,6 +1959,23 @@ with np.errstate(invalid='ignore'):
                                                atol=4*np.finfo(np.float32).eps,err_msg=(space,name))
     small=pixels[:11].astype(np.float64)
     np.testing.assert_array_equal(encode(small,'rec2020'),reference_encode(small,'rec2020'))
+    # Keep both sides of each toe at f64 precision, and test the signed
+    # strides used by flipped layers and the scalar color path.
+    toes=np.array([.0031308,.04045,(6/29)**3,.08,.018,.081,1/512,1/32])
+    wide=pixels.astype(np.float64)
+    wide[:len(toes)]=np.column_stack((np.nextafter(toes,-1),toes,np.nextafter(toes,2)))
+    for space in (*PROFILE_FILES,'linear'):
+        for data in (wide,wide[5000:3:-7,::-1],srgb.astype(np.float64),np.float64(.53)):
+            for run,reference in ((encode,reference_encode),(decode,reference_decode)):
+                expected=reference(data,space)
+                actual=run(data,space)
+                assert actual.dtype==np.float64
+                # Transcendentals use the platform libm. The byte result
+                # has to match even when pow or cbrt differs by a few ULP.
+                np.testing.assert_allclose(actual,expected,atol=8*np.finfo(np.float64).eps,
+                                           rtol=8*np.finfo(np.float64).eps,err_msg=space)
+                np.testing.assert_array_equal(np.rint(np.clip(actual,0,1)*255),
+                                              np.rint(np.clip(expected,0,1)*255),err_msg=space)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare working-space transfer curves');

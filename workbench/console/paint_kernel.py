@@ -1803,24 +1803,44 @@ def curve_lut_kernel():
 
 @lru_cache(maxsize=1)
 def transfer_rgb_kernel():
-    from ctypes import c_bool, c_float, c_size_t, c_uint8
+    from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_size_t, c_uint8
     import numpy as np
 
-    solve = getattr(native_paint_library(), 'arachne_color_transfer_v1', None)
-    if solve is None:
+    library = native_paint_library()
+    solve_f32 = getattr(library,'arachne_color_transfer_v1',None)
+    solve_f64 = getattr(library,'arachne_color_transfer_f64_v1',None)
+    lookup = getattr(library,'arachne_document_transfer_parameters_v1',None)
+    if solve_f32 is None or solve_f64 is None or lookup is None:
         return None
-    vector = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
-    output = np.ctypeslib.ndpointer(dtype=np.float32,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [vector,output,c_size_t,c_uint8,c_bool,c_bool,c_float,c_float,c_float]
-    solve.restype = None
+
+    class Parameters(Structure):
+        _fields_ = [('kind',c_uint8),('curve',c_double*3)]
+
+    lookup.argtypes,lookup.restype = [c_char_p,c_size_t,c_bool,POINTER(Parameters)],c_bool
+    solvers = {}
+    for dtype,scalar,solve in ((np.float32,c_float,solve_f32),(np.float64,c_double,solve_f64)):
+        vector = np.ctypeslib.ndpointer(dtype=dtype,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
+        output = np.ctypeslib.ndpointer(dtype=dtype,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
+        solve.argtypes = [vector,output,c_size_t,c_uint8,c_bool,c_bool,scalar,scalar,scalar]
+        solve.restype = None
+        solvers[np.dtype(dtype)] = solve
+
+    def parameters(space,encoding):
+        name = space.encode('utf-8')
+        options = Parameters()
+        if not lookup(name,len(name),encoding,byref(options)):
+            raise ValueError('绘制颜色空间无效')
+        return options.kind,*options.curve
 
     def transfer(pixels,kind,encoding,gray,a,b,exponent):
-        source = np.require(pixels,requirements=('C','A')).reshape(-1)
+        dtype = np.float32 if pixels.dtype==np.float16 else pixels.dtype
+        source = np.require(pixels,dtype,('C','A')).reshape(-1)
         result = np.empty_like(source)
-        solve(source,result,source.size,kind,encoding,gray,a,b,exponent)
-        return result.reshape(pixels.shape)
+        solvers[source.dtype](source,result,source.size,kind,encoding,gray,a,b,exponent)
+        output = result.astype(pixels.dtype,copy=False).reshape(pixels.shape)
+        return output if pixels.ndim else output[()]
 
-    return transfer
+    return transfer,parameters
 
 
 @lru_cache(maxsize=1)

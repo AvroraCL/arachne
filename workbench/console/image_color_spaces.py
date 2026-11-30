@@ -12,12 +12,7 @@ PROFILE_FILES = {'srgb':'sRGB-v4.icc','gray-g22':'Gray-g22.icc','gray-linear':'G
                  'rec2020-g24':'Rec2020-g24-v4.icc','dci-p3':'DCI-P3-v4.icc',
                  'linear-p3':'P3-D65-linear.icc','linear-rec2020':'Rec2020-linear.icc','linear-adobe-rgb':'AdobeRGB-linear.icc',
                  'acescg':'ACEScg-linear.icc','aces2065-1':'ACES2065-1-linear.icc','linear-srgb':'scRGB-v2.icc'}
-# Inverse OETF coefficients (a, b) from the packaged BT.709/BT.2020 ICC rTRC tags.
-VIDEO_TRC = {'rec709':(0.909912109375,0.090087890625),
-             'rec2020':(0.90966796875,0.09033203125)}
-POWER_TRC = {'adobe-rgb':563/256,'dci-p3':2.6,'rec2020-g24':2.4,'rec709-g24':2.4}
 GRAY_SPACES = {'gray-g22', 'gray-linear'}
-LINEAR_RGB = {'linear','linear-srgb','linear-p3','linear-rec2020','linear-adobe-rgb','linear-prophoto-rgb','acescg','aces2065-1'}
 PROFILED_SPACES = PROFILE_FILES.keys() - {'srgb'}
 
 
@@ -58,40 +53,25 @@ def display_pixels(pixels, space):
         return pixels
     return convert_pixels(pixels,profile_bytes(space),profile_bytes('srgb'))
 
-def neutral_light(c):
-    if np.ndim(c) and c.shape[-1] == 3:
-        gray = c[...,0]*.2126 + c[...,1]*.7152 + c[...,2]*.0722
-        return np.broadcast_to(gray[...,None],c.shape)
-    return c
-
 
 @lru_cache
 def transfer_parameters(space, encoding):
-    # Transfer kind and coefficients match the Rust drawing kernel ABI.
-    if space == 'gray-linear' or space in LINEAR_RGB:
-        return 0,0,0,0
-    if space == 'gray-g22' or space in POWER_TRC:
-        gamma = 2.2 if space=='gray-g22' else POWER_TRC[space]
-        return 2,0,0,1/gamma if encoding else gamma
-    if space in VIDEO_TRC:
-        return 3,*VIDEO_TRC[space],0
-    if space == 'eci-rgb-v2':
-        return 4,0,0,0
-    if space == 'prophoto-rgb':
-        return 5,0,0,0
-    return 1,0,0,0
+    native = transfer_rgb_kernel()
+    if native is None:
+        raise RuntimeError('缺少颜色曲线原生内核，请重新构建原生组件或更新桌面版')
+    return native[1](space, encoding)
 
 
 def working_transfer(c, space, encoding):
-    if space in LINEAR_RGB:
+    kind,a,b,exponent = transfer_parameters(space,encoding)
+    pixels = np.asarray(c)
+    gray = space in GRAY_SPACES and pixels.shape[-1:]==(3,)
+    if kind==0 and not gray:
         return c
-    if isinstance(c,np.ndarray) and c.dtype==np.float32 and (native := transfer_rgb_kernel()) is not None:
-        gray = space in GRAY_SPACES and c.shape[-1:]==(3,)
-        if space=='gray-linear' and not gray:
-            return c
-        kind,a,b,exponent = transfer_parameters(space,encoding)
-        return native(c,kind,encoding,gray,a,b,exponent)
-    return (reference_encode if encoding else reference_decode)(c,space)
+    if pixels.dtype.kind!='f':
+        pixels = pixels.astype(np.float64)
+    transfer,_ = transfer_rgb_kernel()
+    return transfer(pixels,kind,encoding,gray,a,b,exponent)
 
 
 def decode(c, space='srgb'):
@@ -100,41 +80,6 @@ def decode(c, space='srgb'):
 
 def encode(c, space='srgb'):
     return working_transfer(c,space,True)
-
-
-def reference_decode(c, space):
-    if space in GRAY_SPACES:
-        return neutral_light(np.maximum(c,0)**2.2 if space=='gray-g22' else c)
-    if space in LINEAR_RGB:
-        return c
-    if space in POWER_TRC:
-        return np.maximum(c,0)**POWER_TRC[space]
-    if space in VIDEO_TRC:
-        a,b = VIDEO_TRC[space]
-        return np.where(c < .081, c/4.5, np.maximum(a*c+b,0)**(1/.45))
-    if space == 'eci-rgb-v2':
-        return np.where(c <= .08, c*(2700/24389), ((c+.16)/1.16)**3)
-    if space == 'prophoto-rgb':
-        return np.where(c < 1/32, c/16, np.maximum(c,0)**1.8)
-    return np.where(c<=.04045,c/12.92,((c+.055)/1.055)**2.4)
-
-
-def reference_encode(c, space):
-    if space in GRAY_SPACES:
-        gray=neutral_light(c)
-        return np.maximum(gray,0)**(1/2.2) if space=='gray-g22' else gray
-    if space in LINEAR_RGB:
-        return c
-    if space in POWER_TRC:
-        return np.maximum(c,0)**(1/POWER_TRC[space])
-    if space in VIDEO_TRC:
-        a,b = VIDEO_TRC[space]
-        return np.where(c < .018, c*4.5, (np.maximum(c,0)**.45-b)/a)
-    if space == 'eci-rgb-v2':
-        return np.where(c <= (6/29)**3, c*(24389/2700), 1.16*np.cbrt(c)-.16)
-    if space == 'prophoto-rgb':
-        return np.where(c < 1/512, c*16, np.maximum(c,0)**(1/1.8))
-    return np.where(c<=.0031308,c*12.92,1.055*np.maximum(c,0)**(1/2.4)-.055)
 
 
 def gray16_to_working_bytes(image):
@@ -179,6 +124,4 @@ def profiled_copy(pixels, space, target, mode, intent, proof=None, black_point=F
     if convert is None:
         raise RuntimeError('缺少 ICC 输出内核，请重新构建原生组件或更新桌面版')
     options = dict(sourceSpace=space,mode=mode,intent=intent,blackPoint=black_point,proof=proof)
-    if mode in ('CMYK','LAB'):
-        options['paperTransfer'] = [transfer_parameters(space,False),transfer_parameters(space,True)]
     return convert(pixels,target,options)
