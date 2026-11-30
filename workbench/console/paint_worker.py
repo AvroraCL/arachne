@@ -14,7 +14,7 @@ from paint_surface import Surface, registered_surface
 from paint_kernel import (
     decal_sample_kernel, document_exr_kernel, live_preview_frame_kernel, material_atlas_kernel,
     material_atlas_uvs_kernel, material_bake_output_kernel, material_document_sampler, material_group_workspace_kernel, material_layer_uv_kernel,
-    material_mask_stack_kernel,
+    material_mask_stack_kernel, material_tile_coordinates_kernel,
     material_layer_mix_kernel, material_preview_kernel, material_stack_kernel, preview_wire_kernel,
 )
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
@@ -60,13 +60,12 @@ def texture_coords(u, v, tiling):
 def atlas_uv(ids, shape, *, centers=False):
     height,width = shape
     native = material_atlas_uvs_kernel()
-    if native is not None:
-        result = native(ids,width,height,centers)
-        if result is not None:
-            return result
-    if centers:
-        return (ids%width+.5)/width,1-(ids//width+.5)/height
-    return (ids%width)/(width-1),1-(ids//width)/(height-1)
+    if native is None:
+        raise RuntimeError('材质 UV 坐标需要新版 Rust 内核，请重新构建工作台')
+    result = native(ids,width,height,centers)
+    if result is None:
+        raise ValueError('材质 UV 坐标索引无效')
+    return result
 
 
 @lru_cache(maxsize=2)
@@ -81,10 +80,6 @@ def geometry(cache, bundle, material, binding, step, surface_only=False):
     surface = Surface(mesh,xyz,owner,allowed,ids,live=step>=8,
         edges_path=str(cache/'mapping/edges.npz'),uv_shape=shape)
     return surface, protected, conflict, valid, uv, shape
-
-
-def at_range(ids, start, end):
-    return slice(*np.searchsorted(ids,[start,end]))
 
 
 preview_images = PreviewImages()
@@ -220,7 +215,8 @@ def composite_layers(cfg, step, material_images, live_stride):
     chunk = 32768 if graph.plan or fill_graphs or triplanar else 200000
     mix_layer = material_layer_mix_kernel()
     workspace = material_group_workspace_kernel()
-    if mix_layer is None or workspace is None:
+    collect_tile = material_tile_coordinates_kernel()
+    if mix_layer is None or workspace is None or collect_tile is None:
         raise RuntimeError('缺少材质图层合成的 Rust 内核，请重新构建工作台。')
     groups_workspace = workspace()
     working = np.empty((min(chunk,len(valid)),len(base_values)),np.float32)
@@ -232,8 +228,15 @@ def composite_layers(cfg, step, material_images, live_stride):
         chunk_written = layer_writes = written[start:end]
         grouped = False
         scope_args = None
+        dense = eligible_tile = None
         # Keep only the requested scalar channels for this tile.
         anchor_tiles = {}
+
+        def dense_tile():
+            nonlocal dense
+            if dense is None:
+                dense = collect_tile(shape,start,end)
+            return dense
 
         def group_mask(index):
             opacity,mask = groups[index]
@@ -242,30 +245,27 @@ def composite_layers(cfg, step, material_images, live_stride):
         for layer,image,mask,maps,opacity,projection,decal,strokes,scopes,input_only,anchors in layers:
             if not input_only and (grouped or len(scopes)):
                 if scope_args is None:
-                    ids = np.arange(start, end)
-                    scope_args = (ids, *atlas_uv(ids,shape), anchor_tiles, start)
+                    ids,_,u,v,_ = dense_tile()
+                    scope_args = (ids,u,v,anchor_tiles,start)
                 layer_writes = groups_workspace.move(result,chunk_written,scopes,group_mask)
                 grouped = bool(len(scopes))
             projected = triplanar.get(layer['id'])
             if projection is not None:
                 projected_ids, projected_uv = projection
-                span = at_range(projected_ids,start,end)
-                ids = projected_ids[span]
+                ids,selected,mask_u,mask_v,span = collect_tile(shape,start,end,indices=projected_ids)
                 u,v = projected_uv[span].T
             elif decal is not None:
-                ids,u,v = decal(start,end)
+                ids,selected,u,v = decal(start,end)
+            elif projected:
+                if eligible_tile is None:
+                    eligible_tile = collect_tile(shape,start,end,allowed=surface.allowed)
+                ids,selected,u,v,_ = eligible_tile
+            elif strokes is not None:
+                ids,selected,u,v,stroke_span = collect_tile(shape,start,end,indices=strokes[0])
             else:
-                if projected:
-                    ids = np.flatnonzero(surface.allowed[start:end])+start
-                elif strokes is None:
-                    ids = np.arange(start,end)
-                else:
-                    stroke_ids,_ = strokes
-                    stroke_span = at_range(stroke_ids,start,end)
-                    ids = stroke_ids[stroke_span]
-                u,v = atlas_uv(ids,shape)
-            selected = ids-start
-            mask_u,mask_v = atlas_uv(ids,shape) if projection is not None else (u,v)
+                ids,selected,u,v,_ = dense_tile()
+            if projection is None:
+                mask_u,mask_v = u,v
             coverage = mask(ids, mask_u, mask_v, anchor_tiles, start)
             if layer['id']==inspect:
                 result[selected,:3] = decode(coverage[:,None])
@@ -346,13 +346,12 @@ def composite_layers(cfg, step, material_images, live_stride):
         if grouped:
             groups_workspace.move(result,chunk_written,root_scope,group_mask)
         if inspected_folder is not None:
-            ids = np.arange(start, end)
-            u,v = atlas_uv(ids,shape)
+            ids,_,u,v,_ = dense_tile()
             result[:, :3] = decode(inspected_folder(ids, u, v, anchor_tiles, start)[:, None])
         if graph.plan:
             if '_graphPaint' in cfg:
                 write_material_pixels(result,cfg['_graphPaint'][start:end],normalize=False)
-            result = graph.evaluate(result,np.arange(start,end),shape[1],shape[0])
+            result = graph.evaluate(result,dense_tile()[0],shape[1],shape[0])
         write_material_pixels(result,combined[start:end],normalize=True)
     if triplanar and not inspect:
         buffers = [combined]

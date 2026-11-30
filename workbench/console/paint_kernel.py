@@ -2504,6 +2504,56 @@ def material_atlas_uvs_kernel():
 
 
 @lru_cache(maxsize=1)
+def material_tile_coordinates_kernel():
+    from ctypes import POINTER, Structure, byref, c_size_t, c_uint8, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_material_tile_coordinates_v1',None)
+    if solve is None:
+        return None
+
+    class Tile(Structure):
+        _fields_ = [(name,c_size_t) for name in ('width','height','start','end')]
+
+    class Source(Structure):
+        _fields_ = [('pixels',c_void_p),('length',c_size_t),('kind',c_uint8)]
+
+    class Coordinates(Structure):
+        _fields_ = [(name,c_void_p) for name in ('ids','selected','u','v')] + [
+            ('capacity',c_size_t),('first',c_size_t)]
+
+    solve.argtypes = [POINTER(Tile),POINTER(Source),POINTER(Coordinates)]
+    solve.restype = c_size_t
+
+    def collect(shape,start,end,*,allowed=None,indices=None):
+        height,width = shape
+        if min(height,width)<2 or not 0<=start<=end<=height*width:
+            raise ValueError('材质图集像素块超出范围')
+        capacity = end-start
+        source = Source()
+        if indices is not None:
+            if allowed is not None or indices.ndim!=1 or indices.dtype not in (np.int32,np.int64):
+                raise ValueError('材质图集像素索引无效')
+            indices = np.require(indices,requirements=('C','A'))
+            source = Source(indices.ctypes.data,len(indices),2 if indices.itemsize==8 else 1)
+            capacity = min(capacity,len(indices))
+        elif allowed is not None:
+            if allowed.dtype!=np.bool_ or allowed.shape!=(height*width,):
+                raise ValueError('材质图集覆盖数据无效')
+            allowed = np.require(allowed[start:end],requirements=('C','A'))
+            source = Source(allowed.ctypes.data,len(allowed),0)
+        ids,selected = np.empty(capacity,np.int64),np.empty(capacity,np.intp)
+        u,v = np.empty(capacity,np.float64),np.empty(capacity,np.float64)
+        output = Coordinates(ids.ctypes.data,selected.ctypes.data,u.ctypes.data,v.ctypes.data,capacity)
+        used = solve(byref(Tile(width,height,start,end)),byref(source),byref(output))
+        if used>capacity:
+            raise ValueError('材质图集像素索引重复')
+        return ids[:used],selected[:used],u[:used],v[:used],slice(output.first,output.first+used)
+
+    return collect
+
+
+@lru_cache(maxsize=1)
 def material_layer_transform_type():
     from ctypes import Structure, c_double
 
@@ -2520,7 +2570,7 @@ def decal_sample_kernel():
 
     library = native_paint_library()
     prepare = getattr(library,'arachne_prepare_decal_map_v1',None)
-    collect = getattr(library,'arachne_collect_decal_samples_v1',None)
+    collect = getattr(library,'arachne_collect_decal_samples_v2',None)
     if prepare is None or collect is None:
         return None
 
@@ -2531,7 +2581,7 @@ def decal_sample_kernel():
     pair = c_double*2
     prepare.argtypes = [POINTER(Plan),POINTER(pair),POINTER(pair),c_double,c_double,*([c_size_t]*4),c_bool]
     prepare.restype = None
-    collect.argtypes = [POINTER(Plan),c_void_p,c_void_p,c_void_p,c_size_t,c_size_t,c_void_p,c_void_p,c_void_p]
+    collect.argtypes = [POINTER(Plan),c_void_p,c_void_p,c_void_p,c_size_t,c_size_t,*([c_void_p]*4)]
     collect.restype = c_size_t
 
     def build(layer,image_shape,shape,allowed,reference_valid=None,reference_uv=None):
@@ -2560,11 +2610,12 @@ def decal_sample_kernel():
             if not 0<=start<=end<=atlas_count:
                 raise ValueError('平面贴花的图集块超出范围')
             count = end-start
-            ids = np.empty(count,np.intp)
+            ids,selected = np.empty(count,np.intp),np.empty(count,np.intp)
             u,v = np.empty(count,dtype),np.empty(count,dtype)
             used = collect(byref(plan),allowed.ctypes.data,None if canvas else reference_valid.ctypes.data,
-                           None if canvas else reference_uv.ctypes.data,start,end,ids.ctypes.data,u.ctypes.data,v.ctypes.data)
-            return ids[:used],u[:used],v[:used]
+                           None if canvas else reference_uv.ctypes.data,start,end,
+                           ids.ctypes.data,selected.ctypes.data,u.ctypes.data,v.ctypes.data)
+            return ids[:used],selected[:used],u[:used],v[:used]
 
         return samples
 
@@ -5259,7 +5310,7 @@ def require_native_paint():
         material_texture_kernel, material_raster_kernel, material_bake_output_kernel,
         material_plan_kernel,
         material_document_sampler, material_mask_stack_kernel, material_crease_angles_kernel,
-        material_atlas_uvs_kernel, material_layer_uv_kernel, material_normal_uv_kernel, decal_sample_kernel,
+        material_atlas_uvs_kernel, material_tile_coordinates_kernel, material_layer_uv_kernel, material_normal_uv_kernel, decal_sample_kernel,
         projector_visibility_kernel, spatial_projector_kernel,
         registration_topology_kernels, registration_guides_kernel, registration_view_kernel,
         registration_cache_writer, registration_cache_reader, registration_surface_kernel,

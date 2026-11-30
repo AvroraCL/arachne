@@ -286,8 +286,9 @@ for dtype in (np.int32,np.int64):
     ids=np.array([-1,0,1,16,17,18,822,*rng.integers(0,8192,4027)],dtype=dtype)
     for shape in ((5,17),(4096,4096),(32,71)):
         for centers in (True,False):
-            with patch('paint_worker.material_atlas_uvs_kernel',return_value=None):
-                expected=atlas_uv(ids,shape,centers=centers)
+            height,width=shape
+            expected=((ids%width+.5)/width,1-(ids//width+.5)/height) if centers else (
+                (ids%width)/(width-1),1-(ids//width)/(height-1))
             np.testing.assert_array_equal(atlas_uv(ids,shape,centers=centers),expected)
 
 for dtype in (np.float32,np.float64):
@@ -315,6 +316,36 @@ print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
   if(result==='unbuilt')t.skip('build the native paint kernel for layer UV checks');
   else if(result!=='native')throw Error(result);
+});
+
+test('Rust material tiles preserve geometry coverage, atlas UVs and sparse source alignment',()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`
+import numpy as np
+from paint_kernel import material_tile_coordinates_kernel
+
+collect=material_tile_coordinates_kernel()
+rng=np.random.default_rng(921)
+shape=(111,71)
+height,width=shape
+allowed=rng.random(height*width)>.71
+indices=np.flatnonzero(allowed)
+for start,end in ((0,0),(0,width),(width-2,width+4),(110,2071),(2071,4037),(791,791),
+                  (height*width-9,height*width),(height*width,height*width)):
+    dense=np.arange(start,end,dtype=np.int64)
+    for options,active,first in (
+        ({},dense,0),
+        ({'allowed':allowed},dense[allowed[start:end]],0),
+        ({'allowed':np.zeros_like(allowed)},dense[:0],0),
+        *[({'indices':source},indices[(indices>=start)&(indices<end)],indices.searchsorted(start))
+          for source in (indices.astype(np.int32), indices, np.repeat(indices,2)[1::2])],
+    ):
+        ids,selected,u,v,span=collect(shape,start,end,**options)
+        for observed,expected in zip((ids,selected,u,v),(active,active-start,
+              (active%width)/(width-1),1-(active//width)/(height-1))):
+            np.testing.assert_array_equal(observed,expected)
+        assert span==slice(first,first+len(active))
+        assert ids.dtype==np.int64 and selected.dtype==np.intp
+`],{cwd:new URL('..',import.meta.url),stdio:'pipe'});
 });
 
 test('Rust planar decals compact tiled UV canvas and saved top projection exactly',()=>{
@@ -349,7 +380,7 @@ with np.errstate(invalid='ignore'):
         for start,end in zip(starts,starts[1:]):
             active=ids[visible&(ids>=start)&(ids<end)]
             observed=sample(start,end)
-            for values,expected in zip(observed,(active,u[active],v[active])):
+            for values,expected in zip(observed,(active,active-start,u[active],v[active])):
                 np.testing.assert_array_equal(values,expected)
                 assert values.dtype==expected.dtype
         assert all(not len(output) for output in sample(count,count))

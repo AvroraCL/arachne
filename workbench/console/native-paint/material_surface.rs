@@ -192,6 +192,102 @@ pub unsafe extern "C" fn arachne_material_atlas_uvs_v1(
 }
 
 #[repr(C)]
+pub struct AtlasTile {
+    width: usize,
+    height: usize,
+    start: usize,
+    end: usize,
+}
+
+#[repr(C)]
+pub struct TileSource {
+    pixels: *const c_void,
+    length: usize,
+    kind: u8,
+}
+
+#[repr(C)]
+pub struct TileCoordinates {
+    ids: *mut MaybeUninit<i64>,
+    selected: *mut MaybeUninit<isize>,
+    u: *mut MaybeUninit<f64>,
+    v: *mut MaybeUninit<f64>,
+    capacity: usize,
+    first: usize,
+}
+
+/// Prepare global and tile-local indices together with edge UVs. Dense and
+/// geometry-only tiles share the same row traversal. Sorted stroke and
+/// projector indices give the matching interval in the source arrays.
+///
+/// # Safety
+/// The atlas dimensions are at least two and the tile is within the atlas.
+/// Source kind 0 spans end-start mask bytes (null for dense); kinds 1 and 2
+/// span length sorted i32 or i64 indices. Output arrays are independent,
+/// aligned and writable for capacity samples and do not alias the source.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_material_tile_coordinates_v1(
+    tile: &AtlasTile, source: &TileSource, output: &mut TileCoordinates,
+) -> usize {
+    let AtlasTile { width, height, start, end } = *tile;
+    let TileCoordinates { ids, selected, u, v, capacity, .. } = *output;
+    let (ids, selected, u, v) = unsafe {
+        (from_raw_parts_mut(ids, capacity), from_raw_parts_mut(selected, capacity),
+         from_raw_parts_mut(u, capacity), from_raw_parts_mut(v, capacity))
+    };
+    let mut used = 0;
+    let mut write = |id: usize, uv: [f64; 2]| {
+        ids[used].write(id as i64);
+        selected[used].write((id - start) as isize);
+        u[used].write(uv[0]);
+        v[used].write(1.0 - uv[1]);
+        used += 1;
+    };
+    macro_rules! indexed {
+        ($kind:ty) => {{
+            let input = unsafe { from_raw_parts(source.pixels.cast::<$kind>(), source.length) };
+            let first = input.partition_point(|&id| i64::from(id) < start as i64);
+            let rest = &input[first..];
+            let count = rest.partition_point(|&id| i64::from(id) < end as i64);
+            output.first = first;
+            if count > capacity {
+                return usize::MAX;
+            }
+            for &id in &rest[..count] {
+                let id = i64::from(id);
+                write(id as usize, texel_uv(id, width as i64, height as i64, false));
+            }
+        }};
+    }
+    if source.kind == 1 {
+        indexed!(i32);
+    } else if source.kind == 2 {
+        indexed!(i64);
+    } else if start != end {
+        let columns = (width - 1) as f64;
+        let rows = (height - 1) as f64;
+        let mut visit_rows = |accept: &dyn Fn(usize) -> bool| {
+            for row in start / width..=(end - 1) / width {
+                let first = row * width;
+                let y = row as f64 / rows;
+                for id in first.max(start)..(first + width).min(end) {
+                    if accept(id - start) {
+                        write(id, [(id - first) as f64 / columns, y]);
+                    }
+                }
+            }
+        };
+        if source.pixels.is_null() {
+            visit_rows(&|_| true);
+        } else {
+            let eligible = unsafe { from_raw_parts(source.pixels.cast::<u8>(), end - start) };
+            visit_rows(&|index| eligible[index] != 0);
+        }
+    }
+    used
+}
+
+#[repr(C)]
 pub struct LayerUv {
     origin: [f64; 2],
     scale: [f64; 2],
@@ -277,9 +373,11 @@ pub unsafe extern "C" fn arachne_prepare_decal_map_v1(
 }
 
 fn compact_decal<T: Copy + PartialOrd + From<f32>>(
+    start: usize,
     ids: impl Iterator<Item = (usize, [T; 2])>,
     map: impl Fn([T; 2]) -> [T; 2],
     output_ids: &mut [MaybeUninit<isize>],
+    selected: &mut [MaybeUninit<isize>],
     u: &mut [MaybeUninit<T>],
     v: &mut [MaybeUninit<T>],
 ) -> usize {
@@ -289,6 +387,7 @@ fn compact_decal<T: Copy + PartialOrd + From<f32>>(
         let [x, y] = map(coords);
         if interval.contains(&x) && interval.contains(&y) {
             output_ids[used].write(id as isize);
+            selected[used].write((id - start) as isize);
             u[used].write(x);
             v[used].write(y);
             used += 1;
@@ -306,7 +405,7 @@ fn compact_decal<T: Copy + PartialOrd + From<f32>>(
 /// ordered within the atlas. Disjoint outputs have end minus start rows,
 /// using f64 coordinates for canvas decals and f32 for fixed-top decals.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_collect_decal_samples_v1(
+pub unsafe extern "C" fn arachne_collect_decal_samples_v2(
     plan: &DecalMap,
     allowed: *const u8,
     reference_valid: *const u8,
@@ -314,6 +413,7 @@ pub unsafe extern "C" fn arachne_collect_decal_samples_v1(
     start: usize,
     end: usize,
     ids: *mut MaybeUninit<isize>,
+    selected: *mut MaybeUninit<isize>,
     u: *mut c_void,
     v: *mut c_void,
 ) -> usize {
@@ -323,6 +423,7 @@ pub unsafe extern "C" fn arachne_collect_decal_samples_v1(
     let count = end - start;
     let allowed = unsafe { from_raw_parts(allowed.add(start), count) };
     let ids = unsafe { from_raw_parts_mut(ids, count) };
+    let selected = unsafe { from_raw_parts_mut(selected, count) };
     let LayerUv {
         origin,
         scale,
@@ -342,12 +443,14 @@ pub unsafe extern "C" fn arachne_collect_decal_samples_v1(
                 )
             };
             compact_decal(
+                start,
                 $inputs,
                 |[u, v]| {
                     let [x, y] = rotated_pair!(u - x0, v - y0, cos, sin);
                     [x / sx + 0.5, y / sy + 0.5]
                 },
                 ids,
+                selected,
                 u,
                 v,
             )
