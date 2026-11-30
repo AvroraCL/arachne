@@ -2620,7 +2620,7 @@ print('native')
 });
 
 test('native bicubic resize preserves framed pixels, soft alpha and coverage',t=>{
-  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 from unittest.mock import patch
 import numpy as np
 from image_documents import document_frame,embedded_image_assets,framed_pixels,resize_document_bytes
@@ -3703,7 +3703,7 @@ print('native')
 });
 
 test('native document raster streams snapshots, placed PNGs and brush sources',t=>{
-  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 from io import BytesIO
 from pathlib import Path
 from struct import pack
@@ -4531,8 +4531,7 @@ const bundledAffine=(process.platform==='darwin'&&process.arch==='arm64')||
 test('native affine tiles and dense transforms preserve transparent edges, crops and single-pixel reads',{
   skip:!bundledAffine
 },t=>{
-  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
-import sys
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 import numpy as np
 from image_documents import ImageSurface, image_affine, image_pixels, placed_image_tiles
 from paint_kernel import affine_sampling_kernel
@@ -4707,7 +4706,7 @@ assert tuple(layout.target)==(42,12)
 });
 
 test('native document PNG retains straight alpha, scanline order and export color metadata',t=>{
-  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 from io import BytesIO
 import numpy as np
 from PIL import Image
