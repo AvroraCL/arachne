@@ -1,7 +1,156 @@
 //! Compositing for the drawing workspace's immediate brush patches.
 
-use super::{clamped_byte, encode_scaled};
+use super::{brush_coverage::{BrushSpec, Stroke}, clamped_byte, encode_scaled};
 use core::slice::{from_raw_parts, from_raw_parts_mut};
+
+/// Predict the next tile from the last pointer step and align it to 64 pixels.
+#[no_mangle]
+pub extern "C" fn brush_tile_origin(
+    origin: &mut [u32; 2],
+    x: f64,
+    y: f64,
+    previous_x: f64,
+    previous_y: f64,
+    grid: u32,
+    side: u32,
+) {
+    let grid = f64::from(grid);
+    let side = f64::from(side);
+    let (dx, dy) = (x - previous_x, y - previous_y);
+    let distance = dx.hypot(dy);
+    let mut target = [x, y];
+    if distance > 0.0 {
+        let ahead = (side / 4.0 / grid).min(distance * 6.0);
+        target[0] += dx / distance * ahead;
+        target[1] += dy / distance * ahead;
+    }
+    *origin = target.map(|value| {
+        let cells = (value * grid - side / 2.0) / 64.0;
+        ((cells + 0.5).floor() * 64.0).clamp(0.0, grid - side) as u32
+    });
+}
+
+#[repr(C)]
+pub struct PreviewStroke {
+    brush: BrushSpec,
+    clip: [f64; 4],
+    opacity: f64,
+    value: f64,
+    count: u32,
+    flags: u32,
+    color: u32,
+    _padding: u32,
+}
+
+impl PreviewStroke {
+    fn edit(&self, grid: f64, linear: &[f32; 256], grayscale: bool, alpha_locked: bool) -> Edit {
+        let kind = if self.flags & 4 != 0 {
+            4
+        } else {
+            (self.flags & 1) | (u32::from(alpha_locked || self.flags & 2 != 0) << 1)
+        };
+        let rgb = if self.color == u32::MAX {
+            [0.0; 3]
+        } else {
+            [16, 8, 0].map(|shift| f64::from(linear[((self.color >> shift) & 255) as usize]))
+        };
+        let rgb = if grayscale {
+            [0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]; 3]
+        } else {
+            rgb
+        };
+        Edit {
+            clip: self.clip.map(|value| value * grid),
+            opacity: self.opacity,
+            value: self.value,
+            rgb,
+            kind: f64::from(kind),
+        }
+    }
+}
+
+/// Plan the sampled rectangle and the interior that can safely be displayed.
+/// Return 0 for an unavailable tile, 1 for a visible rectangle, and 2 for an
+/// empty clipped rectangle. Rasterization reuses the same strokes and points.
+///
+/// # Safety
+/// The stroke and point buffers are aligned and contain the declared counts.
+/// Each stroke consumes its own count of points from the shared point buffer.
+/// The raster and edit output buffers have stroke_count entries.
+/// All buffers are aligned and disjoint. Stamp positions are replaced in place
+/// with their document-pixel coordinates.
+#[no_mangle]
+pub unsafe extern "C" fn plan_brush_tile(
+    frame: &mut [u32; 8],
+    filter: &mut [f64; 2],
+    strokes: *const PreviewStroke,
+    stroke_count: usize,
+    points: *mut [f64; 4],
+    point_count: usize,
+    raster: *mut Stroke,
+    edits: *mut Edit,
+    linear: &[f32; 256],
+    grayscale: bool,
+    alpha_locked: bool,
+    tile_x: u32,
+    tile_y: u32,
+    grid: u32,
+    side: u32,
+    feather: f64,
+    commit: bool,
+    clip_to_tile: bool,
+) -> u32 {
+    let strokes = unsafe { from_raw_parts(strokes, stroke_count) };
+    let mut points = unsafe { from_raw_parts_mut(points, point_count) };
+    let raster = unsafe { from_raw_parts_mut(raster, stroke_count) };
+    let edits = unsafe { from_raw_parts_mut(edits, stroke_count) };
+    let variance = feather * feather / 3.0;
+    let half = (((1.0 + 12.0 * variance).sqrt() - 1.0) / 2.0).floor();
+    let edge = ((2.0 * half + 1.0) * (variance - half * (half + 1.0) / 3.0)
+        / (2.0 * ((half + 1.0) * (half + 1.0) - variance))).clamp(0.0, 1.0);
+    let halo = if feather != 0.0 { 3 * (half as u32 + 1) } else { 0 };
+    *filter = [half, edge];
+    let [mut l, mut t, mut r, mut b] = [f64::from(grid), f64::from(grid), 0.0, 0.0];
+    for ((input, raster), edit) in strokes.iter().zip(raster.iter_mut()).zip(edits.iter_mut()) {
+        let (stamps, remaining) = points.split_at_mut(input.count as usize);
+        points = remaining;
+        *raster = input.brush.raster(f64::from(grid));
+        *edit = input.edit(f64::from(grid), linear, grayscale, alpha_locked);
+        let reach = raster.preview_reach(input.flags & 8 != 0) + f64::from(halo);
+        for [x, y, _, _] in stamps {
+            *x *= f64::from(grid);
+            *y *= f64::from(grid);
+            l = l.min(*x - reach);
+            t = t.min(*y - reach);
+            r = r.max(*x + reach);
+            b = b.max(*y + reach);
+        }
+    }
+    let [mut l, mut t, mut r, mut b] = [
+        l.floor() as u32, t.floor() as u32, (r.ceil() as u32).min(grid), (b.ceil() as u32).min(grid),
+    ];
+    let [mut left, mut top, mut right, mut bottom] = [l, t, r, b];
+    let [tile_right, tile_bottom] = [tile_x + side, tile_y + side];
+    if clip_to_tile {
+        // A draft may show only pixels with known filter neighbours. Advancing
+        // a saved feathered tile requires all changed pixels to be available.
+        if commit && halo != 0 && (l < tile_x || t < tile_y || r > tile_right || b > tile_bottom) {
+            return 0;
+        }
+        if l < tile_x { l = tile_x; left = l + halo; }
+        if t < tile_y { t = tile_y; top = t + halo; }
+        if r > tile_right { r = tile_right; right = r.saturating_sub(halo); }
+        if b > tile_bottom { b = tile_bottom; bottom = b.saturating_sub(halo); }
+        if left >= right || top >= bottom {
+            return 2;
+        }
+    }
+    if l >= r || t >= b || l < tile_x || t < tile_y || r > tile_right || b > tile_bottom {
+        return 0;
+    }
+    *frame = [l, t, r - l, b - t, left - l, top - t, right - l, bottom - t];
+    1
+}
 
 #[repr(C)]
 pub struct Edit {

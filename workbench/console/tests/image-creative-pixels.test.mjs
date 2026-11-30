@@ -347,19 +347,22 @@ print(json.dumps([pack(tile),pack(pixels.tobytes())]))
   }
   const {instance}=await WebAssembly.instantiate(wasm);
   const kernel=bindMoveKernel(instance.exports);
+  assert.deepEqual([...kernel.brushTileOrigin([.52,.5],null,4096,512)],[1856,1792]);
+  assert.deepEqual([...kernel.brushTileOrigin([.52,.5],[.5,.5],4096,512)],[1984,1792]);
+  const grayState={...state,space:'gray-g22',layer:{...layer,alphaLocked:true}};
+  const grayEdits=[weighted[1].edit];
+  assert.deepEqual(renderBrushTile(clone(),grayEdits,grayState,images),
+    renderBrushReference(clone(),grayEdits,grayState,images));
   const {edit}=weighted.at(-2);
-  const box=[1952,1936,192,208],output=[1952,1936,2144,2144];
   const transfer={linear:new Float32Array(256),byte:new Uint8Array(65536)};
-  const draw=()=>kernel.brush(nativeTile,[edit],state,box,output,images,
-    [[.2,.6,.35]],transfer,false,0,0,0,false);
+  const draw=()=>kernel.brush(nativeTile,[edit],state,images,transfer);
   assert.ok(draw().pixels.some((value,i)=>i%4===3&&value>0));
   const bytes=instance.exports.memory.buffer.byteLength;
   images.set('texture:large-paper',asset(2048,2048));
   assert.ok(draw().pixels.some((value,i)=>i%4===3&&value>0));
   assert.equal(instance.exports.memory.buffer.byteLength,bytes,'source texture dimensions cannot grow the patch arena');
   const maxTip={...edit,stroke:{...edit.stroke,tip:{...edit.stroke.tip,tipAsset:'large'}}};
-  const result=kernel.brush(nativeTile,[maxTip],state,box,output,images,
-    [[.2,.6,.35]],transfer,false,0,0,0,false);
+  const result=kernel.brush(nativeTile,[maxTip],state,images,transfer);
   assert.ok(result.pixels.some((value,i)=>i%4===3&&value>0));
 });
 

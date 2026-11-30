@@ -27,7 +27,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
 }
 
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,plan_move_strip,
-  compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
+  brush_tile_origin,plan_brush_tile,compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
   decode_brush_tile_rgba,write_exr_header,write_exr_scanlines,pack_render_png_rows,
   link_model_vertices,smooth_model_vertices,query_model_marquee,group_viewport_aliases,build_viewport_polygons,
   transform_viewport_vertices}){
@@ -335,11 +335,52 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return output;
   }
-  function brush(tile,edits,state,box,output,images,inks,transfer,maskEdit,feather,half,edge,commit){
+  function brushTileOrigin([x,y],previous,grid,side){
+    scratch(spriteAt+8);
+    brush_tile_origin(spriteAt,x,y,previous?.[0]??x,previous?.[1]??y,grid,side);
+    return new Uint32Array(memory.buffer,spriteAt,2);
+  }
+  function brush(tile,edits,state,images,transfer,commit=false,clipToTile=false){
     if(!compose_brush_tile||!rasterize_brush_coverage_v3||!edits.length)return;
-    const [x,y,w,h]=box,[left,top,right,bottom]=output;
-    const stride=512,area=w*h;
-    const settingsAt=spriteAt+32,editsAt=settingsAt+32,amountsAt=editsAt+80*edits.length;
+    const grid=4096,stride=512,strokeBytes=88,specBytes=144;
+    const settingsAt=spriteAt+32,filterAt=settingsAt+32,editsAt=filterAt+16;
+    const strokesAt=editsAt+80*edits.length,specsAt=strokesAt+strokeBytes*edits.length;
+    const samplesAt=specsAt+specBytes*edits.length;
+    const pointCount=edits.reduce((count,{stroke})=>count+stroke.stamps.length,0);
+    const amountsAt=samplesAt+32*pointCount;
+    buffer(amountsAt,transfer);
+    let sampleOffset=0;
+    const stampStarts=edits.map(({stroke,target},i)=>{
+      const shape=stroke.tip,at=specsAt+specBytes*i;
+      new Float64Array(memory.buffer,at,16).set([
+        stroke.radius,stroke.spacing,stroke.flow,stroke.hardness,shape?.angle??0,
+        shape?.roundness??1,shape?.scatter??0,shape?.grain??0,shape?.seed??0,
+        stroke.pressureMode==='size'?1:stroke.pressureMode==='both'?2:0,
+        ...(stroke.clip??[0,0,1,1]),stroke.opacity,stroke.value??0]);
+      const count=stroke.stamps.length,pointsAt=samplesAt+32*sampleOffset;
+      const flags=(stroke.erase?1:0)|(stroke.preserveAlpha?2:0)|(target==='mask'?4:0)|(shape?.tipAsset?8:0);
+      const color=stroke.color?parseInt(stroke.color.slice(1),16):0xffffffff;
+      new Uint32Array(memory.buffer,at+128,4).set([count,flags,color,0]);
+      const points=new Float64Array(memory.buffer,pointsAt,4*count);
+      let split=0;
+      for(const [j,[u,v,pressure=1]] of stroke.stamps.entries()){
+        const start=j===stroke.breaks?.[split];
+        if(start)split++;
+        const at=j*4;
+        points[at]=u;points[at+1]=v;points[at+2]=pressure;points[at+3]=+start;
+      }
+      sampleOffset+=count;
+      return pointsAt;
+    });
+    const maskEdit=edits.some(edit=>edit.target==='mask'),feather=maskEdit?state.layer.maskFeather??0:0;
+    const status=plan_brush_tile(spriteAt,filterAt,specsAt,edits.length,samplesAt,pointCount,
+      strokesAt,editsAt,linear,state.space?.startsWith('gray-'),Boolean(state.layer.alphaLocked),
+      tile.x,tile.y,grid,stride,feather,commit,clipToTile);
+    if(!status)return;
+    if(status===2)return commit?true:null;
+    const [x,y,w,h,left,top,right,bottom]=new Uint32Array(memory.buffer,spriteAt,8);
+    const [half,edge]=new Float64Array(memory.buffer,filterAt,2);
+    const area=w*h;
     let end=amountsAt+area*4*edits.length;
     function reserve(length){
       const start=end;end+=length;return start;
@@ -360,39 +401,18 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
       const textureWidth=cropped?Math.min(texture.w,w):texture?.w??0;
       const textureHeight=cropped?Math.min(texture.h,h):texture?.h??0;
       return {tip,texture,textureWidth,textureHeight,cropped,alignedTipBytes,
-        bytes:88+32*stroke.stamps.length+alignedTipBytes+4*textureWidth*textureHeight};
+        bytes:alignedTipBytes+4*textureWidth*textureHeight};
     });
     end=Math.ceil(end/8)*8;
     if(sources.some(source=>!source))return;
     const inputAt=reserve(Math.max(...sources.map(source=>source.bytes)));
-    buffer(end,transfer);
-    new Uint32Array(memory.buffer,spriteAt,8).set([x,y,w,h,left-x,top-y,right-x,bottom-y]);
+    scratch(end);
     new Float64Array(memory.buffer,settingsAt,4).set([
       state.layer.opacity,state.layer.maskEnabled?(state.layer.maskDensity??1):0,+Boolean(state.inspect),edge]);
-    const descriptors=new Float64Array(memory.buffer,editsAt,10*edits.length);
-    for(const [index,{target,stroke}] of edits.entries()){
-      const clip=stroke.clip?.map(v=>v*4096)??[0,0,4096,4096];
-      const kind=target==='mask'?4:(stroke.erase?1:0)+((state.layer.alphaLocked||stroke.preserveAlpha)?2:0);
-      descriptors.set([...clip,stroke.opacity,stroke.value??0,...(inks[index]??[0,0,0]),kind],index*10);
-    }
     for(const [i,{stroke}] of edits.entries()){
       const source=sources[i];
-      const {tip,texture,textureWidth,textureHeight,cropped,alignedTipBytes}=source,shape=stroke.tip;
-      const angle=(shape?.angle??0)*Math.PI/180;
-      new Float64Array(memory.buffer,inputAt,11).set([
-        stroke.radius*4096,stroke.spacing,stroke.flow,Math.max(.001,1-stroke.hardness),
-        Math.cos(angle),Math.sin(angle),shape?.roundness??1,shape?.scatter??0,shape?.grain??0,
-        shape?.seed??0,stroke.pressureMode==='size'?1:stroke.pressureMode==='both'?2:0]);
-      const pointsAt=inputAt+88,count=stroke.stamps.length;
-      const points=new Float64Array(memory.buffer,pointsAt,4*count);
-      let split=0;
-      for(const [j,[u,v,pressure=1]] of stroke.stamps.entries()){
-        const start=j===stroke.breaks?.[split];
-        if(start)split++;
-        const at=j*4;
-        points[at]=u*4096;points[at+1]=v*4096;points[at+2]=pressure;points[at+3]=+start;
-      }
-      const tipAt=pointsAt+32*count,textureAt=tipAt+alignedTipBytes;
+      const {tip,texture,textureWidth,textureHeight,cropped,alignedTipBytes}=source;
+      const tipAt=inputAt,textureAt=tipAt+alignedTipBytes;
       const packedTip=tip?.data.BYTES_PER_ELEMENT===1;
       if(packedTip)new Uint8Array(memory.buffer,tipAt,tip.data.length).set(tip.data);
       else if(tip)new Float32Array(memory.buffer,tipAt,tip.data.length).set(tip.data);
@@ -401,7 +421,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
         if(cropped)copyTexturePatch(target,texture,x,y,textureWidth,textureHeight);
         else target.set(texture.data);
       }
-      rasterize_brush_coverage_v3(spriteAt,inputAt,pointsAt,count,tipAt,tip?.w??0,tip?.h??0,packedTip,
+      rasterize_brush_coverage_v3(spriteAt,strokesAt+strokeBytes*i,stampStarts[i],stroke.stamps.length,tipAt,tip?.w??0,tip?.h??0,packedTip,
         textureAt,textureWidth,textureHeight,cropped?x:0,cropped?y:0,amountsAt+i*area*4);
     }
     const packed=locations.map((at,i)=>at?new Float32Array(memory.buffer,at,area*lanes[i]):null);
@@ -416,7 +436,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     compose_brush_tile(spriteAt,settingsAt,...locations,amountsAt,editsAt,edits.length,delta,temp,half,encoded,pixels);
     if(!commit)return {pixels:new Uint8ClampedArray(memory.buffer,pixels,outputLength).slice(),
-      box:[left,top,right-left,bottom-top]};
+      box:[x+left,y+top,right-left,bottom-top]};
     for(const i of maskEdit?[0,3,4]:[0]){
       const plane=packed[i];
       if(!plane)continue;
@@ -425,7 +445,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return true;
   }
-  return {band,stack,brush,decodeBrushImage,selectionBrushMask,decodeBrushTile,
+  return {band,stack,brush,brushTileOrigin,decodeBrushImage,selectionBrushMask,decodeBrushTile,
     exr,pngStrip,linkedVertices,smoothVertices,marquee,primitiveTopology,vertexTransform};
 }
 
@@ -444,6 +464,7 @@ export function blendOverlayBand(...inputs){
 export function blendMoveStack(...inputs){composite.stack(...inputs);}
 export function moveKernelReady(){return Boolean(composite);}
 export function compositeBrushTile(...inputs){return composite?.brush(...inputs);}
+export function brushTileOrigin(...inputs){return composite.brushTileOrigin(...inputs);}
 export function decodeBrushImage(...inputs){return composite?.decodeBrushImage(...inputs);}
 export function selectionBrushMask(...inputs){return composite?.selectionBrushMask(...inputs);}
 export function decodeBrushTile(...inputs){return composite?.decodeBrushTile(...inputs);}

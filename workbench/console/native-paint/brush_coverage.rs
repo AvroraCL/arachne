@@ -95,6 +95,46 @@ pub struct Stroke {
     pressure: f64,
 }
 
+#[repr(C)]
+pub(super) struct BrushSpec {
+    radius: f64,
+    spacing: f64,
+    flow: f64,
+    hardness: f64,
+    angle: f64,
+    roundness: f64,
+    scatter: f64,
+    grain: f64,
+    seed: f64,
+    pressure: f64,
+}
+
+impl BrushSpec {
+    pub(super) fn raster(&self, grid: f64) -> Stroke {
+        let angle = self.angle * core::f64::consts::PI / 180.0;
+        Stroke {
+            radius: self.radius * grid,
+            spacing: self.spacing,
+            flow: self.flow,
+            softness: (1.0 - self.hardness).max(0.001),
+            cos: angle.cos(),
+            sin: angle.sin(),
+            roundness: self.roundness,
+            scatter: self.scatter,
+            grain: self.grain,
+            seed: self.seed,
+            pressure: self.pressure,
+        }
+    }
+}
+
+impl Stroke {
+    pub(super) fn preview_reach(&self, custom_tip: bool) -> f64 {
+        let tip = if custom_tip { core::f64::consts::SQRT_2 } else { 1.0 };
+        self.radius * (tip + self.scatter) + 1.0
+    }
+}
+
 struct Plane<'a> {
     data: &'a [f32],
     width: usize,
