@@ -53,16 +53,20 @@ export function compileMaterialGraph(graph,assets={}){
   return processMaterialGraph({...materialRules,graph,action:'compile',assets:imageAreas(assets,graph)});
 }
 function imageAreas(assets,...sources){
-  const imageAreas=Object.create(null);
+  const ids=[];
   for(const source of sources)if(Array.isArray(source?.nodes)){
     for(const node of source.nodes){
-      const asset=node?.type==='image'&&node.params?.asset;
-      if(typeof asset==='string'&&asset&&Object.hasOwn(assets,asset)){
-        imageAreas[asset]=(assets[asset]?.width||0)*(assets[asset]?.height||0);
-      }
+      if(node?.type==='image')ids.push(node.params?.asset);
     }
   }
-  return imageAreas;
+  return assetAreas(assets,ids);
+}
+function assetAreas(assets,ids){
+  const areas=Object.create(null);
+  for(const id of ids)if(typeof id==='string'&&id&&Object.hasOwn(assets,id)){
+    areas[id]=(assets[id]?.width||0)*(assets[id]?.height||0);
+  }
+  return areas;
 }
 export function compileBrushGraph(graph){
   return graph==null?null:processMaterialGraph({...brushRules,graph,action:'compile'});
@@ -101,4 +105,10 @@ export function resolveGraphSockets(graph){
 export function editNodeGraph(graph,operation,assets={}){
   const rules=graph?.material==='brush'?brushRules:materialRules;
   return processMaterialGraph({...rules,action:'edit',graph,operation,assets:imageAreas(assets,graph,operation.fragment)});
+}
+
+export function buildMaterialMapGraph(options,assets){
+  const ids=[...Object.values(options.maps),options.packed?.asset];
+  return processMaterialGraph({...materialRules,action:'edit',operation:{kind:'buildMappedMaterial',...options},
+    assets:assetAreas(assets,ids)});
 }

@@ -1,4 +1,4 @@
-use super::{id, links, Endpoint, Link, Request, GRAPH, NODE};
+use super::{id, links, texture_maps, Endpoint, Link, Request, GRAPH, NODE};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -64,6 +64,14 @@ pub(super) enum Operation {
     Reroute {
         crossings: Vec<Crossing>,
     },
+    GroupMaterialMaps {
+        assets: IndexMap<String, texture_maps::Asset>,
+        aliases: Vec<texture_maps::Alias>,
+    },
+    BuildMappedMaterial {
+        #[serde(flatten)]
+        options: texture_maps::MapOptions,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -104,6 +112,10 @@ pub(super) struct Crossing {
 pub(super) fn apply(request: &Request, mut graph: Value) -> Result<Value, String> {
     match request.operation.as_ref().ok_or(GRAPH)? {
         Operation::Links { remove, add } => edit_links(request, graph, remove, add),
+        Operation::GroupMaterialMaps { assets, aliases } => {
+            Ok(texture_maps::group(assets, aliases))
+        }
+        Operation::BuildMappedMaterial { options } => texture_maps::build(request, options),
         Operation::StartDrag {
             endpoint,
             output,

@@ -66,6 +66,22 @@ test('PBR map grouping keeps distinct names and asks for ambiguous channels',()=
   assert.throws(()=>mappedLibraryMaterial({color:'missing'},assets),/不存在/);
 });
 
+test('map aliases preserve candidate dimensions and normal hints after Unicode filename normalization',()=>{
+  const assets={
+    a:{name:'Ｐａｎｅｌ　２－１６bit＿４Ｋ＿ＮｏｒｍａｌＤＸ．png',width:4096,height:4096},
+    b:{name:'Panel_2_normal_GL_2024x1536_8bit.png',width:2024,height:1536},
+    c:{name:'Panel_10_环境遮蔽.png',width:2048,height:1024}
+  };
+  const groups=groupMaterialMaps(assets,[{id:'a',name:'Panel_2_Normal.PNG'}]);
+  assert.deepEqual(groups.map(group=>group.name),['Panel 2','Panel 10']);
+  const normal=groups[0].candidates.normal;
+  assert.equal(groups[0].maps.normal,null);
+  assert.deepEqual(normal.find(candidate=>candidate.id==='a'),
+    {id:'a',name:'Panel_2_Normal.PNG',width:4096,height:4096,normalFormat:'directx'});
+  assert.equal(normal.find(candidate=>candidate.id==='b').normalFormat,'opengl');
+  assert.deepEqual(groups[1].maps,{ao:'c'});
+});
+
 test('packed maps preserve a single linear texture, support 4K color and normals, and keep separate projects editable',()=>{
   const [packed,color,normal]=['a','b','c'].map(char=>char.repeat(64));
   const assets={

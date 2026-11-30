@@ -916,6 +916,44 @@ try{
   assert.deepEqual(unmaskedFill.paint.layers,untilted.paint.layers);
   console.log('PASS a shelf image creates an independently editable masked fill in one undo step');
 
+  const hdrp=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'plane',name:'HDRP 贴图验收'});
+  const hdrpRoute='/api/projects/'+hdrp.id;
+  const hdrpMaskBytes=execFileSync(pythonExecutable(),['-c',
+    'import sys; from PIL import Image; Image.new("RGBA",(16,16),(51,102,204,153)).save(sys.stdout.buffer,"PNG")']);
+  await packedPage.goto(origin+'/paint.html?project='+hdrp.id);
+  await packedPage.locator('[data-area-mode=material]').click();
+  await packedShelf.getByRole('tab',{name:'材质',exact:true}).click();
+  await packedShelf.getByRole('button',{name:'从贴图创建材质',exact:true}).click();
+  await packedDialog.getByLabel('导入材质贴图').setInputFiles({
+    name:'玻纤_HDRP_Mask_Map.png',mimeType:'image/png',buffer:hdrpMaskBytes
+  });
+  await packedDialog.getByRole('button',{name:'贴图通道布局',exact:true}).filter({hasText:'Unity · HDRP'}).waitFor();
+  assert.equal(await packedDialog.getByLabel('材质名称').inputValue(),'玻纤');
+  await confirmMap.click();
+  await packedDialog.waitFor({state:'hidden'});
+  await packedShelf.getByRole('button',{name:'玻纤',exact:true}).dblclick();
+  const hdrpDoc=await until(async()=>{
+    const doc=await api(hdrpRoute);
+    return doc.paint.layers.some(layer=>layer.materialId)&&doc;
+  });
+  const hdrpBake=await job(hdrpRoute,'preview',{revision:hdrpDoc.revision,requestId:'hdrp-import-4k'});
+  const hdrpChannels=['metallic','ao','roughness'];
+  const hdrpPaths=await Promise.all(hdrpChannels.map(async channel=>{
+    const file=path.join(data,'hdrp-'+channel+'.png');
+    const response=await fetch(origin+hdrpBake.materialUrls[channel]);
+    assert.ok(response.ok);
+    await fs.writeFile(file,Buffer.from(await response.arrayBuffer()));
+    return file;
+  }));
+  const hdrpPixels=JSON.parse(execFileSync(pythonExecutable(),['-c',
+    'import json,sys; from PIL import Image; print(json.dumps([(im.size, im.getpixel((2048,2048))) for im in map(Image.open,sys.argv[1:])]))',
+    ...hdrpPaths],{encoding:'utf8'}));
+  assert.deepEqual(hdrpPixels,[[[4096,4096],51],[[4096,4096],102],[[4096,4096],102]]);
+  await packedPage.reload();
+  await packedShelf.getByRole('button',{name:'玻纤',exact:true}).waitFor();
+  assert.deepEqual((await api(hdrpRoute)).paint.materials,hdrpDoc.paint.materials);
+  console.log('PASS Unity HDRP 自动匹配、Alpha 反相粗糙度、4K 三通道出图及重开');
+
   assert.deepEqual(pageErrors,[]);
   await assert.rejects(fs.stat(marker),{code:'ENOENT'});
 }finally{

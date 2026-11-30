@@ -13,3 +13,4 @@ i_overlay = "=9.1.0"
 indexmap.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
+unicode-normalization = "=0.1.24"

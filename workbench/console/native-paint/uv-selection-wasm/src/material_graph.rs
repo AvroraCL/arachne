@@ -5,6 +5,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 
 mod edit;
+mod texture_maps;
 
 const GRAPH: &str = "节点材质格式无效（最多 48 个节点）";
 const NODE: &str = "节点编号或参数无效";
