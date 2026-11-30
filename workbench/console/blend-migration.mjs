@@ -78,7 +78,7 @@ async function migrate(doc,signal){
     const converted=path.join(scratch,'converted'),staging=path.join(scratch,'registration');
     const input=path.join(scratch,'blend-input.json'),registration=path.join(scratch,'registration-input.json');
     const settings=await json(path.join(source.cacheRun,'resolved_config.json'));
-    atomic(input,{source:source.reviewSource,out:converted,material:source.material,sourceSha256,legacyUV,settings,baselineSha256,baseline});
+    atomic(input,{source:source.reviewSource,out:converted,material:source.material,settings});
     try{
       await execute(blenderExecutable(),blenderScriptArgs(path.join(ROOT,'blend_migrate.py'),[input]),
         {cwd:ROOT,windowsHide:true,signal,timeout:10*60_000,maxBuffer:4*1024*1024});
@@ -89,7 +89,7 @@ async function migrate(doc,signal){
       throw Error(reason||'旧模型转换失败。请确认本机 Blender 可用，原工程未修改。');
     }
     await fs.mkdir(staging);
-    atomic(registration,{input:converted,out:staging,source,sourceSha256,base:doc.paint.base});
+    atomic(registration,{input:converted,out:staging,source,sourceSha256,base:doc.paint.base,baselineSha256,baseline});
     try{
       await execute(paintToolsExecutable(),['install-legacy-glb',registration,'--owned'],
         {cwd:ROOT,windowsHide:true,signal,timeout:10*60_000,maxBuffer:256*1024});

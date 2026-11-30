@@ -11,6 +11,7 @@ import {chromium} from 'playwright-core';
 import {blenderExecutable,blenderScriptArgs} from '../blender-runtime.mjs';
 import {demoProjectId} from '../demo-source.mjs';
 import {nativeModelSteps} from '../model-binding.mjs';
+import {paintToolsExecutable} from '../paint-tools.mjs';
 import {pythonExecutable} from '../python-runtime.mjs';
 import {resolveSource} from '../workspace-paths.mjs';
 
@@ -180,6 +181,38 @@ try{
   assert.ok(gltf.nodes.filter(node=>node.mesh!==undefined).length>=2);
   assert.equal((await api(paint(old.id)+'/migrate-glb',{revision:old.revision},201)).id,migrated.id);
 
+  // An existing .blend viewport cache still needs source IDs for vertex editing.
+  const oldView=await api(project(old.id)+'/viewport');
+  const crlfFormat='931f5b8bcdb391004d580142726c877ec72071853c3877938fe5f914f9a69ee7';
+  const oldKey=hash(JSON.stringify([blendSha,crlfFormat,old.source.material])).slice(0,32);
+  const oldCache=path.join(data,'viewport',oldKey),scratch=path.join(data,'viewport-export');
+  const viewportInput=path.join(data,'cached-viewport.json');
+  assert.notEqual(oldView.key,oldKey);
+  await fs.writeFile(viewportInput,JSON.stringify({source:originalBlend,sourceSha256:blendSha,
+    out:scratch,destination:oldCache,material:old.source.material}));
+  execFileSync(real,blenderScriptArgs(path.join(root,'viewport_export.py'),[viewportInput],{factory:false}),
+    {cwd:root,timeout:60_000,windowsHide:true});
+  execFileSync(paintToolsExecutable(),['legacy-viewport',viewportInput],{cwd:root,timeout:60_000,windowsHide:true});
+  const cachedView=await api(project(old.id)+'/viewport');
+  assert.equal(cachedView.status,'ready');
+  assert.equal(cachedView.key,oldKey);
+  assert.equal(cachedView.metadata.source_sha256,blendSha);
+  assert.equal(cachedView.metadata.uv_before,hash(await fs.readFile(path.join(scratch,'viewport-uv-before.bin'))));
+  await api(project(old.id)+'/viewport/topology',{},202);
+  const oldTopology=await until(async()=>{
+    const next=await api(project(old.id)+'/viewport/topology');
+    if(next.status==='failed'){
+      const name=(await fs.readdir(oldCache)).find(file=>/^topology-.*\.log$/.test(file));
+      throw Error(next.error+(name?'\n'+await fs.readFile(path.join(oldCache,name),'utf8'):''));
+    }
+    return next.status==='ready'&&await api(next.url);
+  },60_000);
+  assert.equal(oldTopology.modelSha256,hash(await fs.readFile(path.join(oldCache,'model.glb'))));
+  assert.ok(oldTopology.matchedPrimitives>0);
+  assert.ok(oldTopology.polygons<oldTopology.triangles);
+  await until(async()=>!(await fs.readdir(oldCache)).some(name=>name.startsWith('.legacy-topology-')));
+  console.log('PASS cached .blend viewport, original topology IDs, n-gons and cleanup');
+
   // Remove access to the legacy source and make any Blender invocation fail.
   await stop();
   await fs.rename(legacy,path.join(data,'legacy-offline'));
@@ -242,7 +275,7 @@ try{
   await page.locator('.editor-viewport[data-state=ready]').first().waitFor({timeout:30000});
   const rebaked=await job(copy,'preview');
   assert.deepEqual(rebaked.paintReport.files,edited.paintReport.files);
-  if(process.platform!=='win32')assert.equal(await fs.readFile(calls,'utf8'),'invoked\n');
+  if(process.platform!=='win32')assert.equal(await fs.readFile(calls,'utf8'),'invoked\ninvoked\n');
   console.log('PASS one-time .blend migration, original material and UV, no cache, native modeling and paint edits, ZIP and clean restore:',zipFile);
 }finally{
   await browser?.close();

@@ -1,15 +1,18 @@
 //! Install an audited Blender export with its original projection surface.
 
 use crate::document_png::open_raster;
+use crate::file_hash::digest_hex;
 use crate::glb_binary::{split_glb, write_glb};
 use crate::glb_registration::{field, set, Object};
 use crate::glb_surface_cache::{digest_file, member, write_json};
 use crate::glb_topology::write_model_topology;
+use crate::legacy_gltf::LegacyGlb;
+use crate::legacy_uv_audit::{verify_uv, AuditInput};
+use crate::legacy_viewport::verified_viewport_uv;
 use crate::registered_glb::RegisteredGlb;
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, value::RawValue, Value};
-use crate::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -27,11 +30,14 @@ struct Config {
     source: Source,
     source_sha256: String,
     base: Box<RawValue>,
+    baseline: Option<PathBuf>,
+    baseline_sha256: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Source {
+    review_source: PathBuf,
     base_image: PathBuf,
     cache_run: PathBuf,
     bundle: PathBuf,
@@ -65,18 +71,6 @@ impl Source {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Audit {
-    legacy_uv_sha256: String,
-    raw_glb_sha256: String,
-    texture_coordinate: u32,
-    verified_triangles: usize,
-    objects: Vec<String>,
-    #[serde(rename = "render_visibility")]
-    render_visibility: Box<RawValue>,
-}
-
-#[derive(Deserialize)]
 struct Slot {
     name: String,
     file: String,
@@ -101,7 +95,7 @@ fn legacy_flag<'de, D: Deserializer<'de>>(source: D) -> std::result::Result<bool
     })
 }
 
-fn projection_options(source: &Source, report: &Object, audit: &Audit) -> Result<Object> {
+fn projection_options(source: &Source, report: &Object, audit: &AuditInput) -> Result<Object> {
     let mut settings: Object =
         serde_json::from_slice(&source.read(&source.cache_run.join("resolved_config.json"))?)?;
     let views: Vec<String> = field(report, "view_names")?.ok_or("旧表面缺少登记的投影视角")?;
@@ -207,18 +201,45 @@ pub fn install_legacy_glb(config_path: &Path) -> Result<()> {
         source,
         source_sha256,
         base,
+        baseline,
+        baseline_sha256,
     } = serde_json::from_slice(&fs::read(config_path)?)?;
-    let audit: Audit = serde_json::from_slice(&fs::read(input.join("migration-audit.json"))?)?;
-    let raw = fs::read(input.join("model.glb"))?;
-    let raw_digest = digest_hex(Sha256::digest(&raw));
-    if raw_digest != audit.raw_glb_sha256 {
-        return Err("经过 UV 校验的 GLB 指纹变化".into());
+    let mut audit: AuditInput =
+        serde_json::from_slice(&fs::read(input.join("migration-source.json"))?)?;
+    verified_viewport_uv(&source.review_source, &source_sha256, &input)?;
+    let legacy_digest = digest_file(&input.join("migration-uv.bin"))?;
+    let mut raw = fs::read(input.join("model.glb"))?;
+    let mut raw_digest = digest_hex(Sha256::digest(&raw));
+    if let Some(expected) = baseline_sha256.filter(|digest| digest != &raw_digest) {
+        let cached = baseline.ok_or("无法确认旧建模记录的网格编号；原工程未修改")?;
+        raw = fs::read(cached)?;
+        raw_digest = digest_hex(Sha256::digest(&raw));
+        if raw_digest != expected {
+            return Err("无法确认旧建模记录的网格编号；原工程未修改".into());
+        }
     }
+    let glb = LegacyGlb::parse(&raw)?;
+    let verified = verify_uv(
+        &glb,
+        &audit,
+        &fs::read(input.join("migration-triangles.bin"))?,
+        &source.material,
+    )?;
+    let named: std::collections::HashSet<_> = glb
+        .scene
+        .nodes
+        .iter()
+        .filter(|node| node.mesh.is_some())
+        .filter_map(|node| node.name.as_deref())
+        .collect();
+    audit
+        .render_visibility
+        .retain(|name, _| named.contains(name.as_str()));
     let cache = &source.cache_run;
     let guides = &source.bundle;
     let mut report: Object =
         serde_json::from_slice(&source.read(&cache.join("geometry_report.json"))?)?;
-    let legacy = audit.legacy_uv_sha256.as_str();
+    let legacy = legacy_digest.as_str();
     if field::<bool>(&report, "uv_unchanged")? != Some(true)
         || field::<String>(&report, "uv_before_sha256")?.as_deref() != Some(legacy)
         || field::<String>(&report, "uv_after_sha256")?.as_deref() != Some(legacy)
@@ -236,14 +257,14 @@ pub fn install_legacy_glb(config_path: &Path) -> Result<()> {
         serde_json::from_slice(&source.read(&guides.join("cameras.json"))?)?;
 
     let final_path = out.join("model.glb");
-    let (data, digest) = if audit.texture_coordinate == 0 {
+    let (data, digest) = if verified.channel == 0 {
         fs::write(&final_path, &raw)?;
-        (raw, raw_digest)
+        (raw, raw_digest.clone())
     } else {
         let (metadata, binary) = split_glb(&raw).map_err(|_| "迁移模型不是有效 GLB")?;
         write_glb(
             &final_path,
-            &swap_uv(metadata, &source.material, audit.texture_coordinate)?,
+            &swap_uv(metadata, &source.material, verified.channel)?,
             binary,
         )?;
         drop(raw);
@@ -317,7 +338,7 @@ pub fn install_legacy_glb(config_path: &Path) -> Result<()> {
         json!({
             "source_sha256": digest, "uv_before": uv, "uv_after": uv, "uv_unchanged": true,
             "legacySurface": true, "legacyUvSha256": legacy, "legacyModelSha256": source_sha256,
-            "rawGlbSha256": audit.raw_glb_sha256, "verifiedTriangles": audit.verified_triangles,
+            "rawGlbSha256": raw_digest, "verifiedTriangles": verified.triangles,
             "render_visibility": audit.render_visibility, "mesh_count": model.plan.primitives.len(),
             "vertex_count": vertices, "material": source.material, "base": base
         }),

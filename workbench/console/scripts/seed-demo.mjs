@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {blenderExecutable,blenderScriptArgs} from '../blender-runtime.mjs';
 import {demoProjectId} from '../demo-source.mjs';
+import {legacyViewportKeys} from '../legacy-viewport-key.mjs';
+import {paintToolsExecutable} from '../paint-tools.mjs';
 import {atomic,DATA,ROOT,hash,projectDir} from '../store.mjs';
 import {portableSource,resolveSource,workspaceRoot} from '../workspace-paths.mjs';
 
@@ -39,9 +40,13 @@ function generate(){
       designs:{top:{...config.designs.top,image:canonical(path.join(demo,'base.png'))}}};
     atomic(path.join(staging,'guides/resolved_config.json'),{...registered,resolution:512});
     atomic(path.join(staging,'cache/resolved_config.json'),registered);
-    atomic(path.join(staging,'viewport-input.json'),{source:config.model,material:'f_16xl',out:path.join(staging,'viewport')});
-    blender(path.join(ROOT,'viewport_export.py'),[path.join(staging,'viewport-input.json')]);
-    fs.unlinkSync(path.join(staging,'viewport-input.json'));
+    const viewportScratch=path.join(staging,'viewport-export');
+    const viewportInput=path.join(viewportScratch,'input.json');
+    atomic(viewportInput,{source:config.model,sourceSha256:hash(config.model),material:'f_16xl',
+      out:viewportScratch,destination:path.join(staging,'viewport')});
+    blender(path.join(ROOT,'viewport_export.py'),[viewportInput]);
+    execFileSync(paintToolsExecutable(),['legacy-viewport',viewportInput],{stdio:'inherit',timeout:180_000});
+    fs.rmSync(viewportScratch,{recursive:true});
     const relative=['demo.blend','base.png','guides/cameras.json','guides/surfaces.npz','guides/resolved_config.json',
       'guides/top/raster.npz','guides/top/receiver.png','guides/top/protected.png','guides/top/silhouette.png','guides/top/facing.png',
       'cache/geometry_report.json','cache/resolved_config.json',
@@ -64,7 +69,7 @@ for(const [file,digest] of Object.entries(source.files))
   if(hash(file)!==digest)throw Error('示例模型文件或缓存已改变，请在干净副本重新生成');
 const meta=read(path.join(demo,'viewport/metadata.json'));
 if(meta.source_sha256!==source.files[source.reviewSource]||!meta.uv_unchanged)throw Error('示例视口与源模型不一致');
-const key=createHash('sha256').update(JSON.stringify([meta.source_sha256,hash(path.join(ROOT,'viewport_export.py')),source.material])).digest('hex').slice(0,32);
+const [key]=legacyViewportKeys(meta.source_sha256,source.material);
 const cache=path.join(DATA,'viewport',key);
 if(!fs.existsSync(cache)){
   fs.mkdirSync(path.dirname(cache),{recursive:true});

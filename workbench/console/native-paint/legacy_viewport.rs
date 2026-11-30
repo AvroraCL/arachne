@@ -1,0 +1,69 @@
+//! Validate Blender's exported viewport without loading the source scene into memory.
+
+use crate::file_hash::sha256_reader;
+use crate::glb_registration::{set, Object};
+use crate::glb_surface_cache::write_json;
+use serde::Deserialize;
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Config {
+    source: PathBuf,
+    source_sha256: String,
+    out: PathBuf,
+    destination: PathBuf,
+}
+
+pub(crate) fn verified_viewport_uv(
+    source: &Path,
+    expected: &str,
+    exported: &Path,
+) -> Result<String> {
+    if sha256_reader(File::open(source)?)? != expected {
+        return Err("旧模型文件在导出时变化".into());
+    }
+    let before = sha256_reader(File::open(exported.join("viewport-uv-before.bin"))?)?;
+    let after = sha256_reader(File::open(exported.join("viewport-uv-after.bin"))?)?;
+    if before != after {
+        return Err("旧模型的原 UV 在导出时变化".into());
+    }
+    Ok(before)
+}
+
+pub fn finish_legacy_viewport(config: &Path) -> Result<()> {
+    let config: Config = serde_json::from_slice(&fs::read(config)?)?;
+    let uv = verified_viewport_uv(&config.source, &config.source_sha256, &config.out)?;
+    let model = config.out.join("model.glb");
+    let mut file = File::open(&model)?;
+    let mut header = [0; 12];
+    file.read_exact(&mut header)?;
+    if &header[..8] != b"glTF\x02\0\0\0"
+        || u64::from(u32::from_le_bytes(header[8..].try_into().unwrap())) != file.metadata()?.len()
+    {
+        return Err("导出的旧工程视口 GLB 无效".into());
+    }
+    drop(file);
+    let mut metadata: Object =
+        serde_json::from_slice(&fs::read(config.out.join("viewport-scene.json"))?)?;
+    set(&mut metadata, "source_sha256", config.source_sha256)?;
+    set(&mut metadata, "uv_before", &uv)?;
+    set(&mut metadata, "uv_after", &uv)?;
+    set(&mut metadata, "uv_unchanged", true)?;
+    set(&mut metadata, "source_saved", false)?;
+    set(&mut metadata, "limits", [
+        "Viewport uses supported source PBR properties and textures; engine-specific shaders may differ.",
+        "Target color uses the original UV texture or a completed bake, not a live planar projection.",
+    ])?;
+    let report = config.out.join("metadata.json");
+    write_json(&report, metadata)?;
+    fs::create_dir_all(&config.destination)?;
+    fs::rename(model, config.destination.join("model.glb"))?;
+    // Readers use this file as the readiness marker for the verified model.
+    fs::rename(report, config.destination.join("metadata.json"))?;
+    Ok(())
+}

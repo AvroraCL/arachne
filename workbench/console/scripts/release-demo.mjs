@@ -1,9 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {createHash} from 'node:crypto';
 import {ROOT} from '../store.mjs';
 import {demoProjectId,nativeDemoProjectId} from '../demo-source.mjs';
 import {sha256File} from '../file-fingerprint.mjs';
+import {legacyViewportKeys} from '../legacy-viewport-key.mjs';
 import {resolveSource,workspaceRoot} from '../workspace-paths.mjs';
 import {nativeDemoTemplate} from './seed-native-demo.mjs';
 
@@ -59,8 +59,7 @@ export async function stageReleaseDemo(workspace,executable){
   const metadata=JSON.parse(await fs.readFile(path.join(viewport,'metadata.json'),'utf8'));
   if(!metadata.uv_unchanged||metadata.source_sha256!==source.files[source.reviewSource])
     throw Error('旧版示例视口与登记模型不一致');
-  const key=createHash('sha256').update(JSON.stringify([metadata.source_sha256,
-    await sha256File(path.join(ROOT,'viewport_export.py')),source.material])).digest('hex').slice(0,32);
+  const [key]=legacyViewportKeys(metadata.source_sha256,source.material);
   for(const name of ['model.glb','metadata.json'])
     await copy(path.join(viewport,name),path.join(output,'seed/viewport',key,name));
   return inputs;
