@@ -29,9 +29,13 @@ pub fn update_sha256(
     }
 }
 
-pub(crate) fn sha256_reader(reader: impl Read) -> io::Result<String> {
+pub(crate) fn sha256_digest(reader: impl Read) -> io::Result<[u8; 32]> {
     let mut hash = Sha256::new();
     let mut buffer = [0; 64 * 1024];
     update_sha256(reader, &mut hash, &mut buffer)?;
-    Ok(digest_hex(hash.finalize()))
+    Ok(hash.finalize().into())
+}
+
+pub(crate) fn sha256_reader(reader: impl Read) -> io::Result<String> {
+    Ok(digest_hex(sha256_digest(reader)?))
 }

@@ -1,5 +1,6 @@
 //! Same-object face adjacency, original UV seams, and projection view choice.
 
+use crate::mesh_vectors::blender_dot;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::mem::MaybeUninit;
@@ -83,10 +84,7 @@ pub(crate) fn legacy_edges(
             EdgePair::NonManifold => { result.nonmanifold += 1; continue; }
         };
         let [i, j] = [a.face, b.face];
-        // Blender's Vector.dot rounds the products to float32 and sums them
-        // in double precision. Preserve the sign on nearly perpendicular faces.
-        let [x, y, z] = std::array::from_fn(|axis| f64::from(normals[i][axis] * normals[j][axis]));
-        if i == j || x + y + z < 0.0 { continue; }
+        if i == j || blender_dot(normals[i], normals[j]) < 0.0 { continue; }
         let [a0, a1] = a.corners.map(|corner| uv[i][corner]);
         let [b0, b1] = b.corners.map(|corner| uv[j][corner]);
         let close = |left: [f32; 2], right: [f32; 2]| left.into_iter().zip(right)

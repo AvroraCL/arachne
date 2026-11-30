@@ -5,19 +5,66 @@ import json
 import re
 import sys
 import time
+from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_bool, c_double, c_float, c_int8, c_size_t, c_void_p
 from pathlib import Path
 import numpy as np
 from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from projection_scope import protected_faces
 from blender_uv import triangle_uvs, write_uv_stream
+from paint_kernel import native_paint_library
+
+
+def projection_rays(scene, faces, positions, normals, excluded, views, center, settings):
+    kernel = getattr(native_paint_library(), 'arachne_legacy_projection_rays_v1', None)
+    if kernel is None:
+        raise RuntimeError('缺少 Rust 投影视图组件，请重新构建原生组件或更新桌面版')
+    point = c_float * 3
+    class View(Structure):
+        _fields_ = [('direction', point), ('right', point), ('up', point), ('span', c_double)]
+    class Buffers(Structure):
+        _fields_ = [(field, c_void_p) for field in
+                    ('positions', 'normals', 'excluded', 'centers', 'scores', 'candidates', 'partial')]
+    callback = CFUNCTYPE(c_int8, c_size_t, c_size_t, POINTER(point))
+    kernel.argtypes = [POINTER(Buffers), c_size_t, POINTER(View), c_size_t, POINTER(point),
+                       c_double, c_float, callback]
+    kernel.restype = c_bool
+
+    evaluated = bpy.context.evaluated_depsgraph_get()
+    directions = [Vector(view['dir']).normalized() for view in views]
+    native = (View * len(views))(*(View(point(*direction), point(*view['right']), point(*view['up']), view['span'])
+                                  for direction, view in zip(directions, views)))
+    failure = []
+    @callback
+    def query(face, view, origin):
+        try:
+            hit = scene.ray_cast(evaluated, Vector(origin.contents), directions[view])
+            entry = faces[face]
+            return not hit[0] or (hit[4] == entry[1] and hit[3] == entry[2])
+        except BaseException as error:
+            # Python exceptions cannot propagate through a native callback.
+            failure.append(error)
+            return -1
+
+    count = len(faces)
+    centers = np.empty((count, 3), np.float32)
+    scores = np.zeros((count, len(views)), np.float32)
+    candidates = np.zeros(scores.shape, np.uint8)
+    partial = np.zeros_like(candidates)
+    buffers = Buffers(*(array.ctypes.data for array in (positions, normals, excluded, centers, scores, candidates, partial)))
+    if not kernel(byref(buffers), count, native, len(views), byref(point(*center)),
+                  settings.get('min_projection_cos', 0), float(settings.get('ray_epsilon', 1e-4)), query):
+        if failure:
+            raise failure[0]
+        raise ValueError('旧表面的投影采样尺寸无效')
+    return centers, scores, candidates, partial
+
 
 OUT = Path(sys.argv[sys.argv.index('--') + 1]).resolve()
 cfg = json.loads((OUT/'resolved_config.json').read_text(encoding='utf-8'))
 meta = json.loads(Path(cfg['camera_file']).read_text(encoding='utf-8'))
 names = list(cfg['designs'])
 views = [meta['views'][n] for n in names]
-center = Vector(meta['center'])
 start = time.time()
 model = Path(cfg['model'])
 if model.suffix.lower() == '.obj':
@@ -74,39 +121,15 @@ for oi, obj in enumerate(objects):
 if not faces: raise RuntimeError('No valid UV triangles in the 0–1 tile')
 print('objects=%d faces=%d out_of_tile_triangles=%d' % (len(objects), len(faces), excluded_uv_faces), flush=True)
 
-dg = bpy.context.evaluated_depsgraph_get()
-N = len(faces); V = len(names)
-centers = np.array([face[3].mean(axis=0) for face in faces], dtype=np.float32)
+N = len(faces)
 positions = np.asarray([face[3] for face in faces], dtype=np.float32)
+normals = np.asarray([tuple(face[5]) for face in faces], dtype=np.float32)
 object_ids = np.asarray([face[0] for face in faces], dtype=np.int32)
 material_ids = np.asarray([face[6] for face in faces], dtype=np.int16)
 projection_excluded = protected_faces(cfg, positions, [obj.name for obj in objects],
                                       object_ids, materials, material_ids)
-scores = np.zeros((N,V),dtype=np.float32)
-candidates = np.zeros((N,V),dtype=np.uint8)
-partial = np.zeros((N,V),dtype=np.uint8)
-dirs = [Vector(v['dir']).normalized() for v in views]
-EPS = float(cfg.get('ray_epsilon', 1e-4))
-def visible(p, obj, poly, d):
-    hit = scene.ray_cast(dg, Vector(p) + d*EPS, d)
-    return not hit[0] or (hit[4] == obj and hit[3] == poly)
-for fi,(oi,obj,poly,pts,uv,norm,mi) in enumerate(faces):
-    if projection_excluded[fi]:continue
-    c = centers[fi]
-    for vi,d in enumerate(dirs):
-        score = norm.dot(d)
-        if score <= 1e-6 or score < cfg.get('min_projection_cos',0): continue
-        dv = Vector(c)-center; view=views[vi]
-        u = dv.dot(Vector(view['right']))/view['span']+.5
-        v = dv.dot(Vector(view['up']))/view['span']+.5
-        if not (0 <= u <= 1 and 0 <= v <= 1): continue
-        if not visible(c,obj,poly,d): continue
-        scores[fi,vi] = score; candidates[fi,vi] = 1
-        # Three inset corner samples expose partial-occlusion uncertainty.
-        for k in range(3):
-            sample = 0.8*pts[k] + 0.1*pts[(k+1)%3] + 0.1*pts[(k+2)%3]
-            if not visible(sample,obj,poly,d): partial[fi,vi] = 1; break
-    if fi and fi % 25000 == 0: print('visibility %d/%d' % (fi,N),flush=True)
+centers, scores, candidates, partial = projection_rays(
+    scene, faces, positions, normals, projection_excluded, views, meta['center'], cfg)
 safe_names = {}
 slots = []
 selected_materials = cfg.get('mapping_materials')
@@ -123,7 +146,7 @@ for mi,material in enumerate(materials):
 # adjacency, UV seams, view choice and final mapping files from these arrays.
 np.savez(OUT/'atlas-input.npz', positions=positions,
          uv=np.asarray([face[4] for face in faces], dtype=np.float32),
-         normals=np.asarray([tuple(face[5]) for face in faces], dtype=np.float32),
+         normals=normals,
          objects=object_ids, mat=material_ids,
          slots=np.asarray(slots, dtype=np.int32), centers=centers,
          candidates=candidates, partial=partial, scores=scores, projection_excluded=projection_excluded)

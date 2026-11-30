@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 import {blenderExecutable} from '../blender-runtime.mjs';
+import {pythonExecutable} from '../python-runtime.mjs';
 
 test('Windows honors the Blender override and can fall back to PATH',()=>{
   assert.equal(blenderExecutable({ARACHNE_BLENDER:'D:\\Blender 便携版\\blender.exe'},'win32'),
@@ -34,4 +36,62 @@ test('Windows finds the newest installed Blender with an executable',t=>{
   assert.equal(blenderExecutable(env,'win32'),old);
   fs.unlinkSync(old);
   assert.equal(blenderExecutable(env,'win32'),user);
+});
+
+test('native Blender fingerprints preserve multi-chunk files and ordered UV bytes',t=>{
+  const result=execFileSync(pythonExecutable(),['-B','-c',`
+from hashlib import sha256
+from pathlib import Path
+from struct import pack
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace as Record
+from blender_fingerprint import sha256_file, uv_fingerprint
+from paint_kernel import native_paint_library
+
+if native_paint_library() is None:
+    print('unbuilt')
+    raise SystemExit(0)
+
+with TemporaryDirectory() as tmp:
+    file = Path(tmp) / '贴图 01.bin'
+    for payload in (b'', bytes(range(256)) * 8195):
+        file.write_bytes(payload)
+        assert sha256_file(file) == sha256(payload).hexdigest()
+    try:
+        sha256_file(file.with_name('不存在.png'))
+    except OSError as error:
+        assert '不存在.png' in str(error)
+    else:
+        raise AssertionError('missing file was accepted')
+
+class LayerData:
+    def __len__(self):
+        return 1
+
+    def foreach_get(self, attribute, out):
+        assert attribute == 'uv'
+        out[0], out[1] = -0.0, 0.75
+
+def mesh(name, layer, values):
+    return Record(type='MESH', name=name, data=Record(uv_layers=[Record(name=layer, data=values)]))
+
+scene = Record(objects=[mesh('机身', '原 UV', LayerData()), Record(type='LIGHT'), mesh('A', '空层', [])])
+expected = 'A空层机身原 UV'.encode('utf-8') + pack('<ff', -0.0, 0.75)
+assert uv_fingerprint(scene) == sha256(expected).hexdigest()
+assert uv_fingerprint(Record(objects=[])) == sha256(b'').hexdigest()
+
+class BrokenLayer(LayerData):
+    def foreach_get(self, attribute, out):
+        raise ValueError('UV read failed')
+
+try:
+    uv_fingerprint(Record(objects=[mesh('机身', '原 UV', BrokenLayer())]))
+except ValueError as error:
+    assert str(error) == 'UV read failed'
+else:
+    raise AssertionError('failed UV chunk was accepted')
+print('native')
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
+  if(result==='unbuilt')t.skip('build the native paint kernel for the fingerprint bridge');
+  else assert.equal(result,'native');
 });
