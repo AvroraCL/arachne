@@ -1,6 +1,6 @@
 //! Project a PNG into a secondary material's original UV space.
 
-use crate::color_pixels::unit_byte;
+use crate::color_pixels::{unit_byte, LINEAR_BYTES, SRGB_BYTES};
 use crate::document_png::{encode, png_asset_rgba};
 use crate::glb_surface_cache::{load_surface, Modeling, SurfaceSettings, ATLAS};
 use crate::mesh_vectors::{difference, dot, Point};
@@ -123,16 +123,14 @@ pub fn project_source_material_mark(config: &Path) -> Result<()> {
         basis.map(|axis| dot(offset, axis))
     }));
     let visibility = MixedVisibility::new(triangles, samples.len());
-    let linear = std::array::from_fn(|i| i as f32 / 255.0);
-    let decode = select_transfer::<false>(1);
-    let srgb = linear.map(|c| decode([c; 3], [0.; 3], false)[0]);
+    let srgb = &*SRGB_BYTES;
     let encode_rgb = select_transfer::<true>(1);
     let mut png = vec![[0u8; 4]; ATLAS * ATLAS];
     let (mut visible, mut has_coverage) = (false, false);
     for (id, [x, y, z]) in samples {
         if !visibility.visible([x, y, z]) { continue; }
         visible = true;
-        let (rgb, alpha) = sample_clamped_document_rgba(&pixels, size, [x + 0.5, y + 0.5], &srgb, &linear);
+        let (rgb, alpha) = sample_clamped_document_rgba(&pixels, size, [x + 0.5, y + 0.5], srgb, &LINEAR_BYTES);
         let [r, g, b] = encode_rgb(rgb, [0.; 3], false).map(unit_byte);
         let a = unit_byte(alpha);
         has_coverage |= a != 0;

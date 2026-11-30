@@ -73,7 +73,6 @@ assert plan([])==[]
 test('Rust mask stacks match the legacy coverage for bitmap, anchors, generators and protected texels',()=>{
   const script=`
 import numpy as np
-from paint_channels import LINEAR_BYTES
 from paint_kernel import material_mask_stack_kernel
 from tests.material_mask_reference import mask_coverage
 
@@ -91,7 +90,7 @@ surface.target_triangles=np.array([[[0,0,0],[1,0,0],[0,0,1]],[[0,0,0],[0,0,1],[0
 surface.crease_angles=np.array([[0,90,-30],[50,0,-90]],np.float32)
 surface.owner=rng.integers(0,2,n,dtype=np.int32)
 surface.allowed=np.arange(n)%5!=0
-compiled=material_mask_stack_kernel()(surface,LINEAR_BYTES)
+compiled=material_mask_stack_kernel()(surface)
 source=('undercoat','luminance')
 anchors={source:rng.random(n-1,dtype=np.float32)}
 ids=np.arange(1,n,3)

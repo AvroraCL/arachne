@@ -1,5 +1,5 @@
 """Composite a frozen PBR stack in original UV coordinates."""
-from paint_channels import CHANNELS, DEFAULTS, LINEAR_BYTES, RGB, SRGB, SRGB_BYTES, channel_value, material_values as base_material_values, sample_texture, write_material_pixels, enabled_base
+from paint_channels import CHANNELS, DEFAULTS, RGB, SRGB, channel_value, material_values as base_material_values, sample_texture, write_material_pixels, enabled_base
 import base64
 import json
 import math
@@ -36,8 +36,7 @@ def sample_document(field,u,v,name,repeat=False,linear=False,*,flip_v=False):
     sample = material_document_sampler()
     if sample is None:
         raise ValueError('材质文档采样需要新版 Rust 内核，请重新构建工作台')
-    transfer = SRGB_BYTES if name in SRGB and not linear else LINEAR_BYTES
-    return sample(field,u,v,repeat,transfer,LINEAR_BYTES,name not in RGB,flip_v=flip_v)
+    return sample(field,u,v,repeat,name in SRGB and not linear,name not in RGB,flip_v=flip_v)
 
 
 def texture_coords(u, v, tiling):
@@ -134,7 +133,7 @@ def composite_layers(cfg, step, material_images, live_stride):
     compile_masks = material_mask_stack_kernel()
     if compile_masks is None:
         raise RuntimeError('缺少材质蒙版栈原生内核，请重新构建原生组件或更新桌面版')
-    masks = compile_masks(surface, LINEAR_BYTES)
+    masks = compile_masks(surface)
     unmasked = masks.compile(None, None, 1, [], False)
 
     def prepare_mask(layer, enabled, effects):

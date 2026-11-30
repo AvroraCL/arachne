@@ -6,7 +6,7 @@ use crate::material_mask::{
     arachne_material_mask_levels_v1, combine, noise_mask,
 };
 use crate::material_ramp::GraphSamples;
-use crate::sampling::{arachne_sample_texture_v2, TextureCoordinates, TextureImage};
+use crate::sampling::{arachne_sample_texture_v3, TextureCoordinates, TextureImage};
 use serde::Deserialize;
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -593,14 +593,13 @@ pub extern "C" fn arachne_mask_preview_count_v1(cache: &PreviewMasks) -> usize {
 /// The cache is exclusive and belongs to this immutable registered surface.
 /// Output points to count writable float32 slots or float64 for bitmap masks.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_evaluate_material_mask_v2(
+pub unsafe extern "C" fn arachne_evaluate_material_mask_v3(
     plan: &MaskPlan,
     scene: &Scene,
     cache: &mut PreviewMasks,
     sources: &Sources,
     tile: &Tile,
     anchors: *const Anchor,
-    linear: &[f32; 256],
     output: *mut c_void,
 ) -> bool {
     let ids = unsafe { from_raw_parts(tile.ids, tile.count) };
@@ -614,15 +613,14 @@ pub unsafe extern "C" fn arachne_evaluate_material_mask_v2(
         stack(plan, sources, scene, cache, ids, anchors, output)
     } else {
         if !unsafe {
-            arachne_sample_texture_v2(
+            arachne_sample_texture_v3(
                 &sources.image,
                 &tile.coordinates,
                 tile.count,
                 1,
                 0,
                 false,
-                linear,
-                linear,
+                false,
                 output.cast(),
             )
         } {

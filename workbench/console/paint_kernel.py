@@ -1913,26 +1913,17 @@ def document_encoding_kernel():
     return pack
 
 
-@lru_cache
-def _rgba_decode_tables(space):
-    import numpy as np
-    from image_color_spaces import GRAY_SPACES, decode
-    alpha = np.arange(256,dtype=np.float32)/255
-    return np.ascontiguousarray(decode(alpha,space),dtype=np.float32),alpha,space in GRAY_SPACES
-
-
 @lru_cache(maxsize=1)
 def rgba_decoding_kernel():
-    from ctypes import c_bool, c_size_t, c_ssize_t, c_void_p
+    from ctypes import c_bool, c_char_p, c_size_t, c_ssize_t, c_void_p
     import numpy as np
-    solve = getattr(native_paint_library(), 'arachne_decode_rgba_v2', None)
+    solve = getattr(native_paint_library(), 'arachne_decode_rgba_v3', None)
     if solve is None:
         return None
 
-    table = np.ctypeslib.ndpointer(dtype=np.float32, shape=(256,), flags=('C_CONTIGUOUS','ALIGNED'))
     output = np.ctypeslib.ndpointer(dtype=np.float32, ndim=3, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [c_void_p,c_ssize_t,c_size_t,c_size_t,c_size_t,c_size_t,table,table,c_bool,c_bool,output]
-    solve.restype = None
+    solve.argtypes = [c_void_p,c_ssize_t,c_size_t,c_size_t,c_size_t,c_size_t,c_char_p,c_size_t,c_bool,output]
+    solve.restype = c_bool
     def unpack(pixels,space,size=None):
         if pixels.shape[2:]!=(4,) or not pixels.size or pixels.dtype!=np.uint8:
             return None
@@ -1947,10 +1938,10 @@ def rgba_decoding_kernel():
         if pixels.strides[1:]!=(4,1):
             pixels = np.ascontiguousarray(pixels)
         result = np.empty((height,width,4),dtype=np.float32)
-        color,alpha,gray = _rgba_decode_tables(space)
-        solve(pixels.ctypes.data,pixels.strides[0],source_w,width,height,step,
-              color,alpha,gray,size is not None,result)
-        return result
+        name = space.encode('utf8')
+        if solve(pixels.ctypes.data,pixels.strides[0],source_w,width,height,step,
+                 name,len(name),size is not None,result):
+            return result
 
     return unpack
 
@@ -2363,20 +2354,19 @@ def material_texture_kernel():
     from ctypes import POINTER, byref, c_bool, c_size_t, c_uint8
     import numpy as np
 
-    solve = getattr(native_paint_library(), 'arachne_sample_texture_v2', None)
+    solve = getattr(native_paint_library(), 'arachne_sample_texture_v3', None)
     if solve is None:
         return None
     Image,Coordinates = material_texture_view_types()
-    table = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
     pixels = np.ctypeslib.ndpointer(dtype=np.float64,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [POINTER(Image),POINTER(Coordinates),c_size_t,c_size_t,c_uint8,c_bool,table,table,pixels]
+    solve.argtypes = [POINTER(Image),POINTER(Coordinates),c_size_t,c_size_t,c_uint8,c_bool,c_bool,pixels]
     solve.restype = c_bool
 
-    def sample(image,u,v,mode,color,linear,*,premultiply=False,flip_v=False):
+    def sample(image,u,v,mode,srgb,*,premultiply=False,flip_v=False):
         source,coords = material_texture_image(image),material_texture_coordinates(u,v,flip_v)
         channels = 1 if image.ndim==2 else image.shape[2]
         output = np.empty((len(u),)+image.shape[2:],dtype=np.float64)
-        if not solve(byref(source),byref(coords),len(u),channels,mode,premultiply,color,linear,output):
+        if not solve(byref(source),byref(coords),len(u),channels,mode,premultiply,srgb,output):
             raise ValueError('材质贴图采样超出支持的通道或 UV 范围')
         return output
 
@@ -2401,20 +2391,19 @@ def material_plan_kernel():
     import numpy as np
 
     library = native_paint_library()
-    compile_plan = getattr(library, 'arachne_compile_material_plan_v1', None)
+    compile_plan = getattr(library, 'arachne_compile_material_plan_v2', None)
     if compile_plan is None:
         return None
     solve = library.arachne_evaluate_material_plan_v1
     release = library.arachne_free_material_plan_v1
     samples = graph_samples_type()
     extent = c_int64 * 2
-    table = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
     ids = np.ctypeslib.ndpointer(dtype=np.int64,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
 
     class Image(Structure):
         _fields_ = [('pixels',c_void_p),('width',c_size_t),('height',c_size_t)]
 
-    compile_plan.argtypes = [c_char_p,c_size_t,table,table,c_bool,c_bool,c_void_p,c_size_t]
+    compile_plan.argtypes = [c_char_p,c_size_t,c_bool,c_bool,c_void_p,c_size_t]
     compile_plan.restype = c_void_p
     solve.argtypes = [c_void_p,POINTER(Image),c_size_t,POINTER(samples),c_size_t,
                       ids,c_size_t,extent,POINTER(samples),c_void_p]
@@ -2425,7 +2414,7 @@ def material_plan_kernel():
         saturating_indices = np.array([1e21]).astype(np.int64)[0] > 0
 
     class CompiledPlan:
-        def __init__(self, plan, images, srgb, linear):
+        def __init__(self, plan, images):
             self.images = tuple(np.ascontiguousarray(image) for image in images)
             if any(image.dtype != np.uint8 or image.shape[2:] != (4,) or min(image.shape[:2]) < 1
                    for image in self.images):
@@ -2433,7 +2422,7 @@ def material_plan_kernel():
             self.inputs = (Image*len(self.images))(*(Image(im.ctypes.data,im.shape[1],im.shape[0]) for im in self.images))
             settings = json.dumps(plan,separators=(',',':')).encode('utf8')
             error = create_string_buffer(512)
-            self.plan = compile_plan(settings,len(settings),srgb,linear,fused,saturating_indices,error,len(error))
+            self.plan = compile_plan(settings,len(settings),fused,saturating_indices,error,len(error))
             if not self.plan:
                 raise ValueError(error.value.decode('utf8'))
             finalize(self,release,self.plan)
@@ -2662,7 +2651,7 @@ def material_mask_stack_kernel():
     compile_mask = getattr(library,'arachne_compile_material_mask_v1',None)
     if compile_mask is None:
         return None
-    solve = getattr(library,"arachne_evaluate_material_mask_v2",None)
+    solve = getattr(library,"arachne_evaluate_material_mask_v3",None)
     if solve is None:
         return None
     free_mask = library.arachne_free_material_mask_v1
@@ -2690,10 +2679,9 @@ def material_mask_stack_kernel():
     class Anchor(Structure):
         _fields_ = [('values',c_void_p),('first',c_ssize_t),('count',c_size_t)]
 
-    table = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
     compile_mask.argtypes,compile_mask.restype = [c_char_p,c_size_t],c_void_p
     solve.argtypes = [c_void_p,POINTER(Geometry),c_void_p,POINTER(Sources),POINTER(Tile),
-                      POINTER(Anchor),table,c_void_p]
+                      POINTER(Anchor),c_void_p]
     solve.restype = c_bool
     free_mask.argtypes,free_mask.restype = [c_void_p],None
     create_cache.argtypes,create_cache.restype = [],c_void_p
@@ -2706,8 +2694,8 @@ def material_mask_stack_kernel():
         return samples(array.ctypes.data,*array.strides,0)
 
     class SurfaceMasks:
-        def __init__(self,surface,linear):
-            self.surface,self.linear = surface,linear
+        def __init__(self,surface):
+            self.surface = surface
             allowed,owners = surface.allowed,surface.owner
             triangles = surface.target_triangles
             if (allowed.ndim!=1 or allowed.dtype!=np.bool_ or owners.shape!=allowed.shape or
@@ -2783,7 +2771,7 @@ def material_mask_stack_kernel():
                     inputs[i] = Anchor(values.ctypes.data,start,len(values))
             result = np.empty(len(ids),np.float32 if self.image is None else np.float64)
             if not solve(self.plan,byref(self.scene.geometry),self.scene.cache,byref(self.inputs),
-                         byref(tile),inputs,self.scene.linear,result.ctypes.data):
+                         byref(tile),inputs,result.ctypes.data):
                 raise ValueError('材质蒙版像素计算失败')
             return result
 
@@ -3553,22 +3541,21 @@ def material_document_sampler():
     from ctypes import POINTER, byref, c_bool, c_size_t
     import numpy as np
 
-    solve = getattr(native_paint_library(), 'arachne_sample_material_document_v2', None)
+    solve = getattr(native_paint_library(), 'arachne_sample_material_document_v3', None)
     if solve is None:
         return None
     Image,Coordinates = material_texture_view_types()
-    table = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
     output = np.ctypeslib.ndpointer(dtype=np.float32,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [POINTER(Image),POINTER(Coordinates),c_size_t,c_bool,table,table,output,output,c_bool]
+    solve.argtypes = [POINTER(Image),POINTER(Coordinates),c_size_t,c_bool,c_bool,output,output,c_bool]
     solve.restype = c_bool
 
-    def sample(image,u,v,repeat,color,linear,scalar,*,flip_v=False):
+    def sample(image,u,v,repeat,srgb,scalar,*,flip_v=False):
         if image.shape[2:]!=(4,):
             raise ValueError('材质引用的绘制文档必须为 RGBA 图像')
         source,coords = material_texture_image(image),material_texture_coordinates(u,v,flip_v)
         texels = np.empty(len(u) if scalar else (len(u),3),dtype=np.float32)
         alpha = np.empty(len(u),dtype=np.float32)
-        if not solve(byref(source),byref(coords),len(u),repeat,color,linear,texels,alpha,scalar):
+        if not solve(byref(source),byref(coords),len(u),repeat,srgb,texels,alpha,scalar):
             raise ValueError('材质图像文档的 UV 坐标无效')
         return texels,alpha
 

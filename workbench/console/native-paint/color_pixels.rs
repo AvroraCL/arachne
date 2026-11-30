@@ -7,6 +7,39 @@ use std::sync::LazyLock;
 
 const BUCKETS: usize = 4096;
 
+pub(crate) static LINEAR_BYTES: [f32; 256] = {
+    let mut bytes = [0.0; 256];
+    let mut i = 0;
+    while i < bytes.len() {
+        bytes[i] = i as f32 / 255.0;
+        i += 1;
+    }
+    bytes
+};
+
+pub(crate) static SRGB_BYTES: LazyLock<[f32; 256]> = LazyLock::new(|| {
+    let decode = select_transfer::<false>(1);
+    LINEAR_BYTES.map(|value| decode([value; 3], [0.0; 3], false)[0])
+});
+
+#[inline]
+pub(crate) fn texture_decode_table(srgb: bool) -> &'static [f32; 256] {
+    if srgb { &SRGB_BYTES } else { &LINEAR_BYTES }
+}
+
+pub(crate) fn working_decode_table(space: &str) -> [f32; 256] {
+    let spec = document_transfer(space, false);
+    match spec.kind {
+        0 => LINEAR_BYTES,
+        1 => *SRGB_BYTES,
+        kind => {
+            let decode = select_transfer::<false>(kind);
+            let params = spec.curve.map(|value| value as f32);
+            LINEAR_BYTES.map(|value| decode([value; 3], params, false)[0])
+        }
+    }
+}
+
 pub(crate) struct SrgbQuantization {
     codes: [u8; BUCKETS + 1],
     boundaries: [f32; 256],
@@ -204,20 +237,23 @@ fn decode_rows<const GRAY: bool>(
 /// dimensions and step is readable for source_width pixels at its signed
 /// byte pitch. At step 1, row and column indices are direct. For step > 1
 /// each axis reads the two neighbors at index * step + step / 2 - 1 and +0.
-/// Output is aligned, disjoint and has width * height entries. Both tables
-/// contain 256 aligned floats.
+/// Output is aligned, disjoint and has width * height entries. Space names
+/// the working space and is readable for space_length bytes.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_decode_rgba_v2(
+pub unsafe extern "C" fn arachne_decode_rgba_v3(
     pixels: *const u8, pitch: isize, source_width: usize, width: usize, height: usize, step: usize,
-    color: &[f32; 256], alpha: &[f32; 256], gray: bool, reverse_rows: bool,
+    space: *const u8, space_length: usize, reverse_rows: bool,
     output: *mut MaybeUninit<[f32; 4]>,
-) {
+) -> bool {
+    let Ok(space) = std::str::from_utf8(unsafe { from_raw_parts(space, space_length) }) else { return false };
     let output = unsafe { from_raw_parts_mut(output, width * height) };
     let row = |y: usize| unsafe { pixels.offset(y as isize * pitch).cast::<[u8; 4]>() };
-    let transfer = DecodeRgba { color, alpha };
-    if gray {
+    let color = working_decode_table(space);
+    let transfer = DecodeRgba { color: &color, alpha: &LINEAR_BYTES };
+    if matches!(space, "gray-g22" | "gray-linear") {
         decode_rows::<true>(row, source_width, [width, height], step, reverse_rows, transfer, output);
     } else {
         decode_rows::<false>(row, source_width, [width, height], step, reverse_rows, transfer, output);
     }
+    true
 }

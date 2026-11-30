@@ -1,5 +1,4 @@
 """Evaluate the validated PBR instruction plan in bounded-size linear-light tiles."""
-from paint_channels import LINEAR_BYTES, SRGB_BYTES
 from paint_kernel import material_image_cache_kernel, material_plan_kernel
 
 
@@ -79,7 +78,7 @@ class MaterialGraph:
         compile_plan = material_plan_kernel()
         if compile_plan is None:
             raise RuntimeError('缺少材质图原生内核，请重新构建原生组件或更新桌面版')
-        self.evaluate = compile_plan(plan,self.images.values(),SRGB_BYTES,LINEAR_BYTES)
+        self.evaluate = compile_plan(plan,self.images.values())
 
     @staticmethod
     def identity(paint, indices, width, height, uv=None):

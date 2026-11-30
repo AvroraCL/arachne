@@ -4,8 +4,11 @@ from functools import lru_cache
 
 import numpy as np
 from image_color_spaces import decode, encode
-from paint_channels import CHANNELS, LINEAR_BYTES, RGB, SRGB, SRGB_BYTES
+from paint_channels import CHANNELS, RGB, SRGB
 from paint_kernel import graph_samples_type, material_normal_uv_kernel, native_paint_library
+
+LINEAR_BYTES = np.arange(256,dtype=np.float32)/255
+SRGB_BYTES = decode(LINEAR_BYTES)
 
 
 @lru_cache(maxsize=1)
@@ -13,16 +16,15 @@ def material_graph_texture_kernel():
     from ctypes import POINTER, byref, c_bool, c_size_t, c_void_p
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_sample_graph_texture_v1',None)
+    solve = getattr(native_paint_library(),'arachne_sample_graph_texture_v2',None)
     if solve is None:
         return None
     samples = graph_samples_type()
-    table = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
     output = np.ctypeslib.ndpointer(dtype=np.float64,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [c_void_p,c_size_t,c_size_t,POINTER(samples),c_size_t,table,table,output]
+    solve.argtypes = [c_void_p,c_size_t,c_size_t,POINTER(samples),c_size_t,c_bool,output]
     solve.restype = c_bool
 
-    def sample(image,uv,color,linear):
+    def sample(image,uv,srgb):
         if (image.dtype!=np.uint8 or image.shape[2:]!=(4,) or min(image.shape[:2])<1
                 or uv.shape[1:]!=(2,) or uv.dtype not in (np.float32,np.float64) or not uv.flags.aligned):
             return None
@@ -30,7 +32,7 @@ def material_graph_texture_kernel():
         source = np.ascontiguousarray(image)
         coords = samples(uv.ctypes.data,*uv.strides,uv.itemsize==8)
         result = np.empty((len(uv),5),np.float64)
-        if solve(source.ctypes.data,width,height,byref(coords),len(uv),color,linear,result):
+        if solve(source.ctypes.data,width,height,byref(coords),len(uv),srgb,result):
             return result
 
     return sample
@@ -327,7 +329,7 @@ def material_wave_kernel():
 
 def sample_graph_texture(image,uv,srgb):
     if (sample := material_graph_texture_kernel()) is not None:
-        return sample(image,uv,SRGB_BYTES if srgb else LINEAR_BYTES,LINEAR_BYTES)
+        return sample(image,uv,srgb)
 
 
 def blend_channel(backdrop, paint, mode):

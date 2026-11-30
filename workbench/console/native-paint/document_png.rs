@@ -1,10 +1,9 @@
 //! Stream drawing PNGs, placed images and selection coverage.
 
 use crate::byte_box::BoxFilter;
-use crate::color_pixels::DecodeRgba;
+use crate::color_pixels::{working_decode_table, DecodeRgba, LINEAR_BYTES};
 use crate::icc::{png_cicp_space, profile_bytes};
 use crate::icc_pixels::{convert_rgba_in_place, with_rgba_conversion};
-use crate::transfer::{document_transfer, select_transfer};
 use png::{BitDepth, ColorType, Decoder, DeflateCompression, Encoder, Filter, Info, ScaledFloat, SrgbRenderingIntent, Transformations};
 use std::borrow::Cow;
 use std::fs::File;
@@ -718,16 +717,6 @@ unsafe fn decode_profiled_floats(
     Ok(1)
 }
 
-const UNIT_BYTES: [f32; 256] = {
-    let mut bytes = [0.0; 256];
-    let mut i = 0;
-    while i < bytes.len() {
-        bytes[i] = i as f32 / 255.0;
-        i += 1;
-    }
-    bytes
-};
-
 /// Decode authored or color-managed PNGs directly into the requested layout.
 ///
 /// # Safety
@@ -770,12 +759,9 @@ pub unsafe extern "C" fn arachne_decode_document_raster_v4(
             return Ok(status);
         }
 
-        let gray = matches!(transfer, "gray-g22" | "gray-linear");
-        let params = document_transfer(transfer, false);
-        let curve = select_transfer::<false>(params.kind);
-        let params = params.curve.map(|x| x as f32);
-        let colors = UNIT_BYTES.map(|code| curve([code; 3], params, false)[0]);
-        let transfer = DecodeRgba { color: &colors, alpha: &UNIT_BYTES };
+        let gray = gray_space(transfer);
+        let colors = working_decode_table(transfer);
+        let transfer = DecodeRgba { color: &colors, alpha: &LINEAR_BYTES };
         if let Some((source, target)) = conversion {
             let convert = |pixels: &mut [[u8; 4]]| convert_rgba_in_place(pixels, &source, target);
             return unsafe { decode_profiled_floats(reader, request, output, count, convert, transfer, gray) };

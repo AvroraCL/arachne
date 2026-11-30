@@ -1,5 +1,6 @@
 //! Compile the linked PBR graph once and evaluate its tiles with the material kernels.
 
+use crate::color_pixels::{texture_decode_table, LINEAR_BYTES, SRGB_BYTES};
 use crate::material_noise::arachne_material_noise_v1;
 use crate::material_ramp::{
     arachne_combine_material_rgb_v1, arachne_material_ramp_v1, arachne_mix_material_colors_v1,
@@ -10,7 +11,7 @@ use crate::material_surface::{
     SurfaceInput,
 };
 use crate::material_wave::arachne_material_wave_v1;
-use crate::sampling::arachne_sample_graph_texture_v1;
+use crate::sampling::arachne_sample_graph_texture_v2;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -120,8 +121,6 @@ pub struct Plan {
     surface: Option<Surface>,
     images: usize,
     slots: usize,
-    table: [f32; 256],
-    linear: [f32; 256],
     fused: bool,
     saturating_indices: bool,
 }
@@ -157,8 +156,6 @@ fn choices(value: &Value, items: &[&str]) -> Result<u8> {
 impl Plan {
     fn compile(
         input: InputPlan,
-        table: [f32; 256],
-        linear: [f32; 256],
         fused: bool,
         saturating_indices: bool,
     ) -> Result<Self> {
@@ -167,11 +164,10 @@ impl Plan {
             surface: None,
             images: 0,
             slots: 0,
-            table,
-            linear,
             fused,
             saturating_indices,
         };
+        let table = &*SRGB_BYTES;
         let mut published: HashMap<String, Vec<(&str, Port)>> = HashMap::new();
         let mut complete = false;
         for InputNode {
@@ -206,7 +202,7 @@ impl Plan {
             };
             let s = |key| scalar(&p[key]).map(Source::Scalar);
             let number = |key| scalar(&p[key]).map(Scalar::number);
-            let color = |key| rgb(p[key].as_str().ok_or(INVALID)?, &table).map(Source::Color);
+            let color = |key| rgb(p[key].as_str().ok_or(INVALID)?, table).map(Source::Color);
             let zero = Source::Scalar(Scalar::Float(0.0));
             let fields = |ports: &[(&'static str, Source)]| {
                 ports
@@ -336,7 +332,7 @@ impl Plan {
                 }
                 "ramp" => {
                     let mut stops = Vec::new();
-                    let mut colors = vec![rgb(p["low"].as_str().ok_or(INVALID)?, &table)?];
+                    let mut colors = vec![rgb(p["low"].as_str().ok_or(INVALID)?, table)?];
                     if let Some(keys) = p["stops"].as_array().filter(|keys| !keys.is_empty()) {
                         stops.push(0.0);
                         for key in keys {
@@ -345,23 +341,23 @@ impl Plan {
                                 return Err(INVALID);
                             }
                             stops.push(position);
-                            colors.push(rgb(key["color"].as_str().ok_or(INVALID)?, &table)?);
+                            colors.push(rgb(key["color"].as_str().ok_or(INVALID)?, table)?);
                         }
                         stops.push(1.0);
                     }
-                    colors.push(rgb(p["high"].as_str().ok_or(INVALID)?, &table)?);
+                    colors.push(rgb(p["high"].as_str().ok_or(INVALID)?, table)?);
                     plan.nodes
                         .push(Node::Ramp(get("value", s("value")?)?, stops, colors));
                     fields(&[("color", slot(Kind::Color))])
                 }
                 "pbr" => {
                     let base = [
-                        Source::Color(rgb(p["color"].as_str().unwrap_or("#262a30"), &table)?),
+                        Source::Color(rgb(p["color"].as_str().unwrap_or("#262a30"), table)?),
                         Source::Scalar(Scalar::Int(0)),
                         Source::Scalar(Scalar::Float(0.46)),
-                        Source::Color(rgb(p["normal"].as_str().unwrap_or("#8080ff"), &linear)?),
+                        Source::Color(rgb(p["normal"].as_str().unwrap_or("#8080ff"), &LINEAR_BYTES)?),
                         Source::Scalar(Scalar::Float(0.5)),
-                        Source::Color(rgb(p["emission"].as_str().unwrap_or("#000000"), &table)?),
+                        Source::Color(rgb(p["emission"].as_str().unwrap_or("#000000"), table)?),
                         Source::Scalar(Scalar::Int(1)),
                         Source::Scalar(Scalar::Int(1)),
                     ];
@@ -778,17 +774,15 @@ impl Tile<'_> {
                 Node::Image(source, index, srgb) => {
                     let uv = self.get(*source);
                     let image = &images[*index];
-                    let color = if *srgb { &plan.table } else { &plan.linear };
                     let mut result = Vec::<[f64; 5]>::with_capacity(self.count);
                     let success = unsafe {
-                        arachne_sample_graph_texture_v1(
+                        arachne_sample_graph_texture_v2(
                             image.data,
                             image.width,
                             image.height,
                             &uv.data,
                             self.count,
-                            color,
-                            &plan.linear,
+                            *srgb,
                             result.spare_capacity_mut().as_mut_ptr(),
                         )
                     };
@@ -799,6 +793,7 @@ impl Tile<'_> {
                     } else {
                         // Match the graph's original repeat arithmetic when
                         // mapped coordinates overflow signed texel indices.
+                        let color = texture_decode_table(*srgb);
                         for row in 0..self.count {
                             let mut output = MaybeUninit::uninit();
                             let pixel = uv.component(0);
@@ -806,14 +801,13 @@ impl Tile<'_> {
                             desc.samples =
                                 desc.samples.wrapping_offset(row as isize * desc.row_stride);
                             let valid = unsafe {
-                                arachne_sample_graph_texture_v1(
+                                arachne_sample_graph_texture_v2(
                                     image.data,
                                     image.width,
                                     image.height,
                                     &desc,
                                     1,
-                                    color,
-                                    &plan.linear,
+                                    *srgb,
                                     &mut output,
                                 )
                             };
@@ -825,7 +819,7 @@ impl Tile<'_> {
                                     uv,
                                     row,
                                     color,
-                                    &plan.linear,
+                                    &LINEAR_BYTES,
                                     plan.saturating_indices,
                                 )
                             });
@@ -924,14 +918,12 @@ fn error_message(message: &str, error: &mut [u8]) {
 }
 
 /// # Safety
-/// JSON and diagnostic buffers have the given lengths, and both lookup tables
-/// contain 256 floats. Release a returned plan with arachne_free_material_plan_v1.
+/// JSON and diagnostic buffers have the given lengths. Release a returned
+/// plan with arachne_free_material_plan_v1.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_compile_material_plan_v1(
+pub unsafe extern "C" fn arachne_compile_material_plan_v2(
     json: *const u8,
     len: usize,
-    table: &[f32; 256],
-    linear: &[f32; 256],
     fused: bool,
     saturating_indices: bool,
     error: *mut u8,
@@ -939,7 +931,7 @@ pub unsafe extern "C" fn arachne_compile_material_plan_v1(
 ) -> *mut Plan {
     let result = serde_json::from_slice(unsafe { from_raw_parts(json, len) })
         .map_err(|_| INVALID)
-        .and_then(|plan| Plan::compile(plan, *table, *linear, fused, saturating_indices));
+        .and_then(|plan| Plan::compile(plan, fused, saturating_indices));
     match result {
         Ok(plan) => Box::into_raw(Box::new(plan)),
         Err(reason) => {

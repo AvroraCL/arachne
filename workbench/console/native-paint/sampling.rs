@@ -1,5 +1,6 @@
 //! Bilinear sampling for editable image transforms and material textures.
 
+use crate::color_pixels::{texture_decode_table, LINEAR_BYTES};
 use crate::filters::alpha_bounds_from_rows;
 use crate::material_ramp::GraphSamples;
 use crate::mask::Mask;
@@ -1345,14 +1346,15 @@ fn sample_texture<const C: usize, const PREMULTIPLY: bool, const OUTPUT: usize>(
 /// positive. Output is disjoint and has count records of 1, 3 or 4 components.
 /// Premultiplication requires RGBA.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_sample_texture_v2(
+pub unsafe extern "C" fn arachne_sample_texture_v3(
     image: &TextureImage, axes: &TextureCoordinates, count: usize, channels: usize,
-    mode: u8, premultiply: bool, color: &[f32; 256], linear: &[f32; 256], output: *mut f64,
+    mode: u8, premultiply: bool, srgb: bool, output: *mut f64,
 ) -> bool {
+    let color = texture_decode_table(srgb);
     macro_rules! sample {
         ($channels:literal, $premultiply:literal, $mode:literal, $output:expr) => {{
             let read = |y, x| unsafe { image.read::<$channels>(y, x) };
-            sample_texture::<$channels, $premultiply, $channels>(read, $output, color, linear,
+            sample_texture::<$channels, $premultiply, $channels>(read, $output, color, &LINEAR_BYTES,
                 |row| axes.locate::<$mode>(row, image), |pixel| pixel)
         }};
         ($channels:literal, $premultiply:literal) => {{
@@ -1379,17 +1381,18 @@ pub unsafe extern "C" fn arachne_sample_texture_v2(
 /// # Safety
 /// The source has width * height initialized RGBA texels and positive
 /// dimensions. UV describes count aligned pairs in f32 or f64. Output is
-/// disjoint and aligned for count records, and both tables have 256 entries.
+/// disjoint and aligned for count records.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_sample_graph_texture_v1(
+pub unsafe extern "C" fn arachne_sample_graph_texture_v2(
     image: *const [u8; 4], width: usize, height: usize, uv: &GraphSamples, count: usize,
-    color: &[f32; 256], linear: &[f32; 256], output: *mut MaybeUninit<[f64; 5]>,
+    srgb: bool, output: *mut MaybeUninit<[f64; 5]>,
 ) -> bool {
     let (image, output) = unsafe { (from_raw_parts(image, width * height), from_raw_parts_mut(output, count)) };
+    let color = texture_decode_table(srgb);
     let finish = |[r, g, b, a]: [f64; 4]| [r, g, b, a, linear_luminance64([r, g, b])];
     macro_rules! sample {
         ($kind:ty) => {{
-            sample_texture::<4, false, 5>(|y,x| image[y*width+x], output, color, linear, |row| {
+            sample_texture::<4, false, 5>(|y,x| image[y*width+x], output, color, &LINEAR_BYTES, |row| {
                 let u = unsafe { uv.sample::<$kind>(row, 0) };
                 let v = unsafe { uv.sample::<$kind>(row, 1) };
                 // Flip V before the half-texel shift, in the original UV precision.
@@ -1453,19 +1456,20 @@ pub(crate) fn sample_clamped_document_rgba(
 /// Image and UV views follow the texture sampler's stride requirements.
 /// Values and opacity have count disjoint entries with 1 or 3 components per value.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_sample_material_document_v2(
+pub unsafe extern "C" fn arachne_sample_material_document_v3(
     image: &TextureImage, axes: &TextureCoordinates, count: usize, repeat: bool,
-    color: &[f32; 256], linear: &[f32; 256], values: *mut f32, opacity: *mut f32, scalar: bool,
+    srgb: bool, values: *mut f32, opacity: *mut f32, scalar: bool,
 ) -> bool {
     let opacity = unsafe { from_raw_parts_mut(opacity.cast::<MaybeUninit<f32>>(), count) };
+    let color = texture_decode_table(srgb);
     macro_rules! sample {
         ($components:literal) => {{
             let values = unsafe { from_raw_parts_mut(values.cast::<MaybeUninit<[f32; $components]>>(), count) };
             unsafe {
                 if repeat {
-                    sample_document::<$components, 1>(image, axes, color, linear, values, opacity)
+                    sample_document::<$components, 1>(image, axes, color, &LINEAR_BYTES, values, opacity)
                 } else {
-                    sample_document::<$components, 0>(image, axes, color, linear, values, opacity)
+                    sample_document::<$components, 0>(image, axes, color, &LINEAR_BYTES, values, opacity)
                 }
             }
         }};
