@@ -5,7 +5,7 @@ use crate::composite::{select_channel_blend, NORMAL};
 use crate::material_ramp::GraphSamples;
 use crate::transfer::linear_luminance64;
 use std::ffi::c_void;
-use std::mem::MaybeUninit;
+use std::mem::{size_of, MaybeUninit};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 const WIDTH: usize = 14;
@@ -16,6 +16,7 @@ pub(crate) type WorkingPixel = [f32; WIDTH];
 pub(crate) enum FillSamples<'a, const C: usize> {
     Narrow(&'a [[f32; C]]),
     Wide(&'a [[f64; C]]),
+    Graph(&'a [WorkingPixel]),
 }
 
 fn blend_mode(name: &str) -> Result<u8, &'static str> {
@@ -51,6 +52,11 @@ impl FillBlend {
         let ink = match ink {
             FillSamples::Narrow(rows) => descriptor(rows.as_ptr().cast(), 4, rows.len(), 0),
             FillSamples::Wide(rows) => descriptor(rows.as_ptr().cast(), 8, rows.len(), 1),
+            FillSamples::Graph(rows) => {
+                assert_eq!(rows.len(), ids.len());
+                GraphSamples {samples: rows.as_ptr().cast::<f32>().wrapping_add(self.column).cast(),
+                    row_stride: (WIDTH * size_of::<f32>()) as isize, channel_stride: size_of::<f32>() as isize, kind: 0}
+            }
         };
         let empty = GraphSamples { samples: std::ptr::null(), row_stride: 0, channel_stride: 0, kind: 0 };
         let [cos, sin] = self.rotation.unwrap_or([1.0, 0.0]);
@@ -73,10 +79,10 @@ impl FillBlend {
     }
 }
 
-pub(crate) fn pack_bake_pixels(input: &[WorkingPixel], output: &mut [[u8; WIDTH]]) {
+pub(crate) fn pack_bake_pixels(input: &[WorkingPixel], output: &mut [[u8; WIDTH]], normalize: bool) {
     assert_eq!(input.len(), output.len());
     // These typed slices establish the packer's extent and disjointness.
-    unsafe { arachne_pack_material_v3(input.as_ptr(), output.as_mut_ptr().cast(), input.len(), WIDTH, true) };
+    unsafe { arachne_pack_material_v3(input.as_ptr(), output.as_mut_ptr().cast(), input.len(), WIDTH, normalize) };
 }
 
 // Use the same order as the material worker's three-component reduction.

@@ -794,9 +794,9 @@ export function paintInput(doc,binding=paintBinding(doc)){
   return {activeChannels:activePaintChannels(paint),fillMaterialPlans:fillMaterialPlans(doc),materialPlan:compileMaterialGraph(doc.paint.materialGraph,doc.paint.assets),materialFingerprint:materialFingerprint(doc),source:doc.source,paint,revision:doc.revision,bindingFingerprint:binding,...(modelFingerprint(doc)?{modelFingerprint:modelFingerprint(doc)}:{}),
     assets:Object.fromEntries(Object.keys(doc.paint.assets).map(id=>[id,assetPath(doc,id)]))};
 }
-export function usesNativeFillBake({paint,materialPlan,materialFingerprint}){
-  return !materialPlan&&!materialFingerprint&&paint.layers.every(layer=>
-    (layer.kind==='fill'||layer.kind==='group')&&!layer.materialId&&!layer.projector&&layer.space!=='uv'&&
+export function usesNativeFillBake({paint}){
+  return paint.layers.every(layer=>
+    (layer.kind==='fill'||layer.kind==='group')&&!Object.keys(layer.documentMaps??{}).length&&!layer.projector&&layer.space!=='uv'&&
     layer.fillProjection?.mode!=='triplanar'&&
     (layer.maskEnabled===false||!layer.maskStrokes?.length&&!layer.maskEffects?.some(effect=>effect.enabled&&effect.opacity>0)));
 }

@@ -10,6 +10,7 @@ import {chromium} from 'playwright-core';
 import {pythonExecutable} from '../python-runtime.mjs';
 import {newMaskEffect} from '../public/paint-mask-effects.mjs';
 import {mappedLibraryMaterial} from '../public/paint-library-maps.mjs';
+import {defaultMaterialGraph,makeNode} from '../public/material-graph.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
 const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-material-library-'));
@@ -861,20 +862,46 @@ try{
     }},
     {op:'add',kind:'fill',patch:{name:'纯色与标量',opacity:.43,blend:'screen',values:{color:'#685442',metallic:.13,roughness:.37}}}
   ]});
-  const nativeFill=await job(tiledRoute,'preview',{revision:staticFill.revision,requestId:'native-fill-byte-comparison'});
-  const bakeFolder=path.join(data,'projects',tiled.id,'jobs',nativeFill.id);
-  const config=JSON.parse(await fs.readFile(path.join(bakeFolder,'paint-input.json'),'utf8'));
-  const legacyInput=path.join(bakeFolder,'python-reference.json'),legacyOutput=path.join(bakeFolder,'python-reference');
-  await fs.writeFile(legacyInput,JSON.stringify({...config,out:legacyOutput}));
-  execFileSync(pythonExecutable(),['-X','utf8',path.join(root,'paint_worker.py'),legacyInput],{windowsHide:true,timeout:90000});
-  const reference=JSON.parse(await fs.readFile(path.join(legacyOutput,'report.json'),'utf8'));
-  assert.deepEqual(nativeFill.paintReport,reference);
-  for(const name of ['base.png','coverage.png']){
-    assert.deepEqual(await fs.readFile(path.join(bakeFolder,'paint',name)),await fs.readFile(path.join(legacyOutput,name)),name);
+  async function compareFrozenBake(document,requestId){
+    const nativeFill=await job(tiledRoute,'preview',{revision:document.revision,requestId});
+    const bakeFolder=path.join(data,'projects',tiled.id,'jobs',nativeFill.id);
+    const config=JSON.parse(await fs.readFile(path.join(bakeFolder,'paint-input.json'),'utf8'));
+    const legacyInput=path.join(bakeFolder,'python-reference.json'),legacyOutput=path.join(bakeFolder,'python-reference');
+    await fs.writeFile(legacyInput,JSON.stringify({...config,out:legacyOutput}));
+    execFileSync(pythonExecutable(),['-X','utf8',path.join(root,'paint_worker.py'),legacyInput],{windowsHide:true,timeout:90000});
+    const reference=JSON.parse(await fs.readFile(path.join(legacyOutput,'report.json'),'utf8'));
+    assert.deepEqual(nativeFill.paintReport,reference);
+    for(const name of ['base.png','coverage.png']){
+      assert.deepEqual(await fs.readFile(path.join(bakeFolder,'paint',name)),await fs.readFile(path.join(legacyOutput,name)),name);
+    }
+    return nativeFill.paintReport;
   }
-  const beforeGraph=await api(tiledPaint+'/undo',{revision:staticFill.revision,steps:2});
-  assert.deepEqual(beforeGraph.paint.layers,normalUpload.document.paint.layers);
+  await compareFrozenBake(staticFill,'native-fill-byte-comparison');
   console.log('PASS native UV fills, folder image mask, normal rotation and channel blending match the 4K reference bytes');
+  const graph=defaultMaterialGraph();
+  const wave=makeNode('wave',50,20,'job-wave');
+  const ramp=makeNode('ramp',150,20,'job-ramp');
+  const tint=makeNode('mix',250,20,'job-tint');
+  ramp.params.stops=[{position:.396,color:'#2459cd'}];
+  tint.params.factor=.36;
+  graph.nodes.push(wave,ramp,tint);
+  graph.links=graph.links.filter(link=>!['color','roughness'].includes(link.to.port));
+  for(const [source,output,target,input] of [
+    ['paint','color',tint.id,'a'],[wave.id,'value',ramp.id,'value'],[ramp.id,'color',tint.id,'b'],
+    [wave.id,'value','pbr','roughness'],[tint.id,'color','pbr','color']
+  ]) graph.links.push({from:{node:source,port:output},to:{node:target,port:input}});
+  const libraryGraph=mappedLibraryMaterial({color:patternUpload.asset.id,normal:normalUpload.asset.id},
+    normalUpload.document.paint.assets,{normalFormat:'directx'});
+  const layeredGraph=await api(tiledPaint+'/commands',{revision:staticFill.revision,operations:[
+    {op:'library',library:'materials',id:'native-test-material',action:'create',patch:{name:'节点贴图',graph:libraryGraph}},
+    {op:'update',id:staticFill.paint.layers.find(layer=>layer.name==='彩色平铺与法线').id,patch:{materialId:'native-test-material'}},
+    {op:'shader',graph}
+  ]});
+  const graphReport=await compareFrozenBake(layeredGraph,'native-graph-byte-comparison');
+  assert.equal(Object.keys(graphReport.graphSourceFiles).length,8);
+  console.log('PASS native root and library graphs preserve all eight 4K maps and all eight pre-graph renderer inputs');
+  const beforeGraph=await api(tiledPaint+'/undo',{revision:layeredGraph.revision,steps:3});
+  assert.deepEqual(beforeGraph.paint.layers,normalUpload.document.paint.layers);
   const tiledGraph=mappedLibraryMaterial({color:patternUpload.asset.id,normal:normalUpload.asset.id},normalUpload.document.paint.assets,{normalFormat:'directx'});
   const tilingSeed=await api(tiledPaint+'/commands',{revision:beforeGraph.revision,operations:[
     {op:'library',library:'materials',id:'pattern',action:'create',patch:{name:'四色材质',graph:tiledGraph}},

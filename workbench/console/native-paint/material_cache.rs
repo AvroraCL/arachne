@@ -143,7 +143,11 @@ impl MaterialImageCache {
     }
 
     pub(crate) fn bake_image(&mut self, file: PathBuf, channels: u8) -> Result<Arc<MaterialImage>> {
-        self.load(Key {file, channels, edge: 0, profile: String::new()}, None, true)
+        self.bake_profiled_image(file, channels, "")
+    }
+
+    pub(crate) fn bake_profiled_image(&mut self, file: PathBuf, channels: u8, profile: &str) -> Result<Arc<MaterialImage>> {
+        self.load(Key {file, channels, edge: 0, profile: profile.to_owned()}, None, true)
     }
 
     fn load(

@@ -2,6 +2,7 @@
 use crate::material_atlas::MaterialAtlas;
 use crate::material_bake_output::{write_bake, Channel, Config, Inputs, Pixel, CHANNELS};
 use crate::material_cache::{MaterialImage, MaterialImageCache};
+use crate::material_eval::BakeGraph;
 use crate::material_mix::{pack_bake_pixels, FillBlend, FillSamples, WorkingPixel};
 use crate::material_stack::{plan_bake, DRAW, GROUP, SKIP};
 use crate::sampling::sample_material_fill;
@@ -9,6 +10,7 @@ use crate::transfer::decode_srgb64;
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
@@ -39,6 +41,9 @@ struct Job {
     source: Source,
     paint: Paint,
     assets: IndexMap<String, PathBuf>,
+    material_plan: Option<Value>,
+    #[serde(default)]
+    fill_material_plans: HashMap<String, Value>,
     #[serde(default)]
     render_view: bool,
     out: PathBuf,
@@ -110,12 +115,29 @@ struct Tiling {
     rotation: f64,
 }
 
+impl Tiling {
+    fn transform(&self, [u, v]: [f64; 2], [cos, sin]: [f64; 2]) -> [f64; 2] {
+        let x = u - 0.5;
+        let y = v - 0.5;
+        [
+            (x * cos + y * sin) * self.repeat_x + 0.5 + self.offset_x,
+            (-x * sin + y * cos) * self.repeat_y.unwrap_or(self.repeat_x) + 0.5 + self.offset_y,
+        ]
+    }
+
+    fn rotation(&self) -> [f64; 2] {
+        let (sin, cos) = self.rotation.to_radians().sin_cos();
+        [cos, sin]
+    }
+}
+
 struct Layer {
     groups: Vec<usize>,
     opacity: f64,
     mask: Option<Arc<MaterialImage>>,
     mask_base: f32,
     tiling: Option<Tiling>,
+    graph: Option<Arc<BakeGraph>>,
     channels: Vec<Fill>,
 }
 
@@ -135,8 +157,39 @@ fn sample<const C: usize>(
     sample_material_fill(bytes, size, uv, repeat, srgb).ok_or_else(|| "材质贴图坐标无效".into())
 }
 
+struct TileCoordinates<'a> {
+    side: usize,
+    uv: &'a [[f64; 2]],
+    ids: &'a [isize],
+    texels: &'a [i64],
+}
+
+impl TileCoordinates<'_> {
+    fn tiled_graph_coordinates(&self, tiling: &Tiling) -> Vec<[f64; 2]> {
+        let scale = self.side as f64;
+        let rotation = tiling.rotation();
+        self.texels
+            .iter()
+            .map(|&texel| {
+                let index = texel as usize;
+                let u = ((index % self.side) as f64 + 0.5) / scale;
+                let v = 1.0 - ((index / self.side) as f64 + 0.5) / scale;
+                let [u, v] = tiling.transform([u, v], rotation);
+                [u, 1.0 - v]
+            })
+            .collect()
+    }
+}
+
 impl Layer {
-    fn apply(&self, result: &mut [WorkingPixel], ids: &[isize], uv: &[[f64; 2]]) -> Result<()> {
+    fn apply(
+        &self,
+        result: &mut [WorkingPixel],
+        tile: &TileCoordinates<'_>,
+        graph_work: &mut [WorkingPixel],
+    ) -> Result<()> {
+        let uv = tile.uv;
+        let ids = tile.ids;
         let weights = match &self.mask {
             Some(mask) => sample::<1>(mask, uv, false, false)?
                 .into_iter()
@@ -144,22 +197,42 @@ impl Layer {
                 .collect(),
             None => vec![self.opacity * f64::from(self.mask_base); ids.len()],
         };
-        let rotation = self.tiling.as_ref().map(|tile| {
-            let (sin, cos) = tile.rotation.to_radians().sin_cos();
-            (tile, cos, sin)
-        });
-        let mapped = rotation.map(|(tile, cos, sin)| {
+        if let Some(graph) = &self.graph {
+            let mapped = self
+                .tiling
+                .as_ref()
+                .map(|tiling| tile.tiled_graph_coordinates(tiling));
+            graph.evaluate(
+                result,
+                tile.texels,
+                tile.side,
+                mapped.as_deref(),
+                graph_work,
+            )?;
+            for fill in &self.channels {
+                match fill.constant {
+                    ValueInput::Scalar(_) => fill.blend.apply::<1>(
+                        result,
+                        ids,
+                        &weights,
+                        FillSamples::Graph(graph_work),
+                        None,
+                    ),
+                    _ => fill.blend.apply::<3>(
+                        result,
+                        ids,
+                        &weights,
+                        FillSamples::Graph(graph_work),
+                        None,
+                    ),
+                }
+            }
+            return Ok(());
+        }
+        let mapped = self.tiling.as_ref().map(|tiling| {
+            let rotation = tiling.rotation();
             uv.iter()
-                .map(|&[u, v]| {
-                    let x = u - 0.5;
-                    let y = v - 0.5;
-                    [
-                        (x * cos + y * sin) * tile.repeat_x + 0.5 + tile.offset_x,
-                        (-x * sin + y * cos) * tile.repeat_y.unwrap_or(tile.repeat_x)
-                            + 0.5
-                            + tile.offset_y,
-                    ]
-                })
+                .map(|&uv| tiling.transform(uv, rotation))
                 .collect::<Vec<_>>()
         });
         let repeat = mapped.is_some();
@@ -252,13 +325,24 @@ impl Layer {
 struct Stack {
     layers: Vec<Option<Layer>>,
     fills: Vec<usize>,
-    has_images: bool,
+    spatial: bool,
+    graph: Option<BakeGraph>,
     linear_base: WorkingPixel,
     encoded_base: Pixel,
 }
 
+struct BakePixels {
+    maps: Vec<Pixel>,
+    graph_source: Option<Vec<Pixel>>,
+}
+
 impl Stack {
-    fn prepare(paint: Paint, assets: &IndexMap<String, PathBuf>) -> Result<Self> {
+    fn prepare(
+        paint: Paint,
+        assets: &IndexMap<String, PathBuf>,
+        material_plan: Option<Value>,
+        mut fill_plans: HashMap<String, Value>,
+    ) -> Result<Self> {
         let defaults: Value = serde_json::from_str(include_str!(
             "uv-selection-wasm/src/material_graph/catalog.json"
         ))?;
@@ -280,9 +364,17 @@ impl Stack {
         let mut layers: Vec<Option<Layer>> = Vec::with_capacity(planned.len());
         let mut scopes: Vec<Vec<usize>> = Vec::with_capacity(planned.len());
         let mut fills = Vec::new();
-        let mut has_images = false;
+        let mut spatial = material_plan.is_some();
         let mut cache = MaterialImageCache::bake_cache();
-        let mut image = |id: &Value, channels| -> Result<_> {
+        let graph = material_plan
+            .map(|plan| BakeGraph::new(plan, assets, &mut cache))
+            .transpose()?;
+        let mut fill_graphs: HashMap<String, Arc<BakeGraph>> = HashMap::new();
+        let image = |id: &Value,
+                     channels,
+                     cache: &mut MaterialImageCache,
+                     spatial: &mut bool|
+         -> Result<_> {
             if id.is_null() {
                 return Ok(None);
             }
@@ -290,7 +382,7 @@ impl Stack {
                 .as_str()
                 .and_then(|id| assets.get(id))
                 .ok_or("材质图片依赖不存在")?;
-            has_images = true;
+            *spatial = true;
             Ok(Some(cache.bake_image(file.clone(), channels)?))
         };
         for (index, (entry, plan)) in paint.layers.into_iter().zip(planned).enumerate() {
@@ -309,7 +401,7 @@ impl Stack {
                 .unwrap_or_default();
             let opacity = entry["opacity"].as_f64().unwrap_or(1.0);
             let mask = if plan.mask_enabled {
-                image(&entry["mask"], 1)?
+                image(&entry["mask"], 1, &mut cache, &mut spatial)?
             } else {
                 None
             };
@@ -329,18 +421,38 @@ impl Stack {
                 fills.push(index);
             }
             let tiling: Option<Tiling> = serde_json::from_value(entry["tiling"].clone())?;
-            let rotation = tiling.as_ref().and_then(|tile| {
-                (tile.rotation != 0.0).then(|| {
-                    let (sin, cos) = tile.rotation.to_radians().sin_cos();
-                    [cos, sin]
-                })
-            });
+            let rotation = tiling
+                .as_ref()
+                .filter(|tile| tile.rotation != 0.0)
+                .map(Tiling::rotation);
+            let layer_graph = if let Some(id) = entry["materialId"].as_str() {
+                spatial = true;
+                if let Some(graph) = fill_graphs.get(id) {
+                    Some(Arc::clone(graph))
+                } else {
+                    let plan = fill_plans.remove(id).ok_or("填充层引用的材质不存在")?;
+                    let graph = Arc::new(BakeGraph::new(plan, assets, &mut cache)?);
+                    fill_graphs.insert(id.to_owned(), Arc::clone(&graph));
+                    Some(graph)
+                }
+            } else {
+                None
+            };
             let mut channels = Vec::new();
             for (channel, &amount) in CHANNELS.iter().zip(&plan.channels) {
                 if group || amount <= 0.0 {
                     continue;
                 }
-                let texture = image(&entry["maps"][channel.name], channel.samples as u8)?;
+                let texture = if layer_graph.is_some() {
+                    None
+                } else {
+                    image(
+                        &entry["maps"][channel.name],
+                        channel.samples as u8,
+                        &mut cache,
+                        &mut spatial,
+                    )?
+                };
                 let value = entry["values"]
                     .get(channel.name)
                     .unwrap_or(&defaults[channel.name]["value"]);
@@ -353,7 +465,7 @@ impl Stack {
                     channel.start,
                     amount,
                     mode.as_str().unwrap_or("normal"),
-                    if texture.is_some() && channel.name == "normal" {
+                    if (texture.is_some() || layer_graph.is_some()) && channel.name == "normal" {
                         rotation
                     } else {
                         None
@@ -371,21 +483,27 @@ impl Stack {
                 mask,
                 mask_base: mask_base as f32,
                 tiling,
+                graph: layer_graph,
                 channels,
             }));
         }
         Ok(Self {
             layers,
             fills,
-            has_images,
+            spatial,
+            graph,
             linear_base,
             encoded_base,
         })
     }
 
-    fn tile(&self, uv: &[[f64; 2]], result: &mut [WorkingPixel]) -> Result<()> {
+    fn tile(
+        &self,
+        tile: &TileCoordinates<'_>,
+        result: &mut [WorkingPixel],
+        graph_work: &mut [WorkingPixel],
+    ) -> Result<()> {
         result.fill(self.linear_base);
-        let ids: Vec<_> = (0..result.len() as isize).collect();
         let mut groups: Vec<(usize, Vec<WorkingPixel>)> = Vec::new();
         let mut available = Vec::new();
         for target in self.fills.iter().map(Some).chain(std::iter::once(None)) {
@@ -401,7 +519,7 @@ impl Stack {
                 self.layers[group]
                     .as_ref()
                     .unwrap()
-                    .finish_group(result, &backdrop, uv)?;
+                    .finish_group(result, &backdrop, tile.uv)?;
                 available.push(backdrop);
             }
             for &group in &next[shared..] {
@@ -411,23 +529,45 @@ impl Stack {
                 groups.push((group, backdrop));
             }
             if let Some(layer) = layer {
-                layer.apply(result, &ids, uv)?;
+                layer.apply(result, tile, graph_work)?;
             }
         }
         Ok(())
     }
 
-    fn bake(&self, side: usize) -> Result<Vec<Pixel>> {
-        if !self.has_images {
+    fn bake(&self, side: usize) -> Result<BakePixels> {
+        if !self.spatial {
             let mut linear = [[0.0; 14]];
-            self.tile(&[[0.0, 0.0]], &mut linear)?;
+            self.tile(
+                &TileCoordinates {
+                    side,
+                    uv: &[[0.0, 0.0]],
+                    ids: &[0],
+                    texels: &[],
+                },
+                &mut linear,
+                &mut [],
+            )?;
             let mut pixel = [[0; 14]];
-            pack_bake_pixels(&linear, &mut pixel);
-            return Ok(vec![pixel[0]; side * side]);
+            pack_bake_pixels(&linear, &mut pixel, true);
+            return Ok(BakePixels {
+                maps: vec![pixel[0]; side * side],
+                graph_source: None,
+            });
         }
         const TILE: usize = 32768;
         let mut pixels = vec![[0; 14]; side * side];
         let mut working = vec![[0.0; 14]; TILE];
+        let needs_graph = self.graph.is_some()
+            || self
+                .layers
+                .iter()
+                .flatten()
+                .any(|layer| layer.graph.is_some());
+        let mut graph_work = vec![[0.0; 14]; if needs_graph { TILE } else { 0 }];
+        let mut graph_source = self.graph.as_ref().map(|_| vec![[0; 14]; side * side]);
+        let ids: Vec<_> = (0..TILE as isize).collect();
+        let mut texels = Vec::with_capacity(if needs_graph { TILE } else { 0 });
         let edge = (side - 1) as f64;
         for (tile, out) in pixels.chunks_mut(TILE).enumerate() {
             let start = tile * TILE;
@@ -440,10 +580,33 @@ impl Stack {
                 })
                 .collect();
             let result = &mut working[..out.len()];
-            self.tile(&uv, result)?;
-            pack_bake_pixels(result, out);
+            let graph_work = &mut graph_work[..if needs_graph { out.len() } else { 0 }];
+            if needs_graph {
+                texels.clear();
+                texels.extend(start as i64..(start + out.len()) as i64);
+            }
+            self.tile(
+                &TileCoordinates {
+                    side,
+                    uv: &uv,
+                    ids: &ids[..out.len()],
+                    texels: &texels,
+                },
+                result,
+                graph_work,
+            )?;
+            if let Some((graph, source)) = self.graph.as_ref().zip(graph_source.as_mut()) {
+                pack_bake_pixels(result, &mut source[start..start + out.len()], false);
+                graph.evaluate(result, &texels, side, None, graph_work)?;
+                pack_bake_pixels(graph_work, out, true);
+            } else {
+                pack_bake_pixels(result, out, true);
+            }
         }
-        Ok(pixels)
+        Ok(BakePixels {
+            maps: pixels,
+            graph_source,
+        })
     }
 }
 
@@ -452,6 +615,8 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
         source,
         paint,
         assets,
+        material_plan,
+        fill_material_plans,
         render_view,
         out,
         mut inputs,
@@ -459,7 +624,7 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
     let step = if inputs.draft { 4 } else { 1 };
     let (side, masks) =
         MaterialAtlas::bake_masks(source.cache_run, source.bundle, source.material, step)?;
-    let stack = Stack::prepare(paint, &assets)?;
+    let stack = Stack::prepare(paint, &assets, material_plan, fill_material_plans)?;
     let pixels = stack.bake(side)?;
     inputs.asset_fingerprints = assets.into_keys().collect();
     write_bake(
@@ -470,8 +635,8 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
             inputs,
         },
         [side, side],
-        &pixels,
-        None,
+        &pixels.maps,
+        pixels.graph_source.as_deref(),
         masks.each_ref().map(Vec::as_slice),
     )
 }

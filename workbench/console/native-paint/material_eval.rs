@@ -1,6 +1,8 @@
 //! Compile the linked PBR graph once and evaluate its tiles with the material kernels.
 
 use crate::color_pixels::{texture_decode_table, LINEAR_BYTES, SRGB_BYTES};
+use crate::material_cache::{MaterialImage, MaterialImageCache};
+use crate::material_mix::WorkingPixel;
 use crate::material_noise::arachne_material_noise_v1;
 use crate::material_ramp::{
     arachne_combine_material_rgb_v1, arachne_material_ramp_v1, arachne_mix_material_colors_v1,
@@ -12,13 +14,16 @@ use crate::material_surface::{
 };
 use crate::material_wave::arachne_material_wave_v1;
 use crate::sampling::arachne_sample_graph_texture_v2;
+use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::{size_of, MaybeUninit};
+use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
+use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, &'static str>;
 const INVALID: &str = "材质图节点或端口无效";
@@ -508,6 +513,98 @@ pub struct ImageField {
     data: *const [u8; 4],
     width: usize,
     height: usize,
+}
+
+pub(crate) struct BakeGraph {
+    plan: Plan,
+    images: Vec<Arc<MaterialImage>>,
+}
+
+impl BakeGraph {
+    pub(crate) fn new(
+        graph: Value,
+        assets: &IndexMap<String, PathBuf>,
+        cache: &mut MaterialImageCache,
+    ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
+        let input: InputPlan = serde_json::from_value(graph)?;
+        // Match the bundled worker's ARM floating-point behavior. The native
+        // planner keeps this policy independent of the presence of NumPy.
+        let arm = cfg!(target_arch = "aarch64");
+        let mut images = Vec::new();
+        for node in input.nodes.iter().filter(|node| node.kind == "image") {
+            let Some(asset) = node.params["asset"]
+                .as_str()
+                .filter(|asset| !asset.is_empty())
+            else {
+                continue;
+            };
+            let file = assets.get(asset).ok_or("节点图像素材不存在")?;
+            let profile = match node.params["colorSpace"].as_str() {
+                None | Some("srgb" | "linear") => "",
+                Some(profile) => profile,
+            };
+            images.push(cache.bake_profiled_image(file.clone(), 4, profile)?);
+        }
+        Ok(Self {
+            plan: Plan::compile(input, arm, arm)?,
+            images,
+        })
+    }
+
+    pub(crate) fn evaluate(
+        &self,
+        paint: &[WorkingPixel],
+        indices: &[i64],
+        side: usize,
+        uv: Option<&[[f64; 2]]>,
+        out: &mut [WorkingPixel],
+    ) -> Result<()> {
+        assert_eq!(paint.len(), indices.len());
+        assert_eq!(paint.len(), out.len());
+        assert!(uv.is_none_or(|uv| uv.len() == paint.len()));
+        let images: Vec<_> = self
+            .images
+            .iter()
+            .map(|image| {
+                let (pixels, [width, height]) = image.bytes();
+                debug_assert_eq!(pixels.len(), width * height * 4);
+                ImageField {
+                    data: pixels.as_ptr().cast(),
+                    width,
+                    height,
+                }
+            })
+            .collect();
+        let samples = GraphSamples {
+            samples: paint.as_ptr().cast(),
+            row_stride: size_of::<WorkingPixel>() as isize,
+            channel_stride: size_of::<f32>() as isize,
+            kind: 0,
+        };
+        let uv = uv.map(|values| GraphSamples {
+            samples: values.as_ptr().cast(),
+            row_stride: size_of::<[f64; 2]>() as isize,
+            channel_stride: size_of::<f64>() as isize,
+            kind: 1,
+        });
+        // The Arc-owned images and typed slices outlive this call. The output
+        // slice has exclusive access and uses the same layout as the input.
+        let success = unsafe {
+            arachne_evaluate_material_plan_v1(
+                &self.plan,
+                images.as_ptr(),
+                images.len(),
+                &samples,
+                14,
+                indices.as_ptr(),
+                paint.len(),
+                &[side as i64; 2],
+                uv.as_ref().map_or(null(), std::ptr::from_ref),
+                out.as_mut_ptr().cast(),
+            )
+        };
+        success.then_some(()).ok_or("材质图计算缓冲格式无效")
+    }
 }
 
 fn with_large_uv(
