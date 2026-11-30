@@ -6,7 +6,7 @@ import {paintToolsPath} from '../paint-tools.mjs';
 import {imageDocumentOperation,validateImageDocuments,surfaceToImageCommand,hasImageLayerMask,imageDocumentLimit,imageClippingBase} from '../public/image-documents.mjs';
 import {imageDocumentInput,imageMoveTilesInput,materialFingerprint} from '../paint.mjs';
 import {newImageAdjustment,checkImageAdjustment,imageBlendModes} from '../public/image-adjustments.mjs';
-import {mapImageMaskPoint} from '../public/image-warp.mjs';
+import {mapImageMaskPoint,mapImageMaskPoints} from '../public/image-warp.mjs';
 test('sparse replay keeps opacity, erasing, and transform order across batch flushes',()=>{
  const script=`import numpy as np
 from image_documents import ImageSurface, composite_document
@@ -61,7 +61,13 @@ test('a linked mask follows repeated perspective and mesh edits, retaining the c
  assert.ok(Math.hypot(first[0]-second[0],first[1]-second[1])<1e-8);
  const back=mapImageMaskPoint(layer,layer.maskStrokes[0],first,true);
  assert.ok(Math.hypot(back[0]-.5,back[1]-.5)<1e-8);
- const sampled=[first,mapImageMaskPoint(layer,layer.maskStrokes[0],[.528,.5])];
+ const authored=[source,[.528,.5],[.1,.1]];
+ const sampled=mapImageMaskPoints(layer,layer.maskStrokes[0],authored);
+ assert.deepEqual(sampled,authored.map(point=>mapImageMaskPoint(layer,layer.maskStrokes[0],point)));
+ assert.ok(Math.hypot(sampled[2][0]-.13,sampled[2][1]-.1)<1e-8);
+ const backPoints=mapImageMaskPoints(layer,layer.maskStrokes[0],sampled,true);
+ for(const [i,point] of backPoints.entries())
+   assert.ok(Math.hypot(point[0]-authored[i][0],point[1]-authored[i][1])<1e-8);
  const guide=mapImageMaskPoint(layer,layer.maskGradient,gradient.start);
  const beforeReset=structuredClone(paint.imageDocuments.doc);
  update({warp:null});

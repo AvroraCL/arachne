@@ -29,7 +29,7 @@ export function placedImageBounds(layer,assets){
   }
   if(!['shape','image'].includes(layer.kind))return null;
   const placement=imagePlacement(layer,assets);
-  return placement&&unionImageBounds((layer.warp?.points??quadPoints).map(placement.toCanvas).map(([x,y])=>[x,y,x,y]));
+  return placement&&unionImageBounds(placement.toCanvasPoints(layer.warp?.points??quadPoints).map(([x,y])=>[x,y,x,y]));
 }
 const placementFields=['opacity','blend','visible','maskEnabled','maskDensity','maskFeather','x','y','scale','rotation','stretch'];
 

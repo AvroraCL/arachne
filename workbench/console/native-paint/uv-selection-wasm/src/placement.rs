@@ -1,0 +1,116 @@
+//! Placement and authored canvas transforms for editable image layers.
+
+use super::Point;
+use std::f64::consts::PI;
+use std::slice::from_raw_parts_mut;
+
+#[derive(Clone, Copy)]
+pub(super) struct Affine(pub(super) [f64; 6]);
+
+impl Affine {
+    pub(super) fn apply(self, [u, v]: Point) -> Point {
+        let [a, b, d, e, x, y] = self.0;
+        [a * u + d * v + x, b * u + e * v + y]
+    }
+
+    pub(super) fn undo(self, [u, v]: Point) -> Point {
+        let [a, b, d, e, x, y] = self.0;
+        let det = a * e - b * d;
+        [
+            (e * (u - x) - d * (v - y)) / det,
+            (-b * (u - x) + a * (v - y)) / det,
+        ]
+    }
+}
+
+/// Build the image placement and the matrix saved with a linked mask edit.
+#[no_mangle]
+pub extern "C" fn prepare_image_placement(
+    output: &mut [[f64; 6]; 2],
+    width: f64,
+    height: f64,
+    scale: f64,
+    stretch_x: f64,
+    stretch_y: f64,
+    rotation: f64,
+    x: f64,
+    y: f64,
+) {
+    let ratio = scale / width.max(height);
+    let width = width * ratio * stretch_x;
+    let height = height * ratio * stretch_y;
+    let angle = rotation * PI / 180.0;
+    let (c, s) = (angle.cos(), angle.sin());
+    *output = [
+        [width, height, c, s, x, y],
+        [
+            width * c,
+            width * s,
+            -height * s,
+            height * c,
+            x - (width * c - height * s) / 2.0,
+            y - (width * s + height * c) / 2.0,
+        ],
+    ];
+}
+
+/// # Safety
+/// The buffer holds a prepared placement followed by count writable pairs.
+#[no_mangle]
+pub unsafe extern "C" fn place_image_points(data: *mut f64, count: usize, inverse: bool) {
+    let [width, height, c, s, x, y] = unsafe { *data.cast::<[f64; 6]>() };
+    let points = unsafe { from_raw_parts_mut(data.add(6).cast::<Point>(), count) };
+    for point in points {
+        let [u, v] = *point;
+        *point = if inverse {
+            let (dx, dy) = (u - x, v - y);
+            [
+                0.5 + (dx * c + dy * s) / width,
+                0.5 + (-dx * s + dy * c) / height,
+            ]
+        } else {
+            let (u, v) = ((u - 0.5) * width, (v - 0.5) * height);
+            [x + u * c - v * s, y + u * s + v * c]
+        };
+    }
+}
+
+/// Apply a layer edit to an existing affine mapping for linked masks and gradients.
+#[no_mangle]
+pub extern "C" fn transform_image_space(
+    space: &mut [f64; 6],
+    x: f64,
+    y: f64,
+    dx: f64,
+    dy: f64,
+    sx: f64,
+    sy: f64,
+    rotation: f64,
+) {
+    let angle = rotation * PI / 180.0;
+    let (c, s) = (angle.cos(), angle.sin());
+    let [a, b, d, e] = [sx * c, sx * s, -sy * s, sy * c];
+    let tx = x + dx - a * x - d * y;
+    let ty = y + dy - b * x - e * y;
+    let [ax, ay, bx, by, ox, oy] = *space;
+    *space = [
+        a * ax + d * ay,
+        b * ax + e * ay,
+        a * bx + d * by,
+        b * bx + e * by,
+        a * ox + d * oy + tx,
+        b * ox + e * oy + ty,
+    ];
+}
+
+/// # Safety
+/// The first twelve values contain the two affine mappings, followed by
+/// count writable pairs in the first mapping's coordinates.
+#[no_mangle]
+pub unsafe extern "C" fn map_image_space_points(data: *mut f64, count: usize) {
+    let [from, to] = unsafe { *data.cast::<[[f64; 6]; 2]>() }.map(Affine);
+    let points = unsafe { from_raw_parts_mut(data.add(12).cast::<Point>(), count) };
+    for point in points {
+        *point = to.apply(from.undo(*point));
+    }
+}

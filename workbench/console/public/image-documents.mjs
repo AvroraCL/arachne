@@ -16,6 +16,7 @@ import {duplicateImageLayerBatch,imageLayerLimit,planImageLayerDelete,planImageL
 import {isStrokeBlock,checkStrokeBlock} from './stroke-blocks.mjs';
 import {imageLayoutTargets,layoutPoint} from './image-layout.mjs';
 import {identityImageSpace,imagePlacement,validImageWarp} from './image-warp.mjs';
+import {transformImageSpaceGeometry} from './uv-selection-geometry.mjs';
 const record=o=>o&&typeof o==='object'&&!Array.isArray(o),id=s=>typeof s==='string'&&/^[\w-]{1,100}$/.test(s),unit=n=>Number.isFinite(n)&&n>=0&&n<=1;
 const exact=(o,keys)=>record(o)&&Object.keys(o).every(k=>keys.includes(k));
 const label=s=>typeof s==='string'&&!!s.trim()&&s.length<=100;
@@ -36,13 +37,7 @@ const maskCoordinate=n=>Number.isFinite(n)&&Math.abs(n)<=4096;
 export const maskTransformIdentity=identityImageSpace;
 const validMaskTransform=m=>Array.isArray(m)&&m.length===6&&m.every(n=>Number.isFinite(n)&&Math.abs(n)<=4096)&&
   Math.abs(m[0]*m[3]-m[1]*m[2])>1e-12;
-function transformImageSpace(space,{pivot,offset,angle,scale}){
-  const [sx,sy]=Array.isArray(scale)?scale:[scale,scale],radians=angle*Math.PI/180,c=Math.cos(radians),s=Math.sin(radians);
-  const [a,b,d,e]=[sx*c,sx*s,-sy*s,sy*c], [x,y]=pivot;
-  const tx=x+offset[0]-a*x-d*y,ty=y+offset[1]-b*x-e*y;
-  const [A,B,D,E,X,Y]=space??maskTransformIdentity;
-  return [a*A+d*B,b*A+e*B,a*D+d*E,b*D+e*E,a*X+d*Y+tx,b*X+e*Y+ty];
-}
+const transformImageSpace=(space,transform)=>transformImageSpaceGeometry(space??maskTransformIdentity,transform);
 function moveLayerMask(layer,transform){layer.maskTransform=transformImageSpace(layer.maskTransform,transform);}
 function retainMaskTransform(layer,previous){
   if(layer.maskLinked===false||!hasImageLayerMask(layer)||!['image','shape'].includes(layer.kind))return;

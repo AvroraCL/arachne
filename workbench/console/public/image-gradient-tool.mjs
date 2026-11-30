@@ -2,7 +2,8 @@ import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {chromeButton} from './area-chrome.mjs';
 import {maskTransformIdentity} from './image-documents.mjs';
-import {mapImageMaskPoint} from './image-warp.mjs';
+import {mapImageMaskPoint,mapImageMaskPoints} from './image-warp.mjs';
+import {mapImageSpaceGeometry} from './uv-selection-geometry.mjs';
 
 const svgNS='http://www.w3.org/2000/svg';
 const clamp=n=>Math.max(0,Math.min(1,n));
@@ -10,12 +11,6 @@ const sameOrigin=(a,b)=>a.id===b.id&&a.revision===b.revision&&a.documentId===b.d
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 const usable=gradient=>distance(gradient.start,gradient.end)>=1/4096;
 const reversed=gradient=>({...gradient,colors:[...gradient.colors].reverse(),alpha:[...gradient.alpha].reverse()});
-function mapPoint([u,v],from,to){
-  const [a,b,d,e,x,y]=from,[A,B,D,E,X,Y]=to,determinant=a*e-b*d;
-  const sx=(e*(u-x)-d*(v-y))/determinant,sy=(-b*(u-x)+a*(v-y))/determinant;
-  return [A*sx+D*sy+X,B*sx+E*sy+Y];
-}
-
 function snapped(point,anchor){
   const [dx,dy]=point.map((value,i)=>value-anchor[i]);
   const increment=Math.PI/4,angle=Math.round(Math.atan2(dy,dx)/increment)*increment;
@@ -65,9 +60,10 @@ export function createImageGradientTool({stage,canvas,parameters,signal,context,
   function displayGradient(state,gradient=currentGradient(state)){
     if(!gradient)return gradient;
     const to=state.layer?.gradientTransform;
-    const point=isMask(state)?p=>mapImageMaskPoint(state.layer,gradient,p):
-      to?p=>mapPoint(p,maskTransformIdentity,to):p=>p;
-    return {...gradient,start:point(gradient.start),end:point(gradient.end)};
+    const points=[gradient.start,gradient.end];
+    const [start,end]=isMask(state)?mapImageMaskPoints(state.layer,gradient,points):
+      to?mapImageSpaceGeometry(points,maskTransformIdentity,to):points;
+    return {...gradient,start,end};
   }
   function style(state,shapeValue=kind,transparent=fade){
     const stops={kind:shapeValue,colors:[state.colors.foreground,transparent?state.colors.foreground:state.colors.background],
@@ -137,7 +133,7 @@ export function createImageGradientTool({stage,canvas,parameters,signal,context,
     const position=canvasPoint(canvas,event).map(clamp);
     const point=event.shiftKey?snapped(position,current.anchor):position;
     current.gradient[current.handle]=current.mask?mapImageMaskPoint(current.layer,current.gradient,point,true):
-      current.space?mapPoint(point,current.space,maskTransformIdentity):point;
+      current.space?mapImageSpaceGeometry([point],current.space,maskTransformIdentity)[0]:point;
     layout();
     if(usable(current.gradient)&&!frame)frame=requestAnimationFrame(()=>{
       frame=0;
@@ -170,7 +166,7 @@ export function createImageGradientTool({stage,canvas,parameters,signal,context,
       }
     }
     if(!gradient){
-      const start=!mask&&space?mapPoint(pointIn,space,maskTransformIdentity):pointIn;
+      const start=!mask&&space?mapImageSpaceGeometry([pointIn],space,maskTransformIdentity)[0]:pointIn;
       const fields=previous&&(!mask||!layer.maskTransform&&!layer.maskWarpSteps?.length)?
         structuredClone(previous):{...style(state),...state.selection};
       gradient={...fields,start,end:start,

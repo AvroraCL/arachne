@@ -1,4 +1,5 @@
-import {sampleWarpGeometry,validateWarpGeometry,warpCssTransform} from './uv-selection-geometry.mjs';
+import {dragWarpGeometry,imagePlacementGeometry,mapMaskWarpGeometry,sampleWarpGeometry,
+  validateWarpGeometry,warpCssTransform} from './uv-selection-geometry.mjs';
 
 export const warpModes=[
   ['skew','斜切'],['distort','四角扭曲'],['perspective','透视'],['mesh','网格变形'],['smooth','平滑网格变形']
@@ -34,24 +35,8 @@ export function validImageWarp(warp){
 
 export function imagePlacement(layer,assets){
   const dimensions=layer.kind==='shape'?layer.shape:layer.embedded??assets[layer.asset];
-  if(!dimensions)return null;
-  const ratio=layer.scale/Math.max(dimensions.width,dimensions.height);
-  const width=dimensions.width*ratio*layer.stretch[0],height=dimensions.height*ratio*layer.stretch[1];
-  const angle=layer.rotation*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
-  return {
-    matrix:[width*c,width*s,-height*s,height*c,layer.x-(width*c-height*s)/2,layer.y-(width*s+height*c)/2],
-    toCanvas([u,v]){
-      const x=(u-.5)*width,y=(v-.5)*height;
-      return [layer.x+x*c-y*s,layer.y+x*s+y*c];
-    },
-    toLayer([x,y]){
-      const dx=x-layer.x,dy=y-layer.y;
-      return [.5+(dx*c+dy*s)/width,.5+(-dx*s+dy*c)/height];
-    }
-  };
+  return dimensions?imagePlacementGeometry(dimensions,layer):null;
 }
-
-const inUnitSquare=point=>point?.every(n=>n>=-1e-9&&n<=1+1e-9);
 
 export function warpPoints(warp,points,inverse=false,allowOutside=false){
   return warp?sampleWarpGeometry(warp,points,inverse,allowOutside):points;
@@ -66,27 +51,16 @@ export function imageQuadTransform(project,width,height){
 }
 
 export const identityImageSpace=Object.freeze([1,0,0,1,0,0]);
-function toSpace([u,v],[a,b,d,e,x,y]){
-  const det=a*e-b*d;
-  return [(e*(u-x)-d*(v-y))/det,(-b*(u-x)+a*(v-y))/det];
-}
-function fromSpace([u,v],[a,b,d,e,x,y]){
-  return [a*u+d*v+x,b*u+e*v+y];
-}
 
 // A mask edit uses the canvas coordinates at the time it was made.
-export function mapImageMaskPoint(layer,edit,point,inverse=false){
+export function mapImageMaskPoints(layer,edit,points,inverse=false){
   const current=layer.maskTransform??identityImageSpace,authored=edit.maskSpace??identityImageSpace;
   const steps=layer.maskWarpSteps?.slice(edit.maskWarpIndex??0)??[];
-  let local=toSpace(point,inverse?current:authored);
-  for(const {space,placement,from,to} of inverse?steps.reverse():steps){
-    const canvas=fromSpace(local,space);
-    const uv=toSpace(canvas,placement);
-    const source=warpPoint(inverse?to:from,uv,true);
-    const mapped=inUnitSquare(source)&&warpPoint(inverse?from:to,source,false);
-    if(mapped)local=toSpace(fromSpace(mapped,placement),space);
-  }
-  return fromSpace(local,inverse?authored:current);
+  return mapMaskWarpGeometry(points,current,authored,steps,inverse);
+}
+
+export function mapImageMaskPoint(layer,edit,point,inverse=false){
+  return mapImageMaskPoints(layer,edit,[point],inverse)[0];
 }
 
 export function warpMesh(points){
@@ -94,18 +68,5 @@ export function warpMesh(points){
 }
 
 export function dragWarpPoint(base,index,point){
-  const points=base.points.map(value=>[...value]);
-  const [dx,dy]=point.map((value,axis)=>value-points[index][axis]);
-  if(base.mode==='skew'){
-    const axis=Math.abs(dx)>=Math.abs(dy)?0:1;
-    const neighbor=axis===0?[1,0,3,2][index]:[3,2,1,0][index];
-    points[index][axis]+=axis?dy:dx;
-    points[neighbor][axis]+=axis?dy:dx;
-  }else if(base.mode==='perspective'){
-    const axis=Math.abs(dx)>=Math.abs(dy)?0:1;
-    const neighbor=axis===0?[1,0,3,2][index]:[3,2,1,0][index];
-    points[index][axis]+=axis?dy:dx;
-    points[neighbor][axis]-=axis?dy:dx;
-  }else points[index]=point;
-  return {...base,points};
+  return {...base,points:dragWarpGeometry(base,index,point)};
 }

@@ -9,6 +9,7 @@ use i_overlay::{
 use serde::{Deserialize, Serialize};
 
 mod draft;
+mod placement;
 mod warp;
 
 type Point = [f64; 2];

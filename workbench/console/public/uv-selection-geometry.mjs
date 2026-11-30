@@ -23,17 +23,34 @@ function coordinates(length){
   return new Float64Array(kernel.memory.buffer,coordinatePointer,length);
 }
 
-function warpBuffer(warp,count){
+function writePairs(data,offset,points){
+  for(const [x,y] of points){data[offset++]=x;data[offset++]=y;}
+  return offset;
+}
+
+function readPairs(data,offset,count){
+  return Array.from({length:count},(_,i)=>[data[offset+2*i],data[offset+2*i+1]]);
+}
+
+function warpDescriptor(warp){
+  if(!warp)return {kind:3,u:[],v:[],points:[],length:0};
   const kind=warp.mode==='smooth'?2:warp.mode==='mesh'?1:0;
   const u=kind===2?warp.u:[],v=kind===2?warp.v:[];
   const points=kind===2?u.length*v.length:kind===1?9:4;
   if(warp.points.length!==points||(kind===2&&(u.length<2||v.length<2)))throw Error('变形控制点尺寸无效');
-  const offset=u.length+v.length+points*2;
+  return {kind,u,v,points:warp.points,length:u.length+v.length+points*2};
+}
+
+function writeWarp(buffer,offset,{u,v,points}){
+  buffer.set(u,offset);buffer.set(v,offset+u.length);
+  return writePairs(buffer,offset+u.length+v.length,points);
+}
+
+function warpBuffer(warp,count){
+  const geometry=warpDescriptor(warp),offset=geometry.length;
   const buffer=coordinates(offset+count*2);
-  buffer.set(u);buffer.set(v,u.length);
-  let at=u.length+v.length;
-  for(const [x,y] of warp.points){buffer[at++]=x;buffer[at++]=y;}
-  return {buffer,offset,kind,nu:u.length,nv:v.length};
+  writeWarp(buffer,0,geometry);
+  return {buffer,offset,kind:geometry.kind,nu:geometry.u.length,nv:geometry.v.length};
 }
 
 export function validateWarpGeometry(warp){
@@ -43,8 +60,7 @@ export function validateWarpGeometry(warp){
 
 export function sampleWarpGeometry(warp,points,inverse,allowOutside){
   const {buffer,offset,kind,nu,nv}=warpBuffer(warp,points.length);
-  let at=offset;
-  for(const [x,y] of points){buffer[at++]=x;buffer[at++]=y;}
+  writePairs(buffer,offset,points);
   kernel.sample_image_warp(coordinatePointer,kind,nu,nv,points.length,inverse,allowOutside);
   return points.map(([x,y],i)=>{
     const at=offset+2*i, u=buffer[at],v=buffer[at+1];
@@ -60,6 +76,67 @@ export function warpCssTransform(corners,width,height){
   for(let i=0;i<corners.length;i++)data.set(corners[i],i*2);
   kernel.image_quad_css_transform(coordinatePointer,width,height);
   return Array.from(data);
+}
+
+export function imagePlacementGeometry({width,height},{x,y,scale,stretch,rotation}){
+  const data=coordinates(12);
+  kernel.prepare_image_placement(coordinatePointer,width,height,scale,stretch[0],stretch[1],rotation,x,y);
+  const placement=data.slice(0,6),matrix=Array.from(data.subarray(6));
+  const map=(points,inverse)=>{
+    const buffer=coordinates(6+points.length*2);
+    buffer.set(placement);
+    writePairs(buffer,6,points);
+    kernel.place_image_points(coordinatePointer,points.length,inverse);
+    return readPairs(buffer,6,points.length);
+  };
+  return {matrix,toCanvas:point=>map([point],false)[0],toLayer:point=>map([point],true)[0],
+    toCanvasPoints:points=>map(points,false)};
+}
+
+export function transformImageSpaceGeometry(space,{pivot,offset,scale,angle}){
+  const [sx,sy]=Array.isArray(scale)?scale:[scale,scale];
+  const data=coordinates(6);
+  data.set(space);
+  kernel.transform_image_space(coordinatePointer,pivot[0],pivot[1],offset[0],offset[1],sx,sy,angle);
+  return Array.from(data);
+}
+
+export function mapImageSpaceGeometry(points,from,to){
+  const data=coordinates(12+2*points.length);
+  data.set(from);data.set(to,6);
+  writePairs(data,12,points);
+  kernel.map_image_space_points(coordinatePointer,points.length);
+  return readPairs(data,12,points.length);
+}
+
+export function mapMaskWarpGeometry(points,current,authored,steps,inverse){
+  if(!steps.length)return mapImageSpaceGeometry(points,inverse?current:authored,inverse?authored:current);
+  const history=steps.map(({space,placement,from,to})=>
+    ({space,placement,warps:[warpDescriptor(from),warpDescriptor(to)]}));
+  if(inverse)history.reverse();
+  const length=12+history.reduce((n,{warps})=>n+18+warps[0].length+warps[1].length,0);
+  const data=coordinates(length+2*points.length);
+  data.set(current);data.set(authored,6);
+  let offset=12;
+  for(const {space,placement,warps} of history){
+    data.set(space,offset);data.set(placement,offset+6);
+    offset+=12;
+    for(const warp of warps){
+      data[offset++]=warp.kind;data[offset++]=warp.u.length;data[offset++]=warp.v.length;
+      offset=writeWarp(data,offset,warp);
+    }
+  }
+  writePairs(data,length,points);
+  kernel.map_image_mask_points(coordinatePointer,length,history.length,points.length,inverse);
+  return readPairs(data,length,points.length);
+}
+
+export function dragWarpGeometry(warp,index,[x,y]){
+  const points=warp.points,mode=warp.mode==='skew'?1:warp.mode==='perspective'?2:0;
+  const data=coordinates(2*points.length);
+  writePairs(data,0,points);
+  if(!kernel.drag_image_warp_control(coordinatePointer,points.length,mode,index,x,y))throw Error('变形控制点无效');
+  return readPairs(data,0,points.length);
 }
 
 function editSelection(request){

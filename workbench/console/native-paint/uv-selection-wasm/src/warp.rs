@@ -1,10 +1,12 @@
 //! Editable warp geometry shared by the browser and project validation.
 
+use super::placement::Affine;
 use super::Point;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 const MESH: u32 = 1;
 const SMOOTH: u32 = 2;
+const IDENTITY: u32 = 3;
 const TRIANGLES: [[usize; 3]; 8] = [
     [0, 1, 4],
     [0, 4, 3],
@@ -229,7 +231,42 @@ fn point_count(kind: u32, nu: usize, nv: usize) -> usize {
     match kind {
         MESH => 9,
         SMOOTH => nu * nv,
+        IDENTITY => 0,
         _ => 4,
+    }
+}
+
+enum Warp<'a> {
+    Identity,
+    Quad(Quad),
+    Mesh(&'a [Point]),
+    Smooth(Smooth<'a>),
+}
+
+impl<'a> Warp<'a> {
+    fn read(data: &'a [f64], kind: u32, nu: usize, nv: usize) -> (Self, &'a [f64]) {
+        let (u, data) = data.split_at(nu);
+        let (v, data) = data.split_at(nv);
+        let (points, tail) = data.split_at(2 * point_count(kind, nu, nv));
+        let points = points.as_chunks::<2>().0;
+        let warp = match kind {
+            IDENTITY => Self::Identity,
+            SMOOTH => Self::Smooth(Smooth { points, u, v }),
+            MESH => Self::Mesh(points),
+            _ => Self::Quad(Quad::new(points.try_into().unwrap())),
+        };
+        (warp, tail)
+    }
+
+    fn map(&self, point: Point, inverse: bool) -> Option<Point> {
+        match self {
+            Self::Identity => Some(point),
+            Self::Quad(quad) if inverse => quad.inverse(point),
+            Self::Quad(quad) => Some(quad.project(point)),
+            Self::Mesh(mesh) => mesh_point(mesh, point, inverse),
+            Self::Smooth(grid) if inverse => grid.inverse(point),
+            Self::Smooth(grid) => Some(grid.sample(point)[0]),
+        }
     }
 }
 
@@ -276,50 +313,115 @@ pub unsafe extern "C" fn sample_image_warp(
     inverse: bool,
     allow_outside: bool,
 ) {
-    let controls = point_count(kind, nu, nv);
-    let (u, v, points, queries) = unsafe {
+    let length = nu + nv + 2 * point_count(kind, nu, nv);
+    let (parameters, queries) = unsafe {
         (
-            from_raw_parts(data, nu),
-            from_raw_parts(data.add(nu), nv),
-            from_raw_parts(data.add(nu + nv).cast::<Point>(), controls),
-            from_raw_parts_mut(data.add(nu + nv + 2 * controls).cast::<Point>(), count),
+            from_raw_parts(data, length),
+            from_raw_parts_mut(data.add(length).cast::<Point>(), count),
         )
     };
-    let mut run = |map: &dyn Fn(Point) -> Option<Point>| {
-        for point in queries.iter_mut() {
-            let result = if inverse || allow_outside || inside(*point) {
-                map(*point)
-            } else {
-                None
-            };
-            *point = result
-                .filter(|&q| !inverse || allow_outside || inside(q))
-                .unwrap_or([f64::NAN; 2]);
-        }
+    let (warp, _) = Warp::read(parameters, kind, nu, nv);
+    for point in queries {
+        let result = if inverse || allow_outside || inside(*point) {
+            warp.map(*point, inverse)
+        } else {
+            None
+        };
+        *point = result
+            .filter(|&q| !inverse || allow_outside || inside(q))
+            .unwrap_or([f64::NAN; 2]);
+    }
+}
+
+/// Apply a linked mask's warp history to one or more gradient/guide points.
+/// # Safety
+/// The buffer holds current and authored affine matrices, followed by steps
+/// in traversal order. A step contains two affine matrices and two warp
+/// payloads. Each warp payload starts with kind and knot counts, then has
+/// the knots and controls used by sample_image_warp. Count writable points
+/// follow the parameters at length.
+#[no_mangle]
+pub unsafe extern "C" fn map_image_mask_points(
+    data: *mut f64,
+    length: usize,
+    steps: usize,
+    count: usize,
+    inverse: bool,
+) {
+    fn read_warp(data: &[f64]) -> (Warp<'_>, &[f64]) {
+        let [kind, nu, nv, data @ ..] = data else {
+            unreachable!()
+        };
+        Warp::read(data, *kind as u32, *nu as usize, *nv as usize)
+    }
+
+    let (parameters, points) = unsafe {
+        (
+            from_raw_parts(data, length),
+            from_raw_parts_mut(data.add(length).cast::<Point>(), count),
+        )
     };
-    match kind {
-        SMOOTH => {
-            let smooth = Smooth { points, u, v };
-            run(&|p| {
-                if inverse {
-                    smooth.inverse(p)
-                } else {
-                    Some(smooth.sample(p)[0])
+    let (spaces, mut remaining) = parameters.split_at(12);
+    let [current, authored]: [[f64; 6]; 2] = spaces.as_chunks::<6>().0.try_into().unwrap();
+    let (input, output) = if inverse {
+        (Affine(current), Affine(authored))
+    } else {
+        (Affine(authored), Affine(current))
+    };
+    for point in points.iter_mut() {
+        *point = input.undo(*point);
+    }
+    for _ in 0..steps {
+        let (matrices, warps) = remaining.split_at(12);
+        let [space, placement]: [[f64; 6]; 2] = matrices.as_chunks::<6>().0.try_into().unwrap();
+        let (space, placement) = (Affine(space), Affine(placement));
+        let (from, warps) = read_warp(warps);
+        let (to, tail) = read_warp(warps);
+        remaining = tail;
+        let (from, to) = if inverse { (to, from) } else { (from, to) };
+        for point in points.iter_mut() {
+            let uv = placement.undo(space.apply(*point));
+            if let Some(source) = from.map(uv, true).filter(|&p| inside(p)) {
+                if let Some(mapped) = to.map(source, false) {
+                    *point = space.undo(placement.apply(mapped));
                 }
-            });
-        }
-        MESH => run(&|p| mesh_point(points, p, inverse)),
-        _ => {
-            let quad = Quad::new(points.try_into().unwrap());
-            run(&|p| {
-                if inverse {
-                    quad.inverse(p)
-                } else {
-                    Some(quad.project(p))
-                }
-            });
+            }
         }
     }
+    for point in points {
+        *point = output.apply(*point);
+    }
+}
+
+/// # Safety
+/// Data holds count writable control points. Constrained edits use four corners.
+#[no_mangle]
+pub unsafe extern "C" fn drag_image_warp_control(
+    data: *mut Point,
+    count: usize,
+    mode: u32,
+    index: usize,
+    x: f64,
+    y: f64,
+) -> bool {
+    if index >= count || mode != 0 && count != 4 {
+        return false;
+    }
+    let points = unsafe { from_raw_parts_mut(data, count) };
+    if mode == 0 {
+        points[index] = [x, y];
+    } else {
+        let delta = [x - points[index][0], y - points[index][1]];
+        let axis = usize::from(delta[0].abs() < delta[1].abs());
+        let neighbor = [[1, 0, 3, 2], [3, 2, 1, 0]][axis][index];
+        points[index][axis] += delta[axis];
+        if mode == 1 {
+            points[neighbor][axis] += delta[axis];
+        } else {
+            points[neighbor][axis] -= delta[axis];
+        }
+    }
+    true
 }
 
 /// # Safety

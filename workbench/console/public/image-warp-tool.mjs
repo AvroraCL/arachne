@@ -98,8 +98,8 @@ export function createImageWarpTool({stage,canvas,parameters,signal,context,prev
     for(const input of coords)input.hidden=!working;
     if(!working)return;
     const {warp,placement,index}=draft,project=canvasCoordinates(canvas).toLocal(stage.getBoundingClientRect());
-    const toScreen=point=>project(placement.toCanvas(point));
-    const points=warp.points.map(toScreen);
+    const toScreen=points=>placement.toCanvasPoints(points).map(project);
+    const points=toScreen(warp.points);
     fitHandles(points.length);
     if(smooth){
       const n=warp.u.length-1;
@@ -117,7 +117,7 @@ export function createImageWarpTool({stage,canvas,parameters,signal,context,prev
         const q=ring[(i+1)%ring.length];
         return Array.from({length:17},(_,j)=>p.map((n,axis)=>n+(q[axis]-n)*j/17));
       });
-      const mapped=warpPoints(warp,[...lines.flat(),...edge]).map(point=>toScreen(point).join(','));
+      const mapped=toScreen(warpPoints(warp,[...lines.flat(),...edge])).map(point=>point.join(','));
       grid.setAttribute('d',lines.map((_,i)=>'M'+mapped.slice(i*lineLength,(i+1)*lineLength).join(' L')).join(' '));
       influence.setAttribute('d','M'+mapped.slice(lines.length*lineLength).join(' L')+' Z');
     }else{
