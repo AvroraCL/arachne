@@ -1,6 +1,6 @@
 //! TIFF sample ordering and color interpretation at the photo import boundary.
 
-use crate::{glb_image::Image, tiff_chunks, tiff_color, tiff_old_jpeg, tiff_palette, tiff_ycbcr};
+use crate::{glb_image::Image, tiff_chunks, tiff_color, tiff_legacy_gray, tiff_old_jpeg, tiff_palette, tiff_ycbcr};
 use png::ColorType;
 use rusty_tiff::{
     tags::{compression, photometric},
@@ -115,6 +115,31 @@ fn decode_image(
     open: bool,
     indexed_alpha: bool,
 ) -> Result<TiffPhoto> {
+    let icc = decoder.icc_profile().map_err(read_error)?;
+    let orientation = if decoder.current_ifd().contains(Tag::Orientation) {
+        u8::try_from(decoder.get_tag_u32(Tag::Orientation).map_err(read_error)?).ok()
+    } else {
+        None
+    };
+    let xmp = if orientation.is_none() {
+        decoder.xmp().map_err(read_error)?
+    } else {
+        None
+    };
+    if decoder.current_ifd().contains(Tag::BitsPerSample)
+        && decoder.get_tag_u16_vec(Tag::BitsPerSample).map_err(read_error)? == [12]
+    {
+        let gray = tiff_legacy_gray::read_gray12(path, &mut decoder, size, &limits).map_err(read_error)?;
+        return Ok(TiffPhoto {
+            image: Image::from_gray(size, gray),
+            icc,
+            orientation,
+            xmp,
+            gray: true,
+            place_color: ColorType::Grayscale,
+            lab_d50: None,
+        });
+    }
     let info = decoder.info().map_err(read_error)?;
     let count = usize::from(info.samples_per_pixel);
     let bits = info.bits_per_sample;
@@ -130,17 +155,6 @@ fn decode_image(
         .into());
     }
 
-    let icc = decoder.icc_profile().map_err(read_error)?;
-    let orientation = if decoder.current_ifd().contains(Tag::Orientation) {
-        u8::try_from(decoder.get_tag_u32(Tag::Orientation).map_err(read_error)?).ok()
-    } else {
-        None
-    };
-    let xmp = if orientation.is_none() {
-        decoder.xmp().map_err(read_error)?
-    } else {
-        None
-    };
     let extra = info.extra_samples.first().copied();
     let gray = !indexed_alpha
         && (matches!(
@@ -292,7 +306,7 @@ fn decode_image(
             DecodingResult::I8(values) => values.into_iter().map(|v| v as u8).collect(),
             DecodingResult::U16(values) if gray => values
                 .into_iter()
-                .map(|v| ((u32::from(v) + 128) / 257) as u8)
+                .map(tiff_legacy_gray::quantize_gray16)
                 .collect(),
             DecodingResult::U16(values) => values.into_iter().map(|v| (v >> 8) as u8).collect(),
             _ => return Err(LegacyTiff.into()),

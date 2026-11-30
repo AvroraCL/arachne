@@ -2248,6 +2248,70 @@ with tempfile.TemporaryDirectory() as folder:
 `,photoTool],{cwd:new URL('..',import.meta.url)});
 });
 
+test('native TIFF preserves 12-bit grayscale samples in odd rows and cropped edge tiles',
+  {skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',nativePhoto+nativeTiffFixture+`
+import numpy as np
+import zlib, lzma
+from PIL import ImageOps
+
+def pack(values):
+    rows=[]
+    for row in values:
+        data=bytearray()
+        for i in range(0,len(row)-1,2):
+            a,b=map(int,row[i:i+2])
+            data.extend((a>>4,(a&15)<<4 | b>>8,b&255))
+        if len(row)%2:
+            a=int(row[-1])
+            data.extend((a>>4,(a&15)<<4 | 0xf))
+        rows.append(data)
+    return b''.join(rows)
+
+width,height=19,21
+y,x=np.indices((height,width),dtype=np.uint16)
+pixels=(y*919+x*311)%4096
+target=Image.fromarray(((pixels+128)//257).astype(np.uint8)).transpose(Image.Transpose.ROTATE_270)
+profile=profile_bytes('gray-g22')
+with tempfile.TemporaryDirectory() as folder:
+    source=Path(folder)/'12 位灰度.tif'
+    dest=source.with_suffix('.png');info=source.with_suffix('.color.json')
+    args=dict(name=source.name,source=source,destination=dest,workingSpace='gray-g22')
+    tags={256:width,257:height,258:12,262:1,274:6,277:1,34675:profile}
+    strips=[pack(pixels[top:top+6]) for top in range(0,height,6)]
+    write_tiff(source,{**tags,278:6},strips,codec=1)
+    with Image.open(source) as legacy:
+        assert np.array_equal(np.asarray(ImageOps.exif_transpose(legacy)),np.rot90(pixels,k=3))
+    tiles=[]
+    for top in (0,16):
+        for left in (0,16):
+            sample=pixels[top:top+16,left:left+16]
+            tile=np.full((16,16),4095,dtype=np.uint16)
+            tile[:sample.shape[0],:sample.shape[1]]=sample
+            tiles.append(pack(tile))
+    for code,encode,tiled,order in ((1,bytes,False,1),(1,bytes,False,2),(8,zlib.compress,True,1),
+                                      (34925,lzma.compress,False,2)):
+        blocks=list(map(encode,tiles if tiled else strips))
+        if order==2:
+            reversed_bits=bytes(int(f'{i:08b}'[::-1],2) for i in range(256))
+            blocks=[block.translate(reversed_bits) for block in blocks]
+        layout={322:16,323:16} if tiled else {278:6}
+        write_tiff(source,{**tags,**layout,266:order},blocks,tiled=tiled,big_endian=tiled,codec=code)
+        for opts in ({},{'openWorkingSpace':'auto','documentInfo':info}):
+            native_photo(dict(args,**opts))
+            with Image.open(dest) as result:
+                assert result.size==(height,width) and result.info['icc_profile']==profile
+                assert result.convert('L').tobytes()==target.tobytes(), (code,tiled,order)
+                assert result.convert('RGBA').getchannel('A').getextrema()==(255,255)
+            if opts:
+                assert json.loads(info.read_bytes())['colorSpace']=='gray-g22'
+    write_tiff(source,{**tags,278:6},strips[:-1]+[strips[-1][:-1]],codec=1)
+    try: native_photo(args)
+    except ValueError as error: assert '无法读取贴图' in str(error)
+    else: raise AssertionError('incomplete 12-bit scanline accepted')
+`,photoTool],{cwd:new URL('..',import.meta.url)});
+});
+
 test('native TIFF opens and places NeXT and ThunderScan grayscale artwork',
   {skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
   execFileSync(pythonExecutable(),['-B','-c',nativePhoto+nativeTiffFixture+`

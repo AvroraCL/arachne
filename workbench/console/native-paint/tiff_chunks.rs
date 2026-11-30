@@ -6,8 +6,8 @@ use image_webp::WebPDecoder;
 use lzma_rust2::XzReader;
 use rusty_tiff::{
     tags::{photometric, predictor},
-    ByteOrder, Decoder, ImageInfo, Limits, SampleKind, Tag, TiffEncoder, TiffError, TiffResult,
-    Value,
+    ByteOrder, Decoder, DecodingResult, ImageInfo, Limits, SampleKind, Tag, TiffEncoder, TiffError,
+    TiffResult, Value,
 };
 use ruzstd::decoding::StreamingDecoder;
 use std::{
@@ -202,6 +202,134 @@ pub(crate) fn directory(tags: &[(Tag, Value)]) -> TiffResult<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Treat a packed layout as one-channel byte rows, retaining the original
+/// source ranges, compression and fill order in the synthetic strips.
+pub(crate) struct PackedRows {
+    pub stride: u32,
+    pub rows: u32,
+    pub rows_per_chunk: u32,
+    pub tiled: bool,
+    pub compression: u16,
+    pub fill_order: u16,
+}
+
+impl PackedRows {
+    pub(crate) fn read(
+        &self,
+        path: &Path,
+        decoder: &mut Decoder<impl Read + Seek>,
+        limits: &Limits,
+    ) -> TiffResult<Vec<u8>> {
+        let bytes = (self.stride as usize)
+            .checked_mul(self.rows as usize)
+            .filter(|&bytes| bytes <= limits.decoding_buffer_size)
+            .ok_or_else(|| TiffError::Limits("packed TIFF exceeds the decode budget".into()))?;
+        let (offset_tag, count_tag) = if self.tiled {
+            (Tag::TileOffsets, Tag::TileByteCounts)
+        } else {
+            (Tag::StripOffsets, Tag::StripByteCounts)
+        };
+        let offsets = decoder.get_tag_u64_vec(offset_tag)?;
+        let counts = decoder.get_tag_u64_vec(count_tag)?;
+        let chunks = self.rows.div_ceil(self.rows_per_chunk) as usize;
+        if offsets.len() != chunks || counts.len() != chunks {
+            return Err(TiffError::Format(
+                "incorrect packed TIFF chunk count".into(),
+            ));
+        }
+        let mut tags = [
+            (Tag::ImageWidth, Value::Long(vec![self.stride])),
+            (Tag::ImageLength, Value::Long(vec![self.rows])),
+            (Tag::RowsPerStrip, Value::Long(vec![self.rows_per_chunk])),
+            (Tag::BitsPerSample, Value::Short(vec![8])),
+            (Tag::Compression, Value::Short(vec![self.compression])),
+            (
+                Tag::PhotometricInterpretation,
+                Value::Short(vec![photometric::BLACK_IS_ZERO]),
+            ),
+            (Tag::FillOrder, Value::Short(vec![self.fill_order])),
+            (Tag::SamplesPerPixel, Value::Short(vec![1])),
+            (Tag::StripByteCounts, Value::Long8(counts)),
+            (Tag::StripOffsets, Value::Long8(offsets)),
+        ];
+        let header_size = directory(&tags)?.len() as u64;
+        let Some((_, Value::Long8(offsets))) = tags.last_mut() else {
+            unreachable!()
+        };
+        for offset in offsets {
+            *offset = offset
+                .checked_add(header_size)
+                .ok_or_else(|| TiffError::Format("invalid packed TIFF offset".into()))?;
+        }
+        let header = directory(&tags)?;
+        let open = || PackedView::open(path, &header);
+        let mut packed = Decoder::new(open()?)?.with_limits(limits.clone());
+        let data = if let Some(codec) = Codec::for_tag(self.compression) {
+            let layout = packed.info()?;
+            let source = open()?;
+            let length = source.length;
+            let plain = uncompressed_source(source, length, &mut packed, &layout, limits, codec)?;
+            Decoder::new(plain)?
+                .with_limits(limits.clone())
+                .read_image_raw()?
+        } else {
+            packed.read_image_raw()?
+        };
+        match data {
+            DecodingResult::U8(packed) if packed.len() == bytes => Ok(packed),
+            _ => Err(TiffError::Format("incomplete packed TIFF samples".into())),
+        }
+    }
+}
+
+struct PackedView<'a> {
+    file: BufReader<File>,
+    header: &'a [u8],
+    length: u64,
+    position: u64,
+}
+
+impl<'a> PackedView<'a> {
+    fn open(path: &Path, header: &'a [u8]) -> io::Result<Self> {
+        let file = File::open(path)?;
+        Ok(Self {
+            length: file.metadata()?.len() + header.len() as u64,
+            file: BufReader::new(file),
+            header,
+            position: 0,
+        })
+    }
+}
+
+impl Read for PackedView<'_> {
+    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+        let header = self.header.len() as u64;
+        let bytes = if self.position < header {
+            (&self.header[self.position as usize..]).read(output)?
+        } else {
+            self.file.read(output)?
+        };
+        self.position += bytes as u64;
+        Ok(bytes)
+    }
+}
+
+impl Seek for PackedView<'_> {
+    fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
+        let position = match from {
+            SeekFrom::Start(offset) => Some(offset),
+            SeekFrom::Current(delta) => self.position.checked_add_signed(delta),
+            SeekFrom::End(delta) => self.length.checked_add_signed(delta),
+        }
+        .ok_or(io::ErrorKind::InvalidInput)?;
+        self.file.seek(SeekFrom::Start(
+            position.saturating_sub(self.header.len() as u64),
+        ))?;
+        self.position = position;
+        Ok(position)
+    }
+}
+
 struct Chunk {
     offset: u64,
     size: u64,
@@ -249,7 +377,9 @@ impl<R: Read + Seek> UncompressedView<R> {
         self.decoded.resize(chunk.decoded as usize, 0);
         match self.codec {
             Codec::Next => read_next(&mut source, &mut self.decoded, self.width as usize)?,
-            Codec::ThunderScan => read_thunder(&mut source, &mut self.decoded, self.width as usize)?,
+            Codec::ThunderScan => {
+                read_thunder(&mut source, &mut self.decoded, self.width as usize)?
+            }
             Codec::Lzma => {
                 let mut input = XzReader::new_mem_limit(source, false, (self.limit / 1024) as u32);
                 read_chunk(&mut input, &mut self.decoded)?;
