@@ -795,9 +795,13 @@ export function paintInput(doc,binding=paintBinding(doc)){
     assets:Object.fromEntries(Object.keys(doc.paint.assets).map(id=>[id,assetPath(doc,id)]))};
 }
 export function usesNativeFillBake({paint}){
+  const uvMaskStroke=stroke=>isStrokeBlock(stroke)
+    ?!stroke.bindings?.length&&unpackStrokeBlock(stroke,{mask:true,spatial:true}).every(item=>item.uv===true)
+    :stroke.uv===true;
   return paint.layers.every(layer=>
     (layer.kind==='fill'||layer.kind==='group'||layer.kind==='decal')&&!Object.keys(layer.documentMaps??{}).length&&
-    (layer.maskEnabled===false||!layer.maskStrokes?.length&&!layer.maskEffects?.some(effect=>effect.kind==='anchor'&&effect.enabled&&effect.opacity>0)));
+    (layer.maskEnabled===false||!layer.maskEffects?.some(effect=>effect.kind==='anchor'&&effect.enabled&&effect.opacity>0)&&
+      (!layer.maskStrokes||layer.maskStrokes.every(uvMaskStroke))));
 }
 function liveOperationAllowed(doc,operation){
   if(operation.op==='image')return ['stroke','transform','clear','updateLayer','layoutLayers','transformMask'].includes(operation.action)||

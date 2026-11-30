@@ -62,11 +62,12 @@ impl Mask<'_> {
     }
 }
 
-fn replay_material_mask<I: Copy + Into<i64>, T>(
-    mask: &Mask<'_>, queries: &[I], output: &mut [T], blend: impl Fn(&mut T, f32, f32),
+pub(crate) fn replay_material_mask<I: Copy, T>(
+    mask: &Mask<'_>, queries: &[I], output: &mut [T], key_of: impl Fn(I) -> i64,
+    blend: impl Fn(&mut T, f32, f32),
 ) {
     let (Some(&first), Some(&last)) = (queries.first(), queries.last()) else { return };
-    let (first, last) = (first.into(), last.into());
+    let (first, last) = (key_of(first), key_of(last));
     let start = mask.ids.partition_point(|&id| i64::from(id) < first);
     let mut row = 0;
     for index in start..mask.ids.len() {
@@ -79,8 +80,8 @@ fn replay_material_mask<I: Copy + Into<i64>, T>(
         if mask.ids.get(index + 1) == Some(&id) {
             continue;
         }
-        row = lower_bound_by(queries, row, |&query| query.into() < key);
-        if queries.get(row).is_some_and(|&query| query.into() == key) {
+        row = lower_bound_by(queries, row, |&query| key_of(query) < key);
+        if queries.get(row).is_some_and(|&query| key_of(query) == key) {
             blend(&mut output[row], 1.0 - mask.alpha[index], mask.value[index]);
         }
     }
@@ -107,12 +108,12 @@ pub unsafe extern "C" fn arachne_apply_material_mask_strokes_v1(
             let queries = unsafe { from_raw_parts(queries.cast::<$id>(), count) };
             if wide_coverage {
                 let output = unsafe { from_raw_parts_mut(coverage.cast::<f64>(), count) };
-                replay_material_mask(&mask, queries, output, |base, inverse, value| {
+                replay_material_mask(&mask, queries, output, i64::from, |base, inverse, value| {
                     *base = *base * f64::from(inverse) + f64::from(value);
                 });
             } else {
                 let output = unsafe { from_raw_parts_mut(coverage.cast::<f32>(), count) };
-                replay_material_mask(&mask, queries, output, |base, inverse, value| {
+                replay_material_mask(&mask, queries, output, i64::from, |base, inverse, value| {
                     *base = *base * inverse + value;
                 });
             }

@@ -1,10 +1,12 @@
 //! Bake material fills, decals and their masked folders in Rust.
 mod decal;
+mod mask_strokes;
 
 use self::decal::Decal;
 use crate::fill_frames::{RegisteredFillFrames, Request as FillFramesRequest};
 use crate::fill_projection::{finish_normals, Samples};
 use crate::fill_tile::{ProjectedTile, ProjectionSettings};
+use crate::mask_replay::MaskPixels;
 use crate::material_atlas::{FixedTop, MaterialAtlas};
 use crate::material_bake_output::{write_bake, Channel, Config, Inputs, Pixel, CHANNELS};
 use crate::material_cache::{MaterialImage, MaterialImageCache};
@@ -157,11 +159,17 @@ struct Layer {
     opacity: f64,
     mask: Option<Arc<MaterialImage>>,
     mask_plan: MaskPlan,
+    mask_strokes: Option<MaskStrokes>,
     tiling: Option<Tiling>,
     graph: Option<Arc<BakeGraph>>,
     projection: Option<ProjectionSettings>,
     decal: Option<Decal>,
     channels: Vec<Fill>,
+}
+
+enum MaskStrokes {
+    Authored(Vec<Value>),
+    Sampled(MaskPixels),
 }
 
 struct Fill {
@@ -310,6 +318,10 @@ impl TileCoordinates<'_> {
 }
 
 impl Layer {
+    fn has_mask_operations(&self) -> bool {
+        self.mask_plan.active() || self.mask_strokes.is_some()
+    }
+
     fn coverage(
         &self,
         tile: &TileCoordinates<'_>,
@@ -317,19 +329,26 @@ impl Layer {
         uv: MaterialUv<'_>,
     ) -> Result<MaskCoverage> {
         let base = self.mask_plan.base();
+        let active = self.has_mask_operations();
         let mut coverage = if let Some(mask) = &self.mask {
             let (bytes, size) = mask.bytes();
             MaskCoverage::Wide(
                 sample_material_decal::<1, false>(bytes, size, uv, false)
                     .ok_or("材质蒙版 UV 坐标无效")?,
             )
-        } else if self.mask_plan.active() {
+        } else if active {
             MaskCoverage::Narrow(vec![base; ids.len()])
         } else {
             MaskCoverage::Constant(base)
         };
-        if self.mask_plan.active() {
-            let scene = tile.surface.expect("mask effects have a registered atlas");
+        if active {
+            let scene = tile
+                .surface
+                .expect("mask operations have a registered atlas");
+            let strokes = self.mask_strokes.as_ref().map(|strokes| match strokes {
+                MaskStrokes::Sampled(pixels) => pixels.samples(),
+                MaskStrokes::Authored(_) => unreachable!("stroke masks are sampled before baking"),
+            });
             let absolute_ids: Vec<_> = ids.iter().map(|&id| tile.start as isize + id).collect();
             let mut cache = scene.mask_cache.borrow_mut();
             let atlas = &scene.atlas;
@@ -343,6 +362,7 @@ impl Layer {
                     angles,
                     &mut cache,
                     &absolute_ids,
+                    strokes.as_ref(),
                     values,
                 ),
                 MaskCoverage::Wide(values) => self.mask_plan.apply_bake(
@@ -351,6 +371,7 @@ impl Layer {
                     angles,
                     &mut cache,
                     &absolute_ids,
+                    strokes.as_ref(),
                     values.as_flattened_mut(),
                 ),
             };
@@ -735,6 +756,12 @@ impl Stack {
                 references.insert(key, view);
             }
         }
+        for layer in self.layers.iter_mut().flatten() {
+            if let Some(MaskStrokes::Authored(strokes)) = layer.mask_strokes.take() {
+                layer.mask_strokes =
+                    Some(MaskStrokes::Sampled(mask_strokes::replay(strokes, &atlas)?));
+            }
+        }
         let mask_angles = if creases {
             bake_creases(primary_mesh.as_ref().expect("edge masks have a mesh"))?
         } else {
@@ -827,18 +854,13 @@ impl Stack {
             *spatial = true;
             Ok(Some(cache.bake_image(file.clone(), channels)?))
         };
-        for (index, (entry, plan)) in paint.layers.into_iter().zip(planned).enumerate() {
+        for (index, (mut entry, plan)) in paint.layers.into_iter().zip(planned).enumerate() {
             if plan.action == SKIP {
                 layers.push(None);
                 scopes.push(Vec::new());
                 continue;
             }
-            if !matches!(entry["kind"].as_str(), Some("fill" | "group" | "decal"))
-                || plan.mask_enabled
-                    && entry["maskStrokes"]
-                        .as_array()
-                        .is_some_and(|strokes| !strokes.is_empty())
-            {
+            if !matches!(entry["kind"].as_str(), Some("fill" | "group" | "decal")) {
                 return Err("原生填充烘焙不支持此图层".into());
             }
             let group = plan.action == GROUP;
@@ -857,10 +879,22 @@ impl Stack {
             } else {
                 1.0
             };
-            let mask_plan = MaskPlan::bake(mask_base as f32, &entry["maskEffects"], plan.effects)?;
-            spatial |= mask_plan.active();
+            let mask_strokes = match entry.get_mut("maskStrokes") {
+                Some(Value::Array(strokes)) if plan.mask_enabled && !strokes.is_empty() => {
+                    Some(MaskStrokes::Authored(std::mem::take(strokes)))
+                }
+                _ => None,
+            };
+            let mask_plan = MaskPlan::bake(
+                mask_base as f32,
+                &entry["maskEffects"],
+                plan.effects,
+                entry["maskStrokeOrder"] == "after",
+            )?;
+            let has_mask_operations = mask_plan.active() || mask_strokes.is_some();
+            spatial |= has_mask_operations;
             if group {
-                if opacity != 1.0 || mask_base != 1.0 || mask.is_some() || mask_plan.active() {
+                if opacity != 1.0 || mask_base != 1.0 || mask.is_some() || has_mask_operations {
                     groups.push(index);
                 }
                 scopes.push(groups.clone());
@@ -948,6 +982,7 @@ impl Stack {
                 opacity,
                 mask,
                 mask_plan,
+                mask_strokes,
                 tiling,
                 graph: layer_graph,
                 projection,
@@ -1127,6 +1162,9 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
             || layer["maskEffects"]
                 .as_array()
                 .is_some_and(|effects| !effects.is_empty())
+            || layer["maskStrokes"]
+                .as_array()
+                .is_some_and(|strokes| !strokes.is_empty())
     });
     let decal_scope = paint
         .layers
@@ -1162,7 +1200,7 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
             .layers
             .iter()
             .flatten()
-            .any(|layer| layer.decal.is_some() || layer.mask_plan.active())
+            .any(|layer| layer.decal.is_some() || layer.has_mask_operations())
     {
         let scene = stack.load_scene(source, step, surface_scope, &surface_sources)?;
         let side = scene.atlas.side;

@@ -235,6 +235,26 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   assert.equal(maskedBake.paintReport.protectedTexelsWritten,0);
   assert.equal(maskedBake.paintReport.conflictTexelsWritten,0);
   console.log('Folded-panel folder, fill and decal mask effects match all eight reference 4K texture hashes and coverage.');
+  const fillId=masked.paint.layers.find(layer=>layer.name==='折角磨损底材').id;
+  const brushed=await api(paint+'/commands',{revision:masked.revision,operations:[
+    {op:'update',id:folderId,patch:{maskStrokeOrder:'after'}},
+    {op:'stroke',target:'mask',id:folderId,stroke:{uv:true,rect:[.1,.15,.82,.88],
+      regions:[[[[.1,.15],[.82,.15],[.82,.88],[.1,.88]],[[.3,.3],[.55,.3],[.55,.65],[.3,.65]]]],
+      feather:17,value:.8,opacity:.48}},
+    {op:'stroke',target:'mask',id:projectedDecal.id,stroke:{uv:true,radius:.085,hardness:.46,
+      opacity:.79,clip:[.015,.09,.65,.88],polygon:[[.015,.09],[.65,.14],[.47,.88]],
+      stamps:[[.09,.21,.27],[.17,.35],[.26,.48,.73],[.35,.67,1]],value:.25}},
+    ...Array.from({length:65},(_,i)=>({op:'stroke',target:'mask',id:fillId,stroke:{
+      uv:true,radius:.009,hardness:.35,opacity:.52,stamps:[[.1+i*.012,.45,i%2?.75:1]],
+      value:i%3?.97:.02
+    }}))
+  ]});
+  assert.ok(brushed.paint.layers.find(layer=>layer.id===fillId).maskStrokes.some(stroke=>stroke.strokeBlock));
+  const brushedBake=await compareFrozenBake(brushed,'uv-hand-painted-masks');
+  assert.notDeepEqual(brushedBake.paintReport.files,maskedBake.paintReport.files);
+  assert.equal(brushedBake.paintReport.protectedTexelsWritten,0);
+  assert.equal(brushedBake.paintReport.conflictTexelsWritten,0);
+  console.log('Pressure strokes, feathered region with a hole, and compacted mask history match the 4K texture and coverage bytes.');
   if(process.env.ARACHNE_PROJECTION_EVIDENCE){
     const evidence=process.env.ARACHNE_PROJECTION_EVIDENCE;
     await fs.mkdir(evidence,{recursive:true});

@@ -268,14 +268,53 @@ pub unsafe extern "C" fn arachne_rasterize_uv_brush_v1(
             from_raw_parts_mut(weights, brush.width * brush.height),
         )
     };
-    if points.is_empty() {
-        return;
-    }
+    rasterize(brush, stroke, points, breaks, &tip, &texture, weights);
+}
+
+fn rasterize(
+    brush: &Brush, stroke: &Stroke, points: &[[f64; 3]], breaks: &[usize],
+    tip: &Image<'_>, texture: &Image<'_>, weights: &mut [f32],
+) {
+    if points.is_empty() { return; }
     if stroke.spacing != 0.0 {
-        stroke.for_each_dab(points, breaks, |dab| stamp::<true>(brush, weights, &tip, &texture, dab));
+        stroke.for_each_dab(points, breaks, |dab| stamp::<true>(brush, weights, tip, texture, dab));
     } else {
-        stroke.for_each_dab(points, breaks, |dab| stamp::<false>(brush, weights, &tip, &texture, dab));
+        stroke.for_each_dab(points, breaks, |dab| stamp::<false>(brush, weights, tip, texture, dab));
     }
+}
+
+pub(crate) fn rasterize_material_uv_brush(
+    side: usize, [top, bottom, left, right]: [usize; 4], points: &[[f64; 3]],
+    radius: f64, hardness: f64, opacity: f64,
+) -> Option<([usize; 6], Vec<f32>)> {
+    let (mut low, mut high) = ([1.0_f64; 2], [0.0_f64; 2]);
+    for point in points {
+        for axis in 0..2 {
+            low[axis] = low[axis].min(point[axis]);
+            high[axis] = high[axis].max(point[axis]);
+        }
+    }
+    let pixels = side as f64;
+    let left = left.max(((low[0] - radius) * pixels).floor() as usize);
+    let right = right.min(((high[0] + radius) * pixels).ceil() as usize);
+    let top = top.max(((1.0 - high[1] - radius) * pixels).floor() as usize);
+    let bottom = bottom.min(((1.0 - low[1] + radius) * pixels).ceil() as usize);
+    if left >= right || top >= bottom {
+        return None;
+    }
+    let (width, height) = (right - left, bottom - top);
+    let brush = Brush {
+        width, height, raster: side, left, bottom: top,
+        clip_left: left as isize, clip_bottom: top as isize,
+        clip_right: right as isize, clip_top: bottom as isize,
+        footprint: 1.0, softness: (1.0 - hardness).max(0.001),
+        gain: opacity, roundness: 1.0, cos: 1.0, sin: 0.0, grain: 0.0,
+    };
+    let stroke = Stroke { radius, spacing: 0.0, scatter: 0.0, seed: 0, pressure_mode: 0 };
+    let empty = Image { view: &ImageView { width: 0, height: 0 }, pixels: &[] };
+    let mut weights = vec![0.0; width * height];
+    rasterize(&brush, &stroke, points, &[], &empty, &empty, &mut weights);
+    Some(([side, side, left, top, width, height], weights))
 }
 
 /// Count or emit row-major UV brush samples, intersecting the accumulated

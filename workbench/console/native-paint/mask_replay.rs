@@ -1,5 +1,6 @@
 //! Replay grayscale mask strokes in the original UV atlas.
 
+use crate::mask::Mask;
 use crate::mesh_pick::{arachne_apply_paint_region_v1, Region};
 use crate::paint_batch::{apply_weights, paint_union};
 use std::ffi::c_void;
@@ -48,13 +49,16 @@ impl Coverage {
             });
         } else {
             let weights = unsafe { from_raw_parts(stroke.weights.cast::<f32>(), stroke.count) };
-            let ink = stroke.ink as f32;
-            visit(ids, weights, table, |slot, weight| {
-                let remaining = 1.0 - weight;
-                self.alpha[slot] = self.alpha[slot] * remaining + weight;
-                self.value[slot] = self.value[slot] * remaining + ink * weight;
-            });
+            self.apply_narrow(ids, weights, stroke.ink as f32, table);
         }
+    }
+
+    fn apply_narrow(&mut self, ids: &[i32], weights: &[f32], ink: f32, table: Option<&[i32]>) {
+        visit(ids, weights, table, |slot, weight| {
+            let remaining = 1.0 - weight;
+            self.alpha[slot] = self.alpha[slot] * remaining + weight;
+            self.value[slot] = self.value[slot] * remaining + ink * weight;
+        });
     }
 
     fn compact(&self) -> MaskPixels {
@@ -106,6 +110,14 @@ pub struct MaskView {
 }
 
 impl MaskPixels {
+    pub(crate) fn samples(&self) -> Mask<'_> {
+        Mask {
+            ids: &self.ids,
+            alpha: &self.coverage.alpha,
+            value: &self.coverage.value,
+        }
+    }
+
     fn expose(self, view: &mut MaskView) -> *mut Self {
         *view = MaskView {
             ids: self.ids.as_ptr(),
@@ -114,6 +126,65 @@ impl MaskPixels {
             count: self.ids.len(),
         };
         Box::into_raw(Box::new(self))
+    }
+}
+
+struct StrokeSamples {
+    ids: Vec<i32>,
+    weights: Vec<f32>,
+    ink: f32,
+}
+
+pub(crate) struct MaskHistory {
+    atlas: usize,
+    count: usize,
+    pending: Vec<StrokeSamples>,
+    dense: Option<Coverage>,
+}
+
+impl MaskHistory {
+    pub(crate) fn new(atlas: usize) -> Self {
+        Self {
+            atlas,
+            count: 0,
+            pending: Vec::new(),
+            dense: None,
+        }
+    }
+
+    pub(crate) fn append(&mut self, ids: Vec<i32>, weights: Vec<f32>, ink: f32) {
+        if let Some(dense) = &mut self.dense {
+            dense.apply_narrow(&ids, &weights, ink, None);
+            return;
+        }
+        self.count += ids.len();
+        self.pending.push(StrokeSamples { ids, weights, ink });
+        // Large overlapping strokes are cheaper to replay once into two
+        // atlas planes than to retain one ID and weight per stroke sample.
+        if self.count > self.atlas / 4 {
+            let mut dense = Coverage::zeros(self.atlas);
+            for stroke in self.pending.drain(..) {
+                dense.apply_narrow(&stroke.ids, &stroke.weights, stroke.ink, None);
+            }
+            self.dense = Some(dense);
+        }
+    }
+
+    pub(crate) fn finish(self) -> Option<MaskPixels> {
+        if let Some(dense) = self.dense {
+            return Some(dense.compact());
+        }
+        let parts: Vec<_> = self
+            .pending
+            .iter()
+            .map(|stroke| stroke.ids.as_slice())
+            .collect();
+        let ids = paint_union(self.atlas, &[], &parts)?.unwrap_or_default();
+        let mut coverage = Coverage::zeros(ids.len());
+        for stroke in self.pending {
+            coverage.apply_narrow(&stroke.ids, &stroke.weights, stroke.ink, Some(&ids));
+        }
+        Some(MaskPixels { ids, coverage })
     }
 }
 

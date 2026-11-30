@@ -1,6 +1,6 @@
 //! Replay the authored material mask stack over one tile of registered UVs.
 
-use crate::mask::arachne_apply_material_mask_strokes_v1;
+use crate::mask::{replay_material_mask, Mask};
 use crate::material_atlas::MaterialAtlas;
 use crate::material_mask::{
     arachne_material_edge_wear_v1, arachne_material_mask_geometry_v1,
@@ -117,6 +117,7 @@ impl MaskPlan {
         base: f32,
         effects: &Value,
         active: u64,
+        after: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let effects = effects
             .as_array()
@@ -131,7 +132,7 @@ impl MaskPlan {
         }
         Ok(Self {
             base,
-            after: false,
+            after,
             effects,
         })
     }
@@ -163,6 +164,7 @@ impl MaskPlan {
         angles: &[[f32; 3]],
         cache: &mut PreviewMasks,
         ids: &[isize],
+        strokes: Option<&Mask<'_>>,
         output: &mut [T],
     ) -> bool {
         let (points, wide_points) = atlas.positions.view();
@@ -193,7 +195,7 @@ impl MaskPlan {
             low,
             high,
         };
-        stack(self, None, &geometry, cache, ids, &[], output)
+        stack(self, strokes, &geometry, cache, ids, &[], output)
     }
 }
 
@@ -396,6 +398,7 @@ fn produce<T>(count: usize, write: impl FnOnce(*mut MaybeUninit<T>) -> bool) -> 
 pub(crate) trait Coverage: Copy {
     const WIDE: bool;
     fn base(value: f32) -> Self;
+    fn blend_stroke(&mut self, inverse: f32, value: f32);
     fn samples(values: &[Self], constant: bool) -> GraphSamples {
         GraphSamples {
             samples: values.as_ptr().cast(),
@@ -415,6 +418,9 @@ impl Coverage for f32 {
     fn base(value: f32) -> Self {
         value
     }
+    fn blend_stroke(&mut self, inverse: f32, value: f32) {
+        *self = *self * inverse + value;
+    }
 }
 
 impl Coverage for f64 {
@@ -422,25 +428,13 @@ impl Coverage for f64 {
     fn base(value: f32) -> Self {
         f64::from(value)
     }
+    fn blend_stroke(&mut self, inverse: f32, value: f32) {
+        *self = *self * f64::from(inverse) + f64::from(value);
+    }
 }
 
-fn replay<T: Coverage>(sources: &Sources, ids: &[isize], coverage: &mut [T]) {
-    if sources.stroke_count == 0 || ids.is_empty() {
-        return;
-    }
-    unsafe {
-        arachne_apply_material_mask_strokes_v1(
-            sources.strokes,
-            sources.alpha,
-            sources.value,
-            sources.stroke_count,
-            ids.as_ptr().cast(),
-            ids.len(),
-            size_of::<isize>() == 8,
-            coverage.as_mut_ptr().cast(),
-            T::WIDE,
-        );
-    }
+fn replay<T: Coverage>(strokes: &Mask<'_>, ids: &[isize], coverage: &mut [T]) {
+    replay_material_mask(strokes, ids, coverage, |id| id as i64, T::blend_stroke);
 }
 
 enum Field<T> {
@@ -583,15 +577,15 @@ fn effect_field<T: Coverage>(
 
 fn stack<T: Coverage>(
     plan: &MaskPlan,
-    sources: Option<&Sources>,
+    strokes: Option<&Mask<'_>>,
     geometry: &Scene,
     cache: &mut PreviewMasks,
     ids: &[isize],
     anchors: &[Anchor],
     output: &mut [T],
 ) -> bool {
-    if let Some(sources) = sources.filter(|_| !plan.after) {
-        replay(sources, ids, output);
+    if let Some(strokes) = strokes.filter(|_| !plan.after) {
+        replay(strokes, ids, output);
     }
     let allowed = unsafe { from_raw_parts(geometry.allowed, geometry.atlas_count) };
     if !plan.effects.is_empty() {
@@ -654,8 +648,8 @@ fn stack<T: Coverage>(
             output[row] = value;
         }
     }
-    if let Some(sources) = sources.filter(|_| plan.after) {
-        replay(sources, ids, output);
+    if let Some(strokes) = strokes.filter(|_| plan.after) {
+        replay(strokes, ids, output);
     }
     if plan.generated() {
         for (&id, value) in ids.iter().zip(output) {
@@ -723,13 +717,20 @@ pub unsafe extern "C" fn arachne_evaluate_material_mask_v3(
 ) -> bool {
     let ids = unsafe { from_raw_parts(tile.ids, tile.count) };
     let anchors = unsafe { from_raw_parts(anchors, plan.effects.len()) };
+    let strokes = (sources.stroke_count != 0).then(|| unsafe {
+        Mask {
+            ids: from_raw_parts(sources.strokes, sources.stroke_count),
+            alpha: from_raw_parts(sources.alpha, sources.stroke_count),
+            value: from_raw_parts(sources.value, sources.stroke_count),
+        }
+    });
     if sources.image.is_empty() {
         let target = unsafe { from_raw_parts_mut(output.cast::<MaybeUninit<f32>>(), tile.count) };
         for value in target {
             value.write(plan.base);
         }
         let output = unsafe { from_raw_parts_mut(output.cast::<f32>(), tile.count) };
-        stack(plan, Some(sources), scene, cache, ids, anchors, output)
+        stack(plan, strokes.as_ref(), scene, cache, ids, anchors, output)
     } else {
         if !unsafe {
             arachne_sample_texture_v3(
@@ -746,6 +747,6 @@ pub unsafe extern "C" fn arachne_evaluate_material_mask_v3(
             return false;
         }
         let output = unsafe { from_raw_parts_mut(output.cast::<f64>(), tile.count) };
-        stack(plan, Some(sources), scene, cache, ids, anchors, output)
+        stack(plan, strokes.as_ref(), scene, cache, ids, anchors, output)
     }
 }

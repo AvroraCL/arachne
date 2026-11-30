@@ -46,8 +46,8 @@ impl<'de> Deserialize<'de> for PlainStroke {
     }
 }
 
-fn decode(encoded: &[u8], count: usize, inverted: bool) -> Option<Vec<u8>> {
-    if !(1..=MAX_STROKES).contains(&count) {
+pub(crate) fn decode(encoded: &[u8], count: usize, inverted: bool) -> Option<Vec<u8>> {
+    if encoded.len() > MAX_ENCODED || !(1..=MAX_STROKES).contains(&count) {
         return None;
     }
     let json = inflate(encoded)?;
