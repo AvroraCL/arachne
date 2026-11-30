@@ -506,6 +506,15 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn model_history_fingerprint(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::model_state::fingerprint(bytes) {
+            Ok(digest) => reply(&digest),
+            Err(error) => reply(&serde_json::json!({ "error": error })),
+        }
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn process_surface_bindings(
         pointer: *const u8, length: usize, request_len: usize
     ) -> u64 {

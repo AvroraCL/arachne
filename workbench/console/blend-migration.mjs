@@ -5,6 +5,7 @@ import {promisify} from 'node:util';
 import {ROOT,DATA,atomic,forkProject,list,projectDir,read} from './store.mjs';
 import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
+import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {installGlbRegistration} from './model-registration.mjs';
 import {verifyPaint} from './paint.mjs';
 import {registeredViewportModel} from './viewport.mjs';
@@ -32,12 +33,35 @@ function rebind(snapshot,glbMetadata,topology,meta){
   }
 }
 
+function registerLegacyModel(request,signal){
+  signal.throwIfAborted();
+  return new Promise((resolve,reject)=>{
+    const script=path.join(ROOT,'blend_migrate.py');
+    const child=spawnOwnedWorker(blenderExecutable(),blenderScriptArgs(script),{cwd:ROOT,legacyMigration:request});
+    let stderr='',error,timedOut=false;
+    const stop=()=>stopOwnedWorker(child);
+    const timer=setTimeout(()=>{timedOut=true;stop();},20*60_000);
+    signal.addEventListener('abort',stop,{once:true});
+    child.stdout.resume();
+    child.stderr.setEncoding('utf8').on('data',chunk=>{stderr=(stderr+chunk).slice(-64*1024);});
+    child.once('error',failure=>{error=failure;});
+    child.once('close',code=>{
+      clearTimeout(timer);
+      signal.removeEventListener('abort',stop);
+      if(signal.aborted){reject(signal.reason);return;}
+      if(timedOut){reject(Error('旧模型转换超时，原工程未修改'));return;}
+      if(code===0&&!error){resolve();return;}
+      const lines=stderr.trim().split(/\r?\n/);
+      const detail=lines.findLast(line=>line.startsWith('ValueError: '))?.slice(12)||
+        lines.at(-1)?.replace(/^无法运行工作进程：/,'');
+      reject(Error(detail||error?.message||'旧模型转换失败。请确认本机 Blender 可用，原工程未修改。'));
+    });
+  });
+}
+
 async function migrate(doc,signal){
   await verifyPaint(doc,{signal});
-  const {source}=doc,record=await json(path.join(source.cacheRun,'geometry_report.json'));
-  const legacyUV=record.uv_before_sha256,sourceSha256=source.files[source.reviewSource];
-  if(record.uv_unchanged!==true||!/^[a-f0-9]{64}$/.test(legacyUV)||record.uv_after_sha256!==legacyUV)
-    throw Error('旧工程的原 UV 尚未通过登记校验');
+  const {source}=doc,sourceSha256=source.files[source.reviewSource];
   const baselineSha256=legacyHistoryBaseline({modeling:doc.modeling,bindings:doc.paint.surfaceBindings});
   let baseline;
   if(baselineSha256)try{
@@ -46,28 +70,8 @@ async function migrate(doc,signal){
   }catch{}
   const scratch=await fs.mkdtemp(path.join(DATA,'.blend-migration-'));
   try{
-    const converted=path.join(scratch,'converted'),staging=path.join(scratch,'registration');
-    const input=path.join(scratch,'blend-input.json'),registration=path.join(scratch,'registration-input.json');
-    const settings=await json(path.join(source.cacheRun,'resolved_config.json'));
-    atomic(input,{source:source.reviewSource,out:converted,material:source.material,settings});
-    try{
-      await execute(blenderExecutable(),blenderScriptArgs(path.join(ROOT,'blend_migrate.py'),[input]),
-        {cwd:ROOT,windowsHide:true,signal,timeout:10*60_000,maxBuffer:4*1024*1024});
-    }catch(error){
-      signal.throwIfAborted();
-      const lines=(error.stderr||'').trim().split(/\r?\n/);
-      const reason=lines.reverse().find(line=>line.startsWith('ValueError: '))?.slice(12);
-      throw Error(reason||'旧模型转换失败。请确认本机 Blender 可用，原工程未修改。');
-    }
-    await fs.mkdir(staging);
-    atomic(registration,{input:converted,out:staging,source,sourceSha256,base:doc.paint.base,baselineSha256,baseline});
-    try{
-      await execute(paintToolsExecutable(),['install-legacy-glb',registration,'--owned'],
-        {cwd:ROOT,windowsHide:true,signal,timeout:10*60_000,maxBuffer:256*1024});
-    }catch(error){
-      signal.throwIfAborted();
-      throw Error(error.stderr?.trim().split(/\r?\n/).at(-1)||'无法登记迁移后的模型；原工程未修改');
-    }
+    const staging=path.join(scratch,'registration');
+    await registerLegacyModel({scratch,source,sourceSha256,base:doc.paint.base,baselineSha256,baseline},signal);
     const meta=await json(path.join(staging,'metadata.json'));
     const snapshot=structuredClone(doc);
     if(baselineSha256){
@@ -82,7 +86,7 @@ async function migrate(doc,signal){
     return await installGlbRegistration(staging,async native=>{
       signal.throwIfAborted();
       snapshot.source=native.source;
-      snapshot.migration={version:1,projectId:doc.id,revision:doc.revision,legacyModelSha256:sourceSha256,legacyUvSha256:legacyUV};
+      snapshot.migration={version:1,projectId:doc.id,revision:doc.revision,legacyModelSha256:sourceSha256,legacyUvSha256:meta.legacyUvSha256};
       const latest=read(doc.id);
       if(latest.revision!==doc.revision)throw conflict(latest);
       return forkProject(doc.id,snapshot,doc.name.slice(0,94)+' · GLB',hasAssets?async destination=>{

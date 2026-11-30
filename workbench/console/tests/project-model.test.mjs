@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {Group,Mesh,BufferGeometry,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Vector3,Box3,Color,Path,Shape,Raycaster} from 'three';
 import {applyModelState} from '../public/paint-model-state.mjs';
@@ -82,7 +83,13 @@ test('server resolves material-split vertices to one native edit and refuses mis
     {attributes:{POSITION:0}},{attributes:{POSITION:1}}]}],accessors:[{count:3},{count:3}]};
   const steps=[{matrix,targets:[{mesh:0,vertices:[1]},{mesh:1,vertices:[0]}]}];
   const topology={primitives:{'0:0':{vertices:[0,4,5]},'0:1':{vertices:[4,6,7]}}};
-  assert.deepEqual(nativeModelSteps(glb,steps,topology)[0].targets,[{object:'wing',vertices:[4]}]);
+  const native=nativeModelSteps(glb,steps,topology);
+  assert.deepEqual(native[0].targets,[{object:'wing',vertices:[4]}]);
+  assert.deepEqual(nativeModelSteps(glb,steps,topology,undefined,native),native);
+  assert.throws(()=>nativeModelSteps(glb,steps,topology,undefined,[
+    {...native[0],targets:[{object:'wing',vertices:[5]}]},
+  ]),/网格目标或共享顶点/);
+  assert.throws(()=>nativeModelSteps(glb,steps,topology,undefined,null),/网格目标或共享顶点/);
   assert.throws(()=>nativeModelSteps(glb,steps),/绑定/);
   assert.throws(()=>nativeModelSteps(glb,[{matrix,targets:[{id:2}]}]),/绑定/);
 });
@@ -91,6 +98,8 @@ test('project geometry fingerprint invalidates on changes and rejects singular t
     steps:[{matrix,targets:[{id:0}]}],nativeSteps:[{matrix:[...matrix],targets:[{object:'wing'}]}]};
   validateModelState(state);
   const old=modelFingerprint({modeling:state});
+  assert.equal(old,createHash('sha256').update(JSON.stringify(state)).digest('hex'));
+  assert.equal(modelFingerprint({modeling:{...state,steps:[]}}),null);
   const next=structuredClone(state);next.steps[0].matrix[12]++;
   assert.notEqual(modelFingerprint({modeling:next}),old);
   assert.throws(()=>validateModelState(next),/绑定/);

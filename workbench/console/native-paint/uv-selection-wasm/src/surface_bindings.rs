@@ -1,11 +1,9 @@
 //! Validate retained projection surfaces without reserializing modeling history.
 
 use super::model_state;
-use crate::file_hash::digest_hex;
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
-use sha2::{Digest, Sha256};
 
 const LIMIT: usize = 6 * 1024 * 1024;
 const INVALID_TABLE: &str = "绘制表面版本超出工程限制";
@@ -14,12 +12,6 @@ const INVALID_FINGERPRINT: &str = "绘制表面指纹不一致";
 const INVALID_REFERENCE: &str = "绘制表面版本不存在或不适用于此内容";
 const ORIGINAL: &str = "original";
 type Bindings<'a> = IndexMap<String, &'a RawValue>;
-
-#[derive(Deserialize)]
-struct History<'a> {
-    #[serde(borrow)]
-    steps: Vec<&'a RawValue>,
-}
 
 fn present<'de, D: Deserializer<'de>>(reader: D) -> Result<Option<&'de RawValue>, D::Error> {
     <&RawValue>::deserialize(reader).map(Some)
@@ -86,13 +78,8 @@ fn check_history(key: &str, raw: &[u8]) -> Result<(), &'static str> {
     if !model_state::validate(raw, false) {
         return Err(model_state::INVALID);
     }
-    let history: History = serde_json::from_slice(raw).map_err(|_| model_state::INVALID)?;
-    let matches = if history.steps.is_empty() {
-        key == ORIGINAL
-    } else {
-        // Hash the original JSON.stringify bytes, including saved field order.
-        model_state::hex(key, 64) && digest_hex(Sha256::digest(raw)) == key
-    };
+    let digest = model_state::fingerprint(raw)?;
+    let matches = digest.as_deref().unwrap_or(ORIGINAL) == key;
     matches.then_some(()).ok_or(INVALID_FINGERPRINT)
 }
 
@@ -129,10 +116,8 @@ fn check_reference(
 
 fn current(pin: &Pin<'_>) -> Result<String, &'static str> {
     if let Some(state) = pin.modeling {
-        let history: History =
-            serde_json::from_str(state.get()).map_err(|_| model_state::INVALID)?;
-        if !history.steps.is_empty() {
-            return Ok(digest_hex(Sha256::digest(state.get().as_bytes())));
+        if let Some(digest) = model_state::fingerprint(state.get().as_bytes())? {
+            return Ok(digest);
         }
     }
     Ok(ORIGINAL.to_owned())

@@ -1,21 +1,49 @@
 //! Bind editor commands to stable object and vertex IDs in the registered source.
 
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{value::RawValue, Value};
 use std::collections::{HashMap, HashSet};
 
 const INVALID: &str = "建模命令或模型绑定无效";
 const MISSING_TOPOLOGY: &str = "建模命令与原拓扑绑定不一致";
 const SEAM: &str = "原 UV 接缝顶点必须保持一致";
 const MIXED: &str = "建模命令同时修改同一物体和网格";
+const NATIVE_MISMATCH: &str = "建模步骤与网格目标或共享顶点的对应关系不一致";
 
 type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Request {
+struct Request<'a> {
     steps: Vec<Step>,
     model_sha256: Option<String>,
+    #[serde(default, borrow, deserialize_with = "present")]
+    native_steps: Option<&'a RawValue>,
+}
+
+fn present<'de, D: Deserializer<'de>>(
+    reader: D,
+) -> std::result::Result<Option<&'de RawValue>, D::Error> {
+    <&RawValue>::deserialize(reader).map(Some)
+}
+
+// The existing wire comparison uses JSON.stringify: property order matters,
+// while an integral float and the same integer serialize identically.
+fn same_native_steps(expected: &Value, actual: &Value) -> bool {
+    match (expected, actual) {
+        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter().zip(b).all(|((name, value), (other, item))| {
+                    name == other && same_native_steps(value, item)
+                })
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_native_steps(a, b))
+        }
+        (a, b) => a == b,
+    }
 }
 
 #[derive(Deserialize)]
@@ -311,5 +339,12 @@ pub(crate) fn bind_steps(request: &[u8], model: &[u8], topology: &[u8]) -> Resul
         .into_iter()
         .map(|step| bind(step, &scene, &surfaces, &mut counts))
         .collect::<Result<Vec<_>>>()?;
+    if let Some(native) = request.native_steps {
+        let expected = serde_json::to_value(&steps).map_err(|_| INVALID)?;
+        let actual = serde_json::from_str(native.get()).map_err(|_| NATIVE_MISMATCH)?;
+        if !same_native_steps(&expected, &actual) {
+            return Err(NATIVE_MISMATCH);
+        }
+    }
     serde_json::to_vec(&steps).map_err(|_| INVALID)
 }

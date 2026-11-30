@@ -35,6 +35,8 @@ fn main() -> ExitCode {
             Some(owned_worker::run_legacy_scene(Path::new(config), executable, arguments)),
         [command, executable, arguments @ ..] if command == "run-owned-legacy-viewport" =>
             Some(owned_worker::run_legacy_viewport(executable, arguments)),
+        [command, executable, arguments @ ..] if command == "run-owned-legacy-migration" =>
+            Some(owned_worker::run_legacy_migration(executable, arguments)),
         _ => None,
     };
     if let Some(result) = worker {

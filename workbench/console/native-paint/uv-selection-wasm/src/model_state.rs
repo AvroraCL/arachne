@@ -1,7 +1,9 @@
 //! Validate saved modeling commands before binding or replay.
 
+use crate::file_hash::digest_hex;
 use serde::Deserialize;
 use serde_json::value::RawValue;
+use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -12,6 +14,19 @@ const BYTE_LIMIT: usize = 8 * 1024 * 1024;
 const SAFE_INTEGER: u64 = (1 << 53) - 1;
 const VERTEX_LIMIT: usize = 1_000_000;
 type Record<'a> = HashMap<String, &'a RawValue>;
+
+#[derive(Deserialize)]
+struct History<'a> {
+    #[serde(borrow)]
+    steps: Vec<&'a RawValue>,
+}
+
+pub(super) fn fingerprint(bytes: &[u8]) -> Result<Option<String>, &'static str> {
+    let history: Option<History> = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    Ok(history
+        .filter(|history| !history.steps.is_empty())
+        .map(|_| digest_hex(Sha256::digest(bytes))))
+}
 
 fn parse<'a, T: Deserialize<'a>>(raw: &'a RawValue) -> Option<T> {
     serde_json::from_str(raw.get()).ok()

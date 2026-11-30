@@ -1,9 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
-import {bindModelSteps,registeredGlbJsonSize,validateModelStateGeometry} from './public/uv-selection-geometry.mjs';
-const digest=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
-export const modelFingerprint=doc=>doc.modeling?.steps?.length?digest(doc.modeling):null;
+import {bindModelSteps,modelHistoryFingerprint,registeredGlbJsonSize,validateModelStateGeometry} from './public/uv-selection-geometry.mjs';
+export const modelFingerprint=doc=>doc.modeling?modelHistoryFingerprint(doc.modeling):null;
 export const nativeModelSteps=bindModelSteps;
 export function validateModelState(state,{pendingBinding=false}={}){
   validateModelStateGeometry(state,pendingBinding);
@@ -37,8 +35,5 @@ export function verifyModelStepTargets(file,modeling){
       if(JSON.parse(bytes.toString('utf8')).modelSha256===modeling.modelSha256){topology=bytes;break;}
     }
   }
-  const expected=nativeModelSteps(readModelMetadata(file),modeling.steps,topology,modeling.modelSha256);
-  if(modeling.nativeSteps!==undefined&&JSON.stringify(expected)!==JSON.stringify(modeling.nativeSteps))
-    throw Error('建模步骤与网格目标或共享顶点的对应关系不一致');
-  return expected;
+  return nativeModelSteps(readModelMetadata(file),modeling.steps,topology,modeling.modelSha256,modeling.nativeSteps);
 }

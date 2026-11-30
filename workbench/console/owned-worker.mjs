@@ -1,8 +1,9 @@
 import {spawn} from 'node:child_process';
 import {paintToolsExecutable} from './paint-tools.mjs';
 
-export function spawnOwnedWorker(executable,args,{cacheLock,legacyScene,legacyViewport,cwd,env}={}){
-  const command=legacyViewport?['run-owned-legacy-viewport']:
+export function spawnOwnedWorker(executable,args,{cacheLock,legacyScene,legacyViewport,legacyMigration,cwd,env}={}){
+  const command=legacyMigration?['run-owned-legacy-migration']:
+    legacyViewport?['run-owned-legacy-viewport']:
     legacyScene?['run-owned-legacy-scene',legacyScene]:
     cacheLock?['run-owned-geometry',cacheLock]:['run-owned'];
   // On Windows, libuv kills non-detached supervisors with the service, but
@@ -12,7 +13,7 @@ export function spawnOwnedWorker(executable,args,{cacheLock,legacyScene,legacyVi
     {cwd,env,stdio:['pipe','pipe','pipe'],detached:process.platform==='win32',windowsHide:true,shell:false});
   // EOF is the cancellation signal even if the service exits unexpectedly.
   worker.stdin.on('error',()=>{});
-  if(legacyViewport)worker.stdin.write(JSON.stringify(legacyViewport)+'\n');
+  if(legacyMigration||legacyViewport)worker.stdin.write(JSON.stringify(legacyMigration??legacyViewport)+'\n');
   return worker;
 }
 

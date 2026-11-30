@@ -126,6 +126,30 @@ fn watch_owner_after_child(owner: Receiver<()>) {
     });
 }
 
+pub(crate) fn run_legacy_migration(
+    executable: &OsString, arguments: &[OsString],
+) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let mut request = String::new();
+    if io::stdin().lock().read_line(&mut request)? == 0 {
+        return Ok(ExitCode::from(OWNER_GONE));
+    }
+    let owner = pipe_owner();
+    let migration = arachne_paint::LegacyMigration::prepare(&request)?;
+    let mut arguments = arguments.to_vec();
+    arguments.push(migration.capture().into());
+    let code = spawn_and_wait(&owner, executable, &arguments)
+        .map_err(|_| "旧模型转换失败。请确认本机 Blender 可用，原工程未修改。")?;
+    if code == ExitCode::from(OWNER_GONE) || owner_closed(&owner, Duration::ZERO) {
+        return Ok(ExitCode::from(OWNER_GONE));
+    }
+    if code != ExitCode::SUCCESS {
+        return Err("旧模型转换失败。请确认本机 Blender 可用，原工程未修改。".into());
+    }
+    watch_owner_after_child(owner);
+    migration.finish()?;
+    Ok(ExitCode::SUCCESS)
+}
+
 fn spawn_and_wait(owner: &Receiver<()>, executable: &OsString, arguments: &[OsString]) -> io::Result<ExitCode> {
     if owner_closed(owner, Duration::ZERO) {
         return Ok(ExitCode::from(OWNER_GONE));

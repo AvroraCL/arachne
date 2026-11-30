@@ -1019,10 +1019,12 @@ export const editSourceMaterial=(records,target,registered,command)=>projectJSON
 }).records;
 export const checkProjector=projector=>projectJSON('process_source_materials',{operation:'projector',projector});
 
-export function bindModelSteps(model,steps,topology,modelSha256){
+export function bindModelSteps(model,steps,topology,modelSha256,nativeSteps){
   const bytes=value=>value instanceof Uint8Array?value:encoder.encode(JSON.stringify(value));
-  return projectJSON('bind_model_steps',{steps,modelSha256},bytes(model),topology==null?undefined:bytes(topology));
+  return projectJSON('bind_model_steps',{steps,modelSha256,nativeSteps},bytes(model),topology==null?undefined:bytes(topology));
 }
+
+export const modelHistoryFingerprint=state=>projectJSON('model_history_fingerprint',state);
 
 export function validateModelStateGeometry(state,pendingBinding){
   return projectJSON('validate_model_state',state??null,Uint8Array.of(Number(Boolean(pendingBinding))));

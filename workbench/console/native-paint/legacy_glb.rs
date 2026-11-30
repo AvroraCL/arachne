@@ -195,6 +195,86 @@ fn swap_uv(metadata: &[u8], material: &str, channel: u32) -> Result<Vec<u8>> {
 }
 
 pub fn install_legacy_glb(config_path: &Path) -> Result<()> {
+    install(serde_json::from_slice(&fs::read(config_path)?)?)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MigrationRequest {
+    scratch: PathBuf,
+    source: Source,
+    source_sha256: String,
+    base: Box<RawValue>,
+    baseline: Option<PathBuf>,
+    baseline_sha256: Option<String>,
+}
+
+pub struct LegacyMigration {
+    config: Config,
+    capture: PathBuf,
+}
+
+impl LegacyMigration {
+    pub fn prepare(request: &str) -> Result<Self> {
+        let MigrationRequest {
+            scratch,
+            source,
+            source_sha256,
+            base,
+            baseline,
+            baseline_sha256,
+        } = serde_json::from_str(request)?;
+        let report: Object =
+            serde_json::from_slice(&source.read(&source.cache_run.join("geometry_report.json"))?)?;
+        let before: Option<String> = field(&report, "uv_before_sha256")?;
+        if field::<bool>(&report, "uv_unchanged")? != Some(true)
+            || !before.as_deref().is_some_and(|digest| {
+                digest.len() == 64
+                    && digest
+                        .bytes()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            })
+            || field::<String>(&report, "uv_after_sha256")? != before
+        {
+            return Err("旧工程的原 UV 尚未通过登记校验".into());
+        }
+        let settings: Box<RawValue> =
+            serde_json::from_slice(&source.read(&source.cache_run.join("resolved_config.json"))?)?;
+        let input = scratch.join("converted");
+        let out = scratch.join("registration");
+        let capture = scratch.join("blend-input.json");
+        write_json(
+            &capture,
+            json!({
+                "source": source.review_source, "out": input, "material": source.material,
+                "settings": settings,
+            }),
+        )?;
+        Ok(Self {
+            config: Config {
+                input,
+                out,
+                source,
+                source_sha256,
+                base,
+                baseline,
+                baseline_sha256,
+            },
+            capture,
+        })
+    }
+
+    pub fn capture(&self) -> &Path {
+        &self.capture
+    }
+
+    pub fn finish(self) -> Result<()> {
+        fs::create_dir(&self.config.out)?;
+        install(self.config)
+    }
+}
+
+fn install(config: Config) -> Result<()> {
     let Config {
         input,
         out,
@@ -203,7 +283,7 @@ pub fn install_legacy_glb(config_path: &Path) -> Result<()> {
         base,
         baseline,
         baseline_sha256,
-    } = serde_json::from_slice(&fs::read(config_path)?)?;
+    } = config;
     let mut audit: AuditInput =
         serde_json::from_slice(&fs::read(input.join("migration-source.json"))?)?;
     verified_viewport_uv(&source.review_source, &source_sha256, &input)?;
