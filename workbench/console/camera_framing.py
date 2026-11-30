@@ -4,7 +4,7 @@ from ctypes import POINTER, Structure, c_bool, c_double, c_float, c_size_t
 from functools import lru_cache
 from itertools import chain
 
-from paint_kernel import native_paint_library
+from native_paint_library import native_paint_library
 
 
 class CameraFit(Structure):

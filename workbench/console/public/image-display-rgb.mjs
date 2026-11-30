@@ -1,4 +1,4 @@
-import {convertWorkingColorDisplay,processWorkingColor,workingColorComponent,workingColorTransferTable}
+import {convertWorkingColorDisplay,processWorkingColor,workingColorComponent,workingColorTransferTable,writePaintColorPixels}
   from './uv-selection-geometry.mjs';
 
 const profiles=processWorkingColor({action:'catalog'}),curves=new Map();
@@ -14,12 +14,29 @@ export function imageDisplaySpace(space,canvasSpace){
   return hasWideGamut(space)&&canvasSpace==='display-p3'?'display-p3':'srgb';
 }
 
+const displayCss=(values,p3)=>p3?
+  'color(display-p3 '+values.map(value=>value/255).join(' ')+')':'rgb('+values.join(' ')+')';
+
 export function displayColorCss(hex,space){
   const {id,matrix}=profile(space);
   if(!matrix)return hex;
   const p3=imageDisplaySpace(space,preferredDisplaySpace())==='display-p3';
-  const values=processWorkingColor({action:'swatch',id,hex,p3});
-  return p3?'color(display-p3 '+values.map(value=>value/255).join(' ')+')':'rgb('+values.join(' ')+')';
+  return displayCss(processWorkingColor({action:'swatch',id,hex,p3}),p3);
+}
+
+export function writePickerField(target,width,height,hue,space,display){
+  writePaintColorPixels(target,'paint_color_field',profile(space).id,display==='display-p3',hue,width,height);
+}
+
+export function pickerTrack(space,gray){
+  const p3=imageDisplaySpace(space,preferredDisplaySpace())==='display-p3',count=gray?17:37;
+  const samples=new Uint8Array(count*4);
+  writePaintColorPixels(samples,'paint_color_ramp',profile(space).id,p3,gray,count);
+  const stops=Array.from({length:count},(_,index)=>{
+    const at=4*index;
+    return displayCss([samples[at],samples[at+1],samples[at+2]],p3);
+  });
+  return 'linear-gradient(90deg,'+stops.join(',')+')';
 }
 
 export function setWorkingSwatch(input,space){

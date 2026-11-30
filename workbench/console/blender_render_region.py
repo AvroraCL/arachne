@@ -2,7 +2,7 @@
 from ctypes import POINTER, c_bool, c_double, c_uint32
 from functools import lru_cache
 
-from paint_kernel import native_paint_library
+from native_paint_library import native_paint_library
 
 
 Border = c_double * 4

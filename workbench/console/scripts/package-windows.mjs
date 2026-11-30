@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {registry} from 'playwright-core/lib/server/registry/index';
 import {stageReleaseDemo} from './release-demo.mjs';
+import {stageBlenderScripts} from './release-blender.mjs';
 import {buildPaintKernel,paintKernelName} from './build-paint-kernel.mjs';
 import {paintToolsName} from '../paint-tools.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from '../public/app-version.mjs';
@@ -55,7 +56,7 @@ async function stageWorkbench(workspace){
   const target=path.join(workspace,'workbench/console'),pkg=await read(path.join(root,'package.json'));
   if(pkg.version!==PACKAGE_VERSION)throw Error('Version metadata disagrees');
   for(const entry of await fs.readdir(root))
-    if(/\.(mjs|py)$/.test(entry)||['package.json','package-lock.json'].includes(entry))
+    if(entry.endsWith('.mjs')||['package.json','package-lock.json'].includes(entry))
       await copy(path.join(root,entry),path.join(target,entry));
   await tree(path.join(root,'public'),path.join(target,'public'));
   for(const name of ['release-runtime.mjs','release-mcp.mjs'])
@@ -65,9 +66,7 @@ async function stageWorkbench(workspace){
     if((await read(path.join(dependency,'package.json'))).version!==version)throw Error('Unexpected dependency version: '+name);
     await tree(dependency,path.join(target,'node_modules',name));
   }
-  const tools=path.join(root,'../tools');
-  for(const name of await fs.readdir(tools))
-    if(name.endsWith('.py'))await copy(path.join(tools,name),path.join(workspace,'workbench/tools',name));
+  await stageBlenderScripts(workspace);
   for(const name of ['workspace-paths.json','LICENSE','THIRD_PARTY.md'])
     await copy(path.join(workspaceRoot,name),path.join(workspace,name));
 }

@@ -17,7 +17,7 @@ Digest = c_ubyte * 32
 
 @lru_cache(maxsize=1)
 def fingerprint_kernels():
-    from paint_kernel import native_paint_library
+    from native_paint_library import native_paint_library
 
     library = native_paint_library()
     file = getattr(library, 'arachne_sha256_file_v1', None)

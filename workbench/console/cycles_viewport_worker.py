@@ -23,7 +23,7 @@ from blender_material_channels import apply_channels
 from blender_material_graph import apply_material_graph
 from blender_render_lighting import apply_render_lighting
 from blender_render_settings import apply_render_settings
-from paint_kernel import native_paint_library
+from native_paint_library import native_paint_library
 
 Point = ct.c_double * 2
 Corners = Point * 4

@@ -379,6 +379,20 @@ export const processRenderOptions=request=>projectJSON('process_render_options',
 export const processRenderOutput=request=>processRenderOptions({operation:'output',request});
 export const processWorkingColor=request=>projectJSON('process_working_color',request).value;
 export const workingColorComponent=(id,value,encode)=>kernel.working_color_component(id,value,encode);
+export const paintColorGray=(rgb,gamma)=>kernel.paint_color_gray(rgb,gamma);
+export const paintColorRGB=(h,s,v)=>kernel.paint_color_rgb(h,s,v);
+export function paintColorHSV(rgb){
+  const data=coordinates(3);
+  kernel.paint_color_hsv(rgb,coordinatePointer);
+  return {h:data[0],s:data[1],v:data[2]};
+}
+export function writePaintColorPixels(target,operation,...args){
+  const length=target.length,pointer=kernel.allocate(length);
+  try{
+    kernel[operation](...args,pointer);
+    target.set(new Uint8Array(kernel.memory.buffer,pointer,length));
+  }finally{kernel.release(pointer,length);}
+}
 export function workingColorTransferTable(id){
   const linearSize=256*4,length=linearSize+65536,pointer=kernel.allocate(length);
   try{

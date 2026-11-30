@@ -12,7 +12,7 @@ from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from projection_scope import protected_faces
 from blender_uv import triangle_uvs, write_uv_stream
-from paint_kernel import native_paint_library
+from native_paint_library import native_paint_library
 
 
 def projection_rays(scene, faces, positions, normals, excluded, views, center, settings):

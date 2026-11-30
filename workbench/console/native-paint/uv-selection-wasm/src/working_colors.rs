@@ -1,6 +1,7 @@
 //! Browser operations backed by the shared working color profiles.
 
 use super::render_output::exr_matrix;
+use crate::transfer::{linear_luminance64, working_component};
 use crate::working_display::{
     display_required, display_rgba, hex_bytes, profile, profiles, write_transfer_table,
     DEFAULT_EXR, IDENTITY, TABLE_BYTES,
@@ -100,4 +101,108 @@ pub unsafe extern "C" fn convert_working_color_display(
     display_rgba(id, p3, gamut, unsafe {
         std::slice::from_raw_parts_mut(pixels, length)
     });
+}
+
+fn rgb_bytes(rgb: u32) -> [u8; 3] {
+    let [_, r, g, b] = rgb.to_be_bytes();
+    [r, g, b]
+}
+
+#[no_mangle]
+pub extern "C" fn paint_color_hsv(rgb: u32, output: &mut [f64; 3]) {
+    let [r, g, b] = rgb_bytes(rgb).map(|value| f64::from(value) / 255.0);
+    let value = r.max(g).max(b);
+    let delta = value - r.min(g).min(b);
+    let sector = if delta == 0.0 {
+        0.0
+    } else if value == r {
+        (g - b) / delta
+    } else if value == g {
+        (b - r) / delta + 2.0
+    } else {
+        (r - g) / delta + 4.0
+    };
+    let saturation = if value == 0.0 { 0.0 } else { delta / value };
+    *output = [(sector * 60.0 + 360.0) % 360.0, saturation, value];
+}
+
+fn hsv_rgb(hue: f64, saturation: f64, value: f64) -> [u8; 3] {
+    [5.0, 3.0, 1.0].map(|offset| {
+        let k = (offset + hue / 60.0) % 6.0;
+        let channel = value - value * saturation * k.min(4.0 - k).clamp(0.0, 1.0);
+        rounded_byte(channel * 255.0)
+    })
+}
+
+fn rounded_byte(value: f64) -> u8 {
+    let integer = value as u8;
+    integer + ((value - f64::from(integer)) >= 0.5) as u8
+}
+
+#[no_mangle]
+pub extern "C" fn paint_color_rgb(hue: f64, saturation: f64, value: f64) -> u32 {
+    let [r, g, b] = hsv_rgb(hue, saturation, value);
+    u32::from_be_bytes([0, r, g, b])
+}
+
+#[no_mangle]
+pub extern "C" fn paint_color_gray(rgb: u32, gamma: bool) -> u8 {
+    let bytes = rgb_bytes(rgb).map(f64::from);
+    let light = if gamma {
+        let decode = working_component::<false>("gray-g22");
+        let linear = linear_luminance64(bytes.map(|value| decode(value / 255.0)));
+        working_component::<true>("gray-g22")(linear) * 255.0
+    } else {
+        linear_luminance64(bytes)
+    };
+    rounded_byte(light)
+}
+
+/// # Safety
+/// Output points to width * height initialized writable RGBA pixels.
+#[no_mangle]
+pub unsafe extern "C" fn paint_color_field(
+    id: usize,
+    p3: bool,
+    hue: f64,
+    width: usize,
+    height: usize,
+    output: *mut u8,
+) {
+    let pixels = unsafe { std::slice::from_raw_parts_mut(output, width * height * 4) };
+    let pure = hsv_rgb(hue, 1.0, 1.0).map(|byte| f64::from(byte) - 255.0);
+    let last_row = height.saturating_sub(1).max(1) as f64;
+    let last_column = width.saturating_sub(1).max(1) as f64;
+    for (row, line) in pixels.chunks_exact_mut(width * 4).enumerate() {
+        let value = 1.0 - row as f64 / last_row;
+        for (column, pixel) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let saturation = column as f64 / last_column;
+            let [r, g, b] = pure.map(|delta| rounded_byte(value * (255.0 + delta * saturation)));
+            *pixel = [r, g, b, 255];
+        }
+    }
+    display_rgba(id, p3, false, pixels);
+}
+
+/// # Safety
+/// Output points to count initialized writable RGBA pixels.
+#[no_mangle]
+pub unsafe extern "C" fn paint_color_ramp(
+    id: usize,
+    p3: bool,
+    gray: bool,
+    count: usize,
+    output: *mut u8,
+) {
+    let pixels = unsafe { std::slice::from_raw_parts_mut(output, count * 4) };
+    let intervals = count.saturating_sub(1).max(1) as f64;
+    for (step, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let [r, g, b] = if gray {
+            [rounded_byte(step as f64 * 255.0 / intervals); 3]
+        } else {
+            hsv_rgb(step as f64 * 360.0 / intervals, 1.0, 1.0)
+        };
+        *pixel = [r, g, b, 255];
+    }
+    display_rgba(id, p3, false, pixels);
 }

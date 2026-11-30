@@ -1,29 +1,16 @@
-"""Load Arachne’s native drawing kernels and borrow NumPy buffers."""
+"""Python bindings for the reference compositor and its tests."""
 import math
 import os
 import sys
 from functools import lru_cache
 from pathlib import Path
+from native_paint_library import native_paint_library
 
 # Shared with the C ABI in native-paint/composite.rs.
 BLEND_MODE_CODES = {name:index for index,name in enumerate((
     'normal','multiply','screen','overlay','hardLight','softLight','darken','lighten','colorDodge','colorBurn',
     'linearDodge','linearBurn','difference','exclusion','subtract','divide','color','luminosity','hue','saturation',
 ))}
-
-
-@lru_cache(maxsize=1)
-def native_paint_library():
-    from ctypes import CDLL
-
-    name = {'darwin':'libarachne_paint.dylib', 'win32':'arachne_paint.dll'}.get(sys.platform, 'libarachne_paint.so')
-    configured = os.environ.get('ARACHNE_PAINT_KERNEL')
-    file = Path(configured).resolve() if configured else Path(__file__).with_name(name)
-    if not configured and not file.is_file():
-        # A source checkout can run before the optional development build.
-        return None
-
-    return CDLL(str(file))
 
 
 @lru_cache(maxsize=1)

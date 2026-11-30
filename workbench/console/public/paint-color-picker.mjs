@@ -1,17 +1,10 @@
 import {grayColor,normalizePaintHex,paintHsv,paintHex} from './paint-colors.mjs';
-import {displayColorCss,imageDisplaySpace,preferredDisplaySpace,writeDisplayRGB,workingHexToLab,labToWorkingHex} from './image-display-rgb.mjs';
+import {displayColorCss,imageDisplaySpace,preferredDisplaySpace,pickerTrack,writePickerField,workingHexToLab,labToWorkingHex} from './image-display-rgb.mjs';
 import {imageColorSpaces,isGraySpace} from './image-color-spaces.mjs';
 
 const paletteKey='arachne-recent-colors-v1',maxRecent=10;
 const clamp=n=>Math.min(1,Math.max(0,n));
 const el=(tag,cls='',text='')=>Object.assign(document.createElement(tag),{className:cls,textContent:text});
-
-function grayHex(hex,space){
-  if(space!=='gray-g22')return grayColor(hex);
-  const [r,g,b]=hex.slice(1).match(/../g).map(value=>(parseInt(value,16)/255)**2.2);
-  const level=Math.round(255*(.2126*r+.7152*g+.0722*b)**(1/2.2)).toString(16).padStart(2,'0');
-  return '#'+level.repeat(3);
-}
 
 export function setupPaintColorPicker(root=document){
   let active=null,recent=[];
@@ -117,18 +110,8 @@ export function setupPaintColorPicker(root=document){
     const surface=active.surface;
     if(!surface||active.lastHue===h)return;
     active.lastHue=h;
-    const pure=paintHex({h,s:1,v:1}).slice(1).match(/../g).map(n=>parseInt(n,16));
     const {width,height}=surface.canvas,output=surface.createImageData(width,height,{colorSpace:active.display});
-    const pixels=output.data;
-    for(let y=0,i=0;y<height;y++){
-      const value=1-y/(height-1);
-      for(let x=0;x<width;x++,i+=4){
-        const saturation=x/(width-1);
-        for(let c=0;c<3;c++)pixels[i+c]=Math.round(value*(255+(pure[c]-255)*saturation));
-        pixels[i+3]=255;
-      }
-    }
-    writeDisplayRGB(pixels,pixels,active.space,false,active.display);
+    writePickerField(output.data,width,height,h,active.space,active.display);
     surface.putImageData(output,0,0);
   }
   function render(updateText=true,keepLab=false){
@@ -158,7 +141,7 @@ export function setupPaintColorPicker(root=document){
   function editHex(value,updateText){
     const parsed=normalizePaintHex(value);
     if(!active||!parsed)return false;
-    active.color=paintHsv(active.gray?grayHex(parsed,active.space):parsed);
+    active.color=paintHsv(active.gray?grayColor(parsed,active.space==='gray-g22'):parsed);
     render(updateText);return true;
   }
   function recentButtons(){
@@ -177,14 +160,10 @@ export function setupPaintColorPicker(root=document){
     const space=input.dataset.workingSpace,gray=isGraySpace(space)||input.hasAttribute('data-color-gray'),color=normalizePaintHex(input.value)||'#000000';
     const events=new AbortController();
     const observer=new MutationObserver(()=>{if(input.disabled||!input.isConnected)dismiss(false);});
-    const state={input,gray,space,lab:false,color:paintHsv(gray?grayHex(color,space):color),events,observer,pointer:null,lastColor:color};
+    const state={input,gray,space,lab:false,color:paintHsv(gray?grayColor(color,space==='gray-g22'):color),events,observer,pointer:null,lastColor:color};
     active=state;
     if(isGraySpace(space)){
-      const stops=Array.from({length:17},(_,i)=>{
-        const byte=Math.round(i*255/16).toString(16).padStart(2,'0');
-        return displayColorCss('#'+byte.repeat(3),space);
-      });
-      brightness.style.setProperty('--color-track','linear-gradient(90deg,'+stops.join(',')+')');
+      brightness.style.setProperty('--color-track',pickerTrack(space,true));
     }else brightness.style.removeProperty('--color-track');
     state.palette=space&&space!=='srgb'?paletteKey+'-'+space:paletteKey;
     recent=[];
@@ -201,8 +180,7 @@ export function setupPaintColorPicker(root=document){
       const display=imageDisplaySpace(state.space,preferredDisplaySpace());
       state.surface=canvas.getContext('2d',{colorSpace:display});
       state.display=state.surface.getContextAttributes?.().colorSpace??'srgb';
-      const stops=Array.from({length:37},(_,i)=>displayColorCss(paintHex({h:10*i,s:1,v:1}),state.space));
-      hue.style.setProperty('--color-track','linear-gradient(90deg,'+stops.join(',')+')');
+      hue.style.setProperty('--color-track',pickerTrack(space,false));
     }else hue.style.removeProperty('--color-track');
     state.preview=input.beginColorPreview?.(()=>{if(active===state)dismiss(false);});
     input.setAttribute('data-color-open','');

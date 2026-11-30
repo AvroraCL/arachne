@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'console'))
-from paint_kernel import native_paint_library
+from native_paint_library import native_paint_library
 
 
 @lru_cache(maxsize=1)

@@ -3,7 +3,7 @@ from ctypes import POINTER, Structure, c_bool, c_char_p, c_double, c_float, c_ui
 from functools import lru_cache
 import bpy
 from blender_camera_framing import model_bounds, model_center_size
-from paint_kernel import native_paint_library
+from native_paint_library import native_paint_library
 
 Position = c_float * 3
 ColorBytes = c_uint8 * 3

@@ -5,6 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {stageReleaseDemo} from './release-demo.mjs';
+import {stageBlenderScripts} from './release-blender.mjs';
 import {buildPaintKernel} from './build-paint-kernel.mjs';
 import {paintToolsName} from '../paint-tools.mjs';
 import {APP_VERSION,PACKAGE_VERSION,RELEASE_TAG} from '../public/app-version.mjs';
@@ -29,7 +30,7 @@ const licenses=path.join(resources,'licenses');await fs.mkdir(licenses,{recursiv
 try{
   console.log('Copying Web workbench and production dependencies');
   await fs.mkdir(consoleOut,{recursive:true});
-  for(const entry of await fs.readdir(root))if(/\.(mjs|py)$/.test(entry)||['package.json','package-lock.json'].includes(entry))await copy(path.join(root,entry),path.join(consoleOut,entry));
+  for(const entry of await fs.readdir(root))if(entry.endsWith('.mjs')||['package.json','package-lock.json'].includes(entry))await copy(path.join(root,entry),path.join(consoleOut,entry));
   await buildPaintKernel(consoleOut);
   for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt','Rust-ICC-LICENSES.txt','Rust-TIFF-LICENSES.txt','Rust-FONT-LICENSES.txt','Rust-SELECTION-LICENSES.txt'])
     await copy(path.join(root,'release-support/licenses',name),path.join(licenses,name));
@@ -40,8 +41,7 @@ try{
     if(dep.version!==pkg.dependencies[name])throw Error('Dependency version differs: '+name);
     await tree(folder,path.join(consoleOut,'node_modules',name));
   }
-  const toolRoot=path.join(root,'../tools');
-  for(const name of await fs.readdir(toolRoot))if(name.endsWith('.py'))await copy(path.join(toolRoot,name),path.join(workspace,'workbench/tools',name));
+  await stageBlenderScripts(workspace);
   const aliases=await readJSON(path.join(workspaceRoot,'workspace-paths.json'));await writeJSON(path.join(workspace,'workspace-paths.json'),aliases);
   console.log('Copying and verifying the generated demo');
   const inputs=await stageReleaseDemo(workspace,path.join(consoleOut,paintToolsName()));

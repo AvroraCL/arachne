@@ -729,18 +729,11 @@ export function editPaint(doc,{revision,operations,strokeRequestId},sourceVisibi
   })):[]);
 }
 function paintBinding(doc){const model=modelFingerprint(doc);return model?crypto.createHash('sha256').update(JSON.stringify([bindingFingerprint(doc),model])).digest('hex'):bindingFingerprint(doc);}
-let compositorFingerprint;
 export function paintBakeFingerprint(doc,binding=paintBinding(doc)){
-  compositorFingerprint??=crypto.createHash('sha256').update(surfaceWorkerFingerprint()).update(JSON.stringify([
-    'paint_worker.py','paint_channels.py','paint_surface.py','fill_projection.py','material_graph.py','image_documents.py','image_color_spaces.py','public/color-profiles/sRGB-v4.icc','public/color-profiles/DisplayP3-v4.icc','public/color-profiles/AdobeCompat-v2.icc','public/color-profiles/ProPhoto-v4.icc',
-    'public/color-profiles/Gray-g22.icc','public/color-profiles/Gray-linear.icc',
-    'public/color-profiles/ACEScg-linear.icc','public/color-profiles/ACES2065-1-linear.icc',
-    'public/color-profiles/Rec709-v4.icc','public/color-profiles/Rec2020-v4.icc','public/color-profiles/Rec2020-g24-v4.icc','public/color-profiles/DCI-P3-v4.icc','public/color-profiles/scRGB-v2.icc','image_filters.py','image_raster_tools.py',
-    'project_model.py','model-binding.mjs','model_glb.py','model_surface.py',
-    'blender_uv.py','../tools/geometry.py','../tools/prepare_guides.py','../tools/projection_scope.py'
-  ].map(file=>hash(path.join(ROOT,file))))).digest('hex');
   const {objectNames,sceneCursor,renderCamera,renderBookmarks,renderAppearance,renderLighting,renderOptics,renderPreset,renderRegion,renderVisibility,sourceMaterials,textureSets,...content}=doc.paint;
-  return crypto.createHash('sha256').update(JSON.stringify([compositorFingerprint,binding,content])).digest('hex');
+  // The executable includes the bake implementation and its ICC profiles.
+  // The report separately records the compiled material plan and source binding.
+  return crypto.createHash('sha256').update(JSON.stringify([surfaceWorkerFingerprint(),binding,content])).digest('hex');
 }
 export function materialFingerprint(doc){
   const plan=compileMaterialGraph(doc.paint.materialGraph,doc.paint.assets),fills=fillMaterialPlans(doc),bindings=doc.paint.layers.filter(l=>Object.keys(l.documentMaps??{}).length).map(l=>({id:l.id,documentMaps:l.documentMaps}));

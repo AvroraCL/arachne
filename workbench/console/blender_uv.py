@@ -33,7 +33,7 @@ def write_uv_stream(path, meshes):
 @lru_cache(maxsize=1)
 def triangle_uv_kernel():
     from ctypes import c_bool, c_size_t, c_void_p
-    from paint_kernel import native_paint_library
+    from native_paint_library import native_paint_library
 
     kernel = getattr(native_paint_library(), 'arachne_collect_legacy_triangle_uv_v1', None)
     if kernel is None:

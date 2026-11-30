@@ -4,7 +4,7 @@ import json
 from functools import lru_cache
 import bpy
 from blender_fingerprint import sha256_file
-from paint_kernel import native_paint_library
+from native_paint_library import native_paint_library
 
 
 @lru_cache(maxsize=None)
