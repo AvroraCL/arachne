@@ -364,6 +364,18 @@ function projectJSON(entry,request,contents,tail){
 }
 
 export const inspectGltf=(bytes,attachmentNames)=>projectJSON('inspect_gltf',attachmentNames,bytes);
+export function registeredGlbJsonSize(header){
+  if(header.byteLength!==20)throw Error('登记模型的 GLB 格式无效');
+  const data=coordinates(3);
+  new Uint8Array(data.buffer,data.byteOffset,20).set(header);
+  const size=kernel.registered_glb_json_size(coordinatePointer);
+  if(size<0)throw Error('登记模型的 GLB 格式无效');
+  return size;
+}
+
+export const inspectRenderScene=(description,flags)=>projectJSON('inspect_render_scene',flags??null,description);
+export const processRenderVisibility=request=>projectJSON('process_render_visibility',request).visibility;
+
 export function bindModelSteps(model,steps,topology,modelSha256){
   const bytes=value=>value instanceof Uint8Array?value:encoder.encode(JSON.stringify(value));
   return projectJSON('bind_model_steps',{steps,modelSha256},bytes(model),topology==null?undefined:bytes(topology));

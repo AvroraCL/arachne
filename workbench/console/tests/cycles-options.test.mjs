@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {cyclesOptions} from '../cycles-options.mjs';
 import {checkRenderRegion,renderRegionPixels} from '../public/render-region.mjs';
+import {checkRenderVisibility,updateRenderVisibility} from '../public/render-visibility.mjs';
 const camera={projection:'perspective',eye:[1,2,3],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:10};
 test('Cycles accepts a finite perspective or orthographic camera and preserves its values',()=>{for(const projection of ['perspective','orthographic']){const result=cyclesOptions({camera:{...camera,projection},samples:128,width:1200,height:800});assert.equal(result.camera.projection,projection);assert.deepEqual(result.camera.eye,[1,2,3]);assert.equal(result.samples,128);}});
 test('Cycles rejects degenerate cameras, nonfinite vectors, invalid resolution and texture traversal',()=>{for(const value of [{camera:{...camera,eye:[0,0,0]}},{camera:{...camera,up:[1,2,3]}},{camera:{...camera,eye:[NaN,2,3]}},{width:4097},{samples:0},{samples:4097},{bitDepth:12},{textureJobId:'../other-project'}])assert.throws(()=>cyclesOptions(value));});
@@ -22,4 +23,17 @@ test('render region retains the same bounds for cropped and full-frame outputs',
   assert.equal(renderRegionPixels({...region,enabled:false},...frame),null);
   for(const patch of [{x0:'0.13'},{y0:NaN},{x1:.131},{y1:1.01},{crop:1},{extra:true}])
     assert.throws(()=>checkRenderRegion({...region,...patch}),/渲染区域无效/);
+});
+
+test('render visibility saves only deviations and validates every object in a batch',()=>{
+  const source={面框:true,error:false,镜片:true};
+  const previous={面框:false,镜片:false};
+  assert.deepEqual(updateRenderVisibility(source,previous,{面框:true,error:true}),{error:true,镜片:false});
+  assert.deepEqual(updateRenderVisibility(source,{error:true},{error:false}),{});
+  assert.deepEqual(previous,{面框:false,镜片:false});
+  assert.throws(()=>updateRenderVisibility(source,previous,{面框:true,未知:false}),/找不到渲染物体：未知/);
+  assert.throws(()=>updateRenderVisibility(source,previous,{}),/请选择/);
+  assert.deepEqual(Object.keys(checkRenderVisibility({'\ue000':false,'😀':true,error:true})),['error','😀','\ue000']);
+  for(const bad of [{面框:null},{面框:new Boolean(true)},{面框:undefined},{['__proto__']:true},{['😀'.repeat(129)]:false}])
+    assert.throws(()=>checkRenderVisibility(bad),/渲染显隐无效/);
 });

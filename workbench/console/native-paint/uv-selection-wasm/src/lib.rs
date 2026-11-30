@@ -28,6 +28,8 @@ mod profile;
 mod profile_gltf;
 #[path = "../../render_region.rs"]
 mod render_region;
+mod render_scene;
+mod render_visibility;
 mod warp;
 
 type Point = [f64; 2];
@@ -207,7 +209,7 @@ fn edit(request: Request) -> Result<Option<Selection>, &'static str> {
 }
 
 mod wasm {
-    use super::{edit, gltf_input, layer_batch, material_graph, model_binding, obj_input, profile, profile_gltf, Request, INVALID};
+    use super::{edit, gltf_input, layer_batch, material_graph, model_binding, obj_input, profile, profile_gltf, render_scene, render_visibility, Request, INVALID};
     use std::ptr::slice_from_raw_parts_mut;
 
     #[no_mangle]
@@ -278,6 +280,25 @@ mod wasm {
         match result {
             Ok(materials) => reply(&materials),
             Err(error) => reply(&serde_json::json!({ "error": error })),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn inspect_render_scene(pointer: *const u8, length: usize, flags_len: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        let (flags, description) = bytes.split_at(flags_len);
+        match render_scene::inspect(description, flags) {
+            Ok(scene) => reply(&scene),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn process_render_visibility(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match render_visibility::process(bytes) {
+            Ok(flags) => reply(&serde_json::json!({"visibility": flags})),
+            Err(error) => reply(&serde_json::json!({"error": error})),
         }
     }
 

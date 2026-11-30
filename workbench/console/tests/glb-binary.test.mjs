@@ -7,7 +7,7 @@ import os from 'node:os';
 import test from 'node:test';
 import {pythonExecutable} from '../python-runtime.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
-import {inspectGltf} from '../public/uv-selection-geometry.mjs';
+import {inspectGltf,inspectRenderScene,registeredGlbJsonSize} from '../public/uv-selection-geometry.mjs';
 
 test('GLB binary framing and interleaved accessors preserve source bytes and normalized UV fingerprints',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
@@ -371,6 +371,31 @@ print('native')
 `,executable],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).trim();
   if(result==='unbuilt')t.skip('build the native paint kernel for GLB scene parity checks');
   else assert.equal(result,'native');
+});
+
+test('registered GLB summary preserves render flags, slot order and texture-set eligibility',()=>{
+  const source={nodes:[{name:'外壳',mesh:0},{name:'Café',mesh:0},{name:'灯光'}],
+    meshes:[{primitives:[0,1,2,3].map(material=>({material,attributes:material===3?{}:{TEXCOORD_0:0}}))}],
+    materials:[{name:'外壳',pbrMetallicRoughness:{baseColorFactor:[.24,.24,.24,1],roughnessFactor:.65,metallicFactor:0}},
+      {name:'玻璃',extensions:{KHR_materials_transmission:{}},pbrMetallicRoughness:{baseColorTexture:{index:0}}},
+      {name:'标记',extensions:{KHR_materials_unlit:{}}},{name:'无 UV'}]};
+  const bytes=Buffer.from(JSON.stringify(source));
+  const header=Buffer.alloc(20);header.write('glTF');header.writeUInt32LE(2,4);
+  header.writeUInt32LE(bytes.length,12);header.write('JSON',16);
+  assert.equal(registeredGlbJsonSize(header),bytes.length);
+  assert.throws(()=>registeredGlbJsonSize(header.subarray(0,19)),/GLB 格式无效/);
+  header.write('BIN',16);
+  assert.throws(()=>registeredGlbJsonSize(header),/GLB 格式无效/);
+  const summary=inspectRenderScene(bytes,{Café:false,灯光:false,外壳:true});
+  assert.deepEqual(summary.visibility,{外壳:true,Café:false});
+  assert.deepEqual(summary.materials,['外壳','玻璃','无 UV']);
+  assert.deepEqual(summary.transmissionMaterials,['玻璃']);
+  assert.deepEqual(Object.keys(summary.textureSlots),['外壳','玻璃']);
+  assert.deepEqual(summary.textureSlots,{
+    外壳:{base:{color:'#868686',roughness:.65,metallic:0},textured:false},
+    玻璃:{base:{color:'#ffffff',roughness:1,metallic:1},textured:true}
+  });
+  assert.throws(()=>inspectRenderScene(bytes.subarray(0,-1)),/GLB 场景描述无效/);
 });
 
 test('Rust glTF inspection and embedding preserve sidecar bindings, alignment and texture bytes',async t=>{
