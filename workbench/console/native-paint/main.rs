@@ -69,6 +69,12 @@ fn main() -> ExitCode {
             Ok(())
         }
         [command, config] if command == "pack-textures" => texture_pack::pack_config(Path::new(config)),
+        [command, input, config, output @ ..] if command == "check-render-exr" && output.len() <= 1 =>
+            arachne_paint::check_render_exr(Path::new(input),config.to_str().unwrap_or_default(),output.first().map(Path::new))
+                .and_then(|result| serde_json::to_writer(io::stdout().lock(),&result).map_err(Into::into)),
+        [command, directory, request] if command == "verify-cycles-outputs" =>
+            arachne_paint::verify_cycles_outputs(Path::new(directory),request.to_str().unwrap_or_default())
+                .and_then(|result| serde_json::to_writer(io::stdout().lock(),&result).map_err(Into::into)),
         [command, scanlines, output, width, height, depth, space] if command == "pack-render-png" => (|| {
             let [width, height] = [width, height].map(|axis| axis.to_str().unwrap_or_default().parse::<u32>());
             arachne_paint::write_render_png(Path::new(scanlines), Path::new(output), [width?, height?],

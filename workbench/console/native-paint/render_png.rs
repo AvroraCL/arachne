@@ -1,6 +1,9 @@
 //! Wrap the browser's compressed RGBA scanlines without recompressing the pixels.
 
-use crate::{file_hash::digest_hex, icc::profile_bytes};
+use crate::{
+    file_hash::{digest_hex, update_sha256, HashWriter},
+    icc::profile_bytes,
+};
 use flate2::{write::ZlibEncoder, Compression};
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
@@ -12,21 +15,36 @@ struct ColorTags {
     cicp: Option<[u8; 4]>,
 }
 
-struct HashedOutput {
-    file: BufWriter<File>,
-    sha256: Sha256,
+pub fn png_size_matches(header: &[u8], [width, height]: [u32; 2]) -> bool {
+    header.len() >= 24
+        && &header[..8] == b"\x89PNG\r\n\x1a\n"
+        && &header[12..16] == b"IHDR"
+        && header[16..20] == width.to_be_bytes()
+        && header[20..24] == height.to_be_bytes()
 }
 
-impl Write for HashedOutput {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let count = self.file.write(bytes)?;
-        self.sha256.update(&bytes[..count]);
-        Ok(count)
+pub(crate) fn fingerprint_render_png(
+    path: &Path,
+    resolution: [u32; 2],
+    depth: u8,
+    rgba: bool,
+) -> io::Result<Option<String>> {
+    let mut file = File::open(path)?;
+    let mut header = [0; 26];
+    if let Err(error) = file.read_exact(&mut header) {
+        return if error.kind() == io::ErrorKind::UnexpectedEof {
+            Ok(None)
+        } else {
+            Err(error)
+        };
     }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.file.flush()
+    if !png_size_matches(&header, resolution) || header[24] != depth || rgba && header[25] != 6 {
+        return Ok(None);
     }
+    let mut digest = Sha256::new();
+    digest.update(header);
+    update_sha256(file, &mut digest, &mut [0; 64 * 1024])?;
+    Ok(Some(digest_hex(digest.finalize())))
 }
 
 fn color_tags(space: &str) -> Option<ColorTags> {
@@ -113,10 +131,7 @@ pub fn write_render_png(
         .write(true)
         .create_new(true)
         .open(output)?;
-    let mut out = HashedOutput {
-        file: BufWriter::new(file),
-        sha256: Sha256::new(),
-    };
+    let mut out = HashWriter::new(BufWriter::new(file));
     out.write_all(b"\x89PNG\r\n\x1a\n")?;
     write_chunk(&mut out, b"IHDR", &header[..], header.len() as u32)?;
     write_chunk(&mut out, b"cHRM", &xy[..], xy.len() as u32)?;
@@ -126,6 +141,5 @@ pub fn write_render_png(
     write_chunk(&mut out, b"iCCP", &icc[..], icc.len() as u32)?;
     write_chunk(&mut out, b"IDAT", input, length as u32)?;
     write_chunk(&mut out, b"IEND", &[][..], 0)?;
-    out.flush()?;
-    Ok(digest_hex(out.sha256.finalize()))
+    Ok(out.finish()?)
 }

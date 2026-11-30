@@ -34,7 +34,7 @@ import {ROOT,list,read,commit,forkProject,projectDir,hash,atomic} from './store.
 import {resolveSource} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
 import {cyclesOptions} from './cycles-options.mjs';
-import {pngSizeIs,exrMatches} from './cycles-output.mjs';
+import {pngSizeIs} from './cycles-output.mjs';
 import {extractGlbTextureMaps,installGlbRegistration} from './model-registration.mjs';
 import {primitiveRegistration} from './primitive-model.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
@@ -1940,7 +1940,7 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
       settings,region,lighting:renderLighting,appearance:renderAppearance,optics:renderOptics,
       material:doc.source.material,sourceMaterials:doc.paint.sourceMaterials,textureSets,channels:applied,modeling:doc.modeling,visibility:renderVisibility||{},
       defaultVisibility:model.metadata.render_visibility||{}
-    },files,{signal,registerBrowser,packedPngFile:pngFile,onSample:sample=>{
+    },files,{signal,registerBrowser,packedPngFile:pngFile,exrFile:path.join(pending,'render.exr'),onSample:sample=>{
       if(!signal?.aborted)update(j,{progress:{phase:'sample',sample,total:settings.samples}});
     }});
     const resolution=region?.output||[settings.width,settings.height];
@@ -1951,12 +1951,13 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
     await verifyPaintBake(doc,report,input,{binding,signal});
     await verifyPaint(doc,{signal});
     if(await sha256File(model.file,{signal})!==model.sha256)throw Error('登记模型在出图过程中变化');
-    const pngSha256=result.packedPng?.sha256??hashBytes(result.png),exrSha256=result.exr?hashBytes(result.exr):null;
+    const pngSha256=result.packedPng?.sha256??hashBytes(result.png),{exrSha256}=result;
+    if(settings.fileFormat==='OPEN_EXR'&&!exrSha256)throw Error('路径追踪未返回 OpenEXR');
     render={
       engine:'PATH_TRACING',revision:doc.revision,resolution,frameResolution:[settings.width,settings.height],
       ...(j.renderBookmark?{cameraBookmark:j.renderBookmark}:{}),
       region,camera:result.camera,samples:result.samples,fileFormat:settings.fileFormat,bitDepth:settings.bitDepth,
-      transparent:settings.transparent,...(settings.pngSpace?{pngSpace:settings.pngSpace}:{}),...(result.exr?{colorSpace:settings.exrSpace?exrSpaces[settings.exrSpace].label:'scene-linear sRGB',colorInteropID:settings.exrSpace??defaultExrSpace,alphaMode:'premultiplied'}:{}),
+      transparent:settings.transparent,...(settings.pngSpace?{pngSpace:settings.pngSpace}:{}),...(exrSha256?{colorSpace:settings.exrSpace?exrSpaces[settings.exrSpace].label:'scene-linear sRGB',colorInteropID:settings.exrSpace??defaultExrSpace,alphaMode:'premultiplied'}:{}),
       lighting:renderLighting,appearance:renderAppearance,optics:renderOptics,visibility:renderVisibility,
       textureSampling:result.textureSampling,
       ...(Object.keys(textureSets).length?{textureSets:Object.fromEntries(Object.entries(textureSets).map(([name,maps])=>
@@ -1966,13 +1967,6 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
       pngSha256,...(exrSha256?{exrSha256}:{}),sha256:exrSha256??pngSha256
     };
     if(!result.packedPng)await fsp.writeFile(pngFile,result.png,{signal});
-    if(settings.fileFormat==='OPEN_EXR'){
-      if(!result.exr)throw Error('路径追踪未返回 OpenEXR');
-      const exr=path.join(pending,'render.exr');
-      await fsp.writeFile(exr,result.exr,{signal});
-      if(!exrMatches(exr,...resolution,settings.bitDepth,['R','G','B','A'],{compressionType:0,exrSpace:render.colorInteropID}))
-        throw Error('OpenEXR 的尺寸、颜色空间、通道或位深与出图设置不一致');
-    }
     atomic(path.join(pending,'validation.json'),render);
     signal?.throwIfAborted();
     fs.renameSync(pending,out);

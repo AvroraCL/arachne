@@ -2,7 +2,9 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import {chromium} from 'playwright-core';
 import {renderPngBytes,writeRenderPng} from './render-png-bytes.mjs';
+import {verifyRenderExr} from './cycles-output.mjs';
 import {usesPackedPng} from './public/cycles-limits.mjs';
+import {defaultExrSpace} from './public/render-exr-color.mjs';
 import {cyclesOptions} from './cycles-options.mjs';
 
 const root=import.meta.dirname,origin='https://arachne-render.invalid';
@@ -20,7 +22,7 @@ export function pathTraceOptions(raw){
   return {width,height,samples,camera,maxBounces,transparent,device,fileFormat,bitDepth:bitDepth??(fileFormat==='OPEN_EXR'?16:8),...(exrSpace?{exrSpace}:{}),...(pngSpace?{pngSpace}:{})};
 }
 
-export async function renderPathTrace(input,files,{signal,onSample,registerBrowser,packedPngFile}){
+export async function renderPathTrace(input,files,{signal,onSample,registerBrowser,packedPngFile,exrFile}){
   signal?.throwIfAborted();
   const browser=await chromium.launch({
     ...(process.env.ARACHNE_BROWSER?{executablePath:process.env.ARACHNE_BROWSER}:{}),
@@ -78,6 +80,14 @@ export async function renderPathTrace(input,files,{signal,onSample,registerBrows
         }finally{await destination.close();}
       }
       return {...result,png:await renderPngBytes(scanlines,size,bitDepth??8,pngSpace,{signal}),exr:null};
+    }
+    if(file&&exrFile){
+      const {width,height,bitDepth,exrSpace=defaultExrSpace}=input.settings;
+      const size=input.region?.output??[width,height];
+      const exrSha256=await verifyRenderExr(await file.path(),...size,bitDepth,['R','G','B','A'],
+        {compressionType:0,exrSpace,signal,output:exrFile});
+      if(!exrSha256)throw Error('OpenEXR 的尺寸、颜色空间、通道或位深与出图设置不一致');
+      return {...result,png:Buffer.from(png,'base64'),exrSha256};
     }
     return {...result,png:Buffer.from(png,'base64'),exr:file?await fs.readFile(await file.path(),{signal}):null};
   }catch(error){

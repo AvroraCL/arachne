@@ -1,7 +1,7 @@
 //! Streaming SHA-256 and the lowercase hexadecimal representation used on disk.
 
 use sha2::{Digest, Sha256};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 
 pub fn digest_hex(bytes: impl AsRef<[u8]>) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -38,4 +38,35 @@ pub(crate) fn sha256_digest(reader: impl Read) -> io::Result<[u8; 32]> {
 
 pub(crate) fn sha256_reader(reader: impl Read) -> io::Result<String> {
     Ok(digest_hex(sha256_digest(reader)?))
+}
+
+pub(crate) struct HashWriter<W> {
+    output: W,
+    hash: Sha256,
+}
+
+impl<W: Write> HashWriter<W> {
+    pub(crate) fn new(output: W) -> Self {
+        Self {
+            output,
+            hash: Sha256::new(),
+        }
+    }
+
+    pub(crate) fn finish(mut self) -> io::Result<String> {
+        self.flush()?;
+        Ok(digest_hex(self.hash.finalize()))
+    }
+}
+
+impl<W: Write> Write for HashWriter<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let count = self.output.write(bytes)?;
+        self.hash.update(&bytes[..count]);
+        Ok(count)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.output.flush()
+    }
 }

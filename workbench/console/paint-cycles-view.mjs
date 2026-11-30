@@ -1,14 +1,14 @@
 import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
-import crypto from 'node:crypto';
 import {rmSync} from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {ROOT,read} from './store.mjs';
-import {paintInput,paintBakeFingerprint,verifyPaint,verifyPaintBake,renderChannels,nativePaintMaterial,reusablePaintBake,pngSizeIs,bakeMaterialStack} from './paint.mjs';
+import {paintInput,paintBakeFingerprint,verifyPaint,verifyPaintBake,renderChannels,nativePaintMaterial,reusablePaintBake,bakeMaterialStack} from './paint.mjs';
 import {preparePaintGeometry} from './project-model.mjs';
 import {cyclesOptions} from './cycles-options.mjs';
+import {validateCyclesOutput} from './cycles-output.mjs';
 import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
 import {createGeometryQueue} from './geometry-queue.mjs';
 import {matchesRenderAppearance} from './public/render-appearance.mjs';
@@ -23,7 +23,6 @@ const limit=4,cacheLimit=3;
 let directory=null,closing=false;
 const cancelled=()=>Object.assign(Error('Cycles 视口渲染已取消'),{name:'AbortError'});
 const ensureRunning=signal=>{if(signal.aborted)throw cancelled();};
-const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 
 export function cyclesViewRequest(raw){
   const quality=raw.quality??'draft';
@@ -137,10 +136,10 @@ async function render(doc,{settings,hiddenObjects,quality},signal,listBakes){
     const effectiveVisibility=Object.fromEntries(Object.entries(renderVisibility||{}).map(([name,visible])=>[name,visible&&!hidden.has(name)]));
     await fs.writeFile(input,JSON.stringify({source,sourceSha256:sourceHash,color,channels,nodeMaterial,out,revision:doc.revision,settings,renderAppearance,renderLighting,renderVisibility,renderOptics,texture,hiddenObjects}));
     await run(blenderExecutable(),blenderScriptArgs(path.join(ROOT,'cycles_render.py'),[input]),signal);
-    const [image,report]=await Promise.all([fs.readFile(path.join(out,'cycles.png')),fs.readFile(path.join(out,'validation.json'),'utf8').then(JSON.parse)]);
+    const report=JSON.parse(await fs.readFile(path.join(out,'validation.json'),{encoding:'utf8',signal}));
     if(report.engine!=='CYCLES'||report.document_revision!==doc.revision||report.source_sha256!==sourceHash||
        report.uv_unchanged!==true||report.source_saved!==false||!isDeepStrictEqual(report.texture,texture)||
-       !isDeepStrictEqual(report.camera,settings.camera)||!pngSizeIs(image,settings.width,settings.height)||
+       !isDeepStrictEqual(report.camera,settings.camera)||
        !isDeepStrictEqual(report.hidden_objects,hiddenObjects)||report.samples!==settings.samples||
        report.denoising!==(settings.denoise??true)||
        (settings.adaptive!==undefined&&report.render_effective?.adaptive!==settings.adaptive)||
@@ -154,8 +153,11 @@ async function render(doc,{settings,hiddenObjects,quality},signal,listBakes){
        (settings.device==='cpu'&&report.device!=='CPU')||(settings.device==='gpu'&&report.device==='CPU')||
        Object.entries(channels).some(([key,value])=>report.channels?.[key]?.sha256!==value.sha256||report.channels[key].applied!==value.enabled))
       throw Error('Cycles 视口画面与当前模型、材质或相机不一致');
+    const [{renderSha256},image]=await Promise.all([
+      validateCyclesOutput(out,settings,report,null,{signal}),fs.readFile(path.join(out,'cycles.png'),{signal})
+    ]);
     ensureRunning(signal);
-    return {image,device:report.device,model:report.source_sha256,texture:texture.sha256,sha256:digest(image),
+    return {image,device:report.device,model:report.source_sha256,texture:texture.sha256,sha256:renderSha256,
       textureResolution:profiles[quality].size,material:report.nodeMaterial?.fingerprint||null};
   }finally{await fs.rm(folder,{recursive:true,force:true});}
 }

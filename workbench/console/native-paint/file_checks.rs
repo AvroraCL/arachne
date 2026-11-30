@@ -1,6 +1,7 @@
 //! Check frozen project inputs and baked outputs without buffering whole files.
 
 use arachne_paint::file_hash::{digest_hex, update_sha256};
+use arachne_paint::png_size_matches;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -54,11 +55,7 @@ pub(crate) fn verify_reader(
                 error.into()
             });
         }
-        if &header[..8] != b"\x89PNG\r\n\x1a\n"
-            || &header[12..16] != b"IHDR"
-            || header[16..20] != width.to_be_bytes()
-            || header[20..24] != height.to_be_bytes()
-        {
+        if !png_size_matches(&header, [width, height]) {
             return Err(Reason::Changed);
         }
         digest.update(header);
