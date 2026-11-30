@@ -66,7 +66,7 @@ fn rectangle(value: &Value) -> Option<[f64; 4]> {
     Some([a.as_f64()?, b.as_f64()?, c.as_f64()?, d.as_f64()?])
 }
 
-fn asset_id(value: &Value) -> Option<&str> {
+pub(super) fn asset_id(value: &Value) -> Option<&str> {
     value.as_str().filter(|id| {
         id.len() == 64
             && id

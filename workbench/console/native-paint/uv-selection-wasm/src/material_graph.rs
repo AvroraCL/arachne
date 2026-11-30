@@ -18,6 +18,17 @@ pub(super) fn working_space_label(space: &str) -> Option<&'static str> {
         .find(|choice| choice[0] == space)?[1].as_str()
 }
 
+pub(super) fn valid_paint_channel(key: &str) -> bool {
+    SCHEMA.ui["channels"].get(key).is_some()
+}
+
+pub(super) fn valid_brush_image(asset: &Value) -> bool {
+    let [width, height] = ["width", "height"].map(|key| asset[key].as_f64().unwrap_or(0.0));
+    asset["purpose"] != "selection"
+        && width > 0.0 && height > 0.0
+        && width.max(height) <= SCHEMA.brush_image_max_size
+}
+
 const GRAPH: &str = "节点材质格式无效（最多 48 个节点）";
 const NODE: &str = "节点编号或参数无效";
 const LINK: &str = "节点连线无效";

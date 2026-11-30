@@ -40,7 +40,7 @@ fn locked(error: &'static str) -> Error {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Layer {
     id: String,
@@ -577,6 +577,27 @@ pub(super) fn copy_name(name: &[u16], used: &mut BTreeSet<Vec<u16>>) -> Vec<u16>
         }
     }
     unreachable!()
+}
+
+pub(super) fn validate_drawing_tree<'a>(values: impl Iterator<Item = &'a Value>) -> Result<(), &'static str> {
+    let layers = values.map(|value| {
+        let parent_id = match &value["parentId"] {
+            Value::Null => None,
+            value => Some(value.as_str().ok_or(INVALID_TREE)?.to_owned()),
+        };
+        Ok(Layer {
+            id: value["id"].as_str().ok_or(INVALID_TREE)?.to_owned(),
+            kind: value["kind"].as_str().ok_or(INVALID_TREE)?.to_owned(),
+            parent_id,
+            clipped: value["clipped"] == true,
+            ..Layer::default()
+        })
+    }).collect::<Result<Vec<_>, &str>>()?;
+    let tree = Tree::new(&layers).map_err(|error| error.error)?;
+    if layers.iter().zip(tree.bases).any(|(layer, base)| layer.clipped && base.is_none()) {
+        return Err("剪贴蒙版需要下方的底层");
+    }
+    Ok(())
 }
 
 pub(super) fn embedding_members(layers: Value, id: &str) -> Result<Vec<usize>, &'static str> {

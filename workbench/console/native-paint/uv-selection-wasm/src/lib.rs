@@ -22,7 +22,10 @@ mod pen_path;
 #[path = "../../document_dimensions.rs"]
 mod document_dimensions;
 mod draft;
+#[path = "../../drawing_blend_mode.rs"]
+mod drawing_blend_mode;
 mod drawing_mask;
+mod drawing_validation;
 mod drawing_stroke;
 #[path = "../../file_hash.rs"]
 #[allow(dead_code)]
@@ -349,6 +352,23 @@ mod wasm {
     pub unsafe extern "C" fn edit_drawing_stroke(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::drawing_stroke::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn validate_drawing_documents(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::drawing_validation::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn validate_drawing_strokes(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::drawing_validation::strokes::process(bytes))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn drawing_layer_fields() -> u64 {
+        reply(&super::drawing_validation::LAYER_FIELDS)
     }
 
     #[no_mangle]

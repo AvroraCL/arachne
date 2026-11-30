@@ -6,52 +6,12 @@ use crate::layer_styles::{blend_style_mode, StyleBlend, StylePlan};
 use crate::mask::{occupied_ids, DOCUMENT_TILE_PIXELS};
 use crate::transfer::{gray, WorkingTransfer};
 
-pub(crate) const NORMAL: u8 = 0;
-const MULTIPLY: u8 = 1;
-const SCREEN: u8 = 2;
-const OVERLAY: u8 = 3;
-const HARD_LIGHT: u8 = 4;
-const SOFT_LIGHT: u8 = 5;
-const DARKEN: u8 = 6;
-const LIGHTEN: u8 = 7;
-const COLOR_DODGE: u8 = 8;
-const COLOR_BURN: u8 = 9;
-const LINEAR_DODGE: u8 = 10;
-const LINEAR_BURN: u8 = 11;
-const DIFFERENCE: u8 = 12;
-const EXCLUSION: u8 = 13;
-const SUBTRACT: u8 = 14;
-const DIVIDE: u8 = 15;
-const COLOR: u8 = 16;
-const LUMINOSITY: u8 = 17;
-const HUE: u8 = 18;
-const SATURATION: u8 = 19;
-
-pub(crate) fn drawing_blend_mode(name: &str) -> Result<u8, &'static str> {
-    Ok(match name {
-        "normal" | "passThrough" => NORMAL,
-        "multiply" => MULTIPLY,
-        "screen" => SCREEN,
-        "overlay" => OVERLAY,
-        "hardLight" => HARD_LIGHT,
-        "softLight" => SOFT_LIGHT,
-        "darken" => DARKEN,
-        "lighten" => LIGHTEN,
-        "colorDodge" => COLOR_DODGE,
-        "colorBurn" => COLOR_BURN,
-        "linearDodge" => LINEAR_DODGE,
-        "linearBurn" => LINEAR_BURN,
-        "difference" => DIFFERENCE,
-        "exclusion" => EXCLUSION,
-        "subtract" => SUBTRACT,
-        "divide" => DIVIDE,
-        "color" => COLOR,
-        "luminosity" => LUMINOSITY,
-        "hue" => HUE,
-        "saturation" => SATURATION,
-        _ => return Err("图层混合模式无效"),
-    })
-}
+pub(crate) use crate::drawing_blend_mode::{drawing_blend_mode, NORMAL};
+use crate::drawing_blend_mode::{
+    COLOR, COLOR_BURN, COLOR_DODGE, DARKEN, DIFFERENCE, DIVIDE, EXCLUSION, HARD_LIGHT, HUE,
+    LIGHTEN, LINEAR_BURN, LINEAR_DODGE, LUMINOSITY, MULTIPLY, OVERLAY, SATURATION, SCREEN,
+    SOFT_LIGHT, SUBTRACT,
+};
 
 macro_rules! dispatch {
     ($mode:expr, $kernel:ident($($argument:expr),*)) => {

@@ -263,7 +263,7 @@ fn is_editor_space(ch: char) -> bool {
     (ch.is_whitespace() && ch != '\u{85}') || ch == '\u{feff}'
 }
 
-fn valid_name(value: &Value) -> Option<&str> {
+pub(super) fn valid_name(value: &Value) -> Option<&str> {
     value.as_str().filter(|name| {
         name.encode_utf16().count() <= 100 && !name.trim_matches(is_editor_space).is_empty()
     })

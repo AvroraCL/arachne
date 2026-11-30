@@ -1129,6 +1129,12 @@ export const planSmartMaterial=request=>projectJSON('plan_smart_material',reques
 export const editImageDocument=request=>projectJSON('edit_image_document',request);
 export const editDrawingMask=request=>projectJSON('edit_drawing_mask',request);
 export const editDrawingStroke=request=>projectJSON('edit_drawing_stroke',request);
+export const validateDrawingDocuments=request=>projectJSON('validate_drawing_documents',request);
+export const validateDrawingStrokes=request=>projectJSON('validate_drawing_strokes',request);
+export function drawingLayerFields(){
+  requireKernel();
+  return kernelReply(kernel.drawing_layer_fields(),readProjectJSON);
+}
 export function drawingDocumentLimit(){
   requireKernel();
   return kernel.image_document_limit();

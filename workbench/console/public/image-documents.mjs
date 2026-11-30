@@ -1,29 +1,27 @@
 import {imageColorSpaces} from './image-color-spaces.mjs';
 export {imageColorSpaces};
-import {validDimensions,validFrame} from './image-document-size.mjs';
 import {checkImageStyles} from './image-text-style.mjs';
-import {validPenPath} from './image-pen-path.mjs';
 import {isBrushImage} from './paint-library.mjs';
 // Independent RGBA image documents. Material layers reference their composite by ID.
 import {paintChannels} from './paint-channels.mjs';
-import {maxUVFeather,imageSelectionFields as uvShapeFields,uvShapePayload,validSelectionOutline} from './uv-selection-region.mjs';
-import {checkImageAdjustment,imageBlendModes} from './image-adjustments.mjs';
+import {imageSelectionFields as uvShapeFields,uvShapePayload,validSelectionOutline} from './uv-selection-region.mjs';
+import {checkImageAdjustment} from './image-adjustments.mjs';
 import {validImageShape} from './image-shapes.mjs';
 import {layerLockOwner,layerParent} from './paint-layer-tree.mjs';
 import {arrangeImageLayer,duplicateImageLayer,groupImageLayers,imageGroupBlend,
-  imageStackBase,planImageLayerInsertion,previewImageLayers,removeImageLayer,setImageLayerClipping,ungroupImageLayer,validateImageLayerTree} from './image-layer-tree.mjs';
-import {duplicateImageLayerBatch,imageLayerLimit,planImageLayerDelete,planImageLayerMove} from './image-layer-batch.mjs';
+  imageStackBase,planImageLayerInsertion,previewImageLayers,removeImageLayer,setImageLayerClipping,ungroupImageLayer} from './image-layer-tree.mjs';
+import {duplicateImageLayerBatch,planImageLayerDelete,planImageLayerMove} from './image-layer-batch.mjs';
 import {isStrokeBlock,checkStrokeBlock} from './stroke-blocks.mjs';
 import {imageLayoutTargets} from './image-layout.mjs';
 import {identityImageSpace,imagePlacement,validImageWarp} from './image-warp.mjs';
-import {drawingDocumentLimit,editDrawingMask,editDrawingStroke,editImageDocument,linkedMaskTransformGeometry,mapLayoutLayers,transformImageSpaceGeometry,planSmartMaterial} from './uv-selection-geometry.mjs';
+import {drawingDocumentLimit,drawingLayerFields,editDrawingMask,editDrawingStroke,editImageDocument,linkedMaskTransformGeometry,mapLayoutLayers,transformImageSpaceGeometry,planSmartMaterial,validateDrawingDocuments,validateDrawingStrokes} from './uv-selection-geometry.mjs';
 const record=o=>o&&typeof o==='object'&&!Array.isArray(o),id=s=>typeof s==='string'&&/^[\w-]{1,100}$/.test(s),unit=n=>Number.isFinite(n)&&n>=0&&n<=1;
 const exact=(o,keys)=>record(o)&&Object.keys(o).every(k=>keys.includes(k));
 const label=s=>typeof s==='string'&&!!s.trim()&&s.length<=100;
 const ink=s=>typeof s==='string'&&/^#[a-f\d]{6}$/i.test(s);
 const cloneAsset=s=>typeof s==='string'&&/^[a-f\d]{64}$/.test(s);
 export const imageLayerAssets=layer=>[layer.asset,layer.raster,...(layer.cloneSources??[]),...(layer.selectionSources??[]),...(layer.brushSources??[])].filter(Boolean);
-const layerFields=['name','visible','locked','alphaLocked','opacity','blend','maskEnabled','maskBase','maskGradient','maskDensity','maskFeather','maskLinked','maskTransform','asset','x','y','scale','rotation','stretch','gradient','gradientTransform','adjustment','clipped','shape','warp','blendIf','styles','edgeDecontaminate'];
+const layerFields=drawingLayerFields();
 const layerNames={pixel:'像素层',image:'图像层',gradient:'渐变填充',adjustment:'调整图层',shape:'形状层',group:'图层组'};
 const pair=(values,check)=>Array.isArray(values)&&values.length===2&&values.every(check);
 export const fullBlendRange=Object.freeze([0,0,255,255]);
@@ -188,14 +186,69 @@ function embedLayer(paint,documents,doc,layer,o){
   const removed=new Set(members);
   doc.layers=doc.layers.flatMap((item,index)=>item===layer?[instance]:removed.has(index)?[]:[item]);
 }
+function validateDrawingMetadata(paint,documents){
+  const assets=Object.create(null);
+  const remember=key=>{
+    if(typeof key!=='string'||Object.hasOwn(assets,key)||!Object.hasOwn(paint.assets??{},key))return;
+    const {width,height,purpose}=paint.assets[key]??{};
+    assets[key]={width,height,purpose};
+  };
+  const layerHeader=layer=>{
+    if(!record(layer))return layer;
+    // Keep raster content, stroke blocks and effect geometry out of the snapshot check.
+    const {strokes,maskStrokes,maskGradient,maskWarpSteps,gradient,warp,styles,shape,adjustment,text,...head}=layer;
+    remember(head.asset);remember(head.raster);
+    for(const keys of [head.cloneSources,head.selectionSources,head.brushSources]){
+      if(Array.isArray(keys))for(const key of keys)remember(key);
+    }
+    if(text!==undefined)head.text=!!text;
+    return head;
+  };
+  const headers=Object.fromEntries(Object.entries(documents).map(([key,doc])=>{
+    if(!record(doc))return [key,doc];
+    const {layers,selections,...header}=doc;
+    return [key,{...header,layers:Array.isArray(layers)?layers.map(layerHeader):layers}];
+  }));
+  const bindings=materialLayers(paint).filter(layer=>layer.documentMaps!==undefined)
+    .map(({kind,documentMaps})=>({kind,documentMaps}));
+  if(Object.keys(headers).length||bindings.length)
+    validateDrawingDocuments({documents:headers,assets,bindings});
+}
+
+function drawingStrokeHeader(stroke){
+  if(!record(stroke))return null;
+  const {stamps,breaks,regions,polygon,transformUV,clearUV,...header}=stroke;
+  // Geometry is already checked through typed buffers. Keep only field presence here.
+  if(stamps!==undefined)header.stamps=true;
+  if(breaks!==undefined)header.breaks=true;
+  if(regions!==undefined)header.regions=true;
+  if(polygon!==undefined)header.polygon=true;
+  if(transformUV!==undefined)header.transformUV=transformUV?{coverage:transformUV.coverage}:transformUV;
+  if(clearUV!==undefined)header.clearUV=!!clearUV;
+  return header;
+}
+
+function validateStrokeGeometry(stroke,mask,checkStroke,checkedUVTransform){
+  if(stroke.transformUV)checkedUVTransform(stroke.transformUV,true);
+  else if(stroke.clearUV)checkStroke({uv:true,rect:stroke.clearUV,...uvShapePayload(stroke),opacity:1,value:0},true,true);
+  else if(stroke.flood!==undefined){
+    if(stroke.clip!==undefined||uvShapeFields.some(key=>Object.hasOwn(stroke,key)))
+      checkStroke({uv:true,rect:stroke.clip,...uvShapePayload(stroke),opacity:1,value:0},true,true);
+  }else{
+    const {maskSpace,maskWarpIndex,...inkStroke}=stroke;
+    checkStroke(imageStrokeToMaterial(inkStroke,mask),mask,true);
+  }
+}
+
 export function validateImageDocuments(paint,{checkStroke,checkedUVTransform,validateText,unpackStrokeBlock,checkPending=true}){
   const documents=paint.imageDocuments??{};
   if(!record(documents)||Object.keys(documents).length>imageDocumentLimit)throw Error('工程最多包含 16 个图像文档');
   embeddedDependencies(documents,Object.values(documents).flatMap(doc=>Array.isArray(doc?.layers)?doc.layers:[]));
+  validateDrawingMetadata(paint,documents);
+  const strokeLayers=[],geometry=[];
   let stamps=0;
-  for(const [key,doc] of Object.entries(documents)){
+  for(const doc of Object.values(documents)){
     const checkCoverage=key=>cloneAsset(key)&&paint.assets[key]?.width===4096&&paint.assets[key]?.height===4096;
-    if(!id(key)||!exact(doc,['name','width','height','frame','colorSpace','layers','selections','paths'])||!label(doc.name)||!validDimensions(doc.width,doc.height)||(doc.frame!==undefined&&!validFrame(doc.frame))||!imageColorSpaces.some(([id])=>id===doc.colorSpace)||!Array.isArray(doc.layers)||doc.layers.length>imageLayerLimit)throw Error('图像文档无效');
     if(doc.selections!==undefined){
       if(!Array.isArray(doc.selections))throw Error('已保存的选区无效');
       const names=new Set();
@@ -209,42 +262,11 @@ export function validateImageDocuments(paint,{checkStroke,checkedUVTransform,val
           throw Error('已存选区轮廓无效');
       }
     }
-    if(doc.paths!==undefined){
-      if(!Array.isArray(doc.paths))throw Error('已保存的路径无效');
-      const pathIds=new Set();
-      for(const {id:key,name,geometry,...other} of doc.paths){
-        if(!id(key)||pathIds.has(key)||!label(name)||!validPenPath(geometry)||Object.keys(other).length)
-          throw Error('路径参数无效或编号重复');
-        pathIds.add(key);
-      }
-    }
-    const ids=new Set();
-    for(const [index,layer] of doc.layers.entries()){
-      if(!exact(layer,['id','kind','parentId',...layerFields,'strokes','maskStrokes','maskWarpSteps','text','textOrigin','embedded','raster','cloneSources','selectionSources','brushSources'])||!id(layer.id)||ids.has(layer.id)||typeof layer.kind!=='string'||!Object.hasOwn(layerNames,layer.kind)||!label(layer.name)||typeof layer.visible!=='boolean'||typeof layer.locked!=='boolean'||!unit(layer.opacity)||!(imageBlendModes.includes(layer.blend)||layer.kind==='group'&&layer.blend===imageGroupBlend)||typeof layer.maskEnabled!=='boolean'||!unit(layer.maskBase))throw Error('图像图层无效');
-      if(layer.brushSources!==undefined&&(!Array.isArray(layer.brushSources)||layer.brushSources.some(key=>!cloneAsset(key)||!isBrushImage(paint.assets[key]))))
-        throw Error('图层笔刷图片无效');
-      if(layer.selectionSources!==undefined&&(!Array.isArray(layer.selectionSources)||!layer.selectionSources.every(checkCoverage)))
-        throw Error('图层选区覆盖图无效');
+    for(const layer of doc.layers){
       const ownsCoverage=value=>value===undefined||layer.selectionSources?.includes(value);
       if(!ownsCoverage(layer.gradient?.coverage)||!ownsCoverage(layer.maskGradient?.coverage))throw Error('渐变选区覆盖图不存在');
-      if(layer.raster!==undefined&&(layer.kind!=='pixel'||!Object.hasOwn(paint.assets,layer.raster)||
-         paint.assets[layer.raster].width!==4096||paint.assets[layer.raster].height!==4096))
-        throw Error('栅格图层底稿尺寸无效');
-      if(layer.cloneSources!==undefined&&(layer.kind!=='pixel'||!Array.isArray(layer.cloneSources)||
-         layer.cloneSources.some(key=>!cloneAsset(key)||!Object.hasOwn(paint.assets,key)||
-           paint.assets[key].width!==4096||paint.assets[key].height!==4096)))
-        throw Error('仿制取样源无效');
-      if(layer.clipped!==undefined&&(typeof layer.clipped!=='boolean'||layer.clipped&&!imageClippingBase(doc.layers,index)))
-        throw Error('剪贴蒙版需要下方的底层');
-      if(layer.alphaLocked!==undefined&&(layer.kind!=='pixel'||typeof layer.alphaLocked!=='boolean'))
-        throw Error('只有像素图层可以锁定透明度');
-      if(layer.kind==='group'&&['asset','x','y','scale','rotation','stretch'].some(key=>Object.hasOwn(layer,key)))
-        throw Error('图层组只能保存组属性与蒙版');
-      ids.add(layer.id);
       if(layer.kind==='gradient')checkGradient(layer.gradient,checkStroke);
       else if(layer.gradient!==undefined)throw Error('请选择渐变填充层');
-      if(layer.gradientTransform!==undefined&&(layer.kind!=='gradient'||!validMaskTransform(layer.gradientTransform)))
-        throw Error('渐变变换无效');
       if(layer.edgeDecontaminate!==undefined&&(!['image','pixel','shape'].includes(layer.kind)||
          !exact(layer.edgeDecontaminate,['color','amount'])||!ink(layer.edgeDecontaminate.color)||!unit(layer.edgeDecontaminate.amount)))
         throw Error('边缘去杂色参数无效');
@@ -261,79 +283,31 @@ export function validateImageDocuments(paint,{checkStroke,checkedUVTransform,val
       if(layer.maskGradient!==undefined)checkGradient(layer.maskGradient,checkStroke,true);
       if(layer.maskWarpSteps!==undefined&&(!Array.isArray(layer.maskWarpSteps)||!layer.maskWarpSteps.every(validMaskWarpStep))||
          !validMaskWarpIndex(layer.maskGradient?.maskWarpIndex,layer))throw Error('蒙版变形参数无效');
-      if(layer.maskDensity!==undefined&&!unit(layer.maskDensity)||
-         layer.maskFeather!==undefined&&(!Number.isFinite(layer.maskFeather)||layer.maskFeather<0||layer.maskFeather>maxUVFeather))
-        throw Error('蒙版密度或羽化无效');
-      if((layer.maskLinked!==undefined&&typeof layer.maskLinked!=='boolean')||
-         (layer.maskTransform!==undefined&&!validMaskTransform(layer.maskTransform)))
-        throw Error('蒙版链接或变换无效');
-      if(layer.textOrigin!==undefined&&(!layer.text||!pair(layer.textOrigin,n=>Number.isFinite(n)&&n>=0&&n<=8192)))
-        throw Error('文字锚点无效');
       if(layer.text!==undefined&&(layer.kind!=='image'||!validateText?.(layer.text)))throw Error('图像文字参数无效');
-      if(layer.embedded!==undefined){
-        const source=layer.embedded;
-        if(layer.kind!=='image'||layer.asset!==undefined||layer.text!==undefined||
-          !exact(source,['documentId','width','height'])||!id(source.documentId)||!Object.hasOwn(documents,source.documentId)||
-          !validDimensions(source.width,source.height))throw Error('内嵌对象源稿无效');
-      }else if(layer.kind==='image'&&!Object.hasOwn(paint.assets,layer.asset))throw Error('图像素材无效');
-      if(['image','shape'].includes(layer.kind)&&(![layer.x,layer.y,layer.scale,layer.rotation].every(Number.isFinite)||Math.abs(layer.x)>8||Math.abs(layer.y)>8||layer.scale<1/4096||layer.scale>4||Math.abs(layer.rotation)>360||!Array.isArray(layer.stretch)||layer.stretch.length!==2||!layer.stretch.every(n=>Number.isFinite(n)&&Math.abs(n)>=.05&&Math.abs(n)<=8)))throw Error('图像层变换无效');
+      const strokesByTarget=[];
       for(const [field,mask] of [['strokes',false],['maskStrokes',true]]){
-        const strokes=layer[field]??[];if(!Array.isArray(strokes)||field==='strokes'&&layer.kind!=='pixel'&&strokes.length)throw Error('图像笔触无效');
-        function validateStroke(stroke){
-          if(!record(stroke))throw Error('图像笔触无效');
-          if(stroke.preserveAlpha!==undefined&&(stroke.preserveAlpha!==true||mask||stroke.erase!==false))
-            throw Error('锁定透明度的笔触无效');
-          if(!ownsCoverage(stroke.coverage)||!ownsCoverage(stroke.transformUV?.coverage))throw Error('笔触选区覆盖图不存在');
-          if(stroke.transformUV){if(!exact(stroke,['transformUV'])||mask)throw Error('图像变换无效');checkedUVTransform(stroke.transformUV,true);}
-          else if(stroke.clearUV){if(!exact(stroke,['clearUV','cut',...uvShapeFields])||mask||stroke.cut!==undefined&&stroke.cut!==true)throw Error('图像清除无效');checkStroke({uv:true,rect:stroke.clearUV,...uvShapePayload(stroke),opacity:1,value:0},true,true);}
-          else if(stroke.flood!==undefined){
-            const fill=stroke.flood;
-            if(mask||!exact(stroke,['uv','flood','opacity','clip',...uvShapeFields,'color','erase','preserveAlpha'])||
-              stroke.uv!==true||stroke.erase!==false||!ink(stroke.color)||!unit(stroke.opacity)||
-              !exact(fill,['point','tolerance','contiguous'])||!pair(fill.point,unit)||
-              !Number.isInteger(fill.tolerance)||fill.tolerance<0||fill.tolerance>255||typeof fill.contiguous!=='boolean')
-              throw Error('油漆桶填充参数无效');
-            if(stroke.clip!==undefined||uvShapeFields.some(key=>Object.hasOwn(stroke,key)))
-              checkStroke({uv:true,rect:stroke.clip,...uvShapePayload(stroke),opacity:1,value:0},true,true);
-          }
-          else{
-            const keys=['uv','radius','hardness','opacity','flow','spacing','pressureMode','stamps','breaks','tip','clone','clip',...uvShapeFields,'rect',...(mask?['value','maskSpace','maskWarpIndex']:['color','erase','preserveAlpha'])];
-            if(!exact(stroke,keys)||stroke.uv!==true||!mask&&!ink(stroke.color))throw Error('图像只接受二维 RGB 笔触');
-            if(stroke.maskSpace!==undefined&&!validMaskTransform(stroke.maskSpace))throw Error('蒙版笔触变换无效');
-            if(!validMaskWarpIndex(stroke.maskWarpIndex,layer))throw Error('蒙版笔触变形位置无效');
-            if([stroke.tip?.tipAsset,stroke.tip?.textureAsset].some(asset=>asset!==undefined&&!layer.brushSources?.includes(asset)))
-              throw Error('笔刷图片不存在');
-            if(stroke.clone!==undefined&&(mask||stroke.rect!==undefined||stroke.erase!==false||
-              !exact(stroke.clone,['offset','asset','kind','backdrop'])||!pair(stroke.clone.offset,n=>Number.isFinite(n)&&n>=-1&&n<=1)||
-              ![undefined,'heal','spot'].includes(stroke.clone.kind)||
-              stroke.clone.kind!==undefined&&stroke.clone.asset===undefined||
-              (stroke.clone.kind==='heal')!==(stroke.clone.backdrop!==undefined)||
-              [stroke.clone.asset,stroke.clone.backdrop].some(asset=>asset!==undefined&&!layer.cloneSources?.includes(asset))))
-              throw Error('仿制源偏移无效');
-            const {maskSpace,maskWarpIndex,...inkStroke}=stroke;
-            checkStroke(imageStrokeToMaterial(inkStroke,mask),mask,true);
-          }
-        }
+        const strokes=layer[field]??[];
+        if(!Array.isArray(strokes)||!mask&&layer.kind!=='pixel'&&strokes.length)throw Error('图像笔触无效');
+        const items=[];
         for(const stroke of strokes){
           if(isStrokeBlock(stroke)){
             checkStrokeBlock(stroke,{mask});
-            if(unpackStrokeBlock)for(const item of unpackStrokeBlock(stroke,{mask}))validateStroke(item);
+            if(unpackStrokeBlock)items.push(...unpackStrokeBlock(stroke,{mask}));
           }else{
-            validateStroke(stroke);
-            stamps+=stroke.stamps?.length??1;
+            items.push(stroke);
+            stamps+=stroke?.stamps?.length??1;
           }
         }
+        geometry.push([items,mask]);
+        strokesByTarget.push(items.map(drawingStrokeHeader));
       }
+      const [pixels,masks]=strokesByTarget;
+      if(pixels.length||masks.length)strokeLayers.push({pixels,masks,selections:layer.selectionSources??[],
+        brushes:layer.brushSources??[],samples:layer.cloneSources??[],warpCount:layer.maskWarpSteps?.length??0});
     }
-    validateImageLayerTree(doc.layers);
   }
-  if(checkPending&&stamps>60000)throw Error('待压实的图像笔触过多，请分批保存');
-  for(const layer of materialLayers(paint)){
-    if(layer.documentMaps===undefined)continue;
-    if(!exact(layer.documentMaps,paintChannels))throw Error('图像文档引用无效');
-    if(!Object.keys(layer.documentMaps).length)continue;
-    if(layer.kind!=='fill'||Object.values(layer.documentMaps).some(key=>!id(key)||!Object.hasOwn(documents,key)))throw Error('图像文档只能绑定到填充层的通道');
-  }
+  if(strokeLayers.length)validateDrawingStrokes({layers:strokeLayers,pending:checkPending?stamps:undefined});
+  for(const [strokes,mask] of geometry)for(const stroke of strokes)validateStrokeGeometry(stroke,mask,checkStroke,checkedUVTransform);
 }
 function imageGroupName(layers){
   const names=new Set(layers.map(layer=>layer.name));

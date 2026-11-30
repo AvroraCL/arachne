@@ -1,0 +1,360 @@
+//! Check drawing snapshots without sending stroke data through WebAssembly.
+use super::document::{valid_document_dimensions, valid_document_frame};
+use super::document_command::{valid_name, LIMIT};
+use super::document_dimensions::GRID;
+use super::drawing_blend_mode::drawing_blend_mode;
+use super::drawing_stroke::asset_id;
+use super::layer_batch::{identifier, validate_drawing_tree, LAYER_LIMIT};
+use super::material_graph::{valid_brush_image, valid_paint_channel, working_space_label};
+use super::pen_path::PenPath;
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use std::collections::HashSet;
+
+pub(super) mod strokes;
+
+const INVALID: &str = "图像文档无效";
+const INVALID_LAYER: &str = "图像图层无效";
+pub(super) const LAYER_FIELDS: &[&str] = &[
+    "name",
+    "visible",
+    "locked",
+    "alphaLocked",
+    "opacity",
+    "blend",
+    "maskEnabled",
+    "maskBase",
+    "maskGradient",
+    "maskDensity",
+    "maskFeather",
+    "maskLinked",
+    "maskTransform",
+    "asset",
+    "x",
+    "y",
+    "scale",
+    "rotation",
+    "stretch",
+    "gradient",
+    "gradientTransform",
+    "adjustment",
+    "clipped",
+    "shape",
+    "warp",
+    "blendIf",
+    "styles",
+    "edgeDecontaminate",
+];
+const STORED_LAYER_FIELDS: &[&str] = &[
+    "id",
+    "kind",
+    "parentId",
+    "strokes",
+    "maskStrokes",
+    "maskWarpSteps",
+    "text",
+    "textOrigin",
+    "embedded",
+    "raster",
+    "cloneSources",
+    "selectionSources",
+    "brushSources",
+];
+
+#[derive(Deserialize)]
+struct Input {
+    documents: Map<String, Value>,
+    assets: Map<String, Value>,
+    bindings: Vec<Value>,
+}
+
+fn exact(value: &Value, keys: &[&str]) -> bool {
+    value
+        .as_object()
+        .is_some_and(|map| map.keys().all(|key| keys.contains(&key.as_str())))
+}
+
+fn unit(value: &Value) -> bool {
+    value.as_f64().is_some_and(|n| (0.0..=1.0).contains(&n))
+}
+
+fn range(value: &Value, min: f64, max: f64) -> bool {
+    value.as_f64().is_some_and(|n| (min..=max).contains(&n))
+}
+
+fn vector<const N: usize>(value: &Value) -> Option<[f64; N]> {
+    let values = <&[Value; N]>::try_from(value.as_array()?.as_slice()).ok()?;
+    let mut result = [0.0; N];
+    for (dest, value) in result.iter_mut().zip(values) {
+        *dest = value.as_f64()?;
+    }
+    Some(result)
+}
+
+fn affine(value: &Value) -> bool {
+    vector::<6>(value).is_some_and(|[a, b, c, d, x, y]| {
+        [a, b, c, d, x, y].into_iter().all(|n| n.abs() <= GRID) && (a * d - b * c).abs() > 1e-12
+    })
+}
+
+fn dimensions(value: &Value) -> bool {
+    valid_document_dimensions(
+        value["width"].as_f64().unwrap_or(0.0),
+        value["height"].as_f64().unwrap_or(0.0),
+    )
+}
+
+fn has_asset(map: &Map<String, Value>, id: &Value) -> bool {
+    id.as_str().is_some_and(|id| map.contains_key(id))
+}
+
+fn raster_asset(map: &Map<String, Value>, id: &Value) -> bool {
+    id.as_str().and_then(|id| map.get(id)).is_some_and(|asset| {
+        asset["width"].as_f64() == Some(GRID) && asset["height"].as_f64() == Some(GRID)
+    })
+}
+
+fn assets_pass(list: &Value, check: impl Fn(&Value) -> bool) -> bool {
+    list.as_array().is_some_and(|items| items.iter().all(check))
+}
+
+fn validate_resources(
+    head: &Value,
+    assets: &Map<String, Value>,
+    pixel: bool,
+) -> Result<(), &'static str> {
+    if head.get("brushSources").is_some_and(|list| {
+        !assets_pass(list, |id| {
+            asset_id(id)
+                .and_then(|id| assets.get(id))
+                .is_some_and(valid_brush_image)
+        })
+    }) {
+        return Err("图层笔刷图片无效");
+    }
+    if head.get("selectionSources").is_some_and(|list| {
+        !assets_pass(list, |id| {
+            asset_id(id).is_some() && raster_asset(assets, id)
+        })
+    }) {
+        return Err("图层选区覆盖图无效");
+    }
+    if head
+        .get("raster")
+        .is_some_and(|id| !pixel || !raster_asset(assets, id))
+    {
+        return Err("栅格图层底稿尺寸无效");
+    }
+    if head.get("cloneSources").is_some_and(|list| {
+        !pixel
+            || !assets_pass(list, |id| {
+                asset_id(id).is_some() && raster_asset(assets, id)
+            })
+    }) {
+        return Err("仿制取样源无效");
+    }
+    Ok(())
+}
+
+fn placement_valid(layer: &Value) -> bool {
+    range(&layer["x"], -8.0, 8.0)
+        && range(&layer["y"], -8.0, 8.0)
+        && range(&layer["scale"], 1.0 / GRID, 4.0)
+        && range(&layer["rotation"], -360.0, 360.0)
+        && vector::<2>(&layer["stretch"])
+            .is_some_and(|stretch| stretch.iter().all(|n| (0.05..=8.0).contains(&n.abs())))
+}
+
+fn validate_layer<'a>(
+    layer: &'a Value,
+    input: &Input,
+    ids: &mut HashSet<&'a str>,
+) -> Result<(), &'static str> {
+    let map = layer.as_object().ok_or(INVALID_LAYER)?;
+    let id = layer["id"]
+        .as_str()
+        .filter(|id| identifier(id))
+        .ok_or(INVALID_LAYER)?;
+    let kind = layer["kind"].as_str().unwrap_or("");
+    let group = kind == "group";
+    let pixel = kind == "pixel";
+    let image = kind == "image";
+    let blend = layer["blend"].as_str().ok_or(INVALID_LAYER)?;
+    if !ids.insert(id)
+        || !matches!(
+            kind,
+            "pixel" | "image" | "gradient" | "adjustment" | "shape" | "group"
+        )
+        || !map.keys().all(|key| {
+            LAYER_FIELDS.contains(&key.as_str()) || STORED_LAYER_FIELDS.contains(&key.as_str())
+        })
+        || valid_name(&layer["name"]).is_none()
+        || !unit(&layer["opacity"])
+        || !unit(&layer["maskBase"])
+        || !["visible", "locked", "maskEnabled"]
+            .iter()
+            .all(|key| layer[key].is_boolean())
+        || drawing_blend_mode(blend).is_err()
+        || blend == "passThrough" && !group
+    {
+        return Err(INVALID_LAYER);
+    }
+    validate_resources(layer, &input.assets, pixel)?;
+    if layer
+        .get("clipped")
+        .is_some_and(|value| !value.is_boolean())
+    {
+        return Err("剪贴蒙版需要下方的底层");
+    }
+    if layer
+        .get("alphaLocked")
+        .is_some_and(|value| !pixel || !value.is_boolean())
+    {
+        return Err("只有像素图层可以锁定透明度");
+    }
+    if group
+        && ["asset", "x", "y", "scale", "rotation", "stretch"]
+            .iter()
+            .any(|key| map.contains_key(*key))
+    {
+        return Err("图层组只能保存组属性与蒙版");
+    }
+    if layer
+        .get("gradientTransform")
+        .is_some_and(|value| kind != "gradient" || !affine(value))
+    {
+        return Err("渐变变换无效");
+    }
+    if layer.get("maskDensity").is_some_and(|value| !unit(value))
+        || layer
+            .get("maskFeather")
+            .is_some_and(|value| !range(value, 0.0, 256.0))
+    {
+        return Err("蒙版密度或羽化无效");
+    }
+    if layer
+        .get("maskLinked")
+        .is_some_and(|value| !value.is_boolean())
+        || layer
+            .get("maskTransform")
+            .is_some_and(|value| !affine(value))
+    {
+        return Err("蒙版链接或变换无效");
+    }
+    if layer.get("textOrigin").is_some_and(|value| {
+        layer["text"] != true
+            || !vector::<2>(value)
+                .is_some_and(|point| point.iter().all(|n| (0.0..=8192.0).contains(n)))
+    }) {
+        return Err("文字锚点无效");
+    }
+    if let Some(source) = layer.get("embedded") {
+        if !image
+            || map.contains_key("asset")
+            || map.contains_key("text")
+            || !exact(source, &["documentId", "width", "height"])
+            || !dimensions(source)
+            || !source["documentId"]
+                .as_str()
+                .is_some_and(|id| identifier(id) && input.documents.contains_key(id))
+        {
+            return Err("内嵌对象源稿无效");
+        }
+    } else if image && !has_asset(&input.assets, &layer["asset"]) {
+        return Err("图像素材无效");
+    }
+    if (image || kind == "shape") && !placement_valid(layer) {
+        return Err("图像层变换无效");
+    }
+    Ok(())
+}
+
+fn validate_paths(paths: &Value) -> Result<(), &'static str> {
+    const INVALID_PATH: &str = "路径参数无效或编号重复";
+    let mut ids = HashSet::new();
+    for path in paths.as_array().ok_or("已保存的路径无效")? {
+        let id = path["id"]
+            .as_str()
+            .filter(|id| identifier(id))
+            .ok_or(INVALID_PATH)?;
+        if !ids.insert(id)
+            || valid_name(&path["name"]).is_none()
+            || !exact(path, &["id", "name", "geometry"])
+            || !PenPath::deserialize(&path["geometry"]).is_ok_and(|path| path.valid())
+        {
+            return Err(INVALID_PATH);
+        }
+    }
+    Ok(())
+}
+
+fn validate(input: Input) -> Result<(), &'static str> {
+    if input.documents.len() > LIMIT {
+        return Err("工程最多包含 16 个图像文档");
+    }
+    for (id, doc) in &input.documents {
+        if !identifier(id)
+            || !exact(
+                doc,
+                &[
+                    "name",
+                    "width",
+                    "height",
+                    "frame",
+                    "colorSpace",
+                    "layers",
+                    "selections",
+                    "paths",
+                ],
+            )
+            || valid_name(&doc["name"]).is_none()
+            || !dimensions(doc)
+            || doc.get("frame").is_some_and(|frame| {
+                !vector::<4>(frame).is_some_and(|frame| valid_document_frame(&frame))
+            })
+            || !doc["colorSpace"]
+                .as_str()
+                .is_some_and(|space| working_space_label(space).is_some())
+        {
+            return Err(INVALID);
+        }
+        if let Some(paths) = doc.get("paths") {
+            validate_paths(paths)?;
+        }
+        let layers = doc["layers"]
+            .as_array()
+            .filter(|layers| layers.len() <= LAYER_LIMIT)
+            .ok_or(INVALID)?;
+        let mut ids = HashSet::new();
+        for layer in layers {
+            validate_layer(layer, &input, &mut ids)?;
+        }
+        validate_drawing_tree(layers.iter())?;
+    }
+    for binding in input.bindings {
+        let maps = binding["documentMaps"]
+            .as_object()
+            .filter(|map| map.keys().all(|key| valid_paint_channel(key)))
+            .ok_or("图像文档引用无效")?;
+        if !maps.is_empty()
+            && (binding["kind"] != "fill"
+                || maps.values().any(|id| {
+                    !id.as_str()
+                        .is_some_and(|id| identifier(id) && input.documents.contains_key(id))
+                }))
+        {
+            return Err("图像文档只能绑定到填充层的通道");
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn process(bytes: &[u8]) -> Value {
+    match serde_json::from_slice(bytes)
+        .map_err(|_| INVALID)
+        .and_then(validate)
+    {
+        Ok(()) => Value::Null,
+        Err(error) => json!({"error": error}),
+    }
+}

@@ -144,6 +144,7 @@ mod byte_box;
 mod byte_mask;
 mod color_pixels;
 mod composite;
+mod drawing_blend_mode;
 mod source_planes;
 mod edge;
 mod feather_mask;

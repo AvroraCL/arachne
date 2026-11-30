@@ -689,6 +689,51 @@ assert np.array_equal(mask,expected)`;
  assert.equal(result.status,0,result.stderr);
 });
 
+test('saved drawing validates flood, repair source ownership and authored mask coordinates',()=>{
+ const paint=defaults(),layerId='ink',asset='a'.repeat(64),backdrop='b'.repeat(64);
+ for(const id of [asset,backdrop])paint.assets[id]={file:id+'.png',width:4096,height:4096};
+ edit(paint,'create');
+ edit(paint,'addLayer',{layerId,kind:'pixel'});
+ const flood={uv:true,flood:{point:[.5,.5],tolerance:25,contiguous:true},color:'#446688',opacity:1,erase:false};
+ const heal={uv:true,stamps:[[.5,.5,1]],radius:.01,hardness:.8,opacity:.6,color:'#446688',erase:false,
+   clone:{kind:'heal',asset,backdrop,offset:[.2,0]}};
+ edit(paint,'stroke',{layerId,target:'pixels',stroke:flood});
+ edit(paint,'stroke',{layerId,target:'pixels',stroke:heal});
+ edit(paint,'stroke',{layerId,target:'mask',stroke:{uv:true,rect:[.2,.2,.7,.7],opacity:1,value:.25}});
+ validateImageDocuments(paint,checks);
+ const invalid=change=>{
+   const next=structuredClone(paint);
+   change(next.imageDocuments.doc.layers[0]);
+   return ()=>validateImageDocuments(next,checks);
+ };
+ assert.throws(invalid(layer=>layer.strokes[0].flood.tolerance=256),/油漆桶填充/);
+ assert.throws(invalid(layer=>layer.cloneSources.pop()),/仿制源偏移/);
+ assert.throws(invalid(layer=>delete layer.strokes[1].clone.backdrop),/仿制源偏移/);
+ assert.throws(invalid(layer=>layer.maskStrokes[0].maskWarpIndex=1),/蒙版笔触变形位置/);
+});
+
+test('drawing snapshot validation rejects invalid geometry, material bindings and asset dimensions',()=>{
+ const paint=defaults(),layerId='ink',source='a'.repeat(64);
+ paint.assets[source]={file:'source.png',width:4096,height:4096};
+ edit(paint,'create',{patch:{width:1024,height:512}});
+ edit(paint,'addLayer',{layerId,kind:'pixel'});
+ edit(paint,'bind',{channel:'color',newLayerId:'linked'});
+ const layer=paint.imageDocuments.doc.layers[0];
+ layer.raster=source;
+ validateImageDocuments(paint,checks);
+ const invalid=change=>{
+   const next=structuredClone(paint);
+   change(next,next.imageDocuments.doc,next.imageDocuments.doc.layers[0]);
+   return ()=>validateImageDocuments(next,checks);
+ };
+ assert.throws(invalid((_,doc)=>doc.frame=[3500,0,1024,512]),/图像文档无效/);
+ assert.throws(invalid((_,doc,layer)=>layer.clipped=true),/剪贴蒙版/);
+ assert.throws(invalid((_,doc,layer)=>layer.maskTransform=[1,0,1,0,0,0]),/蒙版链接或变换/);
+ assert.throws(invalid(next=>next.assets[source].width=2048),/栅格图层底稿尺寸/);
+ assert.throws(invalid(next=>next.layers[0].documentMaps={madeUp:'doc'}),/图像文档引用无效/);
+ assert.throws(invalid(next=>next.layers[0].documentMaps={color:'missing'}),/只能绑定/);
+});
+
 test('named selections and paths keep their payloads through replacement and deletion',()=>{
  const paint=defaults();
  edit(paint,'create');
