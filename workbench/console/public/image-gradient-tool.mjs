@@ -3,23 +3,13 @@ import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {chromeButton} from './area-chrome.mjs';
 import {maskTransformIdentity} from './image-documents.mjs';
 import {mapImageMaskPoint,mapImageMaskPoints} from './image-warp.mjs';
-import {mapImageSpaceGeometry} from './uv-selection-geometry.mjs';
+import {mapImageSpaceGeometry,snapCanvasAngle} from './uv-selection-geometry.mjs';
 
 const svgNS='http://www.w3.org/2000/svg';
-const clamp=n=>Math.max(0,Math.min(1,n));
 const sameOrigin=(a,b)=>a.id===b.id&&a.revision===b.revision&&a.documentId===b.documentId&&a.layerId===b.layerId&&a.target===b.target;
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 const usable=gradient=>distance(gradient.start,gradient.end)>=1/4096;
 const reversed=gradient=>({...gradient,colors:[...gradient.colors].reverse(),alpha:[...gradient.alpha].reverse()});
-function snapped(point,anchor){
-  const [dx,dy]=point.map((value,i)=>value-anchor[i]);
-  const increment=Math.PI/4,angle=Math.round(Math.atan2(dy,dx)/increment)*increment;
-  const direction=[Math.cos(angle),Math.sin(angle)];
-  const length=Math.min(Math.hypot(dx,dy),...direction.map((n,i)=>Math.abs(n)<1e-9?Infinity:
-    (n>0?1-anchor[i]:anchor[i])/Math.abs(n)));
-  return direction.map((n,i)=>clamp(anchor[i]+n*length));
-}
-
 export function createImageGradientTool({stage,canvas,parameters,signal,context,preview,commit,settings={},onChange}){
   const options=document.createElement('div');
   options.className='editor-toolbar document-gradient-options';
@@ -131,7 +121,7 @@ export function createImageGradientTool({stage,canvas,parameters,signal,context,
   function update(event){
     const current=gesture;
     const position=canvasPoint(canvas,event).map(clamp);
-    const point=event.shiftKey?snapped(position,current.anchor):position;
+    const point=event.shiftKey?snapCanvasAngle(position,current.anchor,true):position;
     current.gradient[current.handle]=current.mask?mapImageMaskPoint(current.layer,current.gradient,point,true):
       current.space?mapImageSpaceGeometry([point],current.space,maskTransformIdentity)[0]:point;
     layout();

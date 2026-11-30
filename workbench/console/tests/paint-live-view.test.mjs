@@ -2,6 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createLiveView,sampleMaterialFrame} from '../public/paint-live-view.mjs';
 import {canvasCoordinates,canvasMatrix,orientImageCanvas} from '../public/image-canvas-coordinates.mjs';
+import {shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
+
+test('drawing gestures keep square bounds, pixel rounding and clipped or free angle snaps',()=>{
+  const bounds=shapeDragBounds([.75,.5],[1.1,.65],true,true);
+  assert.deepEqual(bounds,[[.5,1],[.25,.75]]);
+  assert.deepEqual(shapeDragPlacement(bounds),[2048,2048,.75,.5,.5]);
+  assert.deepEqual(shapeDragPlacement([[0,.5/4096],[0,3.5/4096]]),[1,4,.25/4096,1.75/4096,4/4096]);
+  const clipped=snapCanvasAngle([1.2,.6],[.8,.2],true),free=snapCanvasAngle([1.2,.6],[.8,.2]);
+  assert.ok(Math.abs(clipped[0]-1)<1e-12&&Math.abs(clipped[1]-.4)<1e-12);
+  assert.ok(Math.abs(free[0]-1.2)<1e-12&&Math.abs(free[1]-.6)<1e-12);
+});
 
 test('drawing coordinates preserve the picked point on a rotated, mirrored rectangular canvas',()=>{
   const canvas={getBoundingClientRect:()=>({left:140,top:80,width:200,height:480})};
@@ -14,6 +25,11 @@ test('drawing coordinates preserve the picked point on a rotated, mirrored recta
   near(project([.5,.45]),[250,179]);
   near(canvasMatrix(project,100),[0,-4.8,-2,0,340,419]);
   near([view.direction(20)],[-110]);
+  const ranges=view.visiblePixels({left:280,top:225,right:400,bottom:300});
+  near(ranges[0],[(.3+20/480)*4096,(.3+95/480)*4096]);
+  near(ranges[1],[0,.45*4096]);
+  const outside=view.visiblePixels({left:660,top:225,right:700,bottom:300});
+  assert.ok(outside[1][1]<outside[1][0]);
 });
 
 test('material picker interpolates color in linear light and samples scalar and normal channels directly',()=>{

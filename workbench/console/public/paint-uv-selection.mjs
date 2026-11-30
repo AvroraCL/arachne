@@ -1,6 +1,6 @@
 import {canvasCoordinates,canvasPoint,svgCanvasMatrix} from './image-canvas-coordinates.mjs';
 import {uvShapePayload,maxUVFeather} from './uv-selection-region.mjs';
-import {canvasUVRect,uvBounds,uvCorners,uvSelectionModes,selectionContours,selectionDragDelta,marqueeGeometry,combineUVSelections,offsetUVSelection,transformUVSelection,insideSelectionOutline} from './uv-selection-geometry.mjs';
+import {canvasUVRect,uvBounds,uvCorners,uvSelectionModes,selectionContours,selectionDragDelta,marqueeGeometry,combineUVSelections,offsetUVSelection,transformUVSelection,insideSelectionOutline,snapCanvasAngle} from './uv-selection-geometry.mjs';
 
 const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
 const radians=degrees=>degrees*Math.PI/180;
@@ -547,14 +547,7 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
     trace.close=trace.points.length>=3&&Math.hypot((raw[0]-first[0])*box.width,(raw[1]-first[1])*box.height)<=8;
     let next=raw.map(n=>clamp(n,0,1));
     if(trace.close)next=first;
-    else if(event.shiftKey){
-      const last=trace.points.at(-1),delta=next.map((n,i)=>n-last[i]),step=Math.PI/4;
-      const angle=Math.round(Math.atan2(delta[1],delta[0])/step)*step;
-      const unit=[Math.cos(angle),Math.sin(angle)];
-      const length=Math.min(Math.hypot(...delta),...unit.map((n,i)=>Math.abs(n)<1e-9?Infinity:
-        (n>0?1-last[i]:last[i])/Math.abs(n)));
-      next=last.map((n,i)=>clamp(n+unit[i]*length,0,1));
-    }
+    else if(event.shiftKey)next=snapCanvasAngle(next,trace.points.at(-1),true);
     trace.cursor=next;
   }
   function renderTrace(){

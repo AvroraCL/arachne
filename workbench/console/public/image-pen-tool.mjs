@@ -1,6 +1,7 @@
 import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
 import {maxPathAnchors,penHandle,penSegments} from './image-pen-path.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
+import {snapCanvasAngle} from './uv-selection-geometry.mjs';
 
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 const svg=(tag,cls)=>{const node=document.createElementNS('http://www.w3.org/2000/svg',tag);if(cls)node.setAttribute('class',cls);return node;};
@@ -179,7 +180,7 @@ export function createImagePenTool({stage,canvas,parameters,signal,context,save,
       if(!building){working={closed:false,anchors:[]};pathId='';name.value='';baseline=null;building=true;}
       if(working.anchors.length>=maxPathAnchors){lastError='路径已达到 '+maxPathAnchors+' 个锚点';layout();return;}
       const previous=working.anchors.at(-1);
-      const constrained=event.shiftKey&&previous?snap(point,previous.point).map(clamp):point;
+      const constrained=event.shiftKey&&previous?snapCanvasAngle(point,previous.point).map(clamp):point;
       selected=working.anchors.length;working.anchors.push({point:constrained});
       kind='new';
     }
@@ -188,16 +189,12 @@ export function createImagePenTool({stage,canvas,parameters,signal,context,save,
     stage.focus({preventScroll:true});stage.setPointerCapture(event.pointerId);
     event.preventDefault();event.stopImmediatePropagation();layout();
   },{signal,capture:true});
-  function snap(point,origin){
-    const [x,y]=offset(point,origin),angle=Math.round(Math.atan2(y,x)/(Math.PI/4))*Math.PI/4,len=Math.hypot(x,y);
-    return [origin[0]+len*Math.cos(angle),origin[1]+len*Math.sin(angle)];
-  }
   function update(event){
     if(drag?.pointer!==event.pointerId){
       if(active&&building&&!drag){
         const point=canvasPoint(canvas,event);
         cursor=inside(point)?point:null;
-        if(cursor&&event.shiftKey)cursor=snap(point,working.anchors.at(-1).point).map(clamp);
+        if(cursor&&event.shiftKey)cursor=snapCanvasAngle(point,working.anchors.at(-1).point).map(clamp);
         layout();
       }
       return;
@@ -207,9 +204,9 @@ export function createImagePenTool({stage,canvas,parameters,signal,context,save,
     const {kind,point:initial,original}=drag,point=canvasPoint(canvas,event),anchor=working.anchors[selected];
     if(kind==='point'){
       const next=offset(point,initial).map((n,i)=>n+original.point[i]);
-      anchor.point=(event.shiftKey?snap(next,original.point):next).map(clamp);
+      anchor.point=(event.shiftKey?snapCanvasAngle(next,original.point):next).map(clamp);
     }else{
-      const direction=offset(event.shiftKey?snap(point,anchor.point):point,anchor.point).map(n=>Math.max(-2,Math.min(2,n)));
+      const direction=offset(event.shiftKey?snapCanvasAngle(point,anchor.point):point,anchor.point).map(n=>Math.max(-2,Math.min(2,n)));
       const key=kind==='new'?'outgoing':kind,opposite=key==='outgoing'?'incoming':'outgoing';
       anchor[key]=direction;
       if(kind==='new'||!event.altKey)anchor[opposite]=negate(direction);

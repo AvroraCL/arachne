@@ -681,14 +681,8 @@ export function createDocumentEditor(ctx,bridge){
             3*(item.maskFeather??0);
         }
       }
-      if(patchable&&extent()*zoom>=4096*.9){
-        const rect=stage.getBoundingClientRect(),at=canvasCoordinates(canvas).fromClient;
-        const corners=[[rect.left,rect.top],[rect.right,rect.top],[rect.right,rect.bottom],[rect.left,rect.bottom]].map(([x,y])=>at(x,y));
-        visiblePixels=[0,1].map(axis=>[
-          Math.max(0,Math.min(...corners.map(point=>point[axis]))*4096),
-          Math.min(4096,Math.max(...corners.map(point=>point[axis]))*4096)
-        ]);
-      }
+      if(patchable&&extent()*zoom>=4096*.9)
+        visiblePixels=canvasCoordinates(canvas).visiblePixels(stage.getBoundingClientRect());
       const localEdits=patchable&&image.layers.every(layer=>
         !layer.parentId&&!layer.clipped&&!layer.warp&&!layer.maskTransform&&!layer.maskWarpSteps?.length&&
         !layer.edgeDecontaminate&&!Object.values(layer.styles??{}).some(effect=>effect.enabled)&&

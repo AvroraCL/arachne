@@ -1,6 +1,7 @@
 import {canvasCoordinates,canvasPoint,svgCanvasMatrix} from './image-canvas-coordinates.mjs';
 import {imageShapeKinds} from './image-shapes.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
+import {shapeDragBounds,shapeDragPlacement} from './uv-selection-geometry.mjs';
 
 const el=(tag,text='')=>{const node=document.createElement(tag);node.textContent=text;return node;};
 const svg=tag=>document.createElementNS('http://www.w3.org/2000/svg',tag);
@@ -9,12 +10,7 @@ const resolution=4096;
 const sameOrigin=(a,b)=>a.id===b.id&&a.revision===b.revision&&a.documentId===b.documentId;
 
 function bounds(start,end,{shiftKey,altKey}){
-  const signs=end.map((value,i)=>value<start[i]?-1:1);
-  const limits=start.map((value,i)=>altKey?Math.min(value,1-value):signs[i]<0?value:1-value);
-  const distances=end.map((value,i)=>Math.abs(value-start[i]));
-  const half=shiftKey?limits.map(()=>Math.min(Math.max(...distances),...limits)):
-    distances.map((value,i)=>Math.min(value,limits[i]));
-  return start.map((value,i)=>[value-(altKey||signs[i]<0?half[i]:0),value+(altKey||signs[i]>0?half[i]:0)]);
+  return shapeDragBounds(start,end,altKey,shiftKey);
 }
 
 export function createImageShapeTool({stage,canvas,parameters,signal,context,preview,commit,settings={},onChange}){
@@ -79,14 +75,12 @@ export function createImageShapeTool({stage,canvas,parameters,signal,context,pre
     for(const [key,value] of Object.entries({cx:x+w/2,cy:y+h/2,rx:w/2,ry:h/2}))ellipse.setAttribute(key,value);
   }
   function operation(g){
-    const [[left,right],[top,bottom]]=g.rect;
-    const width=Math.round((right-left)*resolution),height=Math.round((bottom-top)*resolution);
+    const [width,height,x,y,scale]=shapeDragPlacement(g.rect);
     if(width<1||height<1)return null;
     const {kind,fill,stroke,strokeWidth,cornerRadius}=g.style;
     const shape={kind,width,height,fill:fill?g.colors.foreground:null,stroke:stroke?g.colors.background:null,strokeWidth,cornerRadius};
     return {op:'image',action:'addLayer',documentId:g.origin.documentId,layerId:g.layerId,kind:'shape',...g.insertion,
-      patch:{name:imageShapeKinds.find(([value])=>value===kind)[1],shape,
-        x:(left+right)/2,y:(top+bottom)/2,scale:Math.max(width,height)/resolution}};
+      patch:{name:imageShapeKinds.find(([value])=>value===kind)[1],shape,x,y,scale}};
   }
   function update(event){
     const end=canvasPoint(canvas,event);

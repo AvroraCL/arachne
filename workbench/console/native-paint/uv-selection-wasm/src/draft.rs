@@ -66,6 +66,62 @@ fn round_for_drag(value: f64) -> f64 {
 }
 
 #[no_mangle]
+pub extern "C" fn snap_canvas_angle(values: &mut [f64; 4], clip: bool) {
+    let [x, y, u, v] = *values;
+    let (dx, dy) = (x - u, y - v);
+    let step = std::f64::consts::FRAC_PI_4;
+    let angle = round_for_drag(dy.atan2(dx) / step) * step;
+    let (sin, cos) = angle.sin_cos();
+    let mut length = dx.hypot(dy);
+    if clip {
+        for (direction, origin) in [(cos, u), (sin, v)] {
+            if direction.abs() >= 1e-9 {
+                let edge = if direction > 0. { 1. - origin } else { origin };
+                length = length.min(edge / direction.abs());
+            }
+        }
+    }
+    let result = [u + length * cos, v + length * sin];
+    let result = if clip { result.map(|value| value.clamp(0., 1.)) } else { result };
+    values[..2].copy_from_slice(&result);
+}
+
+#[no_mangle]
+pub extern "C" fn shape_drag_bounds(values: &mut [f64; 4], centered: bool, square: bool) {
+    let [x, y, u, v] = *values;
+    let start = [x, y];
+    let distances = [u - x, v - y];
+    let limits = std::array::from_fn::<_, 2, _>(|i| {
+        let origin = start[i];
+        if centered {
+            origin.min(1. - origin)
+        } else if distances[i] < 0. {
+            origin
+        } else {
+            1. - origin
+        }
+    });
+    let span = if square {
+        [distances[0].abs().max(distances[1].abs()).min(limits[0]).min(limits[1]); 2]
+    } else {
+        [distances[0].abs().min(limits[0]), distances[1].abs().min(limits[1])]
+    };
+    for i in 0..2 {
+        let negative = distances[i] < 0.;
+        values[2 * i] = start[i] - if centered || negative { span[i] } else { 0. };
+        values[2 * i + 1] = start[i] + if centered || !negative { span[i] } else { 0. };
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn shape_drag_placement(values: &mut [f64; 5]) {
+    let [left, right, top, bottom, _] = *values;
+    let width = round_for_drag((right - left) * RESOLUTION);
+    let height = round_for_drag((bottom - top) * RESOLUTION);
+    *values = [width, height, (left + right) / 2., (top + bottom) / 2., width.max(height) / RESOLUTION];
+}
+
+#[no_mangle]
 pub extern "C" fn selection_drag_delta(bounds: &mut [f64; 4], dx: f64, dy: f64, snap_pixels: bool) {
     for (axis, delta) in [dx, dy].into_iter().enumerate() {
         let delta = clamp(delta, -bounds[axis], 1. - bounds[axis + 2]);

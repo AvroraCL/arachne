@@ -44,12 +44,39 @@ export function mapImageCanvasPoint(mode,x,y,axes,center,left=0,top=0){
   return [data[0],data[1]];
 }
 
+export function imageCanvasVisiblePixels(axes,center,{left,top,right,bottom}){
+  const data=coordinates(4);
+  kernel.image_canvas_visible_pixels(coordinatePointer,...axes,...center,left,top,right,bottom);
+  return readPairs(data,0,2);
+}
+
 export const imageCanvasDirection=(angle,cos,sin,sign)=>kernel.image_canvas_direction(angle,cos,sin,sign);
 
 export function imageCanvasMatrix(points,size){
   const data=coordinates(6);
   writePairs(data,0,points);
   kernel.image_canvas_matrix(coordinatePointer,size);
+  return Array.from(data);
+}
+
+export function snapCanvasAngle(point,anchor,clip=false){
+  const data=coordinates(4);
+  data.set(point);data.set(anchor,2);
+  kernel.snap_canvas_angle(coordinatePointer,clip);
+  return [data[0],data[1]];
+}
+
+export function shapeDragBounds(start,end,centered,square){
+  const data=coordinates(4);
+  data.set(start);data.set(end,2);
+  kernel.shape_drag_bounds(coordinatePointer,centered,square);
+  return readPairs(data,0,2);
+}
+
+export function shapeDragPlacement(bounds){
+  const data=coordinates(5);
+  writePairs(data,0,bounds);
+  kernel.shape_drag_placement(coordinatePointer);
   return Array.from(data);
 }
 

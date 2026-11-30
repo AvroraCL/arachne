@@ -1,4 +1,4 @@
-import {imageCanvasRotation,mapImageCanvasPoint,imageCanvasDirection,imageCanvasMatrix} from './uv-selection-geometry.mjs';
+import {imageCanvasRotation,mapImageCanvasPoint,imageCanvasDirection,imageCanvasMatrix,imageCanvasVisiblePixels} from './uv-selection-geometry.mjs';
 
 // A rotated bounding box keeps the canvas center, but its edges no longer track the document axes.
 const orientations=new WeakMap();
@@ -19,7 +19,8 @@ export function canvasCoordinates(canvas){
   const fromClient=(x,y)=>mapImageCanvasPoint(1,x,y,axes,center);
   const toLocal=host=>([u,v])=>mapImageCanvasPoint(2,u,v,axes,center,host.left,host.top);
   const direction=degrees=>imageCanvasDirection(degrees,cos,sin,sign);
-  return {width,height,center,offset,fromClient,toLocal,direction};
+  const visiblePixels=rect=>imageCanvasVisiblePixels(axes,center,rect);
+  return {width,height,center,offset,fromClient,toLocal,direction,visiblePixels};
 }
 
 export function canvasPoint(canvas,event){
