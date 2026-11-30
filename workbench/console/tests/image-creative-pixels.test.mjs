@@ -2156,6 +2156,98 @@ def write_tiff(path, tags, blocks, tiled=False, big_endian=False, codec=34925):
 
 `;
 
+test('old-style JPEG TIFF keeps the scan, ICC, orientation and strip boundaries in the native importer',
+  {skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',nativePhoto+nativeTiffFixture+`
+from io import BytesIO
+import numpy as np
+
+def jpeg(image):
+    buf=BytesIO()
+    image.save(buf,format='JPEG',subsampling=1,quality=90)
+    data=buf.getvalue()
+    segments={}
+    pos=2
+    while data[pos+1]!=0xda:
+        end=pos+2+int.from_bytes(data[pos+2:pos+4],'big')
+        segments.setdefault(data[pos+1],[]).append(data[pos+4:end])
+        pos=end
+    return data,segments,pos
+
+def check(expected):
+    for options in ({},{'openWorkingSpace':'auto','documentInfo':info}):
+        native_photo(dict(args,**options))
+        with Image.open(dest) as image:
+            assert image.size==expected.size and image.info['icc_profile']==p3
+            assert np.max(np.abs(np.asarray(image.convert('RGB'),dtype=np.int16)-
+                                 np.asarray(expected,dtype=np.int16)))<=4
+        if options:
+            assert json.loads(info.read_text())['colorSpace']=='display-p3'
+
+with tempfile.TemporaryDirectory() as folder:
+    source=Path(folder)/'旧 JPEG 素材.tiff'
+    dest=source.with_suffix('.png')
+    info=source.with_suffix('.info')
+    p3=profile_bytes('display-p3')
+    args=dict(name=source.name,source=source,destination=dest,workingSpace='display-p3')
+    image=Image.frombytes('RGB',(32,24),bytes(c for y in range(24) for x in range(32)
+         for c in (24+5*x+y,80+3*y,192-4*x+y)))
+    tags={256:32,257:24,258:(8,8,8),262:6,274:6,277:3,512:1,530:(2,1),34675:p3}
+    # A whole JPEG scan can be present in the first OJPEG strip.
+    normal,segments,start=jpeg(image)
+    expected=Image.open(BytesIO(normal)).transpose(Image.Transpose.ROTATE_270)
+    write_tiff(source,tags,[normal],codec=6)
+    check(expected)
+
+    # Studio-range chroma is part of the TIFF interpretation, not the JPEG.
+    neutral=Image.new('RGB',(32,24),(16,16,16))
+    neutral.paste((235,235,235),(16,0,32,24))
+    write_tiff(source,{**tags,532:(16,235,128,240,128,240)},[jpeg(neutral)[0]],codec=6)
+    native_photo(args)
+    with Image.open(dest) as actual:
+        assert actual.getpixel((4,2))==(0,0,0) and actual.getpixel((4,24))==(255,255,255)
+
+    # A bare stream uses three out-of-line tables, with separate addresses
+    # for chroma tables even when their values are duplicated.
+    entropy_start=start+2+int.from_bytes(normal[start+2:start+4],'big')
+    raw=normal[entropy_start:-2]
+    table_values={
+        519:[entry[1:] for entry in segments[0xdb]],
+        520:[entry[1:] for entry in segments[0xc4] if entry[0]>>4==0],
+        521:[entry[1:] for entry in segments[0xc4] if entry[0]>>4==1],
+    }
+    write_tiff(source,{**tags,**{code:(0,0,0) for code in table_values}},[raw],codec=6)
+    offset=source.stat().st_size
+    extra={}
+    tables=bytearray()
+    for code,values in table_values.items():
+        offsets=[]
+        for values in [*values,values[-1]]:
+            offsets.append(offset+len(tables));tables.extend(values)
+        extra[code]=tuple(offsets)
+    write_tiff(source,{**tags,**extra},[raw],codec=6)
+    with source.open('ab') as out: out.write(tables)
+    check(expected)
+    with source.open('r+b') as out:out.truncate(source.stat().st_size-1)
+    try: native_photo(args)
+    except ValueError as error: assert '无法读取贴图' in str(error)
+    else: raise AssertionError('incomplete legacy JPEG table accepted')
+
+    # Old writers emitted one JPEG header and separately coded each strip.
+    strips=[jpeg(image.crop((0,top,32,top+8))) for top in range(0,24,8)]
+    first=bytearray(strips[0][0])
+    sof=first.index(b'\\xff\\xc0')
+    first[sof+5:sof+7]=(24).to_bytes(2,'big')
+    blocks=[first[:-2]]
+    expected=Image.new('RGB',image.size)
+    for row,(data,_,scan) in enumerate(strips):
+        expected.paste(Image.open(BytesIO(data)),(0,row*8))
+        if row: blocks.append(data[scan+2+int.from_bytes(data[scan+2:scan+4],'big'):-2])
+    write_tiff(source,{**tags,278:8},blocks,codec=6)
+    check(expected.transpose(Image.Transpose.ROTATE_270))
+`,photoTool],{cwd:new URL('..',import.meta.url)});
+});
+
 test('native TIFF opens and places NeXT and ThunderScan grayscale artwork',
   {skip:!existsSync(photoTool)&&'build the Rust workbench tools'},()=>{
   execFileSync(pythonExecutable(),['-B','-c',nativePhoto+nativeTiffFixture+`

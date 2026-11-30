@@ -97,6 +97,10 @@ impl Image {
         Self { size, pixels: Pixels::Packed { bytes, format: PixelFormat::RGB24 } }
     }
 
+    pub(crate) fn from_gray(size: [usize; 2], bytes: Vec<u8>) -> Self {
+        Self { size, pixels: Pixels::Packed { bytes, format: PixelFormat::L8 } }
+    }
+
     pub(crate) fn from_cmyk(size: [usize; 2], bytes: Vec<u8>) -> Self {
         Self { size, pixels: Pixels::Packed { bytes, format: PixelFormat::CMYK32 } }
     }

@@ -1,6 +1,6 @@
 //! TIFF sample ordering and color interpretation at the photo import boundary.
 
-use crate::{glb_image::Image, tiff_chunks, tiff_color, tiff_palette, tiff_ycbcr};
+use crate::{glb_image::Image, tiff_chunks, tiff_color, tiff_old_jpeg, tiff_palette, tiff_ycbcr};
 use png::ColorType;
 use rusty_tiff::{
     tags::{compression, photometric},
@@ -149,9 +149,22 @@ fn decode_image(
         ) || (info.photometric == photometric::YCBCR && count == 1));
     let lab = info.photometric == photometric::CIELAB;
     let cmyk = info.photometric == photometric::SEPARATED;
+    if info.compression == compression::OLD_JPEG {
+        let input = std::fs::read(path).map_err(|_| UNREADABLE)?;
+        let image = tiff_old_jpeg::decode(&input, &mut decoder, &info, size, &limits).map_err(read_error)?;
+        return Ok(TiffPhoto {
+            place_color: image.color_type(),
+            image,
+            icc,
+            orientation,
+            xmp,
+            gray,
+            lab_d50: None,
+        });
+    }
     let palette = indexed_alpha || info.photometric == photometric::PALETTE;
     let ycbcr = info.photometric == photometric::YCBCR
-        && !matches!(info.compression, compression::JPEG | compression::OLD_JPEG)
+        && info.compression != compression::JPEG
         && info.sample_kind == SampleKind::Uint
         && bits == 8
         && count == 3;

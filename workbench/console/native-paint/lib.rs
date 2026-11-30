@@ -188,6 +188,7 @@ mod document_photo;
 mod document_proof;
 pub use document_photo::normalize_document_photo;
 mod tiff_chunks;
+mod tiff_old_jpeg;
 mod tiff_legacy_gray;
 mod tiff_color;
 mod tiff_palette;
