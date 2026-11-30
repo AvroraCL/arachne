@@ -15,7 +15,7 @@ import {imageOpacityPlan} from '../public/image-opacity-plan.mjs';
 import {imageDocumentOperation} from '../public/image-documents.mjs';
 import {imageBlendModes,newImageAdjustment} from '../public/image-adjustments.mjs';
 import {writeDisplayRGB,workingHexToLab,labToWorkingHex} from '../public/image-display-rgb.mjs';
-import {createSmoothMesh,smoothMesh,validImageWarp,warpPoint} from '../public/image-warp.mjs';
+import {createSmoothMesh,imageQuadTransform,smoothMesh,validImageWarp,warpMesh,warpPoint,warpPoints} from '../public/image-warp.mjs';
 
 // Embedded Windows Python excludes the working directory. Search test helpers
 // after the installed compositor and its dependencies.
@@ -395,6 +395,28 @@ test('smooth net is continuous across cell boundaries and keeps invertible local
   const folded=structuredClone(local);
   folded.points[5]=[.9,.9];
   assert.equal(validImageWarp(folded),false);
+});
+
+test('batch warp, projective CSS placement and mesh picking agree at edges',()=>{
+  const corners=[[-.08,.02],[1.04,-.06],[.95,.96],[.04,1.09]];
+  const perspective={mode:'perspective',points:corners};
+  const mesh={mode:'mesh',points:warpMesh(corners)};
+  const points=[[0,0],[1,0],[1,1],[0,1],[.25,.25],[.5,.5],[.5,.9],[-.1,.3]];
+  const width=800,height=320;
+  const matrix=imageQuadTransform(point=>warpPoint(perspective,point),width,height);
+  for(const warp of [perspective,mesh]){
+    assert.ok(validImageWarp(warp));
+    const projected=warpPoints(warp,points);
+    assert.equal(projected.at(-1),null);
+    const inverse=warpPoints(warp,projected.slice(0,-1),true);
+    for(const [i,p] of inverse.entries())assert.ok(Math.hypot(...p.map((n,j)=>n-points[i][j]))<1e-12);
+  }
+  for(const [i,[u,v]] of points.slice(0,-1).entries()){
+    const x=u*width,y=v*height,divisor=matrix[3]*x+matrix[7]*y+matrix[15];
+    const dom=[(matrix[0]*x+matrix[4]*y+matrix[12])/divisor,(matrix[1]*x+matrix[5]*y+matrix[13])/divisor];
+    const expected=warpPoint(perspective,points[i]);
+    assert.ok(Math.hypot(...dom.map((n,j)=>n-expected[j]))<1e-12);
+  }
 });
 
 test('group outline follows masked union and edge cleaning preserves coverage',()=>{

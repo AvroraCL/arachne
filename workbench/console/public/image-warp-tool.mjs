@@ -1,5 +1,5 @@
 import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
-import {createSmoothMesh,dragWarpPoint,imagePlacement,meshTriangles,smoothMesh,smoothMeshSteps,validImageWarp,warpBase,warpMesh,warpModes,warpPoint} from './image-warp.mjs';
+import {createSmoothMesh,dragWarpPoint,imagePlacement,meshTriangles,smoothMesh,smoothMeshSteps,validImageWarp,warpBase,warpMesh,warpModes,warpPoints} from './image-warp.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 
 const svgNS='http://www.w3.org/2000/svg';
@@ -106,17 +106,20 @@ export function createImageWarpTool({stage,canvas,parameters,signal,context,prev
       const uniform=values=>values.every((value,i)=>value===i/(values.length-1));
       density.value=n===warp.v.length-1&&smoothMeshSteps.includes(n)&&uniform(warp.u)&&uniform(warp.v)?String(n):'custom';
       syncSelectMenu(density);
-      const line=(axis,k)=>Array.from({length:33},(_,i)=>toScreen(warpPoint(warp,axis==='u'?[k,i/32]:[i/32,k])).join(','));
-      grid.setAttribute('d',['u','v'].flatMap(axis=>warp[axis].map(k=>'M'+line(axis,k).join(' L'))).join(' '));
+      const lineLength=33;
+      const lines=['u','v'].flatMap(axis=>warp[axis].map(k=>
+        Array.from({length:lineLength},(_,i)=>axis==='u'?[k,i/32]:[i/32,k])));
       const [column,row]=[index%warp.u.length,Math.floor(index/warp.u.length)];
       const [u0,u1]=[warp.u[Math.max(0,column-2)],warp.u[Math.min(warp.u.length-1,column+2)]];
       const [v0,v1]=[warp.v[Math.max(0,row-2)],warp.v[Math.min(warp.v.length-1,row+2)]];
       const ring=[[u0,v0],[u1,v0],[u1,v1],[u0,v1]];
       const edge=ring.flatMap((p,i)=>{
         const q=ring[(i+1)%ring.length];
-        return Array.from({length:17},(_,j)=>toScreen(warpPoint(warp,p.map((n,axis)=>n+(q[axis]-n)*j/17))).join(','));
+        return Array.from({length:17},(_,j)=>p.map((n,axis)=>n+(q[axis]-n)*j/17));
       });
-      influence.setAttribute('d','M'+edge.join(' L')+' Z');
+      const mapped=warpPoints(warp,[...lines.flat(),...edge]).map(point=>toScreen(point).join(','));
+      grid.setAttribute('d',lines.map((_,i)=>'M'+mapped.slice(i*lineLength,(i+1)*lineLength).join(' L')).join(' '));
+      influence.setAttribute('d','M'+mapped.slice(lines.length*lineLength).join(' L')+' Z');
     }else{
       influence.removeAttribute('d');
       const paths=warp.mode==='mesh'?meshTriangles:[[0,1,2,3]];
@@ -190,7 +193,7 @@ export function createImageWarpTool({stage,canvas,parameters,signal,context,prev
     if(!draft)return;
     const old=draft.warp;
     const kind=mode.value;
-    const corners=warpBase('distort').map(point=>warpPoint(old,point));
+    const corners=warpPoints(old,warpBase('distort'));
     if(kind==='smooth')installWarp(createSmoothMesh(2,old));
     else installWarp({mode:kind,points:kind==='mesh'?warpMesh(corners):corners});
     mode.value=draft.warp.mode;syncSelectMenu(mode);

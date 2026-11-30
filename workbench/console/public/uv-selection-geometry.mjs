@@ -23,6 +23,45 @@ function coordinates(length){
   return new Float64Array(kernel.memory.buffer,coordinatePointer,length);
 }
 
+function warpBuffer(warp,count){
+  const kind=warp.mode==='smooth'?2:warp.mode==='mesh'?1:0;
+  const u=kind===2?warp.u:[],v=kind===2?warp.v:[];
+  const points=kind===2?u.length*v.length:kind===1?9:4;
+  if(warp.points.length!==points||(kind===2&&(u.length<2||v.length<2)))throw Error('变形控制点尺寸无效');
+  const offset=u.length+v.length+points*2;
+  const buffer=coordinates(offset+count*2);
+  buffer.set(u);buffer.set(v,u.length);
+  let at=u.length+v.length;
+  for(const [x,y] of warp.points){buffer[at++]=x;buffer[at++]=y;}
+  return {buffer,offset,kind,nu:u.length,nv:v.length};
+}
+
+export function validateWarpGeometry(warp){
+  const {kind,nu,nv}=warpBuffer(warp,0);
+  return !!kernel.validate_image_warp(coordinatePointer,kind,nu,nv);
+}
+
+export function sampleWarpGeometry(warp,points,inverse,allowOutside){
+  const {buffer,offset,kind,nu,nv}=warpBuffer(warp,points.length);
+  let at=offset;
+  for(const [x,y] of points){buffer[at++]=x;buffer[at++]=y;}
+  kernel.sample_image_warp(coordinatePointer,kind,nu,nv,points.length,inverse,allowOutside);
+  return points.map(([x,y],i)=>{
+    const at=offset+2*i, u=buffer[at],v=buffer[at+1];
+    if(!Number.isNaN(u)||!Number.isNaN(v))return [u,v];
+    if(inverse&&!allowOutside||kind===2||!inverse&&!allowOutside&&
+       (x< -1e-9||x>1+1e-9||y< -1e-9||y>1+1e-9))return null;
+    return undefined;
+  });
+}
+
+export function warpCssTransform(corners,width,height){
+  const data=coordinates(16);
+  for(let i=0;i<corners.length;i++)data.set(corners[i],i*2);
+  kernel.image_quad_css_transform(coordinatePointer,width,height);
+  return Array.from(data);
+}
+
 function editSelection(request){
   requireKernel();
   const input=encoder.encode(JSON.stringify(request));
