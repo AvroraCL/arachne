@@ -1028,9 +1028,12 @@ export function validateModelStateGeometry(state,pendingBinding){
   return projectJSON('validate_model_state',state??null,Uint8Array.of(Number(Boolean(pendingBinding))));
 }
 
-export function validateSurfaceBindingsGeometry(bindings,references){
-  return projectJSON('validate_surface_bindings',references,encoder.encode(JSON.stringify(bindings)));
+export function processSurfaceBindingsGeometry(bindings,items,pin){
+  return projectJSON('process_surface_bindings',{items,pin},encoder.encode(JSON.stringify(bindings)));
 }
+
+export const prepareModelUpdateGeometry=request=>projectJSON('prepare_model_update',request);
+export const finishModelUpdateGeometry=request=>projectJSON('finish_model_update',request);
 
 export function recoverModelStepsGeometry(raw,objects,meshes){
   if(raw==null)return [];

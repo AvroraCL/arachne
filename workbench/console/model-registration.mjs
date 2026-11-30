@@ -6,9 +6,10 @@ import {promisify} from 'node:util';
 import {ROOT,DATA,atomic,forkProject,commit} from './store.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {sha256File} from './file-fingerprint.mjs';
-import {validateModelState,verifyModelStepTargets} from './model-binding.mjs';
+import {verifyModelStepTargets} from './model-binding.mjs';
 import {freezeOriginalBinding} from './paint-surface-bindings.mjs';
 import {channelSpecs} from './public/paint-channels.mjs';
+import {prepareModelUpdateGeometry,finishModelUpdateGeometry} from './public/uv-selection-geometry.mjs';
 
 const execute=promisify(execFile);
 const coreRegistrationFiles=['model.glb','base.png','metadata.json','registration.json'];
@@ -135,31 +136,23 @@ export async function updateProjectGlb(doc,revision,input,scratch){
     throw Error('此入口适用于原生 GLB 涂装工程');
   const oldSha=doc.source.files[doc.source.reviewSource];
   const modeling=doc.modeling;
-  if(modeling){
-    validateModelState(modeling);
-    const originalSha=doc.source.files[doc.source.reviewSource];
-    if(modeling.modelSha256!==originalSha||modeling.binding!==originalSha.slice(0,32))
-      throw Error('建模步骤绑定的源模型与当前工程不一致');
-  }
-  // Absolute vertex edits may overwrite a concurrent source edit. Compare their
-  // inputs after all preceding transforms, up to the last absolute edit.
-  const lastPosition=modeling?.steps.findLastIndex(step=>step.type==='vertexPositions')??-1;
-  const positionReplay=lastPosition<0?undefined:modeling.steps.slice(0,lastPosition+1);
+  const materials=Object.entries(doc.paint.sourceMaterials||{}).map(([name,factors])=>
+    [name,Boolean(factors.mark),factors.transmission!==undefined]);
+  const {replayCount,markedMaterials,transmissionMaterials}=prepareModelUpdateGeometry({oldSha,modeling,materials});
+  const positionReplay=replayCount?modeling.steps.slice(0,replayCount):undefined;
   const staging=await registerGlb(input,scratch,{
     previousModel:doc.source.reviewSource,targetMaterial:doc.source.material,positionReplay,
-    markedMaterials:Object.entries(doc.paint.sourceMaterials||{}).filter(([,m])=>m.mark).map(([name])=>name),
-    transmissionMaterials:Object.entries(doc.paint.sourceMaterials||{}).filter(([,m])=>m.transmission!==undefined).map(([name])=>name)
+    markedMaterials,transmissionMaterials
   });
   const metadata=JSON.parse(await fs.readFile(path.join(staging,'metadata.json'),'utf8'));
   const previous=JSON.parse(await fs.readFile(path.join(path.dirname(doc.source.reviewSource),'metadata.json'),'utf8'));
-  if(metadata.source_sha256===oldSha||metadata.input_sha256===oldSha||metadata.input_sha256===previous.input_sha256)
-    throw Error('所选模型与当前工程相同');
-  const history=new Set(Object.entries(doc.paint.surfaceBindings||{}).map(([key,state])=>
-    state?.modelSha256??(key==='original'?oldSha:key)));
-  history.delete(metadata.source_sha256);
-  if(history.size){
-    metadata.history=[...history].sort();
-    for(const sha of metadata.history){
+  const {history,binding,modelSha256}=finishModelUpdateGeometry({
+    oldSha,modelSha256:metadata.source_sha256,inputSha:metadata.input_sha256,previousInputSha:previous.input_sha256,
+    surfaces:Object.entries(doc.paint.surfaceBindings||{}).map(([key,state])=>[key,state?.modelSha256])
+  });
+  if(history.length){
+    metadata.history=history;
+    for(const sha of history){
       const frozen=historicalSource(doc.source,sha),dest=path.join(staging,'history',sha);
       await fs.mkdir(dest,{recursive:true});
       for(const name of coreRegistrationFiles){
@@ -172,8 +165,7 @@ export async function updateProjectGlb(doc,revision,input,scratch){
   }
   let rebound;
   if(modeling){
-    const sha=metadata.source_sha256;
-    rebound={...modeling,binding:sha.slice(0,32),modelSha256:sha};
+    rebound={...modeling,binding,modelSha256};
     verifyModelStepTargets(path.join(staging,'model.glb'),rebound);
   }
   // The author is changing geometry. Keep the registered painting base, including imported images.

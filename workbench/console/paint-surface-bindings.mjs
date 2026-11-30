@@ -1,59 +1,56 @@
 import {modelFingerprint} from './model-binding.mjs';
 import {freezeStrokeSurfaces} from './stroke-compaction.mjs';
 import {isStrokeBlock} from './public/stroke-blocks.mjs';
-import {validateSurfaceBindingsGeometry} from './public/uv-selection-geometry.mjs';
+import {processSurfaceBindingsGeometry} from './public/uv-selection-geometry.mjs';
 
 const original='original';
 const owns=(map,key)=>Object.hasOwn(map,key);
 export const surfaceBindingKey=modeling=>modelFingerprint({modeling})||original;
-const spatialStroke=stroke=>stroke.uv!==true&&!stroke.transformUV&&!stroke.clearUV;
-const projected=layer=>layer.kind==='decal'&&layer.space!=='uv';
-
-export function validateSurfaceBindings(paint){
-  const references=[];
-  function reference(item,allowed){
-    if(item.surfaceBinding!==undefined)references.push([allowed,item.surfaceBinding]);
+function surfaceItems(paint,pin=false){
+  const nodes=[],items=[];
+  function add(node,metadata){
+    if(pin)nodes.push(node);
+    items.push({...metadata,binding:node.surfaceBinding});
   }
-  for(const factors of Object.values(paint.sourceMaterials||{}))if(factors.mark)reference(factors.mark,true);
+  for(const {mark} of Object.values(paint.sourceMaterials||{}))
+    if(mark&&(pin||mark.surfaceBinding!==undefined))add(mark,{kind:'mark'});
   for(const layer of paint.layers){
-    reference(layer,projected(layer));
+    const decal=layer.kind==='decal',uv=layer.space==='uv';
+    if(layer.surfaceBinding!==undefined||pin&&decal&&!uv)
+      add(layer,{kind:'layer',id:layer.id,decal,uv});
     for(const field of ['strokes','maskStrokes'])for(const stroke of layer[field]||[]){
       if(isStrokeBlock(stroke)){
-        for(const key of stroke.bindings??[])if(key!==undefined)references.push([true,key]);
-      }else reference(stroke,spatialStroke(stroke));
+        if(stroke.bindings?.length)add(stroke,{kind:'block',bindings:stroke.bindings});
+      }else{
+        const uv=stroke.uv===true,selection=Boolean(stroke.transformUV||stroke.clearUV);
+        if(stroke.surfaceBinding!==undefined||pin&&!uv&&!selection)
+          add(stroke,{kind:'stroke',uv,selection});
+      }
     }
   }
-  if(references.length||paint.surfaceBindings)validateSurfaceBindingsGeometry(paint.surfaceBindings||{},references);
+  return {nodes,items};
 }
 
-// Geometry changes never change the surface on which existing artwork was
-// authored. Re-evaluate its coverage on that surface, then keep it in UV space.
+export function validateSurfaceBindings(paint){
+  const {items}=surfaceItems(paint);
+  if(items.length||paint.surfaceBindings)processSurfaceBindingsGeometry(paint.surfaceBindings||{},items);
+}
+
+// Rebuild the table from authored surfaces, then apply only the checked changes.
 export function pinSurfaceInputs(doc,{reproject=[]}={}){
   const paint=doc.paint;if(!paint)return;
-  const current=surfaceBindingKey(doc.modeling),bindings=paint.surfaceBindings||{};
-  const used=new Set();
-  function pin(item){
-    if(item.surfaceBinding===undefined){
-      if(!owns(bindings,current))bindings[current]=current===original?null:structuredClone(doc.modeling);
-      item.surfaceBinding=current;
-    }
-    used.add(item.surfaceBinding);
+  const {nodes,items}=surfaceItems(paint,true);
+  if(!items.length){delete paint.surfaceBindings;return;}
+  const bindings=paint.surfaceBindings||{};
+  const needsModel=reproject.length||items.some(({kind,binding})=>kind!=='block'&&binding===undefined);
+  const {used,edits}=processSurfaceBindingsGeometry(bindings,items,{modeling:needsModel?doc.modeling:undefined,reproject});
+  for(const [index,binding] of edits){
+    if(binding===null)delete nodes[index].surfaceBinding;
+    else nodes[index].surfaceBinding=binding;
   }
-  for(const factors of Object.values(paint.sourceMaterials||{}))if(factors.mark)pin(factors.mark);
-  for(const layer of paint.layers){
-    if(projected(layer)){
-      if(reproject.includes(layer.id))delete layer.surfaceBinding;
-      pin(layer);
-    }else delete layer.surfaceBinding;
-    for(const stroke of [...(layer.strokes||[]),...(layer.maskStrokes||[])]){
-      if(isStrokeBlock(stroke)){
-        for(const key of stroke.bindings??[])used.add(key);
-      }else if(spatialStroke(stroke))pin(stroke);
-    }
-  }
-  if(used.size)paint.surfaceBindings=Object.fromEntries([...used].map(key=>[key,bindings[key]]));
+  if(used.length)paint.surfaceBindings=Object.fromEntries(used.map(key=>
+    [key,owns(bindings,key)?bindings[key]:key===original?null:structuredClone(doc.modeling)]));
   else delete paint.surfaceBindings;
-  validateSurfaceBindings(paint);
 }
 
 // The live 'original' key is reusable on the next GLB. Give old projections

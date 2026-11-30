@@ -261,6 +261,17 @@ test('missing, altered or inappropriate surface references fail validation',()=>
   assert.throws(()=>validateSurfaceBindings(uv),/不适用/);
 });
 
+test('an invalid stored surface reference leaves all planned pin and prune changes unapplied',()=>{
+  const old=surfaceBindingKey(modeling(1)),next=modeling(2);
+  const doc={modeling:next,paint:{surfaceBindings:{[old]:modeling(1)},layers:[
+    {id:'reproject',kind:'decal',surfaceBinding:old},
+    {kind:'paint',strokes:[{uv:true,stamps:[[.5,.5]],surfaceBinding:null}]}
+  ]}};
+  const before=structuredClone(doc);
+  assert.throws(()=>pinSurfaceInputs(doc,{reproject:['reproject']}),/不适用/);
+  assert.deepEqual(doc,before);
+});
+
 test('Rust surface fingerprints preserve field order, Unicode and JavaScript number serialization',()=>{
   const state=modeling(1e-7),layer={kind:'decal'};
   state.nativeSteps[0].targets[0].object='侧盖 ⚙';

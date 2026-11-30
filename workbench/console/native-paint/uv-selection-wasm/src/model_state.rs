@@ -17,7 +17,7 @@ fn parse<'a, T: Deserialize<'a>>(raw: &'a RawValue) -> Option<T> {
     serde_json::from_str(raw.get()).ok()
 }
 
-fn hex(value: &str, length: usize) -> bool {
+pub(super) fn hex(value: &str, length: usize) -> bool {
     value.len() == length
         && value
             .bytes()

@@ -2,8 +2,8 @@
 
 use super::model_state;
 use crate::file_hash::digest_hex;
-use indexmap::IndexMap;
-use serde::Deserialize;
+use indexmap::{IndexMap, IndexSet};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 
@@ -12,6 +12,8 @@ const INVALID_TABLE: &str = "绘制表面版本超出工程限制";
 const INVALID_ORIGINAL: &str = "原始绘制表面无效";
 const INVALID_FINGERPRINT: &str = "绘制表面指纹不一致";
 const INVALID_REFERENCE: &str = "绘制表面版本不存在或不适用于此内容";
+const ORIGINAL: &str = "original";
+type Bindings<'a> = IndexMap<String, &'a RawValue>;
 
 #[derive(Deserialize)]
 struct History<'a> {
@@ -19,11 +21,65 @@ struct History<'a> {
     steps: Vec<&'a RawValue>,
 }
 
-fn digest_key(key: &str) -> bool {
-    key.len() == 64
-        && key
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+fn present<'de, D: Deserializer<'de>>(reader: D) -> Result<Option<&'de RawValue>, D::Error> {
+    <&RawValue>::deserialize(reader).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Kind {
+    Mark,
+    Layer,
+    Stroke,
+    Block,
+}
+
+#[derive(Deserialize)]
+struct Item<'a> {
+    kind: Kind,
+    #[serde(default, borrow, deserialize_with = "present")]
+    binding: Option<&'a RawValue>,
+    #[serde(default, borrow)]
+    bindings: Vec<&'a RawValue>,
+    id: Option<String>,
+    #[serde(default)]
+    decal: bool,
+    #[serde(default)]
+    uv: bool,
+    #[serde(default)]
+    selection: bool,
+}
+
+impl Item<'_> {
+    fn applies(&self) -> bool {
+        match self.kind {
+            Kind::Mark | Kind::Block => true,
+            Kind::Layer => self.decal && !self.uv,
+            Kind::Stroke => !self.uv && !self.selection,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Pin<'a> {
+    #[serde(borrow)]
+    modeling: Option<&'a RawValue>,
+    #[serde(default)]
+    reproject: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Request<'a> {
+    #[serde(borrow)]
+    items: Vec<Item<'a>>,
+    #[serde(borrow)]
+    pin: Option<Pin<'a>>,
+}
+
+#[derive(Default, Serialize)]
+pub(super) struct Plan {
+    used: Vec<String>,
+    edits: Vec<(usize, Option<String>)>,
 }
 
 fn check_history(key: &str, raw: &[u8]) -> Result<(), &'static str> {
@@ -32,38 +88,146 @@ fn check_history(key: &str, raw: &[u8]) -> Result<(), &'static str> {
     }
     let history: History = serde_json::from_slice(raw).map_err(|_| model_state::INVALID)?;
     let matches = if history.steps.is_empty() {
-        key == "original"
+        key == ORIGINAL
     } else {
         // Hash the original JSON.stringify bytes, including saved field order.
-        digest_key(key) && digest_hex(Sha256::digest(raw)) == key
+        model_state::hex(key, 64) && digest_hex(Sha256::digest(raw)) == key
     };
     matches.then_some(()).ok_or(INVALID_FINGERPRINT)
 }
 
-pub(super) fn validate(bindings: &[u8], references: &[u8]) -> Result<(), &'static str> {
-    if bindings.len() > LIMIT {
-        return Err(INVALID_TABLE);
-    }
-    let bindings: IndexMap<String, &RawValue> =
-        serde_json::from_slice(bindings).map_err(|_| INVALID_TABLE)?;
-    for (key, state) in &bindings {
+fn check_bindings(bindings: &Bindings<'_>) -> Result<(), &'static str> {
+    for (key, state) in bindings {
         if state.get() == "null" {
-            if key != "original" && !digest_key(key) {
+            if key != ORIGINAL && !model_state::hex(key, 64) {
                 return Err(INVALID_ORIGINAL);
             }
         } else {
             check_history(key, state.get().as_bytes())?;
         }
     }
-    let references: Vec<(bool, &RawValue)> =
-        serde_json::from_slice(references).map_err(|_| INVALID_REFERENCE)?;
-    for (allowed, value) in references {
-        if !allowed
-            || !serde_json::from_str::<String>(value.get())
-                .is_ok_and(|key| bindings.contains_key(&key))
-        {
-            return Err(INVALID_REFERENCE);
+    Ok(())
+}
+
+fn reference(value: &RawValue, allowed: bool) -> Result<String, &'static str> {
+    serde_json::from_str::<String>(value.get())
+        .ok()
+        .filter(|_| allowed)
+        .ok_or(INVALID_REFERENCE)
+}
+
+fn check_reference(
+    value: &RawValue,
+    bindings: &Bindings<'_>,
+    allowed: bool,
+) -> Result<(), &'static str> {
+    bindings
+        .contains_key(&reference(value, allowed)?)
+        .then_some(())
+        .ok_or(INVALID_REFERENCE)
+}
+
+fn current(pin: &Pin<'_>) -> Result<String, &'static str> {
+    if let Some(state) = pin.modeling {
+        let history: History =
+            serde_json::from_str(state.get()).map_err(|_| model_state::INVALID)?;
+        if !history.steps.is_empty() {
+            return Ok(digest_hex(Sha256::digest(state.get().as_bytes())));
         }
     }
-    Ok(())
+    Ok(ORIGINAL.to_owned())
+}
+
+fn plan<'a>(
+    mut bindings: Bindings<'a>,
+    items: Vec<Item<'a>>,
+    pin: Pin<'a>,
+) -> Result<Plan, &'static str> {
+    let mut edits = Vec::new();
+    let mut used = IndexSet::new();
+    let mut active: Option<String> = None;
+    for (index, item) in items.into_iter().enumerate() {
+        let allowed = item.applies();
+        if matches!(item.kind, Kind::Block) {
+            for key in item.bindings {
+                used.insert(reference(key, true)?);
+            }
+            continue;
+        }
+        if matches!(item.kind, Kind::Layer) && !allowed {
+            if item.binding.is_some() {
+                edits.push((index, None));
+            }
+            continue;
+        }
+        let reproject = matches!(item.kind, Kind::Layer)
+            && item
+                .id
+                .as_ref()
+                .is_some_and(|id| pin.reproject.contains(id));
+        if allowed && (item.binding.is_none() || reproject) {
+            let key = if let Some(key) = &active {
+                key.clone()
+            } else {
+                let key = current(&pin)?;
+                let state = if key == ORIGINAL {
+                    RawValue::NULL
+                } else {
+                    pin.modeling.ok_or(model_state::INVALID)?
+                };
+                bindings.entry(key.clone()).or_insert(state);
+                active = Some(key.clone());
+                key
+            };
+            used.insert(key.clone());
+            edits.push((index, Some(key)));
+            continue;
+        }
+        if let Some(binding) = item.binding {
+            used.insert(reference(binding, allowed)?);
+        }
+    }
+    if used.iter().any(|key| !bindings.contains_key(key)) {
+        return Err(INVALID_REFERENCE);
+    }
+    bindings.retain(|key, _| used.contains(key));
+    // All retained keys are the literal "original" or lowercase hex. Count the
+    // compact JSON object directly so large models need no extra serialization.
+    check_bindings(&bindings)?;
+    let bytes = 2
+        + bindings.len().saturating_sub(1)
+        + bindings
+            .iter()
+            .map(|(key, state)| key.len() + 3 + state.get().len())
+            .sum::<usize>();
+    if bytes > LIMIT {
+        return Err(INVALID_TABLE);
+    }
+    Ok(Plan {
+        used: used.into_iter().collect(),
+        edits,
+    })
+}
+
+pub(super) fn process(bindings: &[u8], request: &[u8]) -> Result<Plan, &'static str> {
+    let request: Request = serde_json::from_slice(request).map_err(|_| INVALID_REFERENCE)?;
+    if request.pin.is_none() && bindings.len() > LIMIT {
+        return Err(INVALID_TABLE);
+    }
+    let bindings = serde_json::from_slice(bindings).map_err(|_| INVALID_TABLE)?;
+    if let Some(pin) = request.pin {
+        return plan(bindings, request.items, pin);
+    }
+    check_bindings(&bindings)?;
+    for item in request.items {
+        let allowed = item.applies();
+        if matches!(item.kind, Kind::Block) {
+            for key in item.bindings {
+                check_reference(key, &bindings, true)?;
+            }
+        } else if let Some(key) = item.binding {
+            check_reference(key, &bindings, allowed)?;
+        }
+    }
+    Ok(Plan::default())
 }

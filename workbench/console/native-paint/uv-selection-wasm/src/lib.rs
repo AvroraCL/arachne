@@ -38,6 +38,7 @@ mod model_aliases;
 mod model_binding;
 mod model_bounds;
 mod model_state;
+mod model_update;
 #[path = "../../mesh_vectors.rs"]
 #[allow(dead_code)]
 mod mesh_vectors;
@@ -503,13 +504,31 @@ mod wasm {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn validate_surface_bindings(
+    pub unsafe extern "C" fn process_surface_bindings(
         pointer: *const u8, length: usize, request_len: usize
     ) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
-        let (references, bindings) = bytes.split_at(request_len);
-        match super::surface_bindings::validate(bindings, references) {
-            Ok(()) => reply(&true),
+        let (request, bindings) = bytes.split_at(request_len);
+        match super::surface_bindings::process(bindings, request) {
+            Ok(plan) => reply(&plan),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn prepare_model_update(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::model_update::prepare(bytes) {
+            Ok(plan) => reply(&plan),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn finish_model_update(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::model_update::finish(bytes) {
+            Ok(plan) => reply(&plan),
             Err(error) => reply(&serde_json::json!({"error": error})),
         }
     }
