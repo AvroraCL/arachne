@@ -1946,6 +1946,9 @@ pixels[:len(cutoffs)]=np.column_stack((np.nextafter(cutoffs,-1),cutoffs,np.nexta
 pixels[16:20]=[[-1,-2,-3],[1.24,1.5,2.1],[0,0,0],[1,1,1]]
 srgb=np.arange(256,dtype=np.float32)/255
 strict = sys.platform=='darwin' and platform.machine()=='arm64'
+strided=pixels[5000:3:-7,::-1]
+assert decode(strided,'linear-srgb') is strided
+assert encode(srgb,'gray-linear') is srgb
 with np.errstate(invalid='ignore'):
     for space in (*PROFILE_FILES,'linear'):
         for data in (pixels,pixels[5000:3:-7,::-1],srgb,srgb[:,None]):

@@ -4,7 +4,7 @@ use crate::edge::clean_edge_pixel;
 use crate::feather_mask::DrawingMask;
 use crate::layer_styles::{blend_style_mode, StyleBlend, StylePlan};
 use crate::mask::{occupied_ids, DOCUMENT_TILE_PIXELS};
-use crate::transfer::{gray, select_transfer, TransferRgb};
+use crate::transfer::{gray, WorkingTransfer};
 
 pub(crate) const NORMAL: u8 = 0;
 const MULTIPLY: u8 = 1;
@@ -207,12 +207,10 @@ fn tile<const MODE: u8>(
 }
 
 #[repr(C)]
+#[derive(serde::Deserialize)]
 pub struct ToneOptions {
-    transfer: [f32; 3],
     source: [u8; 4],
     backdrop: [u8; 4],
-    kind: u8,
-    gray: bool,
 }
 
 struct ToneRange {
@@ -230,7 +228,7 @@ impl ToneRange {
         }
     }
 
-    fn coverage(&mut self, pixel: &[f32; 4], transfer: TransferRgb, options: &ToneOptions) -> f32 {
+    fn coverage(&mut self, pixel: &[f32; 4], transfer: &WorkingTransfer) -> f32 {
         if self.neutral {
             return 1.0;
         }
@@ -241,7 +239,7 @@ impl ToneRange {
                 return coverage;
             }
         }
-        let light = gray(transfer(rgb, options.transfer, options.gray)) * 255.0;
+        let light = gray(transfer.encode(rgb)) * 255.0;
         let [low, full_low, full_high, high] = self.stops;
         let dark = if full_low > low {
             ((light - low) / (full_low - low)).clamp(0.0, 1.0)
@@ -259,26 +257,24 @@ impl ToneRange {
     }
 }
 
-pub(crate) struct ToneGates<'a> {
-    options: &'a ToneOptions,
-    convert: TransferRgb,
+pub(crate) struct ToneGates {
+    transfer: WorkingTransfer,
     source: ToneRange,
     backdrop: ToneRange,
 }
 
-impl<'a> ToneGates<'a> {
-    pub(crate) fn new(options: &'a ToneOptions) -> Self {
+impl ToneGates {
+    pub(crate) fn new(options: &ToneOptions, transfer: WorkingTransfer) -> Self {
         Self {
-            options,
-            convert: select_transfer::<true>(options.kind),
+            transfer,
             source: ToneRange::new(options.source),
             backdrop: ToneRange::new(options.backdrop),
         }
     }
 
     pub(crate) fn opacity(&mut self, back: &[f32; 4], ink: &[f32; 4], weight: f32) -> f32 {
-        let source = self.source.coverage(ink, self.convert, self.options);
-        let backdrop = self.backdrop.coverage(back, self.convert, self.options);
+        let source = self.source.coverage(ink, &self.transfer);
+        let backdrop = self.backdrop.coverage(back, &self.transfer);
         let a = back[3];
         // Transparent backdrop contributes no restriction to the tone gate.
         weight * source * (1.0 - a + a * backdrop)
@@ -287,9 +283,9 @@ impl<'a> ToneGates<'a> {
 
 pub(crate) fn draw_style(
     plan: &StylePlan, target: &mut [[f32; 4]], source: &[[f32; 4]],
-    options: &StyleBlend, tone: Option<&ToneOptions>,
+    options: &StyleBlend, gates: Option<ToneGates>,
 ) -> f32 {
-    dispatch!(options.mode, blend_style_mode(plan, target, source, options, tone))
+    dispatch!(options.mode, blend_style_mode(plan, target, source, options, gates))
 }
 
 #[repr(C)]
@@ -300,22 +296,33 @@ pub struct TileBlend {
     pub(crate) sample: isize,
     tone: *const ToneOptions,
     edge: *const [f32; 4],
+    space: *const u8,
+    space_length: usize,
+}
+
+impl TileBlend {
+    /// The tone and its UTF-8 color space are borrowed for the draw call.
+    pub(crate) unsafe fn tone_gates(&self) -> Result<Option<ToneGates>, std::str::Utf8Error> {
+        let Some(tone) = (unsafe { self.tone.as_ref() }) else { return Ok(None) };
+        let space = std::str::from_utf8(unsafe { std::slice::from_raw_parts(self.space, self.space_length) })?;
+        Ok(Some(ToneGates::new(tone, WorkingTransfer::new(space))))
+    }
 }
 
 /// Draw source pixels directly or write a masked source into the transparent
 /// style buffer. Mask weights only need the occupied target indices.
 pub(crate) fn draw_source(
     target: &mut [[f32; 4]], pixels: impl Iterator<Item = (usize, [f32; 4])> + Clone,
-    options: &TileBlend, mask: Option<&DrawingMask>, store: bool,
+    options: &TileBlend, mask: Option<&DrawingMask>, store: bool, gates: Option<&mut ToneGates>,
 ) -> f32 {
-    dispatch!(options.mode, draw_source_mode(target, pixels, options, mask, store))
+    dispatch!(options.mode, draw_source_mode(target, pixels, options, mask, store, gates))
 }
 
 fn draw_source_mode<const MODE: u8>(
     target: &mut [[f32; 4]], pixels: impl Iterator<Item = (usize, [f32; 4])> + Clone,
-    options: &TileBlend, mask: Option<&DrawingMask>, store: bool,
+    options: &TileBlend, mask: Option<&DrawingMask>, store: bool, mut gates: Option<&mut ToneGates>,
 ) -> f32 {
-    if mask.is_none() && !options.clipped && options.tone.is_null() && options.edge.is_null() {
+    if mask.is_none() && !options.clipped && gates.is_none() && options.edge.is_null() {
         let mut picked = -1.0;
         if store {
             for (id, ink) in pixels {
@@ -338,7 +345,6 @@ fn draw_source_mode<const MODE: u8>(
         // A mask borrows initialized data and is evaluated in target coordinates.
         unsafe { mask.weights(&ids, &mut scratch) }.iter()
     });
-    let mut gates = unsafe { options.tone.as_ref() }.map(ToneGates::new);
     let edge = unsafe { options.edge.as_ref() };
     let mut picked = -1.0;
     for (id, mut ink) in pixels {
@@ -367,13 +373,12 @@ fn draw_source_mode<const MODE: u8>(
 fn raster_tile<const MODE: u8>(
     target: &mut [[f32; 4]], ids: &[isize], source: &[[f32; 4]], weights: Option<&[f32]>,
     mut mask: Option<std::slice::Iter<'_, f32>>, options: &TileBlend,
-    tone: Option<&ToneOptions>, edge: Option<&[f32; 4]>,
+    mut gates: Option<ToneGates>, edge: Option<&[f32; 4]>,
 ) -> f32 {
-    if !options.clipped && options.sample < 0 && tone.is_none() && edge.is_none() && mask.is_none() {
+    if !options.clipped && options.sample < 0 && gates.is_none() && edge.is_none() && mask.is_none() {
         tile::<MODE>(target, ids, source, options.opacity, weights, false);
         return -1.0;
     }
-    let mut gates = tone.map(ToneGates::new);
     let mut sample = -1.0;
     for (index, (&id, &source)) in ids.iter().zip(source).enumerate() {
         let back = &mut target[id as usize];
@@ -401,18 +406,19 @@ fn raster_tile<const MODE: u8>(
 /// Source and indices hold count entries. IDs are distinct valid target
 /// indices. Target is writable and disjoint from all inputs. Optional
 /// weights has count entries and replaces the scalar opacity and mask.
-/// The mask, tone and edge settings borrow initialized data throughout
+/// The mask, tone, color space and edge settings borrow initialized data throughout
 /// the call. IDs are valid for the mask raster. Mode is valid.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_blend_drawing_tile_v2(
+pub unsafe extern "C" fn arachne_blend_drawing_tile_v3(
     target: *mut [f32; 4], target_len: usize, ids: *const isize, source: *const [f32; 4],
     count: usize, weights: *const f32, options: &TileBlend, picked: &mut f32,
     mask: Option<&DrawingMask>,
-) {
+) -> bool {
     use std::slice::{from_raw_parts, from_raw_parts_mut};
-    let (target, ids, source, weights, tone, edge) = unsafe {
+    let Ok(gates) = (unsafe { options.tone_gates() }) else { return false };
+    let (target, ids, source, weights, edge) = unsafe {
         (from_raw_parts_mut(target, target_len), from_raw_parts(ids, count), from_raw_parts(source, count),
-         (!weights.is_null()).then(|| from_raw_parts(weights, count)), options.tone.as_ref(), options.edge.as_ref())
+         (!weights.is_null()).then(|| from_raw_parts(weights, count)), options.edge.as_ref())
     };
     let selected: Vec<_>;
     let mut scratch = Vec::new();
@@ -425,22 +431,22 @@ pub unsafe extern "C" fn arachne_blend_drawing_tile_v2(
         };
         if request.is_empty() {
             *picked = -1.0;
-            return;
+            return true;
         }
         Some(unsafe { mask.weights(request, &mut scratch) }.iter())
     } else {
         None
     };
-    *picked = dispatch!(options.mode, raster_tile(target, ids, source, weights, weights_at, options, tone, edge));
+    *picked = dispatch!(options.mode, raster_tile(target, ids, source, weights, weights_at, options, gates, edge));
+    true
 }
 
 fn flattened_tile<const MODE: u8>(
     target: &mut [[f32; 4]], source: &[[f32; 4]], opacity: f32,
-    options: Option<&ToneOptions>, sample: usize,
+    gates: Option<ToneGates>, sample: usize,
 ) -> f32 {
     let mut coverage = -1.0;
-    if let Some(options) = options {
-        let mut gates = ToneGates::new(options);
+    if let Some(mut gates) = gates {
         for (id, (back, ink)) in target.iter_mut().zip(source).enumerate() {
             if ink[3] > 0.0 {
                 let amount = gates.opacity(back, ink, opacity);
@@ -477,24 +483,39 @@ fn flattened_masked_tile<const MODE: u8>(
 /// # Safety
 /// Target and source are disjoint buffers of length pixels, with target
 /// writable. Offset locates these pixels in the full canvas. Mode is valid.
-/// Without a mask, a non-null options pointer must describe a valid tone gate.
+/// Without a mask, a non-null options pointer describes a tone gate and
+/// space is readable for space_length bytes.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_composite_document_buffer_v3(
+pub unsafe extern "C" fn arachne_composite_document_buffer_v4(
     target: *mut [f32; 4], source: *const [f32; 4], length: usize, offset: usize,
     opacity: f32, mode: u8, options: *const ToneOptions, sample: isize,
-    picked: &mut f32, mask: Option<&DrawingMask>,
-) {
+    space: *const u8, space_length: usize, picked: &mut f32, mask: Option<&DrawingMask>,
+) -> bool {
     use std::slice::{from_raw_parts, from_raw_parts_mut};
     let (target, source, options) = unsafe {
         (from_raw_parts_mut(target, length), from_raw_parts(source, length), options.as_ref())
     };
-    *picked = -1.0;
+    let gates = if let Some(tone) = options.filter(|_| mask.is_none()) {
+        let Ok(space) = std::str::from_utf8(unsafe { from_raw_parts(space, space_length) }) else { return false };
+        Some(ToneGates::new(tone, WorkingTransfer::new(space)))
+    } else {
+        None
+    };
+    *picked = unsafe { composite_document_buffer(target, source, offset, opacity, mode, gates, sample as usize, mask) };
+    true
+}
+
+/// # Safety
+/// Mask data is valid for the source pixels at offset in the full canvas.
+pub(crate) unsafe fn composite_document_buffer(
+    target: &mut [[f32; 4]], source: &[[f32; 4]], offset: usize, opacity: f32, mode: u8,
+    gates: Option<ToneGates>, sample: usize, mask: Option<&DrawingMask>,
+) -> f32 {
     let Some(mask) = mask else {
-        *picked = dispatch!(mode, flattened_tile(target, source, opacity, options, sample as usize));
-        return;
+        return dispatch!(mode, flattened_tile(target, source, opacity, gates, sample));
     };
     let mut scratch = Vec::new();
-    let mut ids = Vec::with_capacity(length.min(DOCUMENT_TILE_PIXELS));
+    let mut ids = Vec::with_capacity(target.len().min(DOCUMENT_TILE_PIXELS));
     for (tile, (dest, ink)) in target.chunks_mut(DOCUMENT_TILE_PIXELS).zip(source.chunks(DOCUMENT_TILE_PIXELS)).enumerate() {
         let start = offset + tile * DOCUMENT_TILE_PIXELS;
         occupied_ids(ink, start, &mut ids);
@@ -503,6 +524,7 @@ pub unsafe extern "C" fn arachne_composite_document_buffer_v3(
             dispatch!(mode, flattened_masked_tile(dest, ink, opacity, &ids, weights, start));
         }
     }
+    -1.0
 }
 
 /// Apply the group mask to the existing premultiplied plane before effects.

@@ -5,7 +5,7 @@ use crate::composite::{composite, draw_style, ToneGates, ToneOptions};
 use crate::drawing_scratch::Pixel;
 use crate::filters::alpha_bounds_from_rows;
 use crate::morphology::morph;
-use crate::transfer::select_transfer;
+use crate::transfer::WorkingTransfer;
 use serde::{de::Error, Deserialize, Deserializer};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -74,13 +74,6 @@ fn hex_color<'de, D: Deserializer<'de>>(input: D) -> Result<Rgb, D::Error> {
 }
 
 #[repr(C)]
-pub struct StyleColorSpace {
-    transfer: [f32; 3],
-    kind: u8,
-    gray: bool,
-}
-
-#[repr(C)]
 pub struct StyleBlend {
     pub(crate) opacity: f32,
     pub(crate) mode: u8,
@@ -136,9 +129,8 @@ fn outline_mask<const EXPAND: bool>(source: &[u8], extent: [usize; 2], radius: f
 }
 
 impl StylePlan {
-    fn prepare(image: &[Pixel], size: usize, nominal_size: usize, styles: &StyleSpec, space: &StyleColorSpace) -> Self {
-        let transfer = select_transfer::<false>(space.kind);
-        let decode = |rgb| transfer(rgb, space.transfer, space.gray);
+    fn prepare(image: &[Pixel], size: usize, nominal_size: usize, styles: &StyleSpec, transfer: &WorkingTransfer) -> Self {
+        let decode = |rgb| transfer.decode(rgb);
         let StyleSpec {
             outline,
             shadow,
@@ -291,11 +283,11 @@ impl StylePlan {
 
 pub(crate) fn blend_style_mode<const MODE: u8>(
     plan: &StylePlan, target: &mut [Pixel], image: &[Pixel], options: &StyleBlend,
-    tone: Option<&ToneOptions>,
+    mut gates: Option<ToneGates>,
 ) -> f32 {
     let [left, top] = plan.origin;
     let [width, height] = plan.extent;
-    if options.sample < 0 && !options.clipped && tone.is_none() {
+    if options.sample < 0 && !options.clipped && gates.is_none() {
         for row in 0..height {
             let first = (top + row) * plan.size + left;
             let end = first + width;
@@ -310,7 +302,6 @@ pub(crate) fn blend_style_mode<const MODE: u8>(
     }
     let sample = options.sample as usize;
     let mut picked = -1.0;
-    let mut gates = tone.map(ToneGates::new);
     let mut draw_pixel = |row, col, id| {
         let back: &mut Pixel = &mut target[id];
         if options.clipped && !(back[3] > 0.0) {
@@ -346,29 +337,33 @@ pub(crate) fn blend_style_mode<const MODE: u8>(
 /// The optional tone descriptor in options is live.
 pub(crate) unsafe fn apply_styles(
     target: &mut [Pixel], source: &[Pixel], size: usize, nominal_size: usize,
-    styles: &StyleSpec, space: &StyleColorSpace, options: &StyleBlend,
+    styles: &StyleSpec, transfer: &WorkingTransfer, options: &StyleBlend,
 ) -> f32 {
-    let plan = StylePlan::prepare(source, size, nominal_size, styles, space);
-    draw_style(&plan, target, source, options, unsafe { options.tone.as_ref() })
+    let plan = StylePlan::prepare(source, size, nominal_size, styles, transfer);
+    let gates = unsafe { options.tone.as_ref() }.map(|tone| ToneGates::new(tone, *transfer));
+    draw_style(&plan, target, source, options, gates)
 }
 
 /// Render editable layer effects directly into a premultiplied target.
 /// # Safety
 /// Both planes cover size² pixels, are disjoint, and have a positive size.
-/// The style payload is readable, and style, blend and transfer codes are
-/// validated. The optional tone descriptor is live.
+/// The style payload and space are readable for their given lengths.
+/// Blend mode is valid and the optional tone descriptor is live.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_composite_layer_style_v1(
+pub unsafe extern "C" fn arachne_composite_layer_style_v2(
     target: *mut Pixel, source: *const Pixel, size: usize, nominal_size: usize,
-    json: *const u8, length: usize, space: &StyleColorSpace, options: &StyleBlend, picked: &mut f32,
+    json: *const u8, length: usize, space: *const u8, space_length: usize,
+    options: &StyleBlend, picked: &mut f32,
 ) -> bool {
     let data = unsafe { from_raw_parts(json, length) };
     let Ok(styles) = serde_json::from_slice(data) else {
         return false;
     };
+    let Ok(space) = std::str::from_utf8(unsafe { from_raw_parts(space, space_length) }) else { return false };
     let (target, source) = unsafe {
         (from_raw_parts_mut(target, size * size), from_raw_parts(source, size * size))
     };
-    *picked = unsafe { apply_styles(target, source, size, nominal_size, &styles, space, options) };
+    let transfer = WorkingTransfer::new(space);
+    *picked = unsafe { apply_styles(target, source, size, nominal_size, &styles, &transfer, options) };
     true
 }

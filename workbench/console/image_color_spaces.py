@@ -36,24 +36,11 @@ def display_pixels(pixels, space):
     return convert_pixels(pixels,profile_bytes(space),profile_bytes('srgb'))
 
 
-@lru_cache
-def transfer_parameters(space, encoding):
-    native = transfer_rgb_kernel()
-    if native is None:
-        raise RuntimeError('缺少颜色曲线原生内核，请重新构建原生组件或更新桌面版')
-    return native[1](space, encoding)
-
-
 def working_transfer(c, space, encoding):
-    kind,a,b,exponent = transfer_parameters(space,encoding)
-    pixels = np.asarray(c)
-    gray = space in GRAY_SPACES and pixels.shape[-1:]==(3,)
-    if kind==0 and not gray:
-        return c
-    if pixels.dtype.kind!='f':
-        pixels = pixels.astype(np.float64)
-    transfer,_ = transfer_rgb_kernel()
-    return transfer(pixels,kind,encoding,gray,a,b,exponent)
+    transfer = transfer_rgb_kernel()
+    if transfer is None:
+        raise RuntimeError('缺少颜色曲线原生内核，请重新构建原生组件或更新桌面版')
+    return transfer(c,space,encoding)
 
 
 def decode(c, space='srgb'):

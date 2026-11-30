@@ -988,46 +988,44 @@ def spatial_filter_kernel():
 
 @lru_cache(maxsize=1)
 def _composite_tone_options():
-    from ctypes import Structure, c_bool, c_float, c_uint8
-    from image_color_spaces import GRAY_SPACES, transfer_parameters
+    from ctypes import Structure, c_uint8
 
     class Options(Structure):
-        _fields_ = [('transfer',c_float*3),('source',c_uint8*4),('backdrop',c_uint8*4),
-                    ('kind',c_uint8),('gray',c_bool)]
+        _fields_ = [('source',c_uint8*4),('backdrop',c_uint8*4)]
 
-    def make(tone,space):
-        kind,*transfer = transfer_parameters(space,True)
-        return Options((c_float*3)(*transfer),(c_uint8*4)(*tone['source']),
-                       (c_uint8*4)(*tone['backdrop']),kind,space in GRAY_SPACES)
+    def make(tone):
+        return Options((c_uint8*4)(*tone['source']),(c_uint8*4)(*tone['backdrop']))
 
     return Options,make
 
 
 @lru_cache(maxsize=1)
 def _drawing_tile_options():
-    from ctypes import POINTER, Structure, c_bool, c_float, c_ssize_t, c_uint8, pointer
+    from ctypes import POINTER, Structure, c_bool, c_char_p, c_float, c_size_t, c_ssize_t, c_uint8, pointer
 
     ToneOptions,tone_options = _composite_tone_options()
     Edge = c_float*4
 
     class Options(Structure):
         _fields_ = [('opacity',c_float),('mode',c_uint8),('clipped',c_bool),('sample',c_ssize_t),
-                    ('tone',POINTER(ToneOptions)),('edge',POINTER(Edge))]
+                    ('tone',POINTER(ToneOptions)),('edge',POINTER(Edge)),
+                    ('space',c_char_p),('space_length',c_size_t)]
 
     def make(opacity,mode,clipped,tone,space,sample,treatment):
+        name = space.encode('utf8') if tone else b''
         return Options(opacity,BLEND_MODE_CODES[mode],clipped,-1 if sample is None else sample,
-                       pointer(tone_options(tone,space)) if tone else None,
-                       pointer(Edge(*treatment)) if treatment is not None else None)
+                       pointer(tone_options(tone)) if tone else None,
+                       pointer(Edge(*treatment)) if treatment is not None else None,name,len(name))
 
     return Options,make
 
 
 @lru_cache(maxsize=1)
 def composite_tile_kernel():
-    from ctypes import POINTER, byref, c_float, c_size_t
+    from ctypes import POINTER, byref, c_bool, c_float, c_size_t
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_blend_drawing_tile_v2',None)
+    solve = getattr(native_paint_library(),'arachne_blend_drawing_tile_v3',None)
     if solve is None:
         return None
     Options,options_for = _drawing_tile_options()
@@ -1037,7 +1035,7 @@ def composite_tile_kernel():
     weights = POINTER(c_float)
     solve.argtypes = [target,c_size_t,indices,source,c_size_t,weights,POINTER(Options),POINTER(c_float),
                       POINTER(_drawing_mask_type())]
-    solve.restype = None
+    solve.restype = c_bool
 
     def composite(result,ids,pixels,opacity,mode,clipped,tone,space,sample,*,mask=None,treatment=None):
         if result.shape[1:]!=(4,) or pixels.shape!=(len(ids),4):
@@ -1053,8 +1051,9 @@ def composite_tile_kernel():
         ids = np.require(ids,np.intp,('C','A'))
         pixels = np.require(pixels,requirements=('C','A'))
         picked = c_float()
-        solve(result,len(result),ids,pixels,len(ids),weight_ptr,byref(options),
-              byref(picked),_drawing_mask_arg(mask))
+        if not solve(result,len(result),ids,pixels,len(ids),weight_ptr,byref(options),
+                     byref(picked),_drawing_mask_arg(mask)):
+            raise ValueError('绘制颜色空间无效')
         return picked.value if picked.value>=0 else None
 
     return composite
@@ -1063,13 +1062,14 @@ def composite_tile_kernel():
 @lru_cache(maxsize=1)
 def drawing_source_kernel():
     from ctypes import POINTER, Structure, c_bool, c_float, c_size_t, c_void_p
+    from math import isnan
     import numpy as np
 
     library = native_paint_library()
-    dense = getattr(library,'arachne_draw_dense_plane_v1',None)
+    dense = getattr(library,'arachne_draw_dense_plane_v2',None)
     if dense is None:
         raise RuntimeError('绘制源图层需要新版 Rust 内核，请重新构建工作台')
-    sparse = library.arachne_draw_sparse_plane_v1
+    sparse = library.arachne_draw_sparse_plane_v2
     seed = library.arachne_seed_drawing_plane_v1
     Options,options_for = _drawing_tile_options()
 
@@ -1112,6 +1112,8 @@ def drawing_source_kernel():
             alpha = np.require(alpha,np.float32,('C','A'))
             rgb = np.require(rgb,np.float32,('C','A'))
             picked = sparse(result,len(result),ids.ctypes.data,alpha.ctypes.data,rgb.ctypes.data,count,window,*args)
+        if isnan(picked):
+            raise ValueError('绘制颜色空间无效')
         return picked if picked>=0 else None
 
     def checkpoint(pixels):
@@ -1380,15 +1382,13 @@ def drawing_scratch_kernel():
 @lru_cache(maxsize=1)
 def document_stack_kernel():
     from ctypes import (CFUNCTYPE, POINTER, Structure, addressof, byref, c_bool, c_char_p, c_float,
-                        c_size_t, c_ssize_t, c_uint8, c_void_p, create_string_buffer, pointer)
+                        c_size_t, c_ssize_t, c_uint8, c_void_p, create_string_buffer)
     from json import dumps
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_render_document_stack_v3',None)
+    solve = getattr(native_paint_library(),'arachne_render_document_stack_v4',None)
     if solve is None:
         return None
-    Tone,tone_options = _composite_tone_options()
-    tone_pointer = POINTER(Tone)
     pixel_pointer = POINTER(c_float)
     draw_signature = CFUNCTYPE(c_bool,c_size_t,c_uint8,pixel_pointer,c_ssize_t,c_bool,POINTER(c_float))
     mask_signature = CFUNCTYPE(c_bool,c_size_t,POINTER(c_void_p))
@@ -1397,8 +1397,7 @@ def document_stack_kernel():
         _fields_ = [('draw',draw_signature),('mask',mask_signature)]
 
     target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    ColorSpace,style_space = _style_color_space()
-    solve.argtypes = [c_char_p,c_size_t,POINTER(tone_pointer),target,c_size_t,c_size_t,POINTER(ColorSpace),
+    solve.argtypes = [c_char_p,c_size_t,target,c_size_t,c_size_t,c_char_p,c_size_t,
                       c_ssize_t,c_bool,POINTER(Callbacks),POINTER(c_ssize_t),c_void_p,c_size_t]
     solve.restype = c_size_t
     fields = ('id','parentId','kind','visible','opacity','clipped')
@@ -1412,11 +1411,11 @@ def document_stack_kernel():
             summary.append({**{key:layer[key] for key in fields if key in layer},
                             'mode':BLEND_MODE_CODES['normal' if mode=='passThrough' else mode],
                             'passthrough':mode=='passThrough', 'maskEnabled':layer.get('maskEnabled',False),
+                            'blendIf':layer.get('blendIf') or None,
                             'styles':(_enabled_layer_styles(layer.get('styles',{})) or None)
                                       if layer['kind']=='group' else None})
         payload = dumps(summary,ensure_ascii=False,separators=(',',':')).encode()
-        tones = (tone_pointer*len(layers))(*(pointer(tone_options(layer['blendIf'],space))
-                                          if layer.get('blendIf') else None for layer in layers))
+        name = space.encode('utf8')
         masks = {}
         failure = None
 
@@ -1456,7 +1455,7 @@ def document_stack_kernel():
         error = create_string_buffer(512)
         callbacks = Callbacks(render_layer,borrow_mask)
         sample,local = pick if pick is not None else (-1,False)
-        length = solve(payload,len(payload),tones,result,size,nominal_size,byref(style_space(space)),
+        length = solve(payload,len(payload),result,size,nominal_size,name,len(name),
                        sample,local,byref(callbacks),byref(hit),error,len(error))
         if length:
             if failure is not None:
@@ -1785,44 +1784,50 @@ def curve_lut_kernel():
 
 @lru_cache(maxsize=1)
 def transfer_rgb_kernel():
-    from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_size_t, c_uint8
+    from ctypes import c_bool, c_char_p, c_size_t, c_uint8
     import numpy as np
 
     library = native_paint_library()
-    solve_f32 = getattr(library,'arachne_color_transfer_v1',None)
-    solve_f64 = getattr(library,'arachne_color_transfer_f64_v1',None)
-    lookup = getattr(library,'arachne_document_transfer_parameters_v1',None)
-    if solve_f32 is None or solve_f64 is None or lookup is None:
+    solve_f32 = getattr(library,'arachne_color_transfer_v2',None)
+    if solve_f32 is None:
         return None
+    solve_f64 = library.arachne_color_transfer_f64_v2
+    status = library.arachne_working_transfer_status_v1
 
-    class Parameters(Structure):
-        _fields_ = [('kind',c_uint8),('curve',c_double*3)]
-
-    lookup.argtypes,lookup.restype = [c_char_p,c_size_t,c_bool,POINTER(Parameters)],c_bool
+    status.argtypes,status.restype = [c_char_p,c_size_t,c_bool],c_uint8
     solvers = {}
-    for dtype,scalar,solve in ((np.float32,c_float,solve_f32),(np.float64,c_double,solve_f64)):
+    for dtype,solve in ((np.float32,solve_f32),(np.float64,solve_f64)):
         vector = np.ctypeslib.ndpointer(dtype=dtype,ndim=1,flags=('C_CONTIGUOUS','ALIGNED'))
         output = np.ctypeslib.ndpointer(dtype=dtype,ndim=1,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-        solve.argtypes = [vector,output,c_size_t,c_uint8,c_bool,c_bool,scalar,scalar,scalar]
-        solve.restype = None
+        solve.argtypes = [vector,output,c_size_t,c_char_p,c_size_t,c_bool,c_bool]
+        solve.restype = c_bool
         solvers[np.dtype(dtype)] = solve
 
-    def parameters(space,encoding):
+    @lru_cache
+    def prepare(space,rgb):
         name = space.encode('utf-8')
-        options = Parameters()
-        if not lookup(name,len(name),encoding,byref(options)):
+        mode = status(name,len(name),rgb)
+        if mode==0:
             raise ValueError('绘制颜色空间无效')
-        return options.kind,*options.curve
+        return name,mode==2
 
-    def transfer(pixels,kind,encoding,gray,a,b,exponent):
+    def transfer(value,space,encoding):
+        pixels = np.asarray(value)
+        rgb = pixels.shape[-1:]==(3,)
+        name,identity = prepare(space,rgb)
+        if identity:
+            return value
+        if pixels.dtype.kind!='f':
+            pixels = pixels.astype(np.float64)
         dtype = np.float32 if pixels.dtype==np.float16 else pixels.dtype
         source = np.require(pixels,dtype,('C','A')).reshape(-1)
         result = np.empty_like(source)
-        solvers[source.dtype](source,result,source.size,kind,encoding,gray,a,b,exponent)
+        if not solvers[source.dtype](source,result,source.size,name,len(name),encoding,rgb):
+            raise ValueError('绘制颜色空间无效')
         output = result.astype(pixels.dtype,copy=False).reshape(pixels.shape)
         return output if pixels.ndim else output[()]
 
-    return transfer,parameters
+    return transfer
 
 
 @lru_cache(maxsize=1)
@@ -4178,31 +4183,15 @@ def _enabled_layer_styles(styles):
 
 
 @lru_cache(maxsize=1)
-def _style_color_space():
-    from ctypes import Structure, c_bool, c_float, c_uint8
-    from image_color_spaces import GRAY_SPACES, transfer_parameters
-
-    class Space(Structure):
-        _fields_ = [('transfer',c_float*3),('kind',c_uint8),('gray',c_bool)]
-
-    def prepare(space):
-        kind,*params = transfer_parameters(space,False)
-        return Space((c_float*3)(*params),kind,space in GRAY_SPACES)
-
-    return Space,prepare
-
-
-@lru_cache(maxsize=1)
 def composite_layer_style_kernel():
     from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_float, c_size_t, c_ssize_t, c_uint8, pointer
     from json import dumps
     import numpy as np
 
-    draw = getattr(native_paint_library(),'arachne_composite_layer_style_v1',None)
+    draw = getattr(native_paint_library(),'arachne_composite_layer_style_v2',None)
     if draw is None:
         return None
     Tone,tone_options = _composite_tone_options()
-    ColorSpace,style_space = _style_color_space()
 
     class Blend(Structure):
         _fields_ = [('opacity',c_float),('mode',c_uint8),('clipped',c_bool),('local',c_bool),
@@ -4210,7 +4199,7 @@ def composite_layer_style_kernel():
 
     source = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
     target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    draw.argtypes = [target,source,c_size_t,c_size_t,c_char_p,c_size_t,POINTER(ColorSpace),
+    draw.argtypes = [target,source,c_size_t,c_size_t,c_char_p,c_size_t,c_char_p,c_size_t,
                      POINTER(Blend),POINTER(c_float)]
     draw.restype = c_bool
 
@@ -4218,10 +4207,11 @@ def composite_layer_style_kernel():
         if size<=0 or source.shape!=(size*size,4) or result.shape!=source.shape:
             raise ValueError('图层样式缓冲区尺寸无效')
         payload = dumps(_enabled_layer_styles(styles),separators=(',',':')).encode()
+        name = space.encode('utf8')
         options = Blend(opacity,BLEND_MODE_CODES[mode],clipped,local,
-                        sample,pointer(tone_options(tone,space)) if tone else None)
+                        sample,pointer(tone_options(tone)) if tone else None)
         picked = c_float(-1)
-        if not draw(result,source,size,nominal_size,payload,len(payload),byref(style_space(space)),
+        if not draw(result,source,size,nominal_size,payload,len(payload),name,len(name),
                     byref(options),byref(picked)):
             raise ValueError('无法准备图层样式')
         return picked.value if picked.value>=0 else None

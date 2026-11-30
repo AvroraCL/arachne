@@ -11,7 +11,6 @@ const VIDEO: u8 = 3;
 const ECI: u8 = 4;
 const PROPHOTO: u8 = 5;
 
-#[repr(C)]
 pub struct TransferParameters {
     pub(crate) kind: u8,
     pub(crate) curve: [f64; 3],
@@ -38,17 +37,6 @@ pub(crate) fn document_transfer(space: &str, encoding: bool) -> TransferParamete
         _ => SRGB,
     };
     TransferParameters { kind, curve: [0.0; 3] }
-}
-
-/// # Safety
-/// Space points to length UTF-8 bytes. Output is a separate writable slot.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_document_transfer_parameters_v1(
-    space: *const u8, length: usize, encoding: bool, output: &mut MaybeUninit<TransferParameters>,
-) -> bool {
-    let Ok(space) = from_utf8(unsafe { from_raw_parts(space, length) }) else { return false };
-    output.write(document_transfer(space, encoding));
-    true
 }
 
 macro_rules! sample_curve {
@@ -145,6 +133,7 @@ pub(crate) fn gray_space(space: &str) -> bool {
     matches!(space, "gray-g22" | "gray-linear")
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct WorkingTransfer {
     pub(crate) active: bool,
     gray: bool,
@@ -202,30 +191,42 @@ fn transfer<const KIND: u8, const ENCODE: bool>(
     }
 }
 
-/// Apply a transfer curve to floats before working-space math or display.
+/// Report whether a working transfer needs conversion before allocating pixels.
 /// # Safety
-/// Input contains count floats, output has count writable slots and is disjoint,
-/// kind is one of 0 through 5, and count is a multiple of 3 for gray RGB.
+/// Space contains length readable bytes. Return codes are 0 for invalid UTF-8,
+/// 1 for an active transfer and 2 for an identity transfer.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_color_transfer_v1(
-    input: *const f32, output: *mut f32, count: usize,
-    kind: u8, encode: bool, gray_rgb: bool, a: f32, b: f32, exponent: f32,
-) {
-    let (input, output) = unsafe {
-        (from_raw_parts(input, count), from_raw_parts_mut(output.cast::<MaybeUninit<f32>>(), count))
-    };
-    apply_transfer!(encode, kind, transfer, input, output, [a, b, exponent], gray_rgb);
+pub unsafe extern "C" fn arachne_working_transfer_status_v1(
+    space: *const u8, length: usize, rgb: bool,
+) -> u8 {
+    let Ok(space) = from_utf8(unsafe { from_raw_parts(space, length) }) else { return 0 };
+    if document_transfer(space, false).kind == LINEAR && !(rgb && gray_space(space)) {
+        2
+    } else {
+        1
+    }
 }
 
-/// # Safety
-/// The same contract as arachne_color_transfer_v1, with two f64 buffers.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_color_transfer_f64_v1(
-    input: *const f64, output: *mut f64, count: usize,
-    kind: u8, encode: bool, gray_rgb: bool, a: f64, b: f64, exponent: f64,
-) {
-    let (input, output) = unsafe {
-        (from_raw_parts(input, count), from_raw_parts_mut(output.cast::<MaybeUninit<f64>>(), count))
+macro_rules! working_transfer {
+    ($name:ident, $number:ty, $run:ident) => {
+        /// Apply the working color space transfer to an entire float buffer.
+        /// # Safety
+        /// Input and output hold count disjoint values. Space contains length
+        /// readable bytes. With RGB input, count is a multiple of three.
+        #[no_mangle]
+        pub unsafe extern "C" fn $name(
+            input: *const $number, output: *mut MaybeUninit<$number>, count: usize,
+            space: *const u8, length: usize, encode: bool, rgb: bool,
+        ) -> bool {
+            let Ok(space) = from_utf8(unsafe { from_raw_parts(space, length) }) else { return false };
+            let transfer = document_transfer(space, encode);
+            let (input, output) = unsafe { (from_raw_parts(input, count), from_raw_parts_mut(output, count)) };
+            apply_transfer!(encode, transfer.kind, $run, input, output,
+                            transfer.curve.map(|value| value as $number), rgb && gray_space(space));
+            true
+        }
     };
-    apply_transfer!(encode, kind, transfer_f64, input, output, [a, b, exponent], gray_rgb);
 }
+
+working_transfer!(arachne_color_transfer_v2, f32, transfer);
+working_transfer!(arachne_color_transfer_f64_v2, f64, transfer_f64);

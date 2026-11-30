@@ -12,10 +12,11 @@ use std::slice::{from_raw_parts, from_raw_parts_mut};
 /// Width and rows are positive, stride is at least width. Options and mask
 /// borrow valid data as specified by the drawing tile ABI.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_draw_dense_plane_v1(
+pub unsafe extern "C" fn arachne_draw_dense_plane_v2(
     target: *mut [f32; 4], source: *const [f32; 4], width: usize, rows: usize, stride: usize,
     reverse: bool, local: bool, store: bool, options: &TileBlend, mask: Option<&DrawingMask>,
 ) -> f32 {
+    let Ok(mut gates) = (unsafe { options.tone_gates() }) else { return f32::NAN };
     let target = unsafe { from_raw_parts_mut(target, width * rows) };
     let sample = options.sample as usize;
     let input = unsafe { from_raw_parts(source, (rows - 1) * stride + width) };
@@ -27,7 +28,7 @@ pub unsafe extern "C" fn arachne_draw_dense_plane_v1(
         let src_row = if reverse { rows - 1 - row } else { row };
         let ink = input[src_row * stride + sample % width];
         let pixel = (ink[3] > 0.0).then_some((sample, ink));
-        return draw_source(target, pixel.into_iter(), options, mask, store);
+        return draw_source(target, pixel.into_iter(), options, mask, store, gates.as_mut());
     }
     let tile_rows = (DOCUMENT_TILE_PIXELS / width).max(1);
     let mut picked = -1.0;
@@ -38,7 +39,7 @@ pub unsafe extern "C" fn arachne_draw_dense_plane_v1(
             input[src_row * stride..][..width].iter().copied().enumerate()
                 .filter(|(_, ink)| ink[3] > 0.0).map(move |(col, ink)| (row * width + col, ink))
         });
-        let hit = draw_source(target, tile, options, mask, store);
+        let hit = draw_source(target, tile, options, mask, store, gates.as_mut());
         if hit >= 0.0 {
             picked = hit;
         }
@@ -62,7 +63,7 @@ pub struct PaintWindow {
 /// and its side squared must match the target length. Options and mask
 /// borrow valid data as specified by the drawing tile ABI.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_draw_sparse_plane_v1(
+pub unsafe extern "C" fn arachne_draw_sparse_plane_v2(
     target: *mut [f32; 4], length: usize, ids: *const i32, alpha: *const f32,
     rgb: *const [f32; 3], count: usize, window: Option<&PaintWindow>,
     local: bool, store: bool, options: &TileBlend, mask: Option<&DrawingMask>,
@@ -70,6 +71,7 @@ pub unsafe extern "C" fn arachne_draw_sparse_plane_v1(
     if count == 0 {
         return -1.0;
     }
+    let Ok(mut gates) = (unsafe { options.tone_gates() }) else { return f32::NAN };
     let (target, ids, alpha, rgb) = unsafe {
         (from_raw_parts_mut(target, length), from_raw_parts(ids, count),
          from_raw_parts(alpha, count), from_raw_parts(rgb, count))
@@ -85,7 +87,7 @@ pub unsafe extern "C" fn arachne_draw_sparse_plane_v1(
         }
         let id = window.map_or(sample, |w| (sample / w.side + w.y) * w.grid + w.x + sample % w.side);
         let ink = ids.binary_search(&(id as i32)).ok().map(|i| (sample, pixel(i)));
-        return draw_source(target, ink.into_iter(), options, mask, store);
+        return draw_source(target, ink.into_iter(), options, mask, store, gates.as_mut());
     }
     let mut picked = -1.0;
     let mut draw = |hit: f32| {
@@ -102,13 +104,13 @@ pub unsafe extern "C" fn arachne_draw_sparse_plane_v1(
                 let col = (id % w.grid).checked_sub(w.x)?;
                 (col < w.side).then(|| ((id / w.grid - w.y) * w.side + col, pixel(i)))
             });
-            draw(draw_source(target, tile, options, mask, store));
+            draw(draw_source(target, tile, options, mask, store, gates.as_mut()));
         }
     } else {
         for start in (0..count).step_by(DOCUMENT_TILE_PIXELS) {
             let tile = (start..(start + DOCUMENT_TILE_PIXELS).min(count))
                 .map(|i| (ids[i] as usize, pixel(i)));
-            draw(draw_source(target, tile, options, mask, store));
+            draw(draw_source(target, tile, options, mask, store, gates.as_mut()));
         }
     }
     picked
