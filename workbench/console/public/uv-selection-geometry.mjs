@@ -1028,6 +1028,10 @@ export function validateModelStateGeometry(state,pendingBinding){
   return projectJSON('validate_model_state',state??null,Uint8Array.of(Number(Boolean(pendingBinding))));
 }
 
+export function validateSurfaceBindingsGeometry(bindings,references){
+  return projectJSON('validate_surface_bindings',references,encoder.encode(JSON.stringify(bindings)));
+}
+
 export function recoverModelStepsGeometry(raw,objects,meshes){
   if(raw==null)return [];
   return projectJSON('recover_model_steps',{objects,meshes},encoder.encode(raw));

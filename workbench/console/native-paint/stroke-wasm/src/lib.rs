@@ -2,6 +2,7 @@
 
 #[path = "../../stroke_inflate.rs"]
 mod stroke_inflate;
+mod surface_rebind;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use flate2::{write::GzEncoder, Compression};
@@ -21,6 +22,8 @@ struct Block {
     count: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bindings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    inverted: Option<bool>,
 }
 
 fn inspect(json: &[u8]) -> Option<(usize, Vec<String>)> {
@@ -46,7 +49,7 @@ fn inspect(json: &[u8]) -> Option<(usize, Vec<String>)> {
     Some((strokes.len(), bindings))
 }
 
-fn encode(input: &[u8]) -> Option<Vec<u8>> {
+fn encode_block(input: &[u8]) -> Option<Block> {
     if input.len() > MAX_BYTES {
         return None;
     }
@@ -57,16 +60,24 @@ fn encode(input: &[u8]) -> Option<Vec<u8>> {
     if stroke_block.len() > MAX_ENCODED {
         return None;
     }
-    serde_json::to_vec(&Block {
+    Some(Block {
         stroke_block,
         count,
         bindings,
+        inverted: None,
     })
-    .ok()
+}
+
+fn encode(input: &[u8]) -> Option<Vec<u8>> {
+    serde_json::to_vec(&encode_block(input)?).ok()
 }
 
 fn decode(input: &[u8]) -> Option<Vec<u8>> {
     let block: Block = serde_json::from_slice(input).ok()?;
+    decode_block(&block)
+}
+
+fn decode_block(block: &Block) -> Option<Vec<u8>> {
     let json = inflate(block.stroke_block.as_bytes())?;
     let (count, bindings) = inspect(&json)?;
     (count == block.count && bindings == block.bindings).then_some(json)
@@ -145,6 +156,13 @@ pub unsafe extern "C" fn stroke_encode(input: *const u8, length: usize) -> u64 {
 #[no_mangle]
 pub unsafe extern "C" fn stroke_decode(input: *const u8, length: usize) -> u64 {
     output(decode(unsafe { from_raw_parts(input, length) }))
+}
+
+/// # Safety
+/// The input buffer is readable for length initialized bytes.
+#[no_mangle]
+pub unsafe extern "C" fn stroke_freeze_surfaces(input: *const u8, length: usize) -> u64 {
+    output(Some(surface_rebind::freeze(unsafe { from_raw_parts(input, length) })))
 }
 
 /// # Safety

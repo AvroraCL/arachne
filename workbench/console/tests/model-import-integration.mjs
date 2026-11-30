@@ -13,6 +13,7 @@ import {EXRLoader} from 'three/addons/loaders/EXRLoader.js';
 import {pythonExecutable} from '../python-runtime.mjs';
 import {nativeDemoProjectId} from '../demo-source.mjs';
 import {nativeModelSteps} from '../model-binding.mjs';
+import {unpackStrokeBlock} from '../stroke-compaction.mjs';
 import {captureRenderPreset,updateDeliveryOptions} from '../public/paint-delivery-options.mjs';
 import {renderOpticsDefaults} from '../public/render-optics.mjs';
 import {renderLightingDefaults} from '../public/render-lighting.mjs';
@@ -103,13 +104,26 @@ async function verifyModelUpdate(){
   const painted=await api(path+'/commands',{revision:doc.revision,operations:[
     {op:'add',kind:'fill',patch:{name:'蒙版返工',maskEnabled:true,maskBase:.6}}
   ]});
+  const stroke={radius:.12,opacity:1,hardness:.9,value:1,
+    stamps:Array.from({length:1024},()=>[.30,0,.225,0,0,1])};
+  const pinned=await api(path+'/commands',{revision:painted.revision,operations:[
+    {op:'stroke',target:'mask',id:painted.paint.layers[0].id,stroke}
+  ]});
+  assert.deepEqual(pinned.paint.layers[0].maskStrokes[0].bindings,['original']);
   const update=(revision,body)=>fetch(origin+path+'/update-glb?revision='+revision,{method:'POST',headers,body});
-  const firstUpdate=await update(painted.revision,sampleModel(true,.26).bytes);
+  const firstUpdate=await update(pinned.revision,sampleModel(true,.26).bytes);
   assert.equal(firstUpdate.status,200);
   const plain=await firstUpdate.json();
   assert.equal(plain.modeling,undefined);
-  assert.deepEqual(plain.paint,painted.paint);
-  const restored=await api(path+'/undo',{revision:plain.revision});
+  const oldSha=doc.source.files[doc.source.reviewSource];
+  const rebound=plain.paint.layers[0].maskStrokes[0];
+  assert.deepEqual(rebound.bindings,[oldSha]);
+  assert.deepEqual(plain.paint.surfaceBindings,{[oldSha]:null});
+  assert.deepEqual(unpackStrokeBlock(rebound,{spatial:true,mask:true}),[{...stroke,surfaceBinding:oldSha}]);
+  const unbound=await api(path+'/undo',{revision:plain.revision});
+  assert.deepEqual(unbound.paint,pinned.paint);
+  const restored=await api(path+'/undo',{revision:unbound.revision});
+  assert.deepEqual(restored.paint,painted.paint);
   assert.deepEqual(restored.source,doc.source);
   const oldManifest=await api('/api/projects/'+doc.id+'/viewport');
   const topology=await api((await api('/api/projects/'+doc.id+'/viewport/topology',{})).url);

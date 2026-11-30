@@ -66,3 +66,9 @@ export function unpackStrokeBlock(block,options){
     return strokeCodec('stroke_decode',Buffer.from(JSON.stringify(block)));
   }catch(error){throw Error('无法读取压实笔触，原始工程未修改',{cause:error});}
 }
+
+export function freezeStrokeSurfaces(sha,items){
+  const result=strokeCodec('stroke_freeze_surfaces',Buffer.from(JSON.stringify({sha,items})));
+  if(result.error)throw Object.assign(Error(result.error),result.status===undefined?{}:{status:result.status});
+  return result;
+}

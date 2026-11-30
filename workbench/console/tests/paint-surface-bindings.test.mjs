@@ -261,6 +261,19 @@ test('missing, altered or inappropriate surface references fail validation',()=>
   assert.throws(()=>validateSurfaceBindings(uv),/不适用/);
 });
 
+test('Rust surface fingerprints preserve field order, Unicode and JavaScript number serialization',()=>{
+  const state=modeling(1e-7),layer={kind:'decal'};
+  state.nativeSteps[0].targets[0].object='侧盖 ⚙';
+  state.description={note:'原模型 🧩',small:1e-8,large:1e21};
+  const doc={modeling:state,paint:{layers:[layer]}};
+  pinSurfaceInputs(doc);
+  const key=layer.surfaceBinding;
+  assert.equal(key,surfaceBindingKey(state));
+  const {version,...rest}=state;
+  doc.paint.surfaceBindings[key]={...rest,version};
+  assert.throws(()=>validateSurfaceBindings(doc.paint),/指纹不一致/);
+});
+
 
 test('a retained decal hides its old world-space gizmo until repositioned on current geometry',()=>{
   const layer={id:'number',kind:'decal'},doc={modeling:modeling(1),paint:{layers:[layer]}};
@@ -275,8 +288,9 @@ test('a retained decal hides its old world-space gizmo until repositioned on cur
 test('replacing a GLB separates old original-space marks and compact brush blocks from new placements',()=>{
   const oldSha='c'.repeat(64),layer={kind:'decal',id:'old'},mark={image:'calibration'};
   const stroke={radius:.12,hardness:1,opacity:1,value:1,stamps:[[0,0,0,0,0,1]],surfaceBinding:'original'};
-  const masks={kind:'paint',maskStrokes:[encodeStrokeBlock([stroke])]};
-  const doc={paint:{layers:[layer,masks],sourceMaterials:{cover:{mark}}}};
+  const older='d'.repeat(64),other={...stroke,surfaceBinding:older};
+  const masks={kind:'paint',maskStrokes:[{...encodeStrokeBlock([stroke,other]),inverted:true}]};
+  const doc={paint:{layers:[layer,masks],sourceMaterials:{cover:{mark}},surfaceBindings:{[older]:null}}};
   pinSurfaceInputs(doc);
   freezeOriginalBinding(doc.paint,oldSha);
   const fresh={kind:'decal',id:'new'};doc.paint.layers.push(fresh);
@@ -285,7 +299,19 @@ test('replacing a GLB separates old original-space marks and compact brush block
   assert.equal(mark.surfaceBinding,oldSha);
   assert.equal(layer.surfaceBinding,oldSha);
   assert.equal(projectionIsCurrent(doc,layer),false);
-  assert.deepEqual(unpackStrokeBlock(masks.maskStrokes[0],{mask:true,spatial:true}),[{...stroke,surfaceBinding:oldSha}]);
+  assert.equal(masks.maskStrokes[0].inverted,true);
+  assert.deepEqual(masks.maskStrokes[0].bindings,[oldSha,older]);
+  assert.deepEqual(unpackStrokeBlock(masks.maskStrokes[0],{mask:true,spatial:true}),
+    [{...stroke,surfaceBinding:oldSha},other]);
+});
+
+test('a corrupt compact stroke leaves all original GLB surface bindings unchanged',()=>{
+  const oldSha='c'.repeat(64),block=encodeStrokeBlock([{surfaceBinding:'original',stamps:[[0,0,0,0,0,1]]}]);
+  const paint={surfaceBindings:{original:null},sourceMaterials:{cover:{mark:{surfaceBinding:'original'}}},
+    layers:[{surfaceBinding:'original',maskStrokes:[block,{...block,strokeBlock:'broken'}]}]};
+  const original=structuredClone(paint);
+  assert.throws(()=>freezeOriginalBinding(paint,oldSha),/无法读取压实笔触/);
+  assert.deepEqual(paint,original);
 });
 
 test('Rust registration caches round-trip original numeric buffers, order and dtype through NumPy',t=>{

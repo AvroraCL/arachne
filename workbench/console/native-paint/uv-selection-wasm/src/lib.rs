@@ -19,6 +19,9 @@ mod document;
 #[path = "../../document_dimensions.rs"]
 mod document_dimensions;
 mod draft;
+#[path = "../../file_hash.rs"]
+#[allow(dead_code)]
+mod file_hash;
 #[path = "../../glb_writer.rs"]
 mod glb_writer;
 #[path = "../../gltf_input.rs"]
@@ -84,6 +87,7 @@ mod selection_draft;
 mod selection_path;
 mod source_materials;
 mod stroke_command;
+mod surface_bindings;
 mod vector_geometry;
 mod warp;
 
@@ -495,6 +499,18 @@ mod wasm {
             reply(&true)
         } else {
             reply(&serde_json::json!({"error": super::model_state::INVALID}))
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn validate_surface_bindings(
+        pointer: *const u8, length: usize, request_len: usize
+    ) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        let (references, bindings) = bytes.split_at(request_len);
+        match super::surface_bindings::validate(bindings, references) {
+            Ok(()) => reply(&true),
+            Err(error) => reply(&serde_json::json!({"error": error})),
         }
     }
 
