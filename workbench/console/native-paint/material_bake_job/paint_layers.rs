@@ -1,15 +1,15 @@
 //! Replay material brush histories and mix their premultiplied channels.
 
 use super::mask_strokes::StrokeGeometry;
-use crate::stroke_blocks::decode_strokes;
-use crate::uv_selection::SelectionShape;
 use super::mask_surface::MaskSurfaces;
 use super::{channel_value, srgb, Layer, Result, TileCoordinates, ValueInput};
 use crate::material_atlas::MaterialAtlas;
 use crate::material_bake_output::CHANNELS;
 use crate::material_mix::{PaintAnchors, WorkingPixel};
 use crate::paint_batch::{Ink, PaintSamples, SparsePaint};
-use crate::paint_sample::{transform_sparse_paint, PaintTransform};
+use crate::paint_sample::{AuthoredTransform, PaintFrame};
+use crate::stroke_blocks::decode_strokes;
+use crate::uv_selection::SelectionShape;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -31,68 +31,10 @@ pub(super) struct Clear {
     shape: SelectionShape,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Interpolation {
-    Linear,
-    #[default]
-    Nearest,
-}
-
 #[derive(Deserialize)]
 pub(super) struct Transform {
     #[serde(rename = "transformUV")]
-    uv: UvTransform,
-}
-
-#[derive(Deserialize)]
-struct UvTransform {
-    rect: [f64; 4],
-    offset: [f64; 2],
-    scale: [f64; 2],
-    angle: f64,
-    pivot: Option<[f64; 2]>,
-    #[serde(default)]
-    copy: bool,
-    #[serde(default)]
-    interpolation: Interpolation,
-    #[serde(flatten)]
-    shape: SelectionShape,
-}
-
-impl UvTransform {
-    fn apply(&self, paint: &mut SparsePaint, atlas: &MaterialAtlas) -> Result<()> {
-        if self
-            .scale
-            .iter()
-            .any(|axis| !(0.05..=8.0).contains(&axis.abs()))
-        {
-            return Err("选区变换缩放无效".into());
-        }
-        let side = atlas.side;
-        let selection = self.shape.selection([side, side, side, side, 0, 0], self.rect, None)?;
-        let [left, bottom, right, top] = self.rect;
-        let pivot = self
-            .pivot
-            .unwrap_or([(left + right) / 2.0, (bottom + top) / 2.0]);
-        let bounds = if selection.weighted() {
-            [0.0, 0.0, 1.0, 1.0]
-        } else {
-            self.rect
-        };
-        let transform = PaintTransform::new(pivot, self.offset, self.scale, self.angle, bounds);
-        transform_sparse_paint(
-            paint,
-            atlas.side,
-            &atlas.allowed,
-            &transform,
-            selection.mask().as_ref(),
-            selection.weighted(),
-            matches!(self.interpolation, Interpolation::Linear),
-            self.copy,
-        );
-        Ok(())
-    }
+    uv: AuthoredTransform,
 }
 
 #[derive(Deserialize)]
@@ -137,14 +79,28 @@ impl PaintLayer {
                     paint.replay(atlas.allowed.len(), &batch)?;
                     batch.clear();
                     let side = atlas.side;
-                    let selection = clear.shape.selection([side, side, side, side, 0, 0], clear.clear_uv, None)?;
+                    let selection = clear.shape.selection(
+                        [side, side, side, side, 0, 0],
+                        clear.clear_uv,
+                        None,
+                    )?;
                     paint.clear(|id| selection.coverage(id as usize % side, id as usize / side));
                     continue;
                 }
                 Edit::Transform(transform) => {
                     paint.replay(atlas.allowed.len(), &batch)?;
                     batch.clear();
-                    transform.uv.apply(&mut paint, atlas)?;
+                    let side = atlas.side;
+                    let uv = transform.uv;
+                    let selection =
+                        uv.selection
+                            .selection([side, side, side, side, 0, 0], uv.rect, None)?;
+                    uv.apply(
+                        &mut paint,
+                        &PaintFrame::from_grid([side, side, 0, 0]),
+                        Some(&atlas.allowed),
+                        &selection,
+                    )?;
                     continue;
                 }
             };
@@ -183,6 +139,7 @@ impl PaintLayer {
                 weights,
                 ink,
                 erase: stroke.erase,
+                preserve_alpha: false,
             });
             if batch.len() == 8 {
                 paint.replay(atlas.allowed.len(), &batch)?;

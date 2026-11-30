@@ -212,14 +212,34 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   assert.ok(warpedShape.maskStrokes.some(stroke=>stroke.strokeBlock&&stroke.inverted));
   assert.deepEqual([...new Set(warpedShape.maskStrokes.filter(stroke=>!stroke.strokeBlock)
     .map(stroke=>stroke.maskWarpIndex??0))],[0,1,2]);
-  const bound=await api(paint+'/commands',{revision:vectorBound.revision,operations:[
+  const drawOp=(action,options)=>({op:'image',action,documentId:drawing,layerId:pixelsLayer,...options});
+  const pixelEdit=(stroke)=>drawOp('stroke',{target:'pixels',stroke:{uv:true,erase:false,...stroke}});
+  const seeded=await api(paint+'/commands',{revision:vectorBound.revision,operations:[
     {op:'image',action:'create',documentId:drawing,patch:{name:'非方形投影画稿',width:320,height:96,colorSpace:'display-p3'}},
-    {op:'image',action:'addLayer',documentId:drawing,layerId:pixelsLayer,kind:'pixel'},
-    ...[
-      {rect:[.09,.14,.71,.52],color:'#ed441f',opacity:.45},
-      {rect:[.45,.29,.92,.88],color:'#24baec',opacity:.72}
-    ].map(stroke=>({op:'image',action:'stroke',documentId:drawing,layerId:pixelsLayer,target:'pixels',
-      stroke:{uv:true,erase:false,...stroke}})),
+    drawOp('addLayer',{kind:'shape',patch:{
+      x:.496,y:.499,scale:.056,rotation:3,
+      shape:{kind:'rectangle',width:214,height:68,fill:'#ed441f',stroke:'#cc8830',strokeWidth:2,cornerRadius:7},
+      opacity:.84
+    }})
+  ]});
+  const checkpoint=await api(paint+'/image-layer-bake',{revision:seeded.revision,documentId:drawing,
+    action:'rasterize',layerIds:[pixelsLayer]});
+  assert.match(checkpoint.paint.imageDocuments[drawing].layers[0].raster,/^[a-f\d]{64}$/);
+  const bound=await api(paint+'/commands',{revision:checkpoint.revision,operations:[
+    pixelEdit({rect:[.487,.493,.532,.509],color:'#24baec',opacity:.72}),
+    drawOp('updateLayer',{patch:{alphaLocked:true}}),
+    pixelEdit({...pathStroke,color:'#f5dd11',tip:{...pathStroke.tip,tipAsset:maps.color}}),
+    drawOp('updateLayer',{patch:{alphaLocked:false}}),
+    pixelEdit({rect:[.490,.495,.506,.507],color:'#cc338a',opacity:.31,coverage}),
+    pixelEdit({clip:[.47,.49,.53,.509],flood:{point:[.474,.502],tolerance:5,contiguous:true},
+      color:'#2347a3',opacity:.51}),
+    pixelEdit({radius:4/4096,hardness:.66,color:'#000000',opacity:.83,erase:true,
+      stamps:[[.497,.497,.6],[.502,.502,.85],[.507,.505,1]]}),
+    drawOp('clear',{rect:[.488,.49,.515,.51],coverage,feather:3}),
+    drawOp('transform',{transform:{rect:[.465,.49,.529,.511],coverage,angle:8.6,
+      offset:[.003,-.002],scale:[.91,1.07],interpolation:'linear'}}),
+    drawOp('transform',{transform:{rect:[.465,.49,.523,.511],angle:0,offset:[.009,-.001],
+      scale:[-.87,1],copy:true,interpolation:'nearest'}}),
     {op:'image',action:'linkedColorCopy',documentId:drawing,newDocumentId:paintedCopy,newLayerId:'original-pixels',
       patch:{colorSpace:'srgb'}},
     {op:'image',action:'bind',documentId:paintedCopy,channel:'normal',materialLayerId:id}
@@ -235,12 +255,27 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   assert.ok(!(await fs.readdir(boundJob)).some(name=>name.startsWith('document-pixels-')));
   const frozen=JSON.parse(await fs.readFile(path.join(boundJob,'paint-input.json'),'utf8'));
   const nativeDraft=path.join(folder,'vector-native-draft'),referenceDraft=path.join(folder,'vector-reference-draft');
-  const draft={...frozen,draft:true,paint:vectorBound.paint,revision:vectorBound.revision,out:nativeDraft};
+  const draft={...frozen,draft:true,out:nativeDraft};
   const commands=[];
   await bakeMaterialStack(draft,path.join(folder,'vector-native-input.json'),async(exe,args)=>{
     commands.push(args[0]);
-    assert.ok(!args.includes('--stage-material-documents'),'nested drawing sources should bake without Python');
+    assert.ok(!args.includes('--stage-material-documents'),'edited pixel layers should bake without Python');
     execFileSync(exe,args,{windowsHide:true,timeout:90000});
+    if(args[0]!=='stage-material-documents')return;
+    const config=JSON.parse(await fs.readFile(args[1],'utf8'));
+    const native=JSON.parse(await fs.readFile(config.documentSources,'utf8'));
+    assert.deepEqual(native.pending,[]);
+    const docFile=native.rasters[paintedCopy];
+    const reference=path.join(folder,'pixel-reference.json');
+    await fs.writeFile(reference,JSON.stringify({rasters:{},pending:[paintedCopy]}));
+    const referenceInput=path.join(folder,'pixel-reference-input.json');
+    await fs.writeFile(referenceInput,JSON.stringify({...config,documentSources:reference}));
+    execFileSync(python,[path.join(import.meta.dirname,'../paint_worker.py'),
+      '--stage-material-documents',referenceInput],{windowsHide:true,timeout:90000});
+    const expected=JSON.parse(await fs.readFile(reference,'utf8')).rasters[paintedCopy];
+    assert.deepEqual([docFile.width,docFile.height],[expected.width,expected.height]);
+    assert.deepEqual(await fs.readFile(path.join(path.dirname(config.documentSources),docFile.file)),
+      await fs.readFile(path.join(folder,expected.file)));
   });
   assert.deepEqual(commands,['stage-material-documents','bake-material-fills']);
   const legacyDraft=path.join(folder,'vector-legacy-input.json');
@@ -251,12 +286,24 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   assert.deepEqual(draftReport,JSON.parse(await fs.readFile(path.join(referenceDraft,'report.json'),'utf8')));
   assert.deepEqual(await fs.readFile(path.join(nativeDraft,'coverage.png')),
     await fs.readFile(path.join(referenceDraft,'coverage.png')));
-  const backToVector=await api(paint+'/undo',{revision:bound.revision});
+  const painted=await sample(bound);
+  const undone=await api(paint+'/undo',{revision:bound.revision});
+  assert.ok(!(await sample(undone)).equals(painted));
+  const redone=await api(paint+'/redo',{revision:undone.revision});
+  assert.ok((await sample(redone)).equals(painted));
+  await page.reload();
+  const reopened=await api(url);
+  assert.deepEqual(reopened.paint.imageDocuments[drawing],bound.paint.imageDocuments[drawing]);
+  assert.ok((await sample(reopened)).equals(painted));
+  const backToCheckpoint=await api(paint+'/undo',{revision:reopened.revision});
+  const backToSeed=await api(paint+'/undo',{revision:backToCheckpoint.revision});
+  const backToVector=await api(paint+'/undo',{revision:backToSeed.revision});
   const beforeInversion=await api(paint+'/undo',{revision:backToVector.revision});
   const emptyVector=await api(paint+'/undo',{revision:beforeInversion.revision});
   doc=await api(paint+'/undo',{revision:emptyVector.revision});
   assert.ok((await sample(doc)).equals(final));
   console.log('Nested instances, five warp modes, weighted selections and inverted brush blocks match the 1K and 4K reference bytes.');
+  console.log('Raster checkpoint, locked alpha, airbrush, bucket, erasure, feathered clear, move and mirror copy match the RGBA reference and reopen.');
   const decalName='画布贴花样张.png';
   const translucent=path.join(folder,'translucent.png');
   execFileSync(python,['-c',[

@@ -220,6 +220,7 @@ pub(crate) struct PaintSamples {
     pub(crate) weights: Vec<f32>,
     pub(crate) ink: [Option<Ink>; CHANNELS],
     pub(crate) erase: bool,
+    pub(crate) preserve_alpha: bool,
 }
 
 pub(crate) struct PaintChannel {
@@ -286,7 +287,7 @@ impl SparsePaint {
     ) -> Result<(), &'static str> {
         let additions: Vec<_> = strokes
             .iter()
-            .filter(|stroke| !stroke.ids.is_empty())
+            .filter(|stroke| !stroke.preserve_alpha && !stroke.ids.is_empty())
             .map(|stroke| stroke.ids.as_slice())
             .collect();
         if let Some(expanded) =
@@ -307,6 +308,9 @@ impl SparsePaint {
                 }
             }
             self.ids = expanded;
+        }
+        if self.ids.is_empty() {
+            return Ok(());
         }
         for stroke in strokes.iter().filter(|stroke| !stroke.ids.is_empty()) {
             let mut active: Vec<_> = self
@@ -330,7 +334,7 @@ impl SparsePaint {
                 .collect();
             apply_weights(&stroke.ids, &self.ids, &stroke.weights, |slot, weight| {
                 for (channel, ink) in &mut active {
-                    channel.apply32(slot, weight, stroke.erase, false, *ink);
+                    channel.apply32(slot, weight, stroke.erase, stroke.preserve_alpha, *ink);
                 }
             });
         }

@@ -4,7 +4,8 @@ use crate::paint_batch::{PaintChannel, SparsePaint, COMPONENTS};
 use crate::paint_replay::merge_sparse_transform;
 use crate::pixel_index::lower_bound;
 use crate::sampling::sample_transparent;
-use crate::uv_selection::UvMask;
+use crate::uv_selection::{SelectionShape, UvMask};
+use serde::Deserialize;
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -62,11 +63,11 @@ pub struct PaintFrame {
 }
 
 impl PaintFrame {
-    fn square(side: usize) -> Self {
-        Self { width: side, height: side, raster_width: side, raster_height: side, left: 0, bottom: 0 }
+    pub(crate) fn from_grid([side, raster, left, bottom]: [usize; 4]) -> Self {
+        Self { width: side, height: side, raster_width: raster, raster_height: raster, left, bottom }
     }
 
-    fn uv(&self, col: usize, row: usize) -> (f64, f64) {
+    pub(crate) fn uv(&self, col: usize, row: usize) -> (f64, f64) {
         (((col + self.left) as f64 + 0.5) / self.raster_width as f64,
          1.0 - ((row + self.bottom) as f64 + 0.5) / self.raster_height as f64)
     }
@@ -523,20 +524,69 @@ pub unsafe extern "C" fn arachne_transform_paint_selection_v1(
     used
 }
 
-pub(crate) fn transform_sparse_paint(
-    paint: &mut SparsePaint, side: usize, allowed: &[u8], transform: &PaintTransform,
+#[derive(Deserialize)]
+pub(crate) struct AuthoredTransform {
+    pub(crate) rect: [f64; 4],
+    pivot: Option<[f64; 2]>,
+    pub(crate) offset: [f64; 2],
+    pub(crate) scale: [f64; 2],
+    pub(crate) angle: f64,
+    #[serde(default)]
+    copy: bool,
+    interpolation: Option<Interpolation>,
+    #[serde(flatten)]
+    pub(crate) selection: SelectionShape,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Interpolation {
+    Nearest,
+    Linear,
+}
+
+impl AuthoredTransform {
+    pub(crate) fn apply(
+        &self,
+        paint: &mut SparsePaint,
+        frame: &PaintFrame,
+        allowed: Option<&[u8]>,
+        selection: &crate::uv_selection::Selection,
+    ) -> Result<(), &'static str> {
+        if self.scale.iter().any(|axis| !(0.05..=8.0).contains(&axis.abs())) {
+            return Err("选区变换缩放无效");
+        }
+        let [left, low_v, right, high_v] = self.rect;
+        let pivot = self.pivot.unwrap_or([(left + right) / 2.0, (low_v + high_v) / 2.0]);
+        let bounds = if selection.weighted() { [0.0, 0.0, 1.0, 1.0] } else { self.rect };
+        let transform = PaintTransform::new(pivot, self.offset, self.scale, self.angle, bounds);
+        transform_sparse_paint(
+            paint,
+            frame,
+            allowed,
+            &transform,
+            selection.mask().as_ref(),
+            selection.weighted(),
+            matches!(self.interpolation, Some(Interpolation::Linear)),
+            self.copy,
+        );
+        Ok(())
+    }
+}
+
+fn transform_sparse_paint(
+    paint: &mut SparsePaint, frame: &PaintFrame, allowed: Option<&[u8]>, transform: &PaintTransform,
     mask: Option<&UvMask<'_>>, weighted: bool, linear: bool, copy: bool,
 ) {
-    let frame = PaintFrame::square(side);
     let alpha: Vec<_> = paint.channels.iter().flatten().map(|channel| channel.alpha.as_slice()).collect();
     if alpha.is_empty() || paint.ids.is_empty() { return; }
     let mut selected = Vec::with_capacity(paint.ids.len());
     let mut coverage = weighted.then(|| Vec::with_capacity(paint.ids.len()));
-    let Some([x0,x1,y0,y1]) = transform.prepare(&frame, &paint.ids, &alpha, mask, linear, |_, value, has_paint| {
+    let Some([x0,x1,y0,y1]) = transform.prepare(frame, &paint.ids, &alpha, mask, linear, |_, value, has_paint| {
         selected.push(u8::from(has_paint));
         if let Some(coverage) = &mut coverage { coverage.push((f64::from(value) / 255.0) as f32); }
     }) else { return; };
-    let selection = Selection { frame: &frame, texels: &paint.ids, selected: Membership::Mask(&selected), coverage: coverage.as_deref() };
+    let selection = Selection { frame, texels: &paint.ids, selected: Membership::Mask(&selected), coverage: coverage.as_deref() };
     let mut tiles = Vec::new();
     if x0 < x1 {
         for y in (y0..y1).step_by(64) {
@@ -546,7 +596,7 @@ pub(crate) fn transform_sparse_paint(
                 tile.channels[i] = Some(PaintChannel::with_capacity(0, COMPONENTS[i]));
                 Some((i, channel, COMPONENTS[i]))
             }).collect();
-            transform.visit_tile(&selection, Some(allowed), [x0,x1,y,(y+64).min(y1)], linear, |id, taps| {
+            transform.visit_tile(&selection, allowed, [x0,x1,y,(y+64).min(y1)], linear, |id, taps| {
                 tile.ids.push(id);
                 for &(i, source, parts) in &channels {
                     let target = tile.channels[i].as_mut().expect("a placed channel has a source");

@@ -72,7 +72,7 @@ impl<'a> Renderer<'a> {
         *uses += 1;
         if *uses == 1 {
             for layer in layers(self.document(id)?)? {
-                if !supported(layer) {
+                if !supported(layer)? {
                     return Ok(false);
                 }
                 if let Some(instance) = instance(layer)? {

@@ -19,7 +19,7 @@ use std::ptr::null;
 pub(super) struct UvStroke {
     pub(super) opacity: f64,
     pub(super) rect: Option<[f64; 4]>,
-    clip: Option<[f64; 4]>,
+    pub(super) clip: Option<[f64; 4]>,
     #[serde(flatten)]
     pub(super) selection: SelectionShape,
     #[serde(flatten)]

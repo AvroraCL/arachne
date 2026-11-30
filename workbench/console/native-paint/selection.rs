@@ -197,13 +197,13 @@ fn sparse_flood_matches(
 
 #[repr(C)]
 pub struct Bucket {
-    bounds: [usize; 4],
-    atlas_width: usize,
-    seed: [usize; 2],
-    opacity: f32,
-    tolerance: u8,
-    weighted: bool,
-    contiguous: bool,
+    pub(crate) bounds: [usize; 4],
+    pub(crate) atlas_width: usize,
+    pub(crate) seed: [usize; 2],
+    pub(crate) opacity: f32,
+    pub(crate) tolerance: u8,
+    pub(crate) weighted: bool,
+    pub(crate) contiguous: bool,
 }
 
 fn bucket_count(bitmap: Option<&[u8]>, selection: Option<&[u8]>, area: usize) -> usize {
@@ -232,20 +232,59 @@ pub unsafe extern "C" fn arachne_fill_sparse_bucket_v2(
 ) {
     let Ok(space) = std::str::from_utf8(unsafe { from_raw_parts(space, space_length) }) else { return };
     let [top, bottom, left, right] = bucket.bounds;
+    let area = (right - left) * (bottom - top);
+    let selection = (!selection.is_null()).then(|| unsafe { from_raw_parts(selection, area) });
+    let (ids, alpha, premult) = if count == 0 {
+        (&[][..], &[][..], &[][..])
+    } else {
+        unsafe { (from_raw_parts(ids, count), from_raw_parts(alpha, count), from_raw_parts(premult, count)) }
+    };
+    unsafe {
+        write_sparse_bucket(bucket, ids, alpha, premult, selection, space, |length| {
+            let mut ids = std::ptr::null_mut();
+            let mut weights = std::ptr::null_mut();
+            output(length, &mut ids, &mut weights).then_some((ids, weights))
+        });
+    }
+}
+
+pub(crate) fn sparse_bucket_samples(
+    bucket: &Bucket, ids: &[i32], alpha: &[f32], premult: &[[f32; 3]],
+    selection: Option<&[u8]>, space: &str,
+) -> (Vec<i32>, Vec<f32>) {
+    let (mut texels, mut weights) = (Vec::new(), Vec::new());
+    let mut written = 0;
+    // The vectors remain exclusively borrowed until the fill completes.
+    unsafe {
+        write_sparse_bucket(bucket, ids, alpha, premult, selection, space, |length| {
+            texels.reserve_exact(length);
+            weights.reserve_exact(length);
+            written = length;
+            Some((texels.spare_capacity_mut().as_mut_ptr(), weights.spare_capacity_mut().as_mut_ptr()))
+        });
+        texels.set_len(written);
+        weights.set_len(written);
+    }
+    (texels, weights)
+}
+
+/// Allocation supplies two disjoint writable buffers for the requested count.
+unsafe fn write_sparse_bucket(
+    bucket: &Bucket, ids: &[i32], alpha: &[f32], premult: &[[f32; 3]],
+    selection: Option<&[u8]>, space: &str,
+    allocate: impl FnOnce(usize) -> Option<(*mut MaybeUninit<i32>, *mut MaybeUninit<f32>)>,
+) {
+    let [top, bottom, left, right] = bucket.bounds;
     let [row, column] = bucket.seed;
     let [width, height] = [right - left, bottom - top];
     let area = width * height;
-    let selection = (!selection.is_null()).then(|| unsafe { from_raw_parts(selection, area) });
     let point = (row - top) * width + column - left;
     let selected = |index| selection.is_none_or(|mask| mask[index] != 0);
     if bucket.contiguous && !selected(point) {
         return;
     }
 
-    let mut bitmap = (count != 0).then(|| {
-        let (ids, alpha, premult) = unsafe {
-            (from_raw_parts(ids, count), from_raw_parts(alpha, count), from_raw_parts(premult, count))
-        };
+    let mut bitmap = (!ids.is_empty()).then(|| {
         let mut pixels = vec![0; area];
         match ColorEncoding::working(space) {
             ColorEncoding::Srgb(table) => sparse_flood_matches(ids, alpha, premult, bucket,
@@ -279,11 +318,9 @@ pub unsafe extern "C" fn arachne_fill_sparse_bucket_v2(
         return;
     }
 
-    let mut out_ids = std::ptr::null_mut();
-    let mut weights = std::ptr::null_mut();
-    if !unsafe { output(filled, &mut out_ids, &mut weights) } {
+    let Some((out_ids, weights)) = allocate(filled) else {
         return;
-    }
+    };
     let (out_ids, weights) = unsafe {
         (from_raw_parts_mut(out_ids, filled), from_raw_parts_mut(weights, filled))
     };
@@ -330,4 +367,5 @@ pub unsafe extern "C" fn arachne_fill_sparse_bucket_v2(
             (None, None) => unreachable!("the unmasked full tile is handled above"),
         }
     }
+    assert_eq!(next, filled);
 }

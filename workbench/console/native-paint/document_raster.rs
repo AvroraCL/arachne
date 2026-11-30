@@ -1,6 +1,7 @@
 //! Rasterize authored drawing layers on their original editing grid.
 
 mod embedded;
+mod pixels;
 mod strokes;
 
 use crate::adjustments::PreparedAdjustment;
@@ -37,12 +38,16 @@ use strokes::{StrokeSources, UvStroke};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn supported(layer: &Value) -> bool {
+fn supported(layer: &Value) -> Result<bool> {
     match layer["kind"].as_str() {
-        Some("pixel") => layer["strokes"].as_array().is_none_or(Vec::is_empty),
-        Some("group" | "image" | "shape" | "adjustment" | "gradient") => true,
-        _ => false,
+        Some("pixel") => pixels::supported(pixel_strokes(layer)),
+        Some("group" | "image" | "shape" | "adjustment" | "gradient") => Ok(true),
+        _ => Ok(false),
     }
+}
+
+fn pixel_strokes(layer: &Value) -> &[Value] {
+    layer["strokes"].as_array().map_or(&[], Vec::as_slice)
 }
 
 fn has_mask_warps(layer: &Value) -> bool {
@@ -106,6 +111,7 @@ fn padded_window(
                 return None;
             }
         }
+        padding += pixels::window_padding(pixel_strokes(entry))?;
         if let Some(styles) = &layer.styles {
             padding += styles.window_padding()?;
         }
@@ -643,6 +649,7 @@ impl Canvas<'_> {
         let warp = Option::<AuthoredWarp>::deserialize(&raw["warp"])?;
         match raw["kind"].as_str() {
             Some("pixel") => {
+                let mut checkpoint = None;
                 if !raw["raster"].is_null() {
                     let (_, pixels) = document_raster_plane(
                         self.asset(&raw["raster"])?,
@@ -650,17 +657,25 @@ impl Canvas<'_> {
                         false,
                         Some((side, self.window)),
                     )?;
-                    for (tile, pixels) in pixels.chunks(DOCUMENT_TILE_PIXELS).enumerate() {
-                        let first = tile * DOCUMENT_TILE_PIXELS;
-                        paint.draw(
-                            pixels
-                                .iter()
-                                .copied()
-                                .enumerate()
-                                .filter(|(_, ink)| ink[3] > 0.0)
-                                .map(|(i, ink)| (first + i, ink)),
-                        );
+                    checkpoint = Some(pixels);
+                }
+                let strokes = pixel_strokes(raw);
+                if strokes.is_empty() {
+                    if let Some(pixels) = checkpoint {
+                        for (tile, pixels) in pixels.chunks(DOCUMENT_TILE_PIXELS).enumerate() {
+                            let first = tile * DOCUMENT_TILE_PIXELS;
+                            paint.draw(
+                                pixels
+                                    .iter()
+                                    .copied()
+                                    .enumerate()
+                                    .filter(|(_, ink)| ink[3] > 0.0)
+                                    .map(|(i, ink)| (first + i, ink)),
+                            );
+                        }
                     }
+                } else {
+                    pixels::draw(self, paint, strokes, checkpoint)?;
                 }
             }
             Some("image") => {
