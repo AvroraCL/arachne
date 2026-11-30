@@ -1,10 +1,11 @@
 //! Verify every artifact in a completed Cycles render against its frozen report.
 
-use crate::cycles_render_report::matches_frozen_frame;
+use crate::{blender_json::return_plan, cycles_passes, cycles_render_report::matches_frozen_frame};
 use crate::{render_exr::fingerprint_cycles_exr, render_png::fingerprint_render_png};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::Path;
+use std::slice::from_raw_parts;
 use std::{fs::File, io::BufReader};
 
 #[derive(Deserialize)]
@@ -13,7 +14,6 @@ struct Request {
     resolution: [u32; 2],
     format: String,
     passes: Vec<String>,
-    pass_channels: Vec<String>,
     report: Option<Value>,
 }
 
@@ -42,7 +42,6 @@ pub fn verify_cycles_outputs(
         resolution,
         format,
         passes,
-        pass_channels,
         report,
     } = serde_json::from_str(request)?;
     let (report, device) = if let Some(input) = frame_input {
@@ -113,17 +112,24 @@ pub fn verify_cycles_outputs(
         }
         None
     } else {
-        let file = "cycles-passes.exr";
-        if pass_report["file"].as_str() != Some(file)
-            || pass_report["bitDepth"].as_u64() != Some(32)
+        let selected = cycles_passes::select(passes.iter().map(String::as_str))?;
+        let file = cycles_passes::file_name();
+        let bit_depth = cycles_passes::BIT_DEPTH;
+        if pass_report["file"].as_str() != Some(file.as_str())
+            || pass_report["bitDepth"].as_u64() != Some(u64::from(bit_depth))
             || pass_report["viewLayer"].as_str().is_none_or(str::is_empty)
             || pass_report["selected"] != json!(passes)
         {
             return Err(PASSES.into());
         }
         Some(
-            fingerprint_cycles_exr(&directory.join(file), resolution, 32, pass_channels)?
-                .ok_or(PASSES)?,
+            fingerprint_cycles_exr(
+                &directory.join(file),
+                resolution,
+                bit_depth,
+                cycles_passes::exr_channels(&selected),
+            )?
+            .ok_or(PASSES)?,
         )
     };
     Ok(Fingerprints {
@@ -132,4 +138,37 @@ pub fn verify_cycles_outputs(
         passes_sha256,
         device,
     })
+}
+
+/// # Safety
+/// Input has length readable bytes and size is writable and disjoint. Release
+/// the result with arachne_free_document_png_v1 using the returned size.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_blender_render_pass_plan_v1(
+    input: *const u8,
+    length: usize,
+    size: &mut usize,
+) -> *mut u8 {
+    let request = unsafe { from_raw_parts(input, length) };
+    let reply = serde_json::from_slice::<Vec<String>>(request)
+        .map_err(|_| cycles_passes::INVALID)
+        .and_then(|names| cycles_passes::select(names.iter().map(String::as_str)))
+        .map(|selected| {
+            let layers: Vec<_> = std::iter::once(&cycles_passes::COMBINED)
+                .chain(selected)
+                .collect();
+            serde_json::to_vec(&json!({
+                "layers": layers,
+                "stem": cycles_passes::EXR_STEM,
+                "file": cycles_passes::file_name(),
+                "bitDepth": cycles_passes::BIT_DEPTH,
+                "format": [
+                    ["media_type", "MULTI_LAYER_IMAGE"],
+                    ["exr_codec", "ZIP"],
+                    ["color_depth", cycles_passes::BIT_DEPTH.to_string()],
+                    ["use_exr_interleave", true]
+                ]
+            }))
+        });
+    return_plan(reply, size)
 }

@@ -1,10 +1,10 @@
 //! Normalize render requests with the same catalog used by the output panels.
 
 use super::vector_geometry::{length, vector};
+use crate::cycles_passes;
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use std::collections::HashSet;
 
 type Object = Map<String, Value>;
 type Result<T> = std::result::Result<T, String>;
@@ -31,13 +31,7 @@ struct LightField {
     step: Option<f64>,
 }
 
-#[derive(Deserialize)]
-struct Pass {
-    channels: String,
-}
-
 type LightFields = IndexMap<String, LightField>;
-type PassFields = IndexMap<String, Pass>;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,8 +41,6 @@ struct Catalog {
     png_spaces: Vec<String>,
     exr_spaces: Vec<String>,
     light_paths: LightFields,
-    render_passes: PassFields,
-    pass_budget: f64,
 }
 
 fn number(value: Option<&Value>, fallback: f64, low: f64, high: f64) -> Result<f64> {
@@ -89,42 +81,25 @@ fn light_paths(raw: &Value, fields: &LightFields) -> Result<Object> {
         .collect()
 }
 
-fn render_passes(
-    raw: &Value,
-    width: f64,
-    height: f64,
-    fields: &PassFields,
-    budget: f64,
-) -> Result<Vec<String>> {
-    let invalid = "Cycles 渲染通道无效";
-    let input = raw
-        .as_array()
-        .filter(|input| input.len() <= fields.len())
-        .ok_or(invalid)?;
-    let mut chosen = HashSet::with_capacity(input.len());
-    for name in input {
-        let name = name
-            .as_str()
-            .filter(|name| fields.contains_key(*name))
-            .ok_or(invalid)?;
-        if !chosen.insert(name) {
-            return Err(invalid.into());
-        }
-    }
-    let selected: Vec<_> = fields
-        .iter()
-        .filter(|(key, _)| chosen.contains(key.as_str()))
-        .collect();
+fn render_passes(raw: &Value, width: f64, height: f64) -> Result<Vec<&'static str>> {
+    let names: Vec<&str> = Deserialize::deserialize(raw).map_err(|_| cycles_passes::INVALID)?;
+    let selected = cycles_passes::select(names)?;
     if !selected.is_empty() {
-        let channels = 4 + selected
-            .iter()
-            .map(|(_, pass)| pass.channels.len())
-            .sum::<usize>();
-        if width * height * 4.0 * channels as f64 > budget {
+        let channels = cycles_passes::COMBINED.channels.len()
+            + selected
+                .iter()
+                .map(|pass| pass.channels.len())
+                .sum::<usize>();
+        let bytes = f64::from(cycles_passes::BIT_DEPTH / 8);
+        if width * height * bytes * channels as f64 > cycles_passes::BUDGET as f64 {
             return Err("当前分辨率的渲染通道占用较大，请减少通道或降低分辨率".into());
         }
     }
-    Ok(selected.into_iter().map(|(name, _)| name.clone()).collect())
+    Ok(cycles_passes::AVAILABLE
+        .iter()
+        .filter(|pass| selected.iter().any(|entry| entry.id == pass.id))
+        .map(|pass| pass.id)
+        .collect())
 }
 
 fn camera(raw: Option<&Value>) -> Result<Value> {
@@ -231,15 +206,7 @@ fn options(raw: &Value, min_dimension: f64, catalog: &Catalog) -> Result<Value> 
         .transpose()?;
     let passes = raw
         .get("renderPasses")
-        .map(|raw| {
-            render_passes(
-                raw,
-                width,
-                height,
-                &catalog.render_passes,
-                catalog.pass_budget,
-            )
-        })
+        .map(|raw| render_passes(raw, width, height))
         .transpose()?
         .filter(|values| !values.is_empty());
     let texture_job = raw.get("textureJobId").unwrap_or(&Value::Null);
@@ -307,9 +274,8 @@ enum Request {
         raw: Value,
         width: f64,
         height: f64,
-        fields: PassFields,
-        budget: f64,
     },
+    PassCatalog,
 }
 
 pub(super) fn process(payload: &[u8]) -> Result<Value> {
@@ -320,12 +286,20 @@ pub(super) fn process(payload: &[u8]) -> Result<Value> {
             catalog,
         } => options(&raw, min_dimension, &catalog),
         Request::LightPaths { raw, fields } => Ok(Value::Object(light_paths(&raw, &fields)?)),
-        Request::Passes {
-            raw,
-            width,
-            height,
-            fields,
-            budget,
-        } => Ok(json!(render_passes(&raw, width, height, &fields, budget)?)),
+        Request::Passes { raw, width, height } => Ok(json!(render_passes(&raw, width, height)?)),
+        Request::PassCatalog => {
+            let passes: IndexMap<_, _> = cycles_passes::AVAILABLE
+                .iter()
+                .map(|pass| {
+                    (
+                        pass.id,
+                        json!({
+                            "label": pass.label, "layer": pass.layer, "channels": pass.channels,
+                        }),
+                    )
+                })
+                .collect();
+            Ok(json!({"passes": passes, "budget": cycles_passes::BUDGET}))
+        }
     }
 }

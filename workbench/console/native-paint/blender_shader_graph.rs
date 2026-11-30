@@ -1,11 +1,10 @@
 //! Plan editable Blender shader nodes from a frozen workbench material graph.
 
-use crate::transfer::decode_srgb64;
+use crate::{blender_json::return_plan, transfer::decode_srgb64};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
-use std::ptr::null_mut;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::slice::from_raw_parts;
 use std::sync::LazyLock;
 
@@ -98,8 +97,49 @@ struct Texture<'a> {
 
 #[derive(Serialize)]
 struct Pbr {
-    active: Vec<String>,
+    bindings: ChannelBindings,
     values: IndexMap<&'static str, Value>,
+}
+
+#[derive(Serialize)]
+struct ChannelBindings {
+    nodes: Vec<Node<'static>>,
+    links: Vec<[Port; 2]>,
+    inputs: Ports,
+    inherited_links: Vec<(&'static str, Port)>,
+    copy_color: Option<Port>,
+}
+
+#[derive(Deserialize)]
+struct BakedChannel {
+    file: String,
+    sha256: String,
+    #[serde(default = "enabled")]
+    enabled: bool,
+}
+
+fn enabled() -> bool {
+    true
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BakedChannelReport<'a> {
+    sha256: &'a str,
+    color_space: &'static str,
+    applied: bool,
+}
+
+#[derive(Serialize)]
+struct BakedTexture<'a> {
+    file: &'a str,
+    report: BakedChannelReport<'a>,
+}
+
+#[derive(Serialize)]
+struct BakedBindings<'a> {
+    bindings: ChannelBindings,
+    textures: IndexMap<&'a str, BakedTexture<'a>>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -380,14 +420,114 @@ fn image<'a>(
     Ok(())
 }
 
+fn channel_bindings<'a>(active: impl Iterator<Item = &'a str>) -> ChannelBindings {
+    let active: HashSet<&str> = active.collect();
+    let mut recipe = Recipe::default();
+    let bsdf = recipe.node("ShaderNodeBsdfPrincipled", "", 0);
+    recipe.inputs.extend([
+        ("color", named(bsdf, "Base Color")),
+        ("metallic", named(bsdf, "Metallic")),
+        ("roughness", named(bsdf, "Roughness")),
+    ]);
+    if active.contains("emission") {
+        recipe
+            .inputs
+            .insert("emission", named(bsdf, "Emission Color"));
+        recipe.input(named(bsdf, "Emission Strength"), json!(1));
+    }
+    if active.contains("alpha") {
+        recipe.inputs.insert("alpha", named(bsdf, "Alpha"));
+    }
+    let mut inherited_links = Vec::new();
+    let mut normal = None;
+    if active.contains("normal") {
+        let node = recipe.node("ShaderNodeNormalMap", "Arachne Tangent Normal", 0);
+        recipe.property(node, "space", "TANGENT");
+        let color = named(node, "Color");
+        recipe.input(color, json!([0.5, 0.5, 1, 1]));
+        recipe.inputs.insert("normal", color);
+        normal = Some(named(node, "Normal"));
+    }
+    if active.contains("height") {
+        let node = recipe.node("ShaderNodeBump", "Arachne Height Bump", 0);
+        let height = named(node, "Height");
+        recipe.input(named(node, "Distance"), json!(0.05));
+        recipe.input(height, json!(0.5));
+        recipe.inputs.insert("height", height);
+        let input = named(node, "Normal");
+        if let Some(output) = normal {
+            recipe.connect(output, input);
+        } else {
+            inherited_links.push(("Normal", input));
+        }
+        normal = Some(named(node, "Normal"));
+    }
+    if let Some(normal) = normal {
+        recipe.connect(normal, named(bsdf, "Normal"));
+    }
+    let copy_color = if active.contains("ao") {
+        let node = recipe.node("ShaderNodeMixRGB", "Arachne AO Multiply", 0);
+        recipe.property(node, "blend_type", "MULTIPLY");
+        recipe.input(indexed(node, 0), json!(1));
+        recipe.input(indexed(node, 2), json!([1, 1, 1, 1]));
+        let color = indexed(node, 1);
+        inherited_links.push(("Base Color", color));
+        recipe.connect(named(node, "Color"), named(bsdf, "Base Color"));
+        recipe.inputs.insert("color", color);
+        recipe.inputs.insert("ao", indexed(node, 2));
+        Some(color)
+    } else {
+        None
+    };
+    ChannelBindings {
+        nodes: recipe.nodes,
+        links: recipe.links,
+        inputs: recipe.inputs,
+        inherited_links,
+        copy_color,
+    }
+}
+
+fn baked_bindings(channels: &IndexMap<String, BakedChannel>) -> BakedBindings<'_> {
+    let bindings = channel_bindings(
+        channels
+            .iter()
+            .filter(|(_, entry)| entry.enabled)
+            .map(|(name, _)| name.as_str()),
+    );
+    let textures = channels
+        .iter()
+        .map(|(name, entry)| {
+            let report = BakedChannelReport {
+                sha256: &entry.sha256,
+                color_space: if name == "emission" {
+                    "sRGB"
+                } else {
+                    "Non-Color"
+                },
+                applied: entry.enabled && bindings.inputs.contains_key(name.as_str()),
+            };
+            (
+                name.as_str(),
+                BakedTexture {
+                    file: &entry.file,
+                    report,
+                },
+            )
+        })
+        .collect();
+    BakedBindings { bindings, textures }
+}
+
 fn pbr(recipe: &mut Recipe<'_>, cfg: &Config, params: &Value) -> Result<()> {
     let active = cfg
         .active_channels
         .clone()
         .unwrap_or_else(|| CHANNELS.keys().cloned().collect());
+    let bindings = channel_bindings(active.iter().map(String::as_str));
     let mut values = IndexMap::new();
     for (name, spec) in CHANNELS.iter() {
-        if matches!(name.as_str(), "color" | "metallic" | "roughness") || active.contains(name) {
+        if bindings.inputs.contains_key(name.as_str()) {
             let value = params.get(name).unwrap_or(&spec.value);
             let value = if spec.kind == "color" {
                 json!(rgb_value(value, spec.srgb)?)
@@ -399,7 +539,7 @@ fn pbr(recipe: &mut Recipe<'_>, cfg: &Config, params: &Value) -> Result<()> {
             values.insert(name.as_str(), value);
         }
     }
-    recipe.pbr = Some(Pbr { active, values });
+    recipe.pbr = Some(Pbr { bindings, values });
     Ok(())
 }
 
@@ -622,21 +762,63 @@ pub unsafe extern "C" fn arachne_blender_shader_graph_v1(
     size: &mut usize,
 ) -> *mut u8 {
     let request = unsafe { from_raw_parts(input, length) };
-    let reply = match serde_json::from_slice(request)
+    let reply = serde_json::from_slice(request)
         .map_err(|_| INVALID)
-        .and_then(|cfg| compile(&cfg).map(|nodes| serde_json::to_vec(&nodes)))
-    {
-        Ok(value) => value,
-        Err(error) => serde_json::to_vec(&json!({"error":error})),
-    };
-    let Ok(reply) = reply else { return null_mut() };
-    *size = reply.len();
-    Box::into_raw(reply.into_boxed_slice()).cast()
+        .and_then(|cfg| compile(&cfg).map(|nodes| serde_json::to_vec(&nodes)));
+    return_plan(reply, size)
+}
+
+/// # Safety
+/// Input has length readable bytes and size is writable and disjoint. Release
+/// the result with arachne_free_document_png_v1 using the returned size.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_blender_channel_bindings_v1(
+    input: *const u8,
+    length: usize,
+    size: &mut usize,
+) -> *mut u8 {
+    let request = unsafe { from_raw_parts(input, length) };
+    let reply = serde_json::from_slice(request)
+        .map_err(|_| "Cycles 冻结贴图通道无效")
+        .map(|channels| serde_json::to_vec(&baked_bindings(&channels)));
+    return_plan(reply, size)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frozen_channels_inherit_source_normal_and_color_when_only_height_and_ao_apply() {
+        let channels = serde_json::from_str(
+            r#"{
+                "height":{"file":"height.png","sha256":"height"},
+                "normal":{"file":"normal.png","sha256":"normal","enabled":false},
+                "ao":{"file":"ao.png","sha256":"ao"},
+                "emission":{"file":"emission.png","sha256":"emission","enabled":false}
+            }"#,
+        )
+        .unwrap();
+        let plan = serde_json::to_value(baked_bindings(&channels)).unwrap();
+        let bindings = &plan["bindings"];
+        assert_eq!(
+            bindings["inherited_links"],
+            json!([["Normal", [1, "Normal"]], ["Base Color", [2, 1]]])
+        );
+        assert_eq!(bindings["copy_color"], json!([2, 1]));
+        assert_eq!(bindings["inputs"]["color"], json!([2, 1]));
+        assert_eq!(
+            bindings["links"],
+            json!([
+                [[1, "Normal"], [0, "Normal"]],
+                [[2, "Color"], [0, "Base Color"]]
+            ])
+        );
+        assert_eq!(plan["textures"]["height"]["report"]["applied"], true);
+        assert_eq!(plan["textures"]["normal"]["report"]["applied"], false);
+        assert_eq!(plan["textures"]["normal"]["report"]["sha256"], "normal");
+        assert_eq!(plan["textures"]["emission"]["report"]["colorSpace"], "sRGB");
+    }
 
     #[test]
     fn material_inputs_keep_channel_order_color_space_and_neutral_defaults() {

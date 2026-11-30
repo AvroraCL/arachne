@@ -2,7 +2,6 @@ import {execFile,spawnSync} from 'node:child_process';
 import {promisify} from 'node:util';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {exrSpaces} from './public/render-exr-color.mjs';
-import {renderPassChannels} from './public/cycles-render-passes.mjs';
 
 const pngSignature=Buffer.from([137,80,78,71,13,10,26,10]);
 export const pngSizeIs=(bytes,width,height)=>bytes.length>=24&&bytes.subarray(0,8).equals(pngSignature)&&
@@ -37,8 +36,7 @@ export async function verifyRenderExr(file,width,height,bitDepth,channels,{signa
 export async function validateCyclesOutput(folder,settings,cycles,region=null,{signal,frameInput}={}){
   signal?.throwIfAborted();
   const passes=settings.renderPasses||[];
-  const request={resolution:region?.output||[settings.width,settings.height],format:settings.fileFormat??'PNG',
-    passes,passChannels:passes.length?renderPassChannels(passes):[]};
+  const request={resolution:region?.output||[settings.width,settings.height],format:settings.fileFormat??'PNG',passes};
   if(!frameInput){
     const {resolution,render_effective,output,passes}=cycles;
     request.report={resolution,render_effective,output,passes};

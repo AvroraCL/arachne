@@ -8,6 +8,8 @@ use i_overlay::{
 };
 use serde::{Deserialize, Serialize};
 
+#[path = "../../cycles_passes.rs"]
+mod cycles_passes;
 mod document;
 #[path = "../../document_dimensions.rs"]
 mod document_dimensions;

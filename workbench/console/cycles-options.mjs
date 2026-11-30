@@ -2,11 +2,10 @@ import {exrSpaces} from './public/render-exr-color.mjs';
 import {cyclesLimits,cyclesFormats,renderPngSpaces} from './public/cycles-limits.mjs';
 import {captureDeliverySettings,renderPresetPreferences} from './public/paint-delivery-options.mjs';
 import {cyclesLightPaths} from './public/cycles-light-paths.mjs';
-import {cyclesRenderPasses,cyclesPassBudget} from './public/cycles-render-passes.mjs';
 import {processRenderOptions} from './public/uv-selection-geometry.mjs';
 
 const catalog={limits:cyclesLimits,formats:cyclesFormats,pngSpaces:Object.keys(renderPngSpaces),exrSpaces:Object.keys(exrSpaces),
-  lightPaths:cyclesLightPaths,renderPasses:cyclesRenderPasses,passBudget:cyclesPassBudget};
+  lightPaths:cyclesLightPaths};
 
 export function cyclesOptions(raw={},{minDimension=cyclesLimits.minDimension}={}){
   // JSON turns nonfinite numbers into null, which is valid for these optional fields.
