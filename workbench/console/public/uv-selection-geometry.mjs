@@ -668,12 +668,12 @@ function projectJSON(entry,request,contents,tail){
 }
 
 export const inspectGltf=(bytes,attachmentNames)=>projectJSON('inspect_gltf',attachmentNames,bytes);
-export function registeredGlbJsonSize(header){
+export function registeredGlbJsonSize(header,modelFileSize=0){
   if(header.byteLength!==20)throw Error('登记模型的 GLB 格式无效');
   const data=coordinates(3);
   new Uint8Array(data.buffer,data.byteOffset,20).set(header);
-  const size=kernel.registered_glb_json_size(coordinatePointer);
-  if(size<0)throw Error('登记模型的 GLB 格式无效');
+  const size=kernel.registered_glb_json_size(coordinatePointer,modelFileSize);
+  if(size<0)throw Error(modelFileSize?'登记模型不是有效的 GLB 2.0':'登记模型的 GLB 格式无效');
   return size;
 }
 
@@ -811,6 +811,15 @@ export const checkProjector=projector=>projectJSON('process_source_materials',{o
 export function bindModelSteps(model,steps,topology,modelSha256){
   const bytes=value=>value instanceof Uint8Array?value:encoder.encode(JSON.stringify(value));
   return projectJSON('bind_model_steps',{steps,modelSha256},bytes(model),topology==null?undefined:bytes(topology));
+}
+
+export function validateModelStateGeometry(state,pendingBinding){
+  return projectJSON('validate_model_state',state??null,Uint8Array.of(Number(Boolean(pendingBinding))));
+}
+
+export function recoverModelStepsGeometry(raw,objects,meshes){
+  if(raw==null)return [];
+  return projectJSON('recover_model_steps',{objects,meshes},encoder.encode(raw));
 }
 
 export async function inspectObj(file){

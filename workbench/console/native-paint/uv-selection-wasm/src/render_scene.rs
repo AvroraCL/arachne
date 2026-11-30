@@ -134,9 +134,16 @@ pub(super) fn inspect(description: &[u8], saved_flags: &[u8]) -> Result<Value, &
 }
 
 #[no_mangle]
-pub extern "C" fn registered_glb_json_size(header: &[u8; 20]) -> f64 {
+pub extern "C" fn registered_glb_json_size(header: &[u8; 20], model_file_size: f64) -> f64 {
     if &header[..4] != b"glTF" || header[4..8] != [2, 0, 0, 0] || &header[16..] != b"JSON" {
         return -1.0;
     }
-    f64::from(u32::from_le_bytes(header[12..16].try_into().unwrap()))
+    let length = u32::from_le_bytes(header[12..16].try_into().unwrap());
+    if model_file_size != 0.0 {
+        let total = u32::from_le_bytes(header[8..12].try_into().unwrap());
+        if f64::from(total) != model_file_size || length % 4 != 0 || f64::from(length) > model_file_size - 28.0 {
+            return -1.0;
+        }
+    }
+    f64::from(length)
 }

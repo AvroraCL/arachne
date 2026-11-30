@@ -386,6 +386,12 @@ test('registered GLB summary preserves render flags, slot order and texture-set 
   assert.throws(()=>registeredGlbJsonSize(header.subarray(0,19)),/GLB 格式无效/);
   header.write('BIN',16);
   assert.throws(()=>registeredGlbJsonSize(header),/GLB 格式无效/);
+  const padded=Math.ceil(bytes.length/4)*4,fileSize=padded+32;
+  header.write('JSON',16);header.writeUInt32LE(fileSize,8);header.writeUInt32LE(padded,12);
+  assert.equal(registeredGlbJsonSize(header,fileSize),padded);
+  assert.throws(()=>registeredGlbJsonSize(header,fileSize-1),/GLB 2\.0/);
+  header.writeUInt32LE(padded-1,12);
+  assert.throws(()=>registeredGlbJsonSize(header,fileSize),/GLB 2\.0/);
   const summary=inspectRenderScene(bytes,{Café:false,灯光:false,外壳:true});
   assert.deepEqual(summary.visibility,{外壳:true,Café:false});
   assert.deepEqual(summary.materials,['外壳','玻璃','无 UV']);

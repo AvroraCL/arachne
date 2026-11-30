@@ -10,7 +10,7 @@ import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-
 import {captureVertexPositions,editedLocalMatrix,transformVertexPositions,updateModelVertexNormals,writeVertexPositions} from './model-edit-steps.mjs';
 import {smoothSelectedVertices} from './mesh-smoothing.mjs';
 import {visitTriangles} from './paint-model-marquee.mjs';
-import {queryNearestModelElement} from './uv-selection-geometry.mjs';
+import {queryNearestModelElement,recoverModelStepsGeometry} from './uv-selection-geometry.mjs';
 
 const elementNames = {vertex:'点',edge:'边',face:'面'};
 const identity = new THREE.Matrix4();
@@ -704,10 +704,8 @@ export function createPaintModeling(report, project = {}) {
     catch { return false; }
     if (storageSnapshot === raw) return false;
     storageSnapshot = raw;
-    let steps;
-    try { steps = JSON.parse(raw); }
-    catch { steps = null; }
-    undo = Array.isArray(steps) ? steps.filter(validStep) : [];
+    undo = recoverModelStepsGeometry(raw,[...objects.keys()],
+      Array.from(meshes,mesh=>mesh?.geometry.attributes.position.count??0));
     redo = [];
     return true;
   }
@@ -781,21 +779,6 @@ export function createPaintModeling(report, project = {}) {
     error = '已同步另一个标签页的建模草稿';
     replay();
   },{signal:project.signal});
-
-  function validStep(step) {
-    if (!Array.isArray(step?.targets) || !step.targets.length) return false;
-    if (step.type==='vertexPositions')
-      return step.targets.every(target=>validVertices(target)&&Array.isArray(target.positions)&&
-        target.positions.length===target.vertices.length*3&&target.positions.every(Number.isFinite));
-    if (!Array.isArray(step.matrix) || step.matrix.length !== 16 || !step.matrix.every(Number.isFinite)) return false;
-    return step.targets.every(target=>objects.has(target?.id) ||
-      validVertices(target));
-  }
-
-  function validVertices(target) {
-    return meshes[target?.mesh] && Array.isArray(target.vertices) && target.vertices.length &&
-      target.vertices.every(i=>Number.isInteger(i)&&i>=0&&i<meshes[target.mesh].geometry.attributes.position.count);
-  }
 
   function applyVertexPositions(targets) {
     for (const target of targets) {

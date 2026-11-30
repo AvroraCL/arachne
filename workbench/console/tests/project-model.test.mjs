@@ -10,7 +10,7 @@ import {prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {captureVertexPositions,transformVertexPositions} from '../public/model-edit-steps.mjs';
 
 import {profileFile,profileScene} from '../public/profile-model.mjs';
-import {inspectObj} from '../public/uv-selection-geometry.mjs';
+import {inspectObj,recoverModelStepsGeometry} from '../public/uv-selection-geometry.mjs';
 
 test.before(async()=>{
   const originalFetch=globalThis.fetch;
@@ -60,6 +60,11 @@ test('project geometry fingerprint invalidates on changes and rejects singular t
   assert.equal(validateModelState(pending,{pendingBinding:true}),pending);
   assert.throws(()=>validateModelState(pending),/绑定/);
   assert.throws(()=>validateModelState({...pending,nativeSteps:null},{pendingBinding:true}),/绑定/);
+  const label=structuredClone(state);
+  label.nativeSteps[0].targets[0].object='🧩'.repeat(128);
+  assert.equal(validateModelState(label),label);
+  label.nativeSteps[0].targets[0].object+='🧩';
+  assert.throws(()=>validateModelState(label),/绑定/);
 });
 
 
@@ -70,6 +75,18 @@ test('ambiguous or repeated viewport targets cannot diverge from native geometry
     const invalid=structuredClone(state);invalid.steps[0].targets=targets;
     assert.throws(()=>validateModelState(invalid),/绑定/);
   }
+});
+
+test('browser draft recovery retains valid step order and drops stale scene bindings',()=>{
+  const object={matrix,targets:[{id:7}]};
+  const mesh={matrix,targets:[{mesh:'0',vertices:[2]}]};
+  const absolute={type:'vertexPositions',targets:[{mesh:0,vertices:[0],positions:[.3,0,0]}]};
+  const stale={matrix,targets:[{id:99,mesh:0,vertices:[1]}]};
+  const outOfRange={matrix,targets:[{mesh:0,vertices:[3]}]};
+  const truncatedAbsolute={type:'vertexPositions',targets:[{mesh:0,vertices:[1],positions:[1,2]}]};
+  assert.deepEqual(recoverModelStepsGeometry(JSON.stringify([object,stale,mesh,outOfRange,absolute,truncatedAbsolute,null]),[7],[3]),
+    [object,mesh,absolute]);
+  assert.deepEqual(recoverModelStepsGeometry('[{"matrix":',[7],[3]),[]);
 });
 
 

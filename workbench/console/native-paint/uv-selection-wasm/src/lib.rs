@@ -32,6 +32,7 @@ mod live_patch;
 mod live_windows;
 mod material_graph;
 mod model_binding;
+mod model_state;
 #[path = "../../mesh_vectors.rs"]
 #[allow(dead_code)]
 mod mesh_vectors;
@@ -471,6 +472,28 @@ mod wasm {
             Ok(result) => reply_bytes(result),
             Err(error) => reply(&serde_json::json!({ "error": error })),
         }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn validate_model_state(
+        pointer: *const u8, length: usize, request_len: usize
+    ) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        let (state, options) = bytes.split_at(request_len);
+        if super::model_state::validate(state, options.first() == Some(&1)) {
+            reply(&true)
+        } else {
+            reply(&serde_json::json!({"error": super::model_state::INVALID}))
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn recover_model_steps(
+        pointer: *const u8, length: usize, request_len: usize
+    ) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        let (binding, draft) = bytes.split_at(request_len);
+        reply(&super::model_state::recover(binding, draft))
     }
 
     #[no_mangle]
