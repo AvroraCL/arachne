@@ -35,7 +35,8 @@ import {resolveSource} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
 import {cyclesOptions} from './cycles-options.mjs';
 import {pngSizeIs} from './cycles-output.mjs';
-import {extractGlbTextureMaps,installGlbRegistration} from './model-registration.mjs';
+import {seedGlbSlotMaps,installGlbRegistration} from './model-registration.mjs';
+import {callProjectFileKernel} from './project-transaction.mjs';
 import {primitiveRegistration} from './primitive-model.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
 import {renderSceneObjects} from './render-scene-objects.mjs';
@@ -292,26 +293,23 @@ export function textureSetDocument(doc,name){
 // Decode an existing material only on the first authored edit, before committing
 // any project state. The files become ordinary project assets in the same revision.
 export async function prepareTextureSetMaps(doc,request){
-  const seeds=new Map();
-  if(doc.revision!==request.revision||!Array.isArray(request.operations)||request.operations.length>128)return seeds;
+  if(doc.source.format!=='glb'||doc.revision!==request.revision||!Array.isArray(request.operations)||request.operations.length>128)return null;
   const names=new Set(request.operations.filter(o=>o?.op==='textureSet'&&o.edit?.op==='add'&&typeof o.name==='string'&&
     o.name!==doc.source.material&&!Object.hasOwn(doc.paint.textureSets??{},o.name)).map(o=>o.name));
-  if(!names.size)return seeds;
+  if(!names.size)return null;
   const slots=renderSceneObjects(doc).textureSlots;
-  for(const name of names){
-    if(!slots[name]?.textured||doc.paint.sourceMaterials?.[name]?.mark)continue;
-    const folder=await fsp.mkdtemp(path.join(projectDir(doc.id),'slot-maps-'));
-    try{
-      const channels=await extractGlbTextureMaps(folder,doc.source.reviewSource,name,folder,{overrides:doc.paint.sourceMaterials?.[name]});
-      const entries=new Map();
-      for(const channel of channels){
-        const bytes=await fsp.readFile(path.join(folder,channel+'.png'));
-        entries.set(channel,describePng(doc,bytes,name+' · '+channelSpecs[channel].name,64));
-      }
-      seeds.set(name,entries);
-    }finally{await fsp.rm(folder,{recursive:true,force:true});}
+  const textured=[...names].filter(name=>slots[name]?.textured&&!doc.paint.sourceMaterials?.[name]?.mark);
+  if(!textured.length)return null;
+  const folder=await fsp.mkdtemp(path.join(projectDir(doc.id),'slot-maps-'));
+  try{
+    const result=await seedGlbSlotMaps(doc.source.reviewSource,folder,textured.map(name=>({
+      name,overrides:doc.paint.sourceMaterials?.[name],layerId:crypto.randomUUID()
+    })));
+    return {folder,slots:new Map(Object.entries(result))};
+  }catch(error){
+    await fsp.rm(folder,{recursive:true,force:true});
+    throw error;
   }
-  return seeds;
 }
 function applyTextureSet(doc,operation,compact,seeds){
   const {name,edit}=fields(operation,['op','name','edit']);
@@ -332,15 +330,13 @@ function applyTextureSet(doc,operation,compact,seeds){
     for(const key of legacyChannels)if(overrides[key]!==undefined)base[key]=overrides[key];
     const layers=[];
     if(slots[name].textured){
-      const images=seeds?.get(name);
-      if(!images?.size)throw Error('该槽的原材质贴图未准备好');
-      const maps={};
-      for(const [channel,png] of images){
-        ensurePaintAsset(doc,png);doc.paint.assets[png.entry.id]=png.entry;maps[channel]=png.entry.id;
+      const paint=seeds?.slots.get(name)?.paint;
+      if(!paint||!Object.keys(paint.assets).length)throw Error('该槽的原材质贴图未准备好');
+      for(const entry of Object.values(paint.assets)){
+        const existing=asset(doc,entry.id);
+        doc.paint.assets[entry.id]=existing?{...existing,width:entry.width,height:entry.height}:entry;
       }
-      layers.push({id:crypto.randomUUID(),kind:'fill',name:'源材质贴图',visible:true,opacity:1,blend:'normal',mask:null,
-        x:.5,y:.5,scale:1,rotation:0,channels:{color:false,metallic:false,roughness:false,...Object.fromEntries(Object.keys(maps).map(k=>[k,true]))},
-        values:{...base},maps});
+      layers.push({...paint.layer,values:{...base}});
     }
     doc.paint.textureSets={...doc.paint.textureSets,[name]:{base,layers}};
   }
@@ -681,6 +677,13 @@ export function editPaint(doc,{revision,operations,strokeRequestId},sourceVisibi
   if(doc.revision!==revision)throw revisionError(doc);
   return commit(doc.id,revision,next=>{
     const edited=applyOperations(next,operations,sourceVisibility,{compact:true,textureSeeds});
+    if(textureSeeds){
+      const files=Array.from(textureSeeds.slots.values(),({directory,paint})=>
+        [directory,Object.keys(paint.assets)]);
+      const input=Buffer.from(JSON.stringify({stage:path.basename(textureSeeds.folder),files}));
+      if(!callProjectFileKernel(projectDir(doc.id),'slot_asset_call',0,input,()=>true))
+        throw Error('无法安装原材质贴图');
+    }
     if(receipt)edited.strokeSaveReceipts=[...(next.strokeSaveReceipts||[]),receipt].slice(-strokeReceiptLimit);
     return edited;
   },Array.isArray(operations)?operations.map(o=>({

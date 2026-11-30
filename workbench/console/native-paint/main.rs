@@ -132,10 +132,13 @@ fn main() -> ExitCode {
         [command, path] if command == "font-metadata" => arachne_paint::write_font_metadata(Path::new(path), io::stdout().lock()),
         [command, config] if command == "glb-maps" => arachne_paint::extract_glb_texture_maps(Path::new(config))
             .and_then(|names| serde_json::to_writer(io::stdout().lock(), &names).map_err(Into::into)),
+        [command, config] if command == "glb-slot-maps" => arachne_paint::seed_glb_slot_maps(Path::new(config))
+            .and_then(|maps| serde_json::to_writer(io::stdout().lock(), &maps).map_err(Into::into)),
         [command, config, flags @ ..] if command == "glb-register"
             && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
             if !flags.is_empty() { watch_owner(); }
             arachne_paint::register_glb(Path::new(config))
+                .and_then(|paint| serde_json::to_writer(io::stdout().lock(), &paint).map_err(Into::into))
         }
         [command, config, flags @ ..] if command == "gltf-embed"
             && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {

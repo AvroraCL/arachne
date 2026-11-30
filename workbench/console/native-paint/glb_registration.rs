@@ -3,6 +3,7 @@
 use crate::document_png::encode;
 use crate::glb_binary::write_glb;
 use crate::glb_history::Retention;
+use crate::glb_texture_maps::registration_maps;
 use crate::glb_topology::write_model_topology;
 use crate::mesh_vectors::{cross, difference, dot, unit, Point};
 use crate::model_transform::{compose, replay_steps, Matrix, Step};
@@ -11,11 +12,12 @@ use crate::registration_surface::{drawable_uv, normal_basis, paint_uv, transform
 use indexmap::IndexMap;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, value::{to_raw_value, RawValue}};
+use crate::render_png::png_size_matches;
 use crate::file_hash::{digest_hex, sha256_reader};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -32,12 +34,36 @@ struct Config {
     previous_model: Option<PathBuf>,
     retention: Option<Retention>,
     target_material: Option<String>,
+    texture_import: Option<TextureImport>,
     #[serde(default)]
     position_replay: Vec<Step>,
     #[serde(default)]
     marked_materials: Vec<String>,
     #[serde(default)]
     transmission_materials: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TextureImport {
+    out: PathBuf,
+    layer_id: String,
+}
+
+#[derive(Serialize)]
+pub struct ImportedPaint {
+    assets: IndexMap<String, ImportedImage>,
+    layer: serde_json::Value,
+}
+
+#[derive(Serialize)]
+struct ImportedImage {
+    id: String,
+    sha256: String,
+    file: String,
+    name: String,
+    width: u32,
+    height: u32,
 }
 
 #[derive(Deserialize)]
@@ -342,7 +368,64 @@ fn write_json(path: &Path, value: impl Serialize) -> Result<()> {
     Ok(())
 }
 
-pub fn register_glb(config_file: &Path) -> Result<()> {
+pub(crate) fn import_paint(
+    out: &Path,
+    layer_id: &str,
+    channels: &[&str],
+    base: impl Serialize,
+    material: Option<&str>,
+) -> Result<ImportedPaint> {
+    let catalog: serde_json::Value = serde_json::from_str(
+        include_str!("uv-selection-wasm/src/material_graph/catalog.json"),
+    )?;
+    let mut maps = IndexMap::new();
+    let mut assets = IndexMap::new();
+    let mut enabled = IndexMap::from([("color", false), ("metallic", false), ("roughness", false)]);
+    for &channel in channels {
+        let label = catalog["channels"][channel]["name"].as_str().ok_or("源贴图通道无效")?;
+        let source = out.join(format!("{channel}.png"));
+        let mut input = BufReader::new(File::open(&source)?);
+        if input.get_ref().metadata()?.len() > 64 * 1024 * 1024 {
+            return Err("源贴图转换后超过 64 MiB".into());
+        }
+        let mut header = [0; 24];
+        input.read_exact(&mut header)?;
+        let width = u32::from_be_bytes(header[16..20].try_into()?);
+        let height = u32::from_be_bytes(header[20..24].try_into()?);
+        if width == 0 || height == 0 || !png_size_matches(&header, [width, height]) {
+            return Err("源贴图 PNG 尺寸无效".into());
+        }
+        let id = sha256_reader(header.as_slice().chain(input))?;
+        maps.insert(channel, id.clone());
+        enabled.insert(channel, true);
+        if !assets.contains_key(&id) {
+            let file = format!("paint-{id}.png");
+            fs::rename(source, out.join(&file))?;
+            let name = if let Some(material) = material {
+                let mut used = 0;
+                format!("{material} · {label}").trim().chars().take_while(|c| {
+                    used += c.len_utf16();
+                    used <= 100
+                }).collect()
+            } else {
+                format!("源材质_{label}.png")
+            };
+            assets.insert(id.clone(), ImportedImage {
+                id: id.clone(), sha256: id, file, name, width, height,
+            });
+        }
+    }
+    Ok(ImportedPaint {
+        assets,
+        layer: json!({
+            "id":layer_id,"kind":"fill","name":"源材质贴图","visible":true,"opacity":1,
+            "blend":"normal","channels":enabled,"values":base,"maps":maps,
+            "x":0.5,"y":0.5,"scale":1,"rotation":0,"mask":null
+        }),
+    })
+}
+
+pub fn register_glb(config_file: &Path) -> Result<Option<ImportedPaint>> {
     let config: Config = serde_json::from_reader(BufReader::new(File::open(config_file)?))?;
     let input = fs::read(&config.input)?;
     let model = RegisteredGlb::parse_mode(&input, true)?;
@@ -352,7 +435,8 @@ pub fn register_glb(config_file: &Path) -> Result<()> {
     let selected = choose_material(&config, &metadata, &summary, model.plan.fallback)?;
     let (base, rgb) = base_material(&metadata, selected)?;
     let output = config.out.join("model.glb");
-    write_glb(&output, &serde_json::to_vec(&metadata.document)?, model.binary)?;
+    let normalized = serde_json::to_vec(&metadata.document)?;
+    write_glb(&output, &normalized, model.binary)?;
     let sha = sha256_reader(File::open(output)?)?;
     let input_sha = digest_hex(Sha256::digest(&input));
     write_model_topology(&model, &sha, &config.out.join("topology.json"))?;
@@ -369,13 +453,25 @@ pub fn register_glb(config_file: &Path) -> Result<()> {
             definition["history"] = serde_json::to_value(history)?;
         }
     }
-    write_json(&config.out.join("metadata.json"), definition)?;
+    let base_image = config.out.join("base.png");
     if config.previous_model.is_none() {
         let mut info = png::Info::with_size(4096, 4096);
         info.color_type = png::ColorType::Rgb;
         let row = rgb.repeat(4096);
-        fs::write(config.out.join("base.png"), encode(info, false, |_| &row)?)?;
+        fs::write(&base_image, encode(info, false, |_| &row)?)?;
     }
+    let paint = if let Some(textures) = &config.texture_import {
+        let channels = registration_maps(&normalized, model.binary, selected, &textures.out, &base_image)?;
+        if channels.is_empty() {
+            None
+        } else {
+            definition["importedMaps"] = json!(channels);
+            Some(import_paint(&textures.out, &textures.layer_id, &channels, &base, None)?)
+        }
+    } else {
+        None
+    };
+    write_json(&config.out.join("metadata.json"), definition)?;
     let center: Point = std::array::from_fn(|i| (summary.minimum[i] + summary.maximum[i]) / 2.0);
     let diagonal = difference(summary.maximum, summary.minimum);
     let span = (1.12 * dot(diagonal, diagonal).sqrt()).max(0.001);
@@ -386,5 +482,5 @@ pub fn register_glb(config_file: &Path) -> Result<()> {
             "angle_margin":0.08,"min_projection_cos":0.2,"grazing_cos":0.2,"projection_exclude_objects":[],
             "projection_exclude_regions":[],"projection_exclude_materials":[],"guide":{"facing_power":3}}
     }))?;
-    Ok(())
+    Ok(paint)
 }

@@ -3,9 +3,11 @@
 use crate::bicubic_resize::bilinear_rgb;
 use crate::document_png::{encode, glb_png_rgba};
 use crate::glb_image::Image;
+use crate::glb_registration::{import_paint, ImportedPaint};
 use crate::registered_glb::RegisteredGlb;
+use indexmap::IndexMap;
 use png::{ColorType, DeflateCompression, Encoder, Filter};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Write};
@@ -22,12 +24,41 @@ const MAP_SIDE: usize = 4096;
 struct Config {
     input: PathBuf,
     name: String,
+    #[serde(flatten)]
+    options: Options,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Options {
     out: PathBuf,
     #[serde(default)]
     overrides: Overrides,
     #[serde(default)]
     all_channels: bool,
     base_path: Option<PathBuf>,
+}
+
+#[derive(Deserialize)]
+struct SlotConfig {
+    input: PathBuf,
+    out: PathBuf,
+    slots: Vec<Slot>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Slot {
+    name: String,
+    layer_id: String,
+    #[serde(default)]
+    overrides: Overrides,
+}
+
+#[derive(Serialize)]
+pub struct SlotMaps {
+    directory: usize,
+    paint: ImportedPaint,
 }
 
 #[derive(Default, Deserialize)]
@@ -430,17 +461,59 @@ pub fn extract_glb_texture_maps(path: &Path) -> Result<Vec<&'static str>> {
     let data = fs::read(&config.input)?;
     let registered = RegisteredGlb::parse(&data)?;
     let doc: Document<'_> = serde_json::from_slice(registered.metadata)?;
-    let named = doc.materials.iter().find(|raw| serde_json::from_str::<Named>(raw.get())
-        .is_ok_and(|name| name.name.as_deref() == Some(config.name.as_str())));
-    let Some(named) = named else {
-        if config.all_channels && config.name == "(none)" &&
+    let Some(named) = find_material(&doc, &config.name) else {
+        if config.options.all_channels && config.name == "(none)" &&
             registered.plan.primitives.iter().any(|part| part.material < 0)
         {
             return Ok(Vec::new());
         }
         return Err("找不到指定的 GLB 源材质".into());
     };
-    let material: Material = serde_json::from_str(named.get())?;
+    convert_maps(&doc, registered.binary, named, config.options)
+}
+
+fn find_material<'a>(doc: &Document<'a>, name: &str) -> Option<&'a RawValue> {
+    doc.materials.iter().copied().find(|raw| serde_json::from_str::<Named>(raw.get())
+        .is_ok_and(|material| material.name.as_deref() == Some(name)))
+}
+
+pub fn seed_glb_slot_maps(config_file: &Path) -> Result<IndexMap<String, SlotMaps>> {
+    let config: SlotConfig = serde_json::from_reader(BufReader::new(File::open(config_file)?))?;
+    let data = fs::read(&config.input)?;
+    let model = RegisteredGlb::parse(&data)?;
+    let doc: Document<'_> = serde_json::from_slice(model.metadata)?;
+    let mut result = IndexMap::new();
+    for (directory, slot) in config.slots.into_iter().enumerate() {
+        let material = find_material(&doc, &slot.name).ok_or("找不到指定的 GLB 源材质")?;
+        let out = config.out.join(directory.to_string());
+        let channels = convert_maps(&doc, model.binary, material, Options {
+            out: out.clone(), overrides: slot.overrides, all_channels: false, base_path: None,
+        })?;
+        // The host supplies the effective base from the edited project revision.
+        let paint = import_paint(&out, &slot.layer_id, &channels, (), Some(&slot.name))?;
+        result.insert(slot.name, SlotMaps { directory, paint });
+    }
+    Ok(result)
+}
+
+pub(crate) fn registration_maps(
+    metadata: &[u8],
+    binary: &[u8],
+    index: isize,
+    output: &Path,
+    base: &Path,
+) -> Result<Vec<&'static str>> {
+    let Ok(index) = usize::try_from(index) else { return Ok(Vec::new()) };
+    let doc: Document<'_> = serde_json::from_slice(metadata)?;
+    let material = doc.materials.get(index).ok_or("找不到指定的 GLB 源材质")?;
+    convert_maps(&doc, binary, material, Options {
+        out: output.to_owned(), overrides: Overrides::default(), all_channels: true,
+        base_path: Some(base.to_owned()),
+    })
+}
+
+fn convert_maps(doc: &Document<'_>, binary: &[u8], material: &RawValue, config: Options) -> Result<Vec<&'static str>> {
+    let material: Material = serde_json::from_str(material.get())?;
     let [r, g, b, a] = material.pbr_metallic_roughness.base_color_factor;
     let color = config.overrides.color.as_deref().map(color_override).transpose()?.unwrap_or([r, g, b]);
     let metallic = config.overrides.metallic.unwrap_or(material.pbr_metallic_roughness.metallic_factor);
@@ -448,7 +521,7 @@ pub fn extract_glb_texture_maps(path: &Path) -> Result<Vec<&'static str>> {
     let mut output = Vec::new();
     let mut convert = |info: Option<&TextureInfo>, layers: &[Layer], color| -> Result<()> {
         if let Some(info) = info {
-            maps_for_texture(&doc, registered.binary, info, layers, color, &config.out)?;
+            maps_for_texture(doc, binary, info, layers, color, &config.out)?;
             output.extend(layers.iter().map(|layer| layer.name()));
         }
         Ok(())

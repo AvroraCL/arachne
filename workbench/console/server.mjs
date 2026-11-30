@@ -432,7 +432,9 @@ const server=http.createServer(async(req,res)=>{
         const changesRenderVisibility=b.revision===doc.revision&&Array.isArray(b.operations)&&b.operations.length<=128&&b.operations.some(op=>op?.op==='renderVisibility');
         const sourceVisibility=changesRenderVisibility?(renderSceneObjects(doc)).visibility:undefined;
         const seeds=await prepareTextureSetMaps(doc,b);
-        send(res,200,editPaint(changesRenderVisibility||seeds.size?read(id):doc,b,sourceVisibility,seeds));return;
+        try{send(res,200,editPaint(changesRenderVisibility||seeds?read(id):doc,b,sourceVisibility,seeds));}
+        finally{if(seeds)await fs.promises.rm(seeds.folder,{recursive:true,force:true});}
+        return;
       }
       if(operation==='render-session'){
         updateCyclesSession(doc,b,()=>listJobs(id));send(res,202,{accepted:true});return;

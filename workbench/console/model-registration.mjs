@@ -7,7 +7,7 @@ import {ROOT,DATA,atomic,forkProject,commit} from './store.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {verifyModelStepTargets} from './model-binding.mjs';
 import {freezeOriginalBinding} from './paint-surface-bindings.mjs';
-import {channelSpecs} from './public/paint-channels.mjs';
+import {copyProjectAssets} from './file-fingerprint.mjs';
 import {prepareModelUpdateGeometry} from './public/uv-selection-geometry.mjs';
 
 const execute=promisify(execFile);
@@ -24,10 +24,10 @@ export function historicalSource(source,sha){
     files:Object.fromEntries(coreRegistrationFiles.map(name=>[file(name),source.files[file(name)]]))};
 }
 
-export async function extractGlbTextureMaps(folder,input,name,out,{allChannels,overrides,basePath,executable}={}){
-  const file=path.join(folder,'glb-maps.json');
-  atomic(file,{input,name,out,allChannels,overrides,basePath});
-  const {stdout}=await execute(executable??paintToolsExecutable(),['glb-maps',file],{windowsHide:true,timeout:120000})
+export async function seedGlbSlotMaps(input,folder,slots){
+  const file=path.join(folder,'slot-maps.json');
+  atomic(file,{input,out:folder,slots});
+  const {stdout}=await execute(paintToolsExecutable(),['glb-slot-maps',file],{windowsHide:true,timeout:120000})
     .catch(error=>{throw Error(error.stderr?.trim()||'源材质贴图读取失败');});
   return JSON.parse(stdout);
 }
@@ -36,23 +36,17 @@ export async function registerGlb(input,scratch,{material,textureOutput,previous
   const staging=path.join(scratch,'registration');
   const config=path.join(scratch,'input.json');
   await fs.mkdir(staging);
-  atomic(config,{input,out:staging,material,previousModel,targetMaterial,positionReplay,markedMaterials,transmissionMaterials,retention});
+  const textureImport=textureOutput?{out:textureOutput,layerId:randomUUID()}:undefined;
+  atomic(config,{input,out:staging,material,previousModel,targetMaterial,positionReplay,markedMaterials,transmissionMaterials,retention,textureImport});
   try{
-    await execute(executable??paintToolsExecutable(),['glb-register',config,'--owned'],
+    const {stdout}=await execute(executable??paintToolsExecutable(),['glb-register',config,'--owned'],
       {cwd:ROOT,windowsHide:true,timeout:180000});
+    return {staging,paint:JSON.parse(stdout)};
   }catch(error){
     const reason=error.stderr?.trim();
     if(reason&&!/[\r\n]/.test(reason))throw Error(reason.slice(0,400));
     throw Error('GLB 登记失败，请检查文件格式和原 UV');
   }
-  if(textureOutput){
-    const file=path.join(staging,'metadata.json');
-    const metadata=JSON.parse(await fs.readFile(file,'utf8'));
-    const importedMaps=await extractGlbTextureMaps(scratch,path.join(staging,'model.glb'),metadata.material,textureOutput,
-      {allChannels:true,basePath:path.join(staging,'base.png'),executable});
-    if(importedMaps.length)atomic(file,{...metadata,importedMaps});
-  }
-  return staging;
 }
 export async function importGltfProject(input,scratch,name,{material,attachments,preserveTextures}){
   const output=path.join(scratch,'converted.glb'),config=path.join(scratch,'gltf.json');
@@ -86,34 +80,13 @@ export async function importObjProject(input,scratch,name,{material,attachments,
 }
 export async function importGlbProject(input,scratch,name,material,{preserveTextures=true}={}){
   const textureOutput=preserveTextures?path.join(scratch,'paint-maps'):undefined;
-  const staging=await registerGlb(input,scratch,{material,textureOutput});
-  const {importedMaps=[]}=JSON.parse(await fs.readFile(path.join(staging,'metadata.json'),'utf8'));
-  const maps={},images=new Map();
-  for(const channel of importedMaps){
-    if(!Object.hasOwn(channelSpecs,channel))throw Error('源贴图通道无效');
-    const source=path.join(textureOutput,channel+'.png');
-    const stat=await fs.stat(source);
-    if(stat.size>64*1024*1024)throw Error('源贴图转换后超过 64 MiB');
-    let dimensions;
-    const id=await sha256File(source,{inspectHead:bytes=>{dimensions={width:bytes.readUInt32BE(16),height:bytes.readUInt32BE(20)};}});
-    maps[channel]=id;
-    if(!images.has(id))images.set(id,{source,entry:{id,sha256:id,file:'paint-'+id+'.png',
-      name:'源材质_'+channelSpecs[channel].name+'.png',...dimensions}});
-  }
+  const {staging,paint}=await registerGlb(input,scratch,{material,textureOutput});
   return installGlbRegistration(staging,doc=>{
-    if(images.size){
-      doc.paint.assets=Object.fromEntries([...images].map(([id,item])=>[id,item.entry]));
-      doc.paint.layers.push({id:randomUUID(),kind:'fill',name:'源材质贴图',visible:true,opacity:1,blend:'normal',
-        channels:{color:false,metallic:false,roughness:false,...Object.fromEntries(importedMaps.map(key=>[key,true]))},
-        values:{...doc.paint.base},maps,x:.5,y:.5,scale:1,rotation:0,mask:null});
-    }
-    return forkProject(doc.id,doc,name,async destination=>{
-      for(const {entry,source} of images.values()){
-        const file=path.join(destination,entry.file);
-        await fs.copyFile(source,file);
-        if(await sha256File(file)!==entry.sha256)throw Error('复制源贴图时素材指纹变化');
-      }
-    });
+    if(!paint)return forkProject(doc.id,doc,name);
+    doc.paint.assets=paint.assets;
+    doc.paint.layers.push(paint.layer);
+    const files=Object.values(paint.assets).map(({file,sha256})=>({file,sha256,changed:'复制源贴图时素材指纹变化'}));
+    return forkProject(doc.id,doc,name,destination=>copyProjectAssets(textureOutput,destination,files));
   });
 }
 export async function updateProjectGlb(doc,revision,input,scratch){
@@ -126,7 +99,7 @@ export async function updateProjectGlb(doc,revision,input,scratch){
     [name,Boolean(factors.mark),factors.transmission!==undefined]);
   const {replayCount,markedMaterials,transmissionMaterials}=prepareModelUpdateGeometry({oldSha,modeling,materials});
   const positionReplay=replayCount?modeling.steps.slice(0,replayCount):undefined;
-  const staging=await registerGlb(input,scratch,{
+  const {staging}=await registerGlb(input,scratch,{
     previousModel:doc.source.reviewSource,targetMaterial:doc.source.material,positionReplay,
     markedMaterials,transmissionMaterials,
     retention:{oldSha,baseImage:doc.source.baseImage,history:doc.source.history,files:doc.source.files,

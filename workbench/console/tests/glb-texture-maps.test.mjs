@@ -8,7 +8,7 @@ test('embedded GLB textures seed editable maps with the right channels, alpha an
   skip:existsSync(paintToolsPath())?false:'build the Rust workbench tools to verify GLB maps'
 },()=>{
   execFileSync(pythonExecutable(),['-B','-c',String.raw`
-import io,json,struct,subprocess,sys,tempfile
+import hashlib,io,json,struct,subprocess,sys,tempfile
 from pathlib import Path
 from PIL import Image
 from tests.glb_fixtures import write_glb
@@ -72,8 +72,45 @@ with tempfile.TemporaryDirectory() as temp:
     write_glb(file,scene,data)
     result=run(file,allChannels=True)
     assert result.returncode==0,result.stderr
-    assert json.loads(result.stdout)==['color','alpha','metallic','roughness','normal','ao','emission']
+    channels=['color','alpha','metallic','roughness','normal','ao','emission']
+    assert json.loads(result.stdout)==channels
     assert sample('ao')==186 and sample('normal')[1]>210 and sample('emission')[1]<197
+
+    registered=root/'登记',root/'素材'
+    registered[0].mkdir()
+    config.write_text(json.dumps(dict(input=str(file),out=str(registered[0]),
+        textureImport={'out':str(registered[1]),'layerId':'source-maps'})),encoding='utf8')
+    result=subprocess.run([sys.argv[1],'glb-register',config],capture_output=True,encoding='utf8')
+    assert result.returncode==0,result.stderr
+    paint=json.loads(result.stdout)
+    assert paint['layer']['id']=='source-maps'
+    assert paint['layer']['name']=='源材质贴图'
+    assert set(paint['layer']['maps'])==set(channels)
+    assert set(paint['layer']['channels'])==set(channels)
+    for channel in channels:
+        asset=paint['assets'][paint['layer']['maps'][channel]]
+        expected=(out/(channel+'.png')).read_bytes()
+        assert asset['id']==asset['sha256']==hashlib.sha256(expected).hexdigest()
+        assert (asset['width'],asset['height'])==(5,3)
+        assert (registered[1]/asset['file']).read_bytes()==expected
+    metadata=json.loads((registered[0]/'metadata.json').read_bytes())
+    assert metadata['importedMaps']==channels
+    assert metadata['uv_before']==metadata['uv_after']
+
+    slot_maps=root/'纹理集'
+    config.write_text(json.dumps(dict(input=str(registered[0]/'model.glb'),out=str(slot_maps),
+        slots=[{'name':name,'layerId':'slot-source-maps'}])),encoding='utf8')
+    result=subprocess.run([sys.argv[1],'glb-slot-maps',config],capture_output=True,encoding='utf8')
+    assert result.returncode==0,result.stderr
+    slot=json.loads(result.stdout)[name]
+    layer=slot['paint']['layer']
+    assert set(layer['maps'])==set(channels[:4])
+    assert layer['id']=='slot-source-maps'
+    for channel,id in layer['maps'].items():
+        expected=(out/(channel+'.png')).read_bytes()
+        asset=slot['paint']['assets'][id]
+        assert id==hashlib.sha256(expected).hexdigest()
+        assert (slot_maps/str(slot['directory'])/asset['file']).read_bytes()==expected
 
     scene['bufferViews'][2]['byteLength']=len(data)+100
     bad=root/'越界贴图.glb'

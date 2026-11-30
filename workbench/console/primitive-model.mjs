@@ -36,7 +36,7 @@ async function registerPrimitive(kind){
   try{
     const input=path.join(scratch,'model.glb');
     await fs.writeFile(input,glb);
-    const staging=await registerGlb(input,scratch);
+    const {staging}=await registerGlb(input,scratch);
     const document=await describeGlbRegistration(folder,id,staging);
     await fs.mkdir(path.dirname(folder),{recursive:true});
     await fs.rename(staging,folder);

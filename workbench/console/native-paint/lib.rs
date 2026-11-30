@@ -285,7 +285,7 @@ pub use legacy_viewport::finish_legacy_viewport;
 mod glb_surface_cache;
 pub use glb_surface_cache::rebuild_glb_surface;
 mod glb_texture_maps;
-pub use glb_texture_maps::extract_glb_texture_maps;
+pub use glb_texture_maps::{extract_glb_texture_maps, seed_glb_slot_maps};
 mod glb_mesh_export;
 mod paint_glb_export;
 pub use paint_glb_export::{export_model_glb, export_paint_glb};

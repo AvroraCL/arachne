@@ -21,7 +21,7 @@ export async function nativeDemoTemplate(executable){
       const input=path.join(scratch,'demo.glb');
       const tools=executable??paintToolsExecutable();
       await execute(tools,['demo-glb',input],{windowsHide:true,timeout:20000});
-      const staging=await registerGlb(input,scratch,{executable:tools});
+      const {staging}=await registerGlb(input,scratch,{executable:tools});
       const document=await describeGlbRegistration(demo,nativeDemoProjectId,staging,tools);
       atomic(path.join(staging,'project.json'),{...document,source:portableSource(document.source),
         name:'示例模型 · PBR 涂装',revision:0,updated:new Date().toISOString()});

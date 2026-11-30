@@ -24,6 +24,8 @@ mod preview_reply;
 #[cfg(target_arch = "wasm32")]
 mod project_catalog;
 #[cfg(target_arch = "wasm32")]
+mod slot_assets;
+#[cfg(target_arch = "wasm32")]
 mod transaction;
 #[cfg(target_arch = "wasm32")]
 mod workspace_paths;
