@@ -92,13 +92,19 @@ export function isolateImageLayer(layers,id){
   return [root,...children.map(index=>layers[index])];
 }
 
-export function imageLayersBefore(layers,item,clippedBase){
-  return applySourceRange(layers,drawingLayerPlan('before',layers,undefined,{targetId:item.id,anchorId:clippedBase?.id}));
-}
-
 export function imageLayersBeforeAdjustment(layers,id){
   const range=drawingLayerPlan('beforeAdjustment',layers,undefined,{targetId:id});
   return range===null?null:applySourceRange(layers,range);
+}
+
+export function previewImageLayers(layers,preview){
+  return drawingLayerPlan('preview',layers,undefined,{preview}).map(({index,detach,unclip})=>{
+    if(!detach)return layers[index];
+    const layer={...layers[index]};
+    delete layer.parentId;
+    if(unclip)layer.clipped=false;
+    return layer;
+  });
 }
 
 function applySourceRange(layers,range){

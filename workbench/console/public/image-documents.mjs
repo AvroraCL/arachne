@@ -9,9 +9,9 @@ import {paintChannels} from './paint-channels.mjs';
 import {maxUVFeather,imageSelectionFields as uvShapeFields,uvShapePayload,validSelectionOutline} from './uv-selection-region.mjs';
 import {checkImageAdjustment,imageBlendModes} from './image-adjustments.mjs';
 import {validImageShape} from './image-shapes.mjs';
-import {layerChildren,layerLockOwner,layerParent,layerTreeOrder} from './paint-layer-tree.mjs';
+import {layerLockOwner,layerParent,layerTreeOrder} from './paint-layer-tree.mjs';
 import {arrangeImageLayer,duplicateImageLayer,groupImageLayers,imageGroupBlend,
-  imageStackBase,planImageLayerInsertion,removeImageLayer,setImageLayerClipping,ungroupImageLayer,validateImageLayerTree} from './image-layer-tree.mjs';
+  imageStackBase,planImageLayerInsertion,previewImageLayers,removeImageLayer,setImageLayerClipping,ungroupImageLayer,validateImageLayerTree} from './image-layer-tree.mjs';
 import {duplicateImageLayerBatch,imageLayerLimit,planImageLayerDelete,planImageLayerMove} from './image-layer-batch.mjs';
 import {isStrokeBlock,checkStrokeBlock} from './stroke-blocks.mjs';
 import {imageLayoutTargets} from './image-layout.mjs';
@@ -85,20 +85,7 @@ export const hasImageLayerMask=layer=>!!layer&&(layer.maskEnabled||Array.isArray
 export const imageClippingBase=imageStackBase;
 export {imageLayersBeforeAdjustment} from './image-layer-tree.mjs';
 export function visibleImageLayers(layers){
-  const visible=new Set();
-  function visit(parent){
-    let baseVisible=false;
-    for(const layer of layerChildren(layers,parent)){
-      const active=layer.visible&&layer.opacity>0;
-      if(!layer.clipped)baseVisible=active&&!['adjustment','group'].includes(layer.kind);
-      if(active&&(!layer.clipped||baseVisible)){
-        visible.add(layer.id);
-        if(layer.kind==='group')visit(layer.id);
-      }
-    }
-  }
-  visit(null);
-  return layers.filter(layer=>visible.has(layer.id));
+  return previewImageLayers(layers);
 }
 export function clearImageLayerMask(layer){
   layer.maskEnabled=false;

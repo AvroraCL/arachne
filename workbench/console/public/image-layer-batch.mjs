@@ -14,7 +14,8 @@ export function drawingLayerPlan(operation,layers,ids,fields){
       visible:!!layer.visible,opacity:layer.opacity,blend:layer.blend,backdrop:layer.blendIf?.backdrop,
       hasStyle:hasImageStyle(layer),decontaminate:!!layer.edgeDecontaminate?.amount,maskEnabled:!!layer.maskEnabled
     });
-    if(operation==='before'||operation==='beforeAdjustment')item.blend=layer.blend;
+    if(operation==='beforeAdjustment')item.blend=layer.blend;
+    if(operation==='preview')Object.assign(item,{visible:!!layer.visible,opacity:layer.opacity??0,blend:layer.blend});
     return item;
   });
   return planLayerStack({operation,layers:metadata,ids,...fields});

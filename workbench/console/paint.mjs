@@ -7,13 +7,13 @@ import {documentFrame,editingSide,previewDimensions,thumbnailDimensions} from '.
 import {libraryFill,insertMaterialLayers} from './public/smart-material-placement.mjs';
 import {validPenPath} from './public/image-pen-path.mjs';
 import {textDefaults,textFonts,textEffects,checkStyleFields,paragraphOrigin} from './public/image-text-style.mjs';
-import {imageColorSpaces,materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,imageLayersBeforeAdjustment,visibleImageLayers,imageLayerDefaults,imageClippingBase,imageLayerAssets,clearImageLayerMask,imageCoverageSources,hasImageLayerMask} from './public/image-documents.mjs';
+import {imageColorSpaces,materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,visibleImageLayers,imageLayerDefaults,imageClippingBase,imageLayerAssets,clearImageLayerMask,imageCoverageSources,hasImageLayerMask} from './public/image-documents.mjs';
 import {layoutKinds} from './public/image-layout.mjs';
 import {imagePlacement,warpPoint} from './public/image-warp.mjs';
-import {imageLayersBefore,imageLayersThrough,isolateImageLayer} from './public/image-layer-tree.mjs';
+import {imageLayersThrough,isolateImageLayer,previewImageLayers} from './public/image-layer-tree.mjs';
 import {imageCombineLabels,planImageCombine} from './public/image-layer-combine.mjs';
 import {imageLayerLimit} from './public/image-layer-batch.mjs';
-import {imageStrokeQueueLimit,strokeReceiptLimit,strokeTarget} from './public/image-stroke-queue.mjs';
+import {imageStrokeQueueLimit,strokeHeader,strokeReceiptLimit,strokeTarget} from './public/image-stroke-queue.mjs';
 import {validateObjectNames} from './public/scene-object-names.mjs';
 import {paintChannels,legacyChannels,channelSpecs,activePaintChannels,channelBlendChoices} from './public/paint-channels.mjs';
 import {checkedTexturePreset,textureExportPresets} from './public/texture-export-presets.mjs';
@@ -46,7 +46,7 @@ import {checkRenderPreset,renderBookmarkLimit} from './public/paint-delivery-opt
 import {checkRenderVisibility,updateRenderVisibility} from './public/render-visibility.mjs';
 import {checkRenderOptics} from './public/render-optics.mjs';
 import {checkRenderRegion,renderRegionPixels} from './public/render-region.mjs';
-import {checkSourceMaterials,editSourceMaterial,checkProjector,validSelectionGeometry,validSelectionTransformGeometry,
+import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,validSelectionGeometry,validSelectionTransformGeometry,
   validBrushPathGeometry,validBrushTipGeometry,validWorldHitGeometry} from './public/uv-selection-geometry.mjs';
 import {layerParent,layerIsVisible,layerLockOwner,hasMaterialMask,materialMaskFields} from './public/paint-layer-tree.mjs';
 import {applyMaterialLayerArrangement,planMaterialLayers} from './public/material-layer-plan.mjs';
@@ -705,29 +705,6 @@ export function paintInput(doc,binding=paintBinding(doc)){
   return {activeChannels:activePaintChannels(paint),fillMaterialPlans:fillMaterialPlans(doc),materialPlan:compileMaterialGraph(doc.paint.materialGraph,doc.paint.assets),materialFingerprint:materialFingerprint(doc),source:doc.source,paint,revision:doc.revision,bindingFingerprint:binding,...(modelFingerprint(doc)?{modelFingerprint:modelFingerprint(doc)}:{}),
     assets:Object.fromEntries(Object.keys(doc.paint.assets).map(id=>[id,assetPath(doc,id)]))};
 }
-function liveOperationAllowed(doc,operation){
-  if(operation.op==='image')return ['stroke','transform','clear','updateLayer','layoutLayers','transformMask'].includes(operation.action)||
-    operation.action==='addLayer'&&['gradient','shape'].includes(operation.kind);
-  if(operation.op==='shader')return true;
-  if(operation.op==='library')return operation.library==='materials'&&operation.action==='update'&&Object.hasOwn(doc.paint.materials??{},operation.id);
-  if(['stroke','transformUV'].includes(operation.op))return true;
-  const keys=Object.keys(operation.patch||{});
-  if(!keys.length)return false;
-  if(operation.op==='baseChannels')return keys.every(key=>channels.includes(key));
-  if(operation.op==='base')return keys.every(key=>channels.includes(key));
-  if(operation.op!=='update')return false;
-  const item=doc.paint.layers.find(layer=>layer.id===operation.id);
-  if(!item)return false;
-  if(item.kind==='group')return keys.every(key=>key==='opacity'||key==='maskEffects');
-  const allowed=['opacity','values','maskEffects'];
-  if(item.kind==='fill')allowed.push('tiling','fillProjection');
-  if(item.kind==='decal'){
-    if(item.projector)allowed.push('projector');
-    else allowed.push('x','y','scale','rotation',...(item.space==='uv'?['uvScale']:[]));
-  }
-  return keys.every(key=>allowed.includes(key));
-}
-
 export async function bakeMaterialStack(compose,input,run,{signal,onRasterize,onBake}={}){
   atomic(input,compose);
   let directory;
@@ -748,30 +725,25 @@ export async function bakeMaterialStack(compose,input,run,{signal,onRasterize,on
   }
 }
 function liveDraftOperations(doc,operation,operations,imageDocumentId){
-  if(operations!==undefined){
-    if(operation||!Array.isArray(operations)||!operations.length||operations.length>imageStrokeQueueLimit)
-      throw Error('实时笔触批次无效');
-    const first=strokeTarget(operations[0]);
-    if(!first||imageDocumentId!==undefined&&(first[0]!=='image'||first[1]!==imageDocumentId)||
-       operations.some(edit=>{const key=strokeTarget(edit);return !key||key[0]!==first[0]||key[1]!==first[1]||first[0]!=='image'&&key.some((value,index)=>value!==first[index]);}))
-      throw Error('图像笔触必须属于同一文档，材质笔触必须属于同一图层和目标');
-    return operations;
-  }
-  if(!operation)return [];
-  if(!liveOperationAllowed(doc,operation)||
-     imageDocumentId!==undefined&&(operation.op!=='image'||operation.documentId!==imageDocumentId))
-    throw Error('实时预览仅接受当前目标的笔触、变换或材质参数');
-  return [operation];
+  const hasBatch=operations!==undefined;
+  if(!operation&&!hasBatch)return [];
+  const item=operation?.op==='update'?doc.paint.layers.find(layer=>layer.id===operation.id):null;
+  processPreviewRequest({check:'drafts',documentId:imageDocumentId,inDocument:imageDocumentId!==undefined,hasBatch,
+    operation:operation?{...strokeHeader(operation),kind:operation.kind,library:operation.library,
+      keys:Object.keys(operation.patch||{})}:undefined,
+    batch:Array.isArray(operations)&&operations.length<=imageStrokeQueueLimit?operations.map(strokeHeader):null,
+    layer:item?{kind:item.kind,projected:!!item.projector,uv:item.space==='uv'}:null,
+    registeredMaterial:operation?.op==='library'&&Object.hasOwn(doc.paint.materials??{},operation.id),
+    channels:operation?.op==='base'||operation?.op==='baseChannels'?channels:undefined});
+  return hasBatch?operations:[operation];
 }
 export function livePaintInput(doc,{revision,operation,operations,inspectMask,isolatedLayer,pickUv,uvGuide,rawLayer=false,resolution=256,format='legacy'}){
   if(doc.revision!==revision)throw revisionError(doc);
-  if(!['legacy','pbr8'].includes(format))throw Error('实时贴图格式无效');
-  if(typeof rawLayer!=='boolean'||rawLayer&&(operation||operations||inspectMask||isolatedLayer===undefined||resolution!==256||pickUv!==undefined))throw Error('图层缩略图仅支持已保存的单层 256px 预览');
+  processPreviewRequest({check:'material',format,resolution,rawLayer,hasDrafts:!!(operation||operations),
+    inspect:!!inspectMask,isolated:isolatedLayer!==undefined,picking:pickUv!==undefined,pickUv});
   if(pickUv!==undefined){
-    if(!Array.isArray(pickUv)||pickUv.length!==2||!pickUv.every(unit))throw Error('表面 UV 坐标无效');
     return {source:doc.source,bindingFingerprint:paintBinding(doc),pickUv};
   }
-  if(![256,512,4096].includes(resolution))throw Error('实时预览分辨率无效');
   const edits=liveDraftOperations(doc,operation,operations);
   if(resolution===4096&&edits.length)throw Error('4K 实时预览仅接受已保存的工程修订');
   const next=edits.length?applyOperations(structuredClone(doc),edits):doc;
@@ -784,61 +756,29 @@ export function livePaintInput(doc,{revision,operation,operations,inspectMask,is
 export function imageDocumentInput(doc,{revision,documentId,operation,operations,inspectMask,isolatedImageLayer,beforeImageLayer,window,windowOnly=false,movePlane,brushTile,opacityLayer,documentView=false,resolution=256,histogram=false}){
   if(doc.revision!==revision)throw revisionError(doc);
   const edits=liveDraftOperations(doc,operation,operations,documentId);
-  if(brushTile!==undefined){
-    const box=brushTile?.window;
-    if(edits.length||window||inspectMask||isolatedImageLayer||beforeImageLayer!==undefined||resolution!==256||
-       typeof brushTile?.layerId!=='string'||!Array.isArray(box)||box.length!==3||box[2]!==512||
-       !box.slice(0,2).every(n=>Number.isInteger(n)&&n>=0&&n+512<=4096))throw Error('笔刷局部底图范围无效');
-  }
-  if(typeof windowOnly!=='boolean'||windowOnly&&!window)throw Error('局部预览范围无效');
-  if(window!==undefined){
-    if(!Array.isArray(window)||window.length!==3||!window.every(Number.isInteger))throw Error('局部预览范围无效');
-    const [x,y,side]=window;
-    if(![256,512,768,1024,1536,2048].includes(side)||x<0||y<0||x+side>4096||y+side>4096||
-       isolatedImageLayer&&(edits.length||inspectMask)||beforeImageLayer!==undefined||(!edits.length&&resolution!==256)||edits.some(edit=>edit.op!=='image'))
-      throw Error('局部预览范围无效');
-  }
-  if(![64,128,256,512,1024,4096].includes(resolution)||resolution===4096&&window)throw Error('图像预览尺寸无效');
+  processPreviewRequest({check:'image',resolution,window,hasWindow:window!==undefined,windowOnly,
+    brushTile:brushTile===undefined?undefined:{layerId:brushTile?.layerId,window:brushTile?.window},hasBrushTile:brushTile!==undefined,
+    inspect:!!inspectMask,isolated:!!isolatedImageLayer,beforeAdjustment:beforeImageLayer!==undefined,opacity:opacityLayer!==undefined,
+    moving:movePlane!==undefined,documentView:!!documentView,histogram,hasEdits:!!edits.length,imageEdits:edits.every(edit=>edit?.op==='image')});
   const next=edits.length?applyOperations(structuredClone(doc),edits):doc;
   if(!Object.hasOwn(next.paint.imageDocuments??{},documentId))throw Error('图像文档不存在');
   const image=next.paint.imageDocuments[documentId];
   const opacityPlan=opacityLayer===undefined?null:imageOpacityPlan(image,opacityLayer);
-  if(opacityLayer!==undefined&&(!opacityPlan||resolution!==4096||edits.length||inspectMask||
-      isolatedImageLayer||beforeImageLayer!==undefined||window||brushTile))
-    throw Error('不透明度交互预览参数无效');
-
-  if(isolatedImageLayer&&!image.layers.some(layer=>layer.id===isolatedImageLayer))throw Error('图像图层不存在');
-  if(inspectMask&&!image.layers.some(layer=>layer.id===inspectMask))throw Error('图像蒙版不存在');
-  if(beforeImageLayer!==undefined&&(edits.length||inspectMask||isolatedImageLayer||resolution>512))
-    throw Error('图像调整采样参数无效');
-  if(typeof histogram!=='boolean'||histogram&&(beforeImageLayer===undefined||resolution!==256||window||brushTile||movePlane||documentView))
-    throw Error('图像直方图采样参数无效');
-  const before=beforeImageLayer===undefined?null:imageLayersBeforeAdjustment(image.layers,beforeImageLayer);
-  if(beforeImageLayer!==undefined&&!before)throw Error('图像调整图层不存在');
-
+  if(opacityLayer!==undefined&&!opacityPlan)throw Error('不透明度交互预览参数无效');
   const thumbnail=documentView&&Boolean(isolatedImageLayer)&&resolution===64;
-  let planeLayers;
+  let preview={source:'composite',inspect:inspectMask||undefined};
   if(movePlane!==undefined){
-    const ids=movePlane?.ids,plane=movePlane?.plane;
-    if(!window||edits.length||brushTile||inspectMask||isolatedImageLayer||beforeImageLayer!==undefined||
-       !['background','content','underlay'].includes(plane)||!Array.isArray(ids)||!ids.length||ids.length>image.layers.length)
-      throw Error('移动图层预览参数无效');
-    const moving=new Set(ids),layers=image.layers.filter(layer=>moving.has(layer.id));
-    if(moving.size!==ids.length||layers.length!==ids.length||
-       layers.some(layer=>layer.parentId||!['image','shape'].includes(layer.kind)))throw Error('移动图层预览选择无效');
-    if(plane==='underlay')planeLayers=imageLayersBefore(image.layers,layers[0]);
-    else planeLayers=plane==='content'?layers:image.layers.filter(layer=>!moving.has(layer.id));
-  }
-  const selected=isolatedImageLayer
-    ?isolateImageLayer(image.layers,isolatedImageLayer)
-    :planeLayers??before??image.layers;
+    preview={source:'move',plane:movePlane?.plane,ids:movePlane?.ids};
+  }else if(isolatedImageLayer)preview={source:'isolated',target:isolatedImageLayer,inspect:inspectMask||undefined};
+  else if(beforeImageLayer!==undefined)preview={source:'beforeAdjustment',target:beforeImageLayer};
+  const selected=previewImageLayers(image.layers,preview);
   const layers=inspectMask
-    ?selected.filter(layer=>layer.id===inspectMask).map(({id,maskBase,maskStrokes,maskGradient,maskDensity,maskFeather,selectionSources,maskTransform,maskWarpSteps,brushSources})=>({
+    ?selected.map(({id,maskBase,maskStrokes,maskGradient,maskDensity,maskFeather,selectionSources,maskTransform,maskWarpSteps,brushSources})=>({
       id,maskBase,maskStrokes,...(maskGradient?{maskGradient}:{}),...(maskDensity!==undefined?{maskDensity}:{}),
       ...(maskFeather!==undefined?{maskFeather}:{}),...(selectionSources?{selectionSources}:{}),...(maskTransform?{maskTransform}:{}),
       ...(maskWarpSteps?{maskWarpSteps}:{}),...(brushSources?{brushSources}:{})
     }))
-    :visibleImageLayers(selected);
+    :selected;
   const embedded=embeddedDependencies(next.paint.imageDocuments,image.layers);
   const embeddedAssets=Object.fromEntries(Object.values(embedded).flatMap(source=>source.layers.flatMap(imageLayerAssets)).map(id=>[id,assetPath(next,id)]));
   const assetIds=new Set(layers.flatMap(imageLayerAssets));
@@ -865,11 +805,12 @@ export function imageDocumentInput(doc,{revision,documentId,operation,operations
 export function imageMoveTilesInput(doc,{revision,documentId,moveTiles}){
   const layers=doc.paint.imageDocuments?.[documentId]?.layers;
   const {parts,interleaved}=moveTiles??{};
-  const ids=Array.isArray(parts)?parts.map(part=>part?.id):[];
-  if(!layers||ids.length!==2||ids[0]===ids[1]||typeof interleaved!=='boolean'||parts.some(part=>
-    !layers.some(l=>l.id===part?.id&&l.visible&&!l.parentId&&['shape','image'].includes(l.kind))||
-    !Array.isArray(part?.window)||part.window[2]>1024))
-    throw Error('移动图层准备参数无效');
+  const descriptors=Array.isArray(parts)&&parts.length===2?parts.map(part=>{
+    const layer=layers?.find(candidate=>candidate.id===part?.id);
+    return {id:part?.id,window:part?.window,visible:!!layer?.visible,root:!layer?.parentId,kind:layer?.kind};
+  }):[];
+  processPreviewRequest({check:'tiles',parts:descriptors,interleaved:interleaved??null});
+  const ids=parts.map(part=>part.id);
   const jobs=parts.map(({id,window})=>{
     const input={revision,documentId,window,windowOnly:true};
     return [

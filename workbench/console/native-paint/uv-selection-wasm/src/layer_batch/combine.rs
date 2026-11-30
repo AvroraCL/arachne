@@ -14,7 +14,7 @@ impl Layer {
 }
 
 impl Tree<'_> {
-    fn collect_before(&self, index: usize, base: Option<usize>, layers: &mut Vec<(usize, bool)>) {
+    pub(super) fn collect_before(&self, index: usize, base: Option<usize>, layers: &mut Vec<(usize, bool)>) {
         let parent = self.parents[index];
         if base.is_none() {
             if let Some(group) = parent.filter(|&i| self.layers[i].blend == PASS_THROUGH) {
@@ -199,16 +199,6 @@ pub(super) fn run(request: &Request) -> Result<Value, Error> {
             ("isolate", Some(index)) => {
                 let mut layers = vec![index];
                 append_tree(&mut layers, &tree.children, index);
-                Ok(json!(layers))
-            }
-            ("before", Some(index)) => {
-                let base = request
-                    .anchor_id
-                    .as_str()
-                    .and_then(|id| tree.by_id.get(id))
-                    .copied();
-                let mut layers = vec![];
-                tree.collect_before(index, base, &mut layers);
                 Ok(json!(layers))
             }
             ("beforeAdjustment", Some(index)) if tree.layers[index].kind == "adjustment" => {

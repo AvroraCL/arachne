@@ -59,6 +59,7 @@ mod obj_input;
 mod placement;
 mod profile;
 mod profile_gltf;
+mod preview_request;
 mod render_appearance;
 #[path = "../../render_appearance_report.rs"]
 mod render_appearance_report;
@@ -432,6 +433,12 @@ mod wasm {
     pub unsafe extern "C" fn plan_image_move_source(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::move_source::plan(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn process_preview_request(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::preview_request::process(bytes))
     }
 
     #[no_mangle]

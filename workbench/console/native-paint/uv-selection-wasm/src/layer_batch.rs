@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod combine;
 mod edits;
 mod material;
+mod preview;
 
 pub(super) use material::preset::plan as plan_smart_material;
 
@@ -104,6 +105,7 @@ struct Request {
     #[serde(default)]
     clipped: Value,
     action: Option<String>,
+    preview: Option<preview::Options>,
 }
 
 fn identifier(id: &str) -> bool {
@@ -581,9 +583,12 @@ fn run(request: Request) -> Result<Value, Error> {
     if request.operation.starts_with("material") {
         return material::run(&request);
     }
+    if request.operation == "preview" {
+        return preview::run(&request);
+    }
     if matches!(
         request.operation.as_str(),
-        "combine" | "isolate" | "before" | "beforeAdjustment" | "through"
+        "combine" | "isolate" | "beforeAdjustment" | "through"
     ) {
         return combine::run(&request);
     }

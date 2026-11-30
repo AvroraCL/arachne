@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
+import {gunzipSync} from 'node:zlib';
 import {paintToolsPath} from '../paint-tools.mjs';
+import {livePaint,stopLivePaint} from '../paint-live.mjs';
 import {imageDocumentOperation,validateImageDocuments,surfaceToImageCommand,hasImageLayerMask,imageDocumentLimit,imageClippingBase} from '../public/image-documents.mjs';
-import {imageDocumentInput,imageMoveTilesInput,materialFingerprint} from '../paint.mjs';
+import {imageDocumentInput,imageMoveTilesInput,livePaintInput,materialFingerprint} from '../paint.mjs';
 import {newImageAdjustment,checkImageAdjustment,imageBlendModes} from '../public/image-adjustments.mjs';
 import {mapImageMaskPoint,mapImageMaskPoints} from '../public/image-warp.mjs';
 import {alignImageBounds,layoutBounds,unionImageBounds} from '../public/image-layout.mjs';
@@ -335,6 +337,7 @@ test('RGBA live input includes only the layers and assets required for the reque
  const mask=input({resolution:64,isolatedImageLayer:'photo',inspectMask:'photo'});
  assert.deepEqual(mask.paint.imageDocuments.doc.layers,[{id:'photo',maskBase:.25,maskStrokes:undefined}]);
  assert.deepEqual(mask.assets,{});
+ assert.deepEqual(input({inspectMask:'hidden'}).paint.imageDocuments.doc.layers.map(l=>l.id),['hidden']);
  const window=[0,0,256],movePlane={ids:['hidden','photo'],plane:'content'};
  const lifted=input({window,movePlane}),behind=input({window,movePlane:{...movePlane,plane:'background'}});
  assert.deepEqual(lifted.paint.imageDocuments.doc.layers.map(l=>[l.id,l.maskBase]),[['photo',.25]]);
@@ -351,7 +354,35 @@ test('RGBA live input includes only the layers and assets required for the reque
  assert.throws(()=>input({isolatedImageLayer:'missing'}),/图像图层不存在/);
  assert.throws(()=>input({inspectMask:'missing'}),/图像蒙版不存在/);
 });
-test('paired move snapshot keeps individual native pixels and layer order',()=>{
+test('live requests validate mixed stroke targets, image windows and material preview modes',()=>{
+ const paint={...defaults(),base:{color:'#262a30',metallic:0,roughness:.46}};
+ edit(paint,'create');
+ for(const layerId of ['ink','mask'])edit(paint,'addLayer',{layerId,kind:'pixel'});
+ const doc={id:'live-requests',revision:3,source:{material:'demo',files:{}},paint};
+ const image=options=>imageDocumentInput(doc,{revision:3,documentId:'doc',...options});
+ const material=options=>livePaintInput(doc,{revision:3,...options});
+ const ink={op:'image',action:'stroke',documentId:'doc',layerId:'ink',target:'pixels',
+   stroke:{uv:true,rect:[.1,.1,.2,.2],color:'#dd2255',opacity:1,erase:false}};
+ const mask={...ink,layerId:'mask',target:'mask',stroke:{uv:true,rect:[.2,.2,.3,.3],value:.25,opacity:1}};
+ const batch=image({operations:[ink,mask],window:[0,0,512],windowOnly:true});
+ assert.equal(batch.paint.imageDocuments.doc.layers[0].strokes[0].color,'#dd2255');
+ assert.equal(batch.paint.imageDocuments.doc.layers[1].maskStrokes[0].value,.25);
+ assert.equal(paint.imageDocuments.doc.layers[0].strokes,undefined);
+ assert.throws(()=>image({operations:[ink,{...mask,documentId:'other'}]}),/同一文档/);
+ assert.throws(()=>image({operation:ink,operations:[mask]}),/笔触批次无效/);
+ assert.throws(()=>image({operations:Array(17).fill(ink)}),/笔触批次无效/);
+ assert.throws(()=>image({window:[3585,0,512]}),/局部预览范围无效/);
+ assert.deepEqual(image({brushTile:{layerId:'ink',window:[3584,0,512]}}).imageBrushTile.window,[3584,0,512]);
+ assert.throws(()=>image({operation:ink,brushTile:{layerId:'ink',window:[0,0,512]}}),/笔刷局部底图范围无效/);
+ assert.throws(()=>image({histogram:true}),/图像直方图采样参数无效/);
+ const surface={op:'stroke',id:'fill',target:'material',stroke:{}};
+ assert.throws(()=>material({operations:[surface,{...surface,target:'mask'}]}),/同一图层和目标/);
+ assert.equal(material({operation:{op:'base',patch:{color:'#334455'}}}).paint.base.color,'#334455');
+ assert.throws(()=>material({operation:{op:'base',patch:{color:'#334455'}},resolution:4096}),/4K 实时预览仅接受/);
+ assert.throws(()=>material({rawLayer:true,pickUv:[.5,.5]}),/图层缩略图/);
+ assert.deepEqual(material({pickUv:[.5,1]}).pickUv,[.5,1]);
+});
+test('paired move snapshot keeps individual native pixels and layer order',async t=>{
  const paint=defaults();edit(paint,'create');
  for(const [layerId,x,fill] of [['mark',.48,'#dc7a35'],['label',.51,'#a7d3e1']]){
    edit(paint,'addLayer',{layerId,kind:'shape',patch:{x,y:.5,scale:.16,opacity:.56,
@@ -365,15 +396,15 @@ test('paired move snapshot keeps individual native pixels and layer order',()=>{
    [[['label'],['mark']],[['mark'],['label']]]);
  assert.throws(()=>imageMoveTilesInput(doc,{...request,moveTiles:{...request.moveTiles,parts:[parts[0],{...parts[1],window:[0,0,1536]}]}}),
    /移动图层准备参数无效/);
- const result=spawnSync(process.env.ARACHNE_PYTHON||'python3',['-B','-c',`
-import gzip,json,sys
-from paint_worker import live_pixels
-cfg=json.load(sys.stdin)
-expected=[live_pixels(tile) for pair in cfg['imageMoveTiles'] for tile in pair]
-assert all(tile[:1]==b'W' and any(tile[1:]) for tile in expected)
-assert gzip.decompress(live_pixels(cfg))==b''.join(tile[1:] for tile in expected)
-`],{cwd:new URL('..',import.meta.url),input:JSON.stringify(input),encoding:'utf8'});
- assert.equal(result.status,0,result.stderr);
+ t.after(stopLivePaint);
+ const expected=[];
+ for(const config of input.imageMoveTiles.flat()){
+   const tile=await livePaint(config);
+   assert.equal(tile[0],87);
+   assert.ok(tile.subarray(1).some(byte=>byte!==0));
+   expected.push(tile.subarray(1));
+ }
+ assert.deepEqual(gunzipSync(await livePaint(input)),Buffer.concat(expected));
 });
 
 test('image folders preserve sibling order, clipping ownership, nested masks and inherited locks',()=>{
@@ -433,6 +464,9 @@ test('layer bake and sampling retain pass-through backdrops and the outermost ra
  const underlay=imageLayersBeforeAdjustment(layers,'levels');
  assert.deepEqual(ids(underlay),['background','paper']);
  assert.ok(underlay.every(layer=>layer.parentId===undefined));
+ const paint={assets:{},imageDocuments:{doc:{width:2048,height:512,colorSpace:'srgb',layers}}};
+ const input=imageDocumentInput({id:'preview',revision:1,paint},{documentId:'doc',revision:1,beforeImageLayer:'levels'});
+ assert.deepEqual(input.paint.imageDocuments.doc.layers,underlay);
  assert.deepEqual(ids(imageLayersThrough(layers,'levels')),['background','outer','paper','effects','levels']);
  layers[3].styles={shadow:{enabled:true}};
  const merge=planImageCombine(layers,'mergeSelected',['line','effects']);

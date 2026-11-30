@@ -1,4 +1,6 @@
-export const imageStrokeQueueLimit=16;
+import {processPreviewRequest,strokeQueueLimit} from './uv-selection-geometry.mjs';
+
+export const imageStrokeQueueLimit=strokeQueueLimit();
 export const strokeReceiptLimit=64;
 
 const same=(a,b)=>a?.length===b.length&&b.every((value,index)=>a[index]===value);
@@ -8,13 +10,14 @@ const networkFailure=error=>error instanceof TypeError||['AbortError','TimeoutEr
 
 // A receipt can identify a single stroke from either editor. The same
 // identity also constrains which drafts may be composited in one live frame.
-export function strokeTarget(op){
-  if(!op?.stroke||typeof op.stroke!=='object'||Array.isArray(op.stroke))return null;
-  if(op.op==='image'&&op.action==='stroke'&&typeof op.documentId==='string'&&typeof op.layerId==='string'&&['pixels','mask'].includes(op.target))
-    return ['image',op.documentId,op.layerId,op.target];
-  if(op.op==='stroke'&&typeof op.id==='string'&&['material','mask'].includes(op.target))
-    return ['material','surface',op.id,op.target];
-  return null;
+export function strokeHeader(operation){
+  const {op,action,documentId,layerId,id,target,stroke}=operation??{};
+  return {op,action,documentId,layerId,id,target,hasStroke:!!stroke&&typeof stroke==='object'&&!Array.isArray(stroke)};
+}
+
+export function strokeTarget(operation){
+  if(!operation)return null;
+  return processPreviewRequest({check:'stroke',operation:strokeHeader(operation)});
 }
 
 export function createImageStrokeQueue({read,readLatest,write,onPreview,onStateChange,onError,onDraftChange=()=>{},
