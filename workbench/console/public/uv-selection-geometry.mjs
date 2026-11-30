@@ -32,6 +32,27 @@ function readPairs(data,offset,count){
   return Array.from({length:count},(_,i)=>[data[offset+2*i],data[offset+2*i+1]]);
 }
 
+export function imageCanvasRotation(angle){
+  const data=coordinates(2);
+  kernel.image_canvas_rotation(angle,coordinatePointer);
+  return [data[0],data[1]];
+}
+
+export function mapImageCanvasPoint(mode,x,y,axes,center,left=0,top=0){
+  const data=coordinates(2);
+  kernel.map_image_canvas_point(coordinatePointer,mode,x,y,...axes,...center,left,top);
+  return [data[0],data[1]];
+}
+
+export const imageCanvasDirection=(angle,cos,sin,sign)=>kernel.image_canvas_direction(angle,cos,sin,sign);
+
+export function imageCanvasMatrix(points,size){
+  const data=coordinates(6);
+  writePairs(data,0,points);
+  kernel.image_canvas_matrix(coordinatePointer,size);
+  return Array.from(data);
+}
+
 export function liveStrokeWindow(edits,visible,bleed=0){
   if(!visible)return;
   const length=7+edits.reduce((total,{stroke})=>total+4+stroke.stamps.length*2,0);
@@ -418,6 +439,9 @@ export const processRenderOptions=request=>projectJSON('process_render_options',
 export const processRenderOutput=request=>processRenderOptions({operation:'output',request});
 export const processWorkingColor=request=>projectJSON('process_working_color',request).value;
 export const planImageOpacity=request=>projectJSON('plan_image_opacity',request);
+export const buildImageOpacityShader=(planes,metadata)=>projectJSON('build_image_opacity_shader',{
+  planes:planes.map(({mode,opacity})=>({mode,opacity:opacity?.toString()})),metadata
+});
 export const workingColorComponent=(id,value,encode)=>kernel.working_color_component(id,value,encode);
 export const paintColorGray=(rgb,gamma)=>kernel.paint_color_gray(rgb,gamma);
 export const paintColorRGB=(h,s,v)=>kernel.paint_color_rgb(h,s,v);

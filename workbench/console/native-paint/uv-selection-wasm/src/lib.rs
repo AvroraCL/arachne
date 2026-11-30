@@ -8,6 +8,7 @@ use i_overlay::{
 };
 use serde::{Deserialize, Serialize};
 
+mod canvas_coordinates;
 #[path = "../../curve_geometry.rs"]
 mod curve_geometry;
 #[path = "../../cycles_passes.rs"]
@@ -31,6 +32,7 @@ mod material_graph;
 mod model_binding;
 mod node_wires;
 mod opacity_plan;
+mod opacity_shader;
 #[path = "../../obj_input.rs"]
 mod obj_input;
 mod placement;
@@ -380,6 +382,15 @@ mod wasm {
     pub unsafe extern "C" fn plan_image_opacity(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::opacity_plan::plan(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn build_image_opacity_shader(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::opacity_shader::fragment(bytes) {
+            Ok(shader) => reply(&shader),
+            Err(error) => reply(&serde_json::json!({"error":error})),
+        }
     }
 
     #[no_mangle]

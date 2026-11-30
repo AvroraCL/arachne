@@ -1,5 +1,6 @@
 import {canvasCoordinates} from './image-canvas-coordinates.mjs';
 import {imageOpacityPlan} from './image-opacity-plan.mjs';
+import {buildImageOpacityShader} from './uv-selection-geometry.mjs';
 
 const vertex=`#version 300 es
 out vec2 uv;
@@ -7,63 +8,6 @@ void main(){
   uv=vec2(gl_VertexID==1 ? 2.0 : 0.0,gl_VertexID==2 ? 2.0 : 0.0);
   gl_Position=vec4(uv*2.0-1.0,0.0,1.0);
 }`;
-
-function fragment(planes,metadata){
-  const sample=entry=>`plane(t${entry},xy,ivec4(${metadata[entry].box.join(',')}))`;
-  const composite=planes.map(({mode,opacity},i)=>{
-    if(!metadata[i])return '';
-    const pixel=metadata[i].box?sample(i):'vec4(1.0)';
-    if(mode==='invert')return `invertColor(result,${pixel}.r*${opacity.toFixed(8)});`;
-    if(mode==='normal')return `{
-      vec4 p=${pixel};
-      if(p.a>0.0)result=p.a*vec4(linearRGB(p.rgb),1.0)+result*(1.0-p.a);
-    }`;
-    const blend={
-      multiply:'b*s',
-      screen:'b+s-b*s',
-      overlay:'mix(2.0*b*s,1.0-2.0*(1.0-b)*(1.0-s),step(0.5,b))'
-    }[mode];
-    return `{
-      vec4 p=${pixel};
-      if(p.a>0.0){
-      vec3 s=linearRGB(p.rgb);
-      vec3 b=result.a>0.0 ? result.rgb/result.a : vec3(0.0);
-      vec3 mixed=${blend};
-      result.rgb=result.rgb*(1.0-p.a) + p.a*(s*(1.0-result.a)+mixed*result.a);
-      result.a=p.a+result.a*(1.0-p.a);
-      }
-    }`;
-  }).join('\n');
-  return `#version 300 es
-precision highp float;
-precision highp int;
-in vec2 uv;
-uniform float opacity;
-uniform vec3 fill;
-out vec4 color;
-${metadata.map((entry,i)=>entry?.box?`uniform sampler2D t${i};`:'').join('\n')}
-vec3 linearRGB(vec3 c){
-  return mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),step(0.04045,c));
-}
-vec3 srgb(vec3 c){
-  return mix(c*12.92,1.055*pow(max(c,0.0),vec3(1.0/2.4))-0.055,step(0.0031308,c));
-}
-vec4 plane(sampler2D tex,ivec2 xy,ivec4 box){
-  ivec2 p=xy-box.xy;
-  if(any(lessThan(p,ivec2(0)))||any(greaterThanEqual(p,box.zw)))return vec4(0.0);
-  return texelFetch(tex,p,0);
-}
-void invertColor(inout vec4 result,float amount){
-  if(result.a>0.0&&amount>0.0)
-    result.rgb=mix(result.rgb,linearRGB(1.0-srgb(result.rgb/result.a))*result.a,amount);
-}
-void main(){
-  ivec2 xy=ivec2(vec2(uv.x,1.0-uv.y)*4096.0);
-  vec4 result=vec4(linearRGB(fill)*opacity,opacity);
-  ${composite}
-  color=vec4(result.a>0.0 ? srgb(result.rgb/result.a) : vec3(0.0),result.a);
-}`;
-}
 
 function makeProgram(gl,source){
   const program=gl.createProgram();
@@ -124,7 +68,7 @@ export function createImageOpacityPreview(canvas,onReady){
     job.controller.signal.throwIfAborted();
     const length=new DataView(bytes).getUint32(0,true);
     const metadata=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,4,length)));
-    const program=job.program=makeProgram(gl,fragment(job.plan.planes,metadata));
+    const program=job.program=makeProgram(gl,buildImageOpacityShader(job.plan.planes,metadata));
     let offset=4+length;
     for(const [i,entry] of metadata.entries()){
       if(!entry?.box)continue;

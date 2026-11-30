@@ -1,6 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createLiveView,sampleMaterialFrame} from '../public/paint-live-view.mjs';
+import {canvasCoordinates,canvasMatrix,orientImageCanvas} from '../public/image-canvas-coordinates.mjs';
+
+test('drawing coordinates preserve the picked point on a rotated, mirrored rectangular canvas',()=>{
+  const canvas={getBoundingClientRect:()=>({left:140,top:80,width:200,height:480})};
+  const near=(actual,expected)=>actual.forEach((value,i)=>assert.ok(Math.abs(value-expected[i])<1e-9));
+  near(canvasCoordinates(canvas).fromClient(240,320),[.5,.5]);
+  orientImageCanvas(canvas,480,90,true,200,[.3,.65]);
+  const view=canvasCoordinates(canvas),project=view.toLocal({left:30,top:45});
+  near(view.fromClient(280,224),[.5,.45]);
+  near(view.offset([.5,.45]),[40,-96]);
+  near(project([.5,.45]),[250,179]);
+  near(canvasMatrix(project,100),[0,-4.8,-2,0,340,419]);
+  near([view.direction(20)],[-110]);
+});
 
 test('material picker interpolates color in linear light and samples scalar and normal channels directly',()=>{
   const dark=[0,0,0,0,51,0,32,64,192,51,0,0,0,204,64];
