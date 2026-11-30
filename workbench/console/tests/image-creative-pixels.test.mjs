@@ -398,46 +398,69 @@ for mask in (None,rng.random(len(source),dtype=np.float32)):
 `],{cwd:new URL('..',import.meta.url)});
 });
 
-test('native drawing stack releases nested scratch planes and preserves the source error',()=>{
+test('native drawing scratch releases mapped planes on errors and reports allocation failures',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
-from contextlib import contextmanager
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 import numpy as np
-from paint_kernel import document_stack_kernel, drawing_mask_kernel
+from paint_kernel import document_stack_kernel, drawing_mask_kernel, drawing_scratch_kernel
 
 def layer(id,kind,parentId=None,**metadata):
     return dict(id=id,kind=kind,parentId=parentId,visible=True,opacity=.8,blend='normal',**metadata)
 layers=[layer('outer','group',maskEnabled=True),layer('flat','pixel','outer'),
         layer('inner','group','outer',maskEnabled=True),layer('broken','pixel','inner')]
 render=document_stack_kernel()
-target=np.zeros((32,4),np.float32)
-borrowed=[]
-released=[]
-@contextmanager
-def scratch(depth):
-    borrowed.append(depth)
-    try:
-        yield np.zeros_like(target)
-    finally:
-        assert borrowed.pop()==depth
-        released.append(depth)
+target=np.zeros((4096*4096,4),np.float32)
+visited=[]
 def draw(layer,result,clipped,base,sample,local):
     assert not (clipped or base)
+    assert result[31,3]==0
+    visited.append(layer['id'])
     if layer['id']=='broken':
+        result[-1]=[.1,.2,.3,.4]
         raise OSError('source texture unavailable')
-    result[:]=[.1,.2,.3,.4]
+    result[31]=[.1,.2,.3,.4]
     return 0
 def unexpected_style(*_):
     raise AssertionError('unstyled groups must not execute effects')
 def read_mask(layer):
     return drawing_mask_kernel()[1](np.full(len(target),.9,np.float32))
-try:
-    render(target,layers,'linear',draw,unexpected_style,read_mask,scratch,None)
-except OSError as error:
-    assert str(error)=='source texture unavailable'
-else:
-    raise AssertionError('source error was swallowed')
-assert borrowed==[] and released==[1,0],released
-assert not np.any(target)
+def render_stack():
+    return render(target,layers,'linear',draw,unexpected_style,read_mask,None)
+def temp_env(path):
+    return patch.dict(os.environ,{key:str(path) for key in ('TMPDIR','TEMP','TMP')})
+with TemporaryDirectory() as directory:
+    folder=Path(directory)
+    with temp_env(folder):
+        try:
+            render_stack()
+        except OSError as error:
+            assert str(error)=='source texture unavailable'
+        else:
+            raise AssertionError('source error was swallowed')
+        assert visited==['flat','broken']
+        assert not list(folder.iterdir())
+        with drawing_scratch_kernel()(target) as plane:
+            assert plane[31,3]==plane[-1,3]==0
+            plane[-1]=[0,0,0,1]
+        assert not list(folder.iterdir())
+    visited.clear()
+    with temp_env(folder/'missing'):
+        try:
+            render_stack()
+        except RuntimeError as error:
+            assert str(error).startswith('绘制图层合成失败：')
+        else:
+            raise AssertionError('failed allocation was ignored')
+        assert visited==['flat']
+        try:
+            with drawing_scratch_kernel()(target):
+                raise AssertionError('unexpected allocation')
+        except OSError as error:
+            assert str(error).startswith('无法分配绘制临时缓冲区：')
+    assert not np.any(target)
 `],{cwd:new URL('..',import.meta.url)});
 });
 

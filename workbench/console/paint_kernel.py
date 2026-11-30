@@ -794,7 +794,7 @@ def drawing_mask_kernel():
 
 @lru_cache(maxsize=1)
 def spatial_filter_kernel():
-    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_uint8
+    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_uint8, c_void_p, create_string_buffer
     import numpy as np
     from image_color_spaces import GRAY_SPACES, transfer_parameters
 
@@ -802,7 +802,7 @@ def spatial_filter_kernel():
     plan = getattr(library,'arachne_plan_spatial_filter_v1',None)
     if plan is None:
         return None
-    solve = getattr(library,'arachne_apply_spatial_filter_v2',None)
+    solve = getattr(library,'arachne_apply_spatial_filter_v3',None)
     if solve is None:
         return None
 
@@ -818,8 +818,8 @@ def spatial_filter_kernel():
     drawing_mask = POINTER(_drawing_mask_type())
     plan.argtypes = [pixels,c_size_t,c_size_t,c_double,POINTER(Options),POINTER(Region)]
     plan.restype = c_bool
-    solve.argtypes = [pixels,c_size_t,pixels,POINTER(Region),POINTER(Options),drawing_mask]
-    solve.restype = None
+    solve.argtypes = [pixels,c_size_t,POINTER(Region),POINTER(Options),drawing_mask,c_void_p,c_size_t]
+    solve.restype = c_size_t
 
     def prepare(canvas,params,mode,space,clipped,opacity):
         if canvas.ndim!=3 or canvas.shape[2]!=4 or not all(canvas.shape[:2]):
@@ -833,15 +833,13 @@ def spatial_filter_kernel():
         region = Region()
         if not plan(canvas,width,height,params['radius'],byref(options),byref(region)):
             return None
-        top,left = region.top,region.left
-        crop = canvas[top:top+region.height,left:left+region.width]
+        def apply(mask):
+            error = create_string_buffer(512)
+            length = solve(canvas,width,byref(region),byref(options),_drawing_mask_arg(mask),error,len(error))
+            if length:
+                raise OSError('无法分配空间滤镜临时缓冲区：'+error.raw[:length].decode(errors='replace'))
 
-        def apply(scratch,mask):
-            if scratch.shape!=crop.shape:
-                raise ValueError('空间滤镜临时缓冲区尺寸无效')
-            solve(canvas,width,scratch,byref(region),byref(options),_drawing_mask_arg(mask))
-
-        return crop,apply
+        return apply
 
     return prepare
 
@@ -1125,13 +1123,46 @@ def legacy_top_atlas_kernel():
 
 
 @lru_cache(maxsize=1)
+def drawing_scratch_kernel():
+    from contextlib import contextmanager
+    from ctypes import POINTER, byref, c_bool, c_float, c_size_t, c_void_p, create_string_buffer
+    import numpy as np
+
+    library = native_paint_library()
+    create = getattr(library,'arachne_create_drawing_scratch_v1',None)
+    if create is None:
+        return None
+    release = library.arachne_free_drawing_scratch_v1
+    pixels = POINTER(c_float)
+    create.argtypes = [c_size_t,c_bool,POINTER(c_void_p),POINTER(pixels),c_void_p,c_size_t]
+    create.restype = c_size_t
+    release.argtypes,release.restype = [c_void_p],None
+
+    @contextmanager
+    def allocate(template):
+        if template.dtype!=np.float32 or template.shape[-1:]!=(4,):
+            raise ValueError('绘制临时缓冲区必须使用 RGBA 浮点像素')
+        handle,address = c_void_p(),pixels()
+        error = create_string_buffer(512)
+        length = create(template.size//4,True,byref(handle),byref(address),error,len(error))
+        if length:
+            raise OSError('无法分配绘制临时缓冲区：'+error.raw[:length].decode(errors='replace'))
+        try:
+            yield np.ctypeslib.as_array(address,shape=(template.size,)).reshape(template.shape)
+        finally:
+            release(handle)
+
+    return allocate
+
+
+@lru_cache(maxsize=1)
 def document_stack_kernel():
     from ctypes import (CFUNCTYPE, POINTER, Structure, addressof, byref, c_bool, c_char_p, c_float,
-                        c_size_t, c_ssize_t, c_uint8, c_void_p, pointer)
+                        c_size_t, c_ssize_t, c_uint8, c_void_p, create_string_buffer, pointer)
     from json import dumps
     import numpy as np
 
-    solve = getattr(native_paint_library(),'arachne_render_document_stack_v1',None)
+    solve = getattr(native_paint_library(),'arachne_render_document_stack_v2',None)
     if solve is None:
         return None
     Tone,tone_options = _composite_tone_options()
@@ -1140,19 +1171,18 @@ def document_stack_kernel():
     draw_signature = CFUNCTYPE(c_bool,c_size_t,c_uint8,pixel_pointer,c_ssize_t,c_bool,POINTER(c_float))
     style_signature = CFUNCTYPE(c_bool,c_size_t,pixel_pointer,pixel_pointer,c_ssize_t,c_bool)
     mask_signature = CFUNCTYPE(c_bool,c_size_t,POINTER(c_void_p))
-    scratch_signature = CFUNCTYPE(c_bool,c_size_t,POINTER(c_void_p))
 
     class Callbacks(Structure):
         _fields_ = [('draw',draw_signature),('styled',style_signature),
-                    ('mask',mask_signature),('scratch',scratch_signature)]
+                    ('mask',mask_signature)]
 
     target = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
     solve.argtypes = [c_char_p,c_size_t,POINTER(tone_pointer),target,c_size_t,c_ssize_t,c_bool,
-                      POINTER(Callbacks),POINTER(c_ssize_t)]
-    solve.restype = c_bool
+                      POINTER(Callbacks),POINTER(c_ssize_t),c_void_p,c_size_t]
+    solve.restype = c_size_t
     fields = ('id','parentId','kind','visible','opacity','clipped')
 
-    def execute(result,layers,space,draw,style,read_mask,open_buffer,pick):
+    def execute(result,layers,space,draw,style,read_mask,pick):
         if result.shape[1:]!=(4,):
             raise ValueError('绘制图层需要 RGBA 缓冲区')
         summary = []
@@ -1166,7 +1196,6 @@ def document_stack_kernel():
         tones = (tone_pointer*len(layers))(*(pointer(tone_options(layer['blendIf'],space))
                                           if layer.get('blendIf') else None for layer in layers))
         masks = {}
-        scratch = {}
         failure = None
 
         def checked(signature):
@@ -1205,25 +1234,16 @@ def document_stack_kernel():
                     masks[index] = mask
                     address[0] = addressof(mask.descriptor)
 
-        @checked(scratch_signature)
-        def borrow_buffer(depth,address):
-            if not address:
-                owner,_ = scratch.pop(depth)
-                owner.__exit__(None,None,None)
-            else:
-                owner = open_buffer(depth)
-                pixels = owner.__enter__()
-                # A context that yields an array expression need not retain it.
-                scratch[depth] = owner,pixels
-                address[0] = pixels.ctypes.data
-
         hit = c_ssize_t(-1)
-        callbacks = Callbacks(render_layer,render_styles,borrow_mask,borrow_buffer)
+        error = create_string_buffer(512)
+        callbacks = Callbacks(render_layer,render_styles,borrow_mask)
         sample,local = pick if pick is not None else (-1,False)
-        if not solve(payload,len(payload),tones,result,len(result),sample,local,byref(callbacks),byref(hit)):
+        size = solve(payload,len(payload),tones,result,len(result),sample,local,
+                     byref(callbacks),byref(hit),error,len(error))
+        if size:
             if failure is not None:
                 raise failure
-            raise ValueError('无法读取绘制图层合成顺序')
+            raise RuntimeError('绘制图层合成失败：'+error.raw[:size].decode(errors='replace'))
         return layers[hit.value]['id'] if hit.value>=0 else None
 
     return execute
@@ -4950,7 +4970,7 @@ def require_native_paint():
         mask_replay_kernel, paint_replay_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel,
         uv_selection_tile_kernels, uv_selection_coverage_kernels, paint_selection_sampling_kernel, paint_transform_writeback_kernel,
-        alpha_bounds_kernel, document_stack_kernel, styled_source_kernel, opacity_planes_kernel, feathered_mask_kernels,
+        alpha_bounds_kernel, document_stack_kernel, drawing_scratch_kernel, styled_source_kernel, opacity_planes_kernel, feathered_mask_kernels,
         shape_kernels,
     )
     if _supports_bundled_affine():

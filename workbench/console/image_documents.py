@@ -3,8 +3,6 @@
 No geometry, protection atlas or PBR layer state is used to edit a document.
 """
 from io import BytesIO
-from contextlib import contextmanager
-from tempfile import TemporaryFile
 import math
 import gzip
 import hashlib
@@ -17,7 +15,7 @@ from PIL import Image, PngImagePlugin
 from paint_surface import Surface, iter_strokes
 from paint_kernel import (adjustment_kernels, affine_sampling_kernel, bicubic_resize_kernel,
                           composite_tile_kernel,
-                          document_encoding_kernel, document_raster_kernel, document_stack_kernel,
+                          document_encoding_kernel, document_raster_kernel, document_stack_kernel, drawing_scratch_kernel,
                           document_png_kernels, guided_selection_kernel, image_gradient_kernel, image_warp_tiles_kernel,
                           feathered_mask_kernels, rgba_decoding_kernel, warp_setup_kernel,
                           opacity_planes_kernel, raster_selection_kernel, selection_morphology_kernel,
@@ -454,13 +452,11 @@ def apply_spatial_filter(result, layer, surface, space, clipped):
     if native is None:
         raise RuntimeError('空间滤镜需要新版 Rust 内核，请重新构建工作台')
     canvas = result.reshape(*surface.uv_shape,4)
-    prepared = native(canvas,layer['adjustment'],layer['blend'],space,clipped,layer['opacity'])
-    if prepared is None:
+    apply = native(canvas,layer['adjustment'],layer['blend'],space,clipped,layer['opacity'])
+    if apply is None:
         return
-    crop,apply = prepared
     mask = image_mask(layer, surface) if layer['maskEnabled'] else None
-    with composite_buffer(crop, 1) as scratch:
-        apply(scratch,mask)
+    apply(mask)
 
 
 def image_tiles(pixels, offset=0):
@@ -616,7 +612,7 @@ def composite_layer(result, layer, surface, assets, space, color, clipped=False,
         prepare = styled_source_kernel()
         if prepare is None:
             raise RuntimeError('图层样式需要新版 Rust 内核，请重新构建工作台')
-        with composite_buffer(result, 1) as buffer:
+        with drawing_scratch(result) as buffer:
             prepare(buffer,ranges,mask,edge_treatment(layer,mask,color))
             tiles = styled_tiles(buffer,surface,styles,color)
             blend_image_tiles(result,layer,tiles,None,space,clipped,group_base,pick)
@@ -639,19 +635,11 @@ def blend_image_tiles(result, layer, ranges, mask, space, clipped=False, group_b
             pick[1].append((layer['id'],coverage))
 
 
-@contextmanager
-def composite_buffer(result, depth):
-    # A single temporary 4K buffer stays in memory. Nested groups and clipping
-    # stacks use OS-paged scratch files so deep edits don't multiply peak RAM.
-    if depth and result.nbytes >= 128 * 1024 * 1024:
-        with TemporaryFile() as file:
-            buffer = np.memmap(file, dtype=result.dtype, mode='w+', shape=result.shape)
-            try:
-                yield buffer
-            finally:
-                buffer._mmap.close()
-    else:
-        yield np.zeros_like(result)
+def drawing_scratch(template):
+    allocate = drawing_scratch_kernel()
+    if allocate is None:
+        raise RuntimeError('绘制临时缓冲区需要新版 Rust 内核，请重新构建工作台')
+    return allocate(template)
 
 
 def composite_stack(result, layers, surface, assets, space, color, pick=None):
@@ -673,8 +661,7 @@ def composite_stack(result, layers, surface, assets, space, color, pick=None):
         for ids,pixels in tiles:
             composite_tile(target,ids,pixels,layer['opacity'],mode)
 
-    return render(result,layers,space,draw,style,lambda group: image_mask(group,surface),
-                  lambda depth: composite_buffer(result,depth),pick)
+    return render(result,layers,space,draw,style,lambda group: image_mask(group,surface),pick)
 
 
 def stroke_window_padding(document):

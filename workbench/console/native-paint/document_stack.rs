@@ -3,10 +3,12 @@
 use crate::composite::{
     arachne_composite_document_buffer_v3, arachne_mask_document_buffer_v2, ToneOptions,
 };
-use serde::Deserialize;
-use std::collections::HashMap;
+use crate::drawing_scratch::{DrawingScratch, Pixel};
 use crate::feather_mask::DrawingMask;
 use crate::mask::DOCUMENT_TILE_PIXELS;
+use crate::registration_cache::write_error;
+use serde::Deserialize;
+use std::collections::HashMap;
 use std::ptr::{null, null_mut};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -88,14 +90,13 @@ fn compile<'a>(
     }
 }
 
-type Pixel = [f32; 4];
+type RenderResult = Result<(), Box<dyn std::error::Error>>;
 
 #[repr(C)]
 pub struct Callbacks {
     draw: unsafe extern "C" fn(usize, Action, *mut Pixel, isize, bool, &mut f32) -> bool,
     styled: unsafe extern "C" fn(usize, *mut Pixel, *mut Pixel, isize, bool) -> bool,
     mask: unsafe extern "C" fn(usize, *mut *const DrawingMask) -> bool,
-    scratch: unsafe extern "C" fn(usize, *mut *mut Pixel) -> bool,
 }
 
 #[derive(Clone, Copy)]
@@ -144,25 +145,13 @@ struct Stack<'a> {
 }
 
 impl Stack<'_> {
-    fn scratch(
-        &self, depth: usize, length: usize, f: impl FnOnce(&mut [Pixel]) -> Result<(), ()>,
-    ) -> Result<(), ()> {
-        let mut buffer = null_mut();
-        if !unsafe { (self.callbacks.scratch)(depth, &mut buffer) } {
-            return Err(());
-        }
-        let result = f(unsafe { from_raw_parts_mut(buffer, length) });
-        let released = unsafe { (self.callbacks.scratch)(depth, null_mut()) };
-        result.and(released.then_some(()).ok_or(()))
-    }
-
     fn draw(
         &self, index: usize, action: Action, target: &mut [Pixel], pick: Option<Pick>, hits: &mut Vec<Hit>,
-    ) -> Result<(), ()> {
+    ) -> RenderResult {
         let (sample, local) = pick_args(pick);
         let mut coverage = 0.0;
         if !unsafe { (self.callbacks.draw)(index, action, target.as_mut_ptr(), sample, local, &mut coverage) } {
-            return Err(());
+            return Err("drawing callback failed".into());
         }
         if coverage > 0.0 {
             hits.push(Hit::new(index, coverage));
@@ -173,7 +162,7 @@ impl Stack<'_> {
     fn paint(
         &self, target: &mut [Pixel], mut steps: &[Step], depth: usize, pick: Option<Pick>,
         hits: &mut Vec<Hit>,
-    ) -> Result<(), ()> {
+    ) -> RenderResult {
         while let Some(step) = steps.first() {
             let count = step.length;
             let children = &steps[1..count];
@@ -190,28 +179,30 @@ impl Stack<'_> {
     fn group(
         &self, target: &mut [Pixel], index: usize, children: &[Step], depth: usize, pick: Option<Pick>,
         hits: &mut Vec<Hit>,
-    ) -> Result<(), ()> {
+    ) -> RenderResult {
         let group = &self.layers[index];
         let mut mask = null();
         if group.mask_enabled && !unsafe { (self.callbacks.mask)(index, &mut mask) } {
-            return Err(());
+            return Err("drawing callback failed".into());
         }
         let result = self.paint_group(target, index, children, depth, pick, hits, unsafe { mask.as_ref() });
         let released = mask.is_null() || unsafe { (self.callbacks.mask)(index, null_mut()) };
-        result.and(released.then_some(()).ok_or(()))
+        result.and(released.then_some(()).ok_or_else(|| "drawing mask release failed".into()))
     }
 
     fn paint_group(
         &self, target: &mut [Pixel], index: usize, children: &[Step], depth: usize, pick: Option<Pick>,
         hits: &mut Vec<Hit>, mask: Option<&DrawingMask>,
-    ) -> Result<(), ()> {
+    ) -> RenderResult {
         let group = &self.layers[index];
         let passthrough = group.passthrough && !group.styled;
         if passthrough && group.opacity == 1.0 && mask.is_none() {
             return self.paint(target, children, depth, pick, hits);
         }
         let start = hits.len();
-        self.scratch(depth, target.len(), |buffer| {
+        {
+            let mut scratch = DrawingScratch::new(target.len(), depth > 0)?;
+            let buffer = scratch.pixels();
             if passthrough {
                 buffer.copy_from_slice(target);
             }
@@ -233,13 +224,12 @@ impl Stack<'_> {
                 if !unsafe {
                     (self.callbacks.styled)(index, target.as_mut_ptr(), buffer.as_mut_ptr(), sample, local)
                 } {
-                    return Err(());
+                    return Err("drawing callback failed".into());
                 }
             } else {
                 flatten(target, buffer, opacity, group.mode, null(), pick, mask);
             }
-            Ok(())
-        })?;
+        }
         if start < hits.len() {
             let weight = if let (Some(mask), Some(pick)) = (mask, pick) {
                 let coverage = unsafe { mask.weight(pick.id) };
@@ -257,29 +247,29 @@ impl Stack<'_> {
     fn clips(
         &self, target: &mut [Pixel], index: usize, clipped: &[Step], depth: usize, pick: Option<Pick>,
         hits: &mut Vec<Hit>,
-    ) -> Result<(), ()> {
+    ) -> RenderResult {
         let base = &self.layers[index];
         let start = hits.len();
-        self.scratch(depth, target.len(), |buffer| {
-            self.draw(index, Action::ClipStack, buffer, pick, hits)?;
-            for step in clipped {
-                self.draw(step.layer, Action::Clipped, buffer, pick, hits)?;
-            }
-            let weight = flatten(target, buffer, base.opacity as f32, base.mode, self.tones[index], pick, None);
-            if weight > 0.0 {
-                if hits.get(start).is_some_and(|hit| hit.layer == index) {
-                    hits[start] = Hit::new(index, weight);
-                } else {
-                    hits.insert(start, Hit::new(index, weight));
-                }
-                for hit in &mut hits[start + 1..] {
-                    hit.scale(weight.into(), false);
-                }
+        let mut scratch = DrawingScratch::new(target.len(), depth > 0)?;
+        let buffer = scratch.pixels();
+        self.draw(index, Action::ClipStack, buffer, pick, hits)?;
+        for step in clipped {
+            self.draw(step.layer, Action::Clipped, buffer, pick, hits)?;
+        }
+        let weight = flatten(target, buffer, base.opacity as f32, base.mode, self.tones[index], pick, None);
+        if weight > 0.0 {
+            if hits.get(start).is_some_and(|hit| hit.layer == index) {
+                hits[start] = Hit::new(index, weight);
             } else {
-                hits.truncate(start);
+                hits.insert(start, Hit::new(index, weight));
             }
-            Ok(())
-        })
+            for hit in &mut hits[start + 1..] {
+                hit.scale(weight.into(), false);
+            }
+        } else {
+            hits.truncate(start);
+        }
+        Ok(())
     }
 }
 
@@ -309,39 +299,39 @@ fn flatten(
     weight
 }
 
-/// Execute the drawing stack. Rendering source layers and allocating scratch
-/// use the existing surface and file-paging policies supplied by the caller.
+/// Execute the drawing stack with native scratch ownership. Source layers
+/// and masks still use the drawing surface supplied by the caller.
 /// # Safety
 /// The input is validated layer metadata. Tones contains one live optional
 /// pointer per layer. Target is writable for length pixels, independent of
 /// inputs. A nonnegative sample belongs to the target. Callbacks preserve the
-/// borrowed buffers until their matching release, and do not alias targets.
+/// borrowed masks until release and do not retain pixel buffers. Error is
+/// an independent writable region of capacity bytes.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_render_document_stack_v1(
+pub unsafe extern "C" fn arachne_render_document_stack_v2(
     input: *const u8, input_length: usize, tones: *const *const ToneOptions,
     target: *mut Pixel, length: usize, sample: isize, local: bool,
-    callbacks: &Callbacks, hit: &mut isize,
-) -> bool {
-    let input = unsafe { from_raw_parts(input, input_length) };
-    let Ok(layers) = serde_json::from_slice::<Vec<Layer<'_>>>(input) else {
-        return false;
-    };
-    let mut children = HashMap::<_, Vec<_>>::new();
-    for (index, layer) in layers.iter().enumerate() {
-        children.entry(layer.parent_id).or_default().push(index);
-    }
-    let mut steps = Vec::with_capacity(layers.len());
-    compile(&layers, &mut children, None, &mut steps);
-    let target = unsafe { from_raw_parts_mut(target, length) };
-    let tones = unsafe { from_raw_parts(tones, layers.len()) };
-    let stack = Stack { layers: &layers, tones, callbacks };
-    let pick = (sample >= 0).then_some(Pick { id: sample as usize, local });
-    let mut hits = Vec::new();
-    if stack.paint(target, &steps, 0, pick, &mut hits).is_err() {
-        return false;
-    }
-    *hit = hits.iter().rev().find(|hit| hit.visible()).map_or(-1, |hit| hit.layer as isize);
-    true
+    callbacks: &Callbacks, hit: &mut isize, error: *mut u8, capacity: usize,
+) -> usize {
+    let result = (|| {
+        let input = unsafe { from_raw_parts(input, input_length) };
+        let layers: Vec<Layer<'_>> = serde_json::from_slice(input)?;
+        let mut children = HashMap::<_, Vec<_>>::new();
+        for (index, layer) in layers.iter().enumerate() {
+            children.entry(layer.parent_id).or_default().push(index);
+        }
+        let mut steps = Vec::with_capacity(layers.len());
+        compile(&layers, &mut children, None, &mut steps);
+        let target = unsafe { from_raw_parts_mut(target, length) };
+        let tones = unsafe { from_raw_parts(tones, layers.len()) };
+        let stack = Stack { layers: &layers, tones, callbacks };
+        let pick = (sample >= 0).then_some(Pick { id: sample as usize, local });
+        let mut hits = Vec::new();
+        stack.paint(target, &steps, 0, pick, &mut hits)?;
+        *hit = hits.iter().rev().find(|hit| hit.visible()).map_or(-1, |hit| hit.layer as isize);
+        Ok(())
+    })();
+    write_error(result, error, capacity)
 }
 
 /// Interpolate the group result against the original premultiplied backdrop.

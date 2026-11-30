@@ -1,7 +1,9 @@
 //! Extended box passes shared by Gaussian adjustments and feathered masks.
 
 use crate::composite::{select_blend, straight, NORMAL};
+use crate::drawing_scratch::DrawingScratch;
 use crate::feather_mask::DrawingMask;
+use crate::registration_cache::write_error;
 use crate::transfer::select_transfer;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -289,24 +291,27 @@ pub unsafe extern "C" fn arachne_plan_spatial_filter_v1(
 /// Copy, blur and composite the region onto the original drawing.
 /// # Safety
 /// Region was obtained for this canvas, canvas rows are width RGBA pixels
-/// each, and writable scratch contains region.width * region.height disjoint
-/// RGBA pixels. Mask data is valid for the full canvas and disjoint from the
-/// buffers. Options comes from the same validated adjustment.
+/// each, and mask data is valid for and disjoint from the full canvas.
+/// Options comes from the same validated adjustment. Error holds capacity bytes.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_apply_spatial_filter_v2(
-    canvas: *mut [f32; 4], width: usize, scratch: *mut [f32; 4],
-    region: &SpatialRegion, options: &SpatialOptions, mask: Option<&DrawingMask>,
-) {
+pub unsafe extern "C" fn arachne_apply_spatial_filter_v3(
+    canvas: *mut [f32; 4], width: usize, region: &SpatialRegion,
+    options: &SpatialOptions, mask: Option<&DrawingMask>, error: *mut u8, capacity: usize,
+) -> usize {
     let SpatialRegion { top, left, width: crop_width, height, half, edge } = *region;
     let canvas = unsafe { from_raw_parts_mut(canvas.add(top * width), height * width) };
-    let scratch = unsafe { from_raw_parts_mut(scratch, crop_width * height) };
+    let mut backing = match DrawingScratch::new(crop_width * height, true) {
+        Ok(backing) => backing,
+        Err(failure) => return write_error(Err(failure.into()), error, capacity),
+    };
+    let scratch = backing.pixels();
     for (original, row) in canvas.chunks_exact(width).zip(scratch.chunks_exact_mut(crop_width)) {
         row.copy_from_slice(&original[left..left + crop_width]);
     }
     blur(scratch.as_flattened_mut(), height, crop_width, 4, half, edge);
     let Some(mask) = mask else {
         composite_spatial_rows(canvas, width, left, crop_width, scratch, None, options);
-        return;
+        return 0;
     };
     let mut weights = Vec::new();
     let strip = 32;
@@ -323,6 +328,7 @@ pub unsafe extern "C" fn arachne_apply_spatial_filter_v2(
         let coverage = unsafe { mask.weights(&ids, &mut weights) };
         composite_spatial_rows(target, width, left, crop_width, blurred, Some(coverage), options);
     }
+    0
 }
 
 fn include_row<T: PartialOrd + Default + Copy>(

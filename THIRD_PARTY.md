@@ -19,6 +19,8 @@
 
 OBJ 与 MTL 导入使用 `encoding_rs` 读取 GB18030 文本。文件名匹配使用 `unicode-normalization` 和 `caseless`，相关版权及 Unicode 数据许可也随桌面包分发。
 
+绘制区用 `memmap2` 将大尺寸临时合成缓冲映射到文件。[MIT 版权与许可](workbench/console/release-support/licenses/Rust-PNG-LICENSES.txt)随两种桌面包分发。
+
 工程字体使用 Rust 的 `ttf-parser` 检查 Unicode 字形覆盖，文字排版使用 `unicode-general-category` 识别组合附标和格式控制字符。[版权与许可](workbench/console/release-support/licenses/Rust-PNG-LICENSES.txt)随两种桌面包分发。
 文字贴图通过 `freetype-rs` 使用静态链接的 FreeType 2.14.3 读取和栅格化字形。[版权与许可](workbench/console/release-support/licenses/Rust-FONT-LICENSES.txt)随两种桌面包分发。
 
