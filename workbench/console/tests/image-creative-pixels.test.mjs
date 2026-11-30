@@ -3348,7 +3348,14 @@ test('backdrop opacity planes keep blend order and sample native pixels after cr
   ]};
   const plan=imageOpacityPlan(image,'base');
   assert.deepEqual(plan.planes.map(plane=>plane.mode),['normal','invert','overlay','invert','invert','normal']);
+  assert.deepEqual(plan.planes.map(plane=>plane.ids),[['inside'],['invert'],['blend'],['masked'],['empty'],['title']]);
+  assert.equal(imageOpacityPlan({...image,frame:[1,1,4095,4095]},'base'),null);
+  assert.equal(imageOpacityPlan({...image,layers:image.layers.map(layer=>layer.id==='group'?
+    {...layer,styles:{outline:{enabled:true}}}:layer)},'base'),null);
   assert.equal(imageOpacityPlan({...image,layers:[...image.layers,{...shape('clip',.5,'normal'),clipped:true}]},'base'),null);
+  const additional=Array.from({length:3},(_,i)=>shape('screen-'+i,.5,'screen'));
+  assert.equal(imageOpacityPlan({...image,layers:[...image.layers,...additional.slice(0,2)]},'base').planes.length,8);
+  assert.equal(imageOpacityPlan({...image,layers:[...image.layers,...additional]},'base'),null);
   plan.planes[0].bounds=[.26,.45,.36,.55];
   execFileSync(pythonExecutable(),['-B','-c',`
 import json,struct,subprocess,sys

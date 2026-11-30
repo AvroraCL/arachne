@@ -32,6 +32,38 @@ function readPairs(data,offset,count){
   return Array.from({length:count},(_,i)=>[data[offset+2*i],data[offset+2*i+1]]);
 }
 
+export function liveStrokeWindow(edits,visible,bleed=0){
+  if(!visible)return;
+  const length=7+edits.reduce((total,{stroke})=>total+4+stroke.stamps.length*2,0);
+  const data=coordinates(length);
+  writePairs(data,3,visible);
+  let offset=7;
+  for(const {stroke} of edits){
+    data[offset++]=stroke.radius;
+    data[offset++]=stroke.tip?.tipAsset?1:0;
+    data[offset++]=stroke.tip?.scatter??0;
+    data[offset++]=stroke.stamps.length;
+    offset=writePairs(data,offset,stroke.stamps);
+  }
+  if(kernel.plan_live_stroke_window(coordinatePointer,length,bleed))return Array.from(data.subarray(0,3));
+}
+
+export function liveBoundedWindow(bounds,frame,visible,limit){
+  const data=coordinates(15);
+  data.set(frame,3);
+  if(visible)writePairs(data,7,visible);
+  if(bounds)data.set(bounds,11);
+  if(kernel.plan_live_bounded_window(coordinatePointer,Boolean(bounds),Boolean(visible),limit))
+    return Array.from(data.subarray(0,3));
+}
+
+export function liveMoveWindow(bounds,offset){
+  const data=coordinates(6);
+  data.set(bounds);
+  data.set(offset,4);
+  if(kernel.plan_live_move_window(coordinatePointer))return Array.from(data.subarray(0,3));
+}
+
 export function imageCurveHandles(points){
   const offset=points.length*2,length=(points.length-1)*4;
   writePairs(coordinates(offset+length),0,points);
@@ -385,6 +417,7 @@ export const processRenderVisibility=request=>projectJSON('process_render_visibi
 export const processRenderOptions=request=>projectJSON('process_render_options',request).value;
 export const processRenderOutput=request=>processRenderOptions({operation:'output',request});
 export const processWorkingColor=request=>projectJSON('process_working_color',request).value;
+export const planImageOpacity=request=>projectJSON('plan_image_opacity',request);
 export const workingColorComponent=(id,value,encode)=>kernel.working_color_component(id,value,encode);
 export const paintColorGray=(rgb,gamma)=>kernel.paint_color_gray(rgb,gamma);
 export const paintColorRGB=(h,s,v)=>kernel.paint_color_rgb(h,s,v);

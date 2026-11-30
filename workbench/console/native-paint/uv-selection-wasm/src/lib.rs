@@ -26,9 +26,11 @@ mod layer_batch;
 mod layout;
 #[path = "../../live_textures.rs"]
 mod live_textures;
+mod live_windows;
 mod material_graph;
 mod model_binding;
 mod node_wires;
+mod opacity_plan;
 #[path = "../../obj_input.rs"]
 mod obj_input;
 mod placement;
@@ -372,6 +374,12 @@ mod wasm {
             Ok(value) => reply(&serde_json::json!({"value": value})),
             Err(error) => reply(&serde_json::json!({"error": error})),
         }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn plan_image_opacity(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::opacity_plan::plan(bytes))
     }
 
     #[no_mangle]

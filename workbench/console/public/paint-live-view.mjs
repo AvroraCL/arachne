@@ -5,10 +5,9 @@ import {hasWideGamut,imageDisplaySpace,preferredDisplaySpace,writeDisplayRGB} fr
 import {previewDimensions,documentFrame} from './image-document-size.mjs';
 import {liveStride,effectiveValues,channelSpecs,paintChannels} from './paint-channels.mjs';
 import {renderChannel,renderUVGuide} from './paint-live-raster.mjs';
-import {sampleMaterialPixels} from './uv-selection-geometry.mjs';
+import {liveBoundedWindow,liveMoveWindow,liveStrokeWindow,sampleMaterialPixels} from './uv-selection-geometry.mjs';
 const workingSize=256,detailSize=4096;
 const defaultRetryDelays=[150,300,600,1200,2400,4000,4000,4000];
-const clamp=(value,lo,hi)=>Math.max(lo,Math.min(hi,value));
 
 export function sampleMaterialFrame(frame,u,v){
   if(!frame||frame.request.operation||frame.request.inspectMask||!Number.isFinite(u)||!Number.isFinite(v))return null;
@@ -25,46 +24,14 @@ export function sampleMaterialFrame(frame,u,v){
   return values;
 }
 
-function strokeWindow(edits,visible,bleed=0){
-  if(!visible)return;
-  const bounds=[4096,4096,0,0];
-  for(const {stroke} of edits){
-    const reach=(stroke.radius*((stroke.tip?.tipAsset?Math.SQRT2:1)+(stroke.tip?.scatter??0)))*4096+4+bleed;
-    for(const stamp of stroke.stamps){
-      for(let axis=0;axis<2;axis++){
-        const center=stamp[axis]*4096;
-        bounds[axis]=Math.min(bounds[axis],center-reach);
-        bounds[axis+2]=Math.max(bounds[axis+2],center+reach);
-      }
-    }
-  }
-  const ranges=visible.map(([start,end],axis)=>[Math.max(0,start-24,bounds[axis]),Math.min(4096,end+24,bounds[axis+2])]);
-  if(ranges.some(([start,end])=>start>=end))return;
-  const required=Math.ceil(Math.max(...ranges.map(([start,end])=>end-start)))+2;
-  const side=[256,512,768,1024,1536,2048].find(size=>size>=required);
-  return side?[...ranges.map(([start,end])=>clamp(Math.round((start+end-side)/2),0,4096-side)),side]:undefined;
-}
-
 function draftWindow(edits,state){
   if(edits.every(edit=>edit?.op==='image'&&edit.action==='stroke'&&edit.stroke?.stamps))
-    return strokeWindow(edits,state.visiblePixels??(state.nativeCanvas&&state.draftBounds?[[0,detailSize],[0,detailSize]]:null),state.strokeBleed);
+    return liveStrokeWindow(edits,state.visiblePixels??(state.nativeCanvas&&state.draftBounds?[[0,detailSize],[0,detailSize]]:null),state.strokeBleed);
   // At high zoom the visible region can be smaller than the affected layer.
   if(!edits.every(edit=>edit?.op==='image'&&!edit.textDraft))return;
   const bounds=!state.inspectMask&&edits.length===1&&state.draftBounds?.(edits[0]);
   if(!bounds&&!state.visiblePixels)return;
-  return boundedWindow(bounds,state.imageGeometry,state.visiblePixels,state.nativeCanvas?2048:(state.fastSize??256));
-}
-
-function boundedWindow(bounds,geometry,visible,limit){
-  const [x,y,w,h]=documentFrame(geometry);
-  const ranges=(visible??[[x,x+w],[y,y+h]]).map(([start,end],i)=>[
-    Math.max(i?y:x,Math.floor(start),bounds?Math.floor(bounds[i]*detailSize)-2:0),
-    Math.min(i?y+h:x+w,Math.ceil(end),bounds?Math.ceil(bounds[i+2]*detailSize)+2:detailSize)
-  ]);
-  if(ranges.some(([start,end])=>end<=start))return;
-  const needed=Math.max(...ranges.map(([start,end])=>end-start));
-  const side=[256,512,768,1024,1536,2048].find(value=>value>=needed&&value<=limit);
-  if(side)return [...ranges.map(([start,end])=>clamp(Math.floor((start+end-side)/2),0,detailSize-side)),side];
+  return liveBoundedWindow(bounds,documentFrame(state.imageGeometry),state.visiblePixels,state.nativeCanvas?2048:(state.fastSize??256));
 }
 
 function draftTarget(operation){
@@ -476,7 +443,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     if(state.nativeCanvas&&state.savedBounds&&!localInk&&!moveDirty&&frame===baseFrame&&matchesBase(before)){
       const bounds=state.savedBounds(before.imageDocument);
       if(bounds){
-        const box=boundedWindow(bounds,state.imageGeometry,undefined,2048);
+        const box=liveBoundedWindow(bounds,documentFrame(state.imageGeometry),undefined,2048);
         if(box&&(!patched||patched.window.every((n,i)=>n===box[i])))return requestFrame(state,null,detailSize,box);
       }
     }
@@ -577,12 +544,9 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
          !isMoveSelection(source,tr)||
          baseFrame?.request.key!==state.key||baseFrame.request.size!==detailSize||frame!==baseFrame||
          drawn?.pixels!==baseFrame.pixels||patched||localInk)return;
-      const [dx,dy]=tr.offset.map(v=>v*detailSize),[l,t,r,b]=source.bounds;
-      const left=Math.max(0,Math.floor(Math.min(l,l+dx))),top=Math.max(0,Math.floor(Math.min(t,t+dy)));
-      const right=Math.min(detailSize,Math.ceil(Math.max(r,r+dx))),bottom=Math.min(detailSize,Math.ceil(Math.max(b,b+dy)));
-      const side=[256,512,768,1024,1536,2048].find(n=>n>=Math.max(right-left,bottom-top));
+      const window=liveMoveWindow(source.bounds,tr.offset);
       const local=!!moveDirty&&moves.readyForRepeat(source);
-      if(side)return {state,frame:baseFrame,local,window:[Math.min(left,detailSize-side),Math.min(top,detailSize-side),side]};
+      if(window)return {state,frame:baseFrame,local,window};
       if(moveDirty)return {state,frame:baseFrame,local};
     },
     continueMove(saved,operation){
@@ -623,7 +587,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
          (committedStroke.target!=='mask'||intent?.maskEnabled)&&image&&drawn?.pixels===baseFrame.pixels&&
          !committedStroke.stroke.clone){
         // Use the whole stroke, including off-screen stamps and mask feather.
-        const box=strokeWindow([committedStroke],[[0,detailSize],[0,detailSize]],state.strokeBleed);
+        const box=liveStrokeWindow([committedStroke],[[0,detailSize],[0,detailSize]],state.strokeBleed);
         if(box){requestFrame(state,null,detailSize,box);return;}
       }
       if(!operation&&intent?.key===state.key&&!intent.operation&&
