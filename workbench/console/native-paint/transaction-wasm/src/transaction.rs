@@ -24,12 +24,13 @@ extern "C" {
     fn remove_marker(path: *const u8, length: usize) -> i32;
     fn remove_stage(path: *const u8, length: usize, unpublished: i32);
     fn exists(path: *const u8, length: usize) -> i32;
+    fn ensure_dir(path: *const u8, length: usize) -> i32;
 }
 
-struct HostReader(i32);
+pub(crate) struct HostReader(i32);
 
 impl HostReader {
-    fn open(path: &str) -> Result<Option<Self>, Failure> {
+    pub(crate) fn open(path: &str) -> Result<Option<Self>, Failure> {
         match unsafe { open_read(path.as_ptr(), path.len()) } {
             -2 => Ok(None),
             -1 => Err(Failure::Host),
@@ -66,7 +67,7 @@ struct Fingerprints {
     project: String,
 }
 
-enum Failure {
+pub(crate) enum Failure {
     Invalid,
     Host,
 }
@@ -92,12 +93,34 @@ fn host_result(value: i32) -> Result<(), Failure> {
     }
 }
 
-fn sync_write(path: &str, bytes: &[u8]) -> Result<(), Failure> {
+pub(crate) fn sync_write(path: &str, bytes: &[u8]) -> Result<(), Failure> {
     host_result(unsafe { write_synced(path.as_ptr(), path.len(), bytes.as_ptr(), bytes.len()) })
 }
 
-fn replace(from: &str, to: &str) -> Result<(), Failure> {
+pub(crate) fn replace(from: &str, to: &str) -> Result<(), Failure> {
     host_result(unsafe { rename(from.as_ptr(), from.len(), to.as_ptr(), to.len()) })
+}
+
+pub(crate) fn create_stage() -> Result<String, Failure> {
+    let mut name = [0; STAGE_LEN];
+    host_result(unsafe { new_stage(name.as_mut_ptr()) })?;
+    String::from_utf8(name.to_vec()).map_err(|_| Failure::Host)
+}
+
+pub(crate) fn path_exists(path: &str) -> bool {
+    unsafe { exists(path.as_ptr(), path.len()) != 0 }
+}
+
+pub(crate) fn prepare_directory(path: &str) -> Result<(), Failure> {
+    host_result(unsafe { ensure_dir(path.as_ptr(), path.len()) })
+}
+
+pub(crate) fn remove_file(path: &str) -> Result<(), Failure> {
+    host_result(unsafe { remove_marker(path.as_ptr(), path.len()) })
+}
+
+pub(crate) fn clear_stage(stage: &str, unpublished: bool) {
+    unsafe { remove_stage(stage.as_ptr(), stage.len(), i32::from(unpublished)) };
 }
 
 fn apply(record: &Transaction, recovering: bool) -> Result<(), Failure> {
@@ -107,7 +130,7 @@ fn apply(record: &Transaction, recovering: bool) -> Result<(), Failure> {
     ]
     .map(|(name, hash)| {
         let source = format!("{}/{name}", record.stage);
-        let staged = unsafe { exists(source.as_ptr(), source.len()) } != 0;
+        let staged = path_exists(&source);
         (name, source, staged, hash)
     });
     if recovering {
@@ -124,8 +147,8 @@ fn apply(record: &Transaction, recovering: bool) -> Result<(), Failure> {
             replace(&source, name)?;
         }
     }
-    host_result(unsafe { remove_marker(PENDING.as_ptr(), PENDING.len()) })?;
-    unsafe { remove_stage(record.stage.as_ptr(), record.stage.len(), 0) };
+    remove_file(PENDING)?;
+    clear_stage(&record.stage, false);
     Ok(())
 }
 
@@ -154,9 +177,7 @@ fn recover() -> Result<bool, Failure> {
 
 fn save(history: &[u8], project: &[u8]) -> Result<bool, Failure> {
     recover()?;
-    let mut name = [0; STAGE_LEN];
-    host_result(unsafe { new_stage(name.as_mut_ptr()) })?;
-    let stage = std::str::from_utf8(&name).map_err(|_| Failure::Host)?;
+    let stage = create_stage()?;
     let prepare = || -> Result<Transaction, Failure> {
         sync_write(&format!("{stage}/{HISTORY}"), history)?;
         sync_write(&format!("{stage}/{PROJECT}"), project)?;
@@ -178,12 +199,17 @@ fn save(history: &[u8], project: &[u8]) -> Result<bool, Failure> {
     let record = match prepare() {
         Ok(record) => record,
         Err(error) => {
-            unsafe { remove_stage(stage.as_ptr(), stage.len(), 1) };
+            clear_stage(&stage, true);
             return Err(error);
         }
     };
     apply(&record, false)?;
     Ok(true)
+}
+
+pub(crate) fn valid_project_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 100
+        && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 fn publish_new(stage: &[u8], project: &[u8]) -> Result<bool, Failure> {
@@ -200,14 +226,10 @@ fn publish_new(stage: &[u8], project: &[u8]) -> Result<bool, Failure> {
     }
     let header: Project = serde_json::from_slice(project).map_err(|_| Failure::Invalid)?;
     let id = header.id;
-    if header.revision != 0
-        || id.is_empty()
-        || id.len() > 100
-        || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-    {
+    if header.revision != 0 || !valid_project_id(id) {
         return Err(Failure::Invalid);
     }
-    if unsafe { exists(id.as_ptr(), id.len()) } != 0 {
+    if path_exists(id) {
         return Err(Failure::Host);
     }
     sync_write(&format!("{stage}/{HISTORY}"), INITIAL_HISTORY)?;

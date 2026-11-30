@@ -10,7 +10,7 @@ const file=(address,length)=>path.join(active.folder,view(address,length).toStri
 function host(operation,missing){
   try{return operation();}
   catch(error){
-    if(missing!==undefined&&error.code==='ENOENT')return missing;
+    if(missing!==undefined&&(error.code==='ENOENT'||error.code==='ENOTDIR'))return missing;
     active.error??=error;
     return -1;
   }
@@ -25,6 +25,9 @@ const files={
     });
   },
   exists(address,length){return Number(fs.existsSync(file(address,length)));},
+  ensure_dir(address,length){
+    return host(()=>{fs.mkdirSync(file(address,length),{recursive:true});return 0;});
+  },
   open_read(address,length){return host(()=>fs.openSync(file(address,length),'r'),-2);},
   read(fd,address,length){return host(()=>fs.readSync(fd,view(address,length),0,length,null));},
   close(fd){host(()=>fs.closeSync(fd));},
@@ -66,6 +69,22 @@ export function callProjectKernel(entry,operation,input,consume){
     try{return consume(view(offset,length));}
     finally{core.transaction_free(offset,length);}
   }finally{core.transaction_free(address,input.length);}
+}
+
+export function callProjectFileKernel(folder,entry,operation,input,consume){
+  active={folder,error:null};
+  try{
+    const result=callProjectKernel(entry,operation,input,consume);
+    if(active.error)throw active.error;
+    return result;
+  }finally{active=null;}
+}
+
+export function listProjectRecords(folder,entries,includeSource){
+  const result=callProjectFileKernel(folder,'project_catalog_call',0,Buffer.from(JSON.stringify({entries,includeSource})),
+    bytes=>JSON.parse(bytes.toString('utf8')));
+  if(!Array.isArray(result))throw Error('无法读取工程列表');
+  return result;
 }
 
 function transact(folder,operation){

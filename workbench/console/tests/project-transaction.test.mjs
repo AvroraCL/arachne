@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {publishNewProject,recoverProjectTransaction,saveProjectTransaction} from '../project-transaction.mjs';
+import {listProjectRecords,publishNewProject,recoverProjectTransaction,saveProjectTransaction} from '../project-transaction.mjs';
 
 const entry=new URL('../project-transaction.mjs',import.meta.url).href;
 const before={id:'p',revision:3,paint:{layers:[]}};
@@ -106,4 +106,25 @@ test('a new project publishes its assets and initial history in one rename',t=>{
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(destination,'project.json'))),document);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(destination,'history.json'))),{undo:[],redo:[]});
   assert.equal(fs.readFileSync(path.join(destination,'assets','mark.png'),'utf8'),'registered bytes');
+});
+
+test('project catalog preserves ordering and isolates missing or corrupt project files',t=>{
+  const projects=fs.mkdtempSync(path.join(os.tmpdir(),'阿拉克涅 列表-'));
+  t.after(()=>fs.rmSync(projects,{recursive:true,force:true}));
+  const files={
+    newer:JSON.stringify({id:'newer',name:'较新',source:{material:'机翼'},revision:2}),
+    older:JSON.stringify({id:'older',name:'较早',source:{},revision:null}),
+    torn:'{"name":',
+    mismatch:JSON.stringify({id:'other',name:'不匹配',source:{}}),
+    badSource:JSON.stringify({id:'badSource',name:'无模型',source:[]}),
+  };
+  for(const [id,bytes] of Object.entries(files)){
+    const folder=path.join(projects,id);
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder,'project.json'),bytes);
+  }
+  const entries=[['newer',20],['torn',15],['older',10],['absent',10],['mismatch',5],['badSource',4]];
+  const summary=listProjectRecords(projects,entries,false);
+  assert.deepEqual(summary,[{id:'older',name:'较早',revision:null,created:10},{id:'newer',name:'较新',revision:2,created:20}]);
+  assert.deepEqual(listProjectRecords(projects,entries,true).at(-1).source,{material:'机翼'});
 });

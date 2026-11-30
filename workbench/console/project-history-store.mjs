@@ -1,54 +1,38 @@
-import {randomUUID} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {portableSource,resolveSource} from './workspace-paths.mjs';
 import {changedGlbSource,describePaintChange,paintHistoryEntries} from './public/paint-history-state.mjs';
-import {callProjectKernel} from './project-transaction.mjs';
+import {callProjectFileKernel,callProjectKernel} from './project-transaction.mjs';
 
 const limit=50;
 const directions=['undo','redo'];
-const actions={readIndex:0,append:1,target:2,travel:3,list:4,prune:5,hash:6,compress:7,decompress:8};
+const actions={readIndex:0,append:1,target:2,travel:3,list:4,prune:5,saveSnapshot:6,loadSnapshot:7};
 const empty=()=>({version:2,undo:[],redo:[]});
 const snapshotFolder=folder=>path.join(folder,'history-snapshots');
-const snapshotFile=(folder,hash)=>path.join(snapshotFolder(folder),hash+'.json.gz');
 const invalid=()=>Object.assign(Error('工程历史记录无法读取，已保存的工程内容仍可打开'),{status:422,code:'EINVALIDHISTORY'});
 const parse=bytes=>JSON.parse(bytes.toString('utf8'));
-function useKernel(action,input,consume=parse){
-  const result=callProjectKernel('history_call',actions[action],input,consume);
+function useKernel(action,input,consume=parse,folder){
+  const args=['history_call',actions[action],input,consume];
+  const result=folder===undefined?callProjectKernel(...args):callProjectFileKernel(folder,...args);
   if(result===undefined)throw invalid();
   return result;
 }
 const indexOperation=(action,arguments_)=>useKernel(action,Buffer.from(JSON.stringify(arguments_)));
 
 function readIndex(folder){
-  let bytes;
-  try{bytes=fs.readFileSync(path.join(folder,'history.json'));}
-  catch(error){if(error.code==='ENOENT')return empty();throw error;}
-  return useKernel('readIndex',bytes);
+  return useKernel('readIndex',Buffer.alloc(0),parse,folder);
 }
 
 function saveSnapshot(folder,project){
   const {revision,updated,strokeSaveReceipts,...content}=project;
   content.source=portableSource(content.source);
   const json=Buffer.from(JSON.stringify(content));
-  const hash=useKernel('hash',json,bytes=>bytes.toString('ascii')),file=snapshotFile(folder,hash);
-  if(fs.existsSync(file))return hash;
-  fs.mkdirSync(snapshotFolder(folder),{recursive:true});
-  const temporary=file+'.'+randomUUID()+'.tmp';
-  try{
-    useKernel('compress',json,bytes=>{
-      fs.writeFileSync(temporary,bytes,{flag:'wx',flush:true});
-      return true;
-    });
-    fs.renameSync(temporary,file);
-  }finally{fs.rmSync(temporary,{force:true});}
-  return hash;
+  return useKernel('saveSnapshot',json,bytes=>bytes.toString('ascii'),folder);
 }
 
 function loadSnapshot(folder,entry){
   try{
-    const bytes=fs.readFileSync(snapshotFile(folder,entry.hash));
-    return useKernel('decompress',Buffer.concat([Buffer.from(entry.hash,'ascii'),bytes]));
+    return useKernel('loadSnapshot',Buffer.from(entry.hash,'ascii'),parse,folder);
   }catch(error){
     if(error.code==='EINVALIDHISTORY')throw error;
     if(error instanceof SyntaxError||error.code==='ENOENT')throw invalid();
@@ -104,6 +88,6 @@ export function restoreProjectHistory(folder,current,direction,steps=1){
 export function pruneHistorySnapshots(folder,index){
   const store=snapshotFolder(folder);
   try{
-    for(const name of indexOperation('prune',[index,fs.readdirSync(store)]))fs.unlinkSync(path.join(store,name));
+    useKernel('prune',Buffer.from(JSON.stringify([index,fs.readdirSync(store)])),parse,folder);
   }catch(error){if(error.code!=='ENOENT')console.warn('无法清理已移出撤销历史的快照',error.code);}
 }

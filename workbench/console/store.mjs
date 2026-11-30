@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {clone,validate} from './public/model.mjs';
 import {resolveSource,portableSource} from './workspace-paths.mjs';
-import {publishNewProject,recoverProjectTransaction,saveProjectTransaction} from './project-transaction.mjs';
+import {listProjectRecords,publishNewProject,recoverProjectTransaction,saveProjectTransaction} from './project-transaction.mjs';
 import {copyProjectAssets} from './file-fingerprint.mjs';
 import {appendProjectHistory,listProjectHistory,restoreProjectHistory,storedProjectHistory,pruneHistorySnapshots} from './project-history-store.mjs';
 
@@ -46,18 +46,18 @@ export function read(id){
   return doc;
 }
 export function list({includeSource=false}={}){
-  const projects=[];
-  for(const entry of fs.readdirSync(path.join(DATA,'projects'),{withFileTypes:true})){
+  const projects=path.join(DATA,'projects'),entries=[];
+  for(const entry of fs.readdirSync(projects,{withFileTypes:true})){
     if(!projectIdPattern.test(entry.name)||!entry.isDirectory()&&!entry.isSymbolicLink())continue;
     try{
-      const {id,name,workflowType,revision,updated,source}=readProjectFile(entry.name);
-      const created=fs.statSync(projectDir(id)).birthtimeMs;
-      projects.push({id,name,workflowType,revision,updated,created,...(includeSource?{source}:{})});
+      const folder=projectDir(entry.name);
+      recoverProjectTransaction(folder);
+      entries.push([entry.name,fs.statSync(folder).birthtimeMs]);
     }catch(error){
       if(!['ENOENT','EINVALIDPROJECT'].includes(error.code))throw error;
     }
   }
-  return projects.sort((a,b)=>a.created-b.created);
+  return listProjectRecords(projects,entries,includeSource);
 }
 function saveRevision(id,doc,h,operation){
   const folder=projectDir(id);

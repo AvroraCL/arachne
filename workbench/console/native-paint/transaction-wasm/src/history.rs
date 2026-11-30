@@ -1,5 +1,9 @@
 use crate::file_hash::digest_hex;
 use crate::output;
+use crate::transaction::{
+    clear_stage, create_stage, path_exists, prepare_directory, remove_file, replace, sync_write,
+    HostReader,
+};
 use flate2::{bufread::GzDecoder, write::GzEncoder, Compression};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue};
@@ -9,6 +13,7 @@ use std::io::{Read, Write};
 use std::slice::from_raw_parts;
 
 const LIMIT: usize = 50;
+const SNAPSHOTS: &str = "history-snapshots";
 
 #[derive(Deserialize, Serialize)]
 struct Entry {
@@ -77,6 +82,18 @@ fn read_index(input: &[u8]) -> Option<Vec<u8>> {
         }
     }
     serde_json::to_vec(&LegacyIndex { undo, redo }).ok()
+}
+
+fn read_index_file() -> Option<Vec<u8>> {
+    let Some(mut file) = HostReader::open("history.json").ok()? else {
+        return indexed(Index {
+            undo: Vec::new(),
+            redo: Vec::new(),
+        });
+    };
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    read_index(&bytes)
 }
 
 fn trim(stack: &mut Vec<Entry>) {
@@ -151,14 +168,15 @@ fn prune(input: &[u8]) -> Option<Vec<u8>> {
         .chain(&index.redo)
         .map(|entry| entry.hash.as_str())
         .collect();
-    let expired: Vec<_> = names
-        .iter()
-        .filter(|name| {
-            name.strip_suffix(".json.gz")
-                .is_some_and(|hash| valid_hash(hash) && !retained.contains(hash))
-        })
-        .collect();
-    serde_json::to_vec(&expired).ok()
+    for name in names {
+        if name
+            .strip_suffix(".json.gz")
+            .is_some_and(|hash| valid_hash(hash) && !retained.contains(hash))
+        {
+            remove_file(&format!("{SNAPSHOTS}/{name}")).ok()?;
+        }
+    }
+    Some(b"null".to_vec())
 }
 
 fn compress(input: &[u8]) -> Option<Vec<u8>> {
@@ -167,14 +185,44 @@ fn compress(input: &[u8]) -> Option<Vec<u8>> {
     codec.finish().ok()
 }
 
-fn decompress(input: &[u8]) -> Option<Vec<u8>> {
-    let (hash, mut gzip) = input.split_at_checked(64)?;
+fn decompress(hash: &str, mut gzip: &[u8]) -> Option<Vec<u8>> {
     let mut json = Vec::new();
     while !gzip.is_empty() {
         GzDecoder::new(&mut gzip).read_to_end(&mut json).ok()?;
         gzip = &gzip[gzip.iter().take_while(|&&byte| byte == 0).count()..];
     }
-    (digest_hex(Sha256::digest(&json)).as_bytes() == hash).then_some(json)
+    (digest_hex(Sha256::digest(&json)) == hash).then_some(json)
+}
+
+fn snapshot_file(hash: &str) -> String {
+    format!("{SNAPSHOTS}/{hash}.json.gz")
+}
+
+fn save_snapshot(input: &[u8]) -> Option<Vec<u8>> {
+    let hash = digest_hex(Sha256::digest(input));
+    let file = snapshot_file(&hash);
+    if path_exists(&file) {
+        return Some(hash.into_bytes());
+    }
+    let bytes = compress(input)?;
+    prepare_directory(SNAPSHOTS).ok()?;
+    let stage = create_stage().ok()?;
+    let temporary = format!("{stage}/snapshot.json.gz");
+    let result = sync_write(&temporary, &bytes).and_then(|()| replace(&temporary, &file));
+    clear_stage(&stage, result.is_err());
+    result.ok()?;
+    Some(hash.into_bytes())
+}
+
+fn load_snapshot(input: &[u8]) -> Option<Vec<u8>> {
+    let hash = std::str::from_utf8(input).ok()?.trim();
+    if !valid_hash(hash) {
+        return None;
+    }
+    let mut file = HostReader::open(&snapshot_file(hash)).ok()??;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    decompress(hash, &bytes)
 }
 
 /// # Safety
@@ -183,15 +231,14 @@ fn decompress(input: &[u8]) -> Option<Vec<u8>> {
 pub unsafe extern "C" fn history_call(operation: u32, input: *const u8, length: usize) -> u64 {
     let bytes = unsafe { from_raw_parts(input, length) };
     output(match operation {
-        0 => read_index(bytes),
+        0 => read_index_file(),
         1 => append(bytes),
         2 => target(bytes),
         3 => travel(bytes),
         4 => listing(bytes),
         5 => prune(bytes),
-        6 => Some(digest_hex(Sha256::digest(bytes)).into_bytes()),
-        7 => compress(bytes),
-        8 => decompress(bytes),
+        6 => save_snapshot(bytes),
+        7 => load_snapshot(bytes),
         _ => None,
     })
 }
