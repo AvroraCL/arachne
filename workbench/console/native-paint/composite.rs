@@ -27,6 +27,32 @@ const LUMINOSITY: u8 = 17;
 const HUE: u8 = 18;
 const SATURATION: u8 = 19;
 
+pub(crate) fn drawing_blend_mode(name: &str) -> Result<u8, &'static str> {
+    Ok(match name {
+        "normal" | "passThrough" => NORMAL,
+        "multiply" => MULTIPLY,
+        "screen" => SCREEN,
+        "overlay" => OVERLAY,
+        "hardLight" => HARD_LIGHT,
+        "softLight" => SOFT_LIGHT,
+        "darken" => DARKEN,
+        "lighten" => LIGHTEN,
+        "colorDodge" => COLOR_DODGE,
+        "colorBurn" => COLOR_BURN,
+        "linearDodge" => LINEAR_DODGE,
+        "linearBurn" => LINEAR_BURN,
+        "difference" => DIFFERENCE,
+        "exclusion" => EXCLUSION,
+        "subtract" => SUBTRACT,
+        "divide" => DIVIDE,
+        "color" => COLOR,
+        "luminosity" => LUMINOSITY,
+        "hue" => HUE,
+        "saturation" => SATURATION,
+        _ => return Err("图层混合模式无效"),
+    })
+}
+
 macro_rules! dispatch {
     ($mode:expr, $kernel:ident($($argument:expr),*)) => {
         match $mode {
@@ -301,6 +327,11 @@ pub struct TileBlend {
 }
 
 impl TileBlend {
+    pub(crate) fn drawing(opacity: f32, mode: u8, clipped: bool) -> Self {
+        Self { opacity, mode, clipped, sample: -1, tone: std::ptr::null(), edge: std::ptr::null(),
+            space: std::ptr::null(), space_length: 0 }
+    }
+
     /// The tone and its UTF-8 color space are borrowed for the draw call.
     pub(crate) unsafe fn tone_gates(&self) -> Result<Option<ToneGates>, std::str::Utf8Error> {
         let Some(tone) = (unsafe { self.tone.as_ref() }) else { return Ok(None) };

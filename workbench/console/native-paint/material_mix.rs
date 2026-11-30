@@ -3,6 +3,7 @@
 use crate::color_pixels::{unit_byte, SRGB_QUANTIZATION};
 use crate::composite::{select_channel_blend, NORMAL};
 use crate::material_ramp::GraphSamples;
+use crate::sampling::DocumentSamples;
 use crate::transfer::linear_luminance64;
 use std::ffi::c_void;
 use std::mem::{size_of, MaybeUninit};
@@ -44,6 +45,28 @@ impl FillBlend {
         &self, target: &mut [WorkingPixel], ids: &[isize], weights: &[f64],
         ink: FillSamples<'_, C>, scalar: Option<f64>,
     ) {
+        self.apply_samples(target, ids, weights, ink, scalar, None, None);
+    }
+
+    pub(crate) fn apply_document<const C: usize>(
+        &self, target: &mut [WorkingPixel], ids: &[isize], weights: &[f64],
+        ink: &DocumentSamples<C>,
+    ) {
+        self.apply_samples(target, ids, weights, FillSamples::Narrow(&ink.values), None, Some(&ink.alpha), None);
+    }
+
+    pub(crate) fn apply_overlay<const C: usize>(
+        &self, target: &mut [WorkingPixel], ids: &[isize], weights: &[f64],
+        ink: FillSamples<'_, C>, overlay: &DocumentSamples<C>,
+    ) {
+        self.apply_samples(target, ids, weights, ink, None, None, Some(overlay));
+    }
+
+    fn apply_samples<const C: usize>(
+        &self, target: &mut [WorkingPixel], ids: &[isize], weights: &[f64],
+        ink: FillSamples<'_, C>, scalar: Option<f64>, alpha: Option<&[f32]>,
+        overlay: Option<&DocumentSamples<C>>,
+    ) {
         assert!(matches!(C, 1|3) && self.column + C <= WIDTH && (self.mode != NORMAL_COMBINE || C == 3));
         let descriptor = |samples, width, len, kind| {
             assert!(len == 1 || len == ids.len());
@@ -59,10 +82,17 @@ impl FillBlend {
             }
         };
         let empty = GraphSamples { samples: std::ptr::null(), row_stride: 0, channel_stride: 0, kind: 0 };
+        let alpha_samples = |rows: &[f32]| {
+            assert_eq!(rows.len(), ids.len());
+            GraphSamples { samples: rows.as_ptr().cast(), row_stride: 4, channel_stride: 4, kind: 0 }
+        };
         let [cos, sin] = self.rotation.unwrap_or([1.0, 0.0]);
         let layer = MaterialLayer { mask: empty, decal_alpha: empty, opacity: 1.0, cos, sin, mark_coverage: false, strokes: false, input_only: false };
         let channel = MaterialChannel {
-            ink, alpha: empty, overlay: empty, overlay_alpha: empty, column: self.column, components: C,
+            ink, alpha: alpha.map_or(empty, alpha_samples),
+            overlay: overlay.map_or(empty, |rows| descriptor(rows.values.as_ptr().cast(), 4, rows.values.len(), 0)),
+            overlay_alpha: overlay.map_or(empty, |rows| alpha_samples(&rows.alpha)),
+            column: self.column, components: C,
             opacity: self.opacity, mode: self.mode, normalize_ink: false, rotate: self.rotation.is_some(),
             weak_overlay: scalar.is_some() && self.mode == 3, complement: scalar.map_or(0.0, |value| (1.0 - value) as f32),
         };

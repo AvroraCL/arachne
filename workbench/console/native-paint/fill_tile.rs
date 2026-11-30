@@ -510,6 +510,7 @@ impl ProjectedTile {
         axis: usize,
         field: Samples<'_>,
         samples: &AxisSamples,
+        alpha: Option<(&mut [f32], Samples<'_>)>,
         normal: bool,
     ) {
         let weight = match &samples.strength {
@@ -537,7 +538,7 @@ impl ProjectedTile {
                 bitangent,
             }
         });
-        accumulate(values, &samples.rows, weight, field, None, basis);
+        accumulate(values, &samples.rows, weight, field, alpha, basis);
     }
 }
 

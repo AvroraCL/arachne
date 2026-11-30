@@ -1,17 +1,19 @@
 //! Bake material fills, decals and their masked folders in Rust.
 mod decal;
+mod documents;
 mod mask_brush;
 mod mask_strokes;
 mod mask_surface;
 mod paint_layers;
 
 use self::decal::Decal;
+use self::documents::{DocumentImage, DocumentRasters};
 use self::mask_strokes::MaskStroke;
 use self::mask_surface::MaskSurfaces;
 use self::paint_layers::PaintLayer;
 use crate::fill_frames::{RegisteredFillFrames, Request as FillFramesRequest};
-use crate::fill_projection::{finish_normals, Samples};
-use crate::fill_tile::{ProjectedTile, ProjectionSettings};
+use crate::fill_projection::{finish_coverage, finish_normals, Samples};
+use crate::fill_tile::{AxisSamples, ProjectedTile, ProjectionSettings};
 use crate::mask_replay::MaskPixels;
 use crate::material_atlas::{FixedTop, MaterialAtlas};
 use crate::material_bake_output::{write_bake, Channel, Config, Inputs, Pixel, CHANNELS};
@@ -21,7 +23,7 @@ use crate::material_mask_stack::{bake_creases, MaskPlan, PreviewMasks};
 use crate::material_mesh::MaterialMesh;
 use crate::material_mix::{pack_bake_pixels, FillBlend, FillSamples, PaintAnchors, WorkingPixel};
 use crate::material_stack::{plan_bake, DRAW, GROUP, SKIP};
-use crate::sampling::{sample_material_decal, sample_material_fill, MaterialUv};
+use crate::sampling::{sample_material_decal, sample_material_fill, DocumentSamples, MaterialUv};
 use crate::transfer::decode_srgb64;
 use crate::uv_gutter::extend_bake_gutter;
 use indexmap::IndexMap;
@@ -60,6 +62,8 @@ struct Paint {
     #[serde(default)]
     base_channels: Value,
     layers: Vec<Value>,
+    #[serde(default)]
+    image_documents: HashMap<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -73,6 +77,7 @@ struct Job {
     fill_material_plans: HashMap<String, Value>,
     #[serde(default)]
     surface_sources: HashMap<String, SurfaceSource>,
+    document_sources: Option<PathBuf>,
     #[serde(default)]
     render_view: bool,
     out: PathBuf,
@@ -185,6 +190,7 @@ struct Fill {
     index: usize,
     constant: ValueInput,
     texture: Option<Arc<MaterialImage>>,
+    document: Option<DocumentImage>,
     blend: FillBlend,
 }
 
@@ -234,16 +240,20 @@ impl MaskCoverage {
 }
 
 enum ProjectedChannel {
-    Scalar(Vec<[f32; 1]>),
-    Color(Vec<[f32; 3]>),
+    Scalar(ProjectedSamples<1>),
+    Color(ProjectedSamples<3>),
 }
 
-impl ProjectedChannel {
-    fn new(fill: &Fill, rows: usize) -> Self {
-        if matches!(fill.constant, ValueInput::Scalar(_)) {
-            Self::Scalar(vec![[0.0]; rows])
-        } else {
-            Self::Color(vec![[0.0; 3]; rows])
+struct ProjectedSamples<const C: usize> {
+    values: Vec<[f32; C]>,
+    coverage: Option<Vec<f32>>,
+}
+
+impl<const C: usize> ProjectedSamples<C> {
+    fn new(rows: usize, document_alpha: bool) -> Self {
+        Self {
+            values: vec![[0.0; C]; rows],
+            coverage: document_alpha.then(|| vec![0.0; rows]),
         }
     }
 
@@ -252,60 +262,91 @@ impl ProjectedChannel {
         fill: &Fill,
         tile: &ProjectedTile,
         axis: usize,
-        samples: &crate::fill_tile::AxisSamples,
+        samples: &AxisSamples,
         graph: Option<&[WorkingPixel]>,
         image_uv: &[[f64; 2]],
     ) -> Result<()> {
-        let column = fill.blend.column;
         let normal = matches!(fill.constant, ValueInput::Normal(_));
-        match (self, graph) {
-            (Self::Scalar(values), Some(graph)) => {
-                let field: Vec<_> = graph.iter().map(|pixel| pixel[column]).collect();
-                tile.accumulate(values, axis, Samples::Single(&field), samples, false);
-            }
-            (Self::Color(values), Some(graph)) => {
-                let field: Vec<_> = graph
-                    .iter()
-                    .flat_map(|pixel| pixel[column..column + 3].iter().copied())
-                    .collect();
-                tile.accumulate(values, axis, Samples::Single(&field), samples, normal);
-            }
-            (Self::Scalar(values), None) => {
-                let field = sample::<1>(fill.texture.as_ref().unwrap(), image_uv, true, false)?;
-                tile.accumulate(
-                    values,
-                    axis,
-                    Samples::Double(field.as_flattened()),
-                    samples,
-                    false,
-                );
-            }
-            (Self::Color(values), None) => {
-                let field = sample::<3>(fill.texture.as_ref().unwrap(), image_uv, true, !normal)?;
-                tile.accumulate(
-                    values,
-                    axis,
-                    Samples::Double(field.as_flattened()),
-                    samples,
-                    normal,
-                );
-            }
+        if let Some(graph) = graph {
+            let column = fill.blend.column;
+            let field: Vec<_> = graph.iter().flat_map(|pixel| pixel[column..column + C].iter().copied()).collect();
+            tile.accumulate(&mut self.values, axis, Samples::Single(&field), samples, None, normal);
+        } else if let Some(document) = &fill.document {
+            let ink = document.sample::<C>(&samples.uv, true, true)?;
+            let opacity = self.coverage.as_deref_mut().expect("projected document has coverage");
+            tile.accumulate(
+                &mut self.values, axis, Samples::Single(ink.values.as_flattened()), samples,
+                Some((opacity, Samples::Single(&ink.alpha))), normal,
+            );
+        } else {
+            let field = sample::<C>(
+                fill.texture.as_ref().expect("projected fill has a map"),
+                image_uv, true, matches!(fill.constant, ValueInput::Srgb(_)),
+            )?;
+            tile.accumulate(
+                &mut self.values, axis, Samples::Double(field.as_flattened()), samples, None, normal,
+            );
         }
         Ok(())
     }
 
-    fn apply(self, fill: &Fill, result: &mut [WorkingPixel], ids: &[isize], weights: &[f64]) {
+    fn apply(
+        self,
+        fill: &Fill,
+        result: &mut [WorkingPixel],
+        ids: &[isize],
+        weights: &[f64],
+        uv: &[[f64; 2]],
+    ) -> Result<()> {
+        if let Some(alpha) = self.coverage {
+            fill.blend.apply_document(result, ids, weights, &DocumentSamples { values: self.values, alpha });
+        } else {
+            fill.apply_ink_with_overlay(result, ids, weights, uv, FillSamples::Narrow(&self.values))?;
+        }
+        Ok(())
+    }
+
+    fn finalize_coverage(&mut self) {
+        if let Some(coverage) = self.coverage.as_deref() {
+            finish_coverage(&mut self.values, coverage);
+        }
+    }
+}
+
+impl ProjectedChannel {
+    fn new(fill: &Fill, rows: usize, graph: bool) -> Self {
+        let document_alpha = fill.document.is_some() && !graph;
+        if matches!(fill.constant, ValueInput::Scalar(_)) {
+            Self::Scalar(ProjectedSamples::new(rows, document_alpha))
+        } else {
+            Self::Color(ProjectedSamples::new(rows, document_alpha))
+        }
+    }
+
+    fn add(
+        &mut self, fill: &Fill, tile: &ProjectedTile, axis: usize,
+        samples: &AxisSamples, graph: Option<&[WorkingPixel]>, image_uv: &[[f64; 2]],
+    ) -> Result<()> {
         match self {
-            Self::Scalar(values) => {
-                fill.blend
-                    .apply(result, ids, weights, FillSamples::Narrow(&values), None)
+            Self::Scalar(field) => field.add(fill, tile, axis, samples, graph, image_uv),
+            Self::Color(field) => field.add(fill, tile, axis, samples, graph, image_uv),
+        }
+    }
+
+    fn apply(
+        self, fill: &Fill, result: &mut [WorkingPixel], ids: &[isize], weights: &[f64], uv: &[[f64; 2]],
+    ) -> Result<()> {
+        match self {
+            Self::Scalar(mut field) => {
+                field.finalize_coverage();
+                field.apply(fill, result, ids, weights, uv)
             }
-            Self::Color(mut values) => {
+            Self::Color(mut field) => {
+                field.finalize_coverage();
                 if matches!(fill.constant, ValueInput::Normal(_)) {
-                    finish_normals(&mut values);
+                    finish_normals(&mut field.values);
                 }
-                fill.blend
-                    .apply(result, ids, weights, FillSamples::Narrow(&values), None);
+                field.apply(fill, result, ids, weights, uv)
             }
         }
     }
@@ -436,11 +477,11 @@ impl Layer {
         for (&id, &weight) in ids.iter().zip(&weights) {
             written[id as usize] |= u8::from(weight > 0.0);
         }
-        let include = |fill: &Fill| self.graph.is_some() || fill.texture.is_some();
+        let include = |fill: &Fill| self.graph.is_some() || fill.has_map();
         let mut channels: Vec<_> = self
             .channels
             .iter()
-            .map(|fill| include(fill).then(|| ProjectedChannel::new(fill, ids.len())))
+            .map(|fill| include(fill).then(|| ProjectedChannel::new(fill, ids.len(), self.graph.is_some())))
             .collect();
         let normals = self
             .channels
@@ -484,7 +525,7 @@ impl Layer {
         }
         for (channel, fill) in channels.into_iter().zip(&self.channels) {
             if let Some(channel) = channel {
-                channel.apply(fill, result, &ids, &weights);
+                channel.apply(fill, result, &ids, &weights, &uv)?;
             } else {
                 fill.apply_constant(result, &ids, &weights);
             }
@@ -544,20 +585,20 @@ impl Layer {
             )?;
             for fill in &self.channels {
                 match fill.constant {
-                    ValueInput::Scalar(_) => fill.blend.apply::<1>(
+                    ValueInput::Scalar(_) => fill.apply_ink_with_overlay::<1>(
                         result,
                         ids,
                         &weights,
+                        uv,
                         FillSamples::Graph(graph_work),
-                        None,
-                    ),
-                    _ => fill.blend.apply::<3>(
+                    )?,
+                    _ => fill.apply_ink_with_overlay::<3>(
                         result,
                         ids,
                         &weights,
+                        uv,
                         FillSamples::Graph(graph_work),
-                        None,
-                    ),
+                    )?,
                 }
             }
             return Ok(());
@@ -572,6 +613,17 @@ impl Layer {
         let uv = mapped.as_deref().unwrap_or(uv);
         for fill in &self.channels {
             let blend = &fill.blend;
+            if let Some(document) = &fill.document {
+                match fill.constant {
+                    ValueInput::Scalar(_) => blend.apply_document(
+                        result, ids, &weights, &document.sample::<1>(uv, repeat, false)?,
+                    ),
+                    _ => blend.apply_document(
+                        result, ids, &weights, &document.sample::<3>(uv, repeat, false)?,
+                    ),
+                }
+                continue;
+            }
             if let Some(texture) = &fill.texture {
                 match fill.constant {
                     ValueInput::Scalar(_) => blend.apply(
@@ -638,6 +690,23 @@ impl Layer {
 }
 
 impl Fill {
+    fn has_map(&self) -> bool {
+        self.texture.is_some() || self.document.is_some()
+    }
+
+    fn apply_ink_with_overlay<const C: usize>(
+        &self, result: &mut [WorkingPixel], ids: &[isize], weights: &[f64],
+        uv: &[[f64; 2]], ink: FillSamples<'_, C>,
+    ) -> Result<()> {
+        if let Some(document) = &self.document {
+            let overlay = document.sample::<C>(uv, false, false)?;
+            self.blend.apply_overlay(result, ids, weights, ink, &overlay);
+        } else {
+            self.blend.apply(result, ids, weights, ink, None);
+        }
+        Ok(())
+    }
+
     fn apply_constant(&self, result: &mut [WorkingPixel], ids: &[isize], weights: &[f64]) {
         let blend = &self.blend;
         match self.constant {
@@ -847,7 +916,7 @@ impl Stack {
             .map(|layer| {
                 layer.channels.iter().any(|fill| {
                     matches!(fill.constant, ValueInput::Normal(_))
-                        && (layer.graph.is_some() || fill.texture.is_some())
+                        && (layer.graph.is_some() || fill.has_map())
                 })
             })
             .reduce(|a, b| a || b)
@@ -858,6 +927,7 @@ impl Stack {
         assets: &IndexMap<String, PathBuf>,
         material_plan: Option<Value>,
         mut fill_plans: HashMap<String, Value>,
+        mut documents: DocumentRasters,
         side: usize,
         current: &str,
     ) -> Result<Self> {
@@ -876,7 +946,7 @@ impl Stack {
                 &mut encoded_base[offsets],
             );
         }
-        let planned = plan_bake(Value::Array(paint.layers.clone()))?;
+        let planned = plan_bake(&paint.layers)?;
         let mut layers: Vec<Option<Layer>> = Vec::with_capacity(planned.len());
         let mut scopes: Vec<Vec<usize>> = Vec::with_capacity(planned.len());
         let mut fills = Vec::new();
@@ -996,7 +1066,11 @@ impl Stack {
                 if group || amount <= 0.0 {
                     continue;
                 }
-                let texture = if layer_graph.is_some() {
+                let document = entry["documentMaps"][channel.name].as_str()
+                    .map(|id| documents.image(id, matches!(channel.name, "color" | "emission")))
+                    .transpose()?;
+                spatial |= document.is_some();
+                let texture = if layer_graph.is_some() || document.is_some() {
                     None
                 } else {
                     image(
@@ -1019,7 +1093,7 @@ impl Stack {
                     amount,
                     mode.as_str().unwrap_or("normal"),
                     if !wants_projection
-                        && (texture.is_some() || layer_graph.is_some())
+                        && (texture.is_some() || layer_graph.is_some() || document.is_some())
                         && channel.name == "normal"
                     {
                         rotation
@@ -1031,13 +1105,14 @@ impl Stack {
                     index: channel_index,
                     constant: channel_value(channel, value)?,
                     texture,
+                    document,
                     blend,
                 });
             }
             let projection = (wants_projection
                 && channels
                     .iter()
-                    .any(|fill| layer_graph.is_some() || fill.texture.is_some()))
+                    .any(|fill| layer_graph.is_some() || fill.has_map()))
             .then(|| serde_json::from_value(entry["fillProjection"].clone()))
             .transpose()?;
             layers.push(Some(Layer {
@@ -1217,6 +1292,14 @@ fn material_catalog() -> Result<Value> {
     ))?)
 }
 
+pub fn stage_material_documents(config: &Path) -> Result<()> {
+    let Job { paint, assets, document_sources, inputs, .. } =
+        serde_json::from_reader(BufReader::new(File::open(config)?))?;
+    let destination = document_sources.ok_or("缺少图像文档暂存路径")?;
+    let resolution = crate::document_dimensions::EDITING_SIDE / if inputs.draft { 4 } else { 1 };
+    documents::stage(paint, &assets, &destination, resolution)
+}
+
 pub fn bake_material_fills(config: &Path) -> Result<()> {
     let Job {
         source,
@@ -1225,6 +1308,7 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
         material_plan,
         fill_material_plans,
         surface_sources,
+        document_sources,
         render_view,
         out,
         mut inputs,
@@ -1258,6 +1342,7 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
         &assets,
         material_plan,
         fill_material_plans,
+        DocumentRasters::load(document_sources.as_deref())?,
         crate::glb_surface_cache::ATLAS / step,
         inputs.model_fingerprint.as_deref().unwrap_or("original"),
     )?;

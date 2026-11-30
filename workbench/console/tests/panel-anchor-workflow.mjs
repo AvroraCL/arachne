@@ -3,7 +3,6 @@ import {execFileSync} from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {usesNativeFillBake} from '../paint.mjs';
 import {unpackStrokeBlock} from '../stroke-compaction.mjs';
 
 export async function verifyPanelAnchors({page,api,url,paint,origin,folder:dataFolder,python}){
@@ -84,7 +83,6 @@ export async function verifyPanelAnchors({page,api,url,paint,origin,folder:dataF
     assert.equal(result.status,'completed');assert.equal(result.paintReport.uv_unchanged,true);
     const work=path.join(dataFolder,'store','projects',current.id,'jobs',result.id);
     const input=JSON.parse(await fs.readFile(path.join(work,'paint-input.json'),'utf8'));
-    assert.equal(usesNativeFillBake(input),true);
     const out=path.join(work,'python-reference'), config=path.join(work,'python-reference.json');
     await fs.writeFile(config,JSON.stringify({...input,out}));
     execFileSync(python,[path.join(import.meta.dirname,'../paint_worker.py'),config],{windowsHide:true,timeout:90000});

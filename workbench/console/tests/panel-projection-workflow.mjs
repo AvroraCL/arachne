@@ -5,8 +5,8 @@ import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {mappedLibraryMaterial} from '../public/paint-library-maps.mjs';
 import {newMaskEffect} from '../public/paint-mask-effects.mjs';
-import {usesNativeFillBake} from '../paint.mjs';
 import {nativeModelSteps} from '../model-binding.mjs';
+import {bakeMaterialStack} from '../paint.mjs';
 
 export async function verifyPanelProjection({page,api,url,paint,origin,folder,python}){
   const pixels=path.join(import.meta.dirname,'panel-projection-pixels.py');
@@ -99,7 +99,6 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
     const result=await bake(document,requestId);
     const jobFolder=path.join(folder,'store','projects',document.id,'jobs',result.id);
     const frozen=JSON.parse(await fs.readFile(path.join(jobFolder,'paint-input.json'),'utf8'));
-    assert.equal(usesNativeFillBake(frozen),true);
     const referenceInput=path.join(jobFolder,'python-reference.json'),referenceOut=path.join(jobFolder,'python-reference');
     await fs.writeFile(referenceInput,JSON.stringify({...frozen,out:referenceOut}));
     execFileSync(python,[path.join(import.meta.dirname,'../paint_worker.py'),referenceInput],{windowsHide:true,timeout:90000});
@@ -117,6 +116,64 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
     await fs.writeFile(path.join(folder,'baked-'+name+'.png'),Buffer.from(await response.arrayBuffer()));
   }
   console.log(execFileSync(python,[pixels,'check',folder],{encoding:'utf8'}).trim());
+  const vector='projected-vector',group='vector-group',shape='vector-outline',drawing='projected-drawing',pixelsLayer='drawn-stripes';
+  const vectorBound=await api(paint+'/commands',{revision:doc.revision,operations:[
+    {op:'image',action:'create',documentId:vector,patch:{name:'方向纹理矢量稿',width:320,height:96,colorSpace:'display-p3'}},
+    {op:'image',action:'addLayer',documentId:vector,layerId:'vector-ramp',kind:'gradient',patch:{
+      gradient:{kind:'linear',start:[.46,.49],end:[.54,.53],colors:['#e0241e','#184fe0'],alpha:[.17,.64]}
+    }},
+    {op:'image',action:'addLayer',documentId:vector,layerId:group,kind:'group',patch:{blend:'overlay',opacity:.62}},
+    {op:'image',action:'addLayer',documentId:vector,layerId:shape,kind:'shape',parentId:group,patch:{
+      x:.497,y:.501,scale:.06,rotation:16,opacity:.78,
+      shape:{kind:'rectangle',width:230,height:65,fill:'#ffc050',stroke:'#151814',strokeWidth:2,cornerRadius:9}
+    }},
+    {op:'image',action:'addLayer',documentId:vector,layerId:'vector-image',kind:'image',parentId:group,patch:{
+      asset:maps.color,scale:.052,x:.511,y:.5,rotation:21,stretch:[-.8,.56],blend:'screen',opacity:.51,clipped:true
+    }},
+    {op:'update',id,patch:{materialId:null,maps:{},channels:{color:true,metallic:false,roughness:true,normal:true}}},
+    ...['color','roughness','normal'].map(channel=>({op:'image',action:'bind',documentId:vector,channel,materialLayerId:id}))
+  ]});
+  const bound=await api(paint+'/commands',{revision:vectorBound.revision,operations:[
+    {op:'image',action:'create',documentId:drawing,patch:{name:'非方形投影画稿',width:320,height:96,colorSpace:'display-p3'}},
+    {op:'image',action:'addLayer',documentId:drawing,layerId:pixelsLayer,kind:'pixel'},
+    ...[
+      {rect:[.09,.14,.71,.52],color:'#ed441f',opacity:.45},
+      {rect:[.45,.29,.92,.88],color:'#24baec',opacity:.72}
+    ].map(stroke=>({op:'image',action:'stroke',documentId:drawing,layerId:pixelsLayer,target:'pixels',
+      stroke:{uv:true,erase:false,...stroke}})),
+    {op:'image',action:'bind',documentId:drawing,channel:'normal',materialLayerId:id}
+  ]});
+  assert.deepEqual(bound.paint.layers.at(-1).documentMaps,{color:vector,roughness:vector,normal:drawing});
+  const boundBake=await compareFrozenBake(bound,'triplanar-document');
+  for(const ending of ['color.png','roughness.png','normal.png']){
+    const file=Object.keys(boundBake.paintReport.files).find(name=>name.toLowerCase().endsWith(ending));
+    assert.ok(file);
+    assert.notEqual(boundBake.paintReport.files[file],result.paintReport.files[file]);
+  }
+  const boundJob=path.join(folder,'store','projects',bound.id,'jobs',boundBake.id);
+  assert.ok(!(await fs.readdir(boundJob)).some(name=>name.startsWith('document-pixels-')));
+  const frozen=JSON.parse(await fs.readFile(path.join(boundJob,'paint-input.json'),'utf8'));
+  const nativeDraft=path.join(folder,'vector-native-draft'),referenceDraft=path.join(folder,'vector-reference-draft');
+  const draft={...frozen,draft:true,paint:vectorBound.paint,revision:vectorBound.revision,out:nativeDraft};
+  const commands=[];
+  await bakeMaterialStack(draft,path.join(folder,'vector-native-input.json'),async(exe,args)=>{
+    commands.push(args[0]);
+    assert.ok(!args.includes('--stage-material-documents'),'native vector stack should never launch Python');
+    execFileSync(exe,args,{windowsHide:true,timeout:90000});
+  });
+  assert.deepEqual(commands,['stage-material-documents','bake-material-fills']);
+  const legacyDraft=path.join(folder,'vector-legacy-input.json');
+  await fs.writeFile(legacyDraft,JSON.stringify({...draft,out:referenceDraft}));
+  execFileSync(python,[path.join(import.meta.dirname,'../paint_worker.py'),legacyDraft],{windowsHide:true,timeout:90000});
+  const draftReport=JSON.parse(await fs.readFile(path.join(nativeDraft,'report.json'),'utf8'));
+  assert.deepEqual(draftReport.resolution,[1024,1024]);
+  assert.deepEqual(draftReport,JSON.parse(await fs.readFile(path.join(referenceDraft,'report.json'),'utf8')));
+  assert.deepEqual(await fs.readFile(path.join(nativeDraft,'coverage.png')),
+    await fs.readFile(path.join(referenceDraft,'coverage.png')));
+  const backToVector=await api(paint+'/undo',{revision:bound.revision});
+  doc=await api(paint+'/undo',{revision:backToVector.revision});
+  assert.ok((await sample(doc)).equals(final));
+  console.log('Native vector and mixed drawing sources match the triplanar 1K and 4K reference maps and coverage.');
   const decalName='画布贴花样张.png';
   const translucent=path.join(folder,'translucent.png');
   execFileSync(python,['-c',[

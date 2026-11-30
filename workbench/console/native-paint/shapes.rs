@@ -28,13 +28,13 @@ pub struct Shape {
 
 #[repr(C)]
 pub struct ShapeStyle {
-    dimensions: [f64; 2],
-    radius: f64,
-    stroke_width: f64,
-    fill: [f32; 3],
-    stroke: [f32; 3],
-    filled: bool,
-    rectangle: bool,
+    pub(crate) dimensions: [f64; 2],
+    pub(crate) radius: f64,
+    pub(crate) stroke_width: f64,
+    pub(crate) fill: [f32; 3],
+    pub(crate) stroke: [f32; 3],
+    pub(crate) filled: bool,
+    pub(crate) rectangle: bool,
 }
 
 /// Prepare an editable shape from its authored dimensions, transform and
@@ -47,53 +47,76 @@ pub extern "C" fn arachne_prepare_shape_v1(
     shape: &mut Shape,
     bounds: &mut [usize; 4],
 ) {
-    let [tile, raster, left, bottom] = *grid;
-    let [width, height] = style.dimensions;
-    let [cx, cy, extent, angle, stretch_x, stretch_y] = *layer;
-    let half_width = width / 2.0;
-    let half_height = height / 2.0;
-    let scale = extent / width.max(height);
-    let (sin, cos) = angle.to_radians().sin_cos();
-    let a = half_width * scale * stretch_x.abs();
-    let b = half_height * scale * stretch_y.abs();
-    let pad = 1.0 / raster as f64;
-    let horizontal = cos.abs() * a + sin.abs() * b + pad;
-    let vertical = sin.abs() * a + cos.abs() * b + pad;
-    let antialias =
-        (1.0 / (raster as f64 * scale * stretch_x.abs().min(stretch_y.abs()))).max(0.001);
-    *bounds = uv_pixel_bounds(
-        *grid,
-        [
-            cx - horizontal,
-            cy - vertical,
-            cx + horizontal,
-            cy + vertical,
-        ],
-    );
-    *shape = Shape {
-        raster,
-        tile,
-        left,
-        bottom,
-        cos,
-        sin,
-        cx,
-        cy,
-        scale_x: scale * stretch_x,
-        scale_y: scale * stretch_y,
-        half_width,
-        half_height,
-        radius: style.radius.min(half_width).min(half_height),
-        antialias,
-        stroke_width: style.stroke_width,
-        fill: style.fill,
-        stroke: style.stroke,
-        filled: style.filled,
-        rectangle: style.rectangle,
-    };
+    (*shape, *bounds) = Shape::prepare(*grid, *layer, style);
 }
 
 impl Shape {
+    pub(crate) fn prepare(
+        grid: [usize; 4],
+        layer: [f64; 6],
+        style: &ShapeStyle,
+    ) -> (Self, [usize; 4]) {
+        let [tile, raster, left, bottom] = grid;
+        let [width, height] = style.dimensions;
+        let [cx, cy, extent, angle, stretch_x, stretch_y] = layer;
+        let half_width = width / 2.0;
+        let half_height = height / 2.0;
+        let scale = extent / width.max(height);
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let a = half_width * scale * stretch_x.abs();
+        let b = half_height * scale * stretch_y.abs();
+        let pad = 1.0 / raster as f64;
+        let horizontal = cos.abs() * a + sin.abs() * b + pad;
+        let vertical = sin.abs() * a + cos.abs() * b + pad;
+        let antialias =
+            (1.0 / (raster as f64 * scale * stretch_x.abs().min(stretch_y.abs()))).max(0.001);
+        let bounds = uv_pixel_bounds(
+            grid,
+            [
+                cx - horizontal,
+                cy - vertical,
+                cx + horizontal,
+                cy + vertical,
+            ],
+        );
+        let shape = Shape {
+            raster,
+            tile,
+            left,
+            bottom,
+            cos,
+            sin,
+            cx,
+            cy,
+            scale_x: scale * stretch_x,
+            scale_y: scale * stretch_y,
+            half_width,
+            half_height,
+            radius: style.radius.min(half_width).min(half_height),
+            antialias,
+            stroke_width: style.stroke_width,
+            fill: style.fill,
+            stroke: style.stroke,
+            filled: style.filled,
+            rectangle: style.rectangle,
+        };
+        (shape, bounds)
+    }
+}
+
+impl Shape {
+    pub(crate) fn pixels(
+        &self,
+        [first, last, left, right]: [usize; 4],
+    ) -> impl Iterator<Item = (usize, [f32; 4])> + Clone + '_ {
+        (first..last).flat_map(move |row| {
+            let v = self.v(row);
+            (left..right).filter_map(move |col| {
+                let pixel = self.pixel(self.u(col), v);
+                (pixel[3] > 0.0).then_some((row * self.tile + col, pixel))
+            })
+        })
+    }
     fn u(&self, col: usize) -> f64 {
         ((col + self.left) as f64 + 0.5) / self.raster as f64 - self.cx
     }
@@ -171,16 +194,10 @@ pub unsafe extern "C" fn arachne_raster_shape_v1(
     };
 
     let mut occupied = 0;
-    for row in row_start..row_end {
-        let v = shape.v(row);
-        for col in col_start..col_end {
-            let pixel = shape.pixel(shape.u(col), v);
-            if pixel[3] > 0.0 {
-                ids[occupied] = (row * shape.tile + col) as isize;
-                pixels[occupied] = pixel;
-                occupied += 1;
-            }
-        }
+    for (id, pixel) in shape.pixels([row_start, row_end, col_start, col_end]) {
+        ids[occupied] = id as isize;
+        pixels[occupied] = pixel;
+        occupied += 1;
     }
     occupied
 }

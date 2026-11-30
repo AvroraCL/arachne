@@ -16,18 +16,20 @@ use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Layer<'a> {
+pub(crate) struct Layer<'a> {
     id: &'a str,
     parent_id: Option<&'a str>,
     kind: &'a str,
     visible: bool,
-    opacity: f64,
+    pub(crate) opacity: f64,
     #[serde(default)]
     clipped: bool,
-    mode: u8,
-    passthrough: bool,
-    styles: Option<StyleSpec>,
-    blend_if: Option<ToneOptions>,
+    #[serde(default)]
+    pub(crate) mode: u8,
+    #[serde(default)]
+    pub(crate) passthrough: bool,
+    pub(crate) styles: Option<StyleSpec>,
+    pub(crate) blend_if: Option<ToneOptions>,
     mask_enabled: bool,
 }
 
@@ -39,7 +41,7 @@ impl Layer<'_> {
 
 #[repr(u8)]
 #[derive(Clone, Copy)]
-enum Action {
+pub(crate) enum Action {
     Draw,
     Group,
     ClipStack,
@@ -142,10 +144,31 @@ impl Hit {
 
 struct Stack<'a> {
     layers: &'a [Layer<'a>],
-    callbacks: &'a Callbacks,
+    draw_source: &'a DrawSource<'a>,
+    read_mask: &'a dyn Fn(usize, *mut *const DrawingMask) -> bool,
     transfer: WorkingTransfer,
     size: usize,
     nominal_size: usize,
+}
+
+type DrawSource<'a> = dyn Fn(usize, Action, &mut [Pixel], isize, bool) -> Result<f32, Box<dyn std::error::Error>> + 'a;
+
+fn plan(layers: &[Layer<'_>]) -> Vec<Step> {
+    let mut children = HashMap::<_, Vec<_>>::new();
+    for (index, layer) in layers.iter().enumerate() {
+        children.entry(layer.parent_id).or_default().push(index);
+    }
+    let mut steps = Vec::with_capacity(layers.len());
+    compile(layers, &mut children, None, &mut steps);
+    steps
+}
+
+pub(crate) fn paint_native(
+    layers: &[Layer<'_>], target: &mut [Pixel], size: usize, nominal_size: usize,
+    transfer: WorkingTransfer, draw_source: &DrawSource<'_>,
+) -> RenderResult {
+    let stack = Stack { layers, draw_source, read_mask: &|_, _| false, transfer, size, nominal_size };
+    stack.paint(target, &plan(layers), 0, None, &mut Vec::new())
 }
 
 impl Stack<'_> {
@@ -153,10 +176,7 @@ impl Stack<'_> {
         &self, index: usize, action: Action, target: &mut [Pixel], pick: Option<Pick>, hits: &mut Vec<Hit>,
     ) -> RenderResult {
         let (sample, local) = pick_args(pick);
-        let mut coverage = 0.0;
-        if !unsafe { (self.callbacks.draw)(index, action, target.as_mut_ptr(), sample, local, &mut coverage) } {
-            return Err("drawing callback failed".into());
-        }
+        let coverage = (self.draw_source)(index, action, target, sample, local)?;
         if coverage > 0.0 {
             hits.push(Hit::new(index, coverage));
         }
@@ -186,11 +206,11 @@ impl Stack<'_> {
     ) -> RenderResult {
         let group = &self.layers[index];
         let mut mask = null();
-        if group.mask_enabled && !unsafe { (self.callbacks.mask)(index, &mut mask) } {
+        if group.mask_enabled && !(self.read_mask)(index, &mut mask) {
             return Err("drawing callback failed".into());
         }
         let result = self.paint_group(target, index, children, depth, pick, hits, unsafe { mask.as_ref() });
-        let released = mask.is_null() || unsafe { (self.callbacks.mask)(index, null_mut()) };
+        let released = mask.is_null() || (self.read_mask)(index, null_mut());
         result.and(released.then_some(()).ok_or_else(|| "drawing mask release failed".into()))
     }
 
@@ -317,17 +337,21 @@ pub unsafe extern "C" fn arachne_render_document_stack_v4(
         let input = unsafe { from_raw_parts(input, input_length) };
         let space = std::str::from_utf8(unsafe { from_raw_parts(space, space_length) })?;
         let layers: Vec<Layer<'_>> = serde_json::from_slice(input)?;
-        let mut children = HashMap::<_, Vec<_>>::new();
-        for (index, layer) in layers.iter().enumerate() {
-            children.entry(layer.parent_id).or_default().push(index);
-        }
-        let mut steps = Vec::with_capacity(layers.len());
-        compile(&layers, &mut children, None, &mut steps);
         let target = unsafe { from_raw_parts_mut(target, size * size) };
-        let stack = Stack { layers: &layers, callbacks, transfer: WorkingTransfer::new(space), size, nominal_size };
+        let draw_source = |index, action, target: &mut [Pixel], sample, local| {
+            let mut coverage = 0.0;
+            if unsafe { (callbacks.draw)(index, action, target.as_mut_ptr(), sample, local, &mut coverage) } {
+                Ok(coverage)
+            } else {
+                Err("drawing callback failed".into())
+            }
+        };
+        let read_mask = |index, mask| unsafe { (callbacks.mask)(index, mask) };
+        let stack = Stack { layers: &layers, draw_source: &draw_source, read_mask: &read_mask,
+            transfer: WorkingTransfer::new(space), size, nominal_size };
         let pick = (sample >= 0).then_some(Pick { id: sample as usize, local });
         let mut hits = Vec::new();
-        stack.paint(target, &steps, 0, pick, &mut hits)?;
+        stack.paint(target, &plan(&layers), 0, pick, &mut hits)?;
         *hit = hits.iter().rev().find(|hit| hit.visible()).map_or(-1, |hit| hit.layer as isize);
         Ok(())
     })();

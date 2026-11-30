@@ -83,6 +83,16 @@ impl Document<'_> {
     }
 }
 
+pub(crate) fn pack_frame(source: &[[f32; 4]], side: usize, frame: &PreviewFrame, space: &str) -> Vec<[u8; 4]> {
+    let count = frame.target[0] * frame.target[1];
+    let mut pixels = Vec::with_capacity(count);
+    Document { source, side, frame, color: &ColorEncoding::working(space) }
+        .pack(&mut pixels.spare_capacity_mut()[..count]);
+    // The frame packer wrote every output pixel.
+    unsafe { pixels.set_len(count) };
+    pixels
+}
+
 /// # Safety
 /// Source contains side squared pixels in bottom-up order. The frame was
 /// calculated for this grid, and all buffers are disjoint. Output has room

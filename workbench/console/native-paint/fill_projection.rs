@@ -206,6 +206,14 @@ pub(crate) fn finish_normals(values: &mut [[f32; 3]]) {
     }
 }
 
+pub(crate) fn finish_coverage<const C: usize>(values: &mut [[f32; C]], coverage: &[f32]) {
+    for (pixel, &alpha) in values.iter_mut().zip(coverage) {
+        if alpha > 0.0 {
+            pixel.iter_mut().for_each(|c| *c /= alpha);
+        }
+    }
+}
+
 /// Add the next contributing axis to a channel's values and coverage.
 /// # Safety
 /// Values have rows entries with 1 or 3 components. IDs index those rows.
@@ -257,10 +265,10 @@ pub unsafe extern "C" fn arachne_finish_fill_plane_v1(
     let values = unsafe { from_raw_parts_mut(values, rows * channels) };
     if !coverage.is_null() {
         let coverage = unsafe { from_raw_parts(coverage, rows) };
-        for (pixel, &alpha) in values.chunks_exact_mut(channels).zip(coverage) {
-            if alpha > 0.0 {
-                pixel.iter_mut().for_each(|c| *c /= alpha);
-            }
+        if channels == 1 {
+            finish_coverage(values.as_chunks_mut::<1>().0, coverage);
+        } else {
+            finish_coverage(values.as_chunks_mut::<3>().0, coverage);
         }
     }
     if normal {

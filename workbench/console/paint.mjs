@@ -794,11 +794,6 @@ export function paintInput(doc,binding=paintBinding(doc)){
   return {activeChannels:activePaintChannels(paint),fillMaterialPlans:fillMaterialPlans(doc),materialPlan:compileMaterialGraph(doc.paint.materialGraph,doc.paint.assets),materialFingerprint:materialFingerprint(doc),source:doc.source,paint,revision:doc.revision,bindingFingerprint:binding,...(modelFingerprint(doc)?{modelFingerprint:modelFingerprint(doc)}:{}),
     assets:Object.fromEntries(Object.keys(doc.paint.assets).map(id=>[id,assetPath(doc,id)]))};
 }
-export function usesNativeFillBake({paint}){
-  return paint.layers.every(layer=>
-    (layer.kind==='fill'||layer.kind==='group'||layer.kind==='decal'||layer.kind==='paint')&&
-    !Object.keys(layer.documentMaps??{}).length);
-}
 function liveOperationAllowed(doc,operation){
   if(operation.op==='image')return ['stroke','transform','clear','updateLayer','layoutLayers','transformMask'].includes(operation.action)||
     operation.action==='addLayer'&&['gradient','shape'].includes(operation.kind);
@@ -820,6 +815,29 @@ function liveOperationAllowed(doc,operation){
     else allowed.push('x','y','scale','rotation',...(item.space==='uv'?['uvScale']:[]));
   }
   return keys.every(key=>allowed.includes(key));
+}
+
+export async function bakeMaterialStack(compose,input,run,{signal,onRasterize,onBake}={}){
+  atomic(input,compose);
+  let directory;
+  try{
+    if(compose.paint.layers.some(layer=>Object.keys(layer.documentMaps??{}).length)){
+      onRasterize?.();
+      directory=await fsp.mkdtemp(path.join(path.dirname(input),'document-pixels-'));
+      input=path.join(directory,'input.json');
+      const documentSources=path.join(directory,'sources.json');
+      atomic(input,{...compose,documentSources});
+      await run(paintToolsExecutable(),['stage-material-documents',input]);
+      signal?.throwIfAborted();
+      const {pending}=JSON.parse(await fsp.readFile(documentSources,{encoding:'utf8',signal}));
+      if(pending.length)await run(process.env.ARACHNE_PYTHON||'python',['-X','utf8',path.join(ROOT,'paint_worker.py'),
+        '--stage-material-documents',input]);
+    }
+    onBake?.();
+    await run(paintToolsExecutable(),['bake-material-fills',input]);
+  }finally{
+    if(directory)await fsp.rm(directory,{recursive:true,force:true});
+  }
 }
 function liveDraftOperations(doc,operation,operations,imageDocumentId){
   if(operations!==undefined){
@@ -1989,7 +2007,6 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
 export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs,signal,registerBrowser,snapshot}){
   stage(j,'核对登记模型、原 UV 与素材');
   const binding=await verifyPaint(doc,{signal}),folder=path.join(projectDir(doc.id),'jobs',j.id);
-  const python=process.env.ARACHNE_PYTHON||'python';
   const url=name=>`/api/projects/${doc.id}/jobs/${j.id}/files/${name}`;
   const run=async(name,cfg,exe,args)=>{
     const file=path.join(folder,name+'.json');atomic(file,cfg);
@@ -2113,9 +2130,10 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
           return report;
         }
       }
-      stage(j,(draft?'生成 1K 试算':'合成八通道并写回原 UV')+' · '+name);
-      if(usesNativeFillBake(compose))await run(key,compose,paintToolsExecutable(),['bake-material-fills']);
-      else await run(key,compose,python,['-X','utf8',path.join(ROOT,'paint_worker.py')]);
+      const bakeStage=(draft?'生成 1K 试算':'合成八通道并写回原 UV')+' · '+name;
+      await bakeMaterialStack(compose,path.join(folder,key+'.json'),(exe,args)=>runProcess(j,exe,args),{
+        signal,onRasterize:()=>stage(j,'合成引用的图像文档 · '+name),onBake:()=>stage(j,bakeStage)
+      });
       const report=JSON.parse(await fsp.readFile(path.join(output,'report.json'),{encoding:'utf8',signal}));
       await verifyPaintBake(scoped,report,output,{draft,binding:scopeBinding,signal});
       return report;

@@ -39,6 +39,30 @@ def sample_document(field,u,v,name,repeat=False,linear=False,*,flip_v=False):
     return sample(field,u,v,repeat,name in SRGB and not linear,name not in RGB,flip_v=flip_v)
 
 
+def material_document_pixels(cfg, document_id, size):
+    documents = cfg['paint']['imageDocuments']
+    document = documents[document_id]
+    assets = embedded_image_assets(document['layers'], documents, cfg['assets'], document['colorSpace'])
+    return document_pixels(document, assets, size)
+
+
+def stage_material_documents(cfg):
+    """Prepare drawing features still rendered by the existing compositor."""
+    destination = Path(cfg['documentSources'])
+    manifest = json.loads(destination.read_text(encoding='utf-8'))
+    size = 1024 if cfg.get('draft') else 4096
+    for index, document_id in enumerate(manifest['pending']):
+        space = cfg['paint']['imageDocuments'][document_id]['colorSpace']
+        raw = material_document_pixels(cfg, document_id, size)
+        height, width = raw.shape[:2]
+        file = f'pending-{index}.rgba'
+        with destination.with_name(file).open('wb') as output:
+            output.write(memoryview(np.ascontiguousarray(raw)).cast('B'))
+        manifest['rasters'][document_id] = {'width': width, 'height': height, 'space': space, 'file': file}
+    manifest['pending'].clear()
+    destination.write_text(json.dumps(manifest), encoding='utf-8')
+
+
 def texture_coords(u, v, tiling):
     if tiling is None:
         return u, v
@@ -170,12 +194,11 @@ def composite_layers(cfg, step, material_images, live_stride):
             if name not in opacity:continue
             image_doc=paint['imageDocuments'][document_id]
             if document_id not in document_sources:
-                assets=embedded_image_assets(image_doc['layers'],paint['imageDocuments'],cfg['assets'],image_doc['colorSpace'])
-                document_sources[document_id]={'raw':document_pixels(image_doc,assets,shape[0])}
-            source=document_sources[document_id]
-            if name in SRGB and 'display' not in source:
-                source['display']=display_pixels(source['raw'],image_doc['colorSpace'])
-            maps[name]={'document':source['display' if name in SRGB else 'raw'],'colorSpace':image_doc['colorSpace']}
+                document_sources[document_id]={'raw':material_document_pixels(cfg,document_id,shape[0])}
+            raster=document_sources[document_id]
+            if name in SRGB and 'display' not in raster:
+                raster['display']=display_pixels(raster['raw'],image_doc['colorSpace'])
+            maps[name]={'document':raster['display' if name in SRGB else 'raw'],'colorSpace':image_doc['colorSpace']}
         mask = prepare_mask(layer,mask_enabled,effects)
         has_generator |= mask.generated
         projector = layer.get('projector')
@@ -510,5 +533,7 @@ if __name__=='__main__':
             sys.exit(1)
     elif sys.argv[1]=='--interactive':
         interactive()
+    elif sys.argv[1]=='--stage-material-documents':
+        stage_material_documents(json.loads(Path(sys.argv[2]).read_bytes()))
     else:
         main(json.loads(Path(sys.argv[1]).read_bytes()))

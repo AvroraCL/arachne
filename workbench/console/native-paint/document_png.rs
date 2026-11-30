@@ -664,6 +664,43 @@ pub struct RasterReply {
     transfer_length: usize,
 }
 
+pub(crate) fn document_raster_plane(
+    path: &Path, space: &str, authored: bool, checkpoint: Option<(usize, Option<[usize; 3]>)>,
+) -> Result<([usize; 2], Vec<[f32; 4]>), Box<dyn std::error::Error>> {
+    let mut reader = open_raster(path)?;
+    let (width, height) = (reader.info().width, reader.info().height);
+    let (crop, extent) = if let Some((side, window)) = checkpoint {
+        let crop = window.map_or([0, 0, width, height], |[x, y, side]| {
+            [x as u32, y as u32, side as u32, side as u32]
+        });
+        let extent = [side as u32; 2];
+        if crop[0] + crop[2] > width || crop[1] + crop[3] > height
+            || crop[2] != crop[3] || !(crop[2] == extent[0] || crop[2] >= 2 * extent[0]) {
+            return Err("像素快照的尺寸与画布不一致".into());
+        }
+        (crop, extent)
+    } else {
+        ([0, 0, width, height], [width, height])
+    };
+    let size = extent.map(|value| value as usize);
+    let count = size[0].checked_mul(size[1]).ok_or("图像尺寸无效")?;
+    let mut pixels = Vec::<[f32; 4]>::new();
+    pixels.try_reserve_exact(count)?;
+    let request = RasterRequest { crop, extent, space: space.as_ptr(), space_length: space.len(),
+        authored, straight: false, bottom_up: checkpoint.is_some() };
+    let mut error = [0; 256];
+    // The decoder writes one float RGBA pixel per entry on success.
+    match unsafe { arachne_decode_document_raster_v4(&mut reader, &request, pixels.as_mut_ptr().cast(),
+        &mut MaybeUninit::uninit(), &mut error) } {
+        1 => {
+            unsafe { pixels.set_len(count) };
+            Ok((size, pixels))
+        }
+        3 => Err(String::from_utf8_lossy(&error[..error.iter().position(|&byte| byte == 0).unwrap_or(256)]).into_owned().into()),
+        _ => Err("无法读取图像 PNG，请重新导入图片或恢复像素快照".into()),
+    }
+}
+
 fn decode_rgba_rows(
     reader: &mut RasterReader, request: &RasterRequest,
     output: &mut [MaybeUninit<[u8; 4]>],

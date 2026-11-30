@@ -1502,6 +1502,39 @@ unsafe fn sample_document<const C: usize, const MODE: u8>(
     true
 }
 
+pub(crate) struct DocumentSamples<const C: usize> {
+    pub values: Vec<[f32; C]>,
+    pub alpha: Vec<f32>,
+}
+
+pub(crate) fn sample_material_document<const C: usize>(
+    pixels: &[[u8; 4]], [width, height]: [usize; 2], uv: &[[f64; 2]],
+    repeat: bool, srgb: bool, flip_v: bool,
+) -> Option<DocumentSamples<C>> {
+    let color = texture_decode_table(srgb);
+    let read = |y, x| pixels[y * width + x];
+    let address = |value: f64, size| {
+        if repeat {
+            texture_address::<1>((value - value.floor()) * size as f64 - 0.5, size)
+        } else {
+            texture_address::<0>(value.clamp(0.0, 1.0) * (size - 1) as f64, size)
+        }
+    };
+    let mut values = Vec::with_capacity(uv.len());
+    let mut alpha = Vec::with_capacity(uv.len());
+    for &[u, v] in uv {
+        let (x0, x1, x) = address(u, width)?;
+        let (y0, y1, y) = address(if flip_v { 1.0 - v } else { v }, height)?;
+        let (pixel, opacity) = filter_document(
+            [read(y0, x0), read(y0, x1), read(y1, x0), read(y1, x1)],
+            x, y, color, &LINEAR_BYTES,
+        );
+        values.push(pixel);
+        alpha.push(opacity);
+    }
+    Some(DocumentSamples { values, alpha })
+}
+
 fn filter_document<const C: usize>(
     taps: [[u8; 4]; 4], x: f64, y: f64, color: &[f32; 256], linear: &[f32; 256],
 ) -> ([f32; C], f32) {

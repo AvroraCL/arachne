@@ -32,6 +32,15 @@ impl Gradient {
         };
         t.clamp(0.0, 1.0) as f32
     }
+
+    pub(crate) fn paint(&self, stops: [[f32; 4]; 2]) -> impl Fn(f64, f64, f32) -> [f32; 4] + Clone + '_ {
+        let [first, last] = stops.map(|[r, g, b, a]| [r * a, g * a, b * a, a]);
+        let delta = std::array::from_fn::<_, 4, _>(|i| last[i] - first[i]);
+        move |u, v, weight| {
+            let t = self.amount(u, v);
+            std::array::from_fn(|i| (first[i] + delta[i] * t) * weight)
+        }
+    }
 }
 
 pub(crate) fn texel([_, raster, left, bottom]: [usize; 4], col: usize, row: usize) -> (f64, f64) {
@@ -49,13 +58,18 @@ pub struct GradientSelection {
     weighted: bool,
 }
 
-struct Clip<'a> {
+#[derive(Clone, Copy)]
+pub(crate) struct Clip<'a> {
     bytes: Option<&'a [u8]>,
     window: [usize; 4],
     weighted: bool,
 }
 
 impl Clip<'_> {
+    pub(crate) fn rect([bottom, top, left, right]: [usize; 4]) -> Self {
+        Self { bytes: None, window: [left, right, bottom, top], weighted: false }
+    }
+
     fn alpha_byte(&self, row: Option<&[u8]>, column: usize) -> u8 {
         row.map_or(255, |bytes| {
             let byte = bytes[column];
@@ -119,14 +133,12 @@ pub unsafe extern "C" fn arachne_image_gradient_bounds_v1(
     transform: *const [f64; 6],
     bounds: &mut [usize; 4],
 ) {
-    let Some(&[bottom, top, left, right]) = (unsafe { authored.as_ref() }) else {
-        *bounds = [0, side, 0, side];
-        return;
-    };
-    let Some(space) = (unsafe { transform.as_ref() }) else {
-        *bounds = [bottom, top, left, right];
-        return;
-    };
+    *bounds = gradient_bounds(side, unsafe { authored.as_ref().copied() }, unsafe { transform.as_ref().copied() });
+}
+
+pub(crate) fn gradient_bounds(side: usize, authored: Option<[usize; 4]>, transform: Option<[f64; 6]>) -> [usize; 4] {
+    let Some([bottom, top, left, right]) = authored else { return [0, side, 0, side] };
+    let Some(space) = transform else { return [bottom, top, left, right] };
     let scale = side as f64;
     let mut extent = [
         f64::INFINITY,
@@ -139,7 +151,7 @@ pub unsafe extern "C" fn arachne_image_gradient_bounds_v1(
             1.0 - (top as f64 + 0.5) / scale,
             1.0 - (bottom as f64 - 0.5) / scale,
         ] {
-            let (x, y) = from_space(u, v, *space);
+            let (x, y) = from_space(u, v, space);
             extent[0] = extent[0].min(x);
             extent[1] = extent[1].min(y);
             extent[2] = extent[2].max(x);
@@ -148,12 +160,35 @@ pub unsafe extern "C" fn arachne_image_gradient_bounds_v1(
     }
     let lower = |edge: f64| (edge * scale).floor().clamp(0.0, scale) as usize;
     let upper = |edge: f64| (edge * scale).ceil().clamp(0.0, scale) as usize;
-    *bounds = [
+    [
         lower(1.0 - extent[3]),
         upper(1.0 - extent[1]),
         lower(extent[0]),
         upper(extent[2]),
-    ];
+    ]
+}
+
+pub(crate) fn gradient_pixels<'a>(
+    grid: [usize; 4], bounds: [usize; 4], gradient: &'a Gradient, stops: [[f32; 4]; 2],
+    transform: Option<[f64; 6]>, clip: Option<Clip<'a>>,
+) -> impl Iterator<Item = (usize, [f32; 4])> + Clone + 'a {
+    let [row0, row1, col0, col1] = bounds;
+    let paint = gradient.paint(stops);
+    (row0..row1).flat_map(move |row| {
+        let paint = paint.clone();
+        (col0..col1).filter_map(move |col| {
+            let (u, v) = texel(grid, col, row);
+            let (u, v) = transform.map_or((u, v), |space| to_space(u, v, space));
+            let weight = clip.map_or(1.0, |clip| {
+                if transform.is_some() {
+                    clip.interpolated(grid[0], u, v)
+                } else {
+                    (f64::from(clip.coverage(col, row)) / 255.0) as f32
+                }
+            });
+            (weight > 0.0).then(|| (row * grid[0] + col, paint(u, v, weight)))
+        })
+    })
 }
 
 /// Rasterize a band of premultiplied gradient colors in compositor row order.
@@ -174,12 +209,13 @@ pub unsafe extern "C" fn arachne_image_gradient_v2(
     ids: *mut MaybeUninit<isize>,
     output: *mut MaybeUninit<[f32; 4]>,
 ) -> usize {
-    let (grid, [row0, row1, col0, col1], gradient, [first, last]) =
+    let (grid, bounds, gradient, stops) =
         unsafe { (*grid, *bounds, Gradient::new(*axes, radial), *stops) };
+    let [row0, row1, col0, col1] = bounds;
     let count = (row1 - row0) * (col1 - col0);
     let (transform, selection, ids, output) = unsafe {
         (
-            transform.as_ref(),
+            transform.as_ref().copied(),
             selection.as_ref().map(|source| {
                 let [left, right, bottom, top] = source.window;
                 Clip {
@@ -193,34 +229,11 @@ pub unsafe extern "C" fn arachne_image_gradient_v2(
             from_raw_parts_mut(output, count),
         )
     };
-    let premultiply = |[r, g, b, a]: [f32; 4]| [r * a, g * a, b * a, a];
-    let first = premultiply(first);
-    let last = premultiply(last);
-    let delta = std::array::from_fn::<_, 4, _>(|i| last[i] - first[i]);
-    let size = grid[0];
     let mut used = 0;
-    for row in row0..row1 {
-        for col in col0..col1 {
-            let (u, v) = texel(grid, col, row);
-            let (u, v) = match transform {
-                Some(space) => to_space(u, v, *space),
-                None => (u, v),
-            };
-            let weight = selection.as_ref().map_or(1.0, |clip| {
-                if transform.is_some() {
-                    clip.interpolated(size, u, v)
-                } else {
-                    (f64::from(clip.coverage(col, row)) / 255.0) as f32
-                }
-            });
-            if weight <= 0.0 {
-                continue;
-            }
-            let t = gradient.amount(u, v);
-            ids[used].write((row * size + col) as isize);
-            output[used].write(std::array::from_fn(|i| (first[i] + delta[i] * t) * weight));
-            used += 1;
-        }
+    for (id, pixel) in gradient_pixels(grid, bounds, &gradient, stops, transform, selection) {
+        ids[used].write(id as isize);
+        output[used].write(pixel);
+        used += 1;
     }
     used
 }

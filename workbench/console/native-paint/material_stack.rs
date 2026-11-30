@@ -74,8 +74,9 @@ pub struct PlannedLayer {
     pub(crate) mask_enabled: bool,
 }
 
-pub(crate) fn plan_bake(layers: serde_json::Value) -> Result<Vec<PlannedLayer>, String> {
-    let layers: Vec<Layer> = serde_json::from_value(layers).map_err(|error| error.to_string())?;
+pub(crate) fn plan_bake(layers: &[serde_json::Value]) -> Result<Vec<PlannedLayer>, String> {
+    let layers: Vec<Layer> = layers.iter().map(Layer::deserialize)
+        .collect::<Result<_, _>>().map_err(|error| error.to_string())?;
     let mut output: Vec<_> = (0..layers.len()).map(|_| PlannedLayer::default()).collect();
     plan(Stack {layers, inspect: None, isolated: None}, &mut output).map_err(str::to_owned)?;
     Ok(output)
