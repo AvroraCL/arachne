@@ -3,9 +3,12 @@
 use crate::render_png::fingerprint_render_png;
 use std::collections::hash_map::DefaultHasher;
 use std::ffi::{c_char, CStr};
+use std::fs;
 use std::hash::Hasher;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::slice::from_raw_parts;
+use std::time::{Duration, Instant};
 
 #[repr(C)]
 pub struct Capture {
@@ -87,47 +90,163 @@ pub extern "C" fn arachne_cycles_capture_geometry_v1(
     true
 }
 
-/// # Safety
-/// Pixels has count initialized float32 values in one contiguous buffer. The
-/// output is writable and does not overlap the borrowed pixels.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_cycles_frame_identity_v1(
-    pixels: *const f32,
-    count: usize,
-    output: &mut u64,
-) -> bool {
-    if count == 0 {
-        return false;
-    }
-    let samples = unsafe { from_raw_parts(pixels, count) };
+fn frame_identity(samples: &[f32]) -> Option<u64> {
     if !samples.iter().any(|n| *n != 0.0) {
-        return false;
+        return None;
     }
-    let bytes = unsafe { from_raw_parts(pixels.cast::<u8>(), std::mem::size_of_val(samples)) };
+    let bytes = unsafe {
+        from_raw_parts(
+            samples.as_ptr().cast::<u8>(),
+            std::mem::size_of_val(samples),
+        )
+    };
     let mut hash = DefaultHasher::new();
     hash.write(bytes);
-    *output = hash.finish();
-    true
+    Some(hash.finish())
 }
 
-/// Verify the completed PNG before publishing it to the viewport session.
-/// Returns 1 for a valid frame, 0 for invalid dimensions or header, and 2
-/// for an invalid path or an I/O error.
-///
+const CAPTURE_INTERVAL: Duration = Duration::from_millis(75);
+const RETAINED_FRAMES: u64 = 8;
+
+pub struct FramePublisher {
+    folder: PathBuf,
+    sequence: u64,
+    revision: u64,
+    number: u64,
+    published_sequence: u64,
+    last_capture: Option<Instant>,
+    last_pixels: Option<(u64, u64)>,
+    skip_draw: bool,
+}
+
+impl FramePublisher {
+    fn new(folder: PathBuf) -> Self {
+        Self {
+            folder,
+            sequence: 0,
+            revision: 0,
+            number: 0,
+            published_sequence: 0,
+            last_capture: None,
+            last_pixels: None,
+            skip_draw: false,
+        }
+    }
+
+    fn capture(&mut self, now: Instant) -> u8 {
+        if std::mem::take(&mut self.skip_draw) {
+            return 1;
+        }
+        if self.published_sequence == self.sequence
+            && self
+                .last_capture
+                .is_some_and(|last| now.duration_since(last) < CAPTURE_INTERVAL)
+        {
+            return 2;
+        }
+        self.last_capture = Some(now);
+        0
+    }
+
+    fn reserve(&mut self, samples: &[f32]) -> u64 {
+        let Some(digest) = frame_identity(samples) else {
+            return 0;
+        };
+        let key = (self.revision, digest);
+        if self.last_pixels == Some(key) {
+            return 0;
+        }
+        self.last_pixels = Some(key);
+        self.number += 1;
+        self.number
+    }
+
+    fn path(&self, number: u64) -> PathBuf {
+        self.folder.join(format!("frame-{number}.png"))
+    }
+
+    fn finish(&mut self, width: u32, height: u32) -> io::Result<Option<String>> {
+        let check = fingerprint_render_png(&self.path(self.number), [width, height], None, false);
+        if self.number > RETAINED_FRAMES {
+            match fs::remove_file(self.path(self.number - RETAINED_FRAMES)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let sha256 = check?;
+        if sha256.is_some() {
+            self.published_sequence = self.sequence;
+        }
+        Ok(sha256)
+    }
+}
+
 /// # Safety
-/// Path is a readable NUL-terminated UTF-8 path. Output is writable and
-/// disjoint from the path.
+/// The folder parameter is a readable NUL-terminated UTF-8 path. The caller
+/// must release a non-null result with arachne_cycles_frame_publisher_free_v1.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_cycles_frame_png_v1(
-    path: *const c_char,
+pub unsafe extern "C" fn arachne_cycles_frame_publisher_v1(
+    folder: *const c_char,
+) -> *mut FramePublisher {
+    let Ok(folder) = (unsafe { CStr::from_ptr(folder) }).to_str() else {
+        return std::ptr::null_mut();
+    };
+    Box::into_raw(Box::new(FramePublisher::new(Path::new(folder).to_owned())))
+}
+
+/// # Safety
+/// The pointer was returned by arachne_cycles_frame_publisher_v1 and is no
+/// longer in use. Release it exactly once.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_cycles_frame_publisher_free_v1(publisher: *mut FramePublisher) {
+    drop(unsafe { Box::from_raw(publisher) });
+}
+
+#[no_mangle]
+pub extern "C" fn arachne_cycles_frame_command_v1(
+    publisher: &mut FramePublisher,
+    sequence: u64,
+    revision: u64,
+    skip_draw: bool,
+) {
+    publisher.sequence = sequence;
+    publisher.revision = revision;
+    publisher.skip_draw = skip_draw;
+}
+
+#[no_mangle]
+pub extern "C" fn arachne_cycles_frame_skip_v1(publisher: &mut FramePublisher) {
+    publisher.skip_draw = true;
+}
+
+/// Return 0 to capture, 1 to schedule the first-frame redraw, and 2 to defer
+/// capture until the next sample redraw.
+#[no_mangle]
+pub extern "C" fn arachne_cycles_frame_gate_v1(publisher: &mut FramePublisher) -> u8 {
+    publisher.capture(Instant::now())
+}
+
+/// # Safety
+/// Pixels contains count initialized float32s, disjoint from the publisher.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_cycles_frame_reserve_v1(
+    publisher: &mut FramePublisher,
+    pixels: *const f32,
+    count: usize,
+) -> u64 {
+    publisher.reserve(unsafe { from_raw_parts(pixels, count) })
+}
+
+/// Return 1 for a published frame, 0 for an invalid PNG, and 2 for an I/O error.
+#[no_mangle]
+pub extern "C" fn arachne_cycles_frame_finish_v1(
+    publisher: &mut FramePublisher,
     width: u32,
     height: u32,
     output: &mut [u8; 64],
 ) -> u8 {
-    let Ok(path) = (unsafe { CStr::from_ptr(path) }).to_str() else {
-        return 2;
-    };
-    match fingerprint_render_png(Path::new(path), [width, height], None, false) {
+    match publisher.finish(width, height) {
         Ok(Some(sha256)) => {
             output.copy_from_slice(sha256.as_bytes());
             1
@@ -158,64 +277,75 @@ mod tests {
     }
 
     #[test]
-    fn frame_identity_skips_zeroes_and_tracks_the_exact_float_bytes() {
-        let identity = |pixels: &[f32]| {
-            let mut result = 0;
-            unsafe { arachne_cycles_frame_identity_v1(pixels.as_ptr(), pixels.len(), &mut result) }
-                .then_some(result)
-        };
-        assert_eq!(identity(&[0.0, -0.0, 0.0, 0.0]), None);
-        let pixels = [0.125, 0.25, 0.5, 1.0];
-        assert_eq!(identity(&pixels), identity(&pixels.to_vec()));
-        assert_ne!(identity(&pixels), identity(&[0.125, 0.25, 0.5, 0.5]));
-        assert!(identity(&[f32::NAN]).is_some());
+    fn capture_defers_samples_but_never_delays_a_new_camera_command() {
+        let mut publisher = FramePublisher::new(PathBuf::new());
+        let now = Instant::now();
+        arachne_cycles_frame_command_v1(&mut publisher, 1, 3, true);
+        assert_eq!(publisher.capture(now), 1);
+        assert_eq!(publisher.capture(now), 0);
+        publisher.published_sequence = 1;
+        assert_eq!(publisher.capture(now), 2);
+        assert_eq!(publisher.capture(now + CAPTURE_INTERVAL), 0);
+        arachne_cycles_frame_command_v1(&mut publisher, 2, 3, false);
+        assert_eq!(publisher.capture(now + CAPTURE_INTERVAL), 0);
+        assert_eq!(publisher.reserve(&[0.0, -0.0]), 0);
+        assert_eq!(publisher.reserve(&[0.25, 1.0]), 1);
+        assert_eq!(publisher.reserve(&[0.25, 1.0]), 0);
+        assert_eq!(publisher.reserve(&[0.25, 0.5]), 2);
+        arachne_cycles_frame_command_v1(&mut publisher, 3, 4, false);
+        assert_eq!(publisher.reserve(&[0.25, 0.5]), 3);
     }
 
     #[test]
-    fn png_publication_checks_dimensions_and_hashes_the_encoded_frame() {
-        use std::{ffi::CString, fs, time::SystemTime};
-
+    fn publication_validates_encoded_frames_and_retires_old_files(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use std::time::SystemTime;
         let mut bytes = Vec::new();
         {
             let mut encoder = png::Encoder::new(&mut bytes, 2, 3);
             encoder.set_color(png::ColorType::Rgba);
             encoder.set_depth(png::BitDepth::Sixteen);
-            let mut writer = encoder.write_header().unwrap();
-            writer.write_image_data(&[0; 48]).unwrap();
-            writer.finish().unwrap();
+            let mut writer = encoder.write_header()?;
+            writer.write_image_data(&[0; 48])?;
+            writer.finish()?;
         }
         let id = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("arachne-frame-{}-{id}.png", std::process::id()));
-        let native = CString::new(path.to_str().unwrap()).unwrap();
-        fs::write(&path, &bytes).unwrap();
-        let mut sha = [0; 64];
+        let folder =
+            std::env::temp_dir().join(format!("arachne-frame-{}-{id}", std::process::id()));
+        fs::create_dir(&folder)?;
+        let mut publisher = FramePublisher::new(folder.clone());
+        arachne_cycles_frame_command_v1(&mut publisher, 1, 1, false);
+        for number in 1..=RETAINED_FRAMES + 1 {
+            assert_eq!(publisher.reserve(&[number as f32]), number);
+            fs::write(publisher.path(number), &bytes)?;
+            let mut sha = [0; 64];
+            assert_eq!(
+                arachne_cycles_frame_finish_v1(&mut publisher, 2, 3, &mut sha),
+                1
+            );
+            assert_eq!(sha, crate::file_hash::sha256_reader(&bytes[..])?.as_bytes());
+        }
+        assert!(!publisher.path(1).exists());
+        assert!(publisher.path(2).exists());
+        assert_eq!(publisher.published_sequence, 1);
         assert_eq!(
-            unsafe { arachne_cycles_frame_png_v1(native.as_ptr(), 2, 3, &mut sha) },
-            1
-        );
-        assert_eq!(
-            sha,
-            crate::file_hash::sha256_reader(&bytes[..])
-                .unwrap()
-                .as_bytes()
-        );
-        assert_eq!(
-            unsafe { arachne_cycles_frame_png_v1(native.as_ptr(), 3, 2, &mut sha) },
+            arachne_cycles_frame_finish_v1(&mut publisher, 3, 2, &mut [0; 64]),
             0
         );
-        fs::write(&path, &bytes[..24]).unwrap();
+        fs::write(publisher.path(publisher.number), &bytes[..24])?;
         assert_eq!(
-            unsafe { arachne_cycles_frame_png_v1(native.as_ptr(), 2, 3, &mut sha) },
+            arachne_cycles_frame_finish_v1(&mut publisher, 2, 3, &mut [0; 64]),
             0
         );
-        fs::remove_file(path).unwrap();
+        fs::remove_file(publisher.path(publisher.number))?;
         assert_eq!(
-            unsafe { arachne_cycles_frame_png_v1(native.as_ptr(), 2, 3, &mut sha) },
+            arachne_cycles_frame_finish_v1(&mut publisher, 2, 3, &mut [0; 64]),
             2
         );
+        fs::remove_dir_all(folder)?;
+        Ok(())
     }
 }

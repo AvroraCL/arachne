@@ -1,6 +1,6 @@
 //! Prepare and verify frozen inputs and reports for the legacy Cycles renderer.
 
-use crate::blender_json::return_plan;
+use crate::blender_json::{equal_value, return_plan};
 use crate::glb_surface_cache::{digest_file, read_json, write_json};
 use crate::render_appearance_report::matches_appearance;
 use crate::render_camera_math::matches_opts;
@@ -158,23 +158,6 @@ pub unsafe extern "C" fn arachne_cycles_frame_io_v1(
         .and_then(run_frame_io)
         .unwrap_or_else(|error| json!({"error": error.to_string()}));
     return_plan(Ok(serde_json::to_vec(&result)), size)
-}
-
-// Blender's JSON uses float spellings for some numbers written as integers by
-// JavaScript. Compare the values at the same precision the workbench uses.
-fn equal_value(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
-        (Value::Array(a), Value::Array(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| equal_value(a, b))
-        }
-        (Value::Object(a), Value::Object(b)) => {
-            a.len() == b.len()
-                && a.iter()
-                    .all(|(key, a)| b.get(key).is_some_and(|b| equal_value(a, b)))
-        }
-        _ => a == b,
-    }
 }
 
 fn matches_light_paths(expected: &Value, actual: &Value) -> bool {
