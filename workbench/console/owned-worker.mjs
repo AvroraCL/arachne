@@ -1,8 +1,9 @@
 import {spawn} from 'node:child_process';
 import {paintToolsExecutable} from './paint-tools.mjs';
 
-export function spawnOwnedWorker(executable,args,{cacheLock,cwd,env}={}){
-  const command=cacheLock?['run-owned-geometry',cacheLock]:['run-owned'];
+export function spawnOwnedWorker(executable,args,{cacheLock,legacyScene,cwd,env}={}){
+  const command=legacyScene?['run-owned-legacy-scene',legacyScene]:
+    cacheLock?['run-owned-geometry',cacheLock]:['run-owned'];
   // On Windows, libuv kills non-detached supervisors with the service, but
   // their children can survive. Let the supervisor handle EOF and reap its
   // worker before releasing the cache lease.

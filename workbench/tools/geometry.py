@@ -13,7 +13,6 @@ from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from view_select import choose
 from projection_scope import is_protected
-from uv_raster import pixel_bounds,sample_coordinates
 
 OUT = Path(sys.argv[sys.argv.index('--') + 1]).resolve()
 cfg = json.loads((OUT/'resolved_config.json').read_text(encoding='utf-8'))
@@ -21,7 +20,6 @@ meta = json.loads(Path(cfg['camera_file']).read_text(encoding='utf-8'))
 names = list(cfg['designs'])
 views = [meta['views'][n] for n in names]
 center = Vector(meta['center'])
-RES = cfg['resolution']
 start = time.time()
 model = Path(cfg['model'])
 if model.suffix.lower() == '.obj':
@@ -162,6 +160,7 @@ np.savez_compressed(data_dir/'edges.npz', faces=np.array([[a[0],b[0]] for a,b,s 
                     uv=np.array([[a[1],a[2],b[1],b[2]] for a,b,s in pairs],dtype=np.float32).reshape(-1,4,2),
                     seam=np.array([s for a,b,s in pairs],dtype=np.uint8))
 safe_names = {}
+slots = []
 selected_materials = cfg.get('mapping_materials')
 if selected_materials is not None and (not selected_materials or set(selected_materials)-set(materials)):
     raise RuntimeError('Requested mapping material is absent')
@@ -170,53 +169,13 @@ for mi,material in enumerate(materials):
         continue
     safe = '%02d_' % mi + (re.sub(r'[^A-Za-z0-9_\-]', '_',material) or 'none')
     safe_names[material] = safe
-    owner = np.full((RES,RES),-1,dtype=np.int32)
-    xyz = np.zeros((RES,RES,3),dtype=np.float32)
-    collision = np.zeros((RES,RES),dtype=np.uint8)
-    protected = np.zeros((RES,RES),dtype=np.uint8)
-    # Optional policy preserves structural overlap diagnostics while selecting
-    # the only face-center-visible candidate if it is unambiguous and certain.
-    recover = cfg['overlap_policy'] == 'unique_visible'
-    if recover:
-        visible_owner=np.full((RES,RES),-1,dtype=np.int32)
-        visible_xyz=np.zeros((RES,RES,3),dtype=np.float32)
-        visible_conflict=np.zeros((RES,RES),dtype=np.uint8)
-        visible_uncertain=np.zeros((RES,RES),dtype=np.uint8)
-    for fi in (i for i,f in enumerate(faces) if f[6] == mi):
-        pts,uv = faces[fi][3],faces[fi][4]
-        lo,hi=pixel_bounds(uv,RES)
-        if np.any(hi < lo): continue
-        den=(uv[1,1]-uv[2,1])*(uv[0,0]-uv[2,0])+(uv[2,0]-uv[1,0])*(uv[0,1]-uv[2,1])
-        if abs(den)<1e-12: continue
-        xx,yy=np.meshgrid(np.arange(lo[0],hi[0]+1),np.arange(lo[1],hi[1]+1))
-        x,y=sample_coordinates(xx,yy,RES)
-        a=((uv[1,1]-uv[2,1])*(x-uv[2,0])+(uv[2,0]-uv[1,0])*(y-uv[2,1]))/den
-        b=((uv[2,1]-uv[0,1])*(x-uv[2,0])+(uv[0,0]-uv[2,0])*(y-uv[2,1]))/den
-        c=1-a-b; inside=(a>=-1e-6)&(b>=-1e-6)&(c>=-1e-6)
-        if not inside.any(): continue
-        xx=xx[inside]; yy=yy[inside]; p=a[inside,None]*pts[0]+b[inside,None]*pts[1]+c[inside,None]*pts[2]
-        if projection_excluded[fi]:protected[yy,xx]=1
-        existing=owner[yy,xx]; occupied=existing>=0
-        different=occupied & (np.linalg.norm(xyz[yy,xx]-p,axis=1)>1e-4)
-        collision[yy[different],xx[different]]=1
-        fresh=~occupied
-        owner[yy[fresh],xx[fresh]]=fi; xyz[yy[fresh],xx[fresh]]=p[fresh]
-        if recover and choice[fi]>=0:
-            previous=visible_owner[yy,xx]; had_visible=previous>=0
-            disagree=had_visible & (np.linalg.norm(visible_xyz[yy,xx]-p,axis=1)>1e-4)
-            visible_conflict[yy[disagree],xx[disagree]]=1
-            if partial[fi,choice[fi]]: visible_uncertain[yy,xx]=1
-            first=~had_visible
-            visible_owner[yy[first],xx[first]]=fi; visible_xyz[yy[first],xx[first]]=p[first]
-    if recover:
-        # Keep every non-overlap texel bit-identical to the strict baseline.
-        valid_visible=(visible_owner>=0)&(collision>0)
-        owner[valid_visible]=visible_owner[valid_visible]; xyz[valid_visible]=visible_xyz[valid_visible]
-        np.savez_compressed(data_dir/(safe+'.npz'), owner=owner, xyz=xyz, collision=collision, protected=protected,
-                            visible_conflict=visible_conflict, visible_uncertain=visible_uncertain)
-    else:
-        np.savez_compressed(data_dir/(safe+'.npz'), owner=owner, xyz=xyz, collision=collision, protected=protected)
-    print('raster',material,'occupied',int((owner>=0).sum()),'overlap',int(collision.sum()),flush=True)
+    slots.append(mi)
+
+# Keep Blender's face IDs and single-precision source data. The native
+# worker uses these arrays to rasterize the atlas after Blender exits.
+np.savez(OUT/'atlas-input.npz', positions=np.asarray([face[3] for face in faces], dtype=np.float32),
+         uv=np.asarray([face[4] for face in faces], dtype=np.float32),
+         slots=np.asarray(slots, dtype=np.int32))
 
 uv_after=uv_digest(objects)
 if uv_before != uv_after: raise RuntimeError('UV changed during geometry stage')

@@ -14,6 +14,16 @@ import {ROOT,DATA,atomic,hash,commit,read} from './store.mjs';
 import {createGeometryQueue,waitForGeometry} from './geometry-queue.mjs';
 
 const builds=new Map(),verified=new Map(),buildQueue=createGeometryQueue();
+// Keep the cache identity of the Python renderer with the same face order and texels.
+function legacySceneVersion(){
+  return [
+    '2d0a374558d7b49b4e71d7eb4228d2f5b1864c164025ecc8d9cfe8ac3e78708e', // project_model.py
+    'd0a3938a866a10ea581bfb9edb4b8b38ade1d3168bd556e3efb0fc85a83ae5c3', // geometry.py
+    ...['prepare_guides.py','guide_raster.py','projection_scope.py'].map(file=>hash(path.join(ROOT,'../tools',file))),
+    'c718c5df706368310bc0d7695620d8401c2900a41736cccf9f034dcd42258427', // uv_raster.py
+    hash(path.join(ROOT,'../tools/view_select.py'))
+  ];
+}
 let surfaceWorker;
 export function surfaceWorkerFingerprint(){
   const file=paintToolsPath();
@@ -47,9 +57,7 @@ function location(doc,legacyScene){
     if(relative&&!relative.startsWith('..'+path.sep)&&relative!=='..'&&!path.isAbsolute(relative))
       return {key:folder,folder,fingerprint};
   }
-  const version=legacyScene?['project_model.py','../tools/geometry.py','../tools/prepare_guides.py',
-    '../tools/guide_raster.py','../tools/projection_scope.py','../tools/uv_raster.py',
-    '../tools/view_select.py'].map(file=>hash(path.join(ROOT,file))):[surfaceWorkerFingerprint()];
+  const version=legacyScene?legacySceneVersion():[surfaceWorkerFingerprint()];
   const key=digest([doc.source.material,Object.entries(doc.source.files),fingerprint,version]);
   return {key,folder:path.join(DATA,'model-geometry',key),fingerprint};
 }
@@ -137,7 +145,7 @@ export function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=false}
       const log=fs.createWriteStream(path.join(ready.folder,'build.log'));
       const child=legacyScene
         ?spawnOwnedWorker(executable,blenderScriptArgs(path.join(ROOT,'project_model.py'),[cfg]),
-          {cwd:ROOT,cacheLock:path.join(ready.folder,'.build.lock')})
+          {cwd:ROOT,legacyScene:cfg})
         :spawn(executable,['glb-surface',cfg,'--owned'],{cwd:ROOT,stdio:['pipe','pipe','pipe'],windowsHide:true});
       if(!legacyScene)child.stdin.on('error',()=>{});
       state.child=child;child.stdout.pipe(log,{end:false});child.stderr.pipe(log,{end:false});

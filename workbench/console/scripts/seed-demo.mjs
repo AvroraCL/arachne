@@ -31,6 +31,7 @@ function generate(){
     atomic(path.join(staging,'cache/resolved_config.json'),config);
     blender(tool('prepare_guides.py'),[path.join(staging,'guides')]);
     blender(tool('geometry.py'),[path.join(staging,'cache')]);
+    execFileSync(paintToolsExecutable(),['legacy-atlas',path.join(staging,'cache')],{stdio:'inherit',timeout:180_000});
     const guide=read(path.join(staging,'guides/report.json'));
     const geometry=read(path.join(staging,'cache/geometry_report.json'));
     if(!guide.uv_unchanged||!geometry.uv_unchanged||guide.uv_before_sha256!==geometry.uv_before_sha256||

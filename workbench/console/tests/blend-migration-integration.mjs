@@ -10,7 +10,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {blenderExecutable,blenderScriptArgs} from '../blender-runtime.mjs';
 import {demoProjectId} from '../demo-source.mjs';
-import {nativeModelSteps} from '../model-binding.mjs';
+import {nativeModelSteps,readModelMetadata} from '../model-binding.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 import {pythonExecutable} from '../python-runtime.mjs';
 import {resolveSource} from '../workspace-paths.mjs';
@@ -213,6 +213,40 @@ try{
   await until(async()=>!(await fs.readdir(oldCache)).some(name=>name.startsWith('.legacy-topology-')));
   console.log('PASS cached .blend viewport, original topology IDs, n-gons and cleanup');
 
+  const legacyEdit=await api('/api/projects',{workflowType:'pbr_paint',sourceProjectId:old.id,name:'旧工程建模渲染验收'},201);
+  const legacyModel=readModelMetadata(path.join(oldCache,'model.glb'));
+  const cover=JSON.parse(legacyModel).nodes.findIndex(node=>node.name==='Cover');
+  assert.ok(cover>=0);
+  const legacySteps=[{matrix:[1,0,0,0,0,1,0,0,0,0,1,0,.16,0,0,1],targets:[{id:cover}]}];
+  const modeled=await api(paint(legacyEdit.id)+'/model',{revision:legacyEdit.revision,modeling:{
+    version:1,binding:cachedView.key,modelSha256:cachedView.modelSha256,steps:legacySteps,
+    nativeSteps:nativeModelSteps(legacyModel,legacySteps,oldTopology)
+  }});
+  const view=await fetch(origin+paint(modeled.id)+'/render-view',{
+    method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+    body:JSON.stringify({revision:modeled.revision,quality:'draft',settings:{
+      width:112,height:96,samples:1,device:'cpu',camera:{
+        projection:'orthographic',eye:[3,5,8],target:[0,0,0],up:[0,1,0],orthoHeight:6
+      }
+    }})
+  });
+  const pngBytes=Buffer.from(await view.arrayBuffer());
+  assert.equal(view.status,200,view.ok?'':pngBytes.toString());
+  assert.equal(view.headers.get('x-cycles-revision'),String(modeled.revision));
+  const renderedModel=view.headers.get('x-cycles-model');
+  assert.match(renderedModel,/^[a-f\d]{64}$/);
+  assert.notEqual(renderedModel,blendSha);
+  assert.deepEqual([pngBytes.readUInt32BE(16),pngBytes.readUInt32BE(20)],[112,96]);
+  const geometryFolders=await fs.readdir(path.join(data,'model-geometry'));
+  const legacyFolder=path.join(data,'model-geometry',geometryFolders[0]);
+  const sceneReport=JSON.parse(await fs.readFile(path.join(legacyFolder,'report.json'),'utf8'));
+  assert.equal(sceneReport.modelSha256,renderedModel);
+  assert.equal(sceneReport.sourceSha256,blendSha);
+  assert.equal(sceneReport.uvUnchanged,true);
+  assert.equal(hash(await fs.readFile(originalBlend)),blendSha);
+  assert.ok(!(await fs.readdir(legacyFolder)).some(name=>name.startsWith('scene-uv-')));
+  console.log('PASS legacy edited .blend renders from the verified scene and keeps the source unchanged');
+
   // Remove access to the legacy source and make any Blender invocation fail.
   await stop();
   await fs.rename(legacy,path.join(data,'legacy-offline'));
@@ -275,7 +309,7 @@ try{
   await page.locator('.editor-viewport[data-state=ready]').first().waitFor({timeout:30000});
   const rebaked=await job(copy,'preview');
   assert.deepEqual(rebaked.paintReport.files,edited.paintReport.files);
-  if(process.platform!=='win32')assert.equal(await fs.readFile(calls,'utf8'),'invoked\ninvoked\n');
+  if(process.platform!=='win32')assert.equal(await fs.readFile(calls,'utf8'),'invoked\n'.repeat(4));
   console.log('PASS one-time .blend migration, original material and UV, no cache, native modeling and paint edits, ZIP and clean restore:',zipFile);
 }finally{
   await browser?.close();

@@ -142,7 +142,7 @@ struct CacheMaterial { name: String, file: String }
 #[derive(Deserialize)]
 struct NodeName { name: Option<String> }
 
-fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
+pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
     Ok(serde_json::from_reader(BufReader::new(File::open(path)?))?)
 }
 
@@ -157,7 +157,7 @@ pub(crate) fn digest_file(path: &Path) -> Result<String> {
     Ok(sha256_reader(File::open(path)?)?)
 }
 
-fn stage(label: &str) -> Result<()> {
+pub(crate) fn stage(label: &str) -> Result<()> {
     let mut out = io::stdout().lock();
     writeln!(out, "ARACHNE_MODEL_STAGE {}", json!({"stage": label}))?;
     out.flush()?;
@@ -408,7 +408,7 @@ fn build(output: &Path, source: &Source, model: &RegisteredGlb<'_>, modeling: Op
     }))
 }
 
-fn collect_hashes(root: &Path, folder: &Path, files: &mut BTreeMap<String, String>) -> Result<()> {
+pub(crate) fn collect_hashes(root: &Path, folder: &Path, files: &mut BTreeMap<String, String>) -> Result<()> {
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
         let path = entry.path();
@@ -438,7 +438,7 @@ impl Drop for StageDir {
     fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
 }
 
-fn remove_existing(result: io::Result<()>) -> io::Result<()> {
+pub(crate) fn remove_existing(result: io::Result<()>) -> io::Result<()> {
     result.or_else(|error| if error.kind() == ErrorKind::NotFound { Ok(()) } else { Err(error) })
 }
 

@@ -56,6 +56,43 @@ pub(crate) fn run(lock: Option<&Path>, executable: &OsString, arguments: &[OsStr
     if owner_closed(&owner, Duration::ZERO) {
         return Ok(ExitCode::from(OWNER_GONE));
     }
+    spawn_and_wait(&owner, executable, arguments)
+}
+
+pub(crate) fn run_legacy_scene(
+    config: &Path, executable: &OsString, arguments: &[OsString],
+) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let scene = arachne_paint::LegacyScene::load(config)?;
+    let owner = pipe_owner();
+    let Some(_lock) = wait_for_lock(&scene.lock_path(), &owner)? else {
+        return Ok(ExitCode::from(OWNER_GONE));
+    };
+    if owner_closed(&owner, Duration::ZERO) {
+        return Ok(ExitCode::from(OWNER_GONE));
+    }
+    if !scene.prepare()? {
+        return Ok(ExitCode::SUCCESS);
+    }
+    let code = spawn_and_wait(&owner, executable, arguments)?;
+    if code == ExitCode::SUCCESS {
+        if owner_closed(&owner, Duration::ZERO) {
+            return Ok(ExitCode::from(OWNER_GONE));
+        }
+        // Blender has exited. If the service closes during rasterization,
+        // releasing the process lock leaves the unpublished cache retryable.
+        std::thread::spawn(move || {
+            let _ = owner.recv();
+            std::process::exit(i32::from(OWNER_GONE));
+        });
+        scene.finish()?;
+    }
+    Ok(code)
+}
+
+fn spawn_and_wait(owner: &Receiver<()>, executable: &OsString, arguments: &[OsString]) -> io::Result<ExitCode> {
+    if owner_closed(owner, Duration::ZERO) {
+        return Ok(ExitCode::from(OWNER_GONE));
+    }
     let mut command = Command::new(executable);
     command.args(arguments).stdin(Stdio::null()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
     #[cfg(windows)]
@@ -68,7 +105,7 @@ pub(crate) fn run(lock: Option<&Path>, executable: &OsString, arguments: &[OsStr
         if let Some(status) = child.try_wait()? {
             return Ok(status.code().and_then(|code| u8::try_from(code).ok()).map_or(ExitCode::FAILURE, ExitCode::from));
         }
-        if owner_closed(&owner, POLL) {
+        if owner_closed(owner, POLL) {
             // wait() also covers a natural exit concurrent with pipe closure.
             // Keep the cache lease until the worker has definitely stopped.
             let _ = child.kill();
