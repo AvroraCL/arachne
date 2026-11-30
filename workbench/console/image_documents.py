@@ -13,7 +13,7 @@ from paint_kernel import (adjustment_kernels, affine_sampling_kernel, bicubic_re
                           composite_tile_kernel,
                           document_encoding_kernel, document_raster_kernel, document_stack_kernel, drawing_scratch_kernel,
                           document_png_kernels, drawing_source_kernel, guided_selection_kernel,
-                          framed_document_kernel, image_gradient_kernel, image_warp_tiles_kernel,
+                          framed_document_kernel, image_gradient_kernel, image_placement_kernel, image_warp_tiles_kernel,
                           feathered_mask_kernels, rgba_decoding_kernel, warp_setup_kernel,
                           opacity_planes_kernel, preview_wire_kernel, raster_selection_kernel, selection_morphology_kernel,
                           document_mask_kernel, shape_kernels, spatial_filter_kernel,
@@ -288,13 +288,11 @@ def is_untransformed_image(layer, width, height, size):
             and tuple(layer['stretch'])==(1,1) and layer['x']==layer['y']==.5)
 
 
-def image_affine(layer, width, height, size):
-    angle = np.radians(layer['rotation'])
-    c,s = np.cos(angle),np.sin(angle)
-    k = max(width,height)/size/layer['scale']
-    sx,sy = layer['stretch']
-    cx,cy = layer['x']*size,layer['y']*size
-    return c*k/sx,s*k/sx,width/2-(c*cx+s*cy)*k/sx,-s*k/sy,c*k/sy,height/2-(-s*cx+c*cy)*k/sy
+def image_placement(layer, source, size, extent, **options):
+    native = image_placement_kernel()
+    if native is None:
+        raise RuntimeError('置入图层变换需要新版 Rust 内核，请重新构建工作台')
+    return native(layer,source,size,extent,**options)
 
 
 def image_affine_sampler():
@@ -309,6 +307,7 @@ def image_pixels(layer,assets,size,space,sample=None,window=None,raw=None):
         raw = placed_layer_pixels(layer,assets,space)
     h,w=raw.shape[:2]
     raster=4096 if window else size
+    left=top=0
     if window:
         left,top,width,*height = window
         extent = (width,height[0] if height else width)
@@ -321,16 +320,12 @@ def image_pixels(layer,assets,size,space,sample=None,window=None,raw=None):
         if window:
             raw=raw[top:top+extent[1],left:left+extent[0]]
         return raw[::-1].reshape(-1,4)
-    affine = image_affine(layer,w,h,raster)
+    point = (0,0)
     if sample is not None:
         row,x = divmod(sample,size)
-        y = size-1-row
-        a,b,c,d,e,f = affine
-        affine = (a,b,c+a*x+b*y,d,e,f+d*x+e*y)
+        point = (x,size-1-row)
         extent = (1,1)
-    if window:
-        a,b,c,d,e,f = affine
-        affine = (a,b,c+a*left+b*top,d,e,f+d*left+e*top)
+    affine,_ = image_placement(layer,(w,h),raster,extent,point=point,origin=(left,top))
     return image_affine_sampler()(raw,extent,affine)
 
 
@@ -433,15 +428,15 @@ def placed_image_tiles(layer, surface, raw):
     size = surface.uv_shape[0]
     height,width = raw.shape[:2]
     native = image_affine_sampler()
-    raster = surface.nominal_size
-    affine = image_affine(layer,width,height,raster)
-    if surface.window:
-        left,top,_ = surface.window
-        a,b,c,d,e,f = affine
-        affine = (a,b,c+a*left+b*top,d,e,f+d*left+e*top)
+    origin = surface.window[:2] if surface.window else (0,0)
+    affine,(bottom,top) = image_placement(layer,(width,height),surface.nominal_size,(size,size),
+                                         origin=origin,sparse=True)
+    if bottom>=top:
+        return
+    raw = np.require(raw,np.float32,('C','A'))
     step = max(1,131072//size)
-    for start in range(0,size,step):
-        ids,pixels = native(raw,(size,size),affine,start,min(step,size-start),occupied=True)
+    for start in range(bottom,top,step):
+        ids,pixels = native(raw,(size,size),affine,start,min(step,top-start),occupied=True)
         if len(ids):
             yield ids,pixels
 

@@ -1013,6 +1013,66 @@ fn affine_channel([p00, p01, p10, p11]: [f32; 4], dx: f64, dy: f64) -> f32 {
     affine_multiply_add(lo - hi, dy, hi) as f32
 }
 
+fn placement_rows(
+    [a, b, c, d, e, f]: [f64; 6], source: [usize; 2], extent: [usize; 2],
+) -> [usize; 2] {
+    let [width, height] = source.map(|value| value as f64);
+    let [columns, rows] = extent.map(|value| value as f64);
+    let determinant = a * e - b * d;
+    if determinant == 0.0 || !determinant.is_finite() {
+        return [0, extent[1]];
+    }
+    let corners = [[0.0, 0.0], [width, 0.0], [0.0, height], [width, height]]
+        .map(|[u, v]| {
+            let (u, v) = (u - c, v - f);
+            [(e * u - b * v) / determinant, (a * v - d * u) / determinant]
+        });
+    if corners.iter().flatten().any(|value| !value.is_finite()) {
+        return [0, extent[1]];
+    }
+    let [left, top] = corners.iter().fold([f64::INFINITY; 2],
+        |[x, y], &[u, v]| [x.min(u), y.min(v)]);
+    let [right, bottom] = corners.iter().fold([f64::NEG_INFINITY; 2],
+        |[x, y], &[u, v]| [x.max(u), y.max(v)]);
+    // Keep a guard pixel where forward and inverse arithmetic can round a
+    // pixel center differently. Sampling still makes the exact edge decision.
+    if right < -1.0 || left > columns + 1.0 {
+        return [0, 0];
+    }
+    [
+        (rows - bottom - 1.0).floor().clamp(0.0, rows) as usize,
+        (rows - top + 1.0).ceil().clamp(0.0, rows) as usize,
+    ]
+}
+
+/// Prepare the inverse transform for a placed image and, for sparse sampling,
+/// the range of bottom-up output rows that can reach the source.
+#[no_mangle]
+pub extern "C" fn arachne_plan_image_placement_v1(
+    source: &[usize; 2], extent: &[usize; 2], size: usize,
+    placement: &[f64; 6], offsets: &[isize; 4], sparse: bool,
+    coefficients: &mut [f64; 6], rows: &mut [usize; 2],
+) {
+    let [x, y, scale, rotation, stretch_x, stretch_y] = *placement;
+    let [width, height] = source.map(|value| value as f64);
+    let raster = size as f64;
+    let angle = rotation.to_radians();
+    let (cos, sin) = (angle.cos(), angle.sin());
+    let ratio = width.max(height) / raster / scale;
+    let (cx, cy) = (x * raster, y * raster);
+    let (a, b) = (cos * ratio / stretch_x, sin * ratio / stretch_x);
+    let (d, e) = (-sin * ratio / stretch_y, cos * ratio / stretch_y);
+    let mut c = width / 2.0 - (cos * cx + sin * cy) * ratio / stretch_x;
+    let mut f = height / 2.0 - (-sin * cx + cos * cy) * ratio / stretch_y;
+    for offset in offsets.chunks_exact(2) {
+        let (left, top) = (offset[0] as f64, offset[1] as f64);
+        c = c + a * left + b * top;
+        f = f + d * left + e * top;
+    }
+    *coefficients = [a, b, c, d, e, f];
+    *rows = if sparse { placement_rows(*coefficients, *source, *extent) } else { [0, extent[1]] };
+}
+
 /// Apply an inverse affine transform to a packed premultiplied RGBA image
 /// using the rounding of the packaged Pillow wheel. With indices,
 /// emit just the occupied pixels. Both outputs follow bottom-to-top row order.

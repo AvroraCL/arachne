@@ -4998,6 +4998,27 @@ def _supports_bundled_affine():
 
 
 @lru_cache(maxsize=1)
+def image_placement_kernel():
+    from ctypes import c_bool, c_double, c_size_t, c_ssize_t
+
+    solve = getattr(native_paint_library(),'arachne_plan_image_placement_v1',None)
+    if solve is None:
+        return None
+    dimensions,coordinates,transform = c_size_t*2,c_ssize_t*4,c_double*6
+    solve.argtypes = [dimensions,dimensions,c_size_t,transform,coordinates,c_bool,transform,dimensions]
+    solve.restype = None
+
+    def plan(layer,source,size,extent,*,point=(0,0),origin=(0,0),sparse=False):
+        placement = transform(layer['x'],layer['y'],layer['scale'],layer['rotation'],*layer['stretch'])
+        coefficients,rows = transform(),dimensions()
+        solve(dimensions(*source),dimensions(*extent),size,placement,coordinates(*point,*origin),
+              sparse,coefficients,rows)
+        return coefficients,tuple(rows)
+
+    return plan
+
+
+@lru_cache(maxsize=1)
 def affine_sampling_kernel():
     from ctypes import c_double, c_size_t, c_void_p
     import numpy as np
@@ -5019,7 +5040,8 @@ def affine_sampling_kernel():
         rows = out_height if rows is None else rows
         result = np.empty((out_width*rows,4),dtype=np.float32)
         indices = np.empty(len(result),dtype=np.intp) if occupied else None
-        count = solve(source,width,height,coefficients(*affine),out_width,out_height,bottom_start,rows,
+        transform = affine if isinstance(affine,coefficients) else coefficients(*affine)
+        count = solve(source,width,height,transform,out_width,out_height,bottom_start,rows,
                       result,indices.ctypes.data if occupied else None)
         if occupied:
             return indices[:count],result[:count]
@@ -5252,7 +5274,7 @@ def require_native_paint():
         shape_kernels,
     )
     if _supports_bundled_affine():
-        kernels += (affine_sampling_kernel, affine_mask_kernel)
+        kernels += (image_placement_kernel, affine_sampling_kernel, affine_mask_kernel)
     for kernel in kernels:
         if kernel() is None:
             raise RuntimeError(f'缺少绘制原生内核：{kernel.__name__}')

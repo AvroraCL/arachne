@@ -78,6 +78,15 @@ def resize_pixels(pixels, target, box=None):
     return np.asarray(Image.fromarray(pixels).resize(target,Image.Resampling.BICUBIC,box=box))
 
 
+def image_affine(layer, width, height, size):
+    angle = np.radians(layer['rotation'])
+    c,s = np.cos(angle),np.sin(angle)
+    k = max(width,height)/size/layer['scale']
+    sx,sy = layer['stretch']
+    cx,cy = layer['x']*size,layer['y']*size
+    return c*k/sx,s*k/sx,width/2-(c*cx+s*cy)*k/sx,-s*k/sy,c*k/sy,height/2-(-s*cx+c*cy)*k/sy
+
+
 def affine_pixels(raw, extent, affine):
     bands = [np.asarray(Image.fromarray(raw[:,:,channel]).transform(
         extent,Image.Transform.AFFINE,affine,resample=Image.Resampling.BILINEAR)) for channel in range(4)]

@@ -4566,9 +4566,9 @@ test('native affine tiles and dense transforms preserve transparent edges, crops
 },t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 import numpy as np
-from image_documents import ImageSurface, image_affine, image_pixels, placed_image_tiles
+from image_documents import ImageSurface, image_pixels, placed_image_tiles
 from paint_kernel import affine_sampling_kernel
-from tests.document_image_reference import affine_pixels
+from tests.document_image_reference import affine_pixels,image_affine
 
 sample=affine_sampling_kernel()
 if sample is None:
@@ -4601,14 +4601,15 @@ layer=dict(x=.66,y=.29,rotation=-17.5,scale=.49,stretch=(-1.2,.77))
 def previous(size,point=None,window=None):
     extent=(size,size)
     left,top=0,0
+    a,b,c,d,e,f=image_affine(layer,raw.shape[1],raw.shape[0],4096 if window else size)
     if window:
         left,top,width,*height=window
         extent=(width,height[0] if height else width)
     if point is not None:
-        row,left=divmod(point,size)
-        top=size-1-row
+        row,column=divmod(point,size)
+        y=size-1-row
+        c,f=c+a*column+b*y,f+d*column+e*y
         extent=(1,1)
-    a,b,c,d,e,f=image_affine(layer,raw.shape[1],raw.shape[0],4096 if window else size)
     return affine_pixels(raw,extent,(a,b,c+a*left+b*top,d,e,f+d*left+e*top))
 
 for point,window in [(None,None),(None,(2650,1153,107,71)),(362*512+338,None)]:
@@ -4623,6 +4624,29 @@ for size,window in ((512,None),(151,(2630,1120,151))):
     tiles=list(placed_image_tiles(layer,ImageSurface(size,{},window),raw))
     np.testing.assert_array_equal(np.concatenate([tile[0] for tile in tiles]),ids)
     np.testing.assert_array_equal(np.concatenate([tile[1] for tile in tiles]),expected[ids])
+
+window=(2630,1120,151)
+point=32*151+17
+np.testing.assert_array_equal(image_pixels(layer,{},151,'srgb',point,window,raw),previous(151,point,window))
+raw=raw[::-1,::2]
+cases=[
+    (dict(x=.0001,y=.11,rotation=88.8,scale=.41,stretch=(1.2,-1.75)),None),
+    (dict(x=.51,y=.6,rotation=180,scale=.61,stretch=(-.7,1.75)),None),
+    (dict(x=.18,y=.999,rotation=-23.7,scale=.13,stretch=(-.3,-1.25)),None),
+    (dict(x=1.2,y=.99,rotation=0,scale=.08,stretch=(.5,.75)),None),
+    (dict(x=.66,y=.29,rotation=101.3,scale=.06,stretch=(1.2,-.77)),(2650,1130,83)),
+    (dict(x=.66,y=.29,rotation=101.3,scale=.06,stretch=(1.2,-.77)),(0,0,83)),
+]
+for layer,window in cases:
+    side=83 if window else 207
+    wanted=previous(side,window=window)
+    occupied=np.flatnonzero(wanted[:,3]>0)
+    tiles=list(placed_image_tiles(layer,ImageSurface(side,{},window),raw))
+    if len(occupied):
+        np.testing.assert_array_equal(np.concatenate([tile[0] for tile in tiles]),occupied)
+        np.testing.assert_array_equal(np.concatenate([tile[1] for tile in tiles]),wanted[occupied])
+    else:
+        assert not tiles
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run affine parity checks');
