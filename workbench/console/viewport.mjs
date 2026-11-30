@@ -2,7 +2,7 @@ import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
-import {ROOT,DATA,hash,atomic} from './store.mjs';
+import {ROOT,DATA,hash} from './store.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {listJobs} from './jobs.mjs';
@@ -39,7 +39,7 @@ export function viewportManifest(doc){
   const textureUrl=baked?.colorUrl??(doc.source.format==='glb'?null:`/api/projects/${doc.id}/viewport/base`);
   return {status:ready?'ready':state?.status||'idle',error:state?.error,projectId:doc.id,revision:doc.revision,key,modelUrl:`/api/projects/${doc.id}/viewport/files/model.glb?key=${key}`,modelSha256:ready?fingerprint(path.join(dir,'model.glb')):null,metadata:ready?JSON.parse(fs.readFileSync(metadataFile,'utf8')):null,targetMaterial:doc.source.material,topUp,materialUrls:baked?.materialUrls||null,activeChannels:baked?.paintReport?.activeChannels,textureUrl,textureRevision:baked?.revision??null,textureLabel:baked?`已烘焙贴图 · r${baked.revision}`:'原始 UV 贴图',textureCurrent:Boolean(baked&&baked.revision===doc.revision)};
 }
-function launch(key,start,logFile,ready,failure,{temporary,stop=child=>child.kill()}={}){
+function launch(key,start,logFile,ready,failure,stop=child=>child.kill()){
   let stopped=false;
   const state={status:'running',error:null,child:null,stop(){stopped=true;if(state.child)stop(state.child);}};
   work.set(key,state);
@@ -52,9 +52,6 @@ function launch(key,start,logFile,ready,failure,{temporary,stop=child=>child.kil
     state.status=ok&&ready()?'ready':'failed';
     if(state.status==='failed')state.error||=failure;
     log.end();
-    if(temporary)fs.rm(temporary,{recursive:true,force:true},error=>{
-      if(error)console.error('无法清理旧模型的临时文件',error.message);
-    });
   }
   let child;
   try{child=start();}
@@ -71,15 +68,11 @@ export function startViewport(doc){
     return {...manifest,status:'migration-required',error:'旧工程没有视口 GLB。请使用「文件 → 迁移为 GLB 工程」继续。'};
   const blender=blenderExecutable();
   const {key,dir}=location(doc);fs.mkdirSync(dir,{recursive:true});
-  const scratch=fs.mkdtempSync(path.join(dir,'.legacy-viewport-'));
-  try{
-    const config=path.join(scratch,'input.json'),source=doc.source.reviewSource;
-    atomic(config,{source,sourceSha256:fingerprint(source),material:doc.source.material,out:scratch,destination:dir});
-    launch(key,()=>spawnOwnedWorker(blender,blenderScriptArgs(exporter,[config],{factory:false}),
-      {cwd:ROOT,legacyViewport:['viewport',config]}),
-    path.join(dir,'export.log'),()=>readyViewport(dir),'三维模型准备失败，请查看本地导出日志',
-    {temporary:scratch,stop:stopOwnedWorker});
-  }catch(error){fs.rmSync(scratch,{recursive:true,force:true});throw error;}
+  const source=doc.source.reviewSource;
+  const legacyViewport={kind:'viewport',source,sourceSha256:fingerprint(source),material:doc.source.material,destination:dir};
+  launch(key,()=>spawnOwnedWorker(blender,blenderScriptArgs(exporter,[],{factory:false}),
+    {cwd:ROOT,legacyViewport}),path.join(dir,'export.log'),()=>readyViewport(dir),
+    '三维模型准备失败，请查看本地导出日志',stopOwnedWorker);
   return {...manifest,status:'running'};
 }
 function topologyLocation(doc){
@@ -106,15 +99,10 @@ export function viewportTopology(doc,start=false){
       {cwd:ROOT,windowsHide:true,stdio:['ignore','pipe','pipe']}),log,ready,failure);
   }else{
     const blender=blenderExecutable();
-    const scratch=fs.mkdtempSync(path.join(dir,'.legacy-topology-'));
-    try{
-      const config=path.join(scratch,'input.json'),annotated=path.join(scratch,'annotated.glb');
-      const source=doc.source.reviewSource;
-      atomic(config,{source,sourceSha256:doc.source.files[source],baseline,modelSha256,annotated,out});
-      launch(key,()=>spawnOwnedWorker(blender,blenderScriptArgs(topologyExporter,[config],{factory:false}),
-        {cwd:ROOT,legacyViewport:['topology',config]}),log,ready,failure,
-      {temporary:scratch,stop:stopOwnedWorker});
-    }catch(error){fs.rmSync(scratch,{recursive:true,force:true});throw error;}
+    const source=doc.source.reviewSource;
+    const legacyViewport={kind:'topology',source,sourceSha256:doc.source.files[source],baseline,modelSha256,out};
+    launch(key,()=>spawnOwnedWorker(blender,blenderScriptArgs(topologyExporter,[],{factory:false}),
+      {cwd:ROOT,legacyViewport}),log,ready,failure,stopOwnedWorker);
   }
   return {status:'running'};
 }

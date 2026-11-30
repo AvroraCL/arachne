@@ -1,6 +1,7 @@
 """One-shot Blender worker: export and audit a registered legacy paint surface."""
 from array import array
-from ctypes import POINTER, Structure, c_size_t, c_ssize_t, c_void_p
+from ctypes import (CFUNCTYPE, POINTER, Structure, c_bool, c_char_p, c_size_t,
+                    c_ssize_t, c_void_p, create_string_buffer)
 from functools import lru_cache
 import json
 import sys
@@ -11,6 +12,7 @@ import bpy
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from blender_uv import uv_property, write_uv_stream
+from blender_shader_nodes import read_blender_plan
 from native_paint_library import native_paint_library
 from viewport_export import export_viewport
 
@@ -78,34 +80,57 @@ def source_triangles(obj, uv_name, material):
     return triangles
 
 
+def write_migration_capture(out, objects, selected, uv_name, material):
+    class Triangles(Structure):
+        _fields_ = [('data', c_void_p), ('count', c_size_t)]
+
+    reader = CFUNCTYPE(c_bool, c_size_t, POINTER(Triangles))
+    write = getattr(native_paint_library(), 'arachne_write_legacy_migration_v1', None)
+    if write is None:
+        raise RuntimeError('缺少 Rust 旧工程迁移写入组件，请重新构建原生组件或更新桌面版')
+    write.argtypes = [c_char_p, c_size_t, reader, c_void_p, c_size_t]
+    write.restype = c_size_t
+    triangles = None
+    failure = None
+
+    @reader
+    def read(index, target):
+        nonlocal triangles, failure
+        try:
+            triangles = source_triangles(objects[index], uv_name, material)
+            output = target.contents
+            output.data = triangles.buffer_info()[0]
+            output.count = len(triangles) // 15
+            return True
+        except BaseException as error:
+            failure = error
+            return False
+
+    request = json.dumps({
+        'out': str(out), 'meshes': [(obj.name, not obj.hide_render) for obj in objects],
+        'selected': selected,
+    }).encode('utf-8')
+    error = create_string_buffer(4096)
+    size = write(request, len(request), read, error, len(error))
+    if failure is not None:
+        raise failure
+    if size:
+        raise ValueError('写入旧工程迁移数据失败：' + error.raw[:size].decode('utf-8', 'replace'))
+
+
 def main(config):
     # Reuse the existing exporter so an existing model history can keep its
     # exact node and primitive indices. This invocation never saves the .blend.
     export_viewport(config)
     out = Path(config['out'])
     settings = config['settings']
-    included = settings.get('include_objects') or None
-    exclude = settings.get('exclude_contains',[])
     objects = [obj for obj in bpy.context.scene.objects if obj.type == 'MESH']
-    registered = [obj for obj in objects if (not included or obj.name in included) and
-                  not any(term in obj.name for term in exclude)]
-    write_uv_stream(out/'migration-uv.bin', registered)
-
-    surfaces = []
-    with (out/'migration-triangles.bin').open('wb') as stream:
-        for obj in registered:
-            triangles = source_triangles(obj,settings.get('uv_layer','active'),config['material'])
-            if not triangles:
-                continue
-            surfaces.append({'name':obj.name,'triangles':len(triangles)//15})
-            if sys.byteorder != 'little':
-                triangles.byteswap()
-            triangles.tofile(stream)
-    (out/'migration-source.json').write_text(json.dumps({
-        'objects':[obj.name for obj in registered],
-        'surfaces':surfaces,
-        'renderVisibility':{obj.name: not obj.hide_render for obj in objects}
-    },ensure_ascii=False),encoding='utf-8')
+    selected = read_blender_plan('arachne_blender_scene_selection_v1', {
+        'objects': [obj.name for obj in objects], 'include_objects': settings.get('include_objects'),
+        'exclude_contains': settings.get('exclude_contains', []), 'strict': False,
+    })['selected']
+    write_uv_stream(out/'migration-uv.bin', [objects[index] for index in selected])
+    write_migration_capture(out, objects, selected, settings.get('uv_layer', 'active'), config['material'])
 
 
 if __name__ == '__main__':

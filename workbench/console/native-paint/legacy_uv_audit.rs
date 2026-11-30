@@ -1,9 +1,13 @@
 //! Verify that a legacy Blender export carries the original painted UV triangles.
 
 use crate::legacy_gltf::{legacy_values, LegacyGlb, Primitive, Result};
-use serde::Deserialize;
+use crate::{glb_surface_cache::write_json, registration_cache::write_error};
+use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::path::PathBuf;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 const NO_UV: &str = "旧涂装材质的原 UV 不存在或各物体使用的 UV 通道不一致";
@@ -108,7 +112,7 @@ pub unsafe extern "C" fn arachne_legacy_projection_triangles_v1(
     count as isize
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AuditInput {
     pub(crate) objects: Vec<String>,
@@ -116,10 +120,84 @@ pub(crate) struct AuditInput {
     pub(crate) render_visibility: BTreeMap<String, bool>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub(crate) struct SourceSurface {
     name: String,
     triangles: usize,
+}
+
+#[derive(Deserialize)]
+struct MigrationCapture {
+    out: PathBuf,
+    meshes: Vec<(String, bool)>,
+    selected: Vec<usize>,
+}
+
+#[repr(C)]
+pub struct CapturedTriangles {
+    data: *const [[f32; 5]; 3],
+    count: usize,
+}
+
+type ReadTriangles = extern "C" fn(usize, &mut CapturedTriangles) -> bool;
+
+fn write_migration_capture(request: MigrationCapture, read: ReadTriangles) -> Result<()> {
+    let mut audit = AuditInput {
+        objects: Vec::new(),
+        surfaces: Vec::new(),
+        render_visibility: request.meshes.iter().cloned().collect(),
+    };
+    let mut stream = BufWriter::new(File::create(request.out.join("migration-triangles.bin"))?);
+    for index in request.selected {
+        let (name, _) = request.meshes.get(index).ok_or(INCOMPLETE)?;
+        audit.objects.push(name.clone());
+        let mut capture = CapturedTriangles {
+            data: std::ptr::null(),
+            count: 0,
+        };
+        if !read(index, &mut capture) || (capture.count != 0 && capture.data.is_null()) {
+            return Err(INCOMPLETE.into());
+        }
+        if capture.count == 0 {
+            continue;
+        }
+        let triangles = unsafe { rows(capture.data, capture.count) };
+        #[cfg(target_endian = "little")]
+        stream.write_all(unsafe {
+            from_raw_parts(triangles.as_ptr().cast(), size_of_val(triangles))
+        })?;
+        #[cfg(target_endian = "big")]
+        for value in triangles.as_flattened().as_flattened() {
+            stream.write_all(&value.to_le_bytes())?;
+        }
+        audit.surfaces.push(SourceSurface {
+            name: name.clone(),
+            triangles: capture.count,
+        });
+    }
+    stream.flush()?;
+    write_json(&request.out.join("migration-source.json"), audit)
+}
+
+/// Write the unmodified original triangle stream and the associated scene audit.
+///
+/// # Safety
+/// Input has length initialized bytes. Error is writable for capacity bytes,
+/// disjoint from input. A successful callback keeps its initialized triangle
+/// buffer alive until the next call or return and never unwinds.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_write_legacy_migration_v1(
+    input: *const u8,
+    length: usize,
+    read: ReadTriangles,
+    error: *mut u8,
+    capacity: usize,
+) -> usize {
+    let request = unsafe { from_raw_parts(input, length) };
+    let result = serde_json::from_slice::<MigrationCapture>(request)
+        .map_err(Into::into)
+        .and_then(|request| write_migration_capture(request, read));
+    write_error(result, error, capacity)
 }
 
 pub(crate) struct VerifiedSurface {

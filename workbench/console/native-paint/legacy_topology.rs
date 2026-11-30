@@ -168,6 +168,13 @@ fn restore<'a>(
 }
 
 pub fn restore_legacy_topology(config: &Path) -> Result<()> {
+    publish_topology(config, || Ok(()))
+}
+
+pub(crate) fn publish_topology(
+    config: &Path,
+    before_publish: impl FnOnce() -> std::io::Result<()>,
+) -> Result<()> {
     let config: Config = serde_json::from_slice(&fs::read(config)?)?;
     let baseline = fs::read(config.baseline)?;
     let digest = digest_hex(Sha256::digest(&baseline));
@@ -192,6 +199,7 @@ pub fn restore_legacy_topology(config: &Path) -> Result<()> {
     serde_json::to_writer(&mut writer, &report)?;
     writer.flush()?;
     drop(writer);
+    before_publish()?;
     fs::rename(temporary, config.out)?;
     Ok(())
 }

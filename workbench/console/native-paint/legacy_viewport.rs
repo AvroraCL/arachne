@@ -69,6 +69,13 @@ pub(crate) fn verified_viewport_uv(
 }
 
 pub fn finish_legacy_viewport(config: &Path) -> Result<()> {
+    publish_viewport(config, || Ok(()))
+}
+
+pub(crate) fn publish_viewport(
+    config: &Path,
+    before_publish: impl FnOnce() -> std::io::Result<()>,
+) -> Result<()> {
     let config: Config = serde_json::from_slice(&fs::read(config)?)?;
     let uv = verified_viewport_uv(&config.source, &config.source_sha256, &config.out)?;
     let model = config.out.join("model.glb");
@@ -106,6 +113,7 @@ pub fn finish_legacy_viewport(config: &Path) -> Result<()> {
     let report = config.out.join("metadata.json");
     write_json(&report, metadata)?;
     fs::create_dir_all(&config.destination)?;
+    before_publish()?;
     fs::rename(model, config.destination.join("model.glb"))?;
     // Readers use this file as the readiness marker for the verified model.
     fs::rename(report, config.destination.join("metadata.json"))?;

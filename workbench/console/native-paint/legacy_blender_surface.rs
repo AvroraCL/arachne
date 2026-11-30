@@ -25,11 +25,11 @@ struct SceneSelection {
     objects: Vec<String>,
     include_objects: Option<Vec<String>>,
     exclude_contains: Vec<String>,
+    strict: Option<bool>,
 }
 
 impl SceneSelection {
     fn plan(self) -> serde_json::Value {
-        let names: BTreeSet<_> = self.objects.iter().map(String::as_str).collect();
         let included: BTreeSet<_> = self
             .include_objects
             .as_deref()
@@ -37,9 +37,12 @@ impl SceneSelection {
             .iter()
             .map(String::as_str)
             .collect();
-        let missing: Vec<_> = included.difference(&names).copied().collect();
-        if !missing.is_empty() {
-            return json!({ "missing": missing });
+        if self.strict.unwrap_or(true) {
+            let names: BTreeSet<_> = self.objects.iter().map(String::as_str).collect();
+            let missing: Vec<_> = included.difference(&names).copied().collect();
+            if !missing.is_empty() {
+                return json!({ "missing": missing });
+            }
         }
         let selected: Vec<_> = self
             .objects

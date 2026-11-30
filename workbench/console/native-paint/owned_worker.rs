@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 use std::fs::{File, TryLockError};
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -87,23 +87,36 @@ pub(crate) fn run_legacy_scene(
 }
 
 pub(crate) fn run_legacy_viewport(
-    stage: &OsString, config: &Path, executable: &OsString, arguments: &[OsString],
+    executable: &OsString, arguments: &[OsString],
 ) -> Result<ExitCode, Box<dyn std::error::Error>> {
-    let finish = match stage.to_str() {
-        Some("viewport") => arachne_paint::finish_legacy_viewport,
-        Some("topology") => arachne_paint::restore_legacy_topology,
-        _ => return Err("旧视口任务类型无效".into()),
-    };
-    let owner = pipe_owner();
-    let code = spawn_and_wait(&owner, executable, arguments)?;
-    if code == ExitCode::SUCCESS {
-        if owner_closed(&owner, Duration::ZERO) {
-            return Ok(ExitCode::from(OWNER_GONE));
-        }
-        watch_owner_after_child(owner);
-        finish(config)?;
+    let mut request = String::new();
+    if io::stdin().lock().read_line(&mut request)? == 0 {
+        return Ok(ExitCode::from(OWNER_GONE));
     }
-    Ok(code)
+    let owner = pipe_owner();
+    let job = arachne_paint::LegacyViewportJob::prepare(&request)?;
+    let mut arguments = arguments.to_vec();
+    arguments.push(job.config().into());
+    let code = spawn_and_wait(&owner, executable, &arguments)?;
+    if code != ExitCode::SUCCESS {
+        return Ok(code);
+    }
+    if owner_closed(&owner, Duration::ZERO) {
+        return Ok(ExitCode::from(OWNER_GONE));
+    }
+    let mut cancelled = false;
+    let finished = job.finish(|| {
+        cancelled = owner_closed(&owner, Duration::ZERO);
+        if cancelled {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "旧视口任务已取消"));
+        }
+        Ok(())
+    });
+    if cancelled {
+        return Ok(ExitCode::from(OWNER_GONE));
+    }
+    finished?;
+    Ok(ExitCode::SUCCESS)
 }
 
 fn watch_owner_after_child(owner: Receiver<()>) {
