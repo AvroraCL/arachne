@@ -45,6 +45,8 @@ fn main() -> ExitCode {
             personal_library_files::run(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "personal-library-index" =>
             personal_library_index::run(io::stdin().lock(), io::stdout().lock()),
+        [command] if command == "image-export" =>
+            arachne_paint::write_document_export(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "image-selection" =>
             arachne_paint::write_selection_reply(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "image-selection-preview" =>

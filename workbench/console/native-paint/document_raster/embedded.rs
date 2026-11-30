@@ -1,6 +1,6 @@
 //! Resolve embedded documents at their saved instance dimensions.
 
-use super::{rasterize, Raster, Result};
+use super::{rasterize, render, OutputFrame, Raster, Result};
 use crate::bicubic_resize::bicubic_rgba_rows;
 use crate::color_pixels::{working_decode_table, DecodeRgba, LINEAR_BYTES};
 use crate::document_dimensions::EDITING_SIDE;
@@ -51,9 +51,14 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    pub(super) fn texture(&mut self, id: &'a str, limit: usize) -> Result<Raster> {
+    pub(super) fn render<T>(
+        &mut self,
+        id: &'a str,
+        frame: OutputFrame,
+        finish: impl FnOnce(&[Pixel], usize, &crate::bicubic_resize::PreviewFrame, &str) -> Result<T>,
+    ) -> Result<T> {
         self.plan(id, &mut HashSet::new())?;
-        rasterize(self, self.document(id)?, limit)
+        render(self, self.document(id)?, frame, finish)
     }
 
     fn document(&self, id: &str) -> Result<&'a Value> {

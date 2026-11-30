@@ -188,6 +188,51 @@ np.testing.assert_array_equal(np.asarray(reference),np.asarray(out))`,photo,open
       const offset=((52-y)*127+x)*4;
       [...colors,alpha].forEach((value,i)=>assert.ok(Math.abs(scene.data[offset+i]-value)<.0006));
     }
+    async function profileCopy(profile,proof,type){
+      const response=await fetch(base+paint+'/image-export',{method:'POST',headers,body:JSON.stringify({
+        revision:doc.revision,documentId:id,outputProfile:{data:profile.toString('base64'),intent:'relative',blackPoint:true},
+        ...(proof?{proof}:{})
+      })});
+      assert.equal(response.status,200,response.ok?'':await response.text());
+      assert.equal(response.headers.get('content-type'),type);
+      return Buffer.from(await response.arrayBuffer());
+    }
+    const rgbProfile=await fs.readFile(new URL('../public/color-profiles/sRGB-v4.icc',import.meta.url));
+    const labProfile=execFileSync(pythonExecutable(),['-B','-c',
+      "import sys;from PIL import ImageCms;sys.stdout.buffer.write(ImageCms.ImageCmsProfile(ImageCms.createProfile('LAB')).tobytes())"]);
+    const copies=[
+      ['RGB',rgbProfile,undefined,'image/png'],
+      ['LAB',labProfile,undefined,'image/tiff']
+    ];
+    const pressProfile=await fs.readFile(process.env.ARACHNE_TEST_CMYK_PROFILE||
+      '/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc').catch(error=>{
+      if(error.code==='ENOENT'&&!process.env.ARACHNE_TEST_CMYK_PROFILE)return null;
+      throw error;
+    });
+    if(pressProfile)copies.push(
+      ['CMYK',pressProfile,undefined,'image/tiff'],
+      ['CMYK',pressProfile,{space:'display-p3',paper:true},'image/png'],
+      ['CMYK',pressProfile,{space:'srgb',paper:false,plate:'M'},'image/png'],
+      ['CMYK',pressProfile,{space:'srgb',paper:false,plate:'limit',inkLimit:175},'image/png'],
+      ['CMYK',pressProfile,{space:'srgb',paper:false,point:[34,17]},'application/octet-stream']
+    );
+    for(const [mode,profile,proof,type] of copies){
+      const actual=await profileCopy(profile,proof,type);
+      const expected=execFileSync(pythonExecutable(),['-B','-c',`
+import json,sys,numpy as np
+from PIL import Image
+from image_color_spaces import profiled_copy
+pixels=np.array(Image.open(sys.argv[1]))
+proof=json.loads(sys.argv[3])
+if proof and 'point' in proof:
+    x,y=proof['point']
+    pixels=pixels[y:y+1,x:x+1]
+sys.stdout.buffer.write(profiled_copy(pixels,'display-p3',sys.stdin.buffer.read(),sys.argv[2],
+    'relative',proof,black_point=True))
+`,opened,mode,JSON.stringify(proof??null)],{input:profile});
+      assert.deepEqual(actual,expected);
+    }
+    console.log('PASS RGB and Lab export'+(pressProfile?' plus CMYK export, proof and ink sampling':''));
     await canvas.focus();await page.keyboard.press(mod+'+z');await saved('一次撤销打开图片');
     assert.equal(Object.keys(doc.paint.imageDocuments??{}).length,0);
     await canvas.waitFor({state:'hidden'});

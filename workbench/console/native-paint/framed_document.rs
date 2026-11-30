@@ -3,7 +3,7 @@
 use crate::bicubic_resize::{premultiply, resize, unpremultiply, Kernel, PreviewFrame};
 use crate::color_pixels::ColorEncoding;
 use crate::document_dimensions::{default_frame, exact_window, sample_resolution, texture_sample};
-use crate::document_png::{encode_working_png, png_result, PngSpaces};
+use crate::document_png::{encode_working_png, png_result, PngOutputError, PngSpaces};
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -111,6 +111,33 @@ pub unsafe extern "C" fn arachne_pack_document_frame_v2(
     true
 }
 
+pub(crate) fn encode_frame_png(
+    source: &[[f32; 4]], side: usize, frame: &PreviewFrame, working: &str, target: &str,
+) -> Result<Vec<u8>, PngOutputError> {
+    let color = ColorEncoding::working(working);
+    let document = Document { source, side, frame, color: &color };
+    let [width, height] = frame.target;
+    encode_working_png([width as u32, height as u32], working, target, |write| {
+        let mut row = vec![[0; 4]; width];
+        if !frame.resize {
+            for y in 0..height {
+                document.write_row(y, &mut row, |out, pixel| *out = pixel);
+                write(&mut row)?;
+            }
+            return Ok(());
+        }
+        let mut result = Ok(());
+        document.resample(|index, pixel| {
+            let column = index % width;
+            row[column] = pixel;
+            if column + 1 == width && result.is_ok() {
+                result = write(&mut row);
+            }
+        });
+        result
+    })
+}
+
 /// # Safety
 /// Source and frame satisfy arachne_pack_document_frame_v2.
 /// Spaces contains two readable UTF-8 spans. Length and status are writable.
@@ -123,28 +150,7 @@ pub unsafe extern "C" fn arachne_encode_document_frame_png_v3(
     let result = (|| {
         let (working, target) = unsafe { spaces.names()? };
         let source = unsafe { from_raw_parts(source, side * side) };
-        let color = ColorEncoding::working(working);
-        let document = Document { source, side, frame, color: &color };
-        let [width, height] = frame.target;
-        encode_working_png([width as u32, height as u32], working, target, |write| {
-            let mut row = vec![[0; 4]; width];
-            if !frame.resize {
-                for y in 0..height {
-                    document.write_row(y, &mut row, |out, pixel| *out = pixel);
-                    write(&mut row)?;
-                }
-                return Ok(());
-            }
-            let mut result = Ok(());
-            document.resample(|index, pixel| {
-                let column = index % width;
-                row[column] = pixel;
-                if column + 1 == width && result.is_ok() {
-                    result = write(&mut row);
-                }
-            });
-            result
-        })
+        encode_frame_png(source, side, frame, working, target)
     })();
     png_result(result, length, status)
 }

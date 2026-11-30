@@ -1019,7 +1019,7 @@ export function imageExportInput(doc,request){
        typeof blackPoint!=='boolean'||blackPoint&&intent==='absolute')
       throw Error('ICC 文件或渲染意图无效');
     const bytes=Buffer.from(data,'base64'),mode=outputProfileMode(bytes,bytes.length);
-    const exportProfile={data,mode,intent,...(blackPoint?{blackPoint}: {})};
+    const exportProfile={data:bytes.toString('base64'),mode,intent,...(blackPoint?{blackPoint}: {})};
     if(proof!==undefined){
       const {space,paper,plate,inkLimit,point}=fields(proof,['space','paper','plate','inkLimit','point']);
       if(!['srgb','display-p3'].includes(space)||typeof paper!=='boolean'||paper&&mode!=='CMYK')throw Error('校样显示设置无效');

@@ -4,6 +4,7 @@ use crate::color_pixels::unit_byte;
 use crate::document_png::{encode_scanlines, luma_byte};
 use crate::icc::{profile, profile_bytes, transform, Transform8};
 use crate::transfer::{document_transfer, select_transfer, TransferRgb};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use lcms2::{ColorSpaceSignature, Flags, Intent, PixelFormat, Transform};
 use png::{ColorType, Info};
 use rusty_tiff::encoder::{colortype, ColorType as TiffColor, Compression, TiffEncoder};
@@ -71,7 +72,7 @@ impl From<Rendering> for Intent {
 }
 
 #[derive(Deserialize)]
-enum Plate {
+pub(crate) enum Plate {
     C,
     M,
     Y,
@@ -94,11 +95,8 @@ impl Plate {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Proof {
-    Point {
-        #[serde(rename = "point")]
-        _point: [u32; 2],
-    },
+pub(crate) enum Proof {
+    Point { point: [usize; 2] },
     View {
         space: String,
         paper: bool,
@@ -116,6 +114,36 @@ struct Options {
     intent: Rendering,
     black_point: bool,
     proof: Option<Proof>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProfileOutput {
+    data: String,
+    mode: Mode,
+    intent: Rendering,
+    #[serde(default)]
+    black_point: bool,
+}
+
+impl ProfileOutput {
+    pub(crate) fn encode(
+        self, pixels: &[[u8; 4]], [width, height]: [usize; 2], space: &str,
+        proof: Option<Proof>,
+    ) -> std::result::Result<Vec<u8>, &'static str> {
+        let target = STANDARD.decode(self.data).map_err(|_| "ICC 文件数据无效")?;
+        let inspecting = proof.is_some();
+        let options = Options {
+            source_space: space.to_owned(), mode: self.mode, intent: self.intent,
+            black_point: self.black_point, proof,
+        };
+        format_copy([width as u32, height as u32], &|y| &pixels[y * width..][..width], options, &target)
+            .map_err(|error| match error {
+                Error::Encoding => "无法编码 ICC 输出图像",
+                Error::Conversion if inspecting => "此 ICC 缺少校样所需的颜色转换，可直接尝试导出副本",
+                Error::Conversion => "ICC 配置不支持所选输出转换，请使用有效的目标设备配置",
+            })
+    }
 }
 
 #[derive(Clone, Copy)]

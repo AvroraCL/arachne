@@ -3,9 +3,10 @@
 use crate::color_pixels::working_decode_table;
 use crate::exr_scanlines::{image_header, pack_channels};
 use crate::registration_cache::write_error;
+use serde::Deserialize;
 use std::fs::File;
 use std::io::{self, BufWriter, Error, Seek, SeekFrom, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::slice::from_raw_parts;
 use zlib_rs::{compress_bound, Deflate, DeflateFlush, Status};
 
@@ -150,6 +151,33 @@ impl Document<'_> {
         file.seek(SeekFrom::Start(header_len as u64))?;
         file.write_all(&offsets)?;
         file.flush()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExrOutput {
+    space: String,
+    bit_depth: u8,
+    primaries: [f32; 8],
+    source_matrix: Option<[f64; 9]>,
+    inverse_source: bool,
+    target_matrix: Option<[f64; 9]>,
+}
+
+impl ExrOutput {
+    pub(crate) fn write(
+        self, path: &Path, pixels: &[[u8; 4]], [width, height]: [usize; 2], working: &str,
+    ) -> io::Result<()> {
+        let matrix = |flat: [f64; 9]| std::array::from_fn(|i| [flat[i * 3], flat[i * 3 + 1], flat[i * 3 + 2]]);
+        let source = self.source_matrix.map(matrix);
+        let target = self.target_matrix.map(matrix);
+        let matrix = color_matrix(source.as_ref(), self.inverse_source, target.as_ref());
+        Document {
+            pixels: pixels.as_ptr().cast(), pitch: (width * 4) as isize,
+            width, height, half: self.bit_depth == 16, linear: &working_decode_table(working),
+            matrix: matrix.as_ref(), primaries: &self.primaries, color_id: self.space.as_bytes(),
+        }.write(File::create(path)?)
     }
 }
 

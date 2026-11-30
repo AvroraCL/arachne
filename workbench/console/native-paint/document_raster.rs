@@ -8,7 +8,9 @@ mod strokes;
 use crate::adjustments::PreparedAdjustment;
 use crate::bicubic_resize::PreviewFrame;
 use crate::composite::{draw_source, drawing_blend_mode, TileBlend, ToneGates, NORMAL};
-use crate::document_dimensions::{default_frame, exact_window, texture_sample, EDITING_SIDE};
+use crate::document_dimensions::{
+    default_frame, exact_window, sample_resolution, texture_sample, EDITING_SIDE,
+};
 use crate::document_png::document_raster_plane;
 use crate::document_stack::{paint_native, Action, Layer};
 use crate::drawing_scratch::{DrawingScratch, Pixel};
@@ -58,15 +60,10 @@ fn spatial_adjustment(adjustment: &Value) -> Option<bool> {
 }
 
 fn padded_window(
-    frame: [f64; 4],
-    resolution: usize,
+    [left, top, side]: [usize; 3],
     authored: &[Value],
     layers: &[Layer<'_>],
 ) -> Option<[usize; 3]> {
-    if resolution != EDITING_SIDE {
-        return None;
-    }
-    let [left, top, side] = exact_window(frame, resolution)?;
     let mut padding = 0;
     for (entry, layer) in authored.iter().zip(layers) {
         if has_mask_warps(entry)
@@ -142,7 +139,31 @@ pub(crate) fn texture(
     assets: &IndexMap<String, PathBuf>,
     limit: usize,
 ) -> Result<Raster> {
-    embedded::Renderer::new(documents, assets).texture(id, limit)
+    render_document(id, documents, assets, OutputFrame::Texture(limit), pack)
+}
+
+pub(crate) enum OutputFrame {
+    Texture(usize),
+    Canvas,
+    Preview([usize; 2]),
+    Point([usize; 2]),
+}
+
+pub(crate) fn render_document<T>(
+    id: &str,
+    documents: &HashMap<String, Value>,
+    assets: &IndexMap<String, PathBuf>,
+    output: OutputFrame,
+    finish: impl FnOnce(&[[f32; 4]], usize, &PreviewFrame, &str) -> Result<T>,
+) -> Result<T> {
+    embedded::Renderer::new(documents, assets).render(id, output, finish)
+}
+
+fn pack(pixels: &[[f32; 4]], side: usize, frame: &PreviewFrame, space: &str) -> Result<Raster> {
+    Ok(Raster {
+        size: frame.target,
+        pixels: pack_frame(pixels, side, frame, space),
+    })
 }
 
 fn rasterize<'a>(
@@ -150,16 +171,35 @@ fn rasterize<'a>(
     document: &'a Value,
     limit: usize,
 ) -> Result<Raster> {
+    render(renderer, document, OutputFrame::Texture(limit), pack)
+}
+
+fn render<'a, T>(
+    renderer: &mut embedded::Renderer<'a>,
+    document: &'a Value,
+    output: OutputFrame,
+    finish: impl FnOnce(&[[f32; 4]], usize, &PreviewFrame, &str) -> Result<T>,
+) -> Result<T> {
     let authored = embedded::layers(document)?;
     let document = Document::deserialize(document)?;
     let dimensions = [
         document.width.unwrap_or(EDITING_SIDE),
         document.height.unwrap_or(EDITING_SIDE),
     ];
-    let frame = document
+    if dimensions
+        .iter()
+        .any(|&side| !(1..=EDITING_SIDE).contains(&side))
+    {
+        return Err("图像文档尺寸无效".into());
+    }
+    let bounds = document
         .frame
         .unwrap_or_else(|| default_frame(dimensions[0] as f64, dimensions[1] as f64));
-    let (size, resolution) = texture_sample(dimensions, frame, limit);
+    let (size, resolution) = match output {
+        OutputFrame::Texture(limit) => texture_sample(dimensions, bounds, limit),
+        OutputFrame::Canvas | OutputFrame::Point(_) => (dimensions, EDITING_SIDE),
+        OutputFrame::Preview(size) => (size, sample_resolution(bounds, size)),
+    };
     let layers = authored
         .iter()
         .map(|entry| {
@@ -173,14 +213,44 @@ fn rasterize<'a>(
             Ok(layer)
         })
         .collect::<Result<Vec<_>>>()?;
-    let window = padded_window(frame, resolution, authored, &layers);
+    let window_for = |bounds, resolution| {
+        exact_window(bounds, resolution).and_then(|window| padded_window(window, authored, &layers))
+    };
+    let point_bounds = match output {
+        OutputFrame::Point([x, y]) if x < dimensions[0] && y < dimensions[1] => {
+            let [left, top, width, height] = bounds;
+            (left.fract() == 0.0
+                && top.fract() == 0.0
+                && [width, height] == dimensions.map(|side| side as f64))
+            .then_some([left + x as f64, top + y as f64, 1.0, 1.0])
+        }
+        OutputFrame::Point(_) => return Err("请选择图像范围内的取样点".into()),
+        _ => None,
+    };
+    let (bounds, size, window) = if let Some((point, window)) =
+        point_bounds.and_then(|point| window_for(point, EDITING_SIDE).map(|window| (point, window)))
+    {
+        (point, [1, 1], Some(window))
+    } else {
+        let window = if matches!(output, OutputFrame::Texture(_)) && resolution != EDITING_SIDE {
+            None
+        } else {
+            window_for(bounds, resolution)
+        };
+        (bounds, size, window)
+    };
+    let resolution = if window.is_some() {
+        EDITING_SIDE
+    } else {
+        resolution
+    };
     let [left, top, side] = window.unwrap_or([0, 0, resolution]);
     let grid = [side, resolution, left, resolution - top - side];
     let output = PreviewFrame::for_document(
         [side; 2],
         dimensions,
-        frame,
-        limit,
+        bounds,
+        EDITING_SIDE,
         Some(size),
         window.map(|_| [left, top]),
     )
@@ -208,10 +278,7 @@ fn rasterize<'a>(
         },
         &|index, paint| canvas.with_mask(&authored[index], paint),
     )?;
-    Ok(Raster {
-        size,
-        pixels: pack_frame(pixels, side, &output, document.color_space),
-    })
+    finish(pixels, side, &output, document.color_space)
 }
 
 #[derive(Deserialize)]

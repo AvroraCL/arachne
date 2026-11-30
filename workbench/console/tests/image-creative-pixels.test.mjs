@@ -4123,9 +4123,9 @@ print('native')
   else assert.equal(outcome.trim(),'native');
 });
 
-test('the drawing worker transforms and exports an image with Pillow unavailable',{skip:!existsSync(photoTool)},()=>{
+test('the drawing preview and native export work with Pillow unavailable',{skip:!existsSync(photoTool)},()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
-import sys
+import json,subprocess,sys
 sys.modules['PIL'] = None
 from pathlib import Path
 from struct import unpack
@@ -4146,14 +4146,17 @@ with TemporaryDirectory() as folder:
                 liveResolution=1024,imageViewSize=[137,58])
     preview=np.frombuffer(live_pixels(config),dtype=np.uint8).reshape(58,137,4)
     assert preview[29,68,3]==181 and preview[:,:,3].min()==0
-    exported=live_pixels(dict(config,imagePng=True,exportColorSpace='display-p3'))
+    exported=subprocess.check_output([sys.argv[1],'image-export'],
+        input=json.dumps(dict(config,exportColorSpace='display-p3')).encode('utf-8'))
     assert unpack('>II',exported[16:24])==(137,58)
     output=source.with_name('导出 PNG.png')
     output.write_bytes(exported)
     reopened=read_placed_image(output,'display-p3')
-    np.testing.assert_array_equal(np.round(reopened[:,:,3]*255).astype(np.uint8),preview[:,:,3])
+    from image_documents import framed_composite
+    expected=framed_composite(doc,config['assets'],[137,58])
+    np.testing.assert_array_equal(np.round(reopened[:,:,3]*255).astype(np.uint8),expected[:,:,3])
     assert (reopened[:,:,0] > reopened[:,:,1]).any()
-`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
+`,photoTool],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
 });
 
 test('native transformed mask matches authored sampling order across cropped tiles',t=>{

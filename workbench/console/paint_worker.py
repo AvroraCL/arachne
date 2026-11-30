@@ -1,6 +1,5 @@
 """Composite a frozen PBR stack in original UV coordinates."""
 from paint_channels import CHANNELS, DEFAULTS, RGB, SRGB, channel_value, material_values as base_material_values, sample_texture, write_material_pixels, enabled_base
-import base64
 import json
 import math
 import sys
@@ -12,15 +11,15 @@ import numpy as np
 
 from paint_surface import Surface, registered_surface
 from paint_kernel import (
-    decal_sample_kernel, document_exr_kernel, live_preview_frame_kernel, material_atlas_kernel,
+    decal_sample_kernel, live_preview_frame_kernel, material_atlas_kernel,
     material_atlas_uvs_kernel, material_bake_output_kernel, material_document_sampler, material_group_workspace_kernel, material_layer_uv_kernel,
     material_mask_stack_kernel, material_tile_coordinates_kernel,
     material_layer_mix_kernel, material_preview_kernel, material_stack_kernel, preview_wire_kernel,
 )
 from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
 from material_graph import MaterialGraph, MaterialImages, PreviewImages
-from image_color_spaces import decode, display_pixels, profiled_copy
-from image_documents import embedded_image_assets,document_pixels,document_pixel,finish_document,framed_composite,framed_pixels,composite_document,clipboard_png,png_bytes,layout_probe,image_selection_sample,image_edge_view,exact_stroke_window,brush_tile,opacity_preview
+from image_color_spaces import decode, display_pixels
+from image_documents import embedded_image_assets,document_pixels,finish_document,framed_composite,framed_pixels,composite_document,clipboard_png,png_bytes,layout_probe,image_selection_sample,image_edge_view,exact_stroke_window,brush_tile,opacity_preview
 
 
 def color(text):
@@ -443,42 +442,26 @@ def live_pixels(cfg,*,raw_window=False):
         if cfg.get('imageThumbnail'):
             pixels=framed_composite(doc,cfg['assets'],cfg['imageViewSize'],cfg.get('imageInspectMask'))
             return memoryview(np.ascontiguousarray(pixels)).cast('B')
-        if cfg.get('imageProof'):
-            proof=cfg['imageProof']
-            pixels=(document_pixel(doc,cfg['assets'],proof['point']) if 'point' in proof else
-                    framed_composite(doc,cfg['assets'],cfg['imageViewSize']))
-            profile=cfg['exportProfile']
-            return profiled_copy(pixels,doc['colorSpace'],base64.b64decode(profile['data']),profile['mode'],profile['intent'],proof,black_point=profile.get('blackPoint',False))
         if cfg.get('clipboardRegion'):
             pixels=composite_document(doc,cfg['assets'],cfg['liveResolution'],cfg.get('imageInspectMask'))
             return clipboard_png(pixels,cfg['clipboardRegion'],doc['colorSpace'],cfg['assets'])
-        target = cfg.get('imageViewSize') or ([doc.get('width',4096),doc.get('height',4096)] if cfg.get('exportDocument') else None)
+        target = cfg.get('imageViewSize')
         size,mask_id = cfg['liveResolution'],cfg.get('imageInspectMask')
-        output_space = cfg.get('exportColorSpace')
-        png = cfg.get('imagePng') and not cfg.get('exportExr') and not cfg.get('exportProfile')
+        png = cfg.get('imagePng')
         if target and size==4096:
-            pixels = framed_composite(doc,cfg['assets'],target,mask_id,resolution=size,png=png,output_space=output_space)
+            pixels = framed_composite(doc,cfg['assets'],target,mask_id,resolution=size,png=png)
             if png:
                 return pixels
         elif not mask_id and (target or png):
-            pixels = finish_document(doc,cfg['assets'],size,target,png=png,output_space=output_space)
+            pixels = finish_document(doc,cfg['assets'],size,target,png=png)
             if png:
                 return pixels
         else:
             pixels = composite_document(doc,cfg['assets'],size,mask_id)
             if target:
                 pixels = framed_pixels(pixels,doc,target=target)
-        if cfg.get('exportExr'):
-            write_document_exr = document_exr_kernel()
-            if write_document_exr is None:
-                raise RuntimeError('缺少 OpenEXR 写入内核，请重新构建原生组件或更新桌面版')
-            write_document_exr(cfg['exportExrFile'],pixels,doc['colorSpace'],cfg['exportExr'])
-            return b''
-        if cfg.get('exportProfile'):
-            profile=cfg['exportProfile']
-            return profiled_copy(pixels,doc['colorSpace'],base64.b64decode(profile['data']),profile['mode'],profile['intent'],black_point=profile.get('blackPoint',False))
-        if cfg.get('imagePng'):
-            return png_bytes(pixels,doc['colorSpace'],output_space)
+        if png:
+            return png_bytes(pixels,doc['colorSpace'])
         # Row reversal leaves a strided view. Copy rows once into a contiguous
         # buffer and let stdout consume it without another bytes copy.
         return memoryview(np.ascontiguousarray(pixels)).cast('B')

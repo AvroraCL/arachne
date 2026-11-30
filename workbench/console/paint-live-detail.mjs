@@ -47,15 +47,18 @@ export function livePaintDetail(config,{signal}={}){
   if(signal?.aborted)return Promise.reject(abortError());
   if(queue.length>=3)return Promise.reject(Object.assign(Error('4K 实时合成忙，请重试'),{status:503}));
   const selection=config.imageSelectionSample;
-  const native=selection&&(selection.source==='path'||selection.source==='refine'&&selection.edge?.layerId===undefined);
+  const nativeSelection=selection&&(selection.source==='path'||selection.source==='refine'&&selection.edge?.layerId===undefined);
+  const nativeExport=config.exportDocument||config.imageProof;
   let executable=process.env.ARACHNE_PYTHON||'python';
   let args=['-X','utf8',path.join(ROOT,'paint_worker.py'),'--live-detail'],input=config;
-  if(native){
+  if(nativeSelection||nativeExport){
     try{executable=paintToolsExecutable();}
     catch(error){return Promise.reject(error);}
-    args=['image-selection'];
-    const document=config.paint.imageDocuments[config.imageDocumentId];
-    input={size:config.liveResolution,frame:documentFrame(document),assets:config.assets,selection};
+    args=[nativeExport?'image-export':'image-selection'];
+    if(nativeSelection){
+      const document=config.paint.imageDocuments[config.imageDocumentId];
+      input={size:config.liveResolution,frame:documentFrame(document),assets:config.assets,selection};
+    }
   }
   return new Promise((resolve,reject)=>{
     const task={config,signal,resolve,reject,executable,args,input};
