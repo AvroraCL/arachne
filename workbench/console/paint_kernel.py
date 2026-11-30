@@ -5035,9 +5035,6 @@ def affine_sampling_kernel():
     from ctypes import c_double, c_size_t, c_void_p
     import numpy as np
 
-    if not _supports_bundled_affine():
-        return None
-
     solve = getattr(native_paint_library(), 'arachne_sample_affine_v3', None)
     if solve is None:
         return None

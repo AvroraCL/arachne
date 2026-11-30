@@ -1,7 +1,6 @@
 """Document color encoding, embedded profiles and 8-bit color-managed boundaries."""
 from functools import lru_cache
 from pathlib import Path
-import struct
 
 import numpy as np
 from paint_kernel import icc_rgba_kernel, profiled_copy_kernel, transfer_rgb_kernel
@@ -38,33 +37,6 @@ def png_cicp_space(codes, tagged):
         curve = 'PQ' if transfer==16 else 'HLG'
         raise ValueError('此 PNG 使用 HDR '+curve+'，请先转为 SDR，或用数据模式读取原始通道')
     raise ValueError('PNG cICP 颜色编码暂不支持，请指定对应的源配置或转为全范围 RGB')
-
-
-def png_source_space(image):
-    """Read before Pillow consumes IDAT; this Pillow discards public cICP."""
-    if image.format != 'PNG' or image.fp is None:
-        return None
-    stream = image.fp
-    original = stream.tell()
-    try:
-        stream.seek(8)
-        while True:
-            header = stream.read(8)
-            if len(header) != 8:
-                return None
-            size, kind = struct.unpack('>I4s', header)
-            if kind in (b'IDAT', b'IEND'):
-                return None
-            if kind == b'cICP':
-                if size != 4:
-                    return None
-                codes = stream.read(4)
-                if len(codes) != 4:
-                    return None
-                return png_cicp_space(codes,image.info.get('icc_profile') or 'srgb' in image.info)
-            stream.seek(size + 4, 1)
-    finally:
-        stream.seek(original)
 
 
 @lru_cache
@@ -200,16 +172,6 @@ def input_space_from_tags(space,source,named,srgb,linear,authored=False):
         source,target_profile = source or profile_bytes('srgb'),profile_bytes(target)
         return target,None if source==target_profile else (source,target_profile)
     return ('srgb' if srgb else space),None
-
-
-def image_input(image, space, box=None, authored=False):
-    """Return straight RGBA bytes and their transfer function. Untagged photos assume sRGB."""
-    info = image.info
-    named = png_source_space(image) if space!='linear' and not authored else None
-    transfer,conversion = input_space_from_tags(space,info.get('icc_profile'),named,'srgb' in info,
-                                                info.get('gamma')==1,authored)
-    rgba = np.asarray(gray16_to_working_bytes(image.crop(box) if box else image).convert('RGBA'))
-    return (convert_pixels(rgba,*conversion) if conversion is not None else rgba),transfer
 
 
 def profiled_copy(pixels, space, target, mode, intent, proof=None, black_point=False):

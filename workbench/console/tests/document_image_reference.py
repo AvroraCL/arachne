@@ -1,0 +1,102 @@
+"""Previous Pillow image stages used to check the Rust document path."""
+from io import BytesIO
+from struct import pack, unpack
+
+import numpy as np
+from PIL import Image, PngImagePlugin
+from image_color_spaces import (GRAY_SPACES, PROFILED_SPACES, convert_pixels, decode,
+                                gray16_to_working_bytes, input_space_from_tags,
+                                png_cicp_space, profile_bytes)
+
+
+def png_source_space(image):
+    if image.format != 'PNG' or image.fp is None:
+        return None
+    stream = image.fp
+    original = stream.tell()
+    try:
+        stream.seek(8)
+        while True:
+            header = stream.read(8)
+            if len(header) != 8:
+                return None
+            size, kind = unpack('>I4s', header)
+            if kind in (b'IDAT', b'IEND'):
+                return None
+            if kind == b'cICP':
+                if size != 4:
+                    return None
+                codes = stream.read(4)
+                if len(codes) != 4:
+                    return None
+                return png_cicp_space(codes,image.info.get('icc_profile') or 'srgb' in image.info)
+            stream.seek(size + 4, 1)
+    finally:
+        stream.seek(original)
+
+
+def image_input(image, space, box=None, authored=False):
+    info = image.info
+    named = png_source_space(image) if space!='linear' and not authored else None
+    transfer,conversion = input_space_from_tags(space,info.get('icc_profile'),named,'srgb' in info,
+                                                info.get('gamma')==1,authored)
+    rgba = np.asarray(gray16_to_working_bytes(image.crop(box) if box else image).convert('RGBA'))
+    return (convert_pixels(rgba,*conversion) if conversion is not None else rgba),transfer
+
+
+def premultiply(pixels, transfer):
+    result = pixels.astype(np.float32)/255
+    result[..., :3] = decode(result[..., :3],transfer)*result[..., 3:]
+    return result
+
+
+def placed_pixels(file, space, authored=False):
+    with Image.open(file) as image:
+        pixels, transfer = image_input(image,space,authored=authored)
+    return premultiply(pixels,transfer)
+
+
+def checkpoint_pixels(file, size, space, window=None):
+    box = None
+    if window:
+        x,y,side = window
+        box = (x,y,x+side,y+side)
+    with Image.open(file) as image:
+        pixels, transfer = image_input(image,space,box)
+    step = len(pixels) // size
+    if step == 1:
+        return premultiply(pixels[::-1],transfer).reshape(-1,4)
+    center = np.arange(size) * step + step // 2
+    result = np.zeros((size,size,4),dtype=np.float32)
+    for rows in (center-1, center):
+        for columns in (center-1, center):
+            result += premultiply(pixels[rows[:,None], columns],transfer)*.25
+    return result[::-1].reshape(-1,4)
+
+
+def resize_pixels(pixels, target, box=None):
+    return np.asarray(Image.fromarray(pixels).resize(target,Image.Resampling.BICUBIC,box=box))
+
+
+def affine_pixels(raw, extent, affine):
+    bands = [np.asarray(Image.fromarray(raw[:,:,channel]).transform(
+        extent,Image.Transform.AFFINE,affine,resample=Image.Resampling.BILINEAR)) for channel in range(4)]
+    return np.stack(bands,axis=-1)[::-1].reshape(-1,4)
+
+
+def png_bytes(pixels, space=None, target=None):
+    if target and target!=space:
+        pixels = convert_pixels(pixels,profile_bytes(space),profile_bytes(target))
+        space = target
+    image = Image.fromarray(pixels)
+    if space in GRAY_SPACES:
+        image = Image.merge('LA',(image.getchannel('R'),image.getchannel('A')))
+    metadata = PngImagePlugin.PngInfo()
+    if space == 'srgb':
+        metadata.add(b'sRGB', bytes([0]))
+    elif space == 'linear':
+        metadata.add(b'gAMA', pack('>I',100000))
+    out = BytesIO()
+    image.save(out,format='PNG',pnginfo=metadata,
+               icc_profile=profile_bytes(space) if space in PROFILED_SPACES else None,compress_level=3)
+    return out.getvalue()

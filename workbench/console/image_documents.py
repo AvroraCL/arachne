@@ -2,15 +2,12 @@
 
 No geometry, protection atlas or PBR layer state is used to edit a document.
 """
-from io import BytesIO
 import math
 import hashlib
 import json
-import struct
 from collections import OrderedDict
 from itertools import groupby
 import numpy as np
-from PIL import Image, PngImagePlugin
 from paint_surface import Surface, iter_strokes
 from paint_kernel import (adjustment_kernels, affine_sampling_kernel, bicubic_resize_kernel, brush_png_kernel,
                           composite_tile_kernel,
@@ -25,7 +22,7 @@ from image_filters import alpha_bounds, gaussian_box
 from image_raster_tools import flood_layer, clone_layer
 
 
-from image_color_spaces import (GRAY_SPACES, PROFILED_SPACES, convert_pixels, decode, image_input, profile_bytes)
+from image_color_spaces import (GRAY_SPACES, PROFILED_SPACES, convert_pixels, decode, profile_bytes)
 
 
 class ImageSurface(Surface):
@@ -228,23 +225,27 @@ def warped_layer_tiles(surface,layer,raw=None,shape=None):
 
 
 def premultiplied_rgba(pixels, transfer):
-    if (native := rgba_decoding_kernel()) is not None:
-        result = native(pixels,transfer)
-        if result is not None:
-            return result
-    result = pixels.astype(np.float32)/255
-    result[..., :3] = decode(result[..., :3],transfer)*result[..., 3:]
+    native = rgba_decoding_kernel()
+    if native is None:
+        raise RuntimeError('图像像素解码需要新版 Rust 内核，请重新构建工作台')
+    result = native(pixels,transfer)
+    if result is None:
+        raise ValueError('图像像素格式无效')
+    return result
+
+
+def read_document_png(file, size, space, window=None, *, authored=False, straight=False):
+    native = document_raster_kernel()
+    if native is None:
+        raise RuntimeError('读取图像 PNG 需要新版 Rust 内核，请重新构建工作台')
+    result = native(file,size,space,window,authored=authored,straight=straight)
+    if result is None:
+        raise ValueError('无法读取图像 PNG，请重新导入图片或恢复像素快照')
     return result
 
 
 def read_placed_image(file, space, authored=False):
-    if (native := document_raster_kernel()) is not None:
-        result = native(file,None,space,authored=authored)
-        if result is not None:
-            return result
-    with Image.open(file) as im:
-        pixels, transfer = image_input(im, space, authored=authored)
-    return premultiplied_rgba(pixels,transfer)
+    return read_document_png(file,None,space,authored=authored)
 
 
 def placed_layer_pixels(layer, assets, space):
@@ -296,6 +297,13 @@ def image_affine(layer, width, height, size):
     return c*k/sx,s*k/sx,width/2-(c*cx+s*cy)*k/sx,-s*k/sy,c*k/sy,height/2-(-s*cx+c*cy)*k/sy
 
 
+def image_affine_sampler():
+    native = affine_sampling_kernel()
+    if native is None:
+        raise RuntimeError('图像图层采样需要新版 Rust 内核，请重新构建工作台')
+    return native
+
+
 def image_pixels(layer,assets,size,space,sample=None,window=None,raw=None):
     if raw is None:
         raw = placed_layer_pixels(layer,assets,space)
@@ -323,47 +331,15 @@ def image_pixels(layer,assets,size,space,sample=None,window=None,raw=None):
     if window:
         a,b,c,d,e,f = affine
         affine = (a,b,c+a*left+b*top,d,e,f+d*left+e*top)
-    native = affine_sampling_kernel()
-    if native is not None:
-        return native(raw,extent,affine)
-    return np.stack([np.asarray(Image.fromarray(raw[:,:,i]).transform(extent,Image.Transform.AFFINE,affine,resample=Image.Resampling.BILINEAR)) for i in range(4)],axis=-1)[::-1].reshape(-1,4)
+    return image_affine_sampler()(raw,extent,affine)
 
 
 def raster_pixels(file, size, space, window=None):
-    if (native := document_raster_kernel()) is not None:
-        result = native(file,size,space,window)
-        if result is not None:
-            return result.reshape(-1,4)
-    with Image.open(file) as image:
-        box = None
-        if window:
-            x,y,side = window
-            box = (x,y,x+side,y+side)
-        pixels, transfer = image_input(image,space,box)
-    step = len(pixels) // size
-    if step == 1:
-        return premultiplied_rgba(pixels[::-1],transfer).reshape(-1, 4)
-    if (native := rgba_decoding_kernel()) is not None:
-        result = native(pixels,transfer,size)
-        if result is not None:
-            return result.reshape(-1,4)
-    # At each lower preview resolution, bilinear sampling of the full-canvas
-    # raster touches only the four pixels around each output texel center.
-    center = np.arange(size) * step + step // 2
-    result = np.zeros((size, size, 4), dtype=np.float32)
-    for rows in (center-1, center):
-        for columns in (center-1, center):
-            result += premultiplied_rgba(pixels[rows[:, None], columns],transfer) * .25
-    return result[::-1].reshape(-1, 4)
+    return read_document_png(file,size,space,window).reshape(-1,4)
 
 
 def repair_pixels(file, space):
-    native = document_raster_kernel()
-    source = native(file,None,space,straight=True) if native is not None else None
-    if source is None:
-        with Image.open(file) as image:
-            source = image_input(image,space)
-    pixels, transfer = source
+    pixels, transfer = read_document_png(file,None,space,straight=True)
     return pixels, decode(np.arange(256,dtype=np.float32)/255,transfer)
 
 
@@ -456,9 +432,7 @@ def apply_spatial_filter(result, layer, surface, space, clipped):
 def placed_image_tiles(layer, surface, raw):
     size = surface.uv_shape[0]
     height,width = raw.shape[:2]
-    native = affine_sampling_kernel()
-    if native is None:
-        raise RuntimeError('图像图层采样需要新版 Rust 内核，请重新构建工作台')
+    native = image_affine_sampler()
     raster = surface.nominal_size
     affine = image_affine(layer,width,height,raster)
     if surface.window:
@@ -592,9 +566,6 @@ def composite_layer(result, layer, surface, assets, space, color, clipped=False,
             source = (raw,True)
         elif pick and pick[2] and not styled:
             ranges = [(np.array([pick[0]]),image_pixels(layer,assets,surface.uv_shape[0],space,pick[0],raw=raw))]
-        elif affine_sampling_kernel() is None:
-            pixels = image_pixels(layer,assets,surface.uv_shape[0],space,window=surface.window,raw=raw)
-            source = (pixels.reshape(*surface.uv_shape,4),False)
         else:
             ranges = placed_image_tiles(layer,surface,raw)
     mask = image_mask(layer, surface) if layer['maskEnabled'] else None
@@ -996,30 +967,25 @@ def image_edge_view(document,assets,size,options):
 
 
 def png_bytes(pixels, color_space=None, output_space=None):
+    native = document_png_kernels()
+    if native is None:
+        raise RuntimeError('写入图像 PNG 需要新版 Rust 内核，请重新构建工作台')
+    if pixels.dtype != np.uint8:
+        raise ValueError('PNG 像素格式无效')
     if output_space and output_space!=color_space:
         pixels = convert_pixels(pixels,profile_bytes(color_space),profile_bytes(output_space))
         color_space = output_space
-    if pixels.dtype==np.uint8 and (native := document_png_kernels()) is not None:
-        return native[0](pixels,color_space)
-    image = Image.fromarray(pixels)
-    if color_space in GRAY_SPACES:
-        image = Image.merge('LA',(image.getchannel('R'),image.getchannel('A')))
-    metadata = PngImagePlugin.PngInfo()
-    if color_space == 'srgb':
-        metadata.add(b'sRGB', bytes([0]))
-    elif color_space == 'linear':
-        metadata.add(b'gAMA', struct.pack('>I', 100000))
-    out = BytesIO()
-    image.save(out, format='PNG', pnginfo=metadata, icc_profile=profile_bytes(color_space) if color_space in PROFILED_SPACES else None, compress_level=3)
-    return out.getvalue()
+    return native[0](pixels,color_space)
 
 
 def resize_document_bytes(pixels, target, box=None):
-    if (native := bicubic_resize_kernel()) is not None:
-        result = native(pixels,target,box)
-        if result is not None:
-            return result
-    return np.asarray(Image.fromarray(pixels).resize(target,Image.Resampling.BICUBIC,box=box))
+    native = bicubic_resize_kernel()
+    if native is None:
+        raise RuntimeError('图像缩放需要新版 Rust 内核，请重新构建工作台')
+    result = native(pixels,target,box)
+    if result is None:
+        raise ValueError('图像缩放范围或像素格式无效')
+    return result
 
 
 def document_output_kernel():

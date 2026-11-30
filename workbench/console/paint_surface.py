@@ -10,7 +10,6 @@ from paint_kernel import (brush_coverage_kernel, mask_replay_kernel, material_me
                           projector_visibility_kernel, read_registration_cache, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
                           spatial_stamp_falloff_kernels, spatial_stamp_index_kernel, stroke_block_kernel, uv_brush_samples_kernel,
                           uv_selection_coverage_kernels, uv_selection_tile_kernels)
-from PIL import Image
 
 
 def paint_pixel_indices(affected, ids):

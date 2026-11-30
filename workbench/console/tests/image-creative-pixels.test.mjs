@@ -1798,7 +1798,8 @@ test('grayscale layers, soft mask, placed P3 and PNG copies keep independent gra
 from io import BytesIO
 import numpy as np
 from PIL import Image,ImageCms
-from image_color_spaces import image_input,profile_bytes,profiled_copy
+from image_color_spaces import profile_bytes,profiled_copy
+from tests.document_image_reference import image_input
 from image_documents import composite_document,png_bytes
 photo=Image.new('RGBA',(1,1),(219,45,72,79))
 photo.info['icc_profile']=profile_bytes('display-p3')
@@ -1938,6 +1939,8 @@ print('native')
 test('working RGB preserves native samples and alpha while the canvas matches the embedded PNG profile',()=>{
   const samples=JSON.parse(execFileSync(pythonExecutable(),['-B','-c',`
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from PIL import Image, ImageCms
 import json, numpy as np
 from image_documents import composite_document, png_bytes, read_placed_image
@@ -1955,7 +1958,10 @@ for space in ('display-p3','adobe-rgb','prophoto-rgb','rec709','rec2020','rec202
         wide=np.asarray(ImageCms.profileToProfile(im,ImageCms.ImageCmsProfile(BytesIO(im.info['icc_profile'])),
             ImageCms.ImageCmsProfile(BytesIO(profile_bytes('display-p3'))),outputMode='RGBA',renderingIntent=1))
     # Place the tagged export in an sRGB document, including fractional alpha.
-    actual=read_placed_image(BytesIO(data),'srgb')
+    with TemporaryDirectory() as temporary:
+        file=Path(temporary)/'working.png'
+        file.write_bytes(data)
+        actual=read_placed_image(file,'srgb')
     normalized=expected.astype(np.float32)/255
     np.testing.assert_allclose(actual[:,:,:3],decode(normalized[:,:,:3])*normalized[:,:,3:],atol=.005)
     np.testing.assert_array_equal(actual[:,:,3],normalized[:,:,3])
@@ -2527,9 +2533,9 @@ test('native bicubic resize preserves framed pixels, soft alpha and coverage',t=
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
 import numpy as np
-from PIL import Image
-from image_documents import embedded_image_assets,framed_pixels,resize_document_bytes
-from paint_kernel import bicubic_resize_kernel
+from image_documents import document_frame,embedded_image_assets,framed_pixels,resize_document_bytes
+from paint_kernel import bicubic_resize_kernel,framed_document_kernel
+from tests import document_image_reference as reference
 
 resize=bicubic_resize_kernel()
 if resize is None:
@@ -2549,23 +2555,24 @@ cases=[(rgba,(143,97),None),(rgba,(67,49),None),(rgba,(121,18),None),
        (rgba[:1,:1],(31,19),None),(rgba,(1,1),None)]
 for data,target,box in cases:
     for pixels in (data,data[:,:,3]):
-        expected=np.asarray(Image.fromarray(pixels).resize(target,Image.Resampling.BICUBIC,box=box))
-        with patch('image_documents.Image.fromarray',side_effect=AssertionError('used the old Pillow resize')):
+        expected=reference.resize_pixels(pixels,target,box)
+        with patch('PIL.Image.fromarray',side_effect=AssertionError('used the old Pillow resize')):
             np.testing.assert_array_equal(resize_document_bytes(pixels,target,box),expected)
 for frame in ([406,499,2013,1951],[412.6,394.2,2113.7,1678.3]):
     doc=dict(width=121,height=58,frame=frame)
-    with patch('image_documents.bicubic_resize_kernel',return_value=None):
-        expected=framed_pixels(rgba,doc)
-    with patch('image_documents.Image.fromarray',side_effect=AssertionError('framed pixels did not use Rust')):
+    plan=framed_document_kernel()[0](rgba.shape[:2][::-1],(121,58),document_frame(doc),None,None,None)
+    left,top=plan.origin
+    width,height=plan.shape
+    expected=reference.resize_pixels(rgba[top:top+height,left:left+width],tuple(plan.target),tuple(plan.region))
+    with patch('PIL.Image.fromarray',side_effect=AssertionError('framed pixels did not use Rust')):
         np.testing.assert_array_equal(framed_pixels(rgba,doc),expected)
 
 layers=[dict(embedded=dict(documentId='source',width=67,height=49))]
 documents={'source':dict(colorSpace='srgb',layers=[])}
 key=('source',67,49,'srgb')
 with patch('image_documents.document_pixels',return_value=rgba):
-    with patch('image_documents.bicubic_resize_kernel',return_value=None):
-        expected=embedded_image_assets(layers,documents,{})[key]
-    with patch('image_documents.Image.fromarray',side_effect=AssertionError('embedded pixels did not use Rust')):
+    expected=reference.premultiply(reference.resize_pixels(rgba,(67,49)),'srgb')
+    with patch('PIL.Image.fromarray',side_effect=AssertionError('embedded pixels did not use Rust')):
         np.testing.assert_array_equal(embedded_image_assets(layers,documents,{})[key],expected)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
@@ -2654,7 +2661,8 @@ from io import BytesIO
 from pathlib import Path
 import numpy as np
 from PIL import Image,ImageCms,PngImagePlugin
-from image_color_spaces import image_input,profile_bytes
+from image_color_spaces import profile_bytes
+from tests.document_image_reference import image_input
 from material_graph import decode_image
 with tempfile.TemporaryDirectory() as folder:
  root=Path(folder);file=root/'art.png';dest=root/'opened.png';info=root/'info.json'
@@ -2689,7 +2697,8 @@ import json, struct, tempfile, zlib
 from pathlib import Path
 import numpy as np
 from PIL import Image
-from image_color_spaces import image_input, profile_bytes
+from image_color_spaces import profile_bytes
+from tests.document_image_reference import image_input
 from material_graph import decode_image
 def chunk(kind, data):
     return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data))
@@ -3564,13 +3573,15 @@ print('native')
 
 test('native RGBA lookup and checkpoint previews keep transfer, alpha and source row order',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
-from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import numpy as np
 from PIL import Image
 from image_color_spaces import PROFILE_FILES,profile_bytes
 from image_documents import premultiplied_rgba,raster_pixels
 from paint_kernel import rgba_decoding_kernel
+from tests import document_image_reference as reference
 
 if rgba_decoding_kernel() is None:
     print('unbuilt')
@@ -3579,23 +3590,22 @@ colors,alphas=np.meshgrid(np.arange(256,dtype=np.uint8),np.arange(256,dtype=np.u
 raw=np.stack([colors,255-colors,np.roll(colors,94,axis=1),alphas],axis=-1)
 for space in ['linear',*PROFILE_FILES]:
     for pixels in (raw,raw[::-1],raw[::-1,::3],raw[::-1,15:122]):
-        with patch('image_documents.rgba_decoding_kernel',return_value=None):
-            expected=premultiplied_rgba(pixels,space)
+        expected=reference.premultiply(pixels,space)
         actual=premultiplied_rgba(pixels,space)
         np.testing.assert_array_equal(actual,expected)
         assert np.all(actual[pixels[:,:,3]==0]==0)
 
-file=BytesIO()
-Image.fromarray(raw).save(file,'PNG',icc_profile=profile_bytes('display-p3'))
-for space in ('display-p3','gray-g22','gray-linear','linear'):
-    for size,window in ((256,None),(128,None),(85,None),(32,None),(128,(13,117,128))):
-        with patch('image_documents.rgba_decoding_kernel',return_value=None), patch('image_documents.document_raster_kernel',return_value=None):
-            expected=raster_pixels(file,size,space,window)
-        actual=raster_pixels(file,size,space,window)
-        assert actual.shape==(size*size,4)
-        assert actual.tobytes()==expected.tobytes()
-    with patch('image_documents.premultiplied_rgba',side_effect=AssertionError('used gathered tap buffers')):
-        raster_pixels(file,128,space)
+with TemporaryDirectory() as temporary:
+    file=Path(temporary)/'checkpoint.png'
+    Image.fromarray(raw).save(file,'PNG',icc_profile=profile_bytes('display-p3'))
+    for space in ('display-p3','gray-g22','gray-linear','linear'):
+        for size,window in ((256,None),(128,None),(85,None),(32,None),(128,(13,117,128))):
+            expected=reference.checkpoint_pixels(file,size,space,window)
+            actual=raster_pixels(file,size,space,window)
+            assert actual.shape==(size*size,4)
+            assert actual.tobytes()==expected.tobytes()
+        with patch('PIL.Image.open',side_effect=AssertionError('used the old checkpoint decoder')):
+            raster_pixels(file,128,space)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to run byte decoding parity checks');
@@ -3612,9 +3622,10 @@ from unittest.mock import patch
 from zlib import compress,crc32
 import numpy as np
 from PIL import Image,PngImagePlugin
-from image_color_spaces import profile_bytes
+from image_color_spaces import decode,profile_bytes
 from image_documents import ImageSurface,raster_pixels,read_placed_image,repair_pixels
 from paint_kernel import document_raster_kernel
+from tests.document_image_reference import checkpoint_pixels as reference, image_input, placed_pixels
 
 if document_raster_kernel() is None:
     print('unbuilt')
@@ -3649,17 +3660,13 @@ def raw_png(samples,mode,interlaced,transparency=None):
     trns=chunk(b'tRNS',pack('>'+'H'*len(transparency),*transparency)) if transparency else b''
     return bytes.fromhex('89504e470d0a1a0a')+chunk(b'IHDR',header)+trns+chunk(b'IDAT',compress(rows))+chunk(b'IEND',b'')
 
-def reference(file,size,space,window=None):
-    with patch('image_documents.document_raster_kernel',return_value=None):
-        return raster_pixels(file,size,space,window)
-
 def check_brush_source(file):
     with Image.open(file) as image:
         luma=np.asarray(image.convert('L'),dtype=np.float32)/255
         alpha=np.asarray(image.convert('RGBA').getchannel('A'),dtype=np.float32)/255
     expected_tip=alpha if (alpha<1).any() else 1-luma
     surface=ImageSurface(128,{'brush':file})
-    with patch('image_documents.Image.open',side_effect=AssertionError('opened a brush source with Pillow')):
+    with patch('PIL.Image.open',side_effect=AssertionError('opened a brush source with Pillow')):
         tip=surface.brush_image('brush',True)
         np.testing.assert_array_equal(tip,expected_tip)
         np.testing.assert_array_equal(surface.brush_image('brush',False),1-(1-luma)*alpha)
@@ -3675,7 +3682,7 @@ with TemporaryDirectory() as folder:
         file.write_bytes(encoded)
         for size,window in ((256,None),(128,None),(61,None),(85,(16,53,85)),(96,(160,160,96))):
             expected=reference(file,size,space,window)
-            with patch('image_documents.Image.open',side_effect=AssertionError('opened a supported snapshot with Pillow')):
+            with patch('PIL.Image.open',side_effect=AssertionError('opened a supported snapshot with Pillow')):
                 actual=raster_pixels(file,size,space,window)
             np.testing.assert_array_equal(actual,expected)
         file.write_bytes(encoded[:-32])
@@ -3689,7 +3696,7 @@ with TemporaryDirectory() as folder:
     file.write_bytes(png(la,profile_bytes('gray-linear')))
     for size,window in ((256,None),(128,None),(61,(15,37,124)),(79,(5,26,79))):
         expected=reference(file,size,'display-p3',window)
-        with patch('image_documents.Image.open',side_effect=AssertionError('opened a profiled checkpoint with Pillow')):
+        with patch('PIL.Image.open',side_effect=AssertionError('opened a profiled checkpoint with Pillow')):
             np.testing.assert_array_equal(raster_pixels(file,size,'display-p3',window),expected)
 
     file.write_bytes(add_cicp(png(rgba),(9,16,0,1)))
@@ -3706,7 +3713,7 @@ with TemporaryDirectory() as folder:
             animated.seek(1)
             assert not np.array_equal(np.asarray(animated),rgba)
         expected=reference(file,64,'srgb')
-        with patch('image_documents.Image.open',side_effect=AssertionError('opened the APNG poster with Pillow')):
+        with patch('PIL.Image.open',side_effect=AssertionError('opened the APNG poster with Pillow')):
             np.testing.assert_array_equal(raster_pixels(file,64,'srgb'),expected)
             np.testing.assert_array_equal(repair_pixels(file,'srgb')[0],rgba)
         check_brush_source(file)
@@ -3730,9 +3737,8 @@ with TemporaryDirectory() as folder:
     for image,options,space,authored in samples:
         image.save(file,**options)
         check_brush_source(file)
-        with patch('image_documents.document_raster_kernel',return_value=None):
-            expected=read_placed_image(file,space,authored=authored)
-        with patch('image_documents.Image.open',side_effect=AssertionError('opened a supported placed image with Pillow')):
+        expected=placed_pixels(file,space,authored=authored)
+        with patch('PIL.Image.open',side_effect=AssertionError('opened a supported placed image with Pillow')):
             actual=read_placed_image(file,space,authored=authored)
         assert actual.shape==(256,103,4)
         np.testing.assert_array_equal(actual,expected)
@@ -3744,10 +3750,11 @@ with TemporaryDirectory() as folder:
         check_brush_source(file)
 
     Image.fromarray(placed).save(file,icc_profile=profile_bytes('display-p3'))
-    with patch('image_documents.document_raster_kernel',return_value=None):
-        expected=read_placed_image(file,'srgb')
-        repair,table=repair_pixels(file,'srgb')
-    with patch('image_documents.Image.open',side_effect=AssertionError('opened a profiled placed image with Pillow')):
+    expected=placed_pixels(file,'srgb')
+    with Image.open(file) as image:
+        repair,transfer=image_input(image,'srgb')
+    table=decode(np.arange(256,dtype=np.float32)/255,transfer)
+    with patch('PIL.Image.open',side_effect=AssertionError('opened a profiled placed image with Pillow')):
         np.testing.assert_array_equal(read_placed_image(file,'srgb'),expected)
         pixels,decoded=repair_pixels(file,'srgb')
         np.testing.assert_array_equal(pixels,repair)
@@ -3772,20 +3779,52 @@ with TemporaryDirectory() as folder:
         for interlaced in (0,1):
             file.write_bytes(raw_png(pixels[:,:9],mode,interlaced,key))
             check_brush_source(file)
-            with patch('image_documents.document_raster_kernel',return_value=None):
-                expected=read_placed_image(file,'srgb')
-            with patch('image_documents.Image.open',side_effect=AssertionError('opened a deep or Adam7 PNG with Pillow')):
+            expected=placed_pixels(file,'srgb')
+            with patch('PIL.Image.open',side_effect=AssertionError('opened a deep or Adam7 PNG with Pillow')):
                 np.testing.assert_array_equal(read_placed_image(file,'srgb'),expected)
 
             file.write_bytes(raw_png(pixels,mode,interlaced,key))
             for size,window in ((11,None),(4,None),(7,(3,2,7)),(2,(3,2,7))):
                 expected=reference(file,size,'linear',window)
-                with patch('image_documents.Image.open',side_effect=AssertionError('opened a deep or Adam7 snapshot with Pillow')):
+                with patch('PIL.Image.open',side_effect=AssertionError('opened a deep or Adam7 snapshot with Pillow')):
                     np.testing.assert_array_equal(raster_pixels(file,size,'linear',window),expected)
 print('native')
 `],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
   if(outcome.trim()==='unbuilt')t.skip('build the native paint kernel to compare raster checkpoint pixels');
   else assert.equal(outcome.trim(),'native');
+});
+
+test('the drawing worker transforms and exports an image with Pillow unavailable',{skip:!existsSync(photoTool)},()=>{
+  execFileSync(pythonExecutable(),['-B','-c',`
+import sys
+sys.modules['PIL'] = None
+from pathlib import Path
+from struct import unpack
+from tempfile import TemporaryDirectory
+import numpy as np
+from image_documents import png_bytes,read_placed_image
+from paint_worker import live_pixels
+
+with TemporaryDirectory() as folder:
+    source=Path(folder)/'图像 素材.png'
+    pixels=np.zeros((11,17,4),dtype=np.uint8)
+    pixels[2:-2,3:-3]=[214,31,56,181]
+    source.write_bytes(png_bytes(pixels,'srgb'))
+    layer=dict(id='placed',kind='image',asset='art',visible=True,opacity=1,blend='normal',
+               maskEnabled=False,x=.5,y=.5,rotation=17,scale=.035,stretch=[1,.65])
+    doc=dict(width=173,height=67,colorSpace='srgb',layers=[layer])
+    config=dict(imageDocumentId='art',paint={'imageDocuments':{'art':doc}},assets={'art':str(source)},
+                liveResolution=1024,imageViewSize=[137,58])
+    preview=np.frombuffer(live_pixels(config),dtype=np.uint8).reshape(58,137,4)
+    assert preview[29,68,3]==181 and preview[:,:,3].min()==0
+    exported=live_pixels(dict(config,imagePng=True,exportColorSpace='display-p3'))
+    assert unpack('>II',exported[16:24])==(137,58)
+    output=source.with_name('导出 PNG.png')
+    output.write_bytes(exported)
+    reopened=read_placed_image(output,'display-p3')
+    np.testing.assert_array_equal(np.round(reopened[:,:,3]*255).astype(np.uint8),preview[:,:,3])
+    assert (reopened[:,:,0] > reopened[:,:,1]).any()
+`],{cwd:new URL('..',import.meta.url),encoding:'utf8'});
 });
 
 test('native transformed mask matches authored sampling order across cropped tiles',t=>{
@@ -4403,12 +4442,11 @@ test('native affine tiles and dense transforms preserve transparent edges, crops
   skip:!bundledAffine
 },t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
 import sys
 import numpy as np
-from PIL import Image
-from image_documents import ImageSurface, image_pixels, placed_image_tiles
+from image_documents import ImageSurface, image_affine, image_pixels, placed_image_tiles
 from paint_kernel import affine_sampling_kernel
+from tests.document_image_reference import affine_pixels
 
 sample=affine_sampling_kernel()
 if sample is None:
@@ -4424,9 +4462,7 @@ edge_alpha=sample(raw,(5,1),edge)[4,3]
 assert edge_alpha==(0 if sys.platform=='darwin' else raw[0,0,3])
 for affine in ((.74,-.1,-.4,.02,.94,-.4), (1,0,-.5,0,1,-.5),
                (-1,0,5.5,0,-1,6.5), (1,0,40,0,1,0), edge):
-    expected=np.stack([np.asarray(Image.fromarray(raw[:,:,channel]).transform(
-        (27,21),Image.Transform.AFFINE,affine,resample=Image.Resampling.BILINEAR))
-        for channel in range(4)],axis=-1)[::-1].reshape(-1,4)
+    expected=affine_pixels(raw,(27,21),affine)
     np.testing.assert_array_equal(sample(raw,(27,21),affine),expected)
     spans=[(start,min(4,21-start)) for start in range(0,21,4)]
     bands=[sample(raw,(27,21),affine,start,rows) for start,rows in spans]
@@ -4440,15 +4476,26 @@ raw=rng.random((91,231,4),dtype=np.float32)
 raw[:,:,3][raw[:,:,3]<.4]=0
 raw[:,:,:3]*=raw[:,:,3:]
 layer=dict(x=.66,y=.29,rotation=-17.5,scale=.49,stretch=(-1.2,.77))
+def previous(size,point=None,window=None):
+    extent=(size,size)
+    left,top=0,0
+    if window:
+        left,top,width,*height=window
+        extent=(width,height[0] if height else width)
+    if point is not None:
+        row,left=divmod(point,size)
+        top=size-1-row
+        extent=(1,1)
+    a,b,c,d,e,f=image_affine(layer,raw.shape[1],raw.shape[0],4096 if window else size)
+    return affine_pixels(raw,extent,(a,b,c+a*left+b*top,d,e,f+d*left+e*top))
+
 for point,window in [(None,None),(None,(2650,1153,107,71)),(362*512+338,None)]:
-    with patch('image_documents.affine_sampling_kernel',return_value=None):
-        expected=image_pixels(layer,{},512,'srgb',point,window,raw)
+    expected=previous(512,point,window)
     actual=image_pixels(layer,{},512,'srgb',point,window,raw)
     assert np.any(actual[:,3])
     np.testing.assert_array_equal(actual,expected)
 for size,window in ((512,None),(151,(2630,1120,151))):
-    with patch('image_documents.affine_sampling_kernel',return_value=None):
-        expected=image_pixels(layer,{},size,'srgb',window=window,raw=raw)
+    expected=previous(size,window=window)
     ids=np.flatnonzero(expected[:,3]>0)
     assert len(ids)>0
     tiles=list(placed_image_tiles(layer,ImageSurface(size,{},window),raw))
@@ -4572,11 +4619,11 @@ assert tuple(layout.target)==(42,12)
 test('native document PNG retains straight alpha, scanline order and export color metadata',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from io import BytesIO
-from unittest.mock import patch
 import numpy as np
 from PIL import Image
 from image_documents import png_bytes
 from paint_kernel import document_png_kernels
+from tests.document_image_reference import png_bytes as previous_png
 
 if document_png_kernels() is None:
     print('unbuilt')
@@ -4590,8 +4637,7 @@ for pixels in (raw,raw[::-1,11:95],raw[::3,::-2]):
     for working,export in ((None,None),('srgb',None),('linear',None),('display-p3',None),
                            ('gray-linear',None),('srgb','display-p3'),('display-p3','gray-g22')):
         actual=png_bytes(pixels,working,export)
-        with patch('image_documents.document_png_kernels',return_value=None):
-            expected=png_bytes(pixels,working,export)
+        expected=previous_png(pixels,working,export)
         with Image.open(BytesIO(actual)) as new, Image.open(BytesIO(expected)) as previous:
             assert new.info==previous.info and new.mode==previous.mode
             np.testing.assert_array_equal(np.asarray(new),np.asarray(previous))
@@ -4672,11 +4718,11 @@ test('native gray PNG preserves full, cropped and resized coverage from legacy p
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
 import numpy as np
 from PIL import Image
 from image_documents import ImageSurface, png_bytes
 from paint_kernel import document_png_kernels
+from tests.document_image_reference import png_bytes as previous_png
 
 native=document_png_kernels()
 if native is None:
@@ -4690,8 +4736,7 @@ raw[29:621,13:942]=np.random.default_rng(281).integers(0,256,(592,929),dtype=np.
 raw[-2:,-9:]=127
 with TemporaryDirectory() as folder:
     file=Path(folder)/'覆盖图.png'
-    with patch('image_documents.document_png_kernels',return_value=None):
-        legacy=png_bytes(raw)
+    legacy=previous_png(raw)
     current=png_bytes(raw)
     with Image.open(BytesIO(current)) as decoded:
         assert decoded.mode=='L' and decoded.size==(4096,4096) and not decoded.info
