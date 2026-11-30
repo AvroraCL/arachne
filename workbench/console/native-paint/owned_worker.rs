@@ -80,13 +80,37 @@ pub(crate) fn run_legacy_scene(
         }
         // Blender has exited. If the service closes during rasterization,
         // releasing the process lock leaves the unpublished cache retryable.
-        std::thread::spawn(move || {
-            let _ = owner.recv();
-            std::process::exit(i32::from(OWNER_GONE));
-        });
+        watch_owner_after_child(owner);
         scene.finish()?;
     }
     Ok(code)
+}
+
+pub(crate) fn run_legacy_viewport(
+    stage: &OsString, config: &Path, executable: &OsString, arguments: &[OsString],
+) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let finish = match stage.to_str() {
+        Some("viewport") => arachne_paint::finish_legacy_viewport,
+        Some("topology") => arachne_paint::restore_legacy_topology,
+        _ => return Err("旧视口任务类型无效".into()),
+    };
+    let owner = pipe_owner();
+    let code = spawn_and_wait(&owner, executable, arguments)?;
+    if code == ExitCode::SUCCESS {
+        if owner_closed(&owner, Duration::ZERO) {
+            return Ok(ExitCode::from(OWNER_GONE));
+        }
+        watch_owner_after_child(owner);
+        finish(config)?;
+    }
+    Ok(code)
+}
+
+fn watch_owner_after_child(owner: Receiver<()>) {
+    std::thread::spawn(move || {
+        let _ = owner.recv();
+        std::process::exit(i32::from(OWNER_GONE));
+    });
 }
 
 fn spawn_and_wait(owner: &Receiver<()>, executable: &OsString, arguments: &[OsString]) -> io::Result<ExitCode> {

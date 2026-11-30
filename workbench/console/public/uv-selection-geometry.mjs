@@ -1036,7 +1036,11 @@ export const prepareModelUpdateGeometry=request=>projectJSON('prepare_model_upda
 export const modelGeometryCacheKind=(edited,textureSet,native,preserved,localRegistration)=>
   kernel.model_geometry_cache_kind(edited,textureSet,native,preserved,localRegistration);
 export const modelGeometryCacheKey=request=>projectJSON('model_geometry_cache_key',request);
-export const legacyViewportCacheKeys=(sourceSha,material)=>projectJSON('legacy_viewport_cache_keys',[sourceSha,material]);
+export const legacyViewportCacheKeys=(sourceSha,material,bound=null)=>
+  projectJSON('legacy_viewport_cache_keys',[sourceSha,material,bound]);
+export const legacyTopologyCacheTag=(model,exporter)=>projectJSON('legacy_topology_tag',[model,exporter]);
+export const legacyViewportTopUp=(cameras,layout)=>projectJSON('legacy_viewport_top_up',null,cameras,layout);
+export const checkRegisteredViewport=(bytes,sourceSha)=>projectJSON('check_registered_viewport',sourceSha??null,bytes);
 export const checkModelGeometryReport=(bytes,fingerprint,sourceSha256)=>
   projectJSON('check_model_geometry_report',{fingerprint,sourceSha256},bytes);
 

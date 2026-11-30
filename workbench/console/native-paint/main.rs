@@ -33,6 +33,8 @@ fn main() -> ExitCode {
             Some(owned_worker::run(Some(Path::new(lock)), executable, arguments).map_err(Into::into)),
         [command, config, executable, arguments @ ..] if command == "run-owned-legacy-scene" =>
             Some(owned_worker::run_legacy_scene(Path::new(config), executable, arguments)),
+        [command, stage, config, executable, arguments @ ..] if command == "run-owned-legacy-viewport" =>
+            Some(owned_worker::run_legacy_viewport(stage, Path::new(config), executable, arguments)),
         _ => None,
     };
     if let Some(result) = worker {

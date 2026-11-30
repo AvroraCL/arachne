@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 
 const INVALID: &str = "建模缓存的修订或 UV 指纹不一致";
 const INVALID_FILE: &str = "建模缓存文件清单无效";
+const INVALID_VIEWPORT: &str = "三维模型与登记的原 UV 不一致";
 const LEGACY_SCENE_VERSION: [&str; 7] = [
     "2d0a374558d7b49b4e71d7eb4228d2f5b1864c164025ecc8d9cfe8ac3e78708e", // project_model.py
     "d0a3938a866a10ea581bfb9edb4b8b38ade1d3168bd556e3efb0fc85a83ae5c3", // geometry.py
@@ -78,9 +79,9 @@ pub(super) fn model_key(bytes: &[u8]) -> Result<String, &'static str> {
 }
 
 pub(super) fn viewport_keys(bytes: &[u8]) -> Result<Vec<String>, &'static str> {
-    let (source_sha, material): (&RawValue, &RawValue) =
+    let (source_sha, material, bound): (&RawValue, &RawValue, Option<String>) =
         serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-    LEGACY_VIEWPORT_FORMATS
+    let mut keys = LEGACY_VIEWPORT_FORMATS
         .into_iter()
         .map(|format| {
             digest((source_sha, format, material)).map(|mut key| {
@@ -88,7 +89,77 @@ pub(super) fn viewport_keys(bytes: &[u8]) -> Result<Vec<String>, &'static str> {
                 key
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(index) = bound.and_then(|bound| keys.iter().position(|key| *key == bound)) {
+        keys[..=index].rotate_right(1);
+    }
+    Ok(keys)
+}
+
+pub(super) fn topology_tag(bytes: &[u8]) -> Result<String, &'static str> {
+    let (model, exporter): (&RawValue, &RawValue) =
+        serde_json::from_slice(bytes).map_err(|_| INVALID_VIEWPORT)?;
+    let key = digest((model, exporter))?;
+    Ok(format!("topology-{}", &key[..20]))
+}
+
+#[derive(Deserialize)]
+struct Top<T> {
+    top: T,
+}
+
+#[derive(Deserialize)]
+struct Cameras {
+    views: Top<Camera>,
+}
+
+#[derive(Deserialize)]
+struct Camera {
+    up: [f64; 3],
+}
+
+#[derive(Deserialize)]
+struct Layout {
+    designs: Top<Design>,
+}
+
+#[derive(Deserialize)]
+struct Design {
+    #[serde(default)]
+    flip_v: bool,
+}
+
+pub(super) fn viewport_top_up(cameras: &[u8], layout: &[u8]) -> [f64; 3] {
+    let (Ok(cameras), Ok(layout)) = (
+        serde_json::from_slice::<Cameras>(cameras),
+        serde_json::from_slice::<Layout>(layout),
+    ) else {
+        return [0.0, 0.0, -1.0];
+    };
+    let [x, y, z] = cameras.views.top.up;
+    let flip = if layout.designs.top.flip_v { -1.0 } else { 1.0 };
+    [x * flip, z * flip, -y * flip]
+}
+
+#[derive(Deserialize)]
+struct Viewport<'a> {
+    source_sha256: &'a str,
+    uv_before: &'a str,
+    uv_after: &'a str,
+    uv_unchanged: bool,
+}
+
+pub(super) fn check_viewport(bytes: &[u8], expected: &[u8]) -> Result<(), &'static str> {
+    let expected: &str = serde_json::from_slice(expected).map_err(|_| INVALID_VIEWPORT)?;
+    let viewport: Viewport = serde_json::from_slice(bytes).map_err(|_| INVALID_VIEWPORT)?;
+    if viewport.source_sha256 != expected
+        || !viewport.uv_unchanged
+        || viewport.uv_before != viewport.uv_after
+        || !super::model_state::hex(viewport.uv_before, 64)
+    {
+        return Err(INVALID_VIEWPORT);
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
