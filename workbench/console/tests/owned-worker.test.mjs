@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {existsSync} from 'node:fs';
 import fs from 'node:fs/promises';
@@ -12,6 +12,18 @@ import {paintToolsPath} from '../paint-tools.mjs';
 
 const enabled={timeout:20000,skip:!existsSync(paintToolsPath())&&'Build the Rust workbench tools first'};
 const hold="console.log('worker',process.pid);setInterval(()=>{},1000);";
+
+function assertWorkerExited(pid){
+  if(process.platform!=='win32'){
+    assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
+    return;
+  }
+  // A PID can still be queryable while Windows retains a process handle.
+  const checked=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',
+    `$worker=Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($worker -and -not $worker.HasExited) { exit 1 }; exit 0`],
+    {windowsHide:true,timeout:5000,encoding:'utf8'});
+  assert.equal(checked.status,0,checked.error?.message||checked.stderr||'The old worker is still running');
+}
 
 function observe(child){
   let output='',error='';
@@ -71,7 +83,7 @@ test('closing the service ends its worker before the model cache can be reused',
     await owner.done;
     const [,nextPid]=await next.match(/worker (\d+)/);
     assert.notEqual(Number(nextPid),Number(pid));
-    assert.throws(()=>process.kill(Number(pid),0),{code:'ESRCH'});
+    assertWorkerExited(Number(pid));
     stopOwnedWorker(next.child);
     assert.equal((await next.done)[0],3);
     assert.ok(existsSync(lock));
