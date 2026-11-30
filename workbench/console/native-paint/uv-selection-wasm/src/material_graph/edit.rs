@@ -1,4 +1,4 @@
-use super::{id, links, Link, Request, GRAPH, NODE};
+use super::{id, links, Endpoint, Link, Request, GRAPH, NODE};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -19,6 +19,21 @@ pub(super) enum Operation {
     Links {
         remove: Vec<Value>,
         add: Vec<Value>,
+    },
+    StartDrag {
+        endpoint: Value,
+        output: bool,
+        replace_sources: bool,
+    },
+    LinkTargets {
+        drag: LinkDrag,
+        swap: bool,
+        candidates: Vec<Value>,
+    },
+    DropLink {
+        drag: LinkDrag,
+        swap: bool,
+        end: Option<Value>,
     },
     Copy {
         selection: Vec<String>,
@@ -52,6 +67,21 @@ pub(super) enum Operation {
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+enum LinkRoute {
+    Link { from: Value },
+    ReverseLink { to: Value },
+    OutputLink { tos: Vec<Value> },
+}
+
+#[derive(Deserialize, Serialize)]
+pub(super) struct LinkDrag {
+    #[serde(flatten)]
+    route: LinkRoute,
+    detached: Vec<Value>,
+}
+
+#[derive(Deserialize, Serialize)]
 pub(super) struct Point {
     x: f64,
     y: f64,
@@ -74,6 +104,36 @@ pub(super) struct Crossing {
 pub(super) fn apply(request: &Request, mut graph: Value) -> Result<Value, String> {
     match request.operation.as_ref().ok_or(GRAPH)? {
         Operation::Links { remove, add } => edit_links(request, graph, remove, add),
+        Operation::StartDrag {
+            endpoint,
+            output,
+            replace_sources,
+        } => start_drag(&graph, endpoint, *output, *replace_sources),
+        Operation::LinkTargets {
+            drag,
+            swap,
+            candidates,
+        } => {
+            let previous = links(&graph)?;
+            let nodes = request.prepare_nodes(&graph)?;
+            let removed = removed_keys(&drag.detached)?;
+            let valid: Vec<_> = candidates
+                .iter()
+                .map(|end| {
+                    let probe = || -> Result<Value, String> {
+                        let add = drag_additions(drag, &previous, Some(end), *swap)?;
+                        let add = add.iter().map(Link::parse).collect::<Result<Vec<_>, _>>()?;
+                        request.compile_links(&nodes, &replace_links(&previous, &removed, add))
+                    };
+                    probe().is_ok()
+                })
+                .collect();
+            Ok(json!(valid))
+        }
+        Operation::DropLink { drag, swap, end } => {
+            let add = drag_additions(drag, &links(&graph)?, end.as_ref(), *swap)?;
+            edit_links(request, graph, &drag.detached, &add)
+        }
         Operation::Copy { selection } => copy_nodes(&graph, selection).map_err(str::to_owned),
         Operation::Clipboard { text, node_types } => clipboard(text, node_types),
         Operation::Paste {
@@ -150,40 +210,132 @@ fn key<'a>(link: &Link<'a>) -> [&'a str; 4] {
     [link.from.node, link.from.port, link.to.node, link.to.port]
 }
 
+fn start_drag(
+    graph: &Value,
+    socket: &Value,
+    output: bool,
+    replace_sources: bool,
+) -> Result<Value, String> {
+    let socket_endpoint = Endpoint::parse(socket)?;
+    let connections = links(graph)?;
+    let values = graph["links"].as_array().unwrap();
+    let matches = |endpoint: &Endpoint| {
+        endpoint.node == socket_endpoint.node && endpoint.port == socket_endpoint.port
+    };
+    let mut detached = Vec::new();
+    let route = if output {
+        let outgoing: Vec<_> = connections
+            .iter()
+            .zip(values)
+            .filter(|(edge, _)| matches(&edge.from))
+            .collect();
+        if replace_sources && !outgoing.is_empty() {
+            detached.extend(outgoing.iter().map(|(_, value)| (*value).clone()));
+            LinkRoute::OutputLink {
+                tos: outgoing
+                    .iter()
+                    .map(|(edge, _)| edge.to.value.clone())
+                    .collect(),
+            }
+        } else {
+            LinkRoute::Link {
+                from: socket.clone(),
+            }
+        }
+    } else if let Some((edge, value)) = connections
+        .iter()
+        .zip(values)
+        .find(|(edge, _)| matches(&edge.to))
+    {
+        detached.push(value.clone());
+        LinkRoute::Link {
+            from: edge.from.value.clone(),
+        }
+    } else {
+        LinkRoute::ReverseLink { to: socket.clone() }
+    };
+    Ok(json!(LinkDrag { route, detached }))
+}
+
+fn drag_additions(
+    drag: &LinkDrag,
+    previous: &[Link<'_>],
+    end: Option<&Value>,
+    swap: bool,
+) -> Result<Vec<Value>, &'static str> {
+    let Some(end) = end else {
+        return Ok(Vec::new());
+    };
+    let mut add = match &drag.route {
+        LinkRoute::OutputLink { tos } => {
+            tos.iter().map(|to| json!({"from":end, "to":to})).collect()
+        }
+        LinkRoute::ReverseLink { to } => vec![json!({"from":end, "to":to})],
+        LinkRoute::Link { from } => vec![json!({"from":from, "to":end})],
+    };
+    if swap && matches!(drag.route, LinkRoute::Link { .. }) {
+        if let [original] = drag.detached.as_slice() {
+            let original = Link::parse(original)?;
+            let end = Endpoint::parse(end)?;
+            if let Some(other) = previous
+                .iter()
+                .find(|edge| edge.to.node == end.node && edge.to.port == end.port)
+            {
+                if key(other) != key(&original) {
+                    add.push(json!({"from":other.from.value, "to":original.to.value}));
+                }
+            }
+        }
+    }
+    Ok(add)
+}
+
 fn edit_links(
     request: &Request,
     mut graph: Value,
     remove: &[Value],
     add: &[Value],
 ) -> Result<Value, String> {
-    let removed = remove
-        .iter()
-        .map(|v| Link::parse(v).map(|l| key(&l)))
-        .collect::<Result<HashSet<_>, _>>()?;
-    let targets = add
-        .iter()
-        .map(|v| Link::parse(v).map(|l| (l.to.node, l.to.port)))
-        .collect::<Result<HashSet<_>, _>>()?;
+    let removed = removed_keys(remove)?;
+    let add = add.iter().map(Link::parse).collect::<Result<Vec<_>, _>>()?;
     let previous = links(&graph)?;
-    let values = graph["links"].as_array().unwrap();
-    let replacement: Vec<_> = previous
-        .iter()
-        .zip(values)
-        .filter(|(l, _)| !removed.contains(&key(l)) && !targets.contains(&(l.to.node, l.to.port)))
-        .map(|(_, value)| value.clone())
-        .chain(add.iter().cloned())
-        .collect();
+    let replacement = replace_links(&previous, &removed, add);
+    request.compile_links(&request.prepare_nodes(&graph)?, &replacement)?;
     let old_keys: HashSet<_> = previous.iter().map(key).collect();
-    let same = replacement.len() == values.len()
-        && replacement
+    if replacement.len() != previous.len()
+        || replacement
             .iter()
-            .all(|value| old_keys.contains(&key(&Link::parse(value).unwrap())));
-    let previous = std::mem::replace(&mut graph["links"], Value::Array(replacement));
-    request.compile(&graph)?;
-    if same {
-        graph["links"] = previous;
+            .any(|link| !old_keys.contains(&key(link)))
+    {
+        graph["links"] = Value::Array(replacement.iter().map(|link| link.value.clone()).collect());
     }
     Ok(graph)
+}
+
+fn removed_keys(remove: &[Value]) -> Result<HashSet<[&str; 4]>, &'static str> {
+    remove
+        .iter()
+        .map(|value| Link::parse(value).map(|link| key(&link)))
+        .collect()
+}
+
+fn replace_links<'a>(
+    previous: &[Link<'a>],
+    removed: &HashSet<[&str; 4]>,
+    add: Vec<Link<'a>>,
+) -> Vec<Link<'a>> {
+    let targets: HashSet<_> = add
+        .iter()
+        .map(|link| (link.to.node, link.to.port))
+        .collect();
+    previous
+        .iter()
+        .copied()
+        .filter(|link| {
+            !removed.contains(&key(link)) && !targets.contains(&(link.to.node, link.to.port))
+        })
+        .chain(add)
+        .collect()
 }
 
 fn copy_nodes(graph: &Value, selection: &[String]) -> Result<Value, &'static str> {

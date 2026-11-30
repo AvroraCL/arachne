@@ -137,18 +137,25 @@ with Image.open(sys.argv[1]) as im:
   await changed(()=>page.getByRole('option',{name:'噪声纹理',exact:true}).click());
   const noise=shader.locator('[data-type=noise].shader-node');
   await stage.focus();await page.keyboard.press('Home');
-  async function wire(source,output,target,port){
-    async function socketBox(node,direction,name){
-      const socket=node.locator('[data-direction='+direction+'][data-port='+name+']');
+  async function wire(source,output,target,port,{fromDirection='out',toDirection='in',modifier,valid}={}){
+    const socketFor=(node,direction,name)=>node.locator('[data-direction='+direction+'][data-port='+name+']');
+    async function socketBox(socket,direction,name){
       assert.ok(await socket.evaluate(el=>{
         const r=el.getBoundingClientRect();
         return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
       }),direction+' '+name+' socket is visible for drag');
       return socket.boundingBox();
     }
-    const from=await socketBox(source,'out',output),to=await socketBox(target,'in',port);
-    await page.mouse.move(from.x+from.width/2,from.y+from.height/2);await page.mouse.down();
-    await page.mouse.move(to.x+to.width/2,to.y+to.height/2,{steps:8});await page.mouse.up();
+    const from=await socketBox(socketFor(source,fromDirection,output),fromDirection,output);
+    const destination=socketFor(target,toDirection,port),to=await socketBox(destination,toDirection,port);
+    await page.mouse.move(from.x+from.width/2,from.y+from.height/2);
+    if(modifier==='Control')await page.keyboard.down(modifier);
+    await page.mouse.down();
+    if(modifier==='Alt')await page.keyboard.down(modifier);
+    await page.mouse.move(to.x+to.width/2,to.y+to.height/2,{steps:8});
+    if(valid!==undefined)await destination.locator('xpath=self::*[@data-link-'+(valid?'target':'invalid')+']').waitFor({timeout:5000});
+    await page.mouse.up();
+    if(modifier)await page.keyboard.up(modifier);
   }
   await changed(()=>wire(noise,'value',ramp,'value'));
   await changed(()=>wire(noise,'value',shader.locator('[data-node=pbr]'),'roughness'));
@@ -321,6 +328,38 @@ assert np.array_equal(color[...,0],color[...,1]) and np.array_equal(color[...,1]
   await page.reload();await shader.locator('[data-node=math]').waitFor();
   assert.deepEqual((await api(route)).paint.materialGraph,cut);
   console.log('PASS 拖动自动插入、划线切断及重定向，取消、撤销重做和重开一致。');
+
+  const dragGraph=structuredClone(wireGraph);
+  dragGraph.nodes.push(makeNode('value',40,280,'two'));
+  dragGraph.links.push({from:{node:'two',port:'value'},to:{node:'pbr',port:'metallic'}},
+    {from:{node:'value',port:'value'},to:{node:'math',port:'a'}});
+  await api(paint+'/commands',{revision:(await api(route)).revision,operations:[{op:'shader',graph:dragGraph}]});
+  await page.reload();
+  await shader.getByRole('button',{name:'最大化着色器编辑器',exact:true}).click();
+  await stage.focus();await page.keyboard.press('Home');
+  const one=shader.locator('[data-node=value]'),two=shader.locator('[data-node=two]');
+  const baseGraph=async()=> (await api(route)).paint.materialGraph;
+  const sourceFor=(g,node,port)=>g.links.find(l=>l.to.node===node&&l.to.port===port)?.from.node;
+  await changed(()=>wire(pbr,'roughness',pbr,'metallic',{fromDirection:'in',modifier:'Alt',valid:true}));
+  const swapped=await baseGraph();
+  assert.equal(sourceFor(swapped,'pbr','metallic'),'value');
+  assert.equal(sourceFor(swapped,'pbr','roughness'),'two');
+  await changed(()=>editMenu('undo'),'undo');assert.deepEqual(await baseGraph(),dragGraph);
+  await changed(()=>editMenu('redo'),'redo');assert.deepEqual(await baseGraph(),swapped);
+  await changed(()=>wire(one,'value',two,'value',{toDirection:'out',modifier:'Control',valid:true}));
+  const replaced=await baseGraph();
+  assert.equal(sourceFor(replaced,'pbr','metallic'),'two');
+  assert.equal(sourceFor(replaced,'math','a'),'two');
+  await changed(()=>wire(math,'b',one,'value',{fromDirection:'in',toDirection:'out',valid:true}));
+  const reversed=await baseGraph();
+  assert.equal(sourceFor(reversed,'math','b'),'value');
+  const beforeInvalid=(await api(route)).revision;
+  await wire(one,'value',pbr,'color',{valid:false});
+  await shader.locator('.shader-error').filter({hasText:'类型不匹配'}).waitFor();
+  assert.equal((await api(route)).revision,beforeInvalid);
+  await page.reload();await shader.locator('[data-node=math]').waitFor();
+  assert.deepEqual(await baseGraph(),reversed);
+  console.log('PASS Alt 交换、Ctrl 批量换源、反向连线及不兼容插口，预览、撤销重做和重开一致。');
   assert.deepEqual(errors,[]);
   console.log('PASS 添加、调色、移动并重排色标，移除、撤销、重做和重开。4K 烘焙中心为 (198,48,24)。');
 }finally{

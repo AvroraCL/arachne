@@ -61,6 +61,13 @@ struct Node<'a> {
     params: &'a Map<String, Value>,
 }
 
+struct GraphNodes<'a> {
+    nodes: IndexMap<&'a str, Node<'a>>,
+    kinds: IndexMap<&'a str, &'a str>,
+    output_index: usize,
+}
+
+#[derive(Clone, Copy)]
 struct Endpoint<'a> {
     node: &'a str,
     port: &'a str,
@@ -78,9 +85,11 @@ impl<'a> Endpoint<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Link<'a> {
     from: Endpoint<'a>,
     to: Endpoint<'a>,
+    value: &'a Value,
 }
 
 impl<'a> Link<'a> {
@@ -89,6 +98,7 @@ impl<'a> Link<'a> {
         Ok(Self {
             from: Endpoint::parse(&link["from"])?,
             to: Endpoint::parse(&link["to"])?,
+            value: link,
         })
     }
 }
@@ -183,13 +193,18 @@ impl Request {
                 Ok(Value::Null)
             };
         }
+        if graph["links"].as_array().ok_or(GRAPH)?.len() > 128 {
+            return Err(GRAPH.into());
+        }
+        self.compile_links(&self.prepare_nodes(graph)?, &links(graph)?)
+    }
+
+    fn prepare_nodes<'a>(&self, graph: &'a Value) -> Result<GraphNodes<'a>, String> {
         exact(graph, &["version", "material", "nodes", "links"]).ok_or(GRAPH)?;
         let raw_nodes = graph["nodes"].as_array().ok_or(GRAPH)?;
-        let raw_links = graph["links"].as_array().ok_or(GRAPH)?;
         if graph["version"].as_f64() != Some(1.0)
             || graph["material"] != self.domain
             || !(2..=48).contains(&raw_nodes.len())
-            || raw_links.len() > 128
         {
             return Err(GRAPH.into());
         }
@@ -199,17 +214,33 @@ impl Request {
             nodes.insert(node.id, node);
         }
         let brush = self.domain == "brush";
-        let mut outputs = nodes.values().filter(|n| n.kind == "output");
-        let output = match (outputs.next(), outputs.next()) {
-            (Some(node), None) => node.id,
+        let mut outputs = nodes
+            .values()
+            .enumerate()
+            .filter(|(_, n)| n.kind == "output");
+        let output_index = match (outputs.next(), outputs.next()) {
+            (Some((index, _)), None) => index,
             _ if brush => return Err("节点笔刷需要一个笔刷输出".into()),
             _ => return Err("节点材质需要一个材质输出".into()),
         };
         let kinds = nodes.iter().map(|(&id, node)| (id, node.kind)).collect();
-        let links = links(graph)?;
-        let types = socket_types(&kinds, &links, &self.types)?;
+        Ok(GraphNodes {
+            nodes,
+            kinds,
+            output_index,
+        })
+    }
+
+    fn compile_links(&self, graph: &GraphNodes<'_>, links: &[Link<'_>]) -> Result<Value, String> {
+        if links.len() > 128 {
+            return Err(GRAPH.into());
+        }
+        let nodes = &graph.nodes;
+        let output_index = graph.output_index;
+        let brush = self.domain == "brush";
+        let types = socket_types(&graph.kinds, links, &self.types)?;
         let mut inputs = vec![IndexMap::new(); nodes.len()];
-        for link in &links {
+        for link in links {
             let from = nodes.get_index_of(link.from.node).ok_or(SOCKET)?;
             let to = nodes.get_index_of(link.to.node).ok_or(SOCKET)?;
             let source = socket(
@@ -239,9 +270,8 @@ impl Request {
         let mut states = vec![Visit::New; nodes.len()];
         // Disconnected graphs must also be acyclic.
         for i in 0..nodes.len() {
-            visit(i, &nodes, &inputs, &mut states, &mut order)?;
+            visit(i, nodes, &inputs, &mut states, &mut order)?;
         }
-        let output_index = nodes.get_index_of(output).unwrap();
         if !inputs[output_index].contains_key(if brush { "brush" } else { "surface" }) {
             return Err(if brush {
                 "笔刷输出需要连接笔刷参数"
@@ -259,7 +289,7 @@ impl Request {
         }
         states.fill(Visit::New);
         let mut reachable = Vec::new();
-        visit(output_index, &nodes, &inputs, &mut states, &mut reachable)?;
+        visit(output_index, nodes, &inputs, &mut states, &mut reachable)?;
         let mut images = HashSet::new();
         let area = order
             .iter()
@@ -294,7 +324,7 @@ impl Request {
         if self.action == Action::EvaluateBrush {
             return self.evaluate_brush(&plan);
         }
-        Ok(json!({ "version": 1, "output": output, "nodes": plan }))
+        Ok(json!({ "version": 1, "output": nodes[output_index].id, "nodes": plan }))
     }
 
     fn node<'a>(

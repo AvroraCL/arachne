@@ -2,7 +2,7 @@ import {materialRampEditor} from './material-ramp-editor.mjs';
 import {textureColorSpaces} from './image-color-spaces.mjs';
 import {channelSpecs} from './paint-channels.mjs';
 import {libraryNodeTypes,compileLibraryMaterial,defaultLibraryMaterial,defaultBrushGraph,evaluateBrushGraph,isBrushImage} from './paint-library.mjs';
-import {editMaterialLinks,materialLinkKey,insertMaterialNode,rerouteMaterialLinks,copyMaterialNodes,pasteMaterialNodes,duplicateMaterialNodes,removeMaterialNodes,vacantMaterialPosition,parseMaterialClipboard,materialClipboardPrefix} from './material-graph-edit.mjs';
+import {editMaterialLinks,materialLinkKey,insertMaterialNode,rerouteMaterialLinks,copyMaterialNodes,pasteMaterialNodes,duplicateMaterialNodes,removeMaterialNodes,vacantMaterialPosition,parseMaterialClipboard,materialClipboardPrefix,startMaterialLinkDrag,materialLinkTargets,dropMaterialLink} from './material-graph-edit.mjs';
 import {nodeWireGeometry} from './uv-selection-geometry.mjs';
 import {scrubNumber} from './studio-fields.mjs';
 import {wavePatterns,waveProfiles,nodeTypes as materialNodeTypes,portNames as materialPortNames,makeGraphNode,defaultMaterialGraph as defaultOutputGraph,compileNodeGraph,resolveGraphSockets,brushParamRanges,brushImageFields} from './material-graph.mjs';
@@ -93,7 +93,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   function curve(a,b){const bend=Math.max(36,Math.min(180,Math.abs(b.x-a.x)*.45));return `M${a.x},${a.y} C${a.x+bend},${a.y} ${b.x-bend},${b.y} ${b.x},${b.y}`;}
   function lines(extra){
     wires.replaceChildren();if(!graph)return;
-    const detached=new Set((gesture?.detached||[]).map(materialLinkKey));
+    const detached=new Set((gesture?.drag?.detached||[]).map(materialLinkKey));
     for(const link of graph.links){
       const key=materialLinkKey(link);if(detached.has(key)&&gesture?.moved)continue;
       const a=portCenter(link.from.node,link.from.port,'out'),b=portCenter(link.to.node,link.to.port,'in');
@@ -359,23 +359,13 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     }
   }
   const endpoint=port=>({node:port.closest('.shader-node').dataset.node,port:port.dataset.port});
-  function linkGraph(g,end){
-    const add=!end?[]:g.kind==='output-link'?g.tos.map(to=>({from:end,to})):g.from?[{from:g.from,to:end}]:[{from:end,to:g.to}];
-    if(end&&g.swap&&g.from&&g.detached.length===1){
-      const other=graph.links.find(link=>link.to.node===end.node&&link.to.port===end.port);
-      const original=g.detached[0];
-      if(other&&materialLinkKey(other)!==materialLinkKey(original))add.push({from:other.from,to:original.to});
-    }
-    return editMaterialLinks(graph,g.detached,add,g.assets);
-  }
   function linkTargets(g){
-    g.valid=new Set();
-    for(const port of world.querySelectorAll('.shader-port'))if(port.dataset.direction===g.direction){
-      try{linkGraph(g,endpoint(port));g.valid.add(port);}catch{}
-    }
+    const ports=[...world.querySelectorAll('.shader-port')].filter(port=>port.dataset.direction===g.direction);
+    const valid=materialLinkTargets(graph,g.drag,ports.map(endpoint),g.swap,g.assets);
+    g.valid=new Set(ports.filter((_,index)=>valid[index]));
     connectionHint(g);
   }
-  function linkTarget(g,e){
+  function linkTarget(e){
     const direct=document.elementFromPoint(e.clientX,e.clientY)?.closest('.shader-port');
     if(direct&&world.contains(direct))return direct;
     let nearest=null,distance=16;
@@ -384,10 +374,10 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   }
   function previewLink(g,e){
     if(g.swap!==e.altKey){g.swap=e.altKey;linkTargets(g);}
-    const target=linkTarget(g,e),valid=target&&g.valid.has(target);
+    const target=linkTarget(e),valid=target&&g.valid.has(target);
     for(const port of world.querySelectorAll('.shader-port')){port.toggleAttribute('data-link-target',port===target&&!!valid);port.toggleAttribute('data-link-invalid',port===target&&!valid);}
     const end=valid?portCenter(target.closest('.shader-node').dataset.node,target.dataset.port,g.direction):point(e);
-    lines(g.kind==='output-link'?g.tos.map(to=>({a:end,b:portCenter(to.node,to.port,'in')})):g.from?{a:g.a,b:end}:{a:end,b:g.b});
+    lines(g.kind==='output-link'?g.drag.tos.map(to=>({a:end,b:portCenter(to.node,to.port,'in')})):g.drag.from?{a:g.a,b:end}:{a:end,b:g.b});
   }
   function saveLinks(next){
     if(JSON.stringify(next)===JSON.stringify(graph)){lines();return;}
@@ -451,14 +441,16 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     const node=e.target.closest('.shader-node'),port=e.target.closest('.shader-port'),move=e.target.closest('[data-move]');
     if(port){
       select([node.dataset.node]);
-      if(e.altKey&&port.dataset.direction==='in'){
-        e.preventDefault();try{saveLinks(editMaterialLinks(graph,graph.links.filter(l=>l.to.node===selected&&l.to.port===port.dataset.port),[],read().paint.assets));}catch(error){showError(error);}return;
-      }
-      const end=endpoint(port),incoming=graph.links.find(l=>l.to.node===end.node&&l.to.port===end.port),outgoing=graph.links.filter(l=>l.from.node===end.node&&l.from.port===end.port);
-      if(port.dataset.direction==='out'&&e.ctrlKey&&outgoing.length)gesture={kind:'output-link',tos:outgoing.map(l=>l.to),detached:outgoing,direction:'out'};
-      else if(port.dataset.direction==='out'||incoming){const from=incoming?.from||end;gesture={kind:'link',from,a:portCenter(from.node,from.port,'out'),detached:incoming?[incoming]:[],direction:'in'};}
-      else gesture={kind:'reverse-link',to:end,b:portCenter(end.node,end.port,'in'),detached:[],direction:'out'};
-      Object.assign(gesture,{type:port.dataset.type,assets:read().paint.assets,swap:false,start:{x:e.clientX,y:e.clientY},moved:false});linkTargets(gesture);
+      try{
+        const output=port.dataset.direction==='out',assets=read().paint.assets;
+        const drag=startMaterialLinkDrag(graph,endpoint(port),output,e.ctrlKey);
+        if(e.altKey&&!output){e.preventDefault();saveLinks(dropMaterialLink(graph,drag,null,false,assets));return;}
+        const {kind,from,to}=drag;
+        const next={kind,drag,assets,direction:kind==='link'?'in':'out',swap:false,start:{x:e.clientX,y:e.clientY},moved:false};
+        if(from)next.a=portCenter(from.node,from.port,'out');
+        if(to)next.b=portCenter(to.node,to.port,'in');
+        linkTargets(next);gesture=next;
+      }catch(error){showError(error);return;}
     }else if(node){
       const id=node.dataset.node;
       if(e.shiftKey){const next=new Set(selection);next.has(id)?next.delete(id):next.add(id);select(next,next.has(id)?id:null);}
@@ -503,8 +495,8 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
       }
     }else if(['link','reverse-link','output-link'].includes(g.kind)){
       if(!g.moved&&Math.hypot(e.clientX-g.start.x,e.clientY-g.start.y)<=3){lines();return;}
-      const target=linkTarget(g,e);g.swap=e.altKey;
-      try{if(target&&(target.dataset.direction!==g.direction))throw Error('节点插口类型或方向不匹配');saveLinks(linkGraph(g,target?endpoint(target):null));}catch(error){showError(error);lines();}
+      const target=linkTarget(e);
+      try{if(target&&(target.dataset.direction!==g.direction))throw Error('节点插口类型或方向不匹配');saveLinks(dropMaterialLink(graph,g.drag,target?endpoint(target):null,e.altKey,g.assets));}catch(error){showError(error);lines();}
     }else if(['cut','reroute-cut'].includes(g.kind)){
       suppressContextUntil=performance.now()+500;
       try{saveLinks(g.kind==='reroute-cut'?rerouteMaterialLinks(graph,g.crossings,read().paint.assets):editMaterialLinks(graph,graph.links.filter(l=>g.cut.has(materialLinkKey(l))),[],read().paint.assets));}catch(error){showError(error);lines();}

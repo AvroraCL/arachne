@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {defaultMaterialGraph,makeNode} from '../public/material-graph.mjs';
-import {connectMaterialPorts,editMaterialLinks,copyMaterialNodes,pasteMaterialNodes,duplicateMaterialNodes,removeMaterialNodes,vacantMaterialPosition,parseMaterialClipboard,materialClipboardPrefix} from '../public/material-graph-edit.mjs';
+import {connectMaterialPorts,editMaterialLinks,copyMaterialNodes,pasteMaterialNodes,duplicateMaterialNodes,removeMaterialNodes,vacantMaterialPosition,parseMaterialClipboard,materialClipboardPrefix,startMaterialLinkDrag,materialLinkTargets,dropMaterialLink} from '../public/material-graph-edit.mjs';
 import {defaultBrushGraph,evaluateBrushGraph} from '../public/paint-library.mjs';
 
 test('brush links use the same atomic replacement and preserve the required brush output',()=>{
@@ -42,6 +42,42 @@ test('reconnect replaces only one typed input atomically',()=>{
   assert.equal(removed.nodes.some(node=>node.id==='color'),false);
   assert.equal(removed.links.some(link=>link.to.port==='color'),false);
   assert.deepEqual(removed.links,next.links.filter(link=>link.from.node!=='color'));
+});
+
+test('one batch previews link swaps, reverse links and whole fanout replacement with the same rules as drop',()=>{
+  const socket=(node,port)=>({node,port}),graph=defaultMaterialGraph();
+  graph.nodes.push(makeNode('value',0,0,'one'),makeNode('value',0,0,'two'),
+    makeNode('math',0,0,'calc'),makeNode('math',0,0,'later'));
+  const one=socket('one','value'),two=socket('two','value'),metallic=socket('pbr','metallic'),roughness=socket('pbr','roughness');
+  const calc=socket('calc','value'),later=socket('later','value'),a=socket('calc','a'),b=socket('calc','b');
+  const next=editMaterialLinks(graph,[],[{from:one,to:metallic},{from:one,to:a},
+    {from:two,to:roughness},{from:calc,to:socket('later','a')}]);
+  const before=structuredClone(next);
+  const source=(g,to)=>g.links.find(link=>link.to.node===to.node&&link.to.port===to.port)?.from;
+  const move=startMaterialLinkDrag(next,metallic,false,false);
+  assert.deepEqual(move,{kind:'link',from:one,detached:[{from:one,to:metallic}]});
+  assert.deepEqual(materialLinkTargets(next,move,[roughness,socket('pbr','color'),metallic],true),[true,false,true]);
+  const swapped=dropMaterialLink(next,move,roughness,true);
+  assert.deepEqual(source(swapped,roughness),one);
+  assert.deepEqual(source(swapped,metallic),two);
+  assert.deepEqual(dropMaterialLink(next,move,metallic,true),next);
+  assert.equal(source(dropMaterialLink(next,move,null,false),metallic),undefined);
+
+  const reverse=startMaterialLinkDrag(next,b,false,false);
+  assert.deepEqual(reverse,{kind:'reverse-link',to:b,detached:[]});
+  assert.deepEqual(materialLinkTargets(next,reverse,[one,two,calc,later],false),[true,true,false,false]);
+  assert.throws(()=>dropMaterialLink(next,reverse,later,false),/循环/);
+  assert.deepEqual(source(dropMaterialLink(next,reverse,two,false),b),two);
+
+  const group=startMaterialLinkDrag(next,one,true,true);
+  assert.deepEqual(group.tos,[metallic,a]);
+  assert.deepEqual(materialLinkTargets(next,group,[one,two,calc,later],false),[true,true,false,false]);
+  const rewired=dropMaterialLink(next,group,two,false);
+  assert.deepEqual(source(rewired,metallic),two);
+  assert.deepEqual(source(rewired,a),two);
+  const required=startMaterialLinkDrag(next,socket('output','surface'),false,false);
+  assert.throws(()=>dropMaterialLink(next,required,null,false),/输出需要连接/);
+  assert.deepEqual(next,before);
 });
 
 test('duplicate remaps internal links, retains incoming dependencies and never hijacks consumers',()=>{

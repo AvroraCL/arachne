@@ -14,6 +14,18 @@ export function editMaterialLinks(graph,remove=[],add=[],assets={}){
   return editNodeGraph(graph,{kind:'links',remove,add},assets);
 }
 
+export function startMaterialLinkDrag(graph,endpoint,output,replaceSources){
+  return processMaterialGraph({domain:graph.material,action:'edit',graph,operation:{kind:'startDrag',endpoint,output,replaceSources}});
+}
+
+export function materialLinkTargets(graph,drag,candidates,swap,assets={}){
+  return editNodeGraph(graph,{kind:'linkTargets',drag,candidates,swap},assets);
+}
+
+export function dropMaterialLink(graph,drag,end,swap,assets={}){
+  return editNodeGraph(graph,{kind:'dropLink',drag,end,swap},assets);
+}
+
 export function copyMaterialNodes(graph,selection){
   return processMaterialGraph({domain:graph.material,action:'edit',graph,operation:{kind:'copy',selection:[...selection]}});
 }
