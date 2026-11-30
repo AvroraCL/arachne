@@ -186,12 +186,13 @@ test('native PBR packing preserves byte boundaries and raw graph-input normals',
 import numpy as np
 from paint_channels import write_material_pixels
 from tests.material_kernel_reference import pack_material_reference
-from paint_kernel import material_pixels_kernel,srgb_quantization
+from paint_kernel import material_pixels_kernel
+from tests.color_transfer_reference import srgb_quantization_reference
 
 if material_pixels_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
-_,edges=srgb_quantization()
+_,edges=srgb_quantization_reference()
 linear=(np.arange(255,dtype=np.float32)+.5)/255
 def around(values):
     return np.concatenate([np.nextafter(values,-np.inf),values,np.nextafter(values,np.inf)])

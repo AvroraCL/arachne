@@ -433,24 +433,22 @@ def connected_area_kernel():
 
 @lru_cache(maxsize=1)
 def bucket_fill_kernel():
-    from ctypes import (CFUNCTYPE, POINTER, Structure, byref, c_bool, c_float,
+    from ctypes import (CFUNCTYPE, POINTER, Structure, byref, c_bool, c_char_p, c_float,
                         c_size_t, c_uint8, c_void_p)
     import numpy as np
-    from image_color_spaces import GRAY_SPACES, transfer_parameters
 
-    solve = getattr(native_paint_library(),'arachne_fill_sparse_bucket_v1',None)
+    solve = getattr(native_paint_library(),'arachne_fill_sparse_bucket_v2',None)
     if solve is None:
         return None
-    bounds_type, seed_type, params_type = c_size_t*4, c_size_t*2, c_float*3
+    bounds_type, seed_type = c_size_t*4, c_size_t*2
 
     class Bucket(Structure):
         _fields_ = [('bounds',bounds_type),('width',c_size_t),('seed',seed_type),
-                    ('transfer',params_type),('opacity',c_float),('tolerance',c_uint8),
-                    ('kind',c_uint8),('gray',c_bool),('weighted',c_bool),('contiguous',c_bool)]
+                    ('opacity',c_float),('tolerance',c_uint8),('weighted',c_bool),('contiguous',c_bool)]
 
     allocate = CFUNCTYPE(c_bool,c_size_t,POINTER(c_void_p),POINTER(c_void_p))
     solve.argtypes = [POINTER(Bucket),c_void_p,c_void_p,c_void_p,c_size_t,
-                      c_void_p,c_void_p,c_void_p,allocate]
+                      c_void_p,c_char_p,c_size_t,allocate]
     solve.restype = None
 
     def fill(affected,alpha,premult,width,bounds,row,column,tolerance,space,selection,weighted,opacity,contiguous):
@@ -472,10 +470,8 @@ def bucket_fill_kernel():
             alpha = np.require(alpha,np.float32,('C','A'))
             premult = np.require(premult,np.float32,('C','A'))
             source = affected.ctypes.data,alpha.ctypes.data,premult.ctypes.data
-        kind,*params = transfer_parameters(space,True)
-        codes,boundaries = srgb_quantization() if kind==1 else (None,None)
-        bucket = Bucket(bounds_type(*bounds),width,seed_type(row,column),params_type(*params),opacity,tolerance,
-                        kind,space in GRAY_SPACES,weighted,contiguous)
+        name = space.encode('utf-8')
+        bucket = Bucket(bounds_type(*bounds),width,seed_type(row,column),opacity,tolerance,weighted,contiguous)
         result = failure = None
 
         @allocate
@@ -490,7 +486,7 @@ def bucket_fill_kernel():
                 return False
 
         solve(byref(bucket),*source,count,selection.ctypes.data if selection is not None else None,
-              codes.ctypes.data if codes is not None else None,boundaries.ctypes.data if boundaries is not None else None,buffers)
+              name,len(name),buffers)
         if failure is not None:
             raise failure
         return result if result is not None else (np.empty(0,dtype=np.int32),np.empty(0,dtype=np.float32))
@@ -1661,22 +1657,19 @@ def material_pixels_kernel():
     from ctypes import c_bool, c_size_t
     import numpy as np
 
-    solve = getattr(native_paint_library(), 'arachne_pack_material_v2', None)
+    solve = getattr(native_paint_library(), 'arachne_pack_material_v3', None)
     if solve is None:
         return None
     pixels = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
     output = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    table = np.ctypeslib.ndpointer(dtype=np.uint8,shape=(4097,),flags=('C_CONTIGUOUS','ALIGNED'))
-    edges = np.ctypeslib.ndpointer(dtype=np.float32,shape=(256,),flags=('C_CONTIGUOUS','ALIGNED'))
-    solve.argtypes = [pixels,output,c_size_t,c_size_t,table,edges,c_bool]
+    solve.argtypes = [pixels,output,c_size_t,c_size_t,c_bool]
     solve.restype = None
-    codes,boundaries = srgb_quantization()
 
     def pack(source,destination,normalize_normals):
         if (source.dtype!=np.float32 or source.shape[1:]!=(14,) or not source.flags.c_contiguous
                 or len(destination)!=len(source) or destination.shape[1:] not in ((6,),(14,),(15,))):
             return False
-        solve(source,destination,len(source),destination.shape[1],codes,boundaries,normalize_normals)
+        solve(source,destination,len(source),destination.shape[1],normalize_normals)
         return True
 
     return pack
@@ -1898,73 +1891,23 @@ def pixel_union_kernel():
 
 
 @lru_cache(maxsize=1)
-def srgb_quantization():
-    import numpy as np
-    from image_color_spaces import encode
-
-    def quantize(linear):
-        return np.rint(np.clip(encode(linear,'srgb'),0,1)*255).astype(np.uint8)
-
-    # Search the actual float32 conversion boundaries. A discretized gamma
-    # curve alone would round colors differently at bin edges.
-    codes = quantize(np.arange(4097,dtype=np.float32)/4096)
-    low = np.zeros(255,dtype=np.uint32)
-    high = np.full_like(low,np.float32(1).view(np.uint32))
-    desired = np.arange(1,256,dtype=np.uint8)
-    while np.any(low<high):
-        mid = (low+high)//2
-        below = quantize(mid.view(np.float32))<desired
-        low = np.where(below,mid+1,low)
-        high = np.where(below,high,mid)
-    boundaries = np.concatenate((low.view(np.float32),np.array([np.inf],dtype=np.float32)))
-    return codes,boundaries
-
-@lru_cache(maxsize=1)
-def srgb_encoding_kernel():
-    from ctypes import c_size_t
-    import numpy as np
-
-    solve = getattr(native_paint_library(), 'arachne_encode_srgb_v1', None)
-    if solve is None:
-        return None
-    codes,boundaries = srgb_quantization()
-    pixels = np.ctypeslib.ndpointer(dtype=np.float32, ndim=2, flags=('C_CONTIGUOUS','ALIGNED'))
-    table = np.ctypeslib.ndpointer(dtype=np.uint8, shape=(4097,), flags=('C_CONTIGUOUS','ALIGNED'))
-    edges = np.ctypeslib.ndpointer(dtype=np.float32, shape=(256,), flags=('C_CONTIGUOUS','ALIGNED'))
-    output = np.ctypeslib.ndpointer(dtype=np.uint8, ndim=2, flags=('C_CONTIGUOUS','ALIGNED','WRITEABLE'))
-    solve.argtypes = [pixels,c_size_t,table,edges,output]
-    solve.restype = None
-
-    def pack(source):
-        packed = np.empty(source.shape,dtype=np.uint8)
-        solve(source,len(source),codes,boundaries,packed)
-        return packed
-
-    return pack
-
-
-@lru_cache(maxsize=1)
 def document_encoding_kernel():
-    from ctypes import POINTER, c_bool, c_float, c_size_t, c_uint8
+    from ctypes import c_bool, c_char_p, c_size_t
     import numpy as np
-    from image_color_spaces import GRAY_SPACES, transfer_parameters
 
-    solve = getattr(native_paint_library(),'arachne_encode_working_rgba_v1',None)
+    solve = getattr(native_paint_library(),'arachne_encode_working_rgba_v2',None)
     if solve is None:
         return None
-    srgb = srgb_encoding_kernel()
-    params_type = c_float*3
     rgba = np.ctypeslib.ndpointer(dtype=np.float32,ndim=2,flags=('C_CONTIGUOUS','ALIGNED'))
     output = np.ctypeslib.ndpointer(dtype=np.uint8,ndim=2,flags=('C_CONTIGUOUS','WRITEABLE'))
-    solve.argtypes = [rgba,c_size_t,c_uint8,POINTER(params_type),c_bool,output]
-    solve.restype = None
+    solve.argtypes = [rgba,c_size_t,c_char_p,c_size_t,output]
+    solve.restype = c_bool
 
     def pack(pixels,space):
-        kind,*params = transfer_parameters(space,True)
-        if kind==1 and srgb is not None:
-            return srgb(pixels)
+        name = space.encode('utf-8')
         result = np.empty(pixels.shape,dtype=np.uint8)
-        solve(pixels,len(pixels),kind,params_type(*params),space in GRAY_SPACES,result)
+        if not solve(pixels,len(pixels),name,len(name),result):
+            raise ValueError('绘制颜色空间无效')
         return result
 
     return pack
@@ -2114,17 +2057,16 @@ def read_encoded_png(address,length,release,status=0):
 
 @lru_cache(maxsize=1)
 def framed_document_kernel():
-    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_uint8, c_void_p
+    from ctypes import POINTER, Structure, byref, c_bool, c_char_p, c_double, c_float, c_size_t, c_uint8, c_void_p
     import numpy as np
-    from image_color_spaces import GRAY_SPACES, transfer_parameters
 
     library = native_paint_library()
     plan = getattr(library,'arachne_plan_document_frame_v1',None)
     if plan is None:
         return None
-    pack = library.arachne_pack_document_frame_v1
-    encode = getattr(library,'arachne_encode_document_frame_png_v2',None)
-    if encode is None:
+    pack = getattr(library,'arachne_pack_document_frame_v2',None)
+    encode = getattr(library,'arachne_encode_document_frame_png_v3',None)
+    if pack is None or encode is None:
         return None
     release = library.arachne_free_document_png_v1
     Spaces,prepare_spaces = png_output_spaces()
@@ -2133,14 +2075,11 @@ def framed_document_kernel():
     class Layout(Structure):
         _fields_ = [('origin',size),('shape',size),('target',size),('region',c_float*4),('resize',c_bool)]
 
-    class Encoding(Structure):
-        _fields_ = [('params',c_float*3),('kind',c_uint8),('gray',c_bool),('codes',c_void_p),('edges',c_void_p)]
-
     plan.argtypes = [size,size,frame,c_size_t,POINTER(size),POINTER(size),POINTER(Layout)]
     plan.restype = c_bool
-    packed_args = [c_void_p,c_size_t,POINTER(Layout),POINTER(Encoding)]
-    pack.argtypes = [*packed_args,c_void_p]
-    pack.restype = None
+    packed_args = [c_void_p,c_size_t,POINTER(Layout)]
+    pack.argtypes = [*packed_args,c_char_p,c_size_t,c_void_p]
+    pack.restype = c_bool
     encode.argtypes = [*packed_args,POINTER(Spaces),POINTER(c_size_t),POINTER(c_uint8)]
     encode.restype = c_void_p
     release.argtypes = [c_void_p,c_size_t]
@@ -2157,16 +2096,13 @@ def framed_document_kernel():
     def finish(pixels,side,layout,space,png=False,output_space=None):
         if (pixels.shape!=(side*side,4) or pixels.dtype!=np.float32 or not pixels.flags.carray):
             raise ValueError('图像合成颜色缓冲区无效')
-        kind,*curve = transfer_parameters(space,True)
-        codes,edges = srgb_quantization() if kind==1 else (None,None)
-        color = Encoding((c_float*3)(*curve),kind,space in GRAY_SPACES,
-                         codes.ctypes.data if codes is not None else None,
-                         edges.ctypes.data if edges is not None else None)
-        args = (pixels.ctypes.data,side,byref(layout),byref(color))
+        args = (pixels.ctypes.data,side,byref(layout))
         if not png:
             width,height = layout.target
             output = np.empty((height,width,4),dtype=np.uint8)
-            pack(*args,output.ctypes.data)
+            name = space.encode('utf-8')
+            if not pack(*args,name,len(name),output.ctypes.data):
+                raise ValueError('绘制颜色空间无效')
             return output
         length,status = c_size_t(),c_uint8()
         address = encode(*args,byref(prepare_spaces(space,output_space)),byref(length),byref(status))
@@ -5337,7 +5273,7 @@ def require_native_paint():
         transfer_rgb_kernel, material_atlas_kernel, material_mesh_kernel, material_stack_kernel, material_layer_mix_kernel, material_group_workspace_kernel,
         material_pixels_kernel, material_preview_kernel,
         pixel_lower_bounds_kernel,
-        pixel_union_kernel, srgb_encoding_kernel, document_encoding_kernel, rgba_decoding_kernel,
+        pixel_union_kernel, document_encoding_kernel, rgba_decoding_kernel,
         bicubic_resize_kernel, framed_document_kernel, bilinear_sampling_kernel, document_exr_kernel, document_raster_kernel,
         warp_setup_kernel, image_warp_tiles_kernel, drawing_mask_kernel, document_mask_kernel, image_gradient_kernel,
         composite_layer_style_kernel, byte_mask_blur_kernel, document_png_kernels, profiled_copy_kernel, icc_rgba_kernel,

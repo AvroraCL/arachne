@@ -1,9 +1,8 @@
 //! Finish document frames directly from the premultiplied editing grid.
 
 use crate::bicubic_resize::{premultiply, resize, unpremultiply, Kernel, PreviewFrame};
-use crate::color_pixels::{encode_pixel, srgb_byte, unit_byte, BUCKETS};
+use crate::color_pixels::ColorEncoding;
 use crate::document_png::{encode_working_png, png_result, PngSpaces};
-use crate::transfer::select_transfer;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -22,15 +21,6 @@ pub extern "C" fn arachne_plan_document_frame_v1(
     }
 }
 
-#[repr(C)]
-pub struct ColorEncoding {
-    params: [f32; 3],
-    kind: u8,
-    gray: bool,
-    codes: *const [u8; BUCKETS + 1],
-    boundaries: *const [f32; 256],
-}
-
 struct Document<'a> {
     source: &'a [[f32; 4]],
     side: usize,
@@ -46,29 +36,8 @@ impl Document<'_> {
         &self.source[start..][..self.frame.shape[0]]
     }
 
-    fn write_row<T>(&self, y: usize, output: &mut [T], mut store: impl FnMut(&mut T, [u8; 4])) {
-        let row = self.row(y);
-        let ColorEncoding { kind, params, gray, codes, boundaries } = *self.color;
-        match kind {
-            1 => {
-                // The sRGB quantization tables are initialized by the caller.
-                let (codes, boundaries) = unsafe { (&*codes, &*boundaries) };
-                for (&pixel, out) in row.iter().zip(output) {
-                    store(out, encode_pixel(pixel, |rgb| rgb.map(|value| srgb_byte(value, codes, boundaries))));
-                }
-            }
-            0 if !gray => {
-                for (&pixel, out) in row.iter().zip(output) {
-                    store(out, encode_pixel(pixel, |rgb| rgb.map(unit_byte)));
-                }
-            }
-            _ => {
-                let transfer = select_transfer::<true>(kind);
-                for (&pixel, out) in row.iter().zip(output) {
-                    store(out, encode_pixel(pixel, |rgb| transfer(rgb, params, gray).map(unit_byte)));
-                }
-            }
-        }
+    fn write_row<T>(&self, y: usize, output: &mut [T], store: impl FnMut(&mut T, [u8; 4])) {
+        self.color.write(self.row(y), output, store);
     }
 
     fn resample(&self, mut write: impl FnMut(usize, [u8; 4])) {
@@ -92,32 +61,35 @@ impl Document<'_> {
 /// # Safety
 /// Source contains side squared pixels in bottom-up order. The frame was
 /// calculated for this grid, and all buffers are disjoint. Output has room
-/// for the target pixels. The encoding provides initialized sRGB tables
-/// when kind is 1 and a valid transfer code otherwise.
+/// for the target pixels. Space is a readable UTF-8 working-space name.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_pack_document_frame_v1(
-    source: *const [f32; 4], side: usize, frame: &PreviewFrame, color: &ColorEncoding,
+pub unsafe extern "C" fn arachne_pack_document_frame_v2(
+    source: *const [f32; 4], side: usize, frame: &PreviewFrame, space: *const u8, space_length: usize,
     output: *mut MaybeUninit<[u8; 4]>,
-) {
+) -> bool {
+    let Ok(space) = std::str::from_utf8(unsafe { from_raw_parts(space, space_length) }) else { return false };
     let source = unsafe { from_raw_parts(source, side * side) };
     let [width, height] = frame.target;
     let output = unsafe { from_raw_parts_mut(output, width * height) };
-    Document { source, side, frame, color }.pack(output);
+    let color = ColorEncoding::working(space);
+    Document { source, side, frame, color: &color }.pack(output);
+    true
 }
 
 /// # Safety
-/// Source, frame and encoding satisfy arachne_pack_document_frame_v1.
+/// Source and frame satisfy arachne_pack_document_frame_v2.
 /// Spaces contains two readable UTF-8 spans. Length and status are writable.
 /// Release the returned output with arachne_free_document_png_v1.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_encode_document_frame_png_v2(
-    source: *const [f32; 4], side: usize, frame: &PreviewFrame, encoding: &ColorEncoding,
+pub unsafe extern "C" fn arachne_encode_document_frame_png_v3(
+    source: *const [f32; 4], side: usize, frame: &PreviewFrame,
     spaces: &PngSpaces, length: &mut usize, status: &mut u8,
 ) -> *mut u8 {
     let result = (|| {
         let (working, target) = unsafe { spaces.names()? };
         let source = unsafe { from_raw_parts(source, side * side) };
-        let document = Document { source, side, frame, color: encoding };
+        let color = ColorEncoding::working(working);
+        let document = Document { source, side, frame, color: &color };
         let [width, height] = frame.target;
         encode_working_png([width as u32, height as u32], working, target, |write| {
             let mut row = vec![[0; 4]; width];

@@ -1,6 +1,6 @@
 //! Mix the PBR material stack in its interleaved working channels.
 
-use crate::color_pixels::{srgb_byte, BUCKETS};
+use crate::color_pixels::{unit_byte, SRGB_QUANTIZATION};
 use crate::composite::{select_channel_blend, NORMAL};
 use crate::material_ramp::GraphSamples;
 use crate::transfer::linear_luminance64;
@@ -181,11 +181,10 @@ pub unsafe extern "C" fn arachne_transition_material_groups_v1(
 fn pack<const NORMALIZE_NORMALS: bool, const STRIDE: usize>(
     source: &[[f32; WIDTH]],
     output: &mut [MaybeUninit<[u8; STRIDE]>],
-    codes: &[u8; BUCKETS + 1],
-    boundaries: &[f32; 256],
 ) {
-    let linear = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
-    let srgb = |c| srgb_byte(c, codes, boundaries);
+    let linear = unit_byte;
+    let table = &*SRGB_QUANTIZATION;
+    let srgb = |c| table.byte(c);
     for (&[r, g, b, metallic, roughness, nx, ny, nz, height, er, eg, eb, alpha, ao], destination)
         in source.iter().zip(output)
     {
@@ -212,32 +211,27 @@ fn pack<const NORMALIZE_NORMALS: bool, const STRIDE: usize>(
 /// The graph's paint inputs retain the tangent components as authored.
 /// # Safety
 /// Input has count 14-component pixels. Output has count pixels of stride
-/// 6, 14, or 15, and does not overlap the input. The lookup tables follow
-/// the sRGB encoder's contract.
+/// 6, 14, or 15, and does not overlap the input.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_pack_material_v2(
+pub unsafe extern "C" fn arachne_pack_material_v3(
     input: *const [f32; WIDTH],
     output: *mut u8,
     count: usize,
     stride: usize,
-    codes: *const [u8; BUCKETS + 1],
-    boundaries: *const [f32; 256],
     normalize_normals: bool,
 ) {
-    let (input, codes, boundaries) = unsafe { (from_raw_parts(input, count), &*codes, &*boundaries) };
-    unsafe fn write<const NORMALIZE: bool, const STRIDE: usize>(
-        input: &[[f32; WIDTH]], output: *mut u8, codes: &[u8; BUCKETS + 1], boundaries: &[f32; 256],
-    ) {
+    let input = unsafe { from_raw_parts(input, count) };
+    unsafe fn write<const NORMALIZE: bool, const STRIDE: usize>(input: &[[f32; WIDTH]], output: *mut u8) {
         let output = unsafe { from_raw_parts_mut(output.cast::<MaybeUninit<[u8; STRIDE]>>(), input.len()) };
-        pack::<NORMALIZE, STRIDE>(input, output, codes, boundaries);
+        pack::<NORMALIZE, STRIDE>(input, output);
     }
     unsafe {
         match (stride, normalize_normals) {
-            (6, _) => write::<false, 6>(input, output, codes, boundaries),
-            (14, false) => write::<false, 14>(input, output, codes, boundaries),
-            (14, true) => write::<true, 14>(input, output, codes, boundaries),
-            (15, false) => write::<false, 15>(input, output, codes, boundaries),
-            (15, true) => write::<true, 15>(input, output, codes, boundaries),
+            (6, _) => write::<false, 6>(input, output),
+            (14, false) => write::<false, 14>(input, output),
+            (14, true) => write::<true, 14>(input, output),
+            (15, false) => write::<false, 15>(input, output),
+            (15, true) => write::<true, 15>(input, output),
             _ => unreachable!(),
         }
     }

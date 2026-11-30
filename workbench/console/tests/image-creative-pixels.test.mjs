@@ -3014,7 +3014,8 @@ import numpy as np
 from image_color_spaces import PROFILE_FILES
 from image_documents import ImageSurface
 from image_raster_tools import flood_layer
-from paint_kernel import bucket_fill_kernel,srgb_quantization
+from paint_kernel import bucket_fill_kernel
+from tests.color_transfer_reference import srgb_quantization_reference
 from tests.selection_reference import flood_matches,flood_samples
 
 fill=bucket_fill_kernel()
@@ -3028,7 +3029,7 @@ affected=np.flatnonzero(rng.random(size*size)>.16).astype(np.int32)
 alpha=rng.random(len(affected),dtype=np.float32)
 alpha[::13]=0
 premult=rng.uniform(-.011,1.04,(len(affected),3)).astype(np.float32)*alpha[:,None]
-_,edges=srgb_quantization()
+_,edges=srgb_quantization_reference()
 for band,values in enumerate((np.nextafter(edges[:-1],np.float32(0)),edges[:-1],np.nextafter(edges[:-1],np.float32(1)))):
     start=band*len(values)
     alpha[start:start+len(values)]=1
@@ -3679,19 +3680,23 @@ print('native')
 });
 
 test('native sRGB bytes agree around transfer and alpha rounding boundaries',t=>{
-  const outcome=execFileSync(pythonExecutable(),['-B','-c',`
+  const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 import numpy as np
 from image_color_spaces import decode
 from image_documents import encode_document_pixels
-from paint_kernel import srgb_encoding_kernel
+from paint_kernel import document_encoding_kernel
 from tests.blend_reference import encode_document_reference
+from tests.color_transfer_reference import srgb_quantization_reference
 
-if srgb_encoding_kernel() is None:
+if document_encoding_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 
 edges=decode((np.arange(255,dtype=np.float32)+.5)/255)
 neighbors=(edges.view(np.int32)[:,None]+np.arange(-24,25,dtype=np.int32)).view(np.float32).ravel()
+_,boundaries=srgb_quantization_reference()
+exact=boundaries[:-1]
+neighbors=np.concatenate((neighbors,np.nextafter(exact,np.float32(0)),exact,np.nextafter(exact,np.float32(1))))
 rng=np.random.default_rng(1002)
 case=np.empty((len(neighbors)*4,4),dtype=np.float32)
 for tile,alpha in zip(np.split(case,4),[1,.36,1e-9,0]):

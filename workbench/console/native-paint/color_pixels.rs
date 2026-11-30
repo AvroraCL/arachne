@@ -1,10 +1,49 @@
 //! Convert between straight bytes and linear premultiplied document pixels.
 
-use crate::transfer::{gray, select_transfer};
+use crate::transfer::{document_transfer, gray, select_transfer, TransferRgb};
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
+use std::sync::LazyLock;
 
-pub(crate) const BUCKETS: usize = 4096;
+const BUCKETS: usize = 4096;
+
+pub(crate) struct SrgbQuantization {
+    codes: [u8; BUCKETS + 1],
+    boundaries: [f32; 256],
+}
+
+pub(crate) static SRGB_QUANTIZATION: LazyLock<SrgbQuantization> = LazyLock::new(|| {
+    let transfer = select_transfer::<true>(1);
+    let quantize = |linear| unit_byte(transfer([linear; 3], [0.0; 3], false)[0]);
+    let codes = std::array::from_fn(|bucket| quantize(bucket as f32 / BUCKETS as f32));
+    let mut boundaries = [f32::INFINITY; 256];
+    for (code, boundary) in boundaries[..255].iter_mut().enumerate() {
+        // Positive f32 bit patterns are ordered. Find the first value
+        // whose transfer and ties-to-even rounding reaches the next code.
+        let (mut low, mut high) = (0, 1.0_f32.to_bits());
+        while low < high {
+            let mid = (low + high) / 2;
+            if quantize(f32::from_bits(mid)) <= code as u8 {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        *boundary = f32::from_bits(low);
+    }
+    SrgbQuantization { codes, boundaries }
+});
+
+impl SrgbQuantization {
+    #[inline]
+    pub(crate) fn byte(&self, value: f32) -> u8 {
+        let value = value.max(0.0).min(1.0);
+        let bucket = (value * BUCKETS as f32) as usize;
+        // Each bucket crosses at most one boundary.
+        let code = self.codes[bucket];
+        code + (value >= self.boundaries[code as usize]) as u8
+    }
+}
 
 #[inline]
 pub(crate) fn shift_div_255(value: u32) -> u32 {
@@ -33,13 +72,6 @@ pub(crate) fn straight_rgba8_over(mut destination: [u8; 4], rgb: [u8; 3], alpha:
     destination
 }
 
-pub(crate) fn srgb_byte(value: f32, codes: &[u8; BUCKETS + 1], boundaries: &[f32; 256]) -> u8 {
-    let value = value.max(0.0).min(1.0);
-    let bucket = (value * BUCKETS as f32) as usize;
-    let code = codes[bucket];
-    code + (value >= boundaries[code as usize]) as u8
-}
-
 pub(crate) fn unit_byte(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8
 }
@@ -54,60 +86,63 @@ pub(crate) fn encode_pixel([r, g, b, alpha]: [f32; 4], encode_rgb: impl Fn([f32;
     }
 }
 
-fn encode_rgba(
-    pixels: &[[f32; 4]], output: &mut [MaybeUninit<[u8; 4]>],
-    encode_rgb: impl Fn([f32; 3]) -> [u8; 3],
-) {
-    for (&pixel, destination) in pixels.iter().zip(output) {
-        destination.write(encode_pixel(pixel, &encode_rgb));
-    }
+pub(crate) enum ColorEncoding {
+    Srgb(&'static SrgbQuantization),
+    Linear,
+    Working { transfer: TransferRgb, params: [f32; 3], gray: bool },
 }
 
-/// Encode a contiguous batch using quantization boundaries from the reference
-/// f32 transfer function. Any bucket crosses at most one 8-bit boundary.
-///
-/// # Safety
-/// The input and output each contain count RGBA pixels and do not overlap.
-/// The two lookup buffers are readable for their fixed lengths. Code 255
-/// has an infinite next boundary and the transfer maps to 0 through 255.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_encode_srgb_v1(
-    pixels: *const [f32; 4],
-    count: usize,
-    codes: *const [u8; BUCKETS + 1],
-    boundaries: *const [f32; 256],
-    output: *mut MaybeUninit<[u8; 4]>,
-) {
-    let (pixels, codes, boundaries, output) = unsafe {
-        (
-            from_raw_parts(pixels, count),
-            &*codes,
-            &*boundaries,
-            from_raw_parts_mut(output, count),
-        )
-    };
-    encode_rgba(pixels, output, |rgb| rgb.map(|v| srgb_byte(v, codes, boundaries)));
+impl ColorEncoding {
+    pub(crate) fn working(space: &str) -> Self {
+        let transfer = document_transfer(space, true);
+        let gray = matches!(space, "gray-g22" | "gray-linear");
+        match transfer.kind {
+            1 => Self::Srgb(&SRGB_QUANTIZATION),
+            0 if !gray => Self::Linear,
+            kind => Self::Working {
+                transfer: select_transfer::<true>(kind),
+                params: transfer.curve.map(|value| value as f32),
+                gray,
+            },
+        }
+    }
+
+    pub(crate) fn write<T>(
+        &self, pixels: &[[f32; 4]], output: &mut [T], store: impl FnMut(&mut T, [u8; 4]),
+    ) {
+        fn write_pixels<T>(
+            pixels: &[[f32; 4]], output: &mut [T], mut store: impl FnMut(&mut T, [u8; 4]),
+            encode: impl Fn([f32; 3]) -> [u8; 3],
+        ) {
+            for (&pixel, target) in pixels.iter().zip(output) {
+                store(target, encode_pixel(pixel, &encode));
+            }
+        }
+        match *self {
+            Self::Srgb(codes) => write_pixels(pixels, output, store, |rgb| rgb.map(|c| codes.byte(c))),
+            Self::Linear => write_pixels(pixels, output, store, |rgb| rgb.map(unit_byte)),
+            Self::Working { transfer, params, gray } =>
+                write_pixels(pixels, output, store, |rgb| transfer(rgb, params, gray).map(unit_byte)),
+        }
+    }
 }
 
 /// Pack an image document using its existing working-space transfer curve.
 ///
 /// # Safety
 /// Input and output each contain count aligned, disjoint pixels.
-/// Kind is one of the six documented document transfer curve kinds.
+/// Space names the working color space and is readable for space_length bytes.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_encode_working_rgba_v1(
-    pixels: *const [f32; 4], count: usize, kind: u8, params: &[f32; 3], gray: bool,
+pub unsafe extern "C" fn arachne_encode_working_rgba_v2(
+    pixels: *const [f32; 4], count: usize, space: *const u8, space_length: usize,
     output: *mut MaybeUninit<[u8; 4]>,
-) {
+) -> bool {
+    let Ok(space) = std::str::from_utf8(unsafe { from_raw_parts(space, space_length) }) else { return false };
     let (pixels, output) = unsafe {
         (from_raw_parts(pixels, count), from_raw_parts_mut(output, count))
     };
-    if kind == 0 && !gray {
-        encode_rgba(pixels, output, |rgb| rgb.map(unit_byte));
-    } else {
-        let transfer = select_transfer::<true>(kind);
-        encode_rgba(pixels, output, |rgb| transfer(rgb, *params, gray).map(unit_byte));
-    }
+    ColorEncoding::working(space).write(pixels, output, |out, pixel| { out.write(pixel); });
+    true
 }
 
 pub(crate) struct DecodeRgba<'a> {

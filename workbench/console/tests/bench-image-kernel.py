@@ -221,9 +221,9 @@ if action=='compare':
         kernel_name='paint_surface.pixel_union_kernel'
         kernel=pixel_union_kernel
     elif mode.startswith('encode-'):
-        from paint_kernel import srgb_encoding_kernel
+        from paint_kernel import document_encoding_kernel
         from blend_reference import encode_document_reference
-        kernel=srgb_encoding_kernel
+        kernel=document_encoding_kernel
     elif mode=='decode-dense':
         from paint_kernel import rgba_decoding_kernel
         kernel_name='image_documents.rgba_decoding_kernel'

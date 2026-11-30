@@ -1,7 +1,6 @@
 //! Color selection and scanline flood fill for the drawing workspace.
 
-use crate::color_pixels::{srgb_byte, unit_byte, BUCKETS};
-use crate::transfer::select_transfer;
+use crate::color_pixels::{unit_byte, ColorEncoding};
 use std::mem::MaybeUninit;
 use std::ops::Range;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -201,11 +200,8 @@ pub struct Bucket {
     bounds: [usize; 4],
     atlas_width: usize,
     seed: [usize; 2],
-    transfer: [f32; 3],
     opacity: f32,
     tolerance: u8,
-    kind: u8,
-    gray: bool,
     weighted: bool,
     contiguous: bool,
 }
@@ -226,16 +222,15 @@ type BucketOutput = unsafe extern "C" fn(usize, &mut *mut MaybeUninit<i32>, &mut
 /// Sorted unique layer IDs, alpha and RGB contain count matching entries and
 /// may be null for an empty layer. Bounds are [top, bottom, left, right] and
 /// seed is [row, column] inside the bounds. Atlas IDs fit in i32. The optional
-/// selection has one byte per tile pixel. The transfer kind is 0 through 5.
+/// selection has one byte per tile pixel. Space is a readable UTF-8 name.
 /// The callback lends disjoint writable ID and weight slices of the requested
-/// length for the rest of the call. When provided, sRGB quantization tables
-/// hold the codes and the next boundary for each bucket.
+/// length for the rest of the call.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_fill_sparse_bucket_v1(
+pub unsafe extern "C" fn arachne_fill_sparse_bucket_v2(
     bucket: &Bucket, ids: *const i32, alpha: *const f32, premult: *const [f32; 3],
-    count: usize, selection: *const u8, codes: Option<&[u8; BUCKETS + 1]>,
-    boundaries: Option<&[f32; 256]>, output: BucketOutput,
+    count: usize, selection: *const u8, space: *const u8, space_length: usize, output: BucketOutput,
 ) {
+    let Ok(space) = std::str::from_utf8(unsafe { from_raw_parts(space, space_length) }) else { return };
     let [top, bottom, left, right] = bucket.bounds;
     let [row, column] = bucket.seed;
     let [width, height] = [right - left, bottom - top];
@@ -252,13 +247,13 @@ pub unsafe extern "C" fn arachne_fill_sparse_bucket_v1(
             (from_raw_parts(ids, count), from_raw_parts(alpha, count), from_raw_parts(premult, count))
         };
         let mut pixels = vec![0; area];
-        if let (Some(codes), Some(boundaries)) = (codes, boundaries) {
-            sparse_flood_matches(ids, alpha, premult, bucket,
-                |rgb| rgb.map(|value| srgb_byte(value, codes, boundaries)), &mut pixels);
-        } else {
-            let transfer = select_transfer::<true>(bucket.kind);
-            sparse_flood_matches(ids, alpha, premult, bucket,
-                |rgb| transfer(rgb, bucket.transfer, bucket.gray).map(unit_byte), &mut pixels);
+        match ColorEncoding::working(space) {
+            ColorEncoding::Srgb(table) => sparse_flood_matches(ids, alpha, premult, bucket,
+                |rgb| rgb.map(|value| table.byte(value)), &mut pixels),
+            ColorEncoding::Linear => sparse_flood_matches(ids, alpha, premult, bucket,
+                |rgb| rgb.map(unit_byte), &mut pixels),
+            ColorEncoding::Working { transfer, params, gray } => sparse_flood_matches(ids, alpha, premult, bucket,
+                |rgb| transfer(rgb, params, gray).map(unit_byte), &mut pixels),
         }
         pixels
     });

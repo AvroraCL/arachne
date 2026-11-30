@@ -51,3 +51,22 @@ def reference_encode(c, space):
     return np.where(c<=.0031308,c*12.92,1.055*np.maximum(c,0)**(1/2.4)-.055)
 
 
+def srgb_quantization_reference():
+    from image_color_spaces import encode
+
+    def quantize(linear):
+        return np.rint(np.clip(encode(linear,'srgb'),0,1)*255).astype(np.uint8)
+
+    # Search the actual float32 conversion boundaries. A discretized gamma
+    # curve alone would round colors differently at bin edges.
+    codes = quantize(np.arange(4097,dtype=np.float32)/4096)
+    low = np.zeros(255,dtype=np.uint32)
+    high = np.full_like(low,np.float32(1).view(np.uint32))
+    desired = np.arange(1,256,dtype=np.uint8)
+    while np.any(low<high):
+        mid = (low+high)//2
+        below = quantize(mid.view(np.float32))<desired
+        low = np.where(below,mid+1,low)
+        high = np.where(below,high,mid)
+    boundaries = np.concatenate((low.view(np.float32),np.array([np.inf],dtype=np.float32)))
+    return codes,boundaries
