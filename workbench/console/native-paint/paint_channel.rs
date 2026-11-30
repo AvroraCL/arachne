@@ -12,6 +12,33 @@ fn spatial_coordinate_key(value: f32) -> u32 {
     if bits & (1 << 31) == 0 { bits ^ (1 << 31) } else { !bits }
 }
 
+fn spatial_record(x: f32, id: i32) -> u64 {
+    (u64::from(spatial_coordinate_key(x)) << 32) | id as u64
+}
+
+pub(crate) fn spatial_records(atlas: &[[f32; 3]], ids: &[i32]) -> Vec<u64> {
+    let mut records: Vec<_> = ids.iter().map(|&id| spatial_record(atlas[id as usize][0], id)).collect();
+    records.sort_unstable();
+    records
+}
+
+pub(crate) fn spatial_span(records: &[u64], x: f32, radius: f32) -> [usize; 2] {
+    [x - radius, x + radius].map(|limit| {
+        let first = u64::from(spatial_coordinate_key(limit)) << 32;
+        records.partition_point(|&record| record < first)
+    })
+}
+
+pub(crate) fn spatial_stamp_distance([x, y, z]: [f32; 3], depth: f32, radius: f32, depth_limit: f32) -> Option<f32> {
+    if !(depth.abs() < depth_limit) { return None; }
+    let distance = (x * x + y * y + z * z).sqrt() / radius;
+    (distance < 1.0).then_some(distance)
+}
+
+pub(crate) fn spatial_stamp_opacity(distance: f32, softness: f32, pressure_opacity: f32) -> f32 {
+    ((1.0 - distance) / softness).clamp(0.0, 1.0) * pressure_opacity
+}
+
 /// Index the atlas by X and order equal coordinates by atlas ID. Each entry
 /// packs the coordinate key in the high bits and its ID in the low bits.
 ///
@@ -28,7 +55,7 @@ pub unsafe extern "C" fn arachne_index_spatial_stamps_v2(
          from_raw_parts_mut(records, count))
     };
     for (&id, key) in ids.iter().zip(keys) {
-        key.write((u64::from(spatial_coordinate_key(atlas[id as usize][0])) << 32) | id as u64);
+        key.write(spatial_record(atlas[id as usize][0], id));
     }
     // Every output slot has been initialized and can now be sorted in place.
     unsafe { from_raw_parts_mut(records.cast::<u64>(), count) }.sort_unstable();
@@ -44,10 +71,7 @@ pub unsafe extern "C" fn arachne_spatial_stamp_span_v2(
     records: *const u64, count: usize, x: f32, radius: f32, span: &mut [usize; 2],
 ) {
     let records = unsafe { from_raw_parts(records, count) };
-    *span = [x - radius, x + radius].map(|limit| {
-        let first = u64::from(spatial_coordinate_key(limit)) << 32;
-        records.partition_point(|&record| record < first)
-    });
+    *span = spatial_span(records, x, radius);
 }
 
 fn bound_spatial(
@@ -118,12 +142,8 @@ pub unsafe extern "C" fn arachne_clip_spatial_stamp_v1(
          from_raw_parts_mut(selected, count), from_raw_parts_mut(distance, count))
     };
     let mut used = 0;
-    for ((&id, &[x, y, z]), &depth) in ids.iter().zip(offsets).zip(depths) {
-        if !(depth.abs() < depth_limit) {
-            continue;
-        }
-        let normalized = (x * x + y * y + z * z).sqrt() / radius;
-        if normalized < 1.0 {
+    for ((&id, &offset), &depth) in ids.iter().zip(offsets).zip(depths) {
+        if let Some(normalized) = spatial_stamp_distance(offset, depth, radius, depth_limit) {
             selected[used].write(id);
             distance[used].write(normalized);
             used += 1;
@@ -158,7 +178,7 @@ pub unsafe extern "C" fn arachne_spatial_stamp_falloff_v1(
             for (((&id, &face), &distance), &facing) in ids.iter().zip(faces).zip(distances).zip(facing) {
                 if facing > 0.25 && objects.get(face as usize).is_some_and(|&object| i64::from(object) == hit_object) {
                     selected[used].write(id);
-                    opacity[used].write(((1.0 - distance) / softness).clamp(0.0, 1.0) * pressure_opacity);
+                    opacity[used].write(spatial_stamp_opacity(distance, softness, pressure_opacity));
                     used += 1;
                 }
             }

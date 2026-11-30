@@ -1,11 +1,12 @@
 //! Bake material fills, decals and their masked folders in Rust.
 mod decal;
-mod mask_region;
+mod mask_brush;
 mod mask_strokes;
+mod mask_surface;
 
 use self::decal::Decal;
-use self::mask_region::RegionSurfaces;
 use self::mask_strokes::MaskStroke;
+use self::mask_surface::MaskSurfaces;
 use crate::fill_frames::{RegisteredFillFrames, Request as FillFramesRequest};
 use crate::fill_projection::{finish_normals, Samples};
 use crate::fill_tile::{ProjectedTile, ProjectionSettings};
@@ -694,7 +695,7 @@ impl Stack {
             .iter()
             .flatten()
             .any(|layer| layer.mask_plan.needs_creases());
-        let current_regions = self.layers.iter().flatten().any(|layer| {
+        let current_spatial_masks = self.layers.iter().flatten().any(|layer| {
             matches!(&layer.mask_strokes, Some(MaskStrokes::Authored(strokes))
                 if strokes.iter().any(|stroke| stroke.needs_mesh(current_binding)))
         });
@@ -712,7 +713,7 @@ impl Stack {
         }
         let current = by_binding.remove(&None).unwrap_or_default();
         let needs_mesh = generated
-            || current_regions
+            || current_spatial_masks
             || triplanar_normals.is_some()
             || current.iter().any(|decal| decal.requires_mesh());
         let needs_top = !scope || current.iter().any(|decal| decal.requires_top());
@@ -721,7 +722,7 @@ impl Stack {
                 MaterialMesh::load(&source.bundle, &source.cache_run.join("mapping/faces.npz"))
             })
             .transpose()?;
-        let mut regions = RegionSurfaces::new(
+        let mut surfaces = MaskSurfaces::new(
             current_binding,
             primary_mesh.as_ref(),
             &source.cache_run,
@@ -777,11 +778,11 @@ impl Stack {
                 layer.mask_strokes = Some(MaskStrokes::Sampled(mask_strokes::replay(
                     strokes,
                     &atlas,
-                    &mut regions,
+                    &mut surfaces,
                 )?));
             }
         }
-        drop(regions);
+        drop(surfaces);
         let mask_angles = if creases {
             bake_creases(primary_mesh.as_ref().expect("edge masks have a mesh"))?
         } else {

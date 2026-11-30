@@ -1,8 +1,9 @@
-//! Resolve region masks on their authored surface and replay into current UVs.
+//! Resolve masks on their authored surface and replay into current UVs.
 
+use super::mask_brush::{BrushIndex, BrushScratch, BrushStroke, BrushSurface};
 use super::{Result, SurfaceSource};
 use crate::mask_replay::MaskHistory;
-use crate::material_atlas::MaterialAtlas;
+use crate::material_atlas::{MaterialAtlas, Positions};
 use crate::material_mesh::MaterialMesh;
 use crate::mesh_pick::{face_components, pick_registered_face, RegionFill};
 use crate::registration_cache::{CacheReader, FaceIndices};
@@ -108,18 +109,21 @@ struct Reference {
     topology: Topology,
     owners: FaceIndices,
     ids: Vec<i32>,
+    brush: Option<(Positions, BrushIndex)>,
 }
 
-pub(super) struct RegionSurfaces<'a> {
+pub(super) struct MaskSurfaces<'a> {
     current: &'a str,
     mesh: Option<&'a MaterialMesh>,
     topology: Topology,
     sources: &'a HashMap<String, SurfaceSource>,
     reference: Option<Reference>,
+    brush: Option<BrushIndex>,
+    scratch: BrushScratch,
     step: usize,
 }
 
-impl<'a> RegionSurfaces<'a> {
+impl<'a> MaskSurfaces<'a> {
     pub(super) fn new(
         current: &'a str,
         mesh: Option<&'a MaterialMesh>,
@@ -133,11 +137,39 @@ impl<'a> RegionSurfaces<'a> {
             topology: Topology::new(cache),
             sources,
             reference: None,
+            brush: None,
+            scratch: BrushScratch::default(),
             step,
         }
     }
 
-    pub(super) fn append(
+    fn prepare_reference(&mut self, key: &str) -> Result<()> {
+        if self
+            .reference
+            .as_ref()
+            .is_some_and(|source| source.key == key)
+        {
+            return Ok(());
+        }
+        // Retain one historical atlas at a time. Only spatial brushes need
+        // its position map, so load that lazily on the first such stroke.
+        self.reference = None;
+        let source = &self.sources.get(key).ok_or("绘制表面版本尚未准备")?.source;
+        let mesh = MaterialMesh::load(&source.bundle, &source.cache_run.join("mapping/faces.npz"))?;
+        let (owners, ids) =
+            MaterialAtlas::region_texels(&source.cache_run, &source.material, self.step)?;
+        self.reference = Some(Reference {
+            key: key.to_owned(),
+            mesh,
+            topology: Topology::new(&source.cache_run),
+            owners,
+            ids,
+            brush: None,
+        });
+        Ok(())
+    }
+
+    pub(super) fn append_region(
         &mut self,
         stroke: &RegionStroke,
         atlas: &MaterialAtlas,
@@ -148,29 +180,7 @@ impl<'a> RegionSurfaces<'a> {
             .as_deref()
             .filter(|&key| key != self.current)
         {
-            if self
-                .reference
-                .as_ref()
-                .is_none_or(|source| source.key != key)
-            {
-                // Keep one historical atlas at a time. Position maps are not
-                // needed for a fill once the registered triangle was picked.
-                self.reference = None;
-                let source = &self.sources.get(key).ok_or("绘制表面版本尚未准备")?.source;
-                let mesh = MaterialMesh::load(
-                    &source.bundle,
-                    &source.cache_run.join("mapping/faces.npz"),
-                )?;
-                let (owners, ids) =
-                    MaterialAtlas::region_texels(&source.cache_run, &source.material, self.step)?;
-                self.reference = Some(Reference {
-                    key: key.to_owned(),
-                    mesh,
-                    topology: Topology::new(&source.cache_run),
-                    owners,
-                    ids,
-                });
-            }
+            self.prepare_reference(key)?;
             let source = self
                 .reference
                 .as_mut()
@@ -188,6 +198,63 @@ impl<'a> RegionSurfaces<'a> {
                 history.append_region(&region, &atlas.ids, &atlas.owner);
             }
         }
+        Ok(())
+    }
+
+    pub(super) fn append_brush(
+        &mut self,
+        stroke: &BrushStroke,
+        atlas: &MaterialAtlas,
+        history: &mut MaskHistory,
+    ) -> Result<()> {
+        let (ids, weights) = if let Some(key) = stroke
+            .surface_binding
+            .as_deref()
+            .filter(|&key| key != self.current)
+        {
+            self.prepare_reference(key)?;
+            let reference = self
+                .reference
+                .as_mut()
+                .expect("reference surface was prepared");
+            if reference.brush.is_none() {
+                let source = &self.sources[key].source;
+                let positions =
+                    MaterialAtlas::brush_positions(&source.cache_run, &source.material, self.step)?;
+                let index = BrushIndex::new(&positions, &reference.ids, &reference.mesh);
+                reference.brush = Some((positions, index));
+            }
+            let (positions, index) = reference
+                .brush
+                .as_ref()
+                .expect("reference brush index was prepared");
+            index.samples(
+                stroke,
+                BrushSurface {
+                    positions,
+                    owners: &reference.owners,
+                    mesh: &reference.mesh,
+                    allowed: &atlas.allowed,
+                },
+                &mut self.scratch,
+            )?
+        } else {
+            let mesh = self.mesh.ok_or("三维蒙版笔触缺少登记模型表面")?;
+            let index = self
+                .brush
+                .get_or_insert_with(|| BrushIndex::new(&atlas.positions, &atlas.ids, mesh));
+            index.samples(
+                stroke,
+                BrushSurface {
+                    positions: &atlas.positions,
+                    owners: &atlas.owner,
+                    mesh,
+                    allowed: &atlas.allowed,
+                },
+                &mut self.scratch,
+            )?
+        };
+        history.append(ids, weights, stroke.value);
         Ok(())
     }
 }

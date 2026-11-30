@@ -363,6 +363,13 @@ impl FaceIndices {
         }
     }
 
+    pub(crate) fn get(&self, index: usize) -> Option<i64> {
+        match self {
+            Self::Narrow(values) => values.get(index).copied().map(i64::from),
+            Self::Wide(values) => values.get(index).copied(),
+        }
+    }
+
     pub(crate) fn retain_valid(&mut self, valid: &[u8]) {
         let mut flags = valid.iter();
         match self {

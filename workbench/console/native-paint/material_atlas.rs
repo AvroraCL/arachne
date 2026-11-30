@@ -133,6 +133,15 @@ fn read_flags(map: &mut CacheReader, step: usize) -> Result<AtlasFlags> {
     Ok(AtlasFlags { owner, protected, collision, allowed, ids })
 }
 
+fn read_positions(map: &mut CacheReader, step: usize) -> Result<Positions> {
+    let xyz = [Some(ATLAS), Some(ATLAS), Some(3)];
+    match map.array_format("xyz")? {
+        (b'f', 4, _) => Ok(Positions::Narrow(map.array("xyz", &xyz, step)?)),
+        (b'f', 8, _) => Ok(Positions::Wide(map.array("xyz", &xyz, step)?)),
+        _ => Err("原 UV 缓存的表面坐标格式无效".into()),
+    }
+}
+
 impl MaterialAtlas {
     pub(crate) fn bake_surface(
         cache: PathBuf,
@@ -170,6 +179,11 @@ impl MaterialAtlas {
         Ok((owner, ids))
     }
 
+    pub(crate) fn brush_positions(cache: &Path, material: &str, step: usize) -> Result<Positions> {
+        let (_, mut map) = open_atlas(cache, material, step)?;
+        read_positions(&mut map, step)
+    }
+
     fn load(request: Request) -> Result<Self> {
         let Request {
             cache,
@@ -179,12 +193,7 @@ impl MaterialAtlas {
             surface_only,
         } = request;
         let (report, mut map) = open_atlas(&cache, &material, step)?;
-        let xyz = [Some(ATLAS), Some(ATLAS), Some(3)];
-        let positions = match map.array_format("xyz")? {
-            (b'f', 4, _) => Positions::Narrow(map.array("xyz", &xyz, step)?),
-            (b'f', 8, _) => Positions::Wide(map.array("xyz", &xyz, step)?),
-            _ => return Err("原 UV 缓存的表面坐标格式无效".into()),
-        };
+        let positions = read_positions(&mut map, step)?;
         let AtlasFlags { owner, protected, collision, allowed, ids } = read_flags(&mut map, step)?;
         let mut atlas = Self {
             side: (ATLAS - step / 2).div_ceil(step),

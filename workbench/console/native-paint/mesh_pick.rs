@@ -7,16 +7,21 @@ use std::slice::{from_raw_parts, from_raw_parts_mut};
 type Point = [f32; 3];
 type Triangle = [Point; 3];
 
-fn difference(a: Point, b: Point) -> Point {
+pub(crate) fn difference(a: Point, b: Point) -> Point {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-fn cross(a: Point, b: Point) -> Point {
+pub(crate) fn cross(a: Point, b: Point) -> Point {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
-fn dot(a: Point, b: Point) -> f32 {
+pub(crate) fn dot(a: Point, b: Point) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+pub(crate) fn normalized(normal: Point) -> Option<Point> {
+    let magnitude = dot(normal, normal).sqrt();
+    (magnitude > 0.0).then(|| normal.map(|coordinate| coordinate / magnitude))
 }
 
 fn distance_to_face([a, b, c]: Triangle, point: Point, tolerance: f32) -> Option<f32> {
@@ -64,11 +69,7 @@ pub(crate) fn pick_registered_face(
     triangles: &[Triangle], normals: &[Point], point: Point, normal: Point,
 ) -> Option<usize> {
     const TOLERANCE: f32 = 0.0005;
-    let magnitude = dot(normal, normal).sqrt();
-    if magnitude == 0.0 {
-        return None;
-    }
-    let normal = normal.map(|coordinate| coordinate / magnitude);
+    let normal = normalized(normal)?;
     let candidates = triangles.iter().zip(normals).enumerate().filter_map(|(id, (triangle, &face_normal))| {
         (0..3).all(|axis| {
             let [a, b, c] = triangle.map(|vertex| vertex[axis]);
@@ -77,6 +78,134 @@ pub(crate) fn pick_registered_face(
         }).then(|| (id, dot(face_normal, normal)))
     });
     best_face(triangles, candidates, point, TOLERANCE)
+}
+
+fn triangle_bounds(triangle: &Triangle) -> [Point; 2] {
+    let [a, b, c] = triangle;
+    [
+        std::array::from_fn(|i| a[i].min(b[i]).min(c[i])),
+        std::array::from_fn(|i| a[i].max(b[i]).max(c[i])),
+    ]
+}
+
+struct FaceBins {
+    axes: [usize; 2],
+    origin: Point,
+    scale: [f32; 2],
+    side: usize,
+    cells: Vec<Vec<usize>>,
+}
+
+impl FaceBins {
+    fn cell(&self, point: Point) -> [usize; 2] {
+        std::array::from_fn(|i| {
+            let axis = self.axes[i];
+            (((point[axis] - self.origin[axis]) * self.scale[i]) as usize).min(self.side - 1)
+        })
+    }
+
+    fn new(bounds: &[[Point; 2]]) -> Option<Self> {
+        if bounds.len() < 1024 { return None; }
+        let mut origin = [f32::INFINITY; 3];
+        let mut end = [f32::NEG_INFINITY; 3];
+        for [low, high] in bounds {
+            for i in 0..3 {
+                origin[i] = origin[i].min(low[i]);
+                end[i] = end[i].max(high[i]);
+            }
+        }
+        let span = difference(end, origin);
+        let mut axes = [0, 1, 2];
+        axes.sort_by(|&a, &b| span[a].total_cmp(&span[b]));
+        let axes = [axes[1], axes[2]];
+        for side in [64, 32, 16, 8] {
+            let scale = axes.map(|axis| side as f32 / span[axis].max(1e-8));
+            let mut grid = Self { axes, origin, scale, side, cells: Vec::new() };
+            let windows: Vec<_> = bounds.iter().map(|b| b.map(|point| grid.cell(point))).collect();
+            let entries: usize = windows.iter().map(|&[[x0,y0],[x1,y1]]| (x1-x0+1)*(y1-y0+1)).sum();
+            if entries > 8 * bounds.len() { continue; }
+            grid.cells.resize_with(side * side, Vec::new);
+            for (face, [[x0,y0],[x1,y1]]) in windows.into_iter().enumerate() {
+                for y in y0..=y1 {
+                    for x in x0..=x1 { grid.cells[y*side+x].push(face); }
+                }
+            }
+            return Some(grid);
+        }
+        None
+    }
+}
+
+pub(crate) struct RegisteredFacePicker {
+    bounds: Vec<[Point; 2]>,
+    bins: Option<FaceBins>,
+}
+
+impl RegisteredFacePicker {
+    pub(crate) fn new(triangles: &[Triangle]) -> Self {
+        let bounds: Vec<_> = triangles.iter().map(triangle_bounds).collect();
+        let bins = FaceBins::new(&bounds);
+        Self { bounds, bins }
+    }
+
+    pub(crate) fn pick(
+        &self, triangles: &[Triangle], normals: &[Point], point: Point, normal: Point, tolerance: f32,
+        scratch: &mut Vec<usize>,
+    ) -> Option<usize> {
+        let low = point.map(|c| c - tolerance);
+        let high = point.map(|c| c + tolerance);
+        let select = |id: usize| {
+            let [a,b] = self.bounds[id];
+            (0..3).all(|axis| a[axis] <= high[axis] && b[axis] >= low[axis]).then(|| (id, dot(normals[id], normal)))
+        };
+        if let Some(grid) = &self.bins {
+            let [x0,y0] = grid.cell(low);
+            let [x1,y1] = grid.cell(high);
+            let faces = if x0 == x1 && y0 == y1 {
+                &grid.cells[y0 * grid.side + x0]
+            } else {
+                scratch.clear();
+                for y in y0..=y1 {
+                    for x in x0..=x1 { scratch.extend_from_slice(&grid.cells[y * grid.side + x]); }
+                }
+                // Triangle order is the tie-breaker at coincident faces.
+                scratch.sort_unstable();
+                scratch.dedup();
+                scratch
+            };
+            best_face(triangles, faces.iter().copied().filter_map(select), point, tolerance)
+        } else {
+            best_face(triangles, (0..self.bounds.len()).filter_map(select), point, tolerance)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn brush_face_bins_keep_coincident_faces_in_registered_order() {
+        let mut triangles = Vec::new();
+        for y in 0..40 {
+            for x in 0..40 {
+                let (x, y) = (x as f32, y as f32);
+                triangles.push([[x, y, 0.0], [x + 1.0, y, 0.0], [x, y + 1.0, 0.0]]);
+            }
+        }
+        let face = 14 * 40 + 8;
+        triangles.push(triangles[face]);
+        let normals = vec![[0.0, 0.0, 1.0]; triangles.len()];
+        let picker = RegisteredFacePicker::new(&triangles);
+        let grid = picker.bins.as_ref().expect("large surface is indexed");
+        let mut scratch = Vec::new();
+        let tolerance = 0.008;
+        let point = [8.123, 14.32, 0.003];
+        assert_ne!(grid.cell([point[0] - tolerance, point[1], 0.0]),
+                   grid.cell([point[0] + tolerance, point[1], 0.0]));
+        assert_eq!(picker.pick(&triangles, &normals, point, normals[0], tolerance, &mut scratch), Some(face));
+        assert_eq!(picker.pick(&triangles, &normals, point, normals[0], 0.0005, &mut scratch), None);
+    }
 }
 
 /// Pick the best candidate in incoming atlas face order.

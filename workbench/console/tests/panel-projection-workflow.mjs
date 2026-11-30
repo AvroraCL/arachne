@@ -198,12 +198,20 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   ]});
   const regionId=regionLayer.paint.layers.at(-1).id;
   // This point leaves the panel entirely after it moves +.075 on X.
-  const regionPaint=await api(paint+'/commands',{revision:regionLayer.revision,operations:[
+  const trianglePaint=await api(paint+'/commands',{revision:regionLayer.revision,operations:[
     {op:'stroke',target:'mask',id:regionId,stroke:{region:'triangle',hit:[-.99,-.53,0,0,0,1],value:1,opacity:1}}
+  ]});
+  const triangleMask=await sample(trianglePaint,undefined,regionId);
+  const regionPaint=await api(paint+'/commands',{revision:trianglePaint.revision,operations:[
+    {op:'stroke',target:'mask',id:regionId,stroke:{radius:.11,hardness:.42,opacity:.74,mirrorX:true,value:.32,
+      stamps:[[-.985,-.53,0,0,0,1,.21],[-.967,-.483,0,0,0,1,.7],[-.95,-.438,0,0,0,1],
+        [-.62,.8,0,0,0,1,0]]}}
   ]});
   const originalMask=await sample(regionPaint,undefined,regionId);
   const regionPixels=Array.from({length:256*256},(_,i)=>originalMask[i*15]);
   assert.ok(regionPixels.filter(value=>value===255).length>100);
+  assert.ok(regionPixels.some((value,i)=>i%256>185&&triangleMask[i*15]===0&&value>8&&value<255),
+    'mirror must paint the opposite side at partial pressure');
   const viewport=await api(url+'/viewport');
   const topology=await api((await api(url+'/viewport/topology',{})).url);
   const glb=await fs.readFile(legacy.source.reviewSource);
@@ -214,11 +222,12 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
     steps,nativeSteps:nativeModelSteps(model,steps,topology)
   }});
   assert.equal(modeled.paint.layers.find(layer=>layer.id===projectedDecal.id).surfaceBinding,'original');
-  assert.equal(modeled.paint.layers.find(layer=>layer.id===regionId).maskStrokes[0].surfaceBinding,'original');
+  assert.deepEqual(modeled.paint.layers.find(layer=>layer.id===regionId).maskStrokes.map(stroke=>stroke.surfaceBinding),
+    ['original','original']);
   const movedMask=await sample(modeled,undefined,regionId);
   assert.deepEqual(Array.from({length:256*256},(_,i)=>movedMask[i*15]),regionPixels);
   const modeledBake=await compareFrozenBake(modeled,'decal-on-frozen-surface');
-  console.log('Spatial decals and a triangle mask preserve their original surface after a model edit and match the 4K reference.');
+  console.log('Spatial decals, a triangle mask and a mirrored pressure stroke preserve their authored surface after a model edit.');
   const maskedFolder=await api(paint+'/commands',{revision:modeled.revision,operations:[
     {op:'add',kind:'group',patch:{name:'带噪声的磨损蒙版',mask:maps.color,maskEnabled:true,opacity:.73,maskEffects:[
       {...newMaskEffect('edgeWear'),edge:'both',width:8,blend:'add'},
@@ -262,6 +271,9 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
     {op:'stroke',target:'mask',id:fillId,stroke:{region:'mesh',hit:[.625,-.333,0,0,0,1],value:.75,opacity:.55}},
     {op:'stroke',target:'mask',id:fillId,stroke:{region:'polygon',hit:[.475,.333,0,0,0,1],value:.19,opacity:.68}},
     {op:'stroke',target:'mask',id:fillId,stroke:{region:'island',hit:[.8,.333,0,0,0,1],value:1,opacity:.37}},
+    {op:'stroke',target:'mask',id:fillId,stroke:{radius:.14,hardness:.37,opacity:.78,value:.07,
+      stamps:[[-.075,-.16,-.1,1,.03,1,.3],[-.028,-.12,-.147,1,.01,1,.74],
+        [-.005,-.055,-.17,1,.02,1,.86]]}},
     ...Array.from({length:65},(_,i)=>({op:'stroke',target:'mask',id:fillId,stroke:{
       uv:true,radius:.009,hardness:.35,opacity:.52,stamps:[[.1+i*.012,.45,i%2?.75:1]],
       value:i%3?.97:.02
@@ -272,7 +284,7 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   assert.notDeepEqual(brushedBake.paintReport.files,maskedBake.paintReport.files);
   assert.equal(brushedBake.paintReport.protectedTexelsWritten,0);
   assert.equal(brushedBake.paintReport.conflictTexelsWritten,0);
-  console.log('Pressure strokes, feathered regions and compacted mesh, polygon and island masks match the 4K texture and coverage bytes.');
+  console.log('UV and spatial pressure strokes, feathered regions and compacted fills match the 4K texture and coverage bytes.');
   if(process.env.ARACHNE_PROJECTION_EVIDENCE){
     const evidence=process.env.ARACHNE_PROJECTION_EVIDENCE;
     await fs.mkdir(evidence,{recursive:true});

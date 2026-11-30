@@ -1,6 +1,7 @@
 //! Replay authored UV strokes and surface region fills on the registered atlas.
 
-use super::mask_region::{RegionStroke, RegionSurfaces};
+use super::mask_brush::BrushStroke;
+use super::mask_surface::{MaskSurfaces, RegionStroke};
 use super::Result;
 use crate::brush::{arachne_emit_uv_brush_v1, rasterize_material_uv_brush};
 use crate::mask_replay::{MaskHistory, MaskPixels};
@@ -30,6 +31,7 @@ struct Block {
 pub(super) enum MaskStroke {
     Region(RegionStroke),
     Uv(Stroke),
+    Brush(BrushStroke),
 }
 
 #[derive(Deserialize)]
@@ -224,7 +226,12 @@ fn samples(
 
 impl MaskStroke {
     pub(super) fn needs_mesh(&self, current: &str) -> bool {
-        matches!(self, Self::Region(stroke) if stroke.surface_binding.as_deref().is_none_or(|key| key == current))
+        let binding = match self {
+            Self::Region(stroke) => &stroke.surface_binding,
+            Self::Brush(stroke) => &stroke.surface_binding,
+            Self::Uv(_) => return false,
+        };
+        binding.as_deref().is_none_or(|key| key == current)
     }
 }
 
@@ -246,13 +253,14 @@ pub(super) fn decode_strokes(strokes: Vec<Value>) -> Result<Vec<MaskStroke>> {
 pub(super) fn replay(
     strokes: Vec<MaskStroke>,
     atlas: &MaterialAtlas,
-    surfaces: &mut RegionSurfaces<'_>,
+    surfaces: &mut MaskSurfaces<'_>,
 ) -> Result<MaskPixels> {
     let mut history = MaskHistory::new(atlas.allowed.len());
     for stroke in strokes {
         match stroke {
-            MaskStroke::Region(stroke) => surfaces.append(&stroke, atlas, &mut history)?,
+            MaskStroke::Region(stroke) => surfaces.append_region(&stroke, atlas, &mut history)?,
             MaskStroke::Uv(stroke) => stroke.append(atlas, &mut history)?,
+            MaskStroke::Brush(stroke) => surfaces.append_brush(&stroke, atlas, &mut history)?,
         }
     }
     history
