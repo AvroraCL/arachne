@@ -415,14 +415,24 @@ pub fn prepare_text_asset(
     config: &Path,
     fallback: &Path,
     primary: &Path,
-) -> GlyphResult<([i64; 2], crate::asset_png::Asset)> {
+    previous: Option<(&Path, &str)>,
+) -> GlyphResult<Option<([i64; 2], crate::asset_png::Asset)>> {
+    // The caller supplies a previous asset only for unchanged editable text.
+    if let Some((file, expected)) = previous {
+        match crate::file_hash::file_sha256(file) {
+            Ok(digest) if digest == expected => return Ok(None),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
     let folder = config.parent().ok_or("文字贴图暂存路径无效")?;
     let output = folder.join("text.png");
     let origin = write_text_asset(config, fallback, primary, &output)?;
     if fs::metadata(&output)?.len() > 24 * 1024 * 1024 {
         return Err("素材须为完整的 PNG，且不超过 24 MiB 和 8192 像素宽高".into());
     }
-    Ok((origin, crate::asset_png::stage_project_png(&output, folder)?))
+    Ok(Some((origin, crate::asset_png::stage_project_png(&output, folder)?)))
 }
 
 pub fn write_text_asset(

@@ -102,6 +102,11 @@ pub(crate) struct BakeExpectation {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum BakeRequest {
+    Produced {
+        folder: PathBuf,
+        #[serde(flatten)]
+        expected: BakeExpectation,
+    },
     Verify {
         folder: PathBuf,
         #[serde(default)]
@@ -136,6 +141,14 @@ impl BakeFailure {
         Self { message: message.into(), code: None }
     }
 
+    fn revision(draft: bool) -> Self {
+        Self::changed(if draft {
+            "Cycles 视口贴图与当前修订不一致"
+        } else {
+            "请先生成当前修订的有效预览"
+        })
+    }
+
     fn file(name: &str, reason: Reason) -> Self {
         match reason {
             Reason::Changed => Self::changed("预览贴图尺寸或指纹变化"),
@@ -157,21 +170,13 @@ pub(crate) fn check_file(check: &Check, buffer: &mut [u8]) -> Result<(), Reason>
         .and_then(|file| verify_reader(file, check, buffer))
 }
 
-pub(crate) fn check_bake(
-    folder: &Path,
-    report: &Value,
+fn baked_files<'a>(
+    report: &'a Value,
     expected: &BakeExpectation,
     revision: u64,
-    buffer: &mut [u8],
-) -> Result<(), BakeFailure> {
+) -> Result<&'a serde_json::Map<String, Value>, BakeFailure> {
     let size = if expected.draft { 1024 } else { 4096 };
-    let mismatch = || {
-        BakeFailure::changed(if expected.draft {
-            "Cycles 视口贴图与当前修订不一致"
-        } else {
-            "请先生成当前修订的有效预览"
-        })
-    };
+    let mismatch = || BakeFailure::revision(expected.draft);
     let files = report["files"].as_object().ok_or_else(mismatch)?;
     let full_count = baked_material_files().len();
     let allowed_count = files.len() == full_count || expected.allow_legacy_files && files.len() == 3;
@@ -200,17 +205,25 @@ pub(crate) fn check_bake(
             return Err(BakeFailure::changed("贴图输入或烘焙版本已变化"));
         }
     }
+    Ok(files)
+}
 
+fn read_bake_report(folder: &Path) -> Result<Value, BakeFailure> {
     let on_disk = File::open(folder.join("report.json"))
         .map_err(|error| BakeFailure::file("report.json", error.into()))?;
-    let on_disk: Value = serde_json::from_reader(io::BufReader::new(on_disk))
-        .map_err(|_| BakeFailure::changed("预览校验报告变化"))?;
-    if !equal_json_values(report, &on_disk) {
-        return Err(BakeFailure::changed("预览校验报告变化"));
-    }
+    serde_json::from_reader(io::BufReader::new(on_disk))
+        .map_err(|_| BakeFailure::changed("预览校验报告变化"))
+}
 
+fn check_baked_channels(
+    folder: &Path,
+    files: &serde_json::Map<String, Value>,
+    draft: bool,
+    buffer: &mut [u8],
+) -> Result<(), BakeFailure> {
+    let size = if draft { 1024 } else { 4096 };
     for (name, digest) in files {
-        let sha256 = digest.as_str().ok_or_else(mismatch)?;
+        let sha256 = digest.as_str().ok_or_else(|| BakeFailure::revision(draft))?;
         let check = Check {
             file: folder.join(name),
             sha256: sha256.into(),
@@ -219,6 +232,20 @@ pub(crate) fn check_bake(
         check_file(&check, buffer).map_err(|reason| BakeFailure::file(name, reason))?;
     }
     Ok(())
+}
+
+pub(crate) fn check_bake(
+    folder: &Path,
+    report: &Value,
+    expected: &BakeExpectation,
+    revision: u64,
+    buffer: &mut [u8],
+) -> Result<(), BakeFailure> {
+    let files = baked_files(report, expected, revision)?;
+    if !equal_json_values(report, &read_bake_report(folder)?) {
+        return Err(BakeFailure::changed("预览校验报告变化"));
+    }
+    check_baked_channels(folder, files, expected.draft, buffer)
 }
 
 pub(crate) fn check_graph(folder: &Path, report: &Value, buffer: &mut [u8]) -> Result<Value, BakeFailure> {
@@ -348,6 +375,12 @@ pub(crate) fn paint_bake_files(
     let request = serde_json::from_reader(input)?;
     let mut buffer = vec![0; 512 * 1024];
     let result = match request {
+        BakeRequest::Produced { folder, expected } => (|| {
+            let report = read_bake_report(&folder)?;
+            let files = baked_files(&report, &expected, expected.revision)?;
+            check_baked_channels(&folder, files, expected.draft, &mut buffer)?;
+            Ok(report)
+        })(),
         BakeRequest::Verify { folder, report, expected } =>
             check_bake(&folder, &report, &expected, expected.revision, &mut buffer).map(|()| Value::Null),
         BakeRequest::Graph { folder, report } => check_graph(&folder, &report, &mut buffer),

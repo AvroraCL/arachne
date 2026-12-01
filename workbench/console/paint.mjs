@@ -25,7 +25,7 @@ import {isDeepStrictEqual,promisify} from 'node:util';
 import {execFile} from 'node:child_process';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
-import {ROOT,DATA,read,commit,forkProject,projectDir,hash,atomic} from './store.mjs';
+import {ROOT,DATA,read,commit,forkProject,projectDir,atomic} from './store.mjs';
 import {workspacePathLayout} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
 import {seedGlbSlotMaps,publishWithRegistration} from './model-registration.mjs';
@@ -920,7 +920,7 @@ export async function importPaintFont(doc,request){
     return {document,id};
   });
 }
-function withRenderedText(doc,style,consume,signal){
+function withRenderedText(doc,style,consume,{signal,previous}={}){
   return withPaintAssetStage(doc,async stage=>{
     const input=path.join(stage,'text.json');
     await fsp.writeFile(input,JSON.stringify(style));
@@ -928,14 +928,17 @@ function withRenderedText(doc,style,consume,signal){
     const primary=files?path.join(ROOT,'public',files[style.weight===700&&files.length===2?1:0]):await paintFontFile(doc,style.font);
     let prepared;
     try{
+      const reuse=sha256(previous?.id)
+        ?[path.join(projectDir(doc.id),'assets','paint-'+previous.id+'.png'),previous.id]:[];
       const {stdout}=await renderTextFile(paintToolsExecutable(),['prepare-text-asset',
-        input,path.join(ROOT,'public',textFonts.sourceHan.paths[0]),primary],
+        input,path.join(ROOT,'public',textFonts.sourceHan.paths[0]),primary,...reuse],
       {windowsHide:true,timeout:10_000,maxBuffer:256*1024,signal});
       prepared=JSON.parse(stdout);
     }catch(error){
       if(signal?.aborted)throw error;
       throw Error(error.stderr?.trim().split(/\r?\n/).at(-1)||'无法生成文字贴图');
     }
+    if(prepared.reusePrevious)return consume(null);
     const png=stagedPaintAsset(doc,stage,prepared.asset,textLayerName(style)+'.png');
     return consume(png,path.join(stage,'prepared','paint-'+prepared.asset.id+'.png'),prepared.origin);
   });
@@ -987,7 +990,7 @@ export async function previewImageText(doc,request,{signal,materialInput}={}){
     if(Object.hasOwn(input.assets,png.entry.id))input.assets[png.entry.id]=file;
     // Once queued, the compositor owns this temporary PNG until it replies.
     return livePaint(input);
-  },signal);
+  },{signal});
 }
 
 export async function savePaintText(doc,{revision,text,placement,layerId,documentId}){
@@ -1001,22 +1004,17 @@ export async function savePaintText(doc,{revision,text,placement,layerId,documen
   requireUnlocked(layers,target);
   const place=placement===undefined?null:fields(placement,inImage?['x','y','index','parentId','anchor']:['x','y','parentId']);
   if((target&&place)||(!target&&(!place||!unit(place.x)||!unit(place.y)||place.anchor!==undefined&&place.anchor!=='start')))throw Error('文字放置位置无效');
+  const unchanged=target&&isDeepStrictEqual(target.text,style);
+  const previous=unchanged?asset(doc,target[assetField]):null;
   return withRenderedText(doc,style,(png,_file,origin)=>{
     const current=read(doc.id);
     if(current.revision!==revision)throw revisionError(current);
+    if(!png)return {document:current,asset:previous,layerId};
     const name=textLayerName(style),{entry}=png;
     const {width,height}=entry,edge=Math.max(width,height);
-    if(target&&isDeepStrictEqual(target.text,style)){
-      if(target[assetField]===entry.id){
-        ensurePaintAsset(current,png);
-        return {document:current,asset:entry,layerId};
-      }
-      // Earlier encoders produced different PNG bytes for the same text pixels.
-      const previous=asset(current,target[assetField]);
-      try{
-        if(sha256(previous?.id)&&hash(path.join(projectDir(doc.id),'assets','paint-'+previous.id+'.png'))===previous.id)
-          return {document:current,asset:previous,layerId};
-      }catch(error){if(error.code!=='ENOENT')throw error;}
+    if(unchanged&&target[assetField]===entry.id){
+      ensurePaintAsset(current,png);
+      return {document:current,asset:entry,layerId};
     }
     let selected=layerId;
     const result=writePaintAsset(current,revision,png,target?'编辑文字层':'添加文字层',p=>{
@@ -1046,7 +1044,7 @@ export async function savePaintText(doc,{revision,text,placement,layerId,documen
       validate(p);
     });
     return {...result,layerId:selected};
-  });
+  },{previous});
 }
 
 const documentPaintChecks=doc=>[...registeredChecks(doc),...Object.keys(doc.paint.assets).map(id=>
@@ -1153,8 +1151,6 @@ async function copyReusablePaintBake(doc,jobs,fingerprint,out,{binding,signal}){
   }catch{signal?.throwIfAborted();return null;}
   finally{await fsp.rm(staging,{recursive:true,force:true});}
 }
-
-const hashBytes=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 
 function glbModelOptions(doc,model,out){
   return {model:{file:model.file,sha256:model.sha256,uvSha256:model.uvSha256},out,revision:doc.revision,
@@ -1315,9 +1311,8 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
       await bakeMaterialStack(compose,path.join(folder,key+'.json'),(exe,args,options)=>runProcess(j,exe,args,options),{
         signal,onRasterize:()=>stage(j,'合成引用的图像文档 · '+name),onBake:()=>stage(j,bakeStage)
       });
-      const report=JSON.parse(await fsp.readFile(path.join(output,'report.json'),{encoding:'utf8',signal}));
-      await verifyPaintBake(scoped,report,output,{draft,binding:scopeBinding,signal});
-      return report;
+      return paintBakeFiles({action:'produced',folder:output,
+        ...bakeExpectation(scoped,draft,scopeBinding,fingerprint)},{signal});
     }
     const report=await bakeStack(doc,out,'paint-input'),textureSetBakes={};
     if(!draft){

@@ -211,11 +211,21 @@ fn main() -> ExitCode {
         [command, archive, output] if command == "unpack-release" => release_zip::extract(Path::new(archive), Path::new(output)),
         [command, directory, archive] if command == "pack-release" => release_zip::pack(Path::new(directory), Path::new(archive)),
         [command, png, ico] if command == "release-ico" => arachne_paint::write_release_ico(Path::new(png), Path::new(ico)),
-        [command, style, fallback, primary] if command == "prepare-text-asset" =>
-            arachne_paint::prepare_text_asset(Path::new(style), Path::new(fallback), Path::new(primary))
-                .and_then(|(origin, asset)| serde_json::to_writer(io::stdout().lock(), &serde_json::json!({
-                    "origin":origin,"asset":asset
-                })).map_err(Into::into)),
+        [command, style, fallback, primary, previous @ ..] if command == "prepare-text-asset"
+            && matches!(previous.len(), 0 | 2) => {
+            let previous = match previous {
+                [file, digest] => Some((Path::new(file), digest.to_str().unwrap_or_default())),
+                _ => None,
+            };
+            arachne_paint::prepare_text_asset(Path::new(style), Path::new(fallback), Path::new(primary), previous)
+                .and_then(|prepared| {
+                    let result = match prepared {
+                        Some((origin, asset)) => serde_json::json!({"origin":origin,"asset":asset}),
+                        None => serde_json::json!({"reusePrevious":true}),
+                    };
+                    serde_json::to_writer(io::stdout().lock(), &result).map_err(Into::into)
+                })
+        }
         [command, style, fallback, output, primary] if command == "text-asset" =>
             arachne_paint::write_text_asset(Path::new(style),Path::new(fallback),Path::new(primary),Path::new(output))
                 .and_then(|origin| serde_json::to_writer(io::stdout().lock(), &origin).map_err(Into::into)),

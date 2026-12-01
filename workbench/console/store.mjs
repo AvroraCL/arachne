@@ -1,7 +1,6 @@
 import {dataDirectory} from './release-paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {clone,validate} from './public/model.mjs';
 import {resolveSource,portableSource,workspacePathLayout} from './workspace-paths.mjs';
@@ -13,7 +12,6 @@ export const ROOT=path.dirname(fileURLToPath(import.meta.url));
 export const DATA=dataDirectory(ROOT);
 const projects=path.join(DATA,'projects');
 fs.mkdirSync(projects,{recursive:true});
-export const hash=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 export {replaceJsonFile as atomic} from './project-transaction.mjs';
 const projectIdPattern=/^[\w-]{1,100}$/;
 export function projectDir(id){
