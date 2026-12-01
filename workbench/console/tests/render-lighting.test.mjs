@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {Box3,Vector3} from 'three';
 import {checkRenderLighting,presetRenderLights,renderLightingDefaults} from '../public/render-lighting.mjs';
 import {projectLightRig,studioGroundVisible,createStudioGround,placeStudioGround} from '../public/path-trace-lighting.mjs';
+import {processRenderLighting,viewportGridFade} from '../public/uv-selection-geometry.mjs';
+import {sceneOptions} from '../public/scene-options.mjs';
 
 test('custom render lights retain project coordinates, color and enabled state across both renderers',()=>{
   assert.deepEqual(checkRenderLighting(renderLightingDefaults),renderLightingDefaults);
@@ -56,4 +58,21 @@ test('studio floor receives lighting below the model and releases transparent fi
   assert.ok(plane.position.y<bounds.min.y&&plane.position.y>bounds.min.y-.002);
   assert.throws(()=>checkRenderLighting({...source,ground:{enabled:true,color:'unknown'}}),/地面/);
   plane.geometry.dispose();plane.material.dispose();
+});
+
+test('the viewport shares the render rig and derives helper geometry from its model bounds',()=>{
+  const settings=sceneOptions({environment:'studio',rotation:90,lightStrength:.5,
+    environmentStrength:.8,exposure:2,groundHeight:.1});
+  const plan=processRenderLighting({operation:'viewport',settings,bounds:[[-3,-4,0],[3,4,0]]});
+  assert.deepEqual([plan.exposure,plan.rotation,plan.environment,plan.ambient],[4,Math.PI/2,1.6,.2]);
+  assert.deepEqual(plan.model.center,[0,0,0]);
+  const rig=projectLightRig({...renderLightingDefaults,rotation:90,lightStrength:.5},new Vector3(),5);
+  assert.deepEqual(plan.model.lights,rig.map(light=>({position:light.position.toArray(),intensity:light.intensity})));
+  const {radius,floor,grid,gridStep,shadowExtent,shadowNear,shadowFar}=plan.model;
+  assert.deepEqual([radius,shadowExtent,shadowNear,shadowFar,gridStep],[5,7.5,.05,40,1]);
+  assert.ok(Math.abs(floor+3.515)<1e-12);
+  assert.ok(Math.abs(grid-floor-.0005)<1e-12);
+  assert.equal(viewportGridFade(radius,floor+1,floor),80);
+  assert.equal(viewportGridFade(radius,floor+20,floor),160);
+  assert.equal(processRenderLighting({operation:'viewport',settings}).model,null);
 });

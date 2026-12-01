@@ -1,5 +1,6 @@
 //! Validate lighting settings and resolve workbench light positions.
 
+use crate::mesh_vectors::{difference, dot, Point};
 use crate::render_light_rig::{profile, rotate};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -191,6 +192,12 @@ struct Lighting {
     lights: Option<Vec<Light>>,
 }
 
+fn light_position(position: Point, angle: (f64, f64), center: Point, radius: f64) -> Point {
+    let [x, y, z] = rotate(position, angle);
+    // Convert the rig's Z-up project positions to the Y-up viewport.
+    std::array::from_fn(|i| center[i] + [x, z, -y][i] * radius)
+}
+
 fn plan(lighting: Lighting, center: [f64; 3], radius: f64) -> Result<Vec<Light>, &'static str> {
     let lights = if lighting.preset == "custom" {
         lighting.lights.ok_or("区域灯设置无效")?
@@ -202,15 +209,71 @@ fn plan(lighting: Lighting, center: [f64; 3], radius: f64) -> Result<Vec<Light>,
         .into_iter()
         .filter(|light| light.enabled && light.intensity > 0.0 && lighting.light_strength > 0.0)
         .map(|mut light| {
-            let [x, y, z] = rotate(light.position, angle);
-            // Convert the rig's Z-up project positions to the Y-up viewport.
-            light.position = std::array::from_fn(|i| center[i] + [x, z, -y][i] * radius);
+            light.position = light_position(light.position, angle, center, radius);
             light.intensity *= lighting.light_strength;
             light.width *= radius;
             light.height *= radius;
             light
         })
         .collect())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ViewportLighting {
+    environment: String,
+    environment_strength: f64,
+    light_strength: f64,
+    exposure: f64,
+    rotation: f64,
+    ground_height: f64,
+}
+
+fn center_radius([low, high]: [Point; 2], minimum_radius: f64) -> (Point, f64) {
+    let size = difference(high, low);
+    let center = std::array::from_fn(|axis| (low[axis] + high[axis]) * 0.5);
+    (center, (dot(size, size).sqrt() * 0.5).max(minimum_radius))
+}
+
+fn viewport_plan(
+    settings: ViewportLighting,
+    bounds: Option<[Point; 2]>,
+) -> Result<Value, &'static str> {
+    let angle = settings.rotation * std::f64::consts::PI / 180.0;
+    let rig = profile(&settings.environment).ok_or("视口环境预设无效")?;
+    let model = bounds.map(|bounds| {
+        let (center, radius) = center_radius(bounds, 1e-5);
+        let floor = bounds[0][1] + settings.ground_height * radius - radius * 0.003;
+        let angle = angle.sin_cos();
+        let lights: [Value; 3] = std::array::from_fn(|index| {
+            json!({
+                "position": light_position(rig.positions[index], angle, center, radius),
+                "intensity": rig.intensities[0][index] * settings.light_strength,
+            })
+        });
+        json!({
+            "center": center, "radius": radius, "lights": lights,
+            "shadowExtent": radius * 1.5, "shadowNear": radius * 0.01,
+            "shadowFar": radius * 8.0, "shadowNormalBias": radius * 0.0003,
+            "floor": floor, "grid": floor + radius * 0.0001,
+            "gridStep": 10_f64.powf((radius / 4.0).log10().floor())
+        })
+    });
+    Ok(json!({
+        "exposure": settings.exposure.exp2(), "rotation": angle,
+        "environment": settings.environment_strength * 2.0,
+        "ambient": settings.environment_strength * 0.25, "model": model,
+    }))
+}
+
+#[no_mangle]
+pub extern "C" fn viewport_grid_fade(radius: f64, eye_height: f64, plane_height: f64) -> f64 {
+    (radius * 16.0).max((eye_height - plane_height).abs() * 8.0)
+}
+
+fn studio_ground(bounds: [Point; 2], height: f64) -> Value {
+    let ([x, _, z], radius) = center_radius(bounds, 0.001);
+    json!({"position":[x, bounds[0][1] + radius * height, z], "scale":radius * 80.0})
 }
 
 #[derive(Deserialize)]
@@ -227,6 +290,14 @@ enum Request {
         lighting: Lighting,
         center: [f64; 3],
         radius: f64,
+    },
+    Viewport {
+        settings: ViewportLighting,
+        bounds: Option<[Point; 2]>,
+    },
+    StudioGround {
+        bounds: [Point; 2],
+        height: f64,
     },
 }
 
@@ -247,6 +318,8 @@ pub(crate) fn process(bytes: &[u8]) -> Result<Value, &'static str> {
                 center,
                 radius,
             } => json!(plan(lighting, center, radius)?),
+            Request::Viewport { settings, bounds } => viewport_plan(settings, bounds)?,
+            Request::StudioGround { bounds, height } => studio_ground(bounds, height),
         },
     )
 }

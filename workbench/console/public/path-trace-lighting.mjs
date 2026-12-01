@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {renderLightPlan,renderLightingDefaults} from './render-lighting.mjs';
 import {displayParameters,renderAppearanceDefaults} from './render-appearance.mjs';
+import {processRenderLighting} from './uv-selection-geometry.mjs';
 
 const toneMappings={
   AgX:THREE.AgXToneMapping,Standard:THREE.LinearToneMapping,'Khronos PBR Neutral':THREE.NeutralToneMapping,
@@ -32,12 +33,12 @@ export function studioGroundVisible(lighting,transparent){
 }
 
 export function placeStudioGround(ground,bounds,color,roughness=.78,height=-.0002){
-  const center=bounds.getCenter(new THREE.Vector3());
-  const radius=Math.max(.001,bounds.getSize(new THREE.Vector3()).length()/2);
+  const {position,scale}=processRenderLighting({operation:'studioGround',
+    bounds:[bounds.min.toArray(),bounds.max.toArray()],height});
   ground.material.color.set(color);
   ground.material.roughness=roughness;
-  ground.position.set(center.x,bounds.min.y+radius*height,center.z);
-  ground.scale.set(radius*80,radius*80,1);
+  ground.position.fromArray(position);
+  ground.scale.set(scale,scale,1);
 }
 
 export function projectEnvironment(library,settings){

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {viewportGridFade} from './uv-selection-geometry.mjs';
 
 // Reconstruct a world-space plane per pixel. Helpers then retain their extent
 // while the model keeps its narrow, high precision depth range.
@@ -142,9 +143,9 @@ export function createInfiniteGrid() {
     updateCamera(values, camera, mesh.userData.height || 0);
     values.gridColor.value = mesh.userData.overRender ? renderColor : color;
     const radius = mesh.userData.radius || 1;
-    values.gridStep.value = 10 ** Math.floor(Math.log10(radius / 4));
-    values.gridFade.value = Math.max(radius * 16, Math.abs(values.planeEye.value.y - values.planeHeight.value) * 8);
-    values.gridCenter.value.set(mesh.userData.center?.x || 0, mesh.userData.center?.z || 0);
+    values.gridStep.value = mesh.userData.step ?? .1;
+    values.gridFade.value = viewportGridFade(radius, values.planeEye.value.y, values.planeHeight.value);
+    values.gridCenter.value.set(mesh.userData.center?.[0] || 0, mesh.userData.center?.[2] || 0);
   };
   return mesh;
 }

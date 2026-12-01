@@ -1591,6 +1591,10 @@ export function rasterLiveChannel(target,pixels,stride,start,count,offset,compon
   }
 }
 export const processRenderLighting=request=>projectJSON('process_render_lighting',request).value;
+export function viewportGridFade(radius,eyeHeight,planeHeight){
+  requireKernel();
+  return kernel.viewport_grid_fade(radius,eyeHeight,planeHeight);
+}
 export const processRenderCamera=request=>projectJSON('process_render_camera',request).value;
 export const processRenderAppearance=request=>projectJSON('process_render_appearance',request).value;
 export const planRenderTextures=(sizes,limits)=>projectJSON('plan_render_textures',{sizes,limits});
