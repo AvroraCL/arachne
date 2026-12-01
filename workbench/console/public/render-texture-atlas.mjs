@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
-import {planRenderTextures} from './uv-selection-geometry.mjs';
+import {planRenderTextures,renderTextureShader} from './uv-selection-geometry.mjs';
 
 function resizeTexture(source,width,height){
   if(source.isCompressedTexture||source.isDataTexture)throw Error('当前设备无法缩小此贴图格式，请降低出图尺寸或转换贴图');
@@ -58,24 +58,8 @@ export function useRenderTextureAtlas(engine,renderer,settings){
       }
     }finally{output.setRenderTarget(previous);}
     if(textures.length){
-      const marker='uniform sampler2DArray textures;';
-      if(!originalShader.includes(marker)||!originalShader.includes('texture2D( textures,'))throw Error('当前渲染器无法配置贴图采样');
+      material.fragmentShader=renderTextureShader(originalShader,textures.length);
       material.uniforms.arachneTextureSizes={value:plan.layers.map(size=>new THREE.Vector2(...size))};
-      material.fragmentShader=originalShader.replaceAll('texture2D( textures,','arachneSampleTexture(').replace(marker,`
-        uniform sampler2DArray textures;
-        uniform vec2 arachneTextureSizes[${textures.length}];
-        vec4 arachneSampleTexture(vec3 coord) {
-          ivec2 size = ivec2(arachneTextureSizes[int(coord.z)]);
-          if (all(equal(size,textureSize(textures,0).xy))) return texture(textures,coord);
-          vec2 pos = fract(coord.xy) * vec2(size) - .5;
-          ivec2 lo = ivec2(floor(pos));
-          ivec2 a = (lo + size) % size, b = (lo + 1) % size;
-          vec2 f = fract(pos);
-          int layer = int(coord.z);
-          vec4 top = mix(texelFetch(textures,ivec3(a,layer),0),texelFetch(textures,ivec3(b.x,a.y,layer),0),f.x);
-          vec4 bottom = mix(texelFetch(textures,ivec3(a.x,b.y,layer),0),texelFetch(textures,ivec3(b,layer),0),f.x);
-          return mix(top,bottom,f.y);
-        }`);
       material.needsUpdate=true;
     }
     try{

@@ -1,15 +1,13 @@
 import {evaluateBrushGraph} from './paint-library.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
 import {compositionKey} from './text-input.mjs';
+import {applyBrushLibraryGrain,brushLibraryAsset,brushLibraryStamps} from './uv-selection-geometry.mjs';
 
 export function drawBrushPreview(canvas,settings,tip=null,texture=null){
   canvas.width=200;canvas.height=100;const c=canvas.getContext('2d');c.clearRect(0,0,200,100);
   const r=Math.min(22,Math.max(5,settings.uvRadius/5));
-  const spacing=Math.max(2,2*r*(settings.spacing??.18));
-  const scatter=r*(settings.scatter??0)/100;
-  for(let x=26,index=0;x<=176;x+=spacing,index++){
-    const offset=(Math.imul(index+1,2654435761)>>>0)/0x100000000*2-1;
-    c.save();c.translate(x,52-Math.sin((x-26)/150*Math.PI)*12+offset*scatter);
+  for(const [x,y] of brushLibraryStamps(r,settings.spacing??.18,settings.scatter??0)){
+    c.save();c.translate(x,y);
     c.rotate((settings.tipAngle??0)*Math.PI/180);c.scale(1,(settings.roundness??100)/100);
     if(tip){
       const scale=2*r/Math.max(tip.width,tip.height),w=tip.width*scale,h=tip.height*scale;
@@ -23,12 +21,8 @@ export function drawBrushPreview(canvas,settings,tip=null,texture=null){
     c.restore();
   }
   if(settings.grain){
-    const image=c.getImageData(0,0,200,100),depth=settings.grain/100;
-    for(let y=0;y<100;y++)for(let x=0;x<200;x++){
-      const noise=Math.imul(Math.imul(x,2246822519)^Math.imul(y,3266489917),668265263)>>>0;
-      const value=texture?texture.pixels[(y%texture.height)*texture.width+x%texture.width]:(noise>>>12)&255;
-      image.data[4*(y*200+x)+3]*=1-depth*value/255;
-    }
+    const image=c.getImageData(0,0,200,100);
+    applyBrushLibraryGrain(image.data,200,settings.grain/100,texture);
     c.putImageData(image,0,0);
   }
 }
@@ -42,14 +36,8 @@ function loadBrushPreview(url,tip){
       canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
       const ctx=canvas.getContext('2d',{willReadFrequently:true});
       ctx.drawImage(image,0,0,canvas.width,canvas.height);
-      const frame=ctx.getImageData(0,0,canvas.width,canvas.height),rgba=frame.data;
-      const transparent=rgba.some((value,i)=>i%4===3&&value<255);
-      const pixels=new Uint8ClampedArray(rgba.length/4);
-      for(let i=0;i<pixels.length;i++){
-        const j=i*4,black=255-(.299*rgba[j]+.587*rgba[j+1]+.114*rgba[j+2]);
-        pixels[i]=black*rgba[j+3]/255;
-        if(tip){rgba[j]=rgba[j+1]=rgba[j+2]=220;if(!transparent)rgba[j+3]=pixels[i];}
-      }
+      const frame=ctx.getImageData(0,0,canvas.width,canvas.height);
+      const pixels=brushLibraryAsset(frame.data,tip);
       if(tip)ctx.putImageData(frame,0,0);
       resolve(tip?canvas:{width:canvas.width,height:canvas.height,pixels});
     };

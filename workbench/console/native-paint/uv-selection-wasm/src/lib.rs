@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 #[path = "../../adjustment_hue.rs"]
 mod adjustment_hue;
 
+mod brush_library_preview;
 mod canvas_coordinates;
 #[path = "../../curve_geometry.rs"]
 mod curve_geometry;
@@ -307,6 +308,7 @@ fn edit(request: Request) -> Result<Option<Selection>, &'static str> {
 }
 
 mod wasm {
+    use super::brush_library_preview;
     use super::{edit, gltf_input, layer_batch, material_graph, model_binding, obj_input, profile, profile_gltf, render_appearance, render_camera, render_lighting, render_options, render_scene, render_texture_atlas, render_visibility, source_materials, Request, INVALID};
     use std::ptr::slice_from_raw_parts_mut;
 
@@ -318,6 +320,63 @@ mod wasm {
     #[no_mangle]
     pub unsafe extern "C" fn release(pointer: *mut u8, length: usize) {
         drop(unsafe { Box::from_raw(slice_from_raw_parts_mut(pointer, length)) });
+    }
+
+    /// # Safety
+    /// Input and output are disjoint buffers with one record per pixel.
+    #[no_mangle]
+    pub unsafe extern "C" fn copy_mask_pixels(
+        input: *const u8, output: *mut u8, count: usize, stride: usize, rgba: bool,
+    ) {
+        let input = unsafe { std::slice::from_raw_parts(input, count * stride) };
+        let records = input.chunks_exact(stride);
+        if rgba {
+            let output = unsafe { std::slice::from_raw_parts_mut(output.cast::<[u8; 4]>(), count) };
+            for (record, pixel) in records.zip(output) {
+                let gray = record[0];
+                *pixel = [gray, gray, gray, 255];
+            }
+        } else {
+            let output = unsafe { std::slice::from_raw_parts_mut(output, count) };
+            for (record, pixel) in records.zip(output) {
+                *pixel = record[0];
+            }
+        }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn brush_library_stamps(
+        radius: f64, spacing: f64, scatter: f64, out: &mut [[f64; 2]; brush_library_preview::MAX_STAMPS],
+    ) -> usize {
+        brush_library_preview::stamps(radius, spacing, scatter, out)
+    }
+
+    /// # Safety
+    /// The pixel and coverage buffers are disjoint and hold count entries.
+    /// A tip has no coverage buffer and updates its pixels in place.
+    #[no_mangle]
+    pub unsafe extern "C" fn brush_library_asset(
+        pixels: *mut [u8; 4], count: usize, output: *mut u8, tip: bool,
+    ) {
+        let pixels = unsafe { std::slice::from_raw_parts_mut(pixels, count) };
+        if tip {
+            brush_library_preview::tint_tip(pixels);
+        } else {
+            let output = unsafe { std::slice::from_raw_parts_mut(output, count) };
+            brush_library_preview::texture_coverage(pixels, output);
+        }
+    }
+
+    /// # Safety
+    /// The pixel and texture buffers are disjoint and contain whole rows.
+    #[no_mangle]
+    pub unsafe extern "C" fn brush_library_grain(
+        pixels: *mut [u8; 4], count: usize, width: usize, depth: f64,
+        texture: *const u8, texture_length: usize, texture_width: usize,
+    ) {
+        let pixels = unsafe { std::slice::from_raw_parts_mut(pixels, count) };
+        let texture = unsafe { std::slice::from_raw_parts(texture, texture_length) };
+        brush_library_preview::apply_grain(pixels, width, depth, texture, texture_width);
     }
 
     /// # Safety
@@ -703,6 +762,15 @@ mod wasm {
         match render_texture_atlas::process(bytes) {
             Ok(plan) => reply(&plan),
             Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn render_texture_shader(pointer: *const u8, length: usize, layers: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match std::str::from_utf8(bytes).ok().and_then(|source| render_texture_atlas::sampling_shader(source, layers)) {
+            Some(shader) => reply(&shader),
+            None => reply(&serde_json::json!({"error": "当前渲染器无法配置贴图采样"})),
         }
     }
 

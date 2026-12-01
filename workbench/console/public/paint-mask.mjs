@@ -1,3 +1,5 @@
+import {copyMaskPixels} from './uv-selection-geometry.mjs';
+
 export function createMaskEditor(save){
   const $=id=>document.getElementById(id);
   const dialog=$('mask-editor'),canvas=$('mask-canvas');
@@ -12,7 +14,7 @@ export function createMaskEditor(save){
   function beginEdit(){pending=new Map();historyControls();}
   function capture(x,y,w,h){
     const rgba=ctx.getImageData(x,y,w,h).data,pixels=new Uint8Array(w*h);
-    for(let i=0;i<pixels.length;i++)pixels[i]=rgba[i*4];
+    copyMaskPixels(rgba,4,pixels);
     return {x,y,w,h,pixels};
   }
   function remember(left,top,right,bottom){
@@ -39,11 +41,7 @@ export function createMaskEditor(save){
     const inverse=entry.tiles.map(({x,y,w,h,pixels})=>{
       const previous=capture(x,y,w,h);
       const image=ctx.createImageData(w,h);
-      for(let i=0;i<pixels.length;i++){
-        const offset=i*4;
-        image.data[offset]=image.data[offset+1]=image.data[offset+2]=pixels[i];
-        image.data[offset+3]=255;
-      }
+      copyMaskPixels(pixels,1,image.data,true);
       ctx.putImageData(image,x,y);
       return previous;
     });

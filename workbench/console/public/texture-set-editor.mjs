@@ -1,6 +1,7 @@
 import {layerLockOwner} from './paint-layer-tree.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
 import {syncSelectMenu} from './paint-select.mjs';
+import {copyMaskPixels} from './uv-selection-geometry.mjs';
 
 // Every edit captures its material name. Browsing slots has no project history.
 export function mountTextureSets(ctx,bridge){
@@ -76,7 +77,7 @@ export function mountTextureSets(ctx,bridge){
       const pixels=new Uint8Array(await r.arrayBuffer());
       if(controller.signal.aborted||ink)return;
       const image=context.createImageData(256,256);
-      for(let i=0,j=0;i<pixels.length;i+=6,j+=4){image.data.fill(pixels[i],j,j+3);image.data[j+3]=255;}
+      copyMaskPixels(pixels,6,image.data,true);
       context.putImageData(image,0,0);
     }catch(error){if(!controller.signal.aborted)message(error);}
   }

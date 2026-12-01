@@ -1079,6 +1079,44 @@ function materialBuffer(length){
   return new Uint8Array(kernel.memory.buffer,materialPointer,length);
 }
 
+export function copyMaskPixels(source,stride,target,rgba=false){
+  const count=source.length/stride,outputStride=rgba?4:1;
+  if(!Number.isInteger(count)||target.length!==count*outputStride)throw Error('蒙版像素尺寸无效');
+  const capacity=Math.min(count,65536),outputAt=capacity*stride;
+  if(!capacity)return;
+  const bytes=materialBuffer(outputAt+capacity*outputStride),base=bytes.byteOffset;
+  for(let first=0;first<count;first+=capacity){
+    const length=Math.min(capacity,count-first);
+    bytes.set(source.subarray(first*stride,(first+length)*stride));
+    kernel.copy_mask_pixels(base,base+outputAt,length,stride,rgba);
+    target.set(bytes.subarray(outputAt,outputAt+length*outputStride),first*outputStride);
+  }
+}
+
+export function brushLibraryStamps(radius,spacing,scatter){
+  const data=coordinates(2*76);
+  const count=kernel.brush_library_stamps(radius,spacing,scatter,coordinatePointer);
+  return readPairs(data,0,count);
+}
+
+export function brushLibraryAsset(rgba,tip){
+  const length=rgba.length,count=length/4;
+  const bytes=materialBuffer(length+(tip?0:count)),base=bytes.byteOffset;
+  bytes.set(rgba);
+  kernel.brush_library_asset(base,count,base+length,tip);
+  if(tip)rgba.set(bytes);
+  else return new Uint8ClampedArray(bytes.subarray(length));
+}
+
+export function applyBrushLibraryGrain(rgba,width,depth,texture){
+  const length=rgba.length,map=texture?.pixels;
+  const bytes=materialBuffer(length+(map?.length??0)),base=bytes.byteOffset;
+  bytes.set(rgba);
+  if(map)bytes.set(map,length);
+  kernel.brush_library_grain(base,length/4,width,depth,base+length,map?.length??0,texture?.width??0);
+  rgba.set(bytes.subarray(0,length));
+}
+
 export function packLiveTextures(pixels,stride,color,scalar,detail,normal,emission,solo){
   const count=pixels.length/stride,capacity=Math.min(count,65536),mapBytes=capacity*4;
   if(!count)return;
@@ -1123,6 +1161,11 @@ export const processRenderLighting=request=>projectJSON('process_render_lighting
 export const processRenderCamera=request=>projectJSON('process_render_camera',request).value;
 export const processRenderAppearance=request=>projectJSON('process_render_appearance',request).value;
 export const planRenderTextures=(sizes,limits)=>projectJSON('plan_render_textures',{sizes,limits});
+export function renderTextureShader(source,layers){
+  requireKernel();
+  return withKernelBytes(encoder.encode(source),(pointer,length)=>
+    kernelReply(kernel.render_texture_shader(pointer,length,layers),readProjectJSON));
+}
 export function renderDisplayParameters(exposure,gamma,look){
   const data=coordinates(3);
   kernel.resolve_render_display(exposure,gamma,look,coordinatePointer);
