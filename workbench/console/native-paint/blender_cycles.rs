@@ -3,6 +3,7 @@
 use crate::{
     blender_api::{Api, Name, Object, Py, Result},
     blender_json::return_plan,
+    blender_render_settings,
     cycles_policy::{device_policy, Device},
     registration_cache::write_error,
 };
@@ -162,13 +163,14 @@ pub unsafe extern "C" fn arachne_blender_probe_cycles_v1(
 
 /// # Safety
 /// Blender holds the GIL and supplies a live CPython handle and borrowed
-/// scene, a NUL-terminated request and a writable length. Release the
+/// scene, NUL-terminated operation and JSON data, and a writable length. Release the
 /// returned JSON with arachne_free_document_png_v1.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_blender_cycles_rna_v1(
+pub unsafe extern "C" fn arachne_blender_cycles_rna_v2(
     python: *mut c_void,
     scene: Py,
     request: Name,
+    data: Name,
     size: &mut usize,
 ) -> *mut u8 {
     let api = match unsafe { Api::load(python) } {
@@ -181,17 +183,32 @@ pub unsafe extern "C" fn arachne_blender_cycles_rna_v1(
         }
     };
     let apply = || -> Result<Value> {
-        let bpy = api.import(c"bpy")?;
-        let request = unsafe { CStr::from_ptr(request) };
-        let device = match request.to_bytes() {
-            b"auto" => Device::Auto,
-            b"cpu" => Device::Cpu,
-            b"gpu" => Device::Gpu,
-            b"renderPasses" => return Ok(json!(render_passes(&api, &bpy)?)),
-            _ => return Err("Cycles 渲染参数无效".into()),
-        };
+        let request = unsafe { CStr::from_ptr(request) }.to_bytes();
+        if request == b"renderPasses" {
+            return Ok(json!(render_passes(&api, &api.import(c"bpy")?)?));
+        }
         let scene = unsafe { api.borrow(scene) }?;
-        choose(&api, &scene, &bpy, device)
+        let data = unsafe { CStr::from_ptr(data) }.to_bytes();
+        match request {
+            b"settings" => {
+                blender_render_settings::configure(&api, &scene, serde_json::from_slice(data)?)
+            }
+            b"observe" => blender_render_settings::read_back(&api, &scene),
+            b"region" => blender_render_settings::configure_region(
+                &api,
+                &scene,
+                serde_json::from_slice(data)?,
+            ),
+            b"auto" | b"cpu" | b"gpu" => {
+                let device = match request {
+                    b"cpu" => Device::Cpu,
+                    b"gpu" => Device::Gpu,
+                    _ => Device::Auto,
+                };
+                choose(&api, &scene, &api.import(c"bpy")?, device)
+            }
+            _ => Err("Cycles 渲染参数无效".into()),
+        }
     };
     let result = apply();
     if api.error_pending() {

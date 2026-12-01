@@ -1,13 +1,11 @@
 //! Select Cycles defaults and fallback behavior before applying Blender RNA.
 
 use crate::{
-    blender_json::return_plan,
     cycles_light_paths,
     cycles_outputs::{DISPLAY_BIT_DEPTH, DISPLAY_FILE},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::slice::from_raw_parts;
 
 type Result<T> = std::result::Result<T, &'static str>;
 const INVALID: &str = "Cycles 渲染参数无效";
@@ -42,7 +40,7 @@ pub(crate) fn device_policy(platform: &str, request: Device) -> DevicePolicy {
     }
 }
 
-type Assignment = (&'static str, &'static str, Value);
+pub(crate) type Assignment = (&'static str, &'static str, Value);
 type Reading = (&'static str, &'static str, &'static str);
 
 const EFFECTIVE: [Reading; 7] = [
@@ -69,6 +67,10 @@ fn light_paths() -> impl Iterator<Item = Reading> {
         .map(|field| (field.key, "cycles", field.property))
 }
 
+pub(crate) fn readings() -> impl Iterator<Item = Reading> {
+    EFFECTIVE.into_iter().chain(light_paths()).chain(APPEARANCE)
+}
+
 fn read_values(
     properties: impl IntoIterator<Item = Reading>,
     values: &mut impl Iterator<Item = Value>,
@@ -82,10 +84,12 @@ fn read_values(
     )
 }
 
-fn observe(values: Vec<Value>) -> Result<Value> {
-    if values.len() != EFFECTIVE.len() + cycles_light_paths::FIELDS.len() + APPEARANCE.len() {
-        return Err(INVALID);
-    }
+pub(crate) struct Observed {
+    pub(crate) effective: Value,
+    pub(crate) preview: Option<(&'static str, Vec<Assignment>)>,
+}
+
+pub(crate) fn observe(values: Vec<Value>) -> Result<Observed> {
     let mut values = values.into_iter();
     let mut effective = read_values(EFFECTIVE, &mut values);
     effective["lightPaths"] = read_values(light_paths(), &mut values);
@@ -98,28 +102,25 @@ fn observe(values: Vec<Value>) -> Result<Value> {
     effective["bitDepth"] = json!(depth);
     let color_mode = effective["colorMode"].as_str().ok_or(INVALID)?;
     let preview = (effective["fileFormat"] == "OPEN_EXR").then(|| {
-        json!({
-            "file": DISPLAY_FILE,
-            "assignments": [["file_format", "PNG"], ["color_depth", &DISPLAY_BIT_DEPTH.to_string()],
-                ["color_mode", color_mode],
-                ["color_management", "FOLLOW_SCENE"]],
-        })
+        (
+            DISPLAY_FILE,
+            vec![
+                ("image", "file_format", json!("PNG")),
+                ("image", "color_depth", json!(DISPLAY_BIT_DEPTH.to_string())),
+                ("image", "color_mode", json!(color_mode)),
+                ("image", "color_management", json!("FOLLOW_SCENE")),
+            ],
+        )
     });
-    Ok(json!({ "effective": effective, "preview": preview }))
+    Ok(Observed { effective, preview })
 }
 
-#[derive(Serialize)]
-struct RenderPolicy {
-    assignments: Vec<Assignment>,
-    observations: Vec<(&'static str, &'static str)>,
-}
-
-fn render_policy(
+pub(crate) fn render_assignments(
     settings: &Value,
     appearance: Option<&Value>,
     source_transparent: bool,
     preview: bool,
-) -> Result<RenderPolicy> {
+) -> Result<Vec<Assignment>> {
     let samples = settings["samples"].as_u64().ok_or(INVALID)?;
     let denoise = settings.get("denoise").cloned().unwrap_or(json!(true));
     let mut assignments = vec![
@@ -216,65 +217,7 @@ fn render_policy(
             ("image", "compression", json!(5)),
         ]);
     }
-    Ok(RenderPolicy {
-        assignments,
-        observations: EFFECTIVE
-            .into_iter()
-            .chain(light_paths())
-            .chain(APPEARANCE)
-            .map(|(_, target, property)| (target, property))
-            .collect(),
-    })
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "operation", rename_all = "camelCase")]
-enum Request {
-    Device {
-        platform: String,
-        requested: Device,
-    },
-    Settings {
-        settings: Value,
-        appearance: Option<Value>,
-        source_transparent: bool,
-        preview: bool,
-    },
-    Observe {
-        values: Vec<Value>,
-    },
-}
-
-/// # Safety
-/// Input has length readable bytes and size is writable and disjoint. Release
-/// the result with arachne_free_document_png_v1 using the returned size.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_cycles_render_policy_v1(
-    input: *const u8,
-    length: usize,
-    size: &mut usize,
-) -> *mut u8 {
-    let request = unsafe { from_raw_parts(input, length) };
-    let reply = serde_json::from_slice(request)
-        .map_err(|_| INVALID)
-        .and_then(|request| match request {
-            Request::Device {
-                platform,
-                requested,
-            } => Ok(serde_json::to_vec(&device_policy(&platform, requested))),
-            Request::Settings {
-                settings,
-                appearance,
-                source_transparent,
-                preview,
-            } => {
-                let policy =
-                    render_policy(&settings, appearance.as_ref(), source_transparent, preview)?;
-                Ok(serde_json::to_vec(&policy))
-            }
-            Request::Observe { values } => Ok(serde_json::to_vec(&observe(values)?)),
-        });
-    return_plan(reply, size)
+    Ok(assignments)
 }
 
 #[cfg(test)]
@@ -297,7 +240,7 @@ mod tests {
     #[test]
     fn output_and_viewport_preserve_alpha_format_and_denoising_order() {
         let exr = json!({"samples":2, "fileFormat":"OPEN_EXR", "bitDepth":32, "transparent":false});
-        let preview = render_policy(&exr, None, true, true).unwrap().assignments;
+        let preview = render_assignments(&exr, None, true, true).unwrap();
         let images: Vec<_> = preview
             .iter()
             .filter(|entry| entry.0 == "image")
@@ -316,9 +259,8 @@ mod tests {
             ]
         );
         assert!(preview.contains(&("cycles", "preview_denoising_start_sample", json!(2))));
-        let plain = render_policy(&json!({"samples": 8, "denoise":false}), None, false, false)
-            .unwrap()
-            .assignments;
+        let plain = render_assignments(&json!({"samples": 8, "denoise":false}), None, false, false)
+            .unwrap();
         assert!(!plain
             .iter()
             .any(|(_, property, _)| *property == "color_mode"));
@@ -330,7 +272,7 @@ mod tests {
     #[test]
     fn published_light_defaults_drive_all_blender_properties() {
         let defaults = cycles_light_paths::schema()["defaults"].clone();
-        let policy = render_policy(
+        let policy = render_assignments(
             &json!({"samples":8, "lightPaths": defaults}),
             None,
             false,
@@ -338,21 +280,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            policy
-                .observations
-                .iter()
-                .filter(|&&(target, prop)| target == "cycles"
+            readings()
+                .filter(|&(_, target, prop)| target == "cycles"
                     && cycles_light_paths::FIELDS
                         .iter()
                         .any(|field| field.property == prop))
                 .count(),
             10
         );
-        assert!(policy
-            .assignments
-            .contains(&("cycles", "diffuse_bounces", json!(4.0))));
-        assert!(policy
-            .assignments
-            .contains(&("cycles", "caustics_refractive", json!(true))));
+        assert!(policy.contains(&("cycles", "diffuse_bounces", json!(4.0))));
+        assert!(policy.contains(&("cycles", "caustics_refractive", json!(true))));
     }
 }

@@ -12,8 +12,6 @@ const SCRIPTS: &[&str] = &[
     "blender_render_lighting.py",
     "blender_render_optics.py",
     "blender_render_passes.py",
-    "blender_render_region.py",
-    "blender_render_settings.py",
     "blender_render_visibility.py",
     "blender_shader_nodes.py",
     "blender_uv.py",

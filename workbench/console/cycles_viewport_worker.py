@@ -21,7 +21,6 @@ from blender_camera_framing import configure_render_camera, viewport_camera_tran
 from blender_fingerprint import sha256_file
 from blender_material_graph import apply_frozen_material
 from blender_render_lighting import apply_render_lighting
-from blender_render_settings import apply_render_settings
 from blender_render_visibility import apply_viewport_visibility
 from native_paint_library import cycles_rna_command, native_paint_library
 
@@ -157,7 +156,9 @@ class Viewport:
         if plan['updateVisibility']:
             apply_viewport_visibility(scene, self.base_visibility, cfg.get('renderVisibility'), cmd['hiddenObjects'])
         if plan['updateSettings']:
-            apply_render_settings(scene, settings, cfg.get('renderAppearance'), preview=True)
+            cycles_rna_command(scene, 'settings', {
+                'settings': settings, 'appearance': cfg.get('renderAppearance'), 'preview': True,
+            })
         if plan['chooseDevice']:
             self.device, _, _ = cycles_rna_command(scene, settings.get('device', 'auto'))
         if plan['configureCamera']:

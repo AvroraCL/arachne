@@ -22,7 +22,10 @@ pub(crate) fn valid_normalized([left, top, right, bottom]: [f64; 4]) -> bool {
 }
 
 #[cfg(any(test, target_arch = "wasm32"))]
-pub(crate) fn normalized_pixels([width, height]: [u32; 2], [left, top, right, bottom]: [f64; 4]) -> [u32; 4] {
+pub(crate) fn normalized_pixels(
+    [width, height]: [u32; 2],
+    [left, top, right, bottom]: [f64; 4],
+) -> [u32; 4] {
     let pair = |low: f64, high: f64, extent: u32| {
         let start = ((low * f64::from(extent)).round() as u32).min(extent - 4);
         let end = ((high * f64::from(extent)).round() as u32).max(start + 4);
@@ -59,31 +62,17 @@ pub extern "C" fn resolve_render_region(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn valid_pixels([w, h]: [u32; 2], [left, top, right, bottom]: [f64; 4]) -> bool {
-    [left, top, right, bottom]
-        .into_iter()
-        .all(|value| value.fract() == 0.0)
-        && 0.0 <= left
-        && left < right
-        && right <= f64::from(w)
-        && 0.0 <= top
-        && top < bottom
-        && bottom <= f64::from(h)
+fn valid_pixels([w, h]: [u32; 2], [left, top, right, bottom]: [u32; 4]) -> bool {
+    left < right && right <= w && top < bottom && bottom <= h
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[no_mangle]
-pub extern "C" fn arachne_blender_render_border_v1(
-    width: u32,
-    height: u32,
-    pixels: &[f64; 4],
-    output: &mut [f64; 4],
-) -> bool {
-    if !valid_pixels([width, height], *pixels) {
-        return false;
+pub(crate) fn blender_border(frame: [u32; 2], pixels: [u32; 4]) -> Option<[f64; 4]> {
+    if !valid_pixels(frame, pixels) {
+        return None;
     }
-    let [left, top, right, bottom] = *pixels;
-    let [w, h] = [f64::from(width), f64::from(height)];
+    let [left, top, right, bottom] = pixels.map(f64::from);
+    let [w, h] = frame.map(f64::from);
     // Keep interior coordinates in their pixel bins after Blender's f32 storage.
     let border = |pixel: f64, extent: f64| {
         (if pixel == 0.0 || pixel == extent {
@@ -92,43 +81,29 @@ pub extern "C" fn arachne_blender_render_border_v1(
             pixel + 0.25
         }) / extent
     };
-    *output = [
+    Some([
         border(left, w),
         border(h - bottom, h),
         border(right, w),
         border(h - top, h),
-    ];
-    true
+    ])
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[no_mangle]
-pub extern "C" fn arachne_blender_render_pixels_v1(
-    width: u32,
-    height: u32,
-    border: &[f64; 4],
-    crop: bool,
-    output: &mut [u32; 6],
-) -> bool {
+pub(crate) fn blender_pixels(frame: [u32; 2], border: [f64; 4]) -> Option<[u32; 4]> {
     if !border.iter().all(|value| (0.0..=1.0).contains(value)) {
-        return false;
+        return None;
     }
-    let [min_x, min_y, max_x, max_y] = *border;
-    let [w, h] = [f64::from(width), f64::from(height)];
+    let [min_x, min_y, max_x, max_y] = border;
+    let [w, h] = frame.map(f64::from);
     let pixels = [
         (min_x * w).floor(),
         h - (max_y * h).floor(),
         (max_x * w).floor(),
         h - (min_y * h).floor(),
-    ];
-    if !valid_pixels([width, height], pixels) {
-        return false;
-    }
-    let pixels = pixels.map(|value| value as u32);
-    let [out_width, out_height] = output_size([width, height], pixels, crop);
-    let [left, top, right, bottom] = pixels;
-    *output = [left, top, right, bottom, out_width, out_height];
-    true
+    ]
+    .map(|value| value as u32);
+    valid_pixels(frame, pixels).then_some(pixels)
 }
 
 #[cfg(test)]
@@ -150,36 +125,13 @@ mod tests {
 
     #[test]
     fn odd_sized_blender_frame_round_trips_in_f32_without_inverting_the_crop() {
-        let mut border = [0.0; 4];
-        let mut output = [0; 6];
-        assert!(arachne_blender_render_border_v1(
-            149,
-            73,
-            &[11., 7., 149., 63.],
-            &mut border
-        ));
+        let frame = [149, 73];
+        let pixels = [11, 7, 149, 63];
+        let border = blender_border(frame, pixels).unwrap();
         let observed = border.map(|value| f64::from(value as f32));
-        assert!(arachne_blender_render_pixels_v1(
-            149,
-            73,
-            &observed,
-            true,
-            &mut output
-        ));
-        assert_eq!(output, [11, 7, 149, 63, 138, 56]);
-        assert!(arachne_blender_render_pixels_v1(
-            149,
-            73,
-            &observed,
-            false,
-            &mut output
-        ));
-        assert_eq!(output, [11, 7, 149, 63, 149, 73]);
-        assert!(!arachne_blender_render_border_v1(
-            149,
-            73,
-            &[-1., 7., 149., 63.],
-            &mut border
-        ));
+        assert_eq!(blender_pixels(frame, observed), Some(pixels));
+        assert_eq!(output_size(frame, pixels, true), [138, 56]);
+        assert_eq!(output_size(frame, pixels, false), frame);
+        assert_eq!(blender_border(frame, [11, 7, 150, 63]), None);
     }
 }

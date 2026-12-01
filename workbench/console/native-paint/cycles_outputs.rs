@@ -10,6 +10,7 @@ use std::{fs::File, io::BufReader};
 
 pub(crate) const DISPLAY_FILE: &str = "cycles.png";
 pub(crate) const DISPLAY_BIT_DEPTH: u8 = 8;
+const FRAME_BOUNDS: &str = "Cycles 输出尺寸与相机边界不一致";
 
 pub(crate) fn primary_file(format: &str) -> &'static str {
     if format == "OPEN_EXR" {
@@ -82,7 +83,16 @@ pub(crate) fn verify_frozen_outputs(
     report: &Value,
 ) -> Result<Fingerprints, Box<dyn std::error::Error>> {
     let settings = &input["settings"];
-    let resolution = serde_json::from_value(json!([settings["width"], settings["height"]]))?;
+    let frame = json!([settings["width"], settings["height"]]);
+    let region = &input["renderRegion"];
+    if report["frame_resolution"] != frame || &report["render_region"] != region {
+        return Err(FRAME_BOUNDS.into());
+    }
+    let resolution = serde_json::from_value(if region.is_null() {
+        frame
+    } else {
+        region["output"].clone()
+    })?;
     let format = settings["fileFormat"].as_str().unwrap_or("PNG");
     let passes = settings
         .get("renderPasses")
@@ -107,7 +117,7 @@ fn verify_outputs(
     const PASSES: &str = "多层 EXR 尺寸、位深或渲染通道不一致";
 
     if report["resolution"] != json!(resolution) {
-        return Err("Cycles 输出尺寸与相机边界不一致".into());
+        return Err(FRAME_BOUNDS.into());
     }
     let settings = &report["render_effective"];
     let output = &report["output"];
