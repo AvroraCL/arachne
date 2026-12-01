@@ -5,7 +5,7 @@ import {hasWideGamut,imageDisplaySpace,preferredDisplaySpace,writeDisplayRGB} fr
 import {previewDimensions,documentFrame} from './image-document-size.mjs';
 import {liveStride,effectiveValues,channelSpecs,paintChannels} from './paint-channels.mjs';
 import {renderChannel,renderUVGuide} from './paint-live-raster.mjs';
-import {liveBoundedWindow,liveMoveWindow,liveStrokeWindow,sampleMaterialPixels} from './uv-selection-geometry.mjs';
+import {liveBoundedWindow,liveMoveWindow,liveStrokeWindow,planImageFrameHandoff,sampleMaterialPixels} from './uv-selection-geometry.mjs';
 const workingSize=256,detailSize=4096;
 const defaultRetryDelays=[150,300,600,1200,2400,4000,4000,4000];
 
@@ -39,6 +39,10 @@ function draftTarget(operation){
   const edit=Array.isArray(operation)?operation.at(-1):operation;
   return JSON.stringify([edit.op,edit.action,edit.documentId,edit.layerId??edit.id??edit.textDraft?.layerId,edit.target,
     edit.transforms?.flatMap(t=>t.layerIds),edit.patch&&Object.keys(edit.patch)]);
+}
+
+function frameIdentity({id,revision,documentId,inspectMask,colorSpace,imageGeometry,size}){
+  return {id,revision,documentId,inspectMask,colorSpace,imageGeometry,size};
 }
 
 export function createLiveView({viewport,canvas,guide,context:readContext,localBrush,opacityPreview=false,onStatus,onFrame=()=>{},renderCanvas=true,rgba=false,retryDelays=defaultRetryDelays}){
@@ -426,21 +430,20 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
   }
 
   function requestSaved(state){
-    const matchesBase=previous=>previous?.size===detailSize&&previous.id===state.id&&
-      previous.documentId===state.documentId&&previous.revision+1===state.revision&&
-      previous.colorSpace===state.colorSpace&&previous.inspectMask===state.inspectMask&&
-      JSON.stringify(previous.imageGeometry)===JSON.stringify(state.imageGeometry);
-    const shown=frame?.request,edit=shown?.operation;
+    const shown=frame?.request,edit=shown?.operation,before=baseFrame?.request;
+    const draft=state.nativeCanvas&&edit?.action==='updateLayer'&&state.imageDocument&&
+      !localInk&&!patched&&!moveDirty&&drawn?.pixels===frame.pixels?frameIdentity(shown):undefined;
+    const base=state.nativeCanvas&&state.savedBounds&&!localInk&&!moveDirty&&frame===baseFrame&&before?
+      frameIdentity(before):undefined;
+    const handoff=(draft||base)?planImageFrameHandoff({action:'saved',current:frameIdentity(state),draft,base}):null;
     // A whole native draft already includes every pixel. Adopt it only when
     // the saved stack exactly matches the edit that produced those pixels.
-    if(state.nativeCanvas&&edit?.action==='updateLayer'&&state.imageDocument&&matchesBase(shown)&&
-       !localInk&&!patched&&!moveDirty&&drawn?.pixels===frame.pixels&&
+    if(handoff?.adoptDraft&&
        matchesLayerPatch(shown.imageDocument,state.imageDocument,state.imageDocument.layers.findIndex(l=>l.id===edit.layerId),edit.patch)){
       baseFrame={request:{...shown,key:state.key},pixels:frame.pixels};
       return requestFrame(state,null,detailSize);
     }
-    const before=baseFrame?.request;
-    if(state.nativeCanvas&&state.savedBounds&&!localInk&&!moveDirty&&frame===baseFrame&&matchesBase(before)){
+    if(handoff?.patchBase){
       const bounds=state.savedBounds(before.imageDocument);
       if(bounds){
         const box=liveBoundedWindow(bounds,documentFrame(state.imageGeometry),undefined,2048);
@@ -558,13 +561,14 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     },
     finishMove(saved,revision,steps=1){
       const state=context(),before=saved?.frame.request;
-      if(!before||baseFrame!==saved.frame||!state||before.revision+steps!==revision||state.revision!==revision||
-         state.id!==before.id||state.documentId!==before.documentId||state.inspectMask!==before.inspectMask||
+      if(!before||baseFrame!==saved.frame||!state||
          frame!==baseFrame||drawn?.pixels!==baseFrame.pixels)return false;
-      const ids=saved.state.moveSource.ids,nextIds=state.moveSource?.ids;
-      const continuing=saved.local&&ids.size>1&&ids.size===nextIds?.size&&[...ids].every(id=>nextIds.has(id));
-      const preparation=continuing&&moves.prepare(state,true);
-      requestFrame(state,null,detailSize,steps===1?saved.window:undefined,preparation);
+      const handoff=planImageFrameHandoff({action:'move',current:frameIdentity(state),previous:frameIdentity(before),
+        receiptRevision:revision,steps,selection:saved.local?[...saved.state.moveSource.ids]:undefined,
+        nextSelection:saved.local&&state.moveSource?[...state.moveSource.ids]:undefined});
+      if(!handoff)return false;
+      const preparation=handoff.prepare&&moves.prepare(state,true);
+      requestFrame(state,null,detailSize,handoff.window?saved.window:undefined,preparation);
       return true;
     },
     update(operation,committedStroke){
@@ -572,23 +576,24 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       if(!state)return;
       // Keep exact pixels through their own save. Later edits must show their
       // fast frame even when a previous patch is still waiting for detail.
-      if(localInk&&committedStroke&&localInk.request.revision+1===state.revision&&localInk.request.id===state.id&&
-         localInk.request.documentId===state.documentId&&localInk.request.inspectMask===state.inspectMask&&
-         JSON.stringify(localInk.request.operation)===JSON.stringify(committedStroke))localInk.holdKey=state.key;
-      if(patched && committedStroke && patched.request.revision+1===state.revision &&
-         patched.request.id===state.id && patched.request.documentId===state.documentId &&
-         patched.request.inspectMask===state.inspectMask &&
-         JSON.stringify(patched.request.operation)===JSON.stringify(committedStroke))
-        patched.holdKey=state.key;
-      const before=baseFrame?.request;
-      if(!operation&&state.nativeCanvas&&committedStroke?.stroke?.stamps&&before?.size===detailSize&&
-         before.revision+1===state.revision&&before.id===state.id&&before.documentId===state.documentId&&
-         before.inspectMask===state.inspectMask&&state.patchLayer===committedStroke.layerId&&
-         (committedStroke.target!=='mask'||intent?.maskEnabled)&&image&&drawn?.pixels===baseFrame.pixels&&
-         !committedStroke.stroke.clone){
-        // Use the whole stroke, including off-screen stamps and mask feather.
-        const box=liveStrokeWindow([committedStroke],[[0,detailSize],[0,detailSize]],state.strokeBleed);
-        if(box){requestFrame(state,null,detailSize,box);return;}
+      const strokeBase=!operation&&state.nativeCanvas&&image&&baseFrame&&drawn?.pixels===baseFrame.pixels?baseFrame.request:null;
+      if(committedStroke&&(localInk||patched||strokeBase)){
+        const {stroke,layerId,target}=committedStroke;
+        const receipt=planImageFrameHandoff({action:'stroke',current:frameIdentity(state),
+          ink:localInk?frameIdentity(localInk.request):undefined,patch:patched?frameIdentity(patched.request):undefined,
+          base:strokeBase?frameIdentity(strokeBase):undefined,
+          window:strokeBase?{layerId,patchLayer:state.patchLayer,hasStamps:!!stroke?.stamps,clone:!!stroke?.clone,
+            mask:target==='mask',maskEnabled:!!intent?.maskEnabled}:undefined});
+        if(receipt.checkInk||receipt.checkPatch){
+          const saved=JSON.stringify(committedStroke);
+          if(receipt.checkInk&&JSON.stringify(localInk.request.operation)===saved)localInk.holdKey=state.key;
+          if(receipt.checkPatch&&JSON.stringify(patched.request.operation)===saved)patched.holdKey=state.key;
+        }
+        if(receipt.window){
+          // Use the whole stroke, including off-screen stamps and mask feather.
+          const box=liveStrokeWindow([committedStroke],[[0,detailSize],[0,detailSize]],state.strokeBleed);
+          if(box){requestFrame(state,null,detailSize,box);return;}
+        }
       }
       if(!operation&&intent?.key===state.key&&!intent.operation&&
          (detailInFlight===intent&&!intent.controller.signal.aborted||frame?.request===intent&&!moveDirty))return;

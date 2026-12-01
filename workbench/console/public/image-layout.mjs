@@ -2,7 +2,7 @@ import {imageBatchSelection} from './image-layer-batch.mjs';
 import {documentFrame} from './image-document-size.mjs';
 import {layerLockOwner,layerTreeOrder} from './paint-layer-tree.mjs';
 import {identityImageSpace,imagePlacement,imagePlacementDimensions,quadPoints} from './image-warp.mjs';
-import {arrangeLayoutBounds,layoutBoundsCenter,mapLayoutBounds,mapLayoutClip,planImageLayoutDamage,planImageLivePatch,
+import {arrangeLayoutBounds,findSavedLayoutChange,imageLayoutProperties,layoutBoundsCenter,mapLayoutBounds,mapLayoutClip,planImageLayoutDamage,planImageLivePatch,
   unionLayoutBounds} from './uv-selection-geometry.mjs';
 
 // Project updates replace the document snapshot. Avoid sending layer metadata on each pointer move.
@@ -34,34 +34,26 @@ export function placedImageBounds(layer,assets){
   const placement=imagePlacement(layer,assets);
   return placement&&unionLayoutBounds(placement.toCanvasPoints(layer.warp?.points??quadPoints),true);
 }
-const placementFields=['opacity','blend','visible','maskEnabled','maskDensity','maskFeather','x','y','scale','rotation','stretch'];
+const placementFields=imageLayoutProperties();
+const layoutSummary=layer=>({id:layer.id,embedded:!!layer.embedded,
+  layout:['shape','image'].includes(layer.kind)?Object.fromEntries(placementFields.map(key=>[key,layer[key]])):null});
 
 // Only patch a saved canvas when the two authoritative stacks establish that
 // every other input is identical. This also works for undo and remote updates.
 export function savedLayerDamage(before,after,assets){
-  if(!before||before.layers.length!==after.layers.length||after.layers.some(l=>l.embedded))return null;
-  let change;
-  for(let i=0;i<after.layers.length;i++){
-    const old=before.layers[i],layer=after.layers[i];
-    if(old.id!==layer.id)return null;
-    if(!['shape','image'].includes(layer.kind))continue;
-    const patch={};
-    for(const key of placementFields){
-      if(key==='stretch'?String(old.stretch)!==String(layer.stretch):old[key]!==layer[key])patch[key]=layer[key];
-    }
-    if(!Object.keys(patch).length)continue;
-    if(change)return null;
-    change={index:i,patch};
-  }
+  if(!before)return null;
+  const change=findSavedLayoutChange(before.layers.map(layoutSummary),after.layers.map(layoutSummary));
   if(!change)return null;
-  const {index,patch}=change;
-  const bounds=layoutDamage(before.layers,assets,{action:'updateLayer',layerId:before.layers[index].id,patch});
-  if(!bounds)return null;
-  return matchesLayerPatch(before,after,index,patch)?bounds:null;
+  const [index,keys]=change,layer=after.layers[index];
+  const patch=Object.fromEntries(keys.map(key=>[key,layer[key]]));
+  if(!matchesLayerPatch(before,after,index,patch))return null;
+  return layoutDamage(before.layers,assets,{action:'updateLayer',layerId:layer.id,patch});
 }
 
 export function matchesLayerPatch(before,after,index,patch){
   if(!before||index<0||before.layers.length!==after.layers.length||after.layers.some(l=>l.embedded))return false;
+  // Compare serialized layer contents here to keep saved brush and mask history
+  // out of the WASM heap. The layout planner receives only placement metadata.
   return after.layers.every((next,i)=>{
     const old=before.layers[i];
     return (i!==index&&old===next)||JSON.stringify(i===index?{...old,...patch}:old)===JSON.stringify(next);
@@ -79,11 +71,9 @@ export function layoutDamage(layers,assets,operation){
   let edit;
   if(action==='updateLayer'){
     const {layerId,patch}=operation;
-    // Only send edits that preserve the source or provide a new placement.
-    if(!Object.keys(patch).every(key=>placementFields.includes(key)))return null;
     const layer=layers.find(item=>item.id===layerId);
     if(!layer||!['shape','image'].includes(layer.kind))return null;
-    edit={action,layerId,next:placement({...layer,...patch})};
+    edit={action,layerId,next:placement({...layer,...patch}),properties:Object.keys(patch)};
   }else if(action==='layoutLayers')edit={action,transforms:operation.transforms};
   else return null;
   return planImageLayoutDamage({edit,layers:layers.map(layer=>({id:layer.id,kind:layer.kind,

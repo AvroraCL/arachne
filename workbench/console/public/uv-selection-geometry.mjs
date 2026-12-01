@@ -1004,7 +1004,13 @@ export const planDocumentExport=(options,icc)=>projectJSON('plan_document_export
 export const processWorkingColor=request=>projectJSON('process_working_color',request).value;
 export const planImageOpacity=request=>projectJSON('plan_image_opacity',request);
 export const planImageLivePatch=request=>projectJSON('plan_image_live_patch',request);
+export const planImageFrameHandoff=request=>projectJSON('plan_image_frame_handoff',request);
 export const planImageLayoutDamage=request=>projectJSON('plan_image_layout_damage',request);
+export const findSavedLayoutChange=(before,after)=>projectJSON('find_saved_layout_change',{before,after});
+export function imageLayoutProperties(){
+  requireKernel();
+  return kernelReply(kernel.image_layout_properties(),readProjectJSON);
+}
 export const planImageMoveSource=request=>projectJSON('plan_image_move_source',request);
 export const processPreviewRequest=request=>projectJSON('process_preview_request',request);
 export const processStrokeQueue=request=>projectJSON('process_stroke_queue',request);

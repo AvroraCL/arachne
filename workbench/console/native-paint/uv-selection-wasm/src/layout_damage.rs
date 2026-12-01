@@ -8,6 +8,20 @@ use super::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+pub(super) const PROPERTIES: &[&str] = &[
+    "opacity",
+    "blend",
+    "visible",
+    "maskEnabled",
+    "maskDensity",
+    "maskFeather",
+    "x",
+    "y",
+    "scale",
+    "rotation",
+    "stretch",
+];
+
 #[derive(Deserialize)]
 struct Placement {
     width: f64,
@@ -78,6 +92,7 @@ enum Edit {
     UpdateLayer {
         layer_id: String,
         next: Option<Placement>,
+        properties: Vec<String>,
     },
     LayoutLayers {
         transforms: Vec<Transform>,
@@ -93,7 +108,17 @@ struct Request {
 impl Request {
     fn damage(&self) -> Option<Bounds> {
         match &self.edit {
-            Edit::UpdateLayer { layer_id, next } => {
+            Edit::UpdateLayer {
+                layer_id,
+                next,
+                properties,
+            } => {
+                if properties
+                    .iter()
+                    .any(|key| !PROPERTIES.contains(&key.as_str()))
+                {
+                    return None;
+                }
                 let index = self.layers.iter().position(|layer| layer.id == *layer_id)?;
                 let layer = &self.layers[index];
                 if layer.parented
@@ -150,5 +175,54 @@ pub(super) fn plan(bytes: &[u8]) -> Value {
     match serde_json::from_slice::<Request>(bytes) {
         Ok(request) => json!(request.damage()),
         Err(error) => json!({ "error": error.to_string() }),
+    }
+}
+
+#[derive(Deserialize)]
+struct Snapshot {
+    id: String,
+    embedded: bool,
+    layout: Option<serde_json::Map<String, Value>>,
+}
+
+#[derive(Deserialize)]
+struct Revisions {
+    before: Vec<Snapshot>,
+    after: Vec<Snapshot>,
+}
+
+impl Revisions {
+    fn changed(&self) -> Option<(usize, Vec<&'static str>)> {
+        if self.before.len() != self.after.len() {
+            return None;
+        }
+        let mut result = None;
+        for (index, (before, after)) in self.before.iter().zip(&self.after).enumerate() {
+            if before.id != after.id || after.embedded {
+                return None;
+            }
+            let Some(next) = &after.layout else { continue };
+            let fields: Vec<_> = PROPERTIES
+                .iter()
+                .copied()
+                .filter(|key| {
+                    before.layout.as_ref().and_then(|layout| layout.get(*key)) != next.get(*key)
+                })
+                .collect();
+            if !fields.is_empty() {
+                if result.is_some() {
+                    return None;
+                }
+                result = Some((index, fields));
+            }
+        }
+        result
+    }
+}
+
+pub(super) fn saved_change(bytes: &[u8]) -> Value {
+    match serde_json::from_slice::<Revisions>(bytes) {
+        Ok(request) => json!(request.changed()),
+        Err(error) => json!({"error": error.to_string()}),
     }
 }

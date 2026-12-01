@@ -697,6 +697,23 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn plan_image_frame_handoff(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::live_patch::handoff(bytes))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn image_layout_properties() -> u64 {
+        reply(&super::layout_damage::PROPERTIES)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn find_saved_layout_change(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::layout_damage::saved_change(bytes))
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn plan_image_layout_damage(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::layout_damage::plan(bytes))

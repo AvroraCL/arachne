@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createLiveView,sampleMaterialFrame} from '../public/paint-live-view.mjs';
 import {canvasCoordinates,canvasMatrix,orientImageCanvas} from '../public/image-canvas-coordinates.mjs';
-import {imageLivePatchPlan} from '../public/image-layout.mjs';
+import {imageLivePatchPlan,layoutDamage,savedLayerDamage} from '../public/image-layout.mjs';
 import {moveSource} from '../public/image-move-preview.mjs';
-import {shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
+import {planImageFrameHandoff,shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
 
 test('native drag planning preserves overlapping movers around a wide overlay',()=>{
   const mover={kind:'shape',visible:true,locked:false,blend:'normal',opacity:1,x:.45,y:.5,
@@ -50,6 +50,21 @@ test('live patches preserve mask and group padding on the native pixel grid',()=
     assert.equal(transformed.localEdits,false);
     assert.equal(transformed.layers.get('mark').bleed,0);
   }
+});
+
+test('saved layout renders a local window for one placed edit and for its undo',()=>{
+  const shape={id:'logo',kind:'shape',visible:true,opacity:1,x:.4,y:.55,scale:.125,
+    rotation:0,stretch:[1,1],shape:{width:128,height:128}};
+  const ink={id:'ink',kind:'pixel',strokes:[{uv:true,stamps:[[.7,.8,1]]}]};
+  const before={layers:[shape,ink]};
+  const after={layers:[{...shape,x:.5,stretch:[1,1]},structuredClone(ink)]};
+  const expected=layoutDamage(before.layers,{}, {action:'updateLayer',layerId:'logo',patch:{x:.5}});
+  assert.ok(expected);
+  assert.deepEqual(savedLayerDamage(before,after,{}),expected);
+  assert.deepEqual(savedLayerDamage(after,before,{}),expected);
+  assert.equal(savedLayerDamage(before,{layers:[after.layers[0],{...ink,strokes:[]}]},{}),null);
+  assert.equal(savedLayerDamage(before,{layers:[...after.layers].reverse()},{}),null);
+  assert.equal(layoutDamage(before.layers,{}, {action:'updateLayer',layerId:'logo',patch:{styles:{}}}),null);
 });
 
 test('drawing gestures keep square bounds, pixel rounding and clipped or free angle snaps',()=>{
@@ -147,6 +162,75 @@ test('polling preserves the latest draft and cancel restores the committed frame
   await finish(2,9);
   assert.equal(drawn.at(-1),1);
   assert.equal(requests.length,3);
+});
+
+test('a native property draft becomes the saved frame only for the matching next revision',async t=>{
+  const {view,requests,drawn,configure,finish,revise}=fixture(t,false,{rgba:true});
+  const layer={id:'logo',kind:'shape',opacity:1};
+  const geometry={width:512,height:512,frame:[1792,1792,512,512]};
+  configure({nativeCanvas:true,documentId:'art',imageGeometry:geometry,imageDocument:{layers:[layer]}});
+  view.refresh();
+  assert.equal(requests[0].data.resolution,4096);
+  await finish(0,21,512);
+  const edit={op:'image',action:'updateLayer',documentId:'art',layerId:'logo',patch:{opacity:.5}};
+  view.update(edit);
+  await finish(1,11,512);
+  assert.equal(view.getFrame().request.operation,edit);
+  revise(2);
+  configure({imageDocument:{layers:[{...layer,opacity:.5}]}});
+  view.refresh();
+  assert.equal(requests.length,2);
+  assert.equal(view.getFrame().request.revision,2);
+  assert.equal(view.getFrame().request.operation,null);
+  assert.equal(drawn.at(-1),11);
+  view.update({...edit,patch:{opacity:1}});
+  await finish(2,21,512);
+  revise(4);
+  configure({imageDocument:{layers:[layer]}});
+  view.refresh();
+  assert.equal(requests.length,4);
+  assert.equal(requests[3].data.revision,4);
+  await finish(3,23,512);
+  assert.equal(drawn.at(-1),23);
+  view.clear();
+});
+
+test('a move receipt uses one local window but requests a complete frame after consecutive releases',async t=>{
+  const {view,requests,drawn,configure,finish,revise}=fixture(t,false,{rgba:true});
+  t.after(()=>view.dispose());
+  configure({nativeCanvas:true,documentId:'art',imageGeometry:{width:512,height:512,frame:[0,0,512,512]}});
+  view.refresh();
+  await finish(0,10,512);
+  const window=[0,0,256],saved={frame:view.getFrame(),local:false,window};
+  revise(2);
+  assert.equal(view.finishMove(saved,3),false);
+  assert.equal(view.finishMove(saved,2),true);
+  assert.deepEqual(requests[1].data.window,window);
+  assert.equal(requests[1].data.resolution,256);
+  requests[1].resolve(new Response(new Uint8Array(256**2*4).fill(17),{headers:{'X-Paint-Window':window.join(',')}}));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(drawn.at(-1),17);
+  const fresh={...saved,frame:view.getFrame()};
+  revise(4);
+  assert.equal(view.finishMove(fresh,4,2),true);
+  assert.equal(requests[2].data.resolution,4096);
+  assert.equal(requests[2].data.window,undefined);
+  await finish(2,19,512);
+  assert.equal(drawn.at(-1),19);
+});
+
+test('preview receipts keep repeat preparation scoped to the same selected layers and protect mask edits',()=>{
+  const previous={id:'fixture',documentId:'art',revision:1,size:4096};
+  const current={...previous,revision:3};
+  const move={action:'move',current,previous,receiptRevision:3,steps:2,selection:['logo','title']};
+  assert.deepEqual(planImageFrameHandoff({...move,nextSelection:['title','logo']}),{window:false,prepare:true});
+  assert.deepEqual(planImageFrameHandoff({...move,nextSelection:['logo','other']}),{window:false,prepare:false});
+  assert.equal(planImageFrameHandoff({...move,current:{...current,inspectMask:'logo'}}),null);
+  const stroke={action:'stroke',current:{...current,revision:2},ink:previous,base:previous,window:{
+    layerId:'logo',patchLayer:'logo',hasStamps:true,clone:false,mask:true,maskEnabled:true}};
+  assert.deepEqual(planImageFrameHandoff(stroke),{checkInk:true,checkPatch:false,window:true});
+  assert.equal(planImageFrameHandoff({...stroke,window:{...stroke.window,maskEnabled:false}}).window,false);
+  assert.equal(planImageFrameHandoff({...stroke,window:{...stroke.window,clone:true}}).window,false);
 });
 
 test('camera edits retain the committed texture across revisions and never promote a draft',async t=>{
