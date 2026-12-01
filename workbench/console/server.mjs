@@ -365,7 +365,7 @@ const server=http.createServer(async(req,res)=>{
         return;
       }
       if(req.method==='GET'&&operation==='history'){send(res,200,projectHistory(id));return;}
-      if(req.method==='GET'&&operation==='render-objects'){send(res,200,renderSceneObjects(doc));return;}
+      if(req.method==='GET'&&operation==='render-objects'){send(res,200,await renderSceneObjects(doc));return;}
       if(req.method==='GET'&&operation==='model-state'){send(res,200,await modelGeometryStatus(doc));return;}
       if(req.method==='GET'&&operation==='model-log'){file(res,modelGeometryLog(doc,url.searchParams.get('binding')));return;}
       if(req.method==='GET'&&operation==='uv-layout'){
@@ -392,10 +392,13 @@ const server=http.createServer(async(req,res)=>{
         if(!res.destroyed)send(res,200,result);return;
       }
       if(operation==='commands'){
-        const changesRenderVisibility=b.revision===doc.revision&&Array.isArray(b.operations)&&b.operations.length<=128&&b.operations.some(op=>op?.op==='renderVisibility');
-        const sourceVisibility=changesRenderVisibility?(renderSceneObjects(doc)).visibility:undefined;
-        const seeds=await prepareTextureSetMaps(doc,b);
-        try{send(res,200,editPaint(changesRenderVisibility||seeds?read(id):doc,b,sourceVisibility,seeds));}
+        const glb=doc.source.format==='glb';
+        const usesScene=b.revision===doc.revision&&Array.isArray(b.operations)&&b.operations.length<=128&&b.operations.some(command=>
+          command?.op==='renderVisibility'||glb&&(command?.op==='sourceMaterial'||
+            command?.op==='textureSet'&&command.name!==doc.source.material));
+        const registered=usesScene?await renderSceneObjects(doc):undefined;
+        const seeds=await prepareTextureSetMaps(doc,b,registered);
+        try{send(res,200,editPaint(usesScene||seeds?read(id):doc,b,registered,seeds));}
         finally{if(seeds)await fs.promises.rm(seeds.folder,{recursive:true,force:true});}
         return;
       }
@@ -541,7 +544,7 @@ const server=http.createServer(async(req,res)=>{
         return;
       }
       if(operation==='model-prepare'){void preparePaintGeometry(doc).catch(()=>{});send(res,202,await modelGeometryStatus(doc));return;}
-      if(operation==='model'){send(res,200,saveProjectModel(doc,b));return;}
+      if(operation==='model'){send(res,200,await saveProjectModel(doc,b));return;}
       if(operation==='assets')send(res,201,b.openWorkingSpace!==undefined?await openDocumentPhoto(doc,b):b.inputFormat?await importDocumentPhoto(doc,b):importPaint(doc,b));
       else if(operation==='fonts'&&parts.length===5)send(res,201,await importPaintFont(doc,b));
       else if(operation==='text')send(res,201,await savePaintText(doc,b));

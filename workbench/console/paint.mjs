@@ -154,12 +154,12 @@ export function textureSetDocument(doc,name){
 }
 // Decode an existing material only on the first authored edit, before committing
 // any project state. The files become ordinary project assets in the same revision.
-export async function prepareTextureSetMaps(doc,request){
+export async function prepareTextureSetMaps(doc,request,registered){
   if(doc.source.format!=='glb'||doc.revision!==request.revision||!Array.isArray(request.operations)||request.operations.length>128)return null;
   const candidates=processTextureSets({action:'seedCandidates',primary:doc.source.material,
     existing:Object.keys(doc.paint.textureSets??{}),commands:request.operations.map(o=>({op:o?.op,name:o?.name,editOp:o?.edit?.op}))});
   if(!candidates.length)return null;
-  const slots=renderSceneObjects(doc).textureSlots;
+  const slots=registered.textureSlots;
   const overrides=doc.paint.sourceMaterials??{};
   const textured=processTextureSets({action:'seedSlots',candidates,
     slots:Object.fromEntries(candidates.map(name=>[name,slots[name]])),
@@ -176,12 +176,12 @@ export async function prepareTextureSetMaps(doc,request){
     throw error;
   }
 }
-function applyTextureSet(doc,operation,compact,seeds){
+function applyTextureSet(doc,operation,compact,seeds,registered){
   const {name,edit}=operation;
   const primary=processTextureSets({action:'edit',primary:doc.source.material,command:{keys:patchKeys(operation),name,
     editOp:edit?.op,kind:edit?.kind,patchKeys:patchKeys(edit?.patch),target:edit?.target,uv:edit?.stroke?.uv}});
   if(primary){applyOperations(doc,[edit],undefined,{compact});return;}
-  const glb=doc.source.format==='glb',slot=glb?renderSceneObjects(doc).textureSlots[name]:undefined;
+  const glb=doc.source.format==='glb',slot=registered?.textureSlots[name];
   const seed=seeds?.slots.get(name)?.paint;
   const existingAssets=Object.fromEntries(Object.values(seed?.assets??{}).map(({id})=>[id,asset(doc,id)]));
   const setup=processTextureSets({action:'initialize',glb,slot,addingLayer:edit.op==='add',
@@ -267,17 +267,16 @@ function requireUnlocked(layers,...items){
     if(owner)throw lockedError(owner);
   }
 }
-function applyOperations(next,operations,sourceVisibility,{compact=false,textureSeeds}={}){
+function applyOperations(next,operations,registered,{compact=false,textureSeeds}={}){
   if(!Array.isArray(operations)||!operations.length||operations.length>128)throw Error('需要 1–128 条制作命令');
   const p=next.paint,reproject=[];
   for(const o of operations){
     const {op,id,patch}=o;
-    if(op==='textureSet'){applyTextureSet(next,o,compact,textureSeeds);continue;}
+    if(op==='textureSet'){applyTextureSet(next,o,compact,textureSeeds,registered);continue;}
     if(op==='sourceMaterial'){
       if(Object.hasOwn(p.textureSets??{},o.name)&&(!patch||['color','metallic','roughness','mark'].some(k=>Object.hasOwn(patch,k))))
         throw Error('此材质已使用纹理集，请在材质图层的纹理集中编辑');
       fields(o,['op','name','patch']);
-      const registered=renderSceneObjects(next);
       if(next.source.format!=='glb')throw Error('无法编辑该模型材质');
       const records=editSourceMaterial(p.sourceMaterials,next.source.material,registered,o);
       if(Object.keys(records).length)p.sourceMaterials=records;else delete p.sourceMaterials;
@@ -286,7 +285,7 @@ function applyOperations(next,operations,sourceVisibility,{compact=false,texture
     if(op==='renameObjects'){validateObjectNames(o.names);if(!o.names||!Object.keys(o.names).length)throw Error('请选择物体');p.objectNames={...p.objectNames,...o.names};continue;}
     if(op==='renderVisibility'){
       fields(o,['op','visibility']);
-      const visibility=updateRenderVisibility(sourceVisibility,p.renderVisibility,o.visibility);
+      const visibility=updateRenderVisibility(registered?.visibility,p.renderVisibility,o.visibility);
       if(Object.keys(visibility).length)p.renderVisibility=visibility;else delete p.renderVisibility;
       continue;
     }
@@ -439,7 +438,7 @@ export function applyPlacedMaterial(doc,materialId,placement){
   applyOperations(doc,[libraryFill(doc.paint,materialId,{placement})]);
   return doc.paint.layers.find(layer=>!existing.has(layer.id)).id;
 }
-export function editPaint(doc,{revision,operations,strokeRequestId},sourceVisibility,textureSeeds){
+export function editPaint(doc,{revision,operations,strokeRequestId},registered,textureSeeds){
   let receipt;
   if(strokeRequestId!==undefined){
     if(!Array.isArray(operations)||operations.length!==1||
@@ -456,7 +455,7 @@ export function editPaint(doc,{revision,operations,strokeRequestId},sourceVisibi
   }
   if(doc.revision!==revision)throw revisionError(doc);
   return commit(doc.id,revision,next=>{
-    const edited=applyOperations(next,operations,sourceVisibility,{compact:true,textureSeeds});
+    const edited=applyOperations(next,operations,registered,{compact:true,textureSeeds});
     if(textureSeeds){
       const files=Array.from(textureSeeds.slots.values(),({directory,paint})=>
         [directory,Object.keys(paint.assets)]);
@@ -1281,11 +1280,12 @@ export async function restorePaint(archive,scratch){
     break;
   }
   const restore=async source=>{
+    const registered=textureSets||sourceMaterials?await renderSceneObjects(source):null;
     if(textureSets){
-      const slots=renderSceneObjects(source).textureSlots;
+      const slots=registered.textureSlots;
       if(Object.keys(textureSets).some(name=>name===source.source.material||!Object.hasOwn(slots,name)))throw Error('纹理集与登记的材质槽不匹配');
     }
-    if(sourceMaterials)checkSourceMaterials(sourceMaterials,source.source.material,renderSceneObjects(source));
+    if(sourceMaterials)checkSourceMaterials(sourceMaterials,source.source.material,registered);
     if(source.source.format==='glb')for(const [key,state] of Object.entries(paint.surfaceBindings||{})){
       const sha=state?.modelSha256??(key==='original'?geometry.modelSha256:key);
       if(sha!==geometry.modelSha256&&!source.source.history?.includes(sha))throw Error('工程副本缺少投放时的历史模型');
@@ -1673,7 +1673,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
 export async function placeSourceMark(doc,{revision,name,image,projector},{signal}={}){
   if(Object.hasOwn(doc.paint.textureSets??{},name))throw Error('此槽已使用纹理集，请在纹理集中绘制蒙版');
   if(revision!==doc.revision)throw revisionError(doc);
-  if(doc.source.format!=='glb'||doc.source.material===name||!renderSceneObjects(doc).materials.includes(name)||!asset(doc,image))
+  if(doc.source.format!=='glb'||doc.source.material===name||!(await renderSceneObjects(doc)).materials.includes(name)||!asset(doc,image))
     throw Error('请选择原生 GLB 的附属材质和工程中的 PNG');
   checkProjector(projector);
   const scratch=await fsp.mkdtemp(path.join(projectDir(doc.id),'mark-'));

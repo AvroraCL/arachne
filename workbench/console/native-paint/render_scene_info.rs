@@ -1,8 +1,9 @@
 //! Read only the registered GLB fields needed for render flags and texture slots.
 
 use super::render_visibility;
-use serde::{de::IgnoredAny, Deserialize};
-use serde_json::{json, Map, Value};
+use indexmap::IndexMap;
+use serde::{de::IgnoredAny, Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::collections::HashSet;
 
 #[derive(Deserialize)]
@@ -77,10 +78,24 @@ fn color([r, g, b, _alpha]: [f64; 4]) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-pub(super) fn inspect(description: &[u8], saved_flags: &[u8]) -> Result<Value, &'static str> {
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Summary<'a> {
+    source_sha256: &'a str,
+    texture_slots: IndexMap<String, Value>,
+    visibility: render_visibility::Flags,
+    materials: Vec<String>,
+    transmission_materials: Vec<Option<String>>,
+}
+
+pub(super) fn inspect<'a>(
+    description: &[u8],
+    saved_flags: &[u8],
+    source_sha256: &'a str,
+) -> Result<Summary<'a>, &'static str> {
     let scene: Scene = serde_json::from_slice(description).map_err(|_| "GLB 场景描述无效")?;
     let flags: Value = serde_json::from_slice(saved_flags).map_err(|_| "物体渲染显隐无效")?;
-    let visibility: Map<_, _> = scene
+    let visibility = scene
         .nodes
         .into_iter()
         .filter_map(|node| {
@@ -97,12 +112,13 @@ pub(super) fn inspect(description: &[u8], saved_flags: &[u8]) -> Result<Value, &
         .filter(|material| material.extensions.unlit.is_none())
         .filter_map(|material| material.name.as_deref())
         .filter(|name| !name.is_empty())
+        .map(str::to_owned)
         .collect();
     let transmission_materials: Vec<_> = scene
         .materials
         .iter()
         .filter(|material| material.extensions.transmission.is_some())
-        .map(|material| material.name.as_deref())
+        .map(|material| material.name.clone())
         .collect();
     let uv_materials: HashSet<_> = scene
         .meshes
@@ -111,8 +127,8 @@ pub(super) fn inspect(description: &[u8], saved_flags: &[u8]) -> Result<Value, &
         .filter(|primitive| primitive.attributes.uv.is_some())
         .filter_map(|primitive| primitive.material)
         .collect();
-    let lit_names: HashSet<_> = materials.iter().copied().collect();
-    let texture_slots: Map<_, _> = scene.materials.iter().enumerate().filter_map(|(index, material)| {
+    let lit_names: HashSet<_> = materials.iter().map(String::as_str).collect();
+    let texture_slots = scene.materials.iter().enumerate().filter_map(|(index, material)| {
         let name = material.name.as_ref()?;
         if !uv_materials.contains(&index) || !lit_names.contains(name.as_str()) {
             return None;
@@ -127,23 +143,11 @@ pub(super) fn inspect(description: &[u8], saved_flags: &[u8]) -> Result<Value, &
             "textured": pbr.base_color_texture.is_some() || pbr.metallic_roughness_texture.is_some(),
         })))
     }).collect();
-    Ok(
-        json!({ "textureSlots": texture_slots, "visibility": visibility,
-        "materials": materials, "transmissionMaterials": transmission_materials }),
-    )
-}
-
-#[no_mangle]
-pub extern "C" fn registered_glb_json_size(header: &[u8; 20], model_file_size: f64) -> f64 {
-    if &header[..4] != b"glTF" || header[4..8] != [2, 0, 0, 0] || &header[16..] != b"JSON" {
-        return -1.0;
-    }
-    let length = u32::from_le_bytes(header[12..16].try_into().unwrap());
-    if model_file_size != 0.0 {
-        let total = u32::from_le_bytes(header[8..12].try_into().unwrap());
-        if f64::from(total) != model_file_size || length % 4 != 0 || f64::from(length) > model_file_size - 28.0 {
-            return -1.0;
-        }
-    }
-    f64::from(length)
+    Ok(Summary {
+        source_sha256,
+        texture_slots,
+        visibility,
+        materials,
+        transmission_materials,
+    })
 }

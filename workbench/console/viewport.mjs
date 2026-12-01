@@ -126,3 +126,9 @@ export function registeredViewportModel(doc){
   const meta=checkRegisteredViewport(fs.readFileSync(metadata),doc.source.files[doc.source.reviewSource]);
   return {file,sha256:hash(file),uvSha256:meta.uv_before,metadata:meta};
 }
+
+export function viewportBindingSource(doc){
+  const {dir,key}=location(doc);
+  return {file:path.join(dir,'model.glb'),bindingKey:key,
+    sourceSha256:doc.source.files[doc.source.reviewSource],glbSource:doc.source.format==='glb'};
+}

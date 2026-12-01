@@ -1,9 +1,9 @@
 import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
 import {paintToolsExecutable,paintToolsPath} from './paint-tools.mjs';
-import {registeredViewportModel,viewportManifest} from './viewport.mjs';
+import {registeredViewportModel,viewportBindingSource} from './viewport.mjs';
 import {projectionReferences} from './workspace-paths.mjs';
 import {pinSurfaceInputs} from './paint-surface-bindings.mjs';
-import {modelFingerprint,validateModelState,verifyModelStepTargets} from './model-binding.mjs';
+import {bindModelFile,modelFingerprint} from './model-binding.mjs';
 import {checkModelGeometryReport,modelGeometryCacheKey,modelGeometryCacheKind} from './public/uv-selection-geometry.mjs';
 export {modelFingerprint,validateModelState,nativeModelSteps} from './model-binding.mjs';
 import fs from 'node:fs';
@@ -43,17 +43,10 @@ function verifyCacheFiles(folder,files){
   return promise;
 }
 const digest=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const invalid=()=>{throw Error('建模命令或模型绑定无效');};
-export function saveProjectModel(doc,{revision,modeling}){
+export async function saveProjectModel(doc,{revision,modeling}){
   if(revision!==doc.revision)throw Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
-  validateModelState(modeling,{pendingBinding:true});
-  if(modeling.version===2&&doc.source.format!=='glb')invalid();
-  const model=registeredViewportModel(doc);
-  if(viewportManifest(doc).key!==modeling.binding||model.sha256!==modeling.modelSha256)invalid();
-  const nativeSteps=verifyModelStepTargets(model.file,modeling);
-  const bound={...modeling,nativeSteps};
-  if(modeling.nativeSteps===undefined)validateModelState(bound);
-  return commit(doc.id,revision,next=>{pinSurfaceInputs(next);next.modeling=structuredClone(bound);return next;},[{op:'model',steps:bound.steps.length}]);
+  const bound=await bindModelFile(viewportBindingSource(doc),modeling);
+  return commit(doc.id,revision,next=>{pinSurfaceInputs(next);next.modeling=bound;return next;},[{op:'model',steps:bound.steps.length}]);
 }
 function location(doc,legacyScene){
   const fingerprint=modelFingerprint(doc),{source}=doc;

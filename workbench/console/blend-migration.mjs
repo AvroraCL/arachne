@@ -75,7 +75,7 @@ async function migrate(doc,signal){
     const meta=await json(path.join(staging,'metadata.json'));
     const snapshot=structuredClone(doc);
     if(baselineSha256){
-      rebind(snapshot,readModelMetadata(path.join(staging,'model.glb')),
+      rebind(snapshot,await readModelMetadata(path.join(staging,'model.glb')),
         await fs.readFile(path.join(staging,'topology.json')),meta);
     }
     const assets=path.join(scratch,'paint-assets.json');

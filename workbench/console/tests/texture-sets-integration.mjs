@@ -71,7 +71,14 @@ async function verifyTextureCommands(doc,route){
     return Buffer.from(await r.arrayBuffer());
   };
   await assert.rejects(commands(add('不存在','#1876eb',.81)),/没有可绘制的原 UV/);
-  await commands({op:'sourceMaterial',name:'Latch',patch:{roughness:.5}});
+  const scene=await json(paint+'/render-objects');
+  assert.deepEqual(scene.materials,['Shell','Latch']);
+  assert.deepEqual(scene.visibility,{'Twin panels':true});
+  await commands({op:'renderVisibility',visibility:{'Twin panels':false}});
+  assert.deepEqual(doc.paint.renderVisibility,{'Twin panels':false});
+  await commands({op:'renderVisibility',visibility:{'Twin panels':true}},
+    {op:'sourceMaterial',name:'Latch',patch:{roughness:.5}});
+  assert.equal(doc.paint.renderVisibility,undefined);
   await commands(add('Shell','#d92820',.17),add('Latch','#1876eb',.81),add('Latch','#1876eb',.81));
   const {base,layers:[original,discard,ink]}=doc.paint.textureSets.Latch;
   assert.equal(base.roughness,.5);

@@ -1,6 +1,9 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import {bindModelSteps,modelHistoryFingerprint,registeredGlbJsonSize,validateModelStateGeometry} from './public/uv-selection-geometry.mjs';
+import {execFile} from 'node:child_process';
+import {Readable} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
+import {promisify} from 'node:util';
+import {paintToolsExecutable} from './paint-tools.mjs';
+import {bindModelSteps,modelHistoryFingerprint,validateModelStateGeometry} from './public/uv-selection-geometry.mjs';
 export const modelFingerprint=doc=>doc.modeling?modelHistoryFingerprint(doc.modeling):null;
 export const nativeModelSteps=bindModelSteps;
 export function validateModelState(state,{pendingBinding=false}={}){
@@ -8,32 +11,24 @@ export function validateModelState(state,{pendingBinding=false}={}){
   return state;
 }
 
-export function readModelMetadata(file){
-  const fd=fs.openSync(file,'r');
-  try{
-    function read(length){
-      const buffer=Buffer.allocUnsafe(length);
-      for(let offset=0;offset<length;){
-        const bytes=fs.readSync(fd,buffer,offset,length-offset,null);
-        if(!bytes)throw Error('登记 GLB 场景描述不完整');
-        offset+=bytes;
-      }
-      return buffer;
-    }
-    return read(registeredGlbJsonSize(read(20),fs.fstatSync(fd).size));
-  }finally{fs.closeSync(fd);}
+const execute=promisify(execFile);
+
+async function runModelTool(args,request){
+  const input=request===undefined?null:JSON.stringify(request);
+  const task=execute(paintToolsExecutable(),args,{encoding:'buffer',windowsHide:true,maxBuffer:Infinity});
+  const writing=input===null?Promise.resolve():pipeline(Readable.from([input]),task.child.stdin);
+  const [result,sent]=await Promise.allSettled([task,writing]);
+  if(result.status==='rejected')throw Error(result.reason.stderr?.toString('utf8').trim()||'无法读取登记模型',{cause:result.reason});
+  if(sent.status==='rejected')throw Error('无法提交建模请求',{cause:sent.reason});
+  return result.value.stdout;
 }
 
-export function verifyModelStepTargets(file,modeling){
-  const folder=path.dirname(file);
-  let topology;
-  if(modeling.steps.some(step=>step.targets.some(target=>target.mesh!==undefined))){
-    const registered=path.join(folder,'topology.json');
-    if(fs.existsSync(registered))topology=fs.readFileSync(registered);
-    else for(const name of fs.readdirSync(folder).filter(name=>/^topology-[a-f0-9]+\.json$/.test(name))){
-      const bytes=fs.readFileSync(path.join(folder,name));
-      if(JSON.parse(bytes.toString('utf8')).modelSha256===modeling.modelSha256){topology=bytes;break;}
-    }
-  }
-  return nativeModelSteps(readModelMetadata(file),modeling.steps,topology,modeling.modelSha256,modeling.nativeSteps);
+export const readModelMetadata=file=>runModelTool(['read-model-metadata',file]);
+
+export async function inspectRenderSceneFile(file,sourceSha256){
+  return JSON.parse(await runModelTool(['inspect-render-scene',file,sourceSha256]));
+}
+
+export async function bindModelFile(source,modeling){
+  return JSON.parse(await runModelTool(['bind-model-file'],{...source,modeling}));
 }

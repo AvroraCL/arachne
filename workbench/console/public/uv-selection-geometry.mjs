@@ -1093,16 +1093,6 @@ export function modelUploadLimit(){
 }
 export const planFileUpload=request=>projectJSON('plan_file_upload',request);
 export const inspectGltf=(bytes,attachmentNames)=>projectJSON('inspect_gltf',attachmentNames,bytes);
-export function registeredGlbJsonSize(header,modelFileSize=0){
-  if(header.byteLength!==20)throw Error('登记模型的 GLB 格式无效');
-  const data=coordinates(3);
-  new Uint8Array(data.buffer,data.byteOffset,20).set(header);
-  const size=kernel.registered_glb_json_size(coordinatePointer,modelFileSize);
-  if(size<0)throw Error(modelFileSize?'登记模型不是有效的 GLB 2.0':'登记模型的 GLB 格式无效');
-  return size;
-}
-
-export const inspectRenderScene=(description,flags)=>projectJSON('inspect_render_scene',flags??null,description);
 export const processRenderVisibility=request=>projectJSON('process_render_visibility',request).visibility;
 export const processRenderOptions=request=>projectJSON('process_render_options',request).value;
 export const processRenderOutput=request=>processRenderOptions({operation:'output',request});

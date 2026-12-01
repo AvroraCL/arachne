@@ -7,7 +7,7 @@ import os from 'node:os';
 import test from 'node:test';
 import {pythonExecutable} from './python-runtime.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
-import {inspectGltf,inspectRenderScene,registeredGlbJsonSize,checkSourceMaterials,editSourceMaterial,checkProjector} from '../public/uv-selection-geometry.mjs';
+import {inspectGltf,checkSourceMaterials,editSourceMaterial,checkProjector} from '../public/uv-selection-geometry.mjs';
 
 test('GLB binary framing and interleaved accessors preserve source bytes and normalized UV fingerprints',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
@@ -373,35 +373,48 @@ print('native')
   else assert.equal(result,'native');
 });
 
-test('registered GLB summary preserves render flags, slot order and texture-set eligibility',()=>{
+test('registered GLB summary preserves render flags, slot order and texture-set eligibility',async t=>{
+  const executable=paintToolsPath();
+  if(!existsSync(executable))return t.skip('请先构建 Rust 工作台工具');
   const source={nodes:[{name:'外壳',mesh:0},{name:'Café',mesh:0},{name:'灯光'}],
     meshes:[{primitives:[0,1,2,3].map(material=>({material,attributes:material===3?{}:{TEXCOORD_0:0}}))}],
     materials:[{name:'外壳',pbrMetallicRoughness:{baseColorFactor:[.24,.24,.24,1],roughnessFactor:.65,metallicFactor:0}},
       {name:'玻璃',extensions:{KHR_materials_transmission:{}},pbrMetallicRoughness:{baseColorTexture:{index:0}}},
       {name:'标记',extensions:{KHR_materials_unlit:{}}},{name:'无 UV'}]};
-  const bytes=Buffer.from(JSON.stringify(source));
-  const header=Buffer.alloc(20);header.write('glTF');header.writeUInt32LE(2,4);
-  header.writeUInt32LE(bytes.length,12);header.write('JSON',16);
-  assert.equal(registeredGlbJsonSize(header),bytes.length);
-  assert.throws(()=>registeredGlbJsonSize(header.subarray(0,19)),/GLB 格式无效/);
-  header.write('BIN',16);
-  assert.throws(()=>registeredGlbJsonSize(header),/GLB 格式无效/);
-  const padded=Math.ceil(bytes.length/4)*4,fileSize=padded+32;
-  header.write('JSON',16);header.writeUInt32LE(fileSize,8);header.writeUInt32LE(padded,12);
-  assert.equal(registeredGlbJsonSize(header,fileSize),padded);
-  assert.throws(()=>registeredGlbJsonSize(header,fileSize-1),/GLB 2\.0/);
-  header.writeUInt32LE(padded-1,12);
-  assert.throws(()=>registeredGlbJsonSize(header,fileSize),/GLB 2\.0/);
-  const summary=inspectRenderScene(bytes,{Café:false,灯光:false,外壳:true});
-  assert.deepEqual(summary.visibility,{外壳:true,Café:false});
-  assert.deepEqual(summary.materials,['外壳','玻璃','无 UV']);
-  assert.deepEqual(summary.transmissionMaterials,['玻璃']);
-  assert.deepEqual(Object.keys(summary.textureSlots),['外壳','玻璃']);
-  assert.deepEqual(summary.textureSlots,{
-    外壳:{base:{color:'#868686',roughness:.65,metallic:0},textured:false},
-    玻璃:{base:{color:'#ffffff',roughness:1,metallic:1},textured:true}
-  });
-  assert.throws(()=>inspectRenderScene(bytes.subarray(0,-1)),/GLB 场景描述无效/);
+  const folder=await mkdtemp(path.join(os.tmpdir(),'arachne-render-scene-'));
+  try{
+    const bytes=Buffer.from(JSON.stringify(source)),file=path.join(folder,'model.glb'),digest='a'.repeat(64);
+    const padded=Math.ceil(bytes.length/4)*4;
+    const glb=Buffer.alloc(padded+32);
+    glb.write('glTF');glb.writeUInt32LE(2,4);glb.writeUInt32LE(glb.length,8);
+    glb.writeUInt32LE(padded,12);glb.write('JSON',16);
+    glb.fill(32,20,20+padded);bytes.copy(glb,20);
+    glb.writeUInt32LE(4,20+padded);glb.write('BIN\0',24+padded);
+    await writeFile(path.join(folder,'metadata.json'),JSON.stringify({
+      source_sha256:digest,uv_before:digest,uv_after:digest,uv_unchanged:true,
+      render_visibility:{Café:false,灯光:false,外壳:true}
+    }));
+    const inspect=(sha=digest)=>spawnSync(executable,['inspect-render-scene',file,sha],{encoding:'utf8',windowsHide:true});
+    await writeFile(file,glb);
+    const result=inspect();
+    assert.equal(result.status,0,result.stderr);
+    const summary=JSON.parse(result.stdout);
+    assert.equal(summary.sourceSha256,digest);
+    assert.deepEqual(summary.visibility,{外壳:true,Café:false});
+    assert.deepEqual(summary.materials,['外壳','玻璃','无 UV']);
+    assert.deepEqual(summary.transmissionMaterials,['玻璃']);
+    assert.deepEqual(Object.keys(summary.textureSlots),['外壳','玻璃']);
+    assert.deepEqual(summary.textureSlots,{
+      外壳:{base:{color:'#868686',roughness:.65,metallic:0},textured:false},
+      玻璃:{base:{color:'#ffffff',roughness:1,metallic:1},textured:true}
+    });
+    assert.match(inspect('b'.repeat(64)).stderr,/原 UV 不一致/);
+    await writeFile(file,glb.subarray(0,-1));
+    assert.match(inspect().stderr,/GLB 2\.0/);
+    glb[20+bytes.length-1]=58;
+    await writeFile(file,glb);
+    assert.match(inspect().stderr,/GLB 场景描述无效/);
+  }finally{await rm(folder,{recursive:true,force:true});}
 });
 
 test('source material edits preserve projection marks and enforce per-slot channels',()=>{

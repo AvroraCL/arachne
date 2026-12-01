@@ -1,30 +1,30 @@
-import fs from 'node:fs';
-import {registeredViewportModel} from './viewport.mjs';
-import {inspectRenderScene,registeredGlbJsonSize} from './public/uv-selection-geometry.mjs';
+import {stat} from 'node:fs/promises';
+import path from 'node:path';
+import {inspectRenderSceneFile} from './model-binding.mjs';
+import {viewportBindingSource} from './viewport.mjs';
 
 const cache=new Map();
 
-export function renderSceneObjects(doc){
-  const {file,sha256,metadata}=registeredViewportModel(doc);
-  const key=metadata.source_sha256+':'+sha256;
+export async function renderSceneObjects(doc){
+  const {file,sourceSha256}=viewportBindingSource(doc);
+  const files=[file,path.join(path.dirname(file),'metadata.json')];
+  let versions;
+  try{versions=await Promise.all(files.map(name=>stat(name,{bigint:true})));}
+  catch(error){
+    if(error.code==='ENOENT')throw Error('请先打开三维视口，准备登记模型');
+    throw error;
+  }
+  const key=JSON.stringify([file,sourceSha256,...versions.map(({ino,size,mtimeNs,ctimeNs})=>
+    [ino,size,mtimeNs,ctimeNs].join(':'))]);
   if(cache.has(key))return cache.get(key);
-
-  // Read only the GLB header and JSON chunk. Mesh buffers and images stay on disk.
-  const fd=fs.openSync(file,'r');
-  let info;
-  try{
-    const header=Buffer.alloc(20);
-    if(fs.readSync(fd,header)!==header.length)throw Error('登记模型的 GLB 格式无效');
-    const length=registeredGlbJsonSize(header);
-    if(length>fs.fstatSync(fd).size-header.length)throw Error('登记模型的 GLB 数据不完整');
-    const json=Buffer.alloc(length);
-    if(fs.readSync(fd,json)!==length)throw Error('登记模型的 GLB 数据不完整');
-    info=inspectRenderScene(json,metadata.render_visibility);
-  }finally{fs.closeSync(fd);}
-  const {materials,transmissionMaterials,visibility}=info;
-  const textureSlots=Object.setPrototypeOf(info.textureSlots,null);
-  const result={textureSlots,sourceSha256:metadata.source_sha256,visibility,materials,transmissionMaterials};
-  cache.set(key,result);
-  while(cache.size>8)cache.delete(cache.keys().next().value);
-  return result;
+  const pending=inspectRenderSceneFile(file,sourceSha256).then(result=>{
+    Object.setPrototypeOf(result.textureSlots,null);
+    return result;
+  }).catch(error=>{
+    if(cache.get(key)===pending)cache.delete(key);
+    throw error;
+  });
+  cache.set(key,pending);
+  if(cache.size>8)cache.delete(cache.keys().next().value);
+  return pending;
 }

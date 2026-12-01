@@ -1,10 +1,12 @@
 //! Validate and persist only the render flags that differ from the source scene.
 
+use indexmap::IndexMap;
+#[cfg(target_arch = "wasm32")]
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 const INVALID: &str = "物体渲染显隐无效";
-type Flags = Map<String, Value>;
+pub(crate) type Flags = IndexMap<String, Value>;
 type Entries = Vec<(String, Value)>;
 
 fn valid_name(name: &str) -> bool {
@@ -28,6 +30,7 @@ pub(super) fn checked(flags: Flags) -> Result<Flags, &'static str> {
     Ok(entries.into_iter().collect())
 }
 
+#[cfg(target_arch = "wasm32")]
 fn update(source: Flags, mut previous: Flags, patch: Flags) -> Result<Flags, String> {
     let patch = checked(patch)?;
     if patch.is_empty() {
@@ -46,6 +49,7 @@ fn update(source: Flags, mut previous: Flags, patch: Flags) -> Result<Flags, Str
     Ok(checked(previous)?)
 }
 
+#[cfg(target_arch = "wasm32")]
 #[derive(Deserialize)]
 #[serde(tag = "operation", rename_all = "camelCase")]
 enum Request {
@@ -59,6 +63,7 @@ enum Request {
     },
 }
 
+#[cfg(target_arch = "wasm32")]
 pub(super) fn process(payload: &[u8]) -> Result<Flags, String> {
     match serde_json::from_slice::<Request>(payload).map_err(|_| INVALID)? {
         Request::Check { entries } => Ok(checked(entries.into_iter().collect())?),

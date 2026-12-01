@@ -215,7 +215,7 @@ try{
   console.log('PASS cached .blend viewport, original topology IDs, n-gons and cleanup');
 
   const legacyEdit=await api('/api/projects',{workflowType:'pbr_paint',sourceProjectId:old.id,name:'旧工程建模渲染验收'},201);
-  const legacyModel=readModelMetadata(path.join(oldCache,'model.glb'));
+  const legacyModel=await readModelMetadata(path.join(oldCache,'model.glb'));
   const cover=JSON.parse(legacyModel).nodes.findIndex(node=>node.name==='Cover');
   assert.ok(cover>=0);
   const legacySteps=[{matrix:[1,0,0,0,0,1,0,0,0,0,1,0,.16,0,0,1],targets:[{id:cover}]}];

@@ -62,6 +62,12 @@ fn main() -> ExitCode {
             }
         }
         [command] if command == "verify-files" => file_checks::verify(io::stdin().lock(), io::stdout().lock()),
+        [command] if command == "bind-model-file" =>
+            arachne_paint::write_bound_model(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
+        [command, file] if command == "read-model-metadata" =>
+            arachne_paint::write_model_metadata(Path::new(file), io::BufWriter::new(io::stdout().lock())),
+        [command, file, source] if command == "inspect-render-scene" =>
+            arachne_paint::write_render_scene_info(Path::new(file), source.to_str().unwrap_or_default(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "copy-project-assets" => file_checks::copy_project_assets(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "personal-library-files" =>
             personal_library_files::run(io::stdin().lock(), io::stdout().lock()),

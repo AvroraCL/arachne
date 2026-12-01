@@ -133,25 +133,9 @@ pub(super) fn viewport_top_up(cameras: &[u8], layout: &[u8]) -> [f64; 3] {
     [x * flip, z * flip, -y * flip]
 }
 
-#[derive(Deserialize)]
-struct Viewport<'a> {
-    source_sha256: &'a str,
-    uv_before: &'a str,
-    uv_after: &'a str,
-    uv_unchanged: bool,
-}
-
 pub(super) fn check_viewport(bytes: &[u8], expected: &[u8]) -> Result<(), &'static str> {
     let expected: &str = serde_json::from_slice(expected).map_err(|_| INVALID_VIEWPORT)?;
-    let viewport: Viewport = serde_json::from_slice(bytes).map_err(|_| INVALID_VIEWPORT)?;
-    if viewport.source_sha256 != expected
-        || !viewport.uv_unchanged
-        || viewport.uv_before != viewport.uv_after
-        || !super::model_state::hex(viewport.uv_before, 64)
-    {
-        return Err(INVALID_VIEWPORT);
-    }
-    Ok(())
+    crate::registered_viewport::check(bytes, expected).map(|_| ())
 }
 
 #[derive(Deserialize)]

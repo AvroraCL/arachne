@@ -142,6 +142,18 @@ async function verifyModelUpdate(){
   assert.equal(denied.status,400);
   assert.match((await denied.json()).error,/网格目标或共享顶点/);
   assert.equal((await api('/api/projects/'+doc.id)).revision,restored.revision);
+  const changedModel=Buffer.from(glb);
+  changedModel[changedModel.length-1]^=1;
+  await fs.writeFile(doc.source.reviewSource,changedModel);
+  try{
+    const tampered=await fetch(origin+paintRoute+'/model',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+      body:JSON.stringify({revision:restored.revision,modeling:binding})});
+    assert.equal(tampered.status,400);
+    assert.match((await tampered.json()).error,/模型绑定无效/);
+    assert.equal((await api('/api/projects/'+doc.id)).revision,restored.revision);
+  }finally{
+    await fs.writeFile(doc.source.reviewSource,glb);
+  }
   const modeled=await api(paintRoute+'/model',{revision:restored.revision,modeling:binding});
   assert.deepEqual(modeled.modeling.nativeSteps,expected);
   const authored=await api(paintRoute+'/commands',{revision:modeled.revision,operations:[

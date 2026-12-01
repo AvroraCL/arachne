@@ -75,6 +75,11 @@ mod paint_stroke;
 mod model_aliases;
 mod model_binding;
 mod model_bounds;
+#[path = "../../registration_files.rs"]
+#[allow(dead_code)]
+mod registration_files;
+#[path = "../../registered_viewport.rs"]
+mod registered_viewport;
 mod model_state;
 mod model_upload;
 #[path = "../../mesh_vectors.rs"]
@@ -125,7 +130,6 @@ mod path_trace_delivery;
 mod png_header;
 mod render_options;
 mod render_preferences;
-mod render_scene;
 mod render_texture_atlas;
 mod render_visibility;
 mod selection_command;
@@ -324,7 +328,7 @@ fn edit(request: Request) -> Result<Option<Selection>, &'static str> {
 
 mod wasm {
     use super::brush_library_preview;
-    use super::{edit, gltf_input, layer_batch, material_graph, model_binding, obj_input, profile, profile_gltf, render_appearance, render_camera, render_lighting, render_options, render_scene, render_texture_atlas, render_visibility, source_materials, Request, INVALID};
+    use super::{edit, gltf_input, layer_batch, material_graph, model_binding, obj_input, profile, profile_gltf, render_appearance, render_camera, render_lighting, render_options, render_texture_atlas, render_visibility, source_materials, Request, INVALID};
     use std::ptr::slice_from_raw_parts_mut;
 
     #[no_mangle]
@@ -785,16 +789,6 @@ mod wasm {
         match result {
             Ok(materials) => reply(&materials),
             Err(error) => reply(&serde_json::json!({ "error": error })),
-        }
-    }
-
-    #[no_mangle]
-    pub unsafe extern "C" fn inspect_render_scene(pointer: *const u8, length: usize, flags_len: usize) -> u64 {
-        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
-        let (flags, description) = bytes.split_at(flags_len);
-        match render_scene::inspect(description, flags) {
-            Ok(scene) => reply(&scene),
-            Err(error) => reply(&serde_json::json!({"error": error})),
         }
     }
 
