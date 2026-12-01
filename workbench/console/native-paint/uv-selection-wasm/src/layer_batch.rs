@@ -129,6 +129,7 @@ struct Request {
     persist: bool,
     preview: Option<preview::Options>,
     preview_input: Option<preview::Input>,
+    preview_sample: Option<preview::Sample>,
     #[serde(default)]
     move_tiles: Value,
     sampling: Option<preview::Sampling>,
@@ -694,6 +695,9 @@ fn run(request: Request) -> Result<Value, Error> {
     }
     if request.operation == "previewInput" {
         return preview::input(&request);
+    }
+    if request.operation == "previewSample" {
+        return preview::sample_input(&request);
     }
     if request.operation == "previewMoveTiles" {
         return preview::move_tiles(&request);

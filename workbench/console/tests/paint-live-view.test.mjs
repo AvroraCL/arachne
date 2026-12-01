@@ -4,9 +4,40 @@ import {createLiveView,sampleMaterialFrame} from '../public/paint-live-view.mjs'
 import {canvasCoordinates,canvasMatrix,orientImageCanvas} from '../public/image-canvas-coordinates.mjs';
 import {imageLivePatchPlan,layoutDamage,placedImageBounds,savedLayerDamage,unionImageBounds} from '../public/image-layout.mjs';
 import {imageOpacityPlan} from '../public/image-opacity-plan.mjs';
+import {prepareImageSample} from '../public/image-layer-tree.mjs';
 import {moveSource} from '../public/image-move-preview.mjs';
 import {createMoveFramePlan,imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,liveTileRows,opacityPreviewSize,planImageFrameHandoff,planLiveFrameRequest,prepareImageOpacityPacket,shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
 import {processThumbnailPreview as thumbnail} from '../public/uv-selection-geometry.mjs';
+
+test('canvas sampling separates pixel bounds, hit-testing and the three clone sources',()=>{
+  const visible={visible:true,opacity:1,blend:'normal'};
+  const base={...visible,id:'base',kind:'image',asset:'underlay'};
+  const group={...visible,id:'folder',kind:'group',blend:'passThrough'};
+  const ink={...visible,id:'ink',kind:'pixel',parentId:'folder',raster:'checkpoint',maskEnabled:true,brushSources:['tip']};
+  const top={...visible,id:'top',kind:'shape',parentId:'folder'};
+  const hidden={...visible,id:'hidden',kind:'image',visible:false,asset:'hidden-photo'};
+  const layers=[base,group,ink,top,hidden],ids=plan=>plan.layers.map(layer=>layer.id);
+  const plan=options=>prepareImageSample(layers,options);
+  const bounds=plan({kind:'layout',layerIds:['hidden','ink'],resolution:256,hasPoint:false});
+  assert.deepEqual(ids(bounds),['ink','hidden']);
+  assert.deepEqual(bounds.assets,['checkpoint','tip','hidden-photo']);
+  assert.deepEqual(bounds.probe,{layerIds:['hidden','ink']});
+  const hit=plan({kind:'layout',layerIds:[],point:[.8,0],hasPoint:true,resolution:1024});
+  assert.deepEqual(ids(hit),['base','folder','ink','top']);
+  assert.deepEqual(hit.assets,['underlay','checkpoint','tip']);
+  assert.deepEqual(hit.probe,{point:[.8,0]});
+  assert.throws(()=>plan({kind:'layout',layerIds:['ink','ink'],resolution:256,hasPoint:false}),/画布取样参数无效/);
+  assert.throws(()=>plan({kind:'layout',layerIds:[],point:null,resolution:256,hasPoint:true}),/画布取样参数无效/);
+  assert.throws(()=>plan({kind:'layout',layerIds:['ink'],resolution:512,hasPoint:false}),/画布取样分辨率无效/);
+  const clone=mode=>plan({kind:'clone',target:'ink',mode});
+  assert.deepEqual(ids(clone('visible')),ids(hit));
+  assert.deepEqual(ids(clone('below')),['base','folder','ink']);
+  const current=clone('current');
+  assert.deepEqual(ids(current),['ink']);
+  assert.equal(current.layers[0].parentId,undefined);
+  assert.equal(current.layers[0].maskEnabled,false);
+  assert.deepEqual(current.assets,['checkpoint','tip']);
+});
 
 test('opacity planes crop only when every layer has known ordinary bounds',()=>{
   const shape={kind:'shape',visible:true,opacity:.65,blend:'normal',x:.5,y:.5,scale:1,rotation:0,stretch:[1,1],

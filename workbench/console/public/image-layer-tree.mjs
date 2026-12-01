@@ -120,6 +120,15 @@ export function prepareImageMoveTiles(layers,moveTiles){
   }))}))};
 }
 
+export function prepareImageSample(layers,previewSample){
+  const {entries,raw,...plan}=drawingLayerPlan('previewSample',layers,undefined,{previewSample});
+  return {...plan,layers:entries.map(entry=>{
+    const source=layers[entry.index];
+    if(!raw)return applyPreviewLayer(layers,entry);
+    return {...raw.patch,...Object.fromEntries(raw.fields.map(name=>[name,source[name]]))};
+  })};
+}
+
 function applyPreviewLayer(layers,{index,detach,unclip}){
   if(!detach)return layers[index];
   const layer={...layers[index]};

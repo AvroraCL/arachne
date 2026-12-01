@@ -3,9 +3,8 @@ import {documentFrame} from './public/image-document-size.mjs';
 import {libraryFill} from './public/smart-material-placement.mjs';
 import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from './public/image-text-style.mjs';
 import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,visibleImageLayers,imageLayerAssets,imageCoverageSources} from './public/image-documents.mjs';
-import {layoutKinds} from './public/image-layout.mjs';
 import {imagePlacement,warpPoint} from './public/image-warp.mjs';
-import {imageLayersThrough,prepareImageMoveTiles,prepareImagePreview,selectionImageLayers} from './public/image-layer-tree.mjs';
+import {prepareImageMoveTiles,prepareImagePreview,prepareImageSample,selectionImageLayers} from './public/image-layer-tree.mjs';
 import {applyImageCombine,imageCombineLabels,planImageCombine} from './public/image-layer-combine.mjs';
 import {imageStrokeQueueLimit,strokeHeader} from './public/image-stroke-queue.mjs';
 import {validateObjectNames} from './public/scene-object-names.mjs';
@@ -438,6 +437,20 @@ export function livePaintInput(doc,{revision,operation,operations,inspectMask,is
   if(rawLayer){input.paint={...input.paint,base:{color:'#383838',metallic:0,roughness:.5}};delete input.paint.baseChannels;delete input.paint.materialGraph;input.materialPlan=null;delete input.materialFingerprint;}
   return {...input,inspectMask,isolatedLayer,uvGuide:uvGuide===true,liveResolution:resolution,liveFormat:format};
 }
+function imageSourceDocument(doc,documentId){
+  if(!Object.hasOwn(doc.paint.imageDocuments??{},documentId))throw Error('图像文档不存在');
+  return doc.paint.imageDocuments[documentId];
+}
+function assembleImageInput(doc,documentId,image,{layers,assets,resolution},embeddedLayers=layers){
+  const embedded=embeddedDependencies(doc.paint.imageDocuments,embeddedLayers);
+  const embeddedAssets=Object.fromEntries(Object.values(embedded).flatMap(source=>source.layers.flatMap(imageLayerAssets)).map(id=>[id,assetPath(doc,id)]));
+  return {
+    ...(Object.keys(embedded).length?{embeddedDocuments:embedded,embeddedAssets}:{}),
+    paint:{imageDocuments:{[documentId]:{width:image.width,height:image.height,...(image.frame?{frame:image.frame}:{}),colorSpace:image.colorSpace,layers}}},
+    assets:Object.fromEntries(assets.map(id=>[id,assetPath(doc,id)])),
+    revision:doc.revision,imageDocumentId:documentId,liveResolution:resolution,liveFormat:'rgba'
+  };
+}
 export function imageDocumentInput(doc,{revision,documentId,operation,operations,inspectMask,isolatedImageLayer,beforeImageLayer,window,windowOnly=false,movePlane,brushTile,opacityLayer,documentView=false,resolution=256,histogram=false,hueSample}){
   if(doc.revision!==revision)throw revisionError(doc);
   const edits=liveDraftOperations(doc,operation,operations,documentId);
@@ -447,8 +460,7 @@ export function imageDocumentInput(doc,{revision,documentId,operation,operations
     moving:movePlane!==undefined,documentView:!!documentView,histogram,hueSample,hasHueSample:hueSample!==undefined,
     hasEdits:!!edits.length,imageEdits:edits.every(edit=>edit?.op==='image')});
   const next=edits.length?applyOperations(structuredClone(doc),edits):doc;
-  if(!Object.hasOwn(next.paint.imageDocuments??{},documentId))throw Error('图像文档不存在');
-  const image=next.paint.imageDocuments[documentId];
+  const image=imageSourceDocument(next,documentId);
   const opacityPlan=opacityLayer===undefined?null:imageOpacityPlan(image,opacityLayer,next.paint.assets??{});
   if(opacityLayer!==undefined&&!opacityPlan)throw Error('不透明度交互预览参数无效');
   const {layers,assets,thumbnail,size}=prepareImagePreview(image.layers,{
@@ -456,20 +468,12 @@ export function imageDocumentInput(doc,{revision,documentId,operation,operations
     hasBefore:beforeImageLayer!==undefined,movePlane,moving:movePlane!==undefined,resolution,
     view:documentView?[image.width,image.height,...documentFrame(image).slice(2)]:undefined
   });
-  const embedded=embeddedDependencies(next.paint.imageDocuments,image.layers);
-  const embeddedAssets=Object.fromEntries(Object.values(embedded).flatMap(source=>source.layers.flatMap(imageLayerAssets)).map(id=>[id,assetPath(next,id)]));
   return {
-    ...(Object.keys(embedded).length?{embeddedDocuments:embedded,embeddedAssets}:{}),
-    paint:{imageDocuments:{[documentId]:{width:image.width,height:image.height,...(image.frame?{frame:image.frame}:{}),colorSpace:image.colorSpace,layers}}},
-    assets:Object.fromEntries(assets.map(id=>[id,assetPath(next,id)])),
-    revision:next.revision,
-    imageDocumentId:documentId,
+    ...assembleImageInput(next,documentId,image,{layers,assets,resolution},image.layers),
     ...(thumbnail?{imageThumbnail:true}:{}),...(size?{imageViewSize:size}:{}),
     imageInspectMask:inspectMask,...(histogram?{imageHistogram:true}:{}),...(hueSample!==undefined?{imageHueSample:hueSample}:{}),
     ...(brushTile?{imageBrushTile:brushTile}:{}),...(window?{imageWindow:window}:{}),...(windowOnly?{imageWindowOnly:true}:{}),
-    ...(opacityPlan?{imageOpacityPlanes:opacityPlan.planes}:{}),
-    liveResolution:resolution,
-    liveFormat:'rgba'
+    ...(opacityPlan?{imageOpacityPlanes:opacityPlan.planes}:{})
   };
 }
 export function imageMoveTilesInput(doc,{revision,documentId,moveTiles}){
@@ -532,24 +536,10 @@ export async function imageExportInput(doc,request,{scratch,signal}={}){
 }
 export function imageLayoutProbeInput(doc,request){
   const {revision,documentId,layerIds,point,resolution=256}=fields(request,['revision','documentId','layerIds','point','resolution']);
-  if(![256,512,1024].includes(resolution)||point===undefined&&resolution!==256)
-    throw Error('画布取样分辨率无效');
-  const input=imageDocumentInput(doc,{revision,documentId,resolution});
-  const image=doc.paint.imageDocuments[documentId];
-  if(!Array.isArray(layerIds)||layerIds.length>image.layers.length||new Set(layerIds).size!==layerIds.length||
-     layerIds.some(id=>!image.layers.some(layer=>layer.id===id&&layoutKinds.includes(layer.kind)))||
-     point!==undefined&&(!Array.isArray(point)||point.length!==2||!point.every(unit)))throw Error('画布取样参数无效');
-  if(point){
-    input.imageLayoutProbe={point};
-    return input;
-  }
-  const selected=new Set(layerIds);
-  const layers=image.layers.filter(layer=>selected.has(layer.id));
-  input.paint.imageDocuments[documentId].layers=layers;
-  const ids=new Set(layers.flatMap(imageLayerAssets));
-  input.assets=Object.fromEntries([...ids].map(id=>[id,assetPath(doc,id)]));
-  input.imageLayoutProbe={layerIds};
-  return input;
+  if(doc.revision!==revision)throw revisionError(doc);
+  const image=imageSourceDocument(doc,documentId);
+  const plan=prepareImageSample(image.layers,{kind:'layout',layerIds,point,hasPoint:point!==undefined,resolution});
+  return {...assembleImageInput(doc,documentId,image,plan),imageLayoutProbe:plan.probe};
 }
 function describePaintAsset(doc,{id,width,height},name){
   const file='paint-'+id+'.png',existing=asset(doc,id),label=String(name||'PNG').trim().slice(0,100)||'PNG';
@@ -603,18 +593,10 @@ function writePaintAsset(doc,revision,png,summary,update){
 }
 export async function captureImageCloneSource(doc,request,{signal}={}){
   const {revision,documentId,layerId,mode}=fields(request,['revision','documentId','layerId','mode']);
-  const input=imageDocumentInput(doc,{revision,documentId,resolution:4096});
-  const image=doc.paint.imageDocuments[documentId];
-  const layer=image.layers.find(item=>item.id===layerId&&item.kind==='pixel');
-  if(!['current','below','visible'].includes(mode)||!layer)throw Error('请选择要修补的像素层');
-  if(mode==='below')input.paint.imageDocuments[documentId].layers=visibleImageLayers(imageLayersThrough(image.layers,layerId));
-  if(mode==='current'){
-    const {strokes,raster,cloneSources,selectionSources,brushSources}=layer;
-    const raw={id:layerId,kind:'pixel',visible:true,opacity:1,blend:'normal',maskEnabled:false,
-      strokes,raster,cloneSources,selectionSources,brushSources};
-    input.paint.imageDocuments[documentId].layers=[raw];
-    input.assets=Object.fromEntries(imageLayerAssets(raw).map(id=>[id,assetPath(doc,id)]));
-  }
+  if(doc.revision!==revision)throw revisionError(doc);
+  const image=imageSourceDocument(doc,documentId);
+  const plan=prepareImageSample(image.layers,{kind:'clone',target:layerId,mode});
+  const input=assembleImageInput(doc,documentId,image,plan);
   return withBakedImageAsset(doc,input,'像素取样',signal,png=>{
     const latest=read(doc.id);
     if(latest.revision!==revision)throw revisionError(latest);

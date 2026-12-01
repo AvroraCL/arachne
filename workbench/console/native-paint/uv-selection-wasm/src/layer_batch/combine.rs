@@ -384,6 +384,18 @@ impl Tree<'_> {
     }
 }
 
+pub(super) fn through(tree: &Tree<'_>, index: usize) -> Vec<usize> {
+    let mut last = vec![None; tree.layers.len() + 1];
+    let mut target = Some(index);
+    while let Some(index) = target {
+        target = tree.parents[index];
+        last[target.unwrap_or(tree.layers.len())] = Some(index);
+    }
+    let mut layers = vec![];
+    tree.collect_through(tree.layers.len(), &last, &mut layers);
+    layers
+}
+
 pub(super) fn run(request: &Request) -> Result<Value, Error> {
     let tree = Tree::new(&request.layers)?;
     if request.operation != "combine" {
@@ -404,17 +416,7 @@ pub(super) fn run(request: &Request) -> Result<Value, Error> {
                 Ok(json!(layers))
             }
             ("beforeAdjustment", _) => Ok(Value::Null),
-            ("through", Some(index)) => {
-                let mut last = vec![None; tree.layers.len() + 1];
-                let mut target = Some(index);
-                while let Some(index) = target {
-                    target = tree.parents[index];
-                    last[target.unwrap_or(tree.layers.len())] = Some(index);
-                }
-                let mut layers = vec![];
-                tree.collect_through(tree.layers.len(), &last, &mut layers);
-                Ok(json!(layers))
-            }
+            ("through", Some(index)) => Ok(json!(through(&tree, index))),
             ("through", None) => Err("仿制目标图层不存在".into()),
             _ => Ok(json!([])),
         };

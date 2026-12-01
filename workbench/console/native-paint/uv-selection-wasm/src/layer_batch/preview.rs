@@ -44,6 +44,29 @@ pub(super) struct Input {
 }
 
 #[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(super) enum Sample {
+    Layout {
+        #[serde(default)]
+        layer_ids: Value,
+        #[serde(default)]
+        point: Value,
+        has_point: bool,
+        resolution: Value,
+    },
+    Clone {
+        #[serde(default)]
+        target: Value,
+        #[serde(default)]
+        mode: Value,
+    },
+}
+
+#[derive(Deserialize)]
 struct MoveTiles {
     parts: [MoveTile; 2],
     interleaved: bool,
@@ -287,7 +310,15 @@ pub(super) fn input(request: &Request) -> Result<Value, Error> {
     };
     let entries = entries(&request.layers, &options)?;
     let mask = options.inspect.is_some();
-    let assets = asset_ids(&request.layers, &entries, mask);
+    let assets = asset_ids(
+        &request.layers,
+        &entries,
+        if mask {
+            AssetScope::Mask
+        } else {
+            AssetScope::All
+        },
+    );
     let thumbnail = input.view.is_some() && input.isolated.is_some() && input.resolution == 64.0;
     let size = input
         .view
@@ -320,16 +351,25 @@ pub(super) fn input(request: &Request) -> Result<Value, Error> {
     }))
 }
 
-fn asset_ids<'a>(layers: &'a [Layer], entries: &[PreviewLayer], mask: bool) -> IndexSet<&'a str> {
+enum AssetScope {
+    All,
+    Mask,
+    RawPixels,
+}
+
+fn asset_ids<'a>(
+    layers: &'a [Layer],
+    entries: &[PreviewLayer],
+    scope: AssetScope,
+) -> IndexSet<&'a str> {
     let mut assets = IndexSet::new();
     for entry in entries {
         if let Some(source) = &layers[entry.index].preview_assets {
-            if !mask {
-                assets.extend(
-                    [source.asset.as_deref(), source.raster.as_deref()]
-                        .into_iter()
-                        .flatten(),
-                );
+            if matches!(scope, AssetScope::All) {
+                assets.extend(source.asset.as_deref());
+            }
+            if !matches!(scope, AssetScope::Mask) {
+                assets.extend(source.raster.as_deref());
                 assets.extend(source.clone_sources.iter().filter_map(Option::as_deref));
             }
             assets.extend(source.selection_sources.iter().filter_map(Option::as_deref));
@@ -338,6 +378,101 @@ fn asset_ids<'a>(layers: &'a [Layer], entries: &[PreviewLayer], mask: bool) -> I
     }
     assets.shift_remove("");
     assets
+}
+
+fn composite(layers: &[Layer]) -> Result<Vec<PreviewLayer>, Error> {
+    entries(
+        layers,
+        &Options {
+            source: Source::Composite,
+            inspect: None,
+        },
+    )
+}
+
+pub(super) fn sample_input(request: &Request) -> Result<Value, Error> {
+    let layers = &request.layers;
+    match request.preview_sample.as_ref().ok_or("画布取样参数无效")? {
+        Sample::Layout {
+            layer_ids,
+            point,
+            has_point,
+            resolution,
+        } => {
+            const INVALID: &str = "画布取样参数无效";
+            let resolution = resolution
+                .as_u64()
+                .filter(|size| matches!(size, 256 | 512 | 1024) && (*has_point || *size == 256))
+                .ok_or("画布取样分辨率无效")?;
+            let requested = if layer_ids.as_array().is_some_and(Vec::is_empty) {
+                Vec::new()
+            } else {
+                ids(layer_ids, layers.len(), INVALID)?
+            };
+            let selected: Vec<_> = layers
+                .iter()
+                .enumerate()
+                .filter(|(_, layer)| {
+                    requested.contains(&layer.id.as_str())
+                        && matches!(
+                            layer.kind.as_str(),
+                            "image" | "shape" | "pixel" | "gradient"
+                        )
+                })
+                .map(|(index, _)| PreviewLayer::source(index))
+                .collect();
+            if selected.len() != requested.len() {
+                return Err(INVALID.into());
+            }
+            let (entries, probe) = if *has_point {
+                let point = crate::drawing_validation::vector::<2>(point)
+                    .filter(|coords| coords.iter().all(|coord| (0.0..=1.0).contains(coord)))
+                    .ok_or(INVALID)?;
+                (composite(layers)?, json!({"point":point}))
+            } else {
+                (selected, json!({"layerIds":layer_ids}))
+            };
+            let assets = asset_ids(layers, &entries, AssetScope::All);
+            Ok(json!({"entries":entries, "assets":assets, "resolution":resolution, "probe":probe}))
+        }
+        Sample::Clone { target, mode } => {
+            const INVALID: &str = "请选择要修补的像素层";
+            let index = find(layers, target)
+                .filter(|&index| layers[index].kind == "pixel")
+                .ok_or(INVALID)?;
+            let (entries, raw) = match mode.as_str() {
+                Some("visible") => (composite(layers)?, Value::Null),
+                Some("below") => {
+                    let tree = Tree::new(layers)?;
+                    let through = super::combine::through(&tree, index)
+                        .into_iter()
+                        .map(PreviewLayer::source)
+                        .collect();
+                    (visible_layers(layers, through, None), Value::Null)
+                }
+                Some("current") => (
+                    vec![PreviewLayer::source(index)],
+                    json!({
+                        "fields":["strokes","raster","cloneSources","selectionSources","brushSources"],
+                        "patch":{"id":layers[index].id,"kind":"pixel","visible":true,"opacity":1,"blend":"normal","maskEnabled":false}
+                    }),
+                ),
+                _ => return Err(INVALID.into()),
+            };
+            let assets = asset_ids(
+                layers,
+                &entries,
+                if raw.is_null() {
+                    AssetScope::All
+                } else {
+                    AssetScope::RawPixels
+                },
+            );
+            Ok(
+                json!({"entries":entries,"assets":assets,"resolution":crate::document_dimensions::EDITING_SIDE,"raw":raw}),
+            )
+        }
+    }
 }
 
 pub(super) fn move_tiles(request: &Request) -> Result<Value, Error> {
@@ -389,7 +524,7 @@ pub(super) fn move_tiles(request: &Request) -> Result<Value, Error> {
         let back = visible_layers(layers, back, None);
         let ink = visible_layers(layers, isolated(&tree, current), None);
         let windows = [back, ink].map(|entries| {
-            let tile_assets = asset_ids(layers, &entries, false);
+            let tile_assets = asset_ids(layers, &entries, AssetScope::All);
             assets.extend(tile_assets.iter().copied());
             json!({"entries":entries, "assets":tile_assets})
         });
