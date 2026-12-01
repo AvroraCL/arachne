@@ -14,12 +14,22 @@ import {chromium} from 'playwright-core';
 
 const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-texture-sets-'));
 const commandsOnly=process.argv.includes('--commands-only');
-const portProbe=net.createServer().listen(0,'127.0.0.1');
-await once(portProbe,'listening');
-const port=portProbe.address().port,origin='http://127.0.0.1:'+port;
-await new Promise(resolve=>portProbe.close(resolve));
-const server=spawn(process.execPath,['server.mjs','--port',String(port)],{cwd:new URL('..',import.meta.url),stdio:'inherit',
-  env:{...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}});
+async function launchFixture(directory){
+  const probe=net.createServer().listen(0,'127.0.0.1');
+  await once(probe,'listening');
+  const port=probe.address().port;
+  await new Promise(resolve=>probe.close(resolve));
+  const server=spawn(process.execPath,['server.mjs','--port',String(port)],{cwd:new URL('..',import.meta.url),stdio:'inherit',
+    env:{...process.env,ARACHNE_DATA_DIR:directory,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}});
+  return {server,origin:'http://127.0.0.1:'+port};
+}
+async function stopFixture(server){
+  if(server.exitCode!==null||server.signalCode!==null)return;
+  const stopped=once(server,'exit');
+  server.kill();
+  await stopped;
+}
+const {server,origin}=await launchFixture(data);
 let browser;
 async function until(read,label){
   const end=Date.now()+120000;
@@ -264,6 +274,7 @@ async function verifyTextureCommands(doc,route){
         });
         const next=await restored.json();
         assert.equal(restored.status,201,JSON.stringify(next).slice(0,200));
+        assert.equal(next.source.reviewSource,doc.source.reviewSource);
         assert.deepEqual(next.paint.textureSets.Latch,doc.paint.textureSets.Latch);
       }
     }
@@ -302,13 +313,26 @@ async function verifyTextureCommands(doc,route){
     assert.equal(report.delivery.render.file,'render.exr');
     assert.equal(report.delivery.render.sha256,createHash('sha256').update(exr).digest('hex'));
     assert.equal(report.fileSha256['render.exr'],report.delivery.render.sha256);
-    const restored=await fetch(origin+'/api/projects/paint-import',{
-      method:'POST',headers:{Origin:origin,'Content-Type':'application/zip'},body:deliveryBytes
-    });
-    const next=await restored.json();
-    assert.equal(restored.status,201,JSON.stringify(next).slice(0,200));
-    assert.deepEqual(next.paint.textureSets,doc.paint.textureSets);
-    console.log('PASS portable backup and rendered delivery archive share the snapshot, verified registration and both texture sets');
+    const clean=path.join(data,'clean-restore');
+    const fixture=await launchFixture(clean);
+    try{
+      await until(()=>fetch(fixture.origin+'/api/health').then(r=>r.ok,()=>false),'独立恢复服务');
+      const restored=await fetch(fixture.origin+'/api/projects/paint-import',{
+        method:'POST',headers:{Origin:fixture.origin,'Content-Type':'application/zip'},body:deliveryBytes
+      });
+      const next=await restored.json();
+      assert.equal(restored.status,201,JSON.stringify(next).slice(0,200));
+      const response=await fetch(fixture.origin+'/api/projects/'+next.id);
+      assert.equal(response.status,200);
+      const reopened=await response.json();
+      assert.deepEqual(reopened.paint.textureSets,doc.paint.textureSets);
+      assert.equal(reopened.source.uvSha256,doc.source.uvSha256);
+      const installed=await fs.realpath(reopened.source.reviewSource);
+      assert.match(path.relative(await fs.realpath(clean),installed),/^model-sources[/\\]/);
+      assert.equal(createHash('sha256').update(await fs.readFile(installed)).digest('hex'),
+        doc.source.files[doc.source.reviewSource]);
+    }finally{await stopFixture(fixture.server);}
+    console.log('PASS rendered delivery reopens in a clean workspace with its original model, UV and both texture sets');
   }
 }
 
@@ -651,6 +675,6 @@ try{
   await (commandsOnly?verifyTextureCommands:verifyBrowser)(doc,route);
 }finally{
   await browser?.close();
-  if(server.exitCode===null){const stopped=once(server,'exit');server.kill();await stopped;}
+  await stopFixture(server);
   if(commandsOnly)await fs.rm(data,{recursive:true,force:true});
 }

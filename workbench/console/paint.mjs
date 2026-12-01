@@ -1096,9 +1096,11 @@ async function restoreArchiveFiles(args,fallback,{input,signal,maxBuffer=256*102
 }
 export async function restorePaint(archive,scratch){
   const folder=path.join(scratch,'editable');
-  fs.mkdirSync(folder);
-  await restoreArchiveFiles(['unpack-project',archive,folder],'无法读取涂装 ZIP');
-  const manifest=JSON.parse(await fsp.readFile(path.join(folder,'restore.json'),'utf8'));
+  const {manifest,source}=JSON.parse(await restoreArchiveFiles(
+    ['prepare-archive-restore',archive,folder,path.dirname(projectDir(nativeDemoProjectId))],'无法读取涂装 ZIP',{
+      input:{layout:workspacePathLayout(),preferred:[nativeDemoProjectId,demoProjectId]},
+      maxBuffer:buffers.MAX_STRING_LENGTH
+    }));
   const {geometry}=manifest;
   const {base,baseChannels,layers,assets,textFonts:projectFonts,surfaceBindings,materialGraph,materials,brushes,imageDocuments,objectNames,sourceMaterials,textureSets}=manifest.paint;
   validateRestoredLayers(layers);
@@ -1111,22 +1113,6 @@ export async function restorePaint(archive,scratch){
   if(objectNames!==undefined){validateObjectNames(objectNames);paint.objectNames=objectNames;}
   Object.assign(paint,normalizeProjectRender(manifest.paint,true));
   validate({paint},{unpackBlocks:true});
-  const candidates=JSON.parse(await restoreArchiveFiles(
-    ['find-archive-sources',path.dirname(projectDir(nativeDemoProjectId))],'无法查找匹配的登记工程',{
-      input:{geometry,layout:workspacePathLayout(),preferred:[nativeDemoProjectId,demoProjectId]},
-      maxBuffer:buffers.MAX_STRING_LENGTH
-    }));
-  let source;
-  for(const {id,source:registered} of candidates){
-    let candidate;
-    try{candidate=read(id);}
-    catch(error){if(['ENOENT','EINVALIDPROJECT'].includes(error.code))continue;throw error;}
-    if(!isDeepStrictEqual(candidate.source,registered))continue;
-    try{await checkRegisteredSource(candidate);}
-    catch{continue;}
-    source=candidate;
-    break;
-  }
   const restore=async source=>{
     const registered=textureSets||sourceMaterials?await renderSceneObjects(source):null;
     if(textureSets){
@@ -1156,7 +1142,6 @@ export async function restorePaint(archive,scratch){
     await restoreArchiveFiles(['check-archive-source'],'包内登记模型与工程清单不一致',{
       input:[geometry,candidate.source]
     });
-    await checkRegisteredSource(candidate);
     return restore(candidate);
   });
   throw Error('本机没有与交付包模型和 UV 缓存一致的登记工程');

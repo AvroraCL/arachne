@@ -3,12 +3,13 @@
 use crate::archive_json;
 use crate::archive_json::is_digest;
 use crate::editable_manifest::{MANIFEST, PAINT_FIELDS, PROJECT_FORMAT, REGISTRATION, SURFACE};
+use crate::registration_fingerprint::{find_archive_project, ArchiveGeometry};
 use arachne_paint::asset_png::{asset_png_dimensions, ASSET_LIMIT};
 #[cfg(test)]
 use arachne_paint::asset_png::INVALID_ASSET_PNG;
 use arachne_paint::registered_uv_matches;
 use indexmap::IndexMap;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::value::{to_raw_value, RawValue};
 use serde_json::{Map, Value};
 use arachne_paint::file_hash::digest_hex;
@@ -405,9 +406,7 @@ fn unpack_assets<'a>(
     Ok(index)
 }
 
-fn write_restore_manifest(
-    original: &[u8], assets: &BTreeMap<&str, RestoredAsset<'_>>, output: &Path,
-) -> Result<()> {
+fn restore_manifest(original: &[u8], assets: &BTreeMap<&str, RestoredAsset<'_>>) -> Result<Box<RawValue>> {
     type Fields<'a> = IndexMap<String, &'a RawValue>;
     // Borrow nested paint, stroke and model records without rewriting their order.
     let mut manifest: Fields<'_> = serde_json::from_slice(original)?;
@@ -418,14 +417,10 @@ fn write_restore_manifest(
     paint.insert("assets".into(), &checked);
     let paint = to_raw_value(&paint)?;
     manifest.insert("paint".into(), &paint);
-    let file = OpenOptions::new().write(true).create_new(true).open(output.join("restore.json"))?;
-    let mut file = io::BufWriter::new(file);
-    serde_json::to_writer(&mut file, &manifest)?;
-    file.flush()?;
-    Ok(())
+    Ok(to_raw_value(&manifest)?)
 }
 
-pub(crate) fn unpack(archive: &Path, output: &Path) -> Result<()> {
+fn unpack(archive: &Path, output: &Path) -> Result<Box<RawValue>> {
     let mut input = Input::open(archive)?;
     require(input.entries.contains_key(MANIFEST), "此 ZIP 缺少可编辑清单，请从新版涂装工作台重新交付")?;
     let project = input.entries.contains_key(PROJECT);
@@ -458,7 +453,27 @@ pub(crate) fn unpack(archive: &Path, output: &Path) -> Result<()> {
         }
     }
     let assets = unpack_assets(&mut input, output, paint, field(&report, "editable")?, hashes)?;
-    write_restore_manifest(&manifest_bytes, &assets, output)
+    restore_manifest(&manifest_bytes, &assets)
+}
+
+pub(crate) fn prepare(
+    archive: &Path, staging: &Path, projects: &Path, input: impl Read, mut output: impl Write,
+) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Request { layout: Box<RawValue>, preferred: Vec<String> }
+    #[derive(Deserialize)]
+    struct Manifest { geometry: ArchiveGeometry }
+    #[derive(Serialize)]
+    struct Prepared { manifest: Box<RawValue>, source: Option<Box<RawValue>> }
+
+    let Request { layout, preferred } = serde_json::from_reader(input)?;
+    fs::create_dir(staging)?;
+    let manifest = unpack(archive, staging)?;
+    let Manifest { geometry } = serde_json::from_str(manifest.get())?;
+    let source = find_archive_project(projects, &layout, &preferred, &geometry)?;
+    serde_json::to_writer(&mut output, &Prepared { manifest, source })?;
+    output.flush()?;
+    Ok(())
 }
 
 pub(crate) fn copy_assets(staging: &Path, destination: &Path) -> Result<()> {
@@ -586,8 +601,7 @@ mod tests {
         write(&invalid, None);
         assert_eq!(unpack(&archive, &dst).unwrap_err().to_string(), "不支持的属性");
         write(&manifest, None);
-        unpack(&archive, &dst).unwrap();
-        assert_eq!(fs::read(dst.join("restore.json")).unwrap(), bytes);
+        assert_eq!(unpack(&archive, &dst).unwrap().get().as_bytes(), bytes);
         let mut zip = fs::read(&archive).unwrap();
         let name = b"Editable/manifest.json";
         let positions: Vec<_> = zip.windows(name.len()).enumerate().filter_map(|(i, v)| (v == name).then_some(i)).collect();

@@ -82,6 +82,31 @@ pub fn registered_project_sources(
         .ok_or_else(|| io::Error::other("登记路径无效或越出工作区"))
 }
 
+pub fn open_registered_project(
+    root: &Path, id: &str, layout: &RawValue,
+) -> io::Result<Option<Box<RawValue>>> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    enum Opened {
+        Document(Box<RawValue>),
+        Error(String),
+    }
+    let request = serde_json::to_vec(&(id, layout))?;
+    let Some(reply) = call_in(root, "read", || execute("read", &request))
+        .map_err(|error| io::Error::other(error.message))? else {
+        return Err(io::Error::other("无法读取工程"));
+    };
+    match serde_json::from_slice(&reply)? {
+        Opened::Document(document) => Ok(Some(document)),
+        Opened::Error(reason) => match reason.as_str() {
+            "missing" | "document" => Ok(None),
+            "pending" => Err(io::Error::other("工程的待恢复保存记录损坏，原文件已保留")),
+            "source" => Err(io::Error::other("登记路径无效或越出工作区")),
+            _ => Err(io::Error::other("无法读取工程")),
+        },
+    }
+}
+
 pub fn publish_project(root: &Path, stage: &str, project: &[u8]) -> io::Result<()> {
     call_in(root, "publish", || {
         files::publish_new(stage.as_bytes(), project).map(|_| None)
