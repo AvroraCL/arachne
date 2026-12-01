@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 mod adjustment_hue;
 
 mod brush_library_preview;
+#[path = "../../brush_luminance.rs"]
+mod brush_luminance;
 mod canvas_coordinates;
 mod clipboard;
 mod clone_tool;
@@ -401,11 +403,36 @@ mod wasm {
         }
     }
 
+    /// # Safety
+    /// The name pointer addresses length UTF-8 bytes. An empty name selects the UV guide.
+    #[no_mangle]
+    pub unsafe extern "C" fn live_channel_format(
+        name: *const u8, length: usize, outline: bool, out: &mut [u32; 4],
+    ) {
+        let bytes = unsafe { std::slice::from_raw_parts(name, length) };
+        let channel = if bytes.is_empty() { None } else { std::str::from_utf8(bytes).ok() };
+        *out = super::live_textures::channel_format(channel, outline);
+    }
+
+    #[no_mangle]
+    pub extern "C" fn sample_live_material_values(
+        stride: usize, dx: f64, dy: f64, records: &[[u8; 15]; 4],
+    ) -> u64 {
+        reply(&super::live_textures::sample_values(stride, dx, dy, records))
+    }
+
     #[no_mangle]
     pub extern "C" fn brush_library_stamps(
         radius: f64, spacing: f64, scatter: f64, out: &mut [[f64; 2]; brush_library_preview::MAX_STAMPS],
     ) -> usize {
         brush_library_preview::stamps(radius, spacing, scatter, out)
+    }
+
+    /// # Safety
+    /// Pixels must be writable for count RGBA entries.
+    #[no_mangle]
+    pub unsafe extern "C" fn selection_brush_mask(pixels: *mut [u8; 4], count: usize) -> bool {
+        brush_library_preview::selection_tip(unsafe { std::slice::from_raw_parts_mut(pixels, count) })
     }
 
     /// # Safety

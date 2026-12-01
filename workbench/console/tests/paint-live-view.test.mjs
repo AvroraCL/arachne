@@ -151,6 +151,10 @@ test('material picker interpolates color in linear light and samples scalar and 
   assert.deepEqual(values,{color:'#bcbcbc',metallic:.5,roughness:.5,normal:'#808080',height:.5,emission:'#bcbcbc',alpha:.5,ao:128/255});
   assert.equal(sampleMaterialFrame(frame,.25,.75).color,'#000000');
   assert.equal(sampleMaterialFrame(frame,1,.5).color,'#ffffff');
+  const legacy={request:{size:1},pixels:Uint8Array.from(dark.slice(0,6))};
+  assert.deepEqual(sampleMaterialFrame(legacy,.5,.5),{
+    color:'#000000',metallic:0,roughness:.2,normal:'#8080ff',height:.5,emission:'#000000',alpha:1,ao:1,
+  });
   assert.equal(sampleMaterialFrame({...frame,request:{size:2,inspectMask:'mask'}},.5,.5),null);
   assert.equal(sampleMaterialFrame({...frame,request:{size:2,operation:{op:'stroke'}}},.5,.5),null);
   assert.equal(sampleMaterialFrame(frame,NaN,.5),null);

@@ -27,7 +27,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
 }
 
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,plan_move_strip,restore_move_backdrop,scan_move_alpha,
-  brush_tile_origin,plan_brush_tile,compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
+  brush_tile_origin,plan_brush_tile,compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,
   decode_brush_tile_rgba,write_exr_header,write_exr_scanlines,pack_render_png_rows,
   link_model_vertices,query_model_marquee,build_viewport_polygons,
   transform_viewport_vertices}){
@@ -304,20 +304,6 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return output;
   }
-  function selectionBrushMask(rgba){
-    if(!selection_brush_mask)return;
-    const strip=Math.min(pixelsPerStrip,rgba.length/4)*4;
-    const scratchPixels=scratch(spriteAt+strip).subarray(spriteAt,spriteAt+strip);
-    let visible=false;
-    for(let offset=0;offset<rgba.length;offset+=strip){
-      const pixels=rgba.subarray(offset,offset+strip);
-      scratchPixels.set(pixels);
-      const hasMask=selection_brush_mask(spriteAt,pixels.length/4);
-      visible=visible||Boolean(hasMask);
-      pixels.set(scratchPixels.subarray(0,pixels.length));
-    }
-    return visible;
-  }
   function decodeBrushTile(pixels,stride,x,y,width,height,transfer){
     if(!decode_brush_tile_rgba)return;
     const output=new Float32Array(width*height*4);
@@ -442,7 +428,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return true;
   }
-  return {band,stack,paintedRegion,brush,brushTileOrigin,decodeBrushImage,selectionBrushMask,decodeBrushTile,
+  return {band,stack,paintedRegion,brush,brushTileOrigin,decodeBrushImage,decodeBrushTile,
     exr,pngStrip,linkedVertices,marquee,primitiveTopology,vertexTransform};
 }
 
@@ -465,7 +451,6 @@ export function moveKernelReady(){return Boolean(composite);}
 export function compositeBrushTile(...inputs){return composite?.brush(...inputs);}
 export function brushTileOrigin(...inputs){return composite.brushTileOrigin(...inputs);}
 export function decodeBrushImage(...inputs){return composite?.decodeBrushImage(...inputs);}
-export function selectionBrushMask(...inputs){return composite?.selectionBrushMask(...inputs);}
 export function decodeBrushTile(...inputs){return composite?.decodeBrushTile(...inputs);}
 export function linkModelVertices(parts){return composite?.linkedVertices(parts);}
 export function transformViewportVertices(...inputs){

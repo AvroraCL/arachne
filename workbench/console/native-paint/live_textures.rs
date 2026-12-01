@@ -2,6 +2,40 @@
 
 use crate::transfer::working_component;
 use core::slice::{from_raw_parts, from_raw_parts_mut};
+use serde_json::{json, Value};
+
+const COVERAGE: [[u8; 4]; 4] = [
+    [0, 0, 0, 255],
+    [232, 92, 72, 255],
+    [235, 169, 60, 255],
+    [63, 215, 182, 255],
+];
+
+pub(super) fn channel_format(name: Option<&str>, outline: bool) -> [u32; 4] {
+    let definitions = crate::material_graph::paint_channels();
+    let spec = name.and_then(|key| definitions.get(key)).unwrap_or(&definitions["color"]);
+    let offset = spec["offset"].as_u64().unwrap() as u32;
+    let rgb = spec["type"] == "color";
+    let components = match name {
+        None => 0,
+        Some("coverage") => 4,
+        _ if rgb => 3,
+        _ => 1,
+    };
+    let [r, g, b] = if rgb {
+        let hex = spec["value"].as_str().unwrap();
+        let at = |i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap();
+        [at(1), at(3), at(5)]
+    } else {
+        [(spec["value"].as_f64().unwrap() * 255.0).round() as u8; 3]
+    };
+    let ink = match name {
+        None => [240, 240, 240, 125],
+        Some(_) if outline => [215, 215, 215, 255],
+        _ => [0; 4],
+    };
+    [offset, components, u32::from_le_bytes([r, g, b, 255]), u32::from_le_bytes(ink)]
+}
 
 #[no_mangle]
 pub extern "C" fn plan_live_material_sample(
@@ -30,8 +64,7 @@ pub extern "C" fn plan_live_material_sample(
     ];
 }
 
-#[no_mangle]
-pub extern "C" fn sample_live_material(
+fn sample_live_material(
     stride: usize,
     dx: f64,
     dy: f64,
@@ -63,6 +96,24 @@ pub extern "C" fn sample_live_material(
             linear
         };
     }
+}
+
+pub(super) fn sample_values(stride: usize, dx: f64, dy: f64, records: &[[u8; 15]; 4]) -> Value {
+    let mut values = [0.0; 15];
+    sample_live_material(stride, dx, dy, records, &mut values);
+    let result = crate::material_graph::paint_channels().iter().map(|(name, spec)| {
+        let offset = spec["offset"].as_u64().unwrap() as usize;
+        let value = if offset >= stride {
+            spec["value"].clone()
+        } else if spec["type"] == "color" {
+            let [r, g, b] = std::array::from_fn(|i| values[offset + i] as u8);
+            json!(format!("#{r:02x}{g:02x}{b:02x}"))
+        } else {
+            json!(values[offset])
+        };
+        (name.clone(), value)
+    }).collect();
+    Value::Object(result)
 }
 
 fn pack<const STRIDE: usize>(
@@ -143,14 +194,13 @@ pub unsafe extern "C" fn pack_live_textures(
 
 fn channel_rgba<const STRIDE: usize>(
     source: &[u8], output: &mut [[u8; 4]], offset: usize, components: usize, fill: [u8; 4],
-    palette: &[[u8; 4]; 4],
 ) {
     let records = source.chunks_exact(STRIDE);
     match components {
         0 => output.fill([0; 4]),
         4 => {
             for (pixel, rgba) in records.zip(output) {
-                *rgba = palette[(pixel[5] & 3) as usize];
+                *rgba = COVERAGE[(pixel[5] & 3) as usize];
             }
         }
         _ if offset >= STRIDE => output.fill(fill),
@@ -222,7 +272,6 @@ pub unsafe extern "C" fn raster_live_channel(
     fill: u32,
     width: usize,
     ink: u32,
-    palette: &[[u8; 4]; 4],
     output: *mut [u8; 4],
 ) {
     let (source, output) = unsafe {
@@ -239,7 +288,6 @@ pub unsafe extern "C" fn raster_live_channel(
             offset,
             components,
             fill.to_le_bytes(),
-            palette,
         );
         if width != 0 {
             outline::<15>(source, first, width, output, ink.to_le_bytes());
@@ -251,7 +299,6 @@ pub unsafe extern "C" fn raster_live_channel(
             offset,
             components,
             fill.to_le_bytes(),
-            palette,
         );
         if width != 0 {
             outline::<6>(source, first, width, output, ink.to_le_bytes());

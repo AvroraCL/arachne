@@ -1620,13 +1620,12 @@ export function convertWorkingColorDisplay(target,pixels,id,p3,gamut){
     }
   }finally{kernel.release(pointer,capacity);}
 }
-export function sampleMaterialPixels(pixels,size,stride,u,v){
-  const recordsAt=21*8,data=coordinates(29);
+export function sampleLiveMaterialValues(pixels,size,stride,u,v){
+  const recordsAt=6*8,data=coordinates(14);
   kernel.plan_live_material_sample(size,stride,u,v,coordinatePointer);
   const records=new Uint8Array(data.buffer,coordinatePointer+recordsAt,60);
   for(let i=0;i<4;i++)records.set(pixels.subarray(data[i],data[i]+stride),15*i);
-  kernel.sample_live_material(stride,data[4],data[5],coordinatePointer+recordsAt,coordinatePointer+6*8);
-  return data.subarray(6,6+stride);
+  return kernelReply(kernel.sample_live_material_values(stride,data[4],data[5],coordinatePointer+recordsAt),readProjectJSON);
 }
 
 let materialPointer=0,materialCapacity=0;
@@ -1658,6 +1657,20 @@ export function brushLibraryStamps(radius,spacing,scatter){
   const data=coordinates(2*76);
   const count=kernel.brush_library_stamps(radius,spacing,scatter,coordinatePointer);
   return readPairs(data,0,count);
+}
+
+export function selectionBrushMask(rgba){
+  if(!rgba.length)return false;
+  const strip=Math.min(rgba.length,32768*4),bytes=materialBuffer(strip),base=bytes.byteOffset;
+  let visible=false;
+  for(let offset=0;offset<rgba.length;offset+=strip){
+    const row=rgba.subarray(offset,offset+strip);
+    bytes.set(row);
+    const hasMask=kernel.selection_brush_mask(base,row.length/4);
+    visible=visible||Boolean(hasMask);
+    row.set(bytes.subarray(0,row.length));
+  }
+  return visible;
 }
 
 export function brushLibraryAsset(rgba,tip){
@@ -1702,19 +1715,26 @@ export function packLiveTextures(pixels,stride,color,scalar,detail,normal,emissi
   }
 }
 
-export function rasterLiveChannel(target,pixels,stride,start,count,offset,components,fill,width,ink,palette){
+export function liveChannelFormat(channel,outline=false){
+  requireKernel();
+  return withKernelBytes(encoder.encode(channel??''),(pointer,length)=>{
+    const data=coordinates(2);
+    kernel.live_channel_format(pointer,length,outline,coordinatePointer);
+    return new Uint32Array(data.buffer,coordinatePointer,4).slice();
+  });
+}
+
+export function rasterLiveChannel(target,pixels,stride,start,count,offset,components,fill,width,ink){
   const total=pixels.length/stride;
   const capacity=Math.min(count,width?Math.max(1,Math.floor(32768/width))*width:32768);
-  const sourceAt=palette.length;
-  const outputAt=sourceAt+(capacity+width*4)*stride;
+  const outputAt=(capacity+width*4)*stride;
   const bytes=materialBuffer(outputAt+capacity*4),base=bytes.byteOffset;
-  bytes.set(palette);
   for(let first=start;first<start+count;first+=capacity){
     const length=Math.min(capacity,start+count-first);
     const left=width?Math.max(0,(Math.floor(first/width)-1)*width):first;
     const right=width?Math.min(total,(Math.ceil((first+length)/width)+1)*width):first+length;
-    bytes.set(pixels.subarray(left*stride,right*stride),sourceAt);
-    kernel.raster_live_channel(base+sourceAt,right-left,length,stride,first-left,offset,components,fill,width,ink,base,base+outputAt);
+    bytes.set(pixels.subarray(left*stride,right*stride));
+    kernel.raster_live_channel(base,right-left,length,stride,first-left,offset,components,fill,width,ink,base+outputAt);
     target.set(bytes.subarray(outputAt,outputAt+length*4),(first-start)*4);
   }
 }

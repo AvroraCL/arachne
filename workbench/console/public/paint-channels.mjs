@@ -16,7 +16,3 @@ export function activePaintChannels(paint){
   return processPaintMaterials({channelsOnly:true,base,baseChannels,graph:materialGraph,layers:layers.map(({channels})=>({channels}))});
 }
 export const liveStride=(pixels,size)=>pixels.length/(size*size);
-export function channelDefaultPixel(channel){
-  const spec=channelSpecs[channel]||channelSpecs.color;
-  return spec.type==='color'?spec.value.slice(1).match(/../g).map(n=>parseInt(n,16)):Array(3).fill(Math.round(spec.value*255));
-}

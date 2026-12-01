@@ -5,6 +5,7 @@ use core::slice::{from_raw_parts, from_raw_parts_mut};
 
 mod brush_preview;
 mod brush_coverage;
+mod brush_luminance;
 mod brush_scatter;
 mod pen_geometry;
 mod exr_scanlines;

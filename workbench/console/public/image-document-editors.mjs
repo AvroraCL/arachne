@@ -1,5 +1,4 @@
 import {createBrushTiles} from './image-brush-tile.mjs';
-import {selectionBrushMask} from './image-move-kernel.mjs';
 import {fillWorkingSpaces} from './image-color-spaces.mjs';
 import {menuShortcut} from './menu-shortcut.mjs';
 import {documentClip,documentFrame,editingSide,imageViewGeometry,previewDimensions} from './image-document-size.mjs';
@@ -38,7 +37,7 @@ import {createImageGradientTool} from './image-gradient-tool.mjs';
 import {createImageFillTool} from './image-fill-tool.mjs';
 import {createImageCloneTool} from './image-clone-tool.mjs';
 import {isMoveSelection,moveSource} from './image-move-preview.mjs';
-import {canvasDragPan,canvasWheelFactor,fitCanvasScale,fitOrientedCanvasRegion,mapLayoutPoints,planClipboardEdit,planImageFill,processImageMoveRun,sampleImagePixel,zoomCanvasPose} from './uv-selection-geometry.mjs';
+import {canvasDragPan,canvasWheelFactor,fitCanvasScale,fitOrientedCanvasRegion,mapLayoutPoints,planClipboardEdit,planImageFill,processImageMoveRun,sampleImagePixel,selectionBrushMask,zoomCanvasPose} from './uv-selection-geometry.mjs';
 import {imageLivePatchPlan,layoutDamage,savedLayerDamage} from './image-layout.mjs';
 import {createImageMoveTool} from './image-move-tool.mjs';
 import {createImageWarpTool} from './image-warp-tool.mjs';
@@ -416,15 +415,7 @@ export function createDocumentEditor(ctx,bridge){
       const ctx=mask.getContext('2d',{willReadFrequently:true});
       try{ctx.drawImage(bitmap,0,0,mask.width,mask.height);}finally{bitmap.close();}
       const frame=ctx.getImageData(0,0,mask.width,mask.height),rgba=frame.data;
-      let visible=selectionBrushMask(rgba);
-      if(visible===undefined){
-        visible=false;
-        for(let i=0;i<rgba.length;i+=4){
-          rgba[i+3]=Math.round(rgba[i+3]*(1-(.299*rgba[i]+.587*rgba[i+1]+.114*rgba[i+2])/255));
-          visible||=rgba[i+3]>0;
-          rgba[i]=rgba[i+1]=rgba[i+2]=0;
-        }
-      }
+      const visible=selectionBrushMask(rgba);
       if(!visible)throw Error('选区没有可用笔尖像素，深色区域会产生笔迹');
       ctx.putImageData(frame,0,0);
       const blob=await new Promise((resolve,reject)=>mask.toBlob(value=>value?resolve(value):reject(Error('无法生成笔尖图片')),'image/png'));

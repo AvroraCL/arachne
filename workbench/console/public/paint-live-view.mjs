@@ -3,9 +3,9 @@ import {matchesLayerPatch} from './image-layout.mjs';
 import {createMovePreview,isMoveSelection} from './image-move-preview.mjs';
 import {hasWideGamut,imageDisplaySpace,preferredDisplaySpace,writeDisplayRGB} from './image-display-rgb.mjs';
 import {previewDimensions,documentFrame} from './image-document-size.mjs';
-import {liveStride,effectiveValues,channelSpecs,paintChannels} from './paint-channels.mjs';
+import {liveStride} from './paint-channels.mjs';
 import {renderChannel,renderUVGuide} from './paint-live-raster.mjs';
-import {canDisplayLiveFrame,classifyLiveFrameReply,liveBoundedWindow,liveMoveWindow,liveStrokeWindow,liveTileRows,planImageFrameHandoff,planLiveFrameRequest,preferredLivePreviewSize,sampleMaterialPixels,validLiveFrameBytes} from './uv-selection-geometry.mjs';
+import {canDisplayLiveFrame,classifyLiveFrameReply,liveBoundedWindow,liveMoveWindow,liveStrokeWindow,liveTileRows,planImageFrameHandoff,planLiveFrameRequest,preferredLivePreviewSize,sampleLiveMaterialValues,validLiveFrameBytes} from './uv-selection-geometry.mjs';
 const workingSize=256,detailSize=4096;
 const defaultRetryDelays=[150,300,600,1200,2400,4000,4000,4000];
 
@@ -13,15 +13,7 @@ export function sampleMaterialFrame(frame,u,v){
   if(!frame||frame.request.operation||frame.request.inspectMask||!Number.isFinite(u)||!Number.isFinite(v))return null;
   const {pixels,request:{size}}=frame,stride=liveStride(pixels,size);
   if(!Number.isInteger(size)||size<1||stride!==6&&stride!==15)return null;
-  const sampled=sampleMaterialPixels(pixels,size,stride,u,v);
-  const values=effectiveValues();
-  for(const name of paintChannels){
-    const {offset,type}=channelSpecs[name];
-    if(offset>=stride)continue;
-    values[name]=type==='scalar'?sampled[offset]:
-      '#'+Array.from(sampled.subarray(offset,offset+3),value=>value.toString(16).padStart(2,'0')).join('');
-  }
-  return values;
+  return sampleLiveMaterialValues(pixels,size,stride,u,v);
 }
 
 function draftWindow(edits,state,kind){

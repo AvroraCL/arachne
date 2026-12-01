@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import test from 'node:test';
 import {decodeComponent,encodeComponent,writeDisplayRGB} from '../public/image-display-rgb.mjs';
 import {bindMoveKernel} from '../public/image-move-kernel.mjs';
+import {selectionBrushMask} from '../public/uv-selection-geometry.mjs';
 
 test('Rust pen subdivision preserves the open and closed path vertices',async()=>{
   const wasm=await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
@@ -206,7 +207,7 @@ test('drag backdrop restores vacated rows and overlays prior movers before blend
 
 test('Rust brush image strips preserve source alpha, luminance rounding and selection masks',async()=>{
   const {instance}=await WebAssembly.instantiate(await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url)));
-  const {decodeBrushImage,selectionBrushMask}=bindMoveKernel(instance.exports);
+  const {decodeBrushImage}=bindMoveKernel(instance.exports);
   const opaque=pixels(32768*2+23,776);
   for(let i=3;i<opaque.length;i+=4)opaque[i]=255;
   opaque.set([0,0,250,255,0,0,0,255,255,255,255,255],32767*4);
@@ -227,7 +228,6 @@ test('Rust brush image strips preserve source alpha, luminance rounding and sele
     assert.equal(packed.byteLength,input.length/4);
     assert.deepEqual(Float32Array.from(packed,value=>value/255),reference(input,mode));
   }
-  const memory=instance.exports.memory.buffer.byteLength;
   const selected=pixels(32768*3+39,303);
   const mask=new Uint8ClampedArray(selected.length);
   for(let i=0;i<mask.length;i+=4)mask[i+3]=Math.round(selected[i+3]*(1-light(selected,i)/255));
@@ -236,7 +236,6 @@ test('Rust brush image strips preserve source alpha, luminance rounding and sele
   const white=Uint8ClampedArray.of(255,255,255,255,0,0,0,0);
   assert.equal(selectionBrushMask(white),false);
   assert.deepEqual(white,new Uint8ClampedArray(8));
-  assert.equal(instance.exports.memory.buffer.byteLength,memory,'scratch size is independent of source size');
   assert.deepEqual(decoded,expected,'subsequent calls do not overwrite decoded samples');
 });
 

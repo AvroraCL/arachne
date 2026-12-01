@@ -26,6 +26,10 @@ pub(super) fn valid_paint_channel(key: &str) -> bool {
     SCHEMA.ui["channels"].get(key).is_some()
 }
 
+pub(super) fn paint_channels() -> &'static Map<String, Value> {
+    SCHEMA.ui["channels"].as_object().expect("material channel schema")
+}
+
 pub(super) fn paint_channel_type(key: &str) -> Option<&'static str> {
     SCHEMA.ui["channels"][key]["type"].as_str()
 }

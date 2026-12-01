@@ -1,5 +1,7 @@
 //! Pixel and stamp preparation for the brush resource swatch.
 
+use super::brush_luminance::{luminance, round_half_up};
+
 pub(super) const MAX_STAMPS: usize = 76;
 
 pub(super) fn stamps(radius: f64, spacing: f64, scatter: f64, out: &mut [[f64; 2]; MAX_STAMPS]) -> usize {
@@ -18,8 +20,18 @@ pub(super) fn stamps(radius: f64, spacing: f64, scatter: f64, out: &mut [[f64; 2
     count
 }
 
-fn black([red, green, blue, _]: [u8; 4]) -> f64 {
-    255.0 - (0.299 * f64::from(red) + 0.587 * f64::from(green) + 0.114 * f64::from(blue))
+fn black(pixel: [u8; 4]) -> f64 {
+    255.0 - luminance(pixel)
+}
+
+pub(super) fn selection_tip(pixels: &mut [[u8; 4]]) -> bool {
+    let mut visible = false;
+    for pixel in pixels {
+        let alpha = round_half_up(f64::from(pixel[3]) * (1.0 - luminance(*pixel) / 255.0)) as u8;
+        *pixel = [0, 0, 0, alpha];
+        visible |= alpha != 0;
+    }
+    visible
 }
 
 pub(super) fn tint_tip(pixels: &mut [[u8; 4]]) {
