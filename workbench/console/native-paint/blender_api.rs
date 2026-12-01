@@ -1,0 +1,202 @@
+//! Borrow CPython's API and own references while Blender holds the GIL.
+
+use std::ffi::{c_char, c_int, c_void, CStr};
+use std::mem::ManuallyDrop;
+use std::ptr::{null_mut, NonNull};
+
+pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+pub(crate) type Py = *mut c_void;
+pub(crate) type Name = *const c_char;
+
+macro_rules! python_api {
+    ($( $field:ident : $signature:ty = $symbol:literal ),+ $(,)?) => {
+        pub(crate) struct Api { $( $field: $signature, )+ }
+
+        impl Api {
+            pub(crate) unsafe fn load(handle: *mut c_void) -> Result<Self> {
+                #[cfg(unix)]
+                use libloading::os::unix::Library;
+                #[cfg(windows)]
+                use libloading::os::windows::Library;
+                // CPython owns this handle. Borrow it for symbol lookup only.
+                let library = ManuallyDrop::new(unsafe { Library::from_raw(handle) });
+                Ok(Self {
+                    $( $field: *unsafe { library.get::<$signature>($symbol) }?, )+
+                })
+            }
+        }
+    };
+}
+
+python_api! {
+    import: unsafe extern "C" fn(Name) -> Py = b"PyImport_ImportModule",
+    unicode: unsafe extern "C" fn(Name, isize) -> Py = b"PyUnicode_FromStringAndSize",
+    getattr: unsafe extern "C" fn(Py, Name) -> Py = b"PyObject_GetAttrString",
+    setattr: unsafe extern "C" fn(Py, Name, Py) -> c_int = b"PyObject_SetAttrString",
+    getitem: unsafe extern "C" fn(Py, Py) -> Py = b"PyObject_GetItem",
+    call: unsafe extern "C" fn(Py, Py, Py) -> Py = b"PyObject_Call",
+    tuple: unsafe extern "C" fn(isize) -> Py = b"PyTuple_New",
+    tuple_item: unsafe extern "C" fn(Py, isize, Py) -> c_int = b"PyTuple_SetItem",
+    dictionary: unsafe extern "C" fn() -> Py = b"PyDict_New",
+    dictionary_item: unsafe extern "C" fn(Py, Name, Py) -> c_int = b"PyDict_SetItemString",
+    incref: unsafe extern "C" fn(Py) = b"Py_IncRef",
+    decref: unsafe extern "C" fn(Py) = b"Py_DecRef",
+    utf8: unsafe extern "C" fn(Py, *mut isize) -> Name = b"PyUnicode_AsUTF8AndSize",
+    truth: unsafe extern "C" fn(Py) -> c_int = b"PyObject_IsTrue",
+    contains: unsafe extern "C" fn(Py, Py) -> c_int = b"PySequence_Contains",
+    hasattr: unsafe extern "C" fn(Py, Name) -> c_int = b"PyObject_HasAttrString",
+    iter: unsafe extern "C" fn(Py) -> Py = b"PyObject_GetIter",
+    next: unsafe extern "C" fn(Py) -> Py = b"PyIter_Next",
+    pending: unsafe extern "C" fn() -> Py = b"PyErr_Occurred",
+    matches: unsafe extern "C" fn(Py) -> c_int = b"PyErr_ExceptionMatches",
+    clear: unsafe extern "C" fn() = b"PyErr_Clear",
+}
+
+const BLENDER_ERROR: &str = "Blender 无法读写场景数据";
+
+impl Api {
+    pub(crate) fn own(&self, pointer: Py) -> Result<Object<'_>> {
+        let pointer = NonNull::new(pointer).ok_or(BLENDER_ERROR)?;
+        Ok(Object { api: self, pointer })
+    }
+
+    pub(crate) fn import(&self, name: &CStr) -> Result<Object<'_>> {
+        self.own(unsafe { (self.import)(name.as_ptr()) })
+    }
+
+    pub(crate) fn string(&self, value: &str) -> Result<Object<'_>> {
+        self.own(unsafe { (self.unicode)(value.as_ptr().cast(), value.len() as isize) })
+    }
+
+    /// The caller lends a live object reference from this interpreter.
+    pub(crate) unsafe fn borrow(&self, pointer: Py) -> Result<Object<'_>> {
+        let value = self.own(pointer)?;
+        unsafe { (self.incref)(pointer) };
+        Ok(value)
+    }
+
+    pub(crate) fn error_pending(&self) -> bool {
+        !unsafe { (self.pending)() }.is_null()
+    }
+
+    pub(crate) fn discard_error(&self, allowed: &[Object<'_>]) -> bool {
+        if self.error_pending()
+            && allowed
+                .iter()
+                .any(|kind| unsafe { (self.matches)(kind.raw()) } != 0)
+        {
+            unsafe { (self.clear)() };
+            true
+        } else {
+            false
+        }
+    }
+}
+
+pub(crate) struct Object<'py> {
+    api: &'py Api,
+    pointer: NonNull<c_void>,
+}
+
+impl Drop for Object<'_> {
+    fn drop(&mut self) {
+        unsafe { (self.api.decref)(self.pointer.as_ptr()) };
+    }
+}
+
+impl<'py> Object<'py> {
+    pub(crate) fn raw(&self) -> Py {
+        self.pointer.as_ptr()
+    }
+
+    pub(crate) fn attr(&self, name: &CStr) -> Result<Self> {
+        self.api
+            .own(unsafe { (self.api.getattr)(self.raw(), name.as_ptr()) })
+    }
+
+    pub(crate) fn set(&self, name: &CStr, value: &Self) -> Result<()> {
+        check(unsafe { (self.api.setattr)(self.raw(), name.as_ptr(), value.raw()) })
+    }
+
+    pub(crate) fn item(&self, index: &Self) -> Result<Self> {
+        self.api
+            .own(unsafe { (self.api.getitem)(self.raw(), index.raw()) })
+    }
+
+    pub(crate) fn call(&self, args: &[&Self], kwargs: &[(&CStr, &Self)]) -> Result<Self> {
+        let api = self.api;
+        let tuple = api.own(unsafe { (api.tuple)(args.len() as isize) })?;
+        for (i, value) in args.iter().enumerate() {
+            // PyTuple_SetItem takes ownership of this extra reference.
+            unsafe { (api.incref)(value.raw()) };
+            check(unsafe { (api.tuple_item)(tuple.raw(), i as isize, value.raw()) })?;
+        }
+        let dictionary = if kwargs.is_empty() {
+            None
+        } else {
+            let dictionary = api.own(unsafe { (api.dictionary)() })?;
+            for &(key, value) in kwargs {
+                check(unsafe {
+                    (api.dictionary_item)(dictionary.raw(), key.as_ptr(), value.raw())
+                })?;
+            }
+            Some(dictionary)
+        };
+        let keywords = dictionary.as_ref().map_or(null_mut(), Object::raw);
+        api.own(unsafe { (api.call)(self.raw(), tuple.raw(), keywords) })
+    }
+
+    pub(crate) fn method(&self, name: &CStr, args: &[&Self]) -> Result<Self> {
+        self.attr(name)?.call(args, &[])
+    }
+
+    pub(crate) fn text(&self) -> Result<&str> {
+        let mut size = 0;
+        let raw = unsafe { (self.api.utf8)(self.raw(), &mut size) };
+        if raw.is_null() {
+            return Err(BLENDER_ERROR.into());
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(raw.cast(), size as usize) };
+        Ok(std::str::from_utf8(bytes)?)
+    }
+
+    pub(crate) fn truth(&self) -> Result<bool> {
+        flag(unsafe { (self.api.truth)(self.raw()) })
+    }
+
+    pub(crate) fn contains(&self, value: &Self) -> Result<bool> {
+        flag(unsafe { (self.api.contains)(self.raw(), value.raw()) })
+    }
+
+    pub(crate) fn has_attr(&self, name: &CStr) -> bool {
+        unsafe { (self.api.hasattr)(self.raw(), name.as_ptr()) != 0 }
+    }
+
+    pub(crate) fn items(&self) -> Result<Vec<Self>> {
+        let iterator = self.api.own(unsafe { (self.api.iter)(self.raw()) })?;
+        let mut values = Vec::new();
+        loop {
+            let item = unsafe { (self.api.next)(iterator.raw()) };
+            if item.is_null() && !self.api.error_pending() {
+                return Ok(values);
+            }
+            values.push(self.api.own(item)?);
+        }
+    }
+}
+
+fn flag(status: c_int) -> Result<bool> {
+    if status < 0 {
+        Err(BLENDER_ERROR.into())
+    } else {
+        Ok(status != 0)
+    }
+}
+
+fn check(status: c_int) -> Result<()> {
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(BLENDER_ERROR.into())
+    }
+}

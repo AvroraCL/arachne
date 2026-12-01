@@ -1,137 +1,14 @@
 //! Build the legacy demo through Blender's in-process Python C API.
 
 use crate::{
+    blender_api::{Api, Name, Result},
     demo_glb::{demo_uv, COVER, FACES, HOUSING},
     legacy_demo::MATERIAL,
     registration_cache::write_error,
 };
 use serde_json::{json, Value};
-use std::ffi::{c_char, c_int, c_void, CStr};
-use std::mem::ManuallyDrop;
+use std::ffi::{c_void, CStr};
 use std::path::Path;
-use std::ptr::{null_mut, NonNull};
-
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-type Py = *mut c_void;
-type Name = *const c_char;
-
-macro_rules! python_api {
-    ($( $field:ident : $signature:ty = $symbol:literal ),+ $(,)?) => {
-        struct Api { $( $field: $signature, )+ }
-
-        impl Api {
-            unsafe fn load(handle: *mut c_void) -> Result<Self> {
-                #[cfg(unix)]
-                use libloading::os::unix::Library;
-                #[cfg(windows)]
-                use libloading::os::windows::Library;
-                // CPython owns this handle. Borrow it for symbol lookup only.
-                let library = ManuallyDrop::new(unsafe { Library::from_raw(handle) });
-                Ok(Self {
-                    $( $field: *unsafe { library.get::<$signature>($symbol) }?, )+
-                })
-            }
-        }
-    };
-}
-
-python_api! {
-    import: unsafe extern "C" fn(Name) -> Py = b"PyImport_ImportModule",
-    unicode: unsafe extern "C" fn(Name, isize) -> Py = b"PyUnicode_FromStringAndSize",
-    getattr: unsafe extern "C" fn(Py, Name) -> Py = b"PyObject_GetAttrString",
-    setattr: unsafe extern "C" fn(Py, Name, Py) -> c_int = b"PyObject_SetAttrString",
-    getitem: unsafe extern "C" fn(Py, Py) -> Py = b"PyObject_GetItem",
-    call: unsafe extern "C" fn(Py, Py, Py) -> Py = b"PyObject_Call",
-    tuple: unsafe extern "C" fn(isize) -> Py = b"PyTuple_New",
-    tuple_item: unsafe extern "C" fn(Py, isize, Py) -> c_int = b"PyTuple_SetItem",
-    dictionary: unsafe extern "C" fn() -> Py = b"PyDict_New",
-    dictionary_item: unsafe extern "C" fn(Py, Name, Py) -> c_int = b"PyDict_SetItemString",
-    incref: unsafe extern "C" fn(Py) = b"Py_IncRef",
-    decref: unsafe extern "C" fn(Py) = b"Py_DecRef",
-}
-
-const BLENDER_ERROR: &str = "Blender 无法应用示例场景";
-
-impl Api {
-    fn own(&self, pointer: Py) -> Result<Object<'_>> {
-        let pointer = NonNull::new(pointer).ok_or(BLENDER_ERROR)?;
-        Ok(Object { api: self, pointer })
-    }
-
-    fn import(&self, name: &CStr) -> Result<Object<'_>> {
-        self.own(unsafe { (self.import)(name.as_ptr()) })
-    }
-
-    fn string(&self, value: &str) -> Result<Object<'_>> {
-        self.own(unsafe { (self.unicode)(value.as_ptr().cast(), value.len() as isize) })
-    }
-}
-
-struct Object<'py> {
-    api: &'py Api,
-    pointer: NonNull<c_void>,
-}
-
-impl Drop for Object<'_> {
-    fn drop(&mut self) {
-        unsafe { (self.api.decref)(self.pointer.as_ptr()) };
-    }
-}
-
-impl<'py> Object<'py> {
-    fn raw(&self) -> Py {
-        self.pointer.as_ptr()
-    }
-
-    fn attr(&self, name: &CStr) -> Result<Self> {
-        self.api
-            .own(unsafe { (self.api.getattr)(self.raw(), name.as_ptr()) })
-    }
-
-    fn set(&self, name: &CStr, value: &Self) -> Result<()> {
-        check(unsafe { (self.api.setattr)(self.raw(), name.as_ptr(), value.raw()) })
-    }
-
-    fn item(&self, index: &Self) -> Result<Self> {
-        self.api
-            .own(unsafe { (self.api.getitem)(self.raw(), index.raw()) })
-    }
-
-    fn call(&self, args: &[&Self], kwargs: &[(&CStr, &Self)]) -> Result<Self> {
-        let api = self.api;
-        let tuple = api.own(unsafe { (api.tuple)(args.len() as isize) })?;
-        for (i, value) in args.iter().enumerate() {
-            // PyTuple_SetItem takes ownership of this extra reference.
-            unsafe { (api.incref)(value.raw()) };
-            check(unsafe { (api.tuple_item)(tuple.raw(), i as isize, value.raw()) })?;
-        }
-        let dictionary = if kwargs.is_empty() {
-            None
-        } else {
-            let dictionary = api.own(unsafe { (api.dictionary)() })?;
-            for &(key, value) in kwargs {
-                check(unsafe {
-                    (api.dictionary_item)(dictionary.raw(), key.as_ptr(), value.raw())
-                })?;
-            }
-            Some(dictionary)
-        };
-        let keywords = dictionary.as_ref().map_or(null_mut(), Object::raw);
-        api.own(unsafe { (api.call)(self.raw(), tuple.raw(), keywords) })
-    }
-
-    fn method(&self, name: &CStr, args: &[&Self]) -> Result<Self> {
-        self.attr(name)?.call(args, &[])
-    }
-}
-
-fn check(status: c_int) -> Result<()> {
-    if status == 0 {
-        Ok(())
-    } else {
-        Err(BLENDER_ERROR.into())
-    }
-}
 
 fn generate(api: &Api, folder: &Path) -> Result<()> {
     let bpy = api.import(c"bpy")?;

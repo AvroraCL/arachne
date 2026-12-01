@@ -9,7 +9,7 @@ from blender_fingerprint import uv_fingerprint
 from blender_material_graph import apply_frozen_material
 from blender_camera_framing import configure_render_camera
 from blender_render_settings import apply_render_settings, observe_render_settings
-from blender_cycles_devices import choose_cycles_device
+from native_paint_library import cycles_rna_command
 from blender_render_lighting import apply_render_lighting
 from blender_render_passes import configure_render_passes
 from blender_render_visibility import apply_render_visibility
@@ -34,7 +34,7 @@ if scene.camera is None:raise ValueError('No source or requested render camera')
 region=apply_render_region(scene,cfg.get('renderRegion'))
 passes=configure_render_passes(scene,settings.get('renderPasses'),out)
 requested_device=settings.get('device','auto');fallback=None
-device,devices,retry_gpu_failure=choose_cycles_device(scene,requested_device)
+device,devices,retry_gpu_failure=cycles_rna_command(scene,requested_device)
 try:
     bpy.ops.render.render(write_still=True)
 except Exception as e:

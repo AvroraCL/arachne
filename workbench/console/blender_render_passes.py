@@ -2,19 +2,13 @@
 import bpy
 
 from blender_shader_nodes import create_shader_nodes, read_blender_plan, shader_links
-
-
-def supports_render_passes():
-    return ('compositing_node_group' in bpy.types.Scene.bl_rna.properties
-            and hasattr(bpy.types.CompositorNodeOutputFile, 'bl_rna')
-            and 'file_output_items' in bpy.types.CompositorNodeOutputFile.bl_rna.properties
-            and 'use_exr_interleave' in bpy.types.ImageFormatSettings.bl_rna.properties)
+from native_paint_library import cycles_rna_command
 
 
 def configure_render_passes(scene, selected, directory):
     if not selected:
         return None
-    if not supports_render_passes():
+    if not cycles_rna_command(None, 'renderPasses'):
         raise RuntimeError('此 Blender 版本不支持工作台的多层 EXR 渲染通道')
     view_layer = bpy.context.view_layer
     group = scene.compositing_node_group if scene.render.use_compositing else None

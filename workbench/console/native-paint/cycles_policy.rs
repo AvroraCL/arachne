@@ -17,20 +17,20 @@ const GPU_REQUIRED: &str = "没有可用的 Cycles GPU 设备，请在渲染属�
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Device {
+pub(crate) enum Device {
     Auto,
     Cpu,
     Gpu,
 }
 
 #[derive(Serialize)]
-struct DevicePolicy {
-    backends: &'static [&'static str],
-    missing_device: Option<&'static str>,
-    retry_gpu_failure: bool,
+pub(crate) struct DevicePolicy {
+    pub(crate) backends: &'static [&'static str],
+    pub(crate) missing_device: Option<&'static str>,
+    pub(crate) retry_gpu_failure: bool,
 }
 
-fn device_policy(platform: &str, request: Device) -> DevicePolicy {
+pub(crate) fn device_policy(platform: &str, request: Device) -> DevicePolicy {
     DevicePolicy {
         backends: match (platform, request) {
             (_, Device::Cpu) => &[],

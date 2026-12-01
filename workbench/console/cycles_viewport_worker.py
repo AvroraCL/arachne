@@ -18,13 +18,12 @@ from bpy_extras.view3d_utils import location_3d_to_region_2d
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from blender_camera_framing import configure_render_camera, viewport_camera_transform
-from blender_cycles_devices import choose_cycles_device
 from blender_fingerprint import sha256_file
 from blender_material_graph import apply_frozen_material
 from blender_render_lighting import apply_render_lighting
 from blender_render_settings import apply_render_settings
 from blender_render_visibility import apply_viewport_visibility
-from native_paint_library import native_paint_library
+from native_paint_library import cycles_rna_command, native_paint_library
 
 Point = ct.c_double * 2
 Corners = Point * 4
@@ -160,7 +159,7 @@ class Viewport:
         if plan['updateSettings']:
             apply_render_settings(scene, settings, cfg.get('renderAppearance'), preview=True)
         if plan['chooseDevice']:
-            self.device, _, _ = choose_cycles_device(scene, settings.get('device', 'auto'))
+            self.device, _, _ = cycles_rna_command(scene, settings.get('device', 'auto'))
         if plan['configureCamera']:
             configure_render_camera(scene, settings, cfg.get('renderOptics'), camera=self.camera)
             self.camera = scene.camera

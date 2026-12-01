@@ -134,15 +134,19 @@ fn startup_args(factory: bool, windowed: bool) -> Vec<OsString> {
 }
 
 pub(crate) fn native_demo_args(folder: &Path) -> std::io::Result<Vec<OsString>> {
+    native_args("arachne_blender_demo_v1", folder.as_os_str())
+}
+
+fn native_args(entry: &str, argument: &OsStr) -> std::io::Result<Vec<OsString>> {
     // PyDLL keeps the interpreter lock while Rust makes in-process bpy calls.
     const BOOTSTRAP: &str = r#"
 import ctypes, sys
-library, folder = sys.argv[sys.argv.index('--') + 1:]
-generate = ctypes.PyDLL(library).arachne_blender_demo_v1
-generate.argtypes = (ctypes.c_void_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t)
-generate.restype = ctypes.c_size_t
+library, entry, argument = sys.argv[sys.argv.index('--') + 1:]
+call = getattr(ctypes.PyDLL(library), entry)
+call.argtypes = (ctypes.c_void_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t)
+call.restype = ctypes.c_size_t
 error = ctypes.create_string_buffer(4096)
-size = generate(ctypes.pythonapi._handle, folder.encode('utf-8'), error, len(error))
+size = call(ctypes.pythonapi._handle, argument.encode('utf-8'), error, len(error))
 if size:
     raise RuntimeError(error.raw[:size].decode('utf-8', errors='replace'))
 "#;
@@ -160,7 +164,7 @@ if size:
     let mut command = startup_args(true, false);
     command.extend([
         "--python-expr".into(), BOOTSTRAP.into(), "--".into(),
-        kernel.into_os_string(), folder.as_os_str().into(),
+        kernel.into_os_string(), entry.into(), argument.into(),
     ]);
     Ok(command)
 }
@@ -177,7 +181,7 @@ pub(crate) fn run(
     match (role.to_str(), args) {
         (Some("devices"), []) => owned_worker::run_cycles_device_probe(
             &exe,
-            &script("blender_cycles_devices.py", true, false, &[]),
+            &native_args("arachne_blender_probe_cycles_v1", OsStr::new(""))?,
         ),
         (Some("viewport"), []) => owned_worker::run_legacy_viewport(
             &exe,
