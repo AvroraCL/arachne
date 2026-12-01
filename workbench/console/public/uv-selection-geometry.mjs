@@ -1244,6 +1244,16 @@ export function normalizePortableWorkspace(kind,value){
     kernelReply(kernel.process_desktop_preferences(pointer,length),readProjectJSON)).value;
 }
 export const processWorkspaceGeometry=request=>projectJSON('process_workspace_geometry',request).value;
+export function dragWorkspaceCorner(start,x,y,{left,top,width,height}){
+  const values=coordinates(8);
+  values[0]=start.x;values[1]=start.y;values[2]=x;values[3]=y;
+  values[4]=left;values[5]=top;values[6]=width;values[7]=height;
+  const axis=kernel.workspace_corner_split(coordinatePointer);
+  return axis?{axis:axis===1?'x':'y',ratio:values[0]}:null;
+}
+export const dragWorkspaceDivider=(ratio,offset,extent,snap)=>kernel.workspace_drag_divider(ratio,offset,extent,snap);
+export const stepWorkspaceDivider=(ratio,extent,direction,precise)=>kernel.workspace_step_divider(ratio,extent,direction,precise);
+export const workspaceDividerBorder=(boundary,edge,cursor,start,end)=>Boolean(kernel.workspace_divider_border(boundary,edge,cursor,start,end));
 export const processRenderOptions=request=>projectJSON('process_render_options',request).value;
 export const processRenderOutput=request=>processRenderOptions({operation:'output',request});
 export function openRenderPreferences(initial){

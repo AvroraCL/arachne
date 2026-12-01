@@ -159,6 +159,64 @@ fn direction(a: Rect, b: Rect, full: bool) -> Option<&'static str> {
     None
 }
 
+// Keep pointer updates on the scalar WASM interface; topology is only needed at commit.
+#[no_mangle]
+pub extern "C" fn workspace_corner_split(values: &mut [f64; 8]) -> u32 {
+    let [start_x, start_y, x, y, left, top, width, height] = *values;
+    let dx = (x - start_x).abs();
+    let dy = (y - start_y).abs();
+    if dx.hypot(dy) < 10. {
+        return 0;
+    }
+    let (axis, ratio) = if dx > dy {
+        (1, (x - left) / width)
+    } else {
+        (2, (y - top) / height)
+    };
+    values[0] = ratio.clamp(0.1, 0.9);
+    axis
+}
+
+fn limit_divider_ratio(ratio: f64, extent: f64) -> f64 {
+    let limit = (110. / extent.max(1.)).clamp(0.05, 0.42);
+    ratio.clamp(limit, 1. - limit)
+}
+
+#[no_mangle]
+pub extern "C" fn workspace_drag_divider(ratio: f64, offset: f64, extent: f64, snap: bool) -> f64 {
+    if offset == 0. {
+        return ratio;
+    }
+    let raw = ratio + offset / extent;
+    let stepped = if snap { (raw * 20.).round() / 20. } else { raw };
+    limit_divider_ratio(stepped, extent)
+}
+
+#[no_mangle]
+pub extern "C" fn workspace_step_divider(
+    ratio: f64,
+    extent: f64,
+    direction: i32,
+    precise: bool,
+) -> f64 {
+    if direction == 0 {
+        return 0.5;
+    }
+    let step = if precise { 0.005 } else { 0.025 };
+    limit_divider_ratio(ratio + step * f64::from(direction), extent)
+}
+
+#[no_mangle]
+pub extern "C" fn workspace_divider_border(
+    boundary: f64,
+    edge: f64,
+    cursor: f64,
+    start: f64,
+    end: f64,
+) -> bool {
+    (boundary - edge).abs() < 1. && (start..=end).contains(&cursor)
+}
+
 fn rebuild(leaves: &[Leaf<'_>], bounds: Rect) -> Result<Node, &'static str> {
     if let [leaf] = leaves {
         return Ok(Node::Area { id: leaf.id.into() });
@@ -226,7 +284,6 @@ enum Action {
     },
     Neighbors {
         id: String,
-        full_edge: bool,
     },
     Join {
         keep: String,
@@ -259,20 +316,22 @@ pub(super) fn process(input: &[u8]) -> Result<Value, &'static str> {
             collect(&tree, rect, &mut leaves);
             Ok(json!(leaves))
         }
-        Action::Neighbors { id, full_edge } => {
+        Action::Neighbors { id } => {
             collect(&tree, Rect::UNIT, &mut leaves);
+            let mut adjacent = Vec::new();
+            let mut full_edge = Vec::new();
             let Some(a) = leaves.iter().find(|leaf| leaf.id == id) else {
-                return Ok(json!([]));
+                return Ok(json!({"adjacent":adjacent,"fullEdge":full_edge}));
             };
-            let neighbors: Vec<_> = leaves
-                .iter()
-                .filter(|leaf| leaf.id != id)
-                .filter_map(|leaf| {
-                    direction(a.rect, leaf.rect, full_edge)
-                        .map(|direction| json!({"id":leaf.id,"direction":direction}))
-                })
-                .collect();
-            Ok(json!(neighbors))
+            for leaf in leaves.iter().filter(|leaf| leaf.id != id) {
+                if let Some(side) = direction(a.rect, leaf.rect, false) {
+                    adjacent.push(json!({"id":leaf.id,"direction":side}));
+                }
+                if let Some(side) = direction(a.rect, leaf.rect, true) {
+                    full_edge.push(json!({"id":leaf.id,"direction":side}));
+                }
+            }
+            Ok(json!({"adjacent":adjacent,"fullEdge":full_edge}))
         }
         Action::Join { keep, remove } => {
             let invalid = "只能合并共享完整边的相邻区域";

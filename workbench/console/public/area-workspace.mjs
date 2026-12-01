@@ -1,12 +1,11 @@
-import {editorNames,workspacePreset,validateLayout,leaves,findNode,replaceNode,area,split,splitArea,changeEditor,joinAreas,joinable,adjacentAreas,swapAreas,migrateLayerEditors,workspaceNames,workspaceLayoutFile,parseWorkspaceLayoutFile,adoptWorkspaceLayouts} from './workspace-state.mjs';
+import {editorNames,workspacePreset,validateLayout,leaves,findNode,replaceNode,area,split,splitArea,changeEditor,joinAreas,areaRelations,swapAreas,migrateLayerEditors,workspaceNames,workspaceLayoutFile,parseWorkspaceLayoutFile,adoptWorkspaceLayouts} from './workspace-state.mjs';
+import {dragWorkspaceCorner,dragWorkspaceDivider,stepWorkspaceDivider,workspaceDividerBorder} from './uv-selection-geometry.mjs';
 import {areaIcons,areaCaptions,chromeMenu,openChromeMenu} from './area-chrome.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {compositionKey} from './text-input.mjs';
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 const directions={left:'左侧',right:'右侧',top:'上方',bottom:'下方'};
 const splitExtent=(element,axis)=>axis==='x'?element.clientWidth:element.clientHeight;
-const dividerLimit=extent=>Math.max(.05,Math.min(.42,110/Math.max(1,extent)));
-const limitRatio=(ratio,limit)=>Math.max(limit,Math.min(1-limit,ratio));
 const showDividerRatio=(element,handle,ratio)=>{
   element.style.setProperty('--area-ratio',ratio);
   handle.setAttribute('aria-valuenow',String(Math.round(ratio*100)));
@@ -158,10 +157,10 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
       const layout=layouts[name];
       joins.replaceChildren();swaps.replaceChildren();
       if(maximized)return;
-      for(const neighbor of joinable(layout,id)){
+      const {adjacent:neighbors,fullEdge}=areaRelations(layout,id);
+      for(const neighbor of fullEdge){
         neighborItem(`与${directions[neighbor.direction]}合并`,neighbor,()=>mutate(tree=>joinAreas(tree,id,neighbor.id)),'join',joins);
       }
-      const neighbors=adjacentAreas(layout,id);
       for(const neighbor of neighbors){
         const direction=directions[neighbor.direction],type=editorNames[views.get(neighbor.id)?.type];
         const multiple=neighbors.some(other=>other!==neighbor&&other.direction===neighbor.direction);
@@ -230,8 +229,9 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
         if(target)hit.dataset.areaSwap='target';
         return;
       }
-      const dx=g.start.x-event.clientX,dy=event.clientY-g.start.y;
-      if(Math.hypot(dx,dy)<10)return;g.axis=Math.abs(dx)>Math.abs(dy)?'x':'y';g.ratio=Math.max(.1,Math.min(.9,g.axis==='x'?(event.clientX-g.rect.left)/g.rect.width:(event.clientY-g.rect.top)/g.rect.height));
+      const split=dragWorkspaceCorner(g.start,event.clientX,event.clientY,g.rect);
+      if(!split)return;
+      g.axis=split.axis;g.ratio=split.ratio;
       g.preview.dataset.axis=g.axis;g.preview.style.setProperty('--split-position',g.ratio*100+'%');
     };
     corner.onpointerup=event=>{
@@ -268,8 +268,7 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
       if(!owns(event))return;
       const g=gesture,offset=position(event)-g.start;
       if(!offset&&g.previewRatio===g.ratio)return;
-      const raw=g.ratio+offset/g.extent;
-      g.previewRatio=offset?limitRatio(event.ctrlKey?Math.round(raw*20)/20:raw,dividerLimit(g.extent)):g.ratio;
+      g.previewRatio=dragWorkspaceDivider(g.ratio,offset,g.extent,event.ctrlKey);
       showDividerRatio(element,handle,g.previewRatio);
     };
     handle.onpointerup=event=>{
@@ -285,8 +284,7 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
       if(![back,forward,'Home'].includes(key)||event.metaKey||event.altKey)return;
       event.preventDefault();event.stopPropagation();
       if(!canAdjust()){showError('请完成当前编辑或保存，再调整区域');return;}
-      const step=event.shiftKey?.005:.025;
-      node.ratio=key==='Home'?.5:limitRatio(node.ratio+(key===back?-step:step),dividerLimit(splitExtent(element,node.axis)));
+      node.ratio=stepWorkspaceDivider(node.ratio,splitExtent(element,node.axis),key==='Home'?0:key===back?-1:1,event.shiftKey);
       showDividerRatio(element,handle,node.ratio);save();
     };
     handle.oncontextmenu=event=>{
@@ -294,7 +292,8 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
       const edge=handle.getBoundingClientRect(),cross=horizontal?event.clientY:event.clientX;
       const bordering=leaves(node.first).map(({id})=>views.get(id)?.section).filter(Boolean).find(section=>{
         const r=section.getBoundingClientRect();
-        return horizontal?Math.abs(r.right-edge.left)<1&&cross>=r.top&&cross<=r.bottom:Math.abs(r.bottom-edge.top)<1&&cross>=r.left&&cross<=r.right;
+        return horizontal?workspaceDividerBorder(r.right,edge.left,cross,r.top,r.bottom):
+          workspaceDividerBorder(r.bottom,edge.top,cross,r.left,r.right);
       });
       const menu=bordering?.querySelector('.area-menu');
       if(menu)openChromeMenu(menu,{x:event.clientX,y:event.clientY});

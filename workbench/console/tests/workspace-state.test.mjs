@@ -2,6 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {area,split,leaves,validateLayout,workspacePreset,splitArea,changeEditor,joinAreas,joinable,adjacentAreas,swapAreas,areaRects,migrateLayerEditors,workspaceLayoutFile,parseWorkspaceLayoutFile,adoptWorkspaceLayouts} from '../public/workspace-state.mjs';
 import {createProjectState} from '../public/project-state.mjs';import {createEditorRegistry} from '../public/editor-registry.mjs';
 import {createViewportProjectViews} from '../public/viewport-project-views.mjs';
+import {dragWorkspaceCorner,dragWorkspaceDivider,stepWorkspaceDivider,workspaceDividerBorder} from '../public/uv-selection-geometry.mjs';
 test('workspace presets are layouts only and every area can switch independently',()=>{
   for(const name of ['modeling','material','drawing']){const tree=workspacePreset(name);validateLayout(tree);for(const a of leaves(tree)){const changed=changeEditor(tree,a.id,'console');assert.equal(leaves(changed).find(n=>n.id===a.id).editor,'console');assert.equal(leaves(tree).find(n=>n.id===a.id).editor,a.editor);}}
 });
@@ -70,6 +71,23 @@ test('workspace geometry preserves editor identities and measures scaled rectang
   assert.throws(()=>joinAreas(subdivided,'left','right'),/完整边/);
   assert.equal(joinAreas(tree,'left','right'),left);
   assert.equal(swapAreas(tree,'left','left'),tree);
+});
+test('workspace gestures preserve axis thresholds, snapping and narrow-pane limits',()=>{
+  const frame={left:50,top:80,width:400,height:200},start={x:449,y:279};
+  assert.equal(dragWorkspaceCorner(start,445,275,frame),null);
+  assert.deepEqual(dragWorkspaceCorner(start,250,278,frame),{axis:'x',ratio:.5});
+  assert.deepEqual(dragWorkspaceCorner(start,448,180,frame),{axis:'y',ratio:.5});
+  assert.deepEqual(dragWorkspaceCorner(start,15,250,frame),{axis:'x',ratio:.1});
+  assert.equal(dragWorkspaceDivider(.4,126,1000,true),.55);
+  assert.equal(dragWorkspaceDivider(.4,126,1000,false),.526);
+  assert.equal(dragWorkspaceDivider(.3,0,200,true),.3);
+  assert.equal(dragWorkspaceDivider(.5,-100,200,false),.42);
+  assert.equal(stepWorkspaceDivider(.5,1000,1,true),.505);
+  assert.equal(stepWorkspaceDivider(.5,1000,-1,false),.475);
+  assert.equal(stepWorkspaceDivider(.7,200,0,false),.5);
+  assert.equal(workspaceDividerBorder(599.5,600,150,150,450),true);
+  assert.equal(workspaceDividerBorder(599,600,150,150,450),false);
+  assert.equal(workspaceDividerBorder(599.5,600,149,150,450),false);
 });
 test('corrupt saved trees and excessive splits are rejected',()=>{
   assert.throws(()=>validateLayout(split('z',area('viewport','a'),area('shader','b'))));assert.throws(()=>validateLayout(split('x',area('viewport','a'),area('shader','a'))));

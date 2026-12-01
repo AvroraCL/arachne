@@ -54,10 +54,9 @@ export function areaRects(tree,rect={x:0,y:0,w:1,h:1}){
   const {result,nodes}=workspaceGeometry(tree,{action:'rects',rect});
   return result.map(({id,...bounds})=>({area:nodes.get(id),...bounds}));
 }
-export function adjacentAreas(tree,id,{fullEdge=false}={}){
-  return workspaceGeometry(tree,{action:'neighbors',id,fullEdge}).result;
-}
-export const joinable=(tree,id)=>adjacentAreas(tree,id,{fullEdge:true});
+export const areaRelations=(tree,id)=>workspaceGeometry(tree,{action:'neighbors',id}).result;
+export const adjacentAreas=(tree,id,{fullEdge=false}={})=>areaRelations(tree,id)[fullEdge?'fullEdge':'adjacent'];
+export const joinable=(tree,id)=>areaRelations(tree,id).fullEdge;
 export function joinAreas(tree,keep,remove){
   const {result,nodes}=workspaceGeometry(tree,{action:'join',keep,remove});
   return validateLayout(restoreTopology(result,nodes));
