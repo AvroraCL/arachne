@@ -2,8 +2,8 @@ import {materialRampEditor} from './material-ramp-editor.mjs';
 import {textureColorSpaces} from './image-color-spaces.mjs';
 import {channelSpecs} from './paint-channels.mjs';
 import {libraryNodeTypes,compileLibraryMaterial,defaultLibraryMaterial,defaultBrushGraph,evaluateBrushGraph,isBrushImage} from './paint-library.mjs';
-import {editMaterialLinks,materialLinkKey,insertMaterialNode,rerouteMaterialLinks,copyMaterialNodes,pasteMaterialNodes,duplicateMaterialNodes,removeMaterialNodes,vacantMaterialPosition,parseMaterialClipboard,materialClipboardPrefix,startMaterialLinkDrag,materialLinkTargets,dropMaterialLink} from './material-graph-edit.mjs';
-import {canvasDragPan,canvasWheelFactor,dragNodePositions,fitNodeView,marqueeNodeView,nodeViewPoint,nodeWireCubic,nodeWireGeometry,zoomCanvasPose} from './uv-selection-geometry.mjs';
+import {cutMaterialWires,materialLinkKey,firstMaterialInsertion,insertMaterialNode,rerouteMaterialLinks,copyMaterialNodes,pasteMaterialNodes,duplicateMaterialNodes,removeMaterialNodes,vacantMaterialPosition,parseMaterialClipboard,materialClipboardPrefix,startMaterialLinkDrag,materialLinkTargets,dropMaterialLink} from './material-graph-edit.mjs';
+import {canvasDragPan,canvasWheelFactor,dragNodePositions,fitNodeView,marqueeNodeView,nearestNodePort,nodeViewPoint,nodeWireCubic,nodeWireGeometry,zoomCanvasPose} from './uv-selection-geometry.mjs';
 import {scrubNumber} from './studio-fields.mjs';
 import {wavePatterns,waveProfiles,nodeTypes as materialNodeTypes,portNames as materialPortNames,makeGraphNode,defaultMaterialGraph as defaultOutputGraph,compileNodeGraph,resolveGraphSockets,brushParamRanges,brushImageFields} from './material-graph.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
@@ -392,9 +392,9 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   function linkTarget(e){
     const direct=document.elementFromPoint(e.clientX,e.clientY)?.closest('.shader-port');
     if(direct&&world.contains(direct))return direct;
-    let nearest=null,distance=16;
-    for(const port of world.querySelectorAll('.shader-port')){const r=port.getBoundingClientRect();if(!r.width||!r.height)continue;const d=Math.hypot(e.clientX-r.x-r.width/2,e.clientY-r.y-r.height/2);if(d<distance){distance=d;nearest=port;}}
-    return nearest;
+    const ports=[...world.querySelectorAll('.shader-port')];
+    const index=nearestNodePort(ports.map(port=>port.getBoundingClientRect()),e.clientX,e.clientY);
+    return ports[index]??null;
   }
   function previewLink(g,e){
     if(g.swap!==e.altKey){g.swap=e.altKey;linkTargets(g);}
@@ -424,11 +424,11 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     const {node,box}=g.starts[0],width=nodeWidth(node),height=box.offsetHeight;
     const center={x:node.x+width/2,y:node.y+height/2};
     const bounds=[node.x-5,node.y-5,node.x+width+5,node.y+height+5];
-    for(const wire of g.curves.nearest(center,bounds)){
-      const link=graph.links.find(l=>materialLinkKey(l)===wire.key);if(!link)continue;
-      try{insertMaterialNode(graph,node.id,link,read().paint.assets,true);return {node:node.id,link};}catch{}
-    }
-    return null;
+    const candidates=g.curves.nearest(center,bounds).map(wire=>wire.key);
+    try{
+      const link=firstMaterialInsertion(graph,node.id,candidates,read().paint.assets);
+      return link?{node:node.id,link}:null;
+    }catch{return null;}
   }
   function startPan(e){
     gesture={kind:'pan',pointer:e.pointerId,buttonMask:e.button===1?4:1,x:e.clientX,y:e.clientY,
@@ -528,7 +528,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
       try{if(target&&(target.dataset.direction!==g.direction))throw Error('节点插口类型或方向不匹配');saveLinks(dropMaterialLink(graph,g.drag,target?endpoint(target):null,e.altKey,g.assets));}catch(error){showError(error);lines();}
     }else if(['cut','reroute-cut'].includes(g.kind)){
       suppressContextUntil=performance.now()+500;
-      try{saveLinks(g.kind==='reroute-cut'?rerouteMaterialLinks(graph,g.crossings,read().paint.assets):editMaterialLinks(graph,graph.links.filter(l=>g.cut.has(materialLinkKey(l))),[],read().paint.assets));}catch(error){showError(error);lines();}
+      try{saveLinks(g.kind==='reroute-cut'?rerouteMaterialLinks(graph,g.crossings,read().paint.assets):cutMaterialWires(graph,g.cut,read().paint.assets));}catch(error){showError(error);lines();}
     }else if(g.kind==='marquee'&&Math.hypot(cursor.x-g.start.x,cursor.y-g.start.y)<3)select(g.initial);
   };
   stage.onpointercancel=e=>{if(gesture?.pointer===e.pointerId)cancelGesture();};

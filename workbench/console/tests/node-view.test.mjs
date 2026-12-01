@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {dragNodePositions,fitNodeView,marqueeNodeView,nodeViewPoint} from '../public/uv-selection-geometry.mjs';
+import {dragNodePositions,fitNodeView,marqueeNodeView,nearestNodePort,nodeViewPoint} from '../public/uv-selection-geometry.mjs';
 
 const xy=(x,y)=>({x,y});
 
@@ -26,4 +26,16 @@ test('node group drag uses a shared snapped delta and preserves half-step roundi
   assert.deepEqual(dragNodePositions(nodes,xy(0,0),xy(27,-10),true),[[30,20],[260,-30]]);
   assert.deepEqual(dragNodePositions(nodes,xy(0,0),xy(27,-10.01),true),[[30,0],[260,-50]]);
   assert.deepEqual(dragNodePositions(nodes,xy(12,4),xy(.5,7.5),false),[[-1,24],[229,-26]]);
+});
+
+test('port proximity ignores hidden boxes, uses the original tie order and excludes the radius boundary',()=>{
+  const ports=[
+    {x:6,y:0,width:0,height:6},
+    {x:0,y:0,width:6,height:6},
+    {x:6,y:0,width:6,height:6},
+  ];
+  assert.equal(nearestNodePort(ports,6,3),1);
+  assert.equal(nearestNodePort(ports,9,18.9),2);
+  assert.equal(nearestNodePort(ports,9,19),-1);
+  assert.equal(nearestNodePort([],6,3),-1);
 });

@@ -1009,6 +1009,12 @@ export function nodeViewPoint(x,y,pose){
   return {x:data[0],y:data[1]};
 }
 
+export function nearestNodePort(rects,x,y){
+  const data=coordinates(Math.max(1,rects.length*4));
+  rects.forEach(({x,y,width,height},index)=>data.set([x,y,width,height],index*4));
+  return kernel.nearest_node_port(coordinatePointer,rects.length,x,y);
+}
+
 export function nodeWireGeometry(wires,scale){
   const count=wires.length,length=Math.max(1,4*count),input=coordinates(Math.max(1,count*8));
   const keys=wires.map(wire=>wire.key);

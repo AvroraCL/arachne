@@ -1,5 +1,6 @@
 use super::{
-    id, links, schema, texture_maps, Domain, Endpoint, Link, Request, GRAPH, NODE, SCHEMA,
+    id, links, schema, texture_maps, Domain, Endpoint, GraphNodes, Link, NodeSpec, Request, GRAPH,
+    NODE, SCHEMA,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -71,7 +72,13 @@ pub(super) enum Operation {
     Insert {
         node_id: String,
         link: Value,
-        probe: bool,
+    },
+    FirstInsert {
+        node_id: String,
+        candidates: Vec<String>,
+    },
+    CutWires {
+        keys: Vec<String>,
     },
     Reroute {
         crossings: Vec<Crossing>,
@@ -208,13 +215,29 @@ pub(super) fn apply(request: &Request, mut graph: Value) -> Result<Value, String
         } => vacant_position(nodes, point, sizes)
             .map(|point| json!(point))
             .map_err(str::to_owned),
-        Operation::Insert {
+        Operation::Insert { node_id, link } => insert_node(request, graph, node_id, link),
+        Operation::FirstInsert {
             node_id,
-            link,
-            probe,
+            candidates,
         } => {
-            let graph = insert_node(request, graph, node_id, link)?;
-            Ok(if *probe { Value::Bool(true) } else { graph })
+            let plan = Insertion::new(request, &graph, node_id)?;
+            for candidate in candidates {
+                let key: [&str; 4] =
+                    serde_json::from_str(candidate).map_err(|_| "待插入连线已变化")?;
+                if let Some(index) = plan.find(key) {
+                    if plan.replace(index).is_ok() {
+                        return Ok(json!(index));
+                    }
+                }
+            }
+            Ok(Value::Null)
+        }
+        Operation::CutWires { keys } => {
+            let removed = keys
+                .iter()
+                .map(|key| serde_json::from_str::<[&str; 4]>(key).map_err(|_| "待切断连线已变化"))
+                .collect::<Result<_, _>>()?;
+            edit_parsed_links(request, graph, &removed, Vec::new())
         }
         Operation::Reroute { crossings } => {
             for crossing in crossings {
@@ -327,14 +350,23 @@ fn drag_additions(
 
 fn edit_links(
     request: &Request,
-    mut graph: Value,
+    graph: Value,
     remove: &[Value],
     add: &[Value],
 ) -> Result<Value, String> {
     let removed = removed_keys(remove)?;
     let add = add.iter().map(Link::parse).collect::<Result<Vec<_>, _>>()?;
+    edit_parsed_links(request, graph, &removed, add)
+}
+
+fn edit_parsed_links(
+    request: &Request,
+    mut graph: Value,
+    removed: &HashSet<[&str; 4]>,
+    add: Vec<Link<'_>>,
+) -> Result<Value, String> {
     let previous = links(&graph)?;
-    let replacement = replace_links(&previous, &removed, add);
+    let replacement = replace_links(&previous, removed, add);
     request.compile_links(&request.prepare_nodes(&graph)?, &replacement)?;
     let old_keys: HashSet<_> = previous.iter().map(key).collect();
     if replacement.len() != previous.len()
@@ -537,41 +569,79 @@ fn vacant_position(
     Err("节点画布没有可放置空间")
 }
 
-fn insert_node(request: &Request, graph: Value, id: &str, link: &Value) -> Result<Value, String> {
-    let edge = Link::parse(link)?;
-    let previous = links(&graph)?;
-    let spec = graph["nodes"]
-        .as_array()
-        .ok_or(GRAPH)?
-        .iter()
-        .find(|node| node_id(node) == id)
-        .and_then(|node| node["type"].as_str())
-        .and_then(|kind| request.types().get(kind))
-        .ok_or(INSERT)?;
-    if edge.from.node == id || edge.to.node == id || !previous.iter().any(|l| key(l) == key(&edge))
-    {
-        return Err(INSERT.into());
+struct Insertion<'a> {
+    request: &'a Request,
+    id: &'a str,
+    spec: &'a NodeSpec,
+    nodes: GraphNodes<'a>,
+    previous: Vec<Link<'a>>,
+    occupied: HashSet<&'a str>,
+}
+
+impl<'a> Insertion<'a> {
+    fn new(request: &'a Request, graph: &'a Value, id: &'a str) -> Result<Self, String> {
+        let nodes = request.prepare_nodes(graph)?;
+        let spec = nodes
+            .nodes
+            .get(id)
+            .and_then(|node| request.types().get(node.kind))
+            .ok_or(INSERT)?;
+        let previous = links(graph)?;
+        let occupied = previous
+            .iter()
+            .filter(|link| link.to.node == id)
+            .map(|link| link.to.port)
+            .collect();
+        Ok(Self {
+            request,
+            id,
+            spec,
+            nodes,
+            previous,
+            occupied,
+        })
     }
-    let occupied: HashSet<_> = previous
-        .iter()
-        .filter(|l| l.to.node == id)
-        .map(|l| l.to.port)
-        .collect();
-    for input in spec
-        .inputs
-        .keys()
-        .filter(|key| !occupied.contains(key.as_str()))
-    {
-        for output in spec.outputs.keys() {
-            let add = [
-                json!({"from": edge.from.value, "to":{"node":id, "port":input}}),
-                json!({"from":{"node":id, "port":output}, "to":edge.to.value}),
-            ];
-            if let Ok(result) = edit_links(request, graph.clone(), std::slice::from_ref(link), &add)
-            {
-                return Ok(result);
+
+    fn find(&self, edge: [&str; 4]) -> Option<usize> {
+        self.previous.iter().position(|link| key(link) == edge)
+    }
+
+    fn replace(&self, index: usize) -> Result<Vec<Value>, String> {
+        let edge = self.previous[index];
+        if edge.from.node == self.id || edge.to.node == self.id {
+            return Err(INSERT.into());
+        }
+        let removed = HashSet::from([key(&edge)]);
+        for input in self
+            .spec
+            .inputs
+            .keys()
+            .filter(|key| !self.occupied.contains(key.as_str()))
+        {
+            for output in self.spec.outputs.keys() {
+                let add = [
+                    json!({"from": edge.from.value, "to":{"node":self.id, "port":input}}),
+                    json!({"from":{"node":self.id, "port":output}, "to":edge.to.value}),
+                ];
+                let add = add.iter().map(Link::parse).collect::<Result<Vec<_>, _>>()?;
+                let links = replace_links(&self.previous, &removed, add);
+                if self.request.compile_links(&self.nodes, &links).is_ok() {
+                    return Ok(links.iter().map(|link| link.value.clone()).collect());
+                }
             }
         }
+        Err(NO_PORTS.into())
     }
-    Err(NO_PORTS.into())
+}
+
+fn insert_node(
+    request: &Request,
+    mut graph: Value,
+    id: &str,
+    link: &Value,
+) -> Result<Value, String> {
+    let plan = Insertion::new(request, &graph, id)?;
+    let index = plan.find(key(&Link::parse(link)?)).ok_or(INSERT)?;
+    graph["links"] = Value::Array(plan.replace(index)?);
+    Ok(graph)
 }

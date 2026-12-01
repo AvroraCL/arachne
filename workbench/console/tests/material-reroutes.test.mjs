@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {defaultMaterialGraph,makeNode,makeGraphNode,compileMaterialGraph,compileNodeGraph,resolveGraphSockets} from '../public/material-graph.mjs';
 import {defaultBrushGraph,evaluateBrushGraph} from '../public/paint-library.mjs';
-import {insertMaterialNode,rerouteMaterialLinks,materialLinkKey,connectMaterialPorts} from '../public/material-graph-edit.mjs';
+import {cutMaterialWires,firstMaterialInsertion,insertMaterialNode,rerouteMaterialLinks,materialLinkKey,connectMaterialPorts} from '../public/material-graph-edit.mjs';
 import {nodeWireCubic,nodeWireGeometry} from '../public/uv-selection-geometry.mjs';
 const link=(from,port,to,input)=>({from:{node:from,port},to:{node:to,port:input}});
 test('reroutes preserve every channel and surface, infer chain types, reject cycles and incompatible fanout',()=>{
@@ -28,6 +28,29 @@ test('auto insertion uses compatible vacant sockets and preserves branches, with
   const occupied=connectMaterialPorts(next,{node:'paint',port:'metallic'},{node:'math',port:'b'});
   assert.throws(()=>insertMaterialNode(occupied,'math',occupied.links.find(l=>l.to.port==='height')),/空闲/);
   const reroute=makeNode('reroute',0,0,'r');graph.nodes.push(reroute);assert.ok(insertMaterialNode(graph,'r',graph.links[0]));
+});
+test('insertion picks the first compatible hit after skipping stale, incident and mismatched wires',()=>{
+  let graph=defaultMaterialGraph();
+  graph.nodes.push(makeNode('math',0,0,'math'));
+  graph=connectMaterialPorts(graph,{node:'paint',port:'metallic'},{node:'math',port:'b'});
+  const color=graph.links.find(link=>link.to.port==='color');
+  const incident=graph.links.find(link=>link.to.node==='math');
+  const roughness=graph.links.find(link=>link.to.port==='roughness');
+  const metallic=graph.links.find(link=>link.to.port==='metallic');
+  const candidates=[link('missing','value','pbr','roughness'),incident,color,roughness,metallic].map(materialLinkKey);
+  assert.equal(firstMaterialInsertion(graph,'math',candidates),roughness);
+  assert.equal(firstMaterialInsertion(graph,'math',candidates.slice(0,3)),null);
+  assert.equal(firstMaterialInsertion(graph,'math',candidates.toReversed()),metallic);
+  assert.equal(insertMaterialNode(graph,'math',roughness).links.find(link=>link.to.port==='a').from.port,'roughness');
+});
+test('cutting wire keys leaves unrelated branches alone and validates the whole edit',()=>{
+  const graph=defaultMaterialGraph();
+  const roughness=graph.links.find(link=>link.to.port==='roughness');
+  const surface=graph.links.find(link=>link.to.node==='output');
+  assert.deepEqual(cutMaterialWires(graph,new Set([materialLinkKey(roughness)])).links,graph.links.filter(link=>link!==roughness));
+  const snapshot=structuredClone(graph);
+  assert.throws(()=>cutMaterialWires(graph,[roughness,surface].map(materialLinkKey)),/需要连接/);
+  assert.deepEqual(graph,snapshot);
 });
 test('brush scalar and brush-output reroutes survive compilation and evaluate identically',()=>{
   let graph=defaultBrushGraph();graph.nodes.push(makeGraphNode(graph,'value',0,0,'value'));graph.nodes.at(-1).params.value=.3;

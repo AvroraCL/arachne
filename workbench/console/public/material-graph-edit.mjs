@@ -53,8 +53,18 @@ export function vacantMaterialPosition(nodes,point,sizes={}){
   return processMaterialGraph({domain:'f_16xl',action:'edit',operation:{kind:'position',nodes,point,sizes}});
 }
 
-export function insertMaterialNode(graph,nodeId,link,assets={},probe=false){
-  return editNodeGraph(graph,{kind:'insert',nodeId,link,probe},assets);
+export function insertMaterialNode(graph,nodeId,link,assets={}){
+  return editNodeGraph(graph,{kind:'insert',nodeId,link},assets);
+}
+
+export function firstMaterialInsertion(graph,nodeId,candidates,assets={}){
+  if(!candidates.length)return null;
+  const index=editNodeGraph(graph,{kind:'firstInsert',nodeId,candidates},assets);
+  return index===null?null:graph.links[index];
+}
+
+export function cutMaterialWires(graph,keys,assets={}){
+  return editNodeGraph(graph,{kind:'cutWires',keys:[...keys]},assets);
 }
 
 export function rerouteMaterialLinks(graph,crossings,assets={},id=newId){

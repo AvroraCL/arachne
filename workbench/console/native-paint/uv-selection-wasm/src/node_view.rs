@@ -121,3 +121,31 @@ pub extern "C" fn node_view_point(
 ) {
     *output = [(x - pan_x) / scale, (y - pan_y) / scale];
 }
+
+/// # Safety
+/// The input is count initialized [left, top, width, height] records.
+#[no_mangle]
+pub unsafe extern "C" fn nearest_node_port(
+    ports: *const BoxRecord,
+    count: usize,
+    x: f64,
+    y: f64,
+) -> i32 {
+    let mut nearest = -1;
+    let mut best = 16. * 16.;
+    for (index, &[left, top, width, height]) in
+        unsafe { from_raw_parts(ports, count) }.iter().enumerate()
+    {
+        if width == 0. || height == 0. {
+            continue;
+        }
+        let dx = x - left - width * 0.5;
+        let dy = y - top - height * 0.5;
+        let distance = dx * dx + dy * dy;
+        if distance < best {
+            nearest = index as i32;
+            best = distance;
+        }
+    }
+    nearest
+}
