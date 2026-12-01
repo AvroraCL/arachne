@@ -13,6 +13,7 @@ mod adjustment_hue;
 
 mod brush_library_preview;
 mod canvas_coordinates;
+mod clone_tool;
 #[path = "../../curve_geometry.rs"]
 mod curve_geometry;
 mod curve_panel;
@@ -43,6 +44,7 @@ mod text_bounds;
 #[path = "../../file_hash.rs"]
 #[allow(dead_code)]
 mod file_hash;
+mod fill_tool;
 mod geometry_cache;
 mod gradient_tool;
 #[path = "../../legacy_viewport_key.rs"]
@@ -556,6 +558,26 @@ mod wasm {
     pub unsafe extern "C" fn plan_image_gradient(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::gradient_tool::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn plan_image_fill(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::fill_tool::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn plan_image_clone(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::clone_tool::process(bytes))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn format_image_sample(red: u8, green: u8, blue: u8, alpha: u8) -> u64 {
+        if alpha == 0 {
+            return 0;
+        }
+        reply(&format!("#{red:02x}{green:02x}{blue:02x}"))
     }
 
     #[no_mangle]

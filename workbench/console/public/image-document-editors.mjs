@@ -38,7 +38,7 @@ import {createImageGradientTool} from './image-gradient-tool.mjs';
 import {createImageFillTool} from './image-fill-tool.mjs';
 import {createImageCloneTool} from './image-clone-tool.mjs';
 import {isMoveSelection,moveSource} from './image-move-preview.mjs';
-import {mapLayoutPoints,processImageMoveRun} from './uv-selection-geometry.mjs';
+import {mapLayoutPoints,planImageFill,processImageMoveRun,sampleImagePixel} from './uv-selection-geometry.mjs';
 import {imageLivePatchPlan,layoutDamage,savedLayerDamage} from './image-layout.mjs';
 import {createImageMoveTool} from './image-move-tool.mjs';
 import {createImageWarpTool} from './image-warp-tool.mjs';
@@ -815,19 +815,18 @@ export function createDocumentEditor(ctx,bridge){
   },{signal,capture:true});
   function sampleFrame(origin){
     const frame=live.getFrame(),request=frame?.request;
-    return request&&request.id===origin.id&&request.revision===origin.revision&&
-      request.documentId===origin.imageDocumentId&&!request.inspectMask&&!request.operation?frame:null;
+    if(!request)return null;
+    const {id,revision,documentId,inspectMask,operation}=request;
+    return planImageFill({action:'sampleFrame',frame:{id,revision,documentId,inspectMask:!!inspectMask,draft:!!operation},
+      target:{id:origin.id,revision:origin.revision,documentId:origin.imageDocumentId}})?frame:null;
   }
   function sampleImage(hit,origin){
     if(origin.maskTarget)return false;
     const frame=sampleFrame(origin);
     if(!frame){showSampleNotice('等待当前图像预览',true);return false;}
     const {pixels,request:{size,imageGeometry}}=frame;
-    const [width,height]=previewDimensions(imageGeometry,size),[l,t,r,b]=documentClip(imageGeometry);
-    const x=Math.max(0,Math.min(width-1,Math.floor((hit.u-l)*width/(r-l))));
-    const y=Math.max(0,Math.min(height-1,Math.floor((hit.v-t)*height/(b-t)))),offset=(y*width+x)*4;
-    if(!pixels[offset+3]){showSampleNotice('此处没有可取样的颜色');return false;}
-    const color='#'+Array.from(pixels.subarray(offset,offset+3),n=>n.toString(16).padStart(2,'0')).join('');
+    const color=sampleImagePixel(pixels,previewDimensions(imageGeometry,size),documentClip(imageGeometry),hit.u,hit.v);
+    if(!color){showSampleNotice('此处没有可取样的颜色');return false;}
     showSampleNotice();bridge.setForeground(color);syncColors();
     return true;
   }

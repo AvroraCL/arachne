@@ -1332,6 +1332,22 @@ export function drawingDocumentLimit(){
 }
 export const validatePenPath=path=>path!==undefined&&projectJSON('validate_pen_path',path);
 export const planImageGradient=request=>projectJSON('plan_image_gradient',request);
+export const planImageFill=request=>projectJSON('plan_image_fill',request);
+export const planImageClone=request=>projectJSON('plan_image_clone',request);
+export function imageCloneMarker(source,target,offset,follow){
+  const data=coordinates(6);
+  data.set(source);
+  if(follow){data.set(target,2);data.set(offset,4);}
+  if(!kernel.clone_image_marker(coordinatePointer,follow))return null;
+  return [data[0],data[1]];
+}
+export function sampleImagePixel(pixels,[width,height],bounds,u,v){
+  coordinates(4).set(bounds);
+  const offset=kernel.image_sample_pixel_offset(coordinatePointer,width,height,u,v);
+  if(offset<0)return null;
+  const result=kernel.format_image_sample(pixels[offset],pixels[offset+1],pixels[offset+2],pixels[offset+3]);
+  return result?kernelReply(result,readProjectJSON):null;
+}
 export const imageShapeHasInk=({fill,stroke,strokeWidth})=>Boolean(kernel.image_shape_has_ink(fill,stroke,strokeWidth));
 export function createImageShapeDraft(request){
   requireKernel();
