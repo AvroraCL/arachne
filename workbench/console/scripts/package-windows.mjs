@@ -58,8 +58,7 @@ async function stageWorkbench(workspace,hostTool){
     if(entry.endsWith('.mjs')||['package.json','package-lock.json'].includes(entry))
       await copy(path.join(root,entry),path.join(target,entry));
   await tree(path.join(root,'public'),path.join(target,'public'));
-  for(const name of ['release-runtime.mjs','release-mcp.mjs'])
-    await copy(path.join(import.meta.dirname,name),path.join(target,'scripts',name));
+  await copy(path.join(import.meta.dirname,'release-runtime.mjs'),path.join(target,'scripts/release-runtime.mjs'));
   for(const [name,version] of Object.entries(pkg.dependencies)){
     const dependency=path.join(root,'node_modules',name);
     if((await read(path.join(dependency,'package.json'))).version!==version)throw Error('Unexpected dependency version: '+name);
@@ -111,7 +110,7 @@ try{
     await copy(tool,path.join(consoleOut,tools));
   }
   const inputs=await stageReleaseDemo(workspace,hostTool);
-  for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt','Rust-ICC-LICENSES.txt','Rust-TIFF-LICENSES.txt','Rust-FONT-LICENSES.txt','Rust-SELECTION-LICENSES.txt'])
+  for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt','Rust-ICC-LICENSES.txt','Rust-TIFF-LICENSES.txt','Rust-FONT-LICENSES.txt','Rust-SELECTION-LICENSES.txt','Rust-MCP-LICENSES.txt'])
     await copy(path.join(root,'release-support/licenses',name),path.join(resources,'licenses',name));
   const native=path.join(root,'release-support/windows'),app=path.join(resources,'app');
   await copy(path.join(native,'app.json'),path.join(app,'package.json'));

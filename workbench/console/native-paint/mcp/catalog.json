@@ -1,0 +1,2300 @@
+{
+  "tools": [
+    {
+      "name": "paint_material_nodes",
+      "description": "读取节点类型、输入输出插口和默认参数",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "write": false
+    },
+    {
+      "name": "paint_projects",
+      "description": "列出工程及修订",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "write": false
+    },
+    {
+      "name": "paint_personal_list",
+      "description": "列出本机跨项目个人资源及个人库修订",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "write": false
+    },
+    {
+      "name": "paint_personal_save",
+      "description": "把当前项目资源及图片依赖复制到个人库，不修改源工程",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "personalRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kind": {
+            "enum": [
+              "materials",
+              "brushes",
+              "images"
+            ]
+          },
+          "resourceId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          }
+        },
+        "required": [
+          "projectId",
+          "revision",
+          "personalRevision",
+          "kind",
+          "resourceId"
+        ],
+        "additionalProperties": false
+      },
+      "write": true
+    },
+    {
+      "name": "paint_personal_import",
+      "description": "从个人库导入独立项目副本，生成一个工程修订",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "personalRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "resourceId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          }
+        },
+        "required": [
+          "projectId",
+          "revision",
+          "personalRevision",
+          "resourceId"
+        ],
+        "additionalProperties": false
+      },
+      "write": true
+    },
+    {
+      "name": "paint_personal_rename",
+      "description": "重命名个人资源，不影响已导入的项目副本",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "personalRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "resourceId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "personalRevision",
+          "resourceId",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "write": true
+    },
+    {
+      "name": "paint_personal_remove",
+      "description": "删除个人资源条目，不影响项目副本",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "personalRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "resourceId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          }
+        },
+        "required": [
+          "personalRevision",
+          "resourceId"
+        ],
+        "additionalProperties": false
+      },
+      "write": true
+    },
+    {
+      "name": "paint_history",
+      "description": "读取可撤销/重做的历史动作和步数",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      },
+      "write": false
+    },
+    {
+      "name": "paint_get",
+      "description": "读取涂装工程、当前修订和诊断任务",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      },
+      "write": false
+    },
+    {
+      "name": "paint_create",
+      "description": "从示例模型、基础几何模板或已登记模型创建涂装工程",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "sourceProjectId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          },
+          "modelTemplate": {
+            "enum": [
+              "plane",
+              "cube",
+              "sphere",
+              "cylinder"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "write": true
+    },
+    {
+      "name": "paint_import_png",
+      "description": "导入本机 PNG。可用 placement 放置画布图层，或用 nodeId 绑定已有图像节点，二者互斥；素材与目标写入同一修订",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "file": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "placement": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "x",
+              "y"
+            ],
+            "properties": {
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "从画布左边起的比例"
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "从画布顶边起的比例"
+              },
+              "parentId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "目标文件夹，null 为顶层"
+              }
+            }
+          },
+          "nodeId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          },
+          "materialId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          }
+        },
+        "required": [
+          "projectId",
+          "revision",
+          "file"
+        ],
+        "additionalProperties": false
+      },
+      "write": true
+    },
+    {
+      "name": "paint_text",
+      "description": "新建或编辑二维文字层。新建用 placement，编辑用 layerId。文字和透明 PNG 共用一个修订",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "placement": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "x",
+              "y"
+            ],
+            "properties": {
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "从画布左边起的比例"
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "从画布顶边起的比例"
+              },
+              "parentId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "目标文件夹，null 为顶层"
+              }
+            }
+          },
+          "layerId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          },
+          "text": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "content",
+              "color",
+              "fontSize",
+              "weight",
+              "align"
+            ],
+            "properties": {
+              "content": {
+                "type": "string",
+                "maxLength": 480
+              },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              "fontSize": {
+                "type": "integer",
+                "minimum": 16,
+                "maximum": 512
+              },
+              "weight": {
+                "enum": [
+                  400,
+                  700
+                ]
+              },
+              "align": {
+                "enum": [
+                  "left",
+                  "center",
+                  "right"
+                ]
+              }
+            }
+          }
+        },
+        "required": [
+          "projectId",
+          "revision",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "write": true
+    },
+    {
+      "name": "paint_edit",
+      "description": "renderCamera 用 camera 保存工程相机；renderAppearance 用 appearance 保存色彩管理；renderLighting 用 lighting 保存布光；renderPreset 用 preset 保存输出和采样。对应字段传 null 可清除。设置与其他工程命令共用修订与撤销。\nrenderBookmark 用 id、action:add/update/remove 和 patch:{name,camera,lighting,optics} 管理相机书签。lighting 和 optics 分别保存独立布光和景深，传 null 恢复跟随工程。optics 可用 source 固定使用源相机景深。paint_render_batch 使用各镜头保存的设置。\nrenderVisibility 用 visibility:{源物体名称:boolean} 修改对象渲染显隐，false 从渲染排除；用 paint_render_objects 读取已登记源物体。修改随工程保存，不影响视口小眼睛。\nrenderOptics 用 optics 修改工程相机景深，target 对焦相机目标点，distance 使用手动距离。null 恢复源相机。\nrenderRegion 用 region 设定相机取景框从左上角起的归一化矩形；crop 为 true 时裁切成品，null 清除。\nshader 用 graph 替换完整节点材质，graph:null 还原普通涂装。version:1，material:f_16xl，nodes:[{id,type,x,y,params}]，links:[{from:{node,port},to:{node,port}}]。支持 paint/color/value/uv/mapping/image/mix/math/ramp/pbr/output，同类型插口连接，禁止循环。与图层命令共用原子批次及修订。\nlibrary 用 library:materials/brushes、id、action:create/update/remove 和 patch:{name,graph} 管理资源。材质图禁用 paint 源节点；笔刷图 material:brush，支持 value/math/brush/output，brush 输出接 output.brush。填充层 patch.materialId 引用材质 ID，null 解除。\n独立图像文档使用 op:image、documentId 和 action:create/update/remove/addLayer/updateLayer/removeLayer/duplicateLayer/moveLayer/stroke/transform/clear/bind。create 的 patch:{name,colorSpace:srgb/display-p3/adobe-rgb/prophoto-rgb/linear-srgb/linear-p3/linear-rec2020/linear-adobe-rgb/linear-prophoto-rgb/eci-rgb-v2/rec709-g24/rec709/rec2020/rec2020-g24/dci-p3/acescg/aces2065-1/gray-g22/gray-linear/linear,width,height}，默认4096²。addLayer 用 layerId 和 kind:pixel/image/gradient，图片层 patch.asset 引用素材。渐变用 patch.gradient:{kind:linear/radial,start:[u,v],end:[u,v],colors:[HEX,HEX],alpha:[0–1,0–1]}，坐标从左上角归一化，可传 clip 与 polygon。updateLayer 用同结构的 maskGradient 写入灰度蒙版，null 移除渐变。stroke 用 layerId、target:pixels/mask 和二维 stroke；pixels 只保存 color/erase。bind 用 channel 和 materialLayerId，或 newLayerId 新建独立填充层。图像与材质命令共用修订及原子撤销。\nop:image、action:duplicate、documentId 和 newDocumentId 可复制整张贴图，保留图层、笔触、蒙版与色彩空间。已有材质引用继续指向原文档。\n图像图层批量命令使用 op:image、documentId 和 layerIds。moveLayers 指定 anchorId、placement:above/below/inside，并保持原相对层序和剪贴关系。duplicateLayers 的 copyIds 按从底到顶的所选根图层顺序提供，子图层自动分配新 ID。removeLayers 删除所选根图层及子层；底层被删除时其余剪贴层会解除剪贴。所选组已包含其子层，不重复处理。\n图像蒙版用 action:createMask、layerId 与 reveal:boolean 创建，可加 rect 和选区轮廓。transferMask 用 sourceLayerId 和目标 layerId 在同文档转移蒙版，copy:true 复制。反相和删除使用 invertMask 和 removeMask。\n剪贴蒙版用 action:setClipping、layerId 和 clipped:true 创建。连续的剪贴层沿用最近的下方底层透明度，clipped:false 释放选中层及其上方连续剪贴层。\n调整图层用 op:image、action:addLayer、kind:adjustment 和 patch.adjustment 创建。可用 updateLayer 修改。支持 brightnessContrast、levels、curves、hueSaturation、colorBalance、selectiveColor、gradientMap、exposure、blackWhite、invert、posterize、gaussianBlur、unsharpMask，影响下方图层，并可使用蒙版和不透明度。\n二维图像笔刷可同时指定 flow（0.01–1）与 spacing（笔尖直径的 0.05–2 倍）。这时 stamps 表示连续轨迹，按图像空间的固定间距盖印，并在单笔 opacity 上限内逐步积累流量。breaks 可指定提笔后新轨迹段的起始下标。\n油漆桶用 action:stroke、target:pixels 和 stroke:{uv:true,color,erase:false,opacity,flood:{point:[u,v],tolerance,contiguous}}。容差为 0–255，取样当前层该笔之前的像素，可用 clip、regions 和 feather 限制写入。\n仿制笔触在二维像素笔刷参数上追加 clone:{offset:[du,dv]}，相对目标位置取样当前层落笔前的 RGBA 像素。偏移归一化到 −1 至 1，可按相同偏移继续后续笔触。\n像素层的 updateLayer patch.alphaLocked 开启透明像素锁。随后绘制、填充和仿制只改颜色，保留原始透明度。蒙版可独立编辑。\n形状图层用 action:addLayer、kind:shape 和 patch:{x,y,scale,rotation,stretch,shape:{kind,width,height,fill,stroke,strokeWidth,cornerRadius}}。形状 kind 为 rectangle 或 ellipse，宽高与描边圆角按文档像素计，fill、stroke 为十六进制颜色或 null。可用 updateLayer 继续修改。\n原子图层命令。add 用 kind/patch，可用 parentId 指定文件夹。group 用 id 或同级 ids 收进新文件夹。arrange 用 id 或同级 ids 与 parentId/anchorId/placement 移动图层，parentId 为 null 时移到根层。remove 可解散文件夹，保留子层。base/update 用 patch，move 用 index，duplicate 用 id。图层顺序从底到顶。\nupdate 的 patch.locked 锁定图层或文件夹。文件夹锁覆盖子层，仍可切换显隐。锁定冲突会拒绝整批命令。\n三维贴花 patch.projector 为 {center,normal,up,size,depth,rotation}，坐标使用 Blender 世界坐标，normal 朝投影来源。\n画布图片使用 kind:decal 和 patch:{space:\"uv\",image,x,y,scale,rotation}。x/y 从画布左上角归一化，scale 是图片长边占整张贴图的比例。uvScale 是独立的 [水平,垂直] 倍数，负数翻转对应方向。\nbaseChannels 用 patch:{通道名:boolean} 启用／关闭底层通道，保留已存参数；底层关闭时使用中性默认值，上方图层继续正常合成。图层通道通过 update 的 patch.channels 修改。stroke 用 id、target、stroke，笔触含 {radius,hardness,opacity,stamps}。三维 stamp 为 [x,y,z,nx,ny,nz]，末尾可追加 pressure，也可用 mirrorX:true 沿 Blender X=0 镜像。二维笔触指定 uv:true，stamp 为从画布左上角归一化的 [u,v] 或 [u,v,pressure]。pressure 为 0–1 的强度系数。二维半径为整张贴图宽度的比例，clip:[左,上,右,下] 限制写入范围。材质笔触另需 {values,channels,erase}；values 和 channels 支持 color、metallic、roughness、normal、height、emission、alpha、ao，前三项为兼容必需字段，扩展项可选。color/emission 为 sRGB 十六进制颜色，normal 为 OpenGL 切线法线的线性 RGB 十六进制编码，其余值为 0–1。height 用于凹凸而非几何置换，alpha 与整层 opacity 分开；蒙版笔触另需 value（0 遮盖、1 恢复）。均匀填充可传 {uv:true,rect:[左,上,右,下],opacity} 及对应通道与材质值或蒙版值。笔刷裁切和填充都可追加 polygon 顶点数组作为套索。\n按几何填充蒙版可传 {region,hit,value,opacity}，region 为 triangle、polygon、mesh 或 island，hit 格式同一个三维 stamp。maskBase 为 0–1，maskEnabled 可停用蒙版。maskEffects 按数组顺序应用，支持 invert、levels {black,white,gamma}、height/facing {axis,center,feather}、edgeWear {edge:convex/concave/both,angle,width,softness}、surfaceNoise {scale,threshold,softness,seed}。每项都有 kind/enabled/opacity，可有独立 id；blend 支持 replace、multiply、add、subtract、max、min，生成器必须提供。maskStrokeOrder 可为 before（默认）或 after（效果之后手绘修正）。edgeWear.width 为模型尺寸百分比。材质绘制层可设 anchorPoint:true，同一文件夹中的上层可用 anchor {source:来源层 ID,channel:coverage/luminance} 读取其颜色覆盖或线性亮度。\ntransformUV 用 id 与 transform 移动、旋转、缩放、翻转或复制当前绘制层在选区内的笔触。clearUV 用 id 和 rect 清除选区内已有的材质笔触。两者都可追加 polygon 顶点数组，保留套索外的内容。\n选区可用 regions 描述多个区域和孔洞。每个多边形包含一个外轮廓与可选的孔洞轮廓。可追加 feather（0–256 像素）设置软边，用于笔触、填充、渐变、清除、变换与新建蒙版。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "enum": [
+                    "base",
+                    "baseChannels",
+                    "add",
+                    "update",
+                    "move",
+                    "remove",
+                    "duplicate",
+                    "stroke",
+                    "group",
+                    "arrange",
+                    "transformUV",
+                    "clearUV",
+                    "shader",
+                    "library",
+                    "image",
+                    "renderCamera",
+                    "renderBookmark",
+                    "renderAppearance",
+                    "renderLighting",
+                    "renderPreset",
+                    "renderVisibility",
+                    "renderOptics",
+                    "renderRegion"
+                  ]
+                },
+                "camera": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "additionalProperties": false,
+                  "required": [
+                    "projection",
+                    "eye",
+                    "target",
+                    "up"
+                  ],
+                  "properties": {
+                    "projection": {
+                      "enum": [
+                        "perspective",
+                        "orthographic"
+                      ]
+                    },
+                    "eye": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -1000000,
+                        "maximum": 1000000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "target": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -1000000,
+                        "maximum": 1000000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "up": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -1000000,
+                        "maximum": 1000000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "fov": {
+                      "type": "number",
+                      "minimum": 5,
+                      "maximum": 120
+                    },
+                    "orthoHeight": {
+                      "type": "number",
+                      "minimum": 0.00001,
+                      "maximum": 1000000
+                    }
+                  }
+                },
+                "appearance": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "additionalProperties": false,
+                  "required": [
+                    "viewTransform",
+                    "look",
+                    "exposure",
+                    "gamma"
+                  ],
+                  "properties": {
+                    "viewTransform": {
+                      "enum": [
+                        "AgX",
+                        "Standard",
+                        "Khronos PBR Neutral",
+                        "Filmic",
+                        "Raw"
+                      ]
+                    },
+                    "look": {
+                      "enum": [
+                        "None",
+                        "AgX - Medium Low Contrast",
+                        "AgX - Medium High Contrast"
+                      ]
+                    },
+                    "exposure": {
+                      "type": "number",
+                      "minimum": -8,
+                      "maximum": 8
+                    },
+                    "gamma": {
+                      "type": "number",
+                      "minimum": 0.1,
+                      "maximum": 5
+                    }
+                  }
+                },
+                "lighting": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "additionalProperties": false,
+                  "required": [
+                    "preset",
+                    "lightStrength",
+                    "environmentStrength",
+                    "rotation",
+                    "environmentColor"
+                  ],
+                  "properties": {
+                    "preset": {
+                      "enum": [
+                        "source",
+                        "studio",
+                        "soft",
+                        "daylight",
+                        "custom"
+                      ]
+                    },
+                    "lightStrength": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 4
+                    },
+                    "environmentStrength": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 4
+                    },
+                    "rotation": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 360
+                    },
+                    "environmentColor": {
+                      "type": "string",
+                      "pattern": "^#[0-9a-fA-F]{6}$"
+                    },
+                    "lights": {
+                      "type": "array",
+                      "maxItems": 8,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "id",
+                          "name",
+                          "enabled",
+                          "position",
+                          "intensity",
+                          "width",
+                          "height",
+                          "color"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "pattern": "^[\\w-]{1,100}$"
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 60
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "position": {
+                            "type": "array",
+                            "items": {
+                              "type": "number",
+                              "minimum": -12,
+                              "maximum": 12
+                            },
+                            "minItems": 3,
+                            "maxItems": 3
+                          },
+                          "intensity": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 20
+                          },
+                          "width": {
+                            "type": "number",
+                            "minimum": 0.03,
+                            "maximum": 8
+                          },
+                          "height": {
+                            "type": "number",
+                            "minimum": 0.03,
+                            "maximum": 8
+                          },
+                          "color": {
+                            "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "preset": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "width": {
+                      "type": "integer",
+                      "minimum": 128,
+                      "maximum": 4096
+                    },
+                    "height": {
+                      "type": "integer",
+                      "minimum": 128,
+                      "maximum": 4096
+                    },
+                    "samples": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 4096
+                    },
+                    "denoise": {
+                      "type": "boolean"
+                    },
+                    "adaptive": {
+                      "type": "boolean"
+                    },
+                    "noiseThreshold": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "maxBounces": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 64
+                    },
+                    "transparent": {
+                      "type": "boolean"
+                    },
+                    "fileFormat": {
+                      "enum": [
+                        "PNG",
+                        "OPEN_EXR"
+                      ]
+                    },
+                    "pngSpace": {
+                      "enum": [
+                        "srgb",
+                        "display-p3",
+                        "adobe-rgb",
+                        "prophoto-rgb",
+                        "rec709",
+                        "rec709-g24",
+                        "rec2020"
+                      ]
+                    },
+                    "exrSpace": {
+                      "enum": [
+                        "lin_rec709_scene",
+                        "lin_p3d65_scene",
+                        "lin_rec2020_scene",
+                        "lin_adobergb_scene",
+                        "lin_ap1_scene",
+                        "lin_ap0_scene"
+                      ]
+                    },
+                    "bitDepth": {
+                      "enum": [
+                        null,
+                        8,
+                        16,
+                        32
+                      ]
+                    },
+                    "lightPaths": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "diffuseBounces",
+                        "glossyBounces",
+                        "transmissionBounces",
+                        "volumeBounces",
+                        "transparentBounces",
+                        "directClamp",
+                        "indirectClamp",
+                        "glossyFilter",
+                        "reflectiveCaustics",
+                        "refractiveCaustics"
+                      ],
+                      "properties": {
+                        "diffuseBounces": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 64
+                        },
+                        "glossyBounces": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 64
+                        },
+                        "transmissionBounces": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 64
+                        },
+                        "volumeBounces": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 64
+                        },
+                        "transparentBounces": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 64
+                        },
+                        "directClamp": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 10000
+                        },
+                        "indirectClamp": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 10000
+                        },
+                        "glossyFilter": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 10
+                        },
+                        "reflectiveCaustics": {
+                          "type": "boolean"
+                        },
+                        "refractiveCaustics": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "renderPasses": {
+                      "type": "array",
+                      "items": {
+                        "enum": [
+                          "depth",
+                          "normal",
+                          "ao",
+                          "diffuse",
+                          "specular",
+                          "emission",
+                          "environment"
+                        ]
+                      },
+                      "uniqueItems": true,
+                      "maxItems": 7
+                    },
+                    "version": {
+                      "const": 1
+                    },
+                    "framing": {
+                      "enum": [
+                        "auto",
+                        "saved"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "width",
+                    "height",
+                    "samples",
+                    "denoise",
+                    "adaptive",
+                    "noiseThreshold",
+                    "maxBounces",
+                    "transparent",
+                    "fileFormat",
+                    "pngSpace",
+                    "exrSpace",
+                    "bitDepth",
+                    "version",
+                    "framing"
+                  ]
+                },
+                "optics": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "additionalProperties": false,
+                  "required": [
+                    "enabled",
+                    "focusMode",
+                    "focusDistance",
+                    "fStop",
+                    "blades",
+                    "rotation",
+                    "ratio"
+                  ],
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "focusMode": {
+                      "enum": [
+                        "target",
+                        "distance"
+                      ]
+                    },
+                    "focusDistance": {
+                      "type": "number",
+                      "minimum": 0.001,
+                      "maximum": 1000000
+                    },
+                    "fStop": {
+                      "type": "number",
+                      "minimum": 0.1,
+                      "maximum": 64
+                    },
+                    "blades": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 16
+                    },
+                    "rotation": {
+                      "type": "number",
+                      "minimum": -180,
+                      "maximum": 180
+                    },
+                    "ratio": {
+                      "type": "number",
+                      "minimum": 0.1,
+                      "maximum": 10
+                    }
+                  }
+                },
+                "region": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "additionalProperties": false,
+                  "required": [
+                    "enabled",
+                    "crop",
+                    "x0",
+                    "y0",
+                    "x1",
+                    "y1"
+                  ],
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "crop": {
+                      "type": "boolean"
+                    },
+                    "x0": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "y0": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "x1": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "y1": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  }
+                },
+                "visibility": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "maxProperties": 4096,
+                  "additionalProperties": {
+                    "type": "boolean"
+                  }
+                },
+                "graph": {
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "library": {
+                  "enum": [
+                    "materials",
+                    "brushes"
+                  ]
+                },
+                "action": {
+                  "enum": [
+                    "add",
+                    "create",
+                    "update",
+                    "remove",
+                    "duplicate",
+                    "linkedColorCopy",
+                    "addLayer",
+                    "updateLayer",
+                    "removeLayer",
+                    "duplicateLayer",
+                    "moveLayer",
+                    "moveLayers",
+                    "duplicateLayers",
+                    "removeLayers",
+                    "groupLayers",
+                    "ungroupLayer",
+                    "stroke",
+                    "transform",
+                    "clear",
+                    "bind",
+                    "createMask",
+                    "transferMask",
+                    "invertMask",
+                    "removeMask",
+                    "setClipping"
+                  ]
+                },
+                "documentId": {
+                  "type": "string",
+                  "pattern": "^[\\w-]{1,100}$"
+                },
+                "newDocumentId": {
+                  "type": "string",
+                  "pattern": "^[\\w-]{1,100}$"
+                },
+                "layerId": {
+                  "type": "string",
+                  "pattern": "^[\\w-]{1,100}$"
+                },
+                "newLayerId": {
+                  "type": "string",
+                  "pattern": "^[\\w-]{1,100}$"
+                },
+                "materialLayerId": {
+                  "type": "string",
+                  "pattern": "^[\\w-]{1,100}$"
+                },
+                "sourceLayerId": {
+                  "type": "string",
+                  "pattern": "^[\\w-]{1,100}$"
+                },
+                "reveal": {
+                  "type": "boolean"
+                },
+                "copy": {
+                  "type": "boolean"
+                },
+                "clipped": {
+                  "type": "boolean"
+                },
+                "channel": {
+                  "enum": [
+                    "color",
+                    "metallic",
+                    "roughness",
+                    "normal",
+                    "height",
+                    "emission",
+                    "alpha",
+                    "ao"
+                  ]
+                },
+                "id": {
+                  "type": "string",
+                  "pattern": "^[\\w-]{1,100}$"
+                },
+                "ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[\\w-]{1,100}$"
+                  },
+                  "minItems": 1,
+                  "maxItems": 64,
+                  "uniqueItems": true
+                },
+                "layerIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[\\w-]{1,100}$"
+                  },
+                  "minItems": 1,
+                  "maxItems": 64,
+                  "uniqueItems": true
+                },
+                "copyIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[\\w-]{1,100}$"
+                  },
+                  "minItems": 1,
+                  "maxItems": 64,
+                  "uniqueItems": true
+                },
+                "kind": {
+                  "enum": [
+                    "fill",
+                    "decal",
+                    "paint",
+                    "group",
+                    "pixel",
+                    "image",
+                    "gradient",
+                    "adjustment",
+                    "shape"
+                  ]
+                },
+                "parentId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "anchorId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "placement": {
+                  "enum": [
+                    "above",
+                    "below",
+                    "inside"
+                  ]
+                },
+                "index": {
+                  "type": "integer"
+                },
+                "patch": {
+                  "type": "object"
+                },
+                "target": {
+                  "enum": [
+                    "material",
+                    "mask",
+                    "pixels"
+                  ]
+                },
+                "stroke": {
+                  "type": "object"
+                },
+                "transform": {
+                  "type": "object",
+                  "properties": {
+                    "rect": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "minItems": 4,
+                      "maxItems": 4,
+                      "description": "画布左上角为原点的 [左,上,右,下]，归一化到 0–1"
+                    },
+                    "polygon": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                      },
+                      "minItems": 3,
+                      "maxItems": 256,
+                      "description": "可选套索顶点，沿边界依次排列，位于选区包围框内"
+                    },
+                    "regions": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 64,
+                      "items": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 64,
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "minItems": 2,
+                            "maxItems": 2
+                          },
+                          "minItems": 3,
+                          "maxItems": 2048
+                        }
+                      },
+                      "description": "组合选区，每项是一个多边形的外轮廓及其孔洞。与 polygon 互斥，所有坐标位于选区包围框内。"
+                    },
+                    "feather": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 256,
+                      "description": "按 4096² 图像计算的选区羽化半径，单位为像素"
+                    },
+                    "offset": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -2,
+                        "maximum": 2
+                      },
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "description": "按整张贴图宽高归一化的 [水平,垂直] 位移"
+                    },
+                    "scale": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -8,
+                        "maximum": 8
+                      },
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "description": "[水平,垂直] 缩放倍数，绝对值至少 .05，负数翻转对应方向"
+                    },
+                    "angle": {
+                      "type": "number",
+                      "minimum": -360,
+                      "maximum": 360,
+                      "description": "顺时针角度，围绕原选区中心旋转"
+                    },
+                    "copy": {
+                      "type": "boolean",
+                      "description": "为 true 时保留选区原位置的笔触"
+                    },
+                    "interpolation": {
+                      "enum": [
+                        "linear",
+                        "nearest"
+                      ],
+                      "description": "默认线性采样，nearest 保留像素硬边"
+                    }
+                  },
+                  "required": [
+                    "rect",
+                    "offset",
+                    "scale",
+                    "angle"
+                  ],
+                  "additionalProperties": false
+                },
+                "rect": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "minItems": 4,
+                  "maxItems": 4
+                },
+                "polygon": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  },
+                  "minItems": 3,
+                  "maxItems": 256,
+                  "description": "可选套索顶点，沿边界依次排列，位于选区包围框内"
+                },
+                "regions": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 64,
+                  "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                      },
+                      "minItems": 3,
+                      "maxItems": 2048
+                    }
+                  },
+                  "description": "组合选区，每项是一个多边形的外轮廓及其孔洞。与 polygon 互斥，所有坐标位于选区包围框内。"
+                },
+                "feather": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 256,
+                  "description": "按 4096² 图像计算的选区羽化半径，单位为像素"
+                }
+              },
+              "required": [
+                "op"
+              ]
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "projectId",
+          "revision",
+          "operations"
+        ],
+        "additionalProperties": false
+      },
+      "write": true
+    },
+    {
+      "name": "paint_undo",
+      "description": "撤销一个或多个步骤，只生成一个工程修订",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "required": [
+          "projectId",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "write": true
+    },
+    {
+      "name": "paint_redo",
+      "description": "重做一个或多个步骤，只生成一个工程修订",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "required": [
+          "projectId",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "write": true
+    },
+    {
+      "name": "paint_preview",
+      "description": "为当前修订启动八通道预览",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "projectId",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "write": true
+    },
+    {
+      "name": "paint_render_devices",
+      "description": "读取本机 Blender 版本、CPU 和兼容的 Cycles GPU",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "write": false
+    },
+    {
+      "name": "paint_render_objects",
+      "description": "读取已登记场景的原始物体名称和渲染开关。工程覆盖可从 paint_get 获取。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      },
+      "write": false
+    },
+    {
+      "name": "paint_render",
+      "description": "以当前工程修订通过路径追踪导出 8 位 PNG 或 16/32 位浮点 OpenEXR。可指定工程相机，或使用工程保存的渲染预设；使用预设时 settings 只可覆盖本机 device。用 paint_job 查询进度、原片和报告。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "settings": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "width": {
+                "type": "integer",
+                "minimum": 128,
+                "maximum": 4096
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 128,
+                "maximum": 4096
+              },
+              "samples": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4096
+              },
+              "device": {
+                "enum": [
+                  "auto",
+                  "cpu",
+                  "gpu"
+                ]
+              },
+              "denoise": {
+                "type": "boolean"
+              },
+              "adaptive": {
+                "type": "boolean"
+              },
+              "noiseThreshold": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "maxBounces": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 64
+              },
+              "transparent": {
+                "type": "boolean"
+              },
+              "fileFormat": {
+                "enum": [
+                  "PNG",
+                  "OPEN_EXR"
+                ]
+              },
+              "pngSpace": {
+                "enum": [
+                  "srgb",
+                  "display-p3",
+                  "adobe-rgb",
+                  "prophoto-rgb",
+                  "rec709",
+                  "rec709-g24",
+                  "rec2020"
+                ]
+              },
+              "exrSpace": {
+                "enum": [
+                  "lin_rec709_scene",
+                  "lin_p3d65_scene",
+                  "lin_rec2020_scene",
+                  "lin_adobergb_scene",
+                  "lin_ap1_scene",
+                  "lin_ap0_scene"
+                ]
+              },
+              "bitDepth": {
+                "enum": [
+                  8,
+                  16,
+                  32
+                ],
+                "description": "PNG：8 或 16；OpenEXR：16（半精度）或 32（单精度）"
+              },
+              "camera": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "required": [
+                  "projection",
+                  "eye",
+                  "target",
+                  "up"
+                ],
+                "properties": {
+                  "projection": {
+                    "enum": [
+                      "perspective",
+                      "orthographic"
+                    ]
+                  },
+                  "eye": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "minimum": -1000000,
+                      "maximum": 1000000
+                    },
+                    "minItems": 3,
+                    "maxItems": 3
+                  },
+                  "target": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "minimum": -1000000,
+                      "maximum": 1000000
+                    },
+                    "minItems": 3,
+                    "maxItems": 3
+                  },
+                  "up": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "minimum": -1000000,
+                      "maximum": 1000000
+                    },
+                    "minItems": 3,
+                    "maxItems": 3
+                  },
+                  "fov": {
+                    "type": "number",
+                    "minimum": 5,
+                    "maximum": 120
+                  },
+                  "orthoHeight": {
+                    "type": "number",
+                    "minimum": 0.00001,
+                    "maximum": 1000000
+                  }
+                }
+              },
+              "lightPaths": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "diffuseBounces",
+                  "glossyBounces",
+                  "transmissionBounces",
+                  "volumeBounces",
+                  "transparentBounces",
+                  "directClamp",
+                  "indirectClamp",
+                  "glossyFilter",
+                  "reflectiveCaustics",
+                  "refractiveCaustics"
+                ],
+                "properties": {
+                  "diffuseBounces": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 64
+                  },
+                  "glossyBounces": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 64
+                  },
+                  "transmissionBounces": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 64
+                  },
+                  "volumeBounces": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 64
+                  },
+                  "transparentBounces": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 64
+                  },
+                  "directClamp": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 10000
+                  },
+                  "indirectClamp": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 10000
+                  },
+                  "glossyFilter": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 10
+                  },
+                  "reflectiveCaustics": {
+                    "type": "boolean"
+                  },
+                  "refractiveCaustics": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "renderPasses": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "depth",
+                    "normal",
+                    "ao",
+                    "diffuse",
+                    "specular",
+                    "emission",
+                    "environment"
+                  ]
+                },
+                "uniqueItems": true,
+                "maxItems": 7
+              }
+            }
+          },
+          "useProjectCamera": {
+            "type": "boolean"
+          },
+          "useProjectPreset": {
+            "type": "boolean"
+          },
+          "requestId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          }
+        },
+        "required": [
+          "projectId",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "write": true
+    },
+    {
+      "name": "paint_render_batch",
+      "description": "使用一个冻结修订按相机书签批量出图。settings 传输出尺寸、采样和格式，省略 camera。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "settings": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "width": {
+                "type": "integer",
+                "minimum": 128,
+                "maximum": 4096
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 128,
+                "maximum": 4096
+              },
+              "samples": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4096
+              },
+              "device": {
+                "enum": [
+                  "auto",
+                  "cpu",
+                  "gpu"
+                ]
+              },
+              "denoise": {
+                "type": "boolean"
+              },
+              "adaptive": {
+                "type": "boolean"
+              },
+              "noiseThreshold": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "maxBounces": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 64
+              },
+              "transparent": {
+                "type": "boolean"
+              },
+              "fileFormat": {
+                "enum": [
+                  "PNG",
+                  "OPEN_EXR"
+                ]
+              },
+              "pngSpace": {
+                "enum": [
+                  "srgb",
+                  "display-p3",
+                  "adobe-rgb",
+                  "prophoto-rgb",
+                  "rec709",
+                  "rec709-g24",
+                  "rec2020"
+                ]
+              },
+              "exrSpace": {
+                "enum": [
+                  "lin_rec709_scene",
+                  "lin_p3d65_scene",
+                  "lin_rec2020_scene",
+                  "lin_adobergb_scene",
+                  "lin_ap1_scene",
+                  "lin_ap0_scene"
+                ]
+              },
+              "bitDepth": {
+                "enum": [
+                  8,
+                  16,
+                  32
+                ],
+                "description": "PNG：8 或 16；OpenEXR：16（半精度）或 32（单精度）"
+              },
+              "camera": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "required": [
+                  "projection",
+                  "eye",
+                  "target",
+                  "up"
+                ],
+                "properties": {
+                  "projection": {
+                    "enum": [
+                      "perspective",
+                      "orthographic"
+                    ]
+                  },
+                  "eye": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "minimum": -1000000,
+                      "maximum": 1000000
+                    },
+                    "minItems": 3,
+                    "maxItems": 3
+                  },
+                  "target": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "minimum": -1000000,
+                      "maximum": 1000000
+                    },
+                    "minItems": 3,
+                    "maxItems": 3
+                  },
+                  "up": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "minimum": -1000000,
+                      "maximum": 1000000
+                    },
+                    "minItems": 3,
+                    "maxItems": 3
+                  },
+                  "fov": {
+                    "type": "number",
+                    "minimum": 5,
+                    "maximum": 120
+                  },
+                  "orthoHeight": {
+                    "type": "number",
+                    "minimum": 0.00001,
+                    "maximum": 1000000
+                  }
+                }
+              },
+              "lightPaths": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "diffuseBounces",
+                  "glossyBounces",
+                  "transmissionBounces",
+                  "volumeBounces",
+                  "transparentBounces",
+                  "directClamp",
+                  "indirectClamp",
+                  "glossyFilter",
+                  "reflectiveCaustics",
+                  "refractiveCaustics"
+                ],
+                "properties": {
+                  "diffuseBounces": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 64
+                  },
+                  "glossyBounces": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 64
+                  },
+                  "transmissionBounces": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 64
+                  },
+                  "volumeBounces": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 64
+                  },
+                  "transparentBounces": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 64
+                  },
+                  "directClamp": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 10000
+                  },
+                  "indirectClamp": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 10000
+                  },
+                  "glossyFilter": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 10
+                  },
+                  "reflectiveCaustics": {
+                    "type": "boolean"
+                  },
+                  "refractiveCaustics": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "renderPasses": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "depth",
+                    "normal",
+                    "ao",
+                    "diffuse",
+                    "specular",
+                    "emission",
+                    "environment"
+                  ]
+                },
+                "uniqueItems": true,
+                "maxItems": 7
+              }
+            }
+          },
+          "bookmarkIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[\\w-]{1,100}$"
+            },
+            "minItems": 1,
+            "maxItems": 24,
+            "uniqueItems": true
+          },
+          "requestId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          }
+        },
+        "required": [
+          "projectId",
+          "revision",
+          "bookmarkIds"
+        ],
+        "additionalProperties": false
+      },
+      "write": true
+    },
+    {
+      "name": "paint_render_cancel",
+      "description": "取消指定出图任务",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "jobId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          }
+        },
+        "required": [
+          "projectId",
+          "revision",
+          "jobId"
+        ],
+        "additionalProperties": false
+      },
+      "write": true
+    },
+    {
+      "name": "paint_render_retry",
+      "description": "按原工程快照和原渲染设置重试失败或取消的路径追踪出图",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "jobId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          },
+          "requestId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          }
+        },
+        "required": [
+          "projectId",
+          "revision",
+          "jobId"
+        ],
+        "additionalProperties": false
+      },
+      "write": true
+    },
+    {
+      "name": "paint_job",
+      "description": "查询任务、进度与诊断结果；文件链接相对于本机服务",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          },
+          "jobId": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$"
+          }
+        },
+        "required": [
+          "projectId",
+          "jobId"
+        ],
+        "additionalProperties": false
+      },
+      "write": false
+    }
+  ],
+  "materialNodes": {
+    "version": 1,
+    "material": "f_16xl",
+    "nodeTypes": {
+      "reroute": {
+        "name": "重定向",
+        "inputs": {
+          "input": "any"
+        },
+        "outputs": {
+          "output": "any"
+        },
+        "defaults": {}
+      },
+      "paint": {
+        "name": "涂装结果",
+        "inputs": {},
+        "outputs": {
+          "color": "color",
+          "metallic": "scalar",
+          "roughness": "scalar",
+          "normal": "color",
+          "height": "scalar",
+          "emission": "color",
+          "alpha": "scalar",
+          "ao": "scalar"
+        },
+        "defaults": {}
+      },
+      "color": {
+        "name": "颜色",
+        "inputs": {},
+        "outputs": {
+          "color": "color"
+        },
+        "defaults": {
+          "color": "#808080"
+        }
+      },
+      "value": {
+        "name": "数值",
+        "inputs": {},
+        "outputs": {
+          "value": "scalar"
+        },
+        "defaults": {
+          "value": 0.5
+        }
+      },
+      "uv": {
+        "name": "UV 坐标",
+        "inputs": {},
+        "outputs": {
+          "uv": "vector"
+        },
+        "defaults": {}
+      },
+      "mapping": {
+        "name": "映射",
+        "inputs": {
+          "uv": "vector"
+        },
+        "outputs": {
+          "uv": "vector"
+        },
+        "defaults": {
+          "x": 0,
+          "y": 0,
+          "scale": 1,
+          "rotation": 0
+        }
+      },
+      "wave": {
+        "name": "波纹纹理",
+        "inputs": {
+          "uv": "vector",
+          "scale": "scalar",
+          "phase": "scalar"
+        },
+        "outputs": {
+          "value": "scalar",
+          "color": "color"
+        },
+        "defaults": {
+          "pattern": "bands-x",
+          "profile": "sine",
+          "scale": 5,
+          "phase": 0
+        }
+      },
+      "noise": {
+        "name": "噪声纹理",
+        "inputs": {
+          "uv": "vector",
+          "scale": "scalar"
+        },
+        "outputs": {
+          "value": "scalar"
+        },
+        "defaults": {
+          "scale": 5,
+          "detail": 2,
+          "roughness": 0.5
+        }
+      },
+      "image": {
+        "name": "图像纹理",
+        "inputs": {
+          "uv": "vector"
+        },
+        "outputs": {
+          "color": "color",
+          "alpha": "scalar",
+          "value": "scalar"
+        },
+        "defaults": {
+          "asset": "",
+          "colorSpace": "srgb"
+        }
+      },
+      "separateColor": {
+        "name": "分离 RGB",
+        "inputs": {
+          "color": "color"
+        },
+        "outputs": {
+          "red": "scalar",
+          "green": "scalar",
+          "blue": "scalar"
+        },
+        "defaults": {
+          "color": "#000000"
+        }
+      },
+      "combineColor": {
+        "name": "合并 RGB",
+        "inputs": {
+          "red": "scalar",
+          "green": "scalar",
+          "blue": "scalar"
+        },
+        "outputs": {
+          "color": "color"
+        },
+        "defaults": {
+          "red": 0,
+          "green": 0,
+          "blue": 0
+        }
+      },
+      "mix": {
+        "name": "混合颜色",
+        "inputs": {
+          "a": "color",
+          "b": "color",
+          "factor": "scalar"
+        },
+        "outputs": {
+          "color": "color"
+        },
+        "defaults": {
+          "a": "#000000",
+          "b": "#ffffff",
+          "factor": 0.5
+        }
+      },
+      "math": {
+        "name": "数学",
+        "inputs": {
+          "a": "scalar",
+          "b": "scalar"
+        },
+        "outputs": {
+          "value": "scalar"
+        },
+        "defaults": {
+          "operation": "multiply",
+          "a": 1,
+          "b": 0.5
+        }
+      },
+      "ramp": {
+        "name": "颜色渐变",
+        "inputs": {
+          "value": "scalar"
+        },
+        "outputs": {
+          "color": "color"
+        },
+        "defaults": {
+          "low": "#000000",
+          "high": "#ffffff",
+          "value": 0.5
+        }
+      },
+      "pbr": {
+        "name": "基础 PBR",
+        "inputs": {
+          "color": "color",
+          "metallic": "scalar",
+          "roughness": "scalar",
+          "normal": "color",
+          "height": "scalar",
+          "emission": "color",
+          "alpha": "scalar",
+          "ao": "scalar"
+        },
+        "outputs": {
+          "surface": "surface"
+        },
+        "defaults": {
+          "color": "#808080",
+          "metallic": 0,
+          "roughness": 0.5,
+          "normal": "#8080ff",
+          "height": 0.5,
+          "emission": "#000000",
+          "alpha": 1,
+          "ao": 1
+        }
+      },
+      "output": {
+        "name": "材质输出",
+        "inputs": {
+          "surface": "surface"
+        },
+        "outputs": {},
+        "defaults": {}
+      }
+    },
+    "brushNodeTypes": {
+      "reroute": {
+        "name": "重定向",
+        "inputs": {
+          "input": "any"
+        },
+        "outputs": {
+          "output": "any"
+        },
+        "defaults": {}
+      },
+      "value": {
+        "name": "数值",
+        "inputs": {},
+        "outputs": {
+          "value": "scalar"
+        },
+        "defaults": {
+          "value": 0.5
+        }
+      },
+      "math": {
+        "name": "数学",
+        "inputs": {
+          "a": "scalar",
+          "b": "scalar"
+        },
+        "outputs": {
+          "value": "scalar"
+        },
+        "defaults": {
+          "operation": "multiply",
+          "a": 1,
+          "b": 0.5
+        }
+      },
+      "brush": {
+        "name": "笔刷参数",
+        "inputs": {
+          "worldRadius": "scalar",
+          "uvRadius": "scalar",
+          "hardness": "scalar",
+          "opacity": "scalar",
+          "flow": "scalar",
+          "spacing": "scalar",
+          "smoothing": "scalar",
+          "tipAngle": "scalar",
+          "roundness": "scalar",
+          "scatter": "scalar",
+          "grain": "scalar"
+        },
+        "outputs": {
+          "brush": "brush"
+        },
+        "defaults": {
+          "worldRadius": 0.14,
+          "uvRadius": 32,
+          "hardness": 1,
+          "opacity": 1,
+          "flow": 1,
+          "spacing": 0.18,
+          "smoothing": 0,
+          "pressure": true,
+          "pressureSize": false,
+          "mirror": false,
+          "tipAngle": 0,
+          "roundness": 100,
+          "scatter": 0,
+          "grain": 0,
+          "tipAsset": "",
+          "textureAsset": ""
+        }
+      },
+      "output": {
+        "name": "笔刷输出",
+        "inputs": {
+          "brush": "brush"
+        },
+        "outputs": {},
+        "defaults": {}
+      }
+    }
+  }
+}

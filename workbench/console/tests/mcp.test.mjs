@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import test from 'node:test';
+import {paintToolsExecutable} from '../paint-tools.mjs';
+import {APP_VERSION} from '../public/app-version.mjs';
+import {nodeTypes,brushNodeTypes} from '../public/material-graph.mjs';
+import {cyclesLimits,renderPngSpaces} from '../public/cycles-limits.mjs';
+import {exrSpaces} from '../public/render-exr-color.mjs';
+
+test('native MCP keeps stdio negotiation, tool schemas and read-only permissions',()=>{
+  const request=(id,method,params)=>JSON.stringify({jsonrpc:'2.0',id,method,params});
+  const result=spawnSync(paintToolsExecutable(),['mcp'],{
+    input:[
+      request(1,'tools/list'),
+      request(2,'initialize',{protocolVersion:'2025-06-18'}),
+      request(undefined,'notifications/initialized'),
+      request(3,'tools/list'),
+      request(4,'tools/call',{name:'paint_create',arguments:{modelTemplate:'plane'}}),
+      request(5,'tools/call',{name:'paint_material_nodes'}),
+      request(6,'tools/call',{name:'paint_get',arguments:{projectId:'../outside'}}),
+      '{malformed'
+    ].join('\n')+'\n',
+    env:{...process.env,ARACHNE_PORT:'8766'},encoding:'utf8',windowsHide:true,
+  });
+  assert.equal(result.status,0,result.stderr);
+  const replies=result.stdout.trimEnd().split('\n').map(JSON.parse);
+  assert.deepEqual(replies.map(({id})=>id),[1,2,3,4,5,6,null]);
+  assert.equal(replies[0].error.code,-32002);
+  assert.deepEqual(replies[1].result,{protocolVersion:'2025-06-18',capabilities:{tools:{}},
+    serverInfo:{name:'arachne-web-paint',version:APP_VERSION}});
+  const tools=replies[2].result.tools;
+  assert.ok(tools.every(tool=>!Object.hasOwn(tool,'write')));
+  const render=tools.find(({name})=>name==='paint_render').inputSchema.properties.settings.properties;
+  assert.deepEqual(render.pngSpace.enum,Object.keys(renderPngSpaces));
+  assert.deepEqual(render.exrSpace.enum,Object.keys(exrSpaces));
+  assert.equal(render.samples.maximum,cyclesLimits.maxSamples);
+  assert.equal(replies[3].result.isError,true);
+  assert.match(replies[3].result.content[0].text,/只读/);
+  assert.deepEqual(JSON.parse(replies[4].result.content[0].text),{version:1,material:'f_16xl',nodeTypes,brushNodeTypes});
+  assert.match(replies[5].result.content[0].text,/无效的工程或任务 ID/);
+  assert.equal(replies[6].error.code,-32700);
+});

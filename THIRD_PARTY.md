@@ -101,3 +101,5 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
+
+原生 MCP 通过 `ureq` 请求本机工作台，通过 `uuid` 为任务生成请求编号。[版权与许可](workbench/console/release-support/licenses/Rust-MCP-LICENSES.txt)随两种桌面包分发。

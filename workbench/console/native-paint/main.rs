@@ -4,6 +4,7 @@ mod editable_manifest;
 mod file_checks;
 mod icc_profiles;
 mod native_runtime;
+mod mcp;
 mod owned_worker;
 mod paint_archive;
 mod personal_library_files;
@@ -55,6 +56,8 @@ fn main() -> ExitCode {
         });
     }
     let result = match args.as_slice() {
+        [command, arguments @ ..] if command == "mcp" || command == "mcp-release" =>
+            mcp::run(command == "mcp-release", arguments),
         [command, folders @ ..] if command == "list-installed-icc" && folders.len() % 2 == 0 =>
             arachne_paint::list_installed_profiles(folders, io::stdout().lock()).map_err(Into::into),
         [command, path] if command == "read-installed-icc" => {

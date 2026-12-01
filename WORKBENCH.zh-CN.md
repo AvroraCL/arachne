@@ -246,7 +246,7 @@ Windows 验收覆盖示例、4K 烘焙、贴图和工程 ZIP 回导、建模后�
 
 Web 顶栏、浏览器标签页、macOS 应用和 Windows 工作台都使用阿拉克涅的黑底蓝点图标。图标随源码提供，打包时直接使用。
 
-MCP 使用 stdio，运行 `node workbench/console/paint-mcp.mjs --write` 可启用写入。省略 `--write` 时只读。非默认服务端口用 `ARACHNE_PORT` 指定。
+MCP 使用 stdio。源码工作区先构建原生工具，再运行 `workbench/console/arachne-paint-tools mcp --write`（Windows 使用 `arachne-paint-tools.exe`）。省略 `--write` 时只读。源码版可用 `ARACHNE_PORT` 指定服务端口，桌面版通过随包的 `ArachneMCP` 连接正在运行的同一构建。
 
 运行 `npm test` 前，用 Python 3.12 安装 `workbench/console/requirements.txt` 中的像素参考测试依赖。使用虚拟环境时，将 `ARACHNE_PYTHON` 指向其中的解释器。先用 `npm run seed:demo:legacy` 生成历史示例后，可运行 `npm run verify:demo` 验收无需 Blender 的视口路径追踪、正式 PNG 出图、烘焙、导出回导及旧工程原生交付。运行 `npm --prefix workbench/console run verify:model-import` 可从空数据目录验收 GLB 导入、原 UV 保留、编辑后重建表面、正式出图、完整 ZIP 导出及在空数据目录恢复。运行 `npm --prefix workbench/console run verify:blend-migration` 可验收无视口缓存的旧工程迁移、同版 4K 哈希、原模型离线后的编辑和完整导出。若要额外回归历史 Cycles 接口，可在已安装 Blender 的环境下设置 `ARACHNE_VERIFY_LEGACY_CYCLES=1`。
 

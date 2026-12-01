@@ -241,9 +241,10 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
 @main struct ArachneLauncher {
     static func main() {
         if URL(fileURLWithPath:CommandLine.arguments[0]).lastPathComponent == "ArachneMCP" {
-            let args=[node.path,scripts.appendingPathComponent("release-mcp.mjs").path]+Array(CommandLine.arguments.dropFirst())
+            let tool=resources.appendingPathComponent("workspace/workbench/console/arachne-paint-tools")
+            let args=[tool.path,"mcp-release"]+Array(CommandLine.arguments.dropFirst())
             let pointers=args.map { strdup($0) }+[nil]
-            pointers.withUnsafeBufferPointer { _ = execv(node.path,$0.baseAddress!) }
+            pointers.withUnsafeBufferPointer { _ = execv(tool.path,$0.baseAddress!) }
             fputs("Cannot start bundled MCP runtime\n",stderr);exit(1)
         }
         let app=NSApplication.shared,delegate=AppDelegate();app.delegate=delegate;app.setActivationPolicy(.regular);app.run()
