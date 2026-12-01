@@ -185,29 +185,47 @@ pub extern "C" fn open_edit_model_pivot(bounds: bool) -> *mut EditModelPivot {
     }))
 }
 
-#[repr(C)]
-pub struct PivotVertex {
-    authored: i32,
-    weld: u32,
-}
-
 /// # Safety
-/// Points and keys each contain count initialized rows, and the pivot handle is live.
+/// Points contains count initialized positions. Optional indices contains
+/// count mesh-local indices into the supplied identity window (at first).
+/// Without indices, the identity arrays contain one row per sampled point.
+/// Optional sources and welds each contain identity_count initialized rows.
 #[no_mangle]
 pub unsafe extern "C" fn append_edit_model_pivot(
     pivot: &mut EditModelPivot,
     world: &Matrix,
     points: *const Point,
-    keys: *const PivotVertex,
     count: usize,
+    indices: *const u32,
+    first: u32,
+    sources: *const i32,
+    welds: *const u32,
+    identity_count: usize,
     mesh: u32,
     owner: u32,
-) {
-    let (points, keys) = unsafe { (from_raw_parts(points, count), from_raw_parts(keys, count)) };
-    for (&point, key) in points.iter().zip(keys) {
+) -> bool {
+    let points = unsafe { from_raw_parts(points, count) };
+    let (indices, sources, welds) = unsafe {
+        (
+            (!indices.is_null()).then(|| from_raw_parts(indices, count)),
+            (!sources.is_null()).then(|| from_raw_parts(sources, identity_count)),
+            (!welds.is_null()).then(|| from_raw_parts(welds, identity_count)),
+        )
+    };
+    let identity = |row: usize| indices.map_or(row, |indices| (indices[row] - first) as usize);
+    let source = |row: usize| sources.map_or(-1, |sources| sources[row]);
+    // Ask for welds before changing the accumulator, so the caller can
+    // compute them lazily and resubmit this batch.
+    if welds.is_none() && (0..count).any(|row| source(identity(row)) < 0) {
+        return false;
+    }
+    for (row, &point) in points.iter().enumerate() {
+        let row = identity(row);
+        let authored = source(row);
+        let weld = if authored < 0 { welds.unwrap()[row] } else { 0 };
         if pivot
             .seen
-            .insert(VertexKey::new(mesh, owner, key.authored, key.weld))
+            .insert(VertexKey::new(mesh, owner, authored, weld))
         {
             push_pivot(
                 &mut pivot.values,
@@ -216,6 +234,7 @@ pub unsafe extern "C" fn append_edit_model_pivot(
             );
         }
     }
+    true
 }
 
 #[no_mangle]

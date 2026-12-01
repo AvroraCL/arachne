@@ -305,29 +305,53 @@ export function modelPivotGeometry(points,bounds){
 
 export function modelEditPivotGeometry(entries,describe,bounds){
   requireKernel();
-  const pivot=kernel.open_edit_model_pivot(bounds),batch=4096,matrixSize=16;
+  const pivot=kernel.open_edit_model_pivot(bounds),matrixSize=16;
   try{
     let mesh,groups=[];
     function append(){
+      const size=groups.reduce((total,indices)=>total+indices.length,0);
+      if(!size)return;
       const {world,position,sources,weld,meshId,ownerId}=describe(mesh);
-      const welds=groups.some(indices=>indices.some(index=>!(sources?.[index]>=0)))?weld():null;
-      const length=matrixSize+batch*4;
-      let data=coordinates(length),pointer=coordinatePointer,count=0;
-      const pointsAt=pointer+matrixSize*8,keysAt=pointsAt+batch*24;
-      let keys=new Uint32Array(data.buffer,keysAt,batch*2);
-      data.set(world.elements);
-      function flush(){
-        kernel.append_edit_model_pivot(pivot,pointer,pointsAt,keysAt,count,meshId,ownerId);
-        count=0;
-        data=new Float64Array(kernel.memory.buffer,pointer,length);
-        keys=new Uint32Array(data.buffer,keysAt,batch*2);
+      let welds=sources?null:weld();
+      const capacity=Math.min(size,modelReadBatch),selected=new Uint32Array(capacity);
+      const format=modelAttributeFormat(position),staging=matrixSize+capacity*3;
+      const identity=staging+modelReadWords(format,capacity,true);
+      let count=0;
+      function submit(indices){
+        // Two span words, the picks, and at most two pick counts per ID table.
+        const size=indices.length,words=2+size*5;
+        const data=coordinates(identity+Math.ceil(words/2)),pointer=coordinatePointer;
+        const spanAt=pointer+identity*8,indexAt=spanAt+8,sourceAt=indexAt+size*4;
+        new Uint32Array(data.buffer,indexAt,size).set(indices);
+        const dense=kernel.viewport_vertex_span(indexAt,size,spanAt);
+        const span=new Uint32Array(data.buffer,spanAt,2);
+        const first=dense?span[0]:0,rows=dense?span[1]:size,weldAt=sourceAt+rows*4;
+        function copyIdentity(table,view){
+          if(dense)view.set(table.subarray?.(first,first+rows)??table.slice(first,first+rows));
+          else for(let row=0;row<size;row++)view[row]=table[indices[row]];
+        }
+        if(sources)copyIdentity(sources,new Int32Array(data.buffer,sourceAt,rows));
+        if(welds)copyIdentity(welds,new Uint32Array(data.buffer,weldAt,rows));
+        data.set(world.elements);
+        writeSelectedPositions(data,matrixSize,staging,position,format,indices);
+        return kernel.append_edit_model_pivot(pivot,pointer,pointer+matrixSize*8,size,
+          dense?indexAt:0,first,sources?sourceAt:0,welds?weldAt:0,rows,meshId,ownerId);
       }
-      for(const indices of groups)for(const index of indices){
-        const offset=matrixSize+count*3;
-        data[offset]=position.getX(index);data[offset+1]=position.getY(index);data[offset+2]=position.getZ(index);
-        const vertex=sources?.[index]??-1;
-        keys[count*2]=vertex;keys[count*2+1]=vertex<0?welds[index]:0;
-        if(++count===batch)flush();
+      function flush(){
+        const indices=selected.subarray(0,count);
+        if(!submit(indices)){
+          welds=weld();
+          if(!submit(indices))throw Error('无法读取网格顶点的焊接关系');
+        }
+        count=0;
+      }
+      for(const indices of groups)for(let start=0;start<indices.length;){
+        const end=Math.min(indices.length,start+capacity-count);
+        const slice=start===0&&end===indices.length?indices:indices.subarray?.(start,end)??indices.slice(start,end);
+        selected.set(slice,count);
+        count+=end-start;
+        start=end;
+        if(count===capacity)flush();
       }
       if(count)flush();
     }

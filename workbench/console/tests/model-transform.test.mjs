@@ -102,22 +102,36 @@ test('bounds and median pivots give distinct rotations for uneven selections',()
 });
 
 test('edit pivots weight source aliases once and keep local welds scoped to their primitive',()=>{
+  const welded=[];
   const first={
     world:new THREE.Matrix4().makeTranslation(2,1,0),
     position:new THREE.Float32BufferAttribute([0,0,0,0,5,0,4,7,1,10,0,0],3),
-    sources:[80,-1,-1,99],weld:()=>[0,1,1,3],meshId:1,ownerId:15
+    sources:[80,-1,-1,99],weld:()=>{welded.push(1);return [0,1,1,3];},meshId:1,ownerId:15
   };
   const second={
     world:new THREE.Matrix4().makeScale(-2,1,1).setPosition(10,-1,1),
     position:new THREE.Float32BufferAttribute([0,0,0,1,1,0,2,3,1],3),
-    sources:[80,-1,95],weld:()=>[0,1,2],meshId:2,ownerId:15
+    sources:[80,-1,95],weld:()=>{welded.push(2);return [0,1,2];},meshId:2,ownerId:15
   };
   const acrossBatches=new Uint32Array(4099);
   acrossBatches.set([1,2],4097);
   const entries=[{mesh:first,indices:acrossBatches},{mesh:second,indices:[0,1,2]},{mesh:first,indices:[3]}];
   const describe=mesh=>mesh;
+  for(const {position} of [first,second])
+    position.getX=position.getY=position.getZ=()=>assert.fail('dense pivot batches should read vertices in Rust');
   assert.deepEqual(modelEditPivotGeometry(entries,describe,false),[6,2,3*(1/5)]);
+  assert.deepEqual(welded,[1,2]);
   assert.deepEqual(modelEditPivotGeometry(entries,describe,true),[7,3,1]);
   assert.deepEqual(modelEditPivotGeometry(entries.slice(-1),describe,false),[12,1,0]);
   assert.deepEqual(modelEditPivotGeometry([],describe,true),[0,0,0]);
+  assert.deepEqual(welded,[1,2,1,2]);
+
+  const coordinates=new Float32Array(39);
+  coordinates.set([12,6,0],36);
+  const separated={
+    world:new THREE.Matrix4(),position:new THREE.Float32BufferAttribute(coordinates,3),
+    sources:Array.from({length:13},(_,i)=>i===1?-1:i),
+    weld:()=>assert.fail('unselected vertices must not require welds'),meshId:3,ownerId:15
+  };
+  assert.deepEqual(modelEditPivotGeometry([{mesh:separated,indices:[0,12]}],describe,false),[6,3,0]);
 });
