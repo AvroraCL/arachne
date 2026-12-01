@@ -5,7 +5,7 @@ export function createMaskEditor(save){
   const dialog=$('mask-editor'),canvas=$('mask-canvas');
   const ctx=canvas.getContext('2d',{alpha:false});
   let history=null;
-  let session=null,stroke=null,ink=0,saving=false,surface=null,surfaceStroke=null;
+  let session=null,ink=0,saving=false,surface=null;
   function historyControls(){
     const state=history?.state();
     $('mask-undo').disabled=saving||state?.editing||!state?.undo;
@@ -45,28 +45,23 @@ export function createMaskEditor(save){
     return {x:(event.clientX-rect.left)*canvas.width/rect.width,
       y:(event.clientY-rect.top)*canvas.height/rect.height};
   }
-  const radius=()=>Math.min(canvas.width,canvas.height)*Number($('mask-size').value)/200;
+  const radius=()=>history.radius(Number($('mask-size').value));
   canvas.onpointerdown=event=>{
-    if(event.button!==0||saving||!history||editing())return;
-    beginEdit();
-    canvas.setPointerCapture(event.pointerId);
-    const p=point(event);
-    stroke={...p,id:event.pointerId};dab(p.x,p.y,radius());
+    if(event.button!==0||saving||!history)return;
+    const {x,y}=point(event);
+    if(!history.beginStroke(event.pointerId,false,x,y))return;
+    historyControls();canvas.setPointerCapture(event.pointerId);dab(x,y,radius());
   };
   canvas.onpointermove=event=>{
-    if(stroke?.id!==event.pointerId)return;
-    const p=point(event),r=radius();
-    const dx=p.x-stroke.x,dy=p.y-stroke.y;
-    const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/Math.max(1,r*.22)));
-    for(let i=1;i<=steps;i++)dab(stroke.x+dx*i/steps,stroke.y+dy*i/steps,r);
-    stroke={...p,id:event.pointerId};
+    if(!history?.state().editing)return;
+    const {x,y}=point(event),r=radius();
+    history.moveStroke(event.pointerId,false,x,y,r,(x,y)=>dab(x,y,r));
   };
   canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=event=>{
-    if(stroke?.id!==event.pointerId)return;
-    stroke=null;finishEdit();
+    if(history?.endStroke(event.pointerId,false))historyControls();
   };
   dialog.addEventListener('close',()=>{
-    surface?.close();surface=null;surfaceStroke=null;stroke=null;
+    surface?.close();surface=null;
     history?.close();history=null;
     dialog.classList.remove('surface-mask');
   });
@@ -83,17 +78,13 @@ export function createMaskEditor(save){
     if(!surface||saving||!dialog.open)return;
     const {pointerId:id,clientX:x,clientY:y}=event;
     if(event.type==='pointerdown'){
-      if(event.button!==0||event.altKey||!event.target.matches('canvas')||editing())return;
-      beginEdit();surfaceStroke={id,x,y};event.target.setPointerCapture(id);
-      surfaceDab(x,y);
+      if(event.button!==0||event.altKey||!event.target.matches('canvas')||!history.beginStroke(id,true,x,y))return;
+      historyControls();event.target.setPointerCapture(id);surfaceDab(x,y);
+    }else if(event.type==='pointermove'){
+      if(!history.moveStroke(id,true,x,y,0,surfaceDab))return;
     }else{
-      if(surfaceStroke?.id!==id)return;
-      if(event.type==='pointermove'){
-        const from=surfaceStroke,dx=x-from.x,dy=y-from.y;
-        const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/6));
-        for(let i=1;i<=steps;i++)surfaceDab(from.x+dx*i/steps,from.y+dy*i/steps);
-        surfaceStroke={id,x,y};
-      }else{surfaceStroke=null;finishEdit();}
+      if(!history.endStroke(id,true))return;
+      historyControls();
     }
     event.preventDefault();event.stopImmediatePropagation();surface.preview(canvas);
   }
@@ -139,7 +130,7 @@ export function createMaskEditor(save){
       ctx.filter='grayscale(1)';ctx.drawImage(image,0,0);ctx.filter='none';
     }
     session={projectId,revision,layerId:layer.id,name:layer.name+' · 手绘蒙版'};
-    stroke=null;selectInk(0);historyControls();
+    selectInk(0);historyControls();
     $('mask-title').textContent=layer.name+' · 蒙版';
     $('mask-space').textContent=layer.kind==='decal'&&!layer.projector?'贴花坐标':'UV 坐标';
     $('mask-status').textContent='黑色遮盖 · 白色恢复';

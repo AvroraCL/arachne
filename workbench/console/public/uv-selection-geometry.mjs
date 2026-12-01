@@ -1789,6 +1789,16 @@ export function createMaskHistory(width,height,read,write){
       return {editing:!!(flags&1),undo:!!(flags&2),redo:!!(flags&4)};
     },
     begin:()=>kernel.begin_mask_edit(history),
+    radius:percent=>kernel.mask_brush_radius(history,percent),
+    beginStroke:(id,surface,x,y)=>!!kernel.begin_mask_stroke(history,id,surface,x,y),
+    moveStroke(id,surface,x,y,radius,dab){
+      const count=kernel.extend_mask_stroke(history,id,surface,x,y,radius);
+      if(!count)return false;
+      const points=new Float64Array(kernel.memory.buffer,kernel.mask_stroke_dabs(history),count*2).slice();
+      for(let i=0;i<points.length;i+=2)dab(points[i],points[i+1]);
+      return true;
+    },
+    endStroke:(id,surface)=>!!kernel.end_mask_stroke(history,id,surface),
     remember(left,top,right,bottom){
       const count=kernel.plan_mask_snapshots(history,left,top,right,bottom);
       visit(count,index=>kernel.save_mask_snapshot(history,index),false);

@@ -23,6 +23,12 @@ struct Capture {
     seen: Vec<bool>,
 }
 
+struct Stroke {
+    pointer: i32,
+    surface: bool,
+    point: [f64; 2],
+}
+
 pub struct History {
     width: usize,
     height: usize,
@@ -31,6 +37,8 @@ pub struct History {
     cursor: usize,
     bytes: usize,
     capture: Option<Capture>,
+    stroke: Option<Stroke>,
+    dabs: Vec<[f64; 2]>,
     plan: Vec<Rect>,
     rgba: Vec<[u8; 4]>,
 }
@@ -51,6 +59,8 @@ pub extern "C" fn new_mask_history(width: usize, height: usize) -> *mut History 
         cursor: 0,
         bytes: 0,
         capture: None,
+        stroke: None,
+        dabs: Vec::new(),
         plan: Vec::new(),
         rgba: vec![[0; 4]; TILE * TILE],
     }))
@@ -76,6 +86,79 @@ pub extern "C" fn begin_mask_edit(history: &mut History) {
         edit: Edit::default(),
         seen: vec![false; history.columns * history.height.div_ceil(TILE)],
     });
+}
+
+#[no_mangle]
+pub extern "C" fn mask_brush_radius(history: &History, percent: f64) -> f64 {
+    history.width.min(history.height) as f64 * percent / 200.0
+}
+
+#[no_mangle]
+pub extern "C" fn begin_mask_stroke(
+    history: &mut History,
+    pointer: i32,
+    surface: bool,
+    x: f64,
+    y: f64,
+) -> bool {
+    if history.capture.is_some() || !x.is_finite() || !y.is_finite() {
+        return false;
+    }
+    begin_mask_edit(history);
+    history.stroke = Some(Stroke {
+        pointer,
+        surface,
+        point: [x, y],
+    });
+    true
+}
+
+#[no_mangle]
+pub extern "C" fn extend_mask_stroke(
+    history: &mut History,
+    pointer: i32,
+    surface: bool,
+    x: f64,
+    y: f64,
+    radius: f64,
+) -> usize {
+    let Some(stroke) = &mut history.stroke else {
+        return 0;
+    };
+    if stroke.pointer != pointer || stroke.surface != surface || !x.is_finite() || !y.is_finite() {
+        return 0;
+    }
+    let [left, top] = stroke.point;
+    let (dx, dy) = (x - left, y - top);
+    let spacing = if surface { 6.0 } else { (radius * 0.22).max(1.0) };
+    let steps = (dx.hypot(dy) / spacing).ceil().max(1.0) as usize;
+    history.dabs.clear();
+    history.dabs.extend((1..=steps).map(|i| {
+        [
+            left + dx * i as f64 / steps as f64,
+            top + dy * i as f64 / steps as f64,
+        ]
+    }));
+    stroke.point = [x, y];
+    steps
+}
+
+#[no_mangle]
+pub extern "C" fn mask_stroke_dabs(history: &History) -> *const [f64; 2] {
+    history.dabs.as_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn end_mask_stroke(history: &mut History, pointer: i32, surface: bool) -> bool {
+    if !history
+        .stroke
+        .as_ref()
+        .is_some_and(|stroke| stroke.pointer == pointer && stroke.surface == surface)
+    {
+        return false;
+    }
+    finish_mask_edit(history);
+    true
 }
 
 #[no_mangle]
@@ -134,6 +217,7 @@ pub extern "C" fn save_mask_snapshot(history: &mut History, index: usize) {
 
 #[no_mangle]
 pub extern "C" fn finish_mask_edit(history: &mut History) {
+    history.stroke = None;
     let Some(capture) = history.capture.take() else {
         return;
     };

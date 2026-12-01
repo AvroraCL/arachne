@@ -10,7 +10,7 @@ import {combineUVSelections,transformUVSelection,uvCorners,uvBounds,
 const region=(...rect)=>({rect});
 const halfTexel=texel=>(texel+.5)/4096;
 
-test('material mask history preserves gray pixels across tile edges and divergent redo',()=>{
+test('material mask strokes preserve UV and surface spacing, tile pixels and divergent redo',()=>{
   const width=131,height=130,canvas=new Uint8ClampedArray(width*height*4),reads=[];
   for(let i=0;i<canvas.length;i+=4)canvas.set([i%252,i%252,i%252,255],i);
   const start=canvas.slice(),pixel=(x,y)=>(y*width+x)*4;
@@ -24,20 +24,37 @@ test('material mask history preserves gray pixels across tile edges and divergen
     for(let row=0;row<h;row++)canvas.set(data.subarray(row*w*4,(row+1)*w*4),pixel(x,y+row));
   });
   try{
-    mask.begin();
+    assert.equal(mask.radius(10),6.5);
+    assert.equal(mask.beginStroke(7,false,127,127),true);
+    assert.equal(mask.beginStroke(9,true,0,0),false);
     mask.remember(127,127,130,130);
     set(127,127,17);
-    mask.remember(127,127,130,130);
-    set(128,128,213);
+    const uv=[];
+    const draw=(x,y)=>{
+      uv.push([x,y]);
+      mask.remember(127,127,130,130);
+      if(x===128)set(x,y,213);
+    };
+    assert.equal(mask.moveStroke(8,false,128,128,.5,draw),false);
+    assert.equal(mask.moveStroke(7,true,128,128,.5,draw),false);
+    assert.equal(mask.moveStroke(7,false,128,128,.5,draw),true);
+    assert.deepEqual(uv,[[127.5,127.5],[128,128]]);
     assert.deepEqual(reads,[[0,0,128,128],[128,0,3,128],[0,128,128,2],[128,128,3,2]]);
     assert.equal(mask.travel(false),false);
-    mask.finish();
+    assert.equal(mask.endStroke(7,true),false);
+    assert.equal(mask.endStroke(7,false),true);
+    assert.equal(mask.endStroke(7,false),false);
     const painted=canvas.slice();
 
-    mask.begin();
-    mask.remember(127,127,128,128);
-    set(127,127,255);
-    mask.finish();
+    assert.equal(mask.beginStroke(9,true,4,5),true);
+    const surface=[];
+    assert.equal(mask.moveStroke(9,true,4,18,mask.radius(100),(x,y)=>{
+      surface.push([x,y]);
+      mask.remember(127,127,128,128);
+      if(y===18)set(127,127,255);
+    }),true);
+    assert.deepEqual(surface,[[4,5+13/3],[4,5+26/3],[4,18]]);
+    assert.equal(mask.endStroke(9,true),true);
     const second=canvas.slice();
     assert.equal(mask.travel(false),true);
     assert.deepEqual(canvas,painted);
