@@ -4,13 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
-import {blenderExecutable} from '../blender-runtime.mjs';
-import {pythonExecutable} from './python-runtime.mjs';
+import {blenderExecutable,pythonExecutable} from './python-runtime.mjs';
 
 test('Windows honors the Blender override and can fall back to PATH',()=>{
-  assert.equal(blenderExecutable({ARACHNE_BLENDER:'D:\\Blender 便携版\\blender.exe'},'win32'),
+  assert.equal(blenderExecutable({...process.env,ARACHNE_BLENDER:'D:\\Blender 便携版\\blender.exe'},'win32'),
     'D:\\Blender 便携版\\blender.exe');
-  assert.equal(blenderExecutable({},'win32'),'blender.exe');
+  const env={...process.env,ARACHNE_BLENDER:'',ProgramW6432:'',ProgramFiles:'',LOCALAPPDATA:''};
+  assert.equal(blenderExecutable(env,'win32'),'blender.exe');
 });
 
 test('Windows finds the newest installed Blender with an executable',t=>{
@@ -30,7 +30,7 @@ test('Windows finds the newest installed Blender with an executable',t=>{
   fs.mkdirSync(path.join(foundation,'Blender 6.0'),{recursive:true});
   fs.writeFileSync(path.join(foundation,'Blender 7.0'),'');
   const user=install(path.join(localAppData,'Programs','Blender Foundation'),'Blender 5.3');
-  const env={ProgramFiles:programFiles,LOCALAPPDATA:localAppData};
+  const env={...process.env,ARACHNE_BLENDER:'',ProgramW6432:'',ProgramFiles:programFiles,LOCALAPPDATA:localAppData};
   assert.equal(blenderExecutable(env,'win32'),latest);
   fs.unlinkSync(latest);
   assert.equal(blenderExecutable(env,'win32'),old);

@@ -1,4 +1,3 @@
-import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
 import fs from 'node:fs';
 import {stat} from 'node:fs/promises';
 import path from 'node:path';
@@ -6,13 +5,12 @@ import {spawn} from 'node:child_process';
 import {ROOT,DATA} from './store.mjs';
 import {sha256File} from './file-fingerprint.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
-import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
+import {spawnBlenderWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {listJobs} from './jobs.mjs';
 import {legacyTopologyCacheTag,legacyViewportCacheKeys,openViewportReadCache,planViewportState} from './public/uv-selection-geometry.mjs';
 import {readViewportManifestFiles,verifyRegisteredViewport} from './model-binding.mjs';
 
 const work=new Map();
-const exporter=path.join(ROOT,'viewport_export.py');
 const reads=new Map(),readCache=openViewportReadCache();
 async function stamp(file){
   try{
@@ -99,12 +97,10 @@ export async function startViewport(doc){
     native:doc.source.format==='glb',workflow:doc.workflowType??'',source:doc.source.reviewSource});
   if(plan.reuse)return manifest;
   if(!plan.launch)return {...manifest,...plan};
-  const blender=blenderExecutable();
   fs.mkdirSync(dir,{recursive:true});
   const source=doc.source.reviewSource;
   const legacyViewport={kind:'viewport',source,sourceSha256,material:doc.source.material,destination:dir};
-  launch(key,()=>spawnOwnedWorker(blender,blenderScriptArgs(exporter,[],{factory:false}),
-    {cwd:ROOT,legacyViewport}),path.join(dir,'export.log'),()=>readyViewport(dir),
+  launch(key,()=>spawnBlenderWorker('viewport',[],{request:legacyViewport}),path.join(dir,'export.log'),()=>readyViewport(dir),
     '三维模型准备失败，请查看本地导出日志',stopOwnedWorker);
   return {...manifest,status:'running'};
 }
@@ -133,11 +129,9 @@ export async function viewportTopology(doc,start=false){
     launch(key,()=>spawn(executable,['build-topology',baseline,modelSha256,out],
       {cwd:ROOT,windowsHide:true,stdio:['ignore','pipe','pipe']}),log,ready,failure);
   }else{
-    const blender=blenderExecutable();
     const source=doc.source.reviewSource;
     const legacyViewport={kind:'topology',source,sourceSha256:doc.source.files[source],baseline,modelSha256,out};
-    launch(key,()=>spawnOwnedWorker(blender,blenderScriptArgs(exporter,[],{factory:false}),
-      {cwd:ROOT,legacyViewport}),log,ready,failure,stopOwnedWorker);
+    launch(key,()=>spawnBlenderWorker('viewport',[],{request:legacyViewport}),log,ready,failure,stopOwnedWorker);
   }
   return {status:'running'};
 }

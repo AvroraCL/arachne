@@ -1,4 +1,3 @@
-import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
 import {paintToolsExecutable,paintToolsPath} from './paint-tools.mjs';
 import {registeredViewportModel,viewportBindingSource} from './viewport.mjs';
 import {projectionReferences} from './workspace-paths.mjs';
@@ -10,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawn} from 'node:child_process';
-import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
+import {spawnBlenderWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {ROOT,DATA,atomic,commit,read} from './store.mjs';
 import {createGeometryQueue,waitForGeometry} from './geometry-queue.mjs';
 import {sha256FileSync,verifyFileBatch} from './file-fingerprint.mjs';
@@ -134,7 +133,7 @@ export async function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=
     if(!state.frozen&&modelFingerprint(read(doc.id))!==ready.fingerprint)
       throw Object.assign(Error('模型已经更新，跳过旧表面准备'),{status:409,cancelled:true});
     state.status='running';state.stage='保存模型副本';
-    const executable=legacyScene?blenderExecutable():paintToolsExecutable();
+    const executable=legacyScene?null:paintToolsExecutable();
     fs.mkdirSync(ready.folder,{recursive:true});
     const requests=path.join(DATA,'model-builds');fs.mkdirSync(requests,{recursive:true});
     // A restarted server must never replace a still-starting worker's input.
@@ -147,8 +146,7 @@ export async function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=
     return new Promise((resolve,reject)=>{
       fs.writeFileSync(path.join(ready.folder,'build.log'),'');
       const child=legacyScene
-        ?spawnOwnedWorker(executable,blenderScriptArgs(path.join(ROOT,'project_model.py'),[cfg]),
-          {cwd:ROOT,legacyScene:cfg})
+        ?spawnBlenderWorker('surface',[cfg])
         :spawn(executable,['glb-surface',cfg,'--owned'],{cwd:ROOT,stdio:['pipe','pipe','pipe'],windowsHide:true});
       if(!legacyScene)child.stdin.on('error',()=>{});
       const output=createModelBuildOutput(ready.folder);

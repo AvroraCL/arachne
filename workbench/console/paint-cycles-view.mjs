@@ -1,4 +1,4 @@
-import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
+import {spawnBlenderWorker,spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {rmSync} from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -6,7 +6,6 @@ import path from 'node:path';
 import {ROOT,read} from './store.mjs';
 import {paintInput,paintBakeFingerprint,verifyPaint,verifyPaintBake,renderChannels,nativePaintMaterial,reusablePaintBake,bakeMaterialStack} from './paint.mjs';
 import {preparePaintGeometry} from './project-model.mjs';
-import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
 import {createGeometryQueue} from './geometry-queue.mjs';
 import {cyclesResource} from './cycles-resource.mjs';
 import {minCyclesViewportDimension,cyclesViewportLimits as profiles,renderOptionsCatalog} from './public/cycles-limits.mjs';
@@ -24,11 +23,10 @@ export function cyclesViewRequest({quality,settings,hiddenObjects}){
     catalog:renderOptionsCatalog,profiles});
 }
 
-function run(exe,args,signal,legacyCyclesFrame){
+function run(start,signal){
   ensureRunning(signal);
   return new Promise((resolve,reject)=>{
-    const child=spawnOwnedWorker(exe,args,{cwd:ROOT,legacyCyclesFrame,
-      env:{...process.env,PYTHONUTF8:'1',OPENBLAS_NUM_THREADS:'1'}});
+    const child=start({...process.env,PYTHONUTF8:'1',OPENBLAS_NUM_THREADS:'1'});
     let detail='',error=null;
     for(const stream of [child.stdout,child.stderr])stream.on('data',bytes=>{detail=(detail+bytes.toString()).slice(-2400);});
     function stop(reason){
@@ -46,6 +44,8 @@ function run(exe,args,signal,legacyCyclesFrame){
   });
 }
 
+const runTool=(exe,args,signal)=>run(env=>spawnOwnedWorker(exe,args,{cwd:ROOT,env}),signal);
+
 async function stageDocument(doc,quality,signal,listBakes){
   const fingerprint=paintBakeFingerprint(doc),key=doc.id+':'+fingerprint+':'+quality,prior=cache.get(key);
   if(prior){cache.delete(key);cache.set(key,prior);return prior;}
@@ -61,7 +61,7 @@ async function stageDocument(doc,quality,signal,listBakes){
       owned=await fs.mkdtemp(path.join(directory,'material-'));out=path.join(owned,'paint');
       const input=path.join(owned,'input.json'),draft=quality==='draft';
       const compose={...paintInput(doc,binding),source:geometry.source,surfaceSources:geometry.surfaceSources,out,draft,renderView:true,bakeFingerprint:fingerprint};
-      await bakeMaterialStack(compose,input,(exe,args)=>run(exe,args,signal),{signal});
+      await bakeMaterialStack(compose,input,(exe,args)=>runTool(exe,args,signal),{signal});
       report=JSON.parse(await fs.readFile(path.join(out,'report.json'),'utf8'));
       await verifyPaintBake(doc,report,out,{draft,binding,signal});
       nodeMaterial=await nativePaintMaterial(doc,report,out,{signal});
@@ -75,7 +75,7 @@ async function stageDocument(doc,quality,signal,listBakes){
       await fs.writeFile(input,JSON.stringify(profiled.map(n=>({
         id:n.id,asset:n.params.asset,file:nodeMaterial.assets[n.params.asset],space:n.params.colorSpace
       }))));
-      await run(paintToolsExecutable(),['material-profiles',input],signal);
+      await runTool(paintToolsExecutable(),['material-profiles',input],signal);
       nodeMaterial={...nodeMaterial,profiledImages:JSON.parse(await fs.readFile(path.join(owned,'profiled-images.json'),'utf8'))};
     }
     ensureRunning(signal);
@@ -123,7 +123,7 @@ async function render(doc,{settings,hiddenObjects,quality},signal,listBakes){
     const renderAppearance=doc.paint.renderAppearance||null,renderLighting=doc.paint.renderLighting||null,renderOptics=doc.paint.renderOptics||null;
     const renderVisibility=doc.paint.renderVisibility||null;
     await fs.writeFile(input,JSON.stringify({source,sourceSha256:sourceHash,color,channels,nodeMaterial,out,revision:doc.revision,settings,renderAppearance,renderLighting,renderVisibility,renderOptics,texture,hiddenObjects}));
-    await run(blenderExecutable(),blenderScriptArgs(path.join(ROOT,'cycles_render.py')),signal,input);
+    await run(env=>spawnBlenderWorker('cycles-frame',[input],{env}),signal);
     const [report,image]=await Promise.all([
       fs.readFile(path.join(out,'frame-result.json'),{encoding:'utf8',signal}),fs.readFile(path.join(out,'cycles.png'),{signal})
     ]);

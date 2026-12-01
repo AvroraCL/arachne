@@ -1,20 +1,23 @@
 import {spawn} from 'node:child_process';
 import {paintToolsExecutable} from './paint-tools.mjs';
 
-export function spawnOwnedWorker(executable,args,{cacheLock,legacyScene,legacyViewport,legacyMigration,legacyCyclesFrame,cyclesDeviceProbe,cwd,env}={}){
-  const command=legacyMigration?['run-owned-legacy-migration']:
-    legacyViewport?['run-owned-legacy-viewport']:
-    legacyScene?['run-owned-legacy-scene',legacyScene]:
-    legacyCyclesFrame?['run-owned-legacy-cycles-frame',legacyCyclesFrame]:
-    cacheLock?['run-owned-geometry',cacheLock]:cyclesDeviceProbe?['probe-cycles-devices']:['run-owned'];
-  // On Windows, libuv kills non-detached supervisors with the service, but
-  // their children can survive. Let the supervisor handle EOF and reap its
-  // worker before releasing the cache lease.
-  const worker=spawn(paintToolsExecutable(),[...command,executable,...args],
-    {cwd,env,stdio:['pipe','pipe','pipe'],detached:process.platform==='win32',windowsHide:true,shell:false});
-  // EOF is the cancellation signal even if the service exits unexpectedly.
+function spawnSupervisor(args,{cwd,env,stdio=['pipe','pipe','pipe']}={}){
+  // Keep the owner pipe open so the Rust supervisor can reap its worker
+  // even if Windows terminates the service before it releases a cache lease.
+  const worker=spawn(paintToolsExecutable(),args,
+    {cwd,env,stdio,detached:process.platform==='win32',windowsHide:true,shell:false});
   worker.stdin.on('error',()=>{});
-  if(legacyMigration||legacyViewport)worker.stdin.write(JSON.stringify(legacyMigration??legacyViewport)+'\n');
+  return worker;
+}
+
+export function spawnOwnedWorker(executable,args,options){
+  return spawnSupervisor(['run-owned',executable,...args],options);
+}
+
+export function spawnBlenderWorker(role,args=[],{request,env,stdio}={}){
+  const cwd=import.meta.dirname;
+  const worker=spawnSupervisor(['run-blender',role,cwd,...args],{cwd,env,stdio});
+  if(request!==undefined)worker.stdin.write(JSON.stringify(request)+'\n');
   return worker;
 }
 

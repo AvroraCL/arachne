@@ -8,11 +8,10 @@ import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
-import {blenderExecutable,blenderScriptArgs} from '../blender-runtime.mjs';
 import {demoProjectId} from '../demo-source.mjs';
 import {nativeModelSteps,readModelMetadata} from '../model-binding.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
-import {pythonExecutable} from './python-runtime.mjs';
+import {blenderExecutable,blenderScriptArgs,pythonExecutable} from './python-runtime.mjs';
 import {resolveSource} from '../workspace-paths.mjs';
 import {cyclesLightPathDefaults} from '../public/cycles-light-paths.mjs';
 

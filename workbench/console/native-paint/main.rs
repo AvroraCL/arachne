@@ -1,4 +1,5 @@
 mod archive_json;
+mod blender_runtime;
 mod compact_json;
 mod editable_manifest;
 mod file_checks;
@@ -33,22 +34,12 @@ fn watch_owner() {
 fn main() -> ExitCode {
     let args: Vec<_> = args_os().skip(1).collect();
     let worker = match args.as_slice() {
-        [command, executable, arguments @ ..] if command == "probe-cycles-devices" =>
-            Some(owned_worker::run_cycles_device_probe(executable, arguments)),
+        [command, role, console, inputs @ ..] if command == "run-blender" =>
+            Some(blender_runtime::run(role, Path::new(console), inputs)),
         [command, executable, arguments @ ..] if command == "run-owned" =>
             Some(owned_worker::run(None, executable, arguments).map_err(Into::into)),
         [command, lock, executable, arguments @ ..] if command == "run-owned-geometry" =>
             Some(owned_worker::run(Some(Path::new(lock)), executable, arguments).map_err(Into::into)),
-        [command, config, executable, arguments @ ..] if command == "run-owned-legacy-scene" =>
-            Some(owned_worker::run_legacy_scene(Path::new(config), executable, arguments)),
-        [command, config, executable, arguments @ ..] if command == "run-owned-legacy-cycles-frame" =>
-            Some(owned_worker::run_legacy_cycles_frame(Path::new(config), executable, arguments)),
-        [command, executable, arguments @ ..] if command == "run-owned-legacy-viewport" =>
-            Some(owned_worker::run_legacy_viewport(executable, arguments)),
-        [command, executable, arguments @ ..] if command == "run-owned-legacy-migration" =>
-            Some(owned_worker::run_legacy_migration(executable, arguments)),
-        [command, console, data, executable, updated] if command == "seed-legacy-demo" =>
-            Some(owned_worker::run_legacy_demo(Path::new(console), Path::new(data), executable, updated.to_str().unwrap_or_default())),
         _ => None,
     };
     if let Some(result) = worker {
@@ -58,6 +49,8 @@ fn main() -> ExitCode {
         });
     }
     let result = match args.as_slice() {
+        [command, platform] if command == "resolve-blender" =>
+            serde_json::to_writer(io::stdout().lock(), &blender_runtime::executable(platform.to_str().unwrap_or_default()).to_string_lossy()).map_err(Into::into),
         [command] if command == "release-workbench" => release_supervisor::run(),
         [command, arguments @ ..] if command == "mcp" || command == "mcp-release" =>
             mcp::run(command == "mcp-release", arguments),
@@ -292,7 +285,7 @@ fn main() -> ExitCode {
         _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project|prepare-editable|paint-glb|model-glb|registration-fingerprints CONFIG、unpack-project ZIP OUTPUT、copy-restored-assets STAGING OUTPUT、",
             "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、verify-files、personal-library-files、personal-library-index、image-selection、image-selection-preview、check-runtime KERNEL [FILE ...]、",
             "demo-glb GLB、seed-native-demo CONSOLE TIMESTAMP、stage-release-demo CONSOLE WORKSPACE TIMESTAMP、stage-release-blender CONSOLE WORKSPACE、install-release-demo CONSOLE DATA、primitive-glb KIND NAME、glb-register CONFIG、describe-glb-registration FOLDER INPUT、describe-glb-project FOLDER INPUT ID、prepare-model-import CONFIG --owned、gltf-embed CONFIG、install-legacy-glb CONFIG、legacy-topology CONFIG、legacy-viewport CONFIG、legacy-atlas CACHE、legacy-guides FOLDER、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
-            "material-images|material-profiles|bake-material-fills|document-photo CONFIG、prepare-material-maps|prepare-document-photo CONFIG --owned、generate-icc-profiles DIRECTORY [FAMILY]、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、probe-cycles-devices EXECUTABLE [ARGS ...]、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...]、run-owned-legacy-scene CONFIG EXECUTABLE [ARGS ...] 或 claim-service-profile DATA PID URL").into()),
+            "material-images|material-profiles|bake-material-fills|document-photo CONFIG、prepare-material-maps|prepare-document-photo CONFIG --owned、generate-icc-profiles DIRECTORY [FAMILY]、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、run-blender ROLE CONSOLE [ARGS ...]、resolve-blender PLATFORM、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...] 或 claim-service-profile DATA PID URL").into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

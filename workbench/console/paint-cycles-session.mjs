@@ -1,13 +1,12 @@
-import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
+import {spawnBlenderWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {createInterface} from 'node:readline';
-import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
 import {cyclesViewRequest,leaseCyclesViewMaterial} from './paint-cycles-view.mjs';
 import {cyclesViewportLimits} from './public/cycles-limits.mjs';
-import {ROOT,read} from './store.mjs';
+import {read} from './store.mjs';
 import {createCyclesSessionProtocol} from './public/uv-selection-geometry.mjs';
 
 const active=new Map(),retired=new Set(),limit=2,idle=12_000,frameWait=1200;
@@ -84,10 +83,8 @@ async function receive(session,event){
 }
 
 function startWorker(session){
-  const scriptArgs=blenderScriptArgs(path.join(ROOT,'cycles_viewport_worker.py'),[session.folder]).slice(1);
-  const args=['--no-window-focus','--no-window-frame','--window-geometry','24','24','1240','900',...scriptArgs];
-  const child=session.child=spawnOwnedWorker(blenderExecutable(),args,{
-    cwd:ROOT,env:{...process.env,BLENDER_USER_CONFIG:path.join(session.folder,'config')}
+  const child=session.child=spawnBlenderWorker('cycles-session',[session.folder],{
+    env:{...process.env,BLENDER_USER_CONFIG:path.join(session.folder,'config')}
   });
   session.startTimer=setTimeout(()=>{
     if(!session.frame&&!session.error&&!session.controller.signal.aborted){

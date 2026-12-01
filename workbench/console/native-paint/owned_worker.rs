@@ -188,12 +188,10 @@ pub(crate) fn run_legacy_demo(
     check_alive()?;
     arachne_paint::seed_legacy_demo(console, data, updated, |script, input, capture| {
         check_alive()?;
-        let mut arguments: Vec<OsString> = [
-            "--background", "--factory-startup", "--disable-autoexec", "--python-exit-code", "1",
-            "--python-expr", "import sys; sys.dont_write_bytecode = True", "--python",
-        ].into_iter().map(OsString::from).collect();
-        arguments.extend([script.as_os_str().into(), "--".into(), input.as_os_str().into()]);
-        arguments.extend(capture.iter().copied().map(OsString::from));
+        let inputs = [input.as_os_str().into()]
+            .into_iter()
+            .chain(capture.iter().copied().map(OsString::from));
+        let arguments = crate::blender_runtime::script_args(script, true, false, inputs);
         let deadline = Instant::now() + Duration::from_secs(180);
         let mut child = worker_command(executable, &arguments).spawn()?;
         match wait_owned(&owner, &mut child, Some(deadline))? {

@@ -3,9 +3,8 @@ import path from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {ROOT,DATA,atomic,forkProject,list,projectDir,read} from './store.mjs';
-import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
-import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
+import {spawnBlenderWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {installGlbRegistration} from './model-registration.mjs';
 import {verifyPaint} from './paint.mjs';
 import {registeredViewportModel} from './viewport.mjs';
@@ -31,8 +30,7 @@ function applyReboundHistory(snapshot,next){
 function registerLegacyModel(request,signal){
   signal.throwIfAborted();
   return new Promise((resolve,reject)=>{
-    const script=path.join(ROOT,'blend_migrate.py');
-    const child=spawnOwnedWorker(blenderExecutable(),blenderScriptArgs(script),{cwd:ROOT,legacyMigration:request});
+    const child=spawnBlenderWorker('migration',[],{request});
     let stderr='',error,timedOut=false;
     const stop=()=>stopOwnedWorker(child);
     const timer=setTimeout(()=>{timedOut=true;stop();},20*60_000);
