@@ -1,4 +1,5 @@
 import {compositionKey} from './text-input.mjs';
+import {menuFocusIndex} from './uv-selection-geometry.mjs';
 
 export function searchTerms(value){
   return value.normalize('NFKC').toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -52,7 +53,7 @@ export function createSearchPicker({input,list,message,onSelect,onActive=()=>{}}
       if(active>=0)onSelect(rows[active].dataset.value);
     }else if(event.key==='ArrowDown'||event.key==='ArrowUp'){
       event.preventDefault();
-      select(Math.max(0,Math.min(rows.length-1,active+(event.key==='ArrowDown'?1:-1))),{scroll:true});
+      select(menuFocusIndex(rows.length,active,event.key),{scroll:true});
     }
   });
   list.addEventListener('mousedown',event=>{

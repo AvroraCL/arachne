@@ -1,7 +1,7 @@
 import {followMenuPointer} from './area-chrome.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
 import {renamedObjects} from './scene-object-names.mjs';
-import {planSceneOutline} from './uv-selection-geometry.mjs';
+import {fitMenuAxis,menuFocusIndex,planSceneOutline} from './uv-selection-geometry.mjs';
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;};
 export function createSceneContextMenu({host,project,ctx,renderFlags,changeRendered}){
   const menu=el('div','scene-context-menu');menu.popover='auto';menu.setAttribute('role','menu');menu.setAttribute('aria-label','物体操作');host.append(menu);
@@ -10,7 +10,7 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
   const close=()=>{if(menu.matches(':popover-open'))menu.hidePopover();};
   function current(){const scene=project.scene;if(project.document?.id!==snapshot?.projectId||scene?.binding!==snapshot.binding||scene.dragging||snapshot.ids.some(id=>!scene.sceneItems.some(item=>item.id===id)))throw Error('物体目标已变化，请重新打开菜单');return scene;}
   function run(action){Promise.resolve().then(()=>{current();return action();}).catch(ctx.error).finally(close);}
-  function position(x,y){const r=menu.getBoundingClientRect();menu.style.left=Math.max(6,Math.min(innerWidth-r.width-6,x))+'px';menu.style.top=Math.max(6,Math.min(innerHeight-r.height-6,y))+'px';}
+  function position(x,y){const r=menu.getBoundingClientRect();menu.style.left=fitMenuAxis(x,innerWidth,r.width)+'px';menu.style.top=fitMenuAxis(y,innerHeight,r.height)+'px';}
   function rename(){
     const items=current().sceneItems.map(item=>({...item,sourceName:item.label,label:project.document.paint.objectNames?.[item.label]||item.label})),batch=snapshot.ids.length>1;
     menu.replaceChildren();menu.setAttribute('role','dialog');menu.setAttribute('aria-label',batch?'批量重命名':'重命名物体');
@@ -41,6 +41,11 @@ export function createSceneContextMenu({host,project,ctx,renderFlags,changeRende
     item('加入渲染','renderCamera',()=>change(true),canInclude);
     menu.showPopover();position(event.clientX,event.clientY);menu.querySelector('button:enabled')?.focus();
   }
-  menu.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();return;}if(event.target.closest('input')||!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;event.preventDefault();const buttons=[...menu.querySelectorAll('button:enabled')],index=buttons.indexOf(document.activeElement);buttons[event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowUp'?-1:1)+buttons.length)%buttons.length]?.focus();});
+  menu.addEventListener('keydown',event=>{
+    if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();return;}
+    if(event.target.closest('input')||!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
+    event.preventDefault();const buttons=[...menu.querySelectorAll('button:enabled')],index=buttons.indexOf(document.activeElement);
+    buttons[menuFocusIndex(buttons.length,index,event.key,true)]?.focus();
+  });
   return {open,dispose(){close();menu.remove();}};
 }

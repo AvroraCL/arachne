@@ -3,6 +3,7 @@ import {compositionKey} from './text-input.mjs';
 import {preferenceDefaults,brushDefaults,normalizeSettingsBundle,saveSettingsBundle} from './paint-preferences.mjs';
 import {sceneOptions} from './scene-options.mjs';
 import {setSelectValue,enhanceSelectMenu} from './paint-select.mjs';
+import {menuFocusIndex} from './uv-selection-geometry.mjs';
 
 const $=id=>document.getElementById(id);
 export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSettingsBundle(localStorage,raw),refresh,storageLabel='设置保存在此浏览器'}){
@@ -21,8 +22,8 @@ export function setupPaintSettings({snapshot,apply,canOpen,save=raw=>saveSetting
   for(const tab of tabs){
     tab.onclick=()=>showTab(tab.dataset.settingsTab);
     tab.onkeydown=event=>{
-      const index=tabs.indexOf(tab),next={ArrowDown:(index+1)%tabs.length,ArrowUp:(index+tabs.length-1)%tabs.length,Home:0,End:tabs.length-1}[event.key];
-      if(next===undefined)return;
+      if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
+      const next=menuFocusIndex(tabs.length,tabs.indexOf(tab),event.key,true);
       event.preventDefault();showTab(tabs[next].dataset.settingsTab);tabs[next].focus();
     };
   }

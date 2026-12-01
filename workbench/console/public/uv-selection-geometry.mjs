@@ -1254,6 +1254,20 @@ export function dragWorkspaceCorner(start,x,y,{left,top,width,height}){
 export const dragWorkspaceDivider=(ratio,offset,extent,snap)=>kernel.workspace_drag_divider(ratio,offset,extent,snap);
 export const stepWorkspaceDivider=(ratio,extent,direction,precise)=>kernel.workspace_step_divider(ratio,extent,direction,precise);
 export const workspaceDividerBorder=(boundary,edge,cursor,start,end)=>Boolean(kernel.workspace_divider_border(boundary,edge,cursor,start,end));
+const menuFocusKeys={ArrowUp:0,ArrowLeft:0,ArrowDown:1,ArrowRight:1,Home:2,End:3};
+export const menuFocusIndex=(count,index,key,wrap=false)=>Object.hasOwn(menuFocusKeys,key)
+  ?kernel.menu_focus_index(count,index,menuFocusKeys[key],wrap):-1;
+export const menuColumnRow=(count,row)=>kernel.menu_focus_index(count,row,4,false);
+export const fitMenuAxis=(anchor,viewport,size,margin=6)=>kernel.fit_menu_axis(anchor,viewport,size,margin);
+export const chromeMenuTop=(top,bottom,height,viewport)=>kernel.chrome_menu_top(top,bottom,height,viewport);
+export const selectMenuWidth=(anchor,viewport,preferred,gap)=>kernel.select_menu_width(anchor,viewport,preferred,gap);
+export function selectMenuPosition(rect,width,scrollHeight,preferredHeight,viewportWidth,viewportHeight,gap,alignRight){
+  const values=coordinates(10);
+  values.set([rect.left,rect.top,rect.right,rect.bottom,width,scrollHeight,preferredHeight,viewportWidth,viewportHeight,gap]);
+  kernel.position_select_menu(coordinatePointer,alignRight);
+  return {left:values[0],top:values[1],maxHeight:values[2]};
+}
+export const menuScrollOffset=(offset,top,height,viewport,head)=>kernel.menu_scroll_offset(offset,top,height,viewport,head);
 export const processRenderOptions=request=>projectJSON('process_render_options',request).value;
 export const processRenderOutput=request=>processRenderOptions({operation:'output',request});
 export function openRenderPreferences(initial){

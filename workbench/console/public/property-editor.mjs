@@ -1,4 +1,5 @@
 import {workspaceIcons} from './workspace-icons.mjs';
+import {menuFocusIndex} from './uv-selection-geometry.mjs';
 
 const el=(tag,cls)=>{const node=document.createElement(tag);if(cls)node.className=cls;return node;};
 
@@ -35,8 +36,7 @@ export function createPropertyEditorFrame({host,searchHost,state={},areaId,onCha
   rail.addEventListener('keydown',event=>{
     if(!['ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
     event.preventDefault();const keys=[...tabs.keys()],index=keys.indexOf(active);
-    const next=event.key==='Home'?0:event.key==='End'?keys.length-1:(index+(event.key==='ArrowUp'?-1:1)+keys.length)%keys.length;
-    select(keys[next],{focus:true});
+    select(keys[menuFocusIndex(keys.length,index,event.key,true)],{focus:true});
   });
   select(active,{persist:false});
   return {root,search,empty,footer,panel:key=>panels.get(key),select,get category(){return active;},

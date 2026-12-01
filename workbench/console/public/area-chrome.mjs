@@ -1,4 +1,5 @@
 import {workspaceIcons} from './workspace-icons.mjs';
+import {chromeMenuTop,fitMenuAxis,menuFocusIndex} from './uv-selection-geometry.mjs';
 
 const svg=content=>`<svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${content}</svg>`;
 export const areaIcons={
@@ -48,9 +49,9 @@ export function chromeMenu(menu,content){
   const state={content,point:null,focusOnOpen:null,position(){
     const r=menu.getBoundingClientRect(),height=content.getBoundingClientRect().height;
     const x=state.point?.x??r.right-content.offsetWidth;
-    content.style.left=Math.max(6,Math.min(innerWidth-content.offsetWidth-6,x))+'px';
+    content.style.left=fitMenuAxis(x,innerWidth,content.offsetWidth)+'px';
     const y=state.point?.y;
-    content.style.top=(y===undefined?(r.bottom+height+6<innerHeight?r.bottom+4:Math.max(6,r.top-height-4)):Math.max(6,Math.min(innerHeight-height-6,y)))+'px';
+    content.style.top=(y===undefined?chromeMenuTop(r.top,r.bottom,height,innerHeight):fitMenuAxis(y,innerHeight,height))+'px';
     if(state.focusOnOpen){focusEnd(state.focusOnOpen==='last');state.focusOnOpen=null;}
   }};menuPositions.set(menu,state);
   summary?.addEventListener('pointerdown',()=>{state.point=null;});
@@ -72,8 +73,7 @@ export function chromeMenu(menu,content){
     if(!visible.length)return;
     event.preventDefault();event.stopPropagation();
     const index=visible.indexOf(document.activeElement);
-    const next=event.key==='Home'?0:event.key==='End'?visible.length-1:index<0?(event.key==='ArrowUp'?visible.length-1:0):(index+(event.key==='ArrowUp'?-1:1)+visible.length)%visible.length;
-    visible[next].focus();
+    visible[menuFocusIndex(visible.length,index,event.key,true)].focus();
   });
   menu.addEventListener('toggle',()=>{
     if(!menu.open){if(content.matches(':popover-open'))content.hidePopover();return;}
@@ -97,7 +97,7 @@ export function createContextActions(label,onError){
     if(!['Escape','ArrowDown','ArrowUp','Home','End'].includes(event.key))return;event.preventDefault();event.stopPropagation();
     if(event.key==='Escape'){close();return;}
     const buttons=[...menu.querySelectorAll('button:enabled')],index=buttons.indexOf(document.activeElement);
-    buttons[event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowUp'?-1:1)+buttons.length)%buttons.length]?.focus();
+    buttons[menuFocusIndex(buttons.length,index,event.key,true)]?.focus();
   };
   return {bindTrigger(button){
     button.classList.add('context-menu-trigger');
@@ -114,7 +114,9 @@ export function createContextActions(label,onError){
       icon.className='scene-menu-icon';icon.innerHTML=workspaceIcons[item.icon]||areaIcons[item.icon]||'';text.className='scene-menu-label';text.textContent=item.label;shortcut.textContent=item.shortcut||'';shortcut.setAttribute('aria-hidden','true');button.append(icon,text,shortcut);
       button.onclick=()=>{close();Promise.resolve().then(item.run).catch(onError);};menu.append(button);
     }
-    menu.showPopover();const {width,height}=menu.getBoundingClientRect();menu.style.left=Math.max(6,Math.min(innerWidth-width-6,event.clientX))+'px';menu.style.top=Math.max(6,Math.min(innerHeight-height-6,event.clientY))+'px';menu.querySelector('button:enabled')?.focus();
+    menu.showPopover();const {width,height}=menu.getBoundingClientRect();
+    menu.style.left=fitMenuAxis(event.clientX,innerWidth,width)+'px';menu.style.top=fitMenuAxis(event.clientY,innerHeight,height)+'px';
+    menu.querySelector('button:enabled')?.focus();
   },close,dispose(){close();menu.remove();}};
 }
 export function libraryBrowseControls(ctx,...controls){

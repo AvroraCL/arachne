@@ -173,6 +173,8 @@ mod surface_bindings;
 mod vector_geometry;
 mod warp;
 #[cfg(target_arch = "wasm32")]
+mod menu_geometry;
+#[cfg(target_arch = "wasm32")]
 mod workspace_geometry;
 
 type Point = [f64; 2];

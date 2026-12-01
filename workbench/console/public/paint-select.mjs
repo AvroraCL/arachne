@@ -1,4 +1,5 @@
 import {compositionKey} from './text-input.mjs';
+import {menuFocusIndex,menuColumnRow,selectMenuWidth,selectMenuPosition,menuScrollOffset} from './uv-selection-geometry.mjs';
 
 // Custom select, with the existing select as the source of value and events.
 const controls=new WeakMap();
@@ -18,18 +19,12 @@ function closeMenu(restoreFocus=false){
 function positionMenu(wrapper,menu,contentWidth){
   const rect=wrapper.getBoundingClientRect(),style=getComputedStyle(menu),gap=parseFloat(style.getPropertyValue('--select-menu-gap'))||6;
   if(!rect.width||!rect.height){closeMenu();return;}
-  const width=Math.min(innerWidth-gap*2,Math.max(rect.width,parseFloat(style.getPropertyValue('--select-menu-width'))||contentWidth));
-  const below=innerHeight-rect.bottom-gap,above=rect.top-gap;
+  const width=selectMenuWidth(rect.width,innerWidth,parseFloat(style.getPropertyValue('--select-menu-width'))||contentWidth,gap);
   menu.style.width=Math.round(width)+'px';
-  const preferredHeight=parseFloat(style.getPropertyValue('--select-menu-height'));
-  const limit=preferredHeight||260;
-  const height=Math.min(menu.scrollHeight+2,limit);
-  const opensAbove=below<(preferredHeight?height:Math.min(height,160))&&above>below;
-  const room=Math.max(0,Math.min(limit,(opensAbove?above:below)-gap));
-  menu.style.maxHeight=Math.floor(room)+'px';
-  const anchor=style.getPropertyValue('--select-menu-align').trim()==='right'?rect.right-width:rect.left;
-  menu.style.left=Math.round(Math.max(gap,Math.min(anchor,innerWidth-gap-width)))+'px';
-  menu.style.top=Math.round(opensAbove?rect.top-gap-Math.min(height,room):rect.bottom+gap)+'px';
+  const preferredHeight=parseFloat(style.getPropertyValue('--select-menu-height'))||0;
+  const alignRight=style.getPropertyValue('--select-menu-align').trim()==='right';
+  const {left,top,maxHeight}=selectMenuPosition(rect,width,menu.scrollHeight,preferredHeight,innerWidth,innerHeight,gap,alignRight);
+  menu.style.maxHeight=maxHeight+'px';menu.style.left=left+'px';menu.style.top=top+'px';
 }
 
 function openMenu(select,wrapper,button){
@@ -60,9 +55,9 @@ function openMenu(select,wrapper,button){
       menu.setAttribute('aria-activedescendant',focused.id);
       search?.setAttribute('aria-activedescendant',focused.id);
       if(scroll){
-        const top=focused.offsetTop,bottom=top+focused.offsetHeight,head=search?search.offsetHeight+10:5;
-        if(top<menu.scrollTop+head)menu.scrollTop=top-head;
-        else if(bottom>menu.scrollTop+menu.clientHeight-5)menu.scrollTop=bottom-menu.clientHeight+5;
+        const offset=menu.scrollTop,head=search?search.offsetHeight+10:5;
+        const next=menuScrollOffset(offset,focused.offsetTop,focused.offsetHeight,menu.clientHeight,head);
+        if(next!==offset)menu.scrollTop=next;
       }
     }else{menu.removeAttribute('aria-activedescendant');search?.removeAttribute('aria-activedescendant');}
   }
@@ -159,7 +154,8 @@ function openMenu(select,wrapper,button){
     const columns=groups.size>1&&getComputedStyle(menu).gridTemplateColumns.split(' ').length>1;
     if(columns&&['ArrowLeft','ArrowRight'].includes(event.key)){
       event.preventDefault();event.stopPropagation();const columns=[...groups.values()],column=focused?.parentElement,index=columns.indexOf(column),rows=enabled().filter(item=>item.parentElement===column),row=rows.indexOf(focused);
-      const target=columns[Math.max(0,Math.min(columns.length-1,index+(event.key==='ArrowLeft'?-1:1)))],choices=enabled().filter(item=>item.parentElement===target);focus(choices[Math.min(Math.max(row,0),choices.length-1)]);return;
+      const target=columns[menuFocusIndex(columns.length,index,event.key)],choices=enabled().filter(item=>item.parentElement===target);
+      focus(choices[menuColumnRow(choices.length,row)]);return;
     }
     if(['Escape','ArrowDown','ArrowUp','Home','End','Enter',' '].includes(event.key)){
       if(search&&event.target===search&&[' ','Home','End'].includes(event.key))return;
@@ -167,8 +163,7 @@ function openMenu(select,wrapper,button){
       if(event.key==='Escape'){closeMenu(true);return;}
       if(event.key==='Enter'||event.key===' '){focused?.click();return;}
       const choices=columns&&focused?enabled().filter(item=>item.parentElement===focused.parentElement):enabled(),index=choices.indexOf(focused);
-      const next={Home:0,End:choices.length-1,ArrowDown:Math.min(choices.length-1,index+1),ArrowUp:Math.max(0,index-1)}[event.key];
-      focus(choices[next]);return;
+      focus(choices[menuFocusIndex(choices.length,index,event.key)]);return;
     }
     if(!search&&event.key.length===1&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
       event.preventDefault();event.stopPropagation();

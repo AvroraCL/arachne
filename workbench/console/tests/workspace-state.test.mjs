@@ -3,6 +3,7 @@ import {area,split,leaves,validateLayout,workspacePreset,splitArea,changeEditor,
 import {createProjectState} from '../public/project-state.mjs';import {createEditorRegistry} from '../public/editor-registry.mjs';
 import {createViewportProjectViews} from '../public/viewport-project-views.mjs';
 import {dragWorkspaceCorner,dragWorkspaceDivider,stepWorkspaceDivider,workspaceDividerBorder} from '../public/uv-selection-geometry.mjs';
+import {chromeMenuTop,fitMenuAxis,menuColumnRow,menuFocusIndex,menuScrollOffset,selectMenuPosition,selectMenuWidth} from '../public/uv-selection-geometry.mjs';
 test('workspace presets are layouts only and every area can switch independently',()=>{
   for(const name of ['modeling','material','drawing']){const tree=workspacePreset(name);validateLayout(tree);for(const a of leaves(tree)){const changed=changeEditor(tree,a.id,'console');assert.equal(leaves(changed).find(n=>n.id===a.id).editor,'console');assert.equal(leaves(tree).find(n=>n.id===a.id).editor,a.editor);}}
 });
@@ -88,6 +89,33 @@ test('workspace gestures preserve axis thresholds, snapping and narrow-pane limi
   assert.equal(workspaceDividerBorder(599.5,600,150,150,450),true);
   assert.equal(workspaceDividerBorder(599,600,150,150,450),false);
   assert.equal(workspaceDividerBorder(599.5,600,149,150,450),false);
+});
+test('menu navigation wraps command lists and stops at select edges',()=>{
+  assert.equal(menuFocusIndex(5,0,'ArrowUp',true),4);
+  assert.equal(menuFocusIndex(5,4,'ArrowDown',true),0);
+  assert.equal(menuFocusIndex(5,0,'ArrowUp'),0);
+  assert.equal(menuFocusIndex(5,4,'ArrowDown'),4);
+  assert.equal(menuFocusIndex(3,-1,'ArrowUp',true),2);
+  assert.equal(menuFocusIndex(5,2,'Home'),0);
+  assert.equal(menuFocusIndex(5,2,'End'),4);
+  assert.equal(menuFocusIndex(3,2,'ArrowRight'),2);
+  assert.equal(menuFocusIndex(0,-1,'ArrowDown'),-1);
+  assert.equal(menuFocusIndex(5,2,'Enter'),-1);
+  assert.equal(menuColumnRow(2,4),1);
+  assert.equal(menuColumnRow(0,4),-1);
+});
+test('floating menus preserve viewport margins and selected row visibility',()=>{
+  assert.equal(fitMenuAxis(470,500,150),344);
+  assert.equal(fitMenuAxis(20,100,150),6);
+  assert.equal(chromeMenuTop(40,70,90,500),74);
+  assert.equal(chromeMenuTop(400,430,120,500),276);
+  assert.equal(selectMenuWidth(90,140,240,6),128);
+  const anchor={left:405,top:410,right:495,bottom:450};
+  assert.deepEqual(selectMenuPosition(anchor,200,225,0,500,500,6,true),{left:294,top:177,maxHeight:260});
+  assert.deepEqual(selectMenuPosition({...anchor,top:20,bottom:60},200,225,100,500,500,6,false),{left:294,top:66,maxHeight:100});
+  assert.equal(menuScrollOffset(40,65,20,100,35),30);
+  assert.equal(menuScrollOffset(40,130,20,100,35),55);
+  assert.equal(menuScrollOffset(40,90,20,100,35),40);
 });
 test('corrupt saved trees and excessive splits are rejected',()=>{
   assert.throws(()=>validateLayout(split('z',area('viewport','a'),area('shader','b'))));assert.throws(()=>validateLayout(split('x',area('viewport','a'),area('shader','a'))));
