@@ -7,15 +7,19 @@ use std::collections::{HashMap, HashSet};
 mod edit;
 pub(super) mod library;
 pub(super) mod paint;
+mod ramp_edit;
 mod schema;
 mod texture_maps;
 
 use schema::{NodeSpecs, SCHEMA};
 
 pub(super) fn working_space_label(space: &str) -> Option<&'static str> {
-    SCHEMA.ui["colorGroups"].as_array()?.iter()
+    SCHEMA.ui["colorGroups"]
+        .as_array()?
+        .iter()
         .flat_map(|group| group[1].as_array().into_iter().flatten())
-        .find(|choice| choice[0] == space)?[1].as_str()
+        .find(|choice| choice[0] == space)?[1]
+        .as_str()
 }
 
 pub(super) fn valid_paint_channel(key: &str) -> bool {
@@ -460,24 +464,12 @@ impl Request {
         defaults: &Map<String, Value>,
     ) -> Result<(), &'static str> {
         let (valid, error) = match (kind, key) {
-            ("ramp", "stops") => {
-                let mut last = 0.0;
-                let valid = value.as_array().is_some_and(|stops| {
-                    stops.iter().all(|stop| {
-                        exact(stop, &["position", "color"]).is_some()
-                            && color(&stop["color"])
-                            && stop["position"].as_f64().is_some_and(|pos| {
-                                let valid = pos > last && pos < 1.0;
-                                last = pos;
-                                valid
-                            })
-                    })
-                });
-                (
-                    valid,
-                    "渐变中间色标的位置必须在两端之间，按位置排序且不能重合",
-                )
-            }
+            ("ramp", "stops") => (
+                value
+                    .as_array()
+                    .is_some_and(|stops| ramp_edit::valid_stops(stops)),
+                "渐变中间色标的位置必须在两端之间，按位置排序且不能重合",
+            ),
             ("wave", "pattern" | "profile") => (
                 value
                     .as_str()

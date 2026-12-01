@@ -1,4 +1,4 @@
-use super::{exact, id, Action, Domain, ImageAsset, Request as GraphRequest, SCHEMA};
+use super::{exact, id, links, Action, Domain, ImageAsset, Request as GraphRequest, SCHEMA};
 use indexmap::IndexSet;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -22,6 +22,7 @@ enum Operation {
     Validate,
     Edit { command: Value, referenced: bool },
     Dependencies { kind: Kind, graph: Value },
+    Thumbnail { graph: Value },
 }
 
 #[derive(Deserialize)]
@@ -74,6 +75,7 @@ fn run(mut request: Request) -> Result<Value, String> {
 
     let (command, referenced) = match &request.operation {
         Operation::Dependencies { kind, graph } => return request.dependencies(*kind, graph),
+        Operation::Thumbnail { graph } => return Ok(material_thumbnail(graph)),
         Operation::Validate => return request.validate(),
         Operation::Edit {
             command,
@@ -113,6 +115,47 @@ fn run(mut request: Request) -> Result<Value, String> {
     entries.insert(key.into(), item.clone());
     request.validate()?;
     Ok(item)
+}
+
+fn material_thumbnail(graph: &Value) -> Value {
+    fn swatch(node: &Value) -> Option<&str> {
+        node["params"]["color"]
+            .as_str()
+            .filter(|color| !color.is_empty())
+    }
+    let nodes = graph["nodes"].as_array().map_or(&[][..], Vec::as_slice);
+    let node_of_type = |kind| nodes.iter().find(|node| node["type"] == kind);
+    let pbr = node_of_type("pbr");
+    let color = node_of_type("color")
+        .and_then(swatch)
+        .or_else(|| pbr.and_then(swatch))
+        .unwrap_or("#808080");
+
+    let texture = (|| {
+        let connections = links(graph).ok()?;
+        let pbr = pbr?["id"].as_str()?;
+        let mut source = connections
+            .iter()
+            .find(|link| link.to.node == pbr && link.to.port == "color")?
+            .from
+            .node;
+        for _ in nodes {
+            let node = nodes.iter().find(|node| node["id"] == source)?;
+            match node["type"].as_str()? {
+                "image" => return node["params"]["asset"].as_str().filter(|id| !id.is_empty()),
+                "reroute" => {
+                    source = connections
+                        .iter()
+                        .find(|link| link.to.node == source)?
+                        .from
+                        .node;
+                }
+                _ => break,
+            }
+        }
+        None
+    })();
+    json!({"color":color,"asset":texture})
 }
 
 fn command_fields(command: &Value) -> Result<(Kind, &str, &str), &'static str> {

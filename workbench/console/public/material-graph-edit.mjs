@@ -67,6 +67,10 @@ export function cutMaterialWires(graph,keys,assets={}){
   return editNodeGraph(graph,{kind:'cutWires',keys:[...keys]},assets);
 }
 
+export function editMaterialRamp(params,edit){
+  return processMaterialGraph({domain:'f_16xl',action:'edit',operation:{kind:'ramp',params,edit}});
+}
+
 export function rerouteMaterialLinks(graph,crossings,assets={},id=newId){
   return editNodeGraph(graph,{kind:'reroute',crossings:crossings.map(({key,point})=>({key,point,id:id()}))},assets);
 }

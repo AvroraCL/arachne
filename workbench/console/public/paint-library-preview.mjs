@@ -1,4 +1,4 @@
-import {evaluateBrushGraph} from './paint-library.mjs';
+import {evaluateBrushGraph,materialThumbnail} from './paint-library.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
 import {compositionKey} from './text-input.mjs';
 import {applyBrushLibraryGrain,brushLibraryAsset,brushLibraryStamps} from './uv-selection-geometry.mjs';
@@ -75,18 +75,9 @@ export function resourcePreview(kind,item,assetUrl){
   }else{
     const sphere=document.createElement('span');
     sphere.className='library-sphere';
-    const nodes=item.graph.nodes;
-    const pbr=nodes.find(node=>node.type==='pbr'),color=nodes.find(node=>node.type==='color');
-    const links=item.graph.links;
-    let from=links.find(link=>link.to.node===pbr?.id&&link.to.port==='color')?.from;
-    let texture=null;
-    while(from){
-      const node=nodes.find(item=>item.id===from.node);
-      if(node?.type==='image'&&node.params.asset){texture=node;break;}
-      from=node?.type==='reroute'?links.find(link=>link.to.node===node.id)?.from:null;
-    }
-    sphere.style.setProperty('--material-color',color?.params.color||pbr?.params.color||'#808080');
-    if(texture)sphere.append(previewImage(assetUrl(texture.params.asset)));
+    const {color,asset}=materialThumbnail(item.graph);
+    sphere.style.setProperty('--material-color',color);
+    if(asset)sphere.append(previewImage(assetUrl(asset)));
     preview.append(sphere);
   }
   return preview;

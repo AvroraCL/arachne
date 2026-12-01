@@ -9,6 +9,7 @@ export function isBrushImage(asset){
 export function libraryDependencies(kind,graph,assets){
   return projectLibrary({operation:'dependencies',kind,graph},assets);
 }
+export const materialThumbnail=graph=>projectLibrary({operation:'thumbnail',graph});
 // Preserve the project's UTF-16 names across the Rust JSON boundary.
 function encodeItem(item){
   if(!record(item)||!Object.hasOwn(item,'name'))return item;

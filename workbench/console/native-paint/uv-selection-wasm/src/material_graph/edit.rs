@@ -80,6 +80,11 @@ pub(super) enum Operation {
     CutWires {
         keys: Vec<String>,
     },
+    #[cfg(target_arch = "wasm32")]
+    Ramp {
+        params: super::ramp_edit::Ramp,
+        edit: super::ramp_edit::Edit,
+    },
     Reroute {
         crossings: Vec<Crossing>,
     },
@@ -239,6 +244,8 @@ pub(super) fn apply(request: &Request, mut graph: Value) -> Result<Value, String
                 .collect::<Result<_, _>>()?;
             edit_parsed_links(request, graph, &removed, Vec::new())
         }
+        #[cfg(target_arch = "wasm32")]
+        Operation::Ramp { params, edit } => Ok(json!(params.apply(edit))),
         Operation::Reroute { crossings } => {
             for crossing in crossings {
                 let crossing_key: [&str; 4] =
