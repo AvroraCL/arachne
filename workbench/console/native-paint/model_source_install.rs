@@ -65,8 +65,18 @@ struct Installed<'a, T> {
 }
 
 pub fn install_glb_registration(data: &Path, staging: &Path, output: impl Write) -> Result<()> {
+    install_checked_glb_registration(data, staging, |_| Ok(()), output)
+}
+
+pub fn install_checked_glb_registration(
+    data: &Path,
+    staging: &Path,
+    check: impl FnOnce(&Value) -> Result<()>,
+    output: impl Write,
+) -> Result<()> {
     let target = Target::unique(data);
     let document = target.document(staging)?;
+    check(&document)?;
     target.publish(staging, &document, output)
 }
 

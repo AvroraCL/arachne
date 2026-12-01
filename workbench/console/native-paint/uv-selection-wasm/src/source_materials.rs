@@ -17,9 +17,9 @@ const CHANNELS: [&str; 4] = ["color", "metallic", "roughness", "transmission"];
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Registered {
-    materials: Vec<String>,
+    pub(crate) materials: Vec<String>,
     // An unnamed glTF material can carry the transmission extension.
-    transmission_materials: Vec<Option<String>>,
+    pub(crate) transmission_materials: Vec<Option<String>>,
 }
 
 fn fields<'a>(value: Option<&'a Value>, names: &[&str]) -> Result<&'a Object> {

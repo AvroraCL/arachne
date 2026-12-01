@@ -6,7 +6,7 @@ use serde_json::value::RawValue;
 use arachne_paint::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Component, Path};
 
 #[derive(Deserialize)]
@@ -139,7 +139,7 @@ pub(crate) struct ArchiveGeometry {
 }
 
 impl ArchiveGeometry {
-    fn matches(&self, source: &Source) -> io::Result<bool> {
+    pub(crate) fn matches(&self, source: &Source) -> io::Result<bool> {
         Ok(source.binding_version == 2
             && (source.format.as_deref() == Some("glb") || source.material == "f_16xl")
             && source.material == self.material
@@ -192,15 +192,6 @@ pub(crate) fn find_archive_project(
         }
     }
     Ok(None)
-}
-
-pub(crate) fn check_archive_source(input: impl Read) -> Result<(), Box<dyn std::error::Error>> {
-    let (geometry, source): (ArchiveGeometry, Source) = serde_json::from_reader(input)?;
-    if !geometry.matches(&source)? {
-        return Err("包内登记模型与工程清单不一致".into());
-    }
-    verify_files(source, &mut vec![0; 512 * 1024])?;
-    Ok(())
 }
 
 #[cfg(test)]

@@ -319,7 +319,7 @@ mod glb_description;
 pub use glb_description::{write_glb_description, write_glb_project};
 mod model_import;
 mod model_source_install;
-pub use model_source_install::{install_glb_registration, register_primitive};
+pub use model_source_install::{install_checked_glb_registration, install_glb_registration, register_primitive};
 pub use model_import::prepare_model_import;
 #[path = "uv-selection-wasm/src/model_binding.rs"]
 mod model_binding;
@@ -342,6 +342,7 @@ pub use model_update::prepare_glb_update;
 mod model_file_binding;
 mod legacy_history;
 pub use model_file_binding::{
+    read_registered_material_slots,
     write_bound_model, write_legacy_migration_history, write_model_metadata, write_registered_viewport, write_render_scene_info,
     write_viewport_manifest_files,
 };

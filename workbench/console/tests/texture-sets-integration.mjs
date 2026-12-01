@@ -233,16 +233,14 @@ async function verifyTextureCommands(doc,route){
     console.log('PASS 4K cache reused across revisions, copied maps verified independently and both stacks embedded in GLB');
   }
   if(archiveSmoke){
-    const {unzipSync}=await import('three/addons/libs/fflate.module.js');
+    const {unzipSync,zipSync}=await import('three/addons/libs/fflate.module.js');
     const readArchive=async url=>{
       const response=await fetch(origin+url);
       assert.equal(response.status,200);
       return Buffer.from(await response.arrayBuffer());
     };
     const backup=await finished(await json(paint+'/backup',{revision:doc.revision}));
-    const backupZip=unzipSync(await readArchive(backup.archiveUrl),{
-      filter:({name})=>name==='project-report.json'||name==='editable/manifest.json'
-    });
+    const backupZip=unzipSync(await readArchive(backup.archiveUrl));
     const backupReport=JSON.parse(Buffer.from(backupZip['project-report.json']));
     assert.equal(backup.portable,true);
     assert.equal(backupReport.revision,doc.revision);
@@ -336,9 +334,32 @@ async function verifyTextureCommands(doc,route){
     const fixture=await launchFixture(clean);
     try{
       await until(()=>fetch(fixture.origin+'/api/health').then(r=>r.ok,()=>false),'独立恢复服务');
-      const restored=await fetch(fixture.origin+'/api/projects/paint-import',{
-        method:'POST',headers:{Origin:fixture.origin,'Content-Type':'application/zip'},body:deliveryBytes
+      const restore=bytes=>fetch(fixture.origin+'/api/projects/paint-import',{
+        method:'POST',headers:{Origin:fixture.origin,'Content-Type':'application/zip'},body:bytes
       });
+      const manifestPath='editable/manifest.json',reportPath='project-report.json';
+      const editBackup=edit=>{
+        const manifest=JSON.parse(Buffer.from(backupZip[manifestPath]));
+        const report=structuredClone(backupReport);
+        edit(manifest);
+        const bytes=Buffer.from(JSON.stringify(manifest));
+        report.editable.geometry=manifest.geometry;
+        report.fileSha256[manifestPath]=createHash('sha256').update(bytes).digest('hex');
+        return zipSync({...backupZip,[manifestPath]:bytes,[reportPath]:Buffer.from(JSON.stringify(report))},{level:1});
+      };
+      const wrongModel=await restore(editBackup(manifest=>{manifest.geometry.registrationSha256='0'.repeat(64);}));
+      assert.equal(wrongModel.status,400);
+      assert.match((await wrongModel.json()).error,/包内登记模型与工程清单不一致/);
+      const unlistedSlot=await restore(editBackup(manifest=>{
+        manifest.paint.textureSets={'外壳备用':manifest.paint.textureSets.Latch};
+      }));
+      assert.equal(unlistedSlot.status,400);
+      assert.match((await unlistedSlot.json()).error,/纹理集与登记的材质槽不匹配/);
+      assert.deepEqual(await (await fetch(fixture.origin+'/api/projects')).json(),[]);
+      const registrations=await fs.readdir(path.join(clean,'model-sources'))
+        .catch(error=>{if(error.code==='ENOENT')return [];throw error;});
+      assert.deepEqual(registrations,[]);
+      const restored=await restore(deliveryBytes);
       const next=await restored.json();
       assert.equal(restored.status,201,JSON.stringify(next).slice(0,200));
       const response=await fetch(fixture.origin+'/api/projects/'+next.id);

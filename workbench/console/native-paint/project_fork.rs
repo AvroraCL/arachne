@@ -225,7 +225,9 @@ impl Drop for Stage {
 
 fn execute(projects: &Path, mut request: Request) -> Result<Fork> {
     if let Some(check) = &request.restore_check {
-        check.validate(&request.snapshot)?;
+        check.validate(&request.snapshot).map_err(|error| CopyError {
+            error: error.to_string(), status: None,
+        })?;
     }
     let id = Uuid::new_v4().to_string();
     let mut stage = Stage::create(projects)?;

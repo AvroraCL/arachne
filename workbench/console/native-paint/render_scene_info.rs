@@ -82,10 +82,10 @@ fn color([r, g, b, _alpha]: [f64; 4]) -> String {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Summary<'a> {
     source_sha256: &'a str,
-    texture_slots: IndexMap<String, Value>,
+    pub(crate) texture_slots: IndexMap<String, Value>,
     visibility: render_visibility::Flags,
-    materials: Vec<String>,
-    transmission_materials: Vec<Option<String>>,
+    pub(crate) materials: Vec<String>,
+    pub(crate) transmission_materials: Vec<Option<String>>,
 }
 
 pub(super) fn inspect<'a>(

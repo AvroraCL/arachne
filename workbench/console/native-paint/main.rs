@@ -172,8 +172,8 @@ fn main() -> ExitCode {
             if !flags.is_empty() { watch_owner(); }
             arachne_paint::copy_migrated_assets(Path::new(config), Path::new(output))
         }
-        [command] if command == "check-archive-source" =>
-            registration_fingerprint::check_archive_source(io::stdin().lock()),
+        [command, data, staging] if command == "install-archive-registration" =>
+            restore_archive::install_registration(Path::new(data), Path::new(staging), io::stdin().lock(), io::stdout().lock()),
         [command, folder, input] if command == "describe-glb-registration" =>
             arachne_paint::write_glb_description(Path::new(folder), Path::new(input), io::BufWriter::new(io::stdout().lock())),
         [command, folder, input, id] if command == "describe-glb-project" =>
@@ -339,7 +339,7 @@ fn main() -> ExitCode {
                 None => Err("控制台进程或地址无效".into()),
             }
         }
-        _ => Err(concat!("用法：arachne-paint-tools pack-workbench-project|paint-glb|model-glb|prepare-archive-restore ZIP STAGING PROJECTS、check-archive-source、",
+        _ => Err(concat!("用法：arachne-paint-tools pack-workbench-project|paint-glb|model-glb|prepare-archive-restore ZIP STAGING PROJECTS、install-archive-registration DATA STAGING、",
             "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、verify-files、personal-library-files、personal-library-index、image-selection、image-selection-preview、check-runtime KERNEL [FILE ...]、",
             "demo-glb GLB、seed-native-demo CONSOLE TIMESTAMP、stage-release-demo CONSOLE WORKSPACE TIMESTAMP、install-release-demo CONSOLE DATA、primitive-glb KIND NAME、glb-register CONFIG、describe-glb-registration FOLDER INPUT、describe-glb-project FOLDER INPUT ID、install-glb-registration DATA STAGING、register-primitive DATA KIND NAME --owned、import-model-registration CONFIG --owned、gltf-embed CONFIG、install-legacy-glb CONFIG、legacy-topology CONFIG、legacy-viewport CONFIG、legacy-atlas CACHE、legacy-guides FOLDER、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
             "material-images|material-profiles|bake-material-fills|document-photo CONFIG、prepare-material-maps CONFIG --owned、prepare-document-photo CONFIG ENCODED_LENGTH、prepare-png-upload DIRECTORY、generate-icc-profiles DIRECTORY [FAMILY]、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、run-blender ROLE CONSOLE [ARGS ...]、resolve-blender PLATFORM、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...] 或 claim-service-profile DATA PID URL").into()),

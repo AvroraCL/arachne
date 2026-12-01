@@ -25,10 +25,10 @@ import {isDeepStrictEqual,promisify} from 'node:util';
 import {execFile} from 'node:child_process';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
-import {ROOT,read,commit,forkProject,projectDir,hash,atomic} from './store.mjs';
+import {ROOT,DATA,read,commit,forkProject,projectDir,hash,atomic} from './store.mjs';
 import {workspacePathLayout} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
-import {seedGlbSlotMaps,installGlbRegistration} from './model-registration.mjs';
+import {seedGlbSlotMaps,publishWithRegistration} from './model-registration.mjs';
 import {planMeshMapOperation,installProjectSlotAssets,checkProjectPngSnapshot,publishProjectPreparedAssets,
   validProjectFont,publishProjectFont} from './project-transaction.mjs';
 import {primitiveRegistration} from './primitive-model.mjs';
@@ -1073,7 +1073,7 @@ async function restoreArchiveFiles(args,fallback,{input,signal,maxBuffer=256*102
 }
 export async function restorePaint(archive,scratch){
   const folder=path.join(scratch,'editable');
-  const {manifest,source}=JSON.parse(await restoreArchiveFiles(
+  const {manifest,source,hasRegistration}=JSON.parse(await restoreArchiveFiles(
     ['prepare-archive-restore',archive,folder,path.dirname(projectDir(nativeDemoProjectId))],'无法读取涂装 ZIP',{
       input:{layout:workspacePathLayout(),preferred:[nativeDemoProjectId,demoProjectId]},
       maxBuffer:buffers.MAX_STRING_LENGTH
@@ -1088,24 +1088,25 @@ export async function restorePaint(archive,scratch){
   Object.assign(paint,normalizeProjectRender(manifest.paint,true));
   validate({paint},{unpackBlocks:true});
   const restore=async source=>{
-    const registered=textureSets||sourceMaterials?await renderSceneObjects(source):null;
+    const glbSource=source.source.format==='glb'?source.source.reviewSource:undefined;
+    const registered=!glbSource&&(textureSets||sourceMaterials)?await renderSceneObjects(source):null;
     const scene=registered&&{
       textureSlots:Object.keys(registered.textureSlots),materials:registered.materials,transmissionMaterials:registered.transmissionMaterials
     };
     const doc=paintTemplate(source,paint);
     if(manifest.modeling)doc.modeling=manifest.modeling;
     return forkProject(source.id,doc,manifest.name,{
-      restoredPaintSource:Object.keys(assets).length?folder:undefined,restoreCheck:{geometry,scene}
+      restoredPaintSource:Object.keys(assets).length?folder:undefined,restoreCheck:{geometry,scene,glbSource}
     });
   };
   if(source)return restore(source);
-  const registration=path.join(folder,'registration');
-  if(fs.existsSync(registration))return installGlbRegistration(registration,async candidate=>{
-    await restoreArchiveFiles(['check-archive-source'],'包内登记模型与工程清单不一致',{
-      input:[geometry,candidate.source]
-    });
-    return restore(candidate);
-  });
+  if(hasRegistration){
+    const {folder:installed,value}=JSON.parse(await restoreArchiveFiles(
+      ['install-archive-registration',DATA,path.join(folder,'registration')],'GLB 登记失败',{
+        input:geometry,maxBuffer:buffers.MAX_STRING_LENGTH
+      }));
+    return publishWithRegistration(installed,()=>restore(value));
+  }
   throw Error('本机没有与交付包模型和 UV 缓存一致的登记工程');
 }
 const setBakeDirectory=name=>processMaterialDelivery({action:'directory',name});

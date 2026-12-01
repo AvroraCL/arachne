@@ -55,7 +55,7 @@ export async function updateProjectGlb(doc,revision,input,scratch){
     return next;
   },'更新工程模型'));
 }
-async function publishWithRegistration(folder,create){
+export async function publishWithRegistration(folder,create){
   try{return await create();}
   catch(error){await fs.rm(folder,{recursive:true,force:true});throw error;}
 }

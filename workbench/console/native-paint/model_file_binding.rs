@@ -271,13 +271,27 @@ pub fn write_render_scene_info(
     source_sha256: &str,
     mut output: impl Write,
 ) -> Result<()> {
+    let scene = read_render_scene_info(file, source_sha256)?;
+    serde_json::to_writer(&mut output, &scene)?;
+    output.flush()?;
+    Ok(())
+}
+
+pub fn read_registered_material_slots(
+    file: &Path, source_sha256: &str,
+) -> Result<(std::collections::BTreeSet<String>, crate::RegisteredSourceMaterials)> {
+    let scene = read_render_scene_info(file, source_sha256)?;
+    Ok((scene.texture_slots.into_keys().collect(), crate::RegisteredSourceMaterials {
+        materials: scene.materials,
+        transmission_materials: scene.transmission_materials,
+    }))
+}
+
+fn read_render_scene_info<'a>(file: &Path, source_sha256: &'a str) -> Result<render_scene_info::Summary<'a>> {
     let mut model = open_registered(file)?;
     let registration = read_registration(file.parent().ok_or(MISSING_MODEL)?)?;
     let viewport = registered_viewport::check(&registration, source_sha256)?;
     let (_, metadata) = read_description(&mut model)?;
     let flags = viewport.render_visibility.unwrap_or(RawValue::NULL).get();
-    let scene = render_scene_info::inspect(&metadata, flags.as_bytes(), source_sha256)?;
-    serde_json::to_writer(&mut output, &scene)?;
-    output.flush()?;
-    Ok(())
+    Ok(render_scene_info::inspect(&metadata, flags.as_bytes(), source_sha256)?)
 }

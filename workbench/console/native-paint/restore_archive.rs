@@ -3,7 +3,7 @@
 use crate::archive_json;
 use crate::archive_json::is_digest;
 use crate::editable_manifest::{MANIFEST, PAINT_FIELDS, PROJECT_FORMAT, REGISTRATION, SURFACE};
-use crate::registration_fingerprint::{find_archive_project, ArchiveGeometry};
+use crate::registration_fingerprint::{find_archive_project, ArchiveGeometry, Source};
 use arachne_paint::asset_png::{asset_png_dimensions, ASSET_LIMIT};
 #[cfg(test)]
 use arachne_paint::asset_png::INVALID_ASSET_PNG;
@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use zip::{read::ZipFile, ZipArchive};
 
 const MIB: u64 = 1 << 20;
@@ -464,22 +464,42 @@ pub(crate) fn prepare(
     #[derive(Deserialize)]
     struct Manifest { geometry: ArchiveGeometry }
     #[derive(Serialize)]
-    struct Prepared { manifest: Box<RawValue>, source: Option<Box<RawValue>> }
+    #[serde(rename_all = "camelCase")]
+    struct Prepared {
+        manifest: Box<RawValue>,
+        source: Option<Box<RawValue>>,
+        has_registration: bool,
+    }
 
     let Request { layout, preferred } = serde_json::from_reader(input)?;
     fs::create_dir(staging)?;
     let manifest = unpack(archive, staging)?;
     let Manifest { geometry } = serde_json::from_str(manifest.get())?;
     let source = find_archive_project(projects, &layout, &preferred, &geometry)?;
-    serde_json::to_writer(&mut output, &Prepared { manifest, source })?;
+    let has_registration = staging.join("registration").is_dir();
+    serde_json::to_writer(&mut output, &Prepared { manifest, source, has_registration })?;
     output.flush()?;
     Ok(())
 }
 
+pub(crate) fn install_registration(
+    data: &Path, staging: &Path, input: impl Read, output: impl Write,
+) -> Result<()> {
+    let geometry: ArchiveGeometry = serde_json::from_reader(input)?;
+    arachne_paint::install_checked_glb_registration(data, staging, |document| {
+        // The description was computed from the staged files, with their final
+        // paths. Match its actual digests before publishing the registration.
+        let source: Source = serde_json::from_value(document["source"].clone())?;
+        require(geometry.matches(&source)?, "包内登记模型与工程清单不一致")
+    }, output)
+}
+
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct SnapshotCheck {
     geometry: Value,
     scene: Option<RegisteredScene>,
+    glb_source: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -491,7 +511,7 @@ struct RegisteredScene {
 }
 
 impl SnapshotCheck {
-    pub(crate) fn validate(&self, snapshot: &IndexMap<String, Box<RawValue>>) -> std::result::Result<(), &'static str> {
+    pub(crate) fn validate(&self, snapshot: &IndexMap<String, Box<RawValue>>) -> Result<()> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Source {
@@ -513,25 +533,33 @@ impl SnapshotCheck {
 
         let source: Source = serde_json::from_str(snapshot.get("source").ok_or(INVALID)?.get()).map_err(|_| INVALID)?;
         let paint: Paint = serde_json::from_str(snapshot.get("paint").ok_or(INVALID)?.get()).map_err(|_| INVALID)?;
+        let model = self.geometry["modelSha256"].as_str().ok_or(INVALID)?;
+        let glb = source.format.as_deref() == Some("glb");
+        let native_scene = if glb && (paint.texture_sets.is_some() || paint.source_materials.is_some()) {
+            let folder = self.glb_source.as_deref().and_then(Path::parent).ok_or(INVALID)?;
+            let (texture_slots, source_materials) = arachne_paint::read_registered_material_slots(
+                &folder.join("model.glb"), model,
+            )?;
+            Some(RegisteredScene { texture_slots, source_materials })
+        } else { None };
+        let scene = native_scene.as_ref().or(self.scene.as_ref());
         if paint.texture_sets.as_ref().is_some_and(|sets| sets.keys().any(|name| {
-            name == &source.material || !self.scene.as_ref().is_some_and(|scene| scene.texture_slots.contains(name))
+            name == &source.material || !scene.is_some_and(|scene| scene.texture_slots.contains(name))
         })) {
-            return Err("纹理集与登记的材质槽不匹配");
+            return Err("纹理集与登记的材质槽不匹配".into());
         }
         if let Some(records) = paint.source_materials {
             arachne_paint::check_source_materials(&records, Some(&source.material),
-                self.scene.as_ref().map(|scene| &scene.source_materials))?;
+                scene.map(|scene| &scene.source_materials))?;
         }
 
-        let model = self.geometry["modelSha256"].as_str().ok_or(INVALID)?;
-        let glb = source.format.as_deref() == Some("glb");
         if glb {
             let history = source.history.unwrap_or_default();
             for (key, state) in paint.surface_bindings.into_iter().flatten() {
                 let sha = state.as_ref().and_then(|state| state.model_sha256.as_deref())
                     .unwrap_or(if key == "original" { model } else { &key });
                 if sha != model && !history.iter().any(|saved| saved == sha) {
-                    return Err("工程副本缺少投放时的历史模型");
+                    return Err("工程副本缺少投放时的历史模型".into());
                 }
             }
         }
@@ -544,7 +572,7 @@ impl SnapshotCheck {
             if expected != Some(&fingerprint.map_or(Value::Null, Value::String))
                 || glb && state.model_sha256.as_deref() != Some(model)
             {
-                return Err("建模修改指纹与工程副本不一致");
+                return Err("建模修改指纹与工程副本不一致".into());
             }
         }
         Ok(())
