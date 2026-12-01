@@ -2,9 +2,10 @@ import {installedProfileCatalog} from './installed-color-profiles.mjs';
 import {createGeometryQueue} from './geometry-queue.mjs';
 import {readDesktopWorkspace,writeDesktopWorkspace} from './desktop-workspaces.mjs';
 import {readDesktopSettings,writeDesktopSettings} from './desktop-settings.mjs';
-import {importGlbProject,importGltfProject,importObjProject,updateProjectGlb} from './model-registration.mjs';
+import {importModelProject,updateProjectGlb} from './model-registration.mjs';
 import {createPersonalLibrary} from './personal-library-store.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from './public/app-version.mjs';
+import {modelUploadLimit,planModelUpload} from './public/uv-selection-geometry.mjs';
 import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
 import {prepareTextureSetMaps,textureSetDocument,placeSourceMark,PAINT,createPaint,savePaintCopy,editPaint,importPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb} from './paint.mjs';
 import {livePaint,liveUvGuide,stopLivePaint} from './paint-live.mjs';
@@ -109,7 +110,8 @@ async function receivePaintArchive(req){
   }
 }
 let importingFiles=false;
-const maxModel=128*1024*1024;
+const maxModel=modelUploadLimit();
+const modelImportRoutes={'/api/projects/model-import':'glb','/api/projects/gltf-import':'gltf','/api/projects/obj-import':'obj'};
 async function withFileImport(req,limit,message,receive){
   if(Number(req.headers['content-length'])>limit)throw Object.assign(Error(message),{status:413});
   if(importingFiles)throw Object.assign(Error('已有模型或贴图正在导入'),{status:429});
@@ -139,8 +141,8 @@ async function readMultipart(req,parts,sizeError,formatError){
     throw Error(formatError);
   }
 }
-function receiveGlb(req,register){
-  return withFileImport(req,maxModel,'GLB 不能超过 128 MiB',async(scratch,parts)=>{
+function receiveGlb(req,register,{maxBytes=maxModel,sizeError='GLB 不能超过 128 MiB'}={}){
+  return withFileImport(req,maxBytes,sizeError,async(scratch,parts)=>{
     const input=path.join(scratch,'incoming.glb'),upload=await fs.promises.open(input,'wx');
     try{
       for await(const part of parts)await upload.writeFile(part);
@@ -148,32 +150,18 @@ function receiveGlb(req,register){
     return register(input,scratch);
   });
 }
-function receiveModelFiles(req,format,name,material,upAxis,preserveTextures){
-  const label=format==='obj'?'OBJ':'glTF';
-  const message=label+' 和配套文件合计不能超过 128 MiB';
-  return withFileImport(req,maxModel+64*1024,message,async(scratch,parts)=>{
-    const form=await readMultipart(req,parts,message,label+' 上传数据不完整，请重新选择文件');
-    const models=form.getAll('model'),model=models[0],files=form.getAll('attachment');
-    const sidecars=format==='obj'?/\.(?:mtl|png|jpe?g|webp)$/i:/\.(?:bin|png|jpe?g|webp)$/i;
-    if(models.length!==1||!(model instanceof File)||!model.name.toLowerCase().endsWith('.'+format))throw Error('请选择一个 '+label+' 模型');
-    if(files.length>24||files.some(file=>!(file instanceof File)||!sidecars.test(file.name)||file.name.length>250))
-      throw Error('最多选择 24 个 '+(format==='obj'?'MTL':'BIN')+'、PNG、JPEG 或 WebP 配套文件');
-    if(files.reduce((size,file)=>size+file.size,model.size)>maxModel)
-      throw Object.assign(Error(message),{status:413});
-    if(format==='obj'){
-      const seen=new Set();
-      for(const {name} of files){
-        const key=name.normalize('NFC').toLowerCase();
-        if(seen.has(key))throw Error('配套文件中有重名项：'+name);
-        seen.add(key);
-      }
-    }
-    const attachments=files.map((file,index)=>({name:file.name,path:path.join(scratch,'attachment-'+index)}));
-    const input=path.join(scratch,'incoming.'+format);
-    await fs.promises.writeFile(input,model.stream(),{flag:'wx'});
+function receiveModelFiles(req,format,options){
+  const {maxBytes,sizeError,formatError,attachmentLimit,...settings}=options;
+  return withFileImport(req,maxBytes,sizeError,async(scratch,parts)=>{
+    const form=await readMultipart(req,parts,sizeError,formatError);
+    const models=form.getAll('model'),files=form.getAll('attachment');
+    const metadata=file=>file instanceof File?{name:file.name,bytes:file.size}:null;
+    const plan=planModelUpload({operation:'files',format,models:models.slice(0,2).map(metadata),
+      attachments:files.slice(0,attachmentLimit+1).map(metadata)});
+    const input=path.join(scratch,plan.input),attachments=plan.attachments.map(({name,file})=>({name,path:path.join(scratch,file)}));
+    await fs.promises.writeFile(input,models[0].stream(),{flag:'wx'});
     for(const [index,file] of files.entries())await fs.promises.writeFile(attachments[index].path,file.stream(),{flag:'wx'});
-    return format==='gltf'?importGltfProject(input,scratch,name,{material,attachments,preserveTextures})
-      :importObjProject(input,scratch,name,{material,attachments,upAxis,preserveTextures});
+    return importModelProject(input,scratch,format,{...settings,attachments});
   });
 }
 function receiveMaterialFiles(req,id,revision){
@@ -238,36 +226,18 @@ const server=http.createServer(async(req,res)=>{
       const doc=read(modelUpdate[1]);
       send(res,200,await receiveGlb(req,(input,scratch)=>updateProjectGlb(doc,Number(revision),input,scratch)));return;
     }
-    if(req.method==='POST'&&['/api/projects/model-import','/api/projects/gltf-import'].includes(url.pathname)){
-      const binary=url.pathname==='/api/projects/model-import';
-      if(binary?req.headers['content-type']!=='model/gltf-binary':!String(req.headers['content-type']).startsWith('multipart/form-data;')){
-        send(res,415,{error:binary?'请选择 GLB 模型':'请选择 glTF 及配套文件'});return;
-      }
-      const name=url.searchParams.get('name')?.trim()||'导入模型 · PBR 涂装';
-      if(name.length>100)throw Error('工程名称不能超过 100 字');
-      const chosen=url.searchParams.get('material');
-      const material=chosen===null?undefined:chosen==='default'?'default':Number(chosen);
-      if(chosen!==null&&material!=='default'&&(!/^(0|[1-9]\d*)$/.test(chosen)||!Number.isSafeInteger(material)))
-        throw Error('glTF 材质编号无效');
-      const textures=url.searchParams.get('textures')??'preserve';
-      if(!['preserve','blank'].includes(textures))throw Error('请选择有效的源贴图导入方式');
-      const preserve=textures==='preserve';
-      const project=binary
-        ?await receiveGlb(req,(input,scratch)=>importGlbProject(input,scratch,name,material,{preserveTextures:preserve}))
-        :await receiveModelFiles(req,'gltf',name,material,undefined,preserve);
+    const modelFormat=modelImportRoutes[url.pathname];
+    if(req.method==='POST'&&modelFormat){
+      const params=url.searchParams;
+      const options=planModelUpload({operation:'options',format:modelFormat,contentType:req.headers['content-type'],
+        name:params.get('name'),material:params.get('material'),textures:params.get('textures'),upAxis:params.get('up')});
+      const project=modelFormat==='glb'
+        ?await receiveGlb(req,(input,scratch)=>{
+          const {name,material,preserveTextures}=options;
+          return importModelProject(input,scratch,modelFormat,{name,material,preserveTextures});
+        },options)
+        :await receiveModelFiles(req,modelFormat,options);
       send(res,201,project);return;
-    }
-    if(req.method==='POST'&&url.pathname==='/api/projects/obj-import'){
-      if(!String(req.headers['content-type']).startsWith('multipart/form-data;')){
-        send(res,415,{error:'请选择 OBJ 及配套文件'});return;
-      }
-      const name=url.searchParams.get('name')?.trim()||'导入模型 · PBR 涂装';
-      if(name.length>100)throw Error('工程名称不能超过 100 字');
-      const material=url.searchParams.get('material')??undefined;
-      if(material!==undefined&&(!material.trim()||material.length>250))throw Error('OBJ 材质名称无效');
-      const upAxis=url.searchParams.get('up')??'y',textures=url.searchParams.get('textures')??'preserve';
-      if(!['y','z'].includes(upAxis)||!['preserve','blank'].includes(textures))throw Error('请选择有效的 OBJ 导入设置');
-      send(res,201,await receiveModelFiles(req,'obj',name,material,upAxis,textures==='preserve'));return;
     }
     if(req.method==='POST'&&url.pathname==='/api/projects/paint-import'){
       if(req.headers['content-type']!=='application/zip'){send(res,415,{error:'请选择涂装交付 ZIP'});return;}

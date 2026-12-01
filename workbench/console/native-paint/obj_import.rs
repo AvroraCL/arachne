@@ -1,7 +1,9 @@
 //! Convert an explicitly uploaded OBJ/MTL bundle to a registered-ready GLB.
 
 use crate::glb_binary::write_glb;
+use crate::gltf_input::MAX_MODEL_BYTES;
 use crate::mesh_vectors::{cross, difference, dot, Point};
+use crate::model_import::Attachment;
 use crate::obj_input::{corners, material_name, Corner, ObjText, Result, DEFAULT_MATERIAL, INPUT_CHUNK};
 use crate::obj_material::{read_materials, write_material};
 use indexmap::IndexMap;
@@ -13,24 +15,17 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const DEFAULT_OBJECT: &str = "物体";
-const MAX_GLB: usize = 128 * 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Config {
-    obj: PathBuf,
-    out: PathBuf,
-    material: Option<String>,
-    attachments: Vec<Attachment>,
-    up_axis: String,
+pub(crate) struct Config {
+    pub(crate) obj: PathBuf,
+    pub(crate) out: PathBuf,
+    pub(crate) material: Option<String>,
+    pub(crate) attachments: Vec<Attachment>,
+    pub(crate) up_axis: String,
     #[serde(default = "preserve_by_default")]
-    preserve_textures: bool,
-}
-
-#[derive(Deserialize)]
-struct Attachment {
-    name: String,
-    path: PathBuf,
+    pub(crate) preserve_textures: bool,
 }
 
 fn preserve_by_default() -> bool { true }
@@ -220,7 +215,7 @@ impl GlbBuilder {
         let mut view = json!({"buffer":0, "byteOffset":self.binary.len(), "byteLength":bytes.len()});
         if let Some(target) = target { view["target"] = json!(target); }
         let length = self.binary.len().checked_add(bytes.len().next_multiple_of(4))
-            .filter(|n| *n <= MAX_GLB).ok_or("转换后的模型超过 128 MiB")?;
+            .filter(|n| *n <= MAX_MODEL_BYTES).ok_or("转换后的模型超过 128 MiB")?;
         self.binary.extend_from_slice(bytes);
         self.binary.resize(length, 0);
         self.views.push(view);
@@ -278,7 +273,7 @@ impl GlbBuilder {
             scene["textures"] = json!(self.textures);
         }
         let metadata = serde_json::to_vec(&scene)?;
-        if metadata.len().next_multiple_of(4) + self.binary.len() + 28 > MAX_GLB {
+        if metadata.len().next_multiple_of(4) + self.binary.len() + 28 > MAX_MODEL_BYTES {
             return Err("转换后的模型超过 128 MiB".into());
         }
         write_glb(path, &metadata, &self.binary)?;
@@ -353,8 +348,11 @@ fn mesh(model: &Obj, object: &Object, z_up: bool) -> BuiltMesh {
 }
 
 pub fn import_obj(config: &Path) -> Result<Option<usize>> {
-    let Config { obj, out, material, attachments, up_axis, preserve_textures } =
-        serde_json::from_slice(&fs::read(config)?)?;
+    convert(serde_json::from_slice(&fs::read(config)?)?)
+}
+
+pub(crate) fn convert(config: Config) -> Result<Option<usize>> {
+    let Config { obj, out, material, attachments, up_axis, preserve_textures } = config;
     let z_up = match up_axis.as_str() {
         "y" => false, "z" => true, _ => return Err("请选择 OBJ 的竖直轴".into()),
     };

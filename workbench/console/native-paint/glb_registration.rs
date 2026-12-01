@@ -45,9 +45,9 @@ struct Config {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct TextureImport {
-    out: PathBuf,
-    layer_id: String,
+pub(crate) struct TextureImport {
+    pub(crate) out: PathBuf,
+    pub(crate) layer_id: String,
 }
 
 #[derive(Serialize)]
@@ -68,7 +68,7 @@ struct ImportedImage {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Selection {
+pub(crate) enum Selection {
     Index(usize),
     Default(String),
 }
@@ -433,6 +433,15 @@ pub fn register_glb(config_file: &Path) -> Result<Option<ImportedPaint>> {
 pub(crate) fn register_demo_glb(input: &Path, out: &Path) -> Result<()> {
     register(Config { input: input.to_owned(), out: out.to_owned(), ..Config::default() })?;
     Ok(())
+}
+
+pub(crate) fn register_import(
+    input: PathBuf,
+    out: PathBuf,
+    material: Option<Selection>,
+    texture_import: Option<TextureImport>,
+) -> Result<Option<ImportedPaint>> {
+    register(Config { input, out, material, texture_import, ..Config::default() })
 }
 
 fn register(config: Config) -> Result<Option<ImportedPaint>> {

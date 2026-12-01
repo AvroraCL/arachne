@@ -48,47 +48,20 @@ export async function registerGlb(input,scratch,{material,textureOutput,previous
     throw Error('GLB 登记失败，请检查文件格式和原 UV');
   }
 }
-export async function importGltfProject(input,scratch,name,{material,attachments,preserveTextures}){
-  const output=path.join(scratch,'converted.glb'),config=path.join(scratch,'gltf.json');
-  atomic(config,{input,out:output,attachments});
-  try{
-    await execute(paintToolsExecutable(),['gltf-embed',config,'--owned'],
-      {cwd:ROOT,windowsHide:true,timeout:180000});
-  }catch(error){
-    const reason=error.stderr?.trim();
-    if(reason==='自包含 GLB 超过 128 MiB')throw Object.assign(Error(reason),{status:413});
-    if(reason&&!/[\r\n]/.test(reason))throw Error(reason.slice(0,400));
-    throw Error('glTF 转换失败，请检查配套文件');
-  }
-  return importGlbProject(output,scratch,name,material,{preserveTextures});
+export async function importModelProject(input,scratch,format,{name,preserveTextures,...options}){
+  const id=randomUUID(),folder=path.join(DATA,'model-sources',id),config=path.join(scratch,'import.json');
+  const staging=path.join(scratch,'registration');
+  atomic(config,{input,scratch,folder,id,format,textureLayer:preserveTextures?randomUUID():undefined,...options});
+  const {stdout}=await execute(paintToolsExecutable(),['prepare-model-import',config,'--owned'],{
+    cwd:ROOT,windowsHide:true,timeout:format==='glb'?180000:360000
+  }).catch(error=>{throw Error(error.stderr?.trim()||'模型导入失败，请检查文件格式');});
+  const doc=JSON.parse(stdout);
+  if(doc.error)throw Object.assign(Error(doc.error),doc.status?{status:doc.status}:{});
+  const files=Object.values(doc.paint.assets).map(({file,sha256})=>({file,sha256,changed:'复制源贴图时素材指纹变化'}));
+  const prepare=files.length?destination=>copyProjectAssets(path.join(scratch,'paint-maps'),destination,files):undefined;
+  return installPreparedRegistration(staging,folder,()=>forkProject(doc.id,doc,name,prepare));
 }
-export async function importObjProject(input,scratch,name,{material,attachments,upAxis,preserveTextures}){
-  const output=path.join(scratch,'converted.glb'),config=path.join(scratch,'obj.json');
-  atomic(config,{obj:input,out:output,material,attachments,upAxis,preserveTextures});
-  let converted;
-  try{
-    const {stdout}=await execute(paintToolsExecutable(),['obj-import',config,'--owned'],
-      {cwd:ROOT,windowsHide:true,timeout:180000});
-    converted=JSON.parse(stdout);
-  }catch(error){
-    const reason=error.stderr?.trim();
-    if(reason&&!/[\r\n]/.test(reason))throw Error(reason.slice(0,400));
-    throw Error('OBJ 转换失败，请检查模型、MTL 和贴图');
-  }
-  if((await fs.stat(output)).size>128*1024*1024)throw Error('转换后的模型超过 128 MiB');
-  return importGlbProject(output,scratch,name,converted.material??undefined,{preserveTextures});
-}
-export async function importGlbProject(input,scratch,name,material,{preserveTextures=true}={}){
-  const textureOutput=preserveTextures?path.join(scratch,'paint-maps'):undefined;
-  const {staging,paint}=await registerGlb(input,scratch,{material,textureOutput});
-  return installGlbRegistration(staging,doc=>{
-    if(!paint)return forkProject(doc.id,doc,name);
-    doc.paint.assets=paint.assets;
-    doc.paint.layers.push(paint.layer);
-    const files=Object.values(paint.assets).map(({file,sha256})=>({file,sha256,changed:'复制源贴图时素材指纹变化'}));
-    return forkProject(doc.id,doc,name,destination=>copyProjectAssets(textureOutput,destination,files));
-  });
-}
+
 export async function updateProjectGlb(doc,revision,input,scratch){
   if(doc.revision!==revision)throw Object.assign(Error('工程已改变，请重新选择模型'),{status:409});
   if(doc.workflowType!=='pbr_paint'||doc.source.format!=='glb'||doc.source.preservedSurface)
@@ -119,17 +92,21 @@ export async function updateProjectGlb(doc,revision,input,scratch){
   },'更新工程模型'));
 }
 export async function describeGlbRegistration(folder,id,files=folder,executable=paintToolsExecutable()){
-  const {stdout}=await execute(executable,['describe-glb-registration',folder,files],{windowsHide:true,maxBuffer:Infinity});
-  const {source,base,error,code}=JSON.parse(stdout);
-  if(error)throw Object.assign(Error(error),code?{code}:{});
-  return {id,schemaVersion:1,workflowType:'pbr_paint',canvas:{width:4096,height:4096},source,
-    layers:[],assets:{},fonts:{},guides:{},basecoat:{color:base.color},paint:{base,layers:[],assets:{}}};
+  const {stdout}=await execute(executable,['describe-glb-project',folder,files,id],{windowsHide:true,maxBuffer:Infinity});
+  const doc=JSON.parse(stdout);
+  if(doc.error)throw Object.assign(Error(doc.error),doc.code?{code:doc.code}:{});
+  return doc;
 }
+
+async function installPreparedRegistration(staging,folder,create){
+  await fs.mkdir(path.dirname(folder),{recursive:true});
+  await fs.rename(staging,folder);
+  try{return await create();}
+  catch(error){await fs.rm(folder,{recursive:true,force:true});throw error;}
+}
+
 export async function installGlbRegistration(staging,create){
   const id=randomUUID(),folder=path.join(DATA,'model-sources',id);
   const doc=await describeGlbRegistration(folder,id,staging);
-  await fs.mkdir(path.dirname(folder),{recursive:true});
-  await fs.rename(staging,folder);
-  try{return await create(doc);}
-  catch(error){await fs.rm(folder,{recursive:true,force:true});throw error;}
+  return installPreparedRegistration(staging,folder,()=>create(doc));
 }

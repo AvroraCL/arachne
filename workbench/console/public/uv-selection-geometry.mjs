@@ -950,6 +950,11 @@ export function validBrushPathGeometry(stroke,image,path){
   return Boolean(kernel.valid_brush_samples(coordinatePointer,length,breakCount,stampCount,uv===true));
 }
 
+export function modelUploadLimit(){
+  requireKernel();
+  return kernel.model_upload_limit();
+}
+export const planModelUpload=request=>projectJSON('plan_model_upload',request);
 export const inspectGltf=(bytes,attachmentNames)=>projectJSON('inspect_gltf',attachmentNames,bytes);
 export function registeredGlbJsonSize(header,modelFileSize=0){
   if(header.byteLength!==20)throw Error('登记模型的 GLB 格式无效');

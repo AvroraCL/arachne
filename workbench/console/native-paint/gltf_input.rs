@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use unicode_normalization::UnicodeNormalization;
 
+pub(crate) const MAX_MODEL_BYTES: usize = 128 * 1024 * 1024;
+
 pub(crate) fn parse(data: &[u8], glb: bool) -> Result<Value, String> {
     let clean = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
     let model: Value = serde_json::from_slice(clean).map_err(|_| {
@@ -43,7 +45,7 @@ pub(crate) enum Source<'a> {
     Inline(&'a str),
 }
 
-fn filename_key(value: &str) -> String {
+pub(crate) fn filename_key(value: &str) -> String {
     value.nfc().collect::<String>().to_lowercase()
 }
 

@@ -1,7 +1,8 @@
 //! Turn explicitly uploaded glTF files into a self-contained GLB.
 
 use crate::glb_writer::{glb_lengths, write_glb_header};
-use crate::gltf_input::{index, parse, resolve, Source};
+use crate::gltf_input::{index, parse, resolve, Source, MAX_MODEL_BYTES};
+use crate::model_import::Attachment;
 use base64::{
     engine::{general_purpose::GeneralPurpose, DecodePaddingMode, GeneralPurposeConfig},
     Engine,
@@ -14,8 +15,7 @@ use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const MAX_GLB: usize = 128 * 1024 * 1024;
-const TOO_LARGE: &str = "自包含 GLB 超过 128 MiB";
+pub(crate) const TOO_LARGE: &str = "自包含 GLB 超过 128 MiB";
 const SIZE_CHANGED: &str = "glTF 缓冲区大小与描述不一致";
 const INVALID_VIEW: &str = "glTF 缓冲区引用超出范围";
 const BASE64: GeneralPurpose = GeneralPurpose::new(
@@ -26,16 +26,10 @@ const BASE64: GeneralPurpose = GeneralPurpose::new(
 );
 
 #[derive(Deserialize)]
-struct Config {
-    input: PathBuf,
-    out: PathBuf,
-    attachments: Vec<Attachment>,
-}
-
-#[derive(Deserialize)]
-struct Attachment {
-    name: String,
-    path: PathBuf,
+pub(crate) struct Config {
+    pub(crate) input: PathBuf,
+    pub(crate) out: PathBuf,
+    pub(crate) attachments: Vec<Attachment>,
 }
 
 enum Data {
@@ -53,7 +47,7 @@ impl Part {
         let (data, length) = match source {
             Source::File(id) => {
                 let length = fs::metadata(&config.attachments[id].path)?.len();
-                if length > MAX_GLB as u64 {
+                if length > MAX_MODEL_BYTES as u64 {
                     return Err(TOO_LARGE.into());
                 }
                 (Data::File(id), length as usize)
@@ -98,7 +92,7 @@ impl Binary {
     fn append(&mut self, part: Part) -> Result<usize> {
         let offset = self.length;
         self.length += part.length.next_multiple_of(4);
-        if self.length > MAX_GLB {
+        if self.length > MAX_MODEL_BYTES {
             return Err(TOO_LARGE.into());
         }
         self.parts.push(part);
@@ -124,7 +118,10 @@ impl Binary {
 }
 
 pub fn embed_gltf(config: &Path) -> Result<()> {
-    let config: Config = serde_json::from_slice(&fs::read(config)?)?;
+    embed(serde_json::from_slice(&fs::read(config)?)?)
+}
+
+pub(crate) fn embed(config: Config) -> Result<()> {
     let mut model = parse(&fs::read(&config.input)?, false)?;
     let sources = resolve(
         &model,
@@ -217,7 +214,7 @@ pub fn embed_gltf(config: &Path) -> Result<()> {
     model["buffers"] = json!([{"byteLength":binary.length}]);
     let metadata = serde_json::to_vec(&model)?;
     let lengths = glb_lengths(&metadata, binary.length)?;
-    if lengths.1 as usize > MAX_GLB {
+    if lengths.1 as usize > MAX_MODEL_BYTES {
         return Err(TOO_LARGE.into());
     }
     let mut output = BufWriter::new(

@@ -152,8 +152,20 @@ pub(crate) fn describe_portable_demo(input: &Path) -> Result<(Value, Box<RawValu
     Ok((source, base))
 }
 
-pub fn write_glb_description(folder: &Path, input: &Path, mut output: impl Write) -> Result<()> {
-    match describe(folder, input) {
+pub(crate) fn project_document(folder: &Path, input: &Path, id: &str) -> Result<Value> {
+    let Description { source, base } = describe(folder, input)?;
+    let base: Value = serde_json::from_str(base.get())?;
+    Ok(json!({
+        "id": id, "schemaVersion": 1, "workflowType": "pbr_paint",
+        "canvas": {"width": 4096, "height": 4096}, "source": source,
+        "layers": [], "assets": {}, "fonts": {}, "guides": {},
+        "basecoat": {"color": base["color"]},
+        "paint": {"base": base, "layers": [], "assets": {}},
+    }))
+}
+
+fn write_description<T: Serialize>(result: Result<T>, mut output: impl Write) -> Result<()> {
+    match result {
         Ok(description) => serde_json::to_writer(&mut output, &description)?,
         Err(error) => {
             let missing = error
@@ -170,4 +182,12 @@ pub fn write_glb_description(folder: &Path, input: &Path, mut output: impl Write
     }
     output.flush()?;
     Ok(())
+}
+
+pub fn write_glb_description(folder: &Path, input: &Path, output: impl Write) -> Result<()> {
+    write_description(describe(folder, input), output)
+}
+
+pub fn write_glb_project(folder: &Path, input: &Path, id: &str, output: impl Write) -> Result<()> {
+    write_description(project_document(folder, input, id), output)
 }

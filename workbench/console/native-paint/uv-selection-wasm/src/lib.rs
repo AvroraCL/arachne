@@ -61,6 +61,7 @@ mod model_binding;
 mod model_bounds;
 mod model_state;
 mod model_update;
+mod model_upload;
 #[path = "../../mesh_vectors.rs"]
 #[allow(dead_code)]
 mod mesh_vectors;
@@ -461,6 +462,16 @@ mod wasm {
     pub unsafe extern "C" fn build_profile_glb(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         profile_reply(profile_gltf::export(bytes))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn model_upload_limit() -> usize {
+        crate::gltf_input::MAX_MODEL_BYTES
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn plan_model_upload(pointer: *const u8, length: usize) -> u64 {
+        reply(&crate::model_upload::process(unsafe { std::slice::from_raw_parts(pointer, length) }))
     }
 
     #[no_mangle]
