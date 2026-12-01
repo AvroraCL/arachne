@@ -58,7 +58,6 @@ async function stageWorkbench(workspace,hostTool){
     if(entry.endsWith('.mjs')||['package.json','package-lock.json'].includes(entry))
       await copy(path.join(root,entry),path.join(target,entry));
   await tree(path.join(root,'public'),path.join(target,'public'));
-  await copy(path.join(import.meta.dirname,'release-runtime.mjs'),path.join(target,'scripts/release-runtime.mjs'));
   for(const [name,version] of Object.entries(pkg.dependencies)){
     const dependency=path.join(root,'node_modules',name);
     if((await read(path.join(dependency,'package.json'))).version!==version)throw Error('Unexpected dependency version: '+name);
@@ -114,7 +113,7 @@ try{
     await copy(path.join(root,'release-support/licenses',name),path.join(resources,'licenses',name));
   const native=path.join(root,'release-support/windows'),app=path.join(resources,'app');
   await copy(path.join(native,'app.json'),path.join(app,'package.json'));
-  for(const name of ['main.mjs','preload.cjs','window-state.mjs','download-target.mjs','close-check.mjs'])await copy(path.join(native,name),path.join(app,name));
+  for(const name of ['main.mjs','preload.cjs','window-state.mjs','download-target.mjs','close-check.mjs','native-service.mjs'])await copy(path.join(native,name),path.join(app,name));
   run(hostTool,['release-ico',
     path.join(root,'public/arachne-icon.png'),path.join(app,'arachne.ico')]);
   const mcp=await fs.readFile(path.join(native,'ArachneMCP.cmd'),'utf8');

@@ -630,3 +630,7 @@ if(process.send){
   process.once('disconnect',()=>void shutdown());
   if(!process.connected)void shutdown();
 }
+if(process.env.ARACHNE_SERVICE_STDIN==='1'){
+  process.stdin.once('end',()=>void shutdown());
+  process.stdin.resume();
+}

@@ -2,11 +2,13 @@ import {app,BrowserWindow,clipboard,dialog,ipcMain,Menu,nativeImage,nativeTheme,
 import {createRequire} from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
-import {startRelease,userRoot} from '../workspace/workbench/console/scripts/release-runtime.mjs';
+import {desktopUserRoot} from '../workspace/workbench/console/release-paths.mjs';
+import {startNativeService} from './native-service.mjs';
 import {restoreWindowState} from './window-state.mjs';
 import {downloadTarget} from './download-target.mjs';
 import {checkRendererClose} from './close-check.mjs';
 
+const userRoot=desktopUserRoot();
 const appName='阿拉克涅',projectId=/^[\w-]{1,100}$/;
 const {ClipboardItem}=createRequire(import.meta.url)('electron');
 const stateFile=path.join(userRoot,'desktop.json');
@@ -162,7 +164,7 @@ function restrictNavigation(contents){
 }
 
 async function start(){
-  service=await startRelease({signal:controller.signal});
+  service=await startNativeService({signal:controller.signal});
   if(quitStarted)return;
   const target=new URL(service.url);
   origin=target.origin;

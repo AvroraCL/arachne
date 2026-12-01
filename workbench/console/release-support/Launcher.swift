@@ -5,11 +5,11 @@ import CryptoKit
 
 let contents=URL(fileURLWithPath:CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
 let resources=contents.appendingPathComponent("Resources")
-let node=resources.appendingPathComponent("runtime/node/bin/node")
-let scripts=resources.appendingPathComponent("workspace/workbench/console/scripts")
+let nativeTool=resources.appendingPathComponent("workspace/workbench/console/arachne-paint-tools")
 
 final class AppDelegate:NSObject,NSApplicationDelegate {
     var worker:Process?
+    var workerInput:FileHandle?
     var buffer=""
     var failure=""
     var url:URL?
@@ -82,9 +82,11 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
     }
 
     func startWorker() {
-        let process=Process(),output=Pipe(),errors=Pipe();worker=process
-        process.executableURL=node;process.arguments=[scripts.appendingPathComponent("release-runtime.mjs").path]
-        process.currentDirectoryURL=scripts.deletingLastPathComponent();process.standardOutput=output;process.standardError=errors
+        let process=Process(),input=Pipe(),output=Pipe(),errors=Pipe();worker=process
+        process.executableURL=nativeTool;process.arguments=["release-workbench"]
+        process.currentDirectoryURL=nativeTool.deletingLastPathComponent()
+        process.standardInput=input;workerInput=input.fileHandleForWriting
+        process.standardOutput=output;process.standardError=errors
         output.fileHandleForReading.readabilityHandler={ [weak self] handle in
             let bytes=handle.availableData;if bytes.isEmpty{handle.readabilityHandler=nil;return}
             let text=String(decoding:bytes,as:UTF8.self)
@@ -234,17 +236,18 @@ final class AppDelegate:NSObject,NSApplicationDelegate {
     }
     func stopWorker()->NSApplication.TerminateReply {
         guard let worker=worker,worker.isRunning else{return .terminateNow}
-        if stopping{return .terminateLater};stopping=true;worker.terminate();return .terminateLater
+        if stopping{return .terminateLater};stopping=true
+        try? workerInput?.close();workerInput=nil
+        return .terminateLater
     }
 }
 
 @main struct ArachneLauncher {
     static func main() {
         if URL(fileURLWithPath:CommandLine.arguments[0]).lastPathComponent == "ArachneMCP" {
-            let tool=resources.appendingPathComponent("workspace/workbench/console/arachne-paint-tools")
-            let args=[tool.path,"mcp-release"]+Array(CommandLine.arguments.dropFirst())
+            let args=[nativeTool.path,"mcp-release"]+Array(CommandLine.arguments.dropFirst())
             let pointers=args.map { strdup($0) }+[nil]
-            pointers.withUnsafeBufferPointer { _ = execv(tool.path,$0.baseAddress!) }
+            pointers.withUnsafeBufferPointer { _ = execv(nativeTool.path,$0.baseAddress!) }
             fputs("Cannot start bundled MCP runtime\n",stderr);exit(1)
         }
         let app=NSApplication.shared,delegate=AppDelegate();app.delegate=delegate;app.setActivationPolicy(.regular);app.run()

@@ -4,6 +4,7 @@ mod editable_manifest;
 mod file_checks;
 mod icc_profiles;
 mod native_runtime;
+mod local_workbench;
 mod mcp;
 mod owned_worker;
 mod paint_archive;
@@ -11,6 +12,7 @@ mod personal_library_files;
 mod personal_library_index;
 mod registration_fingerprint;
 mod release_blender;
+mod release_supervisor;
 mod release_zip;
 mod restore_archive;
 mod service_lock;
@@ -56,6 +58,7 @@ fn main() -> ExitCode {
         });
     }
     let result = match args.as_slice() {
+        [command] if command == "release-workbench" => release_supervisor::run(),
         [command, arguments @ ..] if command == "mcp" || command == "mcp-release" =>
             mcp::run(command == "mcp-release", arguments),
         [command, folders @ ..] if command == "list-installed-icc" && folders.len() % 2 == 0 =>

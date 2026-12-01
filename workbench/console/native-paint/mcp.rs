@@ -1,4 +1,5 @@
 //! Arachne's stdio MCP server and client for the running loopback workbench.
+use crate::local_workbench::{app_version, read_json, user_root, Release, Workbench};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -7,11 +8,9 @@ use std::{
     error::Error,
     ffi::OsString,
     fs::File,
-    io::{self, BufRead, BufReader, Read, Write},
-    path::{Path, PathBuf},
-    time::Duration,
+    io::{self, BufRead, Read, Write},
+    path::Path,
 };
-use ureq::{http::Uri, Agent};
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -37,113 +36,10 @@ struct Tool {
     write: bool,
 }
 
-struct Workbench {
-    base: String,
-    client: Agent,
-}
-
-impl Workbench {
-    fn new(port: u16) -> Result<Self> {
-        if port < 1024 {
-            return Err("无效的本机端口".into());
-        }
-        let config = Agent::config_builder()
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .build();
-        Ok(Self {
-            base: format!("http://127.0.0.1:{port}"),
-            client: config.into(),
-        })
-    }
-
-    fn request(&self, route: &str, data: Option<Object>) -> Result<Value> {
-        let url = format!("{}{route}", self.base);
-        let mut response = if let Some(data) = data {
-            self.client
-                .post(&url)
-                .header("Content-Type", "application/json")
-                .send(serde_json::to_vec(&data)?.as_slice())?
-        } else {
-            let request = self.client.get(&url);
-            if route == "/api/health" {
-                request
-                    .config()
-                    .timeout_global(Some(Duration::from_secs(2)))
-                    .build()
-                    .call()?
-            } else {
-                request.call()?
-            }
-        };
-        let ok = response.status().is_success();
-        let value: Value = serde_json::from_reader(BufReader::new(response.body_mut().as_reader()))?;
-        if ok {
-            Ok(value)
-        } else {
-            Err(serde_json::to_string(&value)?.into())
-        }
-    }
-
-    fn post(&self, route: &str, data: Object) -> Result<Value> {
-        self.request(route, Some(data))
-    }
-}
-
-fn app_version() -> &'static str {
-    include_str!("../public/app-version.mjs")
-        .lines()
-        .find_map(|line| {
-            line.strip_prefix("export const APP_VERSION='")?
-                .strip_suffix("';")
-        })
-        .expect("APP_VERSION missing")
-}
-
-fn read_json(file: &Path) -> Result<Value> {
-    Ok(serde_json::from_reader(BufReader::new(File::open(file)?))?)
-}
-
-fn user_root() -> Result<PathBuf> {
-    if let Some(root) = env::var_os("ARACHNE_USER_DATA_DIR").filter(|root| !root.is_empty()) {
-        return Ok(root.into());
-    }
-    let home = || env::home_dir().ok_or("无法定位本机用户目录");
-    if cfg!(windows) {
-        let local = match env::var_os("LOCALAPPDATA").filter(|root| !root.is_empty()) {
-            Some(local) => PathBuf::from(local),
-            None => home()?.join("AppData/Local"),
-        };
-        Ok(local.join("Arachne/Workbench"))
-    } else {
-        Ok(home()?.join("Library/Application Support/Arachne/Public Workbench"))
-    }
-}
-
 fn release_workbench() -> Result<Workbench> {
     let state = read_json(&user_root()?.join("current-server.json"))?;
-    let url: Uri = state["url"]
-        .as_str()
-        .ok_or("无效的本机工作台地址")?
-        .parse()?;
-    if url.scheme_str() != Some("http") || url.host() != Some("127.0.0.1") {
-        return Err("无效的本机工作台地址".into());
-    }
-    let workbench = Workbench::new(url.port_u16().ok_or("无效的本机工作台地址")?)?;
-    // The bundled executable lives at resources/workspace/workbench/console.
-    let exe = env::current_exe()?;
-    let resources = exe.ancestors().nth(4).ok_or("找不到应用资源目录")?;
-    let build = read_json(&resources.join("build-info.json"))?;
-    if build["version"] != app_version()
-        || build["buildId"]
-            .as_str()
-            .is_none_or(|id| Uuid::parse_str(id).is_err())
-    {
-        return Err("应用构建标识无效".into());
-    }
-    let health = workbench.request("/api/health", None)?;
-    if health["version"] != app_version() || health["buildId"] != build["buildId"] {
+    let workbench = Workbench::from_url(state["url"].as_str().ok_or("无效的本机工作台地址")?)?;
+    if !Release::locate()?.matches(&workbench) {
         return Err("运行中的工作台与 MCP 构建不一致".into());
     }
     Ok(workbench)

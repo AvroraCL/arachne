@@ -255,18 +255,22 @@ fn checked_roots(windows: bool, values: &[Value]) -> Option<Vec<&str>> {
     )
 }
 
-#[cfg(target_arch = "wasm32")]
-fn install_roots(input: &[u8]) -> Option<Vec<u8>> {
-    let (windows, values, current): (bool, Vec<Value>, Option<String>) =
-        serde_json::from_slice(input).ok()?;
-    let mut roots = checked_roots(windows, &values)?;
-    if let Some(current) = current.as_deref() {
+pub fn install_root_aliases<'a>(windows: bool, values: &'a [Value], current: Option<&'a str>) -> Option<Vec<&'a str>> {
+    let mut roots = checked_roots(windows, values)?;
+    if let Some(current) = current {
         let mut unique: indexmap::IndexSet<_> = roots.into_iter().collect();
         unique.insert(current);
         roots = unique.into_iter().collect();
         roots.drain(..roots.len().saturating_sub(MAX_INSTALL_ROOTS));
     }
-    serde_json::to_vec(&roots).ok()
+    Some(roots)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn install_roots(input: &[u8]) -> Option<Vec<u8>> {
+    let (windows, values, current): (bool, Vec<Value>, Option<String>) =
+        serde_json::from_slice(input).ok()?;
+    serde_json::to_vec(&install_root_aliases(windows, &values, current.as_deref())?).ok()
 }
 
 #[cfg(target_arch = "wasm32")]

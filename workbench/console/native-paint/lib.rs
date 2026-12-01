@@ -275,6 +275,7 @@ pub use legacy_demo::seed_legacy_demo;
 pub use release_demo::{install_release_demo, stage_release_demo};
 #[path = "transaction-wasm/src/workspace_paths.rs"]
 mod workspace_paths;
+pub use workspace_paths::install_root_aliases;
 pub use demo_project::native_demo_template;
 pub use demo_glb::write_demo_glb;
 mod primitive_glb;

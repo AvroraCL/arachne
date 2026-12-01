@@ -34,7 +34,6 @@ try{
   for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt','Rust-ICC-LICENSES.txt','Rust-TIFF-LICENSES.txt','Rust-FONT-LICENSES.txt','Rust-SELECTION-LICENSES.txt','Rust-MCP-LICENSES.txt'])
     await copy(path.join(root,'release-support/licenses',name),path.join(licenses,name));
   await tree(path.join(root,'public'),path.join(consoleOut,'public'));
-  await copy(path.join(import.meta.dirname,'release-runtime.mjs'),path.join(consoleOut,'scripts/release-runtime.mjs'));
   for(const name of Object.keys(pkg.dependencies)){
     const folder=path.join(root,'node_modules',name),dep=await readJSON(path.join(folder,'package.json'));
     if(dep.version!==pkg.dependencies[name])throw Error('Dependency version differs: '+name);

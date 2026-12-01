@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 const POLL: Duration = Duration::from_millis(25);
 const OWNER_GONE: u8 = 3;
 
-fn pipe_owner() -> Receiver<()> {
+pub(crate) fn pipe_owner() -> Receiver<()> {
     let (owner, closed) = mpsc::channel();
     std::thread::spawn(move || {
         let _ = io::stdin().lock().read(&mut [0]);
@@ -20,7 +20,7 @@ fn pipe_owner() -> Receiver<()> {
     closed
 }
 
-fn owner_closed(owner: &Receiver<()>, wait: Duration) -> bool {
+pub(crate) fn owner_closed(owner: &Receiver<()>, wait: Duration) -> bool {
     !matches!(owner.recv_timeout(wait), Err(RecvTimeoutError::Timeout))
 }
 
