@@ -196,6 +196,54 @@ export function weldModelPositions(position){
   return new Uint32Array(kernel.memory.buffer,representativeAt,count).slice();
 }
 
+export function openModelVisibility(root){
+  const own=1,original=2,object=4,effective=16,inLocal=32;
+  const nodes=[],indices=new Map();
+  root.traverse(node=>{indices.set(node,nodes.length);nodes.push(node);});
+  const states=new Uint8Array(nodes.length);
+  const parents=Int32Array.from(nodes,node=>indices.get(node.parent)??-1);
+  for(const [index,node] of nodes.entries()){
+    states[index]=(node.visible?own|original:0)|(node.userData.modelingId===undefined?0:object);
+  }
+  const actions={init:0,toggle:1,hide:2,show:3,reset:4,isolate:5,leave:6};
+  const selectionActions={all:0,invert:1,replace:2,extend:3,subtract:4,assign:5,prune:6};
+  const names=['outside','hidden','inherited','visible'];
+  let local=false,hasHidden=false;
+  function update(action,targets=[]){
+    const ids=Array.from(targets,node=>indices.get(node));
+    const indicesSize=4*(parents.length+ids.length);
+    const data=coordinates(Math.ceil((indicesSize+states.length)/8)),pointer=coordinatePointer;
+    const targetsAt=pointer+4*parents.length,statesAt=pointer+indicesSize;
+    new Int32Array(data.buffer,pointer,parents.length).set(parents);
+    new Uint32Array(data.buffer,targetsAt,ids.length).set(ids);
+    const flags=new Uint8Array(data.buffer,statesAt,states.length);
+    flags.set(states);
+    const result=kernel.update_model_visibility(pointer,statesAt,states.length,targetsAt,ids.length,actions[action],local);
+    local=!!(result&1);hasHidden=!!(result&2);
+    states.set(flags);
+    for(const [index,node] of nodes.entries())node.visible=!!(states[index]&own);
+    return !!(result&4);
+  }
+  function selection(action,previous,active,targets=[]){
+    const old=Array.from(previous,node=>indices.get(node)),hits=Array.from(targets,node=>indices.get(node));
+    const words=old.length+hits.length+nodes.length+1;
+    const data=coordinates(Math.ceil((4*words+states.length)/8)),pointer=coordinatePointer;
+    const hitsAt=pointer+4*old.length,outputAt=hitsAt+4*hits.length,statesAt=pointer+4*words;
+    new Uint32Array(data.buffer,pointer,old.length).set(old);
+    new Uint32Array(data.buffer,hitsAt,hits.length).set(hits);
+    new Uint8Array(data.buffer,statesAt,states.length).set(states);
+    const count=kernel.plan_model_object_selection(statesAt,states.length,pointer,old.length,hitsAt,hits.length,
+      indices.get(active)??0xffffffff,selectionActions[action],outputAt);
+    const result=new Uint32Array(kernel.memory.buffer,outputAt,count+1);
+    return {active:nodes[result[0]]??null,selected:Array.from(result.subarray(1),index=>nodes[index])};
+  }
+  update('init');
+  return {update,selection,status:node=>names[states[indices.get(node)]>>6],
+    visible:node=>!!(states[indices.get(node)]&effective),
+    inLocal:node=>!!(states[indices.get(node)]&inLocal),
+    get local(){return local;},get hasHidden(){return hasHidden;}};
+}
+
 export function openModelAliases(parts){
   const starts=new Uint32Array(parts.length+1),offsets=new Map();
   for(const [part,entry] of parts.entries()){

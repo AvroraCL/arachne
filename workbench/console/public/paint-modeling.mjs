@@ -10,7 +10,7 @@ import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-
 import {applyModelFrameMatrices,captureModelFrames,captureVertexPositions,rebuildModelGeometry,transformVertexPositions,updateModelWorldBounds,writeVertexPositions} from './model-edit-steps.mjs';
 import {smoothSelectedVertices} from './mesh-smoothing.mjs';
 import {visitTriangles} from './paint-model-marquee.mjs';
-import {extendModelVertexBounds,openModelAliases,projectModelOverlay,queryNearestModelElement,recoverModelStepsGeometry,weldModelPositions} from './uv-selection-geometry.mjs';
+import {extendModelVertexBounds,openModelAliases,openModelVisibility,projectModelOverlay,queryNearestModelElement,recoverModelStepsGeometry,weldModelPositions} from './uv-selection-geometry.mjs';
 
 const elementNames = {vertex:'点',edge:'边',face:'面'};
 const identity = new THREE.Matrix4();
@@ -27,7 +27,7 @@ export function createPaintModeling(report, project = {}) {
   const raycaster = new THREE.Raycaster();
   let helper, marker, sceneItems = [];
   let topologyState = 'idle', topologyMeta = null, topologyRequest = null, selectionVersion=0;
-  let localObjects = null, localCamera = null;
+  let visibilityState = null, localCamera = null;
   let primitiveCache = new WeakMap(), objectAliases = null;
   let linkedSelection=null;
 
@@ -36,11 +36,10 @@ export function createPaintModeling(report, project = {}) {
     const modal=gesture?.keyboard?.describe();
     report({mode,element,tool,orientation,pivotMode,modal,dragging:!!gesture||saving||!!pendingOperation,sceneItems,binding:context?.binding,projectId:currentProject,selectionVersion,
       activeId:object?.userData.modelingId,selectedIds:[...selectedObjects].map(node=>node.userData.modelingId),elementCount:selected.size,
-      hasTransformTarget:!!object&&(mode==='object'||selected.size>0),topologyState,localActive:!!localObjects,
+      hasTransformTarget:!!object&&(mode==='object'||selected.size>0),topologyState,localActive:!!visibilityState?.local,
       selectionKey:mode==='edit'?[...selected.keys()].join(','):[...selectedObjects].map(node=>node.id).join(',')+'|active:'+object?.id,
-      visibility:new Map([...objects].map(([id,node])=>[id,!inLocalView(node)?'outside':
-        node.visible?(isVisible(node)?'visible':'inherited'):'hidden'])),
-      hasHidden:!!localObjects||[...objects.values()].some(node=>node.visible!==node.userData.originalVisibility),
+      visibility:new Map([...objects].map(([id,node])=>[id,visibilityState.status(node)])),
+      hasHidden:!!visibilityState?.hasHidden,
       summary:error || modal?.error || modal?.label || (saving?'正在保存建模修改…'+(queuedHistory.length?' · 历史操作已排队':''):mode==='edit'&&topologyState==='loading'?'正在读取原拓扑…':object
         ? (mode === 'object' ? objectLabel : object.name+' · 已选 '+selected.size+' '+elementNames[element])
         : '点击模型选择物体')});
@@ -445,13 +444,16 @@ export function createPaintModeling(report, project = {}) {
         if(!previous.has(key)&&!selected.has(key))selected.set(key,{mesh,indices});
       });
     }else{
-      for(const node of objects.values()){
-        if(selectedObjects.has(node))selectedObjects.delete(node);
-        else if(isVisible(node)&&inLocalView(node))selectedObjects.add(node);
-      }
-      object=[...selectedObjects].at(-1)||null;
+      assignObjectSelection('invert');
     }
     error='';selectionVersion++;updateSelection();return true;
+  }
+
+  function assignObjectSelection(action,targets=[],preferred=object){
+    const plan=visibilityState.selection(action,selectedObjects,preferred,targets);
+    selectedObjects.clear();
+    for(const node of plan.selected)selectedObjects.add(node);
+    object=plan.active;
   }
 
   function boxSelect(rect,action){
@@ -462,10 +464,7 @@ export function createPaintModeling(report, project = {}) {
     root.updateMatrixWorld(true);
     const clip=new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     const transform=new THREE.Matrix4(),subtract=action==='subtract';
-    if(action==='replace'){
-      if(mode==='object')selectedObjects.clear();
-      else selected.clear();
-    }
+    if(action==='replace'&&mode==='edit')selected.clear();
     const hits=new Set();
     for(const mesh of meshes){
       if(!isVisible(mesh)||!inLocalView(mesh))continue;
@@ -475,13 +474,7 @@ export function createPaintModeling(report, project = {}) {
       if(mode==='edit')selectElements(mesh,queryModelMarquee(mesh.geometry,meshTopology(mesh),element,matrix,rect),subtract);
       else if(queryModelMarquee(mesh.geometry,null,'object',matrix,rect))hits.add(owner);
     }
-    if(mode==='object'){
-      for(const owner of hits){
-        if(subtract)selectedObjects.delete(owner);
-        else selectedObjects.add(owner);
-      }
-      if(!selectedObjects.has(object))object=[...selectedObjects].at(-1)||null;
-    }
+    if(mode==='object')assignObjectSelection(action,hits);
     error='';selectionVersion++;
     updateSelection();
     return true;
@@ -496,11 +489,7 @@ export function createPaintModeling(report, project = {}) {
         if(ownerOf(mesh)===object&&isVisible(mesh)&&inLocalView(mesh))selectElements(mesh,null,false);
       }
     }else{
-      selectedObjects.clear();
-      if(include)for(const node of objects.values()){
-        if(isVisible(node)&&inLocalView(node))selectedObjects.add(node);
-      }
-      if(!selectedObjects.has(object))object=[...selectedObjects].at(-1)||null;
+      assignObjectSelection(include?'all':'assign');
     }
     error='';selectionVersion++;
     updateSelection();
@@ -526,14 +515,11 @@ export function createPaintModeling(report, project = {}) {
   }
 
   function isVisible(node) {
-    for (let item=node;item;item=item.parent) if (!item.visible) return false;
-    return true;
+    return visibilityState.visible(node);
   }
 
   function inLocalView(node) {
-    if (!localObjects) return true;
-    for (let item=node;item;item=item.parent) if (localObjects.has(item)) return true;
-    return false;
+    return visibilityState.inLocal(node);
   }
 
   function applyLocalView() {
@@ -544,23 +530,24 @@ export function createPaintModeling(report, project = {}) {
   }
 
   function leaveLocalView() {
-    if (!localObjects) return;
+    if (!visibilityState.local) return;
     const camera = localCamera;
-    localObjects = localCamera = null;
+    localCamera = null;
+    visibilityState.update('leave');
     applyLocalView();
     if (camera) context.restoreCamera(camera);
   }
 
   function toggleLocalView() {
     if (!active || gesture || saving) return false;
-    if (localObjects) {
+    if (visibilityState.local) {
       leaveLocalView();
       updateSelection();
       return true;
     }
     if (!selectedObjects.size) return false;
     localCamera = context.readCamera();
-    localObjects = new Set(selectedObjects);
+    visibilityState.update('isolate',selectedObjects);
     applyLocalView();
     frameSelection();
     notify();
@@ -568,26 +555,23 @@ export function createPaintModeling(report, project = {}) {
   }
 
   function visibilityChanged() {
-    for (const node of selectedObjects) if (!isVisible(node)) selectedObjects.delete(node);
+    const previous=object;
+    assignObjectSelection('prune');
     for (const [key,{mesh}] of selected) if (!isVisible(mesh)) selected.delete(key);
-    if (object && !isVisible(object)) {
-      object = [...selectedObjects].at(-1) || null;
-      selected.clear();
-    }
+    if(previous!==object)selected.clear();
     error = '';
     updateSelection();
   }
 
   function toggleVisibility(id) {
     const node = objects.get(id);
-    if (!active || gesture || saving || !node || !isVisible(node.parent) || !inLocalView(node)) return;
-    node.visible = !node.visible;
+    if (!active || gesture || saving || !node || !visibilityState.update('toggle',[node])) return;
     visibilityChanged();
   }
 
   function hideSelection() {
     if (!active || gesture || saving || !selectedObjects.size) return false;
-    for (const node of selectedObjects) node.visible = false;
+    visibilityState.update('hide',selectedObjects);
     visibilityChanged();
     return true;
   }
@@ -595,7 +579,7 @@ export function createPaintModeling(report, project = {}) {
   function showAll() {
     if (!active || gesture || saving) return false;
     leaveLocalView();
-    for (const node of objects.values()) node.visible = node.userData.originalVisibility;
+    visibilityState.update('reset');
     visibilityChanged();
     return true;
   }
@@ -603,8 +587,8 @@ export function createPaintModeling(report, project = {}) {
   function setObjectVisibility(ids,visible){
     if(!active||gesture||saving||pendingOperation)return false;
     const nodes=ids.map(id=>objects.get(id)).filter(Boolean);
-    if(visible&&localObjects)leaveLocalView();
-    for(const node of nodes){node.visible=visible;if(visible)for(let parent=node.parent;parent&&parent!==root.parent;parent=parent.parent)parent.visible=true;}
+    if(visible)leaveLocalView();
+    visibilityState.update(visible?'show':'hide',nodes);
     visibilityChanged();return true;
   }
   function frameObjects(ids){
@@ -1003,7 +987,7 @@ export function createPaintModeling(report, project = {}) {
       index++;
       const node = original.isMesh
         ? new THREE.Mesh(original.geometry.clone(),original.material) : new THREE.Group();
-      node.userData = {original,originalVisibility:original.visible,originalLayers:original.layers.mask};
+      node.userData = {original,originalLayers:original.layers.mask};
       node.layers.mask = original.layers.mask;
       node.name = original.name;
       node.visible = original.visible;
@@ -1024,6 +1008,7 @@ export function createPaintModeling(report, project = {}) {
       return node;
     }
     root = cloneNode(view.model);
+    visibilityState = openModelVisibility(root);
     sceneItems = [...objects].map(([id,node])=>{
       let depth = 0, parentId = null;
       for (let parent=node.parent;parent;parent=parent.parent) {
@@ -1086,6 +1071,7 @@ export function createPaintModeling(report, project = {}) {
     for (const mesh of meshes) mesh.geometry.dispose();
     meshes.length = 0;
     objects.clear();
+    visibilityState = null;
     sceneItems = [];
     object = null;
     selected.clear();
@@ -1118,13 +1104,9 @@ export function createPaintModeling(report, project = {}) {
     syncDocument(){if(active&&!gesture&&!saving&&readDraft()){error='已同步工程建模修改';replay();}},
     setObjectSelection(ids,activeId,materialName){
       if(!active||gesture||saving)return;
-      selected.clear();selectedObjects.clear();
-      for(const id of ids){
-        const node=objects.get(id);
-        if(node&&isVisible(node)&&inLocalView(node))selectedObjects.add(node);
-      }
-      const target=objects.get(activeId);
-      object=selectedObjects.has(target)?target:[...selectedObjects].at(-1)||null;
+      selected.clear();
+      const target=objects.get(activeId)??null;
+      assignObjectSelection('assign',ids.map(id=>objects.get(id)).filter(Boolean),target);
       if(object&&object===target&&materialName)materialSlots.set(object,materialName);
       updateSelection();
     },

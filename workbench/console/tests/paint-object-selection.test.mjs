@@ -1,5 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
+import {Group} from 'three';
 import {objectClickSelection as click} from '../public/paint-object-selection.mjs';
+import {openModelVisibility} from '../public/uv-selection-geometry.mjs';
 test('Shift adds a new active object, reactivates selected peers, then toggles the active one off',()=>{
  let state=click([],null,'a');assert.deepEqual(state,{selected:['a'],active:'a'});
  state=click(state.selected,state.active,'b',true);assert.deepEqual(state,{selected:['a','b'],active:'b'});
@@ -10,4 +12,30 @@ test('Shift adds a new active object, reactivates selected peers, then toggles t
 test('plain clicks replace selection, never alias previous state and keep object identity',()=>{
  const a={},b={},selected=[a,b],state=click(selected,b,a,true);assert.deepEqual(selected,[a,b]);assert.notEqual(state.selected,selected);assert.equal(state.active,a);
  assert.deepEqual(click(selected,b,a),{selected:[a],active:a});
+});
+test('model visibility distinguishes inherited hiding, isolation and original visibility',()=>{
+ const root=new Group(),group=new Group(),child=new Group(),hidden=new Group();
+ group.userData.modelingId=1;child.userData.modelingId=2;hidden.userData.modelingId=3;
+ root.add(group,hidden);group.add(child);hidden.visible=false;
+ const state=openModelVisibility(root);
+ assert.equal(state.hasHidden,false);
+ state.update('hide',[group]);
+ assert.equal(state.status(child),'inherited');
+ assert.equal(state.update('toggle',[child]),false);
+ state.update('show',[child]);
+ state.update('isolate',[group]);
+ assert.equal(state.status(hidden),'outside');
+ assert.equal(state.status(child),'visible');
+ assert.deepEqual(state.selection('all',[],child),{selected:[group,child],active:child});
+ assert.deepEqual(state.selection('invert',[child],child),{selected:[group],active:group});
+ assert.deepEqual(state.selection('assign',[],hidden,[hidden,child,child]),{selected:[child],active:child});
+ assert.deepEqual(state.selection('extend',[child],child,[group,child]),{selected:[child,group],active:child});
+ assert.deepEqual(state.selection('subtract',[child,group],child,[child]),{selected:[group],active:group});
+ state.update('leave');
+ state.update('show',[hidden]);
+ assert.equal(state.hasHidden,true);
+ state.update('reset');
+ assert.equal(state.status(hidden),'hidden');
+ assert.equal(hidden.visible,false);
+ assert.equal(state.hasHidden,false);
 });

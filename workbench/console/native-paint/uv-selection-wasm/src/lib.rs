@@ -84,6 +84,7 @@ mod mesh_vectors;
 mod model_gesture;
 mod model_normals;
 mod model_selection;
+mod model_visibility;
 mod model_weld;
 #[path = "../../model_matrix.rs"]
 mod model_matrix;
