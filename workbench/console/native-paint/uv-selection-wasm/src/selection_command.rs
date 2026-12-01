@@ -301,7 +301,7 @@ fn local_edge(value: &Value, refining: bool) -> Result<(), &'static str> {
     };
     let valid_points = value["points"]
         .as_array()
-        .is_some_and(|points| (1..=2048).contains(&points.len()) && points.iter().all(unit_point));
+        .is_some_and(|points| (1..=super::edge_tool::MAX_POINTS).contains(&points.len()) && points.iter().all(unit_point));
     if !refining
         || !valid_points
         || !integer(&value["radius"], 2.0, 512.0)

@@ -1583,8 +1583,9 @@ export function createDocumentEditor(ctx,bridge){
     const usable=!!image&&!bridge.busy()&&!pendingImageEdit&&!space&&!nav&&!strokeQueue.size&&!selection.isTransforming();
     const source=layer&&['image','pixel','shape'].includes(layer.kind)?{layerId:layer.id,origin,region:selection.snapshot()}:null;
     const coverageSource=shown&&mode==='select'&&image&&coverageToggle.getAttribute('aria-pressed')==='true'&&selection.snapshot();
+    const history=selection.refinementStatus();
     return {usable,source,coverageSource:coverageSource?{origin,region:coverageSource}:null,hasMask:source&&hasImageLayerMask(layer),canSaveMask:source&&!layerLockOwner(image.layers,layer),
-      selection:selection.hasSelection(),canUndo:selection.canTravelRefinement('undo'),canRedo:selection.canTravelRefinement('redo')};
+      selection:selection.hasSelection(),canUndo:history.undo,canRedo:history.redo};
   },apply:selection.refineLocal,travel:direction=>selection.travelRefinement(direction),
   loadMask:()=>selection.sampleLayer(currentLayer(project).id,'mask','replace'),
   saveMask:async()=>{

@@ -39,6 +39,7 @@ mod drawing_validation;
 mod drawing_stroke;
 mod drawing_style;
 mod drawing_adjustment;
+mod edge_tool;
 #[path = "../../text_bounds.rs"]
 mod text_bounds;
 #[path = "../../file_hash.rs"]
@@ -93,6 +94,7 @@ mod placement;
 mod profile;
 mod profile_gltf;
 mod preview_request;
+mod refinement_history;
 mod render_appearance;
 mod render_bookmarks;
 #[path = "../../render_appearance_report.rs"]
@@ -570,6 +572,57 @@ mod wasm {
     pub unsafe extern "C" fn plan_image_clone(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::clone_tool::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn plan_edge_inspection(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::edge_tool::inspection(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn new_image_edge(
+        pointer: *const u8, length: usize,
+    ) -> *mut super::edge_tool::EdgeStroke {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        super::edge_tool::EdgeStroke::start(bytes).map_or(std::ptr::null_mut(), |stroke|
+            Box::into_raw(Box::new(stroke)))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn image_edge_operation(state: &super::edge_tool::EdgeStroke) -> u64 {
+        reply(state)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn free_image_edge(state: *mut super::edge_tool::EdgeStroke) {
+        drop(unsafe { Box::from_raw(state) });
+    }
+
+    #[no_mangle]
+    pub extern "C" fn new_refinement_history() -> *mut super::refinement_history::History {
+        Box::into_raw(Box::new(super::refinement_history::History::default()))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn reset_refinement_history(state: &mut super::refinement_history::History) {
+        state.reset();
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn command_refinement_history(
+        state: &mut super::refinement_history::History, pointer: *const u8, length: usize,
+    ) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match state.command(bytes) {
+            Ok(result) => reply(&result),
+            Err(_) => reply(&serde_json::json!({"error":"局部修边历史数据无效"})),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn free_refinement_history(state: *mut super::refinement_history::History) {
+        drop(unsafe { Box::from_raw(state) });
     }
 
     #[no_mangle]

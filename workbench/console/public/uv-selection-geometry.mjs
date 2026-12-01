@@ -1334,6 +1334,38 @@ export const validatePenPath=path=>path!==undefined&&projectJSON('validate_pen_p
 export const planImageGradient=request=>projectJSON('plan_image_gradient',request);
 export const planImageFill=request=>projectJSON('plan_image_fill',request);
 export const planImageClone=request=>projectJSON('plan_image_clone',request);
+export const planEdgeInspection=request=>projectJSON('plan_edge_inspection',request);
+export function createRefinementHistory(){
+  requireKernel();
+  const history=kernel.new_refinement_history();
+  function command(action,{projectId,imageDocumentId,id,revision},selection=null,redo=false){
+    const scope={projectId,kind:imageDocumentId?'document':'material',key:imageDocumentId||id||null,revision};
+    return withKernelBytes(encoder.encode(JSON.stringify({action,scope,selection,redo})),(pointer,length)=>
+      kernelReply(kernel.command_refinement_history(history,pointer,length),readProjectJSON));
+  }
+  return {
+    record:(state,before)=>command('record',state,before),
+    status:state=>command('status',state),
+    travel:(state,current,redo)=>command('travel',state,current,redo),
+    reset:()=>kernel.reset_refinement_history(history),
+    close:()=>kernel.free_refinement_history(history)
+  };
+}
+export const imageEdgeContains=([x,y])=>Boolean(kernel.image_edge_contains(x,y));
+export function createImageEdgeStroke(request){
+  requireKernel();
+  const stroke=withKernelBytes(encoder.encode(JSON.stringify(request)),(pointer,length)=>kernel.new_image_edge(pointer,length));
+  if(!stroke)return null;
+  return {
+    append:([x,y])=>kernel.extend_image_edge(stroke,x,y),
+    points(){
+      const count=kernel.image_edge_point_count(stroke),pointer=kernel.image_edge_points(stroke);
+      return readPairs(new Float64Array(kernel.memory.buffer,pointer,count*2),0,count);
+    },
+    operation:()=>kernelReply(kernel.image_edge_operation(stroke),readProjectJSON),
+    close:()=>kernel.free_image_edge(stroke)
+  };
+}
 export function imageCloneMarker(source,target,offset,follow){
   const data=coordinates(6);
   data.set(source);

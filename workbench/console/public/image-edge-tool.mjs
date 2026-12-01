@@ -1,5 +1,6 @@
 import {enhanceSelectMenu} from './paint-select.mjs';
 import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
+import {createImageEdgeStroke,imageEdgeContains,planEdgeInspection} from './uv-selection-geometry.mjs';
 
 export function createImageEdgeTool({stage,canvas,parameters,signal,settings={},context,apply,travel,loadMask,saveMask,onChange,onError}){
   const tools=document.createElement('div');tools.className='editor-toolbar document-edge-options';tools.hidden=true;
@@ -44,9 +45,8 @@ export function createImageEdgeTool({stage,canvas,parameters,signal,settings={},
     const source=active?state.source:state.coverageSource;
     const display=active?view.value:'coverage';
     if(!source||display==='canvas'){clearPreview();return;}
-    const {origin,layerId,region}=source,selection=region&&{...region};
-    if(selection)delete selection.outline;
-    const key=JSON.stringify([origin.id,origin.revision,origin.documentId,layerId,display,selection]);
+    const {origin:{id,revision,documentId},layerId,region}=source;
+    const {key,body}=planEdgeInspection({id,revision,documentId,layerId,display,selection:region});
     inspection.style.width=canvas.style.width;inspection.style.height=canvas.style.height;
     inspection.style.transform=canvas.style.transform;
     inspection.style.imageRendering=canvas.style.imageRendering;
@@ -54,9 +54,9 @@ export function createImageEdgeTool({stage,canvas,parameters,signal,settings={},
     previewKey=key;previewRequest?.abort();
     const request=new AbortController();previewRequest=request;
     try{
-      const response=await fetch('/api/projects/'+origin.id+'/paint/image-edge-view',{
+      const response=await fetch('/api/projects/'+id+'/paint/image-edge-view',{
         method:'POST',signal:request.signal,headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({revision:origin.revision,documentId:origin.documentId,layerId,view:display,selection})
+        body:JSON.stringify(body)
       });
       if(!response.ok)throw Error((await response.json()).error);
       const blob=await response.blob();
@@ -82,10 +82,12 @@ export function createImageEdgeTool({stage,canvas,parameters,signal,settings={},
   const cursor=document.createElement('span');cursor.className='document-edge-cursor';cursor.hidden=true;stage.append(cursor);
   const ns='http://www.w3.org/2000/svg',guide=document.createElementNS(ns,'svg'),line=document.createElementNS(ns,'polyline');
   guide.setAttribute('class','document-edge-guide');guide.setAttribute('aria-hidden','true');guide.append(line);stage.append(guide);
-  let active=false,gesture=null,sampling=false,lastPointer=null;
+  let active=false,gesture=null,sampling=false,lastPointer=null,cursorAvailable=false;
+  signal.addEventListener('abort',()=>{gesture?.stroke.close();gesture=null;},{once:true});
   const brush=()=>({radius:radius.valueAsNumber||140,amount:Number.isFinite(amount.valueAsNumber)?amount.valueAsNumber:-20});
   const getState=()=>({...brush(),method:method.value,view:view.value});
   function sync(){
+    if(signal.aborted)return;
     const state=context(),guided=method.value==='guided',available=state.usable&&state.selection&&(!guided||state.source);
     const target=state.source&&JSON.stringify([state.source.origin.id,state.source.origin.documentId,state.source.layerId]);
     if(target!==owner){owner=target;sample=null;references={};}
@@ -103,8 +105,13 @@ export function createImageEdgeTool({stage,canvas,parameters,signal,settings={},
       available?(guided?'沿局部边缘拖动 · 位移控制搜索范围':'沿边缘拖动 · 位移 0 可软化'):'先建立选区或读取当前蒙版';
     radius.disabled=amount.disabled=!!gesture||sampling;
     undo.disabled=sampling||!!gesture||!state.canUndo;redo.disabled=sampling||!!gesture||!state.canRedo;
+    cursorAvailable=!!available;
+    drawGesture();
+  }
+  function drawGesture(){
     guide.toggleAttribute('hidden',!active||!gesture);
-    cursor.hidden=!active||!available||sampling||!lastPointer;
+    cursor.hidden=!active||!cursorAvailable||sampling||!lastPointer;
+    if(cursor.hidden&&!gesture)return;
     const host=stage.getBoundingClientRect(),coordinates=canvasCoordinates(canvas);
     const diameter=2*getState().radius*coordinates.width/4096;
     if(!cursor.hidden){
@@ -112,7 +119,7 @@ export function createImageEdgeTool({stage,canvas,parameters,signal,settings={},
       cursor.style.width=cursor.style.height=diameter+'px';
     }
     if(gesture){
-      const points=gesture.points.map(coordinates.toLocal(host));
+      const points=gesture.stroke.points().map(coordinates.toLocal(host));
       line.setAttribute('points',points.map(point=>point.join(',')).join(' '));
       line.setAttribute('stroke-width',diameter*1.6/2);
     }
@@ -121,14 +128,16 @@ export function createImageEdgeTool({stage,canvas,parameters,signal,settings={},
     const state=context();
     if(!active||!state.usable||sampling||gesture||event.button!==0||event.target!==canvas)return;
     const point=canvasPoint(canvas,event);
-    if(!point.every(n=>n>=0&&n<=1))return;
     if(sample&&state.source){
+      if(!imageEdgeContains(point))return;
       references[sample]=point;sample=null;
       event.preventDefault();event.stopImmediatePropagation();sync();return;
     }
     if(!state.selection||method.value==='guided'&&!state.source)return;
-    gesture={pointer:event.pointerId,points:[point],
-      ...(method.value==='guided'?{guided:{layerId:state.source.layerId,...references}}:{})};
+    const stroke=createImageEdgeStroke({point,...brush(),
+      guided:method.value==='guided'?{layerId:state.source.layerId,...references}:null});
+    if(!stroke)return;
+    gesture={pointer:event.pointerId,stroke};
     stage.focus({preventScroll:true});stage.setPointerCapture(event.pointerId);
     event.preventDefault();event.stopImmediatePropagation();sync();
   }
@@ -136,18 +145,14 @@ export function createImageEdgeTool({stage,canvas,parameters,signal,settings={},
     if(!active)return;
     lastPointer=[event.clientX,event.clientY];
     if(gesture?.pointer===event.pointerId){
-      const point=canvasPoint(canvas,event).map(n=>Math.max(0,Math.min(1,n))),previous=gesture.points.at(-1);
-      if(Math.hypot(point[0]-previous[0],point[1]-previous[1])*4096>=2){
-        if(gesture.points.length===2048)gesture.points=gesture.points.filter((_,index)=>index%2===0);
-        gesture.points.push(point);
-      }
+      gesture.stroke.append(canvasPoint(canvas,event));
       event.stopImmediatePropagation();
     }
-    sync();
+    drawGesture();
   }
   function cancel(){
     if(!gesture)return false;
-    const {pointer}=gesture;gesture=null;
+    const {pointer,stroke}=gesture;gesture=null;stroke.close();
     if(stage.hasPointerCapture(pointer))stage.releasePointerCapture(pointer);
     sync();onChange();return true;
   }
@@ -155,17 +160,20 @@ export function createImageEdgeTool({stage,canvas,parameters,signal,settings={},
     if(gesture?.pointer!==event.pointerId)return;
     if(event.type!=='pointerup'){cancel();return;}
     move(event);
-    const {points,guided}=gesture;
+    const {stroke}=gesture;
     gesture=null;
     if(stage.hasPointerCapture(event.pointerId))stage.releasePointerCapture(event.pointerId);
-    const pending=apply({points,...brush(),...guided});
+    let operation;
+    try{operation=stroke.operation();}
+    finally{stroke.close();}
+    const pending=apply(operation);
     if(!pending){sync();return;}
     sampling=true;sync();
     try{await pending;}finally{sampling=false;sync();onChange();}
   }
   stage.addEventListener('pointerdown',start,{signal,capture:true});
   stage.addEventListener('pointermove',move,{signal,capture:true});
-  stage.addEventListener('pointerleave',()=>{lastPointer=null;sync();},{signal});
+  stage.addEventListener('pointerleave',()=>{lastPointer=null;drawGesture();},{signal});
   for(const type of ['pointerup','pointercancel','lostpointercapture'])stage.addEventListener(type,finish,{signal,capture:true});
   function setActive(value){active=value;if(!active){cancel();sample=null;}sync();}
   return {sync,setActive,cancel,getState,isEditing:()=>!!gesture||sampling};

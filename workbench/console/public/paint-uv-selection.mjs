@@ -3,7 +3,7 @@ import {uvShapePayload,maxUVFeather} from './uv-selection-region.mjs';
 import {canvasUVRect,uvBounds,uvCorners,uvSelectionModes,selectionContours,selectionDragDelta,marqueeGeometry,combineUVSelections,offsetUVSelection,
   transformUVSelection,insideSelectionOutline,dragSelectionDraft,selectionDraftControls,selectionDraftPoint,selectionRotationHandle,
   selectionImageBounds,selectionImagePatch,selectionEllipse,selectionLassoStep,selectionPolygonCursor,
-  selectionHasShape} from './uv-selection-geometry.mjs';
+  selectionHasShape,createRefinementHistory} from './uv-selection-geometry.mjs';
 
 const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
 const center=([left,top,right,bottom])=>[(left+right)/2,(top+bottom)/2];
@@ -48,14 +48,14 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
   let combination=uvSelectionModes.includes(selectionMode)?selectionMode:'replace';
   let feather=featherControl&&Number.isInteger(selectionFeather)?clamp(selectionFeather,0,maxUVFeather):0;
   if(featherControl)featherControl.value=feather;
-  let refinementUndo=[],refinementRedo=[],refinementRevision=null;
+  const refinementHistory=createRefinementHistory();
   const selecting=()=>['rect','ellipse','lasso','polygon','wand','colorRange'].includes(tool);
   const busySelection=()=>!!gesture||!!trace||!!request;
   const sameOwner=(a,b)=>!!a&&!!b&&a.projectId===b.projectId&&
     (a.imageDocumentId||b.imageDocumentId?a.imageDocumentId===b.imageDocumentId:a.id===b.id);
   const sameEditOwner=(a,b)=>sameOwner(a,b)&&a.id===b.id&&a.editTarget===b.editTarget;
   const assign=(next,state,preserveHistory=false)=>{
-    if(!preserveHistory){refinementUndo=[];refinementRedo=[];refinementRevision=null;}
+    if(!preserveHistory)refinementHistory.reset();
     region=next;owner=next?state:null;
   };
   const softened=next=>next&&feather?{...next,feather}:next;
@@ -77,8 +77,7 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
       if(request!==task||!sameEditOwner(state,current)||state.revision!==current.revision||!current.active)return false;
       if(!value&&onResult)throw Error('变换后的选区超出画布');
       if(spec.operation==='localEdge'){
-        if(refinementRevision!==current.revision)refinementUndo=[];
-        refinementRevision=current.revision;refinementUndo.push(before);refinementRedo=[];
+        refinementHistory.record(current,before);
         assign(value,current,true);
       }else assign(value,current);
       if(value)task.clip={clip:value.rect.slice(),...uvShapePayload(value)};
@@ -634,16 +633,18 @@ export function createUVSelection({pane,canvas,context,isHandHeld,activate,previ
     if(finishTrace()){event.preventDefault();event.stopImmediatePropagation();}
   },true);
   const observer=new ResizeObserver(render);observer.observe(pane);
-  return {dispose(){stopRequest();cancel();observer.disconnect();},choose,selectAll,invert,reselect,loadSelection,start,clear:()=>clear(true),erase,fill,nudge,stop,cancel,apply,sync,render,
+  return {dispose(){stopRequest();cancel();observer.disconnect();refinementHistory.close();},choose,selectAll,invert,reselect,loadSelection,start,clear:()=>clear(true),erase,fill,nudge,stop,cancel,apply,sync,render,
     sampleLayer:(layerId,source,operation)=>{const state=context();return !draft&&!busySelection()&&state.active&&state.interactive&&
       sample({layerId,source,operation},state);},
     refineLocal:edge=>{const state=context(),selected=selectedRegion(state);return !!selected&&!busySelection()&&!draft&&state.interactive&&
       sample({source:'refine',operation:'localEdge',edge},state,selected);},
-    canTravelRefinement:direction=>context().revision===refinementRevision&&!!(direction==='undo'?refinementUndo:refinementRedo).length,
+    refinementStatus:()=>refinementHistory.status(context()),
     travelRefinement(direction){
-      const state=context(),from=direction==='undo'?refinementUndo:refinementRedo,to=direction==='undo'?refinementRedo:refinementUndo;
-      if(state.revision!==refinementRevision||!from.length||busySelection()||!state.interactive)return false;
-      to.push(selectedRegion(state));assign(from.pop(),state,true);render();return true;
+      const state=context();
+      if(busySelection()||!state.interactive)return false;
+      const entry=refinementHistory.travel(state,selectedRegion(state),direction==='redo');
+      if(!entry)return false;
+      assign(entry.selection,state,true);render();return true;
     },
     fromPath:(path,operation)=>{const state=context();return !draft&&!busySelection()&&state.active&&state.interactive&&
       sample({source:'path',path,operation,feather},state);},
