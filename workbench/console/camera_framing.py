@@ -7,13 +7,21 @@ from itertools import chain
 from native_paint_library import native_paint_library
 
 
-class CameraFit(Structure):
-    _fields_ = [(name, c_double) for name in ('ortho_scale', 'distance', 'clip_start', 'farthest')]
-
-
 Bounds = (c_double * 2) * 3
 Position = c_float * 3
+Quaternion = c_float * 4
+CameraFrame = Position * 4
 Lens = c_double * 2
+
+
+class CameraPlacement(Structure):
+    _fields_ = [('center', Position), ('orientation', Quaternion), ('inverse', Quaternion),
+                ('source_position', Position), ('frame', CameraFrame), ('size', c_double), ('ortho', c_bool)]
+
+
+class CameraFit(Structure):
+    _fields_ = [('position', Position), ('ortho_scale', c_double), ('distance', c_double),
+                ('clip_start', c_double), ('clip_end', c_double)]
 
 
 class ModelExtent(Structure):
@@ -33,23 +41,25 @@ def framing_kernels():
     library = native_paint_library()
     extent = getattr(library, 'arachne_camera_model_extent_v1', None)
     frame_bounds = getattr(library, 'arachne_camera_frame_bounds_v1', None)
-    fit = getattr(library, 'arachne_fit_blender_camera_v1', None)
+    fit = getattr(library, 'arachne_fit_blender_camera_v2', None)
     pose = getattr(library, 'arachne_viewport_camera_v1', None)
     lens = getattr(library, 'arachne_camera_lens_v1', None)
-    if any(kernel is None for kernel in (extent, frame_bounds, fit, pose, lens)):
+    aim = getattr(library, 'arachne_blender_track_negative_z_v1', None)
+    if any(kernel is None for kernel in (extent, frame_bounds, fit, pose, lens, aim)):
         raise RuntimeError('缺少 Rust 相机取景组件，请重新构建原生组件或更新桌面版')
     extent.argtypes = [POINTER(c_float), c_size_t, POINTER(ModelExtent)]
     extent.restype = c_bool
     frame_bounds.argtypes = [POINTER(c_float), c_size_t, c_double, c_double, POINTER(FrameBounds)]
     frame_bounds.restype = c_bool
-    fit.argtypes = [POINTER(c_float), c_size_t, POINTER(c_float), c_bool,
-                    c_double, c_double, POINTER(CameraFit)]
+    fit.argtypes = [POINTER(c_float), c_size_t, POINTER(CameraPlacement), POINTER(CameraFit)]
     fit.restype = c_bool
     pose.argtypes = [POINTER(Position), POINTER(Position), POINTER(Position), c_double, POINTER(ViewportCamera)]
     pose.restype = c_bool
     lens.argtypes = [c_bool, c_double, c_double, c_double, POINTER(Lens)]
     lens.restype = None
-    return extent, frame_bounds, fit, pose, lens
+    aim.argtypes = [POINTER(Position), POINTER(Quaternion)]
+    aim.restype = None
+    return extent, frame_bounds, fit, pose, lens, aim
 
 
 def point_buffer(points):
@@ -73,11 +83,13 @@ def frame_bounds(points, clip_start, clip_end):
     return [list(axis) for axis in result.bounds], result.inside
 
 
-def fit_camera(local, frame, ortho, size, source_distance):
-    packed = point_buffer(local)
+def fit_camera(points, center, orientation, frame, ortho, size, source_position):
+    packed = point_buffer(points)
+    placement = CameraPlacement(Position(*center), Quaternion(*orientation), Quaternion(*orientation.inverted()),
+                                Position(*source_position), CameraFrame(*(Position(*corner) for corner in frame)),
+                                size, ortho)
     result = CameraFit()
-    if not framing_kernels()[2](packed, len(packed) // 3, point_buffer(frame), ortho,
-                                 size, source_distance, result):
+    if not framing_kernels()[2](packed, len(packed) // 3, placement, result):
         raise ValueError('相机取景参数无效')
     return result
 
@@ -94,4 +106,10 @@ def resolve_lens(settings, target_distance):
     result = Lens()
     framing_kernels()[4](settings['focusMode'] == 'target', target_distance,
                          settings['focusDistance'], settings['rotation'], result)
+    return result
+
+
+def track_camera(outward):
+    result = Quaternion()
+    framing_kernels()[5](Position(*outward), result)
     return result

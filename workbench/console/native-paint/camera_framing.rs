@@ -51,8 +51,7 @@ fn bounds(points: &[Point]) -> Option<Bounds> {
     Some(result)
 }
 
-#[repr(C)]
-pub struct CameraFit {
+struct CameraFit {
     ortho_scale: f64,
     distance: f64,
     clip_start: f64,
@@ -179,32 +178,124 @@ pub unsafe extern "C" fn arachne_camera_frame_bounds_v1(
     true
 }
 
-/// # Safety
-/// Points contains count aligned entries. Frame has four corners of Blender’s
-/// unit orthographic or perspective camera frame. Output is writable and disjoint.
+type Quaternion = [f32; 4];
+
+fn quaternion_product([aw, ax, ay, az]: Quaternion, [bw, bx, by, bz]: Quaternion) -> Quaternion {
+    [
+        aw * bw - ax * bx - ay * by - az * bz,
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by + ay * bw + az * bx - ax * bz,
+        aw * bz + az * bw + ax * by - ay * bx,
+    ]
+}
+
+pub(crate) fn aim_negative_z([x, y, z]: Point) -> Quaternion {
+    let length = (x * x + y * y + z * z).sqrt();
+    if length == 0.0 {
+        return [1., 0., 0., 0.];
+    }
+    // Match Blender's vec_to_quat (blenlib/intern/math_rotation_c.cc):
+    // aim local -Z toward the target, then roll about that axis for local Y-up.
+    let axis = [if x.abs() + y.abs() < 1e-4 { 1.0 } else { -y }, x];
+    let axis_length = (axis[0] * axis[0] + axis[1] * axis[1]).sqrt();
+    let (sin, cos) = ((z / length).clamp(-1., 1.).acos() * 0.5).sin_cos();
+    let axis_scale = 1.0 / axis_length;
+    let aim = [
+        cos,
+        (axis[0] * axis_scale) * sin,
+        (axis[1] * axis_scale) * sin,
+        0.0,
+    ];
+    let [w, rx, ry, rz] = aim.map(|value| f64::from(value) * std::f64::consts::SQRT_2);
+    let back_x = (w * ry + rx * rz) as f32;
+    let back_y = (-w * rx + ry * rz) as f32;
+    let roll = -0.5 * (-back_x).atan2(-back_y);
+    let (sin, cos) = roll.sin_cos();
+    let roll_scale = sin / length;
+    quaternion_product([cos, x * roll_scale, y * roll_scale, z * roll_scale], aim)
+}
+
 #[no_mangle]
-pub unsafe extern "C" fn arachne_fit_blender_camera_v1(
-    points: *const Point,
-    count: usize,
-    frame: &[Point; 4],
-    ortho: bool,
+pub extern "C" fn arachne_blender_track_negative_z_v1(outward: &Point, output: &mut Quaternion) {
+    *output = aim_negative_z(*outward);
+}
+
+fn rotate([w, a, b, c]: Quaternion, [x, y, z]: Point) -> Point {
+    // The two Hamilton products follow mathutils' float32 convention.
+    let real = -a * x - b * y - c * z;
+    let mixed_x = w * x + b * z - c * y;
+    let mixed_y = w * y + c * x - a * z;
+    let mixed_z = w * z + a * y - b * x;
+    [
+        real * -a + mixed_x * w - mixed_y * c + mixed_z * b,
+        real * -b + mixed_y * w - mixed_z * a + mixed_x * c,
+        real * -c + mixed_z * w - mixed_x * b + mixed_y * a,
+    ]
+}
+
+#[repr(C)]
+pub struct CameraPlacement {
+    center: Point,
+    orientation: Quaternion,
+    inverse: Quaternion,
+    source_position: Point,
+    frame: [Point; 4],
     size: f64,
-    source_distance: f64,
-    output: &mut CameraFit,
+    ortho: bool,
+}
+
+#[repr(C)]
+pub struct SceneCameraFit {
+    position: Point,
+    ortho_scale: f64,
+    distance: f64,
+    clip_start: f64,
+    clip_end: f64,
+}
+
+/// # Safety
+/// Points contains count writable, aligned entries and is exclusive to this
+/// call. The placement and output are disjoint from those entries.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_fit_blender_camera_v2(
+    points: *mut Point,
+    count: usize,
+    placement: &CameraPlacement,
+    output: &mut SceneCameraFit,
 ) -> bool {
     if count == 0 {
         return false;
     }
+    let points = unsafe { std::slice::from_raw_parts_mut(points, count) };
+    let relative = |point: Point| std::array::from_fn(|i| point[i] - placement.center[i]);
+    for point in &mut *points {
+        *point = rotate(placement.inverse, relative(*point));
+    }
+    let offset = relative(placement.source_position);
+    let source_distance = if placement.ortho {
+        blender_dot(offset, offset).sqrt()
+    } else {
+        0.0
+    };
+    let size = placement.size.max(1e-5);
     let Some(result) = fit(
-        unsafe { from_raw_parts(points, count) },
-        frame,
-        ortho,
+        points,
+        &placement.frame,
+        placement.ortho,
         size,
         source_distance,
     ) else {
         return false;
     };
-    *output = result;
+    let displacement = rotate(placement.orientation, [0.0, 0.0, result.distance as f32]);
+    *output = SceneCameraFit {
+        position: std::array::from_fn(|i| placement.center[i] + displacement[i]),
+        ortho_scale: result.ortho_scale,
+        distance: result.distance,
+        clip_start: result.clip_start,
+        // The clip-start setting is stored as float32 by Blender RNA.
+        clip_end: (f64::from(result.clip_start as f32) * 10.0).max(result.farthest + size * 0.1),
+    };
     true
 }
 

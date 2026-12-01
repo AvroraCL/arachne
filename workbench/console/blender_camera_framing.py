@@ -1,9 +1,9 @@
 """Fit a disposable camera for renders without an explicit viewport camera."""
 import bpy
-from mathutils import Vector, Matrix
+from mathutils import Matrix, Quaternion, Vector
 from bpy_extras.object_utils import world_to_camera_view
 from blender_shader_nodes import read_blender_plan
-from camera_framing import fit_camera, frame_bounds, model_extent, viewport_camera
+from camera_framing import fit_camera, frame_bounds, model_extent, track_camera, viewport_camera
 from blender_render_optics import apply_render_optics
 
 
@@ -41,14 +41,13 @@ def model_center_size(points):
 def fit_render_camera(scene, optics=None):
     points, names = model_bounds(scene)
     center, size = model_center_size(points)
-    size = max(size, 1e-5)
     source = scene.camera
     if source:
         orientation = source.evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world.to_quaternion()
         data = source.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.copy()
         data.animation_data_clear()
     else:
-        orientation = Vector((-1, 1, -.75)).to_track_quat('-Z', 'Y')
+        orientation = Quaternion(track_camera((1, -1, .75)))
         data = bpy.data.cameras.new('ArachneRenderCamera')
     if data.type not in ('ORTHO', 'PERSP'):
         data.type = 'PERSP'
@@ -56,20 +55,18 @@ def fit_render_camera(scene, optics=None):
     camera = bpy.data.objects.new('ArachneRenderCamera', data)
     scene.collection.objects.link(camera)
     scene.camera = camera
-    inverse = orientation.inverted()
-    local = (inverse @ (point - center) for point in points)
     ortho = data.type == 'ORTHO'
     if ortho:
         data.ortho_scale = 1
-    source_distance = (source.matrix_world.translation - center).length if ortho and source else 0
-    fit = fit_camera(local, data.view_frame(scene=scene), ortho, size, source_distance)
+    source_position = source.matrix_world.translation if ortho and source else center
+    fit = fit_camera(points, center, orientation, data.view_frame(scene=scene), ortho, size, source_position)
     if ortho:
         data.ortho_scale = fit.ortho_scale
     distance = fit.distance
     camera.matrix_world = orientation.to_matrix().to_4x4()
-    camera.location = center + orientation @ Vector((0, 0, distance))
+    camera.location = fit.position
     data.clip_start = fit.clip_start
-    data.clip_end = max(data.clip_start * 10, fit.farthest + size * .1)
+    data.clip_end = fit.clip_end
     if data.dof.use_dof:
         data.dof.focus_object = None
         data.dof.focus_distance = distance

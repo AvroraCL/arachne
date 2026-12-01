@@ -1,5 +1,6 @@
 """Apply Rust lighting plans through Blender RNA on the disposable render scene."""
 import bpy
+from mathutils import Quaternion
 
 from blender_camera_framing import model_bounds, model_center_size
 from blender_shader_nodes import read_blender_plan
@@ -61,7 +62,7 @@ def apply_preset_lighting(scene, originals, settings):
         obj = bpy.data.objects.new(name, light)
         scene.collection.objects.link(obj)
         obj.location = spec['position']
-        obj.rotation_euler = (center - obj.location).to_track_quat('-Z', 'Y').to_euler()
+        obj.rotation_euler = Quaternion(spec['orientation']).to_euler()
         light.energy = spec['energy']
         light.shape, light.size = 'DISK', spec['size']
         lights.append(obj)

@@ -1,6 +1,7 @@
 //! Plan Cycles lighting edits from Blender's observed lights and world nodes.
 
 use crate::blender_json::return_plan;
+use crate::camera_framing::aim_negative_z;
 use crate::render_lighting::{profile, rotate};
 use crate::transfer::decode_srgb64;
 use serde::{Deserialize, Serialize};
@@ -163,8 +164,10 @@ fn preset(settings: Settings, center: [f32; 3], diagonal: f64) -> Result<Value, 
         // Match Blender's single-precision vector operations.
         let position: [f32; 3] =
             std::array::from_fn(|axis| center[axis] + rotated[axis] as f32 * radius as f32);
+        let outward = std::array::from_fn(|axis| position[axis] - center[axis]);
         json!({
             "name": name, "position": position,
+            "orientation": aim_negative_z(outward),
             "energy": profile.intensities[1][index] * radius * radius * settings.light_strength,
             "size": profile.sizes[index] * radius,
         })
