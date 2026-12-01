@@ -92,6 +92,17 @@ pub(super) struct Sampling {
     #[serde(default)]
     target: Value,
     target_specified: bool,
+    #[serde(default)]
+    view: Value,
+}
+
+#[derive(Default, Serialize)]
+struct SampleLayers {
+    entries: Vec<PreviewLayer>,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    patch: Value,
+    #[serde(skip_serializing_if = "<[&str]>::is_empty")]
+    clear: &'static [&'static str],
 }
 
 #[derive(Deserialize)]
@@ -350,12 +361,16 @@ pub(super) fn input(request: &Request) -> Result<Value, Error> {
         "assets": assets,
         "thumbnail": thumbnail,
         "size": size,
-        "maskFields": mask.then(|| json!({
-            "always": ["id","maskBase","maskStrokes"],
-            "defined": ["maskDensity","maskFeather"],
-            "enabled": ["maskGradient","selectionSources","maskTransform","maskWarpSteps","brushSources"]
-        }))
+        "maskFields": mask.then(mask_fields)
     }))
+}
+
+fn mask_fields() -> Value {
+    json!({
+        "always": ["id","maskBase","maskStrokes"],
+        "defined": ["maskDensity","maskFeather"],
+        "enabled": ["maskGradient","selectionSources","maskTransform","maskWarpSteps","brushSources"]
+    })
 }
 
 enum AssetScope {
@@ -642,53 +657,119 @@ pub(super) fn sampling(request: &Request) -> Result<Value, Error> {
     let index = find(layers, &sampling.target);
     let source = sampling.source.as_str();
     let raw = json!({"visible": true, "opacity": 1, "blend": "normal", "maskEnabled": false});
-    if source == "edge" {
+    let edge_view = source == "edgeView";
+    let view = if edge_view {
+        Some(
+            sampling
+                .view
+                .as_str()
+                .filter(|view| {
+                    matches!(
+                        *view,
+                        "original" | "black" | "white" | "overlay" | "mask" | "coverage"
+                    )
+                })
+                .ok_or("检查视图无效")?,
+        )
+    } else {
+        None
+    };
+    if view == Some("coverage") {
+        return Ok(json!({"layers":SampleLayers::default(),"assets":[],"view":view,"direct":true}));
+    }
+    let mut base = None;
+    let mut ancestors = None;
+    let mask = source == "mask";
+    let mut mask_id = None;
+    let selected = if source == "edge" || edge_view {
         let index = index
             .filter(|&index| matches!(layers[index].kind.as_str(), "image" | "pixel" | "shape"))
             .ok_or("请选择要修边的图像、像素或形状图层")?;
-        return Ok(json!({
-            "layers": {"entries": isolated(&Tree::new(layers)?, index), "patch": raw,
-                       "clear": ["styles", "blendIf", "edgeDecontaminate"]}
-        }));
-    }
-    if sampling.target_specified || matches!(source, "alpha" | "visibleAlpha" | "mask") {
-        index
-            .filter(|&index| {
-                let layer = &layers[index];
-                if source == "mask" {
-                    layer.mask_enabled || layer.mask_strokes || layer.mask_gradient
-                } else {
-                    layer.kind != "adjustment"
+        if view == Some("mask") {
+            return Ok(
+                json!({"layers":SampleLayers::default(),"assets":[],"view":view,"direct":true}),
+            );
+        }
+        SampleLayers {
+            entries: isolated(&Tree::new(layers)?, index),
+            patch: raw,
+            clear: &["styles", "blendIf", "edgeDecontaminate"],
+        }
+    } else {
+        if sampling.target_specified || matches!(source, "alpha" | "visibleAlpha" | "mask") {
+            index
+                .filter(|&index| {
+                    let layer = &layers[index];
+                    if mask {
+                        layer.mask_enabled || layer.mask_strokes || layer.mask_gradient
+                    } else {
+                        layer.kind != "adjustment"
+                    }
+                })
+                .ok_or("请选择包含像素或蒙版的图层")?;
+        }
+        if matches!(source, "refine" | "path") {
+            SampleLayers::default()
+        } else if let Some(index) = index {
+            if mask {
+                mask_id = Some(layers[index].id.as_str());
+                SampleLayers {
+                    entries: vec![PreviewLayer::source(index)],
+                    ..SampleLayers::default()
                 }
-            })
-            .ok_or("请选择包含像素或蒙版的图层")?;
-    }
-    if matches!(source, "refine" | "path") {
-        return Ok(json!({"layers": {"entries": []}}));
-    }
-    let Some(index) = index.filter(|_| source != "mask") else {
-        return Ok(Value::Null);
-    };
-    let tree = Tree::new(layers)?;
-    if source != "visibleAlpha" {
-        return Ok(json!({
-            "layers": {"entries": visible_layers(layers, isolated(&tree, index), Some(index)), "patch": raw}
-        }));
-    }
-    let alpha_source = |index: usize| {
-        let patch = if layers[index].group() {
-            json!({})
+            } else {
+                let tree = Tree::new(layers)?;
+                if source == "visibleAlpha" {
+                    let alpha_source = |index: usize| SampleLayers {
+                        entries: visible_layers(layers, isolated(&tree, index), None),
+                        patch: if layers[index].group() {
+                            Value::Null
+                        } else {
+                            json!({"blend":"normal"})
+                        },
+                        clear: &["blendIf"],
+                    };
+                    base = tree.bases[index].map(alpha_source);
+                    ancestors = Some(
+                        std::iter::successors(tree.parents[index], |&parent| tree.parents[parent])
+                            .collect::<Vec<_>>(),
+                    );
+                    alpha_source(index)
+                } else {
+                    SampleLayers {
+                        entries: visible_layers(layers, isolated(&tree, index), Some(index)),
+                        patch: raw,
+                        ..SampleLayers::default()
+                    }
+                }
+            }
         } else {
-            json!({"blend": "normal"})
-        };
-        json!({"entries": visible_layers(layers, isolated(&tree, index), None),
-               "patch": patch, "clear": ["blendIf"]})
+            SampleLayers {
+                entries: composite(layers)?,
+                ..SampleLayers::default()
+            }
+        }
     };
-    let ancestors: Vec<_> =
-        std::iter::successors(tree.parents[index], |&parent| tree.parents[parent]).collect();
+    let scope = if mask {
+        AssetScope::Mask
+    } else {
+        AssetScope::All
+    };
+    let mut assets = asset_ids(layers, &selected.entries, scope);
+    if let Some(base) = &base {
+        assets.extend(asset_ids(layers, &base.entries, AssetScope::All));
+    }
+    if let Some(ancestors) = &ancestors {
+        let entries: Vec<_> = ancestors
+            .iter()
+            .copied()
+            .map(PreviewLayer::source)
+            .collect();
+        assets.extend(asset_ids(layers, &entries, AssetScope::All));
+    }
     Ok(json!({
-        "layers": alpha_source(index),
-        "base": tree.bases[index].map(alpha_source),
-        "ancestors": ancestors
+        "layers": selected, "base":base, "ancestors":ancestors, "assets":assets,
+        "maskFields":mask.then(mask_fields), "maskId":mask_id,"view":view,
+        "resolution": if edge_view {1024} else {crate::document_dimensions::EDITING_SIDE}
     }))
 }

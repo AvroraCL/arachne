@@ -20,16 +20,17 @@ import {alignImageBounds,imageLayoutTargets,layoutBounds,unionImageBounds} from 
 import {createCanvasTextDraft,createCurveSession,createGradientDraft,imageHistogramPaths,snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
 import {documentClip,initialFrame,previewDimensions,resizedDocument,thumbnailDimensions,validDimensions,validFrame} from '../public/image-document-size.mjs';
 import {applyImageCombine,planImageCombine} from '../public/image-layer-combine.mjs';
-import {imageLayersBeforeAdjustment,imageLayersThrough,selectionImageLayers} from '../public/image-layer-tree.mjs';
+import {imageLayersBeforeAdjustment,imageLayersThrough,prepareImageSelection} from '../public/image-layer-tree.mjs';
 
 test('image selection resolves the clipped base, masked ancestors and raw edge pixels',()=>{
  const layers=[
-   {id:'folder',kind:'group',visible:true,opacity:.7,maskEnabled:true,blend:'passThrough'},
-   {id:'base',kind:'pixel',parentId:'folder',visible:true,opacity:.8},
+   {id:'folder',kind:'group',visible:true,opacity:.7,maskEnabled:true,blend:'passThrough',brushSources:['group-tip']},
+   {id:'base',kind:'pixel',parentId:'folder',visible:true,opacity:.8,raster:'base-pixels'},
    {id:'logo',kind:'image',parentId:'folder',visible:true,opacity:.45,clipped:true,blend:'multiply',
+    asset:'logo-src',selectionSources:['mask-coverage'],
     maskEnabled:true,styles:{},blendIf:{},edgeDecontaminate:{}}
  ];
- const {layers:[logo],base:[base],ancestors}=selectionImageLayers(layers,'visibleAlpha','logo');
+ const {layers:[logo],base:[base],ancestors,assets}=prepareImageSelection(layers,'visibleAlpha','logo');
  assert.deepEqual(ancestors,[layers[0]]);
  assert.equal(logo.opacity,.45);
  assert.equal(logo.maskEnabled,true);
@@ -38,17 +39,24 @@ test('image selection resolves the clipped base, masked ancestors and raw edge p
  assert.equal(logo.blendIf,undefined);
  assert.equal(base.id,'base');
  assert.equal(base.parentId,undefined);
- assert.equal(selectionImageLayers(layers,'mask','logo'),null);
+ assert.deepEqual(assets,['logo-src','mask-coverage','base-pixels','group-tip']);
+ const mask=prepareImageSelection(layers,'mask','logo');
+ assert.equal(mask.maskId,'logo');
+ assert.deepEqual(mask.assets,['mask-coverage']);
+ assert.equal(mask.layers[0].asset,undefined);
  const hidden=[...layers.slice(0,2),{...layers[2],visible:false,opacity:0}];
- assert.deepEqual(selectionImageLayers(hidden,'visibleAlpha','logo').layers,[]);
- const [raw]=selectionImageLayers(hidden,'alpha','logo').layers;
+ assert.deepEqual(prepareImageSelection(hidden,'visibleAlpha','logo').layers,[]);
+ const [raw]=prepareImageSelection(hidden,'alpha','logo').layers;
  assert.equal(raw.visible,true);
  assert.equal(raw.opacity,1);
  assert.equal(raw.maskEnabled,false);
- const [edge]=selectionImageLayers(hidden,'edge','logo').layers;
+ const [edge]=prepareImageSelection(hidden,'edge','logo').layers;
  assert.equal(edge.styles,undefined);
  assert.equal(edge.edgeDecontaminate,undefined);
  assert.deepEqual(layers[2].edgeDecontaminate,{});
+ const coverage=prepareImageSelection(layers,'edgeView',undefined,'coverage');
+ assert.deepEqual([coverage.direct,coverage.layers,coverage.assets],[true,[],[]]);
+ assert.throws(()=>prepareImageSelection(layers,'edgeView','missing','mask'),/请选择要修边/);
 });
 
 test('layout distributes overlapping bounds stably and snaps within the exclusive guide distance',()=>{

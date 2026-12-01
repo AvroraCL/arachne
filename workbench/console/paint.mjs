@@ -4,7 +4,7 @@ import {libraryFill} from './public/smart-material-placement.mjs';
 import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from './public/image-text-style.mjs';
 import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,imageLayerAssets,imageCoverageSources} from './public/image-documents.mjs';
 import {imagePlacement,warpPoint} from './public/image-warp.mjs';
-import {prepareImageMoveTiles,prepareImagePreview,prepareImageSample,selectionImageLayers} from './public/image-layer-tree.mjs';
+import {prepareImageMoveTiles,prepareImagePreview,prepareImageSample,prepareImageSelection} from './public/image-layer-tree.mjs';
 import {applyImageCombine,imageCombineLabels,planImageCombine} from './public/image-layer-combine.mjs';
 import {imageStrokeQueueLimit,strokeHeader} from './public/image-stroke-queue.mjs';
 import {validateObjectNames} from './public/scene-object-names.mjs';
@@ -594,49 +594,39 @@ export async function captureImageCloneSource(doc,request,{signal}={}){
 }
 export function imageEdgeViewInput(doc,request){
   const {revision,documentId,layerId,view,selection}=fields(request,['revision','documentId','layerId','view','selection']);
-  if(!['original','black','white','overlay','mask','coverage'].includes(view))throw Error('检查视图无效');
   if(doc.revision!==revision)throw revisionError(doc);
-  if(!Object.hasOwn(doc.paint.imageDocuments??{},documentId))throw Error('图像文档不存在');
-  const image=doc.paint.imageDocuments[documentId];
-  const layers=view==='coverage'?[]:selectionImageLayers(image.layers,'edge',layerId).layers;
+  const image=imageSourceDocument(doc,documentId);
+  const plan=prepareImageSelection(image.layers,'edgeView',layerId,view);
   const selectionAssets={};
   if(selection){
     fields(selection,['rect',...imageSelectionFields]);
     if(!validSelectionGeometry(selection,selection.rect,true))throw Error('当前选区无效');
     if(selection.coverage)selectionAssets[selection.coverage]=imageSnapshotPath(doc,selection.coverage,'选区覆盖图',true);
   }
-  if(view==='coverage'||view==='mask'){
+  if(plan.direct){
     return {imageDocumentId:documentId,assets:selectionAssets,
       selectionPreview:{view,selection,frame:documentFrame(image),width:image.width,height:image.height}};
   }
-  const input=imageDocumentInput(doc,{revision,documentId,resolution:1024});
-  input.paint.imageDocuments[documentId].layers=layers;
-  input.assets={...Object.fromEntries(layers.flatMap(imageLayerAssets).map(id=>[id,assetPath(doc,id)])),...selectionAssets};
+  const input=assembleImageInput(doc,documentId,image,plan);
+  Object.assign(input.assets,selectionAssets);
   return {...input,imageEdgeView:{view,selection}};
 }
 export async function sampleImageSelection(doc,request,{signal}={}){
   validateSelectionSample(request);
   const {revision,documentId,layerId,source,point,tolerance,contiguous,operation,previous,pixels,candidate,transform,path:curve,feather,edge}=request;
   const pen=source==='path';
-  const input=imageDocumentInput(doc,{revision,documentId,resolution:4096,inspectMask:source==='mask'?layerId:undefined});
-  const image=doc.paint.imageDocuments[documentId];
-  const sampling=edge?.layerId===undefined?selectionImageLayers(image.layers,source,layerId):
-    selectionImageLayers(image.layers,'edge',edge.layerId);
-  const coverageAssets={};
+  if(doc.revision!==revision)throw revisionError(doc);
+  const image=imageSourceDocument(doc,documentId);
+  const sampling=edge?.layerId===undefined?prepareImageSelection(image.layers,source,layerId):
+    prepareImageSelection(image.layers,'edge',edge.layerId);
+  const {layers,base,ancestors,maskId}=sampling;
+  const input=assembleImageInput(doc,documentId,image,sampling,[...layers,...(base??[]),...(ancestors??[])]);
   for(const shape of [previous,candidate])if(shape!==undefined){
-    if(shape.coverage)coverageAssets[shape.coverage]=imageSnapshotPath(doc,shape.coverage,'选区覆盖图',true);
+    if(shape.coverage)input.assets[shape.coverage]=imageSnapshotPath(doc,shape.coverage,'选区覆盖图',true);
   }
-  let alphaInput;
-  if(sampling){
-    const {layers,base,ancestors}=sampling;
-    input.paint.imageDocuments[documentId].layers=layers;
-    const ids=new Set([...layers,...(base??[]),...(ancestors??[])].flatMap(imageLayerAssets));
-    input.assets={...coverageAssets,...Object.fromEntries([...ids].map(id=>[id,assetPath(doc,id)]))};
-    if(ancestors)alphaInput={base,ancestors};
-  }else Object.assign(input.assets,coverageAssets);
   const imageSelectionSample={source,point,tolerance,contiguous,operation,previous,pixels,candidate,transform,edge,
-    ...(pen?{path:curve,feather}:{}),...(source==='mask'?{maskId:layerId}:{}),
-    ...(alphaInput?{alphaInput}:{})};
+    ...(pen?{path:curve,feather}:{}),...(maskId?{maskId}:{}),
+    ...(ancestors?{alphaInput:{base,ancestors}}:{})};
   return withPaintAssetStage(doc,async stage=>{
     const result=await livePaint({...input,imageSelectionSample},{signal,assetStage:stage});
     signal?.throwIfAborted();

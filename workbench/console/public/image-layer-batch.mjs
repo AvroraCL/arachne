@@ -17,7 +17,7 @@ export function drawingLayerPlan(operation,layers,ids,fields){
     if(operation==='beforeAdjustment')item.blend=layer.blend;
     const wirePreview=operation==='previewInput'||operation==='previewMoveTiles'||operation==='previewSample';
     if(operation==='preview'||wirePreview)Object.assign(item,{visible:!!layer.visible,opacity:layer.opacity??0,blend:layer.blend});
-    if(wirePreview||operation==='combine'&&fields?.bakeInputs){
+    if(wirePreview||operation==='sampling'||operation==='combine'&&fields?.bakeInputs){
       const {asset,raster,cloneSources,selectionSources,brushSources}=layer;
       item.previewAssets={asset,raster,cloneSources:cloneSources??[],selectionSources:selectionSources??[],brushSources:brushSources??[]};
     }

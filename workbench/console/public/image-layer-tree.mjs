@@ -103,14 +103,16 @@ export function previewImageLayers(layers,preview){
 
 export function prepareImagePreview(layers,previewInput){
   const {entries,maskFields,...plan}=drawingLayerPlan('previewInput',layers,undefined,{previewInput});
-  const selected=maskFields?entries.map(({index})=>{
-    const source=layers[index],mask={};
-    for(const key of maskFields.always)mask[key]=source[key];
-    for(const key of maskFields.defined)if(source[key]!==undefined)mask[key]=source[key];
-    for(const key of maskFields.enabled)if(source[key])mask[key]=source[key];
-    return mask;
-  }):entries.map(entry=>applyPreviewLayer(layers,entry));
+  const selected=entries.map(entry=>maskFields?applyMaskFields(layers[entry.index],maskFields):applyPreviewLayer(layers,entry));
   return {...plan,layers:selected};
+}
+
+function applyMaskFields(source,fields){
+  const mask={};
+  for(const key of fields.always)mask[key]=source[key];
+  for(const key of fields.defined)if(source[key]!==undefined)mask[key]=source[key];
+  for(const key of fields.enabled)if(source[key])mask[key]=source[key];
+  return mask;
 }
 
 export function prepareImageMoveTiles(layers,moveTiles){
@@ -139,10 +141,11 @@ function applyPreviewLayer(layers,{index,detach,unclip}){
   return layer;
 }
 
-export function selectionImageLayers(layers,source,target){
-  const plan=drawingLayerPlan('sampling',layers,undefined,{sampling:{source,target,targetSpecified:target!==undefined}});
-  if(!plan)return null;
+export function prepareImageSelection(layers,source,target,view){
+  const {layers:selected,base,ancestors,maskFields,...plan}=drawingLayerPlan('sampling',layers,undefined,
+    {sampling:{source,target,targetSpecified:target!==undefined,view}});
   const apply=({entries,patch,clear})=>entries.map(entry=>{
+    if(maskFields)return applyMaskFields(layers[entry.index],maskFields);
     const layer=applyPreviewLayer(layers,entry);
     if(entry.detach){
       Object.assign(layer,patch);
@@ -150,8 +153,8 @@ export function selectionImageLayers(layers,source,target){
     }
     return layer;
   });
-  return {layers:apply(plan.layers),base:plan.base?apply(plan.base):undefined,
-    ancestors:plan.ancestors?.map(index=>layers[index])};
+  return {...plan,layers:apply(selected),base:base?apply(base):undefined,
+    ancestors:ancestors?.map(index=>layers[index])};
 }
 
 function applySourceRange(layers,range){
