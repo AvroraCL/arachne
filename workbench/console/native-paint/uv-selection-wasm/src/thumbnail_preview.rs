@@ -7,6 +7,8 @@ use serde_json::{json, value::RawValue, Value};
 use sha2::{Digest, Sha256};
 use std::{cell::RefCell, collections::HashMap};
 
+mod material;
+
 const CAPACITY: usize = 128;
 const RETRY_MS: [u32; 8] = [150, 300, 600, 1200, 2400, 4000, 4000, 4000];
 const MASK_FIELDS: &[&str] = &[
@@ -43,6 +45,7 @@ thread_local! {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum Request<'a> {
+    Material(#[serde(borrow)] material::Request<'a>),
     Plan {
         project_id: &'a str,
         document_id: &'a str,
@@ -93,6 +96,7 @@ pub(super) fn process(bytes: &[u8]) -> Value {
         return json!({"error": "图层缩略图参数无效"});
     };
     match request {
+        Request::Material(request) => material::process(request),
         Request::Plan {
             project_id,
             document_id,

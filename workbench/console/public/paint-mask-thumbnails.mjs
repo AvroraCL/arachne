@@ -1,27 +1,22 @@
-import {paintChannels,liveStride} from './paint-channels.mjs';
+import {liveStride} from './paint-channels.mjs';
 import {renderChannel} from './paint-live-raster.mjs';
-const encoder=new TextEncoder(),geometryKeys=new WeakMap();
-const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify(value)))))
-  .map(byte=>byte.toString(16).padStart(2,'0')).join('');
+import {processThumbnailPreview} from './uv-selection-geometry.mjs';
+const material=request=>processThumbnailPreview({material:request});
+const geometryKeys=new WeakMap();
 
-export async function maskThumbnailKey(doc,layer){
-  if(!geometryKeys.has(doc))geometryKeys.set(doc,digest([doc.source.files,doc.modeling,doc.paint.surfaceBindings]));
-  // Layer color, opacity and mask enablement do not change the raw mask.
-  return [doc.id,layer.id,await geometryKeys.get(doc),await digest([
-    layer.maskEffects?.some(e=>e.kind==='anchor')?doc.revision:null,layer.kind,layer.mask,layer.maskBase,layer.maskStrokes,layer.maskStrokeOrder,
-    layer.maskEffects?.map(({id,...effect})=>effect),
-    layer.image,layer.projector,layer.space,layer.x,layer.y,layer.scale,layer.rotation,layer.uvScale
-  ])].join(':');
-}
-
-export async function layerThumbnailKey(doc,layer){
-  if(!geometryKeys.has(doc))geometryKeys.set(doc,digest([doc.source.files,doc.modeling,doc.paint.surfaceBindings]));
-  const {name,visible,locked,parentId,...content}=layer;
-  return [doc.id,'paint-layer',layer.id,await geometryKeys.get(doc),await digest([layer.maskEffects?.some(e=>e.kind==='anchor')?doc.revision:null,content,layer.materialId?doc.paint.materials?.[layer.materialId]?.graph:null])].join(':');
+export function planMaterialThumbnails(doc,targets,schedule=false){
+  if(!geometryKeys.has(doc))geometryKeys.set(doc,material({geometry:{
+    files:doc.source.files,modeling:doc.modeling,surfaceBindings:doc.paint.surfaceBindings
+  }}));
+  const ids=new Set(targets.map(target=>target.id));
+  const layers=doc.paint.layers.filter(layer=>ids.has(layer.id));
+  const graphs=Object.fromEntries(layers.filter(layer=>layer.materialId)
+    .map(({materialId})=>[materialId,doc.paint.materials?.[materialId]?.graph]));
+  return material({plan:{project:doc.id,revision:doc.revision,geometry:geometryKeys.get(doc),layers,graphs,targets,schedule}});
 }
 
 export function createMaskThumbnails({context,canRun}){
-  const cache=new Map();let timer=null,epoch=0,queue=[],running=null,desired=new Map(),suspended=false;
+  const pixelsByKey=new Map();let syncTimer=null,retryTimer=null,running=null,suspended=false;
   const panel=document.getElementById('layers'),scrollport=panel?.closest('.dock-content');
   const nodes=()=>Array.from(panel?.querySelectorAll('.layer-mask canvas,.layer-thumb canvas[data-layer-preview]')||[]);
   const keyFor=canvas=>canvas.dataset.thumbnailKey||canvas.dataset.maskThumbnail;
@@ -43,18 +38,20 @@ export function createMaskThumbnails({context,canRun}){
     // The layer list scrolls within its dock. Preload one nearby row for scrolling.
     return rect.bottom>=top-32&&rect.top<=bottom+32;
   }
-  function remember(key,value){cache.delete(key);cache.set(key,value);while(cache.size>128)cache.delete(cache.keys().next().value);}
   function pause(){if(running){running.paused=true;running.controller.abort();}}
   async function pump(){
-    if(suspended||running||!queue.length)return;
-    if(!canRun()){clearTimeout(timer);timer=setTimeout(pump,150);return;}
-    const key=queue.shift(),item=desired.get(key);if(!item){void pump();return;}
-    if(cache.has(key)){apply(key,cache.get(key),'ready');void pump();return;}
-    const request=running={item,controller:new AbortController(),paused:false};
+    if(suspended)return;
+    clearTimeout(retryTimer);
+    const next=material({take:{allowed:canRun()}});
+    if(!next)return;
+    if(next.wait){retryTimer=setTimeout(pump,150);return;}
+    const item=next.item,{key}=item;
+    const request=running={controller:new AbortController(),paused:false};
+    let result='discarded';
     try{
       const response=await fetch(`/api/projects/${item.project}/paint/live`,{method:'POST',signal:request.controller.signal,
         headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:item.revision,resolution:256,format:'pbr8',
-          ...(item.kind==='layer'?{isolatedLayer:item.id,rawLayer:true}:{inspectMask:item.id})})});
+          ...(item.mask?{inspectMask:item.id}:{isolatedLayer:item.id,rawLayer:true})})});
       // The project poll will schedule the new revision; no false error badge.
       if(response.status===204)return;
       if(!response.ok)throw Error('缩略图未更新');
@@ -65,34 +62,45 @@ export function createMaskThumbnails({context,canRun}){
       sourceContext.putImageData(image,0,0);
       const small=document.createElement('canvas');small.width=small.height=64;
       const smallContext=small.getContext('2d');smallContext.drawImage(source,0,0,64,64);
-      const result=smallContext.getImageData(0,0,64,64);remember(key,result);apply(key,result,'ready');
+      const thumbnail=smallContext.getImageData(0,0,64,64);
+      pixelsByKey.set(key,thumbnail);
+      result='ready';
+      apply(key,thumbnail,'ready');
     }catch(error){
       if(error.name==='AbortError'){
-        if(request.paused&&desired.has(key)&&!queue.includes(key))queue.unshift(key);
+        if(request.paused)result='paused';
       }else apply(key,null,'failed');
-    }finally{if(running===request)running=null;void pump();}
+    }finally{
+      const retired=material({finish:{key,result}});
+      if(retired)pixelsByKey.delete(retired);
+      running=null;
+      void pump();
+    }
   }
   function sync(){
     if(suspended)return;
-    const token=++epoch;clearTimeout(timer);
-    timer=setTimeout(async()=>{
+    clearTimeout(syncTimer);
+    syncTimer=setTimeout(()=>{
       try{
-        const doc=context();if(!doc){pause();desired.clear();queue=[];return;}
-        const next=new Map(),bounds=scrollport?.getBoundingClientRect();
-        const layers=new Map(doc.paint.layers.map(layer=>[layer.id,layer]));
-        await Promise.all(nodes().map(async canvas=>{
-          if(!nearPanel(canvas,bounds))return;
-          const id=canvas.closest('.layer-row').dataset.layerId,layer=layers.get(id);if(!layer)return;
-          const kind=canvas.hasAttribute('data-layer-preview')?'layer':'mask',key=await(kind==='layer'?layerThumbnailKey(doc,layer):maskThumbnailKey(doc,layer));
-          if(token!==epoch||!canvas.isConnected)return;
-          canvas.dataset.thumbnailKey=key;if(kind==='mask')canvas.dataset.maskThumbnail=key;
-          if(cache.has(key)){applyCanvas(canvas,key,cache.get(key),'ready');return;}
-          canvas.parentElement.dataset.thumbnailState='loading';
-          next.set(key,{project:doc.id,revision:doc.revision,id,key,kind,channel:kind==='mask'?'color':paintChannels.find(k=>layer.channels[k])||'color'});
-        }));
-        if(token!==epoch)return;desired=next;
-        if(running&&!desired.has(running.item.key))running.controller.abort();
-        queue=[...desired.keys()].filter(key=>running?.item.key!==key);void pump();
+        const doc=context();if(!doc){material('clear');pause();return;}
+        const bounds=scrollport?.getBoundingClientRect(),visible=new Map(),targets=[];
+        for(const canvas of nodes()){
+          if(!nearPanel(canvas,bounds))continue;
+          const id=canvas.closest('.layer-row').dataset.layerId,mask=!canvas.hasAttribute('data-layer-preview');
+          const slot=(mask?'mask:':'layer:')+id;
+          visible.set(slot,canvas);
+          targets.push({id,mask});
+        }
+        const {entries,cancel}=planMaterialThumbnails(doc,targets,true);
+        for(const {id,mask,key,ready} of entries){
+          const canvas=visible.get((mask?'mask:':'layer:')+id);
+          canvas.dataset.thumbnailKey=key;
+          if(mask)canvas.dataset.maskThumbnail=key;
+          if(ready)applyCanvas(canvas,key,pixelsByKey.get(key),'ready');
+          else canvas.parentElement.dataset.thumbnailState='loading';
+        }
+        if(cancel)running?.controller.abort();
+        void pump();
       }catch{for(const canvas of nodes())canvas.parentElement.dataset.thumbnailState='failed';}
     },120);
   }
@@ -104,7 +112,13 @@ export function createMaskThumbnails({context,canRun}){
     observer.observe(panel);
     if(scrollport)observer.observe(scrollport);
   }
-  window.addEventListener('pagehide',()=>{suspended=true;epoch++;queue=[];desired.clear();clearTimeout(timer);running?.controller.abort();});
+  window.addEventListener('pagehide',()=>{
+    suspended=true;
+    material('clear');
+    clearTimeout(syncTimer);
+    clearTimeout(retryTimer);
+    running?.controller.abort();
+  });
   window.addEventListener('pageshow',()=>{suspended=false;sync();});
   return {sync,pause};
 }
