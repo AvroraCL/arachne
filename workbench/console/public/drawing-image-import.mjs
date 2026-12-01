@@ -1,54 +1,17 @@
 import {outputProfileMode} from './image-output-profile.mjs';
 import {fillWorkingSpaces} from './image-color-spaces.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
-import {clipboardImageLimit,clipboardPngSize} from './image-clipboard.mjs';
+import {clipboardImageLimit} from './image-clipboard.mjs';
+import {inspectDrawingImage,supportsDrawingImageSize} from './uv-selection-geometry.mjs';
 
 export const brushImageTypes='image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp';
 export const drawingImageTypes=brushImageTypes+',image/tiff,.tif,.tiff';
-const maxBytes=clipboardImageLimit,maxSide=8192;
+const maxBytes=clipboardImageLimit;
 const supportedTypes=new Set(['image/png','image/jpeg','image/webp','image/tiff','image/x-tiff']);
-const pngSignature=[137,80,78,71,13,10,26,10];
-const matches=(bytes,offset,signature)=>signature.every((value,index)=>bytes[offset+index]===value);
-const ascii=(bytes,offset,length)=>String.fromCharCode(...bytes.subarray(offset,offset+length));
-const validSize=([width,height])=>width>0&&height>0&&width<=maxSide&&height<=maxSide;
 
 export function acceptsDrawingImage(file){
   return !!file&&(supportedTypes.has(file.type)||
     (!file.type||file.type==='application/octet-stream')&&/\.(png|jpe?g|webp|tiff?)$/i.test(file.name));
-}
-
-function jpegSize(bytes){
-  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
-  let offset=2;
-  while(offset+4<=bytes.length&&bytes[offset]===0xff){
-    while(bytes[offset]===0xff)offset++;
-    const marker=bytes[offset++];
-    if(marker===0xda||marker===0xd9||offset+2>bytes.length)break;
-    if(marker===1||marker>=0xd0&&marker<=0xd7)continue;
-    const length=view.getUint16(offset);
-    if(length<2||offset+length>bytes.length)break;
-    if(marker>=0xc0&&marker<=0xcf&&![0xc4,0xc8,0xcc].includes(marker)&&length>=7)
-      return [view.getUint16(offset+5),view.getUint16(offset+3)];
-    offset+=length;
-  }
-  return null;
-}
-
-function webpSize(bytes){
-  if(bytes.length<25)return null;
-  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),kind=ascii(bytes,12,4);
-  if(kind==='VP8X'&&bytes.length>=30){
-    if(bytes[20]&2)throw Error('请先将动态 WebP 导出为单帧');
-    const u24=offset=>bytes[offset]+bytes[offset+1]*256+bytes[offset+2]*65536;
-    return [u24(24)+1,u24(27)+1];
-  }
-  if(kind==='VP8L'&&bytes[20]===0x2f){
-    const bits=view.getUint32(21,true);
-    return [(bits&0x3fff)+1,((bits>>>14)&0x3fff)+1];
-  }
-  if(kind==='VP8 '&&bytes.length>=30&&matches(bytes,23,[0x9d,1,0x2a]))
-    return [view.getUint16(26,true)&0x3fff,view.getUint16(28,true)&0x3fff];
-  return null;
 }
 
 async function decode(file){
@@ -72,27 +35,19 @@ async function decode(file){
 export async function prepareDrawingImage(file,{preserveProfile=false}={}){
   if(!acceptsDrawingImage(file))throw Error('请选择 PNG、JPEG、WebP 或 TIFF 图片');
   if(file.size>maxBytes)throw Error('图片不能超过 24 MiB');
-  const header=new Uint8Array(await file.slice(0,32).arrayBuffer());
-  if(matches(header,0,pngSignature))return {file,size:await clipboardPngSize(file)};
-  if(preserveProfile){
-    let format;
-    if(matches(header,0,[0xff,0xd8,0xff]))format='jpeg';
-    else if(ascii(header,0,4)==='RIFF'&&ascii(header,8,4)==='WEBP')format='webp';
-    else if(matches(header,0,[0x49,0x49,42,0])||matches(header,0,[0x4d,0x4d,0,42]))format='tiff';
-    if(!format)throw Error('无法读取图片格式');
-    // The importer places the oriented image using the same decode that reads its ICC.
-    return {file,format};
-  }
-  const size=matches(header,0,[0xff,0xd8,0xff])?jpegSize(new Uint8Array(await file.arrayBuffer())):
-    ascii(header,0,4)==='RIFF'&&ascii(header,8,4)==='WEBP'?webpSize(header):null;
-  if(!size)throw Error('无法读取图片格式或尺寸');
-  if(!validSize(size))throw Error('图片宽高不能超过 8192 像素');
+  const inspect=async length=>inspectDrawingImage(new Uint8Array(await file.slice(0,length).arrayBuffer()),file.size,preserveProfile);
+  let header=await inspect(32);
+  if(header.format==='png')return {file,size:header.size};
+  // The importer places the oriented image using the same decode that reads its ICC.
+  if(preserveProfile)return {file,format:header.format};
+  // JPEG metadata can span several segments before the frame header.
+  for(let length=65536;!header.size;length*=2)header=await inspect(length);
   let decoded;
   try{decoded=await decode(file);}
   catch{throw Error('浏览器无法解码这张图片');}
   try{
     const {image,width,height}=decoded;
-    if(!validSize([width,height]))throw Error('图片宽高不能超过 8192 像素');
+    if(!supportsDrawingImageSize(width,height))throw Error('图片宽高不能超过 8192 像素');
     const canvas=document.createElement('canvas');
     canvas.width=width;canvas.height=height;
     const context=canvas.getContext('2d',{alpha:true,colorSpace:'srgb'});

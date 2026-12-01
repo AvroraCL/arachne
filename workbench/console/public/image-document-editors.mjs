@@ -12,7 +12,7 @@ import {createImagePenTool} from './image-pen-tool.mjs';
 import {createImageCanvasText} from './image-canvas-text.mjs';
 import {createImageUVGuide} from './image-uv-guide.mjs';
 import {canvasCoordinates,canvasPoint,orientImageCanvas} from './image-canvas-coordinates.mjs';
-import {copyImagePixels,copiedImage,onImageClipboardChange,imageClipboardPlacement} from './image-clipboard.mjs';
+import {copyImagePixels,copiedImage,onImageClipboardChange,imageClipboardPlacement,imageClipboardPaste} from './image-clipboard.mjs';
 import {compositionKey} from './text-input.mjs';
 import {drawingImageTypes,chooseOpenImageSpace,brushImageTypes,acceptsDrawingImage,prepareDrawingImage} from './drawing-image-import.mjs';
 import {headerControls,chromeButton,chromeMenu,createContextActions} from './area-chrome.mjs';
@@ -38,7 +38,7 @@ import {createImageGradientTool} from './image-gradient-tool.mjs';
 import {createImageFillTool} from './image-fill-tool.mjs';
 import {createImageCloneTool} from './image-clone-tool.mjs';
 import {isMoveSelection,moveSource} from './image-move-preview.mjs';
-import {mapLayoutPoints,planImageFill,processImageMoveRun,sampleImagePixel} from './uv-selection-geometry.mjs';
+import {mapLayoutPoints,planClipboardEdit,planImageFill,processImageMoveRun,sampleImagePixel} from './uv-selection-geometry.mjs';
 import {imageLivePatchPlan,layoutDamage,savedLayerDamage} from './image-layout.mjs';
 import {createImageMoveTool} from './image-move-tool.mjs';
 import {createImageWarpTool} from './image-warp-tool.mjs';
@@ -403,9 +403,10 @@ export function createDocumentEditor(ctx,bridge){
     if(!region||!canCopy(true)||brushImageBusy)return;
     brushImageBusy=true;syncBrushImages();selectionBrush.disabled=true;
     await run(async()=>{
+      const {body}=planClipboardEdit({action:'copy',origin,region,merged:true,cut:false});
       const response=await fetch('/api/projects/'+origin.id+'/paint/image-clipboard',{
         method:'POST',headers:{'Content-Type':'application/json'},signal,
-        body:JSON.stringify({revision:origin.revision,documentId:origin.documentId,merged:true,rect:region.clip,...uvShapePayload(region)})
+        body:JSON.stringify(body)
       });
       if(response.status===204)throw Error('图像已变化，请重新创建笔尖');
       if(!response.ok)throw Error((await response.json()).error||'无法读取选区像素');
@@ -1401,10 +1402,8 @@ export function createDocumentEditor(ctx,bridge){
     void run(async()=>{
       const copied=await copyImagePixels(origin,region,{cut:true});
       const current=imageSelectionOrigin(project);
-      if(disposed||current.id!==origin.id||current.revision!==origin.revision||current.documentId!==origin.documentId||
-         current.layerId!==origin.layerId||current.target!==origin.target)
-        throw Error('原图层已变化，请重新剪切');
-      await commandAt(project,origin,{action:'cutPixels',layerId:origin.layerId,rect:region.clip,...uvShapePayload(region)});
+      if(disposed)throw Error('原图层已变化，请重新剪切');
+      await commandAt(project,origin,planClipboardEdit({action:'cut',origin,current,region}));
       reportClipboard(origin,'已剪切 '+copied.width+' × '+copied.height+' px');
     }).finally(()=>{cutting=false;if(!disposed)sync();});
     return true;
@@ -1499,8 +1498,7 @@ export function createDocumentEditor(ctx,bridge){
       if(disposed)return;
       let placement=position??{x:.5,y:.5};
       if(prepared.size&&placement.scale===undefined){
-        placement=imageClipboardPlacement(...prepared.size,[placement.x,placement.y]);
-        if(!pixelSize)placement.scale=Math.min(1,placement.scale);
+        placement=imageClipboardPlacement(...prepared.size,[placement.x,placement.y],!pixelSize);
       }
       await bridge.importDocumentAsset(prepared.file,origin,layerId,{...placement,...insertion},prepared.format,pixelSize);
       if(!disposed)selectAddedLayer(project,origin,layerId);
@@ -1509,9 +1507,7 @@ export function createDocumentEditor(ctx,bridge){
   function pasteSelection(inPlace=false){
     const entry=copiedImage();
     if(!entry||!canPaste()||!canInsertImage(project))return false;
-    const c=project.imageContext;
-    const center=inPlace||entry.projectId===project.document.id&&entry.documentId===c?.documentId?entry.center:undefined;
-    importFile(entry.file,imageClipboardPlacement(entry.width,entry.height,center));
+    importFile(entry.file,imageClipboardPaste(entry,project.document.id,project.imageContext?.documentId,inPlace));
     return true;
   }
   function pasteSystemImage(){
@@ -1520,8 +1516,7 @@ export function createDocumentEditor(ctx,bridge){
     const target=imageSelectionOrigin(project);
     void run(async()=>{
       const bytes=await read(),current=imageSelectionOrigin(project);
-      if(disposed||!imageView.isActive()||target.id!==current.id||target.documentId!==current.documentId||
-         target.layerId!==current.layerId||target.target!==current.target)return;
+      if(disposed||!imageView.isActive()||!planClipboardEdit({action:'match',origin:target,current}))return;
       if(bytes)importFile(new File([bytes],'粘贴图像.png',{type:'image/png'}),undefined,true);
       else pasteSelection();
     });

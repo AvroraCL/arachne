@@ -1066,6 +1066,17 @@ try{
   await page.reload();
   await canvas.waitFor();
   await editor.locator('select[aria-label="图像文档"]').selectOption(importDoc,{force:true});
+  const brushTip=await page.evaluate(async bytes=>{
+    const {prepareDrawingImage}=await import('/drawing-image-import.mjs');
+    const jpeg=new Uint8Array(bytes);
+    // Place the frame header beyond the first 64 KiB of the JPEG.
+    const metadata=new Uint8Array(65537);
+    metadata.set([0xff,0xef,0xff,0xff]);
+    const file=new File([jpeg.subarray(0,2),metadata,jpeg.subarray(2)],'tip.jpg',{type:'image/jpeg'});
+    const prepared=await prepareDrawingImage(file);
+    return {size:prepared.size,type:prepared.file.type};
+  },[...await fs.readFile(jpeg)]);
+  assert.deepEqual(brushTip,{size:[196,312],type:'image/png'});
   const importButton=editor.getByRole('button',{name:'导入图片至画布',exact:true});
   const [fileChooser]=await Promise.all([page.waitForEvent('filechooser'),importButton.click()]);
   await fileChooser.setFiles(jpeg);

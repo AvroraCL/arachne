@@ -3,6 +3,24 @@
 pub(crate) const EDITING_SIDE: usize = 4096;
 pub(crate) const GRID: f64 = EDITING_SIDE as f64;
 
+/// Convert lower-left UV bounds to top-down rows and columns in a window.
+pub(crate) fn selection_pixel_bounds(
+    [width, height, raster_x, raster_y, left, bottom]: [usize; 6],
+    [u0, v0, u1, v1]: [f64; 4],
+) -> [usize; 4] {
+    let edge = |uv: f64, raster: usize| (uv.clamp(0.0, 1.0) * raster as f64 - 0.5).ceil() as isize;
+    let column = |u| (edge(u, raster_x) - left as isize).clamp(0, width as isize) as usize;
+    let row = |v| (raster_y as isize - edge(v, raster_y) - bottom as isize).clamp(0, height as isize) as usize;
+    [row(v1), row(v0), column(u0), column(u1)]
+}
+
+pub(crate) fn selection_padded_bounds(
+    [width, height, ..]: [usize; 6], [y0, y1, x0, x1]: [usize; 4], feather: f64,
+) -> [usize; 4] {
+    let pad = if feather > 0.0 { (3.0 * feather * width as f64 / GRID).ceil() as usize + 1 } else { 0 };
+    [y0.saturating_sub(pad), (y1 + pad).min(height), x0.saturating_sub(pad), (x1 + pad).min(width)]
+}
+
 pub(crate) fn default_frame(width: f64, height: f64) -> [f64; 4] {
     [
         ((GRID - width) / 2.0).floor(),

@@ -1333,6 +1333,20 @@ export function drawingDocumentLimit(){
 export const validatePenPath=path=>path!==undefined&&projectJSON('validate_pen_path',path);
 export const planImageGradient=request=>projectJSON('plan_image_gradient',request);
 export const planImageFill=request=>projectJSON('plan_image_fill',request);
+export const planClipboardEdit=request=>projectJSON('plan_clipboard_edit',request);
+export function clipboardPngGeometry(bytes){
+  requireKernel();
+  return withKernelBytes(bytes,(pointer,length)=>kernelReply(kernel.clipboard_png_size(pointer,length),readProjectJSON));
+}
+export function inspectDrawingImage(bytes,fileLength,preserveProfile){
+  requireKernel();
+  return withKernelBytes(bytes,(pointer,length)=>
+    kernelReply(kernel.inspect_drawing_image(pointer,length,fileLength,preserveProfile),readProjectJSON));
+}
+export function supportsDrawingImageSize(width,height){
+  requireKernel();
+  return Boolean(kernel.supported_drawing_image_size(width,height));
+}
 export const planImageClone=request=>projectJSON('plan_image_clone',request);
 export const planEdgeInspection=request=>projectJSON('plan_edge_inspection',request);
 export function createRefinementHistory(){

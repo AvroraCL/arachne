@@ -1,6 +1,7 @@
 //! Rasterization and sampling of authored UV selections.
 
 use crate::byte_mask;
+use crate::document_dimensions::{selection_padded_bounds, selection_pixel_bounds};
 use serde::Deserialize;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
@@ -14,17 +15,7 @@ pub(crate) fn uv_pixel_bounds(
     [size, raster, left, bottom]: [usize; 4],
     rect: [f64; 4],
 ) -> [usize; 4] {
-    pixel_bounds([size, size, raster, raster, left, bottom], rect)
-}
-
-fn pixel_bounds(
-    [width, height, raster_x, raster_y, left, bottom]: [usize; 6],
-    [u0, v0, u1, v1]: [f64; 4],
-) -> [usize; 4] {
-    let edge = |uv: f64, raster: usize| (uv.clamp(0.0, 1.0) * raster as f64 - 0.5).ceil() as isize;
-    let column = |u| (edge(u, raster_x) - left as isize).clamp(0, width as isize) as usize;
-    let row = |v| (raster_y as isize - edge(v, raster_y) - bottom as isize).clamp(0, height as isize) as usize;
-    [row(v1), row(v0), column(u0), column(u1)]
+    selection_pixel_bounds([size, size, raster, raster, left, bottom], rect)
 }
 
 /// Return tight and feather-padded bounds, ordered as row start/end and column start/end.
@@ -32,12 +23,8 @@ fn pixel_bounds(
 pub extern "C" fn arachne_uv_selection_bounds_v1(
     frame: &[usize; 6], rect: &[f64; 4], feather: f64, bounds: &mut [[usize; 4]; 2],
 ) {
-    let [width, height, ..] = *frame;
-    let [y0, y1, x0, x1] = pixel_bounds(*frame, *rect);
-    bounds[0] = [y0, y1, x0, x1];
-    let pad = if feather > 0.0 { (3.0 * feather * width as f64 / 4096.0).ceil() as usize + 1 } else { 0 };
-    bounds[1] = [y0.saturating_sub(pad), (y1 + pad).min(height),
-                 x0.saturating_sub(pad), (x1 + pad).min(width)];
+    bounds[0] = selection_pixel_bounds(*frame, *rect);
+    bounds[1] = selection_padded_bounds(*frame, bounds[0], feather);
 }
 
 struct Edge {

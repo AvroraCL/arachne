@@ -13,6 +13,7 @@ mod adjustment_hue;
 
 mod brush_library_preview;
 mod canvas_coordinates;
+mod clipboard;
 mod clone_tool;
 #[path = "../../curve_geometry.rs"]
 mod curve_geometry;
@@ -25,6 +26,7 @@ mod cycles_light_paths;
 mod document;
 mod document_command;
 mod document_export;
+mod drawing_image_import;
 #[path = "../../pen_path.rs"]
 mod pen_path;
 mod pen_gesture;
@@ -566,6 +568,40 @@ mod wasm {
     pub unsafe extern "C" fn plan_image_fill(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::fill_tool::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn plan_clipboard_edit(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::clipboard::plan(bytes) {
+            Ok(result) => reply(&result),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn clipboard_png_size(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::clipboard::png_size(bytes) {
+            Ok(result) => reply(&result),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn inspect_drawing_image(
+        pointer: *const u8, length: usize, file_length: usize, preserve_profile: bool,
+    ) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::drawing_image_import::inspect(bytes, file_length, preserve_profile) {
+            Ok(result) => reply(&result),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn supported_drawing_image_size(width: u32, height: u32) -> bool {
+        super::drawing_image_import::supported_size(width, height)
     }
 
     #[no_mangle]
