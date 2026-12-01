@@ -9,7 +9,7 @@ from pathlib import Path
 def native_paint_file():
     name = {'darwin':'libarachne_paint.dylib', 'win32':'arachne_paint.dll'}.get(sys.platform, 'libarachne_paint.so')
     configured = os.environ.get('ARACHNE_PAINT_KERNEL')
-    file = Path(configured).resolve() if configured else Path(__file__).with_name(name)
+    file = Path(configured).resolve() if configured else Path(__file__).parents[2] / name
     return file if configured or file.is_file() else None
 
 

@@ -2,7 +2,6 @@
 
 use crate::{
     blender_api::{Api, Object, Result},
-    blender_hash::write_uv_points,
     file_hash::digest_hex,
 };
 use sha2::{Digest, Sha256};
@@ -60,6 +59,23 @@ fn stream_uvs(
     Ok(())
 }
 
+fn write_uv_points(
+    points: &[[f32; 2]],
+    mut write: impl FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    if cfg!(target_endian = "little") {
+        // Float pairs are contiguous and have no padding.
+        let bytes =
+            unsafe { std::slice::from_raw_parts(points.as_ptr().cast(), size_of_val(points)) };
+        write(bytes)?;
+    } else {
+        for coordinate in points.as_flattened() {
+            write(&coordinate.to_le_bytes())?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn uv_values<'py>(
     api: &'py Api,
     layer: &Object<'py>,
@@ -71,4 +87,35 @@ pub(crate) fn uv_values<'py>(
         }
     }
     Ok((layer.attr(c"data")?, "uv"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_uv_points;
+    use std::io;
+
+    #[test]
+    fn fingerprint_uses_original_corner_order_and_little_endian_bytes() {
+        let mut bytes = Vec::new();
+        write_uv_points(&[], |chunk| {
+            bytes.extend_from_slice(chunk);
+            Ok(())
+        })
+        .unwrap();
+        assert!(bytes.is_empty());
+        write_uv_points(&[[-0.0, 0.75], [1.0, -0.5]], |chunk| {
+            bytes.extend_from_slice(chunk);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            bytes,
+            [0, 0, 0, 128, 0, 0, 64, 63, 0, 0, 128, 63, 0, 0, 0, 191]
+        );
+        let error = write_uv_points(&[[0.0, 0.0]], |_| {
+            Err(io::Error::other("UV stream writer failed"))
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "UV stream writer failed");
+    }
 }

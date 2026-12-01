@@ -3,7 +3,7 @@ from ctypes import POINTER, Structure, c_bool, c_char_p, c_size_t, c_void_p, cre
 from functools import lru_cache
 import os
 
-from native_paint_library import native_paint_library
+from .native_paint_library import native_paint_library
 
 
 @lru_cache(maxsize=1)

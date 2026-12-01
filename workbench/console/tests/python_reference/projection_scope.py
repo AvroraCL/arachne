@@ -6,7 +6,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from native_paint_library import native_paint_library
+from .native_paint_library import native_paint_library
 
 
 @lru_cache(maxsize=1)

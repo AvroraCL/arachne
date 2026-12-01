@@ -4,7 +4,7 @@ import os
 import sys
 from functools import lru_cache
 from pathlib import Path
-from native_paint_library import native_paint_library
+from .native_paint_library import native_paint_library
 from .registration_cache_io import registration_cache_writer
 
 # Shared with the C ABI in native-paint/composite.rs.
