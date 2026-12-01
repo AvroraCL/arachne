@@ -18,7 +18,7 @@ pub(crate) fn return_plan(
 
 // Blender's JSON uses float spellings for some numbers written as integers by
 // JavaScript. Compare the values at the same precision the workbench uses.
-pub(crate) fn equal_value(a: &Value, b: &Value) -> bool {
+pub fn equal_value(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
         (Value::Array(a), Value::Array(b)) => {

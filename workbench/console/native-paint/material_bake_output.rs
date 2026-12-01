@@ -17,6 +17,7 @@ type Fingerprints = BTreeMap<String, String>;
 
 pub(crate) struct Channel {
     pub name: &'static str,
+    file: &'static str,
     pub start: usize,
     pub samples: usize,
 }
@@ -24,45 +25,57 @@ pub(crate) struct Channel {
 pub(crate) const CHANNELS: [Channel; 8] = [
     Channel {
         name: "color",
+        file: "f_16xl_BaseColor.png",
         start: 0,
         samples: 3,
     },
     Channel {
         name: "metallic",
+        file: "f_16xl_metallic.png",
         start: 3,
         samples: 1,
     },
     Channel {
         name: "roughness",
+        file: "f_16xl_roughness.png",
         start: 4,
         samples: 1,
     },
     Channel {
         name: "normal",
+        file: "f_16xl_normal.png",
         start: 5,
         samples: 3,
     },
     Channel {
         name: "height",
+        file: "f_16xl_height.png",
         start: 8,
         samples: 1,
     },
     Channel {
         name: "emission",
+        file: "f_16xl_emission.png",
         start: 9,
         samples: 3,
     },
     Channel {
         name: "alpha",
+        file: "f_16xl_alpha.png",
         start: 12,
         samples: 1,
     },
     Channel {
         name: "ao",
+        file: "f_16xl_ao.png",
         start: 13,
         samples: 1,
     },
 ];
+
+pub fn baked_material_files() -> impl ExactSizeIterator<Item = (&'static str, &'static str)> {
+    CHANNELS.iter().map(|channel| (channel.name, channel.file))
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -184,10 +197,8 @@ fn write_maps(
     for channel in CHANNELS {
         let file = if graph {
             format!("node-paint-{}.png", channel.name)
-        } else if channel.name == "color" {
-            "f_16xl_BaseColor.png".to_owned()
         } else {
-            format!("f_16xl_{}.png", channel.name)
+            channel.file.to_owned()
         };
         let range = channel.start..channel.start + channel.samples;
         let hash = png_file(

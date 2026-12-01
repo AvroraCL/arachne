@@ -19,7 +19,7 @@ import {pinSurfaceInputs,validateSurfaceBindings} from './paint-surface-bindings
 import {modelFingerprint,validateModelState,prepareModelGeometry,preparePaintGeometry,surfaceWorkerFingerprint} from './project-model.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import {copyProjectAssets,sha256File,verifyFileBatch} from './file-fingerprint.mjs';
+import {copyProjectAssets,sha256File,verifyFileBatch,paintBakeFiles} from './file-fingerprint.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {isDeepStrictEqual,promisify} from 'node:util';
@@ -55,8 +55,6 @@ import {paintToolsExecutable} from './paint-tools.mjs';
 export const PAINT='pbr_paint';
 const archiveFormat='arachne-pbr-paint-project';
 const channels=paintChannels;
-const paintTextures=channels.map(k=>channelSpecs[k].file);
-const legacyTextures=legacyChannels.map(k=>channelSpecs[k].file);
 const extendedPaint=doc=>activePaintChannels(doc.paint).length>3;
 const sha256=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 const unit=n=>Number.isFinite(n)&&n>=0&&n<=1;
@@ -1316,7 +1314,6 @@ export async function restorePaint(archive,scratch){
 }
 const deliveryReport=({files,activeChannels})=>({files,activeChannels});
 const bakedMaps=report=>processMaterialDelivery({action:'maps',report:deliveryReport(report)});
-const channelsForReport=report=>Object.keys(bakedMaps(report).maps);
 const setBakeDirectory=name=>processMaterialDelivery({action:'directory',name});
 export function paintPreviewFolder(doc,j){
   if(j?.type!=='paint-preview'||j.status!=='completed'||j.revision!==doc.revision)throw Error('请先生成当前修订的有效预览');
@@ -1334,18 +1331,14 @@ export async function checkPaintPreview(doc,j,options){
   return folder;
 }
 export async function verifyPaintBake(doc,report,folder,{draft=false,binding,signal}={}){
-  const size=draft?1024:4096;
-  if(report?.revision!==doc.revision||Boolean(report.draft)!==draft||!isDeepStrictEqual(report.resolution,[size,size])||
-     report.uv_unchanged!==true||report.protectedTexelsWritten!==0||report.conflictTexelsWritten!==0||
-     !(isDeepStrictEqual([...Object.keys(report.files||{})].sort(),[...paintTextures].sort())||!extendedPaint(doc)&&isDeepStrictEqual([...Object.keys(report.files||{})].sort(),[...legacyTextures].sort()))||
-     !isDeepStrictEqual(report.assetFingerprints,Object.keys(doc.paint.assets))||
-     report.materialFingerprint!==materialFingerprint(doc)||report.bindingFingerprint!==(binding??await verifyPaint(doc,{signal})))throw Error(draft?'Cycles 视口贴图与当前修订不一致':'请先生成当前修订的有效预览');
-  if(report.bakeFingerprint!==undefined&&report.bakeFingerprint!==paintBakeFingerprint(doc))throw Error('贴图输入或烘焙版本已变化');
-  if(!isDeepStrictEqual(report,JSON.parse(await fsp.readFile(path.join(folder,'report.json'),{encoding:'utf8',signal}))))throw Error('预览校验报告变化');
-  const checks=Object.entries(report.files).map(([file,sha256])=>
-    ({file:path.join(folder,file),sha256,pngSize:[size,size],changed:'预览贴图尺寸或指纹变化'}));
-  await verifyFileBatch(checks,{signal});
+  const expected=bakeExpectation(doc,draft,binding??await verifyPaint(doc,{signal}),
+    report?.bakeFingerprint===undefined?undefined:paintBakeFingerprint(doc));
+  await paintBakeFiles({action:'verify',folder,report,...expected},{signal});
 }
+const bakeExpectation=(doc,draft,bindingFingerprint,bakeFingerprint)=>({
+  draft,revision:doc.revision,assetFingerprints:Object.keys(doc.paint.assets),
+  materialFingerprint:materialFingerprint(doc),bindingFingerprint,bakeFingerprint,allowLegacyFiles:!extendedPaint(doc)
+});
 function locateBakedMaps(maps,folder){
   for(const map of Object.values(maps))map.file=path.join(folder,map.file);
   return maps;
@@ -1353,52 +1346,47 @@ function locateBakedMaps(maps,folder){
 export const renderChannels=(report,folder)=>locateBakedMaps(
   processMaterialDelivery({action:'legacyChannels',report:deliveryReport(report)}),folder);
 export async function nativePaintMaterial(doc,report,folder,{signal}={}){
+  if(!doc.paint.materialGraph)return null;
+  const sources=await paintBakeFiles({action:'graph',folder,report},{signal});
+  return paintGraphMaterial(doc,report,folder,sources);
+}
+function paintGraphMaterial(doc,report,folder,sources){
   const graph=doc.paint.materialGraph;
-  if(!graph)return null;
-  const paint={},paintSha256={},checks=[];
-  for(const name of channelsForReport(report)){
-    const file='node-paint-'+name+'.png',source=path.join(folder,file),expected=report.graphSourceFiles?.[file];
-    if(!expected)throw Error('节点涂装输入指纹变化');
-    checks.push({file:source,sha256:expected,changed:'节点涂装输入指纹变化'});
-    paint[name]=source;paintSha256[name]=expected;
+  const paint={},paintSha256={};
+  for(const [name,{file,sha256}] of Object.entries(sources)){
+    paint[name]=path.join(folder,file);
+    paintSha256[name]=sha256;
   }
-  await verifyFileBatch(checks,{signal});
   const compiled=compilePaintMaterials(doc.paint);
   return {activeChannels:report.activeChannels||legacyChannels,graph,plan:compiled.materialPlan,
     fingerprint:compiledMaterialFingerprint(doc,compiled),paint,paintSha256,assets:materialAssetPaths(doc)};
 }
 export async function reusablePaintBake(doc,jobs,fingerprint,{binding,signal}={}){
-  for(const job of jobs){
-    const report=doc.textureSetName?job.textureSetBakes?.[doc.textureSetName]?.report:job.paintReport;
-    if(!['paint-preview','paint-render'].includes(job.type)||job.status!=='completed'||job.revision>doc.revision||
-       report?.bakeFingerprint!==fingerprint||report.revision!==job.revision||!/^[\w-]{1,100}$/.test(job.id))continue;
-    const folder=path.join(projectDir(doc.id),'jobs',job.id,'paint',doc.textureSetName?setBakeDirectory(doc.textureSetName):'');
-    try{
-      await verifyPaintBake({...doc,revision:job.revision},report,folder,{binding,signal});
-      const nodeMaterial=await nativePaintMaterial(doc,report,folder,{signal});
-      return {job,report,folder,nodeMaterial};
-    }catch{signal?.throwIfAborted();/* Try another immutable artifact or bake afresh. */}
-  }
-  return null;
-}
-async function copyPaintBake(doc,match,out,{binding,signal}){
+  const match=await findReusablePaintBake(doc,jobs,fingerprint,{binding,signal});
   if(!match)return null;
-  const report={...match.report,revision:doc.revision};
-  const graphFiles=match.nodeMaterial?Object.keys(match.nodeMaterial.paint).map(name=>'node-paint-'+name+'.png'):[];
-  const names=[...Object.keys(report.files),...graphFiles,'base.png','coverage.png',...channelsForReport(report)
-    .filter(name=>name!=='color').map(name=>'base-'+name+'.png')];
-  const incoming=await fsp.mkdtemp(path.join(path.dirname(out),'paint-reuse-'));
+  const {report,folder,sources}=match;
+  return {report,folder,nodeMaterial:sources?paintGraphMaterial(doc,report,folder,sources):null};
+}
+async function findReusablePaintBake(doc,jobs,fingerprint,{binding,signal,staging}){
+  if(!jobs.length)return null;
+  return paintBakeFiles({
+    action:'reuse',jobsRoot:path.join(projectDir(doc.id),'jobs'),jobIds:jobs.map(({id})=>id),
+    textureSet:doc.textureSetName,graph:Boolean(doc.paint.materialGraph),staging,
+    ...bakeExpectation(doc,false,binding??await verifyPaint(doc,{signal}),fingerprint)
+  },{signal});
+}
+async function copyReusablePaintBake(doc,jobs,fingerprint,out,{binding,signal}){
+  if(!jobs.length)return null;
+  await fsp.mkdir(path.dirname(out),{recursive:true});
+  const staging=await fsp.mkdtemp(path.join(path.dirname(out),'paint-reuse-'));
   try{
-    for(const name of names){
-      signal?.throwIfAborted();
-      await fsp.copyFile(path.join(match.folder,name),path.join(incoming,name),fs.constants.COPYFILE_FICLONE|fs.constants.COPYFILE_EXCL);
-    }
-    atomic(path.join(incoming,'report.json'),report);
-    await verifyPaintBake(doc,report,incoming,{binding,signal});
-    await fsp.rename(incoming,out);
-    return report;
+    const match=await findReusablePaintBake(doc,jobs,fingerprint,{binding,signal,staging});
+    if(!match)return null;
+    signal?.throwIfAborted();
+    await fsp.rename(staging,out);
+    return match;
   }catch{signal?.throwIfAborted();return null;}
-  finally{await fsp.rm(incoming,{recursive:true,force:true});}
+  finally{await fsp.rm(staging,{recursive:true,force:true});}
 }
 
 const hashBytes=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
@@ -1578,16 +1566,12 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
       const geometry=await preparePaintGeometry(scoped,{signal,frozen:true});
       const compose={...paintInput(scoped,scopeBinding),source:geometry.source,surfaceSources:geometry.surfaceSources,
         out:output,draft,bakeFingerprint:fingerprint};
-      const cached=await reusablePaintBake(scoped,previous,fingerprint,{binding:scopeBinding,signal});
+      const cached=await copyReusablePaintBake(scoped,previous,fingerprint,output,{binding:scopeBinding,signal});
       if(cached){
         stage(j,'复用已验证的 4K 涂装贴图 · '+name);
-        await fsp.mkdir(path.dirname(output),{recursive:true});
-        const report=await copyPaintBake(scoped,cached,output,{binding:scopeBinding,signal});
-        if(report){
-          atomic(path.join(folder,key+'.json'),compose);
-          if(scoped===doc)update(j,{reusedPaintBake:{jobId:cached.job.id,revision:cached.job.revision}});
-          return report;
-        }
+        atomic(path.join(folder,key+'.json'),compose);
+        if(scoped===doc)update(j,{reusedPaintBake:{jobId:cached.id,revision:cached.revision}});
+        return cached.report;
       }
       const bakeStage=(draft?'生成 1K 试算':'合成八通道并写回原 UV')+' · '+name;
       await bakeMaterialStack(compose,path.join(folder,key+'.json'),(exe,args,options)=>runProcess(j,exe,args,options),{

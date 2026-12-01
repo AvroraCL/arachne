@@ -1,8 +1,9 @@
 //! Check frozen project inputs and baked outputs without buffering whole files.
 
 use arachne_paint::file_hash::{copy_verified_file, digest_hex, update_sha256};
-use arachne_paint::png_size_matches;
+use arachne_paint::{baked_material_files, equal_json_values, png_size_matches};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -71,9 +72,7 @@ pub(crate) fn verify_reader(
 fn first_failure(checks: &[Check]) -> Option<Failure> {
     let mut buffer = vec![0; 512 * 1024];
     checks.iter().enumerate().find_map(|(index, check)| {
-        File::open(&check.file)
-            .map_err(Reason::from)
-            .and_then(|file| verify_reader(file, check, &mut buffer))
+        check_file(check, &mut buffer)
             .err()
             .map(|reason| Failure { index, reason })
     })
@@ -85,6 +84,280 @@ pub(crate) fn verify(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let checks: Vec<Check> = serde_json::from_reader(input)?;
     serde_json::to_writer(output, &first_failure(&checks))?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BakeExpectation {
+    revision: u64,
+    draft: bool,
+    asset_fingerprints: Vec<String>,
+    material_fingerprint: Option<String>,
+    binding_fingerprint: String,
+    bake_fingerprint: Option<String>,
+    allow_legacy_files: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase", rename_all_fields = "camelCase")]
+enum BakeRequest {
+    Verify {
+        folder: PathBuf,
+        #[serde(default)]
+        report: Value,
+        #[serde(flatten)]
+        expected: BakeExpectation,
+    },
+    Graph {
+        folder: PathBuf,
+        report: Value,
+    },
+    Reuse {
+        jobs_root: PathBuf,
+        job_ids: Vec<String>,
+        texture_set: Option<String>,
+        graph: bool,
+        staging: Option<PathBuf>,
+        #[serde(flatten)]
+        expected: BakeExpectation,
+    },
+}
+
+#[derive(Serialize)]
+struct BakeFailure {
+    message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
+}
+
+impl BakeFailure {
+    fn changed(message: &str) -> Self {
+        Self { message: message.into(), code: None }
+    }
+
+    fn file(name: &str, reason: Reason) -> Self {
+        match reason {
+            Reason::Changed => Self::changed("预览贴图尺寸或指纹变化"),
+            Reason::Missing => Self {
+                message: format!("缺少核验文件：{name}"),
+                code: Some("ENOENT"),
+            },
+            Reason::Unreadable => Self {
+                message: format!("无法读取核验文件：{name}"),
+                code: None,
+            },
+        }
+    }
+}
+
+fn check_file(check: &Check, buffer: &mut [u8]) -> Result<(), Reason> {
+    File::open(&check.file)
+        .map_err(Reason::from)
+        .and_then(|file| verify_reader(file, check, buffer))
+}
+
+fn check_bake(
+    folder: &Path,
+    report: &Value,
+    expected: &BakeExpectation,
+    revision: u64,
+    buffer: &mut [u8],
+) -> Result<(), BakeFailure> {
+    let size = if expected.draft { 1024 } else { 4096 };
+    let mismatch = || {
+        BakeFailure::changed(if expected.draft {
+            "Cycles 视口贴图与当前修订不一致"
+        } else {
+            "请先生成当前修订的有效预览"
+        })
+    };
+    let files = report["files"].as_object().ok_or_else(mismatch)?;
+    let full_count = baked_material_files().len();
+    let allowed_count = files.len() == full_count || expected.allow_legacy_files && files.len() == 3;
+    let draft_matches = match &report["draft"] {
+        Value::Null => !expected.draft,
+        Value::Bool(draft) => *draft == expected.draft,
+        _ => false,
+    };
+    if report["revision"].as_f64() != Some(revision as f64)
+        || !draft_matches
+        || !equal_json_values(&report["resolution"], &json!([size, size]))
+        || report["uv_unchanged"] != true
+        || report["protectedTexelsWritten"].as_f64() != Some(0.0)
+        || report["conflictTexelsWritten"].as_f64() != Some(0.0)
+        || !allowed_count
+        || !baked_material_files().take(files.len()).all(|(_, name)| files.contains_key(name))
+        || report["assetFingerprints"] != json!(expected.asset_fingerprints)
+        || report.get("materialFingerprint").map(Value::as_str)
+            != expected.material_fingerprint.as_deref().map(Some)
+        || report["bindingFingerprint"] != expected.binding_fingerprint
+    {
+        return Err(mismatch());
+    }
+    if let Some(fingerprint) = report.get("bakeFingerprint") {
+        if fingerprint.as_str().is_none() || fingerprint.as_str() != expected.bake_fingerprint.as_deref() {
+            return Err(BakeFailure::changed("贴图输入或烘焙版本已变化"));
+        }
+    }
+
+    let on_disk = File::open(folder.join("report.json"))
+        .map_err(|error| BakeFailure::file("report.json", error.into()))?;
+    let on_disk: Value = serde_json::from_reader(io::BufReader::new(on_disk))
+        .map_err(|_| BakeFailure::changed("预览校验报告变化"))?;
+    if !equal_json_values(report, &on_disk) {
+        return Err(BakeFailure::changed("预览校验报告变化"));
+    }
+
+    for (name, digest) in files {
+        let sha256 = digest.as_str().ok_or_else(mismatch)?;
+        let check = Check {
+            file: folder.join(name),
+            sha256: sha256.into(),
+            png_size: Some([size, size]),
+        };
+        check_file(&check, buffer).map_err(|reason| BakeFailure::file(name, reason))?;
+    }
+    Ok(())
+}
+
+fn check_graph(folder: &Path, report: &Value, buffer: &mut [u8]) -> Result<Value, BakeFailure> {
+    let mut sources = serde_json::Map::new();
+    for (channel, name) in baked_material_files() {
+        if report["files"][name].as_str().is_none_or(str::is_empty) {
+            continue;
+        }
+        let file = format!("node-paint-{channel}.png");
+        let changed = || BakeFailure::changed("节点涂装输入指纹变化");
+        let sha256 = report["graphSourceFiles"][&file].as_str().filter(|hash| !hash.is_empty())
+            .ok_or_else(changed)?;
+        let check = Check { file: folder.join(&file), sha256: sha256.into(), png_size: None };
+        check_file(&check, buffer).map_err(|reason| match reason {
+            Reason::Changed => changed(),
+            _ => BakeFailure::file(&file, reason),
+        })?;
+        sources.insert(channel.into(), json!({"file":file,"sha256":sha256}));
+    }
+    Ok(Value::Object(sources))
+}
+
+fn copy_bake_image(source: &Path, target: &Path) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let src = CString::new(source.as_os_str().as_bytes())?;
+        let dst = CString::new(target.as_os_str().as_bytes())?;
+        // The C strings are live for the call. clonefile creates an independent file.
+        if unsafe { libc::clonefile(src.as_ptr(), dst.as_ptr(), 0) } == 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        match error.raw_os_error() {
+            Some(libc::ENOTSUP | libc::EXDEV | libc::ENOSYS | libc::EINVAL) => (),
+            _ => return Err(error),
+        }
+    }
+    fs::copy(source, target)?;
+    Ok(())
+}
+
+fn copy_bake(
+    source: &Path,
+    staging: &Path,
+    report: &Value,
+    graph: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    for (channel, file) in baked_material_files().filter(|(_, file)| report["files"].get(file).is_some()) {
+        copy_bake_image(&source.join(file), &staging.join(file))?;
+        if channel != "color" {
+            let base = format!("base-{channel}.png");
+            copy_bake_image(&source.join(&base), &staging.join(&base))?;
+        }
+        if graph {
+            let graph_file = format!("node-paint-{channel}.png");
+            copy_bake_image(&source.join(&graph_file), &staging.join(&graph_file))?;
+        }
+    }
+    for file in ["base.png", "coverage.png"] {
+        copy_bake_image(&source.join(file), &staging.join(file))?;
+    }
+    let mut file = io::BufWriter::new(File::create_new(staging.join("report.json"))?);
+    serde_json::to_writer(&mut file, report)?;
+    file.flush()?;
+    Ok(())
+}
+
+fn reusable_bake(
+    jobs_root: &Path,
+    job_ids: &[String],
+    texture_set: Option<&str>,
+    graph: bool,
+    staging: Option<&Path>,
+    expected: &BakeExpectation,
+    buffer: &mut [u8],
+) -> Option<Value> {
+    let fingerprint = expected.bake_fingerprint.as_deref()?;
+    let set_directory = texture_set.map(|name| digest_hex(Sha256::digest(name.as_bytes())));
+    for id in job_ids {
+        if id.is_empty() || id.len() > 100 || !id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')) {
+            continue;
+        }
+        let job_dir = jobs_root.join(id);
+        let Ok(job_file) = File::open(job_dir.join("job.json")) else { continue };
+        let Ok(job) = serde_json::from_reader::<_, Value>(io::BufReader::new(job_file)) else { continue };
+        let Some(revision) = job["revision"].as_u64() else { continue };
+        if job["id"] != *id || job["status"] != "completed"
+            || !matches!(job["type"].as_str(), Some("paint-preview" | "paint-render"))
+            || revision > expected.revision
+        {
+            continue;
+        }
+        let (folder, report) = match (texture_set, &set_directory) {
+            (Some(name), Some(directory)) => (job_dir.join("paint").join("sets").join(directory), &job["textureSetBakes"][name]["report"]),
+            _ => (job_dir.join("paint"), &job["paintReport"]),
+        };
+        if report["bakeFingerprint"] != fingerprint || check_bake(&folder, report, expected, revision, buffer).is_err() {
+            continue;
+        }
+        let sources = if graph {
+            let Ok(sources) = check_graph(&folder, report, buffer) else { continue };
+            sources
+        } else {
+            Value::Null
+        };
+        if let Some(staging) = staging {
+            let mut report = report.clone();
+            report["revision"] = json!(expected.revision);
+            copy_bake(&folder, staging, &report, graph).ok()?;
+            check_bake(staging, &report, expected, expected.revision, buffer).ok()?;
+            if graph {
+                check_graph(staging, &report, buffer).ok()?;
+            }
+            return Some(json!({"id":id,"revision":revision,"report":report}));
+        }
+        return Some(json!({"id":id,"revision":revision,"report":report,"folder":folder,"sources":sources}));
+    }
+    None
+}
+
+pub(crate) fn paint_bake_files(
+    input: impl Read,
+    output: impl Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let request = serde_json::from_reader(input)?;
+    let mut buffer = vec![0; 512 * 1024];
+    let result = match request {
+        BakeRequest::Verify { folder, report, expected } =>
+            check_bake(&folder, &report, &expected, expected.revision, &mut buffer).map(|()| Value::Null),
+        BakeRequest::Graph { folder, report } => check_graph(&folder, &report, &mut buffer),
+        BakeRequest::Reuse { jobs_root, job_ids, texture_set, graph, staging, expected } =>
+            Ok(json!(reusable_bake(&jobs_root, &job_ids, texture_set.as_deref(), graph, staging.as_deref(), &expected, &mut buffer))),
+    };
+    serde_json::to_writer(output, &match result {
+        Ok(result) => json!({"result":result}),
+        Err(failure) => json!({"failure":failure}),
+    })?;
     Ok(())
 }
 

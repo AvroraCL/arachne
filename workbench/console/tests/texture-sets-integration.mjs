@@ -152,9 +152,37 @@ async function verifyTextureCommands(doc,route){
   }
   const glbSmoke=process.argv.includes('--glb-smoke'),archiveSmoke=process.argv.includes('--archive-smoke');
   if(!glbSmoke&&!archiveSmoke)return;
-  const preview=await finished(await json(paint+'/preview',{revision:doc.revision}));
+  let preview=await finished(await json(paint+'/preview',{revision:doc.revision}));
   if(glbSmoke){
-    const delivery=await finished(await json(paint+'/export-glb',{revision:doc.revision,previewId:preview.id,confirmed:true}));
+    const originalPreview=preview;
+    await commands({op:'renderVisibility',visibility:{'Twin panels':false}});
+    preview=await finished(await json(paint+'/preview',{revision:doc.revision}));
+    assert.deepEqual(preview.reusedPaintBake,{jobId:originalPreview.id,revision:originalPreview.revision});
+    assert.equal(preview.paintReport.revision,doc.revision);
+    assert.deepEqual(preview.paintReport.files,originalPreview.paintReport.files);
+    assert.equal(preview.textureSetBakes.Latch.report.revision,doc.revision);
+    assert.deepEqual(preview.textureSetBakes.Latch.report.files,originalPreview.textureSetBakes.Latch.report.files);
+
+    const request={revision:doc.revision,previewId:preview.id,confirmed:true};
+    const {directory,report}=preview.textureSetBakes.Latch;
+    const map=path.join(data,'projects',doc.id,'jobs',preview.id,'paint',directory,Object.keys(report.files)[0]);
+    const file=await fs.open(map,'r+'),original=Buffer.alloc(1);
+    try{
+      assert.equal((await file.read(original,0,1,24)).bytesRead,1);
+      await file.write(Buffer.from([original[0]^1]),0,1,24);
+      await assert.rejects(json(paint+'/export-glb',request),/预览贴图尺寸或指纹变化/);
+      const originalMap=path.join(data,'projects',doc.id,'jobs',originalPreview.id,'paint',directory,path.basename(map));
+      const unchanged=await fs.open(originalMap,'r');
+      try{
+        const sourceByte=Buffer.alloc(1);
+        await unchanged.read(sourceByte,0,1,24);
+        assert.deepEqual(sourceByte,original);
+      }finally{await unchanged.close();}
+    }finally{
+      await file.write(original,0,1,24);
+      await file.close();
+    }
+    const delivery=await finished(await json(paint+'/export-glb',request));
     const response=await fetch(origin+delivery.glbUrl);
     assert.equal(response.status,200);
     const bytes=Buffer.from(await response.arrayBuffer()),jsonSize=bytes.readUInt32LE(12);
@@ -171,7 +199,7 @@ async function verifyTextureCommands(doc,route){
       }
     }
     assert.equal(starts.size,4);
-    console.log('PASS both 4K material stacks embedded in the exported GLB');
+    console.log('PASS 4K cache reused across revisions, copied maps verified independently and both stacks embedded in GLB');
   }
   if(archiveSmoke){
     const {unzipSync}=await import('three/addons/libs/fflate.module.js');

@@ -29,6 +29,12 @@ export async function verifyFileBatch(checks,{signal}={}){
   throw Error('无法读取核验文件：'+path.basename(file));
 }
 
+export async function paintBakeFiles(request,{signal}={}){
+  const {failure,result}=await fileBatch('paint-bake-files',request,signal,'预览核验');
+  if(failure)throw Object.assign(Error(failure.message),failure.code?{code:failure.code}:{});
+  return result;
+}
+
 export async function copyProjectAssets(source,destination,checks){
   if(!checks.length)return;
   const files=checks.map(({file,sha256,sidecar})=>({file,sha256,sidecar}));
