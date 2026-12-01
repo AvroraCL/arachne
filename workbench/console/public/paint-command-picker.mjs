@@ -1,4 +1,4 @@
-import {createSearchPicker,searchTerms} from './search-picker.mjs';
+import {createSearchPicker,filterSearch,searchTerms} from './search-picker.mjs';
 import {compositionKey} from './text-input.mjs';
 
 const commands=[
@@ -33,10 +33,11 @@ export function setupCommandPicker({canOpen}){
   const input=document.getElementById('command-search');
   const trigger=document.getElementById('open-command-picker');
   const list=document.getElementById('command-results');
-  const entries=commands.map(command=>({
+  const entries=commands.map((command,index)=>({
     ...command,
+    index,
     control:command.area?document.querySelector('[data-area-mode="'+command.area+'"]'):document.getElementById(command.target),
-    search:searchTerms([command.name,command.group,command.keys].join(' ')).join(' ')
+    search:[command.name,command.group,command.keys].join(' ')
   }));
   const picker=createSearchPicker({
     input,list,message:document.getElementById('command-results-message'),onSelect:invoke
@@ -52,12 +53,12 @@ export function setupCommandPicker({canOpen}){
 
   function render(){
     const terms=searchTerms(input.value);
-    picker.setItems(entries.flatMap((entry,index)=>{
-      if(!enabled(entry)||!terms.every(term=>entry.search.includes(term)))return [];
+    const matches=filterSearch(entries.filter(enabled),terms,entry=>entry.search);
+    picker.setItems(matches.map(entry=>{
       const name=document.createElement('span'),group=document.createElement('span');
       name.className='picker-row-name';name.textContent=entry.name;
       group.className='picker-row-detail';group.textContent=entry.group;
-      return [{value:String(index),content:[name,group]}];
+      return {value:String(entry.index),content:[name,group]};
     }),'没有匹配的命令');
   }
 

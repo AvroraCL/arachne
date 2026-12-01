@@ -1,4 +1,4 @@
-import {createSearchPicker,searchTerms,matchesSearch} from './search-picker.mjs';
+import {createSearchPicker,filterSearch,searchTerms} from './search-picker.mjs';
 
 const dateFormat=new Intl.DateTimeFormat('zh-CN',{dateStyle:'short',timeStyle:'short',hour12:false});
 function updatedAt(project){
@@ -29,7 +29,7 @@ export function setupProjectPicker({list,current,open,canOpen}){
 
   function render(){
     const terms=searchTerms(search.value);
-    const items=projects.filter(project=>matchesSearch(project.name+' '+project.id,terms)).map(project=>{
+    const items=filterSearch(projects,terms,project=>project.name+' '+project.id).map(project=>{
       const name=document.createElement('span');
       name.className='picker-row-name';
       name.textContent=name.title=project.name;

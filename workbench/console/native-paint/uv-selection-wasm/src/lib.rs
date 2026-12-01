@@ -147,6 +147,8 @@ mod render_texture_atlas;
 mod render_visibility;
 mod selection_command;
 mod scene_outline;
+#[cfg(target_arch = "wasm32")]
+mod search_filter;
 mod selection_draft;
 mod selection_path;
 mod shape_tool;
@@ -911,6 +913,17 @@ mod wasm {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         match crate::workspace_geometry::process(bytes) {
             Ok(result) => reply(&serde_json::json!({"value": result})),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    /// # Safety
+    /// Input is readable for length initialized bytes.
+    #[no_mangle]
+    pub unsafe extern "C" fn process_search_filter(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match crate::search_filter::process(bytes) {
+            Ok(result) => reply(&result),
             Err(error) => reply(&serde_json::json!({"error": error})),
         }
     }

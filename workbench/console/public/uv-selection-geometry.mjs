@@ -1244,6 +1244,7 @@ export function normalizePortableWorkspace(kind,value){
     kernelReply(kernel.process_desktop_preferences(pointer,length),readProjectJSON)).value;
 }
 export const processWorkspaceGeometry=request=>projectJSON('process_workspace_geometry',request).value;
+export const processSearchFilter=request=>projectJSON('process_search_filter',request);
 export function dragWorkspaceCorner(start,x,y,{left,top,width,height}){
   const values=coordinates(8);
   values[0]=start.x;values[1]=start.y;values[2]=x;values[3]=y;

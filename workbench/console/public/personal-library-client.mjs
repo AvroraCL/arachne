@@ -1,5 +1,5 @@
 import {enableResourceGridKeys,resourcePreview} from './paint-library-preview.mjs';
-import {matchesSearch,searchTerms} from './search-picker.mjs';
+import {filterSearch,matchesSearch,searchTerms} from './search-picker.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
 import {materialDragType,smartMaterialDragType} from './smart-material-placement.mjs';
 let state=null,pending=null;
@@ -18,11 +18,11 @@ export function createPersonalShelf({host,read,canEdit,fillDestination,importRes
   const panel=el('div','personal-shelf'),tools=el('div','personal-shelf-actions'),grid=el('div','library-grid'),status=el('output','personal-library-status');status.setAttribute('role','status');
   enableResourceGridKeys(grid);
   const button=(text,action)=>{const b=el('button','',text);b.type='button';b.onclick=()=>void act(action);return b;};
-  const matches=(item,terms)=>item.kind===kind&&(!favoritesOnly||item.favorite)&&
-    matchesSearch([item.name,...(item.tags||[])].join(' '),terms);
+  const eligible=item=>item.kind===kind&&(!favoritesOnly||item.favorite);
+  const searchText=item=>[item.name,...(item.tags||[])].join(' ');
   const current=()=>{
     const item=state&&Object.hasOwn(state.items,picked)?state.items[picked]:null;
-    return item&&matches(item,searchTerms(query))?item:null;
+    return item&&eligible(item)&&matchesSearch(searchText(item),searchTerms(query))?item:null;
   };
   async function refresh(){await refreshPersonalLibrary();loaded=true;}
   async function act(action){if(working||!canEdit())return false;const focus=document.activeElement;working=true;error='';notice='';sync();try{return await action(focus);}catch(e){error=e.message;if(e.status===409)await refresh().catch(()=>{});return false;}finally{working=false;sync();}}
@@ -122,7 +122,7 @@ export function createPersonalShelf({host,read,canEdit,fillDestination,importRes
       key=next;
       const focused=grid.contains(document.activeElement)?document.activeElement.dataset.resourceId:null;
       const terms=searchTerms(query);
-      const entries=Object.values(state?.items||{}).filter(item=>matches(item,terms));
+      const entries=filterSearch(Object.values(state?.items||{}).filter(eligible),terms,searchText);
       grid.replaceChildren(...entries.map(item=>{
         const tile=el('button','library-tile');
         tile.type='button';tile.dataset.resourceId=item.id;tile.setAttribute('aria-label',item.name);

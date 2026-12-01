@@ -9,7 +9,7 @@ import {setupProjectFiles} from './paint-project-files.mjs';
 import {textureExportPresets} from './texture-export-presets.mjs';
 import {maskEffectLabels,maskEffectBlends,maskEffectBlendLabel,maskEffectLimit,maskGeneratorFields,newMaskEffect} from './paint-mask-effects.mjs';
 import {setupTaskMonitor} from './paint-task-monitor.mjs';
-import {matchesSearch,searchTerms} from './search-picker.mjs';
+import {filterSearch,searchTerms} from './search-picker.mjs';
 import {setupProjectWelcome} from './paint-project-welcome.mjs';
 import {setupWorkspaceLayouts} from './paint-workspace-layouts.mjs';
 import {setupCommandPicker} from './paint-command-picker.mjs';
@@ -380,7 +380,7 @@ const assetViewer=createImageViewer({resolve:id=>{
 }});
 function filteredAssets(assets){
   const terms=searchTerms($('asset-search').value);
-  return assets.filter(asset=>!isSelectionAsset(asset)&&matchesSearch(asset.name,terms));
+  return filterSearch(assets.filter(asset=>!isSelectionAsset(asset)),terms,asset=>asset.name);
 }
 function showAsset(id,from,visibleAssets){
   if(!doc?.paint.assets[id])return;

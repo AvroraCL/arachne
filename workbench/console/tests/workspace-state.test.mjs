@@ -4,6 +4,7 @@ import {createProjectState} from '../public/project-state.mjs';import {createEdi
 import {createViewportProjectViews} from '../public/viewport-project-views.mjs';
 import {dragWorkspaceCorner,dragWorkspaceDivider,stepWorkspaceDivider,workspaceDividerBorder} from '../public/uv-selection-geometry.mjs';
 import {chromeMenuTop,fitMenuAxis,menuColumnRow,menuFocusIndex,menuScrollOffset,selectMenuPosition,selectMenuWidth} from '../public/uv-selection-geometry.mjs';
+import {filterSearch,matchesSearch,searchTerms} from '../public/search-picker.mjs';
 test('workspace presets are layouts only and every area can switch independently',()=>{
   for(const name of ['modeling','material','drawing']){const tree=workspacePreset(name);validateLayout(tree);for(const a of leaves(tree)){const changed=changeEditor(tree,a.id,'console');assert.equal(leaves(changed).find(n=>n.id===a.id).editor,'console');assert.equal(leaves(tree).find(n=>n.id===a.id).editor,a.editor);}}
 });
@@ -116,6 +117,29 @@ test('floating menus preserve viewport margins and selected row visibility',()=>
   assert.equal(menuScrollOffset(40,65,20,100,35),30);
   assert.equal(menuScrollOffset(40,130,20,100,35),55);
   assert.equal(menuScrollOffset(40,90,20,100,35),40);
+});
+test('batch search keeps Unicode matching, item identity and order',()=>{
+  const samples=['\uFEFF Ｆｏｏ　板','Cafe\u0301\tMÁT','ΟΣ ΟΣΑ','A\u0085B','\u00A0','ﾊﾝｶｸ １２３'];
+  for(const sample of samples){
+    const expected=sample.normalize('NFKC').toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
+    assert.deepEqual(searchTerms(sample),expected,sample);
+  }
+  const items=[
+    {id:'3',text:'ＧＬＢ 机翼 CAFE\u0301'},
+    {id:'1',text:'glb 机身 Café'},
+    {id:'4',text:'Cafe\u0301 右翼 glb'},
+  ];
+  const terms=searchTerms('ＷＩＮＧ');
+  assert.deepEqual(filterSearch(items,terms,item=>item.text),[]);
+  const matches=filterSearch(items,searchTerms(' café ＧＬＢ 翼 '),item=>item.text);
+  assert.deepEqual(matches,[items[0],items[2]]);
+  assert.equal(matches[0],items[0]);
+  assert.equal(filterSearch(items,[],item=>item.text),items);
+  assert.equal(matchesSearch('机翼 材质标签',searchTerms('材质 机翼')),true);
+  assert.equal(matchesSearch('机翼',searchTerms('机翼 法线')),false);
+  const legacy=['标签 a\ud800','标签 a\ufffd','颜色 😀'];
+  assert.deepEqual(filterSearch(legacy,searchTerms('A\ud800'),item=>item),[legacy[0]]);
+  assert.deepEqual(filterSearch(legacy,searchTerms('\ud83d'),item=>item),[legacy[2]]);
 });
 test('corrupt saved trees and excessive splits are rejected',()=>{
   assert.throws(()=>validateLayout(split('z',area('viewport','a'),area('shader','b'))));assert.throws(()=>validateLayout(split('x',area('viewport','a'),area('shader','a'))));

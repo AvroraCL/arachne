@@ -1,14 +1,35 @@
 import {compositionKey} from './text-input.mjs';
-import {menuFocusIndex} from './uv-selection-geometry.mjs';
+import {menuFocusIndex,processSearchFilter} from './uv-selection-geometry.mjs';
+
+const locale=new Intl.DateTimeFormat().resolvedOptions().locale;
+const localeCasing=/^(az|lt|tr)(?:-|$)/i.test(locale);
+const localizedSearch=value=>value.normalize('NFKC').toLocaleLowerCase();
+const unpairedSurrogate=/[\uD800-\uDFFF]/u;
+
+function encodeSearchCodeUnits(text){
+  // A marker before each code unit keeps substring matches aligned with UTF-16.
+  let encoded='';
+  for(let index=0;index<text.length;index++)encoded+='u'+text.charCodeAt(index).toString(16).padStart(4,'0');
+  return encoded;
+}
 
 export function searchTerms(value){
-  return value.normalize('NFKC').toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
+  if(unpairedSurrogate.test(value))return localizedSearch(value).trim().split(/\s+/).filter(Boolean);
+  return processSearchFilter({action:'terms',text:localeCasing?localizedSearch(value):value,normalized:localeCasing});
 }
 
-export function matchesSearch(value,terms){
-  const text=value.normalize('NFKC').toLocaleLowerCase();
-  return terms.every(term=>text.includes(term));
+export function filterSearch(items,terms,label){
+  if(!terms.length||!items.length)return items;
+  const labels=items.map(label);
+  // Older project and library records can contain unpaired UTF-16 surrogates.
+  // Carry their code units through the UTF-8 bridge without replacing characters.
+  const useCodeUnits=terms.some(term=>unpairedSurrogate.test(term))||labels.some(text=>unpairedSurrogate.test(text));
+  const entries=useCodeUnits?labels.map(text=>encodeSearchCodeUnits(localizedSearch(text))):localeCasing?labels.map(localizedSearch):labels;
+  const needles=useCodeUnits?terms.map(encodeSearchCodeUnits):terms;
+  return processSearchFilter({action:'filter',terms:needles,entries,normalized:localeCasing||useCodeUnits}).map(index=>items[index]);
 }
+
+export const matchesSearch=(value,terms)=>filterSearch([value],terms,item=>item).length>0;
 
 export function createSearchPicker({input,list,message,onSelect,onActive=()=>{}}){
   let rows=[],active=-1;

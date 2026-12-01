@@ -5,7 +5,7 @@ import {defaultLibraryMaterial,defaultBrushGraph,evaluateBrushGraph} from './pai
 import {createPersonalShelf} from './personal-library-client.mjs';
 import {enhanceSelectMenu,setSelectValue} from './paint-select.mjs';
 import {enableResourceGridKeys,enableResourceSearchKeys,revealSelectedResource,resourcePreview} from './paint-library-preview.mjs';
-import {matchesSearch,searchTerms} from './search-picker.mjs';
+import {filterSearch,matchesSearch,searchTerms} from './search-picker.mjs';
 
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 export function createPaintLibrary({host,read,write,saveMap,uploadMaps,canEdit,selectedLayer,brushSettings,applyBrush,changed,applyMaterial,openNodes=null,fillDestination,selectedImage=()=>null,importResource,onImportedImage,prepareSmartApply}){
@@ -147,7 +147,7 @@ export function createPaintLibrary({host,read,write,saveMap,uploadMaps,canEdit,s
     search.hidden=images&&!isPersonal;
     if(isPersonal)return;
     const terms=searchTerms(search.value);
-    const entries=Object.entries(doc.paint[kind]||{}).filter(([,item])=>matchesSearch(item.name,terms));
+    const entries=filterSearch(Object.entries(doc.paint[kind]||{}),terms,([,item])=>item.name);
     const key=JSON.stringify([project,kind,entries,terms]);
     if(key!==gridKey){
       gridKey=key;

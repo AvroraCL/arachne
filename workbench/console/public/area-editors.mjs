@@ -1,6 +1,6 @@
 import {createSourceMaterialFields} from './object-property-editor.mjs';
 import {enableResourceGridKeys,enableResourceSearchKeys,revealSelectedResource,resourcePreview} from './paint-library-preview.mjs';
-import {matchesSearch,searchTerms} from './search-picker.mjs';
+import {filterSearch,searchTerms} from './search-picker.mjs';
 import {surfaceControls,selectionControls} from './area-paint-controls.mjs';
 import {createDocumentEditor,createImagePanel} from './image-document-editors.mjs';
 import {isSelectionAsset} from './uv-selection-region.mjs';
@@ -994,9 +994,9 @@ function createLibraryEditor(ctx,bridge){
   const search=el('input','editor-search-field');search.type='search';search.placeholder='搜索资源';search.setAttribute('aria-label','搜索资源');search.value=query;search.oninput=()=>{query=search.value;key='';sync();ctx.onChange();};toolbar.append(search);
   enableResourceSearchKeys(search);
   function execute(ops,origin){return project.commands(ops,origin).catch(error=>{status.textContent=error.message;ctx.error(error);return false;});}
-  function matching(doc){
-    const terms=searchTerms(query);
-    return Object.entries(doc.paint[kind]||{}).filter(([,item])=>!isSelectionAsset(item)&&matchesSearch(item.name,terms));
+  function matching(doc,terms=searchTerms(query)){
+    const entries=Object.entries(doc.paint[kind]||{}).filter(([,item])=>!isSelectionAsset(item));
+    return filterSearch(entries,terms,([,item])=>item.name);
   }
   const personalHost=el('div','editor-scroll personal-editor-host');host.insertBefore(personalHost,status);
   personal=createPersonalShelf({
@@ -1076,7 +1076,8 @@ function createLibraryEditor(ctx,bridge){
     createResource.hidden=savePersonal.hidden=!projectScope;
     fromMaps.hidden=!projectScope||kind!=='materials';
     fromMaps.disabled=bridge.busy();
-    const entries=projectScope?matching(doc):[];
+    const terms=projectScope?searchTerms(query):[];
+    const entries=projectScope?matching(doc,terms):[];
     const selected=image?pickedAsset:project.resource?.library===kind?project.resource.id:null;
     const visibleSelection=entries.some(([id])=>id===selected);
     savePersonal.disabled=bridge.busy()||!visibleSelection;
@@ -1085,7 +1086,7 @@ function createLibraryEditor(ctx,bridge){
     ctx.title.textContent=doc.name;
     if(!projectScope)return;
 
-    const next=JSON.stringify([doc.id,kind,entries,searchTerms(query)]);
+    const next=JSON.stringify([doc.id,kind,entries,terms]);
     if(next!==key){
       key=next;
       const focused=body.contains(document.activeElement)?document.activeElement.dataset.resourceId:null;
@@ -1115,7 +1116,7 @@ function createLibraryEditor(ctx,bridge){
         }
         return card;
       }));
-      if(!entries.length)body.append(el('p','library-empty',searchTerms(query).length?'没有匹配的资源':'当前项目还没有这类资源'));
+      if(!entries.length)body.append(el('p','library-empty',terms.length?'没有匹配的资源':'当前项目还没有这类资源'));
       if(focused)body.querySelector('[data-resource-id="'+CSS.escape(focused)+'"]')?.focus({preventScroll:true});
     }
     for(const tile of body.querySelectorAll('.library-tile'))tile.setAttribute('aria-pressed',String(tile.dataset.resourceId===selected));
