@@ -50,6 +50,8 @@ mod text_bounds;
 mod file_hash;
 mod fill_tool;
 mod geometry_cache;
+#[path = "../../model_cache_report.rs"]
+mod model_cache_report;
 mod gradient_tool;
 #[path = "../../legacy_viewport_key.rs"]
 mod legacy_viewport_key;

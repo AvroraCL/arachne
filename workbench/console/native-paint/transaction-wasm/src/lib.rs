@@ -10,6 +10,11 @@ mod detail_preview;
 mod legacy_viewport_key;
 #[cfg(target_arch = "wasm32")]
 mod viewport_paths;
+#[cfg(target_arch = "wasm32")]
+mod model_cache;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../model_cache_report.rs"]
+mod model_cache_report;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "../../desktop_preferences.rs"]
 mod desktop_preferences;

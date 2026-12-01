@@ -3,19 +3,18 @@ import {registeredViewportModel,viewportBindingSource} from './viewport.mjs';
 import {projectionReferences} from './workspace-paths.mjs';
 import {pinSurfaceInputs} from './paint-surface-bindings.mjs';
 import {bindModelFile,modelFingerprint} from './model-binding.mjs';
-import {checkModelGeometryReport,modelGeometryCacheKey,modelGeometryCacheKind,planModelCacheFileChecks,processPaintFingerprint} from './public/uv-selection-geometry.mjs';
+import {modelGeometryCacheKey,modelGeometryCacheKind,processPaintFingerprint} from './public/uv-selection-geometry.mjs';
 export {modelFingerprint,validateModelState,nativeModelSteps} from './model-binding.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {spawnBlenderWorker,stopOwnedWorker} from './owned-worker.mjs';
-import {ROOT,DATA,atomic,commit,read} from './store.mjs';
+import {ROOT,DATA,commit,read} from './store.mjs';
 import {createGeometryQueue,waitForGeometry} from './geometry-queue.mjs';
-import {sha256FileSync,verifyFileBatch} from './file-fingerprint.mjs';
-import {createModelBuildOutput} from './project-transaction.mjs';
+import {prepareModelBuild,sha256FileSync,verifyFileBatch} from './file-fingerprint.mjs';
+import {createModelBuildOutput,modelCacheCommand} from './project-transaction.mjs';
 
-const builds=new Map(),verified=new Map(),verifying=new Map();
+const builds=new Map(),verifying=new Map();
 const buildQueue=createGeometryQueue(),verificationQueue=createGeometryQueue();
 let surfaceWorker;
 export function surfaceWorkerFingerprint(){
@@ -23,16 +22,12 @@ export function surfaceWorkerFingerprint(){
   if(!fs.existsSync(file))return 'native-surface-unavailable';
   return surfaceWorker??=sha256FileSync(file);
 }
-function verifyCacheFiles(folder,files){
-  const {checks,signature}=planModelCacheFileChecks(Object.entries(files).map(([name,sha256])=>{
-    const file=path.join(folder,name),{ino,size,mtimeMs,ctimeMs}=fs.statSync(file);
-    return {file,sha256,stamps:[ino,size,mtimeMs,ctimeMs],previous:verified.get(file)};
-  }));
+function verifyCacheFiles(folder,{checks,signature}){
   if(!checks.length)return;
   const pending=verifying.get(folder);
   if(pending?.signature===signature)return pending.promise;
   const promise=verificationQueue.submit(()=>verifyFileBatch(checks)).then(()=>{
-    for(const {file,key} of checks)verified.set(file,key);
+    modelCacheCommand(folder,{action:'confirm',checks});
   }).finally(()=>{
     if(verifying.get(folder)?.promise===promise)verifying.delete(folder);
   });
@@ -60,16 +55,14 @@ export async function modelGeometry(doc,{legacyScene=false}={}){
   const item=location(doc,legacyScene);if(!item)return {source:doc.source,status:'ready'};
   const state=builds.get(item.key);
   if(['queued','running'].includes(state?.status))return {...item,status:state.status,stage:state.stage};
-  const reportFile=path.join(item.folder,'report.json');
-  if(!fs.existsSync(reportFile))
-    return {...item,status:state&&state.status!=='ready'?state.status:'idle',error:state?.error};
   try{
-    const bytes=fs.readFileSync(reportFile);
-    checkModelGeometryReport(bytes,item.fingerprint,doc.source.files[doc.source.reviewSource]);
-    const report=JSON.parse(bytes.toString('utf8'));
-    await verifyCacheFiles(item.folder,report.files);
-    const source={...doc.source,...(legacyScene?{reviewSource:path.join(item.folder,'model.blend')}:{}),cacheRun:path.join(item.folder,'cache'),bundle:path.join(item.folder,'guides')};
-    return {...item,status:'ready',stage:'模型表面已就绪',source,report};
+    const cache=modelCacheCommand(item.folder,{
+      action:'read',windows:process.platform==='win32',folder:item.folder,fingerprint:item.fingerprint,
+      sourceSha256:doc.source.files[doc.source.reviewSource],legacyScene
+    });
+    if(!cache)return {...item,status:state&&state.status!=='ready'?state.status:'idle',error:state?.error};
+    await verifyCacheFiles(item.folder,cache);
+    return {...item,status:'ready',stage:'模型表面已就绪',source:{...doc.source,...cache.paths},report:cache.report};
   }catch(error){return {...item,status:'failed',error:error.message,invalid:true};}
 }
 function referenceDocuments(doc){
@@ -134,17 +127,16 @@ export async function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=
       throw Object.assign(Error('模型已经更新，跳过旧表面准备'),{status:409,cancelled:true});
     state.status='running';state.stage='保存模型副本';
     const executable=legacyScene?null:paintToolsExecutable();
-    fs.mkdirSync(ready.folder,{recursive:true});
-    const requests=path.join(DATA,'model-builds');fs.mkdirSync(requests,{recursive:true});
-    // A restarted server must never replace a still-starting worker's input.
-    const cfg=path.join(requests,crypto.randomUUID()+'.json');
     const model=legacyScene?null:await registeredViewportModel(doc,{signal:state.controller.signal});
     if(model&&doc.modeling&&model.sha256!==doc.modeling.modelSha256)
       throw Error('工程建模绑定与登记模型不一致');
-    atomic(cfg,{source:baseline?.source||doc.source,modeling:ready.fingerprint?doc.modeling:null,out:ready.folder,modelFingerprint:ready.fingerprint,
+    const cfg=await prepareModelBuild(DATA,{source:baseline?.source||doc.source,modeling:ready.fingerprint?doc.modeling:null,out:ready.folder,modelFingerprint:ready.fingerprint,
       ...(model?{model:model.file,modelSha256:model.sha256}:{})});
+    if(state.controller.signal.aborted){
+      fs.rmSync(cfg,{force:true});
+      state.controller.signal.throwIfAborted();
+    }
     return new Promise((resolve,reject)=>{
-      fs.writeFileSync(path.join(ready.folder,'build.log'),'');
       const child=legacyScene
         ?spawnBlenderWorker('surface',[cfg])
         :spawn(executable,['glb-surface',cfg,'--owned'],{cwd:ROOT,stdio:['pipe','pipe','pipe'],windowsHide:true});

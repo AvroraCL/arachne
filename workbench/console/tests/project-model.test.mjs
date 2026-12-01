@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {appendFile,mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {Group,Mesh,BufferGeometry,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Vector3,Box3,Color,Path,Shape,Raycaster} from 'three';
 import {applyModelState} from '../public/paint-model-state.mjs';
 import {nativeModelSteps,validateModelState,modelFingerprint} from '../project-model.mjs';
 import {bindingFingerprint} from '../demo-source.mjs';
-import {planProjectViewport} from '../project-transaction.mjs';
+import {modelCacheCommand,planProjectViewport} from '../project-transaction.mjs';
 import {primitiveTopology} from '../public/paint-model-topology.mjs';
 import {prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {captureVertexPositions,transformVertexPositions} from '../public/model-edit-steps.mjs';
@@ -69,6 +69,29 @@ test('model cache reports reject a stale fingerprint and invalid registered file
   assert.equal(first.signature,JSON.stringify([[stamp.file,key]]));
   assert.deepEqual(planModelCacheFileChecks([{...stamp,previous:key}]),{checks:[],signature:'[]'});
   assert.equal(planModelCacheFileChecks([{...stamp,previous:key,sha256:source}]).checks[0].sha256,source);
+});
+
+test('model cache verifies changed files again and refuses invalid reports',async t=>{
+  const folder=await mkdtemp(path.join(os.tmpdir(),'arachne-surface-'));
+  t.after(()=>rm(folder,{recursive:true,force:true}));
+  const sourceSha256='a'.repeat(64),fileSha256='b'.repeat(64);
+  const request={action:'read',windows:process.platform==='win32',folder,sourceSha256,legacyScene:false};
+  const inspect=()=>modelCacheCommand(folder,request);
+  assert.equal(inspect(),null);
+  await mkdir(path.join(folder,'cache'));
+  const file=path.join(folder,'cache','表面数据.bin'),report=path.join(folder,'report.json');
+  await writeFile(file,'geometry');
+  const document={sourceSha256,modelFingerprint:null,uvUnchanged:true,files:{'cache/表面数据.bin':fileSha256}};
+  await writeFile(report,JSON.stringify(document));
+  const prepared=inspect();
+  assert.deepEqual(prepared.report,document);
+  assert.deepEqual(prepared.checks.map(item=>[item.file,item.sha256]),[[file,fileSha256]]);
+  modelCacheCommand(folder,{action:'confirm',checks:prepared.checks});
+  assert.deepEqual(inspect().checks,[]);
+  await appendFile(file,' modified');
+  assert.notEqual(inspect().signature,prepared.signature);
+  await writeFile(report,JSON.stringify({...document,files:{'cache/../project.json':fileSha256}}));
+  assert.throws(inspect,/文件清单无效/);
 });
 
 test('viewport reads coalesce per file version and stale failures cannot drop replacements',t=>{

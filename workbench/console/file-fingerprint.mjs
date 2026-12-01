@@ -25,6 +25,12 @@ export async function prepareProjectFork(projects,request){
   return result;
 }
 
+export async function prepareModelBuild(data,request){
+  const result=await fileBatch('model-build-request',request,undefined,'建模缓存请求',{args:[data]});
+  if(result.error)throw Error(result.error);
+  return result;
+}
+
 export async function verifyFileBatch(checks,{signal}={}){
   signal?.throwIfAborted();
   if(!checks.length)return;

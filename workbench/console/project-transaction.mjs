@@ -32,6 +32,12 @@ const files={
     },-2);
   },
   file_length(fd){return host(()=>fs.fstatSync(fd).size);},
+  file_stamp(address,length,output,capacity){
+    return host(()=>{
+      const {ino,size,mtimeNs,ctimeNs}=fs.statSync(file(address,length),{bigint:true});
+      return view(output,capacity).write(`${ino}:${size}:${mtimeNs}:${ctimeNs}`,'utf8');
+    });
+  },
   read(fd,address,length,position){return host(()=>fs.readSync(fd,view(address,length),0,length,position<0?null:position));},
   close(fd){host(()=>fs.closeSync(fd));},
   append_file(address,length,data,bytes){
@@ -87,6 +93,16 @@ function openToolOutput(folder,mode){
     dispose:()=>core.job_output_drop(handle)
   };
 }
+let modelCache;
+export function modelCacheCommand(folder,request){
+  modelCache??=projectKernel().open_model_cache();
+  const result=callProjectFileKernel(folder,'project_model_cache',modelCache,Buffer.from(JSON.stringify(request)),
+    bytes=>JSON.parse(bytes));
+  if(result?.error)throw Error(result.error);
+  if(result===undefined)throw Error('建模缓存读取请求无效');
+  return result;
+}
+
 export function planProjectViewport({operation,...args}){
   const result=callProjectKernel('project_viewport_paths',0,Buffer.from(JSON.stringify({operation,args})),bytes=>JSON.parse(bytes));
   if(result?.error)throw Object.assign(Error(result.error),result.status?{status:result.status}:{});

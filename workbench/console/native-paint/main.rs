@@ -7,6 +7,7 @@ mod icc_profiles;
 mod native_runtime;
 mod local_workbench;
 mod mcp;
+mod model_build_request;
 mod owned_worker;
 mod paint_archive;
 mod personal_library_files;
@@ -283,6 +284,8 @@ fn main() -> ExitCode {
         }
         [command, folder] if command == "project-fork" =>
             project_fork::run(Path::new(folder), io::stdin().lock(), io::stdout().lock()).map_err(Into::into),
+        [command, data] if command == "model-build-request" =>
+            model_build_request::run(Path::new(data), io::stdin().lock(), io::stdout().lock()).map_err(Into::into),
         [command, folder] if command == "project-storage" =>
             arachne_project_transaction::run(Path::new(folder)).map_err(Into::into),
         [command, data, pid, url] if command == "claim-service-profile" => {

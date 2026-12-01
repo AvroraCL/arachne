@@ -2,7 +2,6 @@
 
 use crate::file_hash::digest_hex;
 use crate::legacy_viewport_key;
-use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue, Value};
 use sha2::{Digest, Sha256};
@@ -94,40 +93,9 @@ struct Expected {
     source_sha256: String,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Report<'a> {
-    #[serde(borrow)]
-    model_fingerprint: &'a RawValue,
-    source_sha256: String,
-    uv_unchanged: bool,
-    #[serde(borrow)]
-    files: &'a RawValue,
-}
-
 pub(super) fn check_report(bytes: &[u8], expected: &[u8]) -> Result<(), &'static str> {
     let expected: Expected = serde_json::from_slice(expected).map_err(|_| INVALID)?;
-    let report: Report = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-    let fingerprint: Option<String> =
-        serde_json::from_str(report.model_fingerprint.get()).map_err(|_| INVALID)?;
-    if fingerprint != expected.fingerprint
-        || report.source_sha256 != expected.source_sha256
-        || !report.uv_unchanged
-    {
-        return Err(INVALID);
-    }
-    let files: IndexMap<String, String> =
-        serde_json::from_str(report.files.get()).map_err(|_| INVALID_FILE)?;
-    for (file, hash) in files {
-        if file.contains([':', '\0'])
-            || !file
-                .split(['/', '\\'])
-                .all(|part| !matches!(part, "" | "." | ".."))
-            || !super::model_state::hex(&hash, 64)
-        {
-            return Err(INVALID_FILE);
-        }
-    }
+    crate::model_cache_report::checked_files(bytes, expected.fingerprint.as_deref(), &expected.source_sha256)?;
     Ok(())
 }
 

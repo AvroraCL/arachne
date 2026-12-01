@@ -28,7 +28,7 @@ fn typed(windows: bool, path: &str) -> Utf8TypedPath<'_> {
     }
 }
 
-fn join(windows: bool, directory: &str, name: &str) -> String {
+pub(crate) fn join(windows: bool, directory: &str, name: &str) -> String {
     typed(windows, directory)
         .join(name)
         .normalize()
