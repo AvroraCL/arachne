@@ -8,6 +8,7 @@ import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from blender_uv import write_uv_stream
+from blender_shader_nodes import read_blender_plan
 from blender_viewport import select_viewport_meshes, viewport_meshes
 
 
@@ -18,25 +19,34 @@ def export_viewport(config):
     bpy.ops.wm.open_mainfile(filepath=str(source), load_ui=False)
     meshes, vertices = viewport_meshes()
     write_uv_stream(out / 'viewport-uv-before.bin', meshes)
-    mats, slot_names = {}, []
-    for obj in meshes:
-        for slot in obj.material_slots:
-            original = slot.material
-            name = original.name if original else '(none)'
-            slot_names.append(name)
-            if original:
-                original['sourceMaterial'] = name
-                original['arachneTarget'] = name == config['material']
-                mats[name] = original
-            else:
-                if name not in mats:
-                    mat = bpy.data.materials.new('Unassigned viewport material')
-                    mat.use_nodes = True
-                    mat['sourceMaterial'] = name
-                    mats[name] = mat
-                slot.material = mats[name]
-    if config['material'] not in mats:
-        raise ValueError('Registered target material is absent from source scene')
+    slots = [obj.material_slots for obj in meshes]
+    request = {
+        'material': config['material'],
+        'slots': [[{
+            'address': [(obj.data if slot.link == 'DATA' else obj).as_pointer(), i],
+            'name': slot.material.name if slot.material else None,
+        } for i, slot in enumerate(group)] for obj, group in zip(meshes, slots)],
+    }
+    plan = read_blender_plan('arachne_legacy_viewport_materials_v1', request)
+    fallback = None
+    if plan is None:
+        fallback = bpy.data.materials.new('Unassigned viewport material')
+        fallback.use_nodes = True
+        request['fallback_name'] = fallback.name
+        plan = read_blender_plan('arachne_legacy_viewport_materials_v1', request)
+        for key, value in plan['fallback'].items():
+            fallback[key] = value
+    for edit in plan['edits']:
+        mesh, slot = edit['at']
+        destination = slots[mesh][slot]
+        if edit['action'] == 'tag':
+            for key, value in edit['tags'].items():
+                destination.material[key] = value
+        elif edit['source'] is None:
+            destination.material = fallback
+        else:
+            source_mesh, source_slot = edit['source']
+            destination.material = slots[source_mesh][source_slot].material
     select_viewport_meshes(meshes)
     bpy.ops.export_scene.gltf(filepath=str(out / 'model.glb'), export_format='GLB',
                               use_selection=True, export_extras=True, export_texcoords=True,
@@ -46,7 +56,7 @@ def export_viewport(config):
     scene = {
         'mesh_count': len(meshes),
         'vertex_count': vertices,
-        'material_slots': slot_names,
+        'material_slots': plan['names'],
     }
     (out / 'viewport-scene.json').write_text(json.dumps(scene, ensure_ascii=False), encoding='utf-8')
 

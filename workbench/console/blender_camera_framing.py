@@ -2,7 +2,8 @@
 import bpy
 from mathutils import Vector, Matrix
 from bpy_extras.object_utils import world_to_camera_view
-from camera_framing import fit_camera, point_bounds, viewport_camera
+from blender_shader_nodes import read_blender_plan
+from camera_framing import fit_camera, frame_bounds, model_extent, viewport_camera
 from blender_render_optics import apply_render_optics
 
 
@@ -16,11 +17,12 @@ def model_bounds(scene):
         return result
 
     visible = visible_collections(bpy.context.view_layer.layer_collection)
-    objects = [obj for obj in scene.objects if obj in visible and obj.type == 'MESH' and
-               not obj.hide_render and not obj.name.lower().startswith(('ground', 'floor', 'backdrop'))]
+    objects = [obj for obj in scene.objects if obj in visible and obj.type == 'MESH' and not obj.hide_render]
+    selected = read_blender_plan('arachne_blender_framing_objects_v1', [obj.name for obj in objects])
     depsgraph = bpy.context.evaluated_depsgraph_get()
     points, names = [], []
-    for obj in objects:
+    for index in selected:
+        obj = objects[index]
         evaluated = obj.evaluated_get(depsgraph)
         if not len(evaluated.data.vertices):
             continue
@@ -32,8 +34,8 @@ def model_bounds(scene):
 
 
 def model_center_size(points):
-    low, high = (Vector(axis) for axis in zip(*point_bounds(points)))
-    return (low + high) / 2, (high - low).length
+    center, size = model_extent(points)
+    return Vector(center), size
 
 
 def fit_render_camera(scene, optics=None):
@@ -73,9 +75,8 @@ def fit_render_camera(scene, optics=None):
         data.dof.focus_distance = distance
     optical_state = apply_render_optics(camera, optics, distance)
     bpy.context.view_layer.update()
-    bounds = point_bounds(world_to_camera_view(scene, camera, point) for point in points)
-    inside = (all(-1e-5 <= low <= high <= 1 + 1e-5 for low, high in bounds[:2]) and
-              data.clip_start < bounds[2][0] <= bounds[2][1] < data.clip_end)
+    bounds, inside = frame_bounds(
+        (world_to_camera_view(scene, camera, point) for point in points), data.clip_start, data.clip_end)
     if not inside:
         raise ValueError('默认相机未完整包含模型，请调整视角后重试')
     return {'mode':'auto_fit', 'projection':data.type, 'matrixWorld':[list(row) for row in camera.matrix_world],

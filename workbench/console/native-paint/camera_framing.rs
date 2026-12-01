@@ -1,11 +1,35 @@
 //! Fit evaluated Blender bounds without depending on scene or camera objects.
 
-use crate::mesh_vectors::blender_dot;
 use crate::render_camera_math::resolve_lens;
+use crate::{
+    blender_json::return_plan, legacy_blender_surface::is_scene_background,
+    mesh_vectors::blender_dot,
+};
 use std::slice::from_raw_parts;
 
 type Point = [f32; 3];
 type Bounds = [[f64; 2]; 3];
+
+/// # Safety
+/// Input contains length readable bytes. Size is writable and disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_blender_framing_objects_v1(
+    input: *const u8,
+    length: usize,
+    size: &mut usize,
+) -> *mut u8 {
+    let result = serde_json::from_slice::<Vec<String>>(unsafe { from_raw_parts(input, length) })
+        .map_err(|_| "取景物体列表无效")
+        .map(|names| {
+            let selected: Vec<_> = names
+                .iter()
+                .enumerate()
+                .filter_map(|(index, name)| (!is_scene_background(name)).then_some(index))
+                .collect();
+            serde_json::to_vec(&selected)
+        });
+    return_plan(result, size)
+}
 
 fn bounds(points: &[Point]) -> Option<Bounds> {
     let first = *points.first()?;
@@ -91,13 +115,49 @@ fn fit(
     })
 }
 
+#[repr(C)]
+pub struct ModelExtent {
+    center: Point,
+    diagonal: f64,
+}
+
 /// # Safety
 /// Points contains count aligned entries. Output is writable and disjoint.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_camera_point_bounds_v1(
+pub unsafe extern "C" fn arachne_camera_model_extent_v1(
     points: *const Point,
     count: usize,
-    output: &mut Bounds,
+    output: &mut ModelExtent,
+) -> bool {
+    if count == 0 {
+        return false;
+    }
+    let Some(limits) = bounds(unsafe { from_raw_parts(points, count) }) else {
+        return false;
+    };
+    let span = limits.map(|[low, high]| high as f32 - low as f32);
+    *output = ModelExtent {
+        center: limits.map(|[low, high]| (low as f32 + high as f32) * 0.5),
+        diagonal: blender_dot(span, span).sqrt(),
+    };
+    true
+}
+
+#[repr(C)]
+pub struct FrameBounds {
+    bounds: Bounds,
+    inside: bool,
+}
+
+/// # Safety
+/// Points contains count aligned entries. Output is writable and disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_camera_frame_bounds_v1(
+    points: *const Point,
+    count: usize,
+    clip_start: f64,
+    clip_end: f64,
+    output: &mut FrameBounds,
 ) -> bool {
     if count == 0 {
         return false;
@@ -105,7 +165,17 @@ pub unsafe extern "C" fn arachne_camera_point_bounds_v1(
     let Some(result) = bounds(unsafe { from_raw_parts(points, count) }) else {
         return false;
     };
-    *output = result;
+    let [x, y, [nearest, farthest]] = result;
+    let inside = [x, y]
+        .into_iter()
+        .all(|[low, high]| low >= -1e-5 && low <= high && high <= 1.0 + 1e-5)
+        && clip_start < nearest
+        && nearest <= farthest
+        && farthest < clip_end;
+    *output = FrameBounds {
+        bounds: result,
+        inside,
+    };
     true
 }
 
