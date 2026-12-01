@@ -175,6 +175,7 @@ mod stroke_storage;
 mod surface_bindings;
 mod vector_geometry;
 mod viewport_navigation;
+mod viewport_sampling;
 mod viewport_uv_contact;
 mod warp;
 #[cfg(target_arch = "wasm32")]
@@ -946,6 +947,12 @@ mod wasm {
             Ok(value) => reply(&serde_json::json!({"value": value})),
             Err(error) => reply(&serde_json::json!({"error": error})),
         }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn process_viewport_sampling(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::viewport_sampling::process(bytes))
     }
 
     #[no_mangle]

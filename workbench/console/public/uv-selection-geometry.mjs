@@ -83,6 +83,32 @@ export function viewportAxisProjection(matrix,items){
   return data.slice(output);
 }
 
+export const processViewportSampling=request=>projectJSON('process_viewport_sampling',request);
+export const viewportTraceScale=(scale,width,height)=>kernel.viewport_trace_scale(scale,width,height);
+export const viewportTracePause=(samples,budget,moving)=>Boolean(kernel.viewport_trace_pause(samples,budget,moving));
+
+export function viewportConvergence({adaptive,noiseThreshold,minSamples,maxSamples}){
+  if(!adaptive)return null;
+  const output=coordinates(2);
+  kernel.viewport_convergence(coordinatePointer,noiseThreshold||0,minSamples||0,maxSamples||0);
+  return {threshold:output[0],minimum:output[1]};
+}
+
+const viewportPhases=['loading','navigating','sampling','ready'];
+export function viewportTraceFrame(samples,compiling,moving,converged,budget,denoiseStart,width,height,draftScale){
+  const output=coordinates(5);
+  const phase=kernel.viewport_trace_frame(coordinatePointer,samples,compiling,moving,converged,budget,denoiseStart,width,height,draftScale);
+  if(!phase)return {phase:'loading'};
+  return {phase:viewportPhases[phase],samples:output[0],resolution:output[1]+' × '+output[2],
+    draft:Boolean(output[3]),denoised:Boolean(output[4])};
+}
+
+export function viewportSampleTile(tile,width,height,columns,rows){
+  const output=coordinates(4);
+  const state=kernel.viewport_sample_tile(coordinatePointer,tile,width,height,columns,rows);
+  return state?{rect:Array.from(output),complete:state===2}:null;
+}
+
 export function rangePercent(value,min=0,max=100){
   requireKernel();
   return kernel.workspace_range_percent(value,min,max);

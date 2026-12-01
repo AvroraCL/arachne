@@ -3,6 +3,7 @@ import {
   ShaderMaterial, WebGLRenderTarget
 } from 'three';
 import {FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
+import {viewportSampleTile} from './uv-selection-geometry.mjs';
 
 const vertexShader=`
   void main() { gl_Position = vec4(position.xy, 0., 1.); }
@@ -119,7 +120,8 @@ export function createViewportAdaptiveSampler(engine,renderer){
     if(full.isCompiling||poll())return;
 
     const width=full.target.width,height=full.target.height;
-    const tilesX=Math.min(width,full.tiles.x),tilesY=Math.min(height,full.tiles.y);
+    const plan=viewportSampleTile(tile,width,height,full.tiles.x,full.tiles.y);
+    if(!plan)return;
     if(tile===0){
       for(const target of [raw,resolved,previous,next])target.setSize(width,height);
       material.resolution.set(width,height);
@@ -128,13 +130,11 @@ export function createViewportAdaptiveSampler(engine,renderer){
       material.stratifiedTexture.next();
       material.seed++;
     }
-    const x=tile%tilesX,y=Math.floor(tile/tilesX);
-    const left=Math.floor(x*width/tilesX),bottom=Math.floor(y*height/tilesY);
-    raw.scissor.set(left,bottom,Math.floor((x+1)*width/tilesX)-left,Math.floor((y+1)*height/tilesY)-bottom);
+    raw.scissor.set(...plan.rect);
     raw.scissorTest=true;
     const target=renderer.getRenderTarget(),autoClear=renderer.autoClear;
     const {blending,opacity,stencilWrite,stencilFunc,stencilRef,stencilWriteMask}=material;
-    const completed=++tile===tilesX*tilesY;
+    tile++;
     try{
       renderer.autoClear=false;
       renderer.setRenderTarget(raw);
@@ -143,7 +143,7 @@ export function createViewportAdaptiveSampler(engine,renderer){
         stencilFunc:EqualStencilFunc,stencilRef:1,stencilWriteMask:0
       });
       ray.render(renderer);
-      if(!completed)return;
+      if(!plan.complete)return;
 
       const uniforms=accumulation.material.uniforms;
       uniforms.previousColor.value=previous.texture;

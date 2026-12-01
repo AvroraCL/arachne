@@ -7,6 +7,7 @@ import {renderLightingDefaults} from './render-lighting.mjs';
 import {applyProjectLens} from './path-trace-camera.mjs';
 import {viewportConvergence} from './cycles-viewport-sampling.mjs';
 import {createViewportAdaptiveSampler} from './viewport-adaptive-sampler.mjs';
+import {viewportTraceFrame,viewportTraceScale,viewportTracePause} from './uv-selection-geometry.mjs';
 
 const off={phase:'off',text:'',retry:false};
 
@@ -262,7 +263,7 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       if(!engine){prepare();return false;}
       try{
         const size=renderer.getDrawingBufferSize(drawingSize);
-        engine.renderScale=Math.min(settings.resolution,960/Math.max(size.x,size.y));
+        engine.renderScale=viewportTraceScale(settings.resolution,size.x,size.y);
         engine.bounces=settings.bounces;
         if(sceneChanged||sceneRoot!==root){
           if(!syncScene(root,camera,bounds,settings,sourceLights)){
@@ -277,20 +278,18 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
           sceneRoot=root;
         }else syncCamera(camera);
         const {maxSamples=settings.samples,denoise=false,denoiseStart:start=8}=options.sampling||{};
-        const target=maxSamples||Infinity;
         denoiseStart=denoise?start:Infinity;
         renderAppearance=options.project?(options.project.appearance||renderAppearanceDefaults):null;
         const moving=options.interacting||animating;
         const convergence=viewportConvergence(options.sampling||{});
         if(convergence&&!moving)adaptiveSampler??=createViewportAdaptiveSampler(engine,renderer);
         adaptiveSampler?.configure(convergence);
-        engine.pausePathTracing=moving||engine.samples>=target||adaptiveSampler?.poll()===true;
+        engine.pausePathTracing=viewportTracePause(engine.samples,maxSamples,moving)||adaptiveSampler?.poll()===true;
         present();
-        const samples=Math.floor(engine.samples);
-        const draft=samples===0&&!engine.isCompiling;
-        const scale=draft?engine.lowResScale:1;
-        const resolution=`${Math.floor(engine.target.width*scale)} × ${Math.floor(engine.target.height*scale)}`;
-        if(engine.isCompiling&&samples===0){
+        const converged=!(engine.isCompiling&&engine.samples<1)&&adaptiveSampler?.poll()===true;
+        const {phase,samples,resolution,draft,denoised}=viewportTraceFrame(engine.samples,engine.isCompiling,moving,converged,
+          maxSamples,denoiseStart,engine.target.width,engine.target.height,engine.lowResScale);
+        if(phase==='loading'){
           presented=null;
           delete host.dataset.renderResolution;
           delete host.dataset.renderDenoised;
@@ -301,16 +300,13 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
         }
         presented={samples,resolution};
         host.dataset.renderResolution=resolution;
-        const denoised=samples>=denoiseStart;
-        const converged=adaptiveSampler?.poll()===true;
         host.dataset.renderConverged=String(converged);
         host.dataset.renderDenoised=String(denoised);
-        if(moving)publish('navigating',`路径追踪 · ${resolution} · ${draft?'快速预览':'移动视角'}`,samples);
+        if(phase==='navigating')publish(phase,`路径追踪 · ${resolution} · ${draft?'快速预览':'移动视角'}`,samples);
         else{
           const progress=draft?'正在细化':`${samples}${maxSamples?' / '+maxSamples:''} 采样${converged?' · 已收敛':''}${denoised?' · 降噪':''}`;
-          const complete=converged||samples>=target;
-          publish(complete?'ready':'sampling',`路径追踪 · ${resolution} · ${progress}`,samples);
-          if(!complete)accumulate();
+          publish(phase,`路径追踪 · ${resolution} · ${progress}`,samples);
+          if(phase==='sampling')accumulate();
         }
         return true;
       }catch(error){fail(error);return false;}
