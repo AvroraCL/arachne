@@ -1,8 +1,8 @@
-import {imageBatchSelection} from './image-layer-batch.mjs';
+import {drawingLayerPlan} from './image-layer-batch.mjs';
 import {documentFrame} from './image-document-size.mjs';
-import {layerLockOwner,layerTreeOrder} from './paint-layer-tree.mjs';
+import {layerTreeOrder} from './paint-layer-tree.mjs';
 import {identityImageSpace,imagePlacement,imagePlacementDimensions,quadPoints} from './image-warp.mjs';
-import {arrangeLayoutBounds,findSavedLayoutChange,imageLayoutProperties,layoutBoundsCenter,mapLayoutBounds,mapLayoutClip,planImageLayoutDamage,planImageLivePatch,
+import {findSavedLayoutChange,imageLayoutProperties,layoutBoundsCenter,mapLayoutBounds,mapLayoutClip,planImageAlignment,planImageLayoutDamage,planImageLivePatch,
   unionLayoutBounds} from './uv-selection-geometry.mjs';
 
 // Project updates replace the document snapshot. Avoid sending layer metadata on each pointer move.
@@ -81,17 +81,15 @@ export function layoutDamage(layers,assets,operation){
     styled:Object.values(layer.styles??{}).some(effect=>effect.enabled),
     placement:['shape','image'].includes(layer.kind)?placement(layer):null}))});
 }
+function layoutLayers(layers,{targets,roots,masks}){
+  const layer=index=>layers[index];
+  return {targets:targets.map(layer),roots:roots.map(layer),masks:masks.map(layer)};
+}
 export function imageLayoutTargets(layers,ids){
-  const batch=imageBatchSelection(layers,ids);
-  const targets=batch.affected.filter(layer=>layoutKinds.includes(layer.kind));
-  if(batch.affected.some(layer=>layerLockOwner(layers,layer)))
-    throw Object.assign(Error('所选图层或组内图层已锁定'),{status:423});
-  const masks=batch.affected.filter(layer=>layer.maskLinked!==false&&
-    (layer.maskEnabled||layer.maskStrokes||layer.maskGradient));
-  if(batch.roots.some(layer=>layer.kind==='adjustment'))
-    throw Error('请将调整层和素材成组后一起变换，或解除链接后单独移动调整层蒙版');
-  if(!targets.length)throw Error('请选择包含素材或渐变的图层。单独移动调整范围时，请解除链接并选中蒙版');
-  return {targets,roots:batch.roots,masks};
+  return layoutLayers(layers,drawingLayerPlan('layout',layers,ids));
+}
+export function imageLayoutTransforms(layers,transforms){
+  return drawingLayerPlan('layoutTransforms',layers,undefined,{transforms}).map(plan=>layoutLayers(layers,plan));
 }
 export function rootLayoutBounds(layers,root,boundsFor){
   const items=root.kind==='group'?layerTreeOrder(layers,root.id):[root];
@@ -100,12 +98,4 @@ export function rootLayoutBounds(layers,root,boundsFor){
   // transform pivot and alignment bounds to the center of the document.
   return unionImageBounds(bounded.length?bounded:items.map(boundsFor).filter(Boolean));
 }
-export function alignImageBounds(items,action){
-  const axis=action.endsWith('Y')?1:0;
-  const mode=({start:0,center:1,end:2,space:3})[action.slice(0,-1)];
-  const offsets=arrangeLayoutBounds(items,axis,mode);
-  return items.flatMap(({id},i)=>{
-    const delta=offsets[i];
-    return Math.abs(delta)>1e-8?[{layerIds:[id],pivot:[0,0],offset:axis?[0,delta]:[delta,0],scale:1,angle:0}]:[];
-  });
-}
+export const alignImageBounds=planImageAlignment;

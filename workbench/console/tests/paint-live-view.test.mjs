@@ -4,7 +4,7 @@ import {createLiveView,sampleMaterialFrame} from '../public/paint-live-view.mjs'
 import {canvasCoordinates,canvasMatrix,orientImageCanvas} from '../public/image-canvas-coordinates.mjs';
 import {imageLivePatchPlan,layoutDamage,savedLayerDamage} from '../public/image-layout.mjs';
 import {moveSource} from '../public/image-move-preview.mjs';
-import {planImageFrameHandoff,shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
+import {imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,planImageFrameHandoff,shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
 
 test('native drag planning preserves overlapping movers around a wide overlay',()=>{
   const mover={kind:'shape',visible:true,locked:false,blend:'normal',opacity:1,x:.45,y:.5,
@@ -75,6 +75,26 @@ test('drawing gestures keep square bounds, pixel rounding and clipped or free an
   const clipped=snapCanvasAngle([1.2,.6],[.8,.2],true),free=snapCanvasAngle([1.2,.6],[.8,.2]);
   assert.ok(Math.abs(clipped[0]-1)<1e-12&&Math.abs(clipped[1]-.4)<1e-12);
   assert.ok(Math.abs(free[0]-1.2)<1e-12&&Math.abs(free[1]-.6)<1e-12);
+});
+
+test('move gestures preserve the Shift axis lock and snap authored guides and nearby bounds',()=>{
+  const base={pivot:[0,0],offset:[0,0],scale:1,angle:0,layerIds:['logo']};
+  const start=[0,0],pointer=[.125,.125],snap={
+    bounds:[.125,.25,.1875,.3125],tolerance:[.01,.01],
+    guides:{x:[.25390625]},nearby:[[.875,.37109375,.9375,.625]]
+  };
+  assert.deepEqual(imageLayoutGesture(base,'move',start,pointer,false,snap),{
+    transform:{...base,offset:[.12890625,.12109375]},snapped:[.25390625,.37109375]
+  });
+  assert.deepEqual(imageLayoutGesture(base,'move',start,pointer,true,snap),{
+    transform:{...base,offset:[0,.12109375]},snapped:[null,.37109375]
+  });
+  assert.deepEqual(imageLayoutGesture(base,'move',start,pointer,false).transform.offset,pointer);
+  assert.equal(imageLayoutGesture(base,'rotate',[1,0],[.95,.3],true).transform.angle,15);
+  assert.equal(imageLayoutGesture(base,'scale',[.125,0],[2,0],false).transform.scale,8);
+  assert.deepEqual(imageLayoutNudge(0,1,false),[1/4096,0]);
+  assert.deepEqual(imageLayoutNudge(1,-1,true),[0,-10/4096]);
+  assert.equal(imageLayoutGuide(401.5/4096),402/4096);
 });
 
 test('drawing coordinates preserve the picked point on a rotated, mirrored rectangular canvas',()=>{

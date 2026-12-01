@@ -9,7 +9,7 @@ import {arrangeImageLayer,duplicateImageLayer,groupImageLayers,imageGroupBlend,
   imageStackBase,planImageLayerInsertion,previewImageLayers,removeImageLayer,setImageLayerClipping,ungroupImageLayer} from './image-layer-tree.mjs';
 import {duplicateImageLayerBatch,planImageLayerDelete,planImageLayerMove} from './image-layer-batch.mjs';
 import {isStrokeBlock,checkStrokeBlock} from './stroke-blocks.mjs';
-import {imageLayoutTargets} from './image-layout.mjs';
+import {imageLayoutTransforms} from './image-layout.mjs';
 import {identityImageSpace,imagePlacementDimensions} from './image-warp.mjs';
 import {drawingDocumentLimit,drawingLayerFields,editDrawingMask,editDrawingStroke,editImageDocument,linkedMaskTransformGeometry,mapLayoutLayers,transformImageSpaceGeometry,planSmartMaterial,validateDrawingDocuments,validateDrawingStrokes,validSelectionOutline} from './uv-selection-geometry.mjs';
 const record=o=>o&&typeof o==='object'&&!Array.isArray(o),id=s=>typeof s==='string'&&/^[\w-]{1,100}$/.test(s);
@@ -375,21 +375,10 @@ export function imageDocumentOperation(paint,o,{requireUnlocked}){
   }
   const batchFields=['op','action','documentId','layerIds'];
   if(o.action==='layoutLayers'){
-    if(!exact(o,['op','action','documentId','transforms'])||!Array.isArray(o.transforms)||!o.transforms.length||
-       o.transforms.length>doc.layers.length)throw Error('请选择要变换的图层');
-    const moved=new Set();
-    for(const transform of o.transforms){
-      if(!exact(transform,['layerIds','pivot','offset','scale','angle'])||
-         !pair(transform.pivot,n=>Number.isFinite(n)&&Math.abs(n)<=8)||
-         !pair(transform.offset,n=>Number.isFinite(n)&&Math.abs(n)<=8)||
-         !Number.isFinite(transform.scale)||transform.scale<.05||transform.scale>8||
-         !Number.isFinite(transform.angle)||Math.abs(transform.angle)>360)
-        throw Error('图层变换参数无效');
-      const {targets,masks}=imageLayoutTargets(doc.layers,transform.layerIds);
-      for(const layer of new Set([...targets,...masks])){
-        if(moved.has(layer.id))throw Error('同一图层只能变换一次');
-        moved.add(layer.id);
-      }
+    if(!exact(o,['op','action','documentId','transforms']))throw Error('请选择要变换的图层');
+    const plans=imageLayoutTransforms(doc.layers,o.transforms);
+    for(const [index,transform] of o.transforms.entries()){
+      const {targets,masks}=plans[index];
       for(const layer of masks)moveLayerMask(layer,transform);
       const positions=mapLayoutLayers(targets.filter(layer=>layer.kind==='image'||layer.kind==='shape'),transform);
       let placed=0;

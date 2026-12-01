@@ -735,16 +735,6 @@ export function mapLayoutClip(bounds,space){
   return Array.from(data.subarray(0,4));
 }
 
-export function arrangeLayoutBounds(items,axis,mode){
-  const count=items.length;
-  if(!count||mode===3&&count<2)return [];
-  const length=5*count,data=coordinates(length);
-  for(let i=0;i<count;i++)data.set(items[i].bounds,count+4*i);
-  kernel.arrange_image_layout(coordinatePointer,count,axis,mode);
-  // Sorting can grow WASM memory, so reacquire the view before reading offsets.
-  return Array.from(coordinates(length).subarray(0,count));
-}
-
 export function snapLayoutAxis(bounds,guides,nearby,axis,limit){
   const data=coordinates(7+guides.length+4*nearby.length);
   data.set(bounds,2);data[6]=limit;data.set(guides,7);
@@ -752,6 +742,32 @@ export function snapLayoutAxis(bounds,guides,nearby,axis,limit){
   kernel.snap_image_layout_axis(coordinatePointer,guides.length,nearby.length,axis);
   return Number.isNaN(data[0])?null:[data[0],data[1]];
 }
+
+const layoutGestureMode={move:0,scale:1,rotate:2};
+export function imageLayoutGesture(base,kind,start,pointer,shift,snap){
+  const x=snap?.guides?.x??[],y=snap?.guides?.y??[],nearby=snap?.nearby??[];
+  // The fixed header matches LayoutGesture, followed by the two guide lists and rectangles.
+  const header=18,guideLength=x.length+y.length;
+  const data=coordinates(header+guideLength+4*nearby.length);
+  data.set([...base.offset,base.scale,base.angle,...base.pivot,...start,...pointer]);
+  if(snap){
+    data.set(snap.bounds,10);data.set(snap.tolerance,14);
+    data.set(x,header);data.set(y,header+x.length);
+    for(let i=0;i<nearby.length;i++)data.set(nearby[i],header+guideLength+4*i);
+  }
+  kernel.update_image_layout_gesture(coordinatePointer,layoutGestureMode[kind],shift,!!snap,
+    coordinatePointer+header*8,x.length,y.length,nearby.length);
+  return {transform:{...base,offset:[data[0],data[1]],scale:data[2],angle:data[3]},
+    snapped:[data[16],data[17]].map(value=>Number.isNaN(value)?null:value)};
+}
+
+export function imageLayoutNudge(axis,sign,shift){
+  const data=coordinates(2);
+  kernel.image_layout_nudge(coordinatePointer,axis,sign,shift);
+  return [data[0],data[1]];
+}
+
+export const imageLayoutGuide=value=>kernel.image_layout_guide(value);
 
 const numberOrNaN=value=>typeof value==='number'?value:NaN;
 export function validRenderRegionCoordinates(bounds){
@@ -1007,6 +1023,7 @@ export const planImageLivePatch=request=>projectJSON('plan_image_live_patch',req
 export const planImageFrameHandoff=request=>projectJSON('plan_image_frame_handoff',request);
 export const processImageMoveRun=request=>projectJSON('process_image_move_run',request);
 export const planImageLayoutDamage=request=>projectJSON('plan_image_layout_damage',request);
+export const planImageAlignment=(items,action)=>projectJSON('plan_image_alignment',{items,action});
 export const findSavedLayoutChange=(before,after)=>projectJSON('find_saved_layout_change',{before,after});
 export function imageLayoutProperties(){
   requireKernel();

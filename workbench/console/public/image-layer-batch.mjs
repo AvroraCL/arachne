@@ -20,6 +20,10 @@ export function drawingLayerPlan(operation,layers,ids,fields){
       visible:!!layer.visible,opacity:layer.opacity??0,maskEnabled:!!layer.maskEnabled,
       maskStrokes:Array.isArray(layer.maskStrokes),maskGradient:!!layer.maskGradient
     });
+    if(operation==='layout'||operation==='layoutTransforms')Object.assign(item,{
+      maskEnabled:!!layer.maskEnabled,maskStrokes:!!layer.maskStrokes,
+      maskGradient:!!layer.maskGradient,maskUnlinked:layer.maskLinked===false
+    });
     return item;
   });
   return planLayerStack({operation,layers:metadata,ids,...fields});

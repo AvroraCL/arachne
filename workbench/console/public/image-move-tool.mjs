@@ -1,6 +1,7 @@
 import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
-import {boundsCenter,imageLayoutTargets,layoutBounds,layoutKinds,placedImageBounds,rootLayoutBounds,unionImageBounds,alignImageBounds} from './image-layout.mjs';
-import {mapLayoutPoints,snapLayoutAxis} from './uv-selection-geometry.mjs';
+import {boundsCenter,imageLayoutTargets,layoutKinds,placedImageBounds,rootLayoutBounds,unionImageBounds,alignImageBounds} from './image-layout.mjs';
+import {imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,mapLayoutPoints} from './uv-selection-geometry.mjs';
+import {editingSide} from './image-document-size.mjs';
 import {layerIsVisible} from './paint-layer-tree.mjs';
 import {createContextActions,chromeButton} from './area-chrome.mjs';
 
@@ -203,12 +204,14 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
   }
   function openGuides(event){
     const rect=event.currentTarget.getBoundingClientRect(),point=lastPointer??[.5,.5];
-    const actions=['x','y'].map((axis,i)=>({
-      label:(i?'水平':'垂直')+'参考线 · '+Math.round(point[i]*4096)+' px',
-      run(){const position=Math.round(Math.min(1,Math.max(0,point[i]))*4096)/4096;
-        if(!referenceLines[axis].includes(position))referenceLines[axis].push(position);
-        guidesVisible=true;onChange();layout();}
-    }));
+    const actions=['x','y'].map((axis,i)=>{
+      const position=imageLayoutGuide(point[i]);
+      return {label:(i?'水平':'垂直')+'参考线 · '+position*editingSide+' px',
+        run(){
+          if(!referenceLines[axis].includes(position))referenceLines[axis].push(position);
+          guidesVisible=true;onChange();layout();
+        }};
+    });
     guideMenu.open({clientX:rect.left,clientY:rect.bottom},'参考线',[
       ...actions,null,
       {label:guidesVisible?'隐藏参考线':'显示参考线',run(){guidesVisible=!guidesVisible;onChange();layout();}},
@@ -273,27 +276,18 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     try{if(isChanged(transform))await commit(command(state,[transform]),state.origin);}
     finally{if(!isChanged(transform))preview(null);layout();}
   }
-  function translate(base,delta,shift,allowSnap){
-    const offset=base.offset.map((n,i)=>n+delta[i]);
-    const axis=Math.abs(delta[0])>Math.abs(delta[1])?0:1;
-    if(shift)offset[1-axis]=base.offset[1-axis];
-    const transform={...base,offset};
-    snapped=[null,null];
-    if(draft.state.mask||!snap.checked||!allowSnap)return transform;
-    const bounds=layoutBounds(draft.bounds,transform);
-    const rect=canvasCoordinates(canvas),state=draft.state;
-    const ignored=new Set(plan(state).targets.map(layer=>layer.id));
-    const nearby=state.image.layers.filter(layer=>layoutKinds.includes(layer.kind)&&!ignored.has(layer.id)&&layerIsVisible(state.image.layers,layer))
-      .map(layer=>boundsFor(state,layer)).filter(Boolean);
-    for(let i=0;i<2;i++){
-      if(shift&&i!==axis)continue;
-      const guides=guidesVisible?referenceLines[i?'y':'x']:[];
-      const match=snapLayoutAxis(bounds,guides,nearby,i,6/(i?rect.height:rect.width));
-      if(match){
-        snapped[i]=match[0];
-        offset[i]+=match[1];
-      }
+  function translate(base,start,pointer,shift,allowSnap){
+    const state=draft.state;
+    let snapInput;
+    if(!state.mask&&snap.checked&&allowSnap){
+      const rect=canvasCoordinates(canvas);
+      const ignored=new Set(plan(state).targets.map(layer=>layer.id));
+      const nearby=state.image.layers.filter(layer=>layoutKinds.includes(layer.kind)&&!ignored.has(layer.id)&&layerIsVisible(state.image.layers,layer))
+        .map(layer=>boundsFor(state,layer)).filter(Boolean);
+      snapInput={bounds:draft.bounds,nearby,tolerance:[6/rect.width,6/rect.height],guides:guidesVisible?referenceLines:{}};
     }
+    const {transform,snapped:matches}=imageLayoutGesture(base,'move',start,pointer,shift,snapInput);
+    snapped=matches;
     return transform;
   }
   function capture(event,kind,working,operation){
@@ -333,21 +327,11 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     try{return plan(state).roots;}catch{return [];}
   }
   function movePointer(g,event,at){
-    const delta=at.map((v,i)=>v-g.start[i]);
-    update(translate(g.base,delta,event.shiftKey,!event.altKey));
+    update(translate(g.base,g.start,at,event.shiftKey,!event.altKey));
   }
   function updatePointer(g,event,at){
     if(g.kind==='move'){movePointer(g,event,at);return;}
-    const base=g.base,center=base.pivot.map((v,i)=>v+base.offset[i]);
-    const from=g.start.map((v,i)=>v-center[i]),to=at.map((v,i)=>v-center[i]);
-    if(g.kind==='scale'){
-      const factor=Math.hypot(...to)/Math.max(1e-6,Math.hypot(...from));
-      update({...base,scale:Math.max(.05,Math.min(8,base.scale*factor))});
-    }else{
-      let angle=base.angle+(Math.atan2(to[1],to[0])-Math.atan2(from[1],from[0]))*180/Math.PI;
-      if(event.shiftKey)angle=Math.round(angle/15)*15;
-      update({...base,angle:((angle+180)%360+360)%360-180});
-    }
+    update(imageLayoutGesture(g.base,g.kind,g.start,at,event.shiftKey).transform);
   }
   function startDraggedLayer(g,hit){
     if(!hit||!active||g.sequence!==inputSequence||!current(g.state))return false;
@@ -448,11 +432,10 @@ export function createImageMoveTool({stage,canvas,parameters,signal,settings={},
     if(!active)return false;
     if(event.key==='Escape')return cancel();
     if(event.key==='Enter'&&draft){void apply().catch(onError);return true;}
-    const axis={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
-    if(!axis||gesture||event.metaKey||event.ctrlKey||event.altKey)return false;
-    const n=event.shiftKey?10:1;
-    const delta=axis.map(value=>value*n/4096);
-    if(draft)update(translate(draft.transform,delta,false,false));
+    const arrow={ArrowLeft:[0,-1],ArrowRight:[0,1],ArrowUp:[1,-1],ArrowDown:[1,1]}[event.key];
+    if(!arrow||gesture||event.metaKey||event.ctrlKey||event.altKey)return false;
+    const delta=imageLayoutNudge(...arrow,event.shiftKey);
+    if(draft)update(translate(draft.transform,[0,0],delta,false,false));
     else{
       const state=context();
       if(!state.enabled||!state.ids.length)return false;

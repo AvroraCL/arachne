@@ -13,7 +13,7 @@ import {compileLibraryMaterial,compileMaterialGraph,defaultLibraryMaterial,defau
 import {imageAdjustments,newImageAdjustment,checkImageAdjustment,imageBlendModes,imageAdjustmentRamp,validImageAdjustmentField} from '../public/image-adjustments.mjs';
 import {checkedText,textDefaults,textEffects,textLayerName,paragraphOrigin} from '../public/image-text-style.mjs';
 import {mapImageMaskPoint,mapImageMaskPoints} from '../public/image-warp.mjs';
-import {alignImageBounds,layoutBounds,unionImageBounds} from '../public/image-layout.mjs';
+import {alignImageBounds,imageLayoutTargets,imageLayoutTransforms,layoutBounds,unionImageBounds} from '../public/image-layout.mjs';
 import {editImageCurve,imageCurveGraph,imageHistogramPaths,snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
 import {documentClip,initialFrame,previewDimensions,resizedDocument,thumbnailDimensions,validDimensions,validFrame} from '../public/image-document-size.mjs';
 import {planImageCombine} from '../public/image-layer-combine.mjs';
@@ -63,6 +63,25 @@ test('layout distributes overlapping bounds stably and snaps within the exclusiv
  assert.deepEqual(snapLayoutAxis(bounds,guides,[],0,.0625),[.21875,-.03125]);
  assert.equal(snapLayoutAxis(bounds,guides,[],0,.03125),null);
  assert.deepEqual(snapLayoutAxis(bounds,guides,[[.3828125,.2,.49,.8]],0,.0625),[.3828125,.0078125]);
+});
+
+test('joint layout resolves group masks and rejects overlapping transform targets before editing',()=>{
+ const group={id:'folder',kind:'group',maskEnabled:true};
+ const logo={id:'logo',kind:'shape',parentId:'folder',maskEnabled:true,maskLinked:false};
+ const tone={id:'tone',kind:'adjustment',parentId:'folder',maskStrokes:[]};
+ const title={id:'title',kind:'image',maskGradient:{}};
+ const layers=[group,logo,tone,title];
+ const shift=(...layerIds)=>({layerIds,pivot:[0,0],offset:[.125,0],scale:1,angle:0});
+ assert.deepEqual(imageLayoutTargets(layers,['logo','folder']),{
+   roots:[group],targets:[logo],masks:[group,tone]
+ });
+ assert.deepEqual(imageLayoutTransforms(layers,[shift('folder'),shift('title')]),[
+   {roots:[group],targets:[logo],masks:[group,tone]}, {roots:[title],targets:[title],masks:[title]}
+ ]);
+ assert.throws(()=>imageLayoutTransforms(layers,[shift('folder'),shift('logo')]),/同一图层只能变换一次/);
+ assert.throws(()=>imageLayoutTargets([{...group,locked:true},logo,tone,title],['logo']),{status:423});
+ assert.throws(()=>imageLayoutTargets(layers,['tone']),/请将调整层和素材成组/);
+ assert.throws(()=>imageLayoutTransforms(layers,[{...shift('title'),scale:0}]),/图层变换参数无效/);
 });
 
 test('odd document dimensions preserve anchored pixels and cropped content through a resize',()=>{

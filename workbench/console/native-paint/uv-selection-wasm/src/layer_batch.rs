@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod combine;
 mod edits;
+mod layout;
 mod material;
 mod preview;
 
@@ -70,6 +71,8 @@ struct Layer {
     #[serde(default)]
     mask_gradient: bool,
     #[serde(default)]
+    mask_unlinked: bool,
+    #[serde(default)]
     anchor_point: bool,
     #[serde(default)]
     anchor_sources: Vec<Option<String>>,
@@ -114,6 +117,8 @@ struct Request {
     action: Option<String>,
     preview: Option<preview::Options>,
     sampling: Option<preview::Sampling>,
+    #[serde(default)]
+    transforms: Value,
     material_edit: Option<material::EditRequest>,
     #[serde(default)]
     selection: Value,
@@ -667,6 +672,9 @@ fn run(request: Request) -> Result<Value, Error> {
     if request.operation == "sampling" {
         return preview::sampling(&request);
     }
+    if request.operation == "layoutTransforms" {
+        return layout::transforms(&request);
+    }
     if matches!(
         request.operation.as_str(),
         "combine" | "isolate" | "beforeAdjustment" | "through"
@@ -692,6 +700,7 @@ fn run(request: Request) -> Result<Value, Error> {
     let batch = tree.batch(&ids)?;
     match request.operation.as_str() {
         "selection" => Ok(tree.describe(&batch)),
+        "layout" => Ok(json!(layout::targets(&tree, batch)?)),
         "move" => {
             tree.require_unlocked(&batch.affected)?;
             let anchor = request
