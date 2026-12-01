@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 mod adjustment_hue;
 
 mod brush_library_preview;
+mod brush_binding;
 #[path = "../../brush_tile_wire.rs"]
 mod brush_tile_wire;
 #[path = "../../brush_luminance.rs"]
@@ -1351,6 +1352,18 @@ mod wasm {
     pub unsafe extern "C" fn process_property_target(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::editor_targets::property(bytes))
+    }
+
+    /// # Safety
+    /// The input is readable for length initialized bytes.
+    #[no_mangle]
+    pub unsafe extern "C" fn process_brush_binding(
+        binding: &mut super::brush_binding::BrushBinding,
+        pointer: *const u8,
+        length: usize,
+    ) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&binding.process(bytes))
     }
 
     #[no_mangle]

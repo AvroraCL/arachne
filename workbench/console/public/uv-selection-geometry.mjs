@@ -1396,6 +1396,14 @@ export function createShaderTargetKernel(saved){
 
 export const processPropertyTarget=request=>projectJSON('process_property_target',request);
 
+export function createBrushBindingKernel(){
+  requireKernel();
+  const binding=kernel.new_brush_binding();
+  const apply=request=>withKernelBytes(encoder.encode(JSON.stringify(request)),(pointer,length)=>
+    kernelReply(kernel.process_brush_binding(binding,pointer,length),readProjectJSON));
+  return {apply,close:()=>kernel.free_brush_binding(binding)};
+}
+
 export function validSelectionGeometry(shape,rect,image=false,required=true){
   const {polygon,regions,feather,coverage}=shape;
   if(polygon===undefined&&regions===undefined&&feather===undefined&&coverage===undefined){

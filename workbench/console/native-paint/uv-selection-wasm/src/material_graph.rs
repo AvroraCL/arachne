@@ -201,6 +201,18 @@ pub(super) fn process(bytes: &[u8]) -> Value {
     }
 }
 
+pub(super) fn brush_settings(graph: Value) -> Result<Value, String> {
+    let request = Request {
+        action: Action::EvaluateBrush,
+        domain: Domain::Brush,
+        graph,
+        operation: None,
+        assets: HashMap::new(),
+        host_assets: false,
+    };
+    request.compile(&request.graph)
+}
+
 fn exact<'a>(value: &'a Value, names: &[&str]) -> Option<&'a Map<String, Value>> {
     value
         .as_object()

@@ -22,6 +22,17 @@ test('temporary brush previews restore each editor’s local settings without pe
   project.setBrushDraft('shader',origin,null);first.sync();second.sync();assert.equal(a.getSettings().uvRadius,41);assert.equal(b.getSettings().uvRadius,28);
   first.sync();second.sync();assert.equal(a.getSettings().uvRadius,41);assert.equal(b.getSettings().uvRadius,28);
 });
+test('a draft present on first sync snapshots the painter after applying its saved brush',()=>{
+  const {project,graph,painter,origin}=fixture(),p=painter();
+  const set=p.setSettings;
+  p.setSettings=(settings,options)=>set({...settings,uvRadius:settings.uvRadius===70?68:settings.uvRadius},options);
+  const binding=createBrushBinding({project,painter:p});
+  project.setBrushDraft('shader',origin,graph(90));binding.sync();
+  assert.equal(p.getSettings().uvRadius,90);assert.equal(p.stored().uvRadius,68);
+  project.setBrushDraft('shader',origin,null);binding.sync();
+  assert.equal(p.getSettings().uvRadius,68);
+  binding.dispose();
+});
 test('a committed or externally changed graph replaces a draft; unrelated revisions restore local values',()=>{
   const {project,document,graph,painter,origin}=fixture(),p=painter(),binding=createBrushBinding({project,painter:p});binding.sync();p.manual(41);
   project.setBrushDraft('shader',origin,graph(90));binding.sync();project.publish({...document,revision:2});binding.sync();assert.equal(p.getSettings().uvRadius,41);
