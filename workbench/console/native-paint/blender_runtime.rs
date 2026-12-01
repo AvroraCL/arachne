@@ -151,7 +151,9 @@ fn native_entry_args(entry: &str, factory: bool) -> std::io::Result<Vec<OsString
     // PyDLL keeps the interpreter lock while Rust makes in-process bpy calls.
     const BOOTSTRAP: &str = r#"
 import ctypes, sys
-library, entry, argument = sys.argv[sys.argv.index('--') + 1:]
+library, entry, argument, *module_path = sys.argv[sys.argv.index('--') + 1:]
+if module_path:
+    sys.path.insert(0, module_path[0])
 call = getattr(ctypes.PyDLL(library), entry)
 call.argtypes = (ctypes.c_void_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t)
 call.restype = ctypes.c_size_t
@@ -200,11 +202,11 @@ pub(crate) fn run(
         (Some("migration"), []) => {
             owned_worker::run_legacy_migration(&exe, &native_entry_args("arachne_blender_migrate_glb_v1", true)?)
         }
-        (Some("surface"), [config]) => owned_worker::run_legacy_scene(
-            Path::new(config),
-            &exe,
-            &script("project_model.py", true, false, args),
-        ),
+        (Some("surface"), [config]) => {
+            let mut arguments = native_args("arachne_blender_model_scene_v1", config)?;
+            arguments.push(console.into());
+            owned_worker::run_legacy_scene(Path::new(config), &exe, &arguments)
+        }
         (Some("cycles-frame"), [config]) => owned_worker::run_legacy_cycles_frame(
             Path::new(config),
             &exe,

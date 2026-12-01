@@ -10,6 +10,7 @@ use std::collections::HashMap;
 const INVALID: &str = "建模缓存的修订或 UV 指纹不一致";
 const INVALID_FILE: &str = "建模缓存文件清单无效";
 const INVALID_VIEWPORT: &str = "三维模型与登记的原 UV 不一致";
+// Keep the historical identity for caches with the same surface and report format.
 const LEGACY_SCENE_VERSION: [&str; 7] = [
     "2d0a374558d7b49b4e71d7eb4228d2f5b1864c164025ecc8d9cfe8ac3e78708e", // project_model.py
     "d0a3938a866a10ea581bfb9edb4b8b38ade1d3168bd556e3efb0fc85a83ae5c3", // geometry.py

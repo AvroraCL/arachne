@@ -170,6 +170,7 @@ mod blender_render_settings;
 mod blender_render_visibility;
 mod blender_scene_bounds;
 mod blender_model;
+mod blender_model_scene;
 mod legacy_blender_surface;
 mod camera_framing;
 mod render_camera_math;

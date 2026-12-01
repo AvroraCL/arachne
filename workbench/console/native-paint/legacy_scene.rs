@@ -1,6 +1,5 @@
 //! Publish a verified cache for an edited Blender scene.
 
-use crate::blender_json::return_plan;
 use crate::glb_registration::{set, Object};
 use crate::glb_surface_cache::{
     collect_hashes, digest_file, member, read_json, remove_existing, stage, write_json,
@@ -9,12 +8,11 @@ use crate::legacy_atlas::build_legacy_atlases;
 use crate::legacy_blender_surface::is_scene_background;
 use crate::legacy_guides::build_legacy_guides;
 use crate::legacy_viewport::LegacyUvStreams;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::slice::from_raw_parts;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -36,17 +34,10 @@ struct Source {
     files: HashMap<PathBuf, String>,
 }
 
-#[derive(Deserialize)]
-struct CaptureRequest {
-    request: PathBuf,
-    objects: Vec<String>,
-}
-
-#[derive(Serialize)]
-struct CaptureStage {
-    folder: PathBuf,
-    guides: bool,
-    stage: &'static str,
+pub(crate) struct CaptureStage {
+    pub(crate) folder: PathBuf,
+    pub(crate) guides: bool,
+    pub(crate) stage: &'static str,
 }
 
 #[derive(Deserialize)]
@@ -136,7 +127,7 @@ impl LegacyScene {
         Ok(true)
     }
 
-    fn prepare_capture(&self, objects: &[String]) -> Result<Vec<CaptureStage>> {
+    pub(crate) fn prepare_capture(&self, objects: &[String]) -> Result<Vec<CaptureStage>> {
         let participating: Vec<_> = objects
             .iter()
             .filter(|name| !is_scene_background(name))
@@ -146,18 +137,8 @@ impl LegacyScene {
         let camera_data = fs::read(&cameras)?;
         let mut stages = Vec::with_capacity(2);
         for (name, baseline, guides, stage) in [
-            (
-                "cache",
-                &self.source.cache_run,
-                false,
-                "计算投影与遮挡",
-            ),
-            (
-                "guides",
-                &self.source.bundle,
-                true,
-                "更新视图引导",
-            ),
+            ("cache", &self.source.cache_run, false, "计算投影与遮挡"),
+            ("guides", &self.source.bundle, true, "更新视图引导"),
         ] {
             let folder = self.out.join(name);
             let mut settings: Object = read_json(&baseline.join("resolved_config.json"))?;
@@ -214,28 +195,4 @@ impl LegacyScene {
         fs::rename(report, self.out.join("report.json"))?;
         Ok(())
     }
-}
-
-/// Stage inputs for Blender while its owning process holds the cache lock.
-///
-/// # Safety
-/// Input contains length readable bytes. Size is writable and disjoint.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_prepare_legacy_capture_v2(
-    input: *const u8,
-    length: usize,
-    size: &mut usize,
-) -> *mut u8 {
-    let result = (|| {
-        let request: CaptureRequest =
-            serde_json::from_slice(unsafe { from_raw_parts(input, length) })?;
-        LegacyScene::load(&request.request)?.prepare_capture(&request.objects)
-    })();
-    let response = match result {
-        Ok(stages) => serde_json::to_vec(&stages),
-        Err(error) => {
-            serde_json::to_vec(&json!({"error": format!("准备旧模型投影缓存失败：{error}")}))
-        }
-    };
-    return_plan(Ok(response), size)
 }

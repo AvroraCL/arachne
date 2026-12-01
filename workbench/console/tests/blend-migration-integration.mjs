@@ -280,6 +280,7 @@ async function verify(){
   assert.equal(hash(await fs.readFile(originalBlend)),blendSha);
   assert.ok(!(await fs.readdir(legacyFolder)).some(name=>name.startsWith('scene-uv-')));
   console.log('PASS legacy edited .blend renders from the verified scene and keeps the source unchanged');
+  if(process.argv.includes('--legacy-scene-only'))return;
 
   // Remove access to the legacy source and make any Blender invocation fail.
   await stop();
