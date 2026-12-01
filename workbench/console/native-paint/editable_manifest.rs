@@ -6,6 +6,7 @@ use crate::registration_fingerprint::{fingerprint, Source};
 use indexmap::IndexMap;
 use serde::{de::IgnoredAny, Deserialize, Serialize};
 use serde_json::value::RawValue;
+use serde_json::Value;
 use arachne_paint::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -65,10 +66,10 @@ type Files = BTreeMap<String, PathBuf>;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Config {
+pub(crate) struct Config {
     snapshot: PathBuf,
     asset_root: PathBuf,
-    out: PathBuf,
+    pub(crate) out: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -270,12 +271,20 @@ fn register_members<'a>(
     }))
 }
 
-pub(crate) fn write(config: &Path) -> Result<()> {
+pub(crate) struct Prepared {
+    pub(crate) revision: u64,
+    pub(crate) editable: Value,
+    pub(crate) files: Files,
+    pub(crate) registration: Option<Value>,
+    pub(crate) expected: BTreeMap<String, String>,
+}
+
+pub(crate) fn prepare(config: Config) -> Result<Prepared> {
     let Config {
         snapshot,
         asset_root,
         out,
-    } = serde_json::from_slice(&fs::read(config)?)?;
+    } = config;
     let mut json = fs::read(snapshot)?;
     // Check syntax before removing whitespace so malformed numbers or literals
     // cannot become valid by being joined together.
@@ -373,13 +382,15 @@ pub(crate) fn write(config: &Path) -> Result<()> {
         asset_count: assets.len(),
         geometry,
     };
-    let plan = serde_json::json!({"editable":editable,"files":files,"registration":registration});
-    let mut output = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(folder.join("inputs.json"))?;
-    serde_json::to_writer(&mut output, &plan)?;
-    Ok(())
+    let expected = registration.as_ref().into_iter().flat_map(|entry| &entry.files)
+        .map(|(name, sha)| (name.clone(), (*sha).to_owned())).collect();
+    Ok(Prepared {
+        revision,
+        editable: serde_json::to_value(editable)?,
+        files,
+        registration: registration.map(serde_json::to_value).transpose()?,
+        expected,
+    })
 }
 
 #[cfg(test)]

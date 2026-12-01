@@ -4,7 +4,7 @@ use arachne_paint::{file_hash::HashWriter, texture_presets};
 use png::{BitDepth, ColorType, Decoder, DeflateCompression, Encoder, Filter, Info, ScaledFloat, SrgbRenderingIntent};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Component, Path, PathBuf};
@@ -133,7 +133,8 @@ mod tests {
                 {"name":"Copied.png","colorSpace":"sRGB","copy":"color"}
             ]
         }).to_string()).unwrap();
-        pack_config(&config).unwrap();
+        let config = serde_json::from_slice(&fs::read(config).unwrap()).unwrap();
+        pack(config).unwrap();
         let read = |name: &str| {
             let file = BufReader::new(File::open(output.join(name)).unwrap());
             let mut png = Decoder::new(file).read_info().unwrap();
@@ -234,8 +235,18 @@ fn merge(config: &Config, bands: &[Band], color_space: &Space, target: &Path) ->
     Ok(output.finish()?)
 }
 
-pub(crate) fn pack_config(path: &Path) -> Result<()> {
-    let config: Config = serde_json::from_reader(BufReader::new(File::open(path)?))?;
+pub(crate) struct PackedTextures {
+    pub(crate) files: BTreeMap<String, PathBuf>,
+    pub(crate) texture_output: Value,
+}
+
+pub(crate) fn pack_preset(
+    out: PathBuf, resolution: [u32; 2], sources: HashMap<String, PathBuf>, preset: String, prefix: String,
+) -> Result<PackedTextures> {
+    pack(Config { out, resolution, sources, files: None, preset: Some(preset), prefix })
+}
+
+fn pack(config: Config) -> Result<PackedTextures> {
     let preset_recipes: Vec<Recipe>;
     let recipes = if let Some(preset) = config.preset.as_deref() {
         let files = texture_presets::catalog().get(preset).and_then(|entry| entry.get("files"))
@@ -247,7 +258,7 @@ pub(crate) fn pack_config(path: &Path) -> Result<()> {
     };
     fs::create_dir_all(config.out.parent().ok_or("贴图输出路径无效")?)?;
     fs::create_dir(&config.out)?;
-    let mut members = Map::new();
+    let mut members = BTreeMap::new();
     let mut outputs = Map::new();
     for item in recipes {
         let mut name = Path::new(&item.name).components();
@@ -271,17 +282,14 @@ pub(crate) fn pack_config(path: &Path) -> Result<()> {
             let member = format!("{}presets/{preset}/{}", config.prefix, item.name);
             report["sha256"] = json!(sha256);
             report["colorSpace"] = json!(item.color_space);
-            members.insert(member.clone(), json!(target));
+            members.insert(member.clone(), target);
             outputs.insert(member, report);
         }
     }
-    if let Some(preset) = config.preset.as_deref() {
-        let file = File::create_new(config.out.join("texture-report.json"))?;
-        let mut writer = BufWriter::new(file);
-        serde_json::to_writer(&mut writer, &json!({"files":Value::Object(members),"textureOutput":{
-            "version":1,"preset":preset,"resolution":config.resolution,"files":Value::Object(outputs)
-        }}))?;
-        writer.flush()?;
-    }
-    Ok(())
+    Ok(PackedTextures {
+        files: members,
+        texture_output: json!({
+            "version":1,"preset":config.preset,"resolution":config.resolution,"files":outputs
+        }),
+    })
 }

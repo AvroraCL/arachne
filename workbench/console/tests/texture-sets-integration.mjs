@@ -203,6 +203,20 @@ async function verifyTextureCommands(doc,route){
   }
   if(archiveSmoke){
     const {unzipSync}=await import('three/addons/libs/fflate.module.js');
+    const readArchive=async url=>{
+      const response=await fetch(origin+url);
+      assert.equal(response.status,200);
+      return Buffer.from(await response.arrayBuffer());
+    };
+    const backup=await finished(await json(paint+'/backup',{revision:doc.revision}));
+    const backupZip=unzipSync(await readArchive(backup.archiveUrl),{
+      filter:({name})=>name==='project-report.json'||name==='editable/manifest.json'
+    });
+    const backupReport=JSON.parse(Buffer.from(backupZip['project-report.json']));
+    assert.equal(backup.portable,true);
+    assert.equal(backupReport.revision,doc.revision);
+    assert.ok(backupReport.registration.files['registration/model.glb']);
+    assert.deepEqual(JSON.parse(Buffer.from(backupZip['editable/manifest.json'])).paint.textureSets,doc.paint.textureSets);
     for(const [texturePreset,mask,normal,bands] of [
       ['unreal-orm','ORM.png','Normal_DirectX.png',['ao','roughness','metallic']],
       ['unity-hdrp','MaskMap.png','Normal_OpenGL.png',['metallic','ao',0,'!roughness']]
@@ -210,9 +224,7 @@ async function verifyTextureCommands(doc,route){
       const delivery=await finished(await json(paint+'/export-textures',{
         revision:doc.revision,previewId:preview.id,confirmed:true,texturePreset
       }));
-      const response=await fetch(origin+delivery.packageUrl);
-      assert.equal(response.status,200);
-      const bytes=Buffer.from(await response.arrayBuffer());
+      const bytes=await readArchive(delivery.packageUrl);
       const archive=unzipSync(bytes,{filter:({name})=>name==='project-report.json'||name.endsWith('.png')});
       const report=JSON.parse(Buffer.from(archive['project-report.json']));
       const latch=report.textureSets.Latch;
@@ -243,6 +255,29 @@ async function verifyTextureCommands(doc,route){
       }
     }
     console.log('PASS Unreal and Unity ZIP members match both frozen 4K texture stacks and the project reopens');
+    const delivery=await finished(await json(paint+'/export',{
+      revision:doc.revision,previewId:preview.id,confirmed:true,texturePreset:'separate',
+      settings:{width:160,height:128,samples:2,transparent:true,device:'cpu'}
+    }));
+    const deliveryBytes=await readArchive(delivery.packageUrl);
+    const published=unzipSync(deliveryBytes,{
+      filter:({name})=>['project-report.json','model.glb','render.png','materials.json'].includes(name)
+    });
+    const report=JSON.parse(Buffer.from(published['project-report.json']));
+    const materials=JSON.parse(Buffer.from(published['materials.json']));
+    assert.ok(report.delivery.registration['registration/model.glb']);
+    assert.ok(materials.textureSets.Latch.channels.roughness);
+    assert.equal(report.fileSha256['model.glb'],createHash('sha256').update(published['model.glb']).digest('hex'));
+    const png=Buffer.from(published['render.png']);
+    assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[160,128]);
+    assert.equal(report.fileSha256['render.png'],createHash('sha256').update(png).digest('hex'));
+    const restored=await fetch(origin+'/api/projects/paint-import',{
+      method:'POST',headers:{Origin:origin,'Content-Type':'application/zip'},body:deliveryBytes
+    });
+    const next=await restored.json();
+    assert.equal(restored.status,201,JSON.stringify(next).slice(0,200));
+    assert.deepEqual(next.paint.textureSets,doc.paint.textureSets);
+    console.log('PASS portable backup and rendered delivery archive share the snapshot, verified registration and both texture sets');
   }
 }
 

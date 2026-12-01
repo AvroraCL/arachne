@@ -49,7 +49,6 @@ import {livePaint} from './paint-live.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 
 export const PAINT='pbr_paint';
-const archiveFormat='arachne-pbr-paint-project';
 const channels=paintChannels;
 const extendedPaint=doc=>activePaintChannels(doc.paint).length>3;
 const sha256=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
@@ -1326,37 +1325,17 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
     const file=path.join(folder,name+'.json');atomic(file,cfg);
     await runProcess(j,exe,[...args,file]);
   };
-  async function prepareEditableFiles(out,files){
-    await run('editable-config',{snapshot,assetRoot:path.join(projectDir(doc.id),'assets'),out},
-      paintToolsExecutable(),['prepare-editable']);
-    const plan=JSON.parse(await fsp.readFile(path.join(out,'editable','inputs.json'),{encoding:'utf8',signal}));
-    Object.assign(files,plan.files);
-    return plan;
-  }
-  async function archiveTextureSets(preview,input,out,files){
+  function archiveTextureInputs(preview,root){
     const bakeReport=({files,resolution})=>({files,resolution});
     const sets=Object.fromEntries(Object.entries(preview.textureSetBakes??{}).map(([name,{report}])=>[name,bakeReport(report)]));
     const plan=processMaterialDelivery({action:'archive',previewId:preview.id,preset:j.texturePreset,
       report:bakeReport(preview.paintReport),sets});
-    for(const [member,file] of Object.entries(plan.files))files[member]=path.join(input,file);
-    async function addStack({bake,directory,prefix,sources}){
-      if(!sources)return {bake};
-      stage(j,'生成 '+plan.label+' 贴图');
-      const packed=path.join(out,directory,'packed');
-      const resolved=Object.fromEntries(Object.entries(sources).map(([key,file])=>[key,path.join(input,file)]));
-      await run('texture-pack-config',{out:packed,sources:resolved,resolution:bake.resolution,preset:plan.preset,prefix},
-        paintToolsExecutable(),['pack-textures']);
-      const result=JSON.parse(await fsp.readFile(path.join(packed,'texture-report.json'),{encoding:'utf8',signal}));
-      Object.assign(files,result.files);
-      return {bake,textureOutput:result.textureOutput};
-    }
-    const result=await addStack(plan.primary);
-    const entries=Object.entries(plan.sets);
-    if(entries.length){
-      result.textureSets={};
-      for(const [name,stack] of entries)result.textureSets[name]={directory:stack.directory,...await addStack(stack)};
-    }
-    return result;
+    return {root,plan};
+  }
+  async function packArchive(out,textures,delivery){
+    if(textures?.plan.primary.sources)stage(j,'生成 '+textures.plan.label+' 贴图并打包');
+    await run('archive-config',{snapshot,assetRoot:path.join(projectDir(doc.id),'assets'),out,textures,delivery},
+      paintToolsExecutable(),['pack-workbench-project']);
   }
   if(j.type==='paint-glb-export'){
     const preview=getJob(doc.id,j.paintPreviewId);
@@ -1374,30 +1353,27 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
   }
   if(['paint-backup','paint-texture-export'].includes(j.type)){
     const withTextures=j.type==='paint-texture-export';
-    const out=path.join(folder,withTextures?'textures':'backup'),files={};
+    const out=path.join(folder,withTextures?'textures':'backup');
     stage(j,withTextures?'核对 4K 贴图并打包工程':'保存可编辑工程副本');
     let portable=false;
     try{
-      const {editable,registration}=await prepareEditableFiles(out,files);
-      const report={format:archiveFormat,revision:doc.revision,editable,...(registration?{registration}:{})};
-      portable=Boolean(registration);
+      let textures;
       if(withTextures){
         const preview=getJob(doc.id,j.paintPreviewId);
         const input=await checkPaintPreview(doc,preview,{binding,signal});
-        Object.assign(report,await archiveTextureSets(preview,input,out,files));
+        textures=archiveTextureInputs(preview,input);
       }
-      await run('backup-config',{out,files,report,expected:registration?.files??{}},
-        paintToolsExecutable(),['pack-project']);
+      await packArchive(out,textures);
       signal?.throwIfAborted();
+      ({portable}=JSON.parse(await fsp.readFile(path.join(out,'.archive-result.json'),{encoding:'utf8',signal})));
       if(withTextures&&read(doc.id).revision!==doc.revision)
         throw Error('工程已变化，请预览并确认当前修订');
     }catch(error){
       fs.rmSync(path.join(out,'project.zip'),{force:true});
       throw error;
     }finally{
-      fs.rmSync(path.join(out,'editable'),{recursive:true,force:true});
-      fs.rmSync(path.join(out,'packed'),{recursive:true,force:true});
-      fs.rmSync(path.join(out,'texture-sets'),{recursive:true,force:true});
+      fs.rmSync(path.join(out,'.archive-assets'),{recursive:true,force:true});
+      fs.rmSync(path.join(out,'.archive-result.json'),{force:true});
     }
     update(j,{portable,...(withTextures?{packageUrl:url('textures/project.zip')}:{archiveUrl:url('backup/project.zip')})});
     return;
@@ -1467,30 +1443,24 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
       files['render.exr']=path.join(pending,'frame','render.exr');
       expected['render.exr']=render.exrSha256;
     }
-    const stacks=await archiveTextureSets(preview,input,pending,files);
+    const textures=archiveTextureInputs(preview,input);
+    const sets=Object.entries(textures.plan.sets);
     const channelManifest=(report,prefix,active)=>processMaterialDelivery({
       action:'manifest',report:deliveryReport(report),prefix,active
     });
     atomic(files['materials.json'],{format:'arachne-pbr-material',version:1,revision:doc.revision,material:doc.source.material,
       model:'model.glb',uv:'TEXCOORD_0',uvSha256:model.uvSha256,resolution:bake.resolution,
       channels:channelManifest(bake,'',activeChannels),
-      ...(stacks.textureSets?{textureSets:Object.fromEntries(Object.entries(stacks.textureSets).map(([name,{directory}])=>{
+      ...(sets.length?{textureSets:Object.fromEntries(sets.map(([name,{directory}])=>{
         const {report}=preview.textureSetBakes[name];
         return [name,{channels:channelManifest(report,directory+'/',report.activeChannels)}];
       }))}:{})});
-    const {editable,registration}=await prepareEditableFiles(pending,files);
-    Object.assign(expected,registration?.files);
-    const report={format:archiveFormat,revision:doc.revision,editable,...stacks,
-      delivery:{version:1,confirmedAt:j.paintConfirmedAt,model:{file:'model.glb',sha256:modelSha256,
+    const report={version:1,confirmedAt:j.paintConfirmedAt,model:{file:'model.glb',sha256:modelSha256,
         sourceGlbSha256:model.sha256,uvSha256:model.uvSha256},material:'materials.json',render:{
         file:render.exrSha256?'render.exr':'render.png',preview:'render.png',report:'render-report.json',engine:render.engine,resolution:render.resolution,
         sha256:render.sha256,pngSha256:render.pngSha256
-      },...(registration?{registration:registration.files}:{})}};
-    await run('package-config',{out:pending,files,report,expected,writeReport:true},paintToolsExecutable(),['pack-project']);
-    signal?.throwIfAborted();
-    await fsp.rm(path.join(pending,'editable'),{recursive:true,force:true});
-    await fsp.rm(path.join(pending,'packed'),{recursive:true,force:true});
-    await fsp.rm(path.join(pending,'texture-sets'),{recursive:true,force:true});
+      }};
+    await packArchive(pending,textures,{files,expected,report});
     signal?.throwIfAborted();
     if(read(doc.id).revision!==doc.revision)throw Error('工程已变化，请预览并确认当前修订');
     fs.renameSync(pending,out);

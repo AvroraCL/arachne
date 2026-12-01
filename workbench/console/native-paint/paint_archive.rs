@@ -1,7 +1,8 @@
 //! Write the portable project ZIP with the frozen member fingerprints.
 
-use serde::Deserialize;
-use serde_json::Value;
+use crate::{editable_manifest, texture_pack};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
 use arachne_paint::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -37,6 +38,51 @@ struct PackConfig {
 struct TextureStack {
     bake: Option<Bake>,
     texture_output: Option<TextureOutput>,
+}
+
+#[derive(Deserialize)]
+struct ProjectArchive {
+    #[serde(flatten)]
+    editable: editable_manifest::Config,
+    textures: Option<TextureSource>,
+    delivery: Option<Delivery>,
+}
+
+#[derive(Deserialize)]
+struct Delivery {
+    files: BTreeMap<String, PathBuf>,
+    expected: Hashes,
+    report: Value,
+}
+
+#[derive(Deserialize)]
+struct TextureSource {
+    root: PathBuf,
+    plan: TexturePlan,
+}
+
+#[derive(Deserialize)]
+struct TexturePlan {
+    preset: String,
+    files: BTreeMap<String, String>,
+    primary: StackPlan,
+    sets: BTreeMap<String, StackPlan>,
+}
+
+#[derive(Deserialize)]
+struct StackPlan {
+    directory: String,
+    prefix: String,
+    bake: StackBake,
+    sources: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StackBake {
+    preview_id: String,
+    resolution: [u32; 2],
+    files: Hashes,
 }
 
 #[derive(Deserialize)]
@@ -100,8 +146,92 @@ fn write_member(
     Ok(digest_hex(digest.finalize()))
 }
 
-pub(crate) fn pack_config(file: &Path) -> Result<()> {
-    pack(serde_json::from_reader(BufReader::new(File::open(file)?))?)
+fn bake_file(root: &Path, member: &str) -> Result<PathBuf> {
+    if !valid_member(member) {
+        return Err("交付包的文件名无效".into());
+    }
+    Ok(root.join(member))
+}
+
+fn prepare_stack(
+    plan: StackPlan, preset: &str, root: &Path, scratch: &Path,
+    files: &mut BTreeMap<String, PathBuf>,
+) -> Result<Value> {
+    let StackPlan { directory, prefix, bake, sources } = plan;
+    if !directory.is_empty() && !valid_member(&directory) {
+        return Err("交付包的文件名无效".into());
+    }
+    let resolution = bake.resolution;
+    let mut stack = json!({ "bake":bake });
+    if !directory.is_empty() {
+        stack["directory"] = json!(directory);
+    }
+    if let Some(sources) = sources {
+        let sources = sources.into_iter().map(|(channel, member)| {
+            Ok((channel, bake_file(root, &member)?))
+        }).collect::<Result<_>>()?;
+        let packed = texture_pack::pack_preset(
+            scratch.join(directory).join("packed"), resolution, sources, preset.to_owned(), prefix,
+        )?;
+        files.extend(packed.files);
+        stack["textureOutput"] = packed.texture_output;
+    }
+    Ok(stack)
+}
+
+fn prepare_textures(
+    source: TextureSource, scratch: &Path, files: &mut BTreeMap<String, PathBuf>,
+) -> Result<Map<String, Value>> {
+    let TextureSource { root, plan } = source;
+    for (member, path) in plan.files {
+        files.insert(member, bake_file(&root, &path)?);
+    }
+    let primary = prepare_stack(plan.primary, &plan.preset, &root, scratch, files)?;
+    let mut report = primary.as_object().cloned().expect("material bake report is an object");
+    if !plan.sets.is_empty() {
+        let mut sets = Map::new();
+        for (name, stack) in plan.sets {
+            sets.insert(name, prepare_stack(stack, &plan.preset, &root, scratch, files)?);
+        }
+        report.insert("textureSets".into(), Value::Object(sets));
+    }
+    Ok(report)
+}
+
+pub(crate) fn pack_project(file: &Path) -> Result<()> {
+    let ProjectArchive { mut editable, textures, delivery } =
+        serde_json::from_reader(BufReader::new(File::open(file)?))?;
+    let out = editable.out;
+    fs::create_dir_all(&out)?;
+    let scratch = out.join(".archive-assets");
+    fs::create_dir(&scratch)?;
+    editable.out = scratch.clone();
+    let editable_manifest::Prepared { revision, editable, mut files, registration, mut expected } =
+        editable_manifest::prepare(editable)?;
+    let portable = registration.is_some();
+    let mut report = json!({ "format":editable_manifest::PROJECT_FORMAT, "revision":revision, "editable":editable });
+    if let Some(textures) = textures {
+        let stacks = prepare_textures(textures, &scratch, &mut files)?;
+        report.as_object_mut().unwrap().extend(stacks);
+    }
+    let write_report = delivery.is_some();
+    if let Some(delivery) = delivery {
+        files.extend(delivery.files);
+        expected.extend(delivery.expected);
+        report["delivery"] = delivery.report;
+        if let Some(registration) = registration {
+            report["delivery"]["registration"] = registration["files"].clone();
+        }
+    } else if let Some(registration) = registration {
+        report["registration"] = registration;
+    }
+    pack(PackConfig { out:out.clone(), files, report, expected, write_report })?;
+    fs::remove_dir_all(scratch)?;
+    if !write_report {
+        let result = File::create_new(out.join(".archive-result.json"))?;
+        serde_json::to_writer(result, &json!({ "portable":portable }))?;
+    }
+    Ok(())
 }
 
 fn pack(mut config: PackConfig) -> Result<()> {
