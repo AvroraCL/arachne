@@ -59,7 +59,9 @@ pub use transaction::*;
 #[cfg(not(target_arch = "wasm32"))]
 mod storage;
 #[cfg(not(target_arch = "wasm32"))]
-pub use storage::{run, run_asset_upload};
+pub use storage::{publish_project, run, run_asset_upload};
+#[cfg(not(target_arch = "wasm32"))]
+pub use font_registration::valid_font_entry;
 
 // The low and high words return a wasm32 allocation and its exact length.
 #[cfg(target_arch = "wasm32")]

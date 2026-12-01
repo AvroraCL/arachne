@@ -6,14 +6,13 @@ import {fileURLToPath} from 'node:url';
 import {clone,validate} from './public/model.mjs';
 import {resolveSource,portableSource,workspacePathLayout} from './workspace-paths.mjs';
 import {listProjectRecords,readProjectRecord,publishNewProject,recoverProjectTransaction} from './project-transaction.mjs';
-import {copyProjectAssets} from './file-fingerprint.mjs';
+import {prepareProjectFork} from './file-fingerprint.mjs';
 import {commitProjectRevision,listProjectHistory,restoreProjectHistory,saveRestoredProject,pruneHistorySnapshots} from './project-history-store.mjs';
 
 export const ROOT=path.dirname(fileURLToPath(import.meta.url));
 export const DATA=dataDirectory(ROOT);
 const projects=path.join(DATA,'projects');
 fs.mkdirSync(projects,{recursive:true});
-const portableDocument=doc=>({...doc,source:portableSource(doc.source)});
 export const hash=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 export {replaceJsonFile as atomic} from './project-transaction.mjs';
 const projectIdPattern=/^[\w-]{1,100}$/;
@@ -56,25 +55,24 @@ export function travel(id,expected,direction,steps=1){
   finishRevision(folder,saveRestoredProject(folder,restored,index,{summary:direction,...(steps>1?{steps}:{})}));
   return restored;
 }
-export async function forkProject(sourceId,snapshot,name,prepareAssets){
-  const sourceDir=projectDir(sourceId);
-  const id=crypto.randomUUID(),doc=clone(snapshot);
-  delete doc.strokeSaveReceipts;
-  doc.id=id;doc.name=name;doc.revision=0;doc.updated=new Date().toISOString();doc.source=resolveSource(doc.source);
-  validate(doc);
-  const assets=Object.values(doc.assets).map(({file,sha256})=>({
-    file:path.basename(file),sha256,sidecar:true,changed:'基线素材不完整或已改变',
-  }));
-  const stage=fs.mkdtempSync(path.join(projects,'.new-project-'));
-  try{
-    const folder=path.join(stage,'assets');
-    fs.mkdirSync(folder);
-    await copyProjectAssets(path.join(sourceDir,'assets'),folder,assets);
-    if(prepareAssets)await prepareAssets(folder);
-    publishNewProject(projects,path.basename(stage),portableDocument(doc));
-    return doc;
-  }catch(error){
-    fs.rmSync(stage,{recursive:true,force:true});
-    throw error;
+export async function forkProject(sourceId,snapshot,name,{prepareAssets,copyPaintAssets=false}={}){
+  const sourceAssets=path.join(projectDir(sourceId),'assets');
+  const source=resolveSource(snapshot.source);
+  validate({...snapshot,source});
+  const {document,stage}=await prepareProjectFork(projects,{
+    sourceAssets,snapshot:{...snapshot,source:portableSource(source)},name,
+    updated:new Date().toISOString(),copyPaintAssets,draft:Boolean(prepareAssets)
+  });
+  if(stage){
+    const folder=path.join(projects,stage);
+    try{
+      await prepareAssets(path.join(folder,'assets'));
+      publishNewProject(projects,stage,document);
+    }catch(error){
+      fs.rmSync(folder,{recursive:true,force:true});
+      throw error;
+    }
   }
+  document.source=source;
+  return document;
 }

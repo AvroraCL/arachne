@@ -1,5 +1,6 @@
 import {execFile,execFileSync} from 'node:child_process';
 import {promisify} from 'node:util';
+import {constants as buffers} from 'node:buffer';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import path from 'node:path';
@@ -7,15 +8,21 @@ import {paintToolsExecutable} from './paint-tools.mjs';
 
 const execute=promisify(execFile);
 
-async function fileBatch(command,payload,signal,label){
+async function fileBatch(command,payload,signal,label,{args=[],maxBuffer=64*1024}={}){
   signal?.throwIfAborted();
-  const task=execute(paintToolsExecutable(),[command],{signal,windowsHide:true,maxBuffer:64*1024});
+  const task=execute(paintToolsExecutable(),[command,...args],{signal,windowsHide:true,maxBuffer});
   const sending=task.child.stdin?pipeline(Readable.from([JSON.stringify(payload)]),task.child.stdin):Promise.resolve();
   const [processResult,input]=await Promise.allSettled([task,sending]);
   signal?.throwIfAborted();
   if(processResult.status==='rejected')throw Error(label+'工具运行失败',{cause:processResult.reason});
   if(input.status==='rejected')throw Error('无法提交'+label+'请求',{cause:input.reason});
   return JSON.parse(processResult.value.stdout);
+}
+
+export async function prepareProjectFork(projects,request){
+  const result=await fileBatch('project-fork',request,undefined,'工程副本',{args:[projects],maxBuffer:buffers.MAX_STRING_LENGTH});
+  if(result.error)throw Object.assign(Error(result.error),result.status?{status:result.status}:{});
+  return result;
 }
 
 export async function verifyFileBatch(checks,{signal}={}){

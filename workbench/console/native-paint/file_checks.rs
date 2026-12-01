@@ -37,9 +37,9 @@ impl From<io::Error> for Reason {
 }
 
 #[derive(Serialize)]
-struct Failure {
-    index: usize,
-    reason: Reason,
+pub(crate) struct Failure {
+    pub(crate) index: usize,
+    pub(crate) reason: Reason,
 }
 
 pub(crate) fn verify_reader(
@@ -369,16 +369,16 @@ struct Copies {
 }
 
 #[derive(Deserialize)]
-struct CopyFile {
-    file: String,
-    sha256: String,
+pub(crate) struct CopyFile {
+    pub(crate) file: String,
+    pub(crate) sha256: String,
     #[serde(default)]
-    sidecar: bool,
+    pub(crate) sidecar: bool,
 }
 
-fn first_copy_failure(request: &Copies) -> Option<Failure> {
+pub(crate) fn copy_files(source: &Path, destination: &Path, files: &[CopyFile]) -> Option<Failure> {
     let mut copied = HashMap::<&str, &str>::new();
-    for (index, item) in request.files.iter().enumerate() {
+    for (index, item) in files.iter().enumerate() {
         let fail = |reason| Some(Failure { index, reason });
         if Path::new(&item.file).file_name().and_then(|name| name.to_str()) != Some(&item.file) {
             return fail(Reason::Unreadable);
@@ -391,9 +391,7 @@ fn first_copy_failure(request: &Copies) -> Option<Failure> {
                 continue;
             }
         }
-        let source = request.source.join(&item.file);
-        let destination = request.destination.join(&item.file);
-        match copy_verified_file(&source, &destination, &item.sha256) {
+        match copy_verified_file(&source.join(&item.file), &destination.join(&item.file), &item.sha256) {
             Ok(true) => (),
             Ok(false) => return fail(Reason::Changed),
             Err(error) => return fail(error.into()),
@@ -401,9 +399,9 @@ fn first_copy_failure(request: &Copies) -> Option<Failure> {
         if item.sidecar {
             copied.insert(&item.file, &item.sha256);
             let companion = format!("{}.ttf", item.file);
-            let source = request.source.join(&companion);
+            let source = source.join(&companion);
             if source.exists() {
-                if let Err(error) = fs::copy(source, request.destination.join(companion)) {
+                if let Err(error) = fs::copy(source, destination.join(companion)) {
                     return fail(error.into());
                 }
             }
@@ -417,7 +415,7 @@ pub(crate) fn copy_project_assets(
     output: impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let request: Copies = serde_json::from_reader(input)?;
-    serde_json::to_writer(output, &first_copy_failure(&request))?;
+    serde_json::to_writer(output, &copy_files(&request.source, &request.destination, &request.files))?;
     Ok(())
 }
 

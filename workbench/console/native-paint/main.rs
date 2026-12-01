@@ -11,6 +11,7 @@ mod owned_worker;
 mod paint_archive;
 mod personal_library_files;
 mod personal_library_index;
+mod project_fork;
 mod registration_fingerprint;
 mod release_blender;
 mod release_supervisor;
@@ -274,6 +275,8 @@ fn main() -> ExitCode {
                 None => Err("工程素材请求无效".into()),
             }
         }
+        [command, folder] if command == "project-fork" =>
+            project_fork::run(Path::new(folder), io::stdin().lock(), io::stdout().lock()).map_err(Into::into),
         [command, folder] if command == "project-storage" =>
             arachne_project_transaction::run(Path::new(folder)).map_err(Into::into),
         [command, data, pid, url] if command == "claim-service-profile" => {

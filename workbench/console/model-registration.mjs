@@ -48,8 +48,8 @@ export async function importModelProject(input,scratch,format,{name,preserveText
   const doc=JSON.parse(stdout);
   if(doc.error)throw Object.assign(Error(doc.error),doc.status?{status:doc.status}:{});
   const files=Object.values(doc.paint.assets).map(({file,sha256})=>({file,sha256,changed:'复制源贴图时素材指纹变化'}));
-  const prepare=files.length?destination=>copyProjectAssets(path.join(scratch,'paint-maps'),destination,files):undefined;
-  return installPreparedRegistration(staging,folder,()=>forkProject(doc.id,doc,name,prepare));
+  const prepareAssets=files.length?destination=>copyProjectAssets(path.join(scratch,'paint-maps'),destination,files):undefined;
+  return installPreparedRegistration(staging,folder,()=>forkProject(doc.id,doc,name,{prepareAssets}));
 }
 
 export async function updateProjectGlb(doc,revision,input,scratch){

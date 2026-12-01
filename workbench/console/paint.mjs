@@ -18,7 +18,7 @@ import {pinSurfaceInputs,validateSurfaceBindings} from './paint-surface-bindings
 import {modelFingerprint,validateModelState,prepareModelGeometry,preparePaintGeometry,surfaceWorkerFingerprint} from './project-model.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import {copyProjectAssets,sha256File,verifyFileBatch,paintBakeFiles} from './file-fingerprint.mjs';
+import {sha256File,verifyFileBatch,paintBakeFiles} from './file-fingerprint.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {isDeepStrictEqual,promisify} from 'node:util';
@@ -113,19 +113,7 @@ export async function savePaintCopy(doc,request){
   if(doc.revision!==revision)throw revisionError(doc);
   const title=typeof name==='string'?name.trim():'';
   if(!title||title.length>100||/[\u0000-\u001f\u007f]/.test(title))throw Error('请输入有效的工程名称');
-  return forkProject(doc.id,doc,title,destination=>{
-    const assets=[];
-    for(const [id,entry] of Object.entries(textFontRegistry(doc))){
-      checkedFontEntry(id,entry);
-      const message='缺少字体或文件已变化：'+entry.family+' · '+entry.style+'。请重新添加原字体文件';
-      assets.push({file:entry.file,sha256:id,missing:message,changed:message,status:422});
-    }
-    for(const [id,entry] of Object.entries(doc.paint.assets)){
-      if(!sha256(id)||entry.file!=='paint-'+id+'.png')throw Error('涂装素材登记无效');
-      assets.push({file:entry.file,sha256:id,missing:'缺少涂装素材：'+entry.name,changed:'复制时素材指纹变化：'+entry.name});
-    }
-    return copyProjectAssets(path.join(projectDir(doc.id),'assets'),destination,assets);
-  });
+  return forkProject(doc.id,doc,title,{copyPaintAssets:true});
 }
 // The original stack stays in its on-disk location. A secondary stack shares
 // project assets and runs through the same commands, compositor and history.
@@ -1175,9 +1163,10 @@ export async function restorePaint(archive,scratch){
          doc.source.format==='glb'&&doc.modeling.modelSha256!==geometry.modelSha256)
         throw Error('建模修改指纹与工程副本不一致');
     }
-    return forkProject(source.id,doc,manifest.name,Object.keys(assets).length
+    const prepareAssets=Object.keys(assets).length
       ? destination=>restoreArchiveFiles(['copy-restored-assets',folder,destination],'无法恢复涂装素材')
-      : undefined);
+      : undefined;
+    return forkProject(source.id,doc,manifest.name,{prepareAssets});
   };
   if(source)return restore(source);
   const registration=path.join(folder,'registration');

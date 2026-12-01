@@ -77,6 +77,13 @@ pub fn run_asset_upload(root: &Path, action: &str, args: &[u8], length: usize) -
     }))
 }
 
+pub fn publish_project(root: &Path, stage: &str, project: &[u8]) -> io::Result<()> {
+    call_in(root, "publish", || {
+        files::publish_new(stage.as_bytes(), project).map(|_| None)
+    }).map_err(|error| io::Error::other(error.message))?;
+    Ok(())
+}
+
 fn write_reply(result: Result<Option<Vec<u8>>, StorageError>) -> io::Result<()> {
     let mut output = io::stdout().lock();
     match result {

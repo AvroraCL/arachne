@@ -1,6 +1,7 @@
 //! Validate the font metadata shared by the editor and native asset intake.
 
-use crate::font_metadata::FontMetadata;
+use crate::{font_metadata::FontMetadata, transaction::valid_digest};
+use serde_json::Value;
 
 pub(crate) fn font_filename(id: &str, file: &str) -> bool {
     ["ttf", "otf"]
@@ -26,15 +27,23 @@ pub(crate) fn valid_font_metadata(metadata: &FontMetadata) -> bool {
             .all(|(weight, name)| (1..=1000).contains(weight) && valid_name(name))
 }
 
+pub fn valid_font_entry(id: &str, entry: &Value) -> bool {
+    let Some(mut fields) = entry.as_object().cloned() else {
+        return false;
+    };
+    let Some(file) = fields.remove("file") else {
+        return false;
+    };
+    valid_digest(id)
+        && file.as_str().is_some_and(|file| font_filename(id, file))
+        && serde_json::from_value::<FontMetadata>(Value::Object(fields))
+            .is_ok_and(|metadata| valid_font_metadata(&metadata))
+}
+
 #[cfg(target_arch = "wasm32")]
 fn check_font(input: &[u8]) -> Option<Vec<u8>> {
-    use crate::transaction::valid_digest;
-    use serde_json::Value;
-    let (id, mut entry): (&str, Value) = serde_json::from_slice(input).ok()?;
-    let file = entry.as_object_mut()?.remove("file")?;
-    let metadata = serde_json::from_value::<FontMetadata>(entry).ok()?;
-    (valid_digest(id) && font_filename(id, file.as_str()?) && valid_font_metadata(&metadata))
-        .then(|| b"true".to_vec())
+    let (id, entry): (&str, Value) = serde_json::from_slice(input).ok()?;
+    valid_font_entry(id, &entry).then(|| b"true".to_vec())
 }
 
 /// Input must be readable for length initialized bytes.

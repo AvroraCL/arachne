@@ -81,8 +81,8 @@ async function migrate(doc,signal){
       snapshot.migration={version:1,projectId:doc.id,revision:doc.revision,legacyModelSha256:sourceSha256,legacyUvSha256};
       const latest=read(doc.id);
       if(latest.revision!==doc.revision)throw conflict(latest);
-      return forkProject(doc.id,snapshot,doc.name.slice(0,94)+' · GLB',hasAssets?async destination=>{
-        try{
+      const prepareAssets=async destination=>{
+        if(hasAssets)try{
           await execute(paintToolsExecutable(),['copy-migrated-assets',assets,destination,'--owned'],
             {cwd:ROOT,windowsHide:true,signal,timeout:10*60_000,maxBuffer:256*1024});
         }catch(error){
@@ -92,7 +92,8 @@ async function migrate(doc,signal){
         signal.throwIfAborted();
         const after=read(doc.id);
         if(after.revision!==doc.revision)throw conflict(after);
-      }:undefined);
+      };
+      return forkProject(doc.id,snapshot,doc.name.slice(0,94)+' · GLB',{prepareAssets});
     });
   }finally{await fs.rm(scratch,{recursive:true,force:true});}
 }
