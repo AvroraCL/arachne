@@ -739,6 +739,34 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn new_gradient_draft(pointer: *const u8, length: usize) -> *mut super::gradient_tool::Draft {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        super::gradient_tool::Draft::open(bytes)
+            .map_or(std::ptr::null_mut(), |draft| Box::into_raw(Box::new(draft)))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn free_gradient_draft(draft: *mut super::gradient_tool::Draft) {
+        drop(unsafe { Box::from_raw(draft) });
+    }
+
+    #[no_mangle]
+    pub extern "C" fn gradient_draft_view(draft: &super::gradient_tool::Draft) -> u64 {
+        reply(&draft.view())
+    }
+
+    #[no_mangle]
+    pub extern "C" fn move_gradient_draft(draft: &mut super::gradient_tool::Draft, x: f64, y: f64, snap: bool) -> u64 {
+        draft.move_handle([x, y], snap);
+        reply(&draft.view())
+    }
+
+    #[no_mangle]
+    pub extern "C" fn gradient_draft_operation(draft: &super::gradient_tool::Draft, commit: bool) -> u64 {
+        draft.operation(commit).map_or(0, |operation| reply(&operation))
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn plan_image_fill(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::fill_tool::process(bytes))

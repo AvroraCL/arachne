@@ -9,8 +9,7 @@ use serde_json::Value;
 const GRADIENT: &[&str] = &["kind", "start", "end", "colors", "alpha", "clip"];
 const MASK_GRADIENT: &[&str] = &["maskSpace", "maskWarpIndex"];
 
-#[no_mangle]
-pub extern "C" fn gradient_has_extent(x1: f64, y1: f64, x2: f64, y2: f64) -> bool {
+pub(crate) fn gradient_has_extent(x1: f64, y1: f64, x2: f64, y2: f64) -> bool {
     (x2 - x1).hypot(y2 - y1) >= 1.0 / GRID
 }
 

@@ -2,12 +2,11 @@ import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {chromeButton} from './area-chrome.mjs';
 import {maskTransformIdentity} from './image-documents.mjs';
-import {mapImageMaskPoint,mapImageMaskPoints} from './image-warp.mjs';
-import {gradientDragPoint,gradientHasExtent,mapImageSpaceGeometry,planImageGradient} from './uv-selection-geometry.mjs';
+import {mapImageMaskPoints} from './image-warp.mjs';
+import {createGradientDraft,mapImageSpaceGeometry,planImageGradient} from './uv-selection-geometry.mjs';
 
 const svgNS='http://www.w3.org/2000/svg';
 const sameOrigin=(a,b)=>a.id===b.id&&a.revision===b.revision&&a.documentId===b.documentId&&a.layerId===b.layerId&&a.target===b.target;
-const usable=gradient=>gradientHasExtent(gradient.start,gradient.end);
 export function createImageGradientTool({stage,canvas,parameters,signal,context,preview,commit,settings={},onChange}){
   const options=document.createElement('div');
   options.className='editor-toolbar document-gradient-options';
@@ -53,7 +52,6 @@ export function createImageGradientTool({stage,canvas,parameters,signal,context,
       to?mapImageSpaceGeometry(points,maskTransformIdentity,to):points;
     return {...gradient,start,end};
   }
-  const draft=gesture=>gesture.operation.patch[gesture.field];
   function target(state,layerId){
     return {documentId:state.origin.documentId,layerId,mask:isMask(state),maskSpace:state.layer?.maskTransform,
       maskWarps:state.layer?.maskWarpSteps?.length??0};
@@ -71,7 +69,7 @@ export function createImageGradientTool({stage,canvas,parameters,signal,context,
   reverse.onclick=()=>configure({setting:'reverse'});
 
   function layout(){
-    const state=context(),gradient=displayGradient(state,gesture?draft(gesture):currentGradient(state));
+    const gradient=gesture?gesture.view:displayGradient(context());
     const visible=active&&!!gradient&&!canvas.hidden;
     guide.toggleAttribute('hidden',!visible);
     if(!visible)return;
@@ -87,7 +85,7 @@ export function createImageGradientTool({stage,canvas,parameters,signal,context,
   }
   function sync(){
     const state=context(),current=currentGradient(state);
-    const gradient=gesture?draft(gesture):current||planImageGradient({action:'style',settings:preferences,colors:state.colors});
+    const gradient=gesture?gesture.view:current||planImageGradient({action:'style',settings:preferences,colors:state.colors});
     if(gesture&&!sameOrigin(state.origin,gesture.origin)){cancel();return;}
     const disabled=!state.enabled||!!((isMask(state)||current)&&state.layer?.locked)||!!gesture;
     shape.disabled=preset.disabled=reverse.disabled=disabled;
@@ -101,18 +99,13 @@ export function createImageGradientTool({stage,canvas,parameters,signal,context,
   }
   function update(event){
     const current=gesture;
-    const point=gradientDragPoint(canvasPoint(canvas,event),current.anchor,event.shiftKey);
-    const previous=draft(current);
-    const end=current.mask?mapImageMaskPoint(current.layer,previous,point,true):
-      current.space?mapImageSpaceGeometry([point],current.space,maskTransformIdentity)[0]:point;
-    const gradient={...previous,[current.handle]:end},operation=current.operation;
-    current.operation={...operation,patch:{...operation.patch,[current.field]:gradient}};
+    current.view=current.draft.move(canvasPoint(canvas,event),event.shiftKey);
     layout();
-    if(usable(gradient)&&!frame)frame=requestAnimationFrame(()=>{
+    if(current.view.usable&&!frame)frame=requestAnimationFrame(()=>{
       frame=0;
-      if(gesture===current&&usable(draft(current))){
+      if(gesture===current&&current.view.usable){
         current.previewed=true;
-        preview(current.operation);
+        preview(current.draft.operation(false));
       }
     });
   }
@@ -123,14 +116,13 @@ export function createImageGradientTool({stage,canvas,parameters,signal,context,
     if(!box.width||!box.height)return;
     const previous=currentGradient(state),mask=isMask(state),layer=mask||previous?state.layer:null;
     if(layer?.locked)return;
-    const shown=previous?displayGradient(state,previous):null,space=layer?.gradientTransform;
-    const result=planImageGradient({action:'begin',target:target(state,layer?.id||crypto.randomUUID()),
+    const draft=createGradientDraft({target:target(state,layer?.id||crypto.randomUUID()),
       settings:preferences,colors:state.colors,selection:state.selection,previous,
-      displayed:shown?[shown.start,shown.end]:null,grabbed:event.target.dataset?.gradientHandle,
-      point:box.fromClient(event.clientX,event.clientY),width:box.width,space,insertion:layer?null:state.insertion});
-    if(!result)return;
-    gesture={...result,origin:state.origin,before:previous,field:mask?'maskGradient':'gradient',
-      space,mask,layer,pointer:event.pointerId,previewed:false};
+      history:mask?layer?.maskWarpSteps:undefined,grabbed:event.target.dataset?.gradientHandle,
+      point:box.fromClient(event.clientX,event.clientY),width:box.width,
+      space:layer?.gradientTransform,insertion:layer?null:state.insertion});
+    if(!draft)return;
+    gesture={draft,view:draft.view(),origin:state.origin,pointer:event.pointerId,previewed:false};
     stage.setAttribute('data-gradient-dragging','');
     stage.focus({preventScroll:true});stage.setPointerCapture(event.pointerId);
     event.preventDefault();event.stopImmediatePropagation();
@@ -142,12 +134,14 @@ export function createImageGradientTool({stage,canvas,parameters,signal,context,
     stage.removeAttribute('data-gradient-dragging');
     cancelAnimationFrame(frame);frame=0;
     if(stage.hasPointerCapture(current.pointer))stage.releasePointerCapture(current.pointer);
-    if(write&&planImageGradient({action:'finish',before:current.before,gradient:draft(current)}))
-      void commit(current.operation,current.origin,current.operation.action==='addLayer');
+    const operation=write?current.draft.operation(true):null;
+    current.draft.close();
+    if(operation)void commit(operation,current.origin,operation.action==='addLayer');
     else if(current.previewed)preview(null);
     sync();return true;
   }
   function cancel(){return finish(false);}
+  signal.addEventListener('abort',cancel,{once:true});
   stage.addEventListener('pointerdown',pointerDown,{signal,capture:true});
   stage.addEventListener('pointermove',event=>{
     if(event.pointerId!==gesture?.pointer)return;

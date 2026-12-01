@@ -86,8 +86,7 @@ pub extern "C" fn snap_canvas_angle(values: &mut [f64; 4], clip: bool) {
     values[..2].copy_from_slice(&result);
 }
 
-#[no_mangle]
-pub extern "C" fn gradient_drag_point(values: &mut [f64; 4], snap: bool) {
+pub(super) fn gradient_drag_point(values: &mut [f64; 4], snap: bool) {
     for value in &mut values[..2] {
         *value = value.clamp(0.0, 1.0);
     }

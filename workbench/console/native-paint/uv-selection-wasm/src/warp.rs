@@ -365,6 +365,39 @@ pub(super) fn valid_saved_warp(value: &Value) -> bool {
         .is_some_and(|saved| valid_geometry(saved.kind, &saved.points, &saved.u, &saved.v))
 }
 
+#[derive(Deserialize)]
+pub(super) struct MaskWarpStep {
+    space: [f64; 6],
+    placement: [f64; 6],
+    #[serde(default, deserialize_with = "optional_warp")]
+    from: Option<SavedGeometry>,
+    #[serde(default, deserialize_with = "optional_warp")]
+    to: Option<SavedGeometry>,
+}
+
+fn optional_warp<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<SavedGeometry>, D::Error> {
+    Option::<Value>::deserialize(input)?
+        .map(|value| saved_warp(&value).ok_or_else(|| serde::de::Error::custom("蒙版变形参数无效")))
+        .transpose()
+}
+
+fn mask_warp_point(point: Point, space: Affine, placement: Affine, from: &Warp<'_>, to: &Warp<'_>) -> Point {
+    let uv = placement.undo(space.apply(point));
+    from.map(uv, true)
+        .filter(|&source| inside(source))
+        .and_then(|source| to.map(source, false))
+        .map_or(point, |mapped| space.undo(placement.apply(mapped)))
+}
+
+impl MaskWarpStep {
+    pub(super) fn map(&self, point: Point, inverse: bool) -> Point {
+        let from = self.from.as_ref().map_or(Warp::Identity, SavedGeometry::warp);
+        let to = self.to.as_ref().map_or(Warp::Identity, SavedGeometry::warp);
+        let (from, to) = if inverse { (&to, &from) } else { (&from, &to) };
+        mask_warp_point(point, Affine(self.space), Affine(self.placement), from, to)
+    }
+}
+
 fn sample_mesh(source: &Warp<'_>, u: &[f64], v: &[f64]) -> Value {
     let points: Vec<_> = v
         .iter()
@@ -672,12 +705,7 @@ pub unsafe extern "C" fn map_image_mask_points(
         remaining = tail;
         let (from, to) = if inverse { (to, from) } else { (from, to) };
         for point in points.iter_mut() {
-            let uv = placement.undo(space.apply(*point));
-            if let Some(source) = from.map(uv, true).filter(|&p| inside(p)) {
-                if let Some(mapped) = to.map(source, false) {
-                    *point = space.undo(placement.apply(mapped));
-                }
-            }
+            *point = mask_warp_point(*point, space, placement, &from, &to);
         }
     }
     for point in points {

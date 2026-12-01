@@ -17,7 +17,7 @@ import {imageAdjustments,newImageAdjustment,checkImageAdjustment,imageBlendModes
 import {checkedText,textDefaults,textEffects,textLayerName,paragraphOrigin} from '../public/image-text-style.mjs';
 import {mapImageMaskPoint,mapImageMaskPoints} from '../public/image-warp.mjs';
 import {alignImageBounds,imageLayoutTargets,layoutBounds,unionImageBounds} from '../public/image-layout.mjs';
-import {createCurveSession,imageHistogramPaths,snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
+import {createCurveSession,createGradientDraft,imageHistogramPaths,snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
 import {documentClip,initialFrame,previewDimensions,resizedDocument,thumbnailDimensions,validDimensions,validFrame} from '../public/image-document-size.mjs';
 import {applyImageCombine,planImageCombine} from '../public/image-layer-combine.mjs';
 import {imageLayersBeforeAdjustment,imageLayersThrough,selectionImageLayers} from '../public/image-layer-tree.mjs';
@@ -522,6 +522,52 @@ test('editable gradient layers validate endpoints and insertion without changing
  copied.imageDocuments.doc.layers[0].gradient=unowned.patch.gradient;
  assert.throws(()=>validateImageDocuments(copied,checks),/渐变选区覆盖图/);
  assert.deepEqual(paint.imageDocuments.doc.layers[0].gradient,updated);
+});
+test('gradient handles preserve authored coordinates through linked mask warps',()=>{
+ const identity=[1,0,0,1,0,0],maskSpace=[.95,0,0,.9,.025,.04];
+ const from={mode:'distort',points:[[0,0],[1,.04],[.95,1],[.02,.96]]};
+ const to={mode:'distort',points:[[.03,.02],[.94,0],[1,.95],[0,1]]};
+ const history=[{space:identity,placement:identity,to:from},{space:identity,placement:identity,from,to}];
+ const previous={kind:'linear',start:[.25,.35],end:[.73,.54],colors:['#000000','#ffffff'],alpha:[1,1],
+   clip:[.1,.1,.9,.9],maskSpace:identity,maskWarpIndex:1};
+ const layer={maskTransform:maskSpace,maskWarpSteps:history};
+ const [start,end]=mapImageMaskPoints(layer,previous,[previous.start,previous.end]);
+ const target={documentId:'doc',layerId:'photo',mask:true,maskSpace,maskWarps:history.length};
+ const request={target,settings:{kind:'linear',fade:false,flip:false},colors:{foreground:'#000000',background:'#ffffff'},
+   grabbed:'end',point:end,width:950,history,previous};
+ const draft=createGradientDraft(request);
+ try{
+   assert.deepEqual(draft.view().end,end);
+   assert.equal(draft.operation(true),null);
+   const moved=[end[0]+.03,end[1]+.02];
+   const view=draft.move(moved,false);
+   assert.deepEqual(view.start,start);
+   assert.ok(Math.hypot(view.end[0]-moved[0],view.end[1]-moved[1])<1e-9);
+   const operation=draft.operation(true);
+   assert.deepEqual(operation,draft.operation(false));
+   assert.deepEqual(operation.patch.maskGradient,{...previous,end:mapImageMaskPoint(layer,previous,moved,true)});
+   assert.equal(operation.patch.maskEnabled,true);
+ }finally{draft.close();}
+ const replacement=createGradientDraft({...request,grabbed:null,point:[.1,.2]});
+ try{
+   assert.equal(replacement.operation(false),null);
+   replacement.move([.4,.3],false);
+   const {maskGradient}=replacement.operation(true).patch;
+   assert.deepEqual(maskGradient.maskSpace,maskSpace);
+   assert.equal(maskGradient.maskWarpIndex,history.length);
+ }finally{replacement.close();}
+ const added=createGradientDraft({...request,target:{documentId:'doc',layerId:'ramp',mask:false,maskWarps:0},
+   previous:null,history:[],grabbed:null,insertion:{index:1},point:[.2,.3],selection:{clip:[.1,.1,.8,.8]}});
+ try{
+   assert.equal(added.operation(true),null);
+   added.move([.7,.34],true);
+   const operation=added.operation(true);
+   assert.equal(operation.action,'addLayer');
+   assert.equal(operation.kind,'gradient');
+   assert.equal(operation.index,1);
+   assert.equal(operation.patch.gradient.end[1],.3);
+   assert.deepEqual(operation.patch.gradient.clip,[.1,.1,.8,.8]);
+ }finally{added.close();}
 });
 test('RGBA live input includes only the layers and assets required for the requested pixels',()=>{
  const paint=defaults(),visibleAsset='1'.repeat(64),hiddenAsset='2'.repeat(64),otherAsset='3'.repeat(64);

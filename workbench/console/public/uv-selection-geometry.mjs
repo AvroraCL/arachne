@@ -285,14 +285,6 @@ export function shapePixelSize(width,height,scale,sx,sy){
   return [data[0],data[1]];
 }
 
-export const gradientHasExtent=(start,end)=>Boolean(kernel.gradient_has_extent(...start,...end));
-export function gradientDragPoint(point,anchor,snap){
-  const data=coordinates(4);
-  data.set(point);data.set(anchor,2);
-  kernel.gradient_drag_point(coordinatePointer,snap);
-  return [data[0],data[1]];
-}
-
 export function modelPivotGeometry(points,bounds){
   const first=10,batch=4096,data=coordinates(first+3*batch);
   const samples=coordinatePointer+first*8;
@@ -1906,6 +1898,18 @@ export function drawingDocumentLimit(){
 }
 export const validatePenPath=path=>path!==undefined&&projectJSON('validate_pen_path',path);
 export const planImageGradient=request=>projectJSON('plan_image_gradient',request);
+export function createGradientDraft(request){
+  requireKernel();
+  const handle=withKernelBytes(encoder.encode(JSON.stringify(request)),kernel.new_gradient_draft);
+  if(!handle)return null;
+  const read=result=>result?kernelReply(result,readProjectJSON):null;
+  return {
+    view:()=>read(kernel.gradient_draft_view(handle)),
+    move:([x,y],snap)=>read(kernel.move_gradient_draft(handle,x,y,snap)),
+    operation:commit=>read(kernel.gradient_draft_operation(handle,commit)),
+    close:()=>kernel.free_gradient_draft(handle)
+  };
+}
 export const planImageFill=request=>projectJSON('plan_image_fill',request);
 export const planClipboardEdit=request=>projectJSON('plan_clipboard_edit',request);
 export function clipboardPngGeometry(bytes){
