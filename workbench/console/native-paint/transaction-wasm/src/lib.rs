@@ -11,6 +11,11 @@ mod legacy_viewport_key;
 #[cfg(target_arch = "wasm32")]
 mod viewport_paths;
 #[cfg(target_arch = "wasm32")]
+#[path = "../../mesh_map_request.rs"]
+mod mesh_map_request;
+#[cfg(target_arch = "wasm32")]
+mod mesh_map_plan;
+#[cfg(target_arch = "wasm32")]
 mod model_cache;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../model_cache_report.rs"]

@@ -1,19 +1,22 @@
 //! Bake mesh maps from the registered UV samples used by material painting.
 
-use crate::document_png::encode;
+use crate::asset_png::{stage_asset, Asset};
+use crate::document_png::{encode, extract_mesh_mask};
 use crate::glb_registration::{Hierarchy, Replay};
 use crate::glb_surface_cache::{load_surface_frames, member, ATLAS};
 use crate::material_mask::{bake_mesh_atlases, crease_angles};
 use crate::mesh_ids::{object_id_palette, vertex_id_palette};
+use crate::mesh_map_request::{IdSource, Plan};
 use crate::model_transform::Step;
 use crate::normal_projection::{bake_normal_atlas, HighMesh, LowMesh};
 use crate::projector::bake_ao_atlas;
 use crate::registered_glb::RegisteredGlb;
 use crate::registration_cache::CacheReader;
 use crate::registration_surface::{align_tangent_frames, TangentPart};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::io::Write;
 use std::{fs, path::{Path, PathBuf}};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -39,10 +42,6 @@ struct NormalConfig {
     rear: f64,
     steps: Vec<Step>,
 }
-
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum IdSource { Material, Object, Vertex }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -208,7 +207,10 @@ fn png_info(side: usize, color: png::ColorType) -> png::Info<'static> {
 }
 
 pub fn bake_mesh_maps(folder: &Path) -> Result<()> {
-    let Config { source, resolution, id_source } = serde_json::from_slice(&fs::read(folder.join("input.json"))?)?;
+    bake_maps(folder, serde_json::from_slice(&fs::read(folder.join("input.json"))?)?)
+}
+
+fn bake_maps(folder: &Path, Config { source, resolution, id_source }: Config) -> Result<()> {
     if !matches!(resolution, 512 | 1024 | 2048) { return Err("网格贴图参数无效".into()); }
     let atlas = BakeUv::read(&source, resolution)?;
     let geometry = BakeGeometry::read(&source, &atlas)?;
@@ -241,8 +243,13 @@ pub fn bake_mesh_maps(folder: &Path) -> Result<()> {
 }
 
 pub fn bake_mesh_normal(folder: &Path) -> Result<()> {
-    let NormalConfig { source, resolution, high_model, front, rear, steps } =
-        serde_json::from_slice(&fs::read(folder.join("input.json"))?)?;
+    bake_normal(folder, serde_json::from_slice(&fs::read(folder.join("input.json"))?)?)
+}
+
+fn bake_normal(
+    folder: &Path,
+    NormalConfig { source, resolution, high_model, front, rear, steps }: NormalConfig,
+) -> Result<()> {
     if !matches!(resolution, 512 | 1024 | 2048 | 4096) || front < 0.0 || rear < 0.0 ||
         !(front + rear).is_finite() || front + rear == 0.0 {
         return Err("请选择有效的分辨率与投射距离".into());
@@ -273,6 +280,118 @@ pub fn bake_mesh_normal(folder: &Path) -> Result<()> {
         |row| pixels[row * resolution..(row + 1) * resolution].as_flattened())?)?;
     fs::write(folder.join("coverage.json"), serde_json::to_vec(
         &serde_json::json!({ "hits": hits, "valid": atlas.ids.len() }))?)?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkbenchRequest {
+    plan: Plan,
+    source: Option<Source>,
+    high_model: Option<PathBuf>,
+    image_file: Option<PathBuf>,
+    steps: Option<Vec<Step>>,
+}
+
+#[derive(Serialize)]
+struct PreparedMap {
+    name: String,
+    #[serde(flatten)]
+    asset: Asset,
+}
+
+pub fn prepare_mesh_operation(folder: &Path, mut output: impl Write) -> Result<()> {
+    let WorkbenchRequest {
+        plan,
+        source,
+        high_model,
+        steps,
+        image_file,
+    } = serde_json::from_slice(&fs::read(folder.join("input.json"))?)?;
+    let (maps, coverage) = match plan {
+        Plan::MeshBake {
+            resolution,
+            id_source,
+        } => {
+            let source = source.ok_or("缺少登记模型")?;
+            bake_maps(
+                folder,
+                Config {
+                    source,
+                    resolution,
+                    id_source,
+                },
+            )?;
+            let name = match id_source {
+                IdSource::Material => "材质槽 ID",
+                IdSource::Object => "物体 ID",
+                IdSource::Vertex => "顶点色 ID",
+            };
+            (
+                vec![
+                    ("ao", "环境遮蔽 AO".into()),
+                    ("curvature", "曲率".into()),
+                    ("id", name.into()),
+                ],
+                None,
+            )
+        }
+        Plan::MeshNormal {
+            resolution,
+            front,
+            rear,
+            ..
+        } => {
+            let source = source.ok_or("缺少登记模型")?;
+            let high_model = high_model.ok_or("缺少 GLB 高模")?;
+            bake_normal(
+                folder,
+                NormalConfig {
+                    source,
+                    resolution,
+                    high_model,
+                    front,
+                    rear,
+                    steps: steps.unwrap_or_default(),
+                },
+            )?;
+            let coverage: serde_json::Value =
+                serde_json::from_slice(&fs::read(folder.join("coverage.json"))?)?;
+            (vec![("normal", "高模 · 切线法线".into())], Some(coverage))
+        }
+        Plan::MeshMask { mode, color, .. } => {
+            let file = image_file.ok_or("请选择有效的网格贴图与取样方式")?;
+            let png = extract_mesh_mask(&file, &mode, color.as_deref())?;
+            fs::write(folder.join("mask.png"), png)?;
+            let name = match mode.as_str() {
+                "cavity" => "积灰",
+                "convex" => "凸边",
+                "concave" => "凹槽",
+                "id" => color.as_deref().ok_or("请选择有效的网格贴图与取样方式")?,
+                _ => return Err("请选择有效的网格贴图与取样方式".into()),
+            };
+            (vec![("mask", format!("蒙版 · {name}"))], None)
+        }
+    };
+    let prepared = folder.join("prepared");
+    fs::create_dir(&prepared)?;
+    let mut buffer = vec![0; 512 * 1024];
+    let mut assets = BTreeMap::new();
+    for (key, title) in maps {
+        let asset = stage_asset(&folder.join(format!("{key}.png")), &prepared, &mut buffer)?;
+        assets.insert(
+            key,
+            PreparedMap {
+                name: format!("{title}.png"),
+                asset,
+            },
+        );
+    }
+    serde_json::to_writer(
+        &mut output,
+        &serde_json::json!({"assets":assets,"coverage":coverage}),
+    )?;
+    output.flush()?;
     Ok(())
 }
 

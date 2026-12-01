@@ -27,7 +27,7 @@ import {ROOT,list,read,commit,forkProject,projectDir,hash,atomic} from './store.
 import {resolveSource} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
 import {seedGlbSlotMaps,installGlbRegistration} from './model-registration.mjs';
-import {installProjectSlotAssets,describeProjectPng,installProjectPng,checkProjectPngSnapshot,publishProjectPreparedAssets,
+import {planMeshMapOperation,installProjectSlotAssets,describeProjectPng,installProjectPng,checkProjectPngSnapshot,publishProjectPreparedAssets,
   describeProjectFont,validProjectFont,installProjectFont} from './project-transaction.mjs';
 import {primitiveRegistration} from './primitive-model.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
@@ -52,7 +52,6 @@ const channels=paintChannels;
 const extendedPaint=doc=>activePaintChannels(doc.paint).length>3;
 const sha256=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 const unit=n=>Number.isFinite(n)&&n>=0&&n<=1;
-const color=s=>typeof s==='string'&&/^#[0-9a-f]{6}$/i.test(s);
 const asset=(doc,id)=>typeof id==='string'&&Object.hasOwn(doc.paint.assets,id)?doc.paint.assets[id]:null;
 const assetPath=(doc,id)=>path.join(projectDir(doc.id),'assets',asset(doc,id).file);
 const fields=(patch,keys)=>{
@@ -705,64 +704,47 @@ export async function bakeImageLayers(doc,request,{signal}={}){
   }).document;
 }
 export async function meshMapOperation(doc,request,operation,signal,highModel){
-  const {revision}=request;
-  let config,names,target;
-  if(operation==='mesh-normal'){
-    const {resolution,front,rear,createLayer}=fields(request,['revision','resolution','front','rear','createLayer']);
-    if(![512,1024,2048,4096].includes(resolution)||![front,rear].every(v=>Number.isFinite(v)&&v>=0)||
-      !Number.isFinite(front+rear)||front+rear===0||typeof createLayer!=='boolean')throw Error('请选择有效的分辨率与投射距离');
-    if(doc.revision!==revision)throw revisionError(doc);
-    const {source}=await prepareModelGeometry(doc,{signal});
-    config={source,resolution,front,rear,highModel,steps:doc.modeling?.steps??[]};
-    names={normal:'高模 · 切线法线'};
-  }else if(operation==='mesh-bake'){
-    const {resolution,idSource}=fields(request,['revision','resolution','idSource']);
-    if(![512,1024,2048].includes(resolution)||!['material','object','vertex'].includes(idSource))throw Error('网格贴图参数无效');
-    if(doc.revision!==revision)throw revisionError(doc);
-    const {source}=await prepareModelGeometry(doc,{signal});
-    config={source,resolution,idSource};
-    names={ao:'环境遮蔽 AO',curvature:'曲率',id:{material:'材质槽 ID',object:'物体 ID',vertex:'顶点色 ID'}[idSource]};
-  }else{
-    const {image,layerId,mode,color:pick}=fields(request,['revision','image','layerId','mode','color']);
-    if(!asset(doc,image)||!['cavity','convex','concave','id'].includes(mode)||mode==='id'&&!color(pick))
-      throw Error('请选择有效的网格贴图与取样方式');
-    target=doc.paint.layers.find(layer=>layer.id===layerId);
+  const plan=planMeshMapOperation(operation,request),{revision}=request;
+  const config={plan};
+  let target;
+  if(plan.kind==='mesh-mask'){
+    if(!asset(doc,plan.image))throw Error('请选择有效的网格贴图与取样方式');
+    target=doc.paint.layers.find(layer=>layer.id===plan.layerId);
     if(!target)throw Error('请选择材质图层或文件夹');
     requireUnlocked(doc.paint.layers,target);
-    config={file:assetPath(doc,image),mode,color:pick};
-    names={mask:'蒙版 · '+({cavity:'积灰',convex:'凸边',concave:'凹槽',id:pick}[mode])};
+    config.imageFile=assetPath(doc,plan.image);
+  }else{
+    if(doc.revision!==revision)throw revisionError(doc);
+    const {source}=await prepareModelGeometry(doc,{signal});
+    config.source=source;
+    if(plan.kind==='mesh-normal')Object.assign(config,{highModel,steps:doc.modeling?.steps??[]});
   }
-  const scratch=await fsp.mkdtemp(path.join(projectDir(doc.id),'.mesh-bake-'));
+  const folder=projectDir(doc.id),scratch=await fsp.mkdtemp(path.join(folder,'.mesh-bake-'));
   try{
-    if(!target)await fsp.writeFile(path.join(scratch,'input.json'),JSON.stringify(config));
+    await fsp.writeFile(path.join(scratch,'input.json'),JSON.stringify(config));
+    let prepared;
     try{
-      if(target){
-        await renderTextFile(paintToolsExecutable(),['extract-mesh-mask',config.file,config.mode,path.join(scratch,'mask.png'),
-          ...(config.mode==='id'?[config.color]:[])],{windowsHide:true,signal});
-      }else{
-        await renderTextFile(paintToolsExecutable(),[operation,scratch,'--owned'],{windowsHide:true,signal});
-      }
+      const {stdout}=await renderTextFile(paintToolsExecutable(),['prepare-mesh-operation',scratch,'--owned'],{windowsHide:true,signal});
+      prepared=JSON.parse(stdout);
     }catch(error){
       if(signal?.aborted)throw error;
       throw Error(error.stderr?.trim().split(/\r?\n/).at(-1)||error.message);
     }
-    const pictures={};
-    for(const [key,title] of Object.entries(names))
-      pictures[key]=describePng(doc,await fsp.readFile(path.join(scratch,key+'.png')),title+'.png',64);
-    const coverage=highModel?JSON.parse(await fsp.readFile(path.join(scratch,'coverage.json'),'utf8')):null;
+    const {assets,coverage}=prepared;
+    const pictures=Object.fromEntries(Object.entries(assets).map(([key,map])=>[key,describePaintAsset(doc,map,map.name)]));
+    const unique=[...new Map(Object.values(pictures).map(png=>[png.entry.id,png])).values()];
     signal?.throwIfAborted();
     const updated=commit(doc.id,revision,next=>{
-      for(const png of Object.values(pictures)){
-        ensurePaintAsset(doc,png);
-        next.paint.assets[png.entry.id]=png.entry;
-      }
-      if(highModel&&request.createLayer){
+      for(const {entry} of unique)next.paint.assets[entry.id]=entry;
+      if(plan.kind==='mesh-normal'&&plan.createLayer){
         applyOperations(next,[{op:'add',kind:'fill',patch:{name:'高模法线',channels:Object.fromEntries(channels.map(k=>[k,k==='normal'])),maps:{normal:pictures.normal.entry.id}}}]);
         validate(next);
       }
       if(target)Object.assign(next.paint.layers.find(layer=>layer.id===target.id),{mask:pictures.mask.entry.id,maskEnabled:true});
+      if(!publishProjectPreparedAssets(folder,path.basename(scratch),unique.map(({entry,existing})=>[entry.id,entry.file,!!existing])))
+        throw Error('无法安装网格贴图');
       return next;
-    },highModel?'烘焙高模切线法线':target?'从网格贴图提取蒙版':'烘焙网格贴图');
+    },plan.kind==='mesh-normal'?'烘焙高模切线法线':target?'从网格贴图提取蒙版':'烘焙网格贴图');
     return {revision:updated.revision,...(coverage?{coverage}:{}),maps:Object.fromEntries(Object.entries(pictures).map(([key,png])=>[key,png.entry.id]))};
   }finally{await fsp.rm(scratch,{recursive:true,force:true});}
 }

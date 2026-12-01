@@ -43,14 +43,19 @@ test('owned worker forwards arguments without a shell and preserves the exit sta
   assert.equal(child.error().trim(),'worker stderr');
 });
 
+function nativeWorker(command,args){
+  return spawn(paintToolsPath(),[command,...args],{
+    windowsHide:true,detached:process.platform==='win32',stdio:['pipe','pipe','pipe']
+  });
+}
+
 test('Cycles device probes normalize Blender output and report malformed responses',enabled,async()=>{
   const sample={available:true,version:'测试 Blender',renderPasses:true,gpus:[
     {backend:'METAL',name:'显卡 01',ignored:true},{backend:'CPU',name:'处理器'},
     {backend:'CUDA',name:null},null
   ]};
   const run=async text=>{
-    const worker=observe(spawnOwnedWorker(process.execPath,['--eval','console.log(process.argv[1])',text],
-      {cyclesDeviceProbe:true}));
+    const worker=observe(nativeWorker('probe-cycles-devices',[process.execPath,'--eval','console.log(process.argv[1])',text]));
     assert.equal((await worker.done)[0],0,worker.error());
     return JSON.parse(worker.output());
   };
@@ -63,10 +68,11 @@ test('Cycles device probes normalize Blender output and report malformed respons
 test('closing the service ends its worker before the model cache can be reused',enabled,async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'阿拉克涅 工作进程-'));
   const lock=path.join(root,'缓存 表面','.build.lock');
-  const moduleUrl=new URL('../owned-worker.mjs',import.meta.url).href;
   const program=`
-    import {spawnOwnedWorker} from ${JSON.stringify(moduleUrl)};
-    const worker=spawnOwnedWorker(process.execPath,['--eval',${JSON.stringify(hold)}],{cacheLock:process.argv[1]});
+    import {spawn} from 'node:child_process';
+    const worker=spawn(${JSON.stringify(paintToolsPath())},
+      ['run-owned-geometry',process.argv[1],process.execPath,'--eval',${JSON.stringify(hold)}],
+      {windowsHide:true,detached:process.platform==='win32',stdio:['pipe','pipe','pipe']});
     worker.stdout.pipe(process.stdout);worker.stderr.pipe(process.stderr);
     worker.on('exit',code=>process.exitCode=code);
   `;
@@ -76,7 +82,7 @@ test('closing the service ends its worker before the model cache can be reused',
   const contenders=[];
   let socket,disconnected;
   const start=()=>{
-    const watcher=observe(spawnOwnedWorker(process.execPath,['--eval',hold],{cacheLock:lock}));
+    const watcher=observe(nativeWorker('run-owned-geometry',[lock,process.execPath,'--eval',hold]));
     contenders.push(watcher);
     return watcher;
   };

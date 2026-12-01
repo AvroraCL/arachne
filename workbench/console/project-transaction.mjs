@@ -110,6 +110,13 @@ export function planProjectViewport({operation,...args}){
   return result;
 }
 
+export function planMeshMapOperation(operation,request){
+  const result=callProjectKernel('project_mesh_map_plan',0,Buffer.from(JSON.stringify([operation,request])),
+    bytes=>JSON.parse(bytes));
+  if(!result||result.error)throw Error(result?.error||'网格贴图参数无效');
+  return result;
+}
+
 export const createJobOutput=(folder,progress)=>openToolOutput(folder,progress?1:0);
 export const createModelBuildOutput=folder=>openToolOutput(folder,2);
 

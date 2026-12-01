@@ -36,6 +36,8 @@ fn watch_owner() {
 fn main() -> ExitCode {
     let args: Vec<_> = args_os().skip(1).collect();
     let worker = match args.as_slice() {
+        [command, executable, arguments @ ..] if command == "probe-cycles-devices" =>
+            Some(owned_worker::run_cycles_device_probe(executable, arguments)),
         [command, role, console, inputs @ ..] if command == "run-blender" =>
             Some(blender_runtime::run(role, Path::new(console), inputs)),
         [command, executable, arguments @ ..] if command == "run-owned" =>
@@ -255,6 +257,10 @@ fn main() -> ExitCode {
             && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
             if !flags.is_empty() { watch_owner(); }
             arachne_paint::project_source_material_mark(Path::new(config))
+        }
+        [command, folder, flag] if command == "prepare-mesh-operation" && flag == "--owned" => {
+            watch_owner();
+            arachne_paint::prepare_mesh_operation(Path::new(folder), io::stdout().lock())
         }
         [command, folder, flags @ ..] if (command == "mesh-bake" || command == "mesh-normal")
             && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {

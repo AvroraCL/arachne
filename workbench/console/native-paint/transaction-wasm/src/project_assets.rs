@@ -186,6 +186,7 @@ fn publish_prepared_assets(bytes: &[u8]) -> Result<(), Failure> {
         serde_json::from_slice(bytes).map_err(|_| Failure::Invalid)?;
     let suffix = staging
         .strip_prefix(".file-import-")
+        .or_else(|| staging.strip_prefix(".mesh-bake-"))
         .ok_or(Failure::Invalid)?;
     if suffix.len() != 6
         || !suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
