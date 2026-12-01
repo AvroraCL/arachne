@@ -1483,6 +1483,22 @@ export const modelGeometryCacheKind=(edited,textureSet,native,preserved,localReg
   kernel.model_geometry_cache_kind(edited,textureSet,native,preserved,localRegistration);
 export const modelGeometryCacheKey=request=>projectJSON('model_geometry_cache_key',request);
 export const planModelCacheFileChecks=files=>projectJSON('plan_model_cache_file_checks',files);
+export const planViewportState=request=>projectJSON('plan_viewport_state',request).value;
+export function openViewportReadCache(){
+  requireKernel();
+  let state=kernel.open_viewport_read_cache();
+  return {
+    command(request){
+      if(!state)throw Error('视口缓存已关闭');
+      return withKernelBytes(encoder.encode(JSON.stringify(request)),(pointer,length)=>
+        kernelReply(kernel.viewport_read_cache_command(state,pointer,length),readProjectJSON));
+    },
+    close(){
+      if(state)kernel.free_viewport_read_cache(state);
+      state=0;
+    }
+  };
+}
 export const legacyViewportCacheKeys=(sourceSha,material,bound=null)=>
   projectJSON('legacy_viewport_cache_keys',[sourceSha,material,bound]);
 export const legacyTopologyCacheTag=model=>projectJSON('legacy_topology_tag',model);

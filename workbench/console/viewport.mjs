@@ -8,33 +8,35 @@ import {sha256File} from './file-fingerprint.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {listJobs} from './jobs.mjs';
-import {legacyTopologyCacheTag,legacyViewportCacheKeys} from './public/uv-selection-geometry.mjs';
+import {legacyTopologyCacheTag,legacyViewportCacheKeys,openViewportReadCache,planViewportState} from './public/uv-selection-geometry.mjs';
 import {readViewportManifestFiles,verifyRegisteredViewport} from './model-binding.mjs';
 
 const work=new Map();
 const exporter=path.join(ROOT,'viewport_export.py');
-const fingerprints=new Map(),manifests=new Map();
+const reads=new Map(),readCache=openViewportReadCache();
 async function stamp(file){
   try{
     const {ino,size,mtimeNs,ctimeNs}=await stat(file,{bigint:true});
-    return [ino,size,mtimeNs,ctimeNs].join(':');
+    return [ino,size,mtimeNs,ctimeNs].map(String);
   }catch(error){
-    if(error.code==='ENOENT'||error.code==='ENOTDIR')return '-';
+    if(error.code==='ENOENT'||error.code==='ENOTDIR')return null;
     throw error;
   }
 }
-async function cachedRead(cache,key,files,read){
-  const signature=(await Promise.all(files.map(stamp))).join(';');
-  const previous=cache.get(key);
-  if(previous?.signature===signature)return previous.pending;
-  const pending=read().catch(error=>{
-    if(cache.get(key)?.pending===pending)cache.delete(key);
+async function cachedRead(key,files,read){
+  const stamps=await Promise.all(files.map(stamp));
+  const plan=readCache.command({action:'begin',key,files:stamps});
+  if(!plan.read)return reads.get(plan.lease);
+  if(plan.replaced!==null)reads.delete(plan.replaced);
+  const pending=Promise.resolve().then(read).catch(error=>{
+    readCache.command({action:'reject',key,lease:plan.lease});
+    reads.delete(plan.lease);
     throw error;
   });
-  cache.set(key,{signature,pending});
+  reads.set(plan.lease,pending);
   return pending;
 }
-const fingerprint=file=>cachedRead(fingerprints,file,[file],()=>sha256File(file));
+const fingerprint=file=>cachedRead([file],[file],()=>sha256File(file));
 
 function readyViewport(dir){
   return fs.existsSync(path.join(dir,'metadata.json'))&&fs.existsSync(path.join(dir,'model.glb'));
@@ -54,16 +56,16 @@ async function manifestAt(doc,{key,dir}){
   const file=path.join(dir,'model.glb'),bundle=doc.source.bundle;
   const files=[file,path.join(dir,'metadata.json')];
   if(bundle)files.push(path.join(bundle,'cameras.json'),path.join(bundle,'resolved_config.json'));
-  const {modelSha256,metadata,topUp}=await cachedRead(manifests,JSON.stringify([dir,bundle]),files,
+  const {modelSha256,metadata,topUp}=await cachedRead([dir,bundle??null],files,
     ()=>readViewportManifestFiles(file,bundle));
-  const state=work.get(key),ready=modelSha256!==null;
-  const baked=listJobs(doc.id).find(j=>j.status==='completed'&&j.colorUrl);
-  const textureUrl=baked?.colorUrl??(doc.source.format==='glb'?null:`/api/projects/${doc.id}/viewport/base`);
-  return {status:ready?'ready':state?.status||'idle',error:state?.error,projectId:doc.id,revision:doc.revision,key,
+  const state=work.get(key);
+  const jobs=listJobs(doc.id).map(({status,colorUrl,materialUrls,revision,paintReport})=>
+    ({status,colorUrl,materialUrls,revision,paintReport:{activeChannels:paintReport?.activeChannels}}));
+  const texture=planViewportState({operation:'manifest',projectId:doc.id,revision:doc.revision,
+    native:doc.source.format==='glb',modelReady:modelSha256!==null,workerStatus:state?.status,jobs});
+  return {error:state?.error,projectId:doc.id,revision:doc.revision,key,
     modelUrl:`/api/projects/${doc.id}/viewport/files/model.glb?key=${key}`,modelSha256,metadata,topUp,
-    targetMaterial:doc.source.material,materialUrls:baked?.materialUrls||null,activeChannels:baked?.paintReport?.activeChannels,
-    textureUrl,textureRevision:baked?.revision??null,textureLabel:baked?`已烘焙贴图 · r${baked.revision}`:'原始 UV 贴图',
-    textureCurrent:Boolean(baked&&baked.revision===doc.revision)};
+    targetMaterial:doc.source.material,...texture};
 }
 
 export async function viewportManifest(doc){return manifestAt(doc,await location(doc));}
@@ -91,12 +93,12 @@ function launch(key,start,logFile,ready,failure,stop=child=>child.kill()){
 }
 export async function startViewport(doc){
   const view=await location(doc);
-  const manifest=await manifestAt(doc,view);if(['ready','running'].includes(manifest.status))return manifest;
+  const manifest=await manifestAt(doc,view);
   const {key,dir,sourceSha256}=view;
-  if(work.get(key)?.status==='running')return {...manifest,status:'running'};
-  if(doc.source.format==='glb')throw Error('已登记的 GLB 文件缺失');
-  if(doc.workflowType==='pbr_paint'&&/\.blend$/i.test(doc.source.reviewSource))
-    return {...manifest,status:'migration-required',error:'旧工程没有视口 GLB。请使用「文件 → 迁移为 GLB 工程」继续。'};
+  const plan=planViewportState({operation:'start',status:manifest.status,running:work.get(key)?.status==='running',
+    native:doc.source.format==='glb',workflow:doc.workflowType??'',source:doc.source.reviewSource});
+  if(plan.reuse)return manifest;
+  if(!plan.launch)return {...manifest,...plan};
   const blender=blenderExecutable();
   fs.mkdirSync(dir,{recursive:true});
   const source=doc.source.reviewSource;
@@ -117,11 +119,13 @@ async function topologyLocation(doc){
 }
 export async function viewportTopology(doc,start=false){
   const item=await topologyLocation(doc);
-  if(!item)return {status:'waiting'};
+  if(!item)return planViewportState({operation:'topology',registered:false,available:false,start});
   const {key,dir,tag,baseline,modelSha256,out}=item;
-  if(fs.existsSync(out))return {status:'ready',url:'/api/projects/'+doc.id+'/viewport/topology/file'};
   const state=work.get(key);
-  if(!start||state?.status==='running')return {status:state?.status||'idle',error:state?.error};
+  const plan=planViewportState({operation:'topology',registered:true,available:fs.existsSync(out),
+    start,workerStatus:state?.status});
+  if(plan.status==='ready')return {status:plan.status,url:'/api/projects/'+doc.id+'/viewport/topology/file'};
+  if(!plan.launch)return {status:plan.status,error:state?.error};
   const native=doc.source.format==='glb';
   const log=path.join(dir,tag+'.log'),ready=()=>fs.existsSync(out),failure='原拓扑准备失败，请查看本地日志';
   if(native){

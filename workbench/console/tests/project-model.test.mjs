@@ -12,7 +12,7 @@ import {captureVertexPositions,transformVertexPositions} from '../public/model-e
 
 import {profileFile,profileScene} from '../public/profile-model.mjs';
 import {checkModelGeometryReport,inspectObj,legacyViewportCacheKeys,modelGeometryCacheKey,modelGeometryCacheKind,planModelCacheFileChecks,processPaintFingerprint,
-  recoverModelStepsGeometry,smoothModelTopology} from '../public/uv-selection-geometry.mjs';
+  openViewportReadCache,planViewportState,recoverModelStepsGeometry,smoothModelTopology} from '../public/uv-selection-geometry.mjs';
 
 test.before(async()=>{
   const originalFetch=globalThis.fetch;
@@ -66,6 +66,42 @@ test('model cache reports reject a stale fingerprint and invalid registered file
   assert.equal(first.signature,JSON.stringify([[stamp.file,key]]));
   assert.deepEqual(planModelCacheFileChecks([{...stamp,previous:key}]),{checks:[],signature:'[]'});
   assert.equal(planModelCacheFileChecks([{...stamp,previous:key,sha256:source}]).checks[0].sha256,source);
+});
+
+test('viewport reads coalesce per file version and stale failures cannot drop replacements',t=>{
+  const cache=openViewportReadCache();
+  t.after(cache.close);
+  const key=['/工程/模型',null],stamp=['9007199254740993','42','1000','1010'];
+  const begin=(files,scope=key)=>cache.command({action:'begin',key:scope,files});
+  const reject=lease=>cache.command({action:'reject',key,lease});
+  const old=begin([stamp,null]);
+  assert.equal(old.read,true);
+  assert.deepEqual(begin([stamp,null]),{lease:old.lease,read:false});
+  const replacement=begin([stamp,['2','16','20','21']]);
+  assert.equal(replacement.replaced,old.lease);
+  reject(old.lease);
+  assert.deepEqual(begin([stamp,['2','16','20','21']]),{lease:replacement.lease,read:false});
+  assert.equal(begin([stamp],['/工程/模型']).read,true);
+  reject(replacement.lease);
+  assert.notEqual(begin([stamp,['2','16','20','21']]).lease,replacement.lease);
+});
+
+test('viewport state keeps baked revisions distinct and preserves start and topology rules',()=>{
+  const base={operation:'manifest',projectId:'demo',revision:7,native:true,modelReady:true,jobs:[]};
+  assert.equal(planViewportState(base).textureUrl,null);
+  assert.equal(planViewportState({...base,native:false}).textureUrl,'/api/projects/demo/viewport/base');
+  const completed={status:'completed',revision:6,colorUrl:'/published',paintReport:{activeChannels:['color']}};
+  const stale=planViewportState({...base,jobs:[{...completed,status:'running',colorUrl:'/partial'},completed]});
+  assert.deepEqual([stale.status,stale.textureUrl,stale.textureRevision,stale.textureCurrent,stale.activeChannels],
+    ['ready','/published',6,false,['color']]);
+  assert.equal(planViewportState({...base,revision:6,jobs:[completed]}).textureCurrent,true);
+  const start={operation:'start',status:'idle',running:false,native:false,workflow:'pbr_paint',source:'旧稿.BLEND'};
+  assert.equal(planViewportState(start).status,'migration-required');
+  assert.equal(planViewportState({...start,running:true}).status,'running');
+  assert.throws(()=>planViewportState({...start,native:true}),/GLB 文件缺失/);
+  const topology={operation:'topology',registered:true,available:false,start:true};
+  assert.deepEqual(planViewportState(topology),{status:'running',launch:true});
+  assert.deepEqual(planViewportState({...topology,available:true}),{status:'ready'});
 });
 
 test('material geometry replays object then vertex commands without accumulating on polling',()=>{

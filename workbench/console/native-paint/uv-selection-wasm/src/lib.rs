@@ -1101,6 +1101,38 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn plan_viewport_state(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::geometry_cache::viewport_state(bytes) {
+            Ok(value) => reply(&serde_json::json!({"value": value})),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn open_viewport_read_cache() -> *mut super::geometry_cache::ViewportReadCache {
+        Box::into_raw(Box::new(super::geometry_cache::ViewportReadCache::default()))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn viewport_read_cache_command(
+        state: &mut super::geometry_cache::ViewportReadCache, pointer: *const u8, length: usize,
+    ) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match state.command(bytes) {
+            Ok(value) => reply(&value),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn free_viewport_read_cache(
+        state: *mut super::geometry_cache::ViewportReadCache,
+    ) {
+        drop(unsafe { Box::from_raw(state) });
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn legacy_viewport_cache_keys(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         match super::geometry_cache::viewport_keys(bytes) {

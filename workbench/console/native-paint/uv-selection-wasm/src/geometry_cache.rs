@@ -6,6 +6,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 
 const INVALID: &str = "建模缓存的修订或 UV 指纹不一致";
 const INVALID_FILE: &str = "建模缓存文件清单无效";
@@ -182,4 +183,164 @@ pub(super) fn file_checks(bytes: &[u8]) -> Result<Value, &'static str> {
         .collect::<Vec<_>>();
     let signature = serde_json::to_string(&in_flight).map_err(|_| INVALID_FILE)?;
     Ok(json!({"checks":checks,"signature":signature}))
+}
+
+type ReadKey = Vec<Option<String>>;
+type FileTimes = Vec<Option<[String; 4]>>;
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+enum ReadCommand {
+    Begin { key: ReadKey, files: FileTimes },
+    Reject { key: ReadKey, lease: u64 },
+}
+
+struct CachedRead {
+    files: FileTimes,
+    lease: u64,
+}
+
+#[derive(Default)]
+pub(super) struct ViewportReadCache {
+    reads: HashMap<ReadKey, CachedRead>,
+    next: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "operation",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum ViewportRequest {
+    Manifest {
+        project_id: String,
+        revision: u64,
+        native: bool,
+        model_ready: bool,
+        worker_status: Option<String>,
+        jobs: Vec<Value>,
+    },
+    Start {
+        status: String,
+        running: bool,
+        native: bool,
+        workflow: String,
+        source: String,
+    },
+    Topology {
+        registered: bool,
+        available: bool,
+        start: bool,
+        worker_status: Option<String>,
+    },
+}
+
+pub(super) fn viewport_state(bytes: &[u8]) -> Result<Value, &'static str> {
+    let request = serde_json::from_slice(bytes).map_err(|_| INVALID_VIEWPORT)?;
+    Ok(match request {
+        ViewportRequest::Manifest {
+            project_id,
+            revision,
+            native,
+            model_ready,
+            worker_status,
+            jobs,
+        } => {
+            let baked = jobs.iter().find(|job| {
+                job["status"] == "completed"
+                    && job["colorUrl"].as_str().is_some_and(|url| !url.is_empty())
+            });
+            let status = if model_ready {
+                "ready"
+            } else {
+                worker_status.as_deref().unwrap_or("idle")
+            };
+            if let Some(baked) = baked {
+                let texture_revision = &baked["revision"];
+                let mut texture = json!({
+                    "status": status, "materialUrls": baked["materialUrls"],
+                    "textureUrl": baked["colorUrl"], "textureRevision": texture_revision,
+                    "textureLabel": format!("已烘焙贴图 · r{texture_revision}"),
+                    "textureCurrent": texture_revision.as_u64()==Some(revision),
+                });
+                if let Some(channels) = baked["paintReport"].get("activeChannels") {
+                    texture["activeChannels"] = channels.clone();
+                }
+                texture
+            } else {
+                json!({
+                    "status": status, "materialUrls": null, "textureRevision": null,
+                    "textureUrl": (!native).then(|| format!("/api/projects/{project_id}/viewport/base")),
+                    "textureLabel": "原始 UV 贴图", "textureCurrent": false,
+                })
+            }
+        }
+        ViewportRequest::Start {
+            status,
+            running,
+            native,
+            workflow,
+            source,
+        } => {
+            if matches!(status.as_str(), "ready" | "running") {
+                json!({"reuse":true})
+            } else if running {
+                json!({"status":"running"})
+            } else if native {
+                return Err("已登记的 GLB 文件缺失");
+            } else if workflow == "pbr_paint"
+                && source
+                    .rsplit_once('.')
+                    .is_some_and(|(_, suffix)| suffix.eq_ignore_ascii_case("blend"))
+            {
+                json!({"status":"migration-required",
+                    "error":"旧工程没有视口 GLB。请使用「文件 → 迁移为 GLB 工程」继续。"})
+            } else {
+                json!({"launch":true})
+            }
+        }
+        ViewportRequest::Topology {
+            registered,
+            available,
+            start,
+            worker_status,
+        } => {
+            if !registered {
+                json!({"status":"waiting"})
+            } else if available {
+                json!({"status":"ready"})
+            } else if !start || worker_status.as_deref() == Some("running") {
+                json!({"status":worker_status.as_deref().unwrap_or("idle")})
+            } else {
+                json!({"status":"running","launch":true})
+            }
+        }
+    })
+}
+
+impl ViewportReadCache {
+    pub(super) fn command(&mut self, input: &[u8]) -> Result<Value, &'static str> {
+        match serde_json::from_slice(input).map_err(|_| INVALID_FILE)? {
+            ReadCommand::Begin { key, files } => {
+                if let Some(hit) = self.reads.get(&key).filter(|entry| entry.files == files) {
+                    return Ok(json!({"lease":hit.lease,"read":false}));
+                }
+                self.next += 1;
+                let lease = self.next;
+                let replaced = self.reads.insert(key, CachedRead { files, lease });
+                Ok(json!({"lease":lease,"read":true,"replaced":replaced.map(|entry| entry.lease)}))
+            }
+            ReadCommand::Reject { key, lease } => {
+                if self
+                    .reads
+                    .get(&key)
+                    .is_some_and(|entry| entry.lease == lease)
+                {
+                    self.reads.remove(&key);
+                }
+                Ok(Value::Null)
+            }
+        }
+    }
 }
