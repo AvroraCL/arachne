@@ -108,7 +108,7 @@ fn check_lights(value: Value) -> Result<Vec<Light>, &'static str> {
         .collect()
 }
 
-fn check(mut value: Value) -> Result<Value, &'static str> {
+pub(super) fn check(mut value: Value) -> Result<Value, &'static str> {
     const FIELDS: [&str; 7] = [
         "preset",
         "lightStrength",

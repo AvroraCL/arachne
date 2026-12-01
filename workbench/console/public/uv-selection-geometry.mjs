@@ -1263,6 +1263,7 @@ export function materialMaskPresent({image,base,strokes,effects,explicit}){
 export const validateMaterialStackProperties=request=>projectJSON('validate_material_stack',request);
 export const processTextureSets=request=>projectJSON('process_texture_sets',request);
 export const processMaterialDelivery=request=>projectJSON('process_material_delivery',request);
+export const processPathTraceDelivery=(request,header)=>projectJSON('process_path_trace_delivery',request,header);
 export function texturePresetCatalog(){
   requireKernel();
   return kernelReply(kernel.texture_preset_catalog(),readProjectJSON);

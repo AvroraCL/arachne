@@ -13,7 +13,7 @@ pub(crate) fn output_size(
 }
 
 #[cfg(any(test, target_arch = "wasm32"))]
-fn valid_normalized([left, top, right, bottom]: [f64; 4]) -> bool {
+pub(crate) fn valid_normalized([left, top, right, bottom]: [f64; 4]) -> bool {
     [left, top, right, bottom]
         .into_iter()
         .all(|value| (0.0..=1.0).contains(&value))
@@ -22,7 +22,7 @@ fn valid_normalized([left, top, right, bottom]: [f64; 4]) -> bool {
 }
 
 #[cfg(any(test, target_arch = "wasm32"))]
-fn normalized_pixels([width, height]: [u32; 2], [left, top, right, bottom]: [f64; 4]) -> [u32; 4] {
+pub(crate) fn normalized_pixels([width, height]: [u32; 2], [left, top, right, bottom]: [f64; 4]) -> [u32; 4] {
     let pair = |low: f64, high: f64, extent: u32| {
         let start = ((low * f64::from(extent)).round() as u32).min(extent - 4);
         let end = ((high * f64::from(extent)).round() as u32).max(start + 4);

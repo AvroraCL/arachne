@@ -88,6 +88,7 @@ mod profile;
 mod profile_gltf;
 mod preview_request;
 mod render_appearance;
+mod render_bookmarks;
 #[path = "../../render_appearance_report.rs"]
 mod render_appearance_report;
 mod render_camera;
@@ -108,6 +109,9 @@ mod transfer;
 mod working_display;
 mod working_colors;
 mod render_output;
+mod path_trace_delivery;
+#[path = "../../png_header.rs"]
+mod png_header;
 mod render_options;
 mod render_preferences;
 mod render_scene;
@@ -424,6 +428,13 @@ mod wasm {
     pub unsafe extern "C" fn process_material_delivery(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::material_delivery::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn process_path_trace_delivery(pointer: *const u8, length: usize, request_length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        let (request, header) = bytes.split_at(request_length);
+        reply(&super::path_trace_delivery::process(request, header))
     }
 
     #[no_mangle]

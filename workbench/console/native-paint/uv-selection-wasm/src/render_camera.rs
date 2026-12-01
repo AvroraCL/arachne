@@ -23,7 +23,7 @@ fn distance(a: Vector, b: Vector) -> f64 {
     length(std::array::from_fn(|i| a[i] - b[i]))
 }
 
-fn check_optics(value: &Value, key_count: usize) -> Result<Value, &'static str> {
+pub(super) fn check_optics(value: &Value, key_count: usize) -> Result<Value, &'static str> {
     let values = value
         .as_object()
         .filter(|_| key_count == 2 + LIMITS.len())

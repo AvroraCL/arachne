@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 #[derive(Serialize)]
 pub(super) struct ExrSpace {
-    label: &'static str,
+    pub(super) label: &'static str,
     pub(super) primaries: [f64; 8],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) matrix: Option<[f64; 9]>,

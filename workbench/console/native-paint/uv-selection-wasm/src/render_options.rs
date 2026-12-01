@@ -82,7 +82,7 @@ pub(super) fn render_passes(raw: &Value, width: f64, height: f64) -> Result<Vec<
         .collect())
 }
 
-fn camera(raw: Option<&Value>) -> Result<Value> {
+pub(super) fn camera(raw: Option<&Value>) -> Result<Value> {
     let Some(raw) = raw.filter(|raw| !raw.is_null()) else {
         return Ok(Value::Null);
     };
@@ -107,7 +107,7 @@ fn camera(raw: Option<&Value>) -> Result<Value> {
     }))
 }
 
-fn options(raw: &Value, min_dimension: f64, catalog: &Catalog) -> Result<Value> {
+pub(super) fn options(raw: &Value, min_dimension: f64, catalog: &Catalog) -> Result<Value> {
     let raw = raw.as_object().ok_or(INVALID)?;
     let Limits {
         max_dimension,
@@ -335,6 +335,9 @@ enum Request {
         request: super::render_preferences::Request,
         catalog: Catalog,
     },
+    Bookmarks {
+        request: super::render_bookmarks::Request,
+    },
     Output {
         request: super::render_output::Request,
     },
@@ -364,6 +367,7 @@ pub(super) fn process(payload: &[u8]) -> Result<Value> {
         Request::LightPaths { raw } => Ok(Value::Object(cycles_light_paths::checked(&raw)?)),
         Request::LightPathCatalog => Ok(cycles_light_paths::schema()),
         Request::Delivery { request, catalog } => request.apply(&catalog),
+        Request::Bookmarks { request } => request.apply(),
         Request::Output { request } => Ok(request.apply()?),
         Request::Passes { raw, width, height } => Ok(json!(render_passes(&raw, width, height)?)),
         Request::PassCatalog => {

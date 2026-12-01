@@ -6,7 +6,6 @@ import {spawn} from 'node:child_process';
 import {StringDecoder} from 'node:string_decoder';
 import {ROOT,projectDir,read,list} from './store.mjs';
 import {cyclesResource} from './cycles-resource.mjs';
-import {renderBookmarkLimit} from './public/paint-delivery-options.mjs';
 import {renderOptionsCatalog} from './public/cycles-limits.mjs';
 import {processRenderOptions} from './public/uv-selection-geometry.mjs';
 import {callProjectFileKernel,callProjectKernel} from './project-transaction.mjs';
@@ -136,7 +135,7 @@ export function submitRenderBatch(doc,{revision,requestId,bookmarkIds,settings})
     ?listJobs(doc.id).filter(job=>typeof job.requestId==='string'&&job.requestId.startsWith(requestId+':')):[];
   const byId=new Map(existing.map(job=>[job.id,job]));
   const planned=planSubmission({kind:'batch',revision,requestId:requestId??null,bookmarkIds:bookmarkIds??null,
-    settings:settings??null,bookmarks:doc.paint.renderBookmarks??[],existing:existing.map(submissionRecord),limit:renderBookmarkLimit});
+    settings:settings??null,bookmarks:doc.paint.renderBookmarks??[],existing:existing.map(submissionRecord)});
   const next=[];
   const items=planned.map(({reuse,fields})=>{
     if(reuse)return byId.get(reuse);

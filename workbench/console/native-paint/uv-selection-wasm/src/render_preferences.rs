@@ -349,6 +349,81 @@ fn check_preset(mut raw: Object, catalog: &Catalog) -> Result<Object> {
     capture_preset(&Value::Object(update(&Value::Null, raw, catalog)?), catalog)
 }
 
+fn preset_fields(value: Value) -> Result<Object> {
+    match value {
+        Value::Object(fields) => Ok(fields),
+        _ => Err("工程渲染预设无效".into()),
+    }
+}
+
+fn load_preset(raw: Value, device: Value, catalog: &Catalog) -> Result<Object> {
+    let mut patch = check_preset(preset_fields(raw)?, catalog)?;
+    patch.shift_remove("version");
+    patch.insert("device".into(), device);
+    update(&Value::Null, patch, catalog)
+}
+
+fn resolve_project(
+    request: Value,
+    preset: Value,
+    saved_camera: Value,
+    catalog: &Catalog,
+) -> Result<Value> {
+    let flag = |key| {
+        request
+            .get(key)
+            .map_or(Some(false), Value::as_bool)
+            .ok_or("工程渲染选项无效")
+    };
+    let use_camera = flag("useProjectCamera")?;
+    let use_preset = flag("useProjectPreset")?;
+    let raw = request.get("settings");
+    let normalize =
+        |raw| super::render_options::options(raw, catalog.limits.min_dimension, catalog);
+    if use_preset {
+        if preset.is_null() {
+            return Err("请先保存工程渲染预设".into());
+        }
+        if raw.is_some_and(|raw| {
+            !raw.as_object()
+                .is_some_and(|values| values.keys().all(|key| key == "device"))
+        }) {
+            return Err("使用工程渲染预设时只可指定本机渲染设备".into());
+        }
+        let device = raw
+            .and_then(|raw| raw.get("device"))
+            .filter(|value| !value.is_null())
+            .cloned()
+            .unwrap_or(json!("auto"));
+        let mut preferences = load_preset(preset, device, catalog)?;
+        if use_camera {
+            preferences.insert("framing".into(), json!("saved"));
+        }
+        let captured = capture(
+            &Value::Object(preferences),
+            Value::Null,
+            saved_camera,
+            catalog,
+        )?;
+        return Ok(json!({"settings":normalize(&Value::Object(captured))?}));
+    }
+    if !use_camera {
+        return Ok(json!({"passthrough":true}));
+    }
+    if raw
+        .and_then(|raw| raw.get("camera"))
+        .is_some_and(|camera| !camera.is_null())
+    {
+        return Err("工程渲染相机和指定相机只能选择一个".into());
+    }
+    if saved_camera.is_null() {
+        return Err("请先保存工程的渲染相机".into());
+    }
+    let mut settings = normalize(raw.filter(|raw| !raw.is_null()).unwrap_or(&json!({})))?;
+    settings["camera"] = saved_camera;
+    Ok(json!({"settings":settings}))
+}
+
 #[derive(Deserialize)]
 #[serde(
     tag = "action",
@@ -382,19 +457,24 @@ pub(super) enum Request {
         raw: Value,
         device: Value,
     },
+    ResolveProject {
+        request: Value,
+        #[serde(default)]
+        preset: Value,
+        #[serde(default)]
+        saved_camera: Value,
+    },
 }
 
 impl Request {
     pub(super) fn apply(self, catalog: &Catalog) -> Result<Value> {
-        let preset_fields = |value: Value| match value {
-            Value::Object(fields) => Ok(fields),
-            _ => Err("工程渲染预设无效".to_owned()),
-        };
         let result = match self {
             Self::Catalog => {
                 let sizes: IndexMap<_, _> = SIZES.into_iter().collect();
                 let quality: IndexMap<_, _> = QUALITY.into_iter().collect();
-                return Ok(json!({"sizes": sizes, "quality": quality}));
+                return Ok(
+                    json!({"sizes": sizes, "quality": quality,"bookmarkLimit":super::render_bookmarks::LIMIT}),
+                );
             }
             Self::Normalize { raw } => normalize(&raw, catalog).fields,
             Self::Editor { raw } => editor_values(&raw, catalog),
@@ -410,12 +490,12 @@ impl Request {
             } => capture(&raw, camera, saved_camera, catalog)?,
             Self::CapturePreset { raw } => capture_preset(&raw, catalog)?,
             Self::CheckPreset { raw } => check_preset(preset_fields(raw)?, catalog)?,
-            Self::LoadPreset { raw, device } => {
-                let mut patch = check_preset(preset_fields(raw)?, catalog)?;
-                patch.shift_remove("version");
-                patch.insert("device".into(), device);
-                update(&Value::Null, patch, catalog)?
-            }
+            Self::LoadPreset { raw, device } => load_preset(raw, device, catalog)?,
+            Self::ResolveProject {
+                request,
+                preset,
+                saved_camera,
+            } => return resolve_project(request, preset, saved_camera, catalog),
         };
         Ok(Value::Object(result))
     }

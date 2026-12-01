@@ -1,5 +1,4 @@
 import {cyclesLimits,renderOptionsCatalog} from './public/cycles-limits.mjs';
-import {captureDeliverySettings,renderPresetPreferences} from './public/paint-delivery-options.mjs';
 import {processRenderOptions} from './public/uv-selection-geometry.mjs';
 
 function serializableOptions(raw){
@@ -18,17 +17,9 @@ export function pathTraceOptions(raw={}){
 }
 
 export function resolvePaintRenderSettings(paint,{settings,useProjectCamera,useProjectPreset}){
-  if([useProjectCamera,useProjectPreset].some(value=>value!==undefined&&typeof value!=='boolean'))
-    throw Error('工程渲染选项无效');
-  if(useProjectPreset){
-    if(!paint.renderPreset)throw Error('请先保存工程渲染预设');
-    if(settings!==undefined&&(!settings||typeof settings!=='object'||Array.isArray(settings)||Object.keys(settings).some(key=>key!=='device')))
-      throw Error('使用工程渲染预设时只可指定本机渲染设备');
-    const preferences=renderPresetPreferences(paint.renderPreset,settings?.device??'auto');
-    return cyclesOptions(captureDeliverySettings(useProjectCamera?{...preferences,framing:'saved'}:preferences,null,paint.renderCamera));
-  }
-  if(!useProjectCamera)return settings;
-  if(settings?.camera!=null)throw Error('工程渲染相机和指定相机只能选择一个');
-  if(!paint.renderCamera)throw Error('请先保存工程的渲染相机');
-  return {...cyclesOptions(settings??{}),camera:paint.renderCamera};
+  const result=processRenderOptions({operation:'delivery',catalog:renderOptionsCatalog,request:{
+    action:'resolveProject',request:{settings:serializableOptions(settings),useProjectCamera,useProjectPreset},
+    preset:paint.renderPreset,savedCamera:paint.renderCamera
+  }});
+  return result.passthrough?settings:result.settings;
 }

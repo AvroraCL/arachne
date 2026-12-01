@@ -2,7 +2,7 @@ import {renderOptionsCatalog} from './cycles-limits.mjs';
 import {processRenderOptions} from './uv-selection-geometry.mjs';
 
 const delivery=request=>processRenderOptions({operation:'delivery',request,catalog:renderOptionsCatalog});
-export const {sizes:deliverySizes,quality:deliveryQuality}=delivery({action:'catalog'});
+export const {sizes:deliverySizes,quality:deliveryQuality,bookmarkLimit:renderBookmarkLimit}=delivery({action:'catalog'});
 
 // JSON normally omits undefined fields and turns non-finite numbers into null.
 // Preserve explicit clears and keep invalid patch values distinct from null.
@@ -48,13 +48,19 @@ export function createRenderPreferences(initial){
   };
 }
 
-export const renderBookmarkLimit=24;
-
+const bookmarks=request=>processRenderOptions({operation:'bookmarks',request});
+function encodeBookmark(entry){
+  if(!entry||typeof entry!=='object'||Array.isArray(entry)||!Object.hasOwn(entry,'name'))return entry;
+  const {name}=entry;
+  return {...entry,name:typeof name==='string'?Array.from({length:name.length},(_,i)=>name.charCodeAt(i)):null};
+}
+const encodeBookmarks=entries=>Array.isArray(entries)?entries.map(encodeBookmark):entries;
+const decodeBookmarks=entries=>entries?.map(entry=>({...entry,name:String.fromCharCode(...entry.name)}));
+export const checkedRenderCamera=value=>bookmarks({action:'camera',value});
+export const checkedRenderBookmarks=entries=>decodeBookmarks(bookmarks({action:'check',entries:encodeBookmarks(entries)}));
+export const editRenderBookmarks=(entries,command)=>decodeBookmarks(bookmarks({action:'edit',
+  entries:encodeBookmarks(entries),command:{...command,patch:encodeBookmark(command.patch)}}));
 export function sameDeliveryCamera(a,b){
   if(!a||!b)return a===b;
-  if(a.projection!==b.projection)return false;
-  const close=(x,y)=>Number.isFinite(x)&&Number.isFinite(y)&&Math.abs(x-y)<=1e-6*Math.max(1,Math.abs(x),Math.abs(y));
-  return ['eye','target','up'].every(key=>Array.isArray(a[key])&&Array.isArray(b[key])&&
-    a[key].length===3&&b[key].length===3&&a[key].every((value,i)=>close(value,b[key][i])))&&
-    ['fov','orthoHeight'].every(key=>close(a[key],b[key]));
+  return bookmarks({action:'sameCamera',a,b});
 }

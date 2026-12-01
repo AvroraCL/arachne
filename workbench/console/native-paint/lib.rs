@@ -172,6 +172,7 @@ mod render_region;
 mod render_readback;
 mod render_png;
 pub use render_png::{png_size_matches, write_render_png};
+mod png_header;
 mod render_exr;
 pub use render_exr::check_render_exr;
 mod cycles_outputs;

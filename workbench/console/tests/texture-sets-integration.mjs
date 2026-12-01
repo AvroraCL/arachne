@@ -7,6 +7,8 @@ import {once} from 'node:events';
 import {spawn,execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {pythonExecutable} from '../python-runtime.mjs';
+import {captureRenderPreset,updateDeliveryOptions} from '../public/paint-delivery-options.mjs';
+import {renderLightingDefaults} from '../public/render-lighting.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 
@@ -91,13 +93,58 @@ async function verifyTextureCommands(doc,route){
   assert.deepEqual(await frame('Latch'),masked);
   assert.deepEqual(await frame('Shell'),shell);
   console.log('PASS textured slot seeding, source roughness, independent UV masks, undo, redo and reopened pixels');
-  const glbSmoke=process.argv.includes('--glb-smoke'),archiveSmoke=process.argv.includes('--archive-smoke');
-  if(!glbSmoke&&!archiveSmoke)return;
   const finished=({id})=>until(async()=>{
     const job=await json(route+'/jobs/'+id);
     if(['failed','interrupted','cancelled'].includes(job.status))throw Error(job.error);
     return job.status==='completed'&&job;
   },id);
+  if(process.argv.includes('--render-smoke')){
+    const camera={projection:'perspective',eye:[0,0,3],target:[0,0,0],up:[0,1,0],fov:42,orthoHeight:2};
+    const base={width:160,height:128,samples:2,transparent:true};
+    const lighting={...renderLightingDefaults,lightStrength:.75};
+    await commands({op:'renderRegion',region:{enabled:true,crop:true,x0:.125,y0:.25,x1:.875,y1:.75}},
+      {op:'renderCamera',camera},{op:'renderBookmark',action:'add',id:'front',patch:{name:'  正面  ',camera,lighting,optics:'source'}},
+      {op:'renderPreset',preset:captureRenderPreset(updateDeliveryOptions({},{...base,framing:'saved',bitDepth:16,pngSpace:'display-p3'}))});
+    doc=await json(route);
+    assert.equal(doc.paint.renderBookmarks[0].name,'正面');
+    for(const output of [{fileFormat:'PNG',bitDepth:16,pngSpace:'display-p3'},
+      {fileFormat:'OPEN_EXR',bitDepth:16,exrSpace:'lin_ap1_scene'}]){
+      const pngOutput=output.fileFormat==='PNG';
+      const submitted=pngOutput
+        ?await json(paint+'/render',{revision:doc.revision,useProjectPreset:true,useProjectCamera:true,settings:{device:'cpu'}})
+        :(await json(paint+'/render-batch',{revision:doc.revision,requestId:'smoke',bookmarkIds:['front'],
+          settings:{...base,device:'cpu',...output}})).jobs[0];
+      const job=await finished(submitted);
+      const render=job.render,response=await fetch(origin+job.renderUrl);
+      assert.equal(response.status,200);
+      const png=Buffer.from(await response.arrayBuffer());
+      assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20),png[24],png[25]],
+        [120,64,output.fileFormat==='PNG'?16:8,6]);
+      assert.deepEqual(render.resolution,[120,64]);
+      assert.deepEqual(render.camera,camera);
+      assert.equal(render.samples,2);
+      assert.equal(render.pngSha256,createHash('sha256').update(png).digest('hex'));
+      assert.equal(render.textureSets.Latch.color,job.textureSetBakes.Latch.report.files['f_16xl_BaseColor.png']);
+      if(output.fileFormat==='PNG'){
+        assert.equal(render.pngSpace,'display-p3');
+        assert.notEqual(png.indexOf(Buffer.from('display-p3')), -1);
+      }else{
+        assert.deepEqual(render.cameraBookmark,{id:'front',name:'正面'});
+        assert.deepEqual(render.lighting,lighting);
+        assert.equal(render.optics,null);
+        const response=await fetch(origin+job.outputUrl);
+        assert.equal(response.status,200);
+        const exr=Buffer.from(await response.arrayBuffer());
+        assert.equal(exr.readUInt32LE(0),20000630);
+        assert.equal(render.colorInteropID,'lin_ap1_scene');
+        assert.equal(render.alphaMode,'premultiplied');
+        assert.equal(render.exrSha256,createHash('sha256').update(exr).digest('hex'));
+      }
+    }
+    console.log('PASS cropped 16-bit Display P3 PNG from the project preset and ACEScg EXR from a saved bookmark');
+  }
+  const glbSmoke=process.argv.includes('--glb-smoke'),archiveSmoke=process.argv.includes('--archive-smoke');
+  if(!glbSmoke&&!archiveSmoke)return;
   const preview=await finished(await json(paint+'/preview',{revision:doc.revision}));
   if(glbSmoke){
     const delivery=await finished(await json(paint+'/export-glb',{revision:doc.revision,previewId:preview.id,confirmed:true}));

@@ -1,6 +1,5 @@
 import {placedImageBounds,unionImageBounds} from './public/image-layout.mjs';
 import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
-import {defaultExrSpace,exrSpaces} from './public/render-exr-color.mjs';
 import {outputProfileMode} from './public/image-output-profile.mjs';
 import {documentFrame,previewDimensions,thumbnailDimensions} from './public/image-document-size.mjs';
 import {libraryFill} from './public/smart-material-placement.mjs';
@@ -29,8 +28,6 @@ import {execFile} from 'node:child_process';
 import {ROOT,list,read,commit,forkProject,projectDir,hash,atomic} from './store.mjs';
 import {resolveSource} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
-import {cyclesOptions} from './cycles-options.mjs';
-import {pngSizeIs} from './cycles-output.mjs';
 import {seedGlbSlotMaps,installGlbRegistration} from './model-registration.mjs';
 import {callProjectFileKernel,describeProjectPng,installProjectPng,checkProjectPngSnapshot,publishProjectPreparedAssets,
   describeProjectFont,validProjectFont,installProjectFont} from './project-transaction.mjs';
@@ -40,13 +37,14 @@ import {renderSceneObjects} from './render-scene-objects.mjs';
 import {renderPathTrace} from './path-trace-render.mjs';
 import {checkRenderAppearance} from './public/render-appearance.mjs';
 import {checkRenderLighting} from './public/render-lighting.mjs';
-import {checkRenderPreset,renderBookmarkLimit} from './public/paint-delivery-options.mjs';
+import {checkRenderPreset,checkedRenderCamera,checkedRenderBookmarks,editRenderBookmarks} from './public/paint-delivery-options.mjs';
 import {checkRenderVisibility,updateRenderVisibility} from './public/render-visibility.mjs';
 import {checkRenderOptics} from './public/render-optics.mjs';
-import {checkRenderRegion,renderRegionPixels} from './public/render-region.mjs';
+import {checkRenderRegion} from './public/render-region.mjs';
 import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,
   validateSelectionTransform,validateSavedMaterialSelection,validatePaintStroke,planFileUpload,planDocumentExport,
-  validateMaterialStackProperties,materialStackSchema,processTextureSets,processMaterialDelivery} from './public/uv-selection-geometry.mjs';
+  validateMaterialStackProperties,materialStackSchema,processTextureSets,processMaterialDelivery,
+  processPathTraceDelivery} from './public/uv-selection-geometry.mjs';
 import {layerParent,layerIsVisible,layerLockOwner,materialMaskFields} from './public/paint-layer-tree.mjs';
 import {applyMaterialLayerArrangement,planMaterialLayers} from './public/material-layer-plan.mjs';
 import {imageSelectionFields,uvShapePayload,maxUVFeather} from './public/uv-selection-region.mjs';
@@ -138,41 +136,6 @@ export async function savePaintCopy(doc,request){
     }
     return copyProjectAssets(path.join(projectDir(doc.id),'assets'),destination,assets);
   });
-}
-function checkedRenderCamera(value){
-  fields(value,['projection','eye','target','up','fov','orthoHeight']);
-  return cyclesOptions({camera:value}).camera;
-}
-function renderBookmarkName(name){
-  const title=typeof name==='string'?name.trim():'';
-  if(!title||title.length>80||/[\u0000-\u001f\u007f]/.test(title))throw Error('请输入有效的镜头名称');
-  return title;
-}
-function checkedRenderBookmarks(entries){
-  if(!Array.isArray(entries)||entries.length>renderBookmarkLimit)throw Error('工程最多保存 '+renderBookmarkLimit+' 个相机书签');
-  const ids=new Set();
-  return entries.map(entry=>{
-    const {id,name,camera,lighting,optics}=fields(entry,['id','name','camera','lighting','optics']);
-    if(typeof id!=='string'||!/^[-\w]{1,80}$/.test(id)||ids.has(id))throw Error('相机书签编号无效');
-    ids.add(id);
-    return {id,name:renderBookmarkName(name),camera:checkedRenderCamera(camera),
-      ...(lighting==null?{}:{lighting:checkRenderLighting(lighting)}),
-      ...(optics==null?{}:{optics:optics==='source'?'source':checkRenderOptics(optics)})};
-  });
-}
-function editRenderBookmark(paint,operation){
-  const {action,id,patch}=fields(operation,['op','action','id','patch']);
-  const bookmarks=paint.renderBookmarks??[],index=bookmarks.findIndex(entry=>entry.id===id);
-  if(action==='add'){
-    bookmarks.push({id,...fields(patch,['name','camera','lighting','optics'])});
-  }else{
-    if(index<0)throw Error('相机书签不存在');
-    if(action==='update')bookmarks[index]={...bookmarks[index],...fields(patch,['name','camera','lighting','optics'])};
-    else if(action==='remove')bookmarks.splice(index,1);
-    else throw Error('相机书签操作无效');
-  }
-  if(bookmarks.length)paint.renderBookmarks=checkedRenderBookmarks(bookmarks);
-  else delete paint.renderBookmarks;
 }
 function checkedSceneCursor(position){
   if(!vector(position,3,1e6))throw Error('三维游标坐标无效');
@@ -335,7 +298,11 @@ function applyOperations(next,operations,sourceVisibility,{compact=false,texture
       else p.sceneCursor=checkedSceneCursor(o.position);
       continue;
     }
-    if(op==='renderBookmark'){editRenderBookmark(p,o);continue;}
+    if(op==='renderBookmark'){
+      const bookmarks=editRenderBookmarks(p.renderBookmarks,o);
+      if(bookmarks)p.renderBookmarks=bookmarks;else delete p.renderBookmarks;
+      continue;
+    }
     if(op==='renderCamera'){
       fields(o,['op','camera']);
       if(o.camera===null){
@@ -1454,7 +1421,6 @@ export async function verifyPaintBake(doc,report,folder,{draft=false,binding,sig
     ({file:path.join(folder,file),sha256,pngSize:[size,size],changed:'预览贴图尺寸或指纹变化'}));
   await verifyFileBatch(checks,{signal});
 }
-export {pngSizeIs};
 function locateBakedMaps(maps,folder){
   for(const map of Object.values(maps))map.file=path.join(folder,map.file);
   return maps;
@@ -1553,12 +1519,10 @@ async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,r
 }
 
 async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,binding,stage,update,signal,registerBrowser}){
-  const bookmark=j.renderBookmark&&doc.paint.renderBookmarks?.find(item=>item.id===j.renderBookmark.id);
-  const renderLighting=bookmark?.lighting??doc.paint.renderLighting??null;
-  const renderAppearance=doc.paint.renderAppearance||null;
-  const renderOptics=bookmark?.optics==='source'?null:bookmark?.optics??doc.paint.renderOptics??null;
-  const renderVisibility=Object.keys(doc.paint.renderVisibility||{}).length?doc.paint.renderVisibility:null;
-  const settings=j.paintSettings,region=renderRegionPixels(doc.paint.renderRegion,settings.width,settings.height);
+  const settings=j.paintSettings,bookmark=j.renderBookmark;
+  const {renderLighting:lighting,renderAppearance:appearance,renderOptics:optics,renderVisibility:visibility,
+    renderRegion:region,renderBookmarks:bookmarks}=doc.paint;
+  const scene=processPathTraceDelivery({action:'scene',settings,bookmark,options:{lighting,appearance,optics,visibility,region,bookmarks}});
   const sets=Object.fromEntries(Object.entries(textureSetBakes??{}).map(([name,{report}])=>[name,deliveryReport(report)]));
   const {channels:applied,textureSets,textureSetHashes,textures,files:relativeFiles}=
     processMaterialDelivery({action:'render',report:deliveryReport(report),sets});
@@ -1570,34 +1534,21 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
   try{
     stage(j,'路径追踪渲染冻结修订');
     const result=await renderPathTrace({
-      settings,region,lighting:renderLighting,appearance:renderAppearance,optics:renderOptics,
-      material:doc.source.material,sourceMaterials:doc.paint.sourceMaterials,textureSets,channels:applied,modeling:doc.modeling,visibility:renderVisibility||{},
+      settings,...scene,visibility:scene.visibility??{},
+      material:doc.source.material,sourceMaterials:doc.paint.sourceMaterials,textureSets,channels:applied,modeling:doc.modeling,
       defaultVisibility:model.metadata.render_visibility||{}
     },files,{signal,registerBrowser,pngFile,exrFile:path.join(pending,'render.exr'),onSample:sample=>{
       if(!signal?.aborted)update(j,{progress:{phase:'sample',sample,total:settings.samples}});
     }});
-    const resolution=region?.output||[settings.width,settings.height];
-    const {header:preview,sha256:pngSha256}=result.stagedPng;
-    if(result.samples!==settings.samples||!pngSizeIs(preview,...resolution)||preview[24]!== (settings.fileFormat==='PNG'?settings.bitDepth:8)||
-       preview[25]!==6||
-       settings.camera&&!isDeepStrictEqual(settings.camera,result.camera))throw Error('渲染预览与冻结的出图设置不一致');
+    const {header,sha256:pngSha256}=result.stagedPng;
+    render=processPathTraceDelivery({action:'finish',revision:doc.revision,settings,scene,bookmark,
+      worker:{camera:result.camera,samples:result.samples,textureSampling:result.textureSampling,pngSha256,exrSha256:result.exrSha256},
+      proof:{modelSha256:model.sha256,uvSha256:model.uvSha256,materialFingerprint:report.materialFingerprint,
+        textures,textureSets:textureSetHashes}
+    },header);
     await verifyPaintBake(doc,report,input,{binding,signal});
     await verifyPaint(doc,{signal});
     if(await sha256File(model.file,{signal})!==model.sha256)throw Error('登记模型在出图过程中变化');
-    const {exrSha256}=result;
-    if(settings.fileFormat==='OPEN_EXR'&&!exrSha256)throw Error('路径追踪未返回 OpenEXR');
-    render={
-      engine:'PATH_TRACING',revision:doc.revision,resolution,frameResolution:[settings.width,settings.height],
-      ...(j.renderBookmark?{cameraBookmark:j.renderBookmark}:{}),
-      region,camera:result.camera,samples:result.samples,fileFormat:settings.fileFormat,bitDepth:settings.bitDepth,
-      transparent:settings.transparent,...(settings.pngSpace?{pngSpace:settings.pngSpace}:{}),...(exrSha256?{colorSpace:settings.exrSpace?exrSpaces[settings.exrSpace].label:'scene-linear sRGB',colorInteropID:settings.exrSpace??defaultExrSpace,alphaMode:'premultiplied'}:{}),
-      lighting:renderLighting,appearance:renderAppearance,optics:renderOptics,visibility:renderVisibility,
-      textureSampling:result.textureSampling,
-      ...(Object.keys(textureSetHashes).length?{textureSets:textureSetHashes}:{}),
-      modelSha256:model.sha256,uvSha256:model.uvSha256,materialFingerprint:report.materialFingerprint??null,
-      textures,
-      pngSha256,...(exrSha256?{exrSha256}:{}),sha256:exrSha256??pngSha256
-    };
     atomic(path.join(pending,'validation.json'),render);
     signal?.throwIfAborted();
     fs.renameSync(pending,out);

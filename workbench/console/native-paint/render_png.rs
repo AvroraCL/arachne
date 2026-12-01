@@ -9,18 +9,11 @@ use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::Path;
+pub use crate::png_header::png_size_matches;
 
 struct ColorTags {
     xy: [u32; 8],
     cicp: Option<[u8; 4]>,
-}
-
-pub fn png_size_matches(header: &[u8], [width, height]: [u32; 2]) -> bool {
-    header.len() >= 24
-        && &header[..8] == b"\x89PNG\r\n\x1a\n"
-        && &header[12..16] == b"IHDR"
-        && header[16..20] == width.to_be_bytes()
-        && header[20..24] == height.to_be_bytes()
 }
 
 pub(crate) fn fingerprint_render_png(

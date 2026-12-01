@@ -9,7 +9,7 @@ import {crc32,deflateSync,inflateSync} from 'node:zlib';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {renderPngBytes,writeRenderPng} from '../render-png-bytes.mjs';
 import {validateCyclesOutput} from '../cycles-output.mjs';
-import {normalizeDeliveryOptions,deliveryEditorValues,updateDeliveryOptions,captureDeliverySettings,captureRenderPreset,checkRenderPreset,renderPresetPreferences,createRenderPreferences,sameDeliveryCamera} from '../public/paint-delivery-options.mjs';
+import {normalizeDeliveryOptions,deliveryEditorValues,updateDeliveryOptions,captureDeliverySettings,captureRenderPreset,checkRenderPreset,renderPresetPreferences,createRenderPreferences,sameDeliveryCamera,editRenderBookmarks,checkedRenderBookmarks,renderBookmarkLimit} from '../public/paint-delivery-options.mjs';
 import {cyclesOptions,resolvePaintRenderSettings} from '../cycles-options.mjs';
 import {pendingRenderFor} from '../public/paint-render-results.mjs';
 import {OrthographicCamera,PerspectiveCamera,Vector3} from 'three';
@@ -17,7 +17,7 @@ import {applyProjectLens,projectFrame} from '../public/path-trace-camera.mjs';
 import {checkRenderOptics,matchesRenderOptics,renderOpticsDefaults} from '../public/render-optics.mjs';
 import {checkRenderAppearance,displayParameters,matchesRenderAppearance,renderAppearanceDefaults} from '../public/render-appearance.mjs';
 import {cyclesLightPathDefaults} from '../public/cycles-light-paths.mjs';
-import {planRenderTextures,processMaterialDelivery} from '../public/uv-selection-geometry.mjs';
+import {planRenderTextures,processMaterialDelivery,processPathTraceDelivery} from '../public/uv-selection-geometry.mjs';
 
 const camera={projection:'perspective',eye:[12,6,12],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:20};
 const advancedDefaults={device:'auto',adaptive:true,noiseThreshold:.01,maxBounces:12,transparent:false};
@@ -59,6 +59,32 @@ test('material archive plans keep numbered Unicode directories and reject incomp
   assert.equal(plan.sets[name].bake.files[prefix+'textures/f_16xl_BaseColor.png'],'color-hash');
   assert.throws(()=>processMaterialDelivery({...args,preset:'unreal-orm'}),/需要八通道/);
   assert.throws(()=>processMaterialDelivery({...args,preset:null}),/输出预设无效/);
+});
+test('render delivery checks the actual cropped PNG header and takes EXR metadata from the frozen scene',()=>{
+  const settings={width:128,height:96,samples:6,camera,fileFormat:'OPEN_EXR',bitDepth:16,
+    transparent:true,exrSpace:'lin_ap1_scene'};
+  const bookmark={id:'closeup',name:'面板'};
+  const scene=processPathTraceDelivery({action:'scene',settings,bookmark,options:{
+    lighting:{strength:1},optics:{shiftX:.4},visibility:{},bookmarks:[{id:'closeup',lighting:{strength:2},optics:'source'}],
+    region:{enabled:true,crop:true,x0:.25,y0:.125,x1:.75,y1:.625}
+  }});
+  assert.deepEqual(scene.region,{frame:[128,96],pixels:[32,12,96,60],crop:true,output:[64,48]});
+  assert.deepEqual(scene.lighting,{strength:2});
+  assert.equal(scene.optics,null);
+  const header=Buffer.from('89504e470d0a1a0a0000000d4948445200000040000000300806','hex');
+  const worker={samples:6,camera,pngSha256:'a'.repeat(64),exrSha256:'b'.repeat(64)};
+  const request={action:'finish',revision:3,settings,scene,bookmark,worker,
+    proof:{modelSha256:'c'.repeat(64),uvSha256:'d'.repeat(64),textures:{color:'digest'},textureSets:{}}};
+  const result=processPathTraceDelivery(request,header);
+  assert.equal(result.colorSpace,'ACEScg（AP1）');
+  assert.equal(result.colorInteropID,'lin_ap1_scene');
+  assert.equal(result.alphaMode,'premultiplied');
+  assert.equal(result.sha256,worker.exrSha256);
+  assert.deepEqual(result.cameraBookmark,bookmark);
+  assert.throws(()=>processPathTraceDelivery({...request,worker:{...worker,exrSha256:undefined}},header),/未返回 OpenEXR/);
+  assert.throws(()=>processPathTraceDelivery({...request,worker:{...worker,samples:4}},header),/冻结的出图设置/);
+  header[24]=16;
+  assert.throws(()=>processPathTraceDelivery(request,header),/冻结的出图设置/);
 });
 test('render texture budgets keep source extents and reduce only oversized uploads',()=>{
   const limits={width:384,height:384,maxEdge:8192,maxLayers:32,software:false};
@@ -244,6 +270,16 @@ test('camera changes invalidate a reviewed view while numerical jitter does not'
   same.eye[0]+=.1;assert.equal(sameDeliveryCamera(camera,same),false);
   assert.equal(sameDeliveryCamera(camera,{...camera,projection:'orthographic'}),false);
   assert.equal(sameDeliveryCamera(null,null),true);
+});
+test('camera bookmark edits preserve UTF-16 names, reject invalid replacements and clear the last bookmark',()=>{
+  const add={op:'renderBookmark',action:'add',id:'side',patch:{name:'\ufeff  侧面🧵  ',camera,optics:'source'}};
+  const entries=editRenderBookmarks(undefined,add);
+  assert.equal(entries[0].name,'侧面🧵');
+  assert.equal(entries[0].optics,'source');
+  assert.throws(()=>editRenderBookmarks(entries,add),/书签编号无效/);
+  assert.throws(()=>editRenderBookmarks(entries,{...add,action:'update',patch:{name:'一\n二'}}),/镜头名称/);
+  assert.throws(()=>checkedRenderBookmarks(Array(renderBookmarkLimit+1).fill(entries[0])),/最多保存 24 个/);
+  assert.equal(editRenderBookmarks(entries,{op:'renderBookmark',action:'remove',id:'side'}),undefined);
 });
 
 test('EXR primaries survive project presets and distinguish otherwise identical queued renders',()=>{

@@ -3,10 +3,6 @@ import {promisify} from 'node:util';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {exrSpaces} from './public/render-exr-color.mjs';
 
-const pngSignature=Buffer.from([137,80,78,71,13,10,26,10]);
-export const pngSizeIs=(bytes,width,height)=>bytes.length>=24&&bytes.subarray(0,8).equals(pngSignature)&&
-  bytes.toString('ascii',12,16)==='IHDR'&&bytes.readUInt32BE(16)===width&&bytes.readUInt32BE(20)===height;
-
 const execute=promisify(execFile);
 
 function exrArguments(file,width,height,bitDepth,channels,{compressionType=3,exrSpace,fingerprint=false,output}={}){

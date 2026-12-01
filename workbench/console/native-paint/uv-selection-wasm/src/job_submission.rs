@@ -30,7 +30,6 @@ pub(super) enum Request {
         settings: Value,
         bookmarks: Vec<Value>,
         existing: Vec<Value>,
-        limit: usize,
     },
 }
 
@@ -150,7 +149,6 @@ impl Request {
                 settings,
                 bookmarks,
                 existing,
-                limit,
             } => {
                 const INVALID: &str = "请选择有效且不重复的相机书签";
                 let request_id = request_id
@@ -165,7 +163,7 @@ impl Request {
                 let ids: Vec<&str> =
                     Deserialize::deserialize(&bookmark_ids).map_err(|_| INVALID)?;
                 if ids.is_empty()
-                    || ids.len() > limit
+                    || ids.len() > super::render_bookmarks::LIMIT
                     || ids.iter().collect::<HashSet<_>>().len() != ids.len()
                 {
                     return Err(INVALID.into());
