@@ -1410,11 +1410,12 @@ mod wasm {
 
     #[no_mangle]
     pub unsafe extern "C" fn process_surface_bindings(
-        pointer: *const u8, length: usize, request_len: usize
+        pointer: *const u8, length: usize, request_len: usize, bindings_len: usize
     ) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
-        let (request, bindings) = bytes.split_at(request_len);
-        match super::surface_bindings::process(bindings, request) {
+        let (request, payload) = bytes.split_at(request_len);
+        let (bindings, inputs) = payload.split_at(bindings_len);
+        match super::surface_bindings::process(bindings, inputs, request) {
             Ok(plan) => reply(&plan),
             Err(error) => reply(&serde_json::json!({"error": error})),
         }

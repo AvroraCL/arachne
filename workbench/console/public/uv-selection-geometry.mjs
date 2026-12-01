@@ -1849,8 +1849,13 @@ export function validateModelStateGeometry(state,pendingBinding){
   return projectJSON('validate_model_state',state??null,Uint8Array.of(Number(Boolean(pendingBinding))));
 }
 
-export function processSurfaceBindingsGeometry(bindings,items,pin){
-  return projectJSON('process_surface_bindings',{items,pin},encoder.encode(JSON.stringify(bindings)));
+export function processSurfaceBindingsGeometry(bindings,inputs,pin){
+  const snapshots=encoder.encode(JSON.stringify(bindings));
+  const metadata=encoder.encode(JSON.stringify(inputs));
+  const run=pin=>projectJSON('process_surface_bindings',{pin},snapshots,metadata);
+  if(!pin)return run();
+  const plan=run({reproject:pin.reproject,modelingAvailable:Boolean(pin.modeling)});
+  return plan.needsModel?run({reproject:pin.reproject,modelingAvailable:true,modeling:pin.modeling}):plan;
 }
 
 export const legacyHistoryBaseline=request=>projectJSON('legacy_history_baseline',request);

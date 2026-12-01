@@ -5,50 +5,41 @@ import {processSurfaceBindingsGeometry} from './public/uv-selection-geometry.mjs
 
 const original='original';
 export const surfaceBindingKey=modeling=>modelFingerprint({modeling})||original;
-function surfaceItems(paint,pin=false){
-  const nodes=[],items=[];
-  function add(node,metadata){
-    if(pin)nodes.push(node);
-    items.push({...metadata,binding:node.surfaceBinding});
-  }
-  for(const {mark} of Object.values(paint.sourceMaterials||{}))
-    if(mark&&(pin||mark.surfaceBinding!==undefined))add(mark,{kind:'mark'});
+const strokeFields=['strokes','maskStrokes'];
+function surfaceInputs(paint){
+  const marks=Object.values(paint.sourceMaterials??{}).map(({mark})=>mark);
   const stacks=[paint.layers,...Object.values(paint.textureSets??{}).map(set=>set.layers)];
-  for(const [stack,layers] of stacks.entries())for(const layer of layers){
-    const decal=layer.kind==='decal',uv=layer.space==='uv';
-    if(layer.surfaceBinding!==undefined||pin&&decal&&!uv)
-      add(layer,{kind:'layer',id:stack===0?layer.id:undefined,decal,uv});
-    for(const field of ['strokes','maskStrokes'])for(const stroke of layer[field]||[]){
-      if(isStrokeBlock(stroke)){
-        if(stroke.bindings?.length)add(stroke,{kind:'block',bindings:stroke.bindings});
-      }else{
-        const uv=stroke.uv===true,selection=Boolean(stroke.transformUV||stroke.clearUV);
-        if(stroke.surfaceBinding!==undefined||pin&&!uv&&!selection)
-          add(stroke,{kind:'stroke',uv,selection});
-      }
-    }
-  }
-  return {nodes,items};
+  // Keep stamps, compressed stroke data and projection images on the host.
+  const inputs={
+    marks:marks.map(mark=>mark?{surfaceBinding:mark.surfaceBinding}:null),
+    stacks:stacks.map(layers=>layers.map(layer=>({
+      id:layer.id,kind:layer.kind,space:layer.space,surfaceBinding:layer.surfaceBinding,
+      strokes:strokeFields.map(field=>(layer[field]??[]).map(stroke=>({
+        block:isStrokeBlock(stroke),bindings:stroke.bindings??undefined,surfaceBinding:stroke.surfaceBinding,
+        uv:stroke.uv===true,selection:Boolean(stroke.transformUV||stroke.clearUV)
+      })))
+    })))
+  };
+  return {marks,stacks,inputs};
 }
 
 export function validateSurfaceBindings(paint){
-  const {items}=surfaceItems(paint);
-  if(items.length||paint.surfaceBindings)processSurfaceBindingsGeometry(paint.surfaceBindings||{},items);
+  processSurfaceBindingsGeometry(paint.surfaceBindings||{},surfaceInputs(paint).inputs);
 }
 
 // Rebuild the table from authored surfaces, then apply only the checked changes.
 export function pinSurfaceInputs(doc,{reproject=[]}={}){
   const paint=doc.paint;if(!paint)return;
-  const {nodes,items}=surfaceItems(paint,true);
-  if(!items.length){delete paint.surfaceBindings;return;}
+  const {marks,stacks,inputs}=surfaceInputs(paint);
   const bindings=paint.surfaceBindings||{};
-  const needsModel=reproject.length||items.some(({kind,binding})=>kind!=='block'&&binding===undefined);
-  const {entries,edits}=processSurfaceBindingsGeometry(bindings,items,{modeling:needsModel?doc.modeling:undefined,reproject});
+  const {entries,edits}=processSurfaceBindingsGeometry(bindings,inputs,{modeling:doc.modeling,reproject});
   const nextBindings=entries.length?Object.fromEntries(entries.map(([key,source])=>
     [key,source==='retained'?bindings[key]:source==='original'?null:structuredClone(doc.modeling)])):null;
-  for(const [index,binding] of edits){
-    if(binding===null)delete nodes[index].surfaceBinding;
-    else nodes[index].surfaceBinding=binding;
+  for(const [indices,binding] of edits){
+    const [stack,index,field,stroke]=indices;
+    const node=indices.length===1?marks[stack]:field===undefined?stacks[stack][index]:stacks[stack][index][strokeFields[field]][stroke];
+    if(binding===null)delete node.surfaceBinding;
+    else node.surfaceBinding=binding;
   }
   if(nextBindings)paint.surfaceBindings=nextBindings;
   else delete paint.surfaceBindings;
