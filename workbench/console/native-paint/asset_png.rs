@@ -107,3 +107,10 @@ pub(crate) fn stage_asset(source: &Path, folder: &Path, buffer: &mut [u8]) -> Re
     }
     Ok(Asset { id, width, height })
 }
+
+/// Stage a generated project image under its content-addressed name.
+pub(crate) fn stage_project_png(source: &Path, scratch: &Path) -> Result<Asset> {
+    let prepared = scratch.join("prepared");
+    fs::create_dir(&prepared)?;
+    stage_asset(source, &prepared, &mut vec![0; 64 * 1024])
+}

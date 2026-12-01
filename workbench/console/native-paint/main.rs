@@ -94,6 +94,9 @@ fn main() -> ExitCode {
             personal_library_index::run(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "image-preview" =>
             arachne_paint::write_document_preview(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
+        [command, folder] if command == "prepare-image-asset" =>
+            arachne_paint::prepare_document_asset(io::stdin().lock(), Path::new(folder))
+                .and_then(|asset| serde_json::to_writer(io::stdout().lock(), &asset).map_err(Into::into)),
         [command] if command == "image-preview-worker" =>
             arachne_paint::run_document_previews(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "material-preview" =>
@@ -170,6 +173,11 @@ fn main() -> ExitCode {
         [command, console, workspace] if command == "stage-release-blender" =>
             release_blender::stage(Path::new(console), Path::new(workspace)).map_err(Into::into),
         [command, png, ico] if command == "release-ico" => arachne_paint::write_release_ico(Path::new(png), Path::new(ico)),
+        [command, style, fallback, primary] if command == "prepare-text-asset" =>
+            arachne_paint::prepare_text_asset(Path::new(style), Path::new(fallback), Path::new(primary))
+                .and_then(|(origin, asset)| serde_json::to_writer(io::stdout().lock(), &serde_json::json!({
+                    "origin":origin,"asset":asset
+                })).map_err(Into::into)),
         [command, style, fallback, output, primary] if command == "text-asset" =>
             arachne_paint::write_text_asset(Path::new(style),Path::new(fallback),Path::new(primary),Path::new(output))
                 .and_then(|origin| serde_json::to_writer(io::stdout().lock(), &origin).map_err(Into::into)),
@@ -252,6 +260,11 @@ fn main() -> ExitCode {
             && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
             if !flags.is_empty() { watch_owner(); }
             arachne_paint::rebuild_glb_surface(Path::new(config))
+        }
+        [command, config, flag] if command == "prepare-source-mark" && flag == "--owned" => {
+            watch_owner();
+            arachne_paint::prepare_source_material_mark(Path::new(config))
+                .and_then(|asset| serde_json::to_writer(io::stdout().lock(), &asset).map_err(Into::into))
         }
         [command, config, flags @ ..] if command == "source-mark"
             && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {

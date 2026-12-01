@@ -9,6 +9,8 @@ const MIB: usize = 1024 * 1024;
 #[serde(rename_all = "camelCase")]
 struct Request {
     image: bool,
+    #[serde(default)]
+    asset_stage: bool,
     export: bool,
     file: bool,
     clipboard: bool,
@@ -39,6 +41,15 @@ struct Plan {
 }
 
 fn plan(request: Request) -> Option<Plan> {
+    if request.asset_stage {
+        return (request.image && request.png).then_some(Plan {
+            command: "prepare-image-asset",
+            exact: false,
+            min_bytes: 2,
+            max_bytes: 4096,
+            overflow: "图像快照素材记录无效",
+        });
+    }
     let selection = request.selection.as_ref();
     let command = if request.export {
         "image-export"

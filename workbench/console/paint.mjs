@@ -587,6 +587,24 @@ function ensurePaintAsset(doc,{entry,existing,bytes,staging}){
     installProjectPng(folder,entry,existing,bytes);
   if(!installed)throw Error('涂装素材路径无效');
 }
+async function withPaintAssetStage(doc,consume){
+  const stage=await fsp.mkdtemp(path.join(projectDir(doc.id),'.file-import-'));
+  try{return await consume(stage);}
+  finally{await fsp.rm(stage,{recursive:true,force:true});}
+}
+
+function stagedPaintAsset(doc,stage,asset,name){
+  return {...describePaintAsset(doc,asset,name),staging:path.basename(stage)};
+}
+
+function withBakedImageAsset(doc,input,name,signal,consume){
+  return withPaintAssetStage(doc,async stage=>{
+    const bytes=await livePaint({...input,imagePng:true},{signal,assetStage:stage});
+    signal?.throwIfAborted();
+    return consume(stagedPaintAsset(doc,stage,JSON.parse(bytes),name));
+  });
+}
+
 function imageSnapshotPath(doc,id,label,grayscale=false){
   const folder=projectDir(doc.id),status=checkProjectPngSnapshot(folder,id,grayscale);
   if(!status||status==='invalidId')throw Error(label+'无效');
@@ -624,13 +642,12 @@ export async function captureImageCloneSource(doc,request,{signal}={}){
     input.paint.imageDocuments[documentId].layers=[raw];
     input.assets=Object.fromEntries(imageLayerAssets(raw).map(id=>[id,assetPath(doc,id)]));
   }
-  const pixels=await livePaint({...input,imagePng:true},{signal});
-  signal?.throwIfAborted();
-  const latest=read(doc.id);
-  if(latest.revision!==revision)throw revisionError(latest);
-  const png=describePng(doc,pixels,'像素取样',64);
-  ensurePaintAsset(doc,png);
-  return {asset:png.entry.id};
+  return withBakedImageAsset(doc,input,'像素取样',signal,png=>{
+    const latest=read(doc.id);
+    if(latest.revision!==revision)throw revisionError(latest);
+    ensurePaintAsset(doc,png);
+    return {asset:png.entry.id};
+  });
 }
 export function imageEdgeViewInput(doc,request){
   const {revision,documentId,layerId,view,selection}=fields(request,['revision','documentId','layerId','view','selection']);
@@ -694,14 +711,12 @@ export async function bakeImageLayers(doc,request,{signal}={}){
   const layers=visibleImageLayers(plan.render);
   input.paint.imageDocuments[documentId]={colorSpace:image.colorSpace,layers};
   input.assets=Object.fromEntries(layers.flatMap(layer=>imageLayerAssets(layer).map(id=>[id,assetPath(doc,id)])));
-  const pixels=await livePaint({...input,imagePng:true},{signal});
-  signal?.throwIfAborted();
-  const png=describePng(doc,pixels,plan.name+' · 像素',64);
-  return writePaintAsset(doc,revision,png,imageCombineLabels[action],next=>{
-    const target=next.paint.imageDocuments[documentId];
-    target.layers=applyImageCombine(target.layers,plan,png.entry.id);
-    validate(next);
-  }).document;
+  return withBakedImageAsset(doc,input,plan.name+' · 像素',signal,png=>
+    writePaintAsset(doc,revision,png,imageCombineLabels[action],next=>{
+      const target=next.paint.imageDocuments[documentId];
+      target.layers=applyImageCombine(target.layers,plan,png.entry.id);
+      validate(next);
+    }).document);
 }
 export async function meshMapOperation(doc,request,operation,signal,highModel){
   const plan=planMeshMapOperation(operation,request),{revision}=request;
@@ -902,28 +917,25 @@ export function importPaintFont(doc,request){
   },'添加工程字体');
   return {document,id};
 }
-async function withRenderedText(doc,style,consume,signal){
-  const assetFolder=path.join(projectDir(doc.id),'assets');
-  fs.mkdirSync(assetFolder,{recursive:true});
-  const scratch=fs.mkdtempSync(path.join(assetFolder,'.text-'));
-  try{
-    const input=path.join(scratch,'text.json'),output=path.join(scratch,'text.png');
-    fs.writeFileSync(input,JSON.stringify(style));
+function withRenderedText(doc,style,consume,signal){
+  return withPaintAssetStage(doc,async stage=>{
+    const input=path.join(stage,'text.json');
+    await fsp.writeFile(input,JSON.stringify(style));
     const files=textFonts[style.font||'sourceHan']?.paths;
     const primary=files?path.join(ROOT,'public',files[style.weight===700&&files.length===2?1:0]):await paintFontFile(doc,style.font);
-    let origin;
+    let prepared;
     try{
-      const {stdout}=await renderTextFile(paintToolsExecutable(),['text-asset',
-        input,path.join(ROOT,'public',textFonts.sourceHan.paths[0]),output,primary],
+      const {stdout}=await renderTextFile(paintToolsExecutable(),['prepare-text-asset',
+        input,path.join(ROOT,'public',textFonts.sourceHan.paths[0]),primary],
       {windowsHide:true,timeout:10_000,maxBuffer:256*1024,signal});
-      origin=JSON.parse(stdout);
+      prepared=JSON.parse(stdout);
     }catch(error){
       if(signal?.aborted)throw error;
       throw Error(error.stderr?.trim().split(/\r?\n/).at(-1)||'无法生成文字贴图');
     }
-    const png=describePng(doc,fs.readFileSync(output),textLayerName(style)+'.png');
-    return await consume(png,output,origin);
-  }finally{fs.rmSync(scratch,{recursive:true,force:true});}
+    const png=stagedPaintAsset(doc,stage,prepared.asset,textLayerName(style)+'.png');
+    return consume(png,path.join(stage,'prepared','paint-'+prepared.asset.id+'.png'),prepared.origin);
+  });
 }
 function replaceTextLayer(doc,layer,style,entry,assetField,origin){
   const old=asset(doc,layer[assetField]);
@@ -986,52 +998,54 @@ export async function savePaintText(doc,{revision,text,placement,layerId,documen
   requireUnlocked(layers,target);
   const place=placement===undefined?null:fields(placement,inImage?['x','y','index','parentId','anchor']:['x','y','parentId']);
   if((target&&place)||(!target&&(!place||!unit(place.x)||!unit(place.y)||place.anchor!==undefined&&place.anchor!=='start')))throw Error('文字放置位置无效');
-  const {png,origin}=await withRenderedText(doc,style,(png,_file,origin)=>({png,origin}));
-  const current=read(doc.id);
-  if(current.revision!==revision)throw revisionError(current);
-  const name=textLayerName(style),{entry}=png;
-  const {width,height}=entry,edge=Math.max(width,height);
-  if(target&&isDeepStrictEqual(target.text,style)){
-    if(target[assetField]===entry.id){
-      ensurePaintAsset(current,png);
-      return {document:current,asset:entry,layerId};
+  return withRenderedText(doc,style,(png,_file,origin)=>{
+    const current=read(doc.id);
+    if(current.revision!==revision)throw revisionError(current);
+    const name=textLayerName(style),{entry}=png;
+    const {width,height}=entry,edge=Math.max(width,height);
+    if(target&&isDeepStrictEqual(target.text,style)){
+      if(target[assetField]===entry.id){
+        ensurePaintAsset(current,png);
+        return {document:current,asset:entry,layerId};
+      }
+      // Earlier encoders produced different PNG bytes for the same text pixels.
+      const previous=asset(current,target[assetField]);
+      try{
+        if(sha256(previous?.id)&&hash(path.join(projectDir(doc.id),'assets','paint-'+previous.id+'.png'))===previous.id)
+          return {document:current,asset:previous,layerId};
+      }catch(error){if(error.code!=='ENOENT')throw error;}
     }
-    // Earlier encoders produced different PNG bytes for the same text pixels.
-    const previous=asset(current,target[assetField]);
-    try{
-      if(sha256(previous?.id)&&hash(path.join(projectDir(doc.id),'assets','paint-'+previous.id+'.png'))===previous.id)
-        return {document:current,asset:previous,layerId};
-    }catch(error){if(error.code!=='ENOENT')throw error;}
-  }
-  let selected=layerId;
-  const result=writePaintAsset(current,revision,png,target?'编辑文字层':'添加文字层',p=>{
-    const currentLayers=inImage?p.paint.imageDocuments[documentId].layers:p.paint.layers;
-    const existingLayer=target&&currentLayers.find(item=>item.id===layerId);
-    if(existingLayer){
-      replaceTextLayer(p,existingLayer,style,entry,assetField,origin);
-    }else if(inImage){
-      selected=crypto.randomUUID();
-      const [left,top]=style.box?paragraphOrigin(style):origin??[0,0];
-      const x=place.anchor==='start'?place.x+(width/2-left)/4096:place.x;
-      const y=place.anchor==='start'?place.y+(height/2-top)/4096:place.y;
-      applyOperations(p,[{op:'image',action:'addLayer',documentId,layerId:selected,kind:'image',index:place.index,parentId:place.parentId,
-        patch:{asset:entry.id,name,x,y,scale:Math.max(.01,edge/4096)}}]);
-      const added=currentLayers.find(item=>item.id===selected);
-      added.text=style;
-      if(place.anchor==='start'&&!style.box&&origin)added.textOrigin=origin;
-    }else{
-      const known=new Set(p.paint.layers.map(item=>item.id));
-      applyOperations(p,[{op:'add',kind:'decal',parentId:place.parentId,patch:{
-        image:entry.id,name,space:'uv',x:place.x,y:place.y,scale:Math.max(.01,edge/4096)
-      }}]);
-      const layer=p.paint.layers.find(item=>!known.has(item.id));
-      layer.text=style;
-      selected=layer.id;
-    }
-    validate(p);
+    let selected=layerId;
+    const result=writePaintAsset(current,revision,png,target?'编辑文字层':'添加文字层',p=>{
+      const currentLayers=inImage?p.paint.imageDocuments[documentId].layers:p.paint.layers;
+      const existingLayer=target&&currentLayers.find(item=>item.id===layerId);
+      if(existingLayer){
+        replaceTextLayer(p,existingLayer,style,entry,assetField,origin);
+      }else if(inImage){
+        selected=crypto.randomUUID();
+        const [left,top]=style.box?paragraphOrigin(style):origin??[0,0];
+        const x=place.anchor==='start'?place.x+(width/2-left)/4096:place.x;
+        const y=place.anchor==='start'?place.y+(height/2-top)/4096:place.y;
+        applyOperations(p,[{op:'image',action:'addLayer',documentId,layerId:selected,kind:'image',index:place.index,parentId:place.parentId,
+          patch:{asset:entry.id,name,x,y,scale:Math.max(.01,edge/4096)}}]);
+        const added=currentLayers.find(item=>item.id===selected);
+        added.text=style;
+        if(place.anchor==='start'&&!style.box&&origin)added.textOrigin=origin;
+      }else{
+        const known=new Set(p.paint.layers.map(item=>item.id));
+        applyOperations(p,[{op:'add',kind:'decal',parentId:place.parentId,patch:{
+          image:entry.id,name,space:'uv',x:place.x,y:place.y,scale:Math.max(.01,edge/4096)
+        }}]);
+        const layer=p.paint.layers.find(item=>!known.has(item.id));
+        layer.text=style;
+        selected=layer.id;
+      }
+      validate(p);
+    });
+    return {...result,layerId:selected};
   });
-  return {...result,layerId:selected};
 }
+
 export async function verifyPaint(doc,{signal}={}){
   const assets=Object.keys(doc.paint.assets).map(id=>({file:assetPath(doc,id),sha256:id,changed:'涂装素材指纹变化'}));
   await verifyFileBatch([...registeredChecks(doc),...assets],{signal});
@@ -1510,19 +1524,21 @@ export async function placeSourceMark(doc,{revision,name,image,projector},{signa
   if(doc.source.format!=='glb'||doc.source.material===name||!(await renderSceneObjects(doc)).materials.includes(name)||!asset(doc,image))
     throw Error('请选择原生 GLB 的附属材质和工程中的 PNG');
   checkProjector(projector);
-  const scratch=await fsp.mkdtemp(path.join(projectDir(doc.id),'mark-'));
-  try{
+  return withPaintAssetStage(doc,async scratch=>{
     const input=path.join(scratch,'input.json'),output=path.join(scratch,'mark.png');
     atomic(input,{model:doc.source.reviewSource,steps:doc.modeling?.steps||[],name,projector,image:assetPath(doc,image),output});
-    try{await renderTextFile(paintToolsExecutable(),['source-mark',input,'--owned'],{signal,windowsHide:true});}
-    catch(error){signal?.throwIfAborted();throw Error(error.stderr?.trim()||'投影标记计算失败');}
-    const png=describePng(doc,await fsp.readFile(output),name+' · 标记覆盖',64);
+    let prepared;
+    try{
+      const {stdout}=await renderTextFile(paintToolsExecutable(),['prepare-source-mark',input,'--owned'],{signal,windowsHide:true});
+      prepared=JSON.parse(stdout);
+    }catch(error){signal?.throwIfAborted();throw Error(error.stderr?.trim()||'投影标记计算失败');}
+    const png=stagedPaintAsset(doc,scratch,prepared,name+' · 标记覆盖');
     signal?.throwIfAborted();
-    return commit(doc.id,revision,next=>{
-      ensurePaintAsset(next,png);next.paint.assets[png.entry.id]=png.entry;
+    return writePaintAsset(doc,revision,png,'投放材质标记',next=>{
       next.paint.sourceMaterials??={};
       next.paint.sourceMaterials[name]={...next.paint.sourceMaterials[name],mark:{image,coverage:png.entry.id,projector}};
-      pinSurfaceInputs(next);validate(next);return next;
-    },'投放材质标记');
-  }finally{await fsp.rm(scratch,{recursive:true,force:true});}
+      pinSurfaceInputs(next);
+      validate(next);
+    }).document;
+  });
 }

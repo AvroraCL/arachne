@@ -67,6 +67,16 @@ impl Projector {
 }
 
 pub fn project_source_material_mark(config: &Path) -> Result<()> {
+    project_mark(config).map(drop)
+}
+
+pub fn prepare_source_material_mark(config: &Path) -> Result<crate::asset_png::Asset> {
+    let output = project_mark(config)?;
+    let folder = config.parent().ok_or("标记贴图暂存路径无效")?;
+    crate::asset_png::stage_project_png(&output, folder)
+}
+
+fn project_mark(config: &Path) -> Result<PathBuf> {
     #[derive(Deserialize)]
     struct Scene { materials: Vec<Material> }
     #[derive(Deserialize)]
@@ -141,6 +151,6 @@ pub fn project_source_material_mark(config: &Path) -> Result<()> {
     if !has_coverage { return Err("标记的可见部分全透明".into()); }
     let mut info = png::Info::with_size(ATLAS as u32, ATLAS as u32);
     info.color_type = png::ColorType::Rgba;
-    fs::write(output, encode(info, false, |y| png[y * ATLAS..(y + 1) * ATLAS].as_flattened())?)?;
-    Ok(())
+    fs::write(&output, encode(info, false, |y| png[y * ATLAS..(y + 1) * ATLAS].as_flattened())?)?;
+    Ok(output)
 }

@@ -38,7 +38,7 @@ function pump(){
     input=JSON.stringify(task.input);
     task.input=null;
     pixels=exact?Buffer.allocUnsafe(maxBytes):[];
-    child=spawn(task.executable,[task.plan.command],
+    child=spawn(task.executable,[task.plan.command,...task.args],
       {cwd:ROOT,stdio:['pipe','pipe','pipe'],windowsHide:true,env:{...process.env,OPENBLAS_NUM_THREADS:'1'}});
   }catch(error){finish(error);return;}
   let offset=0,log='';
@@ -63,14 +63,14 @@ function pump(){
   catch(error){task.cancel(error);}
 }
 
-export function livePaintDetail(config,{signal}={}){
+export function livePaintDetail(config,{signal,assetStage}={}){
   if(signal?.aborted)return Promise.reject(abortError());
   const id=state.submit();
   if(!id)return Promise.reject(Object.assign(Error('4K 实时合成忙，请重试'),{status:503}));
   let executable,plan,input=config;
   try{
     const selection=config.imageSelectionSample;
-    const metadata={image:!!config.imageDocumentId,export:!!(config.exportDocument||config.imageProof),file:!!config.exportExrFile,
+    const metadata={image:!!config.imageDocumentId,assetStage:!!assetStage,export:!!(config.exportDocument||config.imageProof),file:!!config.exportExrFile,
       clipboard:!!config.clipboardRegion,png:!!config.imagePng,tiff:!!config.imageTiff,opacity:!!config.imageOpacityPlanes,
       size:config.imageViewSize??[4096,4096],format:config.liveFormat,profileLength:config.exportProfile?.data.length??0,
       selection:selection?{source:selection.source,hasLayer:selection.edge?.layerId!==undefined}:null};
@@ -87,7 +87,7 @@ export function livePaintDetail(config,{signal}={}){
     return Promise.reject(error);
   }
   return new Promise((resolve,reject)=>{
-    const task={id,signal,resolve,reject,executable,input,plan};
+    const task={id,signal,resolve,reject,executable,input,plan,args:assetStage?[assetStage]:[]};
     task.abort=()=>cancel(task,abortError());
     tasks.set(id,task);
     signal?.addEventListener('abort',task.abort,{once:true});

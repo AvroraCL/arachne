@@ -1,5 +1,6 @@
 //! Complete drawing previews and snapshot PNGs from the native compositor.
 
+use crate::asset_png::{stage_project_png, Asset};
 use crate::color_pixels::ColorEncoding;
 use crate::curve_histogram::write_histogram;
 use crate::document_dimensions::EDITING_SIDE;
@@ -18,7 +19,9 @@ use crate::selection_request::{
 use crate::uv_selection::SelectionShape;
 use flate2::{write::GzEncoder, Compression};
 use serde::Deserialize;
-use std::io::{BufRead, Read, Write};
+use std::fs::File;
+use std::io::{BufRead, BufWriter, Read, Write};
+use std::path::Path;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -87,6 +90,16 @@ struct ClipboardRegion {
 
 pub fn write_document_preview(input: impl Read, output: impl Write) -> Result<()> {
     render(serde_json::from_reader(input)?, output)
+}
+
+pub fn prepare_document_asset(input: impl Read, folder: &Path) -> Result<Asset> {
+    let request: Request = serde_json::from_reader(input)?;
+    if !request.image_png {
+        return Err("图像快照格式无效".into());
+    }
+    let file = folder.join("document.png");
+    render(request, BufWriter::new(File::create(&file)?))?;
+    stage_project_png(&file, folder)
 }
 
 #[derive(Deserialize)]
