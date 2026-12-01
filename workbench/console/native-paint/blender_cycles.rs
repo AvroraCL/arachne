@@ -3,7 +3,8 @@
 use crate::{
     blender_api::{Api, Name, Object, Py, Result},
     blender_json::return_plan,
-    blender_render_settings,
+    blender_render_lighting, blender_render_optics, blender_render_settings,
+    blender_render_visibility,
     cycles_policy::{device_policy, Device},
     registration_cache::write_error,
 };
@@ -190,6 +191,20 @@ pub unsafe extern "C" fn arachne_blender_cycles_rna_v2(
         let scene = unsafe { api.borrow(scene) }?;
         let data = unsafe { CStr::from_ptr(data) }.to_bytes();
         match request {
+            b"lighting" => blender_render_lighting::apply(
+                &api,
+                &scene,
+                &api.import(c"bpy")?,
+                serde_json::from_slice(data)?,
+            ),
+            b"baseVisibility" => blender_render_visibility::base(&scene),
+            b"visibility" => {
+                blender_render_visibility::apply(&api, &scene, serde_json::from_slice(data)?)
+            }
+            b"optics" => {
+                let (settings, distance) = serde_json::from_slice(data)?;
+                blender_render_optics::apply(&api, &scene, settings, distance)
+            }
             b"settings" => {
                 blender_render_settings::configure(&api, &scene, serde_json::from_slice(data)?)
             }

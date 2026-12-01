@@ -11,7 +11,6 @@ Quaternion = c_float * 4
 CameraFrame = Position * 4
 Matrix = c_float * 16
 BoxCorners = Position * 8
-Lens = c_double * 2
 
 
 class ObjectBounds(Structure):
@@ -47,10 +46,9 @@ def framing_kernels():
     frame_bounds = getattr(library, 'arachne_camera_frame_bounds_v2', None)
     fit = getattr(library, 'arachne_fit_blender_camera_v3', None)
     pose = getattr(library, 'arachne_viewport_camera_v1', None)
-    lens = getattr(library, 'arachne_camera_lens_v1', None)
     aim = getattr(library, 'arachne_blender_track_negative_z_v1', None)
     world_bounds = getattr(library, 'arachne_camera_world_bounds_v1', None)
-    if any(kernel is None for kernel in (extent, frame_bounds, fit, pose, lens, aim, world_bounds)):
+    if any(kernel is None for kernel in (extent, frame_bounds, fit, pose, aim, world_bounds)):
         raise RuntimeError('缺少 Rust 相机取景组件，请重新构建原生组件或更新桌面版')
     extent.argtypes = [POINTER(c_float), c_size_t, POINTER(ModelExtent)]
     extent.restype = c_bool
@@ -61,13 +59,11 @@ def framing_kernels():
     fit.restype = c_bool
     pose.argtypes = [POINTER(Position), POINTER(Position), POINTER(Position), c_double, POINTER(ViewportCamera)]
     pose.restype = c_bool
-    lens.argtypes = [c_bool, c_double, c_double, c_double, POINTER(Lens)]
-    lens.restype = None
     aim.argtypes = [POINTER(Position), POINTER(Quaternion)]
     aim.restype = None
     world_bounds.argtypes = [POINTER(ObjectBounds), c_size_t, POINTER(c_float)]
     world_bounds.restype = None
-    return extent, frame_bounds, fit, pose, lens, aim, world_bounds
+    return extent, frame_bounds, fit, pose, aim, world_bounds
 
 
 def matrix_buffer(matrix):
@@ -80,7 +76,7 @@ def world_points(objects):
         *(ObjectBounds(matrix_buffer(world), BoxCorners(*(Position(*corner) for corner in corners)))
           for world, corners in objects))
     points = (c_float * (count * 8 * 3))()
-    framing_kernels()[6](meshes, count, points)
+    framing_kernels()[5](meshes, count, points)
     return points
 
 
@@ -118,14 +114,7 @@ def viewport_camera(requested):
     return result
 
 
-def resolve_lens(settings, target_distance):
-    result = Lens()
-    framing_kernels()[4](settings['focusMode'] == 'target', target_distance,
-                         settings['focusDistance'], settings['rotation'], result)
-    return result
-
-
 def track_camera(outward):
     result = Quaternion()
-    framing_kernels()[5](Position(*outward), result)
+    framing_kernels()[4](Position(*outward), result)
     return result

@@ -1,6 +1,5 @@
 //! Fit evaluated Blender bounds without depending on scene or camera objects.
 
-use crate::render_camera_math::resolve_lens;
 use crate::{
     blender_json::return_plan,
     blender_model::{transform_point, Matrix},
@@ -77,7 +76,11 @@ pub unsafe extern "C" fn arachne_camera_world_bounds_v1(
     let objects = unsafe { from_raw_parts(objects, count) };
     let output = unsafe { from_raw_parts_mut(output, count) };
     for (object, output) in objects.iter().zip(output) {
-        output.write(object.corners.map(|corner| transform_point(&object.world, corner)));
+        output.write(
+            object
+                .corners
+                .map(|corner| transform_point(&object.world, corner)),
+        );
     }
 }
 
@@ -146,8 +149,8 @@ fn fit(
 
 #[repr(C)]
 pub struct ModelExtent {
-    center: Point,
-    diagonal: f64,
+    pub(crate) center: Point,
+    pub(crate) diagonal: f64,
 }
 
 /// # Safety
@@ -161,15 +164,20 @@ pub unsafe extern "C" fn arachne_camera_model_extent_v1(
     if count == 0 {
         return false;
     }
-    let Some(limits) = bounds(unsafe { from_raw_parts(points, count) }.iter().copied()) else {
+    let Some(extent) = model_extent(unsafe { from_raw_parts(points, count) }) else {
         return false;
     };
+    *output = extent;
+    true
+}
+
+pub(crate) fn model_extent(points: &[[f32; 3]]) -> Option<ModelExtent> {
+    let limits = bounds(points.iter().copied())?;
     let span = limits.map(|[low, high]| high as f32 - low as f32);
-    *output = ModelExtent {
+    Some(ModelExtent {
         center: limits.map(|[low, high]| (low as f32 + high as f32) * 0.5),
         diagonal: blender_dot(span, span).sqrt(),
-    };
-    true
+    })
 }
 
 #[repr(C)]
@@ -420,17 +428,6 @@ pub extern "C" fn arachne_viewport_camera_v1(
     true
 }
 
-#[no_mangle]
-pub extern "C" fn arachne_camera_lens_v1(
-    follow_target: bool,
-    target: f64,
-    focus: f64,
-    rotation: f64,
-    output: &mut [f64; 2],
-) {
-    *output = resolve_lens(follow_target, target, focus, rotation);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,7 +450,10 @@ mod tests {
         assert_eq!(ortho.ortho_scale, 2.16);
         assert_eq!(ortho.distance, 16.0);
         assert_eq!(ortho.farthest, 17.0);
-        assert_eq!(bounds(points.into_iter()), Some([[-4., 0.], [0., 2.], [-1., 3.]]));
+        assert_eq!(
+            bounds(points.into_iter()),
+            Some([[-4., 0.], [0., 2.], [-1., 3.]])
+        );
     }
 
     #[test]

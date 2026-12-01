@@ -1,80 +1,52 @@
 //! Plan Cycles lighting edits from Blender's observed lights and world nodes.
 
-use crate::blender_json::return_plan;
 use crate::camera_framing::aim_negative_z;
 use crate::render_lighting::{profile, rotate};
 use crate::transfer::decode_srgb64;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::HashSet, slice::from_raw_parts};
+use std::collections::HashSet;
 
 const INVALID: &str = "Cycles 布光预设无效";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Settings {
-    preset: String,
-    light_strength: f64,
-    environment_strength: f64,
+pub(crate) struct Settings {
+    pub(crate) preset: String,
+    pub(crate) light_strength: f64,
+    pub(crate) environment_strength: f64,
     environment_color: String,
     rotation: f64,
 }
 
-#[derive(Deserialize)]
-struct ExistingLight {
-    data: u64,
-    energy: f64,
-    hidden: bool,
+pub(crate) struct ExistingLight {
+    pub(crate) data: u64,
+    pub(crate) energy: f64,
+    pub(crate) hidden: bool,
 }
 
-#[derive(Deserialize)]
-struct Background {
-    linked: bool,
-    strength: f64,
+pub(crate) struct Background {
+    pub(crate) linked: bool,
+    pub(crate) strength: f64,
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-enum World {
+pub(crate) enum World {
     Flat { color: [f32; 3] },
     Nodes { backgrounds: Vec<Background> },
 }
 
-#[derive(Serialize)]
-#[serde(tag = "action", rename_all = "lowercase")]
-enum WorldEdit {
+pub(crate) enum WorldEdit {
     Enable { node: Value },
     Set { index: usize, strength: f64 },
     Multiply { index: usize, node: Value },
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "operation", rename_all = "lowercase")]
-enum Request {
-    Source {
-        lights: Vec<ExistingLight>,
-        world: Option<World>,
-        light_strength: f64,
-        environment_strength: f64,
-    },
-    Preset {
-        settings: Settings,
-        center: [f32; 3],
-        diagonal: f64,
-    },
-    Report {
-        settings: Value,
-        backgrounds: usize,
-        lights: Vec<LightReport>,
-    },
-}
-
-#[derive(Deserialize, Serialize)]
-struct LightReport {
-    name: String,
+#[derive(Serialize)]
+pub(crate) struct LightReport {
+    pub(crate) name: String,
     #[serde(rename = "type")]
-    kind: String,
-    energy: f64,
+    pub(crate) kind: String,
+    pub(crate) energy: f64,
 }
 
 fn background_node(color: [f64; 4], strength: f64) -> Value {
@@ -134,12 +106,19 @@ fn world_edits(world: Option<World>, gain: f64) -> (usize, Vec<WorldEdit>) {
     (backgrounds, edits)
 }
 
-fn source(
+pub(crate) struct SourcePlan {
+    pub(crate) energies: Vec<(usize, f64)>,
+    pub(crate) visible: Vec<usize>,
+    pub(crate) backgrounds: usize,
+    pub(crate) world_edits: Vec<WorldEdit>,
+}
+
+pub(crate) fn source(
     lights: Vec<ExistingLight>,
     world: Option<World>,
     light_gain: f64,
     environment_gain: f64,
-) -> Value {
+) -> SourcePlan {
     let (backgrounds, world_edits) = world_edits(world, environment_gain);
     let mut seen = HashSet::new();
     let mut energies = Vec::new();
@@ -153,10 +132,19 @@ fn source(
             visible.push(index);
         }
     }
-    json!({"energies": energies, "visible": visible, "backgrounds": backgrounds, "worldEdits": world_edits})
+    SourcePlan {
+        energies,
+        visible,
+        backgrounds,
+        world_edits,
+    }
 }
 
-fn preset(settings: Settings, center: [f32; 3], diagonal: f64) -> Result<Value, &'static str> {
+pub(crate) fn preset(
+    settings: &Settings,
+    center: [f32; 3],
+    diagonal: f64,
+) -> Result<Value, &'static str> {
     let profile = profile(&settings.preset).ok_or(INVALID)?;
     let hex = settings
         .environment_color
@@ -207,38 +195,7 @@ fn preset(settings: Settings, center: [f32; 3], diagonal: f64) -> Result<Value, 
     }))
 }
 
-/// # Safety
-/// Input contains length initialized bytes and size is writable and disjoint.
-/// Release the response using arachne_free_document_png_v1.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn arachne_cycles_lighting_plan_v1(
-    input: *const u8,
-    length: usize,
-    size: &mut usize,
-) -> *mut u8 {
-    let request = unsafe { from_raw_parts(input, length) };
-    let result = serde_json::from_slice(request)
-        .map_err(|_| INVALID)
-        .and_then(|request| match request {
-            Request::Source {
-                lights,
-                world,
-                light_strength,
-                environment_strength,
-            } => Ok(source(lights, world, light_strength, environment_strength)),
-            Request::Preset {
-                settings,
-                center,
-                diagonal,
-            } => preset(settings, center, diagonal),
-            Request::Report {
-                settings,
-                backgrounds,
-                mut lights,
-            } => {
-                lights.sort_by(|a, b| a.name.cmp(&b.name));
-                Ok(json!({"options": settings, "worldBackgrounds": backgrounds, "lights": lights}))
-            }
-        });
-    return_plan(result.map(|plan| serde_json::to_vec(&plan)), size)
+pub(crate) fn report(settings: Value, backgrounds: usize, mut lights: Vec<LightReport>) -> Value {
+    lights.sort_by(|a, b| a.name.cmp(&b.name));
+    json!({"options": settings, "worldBackgrounds": backgrounds, "lights": lights})
 }

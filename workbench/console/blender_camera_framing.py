@@ -3,7 +3,7 @@ import bpy
 from mathutils import Matrix, Quaternion, Vector
 from blender_shader_nodes import read_blender_plan
 from camera_framing import fit_camera, frame_bounds, model_extent, track_camera, viewport_camera, world_points
-from blender_render_optics import apply_render_optics
+from native_paint_library import cycles_rna_command
 
 
 def model_bounds(scene):
@@ -69,7 +69,7 @@ def fit_render_camera(scene, optics=None):
     if data.dof.use_dof:
         data.dof.focus_object = None
         data.dof.focus_distance = distance
-    optical_state = apply_render_optics(camera, optics, distance)
+    optical_state = cycles_rna_command(camera, 'optics', [optics, distance]) if optics else None
     bpy.context.view_layer.update()
     bounds, inside = frame_bounds(
         points, camera.matrix_world.normalized().inverted(), data.view_frame(scene=scene), ortho,
@@ -110,7 +110,7 @@ def configure_render_camera(scene, settings, optics=None, camera=None):
     data.ortho_scale = requested['orthoHeight']
     data.clip_start, data.clip_end = .001, 1000000
     scene.camera = camera
-    optical_state = apply_render_optics(camera, optics, target_distance)
+    optical_state = cycles_rna_command(camera, 'optics', [optics, target_distance]) if optics else None
     bpy.context.view_layer.update()
     return {'mode':'viewport', 'autoFit':False, 'projection':data.type,
             'matrixWorld':[list(row) for row in camera.matrix_world], 'lens':data.lens, 'orthoScale':data.ortho_scale,

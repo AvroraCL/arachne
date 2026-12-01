@@ -20,8 +20,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from blender_camera_framing import configure_render_camera, viewport_camera_transform
 from blender_fingerprint import sha256_file
 from blender_material_graph import apply_frozen_material
-from blender_render_lighting import apply_render_lighting
-from blender_render_visibility import apply_viewport_visibility
 from native_paint_library import cycles_rna_command, native_paint_library
 
 Point = ct.c_double * 2
@@ -119,7 +117,7 @@ class Viewport:
         self.material = self.original_material
         self.imported_images = []
         self.camera = self.image = self.device = None
-        self.base_visibility = {obj.name: obj.hide_get() or obj.hide_render for obj in window.scene.objects}
+        self.base_visibility = cycles_rna_command(window.scene, 'baseVisibility')
         self.fit_border = True
         install_draw_hook()
 
@@ -144,7 +142,7 @@ class Viewport:
         region = next(region for region in self.area.regions if region.type == 'WINDOW')
         with bpy.context.temp_override(window=window, area=self.area, region=region):
             if plan['reloadScene']:
-                apply_render_lighting(window.scene, cfg.get('renderLighting'))
+                cycles_rna_command(window.scene, 'lighting', cfg.get('renderLighting'))
             self.update_scene(window.scene, cmd, cfg, plan)
 
     def update_scene(self, scene, cmd, cfg, plan):
@@ -154,7 +152,10 @@ class Viewport:
             self.revision = cmd['revision']
             self.options = cmd['quality']
         if plan['updateVisibility']:
-            apply_viewport_visibility(scene, self.base_visibility, cfg.get('renderVisibility'), cmd['hiddenObjects'])
+            cycles_rna_command(scene, 'visibility', {
+                'base': self.base_visibility, 'overrides': cfg.get('renderVisibility'),
+                'hidden': cmd['hiddenObjects'],
+            })
         if plan['updateSettings']:
             cycles_rna_command(scene, 'settings', {
                 'settings': settings, 'appearance': cfg.get('renderAppearance'), 'preview': True,

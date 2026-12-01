@@ -48,10 +48,9 @@ impl<'py> RenderObjects<'py> {
     }
 
     fn assign(&self, api: &Api, assignments: Vec<Assignment>) -> Result<()> {
-        let loads = api.import(c"json")?.attr(c"loads")?;
+        let json = api.json()?;
         for (target, property, value) in assignments {
-            let input = api.string(&serde_json::to_string(&value)?)?;
-            let value = loads.call(&[&input], &[])?;
+            let value = json.encode(&value)?;
             self.target(target)?.set(&CString::new(property)?, &value)?;
         }
         Ok(())
@@ -72,12 +71,11 @@ pub(crate) fn configure(api: &Api, scene: &Object<'_>, input: Settings) -> Resul
 
 pub(crate) fn read_back(api: &Api, scene: &Object<'_>) -> Result<Value> {
     let objects = RenderObjects::new(scene)?;
-    let dumps = api.import(c"json")?.attr(c"dumps")?;
+    let json = api.json()?;
     let values = readings()
         .map(|(_, target, property)| {
             let object = objects.target(target)?.attr(&CString::new(property)?)?;
-            let encoded = dumps.call(&[&object], &[])?;
-            Ok(serde_json::from_str(encoded.text()?)?)
+            json.decode(&object)
         })
         .collect::<Result<Vec<_>>>()?;
     let observed = observe(values)?;
@@ -104,18 +102,9 @@ pub(crate) fn configure_region(
     region: Option<Region>,
 ) -> Result<Value> {
     let render = scene.attr(c"render")?;
-    let json = api.import(c"json")?;
-    let loads = json.attr(c"loads")?;
-    let parse = |text: &str| loads.call(&[&api.string(text)?], &[]);
-    render.set(
-        c"use_border",
-        &parse(if region.is_some() { "true" } else { "false" })?,
-    )?;
+    render.set(c"use_border", &api.boolean(region.is_some())?)?;
     let crop = region.as_ref().is_some_and(|region| region.crop);
-    render.set(
-        c"use_crop_to_border",
-        &parse(if crop { "true" } else { "false" })?,
-    )?;
+    render.set(c"use_crop_to_border", &api.boolean(crop)?)?;
     let Some(region) = region else {
         return Ok(Value::Null);
     };
@@ -125,15 +114,9 @@ pub(crate) fn configure_region(
             .set(c"color_mode", &api.string("RGBA")?)?;
     }
 
-    let dumps = json.attr(c"dumps")?;
-    let property = |name| -> Result<Value> {
-        let value = render.attr(name)?;
-        let encoded = dumps.call(&[&value], &[])?;
-        Ok(serde_json::from_str(encoded.text()?)?)
-    };
     let frame = [
-        serde_json::from_value(property(c"resolution_x")?)?,
-        serde_json::from_value(property(c"resolution_y")?)?,
+        u32::try_from(render.attr(c"resolution_x")?.unsigned()?)?,
+        u32::try_from(render.attr(c"resolution_y")?.unsigned()?)?,
     ];
     let invalid_region = "渲染区域与相机画面不一致";
     if frame != region.frame {
@@ -147,12 +130,13 @@ pub(crate) fn configure_region(
         c"border_max_y",
     ];
     // Blender stores the bounds in f32, so recover the actual pixel coordinates.
+    let json = api.json()?;
     for index in [0, 2, 1, 3] {
-        render.set(names[index], &parse(&border[index].to_string())?)?;
+        render.set(names[index], &json.encode(&border[index])?)?;
     }
     let mut stored = [0.; 4];
     for (value, name) in stored.iter_mut().zip(names) {
-        *value = serde_json::from_value(property(name)?)?;
+        *value = render.attr(name)?.float()?;
     }
     let misaligned = "Blender 渲染边界无法对齐到请求的像素";
     let pixels = blender_pixels(frame, stored).ok_or(misaligned)?;

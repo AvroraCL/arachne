@@ -1,6 +1,7 @@
 //! Borrow CPython's API and own references while Blender holds the GIL.
 
-use std::ffi::{c_char, c_int, c_void, CStr};
+use serde::{de::DeserializeOwned, Serialize};
+use std::ffi::{c_char, c_int, c_long, c_void, CStr};
 use std::mem::ManuallyDrop;
 use std::ptr::{null_mut, NonNull};
 
@@ -30,6 +31,10 @@ macro_rules! python_api {
 
 python_api! {
     import: unsafe extern "C" fn(Name) -> Py = b"PyImport_ImportModule",
+    boolean: unsafe extern "C" fn(c_long) -> Py = b"PyBool_FromLong",
+    float: unsafe extern "C" fn(Py) -> f64 = b"PyFloat_AsDouble",
+    unsigned: unsafe extern "C" fn(Py) -> u64 = b"PyLong_AsUnsignedLongLong",
+    length: unsafe extern "C" fn(Py) -> isize = b"PyObject_Size",
     unicode: unsafe extern "C" fn(Name, isize) -> Py = b"PyUnicode_FromStringAndSize",
     getattr: unsafe extern "C" fn(Py, Name) -> Py = b"PyObject_GetAttrString",
     setattr: unsafe extern "C" fn(Py, Name, Py) -> c_int = b"PyObject_SetAttrString",
@@ -68,6 +73,19 @@ impl Api {
         self.own(unsafe { (self.unicode)(value.as_ptr().cast(), value.len() as isize) })
     }
 
+    pub(crate) fn boolean(&self, value: bool) -> Result<Object<'_>> {
+        self.own(unsafe { (self.boolean)(value.into()) })
+    }
+
+    pub(crate) fn json(&self) -> Result<Json<'_>> {
+        let json = self.import(c"json")?;
+        Ok(Json {
+            api: self,
+            loads: json.attr(c"loads")?,
+            dumps: json.attr(c"dumps")?,
+        })
+    }
+
     /// The caller lends a live object reference from this interpreter.
     pub(crate) unsafe fn borrow(&self, pointer: Py) -> Result<Object<'_>> {
         let value = self.own(pointer)?;
@@ -90,6 +108,24 @@ impl Api {
         } else {
             false
         }
+    }
+}
+
+pub(crate) struct Json<'py> {
+    api: &'py Api,
+    loads: Object<'py>,
+    dumps: Object<'py>,
+}
+
+impl<'py> Json<'py> {
+    pub(crate) fn encode(&self, value: &impl Serialize) -> Result<Object<'py>> {
+        let text = self.api.string(&serde_json::to_string(value)?)?;
+        self.loads.call(&[&text], &[])
+    }
+
+    pub(crate) fn decode<T: DeserializeOwned>(&self, value: &Object<'py>) -> Result<T> {
+        let text = self.dumps.call(&[value], &[])?;
+        Ok(serde_json::from_str(text.text()?)?)
     }
 }
 
@@ -158,6 +194,31 @@ impl<'py> Object<'py> {
         }
         let bytes = unsafe { std::slice::from_raw_parts(raw.cast(), size as usize) };
         Ok(std::str::from_utf8(bytes)?)
+    }
+
+    pub(crate) fn float(&self) -> Result<f64> {
+        let number = unsafe { (self.api.float)(self.raw()) };
+        if number == -1.0 && self.api.error_pending() {
+            return Err(BLENDER_ERROR.into());
+        }
+        Ok(number)
+    }
+
+    pub(crate) fn unsigned(&self) -> Result<u64> {
+        let number = unsafe { (self.api.unsigned)(self.raw()) };
+        if number == u64::MAX && self.api.error_pending() {
+            return Err(BLENDER_ERROR.into());
+        }
+        Ok(number)
+    }
+
+    pub(crate) fn len(&self) -> Result<usize> {
+        let size = unsafe { (self.api.length)(self.raw()) };
+        usize::try_from(size).map_err(|_| BLENDER_ERROR.into())
+    }
+
+    pub(crate) fn pointer(&self) -> Result<u64> {
+        self.method(c"as_pointer", &[])?.unsigned()
     }
 
     pub(crate) fn truth(&self) -> Result<bool> {
