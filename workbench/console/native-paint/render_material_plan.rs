@@ -3,7 +3,6 @@
 use crate::file_hash::digest_hex;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 
@@ -17,7 +16,19 @@ const PATH_TRACE: &[&str] = &[
     "emission",
     "alpha",
 ];
-static CATALOG: LazyLock<Value> = LazyLock::new(|| {
+#[derive(Deserialize)]
+struct Catalog {
+    channels: IndexMap<String, Channel>,
+}
+
+#[derive(Deserialize)]
+struct Channel {
+    file: String,
+    #[serde(default)]
+    srgb: bool,
+}
+
+static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
         "uv-selection-wasm/src/material_graph/catalog.json"
     ))
@@ -29,6 +40,36 @@ static CATALOG: LazyLock<Value> = LazyLock::new(|| {
 pub(crate) struct Report {
     pub(crate) files: IndexMap<String, String>,
     pub(crate) active_channels: Option<Vec<String>>,
+}
+
+pub(crate) fn present_channels(
+    report: &Report,
+) -> impl Iterator<Item = (&'static str, &'static str, &str, bool)> {
+    CATALOG.channels.iter().filter_map(move |(name, channel)| {
+        let digest = report.files.get(&channel.file)?;
+        Some((
+            name.as_str(),
+            channel.file.as_str(),
+            digest.as_str(),
+            channel.srgb,
+        ))
+    })
+}
+
+pub(crate) fn active_channels(report: &Report) -> Vec<&str> {
+    match &report.active_channels {
+        Some(active) => active
+            .iter()
+            .map(String::as_str)
+            .filter(|name| {
+                CATALOG
+                    .channels
+                    .get(*name)
+                    .is_some_and(|channel| report.files.contains_key(&channel.file))
+            })
+            .collect(),
+        None => present_channels(report).map(|(name, ..)| name).collect(),
+    }
 }
 
 pub(crate) fn directory(name: &str) -> String {
@@ -68,9 +109,7 @@ fn render_stack(
         if !enabled {
             continue;
         }
-        let file = CATALOG["channels"][channel]["file"]
-            .as_str()
-            .ok_or(INVALID)?;
+        let file = CATALOG.channels.get(channel).ok_or(INVALID)?.file.as_str();
         let sha256 = report.files.get(file).ok_or(INVALID)?;
         let url = format!("/input/{prefix}{channel}.png");
         files.insert(url.clone(), format!("{prefix}{file}"));

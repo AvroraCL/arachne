@@ -1,8 +1,8 @@
 //! Freeze the scene and the exact input URLs exposed to the render browser.
 
 use crate::{
-    file_hash::valid_sha256,
     path_trace_delivery::{prepare_scene, SceneOptions},
+    registered_asset_files::AssetFiles,
     render_material_plan::{render_material_plan, RenderPlan, Report},
 };
 use indexmap::IndexMap;
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -29,8 +29,8 @@ struct Request {
     bake: MainBake,
     texture_set_bakes: IndexMap<String, SetBake>,
     texture_root: PathBuf,
-    asset_root: PathBuf,
-    assets: IndexMap<String, Asset>,
+    #[serde(flatten)]
+    asset_files: AssetFiles,
 }
 
 #[derive(Deserialize)]
@@ -52,11 +52,6 @@ struct MainBake {
 #[derive(Deserialize)]
 struct SetBake {
     report: Report,
-}
-
-#[derive(Deserialize)]
-struct Asset {
-    file: String,
 }
 
 type Channels = IndexMap<String, String>;
@@ -120,17 +115,10 @@ fn prepare(request: Request) -> Result<Prepared> {
         if mark.is_null() {
             continue;
         }
-        let id = mark["coverage"]
-            .as_str()
-            .filter(|id| valid_sha256(id))
-            .ok_or("投影标记指纹无效")?;
-        let file = &request.assets.get(id).ok_or("缺少投影标记素材")?.file;
-        if Path::new(file).file_name().and_then(|name| name.to_str()) != Some(file.as_str()) {
-            return Err("投影标记文件名无效".into());
-        }
+        let id = mark["coverage"].as_str().ok_or("投影标记指纹无效")?;
         files.insert(
             format!("/input/mark-{id}.png"),
-            request.asset_root.join(file),
+            request.asset_files.mark(id)?,
         );
     }
     files.insert("/input/model.glb".into(), request.model.file);

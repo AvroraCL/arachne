@@ -3,20 +3,23 @@
 use crate::bicubic_resize::{bilinear_gray, bilinear_rgb_pixels};
 use crate::document_png::{encode_filtered_scanlines, luma_byte, open_png, read_png_rgba};
 use crate::glb_binary::write_glb;
+use crate::glb_writer::{glb_lengths, write_glb_chunks};
 use crate::glb_image::Image;
 use crate::glb_mesh_export::append_vectors;
 use crate::glb_registration::{field, set, Object, Replay};
 use crate::glb_topology::{group_positions_agree, Document};
 use crate::model_transform::Step;
+use crate::registered_asset_files::AssetFiles;
 use crate::registered_glb::RegisteredGlb;
+use crate::render_material_plan::{active_channels, directory, present_channels, Report};
 use indexmap::IndexMap;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, value::to_raw_value};
-use crate::file_hash::digest_hex;
+use crate::file_hash::{digest_hex, HashWriter};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::fs;
-use std::io::Cursor;
+use std::fs::{self, File};
+use std::io::{self, BufWriter, Cursor};
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -35,6 +38,7 @@ struct SceneExport {
     source_materials: HashMap<String, Override>,
     #[serde(default)]
     marks: HashMap<String, PathBuf>,
+    asset_files: Option<AssetFiles>,
     #[serde(default, rename = "verifyNativeUV")]
     verify_native_uv: bool,
 }
@@ -45,6 +49,29 @@ struct PaintExport {
     scene: SceneExport,
     #[serde(flatten)]
     layers: PaintLayers,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BakedPaintExport {
+    #[serde(flatten)]
+    scene: SceneExport,
+    material: String,
+    texture_root: PathBuf,
+    bake: Report,
+    texture_set_bakes: IndexMap<String, BakedSet>,
+}
+
+#[derive(Deserialize)]
+struct BakedSet {
+    report: Report,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BakedGlbSummary {
+    sha256: String,
+    active_channels: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +135,17 @@ fn checked(file: &Path, digest: &str) -> Result<Vec<u8>> {
 }
 
 impl Stack {
+    fn from_report(report: &Report, folder: &Path, channels: &[&str]) -> Self {
+        Self {
+            maps: present_channels(report)
+                .map(|(name, file, sha256, _)| {
+                    (name.into(), Map { file: folder.join(file), sha256: sha256.into() })
+                })
+                .collect(),
+            active_channels: channels.iter().copied().map(str::to_owned).collect(),
+        }
+    }
+
     fn enabled(&self, channel: &str) -> bool {
         self.active_channels.contains(channel)
     }
@@ -547,15 +585,41 @@ fn apply_modeling(
 
 pub fn export_paint_glb(config: &Path) -> Result<()> {
     let config: PaintExport = serde_json::from_slice(&fs::read(config)?)?;
-    export_scene(config.scene, Some(config.layers))
+    export_scene(config.scene, Some(config.layers), write_glb)
 }
 
 pub fn export_model_glb(config: &Path) -> Result<()> {
     let config: SceneExport = serde_json::from_slice(&fs::read(config)?)?;
-    export_scene(config, None)
+    export_scene(config, None, write_glb)
 }
 
-fn export_scene(config: SceneExport, paint: Option<PaintLayers>) -> Result<()> {
+/// Export already-verified bake reports without an intermediate per-channel config.
+pub fn export_baked_glb(config: &Path) -> Result<BakedGlbSummary> {
+    let config: BakedPaintExport = serde_json::from_slice(&fs::read(config)?)?;
+    let active = active_channels(&config.bake);
+    let primary = Stack::from_report(&config.bake, &config.texture_root, &active);
+    let texture_sets = config
+        .texture_set_bakes
+        .into_iter()
+        .map(|(name, bake)| {
+            let folder = config.texture_root.join(directory(&name));
+            let stack = Stack::from_report(&bake.report, &folder, &active_channels(&bake.report));
+            (name, stack)
+        })
+        .collect();
+    let paint = PaintLayers { material: config.material, primary, texture_sets };
+    let sha256 = export_scene(config.scene, Some(paint), write_delivered_glb)?;
+    Ok(BakedGlbSummary {
+        sha256,
+        active_channels: active.into_iter().map(str::to_owned).collect(),
+    })
+}
+
+fn export_scene<T>(
+    mut config: SceneExport,
+    paint: Option<PaintLayers>,
+    write: impl FnOnce(&Path, &[u8], &[u8]) -> io::Result<T>,
+) -> Result<T> {
     let data = checked(&config.model.file, &config.model.sha256)?;
     let model = RegisteredGlb::parse(&data)?;
     let check_uv = config.verify_native_uv
@@ -590,6 +654,13 @@ fn export_scene(config: SceneExport, paint: Option<PaintLayers>) -> Result<()> {
     drop(data);
 
     let mut materials: Vec<Object> = field(&scene, "materials")?.unwrap_or_default();
+    if let Some(assets) = config.asset_files {
+        for settings in config.source_materials.values() {
+            if let Some(mark) = &settings.mark {
+                config.marks.insert(mark.coverage.clone(), assets.mark(&mark.coverage)?);
+            }
+        }
+    }
     if !config.source_materials.is_empty() {
         for material in &mut materials {
             let name = field::<String>(material, "name")?;
@@ -642,8 +713,14 @@ fn export_scene(config: SceneExport, paint: Option<PaintLayers>) -> Result<()> {
             return Err("GLB 导出改变了原 UV 或拓扑顺序".into());
         }
     }
-    write_glb(&config.out, &metadata, &textures.binary)?;
-    Ok(())
+    Ok(write(&config.out, &metadata, &textures.binary)?)
+}
+
+fn write_delivered_glb(path: &Path, metadata: &[u8], binary: &[u8]) -> io::Result<String> {
+    let lengths = glb_lengths(metadata, binary.len())?;
+    let mut file = HashWriter::new(BufWriter::new(File::create_new(path)?));
+    write_glb_chunks(&mut file, metadata, binary, lengths)?;
+    file.finish()
 }
 
 fn apply_paint_layers(

@@ -142,6 +142,12 @@ fn main() -> ExitCode {
                 .and_then(|sha256| writeln!(io::stdout().lock(), "{sha256}").map_err(Into::into))
         })(),
         [command, config] if command == "pack-workbench-project" => paint_archive::pack_project(Path::new(config)),
+        [command, config] if command == "export-baked-glb" =>
+            arachne_paint::export_baked_glb(Path::new(config))
+                .and_then(|summary| {
+                    writeln!(io::stdout().lock(), "ARACHNE_GLB_EXPORT {}", serde_json::to_string(&summary)?)?;
+                    Ok(())
+                }),
         [command, config] if command == "paint-glb" => arachne_paint::export_paint_glb(Path::new(config)),
         [command, config, flags @ ..] if command == "model-glb"
             && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {

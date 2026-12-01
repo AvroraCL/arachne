@@ -1,7 +1,8 @@
 //! Resolve baked material files consistently for rendering and delivery.
 use super::{
     material_graph::paint_channel_catalog,
-    render_material_plan::{directory, render_material_plan, Report}, texture_presets,
+    render_material_plan::{active_channels, directory, present_channels, render_material_plan, Report},
+    texture_presets,
 };
 use indexmap::IndexMap;
 use serde::Deserialize;
@@ -167,31 +168,11 @@ fn archive(
     )
 }
 
-fn present_channels(
-    report: &Report,
-) -> impl Iterator<Item = (&'static str, &'static str, &str, bool)> {
-    paint_channel_catalog()
-        .iter()
-        .filter_map(move |(channel, spec)| {
-            let file = spec["file"].as_str()?;
-            let hash = report.files.get(file)?;
-            Some((channel.as_str(), file, hash.as_str(), spec["srgb"] == true))
-        })
-}
-
 fn maps(report: &Report) -> Value {
     let maps: Map<_, _> = present_channels(report)
         .map(|(channel, file, hash, _)| (channel.to_owned(), json!({"file":file,"sha256":hash})))
         .collect();
-    let active = match &report.active_channels {
-        Some(active) => active
-            .iter()
-            .map(String::as_str)
-            .filter(|&key| maps.contains_key(key))
-            .collect(),
-        None => maps.keys().map(String::as_str).collect::<Vec<_>>(),
-    };
-    json!({"maps":maps,"activeChannels":active})
+    json!({"maps":maps,"activeChannels":active_channels(report)})
 }
 
 fn legacy_channels(report: &Report) -> Value {

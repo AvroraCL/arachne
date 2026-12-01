@@ -1162,7 +1162,6 @@ export async function restorePaint(archive,scratch){
   throw Error('本机没有与交付包模型和 UV 缓存一致的登记工程');
 }
 const deliveryReport=({files,activeChannels})=>({files,activeChannels});
-const bakedMaps=report=>processMaterialDelivery({action:'maps',report:deliveryReport(report)});
 const setBakeDirectory=name=>processMaterialDelivery({action:'directory',name});
 export function paintPreviewFolder(doc,j){
   if(j?.type!=='paint-preview'||j.status!=='completed'||j.revision!==doc.revision)throw Error('请先生成当前修订的有效预览');
@@ -1191,10 +1190,6 @@ export const bakeExpectation=(doc,draft,bindingFingerprint,bakeFingerprint)=>({
   draft,revision:doc.revision,assetFingerprints:Object.keys(doc.paint.assets),
   materialFingerprint:materialFingerprint(doc),bindingFingerprint,bakeFingerprint,allowLegacyFiles:!extendedPaint(doc)
 });
-function locateBakedMaps(maps,folder){
-  for(const map of Object.values(maps))map.file=path.join(folder,map.file);
-  return maps;
-}
 async function findReusablePaintBake(doc,jobs,fingerprint,{binding,signal,staging}){
   if(!jobs.length)return null;
   return paintBakeFiles({
@@ -1220,10 +1215,10 @@ async function copyReusablePaintBake(doc,jobs,fingerprint,out,{binding,signal}){
 const hashBytes=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 
 function glbModelOptions(doc,model,out){
-  const sourceMaterials=doc.paint.sourceMaterials||{};
-  const marks=Object.fromEntries(Object.values(sourceMaterials).filter(m=>m.mark)
-    .map(({mark})=>[mark.coverage,assetPath(doc,mark.coverage)]));
-  return {model,out,revision:doc.revision,modeling:doc.modeling,sourceMaterials,marks,verifyNativeUV:doc.source.format==='glb'};
+  return {model:{file:model.file,sha256:model.sha256,uvSha256:model.uvSha256},out,revision:doc.revision,
+    modeling:doc.modeling,sourceMaterials:doc.paint.sourceMaterials,
+    assetFiles:{assetRoot:path.join(projectDir(doc.id),'assets'),assets:doc.paint.assets},
+    verifyNativeUV:doc.source.format==='glb'};
 }
 
 export async function writeModelGlb(doc,request,folder,signal){
@@ -1243,20 +1238,16 @@ export async function writeModelGlb(doc,request,folder,signal){
   return out;
 }
 
-function glbStackMaps(bake,input){
-  const plan=bakedMaps(bake);
-  locateBakedMaps(plan.maps,input);
-  return plan;
-}
-
 async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,run,signal}){
   stage(j,'将已确认的 4K 贴图与建模修改写入 GLB');
-  const {maps,activeChannels}=glbStackMaps(bake,input);
-  const textureSets=Object.fromEntries(Object.entries(textureSetBakes??{}).map(([name,{report}])=>
-    [name,glbStackMaps(report,path.join(input,setBakeDirectory(name)))]));
-  await run('glb-input',{...glbModelOptions(doc,model,out),maps,activeChannels,textureSets,material:doc.source.material},
-    paintToolsExecutable(),['paint-glb']);
-  return {sha256:await sha256File(out,{signal}),activeChannels};
+  const prefix='ARACHNE_GLB_EXPORT ';
+  let result;
+  await run('glb-input',{...glbModelOptions(doc,model,out),material:doc.source.material,bake,
+    textureSetBakes:textureSetBakes??{},textureRoot:input},paintToolsExecutable(),['export-baked-glb'],
+    {onLine:line=>{if(line.startsWith(prefix))result=JSON.parse(line.slice(prefix.length));}});
+  signal?.throwIfAborted();
+  if(!result)throw Error('GLB 导出未返回文件校验值');
+  return result;
 }
 
 async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,binding,stage,update,signal,registerBrowser}){
@@ -1299,9 +1290,9 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
   stage(j,'核对登记模型、原 UV 与素材');
   const binding=await verifyPaint(doc,{signal}),folder=path.join(projectDir(doc.id),'jobs',j.id);
   const url=name=>`/api/projects/${doc.id}/jobs/${j.id}/files/${name}`;
-  const run=async(name,cfg,exe,args)=>{
+  const run=async(name,cfg,exe,args,options)=>{
     const file=path.join(folder,name+'.json');atomic(file,cfg);
-    await runProcess(j,exe,[...args,file]);
+    await runProcess(j,exe,[...args,file],options);
   };
   function archiveTextureInputs(preview,root){
     const bakeReport=({files,resolution})=>({files,resolution});

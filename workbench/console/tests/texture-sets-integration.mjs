@@ -187,6 +187,19 @@ async function verifyTextureCommands(doc,route){
     assert.equal(response.status,200);
     const bytes=Buffer.from(await response.arrayBuffer()),jsonSize=bytes.readUInt32LE(12);
     const gltf=JSON.parse(bytes.toString('utf8',20,20+jsonSize));
+    assert.equal(delivery.glbSha256,createHash('sha256').update(bytes).digest('hex'));
+    assert.equal(gltf.asset.extras.arachne.revision,doc.revision);
+    assert.equal(gltf.asset.extras.arachne.uvSha256,doc.source.uvSha256);
+    const uvBytes=model=>{
+      const size=model.readUInt32LE(12),json=JSON.parse(model.toString('utf8',20,20+size));
+      return json.meshes.flatMap(mesh=>mesh.primitives.map(primitive=>{
+        const uv=json.accessors[primitive.attributes.TEXCOORD_0],view=json.bufferViews[uv.bufferView];
+        assert.equal(uv.componentType,5126);
+        const stride=view.byteStride??8,offset=28+size+(view.byteOffset??0)+(uv.byteOffset??0);
+        return Buffer.concat(Array.from({length:uv.count},(_,i)=>model.subarray(offset+i*stride,offset+i*stride+8)));
+      }));
+    };
+    assert.deepEqual(uvBytes(bytes),uvBytes(await fs.readFile(doc.source.reviewSource)));
     assert.deepEqual(gltf.materials.map(({name})=>name),['Shell','Latch']);
     const viewFor=index=>gltf.bufferViews[gltf.images[gltf.textures[index].source].bufferView];
     const starts=new Set();
