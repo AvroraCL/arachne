@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {area,split,leaves,validateLayout,workspacePreset,splitArea,changeEditor,joinAreas,joinable,adjacentAreas,swapAreas,areaRects,migrateLayerEditors,workspaceLayoutFile,parseWorkspaceLayoutFile} from '../public/workspace-state.mjs';
+import {area,split,leaves,validateLayout,workspacePreset,splitArea,changeEditor,joinAreas,joinable,adjacentAreas,swapAreas,areaRects,migrateLayerEditors,workspaceLayoutFile,parseWorkspaceLayoutFile,adoptWorkspaceLayouts} from '../public/workspace-state.mjs';
 import {createProjectState} from '../public/project-state.mjs';import {createEditorRegistry} from '../public/editor-registry.mjs';
 import {createViewportProjectViews} from '../public/viewport-project-views.mjs';
 test('workspace presets are layouts only and every area can switch independently',()=>{
@@ -15,11 +15,26 @@ test('portable workspaces preserve editor placement and strip project-specific s
   assert.deepEqual(exported.layouts.drawing.states,{});
   assert.equal(model.first.states.viewport.camera.eye[0],1);
   assert.doesNotMatch(JSON.stringify(exported),/project-material|project-image|camera/);
+  model.first.states.viewport.extension=model.first;
+  assert.deepEqual(workspaceLayoutFile({modeling:model,material,drawing}),exported);
+  delete model.first.states.viewport.extension;
   const recovered=parseWorkspaceLayoutFile(JSON.parse(JSON.stringify(exported)));
   assert.deepEqual(recovered,exported.layouts);
   assert.throws(()=>parseWorkspaceLayoutFile({...exported,version:2}),/受支持/);
   assert.throws(()=>parseWorkspaceLayoutFile({...exported,layouts:{...exported.layouts,drawing:null}}),/区域布局无效/);
   assert.throws(()=>parseWorkspaceLayoutFile({...exported,layouts:{...exported.layouts,modeling:{...model,ratio:1}}}),/分割比例/);
+});
+test('adopting layout files restores local state only for matching editor IDs and types',()=>{
+  const current={modeling:area('viewport','main',{camera:{eye:[1,2,3]}}),
+    material:area('shader','main',{zoom:.7}),drawing:area('image','main',{documentId:'local-draft'})};
+  const external={modeling:area('viewport','main',{camera:{eye:[8,8,8]}}),
+    material:area('properties','main',{pinned:true}),drawing:area('image','other',{documentId:'external-draft'})};
+  const imported=parseWorkspaceLayoutFile(workspaceLayoutFile(external));
+  const applied=adoptWorkspaceLayouts(imported,current);
+  assert.deepEqual(applied.modeling.states,current.modeling.states);
+  assert.deepEqual(applied.material.states,{});
+  assert.deepEqual(applied.drawing.states,{});
+  assert.deepEqual(imported.modeling.states,{});
 });
 test('split preserves editor views without aliasing; merge works across original tree branches',()=>{
   const a=area('viewport','a',{camera:{eye:[1,2,3]}}),tree=splitArea(a,'a','x',.5,'b');
@@ -112,6 +127,8 @@ test('material and image panels have fixed editor identities and safe one-time l
   assert.equal(upgraded.first.editor,'imageLayers');assert.equal(upgraded.second.editor,'properties');assert.equal(upgraded.ratio,.27);
   assert.equal(upgraded.first.states.imageLayers.scroll,17);assert.equal(upgraded.first.states.layers.domainScope,undefined);assert.deepEqual(legacy,saved);
   assert.equal(migrateLayerEditors(area('layers','pinned',{domainScope:'image'}),'material').editor,'imageLayers');
+  legacy.first.states.imageLayers={scroll:42};
+  assert.deepEqual(migrateLayerEditors(legacy,'drawing').first.states.imageLayers,{scroll:42});
   const state=createProjectState({write(){},travel(){},draft(){},selectLayer(){},selectResource(){}});
   state.publish({id:'project',revision:0,paint:{}});state.selectLayer('material-layer');state.selectImage({documentId:'document',layerId:'pixel-layer',target:'mask'});
   state.setEditorDomain('material');state.setEditorDomain('image');assert.equal(state.layerId,'material-layer');assert.equal(state.imageContext.layerId,'pixel-layer');assert.equal(state.document.revision,0);

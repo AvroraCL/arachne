@@ -3,6 +3,10 @@
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 
+#[cfg(target_arch = "wasm32")]
+#[path = "workspace_layout.rs"]
+mod workspace_layout;
+
 const WORKSPACES: [(&str, &str); 3] = [
     ("modeling", "建模"),
     ("material", "材质"),
@@ -271,6 +275,10 @@ pub(crate) fn normalize(operation: &str, value: &Value) -> Result<Value> {
         }
         "layout" => layout(value),
         "tree" => tree(value).map(|()| Value::Null),
+        #[cfg(target_arch = "wasm32")]
+        "workspace-file" | "workspace-import" | "workspace-preset" | "workspace-migrate" | "workspace-adopt" => {
+            workspace_layout::normalize(operation, value)
+        }
         _ => Err("本机工作区设置请求无效".into()),
     }
 }

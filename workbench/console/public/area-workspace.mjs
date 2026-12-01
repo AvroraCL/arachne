@@ -1,4 +1,4 @@
-import {editorNames,workspacePreset,validateLayout,leaves,findNode,replaceNode,area,split,splitArea,changeEditor,joinAreas,joinable,adjacentAreas,swapAreas,migrateLayerEditors,workspaceNames,workspaceLayoutFile,parseWorkspaceLayoutFile} from './workspace-state.mjs';
+import {editorNames,workspacePreset,validateLayout,leaves,findNode,replaceNode,area,split,splitArea,changeEditor,joinAreas,joinable,adjacentAreas,swapAreas,migrateLayerEditors,workspaceNames,workspaceLayoutFile,parseWorkspaceLayoutFile,adoptWorkspaceLayouts} from './workspace-state.mjs';
 import {areaIcons,areaCaptions,chromeMenu,openChromeMenu} from './area-chrome.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {compositionKey} from './text-input.mjs';
@@ -54,7 +54,7 @@ function enableHeaderScrolling(tools){
 }
 export function createAreaWorkspace({host,registry,project,initial='material',restoreActive=true,desktopWorkspace=null,canChange=()=>true,onActivate=()=>{},onWorkspace=()=>{},onVisibleEditors=()=>{},onSaveState=()=>{}}){
   const key='arachne-area-workspaces-v1',views=new Map(),layouts={};let name=initial,active=null,gesture=null,maximized=null,timer=null,disposed=false,hoverPoint=null,localSaveError=null;
-  try{const saved=desktopWorkspace?.initial||JSON.parse(localStorage.getItem(key));if(restoreActive&&['modeling','material','drawing'].includes(saved?.activeWorkspace))name=saved.activeWorkspace;for(const mode of Object.keys(workspaceNames))if(saved?.[mode])layouts[mode]=saved.layerEditorVersion===2?validateLayout(saved[mode]):migrateLayerEditors(validateLayout(saved[mode]),mode);}catch{}
+  try{const saved=desktopWorkspace?.initial||JSON.parse(localStorage.getItem(key));if(restoreActive&&['modeling','material','drawing'].includes(saved?.activeWorkspace))name=saved.activeWorkspace;for(const mode of Object.keys(workspaceNames))if(saved?.[mode])layouts[mode]=saved.layerEditorVersion===2?validateLayout(saved[mode]):migrateLayerEditors(saved[mode],mode);}catch{}
   for(const mode of Object.keys(workspaceNames))layouts[mode]??=workspacePreset(mode);
   const root=el('div','area-layout'),notice=el('output','area-notice');notice.setAttribute('role','status');host.append(root,notice);host.classList.add('modular-workspace');
   const recovery=el('div','area-layout-save'),saveMessage=el('output'),retry=el('button','','重试保存布局'),
@@ -97,15 +97,9 @@ export function createAreaWorkspace({host,registry,project,initial='material',re
   function flushLocal(){clearTimeout(timer);timer=null;return persist();}
   function replaceLayouts(file){
     if(!canAdjust())throw Error('请完成当前编辑或保存，再更换工作区布局');
-    const next=parseWorkspaceLayoutFile(file);
+    const incoming=parseWorkspaceLayoutFile(file);
     capture();
-    for(const [workspace,tree] of Object.entries(next)){
-      for(const node of leaves(tree)){
-        const previous=findNode(layouts[workspace],node.id);
-        if(previous?.kind==='area'&&previous.editor===node.editor)node.states=previous.states;
-      }
-      validateLayout(tree);
-    }
+    const next=adoptWorkspaceLayouts(incoming,layouts);
     writeLayouts(next);
     Object.assign(layouts,next);
     maximized=null;
