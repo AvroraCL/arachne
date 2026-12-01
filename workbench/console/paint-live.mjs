@@ -28,8 +28,13 @@ function checkSourceFiles(source){
 
 function startPreviewWorker(executable,args,handlers){
   const consume=readPreviewReplies((id,kind,bytes)=>{
-    if(kind===1)handlers.result(id,null,Error(bytes.toString('utf8')||'实时合成失败'));
-    else handlers.result(id,{bytes,deflated:kind===2},null);
+    if(kind===1){
+      const message=bytes.toString('utf8');
+      const missing=message.startsWith('ENOENT\0');
+      const error=Error((missing?message.slice(7):message)||'实时合成失败');
+      if(missing)error.code='ENOENT';
+      handlers.result(id,null,error);
+    }else handlers.result(id,{bytes,deflated:kind===2},null);
   },{matchRequests:true});
   const child=spawn(executable,args,{
     cwd:ROOT,stdio:['pipe','pipe','inherit'],windowsHide:true,env:{...process.env,OPENBLAS_NUM_THREADS:'1'}
@@ -41,7 +46,7 @@ function startPreviewWorker(executable,args,handlers){
   child.on('error',handlers.fail);
   child.stdin.on('error',handlers.fail);
   child.on('close',()=>{consume.close();handlers.fail(Error('实时处理进程已退出'));});
-  return {request(id,config){consume.expect(id);child.stdin.write(JSON.stringify({id,config})+'\n');},
+  return {request(id,config){consume.expect(id);child.stdin.write(JSON.stringify({id,checkedConfig:config})+'\n');},
     stop(){consume.close();child.kill();}};
 }
 const fastQueue=createPaintLiveQueue(handlers=>
@@ -80,19 +85,21 @@ export function liveUvGuide(source,options={}){
 
 export function livePaint(config,options={}){
   if(options.signal?.aborted)return Promise.reject(paintAbortError());
-  if(!config.imageDocumentId)checkSourceFiles(config.source);
   if(config.pickUv){
-    const {source:{cacheRun,material,uvSha256},bindingFingerprint,pickUv:uv}=config;
-    return uvPickQueue.submit({source:{cacheRun,material,uvSha256,bindingFingerprint},uv},options)
+    const {source:{cacheRun,material,uvSha256,files},bindingFingerprint,pickUv:uv}=config;
+    return uvPickQueue.submit({source:{cacheRun,material,uvSha256,files,bindingFingerprint},uv},options)
       .then(({bytes})=>bytes);
   }
   if(config.embeddedAssets)config={...config,assets:{...config.embeddedAssets,...config.assets}};
-  for(const [id,file] of Object.entries(config.assets))checkFile(file,id);
   if(config.selectionPreview)return selectionPreviewQueue.submit({
     command:'image-selection-preview',input:{...config.selectionPreview,assets:config.assets}
   },options).then(({bytes})=>bytes);
   if(config.imageEdgeView)return selectionPreviewQueue.submit({command:'image-preview',input:config},options).then(({bytes})=>bytes);
-  if(config.liveResolution===4096)return livePaintDetail(config,options);
+  if(config.liveResolution===4096){
+    if(!config.imageDocumentId)checkSourceFiles(config.source);
+    for(const [id,file] of Object.entries(config.assets))checkFile(file,id);
+    return livePaintDetail(config,options);
+  }
   if(config.imageDocumentId){
     const command=config.imageMoveTiles?'image-move-tiles':'image-preview';
     const queue=config.imageLayoutProbe?layoutQueue:drawingPreviewQueue;

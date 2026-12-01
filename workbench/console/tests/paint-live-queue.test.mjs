@@ -1,11 +1,48 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {EventEmitter} from 'node:events';
+import {existsSync,mkdtempSync,renameSync,rmSync,statSync,utimesSync,writeFileSync} from 'node:fs';
 import {syncBuiltinESMExports} from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import {livePaint,stopLivePaint} from '../paint-live.mjs';
 import {livePaintDetail,stopLivePaintDetails} from '../paint-live-detail.mjs';
+import {paintToolsPath} from '../paint-tools.mjs';
 import {createPaintLiveQueue} from '../paint-live-queue.mjs';
 import {previewReplyLimit,readPreviewReplies} from '../paint-live-reply.mjs';
+
+test('warm drawing preview rechecks replaced inputs and recovers missing assets', {
+  skip:existsSync(paintToolsPath())?false:'build the Rust preview worker'
+},async t=>{
+  const folder=mkdtempSync(path.join(os.tmpdir(),'arachne-live-inputs-'));
+  t.after(()=>{stopLivePaint();rmSync(folder,{recursive:true,force:true});});
+  const file=path.join(folder,'画布素材.png'),replacement=path.join(folder,'替换.png');
+  const pixels=Buffer.from('verified drawing asset');
+  const id=createHash('sha256').update(pixels).digest('hex');
+  writeFileSync(file,pixels);
+  const input={imageDocumentId:'doc',imageViewSize:[16,16],liveResolution:256,liveFormat:'rgba',
+    paint:{imageDocuments:{doc:{width:16,height:16,colorSpace:'srgb',layers:[]}}},assets:{[id]:file}};
+  const frame=await livePaint(input);
+  assert.deepEqual(frame,Buffer.alloc(16*16*4));
+  assert.deepEqual(await livePaint(input),frame);
+  const {atime,mtime}=statSync(file);
+  const changed=Buffer.alloc(pixels.length,0xff);
+  writeFileSync(file,changed);
+  utimesSync(file,atime,mtime);
+  await assert.rejects(()=>livePaint(input),/实时制作输入指纹变化.*画布素材/);
+  writeFileSync(file,pixels);
+  assert.deepEqual(await livePaint(input),frame);
+  writeFileSync(replacement,changed);
+  utimesSync(replacement,atime,mtime);
+  renameSync(replacement,file);
+  await assert.rejects(()=>livePaint(input),/实时制作输入指纹变化.*画布素材/);
+  rmSync(file);
+  await assert.rejects(()=>livePaint(input),{code:'ENOENT',message:/缺少实时制作输入.*画布素材/});
+  writeFileSync(file,pixels);
+  assert.deepEqual(await livePaint(input),frame);
+});
 
 test('warm preview frame reader preserves binary pixels, errors and empty replies across pipe chunks',()=>{
   const parts=[[1,0,Buffer.from([10,255,0,13,10])],[2,1,Buffer.from('预览失败')],

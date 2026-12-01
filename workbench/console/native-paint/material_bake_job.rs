@@ -23,6 +23,7 @@ use crate::material_mask_stack::{bake_creases, MaskPlan, PreviewMasks};
 use crate::material_mesh::MaterialMesh;
 use crate::material_mix::{finish_live, pack_bake_pixels, pack_material_pixels, FillBlend, FillSamples, PaintAnchors, WorkingPixel};
 use crate::material_stack::{plan_material, ANCHOR_INPUT, GROUP, INSPECT_GROUP, INSPECT_MASK, SKIP};
+use crate::live_inputs::{LiveFiles, PreviewJob};
 use crate::preview_wire::write_live_reply;
 use crate::sampling::{sample_material_decal, sample_material_fill, DocumentSamples, MaterialUv};
 use crate::transfer::decode_srgb64;
@@ -1609,16 +1610,18 @@ pub fn write_material_preview(input: impl Read, output: impl Write) -> Result<()
 }
 
 pub fn run_material_previews(mut input: impl BufRead, mut output: impl Write) -> Result<()> {
-    #[derive(Deserialize)]
-    struct Job {
-        id: u64,
-        config: serde_json::Value,
-    }
     let mut resources = PreviewResources::new();
+    let mut files = LiveFiles::default();
     let mut line = String::new();
     while input.read_line(&mut line)? != 0 {
-        let job: Job = serde_json::from_str(&line)?;
+        let job = PreviewJob::from_line(&line)?;
         line.clear();
+        if job.check_inputs {
+            if let Err(error) = files.verify(&job.config) {
+                write_live_reply(&mut output, job.id, error.as_bytes(), true, false)?;
+                continue;
+            }
+        }
         let mut bytes = Vec::new();
         let result = match serde_json::from_value::<MaterialPreview>(job.config) {
             Ok(preview) if preview.live_resolution != 4096 => preview.write(Some(&mut resources), &mut bytes),

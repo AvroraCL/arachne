@@ -10,6 +10,7 @@ use crate::document_raster::{
     render_mask_preview, DocumentInput, LayoutProbe, OutputFrame,
 };
 use crate::framed_document::{pack_frame, write_clipboard, write_frame_png, write_rgba_frame};
+use crate::live_inputs::{LiveFiles, PreviewJob};
 use crate::opacity_planes::{render_backdrop_planes, Plane};
 use crate::preview_wire::write_live_reply;
 use crate::selection_request::{
@@ -114,12 +115,6 @@ pub fn prepare_document_selection(input: impl Read, folder: &Path, output: impl 
 }
 
 #[derive(Deserialize)]
-struct PreviewJob {
-    id: u64,
-    config: serde_json::Value,
-}
-
-#[derive(Deserialize)]
 #[serde(tag = "command", content = "input")]
 enum PreviewInput {
     #[serde(rename = "image-selection-preview")]
@@ -138,9 +133,18 @@ struct MoveTiles {
 
 pub fn run_document_previews(mut input: impl BufRead, mut output: impl Write) -> Result<()> {
     let mut line = String::new();
+    let mut files = LiveFiles::default();
     while input.read_line(&mut line)? != 0 {
-        let job: PreviewJob = serde_json::from_str(&line)?;
+        let job = PreviewJob::from_line(&line)?;
         line.clear();
+        if job.check_inputs {
+            if let Some(input) = job.config.get("input") {
+                if let Err(error) = files.verify(input) {
+                    write_live_reply(&mut output, job.id, error.as_bytes(), true, false)?;
+                    continue;
+                }
+            }
+        }
         let mut bytes = Vec::new();
         let mut window = false;
         let result = match serde_json::from_value(job.config) {

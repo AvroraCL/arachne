@@ -2,6 +2,7 @@
 
 use crate::document_png::encode_scanlines;
 use crate::glb_surface_cache::ATLAS;
+use crate::live_inputs::{LiveFiles, PreviewJob};
 use crate::preview_wire::write_live_reply;
 use crate::registration_cache::{CacheReader, MappingReport};
 use png::{ColorType, Info};
@@ -75,12 +76,6 @@ struct PickSource {
 }
 
 #[derive(Deserialize)]
-struct PickRequest {
-    id: u64,
-    config: PickInput,
-}
-
-#[derive(Deserialize)]
 struct PickInput {
     source: PickSource,
     uv: [f64; 2],
@@ -128,8 +123,17 @@ fn pick_request(
 
 pub fn serve_uv_picks(input: impl BufRead, mut output: impl Write) -> Result<()> {
     let mut cache = None;
+    let mut files = LiveFiles::default();
     for line in input.lines() {
-        let PickRequest { id, config } = serde_json::from_str(&line?)?;
+        let job = PreviewJob::from_line(&line?)?;
+        let id = job.id;
+        if job.check_inputs {
+            if let Err(error) = files.verify(&job.config) {
+                write_live_reply(&mut output, id, error.as_bytes(), true, false)?;
+                continue;
+            }
+        }
+        let config: PickInput = serde_json::from_value(job.config)?;
         match pick_request(&mut cache, config.source, config.uv) {
             Ok(code) => write_live_reply(&mut output, id, &[code], false, false)?,
             Err(error) => {

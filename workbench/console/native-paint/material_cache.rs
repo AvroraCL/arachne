@@ -1,6 +1,7 @@
 //! Share immutable decoded textures across material channels and preview frames.
 
 use crate::drawing_scratch::temporary_file;
+use crate::file_stamp::{file_stamp, FileStamp};
 use crate::material_raster::read_material;
 use crate::registration_cache::write_error;
 use indexmap::IndexMap;
@@ -66,57 +67,6 @@ impl MaterialImage {
             pixels: Pixels::Mapped(pixels),
         })
     }
-}
-
-#[cfg(unix)]
-type FileStamp = (u64, u64, u64, i64, i64, i64, i64);
-
-#[cfg(unix)]
-fn file_stamp(file: &File) -> io::Result<FileStamp> {
-    use std::os::unix::fs::MetadataExt;
-    let metadata = file.metadata()?;
-    Ok((
-        metadata.dev(),
-        metadata.ino(),
-        metadata.len(),
-        metadata.mtime(),
-        metadata.mtime_nsec(),
-        metadata.ctime(),
-        metadata.ctime_nsec(),
-    ))
-}
-
-#[cfg(windows)]
-#[derive(Eq, PartialEq)]
-#[repr(C)]
-struct FileStamp {
-    attributes: u32,
-    created: [u32; 2],
-    accessed: [u32; 2],
-    written: [u32; 2],
-    volume: u32,
-    size: [u32; 2],
-    links: u32,
-    index: [u32; 2],
-}
-
-#[cfg(windows)]
-fn file_stamp(file: &File) -> io::Result<FileStamp> {
-    use std::mem::MaybeUninit;
-    use std::os::windows::io::{AsRawHandle, RawHandle};
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetFileInformationByHandle(file: RawHandle, info: *mut FileStamp) -> i32;
-    }
-    let mut info = MaybeUninit::uninit();
-    // This is BY_HANDLE_FILE_INFORMATION. A successful call fills its 13
-    // DWORDs, including volume and index to detect replacement at a path.
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let mut info = unsafe { info.assume_init() };
-    info.accessed = [0; 2];
-    Ok(info)
 }
 
 struct Entry {
