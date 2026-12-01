@@ -5,9 +5,8 @@ import {cyclesFormatLabel,showRenderDownload,showRenderPassDownload} from './ren
 import {renderRegionPixels} from './render-region.mjs';
 import {setSelectValue} from './paint-select.mjs';
 import {processRenderOptions} from './uv-selection-geometry.mjs';
+import {jobViews} from './job-views.mjs';
 
-const active=job=>['queued','running'].includes(job?.status);
-const canRetry=job=>['failed','cancelled','interrupted'].includes(job?.status);
 const statusLabels={queued:'排队中',running:'渲染中',completed:'已完成',cancelled:'已取消',failed:'失败',interrupted:'已中断'};
 const framingLabel={auto:'完整模型',viewport:'当前视口',saved:'工程渲染相机'};
 
@@ -30,32 +29,29 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
   const background=$('render-background-status'),backgroundText=background.querySelector('span');
   let projectId=null,selectedId=null,pending=false,listKey='',backgroundJob=null;
 
-  function syncBackground(doc,jobs){
-    const eligible=doc?jobs.filter(job=>active(job)&&['paint-render','paint-export'].includes(job.type)):[];
-    const job=eligible.find(item=>item.status==='running')||eligible[0];
+  function syncBackground(doc,jobs,plan){
+    const job=plan&&jobs[plan.index];
     backgroundJob=job?{projectId:doc.id,id:job.id,type:job.type}:null;
     background.hidden=!job;
     if(!job)return;
-    const title=job.type==='paint-export'?'导出':'渲染',progress=job.progress,hasSamples=progress?.phase==='sample'&&progress.total>0;
-    const percent=hasSamples?Math.max(0,Math.min(100,Math.round(100*progress.sample/progress.total))):null;
+    const title=job.type==='paint-export'?'导出':'渲染',progress=job.progress,percent=plan.percent;
     const text=percent!==null?title+' '+percent+'%':job.status==='queued'?title+'排队中':title+'中';
     if(backgroundText.textContent!==text)backgroundText.textContent=text;
     background.title=[title+' r'+job.revision,cyclesProgressLabel(progress)||job.stage||statusLabels[job.status],
-      eligible.length>1?'另外 '+(eligible.length-1)+' 个任务等待':null].filter(Boolean).join(' · ');
+      plan.others>0?'另外 '+plan.others+' 个任务等待':null].filter(Boolean).join(' · ');
     background.setAttribute('aria-label',text+' · 查看任务');
-    background.toggleAttribute('data-sampling',hasSamples);
-    if(hasSamples)background.style.setProperty('--cycles-progress',String(percent/100));
+    background.toggleAttribute('data-sampling',percent!==null);
+    if(percent!==null)background.style.setProperty('--cycles-progress',String(percent/100));
     else background.style.removeProperty('--cycles-progress');
   }
 
   function sync(){
     const {doc,jobs,busy}=read();
-    syncBackground(doc,jobs);
     if(projectId!==doc?.id){projectId=doc?.id;selectedId=null;error.textContent='';}
+    const plan=jobViews(jobs,{view:'render',selected:selectedId,project:Boolean(doc),details:dialog.open});
+    syncBackground(doc,jobs,plan.background);
     if(!dialog.open)return;
-    const recent=jobs.filter(job=>job.type==='paint-render');
-    const selected=recent.find(job=>job.id===selectedId)||recent[0],running=recent.find(active);
-    const result=selected?.renderUrl&&selected.status==='completed'?selected:recent.find(job=>job.status==='completed'&&job.renderUrl);
+    const selected=jobs[plan.selected],result=jobs[plan.result];
     const values=settings(),blocked=busy||pending;
     const framing=framingLabel[values.framing];
     const region=renderRegionPixels(doc?.paint.renderRegion,values.width,values.height);
@@ -63,12 +59,12 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
       (region?` · ${region.crop?'裁切':'区域渲染'} ${region.output.join(' × ')}`:'');
     pngSpace.closest('label').hidden=!format.value.startsWith('png');
     start.disabled=format.disabled=pngSpace.disabled=space.disabled=!doc||blocked;space.closest('label').hidden=format.value.startsWith('png');
-    start.textContent=running?'加入渲染队列':'渲染当前修订';
-    cancel.hidden=!active(selected);cancel.disabled=blocked;
-    retry.hidden=!canRetry(selected);retry.disabled=blocked||!!running;
-    const progress=active(selected)?selected.progress:null;
-    sampling.hidden=progress?.phase!=='sample';
-    if(!sampling.hidden){sampling.max=progress.total;sampling.value=progress.sample;}
+    start.textContent=plan.pending?'加入渲染队列':'渲染当前修订';
+    cancel.hidden=!plan.active;cancel.disabled=blocked;
+    retry.hidden=!plan.retry;retry.disabled=blocked||plan.pending;
+    const progress=plan.active?selected.progress:null;
+    sampling.hidden=!plan.sampling;
+    if(plan.sampling){sampling.max=progress.total;sampling.value=progress.sample;}
     const detail=selected?[
       selected.renderBookmark?.name,
       `r${selected.revision} · ${cyclesProgressLabel(progress)||selected.stage||statusLabels[selected.status]}`,
@@ -94,8 +90,7 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
       showRenderDownload(download,result,doc.name);
       report.href=result.validationUrl;
     }else image.removeAttribute('src');
-    const visible=recent.slice(0,12);
-    if(selected&&!visible.includes(selected))visible.push(selected);
+    const visible=plan.visible.map(index=>jobs[index]);
     const key=JSON.stringify([selected?.id,visible.map(job=>[job.id,job.status])]);
     if(listKey!==key){
       listKey=key;
@@ -114,7 +109,6 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
       if(focused)[...list.children].find(button=>button.dataset.job===focused)?.focus();
     }
   }
-  const current=()=>{const jobs=read().jobs.filter(job=>job.type==='paint-render');return jobs.find(job=>job.id===selectedId)||jobs[0];};
   async function act(action){
     if(pending)return;
     pending=true;error.textContent='';sync();
@@ -133,9 +127,14 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
     const job=existing||await post('render',{requestId:crypto.randomUUID(),settings:requested});
     if(doc.id===read().doc?.id)selectedId=job.id;
   });
-  cancel.onclick=()=>act(()=>post('render-cancel',{jobId:current().id}));
-  retry.onclick=()=>act(async()=>{
-    const job=await post('render-retry',{jobId:current().id,requestId:crypto.randomUUID()});
+  function actOnSelection(action){
+    const {doc,jobs}=read();
+    const plan=jobViews(jobs,{view:'render',selected:selectedId,project:Boolean(doc),details:true});
+    if(plan.selected!==null)return act(()=>action(jobs[plan.selected].id));
+  }
+  cancel.onclick=()=>actOnSelection(jobId=>post('render-cancel',{jobId}));
+  retry.onclick=()=>actOnSelection(async jobId=>{
+    const job=await post('render-retry',{jobId,requestId:crypto.randomUUID()});
     selectedId=job.id;
   });
   $('open-paint-render').onclick=()=>{

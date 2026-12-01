@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {jobViews,jobViewOutput} from '../public/job-views.mjs';
+
+test('monitor filters damaged and unfinished jobs and only offers valid actions',()=>{
+  const jobs=[
+    {id:'broken',status:'corrupt'},
+    {id:'previous',type:'paint-backup',status:'failed',revision:4},
+    {id:'bake',type:'paint-preview',status:'running',revision:5,progress:{phase:'sample',sample:5,total:13}},
+    {id:'render',type:'paint-render',status:'cancelled',revision:4},
+    {id:'export',type:'paint-export',status:'completed',revision:5,packageUrl:'/delivery.zip',renderUrl:'/preview.png'},
+  ];
+  const show=(filter,selected)=>jobViews(jobs,{view:'monitor',filter,selected,revision:5});
+  assert.deepEqual(show('active','render'),{visible:[2],selected:2,active:true,retry:false,sampling:true,output:null});
+  assert.deepEqual(show('stopped','bake'),{visible:[0,1,3],selected:0,active:false,retry:false,sampling:false,output:null});
+  assert.equal(show('stopped','previous').retry,false);
+  assert.equal(show('stopped','render').retry,true);
+  const output=show('completed','render').output;
+  assert.equal(jobViewOutput(jobs[4],output),'/delivery.zip');
+  assert.equal(jobViewOutput(jobs[0],show('stopped','broken').output),undefined);
+});
+
+test('render queue announces the running job and displays the latest successful image after a failure',()=>{
+  const jobs=[
+    {id:'queued',type:'paint-render',status:'queued'},
+    {id:'running',type:'paint-export',status:'running',progress:{phase:'sample',sample:2,total:3}},
+    ...Array.from({length:12},(_,index)=>({id:'ok-'+index,type:'paint-render',status:'completed',renderUrl:'/preview.png'})),
+    {id:'failed',type:'paint-render',status:'failed'},
+  ];
+  const plan=jobViews(jobs,{view:'render',project:true,details:true,selected:'failed'});
+  assert.deepEqual(plan.background,{index:1,percent:67,others:1});
+  assert.equal(plan.selected,14);
+  assert.equal(plan.result,2);
+  assert.equal(plan.visible.length,13);
+  assert.equal(plan.visible.at(-1),14);
+  assert.equal(plan.retry,true);
+  assert.equal(plan.pending,true);
+  assert.equal(plan.active,false);
+});
+
+test('result comparison uses matching resolution and crop across path tracer and legacy reports',()=>{
+  const crop={crop:true,frame:[800,600],pixels:[64,32,464,332]};
+  const jobs=[
+    {id:'pending',type:'paint-export',status:'queued'},
+    {id:'native',type:'paint-render',status:'completed',renderUrl:'/native.png',render:{resolution:[400,300],region:crop}},
+    {id:'full',type:'paint-export',status:'completed',renderUrl:'/full.png',paintSettings:{width:400,height:300}},
+    {id:'legacy',type:'paint-render',status:'completed',renderUrl:'/legacy.png',cycles:{resolution:[400,300],render_region:crop}},
+    {id:'shifted',type:'paint-render',status:'completed',renderUrl:'/shifted.png',
+      render:{resolution:[400,300],region:{...crop,pixels:[65,32,465,332]}}},
+  ];
+  assert.deepEqual(jobViews(jobs,{view:'result',selected:'pending',reference:'full'}),{
+    visible:[1,2,3,4],selected:null,current:1,pending:0,references:[3],reference:3,pixels:[400,300],
+  });
+});

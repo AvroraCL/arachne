@@ -2,16 +2,11 @@ import {headerControls,chromeButton} from './area-chrome.mjs';
 import {syncSelectMenu} from './paint-select.mjs';
 import {cyclesProgressLabel} from './cycles-progress-ui.mjs';
 import {cyclesFormatLabel,showRenderDownload,showRenderPassDownload} from './render-output-ui.mjs';
+import {jobViews} from './job-views.mjs';
 
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
-const active=job=>job.status==='queued'||job.status==='running';
-const supported=job=>job.type==='paint-render'||job.type==='paint-export';
-const pixels=job=>job?.render?.resolution||job?.cycles?.resolution||[job?.paintSettings?.width||0,job?.paintSettings?.height||0];
 const kind=job=>job.type==='paint-export'?'交付':'出图';
-const crop=job=>{const region=job?.render?.region||job?.cycles?.render_region;return region?.crop?[region.frame,region.pixels]:null;};
-const comparable=(a,b)=>!!a&&!!b&&a.id!==b.id&&JSON.stringify(pixels(a))===JSON.stringify(pixels(b))&&
-  JSON.stringify(crop(a))===JSON.stringify(crop(b));
 const resultLabel=item=>`${item.renderBookmark?.name||kind(item)} · r${item.revision} · ${new Date(item.created).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}`;
 
 export function createRenderResultEditor(ctx,source){
@@ -49,14 +44,14 @@ export function createRenderResultEditor(ctx,source){
   const download=el('a','render-result-download','下载 PNG');download.hidden=true;tools.append(download);
   const passes=el('a','render-result-download','通道 EXR');passes.hidden=true;tools.append(passes);
   headerControls(ctx,tools);
-  function dimensions(){return job?pixels(job):[0,0];}
+  let dimensions=[0,0];
   function fitted(){
-    const [width,height]=dimensions();
+    const [width,height]=dimensions;
     if(!width||!height||!stage.clientWidth||!stage.clientHeight)return 1;
     return Math.min(1,stage.clientWidth/width,stage.clientHeight/height);
   }
   function setImagePose(){
-    const [width,height]=dimensions(),scale=zoom??fitted();
+    const [width,height]=dimensions,scale=zoom??fitted();
     const bounds=[width*scale/2+stage.clientWidth/2-22,height*scale/2+stage.clientHeight/2-22];
     pan=pan.map((value,index)=>clamp(value,-Math.max(0,bounds[index]),Math.max(0,bounds[index])));
     image.style.width=width*scale+'px';image.style.height=height*scale+'px';
@@ -87,7 +82,7 @@ export function createRenderResultEditor(ctx,source){
   },{signal});
   wipeHandle.addEventListener('pointermove',event=>{
     if(wipeDrag?.id!==event.pointerId)return;
-    setWipe(wipeDrag.wipe+(event.clientX-wipeDrag.x)/(dimensions()[0]*(zoom??fitted())));
+    setWipe(wipeDrag.wipe+(event.clientX-wipeDrag.x)/(dimensions[0]*(zoom??fitted())));
   },{signal});
   function endWipe(event){
     if(wipeDrag?.id!==event.pointerId)return;
@@ -155,18 +150,18 @@ export function createRenderResultEditor(ctx,source){
   select.onchange=()=>{selectedId=select.value||null;zoom=null;pan=[0,0];sync();onChange();};
   function sync(){
     if(!visible)return;
-    const {doc,jobs}=source.read(),available=jobs.filter(job=>supported(job)&&job.status==='completed'&&job.renderUrl);
+    const {doc,jobs}=source.read();
     if(doc&&projectId!==doc.id){projectId=doc.id;selectedId=null;referenceId=null;wipe=.5;zoom=null;pan=[0,0];}
-    const selected=selectedId&&available.find(item=>item.id===selectedId);
-    const current=selected||available[0],recent=available.slice(0,20);
-    if(selected&&!recent.includes(selected))recent.push(selected);
+    const plan=jobViews(jobs,{view:'result',selected:selectedId,reference:referenceId});
+    const selected=jobs[plan.selected],current=jobs[plan.current],recent=plan.visible.map(index=>jobs[index]);
+    dimensions=plan.pixels;
     const selectionKey=JSON.stringify([projectId,selectedId,recent.map(item=>item.id)]);
     if(selectionKey!==key){
       key=selectionKey;
       select.replaceChildren(new Option('跟随最新结果',''),...recent.map(item=>new Option(resultLabel(item),item.id)));
-      select.value=selected?.id||'';select.disabled=!available.length;syncSelectMenu(select);
+      select.value=selected?.id||'';select.disabled=!recent.length;syncSelectMenu(select);
     }
-    const running=jobs.find(item=>supported(item)&&active(item));
+    const running=jobs[plan.pending];
     const status=running?`r${running.revision} · ${cyclesProgressLabel(running.progress)||running.stage}`:'';
     if(message.textContent!==status)message.textContent=status;
     if(current?.id!==job?.id||current&&image.getAttribute('src')!==current.renderUrl){
@@ -176,14 +171,11 @@ export function createRenderResultEditor(ctx,source){
       image.hidden=!current;empty.hidden=!!current;
     }
     job=current||null;
-    const candidates=available.filter(item=>comparable(job,item));
-    const selectedReference=candidates.find(item=>item.id===referenceId)||candidates[0];
-    const nextKey=JSON.stringify([selectedReference?.id,candidates.slice(0,20).map(item=>item.id)]);
+    const candidates=plan.references.map(index=>jobs[index]),selectedReference=jobs[plan.reference];
+    const nextKey=JSON.stringify([selectedReference?.id,candidates.map(item=>item.id)]);
     if(referenceKey!==nextKey){
       referenceKey=nextKey;
-      const visibleCandidates=candidates.slice(0,20);
-      if(selectedReference&&!visibleCandidates.includes(selectedReference))visibleCandidates.push(selectedReference);
-      compareSelect.replaceChildren(...visibleCandidates.map(item=>new Option(resultLabel(item),item.id)));
+      compareSelect.replaceChildren(...candidates.map(item=>new Option(resultLabel(item),item.id)));
       compareSelect.value=selectedReference?.id||'';syncSelectMenu(compareSelect);
     }
     referenceJob=compare?selectedReference||null:null;
@@ -202,7 +194,7 @@ export function createRenderResultEditor(ctx,source){
     actual.disabled=fit.disabled=!job;tasks.disabled=!doc;download.hidden=!job;
     showRenderPassDownload(passes,job);
     if(job){
-      const [width,height]=pixels(job);
+      const [width,height]=dimensions;
       showRenderDownload(download,job,doc.name);
       meta.textContent=[`r${job.revision}`,`${width} × ${height}`,cyclesFormatLabel(job.render?.fileFormat||job.cycles?.render_effective?.fileFormat),job.render?'路径追踪':job.cycles?.device||job.progress?.device].filter(Boolean).join(' · ');
     }else meta.textContent='';

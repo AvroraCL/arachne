@@ -139,6 +139,8 @@ mod path_trace_delivery;
 #[path = "../../png_header.rs"]
 mod png_header;
 mod render_options;
+#[cfg(target_arch = "wasm32")]
+mod job_views;
 mod render_preferences;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../desktop_preferences.rs"]
@@ -953,6 +955,12 @@ mod wasm {
     pub unsafe extern "C" fn process_viewport_sampling(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::viewport_sampling::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn plan_job_views(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::job_views::process(bytes))
     }
 
     #[no_mangle]

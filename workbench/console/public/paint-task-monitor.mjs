@@ -1,5 +1,6 @@
 import {cyclesProgressLabel} from './cycles-progress-ui.mjs';
 import {renderDownloadFilename} from './render-output-ui.mjs';
+import {jobViews,jobViewOutput} from './job-views.mjs';
 
 const taskNames={
   'paint-draft':'草稿预览','paint-preview':'4K 烘焙','paint-render':'路径追踪出图',
@@ -7,15 +8,6 @@ const taskNames={
 };
 const statusNames={queued:'排队中',running:'进行中',completed:'已完成',failed:'失败',cancelled:'已取消',interrupted:'已中断',corrupt:'记录损坏'};
 const taskTime=new Intl.DateTimeFormat('zh-CN',{timeStyle:'medium',hour12:false});
-const active=job=>job?.status==='running'||job?.status==='queued';
-const stopped=job=>['failed','cancelled','interrupted','corrupt'].includes(job?.status);
-
-function matches(job,filter){
-  if(filter==='active')return active(job);
-  if(filter==='completed')return job.status==='completed';
-  if(filter==='stopped')return stopped(job);
-  return true;
-}
 
 export function setupTaskMonitor({project,jobs,busy,canOpen,loadLog,cancel,retry}){
   const byId=id=>document.getElementById('task-monitor'+id);
@@ -61,9 +53,10 @@ export function setupTaskMonitor({project,jobs,busy,canOpen,loadLog,cancel,retry
     const doc=project();
     trigger.disabled=!doc;
     if(!dialog.open)return;
-    const visible=jobs().filter(job=>matches(job,filter));
+    const records=jobs(),plan=jobViews(records,{view:'monitor',filter,selected,revision:doc?.revision});
+    const visible=plan.visible.map(index=>records[index]),job=records[plan.selected];
     const key=JSON.stringify(visible.map(job=>job.id));
-    if(!visible.some(job=>job.id===selected))selected=visible[0]?.id||null;
+    selected=job?.id??null;
     if(key!==rowKey){rowKey=key;buildRows(visible);}
     for(const job of visible){
       const view=rows.get(job.id);
@@ -71,23 +64,21 @@ export function setupTaskMonitor({project,jobs,busy,canOpen,loadLog,cancel,retry
       view.status.dataset.status=job.status;
       setText(view.status,statusNames[job.status]||job.status);
     }
-    const job=visible.find(value=>value.id===selected);
     setText(empty,job?'':'没有符合条件的任务');
     detail.hidden=!job;
     if(shown!==selected){
       shown=selected;logRequest++;log.open=false;logText.textContent=logStatus.textContent='';
     }
-    const stageText=job?(job.error||(active(job)&&cyclesProgressLabel(job.progress))||job.stage||''):'';
+    const stageText=job?(job.error||(plan.active&&cyclesProgressLabel(job.progress))||job.stage||''):'';
     const textureSampling=job?.render?.textureSampling;
     setText(stage,textureSampling?.reduced
       ?stageText+' · 贴图已降级至最大 '+textureSampling.atlas.join(' × '):stageText);
-    const sampling=job?.status==='running'&&job.progress?.phase==='sample'&&Number(job.progress.total)>0;
-    progress.hidden=!sampling;
-    if(sampling){progress.max=job.progress.total;progress.value=job.progress.sample;}
-    cancelButton.hidden=!active(job);cancelButton.disabled=busy();
-    retryButton.hidden=!job||!stopped(job)||!taskNames[job.type]||job.type!=='paint-render'&&job.revision!==doc?.revision;
-    retryButton.disabled=busy();
-    const output=job?.status==='completed'&&(job.packageUrl||job.archiveUrl||job.glbUrl||job.outputUrl||job.renderUrl);
+    progress.hidden=!plan.sampling;
+    if(plan.sampling){progress.max=job.progress.total;progress.value=job.progress.sample;}
+    cancelButton.hidden=!plan.active;
+    retryButton.hidden=!plan.retry;
+    cancelButton.disabled=retryButton.disabled=busy();
+    const output=jobViewOutput(job,plan.output);
     download.hidden=!output;
     if(output){download.href=output;download.download=job.type==='paint-render'?renderDownloadFilename(job,doc.name):output.split('/').at(-1);}
     else download.removeAttribute('href');
