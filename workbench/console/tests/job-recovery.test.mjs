@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
-import {callProjectKernel} from '../project-transaction.mjs';
+import {callProjectFileKernel,callProjectKernel,createJobOutput} from '../project-transaction.mjs';
 
 test('job recovery isolates malformed records and preserves the original bytes', async t=>{
   const data=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-recovery-'));
@@ -89,11 +89,36 @@ test('job recovery isolates malformed records and preserves the original bytes',
   assert.equal(fs.readFileSync(incomplete,'utf8'),'{"status":"completed"}');
 });
 
-test('cancelled work leaves the queue and the file lane advances independently in submission order',()=>{
+test('tool output decodes split UTF-8 and CRLF across reads and flushes progress on exit',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-output-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const stream=createJobOutput(dir,true);
+  try{
+    const brush=Buffer.from('绘\r'), warning=Buffer.from('告警\r\n');
+    assert.deepEqual(stream.stdout(brush.subarray(0,1)),[]);
+    assert.deepEqual(stream.stderr(warning.subarray(0,2)),[]);
+    assert.deepEqual(stream.stderr(warning.subarray(2)),[]);
+    assert.deepEqual(stream.stdout(brush.subarray(1)),[]);
+    assert.deepEqual(stream.stdout(Buffer.from('\n\n进行')),['绘','']);
+    assert.deepEqual(stream.stdout(Buffer.from([0xf0,0x9f])),[]);
+    assert.deepEqual(stream.finish(),['进行�']);
+    assert.equal(fs.readFileSync(path.join(dir,'run.log'),'utf8'),'告警\r\n绘\r\n\n进行�');
+  }finally{stream.dispose();}
+});
+
+test('cancelled work leaves the queue and the file lane advances independently in submission order',t=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-lanes-'));
+  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
   const queue=(operation,input=null)=>callProjectKernel('jobs_call',operation,Buffer.from(JSON.stringify(input)),
     bytes=>JSON.parse(bytes.toString('utf8')));
-  queue(7,[['obsolete','paint-export'],['preview','paint-preview'],['render','paint-render'],
-    ['backup','paint-backup'],['export','paint-texture-export']]);
+  const time='2025-01-01T00:00:00Z', snapshot={id:'project',revision:7};
+  const submissions=[['obsolete','paint-export'],['preview','paint-preview'],['render','paint-render'],
+    ['backup','paint-backup'],['export','paint-texture-export']]
+    .map(([id,type])=>({id,type,created:time,fields:{},task:{labId:'test',taskId:null}}));
+  const published=callProjectFileKernel(directory,'jobs_call',3,Buffer.from(JSON.stringify([snapshot,submissions,time])),
+    bytes=>JSON.parse(bytes.toString('utf8')));
+  assert.deepEqual(published[0],{id:'obsolete',projectId:'project',type:'paint-export',revision:7,
+    requestId:null,retryOf:null,task:{labId:'test',taskId:null},status:'queued',stage:'等待执行',created:time,updated:time});
   assert.equal(queue(8,'obsolete'),true);
   assert.deepEqual(queue(1),[{id:'preview',lane:'bake'},{id:'backup',lane:'file'}]);
   assert.deepEqual(queue(1),[]);
@@ -114,7 +139,7 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     import assert from 'node:assert/strict';
     import fs from 'node:fs';
     import path from 'node:path';
-    import {cancel,listJobs,readJobLog,retryJob,runProcess,submit,submitRenderBatch} from './jobs.mjs';
+    import {cancel,jobUpdates,listJobs,readJobLog,retryJob,runProcess,submit,submitRenderBatch} from './jobs.mjs';
     const camera={projection:'perspective',eye:[2,2,2],target:[0,0,0],up:[0,1,0],fov:50,orthoHeight:4};
     const doc={id:'batch',name:'批量取景',revision:4,workflowType:'pbr_paint',paint:{renderBookmarks:[
       {id:'front',name:'正面',camera},{id:'side',name:'侧面',camera:{...camera,eye:[3,2,2]}}
@@ -129,9 +154,11 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     };
     assert.throws(()=>submitRenderBatch(doc,request),{code:'EACCES'});
     assert.deepEqual(fs.readdirSync(folder),[]);
+    assert.equal(jobUpdates(),0);
     fs.renameSync=rename;
     const items=submitRenderBatch(doc,request);
     assert.equal(items.length,2);
+    assert.equal(jobUpdates(),2);
     assert.deepEqual(submitRenderBatch(doc,request).map(job=>job.id),items.map(job=>job.id));
     assert.deepEqual(submitRenderBatch(doc,{...request,bookmarkIds:['side','front']}).map(job=>job.id),[items[1].id,items[0].id]);
     assert.throws(()=>submitRenderBatch(doc,{...request,settings:{samples:12}}),/其他出图设置/);
@@ -142,6 +169,7 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     assert.equal(submit(doc.id,'paint-render',4,first.requestId,null,null,options).id,first.id);
     assert.throws(()=>submit(doc.id,'paint-render',4,first.requestId,null,null,{settings:{...options.settings,samples:5}}),/其他渲染设置/);
     assert.equal(listJobs(doc.id).length,2);
+    assert.equal(jobUpdates(),2);
     for(const job of items){
       const stash=path.join(folder,job.id);
       assert.deepEqual(JSON.parse(fs.readFileSync(path.join(stash,'snapshot.json'))),doc);
@@ -150,6 +178,7 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     fs.writeFileSync(path.join(folder,'..','project.json'),JSON.stringify({...doc,source:{},revision:5}));
     await cancel(doc.id,first.id);
     const retried=retryJob(doc.id,first.id,'retry-first');
+    assert.equal(jobUpdates(),4);
     assert.equal(retried.revision,4);
     assert.deepEqual(retried.paintSettings,first.paintSettings);
     assert.deepEqual(retried.renderBookmark,first.renderBookmark);
@@ -163,8 +192,11 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     assert.throws(()=>retryJob(doc.id,second.id,'retry-corrupt'),{status:422});
     assert.equal(listJobs(doc.id).length,3);
     assert.deepEqual(readJobLog(doc.id,retried.id),{jobId:retried.id,text:'',truncated:false});
-    await runProcess(retried,process.execPath,['-e','console.log("较早的中文日志")']);
-    assert.equal(readJobLog(doc.id,retried.id).text,'较早的中文日志\\n');
+    const lines=[];
+    const source='process.stdout.write('+JSON.stringify('较早的中文日志\\r\\n最后一行')+')';
+    await runProcess(retried,process.execPath,['-e',source],{onLine:line=>lines.push(line)});
+    assert.deepEqual(lines,['较早的中文日志','最后一行']);
+    assert.equal(readJobLog(doc.id,retried.id).text,'较早的中文日志\\r\\n最后一行');
     const repeated='后续处理\\n';
     const retained='完成\\n';
     fs.appendFileSync(path.join(folder,retried.id,'run.log'),repeated.repeat(3000)+retained);

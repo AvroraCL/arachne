@@ -2,16 +2,15 @@ import {PAINT,runPaintJob,paintPreviewFolder} from './paint.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import {spawn} from 'node:child_process';
-import {StringDecoder} from 'node:string_decoder';
+import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {ROOT,projectDir,read,list} from './store.mjs';
 import {cyclesResource} from './cycles-resource.mjs';
 import {renderOptionsCatalog} from './public/cycles-limits.mjs';
 import {processRenderOptions} from './public/uv-selection-geometry.mjs';
-import {callProjectFileKernel,callProjectKernel} from './project-transaction.mjs';
+import {callProjectFileKernel,callProjectKernel,createJobOutput,jobStateVersion} from './project-transaction.mjs';
 
 export const paintExportTypes=['paint-export','paint-texture-export','paint-glb-export'];
-let baseUrl='',stopping=false,generation=0;
+let baseUrl='',stopping=false;
 const active=new Map(),pending=new Map();
 const encode=value=>Buffer.from(JSON.stringify(value));
 const parse=bytes=>JSON.parse(bytes.toString('utf8'));
@@ -22,7 +21,7 @@ function jobKernel(operation,input){
 }
 const transition=(event,status=null,reason=null)=>jobKernel(2,encode([event,status,reason]));
 export const setBaseUrl=url=>{baseUrl=url;};
-export const jobUpdates=()=>generation;
+export const jobUpdates=jobStateVersion;
 export const hasPendingJobs=()=>active.size>0||pending.size>0;
 const validJobId=id=>typeof id==='string'&&/^[\w-]{1,100}$/.test(id);
 const safe=id=>{if(!validJobId(id))throw Error('任务ID无效');return id;};
@@ -62,7 +61,6 @@ function update(j,patch){
   const next=fileKernel(jobsRoot(j.projectId),12,[j.id,j,patch,new Date().toISOString()]);
   if(!next)throw Error('无法保存后台任务状态');
   Object.assign(j,next);
-  generation++;
 }
 const fileUrl=(j,name)=>`/api/projects/${j.projectId}/jobs/${j.id}/files/${name}`;
 function cancelled(j){if(j.cancelRequested){const e=Error('任务已取消');e.cancelled=true;throw e;}}
@@ -76,41 +74,38 @@ export function runProcess(j,exe,args,{onLine}={}){
   cancelled(j);
   return new Promise((resolve,reject)=>{
     const env={...process.env,PYTHONUTF8:'1'};
-    const child=spawn(exe,args,{cwd:ROOT,windowsHide:true,shell:false,env});
-    if(!active.has(j.id))active.set(j.id,{});active.get(j.id).child=child;
-    const decoder=new StringDecoder('utf8');
-    let pendingLine='';
+    const output=createJobOutput(jobDir(j.projectId,j.id),Boolean(onLine));
+    let child;
+    try{child=spawnOwnedWorker(exe,args,{cwd:ROOT,env});}
+    catch(error){output.dispose();reject(error);return;}
+    const entry=active.get(j.id);
+    if(entry)entry.child=child;
     let logFailure,progressFailure;
-    const reportLine=line=>{
-      if(progressFailure)return;
-      try{onLine(line);}
-      catch(error){progressFailure=error;child.kill();}
-    };
-    const append=output=>{
+    const record=(consume,bytes)=>{
       if(logFailure)return;
-      try{log(j,output);}
-      catch(error){logFailure=error;child.kill();}
+      let lines;
+      try{lines=consume(bytes);}
+      catch(error){logFailure=error;stopOwnedWorker(child);return;}
+      if(!onLine||progressFailure)return;
+      try{for(const line of lines)onLine(line);}
+      catch(error){progressFailure=error;stopOwnedWorker(child);}
     };
-    child.stdout.on('data',b=>{
-      const output=decoder.write(b);append(output);
-      if(!onLine)return;
-      const lines=(pendingLine+output).split(/\r?\n/);pendingLine=lines.pop();
-      if(pendingLine.length>65536)pendingLine='';
-      for(const line of lines)reportLine(line);
-    });
-    child.stderr.on('data',b=>append(b.toString()));
-    child.on('error',reject);child.on('close',code=>{const tail=decoder.end();if(tail)append(tail);if(onLine&&pendingLine+tail)reportLine(pendingLine+tail);const a=active.get(j.id);if(a?.child===child)delete a.child;
+    child.stdout.on('data',bytes=>record(output.stdout,bytes));
+    child.stderr.on('data',bytes=>record(output.stderr,bytes));
+    child.on('error',reject);
+    child.on('close',code=>{
+      record(output.finish);
+      output.dispose();
+      if(entry?.child===child)delete entry.child;
       if(j.cancelRequested){const e=Error('任务已取消');e.cancelled=true;reject(e);}
       else if(logFailure)reject(Error('无法写入任务日志，请检查工作台数据目录的空间和权限',{cause:logFailure}));
       else if(progressFailure)reject(progressFailure);
-      else if(code!==0)reject(Error('工具执行失败，请查看运行日志'));else resolve();});
+      else if(code!==0)reject(Error('工具执行失败，请查看运行日志'));
+      else resolve();
+    });
   });
 }
 export function mime(name){return ({'.icc':'application/vnd.iccprofile','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2','.woff':'font/woff','.ttf':'font/ttf','.otf':'font/otf','.ttc':'font/collection','.json':'application/json','.html':'text/html','.css':'text/css','.mjs':'text/javascript','.js':'text/javascript','.wasm':'application/wasm','.log':'text/plain','.glb':'model/gltf-binary'})[path.extname(name).toLowerCase()]||'application/octet-stream';}
-function queuedJob(doc,type,requestId,retryOf=null,task=null){
-  return {id:crypto.randomUUID(),projectId:doc.id,type,revision:doc.revision,retryOf,requestId:requestId||null,
-    task:task?{labId:task.labId,taskId:task.taskId,attemptId:task.attemptId}:null,status:'queued',stage:'等待执行',created:new Date().toISOString()};
-}
 const planSubmission=request=>processRenderOptions({operation:'jobSubmission',catalog:renderOptionsCatalog,request});
 function submissionRecord(job){
   if(!job)return null;
@@ -119,14 +114,13 @@ function submissionRecord(job){
 }
 function enqueue(doc,items){
   if(stopping)throw Object.assign(Error('工作台正在关闭'),{status:503});
+  const submissions=items.map(item=>({id:crypto.randomUUID(),created:new Date().toISOString(),...item}));
   const updated=new Date().toISOString();
-  const jobs=items.map(job=>({id:job.id,record:{...job,updated}}));
-  const saved=callProjectFileKernel(path.join(projectDir(doc.id),'jobs'),'jobs_call',3,encode({snapshot:doc,jobs}),()=>true);
-  if(!saved)throw Error('无法保存后台任务和冻结修订');
-  jobKernel(7,encode(items.map(({id,type})=>[id,type])));
-  for(const job of items){job.updated=updated;pending.set(job.id,job);}
-  generation+=items.length;
+  const jobs=fileKernel(jobsRoot(doc.id),3,[doc,submissions,updated]);
+  if(!jobs)throw Error('无法保存后台任务和冻结修订');
+  for(const job of jobs)pending.set(job.id,job);
   drain();
+  return jobs;
 }
 export function submitRenderBatch(doc,{revision,requestId,bookmarkIds,settings}){
   if(doc.workflowType!==PAINT)throw Error('请选择涂装工程');
@@ -136,15 +130,10 @@ export function submitRenderBatch(doc,{revision,requestId,bookmarkIds,settings})
   const byId=new Map(existing.map(job=>[job.id,job]));
   const planned=planSubmission({kind:'batch',revision,requestId:requestId??null,bookmarkIds:bookmarkIds??null,
     settings:settings??null,bookmarks:doc.paint.renderBookmarks??[],existing:existing.map(submissionRecord)});
-  const next=[];
-  const items=planned.map(({reuse,fields})=>{
-    if(reuse)return byId.get(reuse);
-    const job={...queuedJob(doc,'paint-render',fields.requestId),...fields};
-    next.push(job);
-    return job;
-  });
-  if(next.length)enqueue(doc,next);
-  return items;
+  const drafts=planned.filter(item=>!item.reuse).map(({fields})=>({type:'paint-render',fields}));
+  const jobs=drafts.length?enqueue(doc,drafts):[];
+  let index=0;
+  return planned.map(({reuse})=>reuse?byId.get(reuse):jobs[index++]);
 }
 export function submit(pid,type,revision,requestId,task=null,retryOf=null,renderOptions=null){
   const previous=retryOf?getJob(pid,retryOf):null;
@@ -161,9 +150,8 @@ export function submit(pid,type,revision,requestId,task=null,retryOf=null,render
     paintPreviewFolder(doc,getJob(pid,fields.paintPreviewId));
     fields.paintConfirmedAt??=new Date().toISOString();
   }
-  const j={...queuedJob(doc,type,requestId,retryOf,task),...fields};
-  enqueue(doc,[j]);
-  return j;
+  const [job]=enqueue(doc,[{type,requestId:requestId||null,retryOf,task:task||null,fields}]);
+  return job;
 }
 export function retryJob(pid,jid,requestId,task=null){
   const old=getJob(pid,jid);
@@ -183,7 +171,6 @@ function drain(){
     entry.done=executeJob(entry).catch(error=>{
       console.error(`无法记录任务 ${job.id} 的最终状态：${error.message}`);
       jobKernel(13,encode([job.projectId,job.id,'无法保存任务状态']));
-      generation++;
     }).finally(()=>{active.delete(job.id);jobKernel(9,encode(job.id));drain();});
   }
 }
@@ -219,15 +206,7 @@ export async function cancel(pid,jid){
   try{update(j,patch);}catch(error){failure=error;}
   a?.controller?.abort();
   if(a?.browser)await a.browser.close().catch(()=>{});
-  if(a?.child){
-    const child=a.child;
-    if(process.platform==='win32'&&child.pid)spawn('taskkill',['/PID',String(child.pid),'/T','/F'],{windowsHide:true,shell:false}).on('error',()=>child.kill());
-    else{
-      child.kill('SIGTERM');
-      const force=setTimeout(()=>child.kill('SIGKILL'),1800).unref();
-      child.once('close',()=>clearTimeout(force));
-    }
-  }
+  if(a?.child)stopOwnedWorker(a.child);
   if(q)drain();
   if(failure)throw failure;
   return j;
@@ -238,7 +217,6 @@ export function recover(){
       const dir=jobsRoot(project.id);
       const result=fileKernel(dir,11,[project.id,jobFolders(dir),new Date().toISOString()]);
       if(!result)throw Error('无法恢复后台任务');
-      generation+=result.saved;
       for(const warning of result.warnings)console.warn(`工程 ${project.id}：${warning}`);
     }catch(error){console.warn(`无法读取工程 ${project.id} 的任务目录：${error.code||error.message}`);}
   }

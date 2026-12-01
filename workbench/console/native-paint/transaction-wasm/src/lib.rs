@@ -19,6 +19,8 @@ mod history;
 #[cfg(target_arch = "wasm32")]
 mod history_change;
 #[cfg(target_arch = "wasm32")]
+mod job_output;
+#[cfg(target_arch = "wasm32")]
 mod jobs;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../live_frame.rs"]

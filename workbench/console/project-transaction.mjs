@@ -114,6 +114,24 @@ function projectKernel(){
 }
 
 export const previewFrameLimit=()=>projectKernel().preview_reply_limit();
+export const jobStateVersion=()=>Number(projectKernel().job_updates());
+
+export function createJobOutput(folder,progress){
+  const core=projectKernel(),handle=core.job_output_create(progress);
+  const stdout=Buffer.from([0]),stderr=Buffer.from([1]),end=Buffer.from([2]);
+  function feed(input){
+    const lines=callProjectFileKernel(folder,'job_output_feed',handle,input,
+      value=>JSON.parse(value.toString('utf8')));
+    if(lines===undefined)throw Error('无法写入任务日志');
+    return lines;
+  }
+  return {
+    stdout:bytes=>feed([stdout,bytes]),
+    stderr:bytes=>feed([stderr,bytes]),
+    finish:()=>feed(end),
+    dispose:()=>core.job_output_drop(handle)
+  };
+}
 
 export function createPreviewReplyDecoder(strict){
   const core=projectKernel();
