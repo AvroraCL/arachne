@@ -43,6 +43,8 @@ mod history_change;
 #[cfg(target_arch = "wasm32")]
 mod job_output;
 mod job_records;
+#[cfg(not(target_arch = "wasm32"))]
+mod paint_job_publish;
 #[cfg(target_arch = "wasm32")]
 mod jobs;
 #[cfg(target_arch = "wasm32")]

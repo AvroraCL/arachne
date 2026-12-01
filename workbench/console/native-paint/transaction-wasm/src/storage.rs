@@ -151,6 +151,7 @@ fn execute(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
         "job-publish" | "job-change" | "job-snapshot" | "job-interrupt" => {
             job_records::request(action, args)
         }
+        "job-finish-output" => crate::paint_job_publish::finish(args).map(Some),
         "publish-assets" | "publish-font" | "publish-slot-assets" => Ok(project_assets::request(action, args)),
         "save" | "publish" | "replace" => {
             let (left, right): (String, String) =

@@ -30,7 +30,7 @@ import {workspacePathLayout} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
 import {seedGlbSlotMaps,publishWithRegistration} from './model-registration.mjs';
 import {planMeshMapOperation,installProjectSlotAssets,checkProjectPngSnapshot,publishProjectPreparedAssets,
-  validProjectFont,publishProjectFont} from './project-transaction.mjs';
+  validProjectFont,publishProjectFont,callProjectStorage} from './project-transaction.mjs';
 import {primitiveRegistration} from './primitive-model.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
 import {renderSceneObjects} from './render-scene-objects.mjs';
@@ -1232,6 +1232,14 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
   stage(j,'核对登记模型、原 UV 与素材');
   const binding=await verifyPaint(doc,{signal}),folder=path.join(projectDir(doc.id),'jobs',j.id);
   const url=name=>`/api/projects/${doc.id}/jobs/${j.id}/files/${name}`;
+  const finishOutput=output=>{
+    signal?.throwIfAborted();
+    const patch=callProjectStorage(projectDir(doc.id),'job-finish-output',{
+      projectId:doc.id,jobId:j.id,revision:doc.revision,output
+    });
+    if(patch.error)throw Error(patch.error);
+    return patch;
+  };
   const run=async(name,cfg,exe,args,options)=>{
     const file=path.join(folder,name+'.json');atomic(file,cfg);
     await runProcess(j,exe,[...args,file],options);
@@ -1257,10 +1265,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
     const out=path.join(folder,'model.glb'),pending=out+'.tmp';
     try{
       const {sha256}=await writePaintGlb(doc,{bake:preview.paintReport,textureSetBakes:preview.textureSetBakes,input,model,out:pending,stage,j,run,signal});
-      signal?.throwIfAborted();
-      if(read(doc.id).revision!==doc.revision)throw Error('工程已变化，请预览并确认当前修订');
-      fs.renameSync(pending,out);
-      update(j,{glbUrl:url('model.glb'),glbSha256:sha256});
+      update(j,finishOutput({kind:'glb',sha256}));
     }finally{fs.rmSync(pending,{force:true});}
     return;
   }
@@ -1268,7 +1273,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
     const withTextures=j.type==='paint-texture-export';
     const out=path.join(folder,withTextures?'textures':'backup');
     stage(j,withTextures?'核对 4K 贴图并打包工程':'保存可编辑工程副本');
-    let portable=false;
+    let output;
     try{
       let textures;
       if(withTextures){
@@ -1276,17 +1281,15 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
         const input=await checkPaintPreview(doc,preview,{binding,signal});
         textures=archiveTextureInputs(preview,input);
       }
-      ({portable}=await packArchive(out,textures));
-      signal?.throwIfAborted();
-      if(withTextures&&read(doc.id).revision!==doc.revision)
-        throw Error('工程已变化，请预览并确认当前修订');
+      const {portable}=await packArchive(out,textures);
+      output=finishOutput({kind:withTextures?'textures':'backup',portable});
     }catch(error){
       fs.rmSync(path.join(out,'project.zip'),{force:true});
       throw error;
     }finally{
       fs.rmSync(path.join(out,'.archive-assets'),{recursive:true,force:true});
     }
-    update(j,{portable,...(withTextures?{packageUrl:url('textures/project.zip')}:{archiveUrl:url('backup/project.zip')})});
+    update(j,output);
     return;
   }
   if(j.type==='paint-preview'||j.type==='paint-draft'||j.type==='paint-render'){
@@ -1339,7 +1342,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
   }
   if(j.type!=='paint-export')throw Error('不支持的涂装任务');
   const preview=getJob(doc.id,j.paintPreviewId),input=await checkPaintPreview(doc,preview,{binding,signal});
-  const out=path.join(folder,'delivery'),pending=await fsp.mkdtemp(path.join(folder,'delivery-'));
+  const pending=await fsp.mkdtemp(path.join(folder,'delivery-'));
   try{
     const bake=preview.paintReport;
     const model=await (await import('./viewport.mjs')).registeredViewportModel(doc,{signal});
@@ -1351,12 +1354,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
       confirmedAt:j.paintConfirmedAt,material:doc.source.material,modelSha256,sourceGlbSha256:model.sha256,
       uvSha256:model.uvSha256,activeChannels
     });
-    signal?.throwIfAborted();
-    if(read(doc.id).revision!==doc.revision)throw Error('工程已变化，请预览并确认当前修订');
-    fs.renameSync(pending,out);
-    update(j,{packageUrl:url('delivery/project.zip'),glbUrl:url('delivery/model.glb'),glbSha256:modelSha256,render,
-      renderUrl:url('delivery/frame/render.png'),materialUrl:url('delivery/materials.json'),validationUrl:url('delivery/project-report.json'),
-      ...(render.exrSha256?{outputUrl:url('delivery/frame/render.exr'),outputSha256:render.exrSha256}:{})});
+    update(j,finishOutput({kind:'delivery',staging:path.basename(pending),sha256:modelSha256,render}));
   }finally{await fsp.rm(pending,{recursive:true,force:true});}
 }
 

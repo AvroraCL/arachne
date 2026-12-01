@@ -149,6 +149,31 @@ test('project snapshots use quoted ETags and refresh jobs without reopening an u
   assert.deepEqual(JSON.parse(refreshed.body),{document:null,jobs});
 });
 
+test('export publication checks the live revision and backups keep their frozen revision',t=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-publication-'));
+  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+  const job=path.join(directory,'jobs','export');
+  fs.mkdirSync(job,{recursive:true});
+  fs.writeFileSync(path.join(directory,'project.json'),JSON.stringify({id:'project',name:'Fixture',source:{},revision:8}));
+  const finish=(output,revision=7)=>callProjectStorage(directory,'job-finish-output',{
+    projectId:'project',jobId:'export',revision,output
+  });
+  const glb={kind:'glb',sha256:'1'.repeat(64)};
+  fs.writeFileSync(path.join(job,'model.glb.tmp'),'completed GLB');
+  assert.match(finish(glb).error,/工程已变化/);
+  assert.equal(fs.readFileSync(path.join(job,'model.glb.tmp'),'utf8'),'completed GLB');
+  assert.equal(fs.existsSync(path.join(job,'model.glb')),false);
+  assert.match(finish({kind:'textures',portable:true}).error,/工程已变化/);
+  assert.deepEqual(finish({kind:'backup',portable:true}),{
+    portable:true,archiveUrl:'/api/projects/project/jobs/export/files/backup/project.zip'
+  });
+  assert.deepEqual(finish(glb,8),{
+    glbUrl:'/api/projects/project/jobs/export/files/model.glb',glbSha256:glb.sha256
+  });
+  assert.equal(fs.readFileSync(path.join(job,'model.glb'),'utf8'),'completed GLB');
+  assert.equal(fs.existsSync(path.join(job,'model.glb.tmp')),false);
+});
+
 test('cancelled work leaves the queue and the file lane advances independently in submission order',t=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-lanes-'));
   t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
