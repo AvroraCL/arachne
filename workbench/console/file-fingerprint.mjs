@@ -1,4 +1,4 @@
-import {execFile} from 'node:child_process';
+import {execFile,execFileSync} from 'node:child_process';
 import {promisify} from 'node:util';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
@@ -55,7 +55,19 @@ export async function sha256File(file,{signal}={}){
     return stdout.trim();
   }catch(error){
     signal?.throwIfAborted();
-    if(error.code===4)throw Object.assign(Error('找不到文件：'+path.basename(file)),{code:'ENOENT'});
-    throw Error(error.stderr?.trim()||'无法计算文件指纹：'+path.basename(file),{cause:error});
+    throw fileDigestError(file,error,error.code);
   }
+}
+
+export function sha256FileSync(file){
+  try{
+    return execFileSync(paintToolsExecutable(),['file-sha256',file],{encoding:'utf8',windowsHide:true}).trim();
+  }catch(error){
+    throw fileDigestError(file,error,error.status);
+  }
+}
+
+function fileDigestError(file,error,code){
+  if(code===4)return Object.assign(Error('找不到文件：'+path.basename(file)),{code:'ENOENT'});
+  return Error(error.stderr?.trim()||'无法计算文件指纹：'+path.basename(file),{cause:error});
 }

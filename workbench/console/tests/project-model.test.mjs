@@ -5,12 +5,13 @@ import {readFile} from 'node:fs/promises';
 import {Group,Mesh,BufferGeometry,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Vector3,Box3,Color,Path,Shape,Raycaster} from 'three';
 import {applyModelState} from '../public/paint-model-state.mjs';
 import {nativeModelSteps,validateModelState,modelFingerprint} from '../project-model.mjs';
+import {bindingFingerprint} from '../demo-source.mjs';
 import {primitiveTopology} from '../public/paint-model-topology.mjs';
 import {prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {captureVertexPositions,transformVertexPositions} from '../public/model-edit-steps.mjs';
 
 import {profileFile,profileScene} from '../public/profile-model.mjs';
-import {checkModelGeometryReport,inspectObj,legacyViewportCacheKeys,modelGeometryCacheKey,modelGeometryCacheKind,
+import {checkModelGeometryReport,inspectObj,legacyViewportCacheKeys,modelGeometryCacheKey,modelGeometryCacheKind,planModelCacheFileChecks,processPaintFingerprint,
   recoverModelStepsGeometry,smoothModelTopology} from '../public/uv-selection-geometry.mjs';
 
 test.before(async()=>{
@@ -39,6 +40,15 @@ test('model cache planning preserves published native and legacy cache identitie
   assert.equal(modelGeometryCacheKind(false,false,true,false,true),1);
   assert.equal(modelGeometryCacheKind(false,false,true,false,false),2);
   assert.equal(modelGeometryCacheKind(false,true,false,false,false),2);
+  const registered=Object.fromEntries(files);
+  const sha=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  for(const material of ['壳体 / 🚁',null,undefined]){
+    assert.equal(bindingFingerprint({source:{material,files:registered}}),sha({
+      material,files:[...files].sort(([a],[b])=>a.localeCompare(b))
+    }));
+  }
+  assert.equal(processPaintFingerprint({kind:'projectionSurface',files:registered,key:'original'}),
+    sha([registered,'original']));
 });
 
 test('model cache reports reject a stale fingerprint and invalid registered file entries',()=>{
@@ -49,6 +59,13 @@ test('model cache reports reject a stale fingerprint and invalid registered file
   assert.throws(()=>check(report,'c'.repeat(64)),/修订或 UV/);
   assert.throws(()=>check({...report,files:{'cache/../base.png':file}}),/文件清单/);
   assert.throws(()=>check({...report,files:{'cache/guide.png':'wrong'}}),/文件清单/);
+  const stamp={file:'/工作区/cache/guide.png',stamps:[9,614,1764007254.23456,1764007255.3],sha256:file};
+  const key=[...stamp.stamps,file].join(':');
+  const first=planModelCacheFileChecks([stamp]);
+  assert.equal(first.checks[0].key,key);
+  assert.equal(first.signature,JSON.stringify([[stamp.file,key]]));
+  assert.deepEqual(planModelCacheFileChecks([{...stamp,previous:key}]),{checks:[],signature:'[]'});
+  assert.equal(planModelCacheFileChecks([{...stamp,previous:key,sha256:source}]).checks[0].sha256,source);
 });
 
 test('material geometry replays object then vertex commands without accumulating on polling',()=>{

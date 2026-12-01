@@ -44,6 +44,23 @@ enum Request<'a> {
         base: &'a RawValue,
         model: &'a RawValue,
     },
+    RegisteredSource {
+        #[serde(borrow, default, deserialize_with = "present_raw")]
+        material: Option<&'a RawValue>,
+        files: &'a RawValue,
+    },
+    ProjectionSurface {
+        #[serde(borrow)]
+        files: &'a RawValue,
+        key: &'a RawValue,
+    },
+}
+
+fn present_raw<'de, D>(value: D) -> Result<Option<&'de RawValue>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <&RawValue>::deserialize(value).map(Some)
 }
 
 fn hash_parts(input: &[&str]) -> String {
@@ -115,6 +132,22 @@ pub(super) fn process(bytes: &[u8]) -> Value {
         }) => json!(bake(worker, binding, paint)),
         Ok(Request::Binding { base, model }) => {
             json!(hash_parts(&["[", base.get(), ",", model.get(), "]"]))
+        }
+        Ok(Request::RegisteredSource { material, files }) => {
+            let digest = match material {
+                Some(material) => hash_parts(&[
+                    "{\"material\":",
+                    material.get(),
+                    ",\"files\":",
+                    files.get(),
+                    "}",
+                ]),
+                None => hash_parts(&["{\"files\":", files.get(), "}"]),
+            };
+            json!(digest)
+        }
+        Ok(Request::ProjectionSurface { files, key }) => {
+            json!(hash_parts(&["[", files.get(), ",", key.get(), "]"]))
         }
         Err(_) => json!({"error": "涂装缓存指纹输入无效"}),
     }

@@ -6,6 +6,13 @@ use crate::{
 use std::{borrow::Cow, mem, slice::from_raw_parts, str};
 
 pub(crate) const LOG: &str = "run.log";
+const BUILD_LOG: &str = "build.log";
+
+enum Mode {
+    Log,
+    Lines,
+    Model,
+}
 
 #[derive(Default)]
 struct Utf8 {
@@ -63,14 +70,27 @@ impl Utf8 {
 pub struct JobOutput {
     stdout: Utf8,
     stderr: Utf8,
-    progress: bool,
+    mode: Mode,
     pending: String,
     pending_units: usize,
 }
 
 impl JobOutput {
+    fn push_line(&self, line: String, lines: &mut Vec<String>) {
+        if matches!(self.mode, Mode::Model) {
+            let Some(payload) = line.strip_prefix("ARACHNE_MODEL_STAGE ") else {
+                return;
+            };
+            if let Ok(stage) = serde_json::from_str::<ModelStage>(payload) {
+                lines.push(stage.stage);
+            }
+        } else {
+            lines.push(line);
+        }
+    }
+
     fn lines(&mut self, text: &str, lines: &mut Vec<String>) {
-        if !self.progress {
+        if matches!(self.mode, Mode::Log) {
             return;
         }
         let mut parts = text.split('\n').peekable();
@@ -88,15 +108,19 @@ impl JobOutput {
                     line.pop();
                 }
                 self.pending_units = 0;
-                lines.push(line);
+                self.push_line(line, lines);
             }
         }
     }
 
     fn feed(&mut self, channel: u8, contents: &[u8]) -> Option<Vec<u8>> {
         let mut lines = Vec::new();
+        let model = matches!(self.mode, Mode::Model);
+        if model && matches!(channel, 0 | 1) && !contents.is_empty() {
+            append(BUILD_LOG, contents).ok()?;
+        }
         let log = |text: &str| -> Result<(), Failure> {
-            if !text.is_empty() {
+            if !model && !text.is_empty() {
                 append(LOG, text.as_bytes())?;
             }
             Ok(())
@@ -112,10 +136,11 @@ impl JobOutput {
                 let tail = self.stdout.end();
                 log(tail).ok()?;
                 log(self.stderr.end()).ok()?;
-                if self.progress {
+                if !matches!(self.mode, Mode::Log) {
                     self.pending.push_str(tail);
                     if !self.pending.is_empty() {
-                        lines.push(mem::take(&mut self.pending));
+                        let line = mem::take(&mut self.pending);
+                        self.push_line(line, &mut lines);
                     }
                 }
             }
@@ -125,12 +150,21 @@ impl JobOutput {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct ModelStage {
+    stage: String,
+}
+
 #[no_mangle]
-pub extern "C" fn job_output_create(progress: bool) -> *mut JobOutput {
+pub extern "C" fn job_output_create(mode: u32) -> *mut JobOutput {
     Box::into_raw(Box::new(JobOutput {
         stdout: Utf8::default(),
         stderr: Utf8::default(),
-        progress,
+        mode: match mode {
+            1 => Mode::Lines,
+            2 => Mode::Model,
+            _ => Mode::Log,
+        },
         pending: String::new(),
         pending_units: 0,
     }))

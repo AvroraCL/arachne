@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
-import {callProjectFileKernel,callProjectKernel,createJobOutput} from '../project-transaction.mjs';
+import {callProjectFileKernel,callProjectKernel,createJobOutput,createModelBuildOutput} from '../project-transaction.mjs';
 
 test('job recovery isolates malformed records and preserves the original bytes', async t=>{
   const data=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-recovery-'));
@@ -103,6 +103,27 @@ test('tool output decodes split UTF-8 and CRLF across reads and flushes progress
     assert.deepEqual(stream.stdout(Buffer.from([0xf0,0x9f])),[]);
     assert.deepEqual(stream.finish(),['进行�']);
     assert.equal(fs.readFileSync(path.join(dir,'run.log'),'utf8'),'告警\r\n绘\r\n\n进行�');
+  }finally{stream.dispose();}
+});
+
+test('model build output preserves raw logs and only publishes valid stdout stages',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-model-output-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const stream=createModelBuildOutput(dir);
+  try{
+    const line=Buffer.from('ARACHNE_MODEL_STAGE {"stage":"重建表面"}\r\n');
+    const split=line.indexOf(Buffer.from('重'))+1;
+    const warning=Buffer.concat([Buffer.from('ARACHNE_MODEL_STAGE {"stage":"不要发布"}\n'),Buffer.from([0xff])]);
+    const tail=Buffer.from('ARACHNE_MODEL_STAGE {broken}\nARACHNE_MODEL_STAGE {"stage":"检查原 UV"}');
+    assert.deepEqual(stream.stdout(line.subarray(0,split)),[]);
+    assert.deepEqual(stream.stderr(warning),[]);
+    assert.deepEqual(stream.stdout(line.subarray(split)),['重建表面']);
+    assert.deepEqual(stream.stdout(tail),[]);
+    assert.deepEqual(stream.finish(),['检查原 UV']);
+    assert.deepEqual(fs.readFileSync(path.join(dir,'build.log')),Buffer.concat([
+      line.subarray(0,split),warning,line.subarray(split),tail
+    ]));
+    assert.equal(fs.existsSync(path.join(dir,'run.log')),false);
   }finally{stream.dispose();}
 });
 

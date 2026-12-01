@@ -4,16 +4,17 @@ import {registeredViewportModel,viewportBindingSource} from './viewport.mjs';
 import {projectionReferences} from './workspace-paths.mjs';
 import {pinSurfaceInputs} from './paint-surface-bindings.mjs';
 import {bindModelFile,modelFingerprint} from './model-binding.mjs';
-import {checkModelGeometryReport,modelGeometryCacheKey,modelGeometryCacheKind} from './public/uv-selection-geometry.mjs';
+import {checkModelGeometryReport,modelGeometryCacheKey,modelGeometryCacheKind,planModelCacheFileChecks,processPaintFingerprint} from './public/uv-selection-geometry.mjs';
 export {modelFingerprint,validateModelState,nativeModelSteps} from './model-binding.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
-import {ROOT,DATA,atomic,hash,commit,read} from './store.mjs';
+import {ROOT,DATA,atomic,commit,read} from './store.mjs';
 import {createGeometryQueue,waitForGeometry} from './geometry-queue.mjs';
-import {verifyFileBatch} from './file-fingerprint.mjs';
+import {sha256FileSync,verifyFileBatch} from './file-fingerprint.mjs';
+import {createModelBuildOutput} from './project-transaction.mjs';
 
 const builds=new Map(),verified=new Map(),verifying=new Map();
 const buildQueue=createGeometryQueue(),verificationQueue=createGeometryQueue();
@@ -21,17 +22,14 @@ let surfaceWorker;
 export function surfaceWorkerFingerprint(){
   const file=paintToolsPath();
   if(!fs.existsSync(file))return 'native-surface-unavailable';
-  return surfaceWorker??=hash(file);
+  return surfaceWorker??=sha256FileSync(file);
 }
 function verifyCacheFiles(folder,files){
-  const checks=[];
-  for(const [name,sha256] of Object.entries(files)){
-    const file=path.join(folder,name),stat=fs.statSync(file);
-    const key=[stat.ino,stat.size,stat.mtimeMs,stat.ctimeMs,sha256].join(':');
-    if(verified.get(file)!==key)checks.push({file,key,sha256,changed:'建模缓存文件指纹变化'});
-  }
+  const {checks,signature}=planModelCacheFileChecks(Object.entries(files).map(([name,sha256])=>{
+    const file=path.join(folder,name),{ino,size,mtimeMs,ctimeMs}=fs.statSync(file);
+    return {file,sha256,stamps:[ino,size,mtimeMs,ctimeMs],previous:verified.get(file)};
+  }));
   if(!checks.length)return;
-  const signature=JSON.stringify(checks.map(({file,key})=>[file,key]));
   const pending=verifying.get(folder);
   if(pending?.signature===signature)return pending.promise;
   const promise=verificationQueue.submit(()=>verifyFileBatch(checks)).then(()=>{
@@ -42,7 +40,6 @@ function verifyCacheFiles(folder,files){
   verifying.set(folder,{signature,promise});
   return promise;
 }
-const digest=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export async function saveProjectModel(doc,{revision,modeling}){
   if(revision!==doc.revision)throw Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
   const bound=await bindModelFile(await viewportBindingSource(doc),modeling);
@@ -105,7 +102,9 @@ export async function preparePaintGeometry(doc,options={}){
   const baseline=doc.source.format==='glb'?await prepareModelGeometry({...doc,modeling:undefined},{...options,frozen:true}):null;
   const fingerprint=modelFingerprint(doc);
   const current=baseline&&!fingerprint?baseline:await prepareModelGeometry(doc,options),surfaceSources={};
-  const entry=(key,source)=>({source,bindingFingerprint:digest([source.files,key])});
+  const entry=(key,source)=>({
+    source,bindingFingerprint:processPaintFingerprint({kind:'projectionSurface',files:source.files,key})
+  });
   surfaceSources.original=entry('original',baseline?.source||doc.source);
   if(fingerprint)surfaceSources[fingerprint]=entry(fingerprint,current.source);
   await Promise.all(referenceDocuments(doc).map(async([key,snapshot])=>{
@@ -146,27 +145,26 @@ export async function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=
     atomic(cfg,{source:baseline?.source||doc.source,modeling:ready.fingerprint?doc.modeling:null,out:ready.folder,modelFingerprint:ready.fingerprint,
       ...(model?{model:model.file,modelSha256:model.sha256}:{})});
     return new Promise((resolve,reject)=>{
-      const log=fs.createWriteStream(path.join(ready.folder,'build.log'));
+      fs.writeFileSync(path.join(ready.folder,'build.log'),'');
       const child=legacyScene
         ?spawnOwnedWorker(executable,blenderScriptArgs(path.join(ROOT,'project_model.py'),[cfg]),
           {cwd:ROOT,legacyScene:cfg})
         :spawn(executable,['glb-surface',cfg,'--owned'],{cwd:ROOT,stdio:['pipe','pipe','pipe'],windowsHide:true});
       if(!legacyScene)child.stdin.on('error',()=>{});
-      state.child=child;child.stdout.pipe(log,{end:false});child.stderr.pipe(log,{end:false});
-      let partial='';
-      child.stdout.on('data',data=>{
-        const lines=(partial+data.toString()).split(/\r?\n/);partial=lines.pop();
-        for(const line of lines)if(line.startsWith('ARACHNE_MODEL_STAGE ')){
-          try{const value=JSON.parse(line.slice(20));if(typeof value.stage==='string')state.stage=value.stage;}catch{}
-        }
-      });
+      const output=createModelBuildOutput(ready.folder);
+      state.child=child;
+      const accept=stages=>{if(stages.length)state.stage=stages.at(-1);};
+      const receive=write=>data=>{
+        try{accept(write(data));}catch(error){stopOwnedWorker(child);reject(error);}
+      };
+      child.stdout.on('data',receive(output.stdout));child.stderr.on('data',receive(output.stderr));
       const abort=()=>stopOwnedWorker(child);state.controller.signal.addEventListener('abort',abort,{once:true});
       const timer=setTimeout(()=>{state.timeout=true;stopOwnedWorker(child);},20*60*1000);
-      log.on('error',error=>{stopOwnedWorker(child);reject(error);});
       child.on('error',reject);
       child.on('close',async code=>{
         fs.rmSync(cfg,{force:true});
-        clearTimeout(timer);state.controller.signal.removeEventListener('abort',abort);log.end();state.child=null;
+        clearTimeout(timer);state.controller.signal.removeEventListener('abort',abort);state.child=null;
+        try{accept(output.finish());}catch(error){reject(error);return;}finally{output.dispose();}
         if(code!==0){reject(Error(state.timeout?'模型表面准备超时，可重试':'模型表面准备失败，请查看建模日志后重试'));return;}
         state.status='ready';
         try{const result=await modelGeometry(doc,{legacyScene});if(result.status!=='ready')throw Error(result.error||'模型表面准备未完成');state.stage=result.stage;resolve(result);}

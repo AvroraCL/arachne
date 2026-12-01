@@ -3,8 +3,8 @@
 use crate::file_hash::digest_hex;
 use crate::legacy_viewport_key::{viewport_key, LEGACY_VIEWPORT_FORMATS};
 use indexmap::IndexMap;
-use serde::Deserialize;
-use serde_json::value::RawValue;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, value::RawValue, Value};
 use sha2::{Digest, Sha256};
 
 const INVALID: &str = "建模缓存的修订或 UV 指纹不一致";
@@ -90,7 +90,8 @@ pub(super) fn viewport_keys(bytes: &[u8]) -> Result<Vec<String>, &'static str> {
 
 pub(super) fn topology_tag(bytes: &[u8]) -> Result<String, &'static str> {
     // Preserve sidecars from the old model_topology.py annotation exporter.
-    const ANNOTATION_VERSION: &str = "fba8f7ce7d187551b0e6dea34687cd2b416b0dd5fb2abfd1c98c30500a2259bb";
+    const ANNOTATION_VERSION: &str =
+        "fba8f7ce7d187551b0e6dea34687cd2b416b0dd5fb2abfd1c98c30500a2259bb";
     let model: &RawValue = serde_json::from_slice(bytes).map_err(|_| INVALID_VIEWPORT)?;
     let key = digest((model, ANNOTATION_VERSION))?;
     Ok(format!("topology-{}", &key[..20]))
@@ -138,4 +139,47 @@ pub(super) fn check_report(bytes: &[u8], expected: &[u8]) -> Result<(), &'static
         }
     }
     Ok(())
+}
+
+#[derive(Deserialize)]
+struct FileStamp<'a> {
+    #[serde(borrow)]
+    stamps: [&'a RawValue; 4],
+    file: String,
+    sha256: String,
+    previous: Option<String>,
+}
+
+#[derive(Serialize)]
+struct FileCheck {
+    file: String,
+    key: String,
+    sha256: String,
+    changed: &'static str,
+}
+
+pub(super) fn file_checks(bytes: &[u8]) -> Result<Value, &'static str> {
+    let files: Vec<FileStamp<'_>> = serde_json::from_slice(bytes).map_err(|_| INVALID_FILE)?;
+    let checks = files
+        .into_iter()
+        .filter_map(|file| {
+            let [inode, size, modified, changed] = file.stamps.map(RawValue::get);
+            let key = format!("{inode}:{size}:{modified}:{changed}:{}", file.sha256);
+            if file.previous.as_deref() == Some(key.as_str()) {
+                return None;
+            }
+            Some(FileCheck {
+                file: file.file,
+                key,
+                sha256: file.sha256,
+                changed: "建模缓存文件指纹变化",
+            })
+        })
+        .collect::<Vec<_>>();
+    let in_flight = checks
+        .iter()
+        .map(|check| (&check.file, &check.key))
+        .collect::<Vec<_>>();
+    let signature = serde_json::to_string(&in_flight).map_err(|_| INVALID_FILE)?;
+    Ok(json!({"checks":checks,"signature":signature}))
 }

@@ -116,8 +116,8 @@ function projectKernel(){
 export const previewFrameLimit=()=>projectKernel().preview_reply_limit();
 export const jobStateVersion=()=>Number(projectKernel().job_updates());
 
-export function createJobOutput(folder,progress){
-  const core=projectKernel(),handle=core.job_output_create(progress);
+function openToolOutput(folder,mode){
+  const core=projectKernel(),handle=core.job_output_create(mode);
   const stdout=Buffer.from([0]),stderr=Buffer.from([1]),end=Buffer.from([2]);
   function feed(input){
     const lines=callProjectFileKernel(folder,'job_output_feed',handle,input,
@@ -132,6 +132,8 @@ export function createJobOutput(folder,progress){
     dispose:()=>core.job_output_drop(handle)
   };
 }
+export const createJobOutput=(folder,progress)=>openToolOutput(folder,progress?1:0);
+export const createModelBuildOutput=folder=>openToolOutput(folder,2);
 
 export function createPreviewReplyDecoder(strict){
   const core=projectKernel();

@@ -1482,6 +1482,7 @@ export const legacyHistoryBaseline=request=>projectJSON('legacy_history_baseline
 export const modelGeometryCacheKind=(edited,textureSet,native,preserved,localRegistration)=>
   kernel.model_geometry_cache_kind(edited,textureSet,native,preserved,localRegistration);
 export const modelGeometryCacheKey=request=>projectJSON('model_geometry_cache_key',request);
+export const planModelCacheFileChecks=files=>projectJSON('plan_model_cache_file_checks',files);
 export const legacyViewportCacheKeys=(sourceSha,material,bound=null)=>
   projectJSON('legacy_viewport_cache_keys',[sourceSha,material,bound]);
 export const legacyTopologyCacheTag=model=>projectJSON('legacy_topology_tag',model);

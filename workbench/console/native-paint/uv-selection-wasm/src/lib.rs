@@ -1092,6 +1092,15 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn plan_model_cache_file_checks(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::geometry_cache::file_checks(bytes) {
+            Ok(plan) => reply(&plan),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn legacy_viewport_cache_keys(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         match super::geometry_cache::viewport_keys(bytes) {
