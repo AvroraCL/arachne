@@ -68,7 +68,6 @@ enum Request {
         existing: Fields,
         placement: bool,
         placement_is_object: bool,
-        copy_id: String,
         presets: PathBuf,
     },
     Save {
@@ -78,7 +77,8 @@ enum Request {
         capture: Capture,
         source: PathBuf,
         destination: PathBuf,
-        preset: Option<TextFile>,
+        presets: PathBuf,
+        preset: Option<Box<RawValue>>,
     },
     Update {
         path: PathBuf,
@@ -105,7 +105,6 @@ enum Request {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Capture {
-    id: String,
     kind: Value,
     resource_id: Value,
     name: Option<Box<RawValue>>,
@@ -113,13 +112,23 @@ struct Capture {
     assets: Fields,
     dependencies: Vec<String>,
     updated: String,
-    smart_layers: Option<Vec<LayerSummary>>,
+}
+
+#[derive(Deserialize)]
+struct Recipe<'a> {
+    #[serde(borrow)]
+    layers: Vec<&'a RawValue>,
 }
 
 #[derive(Deserialize)]
 struct LayerSummary {
     kind: String,
     visible: Option<bool>,
+    values: Option<LayerValues>,
+}
+
+#[derive(Deserialize)]
+struct LayerValues {
     color: Option<String>,
 }
 
@@ -212,13 +221,18 @@ fn key(value: &Value) -> Result<&str> {
 }
 
 impl Capture {
-    fn entry(self) -> Result<(String, Fields)> {
+    fn entry(self, preset: Option<&RawValue>) -> Result<(String, Fields)> {
         let kind: Kind = serde_json::from_value(self.kind).map_err(|_| "资源类型无效")?;
         let resource = key(&self.resource_id)?;
-        let source = if kind == Kind::Images {
-            self.assets.get(resource)
-        } else {
-            self.source_record.as_ref()
+        let recipe: Option<Recipe<'_>> = preset
+            .map(|raw| serde_json::from_str(raw.get()).map_err(|_| "智能材质格式无效"))
+            .transpose()?;
+        let source = match kind {
+            Kind::Images => self.assets.get(resource).map(Box::as_ref),
+            Kind::SmartMaterials => recipe
+                .as_ref()
+                .and_then(|recipe| recipe.layers.first().copied()),
+            _ => self.source_record.as_deref(),
         };
         let source: Fields = serde_json::from_str(
             source
@@ -226,8 +240,7 @@ impl Capture {
                 .get(),
         )
         .map_err(|_| "个人资源属性无效")?;
-        let id = Value::String(self.id);
-        let id = key(&id)?;
+        let id = uuid::Uuid::new_v4().to_string();
         let name = name(
             self.name
                 .as_deref()
@@ -247,11 +260,16 @@ impl Capture {
                 dependencies.push(resource.to_owned());
             }
             Kind::SmartMaterials => {
-                let layers = self.smart_layers.ok_or("智能材质格式无效")?;
-                let color = layers
+                let layers = recipe.ok_or("智能材质格式无效")?.layers;
+                let summaries = layers
+                    .iter()
+                    .map(|layer| serde_json::from_str::<LayerSummary>(layer.get()))
+                    .collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|_| "智能材质格式无效")?;
+                let color = summaries
                     .iter()
                     .find(|layer| layer.kind == "fill" && layer.visible == Some(true))
-                    .and_then(|layer| layer.color.as_deref())
+                    .and_then(|layer| layer.values.as_ref()?.color.as_deref())
                     .filter(|color| !color.is_empty())
                     .unwrap_or("#808080");
                 entry.insert("layerCount".into(), raw(&layers.len().saturating_sub(1)));
@@ -271,7 +289,7 @@ impl Capture {
             }
         }
         entry.insert("assets".into(), raw(&assets));
-        Ok((id.to_owned(), entry))
+        Ok((id, entry))
     }
 }
 
@@ -309,7 +327,6 @@ fn execute(request: Request) -> Result<Box<RawValue>> {
             existing,
             placement,
             placement_is_object,
-            copy_id,
             presets,
         } => {
             let state = Index::expected(&path, &revision)?;
@@ -320,7 +337,7 @@ fn execute(request: Request) -> Result<Box<RawValue>> {
                 existing,
                 placement,
                 placement_is_object,
-                copy_id,
+                uuid::Uuid::new_v4().to_string(),
                 presets.join(format!("{id}.json")),
             )
             .map_err(|error| LibraryError::at(400, error.to_string()))?;
@@ -332,14 +349,19 @@ fn execute(request: Request) -> Result<Box<RawValue>> {
             capture,
             source,
             destination,
+            presets,
             preset,
         } => {
             let mut state = Index::expected(&path, &revision)?;
             state.slots()?;
-            let (id, mut entry) = capture.entry()?;
+            let (id, mut entry) = capture.entry(preset.as_deref())?;
             let assets: IndexMap<String, Asset> =
                 serde_json::from_str(field(&entry, "assets").unwrap_or_default())
                     .map_err(|_| "图片素材记录无效")?;
+            let preset = preset.map(|recipe| TextFile {
+                path: presets.join(format!("{id}.json")),
+                text: recipe.get().to_owned(),
+            });
             if !assets.is_empty() || preset.is_some() {
                 let assets: Vec<_> = assets.into_values().collect();
                 let digest = copy_resources(&source, &destination, &assets, preset)

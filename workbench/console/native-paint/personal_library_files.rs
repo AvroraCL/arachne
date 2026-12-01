@@ -249,13 +249,14 @@ pub(crate) struct Import {
     graph: Option<Box<RawValue>>,
     resource_id: String,
     copies: Vec<Box<RawValue>>,
+    assets: Fields,
     #[serde(skip_serializing_if = "Option::is_none")]
     preset: Option<Box<RawValue>>,
 }
 
 pub(crate) fn prepare_import(
     entry: &RawValue,
-    existing: Fields,
+    mut existing: Fields,
     placement: bool,
     placement_is_object: bool,
     copy_id: String,
@@ -278,13 +279,15 @@ pub(crate) fn prepare_import(
                 return Err("项目素材编号冲突".into());
             }
         }
-        copies.push(if entry.kind == Kind::Images {
+        let copy = if entry.kind == Kind::Images {
             let mut fields: Fields = serde_json::from_str(content.get())?;
             fields.insert("name".into(), entry.name.clone());
             raw(&fields)
         } else {
             content
-        });
+        };
+        existing.entry(asset.id).or_insert_with(|| copy.clone());
+        copies.push(copy);
     }
     let preset = if entry.kind == Kind::SmartMaterials {
         let expected = entry.preset_sha256.ok_or(PRESET_CHANGED)?;
@@ -307,6 +310,7 @@ pub(crate) fn prepare_import(
         graph: entry.graph,
         resource_id,
         copies,
+        assets: existing,
         preset,
     })
 }

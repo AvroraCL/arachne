@@ -1,10 +1,9 @@
 import path from 'node:path';
-import crypto from 'node:crypto';
 import {constants as bufferLimits} from 'node:buffer';
 import {spawnSync} from 'node:child_process';
-import {libraryDependencies,libraryOperation} from './public/paint-library.mjs';
+import {libraryOperation} from './public/paint-library.mjs';
 import {applyPlacedMaterial} from './paint.mjs';
-import {captureSmartMaterial,applySmartMaterial} from './smart-material.mjs';
+import {planPersonalCapture,applySmartMaterial} from './smart-material.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 
 const failure=(message,status=400,extra={})=>Object.assign(Error(message),{status,...extra});
@@ -30,25 +29,18 @@ export function createPersonalLibrary({root,readProject,projectFolder,commitProj
     indexOperation('checkSave',{revision});
     const doc=project(projectId,projectRevision);
     key(resourceId);
-    const captured=kind==='smartMaterials'?captureSmartMaterial(doc.paint,resourceId):null;
-    const preset=captured?.preset;
-    const graphResource=kind==='materials'||kind==='brushes';
-    const sourceRecord=preset?.layers[0]??(graphResource?doc.paint[kind]?.[resourceId]:undefined);
-    const dependencies=captured?.dependencies??
-      (sourceRecord?libraryDependencies(kind,sourceRecord.graph,doc.paint.assets):[]);
-    const id=crypto.randomUUID();
-    const capture={id,kind,resourceId,name,sourceRecord,dependencies,assets:doc.paint.assets,
-      updated:new Date().toISOString(),smartLayers:preset?.layers.map(layer=>({kind:layer.kind,visible:layer.visible,color:layer.values?.color}))};
-    return indexOperation('save',{revision,capture,source:path.join(projectFolder(doc.id),'assets'),destination:blobs,
-      ...(preset?{preset:{path:path.join(presets,id+'.json'),text:JSON.stringify(preset)}}:{})});
+    const {preset,...prepared}=planPersonalCapture(doc.paint,kind,resourceId);
+    const capture={kind,resourceId,name,...prepared,assets:doc.paint.assets,updated:new Date().toISOString()};
+    return indexOperation('save',{revision,capture,source:path.join(projectFolder(doc.id),'assets'),
+      destination:blobs,presets,preset});
   }
   function importResource({projectId,projectRevision,revision,id,placement}){
     const doc=project(projectId,projectRevision);
-    const {kind,name,graph,copies,preset,resourceId:copyId}=indexOperation('import',{revision,id,existing:doc.paint.assets,presets,
-      placement:placement!==undefined,placementIsObject:!!placement&&typeof placement==='object',copyId:crypto.randomUUID()});
+    const {kind,name,graph,assets,copies,preset,resourceId:copyId}=indexOperation('import',{revision,id,existing:doc.paint.assets,presets,
+      placement:placement!==undefined,placementIsObject:!!placement&&typeof placement==='object'});
     let resourceId=copyId,layerId;
     const document=commitProject(doc.id,projectRevision,next=>{
-      for(const asset of copies)next.paint.assets[asset.id]??=structuredClone(asset);
+      next.paint.assets=assets;
       if(preset){
         resourceId=applySmartMaterial(next.paint,preset,name,placement);
         validatePaint(next);

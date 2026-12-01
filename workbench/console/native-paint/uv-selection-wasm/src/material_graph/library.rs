@@ -11,7 +11,7 @@ const BRUSH_IMAGE: &str = "笔刷图片缺失或大于 1024 × 1024";
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
-enum Kind {
+pub(crate) enum Kind {
     Materials,
     Brushes,
 }
@@ -184,40 +184,70 @@ impl Request {
     }
 
     fn dependencies(&self, kind: Kind, graph: &Value) -> Result<Value, String> {
-        self.validate_graph(kind, graph)?;
-        Ok(json!(self
-            .image_ids(kind, graph)?
-            .into_iter()
-            .collect::<Vec<_>>()))
+        Ok(json!(graph_dependencies(kind, graph, &self.assets)?))
     }
 
     fn image_ids<'a>(&self, kind: Kind, graph: &'a Value) -> Result<IndexSet<&'a str>, String> {
-        let (node_type, fields) = match kind {
-            Kind::Materials => ("image", vec!["asset"]),
-            Kind::Brushes => (
-                "brush",
-                SCHEMA.brush_images.iter().map(String::as_str).collect(),
-            ),
-        };
-        let ids: IndexSet<_> = graph["nodes"]
-            .as_array()
-            .expect("validated library graph")
-            .iter()
-            .filter(|node| node["type"] == node_type)
-            .flat_map(|node| {
-                fields
-                    .iter()
-                    .filter_map(|key| node["params"][*key].as_str())
-            })
-            .filter(|id| !id.is_empty())
-            .collect();
-        if kind == Kind::Brushes
-            && ids.iter().any(|id| {
-                !self.assets.get(*id).is_some_and(|asset| asset.valid_brush())
-            })
-        {
-            return Err(BRUSH_IMAGE.into());
-        }
-        Ok(ids)
+        image_ids(kind, graph, &self.assets)
     }
+}
+
+pub(crate) fn compile_material(
+    graph: &Value,
+    assets: &HashMap<String, ImageAsset>,
+) -> Result<(), String> {
+    GraphRequest {
+        assets: assets.clone(),
+        ..material_validator()
+    }
+    .compile_library(graph)?;
+    Ok(())
+}
+
+pub(crate) fn graph_dependencies<'a>(
+    kind: Kind,
+    graph: &'a Value,
+    assets: &HashMap<String, ImageAsset>,
+) -> Result<IndexSet<&'a str>, String> {
+    match kind {
+        Kind::Materials => compile_material(graph, assets)?,
+        Kind::Brushes => {
+            brush_validator().compile(graph)?;
+        }
+    }
+    image_ids(kind, graph, assets)
+}
+
+fn image_ids<'a>(
+    kind: Kind,
+    graph: &'a Value,
+    assets: &HashMap<String, ImageAsset>,
+) -> Result<IndexSet<&'a str>, String> {
+    let (node_type, fields) = match kind {
+        Kind::Materials => ("image", vec!["asset"]),
+        Kind::Brushes => (
+            "brush",
+            SCHEMA.brush_images.iter().map(String::as_str).collect(),
+        ),
+    };
+    let ids: IndexSet<_> = graph["nodes"]
+        .as_array()
+        .expect("validated library graph")
+        .iter()
+        .filter(|node| node["type"] == node_type)
+        .flat_map(|node| {
+            fields
+                .iter()
+                .filter_map(|key| node["params"][*key].as_str())
+        })
+        .filter(|id| !id.is_empty())
+        .collect();
+    if kind == Kind::Brushes
+        && ids
+            .iter()
+            .any(|id| !assets.get(*id).is_some_and(|asset| asset.valid_brush()))
+    {
+        return Err(BRUSH_IMAGE.into());
+    }
+    Ok(ids)
 }

@@ -46,7 +46,7 @@ const SOCKET: &str = "节点插口类型不匹配或输入重复";
 
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(default)]
-struct ImageAsset {
+pub(crate) struct ImageAsset {
     width: Option<f64>,
     height: Option<f64>,
     selection: bool,

@@ -40,7 +40,7 @@ export function compilePaintMaterials(paint){
   const graph=paint.materialGraph;
   return processPaintMaterials({graph,layers,fills,base:paint.base,baseChannels:paint.baseChannels},paint.assets);
 }
-function assetMetadata(assets){
+export function assetMetadata(assets){
   return Object.fromEntries(Object.entries(assets??{}).map(([id,asset])=>[id,{
     width:Number(asset?.width)||0,height:Number(asset?.height)||0,selection:asset?.purpose==='selection'
   }]));

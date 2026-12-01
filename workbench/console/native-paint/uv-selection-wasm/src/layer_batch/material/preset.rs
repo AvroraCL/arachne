@@ -1,5 +1,6 @@
 //! Capture and apply portable smart materials without decoding stroke payloads.
 use super::super::{Layer, Tree, LAYER_LIMIT};
+use crate::material_graph::{library, ImageAsset};
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue, Value};
@@ -13,7 +14,8 @@ type Records<'a> = IndexMap<String, &'a RawValue>;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ApplyRequest<'a> {
-    layers: Vec<Layer>,
+    #[serde(borrow)]
+    layers: Vec<&'a RawValue>,
     #[serde(borrow)]
     preset: Preset<'a>,
     #[serde(borrow)]
@@ -22,20 +24,27 @@ struct ApplyRequest<'a> {
     material_ids: HashMap<String, String>,
     document_ids: HashMap<String, String>,
     #[serde(borrow)]
-    existing_names: Vec<&'a RawValue>,
+    project_documents: Records<'a>,
     placement: Option<Value>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CaptureRequest<'a> {
-    group_id: String,
+struct PersonalCapture<'a> {
     #[serde(borrow)]
-    layers: Vec<&'a RawValue>,
+    kind: Option<&'a RawValue>,
+    resource_id: String,
     #[serde(borrow)]
-    materials: Records<'a>,
-    #[serde(borrow)]
-    documents: Records<'a>,
+    paint: Records<'a>,
+    asset_metadata: HashMap<String, ImageAsset>,
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CapturePlan<'a> {
+    preset: Option<Preset<'a>>,
+    source_record: Option<&'a RawValue>,
+    dependencies: IndexSet<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -153,15 +162,7 @@ fn run(bytes: &[u8]) -> Result<Vec<u8>, String> {
     }
     let request: Envelope<'_> = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
     match request.operation {
-        "capture" => {
-            let CaptureRequest {
-                group_id,
-                layers,
-                materials,
-                documents,
-            } = parse(request.payload.ok_or(INVALID)?)?;
-            capture(&layers, &group_id, &materials, &documents)
-        }
+        "personalCapture" => personal_capture(parse(request.payload.ok_or(INVALID)?)?),
         "apply" => apply(parse(request.payload.ok_or(INVALID)?)?),
         "embeddedDependencies" | "materialImageSources" => {
             #[derive(Deserialize)]
@@ -203,25 +204,76 @@ fn read_layer(raw: &RawValue) -> Result<Layer, &'static str> {
     parse::<PresetTreeLayer>(raw).map(PresetTreeLayer::into_layer)
 }
 
+fn personal_capture(request: PersonalCapture<'_>) -> Result<Vec<u8>, String> {
+    let PersonalCapture {
+        kind,
+        resource_id,
+        paint,
+        asset_metadata,
+    } = request;
+    let kind = kind.and_then(|kind| parse::<String>(kind).ok());
+    let records = |key: &str| {
+        paint
+            .get(key)
+            .filter(|raw| raw.get() != "null")
+            .map_or_else(|| Ok(Records::new()), |raw| parse(raw))
+    };
+    match kind.as_deref() {
+        Some("smartMaterials") => capture(
+            &parse::<Vec<&RawValue>>(paint.get("layers").ok_or(INVALID)?)?,
+            &resource_id,
+            &records("materials")?,
+            &records("imageDocuments")?,
+            &asset_metadata,
+        ),
+        Some(kind @ ("materials" | "brushes")) => {
+            let entries = records(kind)?;
+            let Some(&source_record) = entries.get(&resource_id) else {
+                return serialize(CapturePlan::default());
+            };
+            let domain = if kind == "materials" {
+                library::Kind::Materials
+            } else {
+                library::Kind::Brushes
+            };
+            let graph = graph(source_record)?;
+            serialize(CapturePlan {
+                source_record: Some(source_record),
+                dependencies: library::graph_dependencies(domain, &graph, &asset_metadata)?
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+                ..CapturePlan::default()
+            })
+        }
+        _ => serialize(CapturePlan::default()),
+    }
+}
+
+fn graph(resource: &RawValue) -> Result<Value, &'static str> {
+    let fields: Records<'_> = parse(resource)?;
+    parse(fields.get("graph").copied().unwrap_or(RawValue::NULL))
+}
+
 fn apply(request: ApplyRequest<'_>) -> Result<Vec<u8>, String> {
     let ApplyRequest {
-        layers,
+        layers: project_layers,
         preset: recipe,
         name,
         layer_ids,
         material_ids,
         document_ids,
-        existing_names,
+        mut project_documents,
         placement,
     } = request;
     let limit = crate::document_command::LIMIT;
     if recipe.version != 1 || recipe.layers.len() != layer_ids.len() {
         return Err(INVALID.into());
     }
-    if layers.len() + recipe.layers.len() > LAYER_LIMIT {
+    if project_layers.len() + recipe.layers.len() > LAYER_LIMIT {
         return Err("应用智能材质后会超过 64 个材质图层".into());
     }
-    if existing_names.len() + recipe.documents.len() > limit {
+    if project_documents.len() + recipe.documents.len() > limit {
         return Err(format!("应用智能材质后会超过 {limit} 个贴图文档"));
     }
     let preset = recipe
@@ -242,9 +294,12 @@ fn apply(request: ApplyRequest<'_>) -> Result<Vec<u8>, String> {
         .iter()
         .map(|(id, raw)| describe_document(id, raw, &document_ids))
         .collect::<Result<Vec<_>, _>>()?;
-    let existing_names = existing_names
-        .into_iter()
-        .map(utf16)
+    let existing_names = project_documents
+        .values()
+        .map(|raw| {
+            let doc: Records<'_> = parse(raw)?;
+            utf16(doc.get("name").copied().unwrap_or(RawValue::NULL))
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let preset_tree = Tree::build(&preset, true).map_err(|error| error.error)?;
     let sources: Vec<_> = (0..preset.len()).collect();
@@ -291,7 +346,21 @@ fn apply(request: ApplyRequest<'_>) -> Result<Vec<u8>, String> {
             document_maps,
         });
     }
+    let layers;
     let order = if let Some(placement) = placement {
+        layers = project_layers
+            .iter()
+            .map(|raw| {
+                let layer: PresetTreeLayer = parse(raw)?;
+                Ok(Layer {
+                    id: layer.id,
+                    kind: layer.kind,
+                    parent_id: layer.parent_id,
+                    locked: layer.locked,
+                    ..Layer::default()
+                })
+            })
+            .collect::<Result<Vec<_>, &str>>()?;
         let tree = Tree::build(&layers, true).map_err(|error| error.error)?;
         let destination = placement
             .get("targetId")
@@ -310,7 +379,7 @@ fn apply(request: ApplyRequest<'_>) -> Result<Vec<u8>, String> {
         let mut combined = layers.clone();
         combined.splice(index..index, copies);
         let tree = Tree::build(&combined, true).map_err(|error| error.error)?;
-        // Refer back to the host's concatenated original layers and copies.
+        // Map the ordered tree to the original records and appended copies.
         tree.ordered
             .into_iter()
             .map(|i| {
@@ -324,7 +393,7 @@ fn apply(request: ApplyRequest<'_>) -> Result<Vec<u8>, String> {
             })
             .collect::<Vec<_>>()
     } else {
-        (0..layers.len() + preset.len()).collect()
+        (0..project_layers.len() + preset.len()).collect()
     };
     let layers = recipe
         .layers
@@ -338,16 +407,24 @@ fn apply(request: ApplyRequest<'_>) -> Result<Vec<u8>, String> {
         .zip(&documents)
         .map(|(name, document)| Ok((document.copy_id, copy_document(document, name)?)))
         .collect::<Result<IndexMap<_, _>, &str>>()?;
+    let has_documents = !documents.is_empty();
+    project_documents.extend(
+        documents
+            .iter()
+            .map(|(&id, doc)| (id.to_owned(), doc.as_ref())),
+    );
+    let combined: Vec<_> = project_layers
+        .into_iter()
+        .chain(layers.iter().map(Box::as_ref))
+        .collect();
     #[derive(Serialize)]
     struct Applied<'a> {
-        layers: Vec<Box<RawValue>>,
-        documents: IndexMap<&'a str, Box<RawValue>>,
-        order: Vec<usize>,
+        layers: Vec<&'a RawValue>,
+        documents: Option<Records<'a>>,
     }
     serialize(Applied {
-        layers,
-        documents,
-        order,
+        layers: order.into_iter().map(|index| combined[index]).collect(),
+        documents: has_documents.then_some(project_documents),
     })
 }
 
@@ -526,6 +603,7 @@ fn capture(
     group_id: &str,
     materials: &Records<'_>,
     document_records: &Records<'_>,
+    asset_metadata: &HashMap<String, ImageAsset>,
 ) -> Result<Vec<u8>, String> {
     let metadata = layers
         .iter()
@@ -610,14 +688,13 @@ fn capture(
         .layers
         .extend(indices.into_iter().skip(1).map(|index| layers[index]));
     let dependencies = assets(&captured)?;
-    #[derive(Serialize)]
-    struct Captured<'a> {
-        preset: Preset<'a>,
-        dependencies: IndexSet<String>,
+    for resource in captured.materials.values() {
+        library::compile_material(&graph(resource)?, asset_metadata)?;
     }
-    serialize(Captured {
-        preset: captured,
+    serialize(CapturePlan {
+        preset: Some(captured),
         dependencies,
+        ..CapturePlan::default()
     })
 }
 
