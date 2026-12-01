@@ -47,3 +47,22 @@ test('a stale saved document or layer is not published before the canvas chooses
   view.project.selectImage({documentId:'b',layerId:null,target:'pixels'});assert.equal(shared.imageContext,null);
   view.project.selectImage(valid);assert.deepEqual(shared.imageContext,valid);view.dispose();
 });
+
+test('a canvas retains the newest 32 project selections and restores an independent copy',()=>{
+  const shared=createProjectState({write(){},travel(){},draft(){},selectLayer(){},selectResource(){}});
+  const paint={imageDocuments:{image:{layers:[{id:'ink'}]}}};
+  const saved=Object.fromEntries(Array.from({length:33},(_,i)=>['project-'+i,{documentId:'image',layerId:'ink',target:i%2?'mask':'pixels'}]));
+  const canvas=createImageEditorSelection(shared,{areaId:'canvas',saved});
+  assert.equal(Object.hasOwn(canvas.getState(),'project-0'),false);
+  shared.publish({id:'project-1',revision:0,paint});
+  assert.equal(canvas.project.imageContext.target,'mask');
+  shared.publish({id:'project-33',revision:0,paint});
+  assert.equal(canvas.project.imageContext,null);
+  canvas.project.selectImage({documentId:'image',layerId:'ink',target:'pixels'});
+  const state=canvas.getState();
+  assert.equal(Object.keys(state).length,32);
+  assert.equal(Object.hasOwn(state,'project-1'),false);
+  state['project-33'].layerId='other';
+  assert.equal(canvas.project.imageContext.layerId,'ink');
+  canvas.dispose();
+});

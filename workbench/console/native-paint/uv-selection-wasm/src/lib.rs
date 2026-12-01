@@ -40,6 +40,7 @@ mod pen_session;
 mod document_dimensions;
 mod draft;
 mod editor_project;
+mod image_editor_selection;
 #[path = "../../drawing_blend_mode.rs"]
 mod drawing_blend_mode;
 mod drawing_mask;
@@ -1317,6 +1318,18 @@ mod wasm {
     ) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&project.process(bytes))
+    }
+
+    /// # Safety
+    /// The input is readable for length initialized bytes.
+    #[no_mangle]
+    pub unsafe extern "C" fn process_image_editor_selection(
+        selection: &mut super::image_editor_selection::ImageEditorSelection,
+        pointer: *const u8,
+        length: usize,
+    ) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&selection.process(bytes))
     }
 
     #[no_mangle]

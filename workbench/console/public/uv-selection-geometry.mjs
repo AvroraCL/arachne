@@ -1376,6 +1376,15 @@ export function createEditorProjectKernel(){
   return {apply,visit:()=>Number(kernel.editor_project_visit(project))};
 }
 
+export function createImageEditorSelectionKernel(saved){
+  requireKernel();
+  const selection=kernel.new_image_editor_selection();
+  const apply=request=>withKernelBytes(encoder.encode(JSON.stringify(request)),(pointer,length)=>
+    kernelReply(kernel.process_image_editor_selection(selection,pointer,length),readProjectJSON));
+  apply({action:'initialize',saved:saved&&typeof saved==='object'&&!Array.isArray(saved)?saved:null});
+  return {apply,close:()=>kernel.free_image_editor_selection(selection)};
+}
+
 export function validSelectionGeometry(shape,rect,image=false,required=true){
   const {polygon,regions,feather,coverage}=shape;
   if(polygon===undefined&&regions===undefined&&feather===undefined&&coverage===undefined){
