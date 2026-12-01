@@ -1,7 +1,10 @@
 //! Sampling and inverse UV transforms of sparse, premultiplied paint.
 
-use crate::paint_batch::{PaintChannel, SparsePaint, COMPONENTS};
-use crate::paint_replay::merge_sparse_transform;
+use crate::paint_batch::{PaintChannel, SparsePaint};
+use crate::paint_replay::{
+    merge_sparse_transform, write_sparse_clear, write_sparse_transform, AllocatePaint, Erase,
+    PaintSource, Plane, Samples,
+};
 use crate::pixel_index::lower_bound;
 use crate::sampling::sample_transparent;
 use crate::uv_selection::{SelectionShape, UvMask};
@@ -73,6 +76,39 @@ impl PaintFrame {
     }
 }
 
+pub(crate) fn clear_coverage<'a>(
+    frame: &'a PaintFrame, rectangle: [f64; 4], mask: Option<&'a UvMask<'a>>, weighted: bool,
+) -> impl Fn(i32) -> f32 + 'a {
+    move |id| {
+        let (x, y) = (id as usize % frame.width, id as usize / frame.width);
+        if let Some(mask) = mask {
+            let value = mask.at(x, y);
+            if weighted {
+                return (f64::from(value) / 255.0) as f32;
+            }
+            return u8::from(value != 0) as f32;
+        }
+        let [left, low, right, high] = rectangle;
+        let (u, v) = frame.uv(x, y);
+        u8::from(u >= left && u < right && v >= low && v < high) as f32
+    }
+}
+
+/// Apply a clear command directly to borrowed sparse paint planes.
+/// # Safety
+/// Source describes sorted in-frame IDs and initialized channels. Mask is
+/// null or packed to mask_window. Allocated outputs must be disjoint from input.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_clear_paint_selection_v1(
+    frame: &PaintFrame, rectangle: &[f64; 4], source: &PaintSource, plane_count: usize,
+    mask: *const u8, mask_window: &[usize; 4], weighted: bool, allocate: AllocatePaint,
+) {
+    let source = unsafe { Samples::read(source, plane_count) };
+    let mask = unsafe { UvMask::from_raw(mask, mask_window) };
+    let coverage = clear_coverage(frame, *rectangle, mask.as_ref(), weighted);
+    unsafe { write_sparse_clear(&source, coverage, allocate); }
+}
+
 #[repr(C)]
 pub struct PaintPlane {
     alpha: *const f32,
@@ -100,14 +136,7 @@ impl PlaneBuffers<'_> {
         self.out_alpha[destination].write(alpha);
     }
 
-    fn nearest(&mut self, destination: usize, source: usize, weight: f32) {
-        let input = source * self.components;
-        let output = destination * self.components;
-        for (channel, part) in self.out_pixels[output..output + self.components].iter_mut().enumerate() {
-            part.write(self.pixels[input + channel] * weight);
-        }
-        self.out_alpha[destination].write(self.alpha[source] * weight);
-    }
+
 }
 
 fn blend_taps(values: &[f32], stride: usize, channel: usize, taps: &[(usize, f32)]) -> f32 {
@@ -453,77 +482,6 @@ impl Taps<'_> {
     }
 }
 
-/// Resolve paint membership and the inverse sampler's UV window in one pass.
-///
-/// # Safety
-/// IDs and each alpha plane have count aligned values. Width and height are
-/// nonzero and IDs are within the frame. Mask is null for a rectangle or
-/// contains the row-major bytes for mask_window in [x0, x1, y0, y1] order.
-/// Selected has count slots. Coverage is null for hard selections or holds
-/// count f32 slots for weighted masks. All output buffers are disjoint.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_prepare_paint_transform_v1(
-    frame: &PaintFrame, transform: &PaintTransform, ids: *const i32, count: usize,
-    alpha: *const *const f32, plane_count: usize, mask: *const u8, mask_window: &[usize; 4],
-    linear: bool, selected: *mut MaybeUninit<u8>, coverage: *mut MaybeUninit<f32>,
-    window: &mut [usize; 4],
-) -> bool {
-    let (ids, selected, mask, mut coverage) = unsafe {
-        (from_raw_parts(ids, count), from_raw_parts_mut(selected, count),
-         UvMask::from_raw(mask, mask_window),
-         (!coverage.is_null()).then(|| from_raw_parts_mut(coverage, count)))
-    };
-    let planes: Vec<_> = unsafe { from_raw_parts(alpha, plane_count) }.iter()
-        .map(|&values| unsafe { from_raw_parts(values, count) }).collect();
-    let prepared = transform.prepare(frame, ids, &planes, mask.as_ref(), linear, |index, value, has_paint| {
-        if let Some(coverage) = coverage.as_deref_mut() {
-            coverage[index].write((f64::from(value) / 255.0) as f32);
-        }
-        selected[index].write(u8::from(has_paint));
-    });
-    if let Some(prepared) = prepared { *window = prepared; }
-    prepared.is_some()
-}
-
-/// Invert an affine UV transform and write only destination texels that sample paint.
-///
-/// # Safety
-/// Selection and plane inputs satisfy the contracts of arachne_sample_paint_selection_v1.
-/// Window is [x0, x1, y0, y1] inside the frame. Allowed is null or has one byte
-/// per atlas texel. IDs and plane outputs have room for the window's entire
-/// area, and only the returned number of records in each output is initialized.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_transform_paint_selection_v1(
-    frame: &PaintFrame, transform: &PaintTransform, window: &[usize; 4], linear: bool,
-    texels: *const i32, selected: *const u8, coverage: *const f32, source_len: usize,
-    allowed: *const u8, planes: *const PaintPlane, plane_count: usize, ids: *mut MaybeUninit<i32>,
-) -> usize {
-    let [x0, x1, y0, y1] = *window;
-    let capacity = (x1 - x0) * (y1 - y0);
-    let (selection, allowed, planes, ids) = unsafe {
-        (Selection {
-            frame,
-            texels: from_raw_parts(texels, source_len),
-            selected: Membership::Mask(from_raw_parts(selected, source_len)),
-            coverage: (!coverage.is_null()).then(|| from_raw_parts(coverage, source_len)),
-        }, (!allowed.is_null()).then(|| from_raw_parts(allowed, frame.width * frame.height)),
-           from_raw_parts(planes, plane_count), from_raw_parts_mut(ids, capacity))
-    };
-    let mut buffers = unsafe { plane_buffers(planes, source_len, capacity) };
-    let mut used = 0;
-    transform.visit_tile(&selection, allowed, *window, linear, |id, taps| {
-        for plane in &mut buffers {
-            match taps {
-                Taps::Linear(taps) => plane.sample(used, taps),
-                Taps::Nearest(source, weight) => plane.nearest(used, source, weight),
-            }
-        }
-        ids[used].write(id);
-        used += 1;
-    });
-    used
-}
-
 #[derive(Deserialize)]
 pub(crate) struct AuthoredTransform {
     pub(crate) rect: [f64; 4],
@@ -568,52 +526,112 @@ impl AuthoredTransform {
         let pivot = self.pivot.unwrap_or([(left + right) / 2.0, (low_v + high_v) / 2.0]);
         let bounds = if selection.weighted() { [0.0, 0.0, 1.0, 1.0] } else { self.rect };
         let transform = PaintTransform::new(pivot, self.offset, self.scale, self.angle, bounds);
-        transform_sparse_paint(
-            paint,
-            frame,
-            allowed,
-            &transform,
-            selection.mask().as_ref(),
-            selection.weighted(),
-            matches!(self.interpolation, Some(Interpolation::Linear)),
-            self.copy,
-        );
+        let present: Vec<_> = paint.channels.iter().enumerate()
+            .filter_map(|(index, channel)| channel.is_some().then_some(index)).collect();
+        let source = Samples::borrow(paint, &present);
+        if let Some(placed) = transform_sparse_paint(
+            &source, frame, allowed, &transform, selection.mask().as_ref(),
+            selection.weighted(), matches!(self.interpolation, Some(Interpolation::Linear)),
+        ) {
+            *paint = merge_sparse_transform(&source, &placed.samples(&source), placed.erase(self.copy), &present);
+        }
         Ok(())
     }
 }
 
+struct PaintTile {
+    ids: Vec<i32>,
+    channels: Vec<PaintChannel>,
+}
+
+struct TransformedPaint {
+    tiles: Vec<PaintTile>,
+    selected: Vec<u8>,
+    coverage: Option<Vec<f32>>,
+}
+
+impl TransformedPaint {
+    fn samples(&self, source: &Samples<'_>) -> Vec<Samples<'_>> {
+        self.tiles.iter().map(|tile| Samples {
+            ids: &tile.ids,
+            planes: tile.channels.iter().zip(&source.planes).map(|(plane, original)| Plane {
+                alpha: &plane.alpha, pixels: &plane.values, components: original.components,
+            }).collect(),
+        }).collect()
+    }
+
+    fn erase(&self, copy: bool) -> Erase<'_> {
+        (!copy).then_some((self.selected.as_slice(), self.coverage.as_deref()))
+    }
+}
+
 fn transform_sparse_paint(
-    paint: &mut SparsePaint, frame: &PaintFrame, allowed: Option<&[u8]>, transform: &PaintTransform,
-    mask: Option<&UvMask<'_>>, weighted: bool, linear: bool, copy: bool,
-) {
-    let alpha: Vec<_> = paint.channels.iter().flatten().map(|channel| channel.alpha.as_slice()).collect();
-    if alpha.is_empty() || paint.ids.is_empty() { return; }
-    let mut selected = Vec::with_capacity(paint.ids.len());
-    let mut coverage = weighted.then(|| Vec::with_capacity(paint.ids.len()));
-    let Some([x0,x1,y0,y1]) = transform.prepare(frame, &paint.ids, &alpha, mask, linear, |_, value, has_paint| {
+    source: &Samples<'_>, frame: &PaintFrame, allowed: Option<&[u8]>, transform: &PaintTransform,
+    mask: Option<&UvMask<'_>>, weighted: bool, linear: bool,
+) -> Option<TransformedPaint> {
+    if source.ids.is_empty() || source.planes.is_empty() {
+        return None;
+    }
+    let alphas: Vec<_> = source.planes.iter().map(|plane| plane.alpha).collect();
+    let mut selected = Vec::with_capacity(source.ids.len());
+    let mut coverage = weighted.then(|| Vec::with_capacity(source.ids.len()));
+    let [x0, x1, y0, y1] = transform.prepare(frame, source.ids, &alphas, mask, linear, |_, value, has_paint| {
         selected.push(u8::from(has_paint));
-        if let Some(coverage) = &mut coverage { coverage.push((f64::from(value) / 255.0) as f32); }
-    }) else { return; };
-    let selection = Selection { frame, texels: &paint.ids, selected: Membership::Mask(&selected), coverage: coverage.as_deref() };
+        if let Some(coverage) = &mut coverage {
+            coverage.push((f64::from(value) / 255.0) as f32);
+        }
+    })?;
+    let selection = Selection {
+        frame, texels: source.ids, selected: Membership::Mask(&selected), coverage: coverage.as_deref(),
+    };
     let mut tiles = Vec::new();
     if x0 < x1 {
         for y in (y0..y1).step_by(64) {
-            let mut tile = SparsePaint::default();
-            let channels: Vec<_> = paint.channels.iter().enumerate().filter_map(|(i, channel)| {
-                let channel = channel.as_ref()?;
-                tile.channels[i] = Some(PaintChannel::with_capacity(0, COMPONENTS[i]));
-                Some((i, channel, COMPONENTS[i]))
-            }).collect();
+            let mut tile = PaintTile {
+                ids: Vec::new(),
+                channels: source.planes.iter()
+                    .map(|plane| PaintChannel::with_capacity(0, plane.components)).collect(),
+            };
             transform.visit_tile(&selection, allowed, [x0,x1,y,(y+64).min(y1)], linear, |id, taps| {
                 tile.ids.push(id);
-                for &(i, source, parts) in &channels {
-                    let target = tile.channels[i].as_mut().expect("a placed channel has a source");
-                    target.alpha.push(taps.component(&source.alpha, 1, 0));
-                    for part in 0..parts { target.values.push(taps.component(&source.values, parts, part)); }
+                for (original, target) in source.planes.iter().zip(&mut tile.channels) {
+                    target.alpha.push(taps.component(original.alpha, 1, 0));
+                    for part in 0..original.components {
+                        target.values.push(taps.component(original.pixels, original.components, part));
+                    }
                 }
             });
-            if !tile.ids.is_empty() { tiles.push(tile); }
+            if !tile.ids.is_empty() {
+                tile.ids.shrink_to_fit();
+                for channel in &mut tile.channels {
+                    channel.alpha.shrink_to_fit();
+                    channel.values.shrink_to_fit();
+                }
+                tiles.push(tile);
+            }
         }
     }
-    *paint = merge_sparse_transform(paint, &tiles, (!copy).then_some((selected.as_slice(), coverage.as_deref())));
+    Some(TransformedPaint { tiles, selected, coverage })
+}
+
+/// Apply a saved selection transform from borrowed sparse planes and allocate final output once.
+/// # Safety
+/// Source has sorted unique in-frame IDs and plane_count initialized planes.
+/// Mask and allowed follow the frame layout and may be null. The allocation
+/// callback must return writable output planes disjoint from the input.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_replay_paint_transform_v1(
+    frame: &PaintFrame, pose: &[f64; 11], source: &PaintSource, plane_count: usize,
+    mask: *const u8, mask_window: &[usize; 4], allowed: *const u8,
+    weighted: bool, linear: bool, copy: bool, allocate: AllocatePaint,
+) {
+    let [left, low, right, high, x, y, dx, dy, sx, sy, angle] = *pose;
+    let bounds = if weighted { [0.0, 0.0, 1.0, 1.0] } else { [left, low, right, high] };
+    let transform = PaintTransform::new([x, y], [dx, dy], [sx, sy], angle, bounds);
+    let source = unsafe { Samples::read(source, plane_count) };
+    let mask = unsafe { UvMask::from_raw(mask, mask_window) };
+    let allowed = (!allowed.is_null()).then(|| unsafe { from_raw_parts(allowed, frame.width * frame.height) });
+    if let Some(placed) = transform_sparse_paint(&source, frame, allowed, &transform, mask.as_ref(), weighted, linear) {
+        unsafe { write_sparse_transform(&source, &placed.samples(&source), placed.erase(copy), allocate); }
+    }
 }

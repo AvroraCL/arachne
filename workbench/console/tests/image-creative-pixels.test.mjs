@@ -3926,7 +3926,7 @@ import numpy as np
 from image_documents import composite_document
 from paint_kernel import paint_replay_kernel,pixel_lower_bounds_kernel,pixel_union_kernel
 from paint_surface import Surface,paint_pixel_indices,unique_paint_pixels
-from tests.paint_replay_reference import mask_reference,replay_reference
+from tests.paint_replay_reference import clear_paint_reference,mask_reference,replay_reference,transform_paint_reference
 
 if not all(k() for k in (pixel_lower_bounds_kernel,pixel_union_kernel,paint_replay_kernel)):
     print('unbuilt')
@@ -3981,6 +3981,7 @@ cases=[
     dict(uv=True,rect=[.25,.11,.9,.9],color='#843ca7',opacity=.35,erase=False),
     dict(uv=True,rect=[.02,.4,.55,.99],color='#000000',opacity=.21,erase=True),
     dict(uv=True,rect=[.05,.6,.54,.86],color='#1998cd',opacity=.6,preserveAlpha=True,erase=False),
+    dict(clearUV=[.3,.42,.51,.65],feather=8.5),
     dict(transformUV=dict(rect=[.21,.32,.54,.66],offset=[.107,-.15],
                            scale=[.66,1.13],angle=21,interpolation='linear')),
 ]
@@ -3992,8 +3993,8 @@ with (patch('paint_surface.pixel_lower_bounds_kernel',return_value=None),
       patch('paint_surface.pixel_union_kernel',return_value=None),
       patch.object(Surface,'mask',mask_reference),
       patch.object(Surface,'_paint_strokes',replay_reference),
-      patch('paint_surface.paint_transform_writeback_kernel',return_value=None),
-      patch('paint_surface.paint_selection_sampling_kernel',return_value=None)):
+      patch.object(Surface,'_clear_paint',clear_paint_reference),
+      patch.object(Surface,'_transform_paint',transform_paint_reference)):
     expected=composite_document(doc,{})
 np.testing.assert_array_equal(composite_document(doc,{}),expected)
 print('native')
@@ -4104,13 +4105,13 @@ print('native')
 
 test('native paint selection sampling matches soft coverage in cropped and non-square rasters',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
-from unittest.mock import patch
 import numpy as np
 from image_documents import ImageSurface
-from paint_kernel import paint_selection_sampling_kernel,paint_transform_writeback_kernel
+from paint_kernel import paint_transform_kernel
+from tests.paint_replay_reference import clear_paint_reference,paint_selection_sampling_kernel,sample_uv_paint_reference,transform_paint_reference
 
 bind=paint_selection_sampling_kernel()
-if bind is None or paint_transform_writeback_kernel() is None:
+if bind is None or paint_transform_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 rng=np.random.default_rng(9401)
@@ -4137,7 +4138,7 @@ for surface in (flat,ImageSurface(192,{},(1696,1892,192))):
     for weights in (None,coverage):
         sampler=bind(bounds,affected,selected,paint,weights)
         for x,y in [(u,v),(u[order],v[order]),(u[:0],v[:0])]:
-            occupied,reference=surface._sample_uv_paint(x,y,affected,selected,paint,weights)
+            occupied,reference=sample_uv_paint_reference(surface,x,y,affected,selected,paint,weights)
             present,actual=sampler(x,y)
             np.testing.assert_array_equal(present,occupied)
             for channel in paint:
@@ -4157,6 +4158,16 @@ for surface in (flat,ImageSurface(192,{},(1696,1892,192))):
     surface.selection_image='raster-mask',rng.integers(0,256,(h,w),dtype=np.uint8)
     def original():
         return {name:(a.copy(),v.copy()) for name,(a,v) in paint.items()}
+    for rect,shape in ((rectangle,{}),(rectangle,dict(regions=[[polygon,hole]])),
+                       (rectangle,dict(coverage='raster-mask')),(rectangle,dict(feather=13.5)),
+                       ([0,0,1,1],{}),([0,0,0,0],{})):
+        clear=dict(clearUV=rect,**shape)
+        expected,old=clear_paint_reference(surface,affected,original(),clear)
+        actual,new=surface._clear_paint(affected,original(),clear)
+        np.testing.assert_array_equal(actual,expected)
+        for name in old:
+            for a,b in zip(new[name],old[name]):
+                np.testing.assert_array_equal(a,b)
     for interpolation in ('linear','nearest'):
         for shape,copy,scale,shift in (({},False,[1,1],[1/raster_x,0]),
                                       (dict(regions=[[polygon,hole]]),False,[.9,1.02],[4/raster_x,0]),
@@ -4165,9 +4176,7 @@ for surface in (flat,ImageSurface(192,{},(1696,1892,192))):
                                       (dict(feather=3.5),False,[.76,1.12],[2,0])):
             transform=dict(rect=rectangle,pivot=pivot,scale=scale,offset=shift,
                            angle=27.1 if shape else 0,interpolation=interpolation,copy=copy,**shape)
-            with (patch('paint_surface.paint_selection_sampling_kernel',return_value=None),
-                  patch('paint_surface.paint_transform_writeback_kernel',return_value=None)):
-                expected,old=surface._transform_paint(affected,original(),transform)
+            expected,old=transform_paint_reference(surface,affected,original(),transform)
             actual,new=surface._transform_paint(affected,original(),transform)
             np.testing.assert_array_equal(actual,expected)
             for name in old:
@@ -4888,12 +4897,12 @@ from unittest.mock import Mock,patch
 import numpy as np
 from image_documents import ImageSurface
 from image_raster_tools import clone_layer
-from paint_kernel import clone_staging_kernel,clone_writeback_kernel,expand_sparse_paint_kernel,paint_selection_sampling_kernel
+from paint_kernel import clone_staging_kernel,clone_writeback_kernel,expand_sparse_paint_kernel
 from tests.paint_replay_reference import reindex_paint
 from tests.repair_reference import clone_layer_reference
 
 apply=clone_writeback_kernel()
-if apply is None or clone_staging_kernel() is None or paint_selection_sampling_kernel() is None:
+if apply is None or clone_staging_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
 rng=np.random.default_rng(7649)
@@ -4920,8 +4929,7 @@ frozen_surface.stroke=surface.stroke
 for clone_surface,source in ((surface,None),(frozen_surface,frozen)):
     for preserve in (False,True):
         stroke={'clone':{'offset':[-.003,17.25/4096]},'preserveAlpha':preserve}
-        with (patch('paint_surface.paint_selection_sampling_kernel',return_value=None),
-              patch('tests.repair_reference.clone_sampling_kernel',return_value=None)):
+        with patch('tests.repair_reference.clone_sampling_kernel',return_value=None):
             old,expected=clone_layer_reference(clone_surface,affected,fresh(),stroke,source)
         write=Mock(side_effect=must_apply)
         with (patch.object(clone_surface,'_texel_uv',side_effect=AssertionError('built Python coordinates')),

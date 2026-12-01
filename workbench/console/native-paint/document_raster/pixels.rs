@@ -6,7 +6,7 @@ use crate::document_dimensions::EDITING_SIDE;
 use crate::drawing_scratch::Pixel;
 use crate::mask::DOCUMENT_TILE_PIXELS;
 use crate::paint_batch::{Ink, PaintChannel, PaintSamples, SparsePaint};
-use crate::paint_sample::{AuthoredTransform, PaintFrame};
+use crate::paint_sample::{clear_coverage, AuthoredTransform, PaintFrame};
 use crate::selection::{sparse_bucket_samples, Bucket};
 use crate::stroke_blocks::decode_strokes;
 use crate::uv_selection::SelectionShape;
@@ -191,18 +191,9 @@ fn clear_paint(
     frame: &PaintFrame,
     sources: &mut StrokeSources<'_>,
 ) -> Result<()> {
-    let side = grid[0];
     let selection = sources.selection(grid, clear.rect, &clear.selection)?;
-    let [left, low_v, right, high_v] = clear.rect;
-    paint.clear(|id| {
-        let (x, y) = (id as usize % side, id as usize / side);
-        if selection.bytes().is_some() {
-            selection.coverage(x, y)
-        } else {
-            let (u, v) = frame.uv(x, y);
-            u8::from(u >= left && u < right && v >= low_v && v < high_v) as f32
-        }
-    });
+    let mask = selection.mask();
+    paint.clear(clear_coverage(frame, clear.rect, mask.as_ref(), selection.weighted()));
     Ok(())
 }
 

@@ -244,9 +244,12 @@ if action=='compare':
         kernel=paint_replay_kernel
         production_replay=Surface._paint_strokes
     elif mode=='paint-transform':
-        from paint_kernel import paint_selection_sampling_kernel
-        kernel_name='paint_surface.paint_selection_sampling_kernel'
-        kernel=paint_selection_sampling_kernel
+        from paint_kernel import paint_transform_kernel
+        from paint_surface import Surface
+        from tests.paint_replay_reference import transform_paint_reference
+        kernel_name='paint_surface.Surface._transform_paint'
+        kernel=paint_transform_kernel
+        production_transform=Surface._transform_paint
     elif mode=='sample-full':
         from paint_kernel import image_warp_tiles_kernel
         from warp_reference import warped_image_tiles as reference_tiles
@@ -275,6 +278,8 @@ if action=='compare':
             implementation=patch(kernel_name,new=production_tiles if backend=='rust' else reference_tiles)
         elif mode=='stroke-full':
             implementation=patch(kernel_name,new=production_replay if backend=='rust' else replay_reference)
+        elif mode=='paint-transform':
+            implementation=patch(kernel_name,new=production_transform if backend=='rust' else transform_paint_reference)
         else:
             implementation=patch(kernel_name,side_effect=kernel if backend=='rust' else lambda:None)
         with implementation:

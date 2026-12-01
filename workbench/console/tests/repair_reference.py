@@ -5,7 +5,7 @@ import numpy as np
 from image_color_spaces import decode
 from image_raster_tools import spot_occupied_ids
 from paint_kernel import native_paint_library, _packed_repair_source, _repair_image_type
-from tests.paint_replay_reference import reindex_paint
+from tests.paint_replay_reference import reindex_paint, sample_uv_paint_reference
 
 
 @lru_cache(maxsize=1)
@@ -159,7 +159,7 @@ def clone_sample_batches(surface, affected, paint, stroke, source, healing, ids,
     dx, dy = stroke['clone']['offset']
     if source is None:
         active_color = paint['color']
-        sample_active = surface._uv_paint_sampler(affected, active_color[0]>0, {'color':active_color})
+        selected = active_color[0]>0
     samples = []
     # Sample the entire stroke before writing any pixel. When source and
     # destination overlap, the brush cannot pick up its own new pixels.
@@ -170,7 +170,7 @@ def clone_sample_batches(surface, affected, paint, stroke, source, healing, ids,
         if healing is not None:
             alpha, premult = healing(u,v)
         elif source is None:
-            _, sampled = sample_active(u+dx, v+dy)
+            _, sampled = sample_uv_paint_reference(surface,u+dx,v+dy,affected,selected,{'color':active_color})
             alpha, premult = sampled['color']
         else:
             alpha, premult = sample_clone_source(surface, source, u+dx, v+dy)

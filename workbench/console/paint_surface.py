@@ -4,9 +4,8 @@ from collections import OrderedDict
 from functools import lru_cache
 
 import numpy as np
-from paint_kernel import (brush_coverage_kernel, expand_sparse_paint_kernel, mask_replay_kernel, material_mesh_kernel, paint_face_components_kernel,
-                          paint_face_pick_kernel, paint_replay_kernel, paint_selection_sampling_kernel,
-                          paint_transform_writeback_kernel, pixel_lower_bounds_kernel, pixel_union_kernel, spatial_projector_kernel,
+from paint_kernel import (brush_coverage_kernel, expand_sparse_paint_kernel, mask_replay_kernel, material_mesh_kernel, paint_clear_kernel, paint_face_components_kernel,
+                          paint_face_pick_kernel, paint_replay_kernel, paint_transform_kernel, pixel_lower_bounds_kernel, pixel_union_kernel, spatial_projector_kernel,
                           projector_visibility_kernel, read_registration_cache, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
                           spatial_stamp_falloff_kernels, spatial_stamp_index_kernel, stroke_block_kernel, uv_brush_samples_kernel,
                           uv_selection_coverage_kernels, uv_selection_tile_kernels)
@@ -638,14 +637,7 @@ class Surface:
                 continue
             affected, paint = self._paint_strokes(batch, channels, color, affected, paint)
             if clear is not None:
-                selected = self._selection_weights(affected,clear,stroke)
-                keep = selected < 1
-                if stroke.get('feather') or 'coverage' in stroke:
-                    remainder = 1-selected
-                    for alpha,value in paint.values():
-                        alpha *= remainder
-                        value *= remainder[:,None]
-                affected, paint = self._subset_paint(affected, paint, keep)
+                affected, paint = self._clear_paint(affected,paint,stroke)
             elif transform is not None:
                 affected, paint = self._transform_paint(affected, paint, transform)
             else:
@@ -674,153 +666,24 @@ class Surface:
         height,width = self.uv_shape
         return (ids%width+.5)/width, 1-(ids//width+.5)/height
 
-    @staticmethod
-    def _inside_uv(x, y, rect):
-        left,top,right,bottom = rect
-        return (x>=left)&(x<right)&(y>=top)&(y<bottom)
-
-    @staticmethod
-    def _subset_paint(ids, paint, keep):
-        return ids[keep],{name:(alpha[keep],value[keep]) for name,(alpha,value) in paint.items()}
+    def _clear_paint(self, affected, paint, stroke):
+        if not len(affected):
+            return affected,paint
+        clear = paint_clear_kernel()
+        if clear is None:
+            raise RuntimeError('清除选区需要新版 Rust 内核，请重新构建工作台')
+        rect = stroke['clearUV']
+        selection = self._selection_mask(rect,stroke,affected)
+        return clear(self._selection_frame(),affected,paint,rect,selection)
 
     def _transform_paint(self, affected, paint, transform):
         if not len(affected) or not paint:
             return affected,paint
-        height,width = self.uv_shape
-        raster_x,ox,oy = getattr(self,'uv_window',(width,0,0))
-        raster_y = raster_x if hasattr(self,'uv_window') else height
-        left,top,right,bottom = transform['rect']
-        cx,cy = transform.get('pivot', ((left+right)/2,(top+bottom)/2))
-        sx,sy = transform['scale']
-        dx,dy = transform['offset']
-        angle = math.radians(transform['angle'])
-        c,s = math.cos(angle),math.sin(angle)
-        soft = bool(transform.get('feather') or transform.get('coverage'))
-        linear = transform.get('interpolation') == 'linear'
-        bounds = (0,0,1,1) if soft else (left,top,right,bottom)
-        native = paint_selection_sampling_kernel()
-        prepared = None
-        if native is not None:
-            prepared = native((width,height,raster_x,raster_y,ox,oy),affected,None,paint,None,
-                              transform=((cx,cy),(dx,dy),(sx,sy),c,s,bounds),allowed=self.allowed,
-                              linear=linear,selection=self._selection_mask(transform['rect'],transform,affected))
-        if prepared is not None:
-            selected,coverage,window,tile = prepared
-            if selected is None:
-                return affected,paint
-            x0,x1,y0,y1 = window
-        else:
-            x,y = self._texel_uv(affected)
-            coverage = self._selection_weights(affected,transform['rect'],transform)
-            ink = np.logical_or.reduce([alpha>0 for alpha,_ in paint.values()])
-            selected = (coverage>0) & ink
-            if not np.any(selected):
-                return affected,paint
-
-            pad = 1 if linear else .5
-            ax,bx = x[selected].min()-pad/raster_x,x[selected].max()+pad/raster_x
-            ay,by = y[selected].min()-pad/raster_y,y[selected].max()+pad/raster_y
-            corners = [((u-cx)*sx*c-(v-cy)*sy*s+cx+dx,(u-cx)*sx*s+(v-cy)*sy*c+cy+dy)
-                       for u in (ax,bx) for v in (ay,by)]
-            cols,rows = zip(*corners)
-            x0,x1 = max(0,math.floor(min(cols)*raster_x)-ox),min(width,math.ceil(max(cols)*raster_x)-ox)
-            y0,y1 = max(0,math.floor((1-max(rows))*raster_y)-oy),min(height,math.ceil((1-min(rows))*raster_y)-oy)
-            tile = None
-        weights = coverage if soft else None
-        tiles = []
-        if tile is None:
-            columns = np.arange(x0,x1,dtype=np.int32)
-        for row in range(y0,y1,64) if x0<x1 else ():
-            end = min(row+64,y1)
-            if tile is not None:
-                ids,incoming = tile(x0,x1,row,end)
-                if len(ids):
-                    tiles.append((ids,incoming))
-                continue
-            rows = np.arange(row,end,dtype=np.int32)
-            ids = (rows[:,None]*width+columns).ravel()
-            ids = ids[self.allowed[ids]]
-            u,v = self._texel_uv(ids)
-            u,v = u-cx-dx,v-cy-dy
-            src_x,src_y = (u*c+v*s)/sx+cx,(-u*s+v*c)/sy+cy
-            if linear:
-                present,incoming = self._sample_uv_paint(src_x,src_y,affected,selected,paint,weights)
-                if np.any(present):
-                    tiles.append((ids[present],{name:(a[present],v[present]) for name,(a,v) in incoming.items()}))
-            else:
-                keep = self._inside_uv(src_x, src_y, bounds)
-                cols = (src_x*raster_x).astype(int)-ox
-                rows = np.minimum(raster_y-1,((1-src_y)*raster_y).astype(int))-oy
-                keep &= (cols>=0)&(cols<width)&(rows>=0)&(rows<height)
-                src = (rows[keep]*width+cols[keep]).astype(np.int32)
-                index = np.minimum(len(affected)-1,paint_pixel_indices(affected,src))
-                found = (affected[index]==src)&selected[index]
-                if np.any(found):
-                    lookup = index[found]
-                    weight = coverage[lookup] if soft else np.ones(len(lookup), dtype=np.float32)
-                    tiles.append((ids[keep][found],{name:(a[lookup]*weight,v[lookup]*weight[:,None]) for name,(a,v) in paint.items()}))
-        writeback = paint_transform_writeback_kernel()
-        if writeback is not None:
-            result = writeback(affected,paint,tiles,None if transform.get('copy') else selected,coverage)
-            if result is not None:
-                return result
-        dest = np.concatenate([ids for ids,_ in tiles]) if tiles else np.empty(0,dtype=np.int32)
-        combined,paint = self._expand_paint(affected,paint,dest)
-        if not transform.get('copy'):
-            removed = paint_pixel_indices(combined,affected[selected])
-            remainder = 1-coverage[selected].astype(np.float32)
-            for alpha,value in paint.values():
-                alpha[removed] *= remainder
-                value[removed] *= remainder[:,None]
-        for ids,tile in tiles:
-            dst = paint_pixel_indices(combined,ids)
-            for name,(alpha,value) in paint.items():
-                incoming_alpha,incoming_value = tile[name]
-                value[dst] = value[dst]*(1-incoming_alpha[:,None])+incoming_value
-                alpha[dst] = alpha[dst]*(1-incoming_alpha)+incoming_alpha
-        used = np.logical_or.reduce([alpha>0 for alpha,_ in paint.values()])
-        return self._subset_paint(combined, paint, used)
-
-    def _uv_paint_sampler(self, affected, selected, paint):
-        if (native := paint_selection_sampling_kernel()) is not None:
-            height,width = self.uv_shape
-            raster_x,ox,oy = getattr(self,'uv_window',(width,0,0))
-            raster_y = raster_x if hasattr(self,'uv_window') else height
-            sample = native((width,height,raster_x,raster_y,ox,oy),affected,selected,paint,None)
-            if sample is not None:
-                return sample
-        return lambda u,v: self._sample_uv_paint(u,v,affected,selected,paint)
-
-    def _sample_uv_paint(self, u, v, affected, selected, paint, coverage=None):
-        # Interpolate premultiplied material values against transparent pixels
-        # beyond the selection, so rotations cannot pull colors across the cut.
-        height,width = self.uv_shape
-        raster_x,ox,oy = getattr(self,'uv_window',(width,0,0))
-        raster_y = raster_x if hasattr(self,'uv_window') else height
-        x,y = u*raster_x-.5-ox,(1-v)*raster_y-.5-oy
-        left,bottom = np.floor(x).astype(int),np.floor(y).astype(int)
-        fx,fy = x-left,y-bottom
-        samples = {name:(np.zeros(len(u),dtype=np.float32),
-                         np.zeros((len(u),value.shape[1]),dtype=np.float32))
-                   for name,(_,value) in paint.items()}
-        present = np.zeros(len(u),dtype=bool)
-        for col,wx in ((left,1-fx),(left+1,fx)):
-            for row,wy in ((bottom,1-fy),(bottom+1,fy)):
-                weight = wx*wy
-                valid = np.flatnonzero((weight>1e-6)&(col>=0)&(col<width)&(row>=0)&(row<height))
-                ids = (row[valid]*width+col[valid]).astype(np.int32)
-                lookup = np.minimum(len(affected)-1,paint_pixel_indices(affected,ids))
-                found = (affected[lookup]==ids)&selected[lookup]
-                target,source = valid[found],lookup[found]
-                contribution = weight[target].astype(np.float32)
-                if coverage is not None:
-                    contribution *= coverage[source]
-                present[target] = True
-                for name,(alpha,value) in paint.items():
-                    a,premult = samples[name]
-                    a[target] += alpha[source]*contribution
-                    premult[target] += value[source]*contribution[:,None]
-        return present,samples
+        replay = paint_transform_kernel()
+        if replay is None:
+            raise RuntimeError('选区变换需要新版 Rust 内核，请重新构建工作台')
+        selection = self._selection_mask(transform['rect'],transform,affected)
+        return replay(self._selection_frame(),affected,paint,transform,self.allowed,selection)
 
     def mask(self, strokes, *, reference=None):
         if not strokes:

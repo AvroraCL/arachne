@@ -4562,124 +4562,19 @@ def uv_selection_coverage_kernels():
     return lookup,selected_pixels
 
 
-@lru_cache(maxsize=1)
-def paint_selection_sampling_kernel():
-    from ctypes import POINTER, Structure, byref, c_bool, c_double, c_float, c_size_t, c_void_p
-    import numpy as np
-
-    library = native_paint_library()
-    solve = getattr(library, 'arachne_sample_paint_selection_v1', None)
-    transform_tile = getattr(library, 'arachne_transform_paint_selection_v1', None)
-    prepare_transform = getattr(library,'arachne_prepare_paint_transform_v1',None)
-    if solve is None or transform_tile is None or prepare_transform is None:
-        return None
-
-    floats = POINTER(c_float)
+def _paint_frame_type():
+    from ctypes import Structure, c_size_t
 
     class Frame(Structure):
         _fields_ = [(field,c_size_t) for field in
                     ('width','height','raster_width','raster_height','left','bottom')]
 
-    class Plane(Structure):
-        _fields_ = [('alpha',floats),('pixels',floats),('components',c_size_t),
-                    ('out_alpha',floats),('out_pixels',floats)]
-
-    class Transform(Structure):
-        _fields_ = [('pivot',c_double*2),('offset',c_double*2),('scale',c_double*2),
-                    ('cos',c_double),('sin',c_double),('nearest_bounds',c_double*4)]
-
-    ids = np.ctypeslib.ndpointer(dtype=np.int32, ndim=1, flags=('C_CONTIGUOUS','ALIGNED'))
-    coord = np.ctypeslib.ndpointer(dtype=np.float64, ndim=1, flags=('C_CONTIGUOUS','ALIGNED'))
-    flags = np.ctypeslib.ndpointer(dtype=np.bool_, ndim=1, flags=('C_CONTIGUOUS','ALIGNED'))
-    solve.argtypes = [POINTER(Frame),ids,flags,floats,c_size_t,coord,coord,c_size_t,
-                      POINTER(Plane),c_size_t,flags]
-    solve.restype = None
-    Window = c_size_t * 4
-    prepare_transform.argtypes = [POINTER(Frame),POINTER(Transform),ids,c_size_t,POINTER(floats),c_size_t,
-                                  c_void_p,POINTER(Window),c_bool,flags,floats,POINTER(Window)]
-    prepare_transform.restype = c_bool
-    transform_tile.argtypes = [POINTER(Frame),POINTER(Transform),POINTER(Window),c_bool,
-                               ids,flags,floats,c_size_t,c_void_p,POINTER(Plane),c_size_t,ids]
-    transform_tile.restype = c_size_t
-
-    def bind(bounds, affected, selected, paint, coverage, *, transform=None, allowed=None, linear=True, selection=None):
-        if affected.dtype!=np.int32 or any(a.dtype!=np.float32 or p.dtype!=np.float32 for a,p in paint.values()):
-            return None
-        frame = Frame(*bounds)
-        affected = np.require(affected,requirements=('C','A'))
-        source = {name:(np.require(a,requirements=('C','A')),np.require(p,requirements=('C','A')))
-                  for name,(a,p) in paint.items()}
-        prepared = None
-        if transform is not None:
-            pivot,offset,scale,cos,sin,clip = transform
-            affine = Transform((c_double*2)(*pivot),(c_double*2)(*offset),(c_double*2)(*scale),
-                               cos,sin,(c_double*4)(*clip))
-        if selection is not None:
-            selection_mask,mask_window,weighted = selection
-            if selection_mask is not None:
-                x0,x1,y0,y1 = mask_window
-                if (selection_mask.shape!=(y1-y0,x1-x0) or selection_mask.dtype not in (np.bool_,np.uint8)):
-                    return None
-                selection_mask = np.require(selection_mask,requirements=('C','A'))
-            alphas = (floats*len(source))(*(a.ctypes.data_as(floats) for a,_ in source.values()))
-            selected = np.empty(len(affected),dtype=np.bool_)
-            coverage = np.empty(len(affected),dtype=np.float32) if weighted else None
-            weights = coverage.ctypes.data_as(floats) if weighted else None
-            window = Window()
-            if not prepare_transform(byref(frame),byref(affine),affected,len(affected),alphas,len(alphas),
-                                     selection_mask.ctypes.data if selection_mask is not None else None,
-                                     Window(*mask_window),linear,selected,weights,window):
-                return None,None,None,None
-            prepared = (selected,coverage if weighted else selected,tuple(window))
-        else:
-            selected = np.require(selected,requirements=('C','A'))
-            weights = None if coverage is None else np.require(coverage,np.float32,('C','A')).ctypes.data_as(floats)
-
-        def allocate(count):
-            result = {}
-            planes = (Plane*len(source))()
-            for index,(name,(alpha,pixels)) in enumerate(source.items()):
-                components = pixels.shape[1]
-                out_alpha = np.empty(count,dtype=np.float32)
-                out_pixels = np.empty((count,components),dtype=np.float32)
-                result[name] = out_alpha,out_pixels
-                planes[index] = Plane(alpha.ctypes.data_as(floats),pixels.ctypes.data_as(floats),components,
-                                      out_alpha.ctypes.data_as(floats),out_pixels.ctypes.data_as(floats))
-            return result,planes
-
-        if transform is not None:
-            mask = (None if allowed.strides==(0,) and allowed[0] else np.require(allowed,requirements=('C','A')))
-
-            def tile(x0,x1,y0,y1):
-                count = (x1-x0)*(y1-y0)
-                result,planes = allocate(count)
-                destination = np.empty(count,dtype=np.int32)
-                used = transform_tile(byref(frame),byref(affine),Window(x0,x1,y0,y1),linear,
-                                      affected,selected,weights,len(affected),mask.ctypes.data if mask is not None else None,
-                                      planes,len(source),destination)
-                if used==count:
-                    return destination,result
-                return destination[:used].copy(),{name:(a[:used].copy(),v[:used].copy())
-                                                  for name,(a,v) in result.items()}
-
-            return (*prepared,tile) if prepared is not None else tile
-
-        def sample(u, v):
-            u = np.require(u,np.float64,('C','A'))
-            v = np.require(v,np.float64,('C','A'))
-            occupied = np.empty(len(u),dtype=np.bool_)
-            result,planes = allocate(len(u))
-            solve(byref(frame),affected,selected,weights,len(affected),u,v,len(u),planes,len(source),occupied)
-            return occupied,result
-
-        return sample
-
-    return bind
+    return Frame
 
 
 @lru_cache(maxsize=1)
 def _paint_sparse_types():
-    from ctypes import POINTER, Structure, c_size_t, c_void_p
+    from ctypes import CFUNCTYPE, POINTER, Structure, c_bool, c_size_t, c_void_p
 
     class Plane(Structure):
         _fields_ = [('alpha',c_void_p),('pixels',c_void_p),('components',c_size_t)]
@@ -4690,111 +4585,127 @@ def _paint_sparse_types():
     class Output(Structure):
         _fields_ = [('alpha',c_void_p),('pixels',c_void_p)]
 
-    return Plane,Source,Output
+    allocate = CFUNCTYPE(c_bool,c_size_t,POINTER(c_void_p),POINTER(POINTER(Output)))
+    return Plane,Source,Output,allocate
+
+
+def _sparse_paint_result(affected,paint,apply):
+    from ctypes import byref
+    import numpy as np
+
+    Plane,Source,Output,allocate = _paint_sparse_types()
+    indices = np.require(affected,np.int32,('C','A'))
+    channels = {name:(np.require(a,np.float32,('C','A')),np.require(v,np.float32,('C','A')))
+                for name,(a,v) in paint.items()}
+    if indices.ndim!=1 or any(a.shape!=indices.shape or v.ndim!=2 or v.shape[0]!=len(indices)
+                               for a,v in channels.values()):
+        raise ValueError('稀疏涂装通道尺寸无效')
+    planes = (Plane*len(channels))(*(Plane(a.ctypes.data,v.ctypes.data,v.shape[1]) for a,v in channels.values()))
+    source = Source(indices.ctypes.data,len(indices),planes)
+    result = outputs = failure = None
+
+    @allocate
+    def buffers(count,out_ids,out_planes):
+        nonlocal result,outputs,failure
+        try:
+            ids = np.empty(count,dtype=np.int32)
+            edited = {name:(np.empty(count,dtype=np.float32),np.empty((count,v.shape[1]),dtype=np.float32))
+                      for name,(_,v) in channels.items()}
+            outputs = (Output*len(edited))(*(Output(a.ctypes.data,v.ctypes.data) for a,v in edited.values()))
+            result = ids,edited
+            out_ids[0],out_planes[0] = ids.ctypes.data,outputs
+            return True
+        except BaseException as error:
+            failure = error
+            return False
+
+    apply(byref(source),len(channels),buffers)
+    if failure is not None:
+        raise failure
+    return result if result is not None else (affected,paint)
 
 
 @lru_cache(maxsize=1)
 def expand_sparse_paint_kernel():
-    from ctypes import CFUNCTYPE, POINTER, byref, c_bool, c_size_t, c_void_p
+    from ctypes import POINTER, c_size_t, c_void_p
     import numpy as np
 
     solve = getattr(native_paint_library(),'arachne_expand_sparse_paint_v1',None)
     if solve is None:
         return None
-    Plane,Source,Output = _paint_sparse_types()
-    allocate = CFUNCTYPE(c_bool,c_size_t,POINTER(c_void_p),POINTER(POINTER(Output)))
+    _,Source,_,allocate = _paint_sparse_types()
     solve.argtypes = [POINTER(Source),c_size_t,c_void_p,c_size_t,allocate]
     solve.restype = None
 
     def expand(affected,paint,extra):
-        indices = np.require(affected,np.int32,('C','A'))
         targets = np.require(extra,np.int32,('C','A'))
-        if indices.ndim!=1 or targets.ndim!=1:
+        if targets.ndim!=1:
             raise ValueError('稀疏涂装像素索引无效')
-        channels = {name:(np.require(a,np.float32,('C','A')),np.require(v,np.float32,('C','A')))
-                    for name,(a,v) in paint.items()}
-        if any(a.shape!=indices.shape or v.ndim!=2 or v.shape[0]!=len(indices) for a,v in channels.values()):
-            raise ValueError('稀疏涂装通道尺寸无效')
-        planes = (Plane*len(channels))(*(Plane(a.ctypes.data,v.ctypes.data,v.shape[1]) for a,v in channels.values()))
-        source = Source(indices.ctypes.data,len(indices),planes)
-        result = outputs = failure = None
-
-        @allocate
-        def buffers(count,out_ids,out_planes):
-            nonlocal result,outputs,failure
-            try:
-                ids = np.empty(count,dtype=np.int32)
-                expanded = {name:(np.empty(count,dtype=np.float32),
-                                  np.empty((count,v.shape[1]),dtype=np.float32)) for name,(_,v) in channels.items()}
-                outputs = (Output*len(expanded))(*(Output(a.ctypes.data,v.ctypes.data) for a,v in expanded.values()))
-                result = ids,expanded
-                out_ids[0],out_planes[0] = ids.ctypes.data,outputs
-                return True
-            except BaseException as error:
-                failure = error
-                return False
-
-        solve(byref(source),len(channels),targets.ctypes.data,len(targets),buffers)
-        if failure is not None:
-            raise failure
-        return result if result is not None else (affected,paint)
+        return _sparse_paint_result(affected,paint,lambda source,count,buffers:
+                                    solve(source,count,targets.ctypes.data,len(targets),buffers))
 
     return expand
 
 
 @lru_cache(maxsize=1)
-def paint_transform_writeback_kernel():
-    from ctypes import POINTER, byref, c_size_t, c_void_p
-    import numpy as np
+def paint_clear_kernel():
+    from ctypes import POINTER, byref, c_bool, c_double, c_size_t, c_void_p
 
-    solve = getattr(native_paint_library(),'arachne_merge_paint_transform_v1',None)
+    solve = getattr(native_paint_library(),'arachne_clear_paint_selection_v1',None)
     if solve is None:
         return None
-    Plane,Source,Output = _paint_sparse_types()
-    solve.argtypes = [POINTER(Source),POINTER(Source),c_size_t,c_size_t,c_void_p,c_void_p,
-                       c_void_p,POINTER(Output),c_size_t]
-    solve.restype = c_size_t
+    Frame = _paint_frame_type()
+    Rect,Window = c_double*4,c_size_t*4
+    _,Source,_,allocate = _paint_sparse_types()
+    solve.argtypes = [POINTER(Frame),POINTER(Rect),POINTER(Source),c_size_t,
+                      c_void_p,POINTER(Window),c_bool,allocate]
+    solve.restype = None
 
-    def writeback(ids,paint,tiles,selected,coverage):
-        names = tuple(paint)
-        components = tuple(paint[name][1].shape[1] for name in names)
-        descriptors = []
+    def clear(bounds,affected,paint,rect,selection):
+        frame = Frame(*bounds)
+        mask,window,weighted = selection
+        mask = _uv_selection_mask_array(mask,window,weighted)
+        def apply(source,count,buffers):
+            solve(byref(frame),Rect(*rect),source,count,mask.ctypes.data if mask is not None else None,
+                  Window(*window),weighted,buffers)
+        return _sparse_paint_result(affected,paint,apply)
 
-        def source(indices,channels):
-            count = len(indices)
-            if indices.shape!=(count,) or indices.dtype!=np.int32 or not indices.flags.carray:
-                return None
-            planes = (Plane*len(names))()
-            for n,(name,parts) in enumerate(zip(names,components)):
-                a,v = channels[name]
-                if (a.shape!=(count,) or v.shape!=(count,parts) or a.dtype!=np.float32 or v.dtype!=np.float32
-                        or not a.flags.carray or not v.flags.carray):
-                    return None
-                planes[n] = Plane(a.ctypes.data,v.ctypes.data,parts)
-            descriptors.append(planes)
-            return Source(indices.ctypes.data,count,planes)
+    return clear
 
-        original = source(ids,paint)
-        incoming = [source(indices,planes) for indices,planes in tiles]
-        if original is None or any(tile is None for tile in incoming):
-            return None
-        incoming = (Source*len(incoming))(*incoming)
-        if selected is not None:
-            selected = np.require(selected,np.bool_,('C','A'))
-            coverage = np.require(coverage,np.float32,('C','A'))
-        remove = selected.ctypes.data if selected is not None else None
-        opacity = coverage.ctypes.data if selected is not None else None
-        args = (byref(original),incoming,len(incoming),len(names),remove,opacity)
-        count = solve(*args,None,None,0)
-        result_ids = np.empty(count,dtype=np.int32)
-        result = {name:(np.empty(count,dtype=np.float32),np.empty((count,parts),dtype=np.float32))
-                  for name,parts in zip(names,components)}
-        if count:
-            outputs = (Output*len(names))(*(Output(a.ctypes.data,v.ctypes.data) for a,v in result.values()))
-            solve(*args,result_ids.ctypes.data,outputs,count)
-        return result_ids,result
 
-    return writeback
+@lru_cache(maxsize=1)
+def paint_transform_kernel():
+    from ctypes import POINTER, byref, c_bool, c_double, c_size_t, c_void_p
+    import numpy as np
+
+    solve = getattr(native_paint_library(),'arachne_replay_paint_transform_v1',None)
+    if solve is None:
+        return None
+    Frame = _paint_frame_type()
+    Pose,Window = c_double*11,c_size_t*4
+    _,Source,_,allocate = _paint_sparse_types()
+    solve.argtypes = [POINTER(Frame),POINTER(Pose),POINTER(Source),c_size_t,c_void_p,
+                      POINTER(Window),c_void_p,c_bool,c_bool,c_bool,allocate]
+    solve.restype = None
+
+    def transform(bounds,affected,paint,edit,allowed,selection):
+        rect = edit['rect']
+        left,low,right,high = rect
+        pivot = edit.get('pivot',((left+right)/2,(low+high)/2))
+        pose = Pose(*rect,*pivot,*edit['offset'],*edit['scale'],edit['angle'])
+        frame = Frame(*bounds)
+        mask,window,weighted = selection
+        mask = _uv_selection_mask_array(mask,window,weighted)
+        if allowed.shape!=(bounds[0]*bounds[1],) or allowed.dtype!=np.bool_:
+            raise ValueError('选区变换的画布权限范围无效')
+        allowed = None if allowed.strides==(0,) and allowed[0] else np.require(allowed,requirements=('C','A'))
+        def apply(source,count,buffers):
+            solve(byref(frame),byref(pose),source,count,mask.ctypes.data if mask is not None else None,
+                  Window(*window),allowed.ctypes.data if allowed is not None else None,weighted,
+                  edit.get('interpolation')=='linear',bool(edit.get('copy')),buffers)
+        return _sparse_paint_result(affected,paint,apply)
+
+    return transform
 
 
 @lru_cache(maxsize=1)
@@ -5276,8 +5187,8 @@ def require_native_paint():
         registered_fill_frames_kernel, fill_geometry_kernel, fill_plane_kernel, uv_gutter_kernel,
         mask_replay_kernel, paint_replay_kernel, spatial_stamp_index_kernel, spatial_stamp_bounds_kernel, spatial_stamp_falloff_kernels,
         spatial_coverage_kernel,
-        uv_selection_tile_kernels, uv_selection_coverage_kernels, paint_selection_sampling_kernel,
-        paint_transform_writeback_kernel, expand_sparse_paint_kernel,
+        uv_selection_tile_kernels, uv_selection_coverage_kernels,
+        paint_clear_kernel, paint_transform_kernel, expand_sparse_paint_kernel,
         alpha_bounds_kernel, document_stack_kernel, drawing_scratch_kernel, drawing_source_kernel,
         preview_wire_kernel, live_preview_frame_kernel, styled_source_kernel, opacity_planes_kernel, feathered_mask_kernels,
         shape_kernels,

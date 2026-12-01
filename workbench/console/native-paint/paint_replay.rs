@@ -1,4 +1,4 @@
-//! Merge sparse transformed paint into its original atlas.
+//! Write sparse paint edits without materializing a dense atlas.
 
 use crate::paint_batch::{PaintChannel, SparsePaint, COMPONENTS};
 use crate::pixel_index::lower_bound;
@@ -25,15 +25,15 @@ pub struct PaintOutput {
     pixels: *mut MaybeUninit<f32>,
 }
 
-struct Plane<'a> {
-    alpha: &'a [f32],
-    pixels: &'a [f32],
-    components: usize,
+pub(crate) struct Plane<'a> {
+    pub(crate) alpha: &'a [f32],
+    pub(crate) pixels: &'a [f32],
+    pub(crate) components: usize,
 }
 
-struct Samples<'a> {
-    ids: &'a [i32],
-    planes: Vec<Plane<'a>>,
+pub(crate) struct Samples<'a> {
+    pub(crate) ids: &'a [i32],
+    pub(crate) planes: Vec<Plane<'a>>,
 }
 
 type OutputPlane<'a> = (&'a mut [MaybeUninit<f32>], &'a mut [MaybeUninit<f32>], usize);
@@ -48,7 +48,7 @@ unsafe fn output_planes<'a>(
 }
 
 impl<'a> Samples<'a> {
-    fn borrow(source: &'a SparsePaint, present: &[usize]) -> Self {
+    pub(crate) fn borrow(source: &'a SparsePaint, present: &[usize]) -> Self {
         let planes = present.iter().map(|&i| {
             let channel = source.channels[i].as_ref().expect("transformed channel is present");
             Plane { alpha: &channel.alpha, pixels: &channel.values, components: COMPONENTS[i] }
@@ -56,7 +56,7 @@ impl<'a> Samples<'a> {
         Self { ids: &source.ids, planes }
     }
 
-    unsafe fn read(source: &'a PaintSource, planes: usize) -> Self {
+    pub(crate) unsafe fn read(source: &'a PaintSource, planes: usize) -> Self {
         let ids = unsafe { from_raw_parts(source.ids, source.count) };
         let planes = unsafe { from_raw_parts(source.planes, planes) }.iter().map(|plane| Plane {
             alpha: unsafe { from_raw_parts(plane.alpha, source.count) },
@@ -116,7 +116,7 @@ fn copy_span<T: Copy>(source: &[T], destination: &mut [MaybeUninit<T>]) {
     }
 }
 
-type ExpandedPaint = unsafe extern "C" fn(
+pub(crate) type AllocatePaint = unsafe extern "C" fn(
     usize, &mut *mut MaybeUninit<i32>, &mut *const PaintOutput,
 ) -> bool;
 
@@ -129,7 +129,7 @@ type ExpandedPaint = unsafe extern "C" fn(
 #[no_mangle]
 pub unsafe extern "C" fn arachne_expand_sparse_paint_v1(
     source: &PaintSource, plane_count: usize, extra: *const i32, extra_count: usize,
-    allocate: ExpandedPaint,
+    allocate: AllocatePaint,
 ) {
     let source = unsafe { Samples::read(source, plane_count) };
     let extra = unsafe { from_raw_parts(extra, extra_count) };
@@ -188,7 +188,7 @@ pub unsafe extern "C" fn arachne_expand_sparse_paint_v1(
     }
 }
 
-type Erase<'a> = Option<(&'a [u8], Option<&'a [f32]>)>;
+pub(crate) type Erase<'a> = Option<(&'a [u8], Option<&'a [f32]>)>;
 
 fn merge(
     source: &Samples<'_>, tiles: &[Samples<'_>], erase: Erase<'_>,
@@ -220,22 +220,15 @@ fn merge(
 }
 
 pub(crate) fn merge_sparse_transform(
-    source: &SparsePaint, tiles: &[SparsePaint], erase: Erase<'_>,
+    source: &Samples<'_>, tiles: &[Samples<'_>], erase: Erase<'_>, present: &[usize],
 ) -> SparsePaint {
-    let present: Vec<_> = source.channels.iter().enumerate()
-        .filter_map(|(i, channel)| channel.is_some().then_some(i)).collect();
-    let source = Samples::borrow(source, &present);
-    let tiles: Vec<_> = tiles.iter().map(|tile| Samples::borrow(tile, &present)).collect();
-    let painted = |pixel: MergedPixel<'_>| (0..present.len()).any(|plane| pixel.alpha(plane) > 0.0);
-    let mut count = 0;
-    merge(&source, &tiles, erase, |_, pixel| count += usize::from(painted(pixel)));
+    let count = painted_count(source, tiles, erase);
     let mut result = SparsePaint::default();
     result.ids.reserve_exact(count);
-    for &i in &present {
+    for &i in present {
         result.channels[i] = Some(PaintChannel::with_capacity(count, COMPONENTS[i]));
     }
-    merge(&source, &tiles, erase, |id, pixel| {
-        if !painted(pixel) { return; }
+    painted_pixels(source, tiles, erase, |id, pixel| {
         result.ids.push(id);
         for (plane, &i) in present.iter().enumerate() {
             let output = result.channels[i].as_mut().expect("merged plane was allocated");
@@ -249,51 +242,93 @@ pub(crate) fn merge_sparse_transform(
     result
 }
 
-/// Count or write the painted part of a transformed sparse atlas. Source
-/// removal is applied before the transformed texels are composited.
-///
-/// # Safety
-/// Sources and tiles each contain unique sorted IDs with plane_count
-/// initialized channel descriptors. Tiles are in strictly ascending, disjoint
-/// ID ranges. The optional erase arrays have source.count entries. In write
-/// mode, output IDs and all disjoint output planes each hold capacity records,
-/// as obtained from a count call with the same inputs.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_merge_paint_transform_v1(
-    source: &PaintSource, tiles: *const PaintSource, tile_count: usize, plane_count: usize,
-    selected: *const u8, coverage: *const f32, output_ids: *mut MaybeUninit<i32>,
-    outputs: *const PaintOutput, capacity: usize,
-) -> usize {
-    let erase = (!selected.is_null()).then(|| unsafe {
-        (from_raw_parts(selected, source.count), Some(from_raw_parts(coverage, source.count)))
+fn painted_pixels(
+    source: &Samples<'_>, tiles: &[Samples<'_>], erase: Erase<'_>,
+    mut visit: impl FnMut(i32, MergedPixel<'_>),
+) {
+    merge(source, tiles, erase, |id, pixel| {
+        if (0..source.planes.len()).any(|plane| pixel.alpha(plane) > 0.0) {
+            visit(id, pixel);
+        }
     });
-    let (source, tiles) = unsafe {
-        (Samples::read(source, plane_count), from_raw_parts(tiles, tile_count).iter()
-            .map(|tile| Samples::read(tile, plane_count)).collect::<Vec<_>>())
+}
+
+fn painted_count(source: &Samples<'_>, tiles: &[Samples<'_>], erase: Erase<'_>) -> usize {
+    let mut count = 0;
+    painted_pixels(source, tiles, erase, |_, _| count += 1);
+    count
+}
+
+/// # Safety
+/// The allocation callback must return disjoint writable buffers for every plane.
+pub(crate) unsafe fn write_sparse_clear(
+    source: &Samples<'_>, coverage: impl Fn(i32) -> f32, allocate: AllocatePaint,
+) {
+    let mut count = 0;
+    let mut changed = false;
+    for &id in source.ids {
+        let selected = coverage(id);
+        count += usize::from(selected < 1.0);
+        changed |= selected > 0.0;
+    }
+    if !changed {
+        return;
+    }
+    let mut output_ids = std::ptr::null_mut();
+    let mut descriptors = std::ptr::null();
+    if !unsafe { allocate(count, &mut output_ids, &mut descriptors) } || count == 0 {
+        return;
+    }
+    let (ids, mut planes) = unsafe {
+        (from_raw_parts_mut(output_ids, count),
+         output_planes(from_raw_parts(descriptors, source.planes.len()), source, count))
+    };
+    let mut written = 0;
+    for (row, &id) in source.ids.iter().enumerate() {
+        let keep = 1.0 - coverage(id);
+        if keep == 0.0 {
+            continue;
+        }
+        ids[written].write(id);
+        for (input, (alpha, values, components)) in source.planes.iter().zip(&mut planes) {
+            let parts = *components;
+            alpha[written].write(input.alpha[row] * keep);
+            for (output, &value) in values[written * parts..(written + 1) * parts].iter_mut()
+                .zip(&input.pixels[row * parts..(row + 1) * parts])
+            {
+                output.write(value * keep);
+            }
+        }
+        written += 1;
+    }
+}
+
+/// # Safety
+/// The allocation callback must return disjoint writable buffers for every plane.
+pub(crate) unsafe fn write_sparse_transform(
+    source: &Samples<'_>, tiles: &[Samples<'_>], erase: Erase<'_>, allocate: AllocatePaint,
+) {
+    let count = painted_count(source, tiles, erase);
+    let mut output_ids = std::ptr::null_mut();
+    let mut descriptors = std::ptr::null();
+    if !unsafe { allocate(count, &mut output_ids, &mut descriptors) } || count == 0 {
+        return;
+    }
+    let (ids, mut planes) = unsafe {
+        (from_raw_parts_mut(output_ids, count),
+         output_planes(from_raw_parts(descriptors, source.planes.len()), source, count))
     };
     let mut used = 0;
-    if output_ids.is_null() {
-        merge(&source, &tiles, erase, |_, pixel| {
-            used += usize::from((0..plane_count).any(|plane| pixel.alpha(plane) > 0.0));
-        });
-    } else {
-        let ids = unsafe { from_raw_parts_mut(output_ids, capacity) };
-        let mut planes = unsafe { output_planes(from_raw_parts(outputs, plane_count), &source, capacity) };
-        merge(&source, &tiles, erase, |id, pixel| {
-            if !(0..plane_count).any(|plane| pixel.alpha(plane) > 0.0) {
-                return;
+    painted_pixels(source, tiles, erase, |id, pixel| {
+        ids[used].write(id);
+        for (plane, (alpha, values, components)) in planes.iter_mut().enumerate() {
+            alpha[used].write(pixel.alpha(plane));
+            let remaining = pixel.placed.map_or(1.0, |placed| 1.0 - placed.alpha(plane));
+            let first = used * *components;
+            for (component, value) in values[first..first + *components].iter_mut().enumerate() {
+                value.write(pixel.value(plane, component, remaining));
             }
-            ids[used].write(id);
-            for (plane, (alpha, values, components)) in planes.iter_mut().enumerate() {
-                alpha[used].write(pixel.alpha(plane));
-                let remaining = pixel.placed.map_or(1.0, |placed| 1.0 - placed.alpha(plane));
-                let first = used * *components;
-                for (component, value) in values[first..first + *components].iter_mut().enumerate() {
-                    value.write(pixel.value(plane, component, remaining));
-                }
-            }
-            used += 1;
-        });
-    }
-    used
+        }
+        used += 1;
+    });
 }
