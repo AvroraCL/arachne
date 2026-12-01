@@ -26,6 +26,8 @@ mod document_command;
 mod document_export;
 #[path = "../../pen_path.rs"]
 mod pen_path;
+mod pen_gesture;
+mod pen_session;
 #[path = "../../document_dimensions.rs"]
 mod document_dimensions;
 mod draft;
@@ -549,8 +551,21 @@ mod wasm {
     }
 
     #[no_mangle]
-    pub extern "C" fn pen_path_anchor_limit() -> usize {
-        super::pen_path::MAX_PATH_ANCHORS
+    pub extern "C" fn new_image_pen() -> *mut super::pen_session::PenSession {
+        Box::into_raw(Box::new(super::pen_session::PenSession::default()))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn free_image_pen(state: *mut super::pen_session::PenSession) {
+        drop(unsafe { Box::from_raw(state) });
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn image_pen_command(
+        state: &mut super::pen_session::PenSession, pointer: *const u8, length: usize,
+    ) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&state.command(bytes))
     }
 
     #[no_mangle]

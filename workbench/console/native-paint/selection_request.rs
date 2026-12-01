@@ -346,7 +346,7 @@ impl Request {
         let anchors: Vec<_> = path
             .anchors
             .iter()
-            .map(|a| [a.point, a.incoming, a.outgoing])
+            .map(|anchor| anchor.controls())
             .collect();
         let mut points = Vec::new();
         pen_geometry::flatten(&anchors, true, |point| points.push(point));

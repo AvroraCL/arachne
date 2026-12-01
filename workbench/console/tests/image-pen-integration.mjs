@@ -69,6 +69,14 @@ try{
   const shape=overlay.locator('.document-pen-line');
   assert.match(await shape.getAttribute('d'),/ C.* Z$/);
   const beforeHandle=await shape.getAttribute('d');
+  await page.mouse.move(...await point([.5+k,.27]));
+  await page.mouse.down();
+  await page.mouse.move(...await point([.61,.31]),{steps:4});
+  assert.notEqual(await shape.getAttribute('d'),beforeHandle);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  assert.equal(await shape.getAttribute('d'),beforeHandle);
+
   await page.keyboard.down('Alt');
   await drag([.5+k,.27],[.66,.24]);
   await page.keyboard.up('Alt');
@@ -77,6 +85,11 @@ try{
   await canvas.focus();await page.keyboard.press(mod+'+z');
   assert.equal(await shape.getAttribute('d'),beforeHandle);
   await page.keyboard.press(mod+'+Shift+z');
+  assert.equal(await shape.getAttribute('d'),adjustedHandle);
+  await page.keyboard.press('Delete');
+  assert.equal(await overlay.locator('.document-pen-anchor').count(),3);
+  await page.keyboard.press(mod+'+z');
+  assert.equal(await overlay.locator('.document-pen-anchor').count(),4);
   assert.equal(await shape.getAttribute('d'),adjustedHandle);
   assert.equal((await api(route)).revision,doc.revision);
   await page.screenshot({path:path.join(data,'pen-curve.png')});

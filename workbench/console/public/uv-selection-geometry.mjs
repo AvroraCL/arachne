@@ -1331,9 +1331,23 @@ export function drawingDocumentLimit(){
   return kernel.image_document_limit();
 }
 export const validatePenPath=path=>path!==undefined&&projectJSON('validate_pen_path',path);
-export function penPathAnchorLimit(){
+export function createImagePenSession(signal){
   requireKernel();
-  return kernel.pen_path_anchor_limit();
+  const session=kernel.new_image_pen();
+  signal.addEventListener('abort',()=>kernel.free_image_pen(session),{once:true});
+  return {
+    command:request=>withKernelBytes(encoder.encode(JSON.stringify(request)),(pointer,length)=>
+      kernelReply(kernel.image_pen_command(session,pointer,length),readProjectJSON)),
+    move:([x,y],dx,dy,snap,alt)=>Boolean(kernel.move_image_pen(session,x,y,dx,dy,snap,alt)),
+    clearCursor:()=>Boolean(kernel.clear_image_pen_cursor(session)),
+    guide(count,selected){
+      const data=coordinates(count*12);
+      const result=kernel.render_image_pen(session,coordinatePointer);
+      const anchors=Array.from({length:count},(_,i)=>[data[i*6],data[i*6+1]]);
+      const controls=selected===null?[]:readPairs(data,selected*6+2,2);
+      return {anchors,controls,directions:result&3,curves:readPairs(data,count*6,(result>>2)*3)};
+    }
+  };
 }
 export const processMaterialGraph=request=>projectJSON('process_material_graph',request);
 export const processPaintMaterials=request=>projectJSON('process_paint_materials',request);
