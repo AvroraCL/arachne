@@ -42,6 +42,10 @@ pub(crate) fn sha256_reader(reader: impl Read) -> io::Result<String> {
     Ok(digest_hex(sha256_digest(reader)?))
 }
 
+pub fn file_sha256(path: &Path) -> io::Result<String> {
+    sha256_reader(File::open(path)?)
+}
+
 pub struct HashWriter<W> {
     output: W,
     hash: Sha256,

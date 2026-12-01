@@ -65,7 +65,7 @@ async function migrate(doc,signal){
   const baselineSha256=legacyHistoryBaseline({modeling:doc.modeling,bindings:doc.paint.surfaceBindings});
   let baseline;
   if(baselineSha256)try{
-    const model=registeredViewportModel(doc);
+    const model=await registeredViewportModel(doc,{signal});
     if(model.sha256===baselineSha256)baseline=model.file;
   }catch{}
   const scratch=await fs.mkdtemp(path.join(DATA,'.blend-migration-'));

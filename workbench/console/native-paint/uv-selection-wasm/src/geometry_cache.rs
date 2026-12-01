@@ -96,49 +96,6 @@ pub(super) fn topology_tag(bytes: &[u8]) -> Result<String, &'static str> {
 }
 
 #[derive(Deserialize)]
-struct Top<T> {
-    top: T,
-}
-
-#[derive(Deserialize)]
-struct Cameras {
-    views: Top<Camera>,
-}
-
-#[derive(Deserialize)]
-struct Camera {
-    up: [f64; 3],
-}
-
-#[derive(Deserialize)]
-struct Layout {
-    designs: Top<Design>,
-}
-
-#[derive(Deserialize)]
-struct Design {
-    #[serde(default)]
-    flip_v: bool,
-}
-
-pub(super) fn viewport_top_up(cameras: &[u8], layout: &[u8]) -> [f64; 3] {
-    let (Ok(cameras), Ok(layout)) = (
-        serde_json::from_slice::<Cameras>(cameras),
-        serde_json::from_slice::<Layout>(layout),
-    ) else {
-        return [0.0, 0.0, -1.0];
-    };
-    let [x, y, z] = cameras.views.top.up;
-    let flip = if layout.designs.top.flip_v { -1.0 } else { 1.0 };
-    [x * flip, z * flip, -y * flip]
-}
-
-pub(super) fn check_viewport(bytes: &[u8], expected: &[u8]) -> Result<(), &'static str> {
-    let expected: &str = serde_json::from_slice(expected).map_err(|_| INVALID_VIEWPORT)?;
-    crate::registered_viewport::check(bytes, expected).map(|_| ())
-}
-
-#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Expected {
     fingerprint: Option<String>,

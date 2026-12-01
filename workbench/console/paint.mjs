@@ -1417,7 +1417,7 @@ export async function writeModelGlb(doc,request,folder,signal){
   const {registeredViewportModel}=await import('./viewport.mjs');
   signal.throwIfAborted();
   const out=path.join(folder,'model.glb'),config=path.join(folder,'input.json');
-  const model=registeredViewportModel(doc);
+  const model=await registeredViewportModel(doc,{signal});
   await fsp.writeFile(config,JSON.stringify(glbModelOptions(doc,model,out)),{signal});
   try{await renderTextFile(paintToolsExecutable(),['model-glb',config,'--owned'],{signal,windowsHide:true});}
   catch(error){
@@ -1525,7 +1525,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
   if(j.type==='paint-glb-export'){
     const preview=getJob(doc.id,j.paintPreviewId);
     const input=await checkPaintPreview(doc,preview,{binding,signal});
-    const model=(await import('./viewport.mjs')).registeredViewportModel(doc);
+    const model=await (await import('./viewport.mjs')).registeredViewportModel(doc,{signal});
     const out=path.join(folder,'model.glb'),pending=out+'.tmp';
     try{
       const {sha256}=await writePaintGlb(doc,{bake:preview.paintReport,textureSetBakes:preview.textureSetBakes,input,model,out:pending,stage,j,run,signal});
@@ -1569,7 +1569,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
   if(j.type==='paint-preview'||j.type==='paint-draft'||j.type==='paint-render'){
     if(modelFingerprint(doc))stage(j,'准备建模后的涂装表面与遮挡');
     const out=path.join(folder,'paint'),draft=j.type==='paint-draft',previous=!draft&&listJobs?listJobs(doc.id):[];
-    const model=j.type==='paint-render'?(await import('./viewport.mjs')).registeredViewportModel(doc):null;
+    const model=j.type==='paint-render'?await (await import('./viewport.mjs')).registeredViewportModel(doc,{signal}):null;
     if(model&&doc.modeling?.steps?.length&&doc.modeling.modelSha256!==model.sha256)
       throw Error('工程建模绑定与登记模型不一致');
     async function bakeStack(scoped,output,key){
@@ -1623,7 +1623,7 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
   const out=path.join(folder,'delivery'),pending=await fsp.mkdtemp(path.join(folder,'delivery-'));
   try{
     const bake=preview.paintReport;
-    const model=(await import('./viewport.mjs')).registeredViewportModel(doc);
+    const model=await (await import('./viewport.mjs')).registeredViewportModel(doc,{signal});
     const modelFile=path.join(pending,'model.glb');
     const {sha256:modelSha256,activeChannels}=await writePaintGlb(doc,{bake,textureSetBakes:preview.textureSetBakes,input,model,out:modelFile,stage,j,run,signal});
     const render=await renderPaintFrame(j,doc,{model,report:bake,textureSetBakes:preview.textureSetBakes,input,out:path.join(pending,'frame'),binding,stage,update,signal,registerBrowser});

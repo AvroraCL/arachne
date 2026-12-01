@@ -8,7 +8,7 @@ use crate::model_state;
 use crate::model_transform::Step;
 use crate::registered_viewport;
 use crate::render_scene_info;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::fs::{self, File};
 use std::io::{self, Cursor, Read, Write};
@@ -153,6 +153,65 @@ pub fn write_bound_model(mut input: impl Read, mut output: impl Write) -> Result
 pub fn write_model_metadata(file: &Path, mut output: impl Write) -> Result<()> {
     let (_, metadata) = read_description(&mut File::open(file)?)?;
     output.write_all(&metadata)?;
+    output.flush()?;
+    Ok(())
+}
+
+pub fn write_registered_viewport(
+    file: &Path,
+    source_sha256: &str,
+    mut output: impl Write,
+) -> Result<()> {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Registration<'a> {
+        sha256: String,
+        uv_sha256: &'a str,
+        metadata: &'a RawValue,
+    }
+    let model = open_registered(file)?;
+    let bytes = read_registration(file.parent().ok_or(MISSING_MODEL)?)?;
+    let viewport = registered_viewport::check(&bytes, source_sha256)?;
+    let info = Registration {
+        sha256: sha256_reader(model)?,
+        uv_sha256: viewport.uv_before,
+        metadata: serde_json::from_slice(&bytes)?,
+    };
+    serde_json::to_writer(&mut output, &info)?;
+    output.flush()?;
+    Ok(())
+}
+
+pub fn write_viewport_manifest_files(
+    file: &Path,
+    bundle: Option<&Path>,
+    mut output: impl Write,
+) -> Result<()> {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ManifestFiles {
+        model_sha256: Option<String>,
+        metadata: Option<Box<RawValue>>,
+        top_up: [f64; 3],
+    }
+
+    let folder = file.parent().ok_or(MISSING_MODEL)?;
+    let (model_sha256, metadata) = match File::open(file)
+        .and_then(|model| read_registration(folder).map(|bytes| (model, bytes)))
+    {
+        Ok((model, bytes)) => (
+            Some(sha256_reader(model)?),
+            Some(serde_json::from_slice(&bytes)?),
+        ),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None),
+        Err(error) => return Err(error.into()),
+    };
+    let files = ManifestFiles {
+        model_sha256,
+        metadata,
+        top_up: registered_viewport::top_up(bundle),
+    };
+    serde_json::to_writer(&mut output, &files)?;
     output.flush()?;
     Ok(())
 }

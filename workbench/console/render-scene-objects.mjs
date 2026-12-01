@@ -6,7 +6,7 @@ import {viewportBindingSource} from './viewport.mjs';
 const cache=new Map();
 
 export async function renderSceneObjects(doc){
-  const {file,sourceSha256}=viewportBindingSource(doc);
+  const {file,sourceSha256}=await viewportBindingSource(doc);
   const files=[file,path.join(path.dirname(file),'metadata.json')];
   let versions;
   try{versions=await Promise.all(files.map(name=>stat(name,{bigint:true})));}

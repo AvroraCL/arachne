@@ -584,15 +584,15 @@ const server=http.createServer(async(req,res)=>{
       return;
     }
     if(action==='viewport'){
-      if(parts.length===4&&req.method==='GET'){send(res,200,viewportManifest(doc));return;}
-      if(parts.length===4&&req.method==='POST'){await body(req);send(res,202,startViewport(doc));return;}
+      if(parts.length===4&&req.method==='GET'){send(res,200,await viewportManifest(doc));return;}
+      if(parts.length===4&&req.method==='POST'){await body(req);send(res,202,await startViewport(doc));return;}
       if(parts[4]==='topology'&&doc.workflowType===PAINT){
-        if(parts.length===5&&req.method==='GET'){send(res,200,viewportTopology(doc));return;}
-        if(parts.length===5&&req.method==='POST'){await body(req);send(res,202,viewportTopology(doc,true));return;}
-        if(parts.length===6&&parts[5]==='file'&&req.method==='GET'){file(res,viewportTopologyFile(doc));return;}
+        if(parts.length===5&&req.method==='GET'){send(res,200,await viewportTopology(doc));return;}
+        if(parts.length===5&&req.method==='POST'){await body(req);send(res,202,await viewportTopology(doc,true));return;}
+        if(parts.length===6&&parts[5]==='file'&&req.method==='GET'){file(res,await viewportTopologyFile(doc));return;}
       }
       if(parts.length===5&&parts[4]==='base'&&req.method==='GET'){file(res,doc.source.baseImage);return;}
-      if(parts.length===6&&parts[4]==='files'&&req.method==='GET'){file(res,viewportFile(doc,parts[5],url.searchParams.get('key')));return;}
+      if(parts.length===6&&parts[4]==='files'&&req.method==='GET'){file(res,await viewportFile(doc,parts[5],url.searchParams.get('key')));return;}
       send(res,404,{error:'三维接口不存在'});return;
     }
     if(action==='jobs'){

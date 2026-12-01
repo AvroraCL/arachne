@@ -1,44 +1,73 @@
 import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
 import fs from 'node:fs';
+import {stat} from 'node:fs/promises';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
-import {ROOT,DATA,hash} from './store.mjs';
+import {ROOT,DATA} from './store.mjs';
+import {sha256File} from './file-fingerprint.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {listJobs} from './jobs.mjs';
-import {checkRegisteredViewport,legacyTopologyCacheTag,legacyViewportCacheKeys,legacyViewportTopUp} from './public/uv-selection-geometry.mjs';
+import {legacyTopologyCacheTag,legacyViewportCacheKeys} from './public/uv-selection-geometry.mjs';
+import {readViewportManifestFiles,verifyRegisteredViewport} from './model-binding.mjs';
 
 const work=new Map();
 const exporter=path.join(ROOT,'viewport_export.py');
 const topologyExporter=path.join(ROOT,'model_topology.py');
-const fingerprintCache=new Map();
-function fingerprint(file){const st=fs.statSync(file),key=file+':'+st.size+':'+st.mtimeMs;if(!fingerprintCache.has(key))fingerprintCache.set(key,hash(file));return fingerprintCache.get(key);}
+const fingerprints=new Map(),manifests=new Map();
+async function stamp(file){
+  try{
+    const {ino,size,mtimeNs,ctimeNs}=await stat(file,{bigint:true});
+    return [ino,size,mtimeNs,ctimeNs].join(':');
+  }catch(error){
+    if(error.code==='ENOENT'||error.code==='ENOTDIR')return '-';
+    throw error;
+  }
+}
+async function cachedRead(cache,key,files,read){
+  const signature=(await Promise.all(files.map(stamp))).join(';');
+  const previous=cache.get(key);
+  if(previous?.signature===signature)return previous.pending;
+  const pending=read().catch(error=>{
+    if(cache.get(key)?.pending===pending)cache.delete(key);
+    throw error;
+  });
+  cache.set(key,{signature,pending});
+  return pending;
+}
+const fingerprint=file=>cachedRead(fingerprints,file,[file],()=>sha256File(file));
+
 function readyViewport(dir){
   return fs.existsSync(path.join(dir,'metadata.json'))&&fs.existsSync(path.join(dir,'model.glb'));
 }
-function location(doc){
+async function location(doc){
   if(doc.source.format==='glb'){
     const dir=path.dirname(doc.source.reviewSource);
     return {dir,key:doc.source.files[doc.source.reviewSource].slice(0,32)};
   }
-  const keys=legacyViewportCacheKeys(fingerprint(doc.source.reviewSource),doc.source.material,doc.modeling?.binding);
+  const sourceSha256=await fingerprint(doc.source.reviewSource);
+  const keys=legacyViewportCacheKeys(sourceSha256,doc.source.material,doc.modeling?.binding);
   const locations=keys.map(key=>({key,dir:path.join(DATA,'viewport',key)}));
-  return locations.find(({dir})=>readyViewport(dir))??locations[0];
+  const selected=locations.find(({dir})=>readyViewport(dir))??locations[0];
+  return {...selected,sourceSha256};
 }
-export function viewportManifest(doc){
-  const {key,dir}=location(doc);const state=work.get(key);
-  const metadataFile=path.join(dir,'metadata.json');
-  const ready=readyViewport(dir);
+async function manifestAt(doc,{key,dir}){
+  const file=path.join(dir,'model.glb'),bundle=doc.source.bundle;
+  const files=[file,path.join(dir,'metadata.json')];
+  if(bundle)files.push(path.join(bundle,'cameras.json'),path.join(bundle,'resolved_config.json'));
+  const {modelSha256,metadata,topUp}=await cachedRead(manifests,JSON.stringify([dir,bundle]),files,
+    ()=>readViewportManifestFiles(file,bundle));
+  const state=work.get(key),ready=modelSha256!==null;
   const baked=listJobs(doc.id).find(j=>j.status==='completed'&&j.colorUrl);
-  let topUp=[0,0,-1];
-  try{
-    const cameras=fs.readFileSync(path.join(doc.source.bundle,'cameras.json'));
-    const layout=fs.readFileSync(path.join(doc.source.bundle,'resolved_config.json'));
-    topUp=legacyViewportTopUp(cameras,layout);
-  }catch{}
   const textureUrl=baked?.colorUrl??(doc.source.format==='glb'?null:`/api/projects/${doc.id}/viewport/base`);
-  return {status:ready?'ready':state?.status||'idle',error:state?.error,projectId:doc.id,revision:doc.revision,key,modelUrl:`/api/projects/${doc.id}/viewport/files/model.glb?key=${key}`,modelSha256:ready?fingerprint(path.join(dir,'model.glb')):null,metadata:ready?JSON.parse(fs.readFileSync(metadataFile,'utf8')):null,targetMaterial:doc.source.material,topUp,materialUrls:baked?.materialUrls||null,activeChannels:baked?.paintReport?.activeChannels,textureUrl,textureRevision:baked?.revision??null,textureLabel:baked?`已烘焙贴图 · r${baked.revision}`:'原始 UV 贴图',textureCurrent:Boolean(baked&&baked.revision===doc.revision)};
+  return {status:ready?'ready':state?.status||'idle',error:state?.error,projectId:doc.id,revision:doc.revision,key,
+    modelUrl:`/api/projects/${doc.id}/viewport/files/model.glb?key=${key}`,modelSha256,metadata,topUp,
+    targetMaterial:doc.source.material,materialUrls:baked?.materialUrls||null,activeChannels:baked?.paintReport?.activeChannels,
+    textureUrl,textureRevision:baked?.revision??null,textureLabel:baked?`已烘焙贴图 · r${baked.revision}`:'原始 UV 贴图',
+    textureCurrent:Boolean(baked&&baked.revision===doc.revision)};
 }
+
+export async function viewportManifest(doc){return manifestAt(doc,await location(doc));}
 function launch(key,start,logFile,ready,failure,stop=child=>child.kill()){
   let stopped=false;
   const state={status:'running',error:null,child:null,stop(){stopped=true;if(state.child)stop(state.child);}};
@@ -61,31 +90,34 @@ function launch(key,start,logFile,ready,failure,stop=child=>child.kill()){
   child.once('error',error=>{state.error=error.message;});
   child.once('close',code=>finish(code===0&&!stopped&&!state.error));
 }
-export function startViewport(doc){
-  const manifest=viewportManifest(doc);if(['ready','running'].includes(manifest.status))return manifest;
+export async function startViewport(doc){
+  const view=await location(doc);
+  const manifest=await manifestAt(doc,view);if(['ready','running'].includes(manifest.status))return manifest;
+  const {key,dir,sourceSha256}=view;
+  if(work.get(key)?.status==='running')return {...manifest,status:'running'};
   if(doc.source.format==='glb')throw Error('已登记的 GLB 文件缺失');
   if(doc.workflowType==='pbr_paint'&&/\.blend$/i.test(doc.source.reviewSource))
     return {...manifest,status:'migration-required',error:'旧工程没有视口 GLB。请使用「文件 → 迁移为 GLB 工程」继续。'};
   const blender=blenderExecutable();
-  const {key,dir}=location(doc);fs.mkdirSync(dir,{recursive:true});
+  fs.mkdirSync(dir,{recursive:true});
   const source=doc.source.reviewSource;
-  const legacyViewport={kind:'viewport',source,sourceSha256:fingerprint(source),material:doc.source.material,destination:dir};
+  const legacyViewport={kind:'viewport',source,sourceSha256,material:doc.source.material,destination:dir};
   launch(key,()=>spawnOwnedWorker(blender,blenderScriptArgs(exporter,[],{factory:false}),
     {cwd:ROOT,legacyViewport}),path.join(dir,'export.log'),()=>readyViewport(dir),
     '三维模型准备失败，请查看本地导出日志',stopOwnedWorker);
   return {...manifest,status:'running'};
 }
-function topologyLocation(doc){
-  const {key,dir}=location(doc);
+async function topologyLocation(doc){
+  const {key,dir}=await location(doc);
   const baseline=path.join(dir,'model.glb');
   if(!fs.existsSync(baseline)||!fs.existsSync(path.join(dir,'metadata.json')))return null;
-  const modelSha256=fingerprint(baseline);
+  const modelSha256=await fingerprint(baseline);
   if(doc.source.format==='glb')return {key:key+'/topology',dir,tag:'topology',baseline,modelSha256,out:path.join(dir,'topology.json')};
-  const tag=legacyTopologyCacheTag(modelSha256,fingerprint(topologyExporter));
+  const tag=legacyTopologyCacheTag(modelSha256,await fingerprint(topologyExporter));
   return {key:key+'/'+tag,dir,tag,baseline,modelSha256,out:path.join(dir,tag+'.json')};
 }
-export function viewportTopology(doc,start=false){
-  const item=topologyLocation(doc);
+export async function viewportTopology(doc,start=false){
+  const item=await topologyLocation(doc);
   if(!item)return {status:'waiting'};
   const {key,dir,tag,baseline,modelSha256,out}=item;
   if(fs.existsSync(out))return {status:'ready',url:'/api/projects/'+doc.id+'/viewport/topology/file'};
@@ -106,29 +138,26 @@ export function viewportTopology(doc,start=false){
   }
   return {status:'running'};
 }
-export function viewportTopologyFile(doc){
-  const item=topologyLocation(doc);
+export async function viewportTopologyFile(doc){
+  const item=await topologyLocation(doc);
   if(!item||!fs.existsSync(item.out))throw Object.assign(Error('原拓扑尚未准备'),{status:404});
   return item.out;
 }
 export function stopViewport(){for(const state of work.values())if(state.status==='running')state.stop();}
-export function viewportFile(doc,name,expectedKey){
+export async function viewportFile(doc,name,expectedKey){
   if(!['model.glb','metadata.json'].includes(name))throw Error('三维文件不存在');
-  const {dir,key}=location(doc);
+  const {dir,key}=await location(doc);
   if(expectedKey&&expectedKey!==key)throw Object.assign(Error('视口模型版本已改变'),{status:409});
   return path.join(dir,name);
 }
 
-export function registeredViewportModel(doc){
-  const {dir}=location(doc);
-  const file=path.join(dir,'model.glb'),metadata=path.join(dir,'metadata.json');
-  if(!fs.existsSync(file)||!fs.existsSync(metadata))throw Error('请先打开三维视口，准备登记模型');
-  const meta=checkRegisteredViewport(fs.readFileSync(metadata),doc.source.files[doc.source.reviewSource]);
-  return {file,sha256:hash(file),uvSha256:meta.uv_before,metadata:meta};
+export async function registeredViewportModel(doc,{signal}={}){
+  const {file,sourceSha256}=await viewportBindingSource(doc);
+  return {file,...await verifyRegisteredViewport(file,sourceSha256,signal)};
 }
 
-export function viewportBindingSource(doc){
-  const {dir,key}=location(doc);
+export async function viewportBindingSource(doc){
+  const {dir,key}=await location(doc);
   return {file:path.join(dir,'model.glb'),bindingKey:key,
     sourceSha256:doc.source.files[doc.source.reviewSource],glbSource:doc.source.format==='glb'};
 }

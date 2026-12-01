@@ -1,5 +1,3 @@
-import {createReadStream} from 'node:fs';
-import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {Readable} from 'node:stream';
@@ -43,15 +41,15 @@ export async function copyProjectAssets(source,destination,checks){
   throw Object.assign(Error(message),reason==='unreadable'||status===undefined?{}:{status});
 }
 
-// Keep large registered model and UV files off the HTTP thread's synchronous
-// path. Limit each synchronous hash update and stop reading on cancellation.
-export async function sha256File(file,{signal,inspectHead}={}){
-  const digest=createHash('sha256');
-  let checked=false;
-  for await(const bytes of createReadStream(file,{signal,highWaterMark:512*1024})){
-    if(inspectHead&&!checked){inspectHead(bytes);checked=true;}
-    digest.update(bytes);
+export async function sha256File(file,{signal}={}){
+  signal?.throwIfAborted();
+  try{
+    const {stdout}=await execute(paintToolsExecutable(),['file-sha256',file],{signal,windowsHide:true});
+    signal?.throwIfAborted();
+    return stdout.trim();
+  }catch(error){
+    signal?.throwIfAborted();
+    if(error.code===4)throw Object.assign(Error('找不到文件：'+path.basename(file)),{code:'ENOENT'});
+    throw Error(error.stderr?.trim()||'无法计算文件指纹：'+path.basename(file),{cause:error});
   }
-  if(inspectHead&&!checked)inspectHead(Buffer.alloc(0));
-  return digest.digest('hex');
 }

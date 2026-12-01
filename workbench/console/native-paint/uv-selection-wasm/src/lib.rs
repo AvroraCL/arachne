@@ -75,11 +75,6 @@ mod paint_stroke;
 mod model_aliases;
 mod model_binding;
 mod model_bounds;
-#[path = "../../registration_files.rs"]
-#[allow(dead_code)]
-mod registration_files;
-#[path = "../../registered_viewport.rs"]
-mod registered_viewport;
 mod model_state;
 mod model_upload;
 #[path = "../../mesh_vectors.rs"]
@@ -1077,27 +1072,6 @@ mod wasm {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         match super::geometry_cache::topology_tag(bytes) {
             Ok(tag) => reply(&tag),
-            Err(error) => reply(&serde_json::json!({ "error": error })),
-        }
-    }
-
-    #[no_mangle]
-    pub unsafe extern "C" fn legacy_viewport_top_up(
-        pointer: *const u8, length: usize, request_len: usize, cameras_len: usize,
-    ) -> u64 {
-        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
-        let (cameras, layout) = bytes[request_len..].split_at(cameras_len);
-        reply(&super::geometry_cache::viewport_top_up(cameras, layout))
-    }
-
-    #[no_mangle]
-    pub unsafe extern "C" fn check_registered_viewport(
-        pointer: *const u8, length: usize, request_len: usize,
-    ) -> u64 {
-        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
-        let (expected, metadata) = bytes.split_at(request_len);
-        match super::geometry_cache::check_viewport(metadata, expected) {
-            Ok(()) => reply_bytes(metadata.to_vec()),
             Err(error) => reply(&serde_json::json!({ "error": error })),
         }
     }

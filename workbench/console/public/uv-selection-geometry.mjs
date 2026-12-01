@@ -1317,8 +1317,6 @@ export const modelGeometryCacheKey=request=>projectJSON('model_geometry_cache_ke
 export const legacyViewportCacheKeys=(sourceSha,material,bound=null)=>
   projectJSON('legacy_viewport_cache_keys',[sourceSha,material,bound]);
 export const legacyTopologyCacheTag=(model,exporter)=>projectJSON('legacy_topology_tag',[model,exporter]);
-export const legacyViewportTopUp=(cameras,layout)=>projectJSON('legacy_viewport_top_up',null,cameras,layout);
-export const checkRegisteredViewport=(bytes,sourceSha)=>projectJSON('check_registered_viewport',sourceSha??null,bytes);
 export const checkModelGeometryReport=(bytes,fingerprint,sourceSha256)=>
   projectJSON('check_model_geometry_report',{fingerprint,sourceSha256},bytes);
 

@@ -45,7 +45,7 @@ function verifyCacheFiles(folder,files){
 const digest=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export async function saveProjectModel(doc,{revision,modeling}){
   if(revision!==doc.revision)throw Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
-  const bound=await bindModelFile(viewportBindingSource(doc),modeling);
+  const bound=await bindModelFile(await viewportBindingSource(doc),modeling);
   return commit(doc.id,revision,next=>{pinSurfaceInputs(next);next.modeling=bound;return next;},[{op:'model',steps:bound.steps.length}]);
 }
 function location(doc,legacyScene){
@@ -140,8 +140,9 @@ export async function prepareModelGeometry(doc,{signal,frozen=false,legacyScene=
     const requests=path.join(DATA,'model-builds');fs.mkdirSync(requests,{recursive:true});
     // A restarted server must never replace a still-starting worker's input.
     const cfg=path.join(requests,crypto.randomUUID()+'.json');
-    const model=legacyScene?null:registeredViewportModel(doc);
-    if(model&&doc.modeling&&model.sha256!==doc.modeling.modelSha256)invalid();
+    const model=legacyScene?null:await registeredViewportModel(doc,{signal:state.controller.signal});
+    if(model&&doc.modeling&&model.sha256!==doc.modeling.modelSha256)
+      throw Error('工程建模绑定与登记模型不一致');
     atomic(cfg,{source:baseline?.source||doc.source,modeling:ready.fingerprint?doc.modeling:null,out:ready.folder,modelFingerprint:ready.fingerprint,
       ...(model?{model:model.file,modelSha256:model.sha256}:{})});
     return new Promise((resolve,reject)=>{

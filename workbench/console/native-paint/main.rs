@@ -62,12 +62,23 @@ fn main() -> ExitCode {
             }
         }
         [command] if command == "verify-files" => file_checks::verify(io::stdin().lock(), io::stdout().lock()),
+        [command, file] if command == "file-sha256" => {
+            match arachne_paint::file_hash::file_sha256(Path::new(file)) {
+                Ok(digest) => writeln!(io::stdout().lock(), "{digest}").map_err(Into::into),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return ExitCode::from(4),
+                Err(error) => Err(error.into()),
+            }
+        }
         [command] if command == "bind-model-file" =>
             arachne_paint::write_bound_model(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command, file] if command == "read-model-metadata" =>
             arachne_paint::write_model_metadata(Path::new(file), io::BufWriter::new(io::stdout().lock())),
         [command, file, source] if command == "inspect-render-scene" =>
             arachne_paint::write_render_scene_info(Path::new(file), source.to_str().unwrap_or_default(), io::BufWriter::new(io::stdout().lock())),
+        [command, file, source] if command == "verify-registered-viewport" =>
+            arachne_paint::write_registered_viewport(Path::new(file), source.to_str().unwrap_or_default(), io::BufWriter::new(io::stdout().lock())),
+        [command, file, bundle @ ..] if command == "viewport-manifest-files" && bundle.len() <= 1 =>
+            arachne_paint::write_viewport_manifest_files(Path::new(file), bundle.first().map(Path::new), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "copy-project-assets" => file_checks::copy_project_assets(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "personal-library-files" =>
             personal_library_files::run(io::stdin().lock(), io::stdout().lock()),

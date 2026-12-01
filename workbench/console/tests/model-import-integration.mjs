@@ -13,6 +13,7 @@ import {EXRLoader} from 'three/addons/loaders/EXRLoader.js';
 import {pythonExecutable} from './python-runtime.mjs';
 import {nativeDemoProjectId} from '../demo-source.mjs';
 import {nativeModelSteps} from '../model-binding.mjs';
+import {sha256File} from '../file-fingerprint.mjs';
 import {unpackStrokeBlock} from '../stroke-compaction.mjs';
 import {captureRenderPreset,updateDeliveryOptions} from '../public/paint-delivery-options.mjs';
 import {renderOpticsDefaults} from '../public/render-optics.mjs';
@@ -132,6 +133,10 @@ async function verifyModelUpdate(){
     {type:'vertexPositions',targets:[{mesh:0,vertices:[0],positions:[-1,.125,-1]}]}
   ];
   const glb=await fs.readFile(doc.source.reviewSource);
+  assert.equal(oldManifest.modelSha256,digest(glb));
+  assert.deepEqual(oldManifest.topUp,[0,0,-1]);
+  assert.equal(await sha256File(doc.source.reviewSource),digest(glb));
+  await assert.rejects(sha256File(path.join(data,'missing-model.glb')),{code:'ENOENT'});
   const registered=JSON.parse(glb.toString('utf8',20,20+glb.readUInt32LE(12)));
   const binding={version:2,binding:oldManifest.key,modelSha256:oldManifest.modelSha256,steps};
   const expected=nativeModelSteps(registered,steps,topology);
@@ -146,6 +151,8 @@ async function verifyModelUpdate(){
   changedModel[changedModel.length-1]^=1;
   await fs.writeFile(doc.source.reviewSource,changedModel);
   try{
+    const changedViewport=await api('/api/projects/'+doc.id+'/viewport');
+    assert.equal(changedViewport.modelSha256,digest(changedModel));
     const tampered=await fetch(origin+paintRoute+'/model',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
       body:JSON.stringify({revision:restored.revision,modeling:binding})});
     assert.equal(tampered.status,400);
@@ -156,6 +163,14 @@ async function verifyModelUpdate(){
   }
   const modeled=await api(paintRoute+'/model',{revision:restored.revision,modeling:binding});
   assert.deepEqual(modeled.modeling.nativeSteps,expected);
+  assert.equal((await api('/api/projects/'+doc.id+'/viewport')).modelSha256,oldManifest.modelSha256);
+  const exported=await fetch(origin+paintRoute+'/model-glb',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+    body:JSON.stringify({revision:modeled.revision})});
+  assert.equal(exported.status,200,exported.ok?'':await exported.text());
+  assert.equal(exported.headers.get('X-Paint-Revision'),String(modeled.revision));
+  const modelFile=Buffer.from(await exported.arrayBuffer());
+  assert.equal(modelFile.toString('ascii',0,4),'glTF');
+  assert.notEqual(digest(modelFile),digest(glb));
   const authored=await api(paintRoute+'/commands',{revision:modeled.revision,operations:[
     {op:'update',id:painted.paint.layers[0].id,patch:{maskBase:0,values:{...painted.paint.base,color:'#dec04a'}}},
     {op:'stroke',target:'mask',id:painted.paint.layers[0].id,stroke:{

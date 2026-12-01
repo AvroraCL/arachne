@@ -288,7 +288,10 @@ mod model_state;
 mod model_update;
 pub use model_update::prepare_glb_update;
 mod model_file_binding;
-pub use model_file_binding::{write_bound_model, write_model_metadata, write_render_scene_info};
+pub use model_file_binding::{
+    write_bound_model, write_model_metadata, write_registered_viewport, write_render_scene_info,
+    write_viewport_manifest_files,
+};
 mod render_scene_info;
 #[path = "uv-selection-wasm/src/render_visibility.rs"]
 mod render_visibility;
