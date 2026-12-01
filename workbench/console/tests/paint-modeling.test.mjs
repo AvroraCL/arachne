@@ -5,7 +5,7 @@ import {Box3,BufferAttribute,BufferGeometry,Float32BufferAttribute,InterleavedBu
 import {numericModelDelta,modelOrientation} from '../public/paint-modeling.mjs';
 import {buildModelConnectivity,primitiveTopology} from '../public/paint-model-topology.mjs';
 import {bindMoveKernel,prepareMoveKernel} from '../public/image-move-kernel.mjs';
-import {createModelEditSelection,extendModelVertexBounds,fitModelBoundsGeometry,openModelAliases,openModelConnectivity,projectModelOverlay,queryNearestModelElement,visitModelEditElements,weldModelPositions} from '../public/uv-selection-geometry.mjs';
+import {captureModelVertexPositions,createModelEditSelection,extendModelVertexBounds,fitModelBoundsGeometry,openModelAliases,openModelConnectivity,projectModelOverlay,queryNearestModelElement,visitModelEditElements,weldModelPositions} from '../public/uv-selection-geometry.mjs';
 import {rebuildModelGeometry,updateModelWorldBounds} from '../public/model-edit-steps.mjs';
 
 test.before(async()=>{
@@ -197,8 +197,28 @@ test('overlay projection preserves primitive order, duplicates and normalized po
   const matrix=new Matrix4().makeRotationX(.63).setPosition(.07,-.23,1.6);
   const point=new Vector3();
   for(const [i,index] of indices.entries())point.fromBufferAttribute(position,index).applyMatrix4(matrix).toArray(expected,3+i*3);
+  position.getX=position.getY=position.getZ=()=>assert.fail('dense overlay coordinates should be read in Rust');
   projectModelOverlay(position,indices,matrix,output,3);
   assert.deepEqual(output,expected);
+});
+
+test('Rust vertex capture preserves typed values, index order and output offsets across batches',()=>{
+  const count=4099,stride=5;
+  for(const [Type,normalized] of [[Float32Array,false],[Float64Array,false],[Int16Array,true],[Uint32Array,true]]){
+    const values=Type.from({length:count*stride},(_,i)=>i%19===0?-32768:(i-32767)/3);
+    const position=new InterleavedBufferAttribute(new InterleavedBuffer(values,stride),3,1,normalized);
+    const indices=Uint32Array.from({length:count+1},(_,i)=>i<count?count-i-1:1);
+    const output=new Float64Array(2+indices.length*3).fill(-1),expected=output.slice();
+    for(const [i,index] of indices.entries())
+      expected.set([position.getX(index),position.getY(index),position.getZ(index)],2+i*3);
+    assert.deepEqual(captureModelVertexPositions(position,[0,count-1]),new Float64Array([
+      position.getX(0),position.getY(0),position.getZ(0),
+      position.getX(count-1),position.getY(count-1),position.getZ(count-1)
+    ]));
+    position.getX=position.getY=position.getZ=()=>assert.fail('dense capture should be read in Rust');
+    assert.equal(captureModelVertexPositions(position,indices,output,2),output);
+    assert.deepEqual(output,expected);
+  }
 });
 
 test('Rust linked selection joins source aliases across primitives and keeps local welds separate',()=>{
@@ -310,11 +330,13 @@ test('Rust edited normals preserve indexed weighting, flat triangles and quantiz
 test('Rust mesh bounds agree with Three.js for absolute and relative morphs',()=>{
   const geometry=new BufferGeometry();
   const positions=new InterleavedBuffer(new Int16Array([9,-32768,0,0,9,0,32767,0,9,0,0,16384]),4);
-  geometry.setAttribute('position',new InterleavedBufferAttribute(positions,3,1,true));
+  const position=new InterleavedBufferAttribute(positions,3,1,true);
+  geometry.setAttribute('position',position);
   geometry.morphAttributes.position=[
     new Float32BufferAttribute([.125,-.25,.125,.25,0,0,0,0,.375],3),
     new Float32BufferAttribute([-.25,0,0,0,.5,0,0,0,-.125],3)
   ];
+  position.getX=position.getY=position.getZ=()=>assert.fail('interleaved position bounds should be read in Rust');
   for(const relative of [false,true]){
     geometry.morphTargetsRelative=relative;
     const reference=geometry.clone();

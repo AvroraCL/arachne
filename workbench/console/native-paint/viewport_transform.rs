@@ -1,6 +1,6 @@
 //! Batch-transform the captured vertices of a browser modeling gesture.
 
-use crate::mesh_attribute::integer_component;
+use crate::mesh_attribute::{integer_component, MeshSpan};
 use core::slice::{from_raw_parts, from_raw_parts_mut};
 
 type Point = [f64; 3];
@@ -46,47 +46,6 @@ fn map_batch(
             scatter(row, *position);
         }
     }
-}
-
-/// Copy only a span whose size is comparable to the number of edited rows.
-/// # Safety
-/// Indices, when present, contains count initialized entries.
-#[no_mangle]
-pub unsafe extern "C" fn viewport_vertex_span(
-    indices: *const u32,
-    count: usize,
-    output: &mut [u32; 2],
-) -> bool {
-    if !indices.is_null() {
-        let indices = unsafe { from_raw_parts(indices, count) };
-        let Some((&first, rest)) = indices.split_first() else {
-            return false;
-        };
-        let mut low = first;
-        let mut high = first;
-        for &index in rest {
-            low = low.min(index);
-            high = high.max(index);
-        }
-        let size = u64::from(high) - u64::from(low) + 1;
-        if size > count as u64 * 2 || size > u32::MAX as u64 {
-            return false;
-        }
-        *output = [low, size as u32];
-    } else {
-        *output = [0, count as u32];
-    }
-    true
-}
-
-#[repr(C)]
-pub struct MeshSpan {
-    start: u32,
-    rows: u32,
-    stride: u32,
-    offset: u32,
-    bits: i32,
-    normalized: u32,
 }
 
 fn write_span<T: Copy>(

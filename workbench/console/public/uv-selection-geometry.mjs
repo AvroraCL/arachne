@@ -1,3 +1,5 @@
+import {modelAttributeFormat} from './model-attribute.mjs';
+
 const wasmURL=new URL('./uv-selection-kernel.wasm',import.meta.url);
 const encoder=new TextEncoder(),decoder=new TextDecoder();
 let kernel,loadError;
@@ -384,40 +386,97 @@ export function applyLocalModelFrames(frames,delta,output){
   return output;
 }
 
-function writeModelPositions(data,offset,attribute,start=0,end=attribute.count){
-  if(!attribute.isInterleavedBufferAttribute&&!attribute.normalized&&!attribute.isFloat16BufferAttribute&&attribute.itemSize===3){
+const modelReadBatch=4096;
+const packedPositions=attribute=>!attribute.isInterleavedBufferAttribute&&!attribute.normalized&&
+  !attribute.isFloat16BufferAttribute&&attribute.itemSize===3;
+const sequentialFormat=attribute=>packedPositions(attribute)?undefined:modelAttributeFormat(attribute);
+
+function modelReadWords(format,count,indexed=false){
+  if(!format||!count)return 0;
+  const {array,stride}=format,size=stride*array.BYTES_PER_ELEMENT;
+  return 3+(indexed?Math.ceil(count/2):0)+Math.ceil(Math.min(array.byteLength,count*size*(indexed?2:1))/8);
+}
+
+function readModelPositionBatch(data,offset,staging,format,start,end,indices){
+  if(!format||end===start)return false;
+  const {array,bits,stride,offset:component,normalized}=format,width=array.BYTES_PER_ELEMENT;
+  const layoutAt=data.byteOffset+staging*8,count=end-start,indexAt=layoutAt+24;
+  if(indices&&Math.abs(indices[end-1]-indices[start])>=2*count)return false;
+  const inputAt=indexAt+(indices?Math.ceil(count/2)*8:0);
+  const layout=new Int32Array(data.buffer,layoutAt,6);
+  let first=start,rows=count;
+  if(indices){
+    const selected=start===0&&end===indices.length?indices:indices.subarray?.(start,end)??indices.slice(start,end);
+    new Uint32Array(data.buffer,indexAt,count).set(selected);
+    if(!kernel.viewport_vertex_span(indexAt,count,layoutAt))return false;
+    first=layout[0]>>>0;rows=layout[1]>>>0;
+  }
+  const bytes=stride*width,firstByte=first*bytes,length=rows*bytes;
+  if(firstByte+length>array.byteLength)return false;
+  layout.set([first,rows,stride,component,bits,Number(normalized)]);
+  new Uint8Array(data.buffer,inputAt,length).set(new Uint8Array(array.buffer,array.byteOffset+firstByte,length));
+  kernel.read_model_positions(inputAt,layoutAt,indices?indexAt:0,data.byteOffset+offset*8,count);
+  return true;
+}
+
+function writeModelPositions(data,offset,staging,attribute,format,start=0,end=attribute.count){
+  if(packedPositions(attribute)){
     data.set(start===0&&end===attribute.count?attribute.array:attribute.array.subarray(start*3,end*3),offset);
     return;
   }
-  for(let i=start;i<end;i++){
-    data[offset++]=attribute.getX(i);data[offset++]=attribute.getY(i);data[offset++]=attribute.getZ(i);
+  while(start<end){
+    const last=Math.min(end,start+modelReadBatch);
+    if(readModelPositionBatch(data,offset,staging,format,start,last))offset+=(last-start)*3;
+    else for(let i=start;i<last;i++){
+      data[offset++]=attribute.getX(i);data[offset++]=attribute.getY(i);data[offset++]=attribute.getZ(i);
+    }
+    start=last;
+  }
+}
+
+function writeSelectedPositions(data,offset,staging,attribute,format,indices,start=0,end=indices.length){
+  while(start<end){
+    const last=Math.min(end,start+modelReadBatch);
+    if(readModelPositionBatch(data,offset,staging,format,start,last,indices))offset+=(last-start)*3;
+    else for(let i=start;i<last;i++){
+      const index=indices[i];
+      data[offset++]=attribute.getX(index);data[offset++]=attribute.getY(index);data[offset++]=attribute.getZ(index);
+    }
+    start=last;
   }
 }
 
 export function captureModelVertexPositions(attribute,indices,data=new Float64Array(indices.length*3),offset=0){
-  for(const index of indices){
-    data[offset++]=attribute.getX(index);
-    data[offset++]=attribute.getY(index);
-    data[offset++]=attribute.getZ(index);
+  const format=modelAttributeFormat(attribute),batch=Math.min(indices.length,modelReadBatch),staging=batch*3;
+  const batchData=format&&batch?coordinates(staging+modelReadWords(format,batch,true)):null;
+  for(let start=0;start<indices.length;start+=batch){
+    const end=Math.min(indices.length,start+batch),length=(end-start)*3;
+    if(batchData&&readModelPositionBatch(batchData,0,staging,format,start,end,indices)){
+      data.set(batchData.subarray(0,length),offset);
+    }else{
+      writeSelectedPositions(data,offset,0,attribute,undefined,indices,start,end);
+    }
+    offset+=length;
   }
   return data;
 }
 
 export function projectModelOverlay(attribute,indices,matrix,output,offset=0){
-  const first=16,length=indices.length*3,target=first+length;
-  const data=coordinates(target+Math.ceil(length/2)),pointer=coordinatePointer;
+  const first=16,length=indices.length*3,target=first+length,staging=target+Math.ceil(length/2);
+  const format=modelAttributeFormat(attribute),batch=Math.min(indices.length,modelReadBatch);
+  const data=coordinates(staging+modelReadWords(format,batch,true)),pointer=coordinatePointer;
   data.set(matrix.elements);
-  captureModelVertexPositions(attribute,indices,data,first);
+  writeSelectedPositions(data,first,staging,attribute,format,indices);
   const projected=pointer+target*8;
   kernel.project_model_overlay(pointer+first*8,projected,indices.length,pointer);
   output.set(new Float32Array(data.buffer,projected,length),offset);
 }
 
 export function weldModelPositions(position){
-  const count=position.count,outputAt=count*3;
+  const count=position.count,outputAt=count*3,staging=outputAt+Math.ceil(count/2),format=sequentialFormat(position);
   if(!count)return new Uint32Array();
-  const data=coordinates(outputAt+Math.ceil(count/2)),pointer=coordinatePointer;
-  writeModelPositions(data,0,position);
+  const data=coordinates(staging+modelReadWords(format,Math.min(count,modelReadBatch))),pointer=coordinatePointer;
+  writeModelPositions(data,0,staging,position,format);
   const representativeAt=pointer+outputAt*8;
   kernel.weld_model_positions(pointer,count,representativeAt);
   return new Uint32Array(kernel.memory.buffer,representativeAt,count).slice();
@@ -537,12 +596,13 @@ export function openModelAliases(parts){
 }
 
 function boundedModelExtents(position,sphere,batch){
-  const first=10,data=coordinates(first+batch*3),pointer=coordinatePointer;
+  const first=10,staging=first+batch*3,format=sequentialFormat(position);
+  const data=coordinates(staging+modelReadWords(format,batch)),pointer=coordinatePointer;
   data.fill(Infinity,0,3);data.fill(-Infinity,3,6);
   for(const radius of sphere?[false,true]:[false]){
     for(let start=0;start<position.count;start+=batch){
       const end=Math.min(start+batch,position.count);
-      writeModelPositions(data,first,position,start,end);
+      writeModelPositions(data,first,staging,position,format,start,end);
       kernel.accumulate_model_bounds(pointer,pointer+first*8,end-start,radius,end===position.count);
     }
   }
@@ -553,17 +613,22 @@ export function calculateModelGeometry(position,index,morphs,{relative,bounds,sp
   if(!bounds&&!normal)return {};
   // Read back large unedited meshes without growing the shared WASM arena to
   // the size of the full position buffer.
-  if(!normal&&!morphs.length&&position.count>4096)return {bounds:boundedModelExtents(position,sphere,4096)};
+  if(!normal&&!morphs.length&&position.count>modelReadBatch)
+    return {bounds:boundedModelExtents(position,sphere,modelReadBatch)};
   const first=10,size=position.count*3,indexCount=normal?(index?.count??0):0;
   const normalAt=first+size,morphAt=normalAt+(normal?size:0);
   const countsAt=morphAt+morphs.reduce((size,attribute)=>size+attribute.count*3,0);
-  const data=coordinates(countsAt+Math.ceil((morphs.length+indexCount)/2)),pointer=coordinatePointer;
-  writeModelPositions(data,first,position);
+  const staging=countsAt+Math.ceil((morphs.length+indexCount)/2);
+  const formats=[position,...morphs].map(attribute=>sequentialFormat(attribute));
+  const readWords=(format,attribute)=>modelReadWords(format,Math.min(attribute.count,modelReadBatch));
+  const space=morphs.reduce((size,attribute,i)=>Math.max(size,readWords(formats[i+1],attribute)),readWords(formats[0],position));
+  const data=coordinates(staging+space),pointer=coordinatePointer;
+  writeModelPositions(data,first,staging,position,formats[0]);
   const counts=new Uint32Array(data.buffer,pointer+countsAt*8,morphs.length);
   let offset=morphAt;
   for(const [i,attribute] of morphs.entries()){
     counts[i]=attribute.count;
-    writeModelPositions(data,offset,attribute);
+    writeModelPositions(data,offset,staging,attribute,formats[i+1]);
     offset+=attribute.count*3;
   }
   if(bounds)kernel.calculate_model_bounds(pointer,pointer+first*8,position.count,pointer+morphAt*8,
@@ -618,28 +683,25 @@ export function fitModelBoundsGeometry(bounds,direction,up,width,height,fov){
 
 export function extendModelVertexBounds(bounds,position,indices,world){
   if(!indices.length)return;
-  const first=22,batch=Math.min(4096,indices.length),data=coordinates(first+batch*3),pointer=coordinatePointer;
+  const first=22,batch=Math.min(modelReadBatch,indices.length),staging=first+batch*3,format=modelAttributeFormat(position);
+  const data=coordinates(staging+modelReadWords(format,batch,true)),pointer=coordinatePointer;
   bounds.min.toArray(data);bounds.max.toArray(data,3);
   data.set(world.elements,6);
   for(let start=0;start<indices.length;start+=batch){
     const end=Math.min(start+batch,indices.length);
-    let offset=first;
-    for(let i=start;i<end;i++){
-      const vertex=indices[i];
-      data[offset++]=position.getX(vertex);data[offset++]=position.getY(vertex);data[offset++]=position.getZ(vertex);
-    }
+    writeSelectedPositions(data,first,staging,position,format,indices,start,end);
     kernel.grow_model_focus_bounds(pointer,pointer+48,pointer+first*8,end-start);
   }
   bounds.min.fromArray(data);bounds.max.fromArray(data,3);
 }
 
 export function queryNearestModelElement(position,indices,edge,world,camera,{x,y},width,height){
-  const first=48,data=coordinates(first+3*indices.length),pointer=coordinatePointer;
+  const first=48,staging=first+3*indices.length,format=modelAttributeFormat(position);
+  const data=coordinates(staging+modelReadWords(format,Math.min(modelReadBatch,indices.length),true)),pointer=coordinatePointer;
   data.set(world.elements);
   data.set(camera.matrixWorldInverse.elements,16);
   data.set(camera.projectionMatrix.elements,32);
-  let offset=first;
-  for(const i of indices){data[offset++]=position.getX(i);data[offset++]=position.getY(i);data[offset++]=position.getZ(i);}
+  writeSelectedPositions(data,first,staging,position,format,indices);
   const stride=edge?2:1;
   const index=kernel.nearest_model_element(pointer+first*8,indices.length/stride,pointer,pointer+128,pointer+256,
     width,height,x,y,edge);
@@ -789,21 +851,26 @@ export function smoothModelTopology(primitives,selection,{factor,iterations,axes
     if(!rows)seeds.set(mesh,rows=[]);
     for(const index of indices)rows.push(index);
   }
-  let vertexCount=0,wordCount=0;
+  let vertexCount=0,wordCount=0,space=0;
+  const formats=[];
   for(const {mesh,geometry,topology} of primitives){
     const {position}=geometry.attributes;
+    const format=sequentialFormat(position);
+    formats.push(format);
+    space=Math.max(space,modelReadWords(format,Math.min(position.count,modelReadBatch)));
     if(!topology?.faces||topology.vertices.length!==position.count)
       throw Error('原拓扑未就绪，请重新打开工程后重试');
     vertexCount+=position.count;
     wordCount+=4+position.count+(seeds.get(mesh)?.length??0);
     for(const {triangles,edges} of topology.faces.values())wordCount+=2+triangles.length+edges.length;
   }
-  const data=coordinates(Math.max(1,vertexCount*3+Math.ceil(wordCount/2))),pointsAt=coordinatePointer;
+  const staging=vertexCount*3+Math.ceil(wordCount/2);
+  const data=coordinates(Math.max(1,staging+space)),pointsAt=coordinatePointer;
   const wordsAt=pointsAt+vertexCount*24,words=new Uint32Array(data.buffer,wordsAt,wordCount);
   let row=0,offset=0;
-  for(const {mesh,geometry,topology:{vertices,faces}} of primitives){
+  for(const [i,{mesh,geometry,topology:{vertices,faces}}] of primitives.entries()){
     const {position}=geometry.attributes,picks=seeds.get(mesh)??[];
-    writeModelPositions(data,row*3,position);
+    writeModelPositions(data,row*3,staging,position,formats[i]);
     row+=position.count;
     words[offset++]=mesh;words[offset++]=position.count;words[offset++]=faces.size;words[offset++]=picks.length;
     words.set(vertices,offset);offset+=vertices.length;

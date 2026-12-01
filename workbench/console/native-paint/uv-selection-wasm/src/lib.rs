@@ -105,6 +105,7 @@ mod mesh_attribute;
 mod model_gesture;
 mod model_transform;
 mod model_normals;
+mod model_position_read;
 mod model_selection;
 mod model_edit_selection;
 #[path = "../../mesh_smoothing.rs"]

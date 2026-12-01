@@ -53,14 +53,12 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     const [x,y,r,b]=bounds;
     return x<r?[left+x,top+y,left+r,top+b]:null;
   }
-  function vertexUpdate(from,attribute,vertices,bits,matrix,bounds){
+  function vertexUpdate(from,format,vertices,matrix,bounds){
     const count=from.length/3,spanAt=spriteAt,matrixAt=spanAt+24,boundsAt=matrixAt+16*8,valuesAt=boundsAt+6*8;
     const indexAt=valuesAt+from.length*8;
     let mesh,meshAt=0,indicesAt=0;
-    if(bits!==undefined&&count){
-      const {array,normalized}=attribute,width=array.BYTES_PER_ELEMENT;
-      const stride=attribute.isInterleavedBufferAttribute?attribute.data.stride:attribute.itemSize;
-      const offset=attribute.isInterleavedBufferAttribute?attribute.offset:0;
+    if(format&&count){
+      const {array,normalized,stride,offset,bits}=format,width=array.BYTES_PER_ELEMENT;
       const tail=indexAt+(vertices?Math.ceil(count/2)*8:0);
       scratch(tail);
       if(vertices){
@@ -446,8 +444,8 @@ export function transformViewportVertices(...inputs){
   if(!composite)throw Error('无法加载顶点变换计算');
   return composite.vertexUpdate(...inputs);
 }
-export function writeViewportVertices(positions,attribute,vertices,bits){
-  return composite?.vertexUpdate(positions,attribute,vertices,bits)===null;
+export function writeViewportVertices(positions,format,vertices){
+  return composite?.vertexUpdate(positions,format,vertices)===null;
 }
 export function buildPrimitiveTopology(...inputs){return composite?.primitiveTopology(...inputs);}
 export function queryModelMarquee(...inputs){return composite.marquee(...inputs);}
