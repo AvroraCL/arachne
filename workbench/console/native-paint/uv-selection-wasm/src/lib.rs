@@ -159,6 +159,8 @@ mod selection_draft;
 mod selection_path;
 mod shape_tool;
 mod source_materials;
+#[cfg(target_arch = "wasm32")]
+mod text_editor;
 mod texture_sets;
 #[path = "../../texture_presets.rs"]
 mod texture_presets;
@@ -713,6 +715,24 @@ mod wasm {
     pub extern "C" fn text_paragraph_origin(outline: f64, blur: f64, x: f64, y: f64, out: &mut [f64; 2]) {
         let margin = outline + 2.0;
         *out = [x, y].map(|offset| margin + super::text_bounds::shadow_outsets(blur, offset)[0]);
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn new_canvas_text(pointer: *const u8, length: usize) -> *mut super::text_editor::Draft {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        super::text_editor::Draft::open(bytes)
+            .map_or(std::ptr::null_mut(), |draft| Box::into_raw(Box::new(draft)))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn canvas_text_command(draft: &mut super::text_editor::Draft, pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&draft.command(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn free_canvas_text(draft: *mut super::text_editor::Draft) {
+        drop(unsafe { Box::from_raw(draft) });
     }
 
     #[no_mangle]

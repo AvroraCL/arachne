@@ -1,9 +1,9 @@
 import {canvasCoordinates,canvasPoint,canvasMatrix} from './image-canvas-coordinates.mjs';
 import {paragraphOrigin,textDefaults,textPreviewStyle,loadProjectFont} from './image-text-style.mjs';
 import {compositionKey} from './text-input.mjs';
-import {imagePlacement,imageQuadTransform,isMeshWarp,warpPoint} from './image-warp.mjs';
+import {imagePlacement,isMeshWarp,warpPoint} from './image-warp.mjs';
+import {createCanvasTextDraft} from './uv-selection-geometry.mjs';
 
-const limit=n=>Math.min(1,Math.max(0,n));
 const inside=point=>point.every(n=>n>=0&&n<=1);
 
 export function createImageCanvasText({stage,canvas,parameters,signal,context,preview,materialDraft,save,onChange,openProperties}){
@@ -41,12 +41,16 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,pr
     previewTimer=setTimeout(()=>{
       if(session!==current||current.saving)return;
       const draft={op:'image',documentId:current.state.origin.documentId,
-        textDraft:{layerId:current.layer.id,content:input.value,box:current.style.box}};
+        textDraft:{layerId:current.layer.id,content:input.value,box:current.frame.paragraph??undefined}};
       if(meshEditing())preview(draft);
       materialDraft(draft);
     },120);
   }
-  signal.addEventListener('abort',()=>clearTimeout(previewTimer),{once:true});
+  signal.addEventListener('abort',()=>{
+    clearTimeout(previewTimer);
+    session?.draft.close();drag?.draft.close();
+    session=drag=resizing=null;
+  },{once:true});
   function layout(){
     const state=context();
     tools.hidden=!state.active&&!session;
@@ -55,33 +59,16 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,pr
     meshHint.hidden=!meshEditing();
     properties.hidden=!!session||!state.layer?.text;
     properties.disabled=!state.editable;
-    form.hidden=!session&&!drag?.box;
-    if(!session&&!drag?.box)return;
-    const box=session?.style.box??drag?.box,style=session?.style??textDefaults;
-    const at=canvasCoordinates(canvas).toLocal(stage.getBoundingClientRect());
-    const origin=session?.point??drag.point;
-    const warp=session?.layer?.warp,mesh=meshEditing();
-    const width=box?.width??(warp&&!mesh?session.dimensions.width:Math.min(1600,Math.max(440,session?.dimensions?.width??0)));
-    const height=box?.height??Math.max(style.fontSize*1.4,input.scrollHeight);
-    const project=session?.placement
-      ?pixels=>at(session.placement.toCanvas(sourcePoint(pixels)))
-      :([x,y])=>at([origin[0]+x/4096,origin[1]+y/4096]);
-    if(warp&&!mesh){
-      const {dimensions,offset}=session;
-      const screen=uv=>at(session.placement.toCanvas(warpPoint(warp,uv)));
-      form.style.transform='matrix3d('+imageQuadTransform(screen,dimensions.width,dimensions.height).join(',')+') translate('+offset[0]+'px,'+offset[1]+'px)';
-    }else if(mesh){
-      const bounds=stage.getBoundingClientRect(),corners=warp.points.map(session.placement.toCanvas).map(at);
-      const x=Math.min(...corners.map(p=>p[0])),top=Math.min(...corners.map(p=>p[1])),bottom=Math.max(...corners.map(p=>p[1]));
-      const scale=Math.min(24/style.fontSize,(bounds.width-28)/width,(bounds.height-28)/height);
-      const left=Math.max(14,Math.min(x,bounds.width-width*scale-14));
-      const y=top>height*scale+28?top-height*scale-14:Math.min(bottom+14,bounds.height-height*scale-14);
-      form.style.transform='translate('+left+'px,'+Math.max(14,y)+'px) scale('+scale+')';
-      session.inputScale=scale;
-    }else{
-      form.style.transform='matrix('+canvasMatrix(project).join(',')+')';
-    }
-    form.toggleAttribute('data-mesh-edit',mesh);
+    form.hidden=!session&&!drag?.boxed;
+    if(form.hidden)return;
+    const style=session?.style??textDefaults;
+    const bounds=stage.getBoundingClientRect(),at=canvasCoordinates(canvas).toLocal(bounds);
+    const frame=(session??drag).draft.command({action:'layout',canvas:canvasMatrix(at),
+      stage:[bounds.width,bounds.height],scroll:input.scrollHeight});
+    if(session)session.frame=frame;
+    const {width,height,paragraph:box,transform}=frame;
+    form.style.transform=transform;
+    form.toggleAttribute('data-mesh-edit',meshEditing());
     form.style.width=width+'px';form.style.height=height+'px';
     form.toggleAttribute('data-paragraph',!!box);
     input.hidden=!session;resize.hidden=!box||!session;
@@ -92,10 +79,6 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,pr
     if(!box&&session)input.style.height=Math.max(style.fontSize*1.4,input.scrollHeight)+'px';
     overflow.hidden=!box||!session||input.scrollHeight<=input.clientHeight+1;
     form.classList.toggle('is-sizing',!session);
-  }
-  function sourcePoint(pixels){
-    const {offset,dimensions}=session;
-    return pixels.map((value,i)=>(value+offset[i])/(i?dimensions.height:dimensions.width));
   }
   async function open(state,layer,point,box){
     const style={...textDefaults,color:state.color,...layer?.text,...(box?{box}:{})};
@@ -108,7 +91,10 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,pr
     }
     const dimensions=layer&&state.assets[layer.asset],placement=layer&&imagePlacement(layer,state.assets);
     const offset=layer?.textOrigin??(layer?.text.box?paragraphOrigin(layer.text):[0,0]);
-    session={state,layer,point,style,dimensions,placement,offset,saving:false};
+    const draft=createCanvasTextDraft({point,fontSize:style.fontSize,paragraph:style.box,original:layer?.text.content,
+      raster:dimensions&&placement?{dimensions:[dimensions.width,dimensions.height],placement:Array.from(placement.parameters),
+        offset,warp:layer.warp}:null});
+    session={state,layer,style,draft,saving:false};
     input.value=style.content;
     status.hidden=true;
     if(layer&&!meshEditing())preview({op:'image',action:'updateLayer',documentId:state.origin.documentId,layerId:layer.id,patch:{visible:false}});
@@ -120,34 +106,33 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,pr
   function close(){
     if(!session||session.saving)return false;
     clearTimeout(previewTimer);composing=false;
-    const edited=session.layer,pointer=resizing?.pointer;
+    const edited=session.layer,pointer=resizing;
+    session.draft.close();
     session=null;resizing=null;status.hidden=true;
-    if(pointer!==undefined&&stage.hasPointerCapture(pointer))stage.releasePointerCapture(pointer);
+    if(pointer!==null&&stage.hasPointerCapture(pointer))stage.releasePointerCapture(pointer);
     if(edited){preview(null);materialDraft(null);}
     layout();stage.focus({preventScroll:true});onChange();
     return true;
   }
   async function commit(){
     if(!session||session.saving)return;
-    if(!input.value.trim()){
-      if(!session.layer)close();
-      else{status.textContent='请输入文字，或按 Esc 保留原文字';status.hidden=false;}
+    const editing=session,{state,style,layer,draft}=editing;
+    const plan=draft.command({action:'commit',content:input.value});
+    if(plan.action==='close'){close();return;}
+    if(plan.action==='empty'){
+      status.textContent='请输入文字，或按 Esc 保留原文字';status.hidden=false;
       return;
     }
-    const {state,style,point,layer}=session;
     clearTimeout(previewTimer);
     status.hidden=true;
     session.saving=true;input.disabled=apply.disabled=cancel.disabled=true;
     try{
-      if(layer&&input.value===layer.text.content&&JSON.stringify(style.box)===JSON.stringify(layer.text.box)){
-        session.saving=false;close();return;
-      }
+      const {point,content,box}=plan;
       await save(state.origin,layer,layer?undefined:{...state.insertion,x:point[0],y:point[1],anchor:'start'},
-        {...style,content:input.value});
-      session.saving=false;close();
+        {...style,content,box:box??undefined});
+      if(session===editing){editing.saving=false;close();}
     }catch(error){
-      session.saving=false;status.textContent=error.message;status.hidden=false;
-      queueTextPreview();
+      if(session===editing){editing.saving=false;status.textContent=error.message;status.hidden=false;queueTextPreview();}
     }finally{
       input.disabled=apply.disabled=cancel.disabled=false;
       if(session)input.focus({preventScroll:true});
@@ -165,44 +150,33 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,pr
     }
   },{signal});
   resize.addEventListener('pointerdown',event=>{
-    if(event.button!==0||session?.saving)return;
-    const {placement,dimensions,style,layer,offset,inputScale}=session;
-    const warp=layer?.warp;
-    const pixels=inputScale?event=>[event.clientX/inputScale,event.clientY/inputScale]:event=>{
-      const uv=canvasPoint(canvas,event);
-      if(!placement)return uv.map(n=>n*4096);
-      let local=placement.toLayer(uv);
-      if(warp)local=warpPoint(warp,local,true,true);
-      return local?.map((n,i)=>n*(i?dimensions.height:dimensions.width)-offset[i]);
-    };
-    const start=pixels(event);
-    if(!start)return;
-    resizing={pointer:event.pointerId,pixels,start,box:{...style.box}};
+    if(event.button!==0||!session||session.saving||resizing!==null)return;
+    const ready=session.draft.command({action:'resizeStart',scale:session.frame.scale,
+      point:canvasPoint(canvas,event),client:[event.clientX,event.clientY]});
+    if(!ready)return;
+    resizing=event.pointerId;
     stage.setPointerCapture(event.pointerId);
     event.preventDefault();event.stopPropagation();
   },{signal});
   function resizeBox(event){
-    if(resizing?.pointer!==event.pointerId)return;
-    const {start,pixels,box}=resizing;
-    const position=pixels(event);
-    if(!position)return;
-    const [dx,dy]=position.map((n,i)=>n-start[i]);
-    const size=n=>Math.min(4096,Math.max(16,Math.round(n)));
-    session.style.box={width:size(box.width+dx),height:size(box.height+dy)};
+    if(resizing!==event.pointerId)return;
+    session.draft.command({action:'resize',point:canvasPoint(canvas,event),client:[event.clientX,event.clientY]});
     layout();
     queueTextPreview();
   }
   stage.addEventListener('pointermove',resizeBox,{signal});
   for(const type of ['pointerup','pointercancel','lostpointercapture'])stage.addEventListener(type,event=>{
-    if(resizing?.pointer!==event.pointerId)return;
-    if(type==='pointerup')resizeBox(event);
-    else{session.style.box=resizing.box;layout();queueTextPreview();}
+    if(resizing!==event.pointerId)return;
+    const keep=type==='pointerup';
+    if(keep)resizeBox(event);
+    session.draft.command({action:'resizeEnd',keep});
+    if(!keep){layout();queueTextPreview();}
     resizing=null;
     if(stage.hasPointerCapture(event.pointerId))stage.releasePointerCapture(event.pointerId);
   },{signal});
   stage.addEventListener('pointerdown',event=>{
     const state=context();
-    if(!state.active||session||!state.usable||event.button!==0||event.target!==canvas)return;
+    if(!state.active||session||drag||!state.usable||event.button!==0||event.target!==canvas)return;
     const start=canvasPoint(canvas,event);
     if(!inside(start))return;
     const layer=state.layer;
@@ -212,30 +186,35 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,pr
       if(target&&inside(target)){open(state,layer,start);event.preventDefault();event.stopImmediatePropagation();return;}
     }
     if(!state.canInsert)return;
-    drag={start,point:start,client:[event.clientX,event.clientY],pointer:event.pointerId};
+    drag={draft:createCanvasTextDraft({point:start,fontSize:textDefaults.fontSize}),
+      boxed:false,client:[event.clientX,event.clientY],pointer:event.pointerId};
     stage.setPointerCapture(event.pointerId);
     stage.focus({preventScroll:true});
     event.preventDefault();event.stopImmediatePropagation();
   },{signal});
   function updateDrag(event){
     if(drag?.pointer!==event.pointerId)return;
-    const point=canvasPoint(canvas,event).map(limit),start=drag.start;
-    const width=Math.round(Math.abs(point[0]-start[0])*4096),height=Math.round(Math.abs(point[1]-start[1])*4096);
-    if(width>=16&&height>=16&&Math.hypot(event.clientX-drag.client[0],event.clientY-drag.client[1])>5){
-      drag.point=point.map((n,i)=>Math.min(n,start[i]));drag.box={width,height};
-    }else{drag.point=start;drag.box=null;}
+    drag.boxed=drag.draft.command({action:'draw',point:canvasPoint(canvas,event),
+      distance:Math.hypot(event.clientX-drag.client[0],event.clientY-drag.client[1])});
     layout();
   }
   stage.addEventListener('pointermove',updateDrag,{signal});
   function endDrag(event){
     if(drag?.pointer!==event.pointerId)return;
     if(event.type==='pointerup')updateDrag(event);
-    const {point,box}=drag;drag=null;
+    const {point,box}=drag.draft.command({action:'placement'});
+    drag.draft.close();drag=null;
     if(stage.hasPointerCapture(event.pointerId))stage.releasePointerCapture(event.pointerId);
     const state=context();
     if(event.type==='pointerup'&&state.active&&state.usable&&state.canInsert)open(state,null,point,box);
     else layout();
   }
   for(const type of ['pointerup','pointercancel','lostpointercapture'])stage.addEventListener(type,endDrag,{signal});
-  return {layout,cancel:close,isEditing:()=>!!session||!!drag};
+  function cancelEdit(){
+    if(!drag)return close();
+    const {draft,pointer}=drag;drag=null;draft.close();
+    if(stage.hasPointerCapture(pointer))stage.releasePointerCapture(pointer);
+    layout();return true;
+  }
+  return {layout,cancel:cancelEdit,isEditing:()=>!!session||!!drag};
 }

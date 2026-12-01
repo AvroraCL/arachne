@@ -17,7 +17,7 @@ import {imageAdjustments,newImageAdjustment,checkImageAdjustment,imageBlendModes
 import {checkedText,textDefaults,textEffects,textLayerName,paragraphOrigin} from '../public/image-text-style.mjs';
 import {mapImageMaskPoint,mapImageMaskPoints} from '../public/image-warp.mjs';
 import {alignImageBounds,imageLayoutTargets,layoutBounds,unionImageBounds} from '../public/image-layout.mjs';
-import {createCurveSession,createGradientDraft,imageHistogramPaths,snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
+import {createCanvasTextDraft,createCurveSession,createGradientDraft,imageHistogramPaths,snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
 import {documentClip,initialFrame,previewDimensions,resizedDocument,thumbnailDimensions,validDimensions,validFrame} from '../public/image-document-size.mjs';
 import {applyImageCombine,planImageCombine} from '../public/image-layer-combine.mjs';
 import {imageLayersBeforeAdjustment,imageLayersThrough,selectionImageLayers} from '../public/image-layer-tree.mjs';
@@ -1029,6 +1029,28 @@ test('drawing snapshot validation rejects invalid geometry, material bindings an
  assert.throws(invalid(next=>next.layers[0].documentMaps={color:'missing'}),/只能绑定/);
 });
 
+test('canvas text draft keeps its anchor when resizing and discards a cancelled resize',()=>{
+ const box={width:1536,height:1536},point=[.25,.125];
+ const draft=createCanvasTextDraft({point:[.625,.5],fontSize:120});
+ try{
+   assert.equal(draft.command({action:'draw',point,distance:4}),false);
+   assert.equal(draft.command({action:'draw',point,distance:100}),true);
+   assert.deepEqual(draft.command({action:'placement'}),{point,box});
+   const {transform}=draft.command({action:'layout',canvas:[1024,0,0,1024,9,21],stage:[1200,900],scroll:40});
+   assert.equal(transform,'matrix(0.25,0,0,0.25,265,149)');
+   assert.deepEqual(draft.command({action:'commit',content:'维修 071'}),{action:'save',content:'维修 071',box,point});
+ }finally{draft.close();}
+ const editing=createCanvasTextDraft({point,fontSize:120,paragraph:box,original:'维修 071'});
+ try{
+   const resize=(action,point)=>editing.command({action,point,client:[0,0]});
+   assert.equal(resize('resizeStart',[.625,.5]),true);
+   resize('resize',[.5,.625]);
+   assert.deepEqual(editing.command({action:'placement'}).box,{width:1024,height:2048});
+   editing.command({action:'resizeEnd',keep:false});
+   assert.deepEqual(editing.command({action:'commit',content:'维修 071'}),{action:'close'});
+   assert.deepEqual(editing.command({action:'commit',content:'\uFEFF  '}),{action:'empty'});
+ }finally{editing.close();}
+});
 test('drawing snapshots validate editable text and layer appearance with the editor defaults',()=>{
  const paint=defaults(),asset='a'.repeat(64),font='b'.repeat(64),layerId='title';
  paint.assets[asset]={file:'title.png',width:232,height:112};

@@ -60,20 +60,20 @@ pub extern "C" fn prepare_image_placement(
 /// The buffer holds a prepared placement followed by count writable pairs.
 #[no_mangle]
 pub unsafe extern "C" fn place_image_points(data: *mut f64, count: usize, inverse: bool) {
-    let [width, height, c, s, x, y] = unsafe { *data.cast::<[f64; 6]>() };
+    let placement = unsafe { *data.cast::<[f64; 6]>() };
     let points = unsafe { from_raw_parts_mut(data.add(6).cast::<Point>(), count) };
     for point in points {
-        let [u, v] = *point;
         *point = if inverse {
-            let (dx, dy) = (u - x, v - y);
-            [
-                0.5 + (dx * c + dy * s) / width,
-                0.5 + (-dx * s + dy * c) / height,
-            ]
+            unplace_image_point(placement, *point)
         } else {
-            placed_image_point([width, height, c, s, x, y], [u, v])
+            placed_image_point(placement, *point)
         };
     }
+}
+
+pub(super) fn unplace_image_point([width, height, c, s, x, y]: [f64; 6], [u, v]: Point) -> Point {
+    let (dx, dy) = (u - x, v - y);
+    [0.5 + (dx * c + dy * s) / width, 0.5 + (-dx * s + dy * c) / height]
 }
 
 pub(super) fn placed_image_point([width, height, c, s, x, y]: [f64; 6], [u, v]: Point) -> Point {

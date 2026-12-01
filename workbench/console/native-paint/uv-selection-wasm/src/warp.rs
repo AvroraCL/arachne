@@ -305,7 +305,7 @@ fn valid_geometry(kind: u32, points: &[Point], u: &[f64], v: &[f64]) -> bool {
 }
 
 #[derive(Clone, PartialEq, Serialize)]
-struct SavedGeometry {
+pub(super) struct SavedGeometry {
     mode: String,
     #[serde(skip)]
     kind: u32,
@@ -319,6 +319,14 @@ struct SavedGeometry {
 impl SavedGeometry {
     fn warp(&self) -> Warp<'_> {
         Warp::geometry(self.kind, &self.points, &self.u, &self.v)
+    }
+
+    pub(super) fn is_mesh(&self) -> bool { self.kind == MESH || self.kind == SMOOTH }
+
+    pub(super) fn points(&self) -> &[Point] { &self.points }
+
+    pub(super) fn map(&self, point: Point, inverse: bool) -> Option<Point> {
+        self.warp().map(point, inverse)
     }
 }
 
@@ -375,7 +383,7 @@ pub(super) struct MaskWarpStep {
     to: Option<SavedGeometry>,
 }
 
-fn optional_warp<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<SavedGeometry>, D::Error> {
+pub(super) fn optional_warp<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<SavedGeometry>, D::Error> {
     Option::<Value>::deserialize(input)?
         .map(|value| saved_warp(&value).ok_or_else(|| serde::de::Error::custom("蒙版变形参数无效")))
         .transpose()
@@ -772,30 +780,32 @@ fn drag_control(
 #[no_mangle]
 pub unsafe extern "C" fn image_quad_css_transform(data: *mut f64, width: f64, height: f64) {
     let corners = unsafe { *data.cast::<[Point; 4]>() };
+    unsafe { *data.cast::<[f64; 16]>() = quad_css_transform(corners, width, height); }
+}
+
+pub(super) fn quad_css_transform(corners: [Point; 4], width: f64, height: f64) -> [f64; 16] {
     let Quad {
         corner: [x, y],
         column: [a, b],
         row: [c, d],
         perspective: [g, h],
     } = Quad::new(corners);
-    unsafe {
-        *data.cast::<[f64; 16]>() = [
-            a / width,
-            b / width,
-            0.0,
-            g / width,
-            c / height,
-            d / height,
-            0.0,
-            h / height,
-            0.0,
-            0.0,
-            1.0,
-            0.0,
-            x,
-            y,
-            0.0,
-            1.0,
-        ];
-    }
+    [
+        a / width,
+        b / width,
+        0.0,
+        g / width,
+        c / height,
+        d / height,
+        0.0,
+        h / height,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        x,
+        y,
+        0.0,
+        1.0,
+    ]
 }

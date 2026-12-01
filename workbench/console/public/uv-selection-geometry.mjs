@@ -2008,6 +2008,16 @@ export function createImagePenSession(signal){
     }
   };
 }
+export function createCanvasTextDraft(request){
+  requireKernel();
+  const call=(value,invoke)=>withKernelBytes(encoder.encode(JSON.stringify(value)),invoke);
+  const draft=call(request,kernel.new_canvas_text);
+  if(!draft)throw Error('无法打开画布文字');
+  return {
+    command:value=>call(value,(pointer,length)=>kernelReply(kernel.canvas_text_command(draft,pointer,length),readProjectJSON)),
+    close:()=>kernel.free_canvas_text(draft)
+  };
+}
 function compileWithMaterialAssets(entry,request,assets){
   if(assets===undefined)return projectJSON(entry,request);
   const previous=activeMaterialAssets;
