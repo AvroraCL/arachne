@@ -86,6 +86,7 @@ struct Layer {
     drawing_binding: Option<material::BoundChannels>,
     #[serde(default)]
     has_strokes: bool,
+    preview_assets: Option<preview::Assets>,
 }
 
 impl Layer {
@@ -125,6 +126,7 @@ struct Request {
     #[serde(default)]
     persist: bool,
     preview: Option<preview::Options>,
+    preview_input: Option<preview::Input>,
     sampling: Option<preview::Sampling>,
     #[serde(default)]
     transforms: Value,
@@ -685,6 +687,9 @@ fn run(request: Request) -> Result<Value, Error> {
     }
     if request.operation == "preview" {
         return preview::run(&request);
+    }
+    if request.operation == "previewInput" {
+        return preview::input(&request);
     }
     if request.operation == "sampling" {
         return preview::sampling(&request);

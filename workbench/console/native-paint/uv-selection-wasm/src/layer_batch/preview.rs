@@ -1,6 +1,8 @@
 //! Select the drawing layers and clipping bases required by a preview.
 
 use super::{append_tree, ids, Error, Layer, Request, Tree};
+use crate::document::{document_preview_dimensions, document_thumbnail_dimensions};
+use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -10,6 +12,34 @@ pub(super) struct Options {
     #[serde(flatten)]
     source: Source,
     inspect: Option<Value>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Assets {
+    asset: Option<String>,
+    raster: Option<String>,
+    #[serde(default)]
+    clone_sources: Vec<Option<String>>,
+    #[serde(default)]
+    selection_sources: Vec<Option<String>>,
+    #[serde(default)]
+    brush_sources: Vec<Option<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Input {
+    inspect: Option<Value>,
+    isolated: Option<Value>,
+    #[serde(default)]
+    before_adjustment: Value,
+    has_before: bool,
+    #[serde(default)]
+    move_plane: Value,
+    moving: bool,
+    resolution: f64,
+    view: Option<[f64; 4]>,
 }
 
 #[derive(Deserialize)]
@@ -197,22 +227,99 @@ fn visible_layers(
         .collect()
 }
 
+fn entries(layers: &[Layer], options: &Options) -> Result<Vec<PreviewLayer>, Error> {
+    let selected = select(layers, &options.source)?;
+    if let Some(inspect) = &options.inspect {
+        let inspect = find(layers, inspect).ok_or("图像蒙版不存在")?;
+        return Ok(selected
+            .into_iter()
+            .filter(|entry| entry.index == inspect)
+            .collect());
+    }
+    Ok(visible_layers(layers, selected, None))
+}
+
 pub(super) fn run(request: &Request) -> Result<Value, Error> {
-    let layers = &request.layers;
     let default = Options {
         source: Source::Composite,
         inspect: None,
     };
-    let options = request.preview.as_ref().unwrap_or(&default);
-    let selected = select(layers, &options.source)?;
-    if let Some(inspect) = &options.inspect {
-        let inspect = find(layers, inspect).ok_or("图像蒙版不存在")?;
-        return Ok(json!(selected
-            .into_iter()
-            .filter(|entry| entry.index == inspect)
-            .collect::<Vec<_>>()));
+    Ok(json!(entries(
+        &request.layers,
+        request.preview.as_ref().unwrap_or(&default)
+    )?))
+}
+
+pub(super) fn input(request: &Request) -> Result<Value, Error> {
+    let input = request.preview_input.as_ref().ok_or("图像预览参数无效")?;
+    let source = if input.moving {
+        Source::Move {
+            plane: input.move_plane["plane"].clone(),
+            ids: input.move_plane["ids"].clone(),
+        }
+    } else if let Some(target) = &input.isolated {
+        Source::Isolated {
+            target: target.clone(),
+        }
+    } else if input.has_before {
+        Source::BeforeAdjustment {
+            target: input.before_adjustment.clone(),
+        }
+    } else {
+        Source::Composite
+    };
+    let options = Options {
+        source,
+        inspect: input.inspect.clone(),
+    };
+    let entries = entries(&request.layers, &options)?;
+    let mask = options.inspect.is_some();
+    let mut assets = IndexSet::new();
+    for entry in &entries {
+        if let Some(source) = &request.layers[entry.index].preview_assets {
+            if !mask {
+                assets.extend(
+                    [source.asset.as_deref(), source.raster.as_deref()]
+                        .into_iter()
+                        .flatten(),
+                );
+                assets.extend(source.clone_sources.iter().filter_map(Option::as_deref));
+            }
+            assets.extend(source.selection_sources.iter().filter_map(Option::as_deref));
+            assets.extend(source.brush_sources.iter().filter_map(Option::as_deref));
+        }
     }
-    Ok(json!(visible_layers(layers, selected, None)))
+    assets.shift_remove("");
+    let thumbnail = input.view.is_some() && input.isolated.is_some() && input.resolution == 64.0;
+    let size = input
+        .view
+        .map(|[width, height, frame_width, frame_height]| {
+            let mut size = [0.0; 2];
+            if thumbnail {
+                document_thumbnail_dimensions(&mut size, width, height, input.resolution);
+            } else {
+                document_preview_dimensions(
+                    &mut size,
+                    width,
+                    height,
+                    frame_width,
+                    frame_height,
+                    input.resolution,
+                );
+            }
+            size
+        });
+    Ok(json!({
+        "entries": entries,
+        "assets": assets,
+        "thumbnail": thumbnail,
+        "size": size,
+        "maskFields": mask.then(|| json!({
+            "always": ["id","maskBase","maskStrokes"],
+            "defined": ["maskDensity","maskFeather"],
+            "enabled": ["maskGradient","selectionSources","maskTransform","maskWarpSteps","brushSources"]
+        }))
+    }))
 }
 
 pub(super) fn sampling(request: &Request) -> Result<Value, Error> {

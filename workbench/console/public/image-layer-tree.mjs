@@ -101,6 +101,18 @@ export function previewImageLayers(layers,preview){
   return drawingLayerPlan('preview',layers,undefined,{preview}).map(entry=>applyPreviewLayer(layers,entry));
 }
 
+export function prepareImagePreview(layers,previewInput){
+  const {entries,maskFields,...plan}=drawingLayerPlan('previewInput',layers,undefined,{previewInput});
+  const selected=maskFields?entries.map(({index})=>{
+    const source=layers[index],mask={};
+    for(const key of maskFields.always)mask[key]=source[key];
+    for(const key of maskFields.defined)if(source[key]!==undefined)mask[key]=source[key];
+    for(const key of maskFields.enabled)if(source[key])mask[key]=source[key];
+    return mask;
+  }):entries.map(entry=>applyPreviewLayer(layers,entry));
+  return {...plan,layers:selected};
+}
+
 function applyPreviewLayer(layers,{index,detach,unclip}){
   if(!detach)return layers[index];
   const layer={...layers[index]};

@@ -606,6 +606,16 @@ test('RGBA live input includes only the layers and assets required for the reque
  assert.throws(()=>input({window,movePlane:{ids:['photo','missing'],plane:'content'}}),/移动图层预览选择无效/);
  assert.throws(()=>input({isolatedImageLayer:'missing'}),/图像图层不存在/);
  assert.throws(()=>input({inspectMask:'missing'}),/图像蒙版不存在/);
+ const photo=paint.imageDocuments.doc.layers.find(layer=>layer.id==='photo');
+ Object.assign(photo,{cloneSources:[otherAsset],selectionSources:[hiddenAsset],brushSources:[hiddenAsset],maskFeather:0,maskDensity:0});
+ const maskThumbnail=input({resolution:64,isolatedImageLayer:'photo',inspectMask:'photo',documentView:true});
+ assert.equal(maskThumbnail.imageThumbnail,true);
+ assert.deepEqual(maskThumbnail.imageViewSize,[64,64]);
+ assert.deepEqual(Object.keys(maskThumbnail.assets),[hiddenAsset]);
+ assert.deepEqual(maskThumbnail.paint.imageDocuments.doc.layers,[{
+   id:'photo',maskBase:.25,maskStrokes:undefined,selectionSources:[hiddenAsset],brushSources:[hiddenAsset],maskFeather:0,maskDensity:0
+ }]);
+ assert.deepEqual(Object.keys(input({isolatedImageLayer:'photo'}).assets),[visibleAsset,otherAsset,hiddenAsset]);
 });
 test('live requests validate mixed stroke targets, image windows and material preview modes',()=>{
  const paint={...defaults(),base:{color:'#262a30',metallic:0,roughness:.46}};

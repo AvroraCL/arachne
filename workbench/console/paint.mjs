@@ -1,12 +1,12 @@
 import {placedImageBounds,unionImageBounds} from './public/image-layout.mjs';
 import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
-import {documentFrame,previewDimensions,thumbnailDimensions} from './public/image-document-size.mjs';
+import {documentFrame} from './public/image-document-size.mjs';
 import {libraryFill} from './public/smart-material-placement.mjs';
 import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from './public/image-text-style.mjs';
 import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,visibleImageLayers,imageLayerAssets,imageCoverageSources} from './public/image-documents.mjs';
 import {layoutKinds} from './public/image-layout.mjs';
 import {imagePlacement,warpPoint} from './public/image-warp.mjs';
-import {imageLayersThrough,previewImageLayers,selectionImageLayers} from './public/image-layer-tree.mjs';
+import {imageLayersThrough,prepareImagePreview,selectionImageLayers} from './public/image-layer-tree.mjs';
 import {applyImageCombine,imageCombineLabels,planImageCombine} from './public/image-layer-combine.mjs';
 import {imageStrokeQueueLimit,strokeHeader} from './public/image-stroke-queue.mjs';
 import {validateObjectNames} from './public/scene-object-names.mjs';
@@ -452,31 +452,20 @@ export function imageDocumentInput(doc,{revision,documentId,operation,operations
   const image=next.paint.imageDocuments[documentId];
   const opacityPlan=opacityLayer===undefined?null:imageOpacityPlan(image,opacityLayer);
   if(opacityLayer!==undefined&&!opacityPlan)throw Error('不透明度交互预览参数无效');
-  const thumbnail=documentView&&Boolean(isolatedImageLayer)&&resolution===64;
-  let preview={source:'composite',inspect:inspectMask||undefined};
-  if(movePlane!==undefined){
-    preview={source:'move',plane:movePlane?.plane,ids:movePlane?.ids};
-  }else if(isolatedImageLayer)preview={source:'isolated',target:isolatedImageLayer,inspect:inspectMask||undefined};
-  else if(beforeImageLayer!==undefined)preview={source:'beforeAdjustment',target:beforeImageLayer};
-  const selected=previewImageLayers(image.layers,preview);
-  const layers=inspectMask
-    ?selected.map(({id,maskBase,maskStrokes,maskGradient,maskDensity,maskFeather,selectionSources,maskTransform,maskWarpSteps,brushSources})=>({
-      id,maskBase,maskStrokes,...(maskGradient?{maskGradient}:{}),...(maskDensity!==undefined?{maskDensity}:{}),
-      ...(maskFeather!==undefined?{maskFeather}:{}),...(selectionSources?{selectionSources}:{}),...(maskTransform?{maskTransform}:{}),
-      ...(maskWarpSteps?{maskWarpSteps}:{}),...(brushSources?{brushSources}:{})
-    }))
-    :selected;
+  const {layers,assets,thumbnail,size}=prepareImagePreview(image.layers,{
+    inspect:inspectMask||undefined,isolated:isolatedImageLayer||undefined,beforeAdjustment:beforeImageLayer,
+    hasBefore:beforeImageLayer!==undefined,movePlane,moving:movePlane!==undefined,resolution,
+    view:documentView?[image.width,image.height,...documentFrame(image).slice(2)]:undefined
+  });
   const embedded=embeddedDependencies(next.paint.imageDocuments,image.layers);
   const embeddedAssets=Object.fromEntries(Object.values(embedded).flatMap(source=>source.layers.flatMap(imageLayerAssets)).map(id=>[id,assetPath(next,id)]));
-  const assetIds=new Set(layers.flatMap(imageLayerAssets));
   return {
     ...(Object.keys(embedded).length?{embeddedDocuments:embedded,embeddedAssets}:{}),
     paint:{imageDocuments:{[documentId]:{width:image.width,height:image.height,...(image.frame?{frame:image.frame}:{}),colorSpace:image.colorSpace,layers}}},
-    assets:Object.fromEntries([...assetIds].map(id=>[id,assetPath(next,id)])),
+    assets:Object.fromEntries(assets.map(id=>[id,assetPath(next,id)])),
     revision:next.revision,
     imageDocumentId:documentId,
-    ...(thumbnail?{imageThumbnail:true,imageViewSize:thumbnailDimensions(image,resolution)}:
-      documentView?{imageViewSize:previewDimensions(image,resolution)}:{}),
+    ...(thumbnail?{imageThumbnail:true}:{}),...(size?{imageViewSize:size}:{}),
     imageInspectMask:inspectMask,...(histogram?{imageHistogram:true}:{}),...(hueSample!==undefined?{imageHueSample:hueSample}:{}),
     ...(brushTile?{imageBrushTile:brushTile}:{}),...(window?{imageWindow:window}:{}),...(windowOnly?{imageWindowOnly:true}:{}),
     ...(opacityPlan?{imageOpacityPlanes:opacityPlan.planes.map(plane=>{
