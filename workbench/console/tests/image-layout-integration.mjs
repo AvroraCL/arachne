@@ -318,11 +318,20 @@ image.save(sys.stdout.buffer,format='PNG')
       // Exercise both alpha blends on the native overlay path, including
       // the band boundary where the partially transparent backdrop is exposed.
       if(blend==='overlay')await commands(op('updateLayer',{layerId:'backdrop',patch:{opacity:.75}}));
-      await commands(op('updateLayer',{layerId:'midband',patch:{blend}}));
+      await commands(op('updateLayer',{layerId:'midband',patch:{blend,
+        ...(blend==='overlay'?{shape:{...layer('midband').shape,width:3900}}:{})}}));
       const bandPlane=page.waitForResponse(r=>r.url().endsWith('/image-live')&&
-        r.request().postDataJSON()?.isolatedImageLayer==='midband'&&r.ok());
+        r.request().postDataJSON()?.isolatedImageLayer==='midband'&&r.ok()&&
+        (blend!=='overlay'||r.request().postDataJSON().window?.length===4));
       await page.reload();await select('logo').click();await select(text.layerId).click({modifiers:[modifier]});
-      await editor.getByRole('button',{name:'移动图层',exact:true}).click();await ready();await (await bandPlane).finished();
+      await editor.getByRole('button',{name:'移动图层',exact:true}).click();await ready();
+      const response=await bandPlane;
+      await response.finished();
+      if(blend==='overlay'){
+        const window=response.request().postDataJSON().window;
+        assert.ok(window[2]>1536);
+        assert.equal(response.headers()['x-paint-window'],window.join(','));
+      }
       const readCrossing=dx=>canvas.evaluate((c,dx)=>{
         if(c.width!==4096)throw Error('拖动期间丢失原尺寸画布');
         const x=Math.floor((.615+dx)*4096)-48,y=Math.floor(.59*4096)-32;

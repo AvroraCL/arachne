@@ -51,7 +51,7 @@ impl Window {
     fn overlay_mask(tile: Tile, bounds: Rect) -> Self {
         let [l, t, r, b] = bounds.map(|n| n.clamp(0, SIDE));
         let (width, height) = (r - l, b - t);
-        // The client reads a wide strip as native tiles but caches only the strip.
+        // Wide strips keep the preview payload proportional to the painted area.
         if tile[2] == 2048 && width > 0 && height > 0 && width.min(height) <= 1024 {
             Self::Strip([l, t, width, height])
         } else {

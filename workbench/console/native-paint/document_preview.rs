@@ -4,7 +4,8 @@ use crate::color_pixels::ColorEncoding;
 use crate::curve_histogram::write_histogram;
 use crate::document_dimensions::EDITING_SIDE;
 use crate::document_raster::{
-    clipboard_selection, render_brush_preview, render_document, render_document_window, render_layout_probe,
+    clipboard_selection, render_brush_preview, render_document, render_document_strip,
+    render_document_window, render_layout_probe,
     render_mask_preview, DocumentInput, LayoutProbe, OutputFrame,
 };
 use crate::framed_document::{encode_clipboard, encode_frame_png, pack_frame, write_rgba_frame};
@@ -39,11 +40,18 @@ struct Request {
     image_edge_view: Option<EdgeViewOptions>,
     #[serde(default)]
     image_thumbnail: bool,
-    image_window: Option<[usize; 3]>,
+    image_window: Option<ImageWindow>,
     #[serde(default)]
     image_window_only: bool,
     image_brush_tile: Option<BrushTile>,
     image_layout_probe: Option<LayoutProbe>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ImageWindow {
+    Square([usize; 3]),
+    Strip([usize; 4]),
 }
 
 fn sample_hue(pixels: &[[f32; 4]], side: usize, space: &str, point: [f64; 2]) -> Option<u16> {
@@ -133,7 +141,9 @@ fn render_move_tiles(config: MoveTiles, output: &mut Vec<u8>) -> Result<()> {
     let pairs = std::thread::scope(|scope| -> Result<_> {
         let jobs = config.image_move_tiles.map(|pair| scope.spawn(move || {
             pair.map(|mut request| -> std::result::Result<Vec<u8>, String> {
-                let window = request.image_window.ok_or("移动图层缺少局部预览范围")?;
+                let Some(ImageWindow::Square(window)) = request.image_window else {
+                    return Err("移动图层缺少局部预览范围".into());
+                };
                 let mut tile = Vec::new();
                 request.document.merge_documents();
                 render_document_window(&request.document, window, None, &mut tile)
@@ -182,12 +192,19 @@ fn render(mut request: Request, mut output: impl Write) -> Result<()> {
         });
     let drawing = &mut request.document;
     drawing.merge_documents();
-    if let Some(window) = request.image_window {
-        if render_document_window(drawing, window, request.image_inspect_mask.as_deref(), &mut output)?
-            || request.image_window_only
-        {
+    match request.image_window {
+        Some(ImageWindow::Square(window)) => {
+            if render_document_window(drawing, window, request.image_inspect_mask.as_deref(), &mut output)?
+                || request.image_window_only
+            {
+                return Ok(output.flush()?);
+            }
+        }
+        Some(ImageWindow::Strip(region)) => {
+            render_document_strip(drawing, region, &mut output)?;
             return Ok(output.flush()?);
         }
+        None => {}
     }
     if let Some(probe) = request.image_layout_probe {
         serde_json::to_writer(&mut output, &render_layout_probe(drawing, resolution, probe)?)?;

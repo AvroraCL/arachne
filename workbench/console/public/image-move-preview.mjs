@@ -70,23 +70,7 @@ export function createMovePreview(onReady){
         await response.body?.cancel();return null;
       }
       const pixels=new Uint8Array(await response.arrayBuffer());
-      return pixels.length===window[2]**2*4?pixels:null;
-    }
-    async function readPlane(window,fields){
-      if(window.length===3)return read(window,fields);
-      const [left,top,width,height]=window,side=1024;
-      const pixels=new Uint8Array(width*height*4);
-      for(let row=0;row<height;row+=side)for(let col=0;col<width;col+=side){
-        const x=Math.min(left+col,grid-side),y=Math.min(top+row,grid-side);
-        const tile=await read([x,y,side],{...fields,windowOnly:true});
-        if(!tile||!valid())return null;
-        const rows=Math.min(side,height-row),cols=Math.min(side,width-col);
-        for(let j=0;j<rows;j++){
-          const start=4*((top+row-y+j)*side+left+col-x);
-          pixels.set(tile.subarray(start,start+cols*4),4*((row+j)*width+col));
-        }
-      }
-      return pixels;
+      return pixels.length===window[2]*(window[3]??window[2])*4?pixels:null;
     }
     async function readMoveTiles(){
       const response=await fetch('/api/projects/'+state.id+'/paint/image-live',{method:'POST',signal:controller.signal,
@@ -132,12 +116,13 @@ export function createMovePreview(onReady){
       if(entry===cache&&source.parts.some(p=>!p.separate))onReady();
       for(const layer of source.front.values()){
         if(entry.front.has(layer.id))continue;
+        const windowOnly=layer.window.length===4;
         let underlay;
         if(layer.blend==='overlay'){
-          underlay=await readPlane(layer.window,{movePlane:{ids:[...source.ids],plane:'underlay'}});
+          underlay=await read(layer.window,{movePlane:{ids:[...source.ids],plane:'underlay'},windowOnly});
           if(!underlay||!valid())return;
         }
-        const ink=await readPlane(layer.window,{isolatedImageLayer:layer.id});
+        const ink=await read(layer.window,{isolatedImageLayer:layer.id,windowOnly});
         if(!valid())return;
         if(ink)entry.front.set(layer.id,{ink,underlay,blend:layer.blend,window:layer.window});
       }
@@ -196,7 +181,12 @@ export function createMovePreview(onReady){
         ctx.putImageData(background,tx-ox,ty-oy,l-tx,t-ty,r-l,b-t);
       }
     }
-    const composited=[];
+    const planes=moving.map(({part,painted:bounds})=>{
+      if(!part.back)return {bounds,clear:true};
+      const [x,y,stride]=part.source.window;
+      return {bytes:part.back,bounds,origin:[x,y],stride};
+    });
+    const backdrop={bytes:base,origin:[ox,oy],stride:image.width,planes};
     const stack=cache.source.stack?.map(id=>{
       const item=moving.find(m=>m.part.source.id===id);
       if(item)return {bytes:item.part.sprite.data,bounds:item.dst,stride:item.part.sprite.width,blend:'normal',order:moving.indexOf(item)};
@@ -214,44 +204,19 @@ export function createMovePreview(onReady){
       const width=right-left,height=bottom-top;
       const patch=part.patch?.width===width&&part.patch.height===height?part.patch:
         (part.patch=ctx.createImageData(width,height,{colorSpace:image.colorSpace}));
-      const output=patch.data;
       // Reuse saved pixels for stationary artwork. Inside a vacated area use
       // the backdrop with that item hidden, even when it belongs to a sibling.
-      for(let row=0;row<height;row++){
-        const offset=((top-oy+row)*image.width+left-ox)*4;
-        output.set(base.subarray(offset,offset+width*4),row*width*4);
-      }
-      for(const {part:original,painted:[l,t,r,b]} of moving){
-        const start=Math.max(l,left),end=Math.min(r,right);
-        if(start>=end)continue;
-        for(let row=Math.max(t,top);row<Math.min(b,bottom);row++){
-          const offset=((row-top)*width+start-left)*4,length=(end-start)*4;
-          if(!original.back)output.fill(0,offset,offset+length);
-          else{
-            const [tx,ty,side]=original.source.window,pos=((row-ty)*side+start-tx)*4;
-            output.set(original.back.subarray(pos,pos+length),offset);
-          }
-        }
-      }
-      // A higher moving sprite must see the pixels of a lower moving sprite
-      // at the destination, including any stationary layers between them.
-      for(const prior of composited){
-        const start=Math.max(left,prior.left),end=Math.min(right,prior.left+prior.patch.width);
-        if(end<=start)continue;
-        for(let y=Math.max(top,prior.top);y<Math.min(bottom,prior.top+prior.patch.height);y++){
-          const pos=4*((y-prior.top)*prior.patch.width+start-prior.left);
-          output.set(prior.patch.data.subarray(pos,pos+4*(end-start)),4*((y-top)*width+start-left));
-        }
-      }
       const overlays=front.filter(layer=>layer.underlay);
       // Higher selected sprites are drawn in their own pass.
       const layers=overlays.length?stack.filter(l=>l.order===undefined||l.order<=order):null;
       const transfer=workingColorCurve(state.colorSpace);
       if(front.length===1&&layers?.length===2)
-        blendOverlayBand(part.sprite,patch,x,y,left,top,front[0],transfer);
-      else blendMoveStack(part.sprite,patch,x,y,left,top,front,layers,transfer);
+        blendOverlayBand(part.sprite,patch,x,y,left,top,front[0],transfer,backdrop);
+      else blendMoveStack(part.sprite,patch,x,y,left,top,front,layers,transfer,backdrop);
       ctx.putImageData(patch,left-ox,top-oy);
-      if(cache.source.interleaved)composited.push({patch,left,top});
+      // A higher moving sprite must see the pixels of a lower one at the
+      // destination, including any stationary layers between them.
+      if(cache.source.interleaved)planes.push({bytes:patch.data,bounds:[left,top,right,bottom],stride:width});
     }
     const rect=([l,t,r,b])=>[l-ox,t-oy,r-l,b-t];
     return moving.map(({painted,dst,empty})=>({original:rect(painted),destination:rect(dst),empty}));

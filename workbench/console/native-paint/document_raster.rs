@@ -9,7 +9,7 @@ use crate::adjustments::PreparedAdjustment;
 use crate::bicubic_resize::PreviewFrame;
 use crate::composite::{draw_source, drawing_blend_mode, TileBlend, ToneGates, NORMAL};
 use crate::document_dimensions::{
-    default_frame, exact_window, sample_resolution, texture_sample, EDITING_SIDE,
+    default_frame, exact_window, sample_resolution, texture_sample, valid_move_strip, EDITING_SIDE,
 };
 use crate::document_png::document_raster_plane;
 use crate::document_stack::{paint_native, Action, Layer, Pick};
@@ -19,7 +19,7 @@ use crate::feather_mask::{
     AuthoredMaskSource, AuthoredMaskWarp, DrawingMask, DEFAULT_MASK_SPACE,
 };
 use crate::filters::{alpha_bounds_over, apply_spatial_filter, gaussian_box, plan_spatial_filter, SpatialOptions};
-use crate::framed_document::{pack_frame, pack_mask_frame, pack_mask_grid};
+use crate::framed_document::{pack_frame, pack_mask_frame, pack_mask_grid, write_native_frame_region};
 use crate::image_gradient::{gradient_bounds, gradient_pixels, Clip, Gradient};
 use crate::layer_styles::{apply_styles, StyleBlend};
 use crate::mask::DOCUMENT_TILE_PIXELS;
@@ -430,6 +430,50 @@ pub(crate) fn render_document_window(
             })?;
     }
     Ok(true)
+}
+
+pub(crate) fn render_document_strip(
+    input: &DocumentInput, region @ [left, top, width, height]: [usize; 4],
+    mut output: impl std::io::Write,
+) -> Result<()> {
+    if !valid_move_strip(region) {
+        return Err("局部预览范围无效".into());
+    }
+    const TILE: usize = 1024;
+    let mut renderer = embedded::Renderer::new(&input.embedded_documents, &input.assets);
+    let raw = renderer.prepare_document(&input.image_document_id)?;
+    let authored = embedded::layers(raw)?;
+    let document = Document::deserialize(raw)?;
+    let layers = prepare_layers(authored)?;
+    let mut raster = vec![[0; 4]; width * height];
+    // Match the square windows used by the live compositor so masks and
+    // filters keep the same neighborhood at each internal tile boundary.
+    for row in (0..height).step_by(TILE) {
+        for col in (0..width).step_by(TILE) {
+            let x = left + col;
+            let y = top + row;
+            let size = [(width - col).min(TILE), (height - row).min(TILE)];
+            let [tile_x, tile_y] = [x, y].map(|n| n.min(EDITING_SIDE - TILE));
+            let mut plan = document.plan(
+                OutputFrame::GridRegion([tile_x, tile_y, TILE, TILE]), authored, &layers,
+            )?;
+            let Some([px, py, side]) = plan.window else {
+                return Ok(());
+            };
+            plan.frame = PreviewFrame::for_document(
+                [side; 2], size, [x, y, size[0], size[1]].map(|n| n as f64),
+                EDITING_SIDE, Some(size), Some([px, py]),
+            ).ok_or("图像文档输出范围无效")?;
+            render_stack(&mut renderer, &document, authored, &layers, plan,
+                |pixels, side, frame, space| {
+                    write_native_frame_region(pixels, side, frame, space, &mut raster[row * width + col..], width);
+                    Ok(())
+                })?;
+        }
+    }
+    output.write_all(b"W")?;
+    output.write_all(raster.as_flattened())?;
+    Ok(())
 }
 
 pub(crate) fn render_brush_preview(

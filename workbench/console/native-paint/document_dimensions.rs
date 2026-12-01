@@ -3,6 +3,14 @@
 pub(crate) const EDITING_SIDE: usize = 4096;
 pub(crate) const GRID: f64 = EDITING_SIDE as f64;
 
+pub(crate) fn valid_move_strip([left, top, width, height]: [usize; 4]) -> bool {
+    (1..=2048).contains(&width)
+        && (1..=2048).contains(&height)
+        && width.min(height) <= 1024
+        && left <= EDITING_SIDE - width
+        && top <= EDITING_SIDE - height
+}
+
 /// Convert lower-left UV bounds to top-down rows and columns in a window.
 pub(crate) fn selection_pixel_bounds(
     [width, height, raster_x, raster_y, left, bottom]: [usize; 6],

@@ -460,7 +460,8 @@ const server=http.createServer(async(req,res)=>{
         const pixels=textDraft?await previewImageText(doc,b,{signal:controller.signal}):await livePaint(input,{signal:controller.signal});
         if(res.destroyed)return;
         if(read(id).revision!==b.revision){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
-        const window=input?.imageWindow&&pixels.length===input.imageWindow[2]**2*4+1&&pixels[0]===87?input.imageWindow:null;
+        const extent=input?.imageWindow;
+        const window=extent&&pixels.length===extent[2]*(extent[3]??extent[2])*4+1&&pixels[0]===87?extent:null;
         res.writeHead(200,{'Content-Type':input?.imageHueSample?'application/json':operation==='image-live'||input?.imageProof?.point?'application/octet-stream':input?.imageTiff?'image/tiff':'image/png','Cache-Control':'no-store',
           'X-Paint-Resolution':String(input?.liveResolution??b.resolution),'X-Paint-Revision':String(b.revision),
           ...(input?.imageBrushTile?{'X-Paint-Brush-Tile':'1'}:{}),

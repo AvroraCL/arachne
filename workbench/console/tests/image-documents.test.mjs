@@ -604,6 +604,41 @@ test('paired move snapshot keeps individual native pixels and layer order',async
  assert.deepEqual(gunzipSync(await livePaint(input)),Buffer.concat(expected));
 });
 
+test('rectangular move planes keep native mask pixels across tile seams and grid edges',async t=>{
+ const paint=defaults();edit(paint,'create');
+ for(const [layerId,fill,scale] of [['base','#bc5730',1],['band','#5797bd',.52]]){
+   edit(paint,'addLayer',{layerId,kind:'shape',patch:{x:.81,y:.81,scale,opacity:.68,
+     shape:{kind:'rectangle',width:1200,height:980,fill,stroke:null,strokeWidth:0,cornerRadius:0}}});
+ }
+ edit(paint,'createMask',{layerId:'band',rect:[.64,.64,.91,.96],reveal:true});
+ edit(paint,'updateLayer',{layerId:'band',patch:{maskFeather:33}});
+ const doc={id:'move-strips',revision:3,paint};
+ const input=(window,fields={isolatedImageLayer:'band'})=>
+   imageDocumentInput(doc,{documentId:'doc',revision:3,window,windowOnly:true,...fields});
+ t.after(stopLivePaint);
+ for(const [left,top,width,height] of [[2450,3710,1646,386],[3710,2450,386,1646]]){
+   const window=[left,top,width,height];
+   const actual=await livePaint(input(window));
+   assert.equal(actual.length,1+width*height*4);
+   assert.equal(actual[0],87);
+   const expected=Buffer.alloc(width*height*4);
+   for(let row=0;row<height;row+=1024)for(let col=0;col<width;col+=1024){
+     const x=Math.min(left+col,3072),y=Math.min(top+row,3072);
+     const tile=await livePaint(input([x,y,1024]));
+     assert.equal(tile[0],87);
+     for(let j=0;j<Math.min(height-row,1024);j++){
+       const start=1+4*((top+row-y+j)*1024+left+col-x);
+       tile.copy(expected,4*((row+j)*width+col),start,start+4*Math.min(width-col,1024));
+     }
+   }
+   assert.ok(expected.some((value,index)=>index%4===3&&value>0&&value<174));
+   assert.deepEqual(actual.subarray(1),expected);
+ }
+ assert.throws(()=>input([2451,3710,1646,386]),/局部预览范围无效/);
+ assert.throws(()=>input([0,0,2048,1025]),/局部预览范围无效/);
+ assert.throws(()=>input([2450,3710,1646,386],{windowOnly:false}),/局部预览范围无效/);
+});
+
 test('full detail preview and PNG export honor a rectangular document through the native process',async t=>{
  const paint=defaults();
  edit(paint,'create',{patch:{width:96,height:64}});

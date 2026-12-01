@@ -118,6 +118,18 @@ pub(crate) fn write_rgba_frame(
     Ok(())
 }
 
+pub(crate) fn write_native_frame_region(
+    source: &[[f32; 4]], side: usize, frame: &PreviewFrame, space: &str,
+    output: &mut [[u8; 4]], stride: usize,
+) {
+    let [width, height] = frame.target;
+    let color = ColorEncoding::working(space);
+    let document = Document { source, side, frame, color: &color };
+    for y in 0..height {
+        document.write_row(y, &mut output[y * stride..][..width], |out, pixel| *out = pixel);
+    }
+}
+
 pub(crate) fn pack_mask_frame(
     mask: Option<&DrawingMask>, side: usize, frame: &PreviewFrame,
 ) -> Vec<[u8; 4]> {

@@ -19,6 +19,8 @@ fn alpha(pixel: u32) -> u8 {
     (pixel >> 24) as u8
 }
 
+const CLEAR_PATCH: u32 = 4;
+
 /// Scan a packed RGBA strip and expand the bounds in source-region coordinates.
 ///
 /// # Safety
@@ -156,7 +158,9 @@ pub unsafe extern "C" fn plan_move_strip(
         let rows = (bottom.min(top + height) - first).max(0) as u32;
         let area = span * rows;
         let base = pixels;
-        pixels += area;
+        if mode as u32 != CLEAR_PATCH {
+            pixels += area;
+        }
         let underlay = if underlay == 0 {
             u32::MAX
         } else {
@@ -178,6 +182,48 @@ pub unsafe extern "C" fn plan_move_strip(
         *record = unique[index as usize];
     }
     pixels
+}
+
+/// Restore vacated sprite regions and prior composites into one patch strip.
+///
+/// # Safety
+/// The output is writable and disjoint from the planes and arena. Each
+/// nonempty record lies inside the output and each copy lies inside the arena.
+#[no_mangle]
+pub unsafe extern "C" fn restore_move_backdrop(
+    output: *mut u32,
+    width: usize,
+    height: usize,
+    planes: *const Plane,
+    count: usize,
+    arena: *const u32,
+    pixels: usize,
+) {
+    let (output, planes, arena) = unsafe {
+        (
+            from_raw_parts_mut(output, width * height),
+            from_raw_parts(planes, count),
+            from_raw_parts(arena, pixels),
+        )
+    };
+    for plane in planes {
+        let span = plane.width as usize;
+        if span == 0 || plane.height == 0 {
+            continue;
+        }
+        let mut destination = plane.top as usize * width + plane.left as usize;
+        let mut source = plane.pixels as usize;
+        for _ in 0..plane.height {
+            let target = &mut output[destination..destination + span];
+            if plane.mode == CLEAR_PATCH {
+                target.fill(0);
+            } else {
+                target.copy_from_slice(&arena[source..source + span]);
+            }
+            destination += width;
+            source += span;
+        }
+    }
 }
 
 fn rgb(pixel: u32, linear: &[f32; 256]) -> [f64; 3] {

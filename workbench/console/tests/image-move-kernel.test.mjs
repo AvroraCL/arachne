@@ -168,6 +168,42 @@ test('Rust drag compositor preserves layered foreground order, transparency and 
   }
 });
 
+test('drag backdrop restores vacated rows and overlays prior movers before blending',async()=>{
+  const {instance}=await WebAssembly.instantiate(await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url)));
+  const {band,stack}=bindMoveKernel(instance.exports);
+  const left=12,top=40,width=4,height=70;
+  const sprite={width,height,data:pixels(width*height,524)};
+  const backdrop={bytes:pixels(9*80,139),stride:9,origin:[10,35],planes:[
+    {bounds:[13,45,16,103],clear:true},
+    {bytes:pixels(11*75,524),stride:11,origin:[8,35],bounds:[12,69,15,108]},
+    {bytes:pixels(4*49,612),stride:4,bounds:[14,60,18,109]}
+  ]};
+  const front={ink:pixels(3*55,781),underlay:pixels(3*55,812),window:[13,47,3,55],blend:'overlay'};
+  const overlay=curve('srgb');
+  const prepared=new Uint8ClampedArray(width*height*4);
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+    const [px,py]=[left+x,top+y];
+    let value=backdrop.bytes.subarray(4*((py-35)*9+px-10),4*((py-35)*9+px-10)+4);
+    for(const plane of backdrop.planes){
+      const [l,t,r,b]=plane.bounds;
+      if(px<l||px>=r||py<t||py>=b)continue;
+      if(plane.clear){value=[0,0,0,0];continue;}
+      const [ox,oy]=plane.origin??plane.bounds,at=4*((py-oy)*plane.stride+px-ox);
+      value=plane.bytes.subarray(at,at+4);
+    }
+    prepared.set(value,4*(y*width+x));
+  }
+  for(const compose of [
+    (patch,input)=>stack(sprite,patch,left,top,left,top,[],null,overlay,input),
+    (patch,input)=>band(sprite,patch,left,top,left,top,front,overlay,input)
+  ]){
+    const expected=prepared.slice(),actual=new Uint8ClampedArray(expected.length).fill(177);
+    compose({data:expected,width,height});
+    compose({data:actual,width,height},backdrop);
+    assert.deepEqual(actual,expected);
+  }
+});
+
 test('Rust brush image strips preserve source alpha, luminance rounding and selection masks',async()=>{
   const {instance}=await WebAssembly.instantiate(await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url)));
   const {decodeBrushImage,selectionBrushMask}=bindMoveKernel(instance.exports);

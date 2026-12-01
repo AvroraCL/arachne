@@ -1,6 +1,6 @@
 //! Validate preview requests without moving stroke samples or image data across the ABI.
 
-use crate::document_dimensions::EDITING_SIDE;
+use crate::document_dimensions::{valid_move_strip, EDITING_SIDE};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -236,10 +236,16 @@ fn validate_image(request: Image) -> Result<(), &'static str> {
     {
         return Err("笔刷局部底图范围无效");
     }
+    let move_strip = window_only == true
+        && (moving || isolated)
+        && !has_edits
+        && !inspect
+        && !document_view
+        && serde_json::from_value::<[usize; 4]>(window.clone()).is_ok_and(valid_move_strip);
     if !window_only.is_boolean()
         || window_only == true && !has_window
         || has_window
-            && (!valid_window(&window, &[256, 512, 768, 1024, 1536, 2048])
+            && (!move_strip && !valid_window(&window, &[256, 512, 768, 1024, 1536, 2048])
                 || isolated && (has_edits || inspect)
                 || before_adjustment
                 || !has_edits && resolution != 256

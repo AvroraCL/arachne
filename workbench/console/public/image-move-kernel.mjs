@@ -26,7 +26,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
   }
 }
 
-export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,plan_move_strip,scan_move_alpha,
+export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,plan_move_strip,restore_move_backdrop,scan_move_alpha,
   brush_tile_origin,plan_brush_tile,compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
   decode_brush_tile_rgba,write_exr_header,write_exr_scanlines,pack_render_png_rows,
   link_model_vertices,query_model_marquee,build_viewport_polygons,
@@ -216,35 +216,45 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     pack_render_png_rows(inputAt,lowAt,width,rows,spriteAt,opaque,outputAt);
     return bytes.slice(outputAt,end);
   }
-  function moveStrips(sprite,patch,x,y,left,top,sources,foreground,ordered,transfer,overlay=false){
+  function moveStrips(sprite,patch,x,y,left,top,sources,foreground,ordered,transfer,overlay=false,backdrop){
     const {width,height,data}=patch;
     if(!width||!height)return;
     // Keep browser pixels in their existing buffers. Only one strip and its
     // intersecting source samples are copied into the shared arena at a time.
     const stripRows=Math.min(64,height),capacity=width*stripRows*4;
     const patchAt=spriteAt+capacity,sourcesAt=patchAt+capacity;
-    const orderAt=sourcesAt+sources.length*24,recordCount=foreground.length+ordered.length;
-    const uniqueAt=orderAt+recordCount*4,planesAt=uniqueAt+sources.length*28,arenaAt=planesAt+recordCount*28;
+    const blendCount=foreground.length+ordered.length,restorations=backdrop?.planes??[];
+    const planes=[...sources,...restorations],orderAt=sourcesAt+planes.length*24;
+    const recordCount=blendCount+restorations.length;
+    const uniqueAt=orderAt+recordCount*4,planesAt=uniqueAt+planes.length*28;
+    const restoreAt=planesAt+blendCount*28,arenaAt=planesAt+recordCount*28;
     scratch(arenaAt);
-    const geometry=new Int32Array(memory.buffer,sourcesAt,sources.length*6);
-    for(const [i,plane] of sources.entries())geometry.set([...plane.bounds,blendMode[plane.blend],Number(Boolean(plane.underlay))],i*6);
+    const geometry=new Int32Array(memory.buffer,sourcesAt,planes.length*6);
+    for(const [i,plane] of planes.entries())
+      geometry.set([...plane.bounds,plane.clear?4:blendMode[plane.blend]??0,Number(Boolean(plane.underlay))],i*6);
     const indices=new Uint32Array(memory.buffer,orderAt,recordCount);
     indices.set(foreground);indices.set(ordered,foreground.length);
+    for(let i=0;i<restorations.length;i++)indices[blendCount+i]=sources.length+i;
     for(let row=0;row<height;row+=stripRows){
       const rows=Math.min(stripRows,height-row),line=top+row,first=row*width*4,length=rows*width*4;
-      const pixels=plan_move_strip(sourcesAt,sources.length,orderAt,recordCount,uniqueAt,planesAt,left,line,width,rows);
+      const pixels=plan_move_strip(sourcesAt,planes.length,orderAt,recordCount,uniqueAt,planesAt,left,line,width,rows);
       const bytes=buffer(arenaAt+pixels*4,transfer);
-      const descriptors=new Uint32Array(memory.buffer,uniqueAt,sources.length*7);
+      const descriptors=new Uint32Array(memory.buffer,uniqueAt,planes.length*7);
       copyPixels(bytes,spriteAt,sprite.data,sprite.width,left-x,line-y,width,rows);
-      bytes.set(data.subarray(first,first+length),patchAt);
-      for(const [i,plane] of sources.entries()){
+      if(backdrop){
+        const {bytes:base,stride,origin:[baseX,baseY]}=backdrop;
+        copyPixels(bytes,patchAt,base,stride,left-baseX,line-baseY,width,rows);
+      }else bytes.set(data.subarray(first,first+length),patchAt);
+      for(const [i,plane] of planes.entries()){
         const at=i*7,offset=descriptors[at],underlay=descriptors[at+1];
         const span=descriptors[at+4],sampleRows=descriptors[at+5];
-        if(!span||!sampleRows)continue;
-        const sx=left+descriptors[at+2]-plane.bounds[0],sy=line+descriptors[at+3]-plane.bounds[1];
+        if(plane.clear||!span||!sampleRows)continue;
+        const origin=plane.origin??plane.bounds;
+        const sx=left+descriptors[at+2]-origin[0],sy=line+descriptors[at+3]-origin[1];
         copyPixels(bytes,arenaAt+offset*4,plane.bytes,plane.stride,sx,sy,span,sampleRows);
         if(plane.underlay)copyPixels(bytes,arenaAt+underlay*4,plane.underlay,plane.stride,sx,sy,span,sampleRows);
       }
+      if(restorations.length)restore_move_backdrop(patchAt,width,rows,restoreAt,restorations.length,arenaAt,pixels);
       if(overlay){
         const [offset,underlay,bx,by,bw,bh]=descriptors;
         blend_overlay_band(spriteAt,patchAt,arenaAt+offset*4,arenaAt+underlay*4,width,rows,bx,by,bw,bh,linear,encoded);
@@ -257,10 +267,10 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
   function frontPlane({ink,window:[x,y,width,height=width],blend,underlay}){
     return {bytes:ink,bounds:[x,y,x+width,y+height],stride:width,blend,underlay};
   }
-  function band(sprite,patch,x,y,left,top,plane,transfer){
-    moveStrips(sprite,patch,x,y,left,top,[frontPlane(plane)],[0],[],transfer,true);
+  function band(sprite,patch,x,y,left,top,plane,transfer,backdrop){
+    moveStrips(sprite,patch,x,y,left,top,[frontPlane(plane)],[0],[],transfer,true,backdrop);
   }
-  function stack(sprite,patch,x,y,left,top,front,layers,transfer){
+  function stack(sprite,patch,x,y,left,top,front,layers,transfer,backdrop){
     const sources=[],indices=new Map();
     function index(plane){
       if(indices.has(plane.bytes))return indices.get(plane.bytes);
@@ -271,7 +281,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     const foreground=front.map(plane=>index(frontPlane(plane)));
     const ordered=layers?.map(index)??[];
-    moveStrips(sprite,patch,x,y,left,top,sources,foreground,ordered,transfer);
+    moveStrips(sprite,patch,x,y,left,top,sources,foreground,ordered,transfer,false,backdrop);
   }
   function decodeBrushImage(rgba,isTip,packed=false){
     const compact=isTip&&packed;
