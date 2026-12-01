@@ -27,6 +27,10 @@ async function runModelTool(args,request,signal){
 
 export const readModelMetadata=file=>runModelTool(['read-model-metadata',file]);
 
+export async function readLegacyMigrationHistory(folder,history,signal){
+  return JSON.parse(await runModelTool(['read-legacy-migration-history',folder],history,signal));
+}
+
 export async function inspectRenderSceneFile(file,sourceSha256){
   return JSON.parse(await runModelTool(['inspect-render-scene',file,sourceSha256]));
 }

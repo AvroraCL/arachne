@@ -73,6 +73,8 @@ fn main() -> ExitCode {
             arachne_paint::write_bound_model(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command, file] if command == "read-model-metadata" =>
             arachne_paint::write_model_metadata(Path::new(file), io::BufWriter::new(io::stdout().lock())),
+        [command, folder] if command == "read-legacy-migration-history" =>
+            arachne_paint::write_legacy_migration_history(Path::new(folder), io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command, file, source] if command == "inspect-render-scene" =>
             arachne_paint::write_render_scene_info(Path::new(file), source.to_str().unwrap_or_default(), io::BufWriter::new(io::stdout().lock())),
         [command, file, source] if command == "verify-registered-viewport" =>

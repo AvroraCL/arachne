@@ -2,6 +2,11 @@
 
 #[path = "../../stroke_inflate.rs"]
 mod stroke_inflate;
+#[path = "../../file_hash.rs"]
+#[allow(dead_code)]
+mod file_hash;
+#[path = "../../model_history_digest.rs"]
+mod model_history_digest;
 mod surface_rebind;
 
 use base64::{engine::general_purpose::STANDARD, Engine};

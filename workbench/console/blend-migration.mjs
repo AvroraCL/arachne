@@ -9,26 +9,21 @@ import {spawnOwnedWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {installGlbRegistration} from './model-registration.mjs';
 import {verifyPaint} from './paint.mjs';
 import {registeredViewportModel} from './viewport.mjs';
-import {readModelMetadata} from './model-binding.mjs';
-import {surfaceBindingKey,validateSurfaceBindings} from './paint-surface-bindings.mjs';
-import {legacyHistoryBaseline,rebindLegacyHistory} from './public/uv-selection-geometry.mjs';
+import {readLegacyMigrationHistory} from './model-binding.mjs';
+import {validateSurfaceBindings} from './paint-surface-bindings.mjs';
+import {legacyHistoryBaseline} from './public/uv-selection-geometry.mjs';
 import {rebindMigratedPaint} from './stroke-compaction.mjs';
 
 const execute=promisify(execFile),active=new Map();
 export const isLegacyPaint=doc=>doc.workflowType==='pbr_paint'&&doc.source.bindingVersion===2&&
   doc.source.format!=='glb'&&path.extname(doc.source.reviewSource).toLowerCase()==='.blend';
-const json=async file=>JSON.parse(await fs.readFile(file,'utf8'));
 const conflict=doc=>Object.assign(Error('旧工程在迁移期间发生修改，请重新迁移当前修订'),
   {status:409,currentRevision:doc.revision});
 
-function rebind(snapshot,glbMetadata,topology,meta){
-  const history={modeling:snapshot.modeling,bindings:snapshot.paint.surfaceBindings};
-  if(history.bindings)validateSurfaceBindings(snapshot.paint);
-  const next=rebindLegacyHistory({history,oldSha:meta.rawGlbSha256,newSha:meta.source_sha256},glbMetadata,topology);
+function applyReboundHistory(snapshot,next){
   if(next.modeling)snapshot.modeling=next.modeling;
   if(next.bindings){
-    const bindings=Object.entries(next.bindings).map(([old,state])=>[old,surfaceBindingKey(state),state]);
-    snapshot.paint=rebindMigratedPaint(snapshot.paint,bindings);
+    snapshot.paint=rebindMigratedPaint(snapshot.paint,next.bindings);
     validateSurfaceBindings(snapshot.paint);
   }
 }
@@ -62,7 +57,8 @@ function registerLegacyModel(request,signal){
 async function migrate(doc,signal){
   await verifyPaint(doc,{signal});
   const {source}=doc,sourceSha256=source.files[source.reviewSource];
-  const baselineSha256=legacyHistoryBaseline({modeling:doc.modeling,bindings:doc.paint.surfaceBindings});
+  const history={modeling:doc.modeling,bindings:doc.paint.surfaceBindings};
+  const baselineSha256=legacyHistoryBaseline(history);
   let baseline;
   if(baselineSha256)try{
     const model=await registeredViewportModel(doc,{signal});
@@ -72,12 +68,10 @@ async function migrate(doc,signal){
   try{
     const staging=path.join(scratch,'registration');
     await registerLegacyModel({scratch,source,sourceSha256,base:doc.paint.base,baselineSha256,baseline},signal);
-    const meta=await json(path.join(staging,'metadata.json'));
+    if(baselineSha256&&history.bindings)validateSurfaceBindings(doc.paint);
+    const {legacyUvSha256,rebound}=await readLegacyMigrationHistory(staging,history,signal);
     const snapshot=structuredClone(doc);
-    if(baselineSha256){
-      rebind(snapshot,await readModelMetadata(path.join(staging,'model.glb')),
-        await fs.readFile(path.join(staging,'topology.json')),meta);
-    }
+    if(rebound)applyReboundHistory(snapshot,rebound);
     const assets=path.join(scratch,'paint-assets.json');
     const hasAssets=Object.keys(snapshot.paint.assets).length>0;
     if(hasAssets)atomic(assets,{source:path.join(projectDir(doc.id),'assets'),assets:snapshot.paint.assets});
@@ -86,7 +80,7 @@ async function migrate(doc,signal){
     return await installGlbRegistration(staging,async native=>{
       signal.throwIfAborted();
       snapshot.source=native.source;
-      snapshot.migration={version:1,projectId:doc.id,revision:doc.revision,legacyModelSha256:sourceSha256,legacyUvSha256:meta.legacyUvSha256};
+      snapshot.migration={version:1,projectId:doc.id,revision:doc.revision,legacyModelSha256:sourceSha256,legacyUvSha256};
       const latest=read(doc.id);
       if(latest.revision!==doc.revision)throw conflict(latest);
       return forkProject(doc.id,snapshot,doc.name.slice(0,94)+' · GLB',hasAssets?async destination=>{

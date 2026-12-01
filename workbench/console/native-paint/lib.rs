@@ -288,8 +288,9 @@ mod model_state;
 mod model_update;
 pub use model_update::prepare_glb_update;
 mod model_file_binding;
+mod legacy_history;
 pub use model_file_binding::{
-    write_bound_model, write_model_metadata, write_registered_viewport, write_render_scene_info,
+    write_bound_model, write_legacy_migration_history, write_model_metadata, write_registered_viewport, write_render_scene_info,
     write_viewport_manifest_files,
 };
 mod render_scene_info;

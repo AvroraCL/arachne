@@ -1,6 +1,7 @@
 //! Pin original-space stroke blocks to the former model before GLB replacement.
 
 use super::{decode_block, encode_block, Block, MAX_ENCODED, MAX_STROKES};
+use crate::model_history_digest::fingerprint;
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{
@@ -247,48 +248,22 @@ const INVALID_BINDING: &str = "绘制表面版本不存在或不适用于此内�
 #[derive(Deserialize)]
 struct Migration {
     paint: Record,
-    bindings: Vec<(String, String, Box<RawValue>)>,
+    bindings: Record,
 }
 
-fn migration_paint(input: &[u8]) -> Result<Record, &'static str> {
-    let Migration {
-        mut paint,
-        bindings,
-    } = serde_json::from_slice(input).map_err(|_| INVALID_BINDING)?;
-    let mut lookup = IndexMap::new();
-    let mut table = IndexMap::new();
-    for (old, new, state) in bindings {
-        lookup.insert(old, to_raw_value(&new).map_err(|_| INVALID_BINDING)?);
-        table.insert(new, state);
+fn migrate_node(node: &mut Record, lookup: &Record) -> Result<(), &'static str> {
+    if let Some(binding) = node.get_mut("surfaceBinding") {
+        let old: String = serde_json::from_str(binding.get()).map_err(|_| INVALID_BINDING)?;
+        *binding = lookup.get(&old).ok_or(INVALID_BINDING)?.clone();
     }
-    let update = |node: &mut Record| -> Result<(), &'static str> {
-        if let Some(binding) = node.get_mut("surfaceBinding") {
-            let old: String = serde_json::from_str(binding.get()).map_err(|_| INVALID_BINDING)?;
-            *binding = lookup.get(&old).ok_or(INVALID_BINDING)?.clone();
-        }
-        Ok(())
-    };
-    if let Some(raw) = paint
-        .get_mut("sourceMaterials")
-        .filter(|raw| raw.get() != "null")
-    {
-        let mut materials: IndexMap<String, Record> =
-            serde_json::from_str(raw.get()).map_err(|_| INVALID_BINDING)?;
-        for factors in materials.values_mut() {
-            if let Some(raw_mark) = factors.get_mut("mark").filter(|mark| mark.get() != "null") {
-                let mut mark: Record =
-                    serde_json::from_str(raw_mark.get()).map_err(|_| INVALID_BINDING)?;
-                update(&mut mark)?;
-                *raw_mark = to_raw_value(&mark).map_err(|_| INVALID_BINDING)?;
-            }
-        }
-        *raw = to_raw_value(&materials).map_err(|_| INVALID_BINDING)?;
-    }
-    let raw_layers = paint.get_mut("layers").ok_or(INVALID_BINDING)?;
+    Ok(())
+}
+
+fn migrate_layers(raw_layers: &mut Box<RawValue>, lookup: &Record) -> Result<(), &'static str> {
     let mut layers: Vec<Record> =
         serde_json::from_str(raw_layers.get()).map_err(|_| INVALID_BINDING)?;
     for layer in &mut layers {
-        update(layer)?;
+        migrate_node(layer, lookup)?;
         for field in ["strokes", "maskStrokes"] {
             let Some(raw) = layer.get_mut(field).filter(|raw| raw.get() != "null") else {
                 continue;
@@ -301,13 +276,16 @@ fn migration_paint(input: &[u8]) -> Result<Record, &'static str> {
                 if record.contains_key("strokeBlock") {
                     let block: Block = serde_json::from_str(item.get()).map_err(|_| INVALID)?;
                     if !block.bindings.is_empty() {
+                        if block.bindings.iter().any(|key| !lookup.contains_key(key)) {
+                            return Err(INVALID_BINDING);
+                        }
                         let result = rebind(item, field == "maskStrokes", |key| {
                             lookup.get(key).map(Box::as_ref)
                         })?;
                         *item = to_raw_value(&result).map_err(|_| ENCODE)?;
                     }
                 } else if record.contains_key("surfaceBinding") {
-                    update(&mut record)?;
+                    migrate_node(&mut record, lookup)?;
                     *item = to_raw_value(&record).map_err(|_| INVALID_BINDING)?;
                 }
             }
@@ -315,6 +293,51 @@ fn migration_paint(input: &[u8]) -> Result<Record, &'static str> {
         }
     }
     *raw_layers = to_raw_value(&layers).map_err(|_| INVALID_BINDING)?;
+    Ok(())
+}
+
+fn migration_paint(input: &[u8]) -> Result<Record, &'static str> {
+    let Migration {
+        mut paint,
+        bindings,
+    } = serde_json::from_slice(input).map_err(|_| INVALID_BINDING)?;
+    let mut lookup = Record::new();
+    let mut table = Record::new();
+    for (old, state) in bindings {
+        let new = fingerprint(state.get().as_bytes())
+            .map_err(|_| INVALID_BINDING)?
+            .unwrap_or_else(|| ORIGINAL.into());
+        lookup.insert(old, to_raw_value(&new).map_err(|_| INVALID_BINDING)?);
+        table.insert(new, state);
+    }
+    if let Some(raw) = paint
+        .get_mut("sourceMaterials")
+        .filter(|raw| raw.get() != "null")
+    {
+        let mut materials: IndexMap<String, Record> =
+            serde_json::from_str(raw.get()).map_err(|_| INVALID_BINDING)?;
+        for factors in materials.values_mut() {
+            if let Some(raw_mark) = factors.get_mut("mark").filter(|mark| mark.get() != "null") {
+                let mut mark: Record =
+                    serde_json::from_str(raw_mark.get()).map_err(|_| INVALID_BINDING)?;
+                migrate_node(&mut mark, &lookup)?;
+                *raw_mark = to_raw_value(&mark).map_err(|_| INVALID_BINDING)?;
+            }
+        }
+        *raw = to_raw_value(&materials).map_err(|_| INVALID_BINDING)?;
+    }
+    migrate_layers(paint.get_mut("layers").ok_or(INVALID_BINDING)?, &lookup)?;
+    if let Some(raw) = paint
+        .get_mut("textureSets")
+        .filter(|raw| raw.get() != "null")
+    {
+        let mut sets: IndexMap<String, Record> =
+            serde_json::from_str(raw.get()).map_err(|_| INVALID_BINDING)?;
+        for stack in sets.values_mut() {
+            migrate_layers(stack.get_mut("layers").ok_or(INVALID_BINDING)?, &lookup)?;
+        }
+        *raw = to_raw_value(&sets).map_err(|_| INVALID_BINDING)?;
+    }
     paint.insert(
         "surfaceBindings".into(),
         to_raw_value(&table).map_err(|_| INVALID_BINDING)?,

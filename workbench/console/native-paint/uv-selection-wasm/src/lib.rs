@@ -54,6 +54,7 @@ mod gradient_tool;
 #[path = "../../legacy_viewport_key.rs"]
 mod legacy_viewport_key;
 mod job_submission;
+#[path = "../../legacy_history.rs"]
 mod legacy_history;
 #[path = "../../glb_writer.rs"]
 mod glb_writer;
@@ -1031,19 +1032,6 @@ mod wasm {
     pub unsafe extern "C" fn legacy_history_baseline(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         match super::legacy_history::baseline(bytes) {
-            Ok(value) => reply(&value),
-            Err(error) => reply(&serde_json::json!({"error": error})),
-        }
-    }
-
-    #[no_mangle]
-    pub unsafe extern "C" fn rebind_legacy_history(
-        pointer: *const u8, length: usize, request_len: usize, model_len: usize,
-    ) -> u64 {
-        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
-        let (request, files) = bytes.split_at(request_len);
-        let (model, topology) = files.split_at(model_len);
-        match super::legacy_history::rebind(request, model, topology) {
             Ok(value) => reply(&value),
             Err(error) => reply(&serde_json::json!({"error": error})),
         }

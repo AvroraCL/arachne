@@ -1,12 +1,18 @@
 //! Bind saved Blender-era commands to the installed GLB without changing their order.
 
-use super::{model_binding::bind_steps, model_state};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::model_binding::bind_steps;
+use crate::model_state;
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
-use serde_json::value::{to_raw_value, RawValue};
+use serde::Deserialize;
+use serde_json::value::RawValue;
+#[cfg(not(target_arch = "wasm32"))]
+use {serde::Serialize, serde_json::value::to_raw_value};
 
+#[cfg(not(target_arch = "wasm32"))]
 type Record = IndexMap<String, Box<RawValue>>;
 type Result<T> = std::result::Result<T, &'static str>;
+#[cfg(not(target_arch = "wasm32"))]
 const MISSING_BASELINE: &str = "无法确认旧建模记录的网格编号；原工程未修改";
 const MIXED_BASELINES: &str = "旧工程包含多个模型版本，无法安全迁移建模记录";
 
@@ -18,17 +24,9 @@ struct History<'a> {
     bindings: Option<IndexMap<String, &'a RawValue>>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Rebind<'a> {
-    #[serde(borrow)]
-    history: History<'a>,
-    old_sha: String,
-    new_sha: String,
-}
-
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Serialize)]
-pub(super) struct Rebound {
+pub(crate) struct Rebound {
     modeling: Option<Record>,
     bindings: Option<IndexMap<String, Option<Record>>>,
 }
@@ -37,11 +35,12 @@ pub(super) struct Rebound {
 #[serde(rename_all = "camelCase")]
 struct State<'a> {
     model_sha256: &'a str,
+    #[cfg(not(target_arch = "wasm32"))]
     #[serde(borrow)]
     steps: &'a RawValue,
 }
 
-pub(super) fn baseline(bytes: &[u8]) -> Result<Option<String>> {
+pub(crate) fn baseline(bytes: &[u8]) -> Result<Option<String>> {
     let history: History = serde_json::from_slice(bytes).map_err(|_| model_state::INVALID)?;
     let mut baseline = None;
     for raw in history
@@ -64,9 +63,16 @@ pub(super) fn baseline(bytes: &[u8]) -> Result<Option<String>> {
     Ok(baseline)
 }
 
-pub(super) fn rebind(bytes: &[u8], model: &[u8], topology: &[u8]) -> Result<Rebound> {
-    let request: Rebind = serde_json::from_slice(bytes).map_err(|_| model_state::INVALID)?;
-    if !model_state::hex(&request.new_sha, 64) {
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn rebind(
+    bytes: &[u8],
+    model: &[u8],
+    topology: &[u8],
+    old_sha: &str,
+    new_sha: &str,
+) -> Result<Rebound> {
+    let history: History = serde_json::from_slice(bytes).map_err(|_| model_state::INVALID)?;
+    if !model_state::hex(new_sha, 64) {
         return Err(model_state::INVALID);
     }
     let bind = |raw: &RawValue| -> Result<Option<Record>> {
@@ -74,11 +80,11 @@ pub(super) fn rebind(bytes: &[u8], model: &[u8], topology: &[u8]) -> Result<Rebo
             return Ok(None);
         }
         let state: State = serde_json::from_str(raw.get()).map_err(|_| model_state::INVALID)?;
-        if state.model_sha256 != request.old_sha {
+        if state.model_sha256 != old_sha {
             return Err(MISSING_BASELINE);
         }
         let payload = serde_json::to_vec(&serde_json::json!({
-            "steps": state.steps, "modelSha256": request.new_sha
+            "steps": state.steps, "modelSha256": new_sha
         }))
         .map_err(|_| model_state::INVALID)?;
         let steps = bind_steps(&payload, model, topology)?;
@@ -86,11 +92,11 @@ pub(super) fn rebind(bytes: &[u8], model: &[u8], topology: &[u8]) -> Result<Rebo
         let mut next: Record = serde_json::from_str(raw.get()).map_err(|_| model_state::INVALID)?;
         next.insert(
             "binding".into(),
-            to_raw_value(&request.new_sha[..32]).map_err(|_| model_state::INVALID)?,
+            to_raw_value(&new_sha[..32]).map_err(|_| model_state::INVALID)?,
         );
         next.insert(
             "modelSha256".into(),
-            to_raw_value(&request.new_sha).map_err(|_| model_state::INVALID)?,
+            to_raw_value(new_sha).map_err(|_| model_state::INVALID)?,
         );
         next.insert("nativeSteps".into(), steps);
         let bytes = serde_json::to_vec(&next).map_err(|_| model_state::INVALID)?;
@@ -99,9 +105,8 @@ pub(super) fn rebind(bytes: &[u8], model: &[u8], topology: &[u8]) -> Result<Rebo
         }
         Ok(Some(next))
     };
-    let modeling = request.history.modeling.map(bind).transpose()?.flatten();
-    let bindings = request
-        .history
+    let modeling = history.modeling.map(bind).transpose()?.flatten();
+    let bindings = history
         .bindings
         .map(|bindings| {
             bindings

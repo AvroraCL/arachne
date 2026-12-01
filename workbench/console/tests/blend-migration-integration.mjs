@@ -105,7 +105,7 @@ digest.write_text(uv_hash.hexdigest(),encoding='utf-8')
   for(const file of [source.reviewSource,reportFile,settingsFile])source.files[file]=hash(await fs.readFile(file));
 }
 
-try{
+async function verify(){
   execFileSync(process.execPath,['scripts/seed-demo.mjs'],{cwd:root,env,stdio:'inherit',timeout:180_000});
   const oldProjectFile=path.join(data,'projects',demoProjectId,'project.json');
   const seed=JSON.parse(await fs.readFile(oldProjectFile,'utf8')),source=resolveSource(seed.source);
@@ -223,6 +223,30 @@ try{
     version:1,binding:cachedView.key,modelSha256:cachedView.modelSha256,steps:legacySteps,
     nativeSteps:nativeModelSteps(legacyModel,legacySteps,oldTopology)
   }});
+  if(process.argv.includes('--history-only')){
+    const mask=await api(paint(modeled.id)+'/commands',{revision:modeled.revision,operations:[
+      {op:'add',kind:'fill',patch:{name:'历史表面',maskEnabled:true,maskBase:.5}}
+    ]});
+    const authored=await api(paint(mask.id)+'/commands',{revision:mask.revision,operations:[
+      {op:'stroke',id:mask.paint.layers[0].id,target:'mask',
+        stroke:{radius:.12,opacity:1,hardness:.9,value:1,stamps:[[0,0,0,0,0,1]]}}
+    ]});
+    const oldBinding=authored.paint.layers[0].maskStrokes[0].surfaceBinding;
+    assert.deepEqual(authored.paint.surfaceBindings[oldBinding],modeled.modeling);
+    const converted=await api(paint(authored.id)+'/migrate-glb',{revision:authored.revision},201);
+    const bound=converted.paint.layers[0].maskStrokes[0].surfaceBinding;
+    assert.equal(converted.source.format,'glb');
+    assert.notEqual(bound,oldBinding);
+    assert.deepEqual(converted.modeling.steps,modeled.modeling.steps);
+    assert.deepEqual(converted.modeling.nativeSteps,modeled.modeling.nativeSteps);
+    assert.equal(converted.modeling.modelSha256,converted.source.files[converted.source.reviewSource]);
+    assert.deepEqual(converted.paint.surfaceBindings[bound],converted.modeling);
+    assert.deepEqual(await api(project(converted.id)),converted);
+    assert.deepEqual(await api(project(authored.id)),authored);
+    assert.equal(hash(await fs.readFile(originalBlend)),blendSha);
+    console.log('PASS migrated authored model steps, surface-bound mask and project reopen');
+    return;
+  }
   const configured=await api(paint(modeled.id)+'/commands',{revision:modeled.revision,operations:[
     {op:'renderAppearance',appearance:{viewTransform:'AgX',look:'AgX - Medium Low Contrast',exposure:.4,gamma:1.2}},
     {op:'renderOptics',optics:{enabled:true,focusMode:'target',focusDistance:10,fStop:2.8,blades:5,rotation:15,ratio:1.1}}
@@ -317,6 +341,10 @@ try{
   assert.deepEqual(rebaked.paintReport.files,edited.paintReport.files);
   if(process.platform!=='win32')assert.equal(await fs.readFile(calls,'utf8'),'invoked\n'.repeat(4));
   console.log('PASS one-time .blend migration, original material and UV, no cache, native modeling and paint edits, ZIP and clean restore:',zipFile);
+}
+
+try{
+  await verify();
 }finally{
   await browser?.close();
   await stop();

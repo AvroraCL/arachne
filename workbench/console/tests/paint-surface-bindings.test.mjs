@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {pythonExecutable} from './python-runtime.mjs';
 import {projectionIsCurrent} from '../public/paint-surface-state.mjs';
-import {encodeStrokeBlock,unpackStrokeBlock} from '../stroke-compaction.mjs';
+import {encodeStrokeBlock,rebindMigratedPaint,unpackStrokeBlock} from '../stroke-compaction.mjs';
 import {freezeOriginalBinding,pinSurfaceInputs,surfaceBindingKey,validateSurfaceBindings} from '../paint-surface-bindings.mjs';
 
 test('Rust mesh picks retain face priority and region masks stop at UV seams',t=>{
@@ -338,6 +338,33 @@ test('a corrupt compact stroke leaves all original GLB surface bindings unchange
   const original=structuredClone(paint);
   assert.throws(()=>freezeOriginalBinding(paint,oldSha),/无法读取压实笔触/);
   assert.deepEqual(paint,original);
+});
+
+test('legacy migration rekeys all authored projections, including compact masks in secondary texture sets',()=>{
+  const before=modeling(1),after={...modeling(1e-7),description:'侧盖 🧩'};
+  const old=surfaceBindingKey(before),next=surfaceBindingKey(after);
+  const stroke={radius:.12,hardness:1,opacity:1,value:1,stamps:[[0,0,0,0,0,1]],surfaceBinding:old};
+  const original={...stroke,surfaceBinding:'original'};
+  const mask={...encodeStrokeBlock([stroke,original]),inverted:true};
+  const paint={surfaceBindings:{[old]:before,original:null},sourceMaterials:{'侧盖':{mark:{surfaceBinding:old}}},
+    layers:[{kind:'decal',surfaceBinding:old}],
+    textureSets:{'外壳':{base:{color:'#bed0de'},layers:[{kind:'paint',maskStrokes:[mask]}]}}};
+  const saved=structuredClone(paint);
+  const rebound=rebindMigratedPaint(paint,{[old]:after,original:null});
+  validateSurfaceBindings(rebound);
+  assert.deepEqual(rebound.surfaceBindings,{[next]:after,original:null});
+  assert.equal(rebound.layers[0].surfaceBinding,next);
+  assert.equal(rebound.sourceMaterials['侧盖'].mark.surfaceBinding,next);
+  assert.deepEqual(rebound.textureSets['外壳'].base,paint.textureSets['外壳'].base);
+  const block=rebound.textureSets['外壳'].layers[0].maskStrokes[0];
+  assert.equal(block.inverted,true);
+  assert.deepEqual(unpackStrokeBlock(block,{mask:true,spatial:true}),[{...stroke,surfaceBinding:next},original]);
+  const invalid=structuredClone(paint);
+  invalid.textureSets['外壳'].layers[0].maskStrokes[0].strokeBlock='broken';
+  const unmodified=structuredClone(invalid);
+  assert.throws(()=>rebindMigratedPaint(invalid,{[old]:after,original:null}),/无法读取压实笔触/);
+  assert.deepEqual(invalid,unmodified);
+  assert.deepEqual(paint,saved);
 });
 
 test('Rust registration caches round-trip original numeric buffers, order and dtype through NumPy',t=>{
