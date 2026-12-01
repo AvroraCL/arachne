@@ -3,8 +3,8 @@ import {rmSync} from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {ROOT,read} from './store.mjs';
-import {paintInput,paintBakeFingerprint,verifyPaint,verifyPaintBake,renderChannels,nativePaintMaterial,reusablePaintBake,bakeMaterialStack} from './paint.mjs';
+import {ROOT,atomic,projectDir,read} from './store.mjs';
+import {paintInput,paintBakeFingerprint,verifyPaint,bakeExpectation} from './paint.mjs';
 import {preparePaintGeometry} from './project-model.mjs';
 import {createGeometryQueue} from './geometry-queue.mjs';
 import {cyclesResource} from './cycles-resource.mjs';
@@ -54,43 +54,23 @@ async function stageDocument(doc,quality,signal,listBakes){
   if(prior){cache.delete(key);cache.set(key,prior);return prior;}
   const binding=await verifyPaint(doc,{signal}),geometry=await preparePaintGeometry(doc,{signal,legacyScene:true});
   ensureRunning(signal);
-  let owned=null,report,out,nodeMaterial;
-  if(quality==='detail'){
-    const reused=await reusablePaintBake(doc,listBakes?.()||[],fingerprint,{binding,signal});
-    if(reused){report=reused.report;out=reused.folder;nodeMaterial=reused.nodeMaterial;}
-  }
+  const owned=await fs.mkdtemp(path.join(directory,'material-'));
   try{
-    if(!report){
-      owned=await fs.mkdtemp(path.join(directory,'material-'));out=path.join(owned,'paint');
-      const input=path.join(owned,'input.json'),draft=quality==='draft';
-      const compose={...paintInput(doc,binding),source:geometry.source,surfaceSources:geometry.surfaceSources,out,draft,renderView:true,bakeFingerprint:fingerprint};
-      await bakeMaterialStack(compose,input,(exe,args)=>runTool(exe,args,signal),{signal});
-      report=JSON.parse(await fs.readFile(path.join(out,'report.json'),'utf8'));
-      await verifyPaintBake(doc,report,out,{draft,binding,signal});
-      nodeMaterial=await nativePaintMaterial(doc,report,out,{signal});
-    }
-    // Blender opens sRGB or data textures directly. Resolve other source profiles
-    // once per material stage, using the same decoded texels as the native bake.
-    const profiled=nodeMaterial?.plan.nodes.filter(n=>n.type==='image'&&n.params.asset&&!['srgb','linear'].includes(n.params.colorSpace??'srgb'));
-    if(profiled?.length){
-      owned??=await fs.mkdtemp(path.join(directory,'material-'));
-      const input=path.join(owned,'source-profiles.json');
-      await fs.writeFile(input,JSON.stringify(profiled.map(n=>({
-        id:n.id,asset:n.params.asset,file:nodeMaterial.assets[n.params.asset],space:n.params.colorSpace
-      }))));
-      await runTool(paintToolsExecutable(),['material-profiles',input],signal);
-      nodeMaterial={...nodeMaterial,profiledImages:JSON.parse(await fs.readFile(path.join(owned,'profiled-images.json'),'utf8'))};
-    }
+    const draft=quality==='draft',input=path.join(owned,'input.json');
+    const compose={...paintInput(doc,binding),source:geometry.source,surfaceSources:geometry.surfaceSources,
+      out:path.join(owned,'paint'),draft,renderView:true,bakeFingerprint:fingerprint};
+    atomic(input,{compose,expected:bakeExpectation(doc,draft,binding,fingerprint),
+      jobsRoot:path.join(projectDir(doc.id),'jobs'),jobIds:draft?[]:(listBakes?.()||[]).map(({id})=>id),
+      textureSet:doc.textureSetName,sourceHash:geometry.report?.modelSha256||doc.source.files[doc.source.reviewSource],
+      roundId:key});
+    await runTool(paintToolsExecutable(),['stage-cycles-material',input],signal);
     ensureRunning(signal);
-    const color=path.join(out,'f_16xl_BaseColor.png');
-    const stage={owned,source:geometry.source,sourceHash:geometry.report?.modelSha256||doc.source.files[doc.source.reviewSource],
-      color,channels:renderChannels(report,out),nodeMaterial,
-      texture:{kind:'paint',roundId:key,sha256:report.files['f_16xl_BaseColor.png']}};
+    const stage={owned,...JSON.parse(await fs.readFile(path.join(owned,'stage.json'),{encoding:'utf8',signal}))};
     cache.set(key,stage);
     await trimCache(key);
     return stage;
   }catch(error){
-    if(owned)await fs.rm(owned,{recursive:true,force:true});
+    await fs.rm(owned,{recursive:true,force:true});
     throw error;
   }
 }

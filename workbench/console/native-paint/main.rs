@@ -1,6 +1,7 @@
 mod archive_json;
 mod blender_runtime;
 mod compact_json;
+mod cycles_material_stage;
 mod editable_manifest;
 mod file_checks;
 mod icc_profiles;
@@ -139,6 +140,7 @@ fn main() -> ExitCode {
             arachne_paint::export_model_glb(Path::new(config))
         }
         [command, config] if command == "bake-material-fills" => arachne_paint::bake_material_fills(Path::new(config)),
+        [command, config] if command == "stage-cycles-material" => cycles_material_stage::run(Path::new(config)),
         [command, config] if command == "material-profiles" => arachne_paint::stage_material_profiles(Path::new(config)),
         [command, directory, family @ ..] if command == "generate-icc-profiles" && family.len() <= 1 =>
             icc_profiles::generate(Path::new(directory), family.first().map_or("all", |value| value.to_str().unwrap_or_default())),

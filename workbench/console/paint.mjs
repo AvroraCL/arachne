@@ -10,7 +10,7 @@ import {imageLayersThrough,previewImageLayers,selectionImageLayers} from './publ
 import {applyImageCombine,imageCombineLabels,planImageCombine} from './public/image-layer-combine.mjs';
 import {imageStrokeQueueLimit,strokeHeader} from './public/image-stroke-queue.mjs';
 import {validateObjectNames} from './public/scene-object-names.mjs';
-import {paintChannels,legacyChannels,channelSpecs,activePaintChannels} from './public/paint-channels.mjs';
+import {paintChannels,channelSpecs,activePaintChannels} from './public/paint-channels.mjs';
 import {validateLibraries,libraryOperation} from './public/paint-library.mjs';
 import {compileMaterialGraph,compilePaintMaterials} from './public/material-graph.mjs';
 import {pinSurfaceInputs,validateSurfaceBindings} from './paint-surface-bindings.mjs';
@@ -1182,37 +1182,13 @@ export async function verifyPaintBake(doc,report,folder,{draft=false,binding,sig
     report?.bakeFingerprint===undefined?undefined:paintBakeFingerprint(doc));
   await paintBakeFiles({action:'verify',folder,report,...expected},{signal});
 }
-const bakeExpectation=(doc,draft,bindingFingerprint,bakeFingerprint)=>({
+export const bakeExpectation=(doc,draft,bindingFingerprint,bakeFingerprint)=>({
   draft,revision:doc.revision,assetFingerprints:Object.keys(doc.paint.assets),
   materialFingerprint:materialFingerprint(doc),bindingFingerprint,bakeFingerprint,allowLegacyFiles:!extendedPaint(doc)
 });
 function locateBakedMaps(maps,folder){
   for(const map of Object.values(maps))map.file=path.join(folder,map.file);
   return maps;
-}
-export const renderChannels=(report,folder)=>locateBakedMaps(
-  processMaterialDelivery({action:'legacyChannels',report:deliveryReport(report)}),folder);
-export async function nativePaintMaterial(doc,report,folder,{signal}={}){
-  if(!doc.paint.materialGraph)return null;
-  const sources=await paintBakeFiles({action:'graph',folder,report},{signal});
-  return paintGraphMaterial(doc,report,folder,sources);
-}
-function paintGraphMaterial(doc,report,folder,sources){
-  const graph=doc.paint.materialGraph;
-  const paint={},paintSha256={};
-  for(const [name,{file,sha256}] of Object.entries(sources)){
-    paint[name]=path.join(folder,file);
-    paintSha256[name]=sha256;
-  }
-  const compiled=compilePaintMaterials(doc.paint);
-  return {activeChannels:report.activeChannels||legacyChannels,graph,plan:compiled.materialPlan,
-    fingerprint:compiledMaterialFingerprint(doc,compiled),paint,paintSha256,assets:materialAssetPaths(doc)};
-}
-export async function reusablePaintBake(doc,jobs,fingerprint,{binding,signal}={}){
-  const match=await findReusablePaintBake(doc,jobs,fingerprint,{binding,signal});
-  if(!match)return null;
-  const {report,folder,sources}=match;
-  return {report,folder,nodeMaterial:sources?paintGraphMaterial(doc,report,folder,sources):null};
 }
 async function findReusablePaintBake(doc,jobs,fingerprint,{binding,signal,staging}){
   if(!jobs.length)return null;

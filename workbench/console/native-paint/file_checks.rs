@@ -89,9 +89,9 @@ pub(crate) fn verify(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct BakeExpectation {
-    revision: u64,
-    draft: bool,
+pub(crate) struct BakeExpectation {
+    pub(crate) revision: u64,
+    pub(crate) draft: bool,
     asset_fingerprints: Vec<String>,
     material_fingerprint: Option<String>,
     binding_fingerprint: String,
@@ -125,8 +125,8 @@ enum BakeRequest {
 }
 
 #[derive(Serialize)]
-struct BakeFailure {
-    message: String,
+pub(crate) struct BakeFailure {
+    pub(crate) message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     code: Option<&'static str>,
 }
@@ -157,7 +157,7 @@ fn check_file(check: &Check, buffer: &mut [u8]) -> Result<(), Reason> {
         .and_then(|file| verify_reader(file, check, buffer))
 }
 
-fn check_bake(
+pub(crate) fn check_bake(
     folder: &Path,
     report: &Value,
     expected: &BakeExpectation,
@@ -221,7 +221,7 @@ fn check_bake(
     Ok(())
 }
 
-fn check_graph(folder: &Path, report: &Value, buffer: &mut [u8]) -> Result<Value, BakeFailure> {
+pub(crate) fn check_graph(folder: &Path, report: &Value, buffer: &mut [u8]) -> Result<Value, BakeFailure> {
     let mut sources = serde_json::Map::new();
     for (channel, name) in baked_material_files() {
         if report["files"][name].as_str().is_none_or(str::is_empty) {
@@ -288,7 +288,7 @@ fn copy_bake(
     Ok(())
 }
 
-fn reusable_bake(
+pub(crate) fn reusable_bake(
     jobs_root: &Path,
     job_ids: &[String],
     texture_set: Option<&str>,

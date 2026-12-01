@@ -1419,6 +1419,11 @@ fn material_catalog() -> Result<Value> {
 }
 
 pub fn bake_material_fills(config: &Path) -> Result<()> {
+    let directory = config.parent().ok_or("烘焙配置路径无效")?;
+    bake_material_fills_input(BufReader::new(File::open(config)?), directory)
+}
+
+pub fn bake_material_fills_input(input: impl std::io::Read, directory: &Path) -> Result<()> {
     let Job {
         source,
         paint,
@@ -1429,7 +1434,7 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
         render_view,
         out,
         mut inputs,
-    } = serde_json::from_reader(BufReader::new(File::open(config)?))?;
+    } = serde_json::from_reader(input)?;
     let step = if inputs.draft { 4 } else { 1 };
     let has_requested_surface = paint.layers.iter().any(|layer| {
         layer["fillProjection"]["mode"] == "triplanar"
@@ -1458,7 +1463,7 @@ pub fn bake_material_fills(config: &Path) -> Result<()> {
         &assets,
         material_plan,
         fill_material_plans,
-        DocumentRasters::baking(config.parent().ok_or("烘焙配置路径无效")?.to_owned()),
+        DocumentRasters::baking(directory.to_owned()),
         StackOptions {
             side: crate::glb_surface_cache::ATLAS / step,
             current: inputs.model_fingerprint.as_deref().unwrap_or("original"),
