@@ -1,9 +1,8 @@
 """Fit a disposable camera for renders without an explicit viewport camera."""
 import bpy
 from mathutils import Matrix, Quaternion, Vector
-from bpy_extras.object_utils import world_to_camera_view
 from blender_shader_nodes import read_blender_plan
-from camera_framing import fit_camera, frame_bounds, model_extent, track_camera, viewport_camera
+from camera_framing import fit_camera, frame_bounds, model_extent, track_camera, viewport_camera, world_points
 from blender_render_optics import apply_render_optics
 
 
@@ -20,17 +19,17 @@ def model_bounds(scene):
     objects = [obj for obj in scene.objects if obj in visible and obj.type == 'MESH' and not obj.hide_render]
     selected = read_blender_plan('arachne_blender_framing_objects_v1', [obj.name for obj in objects])
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    points, names = [], []
+    bounds, names = [], []
     for index in selected:
         obj = objects[index]
         evaluated = obj.evaluated_get(depsgraph)
         if not len(evaluated.data.vertices):
             continue
-        points.extend(evaluated.matrix_world @ Vector(point) for point in evaluated.bound_box)
+        bounds.append((evaluated.matrix_world, evaluated.bound_box))
         names.append(obj.name)
-    if not points:
+    if not bounds:
         raise ValueError('场景没有可取景的模型表面')
-    return points, names
+    return world_points(bounds), names
 
 
 def model_center_size(points):
@@ -73,7 +72,8 @@ def fit_render_camera(scene, optics=None):
     optical_state = apply_render_optics(camera, optics, distance)
     bpy.context.view_layer.update()
     bounds, inside = frame_bounds(
-        (world_to_camera_view(scene, camera, point) for point in points), data.clip_start, data.clip_end)
+        points, camera.matrix_world.normalized().inverted(), data.view_frame(scene=scene), ortho,
+        data.clip_start, data.clip_end)
     if not inside:
         raise ValueError('默认相机未完整包含模型，请调整视角后重试')
     return {'mode':'auto_fit', 'projection':data.type, 'matrixWorld':[list(row) for row in camera.matrix_world],

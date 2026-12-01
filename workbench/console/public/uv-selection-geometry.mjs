@@ -1461,7 +1461,7 @@ export const modelGeometryCacheKind=(edited,textureSet,native,preserved,localReg
 export const modelGeometryCacheKey=request=>projectJSON('model_geometry_cache_key',request);
 export const legacyViewportCacheKeys=(sourceSha,material,bound=null)=>
   projectJSON('legacy_viewport_cache_keys',[sourceSha,material,bound]);
-export const legacyTopologyCacheTag=(model,exporter)=>projectJSON('legacy_topology_tag',[model,exporter]);
+export const legacyTopologyCacheTag=model=>projectJSON('legacy_topology_tag',model);
 export const checkModelGeometryReport=(bytes,fingerprint,sourceSha256)=>
   projectJSON('check_model_geometry_report',{fingerprint,sourceSha256},bytes);
 

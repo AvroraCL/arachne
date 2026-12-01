@@ -9,7 +9,7 @@ use std::{
     slice::{from_raw_parts, from_raw_parts_mut},
 };
 
-type Matrix = [[f32; 4]; 4];
+pub(crate) type Matrix = [[f32; 4]; 4];
 type Point = [f32; 3];
 
 fn dot(row: [f32; 4], column: [f32; 4]) -> f32 {
@@ -23,7 +23,7 @@ fn multiply(left: &Matrix, right: &Matrix) -> Matrix {
     left.map(|row| std::array::from_fn(|j| dot(row, right.map(|column| column[j]))))
 }
 
-fn transform_point(matrix: &Matrix, [x, y, z]: Point) -> Point {
+pub(crate) fn transform_point(matrix: &Matrix, [x, y, z]: Point) -> Point {
     std::array::from_fn(|i| dot(matrix[i], [x, y, z, 1.0]))
 }
 

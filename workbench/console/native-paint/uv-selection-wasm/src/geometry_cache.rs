@@ -89,9 +89,10 @@ pub(super) fn viewport_keys(bytes: &[u8]) -> Result<Vec<String>, &'static str> {
 }
 
 pub(super) fn topology_tag(bytes: &[u8]) -> Result<String, &'static str> {
-    let (model, exporter): (&RawValue, &RawValue) =
-        serde_json::from_slice(bytes).map_err(|_| INVALID_VIEWPORT)?;
-    let key = digest((model, exporter))?;
+    // Preserve sidecars from the old model_topology.py annotation exporter.
+    const ANNOTATION_VERSION: &str = "fba8f7ce7d187551b0e6dea34687cd2b416b0dd5fb2abfd1c98c30500a2259bb";
+    let model: &RawValue = serde_json::from_slice(bytes).map_err(|_| INVALID_VIEWPORT)?;
+    let key = digest((model, ANNOTATION_VERSION))?;
     Ok(format!("topology-{}", &key[..20]))
 }
 

@@ -2,8 +2,9 @@
 
 use crate::{blender_json::return_plan, legacy_blender_surface::is_scene_background};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     mem::MaybeUninit,
     slice::{from_raw_parts, from_raw_parts_mut},
 };
@@ -13,6 +14,32 @@ struct Mesh {
     name: String,
     vertices: usize,
     empty_slots: Vec<usize>,
+    topology: Option<TopologySource>,
+}
+
+#[derive(Deserialize)]
+struct TopologySource {
+    data: u64,
+    polygons: usize,
+}
+
+#[derive(Deserialize)]
+struct Scene {
+    meshes: Vec<Mesh>,
+    topology: bool,
+}
+
+#[derive(Serialize)]
+struct Attribute {
+    name: &'static str,
+    domain: &'static str,
+    count: usize,
+}
+
+#[derive(Serialize)]
+struct Annotation {
+    mesh: usize,
+    attributes: [Attribute; 2],
 }
 
 #[derive(Serialize)]
@@ -20,15 +47,27 @@ struct Plan {
     meshes: Vec<usize>,
     vertex_count: usize,
     empty_slots: Vec<[usize; 2]>,
+    annotations: Vec<Annotation>,
+    export: Value,
 }
 
-fn plan(meshes: Vec<Mesh>) -> Result<Plan, &'static str> {
+fn plan(scene: Scene) -> Result<Plan, &'static str> {
+    let mut export = json!({
+        "export_format":"GLB", "use_selection":true,
+        "export_texcoords":true, "export_normals":true,
+        "export_cameras":false, "export_lights":false,
+        "export_animations":false, "export_apply":false
+    });
+    export[if scene.topology { "export_attributes" } else { "export_extras" }] = json!(true);
     let mut plan = Plan {
         meshes: Vec::new(),
         vertex_count: 0,
         empty_slots: Vec::new(),
+        annotations: Vec::new(),
+        export,
     };
-    for (index, mesh) in meshes.into_iter().enumerate() {
+    let mut shared = HashSet::new();
+    for (index, mesh) in scene.meshes.into_iter().enumerate() {
         if is_scene_background(&mesh.name) {
             continue;
         }
@@ -36,6 +75,15 @@ fn plan(meshes: Vec<Mesh>) -> Result<Plan, &'static str> {
         plan.vertex_count += mesh.vertices;
         plan.empty_slots
             .extend(mesh.empty_slots.into_iter().map(|slot| [index, slot]));
+        if let Some(source) = mesh.topology.filter(|source| source.polygons > 0 && shared.insert(source.data)) {
+            plan.annotations.push(Annotation {
+                mesh: index,
+                attributes: [
+                    Attribute { name: "_arachne_vertex", domain: "POINT", count: mesh.vertices },
+                    Attribute { name: "_arachne_polygon", domain: "FACE", count: source.polygons },
+                ],
+            });
+        }
     }
     if plan.meshes.is_empty() {
         return Err("Source scene contains no model meshes");
@@ -162,12 +210,12 @@ pub unsafe extern "C" fn arachne_legacy_viewport_materials_v1(
 /// # Safety
 /// Input contains length readable bytes. Size is writable and disjoint.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_legacy_viewport_scene_v1(
+pub unsafe extern "C" fn arachne_legacy_viewport_scene_v2(
     input: *const u8,
     length: usize,
     size: &mut usize,
 ) -> *mut u8 {
-    let result = serde_json::from_slice::<Vec<Mesh>>(unsafe { from_raw_parts(input, length) })
+    let result = serde_json::from_slice::<Scene>(unsafe { from_raw_parts(input, length) })
         .map_err(|_| "旧视口场景数据无效")
         .and_then(plan)
         .map(|value| serde_json::to_vec(&value));

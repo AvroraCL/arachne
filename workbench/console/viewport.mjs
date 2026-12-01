@@ -13,7 +13,6 @@ import {readViewportManifestFiles,verifyRegisteredViewport} from './model-bindin
 
 const work=new Map();
 const exporter=path.join(ROOT,'viewport_export.py');
-const topologyExporter=path.join(ROOT,'model_topology.py');
 const fingerprints=new Map(),manifests=new Map();
 async function stamp(file){
   try{
@@ -113,7 +112,7 @@ async function topologyLocation(doc){
   if(!fs.existsSync(baseline)||!fs.existsSync(path.join(dir,'metadata.json')))return null;
   const modelSha256=await fingerprint(baseline);
   if(doc.source.format==='glb')return {key:key+'/topology',dir,tag:'topology',baseline,modelSha256,out:path.join(dir,'topology.json')};
-  const tag=legacyTopologyCacheTag(modelSha256,await fingerprint(topologyExporter));
+  const tag=legacyTopologyCacheTag(modelSha256);
   return {key:key+'/'+tag,dir,tag,baseline,modelSha256,out:path.join(dir,tag+'.json')};
 }
 export async function viewportTopology(doc,start=false){
@@ -133,7 +132,7 @@ export async function viewportTopology(doc,start=false){
     const blender=blenderExecutable();
     const source=doc.source.reviewSource;
     const legacyViewport={kind:'topology',source,sourceSha256:doc.source.files[source],baseline,modelSha256,out};
-    launch(key,()=>spawnOwnedWorker(blender,blenderScriptArgs(topologyExporter,[],{factory:false}),
+    launch(key,()=>spawnOwnedWorker(blender,blenderScriptArgs(exporter,[],{factory:false}),
       {cwd:ROOT,legacyViewport}),log,ready,failure,stopOwnedWorker);
   }
   return {status:'running'};

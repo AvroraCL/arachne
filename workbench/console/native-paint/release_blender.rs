@@ -22,7 +22,6 @@ const SCRIPTS: &[&str] = &[
     "camera_framing.py",
     "cycles_render.py",
     "cycles_viewport_worker.py",
-    "model_topology.py",
     "native_paint_library.py",
     "project_model.py",
     "viewport_export.py",

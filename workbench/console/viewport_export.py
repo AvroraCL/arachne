@@ -9,7 +9,7 @@ import bpy
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from blender_uv import write_uv_stream
 from blender_shader_nodes import read_blender_plan
-from blender_viewport import select_viewport_meshes, viewport_meshes
+from blender_viewport import export_viewport_meshes, viewport_meshes
 
 
 def export_viewport(config):
@@ -17,7 +17,7 @@ def export_viewport(config):
     out = Path(config['out'])
     out.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.open_mainfile(filepath=str(source), load_ui=False)
-    meshes, vertices = viewport_meshes()
+    meshes, vertices, options = viewport_meshes()
     write_uv_stream(out / 'viewport-uv-before.bin', meshes)
     slots = [obj.material_slots for obj in meshes]
     request = {
@@ -47,11 +47,7 @@ def export_viewport(config):
         else:
             source_mesh, source_slot = edit['source']
             destination.material = slots[source_mesh][source_slot].material
-    select_viewport_meshes(meshes)
-    bpy.ops.export_scene.gltf(filepath=str(out / 'model.glb'), export_format='GLB',
-                              use_selection=True, export_extras=True, export_texcoords=True,
-                              export_normals=True, export_cameras=False, export_lights=False,
-                              export_animations=False, export_apply=False)
+    export_viewport_meshes(out / 'model.glb', meshes, options)
     write_uv_stream(out / 'viewport-uv-after.bin', meshes)
     scene = {
         'mesh_count': len(meshes),
@@ -63,4 +59,9 @@ def export_viewport(config):
 
 if __name__ == '__main__':
     config = json.loads(Path(sys.argv[sys.argv.index('--') + 1]).read_text(encoding='utf-8'))
-    export_viewport(config)
+    if 'annotated' in config:
+        bpy.ops.wm.open_mainfile(filepath=config['source'], load_ui=False)
+        meshes, _, options = viewport_meshes(topology=True)
+        export_viewport_meshes(config['annotated'], meshes, options)
+    else:
+        export_viewport(config)

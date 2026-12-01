@@ -2,10 +2,15 @@
 
 use crate::render_camera_math::resolve_lens;
 use crate::{
-    blender_json::return_plan, legacy_blender_surface::is_scene_background,
+    blender_json::return_plan,
+    blender_model::{transform_point, Matrix},
+    legacy_blender_surface::is_scene_background,
     mesh_vectors::blender_dot,
 };
-use std::slice::from_raw_parts;
+use std::{
+    mem::MaybeUninit,
+    slice::{from_raw_parts, from_raw_parts_mut},
+};
 
 type Point = [f32; 3];
 type Bounds = [[f64; 2]; 3];
@@ -31,8 +36,11 @@ pub unsafe extern "C" fn arachne_blender_framing_objects_v1(
     return_plan(result, size)
 }
 
-fn bounds(points: &[Point]) -> Option<Bounds> {
-    let first = *points.first()?;
+fn bounds(mut points: impl Iterator<Item = Point>) -> Option<Bounds> {
+    let first = points.next()?;
+    if first.iter().any(|value| !value.is_finite()) {
+        return None;
+    }
     let mut result = first.map(|value| [f64::from(value); 2]);
     for point in points {
         for (&value, [low, high]) in point.iter().zip(&mut result) {
@@ -51,6 +59,28 @@ fn bounds(points: &[Point]) -> Option<Bounds> {
     Some(result)
 }
 
+#[repr(C)]
+pub struct ObjectBounds {
+    world: Matrix,
+    corners: [Point; 8],
+}
+
+/// # Safety
+/// Objects holds count initialized, aligned entries. Output holds the same
+/// number of writable corner arrays. The buffers are disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_camera_world_bounds_v1(
+    objects: *const ObjectBounds,
+    count: usize,
+    output: *mut MaybeUninit<[Point; 8]>,
+) {
+    let objects = unsafe { from_raw_parts(objects, count) };
+    let output = unsafe { from_raw_parts_mut(output, count) };
+    for (object, output) in objects.iter().zip(output) {
+        output.write(object.corners.map(|corner| transform_point(&object.world, corner)));
+    }
+}
+
 struct CameraFit {
     ortho_scale: f64,
     distance: f64,
@@ -66,7 +96,7 @@ fn fit(
     source_distance: f64,
 ) -> Option<CameraFit> {
     const MARGIN: f64 = 1.08;
-    let limits = bounds(points)?;
+    let limits = bounds(points.iter().copied())?;
     let mut extent = [0.0_f64; 2];
     for &[x, y, z] in frame {
         let depth = if ortho { 1.0 } else { f64::from(z) };
@@ -131,7 +161,7 @@ pub unsafe extern "C" fn arachne_camera_model_extent_v1(
     if count == 0 {
         return false;
     }
-    let Some(limits) = bounds(unsafe { from_raw_parts(points, count) }) else {
+    let Some(limits) = bounds(unsafe { from_raw_parts(points, count) }.iter().copied()) else {
         return false;
     };
     let span = limits.map(|[low, high]| high as f32 - low as f32);
@@ -148,12 +178,39 @@ pub struct FrameBounds {
     inside: bool,
 }
 
+fn project_frame([x, y, z]: Point, frame: &[Point; 4], ortho: bool) -> Point {
+    let depth = -z;
+    if !ortho && depth == 0.0 {
+        return [0.5, 0.5, 0.0];
+    }
+    let project = |corner: usize, axis: usize| {
+        let position = frame[corner];
+        if ortho {
+            position[axis]
+        } else {
+            // Blender converts the divisor to f32 before the vector op.
+            let divisor = (f64::from(position[2]) / f64::from(depth)) as f32;
+            -(position[axis] * divisor.recip())
+        }
+    };
+    let normalize = |value: f32, low: f32, high: f32| {
+        let [value, low, high] = [value, low, high].map(f64::from);
+        ((value - low) / (high - low)) as f32
+    };
+    let x = normalize(x, project(2, 0), project(1, 0));
+    let y = normalize(y, project(1, 1), project(0, 1));
+    [x, y, depth]
+}
+
 /// # Safety
 /// Points contains count aligned entries. Output is writable and disjoint.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_camera_frame_bounds_v1(
+pub unsafe extern "C" fn arachne_camera_frame_bounds_v2(
     points: *const Point,
     count: usize,
+    inverse: &Matrix,
+    frame: &[Point; 4],
+    ortho: bool,
     clip_start: f64,
     clip_end: f64,
     output: &mut FrameBounds,
@@ -161,7 +218,11 @@ pub unsafe extern "C" fn arachne_camera_frame_bounds_v1(
     if count == 0 {
         return false;
     }
-    let Some(result) = bounds(unsafe { from_raw_parts(points, count) }) else {
+    let points = unsafe { from_raw_parts(points, count) };
+    let projected = points
+        .iter()
+        .map(|&point| project_frame(transform_point(inverse, point), frame, ortho));
+    let Some(result) = bounds(projected) else {
         return false;
     };
     let [x, y, [nearest, farthest]] = result;
@@ -254,11 +315,11 @@ pub struct SceneCameraFit {
 }
 
 /// # Safety
-/// Points contains count writable, aligned entries and is exclusive to this
-/// call. The placement and output are disjoint from those entries.
+/// Points contains count readable, aligned entries. The placement and output
+/// are disjoint from those entries.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_fit_blender_camera_v2(
-    points: *mut Point,
+pub unsafe extern "C" fn arachne_fit_blender_camera_v3(
+    points: *const Point,
     count: usize,
     placement: &CameraPlacement,
     output: &mut SceneCameraFit,
@@ -266,11 +327,12 @@ pub unsafe extern "C" fn arachne_fit_blender_camera_v2(
     if count == 0 {
         return false;
     }
-    let points = unsafe { std::slice::from_raw_parts_mut(points, count) };
+    let points = unsafe { from_raw_parts(points, count) };
     let relative = |point: Point| std::array::from_fn(|i| point[i] - placement.center[i]);
-    for point in &mut *points {
-        *point = rotate(placement.inverse, relative(*point));
-    }
+    let local: Vec<_> = points
+        .iter()
+        .map(|&point| rotate(placement.inverse, relative(point)))
+        .collect();
     let offset = relative(placement.source_position);
     let source_distance = if placement.ortho {
         blender_dot(offset, offset).sqrt()
@@ -279,7 +341,7 @@ pub unsafe extern "C" fn arachne_fit_blender_camera_v2(
     };
     let size = placement.size.max(1e-5);
     let Some(result) = fit(
-        points,
+        &local,
         &placement.frame,
         placement.ortho,
         size,
@@ -391,12 +453,12 @@ mod tests {
         assert_eq!(ortho.ortho_scale, 2.16);
         assert_eq!(ortho.distance, 16.0);
         assert_eq!(ortho.farthest, 17.0);
-        assert_eq!(bounds(&points), Some([[-4., 0.], [0., 2.], [-1., 3.]]));
+        assert_eq!(bounds(points.into_iter()), Some([[-4., 0.], [0., 2.], [-1., 3.]]));
     }
 
     #[test]
     fn rejects_nonfinite_bounds_and_degenerate_camera_frames() {
-        assert!(bounds(&[[f32::NAN, 0.0, 0.0]]).is_none());
+        assert!(bounds([[f32::NAN, 0.0, 0.0]].into_iter()).is_none());
         assert!(fit(&[[0.0; 3]], &[[0.0; 3]; 4], false, 1.0, 0.0).is_none());
         assert!(fit(&[], &[[1.0; 3]; 4], true, 1.0, 0.0).is_none());
     }
