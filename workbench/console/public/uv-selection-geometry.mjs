@@ -1158,6 +1158,14 @@ function projectJSON(entry,request,contents,tail){
   return projectReply(entry,request,readProjectJSON,contents,tail);
 }
 
+export const processEditorProject=request=>projectJSON('process_editor_project',request);
+
+export function sameEditorRevision(current,incoming){
+  if(typeof current?.revision!=='number'||typeof incoming?.revision!=='number')return false;
+  requireKernel();
+  return Boolean(kernel.same_editor_revision(current.id===incoming.id,current.revision,incoming.revision));
+}
+
 export function validSelectionGeometry(shape,rect,image=false,required=true){
   const {polygon,regions,feather,coverage}=shape;
   if(polygon===undefined&&regions===undefined&&feather===undefined&&coverage===undefined){

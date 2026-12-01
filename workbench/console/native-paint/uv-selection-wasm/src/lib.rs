@@ -35,6 +35,7 @@ mod pen_session;
 #[path = "../../document_dimensions.rs"]
 mod document_dimensions;
 mod draft;
+mod editor_project;
 #[path = "../../drawing_blend_mode.rs"]
 mod drawing_blend_mode;
 mod drawing_mask;
@@ -1036,6 +1037,12 @@ mod wasm {
     pub unsafe extern "C" fn process_preview_request(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::preview_request::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn process_editor_project(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::editor_project::process(bytes))
     }
 
     #[no_mangle]

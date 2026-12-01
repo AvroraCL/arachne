@@ -185,6 +185,30 @@ test('queued edits reject stale origins and queued undo never travels into anoth
   const queued=state.travel('undo');state.publish({id:'b',revision:0,paint:{}});await assert.rejects(queued,/切换/);assert.equal(state.document.id,'b');assert.equal(state.document.revision,0);
 });
 
+test('reopening the same project supersedes pending writes and history requests',async()=>{
+  const response=Promise.withResolvers(),started=Promise.withResolvers();
+  let writes=0,travels=0;
+  const shared=createProjectState({write(){writes++;started.resolve();return response.promise;},
+    travel(){travels++;},draft(){},selectLayer(){},selectResource(){}});
+  const a={id:'a',revision:3,paint:{}},b={id:'b',revision:0,paint:{}};
+  shared.publish(a);
+  const writing=shared.commands([{}]);
+  await started.promise;
+  const oldOrigin=shared.origin();
+  const queued=assert.rejects(shared.commands([{}],oldOrigin),/修订/);
+  const undo=assert.rejects(shared.travel('undo'),/切换/);
+  shared.publish(b);
+  const reopened={...a};
+  shared.publish(reopened);
+  shared.publishFrame({request:{...oldOrigin,revision:'3'}});
+  assert.equal(shared.frame,null);
+  response.resolve({...a,revision:4});
+  await Promise.all([writing,queued,undo]);
+  assert.equal(shared.document,reopened);
+  assert.deepEqual([writes,travels],[1,0]);
+  assert.equal(shared.frame,null);
+});
+
 
 test('material and image panels have fixed editor identities and safe one-time layout migration',()=>{
   const drawing=workspacePreset('drawing'),material=workspacePreset('material');
