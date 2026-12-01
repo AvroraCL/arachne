@@ -1,10 +1,11 @@
 //! Plan editable Blender shader nodes from a frozen workbench material graph.
 
-use crate::{blender_json::return_plan, transfer::decode_srgb64};
+use crate::{blender_json::return_plan, file_hash::file_sha256, transfer::decode_srgb64};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 use std::slice::from_raw_parts;
 use std::sync::LazyLock;
 
@@ -752,35 +753,108 @@ fn compile(cfg: &Config) -> Result<Vec<PlannedNode<'_>>> {
         .collect()
 }
 
-/// # Safety
-/// Input has length readable bytes and size is writable and disjoint. Release
-/// the result with arachne_free_document_png_v1 using the returned size.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_blender_shader_graph_v1(
-    input: *const u8,
-    length: usize,
-    size: &mut usize,
-) -> *mut u8 {
-    let request = unsafe { from_raw_parts(input, length) };
-    let reply = serde_json::from_slice(request)
-        .map_err(|_| INVALID)
-        .and_then(|cfg| compile(&cfg).map(|nodes| serde_json::to_vec(&nodes)));
-    return_plan(reply, size)
+#[derive(Deserialize)]
+struct FrozenGraph {
+    #[serde(flatten)]
+    input: Config,
+    fingerprint: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FrozenMaterial {
+    color: String,
+    color_sha256: Option<String>,
+    channels: Option<IndexMap<String, BakedChannel>>,
+    node_material: Option<FrozenGraph>,
+}
+
+#[derive(Serialize)]
+struct GraphRecipe<'a> {
+    fingerprint: &'a str,
+    recipes: Vec<PlannedNode<'a>>,
+}
+
+#[derive(Serialize)]
+struct MaterialRecipe<'a> {
+    color: &'a str,
+    channels: Option<BakedBindings<'a>>,
+    graph: Option<GraphRecipe<'a>>,
+}
+
+fn material_recipe(input: &FrozenMaterial) -> std::result::Result<MaterialRecipe<'_>, String> {
+    let graph = input
+        .node_material
+        .as_ref()
+        .map(|graph| {
+            compile(&graph.input).map(|recipes| GraphRecipe {
+                fingerprint: &graph.fingerprint,
+                recipes,
+            })
+        })
+        .transpose()?;
+    let channels = input
+        .channels
+        .as_ref()
+        .filter(|channels| !channels.is_empty())
+        .map(baked_bindings);
+    let mut digests = HashMap::<&str, String>::new();
+    let mut verify = |file, expected| -> std::result::Result<bool, String> {
+        use std::collections::hash_map::Entry;
+        let digest = match digests.entry(file) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(
+                file_sha256(Path::new(file)).map_err(|error| format!("{file}: {error}"))?,
+            ),
+        };
+        Ok(digest.as_str() == expected)
+    };
+    if let Some(expected) = &input.color_sha256 {
+        if !verify(&input.color, expected.as_str())? {
+            return Err("贴图指纹已变化".into());
+        }
+    }
+    if let Some(channels) = &channels {
+        for (name, texture) in &channels.textures {
+            if !verify(texture.file, texture.report.sha256)? {
+                return Err(format!("UV fingerprint changed: {name}"));
+            }
+        }
+    }
+    if let Some(graph) = &graph {
+        for node in graph.recipes.iter().flat_map(|recipe| &recipe.recipe.nodes) {
+            if let Some(texture) = &node.texture {
+                if let Some(expected) = texture.sha256 {
+                    if !verify(texture.file, expected)? {
+                        return Err("Material graph input fingerprint changed".into());
+                    }
+                }
+            }
+        }
+    }
+    Ok(MaterialRecipe {
+        color: &input.color,
+        channels,
+        graph,
+    })
 }
 
 /// # Safety
 /// Input has length readable bytes and size is writable and disjoint. Release
 /// the result with arachne_free_document_png_v1 using the returned size.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_blender_channel_bindings_v1(
+pub unsafe extern "C" fn arachne_blender_material_recipe_v1(
     input: *const u8,
     length: usize,
     size: &mut usize,
 ) -> *mut u8 {
     let request = unsafe { from_raw_parts(input, length) };
-    let reply = serde_json::from_slice(request)
-        .map_err(|_| "Cycles 冻结贴图通道无效")
-        .map(|channels| serde_json::to_vec(&baked_bindings(&channels)));
+    let reply = serde_json::from_slice::<FrozenMaterial>(request)
+        .map_err(|_| "Cycles 冻结材质参数无效")
+        .map(|input| match material_recipe(&input) {
+            Ok(plan) => serde_json::to_vec(&plan),
+            Err(error) => serde_json::to_vec(&json!({"error": error})),
+        });
     return_plan(reply, size)
 }
 

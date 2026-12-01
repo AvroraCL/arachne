@@ -43,9 +43,9 @@ enum World {
 #[derive(Serialize)]
 #[serde(tag = "action", rename_all = "lowercase")]
 enum WorldEdit {
-    Enable { color: [f32; 3], strength: f64 },
+    Enable { node: Value },
     Set { index: usize, strength: f64 },
-    Multiply { index: usize, factor: f64 },
+    Multiply { index: usize, node: Value },
 }
 
 #[derive(Deserialize)]
@@ -77,6 +77,10 @@ struct LightReport {
     energy: f64,
 }
 
+fn background_node(color: [f64; 4], strength: f64) -> Value {
+    json!({"kind": "ShaderNodeBackground", "inputs": [["Color", color], ["Strength", strength]]})
+}
+
 fn world_edits(world: Option<World>, gain: f64) -> (usize, Vec<WorldEdit>) {
     let mut edits = Vec::new();
     let backgrounds = match world {
@@ -84,8 +88,15 @@ fn world_edits(world: Option<World>, gain: f64) -> (usize, Vec<WorldEdit>) {
         Some(World::Flat { color }) => {
             if gain != 1.0 {
                 edits.push(WorldEdit::Enable {
-                    color,
-                    strength: gain,
+                    node: background_node(
+                        [
+                            f64::from(color[0]),
+                            f64::from(color[1]),
+                            f64::from(color[2]),
+                            1.0,
+                        ],
+                        gain,
+                    ),
                 });
             }
             1
@@ -101,7 +112,12 @@ fn world_edits(world: Option<World>, gain: f64) -> (usize, Vec<WorldEdit>) {
                             if background.linked {
                                 WorldEdit::Multiply {
                                     index,
-                                    factor: gain,
+                                    node: json!({
+                                        "kind": "ShaderNodeMath",
+                                        "label": "阿拉克涅环境强度",
+                                        "attributes": [["operation", "MULTIPLY"]],
+                                        "inputs": [[1, gain]],
+                                    }),
                                 }
                             } else {
                                 WorldEdit::Set {
@@ -168,16 +184,27 @@ fn preset(settings: Settings, center: [f32; 3], diagonal: f64) -> Result<Value, 
         json!({
             "name": name, "position": position,
             "orientation": aim_negative_z(outward),
-            "energy": profile.intensities[1][index] * radius * radius * settings.light_strength,
-            "size": profile.sizes[index] * radius,
+            "type": "AREA",
+            "attributes": [
+                ["energy", profile.intensities[1][index] * radius * radius * settings.light_strength],
+                ["shape", "DISK"],
+                ["size", profile.sizes[index] * radius],
+            ],
         })
     })
     .collect::<Vec<_>>();
     let color = [r, g, b].map(|component| decode_srgb64(f64::from(component) / 255.0));
-    Ok(
-        json!({"lights": lights, "world": {"color": [color[0], color[1], color[2], 1.0],
-        "strength": settings.environment_strength}}),
-    )
+    Ok(json!({
+        "lights": lights,
+        "world": {
+            "name": "Arachne Cycles World",
+            "nodes": [
+                background_node([color[0], color[1], color[2], 1.0], settings.environment_strength),
+                {"kind": "ShaderNodeOutputWorld"},
+            ],
+            "links": [[[0, "Background"], [1, "Surface"]]],
+        },
+    }))
 }
 
 /// # Safety

@@ -1,9 +1,7 @@
-"""Build the supported editable PBR graph using native Blender shader nodes.
+"""Apply the verified Rust material recipe to Blender RNA."""
+import bpy
 
-Graph operators remain editable, and the saved Blender copy packs source images.
-Delivery's flattened channel images are retained separately for renderer-neutral use.
-"""
-from blender_material_channels import channel_targets
+from blender_material_channels import apply_channels, channel_targets
 from blender_shader_nodes import create_shader_nodes, read_blender_plan, shader_inputs, shader_links, socket
 
 
@@ -18,18 +16,17 @@ def install_nodes(new, tree, spec):
             {key: socket(nodes, 'outputs', address) for key, address in spec['outputs'].items()}, None)
 
 
-def apply_material_graph(material, config):
-    if not config:
+def apply_material_graph(material, plan):
+    if not plan:
         return None
     tree = material.node_tree
-    recipes = read_blender_plan('arachne_blender_shader_graph_v1', config)
     original_bsdf = next((node for node in tree.nodes if node.type == 'BSDF_PRINCIPLED'), None)
     for node in tree.nodes:
         if node.type == 'OUTPUT_MATERIAL':
             node.is_active_output = False
 
     sockets = {}
-    for recipe in recipes:
+    for recipe in plan['recipes']:
         identifier = recipe['id']
 
         def new(kind, suffix='', dx=0, dy=0):
@@ -63,6 +60,24 @@ def apply_material_graph(material, config):
                 output = upstream_reroute.outputs[0] if upstream_reroute is not None else upstream[link['port']]
                 tree.links.new(output, target)
 
-    material['arachne_material_fingerprint'] = config['fingerprint']
-    return dict(fingerprint=config['fingerprint'], native=True, nodes=len(tree.nodes),
+    material['arachne_material_fingerprint'] = plan['fingerprint']
+    return dict(fingerprint=plan['fingerprint'], native=True, nodes=len(tree.nodes),
                 links=len(tree.links), paintStack='baked-inputs')
+
+
+def apply_frozen_material(material, config, *, color_sha256=None):
+    if material is None or not material.use_nodes:
+        raise ValueError('Registered material has no shader graph')
+    tree = material.node_tree
+    bsdf = next((node for node in tree.nodes if node.type == 'BSDF_PRINCIPLED'), None)
+    if bsdf is None:
+        raise ValueError('Registered material has no Principled BSDF')
+    plan = read_blender_plan('arachne_blender_material_recipe_v1', {
+        'color': config['color'], 'colorSha256': color_sha256,
+        'channels': config.get('channels'), 'nodeMaterial': config.get('nodeMaterial'),
+    })
+    texture = tree.nodes.new('ShaderNodeTexImage')
+    texture.image = bpy.data.images.load(plan['color'], check_existing=False)
+    tree.links.new(texture.outputs['Color'], bsdf.inputs['Base Color'])
+    channels = apply_channels(material, bsdf, plan['channels'])
+    return channels, apply_material_graph(material, plan['graph'])

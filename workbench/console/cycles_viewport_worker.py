@@ -20,8 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from blender_camera_framing import configure_render_camera, viewport_camera_transform
 from blender_cycles_devices import choose_cycles_device
 from blender_fingerprint import sha256_file
-from blender_material_channels import apply_channels
-from blender_material_graph import apply_material_graph
+from blender_material_graph import apply_frozen_material
 from blender_render_lighting import apply_render_lighting
 from blender_render_settings import apply_render_settings
 from blender_render_visibility import apply_viewport_visibility
@@ -127,17 +126,9 @@ class Viewport:
         install_draw_hook()
 
     def material_update(self, cfg):
-        if sha256_file(cfg['color']) != cfg['texture']['sha256']:
-            raise ValueError('贴图指纹已变化')
         images = set(bpy.data.images)
         material = self.original_material.copy()
-        bsdf = next(node for node in material.node_tree.nodes if node.type == 'BSDF_PRINCIPLED')
-        image = bpy.data.images.load(cfg['color'], check_existing=False)
-        texture = material.node_tree.nodes.new('ShaderNodeTexImage')
-        texture.image = image
-        material.node_tree.links.new(texture.outputs['Color'], bsdf.inputs['Base Color'])
-        apply_channels(material, bsdf, cfg['channels'])
-        apply_material_graph(material, cfg.get('nodeMaterial'))
+        apply_frozen_material(material, cfg, color_sha256=cfg['texture']['sha256'])
         self.material.user_remap(material)
         if self.material != self.original_material:
             bpy.data.materials.remove(self.material)

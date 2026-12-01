@@ -6,8 +6,7 @@ import bpy, sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from blender_fingerprint import uv_fingerprint
-from blender_material_channels import apply_channels
-from blender_material_graph import apply_material_graph
+from blender_material_graph import apply_frozen_material
 from blender_camera_framing import configure_render_camera
 from blender_render_settings import apply_render_settings, observe_render_settings
 from blender_cycles_devices import choose_cycles_device
@@ -27,13 +26,7 @@ hidden_objects=cfg.get('hiddenObjects',[])
 render_visibility=apply_render_visibility(scene,cfg.get('renderVisibility'),hidden_objects)
 before=uv_fingerprint(scene)
 material=bpy.data.materials.get(cfg['source']['material'])
-if material is None or not material.use_nodes:raise ValueError('Registered material has no shader graph')
-bsdf=next((n for n in material.node_tree.nodes if n.type=='BSDF_PRINCIPLED'),None)
-if bsdf is None:raise ValueError('Registered material has no Principled BSDF')
-tex=material.node_tree.nodes.new('ShaderNodeTexImage');tex.image=bpy.data.images.load(cfg['color'],check_existing=False)
-material.node_tree.links.new(tex.outputs['Color'],bsdf.inputs['Base Color'])
-channel_report=apply_channels(material,bsdf,cfg.get('channels'))
-node_material=apply_material_graph(material,cfg.get('nodeMaterial'))
+channel_report,node_material=apply_frozen_material(material,cfg)
 settings=cfg['settings'];observations=apply_render_settings(scene,settings,cfg.get('renderAppearance'))
 scene.render.filepath=str(out / cfg['primaryOutput'])
 framing=configure_render_camera(scene,settings,cfg.get('renderOptics'))

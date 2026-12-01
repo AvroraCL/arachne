@@ -3,11 +3,15 @@ import bpy
 from mathutils import Quaternion
 
 from blender_camera_framing import model_bounds, model_center_size
-from blender_shader_nodes import read_blender_plan
+from blender_shader_nodes import create_shader_nodes, read_blender_plan, shader_links
 
 
 def lighting_plan(operation, **fields):
     return read_blender_plan('arachne_cycles_lighting_plan_v1', {'operation': operation, **fields})
+
+
+def create_world_nodes(tree, entries, existing=()):
+    return create_shader_nodes(lambda entry: tree.nodes.new(entry['kind']), entries, existing)
 
 
 def apply_source_lighting(world, lights, settings):
@@ -32,18 +36,14 @@ def apply_source_lighting(world, lights, settings):
         if edit['action'] == 'enable':
             world.use_nodes = True
             background = next(node for node in world.node_tree.nodes if node.type == 'BACKGROUND')
-            background.inputs['Color'].default_value = (*edit['color'], 1)
-            background.inputs['Strength'].default_value = edit['strength']
+            create_world_nodes(world.node_tree, [edit['node']], [background])
         elif edit['action'] == 'set':
             backgrounds[edit['index']].default_value = edit['strength']
         else:
             tree = world.node_tree
             strength = backgrounds[edit['index']]
             source = strength.links[0].from_socket
-            multiplier = tree.nodes.new('ShaderNodeMath')
-            multiplier.label = '阿拉克涅环境强度'
-            multiplier.operation = 'MULTIPLY'
-            multiplier.inputs[1].default_value = edit['factor']
+            multiplier, = create_world_nodes(tree, [edit['node']])
             tree.links.new(source, multiplier.inputs[0])
             tree.links.new(multiplier.outputs[0], strength)
     return plan['backgrounds'], [lights[index] for index in plan['visible']]
@@ -58,23 +58,20 @@ def apply_preset_lighting(scene, originals, settings):
     lights = []
     for spec in plan['lights']:
         name = spec['name']
-        light = bpy.data.lights.new(name, type='AREA')
+        light = bpy.data.lights.new(name, type=spec['type'])
         obj = bpy.data.objects.new(name, light)
         scene.collection.objects.link(obj)
         obj.location = spec['position']
         obj.rotation_euler = Quaternion(spec['orientation']).to_euler()
-        light.energy = spec['energy']
-        light.shape, light.size = 'DISK', spec['size']
+        for attribute, value in spec['attributes']:
+            setattr(light, attribute, value)
         lights.append(obj)
-    world = bpy.data.worlds.new('Arachne Cycles World')
+    world_spec = plan['world']
+    world = bpy.data.worlds.new(world_spec['name'])
     world.use_nodes = True
     tree = world.node_tree
     tree.nodes.clear()
-    background = tree.nodes.new('ShaderNodeBackground')
-    background.inputs['Color'].default_value = plan['world']['color']
-    background.inputs['Strength'].default_value = plan['world']['strength']
-    output = tree.nodes.new('ShaderNodeOutputWorld')
-    tree.links.new(background.outputs['Background'], output.inputs['Surface'])
+    shader_links(tree, create_world_nodes(tree, world_spec['nodes']), world_spec['links'])
     scene.world = world
     return lights
 

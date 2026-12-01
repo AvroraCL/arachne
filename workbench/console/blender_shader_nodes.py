@@ -3,7 +3,6 @@ import ctypes as ct
 import json
 from functools import lru_cache
 import bpy
-from blender_fingerprint import sha256_file
 from native_paint_library import native_paint_library
 
 
@@ -38,8 +37,6 @@ def read_blender_plan(symbol, config):
 
 
 def bind_texture(node, spec):
-    if spec['sha256'] and sha256_file(spec['file']) != spec['sha256']:
-        raise ValueError('Material graph input fingerprint changed')
     node.image = bpy.data.images.load(spec['file'], check_existing=False)
     if spec['scalar']:
         node.image.colorspace_settings.name = 'Non-Color'
