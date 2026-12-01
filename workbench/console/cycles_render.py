@@ -1,5 +1,6 @@
 # coding: utf-8
 """Render a frozen UV-color input with Cycles; no geometry/design writes."""
+import json
 from pathlib import Path
 import bpy, sys
 
@@ -14,9 +15,8 @@ from blender_render_lighting import apply_render_lighting
 from blender_render_passes import configure_render_passes
 from blender_render_visibility import apply_render_visibility
 from blender_render_region import apply_render_region
-from blender_shader_nodes import read_blender_plan
-frame_io = 'arachne_cycles_frame_io_v1'
-cfg = read_blender_plan(frame_io, {'operation': 'prepare', 'config': sys.argv[sys.argv.index('--') + 1]})
+
+cfg = json.loads(Path(sys.argv[sys.argv.index('--') + 1]).read_bytes())
 out = Path(cfg['out'])
 source = cfg['source']['reviewSource']
 bpy.ops.wm.open_mainfile(filepath=source,load_ui=False)
@@ -34,12 +34,8 @@ material.node_tree.links.new(tex.outputs['Color'],bsdf.inputs['Base Color'])
 channel_report=apply_channels(material,bsdf,cfg.get('channels'))
 node_material=apply_material_graph(material,cfg.get('nodeMaterial'))
 settings=cfg['settings'];light_paths=apply_render_settings(scene,settings,cfg.get('renderAppearance'))
-scene.render.resolution_x=settings['width'];scene.render.resolution_y=settings['height'];scene.render.resolution_percentage=100
-scene.render.pixel_aspect_x=scene.render.pixel_aspect_y=1
 file_format=scene.render.image_settings.file_format
-output_name='cycles.exr' if file_format=='OPEN_EXR' else 'cycles.png'
-scene.render.filepath=str(out/output_name)
-camera_settings=settings.get('camera')
+scene.render.filepath=str(out / cfg['primaryOutput'])
 framing=configure_render_camera(scene,settings,cfg.get('renderOptics'))
 if scene.camera is None:raise ValueError('No source or requested render camera')
 region=apply_render_region(scene,cfg.get('renderRegion'))
@@ -62,17 +58,12 @@ if file_format=='OPEN_EXR':
     image.color_mode=effective['colorMode']
     image.color_management='FOLLOW_SCENE'
     bpy.data.images['Render Result'].save_render(str(out/'cycles.png'),scene=scene)
-frozen = {'revision': cfg['revision'], 'texture': cfg['texture'],
-          'camera': camera_settings, 'device': requested_device}
-if 'hiddenObjects' in cfg:
-    frozen['hiddenObjects'] = hidden_objects
-read_blender_plan(frame_io, {
-    'operation': 'finish', 'output': str(out), 'source': source, 'source_sha256': cfg['sourceHash'],
+(out / 'scene-observed.json').write_text(json.dumps({
     'uv_before': before, 'uv_after': uv_fingerprint(scene),
-    'frame': [scene.render.resolution_x, scene.render.resolution_y], 'frozen': frozen,
+    'frame': [scene.render.resolution_x, scene.render.resolution_y],
     'actual': {'channels': channel_report, 'engine': scene.render.engine, 'samples': scene.cycles.samples,
                'denoising': scene.cycles.use_denoising, 'device': device, 'devices': devices,
                'gpu_fallback': fallback, 'render_effective': effective, 'camera_framing': framing,
                'passes': passes, 'render_region': region, 'render_visibility': render_visibility,
                'nodeMaterial': node_material, 'lighting': lighting},
-})
+}), encoding='utf-8')

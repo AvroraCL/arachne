@@ -182,6 +182,7 @@ mod cycles_passes;
 mod cycles_policy;
 mod cycles_light_paths;
 mod cycles_render_report;
+pub use cycles_render_report::LegacyCyclesFrame;
 mod render_appearance_report;
 pub use cycles_outputs::verify_cycles_outputs;
 mod document_png;

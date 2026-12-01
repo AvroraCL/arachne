@@ -1,6 +1,7 @@
 //! Prepare and verify frozen inputs and reports for the legacy Cycles renderer.
 
-use crate::blender_json::{equal_value, return_plan};
+use crate::blender_json::equal_value;
+use crate::cycles_outputs::verify_frozen_outputs;
 use crate::glb_surface_cache::{digest_file, read_json, write_json};
 use crate::render_appearance_report::matches_appearance;
 use crate::render_camera_math::matches_opts;
@@ -10,28 +11,78 @@ use std::collections::HashSet;
 use std::{
     fs,
     path::{Path, PathBuf},
-    slice::from_raw_parts,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const INVALID: &str = "Cycles 输出报告参数无效";
 
 #[derive(Deserialize)]
-#[serde(tag = "operation", rename_all = "camelCase")]
-enum FrameIo {
-    Prepare {
-        config: PathBuf,
-    },
-    Finish {
-        output: PathBuf,
-        source: PathBuf,
-        source_sha256: String,
-        uv_before: String,
-        uv_after: String,
-        frame: [u32; 2],
-        frozen: Value,
-        actual: Value,
-    },
+struct Observation {
+    uv_before: String,
+    uv_after: String,
+    frame: [u32; 2],
+    actual: Value,
+}
+
+pub struct LegacyCyclesFrame {
+    input: Value,
+    output: PathBuf,
+    prepared: PathBuf,
+}
+
+impl LegacyCyclesFrame {
+    pub fn prepare(config: &Path) -> Result<Self> {
+        let input = prepare(config)?;
+        let output = PathBuf::from(input["out"].as_str().ok_or(INVALID)?);
+        let prepared = output.join("scene-input.json");
+        write_json(&prepared, &input)?;
+        Ok(Self {
+            input,
+            output,
+            prepared,
+        })
+    }
+
+    pub fn prepared(&self) -> &Path {
+        &self.prepared
+    }
+
+    pub fn finish(self) -> Result<()> {
+        let input = &self.input;
+        let source = Path::new(input["source"]["reviewSource"].as_str().ok_or(INVALID)?);
+        let source_sha256 = input["sourceHash"].as_str().ok_or(INVALID)?;
+        let Observation {
+            frame,
+            uv_before,
+            uv_after,
+            actual,
+        } = read_json(&self.output.join("scene-observed.json"))?;
+        if !actual.is_object() {
+            return Err(INVALID.into());
+        }
+        if uv_before != uv_after || digest_file(source)? != source_sha256 {
+            return Err("Source scene or UV changed".into());
+        }
+        let settings = &input["settings"];
+        let mut frozen = json!({
+            "revision": input["revision"], "texture": input["texture"],
+            "camera": settings["camera"], "device": settings.get("device").cloned().unwrap_or(json!("auto")),
+        });
+        if let Some(hidden) = input.get("hiddenObjects") {
+            frozen["hiddenObjects"] = hidden.clone();
+        }
+        let report = report(
+            frame,
+            source_sha256.to_owned(),
+            [uv_before, uv_after],
+            &frozen,
+            actual,
+        );
+        let verified = verify_frozen_outputs(&self.output, input, &report)?;
+        write_json(&self.output.join("validation.json"), report)?;
+        write_json(&self.output.join("frame-result.json"), verified)?;
+        Ok(())
+    }
 }
 
 fn prepare(config: &Path) -> Result<Value> {
@@ -57,6 +108,11 @@ fn prepare(config: &Path) -> Result<Value> {
         return Err("Frozen UV texture fingerprint changed".into());
     }
     input["sourceHash"] = json!(source_hash);
+    input["primaryOutput"] = json!(if input["settings"]["fileFormat"] == "OPEN_EXR" {
+        "cycles.exr"
+    } else {
+        "cycles.png"
+    });
     Ok(input)
 }
 
@@ -115,49 +171,6 @@ fn report(
         report["hidden_objects"] = hidden.clone();
     }
     report
-}
-
-fn run_frame_io(operation: FrameIo) -> Result<Value> {
-    match operation {
-        FrameIo::Prepare { config } => prepare(&config),
-        FrameIo::Finish {
-            output,
-            source,
-            source_sha256,
-            uv_before,
-            uv_after,
-            frame,
-            frozen,
-            actual,
-        } => {
-            if !frozen.is_object() || !actual.is_object() {
-                return Err(INVALID.into());
-            }
-            if uv_before != uv_after || digest_file(&source)? != source_sha256 {
-                return Err("Source scene or UV changed".into());
-            }
-            let report = report(frame, source_sha256, [uv_before, uv_after], &frozen, actual);
-            write_json(&output.join("validation.json"), report)?;
-            Ok(Value::Null)
-        }
-    }
-}
-
-/// # Safety
-/// Input contains length readable bytes and size is writable and disjoint.
-/// Release the response using arachne_free_document_png_v1.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_cycles_frame_io_v1(
-    input: *const u8,
-    length: usize,
-    size: &mut usize,
-) -> *mut u8 {
-    let input = unsafe { from_raw_parts(input, length) };
-    let result = serde_json::from_slice(input)
-        .map_err(Into::into)
-        .and_then(run_frame_io)
-        .unwrap_or_else(|error| json!({"error": error.to_string()}));
-    return_plan(Ok(serde_json::to_vec(&result)), size)
 }
 
 fn matches_light_paths(expected: &Value, actual: &Value) -> bool {

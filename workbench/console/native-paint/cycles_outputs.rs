@@ -34,10 +34,6 @@ pub fn verify_cycles_outputs(
     request: &str,
     frame_input: Option<&Path>,
 ) -> Result<Fingerprints, Box<dyn std::error::Error>> {
-    const PREVIEW: &str = "Cycles 输出格式、尺寸或位深与报告不一致";
-    const EXR: &str = "OpenEXR 尺寸、通道或位深与 Cycles 报告不一致";
-    const PASSES: &str = "多层 EXR 尺寸、位深或渲染通道不一致";
-
     let Request {
         resolution,
         format,
@@ -45,23 +41,60 @@ pub fn verify_cycles_outputs(
         report,
     } = serde_json::from_str(request)?;
     let (report, device) = if let Some(input) = frame_input {
-        const STALE: &str = "Cycles 视口画面与当前模型、材质或相机不一致";
         let input = serde_json::from_reader(BufReader::new(File::open(input)?))?;
         let report: Value = serde_json::from_reader(BufReader::new(File::open(
             directory.join("validation.json"),
         )?))?;
-        if !matches_frozen_frame(&input, &report) {
-            return Err(STALE.into());
-        }
-        let device = report["device"]
-            .as_str()
-            .filter(|device| !device.is_empty())
-            .ok_or(STALE)?
-            .to_owned();
+        let device = frame_device(&input, &report)?;
         (report, Some(device))
     } else {
         (report.ok_or("缺少 Cycles 渲染报告")?, None)
     };
+    verify_outputs(directory, resolution, &format, &passes, &report, device)
+}
+
+fn frame_device(input: &Value, report: &Value) -> Result<String, &'static str> {
+    const STALE: &str = "Cycles 视口画面与当前模型、材质或相机不一致";
+    if !matches_frozen_frame(input, report) {
+        return Err(STALE);
+    }
+    report["device"]
+        .as_str()
+        .filter(|device| !device.is_empty())
+        .map(str::to_owned)
+        .ok_or(STALE)
+}
+
+pub(crate) fn verify_frozen_outputs(
+    directory: &Path,
+    input: &Value,
+    report: &Value,
+) -> Result<Fingerprints, Box<dyn std::error::Error>> {
+    let settings = &input["settings"];
+    let resolution = serde_json::from_value(json!([settings["width"], settings["height"]]))?;
+    let format = settings["fileFormat"].as_str().unwrap_or("PNG");
+    let passes = settings
+        .get("renderPasses")
+        .filter(|value| !value.is_null())
+        .map(Vec::<String>::deserialize)
+        .transpose()?
+        .unwrap_or_default();
+    let device = frame_device(input, report)?;
+    verify_outputs(directory, resolution, format, &passes, report, Some(device))
+}
+
+fn verify_outputs(
+    directory: &Path,
+    resolution: [u32; 2],
+    format: &str,
+    passes: &[String],
+    report: &Value,
+    device: Option<String>,
+) -> Result<Fingerprints, Box<dyn std::error::Error>> {
+    const PREVIEW: &str = "Cycles 输出格式、尺寸或位深与报告不一致";
+    const EXR: &str = "OpenEXR 尺寸、通道或位深与 Cycles 报告不一致";
+    const PASSES: &str = "多层 EXR 尺寸、位深或渲染通道不一致";
+
     if report["resolution"] != json!(resolution) {
         return Err("Cycles 输出尺寸与相机边界不一致".into());
     }
@@ -74,7 +107,7 @@ pub fn verify_cycles_outputs(
     } else {
         settings["bitDepth"].clone()
     };
-    if settings["fileFormat"].as_str() != Some(format.as_str())
+    if settings["fileFormat"].as_str() != Some(format)
         || output["file"].as_str() != Some(primary_file)
         || output["preview"].as_str() != Some("cycles.png")
         || output["previewBitDepth"] != preview_depth

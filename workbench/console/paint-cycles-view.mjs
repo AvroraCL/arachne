@@ -6,7 +6,6 @@ import path from 'node:path';
 import {ROOT,read} from './store.mjs';
 import {paintInput,paintBakeFingerprint,verifyPaint,verifyPaintBake,renderChannels,nativePaintMaterial,reusablePaintBake,bakeMaterialStack} from './paint.mjs';
 import {preparePaintGeometry} from './project-model.mjs';
-import {validateCyclesOutput} from './cycles-output.mjs';
 import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
 import {createGeometryQueue} from './geometry-queue.mjs';
 import {cyclesResource} from './cycles-resource.mjs';
@@ -25,10 +24,10 @@ export function cyclesViewRequest({quality,settings,hiddenObjects}){
     catalog:renderOptionsCatalog,profiles});
 }
 
-function run(exe,args,signal){
+function run(exe,args,signal,legacyCyclesFrame){
   ensureRunning(signal);
   return new Promise((resolve,reject)=>{
-    const child=spawnOwnedWorker(exe,args,{cwd:ROOT,
+    const child=spawnOwnedWorker(exe,args,{cwd:ROOT,legacyCyclesFrame,
       env:{...process.env,PYTHONUTF8:'1',OPENBLAS_NUM_THREADS:'1'}});
     let detail='',error=null;
     for(const stream of [child.stdout,child.stderr])stream.on('data',bytes=>{detail=(detail+bytes.toString()).slice(-2400);});
@@ -124,10 +123,11 @@ async function render(doc,{settings,hiddenObjects,quality},signal,listBakes){
     const renderAppearance=doc.paint.renderAppearance||null,renderLighting=doc.paint.renderLighting||null,renderOptics=doc.paint.renderOptics||null;
     const renderVisibility=doc.paint.renderVisibility||null;
     await fs.writeFile(input,JSON.stringify({source,sourceSha256:sourceHash,color,channels,nodeMaterial,out,revision:doc.revision,settings,renderAppearance,renderLighting,renderVisibility,renderOptics,texture,hiddenObjects}));
-    await run(blenderExecutable(),blenderScriptArgs(path.join(ROOT,'cycles_render.py'),[input]),signal);
-    const [{renderSha256,device},image]=await Promise.all([
-      validateCyclesOutput(out,settings,null,null,{signal,frameInput:input}),fs.readFile(path.join(out,'cycles.png'),{signal})
+    await run(blenderExecutable(),blenderScriptArgs(path.join(ROOT,'cycles_render.py')),signal,input);
+    const [report,image]=await Promise.all([
+      fs.readFile(path.join(out,'frame-result.json'),{encoding:'utf8',signal}),fs.readFile(path.join(out,'cycles.png'),{signal})
     ]);
+    const {renderSha256,device}=JSON.parse(report);
     ensureRunning(signal);
     return {image,device,model:sourceHash,texture:texture.sha256,sha256:renderSha256,
       textureResolution:profiles[quality].size,material:nodeMaterial?.fingerprint||null};

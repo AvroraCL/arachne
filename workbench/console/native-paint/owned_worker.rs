@@ -119,6 +119,28 @@ pub(crate) fn run_legacy_viewport(
     Ok(ExitCode::SUCCESS)
 }
 
+pub(crate) fn run_legacy_cycles_frame(
+    config: &Path, executable: &OsString, arguments: &[OsString],
+) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let owner = pipe_owner();
+    if owner_closed(&owner, Duration::ZERO) {
+        return Ok(ExitCode::from(OWNER_GONE));
+    }
+    let frame = arachne_paint::LegacyCyclesFrame::prepare(config)?;
+    let mut arguments = arguments.to_vec();
+    arguments.push(frame.prepared().into());
+    let code = spawn_and_wait(&owner, executable, &arguments)?;
+    if code != ExitCode::SUCCESS {
+        return Ok(code);
+    }
+    if owner_closed(&owner, Duration::ZERO) {
+        return Ok(ExitCode::from(OWNER_GONE));
+    }
+    watch_owner_after_child(owner);
+    frame.finish()?;
+    Ok(ExitCode::SUCCESS)
+}
+
 fn watch_owner_after_child(owner: Receiver<()>) {
     std::thread::spawn(move || {
         let _ = owner.recv();
