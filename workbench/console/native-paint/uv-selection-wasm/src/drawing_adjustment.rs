@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 const INVALID: &str = "图像调整参数无效";
 pub(super) const MAX_CURVE_POINTS: usize = 16;
-const CHANNELS: &[(&str, &str)] = &[
+pub(super) const CHANNELS: &[(&str, &str)] = &[
     ("rgb", "RGB"),
     ("red", "红色"),
     ("green", "绿色"),
@@ -174,7 +174,7 @@ fn schema() -> Value {
         "maxCurvePoints": MAX_CURVE_POINTS, "blendGroups": blend_groups})
 }
 
-fn valid_curve(value: &Value) -> bool {
+pub(super) fn valid_curve(value: &Value) -> bool {
     value.as_array().is_some_and(|points| {
         (2..=MAX_CURVE_POINTS).contains(&points.len())
             && points[0][0].as_f64() == Some(0.0)

@@ -1,7 +1,7 @@
 import {enhanceSelectMenu} from './paint-select.mjs';
 import {curveChannels} from './image-adjustments.mjs';
 import {imageLayersBeforeAdjustment,visibleImageLayers} from './image-documents.mjs';
-import {editImageCurve,imageCurveGraph,imageHistogramPaths} from './uv-selection-geometry.mjs';
+import {createCurveSession,imageHistogramPaths} from './uv-selection-geometry.mjs';
 
 const svgNS='http://www.w3.org/2000/svg';
 const el=(tag,className)=>{const node=document.createElement(tag);if(className)node.className=className;return node;};
@@ -33,13 +33,12 @@ function loadHistogram({id,revision,documentId},image,layerId){
 }
 
 export function createCurveEditor(parent,{layer,image,origin,channel:initialChannel,point:initialPoint,disabled,onChannel,onPoint,onPreview,onCommit}){
-  let channel=curveChannels.some(([id])=>id===initialChannel)?initialChannel:'rgb';
-  let points=structuredClone(layer.adjustment.points),selected=-1,paths=null,gesture=null,change=null,pending=false,disposed=false,frame=0;
-  if(Number.isInteger(initialPoint)&&points[channel][initialPoint])selected=initialPoint;
+  const session=createCurveSession({points:layer.adjustment.points,channel:initialChannel,selected:initialPoint});
+  let paths=null,gesture=null,editing=null,pending=false,disposed=false,frame=0;
   const channelSelect=el('select');
   channelSelect.setAttribute('aria-label','曲线通道');
   channelSelect.append(...curveChannels.map(([value,label])=>new Option(label,value)));
-  channelSelect.value=channel;
+  channelSelect.value=session.view().channel;
   parent.append(channelSelect);
   enhanceSelectMenu(channelSelect);
   const graph=svg('svg',{viewBox:'-8 -8 271 271',tabindex:'0',role:'group','aria-label':'曲线控制点'});
@@ -64,8 +63,7 @@ export function createCurveEditor(parent,{layer,image,origin,channel:initialChan
   parent.append(values);
 
   function sync(){
-    const current=points[channel],value=current[selected];
-    const {path,limits}=imageCurveGraph(current,selected);
+    const {channel,points:current,selected,path,limits}=session.view(),value=current[selected];
     graph.dataset.channel=channel;
     graph.toggleAttribute('data-disabled',disabled||pending);
     line.setAttribute('d',path);
@@ -92,49 +90,41 @@ export function createCurveEditor(parent,{layer,image,origin,channel:initialChan
     return [point.x,255-point.y];
   }
   function begin(element){
-    if(change)return;
-    change={before:structuredClone(points),element,selected};
+    if(editing)return;
+    editing=element;
     element.dataset.documentDirty='';
   }
   function preview(){
     if(frame)return;
     frame=requestAnimationFrame(()=>{
       frame=0;
-      if(change&&!disposed)onPreview(structuredClone(points));
+      if(editing&&!disposed)onPreview(session.preview());
     });
   }
   function finish(commit){
-    if(!change)return;
-    const {before,element,selected:previousPoint}=change;
-    change=null;
-    delete element.dataset.documentDirty;
+    if(!editing)return;
+    delete editing.dataset.documentDirty;
+    editing=null;
     if(frame)cancelAnimationFrame(frame);
     frame=0;
-    const changed=JSON.stringify(before)!==JSON.stringify(points);
-    if(!commit||!changed){
-      points=before;
-      if(!commit)selected=previousPoint;
-      onPoint(selected);
-      onPreview(null);sync();return;
-    }
-    onPoint(selected);
+    const points=session.finish(commit);
+    onPoint(session.view().selected);
+    if(!points){onPreview(null);sync();return;}
     pending=true;sync();
-    void Promise.resolve(onCommit(structuredClone(points))).finally(()=>{
+    void Promise.resolve(onCommit(points)).finally(()=>{
       pending=false;
       onPreview(null);
       if(!disposed)sync();
     });
   }
-  function movePoint(x,y){
-    const current=points[channel],edit=editImageCurve(current,'move',selected,x,y);
-    if(!edit)return;
-    current[selected]=edit.point;
-    sync();preview();
+  function update(request,element){
+    const outcome=session.edit(request);
+    if(outcome===2){begin(element);sync();preview();}
+    return outcome;
   }
-  function removePoint(){
-    if(disabled||pending||!editImageCurve(points[channel],'remove',selected))return false;
+  function removePoint(hit){
+    if(disabled||pending||!session.edit({action:'remove',hit}))return false;
     begin(graph);
-    points[channel].splice(selected,1);selected=-1;
     finish(true);
     return true;
   }
@@ -146,29 +136,21 @@ export function createCurveEditor(parent,{layer,image,origin,channel:initialChan
   }
   graph.onpointerdown=event=>{
     if(event.button!==0||gesture!==null||disabled||pending)return;
-    const [x,y]=position(event),current=points[channel];
     const hit=event.target.getAttribute('data-point');
-    const edit=hit===null?editImageCurve(current,'insert',selected,x,y):null;
-    if(hit===null&&!edit)return;
+    const outcome=session.edit({action:'press',hit:hit===null?null:Number(hit),point:position(event)});
+    if(!outcome)return;
     begin(graph);
-    if(hit!==null)selected=Number(hit);
-    else{
-      selected=edit.index;
-      if(edit.action==='insert'){
-        current.splice(selected,0,edit.point);
-        preview();
-      }
-    }
+    if(outcome===2)preview();
     gesture=event.pointerId;
     graph.focus({preventScroll:true});graph.setPointerCapture(event.pointerId);
     sync();event.preventDefault();
   };
-  graph.onpointermove=event=>{if(gesture===event.pointerId)movePoint(...position(event));};
+  graph.onpointermove=event=>{if(gesture===event.pointerId)update({action:'move',point:position(event)},graph);};
   graph.onpointerup=event=>{if(gesture===event.pointerId)endPointer(true);};
   graph.onpointercancel=graph.onlostpointercapture=event=>{if(gesture===event.pointerId)endPointer(false);};
   graph.ondblclick=event=>{
     const point=event.target.getAttribute('data-point');
-    if(point!==null){selected=Number(point);removePoint();}
+    if(point!==null)removePoint(Number(point));
   };
   graph.onkeydown=event=>{
     if(event.key==='Escape'&&gesture!==null){endPointer(false);event.preventDefault();event.stopPropagation();return;}
@@ -177,17 +159,14 @@ export function createCurveEditor(parent,{layer,image,origin,channel:initialChan
       event.preventDefault();event.stopPropagation();return;
     }
     const delta={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowDown:[0,-1],ArrowUp:[0,1]}[event.key];
-    const value=points[channel][selected];
-    if(!delta||!value)return;
-    begin(graph);movePoint(...value.map((n,i)=>n+delta[i]*(event.shiftKey?10:1)));finish(true);
+    if(!delta||!update({action:'nudge',delta,coarse:event.shiftKey},graph))return;
+    finish(true);
     event.preventDefault();event.stopPropagation();
   };
   fields.forEach((field,index)=>{
     field.oninput=()=>{
       if(!field.validity.valid||!Number.isFinite(field.valueAsNumber))return;
-      const value=points[channel][selected];
-      if(!value)return;
-      begin(field);movePoint(...value.map((n,i)=>i===index?field.valueAsNumber:n));
+      update({action:'coordinate',axis:index,value:field.valueAsNumber},field);
     };
     field.onchange=()=>finish(true);
     field.addEventListener('workspace-range-cancel',()=>finish(false));
@@ -197,7 +176,9 @@ export function createCurveEditor(parent,{layer,image,origin,channel:initialChan
     };
   });
   channelSelect.onchange=()=>{
-    endPointer(false);channel=channelSelect.value;selected=-1;onChannel(channel);onPoint(selected);sync();
+    endPointer(false);finish(false);
+    session.edit({action:'channel',channel:channelSelect.value});
+    onPoint(-1);sync();onChannel(channelSelect.value);
   };
   void loadHistogram(origin,image,layer.id).then(data=>{if(!disposed){paths=data;sync();}});
   sync();
@@ -206,5 +187,6 @@ export function createCurveEditor(parent,{layer,image,origin,channel:initialChan
     disposed=true;
     endPointer(false);finish(false);
     if(frame)cancelAnimationFrame(frame);
+    session.close();
   }};
 }

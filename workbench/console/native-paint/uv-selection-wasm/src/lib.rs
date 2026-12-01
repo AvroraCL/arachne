@@ -467,16 +467,39 @@ mod wasm {
         );
     }
 
-    /// # Safety
-    /// The points buffer has count ordered pairs.
     #[no_mangle]
-    pub unsafe extern "C" fn image_curve_graph(
-        points: *const [f64; 2],
-        count: usize,
-        selected: usize,
-    ) -> u64 {
-        let points = unsafe { std::slice::from_raw_parts(points, count) };
-        reply(&super::curve_panel::graph(points, selected))
+    pub unsafe extern "C" fn new_curve_session(pointer: *const u8, length: usize) -> *mut super::curve_panel::Session {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        super::curve_panel::Session::open(bytes)
+            .map_or(std::ptr::null_mut(), |session| Box::into_raw(Box::new(session)))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn free_curve_session(session: *mut super::curve_panel::Session) {
+        drop(unsafe { Box::from_raw(session) });
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn edit_curve_session(
+        session: &mut super::curve_panel::Session, pointer: *const u8, length: usize,
+    ) -> u32 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        session.edit(bytes)
+    }
+
+    #[no_mangle]
+    pub extern "C" fn view_curve_session(session: &super::curve_panel::Session) -> u64 {
+        reply(&session.view())
+    }
+
+    #[no_mangle]
+    pub extern "C" fn preview_curve_session(session: &super::curve_panel::Session) -> u64 {
+        reply(session.curves())
+    }
+
+    #[no_mangle]
+    pub extern "C" fn finish_curve_session(session: &mut super::curve_panel::Session, commit: bool) -> u64 {
+        session.finish(commit).map_or(0, reply)
     }
 
     /// # Safety

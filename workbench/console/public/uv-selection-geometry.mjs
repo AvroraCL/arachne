@@ -948,18 +948,19 @@ export function liveMoveWindow(bounds,offset){
   if(kernel.plan_live_move_window(coordinatePointer))return Array.from(data.subarray(0,3));
 }
 
-export function imageCurveGraph(points,selected){
-  writePairs(coordinates(points.length*2),0,points);
-  return kernelReply(kernel.image_curve_graph(coordinatePointer,points.length,selected),readProjectJSON);
-}
-
-const curveOperations={move:0,insert:1,remove:2};
-const curveResults=[null,'move','select','insert','remove'];
-export function editImageCurve(points,operation,index,x=0,y=0){
-  const offset=points.length*2,data=coordinates(offset+3);
-  writePairs(data,0,points);
-  const code=kernel.edit_image_curve(coordinatePointer,points.length,curveOperations[operation],index,x,y,coordinatePointer+offset*8);
-  if(code)return {action:curveResults[code],index:data[offset],point:[data[offset+1],data[offset+2]]};
+export function createCurveSession({points,channel,selected}){
+  requireKernel();
+  const request=(value,call)=>withKernelBytes(encoder.encode(JSON.stringify(value)),call);
+  const session=request({points,channel:channel??'rgb',selected},kernel.new_curve_session);
+  if(!session)throw Error('无法打开图像曲线');
+  const read=result=>result?kernelReply(result,readProjectJSON):null;
+  return {
+    edit:value=>request(value,(pointer,length)=>kernel.edit_curve_session(session,pointer,length)),
+    view:()=>read(kernel.view_curve_session(session)),
+    preview:()=>read(kernel.preview_curve_session(session)),
+    finish:commit=>read(kernel.finish_curve_session(session,commit)),
+    close:()=>kernel.free_curve_session(session)
+  };
 }
 
 export function imageHistogramPaths(buffer){

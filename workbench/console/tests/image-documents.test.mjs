@@ -17,7 +17,7 @@ import {imageAdjustments,newImageAdjustment,checkImageAdjustment,imageBlendModes
 import {checkedText,textDefaults,textEffects,textLayerName,paragraphOrigin} from '../public/image-text-style.mjs';
 import {mapImageMaskPoint,mapImageMaskPoints} from '../public/image-warp.mjs';
 import {alignImageBounds,imageLayoutTargets,layoutBounds,unionImageBounds} from '../public/image-layout.mjs';
-import {editImageCurve,imageCurveGraph,imageHistogramPaths,snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
+import {createCurveSession,imageHistogramPaths,snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
 import {documentClip,initialFrame,previewDimensions,resizedDocument,thumbnailDimensions,validDimensions,validFrame} from '../public/image-document-size.mjs';
 import {applyImageCombine,planImageCombine} from '../public/image-layer-combine.mjs';
 import {imageLayersBeforeAdjustment,imageLayersThrough,selectionImageLayers} from '../public/image-layer-tree.mjs';
@@ -318,17 +318,36 @@ test('image adjustments have independent masks and validate exact parameters wit
 });
 test('curve editing keeps endpoints and neighbors ordered and preserves histogram SVG heights',()=>{
  const points=[[0,10],[96,110],[192,175],[255,255]];
- const edit=(action,index,x,y)=>editImageCurve(points,action,index,x,y);
- assert.deepEqual(edit('move',1,220,170.5)?.point,[191,171]);
- assert.deepEqual(edit('move',0,100,22)?.point,[0,22]);
- assert.equal(edit('remove',3),undefined);
- assert.equal(edit('remove',2)?.index,2);
- assert.deepEqual(edit('insert',-1,96.1,165),{action:'select',index:1,point:[96,110]});
- assert.deepEqual(edit('insert',-1,150.5,202.5),{action:'insert',index:2,point:[151,203]});
- const graph=imageCurveGraph(points,1);
- assert.deepEqual(graph.limits,[1,191]);
- assert.equal(graph.path.match(/ C/g)?.length,3);
- assert.ok(graph.path.startsWith('M0 245')&&graph.path.endsWith('255 0'));
+ const defaultPoints=[[0,0],[255,255]],all={rgb:points,red:defaultPoints,green:defaultPoints,blue:defaultPoints};
+ const curve=createCurveSession({points:all,channel:'rgb',selected:1});
+ try{
+   const graph=curve.view();
+   assert.deepEqual(graph.limits,[1,191]);
+   assert.equal(graph.path.match(/ C/g)?.length,3);
+   assert.ok(graph.path.startsWith('M0 245')&&graph.path.endsWith('255 0'));
+   curve.edit({action:'press',point:[96.1,165]});
+   assert.equal(curve.view().selected,1);
+   assert.deepEqual(curve.preview().rgb,points);
+   curve.edit({action:'move',point:[220,170.5]});
+   assert.deepEqual(curve.preview().rgb[1],[191,171]);
+   assert.equal(curve.finish(false),null);
+   assert.deepEqual(curve.preview(),all);
+   curve.edit({action:'press',hit:0,point:[0,10]});
+   curve.edit({action:'move',point:[100,22]});
+   assert.deepEqual(curve.finish(true).rgb[0],[0,22]);
+   assert.equal(curve.edit({action:'remove',hit:3}),0);
+   curve.edit({action:'remove',hit:2});
+   assert.deepEqual(curve.finish(true).rgb,[[0,22],[96,110],[255,255]]);
+   curve.edit({action:'press',point:[150.5,202.5]});
+   assert.deepEqual(curve.finish(true).rgb[2],[151,203]);
+   curve.edit({action:'channel',channel:'red'});
+   assert.equal(curve.view().selected,-1);
+   curve.edit({action:'press',point:[100,99]});
+   curve.edit({action:'nudge',delta:[0,1],coarse:true});
+   const changed=curve.finish(true);
+   assert.deepEqual(changed.red,[[0,0],[100,109],[255,255]]);
+   assert.deepEqual(changed.rgb,[[0,22],[96,110],[151,203],[255,255]]);
+ }finally{curve.close();}
  const samples=[.15,.25,.75,12.25,255,123.456],buffer=new ArrayBuffer(4*256*8),pixels=new DataView(buffer);
  for(let i=0;i<1024;i++)pixels.setFloat64(i*8,samples[i%samples.length],true);
  const paths=imageHistogramPaths(buffer);

@@ -1,13 +1,15 @@
 //! Geometry and SVG data for the editable image curve panel.
 
 use super::curve_geometry::curve_handles;
-use super::drawing_adjustment::MAX_CURVE_POINTS;
-use serde::Serialize;
+use super::drawing_adjustment::{valid_curve, CHANNELS, MAX_CURVE_POINTS};
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::fmt::Write;
 use std::mem::size_of;
 
 #[derive(Serialize)]
-pub(super) struct Graph {
+struct Graph {
     path: String,
     limits: Option<[f64; 2]>,
 }
@@ -22,10 +24,7 @@ fn limits(points: &[[f64; 2]], index: usize) -> [f64; 2] {
     [previous, next]
 }
 
-pub(super) fn graph(points: &[[f64; 2]], selected: usize) -> Option<Graph> {
-    if !(2..=MAX_CURVE_POINTS).contains(&points.len()) {
-        return None;
-    }
+fn graph(points: &[[f64; 2]], selected: Option<usize>) -> Graph {
     let mut handles = [[0.0; 4]; MAX_CURVE_POINTS - 1];
     curve_handles(points, &mut handles);
     let [first_x, first_y] = points[0];
@@ -33,10 +32,10 @@ pub(super) fn graph(points: &[[f64; 2]], selected: usize) -> Option<Graph> {
     for ([x, y], [a, b, c, d]) in points[1..].iter().zip(handles) {
         let _ = write!(path, " C{a} {b} {c} {d} {x} {}", 255.0 - y);
     }
-    Some(Graph {
+    Graph {
         path,
-        limits: points.get(selected).map(|_| limits(points, selected)),
-    })
+        limits: selected.map(|index| limits(points, index)),
+    }
 }
 
 // Point coordinates stay in byte space. At its nonnegative bounds Rust and
@@ -50,57 +49,200 @@ fn byte(value: f64, low: f64, high: f64) -> f64 {
     }
 }
 
-/// # Safety
-/// `points` contains `count` ordered curve controls. `result` is disjoint.
-#[no_mangle]
-pub unsafe extern "C" fn edit_image_curve(
-    points: *const [f64; 2],
-    count: usize,
-    operation: u32,
-    index: usize,
-    x: f64,
-    y: f64,
-    result: &mut [f64; 3],
-) -> u32 {
-    if !(2..=MAX_CURVE_POINTS).contains(&count) {
-        return 0;
+type Point = [f64; 2];
+pub(super) type Curves = IndexMap<String, Vec<Point>>;
+
+#[derive(Deserialize)]
+struct Open {
+    points: Value,
+    channel: String,
+    selected: Option<i32>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+enum Edit {
+    Press { hit: Option<usize>, point: Point },
+    Move { point: Point },
+    Coordinate { axis: usize, value: f64 },
+    Nudge { delta: Point, coarse: bool },
+    Remove { hit: Option<usize> },
+    Channel { channel: String },
+}
+
+#[derive(Serialize)]
+pub(super) struct View<'a> {
+    channel: &'a str,
+    points: &'a [Point],
+    selected: i32,
+    #[serde(flatten)]
+    graph: Graph,
+}
+
+pub(super) struct Session {
+    curves: Curves,
+    channel: String,
+    selected: Option<usize>,
+    before: Option<(Vec<Point>, Option<usize>)>,
+}
+
+impl Session {
+    pub(super) fn open(bytes: &[u8]) -> Option<Self> {
+        let Open {
+            points,
+            channel,
+            selected,
+        } = serde_json::from_slice(bytes).ok()?;
+        if points.as_object()?.len() != CHANNELS.len()
+            || !CHANNELS.iter().all(|(key, _)| valid_curve(&points[key]))
+        {
+            return None;
+        }
+        let curves: Curves = serde_json::from_value(points).ok()?;
+        let channel = if curves.contains_key(&channel) {
+            channel
+        } else {
+            "rgb".into()
+        };
+        let selected = selected
+            .and_then(|index| usize::try_from(index).ok())
+            .filter(|&index| index < curves[&channel].len());
+        Some(Self {
+            curves,
+            channel,
+            selected,
+            before: None,
+        })
     }
-    let points = unsafe { std::slice::from_raw_parts(points, count) };
-    match operation {
-        0 if index < count => {
-            let previous = points[index];
-            let bounded = if index == 0 || index + 1 == count {
-                previous[0]
-            } else {
-                let [min, max] = limits(points, index);
-                byte(x, min, max)
-            };
-            let output = byte(y, 0.0, 255.0);
-            if [bounded, output] == previous {
+
+    pub(super) fn view(&self) -> View<'_> {
+        let points = &self.curves[&self.channel];
+        View {
+            channel: &self.channel,
+            points,
+            selected: self.selected.map_or(-1, |index| index as i32),
+            graph: graph(points, self.selected),
+        }
+    }
+
+    pub(super) fn curves(&self) -> &Curves {
+        &self.curves
+    }
+
+    fn begin(&mut self) {
+        if self.before.is_none() {
+            self.before = Some((self.curves[&self.channel].clone(), self.selected));
+        }
+    }
+
+    pub(super) fn finish(&mut self, commit: bool) -> Option<&Curves> {
+        let (points, selected) = self.before.take()?;
+        if !commit {
+            self.curves[&self.channel] = points;
+            self.selected = selected;
+            return None;
+        }
+        (self.curves[&self.channel] != points).then_some(&self.curves)
+    }
+
+    fn press(&mut self, hit: Option<usize>, [x, y]: Point) -> u32 {
+        let points = &self.curves[&self.channel];
+        let (index, insert) = if let Some(index) = hit {
+            if index >= points.len() {
                 return 0;
             }
-            *result = [index as f64, bounded, output];
+            (index, None)
+        } else {
+            if !(0.0..=255.0).contains(&x) || !(0.0..=255.0).contains(&y) {
+                return 0;
+            }
+            let x = byte(x, 0.0, 255.0);
+            let index = points.partition_point(|point| point[0] < x);
+            if points[index][0] == x {
+                (index, None)
+            } else if points.len() < MAX_CURVE_POINTS {
+                (index, Some([x, byte(y, 0.0, 255.0)]))
+            } else {
+                return 0;
+            }
+        };
+        self.begin();
+        self.selected = Some(index);
+        if let Some(point) = insert {
+            self.curves[&self.channel].insert(index, point);
+            2
+        } else {
             1
         }
-        1 if (0.0..=255.0).contains(&x) && (0.0..=255.0).contains(&y) => {
-            let x = byte(x, 0.0, 255.0);
-            let at = points.partition_point(|point| point[0] < x);
-            if points.get(at).is_some_and(|point| point[0] == x) {
-                *result = [at as f64, x, points[at][1]];
-                2
-            } else if count < MAX_CURVE_POINTS {
-                *result = [at as f64, x, byte(y, 0.0, 255.0)];
-                3
-            } else {
-                0
+    }
+
+    fn move_point(&mut self, [x, y]: Point) -> u32 {
+        let Some(index) = self.selected else {
+            return 0;
+        };
+        let points = &self.curves[&self.channel];
+        let bounded = if index == 0 || index + 1 == points.len() {
+            points[index][0]
+        } else {
+            let [min, max] = limits(points, index);
+            byte(x, min, max)
+        };
+        let point = [bounded, byte(y, 0.0, 255.0)];
+        if point == points[index] {
+            return 1;
+        }
+        self.begin();
+        self.curves[&self.channel][index] = point;
+        2
+    }
+
+    pub(super) fn edit(&mut self, bytes: &[u8]) -> u32 {
+        let Ok(edit) = serde_json::from_slice(bytes) else {
+            return 0;
+        };
+        match edit {
+            Edit::Press { hit, point } => self.press(hit, point),
+            Edit::Move { point } => self.move_point(point),
+            Edit::Coordinate { axis, value } => {
+                let Some(index) = self.selected else {
+                    return 0;
+                };
+                let mut point = self.curves[&self.channel][index];
+                let Some(slot) = point.get_mut(axis) else {
+                    return 0;
+                };
+                *slot = value;
+                self.move_point(point)
             }
+            Edit::Nudge { delta, coarse } => {
+                let Some(index) = self.selected else {
+                    return 0;
+                };
+                let [x, y] = self.curves[&self.channel][index];
+                let unit = if coarse { 10.0 } else { 1.0 };
+                self.move_point([x + delta[0] * unit, y + delta[1] * unit])
+            }
+            Edit::Remove { hit } => {
+                let Some(index) = hit.or(self.selected) else {
+                    return 0;
+                };
+                let count = self.curves[&self.channel].len();
+                if index == 0 || index >= count - 1 {
+                    return 0;
+                }
+                self.begin();
+                self.curves[&self.channel].remove(index);
+                self.selected = None;
+                2
+            }
+            Edit::Channel { channel } if self.curves.contains_key(&channel) => {
+                self.finish(false);
+                self.channel = channel;
+                self.selected = None;
+                1
+            }
+            Edit::Channel { .. } => 0,
         }
-        2 if index > 0 && index < count - 1 => {
-            let [x, y] = points[index];
-            *result = [index as f64, x, y];
-            4
-        }
-        _ => 0,
     }
 }
 
