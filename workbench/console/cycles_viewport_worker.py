@@ -8,25 +8,12 @@ from pathlib import Path
 import sys
 import traceback
 from types import SimpleNamespace
-from uuid import uuid4
 
 import bpy
 import cycles
-import gpu
-from bpy_extras.view3d_utils import location_3d_to_region_2d
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from native_paint_library import cycles_viewport_command, native_paint_library
-
-Point = ct.c_double * 2
-Corners = Point * 4
-Dimensions = ct.c_uint32 * 2
-Sha256 = ct.c_char * 64
-
-
-class Capture(ct.Structure):
-    _fields_ = [(name, ct.c_uint32) for name in ('left', 'bottom', 'width', 'height')] + [('zoom', ct.c_double)]
-
+from native_paint_library import capture_cycles_viewport, cycles_viewport_command, native_paint_library
 
 @lru_cache(maxsize=1)
 def capture_kernels():
@@ -50,15 +37,9 @@ def capture_kernels():
         release=release,
         poll=bind('viewport_command', [pointer, ct.c_bool, ct.POINTER(ct.c_bool),
                   ct.POINTER(ct.c_size_t)], pointer),
-        geometry=bind('capture_geometry', [ct.POINTER(Corners), ct.POINTER(Dimensions),
-                      ct.POINTER(Dimensions), ct.c_bool, ct.POINTER(Capture)], ct.c_bool),
         new=bind('frame_publisher', [ct.c_char_p], pointer),
         free=bind('frame_publisher_free', [pointer], None),
         command=bind('frame_command', [pointer, ct.c_uint64, ct.c_uint64, ct.c_bool], None),
-        skip=bind('frame_skip', [pointer], None),
-        gate=bind('frame_gate', [pointer], ct.c_uint8),
-        reserve=bind('frame_reserve', [pointer, ct.POINTER(ct.c_float), ct.c_size_t], ct.c_uint64),
-        finish=bind('frame_finish', [pointer, ct.c_uint32, ct.c_uint32, ct.POINTER(Sha256)], ct.c_uint8),
         schedule=bind('schedule_redraw', [pointer, ct.c_bool], ct.c_double),
         redraw_ready=bind('redraw_ready', [pointer, ct.c_bool, ct.c_bool], ct.c_bool),
         poll_delay=bind('command_poll_delay', [ct.c_bool, ct.c_bool], ct.c_double),
@@ -68,7 +49,6 @@ def capture_kernels():
 
 class Viewport:
     def __init__(self, folder):
-        self.folder = folder
         self.area = self.camera = self.image = None
         self.revision = self.options = None
         self.original_material = self.material = None
@@ -123,61 +103,6 @@ class Viewport:
                 os._exit(1)
         return self.capture_api.poll_delay(exists.value, self.paused)
 
-    def capture(self, context, session):
-        if context.area != self.area or self.paused or self.sequence <= 0:
-            return
-        if not self.window_hidden:
-            self.window_hidden = True
-            bpy.app.timers.register(self.hide_worker_windows, first_interval=.01)
-        gate = self.capture_api.gate(self.publisher)
-        if gate:
-            self.defer_redraw(first_frame=gate == 1)
-            return
-        fb = gpu.state.active_framebuffer_get()
-        x, y, width, height = fb.viewport_get()
-        region, rv = context.region, context.region_data
-        corners = [location_3d_to_region_2d(region, rv, self.camera.matrix_world @ p)
-                   for p in self.camera.data.view_frame(scene=context.scene)]
-        if any(corner is None for corner in corners):
-            return
-        capture = Capture()
-        if not self.capture_api.geometry(Corners(*(Point(*corner) for corner in corners)),
-                        Dimensions(region.width, region.height), Dimensions(width, height),
-                        self.fit_border, capture):
-            return
-        if self.fit_border:
-            rv.view_camera_zoom = capture.zoom
-            self.fit_border = False
-            self.capture_api.skip(self.publisher)
-            self.defer_redraw(first_frame=True)
-            return
-        width, height = capture.width, capture.height
-        buffer = fb.read_color(x + capture.left, y + capture.bottom, width, height, 4, 0, 'FLOAT')
-        buffer.dimensions = width * height * 4
-        pixels = memoryview(buffer)
-        start = ct.c_float.from_buffer(pixels)
-        number = self.capture_api.reserve(self.publisher, ct.byref(start), len(pixels))
-        if not number:
-            return
-        if self.image is None:
-            self.image = bpy.data.images.new('Arachne Viewport Frame', width=width, height=height, alpha=True, float_buffer=True)
-        elif tuple(self.image.size) != (width, height):
-            self.image.scale(width, height)
-        self.image.pixels.foreach_set(pixels)
-        file = self.folder / f'frame-{number}.png'
-        self.image.save_render(str(file), scene=context.scene)
-        png_hash = Sha256()
-        status = self.capture_api.finish(self.publisher, width, height, png_hash)
-        if status == 2:
-            raise OSError('无法读取 Cycles 视口 PNG')
-        if status == 0:
-            return
-        if self.native_session != session:
-            self.native_session, self.session_id = session, uuid4().hex
-        self.emit('frame', sequence=self.sequence, revision=self.revision, number=number,
-                  width=width, height=height, device=self.device, quality=self.options,
-                  session=self.session_id, sha256=png_hash.value.decode('ascii'))
-
     def hide_worker_windows(self):
         hidden = self.capture_api.hide_windows()
         if hidden and self.debug:
@@ -210,7 +135,7 @@ def install_draw_hook():
     def draw(self, context, depsgraph):
         native_draw(self, context, depsgraph)
         try:
-            viewport.capture(context, str(self.session))
+            capture_cycles_viewport(viewport, context, str(self.session))
         except Exception as error:
             traceback.print_exc()
             viewport.emit('error', message=str(error))

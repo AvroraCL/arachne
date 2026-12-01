@@ -48,3 +48,22 @@ def cycles_viewport_command(viewport, request, payload):
     if isinstance(result, dict) and 'error' in result:
         raise RuntimeError(result['error'])
     return result
+
+
+@lru_cache(maxsize=1)
+def cycles_frame_kernel():
+    file = native_paint_file()
+    library = ct.PyDLL(str(file)) if file is not None else None
+    call = getattr(library, 'arachne_blender_viewport_frame_v1', None)
+    if call is None:
+        raise RuntimeError('缺少 Rust Cycles 帧读回组件，请重新构建原生组件或更新桌面版')
+    call.argtypes = (ct.c_void_p, ct.py_object, ct.py_object, ct.py_object, ct.c_void_p, ct.c_size_t)
+    call.restype = ct.c_size_t
+    return call
+
+
+def capture_cycles_viewport(viewport, context, session):
+    error = ct.create_string_buffer(4096)
+    size = cycles_frame_kernel()(ct.pythonapi._handle, viewport, context, session, error, len(error))
+    if size:
+        raise RuntimeError(error.raw[:size].decode('utf-8', errors='replace'))

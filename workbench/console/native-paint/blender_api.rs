@@ -2,12 +2,38 @@
 
 use serde::{de::DeserializeOwned, Serialize};
 use std::ffi::{c_char, c_int, c_long, c_void, CStr};
-use std::mem::ManuallyDrop;
+use std::mem::{ManuallyDrop, MaybeUninit};
 use std::ptr::{null_mut, NonNull};
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub(crate) type Py = *mut c_void;
 pub(crate) type Name = *const c_char;
+
+#[repr(C)]
+struct PyBuffer {
+    data: *mut c_void,
+    owner: Py,
+    len: isize,
+    item_size: isize,
+    read_only: c_int,
+    dimensions: c_int,
+    format: *mut c_char,
+    shape: *mut isize,
+    strides: *mut isize,
+    suboffsets: *mut isize,
+    internal: *mut c_void,
+}
+
+struct FloatBuffer<'py> {
+    api: &'py Api,
+    view: PyBuffer,
+}
+
+impl Drop for FloatBuffer<'_> {
+    fn drop(&mut self) {
+        unsafe { (self.api.release_buffer)(&mut self.view) };
+    }
+}
 
 macro_rules! python_api {
     ($( $field:ident : $signature:ty = $symbol:literal ),+ $(,)?) => {
@@ -30,6 +56,11 @@ macro_rules! python_api {
 }
 
 python_api! {
+    view_from_object: unsafe extern "C" fn(Py) -> Py = b"PyMemoryView_FromObject",
+    get_buffer: unsafe extern "C" fn(Py, *mut PyBuffer, c_int) -> c_int = b"PyObject_GetBuffer",
+    release_buffer: unsafe extern "C" fn(*mut PyBuffer) = b"PyBuffer_Release",
+    matrix_multiply: unsafe extern "C" fn(Py, Py) -> Py = b"PyNumber_MatrixMultiply",
+    integer: unsafe extern "C" fn(i64) -> Py = b"PyLong_FromLongLong",
     view_from_memory: unsafe extern "C" fn(*mut c_char, isize, c_int) -> Py = b"PyMemoryView_FromMemory",
     stringify: unsafe extern "C" fn(Py) -> Py = b"PyObject_Str",
     import: unsafe extern "C" fn(Name) -> Py = b"PyImport_ImportModule",
@@ -85,8 +116,12 @@ impl Api {
         self.own(unsafe { (self.boolean)(value.into()) })
     }
 
-    fn number(&self, value: f64) -> Result<Object<'_>> {
+    pub(crate) fn number(&self, value: f64) -> Result<Object<'_>> {
         self.own(unsafe { (self.number)(value) })
+    }
+
+    pub(crate) fn integer(&self, value: i64) -> Result<Object<'_>> {
+        self.own(unsafe { (self.integer)(value) })
     }
 
     fn tuple(&self, args: &[&Object<'_>]) -> Result<Object<'_>> {
@@ -209,6 +244,50 @@ impl<'py> Object<'py> {
     pub(crate) fn index(&self, index: usize) -> Result<Self> {
         self.api
             .own(unsafe { (self.api.index)(self.raw(), index as isize) })
+    }
+
+    pub(crate) fn matrix_multiply(&self, right: &Self) -> Result<Self> {
+        self.api
+            .own(unsafe { (self.api.matrix_multiply)(self.raw(), right.raw()) })
+    }
+
+    pub(crate) fn memoryview(&self) -> Result<Self> {
+        self.api
+            .own(unsafe { (self.api.view_from_object)(self.raw()) })
+    }
+
+    pub(crate) fn borrow_pixels<T>(
+        &self,
+        count: usize,
+        inspect: impl FnOnce(&[f32]) -> T,
+    ) -> Result<T> {
+        const PYBUF_ND_AND_FORMAT: c_int = 0x0c;
+        let mut view = MaybeUninit::uninit();
+        check(unsafe {
+            (self.api.get_buffer)(self.raw(), view.as_mut_ptr(), PYBUF_ND_AND_FORMAT)
+        })?;
+        let buffer = FloatBuffer {
+            api: self.api,
+            view: unsafe { view.assume_init() },
+        };
+        let view = &buffer.view;
+        let pixels = view.data.cast::<f32>();
+        let bytes = count
+            .checked_mul(size_of::<f32>())
+            .and_then(|size| isize::try_from(size).ok());
+        if pixels.is_null()
+            || !pixels.is_aligned()
+            || bytes != Some(view.len)
+            || view.item_size != size_of::<f32>() as isize
+            || view.format.is_null()
+            || unsafe { CStr::from_ptr(view.format) } != c"f"
+        {
+            return Err("Cycles 帧像素缓冲区格式无效".into());
+        }
+        // The exported buffer pins its storage. Only pure Rust may borrow it,
+        // with the GIL still held and before calling back into Blender.
+        let pixels = unsafe { std::slice::from_raw_parts(pixels, count) };
+        Ok(inspect(pixels))
     }
 
     pub(crate) fn set_item(&self, index: &Self, value: &Self) -> Result<()> {

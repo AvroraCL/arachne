@@ -11,16 +11,15 @@ use std::path::{Path, PathBuf};
 use std::slice::from_raw_parts;
 use std::time::{Duration, Instant};
 
-#[repr(C)]
-pub struct Capture {
-    left: u32,
-    bottom: u32,
-    width: u32,
-    height: u32,
-    zoom: f64,
+pub(crate) struct Capture {
+    pub(crate) left: u32,
+    pub(crate) bottom: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) zoom: f64,
 }
 
-fn capture_geometry(
+pub(crate) fn capture_geometry(
     corners: &[[f64; 2]; 4],
     region: [u32; 2],
     framebuffer: [u32; 2],
@@ -76,21 +75,6 @@ fn capture_geometry(
     })
 }
 
-#[no_mangle]
-pub extern "C" fn arachne_cycles_capture_geometry_v1(
-    corners: &[[f64; 2]; 4],
-    region: &[u32; 2],
-    framebuffer: &[u32; 2],
-    fit: bool,
-    output: &mut Capture,
-) -> bool {
-    let Some(capture) = capture_geometry(corners, *region, *framebuffer, fit) else {
-        return false;
-    };
-    *output = capture;
-    true
-}
-
 fn frame_identity(samples: &[f32]) -> Option<u64> {
     if !samples.iter().any(|n| *n != 0.0) {
         return None;
@@ -142,7 +126,7 @@ impl FramePublisher {
         }
     }
 
-    fn capture(&mut self, now: Instant) -> u8 {
+    pub(crate) fn capture(&mut self, now: Instant) -> u8 {
         if std::mem::take(&mut self.skip_draw) {
             return 1;
         }
@@ -157,7 +141,11 @@ impl FramePublisher {
         0
     }
 
-    fn reserve(&mut self, samples: &[f32]) -> u64 {
+    pub(crate) fn skip_draw(&mut self) {
+        self.skip_draw = true;
+    }
+
+    pub(crate) fn reserve(&mut self, samples: &[f32]) -> u64 {
         let Some(digest) = frame_identity(samples) else {
             return 0;
         };
@@ -170,11 +158,11 @@ impl FramePublisher {
         self.number
     }
 
-    fn path(&self, number: u64) -> PathBuf {
+    pub(crate) fn path(&self, number: u64) -> PathBuf {
         self.folder.join(format!("frame-{number}.png"))
     }
 
-    fn finish(&mut self, width: u32, height: u32) -> io::Result<Option<String>> {
+    pub(crate) fn finish(&mut self, width: u32, height: u32) -> io::Result<Option<String>> {
         let check = fingerprint_render_png(&self.path(self.number), [width, height], None, false);
         if self.number > RETAINED_FRAMES {
             match fs::remove_file(self.path(self.number - RETAINED_FRAMES)) {
@@ -222,18 +210,6 @@ pub extern "C" fn arachne_cycles_frame_command_v1(
     publisher.sequence = sequence;
     publisher.revision = revision;
     publisher.skip_draw = skip_draw;
-}
-
-#[no_mangle]
-pub extern "C" fn arachne_cycles_frame_skip_v1(publisher: &mut FramePublisher) {
-    publisher.skip_draw = true;
-}
-
-/// Return 0 to capture, 1 to schedule the first-frame redraw, and 2 to defer
-/// capture until the next sample redraw.
-#[no_mangle]
-pub extern "C" fn arachne_cycles_frame_gate_v1(publisher: &mut FramePublisher) -> u8 {
-    publisher.capture(Instant::now())
 }
 
 /// A zero delay means that no additional timer needs to be registered.
@@ -286,35 +262,6 @@ pub extern "C" fn arachne_cycles_viewport_command_v1(
     size: &mut usize,
 ) -> *mut u8 {
     publisher.inbox.ffi_poll(has_device, exists, size)
-}
-
-/// # Safety
-/// Pixels contains count initialized float32s, disjoint from the publisher.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_cycles_frame_reserve_v1(
-    publisher: &mut FramePublisher,
-    pixels: *const f32,
-    count: usize,
-) -> u64 {
-    publisher.reserve(unsafe { from_raw_parts(pixels, count) })
-}
-
-/// Return 1 for a published frame, 0 for an invalid PNG, and 2 for an I/O error.
-#[no_mangle]
-pub extern "C" fn arachne_cycles_frame_finish_v1(
-    publisher: &mut FramePublisher,
-    width: u32,
-    height: u32,
-    output: &mut [u8; 64],
-) -> u8 {
-    match publisher.finish(width, height) {
-        Ok(Some(sha256)) => {
-            output.copy_from_slice(sha256.as_bytes());
-            1
-        }
-        Ok(None) => 0,
-        Err(_) => 2,
-    }
 }
 
 #[cfg(test)]
@@ -409,30 +356,19 @@ mod tests {
         for number in 1..=RETAINED_FRAMES + 1 {
             assert_eq!(publisher.reserve(&[number as f32]), number);
             fs::write(publisher.path(number), &bytes)?;
-            let mut sha = [0; 64];
             assert_eq!(
-                arachne_cycles_frame_finish_v1(&mut publisher, 2, 3, &mut sha),
-                1
+                publisher.finish(2, 3)?,
+                Some(crate::file_hash::sha256_reader(&bytes[..])?)
             );
-            assert_eq!(sha, crate::file_hash::sha256_reader(&bytes[..])?.as_bytes());
         }
         assert!(!publisher.path(1).exists());
         assert!(publisher.path(2).exists());
         assert_eq!(publisher.published_sequence, 1);
-        assert_eq!(
-            arachne_cycles_frame_finish_v1(&mut publisher, 3, 2, &mut [0; 64]),
-            0
-        );
+        assert!(publisher.finish(3, 2)?.is_none());
         fs::write(publisher.path(publisher.number), &bytes[..24])?;
-        assert_eq!(
-            arachne_cycles_frame_finish_v1(&mut publisher, 2, 3, &mut [0; 64]),
-            0
-        );
+        assert!(publisher.finish(2, 3)?.is_none());
         fs::remove_file(publisher.path(publisher.number))?;
-        assert_eq!(
-            arachne_cycles_frame_finish_v1(&mut publisher, 2, 3, &mut [0; 64]),
-            2
-        );
+        assert!(publisher.finish(2, 3).is_err());
         fs::remove_dir_all(folder)?;
         Ok(())
     }
