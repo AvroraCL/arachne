@@ -16,7 +16,7 @@ import {mapImageMaskPoint,mapImageMaskPoints} from '../public/image-warp.mjs';
 import {alignImageBounds,imageLayoutTargets,layoutBounds,unionImageBounds} from '../public/image-layout.mjs';
 import {editImageCurve,imageCurveGraph,imageHistogramPaths,snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
 import {documentClip,initialFrame,previewDimensions,resizedDocument,thumbnailDimensions,validDimensions,validFrame} from '../public/image-document-size.mjs';
-import {planImageCombine} from '../public/image-layer-combine.mjs';
+import {applyImageCombine,planImageCombine} from '../public/image-layer-combine.mjs';
 import {imageLayersBeforeAdjustment,imageLayersThrough,selectionImageLayers} from '../public/image-layer-tree.mjs';
 
 test('image selection resolves the clipped base, masked ancestors and raw edge pixels',()=>{
@@ -742,6 +742,33 @@ test('layer bake and sampling retain pass-through backdrops and the outermost ra
  layers[1].locked=true;
  layers[4].locked=true;
  assert.throws(()=>planImageCombine(layers,'rasterize',['effects']),{status:423,message:'「锁定外组」已锁定'});
+});
+
+test('baked layer edits preserve clipping appearance and leave original stroke buffers in place',()=>{
+ const pixels={id:'base',name:'底板',kind:'pixel',visible:true,opacity:.61,blend:'multiply',
+   blendIf:{source:[0,0,147,255],backdrop:[0,8,192,255]},strokes:[{uv:true,value:.35}]};
+ const clipped={id:'clip',name:'色带',kind:'pixel',visible:true,opacity:.7,blend:'screen',clipped:true};
+ const top={id:'top',name:'保留层',kind:'pixel',visible:true,opacity:1,blend:'normal',clipped:true};
+ const layers=[pixels,clipped,top];
+ const merge=planImageCombine(layers,'mergeDown',['clip'],{persist:true});
+ const merged=applyImageCombine(layers,merge,'baked');
+ assert.equal(merge.render[0].blend,'normal');
+ assert.equal(merge.render[0].blendIf,undefined);
+ assert.equal(merge.render[0].strokes,pixels.strokes);
+ assert.deepEqual(merged.map(layer=>layer.id),['base','top']);
+ assert.deepEqual(merged[0].blendIf,pixels.blendIf);
+ assert.equal(merged[0].opacity,.61);
+ assert.equal(merged[0].blend,'multiply');
+ assert.equal(merged[0].raster,'baked');
+ assert.equal(merged[1],top);
+ assert.equal(clipped.visible,true);
+
+ const stamp=planImageCombine(layers,'stampVisible',[],{persist:true,newId:'stamp'});
+ const stamped=applyImageCombine(layers,stamp,'stamped');
+ assert.deepEqual(stamped.map(layer=>layer.visible),[false,false,false,true]);
+ assert.equal(stamped[0].strokes,pixels.strokes);
+ assert.equal(stamped[3].raster,'stamped');
+ assert.throws(()=>planImageCombine(layers,'stampVisible',[],{persist:true,newId:'base'}),/盖印图层编号无效/);
 });
 
 test('independent compositor preserves transparency, mask edits, layer order, linear blending and transform',()=>{

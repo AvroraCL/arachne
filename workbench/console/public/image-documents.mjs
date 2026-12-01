@@ -25,27 +25,24 @@ export {imageLayersBeforeAdjustment} from './image-layer-tree.mjs';
 export function visibleImageLayers(layers){
   return previewImageLayers(layers);
 }
-function applyMaskPlan(layer,{clear,patch}){
-  for(const key of clear??[])delete layer[key];
-  Object.assign(layer,patch);
-}
-
-export function clearImageLayerMask(layer){
-  applyMaskPlan(layer,editDrawingMask({action:'clearMask'}));
+function applyMaskFields(record,{clear,patch}){
+  for(const key of clear??[])delete record[key];
+  Object.assign(record,patch);
 }
 
 function editLayerMask(layers,layer,command){
   const {action,reveal,copy,transform}=command;
-  const request={action,exists:hasImageLayerMask(layer)};
+  const request={action,exists:Boolean(hasImageLayerMask(layer))};
   let source;
   if(action==='createMask'){
     request.reveal=reveal;
-    request.selection=command.rect!==undefined||uvShapeFields.some(key=>Object.hasOwn(command,key));
+    request.selectionFields=Object.keys(command).filter(key=>key!=='rect'||command.rect!==undefined);
   }else if(action==='transferMask'){
     source=layers.find(item=>item.id===command.sourceLayerId);
     request.copy=copy;
-    if(source!==layer&&hasImageLayerMask(source)){
-      request.source={fields:Object.keys(source),locked:!!layerLockOwner(layers,source),
+    if(source){
+      request.source={isTarget:source===layer,exists:Boolean(hasImageLayerMask(source)),
+        fields:Object.keys(source),locked:Boolean(layerLockOwner(layers,source)),
         selectionSources:source.selectionSources,brushSources:source.brushSources};
       request.selectionSources=layer.selectionSources;
       request.brushSources=layer.brushSources;
@@ -61,23 +58,13 @@ function editLayerMask(layers,layer,command){
   }
 
   const plan=editDrawingMask(request);
-  applyMaskPlan(layer,plan);
-  if(action==='createMask'&&plan.strokeValue!==null){
-    layer.maskStrokes=[{uv:true,rect:command.rect,...uvShapePayload(command),opacity:1,value:plan.strokeValue}];
-  }else if(action==='transferMask'){
-    for(const key of plan.fields)layer[key]=structuredClone(source[key]);
-    if(plan.selectionSources)layer.selectionSources=plan.selectionSources;
-    if(plan.brushSources)layer.brushSources=plan.brushSources;
-    if(plan.move)applyMaskPlan(source,plan);
-  }else if(action==='invertMask'){
-    if(layer.maskGradient)layer.maskGradient.colors=plan.colors;
-    for(const [index,ink] of plan.inks.entries()){
-      const stroke=layer.maskStrokes[index];
-      if(typeof ink==='number')stroke.value=ink;
-      else if(ink)stroke.inverted=true;
-      else delete stroke.inverted;
-    }
-  }
+  applyMaskFields(layer,plan.target);
+  for(const key of plan.copyFields??[])layer[key]=structuredClone(source[key]);
+  if(plan.source)applyMaskFields(source,plan.source);
+  if(plan.createStroke)
+    layer.maskStrokes=[{rect:command.rect,...uvShapePayload(command),...plan.createStroke}];
+  if(plan.gradient)applyMaskFields(layer.maskGradient,plan.gradient);
+  for(const [index,edit] of (plan.strokes??[]).entries())applyMaskFields(layer.maskStrokes[index],edit);
 }
 export function surfaceToImageCommand(op,documentId){
   if(op.op==='stroke'){

@@ -11,7 +11,7 @@ export function drawingLayerPlan(operation,layers,ids,fields){
     const item={id,kind,parentId,clipped:!!clipped,locked:!!locked};
     if(copy)item.name=Array.from({length:name.length},(_,i)=>name.charCodeAt(i));
     if(operation==='combine')Object.assign(item,{
-      visible:!!layer.visible,opacity:layer.opacity,blend:layer.blend,backdrop:layer.blendIf?.backdrop,
+      visible:!!layer.visible,opacity:layer.opacity,blend:layer.blend,backdrop:layer.blendIf?.backdrop,blendIf:layer.blendIf,
       hasStyle:hasImageStyle(layer),decontaminate:!!layer.edgeDecontaminate?.amount,maskEnabled:!!layer.maskEnabled
     });
     if(operation==='beforeAdjustment')item.blend=layer.blend;

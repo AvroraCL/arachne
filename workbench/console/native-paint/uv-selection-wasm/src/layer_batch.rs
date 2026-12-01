@@ -64,6 +64,7 @@ struct Layer {
     #[serde(default)]
     blend: String,
     backdrop: Option<[f64; 4]>,
+    blend_if: Option<Value>,
     #[serde(default)]
     has_style: bool,
     #[serde(default)]
@@ -120,6 +121,8 @@ struct Request {
     #[serde(default)]
     clipped: Value,
     action: Option<String>,
+    #[serde(default)]
+    persist: bool,
     preview: Option<preview::Options>,
     sampling: Option<preview::Sampling>,
     #[serde(default)]

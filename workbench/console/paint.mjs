@@ -4,12 +4,11 @@ import {outputProfileMode} from './public/image-output-profile.mjs';
 import {documentFrame,previewDimensions,thumbnailDimensions} from './public/image-document-size.mjs';
 import {libraryFill} from './public/smart-material-placement.mjs';
 import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from './public/image-text-style.mjs';
-import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,visibleImageLayers,imageLayerDefaults,imageLayerAssets,clearImageLayerMask,imageCoverageSources} from './public/image-documents.mjs';
+import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,visibleImageLayers,imageLayerAssets,imageCoverageSources} from './public/image-documents.mjs';
 import {layoutKinds} from './public/image-layout.mjs';
 import {imagePlacement,warpPoint} from './public/image-warp.mjs';
 import {imageLayersThrough,previewImageLayers,selectionImageLayers} from './public/image-layer-tree.mjs';
-import {imageCombineLabels,planImageCombine} from './public/image-layer-combine.mjs';
-import {imageLayerLimit} from './public/image-layer-batch.mjs';
+import {applyImageCombine,imageCombineLabels,planImageCombine} from './public/image-layer-combine.mjs';
 import {imageStrokeQueueLimit,strokeHeader} from './public/image-stroke-queue.mjs';
 import {validateObjectNames} from './public/scene-object-names.mjs';
 import {paintChannels,legacyChannels,channelSpecs,activePaintChannels} from './public/paint-channels.mjs';
@@ -704,15 +703,7 @@ export async function bakeImageLayers(doc,request,{signal}={}){
   const {revision,documentId,action,layerIds,newLayerId}=fields(request,['revision','documentId','action','layerIds','newLayerId']);
   const input=imageDocumentInput(doc,{revision,documentId,resolution:4096});
   const image=doc.paint.imageDocuments[documentId];
-  if(typeof action!=='string'||!Object.hasOwn(imageCombineLabels,action)||!Array.isArray(layerIds)||
-     layerIds.length>image.layers.length||layerIds.some(id=>typeof id!=='string'))throw Error('图层操作参数无效');
-  const rasterize=action==='rasterize',stamp=action==='stampVisible';
-  const plan=planImageCombine(image.layers,action,layerIds);
-  if(stamp){
-    if(typeof newLayerId!=='string'||!/^[\w-]{1,100}$/.test(newLayerId)||image.layers.some(item=>item.id===newLayerId))
-      throw Error('盖印图层编号无效');
-    if(image.layers.length>=imageLayerLimit)throw Error('请先合并图层，为盖印结果腾出空间');
-  }
+  const plan=planImageCombine(image.layers,action,layerIds,{persist:true,newId:newLayerId});
   const layers=visibleImageLayers(plan.render);
   input.paint.imageDocuments[documentId]={colorSpace:image.colorSpace,layers};
   input.assets=Object.fromEntries(layers.flatMap(layer=>imageLayerAssets(layer).map(id=>[id,assetPath(doc,id)])));
@@ -721,32 +712,7 @@ export async function bakeImageLayers(doc,request,{signal}={}){
   const png=describePng(doc,pixels,plan.name+' · 像素',64);
   return writePaintAsset(doc,revision,png,imageCombineLabels[action],next=>{
     const target=next.paint.imageDocuments[documentId];
-    const raster=png.entry.id;
-    if(rasterize){
-      const layer=target.layers.find(item=>item.id===plan.bottom);
-      for(const field of ['asset','embedded','text','textOrigin','shape','x','y','scale','rotation','stretch','warp','styles','strokes','edgeDecontaminate'])delete layer[field];
-      if(plan.styled)clearImageLayerMask(layer);
-      if(layer.blend==='passThrough')layer.blend='normal';
-      if(plan.children.length){
-        const detached=new Set(plan.children);
-        target.layers=target.layers.filter(item=>!detached.has(item.id));
-      }
-      Object.assign(layer,{kind:'pixel',raster});
-    }else{
-      const replacement={id:stamp?newLayerId:plan.bottom,kind:'pixel',name:plan.name,raster,...imageLayerDefaults,...plan.appearance,
-        ...(plan.parent?{parentId:plan.parent}:{})};
-      if(stamp){
-        // Preserve the source stack and avoid compositing its translucent
-        // pixels a second time under the stamp.
-        const hidden=new Set(plan.hide);
-        for(const layer of target.layers)if(hidden.has(layer.id))layer.visible=false;
-        target.layers.push(replacement);
-      }
-      else {
-        const removed=new Set(plan.remove);
-        target.layers=target.layers.flatMap(layer=>layer.id===plan.bottom?[replacement]:removed.has(layer.id)?[]:[layer]);
-      }
-    }
+    target.layers=applyImageCombine(target.layers,plan,png.entry.id);
     validate(next);
   }).document;
 }

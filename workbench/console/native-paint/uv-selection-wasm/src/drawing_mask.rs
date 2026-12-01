@@ -2,11 +2,12 @@
 use super::placement::{
     prepare_image_placement, transform_image_space, IDENTITY_IMAGE_SPACE as IDENTITY,
 };
+use super::selection_command::SHAPE_FIELDS;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
-const MASK_FIELDS: &[&str] = &[
+pub(super) const MASK_FIELDS: &[&str] = &[
     "maskStrokes",
     "maskGradient",
     "maskDensity",
@@ -37,6 +38,8 @@ struct Transform {
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Source {
+    is_target: bool,
+    exists: bool,
     fields: Vec<String>,
     selection_sources: Vec<String>,
     brush_sources: Vec<String>,
@@ -49,9 +52,9 @@ struct Request {
     action: String,
     exists: bool,
     reveal: Value,
-    selection: bool,
+    selection_fields: Vec<String>,
     base: Option<f64>,
-    colors: Vec<String>,
+    colors: Option<Vec<String>>,
     inks: Vec<Ink>,
     unlinked: bool,
     space: Option<[f64; 6]>,
@@ -130,7 +133,7 @@ pub(super) fn apply_layer_geometry(
     Ok(step)
 }
 
-fn reset() -> Value {
+pub(super) fn reset() -> Value {
     json!({"clear": MASK_FIELDS, "patch": {"maskEnabled": false, "maskBase": 1}})
 }
 
@@ -138,29 +141,33 @@ fn invert(request: Request) -> Result<Value, &'static str> {
     if !request.exists {
         return Err(MISSING);
     }
-    let colors = request
-        .colors
-        .iter()
-        .map(|color| {
-            let gray = color
-                .get(1..3)
-                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-                .ok_or("渐变方向或颜色无效")?;
-            let reversed = format!("{:02x}", 255 - gray);
-            Ok(format!("#{}", reversed.repeat(3)))
-        })
-        .collect::<Result<Vec<_>, &str>>()?;
-    let inks = request
+    let mut plan = json!({"target": {
+        "patch": {"maskBase": 1.0 - request.base.ok_or(INVALID)?}
+    }});
+    if let Some(colors) = request.colors {
+        let reversed = colors
+            .iter()
+            .map(|color| {
+                let gray = color
+                    .get(1..3)
+                    .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+                    .ok_or("渐变方向或颜色无效")?;
+                Ok(format!("#{}", format!("{:02x}", 255 - gray).repeat(3)))
+            })
+            .collect::<Result<Vec<_>, &str>>()?;
+        plan["gradient"] = json!({"patch": {"colors": reversed}});
+    }
+    let strokes = request
         .inks
         .into_iter()
         .map(|ink| match ink {
-            Ink::Value(value) => json!(1.0 - value),
-            Ink::Block(inverted) => json!(!inverted),
+            Ink::Value(value) => json!({"patch": {"value": 1.0 - value}}),
+            Ink::Block(false) => json!({"patch": {"inverted": true}}),
+            Ink::Block(true) => json!({"clear": ["inverted"]}),
         })
         .collect::<Vec<_>>();
-    Ok(
-        json!({"patch": {"maskBase": 1.0 - request.base.ok_or(INVALID)?}, "colors": colors, "inks": inks}),
-    )
+    plan["strokes"] = json!(strokes);
+    Ok(plan)
 }
 
 fn transform(request: Request) -> Result<Value, &'static str> {
@@ -181,7 +188,7 @@ fn transform(request: Request) -> Result<Value, &'static str> {
     let [dx, dy] = edit.offset;
     let [sx, sy] = edit.scale;
     transform_image_space(&mut space, x, y, dx, dy, sx, sy, edit.angle);
-    Ok(json!({"patch": {"maskTransform": space}}))
+    Ok(json!({"target": {"patch": {"maskTransform": space}}}))
 }
 
 fn merge(current: Vec<String>, source: Vec<String>) -> Option<Vec<String>> {
@@ -201,7 +208,10 @@ fn merge(current: Vec<String>, source: Vec<String>) -> Option<Vec<String>> {
 fn transfer(request: Request) -> Result<Value, &'static str> {
     const SELECT_SOURCE: &str = "请选择另一个图层的蒙版";
     let copy = request.copy.as_bool().ok_or(SELECT_SOURCE)?;
-    let source = request.source.ok_or(SELECT_SOURCE)?;
+    let source = request
+        .source
+        .filter(|source| source.exists && !source.is_target)
+        .ok_or(SELECT_SOURCE)?;
     if source.locked && !copy {
         return Ok(json!({"error": "源图层或上级组已锁定", "status": 423}));
     }
@@ -210,11 +220,24 @@ fn transfer(request: Request) -> Result<Value, &'static str> {
         .chain(MASK_FIELDS.iter().copied())
         .filter(|key| source.fields.iter().any(|field| field == key))
         .collect::<Vec<_>>();
-    let mut plan = reset();
-    plan["fields"] = json!(fields);
-    plan["move"] = json!(!copy);
-    plan["selectionSources"] = json!(merge(request.selection_sources, source.selection_sources));
-    plan["brushSources"] = json!(merge(request.brush_sources, source.brush_sources));
+    let mut plan = json!({"target": reset(), "copyFields": fields});
+    for (key, contents) in [
+        (
+            "selectionSources",
+            merge(request.selection_sources, source.selection_sources),
+        ),
+        (
+            "brushSources",
+            merge(request.brush_sources, source.brush_sources),
+        ),
+    ] {
+        if let Some(contents) = contents {
+            plan["target"]["patch"][key] = json!(contents);
+        }
+    }
+    if !copy {
+        plan["source"] = reset();
+    }
     Ok(plan)
 }
 
@@ -225,16 +248,23 @@ fn edit(request: Request) -> Result<Value, &'static str> {
                 return Err("图像图层已有蒙版");
             }
             let reveal = request.reveal.as_bool().ok_or("请选择显示或隐藏蒙版")?;
-            Ok(json!({
-                "patch": {"maskEnabled": true, "maskBase": u8::from(reveal ^ request.selection)},
-                "strokeValue": request.selection.then_some(u8::from(reveal))
-            }))
+            let selection = request
+                .selection_fields
+                .iter()
+                .any(|key| key == "rect" || SHAPE_FIELDS.contains(&key.as_str()));
+            let mut plan = json!({"target": {
+                "patch": {"maskEnabled": true, "maskBase": u8::from(reveal ^ selection)}
+            }});
+            if selection {
+                plan["createStroke"] = json!({"uv": true, "opacity": 1, "value": u8::from(reveal)});
+            }
+            Ok(plan)
         }
         "transferMask" => transfer(request),
         "invertMask" => invert(request),
         "transformMask" => transform(request),
         "removeMask" if !request.exists => Err(MISSING),
-        "removeMask" | "clearMask" => Ok(reset()),
+        "removeMask" => Ok(json!({"target": reset()})),
         _ => Err(INVALID),
     }
 }
