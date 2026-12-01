@@ -23,12 +23,15 @@ export function cyclesViewRequest({quality,settings,hiddenObjects}){
     catalog:renderOptionsCatalog,profiles});
 }
 
-function run(start,signal){
+function run(start,signal,{binary=false}={}){
   ensureRunning(signal);
   return new Promise((resolve,reject)=>{
     const child=start({...process.env,PYTHONUTF8:'1',OPENBLAS_NUM_THREADS:'1'});
     let detail='',error=null;
-    for(const stream of [child.stdout,child.stderr])stream.on('data',bytes=>{detail=(detail+bytes.toString()).slice(-2400);});
+    const diagnostics=bytes=>{detail=(detail+bytes.toString()).slice(-2400);};
+    const chunks=[];
+    child.stderr.on('data',diagnostics);
+    child.stdout.on('data',binary?bytes=>chunks.push(bytes):diagnostics);
     function stop(reason){
       if(error)return;
       error=reason;stopOwnedWorker(child);
@@ -39,7 +42,7 @@ function run(start,signal){
     child.once('close',code=>{
       clearTimeout(timer);signal.removeEventListener('abort',abort);
       if(error||code!==0)reject(error||Error(detail.split(/\r?\n/).findLast(line=>/^\w+Error: |^无法运行工作进程：/.test(line))?.replace(/^\w+Error: /,'')||'Cycles 视口渲染失败，请重试'));
-      else resolve();
+      else resolve(binary?Buffer.concat(chunks):undefined);
     });
   });
 }
@@ -116,22 +119,16 @@ async function render(doc,{settings,hiddenObjects,quality},signal,listBakes){
   directory??=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-cycles-view-'));
   const staged=await stageDocument(doc,quality,signal,listBakes);ensureRunning(signal);
   if(read(doc.id).revision!==doc.revision)return null;
-  const folder=await fs.mkdtemp(path.join(directory,'frame-')),out=path.join(folder,'result');
-  try{
-    const input=path.join(folder,'input.json');
-    const {source,sourceHash,color,channels,nodeMaterial,texture}=staged;
-    const renderAppearance=doc.paint.renderAppearance||null,renderLighting=doc.paint.renderLighting||null,renderOptics=doc.paint.renderOptics||null;
-    const renderVisibility=doc.paint.renderVisibility||null;
-    await fs.writeFile(input,JSON.stringify({source,sourceSha256:sourceHash,color,channels,nodeMaterial,out,revision:doc.revision,settings,renderAppearance,renderLighting,renderVisibility,renderOptics,texture,hiddenObjects}));
-    await run(env=>spawnBlenderWorker('cycles-frame',[input],{env}),signal);
-    const [report,image]=await Promise.all([
-      fs.readFile(path.join(out,'frame-result.json'),{encoding:'utf8',signal}),fs.readFile(path.join(out,'cycles.png'),{signal})
-    ]);
-    const {renderSha256,device}=JSON.parse(report);
-    ensureRunning(signal);
-    return {image,device,model:sourceHash,texture:texture.sha256,sha256:renderSha256,
-      textureResolution:profiles[quality].size,material:nodeMaterial?.fingerprint||null};
-  }finally{await fs.rm(folder,{recursive:true,force:true});}
+  const {source,sourceHash,color,channels,nodeMaterial,texture}=staged;
+  const {renderAppearance=null,renderLighting=null,renderOptics=null,renderVisibility=null}=doc.paint;
+  const request={source,sourceSha256:sourceHash,color,channels,nodeMaterial,revision:doc.revision,settings,
+    renderAppearance,renderLighting,renderVisibility,renderOptics,texture,hiddenObjects};
+  const payload=await run(env=>spawnBlenderWorker('cycles-frame',[directory],{env,request}),signal,{binary:true});
+  ensureRunning(signal);
+  const separator=payload.indexOf(10);
+  if(separator<0||separator===payload.length-1)throw Error('Cycles 视口未返回画面');
+  return {...JSON.parse(payload.toString('utf8',0,separator)),image:payload.subarray(separator+1),
+    textureResolution:profiles[quality].size};
 }
 
 export async function renderCyclesView(doc,request,{signal,listBakes}={}){

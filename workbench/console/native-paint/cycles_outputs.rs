@@ -31,13 +31,13 @@ struct Request {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Fingerprints {
-    render_sha256: String,
+    pub(crate) render_sha256: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     output_sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     passes_sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    device: Option<String>,
+    pub(crate) device: Option<String>,
 }
 
 pub fn verify_cycles_outputs(

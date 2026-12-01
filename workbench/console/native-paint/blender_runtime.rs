@@ -194,8 +194,8 @@ pub(crate) fn run(
             let arguments = native_args("arachne_blender_model_scene_v1", config)?;
             owned_worker::run_legacy_scene(Path::new(config), &exe, &arguments)
         }
-        (Some("cycles-frame"), [config]) => owned_worker::run_legacy_cycles_frame(
-            Path::new(config),
+        (Some("cycles-frame"), [workdir]) => owned_worker::run_legacy_cycles_frame(
+            Path::new(workdir),
             &exe,
             &native_entry_args("arachne_blender_render_frame_v1", true, false)?,
         ),

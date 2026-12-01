@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::{
-    fs,
+    fs::{self, File},
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -36,18 +37,35 @@ pub struct LegacyCyclesFrame {
     input: Value,
     output: PathBuf,
     prepared: PathBuf,
+    _scratch: FrameScratch,
+}
+
+struct FrameScratch(PathBuf);
+
+impl Drop for FrameScratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 impl LegacyCyclesFrame {
-    pub fn prepare(config: &Path) -> Result<Self> {
-        let input = prepare(config)?;
-        let output = PathBuf::from(input["out"].as_str().ok_or(INVALID)?);
+    pub fn prepare(workdir: &Path, request: &str) -> Result<Self> {
+        let mut input: Value = serde_json::from_str(request)?;
+        let fields = input.as_object_mut().ok_or(INVALID)?;
+        let folder = workdir.join(format!("frame-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&folder)?;
+        let scratch = FrameScratch(folder);
+        let output = scratch.0.join("result");
+        fields.insert("out".into(), json!(output));
+        fs::create_dir(&output)?;
+        verify_inputs(&mut input)?;
         let prepared = output.join("scene-input.json");
         write_json(&prepared, &input)?;
         Ok(Self {
             input,
             output,
             prepared,
+            _scratch: scratch,
         })
     }
 
@@ -55,7 +73,11 @@ impl LegacyCyclesFrame {
         &self.prepared
     }
 
-    pub fn finish(self) -> Result<()> {
+    pub fn write_preview(
+        self,
+        mut response: impl Write,
+        cancelled: impl FnOnce() -> bool,
+    ) -> Result<()> {
         let input = &self.input;
         let source = Path::new(input["source"]["reviewSource"].as_str().ok_or(INVALID)?);
         let source_sha256 = input["sourceHash"].as_str().ok_or(INVALID)?;
@@ -87,22 +109,26 @@ impl LegacyCyclesFrame {
             actual,
         );
         let verified = verify_frozen_outputs(&self.output, input, &report)?;
-        write_json(&self.output.join("validation.json"), report)?;
-        write_json(&self.output.join("frame-result.json"), verified)?;
+        if cancelled() {
+            return Ok(());
+        }
+        let mut image = File::open(self.output.join(DISPLAY_FILE))?;
+        serde_json::to_writer(
+            &mut response,
+            &json!({
+                "sha256": verified.render_sha256, "device": verified.device,
+                "model": source_sha256, "texture": input["texture"]["sha256"],
+                "material": input["nodeMaterial"]["fingerprint"],
+            }),
+        )?;
+        response.write_all(b"\n")?;
+        io::copy(&mut image, &mut response)?;
+        response.flush()?;
         Ok(())
     }
 }
 
-fn prepare(config: &Path) -> Result<Value> {
-    let mut input: Value = read_json(config)?;
-    let output = Path::new(input["out"].as_str().ok_or(INVALID)?);
-    if let Some(parent) = output
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        fs::create_dir_all(parent)?;
-    }
-    fs::create_dir(output)?;
+fn verify_inputs(input: &mut Value) -> Result<()> {
     let source = Path::new(input["source"]["reviewSource"].as_str().ok_or(INVALID)?);
     let source_hash = digest_file(source)?;
     if input
@@ -119,7 +145,7 @@ fn prepare(config: &Path) -> Result<Value> {
     input["primaryOutput"] = json!(primary_file(
         input["settings"]["fileFormat"].as_str().unwrap_or("PNG")
     ));
-    Ok(input)
+    Ok(())
 }
 
 fn report(

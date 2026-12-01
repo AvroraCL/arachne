@@ -120,25 +120,52 @@ pub(crate) fn run_legacy_viewport(
 }
 
 pub(crate) fn run_legacy_cycles_frame(
-    config: &Path, executable: &OsString, arguments: &[OsString],
+    workdir: &Path,
+    executable: &OsString,
+    arguments: &[OsString],
 ) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let mut request = String::new();
+    if io::stdin().lock().read_line(&mut request)? == 0 {
+        return Ok(ExitCode::from(OWNER_GONE));
+    }
     let owner = pipe_owner();
     if owner_closed(&owner, Duration::ZERO) {
         return Ok(ExitCode::from(OWNER_GONE));
     }
-    let frame = arachne_paint::LegacyCyclesFrame::prepare(config)?;
+    let frame = arachne_paint::LegacyCyclesFrame::prepare(workdir, &request)?;
     let mut arguments = arguments.to_vec();
     arguments.push(frame.prepared().into());
-    let code = spawn_and_wait(&owner, executable, &arguments)?;
-    if code != ExitCode::SUCCESS {
-        return Ok(code);
+
+    // The response pipe carries the verified PNG. Keep all Blender logs on stderr.
+    let mut command = worker_command(executable, &arguments);
+    let diagnostics = io::stderr();
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        command.stdout(diagnostics.as_fd().try_clone_to_owned()?);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsHandle;
+        command.stdout(diagnostics.as_handle().try_clone_to_owned()?);
+    }
+    let mut child = command.spawn()?;
+    match wait_owned(&owner, &mut child, None)? {
+        WorkerExit::Status(status) if status.success() => {}
+        WorkerExit::Status(_) => return Ok(ExitCode::FAILURE),
+        WorkerExit::OwnerGone => return Ok(ExitCode::from(OWNER_GONE)),
+        WorkerExit::TimedOut => unreachable!(),
     }
     if owner_closed(&owner, Duration::ZERO) {
         return Ok(ExitCode::from(OWNER_GONE));
     }
-    watch_owner_after_child(owner);
-    frame.finish()?;
-    Ok(ExitCode::SUCCESS)
+    // Let the scoped frame directory clean up after an owner disconnect.
+    let mut cancelled = false;
+    frame.write_preview(io::BufWriter::new(io::stdout().lock()), || {
+        cancelled = owner_closed(&owner, Duration::ZERO);
+        cancelled
+    })?;
+    Ok(if cancelled { ExitCode::from(OWNER_GONE) } else { ExitCode::SUCCESS })
 }
 
 fn watch_owner_after_child(owner: Receiver<()>) {
