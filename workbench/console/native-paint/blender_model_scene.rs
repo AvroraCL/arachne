@@ -2,6 +2,7 @@
 
 use crate::{
     blender_api::{Api, Json, Name, Object, Result},
+    blender_capture::capture_scene,
     blender_model::{
         self, apply_delta, transform_indexed, transform_point, transform_points, Step,
         VertexTransfer,
@@ -188,12 +189,9 @@ fn run(api: &Api, config: &Path) -> Result<()> {
     let captures = LegacyScene::load(config)?
         .prepare_capture(&objects)
         .map_err(|error| format!("准备旧模型投影缓存失败：{error}"))?;
-    let capture = api.import(c"blender_mesh")?.attr(c"capture_scene")?;
-    let path = api.import(c"pathlib")?.attr(c"Path")?;
     for input in captures {
         stage(input.stage)?;
-        let folder = path.call(&[&api.string(path_text(&input.folder)?)?], &[])?;
-        capture.call(&[&folder], &[(c"guides", &api.boolean(input.guides)?)])?;
+        capture_scene(api, &input.folder, input.guides)?;
     }
     Ok(())
 }

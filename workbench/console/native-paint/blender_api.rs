@@ -34,6 +34,9 @@ python_api! {
     stringify: unsafe extern "C" fn(Py) -> Py = b"PyObject_Str",
     import: unsafe extern "C" fn(Name) -> Py = b"PyImport_ImportModule",
     boolean: unsafe extern "C" fn(c_long) -> Py = b"PyBool_FromLong",
+    number: unsafe extern "C" fn(f64) -> Py = b"PyFloat_FromDouble",
+    signed: unsafe extern "C" fn(Py) -> i64 = b"PyLong_AsLongLong",
+    index: unsafe extern "C" fn(Py, isize) -> Py = b"PySequence_GetItem",
     float: unsafe extern "C" fn(Py) -> f64 = b"PyFloat_AsDouble",
     unsigned: unsafe extern "C" fn(Py) -> u64 = b"PyLong_AsUnsignedLongLong",
     length: unsafe extern "C" fn(Py) -> isize = b"PyObject_Size",
@@ -80,6 +83,28 @@ impl Api {
 
     pub(crate) fn boolean(&self, value: bool) -> Result<Object<'_>> {
         self.own(unsafe { (self.boolean)(value.into()) })
+    }
+
+    fn number(&self, value: f64) -> Result<Object<'_>> {
+        self.own(unsafe { (self.number)(value) })
+    }
+
+    fn tuple(&self, args: &[&Object<'_>]) -> Result<Object<'_>> {
+        let tuple = self.own(unsafe { (self.tuple)(args.len() as isize) })?;
+        for (index, value) in args.iter().enumerate() {
+            // PyTuple_SetItem takes ownership of this extra reference.
+            unsafe { (self.incref)(value.raw()) };
+            check(unsafe { (self.tuple_item)(tuple.raw(), index as isize, value.raw()) })?;
+        }
+        Ok(tuple)
+    }
+
+    pub(crate) fn point(&self, [x, y, z]: [f32; 3]) -> Result<Object<'_>> {
+        self.tuple(&[
+            &self.number(x.into())?,
+            &self.number(y.into())?,
+            &self.number(z.into())?,
+        ])
     }
 
     pub(crate) fn json(&self) -> Result<Json<'_>> {
@@ -181,6 +206,11 @@ impl<'py> Object<'py> {
             .own(unsafe { (self.api.getitem)(self.raw(), index.raw()) })
     }
 
+    pub(crate) fn index(&self, index: usize) -> Result<Self> {
+        self.api
+            .own(unsafe { (self.api.index)(self.raw(), index as isize) })
+    }
+
     pub(crate) fn set_item(&self, index: &Self, value: &Self) -> Result<()> {
         check(unsafe { (self.api.setitem)(self.raw(), index.raw(), value.raw()) })
     }
@@ -195,12 +225,7 @@ impl<'py> Object<'py> {
 
     pub(crate) fn call(&self, args: &[&Self], kwargs: &[(&CStr, &Self)]) -> Result<Self> {
         let api = self.api;
-        let tuple = api.own(unsafe { (api.tuple)(args.len() as isize) })?;
-        for (i, value) in args.iter().enumerate() {
-            // PyTuple_SetItem takes ownership of this extra reference.
-            unsafe { (api.incref)(value.raw()) };
-            check(unsafe { (api.tuple_item)(tuple.raw(), i as isize, value.raw()) })?;
-        }
+        let tuple = api.tuple(args)?;
         let dictionary = if kwargs.is_empty() {
             None
         } else {
@@ -233,6 +258,14 @@ impl<'py> Object<'py> {
     pub(crate) fn float(&self) -> Result<f64> {
         let number = unsafe { (self.api.float)(self.raw()) };
         if number == -1.0 && self.api.error_pending() {
+            return Err(BLENDER_ERROR.into());
+        }
+        Ok(number)
+    }
+
+    pub(crate) fn signed(&self) -> Result<i64> {
+        let number = unsafe { (self.api.signed)(self.raw()) };
+        if number == -1 && self.api.error_pending() {
             return Err(BLENDER_ERROR.into());
         }
         Ok(number)

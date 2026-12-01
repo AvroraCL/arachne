@@ -157,6 +157,7 @@ pub mod file_hash;
 mod blender_hash;
 mod blender_api;
 mod blender_camera;
+mod blender_capture;
 mod blender_cycles;
 mod blender_material;
 mod blender_migration;

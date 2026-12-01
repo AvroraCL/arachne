@@ -18,7 +18,7 @@ pub(crate) const MATERIAL: &str = "f_16xl";
 pub enum LegacyDemoStep<'a> {
     Scene(&'a Path),
     Viewport(&'a Path),
-    Script { script: &'a Path, input: &'a Path, args: &'a [&'a str] },
+    Capture { folder: &'a Path, guides: bool },
 }
 
 fn projection_config(model: &Path, cameras: &Path, image: &Path) -> Value {
@@ -62,10 +62,9 @@ fn build(
     write_json(&cache.join("resolved_config.json"), &config)?;
     config["resolution"] = json!(512);
     write_json(&guides.join("resolved_config.json"), &config)?;
-    let capture = console.join("blender_mesh.py");
-    blender(LegacyDemoStep::Script { script: &capture, input: &guides, args: &["guides"] })?;
+    blender(LegacyDemoStep::Capture { folder: &guides, guides: true })?;
     crate::build_legacy_guides(&guides)?;
-    blender(LegacyDemoStep::Script { script: &capture, input: &cache, args: &["projection"] })?;
+    blender(LegacyDemoStep::Capture { folder: &cache, guides: false })?;
     crate::build_legacy_atlases(&cache, None)?;
     let guide: Value = read_json(&guides.join("report.json"))?;
     let geometry: Value = read_json(&cache.join("geometry_report.json"))?;

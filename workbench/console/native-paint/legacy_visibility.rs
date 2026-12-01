@@ -5,14 +5,14 @@ use serde::Deserialize;
 
 type Point = [f32; 3];
 type Triangle = [Point; 3];
-pub(crate) type RayQuery = extern "C" fn(usize, *const Point, *const Point, &mut RayHit) -> i8;
+use crate::blender_api::Result;
 
-#[derive(Default)]
-#[repr(C)]
-pub struct RayHit {
-    object: usize,
-    polygon: i32,
+pub(crate) struct RayHit {
+    pub(crate) object: u64,
+    pub(crate) polygon: i32,
 }
+
+const INVALID: &str = "旧表面的投影采样尺寸无效";
 
 #[derive(Clone, Copy, Deserialize)]
 pub struct LegacyView {
@@ -42,8 +42,8 @@ fn project(
     scores: &mut [f32],
     candidates: &mut [u8],
     partial: &mut [u8],
-    mut query: impl FnMut(usize, usize, Point) -> Option<bool>,
-) -> Option<()> {
+    mut query: impl FnMut(usize, usize, Point) -> Result<bool>,
+) -> Result<()> {
     for (face, (&points, target)) in positions.iter().zip(centers).enumerate() {
         // NumPy starts the reduction at +0.0, including all-negative-zero faces.
         *target = std::array::from_fn(|axis| {
@@ -59,7 +59,7 @@ fn project(
                 continue;
             }
             if view.span == 0.0 {
-                return None;
+                return Err(INVALID.into());
             }
             let u = blender_dot(delta, view.right) / view.span + 0.5;
             let v = blender_dot(delta, view.up) / view.span + 0.5;
@@ -88,7 +88,7 @@ fn project(
             }
         }
     }
-    Some(())
+    Ok(())
 }
 
 pub(crate) fn project_faces(
@@ -97,14 +97,14 @@ pub(crate) fn project_faces(
     excluded: &[u8],
     object_ids: &[i32],
     polygon_ids: &[i32],
-    objects: &[usize],
+    objects: &[u64],
     mut views: Vec<LegacyView>,
     center: Point,
     cutoff: f64,
     epsilon: f32,
-    query: RayQuery,
-) -> Option<Visibility> {
-    let length = positions.len().checked_mul(views.len())?;
+    mut query: impl FnMut(usize, Point, Point) -> Result<Option<RayHit>>,
+) -> Result<Visibility> {
+    let length = positions.len().checked_mul(views.len()).ok_or(INVALID)?;
     for view in &mut views {
         view.direction = blender_unit(view.direction);
     }
@@ -127,16 +127,12 @@ pub(crate) fn project_faces(
         &mut result.candidates,
         &mut result.partial,
         |face, view, origin| {
-            let expected = *objects.get(object_ids[face] as usize)?;
-            let mut hit = RayHit::default();
-            match query(view, &origin, &views[view].direction, &mut hit) {
-                0 => Some(true),
-                1 => Some(hit.object == expected && hit.polygon == polygon_ids[face]),
-                _ => None,
-            }
+            let expected = *objects.get(object_ids[face] as usize).ok_or(INVALID)?;
+            let hit = query(view, origin, views[view].direction)?;
+            Ok(hit.is_none_or(|hit| hit.object == expected && hit.polygon == polygon_ids[face]))
         },
     )?;
-    Some(result)
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -170,7 +166,7 @@ mod tests {
             |face, view, origin| {
                 assert_eq!(view, 0);
                 starts.push((face, origin));
-                Some(starts.len() == 1)
+                Ok(starts.len() == 1)
             },
         )
         .unwrap();

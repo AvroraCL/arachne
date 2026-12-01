@@ -197,15 +197,10 @@ pub(crate) fn run_legacy_demo(
                 "示例视口".to_owned(),
                 crate::blender_runtime::native_viewport_args(input)?,
             ),
-            arachne_paint::LegacyDemoStep::Script { script, input, args } => {
-                let inputs = [input.as_os_str().into()]
-                    .into_iter()
-                    .chain(args.iter().copied().map(OsString::from));
-                (
-                    script.display().to_string(),
-                    crate::blender_runtime::script_args(script, true, false, inputs),
-                )
-            }
+            arachne_paint::LegacyDemoStep::Capture { folder, guides } => (
+                if guides { "示例引导" } else { "示例投影" }.to_owned(),
+                crate::blender_runtime::native_capture_args(folder, guides)?,
+            ),
         };
         let deadline = Instant::now() + Duration::from_secs(180);
         let mut child = worker_command(executable, &arguments).spawn()?;

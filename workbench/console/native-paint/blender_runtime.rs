@@ -141,6 +141,11 @@ pub(crate) fn native_viewport_args(input: &Path) -> std::io::Result<Vec<OsString
     native_args("arachne_blender_export_viewport_v1", input.as_os_str())
 }
 
+pub(crate) fn native_capture_args(folder: &Path, guides: bool) -> std::io::Result<Vec<OsString>> {
+    let entry = if guides { "arachne_blender_capture_guides_v1" } else { "arachne_blender_capture_projection_v1" };
+    native_args(entry, folder.as_os_str())
+}
+
 fn native_args(entry: &str, argument: &OsStr) -> std::io::Result<Vec<OsString>> {
     let mut args = native_entry_args(entry, true)?;
     args.push(argument.into());
@@ -151,9 +156,7 @@ fn native_entry_args(entry: &str, factory: bool) -> std::io::Result<Vec<OsString
     // PyDLL keeps the interpreter lock while Rust makes in-process bpy calls.
     const BOOTSTRAP: &str = r#"
 import ctypes, sys
-library, entry, argument, *module_path = sys.argv[sys.argv.index('--') + 1:]
-if module_path:
-    sys.path.insert(0, module_path[0])
+library, entry, argument = sys.argv[sys.argv.index('--') + 1:]
 call = getattr(ctypes.PyDLL(library), entry)
 call.argtypes = (ctypes.c_void_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t)
 call.restype = ctypes.c_size_t
@@ -203,8 +206,7 @@ pub(crate) fn run(
             owned_worker::run_legacy_migration(&exe, &native_entry_args("arachne_blender_migrate_glb_v1", true)?)
         }
         (Some("surface"), [config]) => {
-            let mut arguments = native_args("arachne_blender_model_scene_v1", config)?;
-            arguments.push(console.into());
+            let arguments = native_args("arachne_blender_model_scene_v1", config)?;
             owned_worker::run_legacy_scene(Path::new(config), &exe, &arguments)
         }
         (Some("cycles-frame"), [config]) => owned_worker::run_legacy_cycles_frame(
