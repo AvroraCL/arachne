@@ -1266,7 +1266,7 @@ export function imageLayoutProperties(){
 }
 export const planImageMoveSource=request=>projectJSON('plan_image_move_source',request);
 export const processPreviewRequest=request=>projectJSON('process_preview_request',request);
-export const processStrokeQueue=request=>projectJSON('process_stroke_queue',request);
+export const processStrokeQueue=(request,contents)=>projectJSON('process_stroke_queue',request,contents);
 export function strokeQueueLimit(){
   requireKernel();
   return kernel.image_stroke_queue_limit();
@@ -1274,9 +1274,6 @@ export function strokeQueueLimit(){
 export function strokeSaveReceiptLimit(){
   requireKernel();
   return kernel.image_stroke_receipt_limit();
-}
-export function strokeDraftOffset(expected,displayed,receipt){
-  return kernel.stroke_draft_offset(numericInput(expected),numericInput(displayed),numericInput(receipt));
 }
 export const buildImageOpacityShader=(planes,metadata)=>projectJSON('build_image_opacity_shader',{
   planes:planes.map(({mode,opacity})=>({mode,opacity:opacity?.toString()})),metadata

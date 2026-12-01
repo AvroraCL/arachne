@@ -83,6 +83,7 @@ test('a compaction failure leaves the project and undo history byte-for-byte int
   t.after(()=>fs.rmSync(data,{recursive:true,force:true}));
   const program=`
     import assert from 'node:assert/strict';
+    import {createHash} from 'node:crypto';
     import fs from 'node:fs';
     import path from 'node:path';
     import {editPaint} from './paint.mjs';
@@ -112,6 +113,14 @@ test('a compaction failure leaves the project and undo history byte-for-byte int
       image('create',{}),image('addLayer',{kind:'pixel'}),...Array(63).fill(brush)
     ]});
     const project=path.join(projectDir(doc.id),'project.json'),history=path.join(projectDir(doc.id),'history.json');
+    const oldDigest=createHash('sha256').update(JSON.stringify([brush])).digest('hex');
+    const oldReceipts=Array.from({length:64},(_,index)=>({
+      id:'abcd0000-0000-4000-8000-'+index.toString(16).padStart(12,'0'),revision:doc.revision,digest:oldDigest
+    }));
+    const legacyRequest={revision:doc.revision-1,operations:[brush],strokeRequestId:oldReceipts.at(-1).id};
+    doc={...doc,strokeSaveReceipts:oldReceipts};
+    atomic(project,doc);
+    assert.equal(editPaint(doc,legacyRequest),doc);
     const before=[fs.readFileSync(project),fs.readFileSync(history)];
     for(const stage of ['plan','encode']){
       failedExport=stage;
@@ -120,10 +129,14 @@ test('a compaction failure leaves the project and undo history byte-for-byte int
     }
     failedExport=undefined;
     WebAssembly.Instance=Instance;
-    const request={revision:doc.revision,operations:[brush],strokeRequestId:'abcd0000-0000-4000-8000-000000000001'};
+    const request={revision:doc.revision,operations:[brush],strokeRequestId:'abcd0000-0000-4000-8000-000000000040'};
     doc=editPaint(doc,request);
     assert.equal(doc.paint.imageDocuments.image.layers[0].strokes[0].count,64);
+    assert.deepEqual(doc.strokeSaveReceipts,[...oldReceipts.slice(1),{
+      id:request.strokeRequestId,revision:doc.revision,digest:oldDigest
+    }]);
     const reopened=read(doc.id),committed=fs.readFileSync(project);
+    assert.equal(editPaint(reopened,legacyRequest),reopened);
     assert.equal(editPaint(reopened,request),reopened);
     assert.deepEqual(fs.readFileSync(project),committed);
     assert.throws(()=>editPaint(reopened,{...request,operations:[{...brush,stroke:{...brush.stroke,color:'#446688'}}]}),

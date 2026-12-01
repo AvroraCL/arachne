@@ -933,9 +933,10 @@ mod wasm {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn process_stroke_queue(pointer: *const u8, length: usize) -> u64 {
+    pub unsafe extern "C" fn process_stroke_queue(pointer: *const u8, length: usize, request_length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
-        reply(&super::stroke_queue::process(bytes))
+        let (request, contents) = bytes.split_at(request_length);
+        reply(&super::stroke_queue::process(request, contents))
     }
 
     #[no_mangle]

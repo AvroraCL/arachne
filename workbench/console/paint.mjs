@@ -10,7 +10,7 @@ import {imagePlacement,warpPoint} from './public/image-warp.mjs';
 import {imageLayersThrough,previewImageLayers,selectionImageLayers} from './public/image-layer-tree.mjs';
 import {imageCombineLabels,planImageCombine} from './public/image-layer-combine.mjs';
 import {imageLayerLimit} from './public/image-layer-batch.mjs';
-import {imageStrokeQueueLimit,strokeHeader,strokeReceiptLimit} from './public/image-stroke-queue.mjs';
+import {imageStrokeQueueLimit,strokeHeader} from './public/image-stroke-queue.mjs';
 import {validateObjectNames} from './public/scene-object-names.mjs';
 import {paintChannels,legacyChannels,channelSpecs,activePaintChannels} from './public/paint-channels.mjs';
 import {validateLibraries,libraryOperation} from './public/paint-library.mjs';
@@ -439,17 +439,14 @@ export function applyPlacedMaterial(doc,materialId,placement){
 export function editPaint(doc,{revision,operations,strokeRequestId},registered,textureSeeds){
   let receipt;
   if(strokeRequestId!==undefined){
-    if(!Array.isArray(operations)||operations.length!==1||
-       !processStrokeQueue({check:'receiptTarget',request:strokeRequestId,operation:strokeHeader(operations[0])}))
+    if(!Array.isArray(operations)||operations.length!==1)
       throw Error('笔触保存编号无效');
-    const digest=crypto.createHash('sha256').update(JSON.stringify(operations)).digest('hex');
-    const saved=doc.strokeSaveReceipts?.find(item=>item.id===strokeRequestId);
-    if(saved){
-      if(!processStrokeQueue({check:'receiptReplay',expected:revision??null,digest,saved}))
-        throw Object.assign(Error('笔触保存编号已被使用'),{status:409,currentRevision:doc.revision});
-      return doc;
-    }
-    receipt={id:strokeRequestId,revision:revision+1,digest};
+    const plan=processStrokeQueue({check:'planReceipt',request:strokeRequestId,operation:strokeHeader(operations[0]),
+      expected:revision??null,current:doc.revision,receipts:doc.strokeSaveReceipts??[]},Buffer.from(JSON.stringify(operations)));
+    if(plan.action==='replay')return doc;
+    if(plan.action==='conflict')throw Object.assign(Error('笔触保存编号已被使用'),{status:409,currentRevision:doc.revision});
+    if(plan.action==='stale')throw revisionError(doc);
+    receipt=plan.receipt;
   }
   if(doc.revision!==revision)throw revisionError(doc);
   return commit(doc.id,revision,next=>{
@@ -461,7 +458,7 @@ export function editPaint(doc,{revision,operations,strokeRequestId},registered,t
       if(!callProjectFileKernel(projectDir(doc.id),'slot_asset_call',0,input,()=>true))
         throw Error('无法安装原材质贴图');
     }
-    if(receipt)edited.strokeSaveReceipts=[...(next.strokeSaveReceipts||[]),receipt].slice(-strokeReceiptLimit);
+    if(receipt)edited.strokeSaveReceipts=processStrokeQueue({check:'appendReceipt',receipt,receipts:next.strokeSaveReceipts??[]});
     return edited;
   },Array.isArray(operations)?operations.map(o=>({
     op:o?.op,id:o?.id,...(Array.isArray(o?.ids)?{ids:o.ids}:{})
