@@ -27,6 +27,7 @@ mod document;
 mod document_command;
 mod document_export;
 mod drawing_image_import;
+mod drawing_layer_edit;
 #[path = "../../pen_path.rs"]
 mod pen_path;
 mod pen_gesture;
@@ -548,8 +549,14 @@ mod wasm {
     }
 
     #[no_mangle]
-    pub extern "C" fn drawing_layer_fields() -> u64 {
-        reply(&super::drawing_validation::LAYER_FIELDS)
+    pub extern "C" fn drawing_layer_defaults() -> u64 {
+        reply(&super::drawing_layer_edit::defaults())
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn edit_drawing_layer(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::drawing_layer_edit::process(bytes))
     }
 
     #[no_mangle]

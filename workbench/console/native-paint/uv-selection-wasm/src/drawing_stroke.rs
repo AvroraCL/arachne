@@ -1,13 +1,12 @@
 //! Prepare drawing commands while keeping stamp and selection arrays with the caller.
 use super::document::document_frame_clip;
 use super::document_dimensions::{default_frame, GRID};
-use super::placement::transform_image_space;
+use super::placement::{transform_image_space, IDENTITY_IMAGE_SPACE as IDENTITY};
 use super::selection_command::{checked_transform, clear_stroke, vector};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 const INVALID: &str = "图像笔触参数无效";
-const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 const FULL: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
 
 #[derive(Default, Deserialize)]
@@ -32,19 +31,31 @@ struct Request {
 }
 
 fn clip(request: &Request) -> Value {
-    if request.explicit_clip {
+    clip_paint(
+        request.frame,
+        request.size,
+        &request.rect,
+        request.explicit_clip,
+    )
+}
+
+pub(super) fn clip_paint(
+    frame: Option<[f64; 4]>,
+    size: Option<[f64; 2]>,
+    rect: &Value,
+    explicit_clip: bool,
+) -> Value {
+    if explicit_clip {
         return json!({});
     }
-    let [width, height] = request.size.unwrap_or([GRID; 2]);
-    let mut bounds = request
-        .frame
-        .unwrap_or_else(|| default_frame(width, height));
+    let [width, height] = size.unwrap_or([GRID; 2]);
+    let mut bounds = frame.unwrap_or_else(|| default_frame(width, height));
     document_frame_clip(&mut bounds);
     if bounds == FULL {
         return json!({});
     }
     let [left, top, right, bottom] = bounds;
-    if let Some([l, t, r, b]) = rectangle(&request.rect) {
+    if let Some([l, t, r, b]) = rectangle(rect) {
         json!({"rect": [l.max(left), t.max(top), r.min(right), b.min(bottom)]})
     } else {
         json!({"clip": bounds})
@@ -152,7 +163,6 @@ pub(super) fn process(bytes: &[u8]) -> Value {
         .and_then(|request| match request.action.as_str() {
             "stroke" => brush(request),
             "transform" | "clear" | "cutPixels" => pixel_edit(request),
-            "clip" => Ok(clip(&request)),
             _ => Err(INVALID),
         })
         .unwrap_or_else(|error| json!({"error": error}))

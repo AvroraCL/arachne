@@ -1,8 +1,9 @@
 //! Resolve a drawing transform against the layer tree before applying it.
 
 use super::{ids, locked, Batch, Error, Request, Tree, INVALID_SELECTION};
-use crate::selection_command::vector;
-use serde::Serialize;
+use crate::layout::Transform;
+use crate::placement::{transform_image_space, IDENTITY_IMAGE_SPACE};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 #[derive(Serialize)]
@@ -53,20 +54,80 @@ pub(super) fn targets(tree: &Tree<'_>, batch: Batch) -> Result<Selection, Error>
     })
 }
 
-fn valid_transform(transform: &Value) -> bool {
-    let keys = ["layerIds", "pivot", "offset", "scale", "angle"];
-    transform
-        .as_object()
-        .is_some_and(|value| value.keys().all(|key| keys.contains(&key.as_str())))
-        && ["pivot", "offset"].into_iter().all(|key| {
-            vector::<2>(&transform[key]).is_some_and(|point| point.iter().all(|n| n.abs() <= 8.0))
-        })
-        && transform["scale"]
-            .as_f64()
-            .is_some_and(|n| (0.05..=8.0).contains(&n))
-        && transform["angle"]
-            .as_f64()
-            .is_some_and(|n| n.abs() <= 360.0)
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Geometry {
+    position: Option<[f64; 4]>,
+    mask_transform: Option<[f64; 6]>,
+    gradient_transform: Option<[f64; 6]>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LayoutEdit {
+    #[serde(default)]
+    layer_ids: Value,
+    pivot: [f64; 2],
+    offset: [f64; 2],
+    scale: f64,
+    angle: f64,
+}
+
+impl LayoutEdit {
+    fn valid(&self) -> bool {
+        self.pivot
+            .iter()
+            .chain(&self.offset)
+            .all(|n| n.abs() <= 8.0)
+            && (0.05..=8.0).contains(&self.scale)
+            && self.angle.abs() <= 360.0
+    }
+
+    fn transform_space(&self, space: Option<[f64; 6]>) -> [f64; 6] {
+        let mut space = space.unwrap_or(IDENTITY_IMAGE_SPACE);
+        let [x, y] = self.pivot;
+        let [dx, dy] = self.offset;
+        transform_image_space(&mut space, x, y, dx, dy, self.scale, self.scale, self.angle);
+        space
+    }
+
+    fn layer_edits(
+        &self,
+        tree: &Tree<'_>,
+        selection: Selection,
+        edits: &mut Vec<Value>,
+    ) -> Result<(), Error> {
+        let transform = Transform::new(self.pivot, self.offset, self.scale, self.angle);
+        for index in selection.masks {
+            let geometry = tree.layers[index].layout.as_ref();
+            let space = self.transform_space(geometry.and_then(|value| value.mask_transform));
+            edits.push(json!({"index":index,"patch":{"maskTransform":space}}));
+        }
+        for index in selection.targets {
+            let layer = &tree.layers[index];
+            let geometry = layer.layout.as_ref();
+            let edit = match layer.kind.as_str() {
+                "pixel" => json!({"index":index,"stroke":{"transformUV":{
+                    "rect":[0,0,1,1],"pivot":self.pivot,"offset":self.offset,"scale":[self.scale,self.scale],
+                    "angle":self.angle,"interpolation":"linear"
+                }}}),
+                "gradient" => {
+                    let space =
+                        self.transform_space(geometry.and_then(|value| value.gradient_transform));
+                    json!({"index":index,"patch":{"gradientTransform":space}})
+                }
+                _ => {
+                    let position = geometry
+                        .and_then(|value| value.position)
+                        .ok_or("图层变换参数无效")?;
+                    let [x, y, scale, rotation] = transform.layer_pose(position, self.angle);
+                    json!({"index":index,"patch":{"x":x,"y":y,"scale":scale,"rotation":rotation}})
+                }
+            };
+            edits.push(edit);
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn transforms(request: &Request) -> Result<Value, Error> {
@@ -77,13 +138,15 @@ pub(super) fn transforms(request: &Request) -> Result<Value, Error> {
         .ok_or("请选择要变换的图层")?;
     let tree = Tree::new(&request.layers)?;
     let mut moved = vec![false; request.layers.len()];
-    let mut plans = Vec::with_capacity(transforms.len());
+    let mut edits = Vec::new();
     for transform in transforms {
-        if !valid_transform(transform) {
+        let transform = serde_json::from_value::<LayoutEdit>(transform.clone())
+            .map_err(|_| "图层变换参数无效")?;
+        if !transform.valid() {
             return Err("图层变换参数无效".into());
         }
         let members = ids(
-            &transform["layerIds"],
+            &transform.layer_ids,
             request.layers.len(),
             INVALID_SELECTION,
         )?;
@@ -95,7 +158,7 @@ pub(super) fn transforms(request: &Request) -> Result<Value, Error> {
         for &index in changed {
             moved[index] = true;
         }
-        plans.push(plan);
+        transform.layer_edits(&tree, plan, &mut edits)?;
     }
-    Ok(json!(plans))
+    Ok(json!(edits))
 }

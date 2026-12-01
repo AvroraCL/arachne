@@ -13,7 +13,7 @@ import {compileLibraryMaterial,compileMaterialGraph,defaultLibraryMaterial,defau
 import {imageAdjustments,newImageAdjustment,checkImageAdjustment,imageBlendModes,imageAdjustmentRamp,validImageAdjustmentField} from '../public/image-adjustments.mjs';
 import {checkedText,textDefaults,textEffects,textLayerName,paragraphOrigin} from '../public/image-text-style.mjs';
 import {mapImageMaskPoint,mapImageMaskPoints} from '../public/image-warp.mjs';
-import {alignImageBounds,imageLayoutTargets,imageLayoutTransforms,layoutBounds,unionImageBounds} from '../public/image-layout.mjs';
+import {alignImageBounds,imageLayoutTargets,layoutBounds,unionImageBounds} from '../public/image-layout.mjs';
 import {editImageCurve,imageCurveGraph,imageHistogramPaths,snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
 import {documentClip,initialFrame,previewDimensions,resizedDocument,thumbnailDimensions,validDimensions,validFrame} from '../public/image-document-size.mjs';
 import {planImageCombine} from '../public/image-layer-combine.mjs';
@@ -67,21 +67,31 @@ test('layout distributes overlapping bounds stably and snaps within the exclusiv
 
 test('joint layout resolves group masks and rejects overlapping transform targets before editing',()=>{
  const group={id:'folder',kind:'group',maskEnabled:true};
- const logo={id:'logo',kind:'shape',parentId:'folder',maskEnabled:true,maskLinked:false};
+ const pose={x:.25,y:.5,scale:.5,rotation:0};
+ const logo={id:'logo',kind:'shape',parentId:'folder',maskEnabled:true,maskLinked:false,...pose};
  const tone={id:'tone',kind:'adjustment',parentId:'folder',maskStrokes:[]};
- const title={id:'title',kind:'image',maskGradient:{}};
- const layers=[group,logo,tone,title];
+ const ink={id:'ink',kind:'pixel',parentId:'folder'};
+ const fill={id:'fill',kind:'gradient',parentId:'folder',gradientTransform:[1,0,0,1,.25,0]};
+ const title={id:'title',kind:'image',maskGradient:{},...pose};
+ const layers=[group,logo,tone,ink,fill,title];
  const shift=(...layerIds)=>({layerIds,pivot:[0,0],offset:[.125,0],scale:1,angle:0});
  assert.deepEqual(imageLayoutTargets(layers,['logo','folder']),{
-   roots:[group],targets:[logo],masks:[group,tone]
+   roots:[group],targets:[logo,ink,fill],masks:[group,tone]
  });
- assert.deepEqual(imageLayoutTransforms(layers,[shift('folder'),shift('title')]),[
-   {roots:[group],targets:[logo],masks:[group,tone]}, {roots:[title],targets:[title],masks:[title]}
- ]);
- assert.throws(()=>imageLayoutTransforms(layers,[shift('folder'),shift('logo')]),/同一图层只能变换一次/);
+ const apply=transforms=>edit({imageDocuments:{doc:{layers}}},'layoutLayers',{transforms});
+ assert.throws(()=>apply([shift('folder'),shift('logo')]),/同一图层只能变换一次/);
+ assert.equal(logo.x,pose.x);
+ assert.equal(ink.strokes,undefined);
  assert.throws(()=>imageLayoutTargets([{...group,locked:true},logo,tone,title],['logo']),{status:423});
  assert.throws(()=>imageLayoutTargets(layers,['tone']),/请将调整层和素材成组/);
- assert.throws(()=>imageLayoutTransforms(layers,[{...shift('title'),scale:0}]),/图层变换参数无效/);
+ assert.throws(()=>apply([{...shift('title'),scale:0}]),/图层变换参数无效/);
+ apply([shift('folder'),shift('title')]);
+ assert.equal(logo.x,.375);assert.equal(title.x,.375);
+ assert.equal(logo.maskTransform,undefined);
+ for(const layer of [group,tone,title])assert.deepEqual(layer.maskTransform,[1,0,0,1,.125,0]);
+ assert.deepEqual(fill.gradientTransform,[1,0,0,1,.375,0]);
+ assert.deepEqual(ink.strokes,[{transformUV:{rect:[0,0,1,1],pivot:[0,0],offset:[.125,0],
+   scale:[1,1],angle:0,interpolation:'linear'}}]);
 });
 
 test('odd document dimensions preserve anchored pixels and cropped content through a resize',()=>{
@@ -327,6 +337,14 @@ test('curve editing keeps endpoints and neighbors ordered and preserves histogra
 test('image documents and pixel layers are independent of material layers, binding is explicit and deletion protected',()=>{
  const paint=defaults();edit(paint,'create',{patch:{name:'独立贴图'}});edit(paint,'addLayer',{layerId:'pixel',kind:'pixel'});assert.equal(paint.layers.length,0);assert.equal(paint.imageDocuments.doc.layers[0].kind,'pixel');
  edit(paint,'bind',{channel:'roughness',newLayerId:'material'});assert.equal(paint.layers.length,1);assert.deepEqual(paint.layers[0].documentMaps,{roughness:'doc'});assert.equal(paint.layers[0].channels.roughness,true);assert.throws(()=>edit(paint,'remove'),/仍被材质/);
+ const material=paint.layers[0];
+ material.maps={color:'a'.repeat(64)};material.locked=true;
+ assert.throws(()=>edit(paint,'bind',{channel:'color',materialLayerId:material.id}),{status:423});
+ assert.ok(material.maps.color);
+ delete material.locked;
+ edit(paint,'bind',{channel:'color',materialLayerId:material.id});
+ assert.deepEqual(material.documentMaps,{roughness:'doc',color:'doc'});
+ assert.equal(material.channels.color,true);assert.deepEqual(material.maps,{});
  edit(paint,'stroke',{layerId:'pixel',target:'pixels',stroke:{uv:true,rect:[0,0,1,1],color:'#112233',opacity:1,erase:false}});validateImageDocuments(paint,checks);assert.equal(paint.layers[0].strokes,undefined);assert.equal(paint.imageDocuments.doc.layers[0].strokes.length,1);
  edit(paint,'updateLayer',{layerId:'pixel',patch:{locked:true}});assert.throws(()=>edit(paint,'stroke',{layerId:'pixel',target:'pixels',stroke:{}}),/锁定/);
 });

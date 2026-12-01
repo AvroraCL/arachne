@@ -29,7 +29,7 @@ fn center(bounds: Bounds, axis: usize) -> f64 {
     (bounds[axis] + bounds[axis + 2]) / 2.0
 }
 
-struct Transform {
+pub(super) struct Transform {
     pivot: Point,
     origin: Point,
     scale: f64,
@@ -37,7 +37,7 @@ struct Transform {
 }
 
 impl Transform {
-    fn new(pivot: Point, offset: Point, scale: f64, degrees: f64) -> Self {
+    pub(super) fn new(pivot: Point, offset: Point, scale: f64, degrees: f64) -> Self {
         let angle = degrees * PI / 180.0;
         let origin = [pivot[0] + offset[0], pivot[1] + offset[1]];
         Self {
@@ -64,6 +64,12 @@ impl Transform {
             .into_iter()
             .reduce(bounds_union)
             .unwrap()
+    }
+
+    pub(super) fn layer_pose(&self, [x, y, size, rotation]: [f64; 4], angle: f64) -> [f64; 4] {
+        let [x, y] = self.apply([x, y]);
+        let rotation = (((rotation + angle + 180.0) % 360.0 + 360.0) % 360.0) - 180.0;
+        [x, y, size * self.scale, rotation]
     }
 }
 
@@ -110,27 +116,6 @@ pub unsafe extern "C" fn transform_image_layout_points(
     let transform = Transform::new([px, py], [dx, dy], scale, angle);
     for point in unsafe { from_raw_parts_mut(data, count) } {
         *point = transform.apply(*point);
-    }
-}
-
-/// # Safety
-/// Data has count writable positions, each with xy, scale and angle.
-#[no_mangle]
-pub unsafe extern "C" fn transform_image_layout_layers(
-    data: *mut [f64; 4],
-    count: usize,
-    px: f64,
-    py: f64,
-    dx: f64,
-    dy: f64,
-    scale: f64,
-    angle: f64,
-) {
-    let transform = Transform::new([px, py], [dx, dy], scale, angle);
-    for [x, y, size, rotation] in unsafe { from_raw_parts_mut(data, count) } {
-        [*x, *y] = transform.apply([*x, *y]);
-        *size *= scale;
-        *rotation = (((*rotation + angle + 180.0) % 360.0 + 360.0) % 360.0) - 180.0;
     }
 }
 

@@ -347,7 +347,7 @@ function applyOperations(next,operations,sourceVisibility,{compact=false,texture
       const backdrop=o.action==='stroke'?o.stroke?.clone?.backdrop:undefined;
       if(backdrop!==undefined)registerImageSnapshot(next,backdrop,'修复画笔目标取样');
       for(const coverage of imageCoverageSources(o))registerImageSnapshot(next,coverage,'选区覆盖图',true);
-      imageDocumentOperation(p,o,{requireUnlocked});
+      imageDocumentOperation(p,o);
       continue;
     }
     if(op==='library'){libraryOperation(p,o);continue;}

@@ -4,6 +4,8 @@ use super::Point;
 use std::f64::consts::PI;
 use std::slice::from_raw_parts_mut;
 
+pub(super) const IDENTITY_IMAGE_SPACE: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
 #[derive(Clone, Copy)]
 pub(super) struct Affine(pub(super) [f64; 6]);
 
@@ -80,8 +82,7 @@ pub(super) fn placed_image_point([width, height, c, s, x, y]: [f64; 6], [u, v]: 
 }
 
 /// Apply a layer edit to an existing affine mapping for linked masks and gradients.
-#[no_mangle]
-pub extern "C" fn transform_image_space(
+pub(super) fn transform_image_space(
     space: &mut [f64; 6],
     x: f64,
     y: f64,

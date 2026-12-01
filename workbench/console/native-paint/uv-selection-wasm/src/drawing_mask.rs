@@ -1,5 +1,7 @@
 //! Plan edits to a drawing layer's mask without copying its stroke buffers.
-use super::placement::{prepare_image_placement, transform_image_space};
+use super::placement::{
+    prepare_image_placement, transform_image_space, IDENTITY_IMAGE_SPACE as IDENTITY,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -13,7 +15,6 @@ const MASK_FIELDS: &[&str] = &[
     "maskTransform",
     "maskWarpSteps",
 ];
-const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 const INVALID: &str = "图像蒙版命令无效";
 const MISSING: &str = "图像图层没有蒙版";
 
@@ -31,25 +32,6 @@ struct Transform {
     offset: [f64; 2],
     scale: [f64; 2],
     angle: f64,
-}
-
-#[derive(Deserialize)]
-struct Placement {
-    size: [f64; 2],
-    stretch: [f64; 2],
-    x: f64,
-    y: f64,
-    scale: f64,
-    rotation: f64,
-}
-
-#[derive(Deserialize)]
-struct WarpChange {
-    #[serde(default)]
-    from: Value,
-    #[serde(default)]
-    to: Value,
-    placement: Option<Placement>,
 }
 
 #[derive(Default, Deserialize)]
@@ -78,44 +60,74 @@ struct Request {
     copy: Value,
     selection_sources: Vec<String>,
     brush_sources: Vec<String>,
-    warp: Option<WarpChange>,
-    gradient: Option<Value>,
-    warp_count: usize,
 }
 
-fn author_geometry(mut request: Request) -> Result<Value, &'static str> {
-    let mut step = None;
-    if let Some(warp) = request.warp {
-        if !warp.to.is_null() && !super::warp::valid_saved_warp(&warp.to) {
-            return Err("变形网格发生折叠或退化");
-        }
-        if !request.unlinked && warp.from != warp.to {
-            let Placement {
-                size: [width, height],
-                stretch: [sx, sy],
-                x,
-                y,
-                scale,
-                rotation,
-            } = warp.placement.ok_or("图像素材无效")?;
-            let mut placement = [[0.0; 6]; 2];
-            prepare_image_placement(&mut placement, width, height, scale, sx, sy, rotation, x, y);
-            step = Some(json!({"from": warp.from, "to": warp.to,
-                "space": request.space.unwrap_or(IDENTITY), "placement": placement[1]}));
-        }
-    }
-    if let Some(gradient) = request.gradient.as_mut() {
-        if let Some(space) = request.space {
-            if gradient["maskSpace"].is_null() {
-                gradient["maskSpace"] = json!(space);
+fn layer_pose(layer: &Value) -> Option<[f64; 6]> {
+    let [sx, sy] = super::drawing_validation::vector(&layer["stretch"])?;
+    Some([
+        layer["x"].as_f64()?,
+        layer["y"].as_f64()?,
+        layer["scale"].as_f64()?,
+        sx,
+        sy,
+        layer["rotation"].as_f64()?,
+    ])
+}
+
+pub(super) fn apply_layer_geometry(
+    previous: &Value,
+    layer: &Value,
+    patch: &mut serde_json::Map<String, Value>,
+    dimensions: &Value,
+) -> Result<Option<Value>, &'static str> {
+    use super::drawing_validation::vector;
+    let linked =
+        layer["maskLinked"] != false && matches!(layer["kind"].as_str(), Some("image" | "shape"));
+    let has_mask = layer["maskEnabled"] == true
+        || previous["hasMaskStrokes"] == true
+        || layer["maskGradient"].is_object();
+    let mut space = vector(&layer["maskTransform"]);
+    if linked && has_mask {
+        if let (Some(before), Some(after)) = (layer_pose(previous), layer_pose(layer)) {
+            let mut frames = [space.unwrap_or(IDENTITY), before, after];
+            if retain_linked_mask_transform(&mut frames) {
+                space = Some(frames[0]);
+                patch.insert("maskTransform".into(), json!(frames[0]));
             }
         }
-        let count = request.warp_count + usize::from(step.is_some());
+    }
+    let has_strokes = previous["maskStrokeCount"].as_u64().unwrap_or(0) != 0;
+    let capture_warp =
+        patch.contains_key("warp") && (has_strokes || previous["maskGradient"].is_object());
+    let mut step = None;
+    if capture_warp {
+        let (from, to) = (&previous["warp"], &layer["warp"]);
+        if !to.is_null() && !super::warp::valid_saved_warp(to) {
+            return Err("变形网格发生折叠或退化");
+        }
+        if linked && from != to {
+            let [x, y, scale, sx, sy, rotation] = layer_pose(layer).ok_or("图像素材无效")?;
+            let width = dimensions["width"].as_f64().ok_or("图像素材无效")?;
+            let height = dimensions["height"].as_f64().ok_or("图像素材无效")?;
+            let mut placement = [[0.0; 6]; 2];
+            prepare_image_placement(&mut placement, width, height, scale, sx, sy, rotation, x, y);
+            step = Some(json!({"from": from, "to": to,
+                "space": space.unwrap_or(IDENTITY), "placement": placement[1]}));
+        }
+    }
+    if let Some(gradient) = patch
+        .get_mut("maskGradient")
+        .filter(|value| value.is_object())
+    {
+        if let Some(space) = space.filter(|_| gradient["maskSpace"].is_null()) {
+            gradient["maskSpace"] = json!(space);
+        }
+        let count = previous["maskWarpCount"].as_u64().unwrap_or(0) + u64::from(step.is_some());
         if count != 0 && gradient["maskWarpIndex"].is_null() {
             gradient["maskWarpIndex"] = json!(count);
         }
     }
-    Ok(json!({"step": step, "gradient": request.gradient}))
+    Ok(step)
 }
 
 fn reset() -> Value {
@@ -219,7 +231,6 @@ fn edit(request: Request) -> Result<Value, &'static str> {
             }))
         }
         "transferMask" => transfer(request),
-        "authorGeometry" => author_geometry(request),
         "invertMask" => invert(request),
         "transformMask" => transform(request),
         "removeMask" if !request.exists => Err(MISSING),
@@ -236,8 +247,7 @@ pub(super) fn process(bytes: &[u8]) -> Value {
 }
 
 /// Apply geometry changes to a linked mask using the layer's original axes.
-#[no_mangle]
-pub extern "C" fn retain_linked_mask_transform(data: &mut [[f64; 6]; 3]) -> bool {
+fn retain_linked_mask_transform(data: &mut [[f64; 6]; 3]) -> bool {
     let [space, previous, current] = data;
     if previous == current {
         return false;

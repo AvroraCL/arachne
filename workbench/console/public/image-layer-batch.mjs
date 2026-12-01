@@ -24,6 +24,10 @@ export function drawingLayerPlan(operation,layers,ids,fields){
       maskEnabled:!!layer.maskEnabled,maskStrokes:!!layer.maskStrokes,
       maskGradient:!!layer.maskGradient,maskUnlinked:layer.maskLinked===false
     });
+    if(operation==='layoutTransforms')item.layout={
+      position:['image','shape'].includes(kind)?[layer.x,layer.y,layer.scale,layer.rotation]:undefined,
+      maskTransform:layer.maskTransform,gradientTransform:layer.gradientTransform
+    };
     return item;
   });
   return planLayerStack({operation,layers:metadata,ids,...fields});

@@ -45,6 +45,13 @@ pub(super) struct EditRequest {
     placement: Option<Value>,
 }
 
+#[derive(Deserialize)]
+pub(super) struct DocumentBinding {
+    channel: Value,
+    document: String,
+    name: String,
+}
+
 fn edit_keys(edit: Option<&EditRequest>, group: bool) -> Result<&[String], &'static str> {
     edit.and_then(|edit| edit.keys.as_deref())
         .filter(|keys| keys.iter().all(|key| material_edit_field(key, group)))
@@ -96,6 +103,38 @@ impl From<&'static str> for PlacementError {
 }
 
 impl Tree<'_> {
+    fn bind_drawing_document(&self, request: &Request) -> Result<Value, Error> {
+        let binding = request.document_binding.as_ref().ok_or("图像文档命令无效")?;
+        let channel = binding.channel.as_str()
+            .filter(|channel| crate::material_graph::valid_paint_channel(channel))
+            .ok_or("请选择材质通道")?;
+        if let Some(index) = self.material_index(&request.target_id) {
+            if let Some(owner) = self.lock_owner(index) {
+                return Ok(json!({"lockOwner":owner}));
+            }
+            if self.layers[index].kind != "fill" {
+                return Err("请选择填充层".into());
+            }
+            return Ok(json!({"index":index,"channel":channel,"document":binding.document}));
+        }
+        let target = &request.target_id;
+        if !(target.is_null() || *target == "" || *target == false || *target == 0) {
+            return Err("材质图层不存在".into());
+        }
+        let id = request.new_id.as_str()
+            .filter(|id| identifier(id) && !self.by_id.contains_key(id))
+            .ok_or("新材质图层编号无效")?;
+        let mut layer = json!({
+            "id":id,"kind":"fill","name":binding.name,"visible":true,"opacity":1,"blend":"normal",
+            "channels":{"color":false,"metallic":false,"roughness":false},
+            "values":{"color":"#808080","metallic":0,"roughness":0.5},
+            "x":0.5,"y":0.5,"scale":1,"rotation":0,"mask":null
+        });
+        layer["documentMaps"][channel] = json!(binding.document);
+        layer["channels"][channel] = json!(true);
+        Ok(json!({"layer":layer}))
+    }
+
     fn update_material_layer(&self, item: usize, edit: &EditRequest) -> Result<Value, Error> {
         let layer = &self.layers[item];
         let keys = edit_keys(Some(edit), layer.group())?;
@@ -502,6 +541,7 @@ pub(super) fn run(request: &Request) -> Result<Value, Error> {
         "materialInsert" => Ok(tree.material_insert(request).unwrap_or(Value::Null)),
         "materialAdd" => tree.add_material_layer(request),
         "materialGroup" => tree.material_group(request),
+        "materialBindDrawing" => tree.bind_drawing_document(request),
         "materialValidate" => Ok(tree.material_validate()),
         "materialPresetAnchors" => Ok(json!(
             tree.anchor_copies(&(0..tree.layers.len()).collect::<Vec<_>>())

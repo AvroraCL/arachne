@@ -647,22 +647,6 @@ export function imagePlacementGeometry({width,height},{x,y,scale,stretch,rotatio
     toCanvasPoints:points=>map(points,false)};
 }
 
-export function transformImageSpaceGeometry(space,{pivot,offset,scale,angle}){
-  const [sx,sy]=Array.isArray(scale)?scale:[scale,scale];
-  const data=coordinates(6);
-  data.set(space);
-  kernel.transform_image_space(coordinatePointer,pivot[0],pivot[1],offset[0],offset[1],sx,sy,angle);
-  return Array.from(data);
-}
-
-export function linkedMaskTransformGeometry(space,previous,current){
-  const data=coordinates(18);
-  data.set(space);
-  data.set([previous.x,previous.y,previous.scale,...previous.stretch,previous.rotation],6);
-  data.set([current.x,current.y,current.scale,...current.stretch,current.rotation],12);
-  return kernel.retain_linked_mask_transform(coordinatePointer)?Array.from(data.subarray(0,6)):null;
-}
-
 export function mapImageSpaceGeometry(points,from,to){
   const data=coordinates(12+2*points.length);
   data.set(from);data.set(to,6);
@@ -724,17 +708,6 @@ export function mapLayoutPoints(points,{pivot,offset,scale,angle}){
   writePairs(data,0,points);
   kernel.transform_image_layout_points(coordinatePointer,points.length,...pivot,...offset,scale,angle);
   return readPairs(data,0,points.length);
-}
-
-export function mapLayoutLayers(layers,{pivot,offset,scale,angle}){
-  if(!layers.length)return [];
-  const data=coordinates(4*layers.length);
-  for(let i=0;i<layers.length;i++){
-    const {x,y,scale,rotation}=layers[i];
-    data.set([x,y,scale,rotation],i*4);
-  }
-  kernel.transform_image_layout_layers(coordinatePointer,layers.length,...pivot,...offset,scale,angle);
-  return Array.from({length:layers.length},(_,i)=>Array.from(data.subarray(i*4,i*4+4)));
 }
 
 export function mapLayoutBounds(bounds,{pivot,offset,scale,angle}){
@@ -1322,10 +1295,11 @@ export function textParagraphOrigin(outline,blur,x,y){
   kernel.text_paragraph_origin(outline,blur,x,y,coordinatePointer);
   return [data[0],data[1]];
 }
-export function drawingLayerFields(){
+export function drawingLayerDefaults(){
   requireKernel();
-  return kernelReply(kernel.drawing_layer_fields(),readProjectJSON);
+  return kernelReply(kernel.drawing_layer_defaults(),readProjectJSON);
 }
+export const editDrawingLayer=request=>projectJSON('edit_drawing_layer',request);
 export function drawingDocumentLimit(){
   requireKernel();
   return kernel.image_document_limit();

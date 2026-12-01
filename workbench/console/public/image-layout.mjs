@@ -88,9 +88,6 @@ function layoutLayers(layers,{targets,roots,masks}){
 export function imageLayoutTargets(layers,ids){
   return layoutLayers(layers,drawingLayerPlan('layout',layers,ids));
 }
-export function imageLayoutTransforms(layers,transforms){
-  return drawingLayerPlan('layoutTransforms',layers,undefined,{transforms}).map(plan=>layoutLayers(layers,plan));
-}
 export function rootLayoutBounds(layers,root,boundsFor){
   const items=root.kind==='group'?layerTreeOrder(layers,root.id):[root];
   const bounded=items.filter(layer=>layer.kind!=='gradient'||layer.gradient.clip).map(boundsFor).filter(Boolean);

@@ -2,49 +2,22 @@ import {imageColorSpaces} from './image-color-spaces.mjs';
 export {imageColorSpaces};
 import {isBrushImage} from './paint-library.mjs';
 // Independent RGBA image documents. Material layers reference their composite by ID.
-import {paintChannels} from './paint-channels.mjs';
+import {planMaterialLayers} from './material-layer-plan.mjs';
 import {imageSelectionFields as uvShapeFields,uvShapePayload} from './uv-selection-region.mjs';
-import {layerLockOwner,layerParent} from './paint-layer-tree.mjs';
-import {arrangeImageLayer,duplicateImageLayer,groupImageLayers,imageGroupBlend,
+import {layerLockOwner} from './paint-layer-tree.mjs';
+import {arrangeImageLayer,duplicateImageLayer,groupImageLayers,
   imageStackBase,planImageLayerInsertion,previewImageLayers,removeImageLayer,setImageLayerClipping,ungroupImageLayer} from './image-layer-tree.mjs';
-import {duplicateImageLayerBatch,planImageLayerDelete,planImageLayerMove} from './image-layer-batch.mjs';
+import {drawingLayerPlan,duplicateImageLayerBatch,planImageLayerDelete,planImageLayerMove} from './image-layer-batch.mjs';
 import {isStrokeBlock,checkStrokeBlock} from './stroke-blocks.mjs';
-import {imageLayoutTransforms} from './image-layout.mjs';
-import {identityImageSpace,imagePlacementDimensions} from './image-warp.mjs';
-import {drawingDocumentLimit,drawingLayerFields,editDrawingMask,editDrawingStroke,editImageDocument,linkedMaskTransformGeometry,mapLayoutLayers,transformImageSpaceGeometry,planSmartMaterial,validateDrawingDocuments,validateDrawingStrokes,validSelectionOutline} from './uv-selection-geometry.mjs';
+import {identityImageSpace} from './image-warp.mjs';
+import {drawingDocumentLimit,drawingLayerDefaults,editDrawingLayer,editDrawingMask,editDrawingStroke,editImageDocument,planSmartMaterial,validateDrawingDocuments,validateDrawingStrokes,validSelectionOutline} from './uv-selection-geometry.mjs';
 const record=o=>o&&typeof o==='object'&&!Array.isArray(o),id=s=>typeof s==='string'&&/^[\w-]{1,100}$/.test(s);
 const exact=(o,keys)=>record(o)&&Object.keys(o).every(k=>keys.includes(k));
 export const imageLayerAssets=layer=>[layer.asset,layer.raster,...(layer.cloneSources??[]),...(layer.selectionSources??[]),...(layer.brushSources??[])].filter(Boolean);
-const layerFields=drawingLayerFields();
-const layerNames={pixel:'像素层',image:'图像层',gradient:'渐变填充',adjustment:'调整图层',shape:'形状层',group:'图层组'};
 const pair=(values,check)=>Array.isArray(values)&&values.length===2&&values.every(check);
 export const fullBlendRange=Object.freeze([0,0,255,255]);
 export const maskTransformIdentity=identityImageSpace;
-const transformImageSpace=(space,transform)=>transformImageSpaceGeometry(space??maskTransformIdentity,transform);
-function moveLayerMask(layer,transform){layer.maskTransform=transformImageSpace(layer.maskTransform,transform);}
-function retainMaskTransform(layer,previous){
-  if(layer.maskLinked===false||!hasImageLayerMask(layer)||!['image','shape'].includes(layer.kind))return;
-  const next=linkedMaskTransformGeometry(layer.maskTransform??maskTransformIdentity,previous,layer);
-  if(next)layer.maskTransform=next;
-}
-function authorMaskGeometry(layer,previous,patch,assets){
-  const captureWarp=Object.hasOwn(patch,'warp')&&(previous.maskGradient||previous.maskStrokes?.length);
-  const gradient=patch.maskGradient&&record(layer.maskGradient)?layer.maskGradient:undefined;
-  if(!captureWarp&&!gradient)return;
-  const unlinked=layer.maskLinked===false||!['image','shape'].includes(layer.kind);
-  let warp;
-  if(captureWarp){
-    const dimensions=unlinked?null:imagePlacementDimensions(layer,assets);
-    const {stretch,x,y,scale,rotation}=layer;
-    const placement=dimensions?{size:[dimensions.width,dimensions.height],stretch,x,y,scale,rotation}:undefined;
-    warp={from:previous.warp,to:layer.warp,placement};
-  }
-  const plan=editDrawingMask({action:'authorGeometry',unlinked,warp,gradient,space:layer.maskTransform,
-    warpCount:layer.maskWarpSteps?.length??0});
-  if(plan.step)layer.maskWarpSteps=[...(layer.maskWarpSteps??[]),plan.step];
-  if(plan.gradient)layer.maskGradient=plan.gradient;
-}
-export const imageLayerDefaults={visible:true,locked:false,opacity:1,blend:'normal',maskEnabled:false,maskBase:1};
+export const imageLayerDefaults=drawingLayerDefaults();
 export const imageDocumentLimit=drawingDocumentLimit();
 export const hasImageLayerMask=layer=>!!layer&&(layer.maskEnabled||Array.isArray(layer.maskStrokes)||!!layer.maskGradient);
 export const imageClippingBase=imageStackBase;
@@ -252,12 +225,6 @@ export function validateImageDocuments(paint,{checkStroke,checkedUVTransform,unp
   if(strokeLayers.length)validateDrawingStrokes({layers:strokeLayers,pending:checkPending?stamps:undefined});
   for(const [strokes,mask] of geometry)for(const stroke of strokes)validateStrokeGeometry(stroke,mask,checkStroke,checkedUVTransform);
 }
-function imageGroupName(layers){
-  const names=new Set(layers.map(layer=>layer.name));
-  let name=layerNames.group,count=1;
-  while(names.has(name))name=layerNames.group+' '+(++count);
-  return name;
-}
 export function imageCoverageSources(o){
   return [o.coverage,o.stroke?.coverage,o.transform?.coverage,o.patch?.coverage,o.patch?.gradient?.coverage,o.patch?.maskGradient?.coverage]
     .filter(value=>value!==undefined);
@@ -267,10 +234,24 @@ function retainCoverage(layer,sources){
 }
 const strokeCanvas=doc=>({frame:doc.frame,size:[doc.width,doc.height]});
 
-function clipNewPaint(doc,paint){
-  if(!paint||paint.clip)return paint;
-  const patch=editDrawingStroke({action:'clip',...strokeCanvas(doc),rect:paint.rect});
-  return {...paint,...patch};
+function createImageLayer(doc,{action,patch,layerId,kind}){
+  return editDrawingLayer({action,patch,layerId,kind,...strokeCanvas(doc),
+    idInUse:doc.layers.some(layer=>layer.id===layerId),
+    names:kind==='group'||action==='groupLayers'?doc.layers.map(layer=>layer.name):undefined});
+}
+
+function updateImageLayer(doc,layer,patch,assets){
+  const {kind,asset,embedded,x,y,scale,stretch,rotation,shape,warp,maskEnabled,maskLinked,maskTransform,maskGradient,
+    maskStrokes,maskWarpSteps}=layer;
+  const source=embedded??assets[patch&&Object.hasOwn(patch,'asset')?patch.asset:asset];
+  const plan=editDrawingLayer({action:'updateLayer',patch,...strokeCanvas(doc),
+    previous:{kind,asset,x,y,scale,stretch,rotation,shape,warp,maskEnabled,maskLinked,maskTransform,maskGradient,
+      hasMaskStrokes:Array.isArray(maskStrokes),maskStrokeCount:maskStrokes?.length,maskWarpCount:maskWarpSteps?.length},
+    asset:source&&{width:source.width,height:source.height}});
+  Object.assign(layer,plan.patch);
+  for(const key of plan.clear)delete layer[key];
+  if(plan.emptyMask)layer.maskStrokes=[];
+  if(plan.warpStep)layer.maskWarpSteps=[...(layer.maskWarpSteps??[]),plan.warpStep];
 }
 
 function applyImageStroke(doc,layer,command,assets){
@@ -297,7 +278,7 @@ function applyPixelEdit(layer,command){
   (layer.strokes??=[]).push(plan.stroke);
   if(plan.maskTransform)layer.maskTransform=plan.maskTransform;
 }
-export function imageDocumentOperation(paint,o,{requireUnlocked}){
+export function imageDocumentOperation(paint,o){
   if(!exact(o,['op','action','documentId','newDocumentId','layerId','layerIds','copyIds','parentId','anchorId','placement','sourceLayerId','reveal','copy','clipped','patch','kind','target','stroke','transform','transforms','rect',...uvShapeFields,'index','channel','materialLayerId','newLayerId'])||!id(o.documentId))throw Error('图像文档命令无效');
   const documents=paint.imageDocuments??={},doc=Object.hasOwn(documents,o.documentId)?documents[o.documentId]:null;
   const {action,documentId,newDocumentId,newLayerId,patch}=o;
@@ -347,51 +328,38 @@ export function imageDocumentOperation(paint,o,{requireUnlocked}){
     delete documents[documentId];return;
   }
   if(o.action==='bind'){
-    if(!paintChannels.includes(o.channel))throw Error('请选择材质通道');
-    let layer=paint.layers.find(l=>l.id===o.materialLayerId);
-    if(o.materialLayerId&&!layer)throw Error('材质图层不存在');
-    if(!layer){if(!id(o.newLayerId)||paint.layers.some(l=>l.id===o.newLayerId))throw Error('新材质图层编号无效');layer={id:o.newLayerId,kind:'fill',name:doc.name,visible:true,opacity:1,blend:'normal',channels:{color:false,metallic:false,roughness:false},values:{color:'#808080',metallic:0,roughness:.5},x:.5,y:.5,scale:1,rotation:0,mask:null};paint.layers.push(layer);}
-    requireUnlocked(paint.layers,layer);if(layer.kind!=='fill')throw Error('请选择填充层');
-    layer.documentMaps={...layer.documentMaps,[o.channel]:o.documentId};layer.channels[o.channel]=true;if(layer.maps)delete layer.maps[o.channel];return;
+    const plan=planMaterialLayers('materialBindDrawing',paint.layers,{targetId:o.materialLayerId,newId:o.newLayerId,
+      documentBinding:{document:documentId,name:doc.name,channel:o.channel??null}});
+    if(plan.layer)paint.layers.push(plan.layer);
+    else{
+      const layer=paint.layers[plan.index];
+      layer.documentMaps={...layer.documentMaps,[plan.channel]:plan.document};
+      layer.channels[plan.channel]=true;
+      if(layer.maps)delete layer.maps[plan.channel];
+    }
+    return;
   }
   if(o.action==='addLayer'){
-    if(!id(o.layerId)||doc.layers.some(l=>l.id===o.layerId)||typeof o.kind!=='string'||!Object.hasOwn(layerNames,o.kind)||!exact(o.patch??{},layerFields))
-      throw Error('图像图层参数无效');
+    const draft=createImageLayer(doc,o);
     const {index,parentId:parent,clipped}=planImageLayerInsertion(doc.layers,{...o,index:o.index??doc.layers.length});
-    const defaults=['image','shape'].includes(o.kind)?{x:.5,y:.5,scale:1,rotation:0,stretch:[1,1]}:
-      o.kind==='adjustment'?{maskEnabled:true}:o.kind==='group'?{blend:imageGroupBlend}:{};
-    const name=o.kind==='group'?imageGroupName(doc.layers):layerNames[o.kind];
-    const layer={id:o.layerId,kind:o.kind,name,...imageLayerDefaults,...defaults,
-      ...(parent?{parentId:parent}:{}),...(clipped?{clipped:true}:{}),...o.patch};
-    if(layer.gradient)layer.gradient=clipNewPaint(doc,layer.gradient);
+    const layer={...draft.layer,...(parent?{parentId:parent}:{}),...(clipped?{clipped:true}:{}),...draft.patch};
     retainCoverage(layer,imageCoverageSources(o));
     doc.layers.splice(index,0,layer);
     return;
   }
   if(o.action==='groupLayers'){
-    if(!id(o.layerId)||doc.layers.some(l=>l.id===o.layerId)||!exact(o.patch??{},['name']))throw Error('新图层组参数无效');
-    groupImageLayers(doc,o.layerIds,{id:o.layerId,kind:'group',name:imageGroupName(doc.layers),...imageLayerDefaults,blend:imageGroupBlend,...o.patch});
+    const draft=createImageLayer(doc,o);
+    groupImageLayers(doc,o.layerIds,{...draft.layer,...draft.patch});
     return;
   }
   const batchFields=['op','action','documentId','layerIds'];
   if(o.action==='layoutLayers'){
     if(!exact(o,['op','action','documentId','transforms']))throw Error('请选择要变换的图层');
-    const plans=imageLayoutTransforms(doc.layers,o.transforms);
-    for(const [index,transform] of o.transforms.entries()){
-      const {targets,masks}=plans[index];
-      for(const layer of masks)moveLayerMask(layer,transform);
-      const positions=mapLayoutLayers(targets.filter(layer=>layer.kind==='image'||layer.kind==='shape'),transform);
-      let placed=0;
-      for(const layer of targets){
-        if(layer.kind==='pixel'){
-          (layer.strokes??=[]).push({transformUV:{rect:[0,0,1,1],pivot:transform.pivot,offset:transform.offset,
-            scale:[transform.scale,transform.scale],angle:transform.angle,interpolation:'linear'}});
-        }else if(layer.kind==='gradient'){
-          layer.gradientTransform=transformImageSpace(layer.gradientTransform,transform);
-        }else{
-          [layer.x,layer.y,layer.scale,layer.rotation]=positions[placed++];
-        }
-      }
+    const edits=drawingLayerPlan('layoutTransforms',doc.layers,undefined,{transforms:o.transforms});
+    for(const {index,patch,stroke} of edits){
+      const layer=doc.layers[index];
+      Object.assign(layer,patch);
+      if(stroke)(layer.strokes??=[]).push(stroke);
     }
     return;
   }
@@ -416,22 +384,7 @@ export function imageDocumentOperation(paint,o,{requireUnlocked}){
   if(o.action==='embedLayer'){embedLayer(paint,documents,doc,layer,o);return;}
   retainCoverage(layer,imageCoverageSources(o));
   if(o.action==='updateLayer'){
-    if(!exact(o.patch,layerFields)||Object.hasOwn(o.patch,'clipped'))throw Error('图像图层参数无效');
-    if(Object.hasOwn(o.patch,'asset')&&o.patch.asset!==layer.asset){
-      delete layer.text;delete layer.textOrigin;
-    }
-    // An empty mask still exists after it is disabled.
-    if(layer.maskEnabled&&o.patch.maskEnabled===false)layer.maskStrokes??=[];
-    const previous={...layer};
-    Object.assign(layer,o.patch);
-    if(o.patch.gradient)layer.gradient=clipNewPaint(doc,o.patch.gradient);
-    if(layer.maskGradient===null)delete layer.maskGradient;
-    if(layer.warp===null)delete layer.warp;
-    if(layer.styles===null)delete layer.styles;
-    if(layer.edgeDecontaminate===null)delete layer.edgeDecontaminate;
-    if(layer.blendIf===null)delete layer.blendIf;
-    retainMaskTransform(layer,previous);
-    authorMaskGeometry(layer,previous,o.patch,paint.assets);
+    updateImageLayer(doc,layer,o.patch,paint.assets);
   }
   else if(o.action==='setClipping'){
     setImageLayerClipping(doc.layers,layer,o.clipped);

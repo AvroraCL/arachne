@@ -72,6 +72,7 @@ struct Layer {
     mask_gradient: bool,
     #[serde(default)]
     mask_unlinked: bool,
+    layout: Option<layout::Geometry>,
     #[serde(default)]
     anchor_point: bool,
     #[serde(default)]
@@ -120,6 +121,7 @@ struct Request {
     #[serde(default)]
     transforms: Value,
     material_edit: Option<material::EditRequest>,
+    document_binding: Option<material::DocumentBinding>,
     #[serde(default)]
     selection: Value,
 }
