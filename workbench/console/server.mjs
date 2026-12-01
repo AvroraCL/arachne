@@ -623,7 +623,7 @@ async function shutdown(code=0){
   stopLivePaint();stopViewport();stopModelGeometry();stopBlendMigrations();
   try{await Promise.all([stop(),previewStop,interactiveStop]);}
   catch(error){console.error('无法清理工作台后台任务',error);code=1;}
-  finally{process.exit(code);}
+  finally{await releaseProfile();process.exit(code);}
 }
 for(const sig of ['SIGINT','SIGTERM'])process.on(sig,()=>void shutdown());
 if(process.send){

@@ -1,17 +1,18 @@
 //! Launch or reuse the installed workbench, with desktop ownership via stdin EOF.
 
 use crate::{
-    local_workbench::{app_version, read_json, user_root, Release, Workbench},
+    local_workbench::{app_version, read_json, user_root, write_json, Release, Workbench},
     native_runtime,
     owned_worker::{owner_closed, pipe_owner},
+    service_lock::active_owner,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::json;
 use std::{
     env,
     error::Error,
     fs::{self, File, OpenOptions},
-    io::{self, BufReader, Write},
+    io::{self, Write},
     net::{Ipv4Addr, TcpListener},
     path::Path,
     process::{Child, Command, Stdio},
@@ -19,19 +20,12 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const POLL: Duration = Duration::from_millis(100);
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
-
-#[derive(Deserialize)]
-struct Owner {
-    pid: u32,
-    url: String,
-}
 
 #[derive(Serialize)]
 struct Ready<'a> {
@@ -65,80 +59,6 @@ impl Drop for Server {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
-}
-
-#[cfg(unix)]
-fn process_alive(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
-        return false;
-    };
-    // Signal zero checks the process without delivering a signal.
-    (unsafe { libc::kill(pid, 0) == 0 })
-        || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
-
-#[cfg(windows)]
-fn process_alive(pid: u32) -> bool {
-    use std::ffi::c_void;
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
-        fn WaitForSingleObject(handle: *mut c_void, timeout_ms: u32) -> u32;
-        fn CloseHandle(handle: *mut c_void) -> i32;
-    }
-    const SYNCHRONIZE: u32 = 0x0010_0000;
-    const ERROR_ACCESS_DENIED: i32 = 5;
-    const WAIT_TIMEOUT: u32 = 258;
-    // Open only for waiting. A finished process can still have an open handle.
-    let process = unsafe { OpenProcess(SYNCHRONIZE, 0, pid) };
-    if process.is_null() {
-        return io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED);
-    }
-    unsafe {
-        let state = WaitForSingleObject(process, 0);
-        CloseHandle(process);
-        state == WAIT_TIMEOUT
-    }
-}
-
-fn running_owner(data: &Path) -> Result<Option<Workbench>> {
-    let file = match File::open(data.join("server-lock.json")) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    let owner: Owner = match serde_json::from_reader(BufReader::new(file)) {
-        Ok(owner) => owner,
-        Err(error) if !error.is_io() => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    let Some(port) = owner.url.strip_prefix("http://127.0.0.1:") else {
-        return Ok(None);
-    };
-    if owner.pid <= 1
-        || !(4..=5).contains(&port.len())
-        || !port.bytes().all(|byte| byte.is_ascii_digit())
-        || !process_alive(owner.pid)
-    {
-        return Ok(None);
-    }
-    Ok(Some(Workbench::from_url(&owner.url)?))
-}
-
-fn write_json(file: &Path, content: &impl Serialize) -> Result<()> {
-    let temporary = file.with_extension(format!("{}.tmp", Uuid::new_v4()));
-    let mut target = File::create_new(&temporary)?;
-    let result = (|| -> Result<()> {
-        serde_json::to_writer_pretty(&mut target, content)?;
-        target.write_all(b"\n")?;
-        drop(target);
-        fs::rename(&temporary, file)?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    result
 }
 
 fn update_aliases(file: &Path, workspace: &Path) -> Result<()> {
@@ -259,7 +179,8 @@ fn start(owner: &Receiver<()>) -> Result<()> {
     let data = user.join("data");
     fs::create_dir_all(&data)?;
 
-    if let Some(workbench) = running_owner(&data)? {
+    if let Some(existing) = active_owner(&data)? {
+        let workbench = Workbench::from_url(&existing.url)?;
         if !release.matches(&workbench) {
             return Err("另一个构建正在使用工程目录，请先退出该版本".into());
         }

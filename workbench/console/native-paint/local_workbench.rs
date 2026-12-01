@@ -1,12 +1,12 @@
 //! Shared loopback client and release credentials for native desktop entry points.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
     env,
     error::Error,
-    fs::File,
-    io::BufReader,
+    fs::{self, File},
+    io::{BufReader, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -147,4 +147,20 @@ impl Workbench {
         }
         Self::new(url.port_u16().ok_or("无效的本机工作台地址")?)
     }
+}
+
+pub(crate) fn write_json(file: &Path, content: &impl Serialize) -> Result<()> {
+    let temporary = file.with_extension(format!("{}.tmp", Uuid::new_v4()));
+    let mut target = File::create_new(&temporary)?;
+    let result = (|| -> Result<()> {
+        serde_json::to_writer_pretty(&mut target, content)?;
+        target.write_all(b"\n")?;
+        drop(target);
+        fs::rename(&temporary, file)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
 }

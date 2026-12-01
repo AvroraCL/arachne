@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {existsSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import test from 'node:test';
-import {readServiceOwner} from '../service-owner.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
 
 const moduleUrl=new URL('../service-owner.mjs',import.meta.url).href;
@@ -44,6 +43,13 @@ test('one service owns a profile and forced exit releases the OS lock',{
   const data=await fs.mkdtemp(path.join(os.tmpdir(),'阿拉克涅 目录锁-'));
   const file=path.join(data,'server-lock.json'),children=[];
   try{
+    // A previous launcher may only have a PID record, without an OS lock.
+    const legacy={pid:process.pid,url:'http://127.0.0.1:18920'};
+    await fs.writeFile(file,JSON.stringify(legacy));
+    const blocked=start(data,18920);children.push(blocked);
+    assert.equal(await blocked.ready(),false);
+    assert.match(blocked.error(),/已有控制台使用该数据目录/);
+    assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),legacy);
     // Upgrade from a truncated record left by an older launcher.
     await fs.writeFile(file,'{"pid":');
     const competitors=[start(data,18921),start(data,18922)];
@@ -51,16 +57,16 @@ test('one service owns a profile and forced exit releases the OS lock',{
     const ready=await Promise.all(competitors.map(process=>process.ready()));
     assert.equal(ready.filter(Boolean).length,1);
     const winner=competitors[ready.indexOf(true)],loser=competitors[ready.indexOf(false)];
-    assert.equal(readServiceOwner(file).pid,winner.child.pid);
+    assert.equal(JSON.parse(readFileSync(file,'utf8')).pid,winner.child.pid);
     assert.match(loser.error(),/已有控制台使用该数据目录/);
     winner.child.kill('SIGKILL');
     await winner.done;
     const resumed=start(data,18923);children.push(resumed);
     assert.equal(await resumed.ready(),true,resumed.error());
-    assert.equal(readServiceOwner(file).pid,resumed.child.pid);
+    assert.equal(JSON.parse(readFileSync(file,'utf8')).pid,resumed.child.pid);
     resumed.child.stdin.end();
     assert.equal((await resumed.done)[0],0);
-    assert.equal(readServiceOwner(file),null);
+    assert.equal(existsSync(file),false);
   }finally{
     for(const {child,done} of children){
       if(child.exitCode===null&&child.signalCode===null)child.kill();
