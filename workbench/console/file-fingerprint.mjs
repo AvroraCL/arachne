@@ -48,6 +48,12 @@ export async function paintBakeFiles(request,{signal}={}){
   return result;
 }
 
+export async function preparePathTraceInput(request,{signal}={}){
+  const result=await fileBatch('prepare-path-trace-input',request,signal,'正式出图输入',{maxBuffer:buffers.MAX_STRING_LENGTH});
+  if(result.error)throw Error(result.error);
+  return result;
+}
+
 export async function publishPathTraceOutput(request,{signal}={}){
   const result=await fileBatch('publish-path-trace-output',request,signal,'正式出图核验',{maxBuffer:buffers.MAX_STRING_LENGTH});
   if(result.error)throw Error(result.error);

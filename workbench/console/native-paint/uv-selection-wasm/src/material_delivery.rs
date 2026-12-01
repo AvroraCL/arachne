@@ -1,30 +1,15 @@
 //! Resolve baked material files consistently for rendering and delivery.
-use super::{file_hash::digest_hex, material_graph::paint_channel_catalog, texture_presets};
+use super::{
+    material_graph::paint_channel_catalog,
+    render_material_plan::{directory, render_material_plan, Report}, texture_presets,
+};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 use unicode_general_category::{get_general_category, GeneralCategory};
 use unicode_normalization::UnicodeNormalization;
 
 const INVALID: &str = "烘焙贴图报告无效";
-const LEGACY: &[&str] = &["color", "metallic", "roughness"];
-const PATH_TRACE: &[&str] = &[
-    "color",
-    "metallic",
-    "roughness",
-    "normal",
-    "emission",
-    "alpha",
-];
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Report {
-    files: IndexMap<String, String>,
-    active_channels: Option<Vec<String>>,
-}
-
 #[derive(Deserialize)]
 struct Bake {
     files: IndexMap<String, String>,
@@ -60,10 +45,6 @@ enum Request {
         report: Bake,
         sets: IndexMap<String, Bake>,
     },
-}
-
-fn directory(name: &str) -> String {
-    format!("sets/{}", digest_hex(Sha256::digest(name.as_bytes())))
 }
 
 fn default_preset() -> Value {
@@ -231,53 +212,6 @@ fn manifest(report: &Report, prefix: &str, active: Option<&[String]>) -> Value {
     }).collect())
 }
 
-fn render_stack(
-    report: &Report,
-    folder: &str,
-    files: &mut Map<String, Value>,
-) -> Result<(Map<String, Value>, Map<String, Value>), &'static str> {
-    let mut urls = Map::new();
-    let mut hashes = Map::new();
-    let prefix = if folder.is_empty() {
-        String::new()
-    } else {
-        format!("{folder}/")
-    };
-    for &channel in PATH_TRACE {
-        let enabled = match &report.active_channels {
-            Some(active) => active.iter().any(|name| name == channel),
-            None => LEGACY.contains(&channel),
-        };
-        if !enabled {
-            continue;
-        }
-        let file = paint_channel_catalog()[channel]["file"]
-            .as_str()
-            .ok_or(INVALID)?;
-        let sha256 = report.files.get(file).ok_or(INVALID)?;
-        let url = format!("/input/{prefix}{channel}.png");
-        files.insert(url.clone(), json!(format!("{prefix}{file}")));
-        urls.insert(channel.to_owned(), json!(url));
-        hashes.insert(channel.to_owned(), json!(sha256));
-    }
-    Ok((urls, hashes))
-}
-
-fn render(report: Report, sets: IndexMap<String, Report>) -> Result<Value, &'static str> {
-    let mut files = Map::new();
-    let (urls, textures) = render_stack(&report, "", &mut files)?;
-    let channels: Vec<_> = urls.keys().collect();
-    let (mut texture_sets, mut set_hashes) = (Map::new(), Map::new());
-    for (name, report) in sets {
-        let (maps, hashes) = render_stack(&report, &directory(&name), &mut files)?;
-        texture_sets.insert(name.clone(), Value::Object(maps));
-        set_hashes.insert(name, Value::Object(hashes));
-    }
-    Ok(
-        json!({"channels":channels,"files":files,"textureSets":texture_sets,"textureSetHashes":set_hashes,"textures":textures}),
-    )
-}
-
 pub(super) fn process(bytes: &[u8]) -> Value {
     serde_json::from_slice(bytes)
         .map_err(|_| INVALID)
@@ -290,7 +224,7 @@ pub(super) fn process(bytes: &[u8]) -> Value {
                 prefix,
                 active,
             } => Ok(manifest(&report, &prefix, active.as_deref())),
-            Request::Render { report, sets } => render(report, sets),
+            Request::Render { report, sets } => render_material_plan(&report, &sets).map(|plan| json!(plan)),
             Request::Archive {
                 preview_id,
                 preset,

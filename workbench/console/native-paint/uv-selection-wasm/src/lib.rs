@@ -73,6 +73,8 @@ mod live_patch;
 mod live_windows;
 mod material_graph;
 mod material_delivery;
+#[path = "../../render_material_plan.rs"]
+mod render_material_plan;
 mod paint_fingerprint;
 mod material_stack;
 mod paint_stroke;

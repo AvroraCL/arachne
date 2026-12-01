@@ -69,6 +69,8 @@ fn main() -> ExitCode {
             }
         }
         [command] if command == "verify-files" => file_checks::verify(io::stdin().lock(), io::stdout().lock()),
+        [command] if command == "prepare-path-trace-input" =>
+            arachne_paint::prepare_path_trace_input(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "publish-path-trace-output" =>
             path_trace_publish::run(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "paint-bake-files" => file_checks::paint_bake_files(io::stdin().lock(), io::stdout().lock()),

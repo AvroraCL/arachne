@@ -82,7 +82,7 @@ struct Scene {
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct SceneOptions {
+pub(crate) struct SceneOptions {
     lighting: Value,
     appearance: Value,
     optics: Value,
@@ -123,6 +123,16 @@ fn freeze(options: SceneOptions, bookmark: Option<Value>, frame: [u32; 2]) -> Re
         visibility,
         region: region(options.region, frame)?,
     })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn prepare_scene(
+    settings: &Value,
+    options: SceneOptions,
+    bookmark: Option<Value>,
+) -> Result<Value> {
+    let settings = Settings::deserialize(settings).map_err(|_| INVALID)?;
+    freeze(options, bookmark, settings.frame()).map(|scene| json!(scene))
 }
 
 #[derive(Deserialize)]

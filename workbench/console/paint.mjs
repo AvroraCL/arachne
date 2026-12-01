@@ -17,7 +17,7 @@ import {pinSurfaceInputs,validateSurfaceBindings} from './paint-surface-bindings
 import {modelFingerprint,validateModelState,prepareModelGeometry,preparePaintGeometry,surfaceWorkerFingerprint} from './project-model.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import {sha256File,verifyFileBatch,paintBakeFiles,publishPathTraceOutput} from './file-fingerprint.mjs';
+import {sha256File,verifyFileBatch,paintBakeFiles,preparePathTraceInput,publishPathTraceOutput} from './file-fingerprint.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {constants as buffers} from 'node:buffer';
@@ -39,7 +39,7 @@ import {applyProjectRender,isProjectRenderCommand,normalizeProjectRender} from '
 import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,
   validateSelectionTransform,validateSavedMaterialSelection,validateSelectionSample,validatePaintStroke,planFileUpload,planDocumentExport,
   validateMaterialStackProperties,materialStackSchema,applyMaterialLayers,validateStrokeStorage,processTextureSets,processMaterialDelivery,
-  processPathTraceDelivery,processPaintFingerprint} from './public/uv-selection-geometry.mjs';
+  processPaintFingerprint} from './public/uv-selection-geometry.mjs';
 import {layerIsVisible,layerLockOwner,materialMaskFields} from './public/paint-layer-tree.mjs';
 import {applyMaterialLayerArrangement,editMaterialProperties,planMaterialLayers} from './public/material-layer-plan.mjs';
 import {imageSelectionFields,uvShapePayload} from './public/uv-selection-region.mjs';
@@ -1263,28 +1263,23 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
   const settings=j.paintSettings,bookmark=j.renderBookmark;
   const {renderLighting:lighting,renderAppearance:appearance,renderOptics:optics,renderVisibility:visibility,
     renderRegion:region,renderBookmarks:bookmarks}=doc.paint;
-  const scene=processPathTraceDelivery({action:'scene',settings,bookmark,options:{lighting,appearance,optics,visibility,region,bookmarks}});
-  const sets=Object.fromEntries(Object.entries(textureSetBakes??{}).map(([name,{report}])=>[name,deliveryReport(report)]));
-  const {channels:applied,textureSets,textureSetHashes,textures,files:relativeFiles}=
-    processMaterialDelivery({action:'render',report:deliveryReport(report),sets});
-  const files=Object.fromEntries(Object.entries(relativeFiles).map(([url,file])=>[url,path.join(input,file)]));
-  for(const {mark} of Object.values(doc.paint.sourceMaterials||{}))if(mark)files['/input/mark-'+mark.coverage+'.png']=assetPath(doc,mark.coverage);
-  files['/input/model.glb']=model.file;
+  const {renderer,files,scene,proof}=await preparePathTraceInput({
+    settings,bookmark,options:{lighting,appearance,optics,visibility,region,bookmarks},
+    material:doc.source.material,sourceMaterials:doc.paint.sourceMaterials,modeling:doc.modeling,
+    model:{file:model.file,sha256:model.sha256,uvSha256:model.uvSha256},defaultVisibility:model.metadata.render_visibility,
+    bake:report,textureSetBakes:textureSetBakes??{},textureRoot:input,
+    assetRoot:path.join(projectDir(doc.id),'assets'),assets:doc.paint.assets
+  },{signal});
   const pending=await fsp.mkdtemp(out+'-'),pngFile=path.join(pending,'render.png');
   let render;
   try{
     stage(j,'路径追踪渲染冻结修订');
-    const result=await renderPathTrace({
-      settings,...scene,visibility:scene.visibility??{},
-      material:doc.source.material,sourceMaterials:doc.paint.sourceMaterials,textureSets,channels:applied,modeling:doc.modeling,
-      defaultVisibility:model.metadata.render_visibility||{}
-    },files,{signal,registerBrowser,pngFile,exrFile:path.join(pending,'render.exr'),onSample:sample=>{
+    const result=await renderPathTrace(renderer,files,{signal,registerBrowser,pngFile,exrFile:path.join(pending,'render.exr'),onSample:sample=>{
       if(!signal?.aborted)update(j,{progress:{phase:'sample',sample,total:settings.samples}});
     }});
     const publication={action:'finish',revision:doc.revision,settings,scene,bookmark,
       worker:{camera:result.camera,samples:result.samples,textureSampling:result.textureSampling,pngSha256:result.stagedPng.sha256,exrSha256:result.exrSha256},
-      proof:{modelSha256:model.sha256,uvSha256:model.uvSha256,materialFingerprint:report.materialFingerprint,
-        textures,textureSets:textureSetHashes}
+      proof
     };
     if(doc.modeling)validateModelState(doc.modeling);
     const bakes=[frozenPaintBake(doc,report,input,binding)];

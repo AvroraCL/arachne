@@ -10,7 +10,7 @@ import {crc32,deflateSync,inflateSync} from 'node:zlib';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {renderPngBytes,writeRenderPng} from '../render-png-bytes.mjs';
 import {validateCyclesOutput} from '../cycles-output.mjs';
-import {publishPathTraceOutput} from '../file-fingerprint.mjs';
+import {preparePathTraceInput,publishPathTraceOutput} from '../file-fingerprint.mjs';
 import {normalizeDeliveryOptions,deliveryEditorValues,updateDeliveryOptions,captureDeliverySettings,captureRenderPreset,checkRenderPreset,renderPresetPreferences,createRenderPreferences,sameDeliveryCamera,editRenderBookmarks,checkedRenderBookmarks,renderBookmarkLimit} from '../public/paint-delivery-options.mjs';
 import {cyclesOptions,resolvePaintRenderSettings} from '../cycles-options.mjs';
 import {pendingRenderFor} from '../public/paint-render-results.mjs';
@@ -107,6 +107,34 @@ test('baked channel delivery keeps slot paths, hashes and destination-specific c
   assert.equal(manifest.roughness.active,false);
   assert.throws(()=>processMaterialDelivery({action:'render',report:{files:{},activeChannels:['color']},sets:{}}),
     /烘焙贴图报告无效/);
+});
+test('native render input preserves slot channel bindings and registered surface marks',async t=>{
+  if(!existsSync(paintToolsPath()))return t.skip('请先构建 Rust 工作台工具');
+  const coverage='a'.repeat(64),asset='标记覆盖.png',textureRoot=path.resolve('baked maps');
+  const assetRoot=path.resolve('workbench assets'),model={file:path.resolve('panel.glb'),sha256:'b'.repeat(64),uvSha256:'c'.repeat(64)};
+  const bake={files:{'f_16xl_BaseColor.png':'paint','f_16xl_roughness.png':'rough','f_16xl_alpha.png':'alpha'},
+    activeChannels:['color','roughness'],materialFingerprint:'paint-fingerprint'};
+  const sets={'闩锁/A':{...bake,activeChannels:['alpha']},'A 壳':{...bake,activeChannels:['color']}};
+  const request={settings:{width:128,height:96,samples:2,camera,fileFormat:'PNG',bitDepth:8,transparent:true},
+    bookmark:{id:'close'},options:{visibility:{Hidden:false},lighting:{strength:1},
+      bookmarks:[{id:'close',lighting:{strength:2}}],
+      region:{enabled:true,crop:true,x0:.25,y0:.125,x1:.75,y1:.625}},
+    material:'Shell',sourceMaterials:{Latch:{mark:{coverage}}},model,textureRoot,assetRoot,
+    assets:{[coverage]:{file:asset}},defaultVisibility:{Original:false},
+    bake,textureSetBakes:Object.fromEntries(Object.entries(sets).map(([name,report])=>[name,{report}]))};
+  const {renderer,files,scene,proof}=await preparePathTraceInput(request);
+  const expected=processMaterialDelivery({action:'render',report:bake,sets});
+  assert.deepEqual(renderer.channels,expected.channels);
+  assert.deepEqual(Object.keys(renderer.textureSets),Object.keys(sets));
+  assert.deepEqual(renderer.textureSets,expected.textureSets);
+  assert.deepEqual(proof.textureSets,expected.textureSetHashes);
+  assert.deepEqual(files,{...Object.fromEntries(Object.entries(expected.files).map(([url,file])=>[url,path.join(textureRoot,file)])),
+    ['/input/mark-'+coverage+'.png']:path.join(assetRoot,asset),'/input/model.glb':model.file});
+  assert.deepEqual(renderer.lighting,{strength:2});
+  assert.deepEqual(renderer.defaultVisibility,{Original:false});
+  assert.deepEqual(renderer.visibility,{Hidden:false});
+  assert.deepEqual(scene.region.output,[64,48]);
+  await assert.rejects(()=>preparePathTraceInput({...request,assets:{}}),/缺少投影标记素材/);
 });
 test('material archive plans keep numbered Unicode directories and reject incomplete packed inputs',()=>{
   const files={'f_16xl_BaseColor.png':'color-hash'},report={files,resolution:[4096,4096]};
