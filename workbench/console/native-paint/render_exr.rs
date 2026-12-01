@@ -20,7 +20,7 @@ struct Expectation {
 }
 
 #[derive(Deserialize)]
-struct Color {
+pub(crate) struct Color {
     id: String,
     primaries: [f32; 8],
 }
@@ -189,6 +189,29 @@ pub fn check_render_exr(
 ) -> Result<Check, Box<dyn std::error::Error>> {
     let spec: Expectation = serde_json::from_str(expectation)?;
     Ok(check(input, &spec, output)?)
+}
+
+/// Validate the browser renderer's uncompressed RGBA scanlines and stream the
+/// original scene-linear values to the requested destination.
+pub(crate) fn stage_path_trace_exr(
+    input: &Path,
+    output: Option<&Path>,
+    [width, height]: [u32; 2],
+    bit_depth: u8,
+    color: Color,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let spec = Expectation {
+        width,
+        height,
+        bit_depth,
+        channels: ["R", "G", "B", "A"].map(str::to_owned).into(),
+        compression: 0,
+        color: Some(color),
+        fingerprint: true,
+    };
+    check(input, &spec, output)?
+        .sha256
+        .ok_or_else(|| "OpenEXR 的尺寸、颜色空间、通道或位深与出图设置不一致".into())
 }
 
 pub(crate) fn fingerprint_cycles_exr(

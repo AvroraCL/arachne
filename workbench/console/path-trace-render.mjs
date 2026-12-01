@@ -1,11 +1,14 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import os from 'node:os';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import {chromium} from 'playwright-core';
-import {renderPngBytes,writeRenderPng} from './render-png-bytes.mjs';
-import {verifyRenderExr} from './cycles-output.mjs';
-import {defaultExrSpace} from './public/render-exr-color.mjs';
+import {paintToolsExecutable} from './paint-tools.mjs';
+import {defaultExrSpace,exrSpaces} from './public/render-exr-color.mjs';
 export {pathTraceOptions} from './cycles-options.mjs';
 
+const run=promisify(execFile);
 const root=import.meta.dirname,origin='https://arachne-render.invalid';
 const importMap={imports:{
   three:'/vendor/three/build/three.module.js',
@@ -65,24 +68,28 @@ export async function renderPathTrace(input,files,{signal,onSample,registerBrows
     },input);
     const [result,png,linear]=await Promise.race([fault.promise,Promise.all([render,pngDownload,exrDownload])]);
     signal?.throwIfAborted();
-    const size=input.region?.output??[width,height];
-    const scanlines=await png.path(),depth=exr?8:bitDepth??8,space=exr?'srgb':pngSpace;
-    if(pngFile){
-      const sha256=await writeRenderPng(scanlines,pngFile,size,depth,space,{signal});
-      const destination=await fs.open(pngFile,'r');
-      try{
-        const header=Buffer.alloc(26);
-        const {bytesRead}=await destination.read(header,0,header.length,0);
-        result.stagedPng={sha256,header:header.subarray(0,bytesRead)};
-      }finally{await destination.close();}
-    }else result.png=await renderPngBytes(scanlines,size,depth,space,{signal});
-    if(linear){
-      const source=await linear.path();
-      if(exrFile){
-        result.exrSha256=await verifyRenderExr(source,...size,bitDepth,['R','G','B','A'],
-          {compressionType:0,exrSpace,signal,output:exrFile});
-        if(!result.exrSha256)throw Error('OpenEXR 的尺寸、颜色空间、通道或位深与出图设置不一致');
-      }else result.exr=await fs.readFile(source,{signal});
+    const scratch=pngFile?null:await fs.mkdtemp(path.join(os.tmpdir(),'arachne-render-png-'));
+    try{
+      const output=pngFile??path.join(scratch,'render.png');
+      const source=await linear?.path();
+      const request={scanlines:await png.path(),png:output,resolution:input.region?.output??[width,height],
+        bitDepth,pngSpace,linear:source?{file:source,output:exrFile,
+          color:{id:exrSpace,primaries:exrSpaces[exrSpace].primaries}}:undefined};
+      signal?.throwIfAborted();
+      const {stdout}=await run(paintToolsExecutable(),['pack-path-trace-artifacts',JSON.stringify(request)],
+        {signal,windowsHide:true}).catch(error=>{
+        signal?.throwIfAborted();
+        throw Error(error.stderr?.trim()||'无法交付路径追踪输出',{cause:error});
+      });
+      const artifacts=JSON.parse(stdout);
+      if(pngFile)result.stagedPng={sha256:artifacts.png.sha256,header:Buffer.from(artifacts.png.header)};
+      else result.png=await fs.readFile(output,{signal});
+      if(source){
+        if(exrFile)result.exrSha256=artifacts.exrSha256;
+        else result.exr=await fs.readFile(source,{signal});
+      }
+    }finally{
+      if(scratch)await fs.rm(scratch,{recursive:true,force:true});
     }
     return result;
   }catch(error){

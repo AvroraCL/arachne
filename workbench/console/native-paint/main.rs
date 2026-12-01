@@ -120,6 +120,10 @@ fn main() -> ExitCode {
             println!("arachne-paint-tools {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
+        [command, request] if command == "pack-path-trace-artifacts" =>
+            request.to_str().ok_or("渲染输出路径无效".into())
+                .and_then(arachne_paint::pack_path_trace_artifacts)
+                .and_then(|artifacts| serde_json::to_writer(io::stdout().lock(), &artifacts).map_err(Into::into)),
         [command, input, config, output @ ..] if command == "check-render-exr" && output.len() <= 1 =>
             arachne_paint::check_render_exr(Path::new(input),config.to_str().unwrap_or_default(),output.first().map(Path::new))
                 .and_then(|result| serde_json::to_writer(io::stdout().lock(),&result).map_err(Into::into)),
