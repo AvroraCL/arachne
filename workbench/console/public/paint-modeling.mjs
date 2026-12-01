@@ -8,8 +8,7 @@ import {createObjectOrigins,objectOriginCenter} from './viewport-origins.mjs';
 import {loadModelTopology,primitiveTopology,linkedVertexGroups} from './paint-model-topology.mjs';
 import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-kernel.mjs';
 import {applyModelFrameMatrices,captureModelFrames,captureVertexPositions,rebuildModelGeometry,transformVertexPositions,updateModelWorldBounds,writeVertexPositions} from './model-edit-steps.mjs';
-import {smoothSelectedVertices} from './mesh-smoothing.mjs';
-import {extendModelVertexBounds,openModelAliases,openModelVisibility,projectModelOverlay,queryNearestModelElement,recoverModelStepsGeometry,visitModelEditElements,weldModelPositions} from './uv-selection-geometry.mjs';
+import {createModelEditSelection,extendModelVertexBounds,openModelAliases,openModelVisibility,projectModelOverlay,queryNearestModelElement,recoverModelStepsGeometry,smoothModelTopology,weldModelPositions} from './uv-selection-geometry.mjs';
 
 const elementNames = {vertex:'点',edge:'边',face:'面'};
 const identity = new THREE.Matrix4();
@@ -20,7 +19,15 @@ export function createPaintModeling(report, project = {}) {
   let currentProject, storageKey, storageSnapshot, undo = [], redo = [], gesture = null, saving = false, error = '';
   let pendingOperation=null,queuedHistory=[];
   let mode = 'object', element = 'vertex', tool = 'translate', orientation = 'global', pivotMode = 'median', object = null;
-  const selected = new Map(), selectedObjects = new Set(), objects = new Map(), meshes = [];
+  const selectedObjects = new Set(), objects = new Map(), meshes = [];
+  const selected = createModelEditSelection((index,kind,a,b)=>{
+    const mesh=meshes[index];
+    if(kind===0)return {mesh,indices:[a]};
+    if(kind===1)return {mesh,indices:[a,b]};
+    if(kind===2)return {mesh,indices:meshTopology(mesh).faces.get(a|0).triangles};
+    const start=3*a;
+    return {mesh,indices:mesh.geometry.index?.array.subarray(start,start+3)??[start,start+1,start+2]};
+  });
   const welds = new WeakMap(), materialSlots = new WeakMap();
   const point = new THREE.Vector3();
   const raycaster = new THREE.Raycaster();
@@ -36,7 +43,7 @@ export function createPaintModeling(report, project = {}) {
     report({mode,element,tool,orientation,pivotMode,modal,dragging:!!gesture||saving||!!pendingOperation,sceneItems,binding:context?.binding,projectId:currentProject,selectionVersion,
       activeId:object?.userData.modelingId,selectedIds:[...selectedObjects].map(node=>node.userData.modelingId),elementCount:selected.size,
       hasTransformTarget:!!object&&(mode==='object'||selected.size>0),topologyState,localActive:!!visibilityState?.local,
-      selectionKey:mode==='edit'?[...selected.keys()].join(','):[...selectedObjects].map(node=>node.id).join(',')+'|active:'+object?.id,
+      selectionKey:mode==='edit'?selected.key():[...selectedObjects].map(node=>node.id).join(',')+'|active:'+object?.id,
       visibility:new Map([...objects].map(([id,node])=>[id,visibilityState.status(node)])),
       hasHidden:!!visibilityState?.hasHidden,
       summary:error || modal?.error || modal?.label || (saving?'正在保存建模修改…'+(queuedHistory.length?' · 历史操作已排队':''):mode==='edit'&&topologyState==='loading'?'正在读取原拓扑…':object
@@ -93,11 +100,6 @@ export function createPaintModeling(report, project = {}) {
   function clearAliases() {
     objectAliases?.index.dispose();
     objectAliases=null;
-  }
-
-  function vertexKey(mesh,index) {
-    const id = meshTopology(mesh)?.vertices[index];
-    return id>=0 ? 'o'+ownerOf(mesh).id+':'+id : 'm'+mesh.id+':'+welded(mesh)[index];
   }
 
   async function prepareTopology(projectId) {
@@ -259,7 +261,8 @@ export function createPaintModeling(report, project = {}) {
   function* selectedPositions(entries){
     const unique=new Set();
     for(const {mesh,indices} of entries)for(const index of indices){
-      const key=vertexKey(mesh,index);
+      const vertex=meshTopology(mesh)?.vertices[index];
+      const key=vertex>=0?'o'+ownerOf(mesh).id+':'+vertex:'m'+mesh.id+':'+welded(mesh)[index];
       if(unique.has(key))continue;
       unique.add(key);
       yield point.fromBufferAttribute(mesh.geometry.attributes.position,index).applyMatrix4(mesh.matrixWorld);
@@ -348,33 +351,25 @@ export function createPaintModeling(report, project = {}) {
         indices=queryNearestModelElement(mesh.geometry.attributes.position,candidates,edge,mesh.matrixWorld,camera,cursor,width,height);
       }
       if (indices.length) {
-        const key = editElementKey(mesh, indices, polygonId ?? hit.faceIndex);
-        if (selected.has(key)) selected.delete(key);
-        else selected.set(key,{mesh,indices});
+        const part=mesh.userData.modelingMesh;
+        if(element==='face')selected.pick(part,owner.id,polygon?2:3,polygon?polygonId:hit.faceIndex,0,
+          undefined,undefined,undefined,undefined,polygonId??hit.faceIndex);
+        else{
+          const [first,second]=indices,sourceA=geometry?.vertices[first],sourceB=geometry?.vertices[second];
+          selected.pick(part,owner.id,element==='vertex'?0:1,first,second,
+            sourceA,sourceA>=0?undefined:welded(mesh)[first],sourceB,
+            second===undefined||sourceB>=0?undefined:welded(mesh)[second]);
+        }
       }
     }
     updateSelection();
   }
 
-  function editElementKey(mesh, indices, faceId){
-    if (element === 'face') return mesh.id + ':face:' + faceId;
-    const first = vertexKey(mesh, indices[0]);
-    if (element === 'vertex') return first;
-    const second = vertexKey(mesh, indices[1]);
-    return first < second ? first + ',' + second : second + ',' + first;
-  }
-
-  function visitElements(mesh, filter, choose){
-    visitModelEditElements(mesh.geometry, meshTopology(mesh), element, filter, (indices, faceId) => {
-      choose(editElementKey(mesh, indices, faceId), indices);
-    });
-  }
-
-  function selectElements(mesh,hits,subtract){
-    visitElements(mesh,{hits},(key,indices)=>{
-      if(subtract)selected.delete(key);
-      else selected.set(key,{mesh,indices});
-    });
+  function applyElements(mesh,filter,action){
+    const topology=meshTopology(mesh),sources=topology?.vertices;
+    const weld=element!=='face'&&(!sources||sources.some(id=>!(id>=0)))?welded(mesh):undefined;
+    selected.apply(mesh.geometry,topology,element,filter,action,mesh.userData.modelingMesh,object.id,
+      element==='face'?undefined:sources,weld);
   }
 
   function canEditSelection(){
@@ -408,10 +403,8 @@ export function createPaintModeling(report, project = {}) {
       }
     }
     const groups=Uint32Array.from(linked);
-    if(groups.length)for(const mesh of edit)visitElements(mesh,{links:labels.get(mesh),groups},(key,indices)=>{
-      if(subtract)selected.delete(key);
-      else if(!selected.has(key))selected.set(key,{mesh,indices});
-    });
+    if(groups.length)for(const mesh of edit)
+      applyElements(mesh,{links:labels.get(mesh),groups},subtract?'subtract':'extend');
     error='';selectionVersion++;updateSelection();return true;
   }
 
@@ -419,11 +412,9 @@ export function createPaintModeling(report, project = {}) {
     if(!active||gesture||saving||pendingOperation||gizmo.dragging)return false;
     if(mode==='edit'){
       if(!canEditSelection())return false;
-      const previous=new Set(selected.keys());
-      selected.clear();
-      for(const mesh of editMeshes())visitElements(mesh,{},(key,indices)=>{
-        if(!previous.has(key)&&!selected.has(key))selected.set(key,{mesh,indices});
-      });
+      selected.invert();
+      try{for(const mesh of editMeshes())applyElements(mesh,{},'invert');}
+      finally{selected.finishInvert();}
     }else{
       assignObjectSelection('invert');
     }
@@ -452,7 +443,7 @@ export function createPaintModeling(report, project = {}) {
       const owner=ownerOf(mesh);
       if(!owner||(mode==='edit'?owner!==object:hits.has(owner)))continue;
       const matrix=transform.multiplyMatrices(clip,mesh.matrixWorld);
-      if(mode==='edit')selectElements(mesh,queryModelMarquee(mesh.geometry,meshTopology(mesh),element,matrix,rect),subtract);
+      if(mode==='edit')applyElements(mesh,{hits:queryModelMarquee(mesh.geometry,meshTopology(mesh),element,matrix,rect)},subtract?'subtract':'add');
       else if(queryModelMarquee(mesh.geometry,null,'object',matrix,rect))hits.add(owner);
     }
     if(mode==='object')assignObjectSelection(action,hits);
@@ -466,9 +457,7 @@ export function createPaintModeling(report, project = {}) {
     if(mode==='edit'){
       if(!object||topologyState==='loading')return false;
       selected.clear();
-      if(include)for(const mesh of meshes){
-        if(ownerOf(mesh)===object&&isVisible(mesh)&&inLocalView(mesh))selectElements(mesh,null,false);
-      }
+      if(include)for(const mesh of editMeshes())applyElements(mesh,{},'add');
     }else{
       assignObjectSelection(include?'all':'assign');
     }
@@ -538,8 +527,8 @@ export function createPaintModeling(report, project = {}) {
   function visibilityChanged() {
     const previous=object;
     assignObjectSelection('prune');
-    for (const [key,{mesh}] of selected) if (!isVisible(mesh)) selected.delete(key);
     if(previous!==object)selected.clear();
+    else if(selected.size)selected.retain(meshes.filter(isVisible).map(mesh=>mesh.userData.modelingMesh));
     error = '';
     updateSelection();
   }
@@ -764,24 +753,14 @@ export function createPaintModeling(report, project = {}) {
 
   async function smooth(options) {
     if (!canSmooth()) throw Error('请选择原生 GLB 工程中的网格元素');
-    const primitives=meshes.filter(mesh=>ownerOf(mesh)===object).map(mesh=>({mesh,geometry:mesh.geometry,topology:meshTopology(mesh)}));
-    const ids=new Set();
-    for (const {mesh,indices} of selected.values())
-      for (const index of indices) ids.add(meshTopology(mesh).vertices[index]);
-    const result=smoothSelectedVertices(primitives,ids,{...options,axes:[options.axes[0],options.axes[2],options.axes[1]]});
-    if (!result.size) throw Error('选中的顶点没有可平滑的位置');
-    const targets=[];
-    for (const {mesh,topology} of primitives) {
-      const vertices=[],positions=[];
-      topology.vertices.forEach((id,index)=>{
-        const next=result.get(id);
-        if(next){vertices.push(index);positions.push(next.x,next.y,next.z);}
-      });
-      if(vertices.length)targets.push({mesh:mesh.userData.modelingMesh,vertices,positions});
-    }
-    const step={type:'vertexPositions',targets};
+    const primitives=meshes.filter(mesh=>ownerOf(mesh)===object).map(mesh=>({
+      mesh:mesh.userData.modelingMesh,geometry:mesh.geometry,topology:meshTopology(mesh)
+    }));
+    const seeds=Array.from(selected.values(),({mesh,indices})=>({mesh:mesh.userData.modelingMesh,indices}));
+    const step=smoothModelTopology(primitives,seeds,{...options,axes:[options.axes[0],options.axes[2],options.axes[1]]});
+    if (!step.targets.length) throw Error('选中的顶点没有可平滑的位置');
     if (JSON.stringify(step).length>2*1024*1024) throw Error('平滑选区过大，请分批修改');
-    applyVertexPositions(targets);
+    applyVertexPositions(step.targets);
     const task=saveDraft([...undo,step],[],false);
     trackOperation(task);
     context.updateModelBounds();updateSelection();
@@ -1051,7 +1030,7 @@ export function createPaintModeling(report, project = {}) {
     visibilityState = null;
     sceneItems = [];
     object = null;
-    selected.clear();
+    selected.dispose();
     selectedObjects.clear();
     error = '';
     queuedHistory=[];pendingOperation=null;

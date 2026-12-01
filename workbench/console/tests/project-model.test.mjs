@@ -6,13 +6,12 @@ import {Group,Mesh,BufferGeometry,Float32BufferAttribute,InterleavedBuffer,Inter
 import {applyModelState} from '../public/paint-model-state.mjs';
 import {nativeModelSteps,validateModelState,modelFingerprint} from '../project-model.mjs';
 import {primitiveTopology} from '../public/paint-model-topology.mjs';
-import {smoothSelectedVertices} from '../public/mesh-smoothing.mjs';
 import {prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {captureVertexPositions,transformVertexPositions} from '../public/model-edit-steps.mjs';
 
 import {profileFile,profileScene} from '../public/profile-model.mjs';
 import {checkModelGeometryReport,inspectObj,legacyViewportCacheKeys,modelGeometryCacheKey,modelGeometryCacheKind,
-  recoverModelStepsGeometry} from '../public/uv-selection-geometry.mjs';
+  recoverModelStepsGeometry,smoothModelTopology} from '../public/uv-selection-geometry.mjs';
 
 test.before(async()=>{
   const originalFetch=globalThis.fetch;
@@ -146,26 +145,27 @@ test('smoothing follows authored polygon boundaries and preserves open edges and
   geometry.setIndex([0,1,2,0,2,3]);
   const topology=primitiveTopology(geometry,{vertices:[0,1,2,3],polygons:[0,0]});
   const options={factor:.5,iterations:1,axes:[true,false,false]};
-  const primitives=[{geometry,topology}],selected=new Set([0]);
-  assert.equal(smoothSelectedVertices(primitives,selected,{...options,keepBoundary:true}).size,0);
-  assert.deepEqual(smoothSelectedVertices(primitives,selected,options).get(0).toArray(),[.5,0,0]);
-  assert.deepEqual(smoothSelectedVertices(primitives,selected,{...options,iterations:2}).get(0).toArray(),[.75,0,0]);
-  assert.throws(()=>smoothSelectedVertices(primitives,new Set([0,1,2,3]),{...options,factor:1,axes:[true,true,true]}),/折叠/);
+  const primitives=[{mesh:0,geometry,topology}],selected=[{mesh:0,indices:[0]}];
+  assert.deepEqual(smoothModelTopology(primitives,selected,{...options,keepBoundary:true}).targets,[]);
+  assert.deepEqual(smoothModelTopology(primitives,selected,options),{
+    type:'vertexPositions',targets:[{mesh:0,vertices:[0],positions:[.5,0,0]}]
+  });
+  assert.deepEqual(smoothModelTopology(primitives,selected,{...options,iterations:2}).targets[0].positions,[.75,0,0]);
+  assert.throws(()=>smoothModelTopology(primitives,[{mesh:0,indices:[0,1,2,3]}],{...options,factor:1,axes:[true,true,true]}),/折叠/);
 
   const points=[[0,0,0],[2,0,0],[2,2,0],[0,2,0],[.6,.8,.02]];
-  const panel=(ids,polygons)=>{
+  const panel=(mesh,ids,polygons)=>{
     const geometry=new BufferGeometry();
     geometry.setAttribute('position',new Float32BufferAttribute(ids.flatMap(id=>points[id]),3));
     geometry.setIndex([0,1,2,0,2,3]);
-    return {geometry,topology:primitiveTopology(geometry,{vertices:ids,polygons})};
+    return {mesh,geometry,topology:primitiveTopology(geometry,{vertices:ids,polygons})};
   };
-  const strip=[panel([4,0,1,2],[1,2]),panel([4,2,3,0],[3,4])];
-  const joint=smoothSelectedVertices(strip,new Set([4,0]),{
+  const strip=[panel(4,[4,0,1,2],[1,2]),panel(8,[4,2,3,0],[3,4])];
+  const joint=smoothModelTopology(strip,[{mesh:4,indices:[0,1]}],{
     ...options,iterations:2,axes:[true,false,true],keepBoundary:true,
   });
-  assert.deepEqual([...joint.keys()],[4]);
-  assert.deepEqual(joint.get(4).toArray(),[Math.fround(.75+Math.fround(.6)/4),Math.fround(.8),
-    Math.fround(Math.fround(.02)/4)]);
+  const positions=[Math.fround(.75+Math.fround(.6)/4),Math.fround(.8),Math.fround(Math.fround(.02)/4)];
+  assert.deepEqual(joint.targets,[{mesh:4,vertices:[0],positions},{mesh:8,vertices:[0],positions}]);
 });
 
 test('Rust vertex batches preserve captured positions, exact preview bounds and normalized attributes',()=>{

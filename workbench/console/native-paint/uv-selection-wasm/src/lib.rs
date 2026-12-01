@@ -84,6 +84,10 @@ mod mesh_vectors;
 mod model_gesture;
 mod model_normals;
 mod model_selection;
+mod model_edit_selection;
+#[path = "../../mesh_smoothing.rs"]
+mod mesh_smoothing;
+mod model_smoothing;
 mod model_visibility;
 mod model_weld;
 #[path = "../../model_matrix.rs"]
@@ -1124,6 +1128,29 @@ mod wasm {
     #[no_mangle]
     pub extern "C" fn drawing_layer_limit() -> usize {
         layer_batch::LAYER_LIMIT
+    }
+
+    /// # Safety
+    /// The packed topology and positions are initialized, aligned input slices.
+    #[no_mangle]
+    pub unsafe extern "C" fn smooth_model_topology(
+        topology: *const u32,
+        topology_count: usize,
+        positions: *const [f64; 3],
+        vertex_count: usize,
+        factor: f64,
+        iterations: f64,
+        axes: u32,
+        keep_boundary: bool,
+    ) -> u64 {
+        let (topology, positions) = unsafe {
+            (std::slice::from_raw_parts(topology, topology_count),
+             std::slice::from_raw_parts(positions, vertex_count))
+        };
+        match super::model_smoothing::plan(topology, positions, factor, iterations, axes, keep_boundary) {
+            Ok(step) => reply(&step),
+            Err(error) => reply(&serde_json::json!({ "error": error })),
+        }
     }
 
     fn reply(value: &impl serde::Serialize) -> u64 {

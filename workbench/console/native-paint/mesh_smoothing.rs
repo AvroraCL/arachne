@@ -1,10 +1,9 @@
 //! Smooth authored polygon boundaries while keeping seam aliases and face orientation.
 
 use crate::mesh_vectors::{cross, difference, dot, Point};
-use core::slice::{from_raw_parts, from_raw_parts_mut};
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Link {
     from: u32,
     to: u32,
@@ -12,7 +11,12 @@ pub struct Link {
     count: u32,
 }
 
-fn neighbors<'a>(edges: &[[u32; 2]], selected: &[u8], links: &'a mut [Link], keep_boundary: bool) -> &'a [Link] {
+fn neighbors<'a>(
+    edges: &[[u32; 2]],
+    selected: &[u8],
+    links: &'a mut [Link],
+    keep_boundary: bool,
+) -> &'a [Link] {
     let mut count = 0;
     for &[a, b] in edges {
         if a == b {
@@ -20,7 +24,12 @@ fn neighbors<'a>(edges: &[[u32; 2]], selected: &[u8], links: &'a mut [Link], kee
         }
         for (from, to) in [(a, b), (b, a)] {
             if selected[from as usize] != 0 {
-                links[count] = Link { from, to, ordinal: count as u32, count: 1 };
+                links[count] = Link {
+                    from,
+                    to,
+                    ordinal: count as u32,
+                    count: 1,
+                };
                 count += 1;
             }
         }
@@ -61,43 +70,30 @@ fn face_normal(points: &[Point], face: [u32; 3]) -> Point {
     cross(difference(b, a), difference(c, a))
 }
 
+pub(super) struct Settings {
+    pub factor: f64,
+    pub iterations: usize,
+    pub axes: u32,
+    pub keep_boundary: bool,
+}
+
 /// Apply Jacobi iterations to selected vertices and check the rounded result.
-///
-/// # Safety
-/// All arrays have their declared lengths and are disjoint. Link scratch
-/// has two entries per edge. Position scratch holds vertex_count entries each.
-/// Every edge and triangle index is a dense vertex slot.
-#[no_mangle]
-pub unsafe extern "C" fn smooth_model_vertices(
-    positions: *const Point,
-    selected: *const u8,
-    vertex_count: usize,
-    edges: *const [u32; 2],
-    edge_count: usize,
-    triangles: *const [u32; 3],
-    face_count: usize,
-    links: *mut Link,
-    first: *mut Point,
-    second: *mut Point,
-    factor: f64,
-    iterations: usize,
-    axes: u32,
-    keep_boundary: bool,
-) -> bool {
-    let (positions, selected, edges, triangles, links, mut current, mut next) = unsafe {
-        (
-            from_raw_parts(positions, vertex_count),
-            from_raw_parts(selected, vertex_count),
-            from_raw_parts(edges, edge_count),
-            from_raw_parts(triangles, face_count),
-            from_raw_parts_mut(links, edge_count * 2),
-            from_raw_parts_mut(first, vertex_count),
-            from_raw_parts_mut(second, vertex_count),
-        )
-    };
-    let links = neighbors(edges, selected, links, keep_boundary);
-    current.copy_from_slice(positions);
-    next.copy_from_slice(positions);
+pub(super) fn smooth_model_vertices(
+    positions: &[Point],
+    selected: &[u8],
+    edges: &[[u32; 2]],
+    triangles: &[[u32; 3]],
+    Settings {
+        factor,
+        iterations,
+        axes,
+        keep_boundary,
+    }: Settings,
+) -> Option<Vec<Point>> {
+    let mut scratch = vec![Link::default(); edges.len() * 2];
+    let links = neighbors(edges, selected, &mut scratch, keep_boundary);
+    let mut current = positions.to_vec();
+    let mut next = positions.to_vec();
 
     for _ in 0..iterations {
         for fan in links.chunk_by(|a, b| a.from == b.from) {
@@ -125,7 +121,10 @@ pub unsafe extern "C" fn smooth_model_vertices(
         *point = point.map(|value| f64::from(value as f32));
     }
     for &face in triangles {
-        if !face.iter().any(|&id| current[id as usize] != positions[id as usize]) {
+        if !face
+            .iter()
+            .any(|&id| current[id as usize] != positions[id as usize])
+        {
             continue;
         }
         let original = face_normal(positions, face);
@@ -133,10 +132,10 @@ pub unsafe extern "C" fn smooth_model_vertices(
         if area == 0.0 {
             continue;
         }
-        let updated = face_normal(current, face);
+        let updated = face_normal(&current, face);
         if dot(updated, original) <= 0.0 || dot(updated, updated) < area * 1e-12 {
-            return false;
+            return None;
         }
     }
-    true
+    Some(current)
 }

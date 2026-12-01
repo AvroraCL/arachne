@@ -5,7 +5,7 @@ import {Box3,BufferAttribute,BufferGeometry,Float32BufferAttribute,InterleavedBu
 import {numericModelDelta,modelOrientation} from '../public/paint-modeling.mjs';
 import {primitiveTopology} from '../public/paint-model-topology.mjs';
 import {bindMoveKernel,prepareMoveKernel} from '../public/image-move-kernel.mjs';
-import {extendModelVertexBounds,fitModelBoundsGeometry,openModelAliases,projectModelOverlay,queryNearestModelElement,visitModelEditElements,weldModelPositions} from '../public/uv-selection-geometry.mjs';
+import {createModelEditSelection,extendModelVertexBounds,fitModelBoundsGeometry,openModelAliases,projectModelOverlay,queryNearestModelElement,visitModelEditElements,weldModelPositions} from '../public/uv-selection-geometry.mjs';
 import {rebuildModelGeometry,updateModelWorldBounds} from '../public/model-edit-steps.mjs';
 
 test.before(async()=>{
@@ -100,6 +100,49 @@ test('bulk edit selection follows hit order, authored polygons and connected com
   assert.deepEqual(collect('face', {hits: [0,1,0]}, null), [[1,0,2,3]]);
   geometry.setIndex(null);
   assert.deepEqual(collect('edge', {hits: [0,0,1,0,0,0]}, null), [[undefined,2,0]]);
+});
+
+test('edit selection keeps authored aliases, local weld scopes and ordered representatives',()=>{
+  const geometry=new BufferGeometry();
+  geometry.setAttribute('position',new Float32BufferAttribute([0,0,0,1,0,0,0,1,0],3));
+  const sources=[[41,42,-1],[42,41,-1]],welds=[0,1,0],owner=90;
+  const topologies=sources.map(vertices=>primitiveTopology(geometry,{vertices,polygons:[17]}));
+  const selection=createModelEditSelection((...item)=>item);
+  const items=()=>[...selection.values()];
+  function apply(mesh,kind,action,filter={},topology=null){
+    selection.apply(geometry,topology,kind,filter,action,mesh,owner,sources[mesh],welds);
+  }
+  try{
+    const edge={hits:[1,0,0]};
+    apply(0,'edge','add',edge);
+    const key=selection.key();
+    apply(1,'edge','extend',edge);
+    assert.deepEqual(items(),[[0,1,0,1]]);
+    apply(1,'edge','add',edge);
+    assert.deepEqual(items(),[[1,1,0,1]]);
+    assert.equal(selection.key(),key);
+    apply(0,'edge','subtract',edge);
+    assert.equal(selection.size,0);
+
+    selection.pick(0,owner,0,0,0,41);
+    selection.pick(0,owner,0,2,0,-1,0);
+    selection.pick(1,owner,0,2,0,-1,0);
+    assert.deepEqual(items(),[[0,0,0,0],[0,0,2,0],[1,0,2,0]]);
+    selection.invert();
+    apply(0,'vertex','invert');
+    apply(1,'vertex','invert');
+    selection.finishInvert();
+    assert.deepEqual(items(),[[0,0,1,0]]);
+
+    selection.clear();
+    apply(0,'face','add',{},topologies[0]);
+    apply(1,'face','add',{},topologies[1]);
+    assert.deepEqual(items(),[[0,2,17,0],[1,2,17,0]]);
+    selection.retain([1]);
+    assert.deepEqual(items(),[[1,2,17,0]]);
+    selection.pick(1,owner,2,17,0,undefined,undefined,undefined,undefined,17);
+    assert.equal(selection.size,0);
+  }finally{selection.dispose();}
 });
 
 test('Rust polygon topology keeps first face order and the last local representative at shared boundaries',()=>{

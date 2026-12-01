@@ -29,7 +29,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,plan_move_strip,scan_move_alpha,
   brush_tile_origin,plan_brush_tile,compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
   decode_brush_tile_rgba,write_exr_header,write_exr_scanlines,pack_render_png_rows,
-  link_model_vertices,smooth_model_vertices,query_model_marquee,build_viewport_polygons,
+  link_model_vertices,query_model_marquee,build_viewport_polygons,
   transform_viewport_vertices}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
   let previousTransfer;
@@ -134,22 +134,6 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     if(!link_model_vertices(keysAt,vertices,partsAt,parts.length,indexAt,indices,parentsAt,labelsAt))return null;
     return new Uint32Array(memory.buffer,labelsAt,vertices).slice();
-  }
-  function smoothVertices(positions,selected,edges,triangles,{factor,iterations,axes,keepBoundary}){
-    const count=positions.length/3,edgeCount=edges.length/2;
-    const pointsAt=spriteAt,firstAt=pointsAt+positions.length*8,secondAt=firstAt+positions.length*8;
-    const edgesAt=secondAt+positions.length*8,trianglesAt=edgesAt+edges.length*4;
-    const linksAt=trianglesAt+triangles.length*4,selectedAt=linksAt+edgeCount*2*16;
-    const bytes=scratch(selectedAt+selected.length);
-    new Float64Array(memory.buffer,pointsAt,positions.length).set(positions);
-    new Uint32Array(memory.buffer,edgesAt,edges.length).set(edges);
-    new Uint32Array(memory.buffer,trianglesAt,triangles.length).set(triangles);
-    bytes.set(selected,selectedAt);
-    const axisMask=axes.reduce((bits,enabled,axis)=>enabled?bits|(1<<axis):bits,0);
-    if(!smooth_model_vertices(pointsAt,selectedAt,count,edgesAt,edgeCount,trianglesAt,triangles.length/3,
-      linksAt,firstAt,secondAt,factor,iterations,axisMask,Boolean(keepBoundary)))
-      throw Error('平滑会折叠部分面，请减小系数或重复次数');
-    return new Float64Array(memory.buffer,iterations%2?secondAt:firstAt,positions.length).slice();
   }
   function marquee(geometry,topology,operation,matrix,rect){
     const position=geometry.attributes.position,count=position.count,index=geometry.index;
@@ -449,7 +433,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     return true;
   }
   return {band,stack,paintedRegion,brush,brushTileOrigin,decodeBrushImage,selectionBrushMask,decodeBrushTile,
-    exr,pngStrip,linkedVertices,smoothVertices,marquee,primitiveTopology,vertexTransform};
+    exr,pngStrip,linkedVertices,marquee,primitiveTopology,vertexTransform};
 }
 
 let loading,composite;
@@ -480,10 +464,6 @@ export function transformViewportVertices(...inputs){
 }
 export function buildPrimitiveTopology(...inputs){return composite?.primitiveTopology(...inputs);}
 export function queryModelMarquee(...inputs){return composite.marquee(...inputs);}
-export function smoothModelVertices(...inputs){
-  if(!composite)throw Error('无法加载顶点平滑计算');
-  return composite.smoothVertices(...inputs);
-}
 export async function createExrScanlines(...inputs){
   await prepareMoveKernel();
   if(!composite)throw Error('无法加载 OpenEXR 编码器');

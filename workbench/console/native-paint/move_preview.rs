@@ -11,7 +11,6 @@ mod exr_scanlines;
 mod png_scanlines;
 mod model_connectivity;
 #[allow(dead_code)] mod mesh_vectors;
-mod mesh_smoothing;
 mod model_marquee;
 mod viewport_topology;
 mod viewport_transform;

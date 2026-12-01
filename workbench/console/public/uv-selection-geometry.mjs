@@ -420,7 +420,7 @@ export function queryNearestModelElement(position,indices,edge,world,camera,{x,y
   return Array.from(indices.slice(index*stride,(index+1)*stride));
 }
 
-export function visitModelEditElements(geometry, topology, kind, {hits, links, groups}, visit){
+function modelEditElementBatch(geometry, topology, kind, {hits, links, groups}, identity){
   const vertexCount = geometry.attributes.position.count;
   const triangles = Math.floor((geometry.index?.count ?? vertexCount) / 3);
   const edges = kind === 'edge' ? topology?.edgeIndices : null;
@@ -433,16 +433,29 @@ export function visitModelEditElements(geometry, topology, kind, {hits, links, g
   const indexCount = indices?.length ?? 0, linkCount = links?.length ?? 0;
   const groupCount = groups?.length ?? 0, hitCount = hits?.length ?? 0;
   const hitWords = Math.ceil(hitCount / 4);
-  const data = coordinates(Math.ceil((indexCount + linkCount + groupCount + hitWords + count * stride) / 2));
+  const sources = identity && (faces ? faces.map(([id]) => id) : identity.sources);
+  const welds = identity?.welds;
+  const sourceCount = sources?.length ?? 0, weldCount = welds?.length ?? 0;
+  const data = coordinates(Math.ceil((indexCount + linkCount + groupCount + hitWords + count * stride + sourceCount + weldCount) / 2));
   const pointer = coordinatePointer, linksAt = pointer + indexCount * 4;
   const groupsAt = linksAt + linkCount * 4, hitsAt = groupsAt + groupCount * 4;
   const outputAt = hitsAt + hitWords * 4;
+  const sourcesAt = outputAt + count * stride * 4, weldsAt = sourcesAt + sourceCount * 4;
   if (indexCount) new Uint32Array(data.buffer, pointer, indexCount).set(indices);
   if (linkCount) new Uint32Array(data.buffer, linksAt, linkCount).set(links);
   if (groupCount) new Uint32Array(data.buffer, groupsAt, groupCount).set(groups);
   if (hitCount) new Uint8Array(data.buffer, hitsAt, hitCount).set(hits);
+  if (sourceCount) new Int32Array(data.buffer, sourcesAt, sourceCount).set(sources);
+  if (weldCount) new Uint32Array(data.buffer, weldsAt, weldCount).set(welds);
   const length = kernel.collect_model_edit_elements(mode, count, pointer, indexCount, hitsAt, hitCount,
     linksAt, linkCount, groupsAt, groupCount, outputAt);
+  return {mode,stride,faces,length,outputAt,sourcesAt,sourceCount,weldsAt,weldCount};
+}
+
+export function visitModelEditElements(geometry, topology, kind, filter, visit){
+  const batch=modelEditElementBatch(geometry,topology,kind,filter);
+  if(!batch)return;
+  const {faces,mode,stride,length,outputAt}=batch;
   // Selection callbacks may use the shared WASM scratch space to resolve vertex welds.
   const result = new Uint32Array(kernel.memory.buffer, outputAt, length).slice();
   for (let row = 0; row < length; row += stride) {
@@ -455,6 +468,99 @@ export function visitModelEditElements(geometry, topology, kind, {hits, links, g
       visit(result.subarray(row, row + stride));
     }
   }
+}
+
+const editActions={add:0,extend:1,subtract:2,invert:3};
+export function createModelEditSelection(resolveItem){
+  let handle=0,snapshot=null;
+  function allocate(){
+    requireKernel();
+    return handle||=kernel.open_model_edit_selection();
+  }
+  function reset(action){
+    if(handle)kernel.reset_model_edit_selection(handle,action);
+    snapshot=null;
+  }
+  function items(){
+    if(snapshot)return snapshot;
+    const count=handle&&kernel.model_edit_selection_size(handle);
+    if(!count)return snapshot=[];
+    const pointer=kernel.model_edit_selection_items(handle);
+    const packed=new Uint32Array(kernel.memory.buffer,pointer,count*4).slice();
+    const result=[];
+    for(let i=0;i<packed.length;i+=4)
+      result.push(resolveItem(packed[i],packed[i+1],packed[i+2],packed[i+3]));
+    return snapshot=result;
+  }
+  return {
+    get size(){return handle&&kernel.model_edit_selection_size(handle);},
+    key(){return handle&&this.size?String(kernel.model_edit_selection_key(handle)):'0';},
+    values(){return items().values();},
+    clear(){reset(0);},
+    invert(){reset(1);},
+    finishInvert(){reset(2);},
+    retain(meshes){
+      if(!this.size)return;
+      if(!meshes.length){reset(0);return;}
+      const scratch=coordinates(Math.ceil(meshes.length/2));
+      new Uint32Array(scratch.buffer,coordinatePointer,meshes.length).set(meshes);
+      kernel.retain_model_edit_meshes(handle,coordinatePointer,meshes.length);
+      snapshot=null;
+    },
+    pick(mesh,owner,kind,first,second,sourceA,weldA,sourceB,weldB,faceId){
+      kernel.toggle_model_edit_item(allocate(),mesh,owner,kind,first,second,sourceA??-1,sourceB??-1,weldA??0,weldB??0,faceId??0);
+      snapshot=null;
+    },
+    apply(geometry,topology,kind,filter,action,mesh,owner,sources,welds){
+      const batch=modelEditElementBatch(geometry,topology,kind,filter,{sources,welds});
+      if(!batch?.length)return;
+      const {mode,length,outputAt,sourcesAt,sourceCount,weldsAt,weldCount}=batch;
+      kernel.select_model_edit_items(allocate(),editActions[action],mode,mesh,owner,
+        outputAt,length,sourcesAt,sourceCount,weldsAt,weldCount);
+      snapshot=null;
+    },
+    dispose(){
+      if(handle)kernel.close_model_edit_selection(handle);
+      handle=0;snapshot=null;
+    }
+  };
+}
+
+export function smoothModelTopology(primitives,selection,{factor,iterations,axes,keepBoundary}){
+  const seeds=new Map();
+  for(const {mesh,indices} of selection){
+    let rows=seeds.get(mesh);
+    if(!rows)seeds.set(mesh,rows=[]);
+    for(const index of indices)rows.push(index);
+  }
+  let vertexCount=0,wordCount=0;
+  for(const {mesh,geometry,topology} of primitives){
+    const {position}=geometry.attributes;
+    if(!topology?.faces||topology.vertices.length!==position.count)
+      throw Error('原拓扑未就绪，请重新打开工程后重试');
+    vertexCount+=position.count;
+    wordCount+=4+position.count+(seeds.get(mesh)?.length??0);
+    for(const {triangles,edges} of topology.faces.values())wordCount+=2+triangles.length+edges.length;
+  }
+  const data=coordinates(Math.max(1,vertexCount*3+Math.ceil(wordCount/2))),pointsAt=coordinatePointer;
+  const wordsAt=pointsAt+vertexCount*24,words=new Uint32Array(data.buffer,wordsAt,wordCount);
+  let row=0,offset=0;
+  for(const {mesh,geometry,topology:{vertices,faces}} of primitives){
+    const {position}=geometry.attributes,picks=seeds.get(mesh)??[];
+    writeModelPositions(data,row*3,position);
+    row+=position.count;
+    words[offset++]=mesh;words[offset++]=position.count;words[offset++]=faces.size;words[offset++]=picks.length;
+    words.set(vertices,offset);offset+=vertices.length;
+    words.set(picks,offset);offset+=picks.length;
+    for(const {triangles,edges} of faces.values()){
+      words[offset++]=triangles.length;words[offset++]=edges.length;
+      words.set(triangles,offset);offset+=triangles.length;
+      words.set(edges,offset);offset+=edges.length;
+    }
+  }
+  const mask=axes.length===3?axes.reduce((bits,enabled,axis)=>enabled?bits|(1<<axis):bits,0):0;
+  return kernelReply(kernel.smooth_model_topology(wordsAt,wordCount,pointsAt,vertexCount,
+    factor,iterations,mask,Boolean(keepBoundary)),readProjectJSON);
 }
 
 export function createModelPointerGeometry(tool,view,pivot,{left,top,width,height},pointer){

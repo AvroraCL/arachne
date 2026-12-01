@@ -1249,6 +1249,127 @@ async function verifyRenderedSurfacePicking(id){
   }finally{await page.close();}
 }
 
+async function verifyModelEditing(reopened,cube){
+  const cubeRoute='/api/projects/'+cube.id;
+  await reopened.locator('[data-area-mode=modeling]').click();
+  const cubeEditor=reopened.locator('.editor-area[data-editor=viewport]').first();
+  const cubeViewport=cubeEditor.locator('.editor-viewport[data-state=ready]');
+  await cubeViewport.waitFor();
+  const cubeCanvas=cubeViewport.locator('canvas').first();
+  async function dragModelBox(subtract=false){
+    await cubeEditor.getByRole('button',{name:'框选',exact:true}).click();
+    const box=await cubeCanvas.boundingBox();
+    await reopened.mouse.move(box.x+box.width*.02,box.y+box.height*.02);
+    if(subtract)await reopened.keyboard.down('Shift');
+    try{
+      await reopened.mouse.down();
+      await reopened.mouse.move(box.x+box.width*.98,box.y+box.height*.98,{steps:4});
+      await reopened.mouse.up();
+    }finally{
+      if(subtract)await reopened.keyboard.up('Shift');
+    }
+  }
+  await dragModelBox();
+  await cubeEditor.getByRole('button',{name:'交互模式',exact:true}).click();
+  await reopened.getByRole('option',{name:'编辑模式',exact:true}).click();
+  await cubeEditor.getByRole('button',{name:'选择类型',exact:true}).click();
+  await reopened.getByRole('option',{name:'面',exact:true}).click();
+  const selectionStatus=cubeEditor.locator('.editor-message');
+  await selectionStatus.filter({hasText:'已选 0 面'}).waitFor();
+  for(const [kind,count] of [['面',6],['边',12],['点',8]]){
+    await cubeEditor.getByRole('button',{name:'选择类型',exact:true}).click();
+    await reopened.getByRole('option',{name:kind,exact:true}).click();
+    await dragModelBox();
+    await selectionStatus.filter({hasText:'已选 '+count+' '+kind}).waitFor();
+    await dragModelBox(true);
+    await selectionStatus.filter({hasText:'已选 0 '+kind}).waitFor();
+  }
+  await cubeEditor.getByRole('button',{name:'选择类型',exact:true}).click();
+  await reopened.getByRole('option',{name:'面',exact:true}).click();
+  console.log('PASS viewport box selection hits objects, polygon faces, boundary edges and welded vertices, with Shift subtraction');
+  await cubeCanvas.click();
+  await selectionStatus.filter({hasText:'已选 1 面'}).waitFor();
+  await cubeEditor.getByRole('button',{name:'建模选择',exact:true}).click();
+  await reopened.getByRole('menuitem',{name:'选择关联',exact:true}).click();
+  await selectionStatus.filter({hasText:'已选 6 面'}).waitFor();
+  await reopened.keyboard.press('Control+i');
+  await selectionStatus.filter({hasText:'已选 0 面'}).waitFor();
+  await cubeCanvas.hover();
+  await reopened.keyboard.press('l');
+  await selectionStatus.filter({hasText:'已选 6 面'}).waitFor();
+  await reopened.keyboard.press('Shift+l');
+  await selectionStatus.filter({hasText:'已选 0 面'}).waitFor();
+  await cubeCanvas.click();
+  await selectionStatus.filter({hasText:'已选 1 面'}).waitFor();
+  await cubeEditor.getByLabel('变换 Z',{exact:true}).fill('0.15');
+  await cubeEditor.getByRole('button',{name:'应用',exact:true}).click();
+  const cubeEdited=await until(async()=>{const doc=await api(cubeRoute);return doc.modeling?.steps.length&&doc;});
+  assert.equal(cubeEdited.modeling.steps[0].targets[0].vertices.length,12);
+  assert.equal(cubeEdited.modeling.nativeSteps[0].targets[0].vertices.length,4);
+  assert.equal(cubeEdited.source.uvSha256,cube.source.uvSha256);
+  console.log('PASS connected and inverse face selection, hover shortcuts and seam-safe movement across split vertices');
+
+  // The server can already expose the new revision while the editing viewport
+  // is still applying it and ignores selection shortcuts.
+  await until(()=>cubeEditor.getByRole('button',{name:'建模选择',exact:true}).isEnabled());
+  const canvasBox=await cubeCanvas.boundingBox();
+  await cubeCanvas.hover();
+  await cubeCanvas.press('g');
+  await selectionStatus.filter({hasText:'Enter 确认 / Esc 取消'}).waitFor();
+  await reopened.mouse.move(canvasBox.x+canvasBox.width*.61,canvasBox.y+canvasBox.height*.5,{steps:3});
+  await reopened.mouse.move(canvasBox.x+canvasBox.width*.42,canvasBox.y+canvasBox.height*.5,{steps:3});
+  await reopened.keyboard.press('Escape');
+  await selectionStatus.filter({hasText:'已选 1 面'}).waitFor();
+  assert.deepEqual((await api(cubeRoute)).modeling,cubeEdited.modeling);
+
+  await cubeCanvas.press('r');
+  await selectionStatus.filter({hasText:'Enter 确认 / Esc 取消'}).waitFor();
+  for(const key of ['z','2','5','Enter'])await reopened.keyboard.press(key);
+  const rotated=await until(async()=>{const doc=await api(cubeRoute);return doc.modeling?.steps.length===2&&doc;});
+  assert.equal(rotated.modeling.nativeSteps[1].targets[0].vertices.length,4);
+  assert.equal(rotated.source.uvSha256,cube.source.uvSha256);
+  await until(()=>cubeEditor.getByRole('button',{name:'建模选择',exact:true}).isEnabled());
+  await reopened.keyboard.press('Control+z');
+  await until(async()=>JSON.stringify((await api(cubeRoute)).modeling)===JSON.stringify(cubeEdited.modeling));
+  await until(()=>cubeEditor.getByRole('button',{name:'建模选择',exact:true}).isEnabled());
+  console.log('PASS live vertex movement, reverse preview, Escape cancellation, rotation commit and undo');
+
+  await cubeCanvas.press('a');
+  await selectionStatus.filter({hasText:'已选 6 面'}).waitFor();
+  const smoothDialog=reopened.getByRole('dialog',{name:'平滑顶点',exact:true});
+  async function openSmooth(){
+    await cubeEditor.getByRole('button',{name:'网格',exact:true}).click();
+    await reopened.getByRole('menuitem',{name:'平滑顶点…',exact:true}).click();
+    await smoothDialog.waitFor();
+  }
+  await openSmooth();
+  await reopened.keyboard.press('Escape');
+  await smoothDialog.waitFor({state:'hidden'});
+  assert.deepEqual((await api(cubeRoute)).modeling,cubeEdited.modeling);
+  await openSmooth();
+  await smoothDialog.getByRole('spinbutton',{name:'平滑系数'}).fill('0.2');
+  await smoothDialog.getByRole('spinbutton',{name:'重复次数'}).fill('2');
+  await smoothDialog.getByRole('checkbox',{name:'Y',exact:true}).uncheck();
+  await smoothDialog.getByRole('checkbox',{name:'Z',exact:true}).uncheck();
+  await reopened.screenshot({path:path.join(data,'model-smoothing.png')});
+  await smoothDialog.getByRole('button',{name:'应用平滑',exact:true}).click();
+  await smoothDialog.waitFor({state:'hidden'});
+  const smoothed=await api(cubeRoute),deformation=smoothed.modeling.steps.at(-1);
+  assert.equal(smoothed.modeling.version,2);
+  assert.equal(deformation.type,'vertexPositions');
+  assert.equal(deformation.targets[0].vertices.length,24);
+  assert.equal(smoothed.modeling.nativeSteps.at(-1).targets[0].vertices.length,8);
+  assert.equal(smoothed.source.uvSha256,cube.source.uvSha256);
+  await reopened.keyboard.press('Control+z');
+  await until(async()=> (await api(cubeRoute)).modeling.steps.length===1);
+  await reopened.keyboard.press('Control+Shift+z');
+  await until(async()=> (await api(cubeRoute)).modeling.steps.length===2);
+  await reopened.reload();
+  await cubeViewport.waitFor({timeout:30000});
+  assert.deepEqual((await api(cubeRoute)).modeling,smoothed.modeling);
+  console.log('PASS mesh smoothing dialog, seam-safe positions, cancellation, undo, redo and project reopen');
+}
+
 async function verifyModelWorkflows(){
   assert.deepEqual(await api('/api/projects'),[]);
   const noUv=await fetch(origin+'/api/projects/model-import?material=1',{
@@ -1591,123 +1712,7 @@ assert im.getextrema()[3]==(0,255)`,pngPath]);
   assert.deepEqual(templates[0].source,cube.source);
   assert.equal(new Set(templates.map(item=>item.source.uvSha256)).size,4);
 
-  await reopened.locator('[data-area-mode=modeling]').click();
-  const cubeEditor=reopened.locator('.editor-area[data-editor=viewport]').first();
-  const cubeViewport=cubeEditor.locator('.editor-viewport[data-state=ready]');
-  await cubeViewport.waitFor();
-  const cubeCanvas=cubeViewport.locator('canvas').first();
-  async function dragModelBox(subtract=false){
-    await cubeEditor.getByRole('button',{name:'框选',exact:true}).click();
-    const box=await cubeCanvas.boundingBox();
-    await reopened.mouse.move(box.x+box.width*.02,box.y+box.height*.02);
-    if(subtract)await reopened.keyboard.down('Shift');
-    try{
-      await reopened.mouse.down();
-      await reopened.mouse.move(box.x+box.width*.98,box.y+box.height*.98,{steps:4});
-      await reopened.mouse.up();
-    }finally{
-      if(subtract)await reopened.keyboard.up('Shift');
-    }
-  }
-  await dragModelBox();
-  await cubeEditor.getByRole('button',{name:'交互模式',exact:true}).click();
-  await reopened.getByRole('option',{name:'编辑模式',exact:true}).click();
-  await cubeEditor.getByRole('button',{name:'选择类型',exact:true}).click();
-  await reopened.getByRole('option',{name:'面',exact:true}).click();
-  const selectionStatus=cubeEditor.locator('.editor-message');
-  await selectionStatus.filter({hasText:'已选 0 面'}).waitFor();
-  for(const [kind,count] of [['面',6],['边',12],['点',8]]){
-    await cubeEditor.getByRole('button',{name:'选择类型',exact:true}).click();
-    await reopened.getByRole('option',{name:kind,exact:true}).click();
-    await dragModelBox();
-    await selectionStatus.filter({hasText:'已选 '+count+' '+kind}).waitFor();
-    await dragModelBox(true);
-    await selectionStatus.filter({hasText:'已选 0 '+kind}).waitFor();
-  }
-  await cubeEditor.getByRole('button',{name:'选择类型',exact:true}).click();
-  await reopened.getByRole('option',{name:'面',exact:true}).click();
-  console.log('PASS viewport box selection hits objects, polygon faces, boundary edges and welded vertices, with Shift subtraction');
-  await cubeCanvas.click();
-  await selectionStatus.filter({hasText:'已选 1 面'}).waitFor();
-  await cubeEditor.getByRole('button',{name:'建模选择',exact:true}).click();
-  await reopened.getByRole('menuitem',{name:'选择关联',exact:true}).click();
-  await selectionStatus.filter({hasText:'已选 6 面'}).waitFor();
-  await reopened.keyboard.press('Control+i');
-  await selectionStatus.filter({hasText:'已选 0 面'}).waitFor();
-  await cubeCanvas.hover();
-  await reopened.keyboard.press('l');
-  await selectionStatus.filter({hasText:'已选 6 面'}).waitFor();
-  await reopened.keyboard.press('Shift+l');
-  await selectionStatus.filter({hasText:'已选 0 面'}).waitFor();
-  await cubeCanvas.click();
-  await selectionStatus.filter({hasText:'已选 1 面'}).waitFor();
-  await cubeEditor.getByLabel('变换 Z',{exact:true}).fill('0.15');
-  await cubeEditor.getByRole('button',{name:'应用',exact:true}).click();
-  const cubeEdited=await until(async()=>{const doc=await api(cubeRoute);return doc.modeling?.steps.length&&doc;});
-  assert.equal(cubeEdited.modeling.steps[0].targets[0].vertices.length,12);
-  assert.equal(cubeEdited.modeling.nativeSteps[0].targets[0].vertices.length,4);
-  assert.equal(cubeEdited.source.uvSha256,cube.source.uvSha256);
-  console.log('PASS connected and inverse face selection, hover shortcuts and seam-safe movement across split vertices');
-
-  // The server can already expose the new revision while the editing viewport
-  // is still applying it and ignores selection shortcuts.
-  await until(()=>cubeEditor.getByRole('button',{name:'建模选择',exact:true}).isEnabled());
-  const canvasBox=await cubeCanvas.boundingBox();
-  await cubeCanvas.hover();
-  await cubeCanvas.press('g');
-  await selectionStatus.filter({hasText:'Enter 确认 / Esc 取消'}).waitFor();
-  await reopened.mouse.move(canvasBox.x+canvasBox.width*.61,canvasBox.y+canvasBox.height*.5,{steps:3});
-  await reopened.mouse.move(canvasBox.x+canvasBox.width*.42,canvasBox.y+canvasBox.height*.5,{steps:3});
-  await reopened.keyboard.press('Escape');
-  await selectionStatus.filter({hasText:'已选 1 面'}).waitFor();
-  assert.deepEqual((await api(cubeRoute)).modeling,cubeEdited.modeling);
-
-  await cubeCanvas.press('r');
-  await selectionStatus.filter({hasText:'Enter 确认 / Esc 取消'}).waitFor();
-  for(const key of ['z','2','5','Enter'])await reopened.keyboard.press(key);
-  const rotated=await until(async()=>{const doc=await api(cubeRoute);return doc.modeling?.steps.length===2&&doc;});
-  assert.equal(rotated.modeling.nativeSteps[1].targets[0].vertices.length,4);
-  assert.equal(rotated.source.uvSha256,cube.source.uvSha256);
-  await until(()=>cubeEditor.getByRole('button',{name:'建模选择',exact:true}).isEnabled());
-  await reopened.keyboard.press('Control+z');
-  await until(async()=>JSON.stringify((await api(cubeRoute)).modeling)===JSON.stringify(cubeEdited.modeling));
-  await until(()=>cubeEditor.getByRole('button',{name:'建模选择',exact:true}).isEnabled());
-  console.log('PASS live vertex movement, reverse preview, Escape cancellation, rotation commit and undo');
-
-  await cubeCanvas.press('a');
-  await selectionStatus.filter({hasText:'已选 6 面'}).waitFor();
-  const smoothDialog=reopened.getByRole('dialog',{name:'平滑顶点',exact:true});
-  async function openSmooth(){
-    await cubeEditor.getByRole('button',{name:'网格',exact:true}).click();
-    await reopened.getByRole('menuitem',{name:'平滑顶点…',exact:true}).click();
-    await smoothDialog.waitFor();
-  }
-  await openSmooth();
-  await reopened.keyboard.press('Escape');
-  await smoothDialog.waitFor({state:'hidden'});
-  assert.deepEqual((await api(cubeRoute)).modeling,cubeEdited.modeling);
-  await openSmooth();
-  await smoothDialog.getByRole('spinbutton',{name:'平滑系数'}).fill('0.2');
-  await smoothDialog.getByRole('spinbutton',{name:'重复次数'}).fill('2');
-  await smoothDialog.getByRole('checkbox',{name:'Y',exact:true}).uncheck();
-  await smoothDialog.getByRole('checkbox',{name:'Z',exact:true}).uncheck();
-  await reopened.screenshot({path:path.join(data,'model-smoothing.png')});
-  await smoothDialog.getByRole('button',{name:'应用平滑',exact:true}).click();
-  await smoothDialog.waitFor({state:'hidden'});
-  const smoothed=await api(cubeRoute),deformation=smoothed.modeling.steps.at(-1);
-  assert.equal(smoothed.modeling.version,2);
-  assert.equal(deformation.type,'vertexPositions');
-  assert.equal(deformation.targets[0].vertices.length,24);
-  assert.equal(smoothed.modeling.nativeSteps.at(-1).targets[0].vertices.length,8);
-  assert.equal(smoothed.source.uvSha256,cube.source.uvSha256);
-  await reopened.keyboard.press('Control+z');
-  await until(async()=> (await api(cubeRoute)).modeling.steps.length===1);
-  await reopened.keyboard.press('Control+Shift+z');
-  await until(async()=> (await api(cubeRoute)).modeling.steps.length===2);
-  await reopened.reload();
-  await cubeViewport.waitFor({timeout:30000});
-  assert.deepEqual((await api(cubeRoute)).modeling,smoothed.modeling);
-  console.log('PASS mesh smoothing dialog, seam-safe positions, cancellation, undo, redo and project reopen');
+  await verifyModelEditing(reopened,cube);
 
   await reopened.locator('[data-area-mode=drawing]').click();
   const drawing=reopened.locator('.editor-area[data-editor=image]').first();
@@ -2113,7 +2118,20 @@ assert im.getextrema()[3]==(0,255)`,pngPath]);
 
 try{
   origin=await start(data,{nativeOnly:process.argv.includes('--obj-sidecars-only')});
-  if(process.argv.includes('--model-update-only'))await verifyModelUpdate();
+  if(process.argv.includes('--model-edit-only')){
+    browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+    const cube=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'cube'});
+    const page=await browser.newPage({viewport:{width:1440,height:940}});
+    page.on('pageerror',error=>console.error('建模页面异常',error));
+    await page.goto(origin+'/paint.html?project='+cube.id);
+    try{await verifyModelEditing(page,cube);}
+    catch(error){
+      await page.screenshot({path:path.join(data,'model-edit-failure.png')}).catch(()=>{});
+      console.error(await page.locator('.editor-message').allTextContents());
+      throw error;
+    }
+    await assert.rejects(fs.stat(marker),{code:'ENOENT'});
+  }else if(process.argv.includes('--model-update-only'))await verifyModelUpdate();
   else if(process.argv.includes('--obj-sidecars-only')){
     browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
     const doc=await api('/api/projects',{workflowType:'pbr_paint',modelTemplate:'cube'});
