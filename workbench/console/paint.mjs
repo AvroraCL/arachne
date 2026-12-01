@@ -42,12 +42,12 @@ import {checkRenderOptics} from './public/render-optics.mjs';
 import {checkRenderRegion} from './public/render-region.mjs';
 import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,
   validateSelectionTransform,validateSavedMaterialSelection,validateSelectionSample,validatePaintStroke,planFileUpload,planDocumentExport,
-  validateMaterialStackProperties,materialStackSchema,applyMaterialLayers,processTextureSets,processMaterialDelivery,
+  validateMaterialStackProperties,materialStackSchema,applyMaterialLayers,validateStrokeStorage,processTextureSets,processMaterialDelivery,
   processPathTraceDelivery} from './public/uv-selection-geometry.mjs';
 import {layerIsVisible,layerLockOwner,materialMaskFields} from './public/paint-layer-tree.mjs';
 import {applyMaterialLayerArrangement,editMaterialProperties,planMaterialLayers} from './public/material-layer-plan.mjs';
 import {imageSelectionFields,uvShapePayload} from './public/uv-selection-region.mjs';
-import {checkStrokeBlock,isStrokeBlock} from './public/stroke-blocks.mjs';
+import {isStrokeBlock,strokeStorageEntry} from './public/stroke-blocks.mjs';
 import {compactPaintStrokes,unpackStrokeBlock} from './stroke-compaction.mjs';
 import {livePaint} from './paint-live.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
@@ -246,18 +246,18 @@ function validateMaterialStack(doc,{checkPending}){
         Array.from({length:name.length},(_,index)=>name.charCodeAt(index)):null
     }))
   });
-  let stampCount=0;
+  const groups=[];
   for(const layer of layers){
-    for(const [key,mask] of [['strokes',false],['maskStrokes',true]])
-      for(const stroke of layer[key]??[]){
-        if(isStrokeBlock(stroke))checkStrokeBlock(stroke,{mask,spatial:true});
-        else stampCount+=(stroke.stamps?.length??1)*(stroke.mirrorX?2:1);
-      }
+    for(const [key,mask] of [['strokes',false],['maskStrokes',true]]){
+      const strokes=layer[key]??[];
+      const stored=checkPending?strokes:strokes.filter(isStrokeBlock);
+      if(stored.length)groups.push([mask,stored.map(strokeStorageEntry)]);
+    }
     if(layer.kind!=='group'&&layer.text!==undefined&&
        (layer.space!=='uv'||!isDeepStrictEqual(checkedText(layer.text,textFontRegistry(doc)),layer.text)))
       throw Error('文字层属性无效');
   }
-  if(checkPending&&stampCount>120000)throw Error('待压实的材质笔触过多，请分批保存');
+  if(groups.length)validateStrokeStorage({groups,spatial:true,checkPending});
   return order;
 }
 export {validate as validateProjectPaint};

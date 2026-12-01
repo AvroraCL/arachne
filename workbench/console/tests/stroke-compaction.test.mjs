@@ -6,7 +6,27 @@ import os from 'node:os';
 import path from 'node:path';
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {encodeStrokeBlock,unpackStrokeBlock,compactPaintStrokes} from '../stroke-compaction.mjs';
-import {strokeCount} from '../public/stroke-blocks.mjs';
+import {checkStrokeBlock,strokeCount} from '../public/stroke-blocks.mjs';
+import {validateStrokeStorage} from '../public/uv-selection-geometry.mjs';
+
+test('stroke storage checks compact headers, mask context and mirrored sample budgets',()=>{
+  const header={strokeBlock:'sample',count:2};
+  assert.doesNotThrow(()=>checkStrokeBlock({...header,inverted:true},{mask:true}));
+  assert.throws(()=>checkStrokeBlock({...header,inverted:true}),/笔触压实块无效/);
+  assert.throws(()=>checkStrokeBlock({...header,inverted:null},{mask:true}),/笔触压实块无效/);
+  assert.throws(()=>checkStrokeBlock({...header,extra:2}),/笔触压实块无效/);
+  assert.throws(()=>checkStrokeBlock({...header,bindings:['original']}),/笔触压实块无效/);
+  assert.throws(()=>checkStrokeBlock({...header,bindings:['original','original']},{spatial:true}),/笔触压实块无效/);
+  assert.doesNotThrow(()=>checkStrokeBlock({...header,bindings:['original','a'.repeat(64)]},{spatial:true}));
+  const validate=(groups,spatial,checkPending=true)=>validateStrokeStorage({groups,spatial,checkPending});
+  const limit=[[false,[[60_000,true]]]];
+  assert.doesNotThrow(()=>validate(limit,true));
+  assert.doesNotThrow(()=>validate(limit,false));
+  const over=[...limit,[true,[[1,false]]]];
+  assert.throws(()=>validate(over,true),/待压实的材质笔触过多/);
+  assert.throws(()=>validate(over,false),/待压实的图像笔触过多/);
+  assert.doesNotThrow(()=>validate(over,true,false));
+});
 
 test('stroke blocks preserve complete operations and reject corrupt or oversized input',()=>{
   const strokes=Array.from({length:401},(_,i)=>i%19===0
@@ -20,6 +40,7 @@ test('stroke blocks preserve complete operations and reject corrupt or oversized
   assert.ok(stored.length<64);
   assert.deepEqual(stored.flatMap(stroke=>stroke.strokeBlock?unpackStrokeBlock(stroke,{spatial:true}):[stroke]),before);
   const legacy=strokes.slice(0,64);
+  assert.deepEqual(stored[0],encodeStrokeBlock(legacy));
   const legacyBlock={strokeBlock:gzipSync(Buffer.from(JSON.stringify(legacy)),{level:1}).toString('base64'),count:64,bindings:['original']};
   assert.deepEqual(unpackStrokeBlock(legacyBlock,{spatial:true}),legacy);
   assert.deepEqual(JSON.parse(gunzipSync(Buffer.from(stored[0].strokeBlock,'base64'))),legacy);
@@ -46,6 +67,17 @@ test('stroke grouping accounts for mirrors, preserves existing blocks and keeps 
   assert.ok(paint.imageDocuments.image.layers[0].maskStrokes.every(stroke=>stroke===point));
 });
 
+test('a later layer compaction failure leaves earlier lists untouched',()=>{
+  const point={stamps:[[.25,.5]],radius:.02};
+  const strokes=Array(64).fill(point);
+  const invalid={stamps:Array(1024).fill([.25,.5]),data:'x'.repeat(8*1024*1024)};
+  const maskStrokes=[invalid];
+  const paint={layers:[{strokes}],imageDocuments:{image:{layers:[{maskStrokes}]}}};
+  assert.throws(()=>compactPaintStrokes(paint),/笔触压实失败.*重试保存/);
+  assert.equal(paint.layers[0].strokes,strokes);
+  assert.equal(paint.imageDocuments.image.layers[0].maskStrokes,maskStrokes);
+});
+
 test('a compaction failure leaves the project and undo history byte-for-byte intact',t=>{
   const data=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-compaction-failure-'));
   t.after(()=>fs.rmSync(data,{recursive:true,force:true}));
@@ -61,13 +93,17 @@ test('a compaction failure leaves the project and undo history byte-for-byte int
     atomic(path.join(projectDir(template.id),'project.json'),template);
     const Instance=WebAssembly.Instance;
     let failedExport;
-    WebAssembly.Instance=function(...arguments_){
-      const instance=new Instance(...arguments_);
-      const {exports}=instance;
-      if(!exports.stroke_plan)return instance;
-      return {exports:{...exports,
-        stroke_plan:(...args)=>failedExport==='plan'?0n:exports.stroke_plan(...args),
-        stroke_encode:(...args)=>failedExport==='encode'?0n:exports.stroke_encode(...args)}};
+    WebAssembly.Instance=function(module,imports){
+      const host=imports?.stroke_compaction;
+      if(!host)return new Instance(module,imports);
+      const {exports}=new Instance(module,{...imports,stroke_compaction:{
+        ...host,copy_json:(address,length)=>{
+          if(failedExport==='encode')new Uint8Array(exports.memory.buffer,address,length).fill(32);
+          else host.copy_json(address,length);
+        }
+      }});
+      return {exports:{...exports,stroke_compact:(address,length)=>
+        exports.stroke_compact(address,failedExport==='plan'?length-1:length)}};
     };
     let doc=read(template.id);
     const image=(action,extra)=>({op:'image',action,documentId:'image',layerId:'pixel',...extra});

@@ -4,9 +4,9 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use flate2::bufread::GzDecoder;
 use std::io::Read;
 
-pub(super) const MAX_BYTES: usize = 8 * 1024 * 1024;
-pub(super) const MAX_ENCODED: usize = MAX_BYTES.div_ceil(3) * 4;
-pub(super) const MAX_STROKES: usize = 64;
+#[path = "stroke_format.rs"]
+mod format;
+pub(super) use format::{MAX_BYTES, MAX_ENCODED, MAX_STROKES};
 
 pub(super) fn inflate(encoded: &[u8]) -> Option<Vec<u8>> {
     if encoded.is_empty() || encoded.len() > MAX_ENCODED {

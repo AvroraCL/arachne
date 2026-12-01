@@ -1,19 +1,46 @@
 import {readFileSync} from 'node:fs';
 import {checkStrokeBlock,isStrokeBlock,maxStrokeBlockBytes,strokeBlockSize} from './public/stroke-blocks.mjs';
 
-let codec;
+let codec,compaction;
 const compactionError=cause=>Object.assign(Error('笔触压实失败，已保存的绘制未更改。请保留待保存笔触，重试保存。',{cause}),{status:503});
-function strokeCodec(operation,input){
-  codec??=new WebAssembly.Instance(new WebAssembly.Module(readFileSync(new URL('./public/stroke-kernel.wasm',import.meta.url)))).exports;
+const compactionHost={
+  measure(start,end){
+    try{
+      const json=Buffer.from(JSON.stringify(compaction.list.slice(start,end)));
+      if(json.length>maxStrokeBlockBytes)throw Error('笔触块过大');
+      compaction.json=json;
+      return json.length;
+    }catch(error){compaction.error=error;return 0;}
+  },
+  copy_json(address,length){
+    new Uint8Array(codec.memory.buffer,address,length).set(compaction.json);
+    compaction.json=null;
+  },
+  record(start,end,address,length){
+    try{
+      const block=JSON.parse(Buffer.from(codec.memory.buffer,address,length).toString('utf8'));
+      compaction.blocks.push([start,end,block]);
+      return true;
+    }catch(error){compaction.error=error;return false;}
+  }
+};
+function withStrokeInput(input,run){
+  codec??=new WebAssembly.Instance(new WebAssembly.Module(readFileSync(new URL('./public/stroke-kernel.wasm',import.meta.url))),
+    {stroke_compaction:compactionHost}).exports;
   const address=codec.stroke_alloc(input.length);
   try{
     new Uint8Array(codec.memory.buffer,address,input.length).set(input);
+    return run(address);
+  }finally{codec.stroke_free(address,input.length);}
+}
+function strokeCodec(operation,input){
+  return withStrokeInput(input,address=>{
     const output=codec[operation](address,input.length);
     if(!output)throw Error('笔触块编码或内容无效');
     const offset=Number(output&0xffffffffn),length=Number(output>>32n);
     try{return JSON.parse(Buffer.from(codec.memory.buffer,offset,length).toString('utf8'));}
     finally{codec.stroke_free(offset,length);}
-  }finally{codec.stroke_free(address,input.length);}
+  });
 }
 
 export function encodeStrokeBlock(strokes){
@@ -39,15 +66,20 @@ function compactList(list){
     entries.writeUInt32LE(entry,index*4);
   }
   if(!hasLooseStroke)return list;
-  let ranges;
-  try{ranges=strokeCodec('stroke_plan',entries);}
+  const blocks=[];
+  compaction={list,blocks,json:null,error:null};
+  try{
+    if(!withStrokeInput(entries,address=>codec.stroke_compact(address,entries.length)))
+      throw compaction.error??Error('笔触块编码或内容无效');
+  }
   catch(error){throw compactionError(error);}
-  if(!ranges.length)return list;
+  finally{compaction=null;}
+  if(!blocks.length)return list;
   const result=[];
   let cursor=0;
-  for(const [start,end] of ranges){
+  for(const [start,end,block] of blocks){
     while(cursor<start)result.push(list[cursor++]);
-    result.push(encodeStrokeBlock(list.slice(start,end)));
+    result.push(block);
     cursor=end;
   }
   while(cursor<list.length)result.push(list[cursor++]);
@@ -56,8 +88,13 @@ function compactList(list){
 
 export function compactPaintStrokes(paint){
   const layerSets=[paint.layers,...Object.values(paint.imageDocuments??{}).map(image=>image.layers)];
-  for(const layers of layerSets)for(const layer of layers)for(const key of ['strokes','maskStrokes'])
-    if(layer[key])layer[key]=compactList(layer[key]);
+  const changes=[];
+  for(const layers of layerSets)for(const layer of layers)for(const key of ['strokes','maskStrokes']){
+    const list=layer[key];
+    const result=compactList(list);
+    if(result!==list)changes.push([layer,key,result]);
+  }
+  for(const [layer,key,result] of changes)layer[key]=result;
 }
 
 export function unpackStrokeBlock(block,options){

@@ -8,7 +8,7 @@ import {layerLockOwner} from './paint-layer-tree.mjs';
 import {arrangeImageLayer,duplicateImageLayer,groupImageLayers,
   imageStackBase,planImageLayerInsertion,previewImageLayers,removeImageLayer,setImageLayerClipping,ungroupImageLayer} from './image-layer-tree.mjs';
 import {drawingLayerPlan,duplicateImageLayerBatch,planImageLayerDelete,planImageLayerMove} from './image-layer-batch.mjs';
-import {isStrokeBlock,checkStrokeBlock} from './stroke-blocks.mjs';
+import {isStrokeBlock,strokeStorageEntry} from './stroke-blocks.mjs';
 import {identityImageSpace} from './image-warp.mjs';
 import {drawingDocumentLimit,drawingLayerDefaults,editDrawingLayer,editDrawingMask,editDrawingStroke,editImageDocument,planSmartMaterial,validateDrawingDocuments,validateDrawingStrokes,validSelectionOutline} from './uv-selection-geometry.mjs';
 const record=o=>o&&typeof o==='object'&&!Array.isArray(o),id=s=>typeof s==='string'&&/^[\w-]{1,100}$/.test(s);
@@ -196,24 +196,22 @@ export function validateImageDocuments(paint,{checkStroke,checkedUVTransform,unp
   if(!record(documents)||Object.keys(documents).length>imageDocumentLimit)throw Error('工程最多包含 16 个图像文档');
   embeddedDependencies(documents,Object.values(documents).flatMap(doc=>Array.isArray(doc?.layers)?doc.layers:[]));
   validateDrawingMetadata(paint,documents);
-  const strokeLayers=[],geometry=[];
-  let stamps=0;
+  const strokeLayers=[],geometry=[],storage=[];
   for(const doc of Object.values(documents)){
     for(const layer of doc.layers){
       const strokesByTarget=[];
       for(const [field,mask] of [['strokes',false],['maskStrokes',true]]){
         const strokes=layer[field]??[];
         if(!Array.isArray(strokes)||!mask&&layer.kind!=='pixel'&&strokes.length)throw Error('图像笔触无效');
-        const items=[];
+        const items=[],entries=[];
         for(const stroke of strokes){
-          if(isStrokeBlock(stroke)){
-            checkStrokeBlock(stroke,{mask});
+          const block=isStrokeBlock(stroke);
+          if(block||checkPending)entries.push(strokeStorageEntry(stroke));
+          if(block){
             if(unpackStrokeBlock)items.push(...unpackStrokeBlock(stroke,{mask}));
-          }else{
-            items.push(stroke);
-            stamps+=stroke?.stamps?.length??1;
-          }
+          }else items.push(stroke);
         }
+        if(entries.length)storage.push([mask,entries]);
         geometry.push([items,mask]);
         strokesByTarget.push(items.map(drawingStrokeHeader));
       }
@@ -222,7 +220,7 @@ export function validateImageDocuments(paint,{checkStroke,checkedUVTransform,unp
         brushes:layer.brushSources??[],samples:layer.cloneSources??[],warpCount:layer.maskWarpSteps?.length??0});
     }
   }
-  if(strokeLayers.length)validateDrawingStrokes({layers:strokeLayers,pending:checkPending?stamps:undefined});
+  if(storage.length||strokeLayers.length)validateDrawingStrokes({layers:strokeLayers,storage,checkPending});
   for(const [strokes,mask] of geometry)for(const stroke of strokes)validateStrokeGeometry(stroke,mask,checkStroke,checkedUVTransform);
 }
 export function imageCoverageSources(o){

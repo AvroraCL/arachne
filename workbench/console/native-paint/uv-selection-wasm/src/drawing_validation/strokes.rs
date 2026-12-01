@@ -1,16 +1,18 @@
 //! Validate image stroke envelopes without copying stamps or selection geometry.
 use super::{affine, exact, unit, vector};
 use crate::selection_command::SHAPE_FIELDS;
+use crate::stroke_storage;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 const INVALID: &str = "图像笔触无效";
-const PENDING_LIMIT: usize = 60_000;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Input {
     layers: Vec<Layer>,
-    pending: Option<usize>,
+    storage: Vec<stroke_storage::Group>,
+    check_pending: bool,
 }
 
 #[derive(Deserialize)]
@@ -197,15 +199,13 @@ fn validate_stroke(stroke: &Value, layer: &Layer, mask: bool) -> Result<(), &'st
 }
 
 fn validate(input: Input) -> Result<(), &'static str> {
+    stroke_storage::validate(&input.storage, false, input.check_pending)?;
     for layer in &input.layers {
         for (strokes, mask) in [(&layer.pixels, false), (&layer.masks, true)] {
             for stroke in strokes {
                 validate_stroke(stroke, layer, mask)?;
             }
         }
-    }
-    if input.pending.is_some_and(|stamps| stamps > PENDING_LIMIT) {
-        return Err("待压实的图像笔触过多，请分批保存");
     }
     Ok(())
 }

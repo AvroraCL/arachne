@@ -1397,6 +1397,7 @@ export const editDrawingMask=request=>projectJSON('edit_drawing_mask',request);
 export const editDrawingStroke=request=>projectJSON('edit_drawing_stroke',request);
 export const validateDrawingDocuments=request=>projectJSON('validate_drawing_documents',request);
 export const validateDrawingStrokes=request=>projectJSON('validate_drawing_strokes',request);
+export const validateStrokeStorage=request=>projectJSON('validate_stroke_storage',request);
 export const processDrawingStyle=request=>projectJSON('process_drawing_style',request);
 export const processDrawingAdjustment=request=>projectJSON('process_drawing_adjustment',request);
 export function textParagraphOrigin(outline,blur,x,y){

@@ -86,6 +86,14 @@ fn decode_block(block: &Block) -> Option<Vec<u8>> {
 const EXISTING_BLOCK: u32 = u32::MAX;
 const MAX_STAMPS: u64 = 1024;
 
+#[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "stroke_compaction")]
+extern "C" {
+    fn measure(start: usize, end: usize) -> usize;
+    fn copy_json(output: *mut u8, length: usize);
+    fn record(start: usize, end: usize, block: *const u8, length: usize) -> bool;
+}
+
 fn plan(input: &[u8]) -> Option<Vec<[usize; 2]>> {
     let entries = input.chunks_exact(4);
     if !entries.remainder().is_empty() {
@@ -162,22 +170,48 @@ pub unsafe extern "C" fn stroke_decode(input: *const u8, length: usize) -> u64 {
 /// The input buffer is readable for length initialized bytes.
 #[no_mangle]
 pub unsafe extern "C" fn stroke_freeze_surfaces(input: *const u8, length: usize) -> u64 {
-    output(Some(surface_rebind::freeze(unsafe { from_raw_parts(input, length) })))
+    output(Some(surface_rebind::freeze(unsafe {
+        from_raw_parts(input, length)
+    })))
 }
 
 /// # Safety
 /// The input buffer is readable for length initialized bytes.
 #[no_mangle]
 pub unsafe extern "C" fn stroke_migrate_surfaces(input: *const u8, length: usize) -> u64 {
-    output(Some(surface_rebind::migrate(unsafe { from_raw_parts(input, length) })))
+    output(Some(surface_rebind::migrate(unsafe {
+        from_raw_parts(input, length)
+    })))
 }
 
 /// # Safety
-/// `input` must be readable for `length` initialized bytes.
+/// `input` must be readable for `length` initialized bytes. Host callbacks
+/// copy one stable range at a time and do not keep pointers into this module.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
-pub unsafe extern "C" fn stroke_plan(input: *const u8, length: usize) -> u64 {
-    let ranges = plan(unsafe { from_raw_parts(input, length) });
-    output(ranges.and_then(|ranges| serde_json::to_vec(&ranges).ok()))
+pub unsafe extern "C" fn stroke_compact(input: *const u8, length: usize) -> bool {
+    let Some(ranges) = plan(unsafe { from_raw_parts(input, length) }) else {
+        return false;
+    };
+    for [start, end] in ranges {
+        let length = unsafe { measure(start, end) };
+        if !(1..=MAX_BYTES).contains(&length) {
+            return false;
+        }
+        let mut json = vec![0; length];
+        unsafe { copy_json(json.as_mut_ptr(), length) };
+        let Some(block) = encode_block(&json).filter(|block| block.count == end - start) else {
+            return false;
+        };
+        drop(json);
+        let Ok(block) = serde_json::to_vec(&block) else {
+            return false;
+        };
+        if !unsafe { record(start, end, block.as_ptr(), block.len()) } {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(test)]

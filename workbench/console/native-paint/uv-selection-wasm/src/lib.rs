@@ -139,7 +139,10 @@ mod texture_sets;
 #[path = "../../texture_presets.rs"]
 mod texture_presets;
 mod stroke_command;
+#[path = "../../stroke_format.rs"]
+mod stroke_format;
 mod stroke_queue;
+mod stroke_storage;
 mod surface_bindings;
 mod vector_geometry;
 mod warp;
@@ -530,6 +533,12 @@ mod wasm {
     pub unsafe extern "C" fn validate_paint_stroke(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::paint_stroke::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn validate_stroke_storage(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::stroke_storage::process(bytes))
     }
 
     #[no_mangle]
