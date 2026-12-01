@@ -8,7 +8,6 @@ import {ROOT,projectDir,read,list} from './store.mjs';
 import {cyclesResource} from './cycles-resource.mjs';
 import {renderBookmarkLimit} from './public/paint-delivery-options.mjs';
 import {renderOptionsCatalog} from './public/cycles-limits.mjs';
-import {textureExportPresets} from './public/texture-export-presets.mjs';
 import {processRenderOptions} from './public/uv-selection-geometry.mjs';
 import {callProjectFileKernel,callProjectKernel} from './project-transaction.mjs';
 
@@ -152,7 +151,7 @@ export function submit(pid,type,revision,requestId,task=null,retryOf=null,render
   const previous=retryOf?getJob(pid,retryOf):null;
   const prior=requestId?listJobs(pid).find(j=>j.requestId===requestId):null;
   const {reuse,fields}=planSubmission({kind:'single',type,revision,retryOf,previous:submissionRecord(previous),
-    prior:submissionRecord(prior),options:renderOptions,presets:Object.keys(textureExportPresets)});
+    prior:submissionRecord(prior),options:renderOptions});
   if(reuse)return prior;
   const doc=retryOf?readSnapshot(pid,retryOf,revision):read(pid);
   if(!retryOf&&revision!==doc.revision){const e=Error('项目版本已改变');e.status=409;throw e;}

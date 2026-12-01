@@ -15,7 +15,6 @@ import {imageLayerLimit} from './public/image-layer-batch.mjs';
 import {imageStrokeQueueLimit,strokeHeader,strokeReceiptLimit} from './public/image-stroke-queue.mjs';
 import {validateObjectNames} from './public/scene-object-names.mjs';
 import {paintChannels,legacyChannels,channelSpecs,activePaintChannels} from './public/paint-channels.mjs';
-import {checkedTexturePreset,textureExportPresets} from './public/texture-export-presets.mjs';
 import {validateLibraries,libraryOperation} from './public/paint-library.mjs';
 import {compileMaterialGraph,compilePaintMaterials} from './public/material-graph.mjs';
 import {pinSurfaceInputs,validateSurfaceBindings} from './paint-surface-bindings.mjs';
@@ -47,7 +46,7 @@ import {checkRenderOptics} from './public/render-optics.mjs';
 import {checkRenderRegion,renderRegionPixels} from './public/render-region.mjs';
 import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,
   validateSelectionTransform,validateSavedMaterialSelection,validatePaintStroke,planFileUpload,planDocumentExport,
-  validateMaterialStackProperties,materialStackSchema,processTextureSets} from './public/uv-selection-geometry.mjs';
+  validateMaterialStackProperties,materialStackSchema,processTextureSets,processMaterialDelivery} from './public/uv-selection-geometry.mjs';
 import {layerParent,layerIsVisible,layerLockOwner,materialMaskFields} from './public/paint-layer-tree.mjs';
 import {applyMaterialLayerArrangement,planMaterialLayers} from './public/material-layer-plan.mjs';
 import {imageSelectionFields,uvShapePayload,maxUVFeather} from './public/uv-selection-region.mjs';
@@ -1423,10 +1422,10 @@ export async function restorePaint(archive,scratch){
   });
   throw Error('本机没有与交付包模型和 UV 缓存一致的登记工程');
 }
-const channelsForReport=report=>channels.filter(k=>Object.hasOwn(report.files,channelSpecs[k].file));
-function setBakeDirectory(name){
-  return 'sets/'+crypto.createHash('sha256').update(name).digest('hex');
-}
+const deliveryReport=({files,activeChannels})=>({files,activeChannels});
+const bakedMaps=report=>processMaterialDelivery({action:'maps',report:deliveryReport(report)});
+const channelsForReport=report=>Object.keys(bakedMaps(report).maps);
+const setBakeDirectory=name=>processMaterialDelivery({action:'directory',name});
 export function paintPreviewFolder(doc,j){
   if(j?.type!=='paint-preview'||j.status!=='completed'||j.revision!==doc.revision)throw Error('请先生成当前修订的有效预览');
   if(!isDeepStrictEqual(Object.keys(doc.paint.textureSets??{}).sort(),Object.keys(j.textureSetBakes??{}).sort()))
@@ -1456,10 +1455,12 @@ export async function verifyPaintBake(doc,report,folder,{draft=false,binding,sig
   await verifyFileBatch(checks,{signal});
 }
 export {pngSizeIs};
-export const renderChannels=(report,folder)=>Object.fromEntries(channelsForReport(report).filter(k=>k!=='color').map(k=>{
-  const name=channelSpecs[k].file;
-  return [k,{file:path.join(folder,name),sha256:report.files[name],enabled:!report.activeChannels||report.activeChannels.includes(k),colorSpace:channelSpecs[k].srgb?'sRGB':'Non-Color'}];
-}));
+function locateBakedMaps(maps,folder){
+  for(const map of Object.values(maps))map.file=path.join(folder,map.file);
+  return maps;
+}
+export const renderChannels=(report,folder)=>locateBakedMaps(
+  processMaterialDelivery({action:'legacyChannels',report:deliveryReport(report)}),folder);
 export async function nativePaintMaterial(doc,report,folder,{signal}={}){
   const graph=doc.paint.materialGraph;
   if(!graph)return null;
@@ -1536,12 +1537,9 @@ export async function writeModelGlb(doc,request,folder,signal){
 }
 
 function glbStackMaps(bake,input){
-  const maps=Object.fromEntries(channelsForReport(bake).map(channel=>{
-    const name=channelSpecs[channel].file;
-    return [channel,{file:path.join(input,name),sha256:bake.files[name]}];
-  }));
-  const activeChannels=(bake.activeChannels||Object.keys(maps)).filter(channel=>Object.hasOwn(maps,channel));
-  return {maps,activeChannels};
+  const plan=bakedMaps(bake);
+  locateBakedMaps(plan.maps,input);
+  return plan;
 }
 
 async function writePaintGlb(doc,{bake,textureSetBakes,input,model,out,stage,j,run,signal}){
@@ -1561,20 +1559,10 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
   const renderOptics=bookmark?.optics==='source'?null:bookmark?.optics??doc.paint.renderOptics??null;
   const renderVisibility=Object.keys(doc.paint.renderVisibility||{}).length?doc.paint.renderVisibility:null;
   const settings=j.paintSettings,region=renderRegionPixels(doc.paint.renderRegion,settings.width,settings.height);
-  const active=report.activeChannels||legacyChannels;
-  const applied=['color','metallic','roughness','normal','emission','alpha'].filter(name=>active.includes(name));
-  const files=Object.fromEntries(applied.map(name=>['/input/'+name+'.png',path.join(input,channelSpecs[name].file)]));
-  const textureSets={};
-  for(const [name,{report:setReport}] of Object.entries(textureSetBakes??{})){
-    const directory=setBakeDirectory(name),maps={};
-    for(const channel of ['color','metallic','roughness','normal','emission','alpha']){
-      if(!setReport.activeChannels.includes(channel))continue;
-      const url='/input/'+directory+'/'+channel+'.png';
-      files[url]=path.join(input,directory,channelSpecs[channel].file);
-      maps[channel]=url;
-    }
-    textureSets[name]=maps;
-  }
+  const sets=Object.fromEntries(Object.entries(textureSetBakes??{}).map(([name,{report}])=>[name,deliveryReport(report)]));
+  const {channels:applied,textureSets,textureSetHashes,textures,files:relativeFiles}=
+    processMaterialDelivery({action:'render',report:deliveryReport(report),sets});
+  const files=Object.fromEntries(Object.entries(relativeFiles).map(([url,file])=>[url,path.join(input,file)]));
   for(const {mark} of Object.values(doc.paint.sourceMaterials||{}))if(mark)files['/input/mark-'+mark.coverage+'.png']=assetPath(doc,mark.coverage);
   files['/input/model.glb']=model.file;
   const pending=await fsp.mkdtemp(out+'-'),pngFile=path.join(pending,'render.png');
@@ -1605,10 +1593,9 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
       transparent:settings.transparent,...(settings.pngSpace?{pngSpace:settings.pngSpace}:{}),...(exrSha256?{colorSpace:settings.exrSpace?exrSpaces[settings.exrSpace].label:'scene-linear sRGB',colorInteropID:settings.exrSpace??defaultExrSpace,alphaMode:'premultiplied'}:{}),
       lighting:renderLighting,appearance:renderAppearance,optics:renderOptics,visibility:renderVisibility,
       textureSampling:result.textureSampling,
-      ...(Object.keys(textureSets).length?{textureSets:Object.fromEntries(Object.entries(textureSets).map(([name,maps])=>
-        [name,Object.fromEntries(Object.keys(maps).map(channel=>[channel,textureSetBakes[name].report.files[channelSpecs[channel].file]]))]))}:{}),
+      ...(Object.keys(textureSetHashes).length?{textureSets:textureSetHashes}:{}),
       modelSha256:model.sha256,uvSha256:model.uvSha256,materialFingerprint:report.materialFingerprint??null,
-      textures:Object.fromEntries(applied.map(name=>[name,report.files[channelSpecs[name].file]])),
+      textures,
       pngSha256,...(exrSha256?{exrSha256}:{}),sha256:exrSha256??pngSha256
     };
     atomic(path.join(pending,'validation.json'),render);
@@ -1634,47 +1621,28 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
     Object.assign(files,plan.files);
     return plan;
   }
-  async function packTexturePreset(bake,input,out,archiveFiles,prefix){
-    const preset=checkedTexturePreset(j.texturePreset),recipes=textureExportPresets[preset].files;
-    if(!recipes)return null;
-    if(paintChannels.some(key=>!bake.files[channelSpecs[key].file]))
-      throw Error('此输出预设需要八通道贴图，请重新生成 4K 预览');
-    stage(j,'生成 '+textureExportPresets[preset].label+' 贴图');
-    const sources=Object.fromEntries(paintChannels.map(key=>[key,path.join(input,channelSpecs[key].file)]));
-    const directory=path.join(out,'packed');
-    await run('texture-pack-config',{out:directory,sources,resolution:bake.resolution,files:recipes},
-      paintToolsExecutable(),['pack-textures']);
-    const files={};
-    for(const {name,colorSpace,bands,copy} of recipes){
-      const file=path.join(directory,name),member=prefix+'presets/'+preset+'/'+name;
-      archiveFiles[member]=file;
-      const sha256=await sha256File(file,{signal});
-      files[member]={sha256,colorSpace,...(bands?{bands}:{source:copy})};
-    }
-    return {version:1,preset,resolution:bake.resolution,files};
-  }
   async function archiveTextureSets(preview,input,out,files){
-    async function addStack(report,source,prefix){
-      const hashes={};
-      for(const [name,digest] of Object.entries(report.files)){
-        const member=prefix+'textures/'+name;
-        files[member]=path.join(source,name);
-        hashes[member]=digest;
-      }
-      files[prefix+'projection-report.json']=path.join(source,'report.json');
-      const packed=await packTexturePreset(report,source,path.join(out,prefix),files,prefix);
-      return {bake:{previewId:preview.id,resolution:report.resolution,files:hashes},...(packed?{textureOutput:packed}:{})};
+    const bakeReport=({files,resolution})=>({files,resolution});
+    const sets=Object.fromEntries(Object.entries(preview.textureSetBakes??{}).map(([name,{report}])=>[name,bakeReport(report)]));
+    const plan=processMaterialDelivery({action:'archive',previewId:preview.id,preset:j.texturePreset,
+      report:bakeReport(preview.paintReport),sets});
+    for(const [member,file] of Object.entries(plan.files))files[member]=path.join(input,file);
+    async function addStack({bake,directory,prefix,sources}){
+      if(!sources)return {bake};
+      stage(j,'生成 '+plan.label+' 贴图');
+      const packed=path.join(out,directory,'packed');
+      const resolved=Object.fromEntries(Object.entries(sources).map(([key,file])=>[key,path.join(input,file)]));
+      await run('texture-pack-config',{out:packed,sources:resolved,resolution:bake.resolution,preset:plan.preset,prefix},
+        paintToolsExecutable(),['pack-textures']);
+      const result=JSON.parse(await fsp.readFile(path.join(packed,'texture-report.json'),{encoding:'utf8',signal}));
+      Object.assign(files,result.files);
+      return {bake,textureOutput:result.textureOutput};
     }
-    const result=await addStack(preview.paintReport,input,'');
-    const entries=Object.entries(preview.textureSetBakes??{});
+    const result=await addStack(plan.primary);
+    const entries=Object.entries(plan.sets);
     if(entries.length){
       result.textureSets={};
-      for(const [index,[name,{directory,report}]] of entries.entries()){
-        // A numbered prefix distinguishes names that collide on a case-insensitive disk.
-        const label=Array.from(name.normalize('NFC').replace(/[^\p{L}\p{N} _-]+/gu,'-')).slice(0,48).join('').trim();
-        const target='texture-sets/'+String(index+1).padStart(2,'0')+'-'+(label||'material');
-        result.textureSets[name]={directory:target,...await addStack(report,path.join(input,directory),target+'/')};
-      }
+      for(const [name,stack] of entries)result.textureSets[name]={directory:stack.directory,...await addStack(stack)};
     }
     return result;
   }
@@ -1792,10 +1760,9 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
       expected['render.exr']=render.exrSha256;
     }
     const stacks=await archiveTextureSets(preview,input,pending,files);
-    const channelManifest=(report,prefix,active)=>Object.fromEntries(channelsForReport(report).map(key=>{
-      const spec=channelSpecs[key],enabled=active.includes(key);
-      return [key,{file:prefix+'textures/'+spec.file,sha256:report.files[spec.file],colorSpace:spec.srgb?'sRGB':'linear',active:enabled,embedded:enabled&&key!=='height'}];
-    }));
+    const channelManifest=(report,prefix,active)=>processMaterialDelivery({
+      action:'manifest',report:deliveryReport(report),prefix,active
+    });
     atomic(files['materials.json'],{format:'arachne-pbr-material',version:1,revision:doc.revision,material:doc.source.material,
       model:'model.glb',uv:'TEXCOORD_0',uvSha256:model.uvSha256,resolution:bake.resolution,
       channels:channelManifest(bake,'',activeChannels),

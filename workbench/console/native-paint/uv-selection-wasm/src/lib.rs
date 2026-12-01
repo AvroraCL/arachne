@@ -59,6 +59,7 @@ mod live_textures;
 mod live_patch;
 mod live_windows;
 mod material_graph;
+mod material_delivery;
 mod material_stack;
 mod paint_stroke;
 mod model_aliases;
@@ -117,6 +118,8 @@ mod selection_draft;
 mod selection_path;
 mod source_materials;
 mod texture_sets;
+#[path = "../../texture_presets.rs"]
+mod texture_presets;
 mod stroke_command;
 mod stroke_queue;
 mod surface_bindings;
@@ -415,6 +418,17 @@ mod wasm {
     pub unsafe extern "C" fn process_texture_sets(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::texture_sets::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn process_material_delivery(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::material_delivery::process(bytes))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn texture_preset_catalog() -> u64 {
+        reply(super::texture_presets::catalog())
     }
 
     #[no_mangle]

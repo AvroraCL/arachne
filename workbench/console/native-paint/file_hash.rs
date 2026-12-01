@@ -42,20 +42,20 @@ pub(crate) fn sha256_reader(reader: impl Read) -> io::Result<String> {
     Ok(digest_hex(sha256_digest(reader)?))
 }
 
-pub(crate) struct HashWriter<W> {
+pub struct HashWriter<W> {
     output: W,
     hash: Sha256,
 }
 
 impl<W: Write> HashWriter<W> {
-    pub(crate) fn new(output: W) -> Self {
+    pub fn new(output: W) -> Self {
         Self {
             output,
             hash: Sha256::new(),
         }
     }
 
-    pub(crate) fn finish(mut self) -> io::Result<String> {
+    pub fn finish(mut self) -> io::Result<String> {
         self.flush()?;
         Ok(digest_hex(self.hash.finalize()))
     }

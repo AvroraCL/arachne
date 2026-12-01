@@ -1,10 +1,12 @@
 //! Stream PNG channels into the workbench's engine-specific export presets.
 
+use arachne_paint::{file_hash::HashWriter, texture_presets};
 use png::{BitDepth, ColorType, Decoder, DeflateCompression, Encoder, Filter, Info, ScaledFloat, SrgbRenderingIntent};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
-use std::io::{BufReader, BufWriter, Write};
+use std::fs::{self, File};
+use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Component, Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -15,12 +17,17 @@ struct Config {
     out: PathBuf,
     resolution: [u32; 2],
     sources: HashMap<String, PathBuf>,
-    files: Vec<Recipe>,
+    files: Option<Vec<Recipe>>,
+    preset: Option<String>,
+    #[serde(default)]
+    prefix: String,
 }
 
 #[derive(Deserialize)]
 struct Recipe {
     name: String,
+    #[serde(rename = "colorSpace")]
+    color_space: Option<Space>,
     #[serde(flatten)]
     operation: Operation,
 }
@@ -29,14 +36,10 @@ struct Recipe {
 #[serde(untagged)]
 enum Operation {
     Copy { copy: String },
-    Merge {
-        bands: Vec<Band>,
-        #[serde(rename = "colorSpace")]
-        color_space: Space,
-    },
+    Merge { bands: Vec<Band> },
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 enum Space {
     #[serde(rename = "sRGB")]
     Srgb,
@@ -44,7 +47,7 @@ enum Space {
     Linear,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 enum Band {
     Constant(u8),
@@ -181,7 +184,7 @@ fn decode_recipe<'a>(
     }).collect()
 }
 
-fn merge(config: &Config, bands: &[Band], color_space: &Space, target: &Path) -> Result<()> {
+fn merge(config: &Config, bands: &[Band], color_space: &Space, target: &Path) -> Result<String> {
     let [width, height] = config.resolution;
     let mut info = Info::with_size(width, height);
     info.color_type = match bands.len() {
@@ -199,8 +202,8 @@ fn merge(config: &Config, bands: &[Band], color_space: &Space, target: &Path) ->
     let plan = decode_recipe(config, bands, &mut sources)?;
     let row_size = (width as usize).checked_mul(plan.len()).ok_or("贴图尺寸超出像素缓冲范围")?;
     let mut row = vec![0u8; row_size];
-    let output = OpenOptions::new().write(true).create_new(true).open(target)?;
-    let mut encoder = Encoder::with_info(BufWriter::new(output), info)?;
+    let mut output = HashWriter::new(BufWriter::new(File::create_new(target)?));
+    let mut encoder = Encoder::with_info(&mut output, info)?;
     encoder.set_filter(Filter::Adaptive);
     encoder.set_deflate_compression(DeflateCompression::Level(3));
     let mut png = encoder.write_header()?;
@@ -228,26 +231,57 @@ fn merge(config: &Config, bands: &[Band], color_space: &Space, target: &Path) ->
     }
     stream.finish()?;
     png.finish()?;
-    Ok(())
+    Ok(output.finish()?)
 }
 
 pub(crate) fn pack_config(path: &Path) -> Result<()> {
     let config: Config = serde_json::from_reader(BufReader::new(File::open(path)?))?;
+    let preset_recipes: Vec<Recipe>;
+    let recipes = if let Some(preset) = config.preset.as_deref() {
+        let files = texture_presets::catalog().get(preset).and_then(|entry| entry.get("files"))
+            .ok_or(texture_presets::INVALID)?;
+        preset_recipes = serde_json::from_value(files.clone())?;
+        &preset_recipes
+    } else {
+        config.files.as_ref().ok_or(texture_presets::INVALID)?
+    };
     fs::create_dir_all(config.out.parent().ok_or("贴图输出路径无效")?)?;
     fs::create_dir(&config.out)?;
-    for item in &config.files {
+    let mut members = Map::new();
+    let mut outputs = Map::new();
+    for item in recipes {
         let mut name = Path::new(&item.name).components();
         if !matches!(name.next(), Some(Component::Normal(_))) || name.next().is_some() {
             return Err("贴图输出文件名无效".into());
         }
         let target = config.out.join(&item.name);
-        match &item.operation {
+        let (sha256, mut report) = match &item.operation {
             Operation::Copy { copy } => {
                 let source = config.sources.get(copy).ok_or("贴图输出缺少对应的源贴图")?;
-                fs::copy(source, target)?;
+                let mut target = HashWriter::new(BufWriter::new(File::create_new(&target)?));
+                io::copy(&mut File::open(source)?, &mut target)?;
+                (target.finish()?, json!({"source":copy}))
             }
-            Operation::Merge { bands, color_space } => merge(&config, bands, color_space, &target)?,
+            Operation::Merge { bands } => {
+                let space = item.color_space.as_ref().ok_or("贴图输出色彩空间无效")?;
+                (merge(&config, bands, space, &target)?, json!({"bands":bands}))
+            }
+        };
+        if let Some(preset) = config.preset.as_deref() {
+            let member = format!("{}presets/{preset}/{}", config.prefix, item.name);
+            report["sha256"] = json!(sha256);
+            report["colorSpace"] = json!(item.color_space);
+            members.insert(member.clone(), json!(target));
+            outputs.insert(member, report);
         }
+    }
+    if let Some(preset) = config.preset.as_deref() {
+        let file = File::create_new(config.out.join("texture-report.json"))?;
+        let mut writer = BufWriter::new(file);
+        serde_json::to_writer(&mut writer, &json!({"files":Value::Object(members),"textureOutput":{
+            "version":1,"preset":preset,"resolution":config.resolution,"files":Value::Object(outputs)
+        }}))?;
+        writer.flush()?;
     }
     Ok(())
 }

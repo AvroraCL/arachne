@@ -5,6 +5,7 @@ import os from 'node:os';
 import net from 'node:net';
 import {once} from 'node:events';
 import {spawn,execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {pythonExecutable} from '../python-runtime.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
@@ -90,6 +91,77 @@ async function verifyTextureCommands(doc,route){
   assert.deepEqual(await frame('Latch'),masked);
   assert.deepEqual(await frame('Shell'),shell);
   console.log('PASS textured slot seeding, source roughness, independent UV masks, undo, redo and reopened pixels');
+  const glbSmoke=process.argv.includes('--glb-smoke'),archiveSmoke=process.argv.includes('--archive-smoke');
+  if(!glbSmoke&&!archiveSmoke)return;
+  const finished=({id})=>until(async()=>{
+    const job=await json(route+'/jobs/'+id);
+    if(['failed','interrupted','cancelled'].includes(job.status))throw Error(job.error);
+    return job.status==='completed'&&job;
+  },id);
+  const preview=await finished(await json(paint+'/preview',{revision:doc.revision}));
+  if(glbSmoke){
+    const delivery=await finished(await json(paint+'/export-glb',{revision:doc.revision,previewId:preview.id,confirmed:true}));
+    const response=await fetch(origin+delivery.glbUrl);
+    assert.equal(response.status,200);
+    const bytes=Buffer.from(await response.arrayBuffer()),jsonSize=bytes.readUInt32LE(12);
+    const gltf=JSON.parse(bytes.toString('utf8',20,20+jsonSize));
+    assert.deepEqual(gltf.materials.map(({name})=>name),['Shell','Latch']);
+    const viewFor=index=>gltf.bufferViews[gltf.images[gltf.textures[index].source].bufferView];
+    const starts=new Set();
+    for(const {pbrMetallicRoughness:pbr} of gltf.materials){
+      for(const map of [pbr.baseColorTexture,pbr.metallicRoughnessTexture]){
+        const view=viewFor(map.index),start=28+jsonSize+(view.byteOffset??0);
+        assert.equal(bytes.toString('ascii',start+12,start+16),'IHDR');
+        assert.deepEqual([bytes.readUInt32BE(start+16),bytes.readUInt32BE(start+20)],[4096,4096]);
+        starts.add(start);
+      }
+    }
+    assert.equal(starts.size,4);
+    console.log('PASS both 4K material stacks embedded in the exported GLB');
+  }
+  if(archiveSmoke){
+    const {unzipSync}=await import('three/addons/libs/fflate.module.js');
+    for(const [texturePreset,mask,normal,bands] of [
+      ['unreal-orm','ORM.png','Normal_DirectX.png',['ao','roughness','metallic']],
+      ['unity-hdrp','MaskMap.png','Normal_OpenGL.png',['metallic','ao',0,'!roughness']]
+    ]){
+      const delivery=await finished(await json(paint+'/export-textures',{
+        revision:doc.revision,previewId:preview.id,confirmed:true,texturePreset
+      }));
+      const response=await fetch(origin+delivery.packageUrl);
+      assert.equal(response.status,200);
+      const bytes=Buffer.from(await response.arrayBuffer());
+      const archive=unzipSync(bytes,{filter:({name})=>name==='project-report.json'||name.endsWith('.png')});
+      const report=JSON.parse(Buffer.from(archive['project-report.json']));
+      const latch=report.textureSets.Latch;
+      assert.equal(latch.directory,'texture-sets/01-Latch');
+      for(const [stack,prefix] of [[report,''],[latch,latch.directory+'/']]){
+        const member=prefix+'presets/'+texturePreset+'/';
+        const outputs=stack.textureOutput.files;
+        assert.deepEqual(outputs[member+mask].bands,bands);
+        for(const name of [mask,normal,'BaseColor.png','Emissive.png','Height.png']){
+          const file=member+name,png=Buffer.from(archive[file]);
+          const hash=createHash('sha256').update(png).digest('hex');
+          assert.equal(outputs[file].sha256,hash);
+          assert.equal(report.fileSha256[file],hash);
+          assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[4096,4096]);
+        }
+        if(texturePreset==='unity-hdrp')
+          assert.deepEqual(archive[member+normal],archive[prefix+'textures/f_16xl_normal.png']);
+      }
+      assert.notDeepEqual(archive['presets/'+texturePreset+'/BaseColor.png'],
+        archive[latch.directory+'/presets/'+texturePreset+'/BaseColor.png']);
+      if(texturePreset==='unity-hdrp'){
+        const restored=await fetch(origin+'/api/projects/paint-import',{
+          method:'POST',headers:{Origin:origin,'Content-Type':'application/zip'},body:bytes
+        });
+        const next=await restored.json();
+        assert.equal(restored.status,201,JSON.stringify(next).slice(0,200));
+        assert.deepEqual(next.paint.textureSets.Latch,doc.paint.textureSets.Latch);
+      }
+    }
+    console.log('PASS Unreal and Unity ZIP members match both frozen 4K texture stacks and the project reopens');
+  }
 }
 
 async function verifyBrowser(doc,route){

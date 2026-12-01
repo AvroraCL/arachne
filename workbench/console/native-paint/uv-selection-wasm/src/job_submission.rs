@@ -1,5 +1,6 @@
 //! Build job records and match repeated requests to their frozen settings.
 use super::render_options::{path_trace, Catalog};
+use super::texture_presets;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -21,7 +22,6 @@ pub(super) enum Request {
         previous: Value,
         prior: Value,
         options: Value,
-        presets: Vec<String>,
     },
     Batch {
         revision: f64,
@@ -48,13 +48,6 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
-fn texture_preset<'a>(value: Option<&'a Value>, presets: &[String]) -> Result<&'a str> {
-    value
-        .map_or(Some("separate"), Value::as_str)
-        .filter(|id| presets.iter().any(|preset| preset.as_str() == *id))
-        .ok_or_else(|| "贴图输出预设无效".into())
-}
-
 impl Request {
     pub(super) fn plan(self, catalog: &Catalog) -> Result<Value> {
         let empty = json!({});
@@ -66,7 +59,6 @@ impl Request {
                 previous,
                 prior,
                 options,
-                presets,
             } => {
                 let settings = matches!(job_type.as_str(), "paint-render" | "paint-export")
                     .then(|| {
@@ -83,7 +75,7 @@ impl Request {
                         } else {
                             &previous
                         };
-                        texture_preset(source.get("texturePreset"), &presets)
+                        texture_presets::select(source.get("texturePreset"))
                     })
                     .transpose()?;
                 let export = texture.is_some() || job_type == "paint-glb-export";
@@ -115,7 +107,7 @@ impl Request {
                         return Err("请求编号已用于其他 4K 预览".into());
                     }
                     if let Some(texture) = texture {
-                        if texture_preset(prior.get("texturePreset"), &presets)? != texture {
+                        if texture_presets::select(prior.get("texturePreset"))? != texture {
                             return Err("请求编号已用于其他贴图输出预设".into());
                         }
                     }

@@ -17,10 +17,49 @@ import {applyProjectLens,projectFrame} from '../public/path-trace-camera.mjs';
 import {checkRenderOptics,matchesRenderOptics,renderOpticsDefaults} from '../public/render-optics.mjs';
 import {checkRenderAppearance,displayParameters,matchesRenderAppearance,renderAppearanceDefaults} from '../public/render-appearance.mjs';
 import {cyclesLightPathDefaults} from '../public/cycles-light-paths.mjs';
-import {planRenderTextures} from '../public/uv-selection-geometry.mjs';
+import {planRenderTextures,processMaterialDelivery} from '../public/uv-selection-geometry.mjs';
 
 const camera={projection:'perspective',eye:[12,6,12],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:20};
 const advancedDefaults={device:'auto',adaptive:true,noiseThreshold:.01,maxBounces:12,transparent:false};
+test('baked channel delivery keeps slot paths, hashes and destination-specific channel rules aligned',()=>{
+  const names={color:'f_16xl_BaseColor.png',metallic:'f_16xl_metallic.png',roughness:'f_16xl_roughness.png',
+    alpha:'f_16xl_alpha.png',height:'f_16xl_height.png',ao:'f_16xl_ao.png'};
+  const report={files:Object.fromEntries(Object.entries(names).map(([k,file])=>[file,createHash('sha256').update(k).digest('hex')]))};
+  const slot='闩锁/A',directory='sets/'+createHash('sha256').update(slot).digest('hex');
+  assert.equal(processMaterialDelivery({action:'directory',name:slot}),directory);
+  const secondary={...report,activeChannels:['height','color','alpha','ao']};
+  const plan=processMaterialDelivery({action:'render',report,sets:{[slot]:secondary}});
+  assert.deepEqual(plan.channels,['color','metallic','roughness']);
+  assert.deepEqual(plan.textureSets[slot],{color:'/input/'+directory+'/color.png',alpha:'/input/'+directory+'/alpha.png'});
+  assert.equal(plan.files[plan.textureSets[slot].color],directory+'/'+names.color);
+  assert.equal(plan.textureSetHashes[slot].color,report.files[names.color]);
+  assert.equal(Object.hasOwn(plan.textureSetHashes[slot],'height'),false);
+  const {maps,activeChannels}=processMaterialDelivery({action:'maps',report:secondary});
+  assert.deepEqual(activeChannels,secondary.activeChannels);
+  assert.deepEqual(maps.ao,{file:names.ao,sha256:report.files[names.ao]});
+  const manifest=processMaterialDelivery({action:'manifest',report:secondary,prefix:'slot/',active:activeChannels});
+  assert.deepEqual(manifest.height,{file:'slot/textures/'+names.height,sha256:report.files[names.height],
+    colorSpace:'linear',active:true,embedded:false});
+  assert.equal(manifest.color.colorSpace,'sRGB');
+  assert.equal(manifest.roughness.active,false);
+  assert.throws(()=>processMaterialDelivery({action:'render',report:{files:{},activeChannels:['color']},sets:{}}),
+    /烘焙贴图报告无效/);
+});
+test('material archive plans keep numbered Unicode directories and reject incomplete packed inputs',()=>{
+  const files={'f_16xl_BaseColor.png':'color-hash'},report={files,resolution:[4096,4096]};
+  const name='Cafe\u0301///壳',directory='sets/'+createHash('sha256').update(name).digest('hex');
+  const args={action:'archive',previewId:'preview',report,sets:{[name]:report,'Café-壳':report}};
+  const plan=processMaterialDelivery(args);
+  assert.equal(plan.preset,'separate');
+  assert.equal(plan.sets[name].directory,'texture-sets/01-Café-壳');
+  assert.equal(plan.sets['Café-壳'].directory,'texture-sets/02-Café-壳');
+  const prefix=plan.sets[name].prefix;
+  assert.equal(plan.files[prefix+'projection-report.json'],directory+'/report.json');
+  assert.equal(plan.files[prefix+'textures/f_16xl_BaseColor.png'],directory+'/f_16xl_BaseColor.png');
+  assert.equal(plan.sets[name].bake.files[prefix+'textures/f_16xl_BaseColor.png'],'color-hash');
+  assert.throws(()=>processMaterialDelivery({...args,preset:'unreal-orm'}),/需要八通道/);
+  assert.throws(()=>processMaterialDelivery({...args,preset:null}),/输出预设无效/);
+});
 test('render texture budgets keep source extents and reduce only oversized uploads',()=>{
   const limits={width:384,height:384,maxEdge:8192,maxLayers:32,software:false};
   assert.deepEqual(planRenderTextures([[4096,64],[64,64]],limits),

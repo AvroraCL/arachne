@@ -26,6 +26,10 @@ pub(super) fn paint_channel_type(key: &str) -> Option<&'static str> {
     SCHEMA.ui["channels"][key]["type"].as_str()
 }
 
+pub(super) fn paint_channel_catalog() -> &'static Map<String, Value> {
+    SCHEMA.ui["channels"].as_object().unwrap()
+}
+
 pub(super) fn valid_brush_image(asset: &Value) -> bool {
     let [width, height] = ["width", "height"].map(|key| asset[key].as_f64().unwrap_or(0.0));
     asset["purpose"] != "selection"
