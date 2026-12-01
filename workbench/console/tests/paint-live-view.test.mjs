@@ -2,10 +2,34 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createLiveView,sampleMaterialFrame} from '../public/paint-live-view.mjs';
 import {canvasCoordinates,canvasMatrix,orientImageCanvas} from '../public/image-canvas-coordinates.mjs';
-import {imageLivePatchPlan,layoutDamage,savedLayerDamage} from '../public/image-layout.mjs';
+import {imageLivePatchPlan,layoutDamage,placedImageBounds,savedLayerDamage,unionImageBounds} from '../public/image-layout.mjs';
+import {imageOpacityPlan} from '../public/image-opacity-plan.mjs';
 import {moveSource} from '../public/image-move-preview.mjs';
 import {createMoveFramePlan,imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,liveTileRows,opacityPreviewSize,planImageFrameHandoff,planLiveFrameRequest,prepareImageOpacityPacket,shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
 import {processThumbnailPreview as thumbnail} from '../public/uv-selection-geometry.mjs';
+
+test('opacity planes crop only when every layer has known ordinary bounds',()=>{
+  const shape={kind:'shape',visible:true,opacity:.65,blend:'normal',x:.5,y:.5,scale:1,rotation:0,stretch:[1,1],
+    shape:{kind:'rectangle',width:2048,height:2048,fill:'#354f6e'}};
+  const base={...shape,id:'base'},mark={...shape,id:'mark',x:.4,scale:.25,rotation:24,stretch:[1,.6]};
+  const label={...mark,id:'label',kind:'image',asset:'photo',x:.58,y:.35,rotation:-16,blend:'overlay'};
+  const gradient={...mark,id:'gradient',kind:'gradient',gradient:{clip:[.2,.3,.7,.8]},gradientTransform:[.8,.15,-.1,.65,.05,.04]};
+  const invert={id:'invert',kind:'adjustment',visible:true,opacity:.6,blend:'normal',adjustment:{type:'invert'}};
+  const assets={photo:{width:960,height:240}};
+  const image={width:4096,height:4096,colorSpace:'srgb',layers:[base,mark,gradient,label,invert]};
+  const plan=imageOpacityPlan(image,'base',assets);
+  assert.deepEqual(plan.planes,[
+    {ids:['mark','gradient'],mode:'normal',bounds:unionImageBounds([placedImageBounds(mark,assets),placedImageBounds(gradient,assets)])},
+    {ids:['label'],mode:'overlay',bounds:placedImageBounds(label,assets)},
+    {ids:['invert'],mode:'invert',opacity:.6,bounds:null}
+  ]);
+  assert.equal(Object.hasOwn(imageOpacityPlan(image,'base').planes[0],'bounds'),false);
+  const withStyle={...mark,styles:{shadow:{enabled:true}}};
+  const withWarp={...label,warp:{mode:'distort'}};
+  const uncropped=imageOpacityPlan({...image,layers:[base,withStyle,gradient,withWarp,invert]},'base',assets);
+  assert.deepEqual(uncropped.planes.map(plane=>plane.bounds),[null,null,null]);
+  assert.equal(imageOpacityPlan(image,'base',{}).planes[1].bounds,null);
+});
 
 test('layer thumbnails track visible inputs, reuse recent pixels and retry only recoverable responses',()=>{
   const layer={kind:'shape',shape:{fill:'#aaccee'},maskEnabled:true,maskBase:'mask-id',maskFeather:2};

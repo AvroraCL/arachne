@@ -1,4 +1,3 @@
-import {placedImageBounds,unionImageBounds} from './public/image-layout.mjs';
 import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
 import {documentFrame} from './public/image-document-size.mjs';
 import {libraryFill} from './public/smart-material-placement.mjs';
@@ -450,7 +449,7 @@ export function imageDocumentInput(doc,{revision,documentId,operation,operations
   const next=edits.length?applyOperations(structuredClone(doc),edits):doc;
   if(!Object.hasOwn(next.paint.imageDocuments??{},documentId))throw Error('图像文档不存在');
   const image=next.paint.imageDocuments[documentId];
-  const opacityPlan=opacityLayer===undefined?null:imageOpacityPlan(image,opacityLayer);
+  const opacityPlan=opacityLayer===undefined?null:imageOpacityPlan(image,opacityLayer,next.paint.assets??{});
   if(opacityLayer!==undefined&&!opacityPlan)throw Error('不透明度交互预览参数无效');
   const {layers,assets,thumbnail,size}=prepareImagePreview(image.layers,{
     inspect:inspectMask||undefined,isolated:isolatedImageLayer||undefined,beforeAdjustment:beforeImageLayer,
@@ -468,13 +467,7 @@ export function imageDocumentInput(doc,{revision,documentId,operation,operations
     ...(thumbnail?{imageThumbnail:true}:{}),...(size?{imageViewSize:size}:{}),
     imageInspectMask:inspectMask,...(histogram?{imageHistogram:true}:{}),...(hueSample!==undefined?{imageHueSample:hueSample}:{}),
     ...(brushTile?{imageBrushTile:brushTile}:{}),...(window?{imageWindow:window}:{}),...(windowOnly?{imageWindowOnly:true}:{}),
-    ...(opacityPlan?{imageOpacityPlanes:opacityPlan.planes.map(plane=>{
-      const bounds=plane.mode==='invert'?[]:plane.ids.map(id=>{
-        const layer=image.layers.find(item=>item.id===id);
-        return layer.warp||Object.values(layer.styles??{}).some(style=>style.enabled)?null:placedImageBounds(layer,next.paint.assets);
-      });
-      return {...plane,bounds:bounds.every(Boolean)?unionImageBounds(bounds):null};
-    })}:{}),
+    ...(opacityPlan?{imageOpacityPlanes:opacityPlan.planes}:{}),
     liveResolution:resolution,
     liveFormat:'rgba'
   };

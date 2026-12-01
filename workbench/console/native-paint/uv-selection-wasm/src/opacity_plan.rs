@@ -1,5 +1,9 @@
 //! Layer order and eligibility for the live backdrop opacity compositor.
 
+use super::{
+    layout::{bounds_union, clip_bounds, Bounds},
+    placement::{Affine, Placement, IDENTITY_IMAGE_SPACE},
+};
 use crate::document_dimensions::GRID;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -12,6 +16,8 @@ struct Image<'a> {
     width: f64,
     height: f64,
     frame: Option<[f64; 4]>,
+    #[serde(default)]
+    include_bounds: bool,
     #[serde(borrow)]
     layers: Vec<Layer<'a>>,
 }
@@ -36,6 +42,9 @@ struct Layer<'a> {
     x: Option<f64>,
     y: Option<f64>,
     stretch: Option<[f64; 2]>,
+    pixel_size: Option<[f64; 2]>,
+    gradient_clip: Option<Bounds>,
+    gradient_transform: Option<[f64; 6]>,
     styles: Option<HashMap<&'a str, Style>>,
     adjustment_type: Option<&'a str>,
     #[serde(borrow)]
@@ -65,6 +74,33 @@ impl Layer<'_> {
             .as_ref()
             .is_some_and(|styles| styles.values().any(|style| style.enabled))
     }
+
+    fn bounds(&self) -> Option<Bounds> {
+        if self.warp || self.has_effects() {
+            return None;
+        }
+        if self.kind == "gradient" {
+            return Some(self.gradient_clip.map_or([0., 0., 1., 1.], |clip| {
+                clip_bounds(
+                    clip,
+                    Affine(self.gradient_transform.unwrap_or(IDENTITY_IMAGE_SPACE)),
+                )
+            }));
+        }
+        let [width, height] = self.pixel_size?;
+        Some(
+            Placement {
+                width,
+                height,
+                x: self.x?,
+                y: self.y?,
+                scale: self.scale?,
+                stretch: self.stretch.unwrap_or([1.; 2]),
+                rotation: self.rotation,
+            }
+            .bounds(),
+        )
+    }
 }
 
 #[derive(Serialize)]
@@ -79,6 +115,8 @@ struct Plane<'a> {
     ids: Vec<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     opacity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bounds: Option<Option<Bounds>>,
 }
 
 type Children<'a, 'layer> = HashMap<Option<&'a str>, Vec<&'layer Layer<'a>>>;
@@ -88,6 +126,7 @@ fn collect<'a>(
     parent: Option<&'a str>,
     base: &str,
     planes: &mut Vec<Plane<'a>>,
+    include_bounds: bool,
 ) -> Option<()> {
     for layer in children.get(&parent).into_iter().flatten() {
         if layer.id == base || !layer.visible || layer.opacity == 0. {
@@ -104,7 +143,7 @@ fn collect<'a>(
             {
                 return None;
             }
-            collect(children, Some(layer.id), base, planes)?;
+            collect(children, Some(layer.id), base, planes, include_bounds)?;
             continue;
         }
         let (mode, opacity) = if layer.kind == "adjustment" {
@@ -121,11 +160,26 @@ fn collect<'a>(
                 _ => return None,
             }
         };
+        let bounds = include_bounds.then(|| {
+            if mode == "invert" {
+                None
+            } else {
+                layer.bounds()
+            }
+        });
         if let Some(last) = planes
             .last_mut()
             .filter(|last| mode == "normal" && last.mode == mode)
         {
             last.ids.push(layer.id);
+            if include_bounds {
+                last.bounds = Some(
+                    last.bounds
+                        .flatten()
+                        .zip(bounds.flatten())
+                        .map(|(a, b)| bounds_union(a, b)),
+                );
+            }
         } else {
             if planes.len() == 8 {
                 return None;
@@ -134,6 +188,7 @@ fn collect<'a>(
                 mode,
                 ids: vec![layer.id],
                 opacity,
+                bounds,
             });
         }
     }
@@ -185,6 +240,6 @@ pub(super) fn plan(input: &[u8]) -> Option<Plan<'_>> {
     }
     let fill = shape.fill.filter(|fill| !fill.is_empty())?;
     let mut planes = Vec::new();
-    collect(&children, None, base.id, &mut planes)?;
+    collect(&children, None, base.id, &mut planes, image.include_bounds)?;
     Some(Plan { fill, planes })
 }

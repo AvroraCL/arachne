@@ -1,10 +1,47 @@
 //! Placement and authored canvas transforms for editable image layers.
 
-use super::Point;
+use super::{
+    layout::{bounds_union, point_bounds, Bounds},
+    Point,
+};
+use serde::Deserialize;
 use std::f64::consts::PI;
 use std::slice::from_raw_parts_mut;
 
 pub(super) const IDENTITY_IMAGE_SPACE: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+#[derive(Deserialize)]
+pub(super) struct Placement {
+    pub(super) width: f64,
+    pub(super) height: f64,
+    pub(super) x: f64,
+    pub(super) y: f64,
+    pub(super) scale: f64,
+    pub(super) stretch: Point,
+    pub(super) rotation: f64,
+}
+
+impl Placement {
+    pub(super) fn bounds(&self) -> Bounds {
+        let mut placement = [[0.0; 6]; 2];
+        prepare_image_placement(
+            &mut placement,
+            self.width,
+            self.height,
+            self.scale,
+            self.stretch[0],
+            self.stretch[1],
+            self.rotation,
+            self.x,
+            self.y,
+        );
+        [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+            .into_iter()
+            .map(|point| point_bounds(placed_image_point(placement[0], point)))
+            .reduce(bounds_union)
+            .unwrap()
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Affine(pub(super) [f64; 6]);
@@ -73,7 +110,10 @@ pub unsafe extern "C" fn place_image_points(data: *mut f64, count: usize, invers
 
 pub(super) fn unplace_image_point([width, height, c, s, x, y]: [f64; 6], [u, v]: Point) -> Point {
     let (dx, dy) = (u - x, v - y);
-    [0.5 + (dx * c + dy * s) / width, 0.5 + (-dx * s + dy * c) / height]
+    [
+        0.5 + (dx * c + dy * s) / width,
+        0.5 + (-dx * s + dy * c) / height,
+    ]
 }
 
 pub(super) fn placed_image_point([width, height, c, s, x, y]: [f64; 6], [u, v]: Point) -> Point {

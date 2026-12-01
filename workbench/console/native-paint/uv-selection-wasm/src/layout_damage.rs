@@ -1,8 +1,8 @@
 //! Determine the canvas region affected by draft and saved layer moves.
 
 use super::{
-    layout::{bounds_union, point_bounds, transform_image_layout_bounds, Bounds},
-    placement::{placed_image_point, prepare_image_placement},
+    layout::{bounds_union, transform_image_layout_bounds, Bounds},
+    placement::Placement,
     Point,
 };
 use serde::Deserialize;
@@ -21,39 +21,6 @@ pub(super) const PROPERTIES: &[&str] = &[
     "rotation",
     "stretch",
 ];
-
-#[derive(Deserialize)]
-struct Placement {
-    width: f64,
-    height: f64,
-    x: f64,
-    y: f64,
-    scale: f64,
-    stretch: Point,
-    rotation: f64,
-}
-
-impl Placement {
-    fn bounds(&self) -> Bounds {
-        let mut placement = [[0.0; 6]; 2];
-        prepare_image_placement(
-            &mut placement,
-            self.width,
-            self.height,
-            self.scale,
-            self.stretch[0],
-            self.stretch[1],
-            self.rotation,
-            self.x,
-            self.y,
-        );
-        [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
-            .into_iter()
-            .map(|point| point_bounds(placed_image_point(placement[0], point)))
-            .reduce(bounds_union)
-            .unwrap()
-    }
-}
 
 #[derive(Deserialize)]
 struct Layer {

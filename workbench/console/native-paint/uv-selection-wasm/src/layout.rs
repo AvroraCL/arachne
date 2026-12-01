@@ -137,12 +137,15 @@ pub extern "C" fn transform_image_layout_bounds(
 pub extern "C" fn map_image_layout_clip(values: &mut [f64; 10]) {
     let clip: Bounds = values[..4].try_into().unwrap();
     let matrix = Affine(values[4..].try_into().unwrap());
-    let bounds = corners(clip)
+    values[..4].copy_from_slice(&clip_bounds(clip, matrix));
+}
+
+pub(super) fn clip_bounds(clip: Bounds, matrix: Affine) -> Bounds {
+    corners(clip)
         .map(|point| point_bounds(matrix.apply(point)))
         .into_iter()
         .reduce(bounds_union)
-        .unwrap();
-    values[..4].copy_from_slice(&bounds);
+        .unwrap()
 }
 
 fn arrange_layout(offsets: &mut [f64], bounds: &[Bounds], axis: usize, mode: usize) {
