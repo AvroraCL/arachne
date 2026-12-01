@@ -1,6 +1,7 @@
 //! Validation shared by saved UV selection and image-selection commands.
 
 use super::{MAX_POINTS, MAX_RINGS, MIN_EXTENT};
+use crate::pen_path::PenPath;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -11,6 +12,26 @@ pub(super) const SAVED_SELECTION_FIELDS: &[&str] = &[
 const ATTRIBUTES: &str = "不支持的属性";
 const INVALID: &str = "选区参数无效";
 const INVALID_TRANSFORM: &str = "选区变换参数无效";
+const INVALID_SAMPLE: &str = "选区取样参数无效";
+const INVALID_EDGE: &str = "局部修边参数无效";
+const INVALID_EDIT: &str = "选区修改参数无效";
+const SAMPLE_FIELDS: &[&str] = &[
+    "revision",
+    "documentId",
+    "layerId",
+    "source",
+    "point",
+    "tolerance",
+    "contiguous",
+    "operation",
+    "previous",
+    "pixels",
+    "candidate",
+    "transform",
+    "path",
+    "feather",
+    "edge",
+];
 const TRANSFORM_FIELDS: &[&str] = &[
     "rect",
     "offset",
@@ -243,6 +264,156 @@ fn saved_material_selection(value: &Value) -> Result<(), &'static str> {
     clipped_shape(value, "clearUV", false).ok_or(INVALID)
 }
 
+fn fields(value: &Value, allowed: &[&str]) -> Result<(), &'static str> {
+    value
+        .as_object()
+        .filter(|object| object.keys().all(|key| allowed.contains(&key.as_str())))
+        .map(|_| ())
+        .ok_or(ATTRIBUTES)
+}
+
+fn unit_point(value: &Value) -> bool {
+    vector::<2>(value).is_some_and(|point| point.into_iter().all(|n| (0.0..=1.0).contains(&n)))
+}
+
+fn integer(value: &Value, min: f64, max: f64) -> bool {
+    value
+        .as_f64()
+        .is_some_and(|n| n.fract() == 0.0 && (min..=max).contains(&n))
+}
+
+fn local_edge(value: &Value, refining: bool) -> Result<(), &'static str> {
+    fields(
+        value,
+        &[
+            "points",
+            "radius",
+            "amount",
+            "layerId",
+            "foreground",
+            "background",
+        ],
+    )?;
+    let hints = [value.get("foreground"), value.get("background")];
+    let valid_hints = match value.get("layerId") {
+        Some(layer) => layer.is_string() && hints.into_iter().flatten().all(unit_point),
+        None => hints.into_iter().all(|hint| hint.is_none()),
+    };
+    let valid_points = value["points"]
+        .as_array()
+        .is_some_and(|points| (1..=2048).contains(&points.len()) && points.iter().all(unit_point));
+    if !refining
+        || !valid_points
+        || !integer(&value["radius"], 2.0, 512.0)
+        || !integer(&value["amount"], -64.0, 64.0)
+        || !valid_hints
+    {
+        return Err(INVALID_EDGE);
+    }
+    Ok(())
+}
+
+fn validate_sample(value: &Value) -> Result<(), &'static str> {
+    fields(value, SAMPLE_FIELDS)?;
+    let source = value["source"].as_str().ok_or(INVALID_SAMPLE)?;
+    match source {
+        "wand" | "colorRange" => {
+            let contiguous = value.get("contiguous");
+            if !unit_point(&value["point"])
+                || !integer(&value["tolerance"], 0.0, 255.0)
+                || if source == "wand" {
+                    contiguous.is_none_or(|v| !v.is_boolean())
+                } else {
+                    contiguous.is_some()
+                }
+            {
+                return Err(INVALID_SAMPLE);
+            }
+        }
+        "alpha" | "visibleAlpha" | "mask" | "refine" | "path" => {
+            if ["point", "tolerance", "contiguous"]
+                .iter()
+                .any(|key| value.get(key).is_some())
+            {
+                return Err(INVALID_SAMPLE);
+            }
+        }
+        _ => return Err(INVALID_SAMPLE),
+    }
+
+    let path = value.get("path");
+    let feather = value.get("feather");
+    let valid_path = if source == "path" {
+        path.and_then(|path| PenPath::deserialize(path).ok())
+            .is_some_and(|path| path.closed && path.valid())
+            && value.get("layerId").is_none()
+            && feather.is_none_or(|feather| integer(feather, 0.0, 256.0))
+    } else {
+        path.is_none() && feather.is_none()
+    };
+    if !valid_path {
+        return Err("请选择有效的闭合路径");
+    }
+
+    let refining = source == "refine";
+    let operation = value["operation"].as_str().unwrap_or_default();
+    if operation == "localEdge" {
+        local_edge(&value["edge"], refining)?;
+    } else if value.get("edge").is_some() {
+        return Err(INVALID_EDGE);
+    }
+    let combine = matches!(operation, "add" | "subtract" | "intersect");
+    let pixels = value.get("pixels");
+    match operation {
+        "replace" | "add" | "subtract" | "intersect" => {
+            if pixels.is_some() {
+                return Err(INVALID_EDIT);
+            }
+        }
+        "expand" | "contract" | "smooth" if refining => {
+            if pixels.is_none_or(|pixels| !integer(pixels, 1.0, 256.0)) {
+                return Err(INVALID_EDIT);
+            }
+        }
+        "invert" | "reshape" | "localEdge" if refining && pixels.is_none() => {}
+        _ => return Err(INVALID_EDIT),
+    }
+    let previous = value.get("previous");
+    let candidate = value.get("candidate");
+    for selection in [previous, candidate].into_iter().flatten() {
+        fields(
+            selection,
+            &["rect", "polygon", "regions", "feather", "coverage"],
+        )?;
+        clipped_shape(selection, "rect", true).ok_or("当前选区无效")?;
+    }
+    let reshape = value.get("transform");
+    if candidate.is_some() != (refining && combine) || reshape.is_some() != (operation == "reshape")
+    {
+        return Err(INVALID_EDIT);
+    }
+    if let Some(reshape) = reshape {
+        fields(reshape, &["offset", "scale", "angle", "pivot"])?;
+        if !unit_point(&reshape["pivot"]) {
+            return Err("选区变换中心无效");
+        }
+        if previous.is_none() || transform(reshape).is_none() {
+            return Err(INVALID_TRANSFORM);
+        }
+    }
+    if refining
+        && (value.get("layerId").is_some()
+            || previous.is_none()
+                && matches!(
+                    operation,
+                    "expand" | "contract" | "smooth" | "localEdge" | "replace"
+                ))
+    {
+        return Err("请先在画布上建立选区");
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "action")]
 enum EditValidation {
@@ -250,6 +421,8 @@ enum EditValidation {
     Transform { value: Value, image: bool },
     #[serde(rename = "storedMaterial")]
     StoredMaterial { value: Value },
+    #[serde(rename = "sample")]
+    Sample { value: Value },
 }
 
 pub(super) fn validate_edit(bytes: &[u8]) -> Value {
@@ -258,6 +431,7 @@ pub(super) fn validate_edit(bytes: &[u8]) -> Value {
         .and_then(|command| match command {
             EditValidation::Transform { value, image } => checked_transform(&value, image),
             EditValidation::StoredMaterial { value } => saved_material_selection(&value),
+            EditValidation::Sample { value } => validate_sample(&value),
         }) {
         Ok(()) => Value::Null,
         Err(error) => json!({"error":error}),

@@ -66,6 +66,10 @@ struct Layer {
     #[serde(default)]
     mask_enabled: bool,
     #[serde(default)]
+    mask_strokes: bool,
+    #[serde(default)]
+    mask_gradient: bool,
+    #[serde(default)]
     anchor_point: bool,
     #[serde(default)]
     anchor_sources: Vec<Option<String>>,
@@ -109,6 +113,7 @@ struct Request {
     clipped: Value,
     action: Option<String>,
     preview: Option<preview::Options>,
+    sampling: Option<preview::Sampling>,
     material_edit: Option<material::EditRequest>,
     #[serde(default)]
     selection: Value,
@@ -658,6 +663,9 @@ fn run(request: Request) -> Result<Value, Error> {
     }
     if request.operation == "preview" {
         return preview::run(&request);
+    }
+    if request.operation == "sampling" {
+        return preview::sampling(&request);
     }
     if matches!(
         request.operation.as_str(),

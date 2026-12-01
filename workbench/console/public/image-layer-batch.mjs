@@ -16,6 +16,10 @@ export function drawingLayerPlan(operation,layers,ids,fields){
     });
     if(operation==='beforeAdjustment')item.blend=layer.blend;
     if(operation==='preview')Object.assign(item,{visible:!!layer.visible,opacity:layer.opacity??0,blend:layer.blend});
+    if(operation==='sampling')Object.assign(item,{
+      visible:!!layer.visible,opacity:layer.opacity??0,maskEnabled:!!layer.maskEnabled,
+      maskStrokes:Array.isArray(layer.maskStrokes),maskGradient:!!layer.maskGradient
+    });
     return item;
   });
   return planLayerStack({operation,layers:metadata,ids,...fields});

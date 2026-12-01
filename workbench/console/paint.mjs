@@ -3,12 +3,11 @@ import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
 import {outputProfileMode} from './public/image-output-profile.mjs';
 import {documentFrame,previewDimensions,thumbnailDimensions} from './public/image-document-size.mjs';
 import {libraryFill} from './public/smart-material-placement.mjs';
-import {validPenPath} from './public/image-pen-path.mjs';
 import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from './public/image-text-style.mjs';
-import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,visibleImageLayers,imageLayerDefaults,imageClippingBase,imageLayerAssets,clearImageLayerMask,imageCoverageSources,hasImageLayerMask} from './public/image-documents.mjs';
+import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,visibleImageLayers,imageLayerDefaults,imageLayerAssets,clearImageLayerMask,imageCoverageSources} from './public/image-documents.mjs';
 import {layoutKinds} from './public/image-layout.mjs';
 import {imagePlacement,warpPoint} from './public/image-warp.mjs';
-import {imageLayersThrough,isolateImageLayer,previewImageLayers} from './public/image-layer-tree.mjs';
+import {imageLayersThrough,previewImageLayers,selectionImageLayers} from './public/image-layer-tree.mjs';
 import {imageCombineLabels,planImageCombine} from './public/image-layer-combine.mjs';
 import {imageLayerLimit} from './public/image-layer-batch.mjs';
 import {imageStrokeQueueLimit,strokeHeader,strokeReceiptLimit} from './public/image-stroke-queue.mjs';
@@ -42,12 +41,12 @@ import {checkRenderVisibility,updateRenderVisibility} from './public/render-visi
 import {checkRenderOptics} from './public/render-optics.mjs';
 import {checkRenderRegion} from './public/render-region.mjs';
 import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,
-  validateSelectionTransform,validateSavedMaterialSelection,validatePaintStroke,planFileUpload,planDocumentExport,
+  validateSelectionTransform,validateSavedMaterialSelection,validateSelectionSample,validatePaintStroke,planFileUpload,planDocumentExport,
   validateMaterialStackProperties,materialStackSchema,processTextureSets,processMaterialDelivery,
   processPathTraceDelivery} from './public/uv-selection-geometry.mjs';
-import {layerParent,layerIsVisible,layerLockOwner,materialMaskFields} from './public/paint-layer-tree.mjs';
+import {layerIsVisible,layerLockOwner,materialMaskFields} from './public/paint-layer-tree.mjs';
 import {applyMaterialLayerArrangement,planMaterialLayers} from './public/material-layer-plan.mjs';
-import {imageSelectionFields,uvShapePayload,maxUVFeather} from './public/uv-selection-region.mjs';
+import {imageSelectionFields,uvShapePayload} from './public/uv-selection-region.mjs';
 import {checkStrokeBlock,isStrokeBlock} from './public/stroke-blocks.mjs';
 import {compactPaintStrokes,unpackStrokeBlock} from './stroke-compaction.mjs';
 import {livePaint} from './paint-live.mjs';
@@ -739,20 +738,13 @@ export async function captureImageCloneSource(doc,request,{signal}={}){
   ensurePaintAsset(doc,png);
   return {asset:png.entry.id};
 }
-function edgeSourceLayers(image,layerId){
-  const [root,...children]=isolateImageLayer(image.layers,layerId);
-  if(!root||!['image','pixel','shape'].includes(root.kind))throw Error('请选择要修边的图像、像素或形状图层');
-  const raw={...root,visible:true,opacity:1,blend:'normal',maskEnabled:false};
-  delete raw.styles;delete raw.blendIf;delete raw.edgeDecontaminate;
-  return [raw,...children];
-}
 export function imageEdgeViewInput(doc,request){
   const {revision,documentId,layerId,view,selection}=fields(request,['revision','documentId','layerId','view','selection']);
   if(!['original','black','white','overlay','mask','coverage'].includes(view))throw Error('检查视图无效');
   if(doc.revision!==revision)throw revisionError(doc);
   if(!Object.hasOwn(doc.paint.imageDocuments??{},documentId))throw Error('图像文档不存在');
   const image=doc.paint.imageDocuments[documentId];
-  const layers=view==='coverage'?[]:edgeSourceLayers(image,layerId);
+  const layers=view==='coverage'?[]:selectionImageLayers(image.layers,'edge',layerId).layers;
   const selectionAssets={};
   if(selection){
     fields(selection,['rect',...imageSelectionFields]);
@@ -769,79 +761,25 @@ export function imageEdgeViewInput(doc,request){
   return {...input,imageEdgeView:{view,selection}};
 }
 export async function sampleImageSelection(doc,request,{signal}={}){
-  const {revision,documentId,layerId,source,point,tolerance,contiguous,operation,previous,pixels,candidate,transform,path:curve,feather,edge}=fields(request,
-    ['revision','documentId','layerId','source','point','tolerance','contiguous','operation','previous','pixels','candidate','transform','path','feather','edge']);
-  const wand=source==='wand',range=source==='colorRange',refine=source==='refine',pen=source==='path';
-  const visibleAlpha=source==='visibleAlpha';
-  if(!['alpha','visibleAlpha','mask','wand','colorRange','refine','path'].includes(source)||
-     (wand||range?(!vector(point,2,1)||!point.every(unit)||!Number.isInteger(tolerance)||!ranged(tolerance,0,255)||
-       (wand?typeof contiguous!=='boolean':contiguous!==undefined)):point!==undefined||tolerance!==undefined||contiguous!==undefined))
-    throw Error('选区取样参数无效');
-  if(pen?(!validPenPath(curve)||!curve.closed||layerId!==undefined||
-      feather!==undefined&&(!Number.isInteger(feather)||!ranged(feather,0,maxUVFeather))):curve!==undefined||feather!==undefined)
-    throw Error('请选择有效的闭合路径');
-  const local=operation==='localEdge';
-  if(local){
-    fields(edge,['points','radius','amount','layerId','foreground','background']);
-    if(!refine||!Array.isArray(edge.points)||!edge.points.length||edge.points.length>2048||
-       edge.points.some(point=>!vector(point,2,1)||!point.every(unit))||
-       !Number.isInteger(edge.radius)||!ranged(edge.radius,2,512)||
-       !Number.isInteger(edge.amount)||!ranged(edge.amount,-64,64)||
-       edge.layerId!==undefined&&(typeof edge.layerId!=='string'||![edge.foreground,edge.background].every(point=>
-         point===undefined||vector(point,2,1)&&point.every(unit)))||
-       edge.layerId===undefined&&(edge.foreground!==undefined||edge.background!==undefined))throw Error('局部修边参数无效');
-  }else if(edge!==undefined)throw Error('局部修边参数无效');
-  const combine=['add','subtract','intersect'].includes(operation),sizeEdit=['expand','contract','smooth'].includes(operation);
-  if(!['replace','add','subtract','intersect','invert','expand','contract','smooth','reshape','localEdge'].includes(operation)||
-     !refine&&operation!=='replace'&&!combine||
-     (sizeEdit?!Number.isInteger(pixels)||!ranged(pixels,1,256):pixels!==undefined))
-    throw Error('选区修改参数无效');
+  validateSelectionSample(request);
+  const {revision,documentId,layerId,source,point,tolerance,contiguous,operation,previous,pixels,candidate,transform,path:curve,feather,edge}=request;
+  const pen=source==='path';
   const input=imageDocumentInput(doc,{revision,documentId,resolution:4096,inspectMask:source==='mask'?layerId:undefined});
   const image=doc.paint.imageDocuments[documentId];
-  const layer=image.layers.find(item=>item.id===layerId);
-  if((source==='alpha'||visibleAlpha||source==='mask'||layerId!==undefined)&&(!layer||source==='mask'&&!hasImageLayerMask(layer)||source!=='mask'&&layer.kind==='adjustment'))
-    throw Error('请选择包含像素或蒙版的图层');
+  const sampling=edge?.layerId===undefined?selectionImageLayers(image.layers,source,layerId):
+    selectionImageLayers(image.layers,'edge',edge.layerId);
+  const coverageAssets={};
   for(const shape of [previous,candidate])if(shape!==undefined){
-    fields(shape,['rect',...imageSelectionFields]);
-    if(!validSelectionGeometry(shape,shape.rect,true))throw Error('当前选区无效');
-    if(shape.coverage)input.assets[shape.coverage]=imageSnapshotPath(doc,shape.coverage,'选区覆盖图',true);
-  }
-  if((candidate!==undefined)!==(refine&&combine)||(transform!==undefined)!==(operation==='reshape'))throw Error('选区修改参数无效');
-  if(transform){
-    fields(transform,['offset','scale','angle','pivot']);
-    if(!vector(transform.pivot,2,1)||!transform.pivot.every(unit))throw Error('选区变换中心无效');
-    validateSelectionTransform({...transform,rect:previous?.rect},true);
+    if(shape.coverage)coverageAssets[shape.coverage]=imageSnapshotPath(doc,shape.coverage,'选区覆盖图',true);
   }
   let alphaInput;
-  if(visibleAlpha){
-    const ancestors=[];
-    for(let parent=layerParent(layer);parent;parent=layerParent(ancestors.at(-1)))
-      ancestors.push(image.layers.find(item=>item.id===parent));
-    const base=layer.clipped?imageClippingBase(image.layers,image.layers.indexOf(layer)):null;
-    const sources=[layer,base].filter(Boolean).map(item=>{
-      const [root,...children]=isolateImageLayer(image.layers,item.id);
-      delete root.blendIf;
-      if(root.kind!=='group')root.blend='normal';
-      return visibleImageLayers([root,...children]);
-    });
-    input.paint.imageDocuments[documentId].layers=sources[0];
-    const ids=new Set([...sources.flat(),...ancestors].flatMap(imageLayerAssets));
-    input.assets={...Object.fromEntries([previous?.coverage].filter(Boolean).map(id=>[id,input.assets[id]])),
-      ...Object.fromEntries([...ids].map(id=>[id,assetPath(doc,id)]))};
-    alphaInput={base:sources[1],ancestors};
-  }else if(refine||pen){
-    if(refine&&(layerId!==undefined||!previous&&(sizeEdit||local||operation==='reshape'||operation==='replace')))throw Error('请先在画布上建立选区');
-    const layers=edge?.layerId===undefined?[]:edgeSourceLayers(image,edge.layerId);
+  if(sampling){
+    const {layers,base,ancestors}=sampling;
     input.paint.imageDocuments[documentId].layers=layers;
-    input.assets={...Object.fromEntries([previous?.coverage,candidate?.coverage].filter(Boolean).map(id=>[id,input.assets[id]])),
-      ...Object.fromEntries(layers.flatMap(imageLayerAssets).map(id=>[id,assetPath(doc,id)]))};
-  }else if(layer&&source!=='mask'){
-    const [root,...children]=isolateImageLayer(image.layers,layerId);
-    const layers=visibleImageLayers([{...root,visible:true,opacity:1,blend:'normal',maskEnabled:false},...children]);
-    input.paint.imageDocuments[documentId].layers=layers;
-    const coverageInputs=Object.fromEntries([previous?.coverage,candidate?.coverage].filter(Boolean).map(id=>[id,input.assets[id]]));
-    input.assets={...coverageInputs,...Object.fromEntries(layers.flatMap(imageLayerAssets).map(id=>[id,assetPath(doc,id)]))};
-  }
+    const ids=new Set([...layers,...(base??[]),...(ancestors??[])].flatMap(imageLayerAssets));
+    input.assets={...coverageAssets,...Object.fromEntries([...ids].map(id=>[id,assetPath(doc,id)]))};
+    if(ancestors)alphaInput={base,ancestors};
+  }else Object.assign(input.assets,coverageAssets);
   const result=await livePaint({...input,imageSelectionSample:{source,point,tolerance,contiguous,operation,previous,pixels,candidate,transform,edge,
     ...(pen?{path:curve,feather}:{}),...(source==='mask'?{maskId:layerId}:{}),
     ...(alphaInput?{alphaInput}:{})}},{signal});

@@ -98,13 +98,30 @@ export function imageLayersBeforeAdjustment(layers,id){
 }
 
 export function previewImageLayers(layers,preview){
-  return drawingLayerPlan('preview',layers,undefined,{preview}).map(({index,detach,unclip})=>{
-    if(!detach)return layers[index];
-    const layer={...layers[index]};
-    delete layer.parentId;
-    if(unclip)layer.clipped=false;
+  return drawingLayerPlan('preview',layers,undefined,{preview}).map(entry=>applyPreviewLayer(layers,entry));
+}
+
+function applyPreviewLayer(layers,{index,detach,unclip}){
+  if(!detach)return layers[index];
+  const layer={...layers[index]};
+  delete layer.parentId;
+  if(unclip)layer.clipped=false;
+  return layer;
+}
+
+export function selectionImageLayers(layers,source,target){
+  const plan=drawingLayerPlan('sampling',layers,undefined,{sampling:{source,target,targetSpecified:target!==undefined}});
+  if(!plan)return null;
+  const apply=({entries,patch,clear})=>entries.map(entry=>{
+    const layer=applyPreviewLayer(layers,entry);
+    if(entry.detach){
+      Object.assign(layer,patch);
+      for(const key of clear??[])delete layer[key];
+    }
     return layer;
   });
+  return {layers:apply(plan.layers),base:plan.base?apply(plan.base):undefined,
+    ancestors:plan.ancestors?.map(index=>layers[index])};
 }
 
 function applySourceRange(layers,range){

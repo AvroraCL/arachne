@@ -17,7 +17,36 @@ import {alignImageBounds,layoutBounds,unionImageBounds} from '../public/image-la
 import {editImageCurve,imageCurveGraph,imageHistogramPaths,snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
 import {documentClip,initialFrame,previewDimensions,resizedDocument,thumbnailDimensions,validDimensions,validFrame} from '../public/image-document-size.mjs';
 import {planImageCombine} from '../public/image-layer-combine.mjs';
-import {imageLayersBeforeAdjustment,imageLayersThrough} from '../public/image-layer-tree.mjs';
+import {imageLayersBeforeAdjustment,imageLayersThrough,selectionImageLayers} from '../public/image-layer-tree.mjs';
+
+test('image selection resolves the clipped base, masked ancestors and raw edge pixels',()=>{
+ const layers=[
+   {id:'folder',kind:'group',visible:true,opacity:.7,maskEnabled:true,blend:'passThrough'},
+   {id:'base',kind:'pixel',parentId:'folder',visible:true,opacity:.8},
+   {id:'logo',kind:'image',parentId:'folder',visible:true,opacity:.45,clipped:true,blend:'multiply',
+    maskEnabled:true,styles:{},blendIf:{},edgeDecontaminate:{}}
+ ];
+ const {layers:[logo],base:[base],ancestors}=selectionImageLayers(layers,'visibleAlpha','logo');
+ assert.deepEqual(ancestors,[layers[0]]);
+ assert.equal(logo.opacity,.45);
+ assert.equal(logo.maskEnabled,true);
+ assert.equal(logo.clipped,false);
+ assert.equal(logo.blend,'normal');
+ assert.equal(logo.blendIf,undefined);
+ assert.equal(base.id,'base');
+ assert.equal(base.parentId,undefined);
+ assert.equal(selectionImageLayers(layers,'mask','logo'),null);
+ const hidden=[...layers.slice(0,2),{...layers[2],visible:false,opacity:0}];
+ assert.deepEqual(selectionImageLayers(hidden,'visibleAlpha','logo').layers,[]);
+ const [raw]=selectionImageLayers(hidden,'alpha','logo').layers;
+ assert.equal(raw.visible,true);
+ assert.equal(raw.opacity,1);
+ assert.equal(raw.maskEnabled,false);
+ const [edge]=selectionImageLayers(hidden,'edge','logo').layers;
+ assert.equal(edge.styles,undefined);
+ assert.equal(edge.edgeDecontaminate,undefined);
+ assert.deepEqual(layers[2].edgeDecontaminate,{});
+});
 
 test('layout distributes overlapping bounds stably and snaps within the exclusive guide distance',()=>{
  const layers=[

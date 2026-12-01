@@ -4,7 +4,7 @@ import {combineUVSelections,transformUVSelection,uvCorners,uvBounds,
   insideSelectionOutline,selectionDragDelta,offsetUVSelection,marqueeGeometry,dragSelectionDraft,
   selectionDraftControls,selectionDraftPoint,selectionImageBounds,selectionImagePatch,selectionEllipse,
   selectionRotationHandle,selectionLassoStep,selectionPolygonCursor,selectionHasShape,
-  validSelectionGeometry,validSelectionTransformGeometry,validBrushPathGeometry,validBrushTipGeometry,
+  validSelectionGeometry,validSelectionTransformGeometry,validateSelectionSample,validBrushPathGeometry,validBrushTipGeometry,
   validWorldHitGeometry} from '../public/uv-selection-geometry.mjs';
 
 const region=(...rect)=>({rect});
@@ -31,6 +31,22 @@ test('selection transform validation accepts reflections and larger pivot-relati
   assert.equal(validSelectionTransformGeometry({...value,offset:[-8,8]}),false);
   assert.equal(validSelectionTransformGeometry({...value,scale:[0,1]}),false);
   assert.equal(validSelectionTransformGeometry({...value,interpolation:'cubic'}),false);
+});
+
+test('selection samples enforce source-specific options before rasterizing',()=>{
+  const previous={rect:[.1,.2,.7,.6],coverage:'a'.repeat(64)};
+  const wand={source:'wand',operation:'replace',point:[.1,.2],tolerance:0,contiguous:false};
+  const refine={source:'refine',operation:'localEdge',previous,
+    edge:{layerId:'art',foreground:[.1,.3],background:[.3,.7],points:[[.2,.5]],radius:24,amount:-12}};
+  const path={source:'path',operation:'add',previous,path:{closed:true,anchors:[{point:[.1,.2]},{point:[.7,.6]}]},feather:0};
+  const reshape={source:'refine',operation:'reshape',previous,transform:{pivot:[.5,.5],offset:[.1,0],scale:[-1,1],angle:0}};
+  for(const request of [wand,refine,path,reshape,{source:'refine',operation:'subtract',previous,candidate:{rect:[0,0,.3,.3]}}])
+    assert.equal(validateSelectionSample(request),null);
+  assert.throws(()=>validateSelectionSample({...wand,source:'colorRange'}),/取样参数/);
+  assert.throws(()=>validateSelectionSample({...refine,edge:{...refine.edge,layerId:undefined}}),/局部修边参数/);
+  assert.throws(()=>validateSelectionSample({...path,layerId:null}),/闭合路径/);
+  assert.throws(()=>validateSelectionSample({...reshape,previous:undefined}),/选区变换参数/);
+  assert.throws(()=>validateSelectionSample({...wand,candidate:previous}),/选区修改参数/);
 });
 
 test('brush command validation distinguishes UV paths, 3D hits and pressure values',()=>{
