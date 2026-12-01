@@ -1480,6 +1480,16 @@ export function normalizePortableWorkspace(kind,value){
 export const processWorkspaceGeometry=request=>projectJSON('process_workspace_geometry',request).value;
 export const processWorkspacePersistence=request=>projectJSON('process_workspace_persistence',request);
 
+export function createDesktopLayoutSync(revision,layout){
+  requireKernel();
+  // A single sync session is retained for the lifetime of the desktop page.
+  const state=kernel.new_desktop_layout_sync();
+  const edit=request=>withKernelBytes(encoder.encode(JSON.stringify(request)),(pointer,length)=>
+    kernelReply(kernel.edit_desktop_layout(state,pointer,length),readProjectJSON));
+  edit({operation:'initialize',revision,layout});
+  return {edit,pending:()=>Boolean(kernel.desktop_layout_pending(state))};
+}
+
 export function planViewportRestore(id,camera,returnCamera,surface,recent){
   if(typeof id!=='string')return null;
   const number=value=>typeof value==='number'?value:null;

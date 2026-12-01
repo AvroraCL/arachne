@@ -1,4 +1,4 @@
-import {processWorkspacePersistence,validDesktopLayoutReply} from './uv-selection-geometry.mjs';
+import {createDesktopLayoutSync,validDesktopLayoutReply} from './uv-selection-geometry.mjs';
 
 const endpoint='/api/desktop-layout';
 const serialize=layout=>layout===null?null:JSON.stringify(layout);
@@ -8,16 +8,13 @@ const checked=result=>{
 };
 
 export function createDesktopWorkspace(initial,request,initialFailure=null){
-  let revision=initial?.revision??null,accepted=serialize(initial?.layout??null),desired=accepted;
-  let attempt=null,task=null,failure=initialFailure,conflict=false,report=()=>{};
+  const sync=createDesktopLayoutSync(initial?.revision??null,serialize(initial?.layout??null));
+  let task=null,failure=initialFailure,conflict=false,report=()=>{};
   function notify(){report(failure?.message||'',conflict);}
   async function drain(){
-    while(desired!==accepted){
-      attempt=desired;
-      const body='{"revision":'+revision+',"layout":'+attempt+'}';
-      const result=checked(await request({method:'POST',headers:{'Content-Type':'application/json'},body,
-        keepalive:new TextEncoder().encode(body).length<60*1024}));
-      revision=result.revision;accepted=attempt;attempt=null;
+    for(let next; (next=sync.edit({operation:'next'}));){
+      const {revision}=checked(await request({method:'POST',headers:{'Content-Type':'application/json'},...next}));
+      sync.edit({operation:'confirm',revision});
     }
     return true;
   }
@@ -30,7 +27,7 @@ export function createDesktopWorkspace(initial,request,initialFailure=null){
     }).finally(()=>{
       task=null;
       notify();
-      if(!failure&&desired!==accepted)start(drain);
+      if(!task&&!failure&&sync.pending())start(drain);
     });
     notify();
     return task;
@@ -38,18 +35,17 @@ export function createDesktopWorkspace(initial,request,initialFailure=null){
   return {
     initial:initial?.layout??null,
     save(serialized,onError){
-      report=onError;desired=serialized;
-      if(!task&&!failure&&desired!==accepted)start(drain);
+      report=onError;
+      const pending=sync.edit({operation:'save',layout:serialized});
+      if(!task&&!failure&&pending)start(drain);
       else notify();
     },
     retry({replace=false}={}){
       if(task)return task;
       if(!failure)return Promise.resolve(true);
       return start(async()=>{
-        const current=checked(await request()),remote=serialize(current.layout);
-        processWorkspacePersistence({operation:'retryLayout',revision,remoteRevision:current.revision,
-          remote,attempted:attempt,accepted,desired,replace});
-        revision=current.revision;accepted=remote;attempt=null;
+        const current=checked(await request());
+        sync.edit({operation:'retry',revision:current.revision,layout:serialize(current.layout),replace});
         return drain();
       });
     },
@@ -61,13 +57,13 @@ export function createDesktopWorkspace(initial,request,initialFailure=null){
         if(!current.layout)throw Error('本机没有已保存的布局');
         try{apply(current.layout);}
         catch(error){error.status=409;throw error;}
-        revision=current.revision;desired=accepted=serialize(current.layout);attempt=null;
+        sync.edit({operation:'adopt',revision:current.revision,layout:serialize(current.layout)});
         return true;
       });
     },
     async flush(){
       while(task)await task;
-      return desired===accepted&&!failure;
+      return !sync.pending()&&!failure;
     },
     get failure(){return failure;},
     get saving(){return !!task;}

@@ -1077,6 +1077,18 @@ mod wasm {
     /// # Safety
     /// Input is readable for length initialized bytes.
     #[no_mangle]
+    pub unsafe extern "C" fn edit_desktop_layout(
+        state: &mut super::workspace_persistence::LayoutSync,
+        pointer: *const u8,
+        length: usize,
+    ) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&state.edit(bytes))
+    }
+
+    /// # Safety
+    /// Input is readable for length initialized bytes.
+    #[no_mangle]
     pub unsafe extern "C" fn process_search_filter(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         match crate::search_filter::process(bytes) {
