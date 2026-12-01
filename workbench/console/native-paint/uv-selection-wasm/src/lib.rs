@@ -44,6 +44,7 @@ mod text_bounds;
 #[allow(dead_code)]
 mod file_hash;
 mod geometry_cache;
+mod gradient_tool;
 #[path = "../../legacy_viewport_key.rs"]
 mod legacy_viewport_key;
 mod job_submission;
@@ -123,6 +124,7 @@ mod render_visibility;
 mod selection_command;
 mod selection_draft;
 mod selection_path;
+mod shape_tool;
 mod source_materials;
 mod texture_sets;
 #[path = "../../texture_presets.rs"]
@@ -548,6 +550,31 @@ mod wasm {
     pub unsafe extern "C" fn validate_pen_path(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&serde_json::from_slice::<super::pen_path::PenPath>(bytes).is_ok_and(|path| path.valid()))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn plan_image_gradient(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::gradient_tool::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn new_image_shape(
+        pointer: *const u8, length: usize,
+    ) -> *mut super::shape_tool::ShapeDraft {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        super::shape_tool::ShapeDraft::start(bytes).map_or(std::ptr::null_mut(), |draft|
+            Box::into_raw(Box::new(draft)))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn image_shape_operation(state: &super::shape_tool::ShapeDraft) -> u64 {
+        state.operation().map_or(0, |operation| reply(&operation))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn free_image_shape(state: *mut super::shape_tool::ShapeDraft) {
+        drop(unsafe { Box::from_raw(state) });
     }
 
     #[no_mangle]

@@ -13,6 +13,7 @@ use std::collections::HashSet;
 
 pub(super) mod strokes;
 mod geometry;
+pub(super) use geometry::gradient_has_extent;
 
 const INVALID: &str = "图像文档无效";
 const INVALID_LAYER: &str = "图像图层无效";

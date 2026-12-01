@@ -1,17 +1,13 @@
 import {canvasCoordinates,canvasPoint,svgCanvasMatrix} from './image-canvas-coordinates.mjs';
 import {imageShapeKinds} from './image-shapes.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
-import {shapeDragBounds,shapeDragPlacement} from './uv-selection-geometry.mjs';
+import {createImageShapeDraft,imageShapeHasInk} from './uv-selection-geometry.mjs';
 
 const el=(tag,text='')=>{const node=document.createElement(tag);node.textContent=text;return node;};
 const svg=tag=>document.createElementNS('http://www.w3.org/2000/svg',tag);
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
 const resolution=4096;
 const sameOrigin=(a,b)=>a.id===b.id&&a.revision===b.revision&&a.documentId===b.documentId;
-
-function bounds(start,end,{shiftKey,altKey}){
-  return shapeDragBounds(start,end,altKey,shiftKey);
-}
 
 export function createImageShapeTool({stage,canvas,parameters,signal,context,preview,commit,settings={},onChange}){
   const options=el('div');
@@ -47,50 +43,39 @@ export function createImageShapeTool({stage,canvas,parameters,signal,context,pre
     return {kind:kind.value,fill:fill.checked,stroke:stroke.checked,
       strokeWidth:width.input.valueAsNumber,cornerRadius:radius.input.valueAsNumber};
   }
-  function usable(state){return state.fill||state.stroke&&state.strokeWidth>0;}
   function sync(){
     const state=context();
     if(gesture&&!sameOrigin(gesture.origin,state.origin))cancel();
     options.hidden=!active;
     width.row.hidden=!stroke.checked;
     radius.row.hidden=kind.value!=='rectangle';
-    stage.toggleAttribute('data-shape-tool',active&&state.enabled&&usable(getState()));
+    stage.toggleAttribute('data-shape-tool',active&&state.enabled&&imageShapeHasInk(getState()));
     for(const control of [kind,fill,stroke,width.input,radius.input])control.disabled=!!gesture;
     syncSelectMenu(kind);
     layout();
   }
   function layout(){
-    const g=gesture,rect=g?.rect;
-    guide.toggleAttribute('hidden',!rect);
-    if(!rect)return;
+    const g=gesture;
+    guide.toggleAttribute('hidden',!g);
+    if(!g)return;
     const project=canvasCoordinates(canvas).toLocal(stage.getBoundingClientRect());
-    const [[left,right],[top,bottom]]=rect;
-    const x=left*resolution,y=top*resolution,w=(right-left)*resolution,h=(bottom-top)*resolution;
+    const [x,y,width,height,round,cx,cy,rx,ry]=g.geometry;
     const matrix=svgCanvasMatrix(project,resolution);
     rectangle.setAttribute('transform',matrix);ellipse.setAttribute('transform',matrix);
-    rectangle.style.display=g.style.kind==='rectangle'?'':'none';
-    ellipse.style.display=g.style.kind==='ellipse'?'':'none';
-    const round=Math.min(g.style.cornerRadius,w/2,h/2);
-    for(const [key,value] of Object.entries({x,y,width:w,height:h,rx:round}))rectangle.setAttribute(key,value);
-    for(const [key,value] of Object.entries({cx:x+w/2,cy:y+h/2,rx:w/2,ry:h/2}))ellipse.setAttribute(key,value);
-  }
-  function operation(g){
-    const [width,height,x,y,scale]=shapeDragPlacement(g.rect);
-    if(width<1||height<1)return null;
-    const {kind,fill,stroke,strokeWidth,cornerRadius}=g.style;
-    const shape={kind,width,height,fill:fill?g.colors.foreground:null,stroke:stroke?g.colors.background:null,strokeWidth,cornerRadius};
-    return {op:'image',action:'addLayer',documentId:g.origin.documentId,layerId:g.layerId,kind:'shape',...g.insertion,
-      patch:{name:imageShapeKinds.find(([value])=>value===kind)[1],shape,x,y,scale}};
+    rectangle.style.display=g.kind==='rectangle'?'':'none';
+    ellipse.style.display=g.kind==='ellipse'?'':'none';
+    for(const [key,value] of Object.entries({x,y,width,height,rx:round}))rectangle.setAttribute(key,value);
+    for(const [key,value] of Object.entries({cx,cy,rx,ry}))ellipse.setAttribute(key,value);
   }
   function update(event){
     const end=canvasPoint(canvas,event);
     const current=gesture;
-    current.rect=bounds(current.start,end,event);
+    current.geometry=current.draft.update(end,event.altKey,event.shiftKey);
     layout();
     if(!frame)frame=requestAnimationFrame(()=>{
       frame=0;
       if(gesture!==current)return;
-      const op=operation(current);
+      const op=current.draft.operation();
       if(op||current.previewed){current.previewed=!!op;preview(op);}
     });
   }
@@ -100,7 +85,9 @@ export function createImageShapeTool({stage,canvas,parameters,signal,context,pre
     gesture=null;
     if(frame){cancelAnimationFrame(frame);frame=0;}
     if(stage.hasPointerCapture(current.pointer))stage.releasePointerCapture(current.pointer);
-    const op=apply&&operation(current);
+    let op;
+    try{op=apply&&current.draft.operation();}
+    finally{current.draft.close();}
     if(op)void commit(op,current.origin);
     else if(current.previewed)preview(null);
     sync();
@@ -110,11 +97,13 @@ export function createImageShapeTool({stage,canvas,parameters,signal,context,pre
   stage.addEventListener('pointerdown',event=>{
     if(!active||event.button!==0||gesture)return;
     const state=context(),style=getState();
-    if(!state.enabled||!usable(style)||![style.strokeWidth,style.cornerRadius].every(Number.isInteger))return;
+    if(!state.enabled)return;
     const start=canvasPoint(canvas,event);
-    if(!start.every(n=>n>=0&&n<=1))return;
-    gesture={pointer:event.pointerId,start,rect:bounds(start,start,event),origin:state.origin,insertion:state.insertion,
-      colors:state.colors,style,layerId:crypto.randomUUID(),previewed:false};
+    const draft=createImageShapeDraft({start,style,name:kind.selectedOptions[0]?.textContent,colors:state.colors,
+      target:{documentId:state.origin.documentId,layerId:crypto.randomUUID(),insertion:state.insertion}});
+    if(!draft)return;
+    gesture={pointer:event.pointerId,draft,kind:style.kind,origin:state.origin,previewed:false,
+      geometry:draft.update(start,event.altKey,event.shiftKey)};
     stage.focus({preventScroll:true});stage.setPointerCapture(event.pointerId);
     event.preventDefault();event.stopImmediatePropagation();sync();
   },{capture:true,signal});
@@ -127,6 +116,11 @@ export function createImageShapeTool({stage,canvas,parameters,signal,context,pre
     if(eventName==='pointerup')update(event);
     end(eventName==='pointerup');event.stopImmediatePropagation();
   },{capture:true,signal});
+  signal.addEventListener('abort',()=>{
+    cancelAnimationFrame(frame);
+    gesture?.draft.close();
+    gesture=null;
+  },{once:true});
   for(const control of [kind,fill,stroke,width.input,radius.input])control.onchange=()=>{sync();onChange();};
   sync();
   return {layout,sync,cancel,getState,isEditing:()=>!!gesture,

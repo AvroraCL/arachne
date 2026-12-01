@@ -1331,6 +1331,25 @@ export function drawingDocumentLimit(){
   return kernel.image_document_limit();
 }
 export const validatePenPath=path=>path!==undefined&&projectJSON('validate_pen_path',path);
+export const planImageGradient=request=>projectJSON('plan_image_gradient',request);
+export const imageShapeHasInk=({fill,stroke,strokeWidth})=>Boolean(kernel.image_shape_has_ink(fill,stroke,strokeWidth));
+export function createImageShapeDraft(request){
+  requireKernel();
+  const draft=withKernelBytes(encoder.encode(JSON.stringify(request)),(pointer,length)=>kernel.new_image_shape(pointer,length));
+  if(!draft)return null;
+  return {
+    update([x,y],centered,square){
+      const data=coordinates(9);
+      kernel.drag_image_shape(draft,x,y,centered,square,coordinatePointer);
+      return Array.from(data);
+    },
+    operation(){
+      const result=kernel.image_shape_operation(draft);
+      return result?kernelReply(result,readProjectJSON):null;
+    },
+    close:()=>kernel.free_image_shape(draft)
+  };
+}
 export function createImagePenSession(signal){
   requireKernel();
   const session=kernel.new_image_pen();

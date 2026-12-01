@@ -3,13 +3,11 @@ import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {chromeButton} from './area-chrome.mjs';
 import {maskTransformIdentity} from './image-documents.mjs';
 import {mapImageMaskPoint,mapImageMaskPoints} from './image-warp.mjs';
-import {gradientDragPoint,gradientHasExtent,mapImageSpaceGeometry} from './uv-selection-geometry.mjs';
+import {gradientDragPoint,gradientHasExtent,mapImageSpaceGeometry,planImageGradient} from './uv-selection-geometry.mjs';
 
 const svgNS='http://www.w3.org/2000/svg';
 const sameOrigin=(a,b)=>a.id===b.id&&a.revision===b.revision&&a.documentId===b.documentId&&a.layerId===b.layerId&&a.target===b.target;
-const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 const usable=gradient=>gradientHasExtent(gradient.start,gradient.end);
-const reversed=gradient=>({...gradient,colors:[...gradient.colors].reverse(),alpha:[...gradient.alpha].reverse()});
 export function createImageGradientTool({stage,canvas,parameters,signal,context,preview,commit,settings={},onChange}){
   const options=document.createElement('div');
   options.className='editor-toolbar document-gradient-options';
@@ -44,7 +42,7 @@ export function createImageGradientTool({stage,canvas,parameters,signal,context,
   stage.append(guide);
 
   let active=false,gesture=null,frame=0;
-  let kind=settings.kind==='radial'?'radial':'linear',fade=settings.fade===true,flip=settings.flip===true;
+  let preferences={kind:settings.kind==='radial'?'radial':'linear',fade:settings.fade===true,flip:settings.flip===true};
   const isMask=state=>state.origin.target==='mask';
   const currentGradient=state=>isMask(state)?state.layer?.maskGradient:state.layer?.gradient;
   function displayGradient(state,gradient=currentGradient(state)){
@@ -55,43 +53,25 @@ export function createImageGradientTool({stage,canvas,parameters,signal,context,
       to?mapImageSpaceGeometry(points,maskTransformIdentity,to):points;
     return {...gradient,start,end};
   }
-  function style(state,shapeValue=kind,transparent=fade){
-    const stops={kind:shapeValue,colors:[state.colors.foreground,transparent?state.colors.foreground:state.colors.background],
-      alpha:[1,transparent?0:1]};
-    return flip?reversed(stops):stops;
+  const draft=gesture=>gesture.operation.patch[gesture.field];
+  function target(state,layerId){
+    return {documentId:state.origin.documentId,layerId,mask:isMask(state),maskSpace:state.layer?.maskTransform,
+      maskWarps:state.layer?.maskWarpSteps?.length??0};
   }
-  function operation(origin,layerId,gradient,insertion){
-    const patch=origin.target==='mask'?{maskGradient:{...gradient},maskEnabled:true}:{gradient:{...gradient}};
-    return {op:'image',action:insertion?'addLayer':'updateLayer',documentId:origin.documentId,layerId,
-      ...(insertion?{kind:'gradient',...insertion}:{}),patch};
+  function configure(change){
+    const state=context(),previous=currentGradient(state);
+    const result=planImageGradient({action:'configure',change,settings:preferences,colors:state.colors,previous,
+      target:previous?target(state,state.layer.id):null,editable:state.enabled&&!state.layer?.locked&&!gesture});
+    preferences=result.settings;
+    if(result.operation)void commit(result.operation,state.origin,false);
+    onChange();sync();
   }
-  function updateSelected(change){
-    const state=context(),gradient=currentGradient(state);
-    if(!gradient||!state.enabled||state.layer.locked||gesture)return;
-    const next=change(gradient);
-    if(isMask(state)&&state.layer.maskTransform)next.maskSpace??=[...maskTransformIdentity];
-    if(isMask(state)&&state.layer.maskWarpSteps?.length)next.maskWarpIndex??=0;
-    void commit(operation(state.origin,state.layer.id,next),state.origin,false);
-  }
-  shape.onchange=()=>{
-    kind=shape.value;
-    updateSelected(gradient=>({...gradient,kind}));
-    onChange();sync();
-  };
-  preset.onchange=()=>{
-    fade=preset.value==='fade';
-    updateSelected(gradient=>({...gradient,...style(context(),gradient.kind)}));
-    onChange();sync();
-  };
-  reverse.onclick=()=>{
-    const state=context();
-    if(currentGradient(state))updateSelected(reversed);
-    else flip=!flip;
-    onChange();sync();
-  };
+  shape.onchange=()=>configure({setting:'shape',kind:shape.value});
+  preset.onchange=()=>configure({setting:'preset',fade:preset.value==='fade'});
+  reverse.onclick=()=>configure({setting:'reverse'});
 
   function layout(){
-    const state=context(),gradient=displayGradient(state,gesture?.gradient||currentGradient(state));
+    const state=context(),gradient=displayGradient(state,gesture?draft(gesture):currentGradient(state));
     const visible=active&&!!gradient&&!canvas.hidden;
     guide.toggleAttribute('hidden',!visible);
     if(!visible)return;
@@ -106,14 +86,15 @@ export function createImageGradientTool({stage,canvas,parameters,signal,context,
     });
   }
   function sync(){
-    const state=context(),current=currentGradient(state),gradient=gesture?.gradient||current||style(state);
+    const state=context(),current=currentGradient(state);
+    const gradient=gesture?draft(gesture):current||planImageGradient({action:'style',settings:preferences,colors:state.colors});
     if(gesture&&!sameOrigin(state.origin,gesture.origin)){cancel();return;}
     const disabled=!state.enabled||!!((isMask(state)||current)&&state.layer?.locked)||!!gesture;
     shape.disabled=preset.disabled=reverse.disabled=disabled;
     shape.value=gradient.kind;
     preset.value=gradient.alpha.some(alpha=>alpha<1)?'fade':'pair';
     syncSelectMenu(shape);syncSelectMenu(preset);
-    reverse.setAttribute('aria-pressed',String(!current&&flip));
+    reverse.setAttribute('aria-pressed',String(!current&&preferences.flip));
     const colors=gradient.colors.map((color,i)=>color+Math.round(gradient.alpha[i]*255).toString(16).padStart(2,'0'));
     swatch.style.setProperty('--gradient-preview',`linear-gradient(90deg,${colors.join(',')})`);
     layout();
@@ -121,49 +102,35 @@ export function createImageGradientTool({stage,canvas,parameters,signal,context,
   function update(event){
     const current=gesture;
     const point=gradientDragPoint(canvasPoint(canvas,event),current.anchor,event.shiftKey);
-    current.gradient[current.handle]=current.mask?mapImageMaskPoint(current.layer,current.gradient,point,true):
+    const previous=draft(current);
+    const end=current.mask?mapImageMaskPoint(current.layer,previous,point,true):
       current.space?mapImageSpaceGeometry([point],current.space,maskTransformIdentity)[0]:point;
+    const gradient={...previous,[current.handle]:end},operation=current.operation;
+    current.operation={...operation,patch:{...operation.patch,[current.field]:gradient}};
     layout();
-    if(usable(current.gradient)&&!frame)frame=requestAnimationFrame(()=>{
+    if(usable(gradient)&&!frame)frame=requestAnimationFrame(()=>{
       frame=0;
-      if(gesture===current&&usable(current.gradient)){
+      if(gesture===current&&usable(draft(current))){
         current.previewed=true;
-        preview(operation(current.origin,current.layerId,current.gradient,current.insertion));
+        preview(current.operation);
       }
     });
   }
   function pointerDown(event){
     const state=context();
     if(!active||!state.enabled||event.button!==0||gesture)return;
-    const box=canvasCoordinates(canvas),pointIn=box.fromClient(event.clientX,event.clientY);
-    if(!box.width||!box.height||pointIn.some(n=>n<0||n>1))return;
-    const previous=currentGradient(state),layer=isMask(state)||previous?state.layer:null;
+    const box=canvasCoordinates(canvas);
+    if(!box.width||!box.height)return;
+    const previous=currentGradient(state),mask=isMask(state),layer=mask||previous?state.layer:null;
     if(layer?.locked)return;
-    let gradient;
-    let handle='end',anchor=pointIn;
-    const mask=isMask(state),space=layer?.gradientTransform;
-    if(previous){
-      const displayed=displayGradient(state,previous);
-      const grabbed=event.target.dataset?.gradientHandle;
-      const startDistance=distance(displayed.start,pointIn)*box.width,endDistance=distance(displayed.end,pointIn)*box.width;
-      if(grabbed||Math.min(startDistance,endDistance)<=11){
-        gradient=structuredClone(previous);
-        handle=grabbed||(startDistance<=endDistance?'start':'end');
-        anchor=displayed[handle==='start'?'end':'start'];
-        if(mask&&layer.maskTransform)gradient.maskSpace??=[...maskTransformIdentity];
-        if(mask&&layer.maskWarpSteps?.length)gradient.maskWarpIndex??=0;
-      }
-    }
-    if(!gradient){
-      const start=!mask&&space?mapImageSpaceGeometry([pointIn],space,maskTransformIdentity)[0]:pointIn;
-      const fields=previous&&(!mask||!layer.maskTransform&&!layer.maskWarpSteps?.length)?
-        structuredClone(previous):{...style(state),...state.selection};
-      gradient={...fields,start,end:start,
-        ...(mask&&layer.maskTransform?{maskSpace:[...layer.maskTransform]}:{}),
-        ...(mask&&layer.maskWarpSteps?.length?{maskWarpIndex:layer.maskWarpSteps.length}:{})};
-    }
-    gesture={origin:state.origin,layerId:layer?.id||crypto.randomUUID(),insertion:layer?null:state.insertion,
-      before:previous,gradient,handle,anchor,space,mask,layer,pointer:event.pointerId,previewed:false};
+    const shown=previous?displayGradient(state,previous):null,space=layer?.gradientTransform;
+    const result=planImageGradient({action:'begin',target:target(state,layer?.id||crypto.randomUUID()),
+      settings:preferences,colors:state.colors,selection:state.selection,previous,
+      displayed:shown?[shown.start,shown.end]:null,grabbed:event.target.dataset?.gradientHandle,
+      point:box.fromClient(event.clientX,event.clientY),width:box.width,space,insertion:layer?null:state.insertion});
+    if(!result)return;
+    gesture={...result,origin:state.origin,before:previous,field:mask?'maskGradient':'gradient',
+      space,mask,layer,pointer:event.pointerId,previewed:false};
     stage.setAttribute('data-gradient-dragging','');
     stage.focus({preventScroll:true});stage.setPointerCapture(event.pointerId);
     event.preventDefault();event.stopImmediatePropagation();
@@ -175,8 +142,8 @@ export function createImageGradientTool({stage,canvas,parameters,signal,context,
     stage.removeAttribute('data-gradient-dragging');
     cancelAnimationFrame(frame);frame=0;
     if(stage.hasPointerCapture(current.pointer))stage.releasePointerCapture(current.pointer);
-    if(write&&usable(current.gradient)&&JSON.stringify(current.before)!==JSON.stringify(current.gradient))
-      void commit(operation(current.origin,current.layerId,current.gradient,current.insertion),current.origin,!!current.insertion);
+    if(write&&planImageGradient({action:'finish',before:current.before,gradient:draft(current)}))
+      void commit(current.operation,current.origin,current.operation.action==='addLayer');
     else if(current.previewed)preview(null);
     sync();return true;
   }
@@ -195,5 +162,5 @@ export function createImageGradientTool({stage,canvas,parameters,signal,context,
     active=value;options.hidden=!active;stage.toggleAttribute('data-gradient-tool',active);
     if(!active)cancel();
     sync();
-  },sync,layout,cancel,isEditing:()=>!!gesture,getState:()=>({kind,fade,flip})};
+  },sync,layout,cancel,isEditing:()=>!!gesture,getState:()=>({...preferences})};
 }
