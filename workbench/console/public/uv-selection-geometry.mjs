@@ -1385,6 +1385,17 @@ export function createImageEditorSelectionKernel(saved){
   return {apply,close:()=>kernel.free_image_editor_selection(selection)};
 }
 
+export function createShaderTargetKernel(saved){
+  requireKernel();
+  const targets=kernel.new_shader_targets();
+  const apply=request=>withKernelBytes(encoder.encode(JSON.stringify(request)),(pointer,length)=>
+    kernelReply(kernel.process_shader_targets(targets,pointer,length),readProjectJSON));
+  apply({action:'initialize',saved});
+  return {apply,close:()=>kernel.free_shader_targets(targets)};
+}
+
+export const processPropertyTarget=request=>projectJSON('process_property_target',request);
+
 export function validSelectionGeometry(shape,rect,image=false,required=true){
   const {polygon,regions,feather,coverage}=shape;
   if(polygon===undefined&&regions===undefined&&feather===undefined&&coverage===undefined){

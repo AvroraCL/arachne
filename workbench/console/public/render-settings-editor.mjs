@@ -37,7 +37,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
     return picked&&!picked.painted&&picked.projectId===project.document?.id?{...picked,kind:'source'}:adapters.propertyTarget();
   });
   const target=category=>pins[category]||capture(category);
-  const status=category=>propertyTargetStatus(category,project,target(category),adapters.inspectSource);
+  const status=(category,value=target(category))=>propertyTargetStatus(category,project,value,adapters.inspectSource);
   const panels={},openSections={};
   function section(category,key,title,defaultOpen=true){
     const group=el('details','render-settings-section');group.dataset.category=category;group.dataset.searchTitle=title;
@@ -604,8 +604,9 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
     }
     return parts.join(' ').toLocaleLowerCase();
   }
-  function filter(){
-    const query=frame.search.value.trim().toLocaleLowerCase(),active=frame.category,activeStatus=status(active);let matched=0;
+  function filter(statuses={}){
+    const statusFor=category=>statuses[category]??=status(category);
+    const query=frame.search.value.trim().toLocaleLowerCase(),active=frame.category,activeStatus=statusFor(active);let matched=0;
     for(const [key,group] of Object.entries(panels)){
       const titleMatch=group.dataset.searchTitle.toLocaleLowerCase().includes(query),rows=[...group.querySelectorAll('.render-settings-row,.render-settings-hardware,.render-settings-camera-actions')];
       let found=titleMatch;
@@ -614,7 +615,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
           (!query||titleMatch||item.dataset.search.toLocaleLowerCase().includes(query));
         item.hidden=!visible;found||=visible;
       }
-      group.hidden=!status(group.dataset.category).available||!!query&&!found;
+      group.hidden=!statusFor(group.dataset.category).available||!!query&&!found;
       if(query&&found)group.open=true;else if(!query)group.open=openSections[key];
       if(group.dataset.category===active&&!group.hidden)matched++;
     }
@@ -627,7 +628,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
     frame.empty.hidden=!activeStatus.available||!query||matched>0;
     frame.footer.hidden=!!query||!['render','output'].includes(active)||!activeStatus.available;
   }
-  frame.search.addEventListener('input',filter);
+  frame.search.addEventListener('input',()=>filter());
   frame.onCategoryChange(()=>refresh());
   frame.onPinChange(()=>{
     const category=frame.category;if(pins[category]){delete pins[category];if(lastContext&&lastContext!==category&&capture(lastContext))frame.select(lastContext);}
@@ -654,8 +655,9 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
   }
   function refresh(){
     syncCamera();syncAppearance();syncLighting();syncOptics();syncRegion();syncBookmarks();
+    const statuses={};
     for(const category of categories){
-      const current=status(category),value=target(category),message=unavailable[category];
+      const value=target(category),current=statuses[category]=status(category,value),message=unavailable[category];
       message.hidden=current.available;message.textContent=current.reason||'';
       if(category==='object'){objectHost.hidden=!current.available;objectEditor.refresh(current);}
       if(category==='material'){
@@ -670,7 +672,7 @@ export function createRenderSettingsEditor(ctx,settings,adapters){
         frame.setPin({pinned:!!pins[category],available:current.available});
       }
     }
-    filter();
+    filter(statuses);
   }
   function sync(event){
     const value=settings.read();

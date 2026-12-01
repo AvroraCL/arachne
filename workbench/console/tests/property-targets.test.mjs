@@ -34,5 +34,8 @@ test('pinned original materials resolve by project, GLB and name after a differe
   assert.equal(propertyTargetStatus('material',project,target,lookup).name,'Ring');
   assert.equal(propertyTargetStatus('material',project,target,()=>null).available,false);
   project.document.source.files.mesh='replacement';
-  assert.equal(propertyTargetStatus('material',project,target,lookup).available,false);
+  const guardedLookup=()=>assert.fail('a stale binding reached the viewport');
+  assert.equal(propertyTargetStatus('material',project,target,guardedLookup).available,false);
+  project.document={...project.document,id:'another',source:{reviewSource:'mesh',files:{mesh:'model-a'}}};
+  assert.match(propertyTargetStatus('material',project,target,guardedLookup).reason,/其他工程/);
 });

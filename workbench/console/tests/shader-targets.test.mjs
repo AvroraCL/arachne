@@ -7,11 +7,13 @@ test('node editor pins are independent for each project even when resource IDs m
  assert.equal(targets.current(a),null);targets.set(a,pin);pin.id='mutated';assert.equal(targets.current(a).id,'same');assert.equal(targets.current(b),null);targets.set(b,{library:'output',id:'output'});
  assert.deepEqual(targets.current(a),{library:'materials',id:'same'});const saved=targets.snapshot(),restored=createShaderTargets(saved);assert.deepEqual(restored.current(b),{library:'output',id:'output'});assert.deepEqual(restored.current(a),{library:'materials',id:'same'});
  saved.pinsByProject['project-a'].id='changed';assert.equal(restored.current(a).id,'same');restored.set(a,null);assert.equal(restored.current(a),null);assert.throws(()=>restored.set(a,{library:'invalid',id:'x'}),/目标/);
+ targets.dispose();restored.dispose();
 });
 
 test('legacy single-project pin migrates once without leaking to the next project',()=>{
  const targets=createShaderTargets({pin:{library:'brushes',id:'brush'}}),savedBeforeLoad=targets.snapshot(),restored=createShaderTargets(savedBeforeLoad);
  assert.deepEqual(restored.current({id:'a'}),{library:'brushes',id:'brush'});assert.equal(restored.current({id:'b'}),null);assert.deepEqual(restored.current({id:'a'}),{library:'brushes',id:'brush'});
+ targets.dispose();restored.dispose();
 });
 
 test('a pinned resource keeps its last name when deleted or renamed',()=>{
