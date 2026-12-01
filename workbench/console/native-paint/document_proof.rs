@@ -4,14 +4,14 @@ use crate::color_pixels::unit_byte;
 use crate::document_png::{encode_scanlines, luma_byte};
 use crate::icc::{profile, profile_bytes, transform, Transform8};
 use crate::transfer::{document_transfer, select_transfer, TransferRgb};
-use base64::{engine::general_purpose::STANDARD, Engine};
 use lcms2::{ColorSpaceSignature, Flags, Intent, PixelFormat, Transform};
 use png::{ColorType, Info};
 use rusty_tiff::encoder::{colortype, ColorType as TiffColor, Compression, TiffEncoder};
 use rusty_tiff::{tags::photometric, Tag, Value};
 use serde::Deserialize;
 use std::borrow::Cow;
-use std::io::Cursor;
+use std::io::{Cursor, Write};
+use std::path::PathBuf;
 use std::ptr::null_mut;
 use std::slice::from_raw_parts;
 
@@ -119,7 +119,7 @@ struct Options {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProfileOutput {
-    data: String,
+    file: PathBuf,
     mode: Mode,
     intent: Rendering,
     #[serde(default)]
@@ -127,17 +127,17 @@ pub(crate) struct ProfileOutput {
 }
 
 impl ProfileOutput {
-    pub(crate) fn encode(
+    pub(crate) fn write(
         self, pixels: &[[u8; 4]], [width, height]: [usize; 2], space: &str,
-        proof: Option<Proof>,
-    ) -> std::result::Result<Vec<u8>, &'static str> {
-        let target = STANDARD.decode(self.data).map_err(|_| "ICC 文件数据无效")?;
+        proof: Option<Proof>, output: &mut dyn Write,
+    ) -> std::result::Result<(), &'static str> {
+        let target = std::fs::read(self.file).map_err(|_| "无法读取目标 ICC 文件")?;
         let inspecting = proof.is_some();
         let options = Options {
             source_space: space.to_owned(), mode: self.mode, intent: self.intent,
             black_point: self.black_point, proof,
         };
-        format_copy([width as u32, height as u32], &|y| &pixels[y * width..][..width], options, &target)
+        write_copy([width as u32, height as u32], &|y| &pixels[y * width..][..width], options, &target, output)
             .map_err(|error| match error {
                 Error::Encoding => "无法编码 ICC 输出图像",
                 Error::Conversion if inspecting => "此 ICC 缺少校样所需的颜色转换，可直接尝试导出副本",
@@ -260,12 +260,13 @@ impl SourceRow {
 
 type ReadRow<'a> = dyn Fn(usize) -> &'a [[u8; 4]] + 'a;
 
-fn format_copy(
+fn write_copy(
     size: [u32; 2],
     read_row: &ReadRow<'_>,
     options: Options,
     target_bytes: &[u8],
-) -> Result<Vec<u8>> {
+    output: &mut dyn Write,
+) -> Result<()> {
     let [width, height] = size;
     let source_bytes = profile_bytes(&options.source_space).map_err(|_| Error::Conversion)?;
     let source = profile(source_bytes).map_err(|_| Error::Conversion)?;
@@ -334,7 +335,7 @@ fn format_copy(
                 }
                 let mut ink = vec![0; target_step];
                 to_device.transform_pixels(source_row.prepare(read_row(0), 0), &mut ink);
-                return Ok(ink);
+                return output.write_all(&ink).map_err(|_| Error::Encoding);
             }
             Proof::View {
                 space,
@@ -381,8 +382,7 @@ fn format_copy(
                 let mut info = Info::with_size(width * 2, height);
                 info.color_type = ColorType::Rgba;
                 info.icc_profile = Some(Cow::Borrowed(display_bytes));
-                let mut output = Vec::new();
-                encode_scanlines(info, &mut output, |stream| {
+                return encode_scanlines(info, output, |stream| {
                     let mut pair = vec![[0u8; 4]; 2 * width as usize];
                     let mut device = vec![0; width as usize * target_step];
                     let threshold = ink_limit.map(|limit| limit * 255.0 / 100.0);
@@ -423,8 +423,7 @@ fn format_copy(
                     }
                     Ok(())
                 })
-                .map_err(|_| Error::Encoding)?;
-                return Ok(output);
+                .map_err(|_| Error::Encoding);
             }
         }
     }
@@ -435,7 +434,7 @@ fn format_copy(
         for (y, out) in device.chunks_exact_mut(line).enumerate() {
             to_device.transform_pixels(source_row.prepare(read_row(y), y), out);
         }
-        if matches!(mode, Mode::Cmyk) {
+        let tiff = if matches!(mode, Mode::Cmyk) {
             write_tiff::<colortype::CMYK8>(size, &device, target_bytes, photometric::SEPARATED)
         } else {
             for cell in device.as_chunks_mut::<3>().0 {
@@ -444,7 +443,8 @@ fn format_copy(
                 cell[2] ^= 0x80;
             }
             write_tiff::<colortype::RGB8>(size, &device, target_bytes, photometric::CIELAB)
-        }
+        }?;
+        output.write_all(&tiff).map_err(|_| Error::Encoding)
     } else {
         let mut png = Info::with_size(width, height);
         let gray = matches!(mode, Mode::Gray);
@@ -454,8 +454,7 @@ fn format_copy(
             ColorType::Rgba
         };
         png.icc_profile = Some(Cow::Borrowed(target_bytes));
-        let mut output = Vec::new();
-        encode_scanlines(png, &mut output, |stream| {
+        encode_scanlines(png, output, |stream| {
             let mut device = vec![0; width as usize * target_step];
             let mut gray_alpha = vec![[0; 2]; if gray { width as usize } else { 0 }];
             for y in 0..height as usize {
@@ -475,8 +474,7 @@ fn format_copy(
             }
             Ok(())
         })
-        .map_err(|_| Error::Encoding)?;
-        Ok(output)
+        .map_err(|_| Error::Encoding)
     }
 }
 
@@ -534,8 +532,9 @@ pub unsafe extern "C" fn arachne_profiled_copy_v1(
     };
     let read_row =
         |y| unsafe { from_raw_parts(pixels.offset(y as isize * stride).cast(), width as usize) };
-    match format_copy([width, height], &read_row, options, target) {
-        Ok(output) => {
+    let mut output = Vec::new();
+    match write_copy([width, height], &read_row, options, target, &mut output) {
+        Ok(()) => {
             *length = output.len();
             *status = 0;
             Box::into_raw(output.into_boxed_slice()).cast()

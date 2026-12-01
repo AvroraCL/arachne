@@ -4,7 +4,7 @@ use crate::document_exr::ExrOutput;
 use crate::document_png::PngOutputError;
 use crate::document_proof::{ProfileOutput, Proof};
 use crate::document_raster::{render_document, DocumentInput, OutputFrame};
-use crate::framed_document::{encode_frame_png, pack_frame};
+use crate::framed_document::{pack_frame, write_frame_png};
 use serde::Deserialize;
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -62,17 +62,15 @@ pub fn write_document_export(input: impl Read, mut output: impl Write) -> Result
                     }
                     _ => packed.as_slice(),
                 };
-                output.write_all(&profile.encode(pixels, size, working, request.image_proof)?)?;
+                profile.write(pixels, size, working, request.image_proof, &mut output)?;
             } else {
                 let target = request.export_color_space.as_deref().unwrap_or(working);
-                let png =
-                    encode_frame_png(pixels, side, frame, working, target).map_err(|error| {
+                write_frame_png(pixels, side, frame, working, target, &mut output).map_err(|error| {
                         match error {
                             PngOutputError::Color => "无法转换 PNG 颜色空间",
                             PngOutputError::Encoding => "无法编码 PNG 图像",
                         }
                     })?;
-                output.write_all(&png)?;
             }
             Ok(output.flush()?)
         },

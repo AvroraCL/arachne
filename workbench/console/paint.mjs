@@ -535,7 +535,7 @@ export function imageClipboardInput(doc,request){
   if(coverage!==undefined)input.assets[coverage]=imageSnapshotPath(doc,coverage,'选区覆盖图',true);
   return {...input,clipboardRegion:{rect,...uvShapePayload(request)}};
 }
-export function imageExportInput(doc,request){
+export async function imageExportInput(doc,request,{scratch,signal}={}){
   const {revision,documentId,...settings}=fields(request,['revision','documentId','outputSpace','outputProfile','proof','exr']);
   const input=imageDocumentInput(doc,{revision,documentId,resolution:4096});
   const {width,height,colorSpace:source}=doc.paint.imageDocuments[documentId];
@@ -546,9 +546,11 @@ export function imageExportInput(doc,request){
   const options={source,width,height,settings};
   const plan=planDocumentExport(options);
   if(!plan.profilePending)return {...input,...plan};
-  const bytes=Buffer.from(profile.data,'base64');
-  const resolved=planDocumentExport(options,bytes);
-  resolved.exportProfile.data=bytes.toString('base64');
+  const file=path.join(scratch,'profile.icc');
+  const header=await runAssetIntake(['prepare-icc-upload',file],[profile.data],{signal});
+  const resolved=planDocumentExport(options,header);
+  resolved.exportProfile.file=file;
+  resolved.exportProfile.length=header.length;
   return {...input,...resolved};
 }
 export function imageLayoutProbeInput(doc,request){
@@ -762,10 +764,12 @@ export async function meshMapOperation(doc,request,operation,signal,highModel){
   }finally{await fsp.rm(scratch,{recursive:true,force:true});}
 }
 
-async function runAssetIntake(args,input){
-  const task=renderTextFile(paintToolsExecutable(),args,{windowsHide:true,timeout:90000,maxBuffer:64*1024});
+async function runAssetIntake(args,input,{signal}={}){
+  signal?.throwIfAborted();
+  const task=renderTextFile(paintToolsExecutable(),args,{windowsHide:true,timeout:90000,maxBuffer:64*1024,signal});
   const writing=input===undefined?Promise.resolve():pipeline(Readable.from(input),task.child.stdin);
   const [result,sent]=await Promise.allSettled([task,writing]);
+  signal?.throwIfAborted();
   if(result.status==='rejected'){
     const error=result.reason,reason=error.stderr?.trim().split(/\r?\n/).at(-1)||error.message;
     throw Error(reason&&/^(?:ICC |[\u4e00-\u9fff])/.test(reason)?reason:'素材处理失败',{cause:error});

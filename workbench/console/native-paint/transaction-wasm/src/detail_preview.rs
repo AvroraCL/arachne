@@ -95,7 +95,7 @@ fn plan(request: Request) -> Option<Plan> {
         } else {
             crate::live_frame::MAX_BODY
         };
-        budget.checked_add(request.profile_length.checked_mul(3)?.div_ceil(4))?
+        budget.checked_add(request.profile_length)?
     };
     let min_bytes = if exact {
         max_bytes

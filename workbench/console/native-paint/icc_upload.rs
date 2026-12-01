@@ -3,6 +3,31 @@
 pub(crate) const UPLOAD_LIMIT: usize = 24 * 1024 * 1024;
 pub(crate) const HEADER_LENGTH: usize = 128;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub fn prepare_profile_upload(
+    input: impl std::io::Read,
+    file: &std::path::Path,
+) -> Result<impl serde::Serialize, Box<dyn std::error::Error>> {
+    use std::io::Read;
+    #[derive(serde::Serialize)]
+    struct Header {
+        header: Vec<u8>,
+        length: u64,
+    }
+    crate::asset_png::decode_upload(
+        input, file, UPLOAD_LIMIT as u64, "ICC 文件标识或长度无效", "ICC 配置不能超过 24 MiB",
+    )?;
+    let mut file = std::fs::File::open(file)?;
+    let length = file.metadata()?.len();
+    let mut header = vec![0; HEADER_LENGTH];
+    if length < header.len() as u64 {
+        return Err("ICC 文件头不完整".into());
+    }
+    file.read_exact(&mut header)?;
+    output_mode(&header, length)?;
+    Ok(Header { header, length })
+}
+
 pub(crate) fn output_mode(header: &[u8], length: u64) -> Result<&'static str, &'static str> {
     if length > UPLOAD_LIMIT as u64 {
         return Err("ICC 配置不能超过 24 MiB");

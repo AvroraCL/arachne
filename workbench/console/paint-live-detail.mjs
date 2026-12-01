@@ -1,4 +1,5 @@
 import {spawn} from 'node:child_process';
+import {closeSync,openSync,statSync} from 'node:fs';
 import {ROOT} from './store.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {documentFrame} from './public/image-document-size.mjs';
@@ -33,18 +34,20 @@ function pump(){
     else pump();
   };
   const {exact,minBytes,maxBytes,overflow}=task.plan;
-  let input,pixels,child;
+  let input,pixels,child,fd;
   try{
     input=JSON.stringify(task.input);
     task.input=null;
-    pixels=exact?Buffer.allocUnsafe(maxBytes):[];
+    if(task.outputFile)fd=openSync(task.outputFile,'wx');
+    else pixels=exact?Buffer.allocUnsafe(maxBytes):[];
     child=spawn(task.executable,[task.plan.command,...task.args],
-      {cwd:ROOT,stdio:['pipe','pipe','pipe'],windowsHide:true,env:{...process.env,OPENBLAS_NUM_THREADS:'1'}});
+      {cwd:ROOT,stdio:['pipe',fd??'pipe','pipe'],windowsHide:true,env:{...process.env,OPENBLAS_NUM_THREADS:'1'}});
   }catch(error){finish(error);return;}
+  finally{if(fd!==undefined)closeSync(fd);}
   let offset=0,log='';
   task.cancel=error=>{task.error??=error;child.kill();};
   task.timer=setTimeout(()=>cancel(task,Error('4K 实时合成超时，请重试')),120000);
-  child.stdout.on('data',chunk=>{
+  child.stdout?.on('data',chunk=>{
     if(offset+chunk.length>maxBytes){task.cancel(Error(overflow));return;}
     if(exact)chunk.copy(pixels,offset);
     else pixels.push(chunk);
@@ -54,8 +57,13 @@ function pump(){
   child.on('error',error=>{task.error??=error;});
   child.stdin.on('error',task.cancel);
   child.once('close',code=>{
+    if(task.outputFile&&code===0&&!task.error){
+      try{offset=statSync(task.outputFile).size;}
+      catch(error){task.error=error;}
+      if(offset>maxBytes)task.error=Error(overflow);
+    }
     const error=task.error||((code!==0||offset<minBytes)?Error(log.trim()||'4K 实时合成失败'):null);
-    const result=error?null:exact?pixels:Buffer.concat(pixels,offset);
+    const result=error?null:task.outputFile?offset:exact?pixels:Buffer.concat(pixels,offset);
     pixels=null;
     finish(error,result);
   });
@@ -63,7 +71,7 @@ function pump(){
   catch(error){task.cancel(error);}
 }
 
-export function livePaintDetail(config,{signal,assetStage}={}){
+export function livePaintDetail(config,{signal,assetStage,outputFile}={}){
   if(signal?.aborted)return Promise.reject(abortError());
   const id=state.submit();
   if(!id)return Promise.reject(Object.assign(Error('4K 实时合成忙，请重试'),{status:503}));
@@ -72,7 +80,7 @@ export function livePaintDetail(config,{signal,assetStage}={}){
     const selection=config.imageSelectionSample;
     const metadata={image:!!config.imageDocumentId,assetStage:!!assetStage,export:!!(config.exportDocument||config.imageProof),file:!!config.exportExrFile,
       clipboard:!!config.clipboardRegion,png:!!config.imagePng,tiff:!!config.imageTiff,opacity:!!config.imageOpacityPlanes,
-      size:config.imageViewSize??[4096,4096],format:config.liveFormat,profileLength:config.exportProfile?.data.length??0,
+      size:config.imageViewSize??[4096,4096],format:config.liveFormat,profileLength:config.exportProfile?.length??0,
       selection:selection?{source:selection.source,hasLayer:selection.edge?.layerId!==undefined}:null};
     plan=callProjectKernel('preview_detail_call',0,Buffer.from(JSON.stringify(metadata)),bytes=>JSON.parse(bytes));
     if(!plan)throw Error('4K 实时贴图尺寸无效');
@@ -87,7 +95,7 @@ export function livePaintDetail(config,{signal,assetStage}={}){
     return Promise.reject(error);
   }
   return new Promise((resolve,reject)=>{
-    const task={id,signal,resolve,reject,executable,input,plan,args:assetStage?[assetStage]:[]};
+    const task={id,signal,resolve,reject,executable,input,plan,outputFile,args:assetStage?[assetStage]:[]};
     task.abort=()=>cancel(task,abortError());
     tasks.set(id,task);
     signal?.addEventListener('abort',task.abort,{once:true});

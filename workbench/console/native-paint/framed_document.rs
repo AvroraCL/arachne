@@ -3,10 +3,11 @@
 use crate::bicubic_resize::{bicubic_rgba_rows, premultiply, resize, unpremultiply, Kernel, PreviewFrame};
 use crate::color_pixels::ColorEncoding;
 use crate::document_dimensions::{default_frame, exact_window, sample_resolution, texture_sample};
-use crate::document_png::{encode_working_png, mask_clipboard_pixel, png_result, PngOutputError, PngSpaces};
+use crate::document_png::{write_working_png, mask_clipboard_pixel, png_result, PngOutputError, PngSpaces};
 use crate::feather_mask::DrawingMask;
 use crate::mask::DOCUMENT_TILE_PIXELS;
 use crate::uv_selection::Selection;
+use std::io::Write;
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -193,13 +194,13 @@ pub unsafe extern "C" fn arachne_pack_document_frame_v2(
     true
 }
 
-pub(crate) fn encode_frame_png(
-    source: &[[f32; 4]], side: usize, frame: &PreviewFrame, working: &str, target: &str,
-) -> Result<Vec<u8>, PngOutputError> {
+pub(crate) fn write_frame_png(
+    source: &[[f32; 4]], side: usize, frame: &PreviewFrame, working: &str, target: &str, output: impl Write,
+) -> Result<(), PngOutputError> {
     let color = ColorEncoding::working(working);
     let document = Document { source, side, frame, color: &color };
     let [width, height] = frame.target;
-    encode_working_png([width as u32, height as u32], working, target, |write| {
+    write_working_png([width as u32, height as u32], working, target, output, |write| {
         let mut row = vec![[0; 4]; width];
         if !frame.resize {
             for y in 0..height {
@@ -220,13 +221,14 @@ pub(crate) fn encode_frame_png(
     })
 }
 
-pub(crate) fn encode_clipboard(
+pub(crate) fn write_clipboard(
     source: &[[f32; 4]], side: usize, frame: &PreviewFrame, space: &str, selection: &Selection,
-) -> Result<Vec<u8>, &'static str> {
+    output: impl Write,
+) -> Result<(), &'static str> {
     let document = Document { source, side, frame, color: &ColorEncoding::working(space) };
     let [width, height] = frame.target;
     let mut has_alpha = false;
-    let png = encode_working_png([width as u32, height as u32], space, space, |write| {
+    write_working_png([width as u32, height as u32], space, space, output, |write| {
         let mut row = vec![[0; 4]; width];
         for y in 0..height {
             document.write_row(y, &mut row, |out, pixel| *out = pixel);
@@ -244,7 +246,7 @@ pub(crate) fn encode_clipboard(
     if !has_alpha {
         return Err("选区内没有可复制的像素");
     }
-    Ok(png)
+    Ok(())
 }
 
 /// # Safety
@@ -259,7 +261,9 @@ pub unsafe extern "C" fn arachne_encode_document_frame_png_v3(
     let result = (|| {
         let (working, target) = unsafe { spaces.names()? };
         let source = unsafe { from_raw_parts(source, side * side) };
-        encode_frame_png(source, side, frame, working, target)
+        let mut png = Vec::new();
+        write_frame_png(source, side, frame, working, target, &mut png)?;
+        Ok(png)
     })();
     png_result(result, length, status)
 }

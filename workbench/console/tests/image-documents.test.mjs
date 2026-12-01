@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {existsSync} from 'node:fs';
+import {existsSync,mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
 import {gunzipSync} from 'node:zlib';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {encodeStrokeBlock,unpackStrokeBlock} from '../stroke-compaction.mjs';
@@ -654,29 +656,42 @@ test('full detail preview and PNG export honor a rectangular document through th
  const rgba=await livePaint(imageDocumentInput(doc,{...request,resolution:4096,documentView:true}));
  assert.equal(rgba.length,96*64*4);
  assert.ok(rgba.some(byte=>byte!==0));
- const png=await livePaint(imageExportInput(doc,request));
+ const exportInput=await imageExportInput(doc,request);
+ const png=await livePaint(exportInput);
  assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
  assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[96,64]);
+ const scratch=mkdtempSync(path.join(tmpdir(),'arachne-image-output-test-'));
+ t.after(()=>rmSync(scratch,{recursive:true,force:true}));
+ const outputFile=path.join(scratch,'output.png');
+ assert.equal(await livePaint(exportInput,{outputFile}),png.length);
+ assert.deepEqual(readFileSync(outputFile),png);
 });
 
-test('document export plans keep linear data, profile proofs and float EXR distinct',()=>{
+test('document export plans keep linear data, profile proofs and float EXR distinct',async t=>{
  const paint=defaults();
  edit(paint,'create',{patch:{width:96,height:64,colorSpace:'display-p3'}});
  const doc={id:'export-plan',revision:3,paint},request={revision:3,documentId:'doc'};
- const exr=imageExportInput(doc,{...request,exr:{space:'lin_p3d65_scene',bitDepth:16}});
+ const exr=await imageExportInput(doc,{...request,exr:{space:'lin_p3d65_scene',bitDepth:16}});
  assert.equal(exr.exportExr.sourceMatrix,null);
  assert.equal(exr.exportExr.inverseSource,false);
  assert.deepEqual(exr.exportExr.primaries.slice(0,2),[.68,.32]);
  const profile=Buffer.alloc(132);
  profile.writeUInt32BE(profile.length);profile.write('CMYK',16);profile.write('Lab ',20);profile.write('acsp',36);
  const outputProfile={data:profile.toString('base64'),intent:'relative'};
- assert.equal(imageExportInput(doc,{...request,outputProfile}).imageTiff,true);
+ const prepare=settings=>{
+   const scratch=mkdtempSync(path.join(tmpdir(),'arachne-export-profile-test-'));
+   t.after(()=>rmSync(scratch,{recursive:true,force:true}));
+   return imageExportInput(doc,{...request,outputProfile,...settings},{scratch});
+ };
+ const tiff=await prepare({});
+ assert.equal(tiff.imageTiff,true);
+ assert.deepEqual(readFileSync(tiff.exportProfile.file),profile);
  const proof={space:'srgb',paper:false,point:[95,63]};
- const point=imageExportInput(doc,{...request,outputProfile,proof});
+ const point=await prepare({proof});
  assert.deepEqual(point.imageViewSize,[1,1]);
  assert.deepEqual(point.imageProof,{point:[95,63]});
- assert.throws(()=>imageExportInput(doc,{...request,outputProfile,proof:{...proof,point:[96,0]}}),/图像范围/);
- assert.throws(()=>imageExportInput(doc,{...request,outputProfile,outputSpace:'srgb'}),/单个颜色转换目标/);
+ await assert.rejects(prepare({proof:{...proof,point:[96,0]}}),/图像范围/);
+ await assert.rejects(prepare({outputSpace:'srgb'}),/单个颜色转换目标/);
 });
 
 test('image folders preserve sibling order, clipping ownership, nested masks and inherited locks',()=>{

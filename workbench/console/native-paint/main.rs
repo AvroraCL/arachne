@@ -263,6 +263,9 @@ fn main() -> ExitCode {
             arachne_paint::asset_png::prepare_png_upload(io::stdin().lock(), Path::new(scratch))
                 .and_then(|asset| serde_json::to_writer(io::stdout().lock(), &asset).map_err(Into::into))
         }
+        [command, file] if command == "prepare-icc-upload" =>
+            arachne_paint::prepare_profile_upload(io::stdin().lock(), Path::new(file))
+                .and_then(|header| serde_json::to_writer(io::stdout().lock(), &header).map_err(Into::into)),
         [command, config, flags @ ..] if (command == "material-images" || command == "document-photo")
             && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
             if !flags.is_empty() { watch_owner(); }

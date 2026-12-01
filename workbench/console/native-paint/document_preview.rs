@@ -9,7 +9,7 @@ use crate::document_raster::{
     render_document_window, render_layout_probe,
     render_mask_preview, DocumentInput, LayoutProbe, OutputFrame,
 };
-use crate::framed_document::{encode_clipboard, encode_frame_png, pack_frame, write_rgba_frame};
+use crate::framed_document::{pack_frame, write_clipboard, write_frame_png, write_rgba_frame};
 use crate::opacity_planes::{render_backdrop_planes, Plane};
 use crate::preview_wire::write_live_reply;
 use crate::selection_request::{
@@ -253,7 +253,7 @@ fn render(mut request: Request, mut output: impl Write) -> Result<()> {
             &drawing.assets,
             OutputFrame::GridRegion(crop),
             |pixels, side, frame, space| {
-                output.write_all(&encode_clipboard(pixels, side, frame, space, &mask)?)?;
+                write_clipboard(pixels, side, frame, space, &mask, &mut output)?;
                 Ok(())
             },
         )?;
@@ -277,9 +277,8 @@ fn render(mut request: Request, mut output: impl Write) -> Result<()> {
                     let rgba = pack_frame(pixels, side, frame, working);
                     write_histogram(&rgba, &mut output)?;
                 } else if request.image_png {
-                    let png = encode_frame_png(pixels, side, frame, working, working)
+                    write_frame_png(pixels, side, frame, working, working, &mut output)
                         .map_err(|_| "无法编码图像快照")?;
-                    output.write_all(&png)?;
                 } else {
                     write_rgba_frame(pixels, side, frame, working, &mut output)?;
                 }

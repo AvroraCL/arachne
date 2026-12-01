@@ -429,33 +429,46 @@ const server=http.createServer(async(req,res)=>{
         if(!res.destroyed)send(res,200,{selection});
         return;
       }
-      if(['image-live','image-clipboard','image-export'].includes(operation)){
-        const inputFor={'image-live':b.moveTiles===undefined?imageDocumentInput:imageMoveTilesInput,
-          'image-clipboard':imageClipboardInput,'image-export':imageExportInput}[operation];
+      if(operation==='image-export'||operation==='image-clipboard'){
         if(b.revision!==doc.revision){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
-        const textDraft=operation==='image-live'&&b.textDraft!==undefined;
+        const controller=new AbortController(),signal=controller.signal;
+        const disconnect=()=>{if(!res.writableEnded)controller.abort();};
+        res.on('close',disconnect);
+        const scratch=await fs.promises.mkdtemp(path.join(os.tmpdir(),'arachne-image-output-'));
+        try{
+          const input=operation==='image-export'?await imageExportInput(doc,b,{scratch,signal}):imageClipboardInput(doc,b);
+          const target=path.join(scratch,'output');
+          let size;
+          if(input.exportExr){
+            await livePaint({...input,exportExrFile:target},{signal});
+            size=(await fs.promises.stat(target)).size;
+          }else size=await livePaint(input,{signal,outputFile:target});
+          if(res.destroyed)return;
+          if(read(id).revision!==b.revision){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
+          const type=input.exportExr?'image/x-exr':input.imageProof?.point?'application/octet-stream':
+            input.imageTiff?'image/tiff':'image/png';
+          res.writeHead(200,{'Content-Type':type,'Content-Length':size,'Cache-Control':'no-store',
+            'X-Paint-Resolution':String(input.liveResolution),'X-Paint-Revision':String(b.revision)});
+          await pipeline(fs.createReadStream(target),res,{signal});
+        }finally{
+          res.off('close',disconnect);
+          await fs.promises.rm(scratch,{recursive:true,force:true});
+        }
+        return;
+      }
+      if(operation==='image-live'){
+        const inputFor=b.moveTiles===undefined?imageDocumentInput:imageMoveTilesInput;
+        if(b.revision!==doc.revision){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
+        const textDraft=b.textDraft!==undefined;
         const input=textDraft?null:inputFor(doc,b);
         const controller=new AbortController();
         res.on('close',()=>{if(!res.writableEnded)controller.abort();});
-        if(input?.exportExr){
-          const scratch=await fs.promises.mkdtemp(path.join(os.tmpdir(),'arachne-image-exr-'));
-          const target=path.join(scratch,'output.exr');
-          try{
-            await livePaint({...input,exportExrFile:target},{signal:controller.signal});
-            if(res.destroyed)return;
-            if(read(id).revision!==b.revision){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
-            const {size}=await fs.promises.stat(target);
-            res.writeHead(200,{'Content-Type':'image/x-exr','Content-Length':size,'Cache-Control':'no-store','X-Paint-Revision':String(b.revision)});
-            await pipeline(fs.createReadStream(target),res,{signal:controller.signal});
-          }finally{await fs.promises.rm(scratch,{recursive:true,force:true});}
-          return;
-        }
         const pixels=textDraft?await previewImageText(doc,b,{signal:controller.signal}):await livePaint(input,{signal:controller.signal});
         if(res.destroyed)return;
         if(read(id).revision!==b.revision){res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;}
         const extent=input?.imageWindow;
         const window=extent&&pixels.length===extent[2]*(extent[3]??extent[2])*4+1&&pixels[0]===87?extent:null;
-        res.writeHead(200,{'Content-Type':input?.imageHueSample?'application/json':operation==='image-live'||input?.imageProof?.point?'application/octet-stream':input?.imageTiff?'image/tiff':'image/png','Cache-Control':'no-store',
+        res.writeHead(200,{'Content-Type':input?.imageHueSample?'application/json':'application/octet-stream','Cache-Control':'no-store',
           'X-Paint-Resolution':String(input?.liveResolution??b.resolution),'X-Paint-Revision':String(b.revision),
           ...(input?.imageBrushTile?{'X-Paint-Brush-Tile':'1'}:{}),
           ...((input?.imageBrushTile||input?.imageMoveTiles)&&pixels.length?{'Content-Encoding':'gzip'}:{}),

@@ -132,16 +132,24 @@ type WriteRgbaRow<'a> = dyn FnMut(&mut [[u8; 4]]) -> std::io::Result<()> + 'a;
 /// A provider supplies rows in the source document's encoded space and in
 /// display order. Apply the target ICC only to finished scanlines.
 pub(crate) fn encode_working_png(
-    [width, height]: [u32; 2], source: &str, target: &str,
+    size: [u32; 2], source: &str, target: &str,
     provide: impl FnOnce(&mut WriteRgbaRow<'_>) -> std::io::Result<()>,
 ) -> Result<Vec<u8>, PngOutputError> {
+    let mut bytes = Vec::new();
+    write_working_png(size, source, target, &mut bytes, provide)?;
+    Ok(bytes)
+}
+
+pub(crate) fn write_working_png(
+    [width, height]: [u32; 2], source: &str, target: &str, output: impl Write,
+    provide: impl FnOnce(&mut WriteRgbaRow<'_>) -> std::io::Result<()>,
+) -> Result<(), PngOutputError> {
     let gray = gray_space(target);
     let color = if gray { ColorType::GrayscaleAlpha } else { ColorType::Rgba };
     let (tag, profile) = working_png_tags(target);
     let info = document_png_info(width, height, color, tag, profile);
-    let mut bytes = Vec::new();
     let write = |convert: &mut dyn FnMut(&mut [[u8; 4]])| {
-        encode_scanlines(info, &mut bytes, |stream| {
+        encode_scanlines(info, output, |stream| {
             let mut graya = if gray { vec![[0; 2]; width as usize] } else { Vec::new() };
             provide(&mut |row| {
                 convert(row);
@@ -163,8 +171,7 @@ pub(crate) fn encode_working_png(
         let target = profile_bytes(target).map_err(|_| PngOutputError::Color)?;
         with_rgba_conversion(source, target, width as usize, write).map_err(|_| PngOutputError::Color)?
     };
-    encoded.map_err(|_| PngOutputError::Encoding)?;
-    Ok(bytes)
+    encoded.map_err(|_| PngOutputError::Encoding)
 }
 
 pub(crate) fn png_result(

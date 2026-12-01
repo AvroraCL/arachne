@@ -5,7 +5,7 @@ use crate::document_dimensions::{default_frame, GRID};
 use crate::document_png::{encode_scanlines, open_png, read_png_rgba};
 use crate::glb_image::{checked_size, Image, ImageMetadata};
 use crate::icc::{known_space, profile, profile_bytes, transform, Transform8};
-use crate::icc_upload::{output_mode, HEADER_LENGTH, UPLOAD_LIMIT};
+use crate::icc_upload::{output_mode, prepare_profile_upload, UPLOAD_LIMIT};
 use crate::material_images::{image_orientation, platform_format_error, source_coordinates};
 use crate::tiff_photo;
 use lcms2::{ColorSpaceSignature, InfoType, Locale, PixelFormat};
@@ -512,17 +512,7 @@ pub fn prepare_document_photo(
         UPLOAD_SIZE,
     )?;
     if let Some(profile) = &entry.profile_file {
-        decode_upload(input, profile, UPLOAD_LIMIT as u64, "ICC 文件标识或长度无效", "ICC 配置不能超过 24 MiB")?;
-        let mut file = File::open(profile)?;
-        let mut header = [0; HEADER_LENGTH];
-        file.read_exact(&mut header).map_err(|error| {
-            if error.kind() == std::io::ErrorKind::UnexpectedEof {
-                std::io::Error::new(error.kind(), "ICC 文件头不完整")
-            } else {
-                error
-            }
-        })?;
-        output_mode(&header, file.metadata()?.len())?;
+        prepare_profile_upload(input, profile)?;
     }
     let size = fs::metadata(&entry.source)?.len();
     if !(1..=UPLOAD_LIMIT as u64).contains(&size) {
