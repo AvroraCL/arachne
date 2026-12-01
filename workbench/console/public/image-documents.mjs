@@ -1,11 +1,9 @@
 import {imageColorSpaces} from './image-color-spaces.mjs';
 export {imageColorSpaces};
-import {checkImageStyles} from './image-text-style.mjs';
 import {isBrushImage} from './paint-library.mjs';
 // Independent RGBA image documents. Material layers reference their composite by ID.
 import {paintChannels} from './paint-channels.mjs';
 import {imageSelectionFields as uvShapeFields,uvShapePayload,validSelectionOutline} from './uv-selection-region.mjs';
-import {checkImageAdjustment} from './image-adjustments.mjs';
 import {validImageShape} from './image-shapes.mjs';
 import {layerLockOwner,layerParent} from './paint-layer-tree.mjs';
 import {arrangeImageLayer,duplicateImageLayer,groupImageLayers,imageGroupBlend,
@@ -25,12 +23,6 @@ const layerFields=drawingLayerFields();
 const layerNames={pixel:'像素层',image:'图像层',gradient:'渐变填充',adjustment:'调整图层',shape:'形状层',group:'图层组'};
 const pair=(values,check)=>Array.isArray(values)&&values.length===2&&values.every(check);
 export const fullBlendRange=Object.freeze([0,0,255,255]);
-export function checkImageBlendIf(value){
-  if(!exact(value,['source','backdrop'])||!['source','backdrop'].every(key=>{
-    const stops=value[key];
-    return Array.isArray(stops)&&stops.length===4&&stops.every((n,i)=>Number.isInteger(n)&&n>=0&&n<=255&&(!i||n>=stops[i-1]));
-  }))throw Error('明暗混合端点必须在 0–255 之间，并从左到右递增');
-}
 const maskCoordinate=n=>Number.isFinite(n)&&Math.abs(n)<=4096;
 export const maskTransformIdentity=identityImageSpace;
 const validMaskTransform=m=>Array.isArray(m)&&m.length===6&&m.every(n=>Number.isFinite(n)&&Math.abs(n)<=4096)&&
@@ -195,13 +187,12 @@ function validateDrawingMetadata(paint,documents){
   };
   const layerHeader=layer=>{
     if(!record(layer))return layer;
-    // Keep raster content, stroke blocks and effect geometry out of the snapshot check.
-    const {strokes,maskStrokes,maskGradient,maskWarpSteps,gradient,warp,styles,shape,adjustment,text,...head}=layer;
+    // Keep stroke blocks and geometry that use dedicated validators out of the snapshot.
+    const {strokes,maskStrokes,maskGradient,maskWarpSteps,gradient,warp,shape,...head}=layer;
     remember(head.asset);remember(head.raster);
     for(const keys of [head.cloneSources,head.selectionSources,head.brushSources]){
       if(Array.isArray(keys))for(const key of keys)remember(key);
     }
-    if(text!==undefined)head.text=!!text;
     return head;
   };
   const headers=Object.fromEntries(Object.entries(documents).map(([key,doc])=>{
@@ -212,7 +203,7 @@ function validateDrawingMetadata(paint,documents){
   const bindings=materialLayers(paint).filter(layer=>layer.documentMaps!==undefined)
     .map(({kind,documentMaps})=>({kind,documentMaps}));
   if(Object.keys(headers).length||bindings.length)
-    validateDrawingDocuments({documents:headers,assets,bindings});
+    validateDrawingDocuments({documents:headers,assets,bindings,fonts:paint.textFonts});
 }
 
 function drawingStrokeHeader(stroke){
@@ -240,7 +231,7 @@ function validateStrokeGeometry(stroke,mask,checkStroke,checkedUVTransform){
   }
 }
 
-export function validateImageDocuments(paint,{checkStroke,checkedUVTransform,validateText,unpackStrokeBlock,checkPending=true}){
+export function validateImageDocuments(paint,{checkStroke,checkedUVTransform,unpackStrokeBlock,checkPending=true}){
   const documents=paint.imageDocuments??{};
   if(!record(documents)||Object.keys(documents).length>imageDocumentLimit)throw Error('工程最多包含 16 个图像文档');
   embeddedDependencies(documents,Object.values(documents).flatMap(doc=>Array.isArray(doc?.layers)?doc.layers:[]));
@@ -267,23 +258,12 @@ export function validateImageDocuments(paint,{checkStroke,checkedUVTransform,val
       if(!ownsCoverage(layer.gradient?.coverage)||!ownsCoverage(layer.maskGradient?.coverage))throw Error('渐变选区覆盖图不存在');
       if(layer.kind==='gradient')checkGradient(layer.gradient,checkStroke);
       else if(layer.gradient!==undefined)throw Error('请选择渐变填充层');
-      if(layer.edgeDecontaminate!==undefined&&(!['image','pixel','shape'].includes(layer.kind)||
-         !exact(layer.edgeDecontaminate,['color','amount'])||!ink(layer.edgeDecontaminate.color)||!unit(layer.edgeDecontaminate.amount)))
-        throw Error('边缘去杂色参数无效');
-      if(layer.styles!==undefined)checkImageStyles(layer);
-      if(layer.blendIf!==undefined){
-        if(['group','adjustment'].includes(layer.kind))throw Error('明暗混合需要图像内容图层');
-        checkImageBlendIf(layer.blendIf);
-      }
-      if(layer.kind==='adjustment')checkImageAdjustment(layer.adjustment);
-      else if(layer.adjustment!==undefined)throw Error('请选择调整图层');
       if(layer.kind==='shape'?!validImageShape(layer.shape):layer.shape!==undefined)throw Error('图像形状参数无效');
       if(layer.warp!==undefined&&(!['image','shape'].includes(layer.kind)||!validImageWarp(layer.warp)))
         throw Error('变形网格发生折叠或退化');
       if(layer.maskGradient!==undefined)checkGradient(layer.maskGradient,checkStroke,true);
       if(layer.maskWarpSteps!==undefined&&(!Array.isArray(layer.maskWarpSteps)||!layer.maskWarpSteps.every(validMaskWarpStep))||
          !validMaskWarpIndex(layer.maskGradient?.maskWarpIndex,layer))throw Error('蒙版变形参数无效');
-      if(layer.text!==undefined&&(layer.kind!=='image'||!validateText?.(layer.text)))throw Error('图像文字参数无效');
       const strokesByTarget=[];
       for(const [field,mask] of [['strokes',false],['maskStrokes',true]]){
         const strokes=layer[field]??[];

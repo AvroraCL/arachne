@@ -46,7 +46,7 @@ import {createStrokeDraftJournal,unavailableStrokeJournal} from './stroke-draft-
 import {createImageShapeTool} from './image-shape-tool.mjs';
 import {imageShapeKinds,imageShapeSize} from './image-shapes.mjs';
 import {uvShapePayload,maxUVFeather,isSelectionAsset} from './uv-selection-region.mjs';
-import {imageAdjustments,newImageAdjustment,imageBlendGroups,imageAdjustmentBanks,hueFamilies} from './image-adjustments.mjs';
+import {imageAdjustments,newImageAdjustment,imageBlendGroups,imageAdjustmentBanks,hueFamilies,validImageAdjustmentField} from './image-adjustments.mjs';
 import {createCurveEditor} from './image-curve-editor.mjs';
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 function button(text,action,label=text){const b=el('button','',text);b.type='button';b.onclick=action;b.setAttribute('aria-label',label);b.title=label;return b;}
@@ -2719,7 +2719,7 @@ export function createImagePanel(type,ctx){
       sample.classList.add('document-adjustment-pick');
       heading.insertBefore(sample,reset);
     }
-    function editField(field,value,patch,{min=field.min,max=field.max}={}){
+    function editField(key,field,value,patch,{min=field.min,max=field.max}={}){
       const operation=(value,origin)=>({op:'image',action:'updateLayer',documentId:origin.documentId,layerId:layer.id,
         patch:{adjustment:{...adjustment,...patch(value)}}});
       const update=value=>{
@@ -2736,7 +2736,7 @@ export function createImagePanel(type,ctx){
       const control=addControl(section,field.label,type,value,update,
         {disabled,...(type==='number'?{min,max,step:field.step}:{})},(value,origin)=>{
           if(value===null){clearAdjustment(owner);return;}
-          if(!ctx.imageAdjustment||!origin.id||field.valid&&!field.valid(value))return;
+          if(!ctx.imageAdjustment||!origin.id||type!=='number'&&!validImageAdjustmentField(adjustment.type,key,value))return;
           adjustmentEditing={owner,origin};
           ctx.imageAdjustment(owner,origin,operation(value,origin));
         });
@@ -2745,7 +2745,7 @@ export function createImagePanel(type,ctx){
     }
     for(const [name,field] of Object.entries(spec.fields)){
       if(name==='tones'||field.show==='custom'&&range!=='custom'||field.show==='range'&&range==='all')continue;
-      editField(field,adjustment[name]??field.initial,value=>({[name]:value}),{
+      editField(name,field,adjustment[name]??field.initial,value=>({[name]:value}),{
         min:name==='inputWhite'?adjustment.inputBlack+1:field.min,
         max:name==='inputBlack'?adjustment.inputWhite-1:field.max
       });
@@ -2757,7 +2757,7 @@ export function createImagePanel(type,ctx){
       });
       select.disabled=disabled;section.append(select);enhanceSelectMenu(select);
       for(const [name,field] of Object.entries(bank.fields))
-        editField(field,adjustment.tones[selectedBank][name],value=>({tones:{...adjustment.tones,
+        editField(name,field,adjustment.tones[selectedBank][name],value=>({tones:{...adjustment.tones,
           [selectedBank]:{...adjustment.tones[selectedBank],[name]:value}}}));
     }
     if(adjustment.type==='gradientMap'){

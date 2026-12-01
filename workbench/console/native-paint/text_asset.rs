@@ -1,6 +1,7 @@
 //! Render the workbench's immutable text PNG and return its editable origin.
 
 use crate::font_metadata::layout_font;
+use crate::text_bounds::shadow_outsets;
 use crate::text_effects::{encode_text, Gradient, Mask, Shadow};
 use crate::text_flow::{self, TextStyle};
 use crate::text_glyphs::{GlyphBitmap, GlyphFont, GlyphResult, GlyphRun};
@@ -263,11 +264,13 @@ fn modern(
     let shadow = effects
         .shadow
         .map(|shadow| -> GlyphResult<Shadow> {
-            let blur = f64::from(shadow.blur) * 3.0;
-            bounds[0] += (shadow.x as f64 - blur).min(0.0);
-            bounds[1] += (shadow.y as f64 - blur).min(0.0);
-            bounds[2] += (shadow.x as f64 + blur).max(0.0);
-            bounds[3] += (shadow.y as f64 + blur).max(0.0);
+            let blur = f64::from(shadow.blur);
+            let [left, right] = shadow_outsets(blur, shadow.x as f64);
+            let [top, bottom] = shadow_outsets(blur, shadow.y as f64);
+            bounds[0] -= left;
+            bounds[1] -= top;
+            bounds[2] += right;
+            bounds[3] += bottom;
             Ok(Shadow {
                 offset: [shadow.x, shadow.y],
                 opacity: shadow.opacity,

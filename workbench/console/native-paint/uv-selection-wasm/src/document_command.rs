@@ -259,7 +259,7 @@ fn embed(request: Request) -> Result<Value, &'static str> {
     )
 }
 
-fn is_editor_space(ch: char) -> bool {
+pub(super) fn is_editor_space(ch: char) -> bool {
     (ch.is_whitespace() && ch != '\u{85}') || ch == '\u{feff}'
 }
 

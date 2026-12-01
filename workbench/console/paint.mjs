@@ -6,7 +6,7 @@ import {outputProfileLimit,outputProfileMode} from './public/image-output-profil
 import {documentFrame,editingSide,previewDimensions,thumbnailDimensions} from './public/image-document-size.mjs';
 import {libraryFill,insertMaterialLayers} from './public/smart-material-placement.mjs';
 import {validPenPath} from './public/image-pen-path.mjs';
-import {textDefaults,textFonts,textEffects,checkStyleFields,paragraphOrigin} from './public/image-text-style.mjs';
+import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from './public/image-text-style.mjs';
 import {imageColorSpaces,materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,visibleImageLayers,imageLayerDefaults,imageClippingBase,imageLayerAssets,clearImageLayerMask,imageCoverageSources,hasImageLayerMask} from './public/image-documents.mjs';
 import {layoutKinds} from './public/image-layout.mjs';
 import {imagePlacement,warpPoint} from './public/image-warp.mjs';
@@ -96,31 +96,6 @@ export async function paintFontFile(doc,id){
   if(digest!==id)throw Object.assign(Error('缺少字体或文件已变化：'+entry.family+' · '+entry.style+'。请重新添加原字体文件'),{status:422});
   return file;
 }
-function checkedText(value,fonts={}){
-  const {content,color:ink,fontSize,weight,align,font,tracking,leading,box,effects}=fields(value,
-    ['content','color','fontSize','weight','align','font','tracking','leading','box','effects']);
-  const text=typeof content==='string'?content.replace(/\r\n?/g,'\n'):'';
-  if(!text.trim()||text.length>480||text.split('\n').length>12||
-     /[\u0000-\u0009\u000b-\u001f\u007f]/u.test(text)||!color(ink)||
-     !Number.isInteger(fontSize)||!ranged(fontSize,16,512)||!['left','center','right'].includes(align))
-    throw Error('文字参数无效，支持 16–512 像素、最多 12 行和 480 个字符');
-  const allowedWeights=font===undefined?[400,700]:
-    (Object.hasOwn(textFonts,font)?textFonts[font].weights:Object.hasOwn(fonts,font)?fonts[font].weights:[]).map(([weight])=>weight);
-  if(!allowedWeights.includes(weight)||
-     tracking!==undefined&&(!Number.isInteger(tracking)||!ranged(tracking,-64,256))||
-     leading!==undefined&&(!Number.isInteger(leading)||!ranged(leading,0,1024)))throw Error('字体、字距或行距无效');
-  if(box!==undefined){
-    const {width,height}=fields(box,['width','height']);
-    if(![width,height].every(n=>Number.isInteger(n)&&ranged(n,16,4096)))throw Error('段落框宽高须在 16–4096 px 之间');
-  }
-  if(effects!==undefined){
-    fields(effects,Object.keys(textEffects));
-    for(const [id,settings] of Object.entries(effects))checkStyleFields(id,settings);
-  }
-  return {content:text,color:ink,fontSize,weight,align,...(font===undefined?{}:{font}),...(tracking===undefined?{}:{tracking}),
-    ...(leading===undefined?{}:{leading}),...(box===undefined?{}:{box}),...(effects===undefined?{}:{effects})};
-}
-function textLayerName(style){return '文字 · '+style.content.trim().split('\n')[0].trim().slice(0,80);}
 function checkMaskEffects(effects){
   if(!Array.isArray(effects)||effects.length>maskEffectLimit)throw Error('蒙版效果栈最多包含 '+maskEffectLimit+' 项');
   const ids=new Set();
@@ -375,7 +350,7 @@ function validate(doc,{unpackBlocks=false,checkPending=true}={}){
   for(const [id,entry] of Object.entries(textFontRegistry(doc)))checkedFontEntry(id,entry);
   validateSurfaceBindings(doc.paint);
   validateLibraries(doc.paint);
-  validateImageDocuments(doc.paint,{checkStroke,checkedUVTransform,validateText:value=>isDeepStrictEqual(checkedText(value,textFontRegistry(doc)),value),
+  validateImageDocuments(doc.paint,{checkStroke,checkedUVTransform,
     unpackStrokeBlock:unpackBlocks?unpackStrokeBlock:undefined,checkPending});
   compileMaterialGraph(doc.paint.materialGraph,doc.paint.assets);
   return validateMaterialStack(doc,{unpackBlocks,checkPending});

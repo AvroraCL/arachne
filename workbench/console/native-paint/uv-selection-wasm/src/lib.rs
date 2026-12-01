@@ -28,6 +28,10 @@ mod drawing_blend_mode;
 mod drawing_mask;
 mod drawing_validation;
 mod drawing_stroke;
+mod drawing_style;
+mod drawing_adjustment;
+#[path = "../../text_bounds.rs"]
+mod text_bounds;
 #[path = "../../file_hash.rs"]
 #[allow(dead_code)]
 mod file_hash;
@@ -374,6 +378,24 @@ mod wasm {
     pub unsafe extern "C" fn validate_drawing_strokes(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::drawing_validation::strokes::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn process_drawing_style(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::drawing_style::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn process_drawing_adjustment(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::drawing_adjustment::process(bytes))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn text_paragraph_origin(outline: f64, blur: f64, x: f64, y: f64, out: &mut [f64; 2]) {
+        let margin = outline + 2.0;
+        *out = [x, y].map(|offset| margin + super::text_bounds::shadow_outsets(blur, offset)[0]);
     }
 
     #[no_mangle]

@@ -66,6 +66,8 @@ struct Input {
     documents: Map<String, Value>,
     assets: Map<String, Value>,
     bindings: Vec<Value>,
+    #[serde(default)]
+    fonts: Map<String, Value>,
 }
 
 fn exact(value: &Value, keys: &[&str]) -> bool {
@@ -242,7 +244,7 @@ fn validate_layer<'a>(
         return Err("蒙版链接或变换无效");
     }
     if layer.get("textOrigin").is_some_and(|value| {
-        layer["text"] != true
+        !layer["text"].is_object()
             || !vector::<2>(value)
                 .is_some_and(|point| point.iter().all(|n| (0.0..=8192.0).contains(n)))
     }) {
@@ -266,6 +268,7 @@ fn validate_layer<'a>(
     if (image || kind == "shape") && !placement_valid(layer) {
         return Err("图像层变换无效");
     }
+    super::drawing_style::validate_layer(layer, kind, &input.fonts)?;
     Ok(())
 }
 
@@ -288,9 +291,9 @@ fn validate_paths(paths: &Value) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn validate(input: Input) -> Result<(), &'static str> {
+fn validate(input: Input) -> Result<(), String> {
     if input.documents.len() > LIMIT {
-        return Err("工程最多包含 16 个图像文档");
+        return Err("工程最多包含 16 个图像文档".into());
     }
     for (id, doc) in &input.documents {
         if !identifier(id)
@@ -316,7 +319,7 @@ fn validate(input: Input) -> Result<(), &'static str> {
                 .as_str()
                 .is_some_and(|space| working_space_label(space).is_some())
         {
-            return Err(INVALID);
+            return Err(INVALID.into());
         }
         if let Some(paths) = doc.get("paths") {
             validate_paths(paths)?;
@@ -328,6 +331,11 @@ fn validate(input: Input) -> Result<(), &'static str> {
         let mut ids = HashSet::new();
         for layer in layers {
             validate_layer(layer, &input, &mut ids)?;
+            if layer["kind"] == "adjustment" {
+                super::drawing_adjustment::validate(&layer["adjustment"])?;
+            } else if layer.get("adjustment").is_some() {
+                return Err("请选择调整图层".into());
+            }
         }
         validate_drawing_tree(layers.iter())?;
     }
@@ -343,7 +351,7 @@ fn validate(input: Input) -> Result<(), &'static str> {
                         .is_some_and(|id| identifier(id) && input.documents.contains_key(id))
                 }))
         {
-            return Err("图像文档只能绑定到填充层的通道");
+            return Err("图像文档只能绑定到填充层的通道".into());
         }
     }
     Ok(())
@@ -351,7 +359,7 @@ fn validate(input: Input) -> Result<(), &'static str> {
 
 pub(super) fn process(bytes: &[u8]) -> Value {
     match serde_json::from_slice(bytes)
-        .map_err(|_| INVALID)
+        .map_err(|_| String::from(INVALID))
         .and_then(validate)
     {
         Ok(()) => Value::Null,

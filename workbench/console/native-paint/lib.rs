@@ -245,6 +245,7 @@ mod fill_frames;
 mod font_metadata;
 pub use font_metadata::write_font_metadata;
 mod text_effects;
+mod text_bounds;
 mod text_flow;
 mod text_glyphs;
 mod text_asset;

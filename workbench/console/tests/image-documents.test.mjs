@@ -10,7 +10,8 @@ import {livePaint,stopLivePaint} from '../paint-live.mjs';
 import {imageDocumentOperation,validateImageDocuments,surfaceToImageCommand,hasImageLayerMask,imageDocumentLimit,imageClippingBase,materialImageSources} from '../public/image-documents.mjs';
 import {imageDocumentInput,imageExportInput,imageMoveTilesInput,livePaintInput,materialFingerprint,paintInput} from '../paint.mjs';
 import {compileLibraryMaterial,compileMaterialGraph,defaultLibraryMaterial,defaultMaterialGraph} from '../public/material-graph.mjs';
-import {newImageAdjustment,checkImageAdjustment,imageBlendModes} from '../public/image-adjustments.mjs';
+import {imageAdjustments,newImageAdjustment,checkImageAdjustment,imageBlendModes,validImageAdjustmentField} from '../public/image-adjustments.mjs';
+import {checkedText,textDefaults,textEffects,textLayerName,paragraphOrigin} from '../public/image-text-style.mjs';
 import {mapImageMaskPoint,mapImageMaskPoints} from '../public/image-warp.mjs';
 import {alignImageBounds,layoutBounds,unionImageBounds} from '../public/image-layout.mjs';
 import {snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
@@ -214,6 +215,7 @@ test('clipping groups follow adjacent layers and hidden bases cannot clip agains
  validateImageDocuments(paint,checks);
 });
 test('image adjustments have independent masks and validate exact parameters without altering pixel layers',()=>{
+ for(const kind of Object.keys(imageAdjustments))checkImageAdjustment(newImageAdjustment(kind));
  const paint=defaults();
  edit(paint,'create');
  edit(paint,'addLayer',{layerId:'pixels',kind:'pixel'});
@@ -228,6 +230,9 @@ test('image adjustments have independent masks and validate exact parameters wit
  assert.throws(()=>checkImageAdjustment({...levels,inputWhite:16}),/黑场/);
  assert.throws(()=>checkImageAdjustment({...levels,invalid:4}),/参数无效/);
  assert.throws(()=>checkImageAdjustment({...levels,gamma:0}),/中间调/);
+ layer.adjustment={...levels,inputBlack:218};
+ assert.throws(()=>validateImageDocuments(paint,checks),/黑场/);
+ layer.adjustment=levels;
  const curves=newImageAdjustment('curves');
  curves.points.red.splice(1,0,[128,180]);
  checkImageAdjustment(curves);
@@ -237,6 +242,8 @@ test('image adjustments have independent masks and validate exact parameters wit
  assert.equal(new Set(imageBlendModes).size,20);
  checkImageAdjustment({type:'hueSaturation',hue:0,saturation:0,lightness:0});
  assert.throws(()=>checkImageAdjustment({...newImageAdjustment('hueSaturation'),width:0}),/范围半宽/);
+ assert.equal(validImageAdjustmentField('gradientMap','middle','#55aaBB'),true);
+ assert.equal(validImageAdjustmentField('gradientMap','middle','#55aaB'),false);
  const balance=newImageAdjustment('colorBalance');
  balance.tones.midtones.red=25;
  assert.equal(newImageAdjustment('colorBalance').tones.midtones.red,0);
@@ -732,6 +739,38 @@ test('drawing snapshot validation rejects invalid geometry, material bindings an
  assert.throws(invalid(next=>next.assets[source].width=2048),/栅格图层底稿尺寸/);
  assert.throws(invalid(next=>next.layers[0].documentMaps={madeUp:'doc'}),/图像文档引用无效/);
  assert.throws(invalid(next=>next.layers[0].documentMaps={color:'missing'}),/只能绑定/);
+});
+
+test('drawing snapshots validate editable text and layer appearance with the editor defaults',()=>{
+ const paint=defaults(),asset='a'.repeat(64),font='b'.repeat(64),layerId='title';
+ paint.assets[asset]={file:'title.png',width:232,height:112};
+ paint.textFonts={[font]:{weights:[[530,'Medium']]}};
+ edit(paint,'create');
+ edit(paint,'addLayer',{layerId,kind:'image',patch:{asset}});
+ const defaultsFor=id=>Object.fromEntries(Object.entries(textEffects[id].fields).map(([field,spec])=>[field,spec.value]));
+ const outline=defaultsFor('outline'),shadow={...defaultsFor('shadow'),x:-16};
+ const layer=paint.imageDocuments.doc.layers[0];
+ const text=checkedText({...textDefaults,font,weight:530,content:'\uFEFF  设备 04\r\n维修\r记录',box:{width:160,height:64},
+   effects:{outline,shadow}},paint.textFonts);
+ assert.equal(text.content,'\uFEFF  设备 04\n维修\n记录');
+ assert.equal(textLayerName(text),'文字 · 设备 04');
+ assert.equal(textLayerName({content:'a'.repeat(79)+'🛠'}),'文字 · '+'a'.repeat(79));
+ assert.throws(()=>checkedText({...text,weight:400},paint.textFonts),/字体、字距或行距/);
+ layer.text=text;
+ layer.textOrigin=paragraphOrigin(text);
+ assert.deepEqual(layer.textOrigin,[48,20]);
+ edit(paint,'updateLayer',{layerId,patch:{styles:{outline:{...outline,enabled:true,position:'inside'}},
+   blendIf:{source:[0,0,210,240],backdrop:[16,64,255,255]},edgeDecontaminate:{color:'#ffffff',amount:.35}}});
+ validateImageDocuments(JSON.parse(JSON.stringify(paint)),checks);
+ const invalid=change=>{
+   const next=structuredClone(paint);
+   change(next.imageDocuments.doc.layers[0]);
+   return ()=>validateImageDocuments(next,checks);
+ };
+ assert.throws(invalid(layer=>layer.text.content+='\r\n'),/图像文字/);
+ assert.throws(invalid(layer=>layer.styles.outline.position='invalid'),/图层样式/);
+ assert.throws(invalid(layer=>layer.blendIf.backdrop=[16,12,255,255]),/明暗混合/);
+ assert.throws(invalid(layer=>layer.edgeDecontaminate.amount=1.1),/边缘去杂色/);
 });
 
 test('named selections and paths keep their payloads through replacement and deletion',()=>{
