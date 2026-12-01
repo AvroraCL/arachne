@@ -70,8 +70,16 @@ struct Request<'a> {
 
 #[derive(Default, Serialize)]
 pub(super) struct Plan {
-    used: Vec<String>,
+    entries: Vec<(String, BindingSource)>,
     edits: Vec<(usize, Option<String>)>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum BindingSource {
+    Retained,
+    Original,
+    Modeling,
 }
 
 fn check_history(key: &str, raw: &[u8]) -> Result<(), &'static str> {
@@ -131,6 +139,7 @@ fn plan<'a>(
     let mut edits = Vec::new();
     let mut used = IndexSet::new();
     let mut active: Option<String> = None;
+    let mut added = None;
     for (index, item) in items.into_iter().enumerate() {
         let allowed = item.applies();
         if matches!(item.kind, Kind::Block) {
@@ -160,7 +169,10 @@ fn plan<'a>(
                 } else {
                     pin.modeling.ok_or(model_state::INVALID)?
                 };
-                bindings.entry(key.clone()).or_insert(state);
+                bindings.entry(key.clone()).or_insert_with(|| {
+                    added = Some(key.clone());
+                    state
+                });
                 active = Some(key.clone());
                 key
             };
@@ -189,7 +201,21 @@ fn plan<'a>(
         return Err(INVALID_TABLE);
     }
     Ok(Plan {
-        used: used.into_iter().collect(),
+        // Return references to host data so retained modeling histories do not
+        // need to be serialized back across the Wasm boundary.
+        entries: used
+            .into_iter()
+            .map(|key| {
+                let source = if added.as_ref() != Some(&key) {
+                    BindingSource::Retained
+                } else if key == ORIGINAL {
+                    BindingSource::Original
+                } else {
+                    BindingSource::Modeling
+                };
+                (key, source)
+            })
+            .collect(),
         edits,
     })
 }

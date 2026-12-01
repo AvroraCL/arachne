@@ -238,6 +238,11 @@ test('old strokes, regional masks and decals keep their authored surface when ge
   const added=brush();layer.strokes.push(added);pinSurfaceInputs(doc);
   const key=surfaceBindingKey(doc.modeling);
   assert.equal(added.surfaceBinding,key);
+  const retained=doc.paint.surfaceBindings[key];
+  assert.notEqual(retained,doc.modeling);
+  const sameSurface=brush();layer.strokes.push(sameSurface);pinSurfaceInputs(doc);
+  assert.equal(sameSurface.surfaceBinding,key);
+  assert.equal(doc.paint.surfaceBindings[key],retained);
   const frozen=structuredClone(doc.paint.surfaceBindings[key]);
   doc.modeling.steps[0].matrix[12]=2;
   assert.deepEqual(doc.paint.surfaceBindings[key],frozen);
@@ -301,7 +306,9 @@ test('replacing a GLB separates old original-space marks and compact brush block
   const stroke={radius:.12,hardness:1,opacity:1,value:1,stamps:[[0,0,0,0,0,1]],surfaceBinding:'original'};
   const older='d'.repeat(64),other={...stroke,surfaceBinding:older};
   const masks={kind:'paint',maskStrokes:[{...encodeStrokeBlock([stroke,other]),inverted:true}]};
-  const doc={paint:{layers:[layer,masks],sourceMaterials:{cover:{mark}},surfaceBindings:{[older]:null}}};
+  const secondary={kind:'paint',maskStrokes:[encodeStrokeBlock([stroke])]};
+  const doc={paint:{layers:[layer,masks],sourceMaterials:{'cover "A"':{mark}},surfaceBindings:{[older]:null},
+    textureSets:{'工件外壳':{layers:[secondary]}}}};
   pinSurfaceInputs(doc);
   freezeOriginalBinding(doc.paint,oldSha);
   const fresh={kind:'decal',id:'new'};doc.paint.layers.push(fresh);
@@ -314,12 +321,20 @@ test('replacing a GLB separates old original-space marks and compact brush block
   assert.deepEqual(masks.maskStrokes[0].bindings,[oldSha,older]);
   assert.deepEqual(unpackStrokeBlock(masks.maskStrokes[0],{mask:true,spatial:true}),
     [{...stroke,surfaceBinding:oldSha},other]);
+  assert.deepEqual(unpackStrokeBlock(secondary.maskStrokes[0],{mask:true,spatial:true}),
+    [{...stroke,surfaceBinding:oldSha}]);
+  doc.paint.layers=[fresh];
+  delete doc.paint.sourceMaterials;
+  pinSurfaceInputs(doc);
+  assert.deepEqual(doc.paint.surfaceBindings,{original:null,[oldSha]:null});
+  validateSurfaceBindings(doc.paint);
 });
 
 test('a corrupt compact stroke leaves all original GLB surface bindings unchanged',()=>{
   const oldSha='c'.repeat(64),block=encodeStrokeBlock([{surfaceBinding:'original',stamps:[[0,0,0,0,0,1]]}]);
   const paint={surfaceBindings:{original:null},sourceMaterials:{cover:{mark:{surfaceBinding:'original'}}},
-    layers:[{surfaceBinding:'original',maskStrokes:[block,{...block,strokeBlock:'broken'}]}]};
+    layers:[{surfaceBinding:'original',maskStrokes:[block]}],
+    textureSets:{Cover:{layers:[{maskStrokes:[{...block,strokeBlock:'broken'}]}]}}};
   const original=structuredClone(paint);
   assert.throws(()=>freezeOriginalBinding(paint,oldSha),/无法读取压实笔触/);
   assert.deepEqual(paint,original);

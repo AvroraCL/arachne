@@ -2,7 +2,7 @@
 
 use super::{decode_block, encode_block, Block, MAX_ENCODED, MAX_STROKES};
 use indexmap::IndexMap;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{
     json,
     value::{to_raw_value, RawValue},
@@ -15,20 +15,71 @@ const DECODE: &str = "无法读取压实笔触，原始工程未修改";
 const ENCODE: &str = "笔触压实失败，已保存的绘制未更改。请保留待保存笔触，重试保存。";
 
 #[derive(Deserialize)]
-struct Reference<'a> {
-    #[serde(borrow)]
-    binding: Option<&'a RawValue>,
-    #[serde(borrow)]
-    block: Option<&'a RawValue>,
-    #[serde(default)]
-    mask: bool,
+#[serde(rename_all = "camelCase")]
+struct Authored<'a> {
+    surface_binding: Option<&'a RawValue>,
+    #[serde(default, borrow, deserialize_with = "present")]
+    stroke_block: Option<&'a RawValue>,
+    #[serde(default, borrow)]
+    bindings: Option<Vec<&'a RawValue>>,
+}
+
+fn present<'de, D: Deserializer<'de>>(input: D) -> Result<Option<&'de RawValue>, D::Error> {
+    <&RawValue>::deserialize(input).map(Some)
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Layer<'a> {
+    surface_binding: Option<&'a RawValue>,
+    #[serde(default, borrow)]
+    strokes: Option<Vec<&'a RawValue>>,
+    #[serde(default, borrow)]
+    mask_strokes: Option<Vec<&'a RawValue>>,
+}
+
+#[derive(Deserialize)]
+struct Stack<'a> {
+    #[serde(borrow)]
+    layers: Vec<Layer<'a>>,
+}
+
+#[derive(Deserialize)]
+struct Material<'a> {
+    #[serde(borrow)]
+    mark: Option<Authored<'a>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Request<'a> {
     sha: &'a str,
     #[serde(borrow)]
-    items: Vec<Reference<'a>>,
+    layers: Vec<Layer<'a>>,
+    #[serde(borrow)]
+    source_materials: Option<IndexMap<String, Material<'a>>>,
+    #[serde(borrow)]
+    texture_sets: Option<IndexMap<String, Stack<'a>>>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(untagged)]
+enum Path {
+    Field(String),
+    Index(usize),
+}
+
+impl From<&str> for Path {
+    fn from(key: &str) -> Self {
+        Self::Field(key.to_owned())
+    }
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Updated<'a> {
+    Key(&'a str),
+    Block(Block),
 }
 
 fn digest(value: &str) -> bool {
@@ -86,26 +137,97 @@ fn rebind<'a>(
     Ok(rebound)
 }
 
-fn edits(input: &[u8]) -> Result<Vec<(usize, Option<Block>)>, &'static str> {
+fn original(binding: &RawValue) -> bool {
+    serde_json::from_str::<String>(binding.get()).is_ok_and(|key| key == ORIGINAL)
+}
+
+fn pin_original<'a>(
+    updates: &mut Vec<(Vec<Path>, Updated<'a>)>,
+    path: &[Path],
+    binding: Option<&RawValue>,
+    sha: &'a str,
+) {
+    if binding.is_some_and(original) {
+        let mut field = path.to_vec();
+        field.push("surfaceBinding".into());
+        updates.push((field, Updated::Key(sha)));
+    }
+}
+
+fn pin_stack<'a>(
+    updates: &mut Vec<(Vec<Path>, Updated<'a>)>,
+    prefix: &[Path],
+    layers: Vec<Layer<'a>>,
+    sha: &'a str,
+    replacement: &RawValue,
+) -> Result<(), &'static str> {
+    for (index, layer) in layers.into_iter().enumerate() {
+        let mut path = prefix.to_vec();
+        path.push(Path::Index(index));
+        pin_original(updates, &path, layer.surface_binding, sha);
+        for (field, list, mask) in [
+            ("strokes", layer.strokes, false),
+            ("maskStrokes", layer.mask_strokes, true),
+        ] {
+            let Some(strokes) = list else { continue };
+            path.push(field.into());
+            for (index, stroke) in strokes.into_iter().enumerate() {
+                let authored: Authored<'_> =
+                    serde_json::from_str(stroke.get()).map_err(|_| INVALID)?;
+                path.push(Path::Index(index));
+                if authored.stroke_block.is_some()
+                    && authored
+                        .bindings
+                        .iter()
+                        .flatten()
+                        .any(|binding| original(binding))
+                {
+                    let block =
+                        rebind(stroke, mask, |key| (key == ORIGINAL).then_some(replacement))?;
+                    updates.push((path.clone(), Updated::Block(block)));
+                } else {
+                    pin_original(updates, &path, authored.surface_binding, sha);
+                }
+                path.pop();
+            }
+            path.pop();
+        }
+    }
+    Ok(())
+}
+
+fn edits(input: &[u8]) -> Result<Vec<(Vec<Path>, Updated<'_>)>, &'static str> {
     let request: Request = serde_json::from_slice(input).map_err(|_| INVALID)?;
     if !digest(request.sha) {
         return Err(INVALID);
     }
     let replacement = to_raw_value(request.sha).map_err(|_| INVALID)?;
     let mut updates = Vec::new();
-    for (index, item) in request.items.into_iter().enumerate() {
-        if let Some(block) = item.block {
-            updates.push((
-                index,
-                Some(rebind(block, item.mask, |key| {
-                    (key == ORIGINAL).then_some(replacement.as_ref())
-                })?),
-            ));
-        } else if item.binding.is_some_and(|value| {
-            serde_json::from_str::<String>(value.get()).is_ok_and(|key| key == ORIGINAL)
-        }) {
-            updates.push((index, None));
+    for (name, material) in request.source_materials.into_iter().flatten() {
+        if let Some(mark) = material.mark {
+            pin_original(
+                &mut updates,
+                &["sourceMaterials".into(), Path::Field(name), "mark".into()],
+                mark.surface_binding,
+                request.sha,
+            );
         }
+    }
+    pin_stack(
+        &mut updates,
+        &["layers".into()],
+        request.layers,
+        request.sha,
+        &replacement,
+    )?;
+    for (name, stack) in request.texture_sets.into_iter().flatten() {
+        pin_stack(
+            &mut updates,
+            &["textureSets".into(), Path::Field(name), "layers".into()],
+            stack.layers,
+            request.sha,
+            &replacement,
+        )?;
     }
     Ok(updates)
 }

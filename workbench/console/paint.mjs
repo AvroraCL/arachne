@@ -210,7 +210,6 @@ function validate(doc,{unpackBlocks=false,checkPending=true}={}){
     for(const name of checkedTextureSetNames(sets,doc.source?.material)){
       const {textureSets,materialGraph,baseChannels,...shared}=doc.paint;
       const stack={...shared,...sets[name]};
-      validateSurfaceBindings(stack);
       validateMaterialStack({...doc,paint:stack},{checkPending});
     }
   }

@@ -4,7 +4,6 @@ import {isStrokeBlock} from './public/stroke-blocks.mjs';
 import {processSurfaceBindingsGeometry} from './public/uv-selection-geometry.mjs';
 
 const original='original';
-const owns=(map,key)=>Object.hasOwn(map,key);
 export const surfaceBindingKey=modeling=>modelFingerprint({modeling})||original;
 function surfaceItems(paint,pin=false){
   const nodes=[],items=[];
@@ -14,10 +13,11 @@ function surfaceItems(paint,pin=false){
   }
   for(const {mark} of Object.values(paint.sourceMaterials||{}))
     if(mark&&(pin||mark.surfaceBinding!==undefined))add(mark,{kind:'mark'});
-  for(const layer of paint.layers){
+  const stacks=[paint.layers,...Object.values(paint.textureSets??{}).map(set=>set.layers)];
+  for(const [stack,layers] of stacks.entries())for(const layer of layers){
     const decal=layer.kind==='decal',uv=layer.space==='uv';
     if(layer.surfaceBinding!==undefined||pin&&decal&&!uv)
-      add(layer,{kind:'layer',id:layer.id,decal,uv});
+      add(layer,{kind:'layer',id:stack===0?layer.id:undefined,decal,uv});
     for(const field of ['strokes','maskStrokes'])for(const stroke of layer[field]||[]){
       if(isStrokeBlock(stroke)){
         if(stroke.bindings?.length)add(stroke,{kind:'block',bindings:stroke.bindings});
@@ -43,13 +43,14 @@ export function pinSurfaceInputs(doc,{reproject=[]}={}){
   if(!items.length){delete paint.surfaceBindings;return;}
   const bindings=paint.surfaceBindings||{};
   const needsModel=reproject.length||items.some(({kind,binding})=>kind!=='block'&&binding===undefined);
-  const {used,edits}=processSurfaceBindingsGeometry(bindings,items,{modeling:needsModel?doc.modeling:undefined,reproject});
+  const {entries,edits}=processSurfaceBindingsGeometry(bindings,items,{modeling:needsModel?doc.modeling:undefined,reproject});
+  const nextBindings=entries.length?Object.fromEntries(entries.map(([key,source])=>
+    [key,source==='retained'?bindings[key]:source==='original'?null:structuredClone(doc.modeling)])):null;
   for(const [index,binding] of edits){
     if(binding===null)delete nodes[index].surfaceBinding;
     else nodes[index].surfaceBinding=binding;
   }
-  if(used.length)paint.surfaceBindings=Object.fromEntries(used.map(key=>
-    [key,owns(bindings,key)?bindings[key]:key===original?null:structuredClone(doc.modeling)]));
+  if(nextBindings)paint.surfaceBindings=nextBindings;
   else delete paint.surfaceBindings;
 }
 
@@ -57,25 +58,10 @@ export function pinSurfaceInputs(doc,{reproject=[]}={}){
 // a permanent key before switching source, including stamps in compact blocks.
 export function freezeOriginalBinding(paint,sha){
   if(!Object.hasOwn(paint.surfaceBindings||{},original))return;
-  const references=[],request=[];
-  function collect(item,list,index,mask=false){
-    const block=Boolean(list&&isStrokeBlock(item)&&item.bindings?.includes(original));
-    if(!block&&item.surfaceBinding===undefined)return;
-    references.push({item,list,index});
-    request.push(block?{block:item,mask}:{binding:item.surfaceBinding});
-  }
-  for(const factors of Object.values(paint.sourceMaterials||{}))if(factors.mark)collect(factors.mark);
-  for(const layer of paint.layers){
-    collect(layer);
-    for(const [field,mask] of [['strokes',false],['maskStrokes',true]]){
-      const list=layer[field];
-      list?.forEach((item,index)=>collect(item,list,index,mask));
-    }
-  }
-  for(const [reference,rebound] of freezeStrokeSurfaces(sha,request)){
-    const {item,list,index}=references[reference];
-    if(rebound)list[index]=rebound;
-    else item.surfaceBinding=sha;
+  for(const [path,value] of freezeStrokeSurfaces(sha,paint)){
+    let target=paint;
+    for(let index=0;index<path.length-1;index++)target=target[path[index]];
+    target[path.at(-1)]=value;
   }
   delete paint.surfaceBindings.original;
   paint.surfaceBindings[sha]=null;

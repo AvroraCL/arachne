@@ -104,8 +104,8 @@ export function unpackStrokeBlock(block,options){
   }catch(error){throw Error('无法读取压实笔触，原始工程未修改',{cause:error});}
 }
 
-export function freezeStrokeSurfaces(sha,items){
-  const result=strokeCodec('stroke_freeze_surfaces',Buffer.from(JSON.stringify({sha,items})));
+export function freezeStrokeSurfaces(sha,{layers,sourceMaterials,textureSets}){
+  const result=strokeCodec('stroke_freeze_surfaces',Buffer.from(JSON.stringify({sha,layers,sourceMaterials,textureSets})));
   if(result.error)throw Object.assign(Error(result.error),result.status===undefined?{}:{status:result.status});
   return result;
 }
