@@ -5,6 +5,39 @@ import {canvasCoordinates,canvasMatrix,orientImageCanvas} from '../public/image-
 import {imageLivePatchPlan,layoutDamage,savedLayerDamage} from '../public/image-layout.mjs';
 import {moveSource} from '../public/image-move-preview.mjs';
 import {createMoveFramePlan,imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,liveTileRows,opacityPreviewSize,planImageFrameHandoff,planLiveFrameRequest,prepareImageOpacityPacket,shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
+import {processThumbnailPreview as thumbnail} from '../public/uv-selection-geometry.mjs';
+
+test('layer thumbnails track visible inputs, reuse recent pixels and retry only recoverable responses',()=>{
+  const layer={kind:'shape',shape:{fill:'#aaccee'},maskEnabled:true,maskBase:'mask-id',maskFeather:2};
+  const plan=(patch={})=>thumbnail({plan:{projectId:'fixture',documentId:'banner',layerId:'logo',
+    revision:1,colorSpace:'srgb',displaySpace:'srgb',geometry:{width:2048,height:512},
+    layer,mask:false,...patch}});
+  const original=plan(),mask=plan({mask:true});
+  assert.deepEqual(plan({revision:2,layer:{...layer,name:'Renamed'}}),original);
+  assert.notEqual(plan({geometry:{width:1024,height:512}}).key,original.key);
+  assert.notEqual(plan({layer:{...layer,maskFeather:4}}).key,original.key);
+  assert.deepEqual(plan({mask:true,layer:{...layer,shape:{fill:'#112233'}}}),mask);
+  assert.notEqual(plan({mask:true,layer:{...layer,maskFeather:4}}).key,mask.key);
+  const embedded={kind:'embedded',embedded:{documentId:'source'}};
+  assert.notEqual(plan({layer:embedded}).key,plan({layer:embedded,revision:2}).key);
+
+  const store=(slot,key)=>thumbnail({store:{slot,key}});
+  const lookup=(slot,key)=>thumbnail({lookup:{slot,key}});
+  store(original.slot,original.key);
+  for(let i=1;i<128;i++)store('slot'+i,'key'+i);
+  assert.equal(lookup(original.slot,original.key),true);
+  assert.equal(store('overflow','added'),'key1');
+  assert.equal(lookup('slot1','key1'),false);
+  assert.equal(store(original.slot,'replaced'),original.key);
+  assert.equal(lookup(original.slot,original.key),false);
+  assert.equal(lookup(original.slot,'replaced'),true);
+
+  const response=(status,revisionChanged)=>thumbnail({response:{status,revisionChanged}});
+  assert.deepEqual([response(200,false),response(204,false),response(204,true),response(503,false),response(404,false)],
+    ['read','drop','resubmit','retry','drop']);
+  assert.equal(thumbnail({retry:{attempt:0,jitter:.5}}),150);
+  assert.equal(thumbnail({retry:{attempt:8,jitter:.5}}),null);
+});
 
 test('native draft routing keeps stroke windows across revisions only on the same canvas',()=>{
   const frame={id:'fixture',revision:1,documentId:'design',size:4096,

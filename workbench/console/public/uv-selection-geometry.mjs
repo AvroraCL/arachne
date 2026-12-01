@@ -1632,6 +1632,7 @@ export function createMoveFramePlan({parts,front,obstacles,stack,interleaved}){
   };
 }
 export const processPreviewRequest=request=>projectJSON('process_preview_request',request);
+export const processThumbnailPreview=request=>projectJSON('process_thumbnail_preview',request);
 export const processStrokeQueue=(request,contents)=>projectJSON('process_stroke_queue',request,contents);
 export function strokeQueueLimit(){
   requireKernel();

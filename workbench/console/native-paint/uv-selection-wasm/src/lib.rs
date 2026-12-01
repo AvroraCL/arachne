@@ -81,6 +81,7 @@ mod material_delivery;
 #[path = "../../render_material_plan.rs"]
 mod render_material_plan;
 mod paint_fingerprint;
+mod thumbnail_preview;
 mod material_stack;
 mod paint_stroke;
 mod model_aliases;
@@ -1285,6 +1286,12 @@ mod wasm {
     pub unsafe extern "C" fn process_preview_request(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::preview_request::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn process_thumbnail_preview(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::thumbnail_preview::process(bytes))
     }
 
     #[no_mangle]
