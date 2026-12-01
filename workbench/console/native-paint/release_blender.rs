@@ -3,7 +3,6 @@
 use std::{fs, io, path::Path};
 
 const SCRIPTS: &[&str] = &[
-    "blend_migrate.py",
     "blender_fingerprint.py",
     "blender_mesh.py",
     "blender_shader_nodes.py",

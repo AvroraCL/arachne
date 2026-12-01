@@ -44,22 +44,12 @@ fn stream_uvs(
         .map(|object| Ok((object.attr(c"name")?.text()?.to_owned(), object)))
         .collect::<Result<Vec<_>>>()?;
     meshes.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
-    let none = api.import(c"builtins")?.attr(c"None")?;
     let mut points = Vec::<[f32; 2]>::new();
     for (name, object) in meshes {
         write(name.as_bytes())?;
         for layer in object.attr(c"data")?.attr(c"uv_layers")?.items()? {
             write(layer.attr(c"name")?.text()?.as_bytes())?;
-            let uv = if layer.has_attr(c"uv") {
-                layer.attr(c"uv")?
-            } else {
-                none.share()
-            };
-            let (values, property) = if uv.raw() == none.raw() {
-                (layer.attr(c"data")?, "uv")
-            } else {
-                (uv, "vector")
-            };
+            let (values, property) = uv_values(api, &layer)?;
             let count = values.len()?;
             points.try_reserve_exact(count.saturating_sub(points.len()))?;
             points.resize(count, [0., 0.]);
@@ -68,4 +58,17 @@ fn stream_uvs(
         }
     }
     Ok(())
+}
+
+pub(crate) fn uv_values<'py>(
+    api: &'py Api,
+    layer: &Object<'py>,
+) -> Result<(Object<'py>, &'static str)> {
+    if layer.has_attr(c"uv") {
+        let values = layer.attr(c"uv")?;
+        if values.raw() != api.import(c"builtins")?.attr(c"None")?.raw() {
+            return Ok((values, "vector"));
+        }
+    }
+    Ok((layer.attr(c"data")?, "uv"))
 }

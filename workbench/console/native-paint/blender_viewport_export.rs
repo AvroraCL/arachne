@@ -25,7 +25,7 @@ struct Config {
     material: Option<String>,
 }
 
-fn meshes<'py>(scene: &Object<'py>) -> Result<Vec<Object<'py>>> {
+pub(crate) fn meshes<'py>(scene: &Object<'py>) -> Result<Vec<Object<'py>>> {
     let mut meshes = Vec::new();
     for object in scene.attr(c"objects")?.items()? {
         if object.attr(c"type")?.text()? == "MESH" {
@@ -242,19 +242,45 @@ fn run(api: &Api, request: &Path) -> Result<()> {
         material,
     } = read_json(request)?;
     let bpy = api.import(c"bpy")?;
+    let scene = open_scene(api, &bpy, &source)?;
+    if let Some(target) = annotated {
+        let (meshes, _) = prepare_meshes(api, &bpy, &scene, true)?;
+        return export(api, &bpy, &target, &meshes, true);
+    }
+    export_viewport(
+        api,
+        &bpy,
+        &scene,
+        &out.ok_or("缺少旧视口输出目录")?,
+        material.ok_or("缺少登记的目标材质")?,
+    )
+}
+
+pub(crate) fn open_scene<'py>(
+    api: &'py Api,
+    bpy: &Object<'py>,
+    source: &str,
+) -> Result<Object<'py>> {
     bpy.attr(c"ops")?
         .attr(c"wm")?
         .attr(c"open_mainfile")?
         .call(
             &[],
             &[
-                (c"filepath", &api.string(&source)?),
+                (c"filepath", &api.string(source)?),
                 (c"load_ui", &api.boolean(false)?),
             ],
         )?;
-    let scene = bpy.attr(c"context")?.attr(c"scene")?;
-    let objects = meshes(&scene)?;
-    let topology = annotated.is_some();
+    bpy.attr(c"context")?.attr(c"scene")
+}
+
+fn prepare_meshes<'py>(
+    api: &'py Api,
+    bpy: &Object<'py>,
+    scene: &Object<'py>,
+    topology: bool,
+) -> Result<(Vec<Object<'py>>, usize)> {
+    let objects = meshes(scene)?;
     let plan = legacy_viewport_scene::plan(
         objects
             .iter()
@@ -262,7 +288,7 @@ fn run(api: &Api, request: &Path) -> Result<()> {
             .collect::<Result<_>>()?,
     )?;
     if !plan.empty_slots.is_empty() {
-        let fallback = fallback_material(api, &bpy)?;
+        let fallback = fallback_material(api, bpy)?;
         let values = api.json()?;
         for [mesh, slot] in plan.empty_slots {
             objects[mesh]
@@ -277,19 +303,26 @@ fn run(api: &Api, request: &Path) -> Result<()> {
         .into_iter()
         .map(|index| objects[index].share())
         .collect();
-    if let Some(annotated) = annotated {
-        return export(api, &bpy, &annotated, &meshes, true);
-    }
-    let out = out.ok_or("缺少旧视口输出目录")?;
+    Ok((meshes, plan.vertex_count))
+}
+
+pub(crate) fn export_viewport<'py>(
+    api: &'py Api,
+    bpy: &Object<'py>,
+    scene: &Object<'py>,
+    out: &Path,
+    material: String,
+) -> Result<()> {
+    let (meshes, vertices) = prepare_meshes(api, bpy, scene, false)?;
     fs::create_dir_all(&out)?;
     write_stream(api, &meshes, &out.join("viewport-uv-before.bin"))?;
-    let names = apply_materials(api, &bpy, &meshes, material.ok_or("缺少登记的目标材质")?)?;
-    export(api, &bpy, &out.join("model.glb"), &meshes, false)?;
+    let names = apply_materials(api, bpy, &meshes, material)?;
+    export(api, bpy, &out.join("model.glb"), &meshes, false)?;
     write_stream(api, &meshes, &out.join("viewport-uv-after.bin"))?;
     write_json(
         &out.join("viewport-scene.json"),
         json!({
-            "mesh_count": meshes.len(), "vertex_count": plan.vertex_count, "material_slots": names,
+            "mesh_count": meshes.len(), "vertex_count": vertices, "material_slots": names,
         }),
     )?;
     Ok(())

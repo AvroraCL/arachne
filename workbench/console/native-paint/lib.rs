@@ -159,6 +159,7 @@ mod blender_api;
 mod blender_camera;
 mod blender_cycles;
 mod blender_material;
+mod blender_migration;
 mod blender_render_passes;
 mod blender_render_frame;
 mod blender_uv_fingerprint;

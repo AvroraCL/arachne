@@ -20,15 +20,15 @@ pub(crate) fn is_scene_background(name: &str) -> bool {
 }
 
 #[derive(Deserialize)]
-struct SceneSelection {
-    objects: Vec<String>,
-    include_objects: Option<Vec<String>>,
-    exclude_contains: Vec<String>,
-    strict: Option<bool>,
+pub(crate) struct SceneSelection {
+    pub(crate) objects: Vec<String>,
+    pub(crate) include_objects: Option<Vec<String>>,
+    pub(crate) exclude_contains: Vec<String>,
+    pub(crate) strict: Option<bool>,
 }
 
 impl SceneSelection {
-    fn plan(self) -> serde_json::Value {
+    pub(crate) fn select(&self) -> Result<Vec<usize>, Vec<&str>> {
         let included: BTreeSet<_> = self
             .include_objects
             .as_deref()
@@ -40,7 +40,7 @@ impl SceneSelection {
             let names: BTreeSet<_> = self.objects.iter().map(String::as_str).collect();
             let missing: Vec<_> = included.difference(&names).copied().collect();
             if !missing.is_empty() {
-                return json!({ "missing": missing });
+                return Err(missing);
             }
         }
         let selected: Vec<_> = self
@@ -53,7 +53,7 @@ impl SceneSelection {
             })
             .map(|(index, _)| index)
             .collect();
-        json!({ "selected": selected })
+        Ok(selected)
     }
 }
 
@@ -67,7 +67,12 @@ pub unsafe extern "C" fn arachne_blender_scene_selection_v1(
 ) -> *mut u8 {
     let result = serde_json::from_slice::<SceneSelection>(unsafe { from_raw_parts(input, length) })
         .map_err(|_| "旧投影场景的物体筛选设置无效")
-        .map(|request| serde_json::to_vec(&request.plan()));
+        .map(|request| {
+            serde_json::to_vec(&match request.select() {
+                Ok(selected) => json!({ "selected": selected }),
+                Err(missing) => json!({ "missing": missing }),
+            })
+        });
     return_plan(result, size)
 }
 

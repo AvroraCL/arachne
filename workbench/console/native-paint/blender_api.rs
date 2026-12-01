@@ -268,16 +268,26 @@ impl<'py> Object<'py> {
     }
 
     pub(crate) fn read_floats(&self, property: &str, buffer: &mut [f32]) -> Result<()> {
-        self.transfer_floats(c"foreach_get", property, buffer)
+        self.transfer_array(c"foreach_get", property, "f", buffer)
+    }
+
+    pub(crate) fn read_indices(&self, property: &str, buffer: &mut [u32]) -> Result<()> {
+        self.transfer_array(c"foreach_get", property, "I", buffer)
     }
 
     pub(crate) fn write_floats(&self, property: &str, buffer: &mut [f32]) -> Result<()> {
-        self.transfer_floats(c"foreach_set", property, buffer)
+        self.transfer_array(c"foreach_set", property, "f", buffer)
     }
 
     // Blender's built-in foreach_get and foreach_set borrow the buffer during
     // the call. The views die before the enclosing Rust borrow ends.
-    fn transfer_floats(&self, method: &CStr, property: &str, buffer: &mut [f32]) -> Result<()> {
+    fn transfer_array<T>(
+        &self,
+        method: &CStr,
+        property: &str,
+        format: &str,
+        buffer: &mut [T],
+    ) -> Result<()> {
         if buffer.is_empty() {
             return Ok(());
         }
@@ -286,8 +296,8 @@ impl<'py> Object<'py> {
         let view = self.api.own(unsafe {
             (self.api.view_from_memory)(buffer.as_mut_ptr().cast(), bytes, PYBUF_WRITE)
         })?;
-        let floats = view.method(c"cast", &[&self.api.string("f")?])?;
-        self.method(method, &[&self.api.string(property)?, &floats])?;
+        let array = view.method(c"cast", &[&self.api.string(format)?])?;
+        self.method(method, &[&self.api.string(property)?, &array])?;
         Ok(())
     }
 

@@ -198,7 +198,7 @@ pub(crate) fn run(
             &native_entry_args("arachne_blender_export_viewport_v1", false)?,
         ),
         (Some("migration"), []) => {
-            owned_worker::run_legacy_migration(&exe, &script("blend_migrate.py", true, false, &[]))
+            owned_worker::run_legacy_migration(&exe, &native_entry_args("arachne_blender_migrate_glb_v1", true)?)
         }
         (Some("surface"), [config]) => owned_worker::run_legacy_scene(
             Path::new(config),
