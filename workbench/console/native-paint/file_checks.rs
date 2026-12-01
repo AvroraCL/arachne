@@ -362,13 +362,6 @@ pub(crate) fn paint_bake_files(
 }
 
 #[derive(Deserialize)]
-struct Copies {
-    source: PathBuf,
-    destination: PathBuf,
-    files: Vec<CopyFile>,
-}
-
-#[derive(Deserialize)]
 pub(crate) struct CopyFile {
     pub(crate) file: String,
     pub(crate) sha256: String,
@@ -408,15 +401,6 @@ pub(crate) fn copy_files(source: &Path, destination: &Path, files: &[CopyFile]) 
         }
     }
     None
-}
-
-pub(crate) fn copy_project_assets(
-    input: impl Read,
-    output: impl Write,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let request: Copies = serde_json::from_reader(input)?;
-    serde_json::to_writer(output, &copy_files(&request.source, &request.destination, &request.files))?;
-    Ok(())
 }
 
 #[cfg(test)]

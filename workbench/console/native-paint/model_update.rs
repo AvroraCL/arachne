@@ -1,9 +1,9 @@
 //! Stage an updated GLB, keeping authored surface and modeling bindings intact.
 
-use crate::glb_description::project_document;
 use crate::glb_history::{Retention, INVALID_HISTORY};
 use crate::glb_registration::{field, register, set, Config, Object};
 use crate::model_binding::bind_steps;
+use crate::model_source_install::Target;
 use crate::model_state;
 use crate::model_transform::Step;
 use indexmap::IndexMap;
@@ -48,10 +48,9 @@ struct Modeling {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Request {
-    id: String,
     input: PathBuf,
-    staging: PathBuf,
-    folder: PathBuf,
+    scratch: PathBuf,
+    data: PathBuf,
     workflow_type: String,
     source: Source,
     modeling: Option<Box<RawValue>>,
@@ -70,7 +69,7 @@ struct Update {
     modeling: Option<Object>,
 }
 
-fn prepare(request: Request) -> Result<Update> {
+fn prepare(request: Request, target: &Target, staging: &Path) -> Result<Update> {
     let source = request.source;
     if request.workflow_type != "pbr_paint" || source.format != "glb" || source.preserved_surface {
         return Err("此入口适用于原生 GLB 涂装工程".into());
@@ -112,7 +111,7 @@ fn prepare(request: Request) -> Result<Update> {
         }
     }
     config.input = request.input;
-    config.out = request.staging.clone();
+    config.out = staging.to_owned();
     config.previous_model = Some(source.review_source);
     config.target_material = Some(source.material);
     config.retention = Some(Retention {
@@ -126,7 +125,7 @@ fn prepare(request: Request) -> Result<Update> {
             .map(|(key, surface)| (key, surface.map(|value| value.model_sha256)))
             .collect(),
     });
-    fs::create_dir(&request.staging)?;
+    fs::create_dir(staging)?;
     let registered = register(config)?;
     let mut modeling = None;
     if let Some(raw) = request.modeling {
@@ -134,7 +133,7 @@ fn prepare(request: Request) -> Result<Update> {
         set(&mut state, "binding", &registered.sha[..32])?;
         set(&mut state, "modelSha256", &registered.sha)?;
         let topology = if needs_topology {
-            fs::read(request.staging.join("topology.json"))?
+            fs::read(staging.join("topology.json"))?
         } else {
             Vec::new()
         };
@@ -145,7 +144,7 @@ fn prepare(request: Request) -> Result<Update> {
         )?;
         modeling = Some(state);
     }
-    let mut document = project_document(&request.folder, &request.staging, &request.id)?;
+    let mut document = target.document(staging)?;
     Ok(Update {
         old_sha,
         source: document["source"].take(),
@@ -153,9 +152,10 @@ fn prepare(request: Request) -> Result<Update> {
     })
 }
 
-pub fn prepare_glb_update(config: &Path, mut output: impl Write) -> Result<()> {
-    let request = serde_json::from_reader(BufReader::new(File::open(config)?))?;
-    serde_json::to_writer(&mut output, &prepare(request)?)?;
-    output.flush()?;
-    Ok(())
+pub fn prepare_glb_update(config: &Path, output: impl Write) -> Result<()> {
+    let request: Request = serde_json::from_reader(BufReader::new(File::open(config)?))?;
+    let staging = request.scratch.join("registration");
+    let target = Target::unique(&request.data);
+    let update = prepare(request, &target, &staging)?;
+    target.publish(&staging, &update, output)
 }

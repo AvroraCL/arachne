@@ -85,7 +85,6 @@ fn main() -> ExitCode {
             arachne_paint::write_registered_viewport(Path::new(file), source.to_str().unwrap_or_default(), io::BufWriter::new(io::stdout().lock())),
         [command, file, bundle @ ..] if command == "viewport-manifest-files" && bundle.len() <= 1 =>
             arachne_paint::write_viewport_manifest_files(Path::new(file), bundle.first().map(Path::new), io::BufWriter::new(io::stdout().lock())),
-        [command] if command == "copy-project-assets" => file_checks::copy_project_assets(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "personal-library-files" =>
             personal_library_files::run(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "personal-library-index" =>
@@ -148,11 +147,18 @@ fn main() -> ExitCode {
             arachne_paint::write_glb_description(Path::new(folder), Path::new(input), io::BufWriter::new(io::stdout().lock())),
         [command, folder, input, id] if command == "describe-glb-project" =>
             arachne_paint::write_glb_project(Path::new(folder), Path::new(input), id.to_str().unwrap_or_default(), io::BufWriter::new(io::stdout().lock())),
-        [command, config, flag] if command == "prepare-model-import" && flag == "--owned" => {
+        [command, data, staging] if command == "install-glb-registration" =>
+            arachne_paint::install_glb_registration(Path::new(data), Path::new(staging), io::stdout().lock()),
+        [command, data, kind, name, flag] if command == "register-primitive" && flag == "--owned" => {
+            watch_owner();
+            arachne_paint::register_primitive(
+                Path::new(data), kind.to_str().unwrap_or_default(), name.to_str().unwrap_or_default(), io::stdout().lock())
+        }
+        [command, config, flag] if command == "import-model-registration" && flag == "--owned" => {
             watch_owner();
             arachne_paint::prepare_model_import(Path::new(config), io::BufWriter::new(io::stdout().lock()))
         }
-        [command, config, flag] if command == "prepare-glb-update" && flag == "--owned" => {
+        [command, config, flag] if command == "update-model-registration" && flag == "--owned" => {
             watch_owner();
             arachne_paint::prepare_glb_update(Path::new(config), io::BufWriter::new(io::stdout().lock()))
         }
@@ -287,7 +293,7 @@ fn main() -> ExitCode {
         }
         _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project|prepare-editable|paint-glb|model-glb|registration-fingerprints CONFIG、unpack-project ZIP OUTPUT、copy-restored-assets STAGING OUTPUT、",
             "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、verify-files、personal-library-files、personal-library-index、image-selection、image-selection-preview、check-runtime KERNEL [FILE ...]、",
-            "demo-glb GLB、seed-native-demo CONSOLE TIMESTAMP、stage-release-demo CONSOLE WORKSPACE TIMESTAMP、stage-release-blender CONSOLE WORKSPACE、install-release-demo CONSOLE DATA、primitive-glb KIND NAME、glb-register CONFIG、describe-glb-registration FOLDER INPUT、describe-glb-project FOLDER INPUT ID、prepare-model-import CONFIG --owned、gltf-embed CONFIG、install-legacy-glb CONFIG、legacy-topology CONFIG、legacy-viewport CONFIG、legacy-atlas CACHE、legacy-guides FOLDER、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
+            "demo-glb GLB、seed-native-demo CONSOLE TIMESTAMP、stage-release-demo CONSOLE WORKSPACE TIMESTAMP、stage-release-blender CONSOLE WORKSPACE、install-release-demo CONSOLE DATA、primitive-glb KIND NAME、glb-register CONFIG、describe-glb-registration FOLDER INPUT、describe-glb-project FOLDER INPUT ID、install-glb-registration DATA STAGING、register-primitive DATA KIND NAME --owned、import-model-registration CONFIG --owned、gltf-embed CONFIG、install-legacy-glb CONFIG、legacy-topology CONFIG、legacy-viewport CONFIG、legacy-atlas CACHE、legacy-guides FOLDER、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
             "material-images|material-profiles|bake-material-fills|document-photo CONFIG、prepare-material-maps|prepare-document-photo CONFIG --owned、generate-icc-profiles DIRECTORY [FAMILY]、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、run-blender ROLE CONSOLE [ARGS ...]、resolve-blender PLATFORM、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...] 或 claim-service-profile DATA PID URL").into()),
     };
     match result {

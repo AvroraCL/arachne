@@ -1,7 +1,7 @@
 //! Convert an uploaded model, register it and prepare the editable project.
 
-use crate::glb_description::project_document;
 use crate::glb_registration::{register_import, Selection, TextureImport};
+use crate::model_source_install::Target;
 use crate::{gltf_embed, obj_import};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -41,9 +41,8 @@ enum Model {
 struct Request {
     input: PathBuf,
     scratch: PathBuf,
-    folder: PathBuf,
-    id: String,
-    texture_layer: Option<String>,
+    data: PathBuf,
+    preserve_textures: bool,
     #[serde(flatten)]
     model: Model,
 }
@@ -73,13 +72,12 @@ impl ImportError {
     }
 }
 
-fn prepare(request: Request) -> Result<Value, ImportError> {
+fn prepare(request: Request) -> Result<(Target, PathBuf, Value), ImportError> {
     let Request {
         input,
         scratch,
-        folder,
-        id,
-        texture_layer,
+        data,
+        preserve_textures,
         model,
     } = request;
     let converted = scratch.join("converted.glb");
@@ -108,7 +106,7 @@ fn prepare(request: Request) -> Result<Value, ImportError> {
                 material,
                 attachments,
                 up_axis,
-                preserve_textures: texture_layer.is_some(),
+                preserve_textures,
             })
             .map_err(|error| ImportError::stage(error, "OBJ 转换失败，请检查模型、MTL 和贴图"))?;
             (converted, material.map(Selection::Index))
@@ -117,13 +115,15 @@ fn prepare(request: Request) -> Result<Value, ImportError> {
     let staging = scratch.join("registration");
     let fallback = "GLB 登记失败，请检查文件格式和原 UV";
     fs::create_dir(&staging).map_err(|error| ImportError::stage(error.into(), fallback))?;
-    let textures = texture_layer.map(|layer_id| TextureImport {
+    let textures = preserve_textures.then(|| TextureImport {
         out: scratch.join("paint-maps"),
-        layer_id,
+        layer_id: uuid::Uuid::new_v4().to_string(),
     });
     let paint = register_import(input, staging.clone(), material, textures)
         .map_err(|error| ImportError::stage(error, fallback))?;
-    let mut document = project_document(&folder, &staging, &id)
+    let target = Target::unique(&data);
+    let mut document = target
+        .document(&staging)
         .map_err(|error| ImportError::stage(error, fallback))?;
     if let Some(paint) = paint {
         let mut paint = serde_json::to_value(paint)
@@ -131,7 +131,7 @@ fn prepare(request: Request) -> Result<Value, ImportError> {
         document["paint"]["assets"] = paint["assets"].take();
         document["paint"]["layers"] = json!([paint["layer"].take()]);
     }
-    Ok(document)
+    Ok((target, staging, document))
 }
 
 pub fn prepare_model_import(
@@ -140,7 +140,7 @@ pub fn prepare_model_import(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let request = serde_json::from_reader(fs::File::open(config)?)?;
     match prepare(request) {
-        Ok(document) => serde_json::to_writer(&mut output, &document)?,
+        Ok((target, staging, document)) => target.publish(&staging, &document, &mut output)?,
         Err(error) => serde_json::to_writer(&mut output, &error)?,
     }
     output.flush()?;

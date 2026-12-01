@@ -284,6 +284,8 @@ mod glb_image;
 mod glb_description;
 pub use glb_description::{write_glb_description, write_glb_project};
 mod model_import;
+mod model_source_install;
+pub use model_source_install::{install_glb_registration, register_primitive};
 pub use model_import::prepare_model_import;
 #[path = "uv-selection-wasm/src/model_binding.rs"]
 mod model_binding;

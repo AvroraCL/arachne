@@ -20,6 +20,7 @@ struct Request {
     name: Box<RawValue>,
     updated: String,
     copy_paint_assets: bool,
+    paint_assets_source: Option<PathBuf>,
     draft: bool,
 }
 
@@ -112,7 +113,7 @@ fn materialize_assets(request: &Request, destination: &Path) -> Result<()> {
         .as_str()
         .into());
     }
-    if !request.copy_paint_assets {
+    if !request.copy_paint_assets && request.paint_assets_source.is_none() {
         return Ok(());
     }
     let paint: PaintAssets = request
@@ -156,7 +157,11 @@ fn materialize_assets(request: &Request, destination: &Path) -> Result<()> {
             None,
         ));
     }
-    if let Some(failure) = copy_files(&request.source_assets, destination, &files) {
+    let paint_assets_source = request
+        .paint_assets_source
+        .as_deref()
+        .unwrap_or(&request.source_assets);
+    if let Some(failure) = copy_files(paint_assets_source, destination, &files) {
         let (missing, changed, status) = &messages[failure.index];
         return Err(match failure.reason {
             Reason::Missing => CopyError {

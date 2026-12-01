@@ -42,18 +42,6 @@ export async function paintBakeFiles(request,{signal}={}){
   return result;
 }
 
-export async function copyProjectAssets(source,destination,checks){
-  if(!checks.length)return;
-  const files=checks.map(({file,sha256,sidecar})=>({file,sha256,sidecar}));
-  const failure=await fileBatch('copy-project-assets',{source,destination,files},undefined,'素材复制');
-  if(!failure)return;
-  const {file,missing,changed,status}=checks[failure.index];
-  const reason=failure.reason;
-  const message=reason==='missing'?(missing??'缺少工程素材：'+file):
-    reason==='changed'?changed:'无法复制工程素材：'+file;
-  throw Object.assign(Error(message),reason==='unreadable'||status===undefined?{}:{status});
-}
-
 export async function sha256File(file,{signal}={}){
   signal?.throwIfAborted();
   try{
