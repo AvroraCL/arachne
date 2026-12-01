@@ -40,6 +40,22 @@ test('area swaps keep editor identity and state while moving into existing recta
   assert.deepEqual(swapAreas(swapped,'view','nodes'),tree);
   assert.throws(()=>swapAreas(tree,'view','missing'),/编辑器区域/);
 });
+test('workspace geometry preserves editor identities and measures scaled rectangles',()=>{
+  const camera={eye:[1,2,3]},left=area('viewport','left',{camera}),right=area('shader','right');
+  const tree={...split('x',left,right,.25,'root'),extension:{value:1}};
+  assert.deepEqual(areaRects(tree,{x:20,y:30,w:400,h:200}),[
+    {area:left,x:20,y:30,w:100,h:200},{area:right,x:120,y:30,w:300,h:200}
+  ]);
+  const subdivided=splitArea(tree,'right','y',.5,'lower');
+  assert.equal(subdivided.extension,tree.extension);
+  assert.equal(subdivided.second.first,right);
+  assert.throws(()=>splitArea(tree,'right','y',.5,'root'),/编号无效/);
+  assert.deepEqual(adjacentAreas(subdivided,'left'),[{id:'right',direction:'right'},{id:'lower',direction:'right'}]);
+  assert.deepEqual(joinable(subdivided,'left'),[]);
+  assert.throws(()=>joinAreas(subdivided,'left','right'),/完整边/);
+  assert.equal(joinAreas(tree,'left','right'),left);
+  assert.equal(swapAreas(tree,'left','left'),tree);
+});
 test('corrupt saved trees and excessive splits are rejected',()=>{
   assert.throws(()=>validateLayout(split('z',area('viewport','a'),area('shader','b'))));assert.throws(()=>validateLayout(split('x',area('viewport','a'),area('shader','a'))));
   assert.throws(()=>validateLayout(area('unknown','a')));assert.throws(()=>validateLayout(split('x',area('viewport','a'),area('shader','b'),NaN)));

@@ -172,6 +172,8 @@ mod stroke_storage;
 mod surface_bindings;
 mod vector_geometry;
 mod warp;
+#[cfg(target_arch = "wasm32")]
+mod workspace_geometry;
 
 type Point = [f64; 2];
 type Ring = Vec<Point>;
@@ -897,6 +899,17 @@ mod wasm {
                 Err(error) => reply(&serde_json::json!({"error":error})),
             },
             Err(_) => reply(&serde_json::json!({"error":"本机工作区设置请求无效"})),
+        }
+    }
+
+    /// # Safety
+    /// Input is readable for length initialized bytes.
+    #[no_mangle]
+    pub unsafe extern "C" fn process_workspace_geometry(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match crate::workspace_geometry::process(bytes) {
+            Ok(result) => reply(&serde_json::json!({"value": result})),
+            Err(error) => reply(&serde_json::json!({"error": error})),
         }
     }
 

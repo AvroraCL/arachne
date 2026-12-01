@@ -1235,6 +1235,7 @@ export const planFileUpload=request=>projectJSON('plan_file_upload',request);
 export const inspectGltf=(bytes,attachmentNames)=>projectJSON('inspect_gltf',attachmentNames,bytes);
 export const processRenderVisibility=request=>projectJSON('process_render_visibility',request).visibility;
 export const normalizeDesktopPreferences=(kind,value)=>projectJSON('process_desktop_preferences',[kind,value]).value;
+export const processWorkspaceGeometry=request=>projectJSON('process_workspace_geometry',request).value;
 export const processRenderOptions=request=>projectJSON('process_render_options',request).value;
 export const processRenderOutput=request=>processRenderOptions({operation:'output',request});
 export function openRenderPreferences(initial){
