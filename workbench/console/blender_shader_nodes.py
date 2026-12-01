@@ -1,8 +1,7 @@
-"""Apply a Rust shader plan to Blender RNA and resolve its socket references."""
+"""Call a Rust plan from the remaining Blender adapters."""
 import ctypes as ct
 import json
 from functools import lru_cache
-import bpy
 from native_paint_library import native_paint_library
 
 
@@ -34,53 +33,3 @@ def read_blender_plan(symbol, config):
     if isinstance(plan, dict) and 'error' in plan:
         raise ValueError(plan['error'])
     return plan
-
-
-def bind_texture(node, spec):
-    node.image = bpy.data.images.load(spec['file'], check_existing=False)
-    if spec['scalar']:
-        node.image.colorspace_settings.name = 'Non-Color'
-        node.image.alpha_mode = 'CHANNEL_PACKED'
-    node.interpolation = 'Linear'
-    node.extension = 'REPEAT'
-
-
-def create_shader_nodes(new, entries, existing=()):
-    nodes = []
-    for index, entry in enumerate(entries):
-        node = existing[index] if index < len(existing) else new(entry)
-        nodes.append(node)
-        if 'label' in entry:
-            node.label = entry['label']
-        if 'texture' in entry:
-            bind_texture(node, entry['texture'])
-        for attr, value in entry.get('attributes', ()):
-            setattr(node, attr, value)
-        for name, value in entry.get('inputs', ()):
-            node.inputs[name].default_value = value
-        for name, value in entry.get('outputs', ()):
-            node.outputs[name].default_value = value
-        if 'ramp' in entry:
-            stops = entry['ramp']
-            node.color_ramp.interpolation = 'LINEAR'
-            elements = node.color_ramp.elements
-            elements[1].position, elements[1].color = stops[-1]
-            elements[0].position, elements[0].color = stops[0]
-            for position, color in stops[1:-1]:
-                elements.new(position).color = color
-
-    return nodes
-
-
-def socket(nodes, group, address):
-    index, port = address
-    return getattr(nodes[index], group)[port]
-
-
-def shader_links(tree, nodes, links):
-    for output, target in links:
-        tree.links.new(socket(nodes, 'outputs', output), socket(nodes, 'inputs', target))
-
-
-def shader_inputs(nodes, inputs):
-    return {key: socket(nodes, 'inputs', address) for key, address in inputs.items()}

@@ -5,10 +5,7 @@ use std::{fs, io, path::Path};
 const SCRIPTS: &[&str] = &[
     "blend_migrate.py",
     "blender_fingerprint.py",
-    "blender_material_channels.py",
-    "blender_material_graph.py",
     "blender_mesh.py",
-    "blender_render_passes.py",
     "blender_shader_nodes.py",
     "blender_uv.py",
     "blender_viewport.py",

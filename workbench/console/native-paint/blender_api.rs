@@ -39,6 +39,7 @@ python_api! {
     getattr: unsafe extern "C" fn(Py, Name) -> Py = b"PyObject_GetAttrString",
     setattr: unsafe extern "C" fn(Py, Name, Py) -> c_int = b"PyObject_SetAttrString",
     getitem: unsafe extern "C" fn(Py, Py) -> Py = b"PyObject_GetItem",
+    setitem: unsafe extern "C" fn(Py, Py, Py) -> c_int = b"PyObject_SetItem",
     call: unsafe extern "C" fn(Py, Py, Py) -> Py = b"PyObject_Call",
     tuple: unsafe extern "C" fn(isize) -> Py = b"PyTuple_New",
     tuple_item: unsafe extern "C" fn(Py, isize, Py) -> c_int = b"PyTuple_SetItem",
@@ -157,6 +158,18 @@ impl<'py> Object<'py> {
     pub(crate) fn item(&self, index: &Self) -> Result<Self> {
         self.api
             .own(unsafe { (self.api.getitem)(self.raw(), index.raw()) })
+    }
+
+    pub(crate) fn set_item(&self, index: &Self, value: &Self) -> Result<()> {
+        check(unsafe { (self.api.setitem)(self.raw(), index.raw(), value.raw()) })
+    }
+
+    pub(crate) fn share(&self) -> Self {
+        unsafe { (self.api.incref)(self.raw()) };
+        Self {
+            api: self.api,
+            pointer: self.pointer,
+        }
     }
 
     pub(crate) fn call(&self, args: &[&Self], kwargs: &[(&CStr, &Self)]) -> Result<Self> {

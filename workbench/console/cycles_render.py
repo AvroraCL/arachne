@@ -6,9 +6,7 @@ import bpy, sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from blender_fingerprint import uv_fingerprint
-from blender_material_graph import apply_frozen_material
 from native_paint_library import cycles_rna_command
-from blender_render_passes import configure_render_passes
 from blender_shader_nodes import read_blender_plan
 
 cfg = json.loads(Path(sys.argv[sys.argv.index('--') + 1]).read_bytes())
@@ -21,14 +19,16 @@ hidden_objects=cfg.get('hiddenObjects',[])
 render_visibility=cycles_rna_command(scene,'visibility',{'overrides':cfg.get('renderVisibility'),'hidden':hidden_objects})
 before=uv_fingerprint(scene)
 material=bpy.data.materials.get(cfg['source']['material'])
-channel_report,node_material=apply_frozen_material(material,cfg)
+channel_report,node_material=cycles_rna_command(material,'material',{
+    'color':cfg['color'],'channels':cfg.get('channels'),'nodeMaterial':cfg.get('nodeMaterial'),
+})
 settings=cfg['settings']
 cycles_rna_command(scene,'settings',{'settings':settings,'appearance':cfg.get('renderAppearance'),'preview':False})
 scene.render.filepath=str(out / cfg['primaryOutput'])
 framing=cycles_rna_command(scene,'camera',{'settings':settings,'optics':cfg.get('renderOptics'),'reuse':False})
 if scene.camera is None:raise ValueError('No source or requested render camera')
 region=cycles_rna_command(scene,'region',cfg.get('renderRegion'))
-passes=configure_render_passes(scene,settings.get('renderPasses'),out)
+passes=cycles_rna_command(scene,'outputPasses',{'selected':settings.get('renderPasses'),'directory':str(out)})
 requested_device=settings.get('device','auto');fallback=None
 device,devices,retry_gpu_failure=cycles_rna_command(scene,requested_device)
 try:

@@ -1,12 +1,11 @@
 //! Plan editable Blender shader nodes from a frozen workbench material graph.
 
-use crate::{blender_json::return_plan, file_hash::file_sha256, transfer::decode_srgb64};
+use crate::{file_hash::file_sha256, transfer::decode_srgb64};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
-use std::slice::from_raw_parts;
 use std::sync::LazyLock;
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -57,9 +56,9 @@ struct PlanNode {
 }
 
 #[derive(Deserialize, Serialize)]
-struct Upstream {
-    node: String,
-    port: String,
+pub(crate) struct Upstream {
+    pub(crate) node: String,
+    pub(crate) port: String,
 }
 
 #[derive(Deserialize)]
@@ -90,25 +89,25 @@ struct ProfiledImage {
 }
 
 #[derive(Serialize)]
-struct Texture<'a> {
-    file: &'a str,
-    sha256: Option<&'a str>,
-    scalar: bool,
+pub(crate) struct Texture<'a> {
+    pub(crate) file: &'a str,
+    pub(crate) sha256: Option<&'a str>,
+    pub(crate) scalar: bool,
 }
 
 #[derive(Serialize)]
-struct Pbr {
-    bindings: ChannelBindings,
-    values: IndexMap<&'static str, Value>,
+pub(crate) struct Pbr {
+    pub(crate) bindings: ChannelBindings,
+    pub(crate) values: IndexMap<&'static str, Value>,
 }
 
 #[derive(Serialize)]
-struct ChannelBindings {
-    nodes: Vec<Node<'static>>,
-    links: Vec<[Port; 2]>,
-    inputs: Ports,
-    inherited_links: Vec<(&'static str, Port)>,
-    copy_color: Option<Port>,
+pub(crate) struct ChannelBindings {
+    pub(crate) nodes: Vec<Node<'static>>,
+    pub(crate) links: Vec<[Port; 2]>,
+    pub(crate) inputs: Ports,
+    pub(crate) inherited_links: Vec<(&'static str, Port)>,
+    pub(crate) copy_color: Option<Port>,
 }
 
 #[derive(Deserialize)]
@@ -125,33 +124,33 @@ fn enabled() -> bool {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct BakedChannelReport<'a> {
+pub(crate) struct BakedChannelReport<'a> {
     sha256: &'a str,
-    color_space: &'static str,
-    applied: bool,
+    pub(crate) color_space: &'static str,
+    pub(crate) applied: bool,
 }
 
 #[derive(Serialize)]
-struct BakedTexture<'a> {
-    file: &'a str,
-    report: BakedChannelReport<'a>,
+pub(crate) struct BakedTexture<'a> {
+    pub(crate) file: &'a str,
+    pub(crate) report: BakedChannelReport<'a>,
 }
 
 #[derive(Serialize)]
-struct BakedBindings<'a> {
-    bindings: ChannelBindings,
-    textures: IndexMap<&'a str, BakedTexture<'a>>,
+pub(crate) struct BakedBindings<'a> {
+    pub(crate) bindings: ChannelBindings,
+    pub(crate) textures: IndexMap<&'a str, BakedTexture<'a>>,
 }
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(untagged)]
-enum Socket {
+pub(crate) enum Socket {
     Name(&'static str),
     Index(usize),
 }
 
 #[derive(Clone, Copy, Serialize)]
-struct Port(usize, Socket);
+pub(crate) struct Port(pub(crate) usize, pub(crate) Socket);
 
 fn named(node: usize, name: &'static str) -> Port {
     Port(node, Socket::Name(name))
@@ -162,46 +161,46 @@ fn indexed(node: usize, index: usize) -> Port {
 }
 
 type Settings = Vec<(&'static str, Value)>;
-type Ports = BTreeMap<&'static str, Port>;
+pub(crate) type Ports = BTreeMap<&'static str, Port>;
 
 #[derive(Serialize)]
-struct Node<'a> {
-    kind: &'static str,
-    suffix: String,
-    dy: i32,
-    dx: i32,
+pub(crate) struct Node<'a> {
+    pub(crate) kind: &'static str,
+    pub(crate) suffix: String,
+    pub(crate) dy: i32,
+    pub(crate) dx: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
-    label: Option<String>,
+    pub(crate) label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    texture: Option<Texture<'a>>,
+    pub(crate) texture: Option<Texture<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    attributes: Settings,
+    pub(crate) attributes: Settings,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    inputs: Vec<(Socket, Value)>,
+    pub(crate) inputs: Vec<(Socket, Value)>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    outputs: Vec<(Socket, Value)>,
+    pub(crate) outputs: Vec<(Socket, Value)>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    ramp: Vec<(f64, [f64; 4])>,
+    pub(crate) ramp: Vec<(f64, [f64; 4])>,
 }
 
 #[derive(Default, Serialize)]
-struct Recipe<'a> {
-    nodes: Vec<Node<'a>>,
-    links: Vec<[Port; 2]>,
-    inputs: Ports,
-    outputs: Ports,
+pub(crate) struct Recipe<'a> {
+    pub(crate) nodes: Vec<Node<'a>>,
+    pub(crate) links: Vec<[Port; 2]>,
+    pub(crate) inputs: Ports,
+    pub(crate) outputs: Ports,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pbr: Option<Pbr>,
+    pub(crate) pbr: Option<Pbr>,
 }
 
 #[derive(Serialize)]
-struct PlannedNode<'a> {
-    id: &'a str,
-    x: f64,
-    y: f64,
-    incoming: &'a IndexMap<String, Upstream>,
+pub(crate) struct PlannedNode<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) incoming: &'a IndexMap<String, Upstream>,
     #[serde(flatten)]
-    recipe: Recipe<'a>,
+    pub(crate) recipe: Recipe<'a>,
 }
 
 impl<'a> Recipe<'a> {
@@ -762,27 +761,29 @@ struct FrozenGraph {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct FrozenMaterial {
+pub(crate) struct FrozenMaterial {
     color: String,
-    color_sha256: Option<String>,
+    pub(crate) color_sha256: Option<String>,
     channels: Option<IndexMap<String, BakedChannel>>,
     node_material: Option<FrozenGraph>,
 }
 
 #[derive(Serialize)]
-struct GraphRecipe<'a> {
-    fingerprint: &'a str,
-    recipes: Vec<PlannedNode<'a>>,
+pub(crate) struct GraphRecipe<'a> {
+    pub(crate) fingerprint: &'a str,
+    pub(crate) recipes: Vec<PlannedNode<'a>>,
 }
 
 #[derive(Serialize)]
-struct MaterialRecipe<'a> {
-    color: &'a str,
-    channels: Option<BakedBindings<'a>>,
-    graph: Option<GraphRecipe<'a>>,
+pub(crate) struct MaterialRecipe<'a> {
+    pub(crate) color: &'a str,
+    pub(crate) channels: Option<BakedBindings<'a>>,
+    pub(crate) graph: Option<GraphRecipe<'a>>,
 }
 
-fn material_recipe(input: &FrozenMaterial) -> std::result::Result<MaterialRecipe<'_>, String> {
+pub(crate) fn material_recipe(
+    input: &FrozenMaterial,
+) -> std::result::Result<MaterialRecipe<'_>, String> {
     let graph = input
         .node_material
         .as_ref()
@@ -803,9 +804,8 @@ fn material_recipe(input: &FrozenMaterial) -> std::result::Result<MaterialRecipe
         use std::collections::hash_map::Entry;
         let digest = match digests.entry(file) {
             Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(
-                file_sha256(Path::new(file)).map_err(|error| format!("{file}: {error}"))?,
-            ),
+            Entry::Vacant(entry) => entry
+                .insert(file_sha256(Path::new(file)).map_err(|error| format!("{file}: {error}"))?),
         };
         Ok(digest.as_str() == expected)
     };
@@ -837,25 +837,6 @@ fn material_recipe(input: &FrozenMaterial) -> std::result::Result<MaterialRecipe
         channels,
         graph,
     })
-}
-
-/// # Safety
-/// Input has length readable bytes and size is writable and disjoint. Release
-/// the result with arachne_free_document_png_v1 using the returned size.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_blender_material_recipe_v1(
-    input: *const u8,
-    length: usize,
-    size: &mut usize,
-) -> *mut u8 {
-    let request = unsafe { from_raw_parts(input, length) };
-    let reply = serde_json::from_slice::<FrozenMaterial>(request)
-        .map_err(|_| "Cycles 冻结材质参数无效")
-        .map(|input| match material_recipe(&input) {
-            Ok(plan) => serde_json::to_vec(&plan),
-            Err(error) => serde_json::to_vec(&json!({"error": error})),
-        });
-    return_plan(reply, size)
 }
 
 #[cfg(test)]

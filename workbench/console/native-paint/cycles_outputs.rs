@@ -1,11 +1,10 @@
 //! Verify every artifact in a completed Cycles render against its frozen report.
 
-use crate::{blender_json::return_plan, cycles_passes, cycles_render_report::matches_frozen_frame};
+use crate::{cycles_passes, cycles_render_report::matches_frozen_frame};
 use crate::{render_exr::fingerprint_cycles_exr, render_png::fingerprint_render_png};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::Path;
-use std::slice::from_raw_parts;
 use std::{fs::File, io::BufReader};
 
 pub(crate) const DISPLAY_FILE: &str = "cycles.png";
@@ -192,74 +191,4 @@ fn verify_outputs(
         passes_sha256,
         device,
     })
-}
-
-/// # Safety
-/// Input has length readable bytes and size is writable and disjoint. Release
-/// the result with arachne_free_document_png_v1 using the returned size.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_blender_render_pass_plan_v1(
-    input: *const u8,
-    length: usize,
-    size: &mut usize,
-) -> *mut u8 {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Setup {
-        selected: Vec<String>,
-        directory: String,
-        view_layer: String,
-        existing_compositor: bool,
-    }
-
-    let request = unsafe { from_raw_parts(input, length) };
-    let reply = serde_json::from_slice::<Setup>(request)
-        .map_err(|_| cycles_passes::INVALID)
-        .and_then(|setup| {
-            let selected = cycles_passes::select(setup.selected.iter().map(String::as_str))?;
-            let layers: Vec<_> = std::iter::once(&cycles_passes::COMBINED)
-                .chain(selected)
-                .collect();
-            let mut nodes = vec![json!({
-                "kind": "CompositorNodeRLayers", "label": "Arachne · Render Layers",
-                "attributes": [["layer", &setup.view_layer]]
-            })];
-            let mut links = Vec::new();
-            let group = (!setup.existing_compositor).then(|| {
-                links.push(json!([[0, "Image"], [nodes.len(), "Image"]]));
-                nodes.push(json!({"kind": "NodeGroupOutput", "attributes": [["location", [315, 130]]]}));
-                json!({"name": "Arachne · Render Passes", "kind": "CompositorNodeTree", "output": "Image"})
-            });
-            let file_node = nodes.len();
-            nodes.push(json!({
-                "kind": "CompositorNodeOutputFile", "label": "Arachne · Linear EXR Passes",
-                "attributes": [
-                    ["location", [315, -65]], ["directory", setup.directory],
-                    ["file_name", cycles_passes::EXR_STEM], ["save_as_render", false],
-                    ["use_file_extension", true]
-                ]
-            }));
-            links.extend(layers.iter().map(|entry| json!([[0, entry.output], [file_node, entry.layer]])));
-            let files: Vec<_> = layers.iter().map(|entry| (entry.kind, entry.layer)).collect();
-            let enable: Vec<_> = layers.iter().filter_map(|entry| entry.enable).collect();
-            let required: Vec<_> = layers.iter().map(|entry| entry.output).collect();
-            Ok(serde_json::to_vec(&json!({
-                "group": group,
-                "nodes": nodes,
-                "links": links,
-                "enable": enable,
-                "required": required,
-                "fileNode": file_node,
-                "files": files,
-                "format": [
-                    ["media_type", "MULTI_LAYER_IMAGE"],
-                    ["exr_codec", "ZIP"],
-                    ["color_depth", cycles_passes::BIT_DEPTH.to_string()],
-                    ["use_exr_interleave", true]
-                ],
-                "report": {"file": cycles_passes::file_name(), "bitDepth": cycles_passes::BIT_DEPTH,
-                    "selected": setup.selected, "viewLayer": setup.view_layer},
-            })))
-        });
-    return_plan(reply, size)
 }

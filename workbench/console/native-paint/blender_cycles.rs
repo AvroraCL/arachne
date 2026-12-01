@@ -4,7 +4,8 @@ use crate::{
     blender_api::{Api, Name, Object, Py, Result},
     blender_camera,
     blender_json::return_plan,
-    blender_render_lighting, blender_render_settings, blender_render_visibility,
+    blender_material, blender_render_lighting, blender_render_passes, blender_render_settings,
+    blender_render_visibility,
     cycles_policy::{device_policy, Device},
     registration_cache::write_error,
 };
@@ -75,7 +76,7 @@ fn ignored_errors(api: &Api) -> Result<[Object<'_>; 3]> {
     ])
 }
 
-fn render_passes(api: &Api, bpy: &Object<'_>) -> Result<bool> {
+pub(crate) fn render_passes(api: &Api, bpy: &Object<'_>) -> Result<bool> {
     let types = bpy.attr(c"types")?;
     let contains = |ty: &Object<'_>, name| {
         ty.attr(c"bl_rna")?
@@ -185,12 +186,18 @@ pub unsafe extern "C" fn arachne_blender_cycles_rna_v2(
     };
     let apply = || -> Result<Value> {
         let request = unsafe { CStr::from_ptr(request) }.to_bytes();
-        if request == b"renderPasses" {
-            return Ok(json!(render_passes(&api, &api.import(c"bpy")?)?));
-        }
         let scene = unsafe { api.borrow(scene) }?;
         let data = unsafe { CStr::from_ptr(data) }.to_bytes();
         match request {
+            b"material" => blender_material::apply(
+                &api,
+                &scene,
+                &api.import(c"bpy")?,
+                serde_json::from_slice(data)?,
+            ),
+            b"outputPasses" => {
+                blender_render_passes::configure(&api, &scene, serde_json::from_slice(data)?)
+            }
             b"lighting" => blender_render_lighting::apply(
                 &api,
                 &scene,

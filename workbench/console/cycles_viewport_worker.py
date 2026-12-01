@@ -17,7 +17,6 @@ from bpy_extras.view3d_utils import location_3d_to_region_2d
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from blender_fingerprint import sha256_file
-from blender_material_graph import apply_frozen_material
 from native_paint_library import cycles_rna_command, native_paint_library
 
 Point = ct.c_double * 2
@@ -122,7 +121,10 @@ class Viewport:
     def material_update(self, cfg):
         images = set(bpy.data.images)
         material = self.original_material.copy()
-        apply_frozen_material(material, cfg, color_sha256=cfg['texture']['sha256'])
+        cycles_rna_command(material, 'material', {
+            'color': cfg['color'], 'colorSha256': cfg['texture']['sha256'],
+            'channels': cfg.get('channels'), 'nodeMaterial': cfg.get('nodeMaterial'),
+        })
         self.material.user_remap(material)
         if self.material != self.original_material:
             bpy.data.materials.remove(self.material)
