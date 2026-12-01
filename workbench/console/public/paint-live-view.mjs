@@ -5,7 +5,7 @@ import {hasWideGamut,imageDisplaySpace,preferredDisplaySpace,writeDisplayRGB} fr
 import {previewDimensions,documentFrame} from './image-document-size.mjs';
 import {liveStride} from './paint-channels.mjs';
 import {renderChannel,renderUVGuide} from './paint-live-raster.mjs';
-import {canDisplayLiveFrame,classifyLiveFrameReply,liveBoundedWindow,liveMoveWindow,liveStrokeWindow,liveTileRows,planImageFrameHandoff,planLiveFrameRequest,preferredLivePreviewSize,sampleLiveMaterialValues,validLiveFrameBytes} from './uv-selection-geometry.mjs';
+import {canDisplayLiveFrame,classifyLiveFrameReply,createLivePreviewTransport,liveBoundedWindow,liveMoveWindow,liveStrokeWindow,liveTileRows,planImageFrameHandoff,planLiveFrameRequest,preferredLivePreviewSize,sampleLiveMaterialValues,validLiveFrameBytes} from './uv-selection-geometry.mjs';
 const workingSize=256,detailSize=4096;
 const defaultRetryDelays=[150,300,600,1200,2400,4000,4000,4000];
 
@@ -37,7 +37,8 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
   const canvasSpace=ctx.getContextAttributes?.().colorSpace??'srgb';
   const guideContext=guide.getContext('2d');
   const page=canvas.ownerDocument;
-  let intent=null,inFlight=null,queued=null,detailInFlight=null,baseFrame=null,frame=null,drawn=null;
+  const lanes=createLivePreviewTransport();
+  let intent=null,baseFrame=null,frame=null,drawn=null;
   let image=null,imageSpace=null,guideFrame=null,detailTimer=null,retryTimer=null,retrying=null;
   let localInk=null,moveDirty=null;
   const moves=rgba&&createMovePreview(()=>{
@@ -61,7 +62,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
   const opacity=opacityPreview?createImageOpacityPreview(canvas,()=>{
     const state=context();
     if(state&&intent?.key===state.key&&opacity.render(state,intent.operation,!!frame?.pixels)){
-      intent.localOpacity=true;queued=null;inFlight?.controller.abort();
+      intent.localOpacity=true;lanes.retireFast();
     }
   }):null;
   function warmOpacity(state){
@@ -88,9 +89,9 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
 
   function cancelRetry(){if(retryTimer!==null)clearTimeout(retryTimer);retryTimer=null;retrying=null;}
   function cancelPending(){
-    inFlight?.controller?.abort();
-    detailInFlight?.controller?.abort();
-    cancelRetry();intent=null;queued=null;detailFailure=null;fastFailure=null;
+    lanes.retireFast();
+    lanes.detail?.controller.abort();
+    cancelRetry();intent=null;detailFailure=null;fastFailure=null;
     clearTimeout(detailTimer);detailTimer=null;
   }
   async function transport(action){try{return await action();}catch(error){if(error?.name==='TypeError')throw Object.assign(Error(error.message),{retryableTransport:true,cause:error});throw error;}}
@@ -114,7 +115,8 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     }else if(!phase&&retrying?.request===intent){
       phase='retrying';message=retrying.message;failedSize=intent.size;
     }
-    const refining=detailInFlight?.key===state.key&&detailInFlight.group===intent?.group&&!detailInFlight.controller.signal.aborted;
+    const detail=lanes.detail;
+    const refining=detail?.key===state.key&&detail.group===intent?.group&&!detail.controller.signal.aborted;
     phase??=size===detailSize&&request?.key===state.key?'ready':refining?'refining':'fast';
     onStatus(failed?message:request?'实时材质 · r'+revision:'正在准备实时预览…',failed,{size,revision,phase,message,...(rgba&&hasWideGamut(request?.colorSpace)&&!request.inspectMask?{displaySpace:imageSpace}:{}),...(failedSize?{failedSize}:{})});
   }
@@ -184,23 +186,18 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
   }
 
   function flush(){
-    if(inFlight||!queued)return;
-    const request=queued;
-    queued=null;inFlight=request;
-    void load(request);
+    const task=lanes.take();
+    if(task)void load(task.request,task.id);
   }
 
   function send(request){
-    if(request.size===detailSize&&!request.operation){
-      detailInFlight=request;
-      void load(request);
-    }else{
-      queued=request;
-      flush();
-    }
+    const detail=request.size===detailSize&&!request.operation;
+    const id=lanes.submit(request,detail);
+    if(!id)return;
+    if(detail)void load(request,id);else flush();
   }
 
-  async function load(request){
+  async function load(request,taskId){
     request.controller=new AbortController();
     if(request.size===detailSize&&!request.operation)status('refining');
     const {id,revision,inspectMask,isolatedLayer,operation,key,size,window}=request;
@@ -297,8 +294,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
         warmOpacity(context());
         if(size===detailSize){
           // A late fast response for this revision must not replace this frame.
-          if(inFlight?.group===request.group)inFlight.controller.abort();
-          if(queued?.group===request.group)queued=null;
+          lanes.retireFast(request.group);
         }
       }
     }catch(error){
@@ -310,10 +306,9 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
         status('error',error.message,size);
       }else if(error.status!==409){fastFailure={key,request,message:error.message};status('error',error.message,size,true);}
     }finally{
-      if(inFlight===request)inFlight=null;
-      if(detailInFlight===request)detailInFlight=null;
-      flush();
-      scheduleDetail();
+      if(!disposed){
+        lanes.finish(taskId);flush();scheduleDetail();
+      }
     }
   }
 
@@ -340,7 +335,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     });
     if(moved){
       moveDirty={source:state.moveSource,regions:moved};
-      queued=null;inFlight?.controller.abort();if(reenter)status();return true;
+      lanes.retireFast();if(reenter)status();return true;
     }
     return false;
   }
@@ -357,17 +352,17 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       clearTimeout(detailTimer);
       detailTimer=null;
     }
-    if(!continued)inFlight?.controller.abort();
-    detailInFlight?.controller.abort();
+    if(!continued)lanes.fast?.controller.abort();
+    lanes.detail?.controller.abort();
     if(size!==detailSize)detailFailure=null;
     const window=savedWindow??(plan.tryWindow?draftWindow(strokes,state,windowKind):undefined);
     if(plan.fullWithoutWindow&&!window)size=detailSize;
-    intent={...state,operation,target,size,window,windowKind,savedWindow,movePreparation,manualDetail:size===detailSize&&!state.detail,group:continued?intent.group:Symbol()};
+    intent={...state,operation,target,size,window,windowKind,savedWindow,movePreparation,manualDetail:size===detailSize&&!state.detail,group:continued?intent.group:lanes.group()};
     if(moveDirty&&!operation&&baseFrame?.request.key===state.key)restoreMove();
     if(operation){
       warmOpacity(state);
       if(opacity?.render(state,operation,!!frame?.pixels)){
-        intent.localOpacity=true;queued=null;inFlight?.controller.abort();return;
+        intent.localOpacity=true;lanes.retireFast();return;
       }
       opacity?.hide();
     }else if(baseFrame?.request.key!==state.key){
@@ -377,7 +372,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     if(operation?.action==='layoutLayers'&&moveDirty?.source===state.moveSource&&moves?.waitingForFront(state,operation)){
       // The exact foreground is already queued. Obsolete transform drafts
       // would make that same worker finish a render before it can supply it.
-      intent.waitingMove=true;queued=null;inFlight?.controller.abort();return;
+      intent.waitingMove=true;lanes.retireFast();return;
     }
     if(operation&&localBrush){
       const sameCanvas=frame?.request.id===state.id&&frame.request.documentId===state.documentId&&frame.request.inspectMask===state.inspectMask;
@@ -403,7 +398,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     }
     if(!operation&&baseFrame&&baseFrame.request.size>=size&&
        (baseFrame.request.key===state.key||baseFrame.request.key===state.reuseKey)){
-      queued=null;
+      lanes.dropPending();
       intent={...intent,size:baseFrame.request.size};
       const restored={...baseFrame,request:intent},previousFrame=frame,previousDrawn=drawn;
       try{
@@ -477,9 +472,9 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       if(!state)return;
       moves&&moves.prepare(state);warmOpacity(state);
       if(intent?.key!==state.key)requestSaved(state);
-      else if(retryTimer===null&&fastFailure?.request!==intent&&detailFailure?.key!==state.key&&frame?.request!==intent&&patched?.request!==intent&&!intent?.localOpacity&&!queued&&!inFlight&&!detailInFlight&&!moveDirty)requestFrame(state,intent.operation);
+      else if(retryTimer===null&&fastFailure?.request!==intent&&detailFailure?.key!==state.key&&frame?.request!==intent&&patched?.request!==intent&&!intent?.localOpacity&&!lanes.pending&&!lanes.fast&&!lanes.detail&&!moveDirty)requestFrame(state,intent.operation);
       draw();
-      if(!inFlight&&!queued){
+      if(!lanes.fast&&!lanes.pending){
         if(retryTimer!==null&&retrying?.request===intent)status('retrying',retrying.message,intent.size);
         else if(fastFailure?.request===intent)status('error',fastFailure.message,intent.size,true);
         else if(detailFailure?.key===state.key)status('error',detailFailure.message,detailSize);
@@ -506,25 +501,26 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     preferencesChanged(){
       detailFailure=null;
       clearTimeout(detailTimer);detailTimer=null;
+      const detail=lanes.detail;
       if(!context()?.detail){
-        if(retrying?.request.size===detailSize&&!retrying.request.manualDetail){const request=retrying.request;cancelRetry();if(intent===request)intent={...intent,size:workingSize,group:Symbol()};}
-        if(detailInFlight&&!detailInFlight.manualDetail&&!detailInFlight.controller.signal.aborted){
-          detailInFlight.controller.abort();
-          if(intent===detailInFlight){
-            const fast=queued??inFlight;
+        if(retrying?.request.size===detailSize&&!retrying.request.manualDetail){const request=retrying.request;cancelRetry();if(intent===request)intent={...intent,size:workingSize,group:lanes.group()};}
+        if(detail&&!detail.manualDetail&&!detail.controller.signal.aborted){
+          detail.controller.abort();
+          if(intent===detail){
+            const fast=lanes.pending??lanes.fast;
             intent=fast?.group===intent.group?fast:{...intent,size:fastSize(context())};
           }
         }
         if(frame)status();
       }else{
-        if(intent?.size===detailSize&&frame?.request.size!==detailSize&&(!detailInFlight||detailInFlight.controller.signal.aborted))
+        if(intent?.size===detailSize&&frame?.request.size!==detailSize&&(!detail||detail.controller.signal.aborted))
           intent={...intent,size:workingSize};
         scheduleDetail();
       }
     },
     retryDetail(){
-      const state=context();
-      if(!state||inFlight||queued||(detailInFlight&&!detailInFlight.controller.signal.aborted))return;
+      const state=context(),detail=lanes.detail;
+      if(!state||lanes.fast||lanes.pending||(detail&&!detail.controller.signal.aborted))return;
       if(retryTimer!==null&&retrying?.request===intent){const request=retrying.request;requestFrame(state,request.operation,request.size);}
       else if(fastFailure?.request===intent)requestFrame(state,intent.operation,intent.size);
       else if(!intent?.operation){detailFailure=null;requestFrame(state,null,detailSize);}
@@ -549,7 +545,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       if(!drawMove(saved.state,operation))return false;
       cancelPending();
       const {target,windowKind}=planFrame(saved.state,[operation],detailSize);
-      intent={...saved.state,operation,target,windowKind,size:detailSize,group:Symbol()};
+      intent={...saved.state,operation,target,windowKind,size:detailSize,group:lanes.group()};
       return true;
     },
     finishMove(saved,revision,steps=1){
@@ -589,7 +585,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
         }
       }
       if(!operation&&intent?.key===state.key&&!intent.operation&&
-         (detailInFlight===intent&&!intent.controller.signal.aborted||frame?.request===intent&&!moveDirty))return;
+         (lanes.detail===intent&&!intent.controller.signal.aborted||frame?.request===intent&&!moveDirty))return;
       if(operation)requestFrame(state,operation);else requestSaved(state);
     },
     clear(){
@@ -605,7 +601,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       if(disposed)return;
       disposed=true;
       page?.removeEventListener('visibilitychange',onPageVisibility);
-      view.clear();opacity?.dispose();
+      view.clear();opacity?.dispose();lanes.close();
     }
   };
   page?.addEventListener('visibilitychange',onPageVisibility);

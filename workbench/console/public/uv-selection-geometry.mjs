@@ -1552,6 +1552,40 @@ export const planImageOpacity=request=>projectJSON('plan_image_opacity',request)
 export const planImageLivePatch=request=>projectJSON('plan_image_live_patch',request);
 export const planImageFrameHandoff=request=>projectJSON('plan_image_frame_handoff',request);
 export const planLiveFrameRequest=request=>projectJSON('plan_live_frame_request',request);
+export function createLivePreviewTransport(){
+  requireKernel();
+  let handle=kernel.new_live_transport();
+  const requests=new Map(),requestAt=slot=>handle?requests.get(kernel.live_transport_slot(handle,slot)>>>0):undefined;
+  const first=value=>Number(value&0xffffffffn);
+  const second=value=>Number(value>>32n);
+  return {
+    get fast(){return requestAt(0);},
+    get pending(){return requestAt(1);},
+    get detail(){return requestAt(2);},
+    group:()=>kernel.live_transport_group(handle)>>>0,
+    submit(request,detail){
+      if(!handle)return;
+      const result=kernel.submit_live_transport(handle,request.group,detail),id=first(result);
+      requests.delete(second(result));
+      requests.set(id,request);
+      return id;
+    },
+    take(){
+      if(!handle)return;
+      const id=kernel.take_fast_live_transport(handle)>>>0;
+      if(id)return {id,request:requests.get(id)};
+    },
+    finish(id){if(handle){kernel.finish_live_transport(handle,id);requests.delete(id);}},
+    dropPending(){if(handle)requests.delete(kernel.drop_pending_live_transport(handle)>>>0);},
+    retireFast(group=0){
+      if(!handle)return;
+      const result=kernel.retire_fast_live_transport(handle,group);
+      requests.delete(second(result));
+      requests.get(first(result))?.controller.abort();
+    },
+    close(){if(handle){kernel.free_live_transport(handle);handle=0;requests.clear();}}
+  };
+}
 export const preferredLivePreviewSize=(extended,size)=>kernel.preferred_live_preview_size(extended,size);
 const liveFrameReplyKinds=['full','tile','saved','draft','invalid'];
 export function classifyLiveFrameReply(headers,requestedSize,revision,window,expectedWindow,savedWindow,draft,nativeCanvas){

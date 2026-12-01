@@ -73,6 +73,8 @@ mod layout_damage;
 #[path = "../../live_textures.rs"]
 mod live_textures;
 mod live_patch;
+#[cfg(target_arch = "wasm32")]
+mod live_transport;
 mod live_windows;
 mod material_graph;
 mod material_delivery;
@@ -1157,6 +1159,51 @@ mod wasm {
     pub unsafe extern "C" fn plan_live_frame_request(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::live_patch::frame_request(bytes))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn new_live_transport() -> *mut super::live_transport::Transport {
+        Box::into_raw(Box::new(super::live_transport::Transport::default()))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn free_live_transport(transport: *mut super::live_transport::Transport) {
+        drop(unsafe { Box::from_raw(transport) });
+    }
+
+    #[no_mangle]
+    pub extern "C" fn live_transport_group(transport: &mut super::live_transport::Transport) -> u32 {
+        transport.next()
+    }
+
+    #[no_mangle]
+    pub extern "C" fn live_transport_slot(transport: &super::live_transport::Transport, slot: u32) -> u32 {
+        transport.slot(slot)
+    }
+
+    #[no_mangle]
+    pub extern "C" fn submit_live_transport(transport: &mut super::live_transport::Transport, group: u32, detail: bool) -> u64 {
+        transport.submit(group, detail)
+    }
+
+    #[no_mangle]
+    pub extern "C" fn take_fast_live_transport(transport: &mut super::live_transport::Transport) -> u32 {
+        transport.take_fast()
+    }
+
+    #[no_mangle]
+    pub extern "C" fn finish_live_transport(transport: &mut super::live_transport::Transport, id: u32) {
+        transport.finish(id);
+    }
+
+    #[no_mangle]
+    pub extern "C" fn drop_pending_live_transport(transport: &mut super::live_transport::Transport) -> u32 {
+        transport.drop_pending()
+    }
+
+    #[no_mangle]
+    pub extern "C" fn retire_fast_live_transport(transport: &mut super::live_transport::Transport, group: u32) -> u64 {
+        transport.retire_fast(group)
     }
 
     #[no_mangle]
