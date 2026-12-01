@@ -165,7 +165,7 @@ fn preset<'py>(
     originals: Vec<Object<'py>>,
     settings: &Settings,
 ) -> Result<Vec<Object<'py>>> {
-    let extent = model_extent(&model_bounds(scene, bpy)?).ok_or("模型取景边界无效")?;
+    let extent = model_extent(&model_bounds(scene, bpy)?.points).ok_or("模型取景边界无效")?;
     let plan = cycles_lighting::preset(settings, extent.center, extent.diagonal)?;
     let yes = api.boolean(true)?;
     for object in originals {

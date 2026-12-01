@@ -1,39 +1,12 @@
 //! Fit evaluated Blender bounds without depending on scene or camera objects.
 
 use crate::{
-    blender_json::return_plan,
     blender_model::{transform_point, Matrix},
-    legacy_blender_surface::is_scene_background,
     mesh_vectors::blender_dot,
-};
-use std::{
-    mem::MaybeUninit,
-    slice::{from_raw_parts, from_raw_parts_mut},
 };
 
 type Point = [f32; 3];
 type Bounds = [[f64; 2]; 3];
-
-/// # Safety
-/// Input contains length readable bytes. Size is writable and disjoint.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_blender_framing_objects_v1(
-    input: *const u8,
-    length: usize,
-    size: &mut usize,
-) -> *mut u8 {
-    let result = serde_json::from_slice::<Vec<String>>(unsafe { from_raw_parts(input, length) })
-        .map_err(|_| "取景物体列表无效")
-        .map(|names| {
-            let selected: Vec<_> = names
-                .iter()
-                .enumerate()
-                .filter_map(|(index, name)| (!is_scene_background(name)).then_some(index))
-                .collect();
-            serde_json::to_vec(&selected)
-        });
-    return_plan(result, size)
-}
 
 fn bounds(mut points: impl Iterator<Item = Point>) -> Option<Bounds> {
     let first = points.next()?;
@@ -56,32 +29,6 @@ fn bounds(mut points: impl Iterator<Item = Point>) -> Option<Bounds> {
         }
     }
     Some(result)
-}
-
-#[repr(C)]
-pub struct ObjectBounds {
-    world: Matrix,
-    corners: [Point; 8],
-}
-
-/// # Safety
-/// Objects holds count initialized, aligned entries. Output holds the same
-/// number of writable corner arrays. The buffers are disjoint.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_camera_world_bounds_v1(
-    objects: *const ObjectBounds,
-    count: usize,
-    output: *mut MaybeUninit<[Point; 8]>,
-) {
-    let objects = unsafe { from_raw_parts(objects, count) };
-    let output = unsafe { from_raw_parts_mut(output, count) };
-    for (object, output) in objects.iter().zip(output) {
-        output.write(
-            object
-                .corners
-                .map(|corner| transform_point(&object.world, corner)),
-        );
-    }
 }
 
 struct CameraFit {
@@ -147,28 +94,9 @@ fn fit(
     })
 }
 
-#[repr(C)]
-pub struct ModelExtent {
+pub(crate) struct ModelExtent {
     pub(crate) center: Point,
     pub(crate) diagonal: f64,
-}
-
-/// # Safety
-/// Points contains count aligned entries. Output is writable and disjoint.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_camera_model_extent_v1(
-    points: *const Point,
-    count: usize,
-    output: &mut ModelExtent,
-) -> bool {
-    if count == 0 {
-        return false;
-    }
-    let Some(extent) = model_extent(unsafe { from_raw_parts(points, count) }) else {
-        return false;
-    };
-    *output = extent;
-    true
 }
 
 pub(crate) fn model_extent(points: &[[f32; 3]]) -> Option<ModelExtent> {
@@ -180,10 +108,9 @@ pub(crate) fn model_extent(points: &[[f32; 3]]) -> Option<ModelExtent> {
     })
 }
 
-#[repr(C)]
-pub struct FrameBounds {
-    bounds: Bounds,
-    inside: bool,
+pub(crate) struct FrameBounds {
+    pub(crate) bounds: Bounds,
+    pub(crate) inside: bool,
 }
 
 fn project_frame([x, y, z]: Point, frame: &[Point; 4], ortho: bool) -> Point {
@@ -210,29 +137,18 @@ fn project_frame([x, y, z]: Point, frame: &[Point; 4], ortho: bool) -> Point {
     [x, y, depth]
 }
 
-/// # Safety
-/// Points contains count aligned entries. Output is writable and disjoint.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_camera_frame_bounds_v2(
-    points: *const Point,
-    count: usize,
+pub(crate) fn frame_bounds(
+    points: &[Point],
     inverse: &Matrix,
     frame: &[Point; 4],
     ortho: bool,
     clip_start: f64,
     clip_end: f64,
-    output: &mut FrameBounds,
-) -> bool {
-    if count == 0 {
-        return false;
-    }
-    let points = unsafe { from_raw_parts(points, count) };
+) -> Option<FrameBounds> {
     let projected = points
         .iter()
         .map(|&point| project_frame(transform_point(inverse, point), frame, ortho));
-    let Some(result) = bounds(projected) else {
-        return false;
-    };
+    let result = bounds(projected)?;
     let [x, y, [nearest, farthest]] = result;
     let inside = [x, y]
         .into_iter()
@@ -240,11 +156,10 @@ pub unsafe extern "C" fn arachne_camera_frame_bounds_v2(
         && clip_start < nearest
         && nearest <= farthest
         && farthest < clip_end;
-    *output = FrameBounds {
+    Some(FrameBounds {
         bounds: result,
         inside,
-    };
-    true
+    })
 }
 
 type Quaternion = [f32; 4];
@@ -284,11 +199,6 @@ pub(crate) fn aim_negative_z([x, y, z]: Point) -> Quaternion {
     quaternion_product([cos, x * roll_scale, y * roll_scale, z * roll_scale], aim)
 }
 
-#[no_mangle]
-pub extern "C" fn arachne_blender_track_negative_z_v1(outward: &Point, output: &mut Quaternion) {
-    *output = aim_negative_z(*outward);
-}
-
 fn rotate([w, a, b, c]: Quaternion, [x, y, z]: Point) -> Point {
     // The two Hamilton products follow mathutils' float32 convention.
     let real = -a * x - b * y - c * z;
@@ -302,40 +212,25 @@ fn rotate([w, a, b, c]: Quaternion, [x, y, z]: Point) -> Point {
     ]
 }
 
-#[repr(C)]
-pub struct CameraPlacement {
-    center: Point,
-    orientation: Quaternion,
-    inverse: Quaternion,
-    source_position: Point,
-    frame: [Point; 4],
-    size: f64,
-    ortho: bool,
+pub(crate) struct CameraPlacement {
+    pub(crate) center: Point,
+    pub(crate) orientation: Quaternion,
+    pub(crate) inverse: Quaternion,
+    pub(crate) source_position: Point,
+    pub(crate) frame: [Point; 4],
+    pub(crate) size: f64,
+    pub(crate) ortho: bool,
 }
 
-#[repr(C)]
-pub struct SceneCameraFit {
-    position: Point,
-    ortho_scale: f64,
-    distance: f64,
-    clip_start: f64,
-    clip_end: f64,
+pub(crate) struct SceneCameraFit {
+    pub(crate) position: Point,
+    pub(crate) ortho_scale: f64,
+    pub(crate) distance: f64,
+    pub(crate) clip_start: f64,
+    pub(crate) clip_end: f64,
 }
 
-/// # Safety
-/// Points contains count readable, aligned entries. The placement and output
-/// are disjoint from those entries.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_fit_blender_camera_v3(
-    points: *const Point,
-    count: usize,
-    placement: &CameraPlacement,
-    output: &mut SceneCameraFit,
-) -> bool {
-    if count == 0 {
-        return false;
-    }
-    let points = unsafe { from_raw_parts(points, count) };
+pub(crate) fn fit_camera(points: &[Point], placement: &CameraPlacement) -> Option<SceneCameraFit> {
     let relative = |point: Point| std::array::from_fn(|i| point[i] - placement.center[i]);
     let local: Vec<_> = points
         .iter()
@@ -348,32 +243,28 @@ pub unsafe extern "C" fn arachne_fit_blender_camera_v3(
         0.0
     };
     let size = placement.size.max(1e-5);
-    let Some(result) = fit(
+    let result = fit(
         &local,
         &placement.frame,
         placement.ortho,
         size,
         source_distance,
-    ) else {
-        return false;
-    };
+    )?;
     let displacement = rotate(placement.orientation, [0.0, 0.0, result.distance as f32]);
-    *output = SceneCameraFit {
+    Some(SceneCameraFit {
         position: std::array::from_fn(|i| placement.center[i] + displacement[i]),
         ortho_scale: result.ortho_scale,
         distance: result.distance,
         clip_start: result.clip_start,
         // The clip-start setting is stored as float32 by Blender RNA.
         clip_end: (f64::from(result.clip_start as f32) * 10.0).max(result.farthest + size * 0.1),
-    };
-    true
+    })
 }
 
-#[repr(C)]
-pub struct ViewportCamera {
-    matrix: [[f32; 4]; 4],
-    target_distance: f64,
-    focal_length: f64,
+pub(crate) struct ViewportCamera {
+    pub(crate) matrix: Matrix,
+    pub(crate) target_distance: f64,
+    pub(crate) focal_length: f64,
 }
 
 fn cross(a: Point, b: Point) -> Point {
@@ -396,36 +287,29 @@ fn normal(v: Point) -> Option<Point> {
 
 /// The vectors and matrix follow Blender's single-precision mathutils
 /// convention. The workbench uses a fixed Y-up glTF basis.
-#[no_mangle]
-pub extern "C" fn arachne_viewport_camera_v1(
-    eye: &Point,
-    target: &Point,
-    up: &Point,
+pub(crate) fn viewport_camera(
+    eye: Point,
+    target: Point,
+    up: Point,
     fov: f64,
-    output: &mut ViewportCamera,
-) -> bool {
+) -> Option<ViewportCamera> {
     let from_y_up = |[x, y, z]: Point| [x, -z, y];
-    let eye = from_y_up(*eye);
-    let target = from_y_up(*target);
+    let eye = from_y_up(eye);
+    let target = from_y_up(target);
     let back = std::array::from_fn(|i| eye[i] - target[i]);
-    let Some(z) = normal(back) else { return false };
-    let Some(x) = normal(cross(from_y_up(*up), z)) else {
-        return false;
-    };
-    let Some(y) = normal(cross(z, x)) else {
-        return false;
-    };
+    let z = normal(back)?;
+    let x = normal(cross(from_y_up(up), z))?;
+    let y = normal(cross(z, x))?;
     let mut matrix = [[0.0; 4]; 4];
     for (i, row) in matrix.iter_mut().take(3).enumerate() {
         *row = [x[i], y[i], z[i], eye[i]];
     }
     matrix[3][3] = 1.0;
-    *output = ViewportCamera {
+    Some(ViewportCamera {
         matrix,
         target_distance: blender_dot(back, back).sqrt(),
         focal_length: 24.0 / (2.0 * (fov.to_radians() / 2.0).tan()),
-    };
-    true
+    })
 }
 
 #[cfg(test)]
@@ -465,18 +349,7 @@ mod tests {
 
     #[test]
     fn converts_saved_gltf_views_and_resolves_their_vertical_lens() {
-        let mut pose = ViewportCamera {
-            matrix: [[0.; 4]; 4],
-            target_distance: 0.,
-            focal_length: 0.,
-        };
-        assert!(arachne_viewport_camera_v1(
-            &[3., 5., 2.],
-            &[3., 0., 2.],
-            &[0., 0., -1.],
-            90.,
-            &mut pose,
-        ));
+        let pose = viewport_camera([3., 5., 2.], [3., 0., 2.], [0., 0., -1.], 90.).unwrap();
         assert_eq!(
             pose.matrix,
             [
@@ -488,12 +361,6 @@ mod tests {
         );
         assert_eq!(pose.target_distance, 5.0);
         assert!((pose.focal_length - 12.).abs() < 1e-12);
-        assert!(!arachne_viewport_camera_v1(
-            &[3., 5., 2.],
-            &[3., 0., 2.],
-            &[0., 1., 0.],
-            90.,
-            &mut pose,
-        ));
+        assert!(viewport_camera([3., 5., 2.], [3., 0., 2.], [0., 1., 0.], 90.).is_none());
     }
 }

@@ -10,8 +10,8 @@ use serde_json::{json, Value};
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Settings {
-    enabled: bool,
-    focus_mode: String,
+    pub(crate) enabled: bool,
+    pub(crate) focus_mode: String,
     focus_distance: f64,
     f_stop: f64,
     blades: u32,

@@ -7,7 +7,6 @@ import bpy, sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from blender_fingerprint import uv_fingerprint
 from blender_material_graph import apply_frozen_material
-from blender_camera_framing import configure_render_camera
 from native_paint_library import cycles_rna_command
 from blender_render_passes import configure_render_passes
 from blender_shader_nodes import read_blender_plan
@@ -26,7 +25,7 @@ channel_report,node_material=apply_frozen_material(material,cfg)
 settings=cfg['settings']
 cycles_rna_command(scene,'settings',{'settings':settings,'appearance':cfg.get('renderAppearance'),'preview':False})
 scene.render.filepath=str(out / cfg['primaryOutput'])
-framing=configure_render_camera(scene,settings,cfg.get('renderOptics'))
+framing=cycles_rna_command(scene,'camera',{'settings':settings,'optics':cfg.get('renderOptics'),'reuse':False})
 if scene.camera is None:raise ValueError('No source or requested render camera')
 region=cycles_rna_command(scene,'region',cfg.get('renderRegion'))
 passes=configure_render_passes(scene,settings.get('renderPasses'),out)

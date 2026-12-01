@@ -21,7 +21,7 @@ fn visible_collections(layer: &Object<'_>, visible: &mut HashSet<u64>) -> Result
     Ok(())
 }
 
-fn vector<const N: usize>(object: &Object<'_>) -> Result<[f32; N]> {
+pub(crate) fn vector<const N: usize>(object: &Object<'_>) -> Result<[f32; N]> {
     let values = object.items()?;
     if values.len() != N {
         return Err("Blender 模型取景边界无效".into());
@@ -33,13 +33,31 @@ fn vector<const N: usize>(object: &Object<'_>) -> Result<[f32; N]> {
     Ok(vector)
 }
 
-pub(crate) fn model_bounds(scene: &Object<'_>, bpy: &Object<'_>) -> Result<Vec<[f32; 3]>> {
+pub(crate) fn rows<const R: usize, const C: usize>(object: &Object<'_>) -> Result<[[f32; C]; R]> {
+    let values = object.items()?;
+    if values.len() != R {
+        return Err("Blender 模型取景边界无效".into());
+    }
+    let mut result = [[0.0; C]; R];
+    for (row, value) in result.iter_mut().zip(values) {
+        *row = vector(&value)?;
+    }
+    Ok(result)
+}
+
+pub(crate) struct ModelBounds {
+    pub(crate) points: Vec<[f32; 3]>,
+    pub(crate) names: Vec<String>,
+}
+
+pub(crate) fn model_bounds(scene: &Object<'_>, bpy: &Object<'_>) -> Result<ModelBounds> {
     let context = bpy.attr(c"context")?;
     let layer = context.attr(c"view_layer")?.attr(c"layer_collection")?;
     let mut visible = HashSet::new();
     visible_collections(&layer, &mut visible)?;
     let depsgraph = context.method(c"evaluated_depsgraph_get", &[])?;
     let mut points = Vec::new();
+    let mut names = Vec::new();
     for object in scene.attr(c"objects")?.items()? {
         if object.attr(c"type")?.text()? != "MESH"
             || object.attr(c"hide_render")?.truth()?
@@ -52,19 +70,15 @@ pub(crate) fn model_bounds(scene: &Object<'_>, bpy: &Object<'_>) -> Result<Vec<[
         if evaluated.attr(c"data")?.attr(c"vertices")?.len()? == 0 {
             continue;
         }
-        let mut world = Matrix::default();
-        for (row, values) in world
-            .iter_mut()
-            .zip(evaluated.attr(c"matrix_world")?.items()?)
-        {
-            row.copy_from_slice(&vector::<4>(&values)?);
+        let world: Matrix = rows(&evaluated.attr(c"matrix_world")?)?;
+        let corners: [[f32; 3]; 8] = rows(&evaluated.attr(c"bound_box")?)?;
+        for corner in corners {
+            points.push(transform_point(&world, corner));
         }
-        for corner in evaluated.attr(c"bound_box")?.items()? {
-            points.push(transform_point(&world, vector(&corner)?));
-        }
+        names.push(object.attr(c"name")?.text()?.to_owned());
     }
     if points.is_empty() {
         return Err("场景没有可取景的模型表面".into());
     }
-    Ok(points)
+    Ok(ModelBounds { points, names })
 }

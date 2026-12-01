@@ -3,7 +3,6 @@ import atexit
 import ctypes as ct
 from functools import lru_cache
 import json
-from math import isclose
 import os
 from pathlib import Path
 import sys
@@ -17,7 +16,6 @@ import gpu
 from bpy_extras.view3d_utils import location_3d_to_region_2d
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from blender_camera_framing import configure_render_camera, viewport_camera_transform
 from blender_fingerprint import sha256_file
 from blender_material_graph import apply_frozen_material
 from native_paint_library import cycles_rna_command, native_paint_library
@@ -163,10 +161,15 @@ class Viewport:
         if plan['chooseDevice']:
             self.device, _, _ = cycles_rna_command(scene, settings.get('device', 'auto'))
         if plan['configureCamera']:
-            configure_render_camera(scene, settings, cfg.get('renderOptics'), camera=self.camera)
+            cycles_rna_command(scene, 'camera', {
+                'settings': settings, 'optics': cfg.get('renderOptics'), 'reuse': self.camera is not None,
+            })
             self.camera = scene.camera
         elif plan['updatePose'] or plan['updateOrtho']:
-            self.update_camera_pose(settings['camera'], cfg.get('renderOptics'), plan)
+            cycles_rna_command(self.camera, 'navigateCamera', {
+                'camera': settings['camera'], 'optics': cfg.get('renderOptics'),
+                'updatePose': plan['updatePose'], 'updateOrtho': plan['updateOrtho'],
+            })
         space = self.area.spaces.active
         if space.use_local_camera:
             space.use_local_camera = False
@@ -185,18 +188,6 @@ class Viewport:
         self.capture_api.command(self.publisher, self.sequence, self.revision, plan['skipCapture'])
         self.area.tag_redraw()
         self.emit('applied', sequence=self.sequence, revision=self.revision)
-
-    def update_camera_pose(self, camera, optics, plan):
-        # Only navigation properties tag the scene for incremental updates.
-        if plan['updatePose']:
-            transform, distance, _ = viewport_camera_transform(camera)
-            self.camera.matrix_world = transform
-            if optics and optics['enabled'] and optics['focusMode'] == 'target':
-                dof = self.camera.data.dof
-                if not isclose(dof.focus_distance, distance, rel_tol=1e-6, abs_tol=1e-6):
-                    dof.focus_distance = distance
-        if plan['updateOrtho']:
-            self.camera.data.ortho_scale = camera['orthoHeight']
 
     def tick(self):
         exists, size = ct.c_bool(), ct.c_size_t()

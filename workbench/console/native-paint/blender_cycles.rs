@@ -2,9 +2,9 @@
 
 use crate::{
     blender_api::{Api, Name, Object, Py, Result},
+    blender_camera,
     blender_json::return_plan,
-    blender_render_lighting, blender_render_optics, blender_render_settings,
-    blender_render_visibility,
+    blender_render_lighting, blender_render_settings, blender_render_visibility,
     cycles_policy::{device_policy, Device},
     registration_cache::write_error,
 };
@@ -201,9 +201,9 @@ pub unsafe extern "C" fn arachne_blender_cycles_rna_v2(
             b"visibility" => {
                 blender_render_visibility::apply(&api, &scene, serde_json::from_slice(data)?)
             }
-            b"optics" => {
-                let (settings, distance) = serde_json::from_slice(data)?;
-                blender_render_optics::apply(&api, &scene, settings, distance)
+            b"camera" => blender_camera::configure(&api, &scene, serde_json::from_slice(data)?),
+            b"navigateCamera" => {
+                blender_camera::navigate(&api, &scene, serde_json::from_slice(data)?)
             }
             b"settings" => {
                 blender_render_settings::configure(&api, &scene, serde_json::from_slice(data)?)

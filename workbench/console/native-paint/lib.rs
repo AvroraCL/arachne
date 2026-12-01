@@ -156,6 +156,7 @@ mod stroke_inflate;
 pub mod file_hash;
 mod blender_hash;
 mod blender_api;
+mod blender_camera;
 mod blender_cycles;
 mod blender_render_lighting;
 mod blender_render_optics;
