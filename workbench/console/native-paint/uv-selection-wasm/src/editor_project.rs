@@ -1,4 +1,4 @@
-//! Revision checks for the browser editors. Documents and preview pixels stay in the host.
+//! Shared browser editor state. Documents, graphs and preview pixels stay in the host.
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -11,7 +11,7 @@ struct Revision {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Draft {
+enum DraftKind {
     Brush,
     Node,
 }
@@ -25,16 +25,21 @@ enum Draft {
 enum Request {
     Publish {
         next: Revision,
-        brush: Option<Revision>,
-        node: Option<Revision>,
         visit: Option<u64>,
     },
     Draft {
-        origin: Revision,
-        kind: Draft,
-        target: Option<Target>,
+        owner: String,
+        origin: Option<DraftOrigin>,
+        kind: DraftKind,
+        preview: bool,
         target_exists: bool,
         operation: Option<Operation>,
+    },
+    ExternalDraft {
+        preview: bool,
+    },
+    Select {
+        edit: SelectionEdit,
     },
     Frame {
         origin: Option<Revision>,
@@ -49,10 +54,88 @@ enum Request {
     },
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 struct Target {
     library: Option<String>,
     id: Option<String>,
+}
+
+#[derive(Deserialize, PartialEq)]
+struct DraftOrigin {
+    #[serde(flatten)]
+    project: Revision,
+    target: Option<Target>,
+}
+
+struct Draft {
+    owner: String,
+    origin: DraftOrigin,
+}
+
+#[derive(Default, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Domain {
+    #[default]
+    Material,
+    Image,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum SelectionEdit {
+    Domain { next: Domain },
+    ActivateImage { id: String },
+    ReleaseImage { id: String },
+    Image { next: Option<Value>, force: bool },
+    Layer { next: Option<Value>, force: bool },
+    Resource { next: Option<Value>, force: bool },
+}
+
+#[derive(Default)]
+struct Selection {
+    domain: Domain,
+    image_editor: Option<String>,
+    image: Option<Value>,
+    layer: Option<Value>,
+    resource: Option<Value>,
+}
+
+impl Selection {
+    fn reset_project(&mut self) {
+        self.domain = Domain::default();
+        self.image = None;
+        self.layer = None;
+        self.resource = None;
+    }
+
+    fn edit(&mut self, edit: SelectionEdit) -> bool {
+        let (current, next, force) = match edit {
+            SelectionEdit::Domain { next } => {
+                let changed = self.domain != next;
+                self.domain = next;
+                return changed;
+            }
+            SelectionEdit::ActivateImage { id } => {
+                self.image_editor = Some(id);
+                return true;
+            }
+            SelectionEdit::ReleaseImage { id } => {
+                if self.image_editor.as_deref() != Some(id.as_str()) {
+                    return false;
+                }
+                self.image_editor = None;
+                return true;
+            }
+            SelectionEdit::Image { next, force } => (&mut self.image, next, force),
+            SelectionEdit::Layer { next, force } => (&mut self.layer, next, force),
+            SelectionEdit::Resource { next, force } => (&mut self.resource, next, force),
+        };
+        if !force && *current == next {
+            return false;
+        }
+        *current = next;
+        true
+    }
 }
 
 #[derive(Deserialize)]
@@ -66,6 +149,9 @@ struct Operation {
 pub struct EditorProject {
     current: Option<Revision>,
     visit: u64,
+    brush: Option<Draft>,
+    node: Option<Draft>,
+    selection: Selection,
 }
 
 #[no_mangle]
@@ -89,13 +175,7 @@ impl EditorProject {
             .filter(|current| visit == self.visit && current.id == origin.id)
     }
 
-    fn publish(
-        &mut self,
-        next: Revision,
-        brush: Option<Revision>,
-        node: Option<Revision>,
-        visit: Option<u64>,
-    ) -> Value {
+    fn publish(&mut self, next: Revision, visit: Option<u64>) -> Value {
         let switched = match self.current.as_ref() {
             Some(current) if current.id == next.id => {
                 if next.revision < current.revision {
@@ -111,23 +191,83 @@ impl EditorProject {
             return Value::Null;
         }
         self.visit += u64::from(switched);
+        if switched {
+            self.selection.reset_project();
+        }
+        let invalidate = |slot: &mut Option<Draft>| {
+            let stale = slot
+                .as_ref()
+                .is_some_and(|draft| draft.origin.project != next);
+            if stale {
+                *slot = None;
+            }
+            stale
+        };
         let plan = json!({
             "switched": switched,
-            "clearBrush": brush.is_some_and(|revision| revision != next),
-            "clearNode": node.is_some_and(|revision| revision != next),
+            "clearBrush": invalidate(&mut self.brush),
+            "clearNode": invalidate(&mut self.node),
         });
         self.current = Some(next);
         plan
     }
 
+    fn draft(
+        &mut self,
+        kind: DraftKind,
+        owner: String,
+        origin: Option<DraftOrigin>,
+        preview: bool,
+        target_exists: bool,
+        operation: Option<Operation>,
+    ) -> bool {
+        let valid_revision = self.matches(origin.as_ref().map(|origin| &origin.project));
+        let slot = match kind {
+            DraftKind::Brush => &mut self.brush,
+            DraftKind::Node => &mut self.node,
+        };
+        if !preview {
+            let matches = slot.as_ref().is_some_and(|draft| {
+                draft.owner == owner && origin.as_ref().is_none_or(|origin| *origin == draft.origin)
+            });
+            if matches {
+                *slot = None;
+            }
+            return matches;
+        }
+        let Some(origin) = origin.filter(|_| valid_revision) else {
+            return false;
+        };
+        let valid = match (kind, &origin.target, operation) {
+            (DraftKind::Brush, Some(target), _) => {
+                target_exists && target.library.as_deref() == Some("brushes")
+            }
+            (DraftKind::Node, Some(target), Some(operation)) => {
+                target_exists
+                    && target.library.as_deref() == Some("materials")
+                    && operation.op.as_deref() == Some("library")
+                    && operation.library == target.library
+                    && operation.id == target.id
+            }
+            (DraftKind::Node, None, Some(operation)) => operation.op.as_deref() == Some("shader"),
+            _ => false,
+        };
+        if valid {
+            *slot = Some(Draft { owner, origin });
+        }
+        valid
+    }
+
     pub(super) fn process(&mut self, bytes: &[u8]) -> Value {
         match serde_json::from_slice(bytes) {
-            Ok(Request::Publish {
-                next,
-                brush,
-                node,
-                visit,
-            }) => self.publish(next, brush, node, visit),
+            Ok(Request::Publish { next, visit }) => self.publish(next, visit),
+            Ok(Request::Select { edit }) => json!(self.selection.edit(edit)),
+            Ok(Request::ExternalDraft { preview }) => {
+                if preview {
+                    self.node = None;
+                }
+                json!(self.node.is_none())
+            }
             Ok(Request::Frame { origin }) => json!(self.matches(origin.as_ref())),
             Ok(Request::Write { origin, visit }) => {
                 let valid =
@@ -139,32 +279,13 @@ impl EditorProject {
                 .and_then(|origin| self.in_visit(visit, origin))
                 .map(|current| current.revision)),
             Ok(Request::Draft {
+                owner,
                 origin,
                 kind,
-                target,
+                preview,
                 target_exists,
                 operation,
-            }) => {
-                if !self.matches(Some(&origin)) {
-                    return Value::Bool(false);
-                }
-                Value::Bool(match (kind, target, operation) {
-                    (Draft::Brush, Some(target), _) => {
-                        target_exists && target.library.as_deref() == Some("brushes")
-                    }
-                    (Draft::Node, Some(target), Some(operation)) => {
-                        target_exists
-                            && target.library.as_deref() == Some("materials")
-                            && operation.op.as_deref() == Some("library")
-                            && operation.library == target.library
-                            && operation.id == target.id
-                    }
-                    (Draft::Node, None, Some(operation)) => {
-                        operation.op.as_deref() == Some("shader")
-                    }
-                    _ => false,
-                })
-            }
+            }) => json!(self.draft(kind, owner, origin, preview, target_exists, operation)),
             Err(_) => Value::Null,
         }
     }

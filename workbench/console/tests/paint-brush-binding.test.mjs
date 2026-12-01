@@ -45,6 +45,7 @@ test('drafts are scoped to their owner, origin and selected brush, including def
   project.setBrushDraft('one',origin,graph(90));binding.sync();project.setBrushDraft('two',origin,graph(95));binding.sync();
   assert.equal(project.setBrushDraft('one',origin,null),false);assert.equal(p.getSettings().uvRadius,95);
   assert.equal(project.setBrushDraft('two',{...origin,revision:0},null),false);assert.equal(project.brushDraft.owner,'two');
+  assert.equal(project.setBrushDraft('two',{...origin,target:{library:'brushes',id:'other'}},null),false);
   p.edit(true);project.selectedResource({library:'brushes',id:'other'});binding.sync(true);project.setBrushDraft('two',origin,null);binding.sync();assert.equal(p.getSettings().uvRadius,95);
   p.edit(false);binding.sync();assert.equal(p.getSettings().uvRadius,19);
   assert.equal(project.setBrushDraft('old',{...origin,revision:0},graph(80)),false);project.publish({...document,id:'b',revision:0});assert.equal(project.brushDraft,null);

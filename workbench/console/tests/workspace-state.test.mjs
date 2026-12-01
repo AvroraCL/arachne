@@ -155,7 +155,7 @@ test('shared project keeps monotonic revisions, guarded commands and disposable 
 test('explicit resource reselection emits once while ordinary synchronization remains quiet',()=>{
   const state=createProjectState({write(){},travel(){},draft(){},selectLayer(){},selectResource(){}}),events=[];
   state.subscribe(event=>{if(event.kind==='resource')events.push(event.kind);});state.publish({id:'a',revision:0,paint:{}});
-  const brush={library:'brushes',id:'fine'};state.selectedResource(brush);state.selectedResource({...brush});assert.equal(events.length,1);
+  const brush={library:'brushes',id:'fine'};state.selectedResource(brush);state.selectedResource({id:'fine',library:'brushes'});assert.equal(events.length,1);
   state.selectedResource({...brush},undefined,{force:true});assert.equal(events.length,2);assert.deepEqual(state.resource,brush);
 });
 test('explicitly reselecting a material or image target notifies contextual editors',()=>{
@@ -163,7 +163,7 @@ test('explicitly reselecting a material or image target notifies contextual edit
   state.subscribe(event=>{if(['selection','imageSelection'].includes(event.kind))events.push(event);});
   state.selectedLayer('layer');state.selectedLayer('layer');state.selectedLayer('layer',undefined,{force:true});
   const image={documentId:'image',layerId:'pixel',target:'mask'};
-  state.selectImage(image);state.selectImage({...image});state.selectImage({...image},undefined,{force:true});
+  state.selectImage(image);state.selectImage({target:'mask',layerId:'pixel',documentId:'image'});state.selectImage({...image},undefined,{force:true});
   assert.deepEqual(events.map(event=>[event.kind,event.force]),[['selection',false],['selection',true],['imageSelection',false],['imageSelection',true]]);
 });
 test('node previews are scoped to their editor and revision without clearing newer drawing drafts',()=>{
