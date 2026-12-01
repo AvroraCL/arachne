@@ -45,7 +45,8 @@ from pathlib import Path
 from struct import pack
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as Record
-from blender_fingerprint import sha256_file, uv_fingerprint
+from blender_fingerprint import sha256_file
+from blender_uv import uv_stream
 from tests.python_reference.paint_kernel import native_paint_library
 
 if native_paint_library() is None:
@@ -77,6 +78,9 @@ def mesh(name, layer, values):
 
 scene = Record(objects=[mesh('机身', '原 UV', LayerData()), Record(type='LIGHT'), mesh('A', '空层', [])])
 expected = 'A空层机身原 UV'.encode('utf-8') + pack('<ff', -0.0, 0.75)
+def uv_fingerprint(scene):
+    return uv_stream(item for item in scene.objects if item.type == 'MESH')
+
 assert uv_fingerprint(scene) == sha256(expected).hexdigest()
 assert uv_fingerprint(Record(objects=[])) == sha256(b'').hexdigest()
 

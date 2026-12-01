@@ -9,7 +9,6 @@ const SCRIPTS: &[&str] = &[
     "blender_shader_nodes.py",
     "blender_uv.py",
     "blender_viewport.py",
-    "cycles_render.py",
     "cycles_viewport_worker.py",
     "native_paint_library.py",
     "project_model.py",

@@ -116,7 +116,12 @@ fn probe(api: &Api) -> Result<()> {
     Ok(())
 }
 
-fn choose(api: &Api, scene: &Object<'_>, bpy: &Object<'_>, request: Device) -> Result<Value> {
+pub(crate) fn choose(
+    api: &Api,
+    scene: &Object<'_>,
+    bpy: &Object<'_>,
+    request: Device,
+) -> Result<(&'static str, Vec<String>, bool)> {
     let policy = device_policy(PLATFORM, request);
     let cycles = scene.attr(c"cycles")?;
     if !policy.backends.is_empty() {
@@ -138,7 +143,7 @@ fn choose(api: &Api, scene: &Object<'_>, bpy: &Object<'_>, request: Device) -> R
                     }
                 }
                 cycles.set(c"device", &api.string("GPU")?)?;
-                return Ok(json!([backend, names, policy.retry_gpu_failure]));
+                return Ok((backend, names, policy.retry_gpu_failure));
             }
         }
     }
@@ -146,7 +151,7 @@ fn choose(api: &Api, scene: &Object<'_>, bpy: &Object<'_>, request: Device) -> R
         return Err(message.into());
     }
     cycles.set(c"device", &api.string("CPU")?)?;
-    Ok(json!(["CPU", [], false]))
+    Ok(("CPU", Vec::new(), false))
 }
 
 /// # Safety
@@ -227,7 +232,7 @@ pub unsafe extern "C" fn arachne_blender_cycles_rna_v2(
                     b"gpu" => Device::Gpu,
                     _ => Device::Auto,
                 };
-                choose(&api, &scene, &api.import(c"bpy")?, device)
+                Ok(json!(choose(&api, &scene, &api.import(c"bpy")?, device)?))
             }
             _ => Err("Cycles 渲染参数无效".into()),
         }

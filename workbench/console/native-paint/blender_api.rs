@@ -30,6 +30,8 @@ macro_rules! python_api {
 }
 
 python_api! {
+    view_from_memory: unsafe extern "C" fn(*mut c_char, isize, c_int) -> Py = b"PyMemoryView_FromMemory",
+    stringify: unsafe extern "C" fn(Py) -> Py = b"PyObject_Str",
     import: unsafe extern "C" fn(Name) -> Py = b"PyImport_ImportModule",
     boolean: unsafe extern "C" fn(c_long) -> Py = b"PyBool_FromLong",
     float: unsafe extern "C" fn(Py) -> f64 = b"PyFloat_AsDouble",
@@ -55,6 +57,8 @@ python_api! {
     next: unsafe extern "C" fn(Py) -> Py = b"PyIter_Next",
     pending: unsafe extern "C" fn() -> Py = b"PyErr_Occurred",
     matches: unsafe extern "C" fn(Py) -> c_int = b"PyErr_ExceptionMatches",
+    fetch: unsafe extern "C" fn(*mut Py, *mut Py, *mut Py) = b"PyErr_Fetch",
+    normalize: unsafe extern "C" fn(*mut Py, *mut Py, *mut Py) = b"PyErr_NormalizeException",
     clear: unsafe extern "C" fn() = b"PyErr_Clear",
 }
 
@@ -96,6 +100,23 @@ impl Api {
 
     pub(crate) fn error_pending(&self) -> bool {
         !unsafe { (self.pending)() }.is_null()
+    }
+
+    pub(crate) fn take_error_message(&self, class: &Object<'_>) -> Result<Option<String>> {
+        if !self.error_pending() || unsafe { (self.matches)(class.raw()) } == 0 {
+            return Ok(None);
+        }
+        let [mut kind, mut detail, mut trace] = [null_mut(); 3];
+        // Fetch transfers each reference. Normalize it before taking str(error).
+        unsafe {
+            (self.fetch)(&mut kind, &mut detail, &mut trace);
+            (self.normalize)(&mut kind, &mut detail, &mut trace);
+        }
+        let _kind = self.own(kind).ok();
+        let _trace = self.own(trace).ok();
+        let detail = self.own(detail)?;
+        let text = self.own(unsafe { (self.stringify)(detail.raw()) })?;
+        Ok(Some(text.text()?.to_owned()))
     }
 
     pub(crate) fn discard_error(&self, allowed: &[Object<'_>]) -> bool {
@@ -244,6 +265,22 @@ impl<'py> Object<'py> {
 
     pub(crate) fn has_attr(&self, name: &CStr) -> bool {
         unsafe { (self.api.hasattr)(self.raw(), name.as_ptr()) != 0 }
+    }
+
+    /// Read Blender RNA floats in one call. Blender only borrows the buffer
+    /// while its built-in foreach_get fills it; the views die before returning.
+    pub(crate) fn read_floats(&self, property: &str, buffer: &mut [[f32; 2]]) -> Result<()> {
+        if buffer.is_empty() {
+            return Ok(());
+        }
+        const PYBUF_WRITE: c_int = 0x200;
+        let bytes = isize::try_from(size_of_val(buffer))?;
+        let view = self.api.own(unsafe {
+            (self.api.view_from_memory)(buffer.as_mut_ptr().cast(), bytes, PYBUF_WRITE)
+        })?;
+        let floats = view.method(c"cast", &[&self.api.string("f")?])?;
+        self.method(c"foreach_get", &[&self.api.string(property)?, &floats])?;
+        Ok(())
     }
 
     pub(crate) fn items(&self) -> Result<Vec<Self>> {

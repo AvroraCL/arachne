@@ -1,6 +1,6 @@
 //! Prepare and verify frozen inputs and reports for the legacy Cycles renderer.
 
-use crate::blender_json::{equal_value, return_plan};
+use crate::blender_json::equal_value;
 use crate::cycles_outputs::{primary_file, verify_frozen_outputs, DISPLAY_BIT_DEPTH, DISPLAY_FILE};
 use crate::glb_surface_cache::{digest_file, read_json, write_json};
 use crate::render_appearance_report::matches_appearance;
@@ -11,48 +11,25 @@ use std::collections::HashSet;
 use std::{
     fs,
     path::{Path, PathBuf},
-    slice::from_raw_parts,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const INVALID: &str = "Cycles 输出报告参数无效";
 
 #[derive(Deserialize, Serialize)]
-struct Observation {
-    uv_before: String,
-    uv_after: String,
-    frame: [u32; 2],
-    actual: Value,
+pub(crate) struct Observation {
+    pub(crate) uv_before: String,
+    pub(crate) uv_after: String,
+    pub(crate) frame: [u32; 2],
+    pub(crate) actual: Value,
 }
 
-/// # Safety
-/// Input contains length readable bytes and size is writable and disjoint.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_write_cycles_observation_v1(
-    input: *const u8,
-    length: usize,
-    size: &mut usize,
-) -> *mut u8 {
-    #[derive(Deserialize)]
-    struct Frame {
-        out: PathBuf,
-        observation: Observation,
+pub(crate) fn write_observation(output: &Path, observation: Observation) -> Result<()> {
+    if observation.uv_before != observation.uv_after {
+        return Err("Source scene or UV changed".into());
     }
-    let frame = unsafe { from_raw_parts(input, length) };
-    let result = serde_json::from_slice::<Frame>(frame)
-        .map_err(|_| INVALID)
-        .and_then(|frame| {
-            if !frame.observation.actual.is_object() {
-                return Err(INVALID);
-            }
-            if frame.observation.uv_before != frame.observation.uv_after {
-                return Err("Source scene or UV changed");
-            }
-            write_json(&frame.out.join("scene-observed.json"), frame.observation)
-                .map_err(|_| "无法写入 Cycles 观察报告")?;
-            Ok(serde_json::to_vec(&Value::Null))
-        });
-    return_plan(result, size)
+    write_json(&output.join("scene-observed.json"), observation)?;
+    Ok(())
 }
 
 pub struct LegacyCyclesFrame {

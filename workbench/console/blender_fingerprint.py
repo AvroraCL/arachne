@@ -3,7 +3,7 @@ from ctypes import POINTER, c_char_p, c_size_t, c_void_p, create_string_buffer
 from functools import lru_cache
 import os
 
-from blender_uv import Digest, uv_stream
+from blender_uv import Digest
 
 
 @lru_cache(maxsize=1)
@@ -29,7 +29,3 @@ def sha256_file(file):
     if size:
         raise OSError(f"{file}: {error.raw[:size].decode('utf-8', errors='replace')}")
     return bytes(digest).hex()
-
-
-def uv_fingerprint(scene):
-    return uv_stream(item for item in scene.objects if item.type == 'MESH')

@@ -160,6 +160,8 @@ mod blender_camera;
 mod blender_cycles;
 mod blender_material;
 mod blender_render_passes;
+mod blender_render_frame;
+mod blender_uv_fingerprint;
 mod blender_render_lighting;
 mod blender_render_optics;
 mod blender_render_settings;

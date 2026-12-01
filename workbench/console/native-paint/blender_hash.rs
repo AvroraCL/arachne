@@ -81,20 +81,27 @@ unsafe fn stream_uvs(
                 return Err(io::Error::other("无法读取 Blender UV 图层"));
             }
             write(unsafe { CStr::from_ptr(layer.name) }.to_bytes())?;
-            if layer.corners == 0 {
-                continue;
+            if layer.corners != 0 {
+                let points = unsafe { from_raw_parts(layer.coordinates, layer.corners) };
+                write_uv_points(points, &mut write)?;
             }
-            let points = unsafe { from_raw_parts(layer.coordinates, layer.corners) };
-            if cfg!(target_endian = "little") {
-                // A contiguous array of float pairs has no padding.
-                let bytes = unsafe { from_raw_parts(points.as_ptr().cast(), size_of_val(points)) };
-                write(bytes)?;
-            } else {
-                for &point in points {
-                    for coordinate in point {
-                        write(&coordinate.to_le_bytes())?;
-                    }
-                }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn write_uv_points(
+    points: &[[f32; 2]],
+    mut write: impl FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    if cfg!(target_endian = "little") {
+        // A contiguous array of float pairs has no padding.
+        let bytes = unsafe { from_raw_parts(points.as_ptr().cast(), size_of_val(points)) };
+        write(bytes)?;
+    } else {
+        for &point in points {
+            for coordinate in point {
+                write(&coordinate.to_le_bytes())?;
             }
         }
     }
