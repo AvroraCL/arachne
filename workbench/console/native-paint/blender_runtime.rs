@@ -199,11 +199,10 @@ pub(crate) fn run(
             &exe,
             &native_entry_args("arachne_blender_render_frame_v1", true, false)?,
         ),
-        (Some("cycles-session"), [directory]) => {
-            let mut command = native_entry_args("arachne_blender_viewport_worker_v1", true, true)?;
-            command.push(directory.clone());
-            Ok(owned_worker::run(None, &exe, &command)?)
-        }
+        (Some("cycles-session"), []) => owned_worker::run_cycles_session(
+            &exe,
+            &native_entry_args("arachne_blender_viewport_worker_v1", true, true)?,
+        ),
         (Some("seed"), [data, updated]) => owned_worker::run_legacy_demo(
             console,
             Path::new(data),

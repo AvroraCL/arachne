@@ -8,6 +8,10 @@ use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+#[path = "cycles_session_bridge.rs"]
+mod cycles_session_bridge;
+pub(crate) use cycles_session_bridge::run as run_cycles_session;
+
 const POLL: Duration = Duration::from_millis(25);
 const OWNER_GONE: u8 = 3;
 

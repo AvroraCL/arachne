@@ -1,9 +1,6 @@
 import {spawnBlenderWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {once} from 'node:events';
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import {createInterface} from 'node:readline';
+import {readPreviewReplies} from './paint-live-reply.mjs';
 import {cyclesViewRequest,leaseCyclesViewMaterial} from './paint-cycles-view.mjs';
 import {cyclesViewportLimits} from './public/cycles-limits.mjs';
 import {read} from './store.mjs';
@@ -39,7 +36,6 @@ async function close(session){
     active.delete(session.id);retire(session.id);
     clearTimeout(session.idleTimer);clearTimeout(session.startTimer);
     session.controller.abort();wake(session);
-    await session.start.catch(()=>{});
     if(session.child&&session.child.exitCode===null&&session.child.signalCode===null){
       const exited=once(session.child,'close').catch(()=>{});
       stopOwnedWorker(session.child);
@@ -48,7 +44,6 @@ async function close(session){
     await session.pump?.catch(()=>{});
     for(const lease of session.leases.values())lease.release();
     session.protocol.close();
-    if(session.folder)await fs.rm(session.folder,{recursive:true,force:true});
   })();
   return session.closing;
 }
@@ -59,7 +54,7 @@ function fail(session,message){
   wake(session);
 }
 
-async function receive(session,event){
+function receive(session,event,image){
   if(session.controller.signal.aborted)return;
   if(event.kind==='error'){fail(session,event.message||'交互 Cycles 渲染失败');return;}
   if(event.kind==='applied'){
@@ -72,20 +67,15 @@ async function receive(session,event){
   if(event.kind!=='frame')return;
   const frame=event.frame;
   if(read(session.projectId).revision!==frame.revision)return;
-  // The worker emits only closed PNG files with a verified header and digest.
-  let image;
-  try{image=await fs.readFile(path.join(session.folder,`frame-${frame.number}.png`));}
-  catch(error){if(error.code==='ENOENT')return;throw error;}
-  if(session.controller.signal.aborted||!session.protocol.publish(frame))return;
+  if(!image.length)throw Error('Cycles 视口未返回画面');
+  if(!session.protocol.publish(frame))return;
   clearTimeout(session.startTimer);
   session.frame={image,...frame,mapResolution:cyclesViewportLimits[frame.quality].size};
   wake(session);
 }
 
-function startWorker(session){
-  const child=session.child=spawnBlenderWorker('cycles-session',[session.folder],{
-    env:{...process.env,BLENDER_USER_CONFIG:path.join(session.folder,'config')}
-  });
+function startWorker(session,request){
+  const child=session.child=spawnBlenderWorker('cycles-session',[],{request});
   session.startTimer=setTimeout(()=>{
     if(!session.frame&&!session.error&&!session.controller.signal.aborted){
       fail(session,'Blender 交互视口启动超时，请确认 Mac 图形会话可用');
@@ -99,17 +89,23 @@ function startWorker(session){
     if(debug)process.stderr.write(chunk);
   });
   child.on('error',()=>fail(session,'无法启动 Blender 交互视口'));
-  child.once('close',(code,signal)=>fail(session,session.error||
-    ['Blender 交互视口已退出 ('+(signal||code)+')',diagnostics.trim().split(/\r?\n/).at(-1)].filter(Boolean).join(' · ')));
-  const output=createInterface({input:child.stdout});
-  output.on('line',line=>{
-    if(session.controller.signal.aborted)return;
+  const consume=readPreviewReplies((_id,_kind,payload)=>{
+    const separator=payload.indexOf(10);
+    if(separator<0)throw Error('Cycles 视口返回了无效的事件');
+    const line=payload.toString('utf8',0,separator);
     if(debug)console.log(line);
-    try{
-      const event=session.protocol.event(line);
-      if(event)void receive(session,event).catch(e=>fail(session,e.message));
-      else diagnostics=(diagnostics+line+'\n').slice(-2200);
-    }catch(e){fail(session,e.message);}
+    const event=session.protocol.event(line);
+    if(event)receive(session,event,payload.subarray(separator+1));
+  });
+  child.stdout.on('data',chunk=>{
+    if(session.controller.signal.aborted||session.error)return;
+    try{consume(chunk);}
+    catch(e){fail(session,e.message);stopOwnedWorker(child);}
+  });
+  child.once('close',(code,signal)=>{
+    consume.close();
+    fail(session,session.error||
+      ['Blender 交互视口已退出 ('+(signal||code)+')',diagnostics.trim().split(/\r?\n/).at(-1)].filter(Boolean).join(' · '));
   });
 }
 
@@ -117,7 +113,6 @@ function updateWorker(session,listBakes){
   if(session.pump)return;
   session.pump=(async()=>{
     const signal=session.controller.signal;
-    await session.start;
     while(!signal.aborted&&!session.error&&session.sent<session.latest.sequence){
       const next=session.latest,key=next.doc.revision+':'+next.quality;
       let lease=session.leases.get(key);
@@ -133,15 +128,12 @@ function updateWorker(session,listBakes){
         nodeMaterial:stage.nodeMaterial,renderLighting:doc.paint.renderLighting,renderVisibility:doc.paint.renderVisibility,
         renderAppearance:doc.paint.renderAppearance,renderOptics:doc.paint.renderOptics};
       const {sequence,settings,quality,hiddenObjects,paused}=desired;
-      const temp=path.join(session.folder,'command.tmp');
+      const command={sequence,revision:doc.revision,config,settings,quality,hiddenObjects,paused};
       session.protocol.register(sequence,key);
-      await fs.writeFile(temp,JSON.stringify({sequence,revision:doc.revision,config,settings,quality,hiddenObjects,paused}),{signal});
-      await fs.rename(temp,path.join(session.folder,'command.json'));
+      if(!session.child)startWorker(session,command);
+      else await new Promise((resolve,reject)=>session.child.stdin.write(
+        JSON.stringify(command)+'\n',error=>error?reject(error):resolve()));
       session.sent=sequence;
-      if(!session.child&&!signal.aborted){
-        await fs.mkdir(path.join(session.folder,'config'),{recursive:true});
-        if(!signal.aborted)startWorker(session);
-      }
     }
   })().catch(e=>fail(session,e.message)).finally(()=>{
     session.pump=null;
@@ -164,7 +156,6 @@ export function updateCyclesSession(doc,raw,listBakes){
     session={id,projectId:doc.id,controller:new AbortController(),leases:new Map(),
       waiters:new Set(),sent:0,latest:null,protocol:createCyclesSessionProtocol()};
     active.set(id,session);
-    session.start=fs.mkdtemp(path.join(os.tmpdir(),'arachne-cycles-session-')).then(folder=>{session.folder=folder;});
   }
   touch(session);
   if(session.error)throw error(session.error,502);
