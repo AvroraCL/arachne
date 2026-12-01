@@ -1,5 +1,5 @@
 import {channelSpecs,paintChannels} from './paint-channels.mjs';
-import {groupMaterialMaps,mappedLibraryMaterial,packedMaterialLayouts} from './paint-library-maps.mjs';
+import {groupMaterialMaps,mappedLibraryMaterial,packedMaterialLayouts,planMaterialMapSelection} from './paint-library-maps.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 
 const skip='@skip',chooseLayout='@layout';
@@ -54,7 +54,7 @@ export function createMaterialMapDialog({read,origin,save,upload}){
   alpha.append(new Option('灰度值','value'),new Option('Alpha 通道','alpha'));
   const alphaRow=field('不透明度来源',alpha);
   let start=null,assets={},groups=[],aliases=[],suggested='贴图材质',pending=false,chosen=null,
-    packedOverride,normalSource=null;
+    packedOverride,normalSource=null,selection=null;
   const manualMaps=new Map(),manualPacks=new Map();
 
   function describeOption(option){
@@ -65,30 +65,29 @@ export function createMaterialMapDialog({read,origin,save,upload}){
     return {text:format?dims+' · '+(format==='directx'?'DirectX（−Y）':'OpenGL（+Y）'):dims,
       image:option.dataset.preview&&start?'/api/projects/'+encodeURIComponent(start.id)+'/paint/assets/'+encodeURIComponent(option.value)+'/preview':null};
   }
-  function selectedAsset(control){return Object.hasOwn(assets,control.value)?control.value:null;}
+  const mapChoices=()=>({assets:Object.keys(assets),candidates:chosen?.candidates??{}});
+  const mapDefaults=()=>planMaterialMapSelection({phase:'defaults',...mapChoices(),
+    packedCandidates:chosen?.packedCandidates??{},packedOverride,
+    manualMaps:Object.fromEntries(manualMaps),manualPacks:Object.fromEntries(manualPacks)});
   function sync(){
     const layout=packedMaterialLayouts[packedFormat.value];
     packedRow.hidden=packedHint.hidden=!layout;
     packedHint.textContent=layout?.description||'';
-    let unresolved=packedFormat.value===chooseLayout?1:0,assigned=0;
+    selection=planMaterialMapSelection({phase:'status',...mapChoices(),packedFormat:packedFormat.value,
+      packedAsset:packedAsset.value,values:Object.fromEntries(Object.entries(selectors).map(([key,control])=>[key,control.value]))});
+    const {rows:states,maps,missingPack,unresolved,assigned}=selection;
     for(const channel of paintChannels){
-      const row=rows[channel],control=selectors[channel];
-      row.hidden=!!layout?.channels[channel];
-      const waiting=!row.hidden&&!control.value&&(chosen?.candidates[channel]?.length||0)>1;
-      row.toggleAttribute('data-map-pending',waiting);
-      if(waiting)unresolved++;
-      if(!row.hidden&&selectedAsset(control))assigned++;
+      rows[channel].hidden=states[channel].hidden;
+      rows[channel].toggleAttribute('data-map-pending',states[channel].waiting);
     }
-    const missingPack=!!layout&&!selectedAsset(packedAsset);
     packedRow.toggleAttribute('data-map-pending',missingPack);
-    if(layout){if(missingPack)unresolved++;else assigned++;}
-    const normalId=selectedAsset(selectors.normal);
+    const normalId=maps.normal;
     if(normalSource!==normalId){
       normalSource=normalId;
       normal.value=selectors.normal.selectedOptions[0]?.dataset.normalFormat||'opengl';
     }
     normalRow.hidden=!normalId;
-    alphaRow.hidden=!selectedAsset(selectors.alpha);
+    alphaRow.hidden=!maps.alpha;
     matchStatus.toggleAttribute('data-map-pending',unresolved>0);
     matchStatus.textContent=unresolved?unresolved+' 项待选择。可比较文件尺寸和预览，或明确跳过通道。':
       assigned?'已选择 '+assigned+' 张贴图':Object.keys(assets).length?'没有自动匹配的贴图，可手动选择通道。':'没有贴图。可导入文件或拖到此窗口。';
@@ -115,7 +114,7 @@ export function createMaterialMapDialog({read,origin,save,upload}){
     if(stored?.width&&stored.height)option.dataset.search=stored.width+'x'+stored.height+' '+stored.width+' × '+stored.height;
     return option;
   }
-  function fillMapOptions(control,candidates,{previous,required=false}={}){
+  function fillMapOptions(control,candidates,{value,required=false}={}){
     const candidateIds=new Set(candidates.map(asset=>asset.id));
     const empty=!Object.keys(assets).length?'没有贴图':required?'选择打包贴图…':'未匹配 · 选择贴图…';
     const options=[new Option(candidates.length>1?candidates.length+' 张候选 · 待选择':empty,'')];
@@ -129,23 +128,23 @@ export function createMaterialMapDialog({read,origin,save,upload}){
       manual.append(...other.map(([id,asset])=>makeMapOption({...asset,id})));options.push(manual);
     }
     control.replaceChildren(...options);
-    control.value=previous===skip&&!required||Object.hasOwn(assets,previous)?previous:candidates.length===1?candidates[0].id:'';
+    control.value=value;
   }
-  function rebuildPackedAsset(){
-    const format=packedFormat.value;
-    fillMapOptions(packedAsset,chosen?.packedCandidates[format]||[],{required:true,previous:manualPacks.get(format)});
+  function rebuildPackedAsset(value=mapDefaults().packedAsset){
+    fillMapOptions(packedAsset,chosen?.packedCandidates[packedFormat.value]||[],{required:true,value});
   }
   function applyGroup(){
     chosen=groups.find(entry=>entry.key===group.value)||null;
+    const defaults=mapDefaults();
     const formats=Object.keys(chosen?.packedCandidates||{});
     packedFormat.replaceChildren(
-      ...(formats.length>1?[new Option(formats.length+' 种布局 · 待选择',chooseLayout)]:[]),
+      ...(defaults.layoutAmbiguous?[new Option(formats.length+' 种布局 · 待选择',chooseLayout)]:[]),
       new Option('独立通道贴图',''),...layoutChoices.map(([id,label])=>new Option(label,id))
     );
-    packedFormat.value=packedOverride??(formats.length===1?formats[0]:formats.length>1?chooseLayout:'');
-    rebuildPackedAsset();
+    packedFormat.value=defaults.format;
+    rebuildPackedAsset(defaults.packedAsset);
     for(const [channel,control] of Object.entries(selectors))
-      fillMapOptions(control,chosen?.candidates[channel]||[],{previous:manualMaps.get(channel)});
+      fillMapOptions(control,chosen?.candidates[channel]||[],{value:defaults.maps[channel]});
     if(chosen){
       const label=chosen.name.slice(0,100);
       if(name.value===suggested||!name.value.trim())name.value=label;
@@ -196,10 +195,9 @@ export function createMaterialMapDialog({read,origin,save,upload}){
   form.onsubmit=async event=>{
     event.preventDefault();
     if(confirm.disabled)return;
-    const maps=Object.fromEntries(Object.entries(selectors).map(([channel,control])=>[channel,selectedAsset(control)]));
+    const {maps,packed}=selection;
     error.textContent='';pending=true;sync();
     try{
-      const packed=packedFormat.value?{format:packedFormat.value,asset:packedAsset.value}:null;
       const graph=mappedLibraryMaterial(maps,assets,{alphaOutput:alpha.value,packed,normalFormat:normal.value});
       await save({name:name.value.trim(),graph},start);
       dialog.close();

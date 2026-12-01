@@ -9,6 +9,10 @@
     "alpha": {"name":"不透明度","type":"scalar","value":1,"offset":13,"file":"f_16xl_alpha.png"},
     "ao": {"name":"环境遮蔽","type":"scalar","value":1,"offset":14,"file":"f_16xl_ao.png"}
   },
+  "packedLayouts": {
+    "unreal":{"label":"Unreal · ORM","description":"R 环境遮蔽 · G 粗糙度 · B 金属度","channels":{"ao":"red","roughness":"green","metallic":"blue"}},
+    "unity":{"label":"Unity · HDRP","description":"R 金属度 · G 环境遮蔽 · A 反相为粗糙度","channels":{"metallic":"red","ao":"green","roughness":"smoothness"}}
+  },
   "colorGroups": [
     ["常用 RGB",[["srgb","颜色（sRGB）"],["display-p3","Display P3"],["adobe-rgb","Adobe RGB (1998)"],["prophoto-rgb","ProPhoto RGB"],["eci-rgb-v2","eciRGB v2（印前）"]]],
     ["视频与影院",[["rec709","Rec.709"],["rec709-g24","Rec.709（Gamma 2.4）"],["rec2020","Rec.2020"],["rec2020-g24","Rec.2020（Gamma 2.4）"],["dci-p3","DCI-P3（影院）"]]],

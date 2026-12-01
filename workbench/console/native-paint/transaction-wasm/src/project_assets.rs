@@ -4,12 +4,16 @@ use crate::{
     font_metadata::{inspect_font, FontMetadata},
     output,
     transaction::{
-        clear_stage, create_stage, prepare_directory, replace, valid_digest, Failure, HostReader,
+        clear_stage, create_stage, prepare_directory, replace, valid_digest,
+        Failure, HostReader,
     },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{io::Read, slice::from_raw_parts};
+use std::{
+    io::{self, BufRead, BufReader, Read},
+    slice::from_raw_parts,
+};
 
 const PNG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 const FONT_LIMIT: usize = 32 * 1024 * 1024;
@@ -267,6 +271,55 @@ fn snapshot(input: &[u8]) -> Result<Snapshot, Failure> {
     })
 }
 
+fn same_contents(left: HostReader, right: HostReader) -> io::Result<bool> {
+    let mut left = BufReader::new(left);
+    let mut right = BufReader::new(right);
+    loop {
+        let a = left.fill_buf()?;
+        let b = right.fill_buf()?;
+        let length = a.len().min(b.len());
+        if length == 0 {
+            return Ok(a.is_empty() && b.is_empty());
+        }
+        if a[..length] != b[..length] {
+            return Ok(false);
+        }
+        left.consume(length);
+        right.consume(length);
+    }
+}
+
+fn publish_material_assets(bytes: &[u8]) -> Result<(), Failure> {
+    let (staging, assets): (&str, Vec<(&str, &str, bool)>) =
+        serde_json::from_slice(bytes).map_err(|_| Failure::Invalid)?;
+    let suffix = staging
+        .strip_prefix(".file-import-")
+        .ok_or(Failure::Invalid)?;
+    if suffix.len() != 6
+        || !suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        || assets
+            .iter()
+            .any(|(id, name, _)| !valid_digest(id) || *name != format!("paint-{id}.png"))
+    {
+        return Err(Failure::Invalid);
+    }
+    prepare_directory("assets")?;
+    for (_, name, existing) in assets {
+        let source = format!("{staging}/prepared/{name}");
+        let target = format!("assets/{name}");
+        if existing {
+            if let Some(file) = HostReader::open(&target)? {
+                let staged = HostReader::open(&source)?.ok_or(Failure::Host)?;
+                if same_contents(file, staged).map_err(|_| Failure::Host)? {
+                    continue;
+                }
+            }
+        }
+        replace(&source, &target)?;
+    }
+    Ok(())
+}
+
 /// # Safety
 /// Input is readable for length initialized bytes.
 #[no_mangle]
@@ -284,6 +337,9 @@ pub unsafe extern "C" fn project_asset_call(
             .and_then(|status| serde_json::to_vec(&status).ok()),
         3 => describe_font(bytes),
         4 => check_font(bytes),
+        6 => publish_material_assets(bytes)
+            .ok()
+            .map(|_| b"true".to_vec()),
         _ => None,
     })
 }

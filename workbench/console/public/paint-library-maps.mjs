@@ -1,13 +1,9 @@
-import {channelSpecs} from './paint-channels.mjs';
 import {buildMaterialMapGraph} from './material-graph.mjs';
-import {processMaterialGraph} from './uv-selection-geometry.mjs';
+import {materialGraphSchema,processMaterialGraph} from './uv-selection-geometry.mjs';
 
-export const packedMaterialLayouts={
-  unreal:{label:'Unreal · ORM',description:'R 环境遮蔽 · G 粗糙度 · B 金属度',
-    channels:{ao:'red',roughness:'green',metallic:'blue'}},
-  unity:{label:'Unity · HDRP',description:'R 金属度 · G 环境遮蔽 · A 反相为粗糙度',
-    channels:{metallic:'red',ao:'green',roughness:'smoothness'}}
-};
+export const packedMaterialLayouts=materialGraphSchema().packedLayouts;
+export const planMaterialMapSelection=request=>processMaterialGraph({action:'edit',domain:'f_16xl',
+  operation:{kind:'materialMapSelection',request}});
 
 const compareNames=new Intl.Collator('zh-CN',{numeric:true}).compare;
 const byCandidate=(a,b)=>compareNames(a.name,b.name)||a.id.localeCompare(b.id);
@@ -24,5 +20,5 @@ export function groupMaterialMaps(assets,aliases=[]){
 }
 
 export function mappedLibraryMaterial(maps,assets,{alphaOutput='value',packed=null,normalFormat='opengl'}={}){
-  return buildMaterialMapGraph({maps,alphaOutput,packed,normalFormat,channels:channelSpecs,layouts:packedMaterialLayouts},assets);
+  return buildMaterialMapGraph({maps,alphaOutput,packed,normalFormat},assets);
 }

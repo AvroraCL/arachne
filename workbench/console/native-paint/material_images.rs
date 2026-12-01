@@ -1,9 +1,11 @@
 //! Normalize explicitly uploaded material maps, preserving channel values and profiles.
 
+use crate::asset_png::asset_png_dimensions;
 use crate::document_png::encode_scanlines;
+use crate::file_hash::sha256_reader;
 use crate::glb_image::{checked_size, Image, ImageMetadata, UNSUPPORTED};
 use png::ColorType;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, BufWriter};
@@ -161,16 +163,48 @@ fn convert(entry: &Entry) -> Result<PathBuf> {
     Ok(entry.destination.clone())
 }
 
-pub fn normalize_material_images(config: &Path) -> Result<Vec<PathBuf>> {
-    let inputs: Vec<Entry> = serde_json::from_slice(&fs::read(config)?)?;
+fn normalize(inputs: &[Entry]) -> Result<Vec<PathBuf>> {
     let mut result = Vec::with_capacity(inputs.len());
     let mut total = 0;
     for entry in inputs {
-        let file = convert(&entry).map_err(|error| format!("{error}：{}", entry.name))?;
+        let file = convert(entry).map_err(|error| format!("{error}：{}", entry.name))?;
         let bytes = fs::metadata(&file)?.len();
         total += bytes;
         if bytes > 64 * MIB || total > 128 * MIB { return Err(BATCH_SIZE.into()); }
         result.push(file);
+    }
+    Ok(result)
+}
+
+pub fn normalize_material_images(config: &Path) -> Result<Vec<PathBuf>> {
+    normalize(&serde_json::from_slice::<Vec<Entry>>(&fs::read(config)?)?)
+}
+
+#[derive(Serialize)]
+pub struct PreparedMap {
+    name: String,
+    id: String,
+    width: u32,
+    height: u32,
+}
+
+pub fn prepare_material_maps(config: &Path) -> Result<Vec<PreparedMap>> {
+    let inputs: Vec<Entry> = serde_json::from_slice(&fs::read(config)?)?;
+    let converted = normalize(&inputs)?;
+    let prepared = config.parent().ok_or(UNREADABLE)?.join("prepared");
+    fs::create_dir(&prepared)?;
+    let mut buffer = vec![0; 64 * 1024];
+    let mut result = Vec::with_capacity(converted.len());
+    for (entry, file) in inputs.into_iter().zip(converted) {
+        let readable = File::open(&file)?;
+        let size = readable.metadata()?.len();
+        let (width, height) = asset_png_dimensions(BufReader::new(readable), size, &mut buffer)?;
+        let id = sha256_reader(File::open(&file)?)?;
+        let target = prepared.join(format!("paint-{id}.png"));
+        if !target.try_exists()? {
+            fs::rename(file, target)?;
+        }
+        result.push(PreparedMap { name: entry.name, id, width, height });
     }
     Ok(result)
 }

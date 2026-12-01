@@ -1,0 +1,86 @@
+//! Validate a content-addressed PNG without loading the encoded image into memory.
+
+use std::io::Read;
+
+pub const ASSET_LIMIT: u64 = 64 * 1024 * 1024;
+pub const INVALID_ASSET_PNG: &str = "素材须为完整的 PNG，且不超过 64 MiB 和 8192 像素宽高";
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn require(condition: bool, message: &'static str) -> Result<()> {
+    if condition {
+        Ok(())
+    } else {
+        Err(message.into())
+    }
+}
+
+pub fn asset_png_dimensions(
+    mut reader: impl Read,
+    size: u64,
+    buffer: &mut [u8],
+) -> Result<(u32, u32)> {
+    let mut signature = [0; 8];
+    require((45..=ASSET_LIMIT).contains(&size), INVALID_ASSET_PNG)?;
+    reader
+        .read_exact(&mut signature)
+        .map_err(|_| INVALID_ASSET_PNG)?;
+    require(signature == *b"\x89PNG\r\n\x1a\n", INVALID_ASSET_PNG)?;
+    let mut remaining = size - 8;
+    let mut dimensions = None;
+    let mut image_data = false;
+    while remaining >= 12 {
+        let mut header = [0; 8];
+        reader
+            .read_exact(&mut header)
+            .map_err(|_| INVALID_ASSET_PNG)?;
+        let length = u32::from_be_bytes(header[..4].try_into().unwrap());
+        let kind = &header[4..];
+        remaining = remaining
+            .checked_sub(u64::from(length) + 12)
+            .ok_or(INVALID_ASSET_PNG)?;
+        let mut crc = crc32fast::Hasher::new();
+        crc.update(kind);
+        if dimensions.is_none() {
+            require(kind == b"IHDR" && length == 13, INVALID_ASSET_PNG)?;
+            let mut info = [0; 13];
+            reader
+                .read_exact(&mut info)
+                .map_err(|_| INVALID_ASSET_PNG)?;
+            let width = u32::from_be_bytes(info[..4].try_into().unwrap());
+            let height = u32::from_be_bytes(info[4..8].try_into().unwrap());
+            require(
+                (1..=8192).contains(&width) && (1..=8192).contains(&height),
+                INVALID_ASSET_PNG,
+            )?;
+            dimensions = Some((width, height));
+            crc.update(&info);
+        } else {
+            let mut unread = length as usize;
+            while unread > 0 {
+                let count = unread.min(buffer.len());
+                reader
+                    .read_exact(&mut buffer[..count])
+                    .map_err(|_| INVALID_ASSET_PNG)?;
+                crc.update(&buffer[..count]);
+                unread -= count;
+            }
+        }
+        let mut checksum = [0; 4];
+        reader
+            .read_exact(&mut checksum)
+            .map_err(|_| INVALID_ASSET_PNG)?;
+        require(
+            crc.finalize() == u32::from_be_bytes(checksum),
+            INVALID_ASSET_PNG,
+        )?;
+        image_data |= kind == b"IDAT" && length > 0;
+        if kind == b"IEND" {
+            require(
+                length == 0 && image_data && remaining == 0,
+                INVALID_ASSET_PNG,
+            )?;
+            return dimensions.ok_or_else(|| INVALID_ASSET_PNG.into());
+        }
+    }
+    Err(INVALID_ASSET_PNG.into())
+}

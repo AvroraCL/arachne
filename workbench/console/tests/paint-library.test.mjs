@@ -1,4 +1,4 @@
-import {groupMaterialMaps,mappedLibraryMaterial} from '../public/paint-library-maps.mjs';
+import {groupMaterialMaps,mappedLibraryMaterial,planMaterialMapSelection} from '../public/paint-library-maps.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
@@ -124,6 +124,28 @@ test('map aliases preserve candidate dimensions and normal hints after Unicode f
     {id:'a',name:'Panel_2_Normal.PNG',width:4096,height:4096,normalFormat:'directx'});
   assert.equal(normal.find(candidate=>candidate.id==='b').normalFormat,'opengl');
   assert.deepEqual(groups[1].maps,{ao:'c'});
+});
+
+test('material map selection keeps ambiguity until the user chooses or skips a channel',()=>{
+  const assets=['color-a','color-b','normal','orm','hdrp'];
+  const candidates={color:[{id:'color-a'},{id:'color-b'}],normal:[{id:'normal'}]};
+  const packedCandidates={unreal:[{id:'orm'}],unity:[{id:'hdrp'}]};
+  const defaults={phase:'defaults',assets,candidates,packedCandidates,manualMaps:{},manualPacks:{}};
+  const initial=planMaterialMapSelection(defaults);
+  assert.equal(initial.format,'@layout');
+  assert.equal(initial.maps.normal,'normal');
+  assert.equal(initial.maps.color,'');
+  const status=(choice)=>planMaterialMapSelection({phase:'status',assets,candidates,values:choice.maps,
+    packedFormat:choice.format,packedAsset:choice.packedAsset});
+  assert.equal(status(initial).unresolved,2);
+  const chosen=planMaterialMapSelection({...defaults,packedOverride:'unreal',manualMaps:{color:'@skip'}});
+  assert.equal(chosen.packedAsset,'orm');
+  const resolved=status(chosen);
+  assert.equal(resolved.unresolved,0);
+  assert.equal(resolved.assigned,2);
+  assert.equal(resolved.maps.color,null);
+  assert.deepEqual(resolved.packed,{format:'unreal',asset:'orm'});
+  assert.deepEqual(resolved.rows.roughness,{hidden:true,waiting:false});
 });
 
 test('packed maps preserve a single linear texture, support 4K color and normals, and keep separate projects editable',()=>{

@@ -80,6 +80,9 @@ pub(super) enum Operation {
         assets: IndexMap<String, texture_maps::Asset>,
         aliases: Vec<texture_maps::Alias>,
     },
+    MaterialMapSelection {
+        request: texture_maps::dialog::Selection,
+    },
     BuildMappedMaterial {
         #[serde(flatten)]
         options: texture_maps::MapOptions,
@@ -127,6 +130,7 @@ pub(super) fn apply(request: &Request, mut graph: Value) -> Result<Value, String
         Operation::GroupMaterialMaps { assets, aliases } => {
             Ok(texture_maps::group(assets, aliases))
         }
+        Operation::MaterialMapSelection { request } => Ok(texture_maps::dialog::plan(request)),
         Operation::BuildMappedMaterial { options } => texture_maps::build(request, options),
         Operation::StartDrag {
             endpoint,

@@ -5,7 +5,7 @@ import {readDesktopSettings,writeDesktopSettings} from './desktop-settings.mjs';
 import {importModelProject,updateProjectGlb} from './model-registration.mjs';
 import {createPersonalLibrary} from './personal-library-store.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from './public/app-version.mjs';
-import {modelUploadLimit,planModelUpload} from './public/uv-selection-geometry.mjs';
+import {modelUploadLimit,planFileUpload} from './public/uv-selection-geometry.mjs';
 import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
 import {prepareTextureSetMaps,textureSetDocument,placeSourceMark,PAINT,createPaint,savePaintCopy,editPaint,importPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb} from './paint.mjs';
 import {livePaint,liveUvGuide,stopLivePaint} from './paint-live.mjs';
@@ -112,7 +112,7 @@ async function receivePaintArchive(req){
 let importingFiles=false;
 const maxModel=modelUploadLimit();
 const modelImportRoutes={'/api/projects/model-import':'glb','/api/projects/gltf-import':'gltf','/api/projects/obj-import':'obj'};
-async function withFileImport(req,limit,message,receive){
+async function withFileImport(req,limit,message,receive,parent=DATA){
   if(Number(req.headers['content-length'])>limit)throw Object.assign(Error(message),{status:413});
   if(importingFiles)throw Object.assign(Error('已有模型或贴图正在导入'),{status:429});
   importingFiles=true;
@@ -126,7 +126,7 @@ async function withFileImport(req,limit,message,receive){
     }
   }
   try{
-    scratch=await fs.promises.mkdtemp(path.join(DATA,'.file-import-'));
+    scratch=await fs.promises.mkdtemp(path.join(parent,'.file-import-'));
     return await receive(scratch,parts());
   }finally{
     try{if(scratch)await fs.promises.rm(scratch,{recursive:true,force:true});}
@@ -150,41 +150,36 @@ function receiveGlb(req,register,{maxBytes=maxModel,sizeError='GLB 不能超过 
     return register(input,scratch);
   });
 }
+const uploadedFile=file=>file instanceof File?{name:file.name,bytes:file.size}:null;
 function receiveModelFiles(req,format,options){
   const {maxBytes,sizeError,formatError,attachmentLimit,...settings}=options;
   return withFileImport(req,maxBytes,sizeError,async(scratch,parts)=>{
     const form=await readMultipart(req,parts,sizeError,formatError);
     const models=form.getAll('model'),files=form.getAll('attachment');
-    const metadata=file=>file instanceof File?{name:file.name,bytes:file.size}:null;
-    const plan=planModelUpload({operation:'files',format,models:models.slice(0,2).map(metadata),
-      attachments:files.slice(0,attachmentLimit+1).map(metadata)});
+    const plan=planFileUpload({operation:'files',format,models:models.slice(0,2).map(uploadedFile),
+      attachments:files.slice(0,attachmentLimit+1).map(uploadedFile)});
     const input=path.join(scratch,plan.input),attachments=plan.attachments.map(({name,file})=>({name,path:path.join(scratch,file)}));
     await fs.promises.writeFile(input,models[0].stream(),{flag:'wx'});
     for(const [index,file] of files.entries())await fs.promises.writeFile(attachments[index].path,file.stream(),{flag:'wx'});
     return importModelProject(input,scratch,format,{...settings,attachments});
   });
 }
-function receiveMaterialFiles(req,id,revision){
-  const sizeError='整批材质贴图不能超过 128 MiB';
-  return withFileImport(req,maxModel+64*1024,sizeError,async(scratch,parts)=>{
+function receiveMaterialFiles(req,id,{revision,maxBytes,sizeError,formatError,fileLimit}){
+  return withFileImport(req,maxBytes,sizeError,async(scratch,parts)=>{
     const doc=read(id);
     if(doc.workflowType!==PAINT)throw Error('请选择涂装工程');
     if(doc.revision!==revision)throw Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
-    const form=await readMultipart(req,parts,sizeError,'贴图上传数据不完整，请重新选择文件');
+    const form=await readMultipart(req,parts,sizeError,formatError);
     const images=form.getAll('image');
-    if(!images.length||images.length>16||images.some(file=>!(file instanceof File)||!file.size||
-      file.name.length>250||!/\.(png|jpe?g|webp|tga)$/i.test(file.name)))
-      throw Error('请选择 1–16 张 PNG、JPEG、WebP 或 TGA 贴图');
-    if(images.reduce((bytes,file)=>bytes+file.size,0)>maxModel||images.some(file=>file.size>96*1024*1024))
-      throw Object.assign(Error('单张源贴图不能超过 96 MiB，'+sizeError),{status:413});
+    const plan=planFileUpload({operation:'materialFiles',images:images.slice(0,fileLimit+1).map(uploadedFile)});
     const files=[];
-    for(const [index,file] of images.entries()){
-      const source=path.join(scratch,'source-'+index),destination=path.join(scratch,'map-'+index+'.png');
-      await fs.promises.writeFile(source,file.stream(),{flag:'wx'});
-      files.push({name:file.name,source,destination});
+    for(const [index,{name,source,destination}] of plan.entries()){
+      const input=path.join(scratch,source);
+      await fs.promises.writeFile(input,images[index].stream(),{flag:'wx'});
+      files.push({name,source:input,destination:path.join(scratch,destination)});
     }
     return importPaintMaps(doc,revision,files,scratch);
-  });
+  },projectDir(id));
 }
 function file(res,p){if(!fs.existsSync(p)||!fs.statSync(p).isFile()){send(res,404,{error:'文件不存在'});return;}res.writeHead(200,{'Content-Type':mime(p),'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});fs.createReadStream(p).pipe(res);}
 async function verifyExportPreview(res,doc,previewId){
@@ -229,7 +224,7 @@ const server=http.createServer(async(req,res)=>{
     const modelFormat=modelImportRoutes[url.pathname];
     if(req.method==='POST'&&modelFormat){
       const params=url.searchParams;
-      const options=planModelUpload({operation:'options',format:modelFormat,contentType:req.headers['content-type'],
+      const options=planFileUpload({operation:'options',format:modelFormat,contentType:req.headers['content-type'],
         name:params.get('name'),material:params.get('material'),textures:params.get('textures'),upAxis:params.get('up')});
       const project=modelFormat==='glb'
         ?await receiveGlb(req,(input,scratch)=>{
@@ -245,11 +240,9 @@ const server=http.createServer(async(req,res)=>{
     }
     const materialUpload=req.method==='POST'&&/^\/api\/projects\/([\w-]{1,100})\/paint\/material-maps$/.exec(url.pathname);
     if(materialUpload){
-      if(!String(req.headers['content-type']).startsWith('multipart/form-data;')){send(res,415,{error:'请选择材质贴图文件'});return;}
-      const value=url.searchParams.get('revision');
-      const revision=Number(value);
-      if(!/^(0|[1-9]\d*)$/.test(value??'')||!Number.isSafeInteger(revision))throw Error('工程修订无效');
-      send(res,201,await receiveMaterialFiles(req,materialUpload[1],revision));return;
+      const options=planFileUpload({operation:'materialOptions',contentType:req.headers['content-type'],
+        revision:url.searchParams.get('revision')});
+      send(res,201,await receiveMaterialFiles(req,materialUpload[1],options));return;
     }
     if(['POST','PUT','PATCH','DELETE'].includes(req.method)&&!String(req.headers['content-type']).startsWith('application/json')){send(res,415,{error:'写操作需要JSON'});return;}
     const parts=url.pathname.split('/').filter(Boolean).map(decodeURIComponent);

@@ -184,6 +184,8 @@ function projectAsset(operation,request,bytes,folder){
 export const describeProjectPng=(bytes,limit)=>projectAsset(0,[bytes.length,limit],bytes);
 export const installProjectPng=(folder,entry,existing,bytes)=>
   projectAsset(1,{id:entry.id,file:entry.file,existing:Boolean(existing),length:bytes.length},bytes,folder);
+export const publishProjectMaterialMaps=(folder,staging,assets)=>
+  projectAsset(6,[staging,assets],null,folder);
 export const checkProjectPngSnapshot=(folder,id,grayscale)=>projectAsset(2,[id,grayscale],null,folder);
 export const describeProjectFont=(name,bytes)=>projectAsset(3,[name,bytes.length],bytes);
 export const validProjectFont=(id,entry)=>projectAsset(4,[id,entry]);

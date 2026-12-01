@@ -108,6 +108,7 @@ impl Schema {
             "brushNodeTypes": brush,
             "libraryNodeTypes": material.iter().filter(|(key, _)| *key != "paint").collect::<IndexMap<_, _>>(),
             "channels": data["channels"],
+            "packedLayouts": data["packedLayouts"],
             "colorGroups": data["colorGroups"],
             "textureColorSpaces": texture_choices,
             "wavePatterns": data["wavePatterns"],

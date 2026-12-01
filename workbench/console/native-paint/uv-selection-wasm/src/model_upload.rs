@@ -7,6 +7,10 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 
 const MAX_ATTACHMENTS: usize = 24;
+const MAX_MATERIAL_IMAGES: usize = 16;
+const MAX_MATERIAL_IMAGE_BYTES: u64 = 96 * 1024 * 1024;
+const MULTIPART_OVERHEAD: usize = 64 * 1024;
+const MATERIAL_SIZE_ERROR: &str = "整批材质贴图不能超过 128 MiB";
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -62,6 +66,13 @@ enum Request {
         models: Vec<Option<Upload>>,
         attachments: Vec<Option<Upload>>,
     },
+    MaterialOptions {
+        content_type: Option<String>,
+        revision: Option<String>,
+    },
+    MaterialFiles {
+        images: Vec<Option<Upload>>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -72,6 +83,23 @@ struct Upload {
 
 fn error(message: impl serde::Serialize, status: u16) -> Value {
     json!({"error":message,"status":status})
+}
+
+fn decimal(value: &str) -> Option<u64> {
+    if value.is_empty()
+        || (value != "0" && value.starts_with('0'))
+        || !value.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|n| *n <= 9_007_199_254_740_991)
+}
+
+fn multipart(content_type: Option<&str>) -> bool {
+    content_type.is_some_and(|mime| mime.starts_with("multipart/form-data;"))
 }
 
 fn options(
@@ -85,7 +113,7 @@ fn options(
     let accepted = if format == Format::Glb {
         content_type == Some("model/gltf-binary")
     } else {
-        content_type.is_some_and(|mime| mime.starts_with("multipart/form-data;"))
+        multipart(content_type)
     };
     if !accepted {
         return error(
@@ -115,18 +143,10 @@ fn options(
             json!(value)
         }
         Some("default") => json!("default"),
-        Some(value) => {
-            if (value != "0" && value.starts_with('0'))
-                || value.is_empty()
-                || !value.bytes().all(|byte| byte.is_ascii_digit())
-            {
-                return error("glTF 材质编号无效", 400);
-            }
-            match value.parse::<u64>() {
-                Ok(value) if value <= 9_007_199_254_740_991 => json!(value),
-                _ => return error("glTF 材质编号无效", 400),
-            }
-        }
+        Some(value) => match decimal(value) {
+            Some(value) => json!(value),
+            None => return error("glTF 材质编号无效", 400),
+        },
         None => Value::Null,
     };
     let up_axis = up_axis.unwrap_or("y");
@@ -146,7 +166,7 @@ fn options(
     let multipart = format != Format::Glb;
     json!({
         "name":name, "material":material, "upAxis":up_axis, "preserveTextures":textures == "preserve",
-        "maxBytes":MAX_MODEL_BYTES + if multipart { 64 * 1024 } else { 0 },
+        "maxBytes":MAX_MODEL_BYTES + if multipart { MULTIPART_OVERHEAD } else { 0 },
         "sizeError":format.size_error(), "attachmentLimit":MAX_ATTACHMENTS,
         "formatError":format!("{} 上传数据不完整，请重新选择文件",format.label())
     })
@@ -202,6 +222,59 @@ fn files(format: Format, models: &[Option<Upload>], attachments: &[Option<Upload
     json!({"input":format!("incoming.{}", format.suffix()),"attachments":locations})
 }
 
+fn material_options(content_type: Option<&str>, revision: Option<&str>) -> Value {
+    if !multipart(content_type) {
+        return error("请选择材质贴图文件", 415);
+    }
+    let Some(revision) = revision.and_then(decimal) else {
+        return error("工程修订无效", 400);
+    };
+    json!({
+        "revision":revision, "maxBytes":MAX_MODEL_BYTES + MULTIPART_OVERHEAD,
+        "sizeError":MATERIAL_SIZE_ERROR,
+        "formatError":"贴图上传数据不完整，请重新选择文件",
+        "fileLimit":MAX_MATERIAL_IMAGES,
+    })
+}
+
+fn material_files(images: &[Option<Upload>]) -> Value {
+    if images.is_empty()
+        || images.len() > MAX_MATERIAL_IMAGES
+        || images.iter().any(|image| {
+            image.as_ref().is_none_or(|image| {
+                image.bytes == 0
+                    || image.name.encode_utf16().count() > 250
+                    || !matches!(
+                        extension(&image.name).as_str(),
+                        "png" | "jpg" | "jpeg" | "webp" | "tga"
+                    )
+            })
+        })
+    {
+        return error("请选择 1–16 张 PNG、JPEG、WebP 或 TGA 贴图", 400);
+    }
+    let files = images.iter().flatten();
+    if files
+        .clone()
+        .any(|image| image.bytes > MAX_MATERIAL_IMAGE_BYTES)
+        || files
+            .clone()
+            .fold(0_u64, |bytes, image| bytes.saturating_add(image.bytes))
+            > MAX_MODEL_BYTES as u64
+    {
+        return error(
+            format!("单张源贴图不能超过 96 MiB，{MATERIAL_SIZE_ERROR}"),
+            413,
+        );
+    }
+    json!(files
+        .enumerate()
+        .map(|(i, image)| json!({
+            "name":image.name, "source":format!("source-{i}"), "destination":format!("map-{i}.png"),
+        }))
+        .collect::<Vec<_>>())
+}
+
 pub(super) fn process(bytes: &[u8]) -> Value {
     match serde_json::from_slice::<Request>(bytes) {
         Ok(Request::Options {
@@ -224,6 +297,11 @@ pub(super) fn process(bytes: &[u8]) -> Value {
             models,
             attachments,
         }) => files(format, &models, &attachments),
+        Ok(Request::MaterialOptions {
+            content_type,
+            revision,
+        }) => material_options(content_type.as_deref(), revision.as_deref()),
+        Ok(Request::MaterialFiles { images }) => material_files(&images),
         Err(_) => error("模型上传请求无效", 400),
     }
 }

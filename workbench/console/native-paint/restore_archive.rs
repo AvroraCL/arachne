@@ -3,6 +3,9 @@
 use crate::archive_json;
 use crate::archive_json::is_digest;
 use crate::editable_manifest::{MANIFEST, PAINT_FIELDS, PROJECT_FORMAT, REGISTRATION, SURFACE};
+use arachne_paint::asset_png::{asset_png_dimensions, ASSET_LIMIT};
+#[cfg(test)]
+use arachne_paint::asset_png::INVALID_ASSET_PNG;
 use arachne_paint::registered_uv_matches;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -23,8 +26,6 @@ const BAD_ZIP: &str = "涂装交付包损坏或格式无效";
 const FINGERPRINT: &str = "交付包内容指纹不一致";
 const ENTRY_LIMIT: &str = "交付包文件超出导入大小限制";
 const PNG_LIMIT: u64 = 72 * MIB;
-const ASSET_LIMIT: u64 = 64 * MIB;
-const INVALID_ASSET_PNG: &str = "素材须为完整的 PNG，且不超过 64 MiB 和 8192 像素宽高";
 const RESTORE_ASSET_HASH: &str = "恢复时素材指纹变化";
 const MAPS: [&str; 8] = ["BaseColor", "metallic", "roughness", "normal", "height", "emission", "alpha", "ao"];
 
@@ -370,52 +371,6 @@ fn asset_label(asset: &Value) -> Result<(&str, Option<&str>)> {
     let purpose = asset.get("purpose");
     require(purpose.is_none_or(|value| value == "selection"), "交付包素材用途无效")?;
     Ok((label, purpose.map(|_| "selection")))
-}
-
-fn asset_png_dimensions(mut reader: impl Read, size: u64, buffer: &mut [u8]) -> Result<(u32, u32)> {
-    let mut signature = [0; 8];
-    require((45..=ASSET_LIMIT).contains(&size), INVALID_ASSET_PNG)?;
-    reader.read_exact(&mut signature).map_err(|_| INVALID_ASSET_PNG)?;
-    require(signature == *b"\x89PNG\r\n\x1a\n", INVALID_ASSET_PNG)?;
-    let mut remaining = size - 8;
-    let mut dimensions = None;
-    let mut image_data = false;
-    while remaining >= 12 {
-        let mut header = [0; 8];
-        reader.read_exact(&mut header).map_err(|_| INVALID_ASSET_PNG)?;
-        let length = u32::from_be_bytes(header[..4].try_into().unwrap());
-        let kind = &header[4..];
-        remaining = remaining.checked_sub(u64::from(length) + 12).ok_or(INVALID_ASSET_PNG)?;
-        let mut crc = crc32fast::Hasher::new();
-        crc.update(kind);
-        if dimensions.is_none() {
-            require(kind == b"IHDR" && length == 13, INVALID_ASSET_PNG)?;
-            let mut info = [0; 13];
-            reader.read_exact(&mut info).map_err(|_| INVALID_ASSET_PNG)?;
-            let width = u32::from_be_bytes(info[..4].try_into().unwrap());
-            let height = u32::from_be_bytes(info[4..8].try_into().unwrap());
-            require((1..=8192).contains(&width) && (1..=8192).contains(&height), INVALID_ASSET_PNG)?;
-            dimensions = Some((width, height));
-            crc.update(&info);
-        } else {
-            let mut unread = length as usize;
-            while unread > 0 {
-                let count = unread.min(buffer.len());
-                reader.read_exact(&mut buffer[..count]).map_err(|_| INVALID_ASSET_PNG)?;
-                crc.update(&buffer[..count]);
-                unread -= count;
-            }
-        }
-        let mut checksum = [0; 4];
-        reader.read_exact(&mut checksum).map_err(|_| INVALID_ASSET_PNG)?;
-        require(crc.finalize() == u32::from_be_bytes(checksum), INVALID_ASSET_PNG)?;
-        image_data |= kind == b"IDAT" && length > 0;
-        if kind == b"IEND" {
-            require(length == 0 && image_data && remaining == 0, INVALID_ASSET_PNG)?;
-            return dimensions.ok_or_else(|| INVALID_ASSET_PNG.into());
-        }
-    }
-    Err(INVALID_ASSET_PNG.into())
 }
 
 fn unpack_assets(input: &mut Input, output: &Path, paint: &Value, editable: &Value, hashes: &Object) -> Result<()> {

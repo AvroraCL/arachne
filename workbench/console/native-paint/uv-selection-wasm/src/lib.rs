@@ -470,7 +470,7 @@ mod wasm {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn plan_model_upload(pointer: *const u8, length: usize) -> u64 {
+    pub unsafe extern "C" fn plan_file_upload(pointer: *const u8, length: usize) -> u64 {
         reply(&crate::model_upload::process(unsafe { std::slice::from_raw_parts(pointer, length) }))
     }
 

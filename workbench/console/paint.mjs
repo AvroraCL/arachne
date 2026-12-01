@@ -35,7 +35,7 @@ import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-sourc
 import {cyclesOptions} from './cycles-options.mjs';
 import {pngSizeIs} from './cycles-output.mjs';
 import {seedGlbSlotMaps,installGlbRegistration} from './model-registration.mjs';
-import {callProjectFileKernel,describeProjectPng,installProjectPng,checkProjectPngSnapshot,
+import {callProjectFileKernel,describeProjectPng,installProjectPng,checkProjectPngSnapshot,publishProjectMaterialMaps,
   describeProjectFont,validProjectFont,installProjectFont} from './project-transaction.mjs';
 import {primitiveRegistration} from './primitive-model.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
@@ -1167,15 +1167,16 @@ export async function meshMapOperation(doc,request,operation,signal,highModel){
   }finally{await fsp.rm(scratch,{recursive:true,force:true});}
 }
 
-async function normalizeImageFiles(files,scratch,{materialMaps=false}={}){
+async function prepareImageFiles(files,scratch,{materialMaps=false}={}){
   const manifest=path.join(scratch,'maps.json');
   await fsp.writeFile(manifest,JSON.stringify(files),{flag:'wx'});
   try{
     const options={windowsHide:true,timeout:90000,maxBuffer:64*1024};
-    const command=materialMaps?'material-images':'document-photo';
+    const command=materialMaps?'prepare-material-maps':'document-photo';
     const {stdout}=await renderTextFile(paintToolsExecutable(),[command,manifest,'--owned'],options);
     const converted=JSON.parse(stdout);
-    if(!Array.isArray(converted)||converted.length!==files.length||converted.some((file,i)=>file!==files[i].source&&file!==files[i].destination))
+    if(!Array.isArray(converted)||converted.length!==files.length||
+       !materialMaps&&converted.some((file,i)=>file!==files[i].source&&file!==files[i].destination))
       throw Error('贴图转换结果不完整');
     return converted;
   }catch(error){
@@ -1185,23 +1186,31 @@ async function normalizeImageFiles(files,scratch,{materialMaps=false}={}){
 }
 export async function importPaintMaps(doc,revision,files,scratch){
   if(doc.revision!==revision)throw revisionError(doc);
-  const converted=await normalizeImageFiles(files,scratch,{materialMaps:true});
+  const converted=await prepareImageFiles(files,scratch,{materialMaps:true});
   const current=read(doc.id);
   if(current.revision!==revision)throw revisionError(current);
-  const pictures=[];
-  for(const [index,file] of converted.entries())pictures.push(describePng(current,await fsp.readFile(file),files[index].name,64));
-  const unique=new Map(pictures.map(png=>[png.entry.id,png]));
-  const saved=[...unique.values()].every(png=>png.existing)?current:commit(current.id,revision,next=>{
-    for(const png of unique.values())next.paint.assets[png.entry.id]=png.entry;
-    for(const png of unique.values())ensurePaintAsset(current,png);
+  const unique=new Map();
+  const uploaded=converted.map(({id,width,height,name})=>{
+    const existing=asset(current,id),label=name.trim().slice(0,100)||'PNG';
+    const entry={...(existing||{id,file:'paint-'+id+'.png',sha256:id,name:label}),width,height};
+    unique.set(id,{entry,existing});
+    return {id,name};
+  });
+  const plans=[...unique.values()];
+  const publish=()=>{
+    if(!publishProjectMaterialMaps(projectDir(doc.id),path.basename(scratch),plans.map(({entry,existing})=>[entry.id,entry.file,!!existing])))
+      throw Error('无法安装材质贴图');
+  };
+  if(plans.every(png=>png.existing)){
+    publish();
+    return {document:current,uploaded};
+  }
+  const saved=commit(current.id,revision,next=>{
+    for(const {entry} of plans)next.paint.assets[entry.id]=entry;
+    publish();
     return next;
   },'导入材质贴图');
-  if(saved===current){
-    const latest=read(doc.id);
-    if(latest.revision!==revision)throw revisionError(latest);
-    for(const png of unique.values())ensurePaintAsset(current,png);
-  }
-  return {document:saved,uploaded:pictures.map((png,index)=>({id:png.entry.id,name:files[index].name}))};
+  return {document:saved,uploaded};
 }
 export async function openDocumentPhoto(doc,request){
   const {revision,name,data,inputFormat,openWorkingSpace,sourceSpace,sourceProfile:profileData}=fields(request,['revision','name','data','inputFormat','openWorkingSpace','sourceSpace','sourceProfile']);
@@ -1223,7 +1232,7 @@ export async function openDocumentPhoto(doc,request){
     await fsp.writeFile(source,bytes);
     const profileFile=profileBytes?path.join(scratch,'source.icc'):undefined;
     if(profileFile)await fsp.writeFile(profileFile,profileBytes);
-    await normalizeImageFiles([{source,destination,documentInfo,name:'image.'+inputFormat,openWorkingSpace,sourceSpace,profileFile}],scratch);
+    await prepareImageFiles([{source,destination,documentInfo,name:'image.'+inputFormat,openWorkingSpace,sourceSpace,profileFile}],scratch);
     const {colorSpace,sourceProfile}=JSON.parse(await fsp.readFile(documentInfo,'utf8'));
     const title=(path.basename(name).replace(/\.[^.]*$/,'').trim()||'打开的图像').slice(0,100);
     const png=describePng(doc,await fsp.readFile(destination),title,64);
@@ -1251,7 +1260,7 @@ export async function importDocumentPhoto(doc,request){
   try{
     const source=path.join(folder,'source'),destination=path.join(folder,'picture.png');
     await fsp.writeFile(source,bytes);
-    const [output]=await normalizeImageFiles([{source,destination,name:'photo.'+inputFormat,workingSpace:documents[imageLayer.documentId].colorSpace}],folder);
+    const [output]=await prepareImageFiles([{source,destination,name:'photo.'+inputFormat,workingSpace:documents[imageLayer.documentId].colorSpace}],folder);
     const current=read(doc.id);
     if(current.revision!==revision)throw revisionError(current);
     const png=await fsp.readFile(output);

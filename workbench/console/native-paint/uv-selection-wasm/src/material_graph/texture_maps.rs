@@ -1,4 +1,7 @@
-use super::Request;
+use super::{schema::SCHEMA, Request};
+use std::sync::LazyLock;
+
+pub(super) mod dialog;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -251,8 +254,6 @@ pub(super) struct MapOptions {
     packed: Option<Value>,
     alpha_output: Value,
     normal_format: Value,
-    channels: IndexMap<String, Channel>,
-    layouts: IndexMap<String, Layout>,
 }
 
 #[derive(Deserialize)]
@@ -269,9 +270,15 @@ struct Layout {
     channels: IndexMap<String, String>,
 }
 
+static CHANNELS: LazyLock<IndexMap<String, Channel>> = LazyLock::new(|| {
+    serde_json::from_value(SCHEMA.ui["channels"].clone()).expect("material channel catalog")
+});
+static LAYOUTS: LazyLock<IndexMap<String, Layout>> = LazyLock::new(|| {
+    serde_json::from_value(SCHEMA.ui["packedLayouts"].clone()).expect("packed map layout catalog")
+});
+
 pub(super) fn build(request: &Request, options: &MapOptions) -> Result<Value, String> {
-    let entries: Vec<_> = options
-        .channels
+    let entries: Vec<_> = CHANNELS
         .iter()
         .filter_map(|(channel, spec)| {
             options
@@ -288,7 +295,7 @@ pub(super) fn build(request: &Request, options: &MapOptions) -> Result<Value, St
         .map(|packed| {
             let format = packed["format"]
                 .as_str()
-                .and_then(|format| options.layouts.get(format));
+                .and_then(|format| LAYOUTS.get(format));
             let asset = packed["asset"]
                 .as_str()
                 .filter(|asset| request.assets.contains_key(*asset));
