@@ -65,6 +65,58 @@ export function imageCanvasRotation(angle){
   return [data[0],data[1]];
 }
 
+function copyContactAttribute(output,offset,attribute,components){
+  const {array,count,itemSize,normalized,isInterleavedBufferAttribute}=attribute;
+  if(!normalized&&!isInterleavedBufferAttribute&&itemSize===components&&array.length===count*components){
+    output.set(array,offset);
+    return;
+  }
+  for(let i=0;i<count;i++)for(let axis=0;axis<components;axis++){
+    output[offset++]=attribute.getComponent(i,axis);
+  }
+}
+
+export function viewportUVContactBounds(primitives){
+  requireKernel();
+  const state=kernel.open_viewport_uv_contacts();
+  let capacity=primitives.reduce((length,{geometry})=>Math.max(length,geometry.attributes.uv.count*2),primitives.length*5);
+  let pointer=kernel.allocate_coordinates(capacity);
+  const buffer=()=>new Float64Array(kernel.memory.buffer,pointer,capacity);
+  try{
+    for(const {geometry:{attributes:{uv}}} of primitives){
+      copyContactAttribute(buffer(),0,uv,2);
+      kernel.add_viewport_uv_rectangle(state,pointer,uv.count);
+    }
+    kernel.prepare_viewport_uv_contacts(state,pointer);
+    const candidates=new Uint8Array(kernel.memory.buffer,pointer,primitives.length).slice();
+    // Most atlas islands are separated by padding. Only copy model positions
+    // and triangle indices for primitives with an opposite UV bound.
+    const needed=primitives.reduce((length,{geometry:{attributes:{uv,position},index}},part)=>candidates[part]?
+      Math.max(length,16+uv.count*2+position.count*3+Math.ceil((index?.count??0)/2)):length,capacity);
+    if(needed>capacity){
+      const larger=kernel.allocate_coordinates(needed);
+      kernel.release_coordinates(pointer,capacity);
+      pointer=larger;capacity=needed;
+    }
+    for(const [part,mesh] of primitives.entries()){
+      if(!candidates[part])continue;
+      const {attributes:{uv,position},index}=mesh.geometry;
+      const data=buffer(),pos=16+2*uv.count,triangles=pos+3*position.count;
+      data.set(mesh.matrixWorld.elements);
+      copyContactAttribute(data,16,uv,2);
+      copyContactAttribute(data,pos,position,3);
+      if(index)copyContactAttribute(new Uint32Array(data.buffer,pointer+8*triangles,index.count),0,index,1);
+      kernel.match_viewport_uv_edges(state,part,pointer,pointer+128,uv.count,pointer+pos*8,position.count,pointer+triangles*8,index?.count??0);
+    }
+    kernel.read_viewport_uv_guards(state,pointer);
+    const data=buffer();
+    return primitives.map((_,i)=>data[i*5]?Array.from(data.subarray(i*5+1,i*5+5)):null);
+  }finally{
+    kernel.close_viewport_uv_contacts(state);
+    kernel.release_coordinates(pointer,capacity);
+  }
+}
+
 export function mapImageCanvasPoint(mode,x,y,axes,center,left=0,top=0){
   const data=coordinates(2);
   kernel.map_image_canvas_point(coordinatePointer,mode,x,y,...axes,...center,left,top);

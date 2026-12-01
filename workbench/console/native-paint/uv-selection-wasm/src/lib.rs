@@ -174,6 +174,7 @@ mod stroke_queue;
 mod stroke_storage;
 mod surface_bindings;
 mod vector_geometry;
+mod viewport_uv_contact;
 mod warp;
 #[cfg(target_arch = "wasm32")]
 mod menu_geometry;

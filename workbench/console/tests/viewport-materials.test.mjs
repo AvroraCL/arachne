@@ -149,6 +149,11 @@ test('paint atlas protects matching UV edges only when the model-space surfaces 
   }
   const left = face([[0,0],[.5,0],[.5,1]]);
   const right = face([[.5,1],[.5,0],[1,1]]);
+  right.geometry.setIndex(null);
+  const rightUv = new THREE.InterleavedBuffer(new Float32Array([100,.5,1, 200,.5,0, 300,1,1]), 3);
+  right.geometry.setAttribute('uv',new THREE.InterleavedBufferAttribute(rightUv,2,1));
+  right.geometry.setAttribute('position',new THREE.Uint16BufferAttribute([1,2,0,1,0,0,2,2,0],3,true));
+  right.scale.setScalar(65535/2);
   assert.equal(touchingPaintBounds(root,'panel').size,0);
   right.position.x = .5;
   const guards = touchingPaintBounds(root,'panel');
