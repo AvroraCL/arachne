@@ -1,10 +1,10 @@
-import {planMaterialLayers} from './material-layer-plan.mjs';
+import {materialMaskMetadata,planMaterialLayers} from './material-layer-plan.mjs';
+import {materialMaskPresent,materialStackSchema} from './uv-selection-geometry.mjs';
 
 export const layerParent=layer=>layer.parentId??null;
 export const layerChildren=(layers,parentId)=>layers.filter(layer=>layerParent(layer)===parentId);
-export const materialMaskFields=['mask','maskBase','maskEnabled','maskEffects','maskStrokes','maskStrokeOrder'];
-export const hasMaterialMask=layer=>!!layer&&(!!layer.mask||layer.maskBase===0||!!layer.maskStrokes?.length||
-  !!layer.maskEffects?.length||typeof layer.maskEnabled==='boolean');
+export const materialMaskFields=materialStackSchema().maskFields;
+export const hasMaterialMask=layer=>!!layer&&materialMaskPresent(materialMaskMetadata(layer));
 
 // Paint order is bottom to top within each folder. A layer ID survives renames.
 export function paintAnchorSources(layers,target){

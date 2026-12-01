@@ -2,6 +2,7 @@
 use super::document::document_frame_clip;
 use super::document_dimensions::{default_frame, GRID};
 use super::placement::transform_image_space;
+use super::selection_command::{checked_transform, clear_stroke, vector};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -27,17 +28,7 @@ struct Request {
     erase: bool,
     clone_sources: Vec<Value>,
     brush_sources: Vec<(Value, bool)>,
-    transform: Option<Transform>,
-}
-
-#[derive(Deserialize)]
-struct Transform {
-    rect: Value,
-    pivot: Option<[f64; 2]>,
-    offset: Option<[f64; 2]>,
-    scale: Option<[f64; 2]>,
-    angle: Option<f64>,
-    selected: bool,
+    selection: Value,
 }
 
 fn clip(request: &Request) -> Value {
@@ -132,22 +123,25 @@ fn pixel_edit(request: Request) -> Result<Value, &'static str> {
     if request.alpha_locked {
         return Err("请先解锁透明像素再清除或变换");
     }
-    let mut plan = if request.action == "transform" {
-        json!({"field": "transformUV"})
-    } else {
-        json!({"field": "clearUV", "cut": request.action == "cutPixels"})
-    };
-    if let Some(edit) = request
-        .transform
-        .filter(|edit| request.mask_linked && !edit.selected && rectangle(&edit.rect) == Some(FULL))
-    {
-        if let (Some([dx, dy]), Some([sx, sy]), Some(angle)) = (edit.offset, edit.scale, edit.angle)
-        {
-            let mut space = request.mask_space.unwrap_or(IDENTITY);
-            let [x, y] = edit.pivot.unwrap_or([0.5, 0.5]);
-            transform_image_space(&mut space, x, y, dx, dy, sx, sy, angle);
-            plan["maskTransform"] = json!(space);
-        }
+    let edit = &request.selection;
+    if request.action != "transform" {
+        return Ok(json!({"stroke": clear_stroke(edit, true, request.action == "cutPixels")?}));
+    }
+    checked_transform(edit, true)?;
+    let mut plan = json!({"stroke":{"transformUV":edit}});
+    let selected = edit["copy"] == true
+        || ["coverage", "polygon", "regions"]
+            .into_iter()
+            .any(|key| edit.get(key).is_some())
+        || edit["feather"].as_u64().is_some_and(|n| n > 0);
+    if request.mask_linked && !selected && rectangle(&edit["rect"]) == Some(FULL) {
+        let [dx, dy] = vector(&edit["offset"]).ok_or(INVALID)?;
+        let [sx, sy] = vector(&edit["scale"]).ok_or(INVALID)?;
+        let angle = edit["angle"].as_f64().ok_or(INVALID)?;
+        let [x, y] = vector(&edit["pivot"]).unwrap_or([0.5, 0.5]);
+        let mut space = request.mask_space.unwrap_or(IDENTITY);
+        transform_image_space(&mut space, x, y, dx, dy, sx, sy, angle);
+        plan["maskTransform"] = json!(space);
     }
     Ok(plan)
 }

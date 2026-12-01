@@ -14,8 +14,67 @@ const STACK: &str = "底层或图层数量无效";
 const LEGACY: &[&str] = &["color", "metallic", "roughness"];
 const EFFECT_LIMIT: usize = 12;
 
+pub(super) const MASK_FIELDS: &[&str] = &[
+    "mask",
+    "maskBase",
+    "maskEnabled",
+    "maskEffects",
+    "maskStrokes",
+    "maskStrokeOrder",
+];
+pub(super) const FOLDER_FIELDS: &[&str] = &[
+    "name",
+    "visible",
+    "locked",
+    "opacity",
+    "mask",
+    "maskBase",
+    "maskEnabled",
+    "maskEffects",
+    "maskStrokeOrder",
+];
+const EDITABLE_LAYER_FIELDS: &[&str] = &[
+    "anchorPoint",
+    "channelOpacity",
+    "channelBlend",
+    "channels",
+    "values",
+    "x",
+    "y",
+    "scale",
+    "rotation",
+    "image",
+    "blend",
+    "maps",
+    "tiling",
+    "fillProjection",
+    "projector",
+    "space",
+    "uvScale",
+    "materialId",
+    "documentMaps",
+];
+
+pub(super) fn material_edit_field(field: &str, is_group: bool) -> bool {
+    FOLDER_FIELDS.contains(&field) || !is_group && EDITABLE_LAYER_FIELDS.contains(&field)
+}
+
+#[no_mangle]
+pub extern "C" fn material_mask_present(
+    image: bool,
+    base: f64,
+    strokes: usize,
+    effects: usize,
+    explicit: bool,
+) -> bool {
+    image || base == 0.0 || strokes != 0 || effects != 0 || explicit
+}
+
 static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
     json!({
+        "maskFields": MASK_FIELDS,
+        "folderFields": FOLDER_FIELDS,
+        "layerFields": FOLDER_FIELDS.iter().chain(EDITABLE_LAYER_FIELDS).collect::<Vec<_>>(),
         "maskLimit": EFFECT_LIMIT,
         "maskLabels": {
             "invert":"反相", "levels":"色阶", "height":"位置渐变", "facing":"表面朝向",

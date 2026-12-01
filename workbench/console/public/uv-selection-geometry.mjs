@@ -920,6 +920,10 @@ export function validSelectionTransformGeometry(value,image=false){
   return projectJSON('validate_selection_command',{rect,image,polygon,regions,feather,coverage,
     transform:{offset,scale,angle,pivot,copy,interpolation}});
 }
+export const validateSelectionTransform=(value,image=false)=>
+  projectJSON('validate_selection_edit',{action:'transform',value,image});
+export const validateSavedMaterialSelection=value=>
+  projectJSON('validate_selection_edit',{action:'storedMaterial',value});
 
 const numericInput=value=>typeof value==='number'?value:NaN;
 
@@ -1252,6 +1256,9 @@ let stackSchema;
 export function materialStackSchema(){
   requireKernel();
   return stackSchema??=kernelReply(kernel.material_stack_schema(),readProjectJSON);
+}
+export function materialMaskPresent({image,base,strokes,effects,explicit}){
+  return Boolean(kernel.material_mask_present(image,base??NaN,strokes,effects,explicit));
 }
 export const validateMaterialStackProperties=request=>projectJSON('validate_material_stack',request);
 let graphSchema;

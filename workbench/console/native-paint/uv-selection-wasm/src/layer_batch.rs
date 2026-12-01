@@ -69,6 +69,9 @@ struct Layer {
     anchor_point: bool,
     #[serde(default)]
     anchor_sources: Vec<Option<String>>,
+    material_mask: Option<material::MaskMetadata>,
+    #[serde(default)]
+    has_strokes: bool,
 }
 
 impl Layer {
@@ -106,6 +109,9 @@ struct Request {
     clipped: Value,
     action: Option<String>,
     preview: Option<preview::Options>,
+    material_edit: Option<material::EditRequest>,
+    #[serde(default)]
+    selection: Value,
 }
 
 pub(super) fn identifier(id: &str) -> bool {

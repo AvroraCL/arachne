@@ -291,14 +291,10 @@ function applyImageStroke(doc,layer,command,assets){
 
 function applyPixelEdit(layer,command){
   const {action,transform}=command;
-  const geometry=action==='transform'&&record(transform)?{
-    rect:transform.rect,pivot:transform.pivot,offset:transform.offset,scale:transform.scale,angle:transform.angle,
-    selected:!!(transform.copy||transform.coverage||transform.polygon||transform.regions||transform.feather)
-  }:undefined;
   const plan=editDrawingStroke({action,kind:layer.kind,alphaLocked:!!layer.alphaLocked,
-    maskLinked:layer.maskLinked!==false&&hasImageLayerMask(layer),maskSpace:layer.maskTransform,transform:geometry});
-  (layer.strokes??=[]).push(plan.field==='transformUV'?{[plan.field]:structuredClone(transform)}:
-    {[plan.field]:command.rect,...uvShapePayload(command),...(plan.cut?{cut:true}:{})});
+    maskLinked:layer.maskLinked!==false&&hasImageLayerMask(layer),maskSpace:layer.maskTransform,
+    selection:action==='transform'?transform:command});
+  (layer.strokes??=[]).push(plan.stroke);
   if(plan.maskTransform)layer.maskTransform=plan.maskTransform;
 }
 export function imageDocumentOperation(paint,o,{requireUnlocked}){

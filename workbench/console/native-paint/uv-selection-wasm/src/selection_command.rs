@@ -1,11 +1,24 @@
 //! Validation shared by saved UV selection and image-selection commands.
 
 use super::{MAX_POINTS, MAX_RINGS, MIN_EXTENT};
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
 
 pub(super) const SHAPE_FIELDS: &[&str] = &["polygon", "regions", "feather", "coverage"];
 pub(super) const SAVED_SELECTION_FIELDS: &[&str] = &[
     "name", "rect", "polygon", "regions", "feather", "coverage", "outline",
+];
+const ATTRIBUTES: &str = "不支持的属性";
+const INVALID: &str = "选区参数无效";
+const INVALID_TRANSFORM: &str = "选区变换参数无效";
+const TRANSFORM_FIELDS: &[&str] = &[
+    "rect",
+    "offset",
+    "scale",
+    "angle",
+    "copy",
+    "interpolation",
+    "pivot",
 ];
 
 /// # Safety
@@ -143,6 +156,112 @@ pub(super) fn clipped_shape(request: &Value, key: &str, image: bool) -> Option<(
         return None;
     }
     shape(request, image, bounds)
+}
+
+fn shape_field(key: &str, image: bool) -> bool {
+    SHAPE_FIELDS.contains(&key) && (image || key != "coverage")
+}
+
+pub(super) fn checked_transform(value: &Value, image: bool) -> Result<(), &'static str> {
+    value
+        .as_object()
+        .filter(|fields| {
+            fields
+                .keys()
+                .all(|key| TRANSFORM_FIELDS.contains(&key.as_str()) || shape_field(key, image))
+        })
+        .ok_or(ATTRIBUTES)?;
+    clipped_shape(value, "rect", image)
+        .and_then(|()| transform(value))
+        .ok_or(INVALID_TRANSFORM)
+}
+
+pub(super) fn clear_stroke(value: &Value, image: bool, cut: bool) -> Result<Value, &'static str> {
+    let error = if image {
+        "选区填充参数无效"
+    } else {
+        INVALID
+    };
+    clipped_shape(value, "rect", image).ok_or(error)?;
+    let mut stroke = json!({"clearUV":value["rect"]});
+    for &key in SHAPE_FIELDS {
+        if let Some(field) = value.get(key) {
+            stroke[key] = field.clone();
+        }
+    }
+    if cut {
+        stroke["cut"] = json!(true);
+    }
+    Ok(stroke)
+}
+
+pub(super) fn material_selection_stroke(
+    value: &Value,
+    move_pixels: bool,
+) -> Result<Value, &'static str> {
+    if !move_pixels {
+        return clear_stroke(value, false, false);
+    }
+    checked_transform(value, false)?;
+    let mut transform = Map::new();
+    for key in ["rect"]
+        .into_iter()
+        .chain(SHAPE_FIELDS.iter().copied())
+        .chain(["offset", "scale", "angle", "pivot"])
+    {
+        if let Some(field) = value.get(key) {
+            transform.insert(key.to_owned(), field.clone());
+        }
+    }
+    transform.insert(
+        "interpolation".to_owned(),
+        value
+            .get("interpolation")
+            .cloned()
+            .unwrap_or(json!("linear")),
+    );
+    if value["copy"] == true {
+        transform.insert("copy".to_owned(), json!(true));
+    }
+    Ok(json!({"transformUV":transform}))
+}
+
+fn saved_material_selection(value: &Value) -> Result<(), &'static str> {
+    let fields = value.as_object().ok_or(ATTRIBUTES)?;
+    if let Some(transform) = fields.get("transformUV") {
+        if fields.len() != 1 {
+            return Err(ATTRIBUTES);
+        }
+        return checked_transform(transform, false);
+    }
+    if fields
+        .keys()
+        .any(|key| key != "clearUV" && !shape_field(key, false))
+    {
+        return Err(ATTRIBUTES);
+    }
+    clipped_shape(value, "clearUV", false).ok_or(INVALID)
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action")]
+enum EditValidation {
+    #[serde(rename = "transform")]
+    Transform { value: Value, image: bool },
+    #[serde(rename = "storedMaterial")]
+    StoredMaterial { value: Value },
+}
+
+pub(super) fn validate_edit(bytes: &[u8]) -> Value {
+    match serde_json::from_slice(bytes)
+        .map_err(|_| ATTRIBUTES)
+        .and_then(|command| match command {
+            EditValidation::Transform { value, image } => checked_transform(&value, image),
+            EditValidation::StoredMaterial { value } => saved_material_selection(&value),
+        }) {
+        Ok(()) => Value::Null,
+        Err(error) => json!({"error":error}),
+    }
 }
 
 fn validated(request: &Value) -> Option<()> {

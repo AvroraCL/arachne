@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {spawnSync} from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {materialLayerDrop} from '../public/material-layer-drag.mjs';
 import {applyMaterialLayerArrangement,planMaterialLayers} from '../public/material-layer-plan.mjs';
 import {paintAnchorSources} from '../public/paint-layer-tree.mjs';
@@ -81,4 +85,97 @@ test('project validation accepts scoped anchors and triplanar fills with the pub
  source.parentId='folder';
  coat.channelBlend.normal='multiply';
  assert.throws(()=>validateProjectPaint(doc),/所选通道不支持/);
+});
+
+test('saved material mask and UV edits preserve undo, reopen and preview pixels',t=>{
+ const data=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-material-mask-edit-'));
+ t.after(()=>fs.rmSync(data,{recursive:true,force:true}));
+ const program=`
+  import assert from 'node:assert/strict';
+  import path from 'node:path';
+  import {editPaint,livePaintInput} from './paint.mjs';
+  import {livePaint,stopLivePaint} from './paint-live.mjs';
+  import {preparePaintGeometry} from './project-model.mjs';
+  import {validateSavedMaterialSelection} from './public/uv-selection-geometry.mjs';
+  import {atomic,projectDir,read,travel} from './store.mjs';
+  import {nativeDemoTemplate} from './scripts/seed-native-demo.mjs';
+  let doc=await nativeDemoTemplate();
+  atomic(path.join(projectDir(doc.id),'project.json'),doc);
+  const edit=(...operations)=>doc=editPaint(doc,{revision:doc.revision,operations});
+  const layer=id=>doc.paint.layers.find(layer=>layer.id===id);
+  edit({op:'add',kind:'group',patch:{name:'封装'}},{op:'add',kind:'fill',patch:{name:'目标'}});
+  const parent=doc.paint.layers.find(l=>l.name==='封装').id;
+  const target=doc.paint.layers.find(l=>l.name==='目标').id;
+  edit({op:'add',kind:'fill',parentId:parent,patch:{name:'来源',maskBase:0,maskEnabled:false,
+   maskEffects:[{kind:'invert',enabled:true,opacity:.2}],maskStrokeOrder:'before'}});
+  const source=doc.paint.layers.find(l=>l.name==='来源').id;
+  const stroke={uv:true,rect:[.15,.2,.5,.7],opacity:.7,value:.55};
+  edit({op:'stroke',id:source,target:'mask',stroke},{op:'update',id:parent,patch:{locked:true}});
+  const command={op:'transferMask',id:target,sourceId:source};
+  const remove={op:'removeMask',id:target};
+  assert.throws(()=>edit({...command,copy:false}),{status:423,message:'「封装」已锁定'});
+  assert.throws(()=>edit({op:'update',id:source,patch:{locked:false}}),{status:423});
+  edit({op:'update',id:source,patch:{visible:false}},{...command,copy:true});
+  assert.deepEqual(layer(target).maskStrokes,[stroke]);
+  assert.deepEqual(layer(source).maskStrokes,[stroke]);
+  assert.equal(layer(target).maskEnabled,false);
+  assert.equal(layer(target).maskStrokeOrder,'before');
+  edit({op:'update',id:target,patch:{maskBase:1}},{op:'update',id:parent,patch:{locked:false}});
+  assert.equal(layer(source).maskBase,0);
+  edit({...command,copy:false});
+  assert.equal(layer(source).maskStrokes,undefined);
+  assert.equal(layer(target).maskBase,0);
+  doc=travel(doc.id,doc.revision,'undo');
+  assert.deepEqual(layer(source).maskStrokes,[stroke]);
+  assert.equal(layer(target).maskBase,1);
+  doc=travel(doc.id,doc.revision,'redo');
+  doc=read(doc.id);
+  assert.equal(layer(source).maskEffects,undefined);
+  assert.deepEqual(layer(target).maskStrokes,[stroke]);
+  edit(remove);
+  assert.equal(layer(target).mask,null);
+  assert.equal(layer(target).maskEnabled,undefined);
+  assert.throws(()=>edit(remove),/没有蒙版/);
+  assert.equal(read(doc.id).revision,doc.revision);
+  edit({op:'add',kind:'paint',patch:{name:'UV 标记'}});
+  const id=doc.paint.layers.find(l=>l.name==='UV 标记').id;
+  const transform={rect:[0,0,1,1],offset:[.28,0],scale:[1,1],angle:0,copy:false};
+  const move={op:'transformUV',id,transform};
+  assert.throws(()=>edit(move),/已有笔触/);
+  const channels={color:true,metallic:false,roughness:false};
+  edit({op:'stroke',id,target:'material',stroke:{uv:true,rect:transform.rect,opacity:1,channels,
+   values:{...doc.paint.base,color:'#ff0000'},erase:false}});
+  assert.throws(()=>edit({...move,transform:{...transform,interpolation:'cubic'}}),/选区变换参数无效/);
+  const {source:surface,surfaceSources}=await preparePaintGeometry(doc);
+  const frame=operation=>livePaint({...livePaintInput(doc,{revision:doc.revision,operation,
+   isolatedLayer:id,resolution:256,format:'pbr8'}),source:surface,surfaceSources});
+  const red=bytes=>{
+   let total=0;
+   for(let i=0;i<bytes.length;i+=15)if(bytes[i]===255&&bytes[i+1]===0&&bytes[i+2]===0)total++;
+   return total;
+  };
+  try{
+   const original=await frame(),draft=await frame(move);
+   assert.ok(red(original)>red(draft)&&red(draft)>0);
+   edit(move);
+   const saved=layer(id).strokes.at(-1);
+   assert.equal(saved.transformUV.interpolation,'linear');
+   assert.equal(Object.hasOwn(saved.transformUV,'copy'),false);
+   assert.throws(()=>validateSavedMaterialSelection({...saved,clearUV:transform.rect}),/不支持的属性/);
+   assert.deepEqual(await frame(),draft);
+   edit({op:'clearUV',id,rect:transform.rect});
+   const cleared=await frame();
+   assert.equal(red(cleared),0);
+   doc=travel(doc.id,doc.revision,'undo');
+   assert.deepEqual(await frame(),draft);
+   doc=travel(doc.id,doc.revision,'redo');
+   doc=read(doc.id);
+   assert.deepEqual(await frame(),cleared);
+  }finally{stopLivePaint();}
+ `;
+ const result=spawnSync(process.execPath,['--input-type=module','-e',program],{
+  cwd:path.resolve(import.meta.dirname,'..'),encoding:'utf8',
+  env:{...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}
+ });
+ assert.equal(result.status,0,result.stderr||result.error?.message);
 });

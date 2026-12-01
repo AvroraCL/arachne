@@ -535,6 +535,12 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn validate_selection_edit(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::selection_command::validate_edit(bytes))
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn process_source_materials(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         match source_materials::process(bytes) {

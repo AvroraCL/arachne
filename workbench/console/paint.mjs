@@ -45,11 +45,12 @@ import {checkRenderPreset,renderBookmarkLimit} from './public/paint-delivery-opt
 import {checkRenderVisibility,updateRenderVisibility} from './public/render-visibility.mjs';
 import {checkRenderOptics} from './public/render-optics.mjs';
 import {checkRenderRegion,renderRegionPixels} from './public/render-region.mjs';
-import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,validSelectionTransformGeometry,
-  validatePaintStroke,planFileUpload,planDocumentExport,validateMaterialStackProperties} from './public/uv-selection-geometry.mjs';
-import {layerParent,layerIsVisible,layerLockOwner,hasMaterialMask,materialMaskFields} from './public/paint-layer-tree.mjs';
+import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,
+  validateSelectionTransform,validateSavedMaterialSelection,validatePaintStroke,planFileUpload,planDocumentExport,
+  validateMaterialStackProperties,materialStackSchema} from './public/uv-selection-geometry.mjs';
+import {layerParent,layerIsVisible,layerLockOwner,materialMaskFields} from './public/paint-layer-tree.mjs';
 import {applyMaterialLayerArrangement,planMaterialLayers} from './public/material-layer-plan.mjs';
-import {uvShapeFields,imageSelectionFields,uvShapePayload,maxUVFeather} from './public/uv-selection-region.mjs';
+import {imageSelectionFields,uvShapePayload,maxUVFeather} from './public/uv-selection-region.mjs';
 import {checkStrokeBlock,isStrokeBlock} from './public/stroke-blocks.mjs';
 import {compactPaintStrokes,unpackStrokeBlock} from './stroke-compaction.mjs';
 import {livePaint} from './paint-live.mjs';
@@ -71,8 +72,7 @@ const fields=(patch,keys)=>{
   if(!patch||typeof patch!=='object'||Array.isArray(patch)||Object.keys(patch).some(k=>!keys.includes(k)))throw Error('不支持的属性');
   return patch;
 };
-const folderFields=['name','visible','locked','opacity','mask','maskBase','maskEnabled','maskEffects','maskStrokeOrder'];
-const layerFields=[...folderFields,'anchorPoint','channelOpacity','channelBlend','channels','values','x','y','scale','rotation','image','blend','maps','tiling','fillProjection','projector','space','uvScale','materialId','documentMaps'];
+const {folderFields,layerFields}=materialStackSchema();
 const revisionError=doc=>Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
 const vector=(v,length,limit)=>Array.isArray(v)&&v.length===length&&v.every(n=>Number.isFinite(n)&&Math.abs(n)<=limit);
 const ranged=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
@@ -279,7 +279,7 @@ function validate(doc,{unpackBlocks=false,checkPending=true}={}){
   for(const [id,entry] of Object.entries(textFontRegistry(doc)))checkedFontEntry(id,entry);
   validateSurfaceBindings(doc.paint);
   validateLibraries(doc.paint);
-  validateImageDocuments(doc.paint,{checkStroke:validatePaintStroke,checkedUVTransform,
+  validateImageDocuments(doc.paint,{checkStroke:validatePaintStroke,checkedUVTransform:validateSelectionTransform,
     unpackStrokeBlock:unpackBlocks?unpackStrokeBlock:undefined,checkPending});
   compileMaterialGraph(doc.paint.materialGraph,doc.paint.assets);
   return validateMaterialStack(doc,{checkPending});
@@ -318,13 +318,6 @@ function requireUnlocked(layers,...items){
     const owner=layerLockOwner(layers,item);
     if(owner)throw lockedError(owner);
   }
-}
-function checkedUVTransform(value,image=false){
-  const {rect,offset,scale,angle,copy,interpolation,pivot}=
-    fields(value,['rect',...(image?imageSelectionFields:uvShapeFields),'offset','scale','angle','copy','interpolation','pivot']);
-  if(!validSelectionTransformGeometry(value,image))
-    throw Error('选区变换参数无效');
-  return {rect,...uvShapePayload(value),offset,scale,angle,copy,interpolation,...(pivot===undefined?{}:{pivot})};
 }
 function applyOperations(next,operations,sourceVisibility,{compact=false,textureSeeds}={}){
   if(!Array.isArray(operations)||!operations.length||operations.length>128)throw Error('需要 1–128 条制作命令');
@@ -432,16 +425,12 @@ function applyOperations(next,operations,sourceVisibility,{compact=false,texture
       p.layers=applyMaterialLayerArrangement(p.layers,plan);
       continue;
     }
-    const i=p.layers.findIndex(l=>l.id===id);
-    if(i<0)throw Error('图层不存在');
-    const item=p.layers[i];
-    if(op==='duplicate')requireUnlocked(p.layers,p.layers.find(layer=>layer.id===layerParent(item)));
-    else if(op!=='update')requireUnlocked(p.layers,item);
     if(op==='remove'){
       const plan=planMaterialLayers('materialRemove',p.layers,{targetId:id});
       p.layers=applyMaterialLayerArrangement(p.layers,plan);
+      continue;
     }
-    else if(op==='duplicate'){
+    if(op==='duplicate'){
       const {indices,parents,anchors}=planMaterialLayers('materialCopy',p.layers,{targetId:id});
       const subtree=indices.map(index=>p.layers[index]);
       const ids=new Map(subtree.map(layer=>[layer.id,crypto.randomUUID()]));
@@ -449,56 +438,62 @@ function applyOperations(next,operations,sourceVisibility,{compact=false,texture
         const copy=structuredClone(layer);
         copy.id=ids.get(layer.id);
         for(const [effect,source] of anchors[index])copy.maskEffects[effect].source=ids.get(p.layers[source].id);
-        if(layer===item)copy.name=copy.name.slice(0,95)+' · 副本';
+        if(index===0)copy.name=copy.name.slice(0,95)+' · 副本';
         else copy.parentId=ids.get(p.layers[parents[index]].id);
         return copy;
       });
-      p.layers.splice(i+1,0,...copies);
+      p.layers.splice(indices[0]+1,0,...copies);
+      continue;
     }
-    else if(op==='move'){
+    if(op==='move'){
       const order=planMaterialLayers('materialMove',p.layers,{targetId:id,index:o.index});
       p.layers=order.map(index=>p.layers[index]);
-    }else if(op==='update'){
-      const changes=fields(patch,item.kind==='group'?folderFields:layerFields);
-      const owner=layerLockOwner(p.layers,item);
-      if(owner&&Object.keys(changes).some(key=>key!=='visible'&&(key!=='locked'||owner!==item)))throw lockedError(owner);
-      if(item.text&&Object.hasOwn(changes,'image')&&changes.image!==item.image)delete item.text;
-      if(item.kind==='decal'&&Object.keys(changes).some(key=>['projector','x','y','scale','rotation','space','uvScale'].includes(key)))reproject.push(item.id);
-      Object.assign(item,changes);
-    }else if(op==='transferMask'){
-      fields(o,['op','id','sourceId','copy']);
-      const source=p.layers.find(layer=>layer.id===o.sourceId);
-      if(source===item||!hasMaterialMask(source)||typeof o.copy!=='boolean')throw Error('请选择另一个材质图层的蒙版');
-      if(!o.copy)requireUnlocked(p.layers,source);
-      for(const key of materialMaskFields){
-        if(Object.hasOwn(source,key))item[key]=structuredClone(source[key]);
-        else delete item[key];
-        if(!o.copy)delete source[key];
+      continue;
+    }
+    if(op==='update'){
+      const current=p.layers.find(layer=>layer.id===id);
+      const keys=patch&&typeof patch==='object'&&!Array.isArray(patch)?Object.keys(patch):null;
+      const images=keys?.includes('image')?{before:current?.image,after:patch.image}:undefined;
+      const plan=planMaterialLayers('materialUpdate',p.layers,{targetId:id,
+        materialEdit:{keys,images,hasText:!!current?.text}});
+      const item=p.layers[plan.index];
+      if(plan.clearText)delete item.text;
+      if(plan.reproject)reproject.push(item.id);
+      Object.assign(item,patch);
+      continue;
+    }
+    if(op==='transferMask'||op==='removeMask'){
+      const operation=op==='transferMask'?'materialTransferMask':'materialRemoveMask';
+      const {edits}=planMaterialLayers(operation,p.layers,{targetId:id,
+        materialEdit:{keys:Object.keys(o),sourceId:o.sourceId,copy:typeof o.copy==='boolean'?o.copy:undefined}});
+      for(const [target,origin] of edits){
+        const item=p.layers[target],source=p.layers[origin];
+        for(const key of materialMaskFields){
+          if(source&&Object.hasOwn(source,key))item[key]=structuredClone(source[key]);
+          else delete item[key];
+        }
+        item.mask??=null;
       }
-      item.mask??=null;
-      if(!o.copy)source.mask=null;
-    }else if(op==='removeMask'){
-      fields(o,['op','id']);
-      if(!hasMaterialMask(item))throw Error('该图层没有蒙版');
-      for(const key of materialMaskFields)delete item[key];
-      item.mask=null;
-    }else if(op==='transformUV'||op==='clearUV'){
-      if(item.kind!=='paint'||!item.strokes?.length)throw Error('请选择已有笔触的绘制层');
-      if(op==='clearUV'){
-        if(!validSelectionGeometry(o,o.rect))throw Error('选区参数无效');
-        item.strokes.push({clearUV:o.rect,...uvShapePayload(o)});
-        continue;
-      }
-      const {copy,interpolation='linear',...transform}=checkedUVTransform(o.transform);
-      item.strokes.push({transformUV:{...transform,interpolation,...(copy?{copy:true}:{})}});
-    }else if(op==='stroke'){
+      continue;
+    }
+    if(op==='transformUV'||op==='clearUV'){
+      const transform=op==='transformUV';
+      const {index,stroke}=planMaterialLayers(transform?'materialTransformUv':'materialClearUv',p.layers,
+        {targetId:id,selection:transform?o.transform:o});
+      p.layers[index].strokes.push(stroke);
+      continue;
+    }
+    const item=p.layers.find(layer=>layer.id===id);
+    if(!item)throw Error('图层不存在');
+    requireUnlocked(p.layers,item);
+    if(op==='stroke'){
       if(!['material','mask'].includes(o.target))throw Error('请选择材质或蒙版作为笔触目标');
-      const isMask=o.target==='mask',layer=p.layers[i];
-      if(!isMask&&layer.kind!=='paint')throw Error('请在绘制层上绘制材质');
+      const isMask=o.target==='mask';
+      if(!isMask&&item.kind!=='paint')throw Error('请在绘制层上绘制材质');
       validatePaintStroke(o.stroke,isMask);
       const key=isMask?'maskStrokes':'strokes';
-      layer[key]??=[];
-      layer[key].push(o.stroke);
+      item[key]??=[];
+      item[key].push(o.stroke);
     }else throw Error('制作命令无效');
   }
   pinSurfaceInputs(next,{reproject});
@@ -869,7 +864,7 @@ export async function sampleImageSelection(doc,request,{signal}={}){
   if(transform){
     fields(transform,['offset','scale','angle','pivot']);
     if(!vector(transform.pivot,2,1)||!transform.pivot.every(unit))throw Error('选区变换中心无效');
-    checkedUVTransform({...transform,rect:previous?.rect},true);
+    validateSelectionTransform({...transform,rect:previous?.rect},true);
   }
   let alphaInput;
   if(visibleAlpha){
@@ -1328,13 +1323,8 @@ function validateRestoredLayers(layers){
       if((!isMask&&layer.kind!=='paint')||!Array.isArray(layer[key]))
         throw Error('图层笔触无效');
       function validateStroke(stroke){
-        if(!isMask&&stroke?.transformUV!==undefined){
-          fields(stroke,['transformUV']);
-          checkedUVTransform(stroke.transformUV);
-        }else if(!isMask&&stroke?.clearUV!==undefined){
-          fields(stroke,['clearUV',...uvShapeFields]);
-          if(!validSelectionGeometry(stroke,stroke.clearUV))throw Error('选区参数无效');
-        }else validatePaintStroke(stroke,isMask);
+        if(!isMask&&(stroke?.transformUV!==undefined||stroke?.clearUV!==undefined))validateSavedMaterialSelection(stroke);
+        else validatePaintStroke(stroke,isMask);
       }
       for(const stroke of layer[key]){
         if(isStrokeBlock(stroke))for(const item of unpackStrokeBlock(stroke,{mask:isMask,spatial:true}))validateStroke(item);

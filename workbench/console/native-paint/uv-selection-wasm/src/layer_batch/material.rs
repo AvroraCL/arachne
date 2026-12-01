@@ -1,11 +1,48 @@
 //! Authoring and drag planning for the material stack.
 
 use super::{append_tree, Error, Request, Tree, LAYER_LIMIT};
+use crate::material_stack::{material_edit_field, material_mask_present};
+use crate::selection_command::material_selection_stroke;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 pub(super) mod preset;
 
 pub(super) const INVALID_TREE: &str = "文件夹归属无效或超过 6 层";
+const ATTRIBUTES: &str = "不支持的属性";
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct MaskMetadata {
+    image: bool,
+    base: Option<f64>,
+    strokes: usize,
+    effects: usize,
+    explicit: bool,
+}
+
+impl MaskMetadata {
+    fn present(&self) -> bool {
+        material_mask_present(
+            self.image,
+            self.base.unwrap_or(f64::NAN),
+            self.strokes,
+            self.effects,
+            self.explicit,
+        )
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct EditRequest {
+    keys: Option<Vec<String>>,
+    source_id: Option<Value>,
+    copy: Option<bool>,
+    #[serde(default)]
+    has_text: bool,
+    images: Option<serde_json::Map<String, Value>>,
+}
 
 struct Arrangement {
     order: Vec<usize>,
@@ -25,6 +62,86 @@ impl From<&'static str> for PlacementError {
 }
 
 impl Tree<'_> {
+    fn update_material_layer(&self, item: usize, edit: &EditRequest) -> Result<Value, Error> {
+        let layer = &self.layers[item];
+        let keys = edit
+            .keys
+            .as_ref()
+            .filter(|keys| {
+                keys.iter()
+                    .all(|key| material_edit_field(key, layer.group()))
+            })
+            .ok_or(ATTRIBUTES)?;
+        if let Some(owner) = self.lock_owner(item) {
+            if keys
+                .iter()
+                .any(|key| key != "visible" && (key != "locked" || owner != item))
+            {
+                return Ok(json!({"lockOwner":owner}));
+            }
+        }
+        let reproject = layer.kind == "decal"
+            && keys.iter().any(|key| {
+                matches!(
+                    key.as_str(),
+                    "projector" | "x" | "y" | "scale" | "rotation" | "space" | "uvScale"
+                )
+            });
+        let clear_text = edit.has_text
+            && edit
+                .images
+                .as_ref()
+                .is_some_and(|images| images.get("before") != images.get("after"));
+        Ok(json!({"index":item,"clearText":clear_text,"reproject":reproject}))
+    }
+
+    fn edit_material_mask(
+        &self,
+        item: usize,
+        operation: &str,
+        edit: &EditRequest,
+    ) -> Result<Value, Error> {
+        if let Some(owner) = self.lock_owner(item) {
+            return Ok(json!({"lockOwner":owner}));
+        }
+        let has_mask = |index: usize| {
+            self.layers[index]
+                .material_mask
+                .as_ref()
+                .is_some_and(MaskMetadata::present)
+        };
+        let keys = edit.keys.as_ref().ok_or(ATTRIBUTES)?;
+        if operation == "materialRemoveMask" {
+            if keys.iter().any(|key| !matches!(key.as_str(), "op" | "id")) {
+                return Err(ATTRIBUTES.into());
+            }
+            if !has_mask(item) {
+                return Err("该图层没有蒙版".into());
+            }
+            return Ok(json!({"edits":[[item,null]]}));
+        }
+        if keys
+            .iter()
+            .any(|key| !matches!(key.as_str(), "op" | "id" | "sourceId" | "copy"))
+        {
+            return Err(ATTRIBUTES.into());
+        }
+        const SOURCE: &str = "请选择另一个材质图层的蒙版";
+        let source = edit
+            .source_id
+            .as_ref()
+            .and_then(|id| self.material_index(id))
+            .filter(|&index| index != item && has_mask(index))
+            .ok_or(SOURCE)?;
+        if edit.copy.ok_or(SOURCE)? {
+            return Ok(json!({"edits":[[item,source]]}));
+        }
+        if let Some(owner) = self.lock_owner(source) {
+            return Ok(json!({"lockOwner":owner}));
+        }
+        Ok(json!({"edits":[[item,source],[source,null]]}))
+    }
+
     fn material_index(&self, id: &Value) -> Option<usize> {
         id.as_str().and_then(|id| self.by_id.get(id)).copied()
     }
@@ -277,9 +394,15 @@ impl Tree<'_> {
     }
 
     pub(super) fn has_invalid_material_anchor(&self, index: usize) -> bool {
-        self.layers[index].anchor_sources.iter().flatten().any(|id| {
-            !self.anchor_sources(index).any(|source| self.layers[source].id == *id)
-        })
+        self.layers[index]
+            .anchor_sources
+            .iter()
+            .flatten()
+            .any(|id| {
+                !self
+                    .anchor_sources(index)
+                    .any(|source| self.layers[source].id == *id)
+            })
     }
 }
 
@@ -314,9 +437,45 @@ pub(super) fn run(request: &Request) -> Result<Value, Error> {
                 .material_index(&request.target_id)
                 .ok_or("图层不存在")?;
             match request.operation.as_str() {
-                "materialRemove" => Ok(tree.material_remove(item)),
-                "materialCopy" => Ok(tree.material_copy(item)),
+                "materialUpdate" => tree
+                    .update_material_layer(item, request.material_edit.as_ref().ok_or(ATTRIBUTES)?),
+                "materialTransferMask" | "materialRemoveMask" => tree.edit_material_mask(
+                    item,
+                    &request.operation,
+                    request.material_edit.as_ref().ok_or(ATTRIBUTES)?,
+                ),
+                "materialTransformUv" | "materialClearUv" => {
+                    if let Some(owner) = tree.lock_owner(item) {
+                        return Ok(json!({"lockOwner":owner}));
+                    }
+                    let layer = &tree.layers[item];
+                    if layer.kind != "paint" || !layer.has_strokes {
+                        return Err("请选择已有笔触的绘制层".into());
+                    }
+                    let stroke = material_selection_stroke(
+                        &request.selection,
+                        request.operation == "materialTransformUv",
+                    )?;
+                    Ok(json!({"index":item,"stroke":stroke}))
+                }
+                "materialRemove" => Ok(if let Some(owner) = tree.lock_owner(item) {
+                    json!({"lockOwner":owner})
+                } else {
+                    tree.material_remove(item)
+                }),
+                "materialCopy" => Ok(
+                    if let Some(owner) =
+                        tree.parents[item].and_then(|parent| tree.lock_owner(parent))
+                    {
+                        json!({"lockOwner":owner})
+                    } else {
+                        tree.material_copy(item)
+                    },
+                ),
                 "materialMove" => {
+                    if let Some(owner) = tree.lock_owner(item) {
+                        return Ok(json!({"lockOwner":owner}));
+                    }
                     let index = request
                         .index
                         .as_f64()
