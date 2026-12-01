@@ -5,11 +5,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {materialLayerDrop} from '../public/material-layer-drag.mjs';
-import {applyMaterialLayerArrangement,planMaterialLayers} from '../public/material-layer-plan.mjs';
+import {applyMaterialLayerArrangement,editMaterialProperties,planMaterialLayers} from '../public/material-layer-plan.mjs';
 import {paintAnchorSources} from '../public/paint-layer-tree.mjs';
 import {smartMaterialPlacement} from '../public/smart-material-placement.mjs';
 import {newMaskEffect} from '../public/paint-mask-effects.mjs';
 import {validateProjectPaint} from '../paint.mjs';
+import {applyMaterialLayers} from '../public/uv-selection-geometry.mjs';
 
 const layers=[
   {id:'bottom',kind:'fill'},{id:'middle',kind:'fill'},
@@ -63,6 +64,25 @@ test('material folders allow six parent levels and shelf placement shares inheri
  assert.equal(smartMaterialPlacement(nesting,'g4','inside'),null);
  assert.throws(()=>planMaterialLayers('materialArrange',[...nesting,{id:'free',kind:'fill'}],
    {ids:['free'],targetId:'g4',placement:'above'}),{status:423,message:'「文件夹 0」已锁定'});
+});
+
+test('material property commands merge defaults, retain untouched channels and flag changed decals',()=>{
+  const label='自定义\ud800';
+  const added=editMaterialProperties('materialAdd',[],{kind:'paint',newId:'new-paint'},{name:label,visible:false});
+  assert.equal(added.plan.index,0);
+  assert.equal(added.fields.name,label);
+  assert.equal(added.fields.visible,false);
+  assert.deepEqual(added.fields.channels,{color:true,metallic:true,roughness:true});
+  const decal={id:'stamp',kind:'decal',image:'old-sample',text:{value:'标识'}};
+  const edit=patch=>editMaterialProperties('materialUpdate',[decal],{targetId:decal.id},patch,decal);
+  assert.deepEqual(edit({image:'old-sample',opacity:.5}).plan,{index:0,clearText:false,reproject:false});
+  assert.deepEqual(edit({image:'new-sample',rotation:15}),{
+    plan:{index:0,clearText:true,reproject:true},fields:{image:'new-sample',rotation:15}
+  });
+  assert.throws(()=>edit([]),/不支持的属性/);
+  assert.deepEqual(applyMaterialLayers({base:{previous:{roughness:.4,metallic:.7},patch:{roughness:.25}}}),
+    {roughness:.25,metallic:.7});
+  assert.throws(()=>applyMaterialLayers({base:{patch:{unrecognized:true}}}),/不支持的属性/);
 });
 
 test('project validation accepts scoped anchors and triplanar fills with the published mask controls',()=>{
@@ -144,7 +164,7 @@ test('saved material masks, groups and UV edits preserve undo, reopen and previe
    {kind:'anchor',enabled:true,opacity:1,source:anchor,channel:'coverage'}
   ]}});
   const linked=doc.paint.layers.find(l=>l.name==='锚点引用').id;
-  const groupName='织'.repeat(95)+'纹';
+  const groupName='织'.repeat(94)+'🪡纹';
   edit({op:'group',ids:[linked,anchor],patch:{name:groupName}});
   const group=doc.paint.layers.find(l=>l.name===groupName).id;
   assert.equal(layer(anchor).parentId,group);
@@ -154,7 +174,7 @@ test('saved material masks, groups and UV edits preserve undo, reopen and previe
   assert.throws(()=>edit({op:'duplicate',id:linked}),{status:423});
   assert.throws(()=>edit({op:'add',kind:'fill',parentId:group}),{status:423});
   edit({op:'duplicate',id:group});
-  const duplicate=doc.paint.layers.find(l=>l.name===groupName.slice(0,95)+' · 副本');
+  const duplicate=doc.paint.layers.find(l=>l.name===groupName.slice(0,94)+' · 副本');
   const children=doc.paint.layers.filter(l=>l.parentId===duplicate.id);
   assert.deepEqual(children.map(l=>l.name),['锚点源','锚点引用','组内填充']);
   assert.equal(children[1].maskEffects[0].source,children[0].id);

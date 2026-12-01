@@ -443,6 +443,12 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn apply_material_layers(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply_bytes(layer_batch::apply_material_layers(bytes))
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn cycles_session_event(
         session: &mut super::cycles_session::Session, pointer: *const u8, length: usize,
     ) -> u64 {

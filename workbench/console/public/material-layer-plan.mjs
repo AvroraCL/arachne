@@ -1,4 +1,10 @@
-import {planLayerStack} from './uv-selection-geometry.mjs';
+import {applyMaterialLayers,planLayerStack} from './uv-selection-geometry.mjs';
+
+function checkMaterialLock(plan,layers){
+  if(plan?.lockOwner!==undefined)
+    throw Object.assign(Error('「'+layers[plan.lockOwner].name+'」已锁定'),{status:423});
+  return plan;
+}
 
 export function planMaterialLayers(operation,layers,fields){
   const anchors=operation==='materialValidate'||operation==='materialAnchors';
@@ -7,9 +13,14 @@ export function planMaterialLayers(operation,layers,fields){
   const strokes=operation==='materialTransformUv'||operation==='materialClearUv';
   const names=operation==='materialCopy';
   const plan=planLayerStack({operation,layers:materialLayerMetadata(layers,{anchors,references,masks,strokes,names}),...fields});
-  if(plan?.lockOwner!==undefined)
-    throw Object.assign(Error('「'+layers[plan.lockOwner].name+'」已锁定'),{status:423});
-  return plan;
+  return checkMaterialLock(plan,layers);
+}
+
+export function editMaterialProperties(operation,layers,fields,patch,current){
+  return checkMaterialLock(applyMaterialLayers({properties:{
+    plan:{operation,layers:materialLayerMetadata(layers),...fields},patch,
+    current:current?{image:current.image}:undefined,hasText:!!current?.text
+  }}),layers);
 }
 
 export function materialMaskMetadata(layer){

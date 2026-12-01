@@ -12,6 +12,7 @@ mod presentation;
 mod preview;
 
 pub(super) use material::preset::plan as plan_smart_material;
+pub(super) use material::apply::process as apply_material_layers;
 
 pub(super) const LAYER_LIMIT: usize = 64;
 const INVALID_SELECTION: &str = "请选择有效的图像图层";
@@ -597,6 +598,17 @@ struct Batch {
     covered: Vec<bool>,
 }
 
+fn utf16_prefix(name: &[u16], limit: usize) -> &[u16] {
+    let mut cut = name.len().min(limit);
+    if cut > 0
+        && name.get(cut).is_some_and(|next| (0xdc00..=0xdfff).contains(next))
+        && (0xd800..=0xdbff).contains(&name[cut - 1])
+    {
+        cut -= 1;
+    }
+    &name[..cut]
+}
+
 pub(super) fn copy_name(name: &[u16], used: &mut BTreeSet<Vec<u16>>) -> Vec<u16> {
     for count in 1.. {
         let suffix = if count == 1 {
@@ -605,15 +617,7 @@ pub(super) fn copy_name(name: &[u16], used: &mut BTreeSet<Vec<u16>>) -> Vec<u16>
             format!(" 副本 {count}")
         };
         let limit = 100 - suffix.encode_utf16().count();
-        let mut cut = name.len().min(limit);
-        if name
-            .get(cut)
-            .is_some_and(|next| (0xdc00..=0xdfff).contains(next))
-            && (0xd800..=0xdbff).contains(&name[cut - 1])
-        {
-            cut -= 1;
-        }
-        let mut prefix = &name[..cut];
+        let mut prefix = utf16_prefix(name, limit);
         // Read and write UTF-16 units so projects with a formerly split
         // surrogate can still duplicate and save existing names.
         while prefix

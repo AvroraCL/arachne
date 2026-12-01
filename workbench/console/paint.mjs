@@ -42,10 +42,10 @@ import {checkRenderOptics} from './public/render-optics.mjs';
 import {checkRenderRegion} from './public/render-region.mjs';
 import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,
   validateSelectionTransform,validateSavedMaterialSelection,validateSelectionSample,validatePaintStroke,planFileUpload,planDocumentExport,
-  validateMaterialStackProperties,materialStackSchema,processTextureSets,processMaterialDelivery,
+  validateMaterialStackProperties,materialStackSchema,applyMaterialLayers,processTextureSets,processMaterialDelivery,
   processPathTraceDelivery} from './public/uv-selection-geometry.mjs';
 import {layerIsVisible,layerLockOwner,materialMaskFields} from './public/paint-layer-tree.mjs';
-import {applyMaterialLayerArrangement,planMaterialLayers} from './public/material-layer-plan.mjs';
+import {applyMaterialLayerArrangement,editMaterialProperties,planMaterialLayers} from './public/material-layer-plan.mjs';
 import {imageSelectionFields,uvShapePayload} from './public/uv-selection-region.mjs';
 import {checkStrokeBlock,isStrokeBlock} from './public/stroke-blocks.mjs';
 import {compactPaintStrokes,unpackStrokeBlock} from './stroke-compaction.mjs';
@@ -352,17 +352,19 @@ function applyOperations(next,operations,sourceVisibility,{compact=false,texture
     }
     if(op==='library'){libraryOperation(p,o);continue;}
     if(op==='shader'){if(o.graph===undefined)throw Error('请提供完整节点材质或 null');compileMaterialGraph(o.graph,p.assets);if(o.graph==null)delete p.materialGraph;else p.materialGraph=structuredClone(o.graph);continue;}
-    if(op==='baseChannels'){p.baseChannels={...p.baseChannels,...fields(patch,channels)};continue;}
-    if(op==='base'){Object.assign(p.base,fields(patch,channels));continue;}
+    if(op==='baseChannels'||op==='base'){
+      p[op]=applyMaterialLayers({base:{previous:p[op],patch}});
+      continue;
+    }
     if(op==='add'||op==='group'){
       const grouping=op==='group',newId=crypto.randomUUID();
       const placement=o.placement===null?{}:o.placement;
-      const plan=planMaterialLayers(grouping?'materialGroup':'materialAdd',p.layers,{
+      const edit=editMaterialProperties(grouping?'materialGroup':'materialAdd',p.layers,{
         ids:grouping?(o.ids===undefined?[id]:o.ids):undefined,newId,
-        targetId:o.parentId,kind:o.kind,materialEdit:{keys:patchKeys(patch??{}),placement}
-      });
-      for(const index of plan.selected??[])p.layers[index].parentId=newId;
-      p.layers.splice(plan.index,0,Object.assign(plan.layer,patch));
+        targetId:o.parentId,kind:o.kind,materialEdit:{placement}
+      },patch);
+      for(const index of edit.plan.selected??[])p.layers[index].parentId=newId;
+      p.layers.splice(edit.plan.index,0,edit.fields);
       continue;
     }
     if(op==='arrange'){
@@ -378,15 +380,9 @@ function applyOperations(next,operations,sourceVisibility,{compact=false,texture
     }
     if(op==='duplicate'){
       const {index,copies,name}=planMaterialLayers('materialCopy',p.layers,{targetId:id});
-      const ids=copies.map(()=>crypto.randomUUID());
-      const layers=copies.map(({source,parent,anchors},copyIndex)=>{
-        const copy=structuredClone(p.layers[source]);
-        copy.id=ids[copyIndex];
-        for(const [effect,reference] of anchors)copy.maskEffects[effect].source=ids[reference];
-        if(parent!==null)copy.parentId=ids[parent];
-        return copy;
-      });
-      layers[0].name=String.fromCharCode(...name);
+      const layers=applyMaterialLayers({duplicate:{name,copies:copies.map(({source,parent,anchors})=>({
+        layer:p.layers[source],id:crypto.randomUUID(),parent,anchors
+      }))}});
       p.layers.splice(index,0,...layers);
       continue;
     }
@@ -397,27 +393,24 @@ function applyOperations(next,operations,sourceVisibility,{compact=false,texture
     }
     if(op==='update'){
       const current=p.layers.find(layer=>layer.id===id);
-      const keys=patchKeys(patch);
-      const images=keys?.includes('image')?{before:current?.image,after:patch.image}:undefined;
-      const plan=planMaterialLayers('materialUpdate',p.layers,{targetId:id,
-        materialEdit:{keys,images,hasText:!!current?.text}});
+      const {plan,fields:values}=editMaterialProperties('materialUpdate',p.layers,{targetId:id},patch,current);
       const item=p.layers[plan.index];
       if(plan.clearText)delete item.text;
       if(plan.reproject)reproject.push(item.id);
-      Object.assign(item,patch);
+      Object.assign(item,values);
       continue;
     }
     if(op==='transferMask'||op==='removeMask'){
       const operation=op==='transferMask'?'materialTransferMask':'materialRemoveMask';
       const {edits}=planMaterialLayers(operation,p.layers,{targetId:id,
         materialEdit:{keys:Object.keys(o),sourceId:o.sourceId,copy:typeof o.copy==='boolean'?o.copy:undefined}});
-      for(const [target,origin] of edits){
-        const item=p.layers[target],source=p.layers[origin];
-        for(const key of materialMaskFields){
-          if(source&&Object.hasOwn(source,key))item[key]=structuredClone(source[key]);
-          else delete item[key];
-        }
-        item.mask??=null;
+      const sources=edits.map(([,origin])=>origin===null?null:
+        Object.fromEntries(materialMaskFields.map(key=>[key,p.layers[origin][key]])));
+      const changes=applyMaterialLayers({masks:{sources}});
+      for(const [index,[target]] of edits.entries()){
+        const item=p.layers[target],{remove,patch}=changes[index];
+        for(const key of remove)delete item[key];
+        Object.assign(item,patch);
       }
       continue;
     }
@@ -428,18 +421,13 @@ function applyOperations(next,operations,sourceVisibility,{compact=false,texture
       p.layers[index].strokes.push(stroke);
       continue;
     }
-    const item=p.layers.find(layer=>layer.id===id);
-    if(!item)throw Error('图层不存在');
-    requireUnlocked(p.layers,item);
     if(op==='stroke'){
-      if(!['material','mask'].includes(o.target))throw Error('请选择材质或蒙版作为笔触目标');
-      const isMask=o.target==='mask';
-      if(!isMask&&item.kind!=='paint')throw Error('请在绘制层上绘制材质');
-      validatePaintStroke(o.stroke,isMask);
-      const key=isMask?'maskStrokes':'strokes';
-      item[key]??=[];
-      item[key].push(o.stroke);
-    }else throw Error('制作命令无效');
+      const {index,field,mask}=planMaterialLayers('materialStroke',p.layers,{targetId:id,selection:o.target});
+      validatePaintStroke(o.stroke,mask);
+      (p.layers[index][field]??=[]).push(o.stroke);
+      continue;
+    }
+    throw Error('制作命令无效');
   }
   pinSurfaceInputs(next,{reproject});
   const stackOrder=validate(next,{checkPending:!compact});

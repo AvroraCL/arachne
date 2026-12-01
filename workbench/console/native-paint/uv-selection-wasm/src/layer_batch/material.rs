@@ -1,11 +1,12 @@
 //! Authoring and drag planning for the material stack.
 
-use super::{append_tree, identifier, Error, Request, Tree, LAYER_LIMIT};
+use super::{append_tree, identifier, utf16_prefix, Error, Request, Tree, LAYER_LIMIT};
 use crate::material_stack::{default_values, material_edit_field, material_mask_present};
 use crate::selection_command::material_selection_stroke;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+pub(super) mod apply;
 pub(super) mod preset;
 
 pub(super) const INVALID_TREE: &str = "文件夹归属无效或超过 6 层";
@@ -451,10 +452,8 @@ impl Tree<'_> {
         for (copy, &source) in sources.iter().enumerate() {
             copies[source] = Some(copy);
         }
-        let name = self.layers[item]
-            .name
+        let name = utf16_prefix(&self.layers[item].name, 95)
             .iter()
-            .take(95)
             .copied()
             .chain(" · 副本".encode_utf16())
             .collect::<Vec<_>>();
@@ -565,6 +564,18 @@ pub(super) fn run(request: &Request) -> Result<Value, Error> {
                     &request.operation,
                     request.material_edit.as_ref().ok_or(ATTRIBUTES)?,
                 ),
+                "materialStroke" => {
+                    if let Some(owner) = tree.lock_owner(item) {
+                        return Ok(json!({"lockOwner":owner}));
+                    }
+                    let field = match request.selection.as_str() {
+                        Some("mask") => "maskStrokes",
+                        Some("material") if tree.layers[item].kind == "paint" => "strokes",
+                        Some("material") => return Err("请在绘制层上绘制材质".into()),
+                        _ => return Err("请选择材质或蒙版作为笔触目标".into()),
+                    };
+                    Ok(json!({"index": item, "field": field, "mask": field == "maskStrokes"}))
+                }
                 "materialTransformUv" | "materialClearUv" => {
                     if let Some(owner) = tree.lock_owner(item) {
                         return Ok(json!({"lockOwner":owner}));

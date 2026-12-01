@@ -1391,6 +1391,7 @@ const editSelection=request=>projectJSON('edit_selection',request);
 export const planLayerStack=request=>projectJSON('plan_layer_stack',request);
 export const planSceneOutline=request=>projectJSON('plan_scene_outline',request);
 export const planSmartMaterial=request=>projectJSON('plan_smart_material',request);
+export const applyMaterialLayers=request=>projectJSON('apply_material_layers',request);
 export const editImageDocument=request=>projectJSON('edit_image_document',request);
 export const editDrawingMask=request=>projectJSON('edit_drawing_mask',request);
 export const editDrawingStroke=request=>projectJSON('edit_drawing_stroke',request);

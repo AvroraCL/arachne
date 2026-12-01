@@ -311,7 +311,7 @@ fn apply(request: ApplyRequest<'_>) -> Result<Vec<u8>, String> {
         .iter()
         .zip(&updates)
         .enumerate()
-        .map(|(index, (&raw, update))| copy_layer(raw, update, (index == 0).then_some(name)))
+        .map(|(index, (&raw, update))| copy_layer(raw, update, (index == 0).then_some(name), true))
         .collect::<Result<Vec<_>, _>>()?;
     let documents = document_names(&documents, existing_names)
         .iter()
@@ -372,6 +372,7 @@ fn copy_layer(
     source: &RawValue,
     update: &LayerCopy<'_>,
     name: Option<&RawValue>,
+    set_parent: bool,
 ) -> Result<Box<RawValue>, &'static str> {
     let mut record: Records<'_> = parse(source)?;
     let id = raw(update.id)?;
@@ -388,7 +389,9 @@ fn copy_layer(
         )?)
     };
     record.insert("id".into(), &id);
-    record.insert("parentId".into(), &parent);
+    if set_parent {
+        record.insert("parentId".into(), &parent);
+    }
     for (key, value) in [
         ("materialId", material.as_deref()),
         ("documentMaps", maps.as_deref()),
@@ -400,6 +403,21 @@ fn copy_layer(
         }
     }
     raw(record)
+}
+
+pub(super) fn duplicate_layer(
+    source: &RawValue,
+    id: &str,
+    parent_id: Option<&str>,
+    anchors: Vec<(usize, &str)>,
+    name: Option<&RawValue>,
+) -> Result<Box<RawValue>, &'static str> {
+    copy_layer(
+        source,
+        &LayerCopy { id, parent_id, anchors, material_id: None, document_maps: None },
+        name,
+        parent_id.is_some(),
+    )
 }
 
 fn describe_document<'a>(
@@ -436,7 +454,7 @@ fn describe_document<'a>(
     })
 }
 
-fn utf16_json(name: &[u16]) -> Result<Box<RawValue>, &'static str> {
+pub(super) fn utf16_json(name: &[u16]) -> Result<Box<RawValue>, &'static str> {
     if let Ok(text) = String::from_utf16(name) {
         return raw(text);
     }
