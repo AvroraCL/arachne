@@ -193,6 +193,10 @@ pub(crate) fn run_legacy_demo(
                 "示例场景".to_owned(),
                 crate::blender_runtime::native_demo_args(folder)?,
             ),
+            arachne_paint::LegacyDemoStep::Viewport(input) => (
+                "示例视口".to_owned(),
+                crate::blender_runtime::native_viewport_args(input)?,
+            ),
             arachne_paint::LegacyDemoStep::Script { script, input, args } => {
                 let inputs = [input.as_os_str().into()]
                     .into_iter()

@@ -267,9 +267,17 @@ impl<'py> Object<'py> {
         unsafe { (self.api.hasattr)(self.raw(), name.as_ptr()) != 0 }
     }
 
-    /// Read Blender RNA floats in one call. Blender only borrows the buffer
-    /// while its built-in foreach_get fills it; the views die before returning.
-    pub(crate) fn read_floats(&self, property: &str, buffer: &mut [[f32; 2]]) -> Result<()> {
+    pub(crate) fn read_floats(&self, property: &str, buffer: &mut [f32]) -> Result<()> {
+        self.transfer_floats(c"foreach_get", property, buffer)
+    }
+
+    pub(crate) fn write_floats(&self, property: &str, buffer: &mut [f32]) -> Result<()> {
+        self.transfer_floats(c"foreach_set", property, buffer)
+    }
+
+    // Blender's built-in foreach_get and foreach_set borrow the buffer during
+    // the call. The views die before the enclosing Rust borrow ends.
+    fn transfer_floats(&self, method: &CStr, property: &str, buffer: &mut [f32]) -> Result<()> {
         if buffer.is_empty() {
             return Ok(());
         }
@@ -279,7 +287,7 @@ impl<'py> Object<'py> {
             (self.api.view_from_memory)(buffer.as_mut_ptr().cast(), bytes, PYBUF_WRITE)
         })?;
         let floats = view.method(c"cast", &[&self.api.string("f")?])?;
-        self.method(c"foreach_get", &[&self.api.string(property)?, &floats])?;
+        self.method(method, &[&self.api.string(property)?, &floats])?;
         Ok(())
     }
 

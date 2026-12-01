@@ -10,7 +10,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {demoProjectId} from '../demo-source.mjs';
 import {nativeModelSteps,readModelMetadata} from '../model-binding.mjs';
-import {paintToolsExecutable} from '../paint-tools.mjs';
+import {spawnBlenderWorker} from '../owned-worker.mjs';
 import {blenderExecutable,blenderScriptArgs,pythonExecutable} from './python-runtime.mjs';
 import {resolveSource} from '../workspace-paths.mjs';
 import {cyclesLightPathDefaults} from '../public/cycles-light-paths.mjs';
@@ -185,19 +185,24 @@ async function verify(){
   const oldView=await api(project(old.id)+'/viewport');
   const crlfFormat='931f5b8bcdb391004d580142726c877ec72071853c3877938fe5f914f9a69ee7';
   const oldKey=hash(JSON.stringify([blendSha,crlfFormat,old.source.material])).slice(0,32);
-  const oldCache=path.join(data,'viewport',oldKey),scratch=path.join(data,'viewport-export');
-  const viewportInput=path.join(data,'cached-viewport.json');
+  const oldCache=path.join(data,'viewport',oldKey);
   assert.notEqual(oldView.key,oldKey);
-  await fs.writeFile(viewportInput,JSON.stringify({source:originalBlend,sourceSha256:blendSha,
-    out:scratch,destination:oldCache,material:old.source.material}));
-  execFileSync(real,blenderScriptArgs(path.join(root,'viewport_export.py'),[viewportInput],{factory:false}),
-    {cwd:root,timeout:60_000,windowsHide:true});
-  execFileSync(paintToolsExecutable(),['legacy-viewport',viewportInput],{cwd:root,timeout:60_000,windowsHide:true});
+  await fs.mkdir(oldCache,{recursive:true});
+  const cacheWorker=spawnBlenderWorker('viewport',[],{env:{...env,ARACHNE_BLENDER:real},
+    request:{kind:'viewport',source:originalBlend,sourceSha256:blendSha,destination:oldCache,material:old.source.material}});
+  let cacheLog='';
+  for(const stream of [cacheWorker.stdout,cacheWorker.stderr])stream.on('data',bytes=>{cacheLog+=bytes;});
+  try{
+    const [cacheCode]=await once(cacheWorker,'close',{signal:AbortSignal.timeout(60_000)});
+    assert.equal(cacheCode,0,cacheLog);
+  }finally{
+    cacheWorker.stdin.end();
+  }
   const cachedView=await api(project(old.id)+'/viewport');
   assert.equal(cachedView.status,'ready');
   assert.equal(cachedView.key,oldKey);
   assert.equal(cachedView.metadata.source_sha256,blendSha);
-  assert.equal(cachedView.metadata.uv_before,hash(await fs.readFile(path.join(scratch,'viewport-uv-before.bin'))));
+  assert.equal(cachedView.metadata.uv_before,legacyUV);
   await api(project(old.id)+'/viewport/topology',{},202);
   const oldTopology=await until(async()=>{
     const next=await api(project(old.id)+'/viewport/topology');

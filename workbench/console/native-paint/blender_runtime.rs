@@ -137,13 +137,17 @@ pub(crate) fn native_demo_args(folder: &Path) -> std::io::Result<Vec<OsString>> 
     native_args("arachne_blender_demo_v1", folder.as_os_str())
 }
 
+pub(crate) fn native_viewport_args(input: &Path) -> std::io::Result<Vec<OsString>> {
+    native_args("arachne_blender_export_viewport_v1", input.as_os_str())
+}
+
 fn native_args(entry: &str, argument: &OsStr) -> std::io::Result<Vec<OsString>> {
-    let mut args = native_entry_args(entry)?;
+    let mut args = native_entry_args(entry, true)?;
     args.push(argument.into());
     Ok(args)
 }
 
-fn native_entry_args(entry: &str) -> std::io::Result<Vec<OsString>> {
+fn native_entry_args(entry: &str, factory: bool) -> std::io::Result<Vec<OsString>> {
     // PyDLL keeps the interpreter lock while Rust makes in-process bpy calls.
     const BOOTSTRAP: &str = r#"
 import ctypes, sys
@@ -167,7 +171,7 @@ if size:
             "libarachne_paint.so"
         })
     };
-    let mut command = startup_args(true, false);
+    let mut command = startup_args(factory, false);
     command.extend([
         "--python-expr".into(), BOOTSTRAP.into(), "--".into(),
         kernel.into_os_string(), entry.into(),
@@ -191,7 +195,7 @@ pub(crate) fn run(
         ),
         (Some("viewport"), []) => owned_worker::run_legacy_viewport(
             &exe,
-            &script("viewport_export.py", false, false, &[]),
+            &native_entry_args("arachne_blender_export_viewport_v1", false)?,
         ),
         (Some("migration"), []) => {
             owned_worker::run_legacy_migration(&exe, &script("blend_migrate.py", true, false, &[]))
@@ -204,7 +208,7 @@ pub(crate) fn run(
         (Some("cycles-frame"), [config]) => owned_worker::run_legacy_cycles_frame(
             Path::new(config),
             &exe,
-            &native_entry_args("arachne_blender_render_frame_v1")?,
+            &native_entry_args("arachne_blender_render_frame_v1", true)?,
         ),
         (Some("cycles-session"), [_]) => Ok(owned_worker::run(
             None,

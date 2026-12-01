@@ -8,11 +8,9 @@ const SCRIPTS: &[&str] = &[
     "blender_mesh.py",
     "blender_shader_nodes.py",
     "blender_uv.py",
-    "blender_viewport.py",
     "cycles_viewport_worker.py",
     "native_paint_library.py",
     "project_model.py",
-    "viewport_export.py",
 ];
 
 pub(crate) fn stage(console: &Path, workspace: &Path) -> io::Result<()> {

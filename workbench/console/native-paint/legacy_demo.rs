@@ -17,6 +17,7 @@ pub(crate) const MATERIAL: &str = "f_16xl";
 
 pub enum LegacyDemoStep<'a> {
     Scene(&'a Path),
+    Viewport(&'a Path),
     Script { script: &'a Path, input: &'a Path, args: &'a [&'a str] },
 }
 
@@ -93,7 +94,7 @@ fn build(
             "out": viewport, "destination": folder.join("viewport"),
         }),
     )?;
-    blender(LegacyDemoStep::Script { script: &console.join("viewport_export.py"), input: &request, args: &[] })?;
+    blender(LegacyDemoStep::Viewport(&request))?;
     crate::finish_legacy_viewport(&request)?;
     fs::remove_dir_all(viewport)?;
 

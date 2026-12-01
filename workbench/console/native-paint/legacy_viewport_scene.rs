@@ -1,73 +1,47 @@
 //! Select Blender viewport meshes and plan their material and topology tags.
 
-use crate::{blender_json::return_plan, legacy_blender_surface::is_scene_background};
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use std::{
-    collections::{HashMap, HashSet},
-    mem::MaybeUninit,
-    slice::{from_raw_parts, from_raw_parts_mut},
-};
+use crate::legacy_blender_surface::is_scene_background;
+use std::collections::{HashMap, HashSet};
 
-#[derive(Deserialize)]
-struct Mesh {
-    name: String,
-    vertices: usize,
-    empty_slots: Vec<usize>,
-    topology: Option<TopologySource>,
+pub(crate) struct Mesh {
+    pub(crate) name: String,
+    pub(crate) vertices: usize,
+    pub(crate) empty_slots: Vec<usize>,
+    pub(crate) topology: Option<TopologySource>,
 }
 
-#[derive(Deserialize)]
-struct TopologySource {
-    data: u64,
-    polygons: usize,
+pub(crate) struct TopologySource {
+    pub(crate) data: u64,
+    pub(crate) polygons: usize,
 }
 
-#[derive(Deserialize)]
-struct Scene {
-    meshes: Vec<Mesh>,
-    topology: bool,
+pub(crate) struct Attribute {
+    pub(crate) name: &'static str,
+    pub(crate) domain: &'static str,
+    pub(crate) count: usize,
 }
 
-#[derive(Serialize)]
-struct Attribute {
-    name: &'static str,
-    domain: &'static str,
-    count: usize,
+pub(crate) struct Annotation {
+    pub(crate) mesh: usize,
+    pub(crate) attributes: [Attribute; 2],
 }
 
-#[derive(Serialize)]
-struct Annotation {
-    mesh: usize,
-    attributes: [Attribute; 2],
+pub(crate) struct Plan {
+    pub(crate) meshes: Vec<usize>,
+    pub(crate) vertex_count: usize,
+    pub(crate) empty_slots: Vec<[usize; 2]>,
+    pub(crate) annotations: Vec<Annotation>,
 }
 
-#[derive(Serialize)]
-struct Plan {
-    meshes: Vec<usize>,
-    vertex_count: usize,
-    empty_slots: Vec<[usize; 2]>,
-    annotations: Vec<Annotation>,
-    export: Value,
-}
-
-fn plan(scene: Scene) -> Result<Plan, &'static str> {
-    let mut export = json!({
-        "export_format":"GLB", "use_selection":true,
-        "export_texcoords":true, "export_normals":true,
-        "export_cameras":false, "export_lights":false,
-        "export_animations":false, "export_apply":false
-    });
-    export[if scene.topology { "export_attributes" } else { "export_extras" }] = json!(true);
+pub(crate) fn plan(meshes: Vec<Mesh>) -> Result<Plan, &'static str> {
     let mut plan = Plan {
         meshes: Vec::new(),
         vertex_count: 0,
         empty_slots: Vec::new(),
         annotations: Vec::new(),
-        export,
     };
     let mut shared = HashSet::new();
-    for (index, mesh) in scene.meshes.into_iter().enumerate() {
+    for (index, mesh) in meshes.into_iter().enumerate() {
         if is_scene_background(&mesh.name) {
             continue;
         }
@@ -75,12 +49,23 @@ fn plan(scene: Scene) -> Result<Plan, &'static str> {
         plan.vertex_count += mesh.vertices;
         plan.empty_slots
             .extend(mesh.empty_slots.into_iter().map(|slot| [index, slot]));
-        if let Some(source) = mesh.topology.filter(|source| source.polygons > 0 && shared.insert(source.data)) {
+        if let Some(source) = mesh
+            .topology
+            .filter(|source| source.polygons > 0 && shared.insert(source.data))
+        {
             plan.annotations.push(Annotation {
                 mesh: index,
                 attributes: [
-                    Attribute { name: "_arachne_vertex", domain: "POINT", count: mesh.vertices },
-                    Attribute { name: "_arachne_polygon", domain: "FACE", count: source.polygons },
+                    Attribute {
+                        name: "_arachne_vertex",
+                        domain: "POINT",
+                        count: mesh.vertices,
+                    },
+                    Attribute {
+                        name: "_arachne_polygon",
+                        domain: "FACE",
+                        count: source.polygons,
+                    },
                 ],
             });
         }
@@ -93,30 +78,23 @@ fn plan(scene: Scene) -> Result<Plan, &'static str> {
 
 const UNASSIGNED: &str = "(none)";
 
-#[derive(Deserialize)]
-struct MaterialSlots {
-    material: String,
-    slots: Vec<Vec<Slot>>,
-    fallback_name: Option<String>,
+pub(crate) struct MaterialSlots {
+    pub(crate) material: String,
+    pub(crate) slots: Vec<Vec<Slot>>,
+    pub(crate) fallback_name: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct Slot {
-    address: [u64; 2],
-    name: Option<String>,
+pub(crate) struct Slot {
+    pub(crate) address: [u64; 2],
+    pub(crate) name: Option<String>,
 }
 
-#[derive(Serialize)]
-struct MaterialTags<'a> {
-    #[serde(rename = "sourceMaterial")]
-    source_material: &'a str,
-    #[serde(rename = "arachneTarget", skip_serializing_if = "Option::is_none")]
-    target: Option<bool>,
+pub(crate) struct MaterialTags<'a> {
+    pub(crate) source_material: &'a str,
+    pub(crate) target: Option<bool>,
 }
 
-#[derive(Serialize)]
-#[serde(tag = "action", rename_all = "camelCase")]
-enum SlotEdit<'a> {
+pub(crate) enum SlotEdit<'a> {
     Tag {
         at: [usize; 2],
         tags: MaterialTags<'a>,
@@ -127,15 +105,14 @@ enum SlotEdit<'a> {
     },
 }
 
-#[derive(Serialize)]
-struct SlotPlan<'a> {
-    names: Vec<&'a str>,
-    edits: Vec<SlotEdit<'a>>,
-    fallback: Option<MaterialTags<'a>>,
+pub(crate) struct SlotPlan<'a> {
+    pub(crate) names: Vec<&'a str>,
+    pub(crate) edits: Vec<SlotEdit<'a>>,
+    pub(crate) fallback: Option<MaterialTags<'a>>,
 }
 
 impl MaterialSlots {
-    fn plan(&self) -> Result<Option<SlotPlan<'_>>, &'static str> {
+    pub(crate) fn plan(&self) -> Result<Option<SlotPlan<'_>>, &'static str> {
         let mut names = Vec::new();
         let mut edits = Vec::new();
         let mut fallback = None;
@@ -190,49 +167,5 @@ impl MaterialSlots {
             edits,
             fallback,
         }))
-    }
-}
-
-/// # Safety
-/// Input contains length readable bytes. Size is writable and disjoint.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_legacy_viewport_materials_v1(
-    input: *const u8,
-    length: usize,
-    size: &mut usize,
-) -> *mut u8 {
-    let result = serde_json::from_slice::<MaterialSlots>(unsafe { from_raw_parts(input, length) })
-        .map_err(|_| "旧视口材质槽数据无效")
-        .and_then(|request| request.plan().map(|plan| serde_json::to_vec(&plan)));
-    return_plan(result, size)
-}
-
-/// # Safety
-/// Input contains length readable bytes. Size is writable and disjoint.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_legacy_viewport_scene_v2(
-    input: *const u8,
-    length: usize,
-    size: &mut usize,
-) -> *mut u8 {
-    let result = serde_json::from_slice::<Scene>(unsafe { from_raw_parts(input, length) })
-        .map_err(|_| "旧视口场景数据无效")
-        .and_then(plan)
-        .map(|value| serde_json::to_vec(&value));
-    return_plan(result, size)
-}
-
-/// # Safety
-/// Destination is aligned writable storage for count floats.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_blender_topology_ids_v1(
-    destination: *mut MaybeUninit<f32>,
-    count: usize,
-) {
-    for (id, value) in unsafe { from_raw_parts_mut(destination, count) }
-        .iter_mut()
-        .enumerate()
-    {
-        value.write(id as f32);
     }
 }
