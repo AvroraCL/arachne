@@ -1,7 +1,5 @@
 import {installedProfileCatalog} from './installed-color-profiles.mjs';
 import {createGeometryQueue} from './geometry-queue.mjs';
-import {readDesktopWorkspace,writeDesktopWorkspace} from './desktop-workspaces.mjs';
-import {readDesktopSettings,writeDesktopSettings} from './desktop-settings.mjs';
 import {importModelProject,updateProjectGlb} from './model-registration.mjs';
 import {createPersonalLibrary} from './personal-library-store.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from './public/app-version.mjs';
@@ -32,7 +30,7 @@ import {workspaceRoot} from './workspace-paths.mjs';
 import {demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
 import {migrateBlendProject,hasBlendMigrations,stopBlendMigrations} from './blend-migration.mjs';
 import {viewportManifest,startViewport,viewportFile,viewportTopology,viewportTopologyFile,stopViewport} from './viewport.mjs';
-import {projectSnapshot} from "./project-transaction.mjs";
+import {callProjectStorage,projectSnapshot} from "./project-transaction.mjs";
 import {acquireServiceProfile} from './service-owner.mjs';
 
 const meshMapQueue=createGeometryQueue(),meshMapShutdown=new AbortController();
@@ -48,6 +46,10 @@ const releaseProfile=await acquireServiceProfile(DATA,local,()=>{
 });
 process.once('exit',releaseProfile);
 const send=(res,status,data,headers={})=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers});res.end(JSON.stringify(data));};
+function sendDesktopProfile(res,action,input){
+  const {status=200,...profile}=callProjectStorage(DATA,action,input);
+  send(res,profile.error&&status===200?400:status,profile);
+}
 function sendPaintSnapshot(req,res,id,url){
   const known=url.searchParams.get("knownRevision");
   const request={id,known,version:known===null?null:projectFileVersion(id),
@@ -284,18 +286,18 @@ const server=http.createServer(async(req,res)=>{
       send(res,200,{state});return;
     }
     if(parts[1]==='desktop-settings'&&parts.length===2){
-      if(req.method==='GET'){send(res,200,readDesktopSettings());return;}
+      if(req.method==='GET'){sendDesktopProfile(res,'load-settings',null);return;}
       if(req.method==='POST'){
         if(![local,`http://localhost:${PORT}`].includes(req.headers.origin)){
           send(res,403,{error:'请在本机工作台保存设置'});return;
         }
-        send(res,200,writeDesktopSettings(await body(req,32768)));return;
+        sendDesktopProfile(res,'save-settings',await body(req,32768));return;
       }
       send(res,405,{error:'方法不支持'});return;
     }
     if(parts[1]==='desktop-layout'&&parts.length===2){
-      if(req.method==='GET'){send(res,200,readDesktopWorkspace());return;}
-      if(req.method==='POST'){send(res,200,writeDesktopWorkspace(await body(req,12*1024*1024)));return;}
+      if(req.method==='GET'){sendDesktopProfile(res,'load-layout',null);return;}
+      if(req.method==='POST'){sendDesktopProfile(res,'save-layout',await body(req,12*1024*1024));return;}
       send(res,405,{error:'方法不支持'});return;
     }
     if(parts[1]==='personal-library'){

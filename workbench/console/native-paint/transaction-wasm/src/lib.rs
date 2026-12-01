@@ -5,6 +5,11 @@
 mod compact_json;
 #[cfg(target_arch = "wasm32")]
 mod detail_preview;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "../../desktop_preferences.rs"]
+mod desktop_preferences;
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop_profile;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "../../document_dimensions.rs"]

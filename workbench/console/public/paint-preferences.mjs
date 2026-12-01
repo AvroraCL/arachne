@@ -1,34 +1,12 @@
-import {sceneOptions} from './scene-options.mjs';
+import {normalizeDesktopPreferences} from './uv-selection-geometry.mjs';
 
 export const preferenceKey='arachne-paint-preferences-v1';
-export const preferenceDefaults=Object.freeze({density:'compact',motion:'system',startupArea:'last',autoDetail:true,detailDelay:900});
-export const brushDefaults=Object.freeze({worldRadius:.22,uvRadius:48,hardness:.75,opacity:1,pressure:true,mirror:false});
-const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
-function fields(raw,defaults){
-  if(!object(raw)||Object.keys(raw).some(key=>!Object.hasOwn(defaults,key)))throw Error('设置包含未知选项');
-  return {...defaults,...raw};
-}
-function number(value,min,max,integer=false){
-  if(!Number.isFinite(value)||value<min||value>max||integer&&!Number.isInteger(value))throw Error('设置数值超出范围');
-}
-export function normalizePreferences(raw={}){
-  const p=fields(raw,preferenceDefaults);
-  for(const [key,choices] of [['density',['compact','comfortable']],['motion',['system','full','reduced']],
-    ['startupArea',['last','modeling','material','drawing']]])if(!choices.includes(p[key]))throw Error('设置选项无效：'+key);
-  if(typeof p.autoDetail!=='boolean')throw Error('4K 预览开关无效');
-  number(p.detailDelay,300,5000,true);return p;
-}
-export function normalizeBrush(raw={}){
-  const b=fields(raw,brushDefaults);
-  for(const [key,min,max,integer] of [['worldRadius',.02,.65],['uvRadius',2,256,true],['hardness',0,1],['opacity',.05,1]])number(b[key],min,max,integer);
-  if(typeof b.pressure!=='boolean'||typeof b.mirror!=='boolean')throw Error('画笔开关无效');
-  return b;
-}
-export function normalizeSettingsBundle(raw){
-  if(!object(raw)||raw.version!==1||Object.keys(raw).some(k=>!['version','preferences','brush','display'].includes(k))||
-     !object(raw.preferences)||!object(raw.brush)||!object(raw.display))throw Error('请选择有效的阿拉克涅设置文件');
-  return {version:1,preferences:normalizePreferences(raw.preferences),brush:normalizeBrush(raw.brush),display:sceneOptions(raw.display)};
-}
+export const normalizePreferences=(raw={})=>normalizeDesktopPreferences('preferences',raw);
+export const normalizeBrush=(raw={})=>normalizeDesktopPreferences('brush',raw);
+export const normalizeSettingsBundle=raw=>normalizeDesktopPreferences('settings',raw);
+export const preferenceDefaults=Object.freeze(normalizePreferences());
+export const brushDefaults=Object.freeze(normalizeBrush());
+
 export function loadPreferences(storage){
   try{return normalizePreferences(JSON.parse(storage.getItem(preferenceKey))||{});}catch{return {...preferenceDefaults};}
 }

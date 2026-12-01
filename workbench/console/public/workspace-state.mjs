@@ -1,25 +1,18 @@
 // Area = layout leaf; editor state is local, project content never enters this tree.
+import {normalizeDesktopPreferences} from './uv-selection-geometry.mjs';
+
 const clone=value=>structuredClone(value),epsilon=1e-8;
-export const workspaceNames=Object.freeze({modeling:'建模',material:'材质',drawing:'绘制'});
-export const editorNames={viewport:'三维视口',image:'二维图像编辑器',uv:'UV 编辑器',renderResult:'渲染结果',shader:'材质节点编辑器',scene:'大纲视图',properties:'材质属性',layers:'材质图层',imageProperties:'图像属性',imageLayers:'图像图层',library:'资源库',renderSettings:'属性编辑器',console:'AI 控制台'};
+const {workspaces,editors}=normalizeDesktopPreferences('catalog',null);
+export const workspaceNames=Object.freeze(workspaces);
+export const editorNames=editors;
 export function area(editor='viewport',id=crypto.randomUUID(),state={}){return {kind:'area',id,editor,states:{[editor]:clone(state)}};}
 export function split(axis,first,second,ratio=.5,id=crypto.randomUUID()){return {kind:'split',id,axis,ratio,first,second};}
 export function leaves(node){return node.kind==='area'?[node]:[...leaves(node.first),...leaves(node.second)];}
 export function findNode(node,id){return node.id===id?node:node.kind==='split'?(findNode(node.first,id)||findNode(node.second,id)):null;}
 export function replaceNode(node,id,replacement){if(node.id===id)return replacement;if(node.kind==='area')return node;return {...node,first:replaceNode(node.first,id,replacement),second:replaceNode(node.second,id,replacement)};}
 export function validateLayout(tree){
-  const ids=new Set();let count=0;
-  function visit(node,depth){
-    if(!node||depth>16||typeof node.id!=='string'||! /^[\w-]{1,100}$/.test(node.id)||ids.has(node.id))throw Error('区域布局编号无效');
-    ids.add(node.id);
-    if(node.kind==='area'){
-      if(++count>24||!Object.hasOwn(editorNames,node.editor)||!node.states||Array.isArray(node.states)||typeof node.states!=='object')throw Error('编辑器类型或区域数量无效');
-      return;
-    }
-    if(node.kind!=='split'||!['x','y'].includes(node.axis)||!Number.isFinite(node.ratio)||node.ratio<.05||node.ratio>.95)throw Error('区域分割比例无效');
-    visit(node.first,depth+1);visit(node.second,depth+1);
-  }
-  visit(tree,0);if(JSON.stringify(tree).length>1024*1024)throw Error('布局视图状态过大');return tree;
+  normalizeDesktopPreferences('tree',tree);
+  return tree;
 }
 // Workspace files describe the layout without including project-specific editor state.
 export function workspaceLayoutFile(layouts){

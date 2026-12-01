@@ -132,6 +132,9 @@ mod path_trace_delivery;
 mod png_header;
 mod render_options;
 mod render_preferences;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../desktop_preferences.rs"]
+mod desktop_preferences;
 mod render_project;
 mod render_texture_atlas;
 mod render_visibility;
@@ -853,6 +856,21 @@ mod wasm {
         match source_materials::process(bytes) {
             Ok(result) => reply(&result),
             Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    /// # Safety
+    /// Input is readable for length initialized bytes.
+    #[no_mangle]
+    pub unsafe extern "C" fn process_desktop_preferences(pointer: *const u8, length: usize) -> u64 {
+        let input = unsafe { std::slice::from_raw_parts(pointer, length) };
+        let parsed = serde_json::from_slice::<(&str, serde_json::Value)>(input);
+        match parsed {
+            Ok((operation, value)) => match crate::desktop_preferences::normalize(operation, &value) {
+                Ok(value) => reply(&serde_json::json!({"value": value})),
+                Err(error) => reply(&serde_json::json!({"error":error})),
+            },
+            Err(_) => reply(&serde_json::json!({"error":"本机工作区设置请求无效"})),
         }
     }
 

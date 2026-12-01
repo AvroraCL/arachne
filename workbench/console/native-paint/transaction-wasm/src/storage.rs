@@ -1,7 +1,7 @@
 //! Dispatch native storage calls. The caller keeps the project mutation and
 //! its revision check on the same service thread.
 
-use crate::{history, job_records, project_assets, project_catalog, transaction as files};
+use crate::{desktop_profile, history, job_records, project_assets, project_catalog, transaction as files};
 use files::Failure;
 use serde_json::value::RawValue;
 use std::{
@@ -100,6 +100,9 @@ fn execute(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
     }
 
     match action {
+        "load-settings" | "save-settings" | "load-layout" | "save-layout" => {
+            desktop_profile::request(action, args).map(Some)
+        }
         "catalog" => project_catalog::list_projects(args).map(Some),
         "read" => project_catalog::open_project(args).map(Some),
         "history" => {
