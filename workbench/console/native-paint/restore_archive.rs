@@ -7,7 +7,9 @@ use arachne_paint::asset_png::{asset_png_dimensions, ASSET_LIMIT};
 #[cfg(test)]
 use arachne_paint::asset_png::INVALID_ASSET_PNG;
 use arachne_paint::registered_uv_matches;
+use indexmap::IndexMap;
 use serde::Serialize;
+use serde_json::value::{to_raw_value, RawValue};
 use serde_json::{Map, Value};
 use arachne_paint::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
@@ -26,7 +28,7 @@ const BAD_ZIP: &str = "涂装交付包损坏或格式无效";
 const FINGERPRINT: &str = "交付包内容指纹不一致";
 const ENTRY_LIMIT: &str = "交付包文件超出导入大小限制";
 const PNG_LIMIT: u64 = 72 * MIB;
-const RESTORE_ASSET_HASH: &str = "恢复时素材指纹变化";
+pub(crate) const RESTORE_ASSET_HASH: &str = "恢复时素材指纹变化";
 const MAPS: [&str; 8] = ["BaseColor", "metallic", "roughness", "normal", "height", "emission", "alpha", "ao"];
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -373,7 +375,9 @@ fn asset_label(asset: &Value) -> Result<(&str, Option<&str>)> {
     Ok((label, purpose.map(|_| "selection")))
 }
 
-fn unpack_assets(input: &mut Input, output: &Path, paint: &Value, editable: &Value, hashes: &Object) -> Result<()> {
+fn unpack_assets<'a>(
+    input: &mut Input, output: &Path, paint: &'a Value, editable: &Value, hashes: &Object,
+) -> Result<BTreeMap<&'a str, RestoredAsset<'a>>> {
     let assets = object(field(paint, "assets")?)?;
     require(number(field(editable, "assetCount")?)? == assets.len() as u64, INVALID)?;
     let mut index = BTreeMap::new();
@@ -392,12 +396,32 @@ fn unpack_assets(input: &mut Input, output: &Path, paint: &Value, editable: &Val
         let path = output.join(&file);
         input.extract(&member, ASSET_LIMIT, id, &path)?;
         let (width, height) = asset_png_dimensions(BufReader::new(File::open(path)?), bytes, &mut input.buffer)?;
-        index.insert(id, RestoredAsset { id, file, sha256: id, name, width, height, purpose });
+        index.insert(id.as_str(), RestoredAsset { id, file, sha256: id, name, width, height, purpose });
     }
     let metadata = OpenOptions::new().write(true).create_new(true).open(output.join("assets.json"))?;
     let mut metadata = io::BufWriter::new(metadata);
     serde_json::to_writer(&mut metadata, &index)?;
     metadata.flush()?;
+    Ok(index)
+}
+
+fn write_restore_manifest(
+    original: &[u8], assets: &BTreeMap<&str, RestoredAsset<'_>>, output: &Path,
+) -> Result<()> {
+    type Fields<'a> = IndexMap<String, &'a RawValue>;
+    // Borrow nested paint, stroke and model records without rewriting their order.
+    let mut manifest: Fields<'_> = serde_json::from_slice(original)?;
+    let mut paint: Fields<'_> = serde_json::from_str(manifest["paint"].get())?;
+    let original_assets: Fields<'_> = serde_json::from_str(paint["assets"].get())?;
+    let checked: IndexMap<_, _> = original_assets.keys().map(|id| (id, &assets[id.as_str()])).collect();
+    let checked = to_raw_value(&checked)?;
+    paint.insert("assets".into(), &checked);
+    let paint = to_raw_value(&paint)?;
+    manifest.insert("paint".into(), &paint);
+    let file = OpenOptions::new().write(true).create_new(true).open(output.join("restore.json"))?;
+    let mut file = io::BufWriter::new(file);
+    serde_json::to_writer(&mut file, &manifest)?;
+    file.flush()?;
     Ok(())
 }
 
@@ -433,10 +457,8 @@ pub(crate) fn unpack(archive: &Path, output: &Path) -> Result<()> {
                 digest(field(entry, "uvSha256")?)?)?;
         }
     }
-    unpack_assets(&mut input, output, paint, field(&report, "editable")?, hashes)?;
-    let mut file = OpenOptions::new().write(true).create_new(true).open(output.join("manifest.json"))?;
-    file.write_all(&manifest_bytes)?;
-    Ok(())
+    let assets = unpack_assets(&mut input, output, paint, field(&report, "editable")?, hashes)?;
+    write_restore_manifest(&manifest_bytes, &assets, output)
 }
 
 pub(crate) fn copy_assets(staging: &Path, destination: &Path) -> Result<()> {
@@ -565,7 +587,7 @@ mod tests {
         assert_eq!(unpack(&archive, &dst).unwrap_err().to_string(), "不支持的属性");
         write(&manifest, None);
         unpack(&archive, &dst).unwrap();
-        assert_eq!(fs::read(dst.join("manifest.json")).unwrap(), bytes);
+        assert_eq!(fs::read(dst.join("restore.json")).unwrap(), bytes);
         let mut zip = fs::read(&archive).unwrap();
         let name = b"Editable/manifest.json";
         let positions: Vec<_> = zip.windows(name.len()).enumerate().filter_map(|(i, v)| (v == name).then_some(i)).collect();

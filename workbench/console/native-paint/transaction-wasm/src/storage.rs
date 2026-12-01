@@ -3,6 +3,7 @@
 
 use crate::{desktop_profile, history, job_records, project_assets, project_catalog, transaction as files};
 use files::Failure;
+use crate::project_catalog::CatalogSource;
 use serde_json::value::RawValue;
 use std::{
     io::{self, Read, Write},
@@ -65,6 +66,20 @@ pub fn run(root: &Path) -> io::Result<()> {
     let mut request = Vec::new();
     io::stdin().lock().read_to_end(&mut request)?;
     write_reply(call(root, &request))
+}
+
+pub fn registered_project_sources(
+    root: &Path, layout: &RawValue, material: &str, preferred: &[String],
+) -> io::Result<Vec<CatalogSource>> {
+    let layout = serde_json::from_str(layout.get())?;
+    let (sources, host_error) = files::with_root(root, || {
+        project_catalog::registered_sources(&layout, material, preferred)
+    });
+    if let Some(error) = host_error {
+        return Err(error);
+    }
+    sources.map_err(|_| io::Error::other("无法读取登记工程目录"))?
+        .ok_or_else(|| io::Error::other("登记路径无效或越出工作区"))
 }
 
 pub fn publish_project(root: &Path, stage: &str, project: &[u8]) -> io::Result<()> {

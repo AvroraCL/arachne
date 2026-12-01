@@ -20,12 +20,13 @@ import fsp from 'node:fs/promises';
 import {sha256File,verifyFileBatch,paintBakeFiles} from './file-fingerprint.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {constants as buffers} from 'node:buffer';
 import {isDeepStrictEqual,promisify} from 'node:util';
 import {execFile} from 'node:child_process';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
-import {ROOT,list,read,commit,forkProject,projectDir,hash,atomic} from './store.mjs';
-import {resolveSource} from './workspace-paths.mjs';
+import {ROOT,read,commit,forkProject,projectDir,hash,atomic} from './store.mjs';
+import {workspacePathLayout} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
 import {seedGlbSlotMaps,installGlbRegistration} from './model-registration.mjs';
 import {planMeshMapOperation,installProjectSlotAssets,checkProjectPngSnapshot,publishProjectPreparedAssets,
@@ -1078,38 +1079,28 @@ function validateRestoredLayers(layers){
     }
   }
 }
-async function restoreArchiveFiles(args,fallback,{signal,maxBuffer=256*1024}={}){
-  try{
-    const {stdout}=await renderTextFile(paintToolsExecutable(),args,{windowsHide:true,timeout:120_000,maxBuffer,signal});
-    return stdout;
-  }catch(error){
-    signal?.throwIfAborted();
+async function restoreArchiveFiles(args,fallback,{input,signal,maxBuffer=256*1024}={}){
+  signal?.throwIfAborted();
+  const task=renderTextFile(paintToolsExecutable(),args,{windowsHide:true,timeout:120_000,maxBuffer,signal});
+  const writing=input===undefined?Promise.resolve():pipeline(Readable.from([JSON.stringify(input)]),task.child.stdin);
+  const [result,sent]=await Promise.allSettled([task,writing]);
+  signal?.throwIfAborted();
+  if(result.status==='rejected'){
+    const error=result.reason;
     const reason=error.stderr?.trim().split(/\r?\n/).at(-1);
-    throw Error(reason&&/^[\u4e00-\u9fff]/.test(reason)?reason:fallback);
+    throw Error(reason&&/^[\u4e00-\u9fff]/.test(reason)?reason:fallback,{cause:error});
   }
-}
-async function registrationFingerprints(sources,folder,signal){
-  if(!sources.length)return [];
-  const file=path.join(folder,'.registration-fingerprints.json');
-  const config=await fsp.open(file,'wx');
-  try{
-    try{await config.writeFile(JSON.stringify(sources),{signal});}
-    finally{await config.close();}
-    const output=await restoreArchiveFiles(['registration-fingerprints',file],'无法计算模型登记指纹',
-      {signal,maxBuffer:Math.max(256*1024,68*sources.length+2)});
-    return JSON.parse(output);
-  }finally{await fsp.rm(file,{force:true});}
+  if(sent.status==='rejected')throw Error(fallback,{cause:sent.reason});
+  return result.value.stdout;
 }
 export async function restorePaint(archive,scratch){
   const folder=path.join(scratch,'editable');
   fs.mkdirSync(folder);
   await restoreArchiveFiles(['unpack-project',archive,folder],'无法读取涂装 ZIP');
-  const manifest=JSON.parse(await fsp.readFile(path.join(folder,'manifest.json'),'utf8'));
+  const manifest=JSON.parse(await fsp.readFile(path.join(folder,'restore.json'),'utf8'));
   const {geometry}=manifest;
-  const {base,baseChannels,layers,textFonts:projectFonts,surfaceBindings,materialGraph,materials,brushes,imageDocuments,objectNames,sourceMaterials,textureSets}=manifest.paint;
+  const {base,baseChannels,layers,assets,textFonts:projectFonts,surfaceBindings,materialGraph,materials,brushes,imageDocuments,objectNames,sourceMaterials,textureSets}=manifest.paint;
   validateRestoredLayers(layers);
-  const checkedAssets=JSON.parse(await fsp.readFile(path.join(folder,'assets.json'),'utf8'));
-  const assets=Object.fromEntries(Object.keys(manifest.paint.assets).map(id=>[id,checkedAssets[id]]));
   const paint={base,...(projectFonts?{textFonts:projectFonts}:{}),...(imageDocuments?{imageDocuments}:{}),...(baseChannels!==undefined?{baseChannels}:{}),layers,assets,...(materials?{materials}:{}),...(brushes?{brushes}:{}),...(materialGraph?{materialGraph}:{}),...(surfaceBindings?{surfaceBindings}:{})};
   if(textureSets!==undefined){
     for(const name of checkedTextureSetNames(textureSets))validateRestoredLayers(textureSets[name].layers);
@@ -1119,21 +1110,13 @@ export async function restorePaint(archive,scratch){
   if(objectNames!==undefined){validateObjectNames(objectNames);paint.objectNames=objectNames;}
   Object.assign(paint,normalizeProjectRender(manifest.paint,true));
   validate({paint},{unpackBlocks:true});
-  const candidates=[];
-  const knownSources=new Map(list({includeSource:true}).map(({id,source})=>[id,source]));
-  for(const id of new Set([nativeDemoProjectId,demoProjectId,...knownSources.keys()])){
-    const stored=knownSources.get(id);
-    if(stored&&(stored.material!==geometry.material||stored.bindingVersion!==2))continue;
-    let s;
-    try{s=stored?resolveSource(stored):read(id).source;}
-    catch(error){if(['ENOENT','EINVALIDPROJECT'].includes(error.code))continue;throw error;}
-    if(s.material===geometry.material&&s.bindingVersion===2&&s.files?.[s.reviewSource]===geometry.modelSha256)
-      candidates.push({id,source:s});
-  }
-  const fingerprints=await registrationFingerprints(candidates.map(candidate=>candidate.source),folder);
+  const candidates=JSON.parse(await restoreArchiveFiles(
+    ['find-archive-sources',path.dirname(projectDir(nativeDemoProjectId))],'无法查找匹配的登记工程',{
+      input:{geometry,layout:workspacePathLayout(),preferred:[nativeDemoProjectId,demoProjectId]},
+      maxBuffer:buffers.MAX_STRING_LENGTH
+    }));
   let source;
-  for(const [index,{id,source:registered}] of candidates.entries()){
-    if(fingerprints[index]!==geometry.registrationSha256)continue;
+  for(const {id,source:registered} of candidates){
     let candidate;
     try{candidate=read(id);}
     catch(error){if(['ENOENT','EINVALIDPROJECT'].includes(error.code))continue;throw error;}
@@ -1162,18 +1145,16 @@ export async function restorePaint(archive,scratch){
          doc.source.format==='glb'&&doc.modeling.modelSha256!==geometry.modelSha256)
         throw Error('建模修改指纹与工程副本不一致');
     }
-    const prepareAssets=Object.keys(assets).length
-      ? destination=>restoreArchiveFiles(['copy-restored-assets',folder,destination],'无法恢复涂装素材')
-      : undefined;
-    return forkProject(source.id,doc,manifest.name,{prepareAssets});
+    return forkProject(source.id,doc,manifest.name,{
+      restoredPaintSource:Object.keys(assets).length?folder:undefined
+    });
   };
   if(source)return restore(source);
   const registration=path.join(folder,'registration');
   if(fs.existsSync(registration))return installGlbRegistration(registration,async candidate=>{
-    const s=candidate.source;
-    const [fingerprint]=await registrationFingerprints([s],folder);
-    if(s.material!==geometry.material||s.files[s.reviewSource]!==geometry.modelSha256||
-       fingerprint!==geometry.registrationSha256)throw Error('包内登记模型与工程清单不一致');
+    await restoreArchiveFiles(['check-archive-source'],'包内登记模型与工程清单不一致',{
+      input:[geometry,candidate.source]
+    });
     await checkRegisteredSource(candidate);
     return restore(candidate);
   });

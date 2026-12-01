@@ -5,8 +5,7 @@ use serde_json::value::RawValue;
 use arachne_paint::file_hash::digest_hex;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::{self, BufReader, Write};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path};
 
 #[derive(Deserialize)]
@@ -130,21 +129,53 @@ pub(crate) fn fingerprint(source: &Source) -> io::Result<String> {
     Ok(digest_hex(Sha256::digest(serde_json::to_vec(&record)?)))
 }
 
-pub(crate) fn write_fingerprints(
-    input: &Path,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchiveGeometry {
+    material: String,
+    model_sha256: String,
+    registration_sha256: String,
+}
+
+impl ArchiveGeometry {
+    fn matches(&self, source: &RawValue) -> io::Result<bool> {
+        let Ok(source) = serde_json::from_str::<Source>(source.get()) else { return Ok(false) };
+        Ok(source.material == self.material
+            && source.files.get(&source.review_source) == Some(&self.model_sha256)
+            && fingerprint(&source)? == self.registration_sha256)
+    }
+}
+
+pub(crate) fn find_archive_sources(
+    projects: &Path,
+    input: impl Read,
     output: impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let sources: Vec<Box<RawValue>> = serde_json::from_reader(BufReader::new(File::open(input)?))?;
-    let hashes = sources
-        .iter()
-        .map(|raw| {
-            let Ok(source) = serde_json::from_str(raw.get()) else {
-                return Ok(None);
-            };
-            fingerprint(&source).map(Some)
-        })
-        .collect::<io::Result<Vec<_>>>()?;
-    serde_json::to_writer(output, &hashes)?;
+    #[derive(Deserialize)]
+    struct Request {
+        layout: Box<RawValue>,
+        preferred: Vec<String>,
+        geometry: ArchiveGeometry,
+    }
+    let Request { layout, preferred, geometry } = serde_json::from_reader(input)?;
+    let candidates = arachne_project_transaction::registered_project_sources(
+        projects, &layout, &geometry.material, &preferred,
+    )?;
+    let mut matches = Vec::new();
+    for candidate in candidates {
+        if geometry.matches(&candidate.source)? {
+            matches.push(candidate);
+        }
+    }
+    serde_json::to_writer(output, &matches)?;
+    Ok(())
+}
+
+pub(crate) fn check_archive_source(input: impl Read) -> Result<(), Box<dyn std::error::Error>> {
+    let (geometry, source): (ArchiveGeometry, Box<RawValue>) = serde_json::from_reader(input)?;
+    if !geometry.matches(&source)? {
+        return Err("包内登记模型与工程清单不一致".into());
+    }
     Ok(())
 }
 

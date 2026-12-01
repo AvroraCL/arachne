@@ -21,6 +21,7 @@ struct Request {
     updated: String,
     copy_paint_assets: bool,
     paint_assets_source: Option<PathBuf>,
+    restored_paint_source: Option<PathBuf>,
     draft: bool,
 }
 
@@ -227,6 +228,15 @@ fn execute(projects: &Path, mut request: Request) -> Result<Fork> {
     let assets = stage.directory.as_ref().unwrap().join("assets");
     fs::create_dir(&assets)?;
     materialize_assets(&request, &assets)?;
+    if let Some(source) = &request.restored_paint_source {
+        crate::restore_archive::copy_assets(source, &assets).map_err(|error| {
+            if error.to_string() == crate::restore_archive::RESTORE_ASSET_HASH {
+                CopyError::from(crate::restore_archive::RESTORE_ASSET_HASH)
+            } else {
+                CopyError::from("无法恢复涂装素材")
+            }
+        })?;
+    }
     let document = &mut request.snapshot;
     document.shift_remove("strokeSaveReceipts");
     document.insert("id".into(), serde_json::value::to_raw_value(&id).unwrap());

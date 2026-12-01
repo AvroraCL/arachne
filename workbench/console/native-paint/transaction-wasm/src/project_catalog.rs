@@ -52,6 +52,10 @@ struct Listed {
 
 pub(crate) fn list_projects(request: &[u8]) -> Result<Vec<u8>, Failure> {
     let include_source: bool = serde_json::from_slice(request).map_err(|_| Failure::Invalid)?;
+    serde_json::to_vec(&list_records(include_source)?).map_err(|_| Failure::Invalid)
+}
+
+fn list_records(include_source: bool) -> Result<Vec<Listed>, Failure> {
     let entries = directory_names("", true)?;
     let mut projects = Vec::new();
     for id in entries {
@@ -94,7 +98,40 @@ pub(crate) fn list_projects(request: &[u8]) -> Result<Vec<u8>, Failure> {
             .partial_cmp(&b.created)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    serde_json::to_vec(&projects).map_err(|_| Failure::Invalid)
+    Ok(projects)
+}
+
+#[derive(Serialize)]
+pub struct CatalogSource {
+    pub id: String,
+    pub source: Box<RawValue>,
+}
+
+pub(crate) fn registered_sources(
+    layout: &Layout, material: &str, preferred: &[String],
+) -> Result<Option<Vec<CatalogSource>>, Failure> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Binding {
+        material: String,
+        binding_version: f64,
+    }
+
+    let mut projects = list_records(true)?;
+    projects.sort_by_key(|project| {
+        preferred.iter().position(|id| id == &project.id).unwrap_or(preferred.len())
+    });
+    let mut resolved = Vec::new();
+    for project in projects {
+        let raw = project.source.as_ref().expect("catalog read includes source");
+        let Ok(binding) = serde_json::from_str::<Binding>(raw.get()) else { continue };
+        if binding.material != material || binding.binding_version != 2.0 {
+            continue;
+        }
+        let Some(source) = layout.map_raw_source(raw, false) else { return Ok(None) };
+        resolved.push(CatalogSource { id: project.id, source });
+    }
+    Ok(Some(resolved))
 }
 
 #[derive(Serialize)]

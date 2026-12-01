@@ -146,13 +146,15 @@ fn main() -> ExitCode {
         [command, directory, family @ ..] if command == "generate-icc-profiles" && family.len() <= 1 =>
             icc_profiles::generate(Path::new(directory), family.first().map_or("all", |value| value.to_str().unwrap_or_default())),
         [command, archive, output] if command == "unpack-project" => restore_archive::unpack(Path::new(archive), Path::new(output)),
-        [command, staging, output] if command == "copy-restored-assets" => restore_archive::copy_assets(Path::new(staging), Path::new(output)),
         [command, config, output, flags @ ..] if command == "copy-migrated-assets"
             && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
             if !flags.is_empty() { watch_owner(); }
             arachne_paint::copy_migrated_assets(Path::new(config), Path::new(output))
         }
-        [command, config] if command == "registration-fingerprints" => registration_fingerprint::write_fingerprints(Path::new(config), io::stdout().lock()),
+        [command, projects] if command == "find-archive-sources" =>
+            registration_fingerprint::find_archive_sources(Path::new(projects), io::stdin().lock(), io::stdout().lock()),
+        [command] if command == "check-archive-source" =>
+            registration_fingerprint::check_archive_source(io::stdin().lock()),
         [command, folder, input] if command == "describe-glb-registration" =>
             arachne_paint::write_glb_description(Path::new(folder), Path::new(input), io::BufWriter::new(io::stdout().lock())),
         [command, folder, input, id] if command == "describe-glb-project" =>
@@ -320,7 +322,7 @@ fn main() -> ExitCode {
                 None => Err("控制台进程或地址无效".into()),
             }
         }
-        _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project|prepare-editable|paint-glb|model-glb|registration-fingerprints CONFIG、unpack-project ZIP OUTPUT、copy-restored-assets STAGING OUTPUT、",
+        _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project|prepare-editable|paint-glb|model-glb|find-archive-sources PROJECTS、check-archive-source、unpack-project ZIP OUTPUT、",
             "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、verify-files、personal-library-files、personal-library-index、image-selection、image-selection-preview、check-runtime KERNEL [FILE ...]、",
             "demo-glb GLB、seed-native-demo CONSOLE TIMESTAMP、stage-release-demo CONSOLE WORKSPACE TIMESTAMP、stage-release-blender CONSOLE WORKSPACE、install-release-demo CONSOLE DATA、primitive-glb KIND NAME、glb-register CONFIG、describe-glb-registration FOLDER INPUT、describe-glb-project FOLDER INPUT ID、install-glb-registration DATA STAGING、register-primitive DATA KIND NAME --owned、import-model-registration CONFIG --owned、gltf-embed CONFIG、install-legacy-glb CONFIG、legacy-topology CONFIG、legacy-viewport CONFIG、legacy-atlas CACHE、legacy-guides FOLDER、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
             "material-images|material-profiles|bake-material-fills|document-photo CONFIG、prepare-material-maps CONFIG --owned、prepare-document-photo CONFIG ENCODED_LENGTH、prepare-png-upload DIRECTORY、generate-icc-profiles DIRECTORY [FAMILY]、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、run-blender ROLE CONSOLE [ARGS ...]、resolve-blender PLATFORM、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...] 或 claim-service-profile DATA PID URL").into()),
