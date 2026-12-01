@@ -270,20 +270,16 @@ impl Tree<'_> {
     }
 
     fn material_validate(&self) -> Value {
-        let invalid_anchors = self
-            .layers
-            .iter()
-            .enumerate()
-            .filter(|(index, layer)| {
-                layer.anchor_sources.iter().flatten().any(|id| {
-                    !self
-                        .anchor_sources(*index)
-                        .any(|source| self.layers[source].id == *id)
-                })
-            })
-            .map(|(index, _)| index)
+        let invalid_anchors = (0..self.layers.len())
+            .filter(|&index| self.has_invalid_material_anchor(index))
             .collect::<Vec<_>>();
         json!({"order":self.ordered,"invalidAnchors":invalid_anchors})
+    }
+
+    pub(super) fn has_invalid_material_anchor(&self, index: usize) -> bool {
+        self.layers[index].anchor_sources.iter().flatten().any(|id| {
+            !self.anchor_sources(index).any(|source| self.layers[source].id == *id)
+        })
     }
 }
 

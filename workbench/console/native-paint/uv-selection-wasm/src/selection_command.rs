@@ -24,7 +24,7 @@ pub unsafe extern "C" fn valid_selection_outline_chunk(
             .all(|byte| byte.is_ascii_digit() || matches!(byte, b'M' | b'H' | b'V' | b' '))
 }
 
-fn vector<const N: usize>(value: &Value) -> Option<[f64; N]> {
+pub(super) fn vector<const N: usize>(value: &Value) -> Option<[f64; N]> {
     let values = value.as_array()?;
     if values.len() != N {
         return None;

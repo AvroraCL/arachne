@@ -59,6 +59,8 @@ mod live_textures;
 mod live_patch;
 mod live_windows;
 mod material_graph;
+mod material_stack;
+mod paint_stroke;
 mod model_aliases;
 mod model_binding;
 mod model_bounds;
@@ -395,6 +397,23 @@ mod wasm {
     pub unsafe extern "C" fn validate_drawing_strokes(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::drawing_validation::strokes::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn material_stack_schema() -> u64 {
+        reply(super::material_stack::schema())
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn validate_material_stack(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::material_stack::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn validate_paint_stroke(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::paint_stroke::process(bytes))
     }
 
     #[no_mangle]

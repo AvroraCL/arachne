@@ -931,14 +931,8 @@ export function validBrushTipGeometry({angle,roundness,scatter,grain,seed}){
   return Boolean(kernel.valid_brush_tip(...[angle,roundness,scatter,grain,seed].map(numericInput)));
 }
 
-export function validBrushPathGeometry(stroke,image,path){
-  const {stamps,breaks,uv,mirrorX,pressureMode,radius,hardness,opacity,flow,spacing}=stroke;
-  if(!Array.isArray(stamps)||breaks!==undefined&&!Array.isArray(breaks)||
-     uv!==undefined&&uv!==true||mirrorX!==undefined&&typeof mirrorX!=='boolean'||
-     pressureMode!==undefined&&!['size','both'].includes(pressureMode))return false;
+function validBrushSamples(stamps,breaks,uv){
   const breakCount=breaks?.length??0,stampCount=stamps.length;
-  if(!kernel.valid_brush_settings(...[radius,hardness,opacity,flow,spacing].map(numericInput),uv===true,image,
-    mirrorX!==undefined,pressureMode!==undefined,path,stampCount,breakCount))return false;
   const width=uv?3:7,data=coordinates(breakCount+stampCount*(width+1));
   let length=0;
   for(const index of breaks??[])data[length++]=numericInput(index);
@@ -947,7 +941,32 @@ export function validBrushPathGeometry(stroke,image,path){
     data[length++]=stamp.length;
     for(const value of stamp)data[length++]=numericInput(value);
   }
-  return Boolean(kernel.valid_brush_samples(coordinatePointer,length,breakCount,stampCount,uv===true));
+  return Boolean(kernel.valid_brush_samples(coordinatePointer,length,breakCount,stampCount,uv));
+}
+
+export function validBrushPathGeometry(stroke,image,path){
+  const {stamps,breaks,uv,mirrorX,pressureMode,radius,hardness,opacity,flow,spacing}=stroke;
+  if(!Array.isArray(stamps)||breaks!==undefined&&!Array.isArray(breaks)||
+     uv!==undefined&&uv!==true||mirrorX!==undefined&&typeof mirrorX!=='boolean'||
+     pressureMode!==undefined&&!['size','both'].includes(pressureMode))return false;
+  const breakCount=breaks?.length??0,stampCount=stamps.length;
+  if(!kernel.valid_brush_settings(...[radius,hardness,opacity,flow,spacing].map(numericInput),uv===true,image,
+    mirrorX!==undefined,pressureMode!==undefined,path,stampCount,breakCount))return false;
+  return validBrushSamples(stamps,breaks,uv===true);
+}
+
+export function validatePaintStroke(stroke,mask,image=false){
+  let header=stroke;
+  if(stroke&&typeof stroke==='object'&&!Array.isArray(stroke)){
+    const {stamps,breaks,...properties}=stroke;
+    header=properties;
+    if(Object.hasOwn(stroke,'stamps'))header.stamps=Array.isArray(stamps)?stamps.length:null;
+    if(Object.hasOwn(stroke,'breaks'))header.breaks=Array.isArray(breaks)?breaks.length:null;
+  }
+  const samples=projectJSON('validate_paint_stroke',{stroke:header,mask,image});
+  // The header check bounds the sample buffer before packing it.
+  if(samples&&!validBrushSamples(stroke.stamps,stroke.breaks,stroke.uv===true))
+    throw Error('表面笔触参数无效');
 }
 
 export function modelUploadLimit(){
@@ -1229,6 +1248,12 @@ export function penPathAnchorLimit(){
 }
 export const processMaterialGraph=request=>projectJSON('process_material_graph',request);
 export const processPaintMaterials=request=>projectJSON('process_paint_materials',request);
+let stackSchema;
+export function materialStackSchema(){
+  requireKernel();
+  return stackSchema??=kernelReply(kernel.material_stack_schema(),readProjectJSON);
+}
+export const validateMaterialStackProperties=request=>projectJSON('validate_material_stack',request);
 let graphSchema;
 export const materialGraphSchema=()=>graphSchema??=processMaterialGraph({action:'schema',domain:'f_16xl'});
 export const processProjectLibrary=request=>projectJSON('process_project_library',request);

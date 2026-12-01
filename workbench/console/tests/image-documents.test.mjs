@@ -483,6 +483,10 @@ test('live requests validate mixed stroke targets, image windows and material pr
  assert.equal(batch.paint.imageDocuments.doc.layers[0].strokes[0].color,'#dd2255');
  assert.equal(batch.paint.imageDocuments.doc.layers[1].maskStrokes[0].value,.25);
  assert.equal(paint.imageDocuments.doc.layers[0].strokes,undefined);
+ const path={uv:true,stamps:[[.15,.15,.4],[.2,.2,1]],breaks:[1],radius:.01,hardness:.45,opacity:.8,
+   color:'#dd2255',erase:false,flow:.2,spacing:.18,tip:{angle:15,roundness:.8,scatter:0,grain:.3,seed:4}};
+ assert.deepEqual(image({operation:{...ink,stroke:path}}).paint.imageDocuments.doc.layers[0].strokes[0].stamps,path.stamps);
+ assert.throws(()=>image({operation:{...ink,stroke:{...path,breaks:[2]}}}),/表面笔触参数无效/);
  assert.throws(()=>image({operations:[ink,{...mask,documentId:'other'}]}),/同一文档/);
  assert.throws(()=>image({operation:ink,operations:[mask]}),/笔触批次无效/);
  assert.throws(()=>image({operations:Array(17).fill(ink)}),/笔触批次无效/);
@@ -496,6 +500,18 @@ test('live requests validate mixed stroke targets, image windows and material pr
  assert.throws(()=>material({operation:{op:'base',patch:{color:'#334455'}},resolution:4096}),/4K 实时预览仅接受/);
  assert.throws(()=>material({rawLayer:true,pickUv:[.5,.5]}),/图层缩略图/);
  assert.deepEqual(material({pickUv:[.5,1]}).pickUv,[.5,1]);
+ const channels={color:true,metallic:false,roughness:true};
+ paint.layers.push({id:'surface',kind:'paint',name:'片材',visible:true,opacity:1,values:paint.base,channels});
+ const hit=[0,0,0,0,0,1],stamps=[[...hit,.65]];
+ const world={op:'stroke',id:'surface',target:'material',
+   stroke:{radius:.05,hardness:.8,opacity:1,channels,values:paint.base,erase:false,stamps,mirrorX:true}};
+ assert.deepEqual(material({operation:world}).paint.layers[0].strokes[0].stamps,stamps);
+ assert.throws(()=>material({operation:{...world,stroke:{...world.stroke,values:{...paint.base,roughness:2}}}}),
+   /表面笔触参数无效/);
+ const region={...world,target:'mask',stroke:{region:'polygon',hit,value:.6,opacity:.8}};
+ assert.equal(material({operation:region}).paint.layers[0].maskStrokes[0].value,.6);
+ assert.throws(()=>material({operation:{...region,stroke:{...region.stroke,hit:Array(6).fill(0)}}}),
+   /蒙版填充区域无效/);
 });
 test('paired move snapshot keeps individual native pixels and layer order',async t=>{
  const paint=defaults();edit(paint,'create');

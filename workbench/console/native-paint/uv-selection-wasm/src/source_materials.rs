@@ -32,7 +32,7 @@ fn ranged(value: &Value, low: f64, high: f64) -> bool {
         .is_some_and(|number| (low..=high).contains(&number))
 }
 
-fn check_projector(projector: Option<&Value>) -> Result<()> {
+pub(super) fn check_projector(projector: Option<&Value>) -> Result<()> {
     const INVALID: &str = "三维投影变换无效";
     let fields = fields(
         projector,

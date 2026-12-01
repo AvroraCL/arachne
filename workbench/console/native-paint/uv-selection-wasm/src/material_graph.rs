@@ -22,6 +22,10 @@ pub(super) fn valid_paint_channel(key: &str) -> bool {
     SCHEMA.ui["channels"].get(key).is_some()
 }
 
+pub(super) fn paint_channel_type(key: &str) -> Option<&'static str> {
+    SCHEMA.ui["channels"][key]["type"].as_str()
+}
+
 pub(super) fn valid_brush_image(asset: &Value) -> bool {
     let [width, height] = ["width", "height"].map(|key| asset[key].as_f64().unwrap_or(0.0));
     asset["purpose"] != "selection"
@@ -174,14 +178,14 @@ fn id(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
 }
 
-fn color(value: &Value) -> bool {
+pub(super) fn color(value: &Value) -> bool {
     value
         .as_str()
         .and_then(|s| s.strip_prefix('#'))
         .is_some_and(|s| s.len() == 6 && s.bytes().all(|c| c.is_ascii_hexdigit()))
 }
 
-fn asset_id(value: &str) -> bool {
+pub(super) fn asset_id(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()

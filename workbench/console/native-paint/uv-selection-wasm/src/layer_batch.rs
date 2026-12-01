@@ -115,6 +115,40 @@ pub(super) fn identifier(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
 }
 
+pub(super) fn material_topology(
+    properties: &[Value],
+) -> Result<(Vec<usize>, Vec<bool>), &'static str> {
+    let layers = properties
+        .iter()
+        .map(|value| {
+            Ok(Layer {
+                id: value["id"].as_str().ok_or("图层编号无效")?.into(),
+                kind: value["kind"].as_str().ok_or("图层属性无效")?.into(),
+                parent_id: if value["parentId"].is_null() {
+                    None
+                } else {
+                    Some(value["parentId"].as_str().ok_or(material::INVALID_TREE)?.into())
+                },
+                anchor_point: value["anchorPoint"] == true,
+                anchor_sources: value["maskEffects"].as_array().into_iter().flatten()
+                    .filter(|effect| effect["kind"] == "anchor")
+                    .filter_map(|effect| effect["source"].as_str())
+                    .map(|source| Some(source.to_owned()))
+                    .collect(),
+                ..Layer::default()
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if layers.iter().map(|layer| &layer.id).collect::<BTreeSet<_>>().len() != layers.len() {
+        return Err("图层编号重复");
+    }
+    let tree = Tree::build(&layers, true).map_err(|error| error.error)?;
+    let invalid_anchors = (0..layers.len())
+        .map(|index| tree.has_invalid_material_anchor(index))
+        .collect();
+    Ok((tree.ordered, invalid_anchors))
+}
+
 fn ids<'a>(input: &'a Value, max: usize, error: &'static str) -> Result<Vec<&'a str>, Error> {
     let list = input
         .as_array()

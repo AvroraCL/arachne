@@ -7,7 +7,7 @@ fn unit(value: f64) -> bool {
     (0.0..=1.0).contains(&value)
 }
 
-fn world_hit([x, y, z, nx, ny, nz]: [f64; 6]) -> bool {
+pub(super) fn world_hit([x, y, z, nx, ny, nz]: [f64; 6]) -> bool {
     [x, y, z].into_iter().all(|v| v.abs() <= 1000.0)
         && [nx, ny, nz].into_iter().all(|v| v.abs() <= 2.0)
         && nx.hypot(ny).hypot(nz) > 0.1

@@ -4,6 +4,8 @@ import {materialLayerDrop} from '../public/material-layer-drag.mjs';
 import {applyMaterialLayerArrangement,planMaterialLayers} from '../public/material-layer-plan.mjs';
 import {paintAnchorSources} from '../public/paint-layer-tree.mjs';
 import {smartMaterialPlacement} from '../public/smart-material-placement.mjs';
+import {newMaskEffect} from '../public/paint-mask-effects.mjs';
+import {validateProjectPaint} from '../paint.mjs';
 
 const layers=[
   {id:'bottom',kind:'fill'},{id:'middle',kind:'fill'},
@@ -56,4 +58,27 @@ test('material folders allow six parent levels and shelf placement shares inheri
  assert.equal(smartMaterialPlacement(nesting,'g4','inside'),null);
  assert.throws(()=>planMaterialLayers('materialArrange',[...nesting,{id:'free',kind:'fill'}],
    {ids:['free'],targetId:'g4',placement:'above'}),{status:423,message:'「文件夹 0」已锁定'});
+});
+
+test('project validation accepts scoped anchors and triplanar fills with the published mask controls',()=>{
+ const base={color:'#7b7f82',metallic:.2,roughness:.52};
+ const defaults={visible:true,opacity:1,values:{...base,normal:'#8080ff'},
+   channels:{color:true,metallic:true,roughness:true,normal:true}};
+ const source={...defaults,id:'source',kind:'paint',name:'来源',parentId:'folder',anchorPoint:true};
+ const coat={...defaults,id:'coat',kind:'fill',name:'外壳\ud800',parentId:'folder',
+   maskEffects:[{...newMaskEffect('edgeWear'),id:'wear'},
+     {...newMaskEffect('surfaceNoise'),id:'noise',blend:'max'},
+     {...newMaskEffect('anchor'),id:'anchor',source:'source',channel:'coverage'}],
+   channelBlend:{normal:'normalCombine'},fillProjection:{mode:'triplanar',scale:2,rotation:[0,15,0],blend:.5}};
+ const doc={source:{material:'Primary'},paint:{base,assets:{},layers:[],
+   textureSets:{Coat:{base,layers:[{id:'folder',kind:'group',name:'涂层',visible:true},source,coat]}}}};
+ assert.deepEqual(validateProjectPaint(doc),[]);
+ coat.maskEffects[1].seed=1.5;
+ assert.throws(()=>validateProjectPaint(doc),/几何蒙版生成器参数无效/);
+ coat.maskEffects[1].seed=6;
+ source.parentId=null;
+ assert.throws(()=>validateProjectPaint(doc),/同一文件夹/);
+ source.parentId='folder';
+ coat.channelBlend.normal='multiply';
+ assert.throws(()=>validateProjectPaint(doc),/所选通道不支持/);
 });

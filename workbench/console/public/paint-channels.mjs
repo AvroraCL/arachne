@@ -1,14 +1,10 @@
-import {materialGraphSchema,processPaintMaterials} from './uv-selection-geometry.mjs';
+import {materialGraphSchema,materialStackSchema,processPaintMaterials} from './uv-selection-geometry.mjs';
 
 // Stable legacy prefix: RGB, metal, rough, diagnostics. V2 appends the other maps.
 export const channelSpecs=materialGraphSchema().channels;
 export const paintChannels=Object.keys(channelSpecs),legacyChannels=paintChannels.slice(0,3);
-const materialBlendChoices=[
-  ['normal','正常'],['multiply','正片叠底'],['screen','滤色'],['overlay','叠加'],
-  ['add','相加'],['subtract','相减'],['darken','取较小值'],['lighten','取较大值'],['difference','差值']
-];
-const normalBlendChoices=[['normal','替换'],['normalCombine','叠加法线细节']];
-export const channelBlendChoices=channel=>channel==='normal'?normalBlendChoices:materialBlendChoices;
+const {channelBlends,normalBlends}=materialStackSchema();
+export const channelBlendChoices=channel=>channel==='normal'?normalBlends:channelBlends;
 export const layerChannelBlend=(layer,channel)=>(channel==='color'?layer?.blend:layer?.channelBlend?.[channel])??'normal';
 export const channelDefaults=Object.fromEntries(paintChannels.map(k=>[k,channelSpecs[k].value]));
 export const effectiveValues=values=>({...channelDefaults,...values});

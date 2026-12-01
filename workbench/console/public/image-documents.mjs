@@ -106,10 +106,6 @@ function editLayerMask(layers,layer,command){
     }
   }
 }
-export function imageStrokeToMaterial(s,mask=false){
-  if(s.transformUV||s.clearUV)return structuredClone(s);
-  const {color,...stroke}=s;return mask?stroke:{...stroke,channels:{color:true,metallic:false,roughness:false},values:{color,metallic:0,roughness:.5}};
-}
 export function surfaceToImageCommand(op,documentId){
   if(op.op==='stroke'){
     const {values,channels,...stroke}=op.stroke;
@@ -218,7 +214,7 @@ function validateStrokeGeometry(stroke,mask,checkStroke,checkedUVTransform){
       checkStroke({uv:true,rect:stroke.clip,...uvShapePayload(stroke),opacity:1,value:0},true,true);
   }else{
     const {maskSpace,maskWarpIndex,...inkStroke}=stroke;
-    checkStroke(imageStrokeToMaterial(inkStroke,mask),mask,true);
+    checkStroke(inkStroke,mask,true);
   }
 }
 
