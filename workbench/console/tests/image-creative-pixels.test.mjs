@@ -15,7 +15,8 @@ import {imageOpacityPlan} from '../public/image-opacity-plan.mjs';
 import {imageDocumentOperation} from '../public/image-documents.mjs';
 import {imageBlendModes,newImageAdjustment} from '../public/image-adjustments.mjs';
 import {writeDisplayRGB,workingHexToLab,labToWorkingHex} from '../public/image-display-rgb.mjs';
-import {createSmoothMesh,imageQuadTransform,smoothMesh,validImageWarp,warpMesh,warpPoint,warpPoints} from '../public/image-warp.mjs';
+import {createSmoothMesh,dragWarpPoint,imagePlacement,imageQuadTransform,insertWarpLine,smoothMesh,switchWarpMode,validImageWarp,warpMesh,warpPoint,warpPoints} from '../public/image-warp.mjs';
+import {projectWarpOverlay} from '../public/uv-selection-geometry.mjs';
 
 // Embedded Windows Python excludes the working directory. Search test helpers
 // after the installed compositor and its dependencies.
@@ -415,6 +416,52 @@ test('smooth net is continuous across cell boundaries and keeps invertible local
   const folded=structuredClone(local);
   folded.points[5]=[.9,.9];
   assert.equal(validImageWarp(folded),false);
+});
+
+test('warp overlay projects guides and local influence together on a mirrored canvas',()=>{
+  const mesh=createSmoothMesh(5);
+  mesh.points[14]=[.42,.39];
+  const placement=imagePlacement({kind:'shape',shape:{width:900,height:450},x:.45,y:.62,scale:.7,
+    stretch:[-1,1],rotation:32},{});
+  const canvas=[0,-900,630,0,19,811];
+  const project=point=>{
+    const [u,v]=placement.toCanvas(point);
+    return [630*v+19,-900*u+811];
+  };
+  const {points,lines,influence,density}=projectWarpOverlay(mesh,14,placement.parameters,canvas);
+  const near=(a,b)=>a.forEach((point,i)=>point.forEach((value,axis)=>assert.ok(Math.abs(value-b[i][axis])<1e-9)));
+  near(points,mesh.points.map(project));
+  assert.equal(lines.length,12);
+  assert.equal(density,5);
+  near(lines[2],warpPoints(mesh,Array.from({length:33},(_,i)=>[.4,i/32])).map(project));
+  assert.equal(influence.length,68);
+  near([influence[0],influence[17],influence[34],influence[51]],
+    warpPoints(mesh,[[0,0],[.8,0],[.8,.8],[0,.8]]).map(project));
+  const moved=dragWarpPoint(mesh,14,[.55,.31],[.5,.3],true);
+  assert.ok(Math.abs(moved.points[14][0]-.47)<1e-12);
+  assert.equal(moved.points[14][1],.39);
+  const legacy={mode:'mesh',points:warpMesh([[0,0],[1,0],[1,1],[0,1]])};
+  const overlay=projectWarpOverlay(legacy,4,placement.parameters,canvas);
+  assert.equal(overlay.lines.length,8);
+  near(overlay.lines[0],[0,1,4].map(i=>project(legacy.points[i])));
+  assert.deepEqual(overlay.influence,[]);
+});
+
+test('adding warp rows and columns resamples the existing surface and selects the inserted control',()=>{
+  const mesh=createSmoothMesh(2);
+  mesh.points[4]=[.55,.52];
+  const column=insertWarpLine(mesh,'u',5);
+  assert.deepEqual(column.warp.u,[0,.5,.75,1]);
+  assert.equal(column.index,6);
+  assert.deepEqual(column.warp.points[6],warpPoint(mesh,[.75,.5]));
+  const row=insertWarpLine(column.warp,'v',column.index);
+  assert.deepEqual(row.warp.v,[0,.5,.75,1]);
+  assert.equal(row.index,10);
+  assert.deepEqual(row.warp.points[10],warpPoint(column.warp,[.75,.75]));
+  assert.ok(validImageWarp(row.warp));
+  const resized=createSmoothMesh(4,row.warp);
+  assert.deepEqual(resized.points[18],warpPoint(row.warp,[.75,.75]));
+  assert.deepEqual(switchWarpMode('distort',resized).points,[[0,0],[1,0],[1,1],[0,1]]);
 });
 
 test('batch warp, projective CSS placement and mesh picking agree at edges',()=>{

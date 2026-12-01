@@ -1,5 +1,6 @@
-import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
-import {createSmoothMesh,dragWarpPoint,imagePlacement,meshTriangles,smoothMesh,smoothMeshSteps,validImageWarp,warpBase,warpMesh,warpModes,warpPoints} from './image-warp.mjs';
+import {canvasCoordinates,canvasMatrix,canvasPoint} from './image-canvas-coordinates.mjs';
+import {createSmoothMesh,dragWarpPoint,imagePlacement,insertWarpLine,smoothMeshSteps,switchWarpMode,validImageWarp,warpModes} from './image-warp.mjs';
+import {projectWarpOverlay} from './uv-selection-geometry.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 
 const svgNS='http://www.w3.org/2000/svg';
@@ -53,7 +54,11 @@ export function createImageWarpTool({stage,canvas,parameters,signal,context,prev
 
   let active=false,draft=null,gesture=null;
   let hint='';
-  const initial=kind=>kind==='smooth'?createSmoothMesh(2):{mode:kind,points:warpBase(kind).map(point=>[...point])};
+  const defaults=new Map();
+  function initial(kind){
+    if(!defaults.has(kind))defaults.set(kind,switchWarpMode(kind));
+    return defaults.get(kind);
+  }
   const owner=state=>JSON.stringify([state.origin.id,state.origin.revision,state.origin.documentId,state.layer?.id,state.origin.target,state.layerIds]);
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const result=()=>draft.reset?null:draft.warp;
@@ -98,32 +103,17 @@ export function createImageWarpTool({stage,canvas,parameters,signal,context,prev
     for(const input of coords)input.hidden=!working;
     if(!working)return;
     const {warp,placement,index}=draft,project=canvasCoordinates(canvas).toLocal(stage.getBoundingClientRect());
-    const toScreen=points=>placement.toCanvasPoints(points).map(project);
-    const points=toScreen(warp.points);
+    const {points,lines,influence:ring,density:uniformDensity}=projectWarpOverlay(warp,index,placement.parameters,canvasMatrix(project));
+    const path=points=>'M'+points.map(point=>point.join(',')).join(' L');
     fitHandles(points.length);
     if(smooth){
-      const n=warp.u.length-1;
-      const uniform=values=>values.every((value,i)=>value===i/(values.length-1));
-      density.value=n===warp.v.length-1&&smoothMeshSteps.includes(n)&&uniform(warp.u)&&uniform(warp.v)?String(n):'custom';
+      density.value=uniformDensity?String(uniformDensity):'custom';
       syncSelectMenu(density);
-      const lineLength=33;
-      const lines=['u','v'].flatMap(axis=>warp[axis].map(k=>
-        Array.from({length:lineLength},(_,i)=>axis==='u'?[k,i/32]:[i/32,k])));
-      const [column,row]=[index%warp.u.length,Math.floor(index/warp.u.length)];
-      const [u0,u1]=[warp.u[Math.max(0,column-2)],warp.u[Math.min(warp.u.length-1,column+2)]];
-      const [v0,v1]=[warp.v[Math.max(0,row-2)],warp.v[Math.min(warp.v.length-1,row+2)]];
-      const ring=[[u0,v0],[u1,v0],[u1,v1],[u0,v1]];
-      const edge=ring.flatMap((p,i)=>{
-        const q=ring[(i+1)%ring.length];
-        return Array.from({length:17},(_,j)=>p.map((n,axis)=>n+(q[axis]-n)*j/17));
-      });
-      const mapped=toScreen(warpPoints(warp,[...lines.flat(),...edge])).map(point=>point.join(','));
-      grid.setAttribute('d',lines.map((_,i)=>'M'+mapped.slice(i*lineLength,(i+1)*lineLength).join(' L')).join(' '));
-      influence.setAttribute('d','M'+mapped.slice(lines.length*lineLength).join(' L')+' Z');
+      grid.setAttribute('d',lines.map(path).join(' '));
+      influence.setAttribute('d',path(ring)+' Z');
     }else{
       influence.removeAttribute('d');
-      const paths=warp.mode==='mesh'?meshTriangles:[[0,1,2,3]];
-      grid.setAttribute('d',paths.map(indices=>'M'+indices.map(i=>points[i].join(',')).join(' L')+' Z').join(' '));
+      grid.setAttribute('d',lines.map(points=>path(points)+' Z').join(' '));
     }
     for(const [i,handle] of handles.entries()){
       handle.setAttribute('r',i===index?'6':'4');
@@ -141,15 +131,10 @@ export function createImageWarpTool({stage,canvas,parameters,signal,context,prev
     }else hint='控制点不能交叉或使网格折叠';
     layout();
   }
-  function editPoint(base,index,point){installWarp(dragWarpPoint(base,index,point),index);}
+  function editPoint(base,index,point,start,shift){installWarp(dragWarpPoint(base,index,point,start,shift),index);}
   function insert(axis){
-    const {warp,index}=draft;
-    const values=warp[axis],k=axis==='u'?index%warp.u.length:Math.floor(index/warp.u.length);
-    const after=Math.min(k,values.length-2)+1,value=(values[after-1]+values[after])/2;
-    const knots=values.toSpliced(after,0,value);
-    const next=smoothMesh(axis==='u'?knots:warp.u,axis==='v'?knots:warp.v,warp);
-    const selected=axis==='u'?Math.floor(index/warp.u.length)*knots.length+after:after*warp.u.length+index%warp.u.length;
-    installWarp(next,selected);
+    const {warp,index}=insertWarpLine(draft.warp,axis,draft.index);
+    installWarp(warp,index);
   }
   density.onchange=()=>{if(draft&&density.value!=='custom')installWarp(createSmoothMesh(Number(density.value),draft.warp));};
 
@@ -191,11 +176,7 @@ export function createImageWarpTool({stage,canvas,parameters,signal,context,prev
   }
   mode.onchange=()=>{
     if(!draft)return;
-    const old=draft.warp;
-    const kind=mode.value;
-    const corners=warpPoints(old,warpBase('distort'));
-    if(kind==='smooth')installWarp(createSmoothMesh(2,old));
-    else installWarp({mode:kind,points:kind==='mesh'?warpMesh(corners):corners});
+    installWarp(switchWarpMode(mode.value,draft.warp));
     mode.value=draft.warp.mode;syncSelectMenu(mode);
 
   };
@@ -217,13 +198,7 @@ export function createImageWarpTool({stage,canvas,parameters,signal,context,prev
     if(gesture?.pointer!==event.pointerId)return;
     event.stopImmediatePropagation();
     const {base,index,initial}=gesture;
-    let next=local(event).map((value,axis)=>base.points[index][axis]+value-initial[axis]);
-    if(event.shiftKey){
-      const delta=next.map((value,axis)=>value-base.points[index][axis]);
-      const axis=Math.abs(delta[0])>Math.abs(delta[1])?1:0;
-      next[axis]=base.points[index][axis];
-    }
-    editPoint(base,index,next);
+    editPoint(base,index,local(event),initial,event.shiftKey);
   },{capture:true,signal});
   stage.addEventListener('pointerup',event=>{
     if(gesture?.pointer!==event.pointerId)return;

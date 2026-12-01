@@ -1,25 +1,17 @@
-import {dragWarpGeometry,imagePlacementGeometry,mapMaskWarpGeometry,sampleWarpGeometry,
+import {dragWarpGeometry,editWarpMesh,imagePlacementGeometry,mapMaskWarpGeometry,sampleWarpGeometry,
   validateWarpGeometry,warpCssTransform} from './uv-selection-geometry.mjs';
 
 export const warpModes=[
   ['skew','斜切'],['distort','四角扭曲'],['perspective','透视'],['mesh','网格变形'],['smooth','平滑网格变形']
 ];
 export const quadPoints=[[0,0],[1,0],[1,1],[0,1]];
-export const meshPoints=Array.from({length:9},(_,i)=>[(i%3)/2,Math.floor(i/3)/2]);
-export const meshTriangles=[
-  [0,1,4],[0,4,3],[1,2,5],[1,5,4],[3,4,7],[3,7,6],[4,5,8],[4,8,7]
-];
-export const warpBase=mode=>mode==='mesh'?meshPoints:quadPoints;
-export const smoothMeshSteps=[2,3,4,5];
+export const smoothMeshSteps=editWarpMesh({action:'densities'});
 export const isMeshWarp=warp=>warp?.mode==='mesh'||warp?.mode==='smooth';
 
-export function smoothMesh(u,v,source){
-  return {mode:'smooth',u,v,points:warpPoints(source,v.flatMap(y=>u.map(x=>[x,y])))};
-}
-export function createSmoothMesh(cells,source){
-  const knots=Array.from({length:cells+1},(_,i)=>i/cells);
-  return smoothMesh(knots,knots,source);
-}
+export const smoothMesh=(u,v,source)=>editWarpMesh({action:'resample',u,v,source});
+export const createSmoothMesh=(cells,source)=>editWarpMesh({action:'resize',cells,source});
+export const switchWarpMode=(mode,source)=>editWarpMesh({action:'switch',mode,source});
+export const insertWarpLine=(source,axis,index)=>editWarpMesh({action:'insert',source,axis,index});
 export const validImageWarp=validateWarpGeometry;
 
 export function imagePlacementDimensions(layer,assets){
@@ -57,9 +49,9 @@ export function mapImageMaskPoint(layer,edit,point,inverse=false){
 }
 
 export function warpMesh(points){
-  return warpPoints({mode:'distort',points},meshPoints);
+  return switchWarpMode('mesh',{mode:'distort',points}).points;
 }
 
-export function dragWarpPoint(base,index,point){
-  return {...base,points:dragWarpGeometry(base,index,point)};
+export function dragWarpPoint(base,index,point,start,shift){
+  return {...base,points:dragWarpGeometry(base,index,point,start,shift)};
 }

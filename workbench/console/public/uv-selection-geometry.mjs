@@ -596,6 +596,7 @@ function warpBuffer(warp,count){
 export function validateWarpGeometry(warp){
   return projectJSON('validate_saved_warp',warp??null);
 }
+export const editWarpMesh=request=>projectJSON('edit_warp_mesh',request);
 
 export function sampleWarpGeometry(warp,points,inverse,allowOutside){
   const {buffer,offset,kind,nu,nv}=warpBuffer(warp,points.length);
@@ -608,6 +609,20 @@ export function sampleWarpGeometry(warp,points,inverse,allowOutside){
        (x< -1e-9||x>1+1e-9||y< -1e-9||y>1+1e-9))return null;
     return undefined;
   });
+}
+
+export function projectWarpOverlay(warp,index,placement,canvas){
+  const geometry=warpDescriptor(warp),{kind,u,v,points}=geometry;
+  const lineCount=kernel.image_warp_overlay_lines(kind,u.length,v.length);
+  const step=kind===2?33:kind===1?3:4,ringSamples=kind===2?17:0;
+  const output=12+geometry.length,linesAt=output+2*points.length,ringAt=linesAt+2*lineCount*step;
+  const buffer=coordinates(ringAt+8*ringSamples);
+  buffer.set(placement,0);buffer.set(canvas,6);
+  writeWarp(buffer,12,geometry);
+  const density=kernel.project_image_warp_overlay(coordinatePointer,kind,u.length,v.length,index,step,ringSamples);
+  return {density,points:readPairs(buffer,output,points.length),
+    lines:Array.from({length:lineCount},(_,i)=>readPairs(buffer,linesAt+2*i*step,step)),
+    influence:readPairs(buffer,ringAt,4*ringSamples)};
 }
 
 export function warpCssTransform(corners,width,height){
@@ -628,7 +643,7 @@ export function imagePlacementGeometry({width,height},{x,y,scale,stretch,rotatio
     kernel.place_image_points(coordinatePointer,points.length,inverse);
     return readPairs(buffer,6,points.length);
   };
-  return {matrix,toCanvas:point=>map([point],false)[0],toLayer:point=>map([point],true)[0],
+  return {matrix,parameters:placement,toCanvas:point=>map([point],false)[0],toLayer:point=>map([point],true)[0],
     toCanvasPoints:points=>map(points,false)};
 }
 
@@ -678,11 +693,12 @@ export function mapMaskWarpGeometry(points,current,authored,steps,inverse){
   return readPairs(data,length,points.length);
 }
 
-export function dragWarpGeometry(warp,index,[x,y]){
+export function dragWarpGeometry(warp,index,[x,y],start,shift=false){
   const points=warp.points,mode=warp.mode==='skew'?1:warp.mode==='perspective'?2:0;
   const data=coordinates(2*points.length);
   writePairs(data,0,points);
-  if(!kernel.drag_image_warp_control(coordinatePointer,points.length,mode,index,x,y))throw Error('变形控制点无效');
+  if(!kernel.drag_image_warp_control(coordinatePointer,points.length,mode,index,x,y,start?.[0]??0,start?.[1]??0,!!start,shift))
+    throw Error('变形控制点无效');
   return readPairs(data,0,points.length);
 }
 

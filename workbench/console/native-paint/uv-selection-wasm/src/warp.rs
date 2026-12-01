@@ -1,13 +1,27 @@
 //! Editable warp geometry shared by the browser and project validation.
 
-use super::placement::Affine;
+use super::placement::{placed_image_point, Affine};
 use super::Point;
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{json, Value};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 const MESH: u32 = 1;
 const SMOOTH: u32 = 2;
 const IDENTITY: u32 = 3;
+const CORNERS: [Point; 4] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+const REGULAR_MESH: [Point; 9] = [
+    [0., 0.],
+    [0.5, 0.],
+    [1., 0.],
+    [0., 0.5],
+    [0.5, 0.5],
+    [1., 0.5],
+    [0., 1.],
+    [0.5, 1.],
+    [1., 1.],
+];
+const DENSITIES: [usize; 4] = [2, 3, 4, 5];
 const TRIANGLES: [[usize; 3]; 8] = [
     [0, 1, 4],
     [0, 4, 3],
@@ -75,11 +89,10 @@ impl Quad {
 }
 
 fn mesh_point(points: &[Point], point: Point, inverse: bool) -> Option<Point> {
-    let regular: [Point; 9] = std::array::from_fn(|i| [(i % 3) as f64 / 2.0, (i / 3) as f64 / 2.0]);
     let (from, to) = if inverse {
-        (points, &regular[..])
+        (points, &REGULAR_MESH[..])
     } else {
-        (&regular[..], points)
+        (&REGULAR_MESH[..], points)
     };
     for triangle in TRIANGLES {
         let [a, b, c] = triangle.map(|i| from[i]);
@@ -250,13 +263,16 @@ impl<'a> Warp<'a> {
         let (v, data) = data.split_at(nv);
         let (points, tail) = data.split_at(2 * point_count(kind, nu, nv));
         let points = points.as_chunks::<2>().0;
-        let warp = match kind {
+        (Self::geometry(kind, points, u, v), tail)
+    }
+
+    fn geometry(kind: u32, points: &'a [Point], u: &'a [f64], v: &'a [f64]) -> Self {
+        match kind {
             IDENTITY => Self::Identity,
             SMOOTH => Self::Smooth(Smooth { points, u, v }),
             MESH => Self::Mesh(points),
             _ => Self::Quad(Quad::new(points.try_into().unwrap())),
-        };
-        (warp, tail)
+        }
     }
 
     fn map(&self, point: Point, inverse: bool) -> Option<Point> {
@@ -286,7 +302,20 @@ fn valid_geometry(kind: u32, points: &[Point], u: &[f64], v: &[f64]) -> bool {
     }
 }
 
-fn saved_warp(value: &Value) -> Option<bool> {
+struct SavedGeometry {
+    kind: u32,
+    points: Vec<Point>,
+    u: Vec<f64>,
+    v: Vec<f64>,
+}
+
+impl SavedGeometry {
+    fn warp(&self) -> Warp<'_> {
+        Warp::geometry(self.kind, &self.points, &self.u, &self.v)
+    }
+}
+
+fn saved_warp(value: &Value) -> Option<SavedGeometry> {
     let fields = value.as_object()?;
     let kind = match value["mode"].as_str()? {
         "mesh" => MESH,
@@ -320,11 +349,145 @@ fn saved_warp(value: &Value) -> Option<bool> {
         .iter()
         .map(crate::drawing_validation::vector::<2>)
         .collect::<Option<_>>()?;
-    Some(valid_geometry(kind, &points, &u, &v))
+    Some(SavedGeometry { kind, points, u, v })
 }
 
 pub(super) fn valid_saved_warp(value: &Value) -> bool {
-    saved_warp(value).unwrap_or(false)
+    saved_warp(value)
+        .is_some_and(|saved| valid_geometry(saved.kind, &saved.points, &saved.u, &saved.v))
+}
+
+fn sample_mesh(source: &Warp<'_>, u: &[f64], v: &[f64]) -> Value {
+    let points: Vec<_> = v
+        .iter()
+        .flat_map(|&y| {
+            u.iter().map(move |&x| {
+                let point = [x, y];
+                if matches!(source, Warp::Identity) || inside(point) {
+                    source.map(point, false)
+                } else {
+                    None
+                }
+            })
+        })
+        .collect();
+    json!({"mode": "smooth", "u": u, "v": v, "points": points})
+}
+
+fn uniform_knots(cells: usize) -> Result<Vec<f64>, &'static str> {
+    if !(1..=super::document_dimensions::EDITING_SIDE as usize).contains(&cells) {
+        return Err("网格密度无效");
+    }
+    Ok((0..=cells).map(|i| i as f64 / cells as f64).collect())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum MeshAxis {
+    U,
+    V,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+enum MeshEdit {
+    Densities,
+    Switch {
+        mode: String,
+        source: Option<Value>,
+    },
+    Resize {
+        cells: usize,
+        source: Option<Value>,
+    },
+    Resample {
+        u: Vec<f64>,
+        v: Vec<f64>,
+        source: Option<Value>,
+    },
+    Insert {
+        source: Value,
+        axis: MeshAxis,
+        index: usize,
+    },
+}
+
+fn with_source(
+    value: Option<Value>,
+    edit: impl FnOnce(Warp<'_>) -> Result<Value, &'static str>,
+) -> Result<Value, &'static str> {
+    let source = value
+        .as_ref()
+        .map(|value| saved_warp(value).ok_or("变形网格无效"))
+        .transpose()?;
+    edit(source.as_ref().map_or(Warp::Identity, SavedGeometry::warp))
+}
+
+impl MeshEdit {
+    fn plan(self) -> Result<Value, &'static str> {
+        match self {
+            Self::Densities => Ok(json!(DENSITIES)),
+            Self::Switch { mode, source } => with_source(source, |warp| {
+                if mode == "smooth" {
+                    let knots = [0.0, 0.5, 1.0];
+                    return Ok(sample_mesh(&warp, &knots, &knots));
+                }
+                let corners = CORNERS.map(|point| warp.map(point, false));
+                let points = match mode.as_str() {
+                    "skew" | "perspective" | "distort" => json!(corners),
+                    "mesh" => {
+                        let quad = Quad::new(corners.map(|point| point.unwrap_or([f64::NAN; 2])));
+                        json!(REGULAR_MESH.map(|point| quad.project(point)))
+                    }
+                    _ => return Err("变形方式无效"),
+                };
+                Ok(json!({"mode": mode, "points": points}))
+            }),
+            Self::Resize { cells, source } => with_source(source, |warp| {
+                let knots = uniform_knots(cells)?;
+                Ok(sample_mesh(&warp, &knots, &knots))
+            }),
+            Self::Resample { u, v, source } => {
+                with_source(source, |warp| Ok(sample_mesh(&warp, &u, &v)))
+            }
+            Self::Insert {
+                source,
+                axis,
+                index,
+            } => with_source(Some(source), |warp| {
+                let Warp::Smooth(smooth) = &warp else {
+                    return Err("请选择平滑网格变形");
+                };
+                if index >= smooth.points.len() {
+                    return Err("变形控制点无效");
+                }
+                let (column, row) = (index % smooth.u.len(), index / smooth.u.len());
+                let mut u = smooth.u.to_vec();
+                let mut v = smooth.v.to_vec();
+                let (values, position) = match axis {
+                    MeshAxis::U => (&mut u, column),
+                    MeshAxis::V => (&mut v, row),
+                };
+                let next = position.min(values.len() - 2) + 1;
+                values.insert(next, (values[next - 1] + values[next]) / 2.0);
+                let selected = match axis {
+                    MeshAxis::U => row * u.len() + next,
+                    MeshAxis::V => next * u.len() + column,
+                };
+                Ok(json!({"warp": sample_mesh(&warp, &u, &v), "index": selected}))
+            }),
+        }
+    }
+}
+
+pub(super) fn edit_mesh(bytes: &[u8]) -> Value {
+    match serde_json::from_slice::<MeshEdit>(bytes)
+        .map_err(|_| "变形网格参数无效")
+        .and_then(MeshEdit::plan)
+    {
+        Ok(plan) => plan,
+        Err(error) => json!({"error": error}),
+    }
 }
 
 /// # Safety
@@ -357,6 +520,100 @@ pub unsafe extern "C" fn sample_image_warp(
         *point = result
             .filter(|&q| !inverse || allow_outside || inside(q))
             .unwrap_or([f64::NAN; 2]);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn image_warp_overlay_lines(kind: u32, nu: usize, nv: usize) -> usize {
+    match kind {
+        SMOOTH => nu + nv,
+        MESH => TRIANGLES.len(),
+        _ => 1,
+    }
+}
+
+/// Project controls, grid lines and the selected control's influence outline.
+///
+/// # Safety
+/// The buffer holds prepared layer placement and a canvas affine matrix,
+/// then the warp geometry and disjoint
+/// writable pairs for the controls, lines and (for smooth warps) four edges.
+/// The dimensions and selected control are valid; smooth lines have at least
+/// two samples.
+#[no_mangle]
+pub unsafe extern "C" fn project_image_warp_overlay(
+    data: *mut f64,
+    kind: u32,
+    nu: usize,
+    nv: usize,
+    selected: usize,
+    line_samples: usize,
+    edge_samples: usize,
+) -> usize {
+    let [layer, canvas] = unsafe { *data.cast::<[[f64; 6]; 2]>() };
+    let canvas = Affine(canvas);
+    let count = point_count(kind, nu, nv);
+    let parameter_count = nu + nv + count * 2;
+    let line_count = image_warp_overlay_lines(kind, nu, nv);
+    let output_count = count + line_count * line_samples + 4 * edge_samples;
+    let parameters = unsafe { from_raw_parts(data.add(12), parameter_count) };
+    let output =
+        unsafe { from_raw_parts_mut(data.add(12 + parameter_count).cast::<Point>(), output_count) };
+    let (controls, paths) = output.split_at_mut(count);
+    let points = parameters[nu + nv..].as_chunks::<2>().0;
+    let project = |point| canvas.apply(placed_image_point(layer, point));
+    for (output, &point) in controls.iter_mut().zip(points) {
+        *output = project(point);
+    }
+    if kind != SMOOTH {
+        if kind == MESH {
+            for (path, triangle) in paths.chunks_exact_mut(3).zip(TRIANGLES) {
+                path.copy_from_slice(&triangle.map(|i| controls[i]));
+            }
+        } else {
+            paths.copy_from_slice(controls);
+        }
+        return 0;
+    }
+    let (u, v) = parameters[..nu + nv].split_at(nu);
+    let smooth = Smooth { points, u, v };
+    let (grid, influence) = paths.split_at_mut(line_count * line_samples);
+    let grid_point = |point| project(smooth.sample(point)[0]);
+    for (index, line) in grid.chunks_exact_mut(line_samples).enumerate() {
+        for (sample, point) in line.iter_mut().enumerate() {
+            let q = sample as f64 / (line_samples - 1) as f64;
+            *point = grid_point(if index < nu {
+                [u[index], q]
+            } else {
+                [q, v[index - nu]]
+            });
+        }
+    }
+    let column = selected % nu;
+    let row = selected / nu;
+    let [u0, u1] = [u[column.saturating_sub(2)], u[(column + 2).min(nu - 1)]];
+    let [v0, v1] = [v[row.saturating_sub(2)], v[(row + 2).min(nv - 1)]];
+    let ring = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+    for (edge, samples) in influence.chunks_exact_mut(edge_samples).enumerate() {
+        let a = ring[edge];
+        let b = ring[(edge + 1) % ring.len()];
+        for (i, point) in samples.iter_mut().enumerate() {
+            *point = grid_point(std::array::from_fn(|axis| {
+                a[axis] + (b[axis] - a[axis]) * i as f64 / edge_samples as f64
+            }));
+        }
+    }
+    let density = nu - 1;
+    let uniform = |knots: &[f64]| {
+        knots
+            .iter()
+            .enumerate()
+            .all(|(i, &k)| k == i as f64 / density as f64)
+    };
+    if nu == nv && DENSITIES.contains(&density) && uniform(u) && uniform(v) {
+        density
+    } else {
+        0
     }
 }
 
@@ -428,13 +685,29 @@ pub unsafe extern "C" fn drag_image_warp_control(
     count: usize,
     mode: u32,
     index: usize,
-    x: f64,
-    y: f64,
+    mut x: f64,
+    mut y: f64,
+    start_x: f64,
+    start_y: f64,
+    relative: bool,
+    shift: bool,
 ) -> bool {
     if index >= count || mode != 0 && count != 4 {
         return false;
     }
     let points = unsafe { from_raw_parts_mut(data, count) };
+    if relative {
+        let [u, v] = points[index];
+        x = u + x - start_x;
+        y = v + y - start_y;
+        if shift {
+            if (x - u).abs() > (y - v).abs() {
+                y = v;
+            } else {
+                x = u;
+            }
+        }
+    }
     if mode == 0 {
         points[index] = [x, y];
     } else {

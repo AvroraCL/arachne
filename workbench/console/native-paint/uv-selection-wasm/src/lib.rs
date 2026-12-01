@@ -514,6 +514,12 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn edit_warp_mesh(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::warp::edit_mesh(bytes))
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn process_drawing_style(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::drawing_style::process(bytes))
