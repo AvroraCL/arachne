@@ -1,30 +1,13 @@
-import fs from 'node:fs';
 import {promisify} from 'node:util';
 import {inflate} from 'node:zlib';
-import path from 'node:path';
-import {execFile,spawn} from 'node:child_process';
-import {ROOT,hash} from './store.mjs';
+import {spawn} from 'node:child_process';
+import {ROOT} from './store.mjs';
 import {livePaintDetail,stopLivePaintDetails} from './paint-live-detail.mjs';
 import {createPaintLiveQueue,paintAbortError} from './paint-live-queue.mjs';
 import {previewReplyLimit,readPreviewReplies} from './paint-live-reply.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 
 const expandWindow=promisify(inflate);
-const run=promisify(execFile);
-const verified=new Map();
-
-function checkFile(file,expected){
-  const stat=fs.statSync(file);
-  const key=`${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${expected}`;
-  if(verified.get(file)===key)return;
-  if(hash(file)!==expected)throw Error('实时制作输入指纹变化：'+path.basename(file));
-  if(verified.size>=512)verified.clear();
-  verified.set(file,key);
-}
-
-function checkSourceFiles(source){
-  for(const [file,digest] of Object.entries(source.files))checkFile(file,digest);
-}
 
 function startPreviewWorker(executable,args,handlers){
   const consume=readPreviewReplies((id,kind,bytes)=>{
@@ -57,19 +40,9 @@ const layoutQueue=createPaintLiveQueue(handlers=>
   startPreviewWorker(paintToolsExecutable(),['image-preview-worker'],handlers));
 const uvPickQueue=createPaintLiveQueue(handlers=>
   startPreviewWorker(paintToolsExecutable(),['uv-pick'],handlers));
-const uvGuideQueue=createPaintLiveQueue(({result})=>{
-  let controller;
-  return {
-    request(id,source){
-      controller=new AbortController();
-      const args=['uv-guide',source.cacheRun,source.material];
-      if(source.uvSha256!==undefined)args.push(source.uvSha256);
-      run(paintToolsExecutable(),args,{signal:controller.signal,encoding:'buffer',windowsHide:true,maxBuffer:5*1024*1024})
-        .then(({stdout})=>result(id,stdout),error=>result(id,null,error));
-    },
-    stop(){controller?.abort();}
-  };
-});
+const startInputWorker=handlers=>startPreviewWorker(paintToolsExecutable(),['live-input-worker'],handlers);
+const uvGuideQueue=createPaintLiveQueue(startInputWorker);
+const detailInputsQueue=createPaintLiveQueue(startInputWorker,{timeout:120000});
 const selectionPreviewQueue=createPaintLiveQueue(handlers=>
   startPreviewWorker(paintToolsExecutable(),['image-preview-worker'],handlers));
 const drawingPreviewQueue=createPaintLiveQueue(handlers=>
@@ -77,10 +50,9 @@ const drawingPreviewQueue=createPaintLiveQueue(handlers=>
 const previewBytes=({bytes,deflated})=>
   deflated?expandWindow(bytes,{maxOutputLength:previewReplyLimit}):bytes;
 
-export function liveUvGuide(source,options={}){
-  if(options.signal?.aborted)return Promise.reject(paintAbortError());
-  checkSourceFiles(source);
-  return uvGuideQueue.submit(source,options);
+export function liveUvGuide({cacheRun,material,uvSha256,files},options={}){
+  return uvGuideQueue.submit({source:{files},uvGuide:{cacheRun,material,uvSha256}},options)
+    .then(({bytes})=>bytes);
 }
 
 export function livePaint(config,options={}){
@@ -96,9 +68,10 @@ export function livePaint(config,options={}){
   },options).then(({bytes})=>bytes);
   if(config.imageEdgeView)return selectionPreviewQueue.submit({command:'image-preview',input:config},options).then(({bytes})=>bytes);
   if(config.liveResolution===4096){
-    if(!config.imageDocumentId)checkSourceFiles(config.source);
-    for(const [id,file] of Object.entries(config.assets))checkFile(file,id);
-    return livePaintDetail(config,options);
+    const files=config.imageDocumentId?undefined:config.source?.files,assets=config.assets;
+    const hasInputs=Object.keys(files??{}).length||Object.keys(assets??{}).length;
+    const verifyInputs=hasInputs?signal=>detailInputsQueue.submit({source:{files},assets},{signal}):undefined;
+    return livePaintDetail(config,{...options,verifyInputs});
   }
   if(config.imageDocumentId){
     const command=config.imageMoveTiles?'image-move-tiles':'image-preview';
@@ -113,6 +86,7 @@ export function stopLivePaint(){
   fastQueue.stop();
   layoutQueue.stop();
   uvGuideQueue.stop();
+  detailInputsQueue.stop();
   uvPickQueue.stop();
   selectionPreviewQueue.stop();
   drawingPreviewQueue.stop();

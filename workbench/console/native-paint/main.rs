@@ -110,6 +110,8 @@ fn main() -> ExitCode {
             arachne_paint::write_material_preview(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "material-preview-worker" =>
             arachne_paint::run_material_previews(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
+        [command] if command == "live-input-worker" =>
+            arachne_paint::serve_live_inputs(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "image-export" =>
             arachne_paint::write_document_export(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "image-selection" =>

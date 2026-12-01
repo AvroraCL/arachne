@@ -33,6 +33,17 @@ function pump(){
     if(!tasks.size)state.reset();
     else pump();
   };
+  if(task.verifyInputs){
+    const verification=new AbortController();
+    task.cancel=error=>{task.error??=error;verification.abort();};
+    Promise.resolve().then(()=>task.verifyInputs(verification.signal)).then(()=>{
+      if(task.error)finish(task.error);
+      else start(task,finish);
+    },error=>finish(task.error??error));
+  }else start(task,finish);
+}
+
+function start(task,finish){
   const {exact,minBytes,maxBytes,overflow}=task.plan;
   let input,pixels,child,fd;
   try{
@@ -71,7 +82,7 @@ function pump(){
   catch(error){task.cancel(error);}
 }
 
-export function livePaintDetail(config,{signal,assetStage,outputFile}={}){
+export function livePaintDetail(config,{signal,assetStage,outputFile,verifyInputs}={}){
   if(signal?.aborted)return Promise.reject(abortError());
   const id=state.submit();
   if(!id)return Promise.reject(Object.assign(Error('4K 实时合成忙，请重试'),{status:503}));
@@ -95,7 +106,7 @@ export function livePaintDetail(config,{signal,assetStage,outputFile}={}){
     return Promise.reject(error);
   }
   return new Promise((resolve,reject)=>{
-    const task={id,signal,resolve,reject,executable,input,plan,outputFile,args:assetStage?[assetStage]:[]};
+    const task={id,signal,resolve,reject,executable,input,plan,outputFile,verifyInputs,args:assetStage?[assetStage]:[]};
     task.abort=()=>cancel(task,abortError());
     tasks.set(id,task);
     signal?.addEventListener('abort',task.abort,{once:true});

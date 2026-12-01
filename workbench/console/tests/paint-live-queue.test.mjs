@@ -13,7 +13,7 @@ import {paintToolsPath} from '../paint-tools.mjs';
 import {createPaintLiveQueue} from '../paint-live-queue.mjs';
 import {previewReplyLimit,readPreviewReplies} from '../paint-live-reply.mjs';
 
-test('warm drawing preview rechecks replaced inputs and recovers missing assets', {
+test('drawing previews recheck replaced inputs and recover missing assets', {
   skip:existsSync(paintToolsPath())?false:'build the Rust preview worker'
 },async t=>{
   const folder=mkdtempSync(path.join(os.tmpdir(),'arachne-live-inputs-'));
@@ -42,6 +42,13 @@ test('warm drawing preview rechecks replaced inputs and recovers missing assets'
   await assert.rejects(()=>livePaint(input),{code:'ENOENT',message:/缺少实时制作输入.*画布素材/});
   writeFileSync(file,pixels);
   assert.deepEqual(await livePaint(input),frame);
+  const detail={...input,liveResolution:4096},outputFile=path.join(folder,'预览.bin');
+  assert.deepEqual(await livePaint(detail),frame);
+  rmSync(file);
+  await assert.rejects(()=>livePaint(detail,{outputFile}),{code:'ENOENT'});
+  assert.equal(existsSync(outputFile),false);
+  writeFileSync(file,pixels);
+  assert.equal(await livePaint(detail,{outputFile}),frame.length);
 });
 
 test('warm preview frame reader preserves binary pixels, errors and empty replies across pipe chunks',()=>{
@@ -168,7 +175,7 @@ test('already aborted submissions never create workers and stop releases active/
   const first=f.queue.submit('first'),second=f.queue.submit('second');const a=assert.rejects(first,e=>e.name==='AbortError'),b=assert.rejects(second,e=>e.name==='AbortError');f.queue.stop();await Promise.all([a,b]);assert.equal(f.queue.pending,0);
 });
 
-test('a cancelled full preview keeps its slot until the child closes',async t=>{
+test('full previews release cancelled input checks and keep child slots until exit',async t=>{
   const children=[];
   const spawn=t.mock.method(childProcess,'spawn',()=>{
     const child=new EventEmitter();
@@ -188,6 +195,19 @@ test('a cancelled full preview keeps its slot until the child closes',async t=>{
     syncBuiltinESMExports();
   });
   const submit=(marker,signal)=>livePaintDetail({marker,imageDocumentId:'doc',imageViewSize:[1,1],liveFormat:'rgba'},{signal});
+  const verifying=new AbortController(),verificationStarted=Promise.withResolvers();
+  const blocked=livePaintDetail({imageDocumentId:'doc',imageViewSize:[1,1],liveFormat:'rgba'},{
+    signal:verifying.signal,
+    verifyInputs:signal=>new Promise((_,reject)=>{
+      signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+      verificationStarted.resolve();
+    })
+  });
+  const stopped=assert.rejects(blocked,{name:'AbortError'});
+  await verificationStarted.promise;
+  verifying.abort();
+  await stopped;
+  assert.deepEqual(children,[]);
   const firstController=new AbortController(),waitingController=new AbortController();
   const first=assert.rejects(submit('first',firstController.signal),{name:'AbortError'});
   const cancelled=assert.rejects(submit('skip',waitingController.signal),{name:'AbortError'});

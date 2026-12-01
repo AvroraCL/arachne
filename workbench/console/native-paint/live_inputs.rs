@@ -2,11 +2,13 @@
 
 use crate::file_hash::sha256_reader;
 use crate::file_stamp::{file_stamp, FileStamp};
+use crate::preview_wire::write_live_reply;
+use crate::uv_guide::write_uv_guide;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io;
+use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
 const INVALID: &str = "实时制作输入文件无效";
@@ -105,4 +107,53 @@ impl PreviewJob {
             check_inputs,
         })
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UvGuide {
+    cache_run: PathBuf,
+    material: String,
+    uv_sha256: Option<String>,
+}
+
+fn request(files: &mut LiveFiles, input: &Value) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    files.verify(input)?;
+    let mut png = Vec::new();
+    if let Some(guide) = input.get("uvGuide") {
+        let guide = UvGuide::deserialize(guide)?;
+        write_uv_guide(
+            &guide.cache_run,
+            &guide.material,
+            guide.uv_sha256.as_deref(),
+            &mut png,
+        )?;
+    }
+    Ok(png)
+}
+
+pub fn serve_live_inputs(
+    mut input: impl BufRead,
+    mut output: impl Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut files = LiveFiles::default();
+    let mut line = String::new();
+    while input.read_line(&mut line)? != 0 {
+        let job = PreviewJob::from_line(&line)?;
+        line.clear();
+        if !job.check_inputs {
+            return Err("需要携带校验信息的实时制作请求".into());
+        }
+        match request(&mut files, &job.config) {
+            Ok(bytes) => write_live_reply(&mut output, job.id, &bytes, false, false)?,
+            Err(error) => write_live_reply(
+                &mut output,
+                job.id,
+                error.to_string().as_bytes(),
+                true,
+                false,
+            )?,
+        }
+    }
+    Ok(())
 }
