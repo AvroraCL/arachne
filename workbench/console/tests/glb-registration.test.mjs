@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
+import {readPreviewReplies} from '../paint-live-reply.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
 
 const tools=paintToolsPath();
@@ -229,11 +230,22 @@ test('native GLB registration preserves embedded data, selects drawable UVs and 
     {id:4,source:pickSource,uv:[2,.875]},
     {id:5,source:{...pickSource,bindingFingerprint:'after'},uv:[.125,.75]}
   ];
-  const picked=spawnSync(tools,['uv-pick'],{encoding:'utf8',input:pickRequests.map(item=>JSON.stringify(item)).join('\n')+'\n',
+  const picked=spawnSync(tools,['uv-pick'],{input:pickRequests.map(({id,...config})=>JSON.stringify({id,config})).join('\n')+'\n',
     env:{...process.env,ARACHNE_PYTHON:path.join(temp,'missing-python')}});
   assert.ifError(picked.error);
-  assert.equal(picked.status,0,picked.stderr);
-  assert.deepEqual(picked.stdout.trim().split('\n').map(line=>JSON.parse(line)),[
+  assert.equal(picked.status,0,picked.stderr.toString());
+  const replies=[];
+  const consume=readPreviewReplies((id,kind,body)=>{
+    if(kind===1){replies.push({id,error:body.toString('utf8')});return;}
+    assert.equal(kind,0);
+    assert.equal(body.length,1);
+    replies.push({id,code:body[0]});
+  });
+  try{
+    // Split the stream inside both its first header and a later payload.
+    for(let offset=0;offset<picked.stdout.length;offset+=7)consume(picked.stdout.subarray(offset,offset+7));
+  }finally{consume.close();}
+  assert.deepEqual(replies,[
     {id:1,code:0},{id:2,code:3},{id:3,error:'UV 参考与登记模型的原 UV 不一致'},
     {id:4,error:'表面 UV 坐标无效'},{id:5,code:0}
   ]);

@@ -2,9 +2,10 @@
 
 use crate::document_png::encode_scanlines;
 use crate::glb_surface_cache::ATLAS;
+use crate::preview_wire::write_live_reply;
 use crate::registration_cache::{CacheReader, MappingReport};
 use png::{ColorType, Info};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
@@ -76,15 +77,13 @@ struct PickSource {
 #[derive(Deserialize)]
 struct PickRequest {
     id: u64,
-    source: PickSource,
-    uv: [f64; 2],
+    config: PickInput,
 }
 
-#[derive(Serialize)]
-#[serde(untagged)]
-enum PickReply {
-    Success { id: u64, code: u8 },
-    Error { id: u64, error: String },
+#[derive(Deserialize)]
+struct PickInput {
+    source: PickSource,
+    uv: [f64; 2],
 }
 
 fn pick_code(cells: &[u8], size: usize, [u, v]: [f64; 2]) -> u8 {
@@ -130,17 +129,13 @@ fn pick_request(
 pub fn serve_uv_picks(input: impl BufRead, mut output: impl Write) -> Result<()> {
     let mut cache = None;
     for line in input.lines() {
-        let PickRequest { id, source, uv } = serde_json::from_str(&line?)?;
-        let reply = match pick_request(&mut cache, source, uv) {
-            Ok(code) => PickReply::Success { id, code },
-            Err(error) => PickReply::Error {
-                id,
-                error: error.to_string(),
-            },
-        };
-        serde_json::to_writer(&mut output, &reply)?;
-        output.write_all(b"\n")?;
-        output.flush()?;
+        let PickRequest { id, config } = serde_json::from_str(&line?)?;
+        match pick_request(&mut cache, config.source, config.uv) {
+            Ok(code) => write_live_reply(&mut output, id, &[code], false, false)?,
+            Err(error) => {
+                write_live_reply(&mut output, id, error.to_string().as_bytes(), true, false)?
+            }
+        }
     }
     Ok(())
 }
