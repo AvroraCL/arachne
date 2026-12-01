@@ -1,7 +1,7 @@
 //! Normal recomputation after browser mesh edits.
 
 use crate::{
-    draft::round_for_drag,
+    mesh_attribute::{integer_component, integer_max},
     mesh_vectors::{cross, difference, dot, Point},
 };
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -13,33 +13,17 @@ fn stored_normal(value: f64, bits: i32, normalized: bool) -> f64 {
         // Uint8ClampedArray rounds to the nearest even byte on a tie.
         1 => value.clamp(0.0, 255.0).round_ties_even(),
         _ => {
-            let signed = bits < 0;
-            let width = bits.unsigned_abs();
-            let range = (1u64 << width) as f64;
-            let maximum = if signed {
-                range / 2.0 - 1.0
+            let raw = integer_component(value, bits, normalized);
+            let value = if bits < 0 {
+                let shift = 32 - bits.unsigned_abs();
+                f64::from(((raw << shift) as i32) >> shift)
             } else {
-                range - 1.0
-            };
-            let raw = if normalized {
-                round_for_drag(value * maximum)
-            } else {
-                value.trunc()
-            };
-            let raw = if raw.is_finite() {
-                raw.rem_euclid(range)
-            } else {
-                0.0
-            };
-            let raw = if signed && raw >= range / 2.0 {
-                raw - range
-            } else {
-                raw
+                f64::from(raw)
             };
             if normalized {
-                (raw / maximum).max(-1.0)
+                (value / integer_max(bits)).max(-1.0)
             } else {
-                raw
+                value
             }
         }
     }

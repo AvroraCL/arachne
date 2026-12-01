@@ -4,14 +4,14 @@ import {createHash} from 'node:crypto';
 import {appendFile,mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {Group,Mesh,BufferGeometry,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Vector3,Box3,Color,Path,Shape,Raycaster} from 'three';
+import {Group,Mesh,BufferAttribute,BufferGeometry,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Vector3,Box3,Color,Path,Shape,Raycaster} from 'three';
 import {applyModelState} from '../public/paint-model-state.mjs';
 import {nativeModelSteps,validateModelState,modelFingerprint} from '../project-model.mjs';
 import {bindingFingerprint} from '../demo-source.mjs';
 import {modelCacheCommand,planProjectViewport} from '../project-transaction.mjs';
 import {primitiveTopology} from '../public/paint-model-topology.mjs';
 import {prepareMoveKernel} from '../public/image-move-kernel.mjs';
-import {captureVertexPositions,transformVertexPositions} from '../public/model-edit-steps.mjs';
+import {captureVertexPositions,transformVertexPositions,writeVertexPositions} from '../public/model-edit-steps.mjs';
 
 import {profileFile,profileScene} from '../public/profile-model.mjs';
 import {checkModelGeometryReport,inspectObj,legacyViewportCacheKeys,modelGeometryCacheKey,modelGeometryCacheKind,planModelCacheFileChecks,processPaintFingerprint,
@@ -286,6 +286,7 @@ test('Rust vertex batches preserve captured positions, exact preview bounds and 
   const vertices=[3,0,2];
   for(const create of [regular,normalized]){
     const target=create(),reference=create(),captured=captureVertexPositions(target,vertices);
+    if(create===regular)target.setXYZ=()=>assert.fail('dense float spans should write through the Rust kernel');
     const origin=new Box3(new Vector3(-.001,-.002,-.003),new Vector3(.004,.003,.002));
     for(const matrix of [
       new Matrix4().makeTranslation(.13,-.04,.078),
@@ -304,6 +305,24 @@ test('Rust vertex batches preserve captured positions, exact preview bounds and 
       assert.deepEqual(target.array,reference.array);
     }
   }
+});
+
+test('saved vertex batches scatter exactly like Three.js and preserve untouched attributes',()=>{
+  const vertices=[5,3,5],positions=[.5,1.5,2.5,-1.1,-.5/32767,.5/32767,3.5,-4,255.5];
+  for(const [Type,normalized] of [[Float32Array,false],[Float64Array,false],[Int16Array,true],
+    [Uint32Array,true],[Uint8ClampedArray,false]]){
+    const values=new Type(40).fill(17),stride=5;
+    const attribute=array=>new InterleavedBufferAttribute(new InterleavedBuffer(array,stride),3,1,normalized);
+    const reference=attribute(values.slice()),actual=attribute(values.slice());
+    for(let row=0;row<vertices.length;row++)reference.setXYZ(vertices[row],...positions.slice(row*3,row*3+3));
+    actual.setXYZ=()=>assert.fail('a dense partial span should write through the Rust kernel');
+    writeVertexPositions(actual,{vertices,positions});
+    assert.deepEqual(actual.array,reference.array);
+  }
+  const sparse=new BufferAttribute(new Float32Array(36).fill(17),3);
+  const expected=sparse.clone().setXYZ(0,.25,.5,.75).setXYZ(11,1,2,3);
+  writeVertexPositions(sparse,{vertices:[0,11],positions:[.25,.5,.75,1,2,3]});
+  assert.deepEqual(sparse.array,expected.array);
 });
 
 test('native smoothing positions cannot separate UV seam aliases and replay from the saved baseline',()=>{

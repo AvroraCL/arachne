@@ -100,6 +100,8 @@ mod model_upload;
 #[path = "../../mesh_vectors.rs"]
 #[allow(dead_code)]
 mod mesh_vectors;
+#[path = "../../mesh_attribute.rs"]
+mod mesh_attribute;
 mod model_gesture;
 mod model_transform;
 mod model_normals;

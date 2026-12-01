@@ -30,7 +30,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
   brush_tile_origin,plan_brush_tile,compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,
   decode_brush_tile_rgba,write_exr_header,write_exr_scanlines,pack_render_png_rows,
   query_model_marquee,build_viewport_polygons,
-  transform_viewport_vertices}){
+  transform_viewport_points,transform_viewport_vertices,viewport_vertex_span}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
   let previousTransfer;
   function scratch(end){
@@ -53,24 +53,42 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     const [x,y,r,b]=bounds;
     return x<r?[left+x,top+y,left+r,top+b]:null;
   }
-  function vertexTransform(from,matrix,bounds,vertices,packed){
-    const matrixAt=spriteAt,boundsAt=matrixAt+16*8,valuesAt=boundsAt+6*8;
-    const indexAt=valuesAt+from.length*8,meshAt=indexAt+(packed?vertices.length*4:0);
-    scratch(meshAt+(packed?.byteLength??0));
-    new Float64Array(memory.buffer,matrixAt,16).set(matrix.elements);
+  function vertexUpdate(from,attribute,vertices,bits,matrix,bounds){
+    const count=from.length/3,spanAt=spriteAt,matrixAt=spanAt+24,boundsAt=matrixAt+16*8,valuesAt=boundsAt+6*8;
+    const indexAt=valuesAt+from.length*8;
+    let mesh,meshAt=0,indicesAt=0;
+    if(bits!==undefined&&count){
+      const {array,normalized}=attribute,width=array.BYTES_PER_ELEMENT;
+      const stride=attribute.isInterleavedBufferAttribute?attribute.data.stride:attribute.itemSize;
+      const offset=attribute.isInterleavedBufferAttribute?attribute.offset:0;
+      const tail=indexAt+(vertices?Math.ceil(count/2)*8:0);
+      scratch(tail);
+      if(vertices){
+        indicesAt=indexAt;
+        new Uint32Array(memory.buffer,indexAt,count).set(vertices);
+      }
+      if(viewport_vertex_span(indicesAt,count,spanAt)){
+        const [start,rows]=new Uint32Array(memory.buffer,spanAt,2);
+        const first=start*stride*width,length=rows*stride*width;
+        if(first+length<=array.byteLength){
+          mesh=new Uint8Array(array.buffer,array.byteOffset+first,length);
+          meshAt=tail;
+          scratch(meshAt+length).set(mesh,meshAt);
+          new Int32Array(memory.buffer,spanAt,6).set([start,rows,stride,offset,bits,Number(normalized)]);
+        }
+      }
+    }
+    if(!matrix&&!mesh)return false;
+    scratch(indexAt);
+    if(matrix)new Float64Array(memory.buffer,matrixAt,16).set(matrix.elements);
     const geometry=new Float64Array(memory.buffer,boundsAt,6);
     if(bounds){bounds.min.toArray(geometry);bounds.max.toArray(geometry,3);}
     const values=new Float64Array(memory.buffer,valuesAt,from.length);
     values.set(from);
-    const mesh=packed?new Float32Array(memory.buffer,meshAt,packed.length):null;
-    if(mesh){
-      new Uint32Array(memory.buffer,indexAt,vertices.length).set(vertices);
-      mesh.set(packed);
-    }
-    transform_viewport_vertices(valuesAt,values.length/3,matrixAt,bounds?boundsAt:0,
-      mesh?indexAt:0,mesh?meshAt:0,mesh?mesh.length/3:0);
+    if(mesh)transform_viewport_vertices(valuesAt,count,matrix?matrixAt:0,bounds?boundsAt:0,indicesAt,meshAt,spanAt);
+    else transform_viewport_points(valuesAt,count,matrixAt,bounds?boundsAt:0);
     if(bounds){bounds.min.fromArray(geometry);bounds.max.fromArray(geometry,3);}
-    if(mesh){packed.set(mesh);return null;}
+    if(mesh){mesh.set(new Uint8Array(memory.buffer,meshAt,mesh.length));return null;}
     return values;
   }
   function primitiveTopology(geometry,vertices,polygonIds){
@@ -401,7 +419,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     return true;
   }
   return {band,stack,paintedRegion,brush,brushTileOrigin,decodeBrushImage,decodeBrushTile,
-    exr,pngStrip,marquee,primitiveTopology,vertexTransform};
+    exr,pngStrip,marquee,primitiveTopology,vertexUpdate};
 }
 
 let loading,composite;
@@ -426,7 +444,10 @@ export function decodeBrushImage(...inputs){return composite?.decodeBrushImage(.
 export function decodeBrushTile(...inputs){return composite?.decodeBrushTile(...inputs);}
 export function transformViewportVertices(...inputs){
   if(!composite)throw Error('无法加载顶点变换计算');
-  return composite.vertexTransform(...inputs);
+  return composite.vertexUpdate(...inputs);
+}
+export function writeViewportVertices(positions,attribute,vertices,bits){
+  return composite?.vertexUpdate(positions,attribute,vertices,bits)===null;
 }
 export function buildPrimitiveTopology(...inputs){return composite?.primitiveTopology(...inputs);}
 export function queryModelMarquee(...inputs){return composite.marquee(...inputs);}

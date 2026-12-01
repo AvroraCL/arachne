@@ -11,6 +11,7 @@ mod pen_geometry;
 mod exr_scanlines;
 mod png_scanlines;
 #[allow(dead_code)] mod mesh_vectors;
+mod mesh_attribute;
 mod model_marquee;
 mod viewport_topology;
 mod viewport_transform;
