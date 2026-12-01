@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {Box3,BufferAttribute,BufferGeometry,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Mesh,PerspectiveCamera,Vector3,Quaternion,Euler,Object3D} from 'three';
 import {numericModelDelta,modelOrientation} from '../public/paint-modeling.mjs';
-import {primitiveTopology} from '../public/paint-model-topology.mjs';
+import {buildModelConnectivity,primitiveTopology} from '../public/paint-model-topology.mjs';
 import {bindMoveKernel,prepareMoveKernel} from '../public/image-move-kernel.mjs';
-import {createModelEditSelection,extendModelVertexBounds,fitModelBoundsGeometry,openModelAliases,projectModelOverlay,queryNearestModelElement,visitModelEditElements,weldModelPositions} from '../public/uv-selection-geometry.mjs';
+import {createModelEditSelection,extendModelVertexBounds,fitModelBoundsGeometry,openModelAliases,openModelConnectivity,projectModelOverlay,queryNearestModelElement,visitModelEditElements,weldModelPositions} from '../public/uv-selection-geometry.mjs';
 import {rebuildModelGeometry,updateModelWorldBounds} from '../public/model-edit-steps.mjs';
 
 test.before(async()=>{
@@ -86,16 +86,20 @@ test('bulk edit selection follows hit order, authored polygons and connected com
   geometry.setAttribute('position', new Float32BufferAttribute(new Float32Array(21), 3));
   geometry.setIndex([0,1,2,0,2,3,4,5,6]);
   const topology = primitiveTopology(geometry, {vertices: [0,1,2,3,4,5,6], polygons: [12,12,8]});
-  const group = {links: new Uint32Array([0,0,0,0,4,4,4]), groups: new Uint32Array([0])};
+  const connectivity = openModelConnectivity([{mesh:0,count:7,source:topology.vertices,indices:geometry.index.array}]);
+  assert.equal(connectivity.select([{mesh:0,indices:[2]}]),true);
+  const group = {connectivity};
   function collect(kind, filter, source = topology){
     const elements = [];
     visitModelEditElements(geometry, source, kind, filter, (vertices, id) => elements.push([id, ...vertices]));
     return elements;
   }
   assert.deepEqual(collect('vertex', {hits: [0,1,0,1,0,0,0]}), [[undefined,1],[undefined,3]]);
-  assert.deepEqual(collect('face', group), [[12,0,1,2,0,2,3]]);
+  try{
+    assert.deepEqual(collect('face', group), [[12,0,1,2,0,2,3]]);
+    assert.deepEqual(collect('edge', group), [[undefined,0,1],[undefined,1,2],[undefined,2,3],[undefined,3,0]]);
+  }finally{connectivity.dispose();}
   assert.deepEqual(collect('face', {hits: [0,1]}, topology), [[8,4,5,6]]);
-  assert.deepEqual(collect('edge', group), [[undefined,0,1],[undefined,1,2],[undefined,2,3],[undefined,3,0]]);
   assert.deepEqual(collect('edge', {hits: [0,0,0,0,0,1,0,0,0]}, null), [[undefined,3,0]]);
   assert.deepEqual(collect('face', {hits: [0,1,0]}, null), [[1,0,2,3]]);
   geometry.setIndex(null);
@@ -197,10 +201,7 @@ test('overlay projection preserves primitive order, duplicates and normalized po
   assert.deepEqual(output,expected);
 });
 
-test('Rust linked selection joins source aliases across primitives and keeps local welds separate',async()=>{
-  const wasm=await readFile(new URL('../public/image-move-kernel.wasm',import.meta.url));
-  const {instance}=await WebAssembly.instantiate(wasm);
-  const {linkedVertices}=bindMoveKernel(instance.exports);
+test('Rust linked selection joins source aliases across primitives and keeps local welds separate',()=>{
   const indexed=new Uint16Array([0,1,2,3,4,5]);
   const parts=[
     {count:7,source:[1,2,3,4,5,6,19],indices:indexed},
@@ -209,17 +210,42 @@ test('Rust linked selection joins source aliases across primitives and keeps loc
     {count:3,welds:[0,1,0]},
     {count:3,source:[7,72,7],indices:new Uint16Array(0)},
   ];
-  const expected=[[0,1,2,7,8,9,19,21],[3,4,5],[6],[10,11,12,13,14,15],[16,17,18],[20]];
-  const labels=linkedVertices(parts);
-  const roots=new Set();
-  for(const component of expected){
-    const root=labels[component[0]];
-    assert.ok(component.every(index=>labels[index]===root));
-    assert.ok(!roots.has(root));
-    roots.add(root);
-  }
-  assert.equal(labels.length,expected.flat().length);
-  assert.equal(linkedVertices([{count:3,source:[1,2,3],indices:new Uint16Array([0,1,3])}]),null);
+  const meshes=parts.map(({count,indices},mesh)=>{
+    const geometry=new BufferGeometry();
+    geometry.setAttribute('position',new Float32BufferAttribute(new Float32Array(count*3),3));
+    if(indices)geometry.setIndex(new BufferAttribute(indices,1));
+    return {geometry,userData:{modelingMesh:mesh}};
+  });
+  const metadata=mesh=>parts[mesh.userData.modelingMesh];
+  const connectivity=buildModelConnectivity(meshes,mesh=>({vertices:metadata(mesh).source}),mesh=>metadata(mesh).welds);
+  const selection=createModelEditSelection((mesh,_kind,index)=>[mesh,index]);
+  const apply=action=>{
+    for(const {geometry,userData:{modelingMesh:mesh}} of meshes){
+      const {source,welds}=parts[mesh];
+      selection.apply(geometry,null,'vertex',{connectivity},action,mesh,90,source,welds);
+    }
+  };
+  const components=[
+    [[[0,0],[0,1],[0,2],[1,0],[1,1],[1,2],[4,0],[4,2]],5],
+    [[[0,3],[0,4],[0,5]],3],[[[0,6]],1],
+    [[[2,0],[2,1],[2,2],[2,3],[2,4],[2,5]],5],[[[3,0],[3,1],[3,2]],2],[[[4,1]],1]
+  ];
+  try{
+    for(const [expected,representatives] of components){
+      const [mesh,index]=expected[0];
+      assert.equal(connectivity.select([{mesh,indices:[index,index]}]),true);
+      const connected=[];
+      for(const {geometry,userData:{modelingMesh:mesh}} of meshes)
+        visitModelEditElements(geometry,null,'vertex',{connectivity,mesh},([index])=>connected.push([mesh,index]));
+      assert.deepEqual(connected,expected);
+      apply('extend');
+      assert.equal(selection.size,representatives);
+      apply('subtract');
+      assert.equal(selection.size,0);
+    }
+    assert.equal(connectivity.select([{mesh:8,indices:[0]},{mesh:0,indices:[7]}]),false);
+  }finally{selection.dispose();connectivity.dispose();}
+  assert.equal(openModelConnectivity([{mesh:0,count:3,source:[1,2,3],indices:new Uint16Array([0,1,3])}]),null);
 });
 
 test('Rust model marquee preserves clipping, authored polygons and their boundary edges',async()=>{

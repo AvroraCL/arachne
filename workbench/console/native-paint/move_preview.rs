@@ -10,7 +10,6 @@ mod brush_scatter;
 mod pen_geometry;
 mod exr_scanlines;
 mod png_scanlines;
-mod model_connectivity;
 #[allow(dead_code)] mod mesh_vectors;
 mod model_marquee;
 mod viewport_topology;

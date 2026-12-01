@@ -1,14 +1,11 @@
 //! Viewport depth intervals and the geometric part of mesh element picking.
 
-use super::model_gesture::project_columns;
+use super::{model_connectivity::ModelConnectivity, model_gesture::project_columns};
 use crate::{
     mesh_vectors::{difference, dot, Point},
     model_matrix::Matrix,
 };
-use std::{
-    collections::HashSet,
-    slice::{from_raw_parts, from_raw_parts_mut},
-};
+use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 /// Collect editable elements in marquee order, optionally limiting them to
 /// hit rows or connected components. Authored faces use their polygon row.
@@ -25,10 +22,8 @@ pub unsafe extern "C" fn collect_model_edit_elements(
     index_count: usize,
     hits: *const u8,
     hit_count: usize,
-    links: *const u32,
-    link_count: usize,
-    groups: *const u32,
-    group_count: usize,
+    connectivity: Option<&ModelConnectivity>,
+    mesh: u32,
     output: *mut u32,
 ) -> usize {
     let stride = match mode {
@@ -37,16 +32,14 @@ pub unsafe extern "C" fn collect_model_edit_elements(
         4 => 4,
         _ => unreachable!("unknown model element mode"),
     };
-    let (indices, hits, links, groups, output) = unsafe {
+    let (indices, hits, output) = unsafe {
         (
             from_raw_parts(indices, index_count),
             from_raw_parts(hits, hit_count),
-            from_raw_parts(links, link_count),
-            from_raw_parts(groups, group_count),
             from_raw_parts_mut(output, count * stride),
         )
     };
-    let groups: HashSet<_> = groups.iter().copied().collect();
+    let connected = connectivity.map(|state| state.filter(mesh));
     let vertex = |index: usize| {
         if indices.is_empty() {
             index as u32
@@ -67,7 +60,7 @@ pub unsafe extern "C" fn collect_model_edit_elements(
             4 => vertex(3 * row),
             _ => unreachable!(),
         };
-        if !links.is_empty() && !groups.contains(&links[first as usize]) {
+        if connected.as_ref().is_some_and(|includes| !includes(first)) {
             continue;
         }
         let record = &mut output[written..written + stride];

@@ -1,4 +1,5 @@
-import {buildPrimitiveTopology,linkModelVertices} from './image-move-kernel.mjs';
+import {buildPrimitiveTopology} from './image-move-kernel.mjs';
+import {openModelConnectivity} from './uv-selection-geometry.mjs';
 
 export async function loadModelTopology(projectId,signal){
   const url='/api/projects/'+projectId+'/viewport/topology';
@@ -23,21 +24,11 @@ export function primitiveTopology(geometry,data){
   return buildPrimitiveTopology(geometry,data.vertices,polygonIds)??null;
 }
 
-export function linkedVertexGroups(meshes,topologyOf,weldOf){
-  const parts=meshes.map(mesh=>{
+export function buildModelConnectivity(meshes,topologyOf,weldOf){
+  return openModelConnectivity(meshes.map(mesh=>{
     const {geometry}=mesh;
     const source=topologyOf(mesh)?.vertices;
-    return {source,count:geometry.attributes.position.count,indices:geometry.index?.array,
+    return {mesh:mesh.userData.modelingMesh,source,count:geometry.attributes.position.count,indices:geometry.index?.array,
       welds:!source||source.some(id=>!(id>=0))?weldOf(mesh):null};
-  });
-  const labels=linkModelVertices(parts);
-  if(!labels)return null;
-  const byMesh=new Map();
-  let start=0;
-  for(const [i,mesh] of meshes.entries()){
-    const end=start+parts[i].count;
-    byMesh.set(mesh,labels.subarray(start,end));
-    start=end;
-  }
-  return byMesh;
+  }));
 }

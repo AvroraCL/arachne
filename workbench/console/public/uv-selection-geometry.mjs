@@ -647,7 +647,39 @@ export function queryNearestModelElement(position,indices,edge,world,camera,{x,y
   return Array.from(indices.slice(index*stride,(index+1)*stride));
 }
 
-function modelEditElementBatch(geometry, topology, kind, {hits, links, groups}, identity){
+export function openModelConnectivity(parts){
+  const sourceCount=parts.reduce((size,part)=>size+(part.source?.length??0),0);
+  const wordCount=parts.reduce((size,part)=>size+5+(part.welds?.length??0)+(part.indices?.length??0),0);
+  const space=coordinates(Math.max(1,sourceCount+Math.ceil(wordCount/2))),sourcesAt=coordinatePointer;
+  const wordsAt=sourcesAt+sourceCount*8,words=new Uint32Array(space.buffer,wordsAt,wordCount);
+  let row=0,offset=0;
+  for(const {mesh,count,source,welds,indices} of parts){
+    words.set([mesh,count,indices?.length??0xffffffff,Number(Boolean(source)),Number(Boolean(welds))],row);
+    row+=5;
+    if(source){space.set(source,offset);offset+=source.length;}
+    if(welds){words.set(welds,row);row+=welds.length;}
+    if(indices){words.set(indices,row);row+=indices.length;}
+  }
+  const handle=kernel.open_model_connectivity(wordsAt,wordCount,sourcesAt,sourceCount);
+  if(!handle)return null;
+  return {
+    handle,
+    select(seeds){
+      const length=seeds.reduce((size,seed)=>size+2+seed.indices.length,0);
+      const data=coordinates(Math.max(1,Math.ceil(length/2))),at=coordinatePointer;
+      const rows=new Uint32Array(data.buffer,at,length);
+      let row=0;
+      for(const {mesh,indices} of seeds){
+        rows[row++]=mesh;rows[row++]=indices.length;
+        rows.set(indices,row);row+=indices.length;
+      }
+      return !!kernel.select_model_components(handle,at,length);
+    },
+    dispose:()=>kernel.close_model_connectivity(handle)
+  };
+}
+
+function modelEditElementBatch(geometry, topology, kind, {hits,connectivity,mesh=0}, identity){
   const vertexCount = geometry.attributes.position.count;
   const triangles = Math.floor((geometry.index?.count ?? vertexCount) / 3);
   const edges = kind === 'edge' ? topology?.edgeIndices : null;
@@ -657,25 +689,21 @@ function modelEditElementBatch(geometry, topology, kind, {hits, links, groups}, 
   if (!count) return;
   const stride = kind === 'edge' ? 2 : mode === 4 ? 4 : 1;
   const indices = faces ? faces.map(([, face]) => face.triangles[0]) : edges ?? (kind === 'vertex' ? null : geometry.index?.array);
-  const indexCount = indices?.length ?? 0, linkCount = links?.length ?? 0;
-  const groupCount = groups?.length ?? 0, hitCount = hits?.length ?? 0;
+  const indexCount = indices?.length ?? 0, hitCount = hits?.length ?? 0;
   const hitWords = Math.ceil(hitCount / 4);
   const sources = identity && (faces ? faces.map(([id]) => id) : identity.sources);
   const welds = identity?.welds;
   const sourceCount = sources?.length ?? 0, weldCount = welds?.length ?? 0;
-  const data = coordinates(Math.ceil((indexCount + linkCount + groupCount + hitWords + count * stride + sourceCount + weldCount) / 2));
-  const pointer = coordinatePointer, linksAt = pointer + indexCount * 4;
-  const groupsAt = linksAt + linkCount * 4, hitsAt = groupsAt + groupCount * 4;
+  const data = coordinates(Math.ceil((indexCount + hitWords + count * stride + sourceCount + weldCount) / 2));
+  const pointer = coordinatePointer, hitsAt = pointer + indexCount * 4;
   const outputAt = hitsAt + hitWords * 4;
   const sourcesAt = outputAt + count * stride * 4, weldsAt = sourcesAt + sourceCount * 4;
   if (indexCount) new Uint32Array(data.buffer, pointer, indexCount).set(indices);
-  if (linkCount) new Uint32Array(data.buffer, linksAt, linkCount).set(links);
-  if (groupCount) new Uint32Array(data.buffer, groupsAt, groupCount).set(groups);
   if (hitCount) new Uint8Array(data.buffer, hitsAt, hitCount).set(hits);
   if (sourceCount) new Int32Array(data.buffer, sourcesAt, sourceCount).set(sources);
   if (weldCount) new Uint32Array(data.buffer, weldsAt, weldCount).set(welds);
   const length = kernel.collect_model_edit_elements(mode, count, pointer, indexCount, hitsAt, hitCount,
-    linksAt, linkCount, groupsAt, groupCount, outputAt);
+    connectivity?.handle??0, identity?.mesh??mesh, outputAt);
   return {mode,stride,faces,length,outputAt,sourcesAt,sourceCount,weldsAt,weldCount};
 }
 
@@ -740,7 +768,7 @@ export function createModelEditSelection(resolveItem){
       snapshot=null;
     },
     apply(geometry,topology,kind,filter,action,mesh,owner,sources,welds){
-      const batch=modelEditElementBatch(geometry,topology,kind,filter,{sources,welds});
+      const batch=modelEditElementBatch(geometry,topology,kind,filter,{mesh,sources,welds});
       if(!batch?.length)return;
       const {mode,length,outputAt,sourcesAt,sourceCount,weldsAt,weldCount}=batch;
       kernel.select_model_edit_items(allocate(),editActions[action],mode,mesh,owner,

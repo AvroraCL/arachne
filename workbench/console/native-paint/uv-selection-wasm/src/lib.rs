@@ -92,6 +92,8 @@ mod material_stack;
 mod paint_stroke;
 mod model_aliases;
 mod model_binding;
+#[path = "../../model_connectivity.rs"]
+mod model_connectivity;
 mod model_bounds;
 mod model_state;
 mod model_upload;

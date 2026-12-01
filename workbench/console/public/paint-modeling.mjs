@@ -5,7 +5,7 @@ export {modelOrientation,numericModelDelta} from './paint-model-transform.mjs';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {axisColors} from './viewport-colors.mjs';
 import {createObjectOrigins,objectOriginCenter} from './viewport-origins.mjs';
-import {loadModelTopology,primitiveTopology,linkedVertexGroups} from './paint-model-topology.mjs';
+import {loadModelTopology,primitiveTopology,buildModelConnectivity} from './paint-model-topology.mjs';
 import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-kernel.mjs';
 import {applyModelFrameMatrices,captureModelFrames,captureVertexPositions,rebuildModelGeometry,transformVertexPositions,updateModelWorldBounds,writeVertexPositions} from './model-edit-steps.mjs';
 import {createModelEditSelection,extendModelVertexBounds,modelEditPivotGeometry,openModelAliases,openModelVisibility,projectModelOverlay,queryNearestModelElement,recoverModelStepsGeometry,smoothModelTopology,weldModelPositions} from './uv-selection-geometry.mjs';
@@ -102,6 +102,11 @@ export function createPaintModeling(report, project = {}) {
     objectAliases=null;
   }
 
+  function clearLinkedSelection() {
+    linkedSelection?.connectivity.dispose();
+    linkedSelection=null;
+  }
+
   async function prepareTopology(projectId) {
     if (topologyState!=='idle') return;
     const request = new AbortController();
@@ -114,7 +119,7 @@ export function createPaintModeling(report, project = {}) {
       if (!moveKernelReady()) throw Error('无法加载原拓扑计算');
       clearAliases();
       topologyMeta = result.primitives;
-      linkedSelection=null;
+      clearLinkedSelection();
       topologyState = result.matchedPrimitives===result.expectedPrimitives?'ready':'partial';
     } catch {
       if (request.signal.aborted) return;
@@ -381,22 +386,14 @@ export function createPaintModeling(report, project = {}) {
     const edit=editMeshes();
     if(linkedSelection?.object!==object||linkedSelection.meshes.length!==edit.length||
       edit.some((mesh,i)=>mesh!==linkedSelection.meshes[i])){
-      const labels=linkedVertexGroups(edit,meshTopology,welded);
-      if(!labels){error='无法加载关联选择计算';notify();return false;}
-      linkedSelection={object,meshes:edit,labels};
+      const connectivity=buildModelConnectivity(edit,meshTopology,welded);
+      if(!connectivity){error='无法加载关联选择计算';notify();return false;}
+      clearLinkedSelection();
+      linkedSelection={object,meshes:edit,connectivity};
     }
-    const {labels}=linkedSelection;
-    const linked=new Set();
-    for(const {mesh,indices} of seeds){
-      const links=labels.get(mesh);
-      if(links)for(const i of indices){
-        const id=links[i];
-        if(id!==undefined)linked.add(id);
-      }
-    }
-    const groups=Uint32Array.from(linked);
-    if(groups.length)for(const mesh of edit)
-      applyElements(mesh,{links:labels.get(mesh),groups},subtract?'subtract':'extend');
+    const {connectivity}=linkedSelection;
+    if(connectivity.select(Array.from(seeds,({mesh,indices})=>({mesh:mesh.userData.modelingMesh,indices}))))
+      for(const mesh of edit)applyElements(mesh,{connectivity},subtract?'subtract':'extend');
     error='';selectionVersion++;updateSelection();return true;
   }
 
@@ -1006,7 +1003,7 @@ export function createPaintModeling(report, project = {}) {
     topologyRequest = null;
     topologyState = 'idle';
     topologyMeta = null;
-    linkedSelection = null;
+    clearLinkedSelection();
     primitiveCache = new WeakMap();
     clearAliases();
     clearHelpers();

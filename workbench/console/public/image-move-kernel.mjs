@@ -29,7 +29,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
 export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,plan_move_strip,restore_move_backdrop,scan_move_alpha,
   brush_tile_origin,plan_brush_tile,compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,
   decode_brush_tile_rgba,write_exr_header,write_exr_scanlines,pack_render_png_rows,
-  link_model_vertices,query_model_marquee,build_viewport_polygons,
+  query_model_marquee,build_viewport_polygons,
   transform_viewport_vertices}){
   const linear=__heap_base.value,encoded=linear+256*4,spriteAt=encoded+65536;
   let previousTransfer;
@@ -106,34 +106,6 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     topology.faces=faces;
     topology.edgeIndices=words.slice(wireAt,wireAt+wireCount);
     return topology;
-  }
-  function linkedVertices(parts){
-    const vertices=parts.reduce((count,part)=>count+part.count,0);
-    const indices=parts.reduce((count,part)=>count+(part.indices?.length??0),0);
-    const keysAt=spriteAt,partsAt=keysAt+vertices*8,indexAt=partsAt+parts.length*8;
-    const parentsAt=indexAt+indices*4,labelsAt=parentsAt+vertices*4;
-    scratch(labelsAt+vertices*4);
-    const keys=new Float64Array(memory.buffer,keysAt,vertices);
-    const spans=new Uint32Array(memory.buffer,partsAt,parts.length*2);
-    const local=new Uint32Array(memory.buffer,indexAt,indices);
-    let start=0, element=0;
-    for(const [i,{count,source,welds,indices}] of parts.entries()){
-      spans[2*i]=count;
-      spans[2*i+1]=indices?.length??0xffffffff;
-      if(welds){
-        for(let vertex=0;vertex<count;vertex++){
-          const id=source?.[vertex];
-          keys[start+vertex]=id>=0?id:-(start+welds[vertex]+1);
-        }
-      }else keys.set(source,start);
-      if(indices){
-        local.set(indices,element);
-        element+=indices.length;
-      }
-      start+=count;
-    }
-    if(!link_model_vertices(keysAt,vertices,partsAt,parts.length,indexAt,indices,parentsAt,labelsAt))return null;
-    return new Uint32Array(memory.buffer,labelsAt,vertices).slice();
   }
   function marquee(geometry,topology,operation,matrix,rect){
     const position=geometry.attributes.position,count=position.count,index=geometry.index;
@@ -429,7 +401,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     return true;
   }
   return {band,stack,paintedRegion,brush,brushTileOrigin,decodeBrushImage,decodeBrushTile,
-    exr,pngStrip,linkedVertices,marquee,primitiveTopology,vertexTransform};
+    exr,pngStrip,marquee,primitiveTopology,vertexTransform};
 }
 
 let loading,composite;
@@ -452,7 +424,6 @@ export function compositeBrushTile(...inputs){return composite?.brush(...inputs)
 export function brushTileOrigin(...inputs){return composite.brushTileOrigin(...inputs);}
 export function decodeBrushImage(...inputs){return composite?.decodeBrushImage(...inputs);}
 export function decodeBrushTile(...inputs){return composite?.decodeBrushTile(...inputs);}
-export function linkModelVertices(parts){return composite?.linkedVertices(parts);}
 export function transformViewportVertices(...inputs){
   if(!composite)throw Error('无法加载顶点变换计算');
   return composite.vertexTransform(...inputs);
