@@ -1,7 +1,9 @@
+import {processWorkspacePersistence,validDesktopLayoutReply} from './uv-selection-geometry.mjs';
+
 const endpoint='/api/desktop-layout';
 const serialize=layout=>layout===null?null:JSON.stringify(layout);
 const checked=result=>{
-  if(!Number.isSafeInteger(result?.revision)||result.revision<0||result.layout===undefined)throw Error('无法读取本机布局修订');
+  if(!validDesktopLayoutReply(result))throw Error('无法读取本机布局修订');
   return result;
 };
 
@@ -45,8 +47,8 @@ export function createDesktopWorkspace(initial,request,initialFailure=null){
       if(!failure)return Promise.resolve(true);
       return start(async()=>{
         const current=checked(await request()),remote=serialize(current.layout);
-        if(current.revision!==revision&&remote!==attempt&&remote!==accepted&&remote!==desired&&!replace)
-          throw Object.assign(Error('另一个窗口保存了布局。请选择保留哪一份。'),{status:409});
+        processWorkspacePersistence({operation:'retryLayout',revision,remoteRevision:current.revision,
+          remote,attempted:attempt,accepted,desired,replace});
         revision=current.revision;accepted=remote;attempt=null;
         return drain();
       });

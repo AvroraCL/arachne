@@ -242,4 +242,12 @@ test('viewports restore a camera only for its project and keep recent views acro
   for(let i=0;i<9;i++)reopened.remember('project-'+i,{camera});
   assert.equal(Object.keys(reopened.snapshot()).length,8);
   assert.equal(reopened.read('legacy-project'),undefined);
+  reopened.remember('project-1',{camera,returnCamera:{...camera,projection:'\ud800'},surface:{...surface,name:'盖\ud800'}});
+  reopened.remember('broken',{camera:{...camera,eye:[1,null,3]}});
+  reopened.remember('bad\ud800',{camera});
+  reopened.remember('project-9',{camera});
+  assert.equal(reopened.read('project-2'),undefined);
+  assert.deepEqual(reopened.read('project-1'),{camera,surface:{...surface,name:'盖\ud800'}});
+  assert.equal(reopened.read('broken'),undefined);
+  assert.equal(reopened.read('bad\ud800'),undefined);
 });

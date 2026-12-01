@@ -1360,6 +1360,24 @@ export function normalizePortableWorkspace(kind,value){
     kernelReply(kernel.process_desktop_preferences(pointer,length),readProjectJSON)).value;
 }
 export const processWorkspaceGeometry=request=>projectJSON('process_workspace_geometry',request).value;
+export const processWorkspacePersistence=request=>projectJSON('process_workspace_persistence',request);
+
+export function planViewportRestore(id,camera,returnCamera,surface,recent){
+  if(typeof id!=='string')return null;
+  const number=value=>typeof value==='number'?value:null;
+  const vector=value=>Array.isArray(value)?value.map(number):null;
+  const pose=value=>value?{projection:typeof value.projection==='string'&&/^[a-z]+$/.test(value.projection)?value.projection:null,
+    eye:vector(value.eye),target:vector(value.target),up:vector(value.up),
+    fov:number(value.fov),orthoHeight:number(value.orthoHeight)}:null;
+  return processWorkspacePersistence({operation:'remember',id:Array.from(encoder.encode(id)),camera:pose(camera),
+    returnCamera:pose(returnCamera),recent,surfaceBinding:typeof surface?.binding==='string',
+    surfaceName:typeof surface?.name==='string',surfaceObject:typeof surface?.objectId==='number'?surface.objectId:null});
+}
+
+export function validDesktopLayoutReply(result){
+  requireKernel();
+  return kernel.valid_desktop_layout_reply(typeof result?.revision==='number'?result.revision:NaN,result?.layout!==undefined);
+}
 export const processSearchFilter=request=>projectJSON('process_search_filter',request);
 export function dragWorkspaceCorner(start,x,y,{left,top,width,height}){
   const values=coordinates(8);

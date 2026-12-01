@@ -181,6 +181,7 @@ mod warp;
 mod menu_geometry;
 #[cfg(target_arch = "wasm32")]
 mod workspace_geometry;
+mod workspace_persistence;
 mod workspace_range;
 
 type Point = [f64; 2];
@@ -919,6 +920,12 @@ mod wasm {
             Ok(result) => reply(&serde_json::json!({"value": result})),
             Err(error) => reply(&serde_json::json!({"error": error})),
         }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn process_workspace_persistence(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::workspace_persistence::process(bytes))
     }
 
     /// # Safety
