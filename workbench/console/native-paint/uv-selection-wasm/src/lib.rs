@@ -154,6 +154,8 @@ mod source_materials;
 mod texture_sets;
 #[path = "../../texture_presets.rs"]
 mod texture_presets;
+#[path = "../../texture_archive_plan.rs"]
+mod texture_archive_plan;
 mod stroke_command;
 #[path = "../../stroke_format.rs"]
 mod stroke_format;

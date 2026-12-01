@@ -3,6 +3,7 @@
 use crate::file_hash::digest_hex;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 
@@ -70,6 +71,21 @@ pub(crate) fn active_channels(report: &Report) -> Vec<&str> {
             .collect(),
         None => present_channels(report).map(|(name, ..)| name).collect(),
     }
+}
+
+pub(crate) fn channel_specs() -> impl Iterator<Item = (&'static str, &'static str)> {
+    CATALOG.channels.iter().map(|(name, channel)| (name.as_str(), channel.file.as_str()))
+}
+
+pub(crate) fn channel_manifest(report: &Report, prefix: &str, active: Option<&[String]>) -> Value {
+    let active = active.or(report.active_channels.as_deref());
+    Value::Object(present_channels(report).map(|(channel, file, hash, srgb)| {
+        let enabled = active.is_none_or(|active| active.iter().any(|name| name == channel));
+        (channel.to_owned(), json!({
+            "file":format!("{prefix}textures/{file}"),"sha256":hash,"colorSpace":if srgb {"sRGB"} else {"linear"},
+            "active":enabled,"embedded":enabled && channel != "height"
+        }))
+    }).collect())
 }
 
 pub(crate) fn directory(name: &str) -> String {

@@ -3,7 +3,8 @@
 use crate::{editable_manifest, texture_pack};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use arachne_paint::file_hash::digest_hex;
+use arachne_paint::{file_hash::digest_hex, texture_archive_plan::{archive_plan, ArchivePlan, Bake as BakeInput, StackPlan}};
+use indexmap::IndexMap;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -49,40 +50,54 @@ struct ProjectArchive {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Delivery {
+    confirmed_at: Option<String>,
+    material: String,
+    model_sha256: String,
+    source_glb_sha256: String,
+    uv_sha256: String,
+    active_channels: Vec<String>,
+}
+
+struct PreparedDelivery {
     files: BTreeMap<String, PathBuf>,
     expected: Hashes,
     report: Value,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeliveryRender {
+    engine: String,
+    revision: u64,
+    model_sha256: String,
+    uv_sha256: String,
+    resolution: [u32; 2],
+    sha256: String,
+    png_sha256: String,
+    exr_sha256: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct TextureSource {
     root: PathBuf,
-    plan: TexturePlan,
-}
-
-#[derive(Deserialize)]
-struct TexturePlan {
-    preset: String,
-    files: BTreeMap<String, String>,
-    primary: StackPlan,
-    sets: BTreeMap<String, StackPlan>,
-}
-
-#[derive(Deserialize)]
-struct StackPlan {
-    directory: String,
-    prefix: String,
-    bake: StackBake,
-    sources: Option<BTreeMap<String, String>>,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct StackBake {
     preview_id: String,
-    resolution: [u32; 2],
-    files: Hashes,
+    preset: Option<Value>,
+    bake: BakeInput,
+    #[serde(default)]
+    texture_set_bakes: IndexMap<String, SetBake>,
+}
+
+#[derive(Deserialize)]
+struct SetBake {
+    report: BakeInput,
+}
+
+#[derive(Serialize)]
+pub(crate) struct ArchiveSummary {
+    portable: bool,
 }
 
 #[derive(Deserialize)]
@@ -180,27 +195,105 @@ fn prepare_stack(
 }
 
 fn prepare_textures(
-    source: TextureSource, scratch: &Path, files: &mut BTreeMap<String, PathBuf>,
+    root: &Path,
+    plan: ArchivePlan,
+    scratch: &Path,
+    files: &mut BTreeMap<String, PathBuf>,
 ) -> Result<Map<String, Value>> {
-    let TextureSource { root, plan } = source;
     for (member, path) in plan.files {
-        files.insert(member, bake_file(&root, &path)?);
+        files.insert(member, bake_file(root, &path)?);
     }
-    let primary = prepare_stack(plan.primary, &plan.preset, &root, scratch, files)?;
+    let primary = prepare_stack(plan.primary, &plan.preset, root, scratch, files)?;
     let mut report = primary.as_object().cloned().expect("material bake report is an object");
     if !plan.sets.is_empty() {
         let mut sets = Map::new();
         for (name, stack) in plan.sets {
-            sets.insert(name, prepare_stack(stack, &plan.preset, &root, scratch, files)?);
+            sets.insert(name, prepare_stack(stack, &plan.preset, root, scratch, files)?);
         }
         report.insert("textureSets".into(), Value::Object(sets));
     }
     Ok(report)
 }
 
-pub(crate) fn pack_project(file: &Path) -> Result<()> {
+fn prepare_delivery(
+    out: &Path,
+    delivery: Delivery,
+    revision: u64,
+    primary: &BakeInput,
+    sets: &IndexMap<String, BakeInput>,
+    plan: &ArchivePlan,
+) -> Result<PreparedDelivery> {
+    let validation = out.join("frame/validation.json");
+    let render: DeliveryRender = serde_json::from_reader(BufReader::new(File::open(&validation)?))?;
+    if render.revision != revision || render.model_sha256 != delivery.source_glb_sha256
+        || render.uv_sha256 != delivery.uv_sha256 {
+        return Err("渲染报告与交付工程的修订、模型或原 UV 不一致".into());
+    }
+    let mut materials = json!({
+        "format":"arachne-pbr-material","version":1,"revision":revision,
+        "material":delivery.material,"model":"model.glb","uv":"TEXCOORD_0",
+        "uvSha256":delivery.uv_sha256,"resolution":primary.resolution,
+        "channels":primary.manifest("", Some(&delivery.active_channels)),
+    });
+    if !sets.is_empty() {
+        let manifests: Map<_, _> = sets.iter().map(|(name, report)| {
+            let prefix = &plan.sets[name].prefix;
+            (name.clone(), json!({"channels":report.manifest(prefix, None)}))
+        }).collect();
+        materials["textureSets"] = Value::Object(manifests);
+    }
+    let manifest = out.join("materials.json");
+    let mut stream = BufWriter::new(File::create_new(&manifest)?);
+    serde_json::to_writer(&mut stream, &materials)?;
+    stream.write_all(b"
+")?;
+    stream.flush()?;
+
+    let mut files = BTreeMap::from([
+        ("model.glb".into(), out.join("model.glb")),
+        ("materials.json".into(), manifest),
+        ("render.png".into(), out.join("frame/render.png")),
+        ("render-report.json".into(), validation),
+    ]);
+    let mut expected = BTreeMap::from([
+        ("model.glb".into(), delivery.model_sha256.clone()),
+        ("render.png".into(), render.png_sha256.clone()),
+    ]);
+    let primary_render = if let Some(sha256) = render.exr_sha256 {
+        files.insert("render.exr".into(), out.join("frame/render.exr"));
+        expected.insert("render.exr".into(), sha256);
+        "render.exr"
+    } else {
+        "render.png"
+    };
+    let mut report = json!({
+        "version":1,"model":{"file":"model.glb","sha256":delivery.model_sha256,
+            "sourceGlbSha256":delivery.source_glb_sha256,"uvSha256":delivery.uv_sha256},
+        "material":"materials.json","render":{"file":primary_render,"preview":"render.png",
+            "report":"render-report.json","engine":render.engine,"resolution":render.resolution,
+            "sha256":render.sha256,"pngSha256":render.png_sha256}
+    });
+    if let Some(confirmed_at) = delivery.confirmed_at {
+        report["confirmedAt"] = json!(confirmed_at);
+    }
+    Ok(PreparedDelivery { files, expected, report })
+}
+
+pub(crate) fn pack_project(file: &Path) -> Result<ArchiveSummary> {
     let ProjectArchive { mut editable, textures, delivery } =
         serde_json::from_reader(BufReader::new(File::open(file)?))?;
+    let write_report = delivery.is_some();
+    if write_report && textures.is_none() {
+        return Err("交付包缺少已核验的纹理集".into());
+    }
+    let textures = textures.map(|source| {
+        let sets = source.texture_set_bakes.into_iter().map(|(name, set)| (name, set.report)).collect();
+        let plan = archive_plan(&source.preview_id, source.preset.as_ref(), &source.bake, &sets)?;
+        if plan.primary.sources.is_some() {
+            println!("ARACHNE_ARCHIVE_STAGE 生成 {} 贴图并打包", plan.label);
+        }
+        Ok::<_, &'static str>((source.root, source.bake, sets, plan))
+    }).transpose()?;
     let out = editable.out;
     fs::create_dir_all(&out)?;
     let scratch = out.join(".archive-assets");
@@ -210,28 +303,26 @@ pub(crate) fn pack_project(file: &Path) -> Result<()> {
         editable_manifest::prepare(editable)?;
     let portable = registration.is_some();
     let mut report = json!({ "format":editable_manifest::PROJECT_FORMAT, "revision":revision, "editable":editable });
-    if let Some(textures) = textures {
-        let stacks = prepare_textures(textures, &scratch, &mut files)?;
+    if let Some((root, bake, sets, plan)) = textures {
+        if let Some(delivery) = delivery {
+            let prepared = prepare_delivery(&out, delivery, revision, &bake, &sets, &plan)?;
+            files.extend(prepared.files);
+            expected.extend(prepared.expected);
+            report["delivery"] = prepared.report;
+        }
+        let stacks = prepare_textures(&root, plan, &scratch, &mut files)?;
         report.as_object_mut().unwrap().extend(stacks);
     }
-    let write_report = delivery.is_some();
-    if let Some(delivery) = delivery {
-        files.extend(delivery.files);
-        expected.extend(delivery.expected);
-        report["delivery"] = delivery.report;
-        if let Some(registration) = registration {
+    if let Some(registration) = registration {
+        if write_report {
             report["delivery"]["registration"] = registration["files"].clone();
+        } else {
+            report["registration"] = registration;
         }
-    } else if let Some(registration) = registration {
-        report["registration"] = registration;
     }
-    pack(PackConfig { out:out.clone(), files, report, expected, write_report })?;
+    pack(PackConfig { out, files, report, expected, write_report })?;
     fs::remove_dir_all(scratch)?;
-    if !write_report {
-        let result = File::create_new(out.join(".archive-result.json"))?;
-        serde_json::to_writer(result, &json!({ "portable":portable }))?;
-    }
-    Ok(())
+    Ok(ArchiveSummary { portable })
 }
 
 fn pack(mut config: PackConfig) -> Result<()> {

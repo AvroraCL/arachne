@@ -254,6 +254,7 @@ mod material_bake_job;
 pub use material_bake_job::{bake_material_fills, bake_material_fills_input, run_material_previews, write_material_preview};
 mod material_eval;
 pub mod asset_png;
+pub mod texture_archive_plan;
 pub mod texture_presets;
 pub use material_images::{normalize_material_images, prepare_material_maps};
 mod material_raster;

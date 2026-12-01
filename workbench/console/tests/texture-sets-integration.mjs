@@ -270,20 +270,38 @@ async function verifyTextureCommands(doc,route){
     console.log('PASS Unreal and Unity ZIP members match both frozen 4K texture stacks and the project reopens');
     const delivery=await finished(await json(paint+'/export',{
       revision:doc.revision,previewId:preview.id,confirmed:true,texturePreset:'separate',
-      settings:{width:160,height:128,samples:2,transparent:true,device:'cpu'}
+      settings:{width:160,height:128,samples:2,transparent:true,device:'cpu',
+        fileFormat:'OPEN_EXR',bitDepth:16,exrSpace:'lin_ap1_scene'}
     }));
     const deliveryBytes=await readArchive(delivery.packageUrl);
     const published=unzipSync(deliveryBytes,{
-      filter:({name})=>['project-report.json','model.glb','render.png','materials.json'].includes(name)
+      filter:({name})=>['project-report.json','model.glb','render.png','render.exr','render-report.json','materials.json'].includes(name)
     });
     const report=JSON.parse(Buffer.from(published['project-report.json']));
     const materials=JSON.parse(Buffer.from(published['materials.json']));
     assert.ok(report.delivery.registration['registration/model.glb']);
-    assert.ok(materials.textureSets.Latch.channels.roughness);
+    const channels=[materials.channels.color,materials.textureSets.Latch.channels.roughness];
+    const deliveryMaps=unzipSync(deliveryBytes,{filter:({name})=>channels.some(channel=>channel.file===name)});
+    for(const channel of channels){
+      const bytes=Buffer.from(deliveryMaps[channel.file]);
+      assert.deepEqual([bytes.readUInt32BE(16),bytes.readUInt32BE(20)],[4096,4096]);
+      assert.equal(createHash('sha256').update(bytes).digest('hex'),channel.sha256);
+      assert.equal(report.fileSha256[channel.file],channel.sha256);
+    }
+    assert.equal(materials.uvSha256,doc.source.uvSha256);
+    assert.equal(materials.revision,doc.revision);
     assert.equal(report.fileSha256['model.glb'],createHash('sha256').update(published['model.glb']).digest('hex'));
     const png=Buffer.from(published['render.png']);
     assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[160,128]);
     assert.equal(report.fileSha256['render.png'],createHash('sha256').update(png).digest('hex'));
+    const exr=Buffer.from(published['render.exr']);
+    assert.equal(exr.readUInt32LE(0),20000630);
+    const renderReport=JSON.parse(Buffer.from(published['render-report.json']));
+    assert.equal(renderReport.colorInteropID,'lin_ap1_scene');
+    assert.deepEqual(renderReport.resolution,[160,128]);
+    assert.equal(report.delivery.render.file,'render.exr');
+    assert.equal(report.delivery.render.sha256,createHash('sha256').update(exr).digest('hex'));
+    assert.equal(report.fileSha256['render.exr'],report.delivery.render.sha256);
     const restored=await fetch(origin+'/api/projects/paint-import',{
       method:'POST',headers:{Origin:origin,'Content-Type':'application/zip'},body:deliveryBytes
     });

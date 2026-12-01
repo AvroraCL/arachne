@@ -1161,7 +1161,6 @@ export async function restorePaint(archive,scratch){
   });
   throw Error('本机没有与交付包模型和 UV 缓存一致的登记工程');
 }
-const deliveryReport=({files,activeChannels})=>({files,activeChannels});
 const setBakeDirectory=name=>processMaterialDelivery({action:'directory',name});
 export function paintPreviewFolder(doc,j){
   if(j?.type!=='paint-preview'||j.status!=='completed'||j.revision!==doc.revision)throw Error('请先生成当前修订的有效预览');
@@ -1294,17 +1293,19 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
     const file=path.join(folder,name+'.json');atomic(file,cfg);
     await runProcess(j,exe,[...args,file],options);
   };
-  function archiveTextureInputs(preview,root){
-    const bakeReport=({files,resolution})=>({files,resolution});
-    const sets=Object.fromEntries(Object.entries(preview.textureSetBakes??{}).map(([name,{report}])=>[name,bakeReport(report)]));
-    const plan=processMaterialDelivery({action:'archive',previewId:preview.id,preset:j.texturePreset,
-      report:bakeReport(preview.paintReport),sets});
-    return {root,plan};
-  }
+  const archiveTextureInputs=(preview,root)=>({
+    root,previewId:preview.id,preset:j.texturePreset,bake:preview.paintReport,textureSetBakes:preview.textureSetBakes
+  });
   async function packArchive(out,textures,delivery){
-    if(textures?.plan.primary.sources)stage(j,'生成 '+textures.plan.label+' 贴图并打包');
+    const progress='ARACHNE_ARCHIVE_STAGE ',summary='ARACHNE_ARCHIVE_RESULT ';
+    let result;
     await run('archive-config',{snapshot,assetRoot:path.join(projectDir(doc.id),'assets'),out,textures,delivery},
-      paintToolsExecutable(),['pack-workbench-project']);
+      paintToolsExecutable(),['pack-workbench-project'],{onLine:line=>{
+        if(line.startsWith(progress))stage(j,line.slice(progress.length));
+        else if(line.startsWith(summary))result=JSON.parse(line.slice(summary.length));
+      }});
+    if(!result)throw Error('交付包工具未返回核验结果');
+    return result;
   }
   if(j.type==='paint-glb-export'){
     const preview=getJob(doc.id,j.paintPreviewId);
@@ -1332,9 +1333,8 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
         const input=await checkPaintPreview(doc,preview,{binding,signal});
         textures=archiveTextureInputs(preview,input);
       }
-      await packArchive(out,textures);
+      ({portable}=await packArchive(out,textures));
       signal?.throwIfAborted();
-      ({portable}=JSON.parse(await fsp.readFile(path.join(out,'.archive-result.json'),{encoding:'utf8',signal})));
       if(withTextures&&read(doc.id).revision!==doc.revision)
         throw Error('工程已变化，请预览并确认当前修订');
     }catch(error){
@@ -1342,7 +1342,6 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
       throw error;
     }finally{
       fs.rmSync(path.join(out,'.archive-assets'),{recursive:true,force:true});
-      fs.rmSync(path.join(out,'.archive-result.json'),{force:true});
     }
     update(j,{portable,...(withTextures?{packageUrl:url('textures/project.zip')}:{archiveUrl:url('backup/project.zip')})});
     return;
@@ -1405,31 +1404,10 @@ export async function runPaintJob(j,doc,{stage,update,runProcess,getJob,listJobs
     const {sha256:modelSha256,activeChannels}=await writePaintGlb(doc,{bake,textureSetBakes:preview.textureSetBakes,input,model,out:modelFile,stage,j,run,signal});
     const render=await renderPaintFrame(j,doc,{model,report:bake,textureSetBakes:preview.textureSetBakes,input,out:path.join(pending,'frame'),binding,stage,update,signal,registerBrowser});
     stage(j,'核对模型、材质、贴图与渲染并打包');
-    const files={'model.glb':modelFile,'materials.json':path.join(pending,'materials.json'),
-      'render.png':path.join(pending,'frame','render.png'),'render-report.json':path.join(pending,'frame','validation.json')};
-    const expected={'model.glb':modelSha256,'render.png':render.pngSha256};
-    if(render.exrSha256){
-      files['render.exr']=path.join(pending,'frame','render.exr');
-      expected['render.exr']=render.exrSha256;
-    }
-    const textures=archiveTextureInputs(preview,input);
-    const sets=Object.entries(textures.plan.sets);
-    const channelManifest=(report,prefix,active)=>processMaterialDelivery({
-      action:'manifest',report:deliveryReport(report),prefix,active
+    await packArchive(pending,archiveTextureInputs(preview,input),{
+      confirmedAt:j.paintConfirmedAt,material:doc.source.material,modelSha256,sourceGlbSha256:model.sha256,
+      uvSha256:model.uvSha256,activeChannels
     });
-    atomic(files['materials.json'],{format:'arachne-pbr-material',version:1,revision:doc.revision,material:doc.source.material,
-      model:'model.glb',uv:'TEXCOORD_0',uvSha256:model.uvSha256,resolution:bake.resolution,
-      channels:channelManifest(bake,'',activeChannels),
-      ...(sets.length?{textureSets:Object.fromEntries(sets.map(([name,{directory}])=>{
-        const {report}=preview.textureSetBakes[name];
-        return [name,{channels:channelManifest(report,directory+'/',report.activeChannels)}];
-      }))}:{})});
-    const report={version:1,confirmedAt:j.paintConfirmedAt,model:{file:'model.glb',sha256:modelSha256,
-        sourceGlbSha256:model.sha256,uvSha256:model.uvSha256},material:'materials.json',render:{
-        file:render.exrSha256?'render.exr':'render.png',preview:'render.png',report:'render-report.json',engine:render.engine,resolution:render.resolution,
-        sha256:render.sha256,pngSha256:render.pngSha256
-      }};
-    await packArchive(pending,textures,{files,expected,report});
     signal?.throwIfAborted();
     if(read(doc.id).revision!==doc.revision)throw Error('工程已变化，请预览并确认当前修订');
     fs.renameSync(pending,out);
