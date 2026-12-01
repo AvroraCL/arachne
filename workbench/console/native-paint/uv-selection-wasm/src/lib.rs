@@ -886,6 +886,12 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn plan_live_frame_request(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::live_patch::frame_request(bytes))
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn process_image_move_run(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::live_patch::move_run(bytes))

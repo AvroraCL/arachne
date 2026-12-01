@@ -1240,6 +1240,22 @@ export const processWorkingColor=request=>projectJSON('process_working_color',re
 export const planImageOpacity=request=>projectJSON('plan_image_opacity',request);
 export const planImageLivePatch=request=>projectJSON('plan_image_live_patch',request);
 export const planImageFrameHandoff=request=>projectJSON('plan_image_frame_handoff',request);
+export const planLiveFrameRequest=request=>projectJSON('plan_live_frame_request',request);
+export const preferredLivePreviewSize=(extended,size)=>kernel.preferred_live_preview_size(extended,size);
+const liveFrameReplyKinds=['full','tile','saved','draft','invalid'];
+export function classifyLiveFrameReply(headers,requestedSize,revision,window,expectedWindow,savedWindow,draft,nativeCanvas){
+  const size=headers?.get('X-Paint-Resolution'),rev=headers?.get('X-Paint-Revision');
+  return liveFrameReplyKinds[kernel.classify_live_frame_reply(requestedSize,revision,Number(size),Number(rev),
+    Boolean(size),Boolean(rev),Boolean(window),headers?.get('X-Paint-Window')===expectedWindow,
+    Boolean(savedWindow),Boolean(draft),Boolean(nativeCanvas))];
+}
+export const canDisplayLiveFrame=(...args)=>Boolean(kernel.can_display_live_frame(...args));
+export const validLiveFrameBytes=(...args)=>Boolean(kernel.valid_live_frame_bytes(...args));
+export function liveTileRows(window,canvas){
+  const data=coordinates(6);
+  kernel.plan_live_tile_rows(coordinatePointer,...window,...canvas);
+  return data;
+}
 export const processImageMoveRun=request=>projectJSON('process_image_move_run',request);
 export const planImageLayoutDamage=request=>projectJSON('plan_image_layout_damage',request);
 export const planImageAlignment=(items,action)=>projectJSON('plan_image_alignment',{items,action});

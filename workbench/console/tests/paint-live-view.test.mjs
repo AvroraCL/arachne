@@ -4,7 +4,35 @@ import {createLiveView,sampleMaterialFrame} from '../public/paint-live-view.mjs'
 import {canvasCoordinates,canvasMatrix,orientImageCanvas} from '../public/image-canvas-coordinates.mjs';
 import {imageLivePatchPlan,layoutDamage,savedLayerDamage} from '../public/image-layout.mjs';
 import {moveSource} from '../public/image-move-preview.mjs';
-import {imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,planImageFrameHandoff,shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
+import {imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,liveTileRows,planImageFrameHandoff,planLiveFrameRequest,shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
+
+test('native draft routing keeps stroke windows across revisions only on the same canvas',()=>{
+  const frame={id:'fixture',revision:1,documentId:'design',size:4096,
+    colorSpace:'srgb',imageGeometry:{width:2048,height:512,frame:[0,0,2048,512]}};
+  const stroke={op:'image',action:'stroke',documentId:'design',layerId:'ink',target:'pixels'};
+  const request={current:{...frame,revision:2},previous:frame,sameFrameKey:false,previousDraft:false,
+    draft:stroke,edits:[{...stroke,stamps:true,text:false}],rgba:true,nativeCanvas:true,textureSet:false,savedWindow:false};
+  const plan=planLiveFrameRequest(request);
+  assert.equal(plan.size,256);
+  assert.equal(plan.tryWindow,true);
+  assert.equal(plan.windowKind,'stroke');
+  assert.equal(plan.fullWithoutWindow,true);
+  assert.equal(planLiveFrameRequest({...request,currentIntentTarget:plan.target}).continued,true);
+  assert.equal(planLiveFrameRequest({...request,draft:{...stroke,target:'mask'},currentIntentTarget:plan.target}).continued,false);
+  for(const changed of [{inspectMask:'ink'},{colorSpace:'display-p3'},{documentId:'other'},
+    {imageGeometry:{...frame.imageGeometry,frame:[128,0,2048,512]}}]){
+    assert.equal(planLiveFrameRequest({...request,current:{...request.current,...changed}}).tryWindow,false);
+  }
+  assert.equal(planLiveFrameRequest({...request,previousDraft:true}).tryWindow,false);
+  assert.equal(planLiveFrameRequest({...request,savedWindow:true}).tryWindow,false);
+});
+
+test('saved tile rows are clipped to the document and retain each buffer stride',()=>{
+  const frame=[64,16,60,33];
+  assert.deepEqual([...liveTileRows([48,8,64],frame)],[2112,0,192,33,256,240]);
+  assert.deepEqual([...liveTileRows([112,30,64],frame)],[0,3552,48,19,256,240]);
+  assert.deepEqual([...liveTileRows([0,0,32],frame)],[0,0,0,0,0,0]);
+});
 
 test('native drag planning preserves overlapping movers around a wide overlay',()=>{
   const mover={kind:'shape',visible:true,locked:false,blend:'normal',opacity:1,x:.45,y:.5,
@@ -162,6 +190,24 @@ function fixture(t,detail=false,{page,...options}={}) {
   };
 }
 async function waitRequests(requests,count,timeout=1500){const end=Date.now()+timeout;while(Date.now()<end&&requests.length<count)await new Promise(resolve=>setTimeout(resolve,5));assert.equal(requests.length,count);}
+
+test('a mismatched preview receipt never reads the body or replaces the displayed revision',async t=>{
+  const {view,requests,drawn,statuses,finish,revise}=fixture(t);
+  t.after(()=>view.dispose());
+  view.refresh();await finish(0,19);
+  revise(2);view.refresh();
+  let read=false;
+  requests[1].resolve({ok:true,headers:new Headers({'X-Paint-Resolution':'256','X-Paint-Revision':'1'}),
+    arrayBuffer:async()=>{read=true;return new ArrayBuffer(0);}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(read,false);
+  assert.deepEqual(drawn,[19]);
+  assert.equal(view.getFrame().request.revision,1);
+  assert.equal(statuses.at(-1).message,'实时贴图修订或尺寸不一致');
+  view.retryDetail();await finish(2,48);
+  assert.deepEqual(drawn,[19,48]);
+  assert.equal(view.getFrame().request.revision,2);
+});
 
 test('polling preserves the latest draft and cancel restores the committed frame immediately', async t => {
   const {view,requests,drawn,finish}=fixture(t);

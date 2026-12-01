@@ -5,7 +5,7 @@ import {hasWideGamut,imageDisplaySpace,preferredDisplaySpace,writeDisplayRGB} fr
 import {previewDimensions,documentFrame} from './image-document-size.mjs';
 import {liveStride,effectiveValues,channelSpecs,paintChannels} from './paint-channels.mjs';
 import {renderChannel,renderUVGuide} from './paint-live-raster.mjs';
-import {liveBoundedWindow,liveMoveWindow,liveStrokeWindow,planImageFrameHandoff,sampleMaterialPixels} from './uv-selection-geometry.mjs';
+import {canDisplayLiveFrame,classifyLiveFrameReply,liveBoundedWindow,liveMoveWindow,liveStrokeWindow,liveTileRows,planImageFrameHandoff,planLiveFrameRequest,preferredLivePreviewSize,sampleMaterialPixels,validLiveFrameBytes} from './uv-selection-geometry.mjs';
 const workingSize=256,detailSize=4096;
 const defaultRetryDelays=[150,300,600,1200,2400,4000,4000,4000];
 
@@ -24,21 +24,14 @@ export function sampleMaterialFrame(frame,u,v){
   return values;
 }
 
-function draftWindow(edits,state){
-  if(edits.every(edit=>edit?.op==='image'&&edit.action==='stroke'&&edit.stroke?.stamps))
+function draftWindow(edits,state,kind){
+  if(kind==='stroke')
     return liveStrokeWindow(edits,state.visiblePixels??(state.nativeCanvas&&state.draftBounds?[[0,detailSize],[0,detailSize]]:null),state.strokeBleed);
   // At high zoom the visible region can be smaller than the affected layer.
-  if(!edits.every(edit=>edit?.op==='image'&&!edit.textDraft))return;
+  if(kind!=='bounds')return;
   const bounds=!state.inspectMask&&edits.length===1&&state.draftBounds?.(edits[0]);
   if(!bounds&&!state.visiblePixels)return;
   return liveBoundedWindow(bounds,documentFrame(state.imageGeometry),state.visiblePixels,state.nativeCanvas?2048:(state.fastSize??256));
-}
-
-function draftTarget(operation){
-  if(!operation)return '';
-  const edit=Array.isArray(operation)?operation.at(-1):operation;
-  return JSON.stringify([edit.op,edit.action,edit.documentId,edit.layerId??edit.id??edit.textDraft?.layerId,edit.target,
-    edit.transforms?.flatMap(t=>t.layerIds),edit.patch&&Object.keys(edit.patch)]);
 }
 
 function frameIdentity({id,revision,documentId,inspectMask,colorSpace,imageGeometry,size}){
@@ -85,7 +78,21 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       opacity.sync(state);
   }
 
-  const fastSize=state=>(rgba||state?.textureSet)&&[512,1024].includes(state?.fastSize)?state.fastSize:workingSize;
+  const configuredFastSize=state=>Number.isInteger(state?.fastSize)?state.fastSize:undefined;
+  const fastSize=state=>preferredLivePreviewSize(Boolean(rgba||state?.textureSet),configuredFastSize(state)??0);
+
+  function planFrame(state,edits,size,savedWindow){
+    const previous=frame?.request,edit=edits.at(-1);
+    const draft=edit?{op:edit.op,action:edit.action,documentId:edit.documentId,
+      layerId:edit.layerId??edit.id??edit.textDraft?.layerId,target:edit.target,
+      transforms:edit.transforms?.map(transform=>transform.layerIds),patchKeys:edit.patch&&Object.keys(edit.patch)}:undefined;
+    return planLiveFrameRequest({current:frameIdentity(state),previous:previous?frameIdentity(previous):undefined,
+      sameFrameKey:previous?.key===state.key,previousDraft:Boolean(previous?.operation),
+      currentIntentTarget:intent?.key===state.key?intent.target:undefined,draft,
+      edits:edits.map(edit=>({op:edit?.op,action:edit?.action,stamps:Boolean(edit?.stroke?.stamps),text:Boolean(edit?.textDraft)})),
+      rgba,nativeCanvas:Boolean(state.nativeCanvas),textureSet:Boolean(state.textureSet),fastSize:configuredFastSize(state),
+      size,savedWindow:Boolean(savedWindow)});
+  }
 
   function cancelRetry(){if(retryTimer!==null)clearTimeout(retryTimer);retryTimer=null;retrying=null;}
   function cancelPending(){
@@ -205,14 +212,18 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     request.controller=new AbortController();
     if(request.size===detailSize&&!request.operation)status('refining');
     const {id,revision,inspectMask,isolatedLayer,operation,key,size,window}=request;
-    const isCurrent=()=>!request.controller.signal.aborted&&context()?.key===key&&intent?.group===request.group&&
-      (!operation||!intent.localOpacity&&(!localInk||request===intent))&&
-      (operation||frame?.request.group!==request.group||frame.request.operation||frame.request.size<=size);
+    const isCurrent=()=>{
+      if(request.controller.signal.aborted||context()?.key!==key||intent?.group!==request.group)return false;
+      const displayed=frame?.request;
+      const savedSize=displayed?.group===request.group&&!displayed.operation?displayed.size:0;
+      return canDisplayLiveFrame(Boolean(operation),Boolean(intent.localOpacity),Boolean(localInk&&request!==intent),savedSize,size);
+    };
     try{
       if(context()?.modeling&&frame?.request.revision!==revision)onStatus('正在更新建模后的材质与表面…');
       const draft=operation?.textDraft?{textDraft:operation.textDraft,documentId:operation.documentId}:
         Array.isArray(operation)?{operations:operation}:{operation};
-      const body=JSON.stringify(rgba?{revision,...draft,documentId:request.documentId,inspectMask:request.inspectMask,resolution:request.savedWindow?256:size,window,...(window&&request.nativeCanvas?{windowOnly:true}:{}),...(request.imageGeometry?{documentView:true}:{})}:{revision,...draft,textureSet:request.textureSet,inspectMask,isolatedLayer,uvGuide:true,resolution:size,format:'pbr8'});
+      const resolution=request.savedWindow?workingSize:size,expectedWindow=window?.join(',');
+      const body=JSON.stringify(rgba?{revision,...draft,documentId:request.documentId,inspectMask:request.inspectMask,resolution,window,...(window&&request.nativeCanvas?{windowOnly:true}:{}),...(request.imageGeometry?{documentView:true}:{})}:{revision,...draft,textureSet:request.textureSet,inspectMask,isolatedLayer,uvGuide:true,resolution:size,format:'pbr8'});
       const response=await transport(()=>fetch('/api/projects/'+id+'/paint/'+(rgba?'image-live':'live'),{
         method:'POST',headers:{'Content-Type':'application/json'},signal:request.controller.signal,
         body
@@ -228,18 +239,17 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
         let message='实时预览请求失败（'+response.status+'）';try{const result=await response.json();if(typeof result?.error==='string')message=result.error;}catch{}
         throw Object.assign(Error(message),{status:response.status});
       }
-      const reportedSize=response.headers?.get('X-Paint-Resolution');
-      const reportedRevision=response.headers?.get('X-Paint-Revision');
-      if(reportedSize&&Number(reportedSize)!==(request.savedWindow?256:size)||reportedRevision&&Number(reportedRevision)!==revision)
-        throw Error('实时贴图修订或尺寸不一致');
-      if(request.savedWindow&&response.headers.get('X-Paint-Window')!==window.join(',')){
+      const reply=classifyLiveFrameReply(response.headers,resolution,revision,window,expectedWindow,
+        request.savedWindow,operation,request.nativeCanvas);
+      if(reply==='invalid')throw Error('实时贴图修订或尺寸不一致');
+      if(reply==='saved'){
         request.controller.abort();requestFrame(context(),null,detailSize);return;
       }
-      if(operation&&window&&request.nativeCanvas&&response.headers.get('X-Paint-Window')!==window.join(',')){
+      if(reply==='draft'){
         // A filter may need pixels outside the requested tile. Keep the native
         // canvas intact and render only the latest draft with the full compositor.
         request.controller.abort();
-        if(intent?.group===request.group&&intent.window?.join(',')===window.join(','))requestFrame(context(),intent.operation,detailSize);
+        if(intent?.group===request.group&&intent.window?.join(',')===expectedWindow)requestFrame(context(),intent.operation,detailSize);
         return;
       }
       const next=new Uint8Array(await transport(()=>response.arrayBuffer()));
@@ -249,24 +259,21 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
         await request.movePreparation;
         if(!isCurrent())return;
       }
-      if(window&&response.headers?.get('X-Paint-Window')===window.join(',')){
+      if(reply==='tile'){
         if(!isCurrent())return;
         const side=window[2];
         const [ox,oy]=documentFrame(request.imageGeometry);
         const [width,height]=previewDimensions(request.imageGeometry,detailSize);
-        if(next.length!==side*side*4||canvas.width!==width||canvas.height!==height||!image)throw Error('局部预览尺寸无效');
+        if(!validLiveFrameBytes(next.length,side,side,true)||canvas.width!==width||canvas.height!==height||!image)throw Error('局部预览尺寸无效');
         if(request.savedWindow){
           // The receipt advances exactly one saved edit. Keep the untouched
           // document pixels and replace the complete affected area in both buffers.
-          const left=Math.max(0,ox-window[0]),top=Math.max(0,oy-window[1]);
-          const right=Math.min(side,ox+width-window[0]),bottom=Math.min(side,oy+height-window[1]);
           const tile=ctx.createImageData(side,side,{colorSpace:imageSpace});
           writeDisplayRGB(tile.data,next,request.inspectMask?null:request.colorSpace,context().gamutWarning,imageSpace);
-          for(let y=top;y<bottom&&right>left;y++){
-            const offset=((window[1]+y-oy)*width+window[0]+left-ox)*4;
-            const start=(y*side+left)*4,end=(y*side+right)*4;
-            baseFrame.pixels.set(next.subarray(start,end),offset);
-            image.data.set(tile.data.subarray(start,end),offset);
+          const [source,destination,length,rows,sourceStride,destinationStride]=liveTileRows(window,[ox,oy,width,height]);
+          for(let row=0,start=source,offset=destination;row<rows;row++,start+=sourceStride,offset+=destinationStride){
+            baseFrame.pixels.set(next.subarray(start,start+length),offset);
+            image.data.set(tile.data.subarray(start,start+length),offset);
           }
           ctx.putImageData(tile,window[0]-ox,window[1]-oy);
           frame=baseFrame={request,pixels:baseFrame.pixels};
@@ -285,8 +292,8 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
         onFrame({request,pixels:next,window});
         return;
       }
-      const [width,height]=previewDimensions(request.imageGeometry,size);
-      if(rgba?next.length!==width*height*4:![6,15].includes(liveStride(next,size)))throw Error('实时贴图尺寸无效');
+      const [width,height]=rgba?previewDimensions(request.imageGeometry,size):[size,size];
+      if(!validLiveFrameBytes(next.length,width,height,rgba))throw Error('实时贴图尺寸无效');
       if(!isCurrent())return;
       if(size===detailSize)detailFailure=null;
       const candidate={request,pixels:next},previousFrame=frame,previousDrawn=drawn;onFrame(candidate);
@@ -346,12 +353,14 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     return false;
   }
 
-  function requestFrame(state,operation,size=state.nativeCanvas&&!operation?detailSize:fastSize(state),savedWindow,movePreparation){
+  function requestFrame(state,operation,size,savedWindow,movePreparation){
     cancelRetry();fastFailure=null;
     // Consecutive moves in one gesture can display intermediate frames. A
     // cancel, revision change or source switch invalidates the whole gesture.
-    const target=draftTarget(operation);
-    const continued=intent?.key===state.key&&intent.target===target;
+    const strokes=Array.isArray(operation)?operation:operation?[operation]:[];
+    const plan=planFrame(state,strokes,size,savedWindow);
+    const {target,continued,windowKind}=plan;
+    size=plan.size;
     if(!continued||size===detailSize){
       clearTimeout(detailTimer);
       detailTimer=null;
@@ -359,18 +368,9 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
     if(!continued)inFlight?.controller.abort();
     detailInFlight?.controller.abort();
     if(size!==detailSize)detailFailure=null;
-    const strokes=Array.isArray(operation)?operation:[operation];
-    // A later stroke can land before the preceding full-size save is displayed.
-    // Its worker tile already includes the saved history for the new revision.
-    const previous=frame?.request;
-    const nativeSurface=previous?.size===detailSize&&(previous.key===state.key||
-      state.nativeCanvas&&strokes.every(edit=>edit?.op==='image'&&edit.action==='stroke')&&
-      previous.id===state.id&&previous.documentId===state.documentId&&
-      previous.inspectMask===state.inspectMask&&previous.colorSpace===state.colorSpace&&
-      JSON.stringify(previous.imageGeometry)===JSON.stringify(state.imageGeometry));
-    const window=savedWindow??(rgba&&size!==detailSize&&nativeSurface&&(!previous.operation||!state.nativeCanvas)&&operation?draftWindow(strokes,state):undefined);
-    if(rgba&&state.nativeCanvas&&operation&&!window)size=detailSize;
-    intent={...state,operation,target,size,window,savedWindow,movePreparation,manualDetail:size===detailSize&&!state.detail,group:continued?intent.group:Symbol()};
+    const window=savedWindow??(plan.tryWindow?draftWindow(strokes,state,windowKind):undefined);
+    if(plan.fullWithoutWindow&&!window)size=detailSize;
+    intent={...state,operation,target,size,window,windowKind,savedWindow,movePreparation,manualDetail:size===detailSize&&!state.detail,group:continued?intent.group:Symbol()};
     if(moveDirty&&!operation&&baseFrame?.request.key===state.key)restoreMove();
     if(operation){
       warmOpacity(state);
@@ -508,7 +508,7 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       if(intent.localOpacity){opacity?.render(state,intent.operation,true);return;}
       opacity?.restore(state);
       const edits=Array.isArray(intent.operation)?intent.operation:[intent.operation];
-      const moved=frame?.request.size===detailSize&&intent.operation&&state.visiblePixels&&intent.window?.join(',')!==draftWindow(edits,state)?.join(',');
+      const moved=frame?.request.size===detailSize&&intent.operation&&state.visiblePixels&&intent.window?.join(',')!==draftWindow(edits,state,intent.windowKind)?.join(',');
       if(moved||intent.size<fastSize(state))requestFrame(state,intent.operation);
     },
     preferencesChanged(){
@@ -556,7 +556,8 @@ export function createLiveView({viewport,canvas,guide,context:readContext,localB
       if(baseFrame!==saved.frame||frame!==baseFrame)return false;
       if(!drawMove(saved.state,operation))return false;
       cancelPending();
-      intent={...saved.state,operation,target:draftTarget(operation),size:detailSize,group:Symbol()};
+      const {target,windowKind}=planFrame(saved.state,[operation],detailSize);
+      intent={...saved.state,operation,target,windowKind,size:detailSize,group:Symbol()};
       return true;
     },
     finishMove(saved,revision,steps=1){

@@ -110,6 +110,230 @@ impl FrameIdentity {
             && self.color_space == previous.color_space
             && self.image_geometry == previous.image_geometry
     }
+
+    fn same_canvas(&self, previous: &Self) -> bool {
+        self.id == previous.id
+            && self.document_id == previous.document_id
+            && self.inspect_mask == previous.inspect_mask
+            && self.color_space == previous.color_space
+            && self.image_geometry == previous.image_geometry
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DraftTarget {
+    op: Option<String>,
+    action: Option<String>,
+    document_id: Option<String>,
+    layer_id: Option<String>,
+    target: Option<String>,
+    transforms: Option<Vec<Vec<String>>>,
+    patch_keys: Option<Vec<String>>,
+}
+
+impl DraftTarget {
+    fn key(self) -> String {
+        json!([
+            self.op,
+            self.action,
+            self.document_id,
+            self.layer_id,
+            self.target,
+            self.transforms
+                .map(|parts| parts.into_iter().flatten().collect::<Vec<_>>()),
+            self.patch_keys,
+        ])
+        .to_string()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DraftEdit {
+    op: Option<String>,
+    action: Option<String>,
+    stamps: bool,
+    text: bool,
+}
+
+impl DraftEdit {
+    fn image_stroke(&self) -> bool {
+        self.op.as_deref() == Some("image") && self.action.as_deref() == Some("stroke")
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LiveFrameRequest {
+    current: FrameIdentity,
+    previous: Option<FrameIdentity>,
+    same_frame_key: bool,
+    previous_draft: bool,
+    current_intent_target: Option<String>,
+    draft: Option<DraftTarget>,
+    edits: Vec<DraftEdit>,
+    rgba: bool,
+    native_canvas: bool,
+    texture_set: bool,
+    size: Option<usize>,
+    fast_size: Option<usize>,
+    saved_window: bool,
+}
+
+#[no_mangle]
+pub extern "C" fn preferred_live_preview_size(extended: bool, requested: usize) -> usize {
+    if extended && matches!(requested, 512 | 1024) {
+        requested
+    } else {
+        256
+    }
+}
+
+impl LiveFrameRequest {
+    fn plan(self) -> Value {
+        let detail = EDITING_SIDE as usize;
+        let has_draft = self.draft.is_some();
+        let target = self.draft.map(DraftTarget::key).unwrap_or_default();
+        let continued = self.current_intent_target.as_deref() == Some(target.as_str());
+        let size = self.size.unwrap_or_else(|| {
+            if self.native_canvas && !has_draft {
+                detail
+            } else {
+                preferred_live_preview_size(
+                    self.rgba || self.texture_set,
+                    self.fast_size.unwrap_or(0),
+                )
+            }
+        });
+        let image_strokes = has_draft && self.edits.iter().all(DraftEdit::image_stroke);
+        let window_kind = if image_strokes && self.edits.iter().all(|edit| edit.stamps) {
+            "stroke"
+        } else if has_draft
+            && self
+                .edits
+                .iter()
+                .all(|edit| edit.op.as_deref() == Some("image") && !edit.text)
+        {
+            "bounds"
+        } else {
+            ""
+        };
+        let native_surface = self.previous.as_ref().is_some_and(|previous| {
+            previous.size == Some(detail)
+                && (self.same_frame_key
+                    || self.native_canvas && image_strokes && self.current.same_canvas(previous))
+        });
+        json!({
+            "target":target, "continued":continued, "size":size, "windowKind":window_kind,
+            "tryWindow":self.rgba && size != detail && native_surface && !self.saved_window
+                && (!self.previous_draft || !self.native_canvas) && !window_kind.is_empty(),
+            "fullWithoutWindow":self.rgba && self.native_canvas && has_draft,
+        })
+    }
+}
+
+pub(super) fn frame_request(bytes: &[u8]) -> Value {
+    match serde_json::from_slice::<LiveFrameRequest>(bytes) {
+        Ok(request) => request.plan(),
+        Err(error) => json!({"error": error.to_string()}),
+    }
+}
+
+/// Decide how to read a successful preview response before opening its body.
+#[no_mangle]
+pub extern "C" fn classify_live_frame_reply(
+    requested_size: usize,
+    revision: f64,
+    reported_size: f64,
+    reported_revision: f64,
+    has_size: bool,
+    has_revision: bool,
+    has_window: bool,
+    window_matches: bool,
+    saved_window: bool,
+    draft: bool,
+    native_canvas: bool,
+) -> u32 {
+    if (has_size && reported_size != requested_size as f64)
+        || (has_revision && reported_revision != revision)
+    {
+        return 4;
+    }
+    if has_window && window_matches {
+        return 1;
+    }
+    if saved_window {
+        return 2;
+    }
+    if draft && has_window && native_canvas {
+        return 3;
+    }
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn can_display_live_frame(
+    draft: bool,
+    local_opacity: bool,
+    superseded_ink: bool,
+    displayed_saved_size: usize,
+    incoming_size: usize,
+) -> bool {
+    if draft {
+        !local_opacity && !superseded_ink
+    } else {
+        displayed_saved_size <= incoming_size
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn valid_live_frame_bytes(
+    bytes: usize,
+    width: usize,
+    height: usize,
+    rgba: bool,
+) -> bool {
+    width.checked_mul(height).is_some_and(|pixels| {
+        if rgba {
+            pixels.checked_mul(4) == Some(bytes)
+        } else {
+            [6, 15]
+                .into_iter()
+                .any(|stride| pixels.checked_mul(stride) == Some(bytes))
+        }
+    })
+}
+
+/// Describe the intersection as byte offsets and row strides. The host
+/// copies each row directly between the original browser pixel buffers.
+#[no_mangle]
+pub extern "C" fn plan_live_tile_rows(
+    output: &mut [f64; 6],
+    x: f64,
+    y: f64,
+    side: f64,
+    canvas_x: f64,
+    canvas_y: f64,
+    width: f64,
+    height: f64,
+) {
+    let left = (canvas_x - x).max(0.0);
+    let top = (canvas_y - y).max(0.0);
+    let right = (canvas_x + width - x).min(side);
+    let bottom = (canvas_y + height - y).min(side);
+    if right <= left || bottom <= top {
+        *output = [0.0; 6];
+        return;
+    }
+    *output = [
+        (top * side + left) * 4.0,
+        ((y + top - canvas_y) * width + x + left - canvas_x) * 4.0,
+        (right - left) * 4.0,
+        bottom - top,
+        side * 4.0,
+        width * 4.0,
+    ];
 }
 
 #[derive(Deserialize)]
