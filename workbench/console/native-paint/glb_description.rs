@@ -4,7 +4,7 @@ use crate::file_hash::sha256_reader;
 use crate::glb_history::{is_digest, CORE_FILES, INVALID_HISTORY};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, value::RawValue};
+use serde_json::{json, value::RawValue, Value};
 use std::{
     collections::HashSet,
     fs::File,
@@ -136,6 +136,20 @@ fn describe(folder: &Path, input: &Path) -> Result<Description> {
         source,
         base: metadata.base,
     })
+}
+
+pub(crate) fn describe_portable_demo(input: &Path) -> Result<(Value, Box<RawValue>)> {
+    fn portable(relative: &str) -> String {
+        format!("arachne-package:/workbench/console/.demo-native/{}", relative.replace('\\', "/"))
+    }
+    let Description { source, base } = describe(Path::new(""), input)?;
+    let mut source = serde_json::to_value(source)?;
+    for key in ["reviewSource", "baseImage", "bundle", "cacheRun"] {
+        source[key] = json!(portable(source[key].as_str().ok_or("示例模型登记路径无效")?));
+    }
+    let files = source["files"].as_object_mut().ok_or("示例模型登记文件无效")?;
+    *files = std::mem::take(files).into_iter().map(|(name, hash)| (portable(&name), hash)).collect();
+    Ok((source, base))
 }
 
 pub fn write_glb_description(folder: &Path, input: &Path, mut output: impl Write) -> Result<()> {

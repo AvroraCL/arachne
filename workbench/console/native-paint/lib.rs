@@ -257,6 +257,8 @@ mod gltf_embed;
 mod gltf_input;
 pub use gltf_embed::embed_gltf;
 mod demo_glb;
+mod demo_project;
+pub use demo_project::native_demo_template;
 pub use demo_glb::write_demo_glb;
 mod primitive_glb;
 pub use primitive_glb::write_primitive_glb;

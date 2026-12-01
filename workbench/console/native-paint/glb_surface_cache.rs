@@ -423,12 +423,12 @@ pub(crate) fn collect_hashes(root: &Path, folder: &Path, files: &mut BTreeMap<St
     Ok(())
 }
 
-struct StageDir(PathBuf);
+pub(crate) struct StageDir(pub(crate) PathBuf);
 
 impl StageDir {
-    fn create(out: &Path) -> Result<Self> {
+    pub(crate) fn create(out: &Path, prefix: &str) -> Result<Self> {
         let id = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_nanos();
-        let folder = out.join(format!("surface-{}-{id}", std::process::id()));
+        let folder = out.join(format!("{prefix}{}-{id}", std::process::id()));
         fs::create_dir(&folder)?;
         Ok(Self(folder))
     }
@@ -457,7 +457,7 @@ pub fn rebuild_glb_surface(config_path: &Path) -> Result<()> {
         Err(TryLockError::WouldBlock) => { stage("等待模型表面准备")?; lock.lock()?; }
         Err(TryLockError::Error(error)) => return Err(error.into()),
     }
-    let work = StageDir::create(&config.out)?;
+    let work = StageDir::create(&config.out, "surface-")?;
     build(&work.0, &config.source, &model, config.modeling)?;
     let mut files = BTreeMap::new();
     for name in ["cache", "guides"] {

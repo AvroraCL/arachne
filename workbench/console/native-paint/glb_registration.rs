@@ -25,7 +25,7 @@ pub(crate) type Object = IndexMap<String, Box<RawValue>>;
 const LAYOUT_CHANGED: &str = "物体层级、网格或材质槽已改变。请从同一源稿导出并保持原有名称和顺序";
 const EDIT_TARGET: &str = "GLB 建模命令或目标索引无效";
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Config {
     input: PathBuf,
@@ -427,6 +427,15 @@ pub(crate) fn import_paint(
 
 pub fn register_glb(config_file: &Path) -> Result<Option<ImportedPaint>> {
     let config: Config = serde_json::from_reader(BufReader::new(File::open(config_file)?))?;
+    register(config)
+}
+
+pub(crate) fn register_demo_glb(input: &Path, out: &Path) -> Result<()> {
+    register(Config { input: input.to_owned(), out: out.to_owned(), ..Config::default() })?;
+    Ok(())
+}
+
+fn register(config: Config) -> Result<Option<ImportedPaint>> {
     let input = fs::read(&config.input)?;
     let model = RegisteredGlb::parse_mode(&input, true)?;
     let metadata = SceneMetadata::prepare(&model)?;

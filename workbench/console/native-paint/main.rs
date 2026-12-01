@@ -1,6 +1,7 @@
 mod archive_json;
 mod editable_manifest;
 mod file_checks;
+mod icc_profiles;
 mod native_runtime;
 mod owned_worker;
 mod paint_archive;
@@ -98,6 +99,8 @@ fn main() -> ExitCode {
         }
         [command, config] if command == "bake-material-fills" => arachne_paint::bake_material_fills(Path::new(config)),
         [command, config] if command == "material-profiles" => arachne_paint::stage_material_profiles(Path::new(config)),
+        [command, directory, family @ ..] if command == "generate-icc-profiles" && family.len() <= 1 =>
+            icc_profiles::generate(Path::new(directory), family.first().map_or("all", |value| value.to_str().unwrap_or_default())),
         [command, archive, output] if command == "unpack-project" => restore_archive::unpack(Path::new(archive), Path::new(output)),
         [command, staging, output] if command == "copy-restored-assets" => restore_archive::copy_assets(Path::new(staging), Path::new(output)),
         [command, config, output, flags @ ..] if command == "copy-migrated-assets"
@@ -122,6 +125,8 @@ fn main() -> ExitCode {
                 .and_then(|()| output.flush().map_err(Into::into))
         }
         [command, output] if command == "demo-glb" => arachne_paint::write_demo_glb(Path::new(output)),
+        [command, directory, updated] if command == "seed-native-demo" =>
+            arachne_paint::native_demo_template(Path::new(directory), updated.to_str().unwrap_or_default(), io::stdout().lock()),
         [command, kind, name] if command == "primitive-glb" => {
             let mut output = io::BufWriter::new(io::stdout().lock());
             arachne_paint::write_primitive_glb(kind.to_str().unwrap_or_default(), name.to_str().unwrap_or_default(), &mut output)
@@ -202,7 +207,7 @@ fn main() -> ExitCode {
         _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project|prepare-editable|paint-glb|model-glb|registration-fingerprints CONFIG、unpack-project ZIP OUTPUT、copy-restored-assets STAGING OUTPUT、",
             "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、verify-files、personal-library-files、personal-library-index、image-selection、image-selection-preview、check-runtime KERNEL [FILE ...]、",
             "demo-glb GLB、primitive-glb KIND NAME、glb-register CONFIG、describe-glb-registration FOLDER INPUT、gltf-embed CONFIG、install-legacy-glb CONFIG、legacy-topology CONFIG、legacy-viewport CONFIG、legacy-atlas CACHE、legacy-guides FOLDER、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
-            "material-images|material-profiles|bake-material-fills|document-photo CONFIG、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、probe-cycles-devices EXECUTABLE [ARGS ...]、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...]、run-owned-legacy-scene CONFIG EXECUTABLE [ARGS ...] 或 hold-service-lock PATH").into()),
+            "material-images|material-profiles|bake-material-fills|document-photo CONFIG、generate-icc-profiles DIRECTORY [FAMILY]、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、probe-cycles-devices EXECUTABLE [ARGS ...]、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...]、run-owned-legacy-scene CONFIG EXECUTABLE [ARGS ...] 或 hold-service-lock PATH").into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
