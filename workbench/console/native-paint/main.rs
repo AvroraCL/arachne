@@ -127,6 +127,10 @@ fn main() -> ExitCode {
         [command, output] if command == "demo-glb" => arachne_paint::write_demo_glb(Path::new(output)),
         [command, directory, updated] if command == "seed-native-demo" =>
             arachne_paint::native_demo_template(Path::new(directory), updated.to_str().unwrap_or_default(), io::stdout().lock()),
+        [command, directory, workspace, updated] if command == "stage-release-demo" =>
+            arachne_paint::stage_release_demo(Path::new(directory), Path::new(workspace), updated.to_str().unwrap_or_default(), io::stdout().lock()),
+        [command, directory, data] if command == "install-release-demo" =>
+            arachne_paint::install_release_demo(Path::new(directory), Path::new(data), io::stdout().lock()),
         [command, kind, name] if command == "primitive-glb" => {
             let mut output = io::BufWriter::new(io::stdout().lock());
             arachne_paint::write_primitive_glb(kind.to_str().unwrap_or_default(), name.to_str().unwrap_or_default(), &mut output)
@@ -206,7 +210,7 @@ fn main() -> ExitCode {
         [command, path] if command == "hold-service-lock" => service_lock::hold(Path::new(path)).map_err(Into::into),
         _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project|prepare-editable|paint-glb|model-glb|registration-fingerprints CONFIG、unpack-project ZIP OUTPUT、copy-restored-assets STAGING OUTPUT、",
             "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、verify-files、personal-library-files、personal-library-index、image-selection、image-selection-preview、check-runtime KERNEL [FILE ...]、",
-            "demo-glb GLB、primitive-glb KIND NAME、glb-register CONFIG、describe-glb-registration FOLDER INPUT、gltf-embed CONFIG、install-legacy-glb CONFIG、legacy-topology CONFIG、legacy-viewport CONFIG、legacy-atlas CACHE、legacy-guides FOLDER、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
+            "demo-glb GLB、seed-native-demo CONSOLE TIMESTAMP、stage-release-demo CONSOLE WORKSPACE TIMESTAMP、install-release-demo CONSOLE DATA、primitive-glb KIND NAME、glb-register CONFIG、describe-glb-registration FOLDER INPUT、gltf-embed CONFIG、install-legacy-glb CONFIG、legacy-topology CONFIG、legacy-viewport CONFIG、legacy-atlas CACHE、legacy-guides FOLDER、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
             "material-images|material-profiles|bake-material-fills|document-photo CONFIG、generate-icc-profiles DIRECTORY [FAMILY]、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、probe-cycles-devices EXECUTABLE [ARGS ...]、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...]、run-owned-legacy-scene CONFIG EXECUTABLE [ARGS ...] 或 hold-service-lock PATH").into()),
     };
     match result {

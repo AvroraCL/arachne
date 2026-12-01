@@ -1,6 +1,7 @@
 //! Stable identities and report checks for current and historical model surfaces.
 
 use crate::file_hash::digest_hex;
+use crate::legacy_viewport_key::{viewport_key, LEGACY_VIEWPORT_FORMATS};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -17,10 +18,6 @@ const LEGACY_SCENE_VERSION: [&str; 7] = [
     "8abdbe8a21aecce9bc0439f1cd86eecd222f309c2542c7dacb1cbedde61e0f8d", // projection_scope.py
     "c718c5df706368310bc0d7695620d8401c2900a41736cccf9f034dcd42258427", // uv_raster.py
     "8f2b8f3b848138f1b014cbc451b5fab63d5534eb31f8ef6c0460ff264391c7a1", // view_select.py
-];
-const LEGACY_VIEWPORT_FORMATS: [&str; 2] = [
-    "4f288442d8fea3498ad964a551cd7fcf9721507591f86f8886cf17524968f1bf",
-    "931f5b8bcdb391004d580142726c877ec72071853c3877938fe5f914f9a69ee7",
 ];
 
 #[no_mangle]
@@ -83,12 +80,7 @@ pub(super) fn viewport_keys(bytes: &[u8]) -> Result<Vec<String>, &'static str> {
         serde_json::from_slice(bytes).map_err(|_| INVALID)?;
     let mut keys = LEGACY_VIEWPORT_FORMATS
         .into_iter()
-        .map(|format| {
-            digest((source_sha, format, material)).map(|mut key| {
-                key.truncate(32);
-                key
-            })
-        })
+        .map(|format| viewport_key(source_sha, format, material).map_err(|_| INVALID))
         .collect::<Result<Vec<_>, _>>()?;
     if let Some(index) = bound.and_then(|bound| keys.iter().position(|key| *key == bound)) {
         keys[..=index].rotate_right(1);

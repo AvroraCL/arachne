@@ -258,6 +258,11 @@ mod gltf_input;
 pub use gltf_embed::embed_gltf;
 mod demo_glb;
 mod demo_project;
+mod legacy_viewport_key;
+mod release_demo;
+pub use release_demo::{install_release_demo, stage_release_demo};
+#[path = "transaction-wasm/src/workspace_paths.rs"]
+mod workspace_paths;
 pub use demo_project::native_demo_template;
 pub use demo_glb::write_demo_glb;
 mod primitive_glb;

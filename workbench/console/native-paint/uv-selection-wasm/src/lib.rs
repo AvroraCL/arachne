@@ -40,6 +40,8 @@ mod text_bounds;
 #[allow(dead_code)]
 mod file_hash;
 mod geometry_cache;
+#[path = "../../legacy_viewport_key.rs"]
+mod legacy_viewport_key;
 mod job_submission;
 mod legacy_history;
 #[path = "../../glb_writer.rs"]

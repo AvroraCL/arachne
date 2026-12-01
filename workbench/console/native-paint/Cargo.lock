@@ -33,6 +33,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "ttf-parser",
+ "typed-path",
  "unicode-general-category",
  "unicode-normalization",
  "zip",

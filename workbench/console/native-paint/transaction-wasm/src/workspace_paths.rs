@@ -1,7 +1,9 @@
+#[cfg(target_arch = "wasm32")]
 use crate::output;
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::{value::RawValue, Value};
+#[cfg(target_arch = "wasm32")]
 use std::slice::from_raw_parts;
 use typed_path::Utf8TypedPath;
 
@@ -10,7 +12,7 @@ const MAX_INSTALL_ROOTS: usize = 32;
 type JsonObject = IndexMap<String, Box<RawValue>>;
 
 #[derive(Deserialize)]
-struct Layout {
+pub(crate) struct Layout {
     windows: bool,
     workspace: String,
     cwd: String,
@@ -49,6 +51,44 @@ fn archive_relative(path: &str) -> Option<&str> {
 }
 
 impl Layout {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn for_workspace(
+        root: &std::path::Path,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        #[derive(Deserialize)]
+        struct Aliases {
+            roots: Vec<String>,
+            #[serde(default)]
+            files: IndexMap<String, String>,
+        }
+
+        let mut aliases: Aliases =
+            crate::glb_surface_cache::read_json(&root.join("workspace-paths.json"))?;
+        let windows = cfg!(windows);
+        if let Some(file) = std::env::var_os("ARACHNE_PATH_ALIASES").filter(|file| !file.is_empty())
+        {
+            let saved: Value = crate::glb_surface_cache::read_json(std::path::Path::new(&file))?;
+            let roots = saved["roots"]
+                .as_array()
+                .and_then(|values| checked_roots(windows, values))
+                .ok_or("安装路径记录无效")?;
+            aliases.roots.extend(roots.into_iter().map(str::to_owned));
+        }
+        Ok(Self {
+            windows,
+            workspace: root
+                .to_str()
+                .ok_or("工作区路径必须采用 Unicode")?
+                .to_owned(),
+            cwd: std::env::current_dir()?
+                .into_os_string()
+                .into_string()
+                .map_err(|_| "当前路径必须采用 Unicode")?,
+            roots: aliases.roots,
+            files: aliases.files,
+        })
+    }
+
     fn remap(&self, relative: &str) -> Option<String> {
         if relative.is_empty() {
             return Some(self.workspace.clone());
@@ -111,50 +151,58 @@ impl Layout {
     }
 }
 
-fn map_source(input: &[u8], portable: bool) -> Option<Vec<u8>> {
-    let (layout, mut source): (Layout, JsonObject) = serde_json::from_slice(input).ok()?;
-    let map = |value: &str| {
-        if portable {
-            layout.portable(value)
-        } else {
-            layout.resolve(value)
-        }
-    };
-    let fields = [
-        "bundle",
-        "cacheRun",
-        "reviewSource",
-        "baseImage",
-        "finImage",
-        "finMapping",
-        "artwork",
-        "textLayout",
-        "materialRecord",
-    ];
-    for name in fields.iter().take(if portable { 4 } else { fields.len() }) {
-        if let Some(raw) = source.get_mut(*name) {
-            if raw.get() == "null" {
-                continue;
+impl Layout {
+    pub(crate) fn map_source(&self, mut source: JsonObject, portable: bool) -> Option<JsonObject> {
+        let map = |value: &str| {
+            if portable {
+                self.portable(value)
+            } else {
+                self.resolve(value)
             }
-            let value: String = serde_json::from_str(raw.get()).ok()?;
-            if !value.is_empty() {
-                *raw = serde_json::value::to_raw_value(&map(&value)?).ok()?;
+        };
+        let fields = [
+            "bundle",
+            "cacheRun",
+            "reviewSource",
+            "baseImage",
+            "finImage",
+            "finMapping",
+            "artwork",
+            "textLayout",
+            "materialRecord",
+        ];
+        for name in fields.iter().take(if portable { 4 } else { fields.len() }) {
+            if let Some(raw) = source.get_mut(*name) {
+                if raw.get() == "null" {
+                    continue;
+                }
+                let value: String = serde_json::from_str(raw.get()).ok()?;
+                if !value.is_empty() {
+                    *raw = serde_json::value::to_raw_value(&map(&value)?).ok()?;
+                }
             }
         }
-    }
-    if let Some(raw) = source.get_mut("files") {
-        if raw.get() != "null" {
-            let files: JsonObject = serde_json::from_str(raw.get()).ok()?;
-            let mapped = files
-                .into_iter()
-                .map(|(path, digest)| Some((map(&path)?, digest)))
-                .collect::<Option<JsonObject>>()?;
-            *raw = serde_json::value::to_raw_value(&mapped).ok()?;
+        if let Some(raw) = source.get_mut("files") {
+            if raw.get() != "null" {
+                let files: JsonObject = serde_json::from_str(raw.get()).ok()?;
+                let mapped = files
+                    .into_iter()
+                    .map(|(path, digest)| Some((map(&path)?, digest)))
+                    .collect::<Option<JsonObject>>()?;
+                *raw = serde_json::value::to_raw_value(&mapped).ok()?;
+            }
         }
+        Some(source)
     }
-    serde_json::to_vec(&source).ok()
 }
 
+#[cfg(target_arch = "wasm32")]
+fn map_source(input: &[u8], portable: bool) -> Option<Vec<u8>> {
+    let (layout, source): (Layout, JsonObject) = serde_json::from_slice(input).ok()?;
+    serde_json::to_vec(&layout.map_source(source, portable)?).ok()
+}
+
+#[cfg(target_arch = "wasm32")]
 fn data_directory(input: &[u8]) -> Option<Vec<u8>> {
     let (windows, workspace, resolved, external, configured_absolute): (
         bool,
@@ -182,20 +230,27 @@ fn data_directory(input: &[u8]) -> Option<Vec<u8>> {
     serde_json::to_vec(&error).ok()
 }
 
-fn install_roots(input: &[u8]) -> Option<Vec<u8>> {
-    let (windows, values, current): (bool, Vec<Value>, Option<String>) =
-        serde_json::from_slice(input).ok()?;
+fn checked_roots(windows: bool, values: &[Value]) -> Option<Vec<&str>> {
     if values.len() > MAX_INSTALL_ROOTS {
         return None;
     }
-    let mut roots: Vec<_> = values
-        .iter()
-        .filter_map(|value| value.as_str())
-        .filter(|value| {
-            let path = typed(windows, value);
-            path.has_root() && path.parent().is_some()
-        })
-        .collect();
+    Some(
+        values
+            .iter()
+            .filter_map(|value| value.as_str())
+            .filter(|value| {
+                let path = typed(windows, value);
+                path.has_root() && path.parent().is_some()
+            })
+            .collect(),
+    )
+}
+
+#[cfg(target_arch = "wasm32")]
+fn install_roots(input: &[u8]) -> Option<Vec<u8>> {
+    let (windows, values, current): (bool, Vec<Value>, Option<String>) =
+        serde_json::from_slice(input).ok()?;
+    let mut roots = checked_roots(windows, &values)?;
     if let Some(current) = current.as_deref() {
         let mut unique: indexmap::IndexSet<_> = roots.into_iter().collect();
         unique.insert(current);
@@ -205,6 +260,7 @@ fn install_roots(input: &[u8]) -> Option<Vec<u8>> {
     serde_json::to_vec(&roots).ok()
 }
 
+#[cfg(target_arch = "wasm32")]
 /// # Safety
 /// `input` must be readable for `length` initialized bytes.
 #[no_mangle]

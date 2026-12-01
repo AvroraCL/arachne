@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::{fs, io, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const DEMO_ID: &str = "d79dcdd3-fd07-4482-842e-1aba21cf2332";
+pub(crate) const DEMO_ID: &str = "d79dcdd3-fd07-4482-842e-1aba21cf2332";
 
 fn build(parent: &Path, directory: &Path, updated: &str) -> Result<()> {
     let stage = StageDir::create(parent, ".demo-staging-")?;
@@ -38,7 +38,7 @@ fn build(parent: &Path, directory: &Path, updated: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn native_demo_template(parent: &Path, updated: &str, output: impl io::Write) -> Result<()> {
+pub(crate) fn read_native_demo(parent: &Path, updated: &str) -> Result<Value> {
     let directory = parent.join(".demo-native");
     let file = directory.join("project.json");
     let document: Value = match read_json(&file) {
@@ -57,6 +57,10 @@ pub fn native_demo_template(parent: &Path, updated: &str, output: impl io::Write
     if document["id"] != DEMO_ID || document["revision"] != 0 || document["source"] != source {
         return Err("原生示例模型或登记文件发生变化，请使用干净副本重新生成".into());
     }
-    serde_json::to_writer(output, &document)?;
+    Ok(document)
+}
+
+pub fn native_demo_template(parent: &Path, updated: &str, output: impl io::Write) -> Result<()> {
+    serde_json::to_writer(output, &read_native_demo(parent, updated)?)?;
     Ok(())
 }
