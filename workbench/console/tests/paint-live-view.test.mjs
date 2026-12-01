@@ -8,7 +8,28 @@ import {prepareImageSample} from '../public/image-layer-tree.mjs';
 import {planImageCombine} from '../public/image-layer-combine.mjs';
 import {moveSource} from '../public/image-move-preview.mjs';
 import {createMoveFramePlan,imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,liveTileRows,opacityPreviewSize,planImageFrameHandoff,planLiveFrameRequest,prepareImageOpacityPacket,shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
-import {processThumbnailPreview as thumbnail} from '../public/uv-selection-geometry.mjs';
+import {brushTileCacheChoice,decodeBrushTileReply,processThumbnailPreview as thumbnail} from '../public/uv-selection-geometry.mjs';
+
+test('local brush tiles retain their float planes without copying and reject malformed receipts',()=>{
+  const side=2,count=side*side,buffer=new ArrayBuffer(4+count*(4+4+1+1)*4);
+  const header=new DataView(buffer);
+  header.setUint32(0,0b1101,true);
+  const samples=new Float32Array(buffer,4);
+  samples[0]=.125;samples[count*4]=.25;samples[count*8]=.5;samples[count*9]=.75;
+  const {active,below,above,raw,soft}=decodeBrushTileReply(buffer,side);
+  assert.deepEqual([active[0],below[0],above,raw[0],soft[0]],[.125,.25,null,.5,.75]);
+  assert.ok([active,below,raw,soft].every(plane=>plane.buffer===buffer));
+  assert.throws(()=>decodeBrushTileReply(buffer.slice(0,-4),side),/通道或尺寸无效/);
+  assert.throws(()=>decodeBrushTileReply(buffer.slice(0,3),side),/响应不完整/);
+  header.setUint32(0,0b1001,true);
+  assert.throws(()=>decodeBrushTileReply(buffer,side),/通道或尺寸无效/);
+
+  const tile={x:0,y:0},previous={x:128,y:0},loading={x:384,y:0};
+  assert.equal(brushTileCacheChoice(1,0,tile,previous,loading,512),2);
+  assert.equal(brushTileCacheChoice(0,0,tile,previous,loading,512),1);
+  assert.equal(brushTileCacheChoice(256,0,tile,previous,loading,512),3);
+  assert.equal(brushTileCacheChoice(384,256,tile,previous,loading,512),0);
+});
 
 test('layer output selects the render assets and keeps canvas clipping separate from raw cut pixels',()=>{
   const visible={visible:true,opacity:1,blend:'normal'};

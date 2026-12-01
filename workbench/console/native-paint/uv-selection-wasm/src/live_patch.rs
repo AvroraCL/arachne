@@ -3,6 +3,23 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+#[no_mangle]
+pub extern "C" fn brush_tile_cache_choice(positions: &[f64; 8], side: f64) -> u32 {
+    let [x, y, current_x, current_y, previous_x, previous_y, loading_x, loading_y] = *positions;
+    let near = |tile_x: f64, tile_y: f64, distance: f64| {
+        (tile_x - x).abs() < distance && (tile_y - y).abs() < distance
+    };
+    if near(previous_x, previous_y, side / 4.0) {
+        2
+    } else if near(current_x, current_y, side / 4.0) {
+        1
+    } else if near(loading_x, loading_y, side / 2.0) {
+        3
+    } else {
+        0
+    }
+}
+
 #[derive(Deserialize)]
 struct Effect {
     enabled: bool,

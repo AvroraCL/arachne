@@ -143,6 +143,7 @@ mod live_frame;
 mod live_inputs;
 pub use live_inputs::serve_live_inputs;
 mod preview_wire;
+mod brush_tile_wire;
 mod byte_box;
 mod byte_mask;
 mod color_pixels;

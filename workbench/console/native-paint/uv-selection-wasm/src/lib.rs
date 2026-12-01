@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 mod adjustment_hue;
 
 mod brush_library_preview;
+#[path = "../../brush_tile_wire.rs"]
+mod brush_tile_wire;
 #[path = "../../brush_luminance.rs"]
 mod brush_luminance;
 mod canvas_coordinates;

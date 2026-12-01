@@ -1,5 +1,6 @@
 import {workingColorCurve} from './image-display-rgb.mjs';
 import {brushTileOrigin,compositeBrushTile,decodeBrushImage,decodeBrushTile,moveKernelReady,prepareMoveKernel} from './image-move-kernel.mjs';
+import {brushTileCacheChoice,decodeBrushTileReply} from './uv-selection-geometry.mjs';
 
 // Only the pixels below the brush are mutable here. The compositor supplies the
 // saved layer, its mask and the composites on either side in linear premultiplied RGBA.
@@ -55,9 +56,10 @@ export function createBrushTiles(read){
     if(source?.size===grid&&!source.operation&&source.id===state.id&&source.revision===state.revision&&
        source.documentId===state.doc&&!source.inspectMask&&flat?.frame!==frame)
       flat={layerKey,frame,revision:source.revision,edits:[]};
-    if(previous?.key===identity&&Math.abs(previous.x-x)<side/4&&Math.abs(previous.y-y)<side/4)[tile,previous]=[previous,tile];
-    if(tile?.key===identity&&Math.abs(tile.x-x)<side/4&&Math.abs(tile.y-y)<side/4)return;
-    if(key===identity&&loading&&Math.abs(loading.x-x)<side/2&&Math.abs(loading.y-y)<side/2)return;
+    const choice=brushTileCacheChoice(x,y,tile?.key===identity?tile:null,previous?.key===identity?previous:null,
+      key===identity?loading:null,side);
+    if(choice===2)[tile,previous]=[previous,tile];
+    if(choice)return;
     loading?.abort();
     key=identity;
     if(state.empty){
@@ -88,11 +90,9 @@ export function createBrushTiles(read){
         const buffer=await response.arrayBuffer();
         if(controller.signal.aborted)return;
         if(!buffer.byteLength){tile={key,x,y};return;}
-        const flags=new DataView(buffer).getUint32(0,true);
-        let offset=4;
-        function plane(channels){const v=new Float32Array(buffer,offset,area*channels);offset+=v.byteLength;return v;}
+        const planes=decodeBrushTileReply(buffer,side);
         previous=tile?.key===identity?tile:null;
-        tile={key:identity,x,y,active:plane(4),below:flags&1?plane(4):null,above:flags&2?plane(4):null,raw:flags&4?plane(1):null,soft:flags&8?plane(1):null};
+        tile={key:identity,x,y,...planes};
       }).catch(error=>{if(!controller.signal.aborted)console.warn('无法预备局部笔刷像素',error);})
       .finally(()=>{if(loading===controller)loading=null;});
   }

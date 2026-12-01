@@ -8,10 +8,7 @@ use std::io::Write;
 use std::ptr::null_mut;
 use std::slice::from_raw_parts;
 
-pub(crate) const BELOW: u8 = 1;
-pub(crate) const ABOVE: u8 = 2;
-pub(crate) const MASK: u8 = 4;
-pub(crate) const FEATHER: u8 = 8;
+pub(crate) use crate::brush_tile_wire::{ABOVE, BELOW, FEATHER, MASK};
 
 #[repr(C)]
 pub struct BrushWindow {
