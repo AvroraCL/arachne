@@ -969,6 +969,11 @@ export const inspectRenderScene=(description,flags)=>projectJSON('inspect_render
 export const processRenderVisibility=request=>projectJSON('process_render_visibility',request).visibility;
 export const processRenderOptions=request=>projectJSON('process_render_options',request).value;
 export const processRenderOutput=request=>processRenderOptions({operation:'output',request});
+export function iccUploadLimit(){
+  requireKernel();
+  return kernel.icc_upload_limit();
+}
+export const checkIccUpload=(header,length)=>projectJSON('check_icc_upload',length,header.subarray(0,128));
 export const processWorkingColor=request=>projectJSON('process_working_color',request).value;
 export const planImageOpacity=request=>projectJSON('plan_image_opacity',request);
 export const planImageLivePatch=request=>projectJSON('plan_image_live_patch',request);

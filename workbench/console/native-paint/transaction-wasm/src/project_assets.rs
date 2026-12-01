@@ -289,7 +289,7 @@ fn same_contents(left: HostReader, right: HostReader) -> io::Result<bool> {
     }
 }
 
-fn publish_material_assets(bytes: &[u8]) -> Result<(), Failure> {
+fn publish_prepared_assets(bytes: &[u8]) -> Result<(), Failure> {
     let (staging, assets): (&str, Vec<(&str, &str, bool)>) =
         serde_json::from_slice(bytes).map_err(|_| Failure::Invalid)?;
     let suffix = staging
@@ -337,7 +337,7 @@ pub unsafe extern "C" fn project_asset_call(
             .and_then(|status| serde_json::to_vec(&status).ok()),
         3 => describe_font(bytes),
         4 => check_font(bytes),
-        6 => publish_material_assets(bytes)
+        6 => publish_prepared_assets(bytes)
             .ok()
             .map(|_| b"true".to_vec()),
         _ => None,

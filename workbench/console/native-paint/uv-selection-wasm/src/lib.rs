@@ -48,6 +48,8 @@ mod legacy_history;
 mod glb_writer;
 #[path = "../../gltf_input.rs"]
 mod gltf_input;
+#[path = "../../icc_upload.rs"]
+mod icc_upload;
 mod layer_batch;
 mod layout;
 mod layout_damage;
@@ -527,6 +529,25 @@ mod wasm {
         match render_options::process(bytes) {
             Ok(value) => reply(&serde_json::json!({"value": value})),
             Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn icc_upload_limit() -> usize {
+        crate::icc_upload::UPLOAD_LIMIT
+    }
+
+    /// # Safety
+    /// `pointer` must address `length` bytes, including the JSON report of the full file size.
+    #[no_mangle]
+    pub unsafe extern "C" fn check_icc_upload(pointer: *const u8, length: usize, request_length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        let mode = serde_json::from_slice::<u64>(&bytes[..request_length])
+            .map_err(|_| "ICC 文件标识或长度无效")
+            .and_then(|size| crate::icc_upload::output_mode(&bytes[request_length..], size));
+        match mode {
+            Ok(mode) => reply(&mode),
+            Err(error) => reply(&serde_json::json!({ "error": error })),
         }
     }
 

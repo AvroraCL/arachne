@@ -186,6 +186,11 @@ fn main() -> ExitCode {
             arachne_paint::prepare_material_maps(Path::new(config))
                 .and_then(|assets| serde_json::to_writer(io::stdout().lock(), &assets).map_err(Into::into))
         }
+        [command, config, flag] if command == "prepare-document-photo" && flag == "--owned" => {
+            watch_owner();
+            arachne_paint::prepare_document_photo(Path::new(config))
+                .and_then(|photos| serde_json::to_writer(io::stdout().lock(), &photos).map_err(Into::into))
+        }
         [command, config, flags @ ..] if (command == "material-images" || command == "document-photo")
             && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
             if !flags.is_empty() { watch_owner(); }
@@ -223,7 +228,7 @@ fn main() -> ExitCode {
         _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project|prepare-editable|paint-glb|model-glb|registration-fingerprints CONFIG、unpack-project ZIP OUTPUT、copy-restored-assets STAGING OUTPUT、",
             "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、verify-files、personal-library-files、personal-library-index、image-selection、image-selection-preview、check-runtime KERNEL [FILE ...]、",
             "demo-glb GLB、seed-native-demo CONSOLE TIMESTAMP、stage-release-demo CONSOLE WORKSPACE TIMESTAMP、install-release-demo CONSOLE DATA、primitive-glb KIND NAME、glb-register CONFIG、describe-glb-registration FOLDER INPUT、describe-glb-project FOLDER INPUT ID、prepare-model-import CONFIG --owned、gltf-embed CONFIG、install-legacy-glb CONFIG、legacy-topology CONFIG、legacy-viewport CONFIG、legacy-atlas CACHE、legacy-guides FOLDER、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
-            "material-images|material-profiles|bake-material-fills|document-photo CONFIG、prepare-material-maps CONFIG --owned、generate-icc-profiles DIRECTORY [FAMILY]、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、probe-cycles-devices EXECUTABLE [ARGS ...]、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...]、run-owned-legacy-scene CONFIG EXECUTABLE [ARGS ...] 或 hold-service-lock PATH").into()),
+            "material-images|material-profiles|bake-material-fills|document-photo CONFIG、prepare-material-maps|prepare-document-photo CONFIG --owned、generate-icc-profiles DIRECTORY [FAMILY]、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、probe-cycles-devices EXECUTABLE [ARGS ...]、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...]、run-owned-legacy-scene CONFIG EXECUTABLE [ARGS ...] 或 hold-service-lock PATH").into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

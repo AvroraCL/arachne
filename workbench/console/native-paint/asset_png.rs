@@ -1,6 +1,10 @@
 //! Validate a content-addressed PNG without loading the encoded image into memory.
 
-use std::io::Read;
+use crate::file_hash::sha256_reader;
+use serde::Serialize;
+use std::fs::{self, File};
+use std::io::{BufReader, Read};
+use std::path::Path;
 
 pub const ASSET_LIMIT: u64 = 64 * 1024 * 1024;
 pub const INVALID_ASSET_PNG: &str = "素材须为完整的 PNG，且不超过 64 MiB 和 8192 像素宽高";
@@ -83,4 +87,23 @@ pub fn asset_png_dimensions(
         }
     }
     Err(INVALID_ASSET_PNG.into())
+}
+
+#[derive(Serialize)]
+pub struct Asset {
+    pub(crate) id: String,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+}
+
+pub(crate) fn stage_asset(source: &Path, folder: &Path, buffer: &mut [u8]) -> Result<Asset> {
+    let file = File::open(source)?;
+    let length = file.metadata()?.len();
+    let (width, height) = asset_png_dimensions(BufReader::new(file), length, buffer)?;
+    let id = sha256_reader(File::open(source)?)?;
+    let target = folder.join(format!("paint-{id}.png"));
+    if !target.try_exists()? {
+        fs::rename(source, target)?;
+    }
+    Ok(Asset { id, width, height })
 }

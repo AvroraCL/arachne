@@ -1,8 +1,11 @@
 //! Open or place a photograph in an editable image document.
 
+use crate::asset_png::{stage_asset, Asset, ASSET_LIMIT};
+use crate::document_dimensions::{default_frame, GRID};
 use crate::document_png::{encode_scanlines, open_png, read_png_rgba};
 use crate::glb_image::{checked_size, Image, ImageMetadata};
 use crate::icc::{known_space, profile, profile_bytes, transform, Transform8};
+use crate::icc_upload::{output_mode, UPLOAD_LIMIT};
 use crate::material_images::{image_orientation, platform_format_error, source_coordinates};
 use crate::tiff_photo;
 use lcms2::{ColorSpaceSignature, InfoType, Locale, PixelFormat};
@@ -30,12 +33,14 @@ struct Entry {
     profile_file: Option<PathBuf>,
     document_info: Option<PathBuf>,
     working_space: Option<String>,
+    #[serde(default)]
+    pixel_size: bool,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct DocumentInfo<'a> {
-    color_space: &'a str,
+struct DocumentInfo {
+    color_space: String,
     source_profile: String,
 }
 
@@ -182,8 +187,10 @@ impl Photo {
         let Some(codes) = self.cicp else {
             return Ok(None);
         };
-        Ok(crate::icc::png_cicp_space(codes,
-            self.srgb || self.tags.icc.as_ref().is_some_and(|icc| !icc.is_empty()))?)
+        Ok(crate::icc::png_cicp_space(
+            codes,
+            self.srgb || self.tags.icc.as_ref().is_some_and(|icc| !icc.is_empty()),
+        )?)
     }
 
     fn input_format(&self) -> PixelFormat {
@@ -273,7 +280,7 @@ fn output_format(space: &str) -> PixelFormat {
     }
 }
 
-fn open_photo(mut photo: Photo, entry: &Entry, working: &str) -> Result<()> {
+fn open_photo(mut photo: Photo, entry: &Entry, working: &str) -> Result<DocumentInfo> {
     let assigned = entry.source_space.is_some() || entry.profile_file.is_some();
     let named = if assigned || working == "linear" {
         None
@@ -283,7 +290,9 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str) -> Result<()> {
     let mut embedded = if let Some(name) = entry.source_space.as_deref().or(named) {
         Some(Cow::Borrowed(profile_bytes(name)?))
     } else if let Some(file) = &entry.profile_file {
-        Some(Cow::Owned(fs::read(file)?))
+        let bytes = fs::read(file)?;
+        output_mode(&bytes, bytes.len() as u64)?;
+        Some(Cow::Owned(bytes))
     } else {
         photo
             .tags
@@ -383,18 +392,10 @@ fn open_photo(mut photo: Photo, entry: &Entry, working: &str) -> Result<()> {
         };
         photo.write(&entry.destination, Some(target), color, converter.as_ref())?;
     }
-    let info = entry
-        .document_info
-        .as_ref()
-        .ok_or("图片缺少文档信息输出路径")?;
-    fs::write(
-        info,
-        serde_json::to_vec(&DocumentInfo {
-            color_space,
-            source_profile: description,
-        })?,
-    )?;
-    Ok(())
+    Ok(DocumentInfo {
+        color_space: color_space.to_owned(),
+        source_profile: description,
+    })
 }
 
 fn place_photo(mut photo: Photo, entry: &Entry) -> Result<()> {
@@ -456,20 +457,68 @@ fn place_photo(mut photo: Photo, entry: &Entry) -> Result<()> {
     )
 }
 
-pub fn normalize_document_photo(config: &Path) -> Result<Vec<PathBuf>> {
-    let [entry]: [Entry; 1] = serde_json::from_slice(&fs::read(config)?)?;
-    let convert = || -> Result<()> {
-        let photo = Photo::read(&entry)?;
-        if let Some(working) = &entry.open_working_space {
-            open_photo(photo, &entry, working)?;
+fn convert(entry: &Entry) -> Result<Option<DocumentInfo>> {
+    let convert = || -> Result<Option<DocumentInfo>> {
+        let photo = Photo::read(entry)?;
+        let info = if let Some(working) = &entry.open_working_space {
+            Some(open_photo(photo, entry, working)?)
         } else {
-            place_photo(photo, &entry)?;
-        }
-        if fs::metadata(&entry.destination)?.len() > 64 * 1024 * 1024 {
+            place_photo(photo, entry)?;
+            None
+        };
+        if fs::metadata(&entry.destination)?.len() > ASSET_LIMIT {
             return Err(BATCH_SIZE.into());
         }
-        Ok(())
+        Ok(info)
     };
-    convert().map_err(|error| format!("{error}：{}", entry.name))?;
+    convert().map_err(|error| format!("{error}：{}", entry.name).into())
+}
+
+pub fn normalize_document_photo(config: &Path) -> Result<Vec<PathBuf>> {
+    let [entry]: [Entry; 1] = serde_json::from_slice(&fs::read(config)?)?;
+    if let Some(info) = convert(&entry)? {
+        let output = entry
+            .document_info
+            .as_ref()
+            .ok_or("图片缺少文档信息输出路径")?;
+        fs::write(output, serde_json::to_vec(&info)?)?;
+    }
     Ok(vec![entry.destination])
+}
+
+#[derive(Serialize)]
+pub struct PreparedPhoto {
+    #[serde(flatten)]
+    asset: Asset,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    document: Option<DocumentInfo>,
+    x: f64,
+    y: f64,
+    scale: f64,
+}
+
+pub fn prepare_document_photo(config: &Path) -> Result<Vec<PreparedPhoto>> {
+    let [entry]: [Entry; 1] = serde_json::from_slice(&fs::read(config)?)?;
+    let size = fs::metadata(&entry.source)?.len();
+    if !(1..=UPLOAD_LIMIT as u64).contains(&size) {
+        return Err("图片大小须在 24 MiB 以内".into());
+    }
+    let document = convert(&entry)?;
+    let prepared = config.parent().ok_or(UNREADABLE)?.join("prepared");
+    fs::create_dir(&prepared)?;
+    let asset = stage_asset(&entry.destination, &prepared, &mut vec![0; 64 * 1024])?;
+    let [left, top, width, height] = default_frame(f64::from(asset.width), f64::from(asset.height));
+    let scale = width.max(height) / GRID;
+    let scale = if entry.pixel_size || document.is_some() {
+        scale
+    } else {
+        scale.min(1.0)
+    };
+    Ok(vec![PreparedPhoto {
+        asset,
+        document,
+        x: (left + width / 2.0) / GRID,
+        y: (top + height / 2.0) / GRID,
+        scale,
+    }])
 }

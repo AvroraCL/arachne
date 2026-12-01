@@ -2,6 +2,8 @@
 
 use crate::document_command::is_editor_space;
 use crate::gltf_input::{filename_key, MAX_MODEL_BYTES};
+use crate::icc_upload::UPLOAD_LIMIT;
+use crate::material_graph::working_space_label;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -72,6 +74,18 @@ enum Request {
     },
     MaterialFiles {
         images: Vec<Option<Upload>>,
+    },
+    PhotoOptions {
+        open: bool,
+        input_format: Value,
+        has_name: bool,
+        has_data: bool,
+        #[serde(default)]
+        target_exists: bool,
+        #[serde(default)]
+        pixel_size: Value,
+        #[serde(default)]
+        source: serde_json::Map<String, Value>,
     },
 }
 
@@ -275,6 +289,49 @@ fn material_files(images: &[Option<Upload>]) -> Value {
         .collect::<Vec<_>>())
 }
 
+fn photo_options(
+    open: bool,
+    input_format: &Value,
+    has_name: bool,
+    has_data: bool,
+    target_exists: bool,
+    pixel_size: &Value,
+    source: &serde_json::Map<String, Value>,
+) -> Value {
+    let format = input_format.as_str().unwrap_or("");
+    let standard_photo = matches!(format, "jpeg" | "webp" | "tiff");
+    let usable = has_name && has_data;
+    let valid_space = |value: &Value| {
+        value
+            .as_str()
+            .is_some_and(|space| working_space_label(space).is_some())
+    };
+    if open {
+        let working = source.get("working");
+        let valid_working = working.is_some_and(|value| value == "auto" || valid_space(value));
+        if !usable || !(format == "png" || standard_photo) || !valid_working {
+            return error("图片格式或文档颜色空间无效", 400);
+        }
+        let profile = source.get("profileLength");
+        if source
+            .get("space")
+            .is_some_and(|space| !valid_space(space) || space == "linear" || profile.is_some())
+        {
+            return error("请选择一种源配置", 400);
+        }
+        if profile.is_some_and(|length| {
+            length
+                .as_u64()
+                .is_none_or(|n| n > (UPLOAD_LIMIT.div_ceil(3) * 4) as u64)
+        }) {
+            return error("源 ICC 配置无效", 400);
+        }
+    } else if !usable || !standard_photo || !target_exists || !pixel_size.is_boolean() {
+        return error("请选择图像文档以及有效的 JPEG、WebP 或 TIFF 图片", 400);
+    }
+    json!({"fileName":format!("{}.{format}", if open { "image" } else { "photo" }),"maxBytes":UPLOAD_LIMIT})
+}
+
 pub(super) fn process(bytes: &[u8]) -> Value {
     match serde_json::from_slice::<Request>(bytes) {
         Ok(Request::Options {
@@ -302,6 +359,23 @@ pub(super) fn process(bytes: &[u8]) -> Value {
             revision,
         }) => material_options(content_type.as_deref(), revision.as_deref()),
         Ok(Request::MaterialFiles { images }) => material_files(&images),
+        Ok(Request::PhotoOptions {
+            open,
+            input_format,
+            has_name,
+            has_data,
+            target_exists,
+            pixel_size,
+            source,
+        }) => photo_options(
+            open,
+            &input_format,
+            has_name,
+            has_data,
+            target_exists,
+            &pixel_size,
+            &source,
+        ),
         Err(_) => error("模型上传请求无效", 400),
     }
 }

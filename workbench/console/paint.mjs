@@ -3,7 +3,7 @@ import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
 import {documentExrSource} from './public/image-display-rgb.mjs';
 import {defaultExrSpace,exrSpaces} from './public/render-exr-color.mjs';
 import {outputProfileLimit,outputProfileMode} from './public/image-output-profile.mjs';
-import {documentFrame,editingSide,previewDimensions,thumbnailDimensions} from './public/image-document-size.mjs';
+import {documentFrame,previewDimensions,thumbnailDimensions} from './public/image-document-size.mjs';
 import {libraryFill,insertMaterialLayers} from './public/smart-material-placement.mjs';
 import {validPenPath} from './public/image-pen-path.mjs';
 import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from './public/image-text-style.mjs';
@@ -35,7 +35,7 @@ import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-sourc
 import {cyclesOptions} from './cycles-options.mjs';
 import {pngSizeIs} from './cycles-output.mjs';
 import {seedGlbSlotMaps,installGlbRegistration} from './model-registration.mjs';
-import {callProjectFileKernel,describeProjectPng,installProjectPng,checkProjectPngSnapshot,publishProjectMaterialMaps,
+import {callProjectFileKernel,describeProjectPng,installProjectPng,checkProjectPngSnapshot,publishProjectPreparedAssets,
   describeProjectFont,validProjectFont,installProjectFont} from './project-transaction.mjs';
 import {primitiveRegistration} from './primitive-model.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
@@ -48,7 +48,7 @@ import {checkRenderVisibility,updateRenderVisibility} from './public/render-visi
 import {checkRenderOptics} from './public/render-optics.mjs';
 import {checkRenderRegion,renderRegionPixels} from './public/render-region.mjs';
 import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,validSelectionTransformGeometry,
-  validBrushPathGeometry,validBrushTipGeometry,validWorldHitGeometry} from './public/uv-selection-geometry.mjs';
+  validBrushPathGeometry,validBrushTipGeometry,validWorldHitGeometry,planFileUpload} from './public/uv-selection-geometry.mjs';
 import {layerParent,layerIsVisible,layerLockOwner,hasMaterialMask,materialMaskFields} from './public/paint-layer-tree.mjs';
 import {applyMaterialLayerArrangement,planMaterialLayers} from './public/material-layer-plan.mjs';
 import {uvShapeFields,imageSelectionFields,uvShapePayload,maxUVFeather} from './public/uv-selection-region.mjs';
@@ -886,13 +886,18 @@ export function imageLayoutProbeInput(doc,request){
 function describePng(doc,bytes,name,limit=24){
   const png=describeProjectPng(bytes,limit*1024*1024);
   if(!png)throw Error('素材须为完整的 PNG，且不超过 '+limit+' MiB 和 8192 像素宽高');
-  const {id,width,height}=png,file='paint-'+id+'.png';
-  const existing=asset(doc,id),label=String(name||'PNG').trim().slice(0,100)||'PNG';
-  const entry={...(existing||{id,file,sha256:id,name:label}),width,height};
-  return {entry,existing,label,bytes};
+  return {...describePaintAsset(doc,png,name),bytes};
 }
-function ensurePaintAsset(doc,{entry,existing,bytes}){
-  if(!installProjectPng(projectDir(doc.id),entry,existing,bytes))throw Error('涂装素材路径无效');
+function describePaintAsset(doc,{id,width,height},name){
+  const file='paint-'+id+'.png',existing=asset(doc,id),label=String(name||'PNG').trim().slice(0,100)||'PNG';
+  const entry={...(existing||{id,file,sha256:id,name:label}),width,height};
+  return {entry,existing,label};
+}
+function ensurePaintAsset(doc,{entry,existing,bytes,staging}){
+  const folder=projectDir(doc.id);
+  const installed=staging?publishProjectPreparedAssets(folder,staging,[[entry.id,entry.file,!!existing]]):
+    installProjectPng(folder,entry,existing,bytes);
+  if(!installed)throw Error('涂装素材路径无效');
 }
 function imageSnapshotPath(doc,id,label,grayscale=false){
   const folder=projectDir(doc.id),status=checkProjectPngSnapshot(folder,id,grayscale);
@@ -1167,17 +1172,14 @@ export async function meshMapOperation(doc,request,operation,signal,highModel){
   }finally{await fsp.rm(scratch,{recursive:true,force:true});}
 }
 
-async function prepareImageFiles(files,scratch,{materialMaps=false}={}){
+async function prepareImageFiles(command,files,scratch){
   const manifest=path.join(scratch,'maps.json');
   await fsp.writeFile(manifest,JSON.stringify(files),{flag:'wx'});
   try{
     const options={windowsHide:true,timeout:90000,maxBuffer:64*1024};
-    const command=materialMaps?'prepare-material-maps':'document-photo';
     const {stdout}=await renderTextFile(paintToolsExecutable(),[command,manifest,'--owned'],options);
     const converted=JSON.parse(stdout);
-    if(!Array.isArray(converted)||converted.length!==files.length||
-       !materialMaps&&converted.some((file,i)=>file!==files[i].source&&file!==files[i].destination))
-      throw Error('贴图转换结果不完整');
+    if(!Array.isArray(converted)||converted.length!==files.length)throw Error('图片转换结果不完整');
     return converted;
   }catch(error){
     const reason=error.stderr?.trim().split(/\r?\n/).at(-1)||error.message;
@@ -1186,19 +1188,17 @@ async function prepareImageFiles(files,scratch,{materialMaps=false}={}){
 }
 export async function importPaintMaps(doc,revision,files,scratch){
   if(doc.revision!==revision)throw revisionError(doc);
-  const converted=await prepareImageFiles(files,scratch,{materialMaps:true});
+  const converted=await prepareImageFiles('prepare-material-maps',files,scratch);
   const current=read(doc.id);
   if(current.revision!==revision)throw revisionError(current);
   const unique=new Map();
   const uploaded=converted.map(({id,width,height,name})=>{
-    const existing=asset(current,id),label=name.trim().slice(0,100)||'PNG';
-    const entry={...(existing||{id,file:'paint-'+id+'.png',sha256:id,name:label}),width,height};
-    unique.set(id,{entry,existing});
+    unique.set(id,describePaintAsset(current,{id,width,height},name));
     return {id,name};
   });
   const plans=[...unique.values()];
   const publish=()=>{
-    if(!publishProjectMaterialMaps(projectDir(doc.id),path.basename(scratch),plans.map(({entry,existing})=>[entry.id,entry.file,!!existing])))
+    if(!publishProjectPreparedAssets(projectDir(doc.id),path.basename(scratch),plans.map(({entry,existing})=>[entry.id,entry.file,!!existing])))
       throw Error('无法安装材质贴图');
   };
   if(plans.every(png=>png.existing)){
@@ -1212,37 +1212,41 @@ export async function importPaintMaps(doc,revision,files,scratch){
   },'导入材质贴图');
   return {document:saved,uploaded};
 }
+function decodePhotoBytes(data,maxBytes){
+  const bytes=Buffer.from(data,'base64');
+  if(!bytes.length||bytes.length>maxBytes)throw Error('图片大小须在 24 MiB 以内');
+  return bytes;
+}
 export async function openDocumentPhoto(doc,request){
   const {revision,name,data,inputFormat,openWorkingSpace,sourceSpace,sourceProfile:profileData}=fields(request,['revision','name','data','inputFormat','openWorkingSpace','sourceSpace','sourceProfile']);
   if(doc.revision!==revision)throw revisionError(doc);
-  if(!['png','jpeg','webp','tiff'].includes(inputFormat)||typeof name!=='string'||typeof data!=='string'||
-     openWorkingSpace!=='auto'&&!imageColorSpaces.some(([id])=>id===openWorkingSpace))throw Error('图片格式或文档颜色空间无效');
-  const bytes=Buffer.from(data,'base64');
-  if(!bytes.length||bytes.length>24*1024*1024)throw Error('图片大小须在 24 MiB 以内');
-  if(sourceSpace!==undefined&&(!imageColorSpaces.some(([id])=>id===sourceSpace&&id!=='linear')||profileData!==undefined))
-    throw Error('请选择一种源配置');
+  const options=planFileUpload({operation:'photoOptions',open:true,inputFormat:inputFormat??null,
+    hasName:typeof name==='string',hasData:typeof data==='string',
+    source:{working:openWorkingSpace,space:sourceSpace,
+      profileLength:profileData===undefined?undefined:typeof profileData==='string'?profileData.length:null}});
+  const bytes=decodePhotoBytes(data,options.maxBytes);
   let profileBytes;
   if(profileData!==undefined){
-    if(typeof profileData!=='string'||profileData.length>Math.ceil(outputProfileLimit/3)*4)throw Error('源 ICC 配置无效');
-    profileBytes=Buffer.from(profileData,'base64');outputProfileMode(profileBytes,profileBytes.length);
+    profileBytes=Buffer.from(profileData,'base64');
+    outputProfileMode(profileBytes,profileBytes.length);
   }
-  const scratch=await fsp.mkdtemp(path.join(projectDir(doc.id),'open-image-'));
+  const scratch=await fsp.mkdtemp(path.join(projectDir(doc.id),'.file-import-'));
   try{
-    const source=path.join(scratch,'source'),destination=path.join(scratch,'picture.png'),documentInfo=path.join(scratch,'color.json');
+    const source=path.join(scratch,'source'),destination=path.join(scratch,'picture.png');
     await fsp.writeFile(source,bytes);
     const profileFile=profileBytes?path.join(scratch,'source.icc'):undefined;
     if(profileFile)await fsp.writeFile(profileFile,profileBytes);
-    await prepareImageFiles([{source,destination,documentInfo,name:'image.'+inputFormat,openWorkingSpace,sourceSpace,profileFile}],scratch);
-    const {colorSpace,sourceProfile}=JSON.parse(await fsp.readFile(documentInfo,'utf8'));
+    const [photo]=await prepareImageFiles('prepare-document-photo',
+      [{source,destination,name:options.fileName,openWorkingSpace,sourceSpace,profileFile}],scratch);
+    const {colorSpace,sourceProfile}=photo.document;
     const title=(path.basename(name).replace(/\.[^.]*$/,'').trim()||'打开的图像').slice(0,100);
-    const png=describePng(doc,await fsp.readFile(destination),title,64);
-    const patch={name:title,colorSpace,width:png.entry.width,height:png.entry.height};
-    const [left,top,w,h]=documentFrame(patch);
+    const png={...describePaintAsset(doc,photo,title),staging:path.basename(scratch)};
+    const patch={name:title,colorSpace,width:photo.width,height:photo.height};
     const documentId=crypto.randomUUID(),layerId=crypto.randomUUID();
     const result=writePaintAsset(doc,revision,png,'打开图像 · '+title,current=>applyOperations(current,[
       {op:'image',action:'create',documentId,patch},
       {op:'image',action:'addLayer',documentId,layerId:crypto.randomUUID(),kind:'image',
-       patch:{asset:png.entry.id,name:title,x:(left+w/2)/editingSide,y:(top+h/2)/editingSide,scale:Math.max(w,h)/editingSide}},
+       patch:{asset:png.entry.id,name:title,x:photo.x,y:photo.y,scale:photo.scale}},
       {op:'image',action:'addLayer',documentId,layerId,kind:'pixel'}
     ]));
     return {...result,documentId,layerId,sourceProfile,colorSpace};
@@ -1252,24 +1256,23 @@ export async function importDocumentPhoto(doc,request){
   const {revision,imageLayer,inputFormat,name,data,pixelSize=false}=request;
   if(doc.revision!==revision)throw revisionError(doc);
   const documents=doc.paint.imageDocuments??{};
-  if(!Object.hasOwn(documents,imageLayer?.documentId)||!['jpeg','webp','tiff'].includes(inputFormat)||typeof data!=='string'||typeof name!=='string'||typeof pixelSize!=='boolean')
-    throw Error('请选择图像文档以及有效的 JPEG、WebP 或 TIFF 图片');
-  const bytes=Buffer.from(data,'base64');
-  if(!bytes.length||bytes.length>24*1024*1024)throw Error('图片大小须在 24 MiB 以内');
-  const folder=await fsp.mkdtemp(path.join(projectDir(doc.id),'photo-import-'));
+  const options=planFileUpload({operation:'photoOptions',open:false,inputFormat:inputFormat??null,
+    hasName:typeof name==='string',hasData:typeof data==='string',targetExists:Object.hasOwn(documents,imageLayer?.documentId),pixelSize});
+  const bytes=decodePhotoBytes(data,options.maxBytes);
+  const folder=await fsp.mkdtemp(path.join(projectDir(doc.id),'.file-import-'));
   try{
     const source=path.join(folder,'source'),destination=path.join(folder,'picture.png');
     await fsp.writeFile(source,bytes);
-    const [output]=await prepareImageFiles([{source,destination,name:'photo.'+inputFormat,workingSpace:documents[imageLayer.documentId].colorSpace}],folder);
+    const [photo]=await prepareImageFiles('prepare-document-photo',
+      [{source,destination,name:options.fileName,workingSpace:documents[imageLayer.documentId].colorSpace,pixelSize}],folder);
     const current=read(doc.id);
     if(current.revision!==revision)throw revisionError(current);
-    const png=await fsp.readFile(output);
-    const nativeScale=Math.max(png.readUInt32BE(16),png.readUInt32BE(20))/4096;
-    return importPaint(current,{...request,imageLayer:{...imageLayer,scale:imageLayer.scale??(pixelSize?nativeScale:Math.min(1,nativeScale))},
-      name:(name.replace(/\.[^.]*$/,'')||'导入图片')+'.png'},png);
+    const label=(name.replace(/\.[^.]*$/,'')||'导入图片')+'.png';
+    const prepared={...describePaintAsset(current,photo,label),staging:path.basename(folder)};
+    return importPaint(current,{...request,imageLayer:{...imageLayer,scale:imageLayer.scale??photo.scale}},prepared);
   }finally{await fsp.rm(folder,{recursive:true,force:true});}
 }
-export function importPaint(doc,{revision,name,data,maskLayerId,placement,nodeId,materialId,imageLayer},decodedBytes){
+export function importPaint(doc,{revision,name,data,maskLayerId,placement,nodeId,materialId,imageLayer},prepared){
   if(doc.revision!==revision)throw revisionError(doc);
   const image=imageLayer===undefined?null:fields(imageLayer,['documentId','layerId','x','y','scale','index','parentId']);
   if(image&&(image.x!==undefined||image.y!==undefined)&&(!unit(image.x)||!unit(image.y)))throw Error('图像图层放置参数无效');
@@ -1284,7 +1287,7 @@ export function importPaint(doc,{revision,name,data,maskLayerId,placement,nodeId
   const target=maskLayerId===undefined?null:doc.paint.layers.find(layer=>layer.id===maskLayerId);
   if(maskLayerId!==undefined&&!target)throw Error('蒙版图层不存在');
   requireUnlocked(doc.paint.layers,target);
-  const png=describePng(doc,decodedBytes??(typeof data==='string'?Buffer.from(data,'base64'):Buffer.alloc(0)),name);
+  const png=prepared??describePng(doc,typeof data==='string'?Buffer.from(data,'base64'):Buffer.alloc(0),name);
   const {entry,existing,label}=png;
   if(existing&&!image&&!place&&(!target||target.mask===entry.id)&&(!imageNode||imageNode.params.asset===entry.id)){
     ensurePaintAsset(doc,png);
