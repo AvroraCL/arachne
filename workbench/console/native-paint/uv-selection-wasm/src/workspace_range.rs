@@ -1,0 +1,63 @@
+//! Shared numeric control calculations. The browser owns the input and its events.
+
+fn clamp(value: f64, low: f64, high: f64) -> f64 {
+    if value.is_nan() || low.is_nan() || high.is_nan() {
+        return f64::NAN;
+    }
+    value.min(high).max(low)
+}
+
+#[no_mangle]
+pub extern "C" fn workspace_range_percent(value: f64, low: f64, high: f64) -> f64 {
+    if !value.is_finite() || !low.is_finite() || !high.is_finite() || high <= low {
+        return 0.0;
+    }
+    clamp((value - low) / (high - low) * 100.0, 0.0, 100.0)
+}
+
+#[no_mangle]
+pub extern "C" fn workspace_scrub_value(value: f64, delta: f64, span: f64, fine: bool) -> f64 {
+    value + delta * span / 240.0 * if fine { 0.1 } else { 1.0 }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn workspace_scrub_step(
+    output: *mut [f64; 2],
+    raw: f64,
+    initial: f64,
+    start: f64,
+    last: f64,
+    current: f64,
+    low: f64,
+    high: f64,
+    step: f64,
+    base: f64,
+    span: f64,
+    moved: bool,
+    fine: bool,
+    numeric: bool,
+) -> u32 {
+    if !moved && (current - start).abs() < 3.0 {
+        return 0;
+    }
+    let raw = clamp(workspace_scrub_value(raw, current - last, span, fine), low, high);
+    let next = if numeric && step > 0.0 {
+        let lowest = ((low - base) / step - 1e-8).ceil();
+        let highest = ((high - base) / step + 1e-8).floor();
+        let units = (raw - base) / step;
+        let floor = units.floor();
+        // Match the browser's half-step rounding toward positive infinity.
+        let rounded = if units - floor >= 0.5 { floor + 1.0 } else { floor };
+        base + clamp(rounded, lowest, highest) * step
+    } else {
+        raw
+    };
+    // The caller supplies two f64 slots from the shared coordinate buffer.
+    *output = [raw, next];
+    let tolerance = f64::EPSILON * initial.abs().max(span / 240.0) * 4.0;
+    if numeric && (next - initial).abs() <= tolerance {
+        2
+    } else {
+        1
+    }
+}

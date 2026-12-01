@@ -1,6 +1,5 @@
-export function scrubRangeValue(value,delta,span,fine=false){
-  return value+delta*span/240*(fine ? .1 : 1);
-}
+import {scrubRangeStep} from './uv-selection-geometry.mjs';
+export {scrubRangeValue} from './uv-selection-geometry.mjs';
 
 // The native input remains the sole value, validation and application event
 // source. Pointer drafts emit input; only an explicit commit emits change.
@@ -78,24 +77,14 @@ export function setupRangeInput(root=document){
   root.addEventListener('pointermove',event=>{
     const state=gesture;if(!state||event.pointerId!==state.pointer)return;
     if(!editable(state.input)){finishGesture(false);return;}
-    if(!state.moved&&Math.abs(event.clientX-state.startX)<3)return;
+    const numeric=state.input.type==='number';
+    const next=scrubRangeStep(state,event.clientX,event.shiftKey,numeric);
+    if(!next)return;
     state.moved=true;state.field.dataset.dragging='';
-    const value=scrubRangeValue(state.raw,event.clientX-state.lastX,state.span,event.shiftKey);
-    state.raw=Math.max(state.min,Math.min(state.max,value));
-    let next=state.raw;
-    if(state.input.type==='number'){
-      if(state.step>0){
-        const lowest=Math.ceil((state.min-state.base)/state.step-1e-8);
-        const highest=Math.floor((state.max-state.base)/state.step+1e-8);
-        const step=Math.round((next-state.base)/state.step);
-        next=state.base+Math.max(lowest,Math.min(highest,step))*state.step;
-      }
-      const tolerance=Number.EPSILON*Math.max(Math.abs(state.initial),state.span/240)*4;
-      const unchanged=Math.abs(next-state.initial)<=tolerance;
-      if(unchanged)next=state.original;
-      else if(next!==state.min&&next!==state.max)next=Number(next.toPrecision(15));
-    }
-    state.lastX=event.clientX;assign(state.input,next);
+    state.raw=next.raw;state.lastX=event.clientX;
+    const value=next.unchanged?state.original:
+      numeric&&next.value!==state.min&&next.value!==state.max?Number(next.value.toPrecision(15)):next.value;
+    assign(state.input,value);
     event.preventDefault();event.stopPropagation();
   },true);
   for(const type of ['pointerup','pointercancel','lostpointercapture'])root.addEventListener(type,event=>{

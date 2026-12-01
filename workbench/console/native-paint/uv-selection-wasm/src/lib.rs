@@ -178,6 +178,7 @@ mod warp;
 mod menu_geometry;
 #[cfg(target_arch = "wasm32")]
 mod workspace_geometry;
+mod workspace_range;
 
 type Point = [f64; 2];
 type Ring = Vec<Point>;

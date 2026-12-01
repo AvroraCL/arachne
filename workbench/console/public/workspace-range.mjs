@@ -1,9 +1,6 @@
 import {setupRangeInput} from './workspace-range-input.mjs';
-export function rangePercent(value,min=0,max=100){
-  const low=Number(min),high=Number(max),number=Number(value);
-  if(!Number.isFinite(number)||!Number.isFinite(low)||!Number.isFinite(high)||high<=low)return 0;
-  return Math.max(0,Math.min(100,(number-low)/(high-low)*100));
-}
+import {rangePercent} from './uv-selection-geometry.mjs';
+export {rangePercent} from './uv-selection-geometry.mjs';
 
 export function numericReadout(value){
   if(!Number.isFinite(value))return '';

@@ -43,6 +43,22 @@ function readPairs(data,offset,count){
   return Array.from({length:count},(_,i)=>[data[offset+2*i],data[offset+2*i+1]]);
 }
 
+export function rangePercent(value,min=0,max=100){
+  requireKernel();
+  return kernel.workspace_range_percent(value,min,max);
+}
+
+export function scrubRangeValue(value,delta,span,fine=false){
+  requireKernel();
+  return kernel.workspace_scrub_value(value,delta,span,fine);
+}
+
+export function scrubRangeStep({raw,initial,startX,lastX,min,max,step,base,span,moved},x,fine,numeric){
+  const result=coordinates(2);
+  const outcome=kernel.workspace_scrub_step(coordinatePointer,raw,initial,startX,lastX,x,min,max,step,base,span,moved,fine,numeric);
+  return outcome?{raw:result[0],value:result[1],unchanged:outcome===2}:null;
+}
+
 export function imageCanvasRotation(angle){
   const data=coordinates(2);
   kernel.image_canvas_rotation(angle,coordinatePointer);
