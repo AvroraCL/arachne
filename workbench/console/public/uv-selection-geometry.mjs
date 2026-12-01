@@ -1576,6 +1576,27 @@ export function imageLayoutProperties(){
   return kernelReply(kernel.image_layout_properties(),readProjectJSON);
 }
 export const planImageMoveSource=request=>projectJSON('plan_image_move_source',request);
+export function createMoveFramePlan({parts,front,obstacles,stack,interleaved}){
+  requireKernel();
+  const request={parts,front:[...front.keys()],obstacles,stack:!!stack,interleaved};
+  const handle=withKernelBytes(encoder.encode(JSON.stringify(request)),kernel.new_move_frame_plan);
+  if(!handle)throw Error('无法准备图层移动预览');
+  return {
+    painted(index,bounds){
+      coordinates(4).set(bounds);
+      kernel.move_frame_painted(handle,index,coordinatePointer);
+    },
+    ready:id=>withKernelBytes(encoder.encode(id),(pointer,length)=>kernel.move_frame_front_ready(handle,pointer,length)),
+    readyForRepeat:()=>Boolean(kernel.move_frame_ready_for_repeat(handle)),
+    waitingForFront:([x,y])=>Boolean(kernel.move_frame_waiting_for_front(handle,x,y)),
+    frame([x,y],viewport){
+      coordinates(4).set(viewport);
+      const result=kernel.plan_move_frame(handle,x,y,coordinatePointer);
+      return result?kernelReply(result,readProjectJSON):null;
+    },
+    close:()=>kernel.free_move_frame_plan(handle)
+  };
+}
 export const processPreviewRequest=request=>projectJSON('process_preview_request',request);
 export const processStrokeQueue=(request,contents)=>projectJSON('process_stroke_queue',request,contents);
 export function strokeQueueLimit(){

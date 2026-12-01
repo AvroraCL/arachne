@@ -4,7 +4,7 @@ import {createLiveView,sampleMaterialFrame} from '../public/paint-live-view.mjs'
 import {canvasCoordinates,canvasMatrix,orientImageCanvas} from '../public/image-canvas-coordinates.mjs';
 import {imageLivePatchPlan,layoutDamage,savedLayerDamage} from '../public/image-layout.mjs';
 import {moveSource} from '../public/image-move-preview.mjs';
-import {imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,liveTileRows,planImageFrameHandoff,planLiveFrameRequest,shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
+import {createMoveFramePlan,imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,liveTileRows,planImageFrameHandoff,planLiveFrameRequest,shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
 
 test('native draft routing keeps stroke windows across revisions only on the same canvas',()=>{
   const frame={id:'fixture',revision:1,documentId:'design',size:4096,
@@ -47,6 +47,25 @@ test('native drag planning preserves overlapping movers around a wide overlay',(
   assert.deepEqual(source.stack,['title','band','logo']);
   assert.deepEqual(source.front.get('band').window,[1022,1841,1643,414]);
   assert.deepEqual(source.moveTiles,{interleaved:true,parts:source.parts.map(({id,window})=>({id,window}))});
+
+  const frame=createMoveFramePlan(source);
+  try{
+    const view=[1700,1840,400,300],offset=[-.5/4096,1.5/4096];
+    frame.painted(0,[1650,1880,2000,2100]);
+    frame.painted(1,[1700,1900,2030,2110]);
+    assert.equal(frame.frame(offset,view),null);
+    assert.equal(frame.waitingForFront(offset),true);
+    assert.equal(frame.readyForRepeat(),false);
+    frame.ready('band');
+    const [under,above]=frame.frame(offset,view);
+    assert.deepEqual(under,{part:0,front:['band'],destination:[1650,1882,2000,2102],
+      visible:[1700,1882,2000,2102],original:[-50,40,350,220],damage:[-50,42,350,220],empty:false});
+    assert.deepEqual(above.front,[]);
+    assert.equal(above.empty,false);
+    assert.equal(frame.waitingForFront(offset),false);
+    assert.equal(frame.readyForRepeat(),true);
+    assert.equal(frame.frame([2,0],view)[0].visible,null);
+  }finally{frame.close();}
 
   const merged=moveSource({...image,layers:[invert,title,logo]},['logo','title'],{});
   assert.equal(merged.parts.length,1);

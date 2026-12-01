@@ -1195,6 +1195,46 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn new_move_frame_plan(pointer: *const u8, length: usize) -> *mut super::move_source::frame::Planner {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        super::move_source::frame::Planner::open(bytes)
+            .map_or(std::ptr::null_mut(), |planner| Box::into_raw(Box::new(planner)))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn free_move_frame_plan(planner: *mut super::move_source::frame::Planner) {
+        drop(unsafe { Box::from_raw(planner) });
+    }
+
+    #[no_mangle]
+    pub extern "C" fn move_frame_painted(planner: &mut super::move_source::frame::Planner, part: usize, bounds: &[f64; 4]) {
+        planner.painted(part, bounds.map(|number| number as i32));
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn move_frame_front_ready(planner: &mut super::move_source::frame::Planner, pointer: *const u8, length: usize) {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        if let Ok(layer) = std::str::from_utf8(bytes) {
+            planner.ready(layer);
+        }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn move_frame_ready_for_repeat(planner: &super::move_source::frame::Planner) -> bool {
+        planner.ready_for_repeat()
+    }
+
+    #[no_mangle]
+    pub extern "C" fn move_frame_waiting_for_front(planner: &super::move_source::frame::Planner, dx: f64, dy: f64) -> bool {
+        planner.waiting_for_front([dx, dy])
+    }
+
+    #[no_mangle]
+    pub extern "C" fn plan_move_frame(planner: &super::move_source::frame::Planner, dx: f64, dy: f64, viewport: &[f64; 4]) -> u64 {
+        planner.frame([dx, dy], viewport.map(|number| number as i32)).map_or(0, |frames| reply(&frames))
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn process_preview_request(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::preview_request::process(bytes))

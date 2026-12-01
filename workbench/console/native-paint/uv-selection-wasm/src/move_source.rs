@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
+#[cfg(target_arch = "wasm32")]
+pub(super) mod frame;
+
 type Rect = [i32; 4];
 type Tile = [i32; 3];
 const SIDE: i32 = GRID as i32;

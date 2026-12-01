@@ -1,10 +1,10 @@
 // Prepare the moving layer and the exposed background once per selection.
 // The saved canvas supplies the background outside the original layer bounds.
 import {placedImageBounds} from './image-layout.mjs';
-import {documentFrame,editingSide as grid} from './image-document-size.mjs';
+import {documentFrame} from './image-document-size.mjs';
 import {workingColorCurve} from './image-display-rgb.mjs';
 import {hasImageStyle} from './image-text-style.mjs';
-import {planImageMoveSource} from './uv-selection-geometry.mjs';
+import {createMoveFramePlan,planImageMoveSource} from './uv-selection-geometry.mjs';
 import {blendMoveStack,blendOverlayBand,moveHasPaintedPixels,moveKernelReady,movePaintedBounds,prepareMoveKernel} from './image-move-kernel.mjs';
 
 const overlaps=(a,b)=>a[0]<b[2]&&b[0]<a[2]&&a[1]<b[3]&&b[1]<a[3];
@@ -24,9 +24,8 @@ export function moveSource(image,ids,assets){
         bounds:shown?placedImageBounds(layer,assets):null,strokeBounds};
     })});
   if(!plan)return;
-  const {parts,front,obstacles,...layout}=plan;
-  for(const part of parts)part.obstacles=obstacles;
-  return {...layout,ids:new Set(ids),parts,front:new Map(front.map(layer=>[layer.id,layer]))};
+  const {front,...layout}=plan;
+  return {...layout,ids:new Set(ids),front:new Map(front.map(layer=>[layer.id,layer]))};
 }
 
 export function isMoveSelection(source,tr){
@@ -35,8 +34,12 @@ export function isMoveSelection(source,tr){
 
 export function createMovePreview(onReady){
   let cache=null,next=null;
+  function release(entry){
+    if(!entry)return;
+    entry.controller?.abort();entry.plan.close();
+  }
   function clear(){
-    cache?.controller?.abort();next?.controller?.abort();
+    release(cache);release(next);
     cache=next=null;
   }
   function prepare(state,upcoming=false){
@@ -45,18 +48,19 @@ export function createMovePreview(onReady){
     if(cache?.key===state.key&&cache.source===source)return cache.loaded;
     if(next?.key===state.key&&next.source===source){
       if(upcoming)return next.loaded;
-      cache?.controller?.abort();
+      release(cache);
       cache=next;next=null;
       return cache.loaded;
     }
-    if(upcoming){next?.controller?.abort();next=null;}
+    if(upcoming){release(next);next=null;}
     else clear();
-    const entry={key:state.key,source,front:new Map(),parts:source.parts.map(part=>({source:part}))};
+    const entry={key:state.key,source,plan:createMoveFramePlan(source),front:new Map(),parts:source.parts.map(part=>({source:part}))};
+    function setFront(id,plane){entry.front.set(id,plane);entry.plan.ready(id);}
     // Only selected layers moved. The stationary foreground for the next
     // revision is the very same isolated ink in the same native window.
     if(upcoming)for(const layer of source.front.values()){
       const plane=cache?.front.get(layer.id);
-      if(plane&&plane.window.join(',')===layer.window.join(','))entry.front.set(layer.id,plane);
+      if(plane&&plane.window.join(',')===layer.window.join(','))setFront(layer.id,plane);
     }
     if(upcoming)next=entry;else cache=entry;
     if(!moveKernelReady())void prepareMoveKernel().then(()=>{if(entry===cache&&moveKernelReady())onReady();});
@@ -124,7 +128,7 @@ export function createMovePreview(onReady){
         }
         const ink=await read(layer.window,{isolatedImageLayer:layer.id,windowOnly});
         if(!valid())return;
-        if(ink)entry.front.set(layer.id,{ink,underlay,blend:layer.blend,window:layer.window});
+        if(ink)setFront(layer.id,{ink,underlay,blend:layer.blend,window:layer.window});
       }
     }
     entry.loading=true;
@@ -140,24 +144,22 @@ export function createMovePreview(onReady){
     if(!isMoveSelection(state.moveSource,tr)||!moveKernelReady())return;
     prepare(state);
     const [ox,oy]=documentFrame(state.imageGeometry);
-    const [dx,dy]=tr.offset.map(n=>Math.round(n*grid));
-    const moving=[];
-    for(const part of cache.parts){
+    for(const [index,part] of cache.parts.entries()){
       const {source,back}=part;
       if(!source.separate&&!back)return;
-      const ink=part.ink??base,[ix,iy,stride]=part.ink?source.window:[ox,oy,image.width];
-      if(part.painted===undefined)part.painted=movePaintedBounds(ink,stride,ix,iy,source.bounds);
-      const painted=part.painted;
-      if(!painted)continue;
-      const [l,t,r,b]=painted,dst=[l+dx,t+dy,r+dx,b+dy];
-      const front=[];
-      for(const layer of source.front){
-        if(!overlaps(layer.bounds,dst))continue;
-        const plane=cache.front.get(layer.id);
-        if(!plane)return;
-        front.push(plane);
+      if(part.painted===undefined){
+        const [ix,iy,stride]=part.ink?source.window:[ox,oy,image.width];
+        part.painted=movePaintedBounds(part.ink??base,stride,ix,iy,source.bounds);
+        if(part.painted)cache.plan.painted(index,part.painted);
       }
+    }
+    const frame=cache.plan.frame(tr.offset,[ox,oy,image.width,image.height]);
+    if(!frame)return;
+    const moving=frame.map(view=>{
+      const part=cache.parts[view.part];
       if(!part.sprite){
+        const ink=part.ink??base,[ix,iy,stride]=part.ink?part.source.window:[ox,oy,image.width];
+        const [l,t,r,b]=part.painted;
         const sprite=ctx.createImageData(r-l,b-t,{colorSpace:image.colorSpace});
         for(let y=t;y<b;y++){
           const offset=((y-iy)*stride+l-ix)*4;
@@ -165,23 +167,21 @@ export function createMovePreview(onReady){
         }
         part.sprite=sprite;
       }
-      moving.push({part,painted,dst,front,empty:!cache.source.interleaved&&source.obstacles&&!source.obstacles.some(box=>overlaps(box,dst))});
-    }
-    if(!moving.length)return;
-    if(cache.source.stack&&moving.some(m=>m.front.some(f=>f.underlay)&&
-      cache.source.parts[0].front.some(f=>overlaps(f.bounds,m.dst)&&!cache.front.has(f.id))))return;
+      return {...view,part,front:view.front.map(id=>cache.front.get(id))};
+    });
     beforeDraw();
     // First uncover every original position, then paint the complete selection.
     // A destination may pass directly over another selected item's old position.
-    for(const {part,painted:[l,t,r,b]} of moving){
-      if(!part.back)ctx.clearRect(l-ox,t-oy,r-l,b-t);
+    for(const {part,original:[left,top,width,height]} of moving){
+      if(!part.back)ctx.clearRect(left,top,width,height);
       else{
         const [tx,ty,side]=part.source.window;
         const background=part.background??=new ImageData(new Uint8ClampedArray(part.back.buffer,part.back.byteOffset,part.back.byteLength),side,side);
-        ctx.putImageData(background,tx-ox,ty-oy,l-tx,t-ty,r-l,b-t);
+        ctx.putImageData(background,tx-ox,ty-oy,left+ox-tx,top+oy-ty,width,height);
       }
     }
-    const planes=moving.map(({part,painted:bounds})=>{
+    const planes=moving.map(({part})=>{
+      const bounds=part.painted;
       if(!part.back)return {bounds,clear:true};
       const [x,y,stride]=part.source.window;
       return {bytes:part.back,bounds,origin:[x,y],stride};
@@ -189,18 +189,18 @@ export function createMovePreview(onReady){
     const backdrop={bytes:base,origin:[ox,oy],stride:image.width,planes};
     const stack=cache.source.stack?.map(id=>{
       const item=moving.find(m=>m.part.source.id===id);
-      if(item)return {bytes:item.part.sprite.data,bounds:item.dst,stride:item.part.sprite.width,blend:'normal',order:moving.indexOf(item)};
+      if(item)return {bytes:item.part.sprite.data,bounds:item.destination,stride:item.part.sprite.width,blend:'normal',order:moving.indexOf(item)};
       const layer=cache.front.get(id);
       if(layer){
         const [x,y,width,height=width]=layer.window;
         return {bytes:layer.ink,bounds:[x,y,x+width,y+height],stride:width,blend:layer.blend};
       }
     }).filter(Boolean);
-    for(const [order,{part,dst,front,empty}] of moving.entries()){
-      const [x,y,r,b]=dst;
+    for(const [order,{part,destination,visible,front,empty}] of moving.entries()){
+      const [x,y]=destination;
       if(empty){ctx.putImageData(part.sprite,x-ox,y-oy);continue;}
-      const left=Math.max(x,ox),top=Math.max(y,oy),right=Math.min(r,ox+image.width),bottom=Math.min(b,oy+image.height);
-      if(left>=right||top>=bottom)continue;
+      if(!visible)continue;
+      const [left,top,right,bottom]=visible;
       const width=right-left,height=bottom-top;
       const patch=part.patch?.width===width&&part.patch.height===height?part.patch:
         (part.patch=ctx.createImageData(width,height,{colorSpace:image.colorSpace}));
@@ -218,28 +218,16 @@ export function createMovePreview(onReady){
       // destination, including any stationary layers between them.
       if(cache.source.interleaved)planes.push({bytes:patch.data,bounds:[left,top,right,bottom],stride:width});
     }
-    const rect=([l,t,r,b])=>[l-ox,t-oy,r-l,b-t];
-    return moving.map(({painted,dst,empty})=>({original:rect(painted),destination:rect(dst),empty}));
+    return frame.map(({original,damage,empty})=>({original,destination:damage,empty}));
   }
   function readyForRepeat(source){
     return cache?.source===source&&cache.parts.every(p=>p.source.separate||p.back)&&
-      source.parts.every(p=>p.front.every(layer=>cache.front.has(layer.id)));
+      cache.plan.readyForRepeat();
   }
   function waitingForFront(state,operation){
     const source=state.moveSource,tr=operation?.transforms?.length===1&&operation.transforms[0];
     if(!source?.moveTiles||cache?.source!==source||!cache.loading||!isMoveSelection(source,tr))return false;
-    const [dx,dy]=tr.offset.map(n=>Math.round(n*grid));
-    let pending=false;
-    for(const part of cache.parts){
-      const [l,t,r,b]=part.painted??part.source.bounds;
-      const destination=[l+dx,t+dy,r+dx,b+dy];
-      for(const layer of part.source.front){
-        if(cache.front.has(layer.id)||!overlaps(layer.bounds,destination))continue;
-        if(!source.front.has(layer.id))return false;
-        pending=true;
-      }
-    }
-    return pending;
+    return cache.plan.waitingForFront(tr.offset);
   }
   return {prepare,draw,clear,readyForRepeat,waitingForFront};
 }
