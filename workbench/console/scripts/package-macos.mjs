@@ -30,7 +30,7 @@ try{
   await fs.mkdir(consoleOut,{recursive:true});
   for(const entry of await fs.readdir(root))if(entry.endsWith('.mjs')||['package.json','package-lock.json'].includes(entry))await copy(path.join(root,entry),path.join(consoleOut,entry));
   run('cargo',['run','--locked','--quiet','--manifest-path','native-paint/build-tools/Cargo.toml','--','native',consoleOut],{stdio:'inherit'});
-  for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt','Rust-ICC-LICENSES.txt','Rust-TIFF-LICENSES.txt','Rust-FONT-LICENSES.txt','Rust-SELECTION-LICENSES.txt','Rust-MCP-LICENSES.txt'])
+  for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt','Rust-ICC-LICENSES.txt','Rust-TIFF-LICENSES.txt','Rust-FONT-LICENSES.txt','Rust-SELECTION-LICENSES.txt','Rust-MCP-LICENSES.txt','Rust-UPLOAD-LICENSES.txt'])
     await copy(path.join(root,'release-support/licenses',name),path.join(licenses,name));
   await tree(path.join(root,'public'),path.join(consoleOut,'public'));
   for(const name of Object.keys(pkg.dependencies)){

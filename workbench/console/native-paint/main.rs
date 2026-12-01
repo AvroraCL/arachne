@@ -9,6 +9,7 @@ mod native_runtime;
 mod local_workbench;
 mod mcp;
 mod model_build_request;
+mod multipart_upload;
 mod owned_worker;
 mod path_trace_publish;
 mod paint_archive;
@@ -166,6 +167,16 @@ fn main() -> ExitCode {
         [command, config] if command == "bake-material-fills" => arachne_paint::bake_material_fills(Path::new(config)),
         [command, config] if command == "stage-cycles-material" => cycles_material_stage::run(Path::new(config)),
         [command, config] if command == "material-profiles" => arachne_paint::stage_material_profiles(Path::new(config)),
+        [command, directory, content_type, kind, limit] if command == "stage-multipart-upload" => (|| {
+            multipart_upload::run(
+                Path::new(directory),
+                content_type.to_str().unwrap_or_default(),
+                kind.to_str().unwrap_or_default(),
+                limit.to_str().unwrap_or_default().parse()?,
+                &mut io::stdin(),
+                io::stdout().lock(),
+            )
+        })(),
         [command, directory, family @ ..] if command == "generate-icc-profiles" && family.len() <= 1 =>
             icc_profiles::generate(Path::new(directory), family.first().map_or("all", |value| value.to_str().unwrap_or_default())),
         [command, archive, staging, projects] if command == "prepare-archive-restore" =>

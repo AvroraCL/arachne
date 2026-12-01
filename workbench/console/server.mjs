@@ -4,6 +4,7 @@ import {importModelProject,updateProjectGlb} from './model-registration.mjs';
 import {createPersonalLibrary} from './personal-library-store.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from './public/app-version.mjs';
 import {modelUploadLimit,planFileUpload} from './public/uv-selection-geometry.mjs';
+import {stageMultipartUpload} from './multipart-upload.mjs';
 import {saveProjectModel,preparePaintGeometry,prepareModelGeometry,modelGeometryStatus,modelGeometryLog,stopModelGeometry} from './project-model.mjs';
 import {prepareTextureSetMaps,textureSetDocument,placeSourceMark,PAINT,createPaint,savePaintCopy,editPaint,importPaint,openDocumentPhoto,importDocumentPhoto,importPaintMaps,meshMapOperation,livePaintInput,savePaintText,previewImageText,importPaintFont,paintFontFile,restorePaint,imageDocumentInput,imageMoveTilesInput,imageEdgeViewInput,imageClipboardInput,imageExportInput,imageLayoutProbeInput,bakeImageLayers,captureImageCloneSource,sampleImageSelection,checkPaintPreview,validateProjectPaint,writeModelGlb} from './paint.mjs';
 import {livePaint,liveUvGuide,stopLivePaint} from './paint-live.mjs';
@@ -21,7 +22,6 @@ import {pipeline} from 'node:stream/promises';
 import crypto from 'node:crypto';
 import {StringDecoder} from 'node:string_decoder';
 import {gzip} from 'node:zlib';
-import {Readable} from 'node:stream';
 import {promisify} from 'node:util';
 const compressLive=promisify(gzip);
 import {ROOT,DATA,list,read,commit,travel,projectHistory,projectDir,projectFileVersion} from './store.mjs';
@@ -126,14 +126,6 @@ async function withFileImport(req,limit,message,receive,parent=DATA){
     finally{importingFiles=false;}
   }
 }
-async function readMultipart(req,parts,sizeError,formatError){
-  const response=new Response(Readable.toWeb(Readable.from(parts)),{headers:{'Content-Type':req.headers['content-type']}});
-  try{return await response.formData();}
-  catch(error){
-    if(error.status===413||error.cause?.status===413)throw Object.assign(Error(sizeError),{status:413});
-    throw Error(formatError);
-  }
-}
 function receiveGlb(req,register,{maxBytes=maxModel,sizeError='GLB 不能超过 128 MiB'}={}){
   return withFileImport(req,maxBytes,sizeError,async(scratch,parts)=>{
     const input=path.join(scratch,'incoming.glb'),upload=await fs.promises.open(input,'wx');
@@ -143,17 +135,13 @@ function receiveGlb(req,register,{maxBytes=maxModel,sizeError='GLB 不能超过 
     return register(input,scratch);
   });
 }
-const uploadedFile=file=>file instanceof File?{name:file.name,bytes:file.size}:null;
 function receiveModelFiles(req,format,options){
   const {maxBytes,sizeError,formatError,attachmentLimit,...settings}=options;
   return withFileImport(req,maxBytes,sizeError,async(scratch,parts)=>{
-    const form=await readMultipart(req,parts,sizeError,formatError);
-    const models=form.getAll('model'),files=form.getAll('attachment');
-    const plan=planFileUpload({operation:'files',format,models:models.slice(0,2).map(uploadedFile),
-      attachments:files.slice(0,attachmentLimit+1).map(uploadedFile)});
+    const {model:models,attachment:files}=await stageMultipartUpload(parts,scratch,
+      req.headers['content-type'],format,attachmentLimit,formatError);
+    const plan=planFileUpload({operation:'files',format,models,attachments:files});
     const input=path.join(scratch,plan.input),attachments=plan.attachments.map(({name,file})=>({name,path:path.join(scratch,file)}));
-    await fs.promises.writeFile(input,models[0].stream(),{flag:'wx'});
-    for(const [index,file] of files.entries())await fs.promises.writeFile(attachments[index].path,file.stream(),{flag:'wx'});
     return importModelProject(input,scratch,format,{...settings,attachments});
   });
 }
@@ -162,15 +150,12 @@ function receiveMaterialFiles(req,id,{revision,maxBytes,sizeError,formatError,fi
     const doc=read(id);
     if(doc.workflowType!==PAINT)throw Error('请选择涂装工程');
     if(doc.revision!==revision)throw Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
-    const form=await readMultipart(req,parts,sizeError,formatError);
-    const images=form.getAll('image');
-    const plan=planFileUpload({operation:'materialFiles',images:images.slice(0,fileLimit+1).map(uploadedFile)});
-    const files=[];
-    for(const [index,{name,source,destination}] of plan.entries()){
-      const input=path.join(scratch,source);
-      await fs.promises.writeFile(input,images[index].stream(),{flag:'wx'});
-      files.push({name,source:input,destination:path.join(scratch,destination)});
-    }
+    const {image:images}=await stageMultipartUpload(parts,scratch,
+      req.headers['content-type'],'material',fileLimit,formatError);
+    const plan=planFileUpload({operation:'materialFiles',images});
+    const files=plan.map(({name,source,destination})=>({
+      name,source:path.join(scratch,source),destination:path.join(scratch,destination)
+    }));
     return importPaintMaps(doc,revision,files,scratch);
   },projectDir(id));
 }
