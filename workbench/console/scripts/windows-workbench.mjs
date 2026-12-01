@@ -1,7 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import path from 'node:path';
-import {buildPaintKernel} from './build-paint-kernel.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
 const [action]=process.argv.slice(2);
@@ -10,11 +9,11 @@ function run(executable,args){
   execFileSync(executable,args,{cwd:root,stdio:'inherit',windowsHide:true});
 }
 
-async function setup(){
+function setup(){
   const npm=process.env.npm_execpath;
   if(!npm)throw Error('请在仓库根目录运行 npm run setup:win。');
   run(process.execPath,[npm,'ci']);
-  await buildPaintKernel();
+  run('cargo',['run','--locked','--quiet','--manifest-path','native-paint/build-tools/Cargo.toml','--','native']);
   run(process.execPath,['scripts/seed-native-demo.mjs']);
 }
 
@@ -29,7 +28,7 @@ async function start(){
 try{
   if(process.platform!=='win32')throw Error('这个命令用于 Windows。macOS 请使用 npm start。');
   if(Number(process.versions.node.split('.')[0])<24)throw Error('请安装 Node.js 24 或更新版本。');
-  if(action==='setup')await setup();
+  if(action==='setup')setup();
   else if(action==='start')await start();
   else throw Error('请使用 npm run setup:win 或 npm run start:win。');
 }catch(error){

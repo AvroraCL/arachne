@@ -5,7 +5,6 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {stageReleaseDemo} from './release-demo.mjs';
-import {buildPaintKernel} from './build-paint-kernel.mjs';
 import {paintToolsName} from '../paint-tools.mjs';
 import {APP_VERSION,PACKAGE_VERSION,RELEASE_TAG} from '../public/app-version.mjs';
 import {workspaceRoot} from '../workspace-paths.mjs';
@@ -30,7 +29,7 @@ try{
   console.log('Copying Web workbench and production dependencies');
   await fs.mkdir(consoleOut,{recursive:true});
   for(const entry of await fs.readdir(root))if(entry.endsWith('.mjs')||['package.json','package-lock.json'].includes(entry))await copy(path.join(root,entry),path.join(consoleOut,entry));
-  await buildPaintKernel(consoleOut);
+  run('cargo',['run','--locked','--quiet','--manifest-path','native-paint/build-tools/Cargo.toml','--','native',consoleOut],{stdio:'inherit'});
   for(const name of ['Rust-LICENSE-APACHE.txt','Rust-LICENSE-MIT.txt','Rust-PNG-LICENSES.txt','Rust-ICC-LICENSES.txt','Rust-TIFF-LICENSES.txt','Rust-FONT-LICENSES.txt','Rust-SELECTION-LICENSES.txt','Rust-MCP-LICENSES.txt'])
     await copy(path.join(root,'release-support/licenses',name),path.join(licenses,name));
   await tree(path.join(root,'public'),path.join(consoleOut,'public'));

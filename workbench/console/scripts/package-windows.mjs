@@ -6,8 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {registry} from 'playwright-core/lib/server/registry/index';
 import {stageReleaseDemo} from './release-demo.mjs';
-import {buildPaintKernel,paintKernelName} from './build-paint-kernel.mjs';
-import {paintToolsName} from '../paint-tools.mjs';
+import {paintKernelName,paintToolsName} from '../paint-tools.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from '../public/app-version.mjs';
 import {workspaceRoot} from '../workspace-paths.mjs';
 
@@ -76,7 +75,8 @@ const staging=await fs.mkdtemp(path.join(output,'.windows-'));
 try{
   const [electronZip,blenderZip]=await Promise.all(archives.map(download));
   const host=path.join(staging,'host-tools');
-  const hostKernel=await buildPaintKernel(host),hostTool=path.join(host,paintToolsName());
+  run('cargo',['run','--locked','--quiet','--manifest-path','native-paint/build-tools/Cargo.toml','--','native',host]);
+  const hostKernel=path.join(host,paintKernelName()),hostTool=path.join(host,paintToolsName());
   const bundle=path.join(staging,baseName),resources=path.join(bundle,'resources');
   const blenderRoot=path.join(resources,'runtime/blender');
   const extract=(file,target)=>run(hostTool,['unpack-release',file,target]);

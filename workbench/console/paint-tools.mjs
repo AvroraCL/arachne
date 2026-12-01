@@ -1,6 +1,11 @@
 import {existsSync} from 'node:fs';
 import path from 'node:path';
 
+export function paintKernelName(platform=process.platform){
+  if(platform==='win32')return 'arachne_paint.dll';
+  return platform==='darwin'?'libarachne_paint.dylib':'libarachne_paint.so';
+}
+
 export const paintToolsName=(platform=process.platform)=>platform==='win32'?'arachne-paint-tools.exe':'arachne-paint-tools';
 
 export function paintToolsPath(){

@@ -59,7 +59,7 @@ Use macOS 14 or later, Node.js 24, Rust 1.89 or later with Cargo, and the Xcode 
 
 ```sh
 npm --prefix workbench/console ci
-node workbench/console/scripts/build-paint-kernel.mjs
+cargo run --locked --quiet --manifest-path workbench/console/native-paint/build-tools/Cargo.toml -- native
 npm run seed:demo
 npm start
 ```

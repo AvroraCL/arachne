@@ -6,8 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {callPathKernel,dataDirectory,checkedRootAliases} from '../release-paths.mjs';
 import {portableSource,resolveSource,workspaceRoot} from '../workspace-paths.mjs';
-import {paintToolsPath} from '../paint-tools.mjs';
-import {paintKernelName} from '../scripts/build-paint-kernel.mjs';
+import {paintKernelName,paintToolsPath} from '../paint-tools.mjs';
 import {APP_VERSION,PACKAGE_VERSION,RELEASE_TAG} from '../public/app-version.mjs';
 
 test('native runtime preflight loads the drawing library and diagnoses missing or damaged components',{

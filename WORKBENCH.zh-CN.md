@@ -184,7 +184,7 @@ Windows 桌面包默认内置原生 GLB 示例。需要随包分发 Blender 以�
 
 ```sh
 npm --prefix workbench/console ci
-node workbench/console/scripts/build-paint-kernel.mjs
+cargo run --locked --quiet --manifest-path workbench/console/native-paint/build-tools/Cargo.toml -- native
 npm run seed:demo
 npm start
 ```
@@ -224,17 +224,19 @@ Windows 验收覆盖示例、4K 烘焙、贴图和工程 ZIP 回导、建模后�
 
 ### 绘制原生计算
 
-在仓库根目录运行 `node workbench/console/scripts/build-paint-kernel.mjs` 可以更新原生库和贴图工具，构建后重启源码工作台。首次构建由 Cargo 按 `Cargo.lock` 下载固定版本的依赖，可用 `ARACHNE_RUSTC` 指定编译器。Mac 和 Windows 桌面构建会把这两个组件放进安装包，使用者无需安装 Rust。跨平台打包 Windows 时，用 `ARACHNE_WINDOWS_PAINT_KERNEL` 指定 Windows x64 构建的 DLL，并将同次构建产生的 `arachne-paint-tools.exe` 放在 DLL 旁。
+在仓库根目录运行 `cargo run --locked --quiet --manifest-path workbench/console/native-paint/build-tools/Cargo.toml -- native` 可以更新原生库和贴图工具，构建后重启源码工作台。首次构建由 Cargo 按 `Cargo.lock` 下载固定版本的依赖，可用 `ARACHNE_RUSTC` 指定编译器。Mac 和 Windows 桌面构建会把这两个组件放进安装包，使用者无需安装 Rust。跨平台打包 Windows 时，用 `ARACHNE_WINDOWS_PAINT_KERNEL` 指定 Windows x64 构建的 DLL，并将同次构建产生的 `arachne-paint-tools.exe` 放在 DLL 旁。
 
 性能复测可在 `workbench/console` 下运行 `PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -B tests/bench-image-kernel.py stack measure`，或把场景换成 `full`、`brush`、`selection`。先在未构建原生库的源码目录测 NumPy，再给构建脚本传入临时输出目录，用 `ARACHNE_PAINT_KERNEL` 指向该库复测同一场景。笔刷专项使用 `PYTHONPATH=. OPENBLAS_NUM_THREADS=1 python -B tests/bench-brush-coverage.py` 测覆盖率、4K 合成和峰值内存，再运行 `node tests/image-brush-kernel-integration.mjs` 用同一份稿测浏览器绘制和历史恢复。
 
 原 UV 缓存重建、网格贴图烘焙和「渲染 → 高低模法线烘焙」使用当前版本的 Rust 原生库。
 
-浏览器的图层移动、笔刷局部合成和蒙版羽化使用随工作台分发的 WebAssembly 模块。改动 `workbench/console/native-paint/move_preview.rs` 或其中引入的计算模块后，先用 `rustup target add wasm32-unknown-unknown` 安装编译目标，再运行 `node workbench/console/scripts/build-image-move-kernel.mjs` 更新分发文件。
+浏览器的图层移动、笔刷局部合成和蒙版羽化使用随工作台分发的 WebAssembly 模块。改动 `workbench/console/native-paint/move_preview.rs` 或其中引入的计算模块后，先用 `rustup target add wasm32-unknown-unknown` 安装编译目标，再运行 `cargo run --locked --quiet --manifest-path workbench/console/native-paint/build-tools/Cargo.toml -- wasm image-move` 更新分发文件。
 
-工作台保存和恢复压实笔触时使用随源码分发的 Rust WebAssembly。改动 `workbench/console/native-paint/stroke-wasm` 或其中引用的解压模块后，用同一编译目标运行 `node workbench/console/scripts/build-stroke-kernel.mjs` 更新分发文件。
+工作台保存和恢复压实笔触时使用随源码分发的 Rust WebAssembly。改动 `workbench/console/native-paint/stroke-wasm` 或其中引用的解压模块后，用同一编译目标运行 `cargo run --locked --quiet --manifest-path workbench/console/native-paint/build-tools/Cargo.toml -- wasm stroke` 更新分发文件。
 
-工程保存、恢复、撤销与重做历史、工程路径映射和后台任务调度使用 `workbench/console/native-paint/transaction-wasm` 的 Rust WebAssembly。修改后运行 `node workbench/console/scripts/build-project-transaction-kernel.mjs` 更新分发文件。
+工程保存、恢复、撤销与重做历史、工程路径映射和后台任务调度使用 `workbench/console/native-paint/transaction-wasm` 的 Rust WebAssembly。修改后运行 `cargo run --locked --quiet --manifest-path workbench/console/native-paint/build-tools/Cargo.toml -- wasm project-transaction` 更新分发文件。
+
+更新 `uv-selection-wasm` 时，使用同一命令并指定 `wasm uv-selection`。使用 `wasm all` 可一次更新四个 WebAssembly 模块。原生和 WebAssembly 构建命令都接受可选的输出目录。
 
 桌面启动时由 Rust 工具检查随包绘制库和出图浏览器。材质预览、4K 烘焙及 TIFF 打开和置入使用随包的 Rust 工具。
 

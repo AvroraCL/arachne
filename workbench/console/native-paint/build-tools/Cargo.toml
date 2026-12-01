@@ -1,0 +1,12 @@
+[package]
+name = "arachne-build-tools"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.89"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "arachne-build-tools"
+path = "main.rs"

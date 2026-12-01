@@ -18,3 +18,4 @@ __pycache__/
 /workbench/console/arachne-paint-tools
 /workbench/console/arachne-paint-tools.exe
 /workbench/console/native-paint/target/
+/workbench/console/native-paint/build-tools/target/

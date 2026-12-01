@@ -1,0 +1,254 @@
+//! Build and publish the native and browser kernels used by the workbench.
+
+use std::env;
+use std::error::Error;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{self, Command};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const WASM: &str = "wasm32-unknown-unknown";
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+struct Build {
+    source: PathBuf,
+    target: PathBuf,
+}
+
+impl Build {
+    fn new() -> Result<Self> {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("builder belongs to native-paint")
+            .to_owned();
+        let target = match env::var_os("CARGO_TARGET_DIR") {
+            Some(path) if !path.is_empty() => env::current_dir()?.join(path),
+            _ => source.join("target"),
+        };
+        Ok(Self { source, target })
+    }
+
+    fn cargo(&self, action: &str) -> Command {
+        let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+        command
+            .arg(action)
+            .arg("--manifest-path")
+            .arg(self.source.join("Cargo.toml"))
+            .arg("--target-dir")
+            .arg(&self.target)
+            .args(["--locked", "--release"]);
+        if let Some(rustc) = env::var_os("ARACHNE_RUSTC").filter(|path| !path.is_empty()) {
+            command.env("RUSTC", rustc);
+        }
+        command
+    }
+
+    fn native(&self, destination: &Path) -> Result<()> {
+        let mut command = self.cargo("build");
+        command.args(["--lib", "--bin", "arachne-paint-tools"]);
+        if cfg!(target_os = "macos") {
+            command.env("MACOSX_DEPLOYMENT_TARGET", "14.0");
+        }
+        run(&mut command)?;
+        let release = self.target.join("release");
+        let library = format!(
+            "{}arachne_paint{}",
+            env::consts::DLL_PREFIX,
+            env::consts::DLL_SUFFIX
+        );
+        let tools = if cfg!(windows) {
+            "arachne-paint-tools.exe"
+        } else {
+            "arachne-paint-tools"
+        };
+        let staging = Staging::new(destination)?;
+        for name in [library.as_str(), tools] {
+            fs::copy(release.join(name), staging.0.join(name))?;
+        }
+        for name in [library.as_str(), tools] {
+            fs::rename(staging.0.join(name), destination.join(name))?;
+        }
+        println!("{}", destination.join(library).display());
+        Ok(())
+    }
+
+    fn wasm(&self, kernel: Kernel, destination: &Path) -> Result<()> {
+        let staging = Staging::new(destination)?;
+        let output = staging.0.join(kernel.filename);
+        if let Some(package) = kernel.package {
+            run(self.cargo("rustc").args([
+                "--package",
+                package,
+                "--target",
+                WASM,
+                "--",
+                "-C",
+                "strip=symbols",
+            ]))?;
+            fs::copy(
+                self.target
+                    .join(WASM)
+                    .join("release")
+                    .join(format!("{package}.wasm")),
+                &output,
+            )?;
+        } else {
+            let rustc = env::var_os("ARACHNE_RUSTC")
+                .filter(|path| !path.is_empty())
+                .or_else(|| env::var_os("RUSTC"))
+                .unwrap_or_else(|| "rustc".into());
+            run(Command::new(rustc)
+                .arg(self.source.join("move_preview.rs"))
+                .args([
+                    "--crate-name",
+                    "arachne_move_preview",
+                    "--target",
+                    WASM,
+                    "--crate-type",
+                    "cdylib",
+                    "--edition",
+                    "2021",
+                    "-C",
+                    "opt-level=3",
+                    "-C",
+                    "panic=abort",
+                    "-C",
+                    "strip=symbols",
+                    "-C",
+                    "link-arg=-zstack-size=65536",
+                    "-C",
+                    "link-arg=--export=__heap_base",
+                    "-o",
+                ])
+                .arg(&output))?;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&output, fs::Permissions::from_mode(0o644))?;
+        }
+        let published = destination.join(kernel.filename);
+        fs::rename(output, &published)?;
+        println!("{}", published.display());
+        Ok(())
+    }
+}
+
+fn run(command: &mut Command) -> Result<()> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let status = command
+        .status()
+        .map_err(|error| io::Error::new(error.kind(), format!("无法启动 {program}：{error}")))?;
+    if !status.success() {
+        return Err(format!("{program} 构建失败（{status}）").into());
+    }
+    Ok(())
+}
+
+struct Staging(PathBuf);
+
+impl Staging {
+    fn new(destination: &Path) -> io::Result<Self> {
+        fs::create_dir_all(destination)?;
+        let time = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
+        let temp = destination.join(format!(".arachne-build-{}-{time}", process::id()));
+        fs::create_dir(&temp)?;
+        Ok(Self(temp))
+    }
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Kernel {
+    name: &'static str,
+    package: Option<&'static str>,
+    filename: &'static str,
+}
+
+const KERNELS: [Kernel; 4] = [
+    Kernel {
+        name: "image-move",
+        package: None,
+        filename: "image-move-kernel.wasm",
+    },
+    Kernel {
+        name: "stroke",
+        package: Some("arachne_stroke_codec"),
+        filename: "stroke-kernel.wasm",
+    },
+    Kernel {
+        name: "project-transaction",
+        package: Some("arachne_project_transaction"),
+        filename: "project-transaction-kernel.wasm",
+    },
+    Kernel {
+        name: "uv-selection",
+        package: Some("arachne_uv_selection"),
+        filename: "uv-selection-kernel.wasm",
+    },
+];
+
+const USAGE: &str = "用法：arachne-build-tools native [输出目录]\n      arachne-build-tools wasm <all|image-move|stroke|project-transaction|uv-selection> [输出目录]";
+
+fn execute(mut args: impl Iterator<Item = OsString>) -> Result<()> {
+    let action = args.next();
+    if action.as_deref() == Some(OsStr::new("--help")) {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let build = Build::new()?;
+    let workbench = build
+        .source
+        .parent()
+        .expect("native-paint belongs to the workbench");
+    match action.as_deref().and_then(OsStr::to_str) {
+        Some("native") => {
+            let destination = args
+                .next()
+                .map_or_else(|| workbench.to_owned(), PathBuf::from);
+            if args.next().is_some() {
+                return Err(USAGE.into());
+            }
+            build.native(&destination)
+        }
+        Some("wasm") => {
+            let name = args.next().ok_or(USAGE)?;
+            let destination = args
+                .next()
+                .map_or_else(|| workbench.join("public"), PathBuf::from);
+            if args.next().is_some() {
+                return Err(USAGE.into());
+            }
+            if name == "all" {
+                for kernel in KERNELS {
+                    build.wasm(kernel, &destination)?;
+                }
+                return Ok(());
+            }
+            let kernel = KERNELS
+                .into_iter()
+                .find(|kernel| name == kernel.name)
+                .ok_or(USAGE)?;
+            build.wasm(kernel, &destination)
+        }
+        _ => Err(USAGE.into()),
+    }
+}
+
+fn main() {
+    if let Err(error) = execute(env::args_os().skip(1)) {
+        eprintln!("{error}");
+        process::exit(1);
+    }
+}
