@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {defaultMaterialGraph,makeNode,makeGraphNode,compileMaterialGraph,compileNodeGraph,resolveGraphSockets} from '../public/material-graph.mjs';
 import {defaultBrushGraph,evaluateBrushGraph} from '../public/paint-library.mjs';
 import {insertMaterialNode,rerouteMaterialLinks,materialLinkKey,connectMaterialPorts} from '../public/material-graph-edit.mjs';
-import {nodeWireGeometry} from '../public/uv-selection-geometry.mjs';
+import {nodeWireCubic,nodeWireGeometry} from '../public/uv-selection-geometry.mjs';
 const link=(from,port,to,input)=>({from:{node:from,port},to:{node:to,port:input}});
 test('reroutes preserve every channel and surface, infer chain types, reject cycles and incompatible fanout',()=>{
   let graph=defaultMaterialGraph(),serial=0;
@@ -51,7 +51,7 @@ assert np.array_equal(a,b)
 });
 const point=([x,y])=>({x,y});
 function wires(entries){
-  return nodeWireGeometry(Object.entries(entries).map(([key,points])=>({key,count:points.length,sample:i=>point(points[i])})));
+  return nodeWireGeometry(Object.entries(entries).map(([key,[a,b]])=>({key,cubic:[a,a,b,b]})),1);
 }
 test('wire batches detect crossings, endpoints, collinear runs and tolerance without cutting distant wires',()=>{
   const geometry=wires({
@@ -60,8 +60,7 @@ test('wire batches detect crossings, endpoints, collinear runs and tolerance wit
     collinear:[[4,0],[8,0]],
     near:[[5,1],[5,3]],
     far:[[5,3],[5,6]],
-    degenerate:[[0,0],[0,0]],
-    empty:[]
+    degenerate:[[0,0],[0,0]]
   });
   try{
     const ignored=new Set(),cut=(a,b,tolerance,locate=true)=>geometry.cut(point(a),point(b),tolerance,ignored,locate);
@@ -74,6 +73,21 @@ test('wire batches detect crossings, endpoints, collinear runs and tolerance wit
     assert.deepEqual(cut([0,0],[10,0],2,false).map(hit=>hit.key),['endpoint','near','degenerate']);
     assert.deepEqual(cut([0,0],[0,0],0).map(hit=>hit.key),['degenerate']);
   }finally{geometry.dispose();}
+});
+test('native cubic sampling follows the displayed curve and retains short wires that double back',()=>{
+  const cubic=nodeWireCubic(point([0,0]),point([100,60]));
+  assert.deepEqual(cubic,[[0,0],[45,0],[55,60],[100,60]]);
+  const short=nodeWireCubic(point([0,80]),point([10,80]));
+  const geometry=nodeWireGeometry([{key:'curve',cubic},{key:'short',cubic:short}],1.6);
+  try{
+    const hits=geometry.cut(point([50,12]),point([50,40]),0,new Set(),true);
+    assert.deepEqual(hits,[{key:'curve',x:50,y:30,distance:0}]);
+    assert.deepEqual(geometry.nearest(point([50,30]),[49,29,51,31]),[{key:'curve',x:50,y:30,distance:0}]);
+    assert.deepEqual(geometry.cut(point([11.5,78]),point([11.5,82]),0,new Set(),false).map(hit=>hit.key),['short']);
+    assert.deepEqual(geometry.cut(point([50,40]),point([50,42]),1.25,new Set(),false),[]);
+  }finally{geometry.dispose();}
+  const empty=nodeWireGeometry([],1);
+  try{assert.deepEqual(empty.nearest(point([0,0]),[0,0,1,1]),[]);}finally{empty.dispose();}
 });
 test('auto insertion considers the closest projection within the node and keeps wire order on ties',()=>{
   const geometry=wires({bottom:[[0,0],[10,0]],top:[[0,4],[10,4]],outside:[[0,6],[10,6]],dot:[[5,3],[5,3]]});

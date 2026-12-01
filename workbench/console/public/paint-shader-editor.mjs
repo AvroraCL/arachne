@@ -3,7 +3,7 @@ import {textureColorSpaces} from './image-color-spaces.mjs';
 import {channelSpecs} from './paint-channels.mjs';
 import {libraryNodeTypes,compileLibraryMaterial,defaultLibraryMaterial,defaultBrushGraph,evaluateBrushGraph,isBrushImage} from './paint-library.mjs';
 import {editMaterialLinks,materialLinkKey,insertMaterialNode,rerouteMaterialLinks,copyMaterialNodes,pasteMaterialNodes,duplicateMaterialNodes,removeMaterialNodes,vacantMaterialPosition,parseMaterialClipboard,materialClipboardPrefix,startMaterialLinkDrag,materialLinkTargets,dropMaterialLink} from './material-graph-edit.mjs';
-import {canvasWheelFactor,nodeWireGeometry,zoomCanvasPose} from './uv-selection-geometry.mjs';
+import {canvasWheelFactor,nodeWireCubic,nodeWireGeometry,zoomCanvasPose} from './uv-selection-geometry.mjs';
 import {scrubNumber} from './studio-fields.mjs';
 import {wavePatterns,waveProfiles,nodeTypes as materialNodeTypes,portNames as materialPortNames,makeGraphNode,defaultMaterialGraph as defaultOutputGraph,compileNodeGraph,resolveGraphSockets,brushParamRanges,brushImageFields} from './material-graph.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
@@ -90,16 +90,31 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   function showError(e){error.textContent=e?.message||e||'';error.dataset.tone=e instanceof Error?'error':'info';}
   function allowed(){return !!read()&&!busy()&&!writing&&!readTarget()?.missing;}
   function portCenter(node,port,direction){const b=world.querySelector(`[data-node="${node}"] [data-port="${port}"][data-direction="${direction}"]`);if(!b)return null;const r=b.getBoundingClientRect(),w=stage.getBoundingClientRect();return {x:(r.x+r.width/2-w.x-pose.x)/pose.scale,y:(r.y+r.height/2-w.y-pose.y)/pose.scale};}
-  function curve(a,b){const bend=Math.max(36,Math.min(180,Math.abs(b.x-a.x)*.45));return `M${a.x},${a.y} C${a.x+bend},${a.y} ${b.x-bend},${b.y} ${b.x},${b.y}`;}
+  let wireCubics=[];
+  function wirePath([start,controlA,controlB,end]){
+    const path=document.createElementNS(wires.namespaceURI,'path');
+    path.setAttribute('d',`M${start} C${controlA} ${controlB} ${end}`);
+    return path;
+  }
   function lines(extra){
-    wires.replaceChildren();if(!graph)return;
+    wires.replaceChildren();wireCubics=[];if(!graph)return;
     const detached=new Set((gesture?.drag?.detached||[]).map(materialLinkKey));
     for(const link of graph.links){
       const key=materialLinkKey(link);if(detached.has(key)&&gesture?.moved)continue;
       const a=portCenter(link.from.node,link.from.port,'out'),b=portCenter(link.to.node,link.to.port,'in');
-      if(a&&b){const path=document.createElementNS(wires.namespaceURI,'path');path.setAttribute('d',curve(a,b));path.dataset.link=key;path.dataset.type=socketSpecs.get(link.from.node).outputs[link.from.port];path.classList.toggle('selected',selection.has(link.from.node)||selection.has(link.to.node));path.classList.toggle('cut',gesture?.cut?.has(key)||false);path.classList.toggle('inserting',!!gesture?.insertion&&materialLinkKey(gesture.insertion.link)===key);wires.append(path);}
+      if(a&&b){
+        const cubic=nodeWireCubic(a,b),path=wirePath(cubic);
+        wireCubics.push({key,cubic});
+        path.dataset.link=key;path.dataset.type=socketSpecs.get(link.from.node).outputs[link.from.port];
+        path.classList.toggle('selected',selection.has(link.from.node)||selection.has(link.to.node));
+        path.classList.toggle('cut',gesture?.cut?.has(key)||false);
+        path.classList.toggle('inserting',!!gesture?.insertion&&materialLinkKey(gesture.insertion.link)===key);
+        wires.append(path);
+      }
     }
-    for(const line of extra?(Array.isArray(extra)?extra:[extra]):[]){const path=document.createElementNS(wires.namespaceURI,'path');path.setAttribute('d',curve(line.a,line.b));path.classList.add('pending');wires.append(path);}
+    for(const {a,b} of extra?(Array.isArray(extra)?extra:[extra]):[]){
+      const path=wirePath(nodeWireCubic(a,b));path.classList.add('pending');wires.append(path);
+    }
     if(['cut','reroute-cut'].includes(gesture?.kind)&&gesture.points.length>1){const path=document.createElementNS(wires.namespaceURI,'path');path.setAttribute('d',gesture.points.map((p,i)=>`${i?'L':'M'}${p.x},${p.y}`).join(' '));path.classList.add('cut-stroke');wires.append(path);}
   }
   async function commit(next,expected=origin){
@@ -385,10 +400,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     void commit(next);
   }
   function cutCurves(){
-    return nodeWireGeometry([...wires.querySelectorAll('[data-link]')].map(path=>{
-      const length=path.getTotalLength(),count=Math.min(8192,Math.max(2,Math.ceil(length*pose.scale/4)));
-      return {key:path.dataset.link,count:count+1,sample:i=>path.getPointAtLength(length*i/count)};
-    }));
+    return nodeWireGeometry(wireCubics,pose.scale);
   }
   function moveCut(g,p){
     const last=g.points.at(-1);if(Math.hypot(p.x-last.x,p.y-last.y)*pose.scale<1)return;

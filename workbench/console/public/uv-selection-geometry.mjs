@@ -968,31 +968,19 @@ export function imageHistogramPaths(buffer){
   return kernelReply(kernel.image_histogram_paths(coordinatePointer,length),readProjectJSON);
 }
 
-export function nodeWireGeometry(wires){
+export function nodeWireCubic(from,to){
   requireKernel();
-  const count=wires.length,length=4*count+wires.reduce((sum,wire)=>sum+5+2*wire.count,0);
+  const bend=kernel.node_wire_bend(from.x,to.x);
+  return [[from.x,from.y],[from.x+bend,from.y],[to.x-bend,to.y],[to.x,to.y]];
+}
+
+export function nodeWireGeometry(wires,scale){
+  const count=wires.length,length=Math.max(1,4*count),input=coordinates(Math.max(1,count*8));
   const keys=wires.map(wire=>wire.key);
-  const pointer=kernel.allocate_coordinates(length);
-  const view=()=>new Float64Array(kernel.memory.buffer,pointer,length);
-  try{
-    const data=view();
-    let offset=4*count;
-    for(const {count,sample} of wires){
-      data[offset]=count;
-      offset+=5;
-      for(let i=0;i<count;i++){
-        const {x,y}=sample(i);
-        data[offset++]=x;
-        data[offset++]=y;
-      }
-    }
-    kernel.prepare_node_wires(pointer,length,count);
-  }catch(error){
-    kernel.release_coordinates(pointer,length);
-    throw error;
-  }
+  wires.forEach(({cubic},index)=>writePairs(input,index*8,cubic));
+  const handle=kernel.open_node_wires(coordinatePointer,count,scale);
   const read=hits=>{
-    const data=view();
+    const data=coordinates(length);
     return Array.from({length:hits},(_,i)=>{
       const at=i*4;
       return {key:keys[data[at]],x:data[at+1],y:data[at+2],distance:data[at+3]};
@@ -1000,14 +988,15 @@ export function nodeWireGeometry(wires){
   };
   return {
     cut(from,to,tolerance,ignored,locate){
-      const data=view();
+      const data=coordinates(length);
       for(let i=0;i<count;i++)data[i*4]=ignored.has(keys[i])?1:0;
-      return read(kernel.trace_node_wires(pointer,length,count,from.x,from.y,to.x,to.y,tolerance,locate));
+      return read(kernel.trace_node_wires(handle,coordinatePointer,from.x,from.y,to.x,to.y,tolerance,locate));
     },
     nearest(point,bounds){
-      return read(kernel.nearest_node_wires(pointer,length,count,point.x,point.y,...bounds));
+      coordinates(length);
+      return read(kernel.nearest_node_wires(handle,coordinatePointer,point.x,point.y,...bounds));
     },
-    dispose(){kernel.release_coordinates(pointer,length);}
+    dispose(){kernel.close_node_wires(handle);}
   };
 }
 
