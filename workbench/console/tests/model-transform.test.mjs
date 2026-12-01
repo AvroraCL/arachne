@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createModelTransform,worldAxes,constraintSegment,modelPivotPoint,numericModelDelta} from '../public/paint-model-transform.mjs';
+import {modelEditPivotGeometry} from '../public/uv-selection-geometry.mjs';
 
 const pivot=new THREE.Vector3(),camera=new THREE.OrthographicCamera(-5,5,5,-5,.1,100);camera.position.set(0,0,10);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
 const rect={left:0,top:0,width:1000,height:1000};
@@ -33,6 +34,24 @@ test('plane locks and direct component entry preserve excluded axes',()=>{
   const values=make();for(const k of ['1','Tab','2','Tab','3'])key(values,k);near(atOrigin(values),[1,3,-2]);
   key(values,'Delete');near(atOrigin(values),[0,0,0]);
   key(values,'-');assert.equal(values.result(),null);key(values,'0');key(values,'.');key(values,'5');near(atOrigin(values),[-.5,0,0]);
+});
+
+test('numeric transform state keeps component editing, signed decimal input, and validation in sync',()=>{
+  const s=make();
+  try{
+    for(const k of ['2','Tab','-'])assert.equal(key(s,k),true);
+    assert.equal(s.result(),null);
+    assert.match(s.describe().error,/继续输入/);
+    for(const k of ['0',',','5'])key(s,k);
+    near(atOrigin(s),[2,0,.5]);
+    assert.match(s.describe().label,/2, \[-0\.5\], ·/);
+    assert.equal(s.describe().error,'');
+    key(s,'Tab',{shiftKey:true});key(s,'Backspace');key(s,'+');key(s,'3');
+    near(atOrigin(s),[3,0,.5]);
+    key(s,'Delete');
+    near(atOrigin(s),[0,0,0]);
+    assert.equal(key(s,'q'),false);
+  }finally{s.dispose();}
 });
 
 test('scale accepts uniform and constrained numeric factors, mirrors, and rejects singular values',()=>{
@@ -80,4 +99,25 @@ test('bounds and median pivots give distinct rotations for uneven selections',()
   const active=points.at(-1);
   near(active.clone().applyMatrix4(numericModelDelta('rotate',[0,0,90],active)),active.toArray());
   assert.ok(active.distanceTo(active.clone().applyMatrix4(numericModelDelta('rotate',[0,0,90],median)))>1);
+});
+
+test('edit pivots weight source aliases once and keep local welds scoped to their primitive',()=>{
+  const first={
+    world:new THREE.Matrix4().makeTranslation(2,1,0),
+    position:new THREE.Float32BufferAttribute([0,0,0,0,5,0,4,7,1,10,0,0],3),
+    sources:[80,-1,-1,99],weld:()=>[0,1,1,3],meshId:1,ownerId:15
+  };
+  const second={
+    world:new THREE.Matrix4().makeScale(-2,1,1).setPosition(10,-1,1),
+    position:new THREE.Float32BufferAttribute([0,0,0,1,1,0,2,3,1],3),
+    sources:[80,-1,95],weld:()=>[0,1,2],meshId:2,ownerId:15
+  };
+  const acrossBatches=new Uint32Array(4099);
+  acrossBatches.set([1,2],4097);
+  const entries=[{mesh:first,indices:acrossBatches},{mesh:second,indices:[0,1,2]},{mesh:first,indices:[3]}];
+  const describe=mesh=>mesh;
+  assert.deepEqual(modelEditPivotGeometry(entries,describe,false),[6,2,3*(1/5)]);
+  assert.deepEqual(modelEditPivotGeometry(entries,describe,true),[7,3,1]);
+  assert.deepEqual(modelEditPivotGeometry(entries.slice(-1),describe,false),[12,1,0]);
+  assert.deepEqual(modelEditPivotGeometry([],describe,true),[0,0,0]);
 });

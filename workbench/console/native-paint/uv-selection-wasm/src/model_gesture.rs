@@ -3,9 +3,13 @@
 use crate::{
     draft::round_for_drag,
     mesh_vectors::{difference, dot, Point},
+    model_edit_selection::VertexKey,
     model_matrix::{multiply, rotation, solve, Matrix, IDENTITY},
 };
-use std::slice::{from_raw_parts, from_raw_parts_mut};
+use std::{
+    collections::HashSet,
+    slice::{from_raw_parts, from_raw_parts_mut},
+};
 
 fn affine(rows: [Point; 3]) -> Matrix {
     let mut matrix = IDENTITY;
@@ -101,8 +105,7 @@ pub extern "C" fn numeric_model_delta(
     true
 }
 
-#[no_mangle]
-pub extern "C" fn rotate_model_about_axis(
+pub(super) fn rotate_model_about_axis(
     output: &mut Matrix,
     pivot: &Point,
     axis: &Point,
@@ -130,32 +133,101 @@ pub unsafe extern "C" fn accumulate_model_pivot(
     count: usize,
     bounds: bool,
 ) {
-    let points = unsafe { from_raw_parts(points, count) };
-    if count == 0 {
-        return;
+    for &point in unsafe { from_raw_parts(points, count) } {
+        push_pivot(accumulator, point, bounds);
     }
+    let center = pivot_center(accumulator, bounds);
+    accumulator[7..].copy_from_slice(&center);
+}
+
+fn push_pivot(accumulator: &mut [f64], point: Point, bounds: bool) {
     if bounds && accumulator[0] == 0.0 {
-        accumulator[1..4].copy_from_slice(&points[0]);
-        accumulator[4..7].copy_from_slice(&points[0]);
+        accumulator[1..4].copy_from_slice(&point);
+        accumulator[4..7].copy_from_slice(&point);
     }
-    for &[x, y, z] in points {
-        for (i, value) in [x, y, z].into_iter().enumerate() {
-            if bounds {
-                accumulator[i + 1] = accumulator[i + 1].min(value);
-                accumulator[i + 4] = accumulator[i + 4].max(value);
-            } else {
-                accumulator[i + 1] += value;
-            }
+    for (axis, value) in point.into_iter().enumerate() {
+        if bounds {
+            accumulator[axis + 1] = accumulator[axis + 1].min(value);
+            accumulator[axis + 4] = accumulator[axis + 4].max(value);
+        } else {
+            accumulator[axis + 1] += value;
         }
     }
-    accumulator[0] += count as f64;
-    for i in 0..3 {
-        accumulator[i + 7] = if bounds {
-            (accumulator[i + 1] + accumulator[i + 4]) * 0.5
-        } else {
-            accumulator[i + 1] * (1.0 / accumulator[0])
-        };
+    accumulator[0] += 1.0;
+}
+
+fn pivot_center(accumulator: &[f64], bounds: bool) -> Point {
+    let count = accumulator[0];
+    if count == 0.0 {
+        return [0.0; 3];
     }
+    std::array::from_fn(|axis| {
+        if bounds {
+            (accumulator[axis + 1] + accumulator[axis + 4]) * 0.5
+        } else {
+            accumulator[axis + 1] * (1.0 / count)
+        }
+    })
+}
+
+pub struct EditModelPivot {
+    seen: HashSet<VertexKey>,
+    values: [f64; 7],
+    bounds: bool,
+}
+
+#[no_mangle]
+pub extern "C" fn open_edit_model_pivot(bounds: bool) -> *mut EditModelPivot {
+    Box::into_raw(Box::new(EditModelPivot {
+        seen: HashSet::new(),
+        values: [0.0; 7],
+        bounds,
+    }))
+}
+
+#[repr(C)]
+pub struct PivotVertex {
+    authored: i32,
+    weld: u32,
+}
+
+/// # Safety
+/// Points and keys each contain count initialized rows, and the pivot handle is live.
+#[no_mangle]
+pub unsafe extern "C" fn append_edit_model_pivot(
+    pivot: &mut EditModelPivot,
+    world: &Matrix,
+    points: *const Point,
+    keys: *const PivotVertex,
+    count: usize,
+    mesh: u32,
+    owner: u32,
+) {
+    let (points, keys) = unsafe { (from_raw_parts(points, count), from_raw_parts(keys, count)) };
+    for (&point, key) in points.iter().zip(keys) {
+        if pivot
+            .seen
+            .insert(VertexKey::new(mesh, owner, key.authored, key.weld))
+        {
+            push_pivot(
+                &mut pivot.values,
+                project_columns(point, world),
+                pivot.bounds,
+            );
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn read_edit_model_pivot(pivot: &EditModelPivot, output: &mut Point) {
+    *output = pivot_center(&pivot.values, pivot.bounds);
+}
+
+/// # Safety
+/// Pivot was returned by open_edit_model_pivot and has not been freed.
+#[no_mangle]
+pub unsafe extern "C" fn close_edit_model_pivot(pivot: *mut EditModelPivot) {
+    drop(unsafe { Box::from_raw(pivot) });
 }
 
 #[no_mangle]
@@ -208,6 +280,7 @@ pub extern "C" fn clip_model_constraint(
 type Screen = [f64; 2];
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct ModelView {
     // Camera matrices are stored in the browser's column order.
     projection: Matrix,
@@ -215,7 +288,7 @@ pub struct ModelView {
     world: Matrix,
     view: Matrix,
     viewport: [f64; 4],
-    center: Point,
+    pub(super) center: Point,
     near: f64,
     far: f64,
 }
@@ -314,8 +387,7 @@ impl ModelView {
     }
 }
 
-#[no_mangle]
-pub extern "C" fn start_model_pointer(view: &ModelView, output: &mut [f64; 8], x: f64, y: f64) {
+pub(super) fn start_model_pointer(view: &ModelView, output: &mut [f64; 8], x: f64, y: f64) {
     let [u, v] = view.project(view.center);
     let x = if x.is_nan() { u + 80.0 } else { x };
     let y = if y.is_nan() { v } else { y };
@@ -324,8 +396,7 @@ pub extern "C" fn start_model_pointer(view: &ModelView, output: &mut [f64; 8], x
     *output = [x, y, u, v, nx, ny, nz, (y - v).atan2(x - u)];
 }
 
-#[no_mangle]
-pub extern "C" fn track_model_rotation(tracking: &mut [f64; 2], dx: f64, dy: f64) {
+pub(super) fn track_model_rotation(tracking: &mut [f64; 2], dx: f64, dy: f64) {
     if dx * dx + dy * dy > 4.0 {
         let angle = dy.atan2(dx);
         let delta = ((angle - tracking[0]) * 180.0 / std::f64::consts::PI + 180.0)
@@ -336,23 +407,21 @@ pub extern "C" fn track_model_rotation(tracking: &mut [f64; 2], dx: f64, dy: f64
     }
 }
 
-#[no_mangle]
-pub extern "C" fn model_world_axis(output: &mut Point, orientation: &[f64; 4], axis: usize) {
+pub(super) fn model_world_axis(output: &mut Point, orientation: &[f64; 4], axis: usize) {
     *output = rotation(*orientation).map(|row| row[axis]);
 }
 
 #[repr(C)]
 pub struct ModelPointer {
-    start: Screen,
-    current: Screen,
-    screen_center: Screen,
-    normal: Point,
-    turned: f64,
-    orientation: [f64; 4],
+    pub(super) start: Screen,
+    pub(super) current: Screen,
+    pub(super) screen_center: Screen,
+    pub(super) normal: Point,
+    pub(super) turned: f64,
+    pub(super) orientation: [f64; 4],
 }
 
-#[no_mangle]
-pub extern "C" fn update_model_pointer(
+pub(super) fn update_model_pointer(
     view: &ModelView,
     pointer: &ModelPointer,
     output: &mut Point,

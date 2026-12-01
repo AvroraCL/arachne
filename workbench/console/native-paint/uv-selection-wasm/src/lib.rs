@@ -82,6 +82,7 @@ mod model_upload;
 #[allow(dead_code)]
 mod mesh_vectors;
 mod model_gesture;
+mod model_transform;
 mod model_normals;
 mod model_selection;
 mod model_edit_selection;
@@ -1151,6 +1152,11 @@ mod wasm {
             Ok(step) => reply(&step),
             Err(error) => reply(&serde_json::json!({ "error": error })),
         }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn describe_model_transform(state: &super::model_transform::ModelTransform) -> u64 {
+        reply(&state.describe())
     }
 
     fn reply(value: &impl serde::Serialize) -> u64 {

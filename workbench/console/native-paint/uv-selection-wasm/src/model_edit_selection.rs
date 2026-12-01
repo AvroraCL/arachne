@@ -8,14 +8,14 @@ use std::{
 };
 
 #[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
-struct VertexKey {
+pub(super) struct VertexKey {
     authored: bool,
     scope: u32,
     vertex: u32,
 }
 
 impl VertexKey {
-    fn new(mesh: u32, owner: u32, authored: i32, weld: u32) -> Self {
+    pub(super) fn new(mesh: u32, owner: u32, authored: i32, weld: u32) -> Self {
         if authored >= 0 {
             Self {
                 authored: true,

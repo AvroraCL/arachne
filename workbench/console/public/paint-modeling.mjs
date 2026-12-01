@@ -8,7 +8,7 @@ import {createObjectOrigins,objectOriginCenter} from './viewport-origins.mjs';
 import {loadModelTopology,primitiveTopology,linkedVertexGroups} from './paint-model-topology.mjs';
 import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-kernel.mjs';
 import {applyModelFrameMatrices,captureModelFrames,captureVertexPositions,rebuildModelGeometry,transformVertexPositions,updateModelWorldBounds,writeVertexPositions} from './model-edit-steps.mjs';
-import {createModelEditSelection,extendModelVertexBounds,openModelAliases,openModelVisibility,projectModelOverlay,queryNearestModelElement,recoverModelStepsGeometry,smoothModelTopology,weldModelPositions} from './uv-selection-geometry.mjs';
+import {createModelEditSelection,extendModelVertexBounds,modelEditPivotGeometry,openModelAliases,openModelVisibility,projectModelOverlay,queryNearestModelElement,recoverModelStepsGeometry,smoothModelTopology,weldModelPositions} from './uv-selection-geometry.mjs';
 
 const elementNames = {vertex:'点',edge:'边',face:'面'};
 const identity = new THREE.Matrix4();
@@ -254,19 +254,11 @@ export function createPaintModeling(report, project = {}) {
       if(kind==='bounds')return modelPivotPoint([...selectedObjects].map(node=>node.getWorldPosition(new THREE.Vector3())),kind);
       return objectOriginCenter(selectedObjects);
     }
-    const entries=kind==='active'?[...selected.values()].slice(-1):selected.values();
-    return modelPivotPoint(selectedPositions(entries),kind);
-  }
-
-  function* selectedPositions(entries){
-    const unique=new Set();
-    for(const {mesh,indices} of entries)for(const index of indices){
-      const vertex=meshTopology(mesh)?.vertices[index];
-      const key=vertex>=0?'o'+ownerOf(mesh).id+':'+vertex:'m'+mesh.id+':'+welded(mesh)[index];
-      if(unique.has(key))continue;
-      unique.add(key);
-      yield point.fromBufferAttribute(mesh.geometry.attributes.position,index).applyMatrix4(mesh.matrixWorld);
-    }
+    const entries=kind==='active'?[selected.last()]:selected.values();
+    return new THREE.Vector3(...modelEditPivotGeometry(entries,mesh=>({
+      world:mesh.matrixWorld,position:mesh.geometry.attributes.position,sources:meshTopology(mesh)?.vertices,
+      weld:()=>welded(mesh),meshId:mesh.id,ownerId:ownerOf(mesh).id,
+    }),kind==='bounds'));
   }
 
   function updateSelection() {
@@ -797,7 +789,7 @@ export function createPaintModeling(report, project = {}) {
     gesture = null;
     events?.abort();
     for(const guide of guides){guide.removeFromParent();guide.geometry.dispose();guide.material.dispose();}
-    if(keyboard)gizmo.enabled=showGizmo;
+    if(keyboard){keyboard.dispose();gizmo.enabled=showGizmo;}
     const changed = !cancel && delta.elements.some((n,i)=>Math.abs(n-identity.elements[i])>1e-7);
     apply(captured,changed?delta:identity,true,changed);
     context.setNavigation(true);

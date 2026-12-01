@@ -110,6 +110,49 @@ export function modelPivotGeometry(points,bounds){
   return Array.from(data.subarray(7,10));
 }
 
+export function modelEditPivotGeometry(entries,describe,bounds){
+  requireKernel();
+  const pivot=kernel.open_edit_model_pivot(bounds),batch=4096,matrixSize=16;
+  try{
+    let mesh,groups=[];
+    function append(){
+      const {world,position,sources,weld,meshId,ownerId}=describe(mesh);
+      const welds=groups.some(indices=>indices.some(index=>!(sources?.[index]>=0)))?weld():null;
+      const length=matrixSize+batch*4;
+      let data=coordinates(length),pointer=coordinatePointer,count=0;
+      const pointsAt=pointer+matrixSize*8,keysAt=pointsAt+batch*24;
+      let keys=new Uint32Array(data.buffer,keysAt,batch*2);
+      data.set(world.elements);
+      function flush(){
+        kernel.append_edit_model_pivot(pivot,pointer,pointsAt,keysAt,count,meshId,ownerId);
+        count=0;
+        data=new Float64Array(kernel.memory.buffer,pointer,length);
+        keys=new Uint32Array(data.buffer,keysAt,batch*2);
+      }
+      for(const indices of groups)for(const index of indices){
+        const offset=matrixSize+count*3;
+        data[offset]=position.getX(index);data[offset+1]=position.getY(index);data[offset+2]=position.getZ(index);
+        const vertex=sources?.[index]??-1;
+        keys[count*2]=vertex;keys[count*2+1]=vertex<0?welds[index]:0;
+        if(++count===batch)flush();
+      }
+      if(count)flush();
+    }
+    for(const entry of entries){
+      if(!entry)continue;
+      if(mesh!==entry.mesh){
+        if(groups.length)append();
+        mesh=entry.mesh;groups=[];
+      }
+      groups.push(entry.indices);
+    }
+    if(groups.length)append();
+    const result=coordinates(3);
+    kernel.read_edit_model_pivot(pivot,coordinatePointer);
+    return Array.from(result);
+  }finally{kernel.close_edit_model_pivot(pivot);}
+}
+
 const modelTransformModes=['translate','rotate','scale'];
 
 export function modelDeltaGeometry(tool,values,pivot,orientation){
@@ -119,13 +162,6 @@ export function modelDeltaGeometry(tool,values,pivot,orientation){
   pivot.toArray(data,19);orientation.toArray(data,22);
   if(kernel.numeric_model_delta(pointer,pointer+128,pointer+152,pointer+176,modelTransformModes.indexOf(tool)))
     return data.subarray(0,16);
-}
-
-export function modelAxisRotationGeometry(pivot,axis,degrees){
-  const data=coordinates(22),pointer=coordinatePointer;
-  pivot.toArray(data,16);axis.toArray(data,19);
-  kernel.rotate_model_about_axis(pointer,pointer+128,pointer+152,degrees);
-  return data.subarray(0,16);
 }
 
 export function modelConstraintGeometry(projection,view,center,direction){
@@ -496,6 +532,7 @@ export function createModelEditSelection(resolveItem){
     get size(){return handle&&kernel.model_edit_selection_size(handle);},
     key(){return handle&&this.size?String(kernel.model_edit_selection_key(handle)):'0';},
     values(){return items().values();},
+    last(){return items().at(-1);},
     clear(){reset(0);},
     invert(){reset(1);},
     finishInvert(){reset(2);},
@@ -563,47 +600,37 @@ export function smoothModelTopology(primitives,selection,{factor,iterations,axes
     factor,iterations,mask,Boolean(keepBoundary)),readProjectJSON);
 }
 
-export function createModelPointerGeometry(tool,view,pivot,{left,top,width,height},pointer){
-  const camera=new Float64Array(73);
-  camera.set(view.projectionMatrix.elements);
-  camera.set(view.projectionMatrixInverse.elements,16);
-  camera.set(view.matrixWorld.elements,32);
-  camera.set(view.matrixWorldInverse.elements,48);
-  camera.set([left,top,width,height],64);
-  pivot.toArray(camera,68);
-  camera.set([view.near,view.far],71);
-  const action=modelTransformModes.indexOf(tool),perspective=Boolean(view.isPerspectiveCamera);
-  const first=camera.length,initial=coordinates(first+8);
-  initial.set(camera);
-  kernel.start_model_pointer(coordinatePointer,coordinatePointer+first*8,pointer?.clientX??NaN,pointer?.clientY??NaN);
-  const [x,y,u,v,nx,ny,nz,angle]=initial.subarray(first);
-  const start=[x,y],screenCenter=[u,v],normal=[nx,ny,nz],tracking=[angle,0];
-  let current=start;
+export function createModelTransformKernel(tool,view,pivot,{left,top,width,height},pointer,global,local,isLocal){
+  const data=coordinates(81),at=coordinatePointer;
+  data.set(view.projectionMatrix.elements);
+  data.set(view.projectionMatrixInverse.elements,16);
+  data.set(view.matrixWorld.elements,32);
+  data.set(view.matrixWorldInverse.elements,48);
+  data.set([left,top,width,height],64);
+  pivot.toArray(data,68);
+  data.set([view.near,view.far],71);
+  global.toArray(data,73);
+  local.toArray(data,77);
+  let handle=kernel.open_model_transform(at,at+73*8,modelTransformModes.indexOf(tool),isLocal,
+    Boolean(view.isPerspectiveCamera),pointer?.clientX??NaN,pointer?.clientY??NaN);
   return {
-    normal,
-    axis(orientation,index){
-      const data=coordinates(7);
-      orientation.toArray(data,3);
-      kernel.model_world_axis(coordinatePointer,coordinatePointer+24,index);
-      return [data[0],data[1],data[2]];
+    key(key,shift){
+      if(!key)return false;
+      return withKernelBytes(encoder.encode(key),(bytes,length)=>Boolean(kernel.key_model_transform(handle,bytes,length,shift)));
     },
-    move(x,y){
-      current=[x,y];
-      if(action!==1)return;
-      const data=coordinates(2);
-      data.set(tracking);
-      kernel.track_model_rotation(coordinatePointer,x-u,y-v);
-      tracking[0]=data[0];tracking[1]=data[1];
+    move:(x,y,shift,ctrl)=>kernel.move_model_transform(handle,x,y,shift,ctrl),
+    modifiers:(shift,ctrl)=>kernel.model_transform_modifiers(handle,shift,ctrl),
+    result(){
+      const matrix=coordinates(16);
+      if(kernel.model_transform_result(handle,coordinatePointer))return matrix;
     },
-    delta(orientation,axis,exclude,shift,ctrl){
-      const result=first+14,data=coordinates(result+3),pointer=coordinatePointer;
-      data.set(camera);
-      data.set(start,first);data.set(current,first+2);data.set(screenCenter,first+4);
-      data.set(normal,first+6);data[first+9]=tracking[1];
-      orientation.toArray(data,first+10);
-      kernel.update_model_pointer(pointer,pointer+first*8,pointer+result*8,action,axis??-1,exclude,shift,ctrl,perspective);
-      return Array.from(data.subarray(result));
-    }
+    describe:()=>kernelReply(kernel.describe_model_transform(handle),bytes=>JSON.parse(decoder.decode(bytes))),
+    guides(){
+      const points=coordinates(12);
+      const count=kernel.model_transform_guides(handle,coordinatePointer);
+      return Array.from({length:count},(_,index)=>points.subarray(index*4,index*4+4));
+    },
+    dispose(){if(handle)kernel.close_model_transform(handle);handle=0;}
   };
 }
 
