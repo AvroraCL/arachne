@@ -1,30 +1,13 @@
 import {evaluateBrushGraph,materialThumbnail} from './paint-library.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
 import {compositionKey} from './text-input.mjs';
-import {applyBrushLibraryGrain,brushLibraryAsset,brushLibraryStamps} from './uv-selection-geometry.mjs';
+import {brushLibraryAsset,writeBrushLibraryPreview} from './uv-selection-geometry.mjs';
 
 export function drawBrushPreview(canvas,settings,tip=null,texture=null){
-  canvas.width=200;canvas.height=100;const c=canvas.getContext('2d');c.clearRect(0,0,200,100);
-  const r=Math.min(22,Math.max(5,settings.uvRadius/5));
-  for(const [x,y] of brushLibraryStamps(r,settings.spacing??.18,settings.scatter??0)){
-    c.save();c.translate(x,y);
-    c.rotate((settings.tipAngle??0)*Math.PI/180);c.scale(1,(settings.roundness??100)/100);
-    if(tip){
-      const scale=2*r/Math.max(tip.width,tip.height),w=tip.width*scale,h=tip.height*scale;
-      c.globalAlpha=settings.opacity*(settings.flow??1);
-      c.drawImage(tip,-w/2,-h/2,w,h);
-    }else{
-      const gradient=c.createRadialGradient(0,0,Math.min(.999,settings.hardness)*r,0,0,r);
-      gradient.addColorStop(0,`rgba(220,220,220,${settings.opacity*(settings.flow??1)})`);gradient.addColorStop(1,'rgba(220,220,220,0)');
-      c.fillStyle=gradient;c.fillRect(-r,-r,r*2,r*2);
-    }
-    c.restore();
-  }
-  if(settings.grain){
-    const image=c.getImageData(0,0,200,100);
-    applyBrushLibraryGrain(image.data,200,settings.grain/100,texture);
-    c.putImageData(image,0,0);
-  }
+  canvas.width=200;canvas.height=100;
+  const ctx=canvas.getContext('2d'),image=ctx.createImageData(canvas.width,canvas.height);
+  writeBrushLibraryPreview(image.data,settings,tip,texture);
+  ctx.putImageData(image,0,0);
 }
 
 function loadBrushPreview(url,tip){
@@ -38,8 +21,7 @@ function loadBrushPreview(url,tip){
       ctx.drawImage(image,0,0,canvas.width,canvas.height);
       const frame=ctx.getImageData(0,0,canvas.width,canvas.height);
       const pixels=brushLibraryAsset(frame.data,tip);
-      if(tip)ctx.putImageData(frame,0,0);
-      resolve(tip?canvas:{width:canvas.width,height:canvas.height,pixels});
+      resolve({width:canvas.width,height:canvas.height,pixels});
     };
     image.onerror=()=>resolve(null);
     image.src=url;

@@ -1653,12 +1653,6 @@ export function copyMaskPixels(source,stride,target,rgba=false){
   }
 }
 
-export function brushLibraryStamps(radius,spacing,scatter){
-  const data=coordinates(2*76);
-  const count=kernel.brush_library_stamps(radius,spacing,scatter,coordinatePointer);
-  return readPairs(data,0,count);
-}
-
 export function selectionBrushMask(rgba){
   if(!rgba.length)return false;
   const strip=Math.min(rgba.length,32768*4),bytes=materialBuffer(strip),base=bytes.byteOffset;
@@ -1675,20 +1669,24 @@ export function selectionBrushMask(rgba){
 
 export function brushLibraryAsset(rgba,tip){
   const length=rgba.length,count=length/4;
-  const bytes=materialBuffer(length+(tip?0:count)),base=bytes.byteOffset;
+  const bytes=materialBuffer(length+count),base=bytes.byteOffset;
   bytes.set(rgba);
   kernel.brush_library_asset(base,count,base+length,tip);
-  if(tip)rgba.set(bytes);
-  else return new Uint8ClampedArray(bytes.subarray(length));
+  return new Uint8Array(bytes.subarray(length));
 }
 
-export function applyBrushLibraryGrain(rgba,width,depth,texture){
-  const length=rgba.length,map=texture?.pixels;
-  const bytes=materialBuffer(length+(map?.length??0)),base=bytes.byteOffset;
-  bytes.set(rgba);
-  if(map)bytes.set(map,length);
-  kernel.brush_library_grain(base,length/4,width,depth,base+length,map?.length??0,texture?.width??0);
-  rgba.set(bytes.subarray(0,length));
+export function writeBrushLibraryPreview(target,settings,tip,texture){
+  if(target.length!==200*100*4)throw Error('笔刷预览尺寸无效');
+  const {uvRadius,hardness,opacity,flow=1,spacing=.18,scatter=0,tipAngle=0,roundness=100,grain=0}=settings;
+  coordinates(9).set([uvRadius,hardness,opacity,flow,spacing,scatter,tipAngle,roundness,grain]);
+  const tipLength=tip?.pixels.length??0,textureLength=texture?.pixels.length??0;
+  const outputAt=tipLength+textureLength;
+  const bytes=materialBuffer(outputAt+target.length),base=bytes.byteOffset;
+  if(tip)bytes.set(tip.pixels);
+  if(texture)bytes.set(texture.pixels,tipLength);
+  kernel.render_brush_library_preview(coordinatePointer,base,tipLength,tip?.width??0,
+    base+tipLength,textureLength,texture?.width??0,base+outputAt);
+  target.set(new Uint8Array(kernel.memory.buffer,base+outputAt,target.length));
 }
 
 export function packLiveTextures(pixels,stride,color,scalar,detail,normal,emission,solo){

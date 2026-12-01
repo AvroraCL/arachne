@@ -421,13 +421,6 @@ mod wasm {
         reply(&super::live_textures::sample_values(stride, dx, dy, records))
     }
 
-    #[no_mangle]
-    pub extern "C" fn brush_library_stamps(
-        radius: f64, spacing: f64, scatter: f64, out: &mut [[f64; 2]; brush_library_preview::MAX_STAMPS],
-    ) -> usize {
-        brush_library_preview::stamps(radius, spacing, scatter, out)
-    }
-
     /// # Safety
     /// Pixels must be writable for count RGBA entries.
     #[no_mangle]
@@ -437,30 +430,41 @@ mod wasm {
 
     /// # Safety
     /// The pixel and coverage buffers are disjoint and hold count entries.
-    /// A tip has no coverage buffer and updates its pixels in place.
     #[no_mangle]
     pub unsafe extern "C" fn brush_library_asset(
-        pixels: *mut [u8; 4], count: usize, output: *mut u8, tip: bool,
+        pixels: *const [u8; 4], count: usize, output: *mut u8, tip: bool,
     ) {
-        let pixels = unsafe { std::slice::from_raw_parts_mut(pixels, count) };
+        let pixels = unsafe { std::slice::from_raw_parts(pixels, count) };
+        let output = unsafe { std::slice::from_raw_parts_mut(output, count) };
         if tip {
-            brush_library_preview::tint_tip(pixels);
+            brush_library_preview::tip_coverage(pixels, output);
         } else {
-            let output = unsafe { std::slice::from_raw_parts_mut(output, count) };
             brush_library_preview::texture_coverage(pixels, output);
         }
     }
 
     /// # Safety
-    /// The pixel and texture buffers are disjoint and contain whole rows.
+    /// Tip and texture contain whole rows, with lengths zero when absent.
+    /// All buffers are disjoint and have the sizes required by the preview.
     #[no_mangle]
-    pub unsafe extern "C" fn brush_library_grain(
-        pixels: *mut [u8; 4], count: usize, width: usize, depth: f64,
+    pub unsafe extern "C" fn render_brush_library_preview(
+        settings: &[f64; 9],
+        tip: *const u8, tip_length: usize, tip_width: usize,
         texture: *const u8, texture_length: usize, texture_width: usize,
+        output: &mut [[u8; 4]; brush_library_preview::PIXELS],
     ) {
-        let pixels = unsafe { std::slice::from_raw_parts_mut(pixels, count) };
-        let texture = unsafe { std::slice::from_raw_parts(texture, texture_length) };
-        brush_library_preview::apply_grain(pixels, width, depth, texture, texture_width);
+        let coverage = |pointer, length, width| {
+            (length > 0).then(|| brush_library_preview::Coverage {
+                pixels: unsafe { std::slice::from_raw_parts(pointer, length) },
+                width,
+            })
+        };
+        brush_library_preview::raster(
+            *settings,
+            coverage(tip, tip_length, tip_width),
+            coverage(texture, texture_length, texture_width),
+            output,
+        );
     }
 
     /// # Safety
