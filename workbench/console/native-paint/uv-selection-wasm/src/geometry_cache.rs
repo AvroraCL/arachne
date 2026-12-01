@@ -1,7 +1,7 @@
 //! Stable identities and report checks for current and historical model surfaces.
 
 use crate::file_hash::digest_hex;
-use crate::legacy_viewport_key::{viewport_key, LEGACY_VIEWPORT_FORMATS};
+use crate::legacy_viewport_key;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue, Value};
@@ -79,23 +79,12 @@ pub(super) fn model_key(bytes: &[u8]) -> Result<String, &'static str> {
 pub(super) fn viewport_keys(bytes: &[u8]) -> Result<Vec<String>, &'static str> {
     let (source_sha, material, bound): (&RawValue, &RawValue, Option<String>) =
         serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-    let mut keys = LEGACY_VIEWPORT_FORMATS
-        .into_iter()
-        .map(|format| viewport_key(source_sha, format, material).map_err(|_| INVALID))
-        .collect::<Result<Vec<_>, _>>()?;
-    if let Some(index) = bound.and_then(|bound| keys.iter().position(|key| *key == bound)) {
-        keys[..=index].rotate_right(1);
-    }
-    Ok(keys)
+    legacy_viewport_key::viewport_keys(source_sha, material, bound.as_deref()).map_err(|_| INVALID)
 }
 
 pub(super) fn topology_tag(bytes: &[u8]) -> Result<String, &'static str> {
-    // Preserve sidecars from the old model_topology.py annotation exporter.
-    const ANNOTATION_VERSION: &str =
-        "fba8f7ce7d187551b0e6dea34687cd2b416b0dd5fb2abfd1c98c30500a2259bb";
     let model: &RawValue = serde_json::from_slice(bytes).map_err(|_| INVALID_VIEWPORT)?;
-    let key = digest((model, ANNOTATION_VERSION))?;
-    Ok(format!("topology-{}", &key[..20]))
+    legacy_viewport_key::topology_tag(model).map_err(|_| INVALID_VIEWPORT)
 }
 
 #[derive(Deserialize)]

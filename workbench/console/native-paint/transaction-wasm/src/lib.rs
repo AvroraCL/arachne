@@ -5,6 +5,11 @@
 mod compact_json;
 #[cfg(target_arch = "wasm32")]
 mod detail_preview;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../legacy_viewport_key.rs"]
+mod legacy_viewport_key;
+#[cfg(target_arch = "wasm32")]
+mod viewport_paths;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "../../desktop_preferences.rs"]
 mod desktop_preferences;

@@ -1,0 +1,236 @@
+//! Resolve the viewport's files and version from the current model registration.
+
+use crate::legacy_viewport_key;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, value::RawValue, Value};
+use std::slice::from_raw_parts;
+use typed_path::Utf8TypedPath;
+
+const INVALID: &str = "三维模型登记路径或版本无效";
+const MODEL: &str = "model.glb";
+const METADATA: &str = "metadata.json";
+
+#[link(wasm_import_module = "viewport")]
+extern "C" {
+    fn exists(path: *const u8, length: usize) -> bool;
+}
+
+fn file_exists(path: &str) -> bool {
+    // The path buffer remains valid for the synchronous host lookup.
+    unsafe { exists(path.as_ptr(), path.len()) }
+}
+
+fn typed(windows: bool, path: &str) -> Utf8TypedPath<'_> {
+    if windows {
+        Utf8TypedPath::windows(path)
+    } else {
+        Utf8TypedPath::unix(path)
+    }
+}
+
+fn join(windows: bool, directory: &str, name: &str) -> String {
+    typed(windows, directory)
+        .join(name)
+        .normalize()
+        .into_string()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Operation {
+    Location,
+    File,
+    Topology,
+}
+
+#[derive(Deserialize)]
+struct Request<'a> {
+    operation: Operation,
+    #[serde(borrow)]
+    args: &'a RawValue,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Locate<'a> {
+    windows: bool,
+    data: String,
+    project_id: String,
+    review_source: String,
+    bundle: Option<String>,
+    native: bool,
+    #[serde(default)]
+    for_topology: bool,
+    registered_sha: Option<String>,
+    legacy_sha: Option<String>,
+    #[serde(borrow)]
+    material: &'a RawValue,
+    bound: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct File {
+    key: String,
+    file: String,
+    metadata_file: String,
+    name: String,
+    expected_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Topology {
+    windows: bool,
+    dir: String,
+    key: String,
+    model_sha256: String,
+    native: bool,
+    project_id: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Location<'a> {
+    dir: String,
+    key: String,
+    file: String,
+    metadata_file: String,
+    cache_files: Vec<String>,
+    model_url: String,
+    registered_sha: Option<&'a str>,
+    source_sha256: Option<&'a str>,
+    glb_source: bool,
+    ready: bool,
+}
+
+fn request(bytes: &[u8]) -> Result<Value, &'static str> {
+    let request: Request<'_> = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    let args = request.args.get();
+    Ok(match request.operation {
+        Operation::Location => {
+            let Locate {
+                windows,
+                data,
+                project_id,
+                review_source,
+                bundle,
+                native,
+                for_topology,
+                registered_sha,
+                legacy_sha,
+                material,
+                bound,
+            } = serde_json::from_str(args).map_err(|_| INVALID)?;
+            let viewport_dir = join(windows, &data, "viewport");
+            let candidates = if native {
+                let dir = typed(windows, &review_source)
+                    .parent()
+                    .ok_or(INVALID)?
+                    .as_str()
+                    .to_owned();
+                vec![(
+                    dir,
+                    registered_sha
+                        .as_deref()
+                        .and_then(|sha| sha.get(..32))
+                        .ok_or(INVALID)?
+                        .to_owned(),
+                )]
+            } else {
+                let sha = legacy_sha.as_deref().ok_or(INVALID)?;
+                legacy_viewport_key::viewport_keys(sha, material, bound.as_deref())
+                    .map_err(|_| INVALID)?
+                    .into_iter()
+                    .map(|key| (join(windows, &viewport_dir, &key), key))
+                    .collect()
+            };
+            let mut entries = candidates.into_iter().map(|(dir, key)| {
+                let file = join(windows, &dir, MODEL);
+                let metadata_file = join(windows, &dir, METADATA);
+                let ready =
+                    (!native || for_topology) && file_exists(&metadata_file) && file_exists(&file);
+                (dir, key, file, metadata_file, ready)
+            });
+            let first = entries.next().ok_or(INVALID)?;
+            let (dir, key, file, metadata_file, ready) = if first.4 {
+                first
+            } else {
+                entries.find(|entry| entry.4).unwrap_or(first)
+            };
+            let mut cache_files = vec![file.clone(), metadata_file.clone()];
+            if let Some(bundle) = bundle.filter(|bundle| !bundle.is_empty()) {
+                cache_files.extend(
+                    ["cameras.json", "resolved_config.json"]
+                        .map(|name| join(windows, &bundle, name)),
+                );
+            }
+            let model_url = format!("/api/projects/{project_id}/viewport/files/{MODEL}?key={key}");
+            serde_json::to_value(Location {
+                dir,
+                key,
+                file,
+                metadata_file,
+                cache_files,
+                model_url,
+                registered_sha: registered_sha.as_deref(),
+                source_sha256: legacy_sha.as_deref(),
+                glb_source: native,
+                ready,
+            })
+            .map_err(|_| INVALID)?
+        }
+        Operation::File => {
+            let File {
+                key,
+                file,
+                metadata_file,
+                name,
+                expected_key,
+            } = serde_json::from_str(args).map_err(|_| INVALID)?;
+            let path = match name.as_str() {
+                MODEL => file,
+                METADATA => metadata_file,
+                _ => return Err("三维文件不存在"),
+            };
+            if expected_key.is_some_and(|expected| !expected.is_empty() && expected != key) {
+                json!({"error":"视口模型版本已改变", "status":409})
+            } else {
+                json!(path)
+            }
+        }
+        Operation::Topology => {
+            let Topology {
+                windows,
+                dir,
+                key,
+                model_sha256,
+                native,
+                project_id,
+            } = serde_json::from_str(args).map_err(|_| INVALID)?;
+            let tag = if native {
+                "topology".into()
+            } else {
+                legacy_viewport_key::topology_tag(model_sha256).map_err(|_| INVALID)?
+            };
+            let out = join(windows, &dir, &format!("{tag}.json"));
+            json!({
+                "key":format!("{key}/{tag}"), "available":file_exists(&out), "out":out,
+                "log":join(windows,&dir,&format!("{tag}.log")),
+                "url":format!("/api/projects/{project_id}/viewport/topology/file"),
+            })
+        }
+    })
+}
+
+/// The request is readable for length initialized bytes.
+#[no_mangle]
+pub unsafe extern "C" fn project_viewport_paths(
+    _operation: u32,
+    pointer: *const u8,
+    length: usize,
+) -> u64 {
+    let bytes = unsafe { from_raw_parts(pointer, length) };
+    let reply = request(bytes).unwrap_or_else(|error| json!({"error":error}));
+    crate::output(serde_json::to_vec(&reply).ok())
+}

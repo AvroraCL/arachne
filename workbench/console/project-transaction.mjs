@@ -49,7 +49,8 @@ function projectKernel(){
       const module=new WebAssembly.Module(fs.readFileSync(new URL('./public/project-transaction-kernel.wasm',import.meta.url)));
       const clock={valid_timestamp:(address,length)=>Number(Number.isFinite(Date.parse(view(address,length).toString('utf8'))))};
       const text={compare_local:(a,aLength,b,bLength)=>view(a,aLength).toString('utf8').localeCompare(view(b,bLength).toString('utf8'))};
-      kernel=new WebAssembly.Instance(module,{files,clock,preview,text}).exports;
+      const viewport={exists:(address,length)=>fs.existsSync(view(address,length).toString('utf8'))};
+      kernel=new WebAssembly.Instance(module,{files,clock,preview,text,viewport}).exports;
     }catch(cause){throw Error('无法加载 Rust 工程保存组件，请重新构建或更新桌面版',{cause});}
   }
   return kernel;
@@ -86,6 +87,13 @@ function openToolOutput(folder,mode){
     dispose:()=>core.job_output_drop(handle)
   };
 }
+export function planProjectViewport({operation,...args}){
+  const result=callProjectKernel('project_viewport_paths',0,Buffer.from(JSON.stringify({operation,args})),bytes=>JSON.parse(bytes));
+  if(result?.error)throw Object.assign(Error(result.error),result.status?{status:result.status}:{});
+  if(result===undefined)throw Error('三维模型登记路径或版本无效');
+  return result;
+}
+
 export const createJobOutput=(folder,progress)=>openToolOutput(folder,progress?1:0);
 export const createModelBuildOutput=folder=>openToolOutput(folder,2);
 

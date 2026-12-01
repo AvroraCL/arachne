@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import {Group,Mesh,BufferGeometry,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Vector3,Box3,Color,Path,Shape,Raycaster} from 'three';
 import {applyModelState} from '../public/paint-model-state.mjs';
 import {nativeModelSteps,validateModelState,modelFingerprint} from '../project-model.mjs';
 import {bindingFingerprint} from '../demo-source.mjs';
+import {planProjectViewport} from '../project-transaction.mjs';
 import {primitiveTopology} from '../public/paint-model-topology.mjs';
 import {prepareMoveKernel} from '../public/image-move-kernel.mjs';
 import {captureVertexPositions,transformVertexPositions} from '../public/model-edit-steps.mjs';
@@ -84,6 +87,38 @@ test('viewport reads coalesce per file version and stale failures cannot drop re
   assert.equal(begin([stamp],['/工程/模型']).read,true);
   reject(replacement.lease);
   assert.notEqual(begin([stamp,['2','16','20','21']]).lease,replacement.lease);
+});
+
+test('viewport paths preserve Windows filenames and select only complete legacy caches',async t=>{
+  const registeredSha='a'.repeat(64),projectId='demo',material='壳体 / 🚁';
+  const windowsFolder=String.raw`D:\工作区\原 稿`;
+  const native=planProjectViewport({operation:'location',windows:true,data:windowsFolder,projectId,
+    reviewSource:windowsFolder+String.raw`\model.glb`,bundle:windowsFolder+String.raw`\guides`,
+    native:true,registeredSha,material});
+  assert.equal(native.file,windowsFolder+String.raw`\model.glb`);
+  assert.equal(native.cacheFiles[3],windowsFolder+String.raw`\guides\resolved_config.json`);
+  assert.equal(native.key,registeredSha.slice(0,32));
+  const file=name=>({operation:'file',key:native.key,file:native.file,metadataFile:native.metadataFile,name});
+  assert.equal(planProjectViewport({...file('metadata.json'),expectedKey:native.key}),native.metadataFile);
+  assert.throws(()=>planProjectViewport({...file('model.glb'),expectedKey:'old'}),
+    error=>error.status===409&&/视口模型版本/.test(error.message));
+  assert.throws(()=>planProjectViewport(file('../private.json')),/三维文件不存在/);
+
+  const data=await mkdtemp(path.join(os.tmpdir(),'arachne-viewport-'));
+  t.after(()=>rm(data,{recursive:true,force:true}));
+  const [current,historical]=legacyViewportCacheKeys(registeredSha,material);
+  const folder=key=>path.join(data,'viewport',key);
+  const write=(key,name)=>writeFile(path.join(folder(key),name),'test');
+  await mkdir(folder(current),{recursive:true});
+  await mkdir(folder(historical),{recursive:true});
+  await write(current,'metadata.json');
+  await Promise.all([write(historical,'metadata.json'),write(historical,'model.glb')]);
+  const locate=bound=>planProjectViewport({operation:'location',windows:process.platform==='win32',data,projectId,
+    reviewSource:path.join(data,'旧工程.blend'),registeredSha,legacySha:registeredSha,material,bound,native:false});
+  assert.equal(locate().key,historical);
+  await write(current,'model.glb');
+  assert.equal(locate().key,current);
+  assert.equal(locate(historical).key,historical);
 });
 
 test('viewport state keeps baked revisions distinct and preserves start and topology rules',()=>{
