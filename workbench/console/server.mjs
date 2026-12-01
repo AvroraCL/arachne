@@ -539,7 +539,7 @@ const server=http.createServer(async(req,res)=>{
       }
       if(operation==='model-prepare'){void preparePaintGeometry(doc).catch(()=>{});send(res,202,await modelGeometryStatus(doc));return;}
       if(operation==='model'){send(res,200,await saveProjectModel(doc,b));return;}
-      if(operation==='assets')send(res,201,b.openWorkingSpace!==undefined?await openDocumentPhoto(doc,b):b.inputFormat?await importDocumentPhoto(doc,b):importPaint(doc,b));
+      if(operation==='assets')send(res,201,b.openWorkingSpace!==undefined?await openDocumentPhoto(doc,b):b.inputFormat?await importDocumentPhoto(doc,b):await importPaint(doc,b));
       else if(operation==='fonts'&&parts.length===5)send(res,201,await importPaintFont(doc,b));
       else if(operation==='text')send(res,201,await savePaintText(doc,b));
       else if(['undo','redo'].includes(operation))send(res,200,travel(id,b.revision,operation,b.steps));

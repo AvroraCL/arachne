@@ -3,10 +3,11 @@
 use crate::file_hash::sha256_reader;
 use serde::Serialize;
 use std::fs::{self, File};
-use std::io::{BufReader, Read};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
 pub const ASSET_LIMIT: u64 = 64 * 1024 * 1024;
+const PNG_UPLOAD_ERROR: &str = "素材须为完整的 PNG，且不超过 24 MiB 和 8192 像素宽高";
 pub const INVALID_ASSET_PNG: &str = "素材须为完整的 PNG，且不超过 64 MiB 和 8192 像素宽高";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -113,4 +114,63 @@ pub(crate) fn stage_project_png(source: &Path, scratch: &Path) -> Result<Asset> 
     let prepared = scratch.join("prepared");
     fs::create_dir(&prepared)?;
     stage_asset(source, &prepared, &mut vec![0; 64 * 1024])
+}
+
+struct UploadBase64<R>(R);
+
+impl<R: Read> Read for UploadBase64<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let count = self.0.read(buffer)?;
+            let mut end = 0;
+            for index in 0..count {
+                buffer[end] = match buffer[index] {
+                    b'-' => b'+',
+                    b'_' => b'/',
+                    byte if byte.is_ascii_whitespace() => continue,
+                    byte => byte,
+                };
+                end += 1;
+            }
+            if count == 0 || end != 0 {
+                return Ok(end);
+            }
+        }
+    }
+}
+
+/// Spool an incoming image or ICC profile without retaining its decoded bytes.
+pub(crate) fn decode_upload(
+    input: impl Read,
+    path: &Path,
+    invalid: &'static str,
+    too_large: &'static str,
+) -> Result<()> {
+    use base64::{
+        alphabet,
+        engine::{general_purpose, DecodePaddingMode},
+        read::DecoderReader,
+    };
+    let config = general_purpose::GeneralPurposeConfig::new()
+        .with_decode_padding_mode(DecodePaddingMode::Indifferent)
+        .with_decode_allow_trailing_bits(true);
+    let engine = general_purpose::GeneralPurpose::new(&alphabet::STANDARD, config);
+    let limit = crate::icc_upload::UPLOAD_LIMIT as u64;
+    let mut decoded = DecoderReader::new(UploadBase64(input), &engine).take(limit + 1);
+    let mut output = BufWriter::new(fs::OpenOptions::new().create_new(true).write(true).open(path)?);
+    let length = match io::copy(&mut decoded, &mut output) {
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => return Err(invalid.into()),
+        result => result?,
+    };
+    require(length <= limit, too_large)?;
+    output.flush()?;
+    Ok(())
+}
+
+pub fn prepare_png_upload(input: impl Read, scratch: &Path) -> Result<Asset> {
+    let source = scratch.join("source.png");
+    decode_upload(input, &source, PNG_UPLOAD_ERROR, PNG_UPLOAD_ERROR)?;
+    stage_project_png(&source, scratch).map_err(|error| {
+        if error.to_string() == INVALID_ASSET_PNG { PNG_UPLOAD_ERROR.into() } else { error }
+    })
 }

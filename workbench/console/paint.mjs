@@ -1,6 +1,5 @@
 import {placedImageBounds,unionImageBounds} from './public/image-layout.mjs';
 import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
-import {outputProfileMode} from './public/image-output-profile.mjs';
 import {documentFrame,previewDimensions,thumbnailDimensions} from './public/image-document-size.mjs';
 import {libraryFill} from './public/smart-material-placement.mjs';
 import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from './public/image-text-style.mjs';
@@ -23,6 +22,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {isDeepStrictEqual,promisify} from 'node:util';
 import {execFile} from 'node:child_process';
+import {Readable} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
 import {ROOT,list,read,commit,forkProject,projectDir,hash,atomic} from './store.mjs';
 import {resolveSource} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
@@ -764,19 +765,25 @@ export async function meshMapOperation(doc,request,operation,signal,highModel){
   }finally{await fsp.rm(scratch,{recursive:true,force:true});}
 }
 
-async function prepareImageFiles(command,files,scratch){
+async function runImageIntake(args,input){
+  const task=renderTextFile(paintToolsExecutable(),args,{windowsHide:true,timeout:90000,maxBuffer:64*1024});
+  const writing=input===undefined?Promise.resolve():pipeline(Readable.from(input),task.child.stdin);
+  const [result,sent]=await Promise.allSettled([task,writing]);
+  if(result.status==='rejected'){
+    const error=result.reason,reason=error.stderr?.trim().split(/\r?\n/).at(-1)||error.message;
+    throw Error(reason&&/^(?:ICC |[\u4e00-\u9fff])/.test(reason)?reason:'图片转换失败',{cause:error});
+  }
+  if(sent.status==='rejected')throw Error('无法提交图片',{cause:sent.reason});
+  return JSON.parse(result.value.stdout);
+}
+
+async function prepareImageFiles(command,files,scratch,upload){
   const manifest=path.join(scratch,'maps.json');
   await fsp.writeFile(manifest,JSON.stringify(files),{flag:'wx'});
-  try{
-    const options={windowsHide:true,timeout:90000,maxBuffer:64*1024};
-    const {stdout}=await renderTextFile(paintToolsExecutable(),[command,manifest,'--owned'],options);
-    const converted=JSON.parse(stdout);
-    if(!Array.isArray(converted)||converted.length!==files.length)throw Error('图片转换结果不完整');
-    return converted;
-  }catch(error){
-    const reason=error.stderr?.trim().split(/\r?\n/).at(-1)||error.message;
-    throw Error(reason&&/^[\u4e00-\u9fff]/.test(reason)?reason:'图片转换失败');
-  }
+  const args=[command,manifest,upload?String(Buffer.byteLength(upload[0])):'--owned'];
+  const converted=await runImageIntake(args,upload);
+  if(!Array.isArray(converted)||converted.length!==files.length)throw Error('图片转换结果不完整');
+  return converted;
 }
 export async function importPaintMaps(doc,revision,files,scratch){
   if(doc.revision!==revision)throw revisionError(doc);
@@ -804,10 +811,17 @@ export async function importPaintMaps(doc,revision,files,scratch){
   },'导入材质贴图');
   return {document:saved,uploaded};
 }
-function decodePhotoBytes(data,maxBytes){
-  const bytes=Buffer.from(data,'base64');
-  if(!bytes.length||bytes.length>maxBytes)throw Error('图片大小须在 24 MiB 以内');
-  return bytes;
+function withUploadedPhoto(doc,options,data,profileData,consume){
+  return withPaintAssetStage(doc,async stage=>{
+    const entry={...options,source:path.join(stage,'source'),destination:path.join(stage,'picture.png')};
+    const upload=[data];
+    if(profileData!==undefined){
+      entry.profileFile=path.join(stage,'source.icc');
+      upload.push(profileData);
+    }
+    const [photo]=await prepareImageFiles('prepare-document-photo',[entry],stage,upload);
+    return consume(photo,stage);
+  });
 }
 export async function openDocumentPhoto(doc,request){
   const {revision,name,data,inputFormat,openWorkingSpace,sourceSpace,sourceProfile:profileData}=fields(request,['revision','name','data','inputFormat','openWorkingSpace','sourceSpace','sourceProfile']);
@@ -816,23 +830,10 @@ export async function openDocumentPhoto(doc,request){
     hasName:typeof name==='string',hasData:typeof data==='string',
     source:{working:openWorkingSpace,space:sourceSpace,
       profileLength:profileData===undefined?undefined:typeof profileData==='string'?profileData.length:null}});
-  const bytes=decodePhotoBytes(data,options.maxBytes);
-  let profileBytes;
-  if(profileData!==undefined){
-    profileBytes=Buffer.from(profileData,'base64');
-    outputProfileMode(profileBytes,profileBytes.length);
-  }
-  const scratch=await fsp.mkdtemp(path.join(projectDir(doc.id),'.file-import-'));
-  try{
-    const source=path.join(scratch,'source'),destination=path.join(scratch,'picture.png');
-    await fsp.writeFile(source,bytes);
-    const profileFile=profileBytes?path.join(scratch,'source.icc'):undefined;
-    if(profileFile)await fsp.writeFile(profileFile,profileBytes);
-    const [photo]=await prepareImageFiles('prepare-document-photo',
-      [{source,destination,name:options.fileName,openWorkingSpace,sourceSpace,profileFile}],scratch);
+  return withUploadedPhoto(doc,{name:options.fileName,openWorkingSpace,sourceSpace},data,profileData,(photo,stage)=>{
     const {colorSpace,sourceProfile}=photo.document;
     const title=(path.basename(name).replace(/\.[^.]*$/,'').trim()||'打开的图像').slice(0,100);
-    const png={...describePaintAsset(doc,photo,title),staging:path.basename(scratch)};
+    const png=stagedPaintAsset(doc,stage,photo,title);
     const patch={name:title,colorSpace,width:photo.width,height:photo.height};
     const documentId=crypto.randomUUID(),layerId=crypto.randomUUID();
     const result=writePaintAsset(doc,revision,png,'打开图像 · '+title,current=>applyOperations(current,[
@@ -842,7 +843,7 @@ export async function openDocumentPhoto(doc,request){
       {op:'image',action:'addLayer',documentId,layerId,kind:'pixel'}
     ]));
     return {...result,documentId,layerId,sourceProfile,colorSpace};
-  }finally{await fsp.rm(scratch,{recursive:true,force:true});}
+  });
 }
 export async function importDocumentPhoto(doc,request){
   const {revision,imageLayer,inputFormat,name,data,pixelSize=false}=request;
@@ -850,21 +851,23 @@ export async function importDocumentPhoto(doc,request){
   const documents=doc.paint.imageDocuments??{};
   const options=planFileUpload({operation:'photoOptions',open:false,inputFormat:inputFormat??null,
     hasName:typeof name==='string',hasData:typeof data==='string',targetExists:Object.hasOwn(documents,imageLayer?.documentId),pixelSize});
-  const bytes=decodePhotoBytes(data,options.maxBytes);
-  const folder=await fsp.mkdtemp(path.join(projectDir(doc.id),'.file-import-'));
-  try{
-    const source=path.join(folder,'source'),destination=path.join(folder,'picture.png');
-    await fsp.writeFile(source,bytes);
-    const [photo]=await prepareImageFiles('prepare-document-photo',
-      [{source,destination,name:options.fileName,workingSpace:documents[imageLayer.documentId].colorSpace,pixelSize}],folder);
-    const current=read(doc.id);
-    if(current.revision!==revision)throw revisionError(current);
+  return withUploadedPhoto(doc,{name:options.fileName,workingSpace:documents[imageLayer.documentId].colorSpace,pixelSize},data,undefined,(photo,stage)=>{
     const label=(name.replace(/\.[^.]*$/,'')||'导入图片')+'.png';
-    const prepared={...describePaintAsset(current,photo,label),staging:path.basename(folder)};
-    return importPaint(current,{...request,imageLayer:{...imageLayer,scale:imageLayer.scale??photo.scale}},prepared);
-  }finally{await fsp.rm(folder,{recursive:true,force:true});}
+    const current=read(doc.id);
+    const target={...request,imageLayer:{...imageLayer,scale:imageLayer.scale??photo.scale}};
+    return applyImportedPaint(current,target,stagedPaintAsset(current,stage,photo,label));
+  });
 }
-export function importPaint(doc,{revision,name,data,maskLayerId,placement,nodeId,materialId,imageLayer},prepared){
+export async function importPaint(doc,request){
+  const {revision,name,data}=request;
+  if(doc.revision!==revision)throw revisionError(doc);
+  return withPaintAssetStage(doc,async stage=>{
+    const asset=await runImageIntake(['prepare-png-upload',stage],[typeof data==='string'?data:'']);
+    const current=read(doc.id);
+    return applyImportedPaint(current,request,stagedPaintAsset(current,stage,asset,name));
+  });
+}
+function applyImportedPaint(doc,{revision,maskLayerId,placement,nodeId,materialId,imageLayer},png){
   if(doc.revision!==revision)throw revisionError(doc);
   const image=imageLayer===undefined?null:fields(imageLayer,['documentId','layerId','x','y','scale','index','parentId']);
   if(image&&(image.x!==undefined||image.y!==undefined)&&(!unit(image.x)||!unit(image.y)))throw Error('图像图层放置参数无效');
@@ -879,7 +882,6 @@ export function importPaint(doc,{revision,name,data,maskLayerId,placement,nodeId
   const target=maskLayerId===undefined?null:doc.paint.layers.find(layer=>layer.id===maskLayerId);
   if(maskLayerId!==undefined&&!target)throw Error('蒙版图层不存在');
   requireUnlocked(doc.paint.layers,target);
-  const png=prepared??describePng(doc,typeof data==='string'?Buffer.from(data,'base64'):Buffer.alloc(0),name);
   const {entry,existing,label}=png;
   if(existing&&!image&&!place&&(!target||target.mask===entry.id)&&(!imageNode||imageNode.params.asset===entry.id)){
     ensurePaintAsset(doc,png);

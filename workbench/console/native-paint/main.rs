@@ -243,10 +243,17 @@ fn main() -> ExitCode {
             arachne_paint::prepare_material_maps(Path::new(config))
                 .and_then(|assets| serde_json::to_writer(io::stdout().lock(), &assets).map_err(Into::into))
         }
-        [command, config, flag] if command == "prepare-document-photo" && flag == "--owned" => {
-            watch_owner();
-            arachne_paint::prepare_document_photo(Path::new(config))
+        [command, config, length] if command == "prepare-document-photo" => {
+            length.to_str().and_then(|length| length.parse().ok())
+                .ok_or_else(|| "图像上传长度无效".into())
+                .and_then(|length| arachne_paint::prepare_document_photo(
+                    Path::new(config), length, io::stdin().lock(),
+                ))
                 .and_then(|photos| serde_json::to_writer(io::stdout().lock(), &photos).map_err(Into::into))
+        }
+        [command, scratch] if command == "prepare-png-upload" => {
+            arachne_paint::asset_png::prepare_png_upload(io::stdin().lock(), Path::new(scratch))
+                .and_then(|asset| serde_json::to_writer(io::stdout().lock(), &asset).map_err(Into::into))
         }
         [command, config, flags @ ..] if (command == "material-images" || command == "document-photo")
             && (flags.is_empty() || (flags.len() == 1 && flags[0] == "--owned")) => {
@@ -316,7 +323,7 @@ fn main() -> ExitCode {
         _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project|prepare-editable|paint-glb|model-glb|registration-fingerprints CONFIG、unpack-project ZIP OUTPUT、copy-restored-assets STAGING OUTPUT、",
             "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、verify-files、personal-library-files、personal-library-index、image-selection、image-selection-preview、check-runtime KERNEL [FILE ...]、",
             "demo-glb GLB、seed-native-demo CONSOLE TIMESTAMP、stage-release-demo CONSOLE WORKSPACE TIMESTAMP、stage-release-blender CONSOLE WORKSPACE、install-release-demo CONSOLE DATA、primitive-glb KIND NAME、glb-register CONFIG、describe-glb-registration FOLDER INPUT、describe-glb-project FOLDER INPUT ID、install-glb-registration DATA STAGING、register-primitive DATA KIND NAME --owned、import-model-registration CONFIG --owned、gltf-embed CONFIG、install-legacy-glb CONFIG、legacy-topology CONFIG、legacy-viewport CONFIG、legacy-atlas CACHE、legacy-guides FOLDER、obj-import CONFIG、glb-surface CONFIG、source-mark CONFIG、glb-maps CONFIG、asset-thumbnail PNG、build-topology GLB SHA256 OUTPUT、",
-            "material-images|material-profiles|bake-material-fills|document-photo CONFIG、prepare-material-maps|prepare-document-photo CONFIG --owned、generate-icc-profiles DIRECTORY [FAMILY]、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、run-blender ROLE CONSOLE [ARGS ...]、resolve-blender PLATFORM、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...] 或 claim-service-profile DATA PID URL").into()),
+            "material-images|material-profiles|bake-material-fills|document-photo CONFIG、prepare-material-maps CONFIG --owned、prepare-document-photo CONFIG ENCODED_LENGTH、prepare-png-upload DIRECTORY、generate-icc-profiles DIRECTORY [FAMILY]、font-metadata TTF_OR_OTF、mesh-bake|mesh-normal FOLDER、extract-mesh-mask PNG MODE OUTPUT [COLOR] 、run-blender ROLE CONSOLE [ARGS ...]、resolve-blender PLATFORM、run-owned EXECUTABLE [ARGS ...]、run-owned-geometry LOCK EXECUTABLE [ARGS ...] 或 claim-service-profile DATA PID URL").into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

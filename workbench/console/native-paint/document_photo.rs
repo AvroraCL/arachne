@@ -1,11 +1,11 @@
 //! Open or place a photograph in an editable image document.
 
-use crate::asset_png::{stage_asset, Asset, ASSET_LIMIT};
+use crate::asset_png::{decode_upload, stage_project_png, Asset, ASSET_LIMIT};
 use crate::document_dimensions::{default_frame, GRID};
 use crate::document_png::{encode_scanlines, open_png, read_png_rgba};
 use crate::glb_image::{checked_size, Image, ImageMetadata};
 use crate::icc::{known_space, profile, profile_bytes, transform, Transform8};
-use crate::icc_upload::{output_mode, UPLOAD_LIMIT};
+use crate::icc_upload::{output_mode, HEADER_LENGTH, UPLOAD_LIMIT};
 use crate::material_images::{image_orientation, platform_format_error, source_coordinates};
 use crate::tiff_photo;
 use lcms2::{ColorSpaceSignature, InfoType, Locale, PixelFormat};
@@ -13,7 +13,7 @@ use png::ColorType;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufReader, BufWriter};
+use std::io::{BufReader, BufWriter, Read};
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -21,6 +21,7 @@ const LAB_D50: &[u8] = include_bytes!("../public/color-profiles/Lab-D50.icc");
 const UNREADABLE: &str = "无法读取贴图";
 const OPEN_SIZE: &str = "绘制文档宽高须在 4096 像素以内，可先缩小图片或置入现有图像";
 const BATCH_SIZE: &str = "转换后每张贴图须在 64 MiB 内，整批须在 128 MiB 内";
+const UPLOAD_SIZE: &str = "图片大小须在 24 MiB 以内";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -497,16 +498,37 @@ pub struct PreparedPhoto {
     scale: f64,
 }
 
-pub fn prepare_document_photo(config: &Path) -> Result<Vec<PreparedPhoto>> {
+pub fn prepare_document_photo(
+    config: &Path,
+    encoded_image_length: u64,
+    mut input: impl Read,
+) -> Result<Vec<PreparedPhoto>> {
     let [entry]: [Entry; 1] = serde_json::from_slice(&fs::read(config)?)?;
+    decode_upload(
+        input.by_ref().take(encoded_image_length),
+        &entry.source,
+        UNREADABLE,
+        UPLOAD_SIZE,
+    )?;
+    if let Some(profile) = &entry.profile_file {
+        decode_upload(input, profile, "ICC 文件标识或长度无效", "ICC 配置不能超过 24 MiB")?;
+        let mut file = File::open(profile)?;
+        let mut header = [0; HEADER_LENGTH];
+        file.read_exact(&mut header).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::UnexpectedEof {
+                std::io::Error::new(error.kind(), "ICC 文件头不完整")
+            } else {
+                error
+            }
+        })?;
+        output_mode(&header, file.metadata()?.len())?;
+    }
     let size = fs::metadata(&entry.source)?.len();
     if !(1..=UPLOAD_LIMIT as u64).contains(&size) {
-        return Err("图片大小须在 24 MiB 以内".into());
+        return Err(UPLOAD_SIZE.into());
     }
     let document = convert(&entry)?;
-    let prepared = config.parent().ok_or(UNREADABLE)?.join("prepared");
-    fs::create_dir(&prepared)?;
-    let asset = stage_asset(&entry.destination, &prepared, &mut vec![0; 64 * 1024])?;
+    let asset = stage_project_png(&entry.destination, config.parent().ok_or(UNREADABLE)?)?;
     let [left, top, width, height] = default_frame(f64::from(asset.width), f64::from(asset.height));
     let scale = width.max(height) / GRID;
     let scale = if entry.pixel_size || document.is_some() {
