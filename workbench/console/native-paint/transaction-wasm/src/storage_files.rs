@@ -131,6 +131,26 @@ pub(crate) fn replace(from: &str, to: &str) -> Result<(), Failure> {
     host(fs::rename(file(from), file(to)))
 }
 
+pub(crate) fn clone_snapshot(from: &str, to: &str) -> Result<(), Failure> {
+    let (from, to) = (file(from), file(to));
+    match fs::hard_link(&from, &to) {
+        Ok(()) => Ok(()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::Unsupported
+                    | io::ErrorKind::PermissionDenied
+                    | io::ErrorKind::CrossesDevices
+            ) =>
+        {
+            let mut source = host(File::open(from))?;
+            let mut target = host(File::create_new(to))?;
+            host(io::copy(&mut source, &mut target)).map(|_| ())
+        }
+        Err(error) => host(Err(error)),
+    }
+}
+
 pub(crate) fn create_stage() -> Result<String, Failure> {
     static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
     let now = SystemTime::now()

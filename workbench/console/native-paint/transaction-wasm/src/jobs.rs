@@ -1,10 +1,10 @@
-use crate::{job_output::LOG, output};
-use crate::transaction::{
-    append, clear_stage, clone_snapshot, create_stage, path_exists, prepare_directory, replace,
-    replace_staged_file, take_host_error, valid_project_id, write, Failure, HostReader,
+use crate::transaction::{append, take_host_error, valid_project_id, HostReader};
+use crate::{
+    job_output::LOG,
+    job_records::{job_file, JobKind},
+    output,
 };
-use indexmap::IndexMap;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue};
 use std::{
     cell::{Cell, RefCell},
@@ -31,29 +31,7 @@ extern "C" {
     fn valid_timestamp(text: *const u8, length: usize) -> bool;
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-enum JobKind {
-    PaintRender,
-    PaintExport,
-    PaintPreview,
-    PaintDraft,
-    PaintBackup,
-    PaintTextureExport,
-    PaintGlbExport,
-}
-
 impl JobKind {
-    fn output_key(&self) -> &'static str {
-        match self {
-            Self::PaintRender => "renderUrl",
-            Self::PaintDraft | Self::PaintPreview => "colorUrl",
-            Self::PaintBackup => "archiveUrl",
-            Self::PaintExport | Self::PaintTextureExport => "packageUrl",
-            Self::PaintGlbExport => "glbUrl",
-        }
-    }
-
     fn lane(&self) -> Lane {
         match self {
             Self::PaintRender | Self::PaintExport => Lane::Render,
@@ -227,10 +205,6 @@ fn remember_failure(project: &str, id: &str, reason: String) {
     });
 }
 
-fn job_file(id: &str) -> String {
-    format!("{id}/job.json")
-}
-
 fn job<'a>(project: &'a str, id: &'a str) -> Option<Job<'a>> {
     if !valid_project_id(id) {
         return None;
@@ -295,82 +269,6 @@ fn list_records(input: &[u8]) -> Option<Vec<u8>> {
     serde_json::to_vec(&jobs).ok()
 }
 
-type Fields<'a> = IndexMap<&'a str, &'a RawValue>;
-
-fn save_change(
-    id: &str,
-    record: &RawValue,
-    patch: Fields<'_>,
-    updated: &RawValue,
-) -> Result<Vec<u8>, Failure> {
-    let mut fields: Fields<'_> =
-        serde_json::from_str(record.get()).map_err(|_| Failure::Invalid)?;
-    fields.extend(patch);
-    fields.insert("updated", updated);
-    let bytes = serde_json::to_vec(&fields).map_err(|_| Failure::Invalid)?;
-    replace_staged_file(&job_file(id), &bytes)?;
-    Ok(bytes)
-}
-
-fn change_record(input: &[u8]) -> Option<Vec<u8>> {
-    let (id, record, patch, updated): (&str, &RawValue, Fields<'_>, &RawValue) =
-        serde_json::from_slice(input).ok()?;
-    if !valid_project_id(id) {
-        return None;
-    }
-    let record = save_change(id, record, patch, updated).ok()?;
-    changed_jobs(1);
-    Some(record)
-}
-
-fn recover_records(input: &[u8]) -> Option<Vec<u8>> {
-    let (project, ids, timestamp): (&str, Vec<&str>, &RawValue) =
-        serde_json::from_slice(input).ok()?;
-    let patch: Fields<'_> = serde_json::from_str(
-        r#"{"status":"interrupted","stage":"服务重启，任务已中断；未自动重跑"}"#,
-    )
-    .ok()?;
-    let mut saved = 0;
-    let mut warnings = Vec::new();
-    for (id, record) in job_list(project, &ids) {
-        match record {
-            Job::Damaged(record) => warnings.push(record.error),
-            Job::Valid(record) if record.status.pending() => {
-                let result = save_change(id, &record.raw, patch.clone(), timestamp);
-                let host_error = take_host_error();
-                if result.is_ok() && host_error.is_none() {
-                    saved += 1;
-                } else {
-                    let code = host_error.as_deref().unwrap_or("写入失败");
-                    let reason = format!("无法写入中断状态（{code}）");
-                    warnings.push(damaged(project, id, &reason).error);
-                    remember_failure(project, id, reason);
-                }
-            }
-            Job::Valid(_) => {}
-        }
-    }
-    changed_jobs(saved);
-    serde_json::to_vec(&json!({"saved":saved,"warnings":warnings})).ok()
-}
-
-fn load_snapshot(input: &[u8]) -> Option<Vec<u8>> {
-    #[derive(Deserialize)]
-    struct Header {
-        id: String,
-        revision: f64,
-    }
-    let (project, revision): (&str, f64) = serde_json::from_slice(input).ok()?;
-    let mut file = HostReader::open("snapshot.json").ok()??;
-    let mut document = Vec::new();
-    file.read_to_end(&mut document).ok()?;
-    Some(match serde_json::from_slice::<Header>(&document) {
-        Ok(header) if header.id == project && header.revision == revision => document,
-        Ok(_) => b"null".to_vec(),
-        Err(_) => b"false".to_vec(),
-    })
-}
-
 fn log_tail() -> Option<Vec<u8>> {
     let (bytes, truncated) = match HostReader::open(LOG).ok()? {
         Some(file) => file.tail(LOG_LIMIT).ok()?,
@@ -389,167 +287,6 @@ fn log_tail() -> Option<Vec<u8>> {
         "truncated": truncated,
     }))
     .ok()
-}
-
-fn publish_jobs(snapshot: &RawValue, jobs: &[QueuedJob<'_>]) -> Result<(), Failure> {
-    prepare_directory("")?;
-    let mut published = Vec::with_capacity(jobs.len());
-    let mut frozen = None::<String>;
-    for job in jobs {
-        let result = (|| {
-            if path_exists(job.id) {
-                return Err(Failure::Host);
-            }
-            let stage = create_stage()?;
-            let snapshot_path = format!("{stage}/snapshot.json");
-            let result = match &frozen {
-                Some(source) => clone_snapshot(source, &snapshot_path),
-                None => write(&snapshot_path, snapshot.get().as_bytes(), false),
-            }
-            .and_then(|()| {
-                write(
-                    &format!("{stage}/job.json"),
-                    job.record.get().as_bytes(),
-                    false,
-                )
-            })
-            .and_then(|()| replace(&stage, job.id));
-            if result.is_err() {
-                clear_stage(&stage, true);
-            }
-            result
-        })();
-        if let Err(error) = result {
-            for directory in published {
-                clear_stage(directory, true);
-            }
-            return Err(error);
-        }
-        published.push(job.id);
-        frozen.get_or_insert_with(|| format!("{}/snapshot.json", job.id));
-    }
-    Ok(())
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Submission<'a> {
-    id: &'a str,
-    #[serde(rename = "type")]
-    kind: JobKind,
-    created: &'a str,
-    request_id: Option<&'a RawValue>,
-    retry_of: Option<&'a str>,
-    #[serde(default, borrow)]
-    task: Option<Task<'a>>,
-    #[serde(borrow)]
-    fields: Fields<'a>,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Task<'a> {
-    #[serde(
-        default,
-        borrow,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    lab_id: Option<&'a RawValue>,
-    #[serde(
-        default,
-        borrow,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    task_id: Option<&'a RawValue>,
-    #[serde(
-        default,
-        borrow,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    attempt_id: Option<&'a RawValue>,
-}
-
-fn present<'de, D: Deserializer<'de>>(input: D) -> Result<Option<&'de RawValue>, D::Error> {
-    <&RawValue>::deserialize(input).map(Some)
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct JobRecord<'a> {
-    id: &'a str,
-    project_id: &'a str,
-    #[serde(rename = "type")]
-    kind: JobKind,
-    revision: u64,
-    retry_of: Option<&'a str>,
-    request_id: &'a RawValue,
-    task: Option<Task<'a>>,
-    status: &'static str,
-    stage: &'static str,
-    created: &'a str,
-    updated: &'a str,
-    #[serde(flatten)]
-    fields: Fields<'a>,
-}
-
-struct QueuedJob<'a> {
-    id: &'a str,
-    kind: JobKind,
-    record: Box<RawValue>,
-}
-
-fn submit_jobs(input: &[u8]) -> Result<Vec<u8>, Failure> {
-    #[derive(Deserialize)]
-    struct Snapshot {
-        id: String,
-        revision: u64,
-    }
-    let (snapshot, submissions, updated): (&RawValue, Vec<Submission<'_>>, &str) =
-        serde_json::from_slice(input).map_err(|_| Failure::Invalid)?;
-    let project: Snapshot = serde_json::from_str(snapshot.get()).map_err(|_| Failure::Invalid)?;
-    let null = RawValue::NULL;
-    let jobs: Vec<_> = submissions
-        .into_iter()
-        .map(|mut item| {
-            if !valid_project_id(item.id) {
-                return Err(Failure::Invalid);
-            }
-            let request_id = item
-                .fields
-                .shift_remove("requestId")
-                .or(item.request_id)
-                .unwrap_or(null);
-            let record = serde_json::value::to_raw_value(&JobRecord {
-                id: item.id,
-                project_id: &project.id,
-                kind: item.kind,
-                revision: project.revision,
-                request_id,
-                retry_of: item.retry_of,
-                task: item.task,
-                status: "queued",
-                stage: "等待执行",
-                created: item.created,
-                updated,
-                fields: item.fields,
-            })
-            .map_err(|_| Failure::Invalid)?;
-            Ok(QueuedJob {
-                id: item.id,
-                kind: item.kind,
-                record,
-            })
-        })
-        .collect::<Result<_, Failure>>()?;
-    let records: Vec<_> = jobs.iter().map(|job| job.record.as_ref()).collect();
-    let reply = serde_json::to_vec(&records).map_err(|_| Failure::Invalid)?;
-    publish_jobs(snapshot, &jobs)?;
-    QUEUE.with_borrow_mut(|queue| queue.add(jobs.iter().map(|job| (job.id.to_owned(), job.kind))));
-    changed_jobs(jobs.len());
-    Ok(reply)
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -670,6 +407,46 @@ fn transition(input: &[u8]) -> Option<Vec<u8>> {
     serde_json::to_vec(&result).ok()
 }
 
+// Keep queue ownership in the service. Only published jobs may enter it.
+fn enqueue_published(input: &[u8]) -> Option<Vec<u8>> {
+    #[derive(Deserialize)]
+    struct Published {
+        id: String,
+        #[serde(rename = "type")]
+        kind: JobKind,
+    }
+    let jobs: Vec<Published> = serde_json::from_slice(input).ok()?;
+    changed_jobs(jobs.len());
+    QUEUE.with_borrow_mut(|queue| queue.add(jobs.into_iter().map(|job| (job.id, job.kind))));
+    Some(b"true".to_vec())
+}
+
+fn inspect_recovery(input: &[u8]) -> Option<Vec<u8>> {
+    let (project, ids): (&str, Vec<&str>) = serde_json::from_slice(input).ok()?;
+    let mut pending = Vec::new();
+    let mut warnings = Vec::new();
+    for (id, record) in job_list(project, &ids) {
+        match record {
+            Job::Damaged(record) => warnings.push(record.error),
+            Job::Valid(record) if record.status.pending() => pending.push((id, record.raw)),
+            Job::Valid(_) => {}
+        }
+    }
+    serde_json::to_vec(&json!({"pending": pending, "warnings": warnings})).ok()
+}
+
+fn apply_writes(input: &[u8]) -> Option<Vec<u8>> {
+    let (project, saved, failures): (&str, usize, Vec<(&str, String)>) =
+        serde_json::from_slice(input).ok()?;
+    let mut warnings = Vec::new();
+    for (id, reason) in failures {
+        warnings.push(damaged(project, id, &reason).error);
+        remember_failure(project, id, reason);
+    }
+    changed_jobs(saved);
+    serde_json::to_vec(&warnings).ok()
+}
+
 /// # Safety
 /// `input` must be readable for `length` initialized bytes.
 #[no_mangle]
@@ -679,8 +456,7 @@ pub unsafe extern "C" fn jobs_call(operation: u32, input: *const u8, length: usi
         0 => load_record(bytes),
         1 => QUEUE.with_borrow_mut(|queue| serde_json::to_vec(&queue.start()).ok()),
         2 => transition(bytes),
-        3 => submit_jobs(bytes).ok(),
-        4 => load_snapshot(bytes),
+        3 => enqueue_published(bytes),
         5 => log_tail(),
         6 => append(LOG, bytes).ok().map(|()| b"true".to_vec()),
         8 | 9 => serde_json::from_slice(bytes).ok().and_then(|id: &str| {
@@ -694,8 +470,8 @@ pub unsafe extern "C" fn jobs_call(operation: u32, input: *const u8, length: usi
             serde_json::to_vec(&removed).ok()
         }),
         10 => list_records(bytes),
-        11 => recover_records(bytes),
-        12 => change_record(bytes),
+        11 => inspect_recovery(bytes),
+        12 => apply_writes(bytes),
         13 => {
             serde_json::from_slice(bytes)
                 .ok()

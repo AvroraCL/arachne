@@ -1,7 +1,7 @@
 //! Dispatch native storage calls. The caller keeps the project mutation and
 //! its revision check on the same service thread.
 
-use crate::{history, project_assets, project_catalog, transaction as files};
+use crate::{history, job_records, project_assets, project_catalog, transaction as files};
 use files::Failure;
 use serde_json::value::RawValue;
 use std::{
@@ -108,6 +108,9 @@ fn execute(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
             Ok(history::request(operation, request.get().as_bytes()))
         }
         "recover" => files::recover("").map(flag),
+        "job-publish" | "job-change" | "job-snapshot" | "job-interrupt" => {
+            job_records::request(action, args)
+        }
         "publish-assets" | "publish-slot-assets" => Ok(project_assets::request(action, args, &[])),
         "save" | "publish" | "replace" => {
             let (left, right): (String, String) =

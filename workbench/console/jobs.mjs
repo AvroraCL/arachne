@@ -7,7 +7,7 @@ import {ROOT,projectDir,read,list} from './store.mjs';
 import {cyclesResource} from './cycles-resource.mjs';
 import {renderOptionsCatalog} from './public/cycles-limits.mjs';
 import {processRenderOptions} from './public/uv-selection-geometry.mjs';
-import {callProjectFileKernel,callProjectKernel,createJobOutput,jobStateVersion} from './project-transaction.mjs';
+import {callProjectFileKernel,callProjectKernel,callProjectStorage,createJobOutput,jobStateVersion} from './project-transaction.mjs';
 
 export const paintExportTypes=['paint-export','paint-texture-export','paint-glb-export'];
 let baseUrl='',stopping=false;
@@ -34,7 +34,7 @@ export function getJob(pid,jid){
   return result;
 }
 function readSnapshot(pid,jid,revision){
-  const doc=callProjectFileKernel(jobDir(pid,jid),'jobs_call',4,encode([pid,revision]),parse);
+  const doc=callProjectStorage(jobDir(pid,jid),'job-snapshot',[pid,revision]);
   if(doc===undefined)throw Object.assign(Error('找不到任务的冻结快照'),{code:'ENOENT'});
   if(doc===false)throw Object.assign(Error('任务快照损坏，无法读取冻结修订'),{status:422});
   if(doc===null)throw Object.assign(Error('任务快照与冻结修订不一致'),{status:409});
@@ -58,8 +58,9 @@ export function readJobLog(pid,jid){
   return {jobId:jid,...tail};
 }
 function update(j,patch){
-  const next=fileKernel(jobsRoot(j.projectId),12,[j.id,j,patch,new Date().toISOString()]);
+  const next=callProjectStorage(jobsRoot(j.projectId),'job-change',[j.id,j,patch,new Date().toISOString()]);
   if(!next)throw Error('无法保存后台任务状态');
+  jobKernel(12,encode([j.projectId,1,[]]));
   Object.assign(j,next);
 }
 const fileUrl=(j,name)=>`/api/projects/${j.projectId}/jobs/${j.id}/files/${name}`;
@@ -116,8 +117,9 @@ function enqueue(doc,items){
   if(stopping)throw Object.assign(Error('工作台正在关闭'),{status:503});
   const submissions=items.map(item=>({id:crypto.randomUUID(),created:new Date().toISOString(),...item}));
   const updated=new Date().toISOString();
-  const jobs=fileKernel(jobsRoot(doc.id),3,[doc,submissions,updated]);
+  const jobs=callProjectStorage(jobsRoot(doc.id),'job-publish',[doc,submissions,updated]);
   if(!jobs)throw Error('无法保存后台任务和冻结修订');
+  jobKernel(3,encode(jobs));
   for(const job of jobs)pending.set(job.id,job);
   drain();
   return jobs;
@@ -215,9 +217,15 @@ export function recover(){
   for(const project of list()){
     try{
       const dir=jobsRoot(project.id);
-      const result=fileKernel(dir,11,[project.id,jobFolders(dir),new Date().toISOString()]);
-      if(!result)throw Error('无法恢复后台任务');
-      for(const warning of result.warnings)console.warn(`工程 ${project.id}：${warning}`);
+      const plan=fileKernel(dir,11,[project.id,jobFolders(dir)]);
+      if(!plan)throw Error('无法恢复后台任务');
+      for(const warning of plan.warnings)console.warn(`工程 ${project.id}：${warning}`);
+      if(plan.pending.length){
+        const result=callProjectStorage(dir,'job-interrupt',[plan.pending,new Date().toISOString()]);
+        if(!result)throw Error('无法保存中断的任务记录');
+        const warnings=jobKernel(12,encode([project.id,result.saved,result.failures]));
+        for(const warning of warnings)console.warn(`工程 ${project.id}：${warning}`);
+      }
     }catch(error){console.warn(`无法读取工程 ${project.id} 的任务目录：${error.code||error.message}`);}
   }
 }

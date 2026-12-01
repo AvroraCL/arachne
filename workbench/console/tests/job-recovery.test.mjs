@@ -5,11 +5,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
-import {callProjectFileKernel,callProjectKernel,createJobOutput,createModelBuildOutput,projectSnapshot} from '../project-transaction.mjs';
+import {callProjectStorage,callProjectKernel,createJobOutput,createModelBuildOutput,projectSnapshot} from '../project-transaction.mjs';
 
 test('job recovery isolates malformed records and preserves the original bytes', async t=>{
   const data=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-recovery-'));
-  t.after(()=>fs.rmSync(data,{recursive:true,force:true}));
+  let readOnly=null;
+  t.after(()=>{
+    if(readOnly&&fs.existsSync(readOnly))fs.chmodSync(readOnly,0o755);
+    fs.rmSync(data,{recursive:true,force:true});
+  });
   const env={...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'};
   const project=(id)=>{
     const folder=path.join(data,'projects',id);
@@ -46,20 +50,21 @@ test('job recovery isolates malformed records and preserves the original bytes',
   write(mixed,'finished','completed');
   write(mixed,'active','running');
   write(mixed,'cannot-read','running');
-  const cannotWrite=write(mixed,'cannot-write','running');
+  const checkWriteFailure=process.getuid?.()>0;
+  const cannotWrite=checkWriteFailure?write(mixed,'cannot-write','running'):null;
+  readOnly=cannotWrite&&path.dirname(cannotWrite);
+  if(readOnly)fs.chmodSync(readOnly,0o555);
   fs.mkdirSync(path.join(mixed,'jobs','without-record'));
   write(other,'waiting','queued');
   const program=`
     import fs from 'node:fs';
     import path from 'node:path';
     import {recover,listJobs,getJob} from './jobs.mjs';
-    const lstat=fs.lstatSync,rename=fs.renameSync;
+    const lstat=fs.lstatSync;
     const matches=(file,id)=>path.basename(file)==='job.json'&&path.basename(path.dirname(file))===id;
     const denied=()=>{throw Object.assign(Error('simulated access error'),{code:'EACCES'});};
     fs.lstatSync=(file,...args)=>matches(file,'cannot-read')?denied():lstat(file,...args);
-    fs.renameSync=(from,to)=>matches(to,'cannot-write')?denied():rename(from,to);
     recover();
-    fs.renameSync=rename;
     console.log(JSON.stringify({mixed:listJobs('mixed'),other:listJobs('other'),direct:getJob('mixed','truncated')}));
   `;
   const child=spawn(process.execPath,['--input-type=module','-e',program],{
@@ -71,7 +76,7 @@ test('job recovery isolates malformed records and preserves the original bytes',
   assert.equal((await once(child,'close'))[0],0,stderr);
   const {mixed:jobs,other:otherJobs,direct}=JSON.parse(stdout);
   assert.deepEqual(Object.fromEntries(jobs.map(job=>[job.id,job.status])),
-    {active:'interrupted',array:'corrupt','cannot-read':'corrupt','cannot-write':'corrupt',
+    {active:'interrupted',array:'corrupt','cannot-read':'corrupt',...(checkWriteFailure?{'cannot-write':'corrupt'}:{}),
       'directory-record':'corrupt',finished:'completed','foreign-output':'corrupt',
       incomplete:'corrupt','no-output':'corrupt',oversized:'corrupt',truncated:'corrupt','wrong-revision':'corrupt'});
   assert.equal(otherJobs[0].status,'interrupted');
@@ -83,8 +88,10 @@ test('job recovery isolates malformed records and preserves the original bytes',
   assert.match(stderr,/oversized.*文件类型或大小/);
   assert.match(stderr,/truncated.*JSON/);
   assert.match(stderr,/cannot-read.*读取记录.*EACCES/);
-  assert.match(stderr,/cannot-write.*写入中断状态.*EACCES/);
-  assert.equal(JSON.parse(fs.readFileSync(cannotWrite,'utf8')).status,'running');
+  if(cannotWrite){
+    assert.match(stderr,/cannot-write.*写入中断状态.*EACCES/);
+    assert.equal(JSON.parse(fs.readFileSync(cannotWrite,'utf8')).status,'running');
+  }
   assert.equal(fs.readFileSync(truncated,'utf8'),'{"id":');
   assert.equal(fs.readFileSync(incomplete,'utf8'),'{"status":"completed"}');
 });
@@ -151,8 +158,8 @@ test('cancelled work leaves the queue and the file lane advances independently i
   const submissions=[['obsolete','paint-export'],['preview','paint-preview'],['render','paint-render'],
     ['backup','paint-backup'],['export','paint-texture-export']]
     .map(([id,type])=>({id,type,created:time,fields:{},task:{labId:'test',taskId:null}}));
-  const published=callProjectFileKernel(directory,'jobs_call',3,Buffer.from(JSON.stringify([snapshot,submissions,time])),
-    bytes=>JSON.parse(bytes.toString('utf8')));
+  const published=callProjectStorage(directory,'job-publish',[snapshot,submissions,time]);
+  assert.equal(queue(3,published),true);
   assert.deepEqual(published[0],{id:'obsolete',projectId:'project',type:'paint-export',revision:7,
     requestId:null,retryOf:null,task:{labId:'test',taskId:null},status:'queued',stage:'等待执行',created:time,updated:time});
   assert.equal(queue(8,'obsolete'),true);
@@ -176,22 +183,21 @@ test('a render batch rolls back incomplete submission and retries its own frozen
     import fs from 'node:fs';
     import path from 'node:path';
     import {cancel,jobUpdates,listJobs,readJobLog,retryJob,runProcess,submit,submitRenderBatch} from './jobs.mjs';
+    import {callProjectStorage} from './project-transaction.mjs';
     const camera={projection:'perspective',eye:[2,2,2],target:[0,0,0],up:[0,1,0],fov:50,orthoHeight:4};
     const doc={id:'batch',name:'批量取景',revision:4,workflowType:'pbr_paint',paint:{renderBookmarks:[
       {id:'front',name:'正面',camera},{id:'side',name:'侧面',camera:{...camera,eye:[3,2,2]}}
     ]}};
     const request={revision:4,requestId:'submission',bookmarkIds:['front','side']};
     const folder=path.join(process.env.ARACHNE_DATA_DIR,'projects',doc.id,'jobs');
-    const rename=fs.renameSync;
-    let writes=0;
-    fs.renameSync=(source,target)=>{
-      if(path.dirname(target)===folder&&++writes===2)throw Object.assign(Error('simulated failure'),{code:'EACCES'});
-      return rename(source,target);
-    };
-    assert.throws(()=>submitRenderBatch(doc,request),{code:'EACCES'});
-    assert.deepEqual(fs.readdirSync(folder),[]);
+    const occupied=path.join(folder,'occupied');
+    fs.mkdirSync(occupied,{recursive:true});
+    const submissions=['first','occupied'].map(id=>({id,type:'paint-render',
+      created:'2025-01-01T00:00:00Z',fields:{}}));
+    assert.throws(()=>callProjectStorage(folder,'job-publish',[doc,submissions,submissions[0].created]));
+    assert.deepEqual(fs.readdirSync(folder),['occupied']);
     assert.equal(jobUpdates(),0);
-    fs.renameSync=rename;
+    fs.rmdirSync(occupied);
     const items=submitRenderBatch(doc,request);
     assert.equal(items.length,2);
     assert.equal(jobUpdates(),2);

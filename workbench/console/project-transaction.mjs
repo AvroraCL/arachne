@@ -24,17 +24,6 @@ const files={
     active.error=null;
     return error?.code?view(address,capacity).write(error.code,'utf8'):0;
   },
-  new_stage(address){
-    return host(()=>{
-      const stage=fs.mkdtempSync(path.join(active.folder,'.save-'));
-      view(address,12).write(path.basename(stage),'ascii');
-      return 0;
-    });
-  },
-  exists(address,length){return Number(fs.existsSync(file(address,length)));},
-  ensure_dir(address,length){
-    return host(()=>{fs.mkdirSync(file(address,length),{recursive:true});return 0;});
-  },
   open_read(address,length){return host(()=>fs.openSync(file(address,length),'r'),-2);},
   regular_file_size(address,length){
     return host(()=>{
@@ -48,29 +37,6 @@ const files={
   append_file(address,length,data,bytes){
     return host(()=>{fs.appendFileSync(file(address,length),view(data,bytes));return 0;});
   },
-  write_exclusive(address,length,data,bytes,flush){
-    return host(()=>{fs.writeFileSync(file(address,length),view(data,bytes),{flag:'wx',flush:Boolean(flush)});return 0;});
-  },
-  rename(from,fromLength,to,toLength){
-    return host(()=>{fs.renameSync(file(from,fromLength),file(to,toLength));return 0;});
-  },
-  clone_file(from,fromLength,to,toLength){
-    return host(()=>{
-      const source=file(from,fromLength),target=file(to,toLength);
-      try{fs.linkSync(source,target);}
-      catch(error){
-        if(!['EXDEV','ENOSYS','ENOTSUP','EPERM'].includes(error.code))throw error;
-        fs.copyFileSync(source,target,fs.constants.COPYFILE_EXCL|fs.constants.COPYFILE_FICLONE);
-      }
-      return 0;
-    });
-  },
-  remove_stage(address,length,unpublished){
-    const directory=file(address,length);
-    if(unpublished){host(()=>fs.rmSync(directory,{recursive:true,force:true}));return;}
-    try{fs.rmdirSync(directory);}
-    catch(error){if(error.code!=='ENOENT')console.warn('无法清理已完成的工程保存暂存目录',error.code);}
-  }
 };
 
 const preview={

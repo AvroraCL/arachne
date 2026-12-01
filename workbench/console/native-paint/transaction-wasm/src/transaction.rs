@@ -19,6 +19,7 @@ const PENDING: &str = ".save-pending.json";
 const HISTORY: &str = "history.json";
 #[cfg(not(target_arch = "wasm32"))]
 const PROJECT: &str = "project.json";
+#[cfg(not(target_arch = "wasm32"))]
 const STAGE_LEN: usize = 12;
 #[cfg(not(target_arch = "wasm32"))]
 const NEW_STAGE_PREFIX: &str = ".new-project-";
@@ -214,6 +215,7 @@ pub(crate) fn replace_document(name: &[u8], bytes: &[u8]) -> Result<bool, Failur
     replace_staged_file(name, bytes).map(|()| true)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn replace_staged_file(name: &str, bytes: &[u8]) -> Result<(), Failure> {
     let stage = create_stage()?;
     let temporary = format!("{stage}/document");
