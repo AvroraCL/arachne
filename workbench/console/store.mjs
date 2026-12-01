@@ -55,13 +55,13 @@ export function travel(id,expected,direction,steps=1){
   finishRevision(folder,saveRestoredProject(folder,restored,index,{summary:direction,...(steps>1?{steps}:{})}));
   return restored;
 }
-export async function forkProject(sourceId,snapshot,name,{prepareAssets,copyPaintAssets=false,paintAssetsSource,restoredPaintSource}={}){
+export async function forkProject(sourceId,snapshot,name,{prepareAssets,copyPaintAssets=false,paintAssetsSource,restoredPaintSource,restoreCheck}={}){
   const sourceAssets=path.join(projectDir(sourceId),'assets');
   const source=resolveSource(snapshot.source);
   validate({...snapshot,source});
   const {document,stage}=await prepareProjectFork(projects,{
     sourceAssets,snapshot:{...snapshot,source:portableSource(source)},name,
-    updated:new Date().toISOString(),copyPaintAssets,paintAssetsSource,restoredPaintSource,draft:Boolean(prepareAssets)
+    updated:new Date().toISOString(),copyPaintAssets,paintAssetsSource,restoredPaintSource,restoreCheck,draft:Boolean(prepareAssets)
   });
   if(stage){
     const folder=path.join(projects,stage);

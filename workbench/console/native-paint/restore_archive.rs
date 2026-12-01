@@ -476,6 +476,81 @@ pub(crate) fn prepare(
     Ok(())
 }
 
+#[derive(Deserialize)]
+pub(crate) struct SnapshotCheck {
+    geometry: Value,
+    scene: Option<RegisteredScene>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RegisteredScene {
+    texture_slots: BTreeSet<String>,
+    #[serde(flatten)]
+    source_materials: arachne_paint::RegisteredSourceMaterials,
+}
+
+impl SnapshotCheck {
+    pub(crate) fn validate(&self, snapshot: &IndexMap<String, Box<RawValue>>) -> std::result::Result<(), &'static str> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Source {
+            material: String,
+            format: Option<String>,
+            history: Option<Vec<String>>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Paint<'a> {
+            #[serde(borrow)]
+            texture_sets: Option<IndexMap<String, &'a RawValue>>,
+            source_materials: Option<Value>,
+            surface_bindings: Option<IndexMap<String, Option<Binding>>>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Binding { model_sha256: Option<String> }
+
+        let source: Source = serde_json::from_str(snapshot.get("source").ok_or(INVALID)?.get()).map_err(|_| INVALID)?;
+        let paint: Paint = serde_json::from_str(snapshot.get("paint").ok_or(INVALID)?.get()).map_err(|_| INVALID)?;
+        if paint.texture_sets.as_ref().is_some_and(|sets| sets.keys().any(|name| {
+            name == &source.material || !self.scene.as_ref().is_some_and(|scene| scene.texture_slots.contains(name))
+        })) {
+            return Err("纹理集与登记的材质槽不匹配");
+        }
+        if let Some(records) = paint.source_materials {
+            arachne_paint::check_source_materials(&records, Some(&source.material),
+                self.scene.as_ref().map(|scene| &scene.source_materials))?;
+        }
+
+        let model = self.geometry["modelSha256"].as_str().ok_or(INVALID)?;
+        let glb = source.format.as_deref() == Some("glb");
+        if glb {
+            let history = source.history.unwrap_or_default();
+            for (key, state) in paint.surface_bindings.into_iter().flatten() {
+                let sha = state.as_ref().and_then(|state| state.model_sha256.as_deref())
+                    .unwrap_or(if key == "original" { model } else { &key });
+                if sha != model && !history.iter().any(|saved| saved == sha) {
+                    return Err("工程副本缺少投放时的历史模型");
+                }
+            }
+        }
+        if let Some(state) = snapshot.get("modeling") {
+            // The snapshot wire uses the same JSON.stringify bytes as Wasm.
+            // Archive formatting must not change the saved model fingerprint.
+            let fingerprint = arachne_paint::validated_model_history_fingerprint(state.get().as_bytes())?;
+            let state: Binding = serde_json::from_str(state.get()).map_err(|_| INVALID)?;
+            let expected = self.geometry.get("modelFingerprint");
+            if expected != Some(&fingerprint.map_or(Value::Null, Value::String))
+                || glb && state.model_sha256.as_deref() != Some(model)
+            {
+                return Err("建模修改指纹与工程副本不一致");
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn copy_assets(staging: &Path, destination: &Path) -> Result<()> {
     let index = read_local_json(&staging.join("assets.json"))?;
     let mut buffer = vec![0; MIB as usize];

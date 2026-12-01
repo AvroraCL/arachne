@@ -2,18 +2,21 @@
 
 use super::vector_geometry::{length, vector};
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
+#[cfg(target_arch = "wasm32")]
+use serde_json::json;
 
 type Object = Map<String, Value>;
 type Result<T> = std::result::Result<T, &'static str>;
 const ATTRIBUTES: &str = "不支持的属性";
 const MATERIAL: &str = "无法编辑该模型材质";
 const FACTORS: &str = "模型材质参数无效";
+#[cfg(target_arch = "wasm32")]
 const CHANNELS: [&str; 4] = ["color", "metallic", "roughness", "transmission"];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Registered {
+pub struct Registered {
     materials: Vec<String>,
     // An unnamed glTF material can carry the transmission extension.
     transmission_materials: Vec<Option<String>>,
@@ -128,7 +131,7 @@ fn editable(name: &str, target: Option<&str>, registered: Option<&Registered>) -
         && registered.is_none_or(|scene| scene.materials.iter().any(|material| material == name))
 }
 
-fn check_records(
+pub fn check_records(
     records: &Value,
     target: Option<&str>,
     registered: Option<&Registered>,
@@ -142,6 +145,7 @@ fn check_records(
     Ok(())
 }
 
+#[cfg(target_arch = "wasm32")]
 fn edit_records(
     mut records: Object,
     target: &str,
@@ -194,6 +198,7 @@ fn edit_records(
     Ok(records)
 }
 
+#[cfg(target_arch = "wasm32")]
 #[derive(Deserialize)]
 #[serde(tag = "operation", rename_all = "camelCase")]
 enum Request {
@@ -213,6 +218,7 @@ enum Request {
     },
 }
 
+#[cfg(target_arch = "wasm32")]
 pub(super) fn process(payload: &[u8]) -> Result<Value> {
     match serde_json::from_slice::<Request>(payload).map_err(|_| ATTRIBUTES)? {
         Request::Check {

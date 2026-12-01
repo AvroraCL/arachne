@@ -1115,25 +1115,13 @@ export async function restorePaint(archive,scratch){
   validate({paint},{unpackBlocks:true});
   const restore=async source=>{
     const registered=textureSets||sourceMaterials?await renderSceneObjects(source):null;
-    if(textureSets){
-      const slots=registered.textureSlots;
-      if(Object.keys(textureSets).some(name=>name===source.source.material||!Object.hasOwn(slots,name)))throw Error('纹理集与登记的材质槽不匹配');
-    }
-    if(sourceMaterials)checkSourceMaterials(sourceMaterials,source.source.material,registered);
-    if(source.source.format==='glb')for(const [key,state] of Object.entries(paint.surfaceBindings||{})){
-      const sha=state?.modelSha256??(key==='original'?geometry.modelSha256:key);
-      if(sha!==geometry.modelSha256&&!source.source.history?.includes(sha))throw Error('工程副本缺少投放时的历史模型');
-    }
+    const scene=registered&&{
+      textureSlots:Object.keys(registered.textureSlots),materials:registered.materials,transmissionMaterials:registered.transmissionMaterials
+    };
     const doc=paintTemplate(source,paint);
-    if(manifest.modeling){
-      validateModelState(manifest.modeling);
-      doc.modeling=manifest.modeling;
-      if(modelFingerprint(doc)!==geometry.modelFingerprint||
-         doc.source.format==='glb'&&doc.modeling.modelSha256!==geometry.modelSha256)
-        throw Error('建模修改指纹与工程副本不一致');
-    }
+    if(manifest.modeling)doc.modeling=manifest.modeling;
     return forkProject(source.id,doc,manifest.name,{
-      restoredPaintSource:Object.keys(assets).length?folder:undefined
+      restoredPaintSource:Object.keys(assets).length?folder:undefined,restoreCheck:{geometry,scene}
     });
   };
   if(source)return restore(source);

@@ -326,6 +326,17 @@ mod model_binding;
 #[allow(dead_code)]
 #[path = "uv-selection-wasm/src/model_state.rs"]
 mod model_state;
+pub fn validated_model_history_fingerprint(bytes: &[u8]) -> Result<Option<String>, &'static str> {
+    if !model_state::validate(bytes, false) {
+        return Err(model_state::INVALID);
+    }
+    model_state::fingerprint(bytes)
+}
+#[path = "uv-selection-wasm/src/vector_geometry.rs"]
+mod vector_geometry;
+#[path = "uv-selection-wasm/src/source_materials.rs"]
+mod source_materials;
+pub use source_materials::{check_records as check_source_materials, Registered as RegisteredSourceMaterials};
 mod model_update;
 pub use model_update::prepare_glb_update;
 mod model_file_binding;

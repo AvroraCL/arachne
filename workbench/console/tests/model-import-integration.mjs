@@ -172,6 +172,7 @@ async function verifyModelUpdate(){
   assert.equal(modelFile.toString('ascii',0,4),'glTF');
   assert.notEqual(digest(modelFile),digest(glb));
   const authored=await api(paintRoute+'/commands',{revision:modeled.revision,operations:[
+    {op:'sourceMaterial',name:doc.source.material==='表面材料'?'遮挡材料':'表面材料',patch:{roughness:.24}},
     {op:'update',id:painted.paint.layers[0].id,patch:{maskBase:0,values:{...painted.paint.base,color:'#dec04a'}}},
     {op:'stroke',target:'mask',id:painted.paint.layers[0].id,stroke:{
       radius:.12,opacity:1,hardness:.9,value:1,stamps:[[.30,0,.225,0,0,1]]
@@ -179,14 +180,18 @@ async function verifyModelUpdate(){
   ]});
   const mark=authored.paint.layers[0].maskStrokes[0];
   assert.deepEqual(authored.paint.surfaceBindings[mark.surfaceBinding],modeled.modeling);
-  async function projectedPixels(doc){
-    const job=await api(paintRoute+'/preview',{revision:doc.revision,requestId:'surface-'+doc.revision});
-    const bake=await until(async()=>{
-      const result=await api('/api/projects/'+doc.id+'/jobs/'+job.id);
+  async function awaitJob(doc,job,server=origin){
+    return until(async()=>{
+      const result=await api('/api/projects/'+doc.id+'/jobs/'+job.id,undefined,server);
       if(result.status==='failed')throw Error(result.error);
       return result.status==='completed'&&result;
     });
-    const pixels=Buffer.from(await (await fetch(origin+bake.colorUrl)).arrayBuffer());
+  }
+  async function projectedPixels(doc,server=origin){
+    const route='/api/projects/'+doc.id+'/paint';
+    const job=await api(route+'/preview',{revision:doc.revision,requestId:'surface-'+doc.revision},server);
+    const bake=await awaitJob(doc,job,server);
+    const pixels=Buffer.from(await (await fetch(server+bake.colorUrl)).arrayBuffer());
     await fs.writeFile(pathToBake,pixels);
     const sample=JSON.parse(execFileSync(pythonExecutable(),['-c',
       "from PIL import Image;import json,sys;im=Image.open(sys.argv[1]);print(json.dumps([im.getpixel((2048,2048)),im.getpixel((320,320))]))",pathToBake],{encoding:'utf8'}));
@@ -227,9 +232,12 @@ async function verifyModelUpdate(){
   const redo=await api(paintRoute+'/redo',{revision:undo.revision});
   assert.deepEqual(redo.modeling,edited.modeling);
   assert.deepEqual(redo.source,edited.source);
+  const backup=await awaitJob(redo,await api(paintRoute+'/backup',{revision:redo.revision}));
+  assert.equal(backup.portable,true);
+  const bytes=new Uint8Array(await (await fetch(origin+backup.archiveUrl)).arrayBuffer());
   const ready=await api(paintRoute+'/model-state');
   assert.equal(ready.status,'ready');
-  const cacheRoot=path.resolve(path.dirname(redo.source.reviewSource),'../../model-geometry');
+  const cacheRoot=path.join(data,'model-geometry');
   let verifiedFile;
   for(const name of await fs.readdir(cacheRoot)){
     const folder=path.join(cacheRoot,name);
@@ -247,6 +255,49 @@ async function verifyModelUpdate(){
     assert.equal(status.status,'failed');
     assert.match(status.error,/建模缓存文件指纹变化/);
   }
+  // The original workspace is finished. Release its generated 4K caches before
+  // the other workspace rebuilds the same surfaces from its own registration.
+  await fs.rm(cacheRoot,{recursive:true});
+  const clean=await start(path.join(data,'restored-history'));
+  const restore=zip=>fetch(clean+'/api/projects/paint-import',{
+    method:'POST',headers:{Origin:clean,'Content-Type':'application/zip'},body:zip
+  });
+  const {unzipSync,zipSync,strFromU8,strToU8}=await import('three/addons/libs/fflate.module.js');
+  const manifestFile='editable/manifest.json',reportFile='project-report.json';
+  const members=unzipSync(bytes);
+  function modified(edit){
+    const manifest=JSON.parse(strFromU8(members[manifestFile]));
+    const report=JSON.parse(strFromU8(members[reportFile]));
+    edit(manifest);
+    const payload=strToU8(JSON.stringify(manifest));
+    report.editable.geometry=manifest.geometry;
+    report.fileSha256[manifestFile]=digest(payload);
+    return zipSync({...members,[manifestFile]:payload,[reportFile]:strToU8(JSON.stringify(report))},{level:1});
+  }
+  const wrongModel=await restore(modified(manifest=>{manifest.geometry.modelFingerprint='0'.repeat(64);}));
+  assert.equal(wrongModel.status,400);
+  assert.match((await wrongModel.json()).error,/建模修改指纹/);
+  const wrongHistory=await restore(modified(manifest=>{
+    const binding=manifest.paint.surfaceBindings[mark.surfaceBinding];
+    binding.modelSha256='0'.repeat(64);
+    const key=digest(JSON.stringify(binding));
+    delete manifest.paint.surfaceBindings[mark.surfaceBinding];
+    manifest.paint.surfaceBindings[key]=binding;
+    manifest.paint.layers[0].maskStrokes[0].surfaceBinding=key;
+  }));
+  assert.equal(wrongHistory.status,400);
+  assert.match((await wrongHistory.json()).error,/历史模型/);
+  assert.deepEqual(await api('/api/projects',undefined,clean),[]);
+  const imported=await restore(bytes);
+  assert.equal(imported.status,201,imported.ok?'':await imported.text());
+  const copy=await imported.json();
+  const reopened=await api('/api/projects/'+copy.id,undefined,clean);
+  assert.deepEqual(reopened.modeling,redo.modeling);
+  assert.deepEqual(reopened.paint,redo.paint);
+  assert.equal(reopened.source.uvSha256,redo.source.uvSha256);
+  assert.ok(reopened.source.history.includes(oldSha));
+  assert.equal(await projectedPixels(reopened,clean),beforePixels);
+  console.log('PASS portable restore preserves editable modeling, source material overrides and historical 4K projection; rejects changed bindings');
   console.log('PASS GLB update, matching 4K results, undo/redo and rejection of changed cache bytes');
 }
 

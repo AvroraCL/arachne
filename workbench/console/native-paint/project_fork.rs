@@ -22,6 +22,7 @@ struct Request {
     copy_paint_assets: bool,
     paint_assets_source: Option<PathBuf>,
     restored_paint_source: Option<PathBuf>,
+    restore_check: Option<crate::restore_archive::SnapshotCheck>,
     draft: bool,
 }
 
@@ -223,6 +224,9 @@ impl Drop for Stage {
 }
 
 fn execute(projects: &Path, mut request: Request) -> Result<Fork> {
+    if let Some(check) = &request.restore_check {
+        check.validate(&request.snapshot)?;
+    }
     let id = Uuid::new_v4().to_string();
     let mut stage = Stage::create(projects)?;
     let assets = stage.directory.as_ref().unwrap().join("assets");
