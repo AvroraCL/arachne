@@ -9,12 +9,13 @@ from blender_fingerprint import uv_fingerprint
 from blender_material_channels import apply_channels
 from blender_material_graph import apply_material_graph
 from blender_camera_framing import configure_render_camera
-from blender_render_settings import apply_render_settings, effective_render_settings
+from blender_render_settings import apply_render_settings, observe_render_settings
 from blender_cycles_devices import choose_cycles_device
 from blender_render_lighting import apply_render_lighting
 from blender_render_passes import configure_render_passes
 from blender_render_visibility import apply_render_visibility
 from blender_render_region import apply_render_region
+from blender_shader_nodes import read_blender_plan
 
 cfg = json.loads(Path(sys.argv[sys.argv.index('--') + 1]).read_bytes())
 out = Path(cfg['out'])
@@ -33,8 +34,7 @@ tex=material.node_tree.nodes.new('ShaderNodeTexImage');tex.image=bpy.data.images
 material.node_tree.links.new(tex.outputs['Color'],bsdf.inputs['Base Color'])
 channel_report=apply_channels(material,bsdf,cfg.get('channels'))
 node_material=apply_material_graph(material,cfg.get('nodeMaterial'))
-settings=cfg['settings'];light_paths=apply_render_settings(scene,settings,cfg.get('renderAppearance'))
-file_format=scene.render.image_settings.file_format
+settings=cfg['settings'];observations=apply_render_settings(scene,settings,cfg.get('renderAppearance'))
 scene.render.filepath=str(out / cfg['primaryOutput'])
 framing=configure_render_camera(scene,settings,cfg.get('renderOptics'))
 if scene.camera is None:raise ValueError('No source or requested render camera')
@@ -49,21 +49,20 @@ except Exception as e:
         raise
     fallback=str(e);device='CPU';devices=[];scene.cycles.device='CPU'
     bpy.ops.render.render(write_still=True)
-effective=effective_render_settings(scene,light_paths)
-if file_format=='OPEN_EXR':
+observed=observe_render_settings(scene,observations)
+preview=observed['preview']
+if preview:
     # Save the same render buffer with the scene's display transform for the UI.
     image=scene.render.image_settings
-    image.file_format='PNG'
-    image.color_depth='8'
-    image.color_mode=effective['colorMode']
-    image.color_management='FOLLOW_SCENE'
-    bpy.data.images['Render Result'].save_render(str(out/'cycles.png'),scene=scene)
-(out / 'scene-observed.json').write_text(json.dumps({
+    for attribute, value in preview['assignments']:
+        setattr(image, attribute, value)
+    bpy.data.images['Render Result'].save_render(str(out/preview['file']),scene=scene)
+read_blender_plan('arachne_write_cycles_observation_v1', {'out':str(out), 'observation':{
     'uv_before': before, 'uv_after': uv_fingerprint(scene),
     'frame': [scene.render.resolution_x, scene.render.resolution_y],
     'actual': {'channels': channel_report, 'engine': scene.render.engine, 'samples': scene.cycles.samples,
                'denoising': scene.cycles.use_denoising, 'device': device, 'devices': devices,
-               'gpu_fallback': fallback, 'render_effective': effective, 'camera_framing': framing,
+               'gpu_fallback': fallback, 'render_effective': observed['effective'], 'camera_framing': framing,
                'passes': passes, 'render_region': region, 'render_visibility': render_visibility,
                'nodeMaterial': node_material, 'lighting': lighting},
-}), encoding='utf-8')
+}})

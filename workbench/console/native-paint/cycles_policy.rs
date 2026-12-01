@@ -1,6 +1,10 @@
 //! Select Cycles defaults and fallback behavior before applying Blender RNA.
 
-use crate::{blender_json::return_plan, cycles_light_paths};
+use crate::{
+    blender_json::return_plan,
+    cycles_light_paths,
+    cycles_outputs::{DISPLAY_BIT_DEPTH, DISPLAY_FILE},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::slice::from_raw_parts;
@@ -39,11 +43,75 @@ fn device_policy(platform: &str, request: Device) -> DevicePolicy {
 }
 
 type Assignment = (&'static str, &'static str, Value);
+type Reading = (&'static str, &'static str, &'static str);
+
+const EFFECTIVE: [Reading; 7] = [
+    ("adaptive", "cycles", "use_adaptive_sampling"),
+    ("noiseThreshold", "cycles", "adaptive_threshold"),
+    ("maxBounces", "cycles", "max_bounces"),
+    ("transparent", "render", "film_transparent"),
+    ("colorMode", "image", "color_mode"),
+    ("fileFormat", "image", "file_format"),
+    ("bitDepth", "image", "color_depth"),
+];
+
+const APPEARANCE: [Reading; 5] = [
+    ("viewTransform", "view", "view_transform"),
+    ("look", "view", "look"),
+    ("exposure", "view", "exposure"),
+    ("gamma", "view", "gamma"),
+    ("displayDevice", "display", "display_device"),
+];
+
+fn light_paths() -> impl Iterator<Item = Reading> {
+    cycles_light_paths::FIELDS
+        .iter()
+        .map(|field| (field.key, "cycles", field.property))
+}
+
+fn read_values(
+    properties: impl IntoIterator<Item = Reading>,
+    values: &mut impl Iterator<Item = Value>,
+) -> Value {
+    Value::Object(
+        properties
+            .into_iter()
+            .zip(values)
+            .map(|((key, _, _), value)| (key.to_owned(), value))
+            .collect(),
+    )
+}
+
+fn observe(values: Vec<Value>) -> Result<Value> {
+    if values.len() != EFFECTIVE.len() + cycles_light_paths::FIELDS.len() + APPEARANCE.len() {
+        return Err(INVALID);
+    }
+    let mut values = values.into_iter();
+    let mut effective = read_values(EFFECTIVE, &mut values);
+    effective["lightPaths"] = read_values(light_paths(), &mut values);
+    effective["colorManagement"] = read_values(APPEARANCE, &mut values);
+    let depth = effective["bitDepth"]
+        .as_str()
+        .ok_or(INVALID)?
+        .parse::<u8>()
+        .map_err(|_| INVALID)?;
+    effective["bitDepth"] = json!(depth);
+    let color_mode = effective["colorMode"].as_str().ok_or(INVALID)?;
+    let preview = (effective["fileFormat"] == "OPEN_EXR").then(|| {
+        json!({
+            "file": DISPLAY_FILE,
+            "assignments": [["file_format", "PNG"], ["color_depth", &DISPLAY_BIT_DEPTH.to_string()],
+                ["color_mode", color_mode],
+                ["color_management", "FOLLOW_SCENE"]],
+        })
+    });
+    Ok(json!({ "effective": effective, "preview": preview }))
+}
 
 #[derive(Serialize)]
 struct RenderPolicy {
     assignments: Vec<Assignment>,
-    light_paths: Vec<(&'static str, &'static str)>,
+    observations: Vec<(&'static str, &'static str)>,
 }
 
 fn render_policy(
@@ -150,9 +218,11 @@ fn render_policy(
     }
     Ok(RenderPolicy {
         assignments,
-        light_paths: cycles_light_paths::FIELDS
-            .iter()
-            .map(|field| (field.key, field.property))
+        observations: EFFECTIVE
+            .into_iter()
+            .chain(light_paths())
+            .chain(APPEARANCE)
+            .map(|(_, target, property)| (target, property))
             .collect(),
     })
 }
@@ -169,6 +239,9 @@ enum Request {
         appearance: Option<Value>,
         source_transparent: bool,
         preview: bool,
+    },
+    Observe {
+        values: Vec<Value>,
     },
 }
 
@@ -199,6 +272,7 @@ pub unsafe extern "C" fn arachne_cycles_render_policy_v1(
                     render_policy(&settings, appearance.as_ref(), source_transparent, preview)?;
                 Ok(serde_json::to_vec(&policy))
             }
+            Request::Observe { values } => Ok(serde_json::to_vec(&observe(values)?)),
         });
     return_plan(reply, size)
 }
@@ -263,7 +337,17 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(policy.light_paths.len(), 10);
+        assert_eq!(
+            policy
+                .observations
+                .iter()
+                .filter(|&&(target, prop)| target == "cycles"
+                    && cycles_light_paths::FIELDS
+                        .iter()
+                        .any(|field| field.property == prop))
+                .count(),
+            10
+        );
         assert!(policy
             .assignments
             .contains(&("cycles", "diffuse_bounces", json!(4.0))));

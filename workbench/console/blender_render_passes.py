@@ -1,7 +1,7 @@
 """Write scene-linear auxiliary passes from the same native Cycles render."""
 import bpy
 
-from blender_shader_nodes import read_blender_plan
+from blender_shader_nodes import create_shader_nodes, read_blender_plan, shader_links
 
 
 def supports_render_passes():
@@ -16,39 +16,29 @@ def configure_render_passes(scene, selected, directory):
         return None
     if not supports_render_passes():
         raise RuntimeError('此 Blender 版本不支持工作台的多层 EXR 渲染通道')
-    plan = read_blender_plan('arachne_blender_render_pass_plan_v1', selected)
     view_layer = bpy.context.view_layer
-    for entry in plan['layers']:
-        if entry['enable'] is not None:
-            setattr(view_layer, entry['enable'], True)
     group = scene.compositing_node_group if scene.render.use_compositing else None
-    created = group is None
-    if created:
-        group = bpy.data.node_groups.new('Arachne · Render Passes', 'CompositorNodeTree')
+    plan = read_blender_plan('arachne_blender_render_pass_plan_v1', {
+        'selected': selected, 'directory': str(directory),
+        'viewLayer': view_layer.name, 'existingCompositor': group is not None,
+    })
+    for attribute in plan['enable']:
+        setattr(view_layer, attribute, True)
+    if plan['group']:
+        setup = plan['group']
+        group = bpy.data.node_groups.new(setup['name'], setup['kind'])
         scene.compositing_node_group = group
+        group.interface.new_socket(name=setup['output'], in_out='OUTPUT', socket_type='NodeSocketColor')
     scene.render.use_compositing = True
-    layers = group.nodes.new('CompositorNodeRLayers')
-    layers.layer = view_layer.name
-    layers.label = 'Arachne · Render Layers'
-    if created:
-        group.interface.new_socket(name='Image', in_out='OUTPUT', socket_type='NodeSocketColor')
-        composite = group.nodes.new('NodeGroupOutput')
-        composite.location = (315, 130)
-        group.links.new(layers.outputs['Image'], composite.inputs['Image'])
-    file_output = group.nodes.new('CompositorNodeOutputFile')
-    file_output.label = 'Arachne · Linear EXR Passes'
-    file_output.location = (315, -65)
-    file_output.directory = str(directory)
-    file_output.file_name = plan['stem']
-    file_output.save_as_render = False
-    file_output.use_file_extension = True
-    for attr, value in plan['format']:
-        setattr(file_output.format, attr, value)
-    for entry in plan['layers']:
-        output, layer = entry['output'], entry['layer']
-        socket = layers.outputs.get(output)
+    nodes = create_shader_nodes(lambda entry: group.nodes.new(entry['kind']), plan['nodes'])
+    file_output = nodes[plan['fileNode']]
+    for output in plan['required']:
+        socket = nodes[0].outputs.get(output)
         if socket is None or not socket.enabled:
             raise RuntimeError('Cycles 未提供已选渲染通道：' + output)
-        file_output.file_output_items.new(entry['kind'], layer)
-        group.links.new(socket, file_output.inputs[layer])
-    return {'file': plan['file'], 'selected': selected, 'viewLayer': view_layer.name, 'bitDepth': plan['bitDepth']}
+    for attr, value in plan['format']:
+        setattr(file_output.format, attr, value)
+    for kind, layer in plan['files']:
+        file_output.file_output_items.new(kind, layer)
+    shader_links(group, nodes, plan['links'])
+    return plan['report']

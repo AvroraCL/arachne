@@ -2,6 +2,11 @@
 from blender_shader_nodes import read_blender_plan
 
 
+def render_objects(scene):
+    return {'render': scene.render, 'image': scene.render.image_settings,
+            'cycles': scene.cycles, 'view': scene.view_settings, 'display': scene.display_settings}
+
+
 def apply_render_settings(scene, settings, appearance=None, *, preview=False):
     plan = read_blender_plan('arachne_cycles_render_policy_v1', {
         'operation': 'settings',
@@ -10,23 +15,15 @@ def apply_render_settings(scene, settings, appearance=None, *, preview=False):
         'source_transparent': scene.render.film_transparent,
         'preview': preview,
     })
-    objects = {'render': scene.render, 'image': scene.render.image_settings,
-               'cycles': scene.cycles, 'view': scene.view_settings}
+    objects = render_objects(scene)
     for target, attribute, value in plan['assignments']:
         setattr(objects[target], attribute, value)
-    return plan['light_paths']
+    return plan['observations']
 
 
-def effective_render_settings(scene, light_paths):
-    view = scene.view_settings
-    return {'adaptive': scene.cycles.use_adaptive_sampling,
-            'noiseThreshold': scene.cycles.adaptive_threshold,
-            'maxBounces': scene.cycles.max_bounces,
-            'lightPaths': {key: getattr(scene.cycles, prop) for key, prop in light_paths},
-            'transparent': scene.render.film_transparent,
-            'colorMode': scene.render.image_settings.color_mode,
-            'fileFormat': scene.render.image_settings.file_format,
-            'bitDepth': int(scene.render.image_settings.color_depth),
-            'colorManagement': {'viewTransform': view.view_transform, 'look': view.look,
-                                'exposure': view.exposure, 'gamma': view.gamma,
-                                'displayDevice': scene.display_settings.display_device}}
+def observe_render_settings(scene, observations):
+    objects = render_objects(scene)
+    return read_blender_plan('arachne_cycles_render_policy_v1', {
+        'operation': 'observe',
+        'values': [getattr(objects[target], attribute) for target, attribute in observations],
+    })
