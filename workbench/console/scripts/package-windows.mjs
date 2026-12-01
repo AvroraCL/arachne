@@ -62,7 +62,6 @@ async function stageWorkbench(workspace,hostTool){
     if((await read(path.join(dependency,'package.json'))).version!==version)throw Error('Unexpected dependency version: '+name);
     await tree(dependency,path.join(target,'node_modules',name));
   }
-  run(hostTool,['stage-release-blender',root,workspace]);
   for(const name of ['workspace-paths.json','LICENSE','THIRD_PARTY.md'])
     await copy(path.join(workspaceRoot,name),path.join(workspace,name));
 }

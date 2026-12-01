@@ -70,8 +70,7 @@ mod macos {
 }
 
 /// Hide the windows owned by the current Blender worker on its main thread.
-#[no_mangle]
-pub extern "C" fn arachne_cycles_hide_worker_windows_v1() -> bool {
+pub(crate) fn hide_worker_windows() -> bool {
     #[cfg(target_os = "macos")]
     {
         macos::hide()

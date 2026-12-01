@@ -10,6 +10,32 @@ pub(crate) type Py = *mut c_void;
 pub(crate) type Name = *const c_char;
 
 #[repr(C)]
+pub(crate) struct Method {
+    name: Name,
+    function: unsafe extern "C" fn(Py, Py) -> Py,
+    flags: c_int,
+    doc: Name,
+}
+
+// Method definitions are immutable and their name pointers refer to static strings.
+unsafe impl Sync for Method {}
+
+impl Method {
+    pub(crate) const fn new(
+        name: &'static CStr,
+        callback: unsafe extern "C" fn(Py, Py) -> Py,
+        args: bool,
+    ) -> Self {
+        Self {
+            name: name.as_ptr(),
+            function: callback,
+            flags: if args { 1 } else { 4 },
+            doc: std::ptr::null(),
+        }
+    }
+}
+
+#[repr(C)]
 struct PyBuffer {
     data: *mut c_void,
     owner: Py,
@@ -56,6 +82,10 @@ macro_rules! python_api {
 }
 
 python_api! {
+    define_callback: unsafe extern "C" fn(*const Method, Py, Py) -> Py = b"PyCFunction_NewEx",
+    capsule_new: unsafe extern "C" fn(Py, Name, unsafe extern "C" fn(Py)) -> Py = b"PyCapsule_New",
+    capsule_pointer: unsafe extern "C" fn(Py, Name) -> Py = b"PyCapsule_GetPointer",
+    restore: unsafe extern "C" fn(Py, Py, Py) = b"PyErr_Restore",
     view_from_object: unsafe extern "C" fn(Py) -> Py = b"PyMemoryView_FromObject",
     get_buffer: unsafe extern "C" fn(Py, *mut PyBuffer, c_int) -> c_int = b"PyObject_GetBuffer",
     release_buffer: unsafe extern "C" fn(*mut PyBuffer) = b"PyBuffer_Release",
@@ -102,6 +132,29 @@ impl Api {
     pub(crate) fn own(&self, pointer: Py) -> Result<Object<'_>> {
         let pointer = NonNull::new(pointer).ok_or(BLENDER_ERROR)?;
         Ok(Object { api: self, pointer })
+    }
+
+    pub(crate) fn callback(
+        &self,
+        method: &'static Method,
+        state: &Object<'_>,
+    ) -> Result<Object<'_>> {
+        self.own(unsafe { (self.define_callback)(method, state.raw(), null_mut()) })
+    }
+
+    /// The caller provides a live pointer and a destructor that releases it.
+    pub(crate) unsafe fn capsule(
+        &self,
+        pointer: Py,
+        name: &'static CStr,
+        drop: unsafe extern "C" fn(Py),
+    ) -> Result<Object<'_>> {
+        self.own(unsafe { (self.capsule_new)(pointer, name.as_ptr(), drop) })
+    }
+
+    pub(crate) fn capsule_pointer(&self, capsule: Py, name: &CStr) -> Result<NonNull<c_void>> {
+        NonNull::new(unsafe { (self.capsule_pointer)(capsule, name.as_ptr()) })
+            .ok_or_else(|| BLENDER_ERROR.into())
     }
 
     pub(crate) fn import(&self, name: &CStr) -> Result<Object<'_>> {
@@ -162,21 +215,31 @@ impl Api {
         !unsafe { (self.pending)() }.is_null()
     }
 
+    fn fetch_error(&self) -> [Option<Object<'_>>; 3] {
+        let [mut kind, mut detail, mut trace] = [null_mut(); 3];
+        unsafe { (self.fetch)(&mut kind, &mut detail, &mut trace) };
+        [kind, detail, trace].map(|pointer| self.own(pointer).ok())
+    }
+
     pub(crate) fn take_error_message(&self, class: &Object<'_>) -> Result<Option<String>> {
         if !self.error_pending() || unsafe { (self.matches)(class.raw()) } == 0 {
             return Ok(None);
         }
-        let [mut kind, mut detail, mut trace] = [null_mut(); 3];
-        // Fetch transfers each reference. Normalize it before taking str(error).
-        unsafe {
-            (self.fetch)(&mut kind, &mut detail, &mut trace);
-            (self.normalize)(&mut kind, &mut detail, &mut trace);
+        self.error_message()
+    }
+
+    pub(crate) fn error_message(&self) -> Result<Option<String>> {
+        if !self.error_pending() {
+            return Ok(None);
         }
+        let [mut kind, mut detail, mut trace] = self
+            .fetch_error()
+            .map(|object| object.map_or(null_mut(), Object::into_raw));
+        unsafe { (self.normalize)(&mut kind, &mut detail, &mut trace) };
         let _kind = self.own(kind).ok();
         let _trace = self.own(trace).ok();
         let detail = self.own(detail)?;
-        let text = self.own(unsafe { (self.stringify)(detail.raw()) })?;
-        Ok(Some(text.text()?.to_owned()))
+        Ok(Some(detail.stringify()?.text()?.to_owned()))
     }
 
     pub(crate) fn discard_error(&self, allowed: &[Object<'_>]) -> bool {
@@ -225,6 +288,36 @@ impl Drop for Object<'_> {
 impl<'py> Object<'py> {
     pub(crate) fn raw(&self) -> Py {
         self.pointer.as_ptr()
+    }
+
+    pub(crate) fn into_raw(self) -> Py {
+        ManuallyDrop::new(self).raw()
+    }
+
+    pub(crate) fn stringify(&self) -> Result<Self> {
+        self.api.own(unsafe { (self.api.stringify)(self.raw()) })
+    }
+
+    pub(crate) fn with_context<T>(
+        &self,
+        none: &Self,
+        apply: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let exit = self.attr(c"__exit__")?;
+        self.method(c"__enter__", &[])?;
+        let result = apply();
+        let error = self.api.fetch_error();
+        exit.call(
+            &error.each_ref().map(|entry| entry.as_ref().unwrap_or(none)),
+            &[],
+        )?;
+        if error[0].is_some() {
+            let [kind, detail, trace] =
+                error.map(|object| object.map_or(null_mut(), Object::into_raw));
+            // The Blender context manager restores context and returns None.
+            unsafe { (self.api.restore)(kind, detail, trace) };
+        }
+        result
     }
 
     pub(crate) fn attr(&self, name: &CStr) -> Result<Self> {

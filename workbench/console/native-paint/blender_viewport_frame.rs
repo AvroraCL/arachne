@@ -1,24 +1,12 @@
 //! Read back and publish the camera region of Blender's rendered viewport.
 
 use crate::{
-    blender_api::{Api, Object, Py, Result},
-    cycles_capture::{capture_geometry, Capture, FramePublisher},
-    registration_cache::write_error,
+    blender_api::{Api, Object, Result},
+    blender_viewport_worker::{defer_redraw, emit, publisher, schedule_hide},
+    cycles_capture::{capture_geometry, Capture},
 };
 use serde_json::json;
-use std::{
-    ffi::c_void,
-    io::{self, Write},
-    ptr::NonNull,
-    time::Instant,
-};
-
-fn redraw(state: &Object<'_>, api: &Api, first: bool) -> Result<()> {
-    state
-        .attr(c"defer_redraw")?
-        .call(&[], &[(c"first_frame", &api.boolean(first)?)])?;
-    Ok(())
-}
+use std::time::Instant;
 
 fn rectangle(
     api: &Api,
@@ -90,9 +78,9 @@ fn encoded_image<'py>(
     Ok(image)
 }
 
-// The Python window owns the publisher. Its draw and timer callbacks are on
+// The viewport state owns the publisher. Its draw and timer callbacks are on
 // Blender's main thread. No mutable publisher borrow may span a call into bpy.
-unsafe fn capture<'py>(
+pub(crate) fn capture<'py>(
     api: &'py Api,
     state: &Object<'py>,
     context: &Object<'py>,
@@ -109,18 +97,12 @@ unsafe fn capture<'py>(
     let bpy = api.import(c"bpy")?;
     if !state.attr(c"window_hidden")?.truth()? {
         state.set(c"window_hidden", &api.boolean(true)?)?;
-        bpy.attr(c"app")?.attr(c"timers")?.attr(c"register")?.call(
-            &[&state.attr(c"hide_worker_windows")?],
-            &[(c"first_interval", &api.number(0.01)?)],
-        )?;
+        schedule_hide(api, state)?;
     }
-    let mut publisher = NonNull::new(
-        usize::try_from(state.attr(c"publisher")?.unsigned()?)? as *mut FramePublisher
-    )
-    .ok_or("Cycles 视口帧目录无效")?;
+    let mut publisher = publisher(api, state)?;
     let gate = unsafe { publisher.as_mut() }.capture(Instant::now());
     if gate != 0 {
-        return redraw(state, api, gate == 1);
+        return defer_redraw(api, state, gate == 1);
     }
     let fb = api
         .import(c"gpu")?
@@ -141,7 +123,7 @@ unsafe fn capture<'py>(
             .set(c"view_camera_zoom", &api.number(crop.zoom)?)?;
         state.set(c"fit_border", &api.boolean(false)?)?;
         unsafe { publisher.as_mut() }.skip_draw();
-        return redraw(state, api, true);
+        return defer_redraw(api, state, true);
     }
     let x = viewport.index(0)?.signed()? + i64::from(crop.left);
     let y = viewport.index(1)?.signed()? + i64::from(crop.bottom);
@@ -196,33 +178,5 @@ unsafe fn capture<'py>(
         "device": state.attr(c"device")?.text()?, "quality": state.attr(c"options")?.text()?,
         "session": state.attr(c"session_id")?.text()?, "sha256": digest,
     });
-    writeln!(io::stdout().lock(), "ARACHNE_CYCLES_VIEW {frame}")?;
-    Ok(())
-}
-
-/// # Safety
-/// Call on Blender's main thread with the GIL held and live CPython and
-/// Python objects. The viewport owns a live FramePublisher. Error is writable
-/// for the stated capacity.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_blender_viewport_frame_v1(
-    python: *mut c_void,
-    viewport: Py,
-    context: Py,
-    session: Py,
-    error: *mut u8,
-    capacity: usize,
-) -> usize {
-    let result = (|| {
-        let api = unsafe { Api::load(python) }?;
-        let viewport = unsafe { api.borrow(viewport) }?;
-        let context = unsafe { api.borrow(context) }?;
-        let session = unsafe { api.borrow(session) }?;
-        let result = unsafe { capture(&api, &viewport, &context, &session) };
-        if api.error_pending() {
-            return Ok(()); // PyDLL raises the original Blender exception.
-        }
-        result
-    })();
-    write_error(result, error, capacity)
+    emit(frame)
 }

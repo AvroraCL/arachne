@@ -1,13 +1,12 @@
 //! Prepare a Cycles viewport readback rectangle and identify completed frames.
 
-use crate::cycles_viewport_plan::CommandInbox;
+use crate::cycles_viewport_plan::{CommandInbox, Plan};
 use crate::render_png::fingerprint_render_png;
 use std::collections::hash_map::DefaultHasher;
-use std::ffi::{c_char, CStr};
 use std::fs;
 use std::hash::Hasher;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::slice::from_raw_parts;
 use std::time::{Duration, Instant};
 
@@ -110,7 +109,7 @@ pub struct FramePublisher {
 }
 
 impl FramePublisher {
-    fn new(folder: PathBuf) -> Self {
+    pub(crate) fn new(folder: PathBuf) -> Self {
         Self {
             inbox: CommandInbox::new(&folder),
             folder,
@@ -179,89 +178,49 @@ impl FramePublisher {
     }
 }
 
-/// # Safety
-/// The folder parameter is a readable NUL-terminated UTF-8 path. The caller
-/// must release a non-null result with arachne_cycles_frame_publisher_free_v1.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_cycles_frame_publisher_v1(
-    folder: *const c_char,
-) -> *mut FramePublisher {
-    let Ok(folder) = (unsafe { CStr::from_ptr(folder) }).to_str() else {
-        return std::ptr::null_mut();
-    };
-    Box::into_raw(Box::new(FramePublisher::new(Path::new(folder).to_owned())))
-}
-
-/// # Safety
-/// The pointer was returned by arachne_cycles_frame_publisher_v1 and is no
-/// longer in use. Release it exactly once.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_cycles_frame_publisher_free_v1(publisher: *mut FramePublisher) {
-    drop(unsafe { Box::from_raw(publisher) });
-}
-
-#[no_mangle]
-pub extern "C" fn arachne_cycles_frame_command_v1(
-    publisher: &mut FramePublisher,
-    sequence: u64,
-    revision: u64,
-    skip_draw: bool,
-) {
-    publisher.sequence = sequence;
-    publisher.revision = revision;
-    publisher.skip_draw = skip_draw;
-}
-
-/// A zero delay means that no additional timer needs to be registered.
-#[no_mangle]
-pub extern "C" fn arachne_cycles_schedule_redraw_v1(
-    publisher: &mut FramePublisher,
-    first: bool,
-) -> f64 {
-    if first && !publisher.first_redraw_pending {
-        publisher.first_redraw_pending = true;
-        return FIRST_REDRAW_DELAY;
+impl FramePublisher {
+    pub(crate) fn command(&mut self, sequence: u64, revision: u64, skip_draw: bool) {
+        self.sequence = sequence;
+        self.revision = revision;
+        self.skip_draw = skip_draw;
     }
-    if !first && !publisher.sample_redraw_pending && !publisher.first_redraw_pending {
-        publisher.sample_redraw_pending = true;
-        return SAMPLE_REDRAW_DELAY;
+
+    pub(crate) fn schedule_redraw(&mut self, first: bool) -> Option<f64> {
+        if first && !self.first_redraw_pending {
+            self.first_redraw_pending = true;
+            return Some(FIRST_REDRAW_DELAY);
+        }
+        if !first && !self.sample_redraw_pending && !self.first_redraw_pending {
+            self.sample_redraw_pending = true;
+            return Some(SAMPLE_REDRAW_DELAY);
+        }
+        None
     }
-    0.0
+
+    pub(crate) fn redraw_ready(&mut self, first: bool, paused: bool) -> bool {
+        if first {
+            self.first_redraw_pending = false;
+        } else {
+            self.sample_redraw_pending = false;
+        }
+        !paused
+    }
+
+    pub(crate) fn poll(
+        &mut self,
+        has_device: bool,
+        exists: &mut bool,
+    ) -> crate::blender_api::Result<Option<(Plan, Vec<u8>)>> {
+        self.inbox.poll(has_device, exists)
+    }
 }
 
-#[no_mangle]
-pub extern "C" fn arachne_cycles_redraw_ready_v1(
-    publisher: &mut FramePublisher,
-    first: bool,
-    paused: bool,
-) -> bool {
-    if first {
-        publisher.first_redraw_pending = false;
-    } else {
-        publisher.sample_redraw_pending = false;
-    }
-    !paused
-}
-
-#[no_mangle]
-pub extern "C" fn arachne_cycles_command_poll_delay_v1(command_exists: bool, paused: bool) -> f64 {
+pub(crate) fn poll_delay(command_exists: bool, paused: bool) -> f64 {
     match (command_exists, paused) {
         (false, _) => 0.03,
         (true, true) => 0.025,
         (true, false) => 0.016,
     }
-}
-
-/// A null result means the command file is absent or has no newer command.
-/// Free a non-null result with arachne_free_document_png_v1 and size.
-#[no_mangle]
-pub extern "C" fn arachne_cycles_viewport_command_v1(
-    publisher: &mut FramePublisher,
-    has_device: bool,
-    exists: &mut bool,
-    size: &mut usize,
-) -> *mut u8 {
-    publisher.inbox.ffi_poll(has_device, exists, size)
 }
 
 #[cfg(test)]
@@ -288,19 +247,19 @@ mod tests {
     fn capture_defers_samples_but_never_delays_a_new_camera_command() {
         let mut publisher = FramePublisher::new(PathBuf::new());
         let now = Instant::now();
-        arachne_cycles_frame_command_v1(&mut publisher, 1, 3, true);
+        publisher.command(1, 3, true);
         assert_eq!(publisher.capture(now), 1);
         assert_eq!(publisher.capture(now), 0);
         publisher.published_sequence = 1;
         assert_eq!(publisher.capture(now), 2);
         assert_eq!(publisher.capture(now + CAPTURE_INTERVAL), 0);
-        arachne_cycles_frame_command_v1(&mut publisher, 2, 3, false);
+        publisher.command(2, 3, false);
         assert_eq!(publisher.capture(now + CAPTURE_INTERVAL), 0);
         assert_eq!(publisher.reserve(&[0.0, -0.0]), 0);
         assert_eq!(publisher.reserve(&[0.25, 1.0]), 1);
         assert_eq!(publisher.reserve(&[0.25, 1.0]), 0);
         assert_eq!(publisher.reserve(&[0.25, 0.5]), 2);
-        arachne_cycles_frame_command_v1(&mut publisher, 3, 4, false);
+        publisher.command(3, 4, false);
         assert_eq!(publisher.reserve(&[0.25, 0.5]), 3);
     }
 
@@ -308,22 +267,19 @@ mod tests {
     fn a_pending_sample_does_not_block_the_first_redraw() {
         let mut publisher = FramePublisher::new(PathBuf::new());
         assert_eq!(
-            arachne_cycles_schedule_redraw_v1(&mut publisher, false),
+            publisher.schedule_redraw(false).unwrap_or(0.0),
             SAMPLE_REDRAW_DELAY
         );
         assert_eq!(
-            arachne_cycles_schedule_redraw_v1(&mut publisher, true),
+            publisher.schedule_redraw(true).unwrap_or(0.0),
             FIRST_REDRAW_DELAY
         );
-        assert_eq!(arachne_cycles_schedule_redraw_v1(&mut publisher, true), 0.0);
+        assert_eq!(publisher.schedule_redraw(true).unwrap_or(0.0), 0.0);
+        assert_eq!(publisher.schedule_redraw(false).unwrap_or(0.0), 0.0);
+        assert!(!publisher.redraw_ready(true, true));
+        assert!(publisher.redraw_ready(false, false));
         assert_eq!(
-            arachne_cycles_schedule_redraw_v1(&mut publisher, false),
-            0.0
-        );
-        assert!(!arachne_cycles_redraw_ready_v1(&mut publisher, true, true));
-        assert!(arachne_cycles_redraw_ready_v1(&mut publisher, false, false));
-        assert_eq!(
-            arachne_cycles_schedule_redraw_v1(&mut publisher, false),
+            publisher.schedule_redraw(false).unwrap_or(0.0),
             SAMPLE_REDRAW_DELAY
         );
         assert_eq!(arachne_cycles_command_poll_delay_v1(false, false), 0.03);
@@ -352,7 +308,7 @@ mod tests {
             std::env::temp_dir().join(format!("arachne-frame-{}-{id}", std::process::id()));
         fs::create_dir(&folder)?;
         let mut publisher = FramePublisher::new(folder.clone());
-        arachne_cycles_frame_command_v1(&mut publisher, 1, 1, false);
+        publisher.command(1, 1, false);
         for number in 1..=RETAINED_FRAMES + 1 {
             assert_eq!(publisher.reserve(&[number as f32]), number);
             fs::write(publisher.path(number), &bytes)?;

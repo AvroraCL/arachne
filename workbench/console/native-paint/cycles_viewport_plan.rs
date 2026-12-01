@@ -1,6 +1,6 @@
 //! Read each viewport command once and determine which Blender properties must change.
-use crate::blender_json::{equal_value, return_plan};
-use serde::{Deserialize, Serialize};
+use crate::blender_json::equal_value;
+use serde::Deserialize;
 use serde_json::Value;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
@@ -96,7 +96,11 @@ impl CommandInbox {
         }
     }
 
-    fn poll(&mut self, has_device: bool, exists: &mut bool) -> Result<Option<Vec<u8>>> {
+    pub(crate) fn poll(
+        &mut self,
+        has_device: bool,
+        exists: &mut bool,
+    ) -> Result<Option<(Plan, Vec<u8>)>> {
         *exists = false;
         let meta = match fs::metadata(&self.path) {
             Ok(meta) => meta,
@@ -124,39 +128,12 @@ impl CommandInbox {
         let sequence = command.sequence;
         let state = command.state();
         let plan = plan(self.previous.as_ref(), &state, has_device);
-        // The adapter still needs the complete Blender command. Reuse its
-        // original bytes rather than serializing material and asset data twice.
-        let mut output = Vec::with_capacity(bytes.len() + 256);
-        output.extend_from_slice(b"{\"plan\":");
-        serde_json::to_writer(&mut output, &plan)?;
-        output.extend_from_slice(b",\"command\":");
-        output.extend_from_slice(&bytes);
-        output.push(b'}');
         self.sequence = sequence;
         self.previous = Some(state);
-        Ok(Some(output))
-    }
-
-    pub(crate) fn ffi_poll(
-        &mut self,
-        has_device: bool,
-        exists: &mut bool,
-        size: &mut usize,
-    ) -> *mut u8 {
-        let output = match self.poll(has_device, exists) {
-            Ok(Some(bytes)) => Ok(bytes),
-            Ok(None) => {
-                *size = 0;
-                return std::ptr::null_mut();
-            }
-            Err(error) => serde_json::to_vec(&serde_json::json!({"error": error.to_string()})),
-        };
-        return_plan(Ok(output), size)
+        Ok(Some((plan, bytes)))
     }
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub(crate) struct Plan {
     pub(crate) reload_scene: bool,
     pub(crate) update_material: bool,

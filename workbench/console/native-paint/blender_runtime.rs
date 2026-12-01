@@ -86,18 +86,6 @@ pub(crate) fn executable(platform: &str) -> OsString {
     }
 }
 
-pub(crate) fn script_args(
-    script: &Path,
-    factory: bool,
-    windowed: bool,
-    args: impl IntoIterator<Item = OsString>,
-) -> Vec<OsString> {
-    let mut command = startup_args(factory, windowed);
-    command.extend(["--python".into(), script.as_os_str().into(), "--".into()]);
-    command.extend(args);
-    command
-}
-
 fn startup_args(factory: bool, windowed: bool) -> Vec<OsString> {
     let mut command = Vec::new();
     if windowed {
@@ -147,12 +135,12 @@ pub(crate) fn native_capture_args(folder: &Path, guides: bool) -> std::io::Resul
 }
 
 fn native_args(entry: &str, argument: &OsStr) -> std::io::Result<Vec<OsString>> {
-    let mut args = native_entry_args(entry, true)?;
+    let mut args = native_entry_args(entry, true, false)?;
     args.push(argument.into());
     Ok(args)
 }
 
-fn native_entry_args(entry: &str, factory: bool) -> std::io::Result<Vec<OsString>> {
+fn native_entry_args(entry: &str, factory: bool, windowed: bool) -> std::io::Result<Vec<OsString>> {
     // PyDLL keeps the interpreter lock while Rust makes in-process bpy calls.
     const BOOTSTRAP: &str = r#"
 import ctypes, sys
@@ -176,7 +164,7 @@ if size:
             "libarachne_paint.so"
         })
     };
-    let mut command = startup_args(factory, false);
+    let mut command = startup_args(factory, windowed);
     command.extend([
         "--python-expr".into(), BOOTSTRAP.into(), "--".into(),
         kernel.into_os_string(), entry.into(),
@@ -190,9 +178,6 @@ pub(crate) fn run(
     args: &[OsString],
 ) -> Result<ExitCode, Box<dyn std::error::Error>> {
     let exe = executable(env::consts::OS);
-    let script = |file, factory, window, inputs: &[OsString]| {
-        script_args(&console.join(file), factory, window, inputs.iter().cloned())
-    };
     match (role.to_str(), args) {
         (Some("devices"), []) => owned_worker::run_cycles_device_probe(
             &exe,
@@ -200,10 +185,10 @@ pub(crate) fn run(
         ),
         (Some("viewport"), []) => owned_worker::run_legacy_viewport(
             &exe,
-            &native_entry_args("arachne_blender_export_viewport_v1", false)?,
+            &native_entry_args("arachne_blender_export_viewport_v1", false, false)?,
         ),
         (Some("migration"), []) => {
-            owned_worker::run_legacy_migration(&exe, &native_entry_args("arachne_blender_migrate_glb_v1", true)?)
+            owned_worker::run_legacy_migration(&exe, &native_entry_args("arachne_blender_migrate_glb_v1", true, false)?)
         }
         (Some("surface"), [config]) => {
             let arguments = native_args("arachne_blender_model_scene_v1", config)?;
@@ -212,13 +197,13 @@ pub(crate) fn run(
         (Some("cycles-frame"), [config]) => owned_worker::run_legacy_cycles_frame(
             Path::new(config),
             &exe,
-            &native_entry_args("arachne_blender_render_frame_v1", true)?,
+            &native_entry_args("arachne_blender_render_frame_v1", true, false)?,
         ),
-        (Some("cycles-session"), [_]) => Ok(owned_worker::run(
-            None,
-            &exe,
-            &script("cycles_viewport_worker.py", true, true, args),
-        )?),
+        (Some("cycles-session"), [directory]) => {
+            let mut command = native_entry_args("arachne_blender_viewport_worker_v1", true, true)?;
+            command.push(directory.clone());
+            Ok(owned_worker::run(None, &exe, &command)?)
+        }
         (Some("seed"), [data, updated]) => owned_worker::run_legacy_demo(
             console,
             Path::new(data),

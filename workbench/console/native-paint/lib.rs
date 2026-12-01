@@ -167,6 +167,7 @@ mod blender_uv_fingerprint;
 mod blender_viewport_export;
 mod blender_viewport_frame;
 mod blender_viewport_session;
+mod blender_viewport_worker;
 mod blender_render_lighting;
 mod blender_render_optics;
 mod blender_render_settings;

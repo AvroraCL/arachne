@@ -39,7 +39,6 @@ try{
     await tree(folder,path.join(consoleOut,'node_modules',name));
   }
   const tools=path.join(consoleOut,paintToolsName());
-  run(tools,['stage-release-blender',root,workspace]);
   const aliases=await readJSON(path.join(workspaceRoot,'workspace-paths.json'));await writeJSON(path.join(workspace,'workspace-paths.json'),aliases);
   console.log('Copying and verifying the generated demo');
   const inputs=await stageReleaseDemo(workspace,tools);

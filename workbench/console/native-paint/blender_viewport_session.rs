@@ -1,10 +1,9 @@
 //! Update a private Blender viewport session using the native command plan.
 
 use crate::{
-    blender_api::{Api, Name, Object, Py, Result},
-    blender_camera, blender_cycles,
-    blender_json::return_plan,
-    blender_material, blender_render_lighting, blender_render_settings, blender_render_visibility,
+    blender_api::{Api, Object, Result},
+    blender_camera, blender_cycles, blender_material, blender_render_lighting,
+    blender_render_settings, blender_render_visibility,
     blender_shader_graph::FrozenMaterial,
     blender_viewport_export::open_scene,
     cycles_policy::Device,
@@ -15,18 +14,9 @@ use serde::Deserialize;
 use serde_json::{json, value::RawValue, Value};
 use std::{
     collections::HashSet,
-    ffi::{c_void, CStr},
     io::{self, Write},
     path::Path,
-    ptr::null_mut,
 };
-
-#[derive(Deserialize)]
-struct Envelope<'a> {
-    #[serde(borrow)]
-    command: Command<'a>,
-    plan: Plan,
-}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,8 +66,7 @@ fn empty_list(api: &Api) -> Result<Object<'_>> {
     api.import(c"builtins")?.method(c"list", &[])
 }
 
-fn open<'py>(api: &'py Api, state: &Object<'py>, request: &Envelope<'_>) -> Result<Value> {
-    let config: Config = serde_json::from_str(request.command.config.get())?;
+fn open<'py>(api: &'py Api, state: &Object<'py>, config: &Config) -> Result<()> {
     let source = &config.source.review_source;
     if file_sha256(Path::new(source))? != config.source_hash {
         return Err("源场景指纹已变化".into());
@@ -129,7 +118,7 @@ fn open<'py>(api: &'py Api, state: &Object<'py>, request: &Envelope<'_>) -> Resu
     let visibility = blender_render_visibility::base(&window.attr(c"scene")?)?;
     state.set(c"base_visibility", &api.json()?.encode(&visibility)?)?;
     state.set(c"fit_border", &yes)?;
-    Ok(Value::Null)
+    Ok(())
 }
 
 fn update_material<'py>(
@@ -171,9 +160,13 @@ fn update_material<'py>(
     state.set(c"imported_images", &imported)
 }
 
-fn apply<'py>(api: &'py Api, state: &Object<'py>, request: Envelope<'_>) -> Result<Value> {
-    let Envelope { command, plan } = request;
-    let config: Config = serde_json::from_str(command.config.get())?;
+fn apply<'py>(
+    api: &'py Api,
+    state: &Object<'py>,
+    command: &Command<'_>,
+    plan: &Plan,
+    config: Config,
+) -> Result<()> {
     let bpy = api.import(c"bpy")?;
     let scene = bpy.attr(c"context")?.attr(c"window")?.attr(c"scene")?;
     let codec = api.json()?;
@@ -264,45 +257,51 @@ fn apply<'py>(api: &'py Api, state: &Object<'py>, request: Envelope<'_>) -> Resu
         cycles.set(c"preview_pause", &paused)?;
     }
     state.set(c"sequence", &codec.encode(&command.sequence)?)?;
-    Ok(json!(plan.skip_capture))
+    Ok(())
 }
 
-/// # Safety
-/// Blender calls with the GIL held and a live CPython handle and viewport.
-/// Operation and payload are NUL-terminated UTF-8. Length is writable.
-/// Release the returned buffer with arachne_free_document_png_v1.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_blender_viewport_rna_v1(
-    python: *mut c_void,
-    viewport: Py,
-    operation: Name,
-    payload: Name,
-    size: &mut usize,
-) -> *mut u8 {
-    let api = match unsafe { Api::load(python) } {
-        Ok(api) => api,
-        Err(error) => {
-            return return_plan(
-                Ok(serde_json::to_vec(&json!({"error":error.to_string()}))),
-                size,
-            )
-        }
-    };
-    let run = || -> Result<Value> {
-        let state = unsafe { api.borrow(viewport) }?;
-        let payload = unsafe { CStr::from_ptr(payload) }.to_bytes();
-        let request = serde_json::from_slice(payload)?;
-        match unsafe { CStr::from_ptr(operation) }.to_bytes() {
-            b"open" => open(&api, &state, &request),
-            b"apply" => apply(&api, &state, request),
-            _ => Err("Cycles 视口操作无效".into()),
-        }
-    };
-    let result = run();
-    if api.error_pending() {
-        // PyDLL propagates Blender exceptions with their original traceback.
-        return null_mut();
+pub(crate) fn update<'py>(
+    api: &'py Api,
+    state: &Object<'py>,
+    plan: Plan,
+    bytes: &[u8],
+) -> Result<()> {
+    let command: Command = serde_json::from_slice(bytes)?;
+    let config: Config = serde_json::from_str(command.config.get())?;
+    if plan.reload_scene {
+        open(api, state, &config)?;
+        crate::blender_viewport_worker::install_draw_hook(api, state)?;
     }
-    let result = result.unwrap_or_else(|error| json!({"error":error.to_string()}));
-    return_plan(Ok(serde_json::to_vec(&result)), size)
+    let context = api.import(c"bpy")?.attr(c"context")?;
+    let window = context
+        .attr(c"window_manager")?
+        .attr(c"windows")?
+        .index(0)?;
+    let area = state.attr(c"area")?;
+    let mut region = None;
+    for candidate in area.attr(c"regions")?.items()? {
+        if candidate.attr(c"type")?.text()? == "WINDOW" {
+            region = Some(candidate);
+            break;
+        }
+    }
+    let region = region.ok_or("工作进程的 Blender 视口没有绘制区域")?;
+    let scope = context.attr(c"temp_override")?.call(
+        &[],
+        &[(c"window", &window), (c"area", &area), (c"region", &region)],
+    )?;
+    scope.with_context(&state.attr(c"none")?, || {
+        apply(api, state, &command, &plan, config)?;
+        crate::blender_viewport_worker::record_command(
+            api,
+            state,
+            command.sequence,
+            state.attr(c"revision")?.unsigned()?,
+            plan.skip_capture,
+        )?;
+        area.method(c"tag_redraw", &[])?;
+        crate::blender_viewport_worker::emit(json!({
+            "kind": "applied", "sequence": command.sequence, "revision": command.revision,
+        }))
+    })
 }
