@@ -5,10 +5,62 @@ import {combineUVSelections,transformUVSelection,uvCorners,uvBounds,
   selectionDraftControls,selectionDraftPoint,selectionImageBounds,selectionImagePatch,selectionEllipse,
   selectionRotationHandle,selectionLassoStep,selectionPolygonCursor,selectionHasShape,
   validSelectionGeometry,validSelectionTransformGeometry,validateSelectionSample,validBrushPathGeometry,validBrushTipGeometry,
-  validWorldHitGeometry} from '../public/uv-selection-geometry.mjs';
+  validWorldHitGeometry,createMaskHistory} from '../public/uv-selection-geometry.mjs';
 
 const region=(...rect)=>({rect});
 const halfTexel=texel=>(texel+.5)/4096;
+
+test('material mask history preserves gray pixels across tile edges and divergent redo',()=>{
+  const width=131,height=130,canvas=new Uint8ClampedArray(width*height*4),reads=[];
+  for(let i=0;i<canvas.length;i+=4)canvas.set([i%252,i%252,i%252,255],i);
+  const start=canvas.slice(),pixel=(x,y)=>(y*width+x)*4;
+  const set=(x,y,gray)=>canvas.set([gray,gray,gray,255],pixel(x,y));
+  const mask=createMaskHistory(width,height,(x,y,w,h)=>{
+    reads.push([x,y,w,h]);
+    const data=new Uint8ClampedArray(w*h*4);
+    for(let row=0;row<h;row++)data.set(canvas.subarray(pixel(x,y+row),pixel(x,y+row)+w*4),row*w*4);
+    return {data,width:w,height:h};
+  },({data,width:w,height:h},x,y)=>{
+    for(let row=0;row<h;row++)canvas.set(data.subarray(row*w*4,(row+1)*w*4),pixel(x,y+row));
+  });
+  try{
+    mask.begin();
+    mask.remember(127,127,130,130);
+    set(127,127,17);
+    mask.remember(127,127,130,130);
+    set(128,128,213);
+    assert.deepEqual(reads,[[0,0,128,128],[128,0,3,128],[0,128,128,2],[128,128,3,2]]);
+    assert.equal(mask.travel(false),false);
+    mask.finish();
+    const painted=canvas.slice();
+
+    mask.begin();
+    mask.remember(127,127,128,128);
+    set(127,127,255);
+    mask.finish();
+    const second=canvas.slice();
+    assert.equal(mask.travel(false),true);
+    assert.deepEqual(canvas,painted);
+    assert.equal(mask.travel(false),true);
+    assert.deepEqual(canvas,start);
+    assert.equal(mask.travel(true),true);
+    assert.deepEqual(canvas,painted);
+    assert.equal(mask.travel(true),true);
+    assert.deepEqual(canvas,second);
+    assert.equal(mask.travel(false),true);
+    mask.begin();
+    mask.remember(-8,-8,-3,-3);
+    mask.finish();
+    assert.equal(mask.state().redo,true);
+    mask.begin();
+    mask.remember(129,129,137,134);
+    set(130,129,41);
+    mask.finish();
+    assert.equal(mask.travel(true),false);
+    assert.equal(mask.travel(false),true);
+    assert.deepEqual(canvas,painted);
+  }finally{mask.close();}
+});
 
 test('command validation preserves one-texel selections and rejects incompatible coverage',()=>{
   const rect=[.25,.25,.25+1/4096,.5],coverage='a'.repeat(64),polygon=uvCorners(rect);

@@ -41,6 +41,7 @@ mod editor_project;
 #[path = "../../drawing_blend_mode.rs"]
 mod drawing_blend_mode;
 mod drawing_mask;
+mod mask_history;
 mod drawing_validation;
 mod drawing_stroke;
 mod drawing_style;

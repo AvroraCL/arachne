@@ -1,55 +1,25 @@
-import {copyMaskPixels} from './uv-selection-geometry.mjs';
+import {createMaskHistory} from './uv-selection-geometry.mjs';
 
 export function createMaskEditor(save){
   const $=id=>document.getElementById(id);
   const dialog=$('mask-editor'),canvas=$('mask-canvas');
   const ctx=canvas.getContext('2d',{alpha:false});
-  const tileSize=128,historyLimit=64*1024*1024;
-  let undo=[],redo=[],pending=null,historyBytes=0;
+  let history=null;
   let session=null,stroke=null,ink=0,saving=false,surface=null,surfaceStroke=null;
   function historyControls(){
-    $('mask-undo').disabled=!undo.length||!!pending||saving;
-    $('mask-redo').disabled=!redo.length||!!pending||saving;
+    const state=history?.state();
+    $('mask-undo').disabled=saving||state?.editing||!state?.undo;
+    $('mask-redo').disabled=saving||state?.editing||!state?.redo;
   }
-  function beginEdit(){pending=new Map();historyControls();}
-  function capture(x,y,w,h){
-    const rgba=ctx.getImageData(x,y,w,h).data,pixels=new Uint8Array(w*h);
-    copyMaskPixels(rgba,4,pixels);
-    return {x,y,w,h,pixels};
-  }
-  function remember(left,top,right,bottom){
-    if(!pending)return;
-    for(let y=Math.floor(Math.max(0,top)/tileSize)*tileSize;y<Math.min(bottom,canvas.height);y+=tileSize){
-      for(let x=Math.floor(Math.max(0,left)/tileSize)*tileSize;x<Math.min(right,canvas.width);x+=tileSize){
-        const key=y*canvas.width+x;
-        if(!pending.has(key))pending.set(key,capture(x,y,Math.min(tileSize,canvas.width-x),Math.min(tileSize,canvas.height-y)));
-      }
-    }
-  }
-  function finishEdit(){
-    if(pending?.size){
-      const tiles=[...pending.values()],bytes=tiles.reduce((total,tile)=>total+tile.pixels.length,0);
-      historyBytes-=redo.reduce((total,entry)=>total+entry.bytes,0);redo=[];
-      undo.push({tiles,bytes});historyBytes+=bytes;
-      while(historyBytes>historyLimit&&undo.length>1)historyBytes-=undo.shift().bytes;
-    }
-    pending=null;historyControls();
-  }
-  function travel(from,to){
-    if(saving||pending||!from.length)return;
-    const entry=from.pop();
-    const inverse=entry.tiles.map(({x,y,w,h,pixels})=>{
-      const previous=capture(x,y,w,h);
-      const image=ctx.createImageData(w,h);
-      copyMaskPixels(pixels,1,image.data,true);
-      ctx.putImageData(image,x,y);
-      return previous;
-    });
-    to.push({tiles:inverse,bytes:entry.bytes});
+  const editing=()=>history?.state().editing;
+  function beginEdit(){history.begin();historyControls();}
+  function finishEdit(){history.finish();historyControls();}
+  function travel(redo){
+    if(saving||!history?.travel(redo))return;
     surface?.preview(canvas);historyControls();
   }
   function fill(value){
-    remember(0,0,canvas.width,canvas.height);
+    history?.remember(0,0,canvas.width,canvas.height);
     ctx.fillStyle=value;ctx.fillRect(0,0,canvas.width,canvas.height);surface?.preview(canvas);
   }
   function selectInk(value){
@@ -58,7 +28,7 @@ export function createMaskEditor(save){
     $('mask-reveal').setAttribute('aria-pressed',String(!!value));
   }
   function dab(x,y,r){
-    remember(x-r-1,y-r-1,x+r+1,y+r+1);
+    history.remember(x-r-1,y-r-1,x+r+1,y+r+1);
     const hardness=Number($('mask-hardness').value)/100;
     const value=`rgb(${ink},${ink},${ink})`;
     if(hardness===1)ctx.fillStyle=value;
@@ -77,7 +47,7 @@ export function createMaskEditor(save){
   }
   const radius=()=>Math.min(canvas.width,canvas.height)*Number($('mask-size').value)/200;
   canvas.onpointerdown=event=>{
-    if(event.button!==0||saving||pending)return;
+    if(event.button!==0||saving||!history||editing())return;
     beginEdit();
     canvas.setPointerCapture(event.pointerId);
     const p=point(event);
@@ -96,7 +66,9 @@ export function createMaskEditor(save){
     stroke=null;finishEdit();
   };
   dialog.addEventListener('close',()=>{
-    surface?.close();surface=null;surfaceStroke=null;stroke=null;pending=null;undo=[];redo=[];historyBytes=0;dialog.classList.remove('surface-mask');
+    surface?.close();surface=null;surfaceStroke=null;stroke=null;
+    history?.close();history=null;
+    dialog.classList.remove('surface-mask');
   });
   function surfaceDab(x,y){
     const hit=surface.pick(x,y);
@@ -111,7 +83,7 @@ export function createMaskEditor(save){
     if(!surface||saving||!dialog.open)return;
     const {pointerId:id,clientX:x,clientY:y}=event;
     if(event.type==='pointerdown'){
-      if(event.button!==0||event.altKey||!event.target.matches('canvas')||pending)return;
+      if(event.button!==0||event.altKey||!event.target.matches('canvas')||editing())return;
       beginEdit();surfaceStroke={id,x,y};event.target.setPointerCapture(id);
       surfaceDab(x,y);
     }else{
@@ -127,23 +99,23 @@ export function createMaskEditor(save){
   }
   $('mask-hide').onclick=()=>selectInk(0);
   $('mask-reveal').onclick=()=>selectInk(255);
-  function fillEdit(value){if(!saving&&!pending){beginEdit();fill(value);finishEdit();}}
+  function fillEdit(value){if(!saving&&history&&!editing()){beginEdit();fill(value);finishEdit();}}
   $('mask-white').onclick=()=>fillEdit('#fff');
   $('mask-black').onclick=()=>fillEdit('#000');
-  $('mask-undo').onclick=()=>travel(undo,redo);
-  $('mask-redo').onclick=()=>travel(redo,undo);
+  $('mask-undo').onclick=()=>travel(false);
+  $('mask-redo').onclick=()=>travel(true);
   $('mask-close').onclick=()=>{if(!saving)dialog.close();};
   dialog.oncancel=event=>{if(saving)event.preventDefault();};
   document.addEventListener('keydown',event=>{
     if(dialog.open&&(event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='z'){
-      event.preventDefault();if(event.shiftKey)travel(redo,undo);else travel(undo,redo);
+      event.preventDefault();travel(event.shiftKey);
     }
     if(event.key==='Escape'&&surface&&dialog.open&&!saving){
       event.preventDefault();dialog.close();
     }
   });
   $('mask-save').onclick=async()=>{
-    if(saving||pending||!session)return;
+    if(saving||editing()||!session)return;
     saving=true;$('mask-save').disabled=true;historyControls();
     $('mask-status').textContent='正在保存';
     try{
@@ -158,6 +130,9 @@ export function createMaskEditor(save){
     if(source){image=new Image();image.src=source;await image.decode();}
     canvas.width=image?.naturalWidth||1024;canvas.height=image?.naturalHeight||1024;
     canvas.style.aspectRatio=canvas.width+' / '+canvas.height;
+    history?.close();
+    history=createMaskHistory(canvas.width,canvas.height,(...rect)=>ctx.getImageData(...rect),
+      (pixels,x,y)=>ctx.putImageData(pixels,x,y));
     const base=Math.round((layer.maskBase??1)*255);
     fill(`rgb(${base},${base},${base})`);
     if(image){

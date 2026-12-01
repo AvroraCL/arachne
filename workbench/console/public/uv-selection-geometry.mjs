@@ -1712,6 +1712,45 @@ function materialBuffer(length){
   return new Uint8Array(kernel.memory.buffer,materialPointer,length);
 }
 
+export function createMaskHistory(width,height,read,write){
+  requireKernel();
+  const history=kernel.new_mask_history(width,height);
+  const rgba=kernel.mask_history_rgba(history);
+  function visit(count,transfer,restore){
+    const rects=kernel.mask_history_rects(history);
+    for(let index=0;index<count;index++){
+      const [x,y,w,h]=new Uint32Array(kernel.memory.buffer,rects+index*16,4);
+      const image=read(x,y,w,h);
+      new Uint8Array(kernel.memory.buffer,rgba,image.data.length).set(image.data);
+      transfer(index);
+      if(restore){
+        image.data.set(new Uint8Array(kernel.memory.buffer,rgba,image.data.length));
+        write(image,x,y);
+      }
+    }
+  }
+  return {
+    state(){
+      const flags=kernel.mask_history_state(history);
+      return {editing:!!(flags&1),undo:!!(flags&2),redo:!!(flags&4)};
+    },
+    begin:()=>kernel.begin_mask_edit(history),
+    remember(left,top,right,bottom){
+      const count=kernel.plan_mask_snapshots(history,left,top,right,bottom);
+      visit(count,index=>kernel.save_mask_snapshot(history,index),false);
+    },
+    finish:()=>kernel.finish_mask_edit(history),
+    travel(redo){
+      const count=kernel.plan_mask_travel(history,redo);
+      if(!count)return false;
+      visit(count,index=>kernel.exchange_mask_snapshot(history,redo,index),true);
+      kernel.finish_mask_travel(history,redo);
+      return true;
+    },
+    close:()=>kernel.free_mask_history(history)
+  };
+}
+
 export function copyMaskPixels(source,stride,target,rgba=false){
   const count=source.length/stride,outputStride=rgba?4:1;
   if(!Number.isInteger(count)||target.length!==count*outputStride)throw Error('蒙版像素尺寸无效');
