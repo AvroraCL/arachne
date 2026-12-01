@@ -92,6 +92,13 @@ pub(crate) fn script_args(
     windowed: bool,
     args: impl IntoIterator<Item = OsString>,
 ) -> Vec<OsString> {
+    let mut command = startup_args(factory, windowed);
+    command.extend(["--python".into(), script.as_os_str().into(), "--".into()]);
+    command.extend(args);
+    command
+}
+
+fn startup_args(factory: bool, windowed: bool) -> Vec<OsString> {
     let mut command = Vec::new();
     if windowed {
         command.extend(
@@ -120,13 +127,42 @@ pub(crate) fn script_args(
             "1",
             "--python-expr",
             "import sys; sys.dont_write_bytecode = True",
-            "--python",
         ]
         .map(OsString::from),
     );
-    command.extend([script.as_os_str().into(), "--".into()]);
-    command.extend(args);
     command
+}
+
+pub(crate) fn native_demo_args(folder: &Path) -> std::io::Result<Vec<OsString>> {
+    // PyDLL keeps the interpreter lock while Rust makes in-process bpy calls.
+    const BOOTSTRAP: &str = r#"
+import ctypes, sys
+library, folder = sys.argv[sys.argv.index('--') + 1:]
+generate = ctypes.PyDLL(library).arachne_blender_demo_v1
+generate.argtypes = (ctypes.c_void_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t)
+generate.restype = ctypes.c_size_t
+error = ctypes.create_string_buffer(4096)
+size = generate(ctypes.pythonapi._handle, folder.encode('utf-8'), error, len(error))
+if size:
+    raise RuntimeError(error.raw[:size].decode('utf-8', errors='replace'))
+"#;
+    let kernel = if let Some(file) = env::var_os("ARACHNE_PAINT_KERNEL").filter(|path| !path.is_empty()) {
+        std::path::absolute(file)?
+    } else {
+        env::current_exe()?.with_file_name(if cfg!(windows) {
+            "arachne_paint.dll"
+        } else if cfg!(target_os = "macos") {
+            "libarachne_paint.dylib"
+        } else {
+            "libarachne_paint.so"
+        })
+    };
+    let mut command = startup_args(true, false);
+    command.extend([
+        "--python-expr".into(), BOOTSTRAP.into(), "--".into(),
+        kernel.into_os_string(), folder.as_os_str().into(),
+    ]);
+    Ok(command)
 }
 
 pub(crate) fn run(

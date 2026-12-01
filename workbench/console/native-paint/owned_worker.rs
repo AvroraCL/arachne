@@ -186,19 +186,30 @@ pub(crate) fn run_legacy_demo(
         Ok(())
     };
     check_alive()?;
-    arachne_paint::seed_legacy_demo(console, data, updated, |script, input, capture| {
+    arachne_paint::seed_legacy_demo(console, data, updated, |step| {
         check_alive()?;
-        let inputs = [input.as_os_str().into()]
-            .into_iter()
-            .chain(capture.iter().copied().map(OsString::from));
-        let arguments = crate::blender_runtime::script_args(script, true, false, inputs);
+        let (label, arguments) = match step {
+            arachne_paint::LegacyDemoStep::Scene(folder) => (
+                "示例场景".to_owned(),
+                crate::blender_runtime::native_demo_args(folder)?,
+            ),
+            arachne_paint::LegacyDemoStep::Script { script, input, args } => {
+                let inputs = [input.as_os_str().into()]
+                    .into_iter()
+                    .chain(args.iter().copied().map(OsString::from));
+                (
+                    script.display().to_string(),
+                    crate::blender_runtime::script_args(script, true, false, inputs),
+                )
+            }
+        };
         let deadline = Instant::now() + Duration::from_secs(180);
         let mut child = worker_command(executable, &arguments).spawn()?;
         match wait_owned(&owner, &mut child, Some(deadline))? {
             WorkerExit::Status(status) if status.success() => Ok(()),
-            WorkerExit::Status(status) => Err(format!("Blender 生成示例失败：{} ({status})", script.display()).into()),
+            WorkerExit::Status(status) => Err(format!("Blender 生成示例失败：{label} ({status})").into()),
             WorkerExit::OwnerGone => check_alive(),
-            WorkerExit::TimedOut => Err(format!("Blender 生成示例超时：{}", script.display()).into()),
+            WorkerExit::TimedOut => Err(format!("Blender 生成示例超时：{label}").into()),
         }
     }, check_alive)?;
     Ok(ExitCode::SUCCESS)

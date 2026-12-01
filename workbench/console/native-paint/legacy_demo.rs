@@ -1,7 +1,6 @@
 //! Generate the old-format sample and publish its verified project and viewport.
 
 use crate::{
-    demo_glb::{demo_uv, COVER, FACES, HOUSING},
     file_hash::file_sha256,
     glb_surface_cache::{collect_hashes, read_json, write_json, StageDir},
     release_demo::{
@@ -14,15 +13,11 @@ use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const MATERIAL: &str = "f_16xl";
+pub(crate) const MATERIAL: &str = "f_16xl";
 
-fn box_mesh(name: &str, [[x, y, z], [mx, my, mz]]: [[f64; 3]; 2], first_uv: usize) -> Value {
-    json!({
-        "name": name,
-        "vertices": [[x,y,z],[mx,y,z],[mx,my,z],[x,my,z],[x,y,mz],[mx,y,mz],[mx,my,mz],[x,my,mz]],
-        "faces": FACES,
-        "uv": (first_uv..first_uv + FACES.len()).flat_map(demo_uv).collect::<Vec<_>>(),
-    })
+pub enum LegacyDemoStep<'a> {
+    Scene(&'a Path),
+    Script { script: &'a Path, input: &'a Path, args: &'a [&'a str] },
 }
 
 fn projection_config(model: &Path, cameras: &Path, image: &Path) -> Value {
@@ -39,23 +34,12 @@ fn build(
     console: &Path,
     destination: &Path,
     updated: &str,
-    blender: &mut impl FnMut(&Path, &Path, &[&str]) -> Result<()>,
+    blender: &mut impl FnMut(LegacyDemoStep<'_>) -> Result<()>,
     check_alive: &impl Fn() -> Result<()>,
 ) -> Result<()> {
     let stage = StageDir::create(console, ".demo-staging-")?;
     let folder = &stage.0;
-    let recipe = folder.join("scene.json");
-    write_json(
-        &recipe,
-        json!({
-            "material": MATERIAL, "baseColor": [0.18,0.22,0.27,1], "roughness": 0.46,
-            "baseImage": {"size": 32, "color": [0.27,0.31,0.37,1]},
-            "worldColor": [0.32,0.36,0.42,1], "light": {"energy": 850, "size": 6, "location": [0,-2,5]},
-            "meshes": [box_mesh("Housing", HOUSING, 0), box_mesh("Cover", COVER, 6)],
-        }),
-    )?;
-    blender(&console.join("scripts/generate-demo.py"), &recipe, &[])?;
-    fs::remove_file(recipe)?;
+    blender(LegacyDemoStep::Scene(folder))?;
 
     let guides = folder.join("guides");
     let cache = folder.join("cache");
@@ -78,9 +62,9 @@ fn build(
     config["resolution"] = json!(512);
     write_json(&guides.join("resolved_config.json"), &config)?;
     let capture = console.join("blender_mesh.py");
-    blender(&capture, &guides, &["guides"])?;
+    blender(LegacyDemoStep::Script { script: &capture, input: &guides, args: &["guides"] })?;
     crate::build_legacy_guides(&guides)?;
-    blender(&capture, &cache, &["projection"])?;
+    blender(LegacyDemoStep::Script { script: &capture, input: &cache, args: &["projection"] })?;
     crate::build_legacy_atlases(&cache, None)?;
     let guide: Value = read_json(&guides.join("report.json"))?;
     let geometry: Value = read_json(&cache.join("geometry_report.json"))?;
@@ -109,7 +93,7 @@ fn build(
             "out": viewport, "destination": folder.join("viewport"),
         }),
     )?;
-    blender(&console.join("viewport_export.py"), &request, &[])?;
+    blender(LegacyDemoStep::Script { script: &console.join("viewport_export.py"), input: &request, args: &[] })?;
     crate::finish_legacy_viewport(&request)?;
     fs::remove_dir_all(viewport)?;
 
@@ -166,7 +150,7 @@ pub fn seed_legacy_demo(
     console: &Path,
     data: &Path,
     updated: &str,
-    mut blender: impl FnMut(&Path, &Path, &[&str]) -> Result<()>,
+    mut blender: impl FnMut(LegacyDemoStep<'_>) -> Result<()>,
     check_alive: impl Fn() -> Result<()>,
 ) -> Result<()> {
     let folder = console.join(".demo");
