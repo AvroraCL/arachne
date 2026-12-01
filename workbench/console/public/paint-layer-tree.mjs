@@ -1,5 +1,5 @@
 import {materialMaskMetadata,planMaterialLayers} from './material-layer-plan.mjs';
-import {materialMaskPresent,materialStackSchema} from './uv-selection-geometry.mjs';
+import {materialMaskPresent,materialStackSchema,planLayerStack} from './uv-selection-geometry.mjs';
 
 export const layerParent=layer=>layer.parentId??null;
 export const layerChildren=(layers,parentId)=>layers.filter(layer=>layerParent(layer)===parentId);
@@ -12,34 +12,23 @@ export function paintAnchorSources(layers,target){
 }
 
 export function layerTreeOrder(layers,parentId=null){
-  return layerChildren(layers,parentId).flatMap(layer=>[
-    layer,...(layer.kind==='group'?layerTreeOrder(layers,layer.id):[])
-  ]);
+  const properties=layers.map(({id,kind,parentId})=>({id,kind,parentId}));
+  return planLayerStack({operation:'layerTreeOrder',layers:properties,targetId:parentId,treeView:{material:false}})
+    .map(index=>layers[index]);
 }
 
-export function layerTreeRows(layers,{query='',collapsed=new Set(),filter=null,revealId=null}={}){
+function presentRows(layers,{query='',collapsed=new Set(),filter=null,revealId=null}={},material){
+  // Keep the browser's locale-sensitive case mapping for layer names.
   const normalize=name=>name.trim().normalize('NFKC').toLocaleLowerCase();
-  const needle=normalize(query),children=new Map();
-  for(const layer of layers){
-    const parent=layerParent(layer);
-    if(!children.has(parent))children.set(parent,[]);
-    children.get(parent).push(layer);
-  }
-  function walk(parent,depth,ancestorMatches,parentVisible,lockedBy){
-    const rows=[];
-    for(const layer of (children.get(parent)||[]).slice().reverse()){
-      const matches=ancestorMatches||(!filter||filter(layer))&&normalize(layer.name).includes(needle);
-      const open=layer.kind==='group'&&(!!needle||!!filter||!collapsed.has(layer.id));
-      const visible=parentVisible&&layer.visible,lockOwner=lockedBy||(layer.locked?layer:null);
-      const descendants=open?walk(layer.id,depth+1,matches,visible,lockOwner):[];
-      if(!matches&&!descendants.length&&layer.id!==revealId)continue;
-      rows.push({layer,depth,open,visible,lockOwner},...descendants);
-    }
-    return rows;
-  }
-  return walk(null,0,false,true,null);
+  const needle=normalize(query);
+  const properties=layers.map(({id,kind,parentId,name,visible,locked})=>
+    ({id,kind,parentId,title:needle?normalize(name):undefined,visible:!!visible,locked:!!locked}));
+  return planLayerStack({operation:'layerTreeRows',layers:properties,treeView:{
+    material,query:needle,collapsed:[...collapsed],filter:filter?layers.map(layer=>!!filter(layer)):undefined,revealId}})
+    .map(({index,lockOwner,...row})=>({...row,layer:layers[index],lockOwner:layers[lockOwner]??null}));
 }
-export const materialLayerRows=layerTreeRows;
+export const layerTreeRows=(layers,options)=>presentRows(layers,options,false);
+export const materialLayerRows=(layers,options)=>presentRows(layers,options,true);
 
 export function layerIsVisible(layers,layer){
   if(!layer?.visible)return false;

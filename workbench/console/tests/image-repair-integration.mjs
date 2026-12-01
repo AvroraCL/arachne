@@ -7,7 +7,7 @@ import {once} from 'node:events';
 import {spawn,execFileSync} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 import {imagePlacement,warpPoint} from '../public/image-warp.mjs';
 
 const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-image-repair-'));

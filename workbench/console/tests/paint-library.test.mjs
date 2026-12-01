@@ -2,7 +2,7 @@ import {groupMaterialMaps,mappedLibraryMaterial,planMaterialMapSelection} from '
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 import {defaultLibraryMaterial,defaultBrushGraph,compileLibraryMaterial,evaluateBrushGraph,validateLibraries,libraryOperation,libraryDependencies} from '../public/paint-library.mjs';
 import {makeGraphNode,compileMaterialGraph} from '../public/material-graph.mjs';
 import {connectMaterialPorts,duplicateMaterialNodes,pasteMaterialNodes,copyMaterialNodes} from '../public/material-graph-edit.mjs';
@@ -172,8 +172,8 @@ import json, sys, tempfile
 from pathlib import Path
 import numpy as np
 from PIL import Image
-from material_graph import MaterialGraph, MaterialImages
-from paint_channels import CHANNELS
+from tests.python_reference.material_graph import MaterialGraph, MaterialImages
+from tests.python_reference.paint_channels import CHANNELS
 config=json.load(sys.stdin)
 with tempfile.TemporaryDirectory() as directory:
     asset=Path(directory)/'mask.png'

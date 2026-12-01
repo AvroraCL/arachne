@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 
 import numpy as np
-from paint_surface import Surface
+from tests.python_reference.paint_surface import Surface
 
 
 def surface_from_arrays(positions, valid, normals, objects, xyz, owner, allowed, *,

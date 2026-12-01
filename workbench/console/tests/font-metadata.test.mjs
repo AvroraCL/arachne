@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 import {paintToolsPath} from '../paint-tools.mjs';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 
 const tool=paintToolsPath(),root=path.resolve(import.meta.dirname,'..');
 const plex=path.join(root,'public/fonts/ibm-plex-mono/IBMPlexMono-Bold.ttf');

@@ -52,7 +52,7 @@ def reference_encode(c, space):
 
 
 def srgb_quantization_reference():
-    from image_color_spaces import encode
+    from tests.python_reference.image_color_spaces import encode
 
     def quantize(linear):
         return np.rint(np.clip(encode(linear,'srgb'),0,1)*255).astype(np.uint8)

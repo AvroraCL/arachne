@@ -5,7 +5,7 @@ import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import test from 'node:test';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {inspectGltf,inspectRenderScene,registeredGlbJsonSize,checkSourceMaterials,editSourceMaterial,checkProjector} from '../public/uv-selection-geometry.mjs';
 
@@ -17,9 +17,9 @@ import struct
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import numpy as np
-from model_glb import Model
+from tests.python_reference.model_glb import Model
 from tests.glb_fixtures import read_glb,write_glb
-from paint_kernel import glb_binary_kernels
+from tests.python_reference.paint_kernel import glb_binary_kernels
 
 kernels=glb_binary_kernels()
 if kernels is None:
@@ -119,9 +119,9 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import numpy as np
-from model_glb import Model
+from tests.python_reference.model_glb import Model
 from tests.glb_fixtures import read_glb, write_glb
-from paint_kernel import glb_scene_kernel, glb_topology_kernel
+from tests.python_reference.paint_kernel import glb_scene_kernel, glb_topology_kernel
 
 plan=glb_scene_kernel()
 if plan is None or glb_topology_kernel() is None:

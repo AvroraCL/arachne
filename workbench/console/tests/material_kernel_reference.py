@@ -3,9 +3,9 @@ import math
 from functools import lru_cache
 
 import numpy as np
-from image_color_spaces import decode, encode
-from paint_channels import CHANNELS, RGB, SRGB
-from paint_kernel import graph_samples_type, material_normal_uv_kernel, native_paint_library
+from tests.python_reference.image_color_spaces import decode, encode
+from tests.python_reference.paint_channels import CHANNELS, RGB, SRGB
+from tests.python_reference.paint_kernel import graph_samples_type, material_normal_uv_kernel, native_paint_library
 
 LINEAR_BYTES = np.arange(256,dtype=np.float32)/255
 SRGB_BYTES = decode(LINEAR_BYTES)
@@ -391,7 +391,7 @@ def decal_coordinates(u,v,layer,shape):
 
 
 def spatial_decal(surface,projector,image_shape,*,saved_precision=False):
-    from paint_surface import projector_visibility
+    from tests.python_reference.paint_surface import projector_visibility
 
     center = np.asarray(projector['center'],dtype=np.float32)
     normal = np.asarray(projector['normal'],dtype=np.float32)

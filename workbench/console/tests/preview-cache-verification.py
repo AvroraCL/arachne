@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from material_graph import MaterialImages, PreviewImages
+from tests.python_reference.material_graph import MaterialImages, PreviewImages
 from tests.paint_mask_generators_reference import preview_generator, surface_noise
 
 

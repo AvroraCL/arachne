@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 
 test('Rust material stack resolves solo folders, disabled masks and transitive paint anchors',()=>{
   execFileSync(pythonExecutable(),['-B','-X','utf8','-c',`
-from paint_kernel import material_stack_kernel
+from tests.python_reference.paint_kernel import material_stack_kernel
 
 plan=material_stack_kernel()
 assert plan is not None
@@ -73,7 +73,7 @@ assert plan([])==[]
 test('Rust mask stacks match the legacy coverage for bitmap, anchors, generators and protected texels',()=>{
   const script=`
 import numpy as np
-from paint_kernel import material_mask_stack_kernel
+from tests.python_reference.paint_kernel import material_mask_stack_kernel
 from tests.material_mask_reference import mask_coverage
 
 class Surface:
@@ -259,7 +259,7 @@ print(json.dumps(dict(curves=curves,before=rounded(before),after=rounded(after))
 test('native anchor coverage and luminance use the composited stroke weight and straight linear color',t=>{
   const py=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from paint_kernel import material_layer_mix_kernel
+from tests.python_reference.paint_kernel import material_layer_mix_kernel
 
 mix=material_layer_mix_kernel()
 if mix is None:
@@ -323,7 +323,7 @@ print('native')
 test('Rust material groups preserve nested coverage, late mask inputs and fresh tile flags',t=>{
   const py=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from paint_kernel import material_group_workspace_kernel
+from tests.python_reference.paint_kernel import material_group_workspace_kernel
 
 create=material_group_workspace_kernel()
 if create is None:

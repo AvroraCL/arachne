@@ -8,7 +8,7 @@ import {constants as zlibConstants,gunzipSync,zstdCompressSync} from 'node:zlib'
 import {createBrushTiles,renderBrushTile} from '../public/image-brush-tile.mjs';
 import {renderBrushReference} from './brush-tile-reference.mjs';
 import {bindMoveKernel,moveKernelReady,prepareMoveKernel} from '../public/image-move-kernel.mjs';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {layoutDamage} from '../public/image-layout.mjs';
 import {imageOpacityPlan} from '../public/image-opacity-plan.mjs';
@@ -45,7 +45,7 @@ import tempfile, json, subprocess, time, sys
 from pathlib import Path
 import numpy as np
 from PIL import Image,ImageDraw
-from image_documents import composite_document, exact_stroke_window
+from tests.python_reference.image_documents import composite_document, exact_stroke_window
 
 def layer(id,kind,**params):
     return dict(id=id,kind=kind,opacity=1,visible=True,blend='normal',maskEnabled=False,maskBase=1,**params)
@@ -113,7 +113,7 @@ with tempfile.TemporaryDirectory() as tmp:
 test('native crop follows a feathered mask painted before and after fractional translation',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import exact_stroke_window, composite_document
+from tests.python_reference.image_documents import exact_stroke_window, composite_document
 current=[1,0,0,1,-.24328,.09215]
 strokes=[dict(uv=True,rect=[.22,.29,.32,.35],opacity=1,value=1),
          dict(uv=True,rect=[.015,.39,.045,.47],opacity=.8,value=0,maskSpace=current)]
@@ -186,7 +186,7 @@ test('native preview framing preserves raw, compressed and UTF-8 error payloads'
 from io import BytesIO
 from zlib import decompress
 import numpy as np
-from paint_kernel import live_preview_frame_kernel
+from tests.python_reference.paint_kernel import live_preview_frame_kernel
 
 write=live_preview_frame_kernel()
 sparse=bytes(1024**2)+b'W'
@@ -215,8 +215,8 @@ test('native brush and move tiles retain plane order, crop strides and exact fea
   execFileSync(pythonExecutable(),['-B','-c',`
 import gzip,struct
 import numpy as np
-from image_filters import blur_gaussian,gaussian_box
-from paint_kernel import drawing_mask_kernel,preview_wire_kernel
+from tests.python_reference.image_filters import blur_gaussian,gaussian_box
+from tests.python_reference.paint_kernel import drawing_mask_kernel,preview_wire_kernel
 
 brush,pack=preview_wire_kernel()
 rng=np.random.default_rng(32)
@@ -266,7 +266,7 @@ test('Rust brush contact blends against both neighbours and promotes feathered m
   const oracle=JSON.parse(execFileSync(pythonExecutable(),['-B','-c',`
 import base64,gzip,json,subprocess,sys
 from pathlib import Path
-from image_documents import brush_tile,exact_stroke_window
+from tests.python_reference.image_documents import brush_tile,exact_stroke_window
 state, edits = json.load(sys.stdin)
 def layer(id,ink,alpha):
     return dict(id=id,kind='pixel',opacity=alpha,visible=True,blend='normal',maskEnabled=False,
@@ -489,8 +489,8 @@ test('batch warp, projective CSS placement and mesh picking agree at edges',()=>
 test('group outline follows masked union and edge cleaning preserves coverage',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import composite_document
-from paint_kernel import styled_source_kernel, drawing_mask_kernel
+from tests.python_reference.image_documents import composite_document
+from tests.python_reference.paint_kernel import styled_source_kernel, drawing_mask_kernel
 from tests.selection_reference import guided_bitmap_reply
 
 def ink(id,parent,rect,color):
@@ -533,8 +533,8 @@ assert np.array_equal(edited[:24],coarse[:24])
 test('nested drawing groups retain clipping order, pass-through masks and canvas picking',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import composite_document, layout_probe
-from paint_kernel import drawing_mask_kernel
+from tests.python_reference.image_documents import composite_document, layout_probe
+from tests.python_reference.paint_kernel import drawing_mask_kernel
 from tests.drawing_group_kernels import document_group_kernels
 
 def ink(id, color, rect, **fields):
@@ -586,7 +586,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import numpy as np
-from paint_kernel import document_stack_kernel, drawing_mask_kernel, drawing_scratch_kernel
+from tests.python_reference.paint_kernel import document_stack_kernel, drawing_mask_kernel, drawing_scratch_kernel
 
 def layer(id,kind,parentId=None,**metadata):
     return dict(id=id,kind=kind,parentId=parentId,visible=True,opacity=.8,blend='normal',**metadata)
@@ -646,9 +646,9 @@ with TemporaryDirectory() as directory:
 test('flattened drawing groups resolve directly from the RGBA plane with exact tone gates and sampling',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import composite_tile, point_tiles
+from tests.python_reference.image_documents import composite_tile, point_tiles
 from tests.blend_reference import occupied_tiles
-from paint_kernel import drawing_mask_kernel
+from tests.python_reference.paint_kernel import drawing_mask_kernel
 from tests.drawing_group_kernels import document_group_kernels
 
 composite,_,_=document_group_kernels()
@@ -688,8 +688,8 @@ for mode in ('normal','overlay','hue'):
 test('native source planes preserve cropped pixels, mask coverage, picking and checkpoint replay',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 import numpy as np
-from image_documents import composite_tile
-from paint_kernel import drawing_source_kernel, drawing_mask_kernel, styled_source_kernel
+from tests.python_reference.image_documents import composite_tile
+from tests.python_reference.paint_kernel import drawing_source_kernel, drawing_mask_kernel, styled_source_kernel
 from tests.blend_reference import occupied_tiles
 
 rng=np.random.default_rng(80)
@@ -759,7 +759,7 @@ test('style preparation and group masks match premultiplied pixels across native
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
 from tests.blend_reference import occupied_tiles
-from paint_kernel import styled_source_kernel, drawing_mask_kernel
+from tests.python_reference.paint_kernel import styled_source_kernel, drawing_mask_kernel
 from tests.drawing_group_kernels import document_group_kernels
 from tests.blend_reference import clean_edge_colors
 
@@ -808,8 +808,8 @@ np.testing.assert_array_equal(source,original)
 test('drawing mask extraction preserves density rounding, row order and alpha',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import ImageSurface, image_mask, composite_document
-from paint_kernel import drawing_mask_kernel
+from tests.python_reference.image_documents import ImageSurface, image_mask, composite_document
+from tests.python_reference.paint_kernel import drawing_mask_kernel
 
 dense=drawing_mask_kernel()[1]
 size=384
@@ -844,9 +844,9 @@ test('native edge inspection matches Pillow for every pair of image alpha and ma
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 from unittest.mock import patch
 import numpy as np
-from image_color_spaces import convert_pixels, GRAY_SPACES, profile_bytes
-from image_documents import ImageSurface, framed_pixels, image_edge_view, png_bytes
-from paint_kernel import document_png_kernels
+from tests.python_reference.image_color_spaces import convert_pixels, GRAY_SPACES, profile_bytes
+from tests.python_reference.image_documents import ImageSurface, framed_pixels, image_edge_view, png_bytes
+from tests.python_reference.paint_kernel import document_png_kernels
 from tests.selection_reference import edge_inspection_pixels as reference, selection_pixels
 
 native=document_png_kernels()
@@ -880,7 +880,7 @@ for space,image in (('srgb',rgba),('linear',rgba[::-1]),('display-p3',rgba),('gr
         document=dict(colorSpace=space,**shape)
         for selection in regions:
             mask=selection_pixels(ImageSurface(256),selection) if selection else np.full((256,256),255,np.uint8)
-            with patch('image_documents.composite_document',return_value=image):
+            with patch('tests.python_reference.image_documents.composite_document',return_value=image):
                 for mode in ('black','white','overlay','original'):
                     if mode=='overlay' and space in GRAY_SPACES:
                         data=convert_pixels(image,profile_bytes(space),profile_bytes('srgb'))
@@ -902,8 +902,8 @@ test('native edge tools retain selection bytes, swatch fallbacks and premultipli
 from unittest.mock import patch
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
-from image_documents import composite_document, ImageSurface
-from paint_kernel import edge_stencil_kernel, guided_selection_kernel, styled_source_kernel, drawing_mask_kernel
+from tests.python_reference.image_documents import composite_document, ImageSurface
+from tests.python_reference.paint_kernel import edge_stencil_kernel, guided_selection_kernel, styled_source_kernel, drawing_mask_kernel
 from tests import selection_reference as reference
 
 if guided_selection_kernel() is None or styled_source_kernel() is None or edge_stencil_kernel() is None:
@@ -1019,8 +1019,8 @@ def reference_source(result,source,opacity,mode,clipped,tone,space,sample,local,
     return reference_tile(result,ids,np.column_stack((premult,alpha)),opacity,mode,clipped,tone,space,sample,
                           mask=mask,treatment=treatment)
 
-from paint_kernel import drawing_source_kernel
-with patch('image_documents.drawing_source_kernel',return_value=(reference_source,drawing_source_kernel()[1])):
+from tests.python_reference.paint_kernel import drawing_source_kernel
+with patch('tests.python_reference.image_documents.drawing_source_kernel',return_value=(reference_source,drawing_source_kernel()[1])):
     expected=composite_document(document,{},512)
 actual=composite_document(document,{},512)
 np.testing.assert_array_equal(actual,expected)
@@ -1040,8 +1040,8 @@ import json,subprocess,sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import numpy as np
-from image_documents import png_bytes
-from paint_worker import live_pixels
+from tests.python_reference.image_documents import png_bytes
+from tests.python_reference.paint_worker import live_pixels
 
 with TemporaryDirectory() as folder:
     path=Path(folder)/'覆盖图.png'
@@ -1078,8 +1078,8 @@ test('native blends match the color modes exposed by the workbench, including ma
 import json,sys
 import numpy as np
 from tests.blend_reference import blend_rgb as reference_rgb, composite_tile as reference
-from image_documents import composite_tile
-from paint_kernel import BLEND_MODE_CODES, blend_rgb_kernel, composite_tile_kernel
+from tests.python_reference.image_documents import composite_tile
+from tests.python_reference.paint_kernel import BLEND_MODE_CODES, blend_rgb_kernel, composite_tile_kernel
 
 blend_rgb=blend_rgb_kernel()
 if blend_rgb is None or composite_tile_kernel() is None:
@@ -1132,8 +1132,8 @@ print('native')
 test('native tone gates match soft and hard thresholds and canvas pick coverage',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import composite_tile
-from paint_kernel import composite_tile_kernel
+from tests.python_reference.image_documents import composite_tile
+from tests.python_reference.paint_kernel import composite_tile_kernel
 from tests.blend_reference import composite_tile as reference
 if composite_tile_kernel() is None:
     print('unbuilt')
@@ -1181,8 +1181,8 @@ print('native')
 test('clipped drawing tile respects mask coverage and cleans the edge before blend-if',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import blend_image_tiles
-from paint_kernel import composite_tile_kernel, drawing_mask_kernel
+from tests.python_reference.image_documents import blend_image_tiles
+from tests.python_reference.paint_kernel import composite_tile_kernel, drawing_mask_kernel
 from tests.blend_reference import clean_edge_colors, composite_tile
 
 if composite_tile_kernel() is None:
@@ -1228,8 +1228,8 @@ test('native spatial filters match masked blur and threshold sharpening without 
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
 import numpy as np
-from image_documents import apply_spatial_filter, ImageSurface
-from paint_kernel import spatial_filter_kernel, drawing_mask_kernel
+from tests.python_reference.image_documents import apply_spatial_filter, ImageSurface
+from tests.python_reference.paint_kernel import spatial_filter_kernel, drawing_mask_kernel
 from tests.spatial_filter_reference import spatial_filter as reference
 
 if spatial_filter_kernel() is None:
@@ -1255,7 +1255,7 @@ for space in ('srgb','display-p3','gray-g22','gray-linear','linear','eci-rgb-v2'
                 layer=dict(adjustment=setup,opacity=.58,blend=blend,maskEnabled=masked)
                 expected,actual=pixels.copy(),pixels.copy()
                 reference(expected,layer,surface.uv_shape,space,clipped,weights if masked else None)
-                with patch('image_documents.image_mask',return_value=drawing_mask_kernel()[1](weights)):
+                with patch('tests.python_reference.image_documents.image_mask',return_value=drawing_mask_kernel()[1](weights)):
                     apply_spatial_filter(actual,layer,surface,space,clipped)
                 np.testing.assert_array_equal(actual,expected,err_msg=(space,setup,blend,clipped,masked))
                 if setup['type']=='unsharpMask' or clipped:
@@ -1270,7 +1270,7 @@ for setup,source in [(dict(type='gaussianBlur',radius=0),pixels),
                      (dict(type='gaussianBlur',radius=31),np.zeros_like(pixels))]:
     actual=source.copy()
     layer=dict(adjustment=setup,opacity=1,blend='normal',maskEnabled=True)
-    with patch('image_documents.image_mask',side_effect=AssertionError('evaluated mask for a no-op')):
+    with patch('tests.python_reference.image_documents.image_mask',side_effect=AssertionError('evaluated mask for a no-op')):
         apply_spatial_filter(actual,layer,surface,'srgb',False)
     np.testing.assert_array_equal(actual,source)
 print('native')
@@ -1301,7 +1301,7 @@ test('native point adjustments match stored color ranges, ramps and next-to-boun
 import json,sys
 import numpy as np
 from tests.adjustment_reference import adjust_rgb
-from paint_kernel import adjustment_kernels
+from tests.python_reference.paint_kernel import adjustment_kernels
 if adjustment_kernels() is None:
     print('unbuilt')
     raise SystemExit(0)
@@ -1347,7 +1347,7 @@ test('native levels, exposure, balance and curve tables preserve color adjustmen
 import json,sys
 import numpy as np
 from tests.adjustment_reference import adjust_rgb, reference_curve_lut
-from paint_kernel import adjustment_kernels, curve_lut_kernel
+from tests.python_reference.paint_kernel import adjustment_kernels, curve_lut_kernel
 
 if curve_lut_kernel() is None or adjustment_kernels() is None:
     print('unbuilt')
@@ -1407,10 +1407,10 @@ test('native layer adjustments preserve alpha, working space and mask weights in
 from unittest.mock import patch
 import json,sys
 import numpy as np
-from image_documents import apply_adjustment, ImageSurface
+from tests.python_reference.image_documents import apply_adjustment, ImageSurface
 from tests.blend_reference import blend_rgb
-from image_color_spaces import decode,encode
-from paint_kernel import adjustment_kernels, drawing_mask_kernel
+from tests.python_reference.image_color_spaces import decode,encode
+from tests.python_reference.paint_kernel import adjustment_kernels, drawing_mask_kernel
 from tests.adjustment_reference import neutral_adjustment
 
 if adjustment_kernels() is None:
@@ -1454,7 +1454,7 @@ for space in ('srgb','display-p3','gray-g22','linear','gray-linear','rec2020','p
             layer=dict(adjustment=params,opacity=.73,blend=mode,maskEnabled=masked)
             expected=reference(pixels,params,mode,space,weights if masked else None)
             actual=pixels.copy()
-            with patch('image_documents.image_mask',return_value=drawing_mask_kernel()[1](weights)):
+            with patch('tests.python_reference.image_documents.image_mask',return_value=drawing_mask_kernel()[1](weights)):
                 apply_adjustment(actual,layer,surface,space)
             np.testing.assert_array_equal(actual,expected,err_msg=(space,params['type'],masked))
             np.testing.assert_array_equal(actual[:,3],pixels[:,3])
@@ -1467,14 +1467,14 @@ layer=dict(adjustment=params,opacity=.73,blend='normal',maskEnabled=True)
 long=np.tile(pixels,(16,1))
 mask=np.tile(weights,16)
 expected=reference(long,params,'normal','display-p3',mask)
-with patch('image_documents.image_mask',return_value=drawing_mask_kernel()[1](mask)):
+with patch('tests.python_reference.image_documents.image_mask',return_value=drawing_mask_kernel()[1](mask)):
     apply_adjustment(long,layer,surface,'display-p3')
 np.testing.assert_array_equal(long,expected)
 
 identity=dict(type='brightnessContrast',brightness=0,contrast=0)
 layer=dict(adjustment=identity,opacity=.73,blend='normal',maskEnabled=True)
 actual=pixels.copy()
-with patch('image_documents.image_mask',side_effect=AssertionError('sampled an identity layer')):
+with patch('tests.python_reference.image_documents.image_mask',side_effect=AssertionError('sampled an identity layer')):
     apply_adjustment(actual,layer,surface,'srgb')
 np.testing.assert_array_equal(actual,pixels)
 print('native')
@@ -1487,11 +1487,11 @@ print('native')
 // Independent reference for authored mask ordering, coordinates and clip coverage.
 const documentMaskReference = `
 from itertools import groupby
-from image_documents import IDENTITY_MASK, mask_grid, translated_mask_surface
+from tests.python_reference.image_documents import IDENTITY_MASK, mask_grid, translated_mask_surface
 from tests.gradient_reference import gradient_amount
 from tests.warp_reference import warp_map
-from image_filters import blur_gaussian, gaussian_box
-from paint_surface import iter_strokes
+from tests.python_reference.image_filters import blur_gaussian, gaussian_box
+from tests.python_reference.paint_surface import iter_strokes
 
 def affine_to(u,v,space):
     a,b,d,e,x,y=space
@@ -1592,9 +1592,9 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import numpy as np
 from PIL import Image,ImageDraw
-from image_documents import ImageSurface,composite_document,image_mask,packed_warp
+from tests.python_reference.image_documents import ImageSurface,composite_document,image_mask,packed_warp
 from tests.warp_reference import smooth_warp_map,smooth_warp_parameters,warped_image_tiles as reference_tiles
-from paint_kernel import document_mask_kernel,image_warp_tiles_kernel,inverse_grid_kernel
+from tests.python_reference.paint_kernel import document_mask_kernel,image_warp_tiles_kernel,inverse_grid_kernel
 
 if any(kernel() is None for kernel in
        (inverse_grid_kernel,image_warp_tiles_kernel,document_mask_kernel)):
@@ -1647,8 +1647,8 @@ with TemporaryDirectory() as tmp:
             return reference_blend(result,ids,ink,amount,mode,clipped,tone,space,sample)
         return blend
     source_mask=reference_document_mask(layer,ImageSurface(4096,assets))
-    with (patch('image_documents.warped_layer_tiles',side_effect=reference_tiles),
-          patch('image_documents.composite_tile',side_effect=blend_with(source_mask))):
+    with (patch('tests.python_reference.image_documents.warped_layer_tiles',side_effect=reference_tiles),
+          patch('tests.python_reference.image_documents.composite_tile',side_effect=blend_with(source_mask))):
         expected=composite_document(doc,assets,4096)
     actual=composite_document(doc,assets,4096)
     assert actual.tobytes()==expected.tobytes(), 'native warp changed linked-mask output'
@@ -1657,7 +1657,7 @@ with TemporaryDirectory() as tmp:
         layer['warp']=warp
         layer['maskWarpSteps'][0]['to']=warp
         window=(1780,1920,544)
-        with patch('image_documents.warped_layer_tiles',side_effect=reference_tiles):
+        with patch('tests.python_reference.image_documents.warped_layer_tiles',side_effect=reference_tiles):
             expected=composite_document(doc,assets,544,window=window)
         actual=composite_document(doc,assets,544,window=window)
         assert actual[:,:,3].min()<actual[:,:,3].max()
@@ -1686,7 +1686,7 @@ with TemporaryDirectory() as tmp:
         layer['maskFeather']=6.75
         expected=reference_document_mask(layer,surface)
         np.testing.assert_array_equal(image_mask(layer,surface)(ids),expected(ids))
-        with patch('image_documents.composite_tile',side_effect=blend_with(expected)):
+        with patch('tests.python_reference.image_documents.composite_tile',side_effect=blend_with(expected)):
             reference=composite_document(doc,assets,size,window=window)
         actual=composite_document(doc,assets,size,window=window)
         assert np.count_nonzero(actual[:,:,3])>1000
@@ -1705,8 +1705,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import numpy as np
 from PIL import Image
-from image_documents import ImageSurface
-from paint_kernel import brush_coverage_kernel, uv_brush_samples_kernel
+from tests.python_reference.image_documents import ImageSurface
+from tests.python_reference.paint_kernel import brush_coverage_kernel, uv_brush_samples_kernel
 
 if brush_coverage_kernel() is None or uv_brush_samples_kernel() is None:
     print('unbuilt')
@@ -1729,7 +1729,7 @@ with TemporaryDirectory() as tmp:
         value.brush_prefix=None
         return value
     def check(stroke,size,window,live):
-        with patch('paint_surface.brush_coverage_kernel',return_value=None), patch('paint_surface.uv_brush_samples_kernel',return_value=None):
+        with patch('tests.python_reference.paint_surface.brush_coverage_kernel',return_value=None), patch('tests.python_reference.paint_surface.uv_brush_samples_kernel',return_value=None):
             expected=surface(size,window,live).stroke(stroke)
         actual=surface(size,window,live).stroke(stroke)
         for a,b in zip(actual,expected):
@@ -1774,7 +1774,7 @@ with TemporaryDirectory() as tmp:
         weights=rng.random(shape,dtype=np.float32)
         weights[::3,::2]=0
         weights[::5,::3]=np.nan
-        with patch('paint_surface.uv_brush_samples_kernel',return_value=None):
+        with patch('tests.python_reference.paint_surface.uv_brush_samples_kernel',return_value=None):
             expected=source._uv_brush_samples(weights,origin,stroke,.73123)
         actual=source._uv_brush_samples(weights,origin,stroke,.73123)
         assert np.all(source.allowed[actual[0]]) and np.any(actual[1]>0)
@@ -1789,7 +1789,7 @@ print('native')
 test('sparse feathered brush masks match the full filter at canvas and preview boundaries',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import ImageSurface, image_mask
+from tests.python_reference.image_documents import ImageSurface, image_mask
 
 identity=[1,0,0,1,0,0]
 for size,window in [(256,None),(1024,None),(256,(0,0,256)),(256,(1904,1904,256))]:
@@ -1824,8 +1824,8 @@ for size,window in [(256,None),(1024,None),(256,(0,0,256)),(256,(1904,1904,256))
 test('sparse RGBA encoding preserves hidden RGB, faint alpha, rounding and dense tiles',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_color_spaces import encode
-from image_documents import encode_document_pixels
+from tests.python_reference.image_color_spaces import encode
+from tests.python_reference.image_documents import encode_document_pixels
 rng=np.random.default_rng(811)
 # Cross a compositor tile boundary. RGB at zero alpha and very faint coverage
 # must follow the same straight-alpha convention as a full-frame conversion.
@@ -1857,8 +1857,8 @@ from io import BytesIO
 import gc
 from unittest.mock import patch
 import numpy as np
-from paint_worker import live_pixels
-from image_documents import composite_document
+from tests.python_reference.paint_worker import live_pixels
+from tests.python_reference.image_documents import composite_document
 
 for size in (64,256):
     for linear in (False,True):
@@ -1887,7 +1887,7 @@ for size in (64,256):
 source=np.arange(17*21*4,dtype=np.uint8).reshape(17,21,4)
 pixels=source[::-1,::2]
 expected=pixels.tobytes()
-with patch('paint_worker.composite_document',return_value=pixels):
+with patch('tests.python_reference.paint_worker.composite_document',return_value=pixels):
     raw=live_pixels(cfg)
 del source,pixels
 gc.collect()
@@ -1900,8 +1900,8 @@ test('PNG export converts the completed image once while preserving straight alp
 from io import BytesIO
 import numpy as np
 from PIL import Image,ImageCms
-from image_documents import png_bytes
-from image_color_spaces import profile_bytes
+from tests.python_reference.image_documents import png_bytes
+from tests.python_reference.image_color_spaces import profile_bytes
 rgba=np.array([[[120,80,20,0],[8,121,239,79],[84,89,94,255]]],dtype=np.uint8)
 for source,target in [('acescg','display-p3'),('display-p3','srgb'),('srgb','aces2065-1')]:
     image=Image.open(BytesIO(png_bytes(rgba,source,target)))
@@ -1924,7 +1924,7 @@ test('plain ICC transforms preserve straight alpha and borrowed input through pa
 from io import BytesIO
 import numpy as np
 from PIL import Image, ImageCms
-from image_color_spaces import convert_pixels, profile_bytes
+from tests.python_reference.image_color_spaces import convert_pixels, profile_bytes
 
 pixels=np.random.default_rng(416).integers(0,256,(47,103,4),np.uint8)
 pixels[0,:5,3]=(0,1,127,254,255)
@@ -1957,9 +1957,9 @@ test('grayscale layers, soft mask, placed P3 and PNG copies keep independent gra
 from io import BytesIO
 import numpy as np
 from PIL import Image,ImageCms
-from image_color_spaces import profile_bytes,profiled_copy
+from tests.python_reference.image_color_spaces import profile_bytes,profiled_copy
 from tests.document_image_reference import image_input
-from image_documents import composite_document,png_bytes
+from tests.python_reference.image_documents import composite_document,png_bytes
 photo=Image.new('RGBA',(1,1),(219,45,72,79))
 photo.info['icc_profile']=profile_bytes('display-p3')
 for space,gamma in [('gray-g22',2.2),('gray-linear',1.)]:
@@ -1989,7 +1989,7 @@ test('D50 Lab input and readout agree with LittleCMS across the drawing profiles
   const reference=JSON.parse(execFileSync(pythonExecutable(),['-B','-c',`
 from io import BytesIO
 from PIL import Image,ImageCms
-from image_color_spaces import PROFILE_FILES,GRAY_SPACES,profile_bytes
+from tests.python_reference.image_color_spaces import PROFILE_FILES,GRAY_SPACES,profile_bytes
 import json
 rows=[]
 for space in PROFILE_FILES.keys()-GRAY_SPACES:
@@ -2020,7 +2020,7 @@ from io import BytesIO
 from pathlib import Path
 import numpy as np, tempfile
 from PIL import Image,ImageCms,TiffImagePlugin
-from image_color_spaces import profiled_copy,profile_bytes
+from tests.python_reference.image_color_spaces import profiled_copy,profile_bytes
 icc=Path('public/color-profiles/Lab-D50.icc').read_bytes()
 raw=np.array([[[27,60,225,0],[202,40,99,128],[54,160,89,255]]],dtype=np.uint8)
 im=Image.open(BytesIO(profiled_copy(raw,'linear-srgb',icc,'LAB','relative')))
@@ -2045,7 +2045,7 @@ test('packaged ACES colorants implement the published AP0 to AP1 matrix',()=>{
 import numpy as np
 from io import BytesIO
 from PIL import ImageCms
-from image_color_spaces import profile_bytes
+from tests.python_reference.image_color_spaces import profile_bytes
 def colorants(space):
     p=ImageCms.ImageCmsProfile(BytesIO(profile_bytes(space))).profile
     return np.array([p.red_colorant[0],p.green_colorant[0],p.blue_colorant[0]]).T
@@ -2061,9 +2061,9 @@ test('native float transfer preserves authored profile toes, grayscale and exten
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 import numpy as np
 import platform,sys
-from image_color_spaces import PROFILE_FILES, decode, encode
+from tests.python_reference.image_color_spaces import PROFILE_FILES, decode, encode
 from tests.color_transfer_reference import LINEAR_RGB, reference_decode, reference_encode
-from paint_kernel import transfer_rgb_kernel
+from tests.python_reference.paint_kernel import transfer_rgb_kernel
 if transfer_rgb_kernel() is None:
     print('unbuilt')
     raise SystemExit(0)
@@ -2121,8 +2121,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from PIL import Image, ImageCms
 import json, numpy as np
-from image_documents import composite_document, png_bytes, read_placed_image
-from image_color_spaces import decode,profile_bytes
+from tests.python_reference.image_documents import composite_document, png_bytes, read_placed_image
+from tests.python_reference.image_color_spaces import decode,profile_bytes
 rows=[]
 for space in ('display-p3','adobe-rgb','prophoto-rgb','rec709','rec2020','rec2020-g24','dci-p3','acescg','aces2065-1','linear-srgb','linear-p3','linear-rec2020','linear-adobe-rgb','linear-prophoto-rgb','rec709-g24','eci-rgb-v2'):
     # Midtones, near-black transfer curves and out-of-sRGB primaries.
@@ -2181,7 +2181,7 @@ test('sRGB proof warning marks wide-gamut visible colors and preserves neutral, 
 test('a small off-center document thumbnail preserves opaque details and its soft mask at either canvas edge',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import framed_composite
+from tests.python_reference.image_documents import framed_composite
 for x,y in [(13,4065),(4043,0)]:
     rect=lambda left,top,right,bottom:[(x+left)/4096,(y+top)/4096,(x+right)/4096,(y+bottom)/4096]
     layer=dict(id='badge',kind='pixel',opacity=1,visible=True,blend='normal',
@@ -2203,7 +2203,7 @@ test('placing TIFF artwork respects its gray sample range, transparency and embe
 from pathlib import Path
 from PIL import Image
 import numpy as np
-from image_color_spaces import profile_bytes
+from tests.python_reference.image_color_spaces import profile_bytes
 with tempfile.TemporaryDirectory() as folder:
     source=Path(folder)/'原稿.tif'; dest=source.with_suffix('.png')
     args=dict(name=source.name,source=source,destination=dest,workingSpace='display-p3')
@@ -2247,7 +2247,7 @@ with tempfile.TemporaryDirectory() as folder:
 const nativeTiffFixture = `
 import itertools, tempfile
 from PIL import Image, TiffImagePlugin
-from image_color_spaces import profile_bytes
+from tests.python_reference.image_color_spaces import profile_bytes
 
 def write_tiff(path, tags, blocks, tiled=False, big_endian=False, codec=34925):
     header=bytes.fromhex('4d4d002a00000008' if big_endian else '49492a0008000000')
@@ -2772,7 +2772,7 @@ from io import BytesIO
 from pathlib import Path
 import sys,tempfile
 from PIL import Image,ImageCms
-from image_color_spaces import profile_bytes
+from tests.python_reference.image_color_spaces import profile_bytes
 with tempfile.TemporaryDirectory() as folder:
     source=Path(folder)/'inks.jpg'
     colors=Image.new('CMYK',(3,1));colors.putdata([(220,100,0,20),(0,163,207,33),(0,0,0,140)])
@@ -2796,7 +2796,7 @@ from pathlib import Path
 import sys
 import numpy as np
 from PIL import Image,ImageCms
-from image_color_spaces import decode,encode,profiled_copy,profile_bytes
+from tests.python_reference.image_color_spaces import decode,encode,profiled_copy,profile_bytes
 target=Path(sys.argv[1]).read_bytes()
 # Black at 128/255 on white gives sRGB 187. Direct mixing in encoded space would give 127.
 rgba=np.array([[[12,39,78,0],[0,0,0,128],[15,155,220,255]]],np.uint8)
@@ -2843,7 +2843,7 @@ test('RGB output profile applies all four intents to straight color and retains 
 from io import BytesIO
 import numpy as np
 from PIL import Image,ImageCms
-from image_color_spaces import profile_bytes,profiled_copy
+from tests.python_reference.image_color_spaces import profile_bytes,profiled_copy
 rgba=np.array([[[180,130,55,0],[14,127,251,47],[204,96,64,255]]],np.uint8)
 source=profile_bytes('acescg');target=profile_bytes('display-p3')
 for key,intent in [('relative',1),('perceptual',0),('saturation',2),('absolute',3)]:
@@ -2879,7 +2879,7 @@ with Image.open(BytesIO(profiled_copy(stacked,'acescg',gray,'GRAY','relative',
 test('framed linked sources and final exports match the full editing grid for odd sizes, soft masks and fractional crops',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import document_pixel, document_pixels, composite_document, framed_pixels, framed_composite
+from tests.python_reference.image_documents import document_pixel, document_pixels, composite_document, framed_pixels, framed_composite
 ink=dict(uv=True,radius=.007,hardness=.65,color='#fb5222',opacity=.74,flow=.4,spacing=.15,erase=False,
     stamps=[[.492,.494],[.496,.498],[.502,.501],[.509,.505]])
 mask=dict(uv=True,radius=.004,hardness=.5,opacity=.8,spacing=.2,value=0,stamps=[[.499,.497],[.504,.502]])
@@ -2907,8 +2907,8 @@ from struct import pack,unpack_from
 from tempfile import TemporaryDirectory
 from zlib import decompress
 import numpy as np
-from image_color_spaces import decode
-from paint_kernel import document_exr_kernel
+from tests.python_reference.image_color_spaces import decode
+from tests.python_reference.paint_kernel import document_exr_kernel
 
 write_document_exr=document_exr_kernel()
 if write_document_exr is None:
@@ -3014,8 +3014,8 @@ test('native bicubic resize preserves framed pixels, soft alpha and coverage',t=
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 from unittest.mock import patch
 import numpy as np
-from image_documents import document_frame,embedded_image_assets,framed_pixels,resize_document_bytes
-from paint_kernel import bicubic_resize_kernel,framed_document_kernel
+from tests.python_reference.image_documents import document_frame,embedded_image_assets,framed_pixels,resize_document_bytes
+from tests.python_reference.paint_kernel import bicubic_resize_kernel,framed_document_kernel
 from tests import document_image_reference as reference
 
 resize=bicubic_resize_kernel()
@@ -3051,7 +3051,7 @@ for frame in ([406,499,2013,1951],[412.6,394.2,2113.7,1678.3]):
 layers=[dict(embedded=dict(documentId='source',width=67,height=49))]
 documents={'source':dict(colorSpace='srgb',layers=[])}
 key=('source',67,49,'srgb')
-with patch('image_documents.document_pixels',return_value=rgba):
+with patch('tests.python_reference.image_documents.document_pixels',return_value=rgba):
     expected=reference.premultiply(reference.resize_pixels(rgba,(67,49)),'srgb')
     with patch('PIL.Image.fromarray',side_effect=AssertionError('embedded pixels did not use Rust')):
         np.testing.assert_array_equal(embedded_image_assets(layers,documents,{})[key],expected)
@@ -3068,7 +3068,7 @@ from io import BytesIO
 from pathlib import Path
 import numpy as np
 from PIL import Image,ImageCms,ImageOps
-from image_color_spaces import profile_bytes
+from tests.python_reference.image_color_spaces import profile_bytes
 
 with tempfile.TemporaryDirectory() as folder:
     root=Path(folder)
@@ -3142,9 +3142,9 @@ from io import BytesIO
 from pathlib import Path
 import numpy as np
 from PIL import Image,ImageCms,PngImagePlugin
-from image_color_spaces import profile_bytes
+from tests.python_reference.image_color_spaces import profile_bytes
 from tests.document_image_reference import image_input
-from material_graph import decode_image
+from tests.python_reference.material_graph import decode_image
 with tempfile.TemporaryDirectory() as folder:
  root=Path(folder);file=root/'art.png';dest=root/'opened.png';info=root/'info.json'
  rgba=np.array([[[99,64,30,255],[156,77,125,167],[43,94,50,71]]],dtype=np.uint8)
@@ -3178,9 +3178,9 @@ import json, struct, tempfile, zlib
 from pathlib import Path
 import numpy as np
 from PIL import Image
-from image_color_spaces import profile_bytes
+from tests.python_reference.image_color_spaces import profile_bytes
 from tests.document_image_reference import image_input
-from material_graph import decode_image
+from tests.python_reference.material_graph import decode_image
 def chunk(kind, data):
     return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data))
 with tempfile.TemporaryDirectory() as temp:
@@ -3228,7 +3228,7 @@ test('the native transform tile covers both the erased and newly occupied shape 
   imageDocumentOperation({imageDocuments:{design:after}},operation,{requireUnlocked(){}});
   execFileSync(pythonExecutable(),['-B','-c',`
 import json,sys,numpy as np
-from image_documents import composite_document,exact_stroke_window
+from tests.python_reference.image_documents import composite_document,exact_stroke_window
 a,b,box=json.load(sys.stdin)
 before=composite_document(a,{},4096)
 final=composite_document(b,{},4096)
@@ -3245,7 +3245,7 @@ test('a wide native tile includes a distant translated fill and its active adjus
 import json,subprocess,sys
 from pathlib import Path
 import numpy as np
-from image_documents import exact_stroke_window,composite_document
+from tests.python_reference.image_documents import exact_stroke_window,composite_document
 def layer(id,strokes,**extra):
     return dict(id=id,kind='pixel',visible=True,opacity=1,blend='normal',maskEnabled=False,strokes=strokes,**extra)
 def fill(rect,color):
@@ -3280,7 +3280,7 @@ test('Rust drawing drafts and thumbnails match reduced frames and unsupported wi
      {skip:!existsSync(photoTool)},()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import json,subprocess,sys
-from paint_worker import live_pixels
+from tests.python_reference.paint_worker import live_pixels
 
 ink=dict(id='view',kind='pixel',visible=True,opacity=.74,blend='normal',maskEnabled=True,
          maskBase=.3,maskFeather=4.2,
@@ -3322,7 +3322,7 @@ import json,struct,subprocess,sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import numpy as np
-from image_documents import layout_probe,png_bytes
+from tests.python_reference.image_documents import layout_probe,png_bytes
 
 def layer(key,kind,**props):
     return dict(id=key,kind=kind,**(dict(visible=True,opacity=1,blend='normal',maskEnabled=False)|props))
@@ -3421,7 +3421,7 @@ from io import BytesIO
 from pathlib import Path
 import numpy as np
 from PIL import Image
-from image_documents import composite_document,opacity_preview
+from tests.python_reference.image_documents import composite_document,opacity_preview
 document,plan=json.load(sys.stdin)
 raw=opacity_preview(document,{},plan['planes'])
 if Path(sys.argv[1]).is_file():
@@ -3461,8 +3461,8 @@ test('native contiguous mask respects four-way connectivity across dense, sparse
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
 import numpy as np
-from image_raster_tools import connected_area
-from paint_kernel import connected_area_kernel
+from tests.python_reference.image_raster_tools import connected_area
+from tests.python_reference.paint_kernel import connected_area_kernel
 
 if connected_area_kernel() is None:
     print('unbuilt')
@@ -3486,7 +3486,7 @@ for height,width in [(1,15),(30,1),(19,51),(101,91)]:
         matching=rng.random((height,width))<density
         cases.extend((matching,int(row),int(col)) for row,col in rng.integers([0,0],[height,width],(10,2)))
 for matching,row,col in cases:
-    with patch('image_raster_tools.connected_area_kernel',return_value=None):
+    with patch('tests.python_reference.image_raster_tools.connected_area_kernel',return_value=None):
         expected=connected_area(matching,row,col)
     np.testing.assert_array_equal(connected_area(matching,row,col),expected)
 print('native')
@@ -3498,10 +3498,10 @@ print('native')
 test('native bucket matches working-space colors and respects soft selection boundaries',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 import numpy as np
-from image_color_spaces import PROFILE_FILES
-from image_documents import ImageSurface
-from image_raster_tools import flood_layer
-from paint_kernel import bucket_fill_kernel
+from tests.python_reference.image_color_spaces import PROFILE_FILES
+from tests.python_reference.image_documents import ImageSurface
+from tests.python_reference.image_raster_tools import flood_layer
+from tests.python_reference.paint_kernel import bucket_fill_kernel
 from tests.color_transfer_reference import srgb_quantization_reference
 from tests.selection_reference import flood_matches,flood_samples
 
@@ -3578,7 +3578,7 @@ from io import BytesIO
 import json
 import numpy as np
 from PIL import Image
-from paint_kernel import drawing_mask_kernel,raster_selection_kernel
+from tests.python_reference.paint_kernel import drawing_mask_kernel,raster_selection_kernel
 
 _,alpha,mask=raster_selection_kernel()
 _,dense=drawing_mask_kernel()
@@ -3666,9 +3666,9 @@ from io import BytesIO
 from unittest.mock import patch
 from PIL import Image
 import numpy as np
-from image_documents import image_selection_sample
-from image_raster_tools import connected_area
-from paint_kernel import color_selection_kernel, raster_selection_kernel
+from tests.python_reference.image_documents import image_selection_sample
+from tests.python_reference.image_raster_tools import connected_area
+from tests.python_reference.paint_kernel import color_selection_kernel, raster_selection_kernel
 
 native=color_selection_kernel()
 if native is None or raster_selection_kernel() is None:
@@ -3713,7 +3713,7 @@ def sample(source,x,y,tolerance,contiguous=False,reference=False):
         return coverage
     options=dict(source=source,operation='replace',point=[(x+.5)/16,(y+.5)/16],tolerance=tolerance,
                  contiguous=contiguous)
-    with patch('image_documents.composite_document',return_value=raster):
+    with patch('tests.python_reference.image_documents.composite_document',return_value=raster):
         data=image_selection_sample(document,{},options,16)
     offset=4+int.from_bytes(data[:4],'big')
     return np.asarray(Image.open(BytesIO(data[offset:]))) if offset<len(data) else np.zeros((16,16),np.uint8)
@@ -3744,8 +3744,8 @@ import json,subprocess,sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import numpy as np
-from image_documents import png_bytes
-from paint_worker import live_pixels
+from tests.python_reference.image_documents import png_bytes
+from tests.python_reference.paint_worker import live_pixels
 
 with TemporaryDirectory() as folder:
     file=Path(folder)/'边缘 原稿.png'
@@ -3787,9 +3787,9 @@ test('native selection expansion and contraction preserve soft coverage at artwo
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
 import numpy as np
-from image_documents import grow_selection, composite_document
-from image_color_spaces import decode
-from paint_kernel import selection_morphology_kernel
+from tests.python_reference.image_documents import grow_selection, composite_document
+from tests.python_reference.image_color_spaces import decode
+from tests.python_reference.paint_kernel import selection_morphology_kernel
 from tests import selection_reference as reference
 from tests.blend_reference import composite_tile as reference_blend
 from tests.style_reference import styled_tiles as reference_styles
@@ -3832,7 +3832,7 @@ def reference_layer(result,buffer,surface,layer,space,clipped,group_base,pick):
     assert not (clipped or group_base or pick)
     for ids,pixels in reference_styles(buffer,surface,layer['styles'],color):
         reference_blend(result,ids,pixels,layer['opacity'],layer['blend'])
-with patch('image_documents.composite_styled_layer',side_effect=reference_layer):
+with patch('tests.python_reference.image_documents.composite_styled_layer',side_effect=reference_layer):
     expected=composite_document(document,{},512)
 np.testing.assert_array_equal(composite_document(document,{},512),expected)
 print('native')
@@ -3844,8 +3844,8 @@ print('native')
 test('native Gaussian passes preserve float pixels for strided masks and premultiplied color',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_filters import blur_gaussian, gaussian_box
-from paint_kernel import gaussian_blur_kernel
+from tests.python_reference.image_filters import blur_gaussian, gaussian_box
+from tests.python_reference.paint_kernel import gaussian_blur_kernel
 from tests import selection_reference as reference
 
 if gaussian_blur_kernel() is None:
@@ -3878,8 +3878,8 @@ print('native')
 test('native layer blending preserves alpha, clipping and masked pixel values',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import composite_tile
-from paint_kernel import composite_tile_kernel
+from tests.python_reference.image_documents import composite_tile
+from tests.python_reference.paint_kernel import composite_tile_kernel
 from tests.blend_reference import composite_tile as reference
 
 if composite_tile_kernel() is None:
@@ -3923,9 +3923,9 @@ test('native pixel union and lookup preserve sorted IDs and full 4K stroke repla
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
 import numpy as np
-from image_documents import composite_document
-from paint_kernel import paint_replay_kernel,pixel_lower_bounds_kernel,pixel_union_kernel
-from paint_surface import Surface,paint_pixel_indices,unique_paint_pixels
+from tests.python_reference.image_documents import composite_document
+from tests.python_reference.paint_kernel import paint_replay_kernel,pixel_lower_bounds_kernel,pixel_union_kernel
+from tests.python_reference.paint_surface import Surface,paint_pixel_indices,unique_paint_pixels
 from tests.paint_replay_reference import clear_paint_reference,mask_reference,replay_reference,transform_paint_reference
 
 if not all(k() for k in (pixel_lower_bounds_kernel,pixel_union_kernel,paint_replay_kernel)):
@@ -3989,8 +3989,8 @@ mask=[dict(uv=True,rect=[.18,.1,.76,.85],opacity=.58,value=0),
       dict(uv=True,rect=[.24,.52,.93,.9],opacity=.48,value=1)]
 doc=dict(colorSpace='srgb',layers=[dict(id='work',kind='pixel',visible=True,opacity=.83,blend='normal',
     strokes=cases,maskEnabled=True,maskStrokes=mask,maskBase=1,maskFeather=12.5)])
-with (patch('paint_surface.pixel_lower_bounds_kernel',return_value=None),
-      patch('paint_surface.pixel_union_kernel',return_value=None),
+with (patch('tests.python_reference.paint_surface.pixel_lower_bounds_kernel',return_value=None),
+      patch('tests.python_reference.paint_surface.pixel_union_kernel',return_value=None),
       patch.object(Surface,'mask',mask_reference),
       patch.object(Surface,'_paint_strokes',replay_reference),
       patch.object(Surface,'_clear_paint',clear_paint_reference),
@@ -4007,8 +4007,8 @@ test('native UV region rasterization preserves holes, overlapping regions and ed
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from tests import uv_selection_reference as reference
 import numpy as np
-from image_documents import ImageSurface
-from paint_kernel import native_paint_library
+from tests.python_reference.image_documents import ImageSurface
+from tests.python_reference.paint_kernel import native_paint_library
 
 if not hasattr(native_paint_library(),'arachne_prepare_uv_selection_v1'):
     print('unbuilt')
@@ -4047,8 +4047,8 @@ test('native UV coverage and fills preserve clipped masks and fractional opacity
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from tests import uv_selection_reference as reference
 import numpy as np
-from image_documents import ImageSurface
-from paint_kernel import native_paint_library
+from tests.python_reference.image_documents import ImageSurface
+from tests.python_reference.paint_kernel import native_paint_library
 
 if not hasattr(native_paint_library(),'arachne_prepare_uv_selection_v1'):
     print('unbuilt')
@@ -4106,8 +4106,8 @@ print('native')
 test('native paint selection sampling matches soft coverage in cropped and non-square rasters',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import ImageSurface
-from paint_kernel import paint_transform_kernel
+from tests.python_reference.image_documents import ImageSurface
+from tests.python_reference.paint_kernel import paint_transform_kernel
 from tests.paint_replay_reference import clear_paint_reference,paint_selection_sampling_kernel,sample_uv_paint_reference,transform_paint_reference
 
 bind=paint_selection_sampling_kernel()
@@ -4191,9 +4191,9 @@ print('native')
 test('native working-space output matches transparent and quantized pixels for installed profiles',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_color_spaces import PROFILE_FILES,decode
-from image_documents import encode_document_pixels
-from paint_kernel import document_encoding_kernel
+from tests.python_reference.image_color_spaces import PROFILE_FILES,decode
+from tests.python_reference.image_documents import encode_document_pixels
+from tests.python_reference.paint_kernel import document_encoding_kernel
 from tests.blend_reference import encode_document_reference
 
 if document_encoding_kernel() is None:
@@ -4224,9 +4224,9 @@ print('native')
 test('native sRGB bytes agree around transfer and alpha rounding boundaries',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 import numpy as np
-from image_color_spaces import decode
-from image_documents import encode_document_pixels
-from paint_kernel import document_encoding_kernel
+from tests.python_reference.image_color_spaces import decode
+from tests.python_reference.image_documents import encode_document_pixels
+from tests.python_reference.paint_kernel import document_encoding_kernel
 from tests.blend_reference import encode_document_reference
 from tests.color_transfer_reference import srgb_quantization_reference
 
@@ -4260,9 +4260,9 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import numpy as np
 from PIL import Image
-from image_color_spaces import PROFILE_FILES,profile_bytes
-from image_documents import premultiplied_rgba,raster_pixels
-from paint_kernel import rgba_decoding_kernel
+from tests.python_reference.image_color_spaces import PROFILE_FILES,profile_bytes
+from tests.python_reference.image_documents import premultiplied_rgba,raster_pixels
+from tests.python_reference.paint_kernel import rgba_decoding_kernel
 from tests import document_image_reference as reference
 
 if rgba_decoding_kernel() is None:
@@ -4304,9 +4304,9 @@ from unittest.mock import patch
 from zlib import compress,crc32
 import numpy as np
 from PIL import Image,PngImagePlugin
-from image_color_spaces import decode,profile_bytes
-from image_documents import ImageSurface,raster_pixels,read_document_png,read_placed_image
-from paint_kernel import document_raster_kernel
+from tests.python_reference.image_color_spaces import decode,profile_bytes
+from tests.python_reference.image_documents import ImageSurface,raster_pixels,read_document_png,read_placed_image
+from tests.python_reference.paint_kernel import document_raster_kernel
 from tests.document_image_reference import checkpoint_pixels as reference, image_input, placed_pixels
 
 if document_raster_kernel() is None:
@@ -4491,8 +4491,8 @@ from pathlib import Path
 from struct import unpack
 from tempfile import TemporaryDirectory
 import numpy as np
-from image_documents import png_bytes,read_placed_image
-from paint_worker import live_pixels
+from tests.python_reference.image_documents import png_bytes,read_placed_image
+from tests.python_reference.paint_worker import live_pixels
 
 with TemporaryDirectory() as folder:
     source=Path(folder)/'图像 素材.png'
@@ -4512,7 +4512,7 @@ with TemporaryDirectory() as folder:
     output=source.with_name('导出 PNG.png')
     output.write_bytes(exported)
     reopened=read_placed_image(output,'display-p3')
-    from image_documents import framed_composite
+    from tests.python_reference.image_documents import framed_composite
     expected=framed_composite(doc,config['assets'],[137,58])
     np.testing.assert_array_equal(np.round(reopened[:,:,3]*255).astype(np.uint8),expected[:,:,3])
     assert (reopened[:,:,0] > reopened[:,:,1]).any()
@@ -4537,8 +4537,8 @@ with TemporaryDirectory() as folder:
 test('native transformed mask matches authored sampling order across cropped tiles',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import ImageSurface, image_mask
-from paint_kernel import document_mask_kernel
+from tests.python_reference.image_documents import ImageSurface, image_mask
+from tests.python_reference.paint_kernel import document_mask_kernel
 
 native=document_mask_kernel()
 if native is None:
@@ -4584,7 +4584,7 @@ print('native')
 test('native bilinear image sampling preserves edge coverage and premultiplied samples',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from paint_kernel import bilinear_sampling_kernel
+from tests.python_reference.paint_kernel import bilinear_sampling_kernel
 
 bind=bilinear_sampling_kernel()
 if bind is None:
@@ -4613,8 +4613,8 @@ print('native')
 test('native image gradients preserve premultiplied color and authored mask clip coverage',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import ImageSurface, gradient_tiles, image_mask
-from paint_kernel import image_gradient_kernel
+from tests.python_reference.image_documents import ImageSurface, gradient_tiles, image_mask
+from tests.python_reference.paint_kernel import image_gradient_kernel
 from tests.gradient_reference import gradient_tiles as reference_tiles
 
 if image_gradient_kernel() is None:
@@ -4677,7 +4677,7 @@ test('native byte mask blur matches shifted and clipped Pillow shadows and feath
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
 from PIL import Image,ImageFilter
-from paint_kernel import byte_mask_blur_kernel
+from tests.python_reference.paint_kernel import byte_mask_blur_kernel
 
 blur=byte_mask_blur_kernel()
 if blur is None:
@@ -4701,9 +4701,9 @@ print('native')
 test('native layer styles match gradient, outline, shadow and clipped blend-if pixels',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import ImageSurface
-from image_color_spaces import decode
-from paint_kernel import composite_layer_style_kernel
+from tests.python_reference.image_documents import ImageSurface
+from tests.python_reference.image_color_spaces import decode
+from tests.python_reference.paint_kernel import composite_layer_style_kernel
 from tests.blend_reference import composite_tile as reference_blend
 from tests.style_reference import styled_tiles as reference
 
@@ -4772,7 +4772,7 @@ import numpy as np
 import sys
 sys.path.insert(0,'tests')
 from selection_reference import combine_selection_pixels, selection_outline, smooth_selection_pixels
-from paint_kernel import selection_mask_kernels
+from tests.python_reference.paint_kernel import selection_mask_kernels
 
 if selection_mask_kernels() is None:
     print('unbuilt')
@@ -4816,7 +4816,7 @@ import numpy as np
 import sys
 sys.path.insert(0,'tests')
 from selection_reference import path_selection
-from paint_kernel import path_selection_kernel
+from tests.python_reference.paint_kernel import path_selection_kernel
 
 if path_selection_kernel() is None:
     print('unbuilt')
@@ -4846,9 +4846,9 @@ print('native')
 test('native nine-point and perspective tiles match reference pixels across deformed and clipped edges',t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import ImageSurface, shape_tiles, warped_layer_tiles
+from tests.python_reference.image_documents import ImageSurface, shape_tiles, warped_layer_tiles
 from tests.warp_reference import warped_image_tiles as reference_tiles, warped_shape_tiles
-from paint_kernel import image_warp_tiles_kernel
+from tests.python_reference.paint_kernel import image_warp_tiles_kernel
 
 if image_warp_tiles_kernel() is None:
     print('unbuilt')
@@ -4895,9 +4895,9 @@ test('native clone stages original and frozen layer pixels before writing overla
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 from unittest.mock import Mock,patch
 import numpy as np
-from image_documents import ImageSurface
-from image_raster_tools import clone_layer
-from paint_kernel import clone_staging_kernel,clone_writeback_kernel,expand_sparse_paint_kernel
+from tests.python_reference.image_documents import ImageSurface
+from tests.python_reference.image_raster_tools import clone_layer
+from tests.python_reference.paint_kernel import clone_staging_kernel,clone_writeback_kernel,expand_sparse_paint_kernel
 from tests.paint_replay_reference import reindex_paint
 from tests.repair_reference import clone_layer_reference
 
@@ -4933,7 +4933,7 @@ for clone_surface,source in ((surface,None),(frozen_surface,frozen)):
             old,expected=clone_layer_reference(clone_surface,affected,fresh(),stroke,source)
         write=Mock(side_effect=must_apply)
         with (patch.object(clone_surface,'_texel_uv',side_effect=AssertionError('built Python coordinates')),
-              patch('image_raster_tools.clone_writeback_kernel',return_value=write)):
+              patch('tests.python_reference.image_raster_tools.clone_writeback_kernel',return_value=write)):
             new,actual=clone_layer(clone_surface,affected,fresh(),stroke,source)
         assert write.call_count==1
         assert new.tobytes()==old.tobytes()
@@ -4967,7 +4967,7 @@ test('native clone and repair snapshots match transparent edges, flipped rows an
 from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
-from image_color_spaces import decode
+from tests.python_reference.image_color_spaces import decode
 from tests.repair_reference import clone_sampling_kernel,sample_clone_source,sample_repair_source
 
 if clone_sampling_kernel() is None:
@@ -5040,9 +5040,9 @@ test('native repair stages healing and spot strokes with exact coverage and alph
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 from unittest.mock import patch
 import numpy as np
-from image_documents import ImageSurface
-from image_raster_tools import clone_layer
-from paint_kernel import clone_writeback_kernel,repair_staging_kernel
+from tests.python_reference.image_documents import ImageSurface
+from tests.python_reference.image_raster_tools import clone_layer
+from tests.python_reference.paint_kernel import clone_writeback_kernel,repair_staging_kernel
 from tests.repair_reference import clone_layer_reference
 
 if repair_staging_kernel() is None:
@@ -5081,7 +5081,7 @@ for kind,base,precision in (('heal',backdrop,np.float32),('heal',transparent_rin
             precisions.append(color.dtype)
             assert current_write(affected,a,premult,targets,opacity,color,preserve)
             return True
-        with patch('image_raster_tools.clone_writeback_kernel',return_value=write):
+        with patch('tests.python_reference.image_raster_tools.clone_writeback_kernel',return_value=write):
             actual_ids,actual=clone_layer(surface,ids,paint(),stroke,(source,space),backdrop=(base,space))
         assert precisions==[precision],(kind,precisions)
         np.testing.assert_array_equal(actual_ids,expected_ids)
@@ -5151,8 +5151,8 @@ test('native affine tiles and dense transforms preserve transparent edges, crops
 },t=>{
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`${testReferences}
 import numpy as np
-from image_documents import ImageSurface, image_pixels, placed_image_tiles
-from paint_kernel import affine_sampling_kernel
+from tests.python_reference.image_documents import ImageSurface, image_pixels, placed_image_tiles
+from tests.python_reference.paint_kernel import affine_sampling_kernel
 from tests.document_image_reference import affine_pixels,image_affine
 
 sample=affine_sampling_kernel()
@@ -5245,7 +5245,7 @@ test('native selection transforms retain byte coverage at feathered and clipped 
 import sys
 import numpy as np
 from PIL import Image
-from paint_kernel import affine_mask_kernel
+from tests.python_reference.paint_kernel import affine_mask_kernel
 
 sample=affine_mask_kernel()
 if sample is None:
@@ -5296,9 +5296,9 @@ test('native document framing preserves fractional and clamped crop pixels, tran
 from io import BytesIO
 import numpy as np
 from PIL import Image
-from image_color_spaces import PROFILE_FILES
-from image_documents import encode_document_pixels, framed_pixels, png_bytes
-from paint_kernel import framed_document_kernel
+from tests.python_reference.image_color_spaces import PROFILE_FILES
+from tests.python_reference.image_documents import encode_document_pixels, framed_pixels, png_bytes
+from tests.python_reference.paint_kernel import framed_document_kernel
 from tests.document_image_reference import png_bytes as previous_png
 
 plan,finish=framed_document_kernel()
@@ -5360,8 +5360,8 @@ test('native document PNG retains straight alpha, scanline order and export colo
 from io import BytesIO
 import numpy as np
 from PIL import Image
-from image_documents import png_bytes
-from paint_kernel import document_png_kernels
+from tests.python_reference.image_documents import png_bytes
+from tests.python_reference.paint_kernel import document_png_kernels
 from tests.document_image_reference import png_bytes as previous_png
 
 if document_png_kernels() is None:
@@ -5398,9 +5398,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import numpy as np
 from PIL import Image
-from image_documents import ImageSurface, clipboard_png, png_bytes
-from paint_kernel import document_png_kernels
-from paint_worker import live_pixels
+from tests.python_reference.image_documents import ImageSurface, clipboard_png, png_bytes
+from tests.python_reference.paint_kernel import document_png_kernels
+from tests.python_reference.paint_worker import live_pixels
 from tests import uv_selection_reference as reference
 
 if document_png_kernels() is None:
@@ -5476,8 +5476,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import numpy as np
 from PIL import Image
-from image_documents import ImageSurface, png_bytes
-from paint_kernel import document_png_kernels
+from tests.python_reference.image_documents import ImageSurface, png_bytes
+from tests.python_reference.paint_kernel import document_png_kernels
 from tests.document_image_reference import png_bytes as previous_png
 
 native=document_png_kernels()
@@ -5536,8 +5536,8 @@ test('native rounded rectangles and ellipses preserve antialiasing in native res
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
 import numpy as np
-from image_documents import ImageSurface, shape_tiles
-from paint_kernel import shape_kernels
+from tests.python_reference.image_documents import ImageSurface, shape_tiles
+from tests.python_reference.paint_kernel import shape_kernels
 from tests.warp_reference import affine_shape_tiles
 
 if shape_kernels() is None:
@@ -5568,8 +5568,8 @@ test('flat rectangle compositing matches tiled source-over at fractional edges a
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
 import numpy as np
-from image_documents import ImageSurface, composite_layer
-from paint_kernel import shape_kernels
+from tests.python_reference.image_documents import ImageSurface, composite_layer
+from tests.python_reference.paint_kernel import shape_kernels
 
 if shape_kernels() is None:
     print('unbuilt')
@@ -5590,10 +5590,10 @@ for surface,layer in cases:
     background=rng.random((size*size,4),dtype=np.float32)
     background[:,:3]*=background[:,3:]
     reference=background.copy()
-    with patch('image_documents.composite_flat_rectangle',return_value=False):
+    with patch('tests.python_reference.image_documents.composite_flat_rectangle',return_value=False):
         composite_layer(reference,layer,surface,{},'srgb',color)
     actual=background.copy()
-    with patch('image_documents.shape_tiles',side_effect=AssertionError('rectangle was expanded into tiles')):
+    with patch('tests.python_reference.image_documents.shape_tiles',side_effect=AssertionError('rectangle was expanded into tiles')):
         composite_layer(actual,layer,surface,{},'srgb',color)
     assert np.any(actual!=background)
     np.testing.assert_array_equal(actual,reference)
@@ -5605,7 +5605,7 @@ print('native')
 
 test('canvas hit testing replays an opaque rectangle with integer opacity',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
-from image_documents import layout_probe
+from tests.python_reference.image_documents import layout_probe
 ink=dict(kind='pixel',id='ink',visible=True,opacity=1,blend='normal',maskEnabled=False,
          strokes=[dict(uv=True,rect=[.2,.2,.6,.6],color='#aa55dd',opacity=1,erase=False)])
 document=dict(colorSpace='srgb',layers=[ink])
@@ -5617,8 +5617,8 @@ assert layout_probe(document,{},64,{'point':[.15,.38]})=={'hit':None}
 test('native cropped feather matches full mask convolution for direct and translated strokes',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from image_documents import ImageSurface, image_mask
-from image_filters import blur_gaussian, gaussian_box
+from tests.python_reference.image_documents import ImageSurface, image_mask
+from tests.python_reference.image_filters import blur_gaussian, gaussian_box
 
 first=dict(uv=True,rect=[.016,.36,.14,.64],opacity=.69,value=.17)
 second=dict(uv=True,rect=[.021,.43,.16,.72],opacity=.48,value=1,
@@ -5662,8 +5662,8 @@ test('translated feathered rectangle replays exact coverage in native windows',t
   const outcome=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
 import numpy as np
-from image_documents import ImageSurface,image_mask
-from paint_kernel import feathered_mask_kernels
+from tests.python_reference.image_documents import ImageSurface,image_mask
+from tests.python_reference.paint_kernel import feathered_mask_kernels
 
 kernels=feathered_mask_kernels()
 if kernels is None:
@@ -5678,9 +5678,9 @@ for size,window,rect,shift,authored in [
     surface=ImageSurface(size,{},window)
     stroke=dict(uv=True,rect=rect,opacity=.69,value=.17,maskSpace=[1,0,0,1,*authored])
     layer=dict(maskBase=.43,maskDensity=.82,maskFeather=72,maskTransform=[1,0,0,1,*shift],maskStrokes=[stroke])
-    with patch('image_documents.feathered_mask_kernels',return_value=(kernels[0],lambda *args: None,kernels[2])):
+    with patch('tests.python_reference.image_documents.feathered_mask_kernels',return_value=(kernels[0],lambda *args: None,kernels[2])):
         reference=image_mask(layer,surface)
-    with patch('image_documents.feather_translated_mask',side_effect=AssertionError('rectangle replayed as sparse IDs')):
+    with patch('tests.python_reference.image_documents.feather_translated_mask',side_effect=AssertionError('rectangle replayed as sparse IDs')):
         actual=image_mask(layer,surface)
     for ids in np.array_split(np.arange(size*size),max(1,size*size//131072)):
         np.testing.assert_array_equal(actual(ids),reference(ids))
@@ -5690,7 +5690,7 @@ assert kernels[2]((4095,4096,0,1),(-.01,.02),(.03,-.04))==(0,0,4096)
 assert kernels[2]((512,4096,0,2048),(.0625,-.03125),(0,0))==(0,1663,514)
 outside=dict(maskBase=.42,maskFeather=9,maskStrokes=[dict(stroke,rect=[.2,.2,.4,.4])],
              maskTransform=[1,0,0,1,2.,0])
-with patch('image_documents.feather_translated_mask',side_effect=AssertionError('rasterized an off-canvas rectangle')):
+with patch('tests.python_reference.image_documents.feather_translated_mask',side_effect=AssertionError('rasterized an off-canvas rectangle')):
     np.testing.assert_array_equal(image_mask(outside,ImageSurface(128))(np.array([0,321,16383])),
                                   np.full(3,.42,np.float32))
 print('native')

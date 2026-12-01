@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import test from 'node:test';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 
 test('mesh generators find convex and concave edges, keep UV seams continuous and skip protected texels',()=>{
   const script=String.raw`
@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
 from tests.paint_mask_generators_reference import crease_angles,edge_wear,surface_noise
-from paint_kernel import material_crease_angles_kernel
+from tests.python_reference.paint_kernel import material_crease_angles_kernel
 from tests.material_mask_kernel_reference import material_edge_wear_kernel,material_mask_tile_kernels,surface_mask_noise_kernel
 from tests.material_mask_reference import mask_effects
 tris = np.array([[[0,0,0],[1,0,0],[0,1,0]],[[1,0,0],[0,0,0],[0,0,-1]]],dtype=np.float32)

@@ -10,6 +10,7 @@ import {newMaskEffect} from '../public/paint-mask-effects.mjs';
 import {nativeModelSteps} from '../model-binding.mjs';
 import {bakeMaterialStack} from '../paint.mjs';
 
+const consoleRoot=path.resolve(import.meta.dirname,'..');
 export async function verifyPanelProjection({page,api,url,paint,origin,folder,python}){
   const pixels=path.join(import.meta.dirname,'panel-projection-pixels.py');
   execFileSync(python,[pixels,'pattern',folder]);
@@ -103,7 +104,8 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
     const frozen=JSON.parse(await fs.readFile(path.join(jobFolder,'paint-input.json'),'utf8'));
     const referenceInput=path.join(jobFolder,'python-reference.json'),referenceOut=path.join(jobFolder,'python-reference');
     await fs.writeFile(referenceInput,JSON.stringify({...frozen,out:referenceOut}));
-    execFileSync(python,[path.join(import.meta.dirname,'../paint_worker.py'),referenceInput],{windowsHide:true,timeout:90000});
+    execFileSync(python,['-m','tests.python_reference.paint_worker',referenceInput],
+      {cwd:consoleRoot,windowsHide:true,timeout:90000});
     assert.deepEqual(result.paintReport,JSON.parse(await fs.readFile(path.join(referenceOut,'report.json'),'utf8')));
     assert.deepEqual(await fs.readFile(path.join(jobFolder,'paint','coverage.png')),
       await fs.readFile(path.join(referenceOut,'coverage.png')));
@@ -125,8 +127,8 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
     return {length,sha256:hash.digest('hex')};
   }
   const nativePreview=await pixelDigest(response.body);
-  const reference=spawn(python,['-X','utf8',path.join(import.meta.dirname,'../paint_worker.py'),'--live-detail'],
-    {stdio:['pipe','pipe','inherit'],windowsHide:true});
+  const reference=spawn(python,['-X','utf8','-m','tests.python_reference.paint_worker','--live-detail'],
+    {cwd:consoleRoot,stdio:['pipe','pipe','inherit'],windowsHide:true});
   const exited=once(reference,'close');
   reference.stdin.end(JSON.stringify({...frozenPreview,liveFormat:'pbr8',liveResolution:4096}));
   const referencePreview=await pixelDigest(reference.stdout);
@@ -306,7 +308,8 @@ export async function verifyPanelProjection({page,api,url,paint,origin,folder,py
   assert.deepEqual(stages,['documents','bake']);
   const legacyDraft=path.join(folder,'vector-legacy-input.json');
   await fs.writeFile(legacyDraft,JSON.stringify({...draft,out:referenceDraft}));
-  execFileSync(python,[path.join(import.meta.dirname,'../paint_worker.py'),legacyDraft],{windowsHide:true,timeout:90000});
+  execFileSync(python,['-m','tests.python_reference.paint_worker',legacyDraft],
+    {cwd:consoleRoot,windowsHide:true,timeout:90000});
   const draftReport=JSON.parse(await fs.readFile(path.join(nativeDraft,'report.json'),'utf8'));
   assert.deepEqual(draftReport.resolution,[1024,1024]);
   assert.deepEqual(draftReport,JSON.parse(await fs.readFile(path.join(referenceDraft,'report.json'),'utf8')));

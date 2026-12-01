@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 import {newMaskEffect} from '../public/paint-mask-effects.mjs';
 import {mappedLibraryMaterial} from '../public/paint-library-maps.mjs';
 import {defaultMaterialGraph,makeNode} from '../public/material-graph.mjs';
@@ -868,7 +868,8 @@ try{
     const config=JSON.parse(await fs.readFile(path.join(bakeFolder,'paint-input.json'),'utf8'));
     const legacyInput=path.join(bakeFolder,'python-reference.json'),legacyOutput=path.join(bakeFolder,'python-reference');
     await fs.writeFile(legacyInput,JSON.stringify({...config,out:legacyOutput}));
-    execFileSync(pythonExecutable(),['-X','utf8',path.join(root,'paint_worker.py'),legacyInput],{windowsHide:true,timeout:90000});
+    execFileSync(pythonExecutable(),['-X','utf8','-m','tests.python_reference.paint_worker',legacyInput],
+      {cwd:root,windowsHide:true,timeout:90000});
     const reference=JSON.parse(await fs.readFile(path.join(legacyOutput,'report.json'),'utf8'));
     assert.deepEqual(nativeFill.paintReport,reference);
     for(const name of ['base.png','coverage.png']){

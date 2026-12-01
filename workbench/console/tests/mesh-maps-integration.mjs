@@ -10,7 +10,7 @@ import {chromium} from 'playwright-core';
 import {verifyPanelNormal} from './panel-normal-workflow.mjs';
 import {verifyPanelProjection} from './panel-projection-workflow.mjs';
 import {verifyPanelAnchors} from './panel-anchor-workflow.mjs';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 
 const root=path.resolve(import.meta.dirname,'..'),folder=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-mesh-panel-'));
 const fixture=path.join(folder,'panel.glb'),python=pythonExecutable();

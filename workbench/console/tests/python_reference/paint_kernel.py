@@ -1457,7 +1457,7 @@ def document_stack_kernel():
 @lru_cache(maxsize=1)
 def material_stack_kernel():
     from ctypes import POINTER, Structure, c_bool, c_char_p, c_double, c_size_t, c_ssize_t, c_uint8, c_uint64, c_void_p, create_string_buffer
-    from paint_channels import CHANNELS
+    from tests.python_reference.paint_channels import CHANNELS
     import json
 
     solve = getattr(native_paint_library(),'arachne_plan_material_stack_v1',None)
@@ -4023,7 +4023,7 @@ def profiled_copy_kernel():
 def document_png_kernels():
     from ctypes import POINTER, byref, c_bool, c_char_p, c_double, c_size_t, c_ssize_t, c_uint8, c_uint32, c_void_p
     import numpy as np
-    from image_color_spaces import GRAY_SPACES, PROFILED_SPACES, profile_bytes
+    from tests.python_reference.image_color_spaces import GRAY_SPACES, PROFILED_SPACES, profile_bytes
 
     library = native_paint_library()
     encode = getattr(library,'arachne_encode_document_png_v2',None)
@@ -4815,7 +4815,7 @@ def spatial_coverage_kernel():
 @lru_cache(maxsize=1)
 def paint_replay_kernel():
     from ctypes import POINTER, Structure, byref, c_bool, c_double, c_int32, c_size_t, c_uint8, c_void_p
-    from paint_channels import CHANNELS, DEFAULTS, RGB, channel_value
+    from tests.python_reference.paint_channels import CHANNELS, DEFAULTS, RGB, channel_value
     import numpy as np
 
     library = native_paint_library()

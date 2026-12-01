@@ -1,6 +1,6 @@
 """Spatial filters for linear premultiplied drawing-document pixels."""
 import numpy as np
-from paint_kernel import alpha_bounds_kernel, gaussian_blur_kernel, gaussian_box_kernel
+from tests.python_reference.paint_kernel import alpha_bounds_kernel, gaussian_blur_kernel, gaussian_box_kernel
 
 
 def gaussian_box(radius):

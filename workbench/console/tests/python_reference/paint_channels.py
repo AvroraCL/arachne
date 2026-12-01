@@ -1,6 +1,6 @@
 """Eight-channel storage: encoded tangent normal, linear scalars, sRGB colors."""
 import numpy as np
-from paint_kernel import material_pixels_kernel, material_texture_kernel
+from tests.python_reference.paint_kernel import material_pixels_kernel, material_texture_kernel
 
 CHANNELS = dict(color=slice(0,3), metallic=3, roughness=4, normal=slice(5,8),
                 height=8, emission=slice(9,12), alpha=12, ao=13)

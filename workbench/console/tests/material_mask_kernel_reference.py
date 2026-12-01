@@ -1,6 +1,6 @@
 """Per-operation ctypes callers used to compare the previous mask algorithms."""
 from functools import lru_cache
-from paint_kernel import graph_samples_type, native_paint_library
+from tests.python_reference.paint_kernel import graph_samples_type, native_paint_library
 
 
 @lru_cache(maxsize=1)

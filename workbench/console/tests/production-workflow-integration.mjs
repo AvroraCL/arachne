@@ -9,7 +9,7 @@ import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {primitiveGlb} from '../primitive-model.mjs';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 
 const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-production-'));
 const evidence=process.env.ARACHNE_PRODUCTION_SCREENSHOTS||data;

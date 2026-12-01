@@ -1,7 +1,7 @@
 import {execFileSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {test} from 'node:test';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
 
 test('mesh masks retain ID alpha, integer grayscale and signed curvature levels',{

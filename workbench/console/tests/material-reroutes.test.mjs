@@ -43,7 +43,7 @@ test('Python evaluates scalar/color/vector/surface reroutes without changing ren
   let serial=0;const graph=rerouteMaterialLinks(original,original.links.map(edge=>({key:materialLinkKey(edge),point:{x:100,y:200}})),{},()=>`r${serial++}`);
   const data=JSON.stringify([compileMaterialGraph(original),compileMaterialGraph(graph)]);
   const result=spawnSync(process.env.ARACHNE_PYTHON||'python',['-c',`import json,sys,numpy as np
-from material_graph import MaterialGraph
+from tests.python_reference.material_graph import MaterialGraph
 plans=json.loads(sys.argv[1]);pixels=np.random.default_rng(5).random((16,14)).astype(np.float32);indices=np.arange(16)
 a,b=[MaterialGraph(p,{}).evaluate(pixels,indices,4,4) for p in plans]
 assert np.array_equal(a,b)

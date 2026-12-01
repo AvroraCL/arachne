@@ -9,6 +9,7 @@ detail-pipe) and action (measure, profile or compare).
 import cProfile
 import hashlib
 import json
+import os
 import pstats
 import statistics
 import subprocess
@@ -20,13 +21,19 @@ from pathlib import Path
 from contextlib import nullcontext
 import numpy as np
 from PIL import Image,ImageDraw
-from image_documents import (composite_document, composite_tile, encode_document_pixels,
+from tests.python_reference.image_documents import (composite_document, composite_tile, encode_document_pixels,
                              exact_stroke_window, grow_selection, image_pixels,
                              packed_warp, premultiplied_rgba)
 from selection_reference import path_selection
-from image_raster_tools import connected_area
-from image_filters import alpha_bounds, blur_gaussian, gaussian_box
-from paint_surface import paint_pixel_indices, unique_paint_pixels
+from tests.python_reference.image_raster_tools import connected_area
+from tests.python_reference.image_filters import alpha_bounds, blur_gaussian, gaussian_box
+from tests.python_reference.paint_surface import paint_pixel_indices, unique_paint_pixels
+
+def paint_tools_path():
+    console = Path(__file__).resolve().parent.parent
+    kernel = os.getenv('ARACHNE_PAINT_KERNEL')
+    folder = (console / kernel).parent if kernel else console
+    return folder / ('arachne-paint-tools.exe' if sys.platform == 'win32' else 'arachne-paint-tools')
 
 mode, action = sys.argv[1:3]
 tmp=tempfile.TemporaryDirectory()
@@ -127,7 +134,7 @@ elif mode in ('blend-tile','blend-modes'):
             composite_tile(output,ids,pixels,opacity,operation)
         return output
 elif mode=='warp':
-    from paint_kernel import inverse_grid_kernel
+    from tests.python_reference.paint_kernel import inverse_grid_kernel
     from warp_reference import smooth_warp_map, smooth_warp_parameters
     invert=inverse_grid_kernel()
     if invert is None:
@@ -171,7 +178,7 @@ elif mode=='detail-pipe':
     cfg=dict(imageDocumentId='design',paint=dict(imageDocuments={'design':mult}),assets=assets,liveResolution=4096)
     for step in range(5):
         start=time.perf_counter()
-        completed=subprocess.run([sys.executable,'-B','paint_worker.py','--live-detail'],
+        completed=subprocess.run([paint_tools_path(),'image-preview'],
                                  input=json.dumps(cfg).encode(),stdout=subprocess.PIPE,check=True)
         print(step,round((time.perf_counter()-start)*1000,1),len(completed.stdout))
     sys.exit()
@@ -179,9 +186,9 @@ elif mode in ('pipe','pipe-fast'):
     cfg=dict(imageDocumentId='design',paint=dict(imageDocuments={'design':mult}),assets=assets,liveResolution=1024)
     if mode=='pipe':
         cfg['imageWindow']=window
-    encoded=(json.dumps({'id':1,'config':cfg})+'\n').encode()
+    encoded=(json.dumps({'id':1,'config':{'command':'image-preview','input':cfg}})+'\n').encode()
     start=time.perf_counter()
-    child=subprocess.Popen([sys.executable,'-B','paint_worker.py','--interactive'],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+    child=subprocess.Popen([paint_tools_path(),'image-preview-worker'],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
     for step in range(8):
         before=time.perf_counter()
         child.stdin.write(encoded);child.stdin.flush()
@@ -195,67 +202,68 @@ elif mode in ('pipe','pipe-fast'):
         assert kind in (0,2),payload.decode('utf-8','replace')
         pixels=zlib.decompress(payload) if kind==2 else payload
         print(step,round((finished-(start if step==0 else before))*1000,1),round((time.perf_counter()-finished)*1000,1),length+12,len(pixels))
-    child.stdin.close();child.wait()
+    child.stdin.close()
+    assert child.wait() == 0
     sys.exit()
 else: raise ValueError(mode)
 if action=='compare':
     from unittest.mock import patch
-    from paint_kernel import connected_area_kernel
+    from tests.python_reference.paint_kernel import connected_area_kernel
     if mode in ('connected','selection'):
-        kernel_name='image_raster_tools.connected_area_kernel'
+        kernel_name='tests.python_reference.image_raster_tools.connected_area_kernel'
         kernel=connected_area_kernel
     elif mode.startswith('gaussian-'):
-        from paint_kernel import gaussian_blur_kernel
-        kernel_name='image_filters.gaussian_blur_kernel'
+        from tests.python_reference.paint_kernel import gaussian_blur_kernel
+        kernel_name='tests.python_reference.image_filters.gaussian_blur_kernel'
         kernel=gaussian_blur_kernel
     elif mode.startswith('blend-'):
-        from paint_kernel import composite_tile_kernel
+        from tests.python_reference.paint_kernel import composite_tile_kernel
         from tests.blend_reference import composite_tile as reference_tile
         kernel=composite_tile_kernel
     elif mode.startswith('lookup-'):
-        from paint_kernel import pixel_lower_bounds_kernel
-        kernel_name='paint_surface.pixel_lower_bounds_kernel'
+        from tests.python_reference.paint_kernel import pixel_lower_bounds_kernel
+        kernel_name='tests.python_reference.paint_surface.pixel_lower_bounds_kernel'
         kernel=pixel_lower_bounds_kernel
     elif mode.startswith('union-'):
-        from paint_kernel import pixel_union_kernel
-        kernel_name='paint_surface.pixel_union_kernel'
+        from tests.python_reference.paint_kernel import pixel_union_kernel
+        kernel_name='tests.python_reference.paint_surface.pixel_union_kernel'
         kernel=pixel_union_kernel
     elif mode.startswith('encode-'):
-        from paint_kernel import document_encoding_kernel
+        from tests.python_reference.paint_kernel import document_encoding_kernel
         from blend_reference import encode_document_reference
         kernel=document_encoding_kernel
     elif mode=='decode-dense':
-        from paint_kernel import rgba_decoding_kernel
-        kernel_name='image_documents.rgba_decoding_kernel'
+        from tests.python_reference.paint_kernel import rgba_decoding_kernel
+        kernel_name='tests.python_reference.image_documents.rgba_decoding_kernel'
         kernel=rgba_decoding_kernel
     elif mode=='affine-place':
-        from paint_kernel import affine_sampling_kernel
-        kernel_name='image_documents.affine_sampling_kernel'
+        from tests.python_reference.paint_kernel import affine_sampling_kernel
+        kernel_name='tests.python_reference.image_documents.affine_sampling_kernel'
         kernel=affine_sampling_kernel
     elif mode.startswith('bounds-'):
-        from paint_kernel import alpha_bounds_kernel
-        kernel_name='image_filters.alpha_bounds_kernel'
+        from tests.python_reference.paint_kernel import alpha_bounds_kernel
+        kernel_name='tests.python_reference.image_filters.alpha_bounds_kernel'
         kernel=alpha_bounds_kernel
     elif mode=='stroke-full':
-        from paint_kernel import paint_replay_kernel
-        from paint_surface import Surface
+        from tests.python_reference.paint_kernel import paint_replay_kernel
+        from tests.python_reference.paint_surface import Surface
         from tests.paint_replay_reference import replay_reference
-        kernel_name='paint_surface.Surface._paint_strokes'
+        kernel_name='tests.python_reference.paint_surface.Surface._paint_strokes'
         kernel=paint_replay_kernel
         production_replay=Surface._paint_strokes
     elif mode=='paint-transform':
-        from paint_kernel import paint_transform_kernel
-        from paint_surface import Surface
+        from tests.python_reference.paint_kernel import paint_transform_kernel
+        from tests.python_reference.paint_surface import Surface
         from tests.paint_replay_reference import transform_paint_reference
-        kernel_name='paint_surface.Surface._transform_paint'
+        kernel_name='tests.python_reference.paint_surface.Surface._transform_paint'
         kernel=paint_transform_kernel
         production_transform=Surface._transform_paint
     elif mode=='sample-full':
-        from paint_kernel import image_warp_tiles_kernel
+        from tests.python_reference.paint_kernel import image_warp_tiles_kernel
         from warp_reference import warped_image_tiles as reference_tiles
-        kernel_name='image_documents.warped_layer_tiles'
+        kernel_name='tests.python_reference.image_documents.warped_layer_tiles'
         kernel=image_warp_tiles_kernel
-        from image_documents import warped_layer_tiles as production_tiles
+        from tests.python_reference.image_documents import warped_layer_tiles as production_tiles
     elif mode=='warp':
         kernel=inverse_grid_kernel
     else:
@@ -271,7 +279,7 @@ if action=='compare':
         elif mode.startswith('blend-'):
             implementation=nullcontext() if backend=='rust' else patch('__main__.composite_tile',new=reference_tile)
         elif mode.startswith('encode-'):
-            implementation=nullcontext() if backend=='rust' else patch('image_documents.encode_document_pixels',new=encode_document_reference)
+            implementation=nullcontext() if backend=='rust' else patch('tests.python_reference.image_documents.encode_document_pixels',new=encode_document_reference)
             if mode=='encode-dense' and backend=='numpy':
                 measured=lambda:encode_document_reference(pixels,'srgb')
         elif mode=='sample-full':

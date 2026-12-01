@@ -85,7 +85,8 @@ export async function verifyPanelAnchors({page,api,url,paint,origin,folder:dataF
     const input=JSON.parse(await fs.readFile(path.join(work,'paint-input.json'),'utf8'));
     const out=path.join(work,'python-reference'), config=path.join(work,'python-reference.json');
     await fs.writeFile(config,JSON.stringify({...input,out}));
-    execFileSync(python,[path.join(import.meta.dirname,'../paint_worker.py'),config],{windowsHide:true,timeout:90000});
+    execFileSync(python,['-m','tests.python_reference.paint_worker',config],
+      {cwd:path.resolve(import.meta.dirname,'..'),windowsHide:true,timeout:90000});
     assert.deepEqual(result.paintReport,JSON.parse(await fs.readFile(path.join(out,'report.json'),'utf8')));
     assert.deepEqual(await fs.readFile(path.join(out,'coverage.png')),
       await fs.readFile(path.join(work,'paint','coverage.png')));

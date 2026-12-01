@@ -8,8 +8,8 @@ import json
 from collections import OrderedDict
 from itertools import groupby
 import numpy as np
-from paint_surface import Surface, iter_strokes
-from paint_kernel import (adjustment_kernels, affine_sampling_kernel, bicubic_resize_kernel, brush_png_kernel,
+from tests.python_reference.paint_surface import Surface, iter_strokes
+from tests.python_reference.paint_kernel import (adjustment_kernels, affine_sampling_kernel, bicubic_resize_kernel, brush_png_kernel,
                           composite_tile_kernel,
                           document_encoding_kernel, document_geometry_kernel, document_raster_kernel, document_stack_kernel, drawing_scratch_kernel,
                           document_png_kernels, drawing_source_kernel, guided_selection_kernel,
@@ -18,11 +18,11 @@ from paint_kernel import (adjustment_kernels, affine_sampling_kernel, bicubic_re
                           opacity_planes_kernel, preview_wire_kernel, raster_selection_kernel, selection_morphology_kernel,
                           document_mask_kernel, shape_kernels, spatial_filter_kernel,
                           composite_layer_style_kernel, styled_source_kernel)
-from image_filters import alpha_bounds, gaussian_box
-from image_raster_tools import flood_layer, clone_layer
+from tests.python_reference.image_filters import alpha_bounds, gaussian_box
+from tests.python_reference.image_raster_tools import flood_layer, clone_layer
 
 
-from image_color_spaces import (GRAY_SPACES, PROFILED_SPACES, convert_pixels, decode, profile_bytes)
+from tests.python_reference.image_color_spaces import (GRAY_SPACES, PROFILED_SPACES, convert_pixels, decode, profile_bytes)
 
 
 class ImageSurface(Surface):

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 import {projectionIsCurrent} from '../public/paint-surface-state.mjs';
 import {encodeStrokeBlock,unpackStrokeBlock} from '../stroke-compaction.mjs';
 import {freezeOriginalBinding,pinSurfaceInputs,surfaceBindingKey,validateSurfaceBindings} from '../paint-surface-bindings.mjs';
@@ -12,8 +12,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import numpy as np
-from paint_kernel import paint_face_components_kernel,paint_face_pick_kernel
-from paint_surface import face_components
+from tests.python_reference.paint_kernel import paint_face_components_kernel,paint_face_pick_kernel
+from tests.python_reference.paint_surface import face_components
 from tests.surface_fixtures import surface_from_arrays
 
 pick=paint_face_pick_kernel()
@@ -43,7 +43,7 @@ vertex=triangles3[rng.integers(0,len(triangles3),512)]
 probes=vertex.mean(axis=1)+rng.uniform(-.0006,.0006,(512,1)).astype(np.float32)*normal
 surface=surface_from_arrays(triangles3,np.ones(len(triangles3),bool),face_normals,np.zeros(len(triangles3),np.int32),
                 np.empty((0,3),np.float32),np.empty(0,np.int32),np.empty(0,bool))
-with patch('paint_surface.paint_face_pick_kernel',return_value=None):
+with patch('tests.python_reference.paint_surface.paint_face_pick_kernel',return_value=None):
     reference=[surface.hit_face(p,normal) for p in probes]
 assert surface.hit_index is not None and any(face is None for face in reference)
 assert [surface.hit_face(p,normal) for p in probes]==reference
@@ -63,7 +63,7 @@ with TemporaryDirectory() as temporary:
     for mode,expected in [('triangle',[0]),('polygon',[0]),('island',[0,1,2]),('mesh',[0,1,2,3])]:
         stroke=dict(hit=[.2,.2,0,0,0,1],region=mode,opacity=.75)
         face_components.cache_clear()
-        with patch('paint_surface.paint_face_components_kernel',return_value=None):
+        with patch('tests.python_reference.paint_surface.paint_face_components_kernel',return_value=None):
             old_ids,old_alpha=region._region(stroke)
         face_components.cache_clear()
         ids,alpha=region._region(stroke)
@@ -86,9 +86,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import numpy as np
-from paint_kernel import (mask_replay_kernel,spatial_coverage_kernel,spatial_stamp_bounds_kernel,
+from tests.python_reference.paint_kernel import (mask_replay_kernel,spatial_coverage_kernel,spatial_stamp_bounds_kernel,
                           spatial_stamp_falloff_kernels,spatial_stamp_index_kernel)
-from paint_surface import Surface,face_components
+from tests.python_reference.paint_surface import Surface,face_components
 from tests.paint_replay_reference import mask_reference
 from tests.surface_fixtures import surface_from_arrays
 
@@ -131,10 +131,10 @@ with TemporaryDirectory() as folder:
     for changes in (strokes,[*strokes[:2],block]):
         current.order=None
         with (patch.object(Surface,'mask',mask_reference),
-              patch('paint_surface.spatial_coverage_kernel',return_value=None),
-              patch('paint_surface.spatial_stamp_bounds_kernel',return_value=None),
-              patch('paint_surface.spatial_stamp_falloff_kernels',return_value=None),
-              patch('paint_surface.spatial_stamp_index_kernel',return_value=None)):
+              patch('tests.python_reference.paint_surface.spatial_coverage_kernel',return_value=None),
+              patch('tests.python_reference.paint_surface.spatial_stamp_bounds_kernel',return_value=None),
+              patch('tests.python_reference.paint_surface.spatial_stamp_falloff_kernels',return_value=None),
+              patch('tests.python_reference.paint_surface.spatial_stamp_index_kernel',return_value=None)):
             expected=current.mask(changes,reference=source)
             brush_reference=current._stroke(brush)
         current.order=None
@@ -331,7 +331,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import zipfile
 import numpy as np
-from paint_kernel import registration_cache_writer
+from tests.python_reference.paint_kernel import registration_cache_writer
 
 save=registration_cache_writer()
 if save is None:
@@ -376,7 +376,7 @@ print('native')
 test('Rust registration projection keeps hidden blockers, partial coverage and the recorded view frame',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from paint_kernel import registration_view_kernel, projector_visibility_kernel
+from tests.python_reference.paint_kernel import registration_view_kernel, projector_visibility_kernel
 
 project=registration_view_kernel()
 if project is None:
@@ -435,7 +435,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 import numpy as np
-from paint_kernel import registration_cache_reader,registration_cache_writer
+from tests.python_reference.paint_kernel import registration_cache_reader,registration_cache_writer
 
 read,write=registration_cache_reader(),registration_cache_writer()
 if read is None or write is None:
@@ -508,9 +508,9 @@ test('Rust surface assembly preserves mirrored winding, authored normals and pol
 from types import SimpleNamespace
 import sys
 import numpy as np
-from model_glb import normalize
-from model_surface import surface
-from paint_kernel import registration_surface_kernel
+from tests.python_reference.model_glb import normalize
+from tests.python_reference.model_surface import surface
+from tests.python_reference.paint_kernel import registration_surface_kernel
 
 if registration_surface_kernel() is None:
     print('unbuilt')

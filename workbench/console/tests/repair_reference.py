@@ -2,9 +2,9 @@
 from functools import lru_cache
 
 import numpy as np
-from image_color_spaces import decode
-from image_raster_tools import spot_occupied_ids
-from paint_kernel import native_paint_library, _packed_repair_source, _repair_image_type
+from tests.python_reference.image_color_spaces import decode
+from tests.python_reference.image_raster_tools import spot_occupied_ids
+from tests.python_reference.paint_kernel import native_paint_library, _packed_repair_source, _repair_image_type
 from tests.paint_replay_reference import reindex_paint, sample_uv_paint_reference
 
 

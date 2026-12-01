@@ -4,7 +4,7 @@ from struct import pack, unpack
 
 import numpy as np
 from PIL import Image, PngImagePlugin
-from image_color_spaces import (GRAY_SPACES, PROFILED_SPACES, convert_pixels, decode,
+from tests.python_reference.image_color_spaces import (GRAY_SPACES, PROFILED_SPACES, convert_pixels, decode,
                                 gray16_to_working_bytes, profile_bytes)
 
 

@@ -2,7 +2,7 @@
 import numpy as np
 
 from tests.blend_reference import blend_rgb
-from image_color_spaces import decode, encode
+from tests.python_reference.image_color_spaces import decode, encode
 from tests.selection_reference import blur_gaussian, gaussian_box
 
 

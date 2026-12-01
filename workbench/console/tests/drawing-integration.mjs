@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
 const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-drawing-'));

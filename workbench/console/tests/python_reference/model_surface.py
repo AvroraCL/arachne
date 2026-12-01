@@ -1,6 +1,6 @@
 """Surface assembly shared by the Python projection workers."""
 
-from paint_kernel import registration_surface_kernel
+from tests.python_reference.paint_kernel import registration_surface_kernel
 
 
 def surface(model, *, frames_only=False, settings=None):

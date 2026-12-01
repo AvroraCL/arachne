@@ -1336,8 +1336,8 @@ function renderLayers(){
   const focused=document.activeElement;
   let replacementFocus=null;
   stack.dataset.projectId=doc.id;
-  stack.replaceChildren(...rows.map(({layer,depth})=>{
-    const row=renderLayer(layer,depth,channel,filtering),old=previous.get(layer.id);
+  stack.replaceChildren(...rows.map(entry=>{
+    const row=renderLayer(entry,channel,filtering),old=previous.get(entry.layer.id);
     if(old){
       if(focused?.parentElement===old&&focused.matches('button')){
         replacementFocus=row.querySelector('.'+CSS.escape(focused.classList[0]));
@@ -1356,12 +1356,12 @@ function renderLayers(){
   syncLayerSelection();
   replacementFocus?.focus({preventScroll:true});
 }
-function renderLayer(l,depth,channel,filtering){
+function renderLayer({layer:l,depth,visible,lockOwner:owner,open},channel,filtering){
     const node=localButton('',event=>selectMaterialLayerById(l.id,event));
     node.className='layer-select';
     node.ondblclick=event=>{if(event.target.closest('.layer-title'))startLayerRename(l.id);};
     const folder=l.kind==='group';
-    const owner=lockOwner(l),inheritedLock=!!owner&&owner!==l;
+    const inheritedLock=!!owner&&owner!==l;
     const thumbnail=element(l.kind==='decal'?'img':'span');
     thumbnail.className='layer-thumb';
     if(l.kind==='decal'){thumbnail.src=route()+'/assets/'+l.image;thumbnail.alt='';}
@@ -1376,7 +1376,7 @@ function renderLayer(l,depth,channel,filtering){
     const row=element('div');row.className='layer-row';row.dataset.layerId=l.id;
     row.toggleAttribute('data-folder',folder);
     row.style.setProperty('--layer-depth',depth);
-    row.toggleAttribute('data-inherited-hidden',l.visible&&!layerIsVisible(doc.paint.layers,l));
+    row.toggleAttribute('data-inherited-hidden',l.visible&&!visible);
     row.toggleAttribute('data-channel-inactive',!!channel&&!folder&&!l.channels?.[channel]);
     row.toggleAttribute('data-locked',!!owner);
     const visibility=localButton('',event=>{
@@ -1398,7 +1398,7 @@ function renderLayer(l,depth,channel,filtering){
     row.append(visibility,node,lock);
     node.draggable=!owner;
     if(folder){
-      const collapsed=!filtering&&collapsedFolders.has(l.id);
+      const collapsed=!open;
       const disclosure=localButton('',()=>{
         if(busy||maskEditor.isOpen()||surfaceTools.isEditing())return;
         if(collapsed)collapsedFolders.delete(l.id);

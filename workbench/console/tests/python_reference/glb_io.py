@@ -1,7 +1,7 @@
 """Read embedded GLB buffers for the remaining Python modeling workers."""
 import json
 
-from paint_kernel import glb_binary_kernels
+from tests.python_reference.paint_kernel import glb_binary_kernels
 
 
 def glb_binary():

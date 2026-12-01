@@ -9,7 +9,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {defaultMaterialGraph,makeNode} from '../public/material-graph.mjs';
 import {materialLinkKey} from '../public/material-graph-edit.mjs';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 
 const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-procedural-'));
 const socket=net.createServer().listen(0,'127.0.0.1');
@@ -43,8 +43,8 @@ try{
 import json,sys,weakref
 from pathlib import Path
 import numpy as np
-from paint_worker import geometry
-from paint_kernel import read_registration_cache
+from tests.python_reference.paint_worker import geometry
+from tests.python_reference.paint_kernel import read_registration_cache
 
 source=json.loads(sys.argv[1])
 args=(source['cacheRun'],source['bundle'],source['material'],'material-atlas-test',16)

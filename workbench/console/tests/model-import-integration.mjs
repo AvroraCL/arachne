@@ -10,7 +10,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {FloatType} from 'three';
 import {EXRLoader} from 'three/addons/loaders/EXRLoader.js';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 import {nativeDemoProjectId} from '../demo-source.mjs';
 import {nativeModelSteps} from '../model-binding.mjs';
 import {unpackStrokeBlock} from '../stroke-compaction.mjs';

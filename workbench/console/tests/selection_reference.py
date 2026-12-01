@@ -4,10 +4,10 @@ import math
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-from image_filters import alpha_bounds
-from image_color_spaces import encode
-from image_raster_tools import connected_area
-from paint_kernel import path_selection_kernel, selection_mask_kernels
+from tests.python_reference.image_filters import alpha_bounds
+from tests.python_reference.image_color_spaces import encode
+from tests.python_reference.image_raster_tools import connected_area
+from tests.python_reference.paint_kernel import path_selection_kernel, selection_mask_kernels
 
 
 def rgba_bytes(alpha, premult, encode):
@@ -271,7 +271,7 @@ def edge_inspection_pixels(pixels,mask,view):
 
 
 def selection_pixels(surface, shape):
-    from image_documents import selection_tile
+    from tests.python_reference.image_documents import selection_tile
 
     size = surface.uv_shape[0]
     pixels = np.zeros((size,size), dtype=np.uint8)
@@ -286,10 +286,10 @@ def guided_document_reply(size, previous, edge, rgba, assets=None, frame=(0,0,40
     from io import BytesIO
     import json
     from unittest.mock import patch
-    from image_documents import image_selection_sample
+    from tests.python_reference.image_documents import image_selection_sample
 
     read = rgba if callable(rgba) else lambda x,y,w,h: rgba[y:y+h,x:x+w]
-    with patch('image_documents.edge_pixels',return_value=read):
+    with patch('tests.python_reference.image_documents.edge_pixels',return_value=read):
         reply = image_selection_sample(
             {'colorSpace':'srgb','frame':frame},assets or {},
             dict(source='refine',operation='localEdge',previous=previous,edge=edge),size)

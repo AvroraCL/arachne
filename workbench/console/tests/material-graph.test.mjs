@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {compileMaterialGraph,defaultMaterialGraph,makeNode} from '../public/material-graph.mjs';
 import {channelBlendChoices} from '../public/paint-channels.mjs';
 import {textureColorSpaces} from '../public/image-color-spaces.mjs';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
 
 test('Rust material bake writes packed channels and top-down UV diagnostics with verified hashes',()=>{
@@ -13,8 +13,8 @@ import hashlib,json,tempfile
 from pathlib import Path
 import numpy as np
 from PIL import Image
-from paint_channels import CHANNELS
-from paint_kernel import material_bake_output_kernel
+from tests.python_reference.paint_channels import CHANNELS
+from tests.python_reference.paint_kernel import material_bake_output_kernel
 
 write=material_bake_output_kernel()
 assert write is not None
@@ -71,7 +71,7 @@ test('native PBR channel blending preserves material precision, weights and tang
   const result=spawnSync(pythonExecutable(),['-B','-c',`
 import json,sys
 import numpy as np
-from paint_kernel import material_layer_mix_kernel
+from tests.python_reference.paint_kernel import material_layer_mix_kernel
 sys.path.insert(0,'tests')
 from material_kernel_reference import blend_channel
 
@@ -119,7 +119,7 @@ print('native')
 test('batched material layers preserve decal coverage, document alpha and rotated normal overlays',t=>{
   const result=spawnSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from paint_kernel import material_fill_uv_kernel,material_layer_mix_kernel
+from tests.python_reference.paint_kernel import material_fill_uv_kernel,material_layer_mix_kernel
 import sys
 sys.path.insert(0,'tests')
 from material_kernel_reference import rotated_normal
@@ -186,9 +186,9 @@ print('native')
 test('native PBR packing preserves byte boundaries and raw graph-input normals',t=>{
   const result=spawnSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from paint_channels import write_material_pixels
+from tests.python_reference.paint_channels import write_material_pixels
 from tests.material_kernel_reference import pack_material_reference
-from paint_kernel import material_pixels_kernel
+from tests.python_reference.paint_kernel import material_pixels_kernel
 from tests.color_transfer_reference import srgb_quantization_reference
 
 if material_pixels_kernel() is None:
@@ -226,8 +226,8 @@ print('native')
 test('live material packets preserve UV flags and row order in both wire formats',t=>{
   const result=spawnSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from paint_channels import write_material_pixels
-from paint_kernel import material_pixels_kernel,material_preview_kernel
+from tests.python_reference.paint_channels import write_material_pixels
+from tests.python_reference.paint_kernel import material_pixels_kernel,material_preview_kernel
 
 finish=material_preview_kernel()
 if finish is None or material_pixels_kernel() is None:
@@ -337,7 +337,7 @@ import sys,json,tempfile
 from pathlib import Path
 import numpy as np
 from PIL import Image
-from material_graph import MaterialGraph
+from tests.python_reference.material_graph import MaterialGraph
 plan=json.load(sys.stdin)
 paint=np.tile([.1,.2,.3,.8,.6],(4,1))
 result=MaterialGraph(plan,{}).evaluate(paint,np.arange(4),2,2)
@@ -380,10 +380,10 @@ from pathlib import Path
 from io import BytesIO
 import numpy as np
 from PIL import Image,ImageCms
-from material_graph import MaterialGraph,MaterialImages,PreviewImages
-from image_color_spaces import decode
-from image_color_spaces import profile_bytes
-from paint_channels import CHANNELS
+from tests.python_reference.material_graph import MaterialGraph,MaterialImages,PreviewImages
+from tests.python_reference.image_color_spaces import decode
+from tests.python_reference.image_color_spaces import profile_bytes
+from tests.python_reference.paint_channels import CHANNELS
 plan=json.load(sys.stdin)
 node=next(n for n in plan['nodes'] if n['id']=='texture')
 asset=node['params']['asset']
@@ -437,7 +437,7 @@ test('native PBR output preserves authored and connected channels, and rectangul
 import json,sys
 from unittest.mock import patch
 import numpy as np
-from material_graph import MaterialGraph
+from tests.python_reference.material_graph import MaterialGraph
 from tests.material_graph_reference import ReferenceMaterialGraph
 from tests.material_kernel_reference import material_surface_kernel, material_texel_uvs_kernel
 
@@ -489,9 +489,9 @@ from pathlib import Path
 from unittest.mock import patch
 import numpy as np
 from PIL import Image
-from material_graph import MaterialGraph
+from tests.python_reference.material_graph import MaterialGraph
 from tests.material_graph_reference import ReferenceMaterialGraph
-from paint_channels import write_material_pixels
+from tests.python_reference.paint_channels import write_material_pixels
 from tests.material_kernel_reference import material_uv_mapping_kernel
 
 mapping=material_uv_mapping_kernel()
@@ -551,7 +551,7 @@ test('Rust RGB assembly preserves channel order, scalar broadcasts and dtype pro
 import itertools,json,sys
 from unittest.mock import patch
 import numpy as np
-from material_graph import MaterialGraph
+from tests.python_reference.material_graph import MaterialGraph
 from tests.material_graph_reference import ReferenceMaterialGraph
 from tests.material_kernel_reference import material_combine_rgb_kernel
 
@@ -598,7 +598,7 @@ test('Rust graph math preserves NumPy promotion, signed zero and guarded divisio
 import itertools
 from unittest.mock import patch
 import numpy as np
-from material_graph import MaterialGraph
+from tests.python_reference.material_graph import MaterialGraph
 from tests.material_graph_reference import ReferenceMaterialGraph
 from tests.material_kernel_reference import material_math_kernel
 
@@ -725,7 +725,7 @@ test('color ramp knots preserve old plans and interpolate linear light across ev
   ramp.params.stops=[stop(.25),stop(.75,'#00ff00')];
   const run=spawnSync(pythonExecutable(),['-c',`
 import json,sys,numpy as np
-from material_graph import MaterialGraph
+from tests.python_reference.material_graph import MaterialGraph
 plan=json.load(sys.stdin)
 ramp=next(n for n in plan['nodes'] if n['id']=='ramp')
 driver=next(n for n in plan['nodes'] if n['id']=='driver')

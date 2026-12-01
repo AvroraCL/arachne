@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {once} from 'node:events';
 import {spawn,execFileSync} from 'node:child_process';
 import {chromium} from 'playwright-core';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 
 const root=new URL('..',import.meta.url);
 const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-brush-kernel-'));

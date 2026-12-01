@@ -4,7 +4,7 @@ from collections import OrderedDict
 from functools import lru_cache
 
 import numpy as np
-from paint_kernel import (brush_coverage_kernel, expand_sparse_paint_kernel, mask_replay_kernel, material_mesh_kernel, paint_clear_kernel, paint_face_components_kernel,
+from tests.python_reference.paint_kernel import (brush_coverage_kernel, expand_sparse_paint_kernel, mask_replay_kernel, material_mesh_kernel, paint_clear_kernel, paint_face_components_kernel,
                           paint_face_pick_kernel, paint_replay_kernel, paint_transform_kernel, pixel_lower_bounds_kernel, pixel_union_kernel, spatial_projector_kernel,
                           projector_visibility_kernel, read_registration_cache, spatial_coverage_kernel, spatial_stamp_bounds_kernel,
                           spatial_stamp_falloff_kernels, spatial_stamp_index_kernel, stroke_block_kernel, uv_brush_samples_kernel,

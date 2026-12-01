@@ -1,7 +1,7 @@
 import {existsSync} from 'node:fs';
 import path from 'node:path';
 
-export const windowsVenv=path.resolve(import.meta.dirname,'../../.venv');
+export const windowsVenv=path.resolve(import.meta.dirname,'../../../.venv');
 export const windowsVenvPython=path.join(windowsVenv,'Scripts','python.exe');
 
 export function pythonExecutable(){

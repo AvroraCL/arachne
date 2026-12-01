@@ -1,12 +1,12 @@
 """Test reference for the previous Python material graph executor."""
-from paint_channels import CHANNELS, DEFAULTS, channel_value
+from tests.python_reference.paint_channels import CHANNELS, DEFAULTS, channel_value
 from tests.material_kernel_reference import sample_graph_texture
 import numpy as np
-from image_color_spaces import decode
+from tests.python_reference.image_color_spaces import decode
 from tests.material_noise_reference import uv_noise
 from tests.material_kernel_reference import material_color_mix_kernel, material_combine_rgb_kernel, material_math_kernel, material_ramp_kernel, material_wave_kernel
 from tests.material_kernel_reference import material_surface_kernel, material_texel_uvs_kernel, material_uv_mapping_kernel
-from material_graph import MaterialImages
+from tests.python_reference.material_graph import MaterialImages
 
 
 def rgb(text):

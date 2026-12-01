@@ -1,6 +1,6 @@
 """Raster operations that sample the active pixel layer at the time of the edit."""
 import numpy as np
-from paint_kernel import (bucket_fill_kernel, clone_staging_kernel, clone_writeback_kernel,
+from tests.python_reference.paint_kernel import (bucket_fill_kernel, clone_staging_kernel, clone_writeback_kernel,
                           connected_area_kernel, repair_staging_kernel)
 
 

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 import {blenderExecutable} from '../blender-runtime.mjs';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 
 test('Windows honors the Blender override and can fall back to PATH',()=>{
   assert.equal(blenderExecutable({ARACHNE_BLENDER:'D:\\Blender 便携版\\blender.exe'},'win32'),
@@ -46,7 +46,7 @@ from struct import pack
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as Record
 from blender_fingerprint import sha256_file, uv_fingerprint
-from paint_kernel import native_paint_library
+from tests.python_reference.paint_kernel import native_paint_library
 
 if native_paint_library() is None:
     print('unbuilt')

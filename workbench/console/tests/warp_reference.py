@@ -1,7 +1,7 @@
 """NumPy reference for regression tests of authored image warps."""
 
 import numpy as np
-from paint_kernel import bilinear_sampling_kernel
+from tests.python_reference.paint_kernel import bilinear_sampling_kernel
 
 
 QUAD = ((0,0),(1,0),(1,1),(0,1))

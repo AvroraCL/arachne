@@ -6,7 +6,7 @@ import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {chromium} from 'playwright-core';
 import {renderPathTrace} from '../path-trace-render.mjs';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 
 const root=path.resolve(import.meta.dirname,'..'),python=pythonExecutable();
 const dir=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-render-stability-'));

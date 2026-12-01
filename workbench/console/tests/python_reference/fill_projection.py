@@ -1,8 +1,8 @@
 """Model-space fill projection. UV masks and document overlays are composed by the caller."""
 import numpy as np
 
-from paint_channels import RGB
-from paint_kernel import fill_geometry_kernel, fill_plane_kernel, registered_fill_frames_kernel, uv_gutter_kernel
+from tests.python_reference.paint_channels import RGB
+from tests.python_reference.paint_kernel import fill_geometry_kernel, fill_plane_kernel, registered_fill_frames_kernel, uv_gutter_kernel
 
 
 def projection_geometry(surface, source, normals_needed):

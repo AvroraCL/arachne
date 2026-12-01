@@ -2,9 +2,9 @@
 import math
 from functools import lru_cache
 import numpy as np
-from paint_channels import RGB, DEFAULTS, channel_value
-from paint_kernel import _paint_frame_type, native_paint_library
-from paint_surface import iter_strokes, paint_pixel_indices, unique_paint_pixels
+from tests.python_reference.paint_channels import RGB, DEFAULTS, channel_value
+from tests.python_reference.paint_kernel import _paint_frame_type, native_paint_library
+from tests.python_reference.paint_surface import iter_strokes, paint_pixel_indices, unique_paint_pixels
 
 
 def reindex_paint(affected,paint,combined):

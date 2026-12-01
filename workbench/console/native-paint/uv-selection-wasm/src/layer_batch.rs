@@ -8,6 +8,7 @@ mod combine;
 mod edits;
 mod layout;
 mod material;
+mod presentation;
 mod preview;
 
 pub(super) use material::preset::plan as plan_smart_material;
@@ -49,6 +50,8 @@ struct Layer {
     parent_id: Option<String>,
     #[serde(default)]
     name: Vec<u16>,
+    #[serde(default)]
+    title: String,
     #[serde(default)]
     clipped: bool,
     #[serde(default)]
@@ -122,6 +125,7 @@ struct Request {
     transforms: Value,
     material_edit: Option<material::EditRequest>,
     document_binding: Option<material::DocumentBinding>,
+    tree_view: Option<presentation::Options>,
     #[serde(default)]
     selection: Value,
 }
@@ -665,6 +669,9 @@ pub(super) fn embedding_members(layers: Value, id: &str) -> Result<Vec<usize>, &
 }
 
 fn run(request: Request) -> Result<Value, Error> {
+    if matches!(request.operation.as_str(), "layerTreeRows" | "layerTreeOrder") {
+        return presentation::run(&request);
+    }
     if request.operation.starts_with("material") {
         return material::run(&request);
     }

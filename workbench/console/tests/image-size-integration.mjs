@@ -9,7 +9,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {EXRLoader} from 'three/addons/loaders/EXRLoader.js';
 import {FloatType} from 'three';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 
 const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-banner-'));
 const socket=net.createServer().listen(0,'127.0.0.1');
@@ -221,7 +221,7 @@ np.testing.assert_array_equal(np.asarray(reference),np.asarray(out))`,photo,open
       const expected=execFileSync(pythonExecutable(),['-B','-c',`
 import json,sys,numpy as np
 from PIL import Image
-from image_color_spaces import profiled_copy
+from tests.python_reference.image_color_spaces import profiled_copy
 pixels=np.array(Image.open(sys.argv[1]))
 proof=json.loads(sys.argv[3])
 if proof and 'point' in proof:
@@ -259,7 +259,7 @@ Image.new('RGBA',(31,17),(156,77,125,167)).save(sys.argv[1],pnginfo=meta)`,cicp]
     const output=path.join(data,'cicp-P3-out.png');await (await original).saveAs(output);
     execFileSync(pythonExecutable(),['-B','-c',`import sys
 from PIL import Image
-from image_color_spaces import profile_bytes
+from tests.python_reference.image_color_spaces import profile_bytes
 im=Image.open(sys.argv[1]);assert im.info['icc_profile']==profile_bytes('display-p3') and im.getpixel((14,8))==(156,77,125,167)`,output]);
     await canvas.focus();await page.keyboard.press(mod+'+z');await saved('撤销 cICP 图片');
     const inputs=[['RGB','Display P3',path.resolve('public/color-profiles/DisplayP3-v4.icc')]];
@@ -586,7 +586,7 @@ print(*im.getpixel((30,15)))`,converted],{encoding:'utf8'}).trim().split(/\s+/).
 from io import BytesIO
 from pathlib import Path
 from PIL import Image,ImageCms
-from image_color_spaces import profile_bytes
+from tests.python_reference.image_color_spaces import profile_bytes
 im=Image.open(sys.argv[1]);dest=Path(sys.argv[2]).read_bytes();mode=sys.argv[3]
 assert im.size==(63,31) and im.mode==mode and im.info['icc_profile']==dest
 assert im.format==('TIFF' if mode=='CMYK' else 'PNG')
@@ -601,7 +601,7 @@ assert im.getpixel((30,15))==ref,(im.getpixel((30,15)),ref)`,fileName,profile,mo
         const expectedProof=JSON.parse(execFileSync(pythonExecutable(),['-B','-c',`import json,sys
 from io import BytesIO
 from PIL import Image,ImageCms
-from image_color_spaces import profile_bytes
+from tests.python_reference.image_color_spaces import profile_bytes
 file=Image.open(sys.argv[1]); target=profile_bytes('srgb')
 def screen(im,source,intent):
  return [*ImageCms.profileToProfile(im,BytesIO(source),BytesIO(target),outputMode='RGB',renderingIntent=intent).getpixel((0,0)),255]
@@ -649,7 +649,7 @@ assert im.info['icc_profile']==Path('/System/Library/ColorSync/Profiles/Generic 
       execFileSync(pythonExecutable(),['-B','-c',`import sys
 from io import BytesIO
 from PIL import Image,ImageCms
-from image_color_spaces import profile_bytes
+from tests.python_reference.image_color_spaces import profile_bytes
 im=Image.open(sys.argv[1])
 assert im.size==(63,31) and im.mode=='LAB' and im.tag_v2[262]==8
 assert ImageCms.ImageCmsProfile(BytesIO(im.info['icc_profile'])).profile.xcolor_space.strip()=='Lab'
@@ -663,7 +663,7 @@ assert im.tobytes()==expected.tobytes()
       execFileSync(pythonExecutable(),['-B','-c',`import sys
 from io import BytesIO
 from PIL import Image,ImageCms
-from image_color_spaces import profile_bytes
+from tests.python_reference.image_color_spaces import profile_bytes
 im=Image.open(sys.argv[1]); placed=Image.open(sys.argv[2])
 expected=ImageCms.profileToProfile(im,BytesIO(im.info['icc_profile']),BytesIO(profile_bytes('acescg')),outputMode='RGB',renderingIntent=1)
 assert placed.mode=='RGB' and placed.size==expected.size and placed.tobytes()==expected.tobytes()
@@ -679,7 +679,7 @@ assert placed.mode=='RGB' and placed.size==expected.size and placed.tobytes()==e
         execFileSync(pythonExecutable(),['-B','-c',`import sys
 from io import BytesIO
 from PIL import Image,ImageCms
-from image_color_spaces import profile_bytes
+from tests.python_reference.image_color_spaces import profile_bytes
 im=Image.open(sys.argv[1]);result=Image.open(sys.argv[2]);target=profile_bytes('acescg')
 expected=ImageCms.profileToProfile(im,BytesIO(im.info['icc_profile']),BytesIO(target),outputMode='RGB',renderingIntent=1)
 assert result.size==(63,31) and result.info['icc_profile']==target and result.tobytes()==expected.tobytes()`,

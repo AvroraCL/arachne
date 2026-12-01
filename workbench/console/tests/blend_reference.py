@@ -1,6 +1,6 @@
 """NumPy reference for editable drawing blend modes and tone gates."""
 import numpy as np
-from image_color_spaces import encode
+from tests.python_reference.image_color_spaces import encode
 
 
 def luminosity(rgb):
@@ -147,7 +147,7 @@ def occupied_tiles(pixels):
 
 def encode_document_reference(result, space):
     """Straight working-space bytes with the document's original NumPy rounding."""
-    from image_color_spaces import encode
+    from tests.python_reference.image_color_spaces import encode
     out = np.zeros((len(result),4),dtype=np.uint8)
     for start in range(0,len(result),131072):
         part = result[start:start+131072]

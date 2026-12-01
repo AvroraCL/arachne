@@ -4,8 +4,8 @@ from pathlib import Path
 
 import numpy as np
 
-from glb_io import glb_binary, glb_parts
-from paint_kernel import glb_scene_kernel, glb_topology_kernel, glb_transform_kernel
+from tests.python_reference.glb_io import glb_binary, glb_parts
+from tests.python_reference.paint_kernel import glb_scene_kernel, glb_topology_kernel, glb_transform_kernel
 
 
 def checksum(path):

@@ -2,7 +2,7 @@ import {execFileSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {test} from 'node:test';
 import {paintToolsPath} from '../paint-tools.mjs';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 
 test('native asset thumbnails retain reference pixels, alpha, dimensions and ICC',{
   skip:existsSync(paintToolsPath())?false:'build the Rust workbench tools for thumbnail verification'

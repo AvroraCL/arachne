@@ -15,10 +15,10 @@ import sys
 import time
 
 from PIL import Image, ImageDraw
-import image_documents
-from image_documents import composite_document, exact_stroke_window
-from paint_kernel import native_paint_library
-from paint_surface import Surface, drawing_brush_stamps
+from tests.python_reference import image_documents
+from tests.python_reference.image_documents import composite_document, exact_stroke_window
+from tests.python_reference.paint_kernel import native_paint_library
+from tests.python_reference.paint_surface import Surface, drawing_brush_stamps
 
 
 def fixture(root):

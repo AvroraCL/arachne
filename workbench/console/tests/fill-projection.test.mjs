@@ -1,12 +1,12 @@
 import test from 'node:test';
 import {execFileSync} from 'node:child_process';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 
 test('Rust legacy top atlases preserve mask pixel boundaries, flips and grazing rejection',()=>{
   execFileSync(pythonExecutable(),['-B','-X','utf8','-c',`
 from itertools import product
 import numpy as np
-from paint_kernel import legacy_top_atlas_kernel
+from tests.python_reference.paint_kernel import legacy_top_atlas_kernel
 
 project=legacy_top_atlas_kernel()
 rng=np.random.default_rng(189)
@@ -79,7 +79,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import weakref
 import numpy as np
-from paint_kernel import material_mesh_kernel
+from tests.python_reference.paint_kernel import material_mesh_kernel
 
 load=material_mesh_kernel()
 assert load is not None
@@ -129,8 +129,8 @@ with TemporaryDirectory(prefix='arachne-material-mesh-') as folder:
 test('Rust orthographic visibility preserves shared edges and depth tolerance with single, double and mixed precision',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from paint_kernel import projector_visibility_kernel
-from paint_surface import projector_visibility
+from tests.python_reference.paint_kernel import projector_visibility_kernel
+from tests.python_reference.paint_surface import projector_visibility
 
 native=projector_visibility_kernel()
 if native is None:
@@ -190,9 +190,9 @@ test('Rust projector compaction preserves atlas IDs and UVs for oblique rectangu
 from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
-from paint_kernel import spatial_projector_kernel
+from tests.python_reference.paint_kernel import spatial_projector_kernel
 from tests.material_kernel_reference import spatial_decal
-from paint_surface import Surface
+from tests.python_reference.paint_surface import Surface
 
 project=spatial_projector_kernel()
 if project is None:
@@ -215,7 +215,7 @@ for indexes,owner_type in ((np.int32,np.int64),(np.int64,np.int32)):
                          size=1.2,depth=.19,rotation=rotation)
             shape=(132,481)
             expected=spatial_decal(surface,options,shape,saved_precision=True)
-            with patch('paint_surface.projector_visibility',side_effect=AssertionError('Python projector ran')):
+            with patch('tests.python_reference.paint_surface.projector_visibility',side_effect=AssertionError('Python projector ran')):
                 actual=Surface._project(surface,options,shape)
             assert actual[0].dtype==indexes and actual[1].dtype==np.float32
             assert all(not array.flags.writeable for array in actual)
@@ -273,7 +273,7 @@ from unittest.mock import patch
 from ctypes import c_double
 import math
 import numpy as np
-from paint_kernel import (material_atlas_uvs_kernel,material_fill_uv_kernel,material_layer_uv_kernel,
+from tests.python_reference.paint_kernel import (material_atlas_uvs_kernel,material_fill_uv_kernel,material_layer_uv_kernel,
                           material_layer_transform_type,material_normal_uv_kernel)
 import sys
 sys.path.insert(0,'tests')
@@ -339,7 +339,7 @@ print('native')
 test('Rust material tiles preserve geometry coverage, atlas UVs and sparse source alignment',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from paint_kernel import material_tile_coordinates_kernel
+from tests.python_reference.paint_kernel import material_tile_coordinates_kernel
 
 collect=material_tile_coordinates_kernel()
 rng=np.random.default_rng(921)
@@ -370,7 +370,7 @@ test('Rust planar decals compact tiled UV canvas and saved top projection exactl
   execFileSync(pythonExecutable(),['-B','-X','utf8','-c',`
 from itertools import product
 import numpy as np
-from paint_kernel import decal_sample_kernel
+from tests.python_reference.paint_kernel import decal_sample_kernel
 from tests.material_kernel_reference import decal_coordinates
 
 build=decal_sample_kernel()
@@ -409,13 +409,13 @@ test('native texture sampling preserves atlas, tiled, and graph addressing exact
   const result=execFileSync(pythonExecutable(),['-B','-c',`
 from unittest.mock import patch
 import numpy as np
-from material_graph import MaterialGraph
+from tests.python_reference.material_graph import MaterialGraph
 from tests.material_graph_reference import ReferenceMaterialGraph
-from paint_channels import sample_texture
+from tests.python_reference.paint_channels import sample_texture
 from tests.material_kernel_reference import sample_graph_texture,sample_material_reference
-from paint_kernel import material_texture_kernel
+from tests.python_reference.paint_kernel import material_texture_kernel
 from tests.material_kernel_reference import material_graph_texture_kernel
-from paint_worker import sample
+from tests.python_reference.paint_worker import sample
 
 if material_texture_kernel() is None or material_graph_texture_kernel() is None:
     print('unbuilt')
@@ -478,7 +478,7 @@ test('smooth vertex normals control axis weights, with alpha-correct projected d
   execFileSync(pythonExecutable(),['-B','-c',`
 from types import SimpleNamespace
 import numpy as np
-from fill_projection import projected_channels
+from tests.python_reference.fill_projection import projected_channels
 points=np.array([[.25,.25,0],[.375,.25,0],[.5,.25,0]],np.float32)
 s=SimpleNamespace(owner=np.zeros(3,np.int32),xyz=points,target_triangles=np.float32([[[0,0,0],[1,0,0],[0,1,0]]]),
                   low=np.zeros(3,np.float32),high=np.ones(3,np.float32))
@@ -504,8 +504,8 @@ for blend,alpha in [(1,[1,1/(1+.6*.896),.5]),(.5,[1,1/(1+.36*.896),.5])]:
 test('native drawing-document sampling preserves alpha and data channels on cropped rows',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from paint_kernel import material_document_sampler
-from paint_worker import sample_document
+from tests.python_reference.paint_kernel import material_document_sampler
+from tests.python_reference.paint_worker import sample_document
 from tests.material_kernel_reference import sample_document_reference
 
 if material_document_sampler() is None:
@@ -540,9 +540,9 @@ test('Rust triplanar face preparation preserves cache order, gradients and mirro
 from itertools import product
 from types import SimpleNamespace
 import numpy as np
-from fill_projection import projection_geometry
-from model_glb import normalize
-from paint_kernel import material_mesh_kernel
+from tests.python_reference.fill_projection import projection_geometry
+from tests.python_reference.model_glb import normalize
+from tests.python_reference.paint_kernel import material_mesh_kernel
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -607,9 +607,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import numpy as np
-from fill_projection import projection_geometry
-from model_glb import Model
-from paint_kernel import material_mesh_kernel
+from tests.python_reference.fill_projection import projection_geometry
+from tests.python_reference.model_glb import Model
+from tests.python_reference.paint_kernel import material_mesh_kernel
 from tests.glb_fixtures import write_glb
 
 positions=np.array([[0,0,0],[1,0,0],[0,1,0],[1,1,0]],dtype='<f4')
@@ -677,9 +677,9 @@ test('native triplanar tiles preserve hard-axis IDs, mixed precision, tangent sl
 from itertools import product
 from types import SimpleNamespace
 import numpy as np
-from fill_projection import projected_channels
-from model_glb import normalize
-from paint_kernel import fill_geometry_kernel, fill_plane_kernel
+from tests.python_reference.fill_projection import projected_channels
+from tests.python_reference.model_glb import normalize
+from tests.python_reference.paint_kernel import fill_geometry_kernel, fill_plane_kernel
 
 native=fill_geometry_kernel()
 if native is None or fill_plane_kernel() is None:
@@ -808,7 +808,7 @@ print('native')
 
 test('UV gutter copies complete texels and never writes protected, overlapping or occupied atlas cells',()=>{
   execFileSync(pythonExecutable(),['-B','-c',`
-from fill_projection import extend_uv_gutter
+from tests.python_reference.fill_projection import extend_uv_gutter
 import numpy as np
 shape=(7,11);owner=np.full(shape,-1,int);owner[2:5,2:4]=0;owner[2:5,7:9]=1
 owner[3,5]=2
@@ -828,8 +828,8 @@ assert np.all(buf[owner==0]==[15,88,232,194,127,236]) and np.all(buf[owner==1]==
 test('native UV gutter preserves donor priority, blockers and atlas bytes over multiple rings',t=>{
   const result=execFileSync(pythonExecutable(),['-B','-c',`
 import numpy as np
-from fill_projection import extend_uv_gutter
-from paint_kernel import uv_gutter_kernel
+from tests.python_reference.fill_projection import extend_uv_gutter
+from tests.python_reference.paint_kernel import uv_gutter_kernel
 from tests.material_kernel_reference import extend_uv_gutter_reference
 
 native=uv_gutter_kernel()

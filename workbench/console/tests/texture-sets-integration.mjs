@@ -6,7 +6,7 @@ import net from 'node:net';
 import {once} from 'node:events';
 import {spawn,execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 import {captureRenderPreset,updateDeliveryOptions} from '../public/paint-delivery-options.mjs';
 import {renderLightingDefaults} from '../public/render-lighting.mjs';
 import {setTimeout as delay} from 'node:timers/promises';

@@ -2,7 +2,7 @@ import {execFileSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {test} from 'node:test';
 import {paintToolsPath} from '../paint-tools.mjs';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 
 test('embedded GLB textures seed editable maps with the right channels, alpha and source formats',{
   skip:existsSync(paintToolsPath())?false:'build the Rust workbench tools to verify GLB maps'

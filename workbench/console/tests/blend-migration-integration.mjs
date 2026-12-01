@@ -12,7 +12,7 @@ import {blenderExecutable,blenderScriptArgs} from '../blender-runtime.mjs';
 import {demoProjectId} from '../demo-source.mjs';
 import {nativeModelSteps,readModelMetadata} from '../model-binding.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 import {resolveSource} from '../workspace-paths.mjs';
 import {cyclesLightPathDefaults} from '../public/cycles-light-paths.mjs';
 

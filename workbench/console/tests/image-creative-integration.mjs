@@ -8,7 +8,7 @@ import path from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 import {paragraphOrigin} from '../public/image-text-style.mjs';
 import {imagePlacement,warpPoint} from '../public/image-warp.mjs';
 

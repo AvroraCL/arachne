@@ -2,7 +2,7 @@
 import io
 import json
 
-from glb_io import glb_binary, glb_parts
+from tests.python_reference.glb_io import glb_binary, glb_parts
 
 
 def read_glb(data):

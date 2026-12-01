@@ -7,7 +7,7 @@ import {once} from 'node:events';
 import {spawn,execFileSync} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 
 const archive=process.argv[2];
 if(!archive)throw Error('请提供 verify:image-size 生成的 banner-project.zip');

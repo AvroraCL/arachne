@@ -116,7 +116,7 @@ test('odd document dimensions preserve anchored pixels and cropped content throu
 
 test('sparse replay keeps opacity, erasing, and transform order across batch flushes',()=>{
  const script=`import numpy as np
-from image_documents import ImageSurface, composite_document
+from tests.python_reference.image_documents import ImageSurface, composite_document
 
 def dab(x,y,color,opacity=.55,erase=False):
  return dict(uv=True,stamps=[[x,y],[x+.008,y+.004]],radius=.024,hardness=.6,opacity=opacity,color=color,erase=erase)
@@ -182,7 +182,7 @@ test('a linked mask follows repeated perspective and mesh edits, retaining the c
  assert.ok(Math.hypot(restored[0]-.53,restored[1]-.5)<1e-8);
  validateImageDocuments(paint,checks);
  const script=`import json, sys
-from image_documents import composite_document
+from tests.python_reference.image_documents import composite_document
 before, after, probes, restored, guide = json.load(sys.stdin)
 def at(image, point, channel):
  x,y = point
@@ -712,8 +712,8 @@ test('layer bake and sampling retain pass-through backdrops and the outermost ra
 test('independent compositor preserves transparency, mask edits, layer order, linear blending and transform',()=>{
  const script=`import numpy as np
 from PIL import Image
-from image_documents import composite_document,png_bytes
-from paint_worker import sample_document
+from tests.python_reference.image_documents import composite_document,png_bytes
+from tests.python_reference.paint_worker import sample_document
 field=np.array([[[255,0,0,255],[0,0,0,0]]],dtype=np.uint8);v,a=sample_document(field,np.array([.5]),np.array([.5]),'color');assert np.allclose(v,[1,0,0]) and np.allclose(a,.5)
 gray=np.full((1,1,4),128,dtype=np.uint8);gray[:,:,3]=255;v,a=sample_document(gray,np.array([.5]),np.array([.5]),'color',linear=True);assert np.allclose(v,128/255)
 base=dict(id='p',kind='pixel',name='pixel',visible=True,locked=False,opacity=1,blend='normal',maskEnabled=True,maskBase=1,strokes=[dict(uv=True,rect=[.1,.1,.9,.9],color='#ff0000',opacity=1,erase=False)],maskStrokes=[dict(uv=True,rect=[.1,.1,.4,.9],value=0,opacity=1)])

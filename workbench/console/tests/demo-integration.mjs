@@ -12,7 +12,7 @@ import {blenderExecutable} from '../blender-runtime.mjs';
 import {demoProjectId} from '../demo-source.mjs';
 import {defaultLibraryMaterial} from '../public/paint-library.mjs';
 import {nativeModelSteps} from '../model-binding.mjs';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 import {findNode} from '../public/workspace-state.mjs';
 import {captureRenderPreset,updateDeliveryOptions} from '../public/paint-delivery-options.mjs';
 

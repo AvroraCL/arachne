@@ -1,5 +1,5 @@
 """Composite a frozen PBR stack in original UV coordinates."""
-from paint_channels import CHANNELS, DEFAULTS, RGB, SRGB, channel_value, material_values as base_material_values, sample_texture, write_material_pixels, enabled_base
+from tests.python_reference.paint_channels import CHANNELS, DEFAULTS, RGB, SRGB, channel_value, material_values as base_material_values, sample_texture, write_material_pixels, enabled_base
 import json
 import sys
 from pathlib import Path
@@ -8,17 +8,17 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from paint_surface import Surface, registered_surface
-from paint_kernel import (
-    decal_sample_kernel, live_preview_frame_kernel, material_atlas_kernel,
+from tests.python_reference.paint_surface import Surface, registered_surface
+from tests.python_reference.paint_kernel import (
+    decal_sample_kernel, material_atlas_kernel,
     material_bake_output_kernel, material_document_sampler, material_fill_uv_kernel, material_group_workspace_kernel,
     material_mask_stack_kernel, material_tile_coordinates_kernel,
     material_layer_mix_kernel, material_preview_kernel, material_stack_kernel, preview_wire_kernel,
 )
-from fill_projection import projection_geometry, projected_channels, extend_uv_gutter
-from material_graph import MaterialGraph, MaterialImages, PreviewImages
-from image_color_spaces import decode, display_pixels
-from image_documents import embedded_image_assets,document_pixels,finish_document,framed_composite,framed_pixels,composite_document,clipboard_png,png_bytes,layout_probe,image_selection_sample,image_edge_view,exact_stroke_window,brush_tile,opacity_preview
+from tests.python_reference.fill_projection import projection_geometry, projected_channels, extend_uv_gutter
+from tests.python_reference.material_graph import MaterialGraph, MaterialImages, PreviewImages
+from tests.python_reference.image_color_spaces import decode, display_pixels
+from tests.python_reference.image_documents import embedded_image_assets,document_pixels,finish_document,framed_composite,framed_pixels,composite_document,clipboard_png,png_bytes,layout_probe,image_selection_sample,image_edge_view,exact_stroke_window,brush_tile,opacity_preview
 
 
 def color(text):
@@ -447,21 +447,6 @@ def live_pixels(cfg,*,raw_window=False):
     return finish(packed,shape,protected,conflict,written,eligible if cfg.get('uvGuide') else None)
 
 
-def interactive():
-    write = live_preview_frame_kernel()
-    if write is None:
-        raise RuntimeError('实时预览需要新版 Rust 内核，请重新构建工作台')
-    for line in sys.stdin.buffer:
-        request = json.loads(line)
-        try:
-            cfg = request['config']
-            data = live_pixels(cfg)
-        except Exception as error:
-            write(sys.stdout.buffer,request['id'],str(error).encode('utf-8','replace'),error=True)
-        else:
-            write(sys.stdout.buffer,request['id'],data,window=bool(cfg.get('imageWindow')))
-
-
 if __name__=='__main__':
     if sys.argv[1]=='--live-detail':
         config = json.loads(sys.stdin.buffer.read())
@@ -470,7 +455,5 @@ if __name__=='__main__':
         except ValueError as error:
             print(str(error), file=sys.stderr)
             sys.exit(1)
-    elif sys.argv[1]=='--interactive':
-        interactive()
     else:
         main(json.loads(Path(sys.argv[1]).read_bytes()))

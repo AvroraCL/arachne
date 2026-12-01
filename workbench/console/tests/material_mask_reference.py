@@ -3,7 +3,7 @@ import numpy as np
 from tests.material_mask_kernel_reference import (material_mask_blend_kernel, material_mask_geometry_kernel,
     material_mask_levels_kernel, material_mask_strokes_kernel, material_mask_tile_kernels)
 from tests.paint_mask_generators_reference import preview_generator, smooth
-from paint_worker import sample
+from tests.python_reference.paint_worker import sample
 
 
 def at_range(ids, start, end):

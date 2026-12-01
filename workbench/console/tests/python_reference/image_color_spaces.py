@@ -3,7 +3,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from paint_kernel import icc_rgba_kernel, profiled_copy_kernel, transfer_rgb_kernel
+from tests.python_reference.paint_kernel import icc_rgba_kernel, profiled_copy_kernel, transfer_rgb_kernel
 
 PROFILE_FILES = {'srgb':'sRGB-v4.icc','gray-g22':'Gray-g22.icc','gray-linear':'Gray-linear.icc','display-p3':'DisplayP3-v4.icc',
                  'adobe-rgb':'AdobeCompat-v2.icc','prophoto-rgb':'ProPhoto-v4.icc',
@@ -18,7 +18,7 @@ PROFILED_SPACES = PROFILE_FILES.keys() - {'srgb'}
 
 @lru_cache
 def profile_bytes(space):
-    return (Path(__file__).parent/'public'/'color-profiles'/PROFILE_FILES[space]).read_bytes()
+    return (Path(__file__).resolve().parents[2]/'public'/'color-profiles'/PROFILE_FILES[space]).read_bytes()
 
 
 def convert_pixels(pixels, source, target, *, in_place=False):

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 const python=pythonExecutable();
 const dir=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-stability-workflow-'));
 const cwd=path.resolve(import.meta.dirname,'..');

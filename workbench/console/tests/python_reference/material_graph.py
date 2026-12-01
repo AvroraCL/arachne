@@ -1,5 +1,5 @@
 """Evaluate the validated PBR instruction plan in bounded-size linear-light tiles."""
-from paint_kernel import material_image_cache_kernel, material_plan_kernel
+from tests.python_reference.paint_kernel import material_image_cache_kernel, material_plan_kernel
 
 
 def image_reader():

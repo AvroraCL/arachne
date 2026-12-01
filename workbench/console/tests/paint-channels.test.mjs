@@ -89,7 +89,7 @@ test('legacy PBR graph parameters remain accepted and new scalar values stay bou
 test('the legacy renderer can read material channel definitions without Pillow',()=>{
   const script=`import sys
 sys.modules['PIL'] = None
-from paint_channels import CHANNELS, DEFAULTS, RGB, SRGB
+from tests.python_reference.paint_channels import CHANNELS, DEFAULTS, RGB, SRGB
 assert set(CHANNELS) == set(DEFAULTS)
 assert DEFAULTS['normal'] == '#8080ff' and SRGB == {'color','emission'} and 'normal' in RGB
 `;
@@ -98,16 +98,16 @@ assert DEFAULTS['normal'] == '#8080ff' and SRGB == {'color','emission'} and 'nor
 });
 test('Python graph preserves encoded normals, decodes emissive sRGB, and composes all new stroke channels',()=>{
   const script=`import numpy as np
-from paint_channels import material_values,enabled_base
+from tests.python_reference.paint_channels import material_values,enabled_base
 from tests.material_kernel_reference import normalize_normals
 b=dict(base=dict(height=.83,alpha=.2),baseChannels=dict(height=False,alpha=False));assert enabled_base(b)['height']==.5 and enabled_base(b)['alpha']==1 and b['base']['height']==.83
-from material_graph import MaterialGraph
-from image_color_spaces import decode
+from tests.python_reference.material_graph import MaterialGraph
+from tests.python_reference.image_color_spaces import decode
 v=material_values(dict(normal='#a080f0',emission='#808080',height=.8,alpha=.3,ao=.4),lambda s:decode(np.array(list(bytes.fromhex(s[1:])))/255))
 assert np.allclose(v[5:8],np.array([160,128,240])/255)
 assert .21<v[9]<.22 and v[12]==np.float32(.3)
 p=np.tile(v,(2,1));normalize_normals(p);assert np.allclose(np.linalg.norm(p[:,5:8]*2-1,axis=1),1)
-from paint_surface import Surface
+from tests.python_reference.paint_surface import Surface
 surface=object.__new__(Surface)
 surface.allowed=np.ones(1,dtype=bool)
 stroke=dict(channels=dict(height=True,normal=True,emission=True,alpha=True,ao=True),values=dict(normal='#8080ff',emission='#808080',height=.8,alpha=.3,ao=.4),erase=False)

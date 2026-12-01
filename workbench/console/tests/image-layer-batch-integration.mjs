@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
-import {pythonExecutable} from '../python-runtime.mjs';
+import {pythonExecutable} from './python-runtime.mjs';
 import {imageStackBase} from '../public/image-layer-tree.mjs';
 
 const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-layer-batch-'));
