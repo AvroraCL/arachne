@@ -183,9 +183,10 @@ pub(crate) fn run(
             &exe,
             &native_args("arachne_blender_probe_cycles_v1", OsStr::new(""))?,
         ),
-        (Some("viewport"), []) => owned_worker::run_legacy_viewport(
+        (Some("viewport"), log) if log.len() <= 1 => owned_worker::run_legacy_viewport(
             &exe,
             &native_entry_args("arachne_blender_export_viewport_v1", false, false)?,
+            log.first().map(Path::new),
         ),
         (Some("migration"), []) => {
             owned_worker::run_legacy_migration(&exe, &native_entry_args("arachne_blender_migrate_glb_v1", true, false)?)

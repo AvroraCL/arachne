@@ -1,7 +1,7 @@
 //! A worker is owned by the process holding the writing end of stdin.
 
 use std::ffi::OsString;
-use std::fs::{File, TryLockError};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
@@ -14,6 +14,8 @@ pub(crate) use cycles_session_bridge::run as run_cycles_session;
 
 const POLL: Duration = Duration::from_millis(25);
 const OWNER_GONE: u8 = 3;
+const VIEWPORT_TIMEOUT: u8 = 124;
+const VIEWPORT_DEADLINE: Duration = Duration::from_secs(180);
 
 pub(crate) fn pipe_owner() -> Receiver<()> {
     let (owner, closed) = mpsc::channel();
@@ -91,8 +93,15 @@ pub(crate) fn run_legacy_scene(
 }
 
 pub(crate) fn run_legacy_viewport(
-    executable: &OsString, arguments: &[OsString],
+    executable: &OsString, arguments: &[OsString], log_path: Option<&Path>,
 ) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    with_viewport_log(log_path, |log| legacy_viewport(executable, arguments, log))
+}
+
+fn legacy_viewport(
+    executable: &OsString, arguments: &[OsString], log: Option<&File>,
+) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let deadline = Instant::now() + VIEWPORT_DEADLINE;
     let mut request = String::new();
     if io::stdin().lock().read_line(&mut request)? == 0 {
         return Ok(ExitCode::from(OWNER_GONE));
@@ -101,26 +110,84 @@ pub(crate) fn run_legacy_viewport(
     let job = arachne_paint::LegacyViewportJob::prepare(&request)?;
     let mut arguments = arguments.to_vec();
     arguments.push(job.config().into());
-    let code = spawn_and_wait(&owner, executable, &arguments)?;
+    let code = run_viewport_child(&owner, executable, &arguments, log, deadline)?;
     if code != ExitCode::SUCCESS {
         return Ok(code);
     }
     if owner_closed(&owner, Duration::ZERO) {
         return Ok(ExitCode::from(OWNER_GONE));
     }
-    let mut cancelled = false;
+    let mut interrupted = None;
     let finished = job.finish(|| {
-        cancelled = owner_closed(&owner, Duration::ZERO);
-        if cancelled {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "旧视口任务已取消"));
+        if owner_closed(&owner, Duration::ZERO) {
+            interrupted = Some(OWNER_GONE);
+            Err(io::Error::new(io::ErrorKind::Interrupted, "旧视口任务已取消"))
+        } else if Instant::now() >= deadline {
+            interrupted = Some(VIEWPORT_TIMEOUT);
+            Err(io::Error::new(io::ErrorKind::TimedOut, "旧视口准备超时"))
+        } else {
+            Ok(())
         }
-        Ok(())
     });
-    if cancelled {
-        return Ok(ExitCode::from(OWNER_GONE));
+    if let Some(code) = interrupted {
+        return Ok(ExitCode::from(code));
     }
     finished?;
     Ok(ExitCode::SUCCESS)
+}
+
+pub(crate) fn run_native_viewport_topology(
+    log_path: &Path, arguments: &[OsString],
+) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    with_viewport_log(Some(log_path), |log| {
+        let owner = pipe_owner();
+        let deadline = Instant::now() + VIEWPORT_DEADLINE;
+        let executable = std::env::current_exe()?.into_os_string();
+        let command = ["build-topology".into()].into_iter()
+            .chain(arguments.iter().cloned()).collect::<Vec<_>>();
+        Ok(run_viewport_child(&owner, &executable, &command, log, deadline)?)
+    })
+}
+
+fn with_viewport_log(
+    path: Option<&Path>,
+    run: impl FnOnce(Option<&File>) -> Result<ExitCode, Box<dyn std::error::Error>>,
+) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let mut log = path.map(|path| {
+        if let Some(folder) = path.parent().filter(|folder| !folder.as_os_str().is_empty()) {
+            fs::create_dir_all(folder)?;
+        }
+        File::create(path)
+    }).transpose()?;
+    let result = run(log.as_ref());
+    if let Some(log) = &mut log {
+        match &result {
+            Ok(code) if *code == ExitCode::from(VIEWPORT_TIMEOUT) => writeln!(log, "模型准备超时，请查看本机日志")?,
+            Err(error) => writeln!(log, "{error}")?,
+            _ => {}
+        }
+    }
+    result
+}
+
+fn run_viewport_child(
+    owner: &Receiver<()>, executable: &OsString, arguments: &[OsString], log: Option<&File>,
+    deadline: Instant,
+) -> io::Result<ExitCode> {
+    if owner_closed(owner, Duration::ZERO) {
+        return Ok(ExitCode::from(OWNER_GONE));
+    }
+    let mut command = worker_command(executable, arguments);
+    if let Some(log) = log {
+        command.stdout(log.try_clone()?).stderr(log.try_clone()?);
+    }
+    let mut child = command.spawn()?;
+    match wait_owned(owner, &mut child, Some(deadline))? {
+        WorkerExit::Status(status) if status.success() => Ok(ExitCode::SUCCESS),
+        WorkerExit::Status(_) => Ok(ExitCode::FAILURE),
+        WorkerExit::OwnerGone => Ok(ExitCode::from(OWNER_GONE)),
+        WorkerExit::TimedOut => Ok(ExitCode::from(VIEWPORT_TIMEOUT)),
+    }
 }
 
 pub(crate) fn run_legacy_cycles_frame(

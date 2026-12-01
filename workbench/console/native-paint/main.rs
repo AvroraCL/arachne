@@ -41,6 +41,8 @@ fn main() -> ExitCode {
             Some(owned_worker::run_cycles_device_probe(executable, arguments)),
         [command, role, console, inputs @ ..] if command == "run-blender" =>
             Some(blender_runtime::run(role, Path::new(console), inputs)),
+        [command, log, topology @ ..] if command == "run-viewport-topology" && topology.len() == 3 =>
+            Some(owned_worker::run_native_viewport_topology(Path::new(log), topology)),
         [command, executable, arguments @ ..] if command == "run-owned" =>
             Some(owned_worker::run(None, executable, arguments).map_err(Into::into)),
         [command, lock, executable, arguments @ ..] if command == "run-owned-geometry" =>

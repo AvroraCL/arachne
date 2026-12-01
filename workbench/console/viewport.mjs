@@ -1,11 +1,9 @@
 import fs from 'node:fs';
 import {stat} from 'node:fs/promises';
 import path from 'node:path';
-import {spawn} from 'node:child_process';
-import {ROOT,DATA} from './store.mjs';
+import {DATA} from './store.mjs';
 import {sha256File} from './file-fingerprint.mjs';
-import {paintToolsExecutable} from './paint-tools.mjs';
-import {spawnBlenderWorker,stopOwnedWorker} from './owned-worker.mjs';
+import {spawnViewportWorker,stopOwnedWorker} from './owned-worker.mjs';
 import {listJobs} from './jobs.mjs';
 import {openViewportReadCache,planViewportState} from './public/uv-selection-geometry.mjs';
 import {readViewportManifestFiles,verifyRegisteredViewport} from './model-binding.mjs';
@@ -60,27 +58,21 @@ async function manifestAt(doc,{key,dir,file,modelUrl,cacheFiles}){
 }
 
 export async function viewportManifest(doc){return manifestAt(doc,await location(doc));}
-function launch(key,start,logFile,ready,failure,stop=child=>child.kill()){
-  let stopped=false;
-  const state={status:'running',error:null,child:null,stop(){stopped=true;if(state.child)stop(state.child);}};
+function launch(key,request,logFile,ready,failure){
+  const state={status:'running',error:null,child:null};
   work.set(key,state);
-  const log=fs.createWriteStream(logFile);
-  log.on('error',error=>{state.error=error.message;state.stop();});
-  const timer=setTimeout(()=>{state.error='模型准备超时，请查看本机日志';state.stop();},180000);
-  function finish(ok){
-    clearTimeout(timer);
-    state.child=null;
-    state.status=ok&&ready()?'ready':'failed';
-    if(state.status==='failed')state.error||=failure;
-    log.end();
-  }
   let child;
-  try{child=start();}
-  catch(error){state.error=error.message;finish(false);return;}
+  try{child=spawnViewportWorker(logFile,request);}
+  catch(error){state.status='failed';state.error=error.message;return;}
   state.child=child;
-  child.stdout.pipe(log,{end:false});child.stderr.pipe(log,{end:false});
+  let detail='';
+  child.stderr.setEncoding('utf8').on('data',chunk=>{detail=(detail+chunk).slice(-2048);});
   child.once('error',error=>{state.error=error.message;});
-  child.once('close',code=>finish(code===0&&!stopped&&!state.error));
+  child.once('close',code=>{
+    state.child=null;
+    state.status=code===0&&!state.error&&ready()?'ready':'failed';
+    if(state.status==='failed')state.error||=code===124?'模型准备超时，请查看本机日志':detail.trim()||failure;
+  });
 }
 export async function startViewport(doc){
   const view=await location(doc);
@@ -90,11 +82,10 @@ export async function startViewport(doc){
     native:doc.source.format==='glb',workflow:doc.workflowType??'',source:doc.source.reviewSource});
   if(plan.reuse)return manifest;
   if(!plan.launch)return {...manifest,...plan};
-  fs.mkdirSync(dir,{recursive:true});
   const source=doc.source.reviewSource;
   const legacyViewport={kind:'viewport',source,sourceSha256,material:doc.source.material,destination:dir};
-  launch(key,()=>spawnBlenderWorker('viewport',[],{request:legacyViewport}),path.join(dir,'export.log'),()=>[file,metadataFile].every(fs.existsSync),
-    '三维模型准备失败，请查看本地导出日志',stopOwnedWorker);
+  launch(key,legacyViewport,path.join(dir,'export.log'),()=>[file,metadataFile].every(fs.existsSync),
+    '三维模型准备失败，请查看本地导出日志');
   return {...manifest,status:'running'};
 }
 async function topologyLocation(doc){
@@ -113,16 +104,10 @@ export async function viewportTopology(doc,start=false){
     start,workerStatus:state?.status});
   if(plan.status==='ready')return {status:plan.status,url};
   if(!plan.launch)return {status:plan.status,error:state?.error};
-  const ready=()=>fs.existsSync(out),failure='原拓扑准备失败，请查看本地日志';
-  if(native){
-    const executable=paintToolsExecutable();
-    launch(key,()=>spawn(executable,['build-topology',baseline,modelSha256,out],
-      {cwd:ROOT,windowsHide:true,stdio:['ignore','pipe','pipe']}),log,ready,failure);
-  }else{
-    const source=doc.source.reviewSource;
-    const legacyViewport={kind:'topology',source,sourceSha256:doc.source.files[source],baseline,modelSha256,out};
-    launch(key,()=>spawnBlenderWorker('viewport',[],{request:legacyViewport}),log,ready,failure,stopOwnedWorker);
-  }
+  const source=doc.source.reviewSource;
+  const request=native?{kind:'nativeTopology',baseline,modelSha256,out}:
+    {kind:'topology',source,sourceSha256:doc.source.files[source],baseline,modelSha256,out};
+  launch(key,request,log,()=>fs.existsSync(out),'原拓扑准备失败，请查看本地日志');
   return {status:'running'};
 }
 export async function viewportTopologyFile(doc){
@@ -130,7 +115,7 @@ export async function viewportTopologyFile(doc){
   if(!item?.available)throw Object.assign(Error('原拓扑尚未准备'),{status:404});
   return item.out;
 }
-export function stopViewport(){for(const state of work.values())if(state.status==='running')state.stop();}
+export function stopViewport(){for(const state of work.values())if(state.child)stopOwnedWorker(state.child);}
 export async function viewportFile(doc,name,expectedKey){
   const {key,file,metadataFile}=await location(doc);
   return planProjectViewport({operation:'file',key,file,metadataFile,name,expectedKey});

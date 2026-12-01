@@ -21,6 +21,13 @@ export function spawnBlenderWorker(role,args=[],{request,env,stdio}={}){
   return worker;
 }
 
+export function spawnViewportWorker(log,request){
+  const cwd=import.meta.dirname,stdio=['pipe','ignore','pipe'];
+  if(request.kind==='nativeTopology')return spawnSupervisor(
+    ['run-viewport-topology',log,request.baseline,request.modelSha256,request.out],{cwd,stdio});
+  return spawnBlenderWorker('viewport',[log],{request,stdio});
+}
+
 export function stopOwnedWorker(worker){
   worker.stdin.end();
 }

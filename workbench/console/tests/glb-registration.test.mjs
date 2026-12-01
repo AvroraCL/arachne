@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
+import {once} from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
+import {spawnViewportWorker,stopOwnedWorker} from '../owned-worker.mjs';
 import {readPreviewReplies} from '../paint-live-reply.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
 
@@ -40,6 +42,33 @@ test('Rust demo generation preserves the shipped source and model binding withou
   assert.equal(metadata.uv_before,'667fa47e1062a174659ea7cbdfc9aa4bf94301d38c8fce2dd356424e1aafec91');
   assert.equal(metadata.uv_after,metadata.uv_before);
   assert.deepEqual(metadata.base,{color:'#464f5e',metallic:0,roughness:.46});
+});
+
+test('native viewport topology publishes only the verified GLB and records a worker failure', {
+  skip:fs.existsSync(tools)?false:'build the Rust workbench tools for viewport topology'
+},async t=>{
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-topology-'));
+  t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
+  const baseline=path.join(temp,'示例.glb');
+  const generated=spawnSync(tools,['demo-glb',baseline],{encoding:'utf8'});
+  assert.ifError(generated.error);
+  assert.equal(generated.status,0,generated.stderr);
+  const out=path.join(temp,'原拓扑','topology.json'),log=path.join(temp,'原拓扑','topology.log');
+  const digest=sha(fs.readFileSync(baseline));
+  async function build(modelSha256){
+    const worker=spawnViewportWorker(log,{kind:'nativeTopology',baseline,modelSha256,out});
+    try{return (await once(worker,'close',{signal:AbortSignal.timeout(10_000)}))[0];}
+    finally{stopOwnedWorker(worker);}
+  }
+  assert.equal(await build('0'.repeat(64)),1);
+  assert.match(fs.readFileSync(log,'utf8'),/登记 GLB 指纹变化/);
+  assert.equal(fs.existsSync(out),false);
+  assert.equal(await build(digest),0);
+  const topology=JSON.parse(fs.readFileSync(out,'utf8'));
+  assert.equal(topology.modelSha256,digest);
+  assert.ok(Object.values(topology.primitives).every(part=>part.vertices.length>0));
+  assert.ok(Object.keys(topology.primitives).length>0);
+  assert.equal(fs.readFileSync(log,'utf8'),'');
 });
 
 test('Rust primitives preserve shipped GLB bytes and all template registrations', {
