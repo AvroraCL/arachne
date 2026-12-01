@@ -345,6 +345,10 @@ test('image documents and pixel layers are independent of material layers, bindi
  edit(paint,'bind',{channel:'color',materialLayerId:material.id});
  assert.deepEqual(material.documentMaps,{roughness:'doc',color:'doc'});
  assert.equal(material.channels.color,true);assert.deepEqual(material.maps,{});
+ edit(paint,'duplicate',{newDocumentId:'alternate'});
+ edit(paint,'bind',{documentId:'alternate',channel:'color',materialLayerId:material.id});
+ assert.deepEqual(material.documentMaps,{roughness:'doc',color:'alternate'});
+ assert.deepEqual(Object.keys(materialImageSources(paint.imageDocuments,[material,material])),['alternate','doc']);
  edit(paint,'stroke',{layerId:'pixel',target:'pixels',stroke:{uv:true,rect:[0,0,1,1],color:'#112233',opacity:1,erase:false}});validateImageDocuments(paint,checks);assert.equal(paint.layers[0].strokes,undefined);assert.equal(paint.imageDocuments.doc.layers[0].strokes.length,1);
  edit(paint,'updateLayer',{layerId:'pixel',patch:{locked:true}});assert.throws(()=>edit(paint,'stroke',{layerId:'pixel',target:'pixels',stroke:{}}),/锁定/);
 });
@@ -1001,13 +1005,19 @@ test('named selections and paths keep their payloads through replacement and del
    {point:[.1,.2],outgoing:[.2,0]},{point:[.6,.8],incoming:[-.1,.2]}
  ]}};
  edit(paint,'savePath',{patch:path});
+ const other={...path,id:'other',name:'另外一条路径'};
+ edit(paint,'savePath',{patch:other});
+ const untouched=doc.paths[1];
  const modified={...path,geometry:{...path.geometry,anchors:[...path.geometry.anchors,{point:[.5,.3]}]}};
  edit(paint,'savePath',{patch:modified});
- assert.deepEqual(doc.paths,[modified]);
+ assert.deepEqual(doc.paths,[modified,other]);
+ assert.equal(doc.paths[1],untouched);
  assert.throws(()=>edit(paint,'savePath',{patch:{...path,geometry:{...path.geometry,anchors:[{point:[.1,.2]}]}}}),/路径参数无效/);
- assert.deepEqual(doc.paths,[modified]);
+ assert.deepEqual(doc.paths,[modified,other]);
  edit(paint,'deleteSelection',{patch:{name:named.name}});
  edit(paint,'deletePath',{patch:{id:path.id}});
+ assert.equal(doc.paths[0],untouched);
+ edit(paint,'deletePath',{patch:{id:other.id}});
  assert.ok(!('paths' in doc)&&!('selections' in doc));
  assert.throws(()=>edit(paint,'deletePath',{patch:{id:path.id}}),/路径不存在/);
 });
@@ -1034,6 +1044,19 @@ test('linked profile copies keep cropped source documents editable and protected
 test('nested embedded edits invalidate a bound material and referenced sources survive removal attempts',()=>{
  const paint=defaults();
  edit(paint,'create',{patch:{width:512,height:128}});
+ edit(paint,'addLayer',{layerId:'below',kind:'pixel'});
+ edit(paint,'addLayer',{layerId:'ink',kind:'pixel'});
+ edit(paint,'addLayer',{layerId:'above',kind:'pixel'});
+ edit(paint,'groupLayers',{layerId:'folder',layerIds:['ink']});
+ const originals=Object.fromEntries(paint.imageDocuments.doc.layers.map(layer=>[layer.id,layer]));
+ edit(paint,'embedLayer',{layerId:'folder',newDocumentId:'groupSource'});
+ assert.deepEqual(paint.imageDocuments.doc.layers.map(layer=>layer.id),['below','folder','above']);
+ assert.equal(paint.imageDocuments.doc.layers[0],originals.below);
+ assert.equal(paint.imageDocuments.doc.layers[2],originals.above);
+ assert.deepEqual(paint.imageDocuments.groupSource.layers.map(layer=>layer.id),['folder','ink']);
+ assert.equal(paint.imageDocuments.groupSource.layers[1],originals.ink);
+ edit(paint,'removeLayer',{layerId:'folder'});
+ edit(paint,'remove',{documentId:'groupSource'});
  edit(paint,'addLayer',{layerId:'ink',kind:'pixel'});
  edit(paint,'embedLayer',{layerId:'ink',newDocumentId:'inner'});
  edit(paint,'embedLayer',{layerId:'ink',newDocumentId:'outer'});
@@ -1044,6 +1067,7 @@ test('nested embedded edits invalidate a bound material and referenced sources s
  assert.notEqual(materialFingerprint(project),original);
  const config=imageDocumentInput(project,{revision:1,documentId:'doc'});
  assert.deepEqual(Object.keys(config.embeddedDocuments),['inner','outer']);
+ assert.deepEqual(Object.keys(materialImageSources(paint.imageDocuments,paint.layers)),['doc','inner','outer']);
  assert.equal(config.embeddedDocuments.inner.layers[0].opacity,.375);
  assert.throws(()=>edit(paint,'remove',{documentId:'inner'}),/仍被内嵌实例引用/);
  validateImageDocuments(paint,checks);

@@ -53,6 +53,14 @@ pub(super) struct DocumentBinding {
     name: String,
 }
 
+#[derive(Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct BoundChannels {
+    document_maps: serde_json::Map<String, Value>,
+    channels: serde_json::Map<String, Value>,
+    maps: Option<serde_json::Map<String, Value>>,
+}
+
 fn edit_keys(edit: Option<&EditRequest>, group: bool) -> Result<&[String], &'static str> {
     edit.and_then(|edit| edit.keys.as_deref())
         .filter(|keys| keys.iter().all(|key| material_edit_field(key, group)))
@@ -116,7 +124,19 @@ impl Tree<'_> {
             if self.layers[index].kind != "fill" {
                 return Err("请选择填充层".into());
             }
-            return Ok(json!({"index":index,"channel":channel,"document":binding.document}));
+            let mut previous = self.layers[index].drawing_binding.clone().unwrap_or_default();
+            previous
+                .document_maps
+                .insert(channel.into(), json!(binding.document));
+            previous.channels.insert(channel.into(), json!(true));
+            let mut patch = json!({
+                "documentMaps": previous.document_maps, "channels": previous.channels
+            });
+            if let Some(mut maps) = previous.maps {
+                maps.shift_remove(channel);
+                patch["maps"] = json!(maps);
+            }
+            return Ok(json!({"index": index, "patch": patch}));
         }
         let target = &request.target_id;
         if !(target.is_null() || *target == "" || *target == false || *target == 0) {

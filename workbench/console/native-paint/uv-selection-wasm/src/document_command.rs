@@ -21,7 +21,9 @@ struct Request {
     new_layer_id: Value,
     patch: Value,
     patch_keys: Option<Vec<String>>,
-    saved_keys: Vec<String>,
+    command_keys: Vec<String>,
+    saved_selections: Vec<String>,
+    saved_paths: Vec<String>,
     document: Value,
     documents: Vec<(String, String)>,
     document_references: Vec<String>,
@@ -230,7 +232,8 @@ fn embed(request: Request) -> Result<Value, &'static str> {
         "width": width, "height": height, "frame": frame, "colorSpace": doc["colorSpace"]
     });
     let mut instance = placement(frame, [width, height], new_id);
-    let members = embedding_members(request.layers, layer["id"].as_str().ok_or(COMMAND)?)?;
+    let count = request.layers.as_array().map_or(0, Vec::len);
+    let (root, members) = embedding_members(request.layers, layer["id"].as_str().ok_or(COMMAND)?)?;
     let fields = instance.as_object_mut().unwrap();
     for key in ["id", "name", "visible", "opacity", "parentId", "blendIf"] {
         if let Some(value) = layer.get(key).filter(|value| !value.is_null()) {
@@ -253,10 +256,22 @@ fn embed(request: Request) -> Result<Value, &'static str> {
     } else {
         "normal"
     };
-    Ok(
-        json!({"source": source, "instance": instance, "members": members,
-              "rootPatch": {"visible": true, "opacity": 1, "blend": root_blend}}),
-    )
+    let order = (0..count)
+        .filter_map(|index| {
+            if index == root {
+                Some(None)
+            } else if members.contains(&index) {
+                None
+            } else {
+                Some(Some(index))
+            }
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "source": source, "instance": instance, "members": members, "order": order, "root": root,
+        "rootClear": ["parentId", "clipped", "blendIf"],
+        "rootPatch": {"visible": true, "opacity": 1, "blend": root_blend}
+    }))
 }
 
 pub(super) fn is_editor_space(ch: char) -> bool {
@@ -271,25 +286,42 @@ pub(super) fn valid_name(value: &Value) -> Option<&str> {
 
 fn selection_edit(request: &Request) -> Result<Value, &'static str> {
     let save = request.action == "saveSelection";
-    let allowed = if save { super::selection_command::SAVED_SELECTION_FIELDS } else { &["name"] };
-    if !request
-        .patch_keys
-        .as_ref()
-        .is_some_and(|keys| keys.iter().all(|key| allowed.contains(&key.as_str())))
+    let allowed = if save {
+        super::selection_command::SAVED_SELECTION_FIELDS
+    } else {
+        &["name"]
+    };
+    if request
+        .command_keys
+        .iter()
+        .any(|key| !["op", "action", "documentId", "patch"].contains(&key.as_str()))
+        || !request
+            .patch_keys
+            .as_ref()
+            .is_some_and(|keys| keys.iter().all(|key| allowed.contains(&key.as_str())))
     {
         return Err("请输入选区名称");
     }
     let name = valid_name(&request.patch["name"])
         .ok_or("请输入选区名称")?
         .trim_matches(is_editor_space);
-    let index = request
-        .saved_keys
-        .iter()
-        .position(|existing| existing == name);
+    let keys = &request.saved_selections;
+    let index = keys.iter().position(|existing| existing == name);
     match (save, index) {
         (true, Some(_)) => Err("已有同名选区，请使用其他名称"),
         (false, None) => Err("选区不存在"),
-        _ => Ok(json!({"index": index, "name": name})),
+        (true, None) => Ok(
+            json!({"field": "selections", "index": keys.len(), "deleteCount": 0, "insert": true, "patch": {"name": name}}),
+        ),
+        (false, Some(index)) => Ok(delete_item("selections", keys.len(), index)),
+    }
+}
+
+fn delete_item(field: &str, count: usize, index: usize) -> Value {
+    if count == 1 {
+        json!({"field": field, "removeField": true})
+    } else {
+        json!({"field": field, "index": index, "deleteCount": 1})
     }
 }
 
@@ -319,14 +351,15 @@ fn path_edit(request: Request) -> Result<Value, &'static str> {
         .as_str()
         .filter(|id| identifier(id))
         .ok_or(INVALID)?;
-    let index = request
-        .saved_keys
-        .iter()
-        .position(|existing| existing == id);
-    if !save && index.is_none() {
-        return Err("路径不存在");
+    let keys = &request.saved_paths;
+    let index = keys.iter().position(|existing| existing == id);
+    if save {
+        Ok(
+            json!({"field": "paths", "index": index.unwrap_or(keys.len()), "deleteCount": usize::from(index.is_some()), "insert": true}),
+        )
+    } else {
+        Ok(delete_item("paths", keys.len(), index.ok_or("路径不存在")?))
     }
-    Ok(json!({"index": index}))
 }
 
 fn edit(request: Request) -> Result<Value, &'static str> {

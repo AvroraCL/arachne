@@ -12,7 +12,8 @@ export function planMaterialLayers(operation,layers,fields){
   const masks=operation==='materialTransferMask'||operation==='materialRemoveMask';
   const strokes=operation==='materialTransformUv'||operation==='materialClearUv';
   const names=operation==='materialCopy';
-  const plan=planLayerStack({operation,layers:materialLayerMetadata(layers,{anchors,references,masks,strokes,names}),...fields});
+  const drawingBindingTarget=operation==='materialBindDrawing'?fields?.targetId:undefined;
+  const plan=planLayerStack({operation,layers:materialLayerMetadata(layers,{anchors,references,masks,strokes,names,drawingBindingTarget}),...fields});
   return checkMaterialLock(plan,layers);
 }
 
@@ -29,7 +30,7 @@ export function materialMaskMetadata(layer){
     explicit:typeof layer.maskEnabled==='boolean'};
 }
 
-export function materialLayerMetadata(layers,{anchors=false,references=false,masks=false,strokes=false,names=false}={}){
+export function materialLayerMetadata(layers,{anchors=false,references=false,masks=false,strokes=false,names=false,drawingBindingTarget}={}){
   return layers.map(layer=>{
     const {id,kind,parentId,locked}=layer;
     const item={id,kind,parentId,locked:!!locked};
@@ -37,6 +38,7 @@ export function materialLayerMetadata(layers,{anchors=false,references=false,mas
     if(references&&Array.isArray(layer.maskEffects))
       item.anchorSources=layer.maskEffects.map(effect=>effect?.kind==='anchor'&&typeof effect.source==='string'?effect.source:null);
     if(masks)item.materialMask=materialMaskMetadata(layer);
+    if(drawingBindingTarget===id)item.drawingBinding={documentMaps:layer.documentMaps,channels:layer.channels,maps:layer.maps};
     if(strokes)item.hasStrokes=!!layer.strokes?.length;
     if(names&&typeof layer.name==='string')
       item.name=Array.from({length:Math.min(layer.name.length,100)},(_,index)=>layer.name.charCodeAt(index));

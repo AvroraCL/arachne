@@ -83,6 +83,7 @@ struct Layer {
     #[serde(default)]
     anchor_sources: Vec<Option<String>>,
     material_mask: Option<material::MaskMetadata>,
+    drawing_binding: Option<material::BoundChannels>,
     #[serde(default)]
     has_strokes: bool,
 }
@@ -663,7 +664,7 @@ pub(super) fn validate_drawing_tree<'a>(values: impl Iterator<Item = &'a Value>)
     Ok(())
 }
 
-pub(super) fn embedding_members(layers: Value, id: &str) -> Result<Vec<usize>, &'static str> {
+pub(super) fn embedding_members(layers: Value, id: &str) -> Result<(usize, Vec<usize>), &'static str> {
     let layers: Vec<Layer> = serde_json::from_value(layers).map_err(|_| INVALID_TREE)?;
     let tree = Tree::new(&layers).map_err(|error| error.error)?;
     let index = *tree.by_id.get(id).ok_or(INVALID_SELECTION)?;
@@ -672,7 +673,7 @@ pub(super) fn embedding_members(layers: Value, id: &str) -> Result<Vec<usize>, &
     if members.iter().any(|&index| layers[index].locked) {
         return Err("请先解锁组内图层");
     }
-    Ok(members)
+    Ok((index, members))
 }
 
 fn run(request: Request) -> Result<Value, Error> {

@@ -163,17 +163,37 @@ fn run(bytes: &[u8]) -> Result<Vec<u8>, String> {
             capture(&layers, &group_id, &materials, &documents)
         }
         "apply" => apply(parse(request.payload.ok_or(INVALID)?)?),
-        "embeddedDependencies" => {
+        "embeddedDependencies" | "materialImageSources" => {
             #[derive(Deserialize)]
-            struct EmbeddedRequest {
+            struct SourcesRequest {
                 documents: Documents,
                 roots: Vec<String>,
             }
-            let request: EmbeddedRequest = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-            serialize(embedded_dependencies(
-                &request.documents,
-                request.roots.iter().map(String::as_str),
-            )?)
+            let sources: SourcesRequest = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+            let roots = sources.roots.iter().map(String::as_str);
+            if request.operation == "embeddedDependencies" {
+                return serialize(embedded_dependencies(&sources.documents, roots)?);
+            }
+            let mut roots = roots.collect::<Vec<_>>();
+            roots.sort_unstable();
+            roots.dedup();
+            let children = roots
+                .iter()
+                .map(|id| {
+                    sources
+                        .documents
+                        .get(*id)
+                        .and_then(Option::as_ref)
+                        .ok_or("找不到材质通道绑定的图像文档")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let nested = embedded_dependencies(
+                &sources.documents,
+                children.into_iter().flatten().map(String::as_str),
+            )?;
+            let mut documents = roots.into_iter().collect::<IndexSet<_>>();
+            documents.extend(nested);
+            serialize(documents)
         }
         _ => Err(INVALID.into()),
     }
@@ -414,7 +434,13 @@ pub(super) fn duplicate_layer(
 ) -> Result<Box<RawValue>, &'static str> {
     copy_layer(
         source,
-        &LayerCopy { id, parent_id, anchors, material_id: None, document_maps: None },
+        &LayerCopy {
+            id,
+            parent_id,
+            anchors,
+            material_id: None,
+            document_maps: None,
+        },
         name,
         parent_id.is_some(),
     )

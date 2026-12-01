@@ -95,27 +95,28 @@ function materialLayers(paint){
 
 // A source can be shared across channels and can contain nested instances.
 export function materialImageSources(documents,layers){
-  const ids=[...new Set(layers.flatMap(layer=>Object.values(layer.documentMaps??{})))].sort();
-  const direct=Object.fromEntries(ids.map(id=>[id,documents[id]]));
-  return {...direct,...embeddedDependencies(documents,ids.flatMap(id=>direct[id].layers))};
+  const roots=layers.flatMap(layer=>Object.values(layer.documentMaps??{}));
+  if(!roots.length)return {};
+  const ids=planSmartMaterial({operation:'materialImageSources',documents:embeddedDocumentIndex(documents??{}),roots});
+  return Object.fromEntries(ids.map(id=>[id,documents[id]]));
 }
 
 const documentFields=({name,width,height,colorSpace,frame})=>({name,width,height,colorSpace,frame});
 const documentNames=documents=>Object.entries(documents).map(([key,doc])=>[key,doc.name]);
 
 function embedLayer(paint,documents,doc,layer,o){
-  const {parentId,clipped,blendIf,...root}=layer;
-  const {id,kind,name,visible,opacity,blend}=layer;
-  const {source,instance,members,rootPatch}=editImageDocument({
+  const {id,kind,name,visible,opacity,blend,parentId,clipped,blendIf}=layer;
+  const plan=editImageDocument({
     action:o.action,documentId:o.documentId,newDocumentId:o.newDocumentId,
     document:documentFields(doc),documents:documentNames(documents),
     layer:{id,kind,name,visible,opacity,blend,parentId,clipped,blendIf},
     layers:doc.layers.map(({id,kind,parentId,locked})=>({id,kind,parentId,locked:!!locked}))
   });
-  source.layers=[{...root,...rootPatch},...members.map(index=>doc.layers[index])];
-  paint.imageDocuments={...documents,[o.newDocumentId]:source};
-  const removed=new Set(members);
-  doc.layers=doc.layers.flatMap((item,index)=>item===layer?[instance]:removed.has(index)?[]:[item]);
+  const layers=doc.layers,root={...layers[plan.root],...plan.rootPatch};
+  for(const key of plan.rootClear)delete root[key];
+  plan.source.layers=[root,...plan.members.map(index=>layers[index])];
+  paint.imageDocuments={...documents,[o.newDocumentId]:plan.source};
+  doc.layers=plan.order.map(index=>index===null?plan.instance:layers[index]);
 }
 function validateDrawingMetadata(paint,documents){
   const assets=Object.create(null);
@@ -281,28 +282,19 @@ export function imageDocumentOperation(paint,o){
     const copy=action==='duplicate'?{...structuredClone(doc),...edited}:edited;
     paint.imageDocuments={...documents,[newDocumentId]:copy};return;
   }
-  if(action==='saveSelection'||action==='deleteSelection'){
-    if(!exact(o,['op','action','documentId','patch']))throw Error('请输入选区名称');
-    // The outline and coverage payload stay in the document, outside the planner.
-    const {index,name}=editImageDocument({...request(),
-      patch:{name:patch?.name},patchKeys:record(patch)?Object.keys(patch):null,
-      savedKeys:(doc.selections??[]).map(selection=>selection.name)});
-    if(action==='saveSelection')(doc.selections??=[]).push({...structuredClone(patch),name});
+  if(['saveSelection','deleteSelection','savePath','deletePath'].includes(action)){
+    // Retain stored geometry in the document and submit only the identifiers.
+    const selection=action.endsWith('Selection');
+    const plan=editImageDocument({...request(),commandKeys:Object.keys(o),
+      patch:selection?{name:patch?.name}:patch,
+      patchKeys:record(patch)?Object.keys(patch):null,
+      savedSelections:selection?(doc.selections??[]).map(item=>item.name):undefined,
+      savedPaths:selection?undefined:(doc.paths??[]).map(item=>item.id)});
+    if(plan.removeField)delete doc[plan.field];
     else{
-      doc.selections.splice(index,1);
-      if(!doc.selections.length)delete doc.selections;
-    }
-    return;
-  }
-  if(action==='savePath'||action==='deletePath'){
-    const {index}=editImageDocument({...request(),
-      savedKeys:(doc.paths??[]).map(path=>path.id)});
-    if(action==='savePath'){
-      const paths=doc.paths??=[];
-      paths[index??paths.length]=structuredClone(patch);
-    }else{
-      doc.paths.splice(index,1);
-      if(!doc.paths.length)delete doc.paths;
+      const items=doc[plan.field]??=[];
+      const insert=plan.insert?[Object.assign(structuredClone(patch),plan.patch)]:[];
+      items.splice(plan.index,plan.deleteCount,...insert);
     }
     return;
   }
@@ -316,12 +308,7 @@ export function imageDocumentOperation(paint,o){
     const plan=planMaterialLayers('materialBindDrawing',paint.layers,{targetId:o.materialLayerId,newId:o.newLayerId,
       documentBinding:{document:documentId,name:doc.name,channel:o.channel??null}});
     if(plan.layer)paint.layers.push(plan.layer);
-    else{
-      const layer=paint.layers[plan.index];
-      layer.documentMaps={...layer.documentMaps,[plan.channel]:plan.document};
-      layer.channels[plan.channel]=true;
-      if(layer.maps)delete layer.maps[plan.channel];
-    }
+    else Object.assign(paint.layers[plan.index],plan.patch);
     return;
   }
   if(o.action==='addLayer'){
