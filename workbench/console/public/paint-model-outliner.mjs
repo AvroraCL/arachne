@@ -1,4 +1,5 @@
 import {workspaceIcons} from './workspace-icons.mjs';
+import {outlineLabelMatches} from './scene-outline.mjs';
 
 export function createModelOutliner({select,frame,toggleVisibility,showAll,applyNumeric}) {
   const panel=document.getElementById('model-outliner');
@@ -25,11 +26,11 @@ export function createModelOutliner({select,frame,toggleVisibility,showAll,apply
   }
 
   function filter() {
-    const needle=search.value.trim().toLocaleLowerCase();
+    const matches=outlineLabelMatches(items,search.value);
     let shown=0;
-    for(const {id,label} of items) {
+    for(const [index,{id}] of items.entries()) {
       const row=rows.get(id).button.parentElement;
-      row.hidden=!label.toLocaleLowerCase().includes(needle);
+      row.hidden=!matches[index];
       if(!row.hidden)shown++;
     }
     count.textContent=shown===items.length?String(shown):shown+' / '+items.length;

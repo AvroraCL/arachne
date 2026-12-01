@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {outlineBranches,outlineRows} from '../public/scene-outline.mjs';
+import {outlineAncestors,outlineBranches,outlineFoldLevel,outlineRows,outlineStep} from '../public/scene-outline.mjs';
 const items=[{id:1,label:'机体',parentId:null},{id:2,label:'左翼',parentId:1},{id:3,label:'翼尖',parentId:2},{id:4,label:'座舱',parentId:null}];
 test('outline uses real parents, keeps sibling order, and folding preserves the source',()=>{
   const original=JSON.stringify(items);assert.deepEqual(outlineRows(items).map(r=>[r.item.id,r.depth,r.hasChildren]),[[1,0,true],[2,1,true],[3,2,false],[4,0,false]]);
@@ -29,4 +29,15 @@ test('recursive folding targets only branches in the requested subtree',()=>{
   assert.deepEqual([...outlineBranches(nested,3)],[]);
   assert.deepEqual([...outlineBranches(nested)].sort(),[1,2,4]);
   assert.deepEqual(outlineRows(nested,{collapsed:outlineBranches(nested,1)}).map(row=>row.item.id),[1,4,5]);
+  assert.deepEqual(outlineAncestors(nested,3),[2,1]);
+  assert.deepEqual(outlineFoldLevel(nested,[],false),{rootCollapsed:false,branches:[2]});
+  assert.deepEqual(outlineFoldLevel(nested,[1,4],false),{rootCollapsed:true,branches:[]});
+  assert.deepEqual(outlineFoldLevel(nested,[1,4],true),{rootCollapsed:false,branches:[1,4]});
+});
+test('viewport fallback IDs and keyboard selection preserve the order of visible rows',()=>{
+  const legacy=[{id:-8,label:'父级'},{id:-12,parentId:-8,label:'旧模型'}];
+  assert.deepEqual(outlineRows(legacy,{query:'旧模型'}).map(row=>row.item.id),[-8,-12]);
+  assert.deepEqual(outlineStep([-8,-12],-8,true,[-8],true),{selected:[-8,-12],active:-12});
+  assert.deepEqual(outlineStep([-8,-12],null,false,[],false),{selected:[-12],active:-12});
+  assert.equal(outlineStep([],null,true,[],true),null);
 });

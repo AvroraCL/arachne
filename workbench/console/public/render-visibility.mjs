@@ -1,4 +1,4 @@
-import {processRenderVisibility} from './uv-selection-geometry.mjs';
+import {planSceneOutline,processRenderVisibility} from './uv-selection-geometry.mjs';
 
 function visibilityEntries(value){
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error('物体渲染显隐无效');
@@ -18,4 +18,8 @@ export function renderObjectVisible(source,overrides,name){
 export function updateRenderVisibility(source,previous,patch){
   return processRenderVisibility({operation:'update',patch:visibilityEntries(patch),
     source:flagPairs(source),previous:flagPairs(previous)});
+}
+
+export function renderVisibilityPatch(items,selected,visible,render){
+  return planSceneOutline({action:'renderPatch',items:items.map(({id,label})=>({id,label})),selected,visible,render});
 }

@@ -129,6 +129,7 @@ mod render_scene;
 mod render_texture_atlas;
 mod render_visibility;
 mod selection_command;
+mod scene_outline;
 mod selection_draft;
 mod selection_path;
 mod shape_tool;
@@ -426,6 +427,12 @@ mod wasm {
     pub unsafe extern "C" fn plan_layer_stack(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&layer_batch::plan(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn plan_scene_outline(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::scene_outline::process(bytes))
     }
 
     #[no_mangle]

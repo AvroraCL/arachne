@@ -27,7 +27,7 @@ import {navigationCommand} from './viewport-navigation.mjs';
 import {createViewportProjectViews} from './viewport-project-views.mjs';
 import {layerIsVisible,layerLockOwner,hasMaterialMask} from './paint-layer-tree.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
-import {outlineBranches,outlineNameMatches,outlineRows} from './scene-outline.mjs';
+import {outlineAncestors,outlineBranches,outlineFoldLevel,outlineNameMatches,outlineRows,outlineStep} from './scene-outline.mjs';
 import {createSceneContextMenu} from './scene-context-menu.mjs';
 import {objectClickSelection} from './paint-object-selection.mjs';
 import {createPersonalShelf} from './personal-library-client.mjs';
@@ -38,7 +38,7 @@ import {createLiveView,sampleMaterialFrame} from './paint-live-view.mjs';
 import {materialImageSources} from './image-documents.mjs';
 import {viewportSamplingDefaults} from './cycles-viewport-sampling.mjs';
 import {cameraFrameSize} from './render-camera-frame.mjs';
-import {renderObjectVisible} from './render-visibility.mjs';
+import {renderObjectVisible,renderVisibilityPatch} from './render-visibility.mjs';
 import {createRenderRegionGesture} from './render-region-gesture.mjs';
 import {createCameraFocusGesture} from './camera-focus-gesture.mjs';
 import {renderOpticsDefaults} from './render-optics.mjs';
@@ -1143,13 +1143,11 @@ function createSceneEditor(ctx){
   footer.append(status,locate,show);
   searchField.addEventListener('click',event=>{if(!clear.contains(event.target))search.focus();});
   list.tabIndex=0;list.setAttribute('aria-label','场景物体列表');toolbar.append(searchField,filterControl);host.append(toolbar,list,footer);
+  const renderSources=()=>({source:renderFlags,overrides:project.document?.paint.renderVisibility});
   const renderState=name=>renderObjectVisible(renderFlags,project.document?.paint.renderVisibility,name);
   async function changeRendered(ids,visible,origin=project.origin()){
     if(!origin||renderPending)return;
-    const visibility=Object.fromEntries((project.scene?.sceneItems||[]).filter(item=>{
-      const current=renderState(item.label);
-      return ids.includes(item.id)&&current!==null&&current!==visible;
-    }).map(item=>[item.label,visible]));
+    const visibility=renderVisibilityPatch(project.scene?.sceneItems||[],ids,visible,renderSources());
     if(!Object.keys(visibility).length)return;
     renderPending=true;sync();
     try{await project.commands([{op:'renderVisibility',visibility}],origin);}
@@ -1167,7 +1165,7 @@ function createSceneEditor(ctx){
       if(!renderDisposed&&renderSource===sha){renderFlags=payload.visibility;sync();}
     }).catch(unavailable);
   }
-  const contextMenu=createSceneContextMenu({host,project,ctx,renderState,changeRendered});
+  const contextMenu=createSceneContextMenu({host,project,ctx,renderFlags:renderSources,changeRendered});
   list.addEventListener('contextmenu',event=>{const row=event.target.closest('[data-scene-object-id]');contextMenu.open(event,row?Number(row.dataset.sceneObjectId):null,treeSelection);});
   const rowFor=id=>rowViews.get(id)?.row;
   const rowIds=()=>[...rowViews.keys()];
@@ -1185,9 +1183,9 @@ function createSceneEditor(ctx){
   function focusRow(id,{center=false}={}){const row=rowFor(id);if(!row){list.focus({preventScroll:true});return;}row.querySelector('.editor-layer-name')?.focus({preventScroll:true});row.scrollIntoView({block:center?'center':'nearest',inline:'nearest'});}
   function locateActive(){
     const scene=project.scene,id=activeId();if(!scene||id==null)return;
-    const byId=new Map(items.map(item=>[item.id,item])),visited=new Set(),target=byId.get(id);
+    const target=items.find(item=>item.id===id);
     if(!target)return;
-    for(let item=target;item&&!visited.has(item.id);item=byId.get(item.parentId)){visited.add(item.id);closed.delete(item.parentId);}
+    for(const parent of outlineAncestors(items,id))closed.delete(parent);
     if(!outlineNameMatches(target,search.value))search.value='';
     if(!passesFilter(id,scene,new Set(treeSelection||scene.selectedIds))){filter.value='all';syncSelectMenu(filter);}
     rootClosed=false;changed();focusRow(id,{center:true});
@@ -1206,13 +1204,9 @@ function createSceneEditor(ctx){
   }
   function foldLevel(expand){
     if(rootClosed){if(expand)setFold(null,false);return;}
-    const branches=outlineRows(items,{collapsed:[...closed]}).filter(row=>row.hasChildren);
-    if(expand)for(const {item} of branches)closed.delete(item.id);
-    else{
-      const depth=branches.reduce((deepest,row)=>row.expanded?Math.max(deepest,row.depth):deepest,-1);
-      if(depth===-1){setFold(null,true);return;}
-      for(const row of branches)if(row.depth===depth&&row.expanded)closed.add(row.item.id);
-    }
+    const {rootCollapsed,branches}=outlineFoldLevel(items,closed,expand);
+    if(rootCollapsed){setFold(null,true);return;}
+    for(const id of branches){if(expand)closed.delete(id);else closed.add(id);}
     changed();
   }
   list.addEventListener('keydown',event=>{
@@ -1232,8 +1226,10 @@ function createSceneEditor(ctx){
     if(event.altKey)return;
     if(keyName==='.'||event.code==='NumpadDecimal'){stop();locateActive();return;}
     if(['ArrowUp','ArrowDown'].includes(keyName)){
-      stop();const ids=rowIds(),index=ids.indexOf(id),next=ids[index<0?(keyName==='ArrowUp'?ids.length-1:0):Math.max(0,Math.min(ids.length-1,index+(keyName==='ArrowUp'?-1:1)))];if(next===undefined)return;
-      const selected=treeSelection||scene.selectedIds;selectRows(event.shiftKey?[...new Set([...selected,next])]:[next],next);return;
+      stop();
+      const next=outlineStep(rowIds(),id,keyName==='ArrowDown',treeSelection||scene.selectedIds,event.shiftKey);
+      if(next)selectRows(next.selected,next.active);
+      return;
     }
     if(!['ArrowLeft','ArrowRight'].includes(keyName))return;
     const item=scene.sceneItems.find(item=>item.id===id);if(!item)return;stop();

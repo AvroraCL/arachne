@@ -1,8 +1,10 @@
-// Object clicks have a separate active item; changing it must not toggle away a selected peer.
+import {planSceneOutline} from './uv-selection-geometry.mjs';
+
+// Indices keep DOM, scene-object and primitive identities out of serialization.
 export function objectClickSelection(selected,active,clicked,extend=false){
-  if(!extend)return {selected:[clicked],active:clicked};
-  if(!selected.includes(clicked))return {selected:[...selected,clicked],active:clicked};
-  if(clicked!==active)return {selected:[...selected],active:clicked};
-  const remaining=selected.filter(item=>item!==clicked);
-  return {selected:remaining,active:remaining.at(-1)??null};
+  const position=selected.indexOf(clicked),target=position===-1?selected.length:position;
+  const next=planSceneOutline({action:'click',selected:selected.map((item,index)=>item===clicked?target:index),
+    target,alreadyActive:clicked===active,extend});
+  const itemAt=index=>index===target?clicked:selected[index];
+  return {selected:next.selected.map(itemAt),active:next.active===null?null:itemAt(next.active)};
 }
