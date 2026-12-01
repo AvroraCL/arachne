@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
-import {callProjectFileKernel,callProjectKernel,createJobOutput,createModelBuildOutput} from '../project-transaction.mjs';
+import {callProjectFileKernel,callProjectKernel,createJobOutput,createModelBuildOutput,projectSnapshot} from '../project-transaction.mjs';
 
 test('job recovery isolates malformed records and preserves the original bytes', async t=>{
   const data=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-job-recovery-'));
@@ -125,6 +125,21 @@ test('model build output preserves raw logs and only publishes valid stdout stag
     ]));
     assert.equal(fs.existsSync(path.join(dir,'run.log')),false);
   }finally{stream.dispose();}
+});
+
+test('project snapshots use quoted ETags and refresh jobs without reopening an unchanged document',()=>{
+  const request={id:'snapshot-test',known:'2',version:'file-v2',jobsVersion:1};
+  assert.equal(projectSnapshot(request).readDocument,true);
+  const first=projectSnapshot({...request,document:{workflowType:'pbr_paint',revision:2},jobs:[]});
+  assert.match(first.etag,/^"[0-9a-f]{64}"$/);
+  assert.deepEqual(JSON.parse(first.body),{document:null,jobs:[]});
+  assert.deepEqual(projectSnapshot({...request,clientTag:first.etag}),{status:304,etag:first.etag});
+  const later={...request,jobsVersion:2,clientTag:first.etag};
+  assert.deepEqual(projectSnapshot(later),{readDocument:false});
+  const jobs=[{id:'next',status:'completed'}];
+  const refreshed=projectSnapshot({...later,jobs});
+  assert.notEqual(refreshed.etag,first.etag);
+  assert.deepEqual(JSON.parse(refreshed.body),{document:null,jobs});
 });
 
 test('cancelled work leaves the queue and the file lane advances independently in submission order',t=>{

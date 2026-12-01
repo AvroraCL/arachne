@@ -1,0 +1,222 @@
+//! Native file operations for project transactions and history.
+
+use super::{Failure, STAGE_LEN};
+use std::{
+    cell::RefCell,
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+struct Storage {
+    root: PathBuf,
+    error: Option<io::Error>,
+}
+
+thread_local! {
+    static STORAGE: RefCell<Option<Storage>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn with_root<T>(root: &Path, operation: impl FnOnce() -> T) -> (T, Option<io::Error>) {
+    STORAGE.with_borrow_mut(|state| {
+        *state = Some(Storage {
+            root: root.to_owned(),
+            error: None,
+        });
+    });
+    let result = operation();
+    let storage = STORAGE.with_borrow_mut(|state| state.take().unwrap());
+    (result, storage.error)
+}
+
+fn file(path: &str) -> PathBuf {
+    STORAGE.with_borrow(|state| state.as_ref().unwrap().root.join(path))
+}
+
+fn host<T>(result: io::Result<T>) -> Result<T, Failure> {
+    result.map_err(|error| {
+        STORAGE.with_borrow_mut(|state| {
+            state.as_mut().unwrap().error.get_or_insert(error);
+        });
+        Failure::Host
+    })
+}
+
+fn absent(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
+}
+
+pub(crate) fn ignore_missing_error() -> bool {
+    STORAGE.with_borrow_mut(|state| {
+        let error = &mut state.as_mut().unwrap().error;
+        if !error.as_ref().is_some_and(absent) {
+            return false;
+        }
+        *error = None;
+        true
+    })
+}
+
+pub(crate) fn error_code(error: &io::Error) -> &'static str {
+    use io::ErrorKind::*;
+    match error.kind() {
+        NotFound => "ENOENT",
+        NotADirectory => "ENOTDIR",
+        IsADirectory => "EISDIR",
+        PermissionDenied => "EACCES",
+        AlreadyExists => "EEXIST",
+        DirectoryNotEmpty => "ENOTEMPTY",
+        StorageFull => "ENOSPC",
+        ReadOnlyFilesystem => "EROFS",
+        CrossesDevices => "EXDEV",
+        InvalidInput => "EINVAL",
+        _ => "EIO",
+    }
+}
+
+pub(crate) fn take_host_error() -> Option<String> {
+    STORAGE.with_borrow_mut(|state| {
+        state
+            .as_mut()
+            .unwrap()
+            .error
+            .take()
+            .map(|error| error_code(&error).to_owned())
+    })
+}
+
+pub(crate) struct HostReader(File);
+
+impl HostReader {
+    pub(crate) fn open(path: &str) -> Result<Option<Self>, Failure> {
+        match File::open(file(path)) {
+            Ok(file) => Ok(Some(Self(file))),
+            Err(error) if absent(&error) => Ok(None),
+            Err(error) => host(Err(error)),
+        }
+    }
+}
+
+impl Read for HostReader {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        host(self.0.read(bytes)).map_err(|_| io::Error::other("project file read failed"))
+    }
+}
+
+pub(crate) fn write(path: &str, bytes: &[u8], flush: bool) -> Result<(), Failure> {
+    let mut target = host(File::create_new(file(path)))?;
+    host(target.write_all(bytes))?;
+    if flush {
+        host(target.sync_all())?;
+    }
+    Ok(())
+}
+
+pub(crate) fn append(path: &str, bytes: &[u8]) -> Result<(), Failure> {
+    let mut target = host(
+        OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(file(path)),
+    )?;
+    host(target.write_all(bytes))
+}
+
+pub(crate) fn replace(from: &str, to: &str) -> Result<(), Failure> {
+    host(fs::rename(file(from), file(to)))
+}
+
+pub(crate) fn create_stage() -> Result<String, Failure> {
+    static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let mut seed = now.as_nanos() as u64 ^ u64::from(std::process::id());
+    seed = seed.wrapping_add(NEXT_STAGE.fetch_add(1, Ordering::Relaxed));
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    loop {
+        let mut name = [b'0'; STAGE_LEN];
+        name[..6].copy_from_slice(b".save-");
+        let mut value = seed;
+        for digit in &mut name[6..] {
+            *digit = b"0123456789abcdefghijklmnopqrstuvwxyz"[(value % 36) as usize];
+            value /= 36;
+        }
+        let name = std::str::from_utf8(&name).unwrap();
+        match builder.create(file(name)) {
+            Ok(()) => return Ok(name.to_owned()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                seed = seed.wrapping_add(1)
+            }
+            Err(error) => return host(Err(error)),
+        }
+    }
+}
+
+pub(crate) fn path_exists(path: &str) -> bool {
+    file(path).exists()
+}
+
+pub(crate) fn prepare_directory(path: &str) -> Result<(), Failure> {
+    host(fs::create_dir_all(file(path)))
+}
+
+pub(crate) fn remove_file(path: &str) -> Result<(), Failure> {
+    host(fs::remove_file(file(path)))
+}
+
+pub(crate) fn clear_stage(stage: &str, unpublished: bool) {
+    let path = file(stage);
+    let result = if unpublished {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_dir(path)
+    };
+    if let Err(error) = result {
+        if !absent(&error) {
+            eprintln!("无法清理工程保存暂存目录: {error}");
+        }
+    }
+}
+
+pub(crate) fn directory_names(path: &str, directories_only: bool) -> Result<Vec<String>, Failure> {
+    let entries = host(fs::read_dir(file(path)))?;
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = host(entry)?;
+        if directories_only {
+            let kind = host(entry.file_type())?;
+            if !kind.is_dir() && !kind.is_symlink() {
+                continue;
+            }
+        }
+        if let Ok(name) = entry.file_name().into_string() {
+            names.push(name);
+        }
+    }
+    names.sort_unstable();
+    Ok(names)
+}
+
+pub(crate) fn birthtime(path: &str) -> Result<Option<f64>, Failure> {
+    match fs::metadata(file(path)) {
+        Ok(metadata) => Ok(Some(metadata.created().map_or(0.0, |created| {
+            match created.duration_since(UNIX_EPOCH) {
+                Ok(age) => age.as_secs_f64() * 1000.0,
+                Err(age) => -age.duration().as_secs_f64() * 1000.0,
+            }
+        }))),
+        Err(error) if absent(&error) => Ok(None),
+        Err(error) => host(Err(error)),
+    }
+}

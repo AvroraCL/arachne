@@ -65,11 +65,11 @@ impl Layout {
         }
 
         let mut aliases: Aliases =
-            crate::glb_surface_cache::read_json(&root.join("workspace-paths.json"))?;
+            serde_json::from_reader(std::io::BufReader::new(std::fs::File::open(root.join("workspace-paths.json"))?))?;
         let windows = cfg!(windows);
         if let Some(file) = std::env::var_os("ARACHNE_PATH_ALIASES").filter(|file| !file.is_empty())
         {
-            let saved: Value = crate::glb_surface_cache::read_json(std::path::Path::new(&file))?;
+            let saved: Value = serde_json::from_reader(std::io::BufReader::new(std::fs::File::open(&file)?))?;
             let roots = saved["roots"]
                 .as_array()
                 .and_then(|values| checked_roots(windows, values))
@@ -154,7 +154,8 @@ impl Layout {
 }
 
 impl Layout {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(dead_code)]
     pub(super) fn map_raw_source(&self, raw: &RawValue, portable: bool) -> Option<Box<RawValue>> {
         let source = serde_json::from_str(raw.get()).ok()?;
         serde_json::value::to_raw_value(&self.map_source(source, portable)?).ok()

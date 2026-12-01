@@ -264,6 +264,8 @@ fn main() -> ExitCode {
             arachne_paint::extract_mesh_mask(Path::new(source), mode, color).map_err(Into::into)
                 .and_then(|png| std::fs::write(Path::new(output), png).map_err(Into::into))
         }
+        [command, folder] if command == "project-storage" =>
+            arachne_project_transaction::run(Path::new(folder)).map_err(Into::into),
         [command, path] if command == "hold-service-lock" => service_lock::hold(Path::new(path)).map_err(Into::into),
         _ => Err(concat!("用法：arachne-paint-tools pack-textures|pack-project|prepare-editable|paint-glb|model-glb|registration-fingerprints CONFIG、unpack-project ZIP OUTPUT、copy-restored-assets STAGING OUTPUT、",
             "pack-release DIRECTORY ZIP、unpack-release ZIP DIRECTORY、release-ico PNG ICO、uv-guide CACHE MATERIAL [UV_SHA256]、uv-pick、verify-files、personal-library-files、personal-library-index、image-selection、image-selection-preview、check-runtime KERNEL [FILE ...]、",

@@ -6,13 +6,17 @@ rust-version = "1.89"
 publish = false
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-encoding_rs.workspace = true
-flate2.workspace = true
+[dependencies]
 indexmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 typed-path = "=0.12.4"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+encoding_rs.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+flate2.workspace = true

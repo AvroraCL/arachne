@@ -2,8 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {hash as hashBytes} from 'node:crypto';
 import {crc32} from 'node:zlib';
+import {execFileSync} from 'node:child_process';
+import {constants as buffers} from 'node:buffer';
+import {paintToolsExecutable} from './paint-tools.mjs';
 
-const pending='.save-pending.json';
 export const invalidProjectTransaction=()=>Object.assign(Error('工程的待恢复保存记录损坏，原文件已保留'),{status:422,code:'EINVALIDPROJECT'});
 let kernel,active,previewChunk,assetBuffer;
 
@@ -23,17 +25,6 @@ const files={
     const error=active.error;
     active.error=null;
     return error?.code?view(address,capacity).write(error.code,'utf8'):0;
-  },
-  clear_missing_error(){
-    if(active.error?.code!=='ENOENT')return 0;
-    active.error=null;
-    return 1;
-  },
-  project_birthtime(address,length,output){
-    return host(()=>{
-      view(output,8).writeDoubleLE(fs.statSync(file(address,length)).birthtimeMs);
-      return 0;
-    },1);
   },
   new_stage(address){
     return host(()=>{
@@ -76,9 +67,6 @@ const files={
       return 0;
     });
   },
-  remove_marker(address,length){
-    return host(()=>{fs.unlinkSync(file(address,length));return 0;});
-  },
   remove_stage(address,length,unpublished){
     const directory=file(address,length);
     if(unpublished){host(()=>fs.rmSync(directory,{recursive:true,force:true}));return;}
@@ -115,6 +103,18 @@ function projectKernel(){
 
 export const previewFrameLimit=()=>projectKernel().preview_reply_limit();
 export const jobStateVersion=()=>Number(projectKernel().job_updates());
+let snapshotState=0;
+export function projectSnapshot(request){
+  snapshotState||=projectKernel().project_snapshot_create();
+  const result=callProjectKernel('project_snapshot_call',snapshotState,Buffer.from(JSON.stringify(request)),bytes=>{
+    const end=4+Buffer.from(bytes.buffer,bytes.byteOffset,4).readUInt32BE(0);
+    const head=JSON.parse(Buffer.from(bytes.subarray(4,end)).toString('utf8'));
+    if(bytes.length>end)head.body=Buffer.from(bytes.subarray(end));
+    return head;
+  });
+  if(!result)throw Error('无法读取工程快照');
+  return result;
+}
 
 function openToolOutput(folder,mode){
   const core=projectKernel(),handle=core.job_output_create(mode);
@@ -223,18 +223,21 @@ export const validProjectFont=(id,entry)=>projectAsset(4,[id,entry]);
 export const installProjectFont=(folder,id,file,existing,bytes)=>
   projectAsset(5,{id,file,existing:Boolean(existing),length:bytes.length},bytes,folder);
 
-export function listProjectRecords(folder,includeSource){
-  const entries=fs.readdirSync(folder,{withFileTypes:true})
-    .filter(entry=>entry.isDirectory()||entry.isSymbolicLink()).map(entry=>entry.name);
-  const result=callProjectFileKernel(folder,'project_catalog_call',0,Buffer.from(JSON.stringify({entries,includeSource})),
-    bytes=>JSON.parse(bytes.toString('utf8')));
-  if(!Array.isArray(result))throw Error('无法读取工程列表');
-  return result;
+export function callProjectStorage(folder,action,args){
+  const output=execFileSync(paintToolsExecutable(),['project-storage',folder],{
+    input:JSON.stringify([action,args]),encoding:'utf8',windowsHide:true,
+    maxBuffer:buffers.MAX_STRING_LENGTH,
+  });
+  const reply=JSON.parse(output);
+  if(Array.isArray(reply))return reply[0];
+  if(reply.code==='EINVALIDPROJECTTRANSACTION')throw invalidProjectTransaction();
+  throw Object.assign(Error(reply.message),{code:reply.code});
 }
 
+export const listProjectRecords=(folder,includeSource=false)=>callProjectStorage(folder,'catalog',includeSource);
+
 export function readProjectRecord(folder,id,layout){
-  const result=callProjectFileKernel(folder,'project_catalog_call',1,Buffer.from(JSON.stringify([id,layout])),
-    bytes=>JSON.parse(bytes.toString('utf8')));
+  const result=callProjectStorage(folder,'read',[id,layout]);
   if(result?.document)return result.document;
   switch(result?.error){
     case 'id': throw Error('工程 ID 无效');
@@ -246,44 +249,19 @@ export function readProjectRecord(folder,id,layout){
   }
 }
 
-function transact(folder,operation,badRecord=invalidProjectTransaction){
-  const core=projectKernel();
-  active={folder,error:null};
-  try{
-    const result=operation(core);
-    if(result===2)throw badRecord();
-    if(active.error)throw active.error;
-    if(result===3)throw Error('无法写入或恢复工程保存记录');
-    return result===1;
-  }finally{active=null;}
-}
+export const recoverProjectTransaction=folder=>
+  fs.existsSync(path.join(folder,'.save-pending.json'))&&callProjectStorage(folder,'recover',null);
 
-export function recoverProjectTransaction(folder){
-  if(!fs.existsSync(path.join(folder,pending)))return false;
-  return transact(folder,core=>core.transaction_recover());
-}
-
-function writeDocuments(folder,entry,left,right,badRecord){
-  const leftLength=Buffer.byteLength(left),rightLength=Buffer.byteLength(right);
-  transact(folder,core=>{
-    const length=leftLength+rightLength,offset=core.transaction_alloc(length);
-    try{
-      view(offset,leftLength).write(left);
-      view(offset+leftLength,rightLength).write(right);
-      return core[entry](offset,leftLength,offset+leftLength,rightLength);
-    }finally{core.transaction_free(offset,length);}
-  },badRecord);
-}
+const pretty=value=>JSON.stringify(value,null,2)+'\n';
 
 export function saveProjectTransaction(folder,project,history){
-  writeDocuments(folder,'transaction_save',JSON.stringify(history)+'\n',JSON.stringify(project,null,2)+'\n');
+  callProjectStorage(folder,'save',[JSON.stringify(history)+'\n',pretty(project)]);
 }
 
 export function publishNewProject(projects,stage,project){
-  writeDocuments(projects,'transaction_publish_new',stage,JSON.stringify(project,null,2)+'\n');
+  callProjectStorage(projects,'publish',[stage,pretty(project)]);
 }
 
 export function replaceJsonFile(target,value){
-  writeDocuments(path.dirname(target),'transaction_replace_document',path.basename(target),JSON.stringify(value,null,2)+'\n',
-    ()=>Error('无法保存 JSON，文件名无效'));
+  callProjectStorage(path.dirname(target),'replace',[path.basename(target),pretty(value)]);
 }

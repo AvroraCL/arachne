@@ -32,6 +32,7 @@ import {workspaceRoot} from './workspace-paths.mjs';
 import {demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
 import {migrateBlendProject,hasBlendMigrations,stopBlendMigrations} from './blend-migration.mjs';
 import {viewportManifest,startViewport,viewportFile,viewportTopology,viewportTopologyFile,stopViewport} from './viewport.mjs';
+import {projectSnapshot} from "./project-transaction.mjs";
 import {acquireServiceProfile} from './service-owner.mjs';
 
 const meshMapQueue=createGeometryQueue(),meshMapShutdown=new AbortController();
@@ -47,31 +48,21 @@ const releaseProfile=await acquireServiceProfile(DATA,local,()=>{
 });
 process.once('exit',releaseProfile);
 const send=(res,status,data,headers={})=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers});res.end(JSON.stringify(data));};
-// Cache response metadata only. Active jobs and atomic project writes invalidate it.
-const paintSnapshots=new Map();
 function sendPaintSnapshot(req,res,id,url){
-  const known=url.searchParams.get('knownRevision');
-  const version=known===null?null:projectFileVersion(id);
-  const cached=version?paintSnapshots.get(id):null;
-  const sameDocument=!!cached&&cached.version===version&&cached.revision===known;
-  const jobsVersion=jobUpdates(),clientTag=req.headers['if-none-match'];
-  if(sameDocument&&cached.jobsVersion===jobsVersion&&clientTag===cached.tag){
-    res.writeHead(304,{'ETag':cached.tag,'Cache-Control':'no-store'});res.end();return;
+  const known=url.searchParams.get("knownRevision");
+  const request={id,known,version:known===null?null:projectFileVersion(id),
+    jobsVersion:jobUpdates(),clientTag:req.headers["if-none-match"]};
+  let response=projectSnapshot(request);
+  if(response.status!==304){
+    const document=response.readDocument?read(id):null;
+    const jobs=document&&document.workflowType!==PAINT?[]:listJobs(id);
+    response=projectSnapshot({...request,document,jobs});
   }
-  const doc=sameDocument?null:read(id);
-  if(doc&&doc.workflowType!==PAINT){send(res,404,{error:'接口不存在'});return;}
-  const jobs=listJobs(id);
-  if(known===null){send(res,200,{document:doc,jobs});return;}
-  const revision=doc?String(doc.revision):cached.revision;
-  const tag='"'+crypto.createHash('sha256').update(JSON.stringify([id,revision,jobs])).digest('hex')+'"';
-  if(version){
-    paintSnapshots.delete(id);
-    paintSnapshots.set(id,{version,revision,tag,jobsVersion});
-    if(paintSnapshots.size>32)paintSnapshots.delete(paintSnapshots.keys().next().value);
-  }
-  const headers={'ETag':tag,'Cache-Control':'no-store'};
-  if(known===revision&&clientTag===tag){res.writeHead(304,headers);res.end();return;}
-  send(res,200,{document:known===revision?null:doc,jobs},headers);
+  const headers={"Cache-Control":"no-store"};
+  if(response.etag)headers.ETag=response.etag;
+  if(response.body)headers["Content-Type"]="application/json; charset=utf-8";
+  res.writeHead(response.status,headers);
+  res.end(response.body);
 }
 async function body(req,limit=50*1024*1024){
   const decoder=new StringDecoder('utf8');

@@ -1,21 +1,14 @@
 //! Read validated project files and extract their directory listing.
 
-use crate::output;
-use crate::transaction::{recover, valid_project_id, Failure, HostReader};
+use crate::transaction::{
+    birthtime, directory_names, ignore_missing_error, recover, valid_project_id, Failure,
+    HostReader,
+};
 use crate::workspace_paths::Layout;
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
-use std::{
-    io::{BufReader, Read},
-    slice::from_raw_parts,
-};
-
-#[link(wasm_import_module = "files")]
-extern "C" {
-    fn project_birthtime(path: *const u8, length: usize, output: &mut f64) -> i32;
-    fn clear_missing_error() -> i32;
-}
+use std::io::{BufReader, Read};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,13 +34,6 @@ impl Head {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Directory {
-    entries: Vec<String>,
-    include_source: bool,
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Listed {
@@ -64,11 +50,9 @@ struct Listed {
     source: Option<Box<RawValue>>,
 }
 
-fn list_projects(request: &[u8]) -> Result<Vec<u8>, Failure> {
-    let Directory {
-        entries,
-        include_source,
-    } = serde_json::from_slice(request).map_err(|_| Failure::Invalid)?;
+pub(crate) fn list_projects(request: &[u8]) -> Result<Vec<u8>, Failure> {
+    let include_source: bool = serde_json::from_slice(request).map_err(|_| Failure::Invalid)?;
+    let entries = directory_names("", true)?;
     let mut projects = Vec::new();
     for id in entries {
         if !valid_project_id(&id) {
@@ -78,15 +62,12 @@ fn list_projects(request: &[u8]) -> Result<Vec<u8>, Failure> {
         match recover(&directory) {
             Ok(_) => {}
             Err(Failure::Invalid) => continue,
-            Err(Failure::Host) if unsafe { clear_missing_error() } != 0 => continue,
+            Err(Failure::Host) if ignore_missing_error() => continue,
             Err(error) => return Err(error),
         }
-        let mut created = 0.;
-        match unsafe { project_birthtime(id.as_ptr(), id.len(), &mut created) } {
-            0 => {}
-            1 => continue,
-            _ => return Err(Failure::Host),
-        }
+        let Some(created) = birthtime(&id)? else {
+            continue;
+        };
         let Some(reader) = HostReader::open(&format!("{id}/project.json"))? else {
             continue;
         };
@@ -129,7 +110,7 @@ impl Opened<'_> {
     }
 }
 
-fn open_project(request: &[u8]) -> Result<Vec<u8>, Failure> {
+pub(crate) fn open_project(request: &[u8]) -> Result<Vec<u8>, Failure> {
     let (id, layout): (String, Layout) =
         serde_json::from_slice(request).map_err(|_| Failure::Invalid)?;
     if !valid_project_id(&id) {
@@ -171,20 +152,4 @@ fn open_project(request: &[u8]) -> Result<Vec<u8>, Failure> {
     };
     *raw = &source;
     Opened::Document(document).encode()
-}
-
-/// # Safety
-/// Input is readable for length initialized bytes.
-#[no_mangle]
-pub unsafe extern "C" fn project_catalog_call(
-    operation: u32,
-    input: *const u8,
-    length: usize,
-) -> u64 {
-    let request = unsafe { from_raw_parts(input, length) };
-    output(match operation {
-        0 => list_projects(request).ok(),
-        1 => open_project(request).ok(),
-        _ => None,
-    })
 }

@@ -1,7 +1,6 @@
 use crate::compact_json::compact_json;
 use crate::file_hash::digest_hex;
 use crate::history_change::{changed_glb, describe, Adjustments, Change};
-use crate::output;
 use crate::transaction::{
     append_operation, clear_stage, create_stage, path_exists, prepare_directory, remove_file,
     replace, save, sync_write, take_host_error, Failure, HostReader,
@@ -14,7 +13,6 @@ use serde_json::{json, value::RawValue};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
-use std::slice::from_raw_parts;
 
 const LIMIT: usize = 50;
 const SNAPSHOTS: &str = "history-snapshots";
@@ -476,7 +474,8 @@ fn restore(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn prune(input: &[u8]) -> Option<Vec<u8>> {
-    let (index, names): (Index, Vec<String>) = serde_json::from_slice(input).ok()?;
+    let index: Index = serde_json::from_slice(input).ok()?;
+    let names = crate::transaction::directory_names(SNAPSHOTS, false).ok()?;
     let retained: BTreeSet<_> = index
         .undo
         .iter()
@@ -544,7 +543,7 @@ fn load_snapshot(hash: &str) -> Option<Vec<u8>> {
     decompress(hash, &bytes)
 }
 
-fn request(operation: u32, bytes: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn request(operation: u32, bytes: &[u8]) -> Option<Vec<u8>> {
     if operation == 3 {
         return prune(bytes);
     }
@@ -560,11 +559,4 @@ fn request(operation: u32, bytes: &[u8]) -> Option<Vec<u8>> {
         4 => commit(history, bytes),
         _ => None,
     }
-}
-
-/// # Safety
-/// `input` must be readable for `length` initialized bytes.
-#[no_mangle]
-pub unsafe extern "C" fn history_call(operation: u32, input: *const u8, length: usize) -> u64 {
-    output(request(operation, unsafe { from_raw_parts(input, length) }))
 }

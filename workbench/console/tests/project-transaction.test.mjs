@@ -1,16 +1,14 @@
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {crc32,deflateSync} from 'node:zlib';
-import {callProjectFileKernel,checkProjectPngSnapshot,describeProjectPng,installProjectPng,listProjectRecords,
+import {callProjectStorage,checkProjectPngSnapshot,describeProjectPng,installProjectPng,listProjectRecords,
   describeProjectFont,validProjectFont,installProjectFont,publishNewProject,recoverProjectTransaction,
   readProjectRecord,replaceJsonFile,saveProjectTransaction} from '../project-transaction.mjs';
 
-const entry=new URL('../project-transaction.mjs',import.meta.url).href;
 const before={id:'p',revision:3,paint:{layers:[]}};
 const after={id:'p',revision:4,paint:{layers:[{id:'stroke'}]}};
 const history={undo:[{id:'p',paint:{layers:[]}}],redo:[]};
@@ -23,24 +21,24 @@ function fixture(t){
   return {dir,read:name=>JSON.parse(fs.readFileSync(path.join(dir,name),'utf8'))};
 }
 
-function crashSave(dir,name,next=after){
-  const result=spawnSync(process.execPath,['--input-type=module','-e',`
-    import fs from 'node:fs';
-    import path from 'node:path';
-    import {saveProjectTransaction} from ${JSON.stringify(entry)};
-    const rename=fs.renameSync;
-    fs.renameSync=(from,to)=>{
-      if(path.basename(to)===${JSON.stringify(name)})process.exit(41);
-      return rename(from,to);
-    };
-    saveProjectTransaction(${JSON.stringify(dir)},${JSON.stringify(next)},${JSON.stringify(history)});
-  `],{encoding:'utf8'});
-  assert.equal(result.status,41,result.stderr);
+// Lay out exactly the files a terminated save would leave. Native operations
+// cannot be interrupted by monkey-patching Node's filesystem methods.
+function interruptedSave(dir,next=after,{published=true,historyMoved=false}={}){
+  const stage='.save-Ab1xyz',staging=path.join(dir,stage);
+  fs.mkdirSync(staging);
+  const documents={'history.json':JSON.stringify(history)+'\n','project.json':JSON.stringify(next,null,2)+'\n'};
+  const files={};
+  for(const [name,bytes] of Object.entries(documents)){
+    fs.writeFileSync(path.join(staging,name),bytes);
+    files[name]=createHash('sha256').update(bytes).digest('hex');
+  }
+  fs.writeFileSync(path.join(published?dir:staging,'.save-pending.json'),JSON.stringify({version:1,stage,files}));
+  if(historyMoved)fs.renameSync(path.join(staging,'history.json'),path.join(dir,'history.json'));
 }
 
 test('project and undo history are recovered together after the process exits between replacements',t=>{
   const {dir,read}=fixture(t);
-  crashSave(dir,'project.json');
+  interruptedSave(dir,after,{historyMoved:true});
   assert.deepEqual(read('project.json'),before);
   assert.deepEqual(read('history.json'),history);
   assert.equal(recoverProjectTransaction(dir),true);
@@ -52,7 +50,7 @@ test('project and undo history are recovered together after the process exits be
 
 test('a process exit before publishing keeps both previously saved files',t=>{
   const {dir,read}=fixture(t);
-  crashSave(dir,'.save-pending.json');
+  interruptedSave(dir,after,{published:false});
   assert.equal(recoverProjectTransaction(dir),false);
   assert.deepEqual(read('project.json'),before);
   assert.deepEqual(read('history.json'),{undo:[],redo:[]});
@@ -63,7 +61,7 @@ test('a process exit before publishing keeps both previously saved files',t=>{
 
 test('recovery refuses a corrupted replacement before changing either destination',t=>{
   const {dir,read}=fixture(t);
-  crashSave(dir,'history.json');
+  interruptedSave(dir);
   const record=read('.save-pending.json');
   fs.writeFileSync(path.join(dir,record.stage,'project.json'),'{bad}');
   assert.throws(()=>recoverProjectTransaction(dir),{code:'EINVALIDPROJECT',status:422});
@@ -71,21 +69,19 @@ test('recovery refuses a corrupted replacement before changing either destinatio
   assert.deepEqual(read('history.json'),{undo:[],redo:[]});
 });
 
-test('a failed staged write discards the unpublished transaction and allows a retry',t=>{
+test('a failed project replacement leaves a journal that can finish the save',t=>{
   const {dir,read}=fixture(t);
-  const write=fs.writeFileSync;
-  const fail=t.mock.method(fs,'writeFileSync',(file,...args)=>{
-    if(path.basename(file)==='project.json')throw Object.assign(Error('simulated full disk'),{code:'ENOSPC'});
-    return write(file,...args);
-  });
-  assert.throws(()=>saveProjectTransaction(dir,after,history),{code:'ENOSPC'});
-  assert.deepEqual(read('project.json'),before);
-  assert.deepEqual(read('history.json'),{undo:[],redo:[]});
-  assert.deepEqual(fs.readdirSync(dir).sort(),['history.json','project.json']);
-  fail.mock.restore();
-  saveProjectTransaction(dir,after,history);
+  fs.renameSync(path.join(dir,'project.json'),path.join(dir,'old.json'));
+  fs.mkdirSync(path.join(dir,'project.json'));
+  assert.throws(()=>saveProjectTransaction(dir,after,history));
+  assert.equal(fs.existsSync(path.join(dir,'.save-pending.json')),true);
+  assert.deepEqual(read('old.json'),before);
+  assert.deepEqual(read('history.json'),history);
+  fs.rmdirSync(path.join(dir,'project.json'));
+  assert.equal(recoverProjectTransaction(dir),true);
   assert.deepEqual(read('project.json'),after);
   assert.deepEqual(read('history.json'),history);
+  assert.deepEqual(fs.readdirSync(dir).sort(),['history.json','old.json','project.json']);
 });
 
 test('a new project publishes its assets and initial history in one rename',t=>{
@@ -96,14 +92,11 @@ test('a new project publishes its assets and initial history in one rename',t=>{
   fs.writeFileSync(path.join(stage,'assets','mark.png'),'registered bytes');
   const document={...before,id:'new-project',revision:0};
   const destination=path.join(projects,document.id);
-  const write=fs.writeFileSync;
-  const fail=t.mock.method(fs,'writeFileSync',(file,...args)=>{
-    if(path.basename(file)==='project.json')throw Object.assign(Error('simulated full disk'),{code:'ENOSPC'});
-    return write(file,...args);
-  });
-  assert.throws(()=>publishNewProject(projects,path.basename(stage),document),{code:'ENOSPC'});
+  fs.writeFileSync(path.join(stage,'project.json'),'occupied');
+  assert.throws(()=>publishNewProject(projects,path.basename(stage),document),{code:'EEXIST'});
   assert.equal(fs.existsSync(destination),false);
-  fail.mock.restore();
+  assert.equal(fs.readFileSync(path.join(stage,'project.json'),'utf8'),'occupied');
+  fs.unlinkSync(path.join(stage,'project.json'));
   fs.unlinkSync(path.join(stage,'history.json'));
   publishNewProject(projects,path.basename(stage),document);
   assert.deepEqual(fs.readdirSync(projects),[document.id]);
@@ -131,15 +124,15 @@ test('project catalog preserves ordering and isolates missing or corrupt project
   const pending=path.join(projects,'badPending','.save-pending.json');
   fs.writeFileSync(pending,'{"files":');
   const newer=path.join(projects,'newer');
-  crashSave(newer,'project.json',{...JSON.parse(files.newer),revision:3});
-  const stat=fs.statSync;
-  t.mock.method(fs,'statSync',(file,...args)=>{
-    const actual=stat(file,...args);
-    return path.dirname(file)===projects?{birthtimeMs:path.basename(file)==='newer'?20:10}:actual;
-  });
+  interruptedSave(newer,{...JSON.parse(files.newer),revision:3},{historyMoved:true});
   const summary=listProjectRecords(projects,false);
-  assert.deepEqual(summary,[{id:'older',name:'较早',revision:null,created:10},{id:'newer',name:'较新',revision:3,created:20}]);
-  assert.deepEqual(listProjectRecords(projects,true).at(-1).source,{material:'机翼'});
+  assert.deepEqual(summary.map(({id})=>id).sort(),['newer','older']);
+  assert.ok(summary[0].created<=summary[1].created);
+  const {created,...newerRecord}=summary.find(({id})=>id==='newer');
+  assert.deepEqual(newerRecord,{id:'newer',name:'较新',revision:3});
+  assert.ok(Math.abs(created-fs.statSync(newer).birthtimeMs)<1);
+  assert.equal(summary.find(({id})=>id==='older').revision,null);
+  assert.deepEqual(listProjectRecords(projects,true).find(({id})=>id==='newer').source,{material:'机翼'});
   assert.equal(fs.existsSync(path.join(newer,'.save-pending.json')),false);
   assert.equal(fs.readFileSync(pending,'utf8'),'{"files":');
 });
@@ -151,7 +144,7 @@ test('opening a project recovers its revision and resolves the original asset pa
   const relative='models/原模型.glb',layout={windows:process.platform==='win32',workspace:dir,cwd:dir,roots:[],files:{}};
   const bytes={id:'p',name:'试验工程',revision:3,source:{legacy:true,reviewSource:'arachne-package:/'+relative}};
   fs.writeFileSync(path.join(project,'project.json'),JSON.stringify(bytes));
-  crashSave(project,'project.json',{...bytes,revision:4});
+  interruptedSave(project,{...bytes,revision:4},{historyMoved:true});
   assert.deepEqual(readProjectRecord(projects,'p',layout),{
     ...bytes,revision:4,source:{...bytes.source,reviewSource:path.join(dir,'models','原模型.glb')},
   });
@@ -172,15 +165,13 @@ test('a failed JSON replacement preserves the previous document and discards tem
   const file=path.join(folder,'布局.json');
   const first={name:'建模',opacity:.75},second={name:'绘制',opacity:.25};
   replaceJsonFile(file,first);
-  const rename=fs.renameSync;
-  const fail=t.mock.method(fs,'renameSync',(source,target)=>{
-    if(target===file)throw Object.assign(Error('simulated rename failure'),{code:'EACCES'});
-    return rename(source,target);
-  });
-  assert.throws(()=>replaceJsonFile(file,second),{code:'EACCES'});
+  const blocked=path.join(folder,'其他布局.json');
+  fs.mkdirSync(blocked);
+  fs.writeFileSync(path.join(blocked,'previous.json'),JSON.stringify(first));
+  assert.throws(()=>replaceJsonFile(blocked,second));
   assert.equal(fs.readFileSync(file,'utf8'),JSON.stringify(first,null,2)+'\n');
-  assert.deepEqual(fs.readdirSync(folder),['布局.json']);
-  fail.mock.restore();
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(blocked,'previous.json'),'utf8')),first);
+  assert.deepEqual(fs.readdirSync(folder).sort(),['其他布局.json','布局.json']);
   replaceJsonFile(file,second);
   assert.equal(fs.readFileSync(file,'utf8'),JSON.stringify(second,null,2)+'\n');
 });
@@ -194,8 +185,7 @@ test('the operation log appends compatible JSON lines for edits and undo',t=>{
   const edit={summary:[{op:'image',target:'蒙版',x:.25}]};
   const undo={summary:'undo',steps:2};
   for(const [revision,operation] of [[3,edit],[4,undo]]){
-    const input=Buffer.from(JSON.stringify([revision,time,operation]));
-    assert.equal(callProjectFileKernel(dir,'project_operation_call',0,input,bytes=>JSON.parse(bytes)),true);
+    assert.equal(callProjectStorage(dir,'operation',[revision,time,operation]),true);
   }
   const appended=fs.readFileSync(file,'utf8');
   assert.ok(appended.startsWith(initial));

@@ -1,22 +1,23 @@
 //! Recover and commit the project and its undo history as one transaction.
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "../../compact_json.rs"]
 mod compact_json;
 #[cfg(target_arch = "wasm32")]
 mod detail_preview;
-#[cfg(target_arch = "wasm32")]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "../../document_dimensions.rs"]
 mod document_dimensions;
-#[cfg(target_arch = "wasm32")]
+#[allow(dead_code)]
 #[path = "../../file_hash.rs"]
 mod file_hash;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../font_metadata.rs"]
 mod font_metadata;
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(target_arch = "wasm32"))]
 mod history;
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(target_arch = "wasm32"))]
 mod history_change;
 #[cfg(target_arch = "wasm32")]
 mod job_output;
@@ -31,13 +32,14 @@ mod preview_queue;
 mod preview_reply;
 #[cfg(target_arch = "wasm32")]
 mod project_assets;
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(target_arch = "wasm32"))]
 mod project_catalog;
 #[cfg(target_arch = "wasm32")]
+mod project_snapshot;
+#[cfg(target_arch = "wasm32")]
 mod slot_assets;
-#[cfg(target_arch = "wasm32")]
 mod transaction;
-#[cfg(target_arch = "wasm32")]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod workspace_paths;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../registration_files.rs"]
@@ -45,6 +47,11 @@ mod registration_files;
 
 #[cfg(target_arch = "wasm32")]
 pub use transaction::*;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod storage;
+#[cfg(not(target_arch = "wasm32"))]
+pub use storage::run;
 
 // The low and high words return a wasm32 allocation and its exact length.
 #[cfg(target_arch = "wasm32")]

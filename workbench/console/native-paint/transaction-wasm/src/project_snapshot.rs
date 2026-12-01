@@ -1,0 +1,158 @@
+//! Plan and serve the conditional project snapshot endpoint.
+
+use crate::{file_hash::digest_hex, output};
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, value::RawValue, Value};
+use sha2::{Digest, Sha256};
+use std::slice::from_raw_parts;
+
+#[derive(Default)]
+pub struct Snapshots {
+    entries: IndexMap<String, Cached>,
+}
+
+struct Cached {
+    version: String,
+    revision: String,
+    etag: String,
+    jobs_version: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Request<'a> {
+    id: String,
+    known: Option<String>,
+    version: Option<&'a str>,
+    client_tag: Option<String>,
+    jobs_version: u64,
+    #[serde(borrow)]
+    document: Option<&'a RawValue>,
+    jobs: Option<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Head {
+    revision: Option<u64>,
+    workflow_type: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Body<'a> {
+    document: Option<&'a RawValue>,
+    jobs: &'a RawValue,
+}
+
+fn packet(head: Value, body: Option<Vec<u8>>) -> Option<Vec<u8>> {
+    let head = serde_json::to_vec(&head).ok()?;
+    let mut result = Vec::with_capacity(4 + head.len() + body.as_ref().map_or(0, Vec::len));
+    result.extend_from_slice(&(head.len() as u32).to_be_bytes());
+    result.extend(head);
+    if let Some(body) = body {
+        result.extend(body);
+    }
+    Some(result)
+}
+
+impl Snapshots {
+    fn respond(&mut self, request: Request<'_>) -> Option<Vec<u8>> {
+        let cached = self.entries.get(&request.id).filter(|entry| {
+            request.version == Some(entry.version.as_str())
+                && request.known.as_deref() == Some(entry.revision.as_str())
+        });
+        if request.jobs.is_none() {
+            if let Some(hit) = cached.filter(|entry| {
+                entry.jobs_version == request.jobs_version
+                    && request.client_tag.as_deref() == Some(entry.etag.as_str())
+            }) {
+                return packet(json!({"status":304,"etag":hit.etag}), None);
+            }
+            return packet(json!({"readDocument":cached.is_none()}), None);
+        }
+        let jobs = request.jobs?;
+        let head = request
+            .document
+            .map(|raw| serde_json::from_str::<Head>(raw.get()))
+            .transpose()
+            .ok()?;
+        if head
+            .as_ref()
+            .is_some_and(|head| head.workflow_type.as_deref() != Some("pbr_paint"))
+        {
+            return packet(
+                json!({"status":404}),
+                serde_json::to_vec(&json!({"error":"接口不存在"})).ok(),
+            );
+        }
+        let Some(known) = request.known.as_deref() else {
+            return packet(
+                json!({"status":200}),
+                Some(
+                    serde_json::to_vec(&Body {
+                        document: request.document,
+                        jobs,
+                    })
+                    .ok()?,
+                ),
+            );
+        };
+        let revision = head
+            .and_then(|head| head.revision)
+            .map(|revision| revision.to_string())
+            .or_else(|| cached.map(|entry| entry.revision.clone()))?;
+        let etag = format!(
+            "\"{}\"",
+            digest_hex(Sha256::digest(
+                serde_json::to_vec(&(&request.id, &revision, jobs)).ok()?,
+            ))
+        );
+        if let Some(version) = request.version {
+            self.entries.shift_remove(&request.id);
+            self.entries.insert(
+                request.id,
+                Cached {
+                    version: version.to_owned(),
+                    revision: revision.clone(),
+                    etag: etag.clone(),
+                    jobs_version: request.jobs_version,
+                },
+            );
+            if self.entries.len() > 32 {
+                self.entries.shift_remove_index(0);
+            }
+        }
+        if known == revision && request.client_tag.as_deref() == Some(etag.as_str()) {
+            return packet(json!({"status":304,"etag":etag}), None);
+        }
+        let body = Body {
+            document: request.document.filter(|_| known != revision),
+            jobs,
+        };
+        packet(
+            json!({"status":200,"etag":etag}),
+            Some(serde_json::to_vec(&body).ok()?),
+        )
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn project_snapshot_create() -> *mut Snapshots {
+    Box::into_raw(Box::new(Snapshots::default()))
+}
+
+/// Input is readable for length bytes and state is a live cache.
+#[no_mangle]
+pub unsafe extern "C" fn project_snapshot_call(
+    state: &mut Snapshots,
+    input: *const u8,
+    length: usize,
+) -> u64 {
+    let request = unsafe { from_raw_parts(input, length) };
+    output(
+        serde_json::from_slice(request)
+            .ok()
+            .and_then(|request| state.respond(request)),
+    )
+}

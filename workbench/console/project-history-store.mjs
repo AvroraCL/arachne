@@ -1,15 +1,12 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import {workspacePathLayout} from './workspace-paths.mjs';
 import {imageAdjustments} from './public/image-adjustments.mjs';
-import {callProjectFileKernel,invalidProjectTransaction} from './project-transaction.mjs';
+import {callProjectStorage,invalidProjectTransaction} from './project-transaction.mjs';
 
 const adjustments=Object.fromEntries(Object.entries(imageAdjustments).map(([key,{label,filter}])=>[key,{label,filter:!!filter}]));
 const options=()=>({layout:workspacePathLayout(),adjustments});
 const invalid=()=>Object.assign(Error('工程历史记录无法读取，已保存的工程内容仍可打开'),{status:422,code:'EINVALIDHISTORY'});
 function history(folder,operation,request){
-  const result=callProjectFileKernel(folder,'history_call',operation,Buffer.from(JSON.stringify(request)),
-    bytes=>JSON.parse(bytes.toString('utf8')));
+  const result=callProjectStorage(folder,'history',[operation,request]);
   if(result===undefined)throw invalid();
   if(result?.saveError==='pending')throw invalidProjectTransaction();
   if(result?.saveError==='write')throw Error('无法写入或恢复工程保存记录');
@@ -38,6 +35,6 @@ export const saveRestoredProject=(folder,document,index,operation)=>
 
 export function pruneHistorySnapshots(folder,index){
   try{
-    history(folder,3,[index,fs.readdirSync(path.join(folder,'history-snapshots'))]);
+    history(folder,3,index);
   }catch(error){if(error.code!=='ENOENT')console.warn('无法清理已移出撤销历史的快照',error.code);}
 }
