@@ -5,24 +5,10 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {ROOT,DATA,atomic,forkProject,commit} from './store.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
-import {verifyModelStepTargets} from './model-binding.mjs';
 import {freezeOriginalBinding} from './paint-surface-bindings.mjs';
 import {copyProjectAssets} from './file-fingerprint.mjs';
-import {prepareModelUpdateGeometry} from './public/uv-selection-geometry.mjs';
 
 const execute=promisify(execFile);
-const coreRegistrationFiles=['model.glb','base.png','metadata.json','registration.json'];
-// A frozen projection owns its registration cameras as well as its mesh. Rebuild
-// its derived UV caches from these same inputs after a portable project restore.
-export function historicalSource(source,sha){
-  if(sha===source.files[source.reviewSource])return source;
-  if(!source.history?.includes(sha))throw Error('缺少投放时的历史 GLB');
-  const folder=path.join(path.dirname(source.reviewSource),'history',sha);
-  const file=name=>path.join(folder,name);
-  return {...source,history:undefined,reviewSource:file('model.glb'),baseImage:file('base.png'),
-    cacheRun:file('surface/cache'),bundle:file('surface/guides'),
-    files:Object.fromEntries(coreRegistrationFiles.map(name=>[file(name),source.files[file(name)]]))};
-}
 
 export async function seedGlbSlotMaps(input,folder,slots){
   const file=path.join(folder,'slot-maps.json');
@@ -32,21 +18,25 @@ export async function seedGlbSlotMaps(input,folder,slots){
   return JSON.parse(stdout);
 }
 
-export async function registerGlb(input,scratch,{material,textureOutput,previousModel,targetMaterial,positionReplay,markedMaterials,transmissionMaterials,retention,executable}={}){
-  const staging=path.join(scratch,'registration');
-  const config=path.join(scratch,'input.json');
-  await fs.mkdir(staging);
-  const textureImport=textureOutput?{out:textureOutput,layerId:randomUUID()}:undefined;
-  atomic(config,{input,out:staging,material,previousModel,targetMaterial,positionReplay,markedMaterials,transmissionMaterials,retention,textureImport});
+async function runGlbRegistration(command,config){
   try{
-    const {stdout}=await execute(executable??paintToolsExecutable(),['glb-register',config,'--owned'],
-      {cwd:ROOT,windowsHide:true,timeout:180000});
-    return {staging,paint:JSON.parse(stdout)};
+    const {stdout}=await execute(paintToolsExecutable(),[command,config,'--owned'],
+      {cwd:ROOT,windowsHide:true,timeout:180000,maxBuffer:Infinity});
+    return JSON.parse(stdout);
   }catch(error){
     const reason=error.stderr?.trim();
     if(reason&&!/[\r\n]/.test(reason))throw Error(reason.slice(0,400));
     throw Error('GLB 登记失败，请检查文件格式和原 UV');
   }
+}
+
+export async function registerGlb(input,scratch){
+  const staging=path.join(scratch,'registration');
+  const config=path.join(scratch,'input.json');
+  await fs.mkdir(staging);
+  atomic(config,{input,out:staging});
+  await runGlbRegistration('glb-register',config);
+  return {staging};
 }
 export async function importModelProject(input,scratch,format,{name,preserveTextures,...options}){
   const id=randomUUID(),folder=path.join(DATA,'model-sources',id),config=path.join(scratch,'import.json');
@@ -64,29 +54,15 @@ export async function importModelProject(input,scratch,format,{name,preserveText
 
 export async function updateProjectGlb(doc,revision,input,scratch){
   if(doc.revision!==revision)throw Object.assign(Error('工程已改变，请重新选择模型'),{status:409});
-  if(doc.workflowType!=='pbr_paint'||doc.source.format!=='glb'||doc.source.preservedSurface)
-    throw Error('此入口适用于原生 GLB 涂装工程');
-  const oldSha=doc.source.files[doc.source.reviewSource];
-  const modeling=doc.modeling;
-  const materials=Object.entries(doc.paint.sourceMaterials||{}).map(([name,factors])=>
-    [name,Boolean(factors.mark),factors.transmission!==undefined]);
-  const {replayCount,markedMaterials,transmissionMaterials}=prepareModelUpdateGeometry({oldSha,modeling,materials});
-  const positionReplay=replayCount?modeling.steps.slice(0,replayCount):undefined;
-  const {staging}=await registerGlb(input,scratch,{
-    previousModel:doc.source.reviewSource,targetMaterial:doc.source.material,positionReplay,
-    markedMaterials,transmissionMaterials,
-    retention:{oldSha,baseImage:doc.source.baseImage,history:doc.source.history,files:doc.source.files,
-      surfaces:Object.entries(doc.paint.surfaceBindings||{}).map(([key,state])=>[key,state?.modelSha256])}
-  });
-  let rebound;
-  if(modeling){
-    const {source_sha256:modelSha256}=JSON.parse(await fs.readFile(path.join(staging,'metadata.json'),'utf8'));
-    rebound={...modeling,binding:modelSha256.slice(0,32),modelSha256};
-    verifyModelStepTargets(path.join(staging,'model.glb'),rebound);
-  }
-  return installGlbRegistration(staging,registered=>commit(doc.id,revision,next=>{
+  const folder=path.join(DATA,'model-sources',randomUUID());
+  const staging=path.join(scratch,'registration'),config=path.join(scratch,'update.json');
+  const {id,workflowType,source,modeling,paint}=doc;
+  const {sourceMaterials,surfaceBindings}=paint??{};
+  atomic(config,{id,workflowType,source,modeling,sourceMaterials,surfaceBindings,input,staging,folder});
+  const {oldSha,source:registered,modeling:rebound}=await runGlbRegistration('prepare-glb-update',config);
+  return installPreparedRegistration(staging,folder,()=>commit(id,revision,next=>{
     freezeOriginalBinding(next.paint,oldSha);
-    next.source=registered.source;
+    next.source=registered;
     if(rebound)next.modeling=rebound;
     return next;
   },'更新工程模型'));

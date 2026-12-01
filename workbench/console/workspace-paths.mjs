@@ -16,3 +16,10 @@ const mapSource=(operation,source)=>callPathKernel(operation,[workspacePathLayou
 
 export const resolveSource=source=>mapSource(0,source);
 export const portableSource=source=>mapSource(1,source);
+
+export function projectionReferences(source,bindings){
+  const models=Object.entries(bindings).map(([id,model])=>[id,model?.modelSha256]);
+  const plan=callPathKernel(4,[process.platform==='win32',source,models],'绘制表面的登记路径无效');
+  if(plan.error)throw Error(plan.error);
+  return plan;
+}

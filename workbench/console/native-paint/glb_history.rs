@@ -1,6 +1,7 @@
 //! Carry registered projection sources forward when replacing an editable GLB.
 
 use crate::file_hash::sha256_reader;
+pub(crate) use crate::registration_files::{is_digest, CORE_FILES};
 use serde::Deserialize;
 use std::{
     collections::{BTreeSet, HashMap},
@@ -9,36 +10,23 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-pub(crate) const CORE_FILES: [&str; 4] = [
-    "model.glb",
-    "base.png",
-    "metadata.json",
-    "registration.json",
-];
 pub(crate) const INVALID_HISTORY: &str = "历史投影模型清单无效";
 const CHANGED: &str = "历史投影模型的登记文件已改变";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Retention {
-    old_sha: String,
-    base_image: PathBuf,
+    pub(crate) old_sha: String,
+    pub(crate) base_image: PathBuf,
     #[serde(default)]
-    history: Vec<String>,
-    files: HashMap<PathBuf, String>,
-    surfaces: Vec<(String, Option<String>)>,
+    pub(crate) history: Vec<String>,
+    pub(crate) files: HashMap<PathBuf, String>,
+    pub(crate) surfaces: Vec<(String, Option<String>)>,
 }
 
 #[derive(Deserialize)]
 struct Metadata {
     input_sha256: Option<String>,
-}
-
-pub(crate) fn is_digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 impl Retention {

@@ -12,7 +12,7 @@ import {captureVertexPositions,transformVertexPositions} from '../public/model-e
 
 import {profileFile,profileScene} from '../public/profile-model.mjs';
 import {checkModelGeometryReport,inspectObj,legacyViewportCacheKeys,modelGeometryCacheKey,modelGeometryCacheKind,
-  prepareModelUpdateGeometry,recoverModelStepsGeometry} from '../public/uv-selection-geometry.mjs';
+  recoverModelStepsGeometry} from '../public/uv-selection-geometry.mjs';
 
 test.before(async()=>{
   const originalFetch=globalThis.fetch;
@@ -50,19 +50,6 @@ test('model cache reports reject a stale fingerprint and invalid registered file
   assert.throws(()=>check(report,'c'.repeat(64)),/修订或 UV/);
   assert.throws(()=>check({...report,files:{'cache/../base.png':file}}),/文件清单/);
   assert.throws(()=>check({...report,files:{'cache/guide.png':'wrong'}}),/文件清单/);
-});
-
-test('GLB update keeps only the absolute-edit replay prefix',()=>{
-  const oldSha='b'.repeat(64),modelSha256='c'.repeat(64);
-  const vertex={vertices:[2],positions:[1,.25,0]};
-  const transform={matrix,targets:[{id:7}]},native={matrix,targets:[{object:'wing'}]};
-  const modeling={version:2,binding:oldSha.slice(0,32),modelSha256:oldSha,
-    steps:[transform,{type:'vertexPositions',targets:[{mesh:0,...vertex}]},transform],
-    nativeSteps:[native,{type:'vertexPositions',targets:[{object:'wing',...vertex}]},native]};
-  const materials=[['marked',true,false],['glass',false,true],['both',true,true]];
-  assert.deepEqual(prepareModelUpdateGeometry({oldSha,modeling,materials}),
-    {replayCount:2,markedMaterials:['marked','both'],transmissionMaterials:['glass','both']});
-  assert.throws(()=>prepareModelUpdateGeometry({oldSha:modelSha256,modeling,materials}),/源模型与当前工程不一致/);
 });
 
 test('material geometry replays object then vertex commands without accumulating on polling',()=>{

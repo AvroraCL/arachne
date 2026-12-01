@@ -1,5 +1,7 @@
 #[cfg(target_arch = "wasm32")]
 use crate::output;
+#[cfg(target_arch = "wasm32")]
+use crate::registration_files::{is_digest, CORE_FILES};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::{value::RawValue, Value};
@@ -267,6 +269,71 @@ fn install_roots(input: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[cfg(target_arch = "wasm32")]
+type ReferencePlan = (Vec<(String, Option<String>)>, IndexMap<String, JsonObject>);
+
+#[cfg(target_arch = "wasm32")]
+fn projection_references(input: &[u8]) -> Result<ReferencePlan, &'static str> {
+    const INVALID: &str = "绘制表面的登记路径无效";
+    const MISSING: &str = "缺少投放时的历史 GLB";
+    let (windows, source, bindings): (bool, JsonObject, Vec<(String, Option<String>)>) =
+        serde_json::from_slice(input).map_err(|_| INVALID)?;
+    let mut references: Vec<_> = bindings.into_iter().filter(|(key, _)| key != "original").collect();
+    let mut historical = IndexMap::new();
+    if references.is_empty() || !source.get("format").is_some_and(|value| value.get() == r#""glb""#) {
+        for (_, model) in &mut references {
+            *model = None;
+        }
+        return Ok((references, historical));
+    }
+    let raw = |key: &str| source.get(key).map(|value| value.get()).ok_or(INVALID);
+    let review: String = serde_json::from_str(raw("reviewSource")?).map_err(|_| INVALID)?;
+    let files: JsonObject = serde_json::from_str(raw("files")?).map_err(|_| INVALID)?;
+    let history: Vec<&str> = match source.get("history") {
+        Some(value) => serde_json::from_str::<Option<Vec<&str>>>(value.get())
+            .map_err(|_| INVALID)?
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let current: &str = serde_json::from_str(files.get(&review).ok_or(INVALID)?.get()).map_err(|_| INVALID)?;
+    let folder = typed(windows, &review).parent().ok_or(INVALID)?.join("history");
+    for (key, model) in &mut references {
+        let sha = model.as_deref().unwrap_or(key);
+        if sha == current {
+            *model = None;
+            continue;
+        }
+        if !is_digest(sha) || !history.contains(&sha) {
+            return Err(MISSING);
+        }
+        if !historical.contains_key(sha) {
+            let directory = folder.join_checked(sha).map_err(|_| INVALID)?;
+            let file = |name| directory.join(name).normalize().into_string();
+            let mut snapshot = source.clone();
+            snapshot.shift_remove("history");
+            let registered: JsonObject = CORE_FILES.into_iter().map(|name| {
+                let path = file(name);
+                let hash = files.get(&path).cloned().ok_or(MISSING)?;
+                Ok((path, hash))
+            }).collect::<Result<_, &str>>()?;
+            for (field, path) in [
+                ("reviewSource", file("model.glb")),
+                ("baseImage", file("base.png")),
+                ("cacheRun", file("surface/cache")),
+                ("bundle", file("surface/guides")),
+            ] {
+                snapshot.insert(field.into(), serde_json::value::to_raw_value(&path).map_err(|_| INVALID)?);
+            }
+            snapshot.insert("files".into(), serde_json::value::to_raw_value(&registered).map_err(|_| INVALID)?);
+            historical.insert(sha.to_owned(), snapshot);
+        }
+        if model.is_none() {
+            *model = Some(key.clone());
+        }
+    }
+    Ok((references, historical))
+}
+
+#[cfg(target_arch = "wasm32")]
 /// # Safety
 /// `input` must be readable for `length` initialized bytes.
 #[no_mangle]
@@ -281,6 +348,10 @@ pub unsafe extern "C" fn workspace_paths_call(
         1 => map_source(bytes, true),
         2 => data_directory(bytes),
         3 => install_roots(bytes),
+        4 => match projection_references(bytes) {
+            Ok(plan) => serde_json::to_vec(&plan).ok(),
+            Err(error) => serde_json::to_vec(&serde_json::json!({ "error": error })).ok(),
+        },
         _ => None,
     })
 }

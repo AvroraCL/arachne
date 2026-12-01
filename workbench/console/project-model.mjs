@@ -1,7 +1,7 @@
 import {blenderExecutable,blenderScriptArgs} from './blender-runtime.mjs';
 import {paintToolsExecutable,paintToolsPath} from './paint-tools.mjs';
 import {registeredViewportModel,viewportManifest} from './viewport.mjs';
-import {historicalSource} from './model-registration.mjs';
+import {projectionReferences} from './workspace-paths.mjs';
 import {pinSurfaceInputs} from './paint-surface-bindings.mjs';
 import {modelFingerprint,validateModelState,verifyModelStepTargets} from './model-binding.mjs';
 import {checkModelGeometryReport,modelGeometryCacheKey,modelGeometryCacheKind} from './public/uv-selection-geometry.mjs';
@@ -84,9 +84,10 @@ export async function modelGeometry(doc,{legacyScene=false}={}){
   }catch(error){return {...item,status:'failed',error:error.message,invalid:true};}
 }
 function referenceDocuments(doc){
-  return Object.entries(doc.paint?.surfaceBindings||{}).filter(([key])=>key!=='original')
-    .map(([key,state])=>[key,{...doc,modeling:state,source:doc.source.format==='glb'
-      ?historicalSource(doc.source,state?.modelSha256??key):doc.source}]);
+  const bindings=doc.paint?.surfaceBindings;
+  if(!bindings)return [];
+  const [references,historical]=projectionReferences(doc.source,bindings);
+  return references.map(([key,sha])=>[key,{...doc,modeling:bindings[key],source:sha===null?doc.source:historical[sha]}]);
 }
 export async function modelGeometryStatus(doc){
   const current=await modelGeometry(doc);

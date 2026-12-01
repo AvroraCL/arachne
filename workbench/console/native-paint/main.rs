@@ -129,6 +129,10 @@ fn main() -> ExitCode {
             watch_owner();
             arachne_paint::prepare_model_import(Path::new(config), io::BufWriter::new(io::stdout().lock()))
         }
+        [command, config, flag] if command == "prepare-glb-update" && flag == "--owned" => {
+            watch_owner();
+            arachne_paint::prepare_glb_update(Path::new(config), io::BufWriter::new(io::stdout().lock()))
+        }
         [command, archive, output] if command == "unpack-release" => release_zip::extract(Path::new(archive), Path::new(output)),
         [command, directory, archive] if command == "pack-release" => release_zip::pack(Path::new(directory), Path::new(archive)),
         [command, png, ico] if command == "release-ico" => arachne_paint::write_release_ico(Path::new(png), Path::new(ico)),

@@ -27,20 +27,20 @@ const EDIT_TARGET: &str = "GLB 建模命令或目标索引无效";
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Config {
-    input: PathBuf,
-    out: PathBuf,
+pub(crate) struct Config {
+    pub(crate) input: PathBuf,
+    pub(crate) out: PathBuf,
     material: Option<Selection>,
-    previous_model: Option<PathBuf>,
-    retention: Option<Retention>,
-    target_material: Option<String>,
+    pub(crate) previous_model: Option<PathBuf>,
+    pub(crate) retention: Option<Retention>,
+    pub(crate) target_material: Option<String>,
     texture_import: Option<TextureImport>,
     #[serde(default)]
-    position_replay: Vec<Step>,
+    pub(crate) position_replay: Vec<Step>,
     #[serde(default)]
-    marked_materials: Vec<String>,
+    pub(crate) marked_materials: Vec<String>,
     #[serde(default)]
-    transmission_materials: Vec<String>,
+    pub(crate) transmission_materials: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -427,7 +427,7 @@ pub(crate) fn import_paint(
 
 pub fn register_glb(config_file: &Path) -> Result<Option<ImportedPaint>> {
     let config: Config = serde_json::from_reader(BufReader::new(File::open(config_file)?))?;
-    register(config)
+    Ok(register(config)?.paint)
 }
 
 pub(crate) fn register_demo_glb(input: &Path, out: &Path) -> Result<()> {
@@ -441,10 +441,16 @@ pub(crate) fn register_import(
     material: Option<Selection>,
     texture_import: Option<TextureImport>,
 ) -> Result<Option<ImportedPaint>> {
-    register(Config { input, out, material, texture_import, ..Config::default() })
+    Ok(register(Config { input, out, material, texture_import, ..Config::default() })?.paint)
 }
 
-fn register(config: Config) -> Result<Option<ImportedPaint>> {
+pub(crate) struct Registration {
+    pub(crate) metadata: Vec<u8>,
+    pub(crate) sha: String,
+    paint: Option<ImportedPaint>,
+}
+
+pub(crate) fn register(config: Config) -> Result<Registration> {
     let input = fs::read(&config.input)?;
     let model = RegisteredGlb::parse_mode(&input, true)?;
     let metadata = SceneMetadata::prepare(&model)?;
@@ -500,5 +506,5 @@ fn register(config: Config) -> Result<Option<ImportedPaint>> {
             "angle_margin":0.08,"min_projection_cos":0.2,"grazing_cos":0.2,"projection_exclude_objects":[],
             "projection_exclude_regions":[],"projection_exclude_materials":[],"guide":{"facing_power":3}}
     }))?;
-    Ok(paint)
+    Ok(Registration { metadata: normalized, sha, paint })
 }

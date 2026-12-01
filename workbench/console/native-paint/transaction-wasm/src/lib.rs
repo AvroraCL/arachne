@@ -39,6 +39,9 @@ mod slot_assets;
 mod transaction;
 #[cfg(target_arch = "wasm32")]
 mod workspace_paths;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../registration_files.rs"]
+mod registration_files;
 
 #[cfg(target_arch = "wasm32")]
 pub use transaction::*;

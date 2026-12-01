@@ -279,7 +279,15 @@ mod glb_description;
 pub use glb_description::{write_glb_description, write_glb_project};
 mod model_import;
 pub use model_import::prepare_model_import;
+#[path = "uv-selection-wasm/src/model_binding.rs"]
+mod model_binding;
+#[allow(dead_code)]
+#[path = "uv-selection-wasm/src/model_state.rs"]
+mod model_state;
+mod model_update;
+pub use model_update::prepare_glb_update;
 mod glb_history;
+mod registration_files;
 mod glb_registration;
 pub use glb_registration::register_glb;
 mod legacy_glb;

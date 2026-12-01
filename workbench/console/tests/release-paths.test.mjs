@@ -89,3 +89,20 @@ test('Windows path mapping restores mixed-case aliases and rejects workspace anc
   assert.deepEqual(callPathKernel(3,[true,['D:/','//server/share/','D:/App','//server/share/Arachne'],null],'invalid aliases'),
     ['D:/App','//server/share/Arachne']);
 });
+
+test('historical projection plans preserve Windows registration paths and share the retained source',()=>{
+  const reviewSource='D:/工作区/模型 源稿/model.glb';
+  const old='a'.repeat(64),current='b'.repeat(64),edited='c'.repeat(64);
+  const history=path.win32.join(path.win32.dirname(reviewSource),'history',old);
+  const file=name=>path.win32.join(history,name);
+  const files=Object.fromEntries(['model.glb','base.png','metadata.json','registration.json'].map(name=>[file(name),old]));
+  const source={format:'glb',reviewSource,files:{[reviewSource]:current,...files},material:'外壳',history:[old]};
+  const plan=(source,bindings)=>callPathKernel(4,[true,source,bindings],'invalid source path');
+  assert.deepEqual(plan(source,[['original',null],[current,null],[old,null],[edited,old]]),[
+    [[current,null],[old,old],[edited,old]],
+    {[old]:{format:'glb',reviewSource:file('model.glb'),files,material:'外壳',
+      baseImage:file('base.png'),cacheRun:file('surface/cache'),bundle:file('surface/guides')}}
+  ]);
+  delete source.files[file('registration.json')];
+  assert.match(plan(source,[[old,null]]).error,/历史 GLB/);
+});

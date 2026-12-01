@@ -1319,7 +1319,6 @@ export function processSurfaceBindingsGeometry(bindings,items,pin){
   return projectJSON('process_surface_bindings',{items,pin},encoder.encode(JSON.stringify(bindings)));
 }
 
-export const prepareModelUpdateGeometry=request=>projectJSON('prepare_model_update',request);
 export const legacyHistoryBaseline=request=>projectJSON('legacy_history_baseline',request);
 export const rebindLegacyHistory=(request,model,topology)=>projectJSON('rebind_legacy_history',request,model,topology);
 export const modelGeometryCacheKind=(edited,textureSet,native,preserved,localRegistration)=>

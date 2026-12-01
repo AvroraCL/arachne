@@ -1,0 +1,161 @@
+//! Stage an updated GLB, keeping authored surface and modeling bindings intact.
+
+use crate::glb_description::project_document;
+use crate::glb_history::{Retention, INVALID_HISTORY};
+use crate::glb_registration::{field, register, set, Config, Object};
+use crate::model_binding::bind_steps;
+use crate::model_state;
+use crate::model_transform::Step;
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{BufReader, Write};
+use std::path::{Path, PathBuf};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Source {
+    format: String,
+    review_source: PathBuf,
+    base_image: PathBuf,
+    material: String,
+    files: HashMap<PathBuf, String>,
+    #[serde(default)]
+    history: Vec<String>,
+    #[serde(default)]
+    preserved_surface: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Surface {
+    model_sha256: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Modeling {
+    binding: String,
+    model_sha256: String,
+    steps: Vec<Step>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Request {
+    id: String,
+    input: PathBuf,
+    staging: PathBuf,
+    folder: PathBuf,
+    workflow_type: String,
+    source: Source,
+    modeling: Option<Box<RawValue>>,
+    #[serde(default)]
+    source_materials: IndexMap<String, Object>,
+    #[serde(default)]
+    surface_bindings: IndexMap<String, Option<Surface>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Update {
+    old_sha: String,
+    source: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    modeling: Option<Object>,
+}
+
+fn prepare(request: Request) -> Result<Update> {
+    let source = request.source;
+    if request.workflow_type != "pbr_paint" || source.format != "glb" || source.preserved_surface {
+        return Err("此入口适用于原生 GLB 涂装工程".into());
+    }
+    let old_sha = source
+        .files
+        .get(&source.review_source)
+        .ok_or(INVALID_HISTORY)?
+        .clone();
+    let mut config = Config::default();
+    let mut needs_topology = false;
+    if let Some(raw) = &request.modeling {
+        if !model_state::validate(raw.get().as_bytes(), false) {
+            return Err(model_state::INVALID.into());
+        }
+        let Modeling {
+            binding,
+            model_sha256,
+            mut steps,
+        } = serde_json::from_str(raw.get())?;
+        if model_sha256 != old_sha || old_sha.get(..32) != Some(binding.as_str()) {
+            return Err("建模步骤绑定的源模型与当前工程不一致".into());
+        }
+        needs_topology = steps
+            .iter()
+            .any(|step| step.targets.iter().any(|target| target.mesh.is_some()));
+        let replay = steps
+            .iter()
+            .rposition(|step| step.kind.as_deref() == Some("vertexPositions"));
+        steps.truncate(replay.map_or(0, |index| index + 1));
+        config.position_replay = steps;
+    }
+    for (name, material) in request.source_materials {
+        if field::<Object>(&material, "mark")?.is_some() {
+            config.marked_materials.push(name.clone());
+        }
+        if material.contains_key("transmission") {
+            config.transmission_materials.push(name);
+        }
+    }
+    config.input = request.input;
+    config.out = request.staging.clone();
+    config.previous_model = Some(source.review_source);
+    config.target_material = Some(source.material);
+    config.retention = Some(Retention {
+        old_sha: old_sha.clone(),
+        base_image: source.base_image,
+        history: source.history,
+        files: source.files,
+        surfaces: request
+            .surface_bindings
+            .into_iter()
+            .map(|(key, surface)| (key, surface.map(|value| value.model_sha256)))
+            .collect(),
+    });
+    fs::create_dir(&request.staging)?;
+    let registered = register(config)?;
+    let mut modeling = None;
+    if let Some(raw) = request.modeling {
+        let mut state: Object = serde_json::from_str(raw.get())?;
+        set(&mut state, "binding", &registered.sha[..32])?;
+        set(&mut state, "modelSha256", &registered.sha)?;
+        let topology = if needs_topology {
+            fs::read(request.staging.join("topology.json"))?
+        } else {
+            Vec::new()
+        };
+        bind_steps(
+            &serde_json::to_vec(&state)?,
+            &registered.metadata,
+            &topology,
+        )?;
+        modeling = Some(state);
+    }
+    let mut document = project_document(&request.folder, &request.staging, &request.id)?;
+    Ok(Update {
+        old_sha,
+        source: document["source"].take(),
+        modeling,
+    })
+}
+
+pub fn prepare_glb_update(config: &Path, mut output: impl Write) -> Result<()> {
+    let request = serde_json::from_reader(BufReader::new(File::open(config)?))?;
+    serde_json::to_writer(&mut output, &prepare(request)?)?;
+    output.flush()?;
+    Ok(())
+}
