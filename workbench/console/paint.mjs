@@ -37,7 +37,7 @@ import {applyProjectRender,isProjectRenderCommand,normalizeProjectRender} from '
 import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,
   validateSelectionTransform,validateSavedMaterialSelection,validateSelectionSample,validatePaintStroke,planFileUpload,planDocumentExport,
   validateMaterialStackProperties,materialStackSchema,applyMaterialLayers,validateStrokeStorage,processTextureSets,processMaterialDelivery,
-  processPathTraceDelivery} from './public/uv-selection-geometry.mjs';
+  processPathTraceDelivery,processPaintFingerprint} from './public/uv-selection-geometry.mjs';
 import {layerIsVisible,layerLockOwner,materialMaskFields} from './public/paint-layer-tree.mjs';
 import {applyMaterialLayerArrangement,editMaterialProperties,planMaterialLayers} from './public/material-layer-plan.mjs';
 import {imageSelectionFields,uvShapePayload} from './public/uv-selection-region.mjs';
@@ -390,20 +390,21 @@ export function editPaint(doc,{revision,operations,strokeRequestId},registered,t
     op:o?.op,id:o?.id,...(Array.isArray(o?.ids)?{ids:o.ids}:{})
   })):[]);
 }
-function paintBinding(doc){const model=modelFingerprint(doc);return model?crypto.createHash('sha256').update(JSON.stringify([bindingFingerprint(doc),model])).digest('hex'):bindingFingerprint(doc);}
+function paintBinding(doc){
+  const model=modelFingerprint(doc),base=bindingFingerprint(doc);
+  return model?processPaintFingerprint({kind:'binding',base,model}):base;
+}
 export function paintBakeFingerprint(doc,binding=paintBinding(doc)){
-  const {objectNames,sceneCursor,renderCamera,renderBookmarks,renderAppearance,renderLighting,renderOptics,renderPreset,renderRegion,renderVisibility,sourceMaterials,textureSets,...content}=doc.paint;
   // The executable includes the bake implementation and its ICC profiles.
   // The report separately records the compiled material plan and source binding.
-  return crypto.createHash('sha256').update(JSON.stringify([surfaceWorkerFingerprint(),binding,content])).digest('hex');
+  return processPaintFingerprint({kind:'bake',worker:surfaceWorkerFingerprint(),binding,paint:doc.paint});
 }
 export function materialFingerprint(doc){
   return compiledMaterialFingerprint(doc,compilePaintMaterials(doc.paint));
 }
 function compiledMaterialFingerprint(doc,{materialPlan:output,fillMaterialPlans:fills,bindings}){
-  let input=Object.keys(fills).length?{output,fills}:output;
-  if(bindings.length)input={output,fills,bindings,imageDocuments:materialImageSources(doc.paint.imageDocuments,bindings)};
-  return input?crypto.createHash('sha256').update(JSON.stringify(input)).digest('hex'):undefined;
+  const imageDocuments=bindings.length?materialImageSources(doc.paint.imageDocuments,bindings):undefined;
+  return processPaintFingerprint({kind:'material',output,fills,bindings,imageDocuments});
 }
 const materialAssetPaths=doc=>Object.fromEntries(Object.keys(doc.paint.assets).map(id=>[id,assetPath(doc,id)]));
 export function paintInput(doc,binding=paintBinding(doc)){

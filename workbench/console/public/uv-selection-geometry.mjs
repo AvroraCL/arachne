@@ -1,12 +1,23 @@
 const wasmURL=new URL('./uv-selection-kernel.wasm',import.meta.url);
+const encoder=new TextEncoder(),decoder=new TextDecoder();
 let kernel,loadError;
+let activeMaterialAssets;
+const imports={arachne_material:{asset_dimensions(pointer,length,output){
+  if(!activeMaterialAssets)return 0;
+  const buffer=kernel.memory.buffer;
+  const id=decoder.decode(new Uint8Array(buffer,pointer,length));
+  if(!Object.hasOwn(activeMaterialAssets,id))return 0;
+  const asset=activeMaterialAssets[id],dimensions=new Float64Array(buffer,output,2);
+  dimensions[0]=Number(asset?.width)||0;
+  dimensions[1]=Number(asset?.height)||0;
+  return 1;
+}}};
 try{
   const {instance}=wasmURL.protocol==='file:'
-    ? await WebAssembly.instantiate(await (await import('node:fs/promises')).readFile(wasmURL))
-    : await WebAssembly.instantiateStreaming(fetch(wasmURL));
+    ? await WebAssembly.instantiate(await (await import('node:fs/promises')).readFile(wasmURL),imports)
+    : await WebAssembly.instantiateStreaming(fetch(wasmURL),imports);
   kernel=instance.exports;
 }catch(error){loadError=error;}
-const encoder=new TextEncoder(),decoder=new TextDecoder();
 
 function requireKernel(){
   if(!kernel)throw Error('无法加载选区运算内核',{cause:loadError});
@@ -1658,8 +1669,16 @@ export function createImagePenSession(signal){
     }
   };
 }
-export const processMaterialGraph=request=>projectJSON('process_material_graph',request);
-export const processPaintMaterials=request=>projectJSON('process_paint_materials',request);
+function compileWithMaterialAssets(entry,request,assets){
+  if(assets===undefined)return projectJSON(entry,request);
+  const previous=activeMaterialAssets;
+  activeMaterialAssets=assets;
+  try{return projectJSON(entry,{...request,hostAssets:true});}
+  finally{activeMaterialAssets=previous;}
+}
+export const processMaterialGraph=(request,assets)=>compileWithMaterialAssets('process_material_graph',request,assets);
+export const processPaintMaterials=(request,assets)=>compileWithMaterialAssets('process_paint_materials',request,assets);
+export const processPaintFingerprint=({kind,...fields})=>projectJSON('process_paint_fingerprint',{[kind]:fields})??undefined;
 let stackSchema;
 export function materialStackSchema(){
   requireKernel();

@@ -292,7 +292,11 @@ test('material image budget counts only reachable unique assets',()=>{
   graph.links.push({from:{node:'image',port:'color'},to:{node:'pbr',port:'color'}},
     {from:{node:'copy',port:'value'},to:{node:'pbr',port:'roughness'}});
   const assets={[asset]:{width:8192,height:8192},[unused]:{width:1,height:1}};
+  Object.defineProperty(assets,'e'.repeat(64),{
+    enumerable:true,get(){assert.fail('Unreferenced asset metadata was touched');}
+  });
   assert.deepEqual(compileMaterialGraph(graph,assets).nodes.filter(node=>node.type==='image').map(node=>node.id),['image','copy']);
+  assert.throws(()=>compileMaterialGraph(graph,{}),/图像素材不存在/);
   graph.links=graph.links.filter(link=>link.to.port!=='emission');
   graph.links.push({from:{node:'extra',port:'color'},to:{node:'pbr',port:'emission'}});
   assert.throws(()=>compileMaterialGraph(graph,assets),/总像素/);

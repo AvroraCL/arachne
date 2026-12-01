@@ -1,6 +1,6 @@
 //! Compile the graphs and channel metadata used by an entire paint stack.
 
-use super::{schema::SCHEMA, Action, Domain, Request, GRAPH};
+use super::{schema::SCHEMA, Action, Domain, ImageAsset, Request, GRAPH};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -27,7 +27,9 @@ struct Input {
     #[serde(default)]
     fills: Map<String, Value>,
     #[serde(default)]
-    assets: HashMap<String, f64>,
+    assets: HashMap<String, ImageAsset>,
+    #[serde(default)]
+    host_assets: bool,
     #[serde(default)]
     channels_only: bool,
 }
@@ -72,6 +74,7 @@ fn compile(input: Input) -> Result<Value, String> {
         graph: Value::Null,
         operation: None,
         assets: input.assets,
+        host_assets: input.host_assets,
     };
     let material_plan = compiler.compile(&input.graph)?;
     let mut fills = Map::new();

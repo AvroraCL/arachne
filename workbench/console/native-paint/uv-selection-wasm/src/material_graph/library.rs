@@ -1,4 +1,4 @@
-use super::{exact, id, Action, Domain, Request as GraphRequest, SCHEMA};
+use super::{exact, id, Action, Domain, ImageAsset, Request as GraphRequest, SCHEMA};
 use indexmap::IndexSet;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -17,13 +17,6 @@ enum Kind {
 }
 
 #[derive(Deserialize)]
-struct Asset {
-    width: f64,
-    height: f64,
-    selection: bool,
-}
-
-#[derive(Deserialize)]
 #[serde(tag = "operation", rename_all = "camelCase")]
 enum Operation {
     Validate,
@@ -38,7 +31,7 @@ struct Request {
     material: GraphRequest,
     #[serde(skip, default = "brush_validator")]
     brush: GraphRequest,
-    assets: HashMap<String, Asset>,
+    assets: HashMap<String, ImageAsset>,
     #[serde(default)]
     materials: Value,
     #[serde(default)]
@@ -54,6 +47,7 @@ fn material_validator() -> GraphRequest {
         graph: Value::Null,
         operation: None,
         assets: HashMap::new(),
+        host_assets: false,
     }
 }
 
@@ -76,11 +70,7 @@ pub(crate) fn process(bytes: &[u8]) -> Value {
 }
 
 fn run(mut request: Request) -> Result<Value, String> {
-    request.material.assets = request
-        .assets
-        .iter()
-        .map(|(id, asset)| (id.clone(), asset.width * asset.height))
-        .collect();
+    request.material.assets = request.assets.clone();
 
     let (command, referenced) = match &request.operation {
         Operation::Dependencies { kind, graph } => return request.dependencies(*kind, graph),
@@ -223,12 +213,7 @@ impl Request {
             .collect();
         if kind == Kind::Brushes
             && ids.iter().any(|id| {
-                !self.assets.get(*id).is_some_and(|asset| {
-                    !asset.selection
-                        && asset.width > 0.0
-                        && asset.height > 0.0
-                        && asset.width.max(asset.height) <= SCHEMA.brush_image_max_size
-                })
+                !self.assets.get(*id).is_some_and(|asset| asset.valid_brush())
             })
         {
             return Err(BRUSH_IMAGE.into());

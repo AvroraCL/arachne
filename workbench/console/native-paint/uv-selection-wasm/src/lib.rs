@@ -71,6 +71,7 @@ mod live_patch;
 mod live_windows;
 mod material_graph;
 mod material_delivery;
+mod paint_fingerprint;
 mod material_stack;
 mod paint_stroke;
 mod model_aliases;
@@ -520,6 +521,12 @@ mod wasm {
     pub unsafe extern "C" fn process_material_delivery(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::material_delivery::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn process_paint_fingerprint(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::paint_fingerprint::process(bytes))
     }
 
     #[no_mangle]

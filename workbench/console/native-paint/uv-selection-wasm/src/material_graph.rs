@@ -31,16 +31,46 @@ pub(super) fn paint_channel_catalog() -> &'static Map<String, Value> {
 }
 
 pub(super) fn valid_brush_image(asset: &Value) -> bool {
-    let [width, height] = ["width", "height"].map(|key| asset[key].as_f64().unwrap_or(0.0));
-    asset["purpose"] != "selection"
-        && width > 0.0 && height > 0.0
-        && width.max(height) <= SCHEMA.brush_image_max_size
+    ImageAsset {
+        width: asset["width"].as_f64(),
+        height: asset["height"].as_f64(),
+        selection: asset["purpose"] == "selection",
+    }
+    .valid_brush()
 }
 
 const GRAPH: &str = "节点材质格式无效（最多 48 个节点）";
 const NODE: &str = "节点编号或参数无效";
 const LINK: &str = "节点连线无效";
 const SOCKET: &str = "节点插口类型不匹配或输入重复";
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(default)]
+struct ImageAsset {
+    width: Option<f64>,
+    height: Option<f64>,
+    selection: bool,
+}
+
+impl ImageAsset {
+    fn area(self) -> f64 {
+        self.width.unwrap_or(0.0) * self.height.unwrap_or(0.0)
+    }
+
+    fn valid_brush(self) -> bool {
+        let [width, height] = [self.width, self.height].map(|value| value.unwrap_or(0.0));
+        !self.selection
+            && width > 0.0
+            && height > 0.0
+            && width.max(height) <= SCHEMA.brush_image_max_size
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "arachne_material")]
+extern "C" {
+    fn asset_dimensions(id: *const u8, length: usize, dimensions: &mut [f64; 2]) -> i32;
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,7 +81,9 @@ struct Request {
     graph: Value,
     operation: Option<edit::Operation>,
     #[serde(default)]
-    assets: HashMap<String, f64>,
+    assets: HashMap<String, ImageAsset>,
+    #[serde(default)]
+    host_assets: bool,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -201,6 +233,26 @@ fn in_range(value: &Value, min: f64, max: f64) -> bool {
 }
 
 impl Request {
+    fn image_asset(&self, id: &str) -> Option<ImageAsset> {
+        if let Some(asset) = self.assets.get(id) {
+            return Some(*asset);
+        }
+        #[cfg(target_arch = "wasm32")]
+        if self.host_assets {
+            let mut dimensions = [0.0; 2];
+            // The synchronous host import only reads the ID and writes the
+            // two dimensions to this separate buffer in Wasm memory.
+            if unsafe { asset_dimensions(id.as_ptr(), id.len(), &mut dimensions) } != 0 {
+                return Some(ImageAsset {
+                    width: Some(dimensions[0]),
+                    height: Some(dimensions[1]),
+                    selection: false,
+                });
+            }
+        }
+        None
+    }
+
     fn types(&self) -> &'static NodeSpecs {
         SCHEMA.specs(self.domain)
     }
@@ -347,7 +399,8 @@ impl Request {
                     .then(|| node.params["asset"].as_str())
                     .flatten()
                     .filter(|asset| images.insert(*asset))
-                    .and_then(|asset| self.assets.get(asset))
+                    .and_then(|asset| self.image_asset(asset))
+                    .map(|asset| asset.area())
             })
             .sum::<f64>();
         if area > f64::from(64 * 1024 * 1024) {
@@ -442,7 +495,7 @@ impl Request {
             ),
             ("image", "asset") => (
                 value.as_str().is_some_and(|asset| {
-                    asset.is_empty() || asset_id(asset) && self.assets.contains_key(asset)
+                    asset.is_empty() || asset_id(asset) && self.image_asset(asset).is_some()
                 }),
                 "节点图像素材不存在",
             ),

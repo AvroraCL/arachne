@@ -298,7 +298,7 @@ pub(super) fn build(request: &Request, options: &MapOptions) -> Result<Value, St
                 .and_then(|format| LAYOUTS.get(format));
             let asset = packed["asset"]
                 .as_str()
-                .filter(|asset| request.assets.contains_key(*asset));
+                .filter(|asset| request.image_asset(asset).is_some());
             format.zip(asset).ok_or("请选择有效的打包贴图")
         })
         .transpose()?;
@@ -354,7 +354,7 @@ pub(super) fn build(request: &Request, options: &MapOptions) -> Result<Value, St
     for (channel, spec, asset) in rows {
         if !asset
             .as_str()
-            .is_some_and(|id| request.assets.contains_key(id))
+            .is_some_and(|id| request.image_asset(id).is_some())
         {
             return Err(format!("{}贴图已不存在", spec.name));
         }

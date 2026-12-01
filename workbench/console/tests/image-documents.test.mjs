@@ -8,7 +8,8 @@ import {paintToolsPath} from '../paint-tools.mjs';
 import {encodeStrokeBlock,unpackStrokeBlock} from '../stroke-compaction.mjs';
 import {livePaint,stopLivePaint} from '../paint-live.mjs';
 import {imageDocumentOperation,validateImageDocuments,surfaceToImageCommand,hasImageLayerMask,imageDocumentLimit,imageClippingBase,materialImageSources} from '../public/image-documents.mjs';
-import {imageDocumentInput,imageExportInput,imageMoveTilesInput,livePaintInput,materialFingerprint,paintInput} from '../paint.mjs';
+import {imageDocumentInput,imageExportInput,imageMoveTilesInput,livePaintInput,materialFingerprint,paintBakeFingerprint,paintInput} from '../paint.mjs';
+import {surfaceWorkerFingerprint} from '../project-model.mjs';
 import {compileLibraryMaterial,compileMaterialGraph,defaultLibraryMaterial,defaultMaterialGraph} from '../public/material-graph.mjs';
 import {imageAdjustments,newImageAdjustment,checkImageAdjustment,imageBlendModes,imageAdjustmentRamp,validImageAdjustmentField} from '../public/image-adjustments.mjs';
 import {checkedText,textDefaults,textEffects,textLayerName,paragraphOrigin} from '../public/image-text-style.mjs';
@@ -1103,4 +1104,15 @@ test('batch material plans preserve cached fingerprints and compile reused libra
  assert.deepEqual(input.activeChannels,['color','metallic','roughness','normal','alpha']);
  assert.equal(input.materialFingerprint,oldFingerprint);
  assert.equal(materialFingerprint(doc),oldFingerprint);
+ const legacyHash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+ assert.equal(materialFingerprint({...doc,paint:{...paint,layers:[]}}),legacyHash(output));
+ assert.equal(materialFingerprint({...doc,paint:{...paint,layers:[],materialGraph:undefined}}),undefined);
+ assert.equal(materialFingerprint({...doc,paint:{...paint,layers:[{id:'fill',materialId:'a'}]}}),
+   legacyHash({output,fills:{a:fills.a}}));
+ const lossless={...paint,base:{...paint.base,roughness:1e-7},
+   imageDocuments:{...paint.imageDocuments,quoted:{name:'引号 " 和换行\n'}}};
+ const annotated={...lossless,objectNames:{old:'新名'},renderCamera:{eye:[1,2,3]},
+   renderVisibility:{old:false},renderBookmarks:[],textureSets:{Other:{layers:[]}},sourceMaterials:{Other:{metallic:1}}};
+ assert.equal(paintBakeFingerprint({...doc,paint:annotated},'same-binding'),
+   legacyHash([surfaceWorkerFingerprint(),'same-binding',lossless]));
 });
