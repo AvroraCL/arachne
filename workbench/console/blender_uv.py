@@ -24,6 +24,12 @@ def uv_property(layer):
     values = getattr(layer, 'uv', None)
     return (values, 'vector') if values is not None else (layer.data, 'uv')
 
+def read_buffer(collection, name, typecode, width=1):
+    output = array(typecode, [0]) * (len(collection) * width)
+    if output:
+        collection.foreach_get(name, output)
+    return output
+
 
 @lru_cache(maxsize=1)
 def uv_stream_kernel():
@@ -49,9 +55,7 @@ def uv_stream(meshes, path=None):
         try:
             layer = meshes[object_index].data.uv_layers[layer_index]
             values, key = uv_property(layer)
-            coordinates = array('f', [0.0]) * (2 * len(values))
-            if coordinates:
-                values.foreach_get(key, coordinates)
+            coordinates = read_buffer(values, key, 'f', 2)
             layer_name = layer.name.encode('utf-8')
             output.contents.name = layer_name
             output.contents.coordinates = coordinates.buffer_info()[0]

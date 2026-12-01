@@ -172,6 +172,39 @@ pub(crate) fn run_legacy_migration(
     Ok(ExitCode::SUCCESS)
 }
 
+pub(crate) fn run_legacy_demo(
+    console: &Path,
+    data: &Path,
+    executable: &OsString,
+    updated: &str,
+) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let owner = pipe_owner();
+    let check_alive = || -> Result<(), Box<dyn std::error::Error>> {
+        if owner_closed(&owner, Duration::ZERO) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "示例生成已取消").into());
+        }
+        Ok(())
+    };
+    check_alive()?;
+    arachne_paint::seed_legacy_demo(console, data, updated, |script, input| {
+        check_alive()?;
+        let mut arguments: Vec<OsString> = [
+            "--background", "--factory-startup", "--disable-autoexec", "--python-exit-code", "1",
+            "--python-expr", "import sys; sys.dont_write_bytecode = True", "--python",
+        ].into_iter().map(OsString::from).collect();
+        arguments.extend([script.as_os_str().into(), "--".into(), input.as_os_str().into()]);
+        let deadline = Instant::now() + Duration::from_secs(180);
+        let mut child = worker_command(executable, &arguments).spawn()?;
+        match wait_owned(&owner, &mut child, Some(deadline))? {
+            WorkerExit::Status(status) if status.success() => Ok(()),
+            WorkerExit::Status(status) => Err(format!("Blender 生成示例失败：{} ({status})", script.display()).into()),
+            WorkerExit::OwnerGone => check_alive(),
+            WorkerExit::TimedOut => Err(format!("Blender 生成示例超时：{}", script.display()).into()),
+        }
+    }, check_alive)?;
+    Ok(ExitCode::SUCCESS)
+}
+
 fn worker_command(executable: &OsString, arguments: &[OsString]) -> Command {
     let mut command = Command::new(executable);
     command.args(arguments).stdin(Stdio::null()).stdout(Stdio::inherit()).stderr(Stdio::inherit());

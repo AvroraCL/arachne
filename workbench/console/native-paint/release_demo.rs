@@ -15,15 +15,64 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Component, Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const LEGACY_ID: &str = "cce9f54f-256c-4e2d-9f86-8f5f0ad251af";
+pub(crate) const LEGACY_ID: &str = "cce9f54f-256c-4e2d-9f86-8f5f0ad251af";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Source {
+pub(crate) struct Source {
     binding_version: u32,
     review_source: PathBuf,
     material: String,
-    files: BTreeMap<PathBuf, String>,
+    pub(crate) files: BTreeMap<PathBuf, String>,
+}
+
+impl Source {
+    pub(crate) fn read(
+        layout: &Layout,
+        document: &Value,
+        folder: &Path,
+        id: &str,
+        filename: &str,
+    ) -> Result<Self> {
+        let source = layout
+            .map_source(serde_json::from_value(document["source"].clone())?, false)
+            .ok_or("登记路径无效或越出工作区")?;
+        let source: Self = serde_json::from_value(serde_json::to_value(source)?)?;
+        if document["id"] != id
+            || document["revision"] != 0
+            || source.binding_version != 2
+            || source.review_source != folder.join(filename)
+            || !source.files.contains_key(&source.review_source)
+        {
+            return Err("示例模型登记文件无效".into());
+        }
+        for file in source.files.keys() {
+            let relative = file
+                .strip_prefix(folder)
+                .map_err(|_| "示例模型输入越出生成目录")?;
+            if relative.as_os_str().is_empty()
+                || !relative
+                    .components()
+                    .all(|part| matches!(part, Component::Normal(_)))
+            {
+                return Err("示例模型输入越出生成目录".into());
+            }
+        }
+        Ok(source)
+    }
+
+    pub(crate) fn legacy_viewport_key(&self, viewport: &Path) -> Result<String> {
+        let metadata: Value = read_json(&viewport.join("metadata.json"))?;
+        let expected = &self.files[&self.review_source];
+        if metadata["uv_unchanged"] != true || metadata["source_sha256"] != expected.as_str() {
+            return Err("旧版示例视口与登记模型不一致".into());
+        }
+        Ok(viewport_key(
+            expected,
+            LEGACY_VIEWPORT_FORMATS[0],
+            self.material.clone(),
+        )?)
+    }
 }
 
 struct Package<'a> {
@@ -70,31 +119,8 @@ impl Package<'_> {
         id: &str,
         filename: &str,
     ) -> Result<Source> {
-        let source = serde_json::from_str(&document["source"].to_string())?;
-        let source = self
-            .layout
-            .map_source(source, false)
-            .ok_or("登记路径无效或越出工作区")?;
-        let source: Source = serde_json::from_str(&serde_json::to_string(&source)?)?;
-        if document["id"] != id
-            || document["revision"] != 0
-            || source.binding_version != 2
-            || source.review_source != folder.join(filename)
-            || !source.files.contains_key(&source.review_source)
-        {
-            return Err("示例模型登记文件无效".into());
-        }
+        let source = Source::read(&self.layout, document, folder, id, filename)?;
         for (file, expected) in &source.files {
-            let relative = file
-                .strip_prefix(folder)
-                .map_err(|_| "示例模型输入越出生成目录")?;
-            if relative.as_os_str().is_empty()
-                || !relative
-                    .components()
-                    .all(|part| matches!(part, Component::Normal(_)))
-            {
-                return Err("示例模型输入越出生成目录".into());
-            }
             self.copy_input(file, Some(expected))?;
         }
         let project = self.output.join("workbench/console/seed/projects").join(id);
@@ -115,12 +141,7 @@ impl Package<'_> {
         };
         let source = self.stage(&document, folder, LEGACY_ID, "demo.blend")?;
         let viewport = folder.join("viewport");
-        let metadata: Value = read_json(&viewport.join("metadata.json"))?;
-        let expected = &source.files[&source.review_source];
-        if metadata["uv_unchanged"] != true || metadata["source_sha256"] != expected.as_str() {
-            return Err("旧版示例视口与登记模型不一致".into());
-        }
-        let key = viewport_key(expected, LEGACY_VIEWPORT_FORMATS[0], source.material)?;
+        let key = source.legacy_viewport_key(&viewport)?;
         let target = self
             .output
             .join("workbench/console/seed/viewport")
@@ -163,7 +184,7 @@ pub fn stage_release_demo(
     Ok(())
 }
 
-fn copy_directory(source: &Path, destination: &Path) -> Result<()> {
+pub(crate) fn copy_directory(source: &Path, destination: &Path) -> Result<()> {
     for entry in fs::read_dir(source)? {
         let entry = entry?;
         let target = destination.join(entry.file_name());
@@ -177,13 +198,13 @@ fn copy_directory(source: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-fn stage_directory(target: &Path) -> Result<StageDir> {
+pub(crate) fn stage_directory(target: &Path) -> Result<StageDir> {
     let parent = target.parent().ok_or("示例工程目标目录无效")?;
     fs::create_dir_all(parent)?;
     StageDir::create(parent, ".release-demo-")
 }
 
-fn publish_directory(staged: &StageDir, target: &Path) -> Result<()> {
+pub(crate) fn publish_directory(staged: &StageDir, target: &Path) -> Result<()> {
     match fs::rename(&staged.0, target) {
         Ok(()) => Ok(()),
         Err(_) if target.is_dir() => Ok(()),
@@ -261,8 +282,13 @@ fn install_project(
     } else {
         copy_directory(template, &staged.0)?;
     }
+    finish_project_install(&staged, target)
+}
+
+pub(crate) fn finish_project_install(staged: &StageDir, target: &Path) -> Result<()> {
+    let project = target.join("project.json");
     if !target.try_exists()? {
-        publish_directory(&staged, target)?;
+        publish_directory(staged, target)?;
     }
     if project.try_exists()? {
         return Ok(());

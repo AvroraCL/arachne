@@ -270,6 +270,8 @@ mod demo_glb;
 mod demo_project;
 mod legacy_viewport_key;
 mod release_demo;
+mod legacy_demo;
+pub use legacy_demo::seed_legacy_demo;
 pub use release_demo::{install_release_demo, stage_release_demo};
 #[path = "transaction-wasm/src/workspace_paths.rs"]
 mod workspace_paths;

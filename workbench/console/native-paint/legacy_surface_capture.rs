@@ -2,6 +2,7 @@
 
 use crate::{
     glb_surface_cache::{read_json, write_json},
+    legacy_blender_surface::{collect_scene, MeshSource, ReadMesh},
     legacy_visibility::{project_faces, LegacyView, RayQuery},
     projection_scope::{protect, Exclusions, Scope},
     registration_cache::{write_error, write_npz_with_options, NumericArray},
@@ -10,10 +11,9 @@ use indexmap::IndexMap;
 use serde::{de::IgnoredAny, Deserialize};
 use serde_json::json;
 use std::{
-    ffi::{c_char, c_void, CStr},
+    ffi::{c_char, CStr},
     fs,
     path::PathBuf,
-    slice::from_raw_parts,
     time::Instant,
 };
 
@@ -23,10 +23,8 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 struct Capture {
     folder: PathBuf,
     blender: String,
-    objects: Vec<String>,
-    materials: Vec<String>,
+    meshes: Vec<MeshSource>,
     handles: Vec<usize>,
-    excluded_triangles: usize,
     elapsed: f64,
 }
 
@@ -52,29 +50,17 @@ struct Cameras {
     views: IndexMap<String, LegacyView>,
 }
 
-#[repr(C)]
-pub struct CapturedFaces {
-    positions: *const c_void,
-    shading: *const [f64; 3],
-    normals: *const c_void,
-    uv: *const f32,
-    uv_valid: *const u8,
-    polygons: *const i32,
-    objects: *const i32,
-    materials: *const c_void,
-    count: usize,
-}
-
 /// # Safety
-/// Request is null-terminated UTF-8. All face buffers are readable and aligned
-/// for count faces. Projections use f32 positions and normals and i16 materials.
-/// Guides use f64 positions and normals and i32 materials, with f64 shading.
-/// The callback may only borrow its ray and hit parameters for a single call.
+/// Request is null-terminated UTF-8. On success the mesh reader initializes
+/// its output descriptor. Its nonempty buffers are aligned, initialized, and
+/// remain live up to the next reader call or until this function returns.
+/// A call with a null descriptor releases the previous buffers.
+/// The ray callback may only borrow its parameters for a single call.
 /// The error buffer is writable for capacity bytes and is disjoint.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_write_blender_surface_capture_v1(
+pub unsafe extern "C" fn arachne_write_blender_surface_capture_v2(
     request: *const c_char,
-    faces: &CapturedFaces,
+    read: ReadMesh,
     query: Option<RayQuery>,
     error: *mut u8,
     capacity: usize,
@@ -84,26 +70,27 @@ pub unsafe extern "C" fn arachne_write_blender_surface_capture_v1(
         let capture: Capture =
             serde_json::from_slice(unsafe { CStr::from_ptr(request) }.to_bytes())?;
         let config = fs::read(capture.folder.join("resolved_config.json"))?;
-        let scope = Scope {
-            objects: capture.objects.clone(),
-            materials: capture.materials.clone(),
-            exclusions: serde_json::from_slice::<Exclusions>(&config)?,
+        let objects: Vec<_> = capture
+            .meshes
+            .iter()
+            .map(|mesh| mesh.name.clone())
+            .collect();
+        let scope = |materials: &[&str]| -> Result<Scope> {
+            Ok(Scope {
+                objects: objects.clone(),
+                materials: materials.iter().map(|name| (*name).into()).collect(),
+                exclusions: serde_json::from_slice::<Exclusions>(&config)?,
+            })
         };
-        let count = faces.count;
-        let (uv, objects, polygons) = unsafe {
-            (
-                from_raw_parts(faces.uv, count * 6),
-                from_raw_parts(faces.objects, count),
-                from_raw_parts(faces.polygons, count),
-            )
-        };
-        let mut protected = vec![0; count];
-        let uv_shape = [count, 3, 2];
-        let face_shape = [count];
-        let triangle_shape = [count, 3, 3];
-        let normal_shape = [count, 3];
-        let uv = NumericArray::new(uv, &uv_shape);
         if let Some(query) = query {
+            let captured = unsafe { collect_scene::<f32, i16>(&capture.meshes, read, false) }?;
+            let faces = captured.faces;
+            let count = faces.positions.len();
+            let mut protected = vec![0; count];
+            let face_shape = [count];
+            let triangle_shape = [count, 3, 3];
+            let normal_shape = [count, 3];
+            let uv_shape = [count, 3, 2];
             let settings: ProjectionSettings = serde_json::from_slice(&config)?;
             let cameras: Cameras = read_json(&settings.camera_file)?;
             let names: Vec<_> = settings.designs.keys().collect();
@@ -116,20 +103,20 @@ pub unsafe extern "C" fn arachne_write_blender_surface_capture_v1(
                 Some(serde_json::Value::String(raw)) => raw.parse()?,
                 Some(raw) => raw.as_f64().ok_or("投影射线偏移无效")?,
             };
-            let (positions, normals, materials) = unsafe {
-                (
-                    from_raw_parts(faces.positions.cast::<[[f32; 3]; 3]>(), count),
-                    from_raw_parts(faces.normals.cast::<[f32; 3]>(), count),
-                    from_raw_parts(faces.materials.cast::<i16>(), count),
-                )
-            };
-            protect(scope, positions, objects, materials, &mut protected, true)?;
+            protect(
+                scope(&captured.materials)?,
+                &faces.positions,
+                &faces.objects,
+                &faces.materials,
+                &mut protected,
+                true,
+            )?;
             let visibility = project_faces(
-                positions,
-                normals,
+                &faces.positions,
+                &faces.normals,
                 &protected,
-                objects,
-                polygons,
+                &faces.objects,
+                &faces.polygons,
                 &capture.handles,
                 views,
                 cameras.center,
@@ -142,15 +129,21 @@ pub unsafe extern "C" fn arachne_write_blender_surface_capture_v1(
             let entries = [
                 (
                     "positions",
-                    NumericArray::new(positions.as_flattened().as_flattened(), &triangle_shape),
+                    NumericArray::new(
+                        faces.positions.as_flattened().as_flattened(),
+                        &triangle_shape,
+                    ),
                 ),
-                ("uv", uv),
+                (
+                    "uv",
+                    NumericArray::new(faces.uv.as_flattened().as_flattened(), &uv_shape),
+                ),
                 (
                     "normals",
-                    NumericArray::new(normals.as_flattened(), &normal_shape),
+                    NumericArray::new(faces.normals.as_flattened(), &normal_shape),
                 ),
-                ("objects", NumericArray::new(objects, &face_shape)),
-                ("mat", NumericArray::new(materials, &face_shape)),
+                ("objects", NumericArray::new(&faces.objects, &face_shape)),
+                ("mat", NumericArray::new(&faces.materials, &face_shape)),
                 (
                     "centers",
                     NumericArray::new(visibility.centers.as_flattened(), &normal_shape),
@@ -177,43 +170,61 @@ pub unsafe extern "C" fn arachne_write_blender_surface_capture_v1(
             write_json(
                 &capture.folder.join("geometry-input.json"),
                 json!({
-                    "blender": capture.blender, "objects": capture.objects.len(), "triangles": count,
-                    "out_of_tile_triangles": capture.excluded_triangles, "min_projection_cos": settings.min_projection_cos,
+                    "blender": capture.blender, "objects": objects.len(), "triangles": count,
+                    "out_of_tile_triangles": captured.excluded, "min_projection_cos": settings.min_projection_cos,
                     "normal_policy": settings.normal_policy, "overlap_policy": settings.overlap_policy,
-                    "materials": capture.materials, "view_names": names,
+                    "materials": captured.materials, "view_names": names,
                     "seconds": capture.elapsed + start.elapsed().as_secs_f64(),
                 }),
             )?;
         } else {
+            let captured = unsafe { collect_scene::<f64, i32>(&capture.meshes, read, true) }?;
+            let faces = captured.faces;
+            let count = faces.positions.len();
+            let mut protected = vec![0; count];
+            let face_shape = [count];
+            let triangle_shape = [count, 3, 3];
+            let normal_shape = [count, 3];
+            let uv_shape = [count, 3, 2];
             let settings: GuideSettings = serde_json::from_slice(&config)?;
-            let (positions, shading, normals, materials, valid) = unsafe {
-                (
-                    from_raw_parts(faces.positions.cast::<[[f64; 3]; 3]>(), count),
-                    from_raw_parts(faces.shading, count * 3),
-                    from_raw_parts(faces.normals.cast::<[f64; 3]>(), count),
-                    from_raw_parts(faces.materials.cast::<i32>(), count),
-                    from_raw_parts(faces.uv_valid, count),
-                )
-            };
-            protect(scope, positions, objects, materials, &mut protected, false)?;
+            protect(
+                scope(&captured.materials)?,
+                &faces.positions,
+                &faces.objects,
+                &faces.materials,
+                &mut protected,
+                false,
+            )?;
             let entries = [
                 (
                     "positions",
-                    NumericArray::new(positions.as_flattened().as_flattened(), &triangle_shape),
+                    NumericArray::new(
+                        faces.positions.as_flattened().as_flattened(),
+                        &triangle_shape,
+                    ),
                 ),
                 (
                     "shading_normals",
-                    NumericArray::new(shading.as_flattened(), &triangle_shape),
+                    NumericArray::new(faces.shading.as_flattened().as_flattened(), &triangle_shape),
                 ),
                 (
                     "polygon_normals",
-                    NumericArray::new(normals.as_flattened(), &normal_shape),
+                    NumericArray::new(faces.normals.as_flattened(), &normal_shape),
                 ),
-                ("object_ids", NumericArray::new(objects, &face_shape)),
-                ("polygon_ids", NumericArray::new(polygons, &face_shape)),
+                ("object_ids", NumericArray::new(&faces.objects, &face_shape)),
+                (
+                    "polygon_ids",
+                    NumericArray::new(&faces.polygons, &face_shape),
+                ),
                 ("protected", NumericArray::flags(&protected, &face_shape)),
-                ("uv_valid", NumericArray::flags(valid, &face_shape)),
-                ("uv", uv),
+                (
+                    "uv_valid",
+                    NumericArray::flags(&faces.uv_valid, &face_shape),
+                ),
+                (
+                    "uv",
+                    NumericArray::new(faces.uv.as_flattened().as_flattened(), &uv_shape),
+                ),
             ];
             write_npz_with_options(
                 &capture.folder.join("surfaces.npz"),
@@ -223,7 +234,7 @@ pub unsafe extern "C" fn arachne_write_blender_surface_capture_v1(
             write_json(
                 &capture.folder.join("guide-input.json"),
                 json!({
-                    "blender": capture.blender, "resolution": settings.resolution, "objects": capture.objects,
+                    "blender": capture.blender, "resolution": settings.resolution, "objects": objects,
                     "triangles": count,
                 }),
             )?;

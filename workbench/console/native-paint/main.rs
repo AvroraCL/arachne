@@ -43,6 +43,8 @@ fn main() -> ExitCode {
             Some(owned_worker::run_legacy_viewport(executable, arguments)),
         [command, executable, arguments @ ..] if command == "run-owned-legacy-migration" =>
             Some(owned_worker::run_legacy_migration(executable, arguments)),
+        [command, console, data, executable, updated] if command == "seed-legacy-demo" =>
+            Some(owned_worker::run_legacy_demo(Path::new(console), Path::new(data), executable, updated.to_str().unwrap_or_default())),
         _ => None,
     };
     if let Some(result) = worker {

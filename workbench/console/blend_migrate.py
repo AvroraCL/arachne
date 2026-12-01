@@ -11,7 +11,7 @@ import bpy
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from blender_uv import uv_property, write_uv_stream
+from blender_uv import read_buffer, uv_property, write_uv_stream
 from blender_shader_nodes import read_blender_plan
 from native_paint_library import native_paint_library
 from viewport_export import export_viewport
@@ -38,13 +38,6 @@ def projection_triangles_kernel():
     return kernel
 
 
-def values(collection, name, typecode, width=1):
-    output = array(typecode, [0]) * (len(collection) * width)
-    if output:
-        collection.foreach_get(name, output)
-    return output
-
-
 def source_triangles(obj, uv_name, material):
     mesh = obj.data
     layer = mesh.uv_layers.active if uv_name == 'active' else mesh.uv_layers.get(uv_name)
@@ -53,8 +46,8 @@ def source_triangles(obj, uv_name, material):
     mesh.calc_loop_triangles()
     slots = array('B', (slot.material is not None and slot.material.name == material
                         for slot in obj.material_slots))
-    polygons = values(mesh.loop_triangles, 'polygon_index', 'i')
-    materials = values(mesh.polygons, 'material_index', 'i')
+    polygons = read_buffer(mesh.loop_triangles, 'polygon_index', 'i')
+    materials = read_buffer(mesh.polygons, 'material_index', 'i')
     source = SourceMesh(triangle_polygons=polygons.buffer_info()[0], triangle_count=len(polygons),
                         polygon_materials=materials.buffer_info()[0], polygon_count=len(materials),
                         target_materials=slots.buffer_info()[0], slot_count=len(slots))
@@ -66,10 +59,10 @@ def source_triangles(obj, uv_name, material):
         return array('f')
 
     uv_data, key = uv_property(layer)
-    positions = values(mesh.vertices, 'co', 'f', 3)
-    uv = values(uv_data, key, 'f', 2)
-    vertices = values(mesh.loop_triangles, 'vertices', 'i', 3)
-    loops = values(mesh.loop_triangles, 'loops', 'i', 3)
+    positions = read_buffer(mesh.vertices, 'co', 'f', 3)
+    uv = read_buffer(uv_data, key, 'f', 2)
+    vertices = read_buffer(mesh.loop_triangles, 'vertices', 'i', 3)
+    loops = read_buffer(mesh.loop_triangles, 'loops', 'i', 3)
     source.positions, source.vertex_count = positions.buffer_info()[0], len(mesh.vertices)
     source.uv, source.uv_count = uv.buffer_info()[0], len(uv_data)
     source.triangle_vertices = vertices.buffer_info()[0]

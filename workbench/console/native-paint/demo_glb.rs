@@ -5,7 +5,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::Path;
 
-const FACES: [[usize; 4]; 6] = [
+pub(crate) const FACES: [[usize; 4]; 6] = [
     [0, 3, 2, 1],
     [4, 5, 6, 7],
     [0, 1, 5, 4],
@@ -13,11 +13,24 @@ const FACES: [[usize; 4]; 6] = [
     [2, 3, 7, 6],
     [3, 0, 4, 7],
 ];
+pub(crate) const HOUSING: [[f64; 3]; 2] = [[-2.0, -1.3, -0.5], [2.0, 1.3, 0.35]];
+pub(crate) const COVER: [[f64; 3]; 2] = [[0.85, 0.5, 0.35], [1.55, 1.05, 0.7]];
+
+pub(crate) fn demo_uv(face: usize) -> [[f64; 2]; 4] {
+    let u = (face % 4) as f64 * 0.25;
+    let v = (face / 4) as f64 * 0.25;
+    [
+        [u + 0.02, v + 0.02],
+        [u + 0.23, v + 0.02],
+        [u + 0.23, v + 0.23],
+        [u + 0.02, v + 0.23],
+    ]
+}
 
 pub fn write_demo_glb(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let mut model = MeshData::default();
-    model.add_box([-2.0, -1.3, -0.5], [2.0, 1.3, 0.35], 0, true);
-    model.add_box([0.85, 0.5, 0.35], [1.55, 1.05, 0.7], 1, false);
+    model.add_box(HOUSING[0], HOUSING[1], 0, true);
+    model.add_box(COVER[0], COVER[1], 1, false);
     let scene = Demo {
         asset: Asset {
             version: "2.0",
@@ -132,16 +145,7 @@ impl MeshData {
 
         let mut attributes = json!({"POSITION":position});
         if with_uv {
-            let uv = (0..6).flat_map(|face| {
-                let u = (face % 4) as f64 * 0.25;
-                let v = (face / 4) as f64 * 0.25;
-                [
-                    [u + 0.02, v + 0.02],
-                    [u + 0.23, v + 0.02],
-                    [u + 0.23, v + 0.23],
-                    [u + 0.02, v + 0.23],
-                ]
-            });
+            let uv = (0..6).flat_map(demo_uv);
             attributes["TEXCOORD_0"] =
                 json!(self.add_accessor(uv.flatten().flat_map(float_bytes), 5126, 24, "VEC2"));
         }

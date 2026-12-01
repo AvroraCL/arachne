@@ -1,5 +1,5 @@
 """Read Blender mesh buffers and transform them for the legacy surface cache."""
-from ctypes import (CFUNCTYPE, POINTER, Structure, byref, c_bool, c_char_p, c_float,
+from ctypes import (CFUNCTYPE, POINTER, Structure, c_bool, c_char_p, c_float,
                     c_int8, c_int32, c_size_t, c_void_p, create_string_buffer)
 from functools import lru_cache
 import json
@@ -8,11 +8,10 @@ from time import monotonic
 
 import bpy
 import bmesh
-import numpy as np
 from mathutils import Vector
 
 from blender_shader_nodes import read_blender_plan
-from blender_uv import uv_property, write_uv_stream
+from blender_uv import read_buffer, uv_property, write_uv_stream
 from native_paint_library import native_paint_library
 
 
@@ -43,19 +42,8 @@ class Surface(Structure):
         ('polygon_normals', c_void_p), ('polygon_slots', c_void_p), ('polygon_count', c_size_t),
         ('corners', c_void_p), ('corner_count', c_size_t),
         ('triangle_vertices', c_void_p), ('triangle_loops', c_void_p), ('triangle_polygons', c_void_p),
-        ('triangle_count', c_size_t), ('slot_count', c_size_t),
-        ('material_slots', c_void_p),
+        ('triangle_count', c_size_t),
     ]
-
-
-class Faces(Structure):
-    _fields_ = [(name, c_void_p) for name in (
-        'positions', 'shading', 'normals', 'uv', 'uv_valid', 'polygons', 'objects', 'materials',
-    )] + [('face_count', c_size_t)]
-
-
-class MaterialOrder(Structure):
-    _fields_ = [('ids', c_void_p), ('used', c_void_p), ('count', c_size_t), ('used_count', c_size_t)]
 
 
 class RayHit(Structure):
@@ -63,34 +51,18 @@ class RayHit(Structure):
 
 
 Point = c_float * 3
+ReadMesh = CFUNCTYPE(c_bool, c_size_t, POINTER(Surface))
 RayQuery = CFUNCTYPE(c_int8, c_size_t, POINTER(Point), POINTER(Point), POINTER(RayHit))
 
 
 @lru_cache(maxsize=1)
 def capture_kernel():
-    write = getattr(native_paint_library(), 'arachne_write_blender_surface_capture_v1', None)
+    write = getattr(native_paint_library(), 'arachne_write_blender_surface_capture_v2', None)
     if write is None:
         raise RuntimeError('缺少 Rust 表面缓存组件，请重新构建原生组件或更新桌面版')
-    write.argtypes = [c_char_p, POINTER(Faces), RayQuery, c_void_p, c_size_t]
+    write.argtypes = [c_char_p, ReadMesh, RayQuery, c_void_p, c_size_t]
     write.restype = c_size_t
     return write
-
-
-@lru_cache(maxsize=1)
-def face_kernel():
-    collect = getattr(native_paint_library(), 'arachne_collect_blender_faces_v2', None)
-    if collect is None:
-        raise RuntimeError('缺少 Rust 三角面提取组件，请重新构建原生组件或更新桌面版')
-    collect.argtypes = [POINTER(Surface), POINTER(Faces), c_int32, POINTER(MaterialOrder)]
-    collect.restype = c_bool
-    return collect
-
-
-def read_buffer(elements, key, dtype, *shape):
-    values = np.empty((len(elements), *shape), dtype=dtype)
-    if len(values):
-        elements.foreach_get(key, values.ravel())
-    return values
 
 
 @lru_cache(maxsize=1)
@@ -123,44 +95,22 @@ def mesh_world_vectors(obj, normal_policy, *, shading=False):
     world_matrix = (c_float * 16)(*(component for row in world for component in row))
     normal_matrix = (c_float * 9)(*(component for row in normal_world for component in row))
 
-    vertices = read_buffer(mesh.vertices, 'co', np.float32, 3)
-    if len(vertices):
-        transform_points(world_matrix, vertices.ctypes.data, len(vertices))
+    vertices = read_buffer(mesh.vertices, 'co', 'f', 3)
+    if vertices:
+        transform_points(world_matrix, vertices.buffer_info()[0], len(mesh.vertices))
 
     def normals(elements):
-        values = read_buffer(elements, 'normal', np.float32, 3)
-        if len(values):
-            transform_normals(normal_matrix, values.ctypes.data, len(values), flip)
+        values = read_buffer(elements, 'normal', 'f', 3)
+        if values:
+            transform_normals(normal_matrix, values.buffer_info()[0], len(elements), flip)
         return values
 
     return vertices, normals(mesh.polygons), normals(mesh.vertices) if shading else None
 
 
-def collect_mesh_faces(obj, layer, normal_policy, arrays, material_slots, object_id, start, order):
-    mesh = obj.data
-    guides = order is None
-    points, polygon_normals, vertex_normals = mesh_world_vectors(obj, normal_policy, shading=guides)
-    values, uv_key = uv_property(layer)
-    corners = read_buffer(values, uv_key, np.float32, 2)
-    triangles = mesh.loop_triangles
-    vertex_ids = read_buffer(triangles, 'vertices', np.int32, 3)
-    loop_ids = read_buffer(triangles, 'loops', np.int32, 3)
-    polygon_ids = read_buffer(triangles, 'polygon_index', np.int32)
-    polygon_slots = read_buffer(mesh.polygons, 'material_index', np.int32)
-    source = Surface(
-        points.ctypes.data, vertex_normals.ctypes.data if guides else None, len(points),
-        polygon_normals.ctypes.data, polygon_slots.ctypes.data, len(polygon_slots),
-        corners.ctypes.data, len(corners), vertex_ids.ctypes.data, loop_ids.ctypes.data,
-        polygon_ids.ctypes.data, len(triangles), len(material_slots) - 1, material_slots.ctypes.data,
-    )
-    out = Faces(*(values[start:].ctypes.data if values is not None else None for values in arrays.values()))
-    if not face_kernel()(byref(source), byref(out), object_id, byref(order) if order is not None else None):
-        raise ValueError('三角面的网格、UV 或材质索引无效')
-    return out.face_count
-
-
-def collect_scene_faces(objects, settings, *, guides=False):
+def mesh_sources(objects, settings, guides):
     layers = []
+    sources = []
     for obj in objects:
         if guides and (any(mod.show_viewport for mod in obj.modifiers) or obj.instance_type != 'NONE'):
             raise RuntimeError('Apply geometry modifiers/instances in a separate asset copy first: ' + obj.name)
@@ -171,41 +121,23 @@ def collect_scene_faces(objects, settings, *, guides=False):
             raise RuntimeError('Missing UV layer: ' + obj.name)
         obj.data.calc_loop_triangles()
         layers.append(layer)
+        sources.append({'name': obj.name, 'triangles': len(obj.data.loop_triangles),
+                        'slots': [slot.material.name if slot.material is not None else None
+                                  for slot in obj.material_slots]})
+    return layers, sources
 
-    catalog = read_blender_plan('arachne_blender_surface_materials_v1', {'guides': guides, 'slots': [
-        [slot.material.name if slot.material is not None else None for slot in obj.material_slots]
-        for obj in objects
-    ]})
-    materials = catalog['names']
-    if guides:
-        order = None
-    else:
-        ids = np.full(len(materials), -1, dtype=np.int32)
-        used = np.empty(len(materials), dtype=np.int32)
-        order = MaterialOrder(ids.ctypes.data, used.ctypes.data, len(materials))
 
-    count = sum(len(obj.data.loop_triangles) for obj in objects)
-    precision = np.float64 if guides else np.float32
-    arrays = {
-        'positions': np.empty((count, 3, 3), precision),
-        'shading': np.empty((count, 3, 3), precision) if guides else None,
-        'normals': np.empty((count, 3), precision),
-        'uv': np.empty((count, 3, 2), np.float32),
-        'uv_valid': np.empty(count, np.bool_ if guides else np.uint8),
-        'polygons': np.empty(count, np.int32),
-        'objects': np.empty(count, np.int32),
-        'materials': np.empty(count, np.int32 if guides else np.int16),
-    }
-    faces = 0
-    for object_id, (obj, layer, slots) in enumerate(zip(objects, layers, catalog['slots'])):
-        if len(obj.data.loop_triangles):
-            faces += collect_mesh_faces(obj, layer, settings['normal_policy'], arrays,
-                                        np.asarray(slots, dtype=np.int32), object_id, faces, order)
-    if not faces:
-        raise RuntimeError('No triangles' if guides else 'No valid UV triangles in the 0–1 tile')
-    if order is not None:
-        materials = [materials[index] for index in used[:order.used_count]]
-    return {name: values[:faces] for name, values in arrays.items() if values is not None}, materials, count - faces
+def mesh_buffers(obj, layer, normal_policy, guides):
+    mesh = obj.data
+    points, polygon_normals, vertex_normals = mesh_world_vectors(obj, normal_policy, shading=guides)
+    values, uv_key = uv_property(layer)
+    triangles = mesh.loop_triangles
+    buffers = (points, vertex_normals, polygon_normals, read_buffer(mesh.polygons, 'material_index', 'i'),
+               read_buffer(values, uv_key, 'f', 2), read_buffer(triangles, 'vertices', 'i', 3),
+               read_buffer(triangles, 'loops', 'i', 3), read_buffer(triangles, 'polygon_index', 'i'))
+    p, v, n, s, uv, ids, loops, polys = (data.buffer_info()[0] if data else None for data in buffers)
+    return Surface(p, v, len(mesh.vertices), n, s, len(mesh.polygons), uv, len(values),
+                   ids, loops, polys, len(triangles)), buffers
 
 
 def capture_scene(folder, *, guides=False):
@@ -221,11 +153,23 @@ def capture_scene(folder, *, guides=False):
         raise RuntimeError('Supported model formats: .obj and .blend')
     objects = projection_objects(settings, remove_excluded=not guides)
     write_uv_stream(folder / 'original-uv-before.bin', objects)
-    faces, materials, excluded = collect_scene_faces(objects, settings, guides=guides)
-    count = len(faces['positions'])
-    buffers = Faces(*(faces[name].ctypes.data if name in faces else None
-                      for name, _ in Faces._fields_[:-1]), count)
+    layers, sources = mesh_sources(objects, settings, guides)
     failure = []
+    buffers = None
+
+    @ReadMesh
+    def read_mesh(index, target):
+        nonlocal buffers
+        buffers = None
+        if not target:
+            return True
+        try:
+            target[0], buffers = mesh_buffers(objects[index], layers[index], settings['normal_policy'], guides)
+            return True
+        except BaseException as error:
+            failure.append(error)
+            return False
+
     callback = RayQuery()
     if not guides:
         scene = bpy.context.scene
@@ -249,16 +193,16 @@ def capture_scene(folder, *, guides=False):
                 return -1
 
     request = json.dumps({
-        'folder': str(folder), 'objects': [obj.name for obj in objects], 'materials': materials,
-        'blender': bpy.app.version_string, 'excluded_triangles': excluded, 'elapsed': monotonic() - start,
+        'folder': str(folder), 'meshes': sources,
+        'blender': bpy.app.version_string, 'elapsed': monotonic() - start,
         'handles': [] if guides else [obj.as_pointer() for obj in objects],
     }).encode('utf-8')
     error = create_string_buffer(4096)
-    size = capture_kernel()(request, byref(buffers), callback, error, len(error))
+    size = capture_kernel()(request, read_mesh, callback, error, len(error))
     if failure:
         raise failure[0]
     if size:
         raise ValueError(error.raw[:size].decode('utf-8', 'replace'))
     write_uv_stream(folder / 'original-uv-after.bin', objects)
     print(('guide geometry' if guides else 'projection geometry') +
-          ' objects=%d triangles=%d' % (len(objects), count), flush=True)
+          ' objects=%d' % len(objects), flush=True)
