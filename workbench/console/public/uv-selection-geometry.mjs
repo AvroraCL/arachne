@@ -1067,6 +1067,21 @@ export function validateWarpGeometry(warp){
 }
 export const editWarpMesh=request=>projectJSON('edit_warp_mesh',request);
 
+export function createImageWarpDraft({mode,original}){
+  requireKernel();
+  const draft=withKernelBytes(encoder.encode(JSON.stringify({mode,original})),(pointer,length)=>
+    kernel.new_image_warp(pointer,length));
+  if(!draft)throw Error('无法打开图层变形');
+  const read=result=>kernelReply(result,readProjectJSON);
+  return {
+    view:()=>read(kernel.image_warp_view(draft)),
+    command:request=>withKernelBytes(encoder.encode(JSON.stringify(request)),(pointer,length)=>
+      read(kernel.image_warp_command(draft,pointer,length))),
+    move:([x,y],shift)=>read(kernel.move_image_warp(draft,x,y,shift)),
+    close:()=>kernel.free_image_warp(draft)
+  };
+}
+
 export function sampleWarpGeometry(warp,points,inverse,allowOutside){
   const {buffer,offset,kind,nu,nv}=warpBuffer(warp,points.length);
   writePairs(buffer,offset,points);

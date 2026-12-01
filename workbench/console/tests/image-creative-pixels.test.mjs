@@ -16,7 +16,7 @@ import {imageDocumentOperation} from '../public/image-documents.mjs';
 import {imageBlendModes,newImageAdjustment} from '../public/image-adjustments.mjs';
 import {writeDisplayRGB,workingHexToLab,labToWorkingHex} from '../public/image-display-rgb.mjs';
 import {createSmoothMesh,dragWarpPoint,imagePlacement,imageQuadTransform,insertWarpLine,smoothMesh,switchWarpMode,validImageWarp,warpMesh,warpPoint,warpPoints} from '../public/image-warp.mjs';
-import {projectWarpOverlay} from '../public/uv-selection-geometry.mjs';
+import {createImageWarpDraft,projectWarpOverlay} from '../public/uv-selection-geometry.mjs';
 
 // Embedded Windows Python excludes the working directory. Search test helpers
 // after the installed compositor and its dependencies.
@@ -462,6 +462,31 @@ test('adding warp rows and columns resamples the existing surface and selects th
   const resized=createSmoothMesh(4,row.warp);
   assert.deepEqual(resized.points[18],warpPoint(row.warp,[.75,.75]));
   assert.deepEqual(switchWarpMode('distort',resized).points,[[0,0],[1,0],[1,1],[0,1]]);
+});
+
+test('warp draft keeps the last valid position and records one history edit per drag',()=>{
+  const original=createSmoothMesh(2),draft=createImageWarpDraft({mode:'distort',original});
+  try{
+    const before=draft.command({action:'startDrag',index:4,point:[.5,.5]});
+    assert.equal(before.changed,false);
+    const first=draft.move([.54,.48],false);
+    const second=draft.move([.59,.54],true);
+    assert.deepEqual(first.warp,dragWarpPoint(original,4,[.54,.48],[.5,.5],false));
+    assert.deepEqual(second.warp,dragWarpPoint(original,4,[.59,.54],[.5,.5],true));
+    assert.equal(second.canUndo,false);
+    const folded=draft.move([1.1,1.1],false);
+    assert.equal(folded.invalid,true);
+    assert.deepEqual(folded.warp,second.warp);
+    assert.equal(draft.command({action:'endDrag'}).canUndo,true);
+    const undone=draft.command({action:'travel',redo:false});
+    assert.deepEqual(undone.warp,original);
+    assert.equal(undone.canUndo,false);
+    assert.deepEqual(draft.command({action:'travel',redo:true}).warp,second.warp);
+    const cleared=draft.command({action:'reset'});
+    assert.equal(cleared.reset,true);
+    assert.equal(cleared.changed,true);
+    assert.deepEqual(draft.command({action:'travel',redo:false}).warp,second.warp);
+  }finally{draft.close();}
 });
 
 test('batch warp, projective CSS placement and mesh picking agree at edges',()=>{

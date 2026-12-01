@@ -2,9 +2,11 @@
 
 use super::placement::{placed_image_point, Affine};
 use super::Point;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
+
+pub(super) mod session;
 
 const MESH: u32 = 1;
 const SMOOTH: u32 = 2;
@@ -302,11 +304,16 @@ fn valid_geometry(kind: u32, points: &[Point], u: &[f64], v: &[f64]) -> bool {
     }
 }
 
+#[derive(Clone, PartialEq, Serialize)]
 struct SavedGeometry {
+    mode: String,
+    #[serde(skip)]
     kind: u32,
-    points: Vec<Point>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     u: Vec<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     v: Vec<f64>,
+    points: Vec<Point>,
 }
 
 impl SavedGeometry {
@@ -317,7 +324,8 @@ impl SavedGeometry {
 
 fn saved_warp(value: &Value) -> Option<SavedGeometry> {
     let fields = value.as_object()?;
-    let kind = match value["mode"].as_str()? {
+    let mode = value["mode"].as_str()?;
+    let kind = match mode {
         "mesh" => MESH,
         "smooth" => SMOOTH,
         "skew" | "distort" | "perspective" => 0,
@@ -349,7 +357,7 @@ fn saved_warp(value: &Value) -> Option<SavedGeometry> {
         .iter()
         .map(crate::drawing_validation::vector::<2>)
         .collect::<Option<_>>()?;
-    Some(SavedGeometry { kind, points, u, v })
+    Some(SavedGeometry { mode: mode.into(), kind, points, u, v })
 }
 
 pub(super) fn valid_saved_warp(value: &Value) -> bool {
@@ -685,8 +693,8 @@ pub unsafe extern "C" fn drag_image_warp_control(
     count: usize,
     mode: u32,
     index: usize,
-    mut x: f64,
-    mut y: f64,
+    x: f64,
+    y: f64,
     start_x: f64,
     start_y: f64,
     relative: bool,
@@ -696,7 +704,15 @@ pub unsafe extern "C" fn drag_image_warp_control(
         return false;
     }
     let points = unsafe { from_raw_parts_mut(data, count) };
-    if relative {
+    drag_control(points, mode, index, [x, y], relative.then_some([start_x, start_y]), shift);
+    true
+}
+
+fn drag_control(
+    points: &mut [Point], mode: u32, index: usize, [mut x, mut y]: Point,
+    start: Option<Point>, shift: bool,
+) {
+    if let Some([start_x, start_y]) = start {
         let [u, v] = points[index];
         x = u + x - start_x;
         y = v + y - start_y;
@@ -721,7 +737,6 @@ pub unsafe extern "C" fn drag_image_warp_control(
             points[neighbor][axis] -= delta[axis];
         }
     }
-    true
 }
 
 /// # Safety

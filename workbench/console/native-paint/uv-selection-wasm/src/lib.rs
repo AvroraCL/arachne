@@ -641,6 +641,40 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn new_image_warp(pointer: *const u8, length: usize) -> *mut super::warp::session::Session {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        super::warp::session::Session::open(bytes)
+            .map_or(std::ptr::null_mut(), |draft| Box::into_raw(Box::new(draft)))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn free_image_warp(draft: *mut super::warp::session::Session) {
+        drop(unsafe { Box::from_raw(draft) });
+    }
+
+    #[no_mangle]
+    pub extern "C" fn image_warp_view(draft: &super::warp::session::Session) -> u64 {
+        reply(&draft.view())
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn image_warp_command(
+        draft: &mut super::warp::session::Session, pointer: *const u8, length: usize,
+    ) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match draft.command(bytes) {
+            Ok(view) => reply(&view),
+            Err(error) => reply(&serde_json::json!({"error":error})),
+        }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn move_image_warp(draft: &mut super::warp::session::Session, x: f64, y: f64, shift: bool) -> u64 {
+        draft.move_drag([x, y], shift);
+        reply(&draft.view())
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn process_drawing_style(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::drawing_style::process(bytes))
