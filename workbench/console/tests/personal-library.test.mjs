@@ -4,7 +4,7 @@ import {defaultLibraryMaterial,defaultBrushGraph,validateLibraries} from '../pub
 import {makeGraphNode} from '../public/material-graph.mjs';
 import {newMaskEffect} from '../public/paint-mask-effects.mjs';
 import {validateProjectPaint} from '../paint.mjs';
-import {applySmartMaterial} from '../smart-material.mjs';
+import {applySmartMaterial,captureSmartMaterial} from '../smart-material.mjs';
 function fixture(t){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-personal-unit-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const docs=new Map(['a','b'].map(id=>[id,{id,revision:0,workflowType:'pbr_paint',paint:{base:{color:'#888888',metallic:0,roughness:.5},layers:[],assets:{},materials:{},brushes:{}}}]));
@@ -236,4 +236,50 @@ test('smart material reserves document names by UTF-16 length and resolves impor
   assert.equal(paint.imageDocuments[maps.color].name,name.slice(0,96)+' · 2');
   assert.equal(paint.imageDocuments[maps.roughness].name,name.slice(0,96)+' · 3');
   assert.equal(preset.documents.one.name,name);
+});
+
+
+test('smart material preserves nested drawings, stroke payloads and assets through capture and placement',()=>{
+  const paint={
+    layers:[
+      {id:'outside',kind:'group',name:'外部'},
+      {id:'group',kind:'group',parentId:'outside',name:'材质'},
+      {id:'paint',kind:'paint',parentId:'group',name:'笔迹',mask:'shared',
+        strokes:[{strokeBlock:'saved payload',count:2}],documentMaps:{color:'outer'}}
+    ],
+    imageDocuments:{
+      outer:{name:'文档\uD83D',layers:[{embedded:{documentId:'inner'}}],selections:[{coverage:'selection'}]},
+      inner:{name:'源稿',layers:[{asset:'shared',raster:'raster',cloneSources:['clone'],
+        selectionSources:['selection'],brushSources:['brush']}]}
+    }
+  };
+  const {preset,dependencies}=captureSmartMaterial(paint,'group');
+  assert.equal(preset.layers[0].parentId,null);
+  assert.deepEqual(preset.layers[1],paint.layers[2]);
+  assert.deepEqual(Object.keys(preset.documents),['outer','inner']);
+  assert.deepEqual(preset.documents,paint.imageDocuments);
+  assert.deepEqual(dependencies,['shared','selection','raster','clone','brush']);
+  assert.equal(paint.layers[1].parentId,'outside');
+  const target={assets:{},layers:[{id:'target',kind:'group',name:'目标',locked:true}],imageDocuments:{}};
+  const placement={targetId:'target',zone:'inside'};
+  let counter=0;
+  const copyId=()=>`copy-${++counter}`;
+  assert.throws(()=>applySmartMaterial(target,preset,'副本',placement,copyId),/放置位置.*锁定/);
+  assert.equal(target.layers.length,1);
+  assert.deepEqual(target.imageDocuments,{});
+  target.layers[0].locked=false;
+  const name='已放置\uD83D';
+  const id=applySmartMaterial(target,preset,name,placement,copyId);
+  const [,group,layer]=target.layers;
+  assert.deepEqual([group.id,group.parentId,group.name,layer.parentId],[id,'target',name,id]);
+  assert.deepEqual(layer.strokes,preset.layers[1].strokes);
+  const document=target.imageDocuments[layer.documentMaps.color];
+  assert.equal(document.name,preset.documents.outer.name);
+  assert.deepEqual(document.selections,preset.documents.outer.selections);
+  const nested=document.layers[0].embedded.documentId;
+  assert.notEqual(nested,'inner');
+  assert.deepEqual(target.imageDocuments[nested],preset.documents.inner);
+  assert.equal(preset.documents.outer.layers[0].embedded.documentId,'inner');
+  paint.layers[2].strokes[0].bindings=['original'];
+  assert.throws(()=>captureSmartMaterial(paint,'group'),/笔迹.*绑定原模型/);
 });

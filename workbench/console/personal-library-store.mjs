@@ -4,7 +4,7 @@ import {constants as bufferLimits} from 'node:buffer';
 import {spawnSync} from 'node:child_process';
 import {libraryDependencies,libraryOperation} from './public/paint-library.mjs';
 import {applyPlacedMaterial} from './paint.mjs';
-import {captureSmartMaterial,applySmartMaterial,smartMaterialAssets} from './smart-material.mjs';
+import {captureSmartMaterial,applySmartMaterial} from './smart-material.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 
 const failure=(message,status=400,extra={})=>Object.assign(Error(message),{status,...extra});
@@ -30,11 +30,12 @@ export function createPersonalLibrary({root,readProject,projectFolder,commitProj
     indexOperation('checkSave',{revision});
     const doc=project(projectId,projectRevision);
     key(resourceId);
-    const preset=kind==='smartMaterials'?captureSmartMaterial(doc.paint,resourceId):null;
+    const captured=kind==='smartMaterials'?captureSmartMaterial(doc.paint,resourceId):null;
+    const preset=captured?.preset;
     const graphResource=kind==='materials'||kind==='brushes';
     const sourceRecord=preset?.layers[0]??(graphResource?doc.paint[kind]?.[resourceId]:undefined);
-    const dependencies=preset?[...smartMaterialAssets(preset)]:
-      sourceRecord?libraryDependencies(kind,sourceRecord.graph,doc.paint.assets):[];
+    const dependencies=captured?.dependencies??
+      (sourceRecord?libraryDependencies(kind,sourceRecord.graph,doc.paint.assets):[]);
     const id=crypto.randomUUID();
     const capture={id,kind,resourceId,name,sourceRecord,dependencies,assets:doc.paint.assets,
       updated:new Date().toISOString(),smartLayers:preset?.layers.map(layer=>({kind:layer.kind,visible:layer.visible,color:layer.values?.color}))};

@@ -347,7 +347,7 @@ mod wasm {
     #[no_mangle]
     pub unsafe extern "C" fn plan_smart_material(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
-        reply(&layer_batch::plan_smart_material(bytes))
+        reply_bytes(layer_batch::plan_smart_material(bytes))
     }
 
     #[no_mangle]
