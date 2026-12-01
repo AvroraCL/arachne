@@ -20,7 +20,7 @@ struct Expectation {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct Color {
+struct Color {
     id: String,
     primaries: [f32; 8],
 }
@@ -198,15 +198,19 @@ pub(crate) fn stage_path_trace_exr(
     output: Option<&Path>,
     [width, height]: [u32; 2],
     bit_depth: u8,
-    color: Color,
+    space: &str,
 ) -> Result<String, Box<dyn std::error::Error>> {
+    let color = crate::render_exr_spaces::exr_space(space).ok_or("未知的 OpenEXR 输出颜色空间")?;
     let spec = Expectation {
         width,
         height,
         bit_depth,
         channels: ["R", "G", "B", "A"].map(str::to_owned).into(),
         compression: 0,
-        color: Some(color),
+        color: Some(Color {
+            id: space.into(),
+            primaries: color.primaries.map(|value| value as f32),
+        }),
         fingerprint: true,
     };
     check(input, &spec, output)?

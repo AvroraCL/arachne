@@ -5,7 +5,6 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {chromium} from 'playwright-core';
 import {paintToolsExecutable} from './paint-tools.mjs';
-import {defaultExrSpace,exrSpaces} from './public/render-exr-color.mjs';
 export {pathTraceOptions} from './cycles-options.mjs';
 
 const run=promisify(execFile);
@@ -55,7 +54,7 @@ export async function renderPathTrace(input,files,{signal,onSample,registerBrows
     });
     await page.exposeFunction('reportRenderSample',onSample);
     await page.goto(origin);
-    const {width,height,bitDepth,pngSpace,exrSpace=defaultExrSpace,fileFormat}=input.settings;
+    const {width,height,bitDepth,pngSpace,exrSpace,fileFormat}=input.settings;
     const exr=fileFormat==='OPEN_EXR';
     const waitForDownload=name=>page.waitForEvent('download',{
       predicate:file=>file.suggestedFilename()===name,timeout:0
@@ -73,8 +72,7 @@ export async function renderPathTrace(input,files,{signal,onSample,registerBrows
       const output=pngFile??path.join(scratch,'render.png');
       const source=await linear?.path();
       const request={scanlines:await png.path(),png:output,resolution:input.region?.output??[width,height],
-        bitDepth,pngSpace,linear:source?{file:source,output:exrFile,
-          color:{id:exrSpace,primaries:exrSpaces[exrSpace].primaries}}:undefined};
+        bitDepth,pngSpace,linear:source?{file:source,output:exrFile,colorSpace:exrSpace}:undefined};
       signal?.throwIfAborted();
       const {stdout}=await run(paintToolsExecutable(),['pack-path-trace-artifacts',JSON.stringify(request)],
         {signal,windowsHide:true}).catch(error=>{

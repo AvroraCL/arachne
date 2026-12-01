@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
-import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {crc32,deflateSync,inflateSync} from 'node:zlib';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {renderPngBytes,writeRenderPng} from '../render-png-bytes.mjs';
 import {validateCyclesOutput} from '../cycles-output.mjs';
+import {publishPathTraceOutput} from '../file-fingerprint.mjs';
 import {normalizeDeliveryOptions,deliveryEditorValues,updateDeliveryOptions,captureDeliverySettings,captureRenderPreset,checkRenderPreset,renderPresetPreferences,createRenderPreferences,sameDeliveryCamera,editRenderBookmarks,checkedRenderBookmarks,renderBookmarkLimit} from '../public/paint-delivery-options.mjs';
 import {cyclesOptions,resolvePaintRenderSettings} from '../cycles-options.mjs';
 import {pendingRenderFor} from '../public/paint-render-results.mjs';
@@ -147,6 +148,48 @@ test('render delivery checks the actual cropped PNG header and takes EXR metadat
   assert.throws(()=>processPathTraceDelivery({...request,worker:{...worker,samples:4}},header),/冻结的出图设置/);
   header[24]=16;
   assert.throws(()=>processPathTraceDelivery(request,header),/冻结的出图设置/);
+});
+test('render publication rejects altered model and secondary texture files',async t=>{
+  if(!existsSync(paintToolsPath()))return t.skip('请先构建 Rust 工作台工具');
+  const root=await mkdtemp(path.join(os.tmpdir(),'arachne-render-publish-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const [pending,destination,primary,secondary]=['pending','out','primary','secondary'].map(name=>path.join(root,name));
+  await Promise.all([pending,primary,secondary].map(folder=>mkdir(folder)));
+  const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const preview=Buffer.from('89504e470d0a1a0a0000000d4948445200000080000000600806','hex');
+  const map=Buffer.from(preview);
+  map.writeUInt32BE(4096,16);map.writeUInt32BE(4096,20);
+  const model=Buffer.from('frozen model bytes'),modelFile=path.join(root,'model.glb');
+  const maps=['f_16xl_BaseColor.png','f_16xl_metallic.png','f_16xl_roughness.png'];
+  const report={revision:7,resolution:[4096,4096],uv_unchanged:true,protectedTexelsWritten:0,
+    conflictTexelsWritten:0,assetFingerprints:[],bindingFingerprint:'frozen',
+    files:Object.fromEntries(maps.map(name=>[name,digest(map)]))};
+  for(const folder of [primary,secondary]){
+    await Promise.all(maps.map(name=>writeFile(path.join(folder,name),map)));
+    await writeFile(path.join(folder,'report.json'),JSON.stringify(report));
+  }
+  await writeFile(path.join(pending,'render.png'),preview);
+  const request={pending,destination,render:{action:'finish',revision:7,
+    settings:{width:128,height:96,samples:1,camera,fileFormat:'PNG',bitDepth:8,transparent:true},
+    scene:{lighting:null,appearance:null,optics:null},worker:{camera,samples:1,pngSha256:digest(preview)},
+    proof:{modelSha256:digest(model),uvSha256:digest(model),textures:{},textureSets:{}}},
+    bakes:[primary,secondary].map(folder=>({folder,report,expected:{revision:7,draft:false,
+      assetFingerprints:[],bindingFingerprint:'frozen',allowLegacyFiles:true}})),
+    inputs:[{file:modelFile,sha256:digest(model),changed:'登记模型在出图过程中变化'}]};
+  const secondaryMap=path.join(secondary,maps[2]);
+  await writeFile(modelFile,model);
+  await writeFile(secondaryMap,Buffer.concat([map,Buffer.from('changed')]));
+  await assert.rejects(()=>publishPathTraceOutput(request),/预览贴图尺寸或指纹变化/);
+  await assert.rejects(readFile(path.join(destination,'render.png')),{code:'ENOENT'});
+  await writeFile(secondaryMap,map);
+  await writeFile(modelFile,'changed');
+  await assert.rejects(()=>publishPathTraceOutput(request),/登记模型在出图过程中变化/);
+  await assert.rejects(readFile(path.join(pending,'validation.json')),{code:'ENOENT'});
+  await writeFile(modelFile,model);
+  const validation=await publishPathTraceOutput(request);
+  assert.deepEqual(JSON.parse(await readFile(path.join(destination,'validation.json'),'utf8')),validation);
+  assert.equal(digest(await readFile(path.join(destination,'render.png'))),validation.pngSha256);
+  await assert.rejects(readFile(path.join(pending,'render.png')),{code:'ENOENT'});
 });
 test('render texture budgets keep source extents and reduce only oversized uploads',()=>{
   const limits={width:384,height:384,maxEdge:8192,maxLayers:32,software:false};

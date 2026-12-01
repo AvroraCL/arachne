@@ -128,7 +128,10 @@ mod transfer;
 #[path = "../../working_display.rs"]
 mod working_display;
 mod working_colors;
+#[path = "../../render_exr_spaces.rs"]
+mod render_exr_spaces;
 mod render_output;
+#[path = "../../path_trace_delivery.rs"]
 mod path_trace_delivery;
 #[path = "../../png_header.rs"]
 mod png_header;

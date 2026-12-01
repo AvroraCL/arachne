@@ -151,7 +151,7 @@ impl BakeFailure {
     }
 }
 
-fn check_file(check: &Check, buffer: &mut [u8]) -> Result<(), Reason> {
+pub(crate) fn check_file(check: &Check, buffer: &mut [u8]) -> Result<(), Reason> {
     File::open(&check.file)
         .map_err(Reason::from)
         .and_then(|file| verify_reader(file, check, buffer))

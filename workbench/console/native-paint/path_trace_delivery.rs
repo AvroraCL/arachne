@@ -1,10 +1,9 @@
 //! Resolve the frozen render scene and accept the staged renderer output.
 use super::{
-    material_graph::asset_id,
+    file_hash::valid_sha256,
     png_header::png_size_matches,
-    render_output::exr_space,
+    render_exr_spaces::{exr_space, DEFAULT_EXR},
     render_region::{normalized_pixels, output_size, valid_normalized},
-    working_display::DEFAULT_EXR,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -187,7 +186,7 @@ fn finish(
             .camera
             .as_ref()
             .is_some_and(|camera| camera != &worker.camera)
-        || !asset_id(&worker.png_sha256)
+        || !valid_sha256(&worker.png_sha256)
     {
         return Err(INVALID);
     }
@@ -219,7 +218,7 @@ fn finish(
             Some(id) => (id, exr_space(id).ok_or(INVALID)?.label),
             None => (DEFAULT_EXR, "scene-linear sRGB"),
         };
-        if !asset_id(&sha256) {
+        if !valid_sha256(&sha256) {
             return Err(INVALID);
         }
         report["colorSpace"] = json!(label);
@@ -231,7 +230,7 @@ fn finish(
     Ok(report)
 }
 
-pub(super) fn process(bytes: &[u8], header: &[u8]) -> Value {
+pub fn process(bytes: &[u8], header: &[u8]) -> Value {
     serde_json::from_slice(bytes)
         .map_err(|_| INVALID)
         .and_then(|request| match request {

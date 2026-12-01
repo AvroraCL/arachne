@@ -17,7 +17,7 @@ import {pinSurfaceInputs,validateSurfaceBindings} from './paint-surface-bindings
 import {modelFingerprint,validateModelState,prepareModelGeometry,preparePaintGeometry,surfaceWorkerFingerprint} from './project-model.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import {sha256File,verifyFileBatch,paintBakeFiles} from './file-fingerprint.mjs';
+import {sha256File,verifyFileBatch,paintBakeFiles,publishPathTraceOutput} from './file-fingerprint.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {constants as buffers} from 'node:buffer';
@@ -1049,9 +1049,11 @@ export async function savePaintText(doc,{revision,text,placement,layerId,documen
   });
 }
 
+const documentPaintChecks=doc=>[...registeredChecks(doc),...Object.keys(doc.paint.assets).map(id=>
+  ({file:assetPath(doc,id),sha256:id,changed:'涂装素材指纹变化'}))];
+
 export async function verifyPaint(doc,{signal}={}){
-  const assets=Object.keys(doc.paint.assets).map(id=>({file:assetPath(doc,id),sha256:id,changed:'涂装素材指纹变化'}));
-  await verifyFileBatch([...registeredChecks(doc),...assets],{signal});
+  await verifyFileBatch(documentPaintChecks(doc),{signal});
   if(doc.modeling)validateModelState(doc.modeling);
   return paintBinding(doc);
 }
@@ -1178,9 +1180,12 @@ export async function checkPaintPreview(doc,j,options){
   return folder;
 }
 export async function verifyPaintBake(doc,report,folder,{draft=false,binding,signal}={}){
-  const expected=bakeExpectation(doc,draft,binding??await verifyPaint(doc,{signal}),
-    report?.bakeFingerprint===undefined?undefined:paintBakeFingerprint(doc));
+  const {expected}=frozenPaintBake(doc,report,folder,binding??await verifyPaint(doc,{signal}),draft);
   await paintBakeFiles({action:'verify',folder,report,...expected},{signal});
+}
+function frozenPaintBake(doc,report,folder,binding,draft=false){
+  return {folder,report,expected:bakeExpectation(doc,draft,binding,
+    report?.bakeFingerprint===undefined?undefined:paintBakeFingerprint(doc))};
 }
 export const bakeExpectation=(doc,draft,bindingFingerprint,bakeFingerprint)=>({
   draft,revision:doc.revision,assetFingerprints:Object.keys(doc.paint.assets),
@@ -1276,18 +1281,20 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
     },files,{signal,registerBrowser,pngFile,exrFile:path.join(pending,'render.exr'),onSample:sample=>{
       if(!signal?.aborted)update(j,{progress:{phase:'sample',sample,total:settings.samples}});
     }});
-    const {header,sha256:pngSha256}=result.stagedPng;
-    render=processPathTraceDelivery({action:'finish',revision:doc.revision,settings,scene,bookmark,
-      worker:{camera:result.camera,samples:result.samples,textureSampling:result.textureSampling,pngSha256,exrSha256:result.exrSha256},
+    const publication={action:'finish',revision:doc.revision,settings,scene,bookmark,
+      worker:{camera:result.camera,samples:result.samples,textureSampling:result.textureSampling,pngSha256:result.stagedPng.sha256,exrSha256:result.exrSha256},
       proof:{modelSha256:model.sha256,uvSha256:model.uvSha256,materialFingerprint:report.materialFingerprint,
         textures,textureSets:textureSetHashes}
-    },header);
-    await verifyPaintBake(doc,report,input,{binding,signal});
-    await verifyPaint(doc,{signal});
-    if(await sha256File(model.file,{signal})!==model.sha256)throw Error('登记模型在出图过程中变化');
-    atomic(path.join(pending,'validation.json'),render);
-    signal?.throwIfAborted();
-    fs.renameSync(pending,out);
+    };
+    if(doc.modeling)validateModelState(doc.modeling);
+    const bakes=[frozenPaintBake(doc,report,input,binding)];
+    for(const [name,{report}] of Object.entries(textureSetBakes??{})){
+      const scoped=textureSetDocument(doc,name);
+      bakes.push(frozenPaintBake(scoped,report,path.join(input,setBakeDirectory(name)),paintBinding(scoped)));
+    }
+    render=await publishPathTraceOutput({pending,destination:out,render:publication,bakes,
+      inputs:[...documentPaintChecks(doc),{file:model.file,sha256:model.sha256,
+        changed:'登记模型在出图过程中变化'}]},{signal});
   }finally{await fsp.rm(pending,{recursive:true,force:true});}
   signal?.throwIfAborted();
   return render;

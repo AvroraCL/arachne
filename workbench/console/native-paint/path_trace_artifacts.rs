@@ -1,9 +1,6 @@
 //! Seal the browser renderer's scanlines and linear image for delivery.
 
-use crate::{
-    render_exr::{stage_path_trace_exr, Color},
-    render_png::write_render_png,
-};
+use crate::{render_exr::stage_path_trace_exr, render_png::write_render_png};
 use serde::{Deserialize, Serialize};
 use std::{fs::File, io::Read, path::PathBuf};
 
@@ -14,7 +11,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 struct Linear {
     file: PathBuf,
     output: Option<PathBuf>,
-    color: Color,
+    color_space: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -68,7 +65,10 @@ pub fn pack_path_trace_artifacts(request: &str) -> Result<Artifacts> {
                 linear.output.as_deref(),
                 request.resolution,
                 request.bit_depth.unwrap_or(16),
-                linear.color,
+                linear
+                    .color_space
+                    .as_deref()
+                    .unwrap_or(crate::render_exr_spaces::DEFAULT_EXR),
             )
         })
         .transpose()?;

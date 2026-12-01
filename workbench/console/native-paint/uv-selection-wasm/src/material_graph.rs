@@ -221,12 +221,7 @@ pub(super) fn color(value: &Value) -> bool {
         .is_some_and(|s| s.len() == 6 && s.bytes().all(|c| c.is_ascii_hexdigit()))
 }
 
-pub(super) fn asset_id(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-}
+pub(super) use crate::file_hash::valid_sha256 as asset_id;
 
 fn in_range(value: &Value, min: f64, max: f64) -> bool {
     value.as_f64().is_some_and(|n| (min..=max).contains(&n))

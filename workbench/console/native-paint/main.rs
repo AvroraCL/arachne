@@ -10,6 +10,7 @@ mod local_workbench;
 mod mcp;
 mod model_build_request;
 mod owned_worker;
+mod path_trace_publish;
 mod paint_archive;
 mod personal_library_files;
 mod personal_library_index;
@@ -68,6 +69,8 @@ fn main() -> ExitCode {
             }
         }
         [command] if command == "verify-files" => file_checks::verify(io::stdin().lock(), io::stdout().lock()),
+        [command] if command == "publish-path-trace-output" =>
+            path_trace_publish::run(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "paint-bake-files" => file_checks::paint_bake_files(io::stdin().lock(), io::stdout().lock()),
         [command, file] if command == "file-sha256" => {
             match arachne_paint::file_hash::file_sha256(Path::new(file)) {

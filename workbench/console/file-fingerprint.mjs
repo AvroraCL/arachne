@@ -48,6 +48,12 @@ export async function paintBakeFiles(request,{signal}={}){
   return result;
 }
 
+export async function publishPathTraceOutput(request,{signal}={}){
+  const result=await fileBatch('publish-path-trace-output',request,signal,'正式出图核验',{maxBuffer:buffers.MAX_STRING_LENGTH});
+  if(result.error)throw Error(result.error);
+  return result.render;
+}
+
 export async function sha256File(file,{signal}={}){
   signal?.throwIfAborted();
   try{

@@ -12,7 +12,6 @@ pub(crate) fn output_size(
     }
 }
 
-#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) fn valid_normalized([left, top, right, bottom]: [f64; 4]) -> bool {
     [left, top, right, bottom]
         .into_iter()
@@ -21,7 +20,6 @@ pub(crate) fn valid_normalized([left, top, right, bottom]: [f64; 4]) -> bool {
         && bottom - top >= 0.002
 }
 
-#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) fn normalized_pixels(
     [width, height]: [u32; 2],
     [left, top, right, bottom]: [f64; 4],

@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 type Matrix = [f64; 9];
 
 pub(crate) const IDENTITY: Matrix = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
-pub(crate) const DEFAULT_EXR: &str = "lin_rec709_scene";
+pub(crate) use crate::render_exr_spaces::DEFAULT_EXR;
 
 pub(crate) struct Profile {
     pub id: &'static str,
