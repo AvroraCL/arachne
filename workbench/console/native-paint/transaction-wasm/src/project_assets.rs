@@ -2,79 +2,49 @@
 use crate::{
     file_hash::digest_hex,
     font_metadata::{inspect_font, FontMetadata},
-    output,
+    font_registration::{font_filename, valid_font_metadata},
+    png_header::{be, dimensions},
     transaction::{
-        clear_stage, create_stage, prepare_directory, replace, valid_digest,
-        Failure, HostReader,
+        clear_stage, create_stage, prepare_directory, replace, valid_digest, write, Failure,
+        HostReader,
     },
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::{
-    io::{self, BufRead, BufReader, Read},
-    slice::from_raw_parts,
-};
+use sha2::{Digest, Sha256};
+use std::io::{self, BufRead, BufReader, Read};
 
-const PNG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 const FONT_LIMIT: usize = 32 * 1024 * 1024;
 
-// Node owns the upload buffer. Checksum primitives read directly from it
-// without copying full-resolution PNGs into WebAssembly memory.
-#[link(wasm_import_module = "assets")]
-extern "C" {
-    fn read_bytes(offset: usize, destination: *mut u8, length: usize);
-    fn checksum(offset: usize, length: usize) -> u32;
-    fn fingerprint(destination: *mut u8);
-    fn same_bytes(offset: usize, candidate: *const u8, length: usize) -> bool;
-    fn write_buffer(path: *const u8, length: usize) -> i32;
+fn upload_id(bytes: &[u8]) -> String {
+    digest_hex(Sha256::digest(bytes))
 }
 
-fn read_buffer<const N: usize>(offset: usize) -> [u8; N] {
-    let mut bytes = [0; N];
-    unsafe { read_bytes(offset, bytes.as_mut_ptr(), N) };
-    bytes
-}
-
-fn be(bytes: &[u8]) -> u32 {
-    u32::from_be_bytes(bytes.try_into().expect("four PNG header bytes"))
-}
-
-fn upload_id() -> String {
-    let mut hash = [0; 32];
-    unsafe { fingerprint(hash.as_mut_ptr()) };
-    digest_hex(hash)
-}
-
-fn dimensions(header: &[u8; 26]) -> Option<[u32; 2]> {
-    header
-        .starts_with(PNG)
-        .then(|| [be(&header[16..20]), be(&header[20..24])])
-}
-
-fn complete_png(length: usize) -> Option<[u32; 2]> {
-    if length < 45 {
+fn complete_png(bytes: &[u8]) -> Option<[u32; 2]> {
+    if bytes.len() < 45 {
         return None;
     }
-    let header = read_buffer::<26>(0);
-    let size = dimensions(&header)?;
+    let header = bytes[..26].try_into().ok()?;
+    let size = dimensions(header)?;
     if &header[8..16] != b"\0\0\0\rIHDR" || !size.iter().all(|n| (1..=8192).contains(n)) {
         return None;
     }
     let mut offset = 8usize;
     let mut image_data = false;
-    while offset.checked_add(12)? <= length {
-        let chunk = read_buffer::<8>(offset);
+    while offset.checked_add(12)? <= bytes.len() {
+        let chunk = &bytes[offset..offset + 8];
         let count = be(&chunk[..4]) as usize;
         let end = (offset + 8).checked_add(count)?;
         let following = end.checked_add(4)?;
-        if following > length
-            || unsafe { checksum(offset + 4, count + 4) } != be(&read_buffer::<4>(end))
+        if following > bytes.len()
+            || crc32fast::hash(&bytes[offset + 4..end]) != be(&bytes[end..following])
         {
             return None;
         }
         match &chunk[4..] {
             b"IDAT" if count != 0 => image_data = true,
-            b"IEND" => return (count == 0 && image_data && following == length).then_some(size),
+            b"IEND" => {
+                return (count == 0 && image_data && following == bytes.len()).then_some(size)
+            }
             _ => (),
         }
         offset = following;
@@ -82,20 +52,20 @@ fn complete_png(length: usize) -> Option<[u32; 2]> {
     None
 }
 
-fn describe(input: &[u8]) -> Option<Vec<u8>> {
+fn describe(input: &[u8], bytes: &[u8]) -> Option<Vec<u8>> {
     #[derive(Serialize)]
     struct Asset {
         id: String,
         width: u32,
         height: u32,
     }
-    let (length, limit): (usize, usize) = serde_json::from_slice(input).ok()?;
-    if length > limit {
+    let limit: usize = serde_json::from_slice(input).ok()?;
+    if bytes.len() > limit {
         return None;
     }
-    let [width, height] = complete_png(length)?;
+    let [width, height] = complete_png(bytes)?;
     serde_json::to_vec(&Asset {
-        id: upload_id(),
+        id: upload_id(bytes),
         width,
         height,
     })
@@ -107,37 +77,26 @@ struct Destination<'a> {
     id: &'a str,
     file: &'a str,
     existing: bool,
-    length: usize,
 }
 
-fn matches_upload(mut file: HostReader, length: usize) -> std::io::Result<bool> {
-    let mut buffer = vec![0; length.clamp(1, 256 * 1024)];
+fn matches_upload(mut file: HostReader, bytes: &[u8]) -> std::io::Result<bool> {
+    let mut buffer = vec![0; bytes.len().clamp(1, 256 * 1024)];
     let mut offset = 0;
     loop {
         let count = file.read(&mut buffer)?;
         if count == 0 {
-            return Ok(offset == length);
+            return Ok(offset == bytes.len());
         }
-        if offset + count > length || !unsafe { same_bytes(offset, buffer.as_ptr(), count) } {
+        if bytes.get(offset..offset + count) != Some(&buffer[..count]) {
             return Ok(false);
         }
         offset += count;
     }
 }
 
-fn font_filename(id: &str, file: &str) -> bool {
-    ["ttf", "otf"]
-        .iter()
-        .any(|extension| file == format!("font-{id}.{extension}"))
-}
-
-fn store(input: &[u8], font: bool) -> Result<(), Failure> {
-    let Destination {
-        id,
-        file,
-        existing,
-        length,
-    } = serde_json::from_slice(input).map_err(|_| Failure::Invalid)?;
+fn store(input: &[u8], bytes: &[u8], font: bool) -> Result<(), Failure> {
+    let Destination { id, file, existing } =
+        serde_json::from_slice(input).map_err(|_| Failure::Invalid)?;
     let valid_file = if font {
         font_filename(id, file)
     } else {
@@ -149,7 +108,7 @@ fn store(input: &[u8], font: bool) -> Result<(), Failure> {
     let destination = format!("assets/{file}");
     if existing {
         if let Some(file) = HostReader::open(&destination)? {
-            if matches_upload(file, length).map_err(|_| Failure::Host)? {
+            if matches_upload(file, bytes).map_err(|_| Failure::Host)? {
                 return Ok(());
             }
         }
@@ -157,34 +116,12 @@ fn store(input: &[u8], font: bool) -> Result<(), Failure> {
     prepare_directory("assets")?;
     let stage = create_stage()?;
     let temporary = format!("{stage}/asset");
-    let result = if unsafe { write_buffer(temporary.as_ptr(), temporary.len()) } == 0 {
-        replace(&temporary, &destination)
-    } else {
-        Err(Failure::Host)
-    };
+    let result = write(&temporary, bytes, false).and_then(|()| replace(&temporary, &destination));
     clear_stage(&stage, result.is_err());
     result
 }
 
-fn valid_font_metadata(metadata: &FontMetadata) -> bool {
-    fn valid_name(name: &str) -> bool {
-        !name.is_empty()
-            && name.encode_utf16().count() <= 256
-            && !name.bytes().any(|byte| byte < 32 || byte == 127)
-    }
-    valid_name(&metadata.family)
-        && valid_name(&metadata.style)
-        && metadata
-            .weights
-            .iter()
-            .any(|(weight, _)| *weight == metadata.weight)
-        && metadata
-            .weights
-            .iter()
-            .all(|(weight, name)| (1..=1000).contains(weight) && valid_name(name))
-}
-
-fn describe_font(input: &[u8]) -> Option<Vec<u8>> {
+fn describe_font(input: &[u8], bytes: &[u8]) -> Option<Vec<u8>> {
     #[derive(Serialize)]
     struct Font {
         id: String,
@@ -192,7 +129,7 @@ fn describe_font(input: &[u8]) -> Option<Vec<u8>> {
         #[serde(flatten)]
         metadata: FontMetadata,
     }
-    let (name, length): (Option<String>, usize) = serde_json::from_slice(input).ok()?;
+    let name: Option<String> = serde_json::from_slice(input).ok()?;
     let extension = name
         .as_deref()
         .and_then(|name| name.rsplit_once('.'))
@@ -206,69 +143,24 @@ fn describe_font(input: &[u8]) -> Option<Vec<u8>> {
     let Some(extension) = extension else {
         return invalid_upload();
     };
-    if !(12..=FONT_LIMIT).contains(&length)
-        || !matches!(&read_buffer::<4>(0), b"\x00\x01\x00\x00" | b"OTTO")
+    if !(12..=FONT_LIMIT).contains(&bytes.len())
+        || !matches!(&bytes[..4], b"\x00\x01\x00\x00" | b"OTTO")
     {
         return invalid_upload();
     }
-    let mut bytes = vec![0; length];
-    unsafe { read_bytes(0, bytes.as_mut_ptr(), length) };
-    let Ok(metadata) = inspect_font(&bytes) else {
+    let Ok(metadata) = inspect_font(bytes) else {
         return Some(br#""invalidMetadata""#.to_vec());
     };
     if !valid_font_metadata(&metadata) {
         return Some(br#""invalidRecord""#.to_vec());
     }
-    let id = upload_id();
+    let id = upload_id(bytes);
     serde_json::to_vec(&Font {
         file: format!("font-{id}.{extension}"),
         id,
         metadata,
     })
     .ok()
-}
-
-fn check_font(input: &[u8]) -> Option<Vec<u8>> {
-    let (id, mut entry): (&str, Value) = serde_json::from_slice(input).ok()?;
-    let file = entry.as_object_mut()?.remove("file")?;
-    let metadata = serde_json::from_value::<FontMetadata>(entry).ok()?;
-    (valid_digest(id) && font_filename(id, file.as_str()?) && valid_font_metadata(&metadata))
-        .then(|| b"true".to_vec())
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-enum Snapshot {
-    Ready,
-    InvalidId,
-    Missing,
-    InvalidPng,
-}
-
-fn snapshot(input: &[u8]) -> Result<Snapshot, Failure> {
-    let (id, grayscale): (&str, bool) =
-        serde_json::from_slice(input).map_err(|_| Failure::Invalid)?;
-    if !valid_digest(id) {
-        return Ok(Snapshot::InvalidId);
-    }
-    let Some(mut file) = HostReader::open(&format!("assets/paint-{id}.png"))? else {
-        return Ok(Snapshot::Missing);
-    };
-    let mut header = [0; 26];
-    match file.read_exact(&mut header) {
-        Ok(()) => (),
-        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
-            return Ok(Snapshot::InvalidPng)
-        }
-        Err(_) => return Err(Failure::Host),
-    }
-    let valid =
-        dimensions(&header) == Some([4096, 4096]) && (!grayscale || header[24..26] == [8, 0]);
-    Ok(if valid {
-        Snapshot::Ready
-    } else {
-        Snapshot::InvalidPng
-    })
 }
 
 fn same_contents(left: HostReader, right: HostReader) -> io::Result<bool> {
@@ -320,26 +212,17 @@ fn publish_prepared_assets(bytes: &[u8]) -> Result<(), Failure> {
     Ok(())
 }
 
-/// # Safety
-/// Input is readable for length initialized bytes.
-#[no_mangle]
-pub unsafe extern "C" fn project_asset_call(
-    operation: u32,
-    input: *const u8,
-    length: usize,
-) -> u64 {
-    let bytes = unsafe { from_raw_parts(input, length) };
-    output(match operation {
-        0 => describe(bytes),
-        1 | 5 => store(bytes, operation == 5).ok().map(|_| b"true".to_vec()),
-        2 => snapshot(bytes)
+pub(crate) fn request(action: &str, args: &[u8], upload: &[u8]) -> Option<Vec<u8>> {
+    match action {
+        "describe-png" => describe(args, upload),
+        "install-png" | "install-font" => store(args, upload, action == "install-font")
             .ok()
-            .and_then(|status| serde_json::to_vec(&status).ok()),
-        3 => describe_font(bytes),
-        4 => check_font(bytes),
-        6 => publish_prepared_assets(bytes)
+            .map(|()| b"true".to_vec()),
+        "describe-font" => describe_font(args, upload),
+        "publish-assets" => publish_prepared_assets(args)
             .ok()
-            .map(|_| b"true".to_vec()),
+            .map(|()| b"true".to_vec()),
+        "publish-slot-assets" => crate::slot_assets::install(args),
         _ => None,
-    })
+    }
 }

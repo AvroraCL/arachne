@@ -1,7 +1,7 @@
 //! Dispatch native storage calls. The caller keeps the project mutation and
 //! its revision check on the same service thread.
 
-use crate::{history, project_catalog, transaction as files};
+use crate::{history, project_assets, project_catalog, transaction as files};
 use files::Failure;
 use serde_json::value::RawValue;
 use std::{
@@ -27,8 +27,15 @@ impl StorageError {
 fn call(root: &Path, request: &[u8]) -> Result<Option<Vec<u8>>, StorageError> {
     let (action, args): (&str, &RawValue) =
         serde_json::from_slice(request).map_err(|_| StorageError::invalid())?;
-    let args = args.get().as_bytes();
-    let (result, error) = files::with_root(root, || execute(action, args));
+    call_in(root, action, || execute(action, args.get().as_bytes()))
+}
+
+fn call_in(
+    root: &Path,
+    action: &str,
+    operation: impl FnOnce() -> Result<Option<Vec<u8>>, Failure>,
+) -> Result<Option<Vec<u8>>, StorageError> {
+    let (result, error) = files::with_root(root, operation);
     if matches!(result, Err(Failure::Invalid)) {
         let (code, message) = match action {
             "recover" | "save" => (
@@ -57,8 +64,22 @@ fn call(root: &Path, request: &[u8]) -> Result<Option<Vec<u8>>, StorageError> {
 pub fn run(root: &Path) -> io::Result<()> {
     let mut request = Vec::new();
     io::stdin().lock().read_to_end(&mut request)?;
+    write_reply(call(root, &request))
+}
+
+pub fn run_asset_upload(root: &Path, action: &str, args: &[u8], length: usize) -> io::Result<()> {
+    let mut data = Vec::new();
+    data.try_reserve_exact(length).map_err(io::Error::other)?;
+    data.resize(length, 0);
+    io::stdin().lock().read_exact(&mut data)?;
+    write_reply(call_in(root, action, || {
+        Ok(project_assets::request(action, args, &data))
+    }))
+}
+
+fn write_reply(result: Result<Option<Vec<u8>>, StorageError>) -> io::Result<()> {
     let mut output = io::stdout().lock();
-    match call(root, &request) {
+    match result {
         Ok(Some(value)) => {
             output.write_all(b"[")?;
             output.write_all(&value)?;
@@ -87,6 +108,7 @@ fn execute(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
             Ok(history::request(operation, request.get().as_bytes()))
         }
         "recover" => files::recover("").map(flag),
+        "publish-assets" | "publish-slot-assets" => Ok(project_assets::request(action, args, &[])),
         "save" | "publish" | "replace" => {
             let (left, right): (String, String) =
                 serde_json::from_slice(args).map_err(|_| Failure::Invalid)?;

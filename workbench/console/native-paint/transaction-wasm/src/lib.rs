@@ -12,9 +12,10 @@ mod document_dimensions;
 #[allow(dead_code)]
 #[path = "../../file_hash.rs"]
 mod file_hash;
-#[cfg(target_arch = "wasm32")]
+#[allow(dead_code)]
 #[path = "../../font_metadata.rs"]
 mod font_metadata;
+mod font_registration;
 #[cfg(not(target_arch = "wasm32"))]
 mod history;
 #[cfg(not(target_arch = "wasm32"))]
@@ -30,13 +31,14 @@ mod live_frame;
 mod preview_queue;
 #[cfg(target_arch = "wasm32")]
 mod preview_reply;
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(target_arch = "wasm32"))]
 mod project_assets;
+mod png_header;
 #[cfg(not(target_arch = "wasm32"))]
 mod project_catalog;
 #[cfg(target_arch = "wasm32")]
 mod project_snapshot;
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(target_arch = "wasm32"))]
 mod slot_assets;
 mod transaction;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -51,7 +53,7 @@ pub use transaction::*;
 #[cfg(not(target_arch = "wasm32"))]
 mod storage;
 #[cfg(not(target_arch = "wasm32"))]
-pub use storage::run;
+pub use storage::{run, run_asset_upload};
 
 // The low and high words return a wasm32 allocation and its exact length.
 #[cfg(target_arch = "wasm32")]

@@ -1,13 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {hash as hashBytes} from 'node:crypto';
-import {crc32} from 'node:zlib';
 import {execFileSync} from 'node:child_process';
 import {constants as buffers} from 'node:buffer';
 import {paintToolsExecutable} from './paint-tools.mjs';
 
 export const invalidProjectTransaction=()=>Object.assign(Error('工程的待恢复保存记录损坏，原文件已保留'),{status:422,code:'EINVALIDPROJECT'});
-let kernel,active,previewChunk,assetBuffer;
+let kernel,active,previewChunk;
 
 const view=(address,length)=>Buffer.from(kernel.memory.buffer,address,length);
 const file=(address,length)=>path.join(active.folder,view(address,length).toString('utf8'));
@@ -79,23 +77,13 @@ const preview={
   copy_header(address,start,count){previewChunk.copy(view(address,count),0,start,start+count);}
 };
 
-const assets={
-  read_bytes(offset,address,length){assetBuffer.copy(view(address,length),0,offset,offset+length);},
-  checksum(offset,length){return crc32(assetBuffer.subarray(offset,offset+length));},
-  fingerprint(address){view(address,32).set(hashBytes('sha256',assetBuffer,'buffer'));},
-  same_bytes(offset,address,length){return assetBuffer.subarray(offset,offset+length).equals(view(address,length));},
-  write_buffer(address,length){
-    return host(()=>{fs.writeFileSync(file(address,length),assetBuffer,{flag:'wx'});return 0;});
-  }
-};
-
 function projectKernel(){
   if(!kernel){
     try{
       const module=new WebAssembly.Module(fs.readFileSync(new URL('./public/project-transaction-kernel.wasm',import.meta.url)));
       const clock={valid_timestamp:(address,length)=>Number(Number.isFinite(Date.parse(view(address,length).toString('utf8'))))};
       const text={compare_local:(a,aLength,b,bLength)=>view(a,aLength).toString('utf8').localeCompare(view(b,bLength).toString('utf8'))};
-      kernel=new WebAssembly.Instance(module,{files,clock,preview,assets,text}).exports;
+      kernel=new WebAssembly.Instance(module,{files,clock,preview,text}).exports;
     }catch(cause){throw Error('无法加载 Rust 工程保存组件，请重新构建或更新桌面版',{cause});}
   }
   return kernel;
@@ -205,34 +193,37 @@ export function callProjectFileKernel(folder,entry,operation,input,consume){
   }finally{active=null;}
 }
 
-function projectAsset(operation,request,bytes,folder){
-  const args=['project_asset_call',operation,Buffer.from(JSON.stringify(request)),value=>JSON.parse(value.toString('utf8'))];
-  assetBuffer=bytes;
-  try{return folder===undefined?callProjectKernel(...args):callProjectFileKernel(folder,...args);}
-  finally{assetBuffer=null;}
-}
-
-export const describeProjectPng=(bytes,limit)=>projectAsset(0,[bytes.length,limit],bytes);
-export const installProjectPng=(folder,entry,existing,bytes)=>
-  projectAsset(1,{id:entry.id,file:entry.file,existing:Boolean(existing),length:bytes.length},bytes,folder);
-export const publishProjectPreparedAssets=(folder,staging,assets)=>
-  projectAsset(6,[staging,assets],null,folder);
-export const checkProjectPngSnapshot=(folder,id,grayscale)=>projectAsset(2,[id,grayscale],null,folder);
-export const describeProjectFont=(name,bytes)=>projectAsset(3,[name,bytes.length],bytes);
-export const validProjectFont=(id,entry)=>projectAsset(4,[id,entry]);
-export const installProjectFont=(folder,id,file,existing,bytes)=>
-  projectAsset(5,{id,file,existing:Boolean(existing),length:bytes.length},bytes,folder);
-
-export function callProjectStorage(folder,action,args){
-  const output=execFileSync(paintToolsExecutable(),['project-storage',folder],{
-    input:JSON.stringify([action,args]),encoding:'utf8',windowsHide:true,
-    maxBuffer:buffers.MAX_STRING_LENGTH,
+function runStorage(args,input){
+  const output=execFileSync(paintToolsExecutable(),args,{
+    input,encoding:'utf8',windowsHide:true,maxBuffer:buffers.MAX_STRING_LENGTH,
   });
   const reply=JSON.parse(output);
   if(Array.isArray(reply))return reply[0];
   if(reply.code==='EINVALIDPROJECTTRANSACTION')throw invalidProjectTransaction();
   throw Object.assign(Error(reply.message),{code:reply.code});
 }
+
+export const callProjectStorage=(folder,action,args)=>
+  runStorage(['project-storage',folder],JSON.stringify([action,args]));
+
+const uploadProjectAsset=(folder,action,args,bytes)=>
+  runStorage(['project-asset-upload',folder,action,JSON.stringify(args),String(bytes.length)],bytes);
+
+export const describeProjectPng=(bytes,limit)=>uploadProjectAsset('.','describe-png',limit,bytes);
+export const installProjectPng=(folder,{id,file},existing,bytes)=>
+  uploadProjectAsset(folder,'install-png',{id,file,existing:Boolean(existing)},bytes);
+export const publishProjectPreparedAssets=(folder,staging,assets)=>
+  callProjectStorage(folder,'publish-assets',[staging,assets]);
+export const installProjectSlotAssets=(folder,stage,files)=>
+  callProjectStorage(folder,'publish-slot-assets',{stage,files});
+export const checkProjectPngSnapshot=(folder,id,grayscale)=>
+  callProjectFileKernel(folder,'project_png_snapshot',0,Buffer.from(JSON.stringify([id,grayscale])),
+    bytes=>JSON.parse(bytes.toString('utf8')));
+export const describeProjectFont=(name,bytes)=>uploadProjectAsset('.','describe-font',name,bytes);
+export const validProjectFont=(id,entry)=>
+  callProjectKernel('project_font_check',0,Buffer.from(JSON.stringify([id,entry])),()=>true);
+export const installProjectFont=(folder,id,file,existing,bytes)=>
+  uploadProjectAsset(folder,'install-font',{id,file,existing:Boolean(existing)},bytes);
 
 export const listProjectRecords=(folder,includeSource=false)=>callProjectStorage(folder,'catalog',includeSource);
 

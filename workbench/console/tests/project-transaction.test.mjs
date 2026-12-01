@@ -228,17 +228,16 @@ test('PNG assets are installed atomically, can repair existing files, and verify
   assert.equal(installProjectPng(dir,{...entry,file:'../other.png'},false,image),undefined);
   assert.equal(checkProjectPngSnapshot(dir,'../bad',true),'invalidId');
   assert.equal(checkProjectPngSnapshot(dir,entry.id,true),'invalidPng');
-  const rename=fs.renameSync;
-  const failure=t.mock.method(fs,'renameSync',(source,target)=>{
-    if(target===destination)throw Object.assign(Error('simulated permission error'),{code:'EACCES'});
-    return rename(source,target);
-  });
   assert.equal(installProjectPng(dir,entry,true,image),true);
-  fs.writeFileSync(destination,'damaged');
-  assert.throws(()=>installProjectPng(dir,entry,true,image),{code:'EACCES'});
-  assert.equal(fs.readFileSync(destination,'utf8'),'damaged');
+  fs.unlinkSync(destination);
+  fs.mkdirSync(destination);
+  const blocked=path.join(destination,'keep');
+  fs.writeFileSync(blocked,'previous content');
+  assert.throws(()=>installProjectPng(dir,entry,false,image));
+  assert.equal(fs.readFileSync(blocked,'utf8'),'previous content');
   assert.ok(!fs.readdirSync(dir).some(name=>name.startsWith('.save-')));
-  failure.mock.restore();
+  fs.rmSync(destination,{recursive:true});
+  fs.writeFileSync(destination,'damaged');
   assert.equal(installProjectPng(dir,entry,true,image),true);
   assert.deepEqual(fs.readFileSync(destination),image);
   fs.unlinkSync(destination);

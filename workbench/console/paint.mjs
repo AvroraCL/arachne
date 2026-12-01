@@ -27,7 +27,7 @@ import {ROOT,list,read,commit,forkProject,projectDir,hash,atomic} from './store.
 import {resolveSource} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
 import {seedGlbSlotMaps,installGlbRegistration} from './model-registration.mjs';
-import {callProjectFileKernel,describeProjectPng,installProjectPng,checkProjectPngSnapshot,publishProjectPreparedAssets,
+import {installProjectSlotAssets,describeProjectPng,installProjectPng,checkProjectPngSnapshot,publishProjectPreparedAssets,
   describeProjectFont,validProjectFont,installProjectFont} from './project-transaction.mjs';
 import {primitiveRegistration} from './primitive-model.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
@@ -380,8 +380,7 @@ export function editPaint(doc,{revision,operations,strokeRequestId},registered,t
     if(textureSeeds){
       const files=Array.from(textureSeeds.slots.values(),({directory,paint})=>
         [directory,Object.keys(paint.assets)]);
-      const input=Buffer.from(JSON.stringify({stage:path.basename(textureSeeds.folder),files}));
-      if(!callProjectFileKernel(projectDir(doc.id),'slot_asset_call',0,input,()=>true))
+      if(!installProjectSlotAssets(projectDir(doc.id),path.basename(textureSeeds.folder),files))
         throw Error('无法安装原材质贴图');
     }
     if(receipt)edited.strokeSaveReceipts=processStrokeQueue({check:'appendReceipt',receipt,receipts:next.strokeSaveReceipts??[]});

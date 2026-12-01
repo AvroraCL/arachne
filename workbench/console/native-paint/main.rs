@@ -264,6 +264,17 @@ fn main() -> ExitCode {
             arachne_paint::extract_mesh_mask(Path::new(source), mode, color).map_err(Into::into)
                 .and_then(|png| std::fs::write(Path::new(output), png).map_err(Into::into))
         }
+        [command, folder, action, metadata, length] if command == "project-asset-upload" => {
+            let request = action.to_str().zip(metadata.to_str())
+                .zip(length.to_str().and_then(|length| length.parse::<usize>().ok()));
+            match request {
+                Some(((action, metadata), length)) =>
+                    arachne_project_transaction::run_asset_upload(
+                        Path::new(folder), action, metadata.as_bytes(), length,
+                    ).map_err(Into::into),
+                None => Err("工程素材请求无效".into()),
+            }
+        }
         [command, folder] if command == "project-storage" =>
             arachne_project_transaction::run(Path::new(folder)).map_err(Into::into),
         [command, path] if command == "hold-service-lock" => service_lock::hold(Path::new(path)).map_err(Into::into),
