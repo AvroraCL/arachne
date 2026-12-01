@@ -37,7 +37,7 @@ import {renderSceneObjects} from './render-scene-objects.mjs';
 import {renderPathTrace} from './path-trace-render.mjs';
 import {applyProjectRender,isProjectRenderCommand,normalizeProjectRender} from './public/paint-delivery-options.mjs';
 import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,
-  validateSelectionTransform,validateSavedMaterialSelection,validateSelectionSample,validatePaintStroke,planFileUpload,planDocumentExport,
+  validateSelectionTransform,validateArchivedMaterialLayers,validateSelectionSample,validatePaintStroke,planFileUpload,planDocumentExport,
   validateMaterialStackProperties,materialStackSchema,applyMaterialLayers,validateStrokeStorage,processTextureSets,processMaterialDelivery,
   processPaintFingerprint} from './public/uv-selection-geometry.mjs';
 import {layerIsVisible,layerLockOwner,materialMaskFields} from './public/paint-layer-tree.mjs';
@@ -59,7 +59,7 @@ const fields=(patch,keys)=>{
   if(!patch||typeof patch!=='object'||Array.isArray(patch)||Object.keys(patch).some(k=>!keys.includes(k)))throw Error('不支持的属性');
   return patch;
 };
-const {folderFields,layerFields,defaultValues}=materialStackSchema();
+const {defaultValues}=materialStackSchema();
 const patchKeys=patch=>patch&&typeof patch==='object'&&!Array.isArray(patch)?Object.keys(patch):null;
 const revisionError=doc=>Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
 const ranged=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
@@ -1057,29 +1057,6 @@ export async function verifyPaint(doc,{signal}={}){
   if(doc.modeling)validateModelState(doc.modeling);
   return paintBinding(doc);
 }
-function validateRestoredLayers(layers){
-  if(!Array.isArray(layers)||layers.length>64)throw Error('图层数量无效');
-  const validId=id=>typeof id==='string'&&/^[\w-]{1,100}$/.test(id);
-  for(const layer of layers){
-    const common=['id','kind','parentId'];
-    fields(layer,layer?.kind==='group'?[...common,...folderFields,'maskStrokes']:[...common,...layerFields,'strokes','maskStrokes','text','surfaceBinding']);
-    if(!validId(layer.id)||(layer.parentId!=null&&!validId(layer.parentId)))throw Error('图层编号无效');
-    for(const key of ['strokes','maskStrokes']){
-      if(layer[key]===undefined)continue;
-      const isMask=key==='maskStrokes';
-      if((!isMask&&layer.kind!=='paint')||!Array.isArray(layer[key]))
-        throw Error('图层笔触无效');
-      function validateStroke(stroke){
-        if(!isMask&&(stroke?.transformUV!==undefined||stroke?.clearUV!==undefined))validateSavedMaterialSelection(stroke);
-        else validatePaintStroke(stroke,isMask);
-      }
-      for(const stroke of layer[key]){
-        if(isStrokeBlock(stroke))for(const item of unpackStrokeBlock(stroke,{mask:isMask,spatial:true}))validateStroke(item);
-        else validateStroke(stroke);
-      }
-    }
-  }
-}
 async function restoreArchiveFiles(args,fallback,{input,signal,maxBuffer=256*1024}={}){
   signal?.throwIfAborted();
   const task=renderTextFile(paintToolsExecutable(),args,{windowsHide:true,timeout:120_000,maxBuffer,signal});
@@ -1103,12 +1080,9 @@ export async function restorePaint(archive,scratch){
     }));
   const {geometry}=manifest;
   const {base,baseChannels,layers,assets,textFonts:projectFonts,surfaceBindings,materialGraph,materials,brushes,imageDocuments,objectNames,sourceMaterials,textureSets}=manifest.paint;
-  validateRestoredLayers(layers);
+  validateArchivedMaterialLayers(layers,textureSets);
   const paint={base,...(projectFonts?{textFonts:projectFonts}:{}),...(imageDocuments?{imageDocuments}:{}),...(baseChannels!==undefined?{baseChannels}:{}),layers,assets,...(materials?{materials}:{}),...(brushes?{brushes}:{}),...(materialGraph?{materialGraph}:{}),...(surfaceBindings?{surfaceBindings}:{})};
-  if(textureSets!==undefined){
-    for(const name of checkedTextureSetNames(textureSets))validateRestoredLayers(textureSets[name].layers);
-    paint.textureSets=textureSets;
-  }
+  if(textureSets!==undefined)paint.textureSets=textureSets;
   if(sourceMaterials!==undefined)paint.sourceMaterials=sourceMaterials;
   if(objectNames!==undefined){validateObjectNames(objectNames);paint.objectNames=objectNames;}
   Object.assign(paint,normalizeProjectRender(manifest.paint,true));

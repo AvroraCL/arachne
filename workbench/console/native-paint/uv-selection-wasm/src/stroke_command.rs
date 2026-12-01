@@ -61,7 +61,7 @@ pub extern "C" fn valid_brush_settings(
         && breaks <= 64
 }
 
-fn valid_stamp(stamp: &[f64], uv: bool) -> bool {
+pub(super) fn valid_stamp(stamp: &[f64], uv: bool) -> bool {
     if uv {
         return matches!(stamp.len(), 2 | 3) && stamp.iter().copied().all(unit);
     }

@@ -1175,6 +1175,8 @@ export const validateSelectionTransform=(value,image=false)=>
   projectJSON('validate_selection_edit',{action:'transform',value,image});
 export const validateSavedMaterialSelection=value=>
   projectJSON('validate_selection_edit',{action:'storedMaterial',value});
+export const validateArchivedMaterialLayers=(layers,textureSets)=>
+  projectJSON('validate_archived_material_layers',{layers,textureSets});
 export const validateSelectionSample=value=>
   projectJSON('validate_selection_edit',{action:'sample',value});
 

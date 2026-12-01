@@ -157,6 +157,14 @@ mod texture_presets;
 #[path = "../../texture_archive_plan.rs"]
 mod texture_archive_plan;
 mod stroke_command;
+#[cfg(target_arch = "wasm32")]
+mod archive_layers;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../stroke_inflate.rs"]
+mod stroke_inflate;
+#[cfg(target_arch = "wasm32")]
+#[path = "../../stroke_payload.rs"]
+mod stroke_payload;
 #[path = "../../stroke_format.rs"]
 mod stroke_format;
 mod stroke_queue;
@@ -557,6 +565,12 @@ mod wasm {
     pub unsafe extern "C" fn validate_paint_stroke(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::paint_stroke::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn validate_archived_material_layers(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::archive_layers::process(bytes))
     }
 
     #[no_mangle]

@@ -9,8 +9,10 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+base64.workspace = true
 earcut = "=0.4.11"
 encoding_rs.workspace = true
+flate2.workspace = true
 i_overlay = "=9.1.0"
 indexmap.workspace = true
 serde.workspace = true

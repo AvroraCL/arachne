@@ -247,7 +247,7 @@ pub(super) fn material_selection_stroke(
     Ok(json!({"transformUV":transform}))
 }
 
-fn saved_material_selection(value: &Value) -> Result<(), &'static str> {
+pub(super) fn saved_material_selection(value: &Value) -> Result<(), &'static str> {
     let fields = value.as_object().ok_or(ATTRIBUTES)?;
     if let Some(transform) = fields.get("transformUV") {
         if fields.len() != 1 {

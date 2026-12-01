@@ -74,8 +74,10 @@ dependencies = [
 name = "arachne_uv_selection"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
  "earcut",
  "encoding_rs",
+ "flate2",
  "i_overlay",
  "indexmap",
  "serde",

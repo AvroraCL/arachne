@@ -13,7 +13,7 @@ const IMAGE_PENDING: &str = "待压实的图像笔触过多，请分批保存";
 
 pub(crate) type Group = (bool, Vec<Value>);
 
-fn block(header: &Value, mask: bool, spatial: bool) -> Result<(), &'static str> {
+pub(super) fn block(header: &Value, mask: bool, spatial: bool) -> Result<(), &'static str> {
     let fields = header["fields"].as_array().ok_or(BLOCK)?;
     let count = header["count"]
         .as_u64()

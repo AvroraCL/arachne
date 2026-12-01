@@ -2,6 +2,8 @@
 
 #[path = "../../stroke_inflate.rs"]
 mod stroke_inflate;
+#[path = "../../stroke_payload.rs"]
+mod stroke_payload;
 #[path = "../../file_hash.rs"]
 #[allow(dead_code)]
 mod file_hash;
@@ -11,14 +13,13 @@ mod surface_rebind;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use flate2::{write::GzEncoder, Compression};
-use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
 use std::io::Write;
 use std::mem::MaybeUninit;
 use std::ptr::slice_from_raw_parts_mut;
 use std::slice::from_raw_parts;
-use stroke_inflate::{inflate, MAX_BYTES, MAX_ENCODED, MAX_STROKES};
+use stroke_inflate::{MAX_BYTES, MAX_ENCODED, MAX_STROKES};
+use stroke_payload::inspect;
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,29 +30,6 @@ struct Block {
     bindings: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     inverted: Option<bool>,
-}
-
-fn inspect(json: &[u8]) -> Option<(usize, Vec<String>)> {
-    let strokes: Vec<IndexMap<String, &RawValue>> = serde_json::from_slice(json).ok()?;
-    if !(1..=MAX_STROKES).contains(&strokes.len()) {
-        return None;
-    }
-    let mut bindings = Vec::new();
-    for stroke in &strokes {
-        if stroke.contains_key("strokeBlock") {
-            return None;
-        }
-        if let Some(value) = stroke.get("surfaceBinding") {
-            if matches!(value.get(), "null" | "false" | "0" | "\"\"") {
-                continue;
-            }
-            let binding = serde_json::from_str(value.get()).ok()?;
-            if !bindings.contains(&binding) {
-                bindings.push(binding);
-            }
-        }
-    }
-    Some((strokes.len(), bindings))
 }
 
 fn encode_block(input: &[u8]) -> Option<Block> {
@@ -83,9 +61,7 @@ fn decode(input: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn decode_block(block: &Block) -> Option<Vec<u8>> {
-    let json = inflate(block.stroke_block.as_bytes())?;
-    let (count, bindings) = inspect(&json)?;
-    (count == block.count && bindings == block.bindings).then_some(json)
+    stroke_payload::decode(block.stroke_block.as_bytes(), block.count, &block.bindings)
 }
 
 const EXISTING_BLOCK: u32 = u32::MAX;

@@ -3,7 +3,7 @@ use super::{
     material_graph::{asset_id, color},
     material_stack::{layer_channels, layer_values},
     selection_command::{clipped_shape, vector, SHAPE_FIELDS},
-    stroke_command::{valid_brush_settings, valid_brush_tip, world_hit},
+    stroke_command::{valid_brush_settings, valid_brush_tip, valid_stamp, world_hit},
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -195,4 +195,27 @@ pub(super) fn process(bytes: &[u8]) -> Value {
         Ok(samples) => json!(samples),
         Err(error) => json!({"error":error}),
     }
+}
+
+pub(super) fn validate_saved_material(mut stroke: Value, mask: bool) -> Result<(), &'static str> {
+    let uv = stroke["uv"] == true;
+    let stamps = stroke.as_object_mut().and_then(|properties| {
+        let stamps = properties.get_mut("stamps")?;
+        let count = stamps.as_array().map(Vec::len);
+        Some(std::mem::replace(stamps, json!(count)))
+    });
+    if validate(Request { stroke, mask, image: false })? {
+        let stamps = stamps.as_ref().and_then(Value::as_array).ok_or(BRUSH)?;
+        for stamp in stamps {
+            let samples = stamp.as_array().filter(|stamp| stamp.len() <= 7).ok_or(BRUSH)?;
+            let mut values = [0.0; 7];
+            for (value, sample) in values.iter_mut().zip(samples) {
+                *value = sample.as_f64().ok_or(BRUSH)?;
+            }
+            if !valid_stamp(&values[..samples.len()], uv) {
+                return Err(BRUSH);
+            }
+        }
+    }
+    Ok(())
 }

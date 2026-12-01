@@ -56,10 +56,10 @@ enum Request {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct StoredSet {
-    name: String,
-    keys: Option<Vec<String>>,
-    layers_array: bool,
+pub(super) struct StoredSet {
+    pub(super) name: String,
+    pub(super) keys: Option<Vec<String>>,
+    pub(super) layers_array: bool,
 }
 
 fn allowed(keys: &Value, fields: &[&str]) -> bool {
@@ -165,7 +165,7 @@ fn initialize(
     Ok(json!({"base":base,"layers":layers,"assets":assets}))
 }
 
-fn validate_stored(primary: Option<&str>, sets: Option<Vec<StoredSet>>) -> Result<Value> {
+pub(super) fn validate_stored(primary: Option<&str>, sets: Option<Vec<StoredSet>>) -> Result<Value> {
     let mut names = Vec::new();
     for set in sets.ok_or("纹理集数据无效")? {
         if set.name.is_empty()
