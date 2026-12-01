@@ -26,7 +26,7 @@ function copyTexturePatch(target,texture,x,y,width,height){
   }
 }
 
-export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,plan_move_strip,
+export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move_stack,plan_move_strip,scan_move_alpha,
   brush_tile_origin,plan_brush_tile,compose_brush_tile,rasterize_brush_coverage_v3,decode_brush_pixels,decode_brush_tip_u8,selection_brush_mask,
   decode_brush_tile_rgba,write_exr_header,write_exr_scanlines,pack_render_png_rows,
   link_model_vertices,smooth_model_vertices,query_model_marquee,build_viewport_polygons,
@@ -36,6 +36,22 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
   function scratch(end){
     if(end>memory.buffer.byteLength)memory.grow(Math.ceil((end-memory.buffer.byteLength)/65536));
     return new Uint8Array(memory.buffer);
+  }
+  function paintedRegion(source,stride,ox,oy,[left,top,right,bottom],probe=false){
+    const width=right-left,height=bottom-top;
+    if(width<=0||height<=0)return probe?false:null;
+    const stripRows=Math.min(height,Math.max(1,Math.floor(pixelsPerStrip/width)));
+    const pixelsAt=spriteAt+16,bytes=scratch(pixelsAt+width*stripRows*4);
+    const bounds=new Uint32Array(memory.buffer,spriteAt,4);
+    bounds.set([width,height,0,0]);
+    for(let row=0;row<height;row+=stripRows){
+      const rows=Math.min(stripRows,height-row);
+      copyPixels(bytes,pixelsAt,source,stride,left-ox,top-oy+row,width,rows);
+      if(scan_move_alpha(pixelsAt,width,rows,row,spriteAt,probe)&&probe)return true;
+    }
+    if(probe)return false;
+    const [x,y,r,b]=bounds;
+    return x<r?[left+x,top+y,left+r,top+b]:null;
   }
   function vertexTransform(from,matrix,bounds,vertices,packed){
     const matrixAt=spriteAt,boundsAt=matrixAt+16*8,valuesAt=boundsAt+6*8;
@@ -432,7 +448,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     return true;
   }
-  return {band,stack,brush,brushTileOrigin,decodeBrushImage,selectionBrushMask,decodeBrushTile,
+  return {band,stack,paintedRegion,brush,brushTileOrigin,decodeBrushImage,selectionBrushMask,decodeBrushTile,
     exr,pngStrip,linkedVertices,smoothVertices,marquee,primitiveTopology,vertexTransform};
 }
 
@@ -449,6 +465,8 @@ export function blendOverlayBand(...inputs){
 }
 
 export function blendMoveStack(...inputs){composite.stack(...inputs);}
+export function movePaintedBounds(source,stride,x,y,bounds){return composite.paintedRegion(source,stride,x,y,bounds);}
+export function moveHasPaintedPixels(source,stride,x,y,bounds){return composite.paintedRegion(source,stride,x,y,bounds,true);}
 export function moveKernelReady(){return Boolean(composite);}
 export function compositeBrushTile(...inputs){return composite?.brush(...inputs);}
 export function brushTileOrigin(...inputs){return composite.brushTileOrigin(...inputs);}

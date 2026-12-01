@@ -91,6 +91,23 @@ function curve(space){
   };
 }
 
+test('Rust drag alpha bounds preserve faint edges across strips inside a strided plane',async()=>{
+  const {instance}=await WebAssembly.instantiate(await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url)));
+  const {paintedRegion}=bindMoveKernel(instance.exports);
+  const stride=545,height=137,left=304,top=211;
+  const data=new Uint8Array(stride*height*4);
+  // Colored but transparent pixels do not make the strip visible.
+  for(let i=0;i<data.length;i+=4)data[i]=255;
+  for(const [x,y,alpha] of [[2,9,255],[6,9,1],[535,120,254],[540,122,255]])
+    data[4*(y*stride+x)+3]=alpha;
+  const region=[left+5,top+8,left+536,top+130];
+  assert.deepEqual(paintedRegion(data,stride,left,top,region),[left+6,top+9,left+536,top+121]);
+  assert.equal(paintedRegion(data,stride,left,top,region,true),true);
+  const blank=[left+7,top+8,left+534,top+130];
+  assert.equal(paintedRegion(data,stride,left,top,blank),null);
+  assert.equal(paintedRegion(data,stride,left,top,blank,true),false);
+});
+
 test('Rust drag compositor keeps the original RGBA bytes across strip boundaries and clipping',async()=>{
   const {instance}=await WebAssembly.instantiate(await fs.readFile(new URL('../public/image-move-kernel.wasm',import.meta.url)));
   const {band:composite}=bindMoveKernel(instance.exports);

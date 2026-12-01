@@ -5,7 +5,7 @@ import {documentFrame,editingSide as grid} from './image-document-size.mjs';
 import {workingColorCurve} from './image-display-rgb.mjs';
 import {hasImageStyle} from './image-text-style.mjs';
 import {planImageMoveSource} from './uv-selection-geometry.mjs';
-import {blendMoveStack,blendOverlayBand,moveKernelReady,prepareMoveKernel} from './image-move-kernel.mjs';
+import {blendMoveStack,blendOverlayBand,moveHasPaintedPixels,moveKernelReady,movePaintedBounds,prepareMoveKernel} from './image-move-kernel.mjs';
 
 const overlaps=(a,b)=>a[0]<b[2]&&b[0]<a[2]&&a[1]<b[3]&&b[1]<a[3];
 
@@ -119,11 +119,12 @@ export function createMovePreview(onReady){
         const back=await read(window,hidden?{movePlane:{ids:hidden,plane:'background'}}:
           {operation:{op:'image',documentId:state.documentId,action:'updateLayer',layerId:id,patch:{visible:false}}});
         if(!back||!valid())return;
-        const [tx,ty,side]=window,[l,t,r,b]=bounds;
-        let clear=!source.interleaved&&!front.some(layer=>overlaps(layer.bounds,bounds));
-        for(let y=t;clear&&y<b;y++)for(let x=l;x<r;x++){
-          if(back[4*((y-ty)*side+x-tx)+3]){clear=false;break;}
+        const [tx,ty,side]=window,canLift=!source.interleaved&&!front.some(layer=>overlaps(layer.bounds,bounds));
+        if(canLift&&!moveKernelReady()){
+          await prepareMoveKernel();
+          if(!valid()||!moveKernelReady())return;
         }
+        const clear=canLift&&!moveHasPaintedPixels(back,side,tx,ty,bounds);
         const ink=clear?null:await read(window,members?{movePlane:{ids:members,plane:'content'}}:{isolatedImageLayer:id});
         if(!valid()||!clear&&!ink)return;
         Object.assign(part,{back,ink});
@@ -149,16 +150,6 @@ export function createMovePreview(onReady){
     return entry.loaded;
   }
 
-  function paintedBounds(bytes,stride,ox,oy,bounds){
-    const [l,t,r,b]=bounds;
-    let left=r,top=b,right=l,bottom=t;
-    for(let y=t;y<b;y++)for(let x=l,i=4*((y-oy)*stride+l-ox)+3;x<r;x++,i+=4){
-      if(!bytes[i])continue;
-      left=Math.min(left,x);right=Math.max(right,x+1);top=Math.min(top,y);bottom=y+1;
-    }
-    return left<right?[left,top,right,bottom]:null;
-  }
-
   function draw(state,op,ctx,image,base,beforeDraw){
     const tr=op?.action==='layoutLayers'&&op.transforms.length===1&&op.transforms[0];
     if(!isMoveSelection(state.moveSource,tr)||!moveKernelReady())return;
@@ -170,7 +161,8 @@ export function createMovePreview(onReady){
       const {source,back}=part;
       if(!source.separate&&!back)return;
       const ink=part.ink??base,[ix,iy,stride]=part.ink?source.window:[ox,oy,image.width];
-      const painted=part.painted??=paintedBounds(ink,stride,ix,iy,source.bounds);
+      if(part.painted===undefined)part.painted=movePaintedBounds(ink,stride,ix,iy,source.bounds);
+      const painted=part.painted;
       if(!painted)continue;
       const [l,t,r,b]=painted,dst=[l+dx,t+dy,r+dx,b+dy];
       const front=[];

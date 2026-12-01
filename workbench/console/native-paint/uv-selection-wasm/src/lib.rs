@@ -703,6 +703,12 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn process_image_move_run(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::live_patch::move_run(bytes))
+    }
+
+    #[no_mangle]
     pub extern "C" fn image_layout_properties() -> u64 {
         reply(&super::layout_damage::PROPERTIES)
     }

@@ -214,3 +214,67 @@ pub(super) fn handoff(bytes: &[u8]) -> Value {
         Err(error) => json!({"error": error.to_string()}),
     }
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MoveTarget {
+    id: String,
+    revision: u64,
+    document_id: Option<String>,
+    target: Option<String>,
+    layer_id: Option<String>,
+    layer_ids: Option<Vec<String>>,
+}
+
+impl MoveTarget {
+    fn follows(&self, origin: &Self, last_revision: u64) -> bool {
+        self.id == origin.id
+            && self.document_id == origin.document_id
+            && self.target == origin.target
+            && self.layer_id == origin.layer_id
+            && self.layer_ids == origin.layer_ids
+            && (origin.revision..=last_revision).contains(&self.revision)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum MoveRun {
+    Match {
+        origin: MoveTarget,
+        current: MoveTarget,
+        last_revision: u64,
+    },
+    Release {
+        last_revision: u64,
+        steps: u64,
+        offset: [f64; 2],
+        delta: [f64; 2],
+    },
+}
+
+pub(super) fn move_run(bytes: &[u8]) -> Value {
+    match serde_json::from_slice::<MoveRun>(bytes) {
+        Ok(MoveRun::Match {
+            origin,
+            current,
+            last_revision,
+        }) => json!(current.follows(&origin, last_revision)),
+        Ok(MoveRun::Release {
+            last_revision,
+            steps,
+            offset,
+            delta,
+        }) => json!({
+            "offset": [offset[0] + delta[0], offset[1] + delta[1]],
+            "steps": steps + 1,
+            "revision": last_revision + 1,
+            "expectedRevision": last_revision
+        }),
+        Err(error) => json!({"error": error.to_string()}),
+    }
+}

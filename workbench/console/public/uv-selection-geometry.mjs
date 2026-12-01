@@ -1005,6 +1005,7 @@ export const processWorkingColor=request=>projectJSON('process_working_color',re
 export const planImageOpacity=request=>projectJSON('plan_image_opacity',request);
 export const planImageLivePatch=request=>projectJSON('plan_image_live_patch',request);
 export const planImageFrameHandoff=request=>projectJSON('plan_image_frame_handoff',request);
+export const processImageMoveRun=request=>projectJSON('process_image_move_run',request);
 export const planImageLayoutDamage=request=>projectJSON('plan_image_layout_damage',request);
 export const findSavedLayoutChange=(before,after)=>projectJSON('find_saved_layout_change',{before,after});
 export function imageLayoutProperties(){

@@ -37,7 +37,8 @@ import {pauseImageThumbnail,updateImageThumbnail} from './image-layer-thumbnails
 import {createImageGradientTool} from './image-gradient-tool.mjs';
 import {createImageFillTool} from './image-fill-tool.mjs';
 import {createImageCloneTool} from './image-clone-tool.mjs';
-import {moveSource} from './image-move-preview.mjs';
+import {isMoveSelection,moveSource} from './image-move-preview.mjs';
+import {mapLayoutPoints,processImageMoveRun} from './uv-selection-geometry.mjs';
 import {imageLivePatchPlan,layoutDamage,savedLayerDamage} from './image-layout.mjs';
 import {createImageMoveTool} from './image-move-tool.mjs';
 import {createImageWarpTool} from './image-warp-tool.mjs';
@@ -564,14 +565,13 @@ export function createDocumentEditor(ctx,bridge){
   // each pointer release writes its own relative command and history entry.
   let moveRun=null;
   function matchesMoveRun(run){
-    const c=project.imageContext,doc=project.document;
-    return run&&mode==='move'&&doc?.id===run.origin.id&&c?.documentId===run.origin.documentId&&
-      c.target===run.origin.target&&JSON.stringify(c.layerIds)===JSON.stringify(run.origin.layerIds)&&c.layerId===run.origin.layerId&&
-      doc.revision>=run.origin.revision&&doc.revision<=run.origin.revision+run.steps;
+    return run&&mode==='move'&&project.document&&project.imageContext&&processImageMoveRun({
+      action:'match',origin:run.origin,current:imageSelectionOrigin(project),lastRevision:run.revision
+    });
   }
   function settleMove(run){
     if(!matchesMoveRun(run)||run!==moveRun||run.dragging||run.confirmed!==run.steps)return;
-    if(!live.finishMove(run.saved,run.origin.revision+run.steps,run.steps)){
+    if(!live.finishMove(run.saved,run.revision,run.steps)){
       moveRun=null;live.update(null);
     }
   }
@@ -579,9 +579,8 @@ export function createDocumentEditor(ctx,bridge){
     const run=moveRun;
     if(matchesMoveRun(run)){
       const tr=operation?.transforms?.[0];
-      if(!operation||operation.transforms?.length===1&&tr.scale===1&&!tr.angle&&
-        tr.layerIds.length===run.saved.state.moveSource.ids.size&&tr.layerIds.every(id=>run.saved.state.moveSource.ids.has(id))){
-        const offset=run.offset.map((v,i)=>v+(tr?.offset[i]??0));
+      if(!operation||operation.transforms?.length===1&&isMoveSelection(run.saved.state.moveSource,tr)){
+        const offset=tr?mapLayoutPoints([run.offset],{pivot:[0,0],offset:tr.offset,scale:1,angle:0})[0]:run.offset;
         const drawn=live.continueMove(run.saved,{...run.operation,transforms:[{...run.operation.transforms[0],offset}]});
         if(drawn){
           run.dragging=!!operation;
@@ -596,27 +595,38 @@ export function createDocumentEditor(ctx,bridge){
     let run=matchesMoveRun(moveRun)?moveRun:null;
     const transform=operation.transforms?.[0];
     const saved=run?.saved??live.moveSaveWindow(operation);
-    if(!saved?.local||!transform||transform.layerIds.length<2||operation.transforms.length!==1||transform.angle||transform.scale!==1||
-       transform.layerIds.length!==saved.state.moveSource.ids.size||!transform.layerIds.every(id=>saved.state.moveSource.ids.has(id))){
+    if(!saved?.local||saved.state.moveSource.ids.size<2||operation.transforms?.length!==1||
+       !isMoveSelection(saved.state.moveSource,transform)){
       if(!run)return submitEdit(operation,origin);
       return run.tail.then(ok=>{
         if(!ok)return false;
         if(moveRun===run)moveRun=null;
-        return submitEdit(operation,{...origin,revision:run.origin.revision+run.steps});
+        return submitEdit(operation,{...origin,revision:run.revision});
       });
     }
     if(!run){
-      run=moveRun={origin,saved,operation,image:currentDocument(project),offset:[0,0],steps:0,confirmed:0};
+      run=moveRun={origin,saved,operation,image:currentDocument(project),offset:[0,0],revision:origin.revision,steps:0,confirmed:0};
     }
-    run.offset=run.offset.map((v,i)=>v+transform.offset[i]);
+    const {offset,steps:step,revision,expectedRevision}=processImageMoveRun({
+      action:'release',offset:run.offset,delta:transform.offset,steps:run.steps,lastRevision:run.revision
+    });
     const selected=saved.state.moveSource.ids;
-    run.image={...run.image,layers:run.image.layers.map(l=>selected.has(l.id)?{...l,x:l.x+transform.offset[0],y:l.y+transform.offset[1]}:l)};
+    const points=run.image.layers.filter(layer=>selected.has(layer.id)).map(({x,y})=>[x,y]);
+    const positions=mapLayoutPoints(points,{pivot:[0,0],offset:transform.offset,scale:1,angle:0});
+    let index=0;
+    const layers=run.image.layers.map(layer=>{
+      if(!selected.has(layer.id))return layer;
+      const [x,y]=positions[index++];
+      return {...layer,x,y};
+    });
+    run.offset=offset;run.steps=step;run.revision=revision;
+    run.image={...run.image,layers};
     run.dragging=false;
-    const step=++run.steps,previous=run.tail;
+    const previous=run.tail;
     const task=(async()=>{
       if(previous&&!await previous)return false;
       try{
-        const receipt=await project.commands([operation],{id:origin.id,revision:run.origin.revision+step-1});
+        const receipt=await project.commands([operation],{id:origin.id,revision:expectedRevision});
         run.confirmed=step;
         if(!disposed&&moveRun===run&&!run.dragging&&step===run.steps){project.draft(null);settleMove(run);}
         return !!receipt;
@@ -687,7 +697,7 @@ export function createDocumentEditor(ctx,bridge){
     onFrame:frame=>{
       stage.dataset.strokeWindow=frame.window?.join(',')??'';
       if(moveRun&&!frame.request.operation&&frame.request.size===editingSide&&
-        frame.request.revision===moveRun.origin.revision+moveRun.steps&&moveRun.confirmed===moveRun.steps){
+        frame.request.revision===moveRun.revision&&moveRun.confirmed===moveRun.steps){
         moveRun=null;
         queueMicrotask(()=>{if(!disposed&&!moveRun)live.refresh();});
       }

@@ -20,6 +20,36 @@ fn alpha(pixel: u32) -> u8 {
     (pixel >> 24) as u8
 }
 
+/// Scan a packed RGBA strip and expand the bounds in source-region coordinates.
+///
+/// # Safety
+/// Pixels holds width * rows initialized RGBA records, disjoint from bounds.
+#[no_mangle]
+pub unsafe extern "C" fn scan_move_alpha(
+    pixels: *const [u8; 4],
+    width: usize,
+    rows: usize,
+    first_row: usize,
+    bounds: &mut [usize; 4],
+    probe: bool,
+) -> bool {
+    let pixels = unsafe { from_raw_parts(pixels, width * rows) };
+    for (row, pixels) in pixels.chunks_exact(width).enumerate() {
+        let Some(left) = pixels.iter().position(|pixel| pixel[3] != 0) else {
+            continue;
+        };
+        if probe {
+            return true;
+        }
+        let right = left + pixels[left..].iter().rposition(|pixel| pixel[3] != 0).unwrap() + 1;
+        bounds[0] = bounds[0].min(left);
+        bounds[1] = bounds[1].min(first_row + row);
+        bounds[2] = bounds[2].max(right);
+        bounds[3] = first_row + row + 1;
+    }
+    bounds[0] < bounds[2]
+}
+
 fn coverage(pixel: u32) -> f64 {
     f64::from(alpha(pixel)) / 255.0
 }
