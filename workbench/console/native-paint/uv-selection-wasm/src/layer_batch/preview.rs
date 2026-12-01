@@ -64,6 +64,13 @@ pub(super) enum Sample {
         #[serde(default)]
         mode: Value,
     },
+    Clipboard {
+        #[serde(default)]
+        target: Value,
+        target_specified: bool,
+        merged: Value,
+        cut: Value,
+    },
 }
 
 #[derive(Deserialize)]
@@ -390,6 +397,50 @@ fn composite(layers: &[Layer]) -> Result<Vec<PreviewLayer>, Error> {
     )
 }
 
+pub(super) fn bake_inputs(layers: &[Layer], render: &[Value]) -> (Value, Value) {
+    let prepared: Vec<_> = render
+        .iter()
+        .map(|entry| {
+            let index = entry
+                .as_u64()
+                .or_else(|| entry["index"].as_u64())
+                .expect("planned render layer");
+            let mut layer = layers[index as usize].clone();
+            for field in entry["clear"].as_array().into_iter().flatten() {
+                match field.as_str() {
+                    Some("parentId") => layer.parent_id = None,
+                    Some("clipped") => layer.clipped = false,
+                    _ => {}
+                }
+            }
+            if let Some(visible) = entry["patch"]["visible"].as_bool() {
+                layer.visible = visible;
+            }
+            if let Some(opacity) = entry["patch"]["opacity"].as_f64() {
+                layer.opacity = opacity;
+            }
+            layer
+        })
+        .collect();
+    let selected = (0..prepared.len()).map(PreviewLayer::source).collect();
+    let visible = visible_layers(&prepared, selected, None);
+    let assets = asset_ids(&prepared, &visible, AssetScope::All);
+    (
+        json!(visible
+            .iter()
+            .map(|layer| &render[layer.index])
+            .collect::<Vec<_>>()),
+        json!(assets),
+    )
+}
+
+fn raw_pixels(layer: &Layer) -> Value {
+    json!({
+        "fields":["strokes","raster","cloneSources","selectionSources","brushSources"],
+        "patch":{"id":layer.id,"kind":"pixel","visible":true,"opacity":1,"blend":"normal","maskEnabled":false}
+    })
+}
+
 pub(super) fn sample_input(request: &Request) -> Result<Value, Error> {
     let layers = &request.layers;
     match request.preview_sample.as_ref().ok_or("画布取样参数无效")? {
@@ -452,10 +503,7 @@ pub(super) fn sample_input(request: &Request) -> Result<Value, Error> {
                 }
                 Some("current") => (
                     vec![PreviewLayer::source(index)],
-                    json!({
-                        "fields":["strokes","raster","cloneSources","selectionSources","brushSources"],
-                        "patch":{"id":layers[index].id,"kind":"pixel","visible":true,"opacity":1,"blend":"normal","maskEnabled":false}
-                    }),
+                    raw_pixels(&layers[index]),
                 ),
                 _ => return Err(INVALID.into()),
             };
@@ -470,6 +518,61 @@ pub(super) fn sample_input(request: &Request) -> Result<Value, Error> {
             );
             Ok(
                 json!({"entries":entries,"assets":assets,"resolution":crate::document_dimensions::EDITING_SIDE,"raw":raw}),
+            )
+        }
+        Sample::Clipboard {
+            target,
+            target_specified,
+            merged,
+            cut,
+        } => {
+            const INVALID: &str = "图像复制来源无效";
+            let merged = merged.as_bool().ok_or(INVALID)?;
+            let cut = cut.as_bool().ok_or(INVALID)?;
+            if merged && (*target_specified || cut) {
+                return Err(INVALID.into());
+            }
+            let (entries, raw) = if merged {
+                (composite(layers)?, Value::Null)
+            } else {
+                let tree = Tree::new(layers)?;
+                let index = find(layers, target)
+                    .filter(|&index| {
+                        let layer = &layers[index];
+                        layer.opacity != 0.0
+                            && layer.kind != "adjustment"
+                            && std::iter::successors(Some(index), |&index| tree.parents[index])
+                                .all(|index| layers[index].visible)
+                    })
+                    .ok_or("请选择包含像素的可见图像图层")?;
+                let layer = &layers[index];
+                if cut {
+                    if layer.kind != "pixel" || layer.alpha_locked {
+                        return Err("请选择可编辑的像素图层并解锁透明像素".into());
+                    }
+                    if let Some(owner) = tree.lock_owner(index) {
+                        return Ok(json!({"lockOwner":owner}));
+                    }
+                    (vec![PreviewLayer::source(index)], raw_pixels(layer))
+                } else {
+                    (
+                        visible_layers(layers, isolated(&tree, index), None),
+                        Value::Null,
+                    )
+                }
+            };
+            let assets = asset_ids(
+                layers,
+                &entries,
+                if cut {
+                    AssetScope::RawPixels
+                } else {
+                    AssetScope::All
+                },
+            );
+            Ok(
+                json!({"entries":entries, "assets":assets, "resolution":crate::document_dimensions::EDITING_SIDE,
+                "raw":raw, "editingGrid":cut}),
             )
         }
     }

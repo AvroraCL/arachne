@@ -26,7 +26,8 @@ export function planImageCombine(layers,action,layerIds,options){
     bottom:bottom?.id,
     name,
     render:applyLayers(layers,plan.render),
-    saved:plan.saved
+    saved:plan.saved,
+    assets:plan.assets
   };
 }
 

@@ -2,7 +2,7 @@ import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
 import {documentFrame} from './public/image-document-size.mjs';
 import {libraryFill} from './public/smart-material-placement.mjs';
 import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from './public/image-text-style.mjs';
-import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,visibleImageLayers,imageLayerAssets,imageCoverageSources} from './public/image-documents.mjs';
+import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,imageLayerAssets,imageCoverageSources} from './public/image-documents.mjs';
 import {imagePlacement,warpPoint} from './public/image-warp.mjs';
 import {prepareImageMoveTiles,prepareImagePreview,prepareImageSample,selectionImageLayers} from './public/image-layer-tree.mjs';
 import {applyImageCombine,imageCombineLabels,planImageCombine} from './public/image-layer-combine.mjs';
@@ -38,7 +38,7 @@ import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewReq
   validateSelectionTransform,validateSelectionSample,validatePaintStroke,planFileUpload,planDocumentExport,
   validateMaterialStackProperties,materialStackSchema,applyMaterialLayers,validateStrokeStorage,processTextureSets,processMaterialDelivery,
   processPaintFingerprint} from './public/uv-selection-geometry.mjs';
-import {layerIsVisible,layerLockOwner,materialMaskFields} from './public/paint-layer-tree.mjs';
+import {layerLockOwner,materialMaskFields} from './public/paint-layer-tree.mjs';
 import {applyMaterialLayerArrangement,editMaterialProperties,planMaterialLayers} from './public/material-layer-plan.mjs';
 import {imageSelectionFields,uvShapePayload} from './public/uv-selection-region.mjs';
 import {isStrokeBlock,strokeStorageEntry} from './public/stroke-blocks.mjs';
@@ -441,12 +441,14 @@ function imageSourceDocument(doc,documentId){
   if(!Object.hasOwn(doc.paint.imageDocuments??{},documentId))throw Error('图像文档不存在');
   return doc.paint.imageDocuments[documentId];
 }
-function assembleImageInput(doc,documentId,image,{layers,assets,resolution},embeddedLayers=layers){
+function assembleImageInput(doc,documentId,image,{layers,assets,resolution,editingGrid=false},embeddedLayers=layers){
   const embedded=embeddedDependencies(doc.paint.imageDocuments,embeddedLayers);
   const embeddedAssets=Object.fromEntries(Object.values(embedded).flatMap(source=>source.layers.flatMap(imageLayerAssets)).map(id=>[id,assetPath(doc,id)]));
+  const {width,height,frame}=image;
+  const dimensions=editingGrid?{}:{width,height,...(frame?{frame}:{})};
   return {
     ...(Object.keys(embedded).length?{embeddedDocuments:embedded,embeddedAssets}:{}),
-    paint:{imageDocuments:{[documentId]:{width:image.width,height:image.height,...(image.frame?{frame:image.frame}:{}),colorSpace:image.colorSpace,layers}}},
+    paint:{imageDocuments:{[documentId]:{...dimensions,colorSpace:image.colorSpace,layers}}},
     assets:Object.fromEntries(assets.map(id=>[id,assetPath(doc,id)])),
     revision:doc.revision,imageDocumentId:documentId,liveResolution:resolution,liveFormat:'rgba'
   };
@@ -495,24 +497,10 @@ export function imageMoveTilesInput(doc,{revision,documentId,moveTiles}){
 export function imageClipboardInput(doc,request){
   const {revision,documentId,layerId,rect,merged=false,cut=false,coverage}=fields(request,['revision','documentId','layerId','rect','merged','cut',...imageSelectionFields]);
   if(!validSelectionGeometry(request,rect,true))throw Error('图像复制选区无效');
-  if(typeof merged!=='boolean'||typeof cut!=='boolean'||merged&&(layerId!==undefined||cut))throw Error('图像复制来源无效');
-  let raw;
-  if(!merged){
-    const documents=doc.paint.imageDocuments??{};
-    const image=Object.hasOwn(documents,documentId)?documents[documentId]:null;
-    const layer=image?.layers.find(item=>item.id===layerId);
-    if(!layer||!layerIsVisible(image.layers,layer)||!layer.opacity||layer.kind==='adjustment')
-      throw Error('请选择包含像素的可见图像图层');
-    if(cut){
-      if(layer.kind!=='pixel'||layer.alphaLocked)throw Error('请选择可编辑的像素图层并解锁透明像素');
-      requireUnlocked(image.layers,layer);
-      raw={colorSpace:image.colorSpace,layers:[{id:layer.id,kind:'pixel',visible:true,opacity:1,blend:'normal',
-        maskEnabled:false,raster:layer.raster,cloneSources:layer.cloneSources,selectionSources:layer.selectionSources,
-        brushSources:layer.brushSources,strokes:layer.strokes??[]}]};
-    }
-  }
-  const input=imageDocumentInput(doc,{revision,documentId,isolatedImageLayer:merged?undefined:layerId,resolution:4096});
-  if(raw)input.paint.imageDocuments[documentId]=raw;
+  if(doc.revision!==revision)throw revisionError(doc);
+  const image=imageSourceDocument(doc,documentId);
+  const plan=prepareImageSample(image.layers,{kind:'clipboard',target:layerId,targetSpecified:layerId!==undefined,merged,cut});
+  const input=assembleImageInput(doc,documentId,image,plan);
   if(coverage!==undefined)input.assets[coverage]=imageSnapshotPath(doc,coverage,'选区覆盖图',true);
   return {...input,clipboardRegion:{rect,...uvShapePayload(request)}};
 }
@@ -664,12 +652,11 @@ export async function sampleImageSelection(doc,request,{signal}={}){
 }
 export async function bakeImageLayers(doc,request,{signal}={}){
   const {revision,documentId,action,layerIds,newLayerId}=fields(request,['revision','documentId','action','layerIds','newLayerId']);
-  const input=imageDocumentInput(doc,{revision,documentId,resolution:4096});
-  const image=doc.paint.imageDocuments[documentId];
-  const plan=planImageCombine(image.layers,action,layerIds,{persist:true,newId:newLayerId});
-  const layers=visibleImageLayers(plan.render);
-  input.paint.imageDocuments[documentId]={colorSpace:image.colorSpace,layers};
-  input.assets=Object.fromEntries(layers.flatMap(layer=>imageLayerAssets(layer).map(id=>[id,assetPath(doc,id)])));
+  if(doc.revision!==revision)throw revisionError(doc);
+  const image=imageSourceDocument(doc,documentId);
+  const plan=planImageCombine(image.layers,action,layerIds,{persist:true,bakeInputs:true,newId:newLayerId});
+  const layers=plan.render;
+  const input=assembleImageInput(doc,documentId,image,{layers,assets:plan.assets,resolution:4096,editingGrid:true});
   return withBakedImageAsset(doc,input,plan.name+' · 像素',signal,png=>
     writePaintAsset(doc,revision,png,imageCombineLabels[action],next=>{
       const target=next.paint.imageDocuments[documentId];

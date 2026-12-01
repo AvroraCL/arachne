@@ -121,7 +121,9 @@ export function prepareImageMoveTiles(layers,moveTiles){
 }
 
 export function prepareImageSample(layers,previewSample){
-  const {entries,raw,...plan}=drawingLayerPlan('previewSample',layers,undefined,{previewSample});
+  const {entries,raw,lockOwner,...plan}=drawingLayerPlan('previewSample',layers,undefined,{previewSample});
+  if(lockOwner!==undefined)
+    throw Object.assign(Error('「'+layers[lockOwner].name+'」已锁定'),{status:423});
   return {...plan,layers:entries.map(entry=>{
     const source=layers[entry.index];
     if(!raw)return applyPreviewLayer(layers,entry);

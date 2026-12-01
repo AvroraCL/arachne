@@ -89,6 +89,8 @@ struct Layer {
     preview_assets: Option<preview::Assets>,
     #[serde(default)]
     embedded: bool,
+    #[serde(default)]
+    alpha_locked: bool,
 }
 
 impl Layer {
@@ -127,6 +129,8 @@ struct Request {
     action: Option<String>,
     #[serde(default)]
     persist: bool,
+    #[serde(default)]
+    bake_inputs: bool,
     preview: Option<preview::Options>,
     preview_input: Option<preview::Input>,
     preview_sample: Option<preview::Sample>,

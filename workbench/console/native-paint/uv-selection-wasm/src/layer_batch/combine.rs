@@ -426,11 +426,19 @@ pub(super) fn run(request: &Request) -> Result<Value, Error> {
         .as_array()
         .filter(|ids| ids.len() <= request.layers.len() && ids.iter().all(Value::is_string))
         .ok_or("图层操作参数无效")?;
-    match request.action.as_deref() {
+    let mut plan = match request.action.as_deref() {
         Some("rasterize") => tree.rasterize(selection),
         Some("stampVisible") => tree.stamp(),
         Some(action @ ("mergeDown" | "mergeSelected")) => tree.merge(action, selection),
         _ => Err("图层操作参数无效".into()),
     }?
-    .plan(request)
+    .plan(request)?;
+    if request.bake_inputs {
+        if let Some(render) = plan.get("render").and_then(Value::as_array) {
+            let (render, assets) = super::preview::bake_inputs(&request.layers, render);
+            plan["render"] = render;
+            plan["assets"] = assets;
+        }
+    }
+    Ok(plan)
 }

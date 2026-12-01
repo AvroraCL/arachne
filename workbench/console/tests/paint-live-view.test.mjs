@@ -5,9 +5,36 @@ import {canvasCoordinates,canvasMatrix,orientImageCanvas} from '../public/image-
 import {imageLivePatchPlan,layoutDamage,placedImageBounds,savedLayerDamage,unionImageBounds} from '../public/image-layout.mjs';
 import {imageOpacityPlan} from '../public/image-opacity-plan.mjs';
 import {prepareImageSample} from '../public/image-layer-tree.mjs';
+import {planImageCombine} from '../public/image-layer-combine.mjs';
 import {moveSource} from '../public/image-move-preview.mjs';
 import {createMoveFramePlan,imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,liveTileRows,opacityPreviewSize,planImageFrameHandoff,planLiveFrameRequest,prepareImageOpacityPacket,shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
 import {processThumbnailPreview as thumbnail} from '../public/uv-selection-geometry.mjs';
+
+test('layer output selects the render assets and keeps canvas clipping separate from raw cut pixels',()=>{
+  const visible={visible:true,opacity:1,blend:'normal'};
+  const folder={...visible,id:'folder',name:'外组',kind:'group',blend:'passThrough'};
+  const base={...visible,id:'base',name:'原层',kind:'pixel',parentId:'folder',raster:'checkpoint',maskEnabled:true};
+  const clipped={...visible,id:'clipped',name:'标志',kind:'image',parentId:'folder',asset:'image',clipped:true};
+  const hidden={...visible,id:'hidden',name:'隐藏素材',kind:'image',visible:false,asset:'not-used'};
+  const layers=[folder,base,clipped,hidden];
+  const stamp=planImageCombine(layers,'stampVisible',[],{persist:true,newId:'stamp',bakeInputs:true});
+  assert.deepEqual(stamp.render.map(layer=>layer.id),['folder','base','clipped']);
+  assert.deepEqual(stamp.assets,['checkpoint','image']);
+  const rasterize=planImageCombine(layers,'rasterize',['clipped'],{bakeInputs:true});
+  assert.deepEqual(rasterize.render.map(layer=>[layer.id,layer.parentId,!!layer.clipped]),[['clipped',undefined,false]]);
+  assert.deepEqual(rasterize.assets,['image']);
+  const cut={kind:'clipboard',target:'base',targetSpecified:true,merged:false,cut:true};
+  assert.throws(()=>prepareImageSample([{...folder,locked:true},base,clipped,hidden],cut),
+    {status:423,message:'「外组」已锁定'});
+  assert.throws(()=>prepareImageSample([folder,{...base,alphaLocked:true},clipped,hidden],cut),/解锁透明像素/);
+  const raw=prepareImageSample(layers,cut);
+  assert.equal(raw.editingGrid,true);
+  assert.deepEqual(raw.assets,['checkpoint']);
+  assert.deepEqual(raw.layers.map(layer=>[layer.id,layer.parentId,layer.maskEnabled]),[['base',undefined,false]]);
+  const merged=prepareImageSample(layers,{...cut,targetSpecified:false,merged:true,cut:false});
+  assert.deepEqual(merged.assets,stamp.assets);
+  assert.equal(merged.editingGrid,false);
+});
 
 test('canvas sampling separates pixel bounds, hit-testing and the three clone sources',()=>{
   const visible={visible:true,opacity:1,blend:'normal'};
