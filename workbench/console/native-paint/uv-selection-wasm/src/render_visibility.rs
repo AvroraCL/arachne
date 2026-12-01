@@ -31,7 +31,7 @@ pub(super) fn checked(flags: Flags) -> Result<Flags, &'static str> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn update(source: Flags, mut previous: Flags, patch: Flags) -> Result<Flags, String> {
+pub(super) fn update(source: Flags, mut previous: Flags, patch: Flags) -> Result<Flags, String> {
     let patch = checked(patch)?;
     if patch.is_empty() {
         return Err("请选择需要调整渲染显隐的物体".into());

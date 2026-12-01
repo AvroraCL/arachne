@@ -1,13 +1,6 @@
-import {resolveRenderRegionPixels,validRenderRegionCoordinates} from './uv-selection-geometry.mjs';
-
-const coordinates=['x0','y0','x1','y1'];
-export function checkRenderRegion(region){
-  if(!region||typeof region!=='object'||Array.isArray(region)||Object.keys(region).length!==6||
-    typeof region.enabled!=='boolean'||typeof region.crop!=='boolean'||
-    !coordinates.every(key=>Object.hasOwn(region,key))||
-    !validRenderRegionCoordinates(coordinates.map(key=>region[key])))throw Error('渲染区域无效');
-  return {enabled:region.enabled,crop:region.crop,...Object.fromEntries(coordinates.map(key=>[key,region[key]]))};
-}
+import {resolveRenderRegionPixels} from './uv-selection-geometry.mjs';
+import {checkProjectRenderRegion as checkRenderRegion} from './paint-delivery-options.mjs';
+export {checkRenderRegion};
 
 export function renderRegionPixels(region,width,height){
   if(!region?.enabled)return null;

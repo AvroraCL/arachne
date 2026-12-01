@@ -999,11 +999,6 @@ export function imageLayoutNudge(axis,sign,shift){
 export const imageLayoutGuide=value=>kernel.image_layout_guide(value);
 
 const numberOrNaN=value=>typeof value==='number'?value:NaN;
-export function validRenderRegionCoordinates(bounds){
-  const data=coordinates(4);
-  data.set(bounds.map(numberOrNaN));
-  return !!kernel.valid_render_region(coordinatePointer);
-}
 
 export function resolveRenderRegionPixels(bounds,width,height,crop){
   const data=coordinates(6);
@@ -1229,6 +1224,23 @@ export const inspectGltf=(bytes,attachmentNames)=>projectJSON('inspect_gltf',att
 export const processRenderVisibility=request=>projectJSON('process_render_visibility',request).visibility;
 export const processRenderOptions=request=>projectJSON('process_render_options',request).value;
 export const processRenderOutput=request=>processRenderOptions({operation:'output',request});
+export function openRenderPreferences(initial){
+  requireKernel();
+  let state=withKernelBytes(encoder.encode(JSON.stringify(initial)),(pointer,length)=>
+    kernel.new_render_preferences(pointer,length));
+  if(!state)throw Error('渲染设置无效');
+  return {
+    command(request){
+      if(!state)throw Error('渲染设置已关闭');
+      return withKernelBytes(encoder.encode(JSON.stringify(request)),(pointer,length)=>
+        kernelReply(kernel.command_render_preferences(state,pointer,length),readProjectJSON));
+    },
+    close(){
+      if(state)kernel.free_render_preferences(state);
+      state=0;
+    }
+  };
+}
 export function iccUploadLimit(){
   requireKernel();
   return kernel.icc_upload_limit();

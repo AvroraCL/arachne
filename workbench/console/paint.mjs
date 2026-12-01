@@ -34,12 +34,7 @@ import {primitiveRegistration} from './primitive-model.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
 import {renderSceneObjects} from './render-scene-objects.mjs';
 import {renderPathTrace} from './path-trace-render.mjs';
-import {checkRenderAppearance} from './public/render-appearance.mjs';
-import {checkRenderLighting} from './public/render-lighting.mjs';
-import {checkRenderPreset,checkedRenderCamera,checkedRenderBookmarks,editRenderBookmarks} from './public/paint-delivery-options.mjs';
-import {checkRenderVisibility,updateRenderVisibility} from './public/render-visibility.mjs';
-import {checkRenderOptics} from './public/render-optics.mjs';
-import {checkRenderRegion} from './public/render-region.mjs';
+import {applyProjectRender,isProjectRenderCommand,normalizeProjectRender} from './public/paint-delivery-options.mjs';
 import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,
   validateSelectionTransform,validateSavedMaterialSelection,validateSelectionSample,validatePaintStroke,planFileUpload,planDocumentExport,
   validateMaterialStackProperties,materialStackSchema,applyMaterialLayers,validateStrokeStorage,processTextureSets,processMaterialDelivery,
@@ -68,7 +63,6 @@ const fields=(patch,keys)=>{
 const {folderFields,layerFields,defaultValues}=materialStackSchema();
 const patchKeys=patch=>patch&&typeof patch==='object'&&!Array.isArray(patch)?Object.keys(patch):null;
 const revisionError=doc=>Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
-const vector=(v,length,limit)=>Array.isArray(v)&&v.length===length&&v.every(n=>Number.isFinite(n)&&Math.abs(n)<=limit);
 const ranged=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 const textFontRegistry=doc=>doc.paint.textFonts??{};
 function checkedFontEntry(id,entry){
@@ -133,10 +127,6 @@ export async function savePaintCopy(doc,request){
     }
     return copyProjectAssets(path.join(projectDir(doc.id),'assets'),destination,assets);
   });
-}
-function checkedSceneCursor(position){
-  if(!vector(position,3,1e6))throw Error('三维游标坐标无效');
-  return position.slice();
 }
 // The original stack stays in its on-disk location. A secondary stack shares
 // project assets and runs through the same commands, compositor and history.
@@ -211,21 +201,10 @@ function validate(doc,{unpackBlocks=false,checkPending=true}={}){
       validateMaterialStack({...doc,paint:stack},{checkPending});
     }
   }
-  if(doc.paint.sceneCursor!==undefined)checkedSceneCursor(doc.paint.sceneCursor);
   validateObjectNames(doc.paint.objectNames);
   for(const {mark} of Object.values(doc.paint.sourceMaterials||{}))if(mark&&(!asset(doc,mark.image)||!asset(doc,mark.coverage)))throw Error('缺少投影标记素材');
   if(doc.paint.sourceMaterials!==undefined)checkSourceMaterials(doc.paint.sourceMaterials,doc.source?.material);
-  if(doc.paint.renderVisibility!==undefined)checkRenderVisibility(doc.paint.renderVisibility);
-  if(doc.paint.renderCamera!==undefined)checkedRenderCamera(doc.paint.renderCamera);
-  if(doc.paint.renderBookmarks!==undefined)checkedRenderBookmarks(doc.paint.renderBookmarks);
-  if(doc.paint.renderAppearance!==undefined)checkRenderAppearance(doc.paint.renderAppearance);
-  if(doc.paint.renderLighting!==undefined)checkRenderLighting(doc.paint.renderLighting);
-  if(doc.paint.renderOptics!==undefined)checkRenderOptics(doc.paint.renderOptics);
-  if(doc.paint.renderRegion!==undefined)checkRenderRegion(doc.paint.renderRegion);
-  if(doc.paint.renderPreset!==undefined){
-    checkRenderPreset(doc.paint.renderPreset);
-    if(doc.paint.renderPreset.framing==='saved'&&!doc.paint.renderCamera)throw Error('工程渲染预设需要已保存的相机');
-  }
+  normalizeProjectRender(doc.paint);
   for(const [id,entry] of Object.entries(textFontRegistry(doc)))checkedFontEntry(id,entry);
   validateSurfaceBindings(doc.paint);
   validateLibraries(doc.paint);
@@ -281,60 +260,8 @@ function applyOperations(next,operations,registered,{compact=false,textureSeeds}
       continue;
     }
     if(op==='renameObjects'){validateObjectNames(o.names);if(!o.names||!Object.keys(o.names).length)throw Error('请选择物体');p.objectNames={...p.objectNames,...o.names};continue;}
-    if(op==='renderVisibility'){
-      fields(o,['op','visibility']);
-      const visibility=updateRenderVisibility(registered?.visibility,p.renderVisibility,o.visibility);
-      if(Object.keys(visibility).length)p.renderVisibility=visibility;else delete p.renderVisibility;
-      continue;
-    }
-    if(op==='sceneCursor'){
-      fields(o,['op','position']);
-      if(o.position===null)delete p.sceneCursor;
-      else p.sceneCursor=checkedSceneCursor(o.position);
-      continue;
-    }
-    if(op==='renderBookmark'){
-      const bookmarks=editRenderBookmarks(p.renderBookmarks,o);
-      if(bookmarks)p.renderBookmarks=bookmarks;else delete p.renderBookmarks;
-      continue;
-    }
-    if(op==='renderCamera'){
-      fields(o,['op','camera']);
-      if(o.camera===null){
-        delete p.renderCamera;
-        if(p.renderPreset?.framing==='saved')p.renderPreset={...p.renderPreset,framing:'auto'};
-      }
-      else p.renderCamera=checkedRenderCamera(o.camera);
-      continue;
-    }
-    if(op==='renderAppearance'){
-      fields(o,['op','appearance']);
-      if(o.appearance===null)delete p.renderAppearance;
-      else p.renderAppearance=checkRenderAppearance(o.appearance);
-      continue;
-    }
-    if(op==='renderLighting'){
-      fields(o,['op','lighting']);
-      if(o.lighting===null)delete p.renderLighting;
-      else p.renderLighting=checkRenderLighting(o.lighting);
-      continue;
-    }
-    if(op==='renderOptics'){
-      fields(o,['op','optics']);
-      if(o.optics===null)delete p.renderOptics;
-      else p.renderOptics=checkRenderOptics(o.optics);
-      continue;
-    }
-    if(op==='renderRegion'){
-      fields(o,['op','region']);
-      if(o.region===null)delete p.renderRegion;
-      else p.renderRegion=checkRenderRegion(o.region);
-      continue;
-    }
-    if(op==='renderPreset'){
-      fields(o,['op','preset']);
-      if(o.preset===null)delete p.renderPreset;
-      else p.renderPreset=checkRenderPreset(o.preset);
+    if(isProjectRenderCommand(op)){
+      applyProjectRender(p,o,registered?.visibility);
       continue;
     }
     if(op==='image'){
@@ -1226,7 +1153,7 @@ export async function restorePaint(archive,scratch){
   await restoreArchiveFiles(['unpack-project',archive,folder],'无法读取涂装 ZIP');
   const manifest=JSON.parse(await fsp.readFile(path.join(folder,'manifest.json'),'utf8'));
   const {geometry}=manifest;
-  const {base,baseChannels,layers,textFonts:projectFonts,surfaceBindings,materialGraph,materials,brushes,imageDocuments,objectNames,sceneCursor,renderCamera,renderBookmarks,renderAppearance,renderLighting,renderOptics,renderPreset,renderRegion,renderVisibility,sourceMaterials,textureSets}=manifest.paint;
+  const {base,baseChannels,layers,textFonts:projectFonts,surfaceBindings,materialGraph,materials,brushes,imageDocuments,objectNames,sourceMaterials,textureSets}=manifest.paint;
   validateRestoredLayers(layers);
   const checkedAssets=JSON.parse(await fsp.readFile(path.join(folder,'assets.json'),'utf8'));
   const assets=Object.fromEntries(Object.keys(manifest.paint.assets).map(id=>[id,checkedAssets[id]]));
@@ -1237,18 +1164,7 @@ export async function restorePaint(archive,scratch){
   }
   if(sourceMaterials!==undefined)paint.sourceMaterials=sourceMaterials;
   if(objectNames!==undefined){validateObjectNames(objectNames);paint.objectNames=objectNames;}
-  if(renderCamera!==undefined)paint.renderCamera=checkedRenderCamera(renderCamera);
-  if(renderBookmarks!==undefined)paint.renderBookmarks=checkedRenderBookmarks(renderBookmarks);
-  if(sceneCursor!==undefined)paint.sceneCursor=checkedSceneCursor(sceneCursor);
-  if(renderAppearance!==undefined)paint.renderAppearance=checkRenderAppearance(renderAppearance);
-  if(renderLighting!==undefined)paint.renderLighting=checkRenderLighting(renderLighting);
-  if(renderOptics!==undefined)paint.renderOptics=checkRenderOptics(renderOptics);
-  if(renderRegion!==undefined)paint.renderRegion=checkRenderRegion(renderRegion);
-  if(renderPreset!==undefined)paint.renderPreset=checkRenderPreset(renderPreset);
-  if(renderVisibility!==undefined){
-    const visibility=checkRenderVisibility(renderVisibility);
-    if(Object.keys(visibility).length)paint.renderVisibility=visibility;
-  }
+  Object.assign(paint,normalizeProjectRender(manifest.paint,true));
   validate({paint},{unpackBlocks:true});
   const candidates=[];
   const knownSources=new Map(list({includeSource:true}).map(({id,source})=>[id,source]));

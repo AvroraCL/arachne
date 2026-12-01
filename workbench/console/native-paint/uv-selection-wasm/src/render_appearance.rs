@@ -14,7 +14,7 @@ const EXPOSURE: [f64; 2] = [-8.0, 8.0];
 const GAMMA: [f64; 2] = [0.1, 5.0];
 const INVALID: &str = "渲染色彩设置无效";
 
-fn check(value: &Value, keys: &[String]) -> Result<Value, &'static str> {
+pub(super) fn check(value: &Value, keys: &[String]) -> Result<Value, &'static str> {
     if !value.is_object()
         || keys
             .iter()

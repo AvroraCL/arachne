@@ -1,5 +1,5 @@
 import {renderOptionsCatalog} from './cycles-limits.mjs';
-import {processRenderOptions} from './uv-selection-geometry.mjs';
+import {openRenderPreferences,processRenderOptions} from './uv-selection-geometry.mjs';
 
 const delivery=request=>processRenderOptions({operation:'delivery',request,catalog:renderOptionsCatalog});
 export const {sizes:deliverySizes,quality:deliveryQuality,bookmarkLimit:renderBookmarkLimit}=delivery({action:'catalog'});
@@ -24,27 +24,16 @@ export const checkRenderPreset=raw=>delivery({action:'checkPreset',raw:wireField
 export const renderPresetPreferences=(raw,device='auto')=>delivery({action:'loadPreset',raw:wireFields(raw),device});
 
 export function createRenderPreferences(initial){
-  let local=normalizeDeliveryOptions(initial);
-  const drafts=new Map();
-  function read(doc){
-    const preset=doc?.paint.renderPreset;
-    if(!preset)return local;
-    const draft=drafts.get(doc.id);
-    const base=JSON.stringify(preset);
-    if(draft?.base===base)return {...draft.options,device:local.device};
-    if(draft)drafts.delete(doc.id);
-    return renderPresetPreferences(preset,local.device??'auto');
-  }
+  const {command,close}=openRenderPreferences({catalog:renderOptionsCatalog,local:initial??null});
+  const project=doc=>doc?{id:doc.id,preset:doc.paint.renderPreset||null,hasCamera:Boolean(doc.paint.renderCamera)}:null;
   return {
-    read,local:()=>local,
-    setLocal(value){local=normalizeDeliveryOptions(value);},
-    set(doc,value){
-      const options=normalizeDeliveryOptions(value),preset=doc?.paint.renderPreset;
-      if(!preset){local=options;return;}
-      drafts.set(doc.id,{base:JSON.stringify(preset),options});
-      local=normalizeDeliveryOptions({...local,device:options.device});
-    },
-    reset(doc){if(doc)drafts.delete(doc.id);}
+    read:doc=>command({action:'read',project:project(doc),effective:false}),
+    effective:doc=>command({action:'read',project:project(doc),effective:true}),
+    local:()=>command({action:'local'}),
+    setLocal:value=>command({action:'setLocal',value:value??null}),
+    set:(doc,value)=>command({action:'set',project:project(doc),value:value??null}),
+    reset:doc=>command({action:'reset',project:project(doc)}),
+    close
   };
 }
 
@@ -63,4 +52,52 @@ export const editRenderBookmarks=(entries,command)=>decodeBookmarks(bookmarks({a
 export function sameDeliveryCamera(a,b){
   if(!a||!b)return a===b;
   return bookmarks({action:'sameCamera',a,b});
+}
+
+const projectRender=request=>processRenderOptions({operation:'project',request,catalog:renderOptionsCatalog});
+const projectRenderFields=projectRender({action:'catalog'});
+const projectRenderCommands=new Map(projectRenderFields.map(([op,field,payload])=>[op,{field,payload}]));
+export const isProjectRenderCommand=op=>projectRenderCommands.has(op);
+export const checkProjectRenderRegion=value=>processRenderOptions({
+  operation:'projectRegion',value:encodeRenderField('renderRegion',value)??null
+});
+
+function encodeRenderField(field,value){
+  if(field==='renderBookmarks')return encodeBookmarks(value);
+  if(field==='renderPreset')return wireFields(value);
+  if(field==='renderVisibility'&&value&&typeof value==='object'&&!Array.isArray(value))
+    return Object.fromEntries(Object.entries(value).map(([name,flag])=>[name,typeof flag==='boolean'?flag:null]));
+  if(field==='renderRegion'&&value&&typeof value==='object'&&!Array.isArray(value))
+    return Object.fromEntries(Object.entries(value).map(([key,entry])=>
+      [key,typeof entry===(key==='enabled'||key==='crop'?'boolean':'number')?entry:null]));
+  if((field==='renderAppearance'||field==='renderOptics')&&value&&typeof value==='object'&&!Array.isArray(value))
+    return Object.fromEntries(Object.entries(value).map(([key,entry])=>[key,entry===undefined?{}:entry]));
+  return value;
+}
+
+function projectRenderState(paint){
+  return Object.fromEntries(projectRenderFields.flatMap(([,field])=>
+    paint[field]===undefined?[]:[[field,encodeRenderField(field,paint[field])]]));
+}
+
+export function normalizeProjectRender(paint,restoring=false){
+  const state=projectRenderState(paint);
+  if(!Object.keys(state).length)return state;
+  const result=projectRender({action:'normalize',state,restoring});
+  if(result.renderBookmarks)result.renderBookmarks=decodeBookmarks(result.renderBookmarks);
+  return result;
+}
+
+export function applyProjectRender(paint,command,visibility){
+  const {field,payload}=projectRenderCommands.get(command.op);
+  const wire=Object.fromEntries(Object.entries(command).map(([key,value])=>
+    [key,key===payload?(field==='renderBookmarks'?encodeBookmark(value):encodeRenderField(field,value)):value===undefined?null:value]));
+  const changes=projectRender({
+    action:'edit',state:projectRenderState(paint),command:wire,
+    visibility:field==='renderVisibility'?visibility:undefined
+  });
+  for(const [key,value] of Object.entries(changes)){
+    if(value===null)delete paint[key];
+    else paint[key]=key==='renderBookmarks'?decodeBookmarks(value):value;
+  }
 }

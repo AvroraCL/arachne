@@ -131,6 +131,7 @@ mod path_trace_delivery;
 mod png_header;
 mod render_options;
 mod render_preferences;
+mod render_project;
 mod render_texture_atlas;
 mod render_visibility;
 mod selection_command;
@@ -692,6 +693,31 @@ mod wasm {
 
     #[no_mangle]
     pub unsafe extern "C" fn free_refinement_history(state: *mut super::refinement_history::History) {
+        drop(unsafe { Box::from_raw(state) });
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn new_render_preferences(
+        pointer: *const u8, length: usize,
+    ) -> *mut super::render_preferences::Session {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        super::render_preferences::Session::open(bytes)
+            .map_or(std::ptr::null_mut(), |state| Box::into_raw(Box::new(state)))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn command_render_preferences(
+        state: &mut super::render_preferences::Session, pointer: *const u8, length: usize,
+    ) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match state.command(bytes) {
+            Ok(result) => reply(&result),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn free_render_preferences(state: *mut super::render_preferences::Session) {
         drop(unsafe { Box::from_raw(state) });
     }
 

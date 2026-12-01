@@ -2414,8 +2414,7 @@ function setViewportSampling(value,persist=true){
 }
 const renderResultsListeners=new Set();
 function effectiveDeliveryPreferences(){
-  const preferences=workingDeliveryPreferences();
-  return preferences.framing==='saved'&&!doc?.paint.renderCamera?{...preferences,framing:'auto'}:preferences;
+  return renderPreferences.effective(doc);
 }
 fillPngSpaceSelect($('delivery-png-space'));
 fillExrSpaceSelect($('delivery-exr-space'));

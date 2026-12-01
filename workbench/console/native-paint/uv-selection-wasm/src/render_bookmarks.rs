@@ -15,7 +15,7 @@ fn fields<'a>(value: &'a Value, allowed: &[&str]) -> Result<&'a Map<String, Valu
         .ok_or_else(|| ATTRIBUTES.into())
 }
 
-fn checked_camera(value: &Value) -> Result<Value> {
+pub(super) fn checked_camera(value: &Value) -> Result<Value> {
     fields(
         value,
         &["projection", "eye", "target", "up", "fov", "orthoHeight"],
@@ -41,7 +41,7 @@ fn checked_name(value: &Value) -> Result<Value> {
     Ok(json!(name))
 }
 
-fn checked_bookmarks(entries: &Value) -> Result<Value> {
+pub(super) fn checked_bookmarks(entries: &Value) -> Result<Value> {
     let entries = entries
         .as_array()
         .filter(|entries| entries.len() <= LIMIT)
@@ -66,7 +66,7 @@ fn checked_bookmarks(entries: &Value) -> Result<Value> {
     Ok(json!(validated))
 }
 
-fn edit(mut entries: Value, command: Value) -> Result<Value> {
+pub(super) fn edit(mut entries: Value, command: Value) -> Result<Value> {
     fields(&command, &["op", "action", "id", "patch"])?;
     if entries.is_null() {
         entries = json!([]);
@@ -103,7 +103,7 @@ fn edit(mut entries: Value, command: Value) -> Result<Value> {
     }
 }
 
-fn same_camera(a: &Value, b: &Value) -> bool {
+pub(super) fn same_camera(a: &Value, b: &Value) -> bool {
     let close = |a: &Value, b: &Value| {
         a.as_f64()
             .zip(b.as_f64())

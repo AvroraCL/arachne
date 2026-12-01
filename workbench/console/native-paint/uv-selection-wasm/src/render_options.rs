@@ -338,6 +338,18 @@ enum Request {
     Bookmarks {
         request: super::render_bookmarks::Request,
     },
+    Project {
+        request: super::render_project::Request,
+        catalog: Catalog,
+    },
+    ProjectRegion {
+        value: Value,
+    },
+    PendingJob {
+        jobs: Vec<Value>,
+        revision: Value,
+        settings: Value,
+    },
     Output {
         request: super::render_output::Request,
     },
@@ -368,6 +380,11 @@ pub(super) fn process(payload: &[u8]) -> Result<Value> {
         Request::LightPathCatalog => Ok(cycles_light_paths::schema()),
         Request::Delivery { request, catalog } => request.apply(&catalog),
         Request::Bookmarks { request } => request.apply(),
+        Request::Project { request, catalog } => request.apply(&catalog),
+        Request::ProjectRegion { value } => super::render_project::region(&value),
+        Request::PendingJob { jobs, revision, settings } => {
+            Ok(json!(super::render_project::pending_job(&jobs, &revision, &settings)))
+        }
         Request::Output { request } => Ok(request.apply()?),
         Request::Passes { raw, width, height } => Ok(json!(render_passes(&raw, width, height)?)),
         Request::PassCatalog => {

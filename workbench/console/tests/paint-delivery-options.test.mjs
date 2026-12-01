@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import os from 'node:os';
@@ -21,6 +22,67 @@ import {planRenderTextures,processMaterialDelivery,processPathTraceDelivery} fro
 
 const camera={projection:'perspective',eye:[12,6,12],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:20};
 const advancedDefaults={device:'auto',adaptive:true,noiseThreshold:.01,maxBounces:12,transparent:false};
+test('render project edits preserve related settings across undo, redo and reopening',async t=>{
+  if(!existsSync(paintToolsPath()))return t.skip('请先构建 Rust 工作台工具');
+  const data=await mkdtemp(path.join(os.tmpdir(),'arachne-render-project-'));
+  t.after(()=>rm(data,{recursive:true,force:true}));
+  const program=`
+    import assert from 'node:assert/strict';
+    import path from 'node:path';
+    import {editPaint,validateProjectPaint} from './paint.mjs';
+    import {atomic,projectDir,read,travel} from './store.mjs';
+    import {nativeDemoTemplate} from './scripts/seed-native-demo.mjs';
+    import {captureRenderPreset,normalizeProjectRender} from './public/paint-delivery-options.mjs';
+    import {renderAppearanceDefaults} from './public/render-appearance.mjs';
+    import {renderLightingDefaults} from './public/render-lighting.mjs';
+    import {renderOpticsDefaults} from './public/render-optics.mjs';
+    const camera=${JSON.stringify(camera)};
+    const region={enabled:true,crop:true,x0:.1,y0:.2,x1:.9,y1:.8};
+    const preset=captureRenderPreset({width:1200,height:800,framing:'saved'});
+    let doc=await nativeDemoTemplate();
+    atomic(path.join(projectDir(doc.id),'project.json'),doc);
+    const edit=(...operations)=>doc=editPaint(doc,{revision:doc.revision,operations},{visibility:{面框:true,镜片:true}});
+    assert.throws(()=>edit({op:'renderPreset',preset}),/需要已保存的相机/);
+    edit({op:'renderPreset',preset},{op:'renderCamera',camera},
+      {op:'sceneCursor',position:[1,-.5,.25]},
+      {op:'renderBookmark',action:'add',id:'detail',patch:{name:'  面框 🔍  ',camera}},
+      {op:'renderRegion',region},{op:'renderOptics',optics:renderOpticsDefaults},
+      {op:'renderAppearance',appearance:{...renderAppearanceDefaults,exposure:1}},
+      {op:'renderLighting',lighting:{...renderLightingDefaults,preset:'studio'}},
+      {op:'renderVisibility',visibility:{面框:true,镜片:false}});
+    const settings=normalizeProjectRender(doc.paint,true);
+    assert.equal(Object.keys(settings).length,9);
+    assert.deepEqual(settings.renderVisibility,{镜片:false});
+    assert.deepEqual(settings.renderRegion,region);
+    assert.deepEqual(settings.sceneCursor,[1,-.5,.25]);
+    assert.equal(settings.renderBookmarks[0].name,'面框 🔍');
+    assert.equal(settings.renderPreset.framing,'saved');
+    assert.throws(()=>edit({op:'renderRegion',region:{...region,y1:.201}}),/渲染区域无效/);
+    assert.throws(()=>edit({op:'renderRegion'}),/渲染区域无效/);
+    assert.throws(()=>edit({op:'renderCamera',camera:null,extra:undefined}),/不支持的属性/);
+    assert.throws(()=>edit({op:'renderVisibility',visibility:{未知:false}}),/找不到渲染物体：未知/);
+    assert.equal(read(doc.id).revision,doc.revision);
+    edit({op:'renderCamera',camera:null},{op:'renderVisibility',visibility:{镜片:true}});
+    assert.equal(doc.paint.renderCamera,undefined);
+    assert.equal(doc.paint.renderVisibility,undefined);
+    assert.equal(doc.paint.renderPreset.framing,'auto');
+    doc=travel(doc.id,doc.revision,'undo');
+    assert.deepEqual(normalizeProjectRender(read(doc.id).paint,true),settings);
+    doc=travel(doc.id,doc.revision,'redo');
+    const reopened=read(doc.id);
+    assert.equal(reopened.paint.renderCamera,undefined);
+    assert.equal(reopened.paint.renderPreset.framing,'auto');
+    assert.equal(reopened.paint.renderBookmarks[0].name,'面框 🔍');
+    assert.deepEqual(reopened.paint.renderRegion,region);
+    validateProjectPaint(reopened);
+  `;
+  const result=spawnSync(process.execPath,['--input-type=module','-e',program],{
+    cwd:new URL('..',import.meta.url),encoding:'utf8',
+    env:{...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}
+  });
+  assert.equal(result.status,0,result.error?.message??result.stderr);
+});
+
 test('baked channel delivery keeps slot paths, hashes and destination-specific channel rules aligned',()=>{
   const names={color:'f_16xl_BaseColor.png',metallic:'f_16xl_metallic.png',roughness:'f_16xl_roughness.png',
     alpha:'f_16xl_alpha.png',height:'f_16xl_height.png',ao:'f_16xl_ao.png'};
@@ -160,6 +222,11 @@ test('a pending shot only covers the same revision, viewpoint and output setting
     assert.equal(pendingRenderFor([job],8,{...settings,...patch}),undefined);
   }
   assert.equal(pendingRenderFor([{...job,status:'completed'}],8,settings),undefined);
+  const queued={...job,status:'queued'};
+  assert.equal(pendingRenderFor([{...job,renderBookmark:{id:'front'}},queued,job],8,settings),queued);
+  const auto={...job,paintSettings:{...settings,camera:null}};
+  assert.equal(pendingRenderFor([auto],8,{...settings,camera:undefined}),undefined);
+  assert.equal(pendingRenderFor([auto],8,auto.paintSettings),auto);
 });
 test('invalid persisted render preferences use supported defaults',()=>{
   assert.deepEqual(normalizeDeliveryOptions(null),{framing:'auto',size:'960x720',quality:'standard'});
@@ -212,18 +279,29 @@ test('OpenEXR precision defaults and invalid format/depth combinations agree acr
     assert.throws(()=>updateDeliveryOptions({},patch));
   }
 });
-test('saved output settings keep local devices and unsaved edits independent per project',()=>{
+test('saved output settings keep local devices and unsaved edits independent per project',t=>{
   const preset=captureRenderPreset(updateDeliveryOptions({},{width:1920,height:1080,framing:'saved',fileFormat:'OPEN_EXR',bitDepth:32,device:'gpu'}));
   const a={id:'a',paint:{renderPreset:preset,renderCamera:camera}},b={id:'b',paint:{}};
   const state=createRenderPreferences({device:'cpu',size:'960x720'});
+  t.after(state.close);
   assert.equal(checkRenderPreset(preset).bitDepth,32);
   assert.equal(Object.hasOwn(preset,'device'),false);
   assert.deepEqual([deliveryEditorValues(state.read(a)).width,deliveryEditorValues(state.read(a)).device],[1920,'cpu']);
+  const withoutCamera={...a,paint:{renderPreset:preset}};
+  assert.equal(state.read(withoutCamera).framing,'saved');
+  assert.equal(state.effective(withoutCamera).framing,'auto');
+  assert.equal(state.effective(a).framing,'saved');
   state.set(a,updateDeliveryOptions(state.read(a),{width:2048,device:'gpu'}));
   assert.equal(deliveryEditorValues(state.read(a)).width,2048);
+  state.setLocal({size:'960x720'});
+  assert.equal(deliveryEditorValues(state.read(a)).device,'auto');
+  state.setLocal({device:'gpu',size:'960x720'});
   assert.deepEqual([deliveryEditorValues(state.read(b)).width,deliveryEditorValues(state.read(b)).device],[960,'gpu']);
   const changed={...a,paint:{...a.paint,renderPreset:{...preset,width:2560}}};
   assert.equal(deliveryEditorValues(state.read(changed)).width,2560);
+  assert.equal(deliveryEditorValues(state.read(a)).width,1920);
+  state.set(a,updateDeliveryOptions(state.read(a),{width:2360}));
+  state.reset(a);
   assert.equal(deliveryEditorValues(state.read(a)).width,1920);
   assert.deepEqual(resolvePaintRenderSettings(a.paint,{useProjectPreset:true,settings:{device:'cpu'}}),
     cyclesOptions({...captureDeliverySettings(state.read(a),null,camera),device:'cpu'}));

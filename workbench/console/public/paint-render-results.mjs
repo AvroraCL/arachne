@@ -4,7 +4,7 @@ import {cyclesProgressLabel} from './cycles-progress-ui.mjs';
 import {cyclesFormatLabel,showRenderDownload,showRenderPassDownload} from './render-output-ui.mjs';
 import {renderRegionPixels} from './render-region.mjs';
 import {setSelectValue} from './paint-select.mjs';
-import {sameDeliveryCamera} from './paint-delivery-options.mjs';
+import {processRenderOptions} from './uv-selection-geometry.mjs';
 
 const active=job=>['queued','running'].includes(job?.status);
 const canRetry=job=>['failed','cancelled','interrupted'].includes(job?.status);
@@ -12,11 +12,11 @@ const statusLabels={queued:'排队中',running:'渲染中',completed:'已完成'
 const framingLabel={auto:'完整模型',viewport:'当前视口',saved:'工程渲染相机'};
 
 export function pendingRenderFor(jobs,revision,settings){
-  // A batch entry may render this camera with its own bookmarked lighting.
-  return jobs.find(job=>job.type==='paint-render'&&!job.renderBookmark&&job.revision===revision&&active(job)&&
-    job.paintSettings&&sameDeliveryCamera(job.paintSettings.camera,settings.camera)&&
-    ['width','height','samples','maxBounces','transparent','device','fileFormat','bitDepth','pngSpace','exrSpace']
-      .every(key=>job.paintSettings[key]===settings[key]));
+  if(!jobs.length)return undefined;
+  const target=processRenderOptions({operation:'pendingJob',revision,settings,
+    jobs:jobs.map(({type,revision,status,renderBookmark,paintSettings})=>
+      ({type,revision,status,bookmarked:Boolean(renderBookmark),settings:paintSettings}))});
+  return target===null?undefined:jobs[target];
 }
 
 export function createPaintRenderResults({read,run,post,settings,camera,openSettings,openExport}){

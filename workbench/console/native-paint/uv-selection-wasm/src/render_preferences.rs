@@ -5,6 +5,7 @@ use crate::cycles_light_paths;
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 
 type Object = Map<String, Value>;
 type Result<T> = std::result::Result<T, String>;
@@ -333,7 +334,7 @@ fn capture_preset(preferences: &Value, catalog: &Catalog) -> Result<Object> {
     Ok(output)
 }
 
-fn check_preset(mut raw: Object, catalog: &Catalog) -> Result<Object> {
+pub(super) fn check_preset(mut raw: Object, catalog: &Catalog) -> Result<Object> {
     if raw.shift_remove("version").and_then(|v| v.as_f64()) != Some(1.0)
         || !PRESET_FIELDS.iter().all(|key| raw.contains_key(*key))
         || raw
@@ -349,7 +350,7 @@ fn check_preset(mut raw: Object, catalog: &Catalog) -> Result<Object> {
     capture_preset(&Value::Object(update(&Value::Null, raw, catalog)?), catalog)
 }
 
-fn preset_fields(value: Value) -> Result<Object> {
+pub(super) fn preset_fields(value: Value) -> Result<Object> {
     match value {
         Value::Object(fields) => Ok(fields),
         _ => Err("工程渲染预设无效".into()),
@@ -361,6 +362,145 @@ fn load_preset(raw: Value, device: Value, catalog: &Catalog) -> Result<Object> {
     patch.shift_remove("version");
     patch.insert("device".into(), device);
     update(&Value::Null, patch, catalog)
+}
+
+#[derive(Deserialize)]
+struct Project {
+    id: String,
+    preset: Option<Value>,
+    #[serde(rename = "hasCamera")]
+    has_camera: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+enum SessionCommand {
+    Read {
+        project: Option<Project>,
+        effective: bool,
+    },
+    Local,
+    SetLocal {
+        value: Value,
+    },
+    Set {
+        project: Option<Project>,
+        value: Value,
+    },
+    Reset {
+        project: Option<Project>,
+    },
+}
+
+struct Draft {
+    preset: String,
+    options: Object,
+}
+
+pub(super) struct Session {
+    catalog: Catalog,
+    local: Object,
+    drafts: HashMap<String, Draft>,
+}
+
+impl Session {
+    pub(super) fn open(bytes: &[u8]) -> Option<Self> {
+        #[derive(Deserialize)]
+        struct Initial {
+            catalog: Catalog,
+            local: Value,
+        }
+        let Initial { catalog, local } = serde_json::from_slice(bytes).ok()?;
+        Some(Self {
+            local: normalize(&local, &catalog).fields,
+            catalog,
+            drafts: HashMap::new(),
+        })
+    }
+
+    fn read(&mut self, project: Option<Project>, effective: bool) -> Result<Value> {
+        let (mut result, has_camera) = match project {
+            Some(Project {
+                id,
+                preset: Some(preset),
+                has_camera,
+            }) => {
+                let base = preset.to_string();
+                let device = self.local.get("device");
+                let options = if let Some(draft) =
+                    self.drafts.get(&id).filter(|draft| draft.preset == base)
+                {
+                    let mut options = draft.options.clone();
+                    match device {
+                        Some(device) => options.insert("device".into(), device.clone()),
+                        None => options.shift_remove("device"),
+                    };
+                    options
+                } else {
+                    self.drafts.remove(&id);
+                    load_preset(
+                        preset,
+                        device.cloned().unwrap_or_else(|| json!("auto")),
+                        &self.catalog,
+                    )?
+                };
+                (options, has_camera)
+            }
+            project => (
+                self.local.clone(),
+                project.is_some_and(|project| project.has_camera),
+            ),
+        };
+        if effective && !has_camera && result.get("framing").is_some_and(|value| value == "saved") {
+            result.insert("framing".into(), json!("auto"));
+        }
+        Ok(Value::Object(result))
+    }
+
+    pub(super) fn command(&mut self, bytes: &[u8]) -> Result<Value> {
+        let command = serde_json::from_slice(bytes).map_err(|_| "渲染设置无效")?;
+        match command {
+            SessionCommand::Read { project, effective } => return self.read(project, effective),
+            SessionCommand::Local => return Ok(Value::Object(self.local.clone())),
+            SessionCommand::SetLocal { value } => {
+                self.local = normalize(&value, &self.catalog).fields
+            }
+            SessionCommand::Set { project, value } => {
+                let options = normalize(&value, &self.catalog).fields;
+                if let Some(Project {
+                    id,
+                    preset: Some(preset),
+                    ..
+                }) = project
+                {
+                    match options.get("device") {
+                        Some(device) => self.local.insert("device".into(), device.clone()),
+                        None => self.local.shift_remove("device"),
+                    };
+                    self.drafts.insert(
+                        id,
+                        Draft {
+                            preset: preset.to_string(),
+                            options,
+                        },
+                    );
+                    self.local = normalize(
+                        &Value::Object(std::mem::take(&mut self.local)),
+                        &self.catalog,
+                    )
+                    .fields;
+                } else {
+                    self.local = options;
+                }
+            }
+            SessionCommand::Reset { project } => {
+                if let Some(project) = project {
+                    self.drafts.remove(&project.id);
+                }
+            }
+        }
+        Ok(Value::Null)
+    }
 }
 
 fn resolve_project(

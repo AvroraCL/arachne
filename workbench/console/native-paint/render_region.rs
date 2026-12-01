@@ -35,12 +35,6 @@ pub(crate) fn normalized_pixels([width, height]: [u32; 2], [left, top, right, bo
 
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
-pub extern "C" fn valid_render_region(rect: &[f64; 4]) -> bool {
-    valid_normalized(*rect)
-}
-
-#[cfg(target_arch = "wasm32")]
-#[no_mangle]
 pub extern "C" fn resolve_render_region(
     data: &mut [f64; 6],
     width: f64,
