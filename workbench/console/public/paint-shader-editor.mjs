@@ -3,7 +3,7 @@ import {textureColorSpaces} from './image-color-spaces.mjs';
 import {channelSpecs} from './paint-channels.mjs';
 import {libraryNodeTypes,compileLibraryMaterial,defaultLibraryMaterial,defaultBrushGraph,evaluateBrushGraph,isBrushImage} from './paint-library.mjs';
 import {editMaterialLinks,materialLinkKey,insertMaterialNode,rerouteMaterialLinks,copyMaterialNodes,pasteMaterialNodes,duplicateMaterialNodes,removeMaterialNodes,vacantMaterialPosition,parseMaterialClipboard,materialClipboardPrefix,startMaterialLinkDrag,materialLinkTargets,dropMaterialLink} from './material-graph-edit.mjs';
-import {canvasWheelFactor,nodeWireCubic,nodeWireGeometry,zoomCanvasPose} from './uv-selection-geometry.mjs';
+import {canvasDragPan,canvasWheelFactor,dragNodePositions,fitNodeView,marqueeNodeView,nodeViewPoint,nodeWireCubic,nodeWireGeometry,zoomCanvasPose} from './uv-selection-geometry.mjs';
 import {scrubNumber} from './studio-fields.mjs';
 import {wavePatterns,waveProfiles,nodeTypes as materialNodeTypes,portNames as materialPortNames,makeGraphNode,defaultMaterialGraph as defaultOutputGraph,compileNodeGraph,resolveGraphSockets,brushParamRanges,brushImageFields} from './material-graph.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
@@ -86,10 +86,18 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   }
   window.addEventListener('pagehide',rememberPose,{signal});
 
-  function point(e){const r=stage.getBoundingClientRect();return {x:(e.clientX-r.left-pose.x)/pose.scale,y:(e.clientY-r.top-pose.y)/pose.scale};}
+  function point(e){
+    const r=stage.getBoundingClientRect();
+    return nodeViewPoint(e.clientX-r.left,e.clientY-r.top,pose);
+  }
   function showError(e){error.textContent=e?.message||e||'';error.dataset.tone=e instanceof Error?'error':'info';}
   function allowed(){return !!read()&&!busy()&&!writing&&!readTarget()?.missing;}
-  function portCenter(node,port,direction){const b=world.querySelector(`[data-node="${node}"] [data-port="${port}"][data-direction="${direction}"]`);if(!b)return null;const r=b.getBoundingClientRect(),w=stage.getBoundingClientRect();return {x:(r.x+r.width/2-w.x-pose.x)/pose.scale,y:(r.y+r.height/2-w.y-pose.y)/pose.scale};}
+  function portCenter(node,port,direction){
+    const button=world.querySelector(`[data-node="${node}"] [data-port="${port}"][data-direction="${direction}"]`);
+    if(!button)return null;
+    const r=button.getBoundingClientRect(),w=stage.getBoundingClientRect();
+    return nodeViewPoint(r.x+r.width/2-w.x,r.y+r.height/2-w.y,pose);
+  }
   let wireCubics=[];
   function wirePath([start,controlA,controlB,end]){
     const path=document.createElementNS(wires.namespaceURI,'path');
@@ -143,11 +151,13 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     controls();lines();
   }
   function sizes(){return Object.fromEntries([...world.querySelectorAll('.shader-node')].map(box=>[box.dataset.node,box.offsetHeight]));}
+  function nodeBoxes(nodes,fallback){
+    const heights=sizes();
+    return nodes.map(({id,x,y,type})=>({id,x,y,type,height:heights[id]||fallback}));
+  }
   function reveal(ids){
     const nodes=graph?.nodes.filter(node=>ids.includes(node.id));if(!nodes?.length)return;
-    const height=sizes(),left=Math.min(...nodes.map(n=>n.x)),top=Math.min(...nodes.map(n=>n.y)),right=Math.max(...nodes.map(n=>n.x+nodeWidth(n))),bottom=Math.max(...nodes.map(n=>n.y+(height[n.id]||240)));
-    if(left*pose.scale+pose.x<16||right*pose.scale+pose.x>stage.clientWidth-16)pose.x=16-left*pose.scale;
-    if(top*pose.scale+pose.y<16||bottom*pose.scale+pose.y>stage.clientHeight-16)pose.y=16-top*pose.scale;
+    pose=fitNodeView(nodeBoxes(nodes,240),stage.clientWidth,stage.clientHeight,pose,true);
     syncPose();
   }
   async function cloneSelection(){
@@ -331,9 +341,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   };
   function frameNodes(ids){
     const nodes=graph?.nodes.filter(node=>!ids||ids.has(node.id));if(!nodes?.length||!stage.clientWidth||!stage.clientHeight)return;
-    const height=sizes(),left=Math.min(...nodes.map(n=>n.x)),top=Math.min(...nodes.map(n=>n.y)),right=Math.max(...nodes.map(n=>n.x+nodeWidth(n))),bottom=Math.max(...nodes.map(n=>n.y+(height[n.id]||160)));
-    pose.scale=Math.max(.01,Math.min(1,(stage.clientWidth-80)/(right-left),(stage.clientHeight-64)/(bottom-top)));
-    pose.x=(stage.clientWidth-(right-left)*pose.scale)/2-left*pose.scale;pose.y=(stage.clientHeight-(bottom-top)*pose.scale)/2-top*pose.scale;syncPose();
+    pose=fitNodeView(nodeBoxes(nodes,160),stage.clientWidth,stage.clientHeight,pose);syncPose();
   }
   function zoomAt(scale,x=stage.clientWidth/2,y=stage.clientHeight/2){
     const [next,[panX,panY]]=zoomCanvasPose(pose.scale,[pose.x,pose.y],scale,.01,1.6,x,y);
@@ -413,7 +421,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   }
   function nodeInsertion(g){
     if(g.starts.length!==1)return null;
-    const node=graph.nodes.find(n=>n.id===g.starts[0].id),box=world.querySelector(`[data-node="${node.id}"]`),width=nodeWidth(node),height=box.offsetHeight;
+    const {node,box}=g.starts[0],width=nodeWidth(node),height=box.offsetHeight;
     const center={x:node.x+width/2,y:node.y+height/2};
     const bounds=[node.x-5,node.y-5,node.x+width+5,node.y+height+5];
     for(const wire of g.curves.nearest(center,bounds)){
@@ -423,7 +431,8 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     return null;
   }
   function startPan(e){
-    gesture={kind:'pan',pointer:e.pointerId,buttonMask:e.button===1?4:1,x:e.clientX,y:e.clientY,pose:{...pose}};
+    gesture={kind:'pan',pointer:e.pointerId,buttonMask:e.button===1?4:1,x:e.clientX,y:e.clientY,
+      pan:[pose.x,pose.y],pose:{...pose}};
     stage.setAttribute('data-panning','');
     // MMB navigation must not blur/commit a text field or activate a node UI.
     e.preventDefault();e.stopPropagation();if(e.button===0)stage.focus();stage.setPointerCapture(e.pointerId);
@@ -468,8 +477,13 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
       const id=node.dataset.node;
       if(e.shiftKey){const next=new Set(selection);next.has(id)?next.delete(id):next.add(id);select(next,next.has(id)?id:null);}
       else if(!selection.has(id))select([id]);
-      if(move&&selection.has(id))gesture={kind:'node',starts:graph.nodes.filter(n=>selection.has(n.id)).map(n=>({id:n.id,x:n.x,y:n.y})),point:point(e),curves:cutCurves(),insertion:null};
-    }else gesture={kind:'marquee',start:point(e),initial:e.shiftKey?new Set(selection):new Set()};
+      if(move&&selection.has(id)){
+        const starts=graph.nodes.filter(n=>selection.has(n.id)).map(node=>({
+          node,position:[node.x,node.y],box:world.querySelector(`[data-node="${node.id}"]`),
+        }));
+        gesture={kind:'node',starts,point:cursor,curves:cutCurves(),insertion:null};
+      }
+    }else gesture={kind:'marquee',start:cursor,initial:e.shiftKey?new Set(selection):new Set(),boxes:nodeBoxes(graph.nodes,240)};
     if(!gesture)return;
     gesture.pointer=e.pointerId;e.preventDefault();stage.focus();stage.setPointerCapture(e.pointerId);
   });
@@ -478,17 +492,19 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     if(['link','reverse-link','output-link','node'].includes(gesture.kind)&&(e.buttons&2)){suppressContextUntil=performance.now()+500;cancelGesture();e.preventDefault();return;}
     if(gesture.kind==='pan'){
       if(!(e.buttons&gesture.buttonMask)){finishPan();return;}
-      pose.x=gesture.pose.x+e.clientX-gesture.x;pose.y=gesture.pose.y+e.clientY-gesture.y;syncPose();
+      [pose.x,pose.y]=canvasDragPan(gesture,e);syncPose();
     }
     else if(gesture.kind==='node'){
-      let dx=cursor.x-gesture.point.x,dy=cursor.y-gesture.point.y;
-      if(e.ctrlKey){dx=Math.round(dx/20)*20;dy=Math.round(dy/20)*20;}
-      for(const start of gesture.starts){const node=graph.nodes.find(n=>n.id===start.id);node.x=Math.round(start.x+dx);node.y=Math.round(start.y+dy);const box=world.querySelector(`[data-node="${node.id}"]`);box.style.left=node.x+'px';box.style.top=node.y+'px';}
+      const positions=dragNodePositions(gesture.starts,gesture.point,cursor,e.ctrlKey);
+      gesture.starts.forEach(({node,box},index)=>{
+        [node.x,node.y]=positions[index];
+        box.style.left=node.x+'px';box.style.top=node.y+'px';
+      });
       gesture.insertion=e.altKey?null:nodeInsertion(gesture);lines();
     }else if(gesture.kind==='marquee'){
-      const left=Math.min(gesture.start.x,cursor.x),top=Math.min(gesture.start.y,cursor.y),right=Math.max(gesture.start.x,cursor.x),bottom=Math.max(gesture.start.y,cursor.y),height=sizes();
-      marquee.hidden=false;Object.assign(marquee.style,{left:left+'px',top:top+'px',width:(right-left)+'px',height:(bottom-top)+'px'});
-      select(new Set([...gesture.initial,...graph.nodes.filter(n=>n.x<right&&n.x+nodeWidth(n)>left&&n.y<bottom&&n.y+(height[n.id]||240)>top).map(n=>n.id)]));
+      const {rect:[left,top,width,height],indices}=marqueeNodeView(gesture.boxes,gesture.start,cursor);
+      marquee.hidden=false;Object.assign(marquee.style,{left:left+'px',top:top+'px',width:width+'px',height:height+'px'});
+      select(new Set([...gesture.initial,...indices.map(index=>gesture.boxes[index].id)]));
     }else if(['cut','reroute-cut'].includes(gesture.kind))moveCut(gesture,cursor);
     else {gesture.moved||=Math.hypot(e.clientX-gesture.start.x,e.clientY-gesture.start.y)>3;if(gesture.moved)previewLink(gesture,e);}
   };
@@ -503,7 +519,7 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     connectionHint();
     if(stage.hasPointerCapture(e.pointerId))stage.releasePointerCapture(e.pointerId);
     if(g.kind==='node'){
-      if(g.starts.some(start=>{const n=graph.nodes.find(n=>n.id===start.id);return n.x!==start.x||n.y!==start.y;})){
+      if(g.starts.some(({node,position:[x,y]})=>node.x!==x||node.y!==y)){
         try{void commit(!e.altKey&&g.insertion?insertMaterialNode(graph,g.insertion.node,g.insertion.link,read().paint.assets):graph);}catch(error){showError(error);key='';sync();}
       }
     }else if(['link','reverse-link','output-link'].includes(g.kind)){

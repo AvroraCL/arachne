@@ -974,6 +974,41 @@ export function nodeWireCubic(from,to){
   return [[from.x,from.y],[from.x+bend,from.y],[to.x-bend,to.y],[to.x,to.y]];
 }
 
+function nodeBoxBuffer(boxes,extra){
+  const offset=4*boxes.length,data=coordinates(offset+extra);
+  boxes.forEach(({x,y,type,height},index)=>{
+    const start=4*index;
+    data[start]=x;data[start+1]=y;data[start+2]=Number(type==='reroute');data[start+3]=height;
+  });
+  return {data,offset};
+}
+
+export function fitNodeView(boxes,width,height,pose,reveal=false){
+  const {data,offset}=nodeBoxBuffer(boxes,3);
+  data.set([pose.scale,pose.x,pose.y],offset);
+  if(!kernel.fit_node_view(coordinatePointer,boxes.length,coordinatePointer+offset*8,width,height,reveal))return null;
+  return {scale:data[offset],x:data[offset+1],y:data[offset+2]};
+}
+
+export function marqueeNodeView(boxes,start,point){
+  const {data,offset}=nodeBoxBuffer(boxes,4+boxes.length);
+  const count=kernel.marquee_node_view(coordinatePointer,boxes.length,coordinatePointer+offset*8,start.x,start.y,point.x,point.y);
+  return {rect:Array.from(data.subarray(offset,offset+4)),indices:Array.from(data.subarray(offset+4,offset+4+count))};
+}
+
+export function dragNodePositions(starts,start,point,snap){
+  const data=coordinates(Math.max(1,starts.length*2));
+  starts.forEach(({position},index)=>data.set(position,index*2));
+  kernel.drag_nodes(coordinatePointer,starts.length,start.x,start.y,point.x,point.y,snap);
+  return readPairs(data,0,starts.length);
+}
+
+export function nodeViewPoint(x,y,pose){
+  const data=coordinates(2);
+  kernel.node_view_point(coordinatePointer,x,y,pose.x,pose.y,pose.scale);
+  return {x:data[0],y:data[1]};
+}
+
 export function nodeWireGeometry(wires,scale){
   const count=wires.length,length=Math.max(1,4*count),input=coordinates(Math.max(1,count*8));
   const keys=wires.map(wire=>wire.key);

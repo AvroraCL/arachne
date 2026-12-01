@@ -100,6 +100,7 @@ mod model_weld;
 #[path = "../../model_matrix.rs"]
 mod model_matrix;
 mod move_source;
+mod node_view;
 mod node_wires;
 mod opacity_plan;
 mod opacity_shader;
