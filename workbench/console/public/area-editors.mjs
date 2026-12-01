@@ -33,6 +33,7 @@ import {objectClickSelection} from './paint-object-selection.mjs';
 import {createPersonalShelf} from './personal-library-client.mjs';
 import {startAssetDrag,endAssetDrag,hasAssetDrag,readAssetDrag} from './paint-asset-drag.mjs';
 import {createShaderTargets} from './shader-targets.mjs';
+import {canvasDragPan,canvasWheelFactor,zoomCanvasPose} from './uv-selection-geometry.mjs';
 import {createRenderSettingsEditor} from './render-settings-editor.mjs';
 import {createLiveView,sampleMaterialFrame} from './paint-live-view.mjs';
 import {materialImageSources} from './image-documents.mjs';
@@ -924,10 +925,16 @@ function createImageEditor(ctx,bridge,uv){
     selection?.sync();ctx.onChange();
   }
   stage.addEventListener('pointerdown',event=>{if(event.button===1||event.button===0&&(space||mode==='orbit'&&!event.target.closest('svg'))){nav={pointer:event.pointerId,x:event.clientX,y:event.clientY,pan:[...pan]};stage.setPointerCapture(event.pointerId);event.preventDefault();event.stopImmediatePropagation();}},{capture:true,signal});
-  stage.addEventListener('pointermove',event=>{if(nav?.pointer!==event.pointerId)return;pan=[nav.pan[0]+event.clientX-nav.x,nav.pan[1]+event.clientY-nav.y];layout();},{signal});
+  stage.addEventListener('pointermove',event=>{if(nav?.pointer!==event.pointerId)return;pan=canvasDragPan(nav,event);layout();},{signal});
   const end=event=>{if(nav?.pointer!==event.pointerId)return;nav=null;if(stage.hasPointerCapture(event.pointerId))stage.releasePointerCapture(event.pointerId);};
   for(const name of ['pointerup','pointercancel','lostpointercapture'])stage.addEventListener(name,end,{signal});
-  stage.addEventListener('wheel',event=>{event.preventDefault();const before=zoom;zoom=Math.max(.03,Math.min(40,zoom*Math.exp(-event.deltaY*.001)));const r=stage.getBoundingClientRect(),x=event.clientX-r.left-r.width/2,y=event.clientY-r.top-r.height/2;pan=[x-(x-pan[0])*zoom/before,y-(y-pan[1])*zoom/before];layout();},{passive:false,signal});
+  stage.addEventListener('wheel',event=>{
+    event.preventDefault();
+    const r=stage.getBoundingClientRect();
+    [zoom,pan]=zoomCanvasPose(zoom,pan,zoom*canvasWheelFactor(event.deltaY,.001),.03,40,
+      event.clientX-r.left-r.width/2,event.clientY-r.top-r.height/2);
+    layout();
+  },{passive:false,signal});
   const painter=createSurfaceTools({viewport:{},host:controls.dummy,uvHost:stage,elements,settingsKey:'arachne-area-brush:'+ctx.areaId,isHandHeld:()=>space||!!nav,uvClip:()=>selection?.clip(),onIdle:()=>sync(),
     context:()=>{const doc=project.document,l=selectedLayer(project);return {id:doc?.id,revision:doc?.revision,enabled:false,uvEnabled:!uv&&!bridge.busy(),brushColor:bridge.foreground(),maskValue:bridge.maskInk(),maskTarget:mode==='mask',layer:l?{...l,visible:layerIsVisible(doc.paint.layers,l),locked:!!layerLockOwner(doc.paint.layers,l)}:null};},
     preview:(op,origin)=>project.draft(op),commit:(op,origin)=>void project.commands([op],origin).catch(error=>{project.draft(null);ctx.error(error);}),sample:()=>false,place:()=>{}});

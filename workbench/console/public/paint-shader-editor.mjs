@@ -3,7 +3,7 @@ import {textureColorSpaces} from './image-color-spaces.mjs';
 import {channelSpecs} from './paint-channels.mjs';
 import {libraryNodeTypes,compileLibraryMaterial,defaultLibraryMaterial,defaultBrushGraph,evaluateBrushGraph,isBrushImage} from './paint-library.mjs';
 import {editMaterialLinks,materialLinkKey,insertMaterialNode,rerouteMaterialLinks,copyMaterialNodes,pasteMaterialNodes,duplicateMaterialNodes,removeMaterialNodes,vacantMaterialPosition,parseMaterialClipboard,materialClipboardPrefix,startMaterialLinkDrag,materialLinkTargets,dropMaterialLink} from './material-graph-edit.mjs';
-import {nodeWireGeometry} from './uv-selection-geometry.mjs';
+import {canvasWheelFactor,nodeWireGeometry,zoomCanvasPose} from './uv-selection-geometry.mjs';
 import {scrubNumber} from './studio-fields.mjs';
 import {wavePatterns,waveProfiles,nodeTypes as materialNodeTypes,portNames as materialPortNames,makeGraphNode,defaultMaterialGraph as defaultOutputGraph,compileNodeGraph,resolveGraphSockets,brushParamRanges,brushImageFields} from './material-graph.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
@@ -320,12 +320,12 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
     pose.scale=Math.max(.01,Math.min(1,(stage.clientWidth-80)/(right-left),(stage.clientHeight-64)/(bottom-top)));
     pose.x=(stage.clientWidth-(right-left)*pose.scale)/2-left*pose.scale;pose.y=(stage.clientHeight-(bottom-top)*pose.scale)/2-top*pose.scale;syncPose();
   }
-  function zoomAtCenter(scale){
-    const next=Math.max(.01,Math.min(1.6,scale)),x=stage.clientWidth/2,y=stage.clientHeight/2,ratio=next/pose.scale;
-    pose={x:x+(pose.x-x)*ratio,y:y+(pose.y-y)*ratio,scale:next};syncPose();
+  function zoomAt(scale,x=stage.clientWidth/2,y=stage.clientHeight/2){
+    const [next,[panX,panY]]=zoomCanvasPose(pose.scale,[pose.x,pose.y],scale,.01,1.6,x,y);
+    pose={x:panX,y:panY,scale:next};syncPose();
   }
   frame.onclick=()=>frameNodes();focus.onclick=()=>frameNodes(selection);
-  zoomOut.onclick=()=>zoomAtCenter(pose.scale/1.2);zoomIn.onclick=()=>zoomAtCenter(pose.scale*1.2);zoomValue.onclick=()=>zoomAtCenter(1);
+  zoomOut.onclick=()=>zoomAt(pose.scale/1.2);zoomIn.onclick=()=>zoomAt(pose.scale*1.2);zoomValue.onclick=()=>zoomAt(1);
   maximize.onclick=()=>{
     if(collapsed){collapsed=false;try{localStorage.setItem('arachne-shader-collapsed','false');}catch{}draw();}
     const before={width:stage.clientWidth,height:stage.clientHeight};
@@ -337,8 +337,9 @@ export function createShaderEditor({host,read,save,draft:onDraft,busy,importImag
   stage.addEventListener('wheel',e=>{
     if(gesture){e.preventDefault();return;}
     if(e.target.closest('input,.custom-select'))return;
-    e.preventDefault();const p=point(e);pose.scale=Math.max(.01,Math.min(1.6,pose.scale*Math.exp(-e.deltaY*.0015)));
-    const r=stage.getBoundingClientRect();pose.x=e.clientX-r.x-p.x*pose.scale;pose.y=e.clientY-r.y-p.y*pose.scale;syncPose();
+    e.preventDefault();
+    const r=stage.getBoundingClientRect();
+    zoomAt(pose.scale*canvasWheelFactor(e.deltaY,.0015),e.clientX-r.left,e.clientY-r.top);
   },{passive:false});
   function cancelGesture(){
     if(!gesture)return;

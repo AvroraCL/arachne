@@ -38,7 +38,7 @@ import {createImageGradientTool} from './image-gradient-tool.mjs';
 import {createImageFillTool} from './image-fill-tool.mjs';
 import {createImageCloneTool} from './image-clone-tool.mjs';
 import {isMoveSelection,moveSource} from './image-move-preview.mjs';
-import {mapLayoutPoints,planClipboardEdit,planImageFill,processImageMoveRun,sampleImagePixel} from './uv-selection-geometry.mjs';
+import {canvasDragPan,canvasWheelFactor,fitCanvasScale,fitOrientedCanvasRegion,mapLayoutPoints,planClipboardEdit,planImageFill,processImageMoveRun,sampleImagePixel,zoomCanvasPose} from './uv-selection-geometry.mjs';
 import {imageLivePatchPlan,layoutDamage,savedLayerDamage} from './image-layout.mjs';
 import {createImageMoveTool} from './image-move-tool.mjs';
 import {createImageWarpTool} from './image-warp-tool.mjs';
@@ -497,15 +497,17 @@ export function createDocumentEditor(ctx,bridge){
   }
   function fitScale(){
     const doc=currentDocument(project);
-    return Math.min(Math.max(1,stage.clientWidth-48)/(doc?.width??editingSide),
-      Math.max(1,stage.clientHeight-48)/(doc?.height??editingSide));
+    return fitCanvasScale(doc?.width??editingSide,doc?.height??editingSide,stage.clientWidth,stage.clientHeight,48);
   }
   function extent(){
     const doc=currentDocument(project);
     return fitScale()*(doc?.width??editingSide)*editingSide/documentFrame(doc)[2];
   }
   // The wheel and keyboard share the same document-pixel range at any panel size.
-  function clampZoom(value){return Math.max(.03,Math.min(16/fitScale(),value));}
+  function zoomImageAt(factor,x=0,y=0){
+    [zoom,pan]=zoomCanvasPose(zoom,pan,zoom*factor,.03,16/fitScale(),x,y);
+    layout();
+  }
   function updateViewStatus(){
     if(previewCaption){
       const pending=strokeQueue?.failure||strokeQueue?.size>1?` · ${strokeQueue.failure?'待恢复':'保存中'} ${strokeQueue.size} 笔`:'';
@@ -1205,10 +1207,10 @@ export function createDocumentEditor(ctx,bridge){
     mirror=false;setAngle(0);
   }
   const fitCanvas=button('适应画布',()=>{
-    const {cos,sin}=viewRotation(),doc=currentDocument(project);
-    const w=doc?.width??editingSide,h=doc?.height??editingSide;
-    zoom=Math.min(Math.max(1,stage.clientWidth-48)/(Math.abs(cos)*w+Math.abs(sin)*h),
-      Math.max(1,stage.clientHeight-48)/(Math.abs(sin)*w+Math.abs(cos)*h))/fitScale();pan=[0,0];layout();
+    const doc=currentDocument(project);
+    [zoom,pan]=fitOrientedCanvasRegion([doc?.width??editingSide,doc?.height??editingSide],
+      [stage.clientWidth,stage.clientHeight],[0,0],angle,false);
+    zoom/=fitScale();layout();
   });
   const actualSize=button('实际像素',()=>{zoom=1/fitScale();pan=[0,0];layout();});
   const viewMenu=el('details','document-brush-popup document-orientation-menu'),viewSummary=el('summary');
@@ -1247,21 +1249,14 @@ export function createDocumentEditor(ctx,bridge){
         key:JSON.stringify([doc.id,doc.source.files?.[doc.source.reviewSource],doc.source.uvSha256,doc.modeling?.steps])};
     }});
   viewOptions.append(viewMenu,uvToggle,fitCanvas,actualSize);
-  function viewRotation(){
-    const radians=angle*Math.PI/180;
-    return {cos:Math.cos(radians),sin:Math.sin(radians)};
-  }
   function fitSelection(){
     const region=selection.clip();
     if(!region||selection.isDragging()||selection.isTransforming())return false;
     const [left,top,right,bottom]=region.clip,doc=currentDocument(project);
-    const [x,y,fw,fh]=documentFrame(doc),width=extent(),height=fitScale()*doc.height*editingSide/fh;
-    const {cos,sin}=viewRotation(),w=(right-left)*width,h=(bottom-top)*height;
-    zoom=clampZoom(Math.min(Math.max(1,stage.clientWidth-48)/(w*Math.abs(cos)+h*Math.abs(sin)),
-      Math.max(1,stage.clientHeight-48)/(w*Math.abs(sin)+h*Math.abs(cos))));
-    const dx=((left+right)/2-(x+fw/2)/editingSide)*width*(mirror?-zoom:zoom);
-    const dy=((top+bottom)/2-(y+fh/2)/editingSide)*height*zoom;
-    pan=[-dx*cos+dy*sin,-dx*sin-dy*cos];
+    const [x,y,fw,fh]=documentFrame(doc),scale=fitScale(),width=extent(),height=scale*doc.height*editingSide/fh;
+    const center=[((left+right)/2-(x+fw/2)/editingSide)*width,((top+bottom)/2-(y+fh/2)/editingSide)*height];
+    [zoom,pan]=fitOrientedCanvasRegion([(right-left)*width,(bottom-top)*height],
+      [stage.clientWidth,stage.clientHeight],center,angle,mirror,.03,16/scale);
     layout();
     return true;
   }
@@ -1288,7 +1283,7 @@ export function createDocumentEditor(ctx,bridge){
       const value=angle+(nearCenter?(event.clientX-nav.x)*.5:pointerAngle(event,center)-start);
       setAngle(event.shiftKey?Math.round(value/15)*15:value);
     }else{
-      pan=[nav.pan[0]+event.clientX-nav.x,nav.pan[1]+event.clientY-nav.y];layout();
+      pan=canvasDragPan(nav,event);layout();
     }
   }
   let strokePan=null;
@@ -1296,7 +1291,7 @@ export function createDocumentEditor(ctx,bridge){
     if(nav?.pointer===event.pointerId)updateNavigation(event);
     else if(space&&painter.isDrawing()&&painter.pauseDrawing()){
       strokePan??={x:event.clientX,y:event.clientY,pan:[...pan]};
-      pan=[strokePan.pan[0]+event.clientX-strokePan.x,strokePan.pan[1]+event.clientY-strokePan.y];
+      pan=canvasDragPan(strokePan,event);
       layout();event.preventDefault();
     }
   },{signal});
@@ -1315,7 +1310,12 @@ export function createDocumentEditor(ctx,bridge){
     if(name==='pointerup')updateNavigation(event);
     finishNavigation(name!=='pointerup');
   },{signal});
-  stage.addEventListener('wheel',event=>{event.preventDefault();if(drawingGesture()&&!painter.pauseDrawing())return;const before=zoom;zoom=clampZoom(zoom*Math.exp(-event.deltaY*.001));const r=stage.getBoundingClientRect(),x=event.clientX-r.x-r.width/2,y=event.clientY-r.y-r.height/2;pan=[x-(x-pan[0])*zoom/before,y-(y-pan[1])*zoom/before];layout();},{passive:false,signal});
+  stage.addEventListener('wheel',event=>{
+    event.preventDefault();
+    if(drawingGesture()&&!painter.pauseDrawing())return;
+    const r=stage.getBoundingClientRect();
+    zoomImageAt(canvasWheelFactor(event.deltaY,.001),event.clientX-r.x-r.width/2,event.clientY-r.y-r.height/2);
+  },{passive:false,signal});
   gradientTool=createImageGradientTool({stage,canvas,parameters,signal,settings:state.gradient,onChange:ctx.onChange,
     context:()=>{
       const origin=imageSelectionOrigin(project),layer=editableImageLayer(project);
@@ -1734,8 +1734,7 @@ export function createDocumentEditor(ctx,bridge){
       else if(key==='0')fitCanvas.click();
       else if(key==='1')actualSize.click();
       else if(['=','+','-'].includes(key)){
-        const before=zoom;zoom=clampZoom(zoom*(key==='-'?.8:1.25));
-        pan=pan.map(value=>value*zoom/before);layout();
+        zoomImageAt(key==='-'?.8:1.25);
       }else handled=false;
     }else if(mod&&event.altKey&&(event.code==='KeyG'||key==='g')&&!event.shiftKey){
       const image=currentDocument(project),layer=currentLayer(project),index=image?.layers.indexOf(layer);

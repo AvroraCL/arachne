@@ -1,4 +1,6 @@
 // Image inspection is read-only. Source pixels and design exports are untouched.
+import {canvasDragPan,canvasWheelFactor,zoomCanvasPose} from './uv-selection-geometry.mjs';
+
 export function createImageViewer({resolve,comparison=()=>[]}){
  const dialog=document.createElement('dialog');dialog.className='image-viewer';dialog.setAttribute('aria-labelledby','viewer-title');
  dialog.innerHTML=`<header class="viewer-header"><div><span class="viewer-kicker">IMAGE INSPECTOR</span><h2 id="viewer-title">查看大图</h2></div><div class="viewer-actions"><button data-viewer="compare">双图对照</button><button data-viewer="fullscreen" aria-label="切换全屏">全屏</button><button data-viewer="close" aria-label="关闭大图">关闭 <kbd>Esc</kbd></button></div></header><div class="viewer-stage"></div><footer class="viewer-footer"><div class="viewer-actions"><button data-viewer="previous" aria-label="上一张">←</button><span class="viewer-counter"></span><button data-viewer="next" aria-label="下一张">→</button></div><div class="viewer-actions viewer-zoom"><button data-viewer="out" aria-label="缩小图片">−</button><output aria-label="图片缩放比例">100%</output><button data-viewer="in" aria-label="放大图片">＋</button><button data-viewer="fit">适应窗口</button><button data-viewer="actual">原始尺寸</button></div><span class="viewer-help">滚轮缩放 · 放大后拖动 · 双击切换 · ← → 切图</span><a class="viewer-original" target="_blank" rel="noopener">打开原图 ↗</a></footer><p class="viewer-announcement" aria-live="polite"></p>`;
@@ -18,7 +20,7 @@ export function createImageViewer({resolve,comparison=()=>[]}){
    const [min,max]=zoomBounds();
    output.value=Math.round(scale*100)+'%';controls('out').disabled=scale<=min;controls('in').disabled=scale>=max;
  }
- function zoom(next,x=0,y=0){const [min,max]=zoomBounds();next=Math.max(min,Math.min(max,next));const factor=next/scale;pan=[x-(x-pan[0])*factor,y-(y-pan[1])*factor];scale=next;boundPan();paint();}
+ function zoom(next,x=0,y=0){const [min,max]=zoomBounds();[scale,pan]=zoomCanvasPose(scale,pan,next,min,max,x,y);boundPan();paint();}
  function boundPan(){pan=pan.map(v=>Math.max(-scale*.55,Math.min(scale*.55,v)));}
  function render(){
    scale=1;pan=[0,0];stage.replaceChildren();stage.classList.toggle('is-pair',paired);title.textContent=paired?'当前最优 / 本轮方案':items[index]?.title||'查看大图';
@@ -31,9 +33,9 @@ export function createImageViewer({resolve,comparison=()=>[]}){
      const frame=document.createElement('div');frame.className='viewer-frame';frame.setAttribute('aria-label',item.title);
      const img=new Image();img.alt=item.title;img.draggable=false;img.src=item.url;img.onload=()=>{paint();announcement.textContent='图片已加载';};img.onerror=()=>{img.hidden=true;const error=document.createElement('p');error.className='viewer-error';error.textContent='图片暂不可用，请关闭后刷新重试。';frame.append(error);announcement.textContent='图片读取失败';};
      frame.append(img);pane.append(label,frame);stage.append(pane);
-     frame.addEventListener('wheel',e=>{e.preventDefault();const r=frame.getBoundingClientRect();zoom(scale*Math.exp(-e.deltaY*.0015),(e.clientX-r.left)/r.width-.5,(e.clientY-r.top)/r.height-.5);},{passive:false});
+     frame.addEventListener('wheel',e=>{e.preventDefault();const r=frame.getBoundingClientRect();zoom(scale*canvasWheelFactor(e.deltaY,.0015),(e.clientX-r.left)/r.width-.5,(e.clientY-r.top)/r.height-.5);},{passive:false});
      frame.addEventListener('pointerdown',e=>{if(e.button!==0||scale<=1)return;drag={id:e.pointerId,x:e.clientX,y:e.clientY,pan:[...pan],frame};frame.setPointerCapture(e.pointerId);frame.classList.add('dragging');});
-     frame.addEventListener('pointermove',e=>{if(!drag||drag.id!==e.pointerId)return;pan=[drag.pan[0]+(e.clientX-drag.x)/frame.clientWidth,drag.pan[1]+(e.clientY-drag.y)/frame.clientHeight];boundPan();paint();});
+     frame.addEventListener('pointermove',e=>{if(!drag||drag.id!==e.pointerId)return;pan=canvasDragPan(drag,e,frame.clientWidth,frame.clientHeight);boundPan();paint();});
      const end=()=>{drag=null;frame.classList.remove('dragging');};frame.addEventListener('pointerup',end);frame.addEventListener('pointercancel',end);
      frame.addEventListener('dblclick',e=>{e.preventDefault();if(scale>1)reset();else{const r=frame.getBoundingClientRect();zoom(2,(e.clientX-r.left)/r.width-.5,(e.clientY-r.top)/r.height-.5);}});
    }

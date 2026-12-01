@@ -132,6 +132,59 @@ export function imageCanvasRotation(angle){
   return [data[0],data[1]];
 }
 
+export function fitCanvasScale(width,height,viewWidth,viewHeight,padding=0,maximum=Infinity){
+  requireKernel();
+  return kernel.fit_canvas(width,height,viewWidth,viewHeight,padding,maximum);
+}
+
+export function canvasWheelFactor(delta,sensitivity,mode=0,height=0,exponentLimit=Infinity){
+  requireKernel();
+  return kernel.canvas_wheel_factor(delta,mode,height,sensitivity,exponentLimit);
+}
+
+export function zoomCanvasPose(scale,pan,target,min,max,x=0,y=0){
+  const data=coordinates(3);
+  data[0]=scale;data[1]=pan[0];data[2]=pan[1];
+  kernel.zoom_canvas_pose(coordinatePointer,target,min,max,x,y);
+  return [data[0],[data[1],data[2]]];
+}
+
+export function canvasDragPan({pan,x,y},event,width=1,height=1){
+  const data=coordinates(2);
+  kernel.canvas_drag_pan(coordinatePointer,pan[0],pan[1],(event.clientX-x)/width,(event.clientY-y)/height);
+  return [data[0],data[1]];
+}
+
+export function uvCanvasZoomPercent(scale,{width,height}){
+  requireKernel();
+  return kernel.uv_canvas_zoom_percent(scale,width,height);
+}
+
+export function uvCanvasScale(percent,{width,height}){
+  if(typeof percent!=='number')return null;
+  requireKernel();
+  const scale=kernel.uv_canvas_scale(percent,width,height);
+  return Number.isNaN(scale)?null:scale;
+}
+
+export function uvCanvasResizeScale(scale,before,after){
+  requireKernel();
+  return kernel.uv_canvas_resize_scale(scale,before.width,before.height,after.width,after.height);
+}
+
+export function fitOrientedCanvasRegion(size,viewport,offset,angle,mirrored,min=0,max=Infinity){
+  const data=coordinates(3);
+  kernel.fit_oriented_canvas_region(coordinatePointer,...size,...viewport,...offset,angle,mirrored,min,max);
+  return [data[0],[data[1],data[2]]];
+}
+
+export function renderCanvasPose(size,width,height,zoom,pan,wipe){
+  const data=coordinates(9);
+  kernel.render_canvas_pose(coordinatePointer,...size,width,height,zoom??NaN,pan[0],pan[1],wipe);
+  return {scale:data[0],pan:[data[1],data[2]],width:data[3],height:data[4],
+    handle:{x:data[5],top:data[6],height:data[7],visible:Boolean(data[8])}};
+}
+
 function copyContactAttribute(output,offset,attribute,components){
   const {array,count,itemSize,normalized,isInterleavedBufferAttribute}=attribute;
   if(!normalized&&!isInterleavedBufferAttribute&&itemSize===components&&array.length===count*components){

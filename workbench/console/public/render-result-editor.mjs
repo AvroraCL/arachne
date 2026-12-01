@@ -3,6 +3,7 @@ import {syncSelectMenu} from './paint-select.mjs';
 import {cyclesProgressLabel} from './cycles-progress-ui.mjs';
 import {cyclesFormatLabel,showRenderDownload,showRenderPassDownload} from './render-output-ui.mjs';
 import {jobViews} from './job-views.mjs';
+import {canvasDragPan,canvasWheelFactor,fitCanvasScale,renderCanvasPose,zoomCanvasPose} from './uv-selection-geometry.mjs';
 
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
@@ -45,25 +46,17 @@ export function createRenderResultEditor(ctx,source){
   const passes=el('a','render-result-download','通道 EXR');passes.hidden=true;tools.append(passes);
   headerControls(ctx,tools);
   let dimensions=[0,0];
-  function fitted(){
-    const [width,height]=dimensions;
-    if(!width||!height||!stage.clientWidth||!stage.clientHeight)return 1;
-    return Math.min(1,stage.clientWidth/width,stage.clientHeight/height);
-  }
+  const fitted=()=>fitCanvasScale(...dimensions,stage.clientWidth,stage.clientHeight,0,1);
   function setImagePose(){
-    const [width,height]=dimensions,scale=zoom??fitted();
-    const bounds=[width*scale/2+stage.clientWidth/2-22,height*scale/2+stage.clientHeight/2-22];
-    pan=pan.map((value,index)=>clamp(value,-Math.max(0,bounds[index]),Math.max(0,bounds[index])));
-    image.style.width=width*scale+'px';image.style.height=height*scale+'px';
+    const {scale,width,height,pan:boundedPan,handle}=renderCanvasPose(dimensions,stage.clientWidth,stage.clientHeight,zoom,pan,wipe);
+    pan=boundedPan;
+    image.style.width=width+'px';image.style.height=height+'px';
     image.style.transform=`translate(-50%, -50%) translate(${pan[0]}px, ${pan[1]}px)`;
     if(referenceJob&&!reference.hidden){
       reference.style.width=image.style.width;reference.style.height=image.style.height;reference.style.transform=image.style.transform;
       reference.style.clipPath=`inset(0 ${100-wipe*100}% 0 0)`;
-      const x=stage.clientWidth/2+pan[0]+(wipe-.5)*width*scale;
-      const center=stage.clientHeight/2+pan[1],top=Math.max(0,center-height*scale/2);
-      const bottom=Math.min(stage.clientHeight,center+height*scale/2);
-      wipeHandle.style.left=x+'px';wipeHandle.style.top=top+'px';wipeHandle.style.height=Math.max(0,bottom-top)+'px';
-      wipeHandle.hidden=x<0||x>stage.clientWidth||bottom<=top;
+      wipeHandle.style.left=handle.x+'px';wipeHandle.style.top=handle.top+'px';wipeHandle.style.height=handle.height+'px';
+      wipeHandle.hidden=!handle.visible;
       wipeHandle.setAttribute('aria-valuenow',String(Math.round(wipe*100)));
     }else wipeHandle.hidden=true;
     stage.toggleAttribute('data-pannable',!!job&&zoom!==null);
@@ -104,13 +97,16 @@ export function createRenderResultEditor(ctx,source){
   }
   function zoomAt(factor,x=0,y=0){
     if(!job||!Number.isFinite(factor)||factor<=0)return;
-    const current=zoom??fitted(),next=clamp(current*factor,.01,16),ratio=next/current;
-    pan=[x+(pan[0]-x)*ratio,y+(pan[1]-y)*ratio];zoom=next;setImagePose();onChange();
+    const current=zoom??fitted();
+    [zoom,pan]=zoomCanvasPose(current,pan,current*factor,.01,16,x,y);
+    setImagePose();onChange();
   }
   stage.addEventListener('wheel',event=>{
     if(!job)return;
-    event.preventDefault();const rect=stage.getBoundingClientRect(),unit=event.deltaMode===1?16:event.deltaMode===2?rect.height:1;
-    zoomAt(Math.exp(clamp(-event.deltaY*unit*.0015,-2,2)),event.clientX-rect.left-rect.width/2,event.clientY-rect.top-rect.height/2);
+    event.preventDefault();
+    const rect=stage.getBoundingClientRect(),mode=event.deltaMode;
+    zoomAt(canvasWheelFactor(event.deltaY,.0015,mode,rect.height,2),
+      event.clientX-rect.left-rect.width/2,event.clientY-rect.top-rect.height/2);
   },{passive:false,signal});
   stage.addEventListener('pointerdown',event=>{
     if(!job||drag||wipeDrag||![0,1].includes(event.button))return;
@@ -122,7 +118,7 @@ export function createRenderResultEditor(ctx,source){
   },{signal});
   stage.addEventListener('pointermove',event=>{
     if(drag?.id!==event.pointerId)return;
-    pan=[drag.pan[0]+event.clientX-drag.x,drag.pan[1]+event.clientY-drag.y];setImagePose();
+    pan=canvasDragPan(drag,event);setImagePose();
   },{signal});
   function finish(event){
     if(drag?.id!==event.pointerId)return;
