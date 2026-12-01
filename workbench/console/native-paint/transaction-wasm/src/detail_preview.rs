@@ -50,7 +50,11 @@ fn plan(request: Request) -> Option<Plan> {
     if request.asset_stage {
         if request.image && selection.is_some() {
             return Some(Plan {
-                command: if direct { "prepare-image-selection" } else { "prepare-composed-selection" },
+                command: if direct {
+                    "prepare-image-selection"
+                } else {
+                    "prepare-composed-selection"
+                },
                 exact: false,
                 min_bytes: 4,
                 max_bytes: crate::live_frame::MAX_BODY,
@@ -135,4 +139,82 @@ pub unsafe extern "C" fn preview_detail_call(
             .and_then(plan)
             .and_then(|plan| serde_json::to_vec(&plan).ok()),
     )
+}
+
+#[no_mangle]
+pub extern "C" fn live_preview_route(
+    pick: bool,
+    selection: bool,
+    edge: bool,
+    full: bool,
+    image: bool,
+    layout: bool,
+    tiles: bool,
+) -> u8 {
+    if pick {
+        0
+    } else if selection {
+        1
+    } else if edge {
+        2
+    } else if full {
+        3
+    } else if !image {
+        4
+    } else {
+        5 + u8::from(layout) * 2 + u8::from(tiles)
+    }
+}
+
+pub struct Receipt {
+    min: usize,
+    max: usize,
+    length: usize,
+}
+
+#[no_mangle]
+pub extern "C" fn preview_detail_receipt(min: usize, max: usize) -> *mut Receipt {
+    Box::into_raw(Box::new(Receipt {
+        min,
+        max,
+        length: 0,
+    }))
+}
+
+/// # Safety
+/// The pointer must come from preview_detail_receipt and be released once.
+#[no_mangle]
+pub unsafe extern "C" fn preview_detail_receipt_drop(receipt: *mut Receipt) {
+    drop(unsafe { Box::from_raw(receipt) });
+}
+
+#[no_mangle]
+pub extern "C" fn preview_detail_append(receipt: &mut Receipt, count: usize) -> f64 {
+    let offset = receipt.length;
+    let Some(end) = offset.checked_add(count).filter(|&end| end <= receipt.max) else {
+        return -1.0;
+    };
+    receipt.length = end;
+    offset as f64
+}
+
+#[no_mangle]
+pub extern "C" fn preview_detail_finish(receipt: &Receipt, success: bool, file_length: f64) -> f64 {
+    if !success {
+        return -2.0;
+    }
+    // A negative value means stdout supplied the body. An actual file size
+    // stays a host number so a huge file cannot wrap across the Wasm boundary.
+    let length = if file_length < 0.0 {
+        receipt.length as f64
+    } else {
+        file_length
+    };
+    if length > receipt.max as f64 {
+        -1.0
+    } else if length < receipt.min as f64 {
+        -2.0
+    } else {
+        length
+    }
 }

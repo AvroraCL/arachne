@@ -6,6 +6,7 @@ import {livePaintDetail,stopLivePaintDetails} from './paint-live-detail.mjs';
 import {createPaintLiveQueue,paintAbortError} from './paint-live-queue.mjs';
 import {previewReplyLimit,readPreviewReplies} from './paint-live-reply.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
+import {livePreviewRoute} from './project-transaction.mjs';
 
 const expandWindow=promisify(inflate);
 
@@ -57,28 +58,27 @@ export function liveUvGuide({cacheRun,material,uvSha256,files},options={}){
 
 export function livePaint(config,options={}){
   if(options.signal?.aborted)return Promise.reject(paintAbortError());
-  if(config.pickUv){
+  const route=livePreviewRoute(config);
+  if(route==='pick'){
     const {source:{cacheRun,material,uvSha256,files},bindingFingerprint,pickUv:uv}=config;
     return uvPickQueue.submit({source:{cacheRun,material,uvSha256,files,bindingFingerprint},uv},options)
       .then(({bytes})=>bytes);
   }
   if(config.embeddedAssets)config={...config,assets:{...config.embeddedAssets,...config.assets}};
-  if(config.selectionPreview)return selectionPreviewQueue.submit({
+  if(route==='selection')return selectionPreviewQueue.submit({
     command:'image-selection-preview',input:{...config.selectionPreview,assets:config.assets}
   },options).then(({bytes})=>bytes);
-  if(config.imageEdgeView)return selectionPreviewQueue.submit({command:'image-preview',input:config},options).then(({bytes})=>bytes);
-  if(config.liveResolution===4096){
+  if(route==='edge')return selectionPreviewQueue.submit({command:'image-preview',input:config},options).then(({bytes})=>bytes);
+  if(route==='detail'){
     const files=config.imageDocumentId?undefined:config.source?.files,assets=config.assets;
     const hasInputs=Object.keys(files??{}).length||Object.keys(assets??{}).length;
     const verifyInputs=hasInputs?signal=>detailInputsQueue.submit({source:{files},assets},{signal}):undefined;
     return livePaintDetail(config,{...options,verifyInputs});
   }
-  if(config.imageDocumentId){
-    const command=config.imageMoveTiles?'image-move-tiles':'image-preview';
-    const queue=config.imageLayoutProbe?layoutQueue:drawingPreviewQueue;
-    return queue.submit({command,input:config},options).then(previewBytes);
-  }
-  return fastQueue.submit(config,options).then(previewBytes);
+  if(route==='material')return fastQueue.submit(config,options).then(previewBytes);
+  const command=route==='tiles'||route==='layout-tiles'?'image-move-tiles':'image-preview';
+  const queue=route==='layout'||route==='layout-tiles'?layoutQueue:drawingPreviewQueue;
+  return queue.submit({command,input:config},options).then(previewBytes);
 }
 
 export function stopLivePaint(){

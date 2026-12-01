@@ -63,6 +63,23 @@ function projectKernel(){
 }
 
 export const previewFrameLimit=()=>projectKernel().preview_reply_limit();
+const previewRoutes=['pick','selection','edge','detail','material','image','tiles','layout','layout-tiles'];
+export function livePreviewRoute(config){
+  return previewRoutes[projectKernel().live_preview_route(
+    !!config.pickUv,!!config.selectionPreview,!!config.imageEdgeView,config.liveResolution===4096,
+    !!config.imageDocumentId,!!config.imageLayoutProbe,!!config.imageMoveTiles)];
+}
+export function createDetailPreviewReceipt({minBytes,maxBytes}){
+  const core=projectKernel(),handle=core.preview_detail_receipt(minBytes,maxBytes);
+  return {
+    append:count=>core.preview_detail_append(handle,count),
+    finish(success,size=-1){
+      const length=core.preview_detail_finish(handle,success,size);
+      core.preview_detail_receipt_drop(handle);
+      return length;
+    }
+  };
+}
 export const jobStateVersion=()=>Number(projectKernel().job_updates());
 let snapshotState=0;
 export function projectSnapshot(request){

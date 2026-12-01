@@ -12,6 +12,20 @@ import {livePaintDetail,stopLivePaintDetails} from '../paint-live-detail.mjs';
 import {paintToolsPath} from '../paint-tools.mjs';
 import {createPaintLiveQueue} from '../paint-live-queue.mjs';
 import {previewReplyLimit,readPreviewReplies} from '../paint-live-reply.mjs';
+import {livePreviewRoute} from '../project-transaction.mjs';
+
+test('backend preview routes preserve pick and inspection priority over 4K',()=>{
+  const image={imageDocumentId:'doc'};
+  assert.equal(livePreviewRoute({...image,liveResolution:4096,pickUv:[0,0]}),'pick');
+  assert.equal(livePreviewRoute({...image,liveResolution:4096,selectionPreview:{},imageEdgeView:{}}),'selection');
+  assert.equal(livePreviewRoute({...image,liveResolution:4096,imageEdgeView:{}}),'edge');
+  assert.equal(livePreviewRoute({...image,liveResolution:4096}),'detail');
+  assert.equal(livePreviewRoute({liveResolution:256}),'material');
+  assert.equal(livePreviewRoute(image),'image');
+  assert.equal(livePreviewRoute({...image,imageLayoutProbe:true}),'layout');
+  assert.equal(livePreviewRoute({...image,imageMoveTiles:true}),'tiles');
+  assert.equal(livePreviewRoute({...image,imageLayoutProbe:true,imageMoveTiles:true}),'layout-tiles');
+});
 
 test('drawing previews recheck replaced inputs and recover missing assets', {
   skip:existsSync(paintToolsPath())?false:'build the Rust preview worker'
@@ -225,9 +239,21 @@ test('full previews release cancelled input checks and keep child slots until ex
   for(const [index,expected] of [[1,'second'],[2,'third'],[3,'fourth']]){
     assert.equal(children.length,index+1);
     assert.equal(children[index].marker,expected);
-    children[index].stdout.emit('data',Buffer.from([index,2,3,255]));
+    children[index].stdout.emit('data',Buffer.from([index,2]));
+    children[index].stdout.emit('data',Buffer.from([3,255]));
     children[index].emit('close',0);
   }
   assert.deepEqual(await Promise.all([second,third,fourth]),
     [Buffer.from([1,2,3,255]),Buffer.from([2,2,3,255]),Buffer.from([3,2,3,255])]);
+
+  const overflow=assert.rejects(submit('long'),/4K 实时贴图尺寸无效/);
+  children[4].stdout.emit('data',Buffer.alloc(3));
+  children[4].stdout.emit('data',Buffer.alloc(2));
+  assert.equal(children[4].killed,true);
+  children[4].emit('close',1);
+  await overflow;
+  const truncated=assert.rejects(submit('short'),/4K 实时合成失败/);
+  children[5].stdout.emit('data',Buffer.alloc(3));
+  children[5].emit('close',0);
+  await truncated;
 });

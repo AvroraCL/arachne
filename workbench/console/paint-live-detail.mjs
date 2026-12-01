@@ -3,7 +3,7 @@ import {closeSync,openSync,statSync} from 'node:fs';
 import {ROOT} from './store.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {documentFrame} from './public/image-document-size.mjs';
-import {callProjectKernel,createPreviewQueueState} from './project-transaction.mjs';
+import {callProjectKernel,createDetailPreviewReceipt,createPreviewQueueState} from './project-transaction.mjs';
 
 // Full UV surfaces are large. Run one disposable detail compositor at a time;
 // interactive strokes keep their own small, persistent worker.
@@ -44,7 +44,7 @@ function pump(){
 }
 
 function start(task,finish){
-  const {exact,minBytes,maxBytes,overflow}=task.plan;
+  const {exact,maxBytes,overflow}=task.plan;
   let input,pixels,child,fd;
   try{
     input=JSON.stringify(task.input);
@@ -55,26 +55,29 @@ function start(task,finish){
       {cwd:ROOT,stdio:['pipe',fd??'pipe','pipe'],windowsHide:true,env:{...process.env,OPENBLAS_NUM_THREADS:'1'}});
   }catch(error){finish(error);return;}
   finally{if(fd!==undefined)closeSync(fd);}
-  let offset=0,log='';
+  const receipt=createDetailPreviewReceipt(task.plan);
+  let log='';
   task.cancel=error=>{task.error??=error;child.kill();};
   task.timer=setTimeout(()=>cancel(task,Error('4K 实时合成超时，请重试')),120000);
   child.stdout?.on('data',chunk=>{
-    if(offset+chunk.length>maxBytes){task.cancel(Error(overflow));return;}
+    if(task.error)return;
+    const offset=receipt.append(chunk.length);
+    if(offset<0){task.cancel(Error(overflow));return;}
     if(exact)chunk.copy(pixels,offset);
     else pixels.push(chunk);
-    offset+=chunk.length;
   });
   child.stderr.on('data',chunk=>{log=(log+chunk).slice(-3000);});
   child.on('error',error=>{task.error??=error;});
   child.stdin.on('error',task.cancel);
   child.once('close',code=>{
+    let size;
     if(task.outputFile&&code===0&&!task.error){
-      try{offset=statSync(task.outputFile).size;}
+      try{size=statSync(task.outputFile).size;}
       catch(error){task.error=error;}
-      if(offset>maxBytes)task.error=Error(overflow);
     }
-    const error=task.error||((code!==0||offset<minBytes)?Error(log.trim()||'4K 实时合成失败'):null);
-    const result=error?null:task.outputFile?offset:exact?pixels:Buffer.concat(pixels,offset);
+    const length=receipt.finish(code===0&&!task.error,size);
+    const error=task.error||(length===-1?Error(overflow):length<0?Error(log.trim()||'4K 实时合成失败'):null);
+    const result=error?null:task.outputFile?length:exact?pixels:Buffer.concat(pixels,length);
     pixels=null;
     finish(error,result);
   });
