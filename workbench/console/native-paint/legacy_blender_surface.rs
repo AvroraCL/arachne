@@ -4,7 +4,8 @@ use crate::{blender_json::return_plan, registration_surface::uv_in_range};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
+    ffi::c_void,
     mem::MaybeUninit,
     slice::{from_raw_parts, from_raw_parts_mut},
 };
@@ -87,20 +88,94 @@ pub struct BlenderSurface {
     triangle_polygons: *const i32,
     triangle_count: usize,
     slot_count: usize,
+    material_slots: *const i32,
 }
 
 #[repr(C)]
 pub struct BlenderFaces {
-    positions: *mut MaybeUninit<[Point; 3]>,
-    shading: *mut MaybeUninit<[Point; 3]>,
-    normals: *mut MaybeUninit<Point>,
+    positions: *mut c_void,
+    shading: *mut c_void,
+    normals: *mut c_void,
     uv: *mut MaybeUninit<Uv>,
     uv_valid: *mut MaybeUninit<u8>,
     polygons: *mut MaybeUninit<i32>,
-    material_indices: *mut MaybeUninit<i32>,
-    used_slots: *mut MaybeUninit<i32>,
+    objects: *mut MaybeUninit<i32>,
+    materials: *mut c_void,
     face_count: usize,
+}
+
+#[derive(Deserialize)]
+struct MaterialSlots {
+    slots: Vec<Vec<Option<String>>>,
+    guides: bool,
+}
+
+impl MaterialSlots {
+    fn plan(self) -> serde_json::Value {
+        let mut ids = HashMap::new();
+        let mut names = Vec::new();
+        let slots: Vec<Vec<_>> = self
+            .slots
+            .iter()
+            .map(|mesh| {
+                mesh.iter()
+                    .map(|name| name.as_deref())
+                    .chain([None])
+                    .map(|name| match name {
+                        None if self.guides => -1,
+                        name => {
+                            let name = name.unwrap_or("(none)");
+                            *ids.entry(name).or_insert_with(|| {
+                                let id = names.len() as i32;
+                                names.push(name);
+                                id
+                            })
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        json!({ "names": names, "slots": slots })
+    }
+}
+
+/// # Safety
+/// Input contains length readable bytes. Size is writable and disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn arachne_blender_surface_materials_v1(
+    input: *const u8,
+    length: usize,
+    size: &mut usize,
+) -> *mut u8 {
+    let result = serde_json::from_slice::<MaterialSlots>(unsafe { from_raw_parts(input, length) })
+        .map_err(|_| "旧投影表面的材质槽无效")
+        .map(|request| serde_json::to_vec(&request.plan()));
+    return_plan(result, size)
+}
+
+#[repr(C)]
+pub struct MaterialOrder {
+    ids: *mut i32,
+    used: *mut i32,
+    count: usize,
     used_count: usize,
+}
+
+impl MaterialOrder {
+    fn resolve(&mut self, slot: i32) -> i32 {
+        debug_assert!((slot as usize) < self.count);
+        let slot = slot as usize;
+        // Each catalog entry can be recorded at most once.
+        unsafe {
+            let id = &mut *self.ids.add(slot);
+            if *id < 0 {
+                self.used.add(self.used_count).write(slot as i32);
+                *id = self.used_count as i32;
+                self.used_count += 1;
+            }
+            *id
+        }
+    }
 }
 
 fn triangle_points<T: Copy>(values: &[T], [a, b, c]: Indices) -> Option<[T; 3]> {
@@ -118,15 +193,32 @@ fn triangle_uv(corners: &[[f32; 2]], loops: Indices) -> Option<(Uv, bool)> {
 }
 
 /// # Safety
-/// Source buffers are aligned, initialized, and have the corresponding counts
-/// in the descriptor. The vertex normals and shading pointers may both be null.
-/// Output buffers are writable and disjoint, with room for triangle_count
-/// entries each, except used_slots which has slot_count + 1 entries.
+/// Source buffers are aligned and initialized with the descriptor lengths.
+/// Material slots include one fallback entry. Output buffers are disjoint and
+/// have room for triangle_count entries. Provide an atlas material order with
+/// initialized IDs and room for all catalog entries for f32/i16 atlas output.
+/// Use a null order for f64/i32 guide output. Shading is paired with vertex normals.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_collect_blender_faces_v1(
+pub unsafe extern "C" fn arachne_collect_blender_faces_v2(
     mesh: &BlenderSurface,
     out: &mut BlenderFaces,
-    keep_outside_uv: bool,
+    object_id: i32,
+    order: *mut MaterialOrder,
+) -> bool {
+    unsafe {
+        if let Some(order) = order.as_mut() {
+            collect_faces::<f32, i16>(mesh, out, object_id, Some(order))
+        } else {
+            collect_faces::<f64, i32>(mesh, out, object_id, None)
+        }
+    }
+}
+
+unsafe fn collect_faces<F: From<f32>, M: TryFrom<i32>>(
+    mesh: &BlenderSurface,
+    out: &mut BlenderFaces,
+    object_id: i32,
+    mut order: Option<&mut MaterialOrder>,
 ) -> bool {
     let points = unsafe { from_raw_parts(mesh.points, mesh.vertex_count) };
     let vertex_normals = (!mesh.vertex_normals.is_null())
@@ -137,24 +229,39 @@ pub unsafe extern "C" fn arachne_collect_blender_faces_v1(
     let vertex_ids = unsafe { from_raw_parts(mesh.triangle_vertices, mesh.triangle_count) };
     let loop_ids = unsafe { from_raw_parts(mesh.triangle_loops, mesh.triangle_count) };
     let polygon_ids = unsafe { from_raw_parts(mesh.triangle_polygons, mesh.triangle_count) };
-    let positions = unsafe { from_raw_parts_mut(out.positions, mesh.triangle_count) };
-    let shading =
-        vertex_normals.map(|_| unsafe { from_raw_parts_mut(out.shading, mesh.triangle_count) });
-    let normals = unsafe { from_raw_parts_mut(out.normals, mesh.triangle_count) };
+    let slots = unsafe { from_raw_parts(mesh.material_slots, mesh.slot_count + 1) };
+    let positions = unsafe {
+        from_raw_parts_mut(
+            out.positions.cast::<MaybeUninit<[[F; 3]; 3]>>(),
+            mesh.triangle_count,
+        )
+    };
+    let shading = vertex_normals.map(|_| unsafe {
+        from_raw_parts_mut(
+            out.shading.cast::<MaybeUninit<[[F; 3]; 3]>>(),
+            mesh.triangle_count,
+        )
+    });
+    let normals = unsafe {
+        from_raw_parts_mut(
+            out.normals.cast::<MaybeUninit<[F; 3]>>(),
+            mesh.triangle_count,
+        )
+    };
     let uv = unsafe { from_raw_parts_mut(out.uv, mesh.triangle_count) };
     let uv_valid = unsafe { from_raw_parts_mut(out.uv_valid, mesh.triangle_count) };
     let polygons = unsafe { from_raw_parts_mut(out.polygons, mesh.triangle_count) };
-    let material_indices = unsafe { from_raw_parts_mut(out.material_indices, mesh.triangle_count) };
-    let used_slots = unsafe { from_raw_parts_mut(out.used_slots, mesh.slot_count + 1) };
-    let mut seen = vec![-1; used_slots.len()];
-    let (mut face, mut used) = (0, 0);
+    let objects = unsafe { from_raw_parts_mut(out.objects, mesh.triangle_count) };
+    let materials =
+        unsafe { from_raw_parts_mut(out.materials.cast::<MaybeUninit<M>>(), mesh.triangle_count) };
+    let mut face = 0;
     let mut shading = shading.zip(vertex_normals);
 
     for ((&vertices, &loops), &polygon) in vertex_ids.iter().zip(loop_ids).zip(polygon_ids) {
         let Some((triangle_uv, valid)) = triangle_uv(corners, loops) else {
             return false;
         };
-        if !valid && !keep_outside_uv {
+        if !valid && order.is_some() {
             continue;
         }
         let (Some(triangle), Some(&normal)) = (
@@ -163,26 +270,27 @@ pub unsafe extern "C" fn arachne_collect_blender_faces_v1(
         ) else {
             return false;
         };
-        let slot = (polygon_slots[polygon as usize] as usize).min(mesh.slot_count);
-        if seen[slot] < 0 {
-            seen[slot] = used as i32;
-            used_slots[used].write(slot as i32);
-            used += 1;
-        }
-        positions[face].write(triangle);
+        let slot = slots[(polygon_slots[polygon as usize] as usize).min(mesh.slot_count)];
+        let material_id = order
+            .as_deref_mut()
+            .map_or(slot, |order| order.resolve(slot));
+        let Ok(material) = M::try_from(material_id) else {
+            return false;
+        };
+        positions[face].write(triangle.map(|point| point.map(F::from)));
         if let Some((shading, vertex_normals)) = &mut shading {
             // Positions already validated the same vertex indices.
-            shading[face].write(vertices.map(|index| vertex_normals[index as usize]));
+            shading[face].write(vertices.map(|index| vertex_normals[index as usize].map(F::from)));
         }
-        normals[face].write(normal);
+        normals[face].write(normal.map(F::from));
         uv[face].write(triangle_uv);
         uv_valid[face].write(u8::from(valid));
         polygons[face].write(polygon);
-        material_indices[face].write(seen[slot]);
+        objects[face].write(object_id);
+        materials[face].write(material);
         face += 1;
     }
     out.face_count = face;
-    out.used_count = used;
     true
 }
 

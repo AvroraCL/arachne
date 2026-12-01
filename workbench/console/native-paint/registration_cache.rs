@@ -87,7 +87,7 @@ pub(crate) fn write_npz<'a>(
     write_npz_with_options(path, arrays, true)
 }
 
-fn write_npz_with_options<'a>(
+pub(crate) fn write_npz_with_options<'a>(
     path: &Path,
     arrays: impl IntoIterator<Item = CacheResult<(&'a str, NumericArray<'a>)>>,
     compressed: bool,

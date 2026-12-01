@@ -1,14 +1,11 @@
-"""Hand Blender's face buffers to the Rust projection protection kernel."""
+"""Reference access to the Rust projection protection kernel."""
 
 import json
-import sys
 from ctypes import c_bool, c_char_p, c_size_t, c_void_p, create_string_buffer
 from functools import lru_cache
-from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'console'))
 from native_paint_library import native_paint_library
 
 

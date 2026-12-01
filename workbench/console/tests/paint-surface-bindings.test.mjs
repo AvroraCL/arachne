@@ -571,8 +571,7 @@ for a,b in zip(surface(model,frames_only=True),actual[:2]):
     np.testing.assert_array_equal(a,b)
 
 # Keep object, material and box exclusions in original face order.
-sys.path.insert(0,'../tools')
-from projection_scope import protected_faces
+from tests.python_reference.projection_scope import protected_faces
 point=actual.points[len(indices),0]
 settings=dict(registered_objects=['侧盖','底板'],projection_exclude_objects=['底板'],
               projection_exclude_materials=['机身'],

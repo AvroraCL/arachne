@@ -1,4 +1,4 @@
-"""Pass Blender and worker array buffers to the Rust model cache writer."""
+"""Pass reference array buffers to the Rust model cache writer."""
 from ctypes import POINTER, Structure, c_bool, c_char_p, c_size_t, c_void_p, create_string_buffer
 from functools import lru_cache
 import os
@@ -42,10 +42,3 @@ def registration_cache_writer():
             raise ValueError('写入模型缓存失败：' + error.raw[:count].decode('utf-8', 'replace'))
 
     return save
-
-
-def write_registration_cache(destination, **arrays):
-    write = registration_cache_writer()
-    if write is None:
-        raise RuntimeError('写入模型缓存需要新版 Rust 内核，请重新构建原生库或更新桌面版')
-    write(destination, **arrays)

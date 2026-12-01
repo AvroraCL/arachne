@@ -18,9 +18,15 @@ struct Region {
 }
 
 #[derive(Deserialize)]
-struct Scope {
-    objects: Vec<String>,
-    materials: Vec<String>,
+pub(crate) struct Scope {
+    pub(crate) objects: Vec<String>,
+    pub(crate) materials: Vec<String>,
+    #[serde(flatten)]
+    pub(crate) exclusions: Exclusions,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Exclusions {
     #[serde(default)]
     projection_exclude_objects: HashSet<String>,
     #[serde(default)]
@@ -43,18 +49,19 @@ fn validate_names<'a>(
     Ok(())
 }
 
-fn protect<T: Copy + Into<f64>>(
+pub(crate) fn protect<T: Copy + Into<f64>, M: Copy + Into<i32>>(
     scope: Scope,
     points: &[Triangle<T>],
     object_ids: &[i32],
-    material_ids: &[i32],
+    material_ids: &[M],
     out: &mut [u8],
     single: bool,
 ) -> Result<()> {
+    let filters = scope.exclusions;
     validate_names(
         &scope.objects,
-        scope.projection_exclude_objects.iter().chain(
-            scope
+        filters.projection_exclude_objects.iter().chain(
+            filters
                 .projection_exclude_regions
                 .iter()
                 .filter_map(|region| region.objects.as_ref())
@@ -64,7 +71,7 @@ fn protect<T: Copy + Into<f64>>(
     )?;
     validate_names(
         &scope.materials,
-        scope.projection_exclude_materials.iter(),
+        filters.projection_exclude_materials.iter(),
         "材质",
     )?;
     let bounds = |bounds: [f64; 3]| {
@@ -80,7 +87,7 @@ fn protect<T: Copy + Into<f64>>(
         .objects
         .iter()
         .map(|name| {
-            let regions = scope
+            let regions = filters
                 .projection_exclude_regions
                 .iter()
                 .filter(|region| {
@@ -94,13 +101,13 @@ fn protect<T: Copy + Into<f64>>(
                     high: bounds(region.max),
                 })
                 .collect::<Vec<_>>();
-            (scope.projection_exclude_objects.contains(name), regions)
+            (filters.projection_exclude_objects.contains(name), regions)
         })
         .collect();
     let materials: Vec<_> = scope
         .materials
         .iter()
-        .map(|name| scope.projection_exclude_materials.contains(name))
+        .map(|name| filters.projection_exclude_materials.contains(name))
         .collect();
     for (((&face, &object), &material), flag) in
         points.iter().zip(object_ids).zip(material_ids).zip(out)
@@ -108,6 +115,7 @@ fn protect<T: Copy + Into<f64>>(
         let (whole, regions) = objects
             .get(object as usize)
             .ok_or("投影面引用了无效的物体编号")?;
+        let material = material.into();
         let protected_material = if material == -1 {
             false
         } else {
@@ -126,12 +134,10 @@ fn protect<T: Copy + Into<f64>>(
     Ok(())
 }
 
-/// Compute one mask over the triangle order supplied by the Blender adapter.
-///
+/// Expose the standalone mask to the cross-format reference test.
 /// # Safety
-/// Scope is a null-terminated UTF-8 JSON object. Positions are packed triangles
-/// of f32 when single is true, f64 otherwise. Every array has count entries.
-/// The initialized output and error buffers are writable and disjoint.
+/// Scope contains a null-terminated JSON object. All arrays have count
+/// entries. The buffers being written to are disjoint.
 #[no_mangle]
 pub unsafe extern "C" fn arachne_projection_scope_v1(
     scope: *const c_char,
@@ -144,35 +150,33 @@ pub unsafe extern "C" fn arachne_projection_scope_v1(
     error: *mut u8,
     capacity: usize,
 ) -> usize {
-    let result = (|| {
-        let scope: Scope = serde_json::from_slice(unsafe { CStr::from_ptr(scope) }.to_bytes())?;
-        let (objects, materials, out) = unsafe {
-            (
-                from_raw_parts(objects, count),
-                from_raw_parts(materials, count),
-                from_raw_parts_mut(out, count),
-            )
-        };
-        if single {
-            protect(
-                scope,
-                unsafe { from_raw_parts(positions.cast::<Triangle<f32>>(), count) },
-                objects,
-                materials,
-                out,
-                true,
-            )
-        } else {
-            protect(
-                scope,
-                unsafe { from_raw_parts(positions.cast::<Triangle<f64>>(), count) },
-                objects,
-                materials,
-                out,
-                false,
-            )
-        }
-    })();
+    let result = unsafe {
+        (|| {
+            let scope = serde_json::from_slice(CStr::from_ptr(scope).to_bytes())?;
+            let objects = from_raw_parts(objects, count);
+            let materials = from_raw_parts(materials, count);
+            let out = from_raw_parts_mut(out, count);
+            if single {
+                protect(
+                    scope,
+                    from_raw_parts(positions.cast::<Triangle<f32>>(), count),
+                    objects,
+                    materials,
+                    out,
+                    true,
+                )
+            } else {
+                protect(
+                    scope,
+                    from_raw_parts(positions.cast::<Triangle<f64>>(), count),
+                    objects,
+                    materials,
+                    out,
+                    false,
+                )
+            }
+        })()
+    };
     write_error(result, error, capacity)
 }
 

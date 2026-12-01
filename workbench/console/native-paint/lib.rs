@@ -291,6 +291,7 @@ mod legacy_viewport_scene;
 mod legacy_topology;
 mod legacy_uv_audit;
 mod legacy_visibility;
+mod legacy_surface_capture;
 mod legacy_viewport;
 mod legacy_viewport_job;
 pub use legacy_glb::{copy_migrated_assets, install_legacy_glb, LegacyMigration};
