@@ -8,9 +8,8 @@ import {spawn,execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {gunzipSync,gzipSync} from 'node:zlib';
 import {pythonExecutable} from './python-runtime.mjs';
-import {captureRenderPreset,updateDeliveryOptions} from '../public/paint-delivery-options.mjs';
+import {captureRenderPreset,restoreArchivedPaint,updateDeliveryOptions} from '../public/paint-delivery-options.mjs';
 import {renderLightingDefaults} from '../public/render-lighting.mjs';
-import {validateArchivedMaterialLayers} from '../public/uv-selection-geometry.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 
@@ -165,9 +164,13 @@ async function verifyTextureCommands(doc,route){
   const glbSmoke=process.argv.includes('--glb-smoke'),archiveSmoke=process.argv.includes('--archive-smoke');
   if(!glbSmoke&&!archiveSmoke)return;
   if(archiveSmoke){
+    const camera={projection:'orthographic',eye:[0,0,3],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:1.55};
     await commands(scoped('Latch',{op:'stroke',id:ink.id,target:'mask',stroke:{
       uv:true,radius:.012,hardness:1,opacity:1,value:0,stamps:Array.from({length:1024},()=>[.8,.5])
-    }}));
+    }}),{op:'renderCamera',camera},
+    {op:'renderBookmark',action:'add',id:'archive-camera',patch:{name:'  双面板 🔍  ',camera,optics:'source'}},
+    {op:'sceneCursor',position:[.5,-.25,.125]},
+    {op:'renderPreset',preset:captureRenderPreset({width:160,height:128,framing:'saved'})});
     assert.deepEqual(await frame('Latch'),masked);
   }
   let preview=await finished(await json(paint+'/preview',{revision:doc.revision}));
@@ -247,16 +250,22 @@ async function verifyTextureCommands(doc,route){
     assert.ok(backupReport.registration.files['registration/model.glb']);
     const archivedPaint=JSON.parse(Buffer.from(backupZip['editable/manifest.json'])).paint;
     assert.deepEqual(archivedPaint.textureSets,doc.paint.textureSets);
-    const altered=structuredClone(archivedPaint.textureSets);
-    const block=altered.Latch.layers.find(layer=>layer.id===ink.id).maskStrokes.find(stroke=>stroke.strokeBlock);
+    const emptyVisibility=restoreArchivedPaint({...archivedPaint,renderVisibility:{}});
+    assert.equal(emptyVisibility.renderVisibility,undefined);
+    assert.equal(emptyVisibility.renderBookmarks.find(bookmark=>bookmark.id==='archive-camera').name,'双面板 🔍');
+    const {renderCamera:omittedCamera,...missingCamera}=archivedPaint;
+    assert.ok(omittedCamera);
+    assert.throws(()=>restoreArchivedPaint(missingCamera),/需要已保存的相机/);
+    const altered=structuredClone(archivedPaint);
+    const block=altered.textureSets.Latch.layers.find(layer=>layer.id===ink.id).maskStrokes.find(stroke=>stroke.strokeBlock);
     assert.ok(block,'backup contains compact secondary mask strokes');
     const encoded=block.strokeBlock;
     block.strokeBlock='AAAA';
-    assert.throws(()=>validateArchivedMaterialLayers(archivedPaint.layers,altered),/无法读取压实笔触/);
+    assert.throws(()=>restoreArchivedPaint(altered),/无法读取压实笔触/);
     const strokes=JSON.parse(gunzipSync(Buffer.from(encoded,'base64')).toString('utf8'));
     strokes.find(stroke=>stroke.stamps).stamps[0][0]=2;
     block.strokeBlock=gzipSync(JSON.stringify(strokes)).toString('base64');
-    assert.throws(()=>validateArchivedMaterialLayers(archivedPaint.layers,altered),/表面笔触参数无效/);
+    assert.throws(()=>restoreArchivedPaint(altered),/表面笔触参数无效/);
     for(const [texturePreset,mask,normal,bands] of [
       ['unreal-orm','ORM.png','Normal_DirectX.png',['ao','roughness','metallic']],
       ['unity-hdrp','MaskMap.png','Normal_OpenGL.png',['metallic','ao',0,'!roughness']]
@@ -366,6 +375,8 @@ async function verifyTextureCommands(doc,route){
       assert.equal(response.status,200);
       const reopened=await response.json();
       assert.deepEqual(reopened.paint.textureSets,doc.paint.textureSets);
+      for(const field of ['renderCamera','renderBookmarks','renderPreset','sceneCursor'])
+        assert.deepEqual(reopened.paint[field],doc.paint[field]);
       assert.equal(reopened.source.uvSha256,doc.source.uvSha256);
       const mask=await fetch(fixture.origin+'/api/projects/'+reopened.id+'/paint/live',{
         method:'POST',headers:{Origin:fixture.origin,'Content-Type':'application/json'},

@@ -1,5 +1,5 @@
 import {renderOptionsCatalog} from './cycles-limits.mjs';
-import {openRenderPreferences,processRenderOptions} from './uv-selection-geometry.mjs';
+import {openRenderPreferences,prepareArchivedPaint,processRenderOptions} from './uv-selection-geometry.mjs';
 
 const delivery=request=>processRenderOptions({operation:'delivery',request,catalog:renderOptionsCatalog});
 export const {sizes:deliverySizes,quality:deliveryQuality,bookmarkLimit:renderBookmarkLimit}=delivery({action:'catalog'});
@@ -87,6 +87,8 @@ export function normalizeProjectRender(paint,restoring=false){
   if(result.renderBookmarks)result.renderBookmarks=decodeBookmarks(result.renderBookmarks);
   return result;
 }
+
+export const restoreArchivedPaint=paint=>prepareArchivedPaint(paint,renderOptionsCatalog);
 
 export function applyProjectRender(paint,command,visibility){
   const {field,payload}=projectRenderCommands.get(command.op);

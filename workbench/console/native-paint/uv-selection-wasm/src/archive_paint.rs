@@ -1,9 +1,11 @@
-//! Validate archived material layers before restoring a project.
+//! Prepare archived paint and render state for project restoration.
 
 use super::{
     layer_batch::{identifier, LAYER_LIMIT},
     material_stack::material_edit_field,
     paint_stroke,
+    render_options::Catalog,
+    render_project,
     selection_command::saved_material_selection,
     stroke_payload, stroke_storage,
     texture_sets::{validate_stored, StoredSet},
@@ -113,18 +115,9 @@ fn layers(input: Option<&RawValue>) -> Result<()> {
     Ok(())
 }
 
-fn check(bytes: &[u8]) -> Result<()> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Request<'a> {
-        #[serde(borrow)]
-        layers: Option<&'a RawValue>,
-        #[serde(borrow)]
-        texture_sets: Option<&'a RawValue>,
-    }
-    let request: Request<'_> = serde_json::from_slice(bytes).map_err(|_| ATTRIBUTES)?;
-    layers(request.layers)?;
-    if let Some(raw) = request.texture_sets {
+fn check(paint: &Fields<'_>) -> Result<()> {
+    layers(paint.get("layers").copied())?;
+    if let Some(raw) = paint.get("textureSets") {
         let sets: Fields<'_> = serde_json::from_str(raw.get()).map_err(|_| "纹理集数据无效")?;
         let records: Vec<_> = sets
             .into_iter()
@@ -155,9 +148,57 @@ fn check(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn process(bytes: &[u8]) -> Value {
-    match check(bytes) {
-        Ok(()) => Value::Null,
-        Err(error) => json!({"error":error}),
+pub(super) fn restore(bytes: &[u8]) -> std::result::Result<Vec<u8>, String> {
+    #[derive(Deserialize)]
+    struct Request<'a> {
+        #[serde(borrow)]
+        paint: Fields<'a>,
+        catalog: Catalog,
     }
+    let Request { paint, catalog } = serde_json::from_slice(bytes).map_err(|_| ATTRIBUTES)?;
+    check(&paint)?;
+
+    let mut render = serde_json::Map::new();
+    for (_, field, _) in render_project::FIELDS {
+        if let Some(raw) = paint.get(field) {
+            let value = serde_json::from_str(raw.get()).map_err(|_| "工程渲染设置无效")?;
+            render.insert(field.into(), value);
+        }
+    }
+    let render = render_project::normalize_archive(render, &catalog)?;
+    let rendered: IndexMap<_, _> = render
+        .into_iter()
+        .map(|(name, value)| serde_json::value::to_raw_value(&value).map(|raw| (name, raw)))
+        .collect::<serde_json::Result<_>>()
+        .map_err(|_| "工程渲染设置无效")?;
+
+    // Keep the authored layer, asset and document records in their saved order.
+    let mut restored = IndexMap::new();
+    for (name, omit_falsey) in [
+        ("base", false),
+        ("textFonts", true),
+        ("imageDocuments", true),
+        ("baseChannels", false),
+        ("layers", false),
+        ("assets", false),
+        ("materials", true),
+        ("brushes", true),
+        ("materialGraph", true),
+        ("surfaceBindings", true),
+        ("textureSets", false),
+        ("sourceMaterials", false),
+        ("objectNames", false),
+    ] {
+        if let Some(raw) = paint.get(name).copied() {
+            if !omit_falsey || !matches!(raw.get(), "null" | "false" | "0" | "\"\"") {
+                restored.insert(name, raw);
+            }
+        }
+    }
+    restored.extend(
+        rendered
+            .iter()
+            .map(|(name, raw)| (name.as_str(), raw.as_ref())),
+    );
+    serde_json::to_vec(&restored).map_err(|_| ATTRIBUTES.into())
 }

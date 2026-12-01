@@ -35,9 +35,9 @@ import {primitiveRegistration} from './primitive-model.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
 import {renderSceneObjects} from './render-scene-objects.mjs';
 import {renderPathTrace} from './path-trace-render.mjs';
-import {applyProjectRender,isProjectRenderCommand,normalizeProjectRender} from './public/paint-delivery-options.mjs';
+import {applyProjectRender,isProjectRenderCommand,normalizeProjectRender,restoreArchivedPaint} from './public/paint-delivery-options.mjs';
 import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,
-  validateSelectionTransform,validateArchivedMaterialLayers,validateSelectionSample,validatePaintStroke,planFileUpload,planDocumentExport,
+  validateSelectionTransform,validateSelectionSample,validatePaintStroke,planFileUpload,planDocumentExport,
   validateMaterialStackProperties,materialStackSchema,applyMaterialLayers,validateStrokeStorage,processTextureSets,processMaterialDelivery,
   processPaintFingerprint} from './public/uv-selection-geometry.mjs';
 import {layerIsVisible,layerLockOwner,materialMaskFields} from './public/paint-layer-tree.mjs';
@@ -179,7 +179,7 @@ function checkedTextureSetNames(sets,primary){
     name,keys:patchKeys(sets[name]),layersArray:Array.isArray(sets[name]?.layers)
   }))??null});
 }
-function validate(doc,{unpackBlocks=false,checkPending=true}={}){
+function validate(doc,{unpackBlocks=false,checkPending=true,checkRender=true}={}){
   if(doc.paint.textureSets!==undefined){
     const sets=doc.paint.textureSets;
     for(const name of checkedTextureSetNames(sets,doc.source?.material)){
@@ -191,7 +191,7 @@ function validate(doc,{unpackBlocks=false,checkPending=true}={}){
   validateObjectNames(doc.paint.objectNames);
   for(const {mark} of Object.values(doc.paint.sourceMaterials||{}))if(mark&&(!asset(doc,mark.image)||!asset(doc,mark.coverage)))throw Error('缺少投影标记素材');
   if(doc.paint.sourceMaterials!==undefined)checkSourceMaterials(doc.paint.sourceMaterials,doc.source?.material);
-  normalizeProjectRender(doc.paint);
+  if(checkRender)normalizeProjectRender(doc.paint);
   for(const [id,entry] of Object.entries(textFontRegistry(doc)))checkedFontEntry(id,entry);
   validateSurfaceBindings(doc.paint);
   validateLibraries(doc.paint);
@@ -1079,14 +1079,9 @@ export async function restorePaint(archive,scratch){
       maxBuffer:buffers.MAX_STRING_LENGTH
     }));
   const {geometry}=manifest;
-  const {base,baseChannels,layers,assets,textFonts:projectFonts,surfaceBindings,materialGraph,materials,brushes,imageDocuments,objectNames,sourceMaterials,textureSets}=manifest.paint;
-  validateArchivedMaterialLayers(layers,textureSets);
-  const paint={base,...(projectFonts?{textFonts:projectFonts}:{}),...(imageDocuments?{imageDocuments}:{}),...(baseChannels!==undefined?{baseChannels}:{}),layers,assets,...(materials?{materials}:{}),...(brushes?{brushes}:{}),...(materialGraph?{materialGraph}:{}),...(surfaceBindings?{surfaceBindings}:{})};
-  if(textureSets!==undefined)paint.textureSets=textureSets;
-  if(sourceMaterials!==undefined)paint.sourceMaterials=sourceMaterials;
-  if(objectNames!==undefined){validateObjectNames(objectNames);paint.objectNames=objectNames;}
-  Object.assign(paint,normalizeProjectRender(manifest.paint,true));
-  validate({paint},{unpackBlocks:true});
+  const paint=restoreArchivedPaint(manifest.paint);
+  const {assets,sourceMaterials,textureSets}=paint;
+  validate({paint},{unpackBlocks:true,checkRender:false});
   const restore=async source=>{
     const glbSource=source.source.format==='glb'?source.source.reviewSource:undefined;
     const registered=!glbSource&&(textureSets||sourceMaterials)?await renderSceneObjects(source):null;

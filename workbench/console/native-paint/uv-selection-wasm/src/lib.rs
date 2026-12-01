@@ -158,7 +158,7 @@ mod texture_presets;
 mod texture_archive_plan;
 mod stroke_command;
 #[cfg(target_arch = "wasm32")]
-mod archive_layers;
+mod archive_paint;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../stroke_inflate.rs"]
 mod stroke_inflate;
@@ -568,9 +568,12 @@ mod wasm {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn validate_archived_material_layers(pointer: *const u8, length: usize) -> u64 {
+    pub unsafe extern "C" fn restore_archived_paint(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
-        reply(&super::archive_layers::process(bytes))
+        match super::archive_paint::restore(bytes) {
+            Ok(paint) => reply_bytes(paint),
+            Err(error) => reply(&serde_json::json!({"error":error})),
+        }
     }
 
     #[no_mangle]

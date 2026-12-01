@@ -28,20 +28,37 @@ fn whitespace(code: u16) -> bool {
         0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000 | 0xfeff)
 }
 
-fn checked_name(value: &Value) -> Result<Value> {
+fn checked_name_units(codes: &[u16]) -> Result<&[u16]> {
     const NAME: &str = "请输入有效的镜头名称";
-    // The host transports JavaScript names as UTF-16 to preserve all saved names.
-    let codes: Vec<u16> = Deserialize::deserialize(value).map_err(|_| NAME)?;
     let start = codes.iter().position(|&c| !whitespace(c)).ok_or(NAME)?;
     let end = codes.iter().rposition(|&c| !whitespace(c)).unwrap() + 1;
     let name = &codes[start..end];
     if name.len() > 80 || name.iter().any(|&c| matches!(c, 0..=0x1f | 0x7f)) {
         return Err(NAME.into());
     }
-    Ok(json!(name))
+    Ok(name)
 }
 
 pub(super) fn checked_bookmarks(entries: &Value) -> Result<Value> {
+    checked_bookmarks_with(entries, |value| {
+        // Live commands carry JavaScript UTF-16 units, including isolated surrogates.
+        let codes: Vec<u16> = Deserialize::deserialize(value).map_err(|_| "请输入有效的镜头名称")?;
+        Ok(json!(checked_name_units(&codes)?))
+    })
+}
+
+pub(super) fn checked_saved_bookmarks(entries: &Value) -> Result<Value> {
+    checked_bookmarks_with(entries, |value| {
+        // Archive JSON was already checked for well-formed Unicode on admission.
+        let text = value.as_str().ok_or("请输入有效的镜头名称")?;
+        let codes: Vec<_> = text.encode_utf16().collect();
+        let name = String::from_utf16(checked_name_units(&codes)?)
+            .map_err(|_| "请输入有效的镜头名称")?;
+        Ok(json!(name))
+    })
+}
+
+fn checked_bookmarks_with(entries: &Value, name: impl Fn(&Value) -> Result<Value>) -> Result<Value> {
     let entries = entries
         .as_array()
         .filter(|entries| entries.len() <= LIMIT)
@@ -52,7 +69,7 @@ pub(super) fn checked_bookmarks(entries: &Value) -> Result<Value> {
         let id = entry["id"].as_str().filter(|id| (1..=80).contains(&id.len()) &&
             id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
             .filter(|id| ids.insert(*id)).ok_or("相机书签编号无效")?;
-        let mut bookmark = json!({"id":id,"name":checked_name(&entry["name"])?,"camera":checked_camera(&entry["camera"])?});
+        let mut bookmark = json!({"id":id,"name":name(&entry["name"])?,"camera":checked_camera(&entry["camera"])?});
         if let Some(lighting) = entry.get("lighting").filter(|value| !value.is_null()) {
             bookmark["lighting"] = render_lighting::check(lighting.clone())?;
         }

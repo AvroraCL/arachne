@@ -12,7 +12,7 @@ type Object = Map<String, Value>;
 type Result<T> = std::result::Result<T, String>;
 
 // Command name, saved property, and command payload key.
-const FIELDS: [(&str, &str, &str); 9] = [
+pub(super) const FIELDS: [(&str, &str, &str); 9] = [
     ("sceneCursor", "sceneCursor", "position"),
     ("renderVisibility", "renderVisibility", "visibility"),
     ("renderCamera", "renderCamera", "camera"),
@@ -98,7 +98,6 @@ fn normalize(field: &str, value: Value, catalog: &Catalog) -> Result<Value> {
         }
         "renderVisibility" => Ok(json!(render_visibility::checked(flags(&value)?)?)),
         "renderCamera" => render_bookmarks::checked_camera(&value),
-        "renderBookmarks" => render_bookmarks::checked_bookmarks(&value),
         "renderAppearance" => {
             let keys = value
                 .as_object()
@@ -178,6 +177,37 @@ pub(super) enum Request {
     },
 }
 
+fn normalized_state(
+    mut state: Object,
+    catalog: &Catalog,
+    restoring: bool,
+    bookmarks: fn(&Value) -> Result<Value>,
+) -> Result<Object> {
+    let mut checked = Object::new();
+    for (_, field, _) in FIELDS {
+        if let Some(value) = state.shift_remove(field) {
+            let normalized = if field == "renderBookmarks" {
+                bookmarks(&value)?
+            } else {
+                normalize(field, value, catalog)?
+            };
+            if !(restoring && field == "renderVisibility" && normalized.as_object().is_some_and(Map::is_empty)) {
+                checked.insert(field.into(), normalized);
+            }
+        }
+    }
+    if checked.get("renderPreset").is_some_and(|preset| preset["framing"] == "saved")
+        && !checked.contains_key("renderCamera")
+    {
+        return Err("工程渲染预设需要已保存的相机".into());
+    }
+    Ok(checked)
+}
+
+pub(super) fn normalize_archive(state: Object, catalog: &Catalog) -> Result<Object> {
+    normalized_state(state, catalog, true, render_bookmarks::checked_saved_bookmarks)
+}
+
 impl Request {
     pub(super) fn apply(self, catalog: &Catalog) -> Result<Value> {
         match self {
@@ -187,31 +217,9 @@ impl Request {
                 command,
                 visibility,
             } => edit(state, command, visibility, catalog),
-            Self::Normalize {
-                mut state,
-                restoring,
-            } => {
-                let mut checked = Object::new();
-                for (_, field, _) in FIELDS {
-                    if let Some(value) = state.shift_remove(field) {
-                        let normalized = normalize(field, value, catalog)?;
-                        if !(restoring
-                            && field == "renderVisibility"
-                            && normalized.as_object().is_some_and(Map::is_empty))
-                        {
-                            checked.insert(field.into(), normalized);
-                        }
-                    }
-                }
-                if checked
-                    .get("renderPreset")
-                    .is_some_and(|preset| preset["framing"] == "saved")
-                    && !checked.contains_key("renderCamera")
-                {
-                    return Err("工程渲染预设需要已保存的相机".into());
-                }
-                Ok(Value::Object(checked))
-            }
+            Self::Normalize { state, restoring } => Ok(Value::Object(normalized_state(
+                state, catalog, restoring, render_bookmarks::checked_bookmarks,
+            )?)),
         }
     }
 }
