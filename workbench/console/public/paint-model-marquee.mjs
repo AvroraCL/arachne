@@ -1,12 +1,3 @@
-export function visitTriangles(geometry,visit){
-  const index=geometry.index,count=index?.count??geometry.attributes.position.count;
-  for(let start=0;start+2<count;start+=3){
-    const a=index?index.getX(start):start,b=index?index.getX(start+1):start+1,c=index?index.getX(start+2):start+2;
-    if(visit(a,b,c,start/3))return true;
-  }
-  return false;
-}
-
 export function createViewportMarquee({host,button,canStart,select,onChange,signal}){
   const overlay=document.createElement('span');
   overlay.className='editor-model-marquee';

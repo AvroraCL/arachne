@@ -114,6 +114,94 @@ fn selection_members(count: usize, indices: &[u32]) -> Vec<bool> {
     members
 }
 
+/// For each node, write its owner and the number of modeled ancestors.
+/// # Safety
+/// Parents and states have count entries. Parents precede children or are -1.
+/// Output has count pairs and does not overlap the inputs.
+#[no_mangle]
+pub unsafe extern "C" fn index_model_owners(
+    parents: *const i32,
+    states: *const u8,
+    count: usize,
+    output: *mut [u32; 2],
+) {
+    let (parents, states, output) = unsafe {
+        (
+            from_raw_parts(parents, count),
+            from_raw_parts(states, count),
+            from_raw_parts_mut(output, count),
+        )
+    };
+    for (index, &parent) in parents.iter().enumerate() {
+        let (owner, depth) = if parent < 0 {
+            (NO_OBJECT, 0)
+        } else {
+            let parent = parent as usize;
+            (
+                output[parent][0],
+                output[parent][1] + u32::from(states[parent] & OBJECT != 0),
+            )
+        };
+        output[index] = [
+            if states[index] & OBJECT != 0 {
+                index as u32
+            } else {
+                owner
+            },
+            depth,
+        ];
+    }
+}
+
+/// Write either selected roots in selection order, or their covered subtrees.
+/// # Safety
+/// Parents has count entries. Parents precede children or are -1.
+/// Targets has target_count distinct valid indices. Output holds count indices
+/// and does not overlap the inputs.
+#[no_mangle]
+pub unsafe extern "C" fn plan_model_hierarchy_targets(
+    parents: *const i32,
+    count: usize,
+    targets: *const u32,
+    target_count: usize,
+    descendants: bool,
+    output: *mut u32,
+) -> usize {
+    let (parents, targets, output) = unsafe {
+        (
+            from_raw_parts(parents, count),
+            from_raw_parts(targets, target_count),
+            from_raw_parts_mut(output, count),
+        )
+    };
+    let mut covered = selection_members(count, targets);
+    let mut has_selected_ancestor = vec![false; count];
+    for (index, &parent) in parents.iter().enumerate() {
+        let inherited = parent >= 0 && covered[parent as usize];
+        has_selected_ancestor[index] = inherited;
+        covered[index] |= inherited;
+    }
+    let mut length = 0;
+    let mut include = |index| {
+        output[length] = index;
+        length += 1;
+    };
+    if descendants {
+        for (index, covered) in covered.into_iter().enumerate() {
+            if covered {
+                include(index as u32);
+            }
+        }
+    } else {
+        for &index in targets {
+            if !has_selected_ancestor[index as usize] {
+                include(index);
+            }
+        }
+    }
+    length
+}
+
 /// Apply an object selection as stable indices in viewport order.
 /// # Safety
 /// All input slices have their declared lengths and contain valid indices.

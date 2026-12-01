@@ -39,5 +39,5 @@ export function linkedVertexGroups(meshes,topologyOf,weldOf){
     byMesh.set(mesh,labels.subarray(start,end));
     start=end;
   }
-  return (mesh,index)=>byMesh.get(mesh)?.[index];
+  return byMesh;
 }

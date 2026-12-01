@@ -5,7 +5,7 @@ import {Box3,BufferAttribute,BufferGeometry,Float32BufferAttribute,InterleavedBu
 import {numericModelDelta,modelOrientation} from '../public/paint-modeling.mjs';
 import {primitiveTopology} from '../public/paint-model-topology.mjs';
 import {bindMoveKernel,prepareMoveKernel} from '../public/image-move-kernel.mjs';
-import {extendModelVertexBounds,fitModelBoundsGeometry,openModelAliases,projectModelOverlay,queryNearestModelElement,weldModelPositions} from '../public/uv-selection-geometry.mjs';
+import {extendModelVertexBounds,fitModelBoundsGeometry,openModelAliases,projectModelOverlay,queryNearestModelElement,visitModelEditElements,weldModelPositions} from '../public/uv-selection-geometry.mjs';
 import {rebuildModelGeometry,updateModelWorldBounds} from '../public/model-edit-steps.mjs';
 
 test.before(async()=>{
@@ -79,6 +79,27 @@ test('original quads select both triangles while their diagonal stays out of the
   assert.deepEqual([...face.triangles],[0,1,2,0,2,3]);
   assert.deepEqual([...face.edges],[0,1,1,2,2,3,3,0]);
   assert.deepEqual([...topology.edgeIndices],[0,1,1,2,2,3,3,0]);
+});
+
+test('bulk edit selection follows hit order, authored polygons and connected components', () => {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new Float32BufferAttribute(new Float32Array(21), 3));
+  geometry.setIndex([0,1,2,0,2,3,4,5,6]);
+  const topology = primitiveTopology(geometry, {vertices: [0,1,2,3,4,5,6], polygons: [12,12,8]});
+  const group = {links: new Uint32Array([0,0,0,0,4,4,4]), groups: new Uint32Array([0])};
+  function collect(kind, filter, source = topology){
+    const elements = [];
+    visitModelEditElements(geometry, source, kind, filter, (vertices, id) => elements.push([id, ...vertices]));
+    return elements;
+  }
+  assert.deepEqual(collect('vertex', {hits: [0,1,0,1,0,0,0]}), [[undefined,1],[undefined,3]]);
+  assert.deepEqual(collect('face', group), [[12,0,1,2,0,2,3]]);
+  assert.deepEqual(collect('face', {hits: [0,1]}, topology), [[8,4,5,6]]);
+  assert.deepEqual(collect('edge', group), [[undefined,0,1],[undefined,1,2],[undefined,2,3],[undefined,3,0]]);
+  assert.deepEqual(collect('edge', {hits: [0,0,0,0,0,1,0,0,0]}, null), [[undefined,3,0]]);
+  assert.deepEqual(collect('face', {hits: [0,1,0]}, null), [[1,0,2,3]]);
+  geometry.setIndex(null);
+  assert.deepEqual(collect('edge', {hits: [0,0,1,0,0,0]}, null), [[undefined,2,0]]);
 });
 
 test('Rust polygon topology keeps first face order and the last local representative at shared boundaries',()=>{

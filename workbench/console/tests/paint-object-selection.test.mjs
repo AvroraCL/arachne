@@ -39,3 +39,21 @@ test('model visibility distinguishes inherited hiding, isolation and original vi
  assert.equal(hidden.visible,false);
  assert.equal(state.hasHidden,false);
 });
+test('nested objects have their own mesh owners and transform only once with a selected ancestor', () => {
+  const root = new Group(), parent = new Group(), intermediate = new Group();
+  const child = new Group(), primitive = new Group(), sibling = new Group();
+  parent.userData.modelingId = 3;
+  child.userData.modelingId = 1;
+  sibling.userData.modelingId = 2;
+  root.add(parent, sibling);
+  parent.add(intermediate);
+  intermediate.add(child);
+  child.add(primitive);
+  const model = openModelVisibility(root);
+  assert.equal(model.owner(root), null);
+  assert.equal(model.owner(intermediate), parent);
+  assert.equal(model.owner(primitive), child);
+  assert.equal(model.modeledDepth(child), 1);
+  assert.deepEqual(model.hierarchyTargets([sibling, child, parent], false), [sibling, parent]);
+  assert.deepEqual(model.hierarchyTargets([child, parent], true), [parent, intermediate, child, primitive]);
+});

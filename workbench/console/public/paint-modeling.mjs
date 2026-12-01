@@ -9,8 +9,7 @@ import {loadModelTopology,primitiveTopology,linkedVertexGroups} from './paint-mo
 import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-kernel.mjs';
 import {applyModelFrameMatrices,captureModelFrames,captureVertexPositions,rebuildModelGeometry,transformVertexPositions,updateModelWorldBounds,writeVertexPositions} from './model-edit-steps.mjs';
 import {smoothSelectedVertices} from './mesh-smoothing.mjs';
-import {visitTriangles} from './paint-model-marquee.mjs';
-import {extendModelVertexBounds,openModelAliases,openModelVisibility,projectModelOverlay,queryNearestModelElement,recoverModelStepsGeometry,weldModelPositions} from './uv-selection-geometry.mjs';
+import {extendModelVertexBounds,openModelAliases,openModelVisibility,projectModelOverlay,queryNearestModelElement,recoverModelStepsGeometry,visitModelEditElements,weldModelPositions} from './uv-selection-geometry.mjs';
 
 const elementNames = {vertex:'点',edge:'边',face:'面'};
 const identity = new THREE.Matrix4();
@@ -64,9 +63,7 @@ export function createPaintModeling(report, project = {}) {
   }
 
   function ownerOf(mesh) {
-    let node = mesh;
-    while (node && node.userData.modelingId===undefined) node = node.parent;
-    return node;
+    return visibilityState.owner(mesh);
   }
 
   function meshTopology(mesh) {
@@ -241,14 +238,7 @@ export function createPaintModeling(report, project = {}) {
 
   function selectionTargets() {
     if (mode === 'object') {
-      const roots = [...selectedObjects].filter(node=>{
-        // A selected child already moves with its selected parent.
-        for (let parent=node.parent;parent;parent=parent.parent) {
-          if (selectedObjects.has(parent)) return false;
-        }
-        return true;
-      });
-      return roots.map(node=>({id:node.userData.modelingId}));
+      return visibilityState.hierarchyTargets(selectedObjects,false).map(node=>({id:node.userData.modelingId}));
     }
     if(!selected.size)return [];
     const selection=Array.from(selected.values(),({mesh,indices})=>({mesh:mesh.userData.modelingMesh,indices}));
@@ -358,8 +348,7 @@ export function createPaintModeling(report, project = {}) {
         indices=queryNearestModelElement(mesh.geometry.attributes.position,candidates,edge,mesh.matrixWorld,camera,cursor,width,height);
       }
       if (indices.length) {
-        const key = element==='face' ? mesh.id+':face:'+(polygonId??hit.faceIndex)
-          : indices.map(i=>vertexKey(mesh,i)).sort().join(',');
+        const key = editElementKey(mesh, indices, polygonId ?? hit.faceIndex);
         if (selected.has(key)) selected.delete(key);
         else selected.set(key,{mesh,indices});
       }
@@ -367,33 +356,22 @@ export function createPaintModeling(report, project = {}) {
     updateSelection();
   }
 
-  function visitElements(mesh,hits,choose){
-    const {geometry}=mesh,topology=meshTopology(mesh);
-    if(element==='vertex'){
-      for(let i=0;i<geometry.attributes.position.count;i++)if(!hits||hits[i])choose(vertexKey(mesh,i),[i]);
-      return;
-    }
-    if(element==='edge'){
-      let row=0;
-      const edge=(a,b)=>{
-        if(!hits||hits[row++])choose([vertexKey(mesh,a),vertexKey(mesh,b)].sort().join(','),[a,b]);
-      };
-      if(topology?.edgeIndices){
-        for(let i=0;i<topology.edgeIndices.length;i+=2)edge(topology.edgeIndices[i],topology.edgeIndices[i+1]);
-      }else visitTriangles(geometry,(a,b,c)=>{edge(a,b);edge(b,c);edge(c,a);});
-      return;
-    }
-    let row=0;
-    const face=(id,triangles)=>{
-      if(!hits||hits[row++])choose(mesh.id+':face:'+id,triangles);
-    };
-    if(topology?.faces){
-      for(const [id,polygon] of topology.faces)face(id,polygon.triangles);
-    }else visitTriangles(geometry,(a,b,c,id)=>{face(id,[a,b,c]);});
+  function editElementKey(mesh, indices, faceId){
+    if (element === 'face') return mesh.id + ':face:' + faceId;
+    const first = vertexKey(mesh, indices[0]);
+    if (element === 'vertex') return first;
+    const second = vertexKey(mesh, indices[1]);
+    return first < second ? first + ',' + second : second + ',' + first;
+  }
+
+  function visitElements(mesh, filter, choose){
+    visitModelEditElements(mesh.geometry, meshTopology(mesh), element, filter, (indices, faceId) => {
+      choose(editElementKey(mesh, indices, faceId), indices);
+    });
   }
 
   function selectElements(mesh,hits,subtract){
-    visitElements(mesh,hits,(key,indices)=>{
+    visitElements(mesh,{hits},(key,indices)=>{
       if(subtract)selected.delete(key);
       else selected.set(key,{mesh,indices});
     });
@@ -416,18 +394,21 @@ export function createPaintModeling(report, project = {}) {
     const edit=editMeshes();
     if(linkedSelection?.object!==object||linkedSelection.meshes.length!==edit.length||
       edit.some((mesh,i)=>mesh!==linkedSelection.meshes[i])){
-      const group=linkedVertexGroups(edit,meshTopology,welded);
-      if(!group){error='无法加载关联选择计算';notify();return false;}
-      linkedSelection={object,meshes:edit,group};
+      const labels=linkedVertexGroups(edit,meshTopology,welded);
+      if(!labels){error='无法加载关联选择计算';notify();return false;}
+      linkedSelection={object,meshes:edit,labels};
     }
-    const {group}=linkedSelection;
-    const groups=new Set();
-    for(const {mesh,indices} of seeds)for(const i of indices){
-      const id=group(mesh,i);
-      if(id!==undefined)groups.add(id);
+    const {labels}=linkedSelection;
+    const linked=new Set();
+    for(const {mesh,indices} of seeds){
+      const links=labels.get(mesh);
+      if(links)for(const i of indices){
+        const id=links[i];
+        if(id!==undefined)linked.add(id);
+      }
     }
-    for(const mesh of edit)visitElements(mesh,null,(key,indices)=>{
-      if(!groups.has(group(mesh,indices[0])))return;
+    const groups=Uint32Array.from(linked);
+    if(groups.length)for(const mesh of edit)visitElements(mesh,{links:labels.get(mesh),groups},(key,indices)=>{
       if(subtract)selected.delete(key);
       else if(!selected.has(key))selected.set(key,{mesh,indices});
     });
@@ -440,7 +421,7 @@ export function createPaintModeling(report, project = {}) {
       if(!canEditSelection())return false;
       const previous=new Set(selected.keys());
       selected.clear();
-      for(const mesh of editMeshes())visitElements(mesh,null,(key,indices)=>{
+      for(const mesh of editMeshes())visitElements(mesh,{},(key,indices)=>{
         if(!previous.has(key)&&!selected.has(key))selected.set(key,{mesh,indices});
       });
     }else{
@@ -594,14 +575,13 @@ export function createPaintModeling(report, project = {}) {
   function frameObjects(ids){
     if(!active||gesture||saving||pendingOperation)return false;
     root.updateMatrixWorld(true);const bounds=new THREE.Box3();
-    boundSelectedObjects(ids.map(id=>objects.get(id)),bounds);
+    boundSelectedObjects(ids.map(id=>objects.get(id)).filter(Boolean),bounds);
     if(bounds.isEmpty())return false;if(bounds.getSize(point).lengthSq()<.0001)bounds.expandByScalar(.05);
     context.frameBounds(bounds);return true;
   }
 
   function boundSelectedObjects(nodes,bounds){
-    const parts=new Set();
-    for(const node of nodes)node?.traverse(part=>{if(part.geometry)parts.add(part);});
+    const parts=visibilityState.hierarchyTargets(nodes,true).filter(part=>part.geometry);
     updateModelWorldBounds(parts,bounds);
   }
 
@@ -1010,10 +990,7 @@ export function createPaintModeling(report, project = {}) {
     root = cloneNode(view.model);
     visibilityState = openModelVisibility(root);
     sceneItems = [...objects].map(([id,node])=>{
-      let depth = 0, parentId = null;
-      for (let parent=node.parent;parent;parent=parent.parent) {
-        if (parent.userData.modelingId!==undefined) {if(parentId===null)parentId=parent.userData.modelingId;depth++;}
-      }
+      const depth=visibilityState.modeledDepth(node),parentId=visibilityState.owner(node.parent)?.userData.modelingId??null;
       return {id,label:node.userData.original.userData.modelingLabel||node.name||'未命名物体',depth,parentId};
     });
     decorations = new THREE.Group();

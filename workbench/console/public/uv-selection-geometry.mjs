@@ -205,6 +205,15 @@ export function openModelVisibility(root){
   for(const [index,node] of nodes.entries()){
     states[index]=(node.visible?own|original:0)|(node.userData.modelingId===undefined?0:object);
   }
+  const count = nodes.length, parentBytes = parents.byteLength;
+  const ownerWords = count * 2, ownerBytes = ownerWords * Uint32Array.BYTES_PER_ELEMENT;
+  const hierarchyData = coordinates(Math.ceil((parentBytes + ownerBytes + states.byteLength) / 8));
+  const hierarchyPointer = coordinatePointer;
+  const ownersAt = hierarchyPointer + parentBytes, flagsAt = ownersAt + ownerBytes;
+  new Int32Array(hierarchyData.buffer, hierarchyPointer, count).set(parents);
+  new Uint8Array(hierarchyData.buffer, flagsAt, count).set(states);
+  kernel.index_model_owners(hierarchyPointer, flagsAt, count, ownersAt);
+  const owners = new Uint32Array(hierarchyData.buffer, ownersAt, ownerWords).slice();
   const actions={init:0,toggle:1,hide:2,show:3,reset:4,isolate:5,leave:6};
   const selectionActions={all:0,invert:1,replace:2,extend:3,subtract:4,assign:5,prune:6};
   const names=['outside','hidden','inherited','visible'];
@@ -237,8 +246,21 @@ export function openModelVisibility(root){
     const result=new Uint32Array(kernel.memory.buffer,outputAt,count+1);
     return {active:nodes[result[0]]??null,selected:Array.from(result.subarray(1),index=>nodes[index])};
   }
+  function hierarchyTargets(targets, descendants){
+    const ids = Array.from(new Set(targets), node => indices.get(node));
+    if (!ids.length) return [];
+    const data = coordinates(Math.ceil((count * 2 + ids.length) / 2));
+    const pointer = coordinatePointer, targetsAt = pointer + parentBytes;
+    const outputAt = targetsAt + ids.length * Uint32Array.BYTES_PER_ELEMENT;
+    new Int32Array(data.buffer, pointer, count).set(parents);
+    new Uint32Array(data.buffer, targetsAt, ids.length).set(ids);
+    const length = kernel.plan_model_hierarchy_targets(pointer, count, targetsAt, ids.length, descendants, outputAt);
+    return Array.from(new Uint32Array(kernel.memory.buffer, outputAt, length), index => nodes[index]);
+  }
   update('init');
   return {update,selection,status:node=>names[states[indices.get(node)]>>6],
+    owner: node => nodes[owners[2 * indices.get(node)]] ?? null,
+    modeledDepth: node => owners[2 * indices.get(node) + 1], hierarchyTargets,
     visible:node=>!!(states[indices.get(node)]&effective),
     inLocal:node=>!!(states[indices.get(node)]&inLocal),
     get local(){return local;},get hasHidden(){return hasHidden;}};
@@ -396,6 +418,43 @@ export function queryNearestModelElement(position,indices,edge,world,camera,{x,y
     width,height,x,y,edge);
   if(index<0)return [];
   return Array.from(indices.slice(index*stride,(index+1)*stride));
+}
+
+export function visitModelEditElements(geometry, topology, kind, {hits, links, groups}, visit){
+  const vertexCount = geometry.attributes.position.count;
+  const triangles = Math.floor((geometry.index?.count ?? vertexCount) / 3);
+  const edges = kind === 'edge' ? topology?.edgeIndices : null;
+  const faces = kind === 'face' && topology?.faces ? [...topology.faces] : null;
+  const mode = kind === 'vertex' ? 0 : edges ? 1 : kind === 'edge' ? 2 : faces ? 3 : 4;
+  const count = kind === 'vertex' ? vertexCount : edges ? edges.length / 2 : kind === 'edge' ? triangles * 3 : faces?.length ?? triangles;
+  if (!count) return;
+  const stride = kind === 'edge' ? 2 : mode === 4 ? 4 : 1;
+  const indices = faces ? faces.map(([, face]) => face.triangles[0]) : edges ?? (kind === 'vertex' ? null : geometry.index?.array);
+  const indexCount = indices?.length ?? 0, linkCount = links?.length ?? 0;
+  const groupCount = groups?.length ?? 0, hitCount = hits?.length ?? 0;
+  const hitWords = Math.ceil(hitCount / 4);
+  const data = coordinates(Math.ceil((indexCount + linkCount + groupCount + hitWords + count * stride) / 2));
+  const pointer = coordinatePointer, linksAt = pointer + indexCount * 4;
+  const groupsAt = linksAt + linkCount * 4, hitsAt = groupsAt + groupCount * 4;
+  const outputAt = hitsAt + hitWords * 4;
+  if (indexCount) new Uint32Array(data.buffer, pointer, indexCount).set(indices);
+  if (linkCount) new Uint32Array(data.buffer, linksAt, linkCount).set(links);
+  if (groupCount) new Uint32Array(data.buffer, groupsAt, groupCount).set(groups);
+  if (hitCount) new Uint8Array(data.buffer, hitsAt, hitCount).set(hits);
+  const length = kernel.collect_model_edit_elements(mode, count, pointer, indexCount, hitsAt, hitCount,
+    linksAt, linkCount, groupsAt, groupCount, outputAt);
+  // Selection callbacks may use the shared WASM scratch space to resolve vertex welds.
+  const result = new Uint32Array(kernel.memory.buffer, outputAt, length).slice();
+  for (let row = 0; row < length; row += stride) {
+    if (faces) {
+      const [id, face] = faces[result[row]];
+      visit(face.triangles, id);
+    } else if (mode === 4) {
+      visit(result.subarray(row + 1, row + stride), result[row]);
+    } else {
+      visit(result.subarray(row, row + stride));
+    }
+  }
 }
 
 export function createModelPointerGeometry(tool,view,pivot,{left,top,width,height},pointer){

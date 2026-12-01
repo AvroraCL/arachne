@@ -5,7 +5,89 @@ use crate::{
     mesh_vectors::{difference, dot, Point},
     model_matrix::Matrix,
 };
-use std::slice::from_raw_parts;
+use std::{
+    collections::HashSet,
+    slice::{from_raw_parts, from_raw_parts_mut},
+};
+
+/// Collect editable elements in marquee order, optionally limiting them to
+/// hit rows or connected components. Authored faces use their polygon row.
+/// # Safety
+/// The input slices have the declared lengths and are disjoint from output.
+/// Indices and first polygon vertices are valid for the component labels.
+/// Hits is empty or has one entry per element. Output holds the worst-case
+/// packed result for the mode and element count.
+#[no_mangle]
+pub unsafe extern "C" fn collect_model_edit_elements(
+    mode: u32,
+    count: usize,
+    indices: *const u32,
+    index_count: usize,
+    hits: *const u8,
+    hit_count: usize,
+    links: *const u32,
+    link_count: usize,
+    groups: *const u32,
+    group_count: usize,
+    output: *mut u32,
+) -> usize {
+    let stride = match mode {
+        0 | 3 => 1,
+        1 | 2 => 2,
+        4 => 4,
+        _ => unreachable!("unknown model element mode"),
+    };
+    let (indices, hits, links, groups, output) = unsafe {
+        (
+            from_raw_parts(indices, index_count),
+            from_raw_parts(hits, hit_count),
+            from_raw_parts(links, link_count),
+            from_raw_parts(groups, group_count),
+            from_raw_parts_mut(output, count * stride),
+        )
+    };
+    let groups: HashSet<_> = groups.iter().copied().collect();
+    let vertex = |index: usize| {
+        if indices.is_empty() {
+            index as u32
+        } else {
+            indices[index]
+        }
+    };
+    let mut written = 0;
+    for row in 0..count {
+        if !hits.is_empty() && hits[row] == 0 {
+            continue;
+        }
+        let first = match mode {
+            0 => row as u32,
+            1 => indices[2 * row],
+            2 => vertex(row),
+            3 => indices[row],
+            4 => vertex(3 * row),
+            _ => unreachable!(),
+        };
+        if !links.is_empty() && !groups.contains(&links[first as usize]) {
+            continue;
+        }
+        let record = &mut output[written..written + stride];
+        match mode {
+            0 => record[0] = first,
+            1 => record.copy_from_slice(&indices[2 * row..2 * row + 2]),
+            2 => record.copy_from_slice(&[first, vertex(row / 3 * 3 + (row + 1) % 3)]),
+            3 => record[0] = row as u32,
+            4 => record.copy_from_slice(&[
+                row as u32,
+                first,
+                vertex(3 * row + 1),
+                vertex(3 * row + 2),
+            ]),
+            _ => unreachable!(),
+        }
+        written += stride;
+    }
+    written
+}
 
 #[repr(C)]
 pub struct DepthRange {
