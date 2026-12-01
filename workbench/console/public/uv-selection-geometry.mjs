@@ -1261,6 +1261,7 @@ export function materialMaskPresent({image,base,strokes,effects,explicit}){
   return Boolean(kernel.material_mask_present(image,base??NaN,strokes,effects,explicit));
 }
 export const validateMaterialStackProperties=request=>projectJSON('validate_material_stack',request);
+export const processTextureSets=request=>projectJSON('process_texture_sets',request);
 let graphSchema;
 export const materialGraphSchema=()=>graphSchema??=processMaterialGraph({action:'schema',domain:'f_16xl'});
 export const processProjectLibrary=request=>projectJSON('process_project_library',request);

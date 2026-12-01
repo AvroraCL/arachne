@@ -5,7 +5,8 @@ export function planMaterialLayers(operation,layers,fields){
   const references=operation==='materialValidate'||operation==='materialCopy'||operation==='materialPresetAnchors';
   const masks=operation==='materialTransferMask'||operation==='materialRemoveMask';
   const strokes=operation==='materialTransformUv'||operation==='materialClearUv';
-  const plan=planLayerStack({operation,layers:materialLayerMetadata(layers,{anchors,references,masks,strokes}),...fields});
+  const names=operation==='materialCopy';
+  const plan=planLayerStack({operation,layers:materialLayerMetadata(layers,{anchors,references,masks,strokes,names}),...fields});
   if(plan?.lockOwner!==undefined)
     throw Object.assign(Error('「'+layers[plan.lockOwner].name+'」已锁定'),{status:423});
   return plan;
@@ -17,7 +18,7 @@ export function materialMaskMetadata(layer){
     explicit:typeof layer.maskEnabled==='boolean'};
 }
 
-export function materialLayerMetadata(layers,{anchors=false,references=false,masks=false,strokes=false}={}){
+export function materialLayerMetadata(layers,{anchors=false,references=false,masks=false,strokes=false,names=false}={}){
   return layers.map(layer=>{
     const {id,kind,parentId,locked}=layer;
     const item={id,kind,parentId,locked:!!locked};
@@ -26,6 +27,8 @@ export function materialLayerMetadata(layers,{anchors=false,references=false,mas
       item.anchorSources=layer.maskEffects.map(effect=>effect?.kind==='anchor'&&typeof effect.source==='string'?effect.source:null);
     if(masks)item.materialMask=materialMaskMetadata(layer);
     if(strokes)item.hasStrokes=!!layer.strokes?.length;
+    if(names&&typeof layer.name==='string')
+      item.name=Array.from({length:Math.min(layer.name.length,100)},(_,index)=>layer.name.charCodeAt(index));
     return item;
   });
 }

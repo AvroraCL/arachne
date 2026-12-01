@@ -3,7 +3,7 @@ import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
 import {defaultExrSpace,exrSpaces} from './public/render-exr-color.mjs';
 import {outputProfileMode} from './public/image-output-profile.mjs';
 import {documentFrame,previewDimensions,thumbnailDimensions} from './public/image-document-size.mjs';
-import {libraryFill,insertMaterialLayers} from './public/smart-material-placement.mjs';
+import {libraryFill} from './public/smart-material-placement.mjs';
 import {validPenPath} from './public/image-pen-path.mjs';
 import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from './public/image-text-style.mjs';
 import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,visibleImageLayers,imageLayerDefaults,imageClippingBase,imageLayerAssets,clearImageLayerMask,imageCoverageSources,hasImageLayerMask} from './public/image-documents.mjs';
@@ -47,7 +47,7 @@ import {checkRenderOptics} from './public/render-optics.mjs';
 import {checkRenderRegion,renderRegionPixels} from './public/render-region.mjs';
 import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,
   validateSelectionTransform,validateSavedMaterialSelection,validatePaintStroke,planFileUpload,planDocumentExport,
-  validateMaterialStackProperties,materialStackSchema} from './public/uv-selection-geometry.mjs';
+  validateMaterialStackProperties,materialStackSchema,processTextureSets} from './public/uv-selection-geometry.mjs';
 import {layerParent,layerIsVisible,layerLockOwner,materialMaskFields} from './public/paint-layer-tree.mjs';
 import {applyMaterialLayerArrangement,planMaterialLayers} from './public/material-layer-plan.mjs';
 import {imageSelectionFields,uvShapePayload,maxUVFeather} from './public/uv-selection-region.mjs';
@@ -59,7 +59,6 @@ import {paintToolsExecutable} from './paint-tools.mjs';
 export const PAINT='pbr_paint';
 const archiveFormat='arachne-pbr-paint-project';
 const channels=paintChannels;
-const values={color:'#262a30',metallic:0,roughness:.46};
 const paintTextures=channels.map(k=>channelSpecs[k].file);
 const legacyTextures=legacyChannels.map(k=>channelSpecs[k].file);
 const extendedPaint=doc=>activePaintChannels(doc.paint).length>3;
@@ -72,7 +71,8 @@ const fields=(patch,keys)=>{
   if(!patch||typeof patch!=='object'||Array.isArray(patch)||Object.keys(patch).some(k=>!keys.includes(k)))throw Error('不支持的属性');
   return patch;
 };
-const {folderFields,layerFields}=materialStackSchema();
+const {folderFields,layerFields,defaultValues}=materialStackSchema();
+const patchKeys=patch=>patch&&typeof patch==='object'&&!Array.isArray(patch)?Object.keys(patch):null;
 const revisionError=doc=>Object.assign(Error('工程修订已变化'),{status:409,currentRevision:doc.revision});
 const vector=(v,length,limit)=>Array.isArray(v)&&v.length===length&&v.every(n=>Number.isFinite(n)&&Math.abs(n)<=limit);
 const ranged=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
@@ -118,7 +118,7 @@ export async function createPaint({sourceProjectId,name,modelTemplate}){
   }
   if(!doc)throw Error(sourceProjectId?'找不到指定的模型工程':'示例模型尚未生成，请先运行 npm run seed:demo');
   await checkRegisteredSource(doc);
-  paintTemplate(doc,{base:{...values},layers:[],assets:{}});
+  paintTemplate(doc,{base:{...defaultValues},layers:[],assets:{}});
   return forkProject(doc.id,doc,title||'示例模型 · PBR 涂装');
 }
 export async function savePaintCopy(doc,request){
@@ -181,27 +181,33 @@ function checkedSceneCursor(position){
 }
 // The original stack stays in its on-disk location. A secondary stack shares
 // project assets and runs through the same commands, compositor and history.
-export function textureSetDocument(doc,name){
-  if(name===undefined||name===doc.source.material)return doc;
-  if(doc.source.format!=='glb'||typeof name!=='string'||!Object.hasOwn(doc.paint.textureSets??{},name))
-    throw Error('找不到指定的纹理集');
+function scopedTextureSet(doc,name){
   const {textureSets,materialGraph,baseChannels,sourceMaterials,...shared}=doc.paint;
   return {...doc,textureSetName:name,source:{...doc.source,material:name},paint:{...shared,...textureSets[name]}};
+}
+export function textureSetDocument(doc,name){
+  if(name===undefined)return doc;
+  const primary=processTextureSets({action:'open',primary:doc.source.material,glb:doc.source.format==='glb',name,
+    existing:Object.keys(doc.paint.textureSets??{})});
+  return primary?doc:scopedTextureSet(doc,name);
 }
 // Decode an existing material only on the first authored edit, before committing
 // any project state. The files become ordinary project assets in the same revision.
 export async function prepareTextureSetMaps(doc,request){
   if(doc.source.format!=='glb'||doc.revision!==request.revision||!Array.isArray(request.operations)||request.operations.length>128)return null;
-  const names=new Set(request.operations.filter(o=>o?.op==='textureSet'&&o.edit?.op==='add'&&typeof o.name==='string'&&
-    o.name!==doc.source.material&&!Object.hasOwn(doc.paint.textureSets??{},o.name)).map(o=>o.name));
-  if(!names.size)return null;
+  const candidates=processTextureSets({action:'seedCandidates',primary:doc.source.material,
+    existing:Object.keys(doc.paint.textureSets??{}),commands:request.operations.map(o=>({op:o?.op,name:o?.name,editOp:o?.edit?.op}))});
+  if(!candidates.length)return null;
   const slots=renderSceneObjects(doc).textureSlots;
-  const textured=[...names].filter(name=>slots[name]?.textured&&!doc.paint.sourceMaterials?.[name]?.mark);
+  const overrides=doc.paint.sourceMaterials??{};
+  const textured=processTextureSets({action:'seedSlots',candidates,
+    slots:Object.fromEntries(candidates.map(name=>[name,slots[name]])),
+    marks:candidates.filter(name=>overrides[name]?.mark)});
   if(!textured.length)return null;
   const folder=await fsp.mkdtemp(path.join(projectDir(doc.id),'slot-maps-'));
   try{
     const result=await seedGlbSlotMaps(doc.source.reviewSource,folder,textured.map(name=>({
-      name,overrides:doc.paint.sourceMaterials?.[name],layerId:crypto.randomUUID()
+      name,overrides:overrides[name],layerId:crypto.randomUUID()
     })));
     return {folder,slots:new Map(Object.entries(result))};
   }catch(error){
@@ -210,35 +216,20 @@ export async function prepareTextureSetMaps(doc,request){
   }
 }
 function applyTextureSet(doc,operation,compact,seeds){
-  const {name,edit}=fields(operation,['op','name','edit']);
-  if(typeof name!=='string'||['__proto__','constructor','prototype'].includes(name)||
-    !edit||!['add','update','stroke','remove'].includes(edit.op))throw Error('纹理集命令无效');
-  if(edit.op==='add'&&edit.kind!=='fill')throw Error('纹理集面板支持新建填充层');
-  if(edit.op==='update')fields(edit.patch,['name','channels','values','maskEnabled','documentMaps']);
-  if(edit.op==='stroke'&&(edit.target!=='mask'||edit.stroke?.uv!==true))
-    throw Error('请选择纹理集的 UV 蒙版');
-  if(name===doc.source.material){applyOperations(doc,[edit],undefined,{compact});return;}
-  const slots=renderSceneObjects(doc).textureSlots;
-  if(doc.source.format!=='glb'||!Object.hasOwn(slots,name))throw Error('该材质槽没有可绘制的原 UV');
-  if(!Object.hasOwn(doc.paint.textureSets??{},name)){
-    if(edit.op!=='add')throw Error('请先新建纹理集图层');
-    const overrides=doc.paint.sourceMaterials?.[name]??{};
-    if(overrides.mark)throw Error('此槽已有投影标记，请先合并标记或将它选为主涂装材质');
-    const base={...slots[name].base};
-    for(const key of legacyChannels)if(overrides[key]!==undefined)base[key]=overrides[key];
-    const layers=[];
-    if(slots[name].textured){
-      const paint=seeds?.slots.get(name)?.paint;
-      if(!paint||!Object.keys(paint.assets).length)throw Error('该槽的原材质贴图未准备好');
-      for(const entry of Object.values(paint.assets)){
-        const existing=asset(doc,entry.id);
-        doc.paint.assets[entry.id]=existing?{...existing,width:entry.width,height:entry.height}:entry;
-      }
-      layers.push({...paint.layer,values:{...base}});
-    }
-    doc.paint.textureSets={...doc.paint.textureSets,[name]:{base,layers}};
+  const {name,edit}=operation;
+  const primary=processTextureSets({action:'edit',primary:doc.source.material,command:{keys:patchKeys(operation),name,
+    editOp:edit?.op,kind:edit?.kind,patchKeys:patchKeys(edit?.patch),target:edit?.target,uv:edit?.stroke?.uv}});
+  if(primary){applyOperations(doc,[edit],undefined,{compact});return;}
+  const glb=doc.source.format==='glb',slot=glb?renderSceneObjects(doc).textureSlots[name]:undefined;
+  const seed=seeds?.slots.get(name)?.paint;
+  const existingAssets=Object.fromEntries(Object.values(seed?.assets??{}).map(({id})=>[id,asset(doc,id)]));
+  const setup=processTextureSets({action:'initialize',glb,slot,addingLayer:edit.op==='add',
+    existing:Object.hasOwn(doc.paint.textureSets??{},name),overrides:doc.paint.sourceMaterials?.[name],seed,existingAssets});
+  if(setup){
+    Object.assign(doc.paint.assets,setup.assets);
+    doc.paint.textureSets={...doc.paint.textureSets,[name]:{base:setup.base,layers:setup.layers}};
   }
-  const scoped=textureSetDocument(doc,name);
+  const scoped=scopedTextureSet(doc,name);
   applyOperations(scoped,[edit],undefined,{compact});
   if(scoped.paint.layers.length)doc.paint.textureSets[name]={base:scoped.paint.base,layers:scoped.paint.layers};
   else{
@@ -247,16 +238,17 @@ function applyTextureSet(doc,operation,compact,seeds){
   }
 }
 
+function checkedTextureSetNames(sets,primary){
+  return processTextureSets({action:'stored',primary,sets:patchKeys(sets)?.map(name=>({
+    name,keys:patchKeys(sets[name]),layersArray:Array.isArray(sets[name]?.layers)
+  }))??null});
+}
 function validate(doc,{unpackBlocks=false,checkPending=true}={}){
   if(doc.paint.textureSets!==undefined){
     const sets=doc.paint.textureSets;
-    if(!sets||typeof sets!=='object'||Array.isArray(sets))throw Error('纹理集数据无效');
-    for(const [name,set] of Object.entries(sets)){
-      if(!name||['__proto__','constructor','prototype',doc.source?.material].includes(name))throw Error('纹理集材质名称无效');
-      fields(set,['base','layers']);
-      if(!Array.isArray(set.layers))throw Error('纹理集图层列表无效');
+    for(const name of checkedTextureSetNames(sets,doc.source?.material)){
       const {textureSets,materialGraph,baseChannels,...shared}=doc.paint;
-      const stack={...shared,...set};
+      const stack={...shared,...sets[name]};
       validateSurfaceBindings(stack);
       validateMaterialStack({...doc,paint:stack},{checkPending});
     }
@@ -308,10 +300,6 @@ function validateMaterialStack(doc,{checkPending}){
   return order;
 }
 export {validate as validateProjectPaint};
-function makeFolder(patch,parentId){
-  return {id:crypto.randomUUID(),kind:'group',name:'文件夹',visible:true,parentId,
-    ...fields(patch??{},folderFields)};
-}
 const lockedError=owner=>Object.assign(Error('「'+owner.name+'」已锁定'),{status:423});
 function requireUnlocked(layers,...items){
   for(const item of items){
@@ -401,22 +389,15 @@ function applyOperations(next,operations,sourceVisibility,{compact=false,texture
     if(op==='shader'){if(o.graph===undefined)throw Error('请提供完整节点材质或 null');compileMaterialGraph(o.graph,p.assets);if(o.graph==null)delete p.materialGraph;else p.materialGraph=structuredClone(o.graph);continue;}
     if(op==='baseChannels'){p.baseChannels={...p.baseChannels,...fields(patch,channels)};continue;}
     if(op==='base'){Object.assign(p.base,fields(patch,channels));continue;}
-    if(op==='add'){
-      requireUnlocked(p.layers,p.layers.find(item=>item.id===o.parentId));
-      if(o.kind==='group'){p.layers.push(makeFolder(patch,o.parentId??null));continue;}
-      const added={name:{fill:'填充层',decal:'贴花层',paint:'绘制层'}[o.kind],visible:true,opacity:1,blend:'normal',
-        channels:{color:true,metallic:o.kind==='paint',roughness:o.kind==='paint'},values:{...values},
-        x:.5,y:.5,scale:1,rotation:0,mask:null,...fields(patch??{},layerFields),kind:o.kind,id:crypto.randomUUID(),
-        ...(o.parentId!=null?{parentId:o.parentId}:{})};
-      if(o.placement===undefined)p.layers.push(added);
-      else insertMaterialLayers(p.layers,[added],o.placement);
-      continue;
-    }
-    if(op==='group'){
-      const plan=planMaterialLayers('materialGroup',p.layers,{ids:o.ids===undefined?[id]:o.ids});
-      const folder=makeFolder(patch,plan.parentId);
-      for(const index of plan.selected)p.layers[index].parentId=folder.id;
-      p.layers.splice(plan.index,0,folder);
+    if(op==='add'||op==='group'){
+      const grouping=op==='group',newId=crypto.randomUUID();
+      const placement=o.placement===null?{}:o.placement;
+      const plan=planMaterialLayers(grouping?'materialGroup':'materialAdd',p.layers,{
+        ids:grouping?(o.ids===undefined?[id]:o.ids):undefined,newId,
+        targetId:o.parentId,kind:o.kind,materialEdit:{keys:patchKeys(patch??{}),placement}
+      });
+      for(const index of plan.selected??[])p.layers[index].parentId=newId;
+      p.layers.splice(plan.index,0,Object.assign(plan.layer,patch));
       continue;
     }
     if(op==='arrange'){
@@ -431,18 +412,17 @@ function applyOperations(next,operations,sourceVisibility,{compact=false,texture
       continue;
     }
     if(op==='duplicate'){
-      const {indices,parents,anchors}=planMaterialLayers('materialCopy',p.layers,{targetId:id});
-      const subtree=indices.map(index=>p.layers[index]);
-      const ids=new Map(subtree.map(layer=>[layer.id,crypto.randomUUID()]));
-      const copies=subtree.map((layer,index)=>{
-        const copy=structuredClone(layer);
-        copy.id=ids.get(layer.id);
-        for(const [effect,source] of anchors[index])copy.maskEffects[effect].source=ids.get(p.layers[source].id);
-        if(index===0)copy.name=copy.name.slice(0,95)+' · 副本';
-        else copy.parentId=ids.get(p.layers[parents[index]].id);
+      const {index,copies,name}=planMaterialLayers('materialCopy',p.layers,{targetId:id});
+      const ids=copies.map(()=>crypto.randomUUID());
+      const layers=copies.map(({source,parent,anchors},copyIndex)=>{
+        const copy=structuredClone(p.layers[source]);
+        copy.id=ids[copyIndex];
+        for(const [effect,reference] of anchors)copy.maskEffects[effect].source=ids[reference];
+        if(parent!==null)copy.parentId=ids[parent];
         return copy;
       });
-      p.layers.splice(indices[0]+1,0,...copies);
+      layers[0].name=String.fromCharCode(...name);
+      p.layers.splice(index,0,...layers);
       continue;
     }
     if(op==='move'){
@@ -452,7 +432,7 @@ function applyOperations(next,operations,sourceVisibility,{compact=false,texture
     }
     if(op==='update'){
       const current=p.layers.find(layer=>layer.id===id);
-      const keys=patch&&typeof patch==='object'&&!Array.isArray(patch)?Object.keys(patch):null;
+      const keys=patchKeys(patch);
       const images=keys?.includes('image')?{before:current?.image,after:patch.image}:undefined;
       const plan=planMaterialLayers('materialUpdate',p.layers,{targetId:id,
         materialEdit:{keys,images,hasText:!!current?.text}});
@@ -1367,7 +1347,7 @@ export async function restorePaint(archive,scratch){
   const assets=Object.fromEntries(Object.keys(manifest.paint.assets).map(id=>[id,checkedAssets[id]]));
   const paint={base,...(projectFonts?{textFonts:projectFonts}:{}),...(imageDocuments?{imageDocuments}:{}),...(baseChannels!==undefined?{baseChannels}:{}),layers,assets,...(materials?{materials}:{}),...(brushes?{brushes}:{}),...(materialGraph?{materialGraph}:{}),...(surfaceBindings?{surfaceBindings}:{})};
   if(textureSets!==undefined){
-    for(const set of Object.values(textureSets))validateRestoredLayers(set.layers);
+    for(const name of checkedTextureSetNames(textureSets))validateRestoredLayers(textureSets[name].layers);
     paint.textureSets=textureSets;
   }
   if(sourceMaterials!==undefined)paint.sourceMaterials=sourceMaterials;

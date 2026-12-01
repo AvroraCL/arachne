@@ -1,7 +1,7 @@
 //! Authoring and drag planning for the material stack.
 
-use super::{append_tree, Error, Request, Tree, LAYER_LIMIT};
-use crate::material_stack::{material_edit_field, material_mask_present};
+use super::{append_tree, identifier, Error, Request, Tree, LAYER_LIMIT};
+use crate::material_stack::{default_values, material_edit_field, material_mask_present};
 use crate::selection_command::material_selection_stroke;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -42,6 +42,40 @@ pub(super) struct EditRequest {
     #[serde(default)]
     has_text: bool,
     images: Option<serde_json::Map<String, Value>>,
+    placement: Option<Value>,
+}
+
+fn edit_keys(edit: Option<&EditRequest>, group: bool) -> Result<&[String], &'static str> {
+    edit.and_then(|edit| edit.keys.as_deref())
+        .filter(|keys| keys.iter().all(|key| material_edit_field(key, group)))
+        .ok_or(ATTRIBUTES)
+}
+
+fn new_material_layer(request: &Request, kind: &str, parent: &Value) -> Result<Value, Error> {
+    let group = kind == "group";
+    edit_keys(request.material_edit.as_ref(), group)?;
+    let id = request
+        .new_id
+        .as_str()
+        .filter(|id| identifier(id))
+        .ok_or("图层编号无效")?;
+    let title = match kind {
+        "group" => "文件夹",
+        "fill" => "填充层",
+        "decal" => "贴花层",
+        "paint" => "绘制层",
+        _ => return Err("图层属性无效".into()),
+    };
+    if group {
+        return Ok(json!({"id":id,"kind":kind,"name":title,"visible":true,"parentId":parent}));
+    }
+    let paint = kind == "paint";
+    Ok(json!({
+        "name":title,"visible":true,"opacity":1,"blend":"normal",
+        "channels":{"color":true,"metallic":paint,"roughness":paint},
+        "values":default_values(),"x":0.5,"y":0.5,"scale":1,"rotation":0,"mask":null,
+        "kind":kind,"id":id
+    }))
 }
 
 struct Arrangement {
@@ -64,14 +98,7 @@ impl From<&'static str> for PlacementError {
 impl Tree<'_> {
     fn update_material_layer(&self, item: usize, edit: &EditRequest) -> Result<Value, Error> {
         let layer = &self.layers[item];
-        let keys = edit
-            .keys
-            .as_ref()
-            .filter(|keys| {
-                keys.iter()
-                    .all(|key| material_edit_field(key, layer.group()))
-            })
-            .ok_or(ATTRIBUTES)?;
+        let keys = edit_keys(Some(edit), layer.group())?;
         if let Some(owner) = self.lock_owner(item) {
             if keys
                 .iter()
@@ -313,6 +340,37 @@ impl Tree<'_> {
         Some(json!({"parentId":self.material_id(parent),"index":index}))
     }
 
+    fn add_material_layer(&self, request: &Request) -> Result<Value, Error> {
+        let parent = &request.target_id;
+        if let Some(owner) = self
+            .material_index(parent)
+            .and_then(|parent| self.lock_owner(parent))
+        {
+            return Ok(json!({"lockOwner":owner}));
+        }
+        let kind = request.kind.as_str().ok_or("图层属性无效")?;
+        let mut layer = new_material_layer(request, kind, parent)?;
+        let placement = request
+            .material_edit
+            .as_ref()
+            .and_then(|edit| edit.placement.as_ref());
+        let mut index = self.layers.len();
+        if kind != "group" {
+            if let Some(placement) = placement {
+                let (destination, parent) = placement
+                    .get("targetId")
+                    .zip(placement["zone"].as_str())
+                    .and_then(|(target, zone)| self.material_destination(target, zone))
+                    .ok_or("材质的放置位置已变化或被锁定")?;
+                layer["parentId"] = json!(self.material_id(parent));
+                index = destination;
+            } else if !parent.is_null() {
+                layer["parentId"] = parent.clone();
+            }
+        }
+        Ok(json!({"layer":layer,"index":index}))
+    }
+
     fn material_group(&self, request: &Request) -> Result<Value, Error> {
         let selected = self.material_selection(&request.ids)?;
         if let Some(owner) = selected
@@ -324,7 +382,8 @@ impl Tree<'_> {
         }
         let parent = self.material_id(self.parents[selected[0]]);
         let index = selected.last().copied().unwrap();
-        Ok(json!({"selected":selected,"index":index,"parentId":parent}))
+        let folder = new_material_layer(request, "group", &json!(parent))?;
+        Ok(json!({"selected":selected,"index":index,"layer":folder}))
     }
 
     fn material_remove(&self, item: usize) -> Value {
@@ -349,9 +408,30 @@ impl Tree<'_> {
     fn material_copy(&self, item: usize) -> Value {
         let sources = self.material_subtree(item);
         let anchors = self.anchor_copies(&sources);
-        let outside_anchors = self.has_outside_anchors(&sources, &anchors);
-        json!({"indices":sources,"parents":sources.iter().map(|&index|self.parents[index]).collect::<Vec<_>>(),
-            "anchors":anchors,"outsideAnchors":outside_anchors})
+        let mut copies = vec![None; self.layers.len()];
+        for (copy, &source) in sources.iter().enumerate() {
+            copies[source] = Some(copy);
+        }
+        let name = self.layers[item]
+            .name
+            .iter()
+            .take(95)
+            .copied()
+            .chain(" · 副本".encode_utf16())
+            .collect::<Vec<_>>();
+        let entries = sources
+            .iter()
+            .zip(anchors)
+            .map(|(&source, anchors)| {
+                let parent = self.parents[source].and_then(|parent| copies[parent]);
+                let anchors = anchors
+                    .into_iter()
+                    .map(|(effect, source)| (effect, copies[source].unwrap()))
+                    .collect::<Vec<_>>();
+                json!({"source":source,"parent":parent,"anchors":anchors})
+            })
+            .collect::<Vec<_>>();
+        json!({"index":item+1,"copies":entries,"name":name})
     }
 
     fn has_outside_anchors(&self, sources: &[usize], anchors: &[Vec<(usize, usize)>]) -> bool {
@@ -420,6 +500,7 @@ pub(super) fn run(request: &Request) -> Result<Value, Error> {
         "materialArrange" => tree.material_arrangement(request),
         "materialDrop" => Ok(tree.material_drop(request).unwrap_or(Value::Null)),
         "materialInsert" => Ok(tree.material_insert(request).unwrap_or(Value::Null)),
+        "materialAdd" => tree.add_material_layer(request),
         "materialGroup" => tree.material_group(request),
         "materialValidate" => Ok(tree.material_validate()),
         "materialPresetAnchors" => Ok(json!(

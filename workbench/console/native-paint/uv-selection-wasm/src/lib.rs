@@ -116,6 +116,7 @@ mod selection_command;
 mod selection_draft;
 mod selection_path;
 mod source_materials;
+mod texture_sets;
 mod stroke_command;
 mod stroke_queue;
 mod surface_bindings;
@@ -408,6 +409,12 @@ mod wasm {
     pub unsafe extern "C" fn validate_material_stack(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::material_stack::process(bytes))
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn process_texture_sets(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::texture_sets::process(bytes))
     }
 
     #[no_mangle]

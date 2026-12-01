@@ -44,7 +44,8 @@ test('material anchoring follows the stored sibling order through moves and fold
    {id:'late',kind:'paint',anchorPoint:true,parentId:'folder'}
  ];
  assert.deepEqual(paintAnchorSources(anchors,anchors[3]).map(layer=>layer.id),['source']);
- assert.deepEqual(planMaterialLayers('materialCopy',anchors,{targetId:'folder'}).anchors,[[],[],[[1,2]],[]]);
+ const copy=planMaterialLayers('materialCopy',anchors,{targetId:'folder'});
+ assert.deepEqual(copy.copies.map(({parent,anchors})=>[parent,anchors]),[[null,[]],[0,[]],[0,[[1,1]]],[0,[]]]);
  const drop=materialLayerDrop(anchors,['source'],'coat','above');
  assert.ok(drop);
  const plan=planMaterialLayers('materialArrange',anchors,{ids:drop.ids,targetId:drop.parentId,
@@ -87,7 +88,7 @@ test('project validation accepts scoped anchors and triplanar fills with the pub
  assert.throws(()=>validateProjectPaint(doc),/所选通道不支持/);
 });
 
-test('saved material mask and UV edits preserve undo, reopen and preview pixels',t=>{
+test('saved material masks, groups and UV edits preserve undo, reopen and preview pixels',t=>{
  const data=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-material-mask-edit-'));
  t.after(()=>fs.rmSync(data,{recursive:true,force:true}));
  const program=`
@@ -137,6 +138,32 @@ test('saved material mask and UV edits preserve undo, reopen and preview pixels'
   assert.equal(layer(target).maskEnabled,undefined);
   assert.throws(()=>edit(remove),/没有蒙版/);
   assert.equal(read(doc.id).revision,doc.revision);
+  edit({op:'add',kind:'paint',patch:{name:'锚点源',anchorPoint:true}});
+  const anchor=doc.paint.layers.find(l=>l.name==='锚点源').id;
+  edit({op:'add',kind:'fill',patch:{name:'锚点引用',maskEffects:[
+   {kind:'anchor',enabled:true,opacity:1,source:anchor,channel:'coverage'}
+  ]}});
+  const linked=doc.paint.layers.find(l=>l.name==='锚点引用').id;
+  const groupName='织'.repeat(95)+'纹';
+  edit({op:'group',ids:[linked,anchor],patch:{name:groupName}});
+  const group=doc.paint.layers.find(l=>l.name===groupName).id;
+  assert.equal(layer(anchor).parentId,group);
+  edit({op:'add',kind:'fill',placement:{targetId:group,zone:'inside'},patch:{name:'组内填充'}});
+  assert.equal(doc.paint.layers.find(l=>l.name==='组内填充').parentId,group);
+  edit({op:'update',id:group,patch:{locked:true}});
+  assert.throws(()=>edit({op:'duplicate',id:linked}),{status:423});
+  assert.throws(()=>edit({op:'add',kind:'fill',parentId:group}),{status:423});
+  edit({op:'duplicate',id:group});
+  const duplicate=doc.paint.layers.find(l=>l.name===groupName.slice(0,95)+' · 副本');
+  const children=doc.paint.layers.filter(l=>l.parentId===duplicate.id);
+  assert.deepEqual(children.map(l=>l.name),['锚点源','锚点引用','组内填充']);
+  assert.equal(children[1].maskEffects[0].source,children[0].id);
+  assert.equal(layer(linked).maskEffects[0].source,anchor);
+  doc=travel(doc.id,doc.revision,'undo');
+  assert.equal(layer(duplicate.id),undefined);
+  doc=travel(doc.id,doc.revision,'redo');
+  doc=read(doc.id);
+  assert.equal(layer(children[1].id).maskEffects[0].source,children[0].id);
   edit({op:'add',kind:'paint',patch:{name:'UV 标记'}});
   const id=doc.paint.layers.find(l=>l.name==='UV 标记').id;
   const transform={rect:[0,0,1,1],offset:[.28,0],scale:[1,1],angle:0,copy:false};

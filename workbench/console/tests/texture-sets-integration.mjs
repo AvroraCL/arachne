@@ -10,6 +10,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 
 const data=await fs.mkdtemp(path.join(os.tmpdir(),'arachne-texture-sets-'));
+const commandsOnly=process.argv.includes('--commands-only');
 const portProbe=net.createServer().listen(0,'127.0.0.1');
 await once(portProbe,'listening');
 const port=portProbe.address().port,origin='http://127.0.0.1:'+port;
@@ -46,21 +47,52 @@ function panels(){
   gltf.materials[1].alphaMode='BLEND';
   Object.assign(gltf.materials[1].pbrMetallicRoughness,{baseColorFactor:[1,1,1,1],baseColorTexture:{index:0},metallicRoughnessTexture:{index:1}});
   const form=new FormData();form.append('model',new Blob([JSON.stringify(gltf)]),'panels.gltf');form.append('attachment',new Blob([bytes]),'panels.bin');
-  const encoded=JSON.parse(execFileSync(pythonExecutable(),['-c',`import base64,io,json
-from PIL import Image
-color=Image.new('RGBA',(32,32),(134,134,134,255))
-color.paste((30,154,83,255),(20,0,32,32))
-color.paste((30,154,83,128),(30,0,32,32))
-def png(image):
- b=io.BytesIO();image.save(b,format='PNG');return base64.b64encode(b.getvalue()).decode()
-print(json.dumps([png(color),png(Image.new('RGB',(32,32),(255,204,0)))]))`],{encoding:'utf8'}));
+  const encoded=[
+    'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAOklEQVR4nO3OMQ0AIBAEsFeCKQwxnQjMQnDAQMLSoXsryXqpzX5rHCUgICAgICAgICAgICAgIPA7sAHTJVpIv2mwBwAAAABJRU5ErkJggg==',
+    'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nO3NsQ0AAAjDsP5/Gz/BE3SzlDnOTqp17wAAAAAAAAAAAOCxA1SvLGow048dAAAAAElFTkSuQmCC'
+  ];
   for(const [i,file] of ['original.png','orm.png'].entries())form.append('attachment',new Blob([Buffer.from(encoded[i],'base64')]),file);
   return form;
 }
-try{
-  await until(()=>fetch(origin+'/api/health').then(r=>r.ok,()=>false),'服务');
-  const r=await fetch(origin+'/api/projects/gltf-import?name=Twin%20Panels',{method:'POST',headers:{Origin:origin},body:panels()});
-  let doc=await r.json();assert.equal(r.status,201,JSON.stringify(doc));const route='/api/projects/'+doc.id;
+async function verifyTextureCommands(doc,route){
+  const paint=route+'/paint';
+  const commands=async(...operations)=>doc=await json(paint+'/commands',{revision:doc.revision,operations});
+  const scoped=(name,edit)=>({op:'textureSet',name,edit});
+  const add=(name,color,roughness)=>scoped(name,{op:'add',kind:'fill',
+    patch:{channels:{color:true,metallic:false,roughness:true},values:{color,metallic:0,roughness}}});
+  const sample=(bytes,x)=>Array.from(bytes.subarray((128*256+x)*6,(128*256+x)*6+5));
+  const frame=async textureSet=>{
+    const r=await fetch(origin+paint+'/live',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+      body:JSON.stringify({revision:doc.revision,resolution:256,textureSet})});
+    assert.equal(r.status,200,r.ok?'':await r.text());
+    return Buffer.from(await r.arrayBuffer());
+  };
+  await assert.rejects(commands(add('不存在','#1876eb',.81)),/没有可绘制的原 UV/);
+  await commands({op:'sourceMaterial',name:'Latch',patch:{roughness:.5}});
+  await commands(add('Shell','#d92820',.17),add('Latch','#1876eb',.81),add('Latch','#1876eb',.81));
+  const {base,layers:[original,discard,ink]}=doc.paint.textureSets.Latch;
+  assert.equal(base.roughness,.5);
+  assert.equal(original.name,'源材质贴图');
+  assert.ok(original.maps.color&&original.maps.roughness);
+  assert.equal(doc.paint.layers.length,1);
+  const shell=await frame('Shell');
+  await commands(scoped('Latch',{op:'remove',id:discard.id}),scoped('Latch',{op:'update',id:ink.id,patch:{maskEnabled:true}}));
+  await commands(scoped('Latch',{op:'stroke',id:ink.id,target:'mask',
+    stroke:{uv:true,rect:[.55,0,1,1],value:0,opacity:1}}));
+  const masked=await frame('Latch');
+  assert.deepEqual(sample(masked,69),[24,118,235,0,207]);
+  assert.deepEqual(sample(masked,186),[30,154,83,0,102]);
+  assert.deepEqual(await frame('Shell'),shell);
+  doc=await json(paint+'/undo',{revision:doc.revision});
+  assert.deepEqual(sample(await frame('Latch'),186),[24,118,235,0,207]);
+  doc=await json(paint+'/redo',{revision:doc.revision});
+  doc=await json(route);
+  assert.deepEqual(await frame('Latch'),masked);
+  assert.deepEqual(await frame('Shell'),shell);
+  console.log('PASS textured slot seeding, source roughness, independent UV masks, undo, redo and reopened pixels');
+}
+
+async function verifyBrowser(doc,route){
   browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
   const page=await browser.newPage({viewport:{width:1530,height:960}});
   const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error(e);});
@@ -391,4 +423,14 @@ print(np.count_nonzero(np.abs(a-b).max(axis=2)>8))`,baseline],{input:await viewp
   }
   assert.deepEqual(errors,[]);
   console.log('PASS independent slots, viewport, masks, history and archive reopen',data);
-}finally{await browser?.close();if(server.exitCode===null){const stopped=once(server,'exit');server.kill();await stopped;}}
+}
+try{
+  await until(()=>fetch(origin+'/api/health').then(r=>r.ok,()=>false),'服务');
+  const r=await fetch(origin+'/api/projects/gltf-import?name=Twin%20Panels',{method:'POST',headers:{Origin:origin},body:panels()});
+  const doc=await r.json();assert.equal(r.status,201,JSON.stringify(doc));const route='/api/projects/'+doc.id;
+  await (commandsOnly?verifyTextureCommands:verifyBrowser)(doc,route);
+}finally{
+  await browser?.close();
+  if(server.exitCode===null){const stopped=once(server,'exit');server.kill();await stopped;}
+  if(commandsOnly)await fs.rm(data,{recursive:true,force:true});
+}

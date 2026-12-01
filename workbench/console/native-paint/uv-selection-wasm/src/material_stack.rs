@@ -59,6 +59,10 @@ pub(super) fn material_edit_field(field: &str, is_group: bool) -> bool {
     FOLDER_FIELDS.contains(&field) || !is_group && EDITABLE_LAYER_FIELDS.contains(&field)
 }
 
+pub(super) fn default_values() -> Value {
+    json!({"color":"#262a30","metallic":0,"roughness":0.46})
+}
+
 #[no_mangle]
 pub extern "C" fn material_mask_present(
     image: bool,
@@ -75,6 +79,7 @@ static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
         "maskFields": MASK_FIELDS,
         "folderFields": FOLDER_FIELDS,
         "layerFields": FOLDER_FIELDS.iter().chain(EDITABLE_LAYER_FIELDS).collect::<Vec<_>>(),
+        "defaultValues": default_values(),
         "maskLimit": EFFECT_LIMIT,
         "maskLabels": {
             "invert":"反相", "levels":"色阶", "height":"位置渐变", "facing":"表面朝向",

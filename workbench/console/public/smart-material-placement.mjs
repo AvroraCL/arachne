@@ -34,13 +34,6 @@ export function smartMaterialPlacement(layers,targetId,zone){
   return target?{targetId,zone,parentId:target.parentId}:null;
 }
 
-export function insertMaterialLayers(layers,copies,placement){
-  const target=materialPlacement(layers,placement?.targetId,placement?.zone);
-  if(!target)throw Error('材质的放置位置已变化或被锁定');
-  copies[0].parentId=target.parentId;
-  layers.splice(target.index,0,...copies);
-}
-
 function materialPlacement(layers,targetId,zone){
   if(targetId===undefined)return null;
   return planMaterialLayers('materialInsert',layers,{targetId,placement:zone});
