@@ -3,8 +3,8 @@ use crate::file_hash::digest_hex;
 use crate::history_change::{changed_glb, describe, Adjustments, Change};
 use crate::output;
 use crate::transaction::{
-    clear_stage, create_stage, path_exists, prepare_directory, remove_file, replace, sync_write,
-    HostReader,
+    append_operation, clear_stage, create_stage, path_exists, prepare_directory, remove_file,
+    replace, save, sync_write, take_host_error, Failure, HostReader,
 };
 use crate::workspace_paths::Layout;
 use flate2::{bufread::GzDecoder, write::GzEncoder, Compression};
@@ -12,7 +12,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, value::RawValue};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::slice::from_raw_parts;
 
@@ -184,11 +184,20 @@ fn migrate(history: History<'_>, current: &RawValue, options: &Options) -> Optio
 fn append(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
     let (options, before, after): (Options, &RawValue, &RawValue) =
         serde_json::from_slice(bytes).ok()?;
-    let mut index = migrate(history, before, &options)?;
-    index.undo.push(entry(before, after, &options, false)?);
+    indexed(append_index(history, before, after, &options)?)
+}
+
+fn append_index(
+    history: History<'_>,
+    before: &RawValue,
+    after: &RawValue,
+    options: &Options,
+) -> Option<Index> {
+    let mut index = migrate(history, before, options)?;
+    index.undo.push(entry(before, after, options, false)?);
     trim(&mut index.undo);
     index.redo.clear();
-    indexed(index)
+    Some(index)
 }
 
 #[derive(Serialize)]
@@ -286,9 +295,115 @@ fn history_error(message: impl Serialize) -> Option<Vec<u8>> {
     serde_json::to_vec(&json!({"error":message})).ok()
 }
 
+fn revision(document: &Document<'_>) -> Option<u64> {
+    serde_json::from_str(document.get("revision")?.get()).ok()
+}
+
+fn next_revision(current: &Document<'_>) -> Option<Box<RawValue>> {
+    let revision = revision(current)?.checked_add(1)?;
+    serde_json::value::to_raw_value(&revision).ok()
+}
+
+fn publish_revision(
+    layout: &Layout,
+    document: Document<'_>,
+    index: &Index,
+    operation: BTreeMap<&str, &RawValue>,
+) -> Option<Vec<u8>> {
+    #[derive(Serialize)]
+    struct Saved<'a> {
+        revision: u64,
+        index: &'a Index,
+        #[serde(rename = "logWarning", skip_serializing_if = "Option::is_none")]
+        log_warning: Option<String>,
+    }
+    #[derive(Serialize)]
+    struct Stored<'a> {
+        version: u8,
+        undo: [(); 0],
+        redo: [(); 0],
+        snapshots: &'a Index,
+    }
+    let revision = revision(&document)?;
+    let time: &str = serde_json::from_str(document.get("updated").copied()?.get()).ok()?;
+    let source = match layout.map_raw_source(document.get("source")?, true) {
+        Some(source) => source,
+        None => return history_error("登记路径无效或越出工作区"),
+    };
+    let document: Document<'_> = document
+        .into_iter()
+        .map(|(key, raw)| {
+            let raw = if key == "source" {
+                source.as_ref()
+            } else {
+                raw
+            };
+            (key, raw)
+        })
+        .collect();
+    let mut project = serde_json::to_vec_pretty(&document).ok()?;
+    project.push(b'\n');
+    let mut history = serde_json::to_vec(&Stored {
+        version: 2,
+        undo: [],
+        redo: [],
+        snapshots: index,
+    })
+    .ok()?;
+    history.push(b'\n');
+    match save(&history, &project) {
+        Ok(_) => {}
+        Err(Failure::Invalid) => return Some(br#"{"saveError":"pending"}"#.to_vec()),
+        Err(Failure::Host) => return Some(br#"{"saveError":"write"}"#.to_vec()),
+    }
+    // Journaling is best-effort after the document and history are durable.
+    let log_warning = match append_operation(revision, time, operation) {
+        Ok(()) => None,
+        Err(_) => Some(take_host_error().unwrap_or_else(|| "操作日志数据无效".into())),
+    };
+    serde_json::to_vec(&Saved {
+        revision,
+        index,
+        log_warning,
+    })
+    .ok()
+}
+
+fn commit(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
+    let (options, before, after, time, operation): (
+        Options,
+        &RawValue,
+        &RawValue,
+        &RawValue,
+        BTreeMap<&str, &RawValue>,
+    ) = serde_json::from_slice(bytes).ok()?;
+    let current: Document<'_> = serde_json::from_str(before.get()).ok()?;
+    let revision = next_revision(&current)?;
+    let mut document: Document<'_> = serde_json::from_str(after.get()).ok()?;
+    document.insert("revision".into(), &revision);
+    document.insert("updated".into(), time);
+    let index = append_index(history, before, after, &options)?;
+    publish_revision(&options.layout, document, &index, operation)
+}
+
+fn publish_restored(bytes: &[u8]) -> Option<Vec<u8>> {
+    let (layout, document, index, operation): (
+        Layout,
+        Document<'_>,
+        Index,
+        BTreeMap<&str, &RawValue>,
+    ) = serde_json::from_slice(bytes).ok()?;
+    publish_revision(&layout, document, &index, operation)
+}
+
 fn restore(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
-    let (options, current, direction, steps): (Options, &RawValue, &RawValue, &RawValue) =
-        serde_json::from_slice(bytes).ok()?;
+    let (options, current, direction, steps, updated): (
+        Options,
+        &RawValue,
+        &RawValue,
+        &RawValue,
+        Option<&RawValue>,
+    ) = serde_json::from_slice(bytes).ok()?;
     let direction = serde_json::from_str::<Direction>(direction.get());
     let steps = serde_json::from_str::<usize>(steps.get());
     let (Ok(direction), Ok(steps @ 1..=LIMIT)) = (direction, steps) else {
@@ -330,6 +445,15 @@ fn restore(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
         current_source
     };
     restored.insert("source".into(), source);
+    let revision;
+    if let Some(updated) = updated {
+        revision = next_revision(&current_doc)?;
+        restored.insert("revision".into(), &revision);
+        restored.insert("updated".into(), updated);
+        if let Some(receipts) = current_doc.get("strokeSaveReceipts") {
+            restored.insert("strokeSaveReceipts".into(), receipts);
+        }
+    }
     let mut hash = save_snapshot(current, &options.layout)?;
     for mut entry in from.drain(start..).rev() {
         std::mem::swap(&mut entry.hash, &mut hash);
@@ -424,12 +548,16 @@ fn request(operation: u32, bytes: &[u8]) -> Option<Vec<u8>> {
     if operation == 3 {
         return prune(bytes);
     }
+    if operation == 5 {
+        return publish_restored(bytes);
+    }
     let record = read_index_file()?;
     let history = read_index(&record)?;
     match operation {
         0 => append(history, bytes),
         1 => listing(history, bytes),
         2 => restore(history, bytes),
+        4 => commit(history, bytes),
         _ => None,
     }
 }

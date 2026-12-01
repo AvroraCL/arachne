@@ -4,7 +4,7 @@ import {hash as hashBytes} from 'node:crypto';
 import {crc32} from 'node:zlib';
 
 const pending='.save-pending.json';
-const invalid=()=>Object.assign(Error('工程的待恢复保存记录损坏，原文件已保留'),{status:422,code:'EINVALIDPROJECT'});
+export const invalidProjectTransaction=()=>Object.assign(Error('工程的待恢复保存记录损坏，原文件已保留'),{status:422,code:'EINVALIDPROJECT'});
 let kernel,active,previewChunk,assetBuffer;
 
 const view=(address,length)=>Buffer.from(kernel.memory.buffer,address,length);
@@ -23,6 +23,17 @@ const files={
     const error=active.error;
     active.error=null;
     return error?.code?view(address,capacity).write(error.code,'utf8'):0;
+  },
+  clear_missing_error(){
+    if(active.error?.code!=='ENOENT')return 0;
+    active.error=null;
+    return 1;
+  },
+  project_birthtime(address,length,output){
+    return host(()=>{
+      view(output,8).writeDoubleLE(fs.statSync(file(address,length)).birthtimeMs);
+      return 0;
+    },1);
   },
   new_stage(address){
     return host(()=>{
@@ -192,14 +203,30 @@ export const validProjectFont=(id,entry)=>projectAsset(4,[id,entry]);
 export const installProjectFont=(folder,id,file,existing,bytes)=>
   projectAsset(5,{id,file,existing:Boolean(existing),length:bytes.length},bytes,folder);
 
-export function listProjectRecords(folder,entries,includeSource){
+export function listProjectRecords(folder,includeSource){
+  const entries=fs.readdirSync(folder,{withFileTypes:true})
+    .filter(entry=>entry.isDirectory()||entry.isSymbolicLink()).map(entry=>entry.name);
   const result=callProjectFileKernel(folder,'project_catalog_call',0,Buffer.from(JSON.stringify({entries,includeSource})),
     bytes=>JSON.parse(bytes.toString('utf8')));
   if(!Array.isArray(result))throw Error('无法读取工程列表');
   return result;
 }
 
-function transact(folder,operation,badRecord=invalid){
+export function readProjectRecord(folder,id,layout){
+  const result=callProjectFileKernel(folder,'project_catalog_call',1,Buffer.from(JSON.stringify([id,layout])),
+    bytes=>JSON.parse(bytes.toString('utf8')));
+  if(result?.document)return result.document;
+  switch(result?.error){
+    case 'id': throw Error('工程 ID 无效');
+    case 'pending': throw invalidProjectTransaction();
+    case 'missing': throw Object.assign(Error('找不到该工程'),{status:404,code:'ENOENT'});
+    case 'document': throw Object.assign(Error('工程文件损坏，无法打开'),{status:422,code:'EINVALIDPROJECT'});
+    case 'source': throw Error('登记路径无效或越出工作区');
+    default: throw Error('无法读取工程');
+  }
+}
+
+function transact(folder,operation,badRecord=invalidProjectTransaction){
   const core=projectKernel();
   active={folder,error:null};
   try{

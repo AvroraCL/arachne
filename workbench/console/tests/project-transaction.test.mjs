@@ -8,7 +8,7 @@ import test from 'node:test';
 import {crc32,deflateSync} from 'node:zlib';
 import {callProjectFileKernel,checkProjectPngSnapshot,describeProjectPng,installProjectPng,listProjectRecords,
   describeProjectFont,validProjectFont,installProjectFont,publishNewProject,recoverProjectTransaction,
-  replaceJsonFile,saveProjectTransaction} from '../project-transaction.mjs';
+  readProjectRecord,replaceJsonFile,saveProjectTransaction} from '../project-transaction.mjs';
 
 const entry=new URL('../project-transaction.mjs',import.meta.url).href;
 const before={id:'p',revision:3,paint:{layers:[]}};
@@ -23,7 +23,7 @@ function fixture(t){
   return {dir,read:name=>JSON.parse(fs.readFileSync(path.join(dir,name),'utf8'))};
 }
 
-function crashSave(dir,name){
+function crashSave(dir,name,next=after){
   const result=spawnSync(process.execPath,['--input-type=module','-e',`
     import fs from 'node:fs';
     import path from 'node:path';
@@ -33,7 +33,7 @@ function crashSave(dir,name){
       if(path.basename(to)===${JSON.stringify(name)})process.exit(41);
       return rename(from,to);
     };
-    saveProjectTransaction(${JSON.stringify(dir)},${JSON.stringify(after)},${JSON.stringify(history)});
+    saveProjectTransaction(${JSON.stringify(dir)},${JSON.stringify(next)},${JSON.stringify(history)});
   `],{encoding:'utf8'});
   assert.equal(result.status,41,result.stderr);
 }
@@ -121,16 +121,49 @@ test('project catalog preserves ordering and isolates missing or corrupt project
     torn:'{"name":',
     mismatch:JSON.stringify({id:'other',name:'不匹配',source:{}}),
     badSource:JSON.stringify({id:'badSource',name:'无模型',source:[]}),
+    badPending:JSON.stringify({id:'badPending',name:'损坏的恢复记录',source:{}}),
   };
   for(const [id,bytes] of Object.entries(files)){
     const folder=path.join(projects,id);
     fs.mkdirSync(folder);
     fs.writeFileSync(path.join(folder,'project.json'),bytes);
   }
-  const entries=[['newer',20],['torn',15],['older',10],['absent',10],['mismatch',5],['badSource',4]];
-  const summary=listProjectRecords(projects,entries,false);
-  assert.deepEqual(summary,[{id:'older',name:'较早',revision:null,created:10},{id:'newer',name:'较新',revision:2,created:20}]);
-  assert.deepEqual(listProjectRecords(projects,entries,true).at(-1).source,{material:'机翼'});
+  const pending=path.join(projects,'badPending','.save-pending.json');
+  fs.writeFileSync(pending,'{"files":');
+  const newer=path.join(projects,'newer');
+  crashSave(newer,'project.json',{...JSON.parse(files.newer),revision:3});
+  const stat=fs.statSync;
+  t.mock.method(fs,'statSync',(file,...args)=>{
+    const actual=stat(file,...args);
+    return path.dirname(file)===projects?{birthtimeMs:path.basename(file)==='newer'?20:10}:actual;
+  });
+  const summary=listProjectRecords(projects,false);
+  assert.deepEqual(summary,[{id:'older',name:'较早',revision:null,created:10},{id:'newer',name:'较新',revision:3,created:20}]);
+  assert.deepEqual(listProjectRecords(projects,true).at(-1).source,{material:'机翼'});
+  assert.equal(fs.existsSync(path.join(newer,'.save-pending.json')),false);
+  assert.equal(fs.readFileSync(pending,'utf8'),'{"files":');
+});
+
+test('opening a project recovers its revision and resolves the original asset paths',t=>{
+  const {dir}=fixture(t),projects=path.join(dir,'projects');
+  const project=path.join(projects,'p');
+  fs.mkdirSync(project,{recursive:true});
+  const relative='models/原模型.glb',layout={windows:process.platform==='win32',workspace:dir,cwd:dir,roots:[],files:{}};
+  const bytes={id:'p',name:'试验工程',revision:3,source:{legacy:true,reviewSource:'arachne-package:/'+relative}};
+  fs.writeFileSync(path.join(project,'project.json'),JSON.stringify(bytes));
+  crashSave(project,'project.json',{...bytes,revision:4});
+  assert.deepEqual(readProjectRecord(projects,'p',layout),{
+    ...bytes,revision:4,source:{...bytes.source,reviewSource:path.join(dir,'models','原模型.glb')},
+  });
+  assert.throws(()=>readProjectRecord(projects,'missing',layout),{status:404,code:'ENOENT'});
+  assert.throws(()=>readProjectRecord(projects,'../p',layout),/工程 ID 无效/);
+  const pending=path.join(project,'.save-pending.json');
+  fs.writeFileSync(pending,'{"files":');
+  assert.throws(()=>readProjectRecord(projects,'p',layout),{status:422,code:'EINVALIDPROJECT'});
+  assert.equal(fs.readFileSync(pending,'utf8'),'{"files":');
+  fs.unlinkSync(pending);
+  fs.writeFileSync(path.join(project,'project.json'),'{"id":');
+  assert.throws(()=>readProjectRecord(projects,'p',layout),{status:422,code:'EINVALIDPROJECT'});
 });
 
 test('a failed JSON replacement preserves the previous document and discards temporary data',t=>{

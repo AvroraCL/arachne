@@ -1,7 +1,7 @@
 use crate::output;
 use crate::transaction::{
     append, clear_stage, clone_snapshot, create_stage, path_exists, prepare_directory, replace,
-    replace_staged_file, valid_project_id, write, Failure, HostReader,
+    replace_staged_file, take_host_error, valid_project_id, write, Failure, HostReader,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -20,7 +20,6 @@ const LOG: &str = "run.log";
 #[link(wasm_import_module = "files")]
 extern "C" {
     fn regular_file_size(path: *const u8, length: usize) -> f64;
-    fn take_error(output: *mut u8, length: usize) -> usize;
 }
 
 #[link(wasm_import_module = "text")]
@@ -187,12 +186,6 @@ fn check_record(project: &str, id: &str, bytes: Vec<u8>) -> Result<Record, Strin
     } else {
         Err(format!("字段缺失或无效：{}", invalid_fields.join("、")))
     }
-}
-
-fn take_host_error() -> Option<String> {
-    let mut bytes = [0; 64];
-    let length = unsafe { take_error(bytes.as_mut_ptr(), bytes.len()) };
-    (length != 0).then(|| String::from_utf8_lossy(&bytes[..length]).into_owned())
 }
 
 fn read_record(path: &str) -> Result<Option<Vec<u8>>, &'static str> {

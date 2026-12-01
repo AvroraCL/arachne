@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +18,41 @@ function testFolder(t){
   t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
   return folder;
 }
+
+test('the store persists edit, undo and redo revisions and preserves brush receipts',t=>{
+  const data=testFolder(t),entry=new URL('../store.mjs',import.meta.url).href;
+  const run=spawnSync(process.execPath,['--input-type=module','-e',`
+    import assert from 'node:assert/strict';
+    import fs from 'node:fs';
+    import path from 'node:path';
+    import {atomic,commit,projectDir,read,travel} from ${JSON.stringify(entry)};
+    const id='work',folder=projectDir(id),file=path.join(folder,'project.json');
+    const source=path.join(${JSON.stringify(workspaceRoot)},'examples','原稿.glb');
+    atomic(file,{id,name:'原稿\\ud83d',revision:0,schemaVersion:1,canvas:{width:256,height:256},
+      layers:[],assets:{},fonts:{},source:{format:'glb',reviewSource:source}});
+    const receipt=[{id:'stroke-1'}];
+    const clear=commit(id,0,doc=>({...doc,name:'第一笔',strokeSaveReceipts:receipt}),'绘制');
+    assert.equal(clear.revision,1);
+    const undo=travel(id,1,'undo');
+    assert.equal(undo.revision,2);
+    assert.equal(undo.name,'原稿\\ud83d');
+    assert.deepEqual(undo.strokeSaveReceipts,receipt);
+    const redo=travel(id,2,'redo');
+    assert.equal(redo.revision,3);
+    assert.equal(redo.name,'第一笔');
+    assert.deepEqual(read(id),redo);
+    const disk=JSON.parse(fs.readFileSync(file,'utf8'));
+    assert.equal(disk.source.reviewSource,'arachne-package:/examples/原稿.glb');
+    const log=path.join(folder,'operations.jsonl');
+    const entries=fs.readFileSync(log,'utf8').trim().split('\\n').map(JSON.parse);
+    assert.deepEqual(entries.map(({revision,summary})=>[revision,summary]),[[1,'绘制'],[2,'undo'],[3,'redo']]);
+    fs.unlinkSync(log);fs.mkdirSync(log);
+    assert.equal(commit(id,3,doc=>({...doc,name:'改稿'}),'重命名').revision,4);
+    assert.equal(read(id).name,'改稿');
+  `],{encoding:'utf8',env:{...process.env,ARACHNE_DATA_DIR:data,ARACHNE_ALLOW_EXTERNAL_DATA:'1'}});
+  assert.equal(run.status,0,run.stderr);
+  assert.match(run.stderr,/工程已保存，无法写入操作日志/);
+});
 function publish(folder,doc,index){
   saveProjectTransaction(folder,doc,storedProjectHistory(index));
   pruneHistorySnapshots(folder,index);

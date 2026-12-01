@@ -4,21 +4,22 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {clone,validate} from './public/model.mjs';
-import {resolveSource,portableSource} from './workspace-paths.mjs';
-import {callProjectFileKernel,listProjectRecords,publishNewProject,recoverProjectTransaction,saveProjectTransaction} from './project-transaction.mjs';
+import {resolveSource,portableSource,workspacePathLayout} from './workspace-paths.mjs';
+import {listProjectRecords,readProjectRecord,publishNewProject,recoverProjectTransaction} from './project-transaction.mjs';
 import {copyProjectAssets} from './file-fingerprint.mjs';
-import {appendProjectHistory,listProjectHistory,restoreProjectHistory,storedProjectHistory,pruneHistorySnapshots} from './project-history-store.mjs';
+import {commitProjectRevision,listProjectHistory,restoreProjectHistory,saveRestoredProject,pruneHistorySnapshots} from './project-history-store.mjs';
 
 export const ROOT=path.dirname(fileURLToPath(import.meta.url));
 export const DATA=dataDirectory(ROOT);
-fs.mkdirSync(path.join(DATA,'projects'),{recursive:true});
+const projects=path.join(DATA,'projects');
+fs.mkdirSync(projects,{recursive:true});
 const portableDocument=doc=>({...doc,source:portableSource(doc.source)});
 export const hash=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 export {replaceJsonFile as atomic} from './project-transaction.mjs';
 const projectIdPattern=/^[\w-]{1,100}$/;
 export function projectDir(id){
   if(!projectIdPattern.test(id))throw Error('工程 ID 无效');
-  return path.join(DATA,'projects',id);
+  return path.join(projects,id);
 }
 const projectFile=id=>path.join(projectDir(id),'project.json');
 export function projectFileVersion(id){
@@ -26,66 +27,37 @@ export function projectFileVersion(id){
   const stat=fs.statSync(projectFile(id),{bigint:true,throwIfNoEntry:false});
   return stat?.isFile()?`${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`:null;
 }
-function readProjectFile(id){
-  recoverProjectTransaction(projectDir(id));
-  const file=projectFile(id);
-  let doc;
-  try{doc=JSON.parse(fs.readFileSync(file,'utf8'));}
-  catch(error){
-    if(['ENOENT','ENOTDIR'].includes(error.code))
-      throw Object.assign(Error('找不到该工程'),{status:404,code:'ENOENT'});
-    if(!(error instanceof SyntaxError))throw error;
-  }
-  if(doc?.id!==id||typeof doc.name!=='string'||!doc.source||typeof doc.source!=='object'||Array.isArray(doc.source))
-    throw Object.assign(Error('工程文件损坏，无法打开'),{status:422,code:'EINVALIDPROJECT'});
-  return doc;
-}
 export function read(id){
-  const doc=readProjectFile(id);
-  doc.source=resolveSource(doc.source);
-  return doc;
+  return readProjectRecord(projects,id,workspacePathLayout());
 }
 export function list({includeSource=false}={}){
-  const projects=path.join(DATA,'projects'),entries=[];
-  for(const entry of fs.readdirSync(projects,{withFileTypes:true})){
-    if(!projectIdPattern.test(entry.name)||!entry.isDirectory()&&!entry.isSymbolicLink())continue;
-    try{
-      const folder=projectDir(entry.name);
-      recoverProjectTransaction(folder);
-      entries.push([entry.name,fs.statSync(folder).birthtimeMs]);
-    }catch(error){
-      if(!['ENOENT','EINVALIDPROJECT'].includes(error.code))throw error;
-    }
-  }
-  return listProjectRecords(projects,entries,includeSource);
+  return listProjectRecords(projects,includeSource);
 }
-function saveRevision(id,doc,h,operation){
-  const folder=projectDir(id);
-  saveProjectTransaction(folder,portableDocument(doc),storedProjectHistory(h));
-  pruneHistorySnapshots(folder,h);
-  try{
-    const input=Buffer.from(JSON.stringify([doc.revision,doc.updated,operation]));
-    if(!callProjectFileKernel(folder,'project_operation_call',0,input,()=>true))throw Error('操作日志数据无效');
-  }catch(error){console.warn('工程已保存，无法写入操作日志',error.code||error.message);}
+function finishRevision(folder,{index,logWarning}){
+  pruneHistorySnapshots(folder,index);
+  if(logWarning)console.warn('工程已保存，无法写入操作日志',logWarning);
 }
 export function commit(id,expected,mutator,summary){
   const before=read(id);if(expected!==before.revision){const e=Error('项目已被修改，请读取最新版本再操作');e.status=409;throw e;}
   const next=mutator(clone(before));validate(next);
-  const h=appendProjectHistory(projectDir(id),before,next);
-  next.revision=before.revision+1;next.updated=new Date().toISOString();
-  saveRevision(id,next,h,{summary});return next;
+  const folder=projectDir(id),updated=new Date().toISOString();
+  const saved=commitProjectRevision(folder,before,next,updated,{summary});
+  next.revision=saved.revision;next.updated=updated;
+  finishRevision(folder,saved);
+  return next;
 }
 export function projectHistory(id){return listProjectHistory(projectDir(id),read(id));}
 export function travel(id,expected,direction,steps=1){
   const p=read(id);if(expected!==p.revision){const e=Error('版本已改变');e.status=409;throw e;}
-  const result=restoreProjectHistory(projectDir(id),p,direction,steps);if(!result)return p;
-  const restored=result.restored;restored.revision=p.revision+1;restored.updated=new Date().toISOString();
-  if(p.strokeSaveReceipts)restored.strokeSaveReceipts=p.strokeSaveReceipts;
+  const folder=projectDir(id),result=restoreProjectHistory(folder,p,direction,steps,new Date().toISOString());
+  if(!result)return p;
+  const {restored,index}=result;
   validate(restored);
-  saveRevision(id,restored,result.index,{summary:direction,...(steps>1?{steps}:{})});return restored;
+  finishRevision(folder,saveRestoredProject(folder,restored,index,{summary:direction,...(steps>1?{steps}:{})}));
+  return restored;
 }
 export async function forkProject(sourceId,snapshot,name,prepareAssets){
-  const sourceDir=projectDir(sourceId),projects=path.join(DATA,'projects');
+  const sourceDir=projectDir(sourceId);
   const id=crypto.randomUUID(),doc=clone(snapshot);
   delete doc.strokeSaveReceipts;
   doc.id=id;doc.name=name;doc.revision=0;doc.updated=new Date().toISOString();doc.source=resolveSource(doc.source);

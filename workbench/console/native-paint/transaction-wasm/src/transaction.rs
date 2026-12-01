@@ -30,6 +30,7 @@ extern "C" {
     fn exists(path: *const u8, length: usize) -> i32;
     fn ensure_dir(path: *const u8, length: usize) -> i32;
     fn clone_file(from: *const u8, from_length: usize, to: *const u8, to_length: usize) -> i32;
+    fn take_error(output: *mut u8, length: usize) -> usize;
 }
 
 pub(crate) struct HostReader(i32);
@@ -91,6 +92,12 @@ struct Fingerprints {
 pub(crate) enum Failure {
     Invalid,
     Host,
+}
+
+pub(crate) fn take_host_error() -> Option<String> {
+    let mut bytes = [0; 64];
+    let length = unsafe { take_error(bytes.as_mut_ptr(), bytes.len()) };
+    (length != 0).then(|| String::from_utf8_lossy(&bytes[..length]).into_owned())
 }
 
 fn valid_stage(stage: &str) -> bool {
@@ -158,15 +165,16 @@ pub(crate) fn clear_stage(stage: &str, unpublished: bool) {
     unsafe { remove_stage(stage.as_ptr(), stage.len(), i32::from(unpublished)) };
 }
 
-fn apply(record: &Transaction, recovering: bool) -> Result<(), Failure> {
+fn apply(folder: &str, record: &Transaction, recovering: bool) -> Result<(), Failure> {
+    let stage = format!("{folder}{}", record.stage);
     let entries = [
         (HISTORY, &record.files.history),
         (PROJECT, &record.files.project),
     ]
     .map(|(name, hash)| {
-        let source = format!("{}/{name}", record.stage);
+        let source = format!("{stage}/{name}");
         let staged = path_exists(&source);
-        (name, source, staged, hash)
+        (format!("{folder}{name}"), source, staged, hash)
     });
     if recovering {
         for (name, source, staged, expected) in &entries {
@@ -179,16 +187,17 @@ fn apply(record: &Transaction, recovering: bool) -> Result<(), Failure> {
     }
     for (name, source, staged, _) in entries {
         if staged {
-            replace(&source, name)?;
+            replace(&source, &name)?;
         }
     }
-    remove_file(PENDING)?;
-    clear_stage(&record.stage, false);
+    remove_file(&format!("{folder}{PENDING}"))?;
+    clear_stage(&stage, false);
     Ok(())
 }
 
-fn recover() -> Result<bool, Failure> {
-    let Some(file) = HostReader::open(PENDING)? else {
+/// Recover relative to the host root or a validated directory prefix ending in '/'.
+pub(crate) fn recover(folder: &str) -> Result<bool, Failure> {
+    let Some(file) = HostReader::open(&format!("{folder}{PENDING}"))? else {
         return Ok(false);
     };
     let record: Transaction =
@@ -206,12 +215,12 @@ fn recover() -> Result<bool, Failure> {
     {
         return Err(Failure::Invalid);
     }
-    apply(&record, true)?;
+    apply(folder, &record, true)?;
     Ok(true)
 }
 
-fn save(history: &[u8], project: &[u8]) -> Result<bool, Failure> {
-    recover()?;
+pub(crate) fn save(history: &[u8], project: &[u8]) -> Result<bool, Failure> {
+    recover("")?;
     let stage = create_stage()?;
     let prepare = || -> Result<Transaction, Failure> {
         sync_write(&format!("{stage}/{HISTORY}"), history)?;
@@ -238,7 +247,7 @@ fn save(history: &[u8], project: &[u8]) -> Result<bool, Failure> {
             return Err(error);
         }
     };
-    apply(&record, false)?;
+    apply("", &record, false)?;
     Ok(true)
 }
 
@@ -317,7 +326,7 @@ pub unsafe extern "C" fn transaction_free(data: *mut u8, length: usize) {
 
 #[no_mangle]
 pub extern "C" fn transaction_recover() -> i32 {
-    status(recover())
+    status(recover(""))
 }
 
 /// # Safety
@@ -365,6 +374,24 @@ pub unsafe extern "C" fn transaction_replace_document(
     ))
 }
 
+pub(crate) fn append_operation(
+    revision: u64,
+    time: &str,
+    fields: BTreeMap<&str, &RawValue>,
+) -> Result<(), Failure> {
+    #[derive(Serialize)]
+    struct Operation<'a> {
+        revision: u64,
+        time: &'a str,
+        #[serde(flatten)]
+        fields: BTreeMap<&'a str, &'a RawValue>,
+    }
+    let mut line = serde_json::to_vec(&Operation { revision, time, fields })
+        .map_err(|_| Failure::Invalid)?;
+    line.push(b'\n');
+    append("operations.jsonl", &line)
+}
+
 /// # Safety
 /// Input must be readable for `length` initialized bytes.
 #[no_mangle]
@@ -373,19 +400,10 @@ pub unsafe extern "C" fn project_operation_call(
     input: *const u8,
     length: usize,
 ) -> u64 {
-    #[derive(Serialize)]
-    struct Operation<'a> {
-        revision: u64,
-        time: &'a str,
-        #[serde(flatten)]
-        fields: BTreeMap<&'a str, &'a RawValue>,
-    }
     let input = unsafe { from_raw_parts(input, length) };
     let result = (|| {
         let (revision, time, fields) = serde_json::from_slice(input).ok()?;
-        let mut line = serde_json::to_vec(&Operation { revision, time, fields }).ok()?;
-        line.push(b'\n');
-        append("operations.jsonl", &line).ok()?;
+        append_operation(revision, time, fields).ok()?;
         Some(b"true".to_vec())
     })();
     crate::output(result)
