@@ -272,7 +272,10 @@ test('smoothing follows authored polygon boundaries and preserves open edges and
     return {mesh,geometry,topology:primitiveTopology(geometry,{vertices:ids,polygons})};
   };
   const strip=[panel(4,[4,0,1,2],[1,2]),panel(8,[4,2,3,0],[3,4])];
-  const joint=smoothModelTopology(strip,[{mesh:4,indices:[0,1]}],{
+  for(const {topology} of strip)topology.faces.values=()=>assert.fail('smoothing must reuse the packed topology');
+  const joint=smoothModelTopology(strip,[
+    {mesh:4,indices:new Uint32Array([0])},{mesh:8,indices:[0]},{mesh:4,indices:[1]}
+  ],{
     ...options,iterations:2,axes:[true,false,true],keepBoundary:true,
   });
   const positions=[Math.fround(.75+Math.fround(.6)/4),Math.fround(.8),Math.fround(Math.fround(.02)/4)];

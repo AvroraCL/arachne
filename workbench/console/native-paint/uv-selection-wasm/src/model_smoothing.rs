@@ -16,53 +16,59 @@ fn take<'a, T>(input: &mut &'a [T], count: usize) -> Result<&'a [T]> {
     Ok(section)
 }
 
-fn face<'a>(words: &mut &'a [u32]) -> Result<(&'a [[u32; 3]], &'a [[u32; 2]])> {
-    let header = take(words, 2)?;
-    let (triangles, triangle_tail) = take(words, header[0] as usize)?.as_chunks();
-    let (edges, edge_tail) = take(words, header[1] as usize)?.as_chunks();
-    if !triangle_tail.is_empty() || !edge_tail.is_empty() {
-        return Err(INVALID);
-    }
-    Ok((triangles, edges))
-}
-
 struct Primitive<'a> {
     mesh: u32,
     ids: &'a [u32],
     positions: &'a [Point],
-    faces: &'a [u32],
-    face_count: usize,
+    spans: &'a [[u32; 2]],
+    triangles: &'a [[u32; 3]],
+    edges: &'a [[u32; 2]],
 }
 
+// The packed input stores primitives first, with contiguous face spans,
+// triangles and boundaries. The remaining records are mesh-local selections.
 fn primitives<'a>(
     mut words: &'a [u32],
     mut positions: &'a [Point],
 ) -> Result<(Vec<Primitive<'a>>, HashSet<u32>)> {
+    let (count, rest) = words.split_first().ok_or(INVALID)?;
+    words = rest;
     let mut primitives = Vec::new();
-    let mut selected = HashSet::new();
-    while !words.is_empty() {
-        let header = take(&mut words, 4)?;
-        let [mesh, vertex_count, face_count, selected_count] =
-            [header[0], header[1], header[2], header[3]];
+    let mut mesh_ids = HashMap::new();
+    for _ in 0..*count {
+        let [mesh, vertex_count, face_count, triangle_words, edge_words] =
+            *take(&mut words, 5)?.first_chunk::<5>().unwrap();
         let ids = take(&mut words, vertex_count as usize)?;
         let points = take(&mut positions, ids.len())?;
-        for &row in take(&mut words, selected_count as usize)? {
-            selected.insert(*ids.get(row as usize).ok_or(INVALID)?);
+        let span_words = (face_count as usize).checked_mul(2).ok_or(INVALID)?;
+        let spans = take(&mut words, span_words)?.as_chunks().0;
+        let (triangles, triangle_tail) = take(&mut words, triangle_words as usize)?.as_chunks();
+        let (edges, edge_tail) = take(&mut words, edge_words as usize)?.as_chunks();
+        if !triangle_tail.is_empty() || !edge_tail.is_empty() {
+            return Err(INVALID);
         }
-        let start = words;
-        for _ in 0..face_count {
-            face(&mut words)?;
-        }
+        mesh_ids.insert(mesh, ids);
         primitives.push(Primitive {
             mesh,
             ids,
             positions: points,
-            faces: &start[..start.len() - words.len()],
-            face_count: face_count as usize,
+            spans,
+            triangles,
+            edges,
         });
     }
     if !positions.is_empty() {
         return Err(INVALID);
+    }
+    let mut selected = HashSet::new();
+    while !words.is_empty() {
+        let header = take(&mut words, 2)?;
+        let picks = take(&mut words, header[1] as usize)?;
+        if let Some(ids) = mesh_ids.get(&header[0]) {
+            for &pick in picks {
+                selected.insert(*ids.get(pick as usize).ok_or(INVALID)?);
+            }
+        }
     }
     Ok((primitives, selected))
 }
@@ -104,9 +110,16 @@ pub(super) fn plan(
     let mut triangles = Vec::new();
     let mut edges = Vec::new();
     for primitive in &primitives {
-        let mut faces = primitive.faces;
-        for _ in 0..primitive.face_count {
-            let (local_triangles, boundary) = face(&mut faces)?;
+        let (mut triangle_start, mut edge_start) = (0, 0);
+        for &[triangle_end, edge_end] in primitive.spans {
+            let triangle_end = triangle_end as usize;
+            let edge_end = edge_end as usize;
+            let local_triangles = primitive
+                .triangles
+                .get(triangle_start..triangle_end)
+                .ok_or(INVALID)?;
+            let boundary = primitive.edges.get(edge_start..edge_end).ok_or(INVALID)?;
+            (triangle_start, edge_start) = (triangle_end, edge_end);
             let mut touches_selection = false;
             for &corners in local_triangles {
                 let table = primitive.ids;
@@ -139,6 +152,9 @@ pub(super) fn plan(
                     }
                 }
             }
+        }
+        if triangle_start != primitive.triangles.len() || edge_start != primitive.edges.len() {
+            return Err(INVALID);
         }
     }
     let mut step = Step {

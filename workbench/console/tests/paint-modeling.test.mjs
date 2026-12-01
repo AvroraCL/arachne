@@ -160,6 +160,9 @@ test('Rust polygon topology keeps first face order and the last local representa
   assert.deepEqual([...topology.faces.get(7).edges],[0,1,1,2,2,3,3,4]);
   assert.deepEqual([...topology.faceOffsets],[0,4,7]);
   assert.deepEqual([...topology.faceCorners],[4,1,2,3,4,3,5]);
+  assert.deepEqual([...topology.faceSpans],[2,4,3,7]);
+  assert.deepEqual([...topology.faceTriangles],[0,1,2,4,2,3,4,3,5]);
+  assert.deepEqual([...topology.faceBoundaries],[0,1,1,2,2,3,3,4,4,3,3,5,5,4]);
   assert.deepEqual([...topology.edgeIndices],[0,1,1,2,2,3,4,3,3,5,5,4]);
   geometry.setIndex(null);
   const unindexed=primitiveTopology(geometry,{vertices:[-1,1,2,3,3,4],polygons:[4,2]});

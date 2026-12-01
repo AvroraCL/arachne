@@ -84,7 +84,7 @@ fn unique_edges(source: &[i32], edges: &[u32], order: &mut [Record], first: &mut
 }
 
 /// Produce polygon spans, grouped triangles, representative vertices,
-/// per-face boundaries, a deduplicated wireframe, and face corner offsets.
+/// per-face boundaries, a deduplicated wireframe, and face index offsets.
 ///
 /// # Safety
 /// The inputs are disjoint from the result arena of 5 + 29 * count u32s
@@ -160,6 +160,10 @@ pub unsafe extern "C" fn build_viewport_polygons(
     }
     let edges = edge_end / 2;
     let wire_end = unique_edges(source, &boundaries[..edge_end], &mut order[..edges], &mut first[..edges], wire);
+    // Reuse the grouping scratch for triangle and boundary ends in face order.
+    for (span, face) in spans.chunks_exact_mut(2).zip(rows[..faces * 4].chunks_exact(4)) {
+        span.copy_from_slice(&[face[1] / 3, face[3] / 2]);
+    }
     header.copy_from_slice(&[faces as u32, corner_end as u32, edge_end as u32, wire_end as u32]);
     true
 }

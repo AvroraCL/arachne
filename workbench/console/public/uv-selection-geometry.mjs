@@ -845,41 +845,38 @@ export function createModelEditSelection(resolveItem){
 }
 
 export function smoothModelTopology(primitives,selection,{factor,iterations,axes,keepBoundary}){
-  const seeds=new Map();
-  for(const {mesh,indices} of selection){
-    let rows=seeds.get(mesh);
-    if(!rows)seeds.set(mesh,rows=[]);
-    for(const index of indices)rows.push(index);
-  }
-  let vertexCount=0,wordCount=0,space=0;
+  let vertexCount=0,wordCount=1,space=0;
   const formats=[];
-  for(const {mesh,geometry,topology} of primitives){
+  for(const {geometry,topology} of primitives){
     const {position}=geometry.attributes;
     const format=sequentialFormat(position);
     formats.push(format);
     space=Math.max(space,modelReadWords(format,Math.min(position.count,modelReadBatch)));
-    if(!topology?.faces||topology.vertices.length!==position.count)
+    if(!topology?.faceSpans||topology.vertices.length!==position.count)
       throw Error('原拓扑未就绪，请重新打开工程后重试');
     vertexCount+=position.count;
-    wordCount+=4+position.count+(seeds.get(mesh)?.length??0);
-    for(const {triangles,edges} of topology.faces.values())wordCount+=2+triangles.length+edges.length;
+    wordCount+=5+position.count+topology.faceSpans.length+topology.faceTriangles.length+topology.faceBoundaries.length;
   }
+  for(const {indices} of selection)wordCount+=2+indices.length;
   const staging=vertexCount*3+Math.ceil(wordCount/2);
   const data=coordinates(Math.max(1,staging+space)),pointsAt=coordinatePointer;
   const wordsAt=pointsAt+vertexCount*24,words=new Uint32Array(data.buffer,wordsAt,wordCount);
-  let row=0,offset=0;
-  for(const [i,{mesh,geometry,topology:{vertices,faces}}] of primitives.entries()){
-    const {position}=geometry.attributes,picks=seeds.get(mesh)??[];
+  let row=0,offset=1;
+  words[0]=primitives.length;
+  for(const [i,{mesh,geometry,topology:{vertices,faceSpans,faceTriangles,faceBoundaries}}] of primitives.entries()){
+    const {position}=geometry.attributes;
     writeModelPositions(data,row*3,staging,position,formats[i]);
     row+=position.count;
-    words[offset++]=mesh;words[offset++]=position.count;words[offset++]=faces.size;words[offset++]=picks.length;
+    words.set([mesh,position.count,faceSpans.length/2,faceTriangles.length,faceBoundaries.length],offset);
+    offset+=5;
     words.set(vertices,offset);offset+=vertices.length;
-    words.set(picks,offset);offset+=picks.length;
-    for(const {triangles,edges} of faces.values()){
-      words[offset++]=triangles.length;words[offset++]=edges.length;
-      words.set(triangles,offset);offset+=triangles.length;
-      words.set(edges,offset);offset+=edges.length;
-    }
+    words.set(faceSpans,offset);offset+=faceSpans.length;
+    words.set(faceTriangles,offset);offset+=faceTriangles.length;
+    words.set(faceBoundaries,offset);offset+=faceBoundaries.length;
+  }
+  for(const {mesh,indices} of selection){
+    words[offset++]=mesh;words[offset++]=indices.length;
+    words.set(indices,offset);offset+=indices.length;
   }
   const mask=axes.length===3?axes.reduce((bits,enabled,axis)=>enabled?bits|(1<<axis):bits,0):0;
   return kernelReply(kernel.smooth_model_topology(wordsAt,wordCount,pointsAt,vertexCount,

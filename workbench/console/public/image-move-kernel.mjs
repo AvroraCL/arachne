@@ -121,7 +121,11 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     topology.polygonIds=polygonIds;
     topology.faces=faces;
+    const faceSpansAt=head+4+23*triangles;
     const faceOffsetsAt=head+4+28*triangles;
+    topology.faceSpans=words.slice(faceSpansAt,faceSpansAt+faceCount*2);
+    topology.faceTriangles=ordered;
+    topology.faceBoundaries=boundaries;
     topology.faceOffsets=words.slice(faceOffsetsAt,faceOffsetsAt+faceCount+1);
     topology.faceCorners=corners;
     topology.edgeIndices=words.slice(wireAt,wireAt+wireCount);
