@@ -195,6 +195,10 @@ struct Image {
     moving: bool,
     document_view: bool,
     histogram: Value,
+    #[serde(default)]
+    hue_sample: Value,
+    #[serde(default)]
+    has_hue_sample: bool,
     has_edits: bool,
     image_edits: bool,
 }
@@ -214,6 +218,8 @@ fn validate_image(request: Image) -> Result<(), &'static str> {
         moving,
         document_view,
         histogram,
+        hue_sample,
+        has_hue_sample,
         has_edits,
         image_edits,
     } = request;
@@ -270,6 +276,12 @@ fn validate_image(request: Image) -> Result<(), &'static str> {
                 || document_view)
     {
         return Err("图像直方图采样参数无效");
+    }
+    if has_hue_sample && (!before_adjustment || resolution != 512 || histogram == true || document_view
+        || !super::drawing_validation::vector::<2>(&hue_sample)
+            .is_some_and(|point| point.into_iter().all(|axis| (0.0..=1.0).contains(&axis))))
+    {
+        return Err("图像取色坐标无效");
     }
     if moving
         && (!has_window || has_edits || has_brush_tile || inspect || isolated || before_adjustment)

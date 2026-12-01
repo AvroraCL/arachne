@@ -1,26 +1,19 @@
 //! Shared adjustment controls, defaults, and project validation.
 
+use super::adjustment_hue::{hue_center, hue_weight, HUES, HUE_FALLOFF, HUE_WIDTH};
 use super::drawing_style::{integer, rgb};
 use serde_json::{json, Map, Value};
+use std::fmt::Write;
 use std::sync::LazyLock;
 
 const INVALID: &str = "图像调整参数无效";
-const MAX_CURVE_POINTS: usize = 16;
+pub(super) const MAX_CURVE_POINTS: usize = 16;
 const CHANNELS: &[(&str, &str)] = &[
     ("rgb", "RGB"),
     ("red", "红色"),
     ("green", "绿色"),
     ("blue", "蓝色"),
 ];
-const HUES: &[(&str, &str, i32)] = &[
-    ("red", "红色", 0),
-    ("yellow", "黄色", 60),
-    ("green", "绿色", 120),
-    ("cyan", "青色", 180),
-    ("blue", "蓝色", 240),
-    ("magenta", "洋红", 300),
-];
-
 static SCHEMA: LazyLock<Value> = LazyLock::new(schema);
 
 fn number(label: &str, initial: f64, min: f64, max: f64, step: f64) -> Value {
@@ -105,8 +98,8 @@ fn schema() -> Value {
         "hueSaturation": {"label": "色相／饱和度", "fields": {
             "range": options(choice("颜色范围", "all", &hue_range), json!({"optional": true})),
             "center": options(whole("色相中心", 0, 0, 360), json!({"optional": true, "show": "custom", "suffix": "°"})),
-            "width": options(whole("范围半宽", 30, 1, 180), json!({"optional": true, "show": "range", "suffix": "°"})),
-            "falloff": options(whole("过渡宽度", 20, 0, 180), json!({"optional": true, "show": "range", "suffix": "°"})),
+            "width": options(number("范围半宽", HUE_WIDTH, 1.0, 180.0, 1.0), json!({"optional": true, "show": "range", "suffix": "°"})),
+            "falloff": options(number("过渡宽度", HUE_FALLOFF, 0.0, 180.0, 1.0), json!({"optional": true, "show": "range", "suffix": "°"})),
             "hue": whole("色相", 0, -180, 180), "saturation": whole("饱和度", 0, -100, 100), "lightness": whole("明度", 0, -100, 100)}},
         "colorBalance": {"label": "色彩平衡", "fields": {
             "preserve": checkbox("保持亮度", true), "tones": bank_control(&banks["colorBalance"])}},
@@ -267,6 +260,45 @@ pub(super) fn validate(value: &Value) -> Result<(), String> {
     Ok(())
 }
 
+fn ramp(adjustment: &Value) -> Option<String> {
+    match adjustment["type"].as_str()? {
+        "gradientMap" => {
+            let mut colors = ["shadow", "middle", "highlight"].map(|key| &adjustment[key]);
+            if !colors.iter().all(|value| rgb(value)) {
+                return None;
+            }
+            let mut position = adjustment["midpoint"].as_f64()?;
+            if adjustment["reverse"].as_bool()? {
+                colors.reverse();
+                position = 100.0 - position;
+            }
+            let [a, b, c] = colors.map(|value| value.as_str().unwrap());
+            Some(format!("linear-gradient(90deg,{a},{b} {position}%,{c})"))
+        }
+        "hueSaturation" => {
+            let center = hue_center(
+                adjustment["range"].as_str().unwrap_or("all"),
+                adjustment["center"].as_f64(),
+            )? as f32;
+            let width = adjustment["width"].as_f64().unwrap_or(HUE_WIDTH) as f32;
+            let falloff = adjustment["falloff"].as_f64().unwrap_or(HUE_FALLOFF) as f32;
+            let mut shading = String::from("linear-gradient(90deg");
+            for i in 0..=72 {
+                let shade =
+                    0.78 * (1.0 - f64::from(hue_weight(i as f32 * 5.0, center, width, falloff)));
+                let _ = write!(
+                    shading,
+                    ",rgb(0 0 0 / {shade:.3}) {}%",
+                    f64::from(i) / 72.0 * 100.0
+                );
+            }
+            shading.push(')');
+            Some(shading)
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn process(bytes: &[u8]) -> Value {
     let Ok(request) = serde_json::from_slice::<Value>(bytes) else {
         return json!({"error": INVALID});
@@ -274,6 +306,7 @@ pub(super) fn process(bytes: &[u8]) -> Value {
     let kind = request["kind"].as_str().unwrap_or("");
     match request["operation"].as_str() {
         Some("schema") => SCHEMA.clone(),
+        Some("ramp") => json!(ramp(&request["value"])),
         Some("new") => {
             let Some(fields) = fields(kind) else {
                 return json!({"error": "请选择有效的图像调整"});

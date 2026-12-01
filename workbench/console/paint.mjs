@@ -720,13 +720,14 @@ export function livePaintInput(doc,{revision,operation,operations,inspectMask,is
   if(rawLayer){input.paint={...input.paint,base:{color:'#383838',metallic:0,roughness:.5}};delete input.paint.baseChannels;delete input.paint.materialGraph;input.materialPlan=null;delete input.materialFingerprint;}
   return {...input,inspectMask,isolatedLayer,uvGuide:uvGuide===true,liveResolution:resolution,liveFormat:format};
 }
-export function imageDocumentInput(doc,{revision,documentId,operation,operations,inspectMask,isolatedImageLayer,beforeImageLayer,window,windowOnly=false,movePlane,brushTile,opacityLayer,documentView=false,resolution=256,histogram=false}){
+export function imageDocumentInput(doc,{revision,documentId,operation,operations,inspectMask,isolatedImageLayer,beforeImageLayer,window,windowOnly=false,movePlane,brushTile,opacityLayer,documentView=false,resolution=256,histogram=false,hueSample}){
   if(doc.revision!==revision)throw revisionError(doc);
   const edits=liveDraftOperations(doc,operation,operations,documentId);
   processPreviewRequest({check:'image',resolution,window,hasWindow:window!==undefined,windowOnly,
     brushTile:brushTile===undefined?undefined:{layerId:brushTile?.layerId,window:brushTile?.window},hasBrushTile:brushTile!==undefined,
     inspect:!!inspectMask,isolated:!!isolatedImageLayer,beforeAdjustment:beforeImageLayer!==undefined,opacity:opacityLayer!==undefined,
-    moving:movePlane!==undefined,documentView:!!documentView,histogram,hasEdits:!!edits.length,imageEdits:edits.every(edit=>edit?.op==='image')});
+    moving:movePlane!==undefined,documentView:!!documentView,histogram,hueSample,hasHueSample:hueSample!==undefined,
+    hasEdits:!!edits.length,imageEdits:edits.every(edit=>edit?.op==='image')});
   const next=edits.length?applyOperations(structuredClone(doc),edits):doc;
   if(!Object.hasOwn(next.paint.imageDocuments??{},documentId))throw Error('图像文档不存在');
   const image=next.paint.imageDocuments[documentId];
@@ -757,7 +758,8 @@ export function imageDocumentInput(doc,{revision,documentId,operation,operations
     imageDocumentId:documentId,
     ...(thumbnail?{imageThumbnail:true,imageViewSize:thumbnailDimensions(image,resolution)}:
       documentView?{imageViewSize:previewDimensions(image,resolution)}:{}),
-    imageInspectMask:inspectMask,...(histogram?{imageHistogram:true}:{}),...(brushTile?{imageBrushTile:brushTile}:{}),...(window?{imageWindow:window}:{}),...(windowOnly?{imageWindowOnly:true}:{}),
+    imageInspectMask:inspectMask,...(histogram?{imageHistogram:true}:{}),...(hueSample!==undefined?{imageHueSample:hueSample}:{}),
+    ...(brushTile?{imageBrushTile:brushTile}:{}),...(window?{imageWindow:window}:{}),...(windowOnly?{imageWindowOnly:true}:{}),
     ...(opacityPlan?{imageOpacityPlanes:opacityPlan.planes.map(plane=>{
       const bounds=plane.mode==='invert'?[]:plane.ids.map(id=>{
         const layer=image.layers.find(item=>item.id===id);

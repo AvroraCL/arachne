@@ -9,4 +9,5 @@ export const imageBlendModes=imageBlendGroups.flatMap(([,modes])=>modes.map(([id
 
 export const newImageAdjustment=kind=>processDrawingAdjustment({operation:'new',kind});
 export const checkImageAdjustment=value=>processDrawingAdjustment({operation:'check',value});
+export const imageAdjustmentRamp=value=>processDrawingAdjustment({operation:'ramp',value});
 export const validImageAdjustmentField=(kind,key,value)=>processDrawingAdjustment({operation:'field',kind,key,value});

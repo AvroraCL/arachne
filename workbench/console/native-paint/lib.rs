@@ -133,6 +133,7 @@ pub unsafe extern "C" fn arachne_inverse_smooth_grid_v1(
 }
 
 mod adjustments;
+mod adjustment_hue;
 mod bicubic_resize;
 mod asset_thumbnail;
 pub use asset_thumbnail::asset_thumbnail;

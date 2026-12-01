@@ -1,5 +1,6 @@
 //! Complete drawing previews and snapshot PNGs from the native compositor.
 
+use crate::color_pixels::ColorEncoding;
 use crate::curve_histogram::write_histogram;
 use crate::document_dimensions::EDITING_SIDE;
 use crate::document_raster::{
@@ -30,6 +31,7 @@ struct Request {
     image_png: bool,
     #[serde(default)]
     image_histogram: bool,
+    image_hue_sample: Option<[f64; 2]>,
     image_inspect_mask: Option<String>,
     clipboard_region: Option<ClipboardRegion>,
     image_opacity_planes: Option<Vec<Plane>>,
@@ -42,6 +44,23 @@ struct Request {
     image_window_only: bool,
     image_brush_tile: Option<BrushTile>,
     image_layout_probe: Option<LayoutProbe>,
+}
+
+fn sample_hue(pixels: &[[f32; 4]], side: usize, space: &str, point: [f64; 2]) -> Option<u16> {
+    let [x, y] = point.map(|axis| ((axis * side as f64) as usize).min(side - 1));
+    let index = (side - 1 - y) * side + x;
+    let mut sample = [[0; 4]];
+    ColorEncoding::working(space).write(&pixels[index..=index], &mut sample, |out, pixel| *out = pixel);
+    let [r, g, b, alpha] = sample[0].map(f64::from);
+    let max = r.max(g).max(b);
+    let chroma = max - r.min(g).min(b);
+    if alpha == 0.0 || chroma < 4.0 {
+        return None;
+    }
+    let sector = if max == r { (g - b) / chroma }
+        else if max == g { (b - r) / chroma + 2.0 }
+        else { (r - g) / chroma + 4.0 };
+    Some(((sector * 60.0 + 360.0).round() as u16) % 360)
 }
 
 #[derive(Deserialize)]
@@ -148,6 +167,12 @@ fn render(mut request: Request, mut output: impl Write) -> Result<()> {
     {
         return Err("图像预览尺寸无效".into());
     }
+    if request.image_hue_sample.is_some_and(|point| {
+        resolution != 512 || request.document.image_view_size.is_some()
+            || !point.into_iter().all(|axis| (0.0..=1.0).contains(&axis))
+    }) {
+        return Err("图像取色坐标无效".into());
+    }
     let frame = request
         .document
         .image_view_size
@@ -205,7 +230,9 @@ fn render(mut request: Request, mut output: impl Write) -> Result<()> {
             &drawing.assets,
             frame,
             |pixels, side, frame, working| {
-                if request.image_histogram {
+                if let Some(point) = request.image_hue_sample {
+                    serde_json::to_writer(&mut output, &sample_hue(pixels, side, working, point))?;
+                } else if request.image_histogram {
                     let rgba = pack_frame(pixels, side, frame, working);
                     write_histogram(&rgba, &mut output)?;
                 } else if request.image_png {

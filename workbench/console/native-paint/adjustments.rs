@@ -1,5 +1,6 @@
 //! Pointwise adjustments for the drawing workspace's authored RGB encoding.
 
+use crate::adjustment_hue::{angular_distance, hue_weight};
 use crate::composite::{luminance, range, select_blend, set_luminance, NORMAL};
 use crate::curve_geometry::{curve_spans, curve_tangents};
 use crate::feather_mask::DrawingMask;
@@ -100,10 +101,6 @@ fn hue_angle([r, g, b]: Rgb, high: f32, delta: f32) -> f32 {
     (hue * 60.0).rem_euclid(360.0)
 }
 
-fn angular_distance(hue: f32, center: f32) -> f32 {
-    ((hue - center + 180.0).rem_euclid(360.0) - 180.0).abs()
-}
-
 fn hue_saturation(rgb: Rgb, [hue, strength, light, center, width, falloff]: [f32; 6]) -> Rgb {
     let (low, high) = range(rgb);
     let delta = high - low;
@@ -128,15 +125,7 @@ fn hue_saturation(rgb: Rgb, [hue, strength, light, center, width, falloff]: [f32
     if !chromatic {
         return rgb;
     }
-    let distance = angular_distance(angle, center);
-    let weight = if falloff != 0.0 {
-        let w = (1.0 - (distance - width) / falloff).clamp(0.0, 1.0);
-        w * (w * (3.0 - 2.0 * w))
-    } else if distance <= width {
-        1.0
-    } else {
-        0.0
-    };
+    let weight = hue_weight(angle, center, width, falloff);
     std::array::from_fn(|c| rgb[c] + (adjusted[c] - rgb[c]) * weight)
 }
 

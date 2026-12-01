@@ -173,9 +173,14 @@ with Image.open(sys.argv[1]) as original, Image.open(sys.argv[2]) as exported:
   assert.ok(recolored[1][1]>115&&recolored[1][2]<70);
   await picker.click();
   const originalColor=page.waitForResponse(response=>response.ok()&&response.url().endsWith('/image-live')&&
-    response.request().postDataJSON()?.beforeImageLayer===adjustment('hueSaturation').id);
+    response.request().postDataJSON()?.beforeImageLayer===adjustment('hueSaturation').id&&response.request().postDataJSON()?.hueSample);
   await page.mouse.click(...await point(220,380));
-  const originalFrame=new Uint8Array(await (await originalColor).body());
+  const hueReply=await originalColor;
+  assert.equal(await hueReply.text(),'222');
+  const {hueSample,...sampleRequest}=hueReply.request().postDataJSON();
+  const raw=await fetch(origin+route+'/paint/image-live',{method:'POST',headers,body:JSON.stringify(sampleRequest)});
+  assert.equal(raw.status,200);
+  const originalFrame=new Uint8Array(await raw.arrayBuffer());
   assert.deepEqual([...originalFrame.slice(4*(380*512+220),4*(380*512+220)+4)],before[0]);
   await stage.locator('xpath=self::*[not(@data-adjustment-pick)]').waitFor();
   assert.equal((await api(route)).revision,doc.revision);

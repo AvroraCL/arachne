@@ -10,11 +10,11 @@ import {livePaint,stopLivePaint} from '../paint-live.mjs';
 import {imageDocumentOperation,validateImageDocuments,surfaceToImageCommand,hasImageLayerMask,imageDocumentLimit,imageClippingBase,materialImageSources} from '../public/image-documents.mjs';
 import {imageDocumentInput,imageExportInput,imageMoveTilesInput,livePaintInput,materialFingerprint,paintInput} from '../paint.mjs';
 import {compileLibraryMaterial,compileMaterialGraph,defaultLibraryMaterial,defaultMaterialGraph} from '../public/material-graph.mjs';
-import {imageAdjustments,newImageAdjustment,checkImageAdjustment,imageBlendModes,validImageAdjustmentField} from '../public/image-adjustments.mjs';
+import {imageAdjustments,newImageAdjustment,checkImageAdjustment,imageBlendModes,imageAdjustmentRamp,validImageAdjustmentField} from '../public/image-adjustments.mjs';
 import {checkedText,textDefaults,textEffects,textLayerName,paragraphOrigin} from '../public/image-text-style.mjs';
 import {mapImageMaskPoint,mapImageMaskPoints} from '../public/image-warp.mjs';
 import {alignImageBounds,layoutBounds,unionImageBounds} from '../public/image-layout.mjs';
-import {snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
+import {editImageCurve,imageCurveGraph,imageHistogramPaths,snapLayoutAxis} from '../public/uv-selection-geometry.mjs';
 import {documentClip,initialFrame,previewDimensions,resizedDocument,thumbnailDimensions,validDimensions,validFrame} from '../public/image-document-size.mjs';
 import {planImageCombine} from '../public/image-layer-combine.mjs';
 import {imageLayersBeforeAdjustment,imageLayersThrough} from '../public/image-layer-tree.mjs';
@@ -242,12 +242,39 @@ test('image adjustments have independent masks and validate exact parameters wit
  assert.equal(new Set(imageBlendModes).size,20);
  checkImageAdjustment({type:'hueSaturation',hue:0,saturation:0,lightness:0});
  assert.throws(()=>checkImageAdjustment({...newImageAdjustment('hueSaturation'),width:0}),/范围半宽/);
+ const hue={...newImageAdjustment('hueSaturation'),range:'custom',center:360,width:10,falloff:20};
+ const hueRamp=imageAdjustmentRamp(hue);
+ assert.ok(hueRamp.includes('rgb(0 0 0 / 0.122) 4.166666666666666%'));
+ assert.ok(hueRamp.startsWith('linear-gradient(90deg,rgb(0 0 0 / 0.000) 0%')&&hueRamp.endsWith('rgb(0 0 0 / 0.000) 100%)'));
+ assert.equal(imageAdjustmentRamp({...newImageAdjustment('gradientMap'),midpoint:30,reverse:true}),
+   'linear-gradient(90deg,#ffffff,#808080 70%,#000000)');
  assert.equal(validImageAdjustmentField('gradientMap','middle','#55aaBB'),true);
  assert.equal(validImageAdjustmentField('gradientMap','middle','#55aaB'),false);
  const balance=newImageAdjustment('colorBalance');
  balance.tones.midtones.red=25;
  assert.equal(newImageAdjustment('colorBalance').tones.midtones.red,0);
  assert.throws(()=>checkImageAdjustment({...balance,tones:{midtones:balance.tones.midtones}}),/分区参数/);
+});
+test('curve editing keeps endpoints and neighbors ordered and preserves histogram SVG heights',()=>{
+ const points=[[0,10],[96,110],[192,175],[255,255]];
+ const edit=(action,index,x,y)=>editImageCurve(points,action,index,x,y);
+ assert.deepEqual(edit('move',1,220,170.5)?.point,[191,171]);
+ assert.deepEqual(edit('move',0,100,22)?.point,[0,22]);
+ assert.equal(edit('remove',3),undefined);
+ assert.equal(edit('remove',2)?.index,2);
+ assert.deepEqual(edit('insert',-1,96.1,165),{action:'select',index:1,point:[96,110]});
+ assert.deepEqual(edit('insert',-1,150.5,202.5),{action:'insert',index:2,point:[151,203]});
+ const graph=imageCurveGraph(points,1);
+ assert.deepEqual(graph.limits,[1,191]);
+ assert.equal(graph.path.match(/ C/g)?.length,3);
+ assert.ok(graph.path.startsWith('M0 245')&&graph.path.endsWith('255 0'));
+ const samples=[.15,.25,.75,12.25,255,123.456],buffer=new ArrayBuffer(4*256*8),pixels=new DataView(buffer);
+ for(let i=0;i<1024;i++)pixels.setFloat64(i*8,samples[i%samples.length],true);
+ const paths=imageHistogramPaths(buffer);
+ for(const [c,path] of paths.entries()){
+   const expected=Array.from({length:256},(_,x)=>` L${x} ${pixels.getFloat64((c*256+x)*8,true).toFixed(1)}`).join('');
+   assert.equal(path,'M0 255'+expected+' L255 255Z');
+ }
 });
 test('image documents and pixel layers are independent of material layers, binding is explicit and deletion protected',()=>{
  const paint=defaults();edit(paint,'create',{patch:{name:'独立贴图'}});edit(paint,'addLayer',{layerId:'pixel',kind:'pixel'});assert.equal(paint.layers.length,0);assert.equal(paint.imageDocuments.doc.layers[0].kind,'pixel');

@@ -46,7 +46,7 @@ import {createStrokeDraftJournal,unavailableStrokeJournal} from './stroke-draft-
 import {createImageShapeTool} from './image-shape-tool.mjs';
 import {imageShapeKinds,imageShapeSize} from './image-shapes.mjs';
 import {uvShapePayload,maxUVFeather,isSelectionAsset} from './uv-selection-region.mjs';
-import {imageAdjustments,newImageAdjustment,imageBlendGroups,imageAdjustmentBanks,hueFamilies,validImageAdjustmentField} from './image-adjustments.mjs';
+import {imageAdjustments,newImageAdjustment,imageBlendGroups,imageAdjustmentBanks,imageAdjustmentRamp,validImageAdjustmentField} from './image-adjustments.mjs';
 import {createCurveEditor} from './image-curve-editor.mjs';
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 function button(text,action,label=text){const b=el('button','',text);b.type='button';b.onclick=action;b.setAttribute('aria-label',label);b.title=label;return b;}
@@ -784,22 +784,18 @@ export function createDocumentEditor(ctx,bridge){
       try{
         const response=await fetch('/api/projects/'+origin.id+'/paint/image-live',{
           method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,
-          body:JSON.stringify({revision:origin.revision,documentId:origin.documentId,beforeImageLayer:origin.layerId,resolution:size})
+          body:JSON.stringify({revision:origin.revision,documentId:origin.documentId,beforeImageLayer:origin.layerId,resolution:size,hueSample:point})
         });
         if(response.status===204)throw Error('贴图已变化，请重新取色');
         if(!response.ok)throw Error((await response.json()).error);
-        const pixels=new Uint8Array(await response.arrayBuffer());
+        const hue=await response.json();
         if(adjustmentPick!==pick||!currentAdjustmentPick(pick))return;
-        const [x,y]=point.map(n=>Math.min(size-1,Math.floor(n*size)));
-        const [r,g,b,alpha]=pixels.subarray(4*(y*size+x),4*(y*size+x)+4);
-        const high=Math.max(r,g,b),chroma=high-Math.min(r,g,b);
-        if(!alpha||chroma<4){
+        if(hue===null){
           showSampleNotice('此处没有可用色相 · 请选择有颜色的区域');
           return;
         }
-        const angle=high===r?(g-b)/chroma:high===g?(b-r)/chroma+2:(r-g)/chroma+4;
         stopAdjustmentPick();
-        await pick.apply(Math.round(angle*60+360)%360);
+        await pick.apply(hue);
       }catch(error){
         if(adjustmentPick!==pick&&controller.signal.aborted&&error.name==='AbortError')return;
         if(adjustmentPick===pick)stopAdjustmentPick();
@@ -2762,20 +2758,11 @@ export function createImagePanel(type,ctx){
     }
     if(adjustment.type==='gradientMap'){
       const ramp=el('div','document-adjustment-ramp');
-      const colors=[adjustment.shadow,adjustment.middle,adjustment.highlight];
-      if(adjustment.reverse)colors.reverse();
-      ramp.style.background=`linear-gradient(90deg,${colors[0]},${colors[1]} ${adjustment.reverse?100-adjustment.midpoint:adjustment.midpoint}%,${colors[2]})`;
+      ramp.style.background=imageAdjustmentRamp(adjustment);
       heading.after(ramp);
     }else if(adjustment.type==='hueSaturation'&&range!=='all'){
       const ramp=el('div','document-adjustment-ramp document-hue-range');
-      const center=range==='custom'?(adjustment.center??0):hueFamilies.find(([id])=>id===range)[2];
-      const width=adjustment.width??30,falloff=adjustment.falloff??20;
-      const shading=Array.from({length:73},(_,i)=>{
-        const distance=Math.abs(((i*5-center+540)%360)-180);
-        const weight=distance<=width?0:falloff?Math.min(1,(distance-width)/falloff):1;
-        return `rgb(0 0 0 / ${(.78*weight).toFixed(3)}) ${i/72*100}%`;
-      });
-      ramp.style.setProperty('--hue-range-shading',`linear-gradient(90deg,${shading.join(',')})`);
+      ramp.style.setProperty('--hue-range-shading',imageAdjustmentRamp(adjustment));
       heading.after(ramp);
     }
     body.append(section);

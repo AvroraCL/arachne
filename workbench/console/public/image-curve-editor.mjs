@@ -1,22 +1,13 @@
 import {enhanceSelectMenu} from './paint-select.mjs';
-import {curveChannels,maxCurvePoints} from './image-adjustments.mjs';
+import {curveChannels} from './image-adjustments.mjs';
 import {imageLayersBeforeAdjustment,visibleImageLayers} from './image-documents.mjs';
-import {imageCurveHandles} from './uv-selection-geometry.mjs';
+import {editImageCurve,imageCurveGraph,imageHistogramPaths} from './uv-selection-geometry.mjs';
 
 const svgNS='http://www.w3.org/2000/svg';
 const el=(tag,className)=>{const node=document.createElement(tag);if(className)node.className=className;return node;};
 const svg=(tag,attrs)=>{const node=document.createElementNS(svgNS,tag);for(const [key,value] of Object.entries(attrs))node.setAttribute(key,value);return node;};
-const byte=(value,min=0,max=255)=>Math.max(min,Math.min(max,Math.round(value)));
 const completedHistograms=new Map(),pendingHistograms=new Map();
 
-function histogramPaths(buffer){
-  const heights=new DataView(buffer);
-  return Object.fromEntries(curveChannels.map(([id],channel)=>{
-    let path='M0 255';
-    for(let x=0;x<256;x++)path+=' L'+x+' '+heights.getFloat64((channel*256+x)*8,true).toFixed(1);
-    return [id,path+' L255 255Z'];
-  }));
-}
 const emptyHistogram=Object.fromEntries(curveChannels.map(([id])=>[id,'M0 255L255 255Z']));
 
 function loadHistogram({id,revision,documentId},image,layerId){
@@ -30,25 +21,15 @@ function loadHistogram({id,revision,documentId},image,layerId){
     const response=await fetch('/api/projects/'+id+'/paint/image-live',{method:'POST',
       headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,documentId,beforeImageLayer:layerId,histogram:true})});
     if(response.status!==200)return null;
-    const heights=await response.arrayBuffer();
-    if(heights.byteLength!==curveChannels.length*256*8)return null;
-    const paths=histogramPaths(heights);
+    const generated=imageHistogramPaths(await response.arrayBuffer());
+    if(!generated)return null;
+    const paths=Object.fromEntries(curveChannels.map(([id],index)=>[id,generated[index]]));
     completedHistograms.set(key,paths);
     if(completedHistograms.size>8)completedHistograms.delete(completedHistograms.keys().next().value);
     return paths;
   })().catch(()=>null).finally(()=>pendingHistograms.delete(pendingKey));
   pendingHistograms.set(pendingKey,request);
   return request;
-}
-
-function curvesPath(points){
-  const handles=imageCurveHandles(points);
-  let path='M'+points[0][0]+' '+(255-points[0][1]);
-  for(let i=1;i<points.length;i++){
-    const [x,y]=points[i],offset=(i-1)*4;
-    path+=' C'+handles.subarray(offset,offset+4).join(' ')+' '+x+' '+(255-y);
-  }
-  return path;
 }
 
 export function createCurveEditor(parent,{layer,image,origin,channel:initialChannel,point:initialPoint,disabled,onChannel,onPoint,onPreview,onCommit}){
@@ -84,9 +65,10 @@ export function createCurveEditor(parent,{layer,image,origin,channel:initialChan
 
   function sync(){
     const current=points[channel],value=current[selected];
+    const {path,limits}=imageCurveGraph(current,selected);
     graph.dataset.channel=channel;
     graph.toggleAttribute('data-disabled',disabled||pending);
-    line.setAttribute('d',curvesPath(current));
+    line.setAttribute('d',path);
     const histogramPath=paths?.[channel]??'';
     if(histogram.getAttribute('d')!==histogramPath)histogram.setAttribute('d',histogramPath);
     graph.toggleAttribute('data-histogram-ready',!!paths);
@@ -97,9 +79,8 @@ export function createCurveEditor(parent,{layer,image,origin,channel:initialChan
     fields.forEach((field,index)=>{
       const unavailable=disabled||pending||!value||index===0&&(selected===0||selected===current.length-1);
       field.disabled=unavailable;
-      if(index===0&&value){
-        field.min=(current[selected-1]?.[0]??-1)+1;
-        field.max=(current[selected+1]?.[0]??256)-1;
+      if(index===0&&limits){
+        [field.min,field.max]=limits;
       }
       if(!field.hasAttribute('data-document-dirty'))field.value=value?.[index]??'';
     });
@@ -145,16 +126,13 @@ export function createCurveEditor(parent,{layer,image,origin,channel:initialChan
     });
   }
   function movePoint(x,y){
-    const current=points[channel],old=current[selected];
-    if(!old)return;
-    const bounded=selected===0||selected===current.length-1?old[0]:byte(x,current[selected-1][0]+1,current[selected+1][0]-1);
-    const next=[bounded,byte(y)];
-    if(next[0]===old[0]&&next[1]===old[1])return;
-    current[selected]=next;
+    const current=points[channel],edit=editImageCurve(current,'move',selected,x,y);
+    if(!edit)return;
+    current[selected]=edit.point;
     sync();preview();
   }
   function removePoint(){
-    if(selected<=0||selected>=points[channel].length-1||disabled||pending)return false;
+    if(disabled||pending||!editImageCurve(points[channel],'remove',selected))return false;
     begin(graph);
     points[channel].splice(selected,1);selected=-1;
     finish(true);
@@ -170,17 +148,16 @@ export function createCurveEditor(parent,{layer,image,origin,channel:initialChan
     if(event.button!==0||gesture!==null||disabled||pending)return;
     const [x,y]=position(event),current=points[channel];
     const hit=event.target.getAttribute('data-point');
-    if(hit===null&&(x<0||x>255||y<0||y>255))return;
+    const edit=hit===null?editImageCurve(current,'insert',selected,x,y):null;
+    if(hit===null&&!edit)return;
     begin(graph);
     if(hit!==null)selected=Number(hit);
     else{
-      const bx=byte(x),existing=current.findIndex(([old])=>old===bx);
-      if(existing>=0)selected=existing;
-      else if(current.length<maxCurvePoints){
-        selected=current.findIndex(([old])=>old>bx);
-        current.splice(selected,0,[bx,byte(y)]);
+      selected=edit.index;
+      if(edit.action==='insert'){
+        current.splice(selected,0,edit.point);
         preview();
-      }else{finish(false);return;}
+      }
     }
     gesture=event.pointerId;
     graph.focus({preventScroll:true});graph.setPointerCapture(event.pointerId);

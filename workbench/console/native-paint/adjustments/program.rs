@@ -1,10 +1,10 @@
 //! Compile a saved point adjustment into the exact constants used by the compositor.
 
 use super::{make_curve, Curve, Rgb};
+use crate::adjustment_hue::{hue_center, HUE_FALLOFF, HUE_WIDTH};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-const HUES: [&str; 6] = ["red", "yellow", "green", "cyan", "blue", "magenta"];
 const SELECTIVE_TONES: [&str; 9] = [
     "red", "yellow", "green", "cyan", "blue", "magenta", "white", "black", "neutral",
 ];
@@ -180,14 +180,7 @@ impl Program {
                 width,
                 falloff,
             } => {
-                let region = range.as_deref().unwrap_or("all");
-                let center = if region == "all" {
-                    -1.0
-                } else {
-                    HUES.iter()
-                        .position(|&name| name == region)
-                        .map_or_else(|| center.unwrap_or(0.0), |pos| pos as f64 * 60.0)
-                };
+                let center = hue_center(range.as_deref().unwrap_or("all"), center).unwrap_or(-1.0);
                 (
                     Self::Hue(
                         [
@@ -195,8 +188,8 @@ impl Program {
                             saturation / 100.0,
                             lightness / 100.0,
                             center,
-                            width.unwrap_or(30.0),
-                            falloff.unwrap_or(20.0),
+                            width.unwrap_or(HUE_WIDTH),
+                            falloff.unwrap_or(HUE_FALLOFF),
                         ]
                         .map(|v| v as f32),
                     ),

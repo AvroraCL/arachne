@@ -8,9 +8,13 @@ use i_overlay::{
 };
 use serde::{Deserialize, Serialize};
 
+#[path = "../../adjustment_hue.rs"]
+mod adjustment_hue;
+
 mod canvas_coordinates;
 #[path = "../../curve_geometry.rs"]
 mod curve_geometry;
+mod curve_panel;
 #[path = "../../cycles_passes.rs"]
 mod cycles_passes;
 mod cycles_session;
@@ -301,16 +305,23 @@ mod wasm {
     }
 
     /// # Safety
-    /// Points and handles are disjoint buffers of count and count - 1 entries.
+    /// The points buffer has count ordered pairs.
     #[no_mangle]
-    pub unsafe extern "C" fn image_curve_handles(
+    pub unsafe extern "C" fn image_curve_graph(
         points: *const [f64; 2],
         count: usize,
-        handles: *mut [f64; 4],
-    ) {
+        selected: usize,
+    ) -> u64 {
         let points = unsafe { std::slice::from_raw_parts(points, count) };
-        let handles = unsafe { std::slice::from_raw_parts_mut(handles, count - 1) };
-        super::curve_geometry::curve_handles(points, handles);
+        reply(&super::curve_panel::graph(points, selected))
+    }
+
+    /// # Safety
+    /// The buffer contains the raw histogram reply.
+    #[no_mangle]
+    pub unsafe extern "C" fn image_histogram_paths(pointer: *const u8, length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        reply(&super::curve_panel::histogram(bytes))
     }
 
     #[no_mangle]

@@ -509,11 +509,24 @@ export function liveMoveWindow(bounds,offset){
   if(kernel.plan_live_move_window(coordinatePointer))return Array.from(data.subarray(0,3));
 }
 
-export function imageCurveHandles(points){
-  const offset=points.length*2,length=(points.length-1)*4;
-  writePairs(coordinates(offset+length),0,points);
-  kernel.image_curve_handles(coordinatePointer,points.length,coordinatePointer+offset*8);
-  return new Float64Array(kernel.memory.buffer,coordinatePointer+offset*8,length);
+export function imageCurveGraph(points,selected){
+  writePairs(coordinates(points.length*2),0,points);
+  return kernelReply(kernel.image_curve_graph(coordinatePointer,points.length,selected),readProjectJSON);
+}
+
+const curveOperations={move:0,insert:1,remove:2};
+const curveResults=[null,'move','select','insert','remove'];
+export function editImageCurve(points,operation,index,x=0,y=0){
+  const offset=points.length*2,data=coordinates(offset+3);
+  writePairs(data,0,points);
+  const code=kernel.edit_image_curve(coordinatePointer,points.length,curveOperations[operation],index,x,y,coordinatePointer+offset*8);
+  if(code)return {action:curveResults[code],index:data[offset],point:[data[offset+1],data[offset+2]]};
+}
+
+export function imageHistogramPaths(buffer){
+  const length=buffer.byteLength,data=coordinates(Math.max(1,Math.ceil(length/8)));
+  new Uint8Array(data.buffer,coordinatePointer,length).set(new Uint8Array(buffer));
+  return kernelReply(kernel.image_histogram_paths(coordinatePointer,length),readProjectJSON);
 }
 
 export function nodeWireGeometry(wires){
