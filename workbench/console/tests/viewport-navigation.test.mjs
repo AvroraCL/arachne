@@ -17,6 +17,14 @@ test('orthographic wheel zoom survives projection switching and save/reopen came
 test('screen pan moves eye and target equally without changing scale or direction',()=>{
  for(const p of [pose,projectionCamera(pose,true)]){const next=movedCamera(p,'pan',[80,-35],800);near(span(next),span(p));p.eye.forEach((v,i)=>near(next.eye[i]-next.target[i],v-p.target[i]));}
 });
+test('keyboard orbits keep the target and distance, with a reversible vertical tilt',()=>{
+  const pitched=movedCamera(pose,'orbitUp'),restored=movedCamera(pitched,'orbitDown');
+  assert.deepEqual(pitched.target,pose.target);
+  near(span(pitched),span(pose));
+  for(const key of ['eye','up'])pose[key].forEach((value,i)=>near(restored[key][i],value));
+  const opposite=movedCamera(pose,'opposite');
+  pose.eye.forEach((value,i)=>near(opposite.eye[i]+value,2*pose.target[i]));
+});
 test('shortcuts use physical numpad keys and preserve application save/open combinations',()=>{
  assert.equal(navigationCommand({code:'Numpad7'}),'top');assert.equal(navigationCommand({code:'Numpad7',ctrlKey:true}),'bottom');
  assert.equal(navigationCommand({code:'Digit7'}),null);assert.equal(navigationCommand({code:'KeyS',ctrlKey:true}),null);assert.equal(navigationCommand({code:'Space',ctrlKey:true}),'maximize');

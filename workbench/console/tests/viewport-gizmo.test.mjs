@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {orderAxisItems} from '../public/viewport-gizmo.mjs';
+import {viewportAxisProjection} from '../public/uv-selection-geometry.mjs';
 test('symmetric axes keep a deterministic SVG order despite floating-point camera drift',()=>{
-  const items=[{order:0,depth:.6246950475544243},{order:1,depth:.6246950475544244},{order:2,depth:-.6246950475544243}];
-  const first=orderAxisItems(items).map(item=>item.order);
-  const next=items.map(item=>({...item,depth:item.depth+(item.order===0?1e-14:-1e-14)}));
-  assert.deepEqual(orderAxisItems(next).map(item=>item.order),first);assert.deepEqual(first,[2,0,1]);
-  assert.deepEqual(orderAxisItems([{order:0,depth:.8},{order:1,depth:-.2}]).map(item=>item.order),[1,0]);
+  const axes=[0,2,1].flatMap(component=>[-1,1].map(sign=>({component,direction:component===2?-sign:sign})));
+  const matrix=[1,0,1,0, 0,1,0,0, -1,0,1,0, 0,0,0,1];
+  const order=p=>Array.from({length:6},(_,index)=>p[index*4+3]);
+  const first=viewportAxisProjection(matrix,axes);
+  matrix[2]+=1e-14;
+  const second=viewportAxisProjection(matrix,axes);
+  assert.deepEqual(order(first),[0,3,4,5,1,2]);
+  assert.deepEqual(order(second),order(first));
+  assert.deepEqual(Array.from(first.subarray(16,19)),[36,60,0]);
 });

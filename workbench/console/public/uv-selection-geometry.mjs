@@ -43,6 +43,46 @@ function readPairs(data,offset,count){
   return Array.from({length:count},(_,i)=>[data[offset+2*i],data[offset+2*i+1]]);
 }
 
+const viewportCommands=[null,'maximize','front','back','right','left','top','bottom','projection','focus','fit',
+  'local','zoomIn','zoomOut','orbitLeft','orbitRight','orbitUp','orbitDown','opposite','hide'];
+const cameraMoves={pan:1,zoom:2,opposite:3,orbitLeft:4,orbitRight:5,orbitUp:6,orbitDown:7};
+
+export function viewportNavigationCommand({code,ctrlKey,metaKey,altKey,shiftKey}){
+  if(!code)return null;
+  requireKernel();
+  return withKernelBytes(encoder.encode(code),(pointer,length)=>
+    viewportCommands[kernel.viewport_navigation_command(pointer,length,ctrlKey,metaKey||altKey||shiftKey)]);
+}
+
+function cameraPose(camera,apply){
+  const data=coordinates(18);
+  data.set(camera.eye);
+  data.set(camera.target,3);
+  data.set(camera.up,6);
+  data.set([camera.fov,camera.orthoHeight,Number(camera.projection==='orthographic')],9);
+  apply(data,coordinatePointer);
+  return {...structuredClone(camera),eye:Array.from(data.subarray(0,3)),target:Array.from(data.subarray(3,6)),
+    up:Array.from(data.subarray(6,9)),orthoHeight:data[10],projection:data[11]?'orthographic':'perspective'};
+}
+
+export const viewportCameraProjection=(camera,ortho)=>cameraPose(camera,(_,pointer)=>kernel.project_viewport_camera(pointer,ortho));
+export const viewportCameraAlignment=(camera,direction,up,ortho=true)=>cameraPose(camera,(data,pointer)=>{
+  data.set(direction,12);data.set(up,15);
+  kernel.align_viewport_camera(pointer,ortho,pointer+96,pointer+120);
+});
+export const viewportCameraMove=(camera,command,amount=1,height=1)=>cameraPose(camera,(_,pointer)=>{
+  const [x,y]=command==='pan'?amount:[amount,0];
+  kernel.move_viewport_camera(pointer,cameraMoves[command],x,y,height);
+});
+
+export function viewportAxisProjection(matrix,items){
+  const output=28,data=coordinates(output+24);
+  data.set(matrix);
+  items.forEach(({component,direction},i)=>data.set([component,direction],16+i*2));
+  kernel.project_viewport_axes(coordinatePointer,coordinatePointer+128,coordinatePointer+output*8);
+  return data.slice(output);
+}
+
 export function rangePercent(value,min=0,max=100){
   requireKernel();
   return kernel.workspace_range_percent(value,min,max);

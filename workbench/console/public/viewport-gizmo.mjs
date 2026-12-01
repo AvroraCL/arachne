@@ -1,14 +1,9 @@
-import * as THREE from 'three';
 import {axisColors} from './viewport-colors.mjs';
+import {viewportAxisProjection} from './uv-selection-geometry.mjs';
 
 const svgNode=tag=>document.createElementNS('http://www.w3.org/2000/svg',tag);
 const axisNames='XYZ';
 const viewNames={'X+':'右视','X-':'左视','Z+':'顶视','Z-':'底视'};
-export function orderAxisItems(items){
-  // Equal-depth axes occur at the common diagonal view. Floating-point drift
-  // must not reorder their overlapping SVG lines from one frame to the next.
-  return [...items].sort((a,b)=>Math.round(a.depth*1e6)-Math.round(b.depth*1e6)||a.order-b.order);
-}
 
 export function createAxisGizmo({root,getCamera,frameAxis,isMoving=()=>false}){
   const blenderAxes=root.dataset.axisSpace==='blender';
@@ -25,7 +20,7 @@ export function createAxisGizmo({root,getCamera,frameAxis,isMoving=()=>false}){
     for(const sign of [-1,1]){
       const name=axisNames[axis],group=svgNode('g'),title=svgNode('title');
       const line=svgNode('line'),circle=svgNode('circle'),text=svgNode('text');
-      const item={name,component,sign,direction:sign*orientation,group,title,line,circle,text,depth:0,order:items.length};
+      const item={name,component,sign,direction:sign*orientation,group,title,line,circle,text,depth:0};
       group.setAttribute('role','button');
       group.tabIndex=0;
       group.dataset.axis=name+(sign>0?'+':'-');
@@ -51,15 +46,14 @@ export function createAxisGizmo({root,getCamera,frameAxis,isMoving=()=>false}){
     }
   }
 
-  const projected=new THREE.Vector3();
   function draw(){
     const camera=getCamera();
     if(!camera)return;
-    for(const item of items){
-      const {name,component,sign,direction,group,title,line,circle,text}=item;
-      projected.set(0,0,0).setComponent(component,direction).transformDirection(camera.matrixWorldInverse);
-      const x=Math.round((36+projected.x*24)*1000)/1000,y=Math.round((36-projected.y*24)*1000)/1000;
-      item.depth=Math.abs(projected.z)<1e-8?0:projected.z;
+    const projected=viewportAxisProjection(camera.matrixWorldInverse.elements,items);
+    for(const [i,item] of items.entries()){
+      const {name,sign,group,title,line,circle,text}=item,at=i*4;
+      const x=projected[at],y=projected[at+1];
+      item.depth=projected[at+2];
       const aligned=blenderAxes&&!isMoving()&&item.depth>.9999;
       const labelSign=aligned?-sign:sign;
       const label='沿 '+(labelSign>0?'+':'−')+name+' 轴观察';
@@ -77,7 +71,7 @@ export function createAxisGizmo({root,getCamera,frameAxis,isMoving=()=>false}){
       const marker=sign>0?name:aligned?'−'+name:'';
       if(text.textContent!==marker)text.textContent=marker;
     }
-    const ordered=orderAxisItems(items);
+    const ordered=items.map((_,i)=>items[projected[i*4+3]]);
     if(ordered.some((item,index)=>svg.children[index]!==item.group)){
       const focused=document.activeElement;
       for(const item of ordered)svg.append(item.group);
