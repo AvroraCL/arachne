@@ -1,17 +1,10 @@
 import {canvasCoordinates} from './image-canvas-coordinates.mjs';
 import {imageOpacityPlan} from './image-opacity-plan.mjs';
-import {buildImageOpacityShader} from './uv-selection-geometry.mjs';
+import {opacityPreviewSize,prepareImageOpacityPacket} from './uv-selection-geometry.mjs';
 
-const vertex=`#version 300 es
-out vec2 uv;
-void main(){
-  uv=vec2(gl_VertexID==1 ? 2.0 : 0.0,gl_VertexID==2 ? 2.0 : 0.0);
-  gl_Position=vec4(uv*2.0-1.0,0.0,1.0);
-}`;
-
-function makeProgram(gl,source){
+function makeProgram(gl,{vertex,fragment}){
   const program=gl.createProgram();
-  for(const [kind,code] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,source]]){
+  for(const [kind,code] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]){
     const shader=gl.createShader(kind);
     gl.shaderSource(shader,code);gl.compileShader(shader);
     gl.attachShader(program,shader);gl.deleteShader(shader);
@@ -53,9 +46,7 @@ export function createImageOpacityPreview(canvas,onReady){
     align();
     // Rasterize at the display's sample density from native source pixels.
     // Preserve 1:1 samples when zoom reaches actual pixels.
-    const size=canvasCoordinates(canvas);
-    const width=Math.max(1,Math.min(4096,Math.ceil(size.width*devicePixelRatio)));
-    const height=Math.max(1,Math.min(4096,Math.ceil(size.height*devicePixelRatio)));
+    const [width,height]=opacityPreviewSize(canvasCoordinates(canvas),devicePixelRatio);
     if(layer.width!==width||layer.height!==height){layer.width=width;layer.height=height;}
   }
   async function prepare(state,job){
@@ -64,32 +55,28 @@ export function createImageOpacityPreview(canvas,onReady){
       body:JSON.stringify({revision:state.revision,documentId:state.documentId,opacityLayer:state.opacityLayer,resolution:4096})
     });
     if(!response.ok||response.status===204)throw Error('无法准备不透明度交互预览');
-    const bytes=await response.arrayBuffer();
+    const bytes=new Uint8Array(await response.arrayBuffer());
     job.controller.signal.throwIfAborted();
-    const length=new DataView(bytes).getUint32(0,true);
-    const metadata=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,4,length)));
-    const program=job.program=makeProgram(gl,buildImageOpacityShader(job.plan.planes,metadata));
-    let offset=4+length;
-    for(const [i,entry] of metadata.entries()){
-      if(!entry?.box)continue;
-      const image=await createImageBitmap(new Blob([new Uint8Array(bytes,offset,entry.length)],{type:'image/png'}),
+    const packet=prepareImageOpacityPacket(job.plan,bytes);
+    const program=job.program=makeProgram(gl,packet);
+    for(const {unit,sampler,start,end} of packet.uploads){
+      const image=await createImageBitmap(new Blob([bytes.subarray(start,end)],{type:'image/png'}),
         {premultiplyAlpha:'none',colorSpaceConversion:'none'});
-      offset+=entry.length;
       try{
         job.controller.signal.throwIfAborted();
         const texture=gl.createTexture();job.textures.push(texture);
         gl.useProgram(program);
-        gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,texture);
+        gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,texture);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
         gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE);
         gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
-        gl.uniform1i(gl.getUniformLocation(program,'t'+i),i);
+        gl.uniform1i(gl.getUniformLocation(program,sampler),unit);
       }finally{image.close();}
     }
     job.controller.signal.throwIfAborted();
     gl.useProgram(program);
-    gl.uniform3fv(gl.getUniformLocation(program,'fill'),job.plan.fill.slice(1).match(/../g).map(rgb=>parseInt(rgb,16)/255));
+    gl.uniform3fv(gl.getUniformLocation(program,'fill'),packet.fill);
     job.opacity=gl.getUniformLocation(program,'opacity');
     // Allocate the display buffer and exercise the linked shader before input.
     resize();

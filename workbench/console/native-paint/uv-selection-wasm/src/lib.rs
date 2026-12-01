@@ -1254,12 +1254,24 @@ mod wasm {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn build_image_opacity_shader(pointer: *const u8, length: usize) -> u64 {
+    pub unsafe extern "C" fn opacity_packet_header_end(pointer: *const u8, length: usize, packet_length: usize) -> usize {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
-        match super::opacity_shader::fragment(bytes) {
-            Ok(shader) => reply(&shader),
+        super::opacity_shader::header_end(bytes, packet_length).unwrap_or(0)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn prepare_image_opacity_packet(pointer: *const u8, length: usize, request_length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        let (request, metadata) = bytes.split_at(request_length);
+        match super::opacity_shader::prepare(request, metadata) {
+            Ok(packet) => reply(&packet),
             Err(error) => reply(&serde_json::json!({"error":error})),
         }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn opacity_preview_size(width: f64, height: f64, ratio: f64, output: &mut [f64; 2]) {
+        *output = super::opacity_shader::display_size([width, height], ratio);
     }
 
     #[no_mangle]

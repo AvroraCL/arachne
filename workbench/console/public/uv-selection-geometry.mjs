@@ -1607,9 +1607,18 @@ export function strokeSaveReceiptLimit(){
   requireKernel();
   return kernel.image_stroke_receipt_limit();
 }
-export const buildImageOpacityShader=(planes,metadata)=>projectJSON('build_image_opacity_shader',{
-  planes:planes.map(({mode,opacity})=>({mode,opacity:opacity?.toString()})),metadata
-});
+export function prepareImageOpacityPacket({planes,fill},bytes){
+  requireKernel();
+  const packetLength=bytes.byteLength;
+  const end=withKernelBytes(bytes.subarray(0,4),(pointer,length)=>kernel.opacity_packet_header_end(pointer,length,packetLength));
+  if(!end)throw Error('不透明度预览包头无效');
+  return projectJSON('prepare_image_opacity_packet',{planes,fill,packetLength},bytes.subarray(4,end));
+}
+export function opacityPreviewSize({width,height},ratio){
+  const output=coordinates(2);
+  kernel.opacity_preview_size(width,height,ratio,coordinatePointer);
+  return [output[0],output[1]];
+}
 export const workingColorComponent=(id,value,encode)=>kernel.working_color_component(id,value,encode);
 export const paintColorGray=(rgb,gamma)=>kernel.paint_color_gray(rgb,gamma);
 export const paintColorRGB=(h,s,v)=>kernel.paint_color_rgb(h,s,v);

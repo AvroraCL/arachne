@@ -4,7 +4,7 @@ import {createLiveView,sampleMaterialFrame} from '../public/paint-live-view.mjs'
 import {canvasCoordinates,canvasMatrix,orientImageCanvas} from '../public/image-canvas-coordinates.mjs';
 import {imageLivePatchPlan,layoutDamage,savedLayerDamage} from '../public/image-layout.mjs';
 import {moveSource} from '../public/image-move-preview.mjs';
-import {createMoveFramePlan,imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,liveTileRows,planImageFrameHandoff,planLiveFrameRequest,shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
+import {createMoveFramePlan,imageLayoutGesture,imageLayoutGuide,imageLayoutNudge,liveTileRows,opacityPreviewSize,planImageFrameHandoff,planLiveFrameRequest,prepareImageOpacityPacket,shapeDragBounds,shapeDragPlacement,snapCanvasAngle} from '../public/uv-selection-geometry.mjs';
 
 test('native draft routing keeps stroke windows across revisions only on the same canvas',()=>{
   const frame={id:'fixture',revision:1,documentId:'design',size:4096,
@@ -72,6 +72,26 @@ test('native drag planning preserves overlapping movers around a wide overlay',(
   assert.equal(merged.parts[0].separate,true);
   assert.deepEqual(merged.parts[0].members,['title','logo']);
   assert.equal(moveSource({...image,layers:[invert,title,band,{...logo,maskLinked:false}]},['logo','title'],{}),undefined);
+});
+
+test('opacity packet decoding retains texture order and rejects truncated or invalid ranges',()=>{
+  const plan={fill:'#80a040',planes:[{mode:'normal'},{mode:'invert',opacity:.5},{mode:'overlay'},{mode:'screen'}]};
+  const metadata=[{box:[10,50,20,80],length:3},{opacity:.5},null,{box:[200,212,3900-200,620],length:4}];
+  const packet=(entries,contents)=>{
+    const header=new TextEncoder().encode(JSON.stringify(entries)),bytes=new Uint8Array(4+header.length+contents.length);
+    new DataView(bytes.buffer).setUint32(0,header.length,true);bytes.set(header,4);bytes.set(contents,4+header.length);
+    return bytes;
+  };
+  const bytes=packet(metadata,[1,2,3,4,5,6,7]),start=bytes.length-7;
+  const view=prepareImageOpacityPacket(plan,bytes);
+  assert.deepEqual(view.uploads,[{unit:0,sampler:'t0',start,end:start+3},{unit:3,sampler:'t3',start:start+3,end:bytes.length}]);
+  assert.deepEqual(view.fill,[128/255,160/255,64/255]);
+  assert.ok(view.fragment.indexOf('plane(t0,xy')<view.fragment.indexOf('invertColor(result,vec4(1.0).r*0.50000000)'));
+  assert.ok(view.fragment.includes('plane(t3,xy,ivec4(200,212,3700,620))'));
+  assert.throws(()=>prepareImageOpacityPacket(plan,bytes.subarray(0,-1)),/图层数据无效/);
+  assert.throws(()=>prepareImageOpacityPacket(plan,bytes.subarray(0,3)),/包头无效/);
+  assert.throws(()=>prepareImageOpacityPacket(plan,packet([{box:[4091,50,20,80],length:3},...metadata.slice(1)],bytes.subarray(start))),/图层数据无效/);
+  assert.deepEqual(opacityPreviewSize({width:503.25,height:3044},2),[1007,4096]);
 });
 
 test('live patches preserve mask and group padding on the native pixel grid',()=>{

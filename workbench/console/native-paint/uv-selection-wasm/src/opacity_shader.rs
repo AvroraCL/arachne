@@ -1,8 +1,16 @@
 //! Assemble the backdrop shader from the ordered opacity planes and their crops.
 
-use serde::Deserialize;
+use crate::document_dimensions::{EDITING_SIDE, GRID};
+use serde::{Deserialize, Serialize};
 
 const INVALID: &str = "不透明度预览图层数据无效";
+
+const VERTEX: &str = "#version 300 es
+out vec2 uv;
+void main(){
+  uv=vec2(gl_VertexID==1 ? 2.0 : 0.0,gl_VertexID==2 ? 2.0 : 0.0);
+  gl_Position=vec4(uv*2.0-1.0,0.0,1.0);
+}";
 
 const HEADER: &str = "#version 300 es
 precision highp float;
@@ -38,18 +46,20 @@ const OUTPUT: &str = r#"
 }"#;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Request {
     planes: Vec<Plane>,
-    metadata: Vec<Option<Texture>>,
+    fill: String,
+    packet_length: usize,
 }
 
 #[derive(Deserialize)]
 struct Plane {
     mode: Mode,
-    opacity: Option<String>,
+    opacity: Option<f64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Mode {
     Normal,
@@ -60,16 +70,39 @@ enum Mode {
 }
 
 #[derive(Deserialize)]
-struct Texture {
-    #[serde(rename = "box")]
-    bounds: Option<[u32; 4]>,
+#[serde(untagged)]
+enum Entry {
+    Raster {
+        #[serde(rename = "box")]
+        bounds: [usize; 4],
+        length: usize,
+    },
+    Uniform {
+        opacity: f64,
+    },
+}
+
+#[derive(Serialize)]
+struct Upload {
+    unit: usize,
+    sampler: String,
+    start: usize,
+    end: usize,
+}
+
+#[derive(Serialize)]
+pub(super) struct Packet {
+    vertex: &'static str,
+    fragment: String,
+    fill: [f64; 3],
+    uploads: Vec<Upload>,
 }
 
 fn stage(plane: &Plane, pixel: &str) -> Result<String, &'static str> {
     let blend = match plane.mode {
         Mode::Normal => return Ok(format!("{{\n      vec4 p={pixel};\n      if(p.a>0.0)result=p.a*vec4(linearRGB(p.rgb),1.0)+result*(1.0-p.a);\n    }}")),
         Mode::Invert => {
-            let opacity = plane.opacity.as_deref().and_then(|value| value.parse::<f64>().ok())
+            let opacity = plane.opacity
                 .filter(|value| (0.0..=1.0).contains(value)).ok_or(INVALID)?;
             // The original decimal formatting rounded exact halfway values up.
             let rounded = if opacity * 512.0 % 2.0 == 1.0 { opacity.next_up() } else { opacity };
@@ -93,34 +126,93 @@ fn stage(plane: &Plane, pixel: &str) -> Result<String, &'static str> {
     ))
 }
 
-pub(super) fn fragment(input: &[u8]) -> Result<String, &'static str> {
+pub(super) fn header_end(bytes: &[u8], packet_length: usize) -> Option<usize> {
+    let length = usize::try_from(u32::from_le_bytes(bytes.try_into().ok()?)).ok()?;
+    length.checked_add(4).filter(|end| *end <= packet_length)
+}
+
+pub(super) fn prepare(input: &[u8], metadata: &[u8]) -> Result<Packet, &'static str> {
     let request: Request = serde_json::from_slice(input).map_err(|_| INVALID)?;
-    if request.planes.len() != request.metadata.len() {
+    let entries: Vec<Option<Entry>> = serde_json::from_slice(metadata).map_err(|_| INVALID)?;
+    let rgb = request
+        .fill
+        .strip_prefix('#')
+        .filter(|hex| hex.len() == 6)
+        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+        .ok_or(INVALID)?;
+    let fill = [16, 8, 0].map(|shift| f64::from((rgb >> shift) & 255) / 255.0);
+    if request.planes.len() != entries.len() {
         return Err(INVALID);
     }
+    let mut offset = 4 + metadata.len();
+    let mut uploads = Vec::new();
     let mut declarations = Vec::new();
     let mut composite = Vec::new();
-    for (i, (plane, texture)) in request.planes.iter().zip(request.metadata).enumerate() {
-        let Some(texture) = texture else {
+    for (i, (plane, entry)) in request.planes.iter().zip(entries).enumerate() {
+        let Some(entry) = entry else {
             declarations.push(String::new());
             composite.push(String::new());
             continue;
         };
-        let pixel = if let Some([x, y, width, height]) = texture.bounds {
-            declarations.push(format!("uniform sampler2D t{i};"));
-            format!("plane(t{i},xy,ivec4({x},{y},{width},{height}))")
-        } else {
-            declarations.push(String::new());
-            String::from("vec4(1.0)")
+        let pixel = match entry {
+            Entry::Raster {
+                bounds: [x, y, width, height],
+                length,
+            } => {
+                let valid = |origin: usize, size: usize| {
+                    size > 0
+                        && origin
+                            .checked_add(size)
+                            .is_some_and(|end| end <= EDITING_SIDE as usize)
+                };
+                if length == 0 || !valid(x, width) || !valid(y, height) {
+                    return Err(INVALID);
+                }
+                let end = offset
+                    .checked_add(length)
+                    .filter(|&end| end <= request.packet_length)
+                    .ok_or(INVALID)?;
+                let sampler = format!("t{i}");
+                declarations.push(format!("uniform sampler2D {sampler};"));
+                let pixel = format!("plane({sampler},xy,ivec4({x},{y},{width},{height}))");
+                uploads.push(Upload {
+                    unit: i,
+                    sampler,
+                    start: offset,
+                    end,
+                });
+                offset = end;
+                pixel
+            }
+            Entry::Uniform { opacity }
+                if matches!(plane.mode, Mode::Invert) && (0.0..=1.0).contains(&opacity) =>
+            {
+                declarations.push(String::new());
+                String::from("vec4(1.0)")
+            }
+            Entry::Uniform { .. } => return Err(INVALID),
         };
         composite.push(stage(plane, &pixel)?);
     }
-    Ok([
+    if offset != request.packet_length {
+        return Err(INVALID);
+    }
+    let fragment = [
         HEADER,
         &declarations.join("\n"),
         FUNCTIONS,
         &composite.join("\n"),
         OUTPUT,
     ]
-    .concat())
+    .concat();
+    Ok(Packet {
+        vertex: VERTEX,
+        fragment,
+        uploads,
+        fill,
+    })
+}
+
+pub(super) fn display_size([width, height]: [f64; 2], ratio: f64) -> [f64; 2] {
+    [width, height].map(|side| (side * ratio).ceil().clamp(1.0, GRID))
 }
