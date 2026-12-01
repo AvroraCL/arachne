@@ -102,6 +102,17 @@ pub fn prepare_document_asset(input: impl Read, folder: &Path) -> Result<Asset> 
     stage_project_png(&file, folder)
 }
 
+pub fn prepare_document_selection(input: impl Read, folder: &Path, output: impl Write) -> Result<()> {
+    let mut request: Request = serde_json::from_reader(input)?;
+    let selection = request.image_selection_sample.ok_or("选区修改参数无效")?;
+    if request.live_resolution != EDITING_SIDE {
+        return Err("图像预览尺寸无效".into());
+    }
+    request.document.merge_documents();
+    render_composed_selection(&request.document, selection, request.live_resolution)?
+        .stage(folder, output)
+}
+
 #[derive(Deserialize)]
 struct PreviewJob {
     id: u64,
@@ -224,7 +235,7 @@ fn render(mut request: Request, mut output: impl Write) -> Result<()> {
     } else if let Some(tile) = request.image_brush_tile {
         output.write_all(&render_brush_preview(drawing, &tile.layer_id, tile.window)?)?;
     } else if let Some(selection) = request.image_selection_sample {
-        output.write_all(&render_composed_selection(drawing, selection, resolution)?)?;
+        render_composed_selection(drawing, selection, resolution)?.write_reply(&mut output)?;
     } else if let Some(view) = request.image_edge_view {
         output.write_all(&render_edge_view(drawing, resolution, view)?)?;
     } else if let Some(planes) = request.image_opacity_planes {

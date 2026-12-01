@@ -28,8 +28,8 @@ import {ROOT,list,read,commit,forkProject,projectDir,hash,atomic} from './store.
 import {resolveSource} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
 import {seedGlbSlotMaps,installGlbRegistration} from './model-registration.mjs';
-import {planMeshMapOperation,installProjectSlotAssets,describeProjectPng,installProjectPng,checkProjectPngSnapshot,publishProjectPreparedAssets,
-  describeProjectFont,validProjectFont,installProjectFont} from './project-transaction.mjs';
+import {planMeshMapOperation,installProjectSlotAssets,checkProjectPngSnapshot,publishProjectPreparedAssets,
+  validProjectFont,publishProjectFont} from './project-transaction.mjs';
 import {primitiveRegistration} from './primitive-model.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
 import {renderSceneObjects} from './render-scene-objects.mjs';
@@ -572,20 +572,13 @@ export function imageLayoutProbeInput(doc,request){
   input.imageLayoutProbe={layerIds};
   return input;
 }
-function describePng(doc,bytes,name,limit=24){
-  const png=describeProjectPng(bytes,limit*1024*1024);
-  if(!png)throw Error('素材须为完整的 PNG，且不超过 '+limit+' MiB 和 8192 像素宽高');
-  return {...describePaintAsset(doc,png,name),bytes};
-}
 function describePaintAsset(doc,{id,width,height},name){
   const file='paint-'+id+'.png',existing=asset(doc,id),label=String(name||'PNG').trim().slice(0,100)||'PNG';
   const entry={...(existing||{id,file,sha256:id,name:label}),width,height};
   return {entry,existing,label};
 }
-function ensurePaintAsset(doc,{entry,existing,bytes,staging}){
-  const folder=projectDir(doc.id);
-  const installed=staging?publishProjectPreparedAssets(folder,staging,[[entry.id,entry.file,!!existing]]):
-    installProjectPng(folder,entry,existing,bytes);
+function ensurePaintAsset(doc,{entry,existing,staging}){
+  const installed=publishProjectPreparedAssets(projectDir(doc.id),staging,[[entry.id,entry.file,!!existing]]);
   if(!installed)throw Error('涂装素材路径无效');
 }
 async function withPaintAssetStage(doc,consume){
@@ -692,17 +685,21 @@ export async function sampleImageSelection(doc,request,{signal}={}){
     input.assets={...coverageAssets,...Object.fromEntries([...ids].map(id=>[id,assetPath(doc,id)]))};
     if(ancestors)alphaInput={base,ancestors};
   }else Object.assign(input.assets,coverageAssets);
-  const result=await livePaint({...input,imageSelectionSample:{source,point,tolerance,contiguous,operation,previous,pixels,candidate,transform,edge,
+  const imageSelectionSample={source,point,tolerance,contiguous,operation,previous,pixels,candidate,transform,edge,
     ...(pen?{path:curve,feather}:{}),...(source==='mask'?{maskId:layerId}:{}),
-    ...(alphaInput?{alphaInput}:{})}},{signal});
-  signal?.throwIfAborted();
-  const latest=read(doc.id);
-  if(latest.revision!==revision)throw revisionError(latest);
-  const length=result.readUInt32BE(0),outline=JSON.parse(result.toString('utf8',4,4+length));
-  if(!outline)return null;
-  const png=describePng(doc,result.subarray(4+length),'选区覆盖图',24);
-  ensurePaintAsset(doc,png);
-  return {...outline,coverage:png.entry.id};
+    ...(alphaInput?{alphaInput}:{})};
+  return withPaintAssetStage(doc,async stage=>{
+    const result=await livePaint({...input,imageSelectionSample},{signal,assetStage:stage});
+    signal?.throwIfAborted();
+    const latest=read(doc.id);
+    if(latest.revision!==revision)throw revisionError(latest);
+    const selection=JSON.parse(result);
+    if(!selection)return null;
+    const {asset,...outline}=selection;
+    const png=stagedPaintAsset(latest,stage,asset,'选区覆盖图');
+    ensurePaintAsset(latest,png);
+    return {...outline,coverage:png.entry.id};
+  });
 }
 export async function bakeImageLayers(doc,request,{signal}={}){
   const {revision,documentId,action,layerIds,newLayerId}=fields(request,['revision','documentId','action','layerIds','newLayerId']);
@@ -765,15 +762,15 @@ export async function meshMapOperation(doc,request,operation,signal,highModel){
   }finally{await fsp.rm(scratch,{recursive:true,force:true});}
 }
 
-async function runImageIntake(args,input){
+async function runAssetIntake(args,input){
   const task=renderTextFile(paintToolsExecutable(),args,{windowsHide:true,timeout:90000,maxBuffer:64*1024});
   const writing=input===undefined?Promise.resolve():pipeline(Readable.from(input),task.child.stdin);
   const [result,sent]=await Promise.allSettled([task,writing]);
   if(result.status==='rejected'){
     const error=result.reason,reason=error.stderr?.trim().split(/\r?\n/).at(-1)||error.message;
-    throw Error(reason&&/^(?:ICC |[\u4e00-\u9fff])/.test(reason)?reason:'图片转换失败',{cause:error});
+    throw Error(reason&&/^(?:ICC |[\u4e00-\u9fff])/.test(reason)?reason:'素材处理失败',{cause:error});
   }
-  if(sent.status==='rejected')throw Error('无法提交图片',{cause:sent.reason});
+  if(sent.status==='rejected')throw Error('无法提交素材',{cause:sent.reason});
   return JSON.parse(result.value.stdout);
 }
 
@@ -781,7 +778,7 @@ async function prepareImageFiles(command,files,scratch,upload){
   const manifest=path.join(scratch,'maps.json');
   await fsp.writeFile(manifest,JSON.stringify(files),{flag:'wx'});
   const args=[command,manifest,upload?String(Buffer.byteLength(upload[0])):'--owned'];
-  const converted=await runImageIntake(args,upload);
+  const converted=await runAssetIntake(args,upload);
   if(!Array.isArray(converted)||converted.length!==files.length)throw Error('图片转换结果不完整');
   return converted;
 }
@@ -862,7 +859,7 @@ export async function importPaint(doc,request){
   const {revision,name,data}=request;
   if(doc.revision!==revision)throw revisionError(doc);
   return withPaintAssetStage(doc,async stage=>{
-    const asset=await runImageIntake(['prepare-png-upload',stage],[typeof data==='string'?data:'']);
+    const asset=await runAssetIntake(['prepare-png-upload',stage],[typeof data==='string'?data:'']);
     const current=read(doc.id);
     return applyImportedPaint(current,request,stagedPaintAsset(current,stage,asset,name));
   });
@@ -899,25 +896,25 @@ function applyImportedPaint(doc,{revision,maskLayerId,placement,nodeId,materialI
   });
 }
 const renderTextFile=promisify(execFile);
-export function importPaintFont(doc,request){
+export async function importPaintFont(doc,request){
   const {revision,name,data}=fields(request,['revision','name','data']);
   if(doc.revision!==revision)throw revisionError(doc);
-  const bytes=typeof data==='string'?Buffer.from(data,'base64'):Buffer.alloc(0);
-  const font=describeProjectFont(typeof name==='string'?name:null,bytes);
-  if(font==='invalidUpload')throw Error('请选择有效的 TTF 或 OTF 字体（最大 32 MiB）');
-  if(font==='invalidMetadata')throw Error('无法读取该字体的家族、字形或字重');
-  if(!font||font==='invalidRecord')throw Error('工程字体登记无效');
-  const {id,...entry}=font;
-  const registered=textFontRegistry(doc)[id];
-  const current=read(doc.id);
-  if(current.revision!==revision)throw revisionError(current);
-  if(!installProjectFont(projectDir(doc.id),id,registered?.file??entry.file,registered,bytes))throw Error('工程字体登记无效');
-  const document=registered?current:commit(doc.id,revision,next=>{
-    next.paint.textFonts??={};
-    next.paint.textFonts[id]=entry;
-    return next;
-  },'添加工程字体');
-  return {document,id};
+  return withPaintAssetStage(doc,async stage=>{
+    const args=['prepare-font-upload',stage,typeof name==='string'?name:''];
+    const {id,...entry}=await runAssetIntake(args,[typeof data==='string'?data:'']);
+    const current=read(doc.id);
+    if(current.revision!==revision)throw revisionError(current);
+    const registered=textFontRegistry(current)[id];
+    if(!publishProjectFont(projectDir(doc.id),{
+      staging:path.basename(stage),id,source:entry.file,destination:registered?.file??entry.file,existing:!!registered
+    }))throw Error('工程字体登记无效');
+    const document=registered?current:commit(doc.id,revision,next=>{
+      next.paint.textFonts??={};
+      next.paint.textFonts[id]=entry;
+      return next;
+    },'添加工程字体');
+    return {document,id};
+  });
 }
 function withRenderedText(doc,style,consume,signal){
   return withPaintAssetStage(doc,async stage=>{

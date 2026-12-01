@@ -41,7 +41,22 @@ struct Plan {
 }
 
 fn plan(request: Request) -> Option<Plan> {
+    let selection = request.selection.as_ref();
+    let direct = selection.is_some_and(|selection| match selection.source.as_deref() {
+        Some("path") => true,
+        Some("refine") => !selection.has_layer,
+        _ => false,
+    });
     if request.asset_stage {
+        if request.image && selection.is_some() {
+            return Some(Plan {
+                command: if direct { "prepare-image-selection" } else { "prepare-composed-selection" },
+                exact: false,
+                min_bytes: 4,
+                max_bytes: crate::live_frame::MAX_BODY,
+                overflow: "选区快照记录过大",
+            });
+        }
         return (request.image && request.png).then_some(Plan {
             command: "prepare-image-asset",
             exact: false,
@@ -50,14 +65,9 @@ fn plan(request: Request) -> Option<Plan> {
             overflow: "图像快照素材记录无效",
         });
     }
-    let selection = request.selection.as_ref();
     let command = if request.export {
         "image-export"
-    } else if selection.is_some_and(|selection| match selection.source.as_deref() {
-        Some("path") => true,
-        Some("refine") => !selection.has_layer,
-        _ => false,
-    }) {
+    } else if direct {
         "image-selection"
     } else if request.image {
         "image-preview"

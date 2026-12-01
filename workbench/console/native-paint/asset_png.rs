@@ -143,6 +143,7 @@ impl<R: Read> Read for UploadBase64<R> {
 pub(crate) fn decode_upload(
     input: impl Read,
     path: &Path,
+    limit: u64,
     invalid: &'static str,
     too_large: &'static str,
 ) -> Result<()> {
@@ -155,7 +156,6 @@ pub(crate) fn decode_upload(
         .with_decode_padding_mode(DecodePaddingMode::Indifferent)
         .with_decode_allow_trailing_bits(true);
     let engine = general_purpose::GeneralPurpose::new(&alphabet::STANDARD, config);
-    let limit = crate::icc_upload::UPLOAD_LIMIT as u64;
     let mut decoded = DecoderReader::new(UploadBase64(input), &engine).take(limit + 1);
     let mut output = BufWriter::new(fs::OpenOptions::new().create_new(true).write(true).open(path)?);
     let length = match io::copy(&mut decoded, &mut output) {
@@ -169,8 +169,21 @@ pub(crate) fn decode_upload(
 
 pub fn prepare_png_upload(input: impl Read, scratch: &Path) -> Result<Asset> {
     let source = scratch.join("source.png");
-    decode_upload(input, &source, PNG_UPLOAD_ERROR, PNG_UPLOAD_ERROR)?;
+    decode_upload(input, &source, crate::icc_upload::UPLOAD_LIMIT as u64, PNG_UPLOAD_ERROR, PNG_UPLOAD_ERROR)?;
     stage_project_png(&source, scratch).map_err(|error| {
         if error.to_string() == INVALID_ASSET_PNG { PNG_UPLOAD_ERROR.into() } else { error }
     })
+}
+
+pub fn prepare_font_upload(input: impl Read, scratch: &Path, name: &str, output: impl Write) -> Result<()> {
+    use arachne_project_transaction::{describe_font, FONT_UPLOAD_LIMIT, INVALID_FONT_UPLOAD};
+
+    let source = scratch.join("font");
+    decode_upload(input, &source, FONT_UPLOAD_LIMIT, INVALID_FONT_UPLOAD, INVALID_FONT_UPLOAD)?;
+    let font = describe_font(name, &fs::read(&source)?)?;
+    let prepared = scratch.join("prepared");
+    fs::create_dir(&prepared)?;
+    fs::rename(source, prepared.join(&font.file))?;
+    serde_json::to_writer(output, &font)?;
+    Ok(())
 }

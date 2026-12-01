@@ -54,6 +54,7 @@ mod preview_queue;
 mod preview_reply;
 #[cfg(not(target_arch = "wasm32"))]
 mod project_assets;
+#[cfg(target_arch = "wasm32")]
 mod png_header;
 #[cfg(not(target_arch = "wasm32"))]
 mod project_catalog;
@@ -74,7 +75,9 @@ pub use transaction::*;
 #[cfg(not(target_arch = "wasm32"))]
 mod storage;
 #[cfg(not(target_arch = "wasm32"))]
-pub use storage::{publish_project, run, run_asset_upload};
+pub use storage::{publish_project, run};
+#[cfg(not(target_arch = "wasm32"))]
+pub use project_assets::{describe_font, PreparedFont, FONT_UPLOAD_LIMIT, INVALID_FONT_UPLOAD};
 #[cfg(not(target_arch = "wasm32"))]
 pub use font_registration::valid_font_entry;
 

@@ -203,12 +203,6 @@ function runStorage(args,input){
 export const callProjectStorage=(folder,action,args)=>
   runStorage(['project-storage',folder],JSON.stringify([action,args]));
 
-const uploadProjectAsset=(folder,action,args,bytes)=>
-  runStorage(['project-asset-upload',folder,action,JSON.stringify(args),String(bytes.length)],bytes);
-
-export const describeProjectPng=(bytes,limit)=>uploadProjectAsset('.','describe-png',limit,bytes);
-export const installProjectPng=(folder,{id,file},existing,bytes)=>
-  uploadProjectAsset(folder,'install-png',{id,file,existing:Boolean(existing)},bytes);
 export const publishProjectPreparedAssets=(folder,staging,assets)=>
   callProjectStorage(folder,'publish-assets',[staging,assets]);
 export const installProjectSlotAssets=(folder,stage,files)=>
@@ -216,11 +210,9 @@ export const installProjectSlotAssets=(folder,stage,files)=>
 export const checkProjectPngSnapshot=(folder,id,grayscale)=>
   callProjectFileKernel(folder,'project_png_snapshot',0,Buffer.from(JSON.stringify([id,grayscale])),
     bytes=>JSON.parse(bytes.toString('utf8')));
-export const describeProjectFont=(name,bytes)=>uploadProjectAsset('.','describe-font',name,bytes);
 export const validProjectFont=(id,entry)=>
   callProjectKernel('project_font_check',0,Buffer.from(JSON.stringify([id,entry])),()=>true);
-export const installProjectFont=(folder,id,file,existing,bytes)=>
-  uploadProjectAsset(folder,'install-font',{id,file,existing:Boolean(existing)},bytes);
+export const publishProjectFont=(folder,descriptor)=>callProjectStorage(folder,'publish-font',descriptor);
 
 export const listProjectRecords=(folder,includeSource=false)=>callProjectStorage(folder,'catalog',includeSource);
 

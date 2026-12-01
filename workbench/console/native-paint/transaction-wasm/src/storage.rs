@@ -67,16 +67,6 @@ pub fn run(root: &Path) -> io::Result<()> {
     write_reply(call(root, &request))
 }
 
-pub fn run_asset_upload(root: &Path, action: &str, args: &[u8], length: usize) -> io::Result<()> {
-    let mut data = Vec::new();
-    data.try_reserve_exact(length).map_err(io::Error::other)?;
-    data.resize(length, 0);
-    io::stdin().lock().read_exact(&mut data)?;
-    write_reply(call_in(root, action, || {
-        Ok(project_assets::request(action, args, &data))
-    }))
-}
-
 pub fn publish_project(root: &Path, stage: &str, project: &[u8]) -> io::Result<()> {
     call_in(root, "publish", || {
         files::publish_new(stage.as_bytes(), project).map(|_| None)
@@ -121,7 +111,7 @@ fn execute(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
         "job-publish" | "job-change" | "job-snapshot" | "job-interrupt" => {
             job_records::request(action, args)
         }
-        "publish-assets" | "publish-slot-assets" => Ok(project_assets::request(action, args, &[])),
+        "publish-assets" | "publish-font" | "publish-slot-assets" => Ok(project_assets::request(action, args)),
         "save" | "publish" | "replace" => {
             let (left, right): (String, String) =
                 serde_json::from_slice(args).map_err(|_| Failure::Invalid)?;

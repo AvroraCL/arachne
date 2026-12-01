@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {crc32,deflateSync} from 'node:zlib';
-import {callProjectStorage,checkProjectPngSnapshot,describeProjectPng,installProjectPng,listProjectRecords,
-  describeProjectFont,validProjectFont,installProjectFont,publishNewProject,recoverProjectTransaction,
+import {paintToolsPath} from '../paint-tools.mjs';
+import {callProjectStorage,checkProjectPngSnapshot,listProjectRecords,publishProjectPreparedAssets,
+  publishProjectFont,validProjectFont,publishNewProject,recoverProjectTransaction,
   readProjectRecord,replaceJsonFile,saveProjectTransaction} from '../project-transaction.mjs';
 
 const before={id:'p',revision:3,paint:{layers:[]}};
@@ -208,37 +210,53 @@ function pngFixtures(){
   return image;
 }
 
-test('PNG intake preserves the asset digest, validates CRC and refuses partial or oversized uploads',()=>{
-  const image=pngFixtures(),sha256=createHash('sha256').update(image).digest('hex');
-  assert.deepEqual(describeProjectPng(image,image.length),{id:sha256,width:1,height:1});
-  assert.equal(describeProjectPng(image,image.length-1),undefined);
+function prepareUpload(dir,command,input,...args){
+  const folder=fs.mkdtempSync(path.join(dir,'.file-import-'));
+  const staging=path.basename(folder);
+  const result=spawnSync(paintToolsPath(),[command,folder,...args],{input,encoding:'utf8',windowsHide:true});
+  if(result.error)throw result.error;
+  return {folder,staging,asset:result.status===0?JSON.parse(result.stdout):undefined,error:result.stderr};
+}
+
+test('PNG intake preserves the asset digest, validates CRC and refuses partial or oversized uploads',t=>{
+  const {dir}=fixture(t),image=pngFixtures(),sha256=createHash('sha256').update(image).digest('hex');
+  const input=image.toString('base64url').replace(/.{20}/g,'$&\n');
+  const upload=prepareUpload(dir,'prepare-png-upload',input);
+  assert.deepEqual(upload.asset,{id:sha256,width:1,height:1});
+  assert.deepEqual(fs.readFileSync(path.join(upload.folder,'prepared','paint-'+sha256+'.png')),image);
   const corrupt=Buffer.from(image);
   corrupt[41]^=1;
-  for(const bytes of [corrupt,image.subarray(0,-1),Buffer.concat([image,Buffer.of(0)])])
-    assert.equal(describeProjectPng(bytes,image.length+4),undefined);
+  for(const bytes of [corrupt,image.subarray(0,-1),Buffer.concat([image,Buffer.of(0)]),Buffer.alloc(24*1024*1024+1)]){
+    const failure=prepareUpload(dir,'prepare-png-upload',bytes.toString('base64'));
+    assert.equal(failure.asset,undefined);
+    assert.match(failure.error,/完整的 PNG/);
+  }
 });
 
 test('PNG assets are installed atomically, can repair existing files, and verify snapshot headers',t=>{
   const {dir}=fixture(t),image=pngFixtures();
-  const entry=describeProjectPng(image,image.length);
+  const prepare=()=>prepareUpload(dir,'prepare-png-upload',image.toString('base64'));
+  const first=prepare(),entry=first.asset;
   entry.file='paint-'+entry.id+'.png';
+  const install=(upload,existing,file=entry.file)=>publishProjectPreparedAssets(dir,upload.staging,[[entry.id,file,existing]]);
   const destination=path.join(dir,'assets',entry.file);
-  assert.equal(installProjectPng(dir,entry,false,image),true);
+  assert.equal(install(first,false),true);
   assert.deepEqual(fs.readFileSync(destination),image);
-  assert.equal(installProjectPng(dir,{...entry,file:'../other.png'},false,image),undefined);
+  const second=prepare();
+  assert.equal(install(second,false,'../other.png'),undefined);
   assert.equal(checkProjectPngSnapshot(dir,'../bad',true),'invalidId');
   assert.equal(checkProjectPngSnapshot(dir,entry.id,true),'invalidPng');
-  assert.equal(installProjectPng(dir,entry,true,image),true);
+  assert.equal(install(second,true),true);
   fs.unlinkSync(destination);
   fs.mkdirSync(destination);
   const blocked=path.join(destination,'keep');
   fs.writeFileSync(blocked,'previous content');
-  assert.throws(()=>installProjectPng(dir,entry,false,image));
+  assert.throws(()=>install(second,false));
   assert.equal(fs.readFileSync(blocked,'utf8'),'previous content');
   assert.ok(!fs.readdirSync(dir).some(name=>name.startsWith('.save-')));
   fs.rmSync(destination,{recursive:true});
   fs.writeFileSync(destination,'damaged');
-  assert.equal(installProjectPng(dir,entry,true,image),true);
+  assert.equal(install(second,true),true);
   assert.deepEqual(fs.readFileSync(destination),image);
   fs.unlinkSync(destination);
   assert.equal(checkProjectPngSnapshot(dir,entry.id,true),'missing');
@@ -255,18 +273,23 @@ test('PNG assets are installed atomically, can repair existing files, and verify
 test('project font intake preserves metadata and restores the registered filename',t=>{
   const {dir}=fixture(t);
   const bytes=fs.readFileSync(new URL('../public/fonts/ibm-plex-mono/IBMPlexMono-Bold.ttf',import.meta.url));
-  const {id,...entry}=describeProjectFont('Plex “粗体” "等宽".TTF',bytes);
+  const prepare=(name,input=bytes)=>prepareUpload(dir,'prepare-font-upload',input.toString('base64'),name);
+  const source=prepare('Plex “粗体” "等宽".TTF');
+  const {id,...entry}=source.asset;
   assert.equal(id,createHash('sha256').update(bytes).digest('hex'));
   assert.deepEqual(entry,{file:'font-'+id+'.ttf',family:'IBM Plex Mono',style:'Bold',weight:700,italic:false,weights:[[700,'Bold']]});
   assert.equal(validProjectFont(id,entry),true);
   assert.equal(validProjectFont(id,{...entry,weights:[[400,'Regular']]}),undefined);
   assert.equal(validProjectFont(id,{...entry,extra:true}),undefined);
-  assert.equal(describeProjectFont('损坏.ttf',bytes.subarray(0,12)),'invalidMetadata');
-  assert.equal(describeProjectFont('错误.png',bytes),'invalidUpload');
+  assert.match(prepare('损坏.ttf',bytes.subarray(0,12)).error,/无法读取该字体的家族/);
+  assert.match(prepare('错误.png').error,/请选择有效的 TTF 或 OTF/);
   const legacyFile='font-'+id+'.otf';
   assert.equal(validProjectFont(id,{...entry,file:legacyFile}),true);
-  assert.equal(installProjectFont(dir,id,'../font.ttf',false,bytes),undefined);
-  assert.equal(installProjectFont(dir,id,legacyFile,true,bytes),true);
+  const publish=(destination,existing)=>publishProjectFont(dir,{
+    staging:source.staging,id,source:entry.file,destination,existing
+  });
+  assert.equal(publish('../font.ttf',false),undefined);
+  assert.equal(publish(legacyFile,true),true);
   assert.ok(fs.readFileSync(path.join(dir,'assets',legacyFile)).equals(bytes));
   assert.ok(!fs.existsSync(path.join(dir,'assets',entry.file)));
 });

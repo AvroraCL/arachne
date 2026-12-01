@@ -107,6 +107,10 @@ fn main() -> ExitCode {
             arachne_paint::write_document_export(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command] if command == "image-selection" =>
             arachne_paint::write_selection_reply(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
+        [command, folder] if command == "prepare-image-selection" =>
+            arachne_paint::prepare_selection_asset(io::stdin().lock(), Path::new(folder), io::stdout().lock()),
+        [command, folder] if command == "prepare-composed-selection" =>
+            arachne_paint::prepare_document_selection(io::stdin().lock(), Path::new(folder), io::stdout().lock()),
         [command] if command == "image-selection-preview" =>
             arachne_paint::write_selection_preview(io::stdin().lock(), io::BufWriter::new(io::stdout().lock())),
         [command, kernel, required @ ..] if command == "check-runtime" => {
@@ -203,6 +207,10 @@ fn main() -> ExitCode {
         [command, path] if command == "asset-thumbnail" => arachne_paint::asset_thumbnail(Path::new(path))
             .and_then(|png| io::stdout().lock().write_all(&png).map_err(Into::into)),
         [command, path] if command == "font-metadata" => arachne_paint::write_font_metadata(Path::new(path), io::stdout().lock()),
+        [command, folder, name] if command == "prepare-font-upload" =>
+            arachne_paint::asset_png::prepare_font_upload(
+                io::stdin().lock(), Path::new(folder), name.to_str().unwrap_or_default(), io::stdout().lock(),
+            ),
         [command, config] if command == "glb-maps" => arachne_paint::extract_glb_texture_maps(Path::new(config))
             .and_then(|names| serde_json::to_writer(io::stdout().lock(), &names).map_err(Into::into)),
         [command, config] if command == "glb-slot-maps" => arachne_paint::seed_glb_slot_maps(Path::new(config))
@@ -296,17 +304,6 @@ fn main() -> ExitCode {
             let color = color.first().and_then(|value| value.to_str());
             arachne_paint::extract_mesh_mask(Path::new(source), mode, color).map_err(Into::into)
                 .and_then(|png| std::fs::write(Path::new(output), png).map_err(Into::into))
-        }
-        [command, folder, action, metadata, length] if command == "project-asset-upload" => {
-            let request = action.to_str().zip(metadata.to_str())
-                .zip(length.to_str().and_then(|length| length.parse::<usize>().ok()));
-            match request {
-                Some(((action, metadata), length)) =>
-                    arachne_project_transaction::run_asset_upload(
-                        Path::new(folder), action, metadata.as_bytes(), length,
-                    ).map_err(Into::into),
-                None => Err("工程素材请求无效".into()),
-            }
         }
         [command, folder] if command == "project-fork" =>
             project_fork::run(Path::new(folder), io::stdin().lock(), io::stdout().lock()).map_err(Into::into),

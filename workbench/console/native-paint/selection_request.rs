@@ -1,6 +1,7 @@
 //! Execute drawing selections that do not require a composed image.
 
 use crate::{
+    asset_png::{stage_project_png, Asset},
     bicubic_resize, byte_mask, document_png,
     document_raster::{drawing_canvas, render_document, with_layer_mask, DocumentInput, OutputFrame},
     edge, filters, framed_document::pack_frame, local_edge, morphology, path_selection,
@@ -15,8 +16,8 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     fs,
-    io::{Read, Write},
-    path::PathBuf,
+    io::{BufWriter, Read, Write},
+    path::{Path, PathBuf},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -461,7 +462,7 @@ struct Coverage {
     outline: Outline,
 }
 
-pub fn write_selection_reply(input: impl Read, mut output: impl Write) -> Result<()> {
+fn read_selection(input: impl Read) -> Result<SelectionRaster> {
     let config: Request = serde_json::from_reader(input)?;
     let size = config.grid.size;
     if !(1..=DOCUMENT_SIZE).contains(&size) || config.frame[2] <= 0.0 || config.frame[3] <= 0.0 {
@@ -469,31 +470,78 @@ pub fn write_selection_reply(input: impl Read, mut output: impl Write) -> Result
     }
     let mut pixels = config.render()?;
     clip(&mut pixels, size, raster_frame(size, config.frame));
-    encode_reply(&pixels, size, &mut output)
+    Ok(SelectionRaster { size, pixels })
 }
 
-fn encode_reply(pixels: &[u8], size: usize, mut output: impl Write) -> Result<()> {
-    let [top, bottom, left, right] =
-        filters::alpha_bounds_from_rows(pixels.chunks_exact(size), size, size, 1);
-    if bottom == 0 {
-        output.write_all(b"\0\0\0\x04null")?;
-        return Ok(output.flush()?);
+pub fn write_selection_reply(input: impl Read, output: impl Write) -> Result<()> {
+    read_selection(input)?.write_reply(output)
+}
+
+pub fn prepare_selection_asset(input: impl Read, folder: &Path, output: impl Write) -> Result<()> {
+    read_selection(input)?.stage(folder, output)
+}
+
+pub(crate) struct SelectionRaster {
+    size: usize,
+    pixels: Vec<u8>,
+}
+
+impl SelectionRaster {
+    fn coverage(&self) -> Result<Option<Coverage>> {
+        let Self { size, pixels } = self;
+        let size = *size;
+        let [top, bottom, left, right] =
+            filters::alpha_bounds_from_rows(pixels.chunks_exact(size), size, size, 1);
+        if bottom == 0 {
+            return Ok(None);
+        }
+        let mut path = Vec::new();
+        selection_masks::write_outline(pixels, size, top, left, &mut path)?;
+        Ok(Some(Coverage {
+            rect: [left, top, right, bottom].map(|edge| edge as f64 / size as f64),
+            outline: Outline {
+                size: selection_masks::PROXY,
+                path: String::from_utf8(path)?,
+            },
+        }))
     }
-    let mut path = Vec::new();
-    selection_masks::write_outline(pixels, size, top, left, &mut path)?;
-    let meta = serde_json::to_vec(&Coverage {
-        rect: [left, top, right, bottom].map(|edge| edge as f64 / size as f64),
-        outline: Outline {
-            size: selection_masks::PROXY,
-            path: String::from_utf8(path)?,
-        },
-    })?;
-    output.write_all(&(meta.len() as u32).to_be_bytes())?;
-    output.write_all(&meta)?;
-    let mut info = png::Info::with_size(size as u32, size as u32);
-    info.color_type = png::ColorType::Grayscale;
-    document_png::encode_scanlines(info, &mut output, |writer| writer.write_all(pixels))?;
-    Ok(output.flush()?)
+
+    fn write_png(&self, mut output: impl Write) -> Result<()> {
+        let mut info = png::Info::with_size(self.size as u32, self.size as u32);
+        info.color_type = png::ColorType::Grayscale;
+        document_png::encode_scanlines(info, &mut output, |writer| writer.write_all(&self.pixels))?;
+        Ok(output.flush()?)
+    }
+
+    pub(crate) fn write_reply(&self, mut output: impl Write) -> Result<()> {
+        let coverage = self.coverage()?;
+        let meta = serde_json::to_vec(&coverage)?;
+        output.write_all(&(meta.len() as u32).to_be_bytes())?;
+        output.write_all(&meta)?;
+        if coverage.is_some() {
+            self.write_png(&mut output)?;
+        }
+        Ok(output.flush()?)
+    }
+
+    pub(crate) fn stage(&self, folder: &Path, output: impl Write) -> Result<()> {
+        #[derive(Serialize)]
+        struct Staged {
+            #[serde(flatten)]
+            coverage: Coverage,
+            asset: Asset,
+        }
+        let result = if let Some(coverage) = self.coverage()? {
+            let source = folder.join("selection.png");
+            self.write_png(BufWriter::new(fs::File::create(&source)?))?;
+            let asset = stage_project_png(&source, folder)?;
+            Some(Staged { coverage, asset })
+        } else {
+            None
+        };
+        serde_json::to_writer(output, &result)?;
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -561,7 +609,7 @@ fn raster_reply<'a>(
     request: RasterRequest,
     size: usize,
     row: impl Fn(usize) -> &'a [[u8; 4]],
-) -> Result<Vec<u8>> {
+) -> Result<SelectionRaster> {
     let source = request.options.source;
     let frame = raster_frame(size, request.frame);
     let mut pixels = vec![0; size * size];
@@ -593,7 +641,7 @@ fn raster_reply<'a>(
     finish_raster_reply(request, size, pixels)
 }
 
-fn finish_raster_reply(request: RasterRequest, size: usize, mut pixels: Vec<u8>) -> Result<Vec<u8>> {
+fn finish_raster_reply(request: RasterRequest, size: usize, mut pixels: Vec<u8>) -> Result<SelectionRaster> {
     let source = request.options.source;
     let frame = raster_frame(size, request.frame);
     let mode = match request.options.operation {
@@ -615,9 +663,7 @@ fn finish_raster_reply(request: RasterRequest, size: usize, mut pixels: Vec<u8>)
         }
     }
     clip(&mut pixels, size, frame);
-    let mut reply = Vec::new();
-    encode_reply(&pixels, size, &mut reply)?;
-    Ok(reply)
+    Ok(SelectionRaster { size, pixels })
 }
 
 /// Pick and merge a color-based selection from composed RGBA8 rows.
@@ -637,7 +683,7 @@ pub unsafe extern "C" fn arachne_color_selection_reply_v1(
     length: &mut usize,
     success: &mut bool,
 ) -> *mut u8 {
-    let render = || -> Result<Vec<u8>> {
+    let render = || -> Result<SelectionRaster> {
         let request = raster_config(size, unsafe { std::slice::from_raw_parts(config, config_len) })?;
         raster_reply(request, size, |y| unsafe {
             std::slice::from_raw_parts(input.offset(y as isize * stride).cast(), size)
@@ -733,7 +779,7 @@ fn alpha_reply(
     ancestors: &[AlphaAncestor],
     mut render: impl FnMut(bool, &mut AlphaPlane<'_>) -> Result<()>,
     mut with_mask: impl FnMut(usize, &mut LayerMask<'_>) -> Result<()>,
-) -> Result<Vec<u8>> {
+) -> Result<SelectionRaster> {
     if !matches!(request.options.source, RasterSource::Alpha | RasterSource::VisibleAlpha) {
         return Err(INVALID.into());
     }
@@ -868,7 +914,7 @@ pub unsafe extern "C" fn arachne_layer_mask_selection_v1(
 
 fn mask_reply(
     request: RasterRequest, size: usize, present: bool, mask: Option<&DrawingMask>,
-) -> Result<Vec<u8>> {
+) -> Result<SelectionRaster> {
     let frame = SelectionRows::new(size, request.frame);
     let mut pixels = vec![0; size * size];
     let [left, top, right, bottom] = frame.bounds;
@@ -892,7 +938,7 @@ fn mask_reply(
 
 fn render_raster_selection(
     drawing: &DocumentInput, mut options: RasterOptions, size: usize,
-) -> Result<Vec<u8>> {
+) -> Result<SelectionRaster> {
     let id = &drawing.image_document_id;
     let documents = &drawing.embedded_documents;
     let document = documents.get(id).ok_or(INVALID)?;
@@ -956,14 +1002,19 @@ fn render_raster_selection(
 
 pub(crate) fn render_composed_selection(
     drawing: &DocumentInput, selection: ComposedSelection, size: usize,
-) -> Result<Vec<u8>> {
+) -> Result<SelectionRaster> {
     match selection {
         ComposedSelection::Raster(options) => render_raster_selection(drawing, options, size),
         ComposedSelection::Guided(options) => render_guided_selection(drawing, options, size),
     }
 }
 
-fn finish_reply(result: Result<Vec<u8>>, length: &mut usize, success: &mut bool) -> *mut u8 {
+fn finish_reply(result: Result<SelectionRaster>, length: &mut usize, success: &mut bool) -> *mut u8 {
+    let result = result.and_then(|selection| {
+        let mut reply = Vec::new();
+        selection.write_reply(&mut reply)?;
+        Ok(reply)
+    });
     *success = result.is_ok();
     let reply = result.unwrap_or_else(|error| error.to_string().into_bytes());
     *length = reply.len();
@@ -981,21 +1032,19 @@ fn guided_reply<'a>(
     request: GuidedRequest, size: usize, window: [usize; 4],
     points: &[Point], radius: usize, amount: i32, anchors: [[u8; 4]; 2], anchored: u8,
     row: impl Fn(usize) -> &'a [[u8; 4]],
-) -> Result<Vec<u8>> {
+) -> Result<SelectionRaster> {
     let grid = MaskGrid { size, assets: request.assets };
     let mut coverage = grid.mask(Some(&request.previous))?;
     if !edge::refine_guided(row, &mut coverage, window, size, points, radius, amount, anchors, anchored) {
         return Err("请在原图取样前景和背景，再拖动需要细化的边缘".into());
     }
     clip(&mut coverage, size, raster_frame(size, request.frame));
-    let mut reply = Vec::new();
-    encode_reply(&coverage, size, &mut reply)?;
-    Ok(reply)
+    Ok(SelectionRaster { size, pixels: coverage })
 }
 
 fn render_guided_selection(
     drawing: &DocumentInput, options: GuidedOptions, size: usize,
-) -> Result<Vec<u8>> {
+) -> Result<SelectionRaster> {
     let GuidedEdge { points, radius, amount, foreground, background } = options.edge;
     if !matches!(options.source, Source::Refine) || size != DOCUMENT_SIZE
         || !(1..=2048).contains(&points.len()) || !(2..=512).contains(&radius)
@@ -1063,7 +1112,7 @@ pub unsafe extern "C" fn arachne_guided_selection_v1(
     anchors: &[[u8; 4]; 2], anchored: u8, config: *const u8, config_len: usize,
     length: &mut usize, success: &mut bool,
 ) -> *mut u8 {
-    let render = || -> Result<Vec<u8>> {
+    let render = || -> Result<SelectionRaster> {
         let request: GuidedRequest = serde_json::from_slice(unsafe { std::slice::from_raw_parts(config, config_len) })?;
         if !(1..=DOCUMENT_SIZE).contains(&size) || request.frame[2] <= 0.0 || request.frame[3] <= 0.0 {
             return Err(INVALID.into());

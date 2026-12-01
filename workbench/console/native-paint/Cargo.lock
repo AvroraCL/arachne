@@ -48,7 +48,6 @@ dependencies = [
 name = "arachne_project_transaction"
 version = "0.0.0"
 dependencies = [
- "crc32fast",
  "encoding_rs",
  "flate2",
  "indexmap",

@@ -507,11 +507,12 @@ pub fn prepare_document_photo(
     decode_upload(
         input.by_ref().take(encoded_image_length),
         &entry.source,
+        UPLOAD_LIMIT as u64,
         UNREADABLE,
         UPLOAD_SIZE,
     )?;
     if let Some(profile) = &entry.profile_file {
-        decode_upload(input, profile, "ICC 文件标识或长度无效", "ICC 配置不能超过 24 MiB")?;
+        decode_upload(input, profile, UPLOAD_LIMIT as u64, "ICC 文件标识或长度无效", "ICC 配置不能超过 24 MiB")?;
         let mut file = File::open(profile)?;
         let mut header = [0; HEADER_LENGTH];
         file.read_exact(&mut header).map_err(|error| {
