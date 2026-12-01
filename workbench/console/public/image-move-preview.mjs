@@ -83,14 +83,12 @@ export function createMovePreview(onReady){
         await response.body?.cancel();return false;
       }
       const pixels=new Uint8Array(await response.arrayBuffer());
-      const expected=source.moveTiles.parts.reduce((bytes,{window})=>bytes+window[2]**2*8,0);
-      if(pixels.length!==expected||!valid())return false;
-      let offset=0;
-      for(const part of entry.parts){
-        const bytes=part.source.window[2]**2*4;
-        part.back=pixels.subarray(offset,offset+bytes);
-        part.ink=pixels.subarray(offset+bytes,offset+2*bytes);
-        offset+=2*bytes;
+      const offsets=source.moveTileOffsets;
+      if(pixels.length!==offsets.at(-1)[2]||!valid())return false;
+      for(const [index,part] of entry.parts.entries()){
+        const [start,middle,end]=offsets[index];
+        part.back=pixels.subarray(start,middle);
+        part.ink=pixels.subarray(middle,end);
       }
       return true;
     }

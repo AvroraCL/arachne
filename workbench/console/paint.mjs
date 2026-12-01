@@ -6,7 +6,7 @@ import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from '
 import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,visibleImageLayers,imageLayerAssets,imageCoverageSources} from './public/image-documents.mjs';
 import {layoutKinds} from './public/image-layout.mjs';
 import {imagePlacement,warpPoint} from './public/image-warp.mjs';
-import {imageLayersThrough,prepareImagePreview,selectionImageLayers} from './public/image-layer-tree.mjs';
+import {imageLayersThrough,prepareImageMoveTiles,prepareImagePreview,selectionImageLayers} from './public/image-layer-tree.mjs';
 import {applyImageCombine,imageCombineLabels,planImageCombine} from './public/image-layer-combine.mjs';
 import {imageStrokeQueueLimit,strokeHeader} from './public/image-stroke-queue.mjs';
 import {validateObjectNames} from './public/scene-object-names.mjs';
@@ -480,24 +480,19 @@ export function imageDocumentInput(doc,{revision,documentId,operation,operations
   };
 }
 export function imageMoveTilesInput(doc,{revision,documentId,moveTiles}){
-  const layers=doc.paint.imageDocuments?.[documentId]?.layers;
-  const {parts,interleaved}=moveTiles??{};
-  const descriptors=Array.isArray(parts)&&parts.length===2?parts.map(part=>{
-    const layer=layers?.find(candidate=>candidate.id===part?.id);
-    return {id:part?.id,window:part?.window,visible:!!layer?.visible,root:!layer?.parentId,kind:layer?.kind};
-  }):[];
-  processPreviewRequest({check:'tiles',parts:descriptors,interleaved:interleaved??null});
-  const ids=parts.map(part=>part.id);
-  const jobs=parts.map(({id,window})=>{
-    const input={revision,documentId,window,windowOnly:true};
-    return [
-      imageDocumentInput(doc,{...input,movePlane:{ids:interleaved?ids:[id],plane:'background'}}),
-      imageDocumentInput(doc,{...input,isolatedImageLayer:id})
-    ];
-  });
-  if(jobs.some(pair=>pair.some(input=>input.embeddedDocuments)))throw Error('内嵌图像应单独准备移动像素');
-  const assets=Object.assign({},...jobs.flat().map(input=>input.assets));
-  return {imageDocumentId:documentId,imageMoveTiles:jobs,assets,liveResolution:256};
+  if(doc.revision!==revision)throw revisionError(doc);
+  const documents=doc.paint.imageDocuments??{};
+  if(!Object.hasOwn(documents,documentId))throw Error('图像文档不存在');
+  const image=documents[documentId],{jobs,assets}=prepareImageMoveTiles(image.layers,moveTiles);
+  const paths=Object.fromEntries(assets.map(id=>[id,assetPath(doc,id)]));
+  const {width,height,frame}=image;
+  const document={width,height,...(frame?{frame}:{}),colorSpace:image.colorSpace};
+  const imageMoveTiles=jobs.map(({window,planes})=>planes.map(({layers,assets})=>({
+    revision,imageDocumentId:documentId,liveResolution:256,liveFormat:'rgba',imageWindow:window,imageWindowOnly:true,
+    paint:{imageDocuments:{[documentId]:{...document,layers}}},
+    assets:Object.fromEntries(assets.map(id=>[id,paths[id]]))
+  })));
+  return {imageDocumentId:documentId,imageMoveTiles,assets:paths,liveResolution:256};
 }
 
 export function imageClipboardInput(doc,request){

@@ -2,6 +2,7 @@
 
 use super::{append_tree, ids, Error, Layer, Request, Tree};
 use crate::document::{document_preview_dimensions, document_thumbnail_dimensions};
+use crate::preview_request::valid_window;
 use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -40,6 +41,18 @@ pub(super) struct Input {
     moving: bool,
     resolution: f64,
     view: Option<[f64; 4]>,
+}
+
+#[derive(Deserialize)]
+struct MoveTiles {
+    parts: [MoveTile; 2],
+    interleaved: bool,
+}
+
+#[derive(Deserialize)]
+struct MoveTile {
+    id: Value,
+    window: Value,
 }
 
 #[derive(Deserialize)]
@@ -274,22 +287,7 @@ pub(super) fn input(request: &Request) -> Result<Value, Error> {
     };
     let entries = entries(&request.layers, &options)?;
     let mask = options.inspect.is_some();
-    let mut assets = IndexSet::new();
-    for entry in &entries {
-        if let Some(source) = &request.layers[entry.index].preview_assets {
-            if !mask {
-                assets.extend(
-                    [source.asset.as_deref(), source.raster.as_deref()]
-                        .into_iter()
-                        .flatten(),
-                );
-                assets.extend(source.clone_sources.iter().filter_map(Option::as_deref));
-            }
-            assets.extend(source.selection_sources.iter().filter_map(Option::as_deref));
-            assets.extend(source.brush_sources.iter().filter_map(Option::as_deref));
-        }
-    }
-    assets.shift_remove("");
+    let assets = asset_ids(&request.layers, &entries, mask);
     let thumbnail = input.view.is_some() && input.isolated.is_some() && input.resolution == 64.0;
     let size = input
         .view
@@ -320,6 +318,84 @@ pub(super) fn input(request: &Request) -> Result<Value, Error> {
             "enabled": ["maskGradient","selectionSources","maskTransform","maskWarpSteps","brushSources"]
         }))
     }))
+}
+
+fn asset_ids<'a>(layers: &'a [Layer], entries: &[PreviewLayer], mask: bool) -> IndexSet<&'a str> {
+    let mut assets = IndexSet::new();
+    for entry in entries {
+        if let Some(source) = &layers[entry.index].preview_assets {
+            if !mask {
+                assets.extend(
+                    [source.asset.as_deref(), source.raster.as_deref()]
+                        .into_iter()
+                        .flatten(),
+                );
+                assets.extend(source.clone_sources.iter().filter_map(Option::as_deref));
+            }
+            assets.extend(source.selection_sources.iter().filter_map(Option::as_deref));
+            assets.extend(source.brush_sources.iter().filter_map(Option::as_deref));
+        }
+    }
+    assets.shift_remove("");
+    assets
+}
+
+pub(super) fn move_tiles(request: &Request) -> Result<Value, Error> {
+    const INVALID: &str = "移动图层准备参数无效";
+    let MoveTiles { parts, interleaved } =
+        serde_json::from_value(request.move_tiles.clone()).map_err(|_| INVALID)?;
+    let layers = &request.layers;
+    let target = |part: &MoveTile| {
+        find(layers, &part.id)
+            .filter(|&index| {
+                let layer = &layers[index];
+                layer.visible
+                    && layer.parent_id.is_none()
+                    && matches!(layer.kind.as_str(), "image" | "shape")
+            })
+            .ok_or(INVALID)
+    };
+    let indices = [target(&parts[0])?, target(&parts[1])?];
+    if indices[0] == indices[1]
+        || parts.iter().any(|part| {
+            !part.window.is_array() || part.window[2].as_f64().is_some_and(|side| side > 1024.0)
+        })
+    {
+        return Err(INVALID.into());
+    }
+    if parts
+        .iter()
+        .any(|part| !valid_window(&part.window, &[256, 512, 768, 1024]))
+    {
+        return Err("局部预览范围无效".into());
+    }
+    if layers.iter().any(|layer| layer.embedded) {
+        return Err("内嵌图像应单独准备移动像素".into());
+    }
+    let tree = Tree::new(layers)?;
+    let mut assets = IndexSet::new();
+    let jobs = std::array::from_fn::<_, 2, _>(|index| {
+        let current = indices[index];
+        let back = (0..layers.len())
+            .filter(|item| {
+                if interleaved {
+                    !indices.contains(item)
+                } else {
+                    *item != current
+                }
+            })
+            .map(PreviewLayer::source)
+            .collect();
+        let back = visible_layers(layers, back, None);
+        let ink = visible_layers(layers, isolated(&tree, current), None);
+        let windows = [back, ink].map(|entries| {
+            let tile_assets = asset_ids(layers, &entries, false);
+            assets.extend(tile_assets.iter().copied());
+            json!({"entries":entries, "assets":tile_assets})
+        });
+        json!({ "window": parts[index].window, "planes": windows })
+    });
+    Ok(json!({"jobs":jobs, "assets":assets}))
 }
 
 pub(super) fn sampling(request: &Request) -> Result<Value, Error> {

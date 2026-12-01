@@ -668,13 +668,18 @@ test('paired move snapshot keeps individual native pixels and layer order',async
      shape:{kind:'rectangle',width:128,height:82,fill,stroke:null,strokeWidth:0,cornerRadius:0}}});
  }
  const doc={id:'move-planes',revision:3,paint};
- const parts=[{id:'mark',window:[1700,1900,512]},{id:'label',window:[1800,1900,512]}];
+ const parts=[{id:'mark',window:[1800,1920,256]},{id:'label',window:[1800,1900,512]}];
  const request={documentId:'doc',revision:3,moveTiles:{parts,interleaved:false}};
  const input=imageMoveTilesInput(doc,request);
  assert.deepEqual(input.imageMoveTiles.map(pair=>pair.map(tile=>tile.paint.imageDocuments.doc.layers.map(l=>l.id))),
    [[['label'],['mark']],[['mark'],['label']]]);
+ const interleaved=imageMoveTilesInput(doc,{...request,moveTiles:{parts,interleaved:true}});
+ assert.deepEqual(interleaved.imageMoveTiles.map(pair=>pair.map(tile=>tile.paint.imageDocuments.doc.layers.map(l=>l.id))),
+   [[[],['mark']],[[],['label']]]);
  assert.throws(()=>imageMoveTilesInput(doc,{...request,moveTiles:{...request.moveTiles,parts:[parts[0],{...parts[1],window:[0,0,1536]}]}}),
    /移动图层准备参数无效/);
+ assert.throws(()=>imageMoveTilesInput(doc,{...request,moveTiles:{...request.moveTiles,parts:[parts[0],{...parts[1],window:[4000,0,256]}]}}),
+   /局部预览范围无效/);
  t.after(stopLivePaint);
  const expected=[];
  for(const config of input.imageMoveTiles.flat()){

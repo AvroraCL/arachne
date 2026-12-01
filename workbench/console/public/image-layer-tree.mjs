@@ -113,6 +113,13 @@ export function prepareImagePreview(layers,previewInput){
   return {...plan,layers:selected};
 }
 
+export function prepareImageMoveTiles(layers,moveTiles){
+  const {jobs,assets}=drawingLayerPlan('previewMoveTiles',layers,undefined,{moveTiles});
+  return {assets,jobs:jobs.map(({window,planes})=>({window,planes:planes.map(({entries,assets})=>({
+    assets,layers:entries.map(entry=>applyPreviewLayer(layers,entry))
+  }))}))};
+}
+
 function applyPreviewLayer(layers,{index,detach,unclip}){
   if(!detach)return layers[index];
   const layer={...layers[index]};

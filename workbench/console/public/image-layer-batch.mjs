@@ -15,11 +15,13 @@ export function drawingLayerPlan(operation,layers,ids,fields){
       hasStyle:hasImageStyle(layer),decontaminate:!!layer.edgeDecontaminate?.amount,maskEnabled:!!layer.maskEnabled
     });
     if(operation==='beforeAdjustment')item.blend=layer.blend;
-    if(operation==='preview'||operation==='previewInput')Object.assign(item,{visible:!!layer.visible,opacity:layer.opacity??0,blend:layer.blend});
-    if(operation==='previewInput'){
+    const wirePreview=operation==='previewInput'||operation==='previewMoveTiles';
+    if(operation==='preview'||wirePreview)Object.assign(item,{visible:!!layer.visible,opacity:layer.opacity??0,blend:layer.blend});
+    if(wirePreview){
       const {asset,raster,cloneSources,selectionSources,brushSources}=layer;
       item.previewAssets={asset,raster,cloneSources:cloneSources??[],selectionSources:selectionSources??[],brushSources:brushSources??[]};
     }
+    if(operation==='previewMoveTiles')item.embedded=!!layer.embedded;
     if(operation==='sampling')Object.assign(item,{
       visible:!!layer.visible,opacity:layer.opacity??0,maskEnabled:!!layer.maskEnabled,
       maskStrokes:Array.isArray(layer.maskStrokes),maskGradient:!!layer.maskGradient

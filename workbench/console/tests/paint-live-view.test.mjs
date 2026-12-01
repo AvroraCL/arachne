@@ -80,6 +80,8 @@ test('native drag planning preserves overlapping movers around a wide overlay',(
   assert.deepEqual(source.stack,['title','band','logo']);
   assert.deepEqual(source.front.get('band').window,[1022,1841,1643,414]);
   assert.deepEqual(source.moveTiles,{interleaved:true,parts:source.parts.map(({id,window})=>({id,window}))});
+  const [first,second]=source.parts.map(({window})=>window[2]**2*4);
+  assert.deepEqual(source.moveTileOffsets,[[0,first,2*first],[2*first,2*first+second,2*(first+second)]]);
 
   const frame=createMoveFramePlan(source);
   try{

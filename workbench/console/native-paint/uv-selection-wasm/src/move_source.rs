@@ -359,10 +359,19 @@ impl Request {
             json!({ "parts": parts.iter().map(|part| json!({"id":part.id,"window":part.window}))
                 .collect::<Vec<_>>(), "interleaved": interleaved })
         });
+        let move_tile_offsets = move_tiles.as_ref().map(|_| {
+            let mut start = 0;
+            parts.iter().filter_map(|part| part.window).map(|[_, _, side]| {
+                let bytes = side * side * 4;
+                let offsets = [start, start + bytes, start + 2 * bytes];
+                start = offsets[2];
+                offsets
+            }).collect::<Vec<_>>()
+        });
         let bounds = parts.iter().map(|part| part.bounds).reduce(union)?;
         Some(
             json!({ "parts": parts, "front": front, "stack": stack, "interleaved": interleaved,
-            "moveTiles": move_tiles, "bounds": bounds, "obstacles": obstacles }),
+            "moveTiles": move_tiles, "moveTileOffsets": move_tile_offsets, "bounds": bounds, "obstacles": obstacles }),
         )
     }
 }

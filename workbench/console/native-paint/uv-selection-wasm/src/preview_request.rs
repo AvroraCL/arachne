@@ -9,7 +9,6 @@ const TARGET_ERROR: &str = "实时预览仅接受当前目标的笔触、变换�
 const BATCH_ERROR: &str = "实时笔触批次无效";
 const MIXED_BATCH: &str = "图像笔触必须属于同一文档，材质笔触必须属于同一图层和目标";
 const WINDOW_ERROR: &str = "局部预览范围无效";
-const MOVE_TILES_ERROR: &str = "移动图层准备参数无效";
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -166,7 +165,7 @@ fn validate_drafts(request: Drafts) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn valid_window(window: &Value, sizes: &[u64]) -> bool {
+pub(super) fn valid_window(window: &Value, sizes: &[u64]) -> bool {
     let Some([x, y, side]) = window.as_array().map(Vec::as_slice) else {
         return false;
     };
@@ -349,37 +348,6 @@ fn validate_material(request: Material) -> Result<(), &'static str> {
 }
 
 #[derive(Deserialize)]
-struct Tile {
-    #[serde(default)]
-    id: Value,
-    #[serde(default)]
-    window: Value,
-    visible: bool,
-    root: bool,
-    #[serde(default)]
-    kind: Value,
-}
-
-fn validate_tiles(parts: Vec<Tile>, interleaved: Value) -> Result<(), &'static str> {
-    let [first, second] = parts.as_slice() else {
-        return Err(MOVE_TILES_ERROR);
-    };
-    if !interleaved.is_boolean()
-        || first.id == second.id
-        || parts.iter().any(|part| {
-            !part.visible
-                || !part.root
-                || !matches!(part.kind.as_str(), Some("image" | "shape"))
-                || !part.window.is_array()
-                || part.window[2].as_f64().is_some_and(|side| side > 1024.0)
-        })
-    {
-        return Err(MOVE_TILES_ERROR);
-    }
-    Ok(())
-}
-
-#[derive(Deserialize)]
 #[serde(tag = "check", rename_all = "camelCase")]
 enum Request {
     Drafts(Drafts),
@@ -388,10 +356,6 @@ enum Request {
     },
     Image(Image),
     Material(Material),
-    Tiles {
-        parts: Vec<Tile>,
-        interleaved: Value,
-    },
 }
 
 pub(super) fn process(bytes: &[u8]) -> Value {
@@ -400,7 +364,6 @@ pub(super) fn process(bytes: &[u8]) -> Value {
         Ok(Request::Stroke { operation }) => return json!(operation.stroke()),
         Ok(Request::Image(value)) => validate_image(value),
         Ok(Request::Material(value)) => validate_material(value),
-        Ok(Request::Tiles { parts, interleaved }) => validate_tiles(parts, interleaved),
         Err(_) => Err("实时预览参数无效"),
     };
     match result {

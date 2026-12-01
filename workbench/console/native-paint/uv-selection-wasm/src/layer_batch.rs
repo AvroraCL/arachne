@@ -87,6 +87,8 @@ struct Layer {
     #[serde(default)]
     has_strokes: bool,
     preview_assets: Option<preview::Assets>,
+    #[serde(default)]
+    embedded: bool,
 }
 
 impl Layer {
@@ -127,6 +129,8 @@ struct Request {
     persist: bool,
     preview: Option<preview::Options>,
     preview_input: Option<preview::Input>,
+    #[serde(default)]
+    move_tiles: Value,
     sampling: Option<preview::Sampling>,
     #[serde(default)]
     transforms: Value,
@@ -690,6 +694,9 @@ fn run(request: Request) -> Result<Value, Error> {
     }
     if request.operation == "previewInput" {
         return preview::input(&request);
+    }
+    if request.operation == "previewMoveTiles" {
+        return preview::move_tiles(&request);
     }
     if request.operation == "sampling" {
         return preview::sampling(&request);
