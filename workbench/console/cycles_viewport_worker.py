@@ -16,8 +16,7 @@ import gpu
 from bpy_extras.view3d_utils import location_3d_to_region_2d
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from blender_fingerprint import sha256_file
-from native_paint_library import cycles_rna_command, native_paint_library
+from native_paint_library import cycles_viewport_command, native_paint_library
 
 Point = ct.c_double * 2
 Corners = Point * 4
@@ -91,105 +90,17 @@ class Viewport:
     def emit(self, kind, **values):
         print('ARACHNE_CYCLES_VIEW ' + json.dumps({'kind': kind, **values}), flush=True)
 
-    def open_source(self, cfg):
-        source = cfg['source']['reviewSource']
-        if sha256_file(source) != cfg['sourceHash']:
-            raise ValueError('源场景指纹已变化')
-        if self.debug:
-            print('Opening verified Blender scene', flush=True)
-        bpy.ops.wm.open_mainfile(filepath=source, load_ui=False)
-        if self.debug:
-            print('Scene loaded', flush=True)
-        window = bpy.context.window_manager.windows[0]
-        self.area = max((area for area in window.screen.areas if area.type == 'VIEW_3D'),
-                        key=lambda area: area.width * area.height)
-        space = self.area.spaces.active
-        space.overlay.show_overlays = False
-        space.show_gizmo = False
-        space.shading.use_scene_world_render = True
-        space.shading.use_scene_lights_render = True
-        self.original_material = bpy.data.materials.get(cfg['source']['material'])
-        if self.original_material is None or not self.original_material.use_nodes:
-            raise ValueError('登记材质缺少着色器')
-        self.material = self.original_material
-        self.imported_images = []
-        self.camera = self.image = self.device = None
-        self.base_visibility = cycles_rna_command(window.scene, 'baseVisibility')
-        self.fit_border = True
-        install_draw_hook()
-
-    def material_update(self, cfg):
-        images = set(bpy.data.images)
-        material = self.original_material.copy()
-        cycles_rna_command(material, 'material', {
-            'color': cfg['color'], 'colorSha256': cfg['texture']['sha256'],
-            'channels': cfg.get('channels'), 'nodeMaterial': cfg.get('nodeMaterial'),
-        })
-        self.material.user_remap(material)
-        if self.material != self.original_material:
-            bpy.data.materials.remove(self.material)
-        self.material = material
-        for image in self.imported_images:
-            if not image.users:
-                bpy.data.images.remove(image)
-        self.imported_images = list(set(bpy.data.images) - images)
-
-    def update(self, cmd, plan):
-        cfg = cmd['config']
-        if plan['reloadScene']:
-            self.open_source(cfg)
+    def update(self, payload, reload_source):
+        if reload_source:
+            cycles_viewport_command(self, 'open', payload)
+            install_draw_hook()
         window = bpy.context.window_manager.windows[0]
         region = next(region for region in self.area.regions if region.type == 'WINDOW')
         with bpy.context.temp_override(window=window, area=self.area, region=region):
-            if plan['reloadScene']:
-                cycles_rna_command(window.scene, 'lighting', cfg.get('renderLighting'))
-            self.update_scene(window.scene, cmd, cfg, plan)
-
-    def update_scene(self, scene, cmd, cfg, plan):
-        settings = cmd['settings']
-        if plan['updateMaterial']:
-            self.material_update(cfg)
-            self.revision = cmd['revision']
-            self.options = cmd['quality']
-        if plan['updateVisibility']:
-            cycles_rna_command(scene, 'visibility', {
-                'base': self.base_visibility, 'overrides': cfg.get('renderVisibility'),
-                'hidden': cmd['hiddenObjects'],
-            })
-        if plan['updateSettings']:
-            cycles_rna_command(scene, 'settings', {
-                'settings': settings, 'appearance': cfg.get('renderAppearance'), 'preview': True,
-            })
-        if plan['chooseDevice']:
-            self.device, _, _ = cycles_rna_command(scene, settings.get('device', 'auto'))
-        if plan['configureCamera']:
-            cycles_rna_command(scene, 'camera', {
-                'settings': settings, 'optics': cfg.get('renderOptics'), 'reuse': self.camera is not None,
-            })
-            self.camera = scene.camera
-        elif plan['updatePose'] or plan['updateOrtho']:
-            cycles_rna_command(self.camera, 'navigateCamera', {
-                'camera': settings['camera'], 'optics': cfg.get('renderOptics'),
-                'updatePose': plan['updatePose'], 'updateOrtho': plan['updateOrtho'],
-            })
-        space = self.area.spaces.active
-        if space.use_local_camera:
-            space.use_local_camera = False
-        if space.region_3d.view_perspective != 'CAMERA':
-            space.region_3d.view_perspective = 'CAMERA'
-        if plan['fitBorder']:
-            space.region_3d.view_camera_offset = (0, 0)
-            space.region_3d.view_camera_zoom = 0
-            self.fit_border = True
-        if space.shading.type != 'RENDERED':
-            space.shading.type = 'RENDERED'
-        self.paused = cmd['paused']
-        if scene.cycles.preview_pause != self.paused:
-            scene.cycles.preview_pause = self.paused
-        self.sequence = cmd['sequence']
-        self.capture_api.command(self.publisher, self.sequence, self.revision, plan['skipCapture'])
-        self.area.tag_redraw()
-        self.emit('applied', sequence=self.sequence, revision=self.revision)
+            skip = cycles_viewport_command(self, 'apply', payload)
+            self.capture_api.command(self.publisher, self.sequence, self.revision, skip)
+            self.area.tag_redraw()
+            self.emit('applied', sequence=self.sequence, revision=self.revision)
 
     def tick(self):
         exists, size = ct.c_bool(), ct.c_size_t()
@@ -197,14 +108,15 @@ class Viewport:
         if result:
             try:
                 try:
-                    payload = json.loads(ct.string_at(result, size.value))
+                    payload = ct.string_at(result, size.value)
                 finally:
                     self.capture_api.release(result, size.value)
-                if 'error' in payload:
-                    raise ValueError(payload['error'])
+                command = json.loads(payload)
+                if 'error' in command:
+                    raise ValueError(command['error'])
                 if self.debug:
                     print('Viewport command received', flush=True)
-                self.update(payload['command'], payload['plan'])
+                self.update(payload, command['plan']['reloadScene'])
             except Exception as error:
                 traceback.print_exc()
                 self.emit('error', message=str(error))

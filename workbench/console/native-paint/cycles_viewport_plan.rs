@@ -155,19 +155,19 @@ impl CommandInbox {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Plan {
-    reload_scene: bool,
-    update_material: bool,
-    update_visibility: bool,
-    update_settings: bool,
-    choose_device: bool,
-    configure_camera: bool,
-    update_pose: bool,
-    update_ortho: bool,
-    fit_border: bool,
-    skip_capture: bool,
+pub(crate) struct Plan {
+    pub(crate) reload_scene: bool,
+    pub(crate) update_material: bool,
+    pub(crate) update_visibility: bool,
+    pub(crate) update_settings: bool,
+    pub(crate) choose_device: bool,
+    pub(crate) configure_camera: bool,
+    pub(crate) update_pose: bool,
+    pub(crate) update_ortho: bool,
+    pub(crate) fit_border: bool,
+    pub(crate) skip_capture: bool,
 }
 
 fn fixed_fields(value: &Value) -> impl Iterator<Item = (&String, &Value)> {

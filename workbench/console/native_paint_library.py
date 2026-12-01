@@ -21,10 +21,10 @@ def native_paint_library():
 
 
 @lru_cache(maxsize=1)
-def cycles_kernel():
+def cycles_viewport_kernel():
     file = native_paint_file()
     library = ct.PyDLL(str(file)) if file is not None else None
-    call = getattr(library, 'arachne_blender_cycles_rna_v2', None)
+    call = getattr(library, 'arachne_blender_viewport_rna_v1', None)
     if call is None:
         raise RuntimeError('缺少 Blender 的 Rust 处理组件，请重新构建原生组件或更新桌面版')
     call.argtypes = (ct.c_void_p, ct.py_object, ct.c_char_p, ct.c_char_p, ct.POINTER(ct.c_size_t))
@@ -35,11 +35,10 @@ def cycles_kernel():
     return call, release
 
 
-def cycles_rna_command(scene, request, data=None):
-    call, release = cycles_kernel()
+def cycles_viewport_command(viewport, request, payload):
+    call, release = cycles_viewport_kernel()
     size = ct.c_size_t()
-    pointer = call(ct.pythonapi._handle, scene, request.encode('utf8'),
-                   json.dumps(data).encode('utf8'), ct.byref(size))
+    pointer = call(ct.pythonapi._handle, viewport, request.encode('utf8'), payload, ct.byref(size))
     if not pointer:
         raise RuntimeError('无法读取 Cycles 场景状态')
     try:
