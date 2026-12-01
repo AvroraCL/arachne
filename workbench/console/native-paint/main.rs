@@ -1,4 +1,5 @@
 mod archive_json;
+mod compact_json;
 mod editable_manifest;
 mod file_checks;
 mod icc_profiles;

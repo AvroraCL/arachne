@@ -152,6 +152,12 @@ impl Layout {
 }
 
 impl Layout {
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn map_raw_source(&self, raw: &RawValue, portable: bool) -> Option<Box<RawValue>> {
+        let source = serde_json::from_str(raw.get()).ok()?;
+        serde_json::value::to_raw_value(&self.map_source(source, portable)?).ok()
+    }
+
     pub(crate) fn map_source(&self, mut source: JsonObject, portable: bool) -> Option<JsonObject> {
         let map = |value: &str| {
             if portable {

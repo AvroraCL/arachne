@@ -279,11 +279,15 @@ fn replace_document(name: &[u8], bytes: &[u8]) -> Result<bool, Failure> {
         return Err(Failure::Invalid);
     }
     prepare_directory("")?;
+    replace_staged_file(name, bytes).map(|()| true)
+}
+
+pub(crate) fn replace_staged_file(name: &str, bytes: &[u8]) -> Result<(), Failure> {
     let stage = create_stage()?;
     let temporary = format!("{stage}/document");
     let result = write(&temporary, bytes, false).and_then(|()| replace(&temporary, name));
     clear_stage(&stage, result.is_err());
-    result.map(|()| true)
+    result
 }
 
 fn status(result: Result<bool, Failure>) -> i32 {

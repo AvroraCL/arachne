@@ -1,3 +1,4 @@
+use crate::compact_json::compact_json;
 use crate::file_hash::digest_hex;
 use crate::history_change::{changed_glb, describe, Adjustments, Change};
 use crate::output;
@@ -5,12 +6,13 @@ use crate::transaction::{
     clear_stage, create_stage, path_exists, prepare_directory, remove_file, replace, sync_write,
     HostReader,
 };
+use crate::workspace_paths::Layout;
 use flate2::{bufread::GzDecoder, write::GzEncoder, Compression};
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, value::RawValue};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::slice::from_raw_parts;
 
@@ -33,7 +35,7 @@ fn read_detail<'de, D: Deserializer<'de>>(input: D) -> Result<Box<RawValue>, D::
     Ok(raw)
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 struct Index {
     undo: Vec<Entry>,
     redo: Vec<Entry>,
@@ -46,10 +48,22 @@ struct IndexedHistory {
     stacks: Index,
 }
 
-#[derive(Serialize)]
 struct LegacyIndex<'a> {
     undo: Vec<&'a RawValue>,
     redo: Vec<&'a RawValue>,
+}
+
+enum History<'a> {
+    Indexed(Index),
+    Legacy(LegacyIndex<'a>),
+}
+
+type Document<'a> = IndexMap<String, &'a RawValue>;
+
+#[derive(Deserialize)]
+struct Options {
+    layout: Layout,
+    adjustments: Adjustments,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -74,8 +88,11 @@ fn indexed(index: Index) -> Option<Vec<u8>> {
     .ok()
 }
 
-fn read_index(input: &[u8]) -> Option<Vec<u8>> {
-    let fields: BTreeMap<String, &RawValue> = serde_json::from_slice(input).ok()?;
+fn read_index(input: &[u8]) -> Option<History<'_>> {
+    if input.is_empty() {
+        return Some(History::Indexed(Index::default()));
+    }
+    let fields: Document<'_> = serde_json::from_slice(input).ok()?;
     let undo: Vec<&RawValue> = serde_json::from_str(fields.get("undo")?.get()).ok()?;
     let redo: Vec<&RawValue> = serde_json::from_str(fields.get("redo")?.get()).ok()?;
     if let Some(version) = fields.get("version") {
@@ -89,149 +106,247 @@ fn read_index(input: &[u8]) -> Option<Vec<u8>> {
             }) {
                 return None;
             }
-            return indexed(index);
+            return Some(History::Indexed(index));
         }
     }
-    serde_json::to_vec(&LegacyIndex { undo, redo }).ok()
+    Some(History::Legacy(LegacyIndex { undo, redo }))
 }
 
 fn read_index_file() -> Option<Vec<u8>> {
-    let Some(mut file) = HostReader::open("history.json").ok()? else {
-        return indexed(Index {
-            undo: Vec::new(),
-            redo: Vec::new(),
-        });
-    };
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    read_index(&bytes)
+    if let Some(mut file) = HostReader::open("history.json").ok()? {
+        file.read_to_end(&mut bytes).ok()?;
+        serde_json::from_slice::<&RawValue>(&bytes).ok()?;
+        // Inline legacy snapshots can be indented. Compare the same JSON tokens
+        // without interpreting the contents of strings or brush checkpoints.
+        compact_json(&mut bytes);
+    }
+    Some(bytes)
 }
 
 fn trim(stack: &mut Vec<Entry>) {
     stack.drain(..stack.len().saturating_sub(LIMIT));
 }
 
-fn append(input: &[u8]) -> Option<Vec<u8>> {
-    let (index, request): (Index, NewEntry<'_>) = serde_json::from_slice(input).ok()?;
-    let entry = make_entry(request)?;
-    push_entry(index, entry)
+fn document_id(document: &Document<'_>) -> Option<String> {
+    serde_json::from_str(document.get("id")?.get()).ok()
 }
 
-fn push_entry(mut index: Index, entry: Entry) -> Option<Vec<u8>> {
-    index.undo.push(entry);
-    trim(&mut index.undo);
-    index.redo.clear();
-    indexed(index)
-}
-
-#[derive(Deserialize)]
-struct NewEntry<'a> {
-    #[serde(borrow)]
-    snapshot: &'a RawValue,
-    #[serde(borrow)]
-    comparison: Comparison<'a>,
-    #[serde(default)]
+fn entry(
+    snapshot: &RawValue,
+    neighbor: &RawValue,
+    options: &Options,
     reverse: bool,
-}
-
-type Comparison<'a> = (&'a RawValue, &'a RawValue, Adjustments);
-
-fn make_entry(request: NewEntry<'_>) -> Option<Entry> {
-    let NewEntry {
-        snapshot,
-        comparison: (left, right, adjustments),
-        reverse,
-    } = request;
+) -> Option<Entry> {
     let (before, after) = if reverse {
-        (right, left)
+        (neighbor, snapshot)
     } else {
-        (left, right)
+        (snapshot, neighbor)
     };
-    let Change { label, detail } = describe(before, after, &adjustments).ok()?;
-    let hash = save_snapshot(snapshot.get().as_bytes())?;
+    let Change { label, detail } = describe(before, after, &options.adjustments).ok()?;
     Some(Entry {
-        hash,
+        hash: save_snapshot(snapshot, &options.layout)?,
         label,
         detail,
     })
 }
 
-fn describe_change(input: &[u8]) -> Option<Vec<u8>> {
-    let (before, after, catalog): Comparison<'_> = serde_json::from_slice(input).ok()?;
-    serde_json::to_vec(&describe(before, after, &catalog).ok()?).ok()
+fn migrate(history: History<'_>, current: &RawValue, options: &Options) -> Option<Index> {
+    let history = match history {
+        History::Indexed(index) => return Some(index),
+        History::Legacy(history) => history,
+    };
+    let id = document_id(&serde_json::from_str(current.get()).ok()?)?;
+    let stack = |states: &[&RawValue], reverse| -> Option<Vec<Entry>> {
+        let states = &states[states.len().saturating_sub(LIMIT)..];
+        states
+            .iter()
+            .enumerate()
+            .map(|(i, &state)| {
+                if document_id(&serde_json::from_str(state.get()).ok()?)? != id {
+                    return None;
+                }
+                entry(
+                    state,
+                    states.get(i + 1).copied().unwrap_or(current),
+                    options,
+                    reverse,
+                )
+            })
+            .collect()
+    };
+    Some(Index {
+        undo: stack(&history.undo, false)?,
+        redo: stack(&history.redo, true)?,
+    })
 }
 
-fn target(input: &[u8]) -> Option<Vec<u8>> {
-    let (direction, steps, undo, redo): (Direction, usize, usize, usize) =
-        serde_json::from_slice(input).ok()?;
-    if !(1..=LIMIT).contains(&steps) {
-        return None;
+fn append(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
+    let (options, before, after): (Options, &RawValue, &RawValue) =
+        serde_json::from_slice(bytes).ok()?;
+    let mut index = migrate(history, before, &options)?;
+    index.undo.push(entry(before, after, &options, false)?);
+    trim(&mut index.undo);
+    index.redo.clear();
+    indexed(index)
+}
+
+#[derive(Serialize)]
+struct ListedEntry<'a> {
+    steps: usize,
+    label: &'a str,
+    detail: &'a RawValue,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Listing<'a> {
+    undo_count: usize,
+    redo_count: usize,
+    undo: Vec<ListedEntry<'a>>,
+    redo: Vec<ListedEntry<'a>>,
+}
+
+fn recent(stack: &[Entry]) -> Vec<ListedEntry<'_>> {
+    stack
+        .iter()
+        .rev()
+        .enumerate()
+        .map(|(offset, entry)| ListedEntry {
+            steps: offset + 1,
+            label: &entry.label,
+            detail: &entry.detail,
+        })
+        .collect()
+}
+
+fn legacy_changes(
+    states: &[&RawValue],
+    current: &RawValue,
+    undo: bool,
+    adjustments: &Adjustments,
+) -> Option<Vec<Change>> {
+    states
+        .iter()
+        .rev()
+        .take(LIMIT)
+        .scan(current, |neighbor, &state| {
+            let (before, after) = if undo {
+                (state, *neighbor)
+            } else {
+                (*neighbor, state)
+            };
+            *neighbor = state;
+            Some(describe(before, after, adjustments).ok())
+        })
+        .collect()
+}
+
+fn listing(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
+    let legacy = match history {
+        History::Indexed(index) => {
+            return serde_json::to_vec(&Listing {
+                undo_count: index.undo.len(),
+                redo_count: index.redo.len(),
+                undo: recent(&index.undo),
+                redo: recent(&index.redo),
+            })
+            .ok()
+        }
+        History::Legacy(legacy) => legacy,
+    };
+    let Some((current, adjustments)) =
+        serde_json::from_slice::<Option<(&RawValue, Adjustments)>>(bytes).ok()?
+    else {
+        return Some(b"null".to_vec());
+    };
+    fn entries(changes: &[Change]) -> Vec<ListedEntry<'_>> {
+        changes
+            .iter()
+            .enumerate()
+            .map(|(i, change)| ListedEntry {
+                steps: i + 1,
+                label: &change.label,
+                detail: &change.detail,
+            })
+            .collect()
     }
+    let undo = legacy_changes(&legacy.undo, current, true, &adjustments)?;
+    let redo = legacy_changes(&legacy.redo, current, false, &adjustments)?;
+    serde_json::to_vec(&Listing {
+        undo_count: legacy.undo.len(),
+        redo_count: legacy.redo.len(),
+        undo: entries(&undo),
+        redo: entries(&redo),
+    })
+    .ok()
+}
+
+fn history_error(message: impl Serialize) -> Option<Vec<u8>> {
+    serde_json::to_vec(&json!({"error":message})).ok()
+}
+
+fn restore(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
+    let (options, current, direction, steps): (Options, &RawValue, &RawValue, &RawValue) =
+        serde_json::from_slice(bytes).ok()?;
+    let direction = serde_json::from_str::<Direction>(direction.get());
+    let steps = serde_json::from_str::<usize>(steps.get());
+    let (Ok(direction), Ok(steps @ 1..=LIMIT)) = (direction, steps) else {
+        return history_error("历史操作需要 1–50 个完整步骤");
+    };
+    let (undo, redo) = match &history {
+        History::Indexed(index) => (index.undo.len(), index.redo.len()),
+        History::Legacy(index) => (index.undo.len(), index.redo.len()),
+    };
     let (count, label) = match direction {
         Direction::Undo => (undo, "撤销"),
         Direction::Redo => (redo, "重做"),
     };
-    let result = if count == 0 && steps == 1 {
-        json!(null)
-    } else if steps > count {
-        json!({"error":format!("当前只能{label} {count} 步")})
-    } else {
-        json!({"start":count.min(LIMIT)-steps})
-    };
-    serde_json::to_vec(&result).ok()
-}
-
-fn travel(input: &[u8]) -> Option<Vec<u8>> {
-    let (mut index, direction, start, mut hash): (Index, Direction, usize, String) =
-        serde_json::from_slice(input).ok()?;
+    if count == 0 && steps == 1 {
+        return Some(b"null".to_vec());
+    }
+    if steps > count {
+        return history_error(format!("当前只能{label} {count} 步"));
+    }
+    let start = count.min(LIMIT).checked_sub(steps)?;
+    let mut index = migrate(history, current, &options)?;
     let (from, to) = match direction {
         Direction::Undo => (&mut index.undo, &mut index.redo),
         Direction::Redo => (&mut index.redo, &mut index.undo),
     };
-    if start >= from.len() || !valid_hash(&hash) {
+    let snapshot = load_snapshot(&from.get(start)?.hash)?;
+    let mut restored: Document<'_> = serde_json::from_slice(&snapshot).ok()?;
+    let current_doc: Document<'_> = serde_json::from_str(current.get()).ok()?;
+    if document_id(&restored)? != document_id(&current_doc)? {
         return None;
     }
+    let previous_source = restored.get("source").copied();
+    let current_source = current_doc.get("source").copied()?;
+    let mapped;
+    let source = if changed_glb(previous_source, Some(current_source)).ok()? {
+        mapped = options.layout.map_raw_source(previous_source?, false)?;
+        mapped.as_ref()
+    } else {
+        current_source
+    };
+    restored.insert("source".into(), source);
+    let mut hash = save_snapshot(current, &options.layout)?;
     for mut entry in from.drain(start..).rev() {
         std::mem::swap(&mut entry.hash, &mut hash);
         to.push(entry);
     }
     trim(to);
-    indexed(index)
-}
-
-fn listing(input: &[u8]) -> Option<Vec<u8>> {
-    let index: Index = serde_json::from_slice(input).ok()?;
     #[derive(Serialize)]
-    struct ListedEntry<'a> {
-        steps: usize,
-        label: &'a str,
-        detail: &'a RawValue,
+    struct Restored<'a> {
+        restored: Document<'a>,
+        index: IndexedHistory,
     }
-    fn entries(stack: &[Entry]) -> Vec<ListedEntry<'_>> {
-        stack
-            .iter()
-            .rev()
-            .enumerate()
-            .map(|(offset, entry)| ListedEntry {
-                steps: offset + 1,
-                label: &entry.label,
-                detail: &entry.detail,
-            })
-            .collect()
-    }
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Listing<'a> {
-        undo_count: usize,
-        redo_count: usize,
-        undo: Vec<ListedEntry<'a>>,
-        redo: Vec<ListedEntry<'a>>,
-    }
-    serde_json::to_vec(&Listing {
-        undo_count: index.undo.len(),
-        redo_count: index.redo.len(),
-        undo: entries(&index.undo),
-        redo: entries(&index.redo),
+    serde_json::to_vec(&Restored {
+        restored,
+        index: IndexedHistory {
+            version: 2,
+            stacks: index,
+        },
     })
     .ok()
 }
@@ -274,8 +389,10 @@ fn snapshot_file(hash: &str) -> String {
     format!("{SNAPSHOTS}/{hash}.json.gz")
 }
 
-fn save_snapshot(input: &[u8]) -> Option<String> {
-    let mut content: IndexMap<String, &RawValue> = serde_json::from_slice(input).ok()?;
+fn save_snapshot(document: &RawValue, layout: &Layout) -> Option<String> {
+    let mut content: Document<'_> = serde_json::from_str(document.get()).ok()?;
+    let source = layout.map_raw_source(content.get("source")?, true)?;
+    content.insert("source".into(), &source);
     content.retain(|key, _| !matches!(key.as_str(), "revision" | "updated" | "strokeSaveReceipts"));
     let input = serde_json::to_vec(&content).ok()?;
     let hash = digest_hex(Sha256::digest(&input));
@@ -293,8 +410,7 @@ fn save_snapshot(input: &[u8]) -> Option<String> {
     Some(hash)
 }
 
-fn load_snapshot(input: &[u8]) -> Option<Vec<u8>> {
-    let hash = std::str::from_utf8(input).ok()?.trim();
+fn load_snapshot(hash: &str) -> Option<Vec<u8>> {
     if !valid_hash(hash) {
         return None;
     }
@@ -305,22 +421,15 @@ fn load_snapshot(input: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn request(operation: u32, bytes: &[u8]) -> Option<Vec<u8>> {
+    if operation == 3 {
+        return prune(bytes);
+    }
+    let record = read_index_file()?;
+    let history = read_index(&record)?;
     match operation {
-        0 => read_index_file(),
-        1 => append(bytes),
-        2 => target(bytes),
-        3 => travel(bytes),
-        4 => listing(bytes),
-        5 => prune(bytes),
-        6 => save_snapshot(bytes).map(String::into_bytes),
-        7 => load_snapshot(bytes),
-        8 => serde_json::to_vec(&make_entry(serde_json::from_slice(bytes).ok()?)?).ok(),
-        9 => describe_change(bytes),
-        10 => {
-            let (before, after): (Option<&RawValue>, Option<&RawValue>) =
-                serde_json::from_slice(bytes).ok()?;
-            serde_json::to_vec(&changed_glb(before, after).ok()?).ok()
-        }
+        0 => append(history, bytes),
+        1 => listing(history, bytes),
+        2 => restore(history, bytes),
         _ => None,
     }
 }

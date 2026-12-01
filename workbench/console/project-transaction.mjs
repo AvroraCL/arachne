@@ -19,6 +19,11 @@ function host(operation,missing){
 }
 
 const files={
+  take_error(address,capacity){
+    const error=active.error;
+    active.error=null;
+    return error?.code?view(address,capacity).write(error.code,'utf8'):0;
+  },
   new_stage(address){
     return host(()=>{
       const stage=fs.mkdtempSync(path.join(active.folder,'.save-'));
@@ -90,7 +95,8 @@ function projectKernel(){
     try{
       const module=new WebAssembly.Module(fs.readFileSync(new URL('./public/project-transaction-kernel.wasm',import.meta.url)));
       const clock={valid_timestamp:(address,length)=>Number(Number.isFinite(Date.parse(view(address,length).toString('utf8'))))};
-      kernel=new WebAssembly.Instance(module,{files,clock,preview,assets}).exports;
+      const text={compare_local:(a,aLength,b,bLength)=>view(a,aLength).toString('utf8').localeCompare(view(b,bLength).toString('utf8'))};
+      kernel=new WebAssembly.Instance(module,{files,clock,preview,assets,text}).exports;
     }catch(cause){throw Error('无法加载 Rust 工程保存组件，请重新构建或更新桌面版',{cause});}
   }
   return kernel;

@@ -1,6 +1,9 @@
 //! Recover and commit the project and its undo history as one transaction.
 
 #[cfg(target_arch = "wasm32")]
+#[path = "../../compact_json.rs"]
+mod compact_json;
+#[cfg(target_arch = "wasm32")]
 mod detail_preview;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../document_dimensions.rs"]

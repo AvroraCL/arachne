@@ -45,10 +45,21 @@ test('job recovery isolates malformed records and preserves the original bytes',
     type:'paint-backup',revision:0,stage:'已完成',created:'2025-01-01T00:00:00Z'}));
   write(mixed,'finished','completed');
   write(mixed,'active','running');
+  write(mixed,'cannot-read','running');
+  const cannotWrite=write(mixed,'cannot-write','running');
+  fs.mkdirSync(path.join(mixed,'jobs','without-record'));
   write(other,'waiting','queued');
   const program=`
+    import fs from 'node:fs';
+    import path from 'node:path';
     import {recover,listJobs,getJob} from './jobs.mjs';
+    const lstat=fs.lstatSync,rename=fs.renameSync;
+    const matches=(file,id)=>path.basename(file)==='job.json'&&path.basename(path.dirname(file))===id;
+    const denied=()=>{throw Object.assign(Error('simulated access error'),{code:'EACCES'});};
+    fs.lstatSync=(file,...args)=>matches(file,'cannot-read')?denied():lstat(file,...args);
+    fs.renameSync=(from,to)=>matches(to,'cannot-write')?denied():rename(from,to);
     recover();
+    fs.renameSync=rename;
     console.log(JSON.stringify({mixed:listJobs('mixed'),other:listJobs('other'),direct:getJob('mixed','truncated')}));
   `;
   const child=spawn(process.execPath,['--input-type=module','-e',program],{
@@ -60,7 +71,8 @@ test('job recovery isolates malformed records and preserves the original bytes',
   assert.equal((await once(child,'close'))[0],0,stderr);
   const {mixed:jobs,other:otherJobs,direct}=JSON.parse(stdout);
   assert.deepEqual(Object.fromEntries(jobs.map(job=>[job.id,job.status])),
-    {active:'interrupted',array:'corrupt','directory-record':'corrupt',finished:'completed','foreign-output':'corrupt',
+    {active:'interrupted',array:'corrupt','cannot-read':'corrupt','cannot-write':'corrupt',
+      'directory-record':'corrupt',finished:'completed','foreign-output':'corrupt',
       incomplete:'corrupt','no-output':'corrupt',oversized:'corrupt',truncated:'corrupt','wrong-revision':'corrupt'});
   assert.equal(otherJobs[0].status,'interrupted');
   assert.match(direct.error,/JSON 格式无效/);
@@ -70,6 +82,9 @@ test('job recovery isolates malformed records and preserves the original bytes',
   assert.match(stderr,/wrong-revision.*revision/);
   assert.match(stderr,/oversized.*文件类型或大小/);
   assert.match(stderr,/truncated.*JSON/);
+  assert.match(stderr,/cannot-read.*读取记录.*EACCES/);
+  assert.match(stderr,/cannot-write.*写入中断状态.*EACCES/);
+  assert.equal(JSON.parse(fs.readFileSync(cannotWrite,'utf8')).status,'running');
   assert.equal(fs.readFileSync(truncated,'utf8'),'{"id":');
   assert.equal(fs.readFileSync(incomplete,'utf8'),'{"status":"completed"}');
 });

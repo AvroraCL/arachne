@@ -7,6 +7,7 @@ import test from 'node:test';
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {appendProjectHistory,listProjectHistory,restoreProjectHistory,storedProjectHistory,pruneHistorySnapshots} from '../project-history-store.mjs';
 import {saveProjectTransaction} from '../project-transaction.mjs';
+import {workspaceRoot} from '../workspace-paths.mjs';
 
 function project(revision,opacity=1){
   return {id:'work',name:'历史工程',revision,source:{format:'glb'},paint:{layers:[{id:'fill',kind:'fill',opacity}]}};
@@ -29,7 +30,7 @@ function opacityHistory(revision,undoCount,redoCount){
 test('legacy undo/redo history migrates and multi-step travel retains labels and current source',t=>{
   const folder=testFolder(t),current=project(4,.4);
   const legacy={undo:[project(0),project(1,.9),project(2,.75)],redo:[project(5,.5)]};
-  fs.writeFileSync(path.join(folder,'history.json'),JSON.stringify(legacy));
+  fs.writeFileSync(path.join(folder,'history.json'),JSON.stringify(legacy,null,2));
   assert.deepEqual(listProjectHistory(folder,current),opacityHistory(4,3,1));
   const expected=project(1,.9);
   delete expected.revision;
@@ -135,4 +136,26 @@ test('history retains canvas and mask labels, legacy text, and project content a
   assert.equal(restored.strokeSaveReceipts,undefined);
   publish(folder,restored,index);
   assert.deepEqual(restoreProjectHistory(folder,restored,'redo',2).restored.paint,mask.paint);
+});
+
+
+test('model update history stores portable paths and resolves both model versions during travel',t=>{
+  const folder=testFolder(t);
+  function source(name,digest){
+    const reviewSource=path.join(workspaceRoot,'examples','模型 素材',name);
+    return {format:'glb',reviewSource,files:{[reviewSource]:digest}};
+  }
+  const before={...project(0),source:source('原稿.glb','a'.repeat(64))};
+  const after={...project(1),source:source('改稿.glb','b'.repeat(64))};
+  const index=appendProjectHistory(folder,before,after);
+  const archived=JSON.parse(gunzipSync(fs.readFileSync(path.join(folder,'history-snapshots',index.undo[0].hash+'.json.gz'))));
+  assert.equal(archived.source.reviewSource,'arachne-package:/examples/模型 素材/原稿.glb');
+  assert.equal(archived.source.files[archived.source.reviewSource],'a'.repeat(64));
+  publish(folder,after,index);
+  assert.equal(listProjectHistory(folder,after).undo[0].label,'更新工程模型');
+  const undo=restoreProjectHistory(folder,after,'undo');
+  assert.deepEqual(undo.restored.source,before.source);
+  publish(folder,undo.restored,undo.index);
+  const reopened={...undo.restored,revision:2};
+  assert.deepEqual(restoreProjectHistory(folder,reopened,'redo').restored.source,after.source);
 });

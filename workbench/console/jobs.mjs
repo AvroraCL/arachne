@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {StringDecoder} from 'node:string_decoder';
-import {ROOT,projectDir,read,list,atomic} from './store.mjs';
+import {ROOT,projectDir,read,list} from './store.mjs';
 import {cyclesResource} from './cycles-resource.mjs';
 import {renderBookmarkLimit} from './public/paint-delivery-options.mjs';
 import {renderOptionsCatalog} from './public/cycles-limits.mjs';
@@ -28,23 +28,13 @@ export const jobUpdates=()=>generation;
 export const hasPendingJobs=()=>active.size>0||pending.size>0;
 const validJobId=id=>typeof id==='string'&&/^[\w-]{1,100}$/.test(id);
 const safe=id=>{if(!validJobId(id))throw Error('任务ID无效');return id;};
-export const jobDir=(pid,jid)=>path.join(projectDir(pid),'jobs',safe(jid));
-const failedRecovery=new Map();
-function damagedJob(pid,jid,reason){
-  return {id:jid,projectId:pid,status:'corrupt',stage:'任务记录无法恢复',
-    error:`任务 ${jid} 无法恢复：${reason}。原始 job.json 已保留。`};
-}
+const jobsRoot=pid=>path.join(projectDir(pid),'jobs');
+const fileKernel=(folder,operation,request)=>callProjectFileKernel(folder,'jobs_call',operation,encode(request),parse);
+export const jobDir=(pid,jid)=>path.join(jobsRoot(pid),safe(jid));
 export function getJob(pid,jid){
-  const folder=jobDir(pid,jid),file=path.join(folder,'job.json');
-  let result;
-  try{
-    result=callProjectFileKernel(folder,'jobs_call',0,encode([pid,jid]),parse);
-  }catch(error){
-    return damagedJob(pid,jid,`无法读取记录（${error.code||'读取失败'}）`);
-  }
+  const result=fileKernel(jobsRoot(pid),0,[pid,safe(jid)]);
   if(result===undefined)throw Object.assign(Error('找不到后台任务记录'),{code:'ENOENT'});
-  if(result.reason)return damagedJob(pid,jid,result.reason);
-  return failedRecovery.get(file)||result.job;
+  return result;
 }
 function readSnapshot(pid,jid,revision){
   const doc=callProjectFileKernel(jobDir(pid,jid),'jobs_call',4,encode([pid,revision]),parse);
@@ -53,15 +43,17 @@ function readSnapshot(pid,jid,revision){
   if(doc===null)throw Object.assign(Error('任务快照与冻结修订不一致'),{status:409});
   return doc;
 }
-export function listJobs(pid){
-  const dir=path.join(projectDir(pid),'jobs');
+function jobFolders(dir){
   let entries;
   try{entries=fs.readdirSync(dir,{withFileTypes:true});}
   catch(error){if(error.code==='ENOENT')return [];throw error;}
-  return entries.filter(entry=>entry.isDirectory()&&validJobId(entry.name)).flatMap(entry=>{
-    try{return [getJob(pid,entry.name)];}
-    catch(error){if(['ENOENT','ENOTDIR'].includes(error.code))return [];throw error;}
-  }).sort((a,b)=>(b.created||'').localeCompare(a.created||'')||a.id.localeCompare(b.id));
+  return entries.filter(entry=>entry.isDirectory()).map(entry=>entry.name);
+}
+export function listJobs(pid){
+  const dir=jobsRoot(pid);
+  const jobs=fileKernel(dir,10,[pid,jobFolders(dir)]);
+  if(!jobs)throw Error('无法读取后台任务列表');
+  return jobs;
 }
 export function readJobLog(pid,jid){
   const tail=callProjectFileKernel(jobDir(pid,jid),'jobs_call',5,Buffer.alloc(0),parse);
@@ -69,8 +61,8 @@ export function readJobLog(pid,jid){
   return {jobId:jid,...tail};
 }
 function update(j,patch){
-  const next={...j,...patch,updated:new Date().toISOString()};
-  atomic(path.join(jobDir(j.projectId,j.id),'job.json'),next);
+  const next=fileKernel(jobsRoot(j.projectId),12,[j.id,j,patch,new Date().toISOString()]);
+  if(!next)throw Error('无法保存后台任务状态');
   Object.assign(j,next);
   generation++;
 }
@@ -192,8 +184,7 @@ function drain(){
     const {job}=entry;
     entry.done=executeJob(entry).catch(error=>{
       console.error(`无法记录任务 ${job.id} 的最终状态：${error.message}`);
-      const file=path.join(jobDir(job.projectId,job.id),'job.json');
-      failedRecovery.set(file,damagedJob(job.projectId,job.id,'无法保存任务状态'));
+      jobKernel(13,encode([job.projectId,job.id,'无法保存任务状态']));
       generation++;
     }).finally(()=>{active.delete(job.id);jobKernel(9,encode(job.id));drain();});
   }
@@ -245,20 +236,13 @@ export async function cancel(pid,jid){
 }
 export function recover(){
   for(const project of list()){
-    let jobs;
-    try{jobs=listJobs(project.id);}
-    catch(error){console.warn(`无法读取工程 ${project.id} 的任务目录：${error.code||error.message}`);continue;}
-    for(const job of jobs){
-      if(job.status==='corrupt'){console.warn(`工程 ${project.id}：${job.error}`);continue;}
-      const patch=transition('interrupt',job.status);
-      if(!patch)continue;
-      try{update(job,patch);}
-      catch(error){
-        const diagnostic=damagedJob(project.id,job.id,`无法写入中断状态（${error.code||'写入失败'}）`);
-        failedRecovery.set(path.join(jobDir(project.id,job.id),'job.json'),diagnostic);
-        console.warn(`工程 ${project.id}：${diagnostic.error}`);
-      }
-    }
+    try{
+      const dir=jobsRoot(project.id);
+      const result=fileKernel(dir,11,[project.id,jobFolders(dir),new Date().toISOString()]);
+      if(!result)throw Error('无法恢复后台任务');
+      generation+=result.saved;
+      for(const warning of result.warnings)console.warn(`工程 ${project.id}：${warning}`);
+    }catch(error){console.warn(`无法读取工程 ${project.id} 的任务目录：${error.code||error.message}`);}
   }
 }
 export async function stop(){

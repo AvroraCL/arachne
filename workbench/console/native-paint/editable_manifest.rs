@@ -1,6 +1,7 @@
 //! Assemble the editable ZIP members from the frozen project snapshot.
 
 use crate::archive_json::is_digest;
+use crate::compact_json::compact_json;
 use crate::registration_fingerprint::{fingerprint, Source};
 use indexmap::IndexMap;
 use serde::{de::IgnoredAny, Deserialize, Serialize};
@@ -148,28 +149,6 @@ struct Registration<'a> {
     version: u8,
     uv_sha256: &'a str,
     files: BTreeMap<String, &'a str>,
-}
-
-// The job snapshot was serialized by the editor. Removing only JSON whitespace
-// keeps the original number spellings and object order, including in modeling hashes.
-fn compact_json(bytes: &mut Vec<u8>) {
-    let mut quoted = false;
-    let mut escaped = false;
-    bytes.retain(|&byte| {
-        if quoted {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == b'"' {
-                quoted = false;
-            }
-            true
-        } else {
-            quoted = byte == b'"';
-            !matches!(byte, b' ' | b'\t' | b'\r' | b'\n')
-        }
-    });
 }
 
 fn truthy(value: &RawValue) -> bool {

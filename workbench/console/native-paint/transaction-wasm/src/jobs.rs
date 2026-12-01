@@ -1,8 +1,9 @@
 use crate::output;
 use crate::transaction::{
     append, clear_stage, clone_snapshot, create_stage, path_exists, prepare_directory, replace,
-    valid_project_id, write, Failure, HostReader,
+    replace_staged_file, valid_project_id, write, Failure, HostReader,
 };
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue};
 use std::{
@@ -19,6 +20,12 @@ const LOG: &str = "run.log";
 #[link(wasm_import_module = "files")]
 extern "C" {
     fn regular_file_size(path: *const u8, length: usize) -> f64;
+    fn take_error(output: *mut u8, length: usize) -> usize;
+}
+
+#[link(wasm_import_module = "text")]
+extern "C" {
+    fn compare_local(a: *const u8, a_length: usize, b: *const u8, b_length: usize) -> i32;
 }
 
 #[link(wasm_import_module = "clock")]
@@ -58,7 +65,7 @@ impl JobKind {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Status {
     Queued,
@@ -71,25 +78,59 @@ enum Status {
     Unknown,
 }
 
-#[derive(Serialize)]
-#[serde(untagged)]
-enum JobRecord<'a> {
-    Valid { job: &'a RawValue },
-    Invalid { reason: String },
-}
-
-fn invalid(reason: impl Into<String>) -> JobRecord<'static> {
-    JobRecord::Invalid {
-        reason: reason.into(),
+impl Status {
+    fn pending(self) -> bool {
+        matches!(self, Self::Queued | Self::Running)
     }
 }
 
-fn check_record<'a>(project: &str, id: &str, bytes: &'a [u8]) -> JobRecord<'a> {
-    let Ok(job) = serde_json::from_slice::<&RawValue>(bytes) else {
-        return invalid("JSON 格式无效或文件不完整");
-    };
+#[derive(Serialize)]
+#[serde(transparent)]
+struct Record {
+    raw: Box<RawValue>,
+    #[serde(skip)]
+    created: String,
+    #[serde(skip)]
+    status: Status,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Damaged<'a> {
+    id: &'a str,
+    project_id: &'a str,
+    status: &'static str,
+    stage: &'static str,
+    error: String,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Job<'a> {
+    Valid(Record),
+    Damaged(Damaged<'a>),
+}
+
+fn damaged<'a>(project: &'a str, id: &'a str, reason: &str) -> Damaged<'a> {
+    Damaged {
+        id,
+        project_id: project,
+        status: "corrupt",
+        stage: "任务记录无法恢复",
+        error: format!("任务 {id} 无法恢复：{reason}。原始 job.json 已保留。"),
+    }
+}
+
+fn check_record(project: &str, id: &str, bytes: Vec<u8>) -> Result<Record, String> {
+    let job = String::from_utf8(bytes)
+        .ok()
+        .and_then(|mut text| {
+            text.truncate(text.trim_end_matches([' ', '\n', '\r', '\t']).len());
+            RawValue::from_string(text).ok()
+        })
+        .ok_or("JSON 格式无效或文件不完整")?;
     let Ok(fields) = serde_json::from_str::<BTreeMap<String, &RawValue>>(job.get()) else {
-        return invalid("记录必须是 JSON 对象");
+        return Err("记录必须是 JSON 对象".into());
     };
     let read = |key: &str| fields.get(key).map(|value| value.get()).unwrap_or_default();
     let string = |key: &str| serde_json::from_str::<String>(read(key)).ok();
@@ -114,7 +155,9 @@ fn check_record<'a>(project: &str, id: &str, bytes: &'a [u8]) -> JobRecord<'a> {
         ),
         (
             "created",
-            created.is_some_and(|text| unsafe { valid_timestamp(text.as_ptr(), text.len()) }),
+            created
+                .as_ref()
+                .is_some_and(|text| unsafe { valid_timestamp(text.as_ptr(), text.len()) }),
         ),
         ("stage", string("stage").is_some()),
         (
@@ -136,33 +179,184 @@ fn check_record<'a>(project: &str, id: &str, bytes: &'a [u8]) -> JobRecord<'a> {
         .filter_map(|(key, ok)| (!ok).then_some(key))
         .collect();
     if invalid_fields.is_empty() {
-        JobRecord::Valid { job }
+        Ok(Record {
+            raw: job,
+            created: created.unwrap(),
+            status: status.unwrap(),
+        })
     } else {
-        invalid(format!("字段缺失或无效：{}", invalid_fields.join("、")))
+        Err(format!("字段缺失或无效：{}", invalid_fields.join("、")))
     }
+}
+
+fn take_host_error() -> Option<String> {
+    let mut bytes = [0; 64];
+    let length = unsafe { take_error(bytes.as_mut_ptr(), bytes.len()) };
+    (length != 0).then(|| String::from_utf8_lossy(&bytes[..length]).into_owned())
+}
+
+fn read_record(path: &str) -> Result<Option<Vec<u8>>, &'static str> {
+    let size = unsafe { regular_file_size(path.as_ptr(), path.len()) };
+    if size == -2.0 {
+        return Ok(None);
+    }
+    if size == -1.0 {
+        return Err("无法读取记录（读取失败）");
+    }
+    if !(0.0..=RECORD_LIMIT as f64).contains(&size) {
+        return Err("记录文件类型或大小无效");
+    }
+    let Some(file) = HostReader::open(path).map_err(|_| "无法读取记录（读取失败）")?
+    else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.take(RECORD_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "无法读取记录（读取失败）")?;
+    if bytes.len() > RECORD_LIMIT {
+        return Err("记录文件类型或大小无效");
+    }
+    Ok(Some(bytes))
+}
+
+type Failures = BTreeMap<String, BTreeMap<String, String>>;
+
+thread_local! {
+    static FAILED_RECOVERY: RefCell<Failures> = RefCell::default();
+}
+
+fn remember_failure(project: &str, id: &str, reason: String) {
+    FAILED_RECOVERY.with_borrow_mut(|projects| {
+        projects
+            .entry(project.into())
+            .or_default()
+            .insert(id.into(), reason);
+    });
+}
+
+fn job_file(id: &str) -> String {
+    format!("{id}/job.json")
+}
+
+fn job<'a>(project: &'a str, id: &'a str) -> Option<Job<'a>> {
+    if !valid_project_id(id) {
+        return None;
+    }
+    let bytes = read_record(&job_file(id));
+    if let Some(code) = take_host_error() {
+        return Some(Job::Damaged(damaged(
+            project,
+            id,
+            &format!("无法读取记录（{code}）"),
+        )));
+    }
+    let record = match bytes {
+        Ok(Some(bytes)) => check_record(project, id, bytes),
+        Ok(None) => return None,
+        Err(reason) => Err(reason.into()),
+    };
+    Some(match record {
+        Ok(record) => FAILED_RECOVERY.with_borrow(|projects| {
+            if let Some(reason) = projects.get(project).and_then(|records| records.get(id)) {
+                Job::Damaged(damaged(project, id, reason))
+            } else {
+                Job::Valid(record)
+            }
+        }),
+        Err(reason) => Job::Damaged(damaged(project, id, &reason)),
+    })
+}
+
+fn compare_local_text(a: &str, b: &str) -> std::cmp::Ordering {
+    unsafe { compare_local(a.as_ptr(), a.len(), b.as_ptr(), b.len()) }.cmp(&0)
+}
+
+fn job_list<'a>(project: &'a str, ids: &[&'a str]) -> Vec<(&'a str, Job<'a>)> {
+    fn created<'a>(job: &'a Job<'_>) -> &'a str {
+        match job {
+            Job::Valid(record) => &record.created,
+            Job::Damaged(_) => "",
+        }
+    }
+    let mut jobs: Vec<_> = ids
+        .iter()
+        .filter_map(|&id| Some((id, job(project, id)?)))
+        .collect();
+    jobs.sort_by(|(a_id, a), (b_id, b)| {
+        compare_local_text(created(b), created(a)).then_with(|| compare_local_text(a_id, b_id))
+    });
+    jobs
 }
 
 fn load_record(input: &[u8]) -> Option<Vec<u8>> {
     let (project, id): (&str, &str) = serde_json::from_slice(input).ok()?;
-    let path = "job.json";
-    let size = unsafe { regular_file_size(path.as_ptr(), path.len()) };
-    if size == -1.0 || size == -2.0 {
+    serde_json::to_vec(&job(project, id)?).ok()
+}
+
+fn list_records(input: &[u8]) -> Option<Vec<u8>> {
+    let (project, ids): (&str, Vec<&str>) = serde_json::from_slice(input).ok()?;
+    let jobs: Vec<_> = job_list(project, &ids)
+        .into_iter()
+        .map(|(_, record)| record)
+        .collect();
+    serde_json::to_vec(&jobs).ok()
+}
+
+type Fields<'a> = IndexMap<&'a str, &'a RawValue>;
+
+fn save_change(
+    id: &str,
+    record: &RawValue,
+    patch: Fields<'_>,
+    updated: &RawValue,
+) -> Result<Vec<u8>, Failure> {
+    let mut fields: Fields<'_> =
+        serde_json::from_str(record.get()).map_err(|_| Failure::Invalid)?;
+    fields.extend(patch);
+    fields.insert("updated", updated);
+    let bytes = serde_json::to_vec(&fields).map_err(|_| Failure::Invalid)?;
+    replace_staged_file(&job_file(id), &bytes)?;
+    Ok(bytes)
+}
+
+fn change_record(input: &[u8]) -> Option<Vec<u8>> {
+    let (id, record, patch, updated): (&str, &RawValue, Fields<'_>, &RawValue) =
+        serde_json::from_slice(input).ok()?;
+    if !valid_project_id(id) {
         return None;
     }
-    if !(0.0..=RECORD_LIMIT as f64).contains(&size) {
-        return serde_json::to_vec(&invalid("记录文件类型或大小无效")).ok();
+    save_change(id, record, patch, updated).ok()
+}
+
+fn recover_records(input: &[u8]) -> Option<Vec<u8>> {
+    let (project, ids, timestamp): (&str, Vec<&str>, &RawValue) =
+        serde_json::from_slice(input).ok()?;
+    let patch: Fields<'_> = serde_json::from_str(
+        r#"{"status":"interrupted","stage":"服务重启，任务已中断；未自动重跑"}"#,
+    )
+    .ok()?;
+    let mut saved = 0;
+    let mut warnings = Vec::new();
+    for (id, record) in job_list(project, &ids) {
+        match record {
+            Job::Damaged(record) => warnings.push(record.error),
+            Job::Valid(record) if record.status.pending() => {
+                let result = save_change(id, &record.raw, patch.clone(), timestamp);
+                let host_error = take_host_error();
+                if result.is_ok() && host_error.is_none() {
+                    saved += 1;
+                } else {
+                    let code = host_error.as_deref().unwrap_or("写入失败");
+                    let reason = format!("无法写入中断状态（{code}）");
+                    warnings.push(damaged(project, id, &reason).error);
+                    remember_failure(project, id, reason);
+                }
+            }
+            Job::Valid(_) => {}
+        }
     }
-    let file = HostReader::open(path).ok()??;
-    let mut bytes = Vec::with_capacity(size as usize);
-    file.take(RECORD_LIMIT as u64 + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    let result = if bytes.len() > RECORD_LIMIT {
-        invalid("记录文件类型或大小无效")
-    } else {
-        check_record(project, id, &bytes)
-    };
-    serde_json::to_vec(&result).ok()
+    serde_json::to_vec(&json!({"saved":saved,"warnings":warnings})).ok()
 }
 
 fn load_snapshot(input: &[u8]) -> Option<Vec<u8>> {
@@ -337,7 +531,6 @@ thread_local! {
 #[serde(rename_all = "lowercase")]
 enum Event {
     Start,
-    Interrupt,
     Cancel,
     Abort,
     Complete,
@@ -348,12 +541,9 @@ enum Event {
 fn transition(input: &[u8]) -> Option<Vec<u8>> {
     let (event, status, reason): (Event, Option<Status>, Option<String>) =
         serde_json::from_slice(input).ok()?;
-    let pending = matches!(status, Some(Status::Queued | Status::Running));
+    let pending = status.is_some_and(Status::pending);
     let result = match event {
         Event::Start => json!({"status":"running"}),
-        Event::Interrupt if pending => {
-            json!({"status":"interrupted","stage":"服务重启，任务已中断；未自动重跑"})
-        }
         Event::Cancel if pending => {
             json!({"status":"cancelled","stage":"已取消","cancelRequested":true})
         }
@@ -364,7 +554,7 @@ fn transition(input: &[u8]) -> Option<Vec<u8>> {
             status,
             Some(Status::Failed | Status::Cancelled | Status::Interrupted)
         )),
-        Event::Interrupt | Event::Cancel => json!(null),
+        Event::Cancel => json!(null),
     };
     serde_json::to_vec(&result).ok()
 }
@@ -396,6 +586,17 @@ pub unsafe extern "C" fn jobs_call(operation: u32, input: *const u8, length: usi
             });
             serde_json::to_vec(&removed).ok()
         }),
+        10 => list_records(bytes),
+        11 => recover_records(bytes),
+        12 => change_record(bytes),
+        13 => {
+            serde_json::from_slice(bytes)
+                .ok()
+                .map(|(project, id, reason): (&str, &str, String)| {
+                    remember_failure(project, id, reason);
+                    b"true".to_vec()
+                })
+        }
         _ => None,
     })
 }
