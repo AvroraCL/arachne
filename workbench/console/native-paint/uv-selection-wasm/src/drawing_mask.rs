@@ -1,5 +1,5 @@
 //! Plan edits to a drawing layer's mask without copying its stroke buffers.
-use super::placement::transform_image_space;
+use super::placement::{prepare_image_placement, transform_image_space};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -33,6 +33,25 @@ struct Transform {
     angle: f64,
 }
 
+#[derive(Deserialize)]
+struct Placement {
+    size: [f64; 2],
+    stretch: [f64; 2],
+    x: f64,
+    y: f64,
+    scale: f64,
+    rotation: f64,
+}
+
+#[derive(Deserialize)]
+struct WarpChange {
+    #[serde(default)]
+    from: Value,
+    #[serde(default)]
+    to: Value,
+    placement: Option<Placement>,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Source {
@@ -59,6 +78,44 @@ struct Request {
     copy: Value,
     selection_sources: Vec<String>,
     brush_sources: Vec<String>,
+    warp: Option<WarpChange>,
+    gradient: Option<Value>,
+    warp_count: usize,
+}
+
+fn author_geometry(mut request: Request) -> Result<Value, &'static str> {
+    let mut step = None;
+    if let Some(warp) = request.warp {
+        if !warp.to.is_null() && !super::warp::valid_saved_warp(&warp.to) {
+            return Err("变形网格发生折叠或退化");
+        }
+        if !request.unlinked && warp.from != warp.to {
+            let Placement {
+                size: [width, height],
+                stretch: [sx, sy],
+                x,
+                y,
+                scale,
+                rotation,
+            } = warp.placement.ok_or("图像素材无效")?;
+            let mut placement = [[0.0; 6]; 2];
+            prepare_image_placement(&mut placement, width, height, scale, sx, sy, rotation, x, y);
+            step = Some(json!({"from": warp.from, "to": warp.to,
+                "space": request.space.unwrap_or(IDENTITY), "placement": placement[1]}));
+        }
+    }
+    if let Some(gradient) = request.gradient.as_mut() {
+        if let Some(space) = request.space {
+            if gradient["maskSpace"].is_null() {
+                gradient["maskSpace"] = json!(space);
+            }
+        }
+        let count = request.warp_count + usize::from(step.is_some());
+        if count != 0 && gradient["maskWarpIndex"].is_null() {
+            gradient["maskWarpIndex"] = json!(count);
+        }
+    }
+    Ok(json!({"step": step, "gradient": request.gradient}))
 }
 
 fn reset() -> Value {
@@ -162,6 +219,7 @@ fn edit(request: Request) -> Result<Value, &'static str> {
             }))
         }
         "transferMask" => transfer(request),
+        "authorGeometry" => author_geometry(request),
         "invertMask" => invert(request),
         "transformMask" => transform(request),
         "removeMask" if !request.exists => Err(MISSING),

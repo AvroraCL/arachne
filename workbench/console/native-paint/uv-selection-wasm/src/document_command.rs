@@ -271,10 +271,7 @@ pub(super) fn valid_name(value: &Value) -> Option<&str> {
 
 fn selection_edit(request: &Request) -> Result<Value, &'static str> {
     let save = request.action == "saveSelection";
-    let fields = [
-        "name", "rect", "polygon", "regions", "feather", "coverage", "outline",
-    ];
-    let allowed = if save { &fields[..] } else { &fields[..1] };
+    let allowed = if save { super::selection_command::SAVED_SELECTION_FIELDS } else { &["name"] };
     if !request
         .patch_keys
         .as_ref()

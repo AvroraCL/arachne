@@ -20,18 +20,7 @@ export function createSmoothMesh(cells,source){
   const knots=Array.from({length:cells+1},(_,i)=>i/cells);
   return smoothMesh(knots,knots,source);
 }
-export function validImageWarp(warp){
-  if(!warp||!warpModes.some(([mode])=>warp.mode===mode)||
-     !Array.isArray(warp.points)||
-     warp.points.some(point=>!Array.isArray(point)||point.length!==2||
-       point.some(value=>typeof value!=='number')))return false;
-  if(warp.mode==='smooth'){
-    const knots=values=>Array.isArray(values)&&values.length>=2&&values.every(value=>typeof value==='number');
-    if(Object.keys(warp).length!==4||!knots(warp.u)||!knots(warp.v)||
-       warp.points.length!==warp.u.length*warp.v.length)return false;
-  }else if(Object.keys(warp).length!==2||warp.points.length!==warpBase(warp.mode).length)return false;
-  return validateWarpGeometry(warp);
-}
+export const validImageWarp=validateWarpGeometry;
 
 export function imagePlacementDimensions(layer,assets){
   return layer.kind==='shape'?layer.shape:layer.embedded??assets[layer.asset];

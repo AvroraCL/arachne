@@ -3,6 +3,27 @@
 use super::{MAX_POINTS, MAX_RINGS, MIN_EXTENT};
 use serde_json::Value;
 
+pub(super) const SHAPE_FIELDS: &[&str] = &["polygon", "regions", "feather", "coverage"];
+pub(super) const SAVED_SELECTION_FIELDS: &[&str] = &[
+    "name", "rect", "polygon", "regions", "feather", "coverage", "outline",
+];
+
+/// # Safety
+/// The buffer holds one initialized UTF-8 chunk of the saved path.
+#[no_mangle]
+pub unsafe extern "C" fn valid_selection_outline_chunk(
+    size: f64,
+    total: usize,
+    data: *const u8,
+    length: usize,
+) -> bool {
+    size == 512.0
+        && (1..=4 * 1024 * 1024).contains(&total)
+        && unsafe { std::slice::from_raw_parts(data, length) }
+            .iter()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'M' | b'H' | b'V' | b' '))
+}
+
 fn vector<const N: usize>(value: &Value) -> Option<[f64; N]> {
     let values = value.as_array()?;
     if values.len() != N {
@@ -116,12 +137,16 @@ fn transform(value: &Value) -> Option<()> {
     .then_some(())
 }
 
-fn validated(request: &Value) -> Option<()> {
-    let bounds = vector::<4>(request.get("rect")?)?;
+pub(super) fn clipped_shape(request: &Value, key: &str, image: bool) -> Option<()> {
+    let bounds = vector::<4>(request.get(key)?)?;
     if !rect(bounds) {
         return None;
     }
-    shape(request, request.get("image")?.as_bool()?, bounds)?;
+    shape(request, image, bounds)
+}
+
+fn validated(request: &Value) -> Option<()> {
+    clipped_shape(request, "rect", request.get("image")?.as_bool()?)?;
     if let Some(value) = request.get("transform") {
         transform(value)?;
     }

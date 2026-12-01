@@ -87,6 +87,16 @@ pub extern "C" fn snap_canvas_angle(values: &mut [f64; 4], clip: bool) {
 }
 
 #[no_mangle]
+pub extern "C" fn gradient_drag_point(values: &mut [f64; 4], snap: bool) {
+    for value in &mut values[..2] {
+        *value = value.clamp(0.0, 1.0);
+    }
+    if snap {
+        snap_canvas_angle(values, true);
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn shape_drag_bounds(values: &mut [f64; 4], centered: bool, square: bool) {
     let [x, y, u, v] = *values;
     let start = [x, y];

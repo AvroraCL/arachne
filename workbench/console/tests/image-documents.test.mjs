@@ -365,6 +365,12 @@ test('gradient masks preserve brush strokes and invert the entire mask',()=>{
  edit(paint,'updateLayer',{...origin,patch:{maskGradient:gradient,maskEnabled:true,maskBase:.6}});
  edit(paint,'stroke',{...origin,target:'mask',stroke:{uv:true,rect:[.1,.1,.2,.2],opacity:.5,value:.2}});
  validateImageDocuments(paint,checks);
+ for(const [patch,error] of [[{colors:['#123456','#ffffff']},/渐变方向或颜色/],
+     [{maskWarpIndex:1},/蒙版变形/],[{clip:[.1,.1,.1,.3]},/选区填充/]]){
+   const invalid=structuredClone(paint);
+   Object.assign(invalid.imageDocuments.doc.layers[0].maskGradient,patch);
+   assert.throws(()=>validateImageDocuments(invalid,checks),error);
+ }
  edit(paint,'invertMask',origin);
  assert.deepEqual(layer.maskGradient.colors,['#ffffff','#333333']);
  assert.deepEqual(layer.maskGradient.alpha,[1,.7]);
@@ -390,6 +396,12 @@ test('editable gradient layers validate endpoints and insertion without changing
  const doc={id:'rgba-gradient',revision:3,paint};
  const invalid={op:'image',action:'updateLayer',documentId:'doc',layerId:'ramp',patch:{gradient:{...updated,end:updated.start}}};
  assert.throws(()=>imageDocumentInput(doc,{revision:3,documentId:'doc',operation:invalid}),/渐变方向/);
+ const withoutClip={...invalid,patch:{gradient:{...updated,clip:undefined,feather:8}}};
+ assert.throws(()=>imageDocumentInput(doc,{revision:3,documentId:'doc',operation:withoutClip}),/选区填充/);
+ const unowned={...invalid,patch:{gradient:{...updated,coverage:'a'.repeat(64)}}};
+ const copied=structuredClone(paint);
+ copied.imageDocuments.doc.layers[0].gradient=unowned.patch.gradient;
+ assert.throws(()=>validateImageDocuments(copied,checks),/渐变选区覆盖图/);
  assert.deepEqual(paint.imageDocuments.doc.layers[0].gradient,updated);
 });
 test('RGBA live input includes only the layers and assets required for the requested pixels',()=>{
@@ -781,6 +793,19 @@ test('named selections and paths keep their payloads through replacement and del
  edit(paint,'saveSelection',{patch:named});
  assert.deepEqual(doc.selections,[{...named,name:'机身区域'}]);
  assert.throws(()=>edit(paint,'saveSelection',{patch:{...named,name:'机身区域'}}),/同名选区/);
+ const coverage='a'.repeat(64),outline={size:512,path:'M1 1H2 M1 2V3 '.repeat(1800)};
+ paint.assets[coverage]={width:4096,height:4096};
+ edit(paint,'saveSelection',{patch:{...named,name:'软边',coverage,outline}});
+ validateImageDocuments(paint,checks);
+ assert.deepEqual(doc.selections[1].outline,outline);
+ for(const path of [outline.path+'<',outline.path+'😀','😀','']){
+   doc.selections[1].outline={size:512,path};
+   assert.throws(()=>validateImageDocuments(paint,checks),/已存选区轮廓无效/);
+ }
+ doc.selections[1].outline=outline;
+ paint.assets[coverage].width=2048;
+ assert.throws(()=>validateImageDocuments(paint,checks),/选区覆盖图不存在/);
+ edit(paint,'deleteSelection',{patch:{name:'软边'}});
  const path={id:'path',name:'机身轮廓',geometry:{closed:true,anchors:[
    {point:[.1,.2],outgoing:[.2,0]},{point:[.6,.8],incoming:[-.1,.2]}
  ]}};

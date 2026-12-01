@@ -80,6 +80,20 @@ export function shapeDragPlacement(bounds){
   return Array.from(data);
 }
 
+export function shapePixelSize(width,height,scale,sx,sy){
+  const data=coordinates(2);
+  kernel.image_shape_size(width,height,scale,sx,sy,coordinatePointer);
+  return [data[0],data[1]];
+}
+
+export const gradientHasExtent=(start,end)=>Boolean(kernel.gradient_has_extent(...start,...end));
+export function gradientDragPoint(point,anchor,snap){
+  const data=coordinates(4);
+  data.set(point);data.set(anchor,2);
+  kernel.gradient_drag_point(coordinatePointer,snap);
+  return [data[0],data[1]];
+}
+
 export function modelPivotGeometry(points,bounds){
   const first=10,batch=4096,data=coordinates(first+3*batch);
   const samples=coordinatePointer+first*8;
@@ -567,8 +581,7 @@ function warpBuffer(warp,count){
 }
 
 export function validateWarpGeometry(warp){
-  const {kind,nu,nv}=warpBuffer(warp,0);
-  return !!kernel.validate_image_warp(coordinatePointer,kind,nu,nv);
+  return projectJSON('validate_saved_warp',warp??null);
 }
 
 export function sampleWarpGeometry(warp,points,inverse,allowOutside){
@@ -873,6 +886,20 @@ export function validSelectionGeometry(shape,rect,image=false,required=true){
       Boolean(kernel.valid_selection_rect(...rect));
   }
   return projectJSON('validate_selection_command',{rect,image,polygon,regions,feather,coverage});
+}
+
+export function validSelectionOutline(outline){
+  if(typeof outline?.size!=='number'||typeof outline.path!=='string')return false;
+  const {size,path}=outline,length=path.length;
+  const chunk=Math.min(16*1024,length),data=coordinates(Math.max(1,Math.ceil(chunk/8)));
+  const bytes=new Uint8Array(data.buffer,coordinatePointer,chunk);
+  let offset=0;
+  do{
+    const {read,written}=encoder.encodeInto(path.slice(offset,offset+chunk),bytes);
+    if(!read||read!==written||!kernel.valid_selection_outline_chunk(size,length,coordinatePointer,written))return false;
+    offset+=read;
+  }while(offset<length);
+  return true;
 }
 
 export function validSelectionTransformGeometry(value,image=false){

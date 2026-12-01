@@ -3,12 +3,12 @@ import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {chromeButton} from './area-chrome.mjs';
 import {maskTransformIdentity} from './image-documents.mjs';
 import {mapImageMaskPoint,mapImageMaskPoints} from './image-warp.mjs';
-import {mapImageSpaceGeometry,snapCanvasAngle} from './uv-selection-geometry.mjs';
+import {gradientDragPoint,gradientHasExtent,mapImageSpaceGeometry} from './uv-selection-geometry.mjs';
 
 const svgNS='http://www.w3.org/2000/svg';
 const sameOrigin=(a,b)=>a.id===b.id&&a.revision===b.revision&&a.documentId===b.documentId&&a.layerId===b.layerId&&a.target===b.target;
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
-const usable=gradient=>distance(gradient.start,gradient.end)>=1/4096;
+const usable=gradient=>gradientHasExtent(gradient.start,gradient.end);
 const reversed=gradient=>({...gradient,colors:[...gradient.colors].reverse(),alpha:[...gradient.alpha].reverse()});
 export function createImageGradientTool({stage,canvas,parameters,signal,context,preview,commit,settings={},onChange}){
   const options=document.createElement('div');
@@ -120,8 +120,7 @@ export function createImageGradientTool({stage,canvas,parameters,signal,context,
   }
   function update(event){
     const current=gesture;
-    const position=canvasPoint(canvas,event).map(clamp);
-    const point=event.shiftKey?snapCanvasAngle(position,current.anchor,true):position;
+    const point=gradientDragPoint(canvasPoint(canvas,event),current.anchor,event.shiftKey);
     current.gradient[current.handle]=current.mask?mapImageMaskPoint(current.layer,current.gradient,point,true):
       current.space?mapImageSpaceGeometry([point],current.space,maskTransformIdentity)[0]:point;
     layout();

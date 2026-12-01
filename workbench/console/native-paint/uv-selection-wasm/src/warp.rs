@@ -2,6 +2,7 @@
 
 use super::placement::Affine;
 use super::Point;
+use serde_json::Value;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 const MESH: u32 = 1;
@@ -270,22 +271,7 @@ impl<'a> Warp<'a> {
     }
 }
 
-/// # Safety
-/// The buffer holds nu + nv knots followed by the control points in row order.
-#[no_mangle]
-pub unsafe extern "C" fn validate_image_warp(
-    data: *const f64,
-    kind: u32,
-    nu: usize,
-    nv: usize,
-) -> bool {
-    let (u, v, points) = unsafe {
-        (
-            from_raw_parts(data, nu),
-            from_raw_parts(data.add(nu), nv),
-            from_raw_parts(data.add(nu + nv).cast::<Point>(), point_count(kind, nu, nv)),
-        )
-    };
+fn valid_geometry(kind: u32, points: &[Point], u: &[f64], v: &[f64]) -> bool {
     if !points
         .iter()
         .flatten()
@@ -298,6 +284,47 @@ pub unsafe extern "C" fn validate_image_warp(
         MESH => valid_mesh(points),
         _ => (0..4).all(|i| cross(points[i], points[(i + 1) % 4], points[(i + 2) % 4]) > 1e-5),
     }
+}
+
+fn saved_warp(value: &Value) -> Option<bool> {
+    let fields = value.as_object()?;
+    let kind = match value["mode"].as_str()? {
+        "mesh" => MESH,
+        "smooth" => SMOOTH,
+        "skew" | "distort" | "perspective" => 0,
+        _ => return None,
+    };
+    let (u, v) = if kind == SMOOTH {
+        if fields.len() != 4 {
+            return None;
+        }
+        fn knots(values: &Value) -> Option<Vec<f64>> {
+            let values = values.as_array().filter(|values| values.len() >= 2)?;
+            values.iter().map(Value::as_f64).collect()
+        }
+        (knots(&value["u"])?, knots(&value["v"])?)
+    } else {
+        if fields.len() != 2 {
+            return None;
+        }
+        (Vec::new(), Vec::new())
+    };
+    let count = if kind == SMOOTH {
+        u.len().checked_mul(v.len())?
+    } else {
+        point_count(kind, 0, 0)
+    };
+    let points: Vec<Point> = value["points"]
+        .as_array()
+        .filter(|points| points.len() == count)?
+        .iter()
+        .map(crate::drawing_validation::vector::<2>)
+        .collect::<Option<_>>()?;
+    Some(valid_geometry(kind, &points, &u, &v))
+}
+
+pub(super) fn valid_saved_warp(value: &Value) -> bool {
+    saved_warp(value).unwrap_or(false)
 }
 
 /// # Safety

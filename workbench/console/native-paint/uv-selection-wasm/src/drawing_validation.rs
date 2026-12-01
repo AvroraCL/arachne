@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 
 pub(super) mod strokes;
+mod geometry;
 
 const INVALID: &str = "图像文档无效";
 const INVALID_LAYER: &str = "图像图层无效";
@@ -84,7 +85,7 @@ fn range(value: &Value, min: f64, max: f64) -> bool {
     value.as_f64().is_some_and(|n| (min..=max).contains(&n))
 }
 
-fn vector<const N: usize>(value: &Value) -> Option<[f64; N]> {
+pub(super) fn vector<const N: usize>(value: &Value) -> Option<[f64; N]> {
     let values = <&[Value; N]>::try_from(value.as_array()?.as_slice()).ok()?;
     let mut result = [0.0; N];
     for (dest, value) in result.iter_mut().zip(values) {
@@ -269,6 +270,7 @@ fn validate_layer<'a>(
         return Err("图像层变换无效");
     }
     super::drawing_style::validate_layer(layer, kind, &input.fonts)?;
+    geometry::validate_layer(layer, kind)?;
     Ok(())
 }
 
@@ -286,6 +288,31 @@ fn validate_paths(paths: &Value) -> Result<(), &'static str> {
             || !PenPath::deserialize(&path["geometry"]).is_ok_and(|path| path.valid())
         {
             return Err(INVALID_PATH);
+        }
+    }
+    Ok(())
+}
+
+fn validate_selections(selections: &Value, assets: &Map<String, Value>) -> Result<(), &'static str> {
+    use super::selection_command::{clipped_shape, SAVED_SELECTION_FIELDS};
+    let mut names = HashSet::new();
+    for selection in selections.as_array().ok_or("已保存的选区无效")? {
+        let name = valid_name(&selection["name"]).ok_or("选区名称无效或重复")?;
+        if !exact(selection, SAVED_SELECTION_FIELDS) || !names.insert(name) {
+            return Err("选区名称无效或重复");
+        }
+        if clipped_shape(selection, "rect", true).is_none() {
+            return Err("选区填充参数无效");
+        }
+        if let Some(id) = selection.get("coverage") {
+            if !raster_asset(assets, id) {
+                return Err("选区覆盖图不存在");
+            }
+            if selection["outline"] != true {
+                return Err("已存选区轮廓无效");
+            }
+        } else if selection.get("outline").is_some() {
+            return Err("已存选区轮廓无效");
         }
     }
     Ok(())
@@ -323,6 +350,9 @@ fn validate(input: Input) -> Result<(), String> {
         }
         if let Some(paths) = doc.get("paths") {
             validate_paths(paths)?;
+        }
+        if let Some(selections) = doc.get("selections") {
+            validate_selections(selections, &input.assets)?;
         }
         let layers = doc["layers"]
             .as_array()

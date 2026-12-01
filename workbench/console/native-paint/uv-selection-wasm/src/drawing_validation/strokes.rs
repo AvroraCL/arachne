@@ -1,11 +1,11 @@
 //! Validate image stroke envelopes without copying stamps or selection geometry.
 use super::{affine, exact, unit, vector};
+use crate::selection_command::SHAPE_FIELDS;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 const INVALID: &str = "图像笔触无效";
 const PENDING_LIMIT: usize = 60_000;
-const SHAPE_FIELDS: &[&str] = &["polygon", "regions", "feather", "coverage"];
 
 #[derive(Deserialize)]
 struct Input {
