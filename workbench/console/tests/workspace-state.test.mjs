@@ -209,6 +209,21 @@ test('reopening the same project supersedes pending writes and history requests'
   assert.equal(shared.frame,null);
 });
 
+test('shared project ignores receipts outside its identity and displays only current frames',async()=>{
+  const current={id:'a',revision:3,paint:{}},foreign={id:'b',revision:9,paint:{}};
+  const shared=createProjectState({write:async()=>foreign,travel:async()=>({...current,revision:2}),
+    draft(){},selectLayer(){},selectResource(){}});
+  shared.publish(current);
+  assert.equal(await shared.commands([{}]),foreign);
+  await shared.travel('undo');
+  assert.equal(shared.document,current);
+  const matching={request:{id:'a',revision:3}};
+  shared.publishFrame(matching);
+  shared.publishFrame({request:{id:'a',revision:2}});
+  shared.publishFrame({request:{id:'b',revision:3}});
+  assert.equal(shared.frame,matching);
+});
+
 
 test('material and image panels have fixed editor identities and safe one-time layout migration',()=>{
   const drawing=workspacePreset('drawing'),material=workspacePreset('material');

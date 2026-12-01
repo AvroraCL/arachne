@@ -1368,12 +1368,12 @@ function projectJSON(entry,request,contents,tail){
   return projectReply(entry,request,readProjectJSON,contents,tail);
 }
 
-export const processEditorProject=request=>projectJSON('process_editor_project',request);
-
-export function sameEditorRevision(current,incoming){
-  if(typeof current?.revision!=='number'||typeof incoming?.revision!=='number')return false;
+export function createEditorProjectKernel(){
   requireKernel();
-  return Boolean(kernel.same_editor_revision(current.id===incoming.id,current.revision,incoming.revision));
+  const project=kernel.new_editor_project();
+  const apply=request=>withKernelBytes(encoder.encode(JSON.stringify(request)),(pointer,length)=>
+    kernelReply(kernel.process_editor_project(project,pointer,length),readProjectJSON));
+  return {apply,visit:()=>Number(kernel.editor_project_visit(project))};
 }
 
 export function validSelectionGeometry(shape,rect,image=false,required=true){

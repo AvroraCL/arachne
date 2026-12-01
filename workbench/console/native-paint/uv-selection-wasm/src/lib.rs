@@ -1310,9 +1310,13 @@ mod wasm {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn process_editor_project(pointer: *const u8, length: usize) -> u64 {
+    pub unsafe extern "C" fn process_editor_project(
+        project: &mut super::editor_project::EditorProject,
+        pointer: *const u8,
+        length: usize,
+    ) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
-        reply(&super::editor_project::process(bytes))
+        reply(&project.process(bytes))
     }
 
     #[no_mangle]

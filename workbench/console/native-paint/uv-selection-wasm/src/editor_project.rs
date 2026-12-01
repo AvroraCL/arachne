@@ -24,18 +24,28 @@ enum Draft {
 )]
 enum Request {
     Publish {
-        current: Option<Revision>,
         next: Revision,
         brush: Option<Revision>,
         node: Option<Revision>,
+        visit: Option<u64>,
     },
     Draft {
-        current: Revision,
         origin: Revision,
         kind: Draft,
         target: Option<Target>,
         target_exists: bool,
         operation: Option<Operation>,
+    },
+    Frame {
+        origin: Option<Revision>,
+    },
+    Write {
+        origin: Option<Revision>,
+        visit: Option<u64>,
+    },
+    History {
+        origin: Option<Revision>,
+        visit: u64,
     },
 }
 
@@ -52,57 +62,110 @@ struct Operation {
     id: Option<String>,
 }
 
-#[no_mangle]
-pub extern "C" fn same_editor_revision(same_project: bool, current: f64, incoming: f64) -> bool {
-    same_project && current == incoming
+#[derive(Default)]
+pub struct EditorProject {
+    current: Option<Revision>,
+    visit: u64,
 }
 
-pub(super) fn process(bytes: &[u8]) -> Value {
-    match serde_json::from_slice(bytes) {
-        Ok(Request::Publish {
-            current,
-            next,
-            brush,
-            node,
-        }) => {
-            let switched = current
+#[no_mangle]
+pub extern "C" fn new_editor_project() -> *mut EditorProject {
+    Box::into_raw(Box::new(EditorProject::default()))
+}
+
+#[no_mangle]
+pub extern "C" fn editor_project_visit(project: &EditorProject) -> u64 {
+    project.visit
+}
+
+impl EditorProject {
+    fn matches(&self, origin: Option<&Revision>) -> bool {
+        origin.is_some() && self.current.as_ref() == origin
+    }
+
+    fn in_visit(&self, visit: u64, origin: &Revision) -> Option<&Revision> {
+        self.current
+            .as_ref()
+            .filter(|current| visit == self.visit && current.id == origin.id)
+    }
+
+    fn publish(
+        &mut self,
+        next: Revision,
+        brush: Option<Revision>,
+        node: Option<Revision>,
+        visit: Option<u64>,
+    ) -> Value {
+        let switched = match self.current.as_ref() {
+            Some(current) if current.id == next.id => {
+                if next.revision < current.revision {
+                    return Value::Null;
+                }
+                false
+            }
+            _ => true,
+        };
+        // Receipts are tied to the visit that issued them, even if the same
+        // project and revision have since been opened in this editor again.
+        if visit.is_some_and(|visit| self.in_visit(visit, &next).is_none()) {
+            return Value::Null;
+        }
+        self.visit += u64::from(switched);
+        let plan = json!({
+            "switched": switched,
+            "clearBrush": brush.is_some_and(|revision| revision != next),
+            "clearNode": node.is_some_and(|revision| revision != next),
+        });
+        self.current = Some(next);
+        plan
+    }
+
+    pub(super) fn process(&mut self, bytes: &[u8]) -> Value {
+        match serde_json::from_slice(bytes) {
+            Ok(Request::Publish {
+                next,
+                brush,
+                node,
+                visit,
+            }) => self.publish(next, brush, node, visit),
+            Ok(Request::Frame { origin }) => json!(self.matches(origin.as_ref())),
+            Ok(Request::Write { origin, visit }) => {
+                let valid =
+                    visit.is_none_or(|visit| visit == self.visit) && self.matches(origin.as_ref());
+                json!(valid.then_some(self.visit))
+            }
+            Ok(Request::History { origin, visit }) => json!(origin
                 .as_ref()
-                .is_none_or(|revision| revision.id != next.id);
-            if !switched && current.is_some_and(|revision| next.revision < revision.revision) {
-                return Value::Null;
-            }
-            json!({
-                "switched": switched,
-                "clearBrush": brush.is_some_and(|revision| revision != next),
-                "clearNode": node.is_some_and(|revision| revision != next),
-            })
-        }
-        Ok(Request::Draft {
-            current,
-            origin,
-            kind,
-            target,
-            target_exists,
-            operation,
-        }) => {
-            if current != origin {
-                return Value::Bool(false);
-            }
-            Value::Bool(match (kind, target, operation) {
-                (Draft::Brush, Some(target), _) => {
-                    target_exists && target.library.as_deref() == Some("brushes")
+                .and_then(|origin| self.in_visit(visit, origin))
+                .map(|current| current.revision)),
+            Ok(Request::Draft {
+                origin,
+                kind,
+                target,
+                target_exists,
+                operation,
+            }) => {
+                if !self.matches(Some(&origin)) {
+                    return Value::Bool(false);
                 }
-                (Draft::Node, Some(target), Some(operation)) => {
-                    target_exists
-                        && target.library.as_deref() == Some("materials")
-                        && operation.op.as_deref() == Some("library")
-                        && operation.library == target.library
-                        && operation.id == target.id
-                }
-                (Draft::Node, None, Some(operation)) => operation.op.as_deref() == Some("shader"),
-                _ => false,
-            })
+                Value::Bool(match (kind, target, operation) {
+                    (Draft::Brush, Some(target), _) => {
+                        target_exists && target.library.as_deref() == Some("brushes")
+                    }
+                    (Draft::Node, Some(target), Some(operation)) => {
+                        target_exists
+                            && target.library.as_deref() == Some("materials")
+                            && operation.op.as_deref() == Some("library")
+                            && operation.library == target.library
+                            && operation.id == target.id
+                    }
+                    (Draft::Node, None, Some(operation)) => {
+                        operation.op.as_deref() == Some("shader")
+                    }
+                    _ => false,
+                })
+            }
+            Err(_) => Value::Null,
         }
-        Err(_) => Value::Null,
     }
 }

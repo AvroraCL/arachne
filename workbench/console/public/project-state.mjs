@@ -1,4 +1,4 @@
-import {processEditorProject,sameEditorRevision} from './uv-selection-geometry.mjs';
+import {createEditorProjectKernel} from './uv-selection-geometry.mjs';
 
 const revision=doc=>doc?{id:doc.id,revision:doc.revision}:null;
 const sameDraft=(active,owner,origin)=>active?.owner===owner&&(!origin||JSON.stringify(active.origin)===JSON.stringify(origin));
@@ -6,28 +6,28 @@ const sameDraft=(active,owner,origin)=>active?.owner===owner&&(!origin||JSON.str
 // Shared authoritative project and change notifications. Editor view state lives elsewhere.
 export function createProjectState({write,travel,draft,selectLayer,selectResource,beforeTravel}){
   let imageContext=null,imageEditor=null,editorDomain='material';
-  let doc=null,layerId=null,resource=null,frame=null,scene=null,previewStatus=null,brushDraft=null,nodeDraft=null,epoch=0;
+  let doc=null,layerId=null,resource=null,frame=null,scene=null,previewStatus=null,brushDraft=null,nodeDraft=null;
+  const project=createEditorProjectKernel();
   let pending=Promise.resolve();
   const enqueue=task=>{const result=pending.then(task);pending=result.catch(()=>{});return result;};
   const listeners=new Set();
   const emit=(kind,source,details={})=>{for(const listener of [...listeners])listener({kind,source,...details});};
-  function document(next){
+  function document(next,visit){
     if(!next)return;
-    const plan=processEditorProject({action:'publish',current:revision(doc),next:revision(next),
+    const plan=project.apply({action:'publish',next:revision(next),visit,
       brush:revision(brushDraft?.origin),node:revision(nodeDraft?.origin)});
     if(!plan)return;
     const {switched,clearBrush,clearNode}=plan;
-    if(switched){epoch++;imageContext=null;editorDomain='material';layerId=null;resource=null;frame=null;scene=null;previewStatus=null;}
+    if(switched){imageContext=null;editorDomain='material';layerId=null;resource=null;frame=null;scene=null;previewStatus=null;}
     if(clearBrush)brushDraft=null;
     if(clearNode)nodeDraft=null;
     const changed=doc!==next;doc=next;if(clearNode)draft(null);if(changed||clearBrush)emit('project');
   }
   function canDraft(kind,origin,operation){
     const target=origin?.target,libraries=kind==='brush'?doc?.paint.brushes:doc?.paint.materials;
-    return processEditorProject({action:'draft',current:revision(doc),origin:revision(origin),kind,
+    return project.apply({action:'draft',origin:revision(origin),kind,
       target:target?{id:target.id,library:target.library}:null,targetExists:!!target&&Object.hasOwn(libraries||{},target.id),operation});
   }
-  const sameVisit=(origin,generation)=>generation===epoch&&origin?.id===doc?.id;
   return {
     get imageContext(){return imageContext;},get imageEditor(){return imageEditor;},get editorDomain(){return editorDomain;},
     setEditorDomain(next){if(!['image','material'].includes(next)||next===editorDomain)return;editorDomain=next;emit('editorDomain');},
@@ -36,10 +36,10 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
     releaseImageEditor(id){if(imageEditor===id)imageEditor=null;},
     get document(){return doc;},get layerId(){return layerId;},get resource(){return resource;},get frame(){return frame;},get scene(){return scene;},get previewStatus(){return previewStatus;},get brushDraft(){return brushDraft;},
     origin:()=>revision(doc),
-    publish:document,
+    publish:next=>document(next),
     notifyView(source){emit('view',source);},
     subscribe(listener){listeners.add(listener);return ()=>listeners.delete(listener);},
-    publishFrame(next){if(!sameEditorRevision(doc,next?.request))return;frame=next;emit('frame');},
+    publishFrame(next){if(!project.apply({action:'frame',origin:revision(next?.request)}))return;frame=next;emit('frame');},
     publishPreviewStatus(next){previewStatus=next;emit('preview');},
     publishScene(next){scene=next;emit('scene');},
     selectedLayer(id,source,{force=false}={}){if(!force&&layerId===id)return;layerId=id;emit('selection',source,{force});},
@@ -59,25 +59,27 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
     },
     acceptExternalDraft(operation){if(operation)nodeDraft=null;return !!operation||!nodeDraft;},
     async commands(operations,origin){
-      origin??=this.origin();const generation=epoch;
-      if(!sameEditorRevision(doc,origin))throw Error('工程修订已变化，请重新编辑');
+      origin={...(origin??this.origin())};
+      const source=revision(origin),visit=project.apply({action:'write',origin:source});
+      if(visit===null)throw Error('工程修订已变化，请重新编辑');
       return enqueue(async()=>{
-        if(generation!==epoch||!sameEditorRevision(doc,origin))throw Error('工程修订已变化，请重新编辑');
+        if(project.apply({action:'write',origin:source,visit})===null)throw Error('工程修订已变化，请重新编辑');
         const result=await write(operations,origin);
         if(result===false)throw Error('工程修改未保存');
-        if(sameVisit(result,generation))document(result);
+        document(result,visit);
         return result;
       });
     },
     async travel(direction){
-      const origin=this.origin(),generation=epoch;
+      const origin=this.origin(),visit=project.visit();
       // Wait before taking the shared write queue: a stroke save may still
       // need to enqueue another command before undo can target its revision.
       if(beforeTravel)await beforeTravel(origin);
       return enqueue(async()=>{
-        if(!origin||!sameVisit(origin,generation))throw Error('工程已切换，撤销未执行');
-        const result=await travel(direction,{...origin,revision:doc.revision});
-        if(sameVisit(result,generation))document(result);
+        const nextRevision=project.apply({action:'history',origin,visit});
+        if(nextRevision===null)throw Error('工程已切换，撤销未执行');
+        const result=await travel(direction,{...origin,revision:nextRevision});
+        document(result,visit);
         return result;
       });
     },
