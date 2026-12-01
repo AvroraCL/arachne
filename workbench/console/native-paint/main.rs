@@ -50,6 +50,15 @@ fn main() -> ExitCode {
         });
     }
     let result = match args.as_slice() {
+        [command, folders @ ..] if command == "list-installed-icc" && folders.len() % 2 == 0 =>
+            arachne_paint::list_installed_profiles(folders, io::stdout().lock()).map_err(Into::into),
+        [command, path] if command == "read-installed-icc" => {
+            match arachne_paint::read_installed_profile(Path::new(path)) {
+                Ok(Some(bytes)) => io::stdout().lock().write_all(&bytes).map_err(Into::into),
+                Ok(None) => return ExitCode::from(4),
+                Err(error) => Err(error.into()),
+            }
+        }
         [command] if command == "verify-files" => file_checks::verify(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "copy-project-assets" => file_checks::copy_project_assets(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "personal-library-files" =>

@@ -974,6 +974,8 @@ export function iccUploadLimit(){
   return kernel.icc_upload_limit();
 }
 export const checkIccUpload=(header,length)=>projectJSON('check_icc_upload',length,header.subarray(0,128));
+export const planDocumentExport=(options,icc)=>projectJSON('plan_document_export',
+  {...options,iccLength:icc?.byteLength},icc?.subarray(0,128));
 export const processWorkingColor=request=>projectJSON('process_working_color',request).value;
 export const planImageOpacity=request=>projectJSON('plan_image_opacity',request);
 export const planImageLivePatch=request=>projectJSON('plan_image_live_patch',request);

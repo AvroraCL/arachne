@@ -23,6 +23,7 @@ dependencies = [
  "indexmap",
  "jpeg-decoder",
  "lcms2",
+ "libc",
  "libloading",
  "lzma-rust2",
  "memmap2",

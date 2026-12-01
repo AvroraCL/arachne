@@ -60,11 +60,6 @@ export const labToWorkingHex=(lab,space='srgb')=>processWorkingColor({action:'he
 export const linearSRGBToWorkingMatrix=(space='srgb')=>processWorkingColor({action:'matrix',space});
 export const preferredExrSpace=(space='srgb')=>processWorkingColor({action:'preferredExr',space});
 
-export function documentExrSource(space='',destination){
-  const {sourceMatrix,inverseSource}=processWorkingColor({action:'exrSource',space,destination});
-  return {sourceMatrix,inverseSource};
-}
-
 export function writeDisplayRGB(target,pixels,space,warnGamut=false,outputSpace='srgb'){
   convertWorkingColorDisplay(target,pixels,profile(space).id,outputSpace==='display-p3',warnGamut);
 }

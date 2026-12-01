@@ -225,6 +225,8 @@ mod material_raster;
 mod material_cache;
 pub use material_raster::stage_material_profiles;
 mod icc_upload;
+mod installed_profiles;
+pub use installed_profiles::{list_installed_profiles, read_installed_profile};
 mod document_photo;
 mod document_proof;
 pub use document_photo::{normalize_document_photo, prepare_document_photo};

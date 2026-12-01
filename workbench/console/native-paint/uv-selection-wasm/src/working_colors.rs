@@ -18,7 +18,6 @@ enum Request {
     Catalog,
     Matrix { space: String },
     PreferredExr { space: String },
-    ExrSource { space: String, destination: String },
     Lab { space: String, hex: String },
     Hex { space: String, lab: [f64; 3] },
     Swatch { id: usize, hex: String, p3: bool },
@@ -41,20 +40,6 @@ pub(super) fn process(payload: &[u8]) -> Result<Value, &'static str> {
         }
         Request::Matrix { space } => json!(profile(&space).srgb_to_working()),
         Request::PreferredExr { space } => json!(profile(&space).exr.unwrap_or(DEFAULT_EXR)),
-        Request::ExrSource { space, destination } => {
-            let Some(profile) = profiles().iter().find(|profile| profile.id == space) else {
-                return Ok(json!({"inverseSource":false}));
-            };
-            if profile.exr == Some(destination.as_str()) {
-                json!({"sourceMatrix":null,"inverseSource":false})
-            } else if let Some(exr) = profile.exr {
-                json!({"sourceMatrix":exr_matrix(exr).unwrap_or(IDENTITY),"inverseSource":true})
-            } else if let Some(matrix) = profile.to_srgb {
-                json!({"sourceMatrix":matrix,"inverseSource":false})
-            } else {
-                json!({"inverseSource":false})
-            }
-        }
         Request::Lab { space, hex } => json!(profile(&space).hex_to_lab(&hex).ok_or(INVALID)?),
         Request::Hex { space, lab } => {
             let ([r, g, b], clipped) = profile(&space).lab_to_rgb(lab);
@@ -68,6 +53,21 @@ pub(super) fn process(payload: &[u8]) -> Result<Value, &'static str> {
         }
     };
     Ok(value)
+}
+
+pub(super) fn exr_source(space: &str, destination: &str) -> Value {
+    let Some(profile) = profiles().iter().find(|profile| profile.id == space) else {
+        return json!({"inverseSource":false});
+    };
+    if profile.exr == Some(destination) {
+        json!({"sourceMatrix":null,"inverseSource":false})
+    } else if let Some(exr) = profile.exr {
+        json!({"sourceMatrix":exr_matrix(exr).unwrap_or(IDENTITY),"inverseSource":true})
+    } else if let Some(matrix) = profile.to_srgb {
+        json!({"sourceMatrix":matrix,"inverseSource":false})
+    } else {
+        json!({"inverseSource":false})
+    }
 }
 
 #[no_mangle]

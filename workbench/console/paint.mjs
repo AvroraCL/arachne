@@ -1,13 +1,12 @@
 import {placedImageBounds,unionImageBounds} from './public/image-layout.mjs';
 import {imageOpacityPlan} from './public/image-opacity-plan.mjs';
-import {documentExrSource} from './public/image-display-rgb.mjs';
 import {defaultExrSpace,exrSpaces} from './public/render-exr-color.mjs';
-import {outputProfileLimit,outputProfileMode} from './public/image-output-profile.mjs';
+import {outputProfileMode} from './public/image-output-profile.mjs';
 import {documentFrame,previewDimensions,thumbnailDimensions} from './public/image-document-size.mjs';
 import {libraryFill,insertMaterialLayers} from './public/smart-material-placement.mjs';
 import {validPenPath} from './public/image-pen-path.mjs';
 import {textDefaults,textFonts,checkedText,textLayerName,paragraphOrigin} from './public/image-text-style.mjs';
-import {imageColorSpaces,materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,visibleImageLayers,imageLayerDefaults,imageClippingBase,imageLayerAssets,clearImageLayerMask,imageCoverageSources,hasImageLayerMask} from './public/image-documents.mjs';
+import {materialImageSources,embeddedDependencies,validateImageDocuments,imageDocumentOperation,visibleImageLayers,imageLayerDefaults,imageClippingBase,imageLayerAssets,clearImageLayerMask,imageCoverageSources,hasImageLayerMask} from './public/image-documents.mjs';
 import {layoutKinds} from './public/image-layout.mjs';
 import {imagePlacement,warpPoint} from './public/image-warp.mjs';
 import {imageLayersThrough,isolateImageLayer,previewImageLayers} from './public/image-layer-tree.mjs';
@@ -48,7 +47,7 @@ import {checkRenderVisibility,updateRenderVisibility} from './public/render-visi
 import {checkRenderOptics} from './public/render-optics.mjs';
 import {checkRenderRegion,renderRegionPixels} from './public/render-region.mjs';
 import {checkSourceMaterials,editSourceMaterial,checkProjector,processPreviewRequest,processStrokeQueue,validSelectionGeometry,validSelectionTransformGeometry,
-  validBrushPathGeometry,validBrushTipGeometry,validWorldHitGeometry,planFileUpload} from './public/uv-selection-geometry.mjs';
+  validBrushPathGeometry,validBrushTipGeometry,validWorldHitGeometry,planFileUpload,planDocumentExport} from './public/uv-selection-geometry.mjs';
 import {layerParent,layerIsVisible,layerLockOwner,hasMaterialMask,materialMaskFields} from './public/paint-layer-tree.mjs';
 import {applyMaterialLayerArrangement,planMaterialLayers} from './public/material-layer-plan.mjs';
 import {uvShapeFields,imageSelectionFields,uvShapePayload,maxUVFeather} from './public/uv-selection-region.mjs';
@@ -817,50 +816,20 @@ export function imageClipboardInput(doc,request){
   return {...input,clipboardRegion:{rect,...uvShapePayload(request)}};
 }
 export function imageExportInput(doc,request){
-  const {revision,documentId,outputSpace,outputProfile,proof,exr}=fields(request,['revision','documentId','outputSpace','outputProfile','proof','exr']);
+  const {revision,documentId,...settings}=fields(request,['revision','documentId','outputSpace','outputProfile','proof','exr']);
   const input=imageDocumentInput(doc,{revision,documentId,resolution:4096});
-  if(exr!==undefined){
-    const {space,bitDepth}=fields(exr,['space','bitDepth']);
-    const source=doc.paint.imageDocuments[documentId].colorSpace;
-    if(source==='linear'||outputSpace!==undefined||outputProfile!==undefined||proof!==undefined||
-       !Object.hasOwn(exrSpaces,space)||![16,32].includes(bitDepth))throw Error('请选择单个场景线性 EXR 空间和有效浮点位深');
-    const {primaries,matrix:targetMatrix}=exrSpaces[space];
-    return {...input,exportDocument:true,exportExr:{space,bitDepth,primaries,targetMatrix,...documentExrSource(source,space)}};
+  const {width,height,colorSpace:source}=doc.paint.imageDocuments[documentId];
+  const profile=settings.outputProfile;
+  if(profile&&typeof profile==='object'&&!Array.isArray(profile)){
+    settings.outputProfile={...profile,data:typeof profile.data==='string'?profile.data.length:null};
   }
-  if(proof!==undefined&&outputProfile===undefined)throw Error('请选择校样的目标 ICC');
-  if(outputSpace!==undefined){
-    const source=doc.paint.imageDocuments[documentId].colorSpace;
-    if(!imageColorSpaces.some(([space])=>space===outputSpace))throw Error('请选择有效的 PNG 输出颜色空间');
-    if((source==='linear')!==(outputSpace==='linear'))throw Error('数据贴图须保留原始通道数值');
-    input.exportColorSpace=outputSpace;
-  }
-  if(outputProfile!==undefined){
-    if(outputSpace!==undefined||doc.paint.imageDocuments[documentId].colorSpace==='linear')
-      throw Error('请选择单个颜色转换目标，数据贴图须保留原始数值');
-    const {data,intent,blackPoint=false}=fields(outputProfile,['data','intent','blackPoint']);
-    if(typeof data!=='string'||data.length>4*Math.ceil(outputProfileLimit/3)||!['perceptual','relative','saturation','absolute'].includes(intent)||
-       typeof blackPoint!=='boolean'||blackPoint&&intent==='absolute')
-      throw Error('ICC 文件或渲染意图无效');
-    const bytes=Buffer.from(data,'base64'),mode=outputProfileMode(bytes,bytes.length);
-    const exportProfile={data:bytes.toString('base64'),mode,intent,...(blackPoint?{blackPoint}: {})};
-    if(proof!==undefined){
-      const {space,paper,plate,inkLimit,point}=fields(proof,['space','paper','plate','inkLimit','point']);
-      if(!['srgb','display-p3'].includes(space)||typeof paper!=='boolean'||paper&&mode!=='CMYK')throw Error('校样显示设置无效');
-      if(plate!==undefined&&(mode!=='CMYK'||paper||!['C','M','Y','K','limit'].includes(plate)))throw Error('请选择有效的 CMYK 分色版');
-      if(plate==='limit'?(!Number.isFinite(inkLimit)||inkLimit<0||inkLimit>400):inkLimit!==undefined)throw Error('总墨量警戒线须在 0–400% 之间');
-      if(point!==undefined){
-        const image=doc.paint.imageDocuments[documentId];
-        if(mode!=='CMYK'||!Array.isArray(point)||point.length!==2||!point.every(Number.isInteger)||
-            point[0]<0||point[0]>=image.width||point[1]<0||point[1]>=image.height)
-          throw Error('请选择图像范围内的 CMYK 取样点');
-        return {...input,exportProfile,imageProof:{point},imageViewSize:[1,1]};
-      }
-      return {...input,imagePng:true,exportProfile,imageProof:{space,paper,plate,inkLimit},
-        imageViewSize:thumbnailDimensions(doc.paint.imageDocuments[documentId],512)};
-    }
-    return {...input,exportProfile,exportDocument:true,...(['CMYK','LAB'].includes(mode)?{imageTiff:true}:{imagePng:true})};
-  }
-  return {...input,imagePng:true,exportDocument:true};
+  const options={source,width,height,settings};
+  const plan=planDocumentExport(options);
+  if(!plan.profilePending)return {...input,...plan};
+  const bytes=Buffer.from(profile.data,'base64');
+  const resolved=planDocumentExport(options,bytes);
+  resolved.exportProfile.data=bytes.toString('base64');
+  return {...input,...resolved};
 }
 export function imageLayoutProbeInput(doc,request){
   const {revision,documentId,layerIds,point,resolution=256}=fields(request,['revision','documentId','layerIds','point','resolution']);

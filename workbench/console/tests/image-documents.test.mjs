@@ -537,6 +537,26 @@ test('full detail preview and PNG export honor a rectangular document through th
  assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[96,64]);
 });
 
+test('document export plans keep linear data, profile proofs and float EXR distinct',()=>{
+ const paint=defaults();
+ edit(paint,'create',{patch:{width:96,height:64,colorSpace:'display-p3'}});
+ const doc={id:'export-plan',revision:3,paint},request={revision:3,documentId:'doc'};
+ const exr=imageExportInput(doc,{...request,exr:{space:'lin_p3d65_scene',bitDepth:16}});
+ assert.equal(exr.exportExr.sourceMatrix,null);
+ assert.equal(exr.exportExr.inverseSource,false);
+ assert.deepEqual(exr.exportExr.primaries.slice(0,2),[.68,.32]);
+ const profile=Buffer.alloc(132);
+ profile.writeUInt32BE(profile.length);profile.write('CMYK',16);profile.write('Lab ',20);profile.write('acsp',36);
+ const outputProfile={data:profile.toString('base64'),intent:'relative'};
+ assert.equal(imageExportInput(doc,{...request,outputProfile}).imageTiff,true);
+ const proof={space:'srgb',paper:false,point:[95,63]};
+ const point=imageExportInput(doc,{...request,outputProfile,proof});
+ assert.deepEqual(point.imageViewSize,[1,1]);
+ assert.deepEqual(point.imageProof,{point:[95,63]});
+ assert.throws(()=>imageExportInput(doc,{...request,outputProfile,proof:{...proof,point:[96,0]}}),/图像范围/);
+ assert.throws(()=>imageExportInput(doc,{...request,outputProfile,outputSpace:'srgb'}),/单个颜色转换目标/);
+});
+
 test('image folders preserve sibling order, clipping ownership, nested masks and inherited locks',()=>{
  const paint=defaults();edit(paint,'create');
  for(const layerId of ['base','clip','other'])edit(paint,'addLayer',{layerId,kind:'pixel'});

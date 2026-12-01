@@ -7,11 +7,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 #[derive(Serialize)]
-struct ExrSpace {
+pub(super) struct ExrSpace {
     label: &'static str,
-    primaries: [f64; 8],
+    pub(super) primaries: [f64; 8],
     #[serde(skip_serializing_if = "Option::is_none")]
-    matrix: Option<[f64; 9]>,
+    pub(super) matrix: Option<[f64; 9]>,
 }
 
 const EXR_SPACES: [(&str, ExrSpace); 6] = [
@@ -118,11 +118,15 @@ const EXR_SPACES: [(&str, ExrSpace); 6] = [
     ),
 ];
 
-pub(super) fn exr_matrix(id: &str) -> Option<[f64; 9]> {
+pub(super) fn exr_space(id: &str) -> Option<&'static ExrSpace> {
     EXR_SPACES
         .iter()
         .find(|(name, _)| *name == id)
-        .and_then(|(_, spec)| spec.matrix)
+        .map(|(_, spec)| spec)
+}
+
+pub(super) fn exr_matrix(id: &str) -> Option<[f64; 9]> {
+    exr_space(id).and_then(|spec| spec.matrix)
 }
 
 fn exr_catalog() -> Value {

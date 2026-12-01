@@ -53,6 +53,9 @@ libloading = "=0.8.9"
 memmap2 = "=0.9.12"
 typed-path = "=0.12.4"
 
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
 [patch.crates-io]
 freetype-sys = { path = "vendor/freetype-sys" }
 

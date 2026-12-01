@@ -22,6 +22,7 @@ mod cycles_session;
 mod cycles_light_paths;
 mod document;
 mod document_command;
+mod document_export;
 #[path = "../../pen_path.rs"]
 mod pen_path;
 #[path = "../../document_dimensions.rs"]
@@ -549,6 +550,13 @@ mod wasm {
             Ok(mode) => reply(&mode),
             Err(error) => reply(&serde_json::json!({ "error": error })),
         }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn plan_document_export(pointer: *const u8, length: usize, request_length: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        let (request, header) = bytes.split_at(request_length);
+        reply(&crate::document_export::plan(request, header))
     }
 
     #[no_mangle]

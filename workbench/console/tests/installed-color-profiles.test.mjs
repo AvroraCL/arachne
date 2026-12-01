@@ -22,9 +22,12 @@ test('the local profile selector distinguishes equal filenames, skips unusable f
   const first=entries.find(entry=>entry.group==='个人'),second=entries.find(entry=>entry.group==='系统');
   assert.equal(first.mode,'RGB');assert.equal(second.mode,'GRAY');assert.notEqual(first.id,second.id);
   assert.equal(path.isAbsolute(first.name),false);
+  assert.equal(Object.hasOwn(first,'path'),false);
   assert.deepEqual(await catalog.read(first.id),p3);assert.deepEqual(await catalog.read(second.id),gray);
   await assert.rejects(catalog.read(path.join(sub,'测试.icm')),/重新打开/);
   await fs.writeFile(path.join(sub,'测试.icm'),'corrupt');
   await assert.rejects(catalog.read(first.id),/已变更/);
   assert.deepEqual(await catalog.list(),[second]);
+  await fs.unlink(path.join(system,'测试.icm'));
+  await assert.rejects(catalog.read(second.id),{status:404});
 });
