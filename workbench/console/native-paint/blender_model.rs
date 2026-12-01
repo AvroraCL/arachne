@@ -27,6 +27,43 @@ fn transform_point(matrix: &Matrix, [x, y, z]: Point) -> Point {
     std::array::from_fn(|i| dot(matrix[i], [x, y, z, 1.0]))
 }
 
+fn transform_points(matrix: &Matrix, points: &mut [Point]) {
+    for point in points {
+        *point = transform_point(matrix, *point);
+    }
+}
+
+fn inverse_transposed(matrix: &Matrix) -> Option<[Point; 3]> {
+    let [[a, b, c, _], [d, e, f, _], [g, h, i, _], _] = *matrix;
+    let cofactors = [
+        [e * i - f * h, f * g - d * i, d * h - e * g],
+        [c * h - b * i, a * i - c * g, b * g - a * h],
+        [b * f - c * e, c * d - a * f, a * e - b * d],
+    ];
+    // Mathutils expands down the first column in f32 and divides each
+    // cofactor independently before transforming normals.
+    let determinant = a * cofactors[0][0] - d * (b * i - c * h) + g * cofactors[2][0];
+    (determinant != 0.0).then(|| cofactors.map(|row| row.map(|value| value / determinant)))
+}
+
+pub(crate) fn transform_blender_surface(
+    world: &Matrix,
+    signed_volume: f64,
+    points: &mut [Point],
+    polygon_normals: &mut [Point],
+    vertex_normals: &mut [Point],
+) -> Option<()> {
+    let normal_basis = inverse_transposed(world)?;
+    transform_points(world, points);
+    let flip = signed_volume < 0.0;
+    for normal in polygon_normals.iter_mut().chain(vertex_normals) {
+        let transformed = normal_basis.map(|row| crate::mesh_vectors::blender_dot(row, *normal) as f32);
+        let unit = blender_unit(transformed);
+        *normal = if flip { unit.map(|value| -value) } else { unit };
+    }
+    Some(())
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Request {
@@ -165,9 +202,7 @@ pub unsafe extern "C" fn arachne_blender_model_vertices_v1(
     positions: *mut Point,
     count: usize,
 ) {
-    for point in unsafe { from_raw_parts_mut(positions, count) } {
-        *point = transform_point(matrix, *point);
-    }
+    transform_points(matrix, unsafe { from_raw_parts_mut(positions, count) });
 }
 
 /// # Safety
@@ -189,21 +224,4 @@ pub unsafe extern "C" fn arachne_blender_model_indexed_vertices_v1(
         *point = transform_point(matrix, *point);
     }
     true
-}
-
-/// # Safety
-/// Normals are initialized with count writable XYZ rows, disjoint from matrix.
-#[no_mangle]
-pub unsafe extern "C" fn arachne_blender_world_normals_v1(
-    matrix: &[[f32; 3]; 3],
-    normals: *mut Point,
-    count: usize,
-    flip: bool,
-) {
-    for normal in unsafe { from_raw_parts_mut(normals, count) } {
-        let [x, y, z] = *normal;
-        let transformed = matrix.map(|[a, b, c]| dot([a, b, c, 0.0], [x, y, z, 0.0]));
-        let unit = blender_unit(transformed);
-        *normal = if flip { unit.map(|value| -value) } else { unit };
-    }
 }

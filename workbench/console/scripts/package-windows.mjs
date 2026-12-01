@@ -6,7 +6,6 @@ import os from 'node:os';
 import path from 'node:path';
 import {registry} from 'playwright-core/lib/server/registry/index';
 import {stageReleaseDemo} from './release-demo.mjs';
-import {stageBlenderScripts} from './release-blender.mjs';
 import {buildPaintKernel,paintKernelName} from './build-paint-kernel.mjs';
 import {paintToolsName} from '../paint-tools.mjs';
 import {APP_VERSION,PACKAGE_VERSION} from '../public/app-version.mjs';
@@ -52,7 +51,7 @@ async function download([name,url,expected]){
   }finally{await fs.rm(pending,{force:true});}
 }
 
-async function stageWorkbench(workspace){
+async function stageWorkbench(workspace,hostTool){
   const target=path.join(workspace,'workbench/console'),pkg=await read(path.join(root,'package.json'));
   if(pkg.version!==PACKAGE_VERSION)throw Error('Version metadata disagrees');
   for(const entry of await fs.readdir(root))
@@ -66,7 +65,7 @@ async function stageWorkbench(workspace){
     if((await read(path.join(dependency,'package.json'))).version!==version)throw Error('Unexpected dependency version: '+name);
     await tree(dependency,path.join(target,'node_modules',name));
   }
-  await stageBlenderScripts(workspace);
+  run(hostTool,['stage-release-blender',root,workspace]);
   for(const name of ['workspace-paths.json','LICENSE','THIRD_PARTY.md'])
     await copy(path.join(workspaceRoot,name),path.join(workspace,name));
 }
@@ -97,7 +96,7 @@ try{
     throw Error('请先安装 Windows Chromium Headless Shell，跨平台构建可设置 ARACHNE_PACKAGE_WIN_BROWSER');
   await tree(renderBrowser,path.join(resources,'runtime/browser'));
   const workspace=path.join(resources,'workspace');
-  await stageWorkbench(workspace);
+  await stageWorkbench(workspace,hostTool);
   const consoleOut=path.join(workspace,'workbench/console');
   const nativeWindows=process.platform==='win32'&&process.arch==='x64';
   if(nativeWindows){

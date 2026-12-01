@@ -5,7 +5,6 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {stageReleaseDemo} from './release-demo.mjs';
-import {stageBlenderScripts} from './release-blender.mjs';
 import {buildPaintKernel} from './build-paint-kernel.mjs';
 import {paintToolsName} from '../paint-tools.mjs';
 import {APP_VERSION,PACKAGE_VERSION,RELEASE_TAG} from '../public/app-version.mjs';
@@ -41,10 +40,11 @@ try{
     if(dep.version!==pkg.dependencies[name])throw Error('Dependency version differs: '+name);
     await tree(folder,path.join(consoleOut,'node_modules',name));
   }
-  await stageBlenderScripts(workspace);
+  const tools=path.join(consoleOut,paintToolsName());
+  run(tools,['stage-release-blender',root,workspace]);
   const aliases=await readJSON(path.join(workspaceRoot,'workspace-paths.json'));await writeJSON(path.join(workspace,'workspace-paths.json'),aliases);
   console.log('Copying and verifying the generated demo');
-  const inputs=await stageReleaseDemo(workspace,path.join(consoleOut,paintToolsName()));
+  const inputs=await stageReleaseDemo(workspace,tools);
 
   console.log('Bundling Node and the local render browser');
   await copy(await fs.realpath(process.execPath),path.join(resources,'runtime/node/bin/node'));

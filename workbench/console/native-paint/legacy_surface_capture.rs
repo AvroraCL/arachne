@@ -1,4 +1,4 @@
-//! Turn Blender's captured world-space faces into the native atlas and guide inputs.
+//! Turn Blender's captured mesh buffers into the native atlas and guide inputs.
 
 use crate::{
     glb_surface_cache::{read_json, write_json},
@@ -54,11 +54,12 @@ struct Cameras {
 /// Request is null-terminated UTF-8. On success the mesh reader initializes
 /// its output descriptor. Its nonempty buffers are aligned, initialized, and
 /// remain live up to the next reader call or until this function returns.
+/// The positions and normals are writable and disjoint from the other buffers.
 /// A call with a null descriptor releases the previous buffers.
 /// The ray callback may only borrow its parameters for a single call.
 /// The error buffer is writable for capacity bytes and is disjoint.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_write_blender_surface_capture_v2(
+pub unsafe extern "C" fn arachne_write_blender_surface_capture_v3(
     request: *const c_char,
     read: ReadMesh,
     query: Option<RayQuery>,

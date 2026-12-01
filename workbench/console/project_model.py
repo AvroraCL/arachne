@@ -7,7 +7,6 @@ from array import array
 from ctypes import POINTER, c_bool, c_float, c_size_t, c_void_p
 from functools import lru_cache
 import json
-import runpy
 import sys
 from pathlib import Path
 
@@ -16,6 +15,7 @@ from mathutils import Matrix
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from blender_uv import write_uv_stream
+from blender_mesh import capture_scene
 from blender_shader_nodes import read_blender_plan
 from native_paint_library import native_paint_library
 
@@ -106,15 +106,12 @@ def main(request):
     apply_steps(config['modeling']['nativeSteps'])
     write_uv_stream(out / 'scene-uv-after.bin', meshes)
     bpy.ops.wm.save_as_mainfile(filepath=str(out / 'model.blend'), check_existing=False)
-    tools = Path(__file__).resolve().parent.parent / 'tools'
-    sys.path.insert(0, str(tools))
-    captures = read_blender_plan('arachne_prepare_legacy_capture_v1', {
+    captures = read_blender_plan('arachne_prepare_legacy_capture_v2', {
         'request': request, 'objects': [obj.name for obj in meshes],
     })
     for capture in captures:
-        sys.argv = ['blender', '--', capture['folder']]
         print('ARACHNE_MODEL_STAGE '+json.dumps({'stage':capture['stage']},ensure_ascii=False),flush=True)
-        runpy.run_path(str(tools / capture['script']), run_name='__main__')
+        capture_scene(Path(capture['folder']), guides=capture['guides'])
 
 
 if __name__ == '__main__':

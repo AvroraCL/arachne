@@ -45,7 +45,7 @@ struct CaptureRequest {
 #[derive(Serialize)]
 struct CaptureStage {
     folder: PathBuf,
-    script: &'static str,
+    guides: bool,
     stage: &'static str,
 }
 
@@ -145,17 +145,17 @@ impl LegacyScene {
         let cameras = self.source.bundle.join("cameras.json");
         let camera_data = fs::read(&cameras)?;
         let mut stages = Vec::with_capacity(2);
-        for (name, baseline, script, stage) in [
+        for (name, baseline, guides, stage) in [
             (
                 "cache",
                 &self.source.cache_run,
-                "geometry.py",
+                false,
                 "计算投影与遮挡",
             ),
             (
                 "guides",
                 &self.source.bundle,
-                "prepare_guides.py",
+                true,
                 "更新视图引导",
             ),
         ] {
@@ -164,7 +164,7 @@ impl LegacyScene {
             set(&mut settings, "model", &model)?;
             set(&mut settings, "camera_file", &cameras)?;
             set(&mut settings, "include_objects", &participating)?;
-            if name == "cache" {
+            if !guides {
                 set(&mut settings, "mapping_materials", [&self.source.material])?;
             }
             fs::create_dir(&folder)?;
@@ -172,7 +172,7 @@ impl LegacyScene {
             fs::write(folder.join("cameras.json"), &camera_data)?;
             stages.push(CaptureStage {
                 folder,
-                script,
+                guides,
                 stage,
             });
         }
@@ -221,7 +221,7 @@ impl LegacyScene {
 /// # Safety
 /// Input contains length readable bytes. Size is writable and disjoint.
 #[no_mangle]
-pub unsafe extern "C" fn arachne_prepare_legacy_capture_v1(
+pub unsafe extern "C" fn arachne_prepare_legacy_capture_v2(
     input: *const u8,
     length: usize,
     size: &mut usize,

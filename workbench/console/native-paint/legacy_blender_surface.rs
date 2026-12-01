@@ -1,11 +1,11 @@
 //! Gather the legacy cache faces in Blender's triangle order.
 
-use crate::{blender_json::return_plan, registration_surface::uv_in_range};
+use crate::{blender_json::return_plan, blender_model::transform_blender_surface, registration_surface::uv_in_range};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
     collections::{BTreeSet, HashMap},
-    slice::from_raw_parts,
+    slice::{from_raw_parts, from_raw_parts_mut},
 };
 
 type Point = [f32; 3];
@@ -73,10 +73,10 @@ pub unsafe extern "C" fn arachne_blender_scene_selection_v1(
 
 #[repr(C)]
 pub struct BlenderSurface {
-    points: *const Point,
-    vertex_normals: *const Point,
+    points: *mut Point,
+    vertex_normals: *mut Point,
     vertex_count: usize,
-    polygon_normals: *const Point,
+    polygon_normals: *mut Point,
     polygon_slots: *const i32,
     polygon_count: usize,
     corners: *const [f32; 2],
@@ -85,6 +85,8 @@ pub struct BlenderSurface {
     triangle_loops: *const Indices,
     triangle_polygons: *const i32,
     triangle_count: usize,
+    world: [[f32; 4]; 4],
+    signed_volume: f64,
 }
 
 #[derive(Deserialize)]
@@ -187,6 +189,9 @@ pub(crate) unsafe fn collect_scene<F: From<f32>, M: TryFrom<i32>>(
         if source.triangles != mesh.triangle_count || guides == mesh.vertex_normals.is_null() {
             return Err("Blender 网格与三角面捕获范围不一致");
         }
+        // The adapter provides detached RNA buffers. Convert each vertex and
+        // normal once before expanding the indexed geometry into faces.
+        unsafe { transform_mesh(&mesh) }.ok_or("Blender 物体变换无法用于法线计算")?;
         unsafe { collect_faces(&mesh, &mut faces, index as i32, slots, order.as_mut()) }
             .ok_or("三角面的网格、UV 或材质索引无效")?;
     }
@@ -208,6 +213,17 @@ pub(crate) unsafe fn collect_scene<F: From<f32>, M: TryFrom<i32>>(
         materials,
         excluded: count - used,
     })
+}
+
+unsafe fn transform_mesh(mesh: &BlenderSurface) -> Option<()> {
+    let points = unsafe { from_raw_parts_mut(mesh.points, mesh.vertex_count) };
+    let polygon_normals = unsafe { from_raw_parts_mut(mesh.polygon_normals, mesh.polygon_count) };
+    let vertex_normals = if mesh.vertex_normals.is_null() {
+        &mut []
+    } else {
+        unsafe { from_raw_parts_mut(mesh.vertex_normals, mesh.vertex_count) }
+    };
+    transform_blender_surface(&mesh.world, mesh.signed_volume, points, polygon_normals, vertex_normals)
 }
 
 fn triangle_points<T: Copy>(values: &[T], [a, b, c]: Indices) -> Option<[T; 3]> {

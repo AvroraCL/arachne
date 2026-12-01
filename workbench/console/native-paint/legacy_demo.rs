@@ -39,7 +39,7 @@ fn build(
     console: &Path,
     destination: &Path,
     updated: &str,
-    blender: &mut impl FnMut(&Path, &Path) -> Result<()>,
+    blender: &mut impl FnMut(&Path, &Path, &[&str]) -> Result<()>,
     check_alive: &impl Fn() -> Result<()>,
 ) -> Result<()> {
     let stage = StageDir::create(console, ".demo-staging-")?;
@@ -54,7 +54,7 @@ fn build(
             "meshes": [box_mesh("Housing", HOUSING, 0), box_mesh("Cover", COVER, 6)],
         }),
     )?;
-    blender(&console.join("scripts/generate-demo.py"), &recipe)?;
+    blender(&console.join("scripts/generate-demo.py"), &recipe, &[])?;
     fs::remove_file(recipe)?;
 
     let guides = folder.join("guides");
@@ -77,9 +77,10 @@ fn build(
     write_json(&cache.join("resolved_config.json"), &config)?;
     config["resolution"] = json!(512);
     write_json(&guides.join("resolved_config.json"), &config)?;
-    blender(&console.join("../tools/prepare_guides.py"), &guides)?;
+    let capture = console.join("blender_mesh.py");
+    blender(&capture, &guides, &["guides"])?;
     crate::build_legacy_guides(&guides)?;
-    blender(&console.join("../tools/geometry.py"), &cache)?;
+    blender(&capture, &cache, &["projection"])?;
     crate::build_legacy_atlases(&cache, None)?;
     let guide: Value = read_json(&guides.join("report.json"))?;
     let geometry: Value = read_json(&cache.join("geometry_report.json"))?;
@@ -108,7 +109,7 @@ fn build(
             "out": viewport, "destination": folder.join("viewport"),
         }),
     )?;
-    blender(&console.join("viewport_export.py"), &request)?;
+    blender(&console.join("viewport_export.py"), &request, &[])?;
     crate::finish_legacy_viewport(&request)?;
     fs::remove_dir_all(viewport)?;
 
@@ -165,7 +166,7 @@ pub fn seed_legacy_demo(
     console: &Path,
     data: &Path,
     updated: &str,
-    mut blender: impl FnMut(&Path, &Path) -> Result<()>,
+    mut blender: impl FnMut(&Path, &Path, &[&str]) -> Result<()>,
     check_alive: impl Fn() -> Result<()>,
 ) -> Result<()> {
     let folder = console.join(".demo");
