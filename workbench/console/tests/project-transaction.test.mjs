@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {callProjectFileKernel,listProjectRecords,publishNewProject,recoverProjectTransaction,replaceJsonFile,saveProjectTransaction} from '../project-transaction.mjs';
+import {crc32,deflateSync} from 'node:zlib';
+import {callProjectFileKernel,checkProjectPngSnapshot,describeProjectPng,installProjectPng,listProjectRecords,
+  describeProjectFont,validProjectFont,installProjectFont,publishNewProject,recoverProjectTransaction,
+  replaceJsonFile,saveProjectTransaction} from '../project-transaction.mjs';
 
 const entry=new URL('../project-transaction.mjs',import.meta.url).href;
 const before={id:'p',revision:3,paint:{layers:[]}};
@@ -164,4 +168,83 @@ test('the operation log appends compatible JSON lines for edits and undo',t=>{
   assert.ok(appended.startsWith(initial));
   assert.deepEqual(appended.slice(initial.length).trimEnd().split('\n').map(line=>JSON.parse(line)),
     [{revision:3,time,...edit},{revision:4,time,...undo}]);
+});
+
+function pngFixtures(){
+  const signature=Buffer.from('89504e470d0a1a0a','hex');
+  const chunk=(kind,bytes)=>{
+    const start=Buffer.alloc(8),sum=Buffer.alloc(4);
+    start.writeUInt32BE(bytes.length);start.write(kind,4);
+    sum.writeUInt32BE(crc32(bytes,crc32(start.subarray(4))));
+    return Buffer.concat([start,bytes,sum]);
+  };
+  const header=Buffer.from('00000001000000010800000000','hex');
+  const pixels=deflateSync(Buffer.from([0,128]));
+  const image=Buffer.concat([signature,chunk('IHDR',header),chunk('IDAT',pixels.subarray(0,2)),
+    chunk('IDAT',pixels.subarray(2)),chunk('IEND',Buffer.alloc(0))]);
+  return image;
+}
+
+test('PNG intake preserves the asset digest, validates CRC and refuses partial or oversized uploads',()=>{
+  const image=pngFixtures(),sha256=createHash('sha256').update(image).digest('hex');
+  assert.deepEqual(describeProjectPng(image,image.length),{id:sha256,width:1,height:1});
+  assert.equal(describeProjectPng(image,image.length-1),undefined);
+  const corrupt=Buffer.from(image);
+  corrupt[41]^=1;
+  for(const bytes of [corrupt,image.subarray(0,-1),Buffer.concat([image,Buffer.of(0)])])
+    assert.equal(describeProjectPng(bytes,image.length+4),undefined);
+});
+
+test('PNG assets are installed atomically, can repair existing files, and verify snapshot headers',t=>{
+  const {dir}=fixture(t),image=pngFixtures();
+  const entry=describeProjectPng(image,image.length);
+  entry.file='paint-'+entry.id+'.png';
+  const destination=path.join(dir,'assets',entry.file);
+  assert.equal(installProjectPng(dir,entry,false,image),true);
+  assert.deepEqual(fs.readFileSync(destination),image);
+  assert.equal(installProjectPng(dir,{...entry,file:'../other.png'},false,image),undefined);
+  assert.equal(checkProjectPngSnapshot(dir,'../bad',true),'invalidId');
+  assert.equal(checkProjectPngSnapshot(dir,entry.id,true),'invalidPng');
+  const rename=fs.renameSync;
+  const failure=t.mock.method(fs,'renameSync',(source,target)=>{
+    if(target===destination)throw Object.assign(Error('simulated permission error'),{code:'EACCES'});
+    return rename(source,target);
+  });
+  assert.equal(installProjectPng(dir,entry,true,image),true);
+  fs.writeFileSync(destination,'damaged');
+  assert.throws(()=>installProjectPng(dir,entry,true,image),{code:'EACCES'});
+  assert.equal(fs.readFileSync(destination,'utf8'),'damaged');
+  assert.ok(!fs.readdirSync(dir).some(name=>name.startsWith('.save-')));
+  failure.mock.restore();
+  assert.equal(installProjectPng(dir,entry,true,image),true);
+  assert.deepEqual(fs.readFileSync(destination),image);
+  fs.unlinkSync(destination);
+  assert.equal(checkProjectPngSnapshot(dir,entry.id,true),'missing');
+  const matching=Buffer.from(image.subarray(0,26));
+  matching.writeUInt32BE(4096,16);matching.writeUInt32BE(4096,20);
+  fs.writeFileSync(destination,matching);
+  assert.equal(checkProjectPngSnapshot(dir,entry.id,true),'ready');
+  matching[25]=6;
+  fs.writeFileSync(destination,matching);
+  assert.equal(checkProjectPngSnapshot(dir,entry.id,true),'invalidPng');
+  assert.equal(checkProjectPngSnapshot(dir,entry.id,false),'ready');
+});
+
+test('project font intake preserves metadata and restores the registered filename',t=>{
+  const {dir}=fixture(t);
+  const bytes=fs.readFileSync(new URL('../public/fonts/ibm-plex-mono/IBMPlexMono-Bold.ttf',import.meta.url));
+  const {id,...entry}=describeProjectFont('Plex “粗体” "等宽".TTF',bytes);
+  assert.equal(id,createHash('sha256').update(bytes).digest('hex'));
+  assert.deepEqual(entry,{file:'font-'+id+'.ttf',family:'IBM Plex Mono',style:'Bold',weight:700,italic:false,weights:[[700,'Bold']]});
+  assert.equal(validProjectFont(id,entry),true);
+  assert.equal(validProjectFont(id,{...entry,weights:[[400,'Regular']]}),undefined);
+  assert.equal(validProjectFont(id,{...entry,extra:true}),undefined);
+  assert.equal(describeProjectFont('损坏.ttf',bytes.subarray(0,12)),'invalidMetadata');
+  assert.equal(describeProjectFont('错误.png',bytes),'invalidUpload');
+  const legacyFile='font-'+id+'.otf';
+  assert.equal(validProjectFont(id,{...entry,file:legacyFile}),true);
+  assert.equal(installProjectFont(dir,id,'../font.ttf',false,bytes),undefined);
+  assert.equal(installProjectFont(dir,id,legacyFile,true,bytes),true);
+  assert.ok(fs.readFileSync(path.join(dir,'assets',legacyFile)).equals(bytes));
+  assert.ok(!fs.existsSync(path.join(dir,'assets',entry.file)));
 });

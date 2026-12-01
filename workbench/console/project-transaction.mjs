@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {hash as hashBytes} from 'node:crypto';
+import {crc32} from 'node:zlib';
 
 const pending='.save-pending.json';
 const invalid=()=>Object.assign(Error('工程的待恢复保存记录损坏，原文件已保留'),{status:422,code:'EINVALIDPROJECT'});
-let kernel,active,previewChunk;
+let kernel,active,previewChunk,assetBuffer;
 
 const view=(address,length)=>Buffer.from(kernel.memory.buffer,address,length);
 const file=(address,length)=>path.join(active.folder,view(address,length).toString('utf8'));
@@ -73,12 +75,22 @@ const preview={
   copy_header(address,start,count){previewChunk.copy(view(address,count),0,start,start+count);}
 };
 
+const assets={
+  read_bytes(offset,address,length){assetBuffer.copy(view(address,length),0,offset,offset+length);},
+  checksum(offset,length){return crc32(assetBuffer.subarray(offset,offset+length));},
+  fingerprint(address){view(address,32).set(hashBytes('sha256',assetBuffer,'buffer'));},
+  same_bytes(offset,address,length){return assetBuffer.subarray(offset,offset+length).equals(view(address,length));},
+  write_buffer(address,length){
+    return host(()=>{fs.writeFileSync(file(address,length),assetBuffer,{flag:'wx'});return 0;});
+  }
+};
+
 function projectKernel(){
   if(!kernel){
     try{
       const module=new WebAssembly.Module(fs.readFileSync(new URL('./public/project-transaction-kernel.wasm',import.meta.url)));
       const clock={valid_timestamp:(address,length)=>Number(Number.isFinite(Date.parse(view(address,length).toString('utf8'))))};
-      kernel=new WebAssembly.Instance(module,{files,clock,preview}).exports;
+      kernel=new WebAssembly.Instance(module,{files,clock,preview,assets}).exports;
     }catch(cause){throw Error('无法加载 Rust 工程保存组件，请重新构建或更新桌面版',{cause});}
   }
   return kernel;
@@ -155,6 +167,22 @@ export function callProjectFileKernel(folder,entry,operation,input,consume){
     return result;
   }finally{active=null;}
 }
+
+function projectAsset(operation,request,bytes,folder){
+  const args=['project_asset_call',operation,Buffer.from(JSON.stringify(request)),value=>JSON.parse(value.toString('utf8'))];
+  assetBuffer=bytes;
+  try{return folder===undefined?callProjectKernel(...args):callProjectFileKernel(folder,...args);}
+  finally{assetBuffer=null;}
+}
+
+export const describeProjectPng=(bytes,limit)=>projectAsset(0,[bytes.length,limit],bytes);
+export const installProjectPng=(folder,entry,existing,bytes)=>
+  projectAsset(1,{id:entry.id,file:entry.file,existing:Boolean(existing),length:bytes.length},bytes,folder);
+export const checkProjectPngSnapshot=(folder,id,grayscale)=>projectAsset(2,[id,grayscale],null,folder);
+export const describeProjectFont=(name,bytes)=>projectAsset(3,[name,bytes.length],bytes);
+export const validProjectFont=(id,entry)=>projectAsset(4,[id,entry]);
+export const installProjectFont=(folder,id,file,existing,bytes)=>
+  projectAsset(5,{id,file,existing:Boolean(existing),length:bytes.length},bytes,folder);
 
 export function listProjectRecords(folder,entries,includeSource){
   const result=callProjectFileKernel(folder,'project_catalog_call',0,Buffer.from(JSON.stringify({entries,includeSource})),

@@ -99,7 +99,7 @@ fn valid_stage(stage: &str) -> bool {
         && stage.as_bytes()[6..].iter().all(u8::is_ascii_alphanumeric)
 }
 
-fn valid_digest(digest: &str) -> bool {
+pub(crate) fn valid_digest(digest: &str) -> bool {
     digest.len() == 64
         && digest
             .bytes()

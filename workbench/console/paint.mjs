@@ -29,14 +29,14 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {isDeepStrictEqual,promisify} from 'node:util';
 import {execFile} from 'node:child_process';
-import {crc32} from 'node:zlib';
 import {ROOT,list,read,commit,forkProject,projectDir,hash,atomic} from './store.mjs';
 import {resolveSource} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
 import {cyclesOptions} from './cycles-options.mjs';
 import {pngSizeIs} from './cycles-output.mjs';
 import {seedGlbSlotMaps,installGlbRegistration} from './model-registration.mjs';
-import {callProjectFileKernel} from './project-transaction.mjs';
+import {callProjectFileKernel,describeProjectPng,installProjectPng,checkProjectPngSnapshot,
+  describeProjectFont,validProjectFont,installProjectFont} from './project-transaction.mjs';
 import {primitiveRegistration} from './primitive-model.mjs';
 import {modelTemplates} from './public/model-templates.mjs';
 import {renderSceneObjects} from './render-scene-objects.mjs';
@@ -65,7 +65,6 @@ const paintTextures=channels.map(k=>channelSpecs[k].file);
 const legacyTextures=legacyChannels.map(k=>channelSpecs[k].file);
 const extendedPaint=doc=>activePaintChannels(doc.paint).length>3;
 const sha256=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
-const pngSignature=Buffer.from([137,80,78,71,13,10,26,10]);
 const unit=n=>Number.isFinite(n)&&n>=0&&n<=1;
 const color=s=>typeof s==='string'&&/^#[0-9a-f]{6}$/i.test(s);
 const asset=(doc,id)=>typeof id==='string'&&Object.hasOwn(doc.paint.assets,id)?doc.paint.assets[id]:null;
@@ -83,13 +82,8 @@ const channelFlags=v=>v&&legacyChannels.every(k=>Object.hasOwn(v,k))&&Object.key
 const vector=(v,length,limit)=>Array.isArray(v)&&v.length===length&&v.every(n=>Number.isFinite(n)&&Math.abs(n)<=limit);
 const ranged=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 const textFontRegistry=doc=>doc.paint.textFonts??{};
-const fontName=name=>typeof name==='string'&&name.length>0&&name.length<=256&&!/[\u0000-\u001f\u007f]/.test(name);
 function checkedFontEntry(id,entry){
-  const {file,family,style,weight,italic,weights}=fields(entry,['file','family','style','weight','italic','weights']);
-  if(!sha256(id)||!['ttf','otf'].some(extension=>file==='font-'+id+'.'+extension)||!fontName(family)||!fontName(style)||
-     typeof italic!=='boolean'||!Array.isArray(weights)||!weights.every(pair=>Array.isArray(pair)&&pair.length===2&&
-       Number.isInteger(pair[0])&&ranged(pair[0],1,1000)&&fontName(pair[1]))||!weights.some(([value])=>value===weight))
-    throw Error('工程字体登记无效');
+  if(!validProjectFont(id,entry))throw Error('工程字体登记无效');
   return entry;
 }
 export async function paintFontFile(doc,id){
@@ -912,61 +906,23 @@ export function imageLayoutProbeInput(doc,request){
   input.imageLayoutProbe={layerIds};
   return input;
 }
-function completePng(bytes){
-  if(bytes.length<45||!bytes.subarray(0,8).equals(pngSignature)||
-     bytes.readUInt32BE(8)!==13||bytes.toString('ascii',12,16)!=='IHDR'||
-     ![bytes.readUInt32BE(16),bytes.readUInt32BE(20)].every(n=>n>0&&n<=8192))return false;
-  let imageData=false;
-  for(let offset=8;offset+12<=bytes.length;){
-    const length=bytes.readUInt32BE(offset),end=offset+8+length;
-    if(end+4>bytes.length||crc32(bytes.subarray(offset+4,end))!==bytes.readUInt32BE(end))return false;
-    const type=bytes.toString('ascii',offset+4,offset+8);
-    if(type==='IDAT'&&length)imageData=true;
-    if(type==='IEND')return length===0&&imageData&&end+4===bytes.length;
-    offset=end+4;
-  }
-  return false;
-}
 function describePng(doc,bytes,name,limit=24){
-  if(bytes.length>limit*1024*1024||!completePng(bytes))throw Error('素材须为完整的 PNG，且不超过 '+limit+' MiB 和 8192 像素宽高');
-  const id=crypto.createHash('sha256').update(bytes).digest('hex'),file='paint-'+id+'.png';
+  const png=describeProjectPng(bytes,limit*1024*1024);
+  if(!png)throw Error('素材须为完整的 PNG，且不超过 '+limit+' MiB 和 8192 像素宽高');
+  const {id,width,height}=png,file='paint-'+id+'.png';
   const existing=asset(doc,id),label=String(name||'PNG').trim().slice(0,100)||'PNG';
-  const dimensions={width:bytes.readUInt32BE(16),height:bytes.readUInt32BE(20)};
-  const entry={...(existing||{id,file,sha256:id,name:label}),...dimensions};
+  const entry={...(existing||{id,file,sha256:id,name:label}),width,height};
   return {entry,existing,label,bytes};
 }
 function ensurePaintAsset(doc,{entry,existing,bytes}){
-  if(entry.file!=='paint-'+entry.id+'.png')throw Error('涂装素材路径无效');
-  const destination=path.join(projectDir(doc.id),'assets',entry.file);
-  if(existing){
-    try{if(hash(destination)===entry.id)return;}
-    catch(error){if(error.code!=='ENOENT')throw error;}
-  }
-  fs.mkdirSync(path.dirname(destination),{recursive:true});
-  const temporary=destination+'.'+crypto.randomUUID()+'.tmp';
-  try{
-    fs.writeFileSync(temporary,bytes,{flag:'wx'});
-    fs.renameSync(temporary,destination);
-  }finally{
-    if(fs.existsSync(temporary))fs.unlinkSync(temporary);
-  }
+  if(!installProjectPng(projectDir(doc.id),entry,existing,bytes))throw Error('涂装素材路径无效');
 }
 function imageSnapshotPath(doc,id,label,grayscale=false){
-  if(!sha256(id))throw Error(label+'无效');
-  const file=path.join(projectDir(doc.id),'assets','paint-'+id+'.png');
-  let descriptor;
-  try{descriptor=fs.openSync(file,'r');}
-  catch(error){
-    if(error.code!=='ENOENT')throw error;
-    throw Error(label+'已失效，请重新取样');
-  }
-  try{
-    const header=Buffer.alloc(26);
-    if(fs.readSync(descriptor,header,0,header.length,0)!==header.length||!header.subarray(0,8).equals(pngSignature)||
-       header.readUInt32BE(16)!==4096||header.readUInt32BE(20)!==4096||grayscale&&(header[24]!==8||header[25]!==0))
-      throw Error(label+'格式无效，请重新取样');
-  }finally{fs.closeSync(descriptor);}
-  return file;
+  const folder=projectDir(doc.id),status=checkProjectPngSnapshot(folder,id,grayscale);
+  if(!status||status==='invalidId')throw Error(label+'无效');
+  if(status==='missing')throw Error(label+'已失效，请重新取样');
+  if(status!=='ready')throw Error(label+'格式无效，请重新取样');
+  return path.join(folder,'assets','paint-'+id+'.png');
 }
 function registerImageSnapshot(doc,id,label,grayscale=false){
   if(asset(doc,id)&&!grayscale)return;
@@ -1360,42 +1316,25 @@ export function importPaint(doc,{revision,name,data,maskLayerId,placement,nodeId
   });
 }
 const renderTextFile=promisify(execFile);
-export async function importPaintFont(doc,request){
+export function importPaintFont(doc,request){
   const {revision,name,data}=fields(request,['revision','name','data']);
   if(doc.revision!==revision)throw revisionError(doc);
-  const extension=typeof name==='string'&&name.match(/\.(ttf|otf)$/i)?.[1].toLowerCase();
-  const bytes=typeof data==='string'&&Buffer.from(data,'base64');
-  if(!extension||!bytes||bytes.length<12||bytes.length>32*1024*1024||
-     !(bytes.readUInt32BE(0)===0x10000||bytes.toString('ascii',0,4)==='OTTO'))throw Error('请选择有效的 TTF 或 OTF 字体（最大 32 MiB）');
-  const id=crypto.createHash('sha256').update(bytes).digest('hex');
+  const bytes=typeof data==='string'?Buffer.from(data,'base64'):Buffer.alloc(0);
+  const font=describeProjectFont(typeof name==='string'?name:null,bytes);
+  if(font==='invalidUpload')throw Error('请选择有效的 TTF 或 OTF 字体（最大 32 MiB）');
+  if(font==='invalidMetadata')throw Error('无法读取该字体的家族、字形或字重');
+  if(!font||font==='invalidRecord')throw Error('工程字体登记无效');
+  const {id,...entry}=font;
   const registered=textFontRegistry(doc)[id];
-  const file=registered?.file??'font-'+id+'.'+extension;
-  const assets=path.join(projectDir(doc.id),'assets');
-  await fsp.mkdir(assets,{recursive:true});
-  const scratch=await fsp.mkdtemp(path.join(assets,'.font-'));
-  try{
-    const temporary=path.join(scratch,file);
-    await fsp.writeFile(temporary,bytes);
-    let metadata;
-    try{
-      const {stdout}=await renderTextFile(paintToolsExecutable(),
-        ['font-metadata',temporary],{windowsHide:true,timeout:10_000,maxBuffer:256*1024});
-      metadata=JSON.parse(stdout);
-    }catch(error){
-      if(error.code==='ENOENT')throw error;
-      throw Error('无法读取该字体的家族、字形或字重');
-    }
-    const entry=checkedFontEntry(id,{file,...metadata});
-    const current=read(doc.id);
-    if(current.revision!==revision)throw revisionError(current);
-    fs.renameSync(temporary,path.join(assets,file));
-    const document=registered?current:commit(doc.id,revision,next=>{
-      next.paint.textFonts??={};
-      next.paint.textFonts[id]=entry;
-      return next;
-    },'添加工程字体');
-    return {document,id};
-  }finally{await fsp.rm(scratch,{recursive:true,force:true});}
+  const current=read(doc.id);
+  if(current.revision!==revision)throw revisionError(current);
+  if(!installProjectFont(projectDir(doc.id),id,registered?.file??entry.file,registered,bytes))throw Error('工程字体登记无效');
+  const document=registered?current:commit(doc.id,revision,next=>{
+    next.paint.textFonts??={};
+    next.paint.textFonts[id]=entry;
+    return next;
+  },'添加工程字体');
+  return {document,id};
 }
 async function withRenderedText(doc,style,consume,signal){
   const assetFolder=path.join(projectDir(doc.id),'assets');

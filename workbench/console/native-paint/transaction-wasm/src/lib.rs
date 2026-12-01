@@ -9,6 +9,9 @@ mod document_dimensions;
 #[path = "../../file_hash.rs"]
 mod file_hash;
 #[cfg(target_arch = "wasm32")]
+#[path = "../../font_metadata.rs"]
+mod font_metadata;
+#[cfg(target_arch = "wasm32")]
 mod history;
 #[cfg(target_arch = "wasm32")]
 mod history_change;
@@ -21,6 +24,8 @@ mod live_frame;
 mod preview_queue;
 #[cfg(target_arch = "wasm32")]
 mod preview_reply;
+#[cfg(target_arch = "wasm32")]
+mod project_assets;
 #[cfg(target_arch = "wasm32")]
 mod project_catalog;
 #[cfg(target_arch = "wasm32")]

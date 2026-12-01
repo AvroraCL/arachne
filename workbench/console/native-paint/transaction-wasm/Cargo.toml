@@ -9,6 +9,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+encoding_rs.workspace = true
 flate2.workspace = true
 indexmap.workspace = true
 serde.workspace = true

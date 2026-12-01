@@ -1,11 +1,15 @@
 //! Read the OpenType tables used for the workbench's project font picker.
 
 use encoding_rs::{BIG5, EUC_KR, GBK, MACINTOSH, SHIFT_JIS, X_MAC_CYRILLIC};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::Write;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
 use ttf_parser::{cmap, PlatformId};
 
 const INVALID: &str = "无法读取该字体的家族、字形或字重";
@@ -58,6 +62,7 @@ impl<'a> Font<'a> {
             .transpose()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn preferred_cmap(&self) -> Result<Option<cmap::Subtable<'a>>, &'static str> {
         let table = cmap::Table::parse(self.required(b"cmap")?).ok_or(INVALID)?;
         use PlatformId::{Unicode, Windows};
@@ -223,13 +228,14 @@ impl<'a> Names<'a> {
     }
 }
 
-#[derive(Serialize)]
-struct FontMetadata {
-    family: String,
-    style: String,
-    weight: i32,
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FontMetadata {
+    pub(crate) family: String,
+    pub(crate) style: String,
+    pub(crate) weight: i32,
     italic: bool,
-    weights: Vec<(i32, String)>,
+    pub(crate) weights: Vec<(i32, String)>,
 }
 
 fn coordinate(fixed: u32) -> f64 {
@@ -299,6 +305,7 @@ impl<'a> Variations<'a> {
         Some((weight, labels))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn coordinates(&self, weight: f64) -> Vec<f64> {
         self.axes
             .clone()
@@ -313,7 +320,7 @@ impl<'a> Variations<'a> {
     }
 }
 
-fn inspect_font(bytes: &[u8]) -> FontResult<FontMetadata> {
+pub(crate) fn inspect_font(bytes: &[u8]) -> FontResult<FontMetadata> {
     let font = Font::read(bytes).ok_or(INVALID)?;
     let names = Names::read(font.required(b"name")?).ok_or(INVALID)?;
     let family = [21, 16, 1]
@@ -342,11 +349,13 @@ fn inspect_font(bytes: &[u8]) -> FontResult<FontMetadata> {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn write_font_metadata(file: &Path, output: impl Write) -> FontResult<()> {
     serde_json::to_writer(output, &inspect_font(&fs::read(file)?)?)?;
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn layout_font(
     bytes: &[u8],
     text: &str,
@@ -367,7 +376,7 @@ pub(crate) fn layout_font(
     Ok((coverage, coords))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::layout_font;
 
