@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {Box3,BufferAttribute,BufferGeometry,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Mesh,PerspectiveCamera,Vector3,Quaternion,Euler,Object3D} from 'three';
+import {Box3,BufferAttribute,BufferGeometry,Float16BufferAttribute,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Mesh,PerspectiveCamera,Vector3,Quaternion,Euler,Object3D} from 'three';
 import {numericModelDelta,modelOrientation} from '../public/paint-modeling.mjs';
 import {buildModelConnectivity,primitiveTopology} from '../public/paint-model-topology.mjs';
 import {bindMoveKernel,prepareMoveKernel} from '../public/image-move-kernel.mjs';
@@ -158,6 +158,8 @@ test('Rust polygon topology keeps first face order and the last local representa
   assert.deepEqual([...topology.faces.get(7).triangles],[0,1,2,4,2,3]);
   assert.deepEqual([...topology.faces.get(7).vertices],[4,1,2,3]);
   assert.deepEqual([...topology.faces.get(7).edges],[0,1,1,2,2,3,3,4]);
+  assert.deepEqual([...topology.faceOffsets],[0,4,7]);
+  assert.deepEqual([...topology.faceCorners],[4,1,2,3,4,3,5]);
   assert.deepEqual([...topology.edgeIndices],[0,1,1,2,2,3,4,3,3,5,5,4]);
   geometry.setIndex(null);
   const unindexed=primitiveTopology(geometry,{vertices:[-1,1,2,3,3,4],polygons:[4,2]});
@@ -295,8 +297,15 @@ test('Rust model marquee preserves clipping, authored polygons and their boundar
   assert.deepEqual([...marquee(geometry,null,'edge',matrix,middle)],[0,0,1,1,0,0]);
 
   const interleaved=new InterleavedBuffer(new Int16Array([9,0,0,0, 9,0,0,32767, 9,32767,0,0]),4);
-  geometry.setAttribute('position',new InterleavedBufferAttribute(interleaved,3,1,true));
+  const quantized=new InterleavedBufferAttribute(interleaved,3,1,true);
+  quantized.getX=quantized.getY=quantized.getZ=()=>assert.fail('quantized marquee must read the original buffer in Rust');
+  geometry.setAttribute('position',quantized);
   geometry.setIndex(null);
+  assert.deepEqual([...marquee(geometry,null,'vertex',new Matrix4().makeScale(1,1,2),middle)],[1,0,0]);
+  const half=new Float16BufferAttribute(new Uint16Array(9),3);
+  half.setXYZ(1,0,0,1);
+  half.setXYZ(2,1,0,0);
+  geometry.setAttribute('position',half);
   assert.deepEqual([...marquee(geometry,null,'vertex',new Matrix4().makeScale(1,1,2),middle)],[1,0,0]);
 });
 

@@ -1,6 +1,7 @@
 //! Camera projection and hit masks for modeling viewport box selection.
 
 use core::slice::{from_raw_parts, from_raw_parts_mut};
+use crate::{mesh_attribute::MeshSpan, mesh_position::visit_mesh_positions};
 
 type Point = [f32; 2];
 type Rect = [f64; 4];
@@ -71,12 +72,15 @@ fn center(points: impl IntoIterator<Item = Point>, count: usize, rect: Rect) -> 
 ///
 /// # Safety
 /// All arrays are aligned, disjoint and sized for their declared counts.
+/// Positions points to the typed span when supplied, or count packed f64 XYZ
+/// positions otherwise. The typed span covers count sequential vertices.
 /// The caller supplies one projected pair per position and one result byte
 /// per candidate (one per mesh for object selection).
 #[no_mangle]
 pub unsafe extern "C" fn query_model_marquee(
-    positions: *const [f64; 3],
+    positions: *const u8,
     count: usize,
+    span: Option<&MeshSpan>,
     matrix: &[f64; 16],
     rect: &Rect,
     operation: u32,
@@ -90,9 +94,8 @@ pub unsafe extern "C" fn query_model_marquee(
     hits: *mut u8,
     hit_count: usize,
 ) {
-    let (positions, elements, offsets, projected, hits) = unsafe {
+    let (elements, offsets, projected, hits) = unsafe {
         (
-            from_raw_parts(positions, count),
             from_raw_parts(elements, element_count),
             from_raw_parts(offsets, offset_count),
             from_raw_parts_mut(projected, count),
@@ -100,15 +103,23 @@ pub unsafe extern "C" fn query_model_marquee(
         )
     };
     let bounds = *rect;
-    for (&[x, y, z], target) in positions.iter().zip(projected.iter_mut()) {
+    let mut project = |index: usize, [x, y, z]: [f64; 3]| {
         let row = |axis| matrix[axis] * x + matrix[axis + 4] * y + matrix[axis + 8] * z + matrix[axis + 12];
         let w = row(3);
         let depth = row(2);
-        *target = if w <= 0.0 || depth < -w || depth > w {
+        projected[index] = if w <= 0.0 || depth < -w || depth > w {
             [f32::NAN; 2]
         } else {
             [(row(0) / w) as f32, (row(1) / w) as f32]
         };
+    };
+    if let Some(span) = span {
+        unsafe { visit_mesh_positions(positions, span, None, count, project) };
+    } else {
+        let positions = unsafe { from_raw_parts(positions.cast::<[f64; 3]>(), count) };
+        for (index, &point) in positions.iter().enumerate() {
+            project(index, point);
+        }
     }
     let point = |id| projected.get(id as usize).copied().unwrap_or([f32::NAN; 2]);
     let triangle_count = if indexed { element_count / 3 } else { count / 3 };

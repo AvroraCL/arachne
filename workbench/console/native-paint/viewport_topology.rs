@@ -84,10 +84,10 @@ fn unique_edges(source: &[i32], edges: &[u32], order: &mut [Record], first: &mut
 }
 
 /// Produce polygon spans, grouped triangles, representative vertices,
-/// per-face boundaries, and the deduplicated wireframe in editor order.
+/// per-face boundaries, a deduplicated wireframe, and face corner offsets.
 ///
 /// # Safety
-/// The inputs are disjoint from the result arena of 4 + 28 * count u32s
+/// The inputs are disjoint from the result arena of 5 + 29 * count u32s
 /// and the scratch buffer of 3 * count records.
 /// The polygon ID buffer has count records. Indexed input has 3 * count
 /// indices. For unindexed input, that many vertices are available in source.
@@ -97,13 +97,15 @@ pub unsafe extern "C" fn build_viewport_polygons(
     indices: *const [u32; 3], indexed: bool, arena: *mut u32, order: *mut Record,
 ) -> bool {
     let (source, polygons, arena, order) = unsafe {
-        (from_raw_parts(source, vertices), from_raw_parts(polygons, count), from_raw_parts_mut(arena, 4 + 28 * count),
+        (from_raw_parts(source, vertices), from_raw_parts(polygons, count), from_raw_parts_mut(arena, 5 + 29 * count),
          from_raw_parts_mut(order, 3 * count))
     };
     let triangles_in = indexed.then(|| unsafe { from_raw_parts(indices, count) });
     if triangles_in.is_some_and(|indices| indices.iter().flatten().any(|&index| index as usize >= vertices)) {
         return false;
     }
+    let (arena, face_offsets) = arena.split_at_mut(4 + 28 * count);
+    face_offsets[0] = 0;
     let (header, arena) = arena.split_at_mut(4);
     let (rows, arena) = arena.split_at_mut(4 * count);
     let (triangles, arena) = arena.split_at_mut(3 * count);
@@ -154,6 +156,7 @@ pub unsafe extern "C" fn build_viewport_polygons(
         tri_end += size;
         rows[faces * 4..faces * 4 + 4].copy_from_slice(&[row as u32, tri_end as u32, corner_end as u32, edge_end as u32]);
         faces += 1;
+        face_offsets[faces] = corner_end as u32;
     }
     let edges = edge_end / 2;
     let wire_end = unique_edges(source, &boundaries[..edge_end], &mut order[..edges], &mut first[..edges], wire);

@@ -1,4 +1,5 @@
 import {brushImageMaxSize} from './material-graph.mjs';
+import {modelAttributeFormat} from './model-attribute.mjs';
 
 function copyPixels(target, offset, source, stride, x, y, width, height){
   const start=(y*stride+x)*4,length=width*4;
@@ -94,7 +95,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     if(!polygonIds)return topology;
     const count=vertices.length,triangles=polygonIds.length,index=geometry.index;
     const sourceAt=spriteAt,polygonAt=sourceAt+count*4,indexAt=polygonAt+triangles*4;
-    const arenaAt=indexAt+(index?triangles*3*4:0),recordsAt=arenaAt+(4+28*triangles)*4;
+    const arenaAt=indexAt+(index?triangles*3*4:0),recordsAt=arenaAt+(5+29*triangles)*4;
     const bytes=scratch(recordsAt+triangles*3*12);
     const words=new Uint32Array(bytes.buffer);
     new Int32Array(bytes.buffer,sourceAt,count).set(vertices);
@@ -120,47 +121,45 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     }
     topology.polygonIds=polygonIds;
     topology.faces=faces;
+    const faceOffsetsAt=head+4+28*triangles;
+    topology.faceOffsets=words.slice(faceOffsetsAt,faceOffsetsAt+faceCount+1);
+    topology.faceCorners=corners;
     topology.edgeIndices=words.slice(wireAt,wireAt+wireCount);
     return topology;
   }
   function marquee(geometry,topology,operation,matrix,rect){
     const position=geometry.attributes.position,count=position.count,index=geometry.index;
     const edges=operation==='edge'?topology?.edgeIndices:null;
-    const faces=operation==='face'?topology?.faces:null;
-    const elements=edges??(operation==='vertex'||faces?null:index?.array);
-    let elementCount=elements?.length??0;
-    if(faces)for(const face of faces.values())elementCount+=face.vertices.length;
-    const offsetCount=faces?faces.size+1:0,triangles=Math.floor((index?.count??count)/3);
+    const faceOffsets=operation==='face'?topology?.faceOffsets:null;
+    const elements=edges??(faceOffsets?topology.faceCorners:operation==='vertex'?null:index?.array);
+    const elementCount=elements?.length??0,offsetCount=faceOffsets?.length??0;
+    const triangles=Math.floor((index?.count??count)/3);
     const hitCount=operation==='object'?1:operation==='vertex'?count:
-      operation==='edge'?(edges?edges.length/2:triangles*3):faces?.size??triangles;
-    const matrixAt=spriteAt,rectAt=matrixAt+16*8,positionAt=rectAt+4*8;
-    const projectedAt=positionAt+count*3*8,elementsAt=projectedAt+count*2*4;
+      operation==='edge'?(edges?edges.length/2:triangles*3):faceOffsets?offsetCount-1:triangles;
+    const format=modelAttributeFormat(position);
+    const positionBytes=format?count*format.stride*format.array.BYTES_PER_ELEMENT:count*24;
+    const matrixAt=spriteAt,rectAt=matrixAt+16*8,spanAt=rectAt+4*8,positionAt=spanAt+24;
+    const projectedAt=positionAt+Math.ceil(positionBytes/4)*4,elementsAt=projectedAt+count*2*4;
     const offsetsAt=elementsAt+elementCount*4,hitsAt=offsetsAt+offsetCount*4;
     const bytes=scratch(hitsAt+hitCount);
     new Float64Array(memory.buffer,matrixAt,16).set(matrix.elements);
     new Float64Array(memory.buffer,rectAt,4).set(rect);
-    const positions=new Float64Array(memory.buffer,positionAt,count*3);
-    if(!position.isInterleavedBufferAttribute&&!position.normalized&&!position.isFloat16BufferAttribute&&position.itemSize===3)
-      positions.set(position.array);
-    else for(let i=0;i<count;i++){
-      positions[i*3]=position.getX(i);
-      positions[i*3+1]=position.getY(i);
-      positions[i*3+2]=position.getZ(i);
-    }
-    const vertices=new Uint32Array(memory.buffer,elementsAt,elementCount);
-    if(elements)vertices.set(elements);
-    if(faces){
-      const rows=new Uint32Array(memory.buffer,offsetsAt,offsetCount);
-      rows[0]=0;
-      let row=1,start=0;
-      for(const face of faces.values()){
-        vertices.set(face.vertices,start);
-        start+=face.vertices.length;
-        rows[row++]=start;
+    if(format){
+      const {array,stride,offset,bits,normalized}=format;
+      new Int32Array(memory.buffer,spanAt,6).set([0,count,stride,offset,bits,Number(normalized)]);
+      bytes.set(new Uint8Array(array.buffer,array.byteOffset,positionBytes),positionAt);
+    }else{
+      const positions=new Float64Array(memory.buffer,positionAt,count*3);
+      for(let i=0;i<count;i++){
+        positions[i*3]=position.getX(i);
+        positions[i*3+1]=position.getY(i);
+        positions[i*3+2]=position.getZ(i);
       }
     }
-    query_model_marquee(positionAt,count,matrixAt,rectAt,marqueeMode[operation],Boolean(index),
-      Boolean(edges||faces),elementsAt,elementCount,offsetsAt,offsetCount,projectedAt,hitsAt,hitCount);
+    if(elements)new Uint32Array(memory.buffer,elementsAt,elementCount).set(elements);
+    if(faceOffsets)new Uint32Array(memory.buffer,offsetsAt,offsetCount).set(faceOffsets);
+    query_model_marquee(positionAt,count,format?spanAt:0,matrixAt,rectAt,marqueeMode[operation],Boolean(index),
+      Boolean(edges||faceOffsets),elementsAt,elementCount,offsetsAt,offsetCount,projectedAt,hitsAt,hitCount);
     return operation==='object'?bytes[hitsAt]===1:bytes.slice(hitsAt,hitsAt+hitCount);
   }
   function buffer(end,transfer){
