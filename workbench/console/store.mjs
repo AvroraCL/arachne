@@ -34,15 +34,20 @@ function finishRevision({logWarning,pruneWarning}){
   if(logWarning)console.warn('工程已保存，无法写入操作日志',logWarning);
 }
 export function commit(id,expected,mutator,summary){
-  const before=read(id);if(expected!==before.revision){const e=Error('项目已被修改，请读取最新版本再操作');e.status=409;throw e;}
+  return commitCurrent(read(id),expected,mutator,summary);
+}
+// Use a document read after the caller's last await. Native storage rechecks
+// the expected revision on disk before publishing the edit.
+export function commitCurrent(before,expected,mutator,summary){
+  if(expected!==before.revision){const e=Error('项目已被修改，请读取最新版本再操作');e.status=409;throw e;}
   const next=mutator(structuredClone(before));
-  const folder=projectDir(id),updated=new Date().toISOString();
+  const folder=projectDir(before.id),updated=new Date().toISOString();
   const saved=commitProjectRevision(folder,expected,next,updated,{summary});
   next.revision=saved.revision;next.updated=updated;
   finishRevision(saved);
   return next;
 }
-export function projectHistory(id){return listProjectHistory(projectDir(id),read(id));}
+export function projectHistory(id,current=read(id)){return listProjectHistory(projectDir(id),current);}
 export function travel(id,expected,direction,steps=1){
   const result=moveProjectHistory(projectDir(id),id,expected,direction,steps,new Date().toISOString());
   finishRevision(result);

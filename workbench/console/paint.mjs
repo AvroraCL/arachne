@@ -23,7 +23,7 @@ import {isDeepStrictEqual,promisify} from 'node:util';
 import {execFile} from 'node:child_process';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
-import {ROOT,DATA,read,commit,forkProject,projectDir,atomic} from './store.mjs';
+import {ROOT,DATA,read,commit,commitCurrent,forkProject,projectDir,atomic} from './store.mjs';
 import {workspacePathLayout} from './workspace-paths.mjs';
 import {bindingFingerprint,demoProjectId,nativeDemoProjectId} from './demo-source.mjs';
 import {legacyBlendNotice,usesLegacyBlend} from './public/model-compatibility.mjs';
@@ -363,7 +363,7 @@ export function editPaint(doc,{revision,operations,strokeRequestId},registered,t
     receipt=plan.receipt;
   }
   if(doc.revision!==revision)throw revisionError(doc);
-  return commit(doc.id,revision,next=>{
+  return commitCurrent(doc,revision,next=>{
     const edited=applyOperations(next,operations,registered,{compact:true,textureSeeds});
     if(textureSeeds){
       const files=Array.from(textureSeeds.slots.values(),({directory,paint})=>

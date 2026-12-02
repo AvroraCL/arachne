@@ -275,12 +275,15 @@ const server=http.createServer(async(req,res)=>{
       else if(req.method==='POST'){const b=await body(req);if(b.workflowType!==PAINT)throw Error('请选择涂装工程');const doc=await createPaint(b);send(res,201,doc);}
       else send(res,405,{error:'方法不支持'});return;
     }
-    const id=parts[2],action=parts[3];
+    const id=parts[2],action=parts[3],operation=parts[4];
     if(req.method==='GET'&&action==='paint'&&parts.length===4){sendPaintSnapshot(req,res,id,url);return;}
-    let doc=read(id);
+    // A POST may wait for its body while another request edits this project.
+    // Read the revision once the body is available.
+    const paintWrite=action==='paint'&&req.method==='POST';
+    const paintInput=paintWrite?await body(req,operation==='assets'?64*1024*1024+65536:undefined):undefined;
+    const doc=read(id);
     if(parts.length===3&&req.method==='GET'){send(res,200,doc);return;}
     if(action==='paint'&&doc.workflowType===PAINT){
-      const operation=parts[4];
       if(req.method==='GET'&&operation==='guide'&&parts.length===6&&['silhouette','receiver','protected'].includes(parts[5])){
         const source=doc.source.format==='glb'?(await prepareModelGeometry({...doc,modeling:undefined},{frozen:true})).source:doc.source;
         file(res,path.join(source.bundle,'top',parts[5]+'.png'));return;
@@ -301,7 +304,7 @@ const server=http.createServer(async(req,res)=>{
         res.writeHead(200,{'Content-Type':'image/png','Content-Length':preview.length,'Cache-Control':'private, max-age=86400','X-Content-Type-Options':'nosniff'});
         res.end(preview);return;
       }
-      if(req.method==='GET'&&operation==='history'){send(res,200,projectHistory(id));return;}
+      if(req.method==='GET'&&operation==='history'){send(res,200,projectHistory(id,doc));return;}
       if(req.method==='GET'&&operation==='render-objects'){send(res,200,await renderSceneObjects(doc));return;}
       if(req.method==='GET'&&operation==='model-state'){send(res,200,await modelGeometryStatus(doc));return;}
       if(req.method==='GET'&&operation==='model-log'){file(res,modelGeometryLog(doc,url.searchParams.get('binding')));return;}
@@ -319,9 +322,7 @@ const server=http.createServer(async(req,res)=>{
         }finally{res.off('close',disconnect);}
       }
       if(req.method!=='POST'){send(res,405,{error:'方法不支持'});return;}
-      // Opening a photo can carry both a 24 MiB original and a 24 MiB source ICC in base64.
-      const b=await body(req,operation==='assets'?64*1024*1024+65536:undefined);
-      doc=read(id);
+      const b=paintInput;
       if(operation==='source-mark'){
         const controller=new AbortController();
         res.on('close',()=>{if(!res.writableEnded)controller.abort();});
@@ -333,9 +334,10 @@ const server=http.createServer(async(req,res)=>{
         const usesScene=b.revision===doc.revision&&Array.isArray(b.operations)&&b.operations.length<=128&&b.operations.some(command=>
           command?.op==='renderVisibility'||glb&&(command?.op==='sourceMaterial'||
             command?.op==='textureSet'&&command.name!==doc.source.material));
-        const registered=usesScene?await renderSceneObjects(doc):undefined;
+        if(!usesScene){send(res,200,editPaint(doc,b));return;}
+        const registered=await renderSceneObjects(doc);
         const seeds=await prepareTextureSetMaps(doc,b,registered);
-        try{send(res,200,editPaint(usesScene||seeds?read(id):doc,b,registered,seeds));}
+        try{send(res,200,editPaint(read(id),b,registered,seeds));}
         finally{if(seeds)await fs.promises.rm(seeds.folder,{recursive:true,force:true});}
         return;
       }

@@ -25,14 +25,18 @@ test('the store persists edit, undo and redo revisions and preserves brush recei
     import assert from 'node:assert/strict';
     import fs from 'node:fs';
     import path from 'node:path';
-    import {atomic,commit,projectDir,read,travel} from ${JSON.stringify(entry)};
+    import {atomic,commit,commitCurrent,projectDir,read,travel} from ${JSON.stringify(entry)};
     const id='work',folder=projectDir(id),file=path.join(folder,'project.json');
     const source=path.join(${JSON.stringify(workspaceRoot)},'examples','原稿.glb');
     atomic(file,{id,name:'原稿\\ud83d',revision:0,schemaVersion:1,canvas:{width:256,height:256},
       layers:[],assets:{},fonts:{},source:{format:'glb',reviewSource:source}});
     const receipt=[{id:'stroke-1'}];
+    const before=read(id);
     const clear=commit(id,0,doc=>({...doc,name:'第一笔',strokeSaveReceipts:receipt}),'绘制');
     assert.equal(clear.revision,1);
+    assert.throws(()=>commitCurrent(before,0,doc=>({...doc,name:'过期写入'}),'绘制'),
+      {status:409,currentRevision:1});
+    assert.deepEqual(read(id),clear);
     const undo=travel(id,1,'undo');
     assert.equal(undo.revision,2);
     assert.equal(undo.name,'原稿\\ud83d');
